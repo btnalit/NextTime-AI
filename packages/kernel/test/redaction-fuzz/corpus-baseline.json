@@ -32,6 +32,10 @@
     "formats/field-names": {
       "rowsShowing": 0,
       "shownChars": 0
+    },
+    "formats/key-spellings": {
+      "rowsShowing": 0,
+      "shownChars": 0
     }
   }
 }

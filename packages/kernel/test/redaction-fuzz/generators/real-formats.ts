@@ -10,7 +10,9 @@ import { type Generator, type Row, distinctRows } from '../row.js';
  * Names are ones the value rules already know (`SECRET_NAMES`; `harness.test.ts` holds them to
  * `namesASecretValue`): these measure how a format is read, not which names are known. Which names
  * are known is design doc stage 2: `formats/field-names` writes the same formats with names only
- * the field rule reads (`FIELD_RULE_NAMES`). Values are random; hosts are `example.invalid`.
+ * the field rule reads (`FIELD_RULE_NAMES`), and `formats/key-spellings` writes JSON keys that hold
+ * more than a name the way encoders spell them — escapes and all (`KEY_SPELLINGS`; legacies 938 and
+ * 943). Values are random; hosts are `example.invalid`.
  */
 
 /** A secret's name, in the spelling a format uses it in. */
@@ -344,6 +346,97 @@ function arrow(r: Rng, names: readonly string[] = SECRET_NAMES): Row {
   return doc.row();
 }
 
+// ---- JSON keys as encoders spell them (design doc §7 stage 2, legacy 938 and 943) ---------------
+
+/** A secret's key holding more than its name, as encoders write such keys: each reads as the name
+ *  once its escapes are decoded, and the field rule reads every one (`harness.test.ts`). */
+export const KEY_SPELLINGS: readonly ((r: Rng, name: string) => string)[] = [
+  // Paths: PHP's `json_encode` writes `/` as `\/` unless told not to.
+  (r, name) => `${pick(r, ['secrets', 'services/stripe', 'oauth', 'config/db'])}/${name}`,
+  // Windows paths and registry keys: `\` written `\\`.
+  (r, name) => `${pick(r, ['HKLM\\SOFTWARE\\App', 'C:\\creds', '.\\conf'])}\\${name}`,
+  // A name with more after a backslash (legacy 943: `{"password\\k": …}`).
+  (r, name) => `${name}\\${pick(r, ['k', 'old', 'v2'])}`,
+  // What is not ASCII, which Python's `json.dumps` writes as `\uXXXX` by default.
+  (r, name) => pick(r, [`数据库${name}`, `${name}（旧）`, `生产_${name}`]),
+];
+
+/** `key` as a JSON string's characters the way an encoder that escapes `/` (`slash`) and what is
+ *  not ASCII writes it: `jsonChars` writes `\`, `"` and control characters as JSON does, then each
+ *  character of that is written once more — what is not printable ASCII as `\uXXXX`, a `/` as `\/`
+ *  when `slash`. A `\/` after a `\\` decodes to `\` and `/`, as it should. */
+const encodedKey = (key: string, slash: boolean): string => {
+  const chars = jsonChars(key);
+  let encoded = '';
+  for (let at = 0; at < chars.length; at += 1) {
+    const code = chars.charCodeAt(at);
+    if (code < 0x20 || code > 0x7e) encoded += `\\u${code.toString(16).padStart(4, '0')}`;
+    else if (slash && code === 0x2f) encoded += '\\/';
+    else encoded += chars.charAt(at);
+  }
+  return encoded;
+};
+
+/** A JSON object, written as `jsonDoc` writes one, whose secrets' keys are spelled with
+ *  `KEY_SPELLINGS`. */
+function spelledKeysDoc(r: Rng, pretty: boolean): Doc {
+  const doc = new Doc();
+  const slash = r() < 0.5;
+  const nl = pretty ? '\n  ' : '';
+  doc.add('{');
+  pairs(r, SECRET_NAMES).forEach((pair, i) => {
+    if (i > 0) doc.add(',');
+    const key = pair.secret ? pick(r, KEY_SPELLINGS)(r, pair.name) : pair.name;
+    doc.add(`${nl}"${encodedKey(key, slash)}":${pretty ? ' ' : ''}"`);
+    const value = pair.value(pick(r, ['symbols', 'spaces', 'anything'] as const));
+    if (pair.secret) doc.secret(jsonChars(value));
+    else doc.add(jsonChars(value));
+    doc.add('"');
+  });
+  doc.add(pretty ? '\n}' : '}');
+  return doc;
+}
+
+/** Keys only their last run of name characters makes a secret's name: `handle`, which the field
+ *  rule reads alone, after a path or a word (`harness.test.ts`). Where their quotes do not match,
+ *  main read such a key by that run, and so must the tail check (review #493 on #1648). */
+export const LAST_RUN_KEYS = ['session\\handle', 'oauth/handle', 'HKLM\\App\\handle'];
+
+/** What `mixedQuotes` names its secret with: the value rules' names, and `LAST_RUN_KEYS` as a JSON
+ *  string writes them, `/` as `\/`. */
+const MIXED_QUOTE_KEYS = [...SECRET_NAMES, ...LAST_RUN_KEYS.map((key) => encodedKey(key, true))];
+
+/** A key whose quotes do not match (legacy 938): opened by a `"` and closed by a `\"`, as text
+ *  pasted together from an outer string and the JSON inside it writes one, or the other way. */
+function mixedQuotes(r: Rng): Row {
+  const doc = new Doc();
+  doc.add(pick(r, ['API_KEY=', 'payload=', 'msg: ', 'echo ', '']));
+  const name = pick(r, MIXED_QUOTE_KEYS);
+  const sep = pick(r, [': ', ':', ' = ', '=']);
+  const value = secretValue(r, pick(r, ['word', 'symbols'] as const));
+  if (r() < 0.5) doc.add(`"${name}\\"${sep}\\"`).secret(value).add('\\"');
+  else doc.add(`\\"${name}"${sep}"`).secret(value).add('"');
+  if (r() < 0.3) doc.add(pick(r, [' status=200', '"', ' && ./run.sh']));
+  return doc.row();
+}
+
+function keySpellings(r: Rng): Row {
+  const form = int(r, 4);
+  if (form === 3) return mixedQuotes(r);
+  const doc = spelledKeysDoc(r, form === 0);
+  if (form !== 2) return doc.row();
+  // Inside a string: every escape of the key is written once more (`\\\\`, `\\/`, `\\u6570`).
+  const { chars, spans } = inString(doc);
+  const [before, after] = pick(r, [
+    ['{"body":"', '"}'],
+    ['request payload="', '" status=200'],
+  ] as const);
+  return {
+    t: before + chars + after,
+    spans: spans.map(([s, e]) => [s + before.length, e + before.length] as [number, number]),
+  };
+}
+
 const of =
   (line: (r: Rng) => Row): Generator =>
   (r, n) =>
@@ -362,4 +455,5 @@ export const REAL_FORMAT_GENERATORS: Record<string, Generator> = {
   'formats/shell': of(shell),
   'formats/arrow': of(arrow),
   'formats/field-names': of(fieldNames),
+  'formats/key-spellings': of(keySpellings),
 };
