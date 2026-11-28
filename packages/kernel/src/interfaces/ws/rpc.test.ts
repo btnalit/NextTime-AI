@@ -30,6 +30,7 @@ import {
   OntologyChangeValidationError,
   OntologyDraftNotFoundError,
   OntologyLinkEndpointError,
+  OntologyNameInvalidError,
   SupersedeIdentityMismatchError,
 } from '../../application/gateway/index.js';
 import { DecisionReferenceError, UnknownOperationError } from '../../application/gateway/index.js';
@@ -196,6 +197,14 @@ describe('mapDispatchError — legacy 232 unknown operation', () => {
 
   it('NameTooLongError (legacy 309) maps to INVALID_PARAMS with its message', () => {
     const err = new NameTooLongError('change.objectTypes.0.name', 128, 'why');
+    expect(mapDispatchError(err)).toEqual({
+      code: WS_ERROR_CODES.INVALID_PARAMS,
+      message: err.message,
+    });
+  });
+
+  it('OntologyNameInvalidError (legacy 938) maps to INVALID_PARAMS with its message', () => {
+    const err = new OntologyNameInvalidError([{ path: 'objectTypes.0.name', problem: 'empty' }]);
     expect(mapDispatchError(err)).toEqual({
       code: WS_ERROR_CODES.INVALID_PARAMS,
       message: err.message,

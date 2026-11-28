@@ -183,12 +183,27 @@ const DISALLOWED_NAME_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 
 export type OperationNameProblem = 'empty' | 'too_long' | 'invisible_or_control_characters';
 
+/** What the character half of a name rule finds: a blank name, or one carrying a character that is
+ *  invisible or reorders what is shown (see {@link OPERATION_NAME_MAX}'s comment for the classes). */
+export type NameCharacterProblem = Exclude<OperationNameProblem, 'too_long'>;
+
+/**
+ * The Operation name's character rule without its length, for another name that is shown where a
+ * person or a model reads it as one visible line — a new ontology type name and identity key
+ * (legacy 938, `substrate/ontology/namespace.ts` in the kernel), whose cap is counted apart
+ * (`NAME_MAX_LENGTH`, legacy 309). `undefined` when `name` passes.
+ */
+export function nameCharacterProblem(name: string): NameCharacterProblem | undefined {
+  if (name.trim().length === 0) return 'empty';
+  if (DISALLOWED_NAME_CHARACTER.test(name)) return 'invisible_or_control_characters';
+  return undefined;
+}
+
 /** Why `name` may not name a new Operation, or `undefined` when it may. */
 export function operationNameProblem(name: string): OperationNameProblem | undefined {
   if (name.trim().length === 0) return 'empty';
   if ([...name].length > OPERATION_NAME_MAX) return 'too_long';
-  if (DISALLOWED_NAME_CHARACTER.test(name)) return 'invisible_or_control_characters';
-  return undefined;
+  return nameCharacterProblem(name);
 }
 
 /**

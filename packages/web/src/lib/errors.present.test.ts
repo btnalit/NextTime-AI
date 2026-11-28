@@ -207,6 +207,17 @@ describe('presentError', () => {
     expect(presentError(err, zh).raw).toBe('password must be 8–256 characters');
   });
 
+  it('legacy 938: a new ontology name not allowed reads as what to rename, the paths under the details', () => {
+    const kernelText =
+      'ontology names must be visible text on one line: objectTypes.0.name carries an invisible, control or reordering character — nothing was written. Rename them; a name this workspace has published keeps working.';
+    const err = new HttpError('capability_error', kernelText, 'invalid_ontology_name');
+    expect(presentError(err, zh)).toMatchObject({ title: '本体里的名字不合规', raw: kernelText });
+    expect(presentError(err, zh).message).toContain('看不见的字符');
+    expect(presentError(err, zh).message).toContain('「技术细节」');
+    expect(presentError(err, en)).toMatchObject({ title: 'Ontology name not allowed' });
+    expect(presentError(err, en).message).toContain('visible text on one line');
+  });
+
   it('a forbidden refusal says who can act, not the capability name', () => {
     const err = new HttpError(
       'capability_error',

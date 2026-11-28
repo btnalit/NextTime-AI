@@ -59,6 +59,7 @@ import {
   OntologyChangeValidationError,
   OntologyDraftNotFoundError,
   OntologyLinkEndpointError,
+  OntologyNameInvalidError,
   OntologyViolationError,
   PrincipalOperationRefusedError,
   SupersedeIdentityMismatchError,
@@ -395,6 +396,27 @@ describe('mapCapabilityError — legacy 232 unknown operation (unit)', () => {
       message:
         'skill.name is longer than 128 characters — nothing was written. Use a name of at most 128 characters.',
       details: { path: 'skill.name', maxLength: 128 },
+    });
+  });
+
+  it('OntologyNameInvalidError (legacy 938) maps to 400 invalid_ontology_name with each path and problem', () => {
+    const err = new OntologyNameInvalidError(
+      [
+        { path: 'objectTypes.0.name', problem: 'invisible_or_control_characters' },
+        { path: 'objectTypes.1.name', problem: 'reserved' },
+      ],
+      'change.',
+    );
+    expect(mapCapabilityError(err)).toEqual({
+      status: 400,
+      code: 'invalid_ontology_name',
+      message: err.message,
+      details: {
+        problems: [
+          { path: 'change.objectTypes.0.name', problem: 'invisible_or_control_characters' },
+          { path: 'change.objectTypes.1.name', problem: 'reserved' },
+        ],
+      },
     });
   });
 
