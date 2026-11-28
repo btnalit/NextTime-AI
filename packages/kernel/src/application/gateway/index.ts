@@ -83,6 +83,11 @@ export {
   runWithCorrelationId,
 } from '../../substrate/correlation/index.js';
 
+// Legacy 977: the acting context (substrate/audit) — re-exported for the same reason, so
+// `interfaces/http/auth-routes.ts` can run its routes as the person. This re-export opens none;
+// who may open one is held by `acting-context.test.ts`, where auth-routes is the one interface.
+export { PERSON_ACTING_CONTEXT, runWithActingContext } from '../../substrate/audit/index.js';
+
 // Error-mapping followup (docs/development-tasks.md, "unmapped error classes → 500"): four more
 // substrate error classes reachable through real S3.2/S3.3 handlers that `interfaces/http/
 // capability-route.ts`/`interfaces/ws/rpc.ts` had no mapping for — same re-export shape as

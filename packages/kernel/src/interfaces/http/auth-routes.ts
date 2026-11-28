@@ -9,6 +9,7 @@ import type { CryptoKey } from 'jose';
 import { z } from 'zod';
 import type { ResolveCallerDeps } from '../../application/gateway/index.js';
 import {
+  PERSON_ACTING_CONTEXT,
   RETIRED_API_KEY_MESSAGE,
   RetiredApiKeyFormat,
   UnauthorizedError,
@@ -18,6 +19,7 @@ import {
   publishSessionKick,
   resolveCaller,
   resolveConsoleUser,
+  runWithActingContext,
 } from '../../application/gateway/index.js';
 import type { MembershipRow, UserRow } from '../../application/identity/index.js';
 import {
@@ -69,6 +71,11 @@ import {
  * state-changing route requires `X-Requested-With: nexttime` (§7.11 CSRF) — including login and
  * setup, so a cross-site form cannot log the browser into an attacker's account either.
  * `Cache-Control: no-store` on everything that carries a user.
+ *
+ * Legacy 977: every route is registered through {@link personRoutes}, so it runs in the person's
+ * acting context and the audit rows these routes write (`user.identity_claimed`,
+ * `principal.user_rebound`, `user.password_changed`) act through `person`, as the same person's
+ * capability calls do.
  */
 
 export type AuthRouteDeps = ResolveCallerDeps;
@@ -246,8 +253,29 @@ function isEnvelope(value: unknown): value is Envelope {
   return typeof value === 'object' && value !== null && 'ok' in value;
 }
 
-export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): void {
-  app.addHook('onRequest', async (request, reply) => {
+type AuthRouteHandler = (request: FastifyRequest, reply: FastifyReply) => Promise<Envelope>;
+
+/**
+ * Legacy 977: the routes below, each run as the person by hand (substrate/audit/acting-context.ts,
+ * its fourth place): whoever signs in, claims a login with their key, binds a key or changes their
+ * own password acts through no agent. The context closes when the route settles. The only way this
+ * file registers a route, so a route added here cannot leave its audit rows without it.
+ */
+function personRoutes(app: FastifyInstance) {
+  const asPerson =
+    (handler: AuthRouteHandler): AuthRouteHandler =>
+    (request, reply) =>
+      runWithActingContext(PERSON_ACTING_CONTEXT, () => handler(request, reply));
+  return {
+    get: (url: string, handler: AuthRouteHandler) => app.get(url, asPerson(handler)),
+    post: (url: string, handler: AuthRouteHandler) => app.post(url, asPerson(handler)),
+    patch: (url: string, handler: AuthRouteHandler) => app.patch(url, asPerson(handler)),
+  };
+}
+
+export function registerAuthRoutes(server: FastifyInstance, deps: AuthRouteDeps): void {
+  const app = personRoutes(server);
+  server.addHook('onRequest', async (request, reply) => {
     if (request.url.startsWith('/api/auth/')) {
       reply.header('Cache-Control', 'no-store');
     }
