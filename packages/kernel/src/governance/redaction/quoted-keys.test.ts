@@ -51,10 +51,22 @@ const HIDDEN: readonly (readonly [string, string])[] = [
 ];
 
 /** Legacy 938's example, a key opened by a plain quote and closed by an escaped one: hidden since
- *  the tail check (stage 1b), from the value after `API_KEY=` to the end of the line. */
+ *  the tail check (stage 1b), from the value after `API_KEY=` to the end of the line. And keys only
+ *  their last run of name characters makes a secret's name, closed by more backslashes than opened
+ *  them: read whole, such a key ends with the extra ones, and `handle` is still read before them
+ *  (review #493 on #1648; main read it there by the second form). */
 const MIXED_QUOTES: readonly (readonly [string, string])[] = [
   [`API_KEY="password\\" = \\"${K}`, `API_KEY=${R}`],
   [`{"body":"\\"token": "${K}\\""}`, `{"body":"\\"token": "${R}"}`],
+  ...[
+    `{"session\\\\handle\\": "${K}"}`,
+    `{"session\\\\handle\\\\": "${K}"}`,
+    `{"session\\\\handle\\\\\\": "${K}"}`,
+    `{\\"session\\\\handle\\\\": \\"${K}\\"}`,
+    `{\\"session\\\\handle\\\\\\": \\"${K}\\"}`,
+    `{\\\\"session\\\\handle\\\\\\": \\\\"${K}\\\\"}`,
+    `payload="{\\"oauth\\/handle\\\\\\":\\"${K}\\"}"`,
+  ].map((text) => [text, text.replace(K, R)] as const),
 ];
 
 /** Keys with escapes that name no secret: their values show. */
@@ -96,6 +108,38 @@ describe('stage 2: a quoted key is read whole, its escapes in it', () => {
     const text = `{"pass\\u0077ord": "${K}"}`;
     expect(scrubSecretValues(text)).toMatchObject({ value: text, redactedValues: 0 });
   });
+
+  it('no quotes around a key whose last run names a secret leave its value showing', () => {
+    // Every pair of quotes from none to three backslashes and a `'`, around keys only their last
+    // run of name characters names (`handle`, which the field rule reads alone) and one the key
+    // whole names, with each separator and value: none of the value shows, the whole text, the
+    // stream cut in the middle and a character at a time alike. Before the review's fix, 810 such
+    // rows of a wider sweep showed the value, every one a key closed by more backslashes than
+    // opened it.
+    const quotes = ['', '"', '\\"', '\\\\"', '\\\\\\"', "'"];
+    const keys = ['session\\\\handle', 'oauth\\/handle', 'HKLM\\\\App\\\\handle', 'db\\\\password'];
+    const shown: string[] = [];
+    for (const prefix of ['{', 'API_KEY=']) {
+      for (const open of quotes) {
+        for (const close of quotes) {
+          for (const key of keys) {
+            for (const sep of [': ', ':', ' = ', '=', ' => ']) {
+              for (const value of [`"${K}"`, `\\"${K}\\"`, K]) {
+                const text = `${prefix}${open}${key}${close}${sep}${value} next`;
+                const whole = scrubSecretValues(text).value;
+                const mid = Math.floor(text.length / 2);
+                const cut = streamed([text.slice(0, mid), text.slice(mid)]);
+                if (whole.includes(K) || cut !== whole || streamed([...text]) !== whole) {
+                  shown.push(text);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(shown).toEqual([]);
+  }, 60_000);
 
   it.each(SHOWN)('names no secret: %s', (text) => {
     expect(scrubSecretValues(text)).toMatchObject({ value: text, redactedValues: 0 });

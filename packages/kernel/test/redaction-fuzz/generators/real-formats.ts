@@ -397,12 +397,21 @@ function spelledKeysDoc(r: Rng, pretty: boolean): Doc {
   return doc;
 }
 
+/** Keys only their last run of name characters makes a secret's name: `handle`, which the field
+ *  rule reads alone, after a path or a word (`harness.test.ts`). Where their quotes do not match,
+ *  main read such a key by that run, and so must the tail check (review #493 on #1648). */
+export const LAST_RUN_KEYS = ['session\\handle', 'oauth/handle', 'HKLM\\App\\handle'];
+
+/** What `mixedQuotes` names its secret with: the value rules' names, and `LAST_RUN_KEYS` as a JSON
+ *  string writes them, `/` as `\/`. */
+const MIXED_QUOTE_KEYS = [...SECRET_NAMES, ...LAST_RUN_KEYS.map((key) => encodedKey(key, true))];
+
 /** A key whose quotes do not match (legacy 938): opened by a `"` and closed by a `\"`, as text
  *  pasted together from an outer string and the JSON inside it writes one, or the other way. */
 function mixedQuotes(r: Rng): Row {
   const doc = new Doc();
   doc.add(pick(r, ['API_KEY=', 'payload=', 'msg: ', 'echo ', '']));
-  const name = pick(r, SECRET_NAMES);
+  const name = pick(r, MIXED_QUOTE_KEYS);
   const sep = pick(r, [': ', ':', ' = ', '=']);
   const value = secretValue(r, pick(r, ['word', 'symbols'] as const));
   if (r() < 0.5) doc.add(`"${name}\\"${sep}\\"`).secret(value).add('\\"');

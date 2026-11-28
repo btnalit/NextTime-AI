@@ -48,6 +48,8 @@ const MASKS_AFTER_MAX = 4;
  *     `\uXXXX`), and each of them inside a string, its escapes written once more. The second form
  *     read only the key's last run of name characters (`v2`); `isSecretName` reads the key and that
  *     run. It never spans a pair: a pair has a quote, a blank, `:` or `=` between its key's quotes.
+ *     A key closed by more backslashes than opened it reads the extra ones as its own last
+ *     characters, and that run is read before them (`LAST_NAME_IN_KEY`).
  *  Linear: a name starts only where no name character stands before it, and is matched as one run
  *  before what follows it is tried. */
 const NAME =
@@ -186,10 +188,13 @@ export function namesASecretInText(name: string): boolean {
   return namesASecretValue(name) || namesASecretField(name);
 }
 
-/** The last run of name characters in a key `NAME`'s third form read whole: what its second form
- *  read as the key's name before. `session\\handle` stays a name by `handle`, which the field rule
- *  reads alone, though it reads neither `session_handle` nor the key whole. */
-const LAST_NAME_IN_KEY = /(?<![A-Za-z0-9_.-])[A-Za-z][A-Za-z0-9_.-]{0,127}$/;
+/** The last run of name characters in a key `NAME`'s third form read whole, before any
+ *  backslashes that end it: what its second form read as the key's name before. `session\\handle`
+ *  stays a name by `handle`, which the field rule reads alone, though it reads neither
+ *  `session_handle` nor the key whole. A key closed by more backslashes than opened it (legacy
+ *  938: `"session\\handle\": …`) ends with the extra ones, `\8` matching only the opening's: the
+ *  run before them is the name the second form read at `handle\"` (review #493 on #1648). */
+const LAST_NAME_IN_KEY = /(?<![A-Za-z0-9_.-])[A-Za-z][A-Za-z0-9_.-]{0,127}(?=\\*$)/;
 
 function isSecretName(match: RegExpExecArray): boolean {
   if (match[1] !== undefined) return namesASecretInText(match[2] ?? '');

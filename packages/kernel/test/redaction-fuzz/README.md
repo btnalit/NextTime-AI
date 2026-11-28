@@ -98,7 +98,7 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline   # 重
 | `kernel/` | 内核席位评审 #1593–#1600 时的 kvgen4、7、8、9、10（从 Python 移植：同样的表与形状，不是同样的行） |
 | `long/` | 内核席位评审 #1619 要的长行：行首前缀长于 8 个字符（带引号与不带），值长到 L（3,584）附近、扣留上限（4,096）附近和更长，带引号与不带；PEM 私钥（换行、CRLF、字符串里的 `\n`）。一行流式读一遍要一两秒，每个种子只读 6 行、8 行 |
 | `stored/` | 同一评审要的「以前版本会写下的形式」：遗留 916、918 拆开的 `\"…\"` 值（`API_TOKEN=[redacted]"<值>\"`，`repairSplitQuotedMasks` 修的那种），遗留 950 的遮罩后面紧跟文本（`password="[redacted]"<值>` 及各种引号）；`stored/records-…` 是遗留 967 之前截断的工具结果，按工具调用记录读（凭据席位评审 #1629，上文「工具调用记录」）；`stored/records-open-control` 是本身不是合法 JSON、字符串里有原样控制字符的工具结果（凭据席位评审 #1631） |
-| `formats/` | 真实格式语料第一批：`.env`、YAML、INI、JSON、JSON 写在字符串里、shell 赋值与 `--flag`、PHP 与 Ruby 的 `=>`，名字都是值规则认得的；`formats/field-names` 每行从这七种里挑一种，名字换成只有字段规则认得的（`passphrase`、`password_confirmation`、`secret_key_base` 等，设计 §7 阶段 2 第一项）；`formats/key-spellings` 是 JSON 的键照编码器的写法带着转义（路径的 `\/`、Windows 路径与注册表键的 `\\`、名字后面的 `\\v2`、非 ASCII 的 `\uXXXX`，写在字符串里时再转义一层）和引号不配对的键（`"token\":`、`\"token":`），遗留 938、943 |
+| `formats/` | 真实格式语料第一批：`.env`、YAML、INI、JSON、JSON 写在字符串里、shell 赋值与 `--flag`、PHP 与 Ruby 的 `=>`，名字都是值规则认得的；`formats/field-names` 每行从这七种里挑一种，名字换成只有字段规则认得的（`passphrase`、`password_confirmation`、`secret_key_base` 等，设计 §7 阶段 2 第一项）；`formats/key-spellings` 是 JSON 的键照编码器的写法带着转义（路径的 `\/`、Windows 路径与注册表键的 `\\`、名字后面的 `\\v2`、非 ASCII 的 `\uXXXX`，写在字符串里时再转义一层）和引号不配对的键（`"token\":`、`\"token":`；也有只靠最后一段名字认的 `session\\handle\":` 一类），遗留 938、943 |
 
 随机数是 mulberry32，按种子；比较前去重，报告里的行数是去重后的。真实格式里的值是运行时随机生成的，不在文件里。
 
@@ -154,6 +154,7 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline    # �
 | `json-open-string-cut-at-any-control` | 没收尾的字符串在任何原样控制字符处分开读（撤掉凭据席位评审 #1631 的修复） | 整段，即这次检出存下的记录（`stored/records-open-control`） |
 | `tail-bare-names-value-rule-only` | 尾部检查认不带引号的名字又只用值规则（撤掉阶段 2 第一项的 `namesASecretInText`） | 整段（`formats/field-names`） |
 | `tail-quoted-key-last-run-only` | 尾部检查读整个带引号的键时，又只认它最后一段名字字符（撤掉阶段 2 第二项对键整个的判断） | 整段（`formats/key-spellings`） |
+| `tail-key-last-run-at-end` | 键的收尾引号前反斜杠比开头多时，键末尾多出的反斜杠前那段名字又认不出（撤掉内核席位评审 #1648 的修复） | 整段（`formats/key-spellings`） |
 
 阶段 1b 去掉了 `stream-quote-blanks-not-held`（流不再扣住引号后面的空白）：尾部检查进了实时流以后，这一处扣住不再改变输出。
 打上它，验收照样通过；定向探针把引号、空白、分隔符、值和前面没收尾的值组合成 34,560 行，在每个切点比流与整段，

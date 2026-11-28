@@ -2,8 +2,8 @@ diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/ke
 index 6734b747..3eb1ba4b 100644
 --- a/packages/kernel/src/substrate/redaction/tail-check.ts
 +++ b/packages/kernel/src/substrate/redaction/tail-check.ts
-@@ -192,9 +192,13 @@ export function namesASecretInText(name: string): boolean {
- const LAST_NAME_IN_KEY = /(?<![A-Za-z0-9_.-])[A-Za-z][A-Za-z0-9_.-]{0,127}$/;
+@@ -197,9 +197,13 @@ export function namesASecretInText(name: string): boolean {
+ const LAST_NAME_IN_KEY = /(?<![A-Za-z0-9_.-])[A-Za-z][A-Za-z0-9_.-]{0,127}(?=\\*$)/;
  
  function isSecretName(match: RegExpExecArray): boolean {
 -  if (match[1] !== undefined) return namesASecretInText(match[2] ?? '');

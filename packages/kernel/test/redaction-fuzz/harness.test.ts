@@ -6,7 +6,12 @@ import {
   namesASecretValue,
 } from '../../src/substrate/redaction/secret-values.js';
 import { CORPUS, GENERATORS } from './generators/index.js';
-import { FIELD_RULE_NAMES, KEY_SPELLINGS, SECRET_NAMES } from './generators/real-formats.js';
+import {
+  FIELD_RULE_NAMES,
+  KEY_SPELLINGS,
+  LAST_RUN_KEYS,
+  SECRET_NAMES,
+} from './generators/real-formats.js';
 import {
   DENSE_STEP_MAX,
   MASK,
@@ -565,6 +570,14 @@ describe('the real-format corpus', () => {
           expect(namesASecretField(key), key).toBe(true);
         }
       }
+    }
+  });
+
+  it('formats/key-spellings: keys only their last run of name characters, read alone, names', () => {
+    for (const key of LAST_RUN_KEYS) {
+      const last = /[A-Za-z][A-Za-z0-9_.-]*$/.exec(key)?.[0] ?? '';
+      expect(namesASecretField(key) || namesASecretValue(key), key).toBe(false);
+      expect(namesASecretField(last), `${key}: ${last}`).toBe(true);
     }
   });
 });
