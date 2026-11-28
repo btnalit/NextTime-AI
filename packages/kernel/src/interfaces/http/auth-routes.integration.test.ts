@@ -8,7 +8,12 @@ import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { type PoolLike, createPool, withWorkspace } from '../../adapters/db/pool.js';
-import { withAdminClient } from '../../application/gateway/auth.js';
+import {
+  RETIRED_API_KEY_MESSAGE,
+  generateApiKey,
+  hashApiKey,
+  withAdminClient,
+} from '../../application/gateway/auth.js';
 import {
   CONSOLE_SESSION_COOKIE,
   LOGIN_MAX_FAILURES,
@@ -40,6 +45,19 @@ const KERNEL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const MIGRATIONS_DIR = path.join(KERNEL_ROOT, 'migrations');
 
 const CSRF_HEADERS = { 'x-requested-with': 'nexttime', 'content-type': 'application/json' };
+
+/** Legacy 906: gives `principalId` a key of the shape minted before the `ntk_` prefix (the bare 43
+ *  characters) in place of its own, and returns it. */
+async function giveKeyMintedBeforeThePrefix(pool: PoolLike, principalId: string): Promise<string> {
+  const oldKey = generateApiKey().slice('ntk_'.length);
+  await withAdminClient(pool, (client) =>
+    client.query('update principals set api_key_hash = $1 where id = $2', [
+      hashApiKey(oldKey),
+      principalId,
+    ]),
+  );
+  return oldKey;
+}
 
 /** The shared pool, except that every statement starting with `failingSql` rejects — a simulated
  *  database fault in exactly one step of a route (R-15). */
@@ -297,6 +315,39 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       // Legacy 725: only an active membership of the caller's in that workspace clashes; a removed
       // one stops belonging to the caller and the bound key's membership takes its place.
+      it('legacy 906: a person’s key minted before the ntk_ prefix → 401 invalid_api_key, the membership stays where it was', async () => {
+        const created = await createWorkspace(
+          pool,
+          `auth-routes-bind-old-${randomUUID()}`,
+          'Owner',
+        );
+        const formerUser = await findUserByLogin(pool, created.ownerLogin);
+        if (!formerUser) throw new Error('createWorkspace linked no user');
+        const oldKey = await giveKeyMintedBeforeThePrefix(pool, created.ownerPrincipalId);
+        const login = `bind-old-${randomUUID().slice(0, 8)}`;
+        await createUser(pool, { login, displayName: 'Bind Old', password });
+        const app = appWithKeys();
+        const cookie = await loginAs(app, login, password);
+
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/auth/bind-api-key',
+          headers: { ...CSRF_HEADERS, cookie: `${CONSOLE_SESSION_COOKIE}=${cookie}` },
+          payload: { apiKey: oldKey },
+        });
+        expect(response.statusCode).toBe(401);
+        expect(response.json()).toEqual({
+          ok: false,
+          error: { code: 'invalid_api_key', message: RETIRED_API_KEY_MESSAGE },
+        });
+        const owner = await withAdminClient(pool, (client) =>
+          client.query<{ user_id: string | null }>('select user_id from principals where id = $1', [
+            created.ownerPrincipalId,
+          ]),
+        );
+        expect(owner.rows[0]?.user_id).toBe(formerUser.id);
+      });
+
       it('a removed membership of the caller’s there no longer blocks the bind; an active one does (already_member)', async () => {
         const login = `bind-back-${randomUUID().slice(0, 8)}`;
         const caller = await createUser(pool, { login, displayName: 'Bind Back', password });
@@ -872,6 +923,30 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(response.json()).toMatchObject({ ok: false, error: { code: 'unauthorized' } });
       });
 
+      it('legacy 906: an API key minted before the ntk_ prefix → 401, and the identity behind it stays unclaimed', async () => {
+        const added = await addPrincipal(
+          pool,
+          workspaceId,
+          `Claim Old ${randomUUID().slice(0, 8)}`,
+        );
+        const oldKey = await giveKeyMintedBeforeThePrefix(pool, added.principalId);
+        const login = `claim-old-${randomUUID().slice(0, 8)}`;
+        const app = appWithKeys();
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/auth/claim',
+          headers: { ...CSRF_HEADERS, authorization: `Bearer ${oldKey}` },
+          payload: { login, displayName: 'Old Key', password },
+        });
+        expect(response.statusCode).toBe(401);
+        expect(response.json()).toEqual({
+          ok: false,
+          error: { code: 'unauthorized', message: RETIRED_API_KEY_MESSAGE },
+        });
+        expect(response.headers['set-cookie']).toBeUndefined();
+        expect(await findUserByLogin(pool, login)).toBeNull();
+      });
+
       it('a cookie with no Authorization header → 401 (the API key is the proof of identity, not the cookie)', async () => {
         const apiKey = await freshClaimableApiKey();
         const login = `claim-cookieonly-${randomUUID().slice(0, 8)}`;
@@ -1084,6 +1159,46 @@ describe.runIf(DATABASE_URL !== undefined)(
           payload: {},
         });
         expect(response.statusCode).toBe(200);
+      });
+
+      it('legacy 906: a service account’s key minted before the ntk_ prefix → 401 unauthorized, saying why', async () => {
+        const created = await createWorkspace(pool, `auth-routes-old-svc-${randomUUID()}`, 'Owner');
+        const service = await withAdminClient(pool, async (client) => {
+          const id = randomUUID();
+          await client.query(
+            `insert into principals (workspace_id, id, kind, role, display_name)
+             values ($1, $2, 'service', 'member', 'Old integration')`,
+            [created.workspaceId, id],
+          );
+          return id;
+        });
+        const oldKey = await giveKeyMintedBeforeThePrefix(pool, service);
+        const app = appWithKeys();
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/cap/list_chats',
+          headers: { authorization: `Bearer ${oldKey}`, 'content-type': 'application/json' },
+          payload: {},
+        });
+        expect(response.statusCode).toBe(401);
+        expect(response.json()).toEqual({
+          ok: false,
+          error: { code: 'unauthorized', message: RETIRED_API_KEY_MESSAGE },
+        });
+        // A key that was never issued, of any other shape, is told nothing more.
+        const unknown = await app.inject({
+          method: 'POST',
+          url: '/api/cap/list_chats',
+          headers: {
+            authorization: `Bearer ${generateApiKey()}`,
+            'content-type': 'application/json',
+          },
+          payload: {},
+        });
+        expect(unknown.statusCode).toBe(401);
+        expect(unknown.json()).toMatchObject({
+          error: { code: 'unauthorized', message: 'unauthorized' },
+        });
       });
     });
 

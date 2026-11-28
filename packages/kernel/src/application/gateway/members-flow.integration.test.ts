@@ -16,7 +16,7 @@ import { registerGatekeeper } from '../../governance/gatekeepers/index.js';
 import { queryAudit } from '../../substrate/audit/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { createUser } from '../identity/index.js';
-import { authenticateHuman, hashApiKey, withAdminClient } from './auth.js';
+import { authenticateHuman, generateApiKey, hashApiKey, withAdminClient } from './auth.js';
 import { ForbiddenError } from './authorize.js';
 import { dispatchCapability } from './dispatch.js';
 import { setGatekeeperReadHandlerDeps } from './gatekeeper-read-handlers.js';
@@ -535,7 +535,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     it('rotate_api_key never mints a key for a person (D-25): refused self-service and for an owner, the legacy key untouched', async () => {
-      const oldKey = `key-${randomUUID()}`;
+      const oldKey = generateApiKey();
       const memberId = await adminInsertPrincipal(workspaceId, 'member', 'Carol', 'human', oldKey);
       const memberCaller = humanCaller(workspaceId, memberId, 'member');
       const owner = humanCaller(workspaceId, ownerId, 'owner');
@@ -558,7 +558,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     it('rotate_api_key: a non-owner cannot rotate another principal’s key (403)', async () => {
-      const key1 = `key-${randomUUID()}`;
+      const key1 = generateApiKey();
       const member1 = await adminInsertPrincipal(workspaceId, 'member', 'Dan', 'human', key1);
       const member2 = await adminInsertPrincipal(workspaceId, 'member', 'Eve', 'human');
       const member1Caller = humanCaller(workspaceId, member1, 'member');
@@ -604,7 +604,7 @@ describe.runIf(DATABASE_URL !== undefined)(
 
     it('rotate_api_key/set_principal_role/disable_principal refuse an agent or an internal service principal (R-06: platform_managed), changing nothing', async () => {
       const agentId = await adminInsertPrincipal(workspaceId, 'member', 'Agent X', 'agent');
-      const internalKey = `key-${randomUUID()}`;
+      const internalKey = generateApiKey();
       const internalId = await adminInsertPrincipal(
         workspaceId,
         'member',
@@ -883,7 +883,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     it('rotate_api_key: a service key rotating itself is not kicked off its own socket (R-06)', async () => {
-      const key = `key-${randomUUID()}`;
+      const key = generateApiKey();
       const serviceId = await adminInsertPrincipal(
         workspaceId,
         'member',
@@ -920,7 +920,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     it('disable_principal: 401 on the old API key, the entry Handle revoked, and refuses self-disable', async () => {
-      const key = `key-${randomUUID()}`;
+      const key = generateApiKey();
       const targetId = await adminInsertPrincipal(workspaceId, 'member', 'Frank', 'human', key);
       const keyPair = await generateKeyPair(HANDLE_SIGNING_ALG, {
         crv: 'Ed25519',
@@ -1196,7 +1196,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         'builder',
         'CI builder key',
         'service',
-        `key-${randomUUID()}`,
+        generateApiKey(),
       );
       const keyPair = await generateKeyPair(HANDLE_SIGNING_ALG, {
         crv: 'Ed25519',
@@ -1307,7 +1307,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         'owner',
         'CI owner',
         'service',
-        `key-${randomUUID()}`,
+        generateApiKey(),
       );
       const asService = humanCaller(ws, serviceOwnerId, 'owner', 'service');
       const asPerson = humanCaller(ws, personId, 'owner');

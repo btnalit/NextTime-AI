@@ -124,11 +124,55 @@ const API_KEY_BYTES = 32;
  * `ntk_` and 32 random bytes in base64url, 47 characters (legacy 906): the prefix is what every
  * redaction recognises it by (substrate/redaction `PREFIXED_PLATFORM_KEY`), so a key pasted
  * anywhere is hidden without hiding the digests and public keys that share its 43-character tail.
- * Keys minted before the prefix keep authenticating — only their hash is stored, and a lookup by
- * hash does not care what the key looks like.
+ * Only a key of this shape authenticates ({@link isPlatformApiKeyShape}): one minted before the
+ * prefix — the bare 43 characters, which no redaction hides any more — resolves to no Principal.
  */
 export function generateApiKey(): string {
   return `${PLATFORM_API_KEY_PREFIX}${randomBytes(API_KEY_BYTES).toString('base64url')}`;
+}
+
+/** {@link generateApiKey}'s shape: the prefix, then 32 bytes in base64url without padding. */
+const PLATFORM_API_KEY_SHAPE = new RegExp(
+  `^${PLATFORM_API_KEY_PREFIX}[A-Za-z0-9_-]{${Math.ceil((API_KEY_BYTES * 4) / 3)}}$`,
+);
+
+/**
+ * Whether `rawApiKey` has the shape of a key the kernel mints now ({@link generateApiKey}). The
+ * one check every raw key passes before it is looked up ({@link lookupPrincipalByApiKey}): a key
+ * minted before the `ntk_` prefix (legacy 906) never authenticates, on any route — a key of that
+ * shape pasted into a chat or a note is no longer hidden (release.md §3.230), so it must not be
+ * worth anything to whoever reads it. Only the hash of a key is stored, so this cannot be told
+ * from the database; it is told from the key presented. Every key this accepts is one the
+ * redaction hides wherever it is pasted (`PREFIXED_PLATFORM_KEY`; auth.test.ts pins both).
+ */
+export function isPlatformApiKeyShape(rawApiKey: string): boolean {
+  return PLATFORM_API_KEY_SHAPE.test(rawApiKey);
+}
+
+/** A key as the kernel minted it before the `ntk_` prefix: the bare 32 bytes in base64url. */
+const RETIRED_API_KEY_SHAPE = /^[A-Za-z0-9_-]{43}$/;
+
+/**
+ * Whether `token` has the shape of a key minted before the `ntk_` prefix — never a Handle (a
+ * compact JWT has two dots). Only to tell its holder why it was refused
+ * ({@link RETIRED_API_KEY_MESSAGE}); it is never looked up, whether or not it was ever issued.
+ */
+export function isRetiredApiKeyShape(token: string): boolean {
+  return RETIRED_API_KEY_SHAPE.test(token);
+}
+
+/** What a caller presenting a key of the retired shape is told: the shape says nothing secret, and
+ *  an integration that stopped working after an upgrade says why in its own log. */
+export const RETIRED_API_KEY_MESSAGE =
+  "API keys issued before the ntk_ prefix no longer work: a workspace owner rotates a service account's key; a person signs in with a password (a platform administrator can reset it)";
+
+/** The cause of the bearer channel's 401 for a key of the retired shape ({@link
+ *  isRetiredApiKeyShape}), so the route answers {@link RETIRED_API_KEY_MESSAGE}. */
+export class RetiredApiKeyFormat extends Error {
+  constructor() {
+    super('API key issued before the ntk_ prefix');
+    this.name = 'RetiredApiKeyFormat';
+  }
 }
 
 /**
@@ -146,14 +190,30 @@ export function withAdminClient<T>(
 }
 
 /**
+ * Looks up the Principal a raw API key is issued to. `null`, with no query, for a key not of the
+ * shape the kernel mints ({@link isPlatformApiKeyShape}: one minted before the `ntk_` prefix);
+ * otherwise the lookup of its hash ({@link lookupPrincipalByApiKeyHash}). The one way a raw key
+ * becomes a Principal — the bearer channel ({@link authenticateHuman}) and the console's
+ * bind-an-API-key route both come here — so no route can resolve a key without the shape check.
+ */
+export async function lookupPrincipalByApiKey(
+  pool: PoolLike,
+  rawApiKey: string,
+): Promise<PrincipalRow | null> {
+  if (!isPlatformApiKeyShape(rawApiKey)) return null;
+  return lookupPrincipalByApiKeyHash(pool, hashApiKey(rawApiKey));
+}
+
+/**
  * Looks up a Principal by the sha256 hash of its API key. `null` if no such key is registered —
  * or (S3.11 `disable_principal`) if it is registered but `disabled_at is not null`: a disabled
  * Principal's key must stop authenticating immediately, and this is the one place the human
- * channel resolves a raw key to a Principal, so excluding it here (rather than checking
+ * channel resolves a key to a Principal, so excluding it here (rather than checking
  * `disabledAt` after the fact) closes the path with no separate post-hoc check a caller could
- * forget.
+ * forget. Not exported: a hash says nothing of the key's shape, so a raw key reaches this only
+ * through {@link lookupPrincipalByApiKey}.
  */
-export async function lookupPrincipalByApiKeyHash(
+async function lookupPrincipalByApiKeyHash(
   pool: PoolLike,
   apiKeyHash: string,
 ): Promise<PrincipalRow | null> {
@@ -262,18 +322,20 @@ export async function createOrReuseWebSession(
 }
 
 /**
- * The human channel: hashes `rawApiKey`, looks up its Principal (admin path), then creates/reuses
- * its `web` Session inside a normal `withWorkspace()` transaction. Returns `null` — never throws
- * — when no Principal has this key, so the caller (resolve-caller.ts) can fall through to the
- * Handle channel before deciding the whole Bearer token is unauthenticated.
+ * The human channel: looks up the Principal `rawApiKey` is issued to ({@link
+ * lookupPrincipalByApiKey}, admin path), then creates/reuses its `web` Session inside a normal
+ * `withWorkspace()` transaction. Returns `null` — never throws — when no Principal has this key,
+ * or the token is not of a key's shape (a Handle JWT, a key minted before the `ntk_` prefix), so
+ * the caller (resolve-caller.ts) can fall through to the Handle channel before deciding the whole
+ * Bearer token is unauthenticated.
  */
 export async function authenticateHuman(
   pool: PoolLike,
   rawApiKey: string,
 ): Promise<AuthenticatedApiKeyHuman | null> {
-  const apiKeyHash = hashApiKey(rawApiKey);
-  const principal = await lookupPrincipalByApiKeyHash(pool, apiKeyHash);
+  const principal = await lookupPrincipalByApiKey(pool, rawApiKey);
   if (!principal) return null;
+  const apiKeyHash = hashApiKey(rawApiKey);
 
   const session = await withWorkspace(
     pool,

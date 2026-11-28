@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import type { PoolLike } from '../../adapters/db/pool.js';
-import { hashApiKey } from '../../application/gateway/index.js';
+import { generateApiKey, hashApiKey } from '../../application/gateway/index.js';
 import {
   CONSOLE_SESSION_COOKIE,
   WORKSPACE_COOKIE,
@@ -128,7 +128,7 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       workspaceId = await adminInsertWorkspace('explorer-contract-test-workspace');
       otherWorkspaceId = await adminInsertWorkspace('explorer-contract-test-other-workspace');
-      ownerApiKey = `explorer-owner-key-${randomUUID()}`;
+      ownerApiKey = generateApiKey();
       ownerId = await adminInsertPrincipalWithKey({
         workspaceId,
         role: 'owner',
@@ -361,7 +361,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     it('a valid key from a different workspace never sees this workspace’s objects (workspace isolation)', async () => {
-      const otherApiKey = `explorer-other-key-${randomUUID()}`;
+      const otherApiKey = generateApiKey();
       await adminInsertPrincipalWithKey({
         workspaceId: otherWorkspaceId,
         role: 'owner',

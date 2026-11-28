@@ -11,7 +11,7 @@ import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import type { PoolLike } from '../../adapters/db/pool.js';
 import { publishPrincipalPushEvent } from '../../application/chat/index.js';
-import { dispatchCapability, hashApiKey } from '../../application/gateway/index.js';
+import { dispatchCapability, generateApiKey, hashApiKey } from '../../application/gateway/index.js';
 import { CONSOLE_SESSION_COOKIE, createUser } from '../../application/identity/index.js';
 import { HANDLE_SIGNING_ALG, issueHandle } from '../../governance/capability/index.js';
 import { createBackgroundServices, createServer } from '../../index.js';
@@ -199,7 +199,7 @@ describe('originMatchesHost (unit)', () => {
 // makes, so this block needs no DATABASE_URL and always runs.
 // -------------------------------------------------------------------------------------------
 
-const PREAUTH_API_KEY = 'preauth-limits-test-key';
+const PREAUTH_API_KEY = generateApiKey();
 const PREAUTH_WORKSPACE_ID = randomUUID();
 const PREAUTH_PRINCIPAL_ID = randomUUID();
 
@@ -657,7 +657,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       pool = createPool();
       await runMigrations(pool, MIGRATIONS_DIR);
       workspaceId = await adminInsertWorkspace('ws-server-test-workspace');
-      ownerApiKey = `owner-key-${randomUUID()}`;
+      ownerApiKey = generateApiKey();
       ownerId = await adminInsertPrincipalWithKey(ownerApiKey);
 
       app = createServer({ pool });
@@ -1352,7 +1352,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     it('a push for a different principal never reaches this connection', async () => {
-      const otherApiKey = `other-key-${randomUUID()}`;
+      const otherApiKey = generateApiKey();
       const otherId = await adminInsertPrincipalWithKey(otherApiKey);
       const client = await WsRpcClient.connect(wsUrl, { authorization: `Bearer ${ownerApiKey}` });
       // Same reason as the previous test: wait for a real round-trip so the push subscription is
@@ -1506,7 +1506,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         const address = await revApp.listen({ port: 0, host: '127.0.0.1' });
         revWsUrl = `${address.replace('http://', 'ws://')}/ws`;
         revWorkspaceId = await adminInsertWorkspace('ws-server-test-revocation-workspace');
-        revOwnerKey = `rev-owner-key-${randomUUID()}`;
+        revOwnerKey = generateApiKey();
         await insertMember({ apiKey: revOwnerKey, role: 'owner' });
       });
 
@@ -1515,7 +1515,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
 
       it('a member disabled behind the socket’s back: the next call is refused (UNAUTHORIZED) and the socket closes', async () => {
-        const memberKey = `rev-member-key-${randomUUID()}`;
+        const memberKey = generateApiKey();
         const memberId = await insertMember({ apiKey: memberKey });
         const client = await apiKeySocket(memberKey);
 
@@ -1563,7 +1563,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
 
       it('disable_principal closes the member’s open socket at once; the owner’s own socket is untouched', async () => {
-        const memberKey = `rev-member-key-${randomUUID()}`;
+        const memberKey = generateApiKey();
         const memberId = await insertMember({ apiKey: memberKey });
         const memberClient = await apiKeySocket(memberKey);
         const ownerClient = await apiKeySocket(revOwnerKey);
@@ -1702,7 +1702,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       it('R-12: reset_user_password also closes an API-key socket of the user’s membership — the key is cleared', async () => {
         const admin = await newConsoleUser('admin');
         const user = await newConsoleUser();
-        const memberKey = `rev-member-key-${randomUUID()}`;
+        const memberKey = generateApiKey();
         await insertMember({ userId: user.id, apiKey: memberKey });
         const keyClient = await apiKeySocket(memberKey);
 
@@ -1719,7 +1719,7 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       it('R-13: a self-service password change closes the user’s other console sockets and API-key sockets, never its own', async () => {
         const user = await newConsoleUser();
-        const memberKey = `rev-member-key-${randomUUID()}`;
+        const memberKey = generateApiKey();
         await insertMember({ userId: user.id, apiKey: memberKey });
         const makingToken = await loginForCookie(user.login);
         const making = await cookieSocket(makingToken);
@@ -1755,7 +1755,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       it('set_user_status → disabled closes the user’s sockets on every credential, API key included', async () => {
         const admin = await newConsoleUser('admin');
         const user = await newConsoleUser();
-        const memberKey = `rev-member-key-${randomUUID()}`;
+        const memberKey = generateApiKey();
         await insertMember({ userId: user.id, apiKey: memberKey });
         const cookieClient = await cookieSocket(await loginForCookie(user.login));
         const keyClient = await apiKeySocket(memberKey);

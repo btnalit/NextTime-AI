@@ -63,9 +63,16 @@ import {
   PrincipalOperationRefusedError,
   SupersedeIdentityMismatchError,
   WorkerResultValidationError,
+  generateApiKey,
   hashApiKey,
 } from '../../application/gateway/index.js';
-import { OperationDisabledError, UnknownOperationError } from '../../application/gateway/index.js';
+import {
+  OperationDisabledError,
+  RETIRED_API_KEY_MESSAGE,
+  RetiredApiKeyFormat,
+  UnauthorizedError,
+  UnknownOperationError,
+} from '../../application/gateway/index.js';
 import { NameTooLongError } from '../../application/gateway/name-length.js';
 import {
   GoalPlanValidationError,
@@ -134,6 +141,21 @@ const neverConnectPool: PoolLike = {
     throw new Error('should not touch the database for this request');
   },
 };
+
+describe('mapCapabilityError — legacy 906: a key minted before the ntk_ prefix (unit)', () => {
+  it('says why, still as unauthorized; any other refused credential is told nothing more', () => {
+    expect(
+      mapCapabilityError(
+        new UnauthorizedError('invalid credentials', { cause: new RetiredApiKeyFormat() }),
+      ),
+    ).toEqual({ status: 401, code: 'unauthorized', message: RETIRED_API_KEY_MESSAGE });
+    expect(
+      mapCapabilityError(
+        new UnauthorizedError('invalid credentials', { cause: new Error('bad jwt') }),
+      ),
+    ).toEqual({ status: 401, code: 'unauthorized', message: 'unauthorized' });
+  });
+});
 
 describe('mapCapabilityError — S10 E3-1b fixture gate in use (unit)', () => {
   it('names the cases still using the gate in details, beside the 409 code', () => {
@@ -1255,8 +1277,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       pool = createPool();
       await runMigrations(pool, MIGRATIONS_DIR);
       workspaceId = await adminInsertWorkspace('http-capability-route-test-workspace');
-      ownerApiKey = `owner-key-${randomUUID()}`;
-      memberApiKey = `member-key-${randomUUID()}`;
+      ownerApiKey = generateApiKey();
+      memberApiKey = generateApiKey();
       await adminInsertPrincipalWithKey({ role: 'owner', apiKey: ownerApiKey });
       await adminInsertPrincipalWithKey({ role: 'member', apiKey: memberApiKey });
     });
