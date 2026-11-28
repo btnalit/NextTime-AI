@@ -362,13 +362,19 @@ export const KEY_SPELLINGS: readonly ((r: Rng, name: string) => string)[] = [
 ];
 
 /** `key` as a JSON string's characters the way an encoder that escapes `/` (`slash`) and what is
- *  not ASCII writes it. */
+ *  not ASCII writes it: `jsonChars` writes `\`, `"` and control characters as JSON does, then each
+ *  character of that is written once more — what is not printable ASCII as `\uXXXX`, a `/` as `\/`
+ *  when `slash`. A `\/` after a `\\` decodes to `\` and `/`, as it should. */
 const encodedKey = (key: string, slash: boolean): string => {
-  const chars = jsonChars(key).replace(
-    /[^ -~]/g,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  );
-  return slash ? chars.replace(/\//g, '\\/') : chars;
+  const chars = jsonChars(key);
+  let encoded = '';
+  for (let at = 0; at < chars.length; at += 1) {
+    const code = chars.charCodeAt(at);
+    if (code < 0x20 || code > 0x7e) encoded += `\\u${code.toString(16).padStart(4, '0')}`;
+    else if (slash && code === 0x2f) encoded += '\\/';
+    else encoded += chars.charAt(at);
+  }
+  return encoded;
 };
 
 /** A JSON object, written as `jsonDoc` writes one, whose secrets' keys are spelled with
