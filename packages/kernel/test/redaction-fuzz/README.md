@@ -153,11 +153,14 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline    # �
 | `json-open-value-at-the-cut-kept` | 截点处开引号的值不再遮到截点（`openValueAtTheCut` 什么都不找） | `rec` 的 left（`stored/records-cut-in-value`） |
 | `json-open-string-cut-at-any-control` | 没收尾的字符串在任何原样控制字符处分开读（撤掉凭据席位评审 #1631 的修复） | 整段，即这次检出存下的记录（`stored/records-open-control`） |
 | `tail-bare-names-value-rule-only` | 尾部检查认不带引号的名字又只用值规则（撤掉阶段 2 第一项的 `namesASecretInText`） | 整段（`formats/field-names`） |
-| `stream-bare-name-not-held` | 流扣留不带引号的名字又只用值规则 | 实时流或 `str≠w`（`formats/field-names`） |
 
 阶段 1b 去掉了 `stream-quote-blanks-not-held`（流不再扣住引号后面的空白）：尾部检查进了实时流以后，这一处扣住不再改变输出。
 打上它，验收照样通过；定向探针把引号、空白、分隔符、值和前面没收尾的值组合成 34,560 行，在每个切点比流与整段，
 打补丁前后都是 0 行不同。代码留着，按设计 §7 阶段 3 过覆盖核对后再删。
+
+阶段 2 第一项没有给流的扣留加变异：把 `secretNameStart` 认不带引号的名字改回只用值规则（字段规则只认带引号的），验收照样通过。
+定向探针把 15 种前缀、14 个名字、5 种分隔符、5 种值组合成 5,250 行，在每个切点比流与整段：改回以后只有名字紧贴在遮住的 key 后面的 21 行不同
+（key 的词连着名字被字段规则认作名字，遗留 920 的形状），验收不生成这种行。这一处由 `secret-stream.test.ts` 里标着遗留 920 的那条钉住，改回后它的五个名字都失败。
 
 一个补丁要算「验收抓到了」，必须：打上后 `test/redaction-fuzz/tsconfig.json` 类型检查通过、每个测试文件都加载了、
 `harness.test.ts` 通过、至少一个 `acceptance-*.test.ts` 的断言失败。编译不过、文件没加载或 harness 失败记为 broken，
