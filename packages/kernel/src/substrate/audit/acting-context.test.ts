@@ -111,10 +111,17 @@ describe('who sets an acting context (guard)', () => {
 
   // Legacy 977: the sign-in and identity routes register every route through `personRoutes`, never
   // on the Fastify instance itself, so none of them writes its audit rows outside the person's.
+  // The instance is named in three places only — the parameter, `personRoutes(server)` and the
+  // `onRequest` hook — so a route on it under another name (`const s = server`) or in a plugin
+  // (`server.register`) fails here too (review #493 on #1645).
   it('the sign-in and identity routes register every route inside the person’s context', () => {
     const source = readFileSync(path.join(KERNEL_SRC, 'interfaces/http/auth-routes.ts'), 'utf8');
     expect(source).toMatch(/const app = personRoutes\(server\);/);
-    expect(source.match(/\bserver\.(get|post|put|patch|delete|route|all)\(/g)).toBeNull();
+    const rest = source
+      .replace('registerAuthRoutes(server: FastifyInstance,', '')
+      .replace('personRoutes(server)', '')
+      .replace("server.addHook('onRequest',", '');
+    expect(rest.match(/\bserver\b.{0,24}/g)).toBeNull();
     expect(source.match(/\bapp\.(get|post|patch)\('\/api\/auth\//g)?.length).toBeGreaterThanOrEqual(
       7,
     );
