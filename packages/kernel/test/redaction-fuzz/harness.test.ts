@@ -6,7 +6,7 @@ import {
   namesASecretValue,
 } from '../../src/substrate/redaction/secret-values.js';
 import { CORPUS, GENERATORS } from './generators/index.js';
-import { FIELD_RULE_NAMES, SECRET_NAMES } from './generators/real-formats.js';
+import { FIELD_RULE_NAMES, KEY_SPELLINGS, SECRET_NAMES } from './generators/real-formats.js';
 import {
   DENSE_STEP_MAX,
   MASK,
@@ -552,6 +552,19 @@ describe('the real-format corpus', () => {
         expect(namesASecretField(spelling), spelling).toBe(true);
       }
       expect(namesASecretValue(name), name).toBe(false);
+    }
+  });
+
+  it('formats/key-spellings: every key it spells is one the field rule reads, once decoded', () => {
+    const r = mulberry32(7);
+    for (const spell of KEY_SPELLINGS) {
+      for (const name of SECRET_NAMES) {
+        for (let i = 0; i < 8; i += 1) {
+          const key = spell(r, name);
+          expect(key, name).not.toBe(name);
+          expect(namesASecretField(key), key).toBe(true);
+        }
+      }
     }
   });
 });
