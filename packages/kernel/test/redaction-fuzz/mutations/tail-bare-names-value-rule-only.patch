@@ -1,16 +1,20 @@
 diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
-index 098a706..d874763 100644
+index 6734b747..3eb1ba4b 100644
 --- a/packages/kernel/src/substrate/redaction/tail-check.ts
 +++ b/packages/kernel/src/substrate/redaction/tail-check.ts
-@@ -177,7 +177,10 @@ export function namesASecretInText(name: string): boolean {
- }
+@@ -192,9 +192,13 @@ export function namesASecretInText(name: string): boolean {
+ const LAST_NAME_IN_KEY = /(?<![A-Za-z0-9_.-])[A-Za-z][A-Za-z0-9_.-]{0,127}$/;
  
  function isSecretName(match: RegExpExecArray): boolean {
--  return namesASecretInText((match[1] !== undefined ? match[2] : match[5]) ?? '');
+-  if (match[1] !== undefined) return namesASecretInText(match[2] ?? '');
 +  if (match[1] !== undefined) return namesASecretValue(match[2] ?? '');
-+  const name = match[5] ?? '';
-+  const quoted = match[4] !== '' || match[6] !== '';
-+  return namesASecretValue(name) || (quoted && namesASecretField(name));
+   const key = match[9];
+-  if (key === undefined) return namesASecretInText(match[5] ?? '');
++  if (key === undefined) {
++    const name = match[5] ?? '';
++    const quoted = match[4] !== '' || match[6] !== '';
++    return namesASecretValue(name) || (quoted && namesASecretField(name));
++  }
+   const last = LAST_NAME_IN_KEY.exec(key)?.[0];
+   return namesASecretInText(key) || (last !== undefined && namesASecretInText(last));
  }
- 
- /** Whether a secret's name and separator start in `text` from `from` before `before`; `undefined`

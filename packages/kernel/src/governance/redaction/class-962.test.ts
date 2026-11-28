@@ -42,9 +42,11 @@ const EXAMPLES: readonly (readonly [string, string, string, number, number])[] =
   ['941', `token=x,note:""tokenValue"="${K}`, `token=${R}`, 1, 1],
   ['941', `{note: \\"passwordx"="${K}"`, `{note: \\"passwordx"="${R}"`, 1, 0],
   ['941', `"passwordx"="${K}"`, `"passwordx"="${R}"`, 1, 0],
-  // 942: an inner value closed at `\\\"` in a JSON value written inside a string.
+  // 942: an inner value closed at `\\\"` in a JSON value written inside a string. Since stage 2
+  // the tail check reads a quoted key whole (legacies 938, 943), `_password` as well, and the line is
+  // hidden from its value as after `passwordx`.
   ['942', `\\"passwordx\\": \\"a token: x\\\\\\" ${K}\\"`, `\\"passwordx\\": ${R}`, 3, 1],
-  ['942', `\\"_password\\": \\"a API_TOKEN=x\\\\\\" ${K}\\"`, `\\"_password\\": \\"${R}`, 3, 1],
+  ['942', `\\"_password\\": \\"a API_TOKEN=x\\\\\\" ${K}\\"`, `\\"_password\\": ${R}`, 3, 1],
   // 949: text against the closing quote, with a quote in it, starting with a quote or a
   // backslash, or ending like a key.
   ['949', `token='a'b'${K}`, `token=${R}`, 1, 1],

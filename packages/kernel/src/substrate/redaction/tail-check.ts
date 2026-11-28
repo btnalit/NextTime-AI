@@ -36,16 +36,26 @@ export const TAIL_VALUE_MAX_CHARS = 3_584;
  *  write one they read on past its quote) before the next text is taken for what follows it. */
 const MASKS_AFTER_MAX = 4;
 
-/** A name and its separator: a `--flag` and `=` or blanks; or a name, quoted on either side or
- *  not (`\"`, up to seven backslashes), up to eight blanks, `=>`, `:=`, `:` or `=`, up to eight
- *  blanks. Linear: a name starts only where no name character stands before it, and is matched
- *  as one run before what follows it is tried. */
+/** A name and its separator, in one of three forms:
+ *   - a `--flag` and `=` or blanks;
+ *   - a name, quoted on either side or not (`\"`, up to seven backslashes), up to eight blanks,
+ *     `=>`, `:=`, `:` or `=`, up to eight blanks;
+ *   - where the second does not read a name right inside a key's quotes, the key whole: in quotes
+ *     of the same backslashes on both sides, up to 128 characters with no quote, blank, `:` or `=`
+ *     in them, then the separator as above. That is how an encoder writes a key with more in it
+ *     than a name (redaction stage 2, legacies 938 and 943): `"db_password\\v2"` (a `\`),
+ *     `"oauth\/token"` (PHP writes `/` as `\/`), `"token\uff08\u65e7\uff09"` (what is not ASCII as
+ *     `\uXXXX`), and each of them inside a string, its escapes written once more. The second form
+ *     read only the key's last run of name characters (`v2`); `isSecretName` reads the key and that
+ *     run. It never spans a pair: a pair has a quote, a blank, `:` or `=` between its key's quotes.
+ *  Linear: a name starts only where no name character stands before it, and is matched as one run
+ *  before what follows it is tried. */
 const NAME =
-  /(?<![A-Za-z0-9_.-])(?:(--)([A-Za-z][A-Za-z0-9-]{0,63})(=|[ \t]{1,8})|((?:\\{0,7}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,127})((?:\\{0,7}["'])?)[ \t]{0,8}(=>|:=|[:=])[ \t]{0,8})/g;
+  /(?<![A-Za-z0-9_.-])(?:(--)([A-Za-z][A-Za-z0-9-]{0,63})(=|[ \t]{1,8})|((?:\\{0,7}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,127})((?:\\{0,7}["'])?)[ \t]{0,8}(=>|:=|[:=])[ \t]{0,8}|(\\{0,7})"([^"'\s:=]{1,128}?)\8"[ \t]{0,8}(=>|:=|[:=])[ \t]{0,8})/g;
 
 /** How far after where a name starts the separator `NAME` needs can stand: a quote with seven
- *  backslashes, 128 name characters, another such quote, eight blanks. A name that starts this
- *  far before the end of what has come is settled; one nearer may still turn into one. */
+ *  backslashes, 128 characters of a name or a key, another such quote, eight blanks. A name that
+ *  starts this far before the end of what has come is settled; one nearer may still turn into one. */
 const NAME_SEPARATOR_REACH = 8 + 128 + 8 + 8;
 
 /** How far after the end of a bare value the separator of a name that starts in it can stand: a
@@ -176,8 +186,26 @@ export function namesASecretInText(name: string): boolean {
   return namesASecretValue(name) || namesASecretField(name);
 }
 
+/** The last run of name characters in a key `NAME`'s third form read whole: what its second form
+ *  read as the key's name before. `session\\handle` stays a name by `handle`, which the field rule
+ *  reads alone, though it reads neither `session_handle` nor the key whole. */
+const LAST_NAME_IN_KEY = /(?<![A-Za-z0-9_.-])[A-Za-z][A-Za-z0-9_.-]{0,127}$/;
+
 function isSecretName(match: RegExpExecArray): boolean {
-  return namesASecretInText((match[1] !== undefined ? match[2] : match[5]) ?? '');
+  if (match[1] !== undefined) return namesASecretInText(match[2] ?? '');
+  const key = match[9];
+  if (key === undefined) return namesASecretInText(match[5] ?? '');
+  const last = LAST_NAME_IN_KEY.exec(key)?.[0];
+  return namesASecretInText(key) || (last !== undefined && namesASecretInText(last));
+}
+
+/** The quotes around a name `NAME` matched: before it and after it, each `''` for none. */
+function quotesOf(match: RegExpExecArray): { readonly before: string; readonly after: string } {
+  if (match[9] !== undefined) {
+    const quote = `${match[8] ?? ''}"`;
+    return { before: quote, after: quote };
+  }
+  return { before: match[4] ?? '', after: match[6] ?? '' };
 }
 
 /** Whether a secret's name and separator start in `text` from `from` before `before`; `undefined`
@@ -532,15 +560,15 @@ export function readLine(line: string, from: number, state: TailState, ended: bo
     }
     const valueAt = matchEnd;
     const flag = match[1] !== undefined;
-    const openingOnly = !flag && match[4] !== '' && match[6] === '';
-    const keySlashes =
-      !flag && match[4] !== '' && match[6] !== '' ? (match[4] ?? '').slice(0, -1) : '';
+    const { before, after } = quotesOf(match);
+    const openingOnly = !flag && before !== '' && after === '';
+    const keySlashes = !flag && before !== '' && after !== '' ? before.slice(0, -1) : '';
     current = fold(current, line, scanned, match.index);
     scanned = match.index;
     const atName = current;
     // A key with only its opening quote counts that quote as an outer string's (`"TOKEN=…`).
     const quotes = openingOnly
-      ? fold(current, line, match.index, match.index + (match[4] ?? '').length).quotes
+      ? fold(current, line, match.index, match.index + before.length).quotes
       : current.quotes;
     const read = readValue(reading, valueAt, quotes, keySlashes);
     if (read.kind === 'more') return pending(match.index, valueAt);
