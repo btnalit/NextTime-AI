@@ -127,13 +127,16 @@ export {
 // I-P1 (S10 P0): either publish path, plus `install_module` / `upgrade_module` through the loader,
 // refuses an ObjectType / ActionType name another family already owns; legacy 303, a LinkType end
 // that would name an ObjectType no published family declares; legacy 705, a pack's LinkType end
-// naming an ObjectType of a family it does not require.
+// naming an ObjectType of a family it does not require; legacy 938, a new type or identity key
+// name that is blank, carries an invisible or control character, or names an ObjectType `*`
+// (also at `propose_ontology_change`).
 export {
   OntologyBaseMovedError,
   OntologyChangeValidationError,
   OntologyDraftNotFoundError,
   OntologyLinkEndpointError,
   OntologyLinkEndpointOutsideRequiresError,
+  OntologyNameInvalidError,
   OntologyNamespaceConflictError,
 } from '../../substrate/ontology/index.js';
 // S3.2 `verify_fact` (I3.6's "harder half" — epistemic-handlers.ts's own doc comment on this

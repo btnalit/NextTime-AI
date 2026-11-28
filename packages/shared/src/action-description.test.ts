@@ -10,6 +10,7 @@ import {
   actionTargetsConflict,
   isDeclaredAbsence,
   manifestTargetProblems,
+  nameCharacterProblem,
   operationAbsentAnswers,
   operationNameProblem,
   operationParamType,
@@ -193,6 +194,28 @@ describe('operationNameProblem (legacy 232)', () => {
     ]) {
       expect(operationNameProblem(name)).toBe('invisible_or_control_characters');
     }
+  });
+});
+
+describe('nameCharacterProblem (legacy 938): the Operation name rule without its length', () => {
+  it('finds what operationNameProblem finds, and nothing for a long name', () => {
+    for (const name of [
+      'inventory.list_items',
+      '库存 查询',
+      '  ',
+      'delete\u202Etoor',
+      'approve\u200Bme',
+      'line\nbreak',
+      'line\u2028sep',
+      'C1\u0085next',
+      'lone\uD800surrogate',
+    ]) {
+      expect(nameCharacterProblem(name)).toBe(operationNameProblem(name));
+    }
+    expect(nameCharacterProblem('x'.repeat(OPERATION_NAME_MAX + 1))).toBeUndefined();
+    expect(nameCharacterProblem(`${'x'.repeat(OPERATION_NAME_MAX)}\n`)).toBe(
+      'invisible_or_control_characters',
+    );
   });
 });
 

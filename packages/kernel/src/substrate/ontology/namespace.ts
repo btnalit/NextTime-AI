@@ -1,4 +1,4 @@
-import { quotedName } from '@nexttime/shared';
+import { type NameCharacterProblem, nameCharacterProblem, quotedName } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { loadOntologyFamilyNames } from './families.js';
 import type { OntologyDefinition } from './schema.js';
@@ -44,6 +44,11 @@ import type { OntologyDefinition } from './schema.js';
  * is that refusal, not this one). It is a gate at install, not a standing invariant: a required
  * pack upgraded later may move a type elsewhere without the referring pack being checked again —
  * 303 and I-P1 still keep every end declared, by one family.
+ *
+ * Legacy 938 (review #493 of #1633), on every publish and at `propose_ontology_change`: a name the
+ * version gives a type or an identity key, and the workspace has not published in that place, is
+ * visible text on one line, and no ObjectType is named `*` — `findNewOntologyNameProblems`,
+ * refused with `OntologyNameInvalidError` before anything else is compared.
  *
  * Scope, deliberately the plan's and no wider:
  *  - LinkTypes may share a name across families; their signatures accumulate (unchanged).
@@ -348,35 +353,157 @@ async function loadPublishedHeads(
   return result.rows;
 }
 
+type OntologyNameKind = 'objectTypes' | 'linkTypes' | 'actionTypes';
+const NAME_KINDS: readonly OntologyNameKind[] = ['objectTypes', 'linkTypes', 'actionTypes'];
+
+/** One name a definition gives: where it sits, and the place a published version holds it under
+ *  (`objectTypes:Host`; an identity key by its ObjectType, `identityKey:Host:hostId`) — the same
+ *  name in the same place is the workspace's own already. */
+interface OntologyNameEntry {
+  readonly path: string;
+  readonly name: string;
+  readonly place: string;
+  /** A type's name (its length capped, legacy 309), not an identity key. */
+  readonly typeName: boolean;
+}
+
+function ontologyNamesOf(definition: OntologyDefinition): OntologyNameEntry[] {
+  const names: OntologyNameEntry[] = [];
+  for (const kind of NAME_KINDS) {
+    for (const [index, entry] of (definition[kind] ?? []).entries()) {
+      names.push({
+        path: `${kind}.${index}.name`,
+        name: entry.name,
+        place: `${kind}:${entry.name}`,
+        typeName: true,
+      });
+    }
+  }
+  for (const [index, type] of definition.objectTypes.entries()) {
+    for (const [at, key] of (type.identityKey ?? []).entries()) {
+      names.push({
+        path: `objectTypes.${index}.identityKey.${at}`,
+        name: key,
+        place: `identityKey:${type.name}:${key}`,
+        typeName: false,
+      });
+    }
+  }
+  return names;
+}
+
+/** Every place a name sits in a version `workspaceId` has published — published now, or since
+ *  retired (`deprecated`): a version the workspace has published may be returned to (a rollback),
+ *  and a family's next version may carry its names on. */
+async function loadPublishedNamePlaces(
+  client: PoolClient,
+  workspaceId: string,
+): Promise<Set<string>> {
+  const result = await client.query<{ definition: OntologyDefinition }>(
+    `select definition from ontology_versions
+      where workspace_id = $1 and status in ('published', 'deprecated')`,
+    [workspaceId],
+  );
+  return new Set(result.rows.flatMap((row) => ontologyNamesOf(row.definition).map((n) => n.place)));
+}
+
 /** Legacy 309: where `definition` gives an ObjectType, LinkType or ActionType a name longer than
- *  `maxLength` that no family of `workspaceId` has published as that kind — `objectTypes.<i>.name`
- *  and so on, in the definition's order; empty when there is none. A name the workspace's published
- *  ontology declares is its own already: a new version that carries it on (any family's, as a pack
- *  or an earlier proposal published it) is not refused for it. Reads the published heads only when
- *  some name is that long. */
+ *  `maxLength` that `workspaceId` has not published as that kind — `objectTypes.<i>.name` and so
+ *  on, in the definition's order; empty when there is none. A name the workspace has published is
+ *  its own already: a new version that carries it on (any family's, as a pack or an earlier
+ *  proposal published it) is not refused for it. Reads the published versions only when some name
+ *  is that long. */
 export async function findNewOntologyNamesOver(
   client: PoolClient,
   workspaceId: string,
   definition: OntologyDefinition,
   maxLength: number,
 ): Promise<string[]> {
-  const kinds = ['objectTypes', 'linkTypes', 'actionTypes'] as const;
-  const long = kinds.flatMap((kind) =>
-    (definition[kind] ?? []).flatMap((entry, index) =>
-      entry.name.length > maxLength ? [{ kind, index, name: entry.name }] : [],
-    ),
+  const long = ontologyNamesOf(definition).filter(
+    (entry) => entry.typeName && entry.name.length > maxLength,
   );
   if (long.length === 0) return [];
-  const published = new Set(
-    (await loadPublishedHeads(client, workspaceId)).flatMap((head) =>
-      kinds.flatMap((kind) =>
-        (head.definition[kind] ?? []).map((entry) => `${kind}:${entry.name}`),
-      ),
-    ),
-  );
-  return long
-    .filter((entry) => !published.has(`${entry.kind}:${entry.name}`))
-    .map((entry) => `${entry.kind}.${entry.index}.name`);
+  const published = await loadPublishedNamePlaces(client, workspaceId);
+  return long.filter((entry) => !published.has(entry.place)).map((entry) => entry.path);
+}
+
+/** Why a name may not be given to a new ontology type or identity key (legacy 938): the Operation
+ *  name's character half (`nameCharacterProblem`, `@nexttime/shared`), and `reserved` — an
+ *  ObjectType named `*`, which every LinkType end reads as any ObjectType. */
+export type OntologyNameProblemKind = NameCharacterProblem | 'reserved';
+
+export interface OntologyNameProblem {
+  /** Where in the definition: `objectTypes.<i>.name`, `objectTypes.<i>.identityKey.<j>`,
+   *  `linkTypes.<i>.name`, `actionTypes.<i>.name`. */
+  readonly path: string;
+  readonly problem: OntologyNameProblemKind;
+}
+
+const describeNameProblem = (problem: OntologyNameProblemKind): string =>
+  problem === 'empty'
+    ? 'is blank'
+    : problem === 'reserved'
+      ? 'is "*", which a LinkType end reads as any ObjectType'
+      : 'carries an invisible, control or reordering character';
+
+/** Legacy 938: an ontology version gives a type or an identity key a name that breaks the rule in
+ *  {@link findNewOntologyNameProblems}. Mapped to 400 `invalid_ontology_name` (`details.problems`,
+ *  each a path and its problem — never the name itself, which may be what cannot be shown); nothing
+ *  was written. */
+export class OntologyNameInvalidError extends Error {
+  readonly code = 'invalid_ontology_name' as const;
+  readonly problems: readonly OntologyNameProblem[];
+  /** `prefix`: where the definition sits in the caller's params (`change.` for
+   *  `propose_ontology_change`); none at publish, where it is the draft's. */
+  constructor(problems: readonly OntologyNameProblem[], prefix = '') {
+    const located = problems.map((p) => ({ path: `${prefix}${p.path}`, problem: p.problem }));
+    super(
+      `ontology names must be visible text on one line: ${located
+        .map((p) => `${p.path} ${describeNameProblem(p.problem)}`)
+        .join(
+          ', ',
+        )} — nothing was written. Rename them; a name this workspace has published keeps working.`,
+    );
+    this.name = 'OntologyNameInvalidError';
+    this.problems = located;
+  }
+}
+
+/** Pure half of legacy 938: the names `definition` gives that break the rule, in the definition's
+ *  order, leaving out each one whose place is in `published` (`loadPublishedNamePlaces`). */
+export function ontologyNameProblems(
+  definition: OntologyDefinition,
+  published: ReadonlySet<string> = new Set(),
+): OntologyNameProblem[] {
+  return ontologyNamesOf(definition).flatMap((entry) => {
+    if (published.has(entry.place)) return [];
+    const problem: OntologyNameProblemKind | undefined =
+      nameCharacterProblem(entry.name) ??
+      (entry.place === 'objectTypes:*' ? 'reserved' : undefined);
+    return problem === undefined ? [] : [{ path: entry.path, problem }];
+  });
+}
+
+/**
+ * Legacy 938 (review #493 of #1633): the names `definition` gives a type or an identity key that
+ * `workspaceId` has not published in that place and that are blank, carry a character that is
+ * invisible or reorders what is shown — a line break among them —, or name an ObjectType `*`.
+ * These names are shown to a person in the console and to a Worker's model in its Task's
+ * vocabulary (`get_task`'s `ontologyVocabulary`), one per line; a line break in one could make
+ * text that reads like the prompt's own. The length is legacy 309's, apart
+ * ({@link findNewOntologyNamesOver}). A name the workspace has published, now or in a version
+ * since retired, keeps working, so a family's next version carries it on and a rollback can
+ * return to a version that has it; the names already stored are not rewritten. Reads the published
+ * versions only when some name breaks the rule. Checked where a definition is proposed
+ * (`propose_ontology_change`) and in {@link assertOntologyPublishable}.
+ */
+export async function findNewOntologyNameProblems(
+  client: PoolClient,
+  workspaceId: string,
+  definition: OntologyDefinition,
+): Promise<OntologyNameProblem[]> {
+  if (ontologyNameProblems(definition).length === 0) return [];
+  return ontologyNameProblems(definition, await loadPublishedNamePlaces(client, workspaceId));
 }
 
 /** What a retired family declares once its last version is gone: nothing. Only ever compared,
@@ -393,6 +520,9 @@ export interface PendingOntologyHead {
 /** Throws when `candidate` (`null`: the family `candidateId` is retired with no version left)
  *  may not become family `candidateId`'s published head (`candidateId` null: a family that does
  *  not exist yet) in `workspaceId`:
+ *  - `OntologyNameInvalidError` — a type or identity key gets a name the workspace has not
+ *    published that breaks the name rule (legacy 938, {@link findNewOntologyNameProblems}); a
+ *    rollback never does, as every name of the version it returns to was published;
  *  - `OntologyNamespaceConflictError` — an ObjectType or ActionType name would get a second owner
  *    (I-P1);
  *  - `OntologyLinkEndpointError` — a LinkType end would name an ObjectType no published family
@@ -414,6 +544,10 @@ export async function assertOntologyPublishable(
   pending: readonly PendingOntologyHead[] = [],
   scope?: OntologyLinkEndpointScope,
 ): Promise<void> {
+  if (candidate !== null) {
+    const invalid = await findNewOntologyNameProblems(client, workspaceId, candidate);
+    if (invalid.length > 0) throw new OntologyNameInvalidError(invalid);
+  }
   const heads = await loadPublishedHeads(client, workspaceId);
   const next = candidate ?? EMPTY_DEFINITION;
   const conflicts = findOntologyNamespaceConflicts(

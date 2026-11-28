@@ -83,15 +83,20 @@ export {
 export {
   OntologyLinkEndpointError,
   OntologyLinkEndpointOutsideRequiresError,
+  OntologyNameInvalidError,
   OntologyNamespaceConflictError,
   assertOntologyPublishable,
   findOntologyLinkEndpointProblems,
   findOntologyLinkEndpointsOutsideScope,
   findOntologyNamespaceConflicts,
+  findNewOntologyNameProblems,
   findNewOntologyNamesOver,
   lockOntologyNamespace,
+  ontologyNameProblems,
 } from './namespace.js';
 export type {
+  OntologyNameProblem,
+  OntologyNameProblemKind,
   NamedOntologyLinkEndpointOutsideScope,
   NamedOntologyLinkEndpointProblem,
   OntologyLinkEnd,

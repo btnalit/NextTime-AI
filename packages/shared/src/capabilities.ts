@@ -552,6 +552,9 @@ const ontologyCapabilities = [
     // instead of one family silently overriding the other.
     // Legacy 303: every LinkType `domain` / `range` is "*" or an ObjectType some published family
     // declares, counting this version — else 409 `ontology_link_endpoint_undeclared`.
+    // Legacy 938: a name the draft gives a type or an identity key that the workspace has not
+    // published is visible text on one line, and no ObjectType is named "*" — else 400
+    // `invalid_ontology_name` (a draft proposed before the rule may break it).
     name: 'publish_ontology_version',
     group: 'ontology',
     mode: 'execute',
@@ -560,7 +563,7 @@ const ontologyCapabilities = [
     paramsSchema: z.object({ id: id, version: z.number().int().positive() }).strict(),
     resultSchema: wire.OntologyPublishResultWireSchema,
     description:
-      'Publish your own draft OntologyVersion (I16). Human channel only; another principal’s draft reads as not found. A draft proposed against a published version that is no longer the family’s latest (someone published another version since) refuses 409 ontology_base_moved — propose the change again from the current version. An ObjectType or ActionType name another published ontology family already declares refuses 409 ontology_namespace_conflict (I-P1). A LinkType domain or range must be "*" or an ObjectType this version or another published family declares, and the version may not drop an ObjectType another family’s LinkType names; otherwise 409 ontology_link_endpoint_undeclared, details.undeclared (this version’s own LinkType ends) and details.orphaned (other families’ ends naming a type it drops).',
+      'Publish your own draft OntologyVersion (I16). Human channel only; another principal’s draft reads as not found. A draft proposed against a published version that is no longer the family’s latest (someone published another version since) refuses 409 ontology_base_moved — propose the change again from the current version. An ObjectType or ActionType name another published ontology family already declares refuses 409 ontology_namespace_conflict (I-P1). A LinkType domain or range must be "*" or an ObjectType this version or another published family declares, and the version may not drop an ObjectType another family’s LinkType names; otherwise 409 ontology_link_endpoint_undeclared, details.undeclared (this version’s own LinkType ends) and details.orphaned (other families’ ends naming a type it drops). A name the draft gives an ObjectType, LinkType, ActionType or identity key that this workspace has not published must be visible text on one line (not blank; no control, invisible or reordering character, as an Operation name) and no ObjectType may be named "*"; otherwise 400 invalid_ontology_name, details.problems giving each path and its problem.',
   },
   {
     // S3.1: handled by `proposeOntologyChangeHandler` (`registry.ts`'s `proposeOntologyChange`).
@@ -578,7 +581,7 @@ const ontologyCapabilities = [
     paramsSchema: z.object({ id: id.optional(), change: OntologyDefinitionSchema }).strict(),
     resultSchema: wire.OntologyProposeResultWireSchema,
     description:
-      'Propose a private draft ontology change (I16); visible only to the proposer until published. change is the family’s complete new definition, not a delta; with id it is based on that family’s latest published version, and publishing it fails with ontology_base_moved if another version is published first.',
+      'Propose a private draft ontology change (I16); visible only to the proposer until published. change is the family’s complete new definition, not a delta; with id it is based on that family’s latest published version, and publishing it fails with ontology_base_moved if another version is published first. A name it gives an ObjectType, LinkType, ActionType or identity key that this workspace has not published must be visible text on one line (not blank; no control, invisible or reordering character, as an Operation name) and no ObjectType may be named "*"; otherwise 400 invalid_ontology_name, details.problems giving each path (change.objectTypes.0.name and so on) and its problem. A name this workspace has published, in a version current or since replaced, keeps working.',
   },
   {
     // S3.1: handled by `getTypeHandler` (`registry.ts`'s `getType`) — looks up `typeName` across

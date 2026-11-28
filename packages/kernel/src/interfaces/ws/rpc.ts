@@ -111,6 +111,7 @@ import {
   OntologyDraftNotFoundError,
   OntologyLinkEndpointError,
   OntologyLinkEndpointOutsideRequiresError,
+  OntologyNameInvalidError,
   OntologyNamespaceConflictError,
   OntologyViolationError,
   PrincipalNotFoundError,
@@ -542,6 +543,10 @@ export function mapDispatchError(err: unknown): { code: number; message: string 
   }
   // Legacy 309: mirrors HTTP 400 `invalid_params` for a name over its cap (capability-route.ts).
   if (err instanceof NameTooLongError) {
+    return { code: WS_ERROR_CODES.INVALID_PARAMS, message: err.message };
+  }
+  // Legacy 938: mirrors HTTP 400 `invalid_ontology_name` (capability-route.ts).
+  if (err instanceof OntologyNameInvalidError) {
     return { code: WS_ERROR_CODES.INVALID_PARAMS, message: err.message };
   }
   // S11 GO12: mirrors HTTP 400 `invalid_operation_target` (capability-route.ts).
