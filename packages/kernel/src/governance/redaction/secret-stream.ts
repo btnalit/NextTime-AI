@@ -1,4 +1,9 @@
-import { type Segment, TailMasker, TailReader } from '../../substrate/redaction/tail-check.js';
+import {
+  type Segment,
+  TailMasker,
+  TailReader,
+  namesASecretInText,
+} from '../../substrate/redaction/tail-check.js';
 import {
   ESCAPED_JSON_SECRET_PAIR,
   JSON_SECRET_PAIR,
@@ -102,10 +107,7 @@ function secretNameStart(before: string): number | undefined {
   const named = NAME_AND_SEPARATOR_AT_END.exec(slice);
   const name = named?.[2];
   if (named !== null && name !== undefined) {
-    const quotedKey = named[3] !== '';
-    if (namesASecretValue(name) || (quotedKey && namesASecretField(name))) {
-      return offset + named.index;
-    }
+    if (namesASecretInText(name)) return offset + named.index;
   }
   for (const pattern of [FLAG_AND_SEPARATOR_AT_END, ENV_NAME_AND_EQUALS_AT_END]) {
     const at = pattern.exec(slice);

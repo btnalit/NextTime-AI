@@ -72,8 +72,10 @@ describe('createSecretStreamScrubber — a secret split across pieces is still s
   );
 
   it.each([
-    ['api_key=a\\\\,-----BEGIN x y', `${REDACTED}api_key=${REDACTED} x y`, 2],
-    ['password=\\\\"a b\\\\" c', `${REDACTED}password=${REDACTED}`, 3],
+    // Since redaction stage 2 the key's word with the name at its end is a name on the text as it
+    // came too (the field rule), and the value reads as after the name on its own.
+    ['api_key=a\\\\,-----BEGIN x y', `${REDACTED}api_key=${REDACTED}`, 2],
+    ['password=\\\\"a b\\\\" c', `${REDACTED}password=${REDACTED}"${REDACTED}\\\\" c`, 3],
   ])(
     'reads what it holds on its own, as the whole text reads a name right after a hidden key: %s',
     (rest, scrubbed, values) => {
@@ -298,6 +300,13 @@ const SHAPES = [
   `$env:GOOGLE_APPLICATION_CREDENTIALS="C:\\keys\\"; $env:API_TOKEN="${FAKE}"`,
   `export DB_PASSWORD="ab\\" API_TOKEN="${FAKE}"`,
   `password: "a\\" token: "${FAKE}"`,
+  // Names only the field rule reads, quoted or not, and a boolean after one (stage 2, I-R4).
+  `passphrase: ${FAKE} ok`,
+  `export KEY_PASSPHRASE="${FAKE} x" && run`,
+  `--passphrase ${FAKE} -h`,
+  `secret_key_base=${FAKE}&x=1`,
+  `password_confirmation: '${FAKE}', next`,
+  `passwordRequired: true and tokenValue: "${FAKE}" ok`,
   `<x password="C:\\d\\" token="${FAKE}">`,
   `user=bob password="p\\" api_key="${FAKE}" ok`,
   `API_TOKEN="a \\"b \\"password":${FAKE}`,
@@ -713,43 +722,54 @@ describe('createSecretStreamScrubber — split anywhere, the output is the whole
   );
 
   it.each(['api_key', 'password', 'token', 'secret', 'apiKey'])(
-    'known limit (legacy 920): %s right after a hidden key, cut between the name and its value',
+    'legacy 920, narrowed by redaction stage 2: %s right after a hidden key reads as it does on its own, at every cut',
     (name) => {
-      // A name right after a hidden key is one only as the whole text reads it, after the key's
-      // mask; on the text as it came it is the end of the key's word, so the stream does not hold
-      // from it, and a cut after `name: ` or inside ` = ` emits the name and reads the value on its
-      // own. A plain value is hidden as the whole text hides it. After an escaped-quote value the
-      // stream shows the quotes and the rest of the line that the whole text hides; after a
-      // `\\,-----BEGIN` one it hides the words that the whole text shows. The value itself is hidden
-      // at every cut. The tail check's line state does not reach it: on the text as it came there
-      // is no name to carry. Holding a name at the end of a hidden value closes these and opens
-      // others (`Authorization: ` right after a key), so they stay with legacy 920, pinned so that a
-      // change shows (review #493 on #1619, item 3).
+      // Until redaction stage 2 a name right after a hidden key was one only as the whole text read
+      // it, after the key's mask; on the text as it came it was the end of the key's word, so the
+      // stream did not hold from it, and a cut after `name: ` or inside ` = ` emitted the name and
+      // read the value on its own (review #493 on #1619, item 3). Read by the field rule too, the
+      // key's word with the name at its end is a name on the text as it came (`password` in it, a
+      // word ending in `key`): the stream holds from it at every cut, and the whole text reads the
+      // value as it reads it after the name on its own.
       const key = 'ntk_FAKE0123456789abcdefghijklmnopqrstuvwxyzXYZ';
-      const cases = [
-        [': ', String.raw`\\"a b\\" c`, String.raw`\\"${REDACTED}\\" c`],
-        [': ', String.raw`a\\,-----BEGIN x y`, REDACTED],
-        [' = ', String.raw`\\"a b\\" c`, String.raw`\\"${REDACTED}\\" c`],
-        [' = ', String.raw`a\\,-----BEGIN x y`, REDACTED],
-      ];
-      for (const [separator = '', value = '', streamed = ''] of cases) {
-        const head = `${key}${name}${separator}`;
-        const text = `${head}${value}`;
-        const whole = scrubSecretValues(text).value;
-        expect(whole).toBe(
-          value.startsWith('a')
-            ? `${REDACTED}${name}${separator}${REDACTED} x y`
-            : `${REDACTED}${name}${separator}${REDACTED}`,
-        );
-        // `: ` is cut apart after its blank; ` = ` after either blank or the `=`.
-        const apart = new Set(
-          separator === ': ' ? [head.length] : [1, 2, 3].map((n) => head.length - 3 + n),
-        );
-        for (let at = 0; at <= text.length; at += 1) {
-          const out = stream([text.slice(0, at), text.slice(at)]).text;
-          expect(out).toBe(apart.has(at) ? `${REDACTED}${name}${separator}${streamed}` : whole);
-          expect(out).not.toContain('a b');
+      for (const separator of [': ', ' = ', '=']) {
+        for (const value of [String.raw`\\"a b\\" c`, String.raw`a\\,-----BEGIN x y`, 'abc def']) {
+          const text = `${key}${name}${separator}${value}`;
+          const whole = scrubSecretValues(text).value;
+          expect(whole).toBe(
+            `${REDACTED}${scrubSecretValues(`${name}${separator}${value}`).value}`,
+          );
+          expect(whole).not.toMatch(/a b|abc|BEGIN/);
+          expect(scrubSecretValues(whole).value).toBe(whole);
+          for (let at = 0; at <= text.length; at += 1) {
+            const out = stream([text.slice(0, at), text.slice(at)]).text;
+            if (out !== whole) expect({ at, out }).toEqual({ at, out: whole });
+          }
+          expect(stream([...text]).text).toBe(whole);
         }
+      }
+    },
+  );
+
+  it.each(['Cookie', 'Authorization'])(
+    'known limit (legacy 920): the %s header right after a hidden key',
+    (name) => {
+      // A header name only the value rules read: on the text as it came it is the end of the key's
+      // word, and no name; after the key's mask the whole text reads it. The stream reads it as the
+      // whole text does at every cut, and the value is hidden; but after an escaped-quote value the
+      // whole text shows the quotes and the rest of the line that the header on its own hides, and
+      // a second read hides them (no fixed point). As on main before stage 2 (pinned so that a
+      // change shows).
+      const key = 'ntk_FAKE0123456789abcdefghijklmnopqrstuvwxyzXYZ';
+      const text = `${key}${name}: ${String.raw`\\"a b\\" c`}`;
+      const whole = scrubSecretValues(text).value;
+      expect(whole).toBe(`${REDACTED}${name}: ${String.raw`\\"${REDACTED}\\" c`}`);
+      expect(scrubSecretValues(`${name}: ${String.raw`\\"a b\\" c`}`).value).toBe(
+        `${name}: ${REDACTED}`,
+      );
+      expect(scrubSecretValues(whole).value).toBe(`${REDACTED}${name}: ${REDACTED}`);
+      for (let at = 0; at <= text.length; at += 1) {
+        expect(stream([text.slice(0, at), text.slice(at)]).text).toBe(whole);
       }
     },
   );

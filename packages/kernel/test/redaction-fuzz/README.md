@@ -129,7 +129,7 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline    # �
 ```
 
 只许变小（`rows` 变大时同样拒绝写，`atRelease` 只记不卡）；加生成器时一起重写，新生成器的行不算变大。
-验收量不到、在单测里钉成已知用例的流与整段不同，见 `secret-stream.test.ts` 里标着遗留 920 的用例。
+验收量不到、在单测里钉成已知用例的流与整段不同，见 `secret-stream.test.ts` 里标着遗留 920 的用例。阶段 2 第一项以后，那里钉的五个名字（`api_key`、`password` 等）紧跟在遮住的 key 后面时，每个切点都和整段一样；还钉着的是 `Cookie`、`Authorization` 两个头紧跟在 key 后面、值是转义引号的情况：流和整段一样，但整段读第二遍会多遮（不是不动点）。
 
 ## 变异
 
@@ -152,6 +152,8 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline    # �
 | `json-open-string-read-to-end` | 没收尾的 JSON 字符串又读到文本末尾（撤掉阶段 1b 对凭据席位评审 #1629 的修复） | `rec` 的 left（`stored/records-cut-after-value`、`cut-in-value`） |
 | `json-open-value-at-the-cut-kept` | 截点处开引号的值不再遮到截点（`openValueAtTheCut` 什么都不找） | `rec` 的 left（`stored/records-cut-in-value`） |
 | `json-open-string-cut-at-any-control` | 没收尾的字符串在任何原样控制字符处分开读（撤掉凭据席位评审 #1631 的修复） | 整段，即这次检出存下的记录（`stored/records-open-control`） |
+| `tail-bare-names-value-rule-only` | 尾部检查认不带引号的名字又只用值规则（撤掉阶段 2 第一项的 `namesASecretInText`） | 整段（`formats/field-names`） |
+| `stream-bare-name-not-held` | 流扣留不带引号的名字又只用值规则 | 实时流或 `str≠w`（`formats/field-names`） |
 
 阶段 1b 去掉了 `stream-quote-blanks-not-held`（流不再扣住引号后面的空白）：尾部检查进了实时流以后，这一处扣住不再改变输出。
 打上它，验收照样通过；定向探针把引号、空白、分隔符、值和前面没收尾的值组合成 34,560 行，在每个切点比流与整段，
@@ -167,4 +169,4 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline    # �
 - 存量读法的输入是上一发布版写出的行，加上 `stored/` 组手写的旧形式；本 PR 写出的行再用存量读法读，记在「存量改写又改了自己写出的行」里，文本行不设门槛，工具调用记录的行卡在 twice。
 - 工具调用记录的行只用一个不声明密钥键的工具名读（任何工具都适用的键规则）；声明了键的工具走同一条路，只是多认几个键。
 - `long/` 每个种子只读几行：门槛对它们照样是 0，但覆盖靠的是行的种类，不是行数。全量跑（`--rows 20000`）也只多读种子数倍的行。
-- 名字的覆盖不归这里量：语料里的名字都是名字规则认得的（`harness.test.ts` 核对），名字文法是设计的阶段 2。
+- 名字的覆盖只量到一半：语料里的名字都是名字规则认得的（`harness.test.ts` 核对），`formats/field-names` 专门用只有字段规则认得的名字（阶段 2 第一项）；两条规则都不认的名字、938/943 的键的写法归设计阶段 2 的名字文法。
