@@ -30,6 +30,7 @@ import {
   scrubbedCut,
   secretFieldLiterals,
   withFloor,
+  withTailCounts,
 } from './index.js';
 import * as released from './secret-values-v0.70.0.js';
 import { tailChecked } from './tail-check.js';
@@ -4319,11 +4320,24 @@ const timed = (read: () => unknown): number => {
 
 describe('redactSecretFieldsInJsonText — its escaped strings scrubbed decoded (legacy 916)', () => {
   const scrub = (text: string) => fieldsIn(text, namesASecretField, scrubSecretValues);
-  /** As the callers use it: then the value patterns over the rest of the text as it is. */
+  /** As the callers use it: then the value patterns over the rest of the text as it is, the
+   *  tails of every part read counted (`scrubResultText`). */
   const scrubAll = (text: string): Scrubbed<string> => {
-    const fields = redactSecretFieldsInJsonText(text, namesASecretField, scrubSecretValues);
-    const rest = scrubOutsideSpans(fields.value, fields.decodedSpans, scrubSecretValues);
-    return { value: rest.value, redactedValues: fields.redactedValues + rest.redactedValues };
+    let tails = 0;
+    let tailChars = 0;
+    const scrub = (part: string): Scrubbed<string> => {
+      const scrubbed = scrubSecretValues(part);
+      tails += scrubbed.redactedTails ?? 0;
+      tailChars += scrubbed.redactedTailChars ?? 0;
+      return scrubbed;
+    };
+    const fields = redactSecretFieldsInJsonText(text, namesASecretField, scrub);
+    const rest = scrubOutsideSpans(fields.value, fields.decodedSpans, scrub);
+    return withTailCounts(
+      { value: rest.value, redactedValues: fields.redactedValues + rest.redactedValues },
+      tails,
+      tailChars,
+    );
   };
   /** A tool's JSON result carrying `stdout` (and nothing else to hide). */
   const result = (stdout: string) => JSON.stringify({ stdout, code: 0 });
@@ -4350,9 +4364,15 @@ describe('redactSecretFieldsInJsonText — its escaped strings scrubbed decoded 
     expect(scrub(result(stdout))).toEqual({ value: result(expected), redactedValues: 1 });
   });
 
+  // Since redaction stage 2 the tail check reads `nPGPASSWORD` as written by the field rule, so the
+  // name here is one only the value rules read, and only as an env name: decoded.
   it('is needed: the value patterns over the text as written pass an env line after `\\n`', () => {
-    const text = result(`HOME=/workspace\nPGPASSWORD=${FAKE}`);
+    const text = result(`HOME=/workspace\nWORKER_HANDLE=${FAKE}`);
     expect(scrubSecretValues(text)).toEqual({ value: text, redactedValues: 0 });
+    expect(scrub(text)).toEqual({
+      value: result(`HOME=/workspace\nWORKER_HANDLE=${REDACTED}`),
+      redactedValues: 1,
+    });
   });
 
   it('keeps a string it leaves byte for byte, and writes one it changes as JSON.stringify does', () => {
@@ -4510,10 +4530,11 @@ describe('redactSecretFieldsInJsonText — its escaped strings scrubbed decoded 
       });
       expect(scrubAll(text)).toEqual(scrubSecretValues(text));
     }
-    // The first four hide every secret, as v0.70.1 did. The last two read as v0.70.1 read them too,
-    // the escaped letter against the name left as written (legacy 916): the cost the review took,
-    // as no cut today has anything but a line break after it.
-    for (const text of apart.slice(0, 4)) {
+    // The first four hide every secret, as v0.70.1 did. The last two v0.70.1 showed, the escaped
+    // letter against the name left as written (legacy 916): the cost the review took, as no cut
+    // today has anything but a line break after it. Since redaction stage 2 the tail check reads
+    // `nPGPASSWORD` by the field rule (`password` in it) and hides them too, to the end of the line.
+    for (const text of apart) {
       expect(scrubAll(text).value).not.toContain(FAKE);
     }
     // A key block closed before the break is no reason: the string read to there is still cut.

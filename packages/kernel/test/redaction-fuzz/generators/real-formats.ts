@@ -7,9 +7,10 @@ import { type Generator, type Row, distinctRows } from '../row.js';
  * and PHP / Ruby `=>` write them. Each secret value's place is recorded as it is written (`spans`),
  * so what counts as shown is exactly the value's characters — quotes and escapes around it are not.
  *
- * Names are ones the name rules already know (`SECRET_NAMES`; `harness.test.ts` holds them to
- * `namesASecretValue`): this measures how a format is read, not which names are known — names are
- * design doc stage 2. Values are random; hosts are `example.invalid`.
+ * Names are ones the value rules already know (`SECRET_NAMES`; `harness.test.ts` holds them to
+ * `namesASecretValue`): these measure how a format is read, not which names are known. Which names
+ * are known is design doc stage 2: `formats/field-names` writes the same formats with names only
+ * the field rule reads (`FIELD_RULE_NAMES`). Values are random; hosts are `example.invalid`.
  */
 
 /** A secret's name, in the spelling a format uses it in. */
@@ -26,6 +27,20 @@ export const SECRET_NAMES = [
   'private_token',
   'github_token',
   'redis_password',
+];
+/** Names the field rule reads and the value rules, as written, do not (design doc §7 stage 2, I-R4):
+ *  a secret word with more after it, or one the value rules have no word for. As common in
+ *  configuration as the ones above (Rails' `secret_key_base`, a form's `password_confirmation`,
+ *  an SSH or GPG key's `passphrase`). `harness.test.ts` holds them to that. */
+export const FIELD_RULE_NAMES = [
+  'passphrase',
+  'key_passphrase',
+  'password_confirmation',
+  'password2',
+  'db_password_old',
+  'secret_key_base',
+  'api_key_live',
+  'token_value',
 ];
 const PLAIN_PAIRS: [string, (r: Rng) => string][] = [
   ['host', (r) => pick(r, ['db.example.invalid', 'cache.example.invalid', 'localhost'])],
@@ -89,8 +104,9 @@ interface Pair {
   value(allows: Allows): string;
 }
 
-/** 1–4 pairs, at least one a secret, each name once (a JSON object keeps the last of two). */
-function pairs(r: Rng): Pair[] {
+/** 1–4 pairs, at least one a secret named from `names`, each name once (a JSON object keeps the
+ *  last of two). */
+function pairs(r: Rng, names: readonly string[]): Pair[] {
   const out: Pair[] = [];
   const used = new Set<string>();
   const fresh = <T>(items: readonly T[], nameOf: (item: T) => string): T => {
@@ -108,7 +124,7 @@ function pairs(r: Rng): Pair[] {
     out.push({ name, secret: false, value: () => v });
   }
   for (let i = 1 + int(r, 2); i > 0; i -= 1) {
-    const name = fresh(SECRET_NAMES, (n) => n);
+    const name = fresh(names, (n) => n);
     out.splice(int(r, out.length + 1), 0, {
       name,
       secret: true,
@@ -129,10 +145,10 @@ function write(doc: Doc, pair: Pair, value: string): void {
 
 // ---- .env ---------------------------------------------------------------------------------------
 
-function env(r: Rng): Row {
+function env(r: Rng, names: readonly string[] = SECRET_NAMES): Row {
   const doc = new Doc();
   if (r() < 0.3) doc.add(pick(r, ['# app settings\n', '# generated\n']));
-  pairs(r).forEach((pair, i) => {
+  pairs(r, names).forEach((pair, i) => {
     if (i > 0) doc.add('\n');
     doc.add(`${r() < 0.2 ? 'export ' : ''}${upper(pair.name)}=`);
     const form = int(r, 3);
@@ -151,12 +167,12 @@ function env(r: Rng): Row {
 
 // ---- YAML ---------------------------------------------------------------------------------------
 
-function yaml(r: Rng): Row {
+function yaml(r: Rng, names: readonly string[] = SECRET_NAMES): Row {
   const doc = new Doc();
   const nested = r() < 0.5;
   const indent = nested ? '  ' : '';
   if (nested) doc.add(`${pick(r, ['database', 'service', 'auth', 'production'])}:\n`);
-  pairs(r).forEach((pair, i) => {
+  pairs(r, names).forEach((pair, i) => {
     if (i > 0) doc.add('\n');
     doc.add(`${indent}${r() < 0.3 ? camel(pair.name) : pair.name}: `);
     const form = int(r, 3);
@@ -174,10 +190,10 @@ function yaml(r: Rng): Row {
 
 // ---- INI ----------------------------------------------------------------------------------------
 
-function ini(r: Rng): Row {
+function ini(r: Rng, names: readonly string[] = SECRET_NAMES): Row {
   const doc = new Doc();
   if (r() < 0.7) doc.add(`[${pick(r, ['database', 'client', 'credentials', 'default'])}]\n`);
-  pairs(r).forEach((pair, i) => {
+  pairs(r, names).forEach((pair, i) => {
     if (i > 0) doc.add('\n');
     doc.add(`${pair.name}${pick(r, [' = ', '=', ' =', '= '])}`);
     if (r() < 0.2) {
@@ -194,9 +210,9 @@ function ini(r: Rng): Row {
 /** `value` as a JSON string's characters (no quotes), the way `JSON.stringify` escapes them. */
 const jsonChars = (value: string) => JSON.stringify(value).slice(1, -1);
 
-function jsonDoc(r: Rng, pretty: boolean): Doc {
+function jsonDoc(r: Rng, pretty: boolean, names: readonly string[]): Doc {
   const doc = new Doc();
-  const ps = pairs(r);
+  const ps = pairs(r, names);
   const wrap = r() < 0.3 ? pick(r, ['config', 'credentials', 'auth']) : undefined;
   const nl = (depth: number) => (pretty ? `\n${'  '.repeat(depth)}` : '');
   const depth = wrap ? 2 : 1;
@@ -217,7 +233,8 @@ function jsonDoc(r: Rng, pretty: boolean): Doc {
   return doc;
 }
 
-const json = (r: Rng): Row => jsonDoc(r, r() < 0.5).row();
+const json = (r: Rng, names: readonly string[] = SECRET_NAMES): Row =>
+  jsonDoc(r, r() < 0.5, names).row();
 
 /** `inner` written as a JSON string's characters, each span moved to where its characters went. */
 function inString(inner: Doc): { chars: string; spans: [number, number][] } {
@@ -232,8 +249,8 @@ function inString(inner: Doc): { chars: string; spans: [number, number][] } {
   return { chars, spans: inner.spans.map(([s, e]) => [at[s] as number, at[e] as number]) };
 }
 
-function jsonInString(r: Rng): Row {
-  const inner = jsonDoc(r, false);
+function jsonInString(r: Rng, names: readonly string[] = SECRET_NAMES): Row {
+  const inner = jsonDoc(r, false, names);
   const { chars, spans } = inString(inner);
   const [before, after] = pick(r, [
     ['{"body":"', '"}'],
@@ -249,7 +266,7 @@ function jsonInString(r: Rng): Row {
 
 // ---- shell: assignments and --flags ---------------------------------------------------------------
 
-function shell(r: Rng): Row {
+function shell(r: Rng, names: readonly string[] = SECRET_NAMES): Row {
   const doc = new Doc();
   const cmd = pick(r, [
     'deploy --env prod',
@@ -259,7 +276,7 @@ function shell(r: Rng): Row {
     'node server.js',
     'curl https://api.example.invalid/v1',
   ]);
-  const ps = pairs(r);
+  const ps = pairs(r, names);
   const style = int(r, 3);
   if (style === 0) {
     // NAME=value NAME2=value2 cmd
@@ -303,7 +320,7 @@ function shell(r: Rng): Row {
 
 // ---- PHP and Ruby `=>` ------------------------------------------------------------------------------
 
-function arrow(r: Rng): Row {
+function arrow(r: Rng, names: readonly string[] = SECRET_NAMES): Row {
   const doc = new Doc();
   const php = r() < 0.6;
   doc.add(
@@ -311,7 +328,7 @@ function arrow(r: Rng): Row {
       ? pick(r, ['return [\n', '$config = array(\n', "'db' => [\n"])
       : pick(r, ['config = {\n', 'Settings = {\n']),
   );
-  pairs(r).forEach((pair, i) => {
+  pairs(r, names).forEach((pair, i) => {
     if (i > 0) doc.add(',\n');
     const q = pick(r, ["'", '"']);
     const key = php || r() < 0.5 ? `${q}${pair.name}${q}` : `:${pair.name}`;
@@ -332,6 +349,10 @@ const of =
   (r, n) =>
     distinctRows(r, n, line);
 
+/** Every format above, one picked a row, with `FIELD_RULE_NAMES`. */
+const FORMATS = [env, yaml, ini, json, jsonInString, shell, arrow];
+const fieldNames = (r: Rng): Row => pick(r, FORMATS)(r, FIELD_RULE_NAMES);
+
 export const REAL_FORMAT_GENERATORS: Record<string, Generator> = {
   'formats/env': of(env),
   'formats/yaml': of(yaml),
@@ -340,4 +361,5 @@ export const REAL_FORMAT_GENERATORS: Record<string, Generator> = {
   'formats/json-in-string': of(jsonInString),
   'formats/shell': of(shell),
   'formats/arrow': of(arrow),
+  'formats/field-names': of(fieldNames),
 };

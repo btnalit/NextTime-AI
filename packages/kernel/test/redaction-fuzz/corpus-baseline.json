@@ -28,6 +28,10 @@
     "formats/arrow": {
       "rowsShowing": 0,
       "shownChars": 0
+    },
+    "formats/field-names": {
+      "rowsShowing": 0,
+      "shownChars": 0
     }
   }
 }

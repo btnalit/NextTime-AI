@@ -163,13 +163,21 @@ interface Line {
   readonly ended: boolean;
 }
 
-/** Whether `name` takes a value with it: a `--flag` or a bare name the value rules read, a quoted
- *  one the field rule reads as well. */
+/**
+ * Whether a name, as `NAME` matched it (a `--flag` without its dashes, or a key, quoted or not),
+ * takes a value with it: the one name rule of this check (design I-R4), for the whole text, the
+ * stream (`secret-stream.ts`) and stored rows alike. A name either rule reads: the field rule
+ * (`namesASecretField`, what a structured copy hides by), or the value rules' (`namesASecretValue`,
+ * which also takes a name whose last word is `token`, `max_token` included, and an upper-case env
+ * name with `TOKEN` or `HANDLE` anywhere). Quotes no longer change the answer (redaction stage 2):
+ * `passphrase: …` is read as `"passphrase": …` is.
+ */
+export function namesASecretInText(name: string): boolean {
+  return namesASecretValue(name) || namesASecretField(name);
+}
+
 function isSecretName(match: RegExpExecArray): boolean {
-  if (match[1] !== undefined) return namesASecretValue(match[2] ?? '');
-  const name = match[5] ?? '';
-  const quoted = match[4] !== '' || match[6] !== '';
-  return namesASecretValue(name) || (quoted && namesASecretField(name));
+  return namesASecretInText((match[1] !== undefined ? match[2] : match[5]) ?? '');
 }
 
 /** Whether a secret's name and separator start in `text` from `from` before `before`; `undefined`
@@ -478,6 +486,11 @@ function readValue(line: Line, from: number, quotes: number, keySlashes: string)
 /** `$NAME` or `${NAME}`: a bare value that names a variable, not one. */
 const REFERENCE = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$/;
 
+/** A bare `true`, `false` or `null`: no secret under the field rule (`isSecretFieldValue`), which
+ *  the names this check reads now follow — `passwordRequired: true` shows here as it does in a
+ *  structured copy. The value rules still hide one after a name they read (`token: true`). */
+const SHOWN_BARE = /^(?:true|false|null)$/;
+
 /** What `readLine` read. */
 export interface LineRead {
   /** Values that closed cleanly, to hide: `[start, end)` in the line, in order. */
@@ -544,7 +557,11 @@ export function readLine(line: string, from: number, state: TailState, ended: bo
       if (!ended) return pending(match.index, valueAt);
     }
     const next = read.kind === 'hide' ? read.next : read.end;
-    if (read.kind === 'hide' && !(read.bare && REFERENCE.test(line.slice(valueAt, next)))) {
+    const bareShown =
+      read.kind === 'hide' &&
+      read.bare &&
+      (REFERENCE.test(line.slice(valueAt, next)) || SHOWN_BARE.test(line.slice(valueAt, next)));
+    if (read.kind === 'hide' && !bareShown) {
       hide.push([read.start, read.end]);
     }
     current = afterValue(fold(current, line, match.index, valueAt));

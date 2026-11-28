@@ -4,6 +4,7 @@ import {
   TAIL_VALUE_MAX_CHARS,
   TailMasker,
   TailReader,
+  namesASecretInText,
   readLine,
   tailChecked,
   tailMarks,
@@ -84,6 +85,55 @@ describe('tailChecked — the forms of a value, closed cleanly or not', () => {
     ['a name that is no secret', 'run color="a b"x ok', 'run color="a b"x ok'],
   ])('%s', (_label, text, expected) => {
     expect(shown(text)).toBe(expected);
+  });
+});
+
+describe('tailChecked — one name rule, quoted or not (design I-R4, stage 2)', () => {
+  it.each([
+    // Names only the field rule reads, written as configuration writes them.
+    ['passphrase', `run passphrase=${FAKE} ok`, `run passphrase=${R} ok`],
+    [
+      'a qualifier after the word',
+      `run password_confirmation: "a b" ok`,
+      `run password_confirmation: "${R}" ok`,
+    ],
+    ['a digit after the word', `run password2=${FAKE} ok`, `run password2=${R} ok`],
+    [
+      'a word after the secret word',
+      `run secret_key_base=${FAKE} ok`,
+      `run secret_key_base=${R} ok`,
+    ],
+    ['camel-cased', `run tokenValue: '${FAKE}' ok`, `run tokenValue: '${R}' ok`],
+    [
+      'upper-case, no value-rule word',
+      `run KEY_PASSPHRASE=${FAKE} ok`,
+      `run KEY_PASSPHRASE=${R} ok`,
+    ],
+    ['a --flag', `run --passphrase ${FAKE} -h`, `run --passphrase ${R} -h`],
+    ['a --flag and =', `run --api-key-live=${FAKE} -h`, `run --api-key-live=${R} -h`],
+    ['a => key', `run :passphrase => '${FAKE}',`, `run :passphrase => '${R}',`],
+    // Read as its quoted spelling always was.
+    ['quoted, as before', `run "passphrase": "${FAKE}" ok`, `run "passphrase": "${R}" ok`],
+    // The value rules' names stay: their last word, an upper-case env name.
+    ['a count the value rules read', `run max_token=${FAKE} ok`, `run max_token=${R} ok`],
+    ['an env name with HANDLE', `run FILE_HANDLE=${FAKE} ok`, `run FILE_HANDLE=${R} ok`],
+    // A boolean or null is no secret under the field rule, quoted key or not.
+    ['a bare boolean', 'run passwordRequired: true ok', 'run passwordRequired: true ok'],
+    ['a bare null', 'run token=null ok', 'run token=null ok'],
+    ['a boolean after a quoted key', '{"passwordRequired": true}', '{"passwordRequired": true}'],
+    ['a quoted boolean is a string', 'run passphrase: "true" ok', `run passphrase: "${R}" ok`],
+    ['a capitalised one is a word', 'run passphrase: True ok', `run passphrase: ${R} ok`],
+  ])('%s', (_label, text, expected) => {
+    expect(shown(text)).toBe(expected);
+  });
+
+  it('reads a name when either rule does, whatever quotes stand around it', () => {
+    for (const name of ['passphrase', 'tokenValue', 'credential_id', 'handle', 'max_token']) {
+      expect(namesASecretInText(name), name).toBe(true);
+    }
+    for (const name of ['color', 'tokenizer', 'maxTokens', 'token_count', 'cookieConsent']) {
+      expect(namesASecretInText(name), name).toBe(false);
+    }
   });
 });
 
@@ -310,6 +360,11 @@ describe('TailReader — a stream read as the whole text is (design §8, I-R3 a)
     `password="a"${R}${R} y`,
     `token=${FAKE}" end`,
     'api_key=$HOME&x=1',
+    // Names only the field rule reads, and a boolean after one (stage 2).
+    `passphrase: ${FAKE} ok`,
+    `--key-passphrase ${FAKE} -h`,
+    `secret_key_base=${FAKE}&x=1`,
+    `passwordRequired: true and tokenValue: "${FAKE}" ok`,
   ];
   const texts = [
     ...HEADS.flatMap((head) => PAIRS.map((pair) => `${head}${pair}`)),

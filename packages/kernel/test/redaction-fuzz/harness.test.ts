@@ -1,3 +1,4 @@
+import { namesASecretField } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import { STREAM_HOLD_MAX_CHARS } from '../../src/governance/redaction/secret-stream.js';
 import {
@@ -5,7 +6,7 @@ import {
   namesASecretValue,
 } from '../../src/substrate/redaction/secret-values.js';
 import { CORPUS, GENERATORS } from './generators/index.js';
-import { SECRET_NAMES } from './generators/real-formats.js';
+import { FIELD_RULE_NAMES, SECRET_NAMES } from './generators/real-formats.js';
 import {
   DENSE_STEP_MAX,
   MASK,
@@ -541,6 +542,16 @@ describe('the real-format corpus', () => {
       for (const spelling of [name, name.toUpperCase(), name.replace(/_/g, '-'), camel]) {
         expect(namesASecretValue(spelling), spelling).toBe(true);
       }
+    }
+  });
+
+  it('formats/field-names: names the field rule reads in every spelling, the value rules not as written', () => {
+    for (const name of FIELD_RULE_NAMES) {
+      const camel = name.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
+      for (const spelling of [name, name.toUpperCase(), name.replace(/_/g, '-'), camel]) {
+        expect(namesASecretField(spelling), spelling).toBe(true);
+      }
+      expect(namesASecretValue(name), name).toBe(false);
     }
   });
 });
