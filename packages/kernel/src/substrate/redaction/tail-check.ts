@@ -50,10 +50,18 @@ const MASKS_AFTER_MAX = 4;
  *     run. It never spans a pair: a pair has a quote, a blank, `:` or `=` between its key's quotes.
  *     A key closed by more backslashes than opened it reads the extra ones as its own last
  *     characters, and that run is read before them (`LAST_NAME_IN_KEY`).
- *  Linear: a name starts only where no name character stands before it, and is matched as one run
- *  before what follows it is tried. */
+ *  A name starts where the value rules of secret-values.ts start one (`SECRET_NAME_AND_SEPARATOR`):
+ *  a name or a key where no name character stands before it; a `--flag` where no character of a
+ *  flag does, so after a `.` or a `_` too (`.--token x`, `_--password=x`); an upper-case env name
+ *  right before its `=` where no character of one does, so after a `.` or a `-` too
+ *  (`-API_TOKEN=x`). Read from where a name character stood before them, as the second form did,
+ *  those two were no name here while the value rules hid a value after them, and where that value
+ *  stopped at a quote, the rest of it showed (`.--password x"<密钥>\"`, legacy 990).
+ *  Linear: a name starts only where none of its own characters stands before it, and is matched as
+ *  one run before what follows it is tried. Each form starts with a `-`, a letter, a backslash or a
+ *  quote: the lookahead in front passes over every other position before a lookbehind is tried. */
 const NAME =
-  /(?<![A-Za-z0-9_.-])(?:(--)([A-Za-z][A-Za-z0-9-]{0,63})(=|[ \t]{1,8})|((?:\\{0,7}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,127})((?:\\{0,7}["'])?)[ \t]{0,8}(=>|:=|[:=])[ \t]{0,8}|(\\{0,7})"([^"'\s:=]{1,128}?)\8"[ \t]{0,8}(=>|:=|[:=])[ \t]{0,8})/g;
+  /(?=[-A-Za-z\\"'])(?:(?<![A-Za-z0-9-])(--)([A-Za-z][A-Za-z0-9-]{0,63})(=|[ \t]{1,8})|(?:(?<![A-Za-z0-9_.-])|(?<![A-Za-z0-9_])(?=[A-Z][A-Z0-9_]{0,127}=))((?:\\{0,7}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,127})((?:\\{0,7}["'])?)[ \t]{0,8}(=>|:=|[:=])[ \t]{0,8}|(?<![A-Za-z0-9_.-])(\\{0,7})"([^"'\s:=]{1,128}?)\8"[ \t]{0,8}(=>|:=|[:=])[ \t]{0,8})/g;
 
 /** How far after where a name starts the separator `NAME` needs can stand: a quote with seven
  *  backslashes, 128 characters of a name or a key, another such quote, eight blanks. A name that

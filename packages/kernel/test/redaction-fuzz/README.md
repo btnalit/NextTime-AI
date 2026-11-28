@@ -122,6 +122,7 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-corpus-baseline
 
 阶段 1b（尾部检查进流、流读扣住的文本不带上文）之后全部生成器合计从 196 行降到 17 行（v0.70.1 在同样的行上 105 行），
 每个生成器都不多于 `atRelease`；17 行里 14 行是超过扣留上限的长行（两边都与整段不同），其余 3 行是流比整段多遮。
+遗留 990（尾部检查从值规则认名字的地方认名字）之后降到 14 行，只剩 `long/` 的长行：流比整段多遮的 3 行在 `author/keys`、`author/mix`，名字前面是 `.`（`.--token`、`.…_TOKEN=`），整段现在也读到行尾。
 流比自己的整段多露的行（`str>w`）这次检出 0 行，v0.70.1 13 行。门仍按 `rows` 卡，比和上一版比更严。
 
 ```sh
@@ -155,6 +156,7 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline    # �
 | `tail-bare-names-value-rule-only` | 尾部检查认不带引号的名字又只用值规则（撤掉阶段 2 第一项的 `namesASecretInText`） | 整段（`formats/field-names`） |
 | `tail-quoted-key-last-run-only` | 尾部检查读整个带引号的键时，又只认它最后一段名字字符（撤掉阶段 2 第二项对键整个的判断） | 整段（`formats/key-spellings`） |
 | `tail-key-last-run-at-end` | 键的收尾引号前反斜杠比开头多时，键末尾多出的反斜杠前那段名字又认不出（撤掉内核席位评审 #1648 的修复） | 整段（`formats/key-spellings`） |
+| `tail-name-starts-own-chars` | 尾部检查的名字又只在前面不是名字字符时起：`.--flag`、`_--flag`、`.ENV_NAME=`、`-ENV_NAME=` 不算名字（撤掉遗留 990 的修复） | `str≠w`（`author/keys`、`author/mix` 的流与整段不同的行多于基线） |
 
 阶段 1b 去掉了 `stream-quote-blanks-not-held`（流不再扣住引号后面的空白）：尾部检查进了实时流以后，这一处扣住不再改变输出。
 打上它，验收照样通过；定向探针把引号、空白、分隔符、值和前面没收尾的值组合成 34,560 行，在每个切点比流与整段，
