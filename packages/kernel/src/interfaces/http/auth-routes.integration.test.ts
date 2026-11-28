@@ -298,9 +298,12 @@ describe.runIf(DATABASE_URL !== undefined)(
           client.query<{
             workspace_id: string | null;
             actor_user_id: string | null;
+            acting_through: string | null;
+            acting_session_id: string | null;
             payload: { workspaceId?: string; from?: string; to?: string };
           }>(
-            `select workspace_id, actor_user_id, payload from audit_records
+            `select workspace_id, actor_user_id, acting_through, acting_session_id, payload
+               from audit_records
               where action = 'principal.user_rebound' and resource_id = $1`,
             [created.ownerPrincipalId],
           ),
@@ -309,6 +312,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(audit.rows[0]).toMatchObject({
           workspace_id: null,
           actor_user_id: caller.id,
+          // Legacy 977: the person by hand, as their own capability calls are.
+          acting_through: 'person',
+          acting_session_id: null,
           payload: { workspaceId: created.workspaceId, from: formerUser.id, to: caller.id },
         });
       }, 30_000);
@@ -776,9 +782,12 @@ describe.runIf(DATABASE_URL !== undefined)(
             workspace_id: string | null;
             actor_user_id: string | null;
             resource_id: string | null;
+            acting_through: string | null;
+            acting_session_id: string | null;
             payload: { workspaceId?: string; login?: string };
           }>(
-            `select workspace_id, actor_user_id, resource_id, payload from audit_records
+            `select workspace_id, actor_user_id, resource_id, acting_through, acting_session_id, payload
+               from audit_records
               where action = 'user.identity_claimed' and actor_user_id = $1`,
             [body.result.user.id],
           ),
@@ -787,6 +796,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(claimed.rows[0]).toMatchObject({
           workspace_id: null,
           resource_id: body.result.user.id,
+          // Legacy 977: claiming a login with one's own key is the person by hand.
+          acting_through: 'person',
+          acting_session_id: null,
           payload: { workspaceId, login },
         });
 
@@ -1471,11 +1483,13 @@ describe.runIf(DATABASE_URL !== undefined)(
               actor_principal_id: string | null;
               resource_type: string | null;
               resource_id: string | null;
+              acting_through: string | null;
+              acting_session_id: string | null;
               payload: Record<string, unknown>;
               user_id: string;
             }>(
               `select a.actor_user_id, a.actor_principal_id, a.resource_type, a.resource_id::text,
-                      a.payload, u.id as user_id
+                      a.acting_through, a.acting_session_id, a.payload, u.id as user_id
                  from audit_records a join users u on u.login = $1
                 where a.workspace_id is null and a.action = 'user.password_changed'
                   and a.resource_id = u.id`,
@@ -1586,6 +1600,9 @@ describe.runIf(DATABASE_URL !== undefined)(
           actor_principal_id: null,
           resource_type: 'user',
           resource_id: row?.user_id,
+          // Legacy 977: 「经由：本人」 finds it, as it finds the administrator's reset.
+          acting_through: 'person',
+          acting_session_id: null,
         });
         expect(row?.payload).toMatchObject({
           login,

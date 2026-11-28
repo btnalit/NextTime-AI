@@ -13,7 +13,8 @@ import {
 /**
  * substrate/audit/acting-context (batch D3, migration core 0054): the context `writeAudit` takes
  * `acting_through` / `acting_session_id` from — open for exactly the call that set it — and the
- * rule that only dispatch, the background services and the approval drainer set one.
+ * rule that only dispatch, the background services, the approval drainer and the console's sign-in
+ * and identity routes (legacy 977) set one.
  */
 
 const KERNEL_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -87,9 +88,10 @@ describe('who sets an acting context (guard)', () => {
     'application/gateway/dispatch.ts',
     'governance/approval/drainer.ts',
     'index.ts',
+    'interfaces/http/auth-routes.ts',
   ]);
 
-  it('no handler opens one: only dispatch, the background services and the approval drainer', () => {
+  it('no handler opens one: only dispatch, the background services, the approval drainer and the sign-in and identity routes', () => {
     const files = execFileSync('git', ['ls-files', '*.ts'], { cwd: KERNEL_SRC, encoding: 'utf8' })
       .split('\n')
       .filter((file) => file !== '' && !file.endsWith('.test.ts'));
@@ -102,5 +104,16 @@ describe('who sets an acting context (guard)', () => {
         ),
     );
     expect(offenders).toEqual([]);
+  });
+
+  // Legacy 977: the sign-in and identity routes register every route through `personRoutes`, never
+  // on the Fastify instance itself, so none of them writes its audit rows outside the person's.
+  it('the sign-in and identity routes register every route inside the person’s context', () => {
+    const source = readFileSync(path.join(KERNEL_SRC, 'interfaces/http/auth-routes.ts'), 'utf8');
+    expect(source).toMatch(/const app = personRoutes\(server\);/);
+    expect(source.match(/\bserver\.(get|post|put|patch|delete|route|all)\(/g)).toBeNull();
+    expect(source.match(/\bapp\.(get|post|patch)\('\/api\/auth\//g)?.length).toBeGreaterThanOrEqual(
+      7,
+    );
   });
 });

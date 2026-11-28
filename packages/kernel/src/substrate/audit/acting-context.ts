@@ -8,7 +8,7 @@ import type { AuditActingThrough } from '@nexttime/shared';
  *
  * One `AsyncLocalStorage`, like substrate/correlation's, read by `writeAudit` (writer.ts) for every
  * row — `AuditRecordInput` has no field for either column, so no handler can choose them. Set in
- * exactly three places:
+ * exactly four places:
  *
  *   - `dispatchCapability` (application/gateway/dispatch.ts), derived from the call's caller and,
  *     for a Handle, from the kind of the session it was issued under, around the whole call: every
@@ -17,15 +17,20 @@ import type { AuditActingThrough } from '@nexttime/shared';
  *   - the composition root's background services (`createBackgroundServices().start()`, index.ts),
  *     `system` for every scheduled loop started there;
  *   - `ApprovalDrainer.drainGatekeeper` (governance/approval/drainer.ts), `system` for a drain a
- *     call started: the queue it drains holds other callers' requests too.
+ *     call started: the queue it drains holds other callers' requests too;
+ *   - the console's sign-in and identity routes (interfaces/http/auth-routes.ts), `person` around
+ *     every route (legacy 977): claiming a login with a key (`user.identity_claimed`), binding a
+ *     key to one's account (`principal.user_rebound`) and changing one's own password
+ *     (`user.password_changed`) are the person by hand, as a capability call from their own
+ *     session is (dispatch). Those rows name the acting user in `actor_user_id`.
  *
  * {@link runWithActingContext} closes the context when the call it wraps settles. Work the call
  * left running behind it (a promise nobody awaited, a timer it set) inherits the store but finds it
  * closed, and its rows carry neither column: they were written after the call ended, so nothing
- * says the call's caller did them. Outside both places (sign-in and identity routes, the llm-proxy's
- * administrator reports, the operator CLI) there is no context and both columns stay `null`.
+ * says the call's caller did them. Outside all four places (the llm-proxy's administrator reports,
+ * the operator CLI) there is no context and both columns stay `null`.
  *
- * "Only those three places" is held by `acting-context.test.ts`, which fails when any other
+ * "Only those four places" is held by `acting-context.test.ts`, which fails when any other
  * non-test kernel file names {@link runWithActingContext} or {@link runWithStandingActingContext}.
  */
 
@@ -38,6 +43,11 @@ export interface ActingContext {
 
 /** The kernel's own work: background loops, and a drain whoever started it. */
 export const SYSTEM_ACTING_CONTEXT: ActingContext = { actingThrough: 'system' };
+
+/** A person by hand: a capability call from their own console or platform session (dispatch), and
+ *  the console's sign-in and identity routes (auth-routes). No session id: the person's own
+ *  session is not one a Handle is issued under. */
+export const PERSON_ACTING_CONTEXT: ActingContext = { actingThrough: 'person' };
 
 /** The store: mutable on purpose. `actingThrough` is filled in once the caller is known (a Handle
  *  call reads its session's kind inside its own transaction, before anything is written), and

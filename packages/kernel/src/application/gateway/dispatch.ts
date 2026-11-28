@@ -27,8 +27,12 @@ import {
   redactedForAudit,
   tailCountsOf,
 } from '../../governance/redaction/index.js';
-import type { ActingContext, ActingContextHandle } from '../../substrate/audit/index.js';
-import { runWithActingContext, writeAudit } from '../../substrate/audit/index.js';
+import type { ActingContextHandle } from '../../substrate/audit/index.js';
+import {
+  PERSON_ACTING_CONTEXT,
+  runWithActingContext,
+  writeAudit,
+} from '../../substrate/audit/index.js';
 import {
   type AdminAgentAuthorityFacts,
   type AdminAgentRefusalReason,
@@ -1101,8 +1105,6 @@ export async function dispatchCapability(
     (acting) => dispatchInActingContext(deps, caller, name, rawParams, acting),
   );
 }
-
-const PERSON_ACTING_CONTEXT: ActingContext = { actingThrough: 'person' };
 
 /**
  * Batch D3: a refused authorization (authorize.ts) — a Handle's audited in its own transaction
