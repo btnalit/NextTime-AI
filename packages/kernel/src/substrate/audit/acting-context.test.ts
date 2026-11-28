@@ -85,6 +85,9 @@ describe('who sets an acting context (guard)', () => {
   const ALLOWED = new Set([
     'substrate/audit/acting-context.ts',
     'substrate/audit/index.ts',
+    // Re-exports it, as substrate/audit/index.ts does, for auth-routes (interfaces may not import
+    // substrate, .dependency-cruiser.cjs); opens none.
+    'application/gateway/index.ts',
     'application/gateway/dispatch.ts',
     'governance/approval/drainer.ts',
     'index.ts',

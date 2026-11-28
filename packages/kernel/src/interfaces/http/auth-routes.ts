@@ -9,6 +9,7 @@ import type { CryptoKey } from 'jose';
 import { z } from 'zod';
 import type { ResolveCallerDeps } from '../../application/gateway/index.js';
 import {
+  PERSON_ACTING_CONTEXT,
   RETIRED_API_KEY_MESSAGE,
   RetiredApiKeyFormat,
   UnauthorizedError,
@@ -18,6 +19,7 @@ import {
   publishSessionKick,
   resolveCaller,
   resolveConsoleUser,
+  runWithActingContext,
 } from '../../application/gateway/index.js';
 import type { MembershipRow, UserRow } from '../../application/identity/index.js';
 import {
@@ -38,7 +40,6 @@ import {
   serializeConsoleSessionCookie,
   updateUserDisplayName,
 } from '../../application/identity/index.js';
-import { PERSON_ACTING_CONTEXT, runWithActingContext } from '../../substrate/audit/index.js';
 
 /**
  * interfaces/http/auth-routes: the console login surface (S4.1; design doc §7.11 "登录"). The
