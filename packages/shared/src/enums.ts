@@ -60,7 +60,9 @@ export const SessionKindSchema = asEnum(SESSION_KIND_VALUES);
  * was written in — never from what a handler passes — and from the session a Handle was issued
  * under (`sessions.kind`):
  *
- *   - `person`: a person's own console or platform session (human and platform channels);
+ *   - `person`: a person by hand: their own console or platform session (human and platform
+ *     channels), and the console's sign-in and identity routes (claiming a login with one's key,
+ *     binding a key to one's account, changing one's own password; legacy 977);
  *   - `admin_agent_session`: a platform administrator's admin agent (session kind `admin_agent`);
  *   - `entry_agent`: the person's entry agent (session kind `entry`);
  *   - `worker_handle`: a Worker run's Handle (session kind `worker_run`);
@@ -70,9 +72,10 @@ export const SessionKindSchema = asEnum(SESSION_KIND_VALUES);
  *   - `system`: the kernel's own background work (the scheduled loops), with no caller.
  *
  * Absent (`null`) on a row written before the column existed, and on one written outside every
- * capability call and every background loop (sign-in and identity routes, the llm-proxy's
- * administrator reports, the operator CLI): such a row did not come through the capability
- * gateway, and its `actor_user_id` says who acted.
+ * capability call, background loop and sign-in or identity route (the llm-proxy's administrator
+ * reports, the operator CLI): such a row did not come through the capability gateway, and its
+ * `actor_user_id` says who acted. Before legacy 977 the sign-in and identity routes' rows were
+ * absent too, and stay so.
  */
 export const AUDIT_ACTING_THROUGH_VALUES = [
   'person',
