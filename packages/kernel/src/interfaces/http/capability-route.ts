@@ -132,7 +132,9 @@ import {
   PasswordChangeRequiredError,
   PrincipalNotFoundError,
   PrincipalOperationRefusedError,
+  RETIRED_API_KEY_MESSAGE,
   type ResolveCallerDeps,
+  RetiredApiKeyFormat,
   SourceIdentityConflictError,
   SourceNotFoundError,
   SupersedeIdentityMismatchError,
@@ -322,6 +324,10 @@ export function mapCapabilityError(err: unknown, capability = 'create_connection
     // a lost credential. Every other refusal stays the generic 401.
     if (err.cause instanceof SourceBindingRefused && err.cause.reason === 'unbound_source') {
       return { status: 401, code: UNBOUND_SOURCE_CODE, message: UNBOUND_SOURCE_MESSAGE };
+    }
+    // Legacy 906: a key minted before the `ntk_` prefix is told why, still as `unauthorized`.
+    if (err.cause instanceof RetiredApiKeyFormat) {
+      return { status: 401, code: 'unauthorized', message: RETIRED_API_KEY_MESSAGE };
     }
     return { status: 401, code: 'unauthorized', message: 'unauthorized' };
   }

@@ -36,12 +36,7 @@ import { proposeWorkerDefinition } from '../worker/definitions.js';
 import { proposeProcedure } from '../worker/procedures.js';
 import { proposeSkill } from '../worker/skills.js';
 import { createWorkspaceWithOwner } from '../workspace/index.js';
-import {
-  generateApiKey,
-  hashApiKey,
-  lookupPrincipalByApiKeyHash,
-  withAdminClient,
-} from './auth.js';
+import { generateApiKey, hashApiKey, lookupPrincipalByApiKey, withAdminClient } from './auth.js';
 import { ForbiddenError } from './authorize.js';
 import { dispatchCapability } from './dispatch.js';
 import { PlatformAdminError } from './platform-handlers.js';
@@ -300,7 +295,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     }
 
     async function apiKeyWorks(apiKey: string): Promise<boolean> {
-      return (await lookupPrincipalByApiKeyHash(pool, hashApiKey(apiKey))) !== null;
+      return (await lookupPrincipalByApiKey(pool, apiKey)) !== null;
     }
 
     beforeAll(async () => {

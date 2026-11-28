@@ -8,7 +8,11 @@
 export {
   generateApiKey,
   hashApiKey,
-  lookupPrincipalByApiKeyHash,
+  lookupPrincipalByApiKey,
+  isPlatformApiKeyShape,
+  isRetiredApiKeyShape,
+  RETIRED_API_KEY_MESSAGE,
+  RetiredApiKeyFormat,
   lookupMembershipPrincipal,
   authenticateHuman,
   authenticateUserInWorkspace,

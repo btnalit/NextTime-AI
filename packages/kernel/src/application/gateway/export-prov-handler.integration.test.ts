@@ -9,7 +9,7 @@ import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import { createServer } from '../../index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { SqlGraphStore } from '../../substrate/graph/index.js';
-import { hashApiKey } from './auth.js';
+import { generateApiKey, hashApiKey } from './auth.js';
 import { ForbiddenError } from './authorize.js';
 import { dispatchCapability } from './dispatch.js';
 import { ExportProvInputError } from './export-prov-handler.js';
@@ -218,7 +218,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     it('POST /api/cap/export_prov with an unknown factId → 404 (ExplainNodeNotFoundError)', async () => {
-      const apiKey = `export-prov-key-${randomUUID()}`;
+      const apiKey = generateApiKey();
       await withWorkspace(
         pool,
         { workspaceId, principalId: ownerId },
@@ -242,7 +242,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     it('POST /api/cap/export_prov with zero of factId/decisionId/activityId → 400', async () => {
-      const apiKey = `export-prov-key-2-${randomUUID()}`;
+      const apiKey = generateApiKey();
       await withWorkspace(
         pool,
         { workspaceId, principalId: ownerId },

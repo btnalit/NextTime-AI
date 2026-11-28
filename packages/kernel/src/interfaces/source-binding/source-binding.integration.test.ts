@@ -15,7 +15,7 @@ import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations, splitSqlStatements } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
-import { hashApiKey } from '../../application/gateway/index.js';
+import { generateApiKey, hashApiKey } from '../../application/gateway/index.js';
 import {
   HANDLE_SIGNING_ALG,
   issueHandle,
@@ -149,7 +149,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       }));
       workspaceId = randomUUID();
       memberId = randomUUID();
-      memberApiKey = `member-key-${randomUUID()}`;
+      memberApiKey = generateApiKey();
       await withWorkspace(
         pool,
         { workspaceId, principalId: memberId },

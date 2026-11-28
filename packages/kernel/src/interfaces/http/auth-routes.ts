@@ -9,10 +9,12 @@ import type { CryptoKey } from 'jose';
 import { z } from 'zod';
 import type { ResolveCallerDeps } from '../../application/gateway/index.js';
 import {
+  RETIRED_API_KEY_MESSAGE,
+  RetiredApiKeyFormat,
   UnauthorizedError,
-  hashApiKey,
+  isRetiredApiKeyShape,
   loadHandlePrivateKeyFor,
-  lookupPrincipalByApiKeyHash,
+  lookupPrincipalByApiKey,
   publishSessionKick,
   resolveCaller,
   resolveConsoleUser,
@@ -264,7 +266,11 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     if (!body.success) return fail(reply, 400, 'invalid_params', 'apiKey is required');
     try {
       const consoleUser = await resolveConsoleUser(request.headers.cookie, deps);
-      const principal = await lookupPrincipalByApiKeyHash(deps.pool, hashApiKey(body.data.apiKey));
+      // Legacy 906: a key minted before the `ntk_` prefix is never looked up; say why.
+      if (isRetiredApiKeyShape(body.data.apiKey)) {
+        return fail(reply, 401, 'invalid_api_key', RETIRED_API_KEY_MESSAGE);
+      }
+      const principal = await lookupPrincipalByApiKey(deps.pool, body.data.apiKey);
       if (!principal || principal.kind !== 'human') {
         return fail(reply, 401, 'invalid_api_key', 'that API key does not belong to a person');
       }
@@ -312,8 +318,15 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     let caller: Awaited<ReturnType<typeof resolveCaller>>;
     try {
       caller = await resolveCaller(request.headers.authorization, deps);
-    } catch {
-      return fail(reply, 401, 'unauthorized', 'send your API key as Authorization: Bearer');
+    } catch (err) {
+      // Legacy 906: a key minted before the `ntk_` prefix claims nothing; say why.
+      const retired = err instanceof UnauthorizedError && err.cause instanceof RetiredApiKeyFormat;
+      return fail(
+        reply,
+        401,
+        'unauthorized',
+        retired ? RETIRED_API_KEY_MESSAGE : 'send your API key as Authorization: Bearer',
+      );
     }
     if (caller.channel !== 'human') {
       return fail(reply, 401, 'unauthorized', 'a Handle cannot claim an identity');

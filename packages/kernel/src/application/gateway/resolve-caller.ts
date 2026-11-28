@@ -8,7 +8,12 @@ import {
   lookupConsoleSessionUser,
   verifyConsoleSessionToken,
 } from '../identity/index.js';
-import { authenticateHuman, authenticateUserInWorkspace } from './auth.js';
+import {
+  RetiredApiKeyFormat,
+  authenticateHuman,
+  authenticateUserInWorkspace,
+  isRetiredApiKeyShape,
+} from './auth.js';
 import { ForbiddenError } from './authorize.js';
 import type { ConsoleUser, ResolvedCaller } from './caller.js';
 import { authenticateHandle } from './handle-auth.js';
@@ -141,6 +146,12 @@ export async function resolveCaller(
       session: human.session,
       apiKeyHash: human.apiKeyHash,
     };
+  }
+  // Legacy 906: a key minted before the `ntk_` prefix — not looked up (auth.ts
+  // `isPlatformApiKeyShape`), and no Handle has its shape — is refused with its own cause, so the
+  // route can say why.
+  if (isRetiredApiKeyShape(token)) {
+    throw new UnauthorizedError('invalid credentials', { cause: new RetiredApiKeyFormat() });
   }
 
   try {

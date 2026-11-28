@@ -614,16 +614,19 @@ const PREFIXED_PLATFORM_KEY: ValuePattern = {
  * WireGuard public key, a `SHA-256=` digest: 43 characters and `=`) and a 43-character stretch of
  * a larger block (a certificate, a data URI) between two `+` or `/` are not one. The price is a key
  * right after `/` or `+`, as in a URL path, which a key never travels in (it is sent only as
- * `Authorization: Bearer`). It has no prefix to find it by, and whoever holds it acts as that
+ * `Authorization: Bearer`). It has no prefix to find it by, and whoever held it acted as that
  * person or service account on every `/api` route (legacy 168: a key pasted into a Handle's note
- * would have been kept and listed as written). Starts only where a run starts, or right after a
- * JSON escape (`AFTER_JSON_ESCAPE`: `\n` before a key on its own line of a tool's JSON output is
- * a line break, not part of the run) — not after a URL-encoded byte, which may stand for the `/`
- * or `+` this shape is not taken after. Each start reads at most 43 characters, so it is linear.
+ * would have been kept and listed as written) — until a key of this shape stopped authenticating
+ * (application/gateway/auth.ts `isPlatformApiKeyShape`). Starts only where a run starts, or right
+ * after a JSON escape (`AFTER_JSON_ESCAPE`: `\n` before a key on its own line of a tool's JSON
+ * output is a line break, not part of the run) — not after a URL-encoded byte, which may stand for
+ * the `/` or `+` this shape is not taken after. Each start reads at most 43 characters, so it is
+ * linear.
  *
  * In no scrub set since legacy 906 step 2: any other 32 bytes in base64url (a SHA-256 digest, an
  * Ed25519 public key's JWK `x`, a random id) has the same shape, and with the keys minted before
- * the prefix rotated out, hiding it hid only those. v0.70.0's floor had it in its list, and the
+ * the prefix rotated out, hiding it hid only those; and one left unrotated authenticates nowhere,
+ * so it is worth nothing to whoever reads it. v0.70.0's floor had it in its list, and the
  * floor leaves it out by name (`FLOOR_EXCEPTIONS`). What it still does is find such a key in rows
  * already stored, by its hash against the keys issued (`platformApiKeys`, scrub-raw-secrets'
  * `liveApiKeys`), and count the rows of its shape there (`PLATFORM_KEY_SHAPE_PATTERNS`): a
