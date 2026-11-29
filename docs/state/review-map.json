@@ -98,6 +98,7 @@
         "packages/web/src/components/platform/UserDetailPanel*",
         "packages/web/src/session/**",
         "packages/web/src/lib/session*",
+        "packages/web/src/lib/drafts*",
         "packages/web/src/lib/auth-api*",
         "packages/web/src/lib/http-client*",
         "packages/web/src/lib/ws-client*",
@@ -112,8 +113,7 @@
         "packages/web/src/components/platform/PlatformUsersPage*",
         "packages/web/src/components/kit/copy-button*",
         "packages/web/src/components/platform/integrations/useRevokeRuntime*",
-        "packages/web/src/components/platform/CreateGateInstanceForm*",
-        "packages/web/src/components/platform/PresetGateInstanceForm*"
+        "packages/web/src/components/platform/CreateGateInstanceForm*"
       ]
     },
     {
@@ -150,6 +150,7 @@
         "packages/web/src/lib/gate-operations*",
         "packages/web/src/lib/same-name*",
         "packages/web/src/components/kit/same-name-id*",
+        "packages/web/src/lib/users-workspace-picker*",
         "packages/web/src/components/systems/SystemsPage*",
         "packages/web/src/components/OnboardingWizardReview*",
         "packages/web/src/components/catalog/DraftProposed*",
