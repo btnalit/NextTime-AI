@@ -79,6 +79,11 @@ test('pathIsAlive: a source file keeps a path alive; a lone test does only for a
   // The component moved and its test stayed behind: the line names nothing that ships.
   assert.equal(pathIsAlive('packages/web/src/components/AccountPage*', ['packages/web/src/components/AccountPage.test.tsx']), false);
   assert.equal(pathIsAlive('packages/web/src/lib/session*', ['packages/web/src/lib/session.test-helpers.ts']), false);
+  // A Playwright case beside the component it drives is a test too.
+  assert.equal(pathIsAlive('packages/web/src/components/LoginPage*', ['packages/web/src/components/LoginPage.spec.ts']), false);
+  assert.equal(pathIsAlive('packages/web/src/components/LoginPage*', ['packages/web/src/components/LoginPage.tsx', 'packages/web/src/components/LoginPage.spec.ts']), true);
+  // A file that only has "spec" in its name is not one.
+  assert.equal(pathIsAlive('docs/contracts/openapi*', ['docs/contracts/openapi.spec.json']), true);
   // A test directory named on purpose holds only tests.
   assert.equal(pathIsAlive('packages/kernel/test/redaction-fuzz/**', ['packages/kernel/test/redaction-fuzz/names.test.ts']), true);
   assert.equal(pathIsAlive('packages/kernel/test/redaction-fuzz/**', []), false);
