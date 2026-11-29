@@ -92,7 +92,7 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline   # 重
 
 | 组 | 来源 |
 |---|---|
-| `author/` | 内核作者验收 #1597、#1600 用的五个（release.md §3.220、§3.221） |
+| `author/` | 内核作者验收 #1597、#1600 用的五个（release.md §3.220、§3.221）；`author/starts` 是内核席位评审 #1650 要的「名字字符 + `.`/`_` + `--flag` + 空白与 `=`/`:`」：分隔符来了以后前面那串字符、`.` 和 flag 是一个更长的名字，流在分隔符之前被截开时要从那串字符起扣住 |
 | `design/` | 设计 §5 实测用的四种权重的随机拼接与 JSON |
 | `credentials/` | 凭据席位评审 #1593–#1600 时写的生成器 |
 | `kernel/` | 内核席位评审 #1593–#1600 时的 kvgen4、7、8、9、10（从 Python 移植：同样的表与形状，不是同样的行） |
@@ -157,6 +157,7 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline    # �
 | `tail-quoted-key-last-run-only` | 尾部检查读整个带引号的键时，又只认它最后一段名字字符（撤掉阶段 2 第二项对键整个的判断） | 整段（`formats/key-spellings`） |
 | `tail-key-last-run-at-end` | 键的收尾引号前反斜杠比开头多时，键末尾多出的反斜杠前那段名字又认不出（撤掉内核席位评审 #1648 的修复） | 整段（`formats/key-spellings`） |
 | `tail-name-starts-own-chars` | 尾部检查的名字又只在前面不是名字字符时起：`.--flag`、`_--flag`、`.ENV_NAME=`、`-ENV_NAME=` 不算名字（撤掉遗留 990 的修复） | `str≠w`（`author/keys`、`author/mix` 的流与整段不同的行多于基线） |
+| `tail-pending-from-match` | 尾部检查在一个名字正好结束在已到文字末尾时，又只从这个名字起接着读：`a.--password ` 在 `=` 到来之前就从 `--password` 起，`a.--password = ` 这个更长的名字认不出（撤掉内核席位评审 #1650 的修复） | `str≠w`（`author/starts` 的流与整段不同的行多于基线） |
 
 阶段 1b 去掉了 `stream-quote-blanks-not-held`（流不再扣住引号后面的空白）：尾部检查进了实时流以后，这一处扣住不再改变输出。
 打上它，验收照样通过；定向探针把引号、空白、分隔符、值和前面没收尾的值组合成 34,560 行，在每个切点比流与整段，

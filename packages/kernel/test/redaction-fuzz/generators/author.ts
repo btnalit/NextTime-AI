@@ -3,8 +3,9 @@ import { type Generator, distinctRows, marked } from '../row.js';
 
 /**
  * The kernel author's generators, used to accept #1597 and #1600 (release.md §3.220, §3.221: 引号嵌套
- * `nest`, 偏重键名 `keys`, 偏重引号 `mix`, 偏重普通 JSON 键 `pjson`, 值里接名字 `first`). Random
- * concatenation of names, separators, quotes and escapes; the secret is one marker, wherever it lands.
+ * `nest`, 偏重键名 `keys`, 偏重引号 `mix`, 偏重普通 JSON 键 `pjson`, 值里接名字 `first`), and `starts`
+ * for review #493 on #1650 (名字字符 + `.`/`_` + `--flag` + 空白与分隔符). Random concatenation of
+ * names, separators, quotes and escapes; the secret is one marker, wherever it lands.
  */
 
 const B = '\\';
@@ -294,6 +295,32 @@ function mixLine(r: Rng): string {
   return s;
 }
 
+/** A run of name characters, a `.` or a `_`, then a `--flag` and blanks around its `=` or `:`: once
+ *  the separator comes, the run, the `.` and the flag are one longer name, so a stream cut before
+ *  it holds from the run, not from the flag (review #493 on #1650). */
+const RUNS = ['a', 'note', 'cfg', 'x.y', 'A', '0', 'k-v', 'my.app'];
+const FLAGS = ['--password', '--token', '--api-key', '--note', '--secret'];
+const FLAG_SEPS = [' = ', '  =  ', ' : ', ' ', '=', '\t= ', '  :', `${' '.repeat(8)}= `];
+const FLAG_VALUES = [
+  MARK,
+  `x"${MARK}${B}" y`,
+  `"${MARK} y"`,
+  `'${MARK}'`,
+  `x ${MARK}`,
+  `${B}"${MARK}${B}"`,
+  `v.--token=${MARK}`,
+];
+
+function startsLine(r: Rng): string {
+  let s = lead(r, [...LEAD, '"', `${B}"`, "'", 'say "']);
+  const k = 1 + int(r, 2);
+  for (let i = 0; i < k; i += 1) {
+    s += pick(r, RUNS) + pick(r, ['.', '_']) + pick(r, FLAGS);
+    s += pick(r, FLAG_SEPS) + pick(r, FLAG_VALUES) + pick(r, DELIM);
+  }
+  return s;
+}
+
 const of =
   (line: (r: Rng) => string): Generator =>
   (r, n) =>
@@ -305,4 +332,5 @@ export const AUTHOR_GENERATORS: Record<string, Generator> = {
   'author/mix': of(mixLine),
   'author/pjson': of(pjsonLine),
   'author/first': of(firstLine),
+  'author/starts': of(startsLine),
 };

@@ -566,7 +566,17 @@ export function readLine(line: string, from: number, state: TailState, ended: bo
   });
   for (let match = names.exec(line); match !== null; match = names.exec(line)) {
     const matchEnd = match.index + match[0].length;
-    if (!ended && matchEnd >= line.length) return pending(match.index, line.length);
+    // A match that ends where what has come does may still give way to a longer one that starts
+    // before it: a `--flag` starts after a `.` or a `_` (legacy 990), so `--password ` matches in
+    // `a.--password ` before `=` comes, and with it `a.--password = ` is the name, from `a` (review
+    // #493 on #1650). Read on from where the end of the text is read from (below), or from the
+    // match where it starts before that: a longer one starts no further back.
+    if (!ended && matchEnd >= line.length) {
+      return pending(
+        Math.min(match.index, Math.max(searchFrom, line.length - NAME_SEPARATOR_REACH)),
+        line.length,
+      );
+    }
     if (!isSecretName(match)) {
       searchFrom = matchEnd;
       continue;

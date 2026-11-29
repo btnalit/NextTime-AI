@@ -8,7 +8,10 @@ import { createSecretStreamScrubber, scrubSecretValues } from './index.js';
  * value rules' bare value stopped at a quote, nothing read on, and the rest of the value showed in
  * the shape the stored rewrite's repair reads (`[redacted]"<密钥>\"`). Each line here is hidden as
  * written, the whole text and the stream alike, at every cut, and read again unchanged; and no
- * character before any of these names shows the value in that shape. FAKE values only.
+ * character before any of these names shows the value in that shape. With a `--flag` after a `.` or
+ * a `_`, a run of name characters before it and blanks before its `=` make one longer name, from
+ * the run: a stream cut before the `=` holds from where that name may start, not from the flag
+ * (review #493 on #1650). FAKE values only.
  */
 const K = 'FAKEabcdefghijklmnopqrstuvwxyz';
 const R = '[redacted]';
@@ -35,6 +38,18 @@ const CLEAN: readonly (readonly [string, string])[] = [
   ['-e "PW_TOKEN=FAKEvalue" img \\"x\\"', `-e "PW_TOKEN=${R}" img \\"x\\"`],
 ];
 
+/** A run of name characters, a `.` or a `_`, a `--flag` and blanks before its `=` or `:`: the seat's
+ *  rows and the same with a quote or an escaped quote before the run. Once the `=` comes, the
+ *  value rules read the flag with a blank as its separator and the `=` as its value, and the tail
+ *  check hides what follows; a stream that held only from the flag let the run's longer name pass. */
+const RUN_FLAGS: readonly (readonly [string, string])[] = [
+  [`a.--password = x"${K}\\" y`, `a.--password ${R} ${R}`],
+  [`note.--token = x"${K}\\" y`, `note.--token ${R} ${R}`],
+  [`cfg_--api-key = x"${K}\\" y`, `cfg_--api-key ${R} ${R}`],
+  [`\\"cfg_--password = x"${K}\\" y`, `\\"cfg_--password ${R} ${R}`],
+  [`a.--password = ${K} y`, `a.--password ${R} ${R}`],
+];
+
 /** No name before these: a flag's or an env name's own character stands before it. */
 const NO_NAME: readonly string[] = [`a--password x"${K}\\" y`, '0-API_TOKEN x', '_API_TOKEN x'];
 
@@ -47,6 +62,14 @@ function streamed(pieces: readonly string[]): string {
   let out = '';
   for (const piece of pieces) out += scrubber.push(piece).value;
   return out + scrubber.flush().value;
+}
+
+/** Every text made of one part from each list, in order. */
+function combinations(lists: readonly (readonly string[])[]): string[] {
+  return lists.reduce<string[]>(
+    (texts, list) => texts.flatMap((text) => list.map((part) => text + part)),
+    [''],
+  );
 }
 
 describe('legacy 990: the tail check starts a name where the value rules do', () => {
@@ -78,6 +101,40 @@ describe('legacy 990: the tail check starts a name where the value rules do', ()
       expect(streamed([...text])).toBe(expected);
     },
   );
+
+  it.each(RUN_FLAGS)('a run before the flag: %s', (text, expected) => {
+    const whole = scrubSecretValues(text);
+    expect(whole.value).toBe(expected);
+    expect(scrubSecretValues(whole.value).value).toBe(whole.value);
+    for (let at = 0; at <= text.length; at += 1) {
+      const got = streamed([text.slice(0, at), text.slice(at)]);
+      if (got !== expected) expect({ at, got }).toEqual({ at, got: expected });
+    }
+    expect(streamed([...text])).toBe(expected);
+  });
+
+  it('a run before the flag, every combination: the stream is the whole text at every cut', () => {
+    const texts = combinations([
+      ['', 'say ', '"', '\\"'],
+      ['a.', 'note.', 'cfg_', 'a.b.'],
+      ['--password', '--token', '--api-key'],
+      [' = ', '  :  ', ' ', '\t= '],
+      [`x"${K}\\" y`, `${K} y`, `v.--token=${K} y`],
+    ]);
+    const wrong: string[] = [];
+    for (const text of texts) {
+      const whole = scrubSecretValues(text).value;
+      if (whole.includes(K)) wrong.push(`shown: ${text}`);
+      if (scrubSecretValues(whole).value !== whole) wrong.push(`read again: ${text}`);
+      for (let at = 1; at < text.length; at += 1) {
+        const got = streamed([text.slice(0, at), text.slice(at)]);
+        if (got !== whole) wrong.push(`at ${at}: ${text}`);
+      }
+      if (streamed([...text]) !== whole) wrong.push(`a character at a time: ${text}`);
+    }
+    expect(wrong).toEqual([]);
+    expect(texts).toHaveLength(576);
+  }, 60_000);
 
   it('no character before a name the value rules read leaves its value in the repair’s shape', () => {
     // Every printable ASCII character before each kind of name the value rules read, each value
