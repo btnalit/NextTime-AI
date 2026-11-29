@@ -1,8 +1,9 @@
 // Unit tests for scripts/review-route.mjs. The routing rules under test are a fixture; the real
-// map is checked for shape by `review-route.mjs --check` in the `guards` job.
+// map is checked for shape and for paths that match nothing by `review-route.mjs --check` in the
+// `guards` job.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { lintMap, render, route } from './review-route.mjs';
+import { deadPaths, lintMap, render, route } from './review-route.mjs';
 
 const MAP = {
   schema: 1,
@@ -71,4 +72,26 @@ test('lintMap: the fixture passes; unknown seats, bad tiers and seatless risk ar
   assert.match(problems[2], /"kernel": R1 needs at least one seat/);
   assert.match(problems[3], /"web": paths must not be empty/);
   assert.ok(lintMap({}).length > 0);
+});
+
+test('deadPaths: a path that matches no tracked file is named with its rule; a live map has none', () => {
+  const tracked = [
+    'packages/kernel/src/governance/redaction/mask.ts',
+    'packages/kernel/migrations/core/0001.sql',
+    'packages/kernel/src/index.ts',
+    'packages/web/src/components/AccountPage.tsx',
+    'docs/STATUS.md',
+    'README.md',
+  ];
+  assert.deepEqual(deadPaths(MAP, tracked), []);
+  // The file a rule named was moved: the rule covers nothing, and the file routes one tier lower.
+  const moved = structuredClone(MAP);
+  moved.rules.splice(3, 0, { name: 'web credentials', risk: 'R3', seats: ['credentials', 'ux'], paths: ['packages/web/src/components/AccountPage*', 'packages/web/src/lib/session*'] });
+  assert.deepEqual(deadPaths(moved, tracked).map((p) => /rule "([^"]+)": (\S+) matches no tracked file/.exec(p)?.slice(1)), [
+    ['web credentials', 'packages/web/src/lib/session*'],
+  ]);
+  const renamed = tracked.map((f) => f.replace('components/AccountPage.tsx', 'components/settings/AccountSection.tsx'));
+  assert.equal(route(moved, ['packages/web/src/components/AccountPage.tsx']).risk, 'R3');
+  assert.equal(route(moved, ['packages/web/src/components/settings/AccountSection.tsx']).risk, 'R1');
+  assert.equal(deadPaths(moved, renamed).length, 2);
 });
