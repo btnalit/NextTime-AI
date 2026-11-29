@@ -18,6 +18,13 @@ export interface Settings {
 
 export const CI_SAMPLE = { seeds: [7, 8], rows: 2_000, cutSets: 2 } as const;
 
+/** The release whose stored rows the repair (`repairSplitQuotedMasks`) was the last to hide some
+ *  secrets in: every run reads it as well, whatever `tag` it compares with, and holds this checkout
+ *  to what it and its repair hid (`Comparison.repair`; review #501 on proposal F1' — legacy 919
+ *  step 2's promise is made against it). Fixed: `run.mjs` puts its sources in place under the same
+ *  name (harness.test.ts checks the two agree). */
+export const REPAIR_RELEASE = 'v0.70.1';
+
 /** With no `FUZZ_TAG` (Vitest run by hand): the version release-please last wrote, as its tag.
  *  `run.mjs` passes the newest release tag not newer than that, which a release PR needs. */
 export function lastRelease(): string {

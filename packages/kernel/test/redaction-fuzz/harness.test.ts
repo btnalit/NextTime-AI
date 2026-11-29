@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { namesASecretField } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import { STREAM_HOLD_MAX_CHARS } from '../../src/governance/redaction/secret-stream.js';
@@ -26,7 +28,7 @@ import {
 import { baselineAt, releaseLessExceptions, released, withoutFloorExceptions } from './readers.js';
 import { mulberry32 } from './rng.js';
 import { type Generator, type Row, secretPlaces } from './row.js';
-import { settings } from './settings.js';
+import { REPAIR_RELEASE, settings } from './settings.js';
 
 /** The acceptance run's own machinery: what it counts as shown, and what the generators write. */
 
@@ -140,6 +142,7 @@ describe('compare: rows now shows a secret character of that before hid', () => 
       record: hide,
       recordRewrite: read,
       recordUnproven: () => false,
+      repair: (text) => text,
     };
   };
   const rows: Row[] = [
@@ -175,6 +178,53 @@ describe('compare: rows now shows a secret character of that before hid', () => 
       now: 0,
       before: 1,
     });
+  });
+
+  it('counts rows written showing what the repair release and its repair hid, only given it', () => {
+    const plain = masking('FAKEone');
+    // The repair release: writes as `plain`, and its stored rewrite — or its repair alone — hides
+    // `FAKEtwo` as well.
+    const hiding = masking('FAKEone', 'FAKEtwo');
+    const repairing: Reader = { ...plain, stored: hiding.stored, repair: hiding.record };
+    const result = compare(rows, plain, plain, { seed: 1, repair: repairing });
+    expect(result.repair).toEqual({ pastRepair: 1, repairShape: 1 });
+    expect(result.examples.pastRepair?.[0]).toEqual({
+      t: 'token=FAKEtwo',
+      now: 'token=FAKEtwo',
+      before: `token=${MASK}`,
+    });
+    expect(compare(rows, plain, plain, { seed: 1 }).repair).toEqual({
+      pastRepair: 0,
+      repairShape: 0,
+    });
+    // Its stored rewrite alone, or its repair alone: one each.
+    const storing: Reader = { ...plain, stored: hiding.stored };
+    expect(compare(rows, plain, plain, { seed: 1, repair: storing }).repair).toEqual({
+      pastRepair: 1,
+      repairShape: 0,
+    });
+    // `before` itself as the repair release: what it stored is read once, the same.
+    expect(compare(rows, plain, repairing, { seed: 1, repair: repairing }).repair).toEqual({
+      pastRepair: 1,
+      repairShape: 1,
+    });
+  });
+
+  it('counts record rows written showing what the repair release rewrote them to hide', () => {
+    const plain = masking('FAKEone');
+    const hiding = masking('FAKEone', 'FAKEtwo');
+    const record: Row[] = [{ t: 'token=FAKEtwo', req: ['FAKEtwo'], record: true }];
+    const repairing: Reader = { ...plain, recordRewrite: hiding.recordRewrite };
+    expect(compare(record, plain, plain, { seed: 1, repair: repairing }).repair).toEqual({
+      pastRepair: 1,
+      repairShape: 0,
+    });
+  });
+
+  it('reads the same repair release as run.mjs, which puts its sources in place', () => {
+    const run = readFileSync(join(import.meta.dirname, 'run.mjs'), 'utf8');
+    expect(run).toContain(`const REPAIR_RELEASE = '${REPAIR_RELEASE}';`);
+    expect(REPAIR_RELEASE).toBe('v0.70.1');
   });
 
   it('cuts a row the same way for the same seed, inside its text', () => {
@@ -220,6 +270,9 @@ describe('compare: rows now shows a secret character of that before hid', () => 
       recordUnproven: () => {
         throw new Error('a stored row is not a record');
       },
+      repair: () => {
+        throw new Error('a stored row is not written');
+      },
     };
     const asWritten: Reader = {
       ...repairing,
@@ -248,6 +301,7 @@ describe('compare: rows now shows a secret character of that before hid', () => 
         record: whole,
         recordRewrite: read(whole),
         recordUnproven: () => false,
+        repair: (text) => text,
       };
     };
     const release = reader(
@@ -283,6 +337,7 @@ describe('compare: rows now shows a secret character of that before hid', () => 
       record: (text) => text,
       recordRewrite: keep,
       recordUnproven: () => false,
+      repair: (text) => text,
     };
     // Stores it hidden, and rewrites the release's record to hide it.
     const fixed: Reader = { ...release, record: hide, recordRewrite: rewrite(hide) };

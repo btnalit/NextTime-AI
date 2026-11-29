@@ -54,6 +54,13 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline   # 重
 流只会多遮，原来的验收原样放过）。超过扣留上限的长行两边都与整段不同（流放一个 `[redacted]` 停下）。
 这道门按 `stream-baseline.json` 卡，见下一节。
 
+第三道门量去掉存量修复以后会露的（表里的 `rep`，两个数，凭据席位对提案 F1' 的评审）：`pastRepair`（m2）是这次检出写下的
+（整段；记录行是存下的记录）露了、v0.70.1 写下同一行再经它自己的存量改写遮住的值字符；`repairShape`（(i)）是这次检出写下的
+文本单跑 v0.70.1 的 `repairSplitQuotedMasks` 会多遮住的值字符，即还写出修复读的形状、里面有值。两边都按片段量（`shownInRuns`）。
+比的固定是 v0.70.1（`settings.ts` 的 `REPAIR_RELEASE`，`run.mjs` 每次都取它的源码），不跟 `--tag` 变：它是最后一个存量里
+有些值只靠修复遮住的版本，遗留 919 第 2 步去掉修复，承诺相对它说。CI 小样本上两个数都卡在 0；更大的样本只报告，配对的
+转义字符串后面跟着没有名字的值（形状 B）在那里会出现，按凭据席位的判断不修，919 第 2 步把它算进自己的数。
+
 其余的数只报告、不设门槛：两边各有多少行露、这次多遮的行、整段输出不同的行、流比自己的整段多露的行、再读会变的行、
 存量改写又改了自己写出的行、存量改写改了的行（`rewr`，这次检出:上一发布版）、记录改写后算「收尾未证明」的行（`tu`）、
 计数和文本对不上的行、对不上的输出。
@@ -158,6 +165,8 @@ node packages/kernel/test/redaction-fuzz/run.mjs --write-stream-baseline    # �
 | `tail-key-last-run-at-end` | 键的收尾引号前反斜杠比开头多时，键末尾多出的反斜杠前那段名字又认不出（撤掉内核席位评审 #1648 的修复） | 整段（`formats/key-spellings`） |
 | `tail-name-starts-own-chars` | 尾部检查的名字又只在前面不是名字字符时起：`.--flag`、`_--flag`、`.ENV_NAME=`、`-ENV_NAME=` 不算名字（撤掉遗留 990 的修复） | `str≠w`（`author/keys`、`author/mix` 的流与整段不同的行多于基线） |
 | `tail-pending-from-match` | 尾部检查在一个名字正好结束在已到文字末尾时，又只从这个名字起接着读：`a.--password ` 在 `=` 到来之前就从 `--password` 起，`a.--password = ` 这个更长的名字认不出（撤掉内核席位评审 #1650 的修复） | `str≠w`（`author/starts` 的流与整段不同的行多于基线） |
+| `tail-env-name-at-end` | 尾部检查又不认键末尾 `.`、`-` 后面的大写环境变量名（撤掉凭据席位评审 #1650 第 5 节的修复） | `rep` 的 pastRepair（`author/starts`） |
+| `tail-outer-close-ignores-split-shape` | 外层引号收尾之后不再看修复读的形状（撤掉 F1'：`splitShapeAfter` 不跑） | `rep` 的 pastRepair（`credentials/plainjson`） |
 
 阶段 1b 去掉了 `stream-quote-blanks-not-held`（流不再扣住引号后面的空白）：尾部检查进了实时流以后，这一处扣住不再改变输出。
 打上它，验收照样通过；定向探针把引号、空白、分隔符、值和前面没收尾的值组合成 34,560 行，在每个切点比流与整段，

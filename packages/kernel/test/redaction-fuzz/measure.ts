@@ -140,6 +140,9 @@ export interface Reader {
   /** Whether `scrub-raw-secrets` counts a stored record's result preview as 收尾未证明
    *  (`storedToolCallResultTailUnproven`); `false` for a version without it. */
   recordUnproven(text: string): boolean;
+  /** The stored rewrite's repair alone (`repairSplitQuotedMasks`), on a text this version wrote:
+   *  the text as it is for a version without it. */
+  repair(text: string): string;
 }
 
 /** The module shapes a `Reader` is built from — today's and a released tag's alike. */
@@ -233,6 +236,7 @@ export function readerOf(
     },
     recordUnproven: (text) =>
       records.storedToolCallResultTailUnproven?.(storedRecord(text)) ?? false,
+    repair: (text) => values.repairSplitQuotedMasks?.(text).value ?? text,
   };
 }
 
@@ -286,6 +290,16 @@ export interface Comparison {
     readonly needless: number;
     readonly left: number;
   };
+  /** Rows `now` writes — its whole reading, a record row's record — showing a secret character
+   *  that the repair release (`CompareOptions.repair`, `REPAIR_RELEASE`: v0.70.1, the last release
+   *  whose stored rows some secrets were hidden in only by its repair `repairSplitQuotedMasks`)
+   *  hid, once it wrote the row and rewrote it on upgrade (`pastRepair`, m2); and rows `now` writes
+   *  in the repair's shape with a secret in it, which that release's repair alone, run on what `now`
+   *  wrote, hides (`repairShape`, (i)). Both read by `shownInRuns` (the repair's rewrite does not
+   *  line up with its input), gated at 0 on CI's sample by `acceptance.ts`: legacy 919 step 2 takes
+   *  the repair out, and is held to what v0.70.1 and its repair hid, whatever release a run
+   *  compares with (review #501 on proposal F1'). 0 without `CompareOptions.repair`. */
+  readonly repair: { readonly pastRepair: number; readonly repairShape: number };
   /** Rows where some stream reading's text is not the same one's whole text, for each (the design's
    *  I-R3 (b), §8): `now` gated by `acceptance.ts`. A stream that hides more than its whole reading
    *  counts here, and in no column above: those count only what shows (review #493 on #1619, the
@@ -322,7 +336,8 @@ export interface Comparison {
   /** Up to `examples` rows for each gated reading, to read; `streamNotWhole`: rows whose stream
    *  `now` is not its whole text and `before`'s is — `now` the stream's text, `before` the whole's;
    *  `twice`, `needless`, `left` (`records`): `now` the rewritten record (or what rewriting it
-   *  again wrote), `before` the release's. */
+   *  again wrote), `before` the release's; `pastRepair`, `repairShape` (`repair`): `now` what it
+   *  wrote, `before` what the repair release's reading of it wrote. */
   readonly examples: Record<string, { t: string; now: string; before: string }[]>;
 }
 
@@ -331,6 +346,9 @@ export interface CompareOptions {
   /** Stream cut sets per row (default 2), and the dense one (`cutsFor`). */
   readonly cutSets?: number;
   readonly examples?: number;
+  /** The repair release's reader (`Comparison.repair`); `before` itself when the run compares with
+   *  that release. */
+  readonly repair?: Reader;
 }
 
 export function compare(
@@ -363,6 +381,8 @@ export function compare(
     twice: [],
     needless: [],
     left: [],
+    pastRepair: [],
+    repairShape: [],
   };
   const keep = options.examples ?? 3;
   const note = (kind: keyof typeof gate, t: string, a: string, b: string) => {
@@ -377,6 +397,22 @@ export function compare(
     records[kind] += 1;
     const list = examples[kind] as { t: string; now: string; before: string }[];
     if (list.length < keep) list.push({ t, now: a, before: b });
+  };
+  const repair = { pastRepair: 0, repairShape: 0 };
+  /** A row `now` wrote as `written`, against what the repair release's `hid` reading of it writes:
+   *  counted where `written` shows a secret character `hid` does not. */
+  const pastRepair = (
+    kind: keyof typeof repair,
+    row: Row,
+    places: Uint8Array,
+    written: string,
+    hid: string,
+  ) => {
+    if (hid === written) return;
+    if (!showsMore(shownInRuns(row, places, written), shownInRuns(row, places, hid))) return;
+    repair[kind] += 1;
+    const list = examples[kind] as { t: string; now: string; before: string }[];
+    if (list.length < keep) list.push({ t: row.t, now: written, before: hid });
   };
   for (const row of rows) {
     const places = secretPlaces(row);
@@ -424,6 +460,12 @@ export function compare(
       if (any(sNow)) wrong('left', row.t, stNow.value, kept);
       if (before.recordRewrite(stBefore.value).value !== stBefore.value) {
         info.storedChangesOwn.before += 1;
+      }
+      if (options.repair !== undefined) {
+        const r = options.repair;
+        const fixed = r === before ? stBefore.value : r.recordRewrite(r.record(row.t)).value;
+        pastRepair('pastRepair', row, places, live, fixed);
+        pastRepair('repairShape', row, places, live, r.repair(live));
       }
       continue;
     }
@@ -528,6 +570,13 @@ export function compare(
     ) {
       note('reread', row.t, rNow, rBefore);
     }
+
+    if (options.repair !== undefined) {
+      const r = options.repair;
+      const fixed = r === before ? stBefore : r.stored(r.whole(row.t).value).value;
+      pastRepair('pastRepair', row, places, wNow.value, fixed);
+      pastRepair('repairShape', row, places, wNow.value, r.repair(wNow.value));
+    }
   }
-  return { rows: rows.length, showsMore: gate, records, streamDiffers, info, examples };
+  return { rows: rows.length, showsMore: gate, records, repair, streamDiffers, info, examples };
 }

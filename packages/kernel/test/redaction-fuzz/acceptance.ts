@@ -5,7 +5,7 @@ import { GENERATORS } from './generators/index.js';
 import { type Comparison, compare } from './measure.js';
 import { baselineAt, current, releaseLessExceptions, released } from './readers.js';
 import { mulberry32 } from './rng.js';
-import { CORPUS, readsCiSample, settings } from './settings.js';
+import { CORPUS, REPAIR_RELEASE, readsCiSample, settings } from './settings.js';
 
 /**
  * The redaction acceptance run (design doc `docs/redaction-boundary-design-2026-11-27.md` §4.4,
@@ -20,6 +20,11 @@ import { CORPUS, readsCiSample, settings } from './settings.js';
  *    by each — and the rewrite changes a record only to hide a secret it showed, never a second
  *    time, and leaves none showing that `scrub-raw-secrets` does not count (`Comparison.records`,
  *    review #501 on #1629). Threshold 0.
+ *    And on CI's sample, whatever release the run compares with: no row this checkout writes
+ *    showing a secret character that v0.70.1 (`REPAIR_RELEASE`) hid once it wrote the row and
+ *    rewrote it on upgrade with its repair, and none it writes in the repair's shape with a secret
+ *    in it (`Comparison.repair`, review #501 on proposal F1': legacy 919 step 2 takes the repair
+ *    out). Threshold 0; a larger sample reports them (the paired shape B, README.md).
  * 2. The real-format corpus (I-R5): what this checkout shows of the values the formats wrote, held
  *    to `corpus-baseline.json` — no more rows and no more characters than when it was taken. The
  *    design's threshold, 0 characters, is where stage 1b and stage 2 take it; each lowers the file.
@@ -74,6 +79,7 @@ const COLUMNS: [string, number, (r: Result) => string][] = [
   ['reread', 8, (r) => `${r.info.rereadChanges.now}:${r.info.rereadChanges.before}`],
   ['st-own', 8, (r) => `${r.info.storedChangesOwn.now}:${r.info.storedChangesOwn.before}`],
   ['rec', 7, (r) => Object.values(r.records).join('/')],
+  ['rep', 6, (r) => Object.values(r.repair).join('/')],
   ['rewr n:b', 11, (r) => `${r.info.rewrites.now}:${r.info.rewrites.before}`],
   ['tu', 5, (r) => String(r.info.recordsUnproven)],
   ['count', 6, (r) => String(r.info.countDisagrees)],
@@ -90,6 +96,7 @@ export function table(tag: string, results: readonly Result[]): string {
       [...releaseLessExceptions].map(([list, n]) => `${list} ${n}`).join(', ') || 'none'
     });`,
     'rec = record rows the rewrite on upgrade changes twice/needlessly/leaves showing a secret, gated at 0;',
+    `rep = rows written showing what ${REPAIR_RELEASE} and its repair hid/written in the repair's shape, gated at 0 on CI's sample;`,
     'str≠w = rows whose stream is not their whole text now:then, now held to stream-baseline.json.',
     'Reported: rows showing a secret now:then; hiding more now; whole output differs; stream showing',
     'more than its own whole reading now:then; reread changing; stored rewrite changing its own;',
@@ -110,6 +117,13 @@ export async function acceptance(group: string, part = 1, parts = 1): Promise<vo
   const label = parts === 1 ? group : `${group} ${part}/${parts}`;
   const { present } = baselineAt(run.tag);
   const before = present ? await released(run.tag) : undefined;
+  const repairPresent = baselineAt(REPAIR_RELEASE).present;
+  const repair =
+    run.tag === REPAIR_RELEASE
+      ? before
+      : repairPresent
+        ? await released(REPAIR_RELEASE)
+        : undefined;
   const results: Result[] = [];
 
   describe(`${label}: not more shown than ${run.tag} (I-R1)`, () => {
@@ -118,13 +132,23 @@ export async function acceptance(group: string, part = 1, parts = 1): Promise<vo
         true,
       );
     });
+    it(`has ${REPAIR_RELEASE}'s sources to read, for its repair`, () => {
+      expect(
+        repairPresent,
+        `run test/redaction-fuzz/run.mjs to put ${REPAIR_RELEASE}'s sources in place`,
+      ).toBe(true);
+    });
     for (const name of names) {
       it.skipIf(before === undefined)(name, () => {
         const generator = GENERATORS[name];
         if (generator === undefined || before === undefined) throw new Error(`no ${name}`);
         for (const seed of run.seeds) {
           const rows = generator(mulberry32(seed), run.rows);
-          const comparison = compare(rows, current, before, { seed, cutSets: run.cutSets });
+          const comparison = compare(rows, current, before, {
+            seed,
+            cutSets: run.cutSets,
+            ...(repair === undefined ? {} : { repair }),
+          });
           results.push({ generator: name, seed, ...comparison });
           expect
             .soft(
@@ -138,6 +162,13 @@ export async function acceptance(group: string, part = 1, parts = 1): Promise<vo
               `${name}, seed ${seed}, records the rewrite on upgrade gets wrong:\n${examplesOf(comparison)}`,
             )
             .toEqual({ twice: 0, needless: 0, left: 0 });
+          if (readsCiSample(run))
+            expect
+              .soft(
+                comparison.repair,
+                `${name}, seed ${seed}, written showing what ${REPAIR_RELEASE} and its repair hid, or in the repair's shape:\n${examplesOf(comparison)}`,
+              )
+              .toEqual({ pastRepair: 0, repairShape: 0 });
         }
       });
     }
