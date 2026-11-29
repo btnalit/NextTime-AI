@@ -3,7 +3,7 @@
 // `guards` job.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deadPaths, lintMap, render, route } from './review-route.mjs';
+import { deadPaths, lintMap, pathIsAlive, render, route } from './review-route.mjs';
 
 const MAP = {
   schema: 1,
@@ -74,24 +74,50 @@ test('lintMap: the fixture passes; unknown seats, bad tiers and seatless risk ar
   assert.ok(lintMap({}).length > 0);
 });
 
-test('deadPaths: a path that matches no tracked file is named with its rule; a live map has none', () => {
+test('pathIsAlive: a source file keeps a path alive; a lone test does only for a directory glob', () => {
+  assert.equal(pathIsAlive('packages/web/src/components/AccountPage*', ['packages/web/src/components/AccountPage.tsx', 'packages/web/src/components/AccountPage.test.tsx']), true);
+  // The component moved and its test stayed behind: the line names nothing that ships.
+  assert.equal(pathIsAlive('packages/web/src/components/AccountPage*', ['packages/web/src/components/AccountPage.test.tsx']), false);
+  assert.equal(pathIsAlive('packages/web/src/lib/session*', ['packages/web/src/lib/session.test-helpers.ts']), false);
+  // A test directory named on purpose holds only tests.
+  assert.equal(pathIsAlive('packages/kernel/test/redaction-fuzz/**', ['packages/kernel/test/redaction-fuzz/names.test.ts']), true);
+  assert.equal(pathIsAlive('packages/kernel/test/redaction-fuzz/**', []), false);
+  assert.equal(pathIsAlive('docs/**', []), false);
+});
+
+test('deadPaths: a path that stopped covering its file is named with its rule; a live map has none', () => {
   const tracked = [
     'packages/kernel/src/governance/redaction/mask.ts',
     'packages/kernel/migrations/core/0001.sql',
     'packages/kernel/src/index.ts',
     'packages/web/src/components/AccountPage.tsx',
+    'packages/web/src/components/AccountPage.test.tsx',
     'docs/STATUS.md',
     'README.md',
   ];
   assert.deepEqual(deadPaths(MAP, tracked), []);
-  // The file a rule named was moved: the rule covers nothing, and the file routes one tier lower.
-  const moved = structuredClone(MAP);
-  moved.rules.splice(3, 0, { name: 'web credentials', risk: 'R3', seats: ['credentials', 'ux'], paths: ['packages/web/src/components/AccountPage*', 'packages/web/src/lib/session*'] });
-  assert.deepEqual(deadPaths(moved, tracked).map((p) => /rule "([^"]+)": (\S+) matches no tracked file/.exec(p)?.slice(1)), [
+  const named = (problems) => problems.map((p) => /rule "([^"]+)": (\S+) no longer matches/.exec(p)?.slice(1));
+  const withRule = structuredClone(MAP);
+  withRule.rules.splice(3, 0, { name: 'web credentials', risk: 'R3', seats: ['credentials', 'ux'], paths: ['packages/web/src/components/AccountPage*', 'packages/web/src/lib/session*'] });
+  assert.deepEqual(named(deadPaths(withRule, tracked)), [['web credentials', 'packages/web/src/lib/session*']]);
+  // The component is moved and its test is left where it was: the file now routes one tier lower,
+  // and the line that named it is reported although it still matches the test.
+  const moved = tracked.map((f) => (f.endsWith('components/AccountPage.tsx') ? 'packages/web/src/components/settings/AccountSection.tsx' : f));
+  assert.equal(route(withRule, ['packages/web/src/components/AccountPage.tsx']).risk, 'R3');
+  assert.equal(route(withRule, ['packages/web/src/components/settings/AccountSection.tsx']).risk, 'R1');
+  assert.deepEqual(named(deadPaths(withRule, moved)), [
+    ['web credentials', 'packages/web/src/components/AccountPage*'],
     ['web credentials', 'packages/web/src/lib/session*'],
   ]);
-  const renamed = tracked.map((f) => f.replace('components/AccountPage.tsx', 'components/settings/AccountSection.tsx'));
-  assert.equal(route(moved, ['packages/web/src/components/AccountPage.tsx']).risk, 'R3');
-  assert.equal(route(moved, ['packages/web/src/components/settings/AccountSection.tsx']).risk, 'R1');
-  assert.equal(deadPaths(moved, renamed).length, 2);
+});
+
+test('deadPaths: one file leaving a directory glob is not seen (the stated limit)', () => {
+  const map = structuredClone(MAP);
+  map.rules.splice(3, 0, { name: 'web approvals', risk: 'R3', seats: ['credentials', 'ux'], paths: ['packages/web/src/components/approvals/**'] });
+  const before = ['packages/web/src/components/approvals/ApprovalDetail.tsx', 'packages/web/src/components/approvals/useApprovalQueue.ts'];
+  const after = ['packages/web/src/components/inbox/ApprovalDetail.tsx', 'packages/web/src/components/approvals/useApprovalQueue.ts'];
+  const only = (problems) => problems.filter((p) => p.includes('web approvals'));
+  assert.deepEqual(only(deadPaths(map, before)), []);
+  assert.deepEqual(only(deadPaths(map, after)), []);
+  assert.equal(route(map, [after[0]]).risk, 'R1');
 });

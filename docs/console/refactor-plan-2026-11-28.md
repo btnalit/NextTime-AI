@@ -241,7 +241,7 @@
 
 1. 一批一个分支一个 PR，Conventional Commits（如 `refactor(web): …`、`feat(web): …`；0.x 期间不用 `feat!`），单提交的 PR 用 squash。
 2. 纯拆分或搬运的 PR 与改行为的 PR 分开。前者的验收标准是零截图差异、零 e2e 断言改动。
-3. 开 PR 后跑 `node scripts/review-route.mjs --base origin/main`，把输出的风险级与评审席位写进 PR 正文。`packages/web/**` 的改动都要 UX 验收；碰到 `components/handles/`、`components/connect/`、`components/platform/providers/` 还要凭证席位。5.1 里列的其他凭据与审批组件目前不在评审路由里（见 6.6、6.7），改到它们时作者自己加请凭证席位或内核席位。
+3. 开 PR 后跑 `node scripts/review-route.mjs --base origin/main`，把输出的风险级与评审席位写进 PR 正文。`packages/web/**` 的改动都要 UX 验收；碰到 `components/handles/`、`components/connect/`、`components/platform/providers/` 还要凭证席位。5.1 里列的其他凭据与审批组件也都在评审路由的两条 R3 规则里（见 6.6）；搬动这些文件的 PR 要同时改 `docs/state/review-map.json` 里的路径。按文件名写的行，文件搬走时 `review-route.mjs --check` 会失败；从目录通配里搬走一个文件它查不出，要人对着规则核（见 6.6）。
 4. web-e2e 在 PR 头上为绿是 UX 验收的前提。PR 附 1440 与 390 两个宽度的截图，至少一张是空态或出错态。
 5. 改了可见文字或导航，同一提交里更新 e2e 定位器；截图基线用 CI 重出，不在本机生成。
 6. 合并前跑 `node scripts/pr-gate.mjs merge <PR>`，最后一行是 `RESULT ok` 才合；由合并线程合。draft 由作者转 ready。

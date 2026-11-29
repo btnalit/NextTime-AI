@@ -147,7 +147,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 热文档与 `CLAUDE.md` 不超过体积上限，上限只降不升 | 同上（`docBudgets`，升上限要 `ratchet-raise` 标签） | 同上 |
 | `release.md` 新的 §3 小节第一行写明主机步骤与是否要维护者本人 | 同上（`release.hostStepTagFromSection` 起） | 同上 |
 | `loop.json` 里的主机版本是一个发布 tag | 同上 | 同上 |
-| 路由表引用的席位都存在，R1 以上至少一个席位，每条路径都还对得上仓库里的文件（文件搬走了要跟着改） | `scripts/review-route.mjs --check` | 同上 |
+| 路由表引用的席位都存在，R1 以上至少一个席位，每条路径都还对得上它点名的文件（只剩同名测试不算；目录通配里少一个文件查不出） | `scripts/review-route.mjs --check` | 同上 |
 | 合并前：检查全绿、不落后、席位都通过当前 head、热文档没被别人改 | `scripts/pr-gate.mjs merge` | 合并线程，每次合并前 |
 | 发版前：检查全绿、不落后、手写说明在、没有发版阻塞遗留、`pnpm audit` 干净 | `scripts/pr-gate.mjs release` | 合并线程，合 release PR 前 |
 | 主机升级的起点、迁移数、要读的小节、演练是这条路径且是绿的 | `scripts/host-upgrade-brief.mjs` | 合并线程，出简报时 |

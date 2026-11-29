@@ -42,17 +42,33 @@ export function lintMap(map) {
   return problems;
 }
 
-/** Paths of the map that match none of `files` (the tracked files), as printable lines. A rule
- *  names the files it sends to a seat; when one of them is moved or renamed the line keeps passing
- *  the shape check and covers nothing, and the file falls through to a later, lower rule. */
+/** A test or test-helper file (`x.test.ts`, `x.test-helpers.ts`). */
+const isTestFile = (file) => /\.test[.-][^/]*$/.test(file);
+
+/** Whether a path of the map still covers what it named, given the tracked files it matches:
+ *    - it matches a file that is not a test: yes;
+ *    - it matches only tests and is a directory glob (`…/**`): yes, a test directory named on purpose;
+ *    - it matches only tests and names a file (`Foo*`): no — `Foo.tsx` moved and left `Foo.test.tsx`;
+ *    - it matches nothing: no. */
+export function pathIsAlive(pattern, matched) {
+  if (matched.some((file) => !isTestFile(file))) return true;
+  return matched.length > 0 && pattern.endsWith('/**');
+}
+
+/** Paths of the map that no longer cover what they named, as printable lines. A rule names the
+ *  files it sends to a seat; when one is moved or renamed the line keeps passing the shape check,
+ *  covers nothing, and the file falls through to a later, lower rule.
+ *
+ *  What this cannot see: one file leaving a directory glob that still matches its siblings, and a
+ *  new file that belongs in a rule and was never listed. Those take a person reading the map. */
 export function deadPaths(map, files) {
   const problems = [];
   for (const rule of map?.rules ?? []) {
     for (const pattern of rule.paths ?? []) {
       const matcher = globToRegExp(pattern);
-      if (!files.some((file) => matcher.test(file))) {
+      if (!pathIsAlive(pattern, files.filter((file) => matcher.test(file)))) {
         problems.push(
-          `${REVIEW_MAP}: rule "${rule.name}": ${pattern} matches no tracked file — if the file moved, point the rule at where it went; remove the line only if the code is gone`,
+          `${REVIEW_MAP}: rule "${rule.name}": ${pattern} no longer matches the file it named — if the file moved, point the rule at where it went; remove the line only if the code is gone`,
         );
       }
     }
