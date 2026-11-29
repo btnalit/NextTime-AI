@@ -196,6 +196,18 @@ export function namesASecretInText(name: string): boolean {
   return namesASecretValue(name) || namesASecretField(name);
 }
 
+/** Whether the key `name`, as `NAME`'s second form read it, ends with an upper-case env name after
+ *  a `.` or a `-` (`a.X_HANDLE`, `process.env.WORKER_HANDLE`) that the env-line rule of
+ *  `secret-values.ts` reads: that rule starts a name there, where none of an env name's own
+ *  characters stands before it, and reads it when `=` follows it directly. `NAME` started the key
+ *  earlier, at `a`, and the key whole is no secret's name by its last word, so where the env-line
+ *  rule's value stopped at a quote, nothing read on (review #501 on #1650). */
+function endsWithASecretEnvName(match: RegExpExecArray, name: string): boolean {
+  if (match[6] !== '' || match[0][(match[4] ?? '').length + name.length] !== '=') return false;
+  const env = /[.-]([A-Z][A-Z0-9_]{0,127})$/.exec(name)?.[1];
+  return env !== undefined && namesASecretValue(env);
+}
+
 /** The last run of name characters in a key `NAME`'s third form read whole, before any
  *  backslashes that end it: what its second form read as the key's name before. `session\\handle`
  *  stays a name by `handle`, which the field rule reads alone, though it reads neither
@@ -207,7 +219,10 @@ const LAST_NAME_IN_KEY = /(?<![A-Za-z0-9_.-])[A-Za-z][A-Za-z0-9_.-]{0,127}(?=\\*
 function isSecretName(match: RegExpExecArray): boolean {
   if (match[1] !== undefined) return namesASecretInText(match[2] ?? '');
   const key = match[9];
-  if (key === undefined) return namesASecretInText(match[5] ?? '');
+  if (key === undefined) {
+    const name = match[5] ?? '';
+    return namesASecretInText(name) || endsWithASecretEnvName(match, name);
+  }
   const last = LAST_NAME_IN_KEY.exec(key)?.[0];
   return namesASecretInText(key) || (last !== undefined && namesASecretInText(last));
 }
