@@ -27,6 +27,11 @@ const HIDDEN: readonly (readonly [string, string])[] = [
   [`say .--api-key x"${K}\\" done`, `say .--api-key ${R}`],
   [`-API_TOKEN=x"${K}\\" y`, `-API_TOKEN=${R}`],
   [`cfg .DB_PASSWORD=x"${K}\\" y`, `cfg .DB_PASSWORD=${R}`],
+  // An env name after a `.` or a `-` that ends a longer key: the env-line rule reads it there, by
+  // its own words, though the key whole is no secret's name by its last word (review #501 on #1650).
+  [`a.X_HANDLE=x"${K}\\" y`, `a.X_HANDLE=${R}`],
+  [`note-SESSION_HANDLE=x"${K}\\" y`, `note-SESSION_HANDLE=${R}`],
+  [`"a.b.X_HANDLE=x"${K}\\" y`, `"a.b.X_HANDLE=${R}`],
 ];
 
 /** Values that close cleanly after such a name: hidden, and what follows shows, as after any name. */
