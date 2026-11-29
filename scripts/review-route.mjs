@@ -8,7 +8,8 @@
 //   node scripts/review-route.mjs --base origin/main     the diff from the merge base to HEAD
 //   node scripts/review-route.mjs --pr 1597              the files of a pull request (needs `gh`)
 //   node scripts/review-route.mjs --files a.ts b.md      the given paths
-//   node scripts/review-route.mjs --check                the map itself is well-formed
+//   node scripts/review-route.mjs --check                the map itself is well-formed, and every
+//                                                        path in it still matches a tracked file
 //
 // Add --json for machine output.
 import { execFileSync } from 'node:child_process';
@@ -37,6 +38,40 @@ export function lintMap(map) {
     // Anything above R0 is looked at by someone other than the author.
     need(rule.risk === 'R0' || (rule.seats ?? []).length > 0, `${where}: ${rule.risk} needs at least one seat`);
     if (rule !== map.default) need(Array.isArray(rule.paths) && rule.paths.length > 0, `${where}: paths must not be empty`);
+  }
+  return problems;
+}
+
+/** A test or test-helper file (`x.test.ts`, `x.test-helpers.ts`). */
+const isTestFile = (file) => /\.test[.-][^/]*$/.test(file);
+
+/** Whether a path of the map still covers what it named, given the tracked files it matches:
+ *    - it matches a file that is not a test: yes;
+ *    - it matches only tests and is a directory glob (`…/**`): yes, a test directory named on purpose;
+ *    - it matches only tests and names a file (`Foo*`): no — `Foo.tsx` moved and left `Foo.test.tsx`;
+ *    - it matches nothing: no. */
+export function pathIsAlive(pattern, matched) {
+  if (matched.some((file) => !isTestFile(file))) return true;
+  return matched.length > 0 && pattern.endsWith('/**');
+}
+
+/** Paths of the map that no longer cover what they named, as printable lines. A rule names the
+ *  files it sends to a seat; when one is moved or renamed the line keeps passing the shape check,
+ *  covers nothing, and the file falls through to a later, lower rule.
+ *
+ *  What this cannot see: one file leaving a directory glob that still matches its siblings, and a
+ *  new file that belongs in a rule and was never listed. Those take a person reading the map. */
+export function deadPaths(map, files) {
+  const problems = [];
+  for (const rule of map?.rules ?? []) {
+    for (const pattern of rule.paths ?? []) {
+      const matcher = globToRegExp(pattern);
+      if (!pathIsAlive(pattern, files.filter((file) => matcher.test(file)))) {
+        problems.push(
+          `${REVIEW_MAP}: rule "${rule.name}": ${pattern} no longer matches the file it named — if the file moved, point the rule at where it went; remove the line only if the code is gone`,
+        );
+      }
+    }
   }
   return problems;
 }
@@ -99,6 +134,11 @@ function main() {
   const value = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   const map = readMap();
   const problems = lintMap(map);
+  if (problems.length === 0 && args.includes('--check')) {
+    const tracked = git(['ls-files']);
+    if (tracked === undefined) problems.push('cannot list the tracked files (git ls-files failed)');
+    else problems.push(...deadPaths(map, tracked.split('\n').filter(Boolean)));
+  }
   if (problems.length > 0 || args.includes('--check')) {
     for (const p of problems) console.error(`review-route: ${p}`);
     if (problems.length === 0) console.log('review-route: map OK');
