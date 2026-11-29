@@ -1,10 +1,9 @@
 diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
-index 6734b747..46b2d342 100644
 --- a/packages/kernel/src/substrate/redaction/tail-check.ts
 +++ b/packages/kernel/src/substrate/redaction/tail-check.ts
-@@ -196,7 +196,7 @@ function isSecretName(match: RegExpExecArray): boolean {
-   const key = match[9];
-   if (key === undefined) return namesASecretInText(match[5] ?? '');
+@@ -224,7 +224,7 @@ function isSecretName(match: RegExpExecArray): boolean {
+     return namesASecretInText(name) || endsWithASecretEnvName(match, name);
+   }
    const last = LAST_NAME_IN_KEY.exec(key)?.[0];
 -  return namesASecretInText(key) || (last !== undefined && namesASecretInText(last));
 +  return last !== undefined && namesASecretInText(last);

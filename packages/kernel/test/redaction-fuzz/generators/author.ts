@@ -311,12 +311,22 @@ const FLAG_VALUES = [
   `v.--token=${MARK}`,
 ];
 
+/** Env names the env-line rule reads by its own words (`HANDLE`, `TOKEN` anywhere), after a run
+ *  and a `.` or a `-`. The field rule reads the longer key by its words only for the `TOKEN` ones
+ *  (a `handle` names a secret alone or after `capability`): the `HANDLE` ones are the case, the
+ *  `TOKEN` ones the control (review #501 on #1650). */
+const ENV_NAMES = ['X_HANDLE', 'SESSION_HANDLE', 'GH_TOKEN_FILE', 'API_TOKEN'];
+
 function startsLine(r: Rng): string {
   let s = lead(r, [...LEAD, '"', `${B}"`, "'", 'say "']);
   const k = 1 + int(r, 2);
   for (let i = 0; i < k; i += 1) {
-    s += pick(r, RUNS) + pick(r, ['.', '_']) + pick(r, FLAGS);
-    s += pick(r, FLAG_SEPS) + pick(r, FLAG_VALUES) + pick(r, DELIM);
+    if (int(r, 3) === 0) {
+      s += `${pick(r, RUNS)}${pick(r, ['.', '-'])}${pick(r, ENV_NAMES)}=`;
+    } else {
+      s += pick(r, RUNS) + pick(r, ['.', '_']) + pick(r, FLAGS) + pick(r, FLAG_SEPS);
+    }
+    s += pick(r, FLAG_VALUES) + pick(r, DELIM);
   }
   return s;
 }
