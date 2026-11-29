@@ -74,7 +74,7 @@
 | --- | --- |
 | 控制台悄悄落后于后端：能力做出来了，没人能在界面上用 | 登记表加能力矩阵的「待前端适配」行；给这类行加计数棘轮（见 6.7），欠账只能显式增加 |
 | 后端改契约打坏前端 | 6.3 的兼容规则；契约快照和 web-e2e 在后端 PR 上就拦住 |
-| 审批、凭据录入这类安全敏感界面由不熟悉内核的一侧改动 | 5.1 要求这些组件只搬不改，要改行为先在登记表提出。评审路由现在只把 `components/handles/`、`components/connect/`、`components/platform/providers/` 指向凭证席位；门凭证录入（`components/platform/GateCredentialEntry.tsx`、`lib/gate-host.ts`）、`BindApiKeyForm`、`account/IssueOwnHandleSection` 和审批组件（`ApprovalQueuePage`、`ui/ApprovalCard`）不在其中，补上之前（见 6.7）作者碰到这些文件要自己请凭证席位或内核席位 |
+| 审批、凭据录入这类安全敏感界面由不熟悉内核的一侧改动 | 5.1 要求这些组件只搬不改，要改行为先在登记表提出。评审路由（`docs/state/review-map.json`）有三条 R3 规则把这些文件指向凭证席位加 UX 席位：「控制台的凭据入口」管密钥在浏览器里录入、只显示一次、存放或随请求发出的地方，以及决定凭据范围和寿命的地方；「控制台的审批与授权决定」管人批准、授权、分配角色、定审批策略的地方，以及决定批准人在批准前看到什么的代码；「控制台的内容渲染边界」管智能体文字的渲染（不当作 HTML 执行）。取舍的原则是：内核自己会再校验一遍的客户端照抄（角色门、密码规则）不放，内核校验不了的（人看到了什么、密钥在浏览器里去了哪）放。搬动或改名这些文件的 PR 要同时把规则里的路径改到新位置。机器查得到的：按文件名写的那些行（三条规则 77 行里的 68 行），文件一搬走 `review-route.mjs --check` 就失败，同名测试或同名的 Playwright 用例留在原地也一样。机器查不到的：从目录通配（如 `components/approvals/**`、`components/connect/**`，共 9 行）里搬走其中一个文件，那一行还对得上剩下的文件，搬走的文件就只找 UX 席位了；新写的碰密钥或审批的文件也不会自动进规则。这两种情况要作者和 UX 席位对着规则核一遍。这三条规则现在盖住控制台 455 个非测试源文件里的 108 个。文档席位拿 10 月以来的 124 个控制台 PR 回放过 #1655 合入时的规则：要凭证席位看的比例从 17% 升到 62%，多出来的 PR 里有 15 个只因为改了 `CatalogPage.tsx`，[C-001](backlog.md) 做完后预计在 50% 左右（拆出来的文件仍在规则里，所以这是下限）。这是有意付的成本，但整页列入只是过渡 |
 | 两边同时改同一个文件 | 按 6.1 的范围分工；共改的只有能力矩阵和 `docs/console/`，都是按行追加，冲突容易解 |
 | 前端侧缺一个读接口就在前端拼凑，形成对内部结构的依赖 | 前端侧在登记表反向提需求（状态「待后端」），核心侧评估后出契约 |
 
@@ -85,6 +85,14 @@
 - `.github/PULL_REQUEST_TEMPLATE.md` 的「控制台」一项：加上「或登记 `C-NNN` 并附控制台需求说明」。
 - `docs/console-usability-dod.md`：「同一个 PR，或写明的跟进 issue」对齐到登记编号。
 - `scripts/guards/capability-matrix.mjs`：给 `none: 待前端适配` 加计数棘轮，让欠账可见。
-- `docs/state/review-map.json`：把 6.6 列出的门凭证录入、API key 绑定、签发自己的 Handle、审批这几组文件加进需要凭证席位或内核席位的路径。前端交出去之后，这是安全敏感界面唯一的系统性把关。
+- 评审路由对「新写的、或从目录通配里搬出去的、碰密钥或审批的文件」没有机器检查：三条控制台 R3 规则按路径列文件，`--check` 只保证每一行还对得上它点名的文件。最容易漏的是已列组件背后的 `lib/` 模块：第一版清单按能力名搜，漏了 24 个文件，大半是这一类，是凭证席位逐个分档读代码找出来的。可以补的检查（凭证席位的建议，还没做）：已列文件 import 的 `lib/*` 模块，要么也在 R3 规则里，要么写进一张有意不放的名单。2026-11-29 的数：已列的 108 个文件 import 了 64 个 `lib` 模块，26 个在规则里，38 个不在。这 38 个现在都逐个读过，凭证席位也按代码核过有疑问的那几个，名单可以从下面的分档起：
+  - 读完后补进规则的（不在这 38 个里）：`lib/ws-url`（带令牌的 WebSocket 首帧发往哪个主机）、`lib/catalog-pickers`（签发服务 Handle 时每个能力旁边的「只读 / 提议 / 写入 / 执行」字样）、`lib/same-name` 与 `components/kit/same-name-id`（同名成员或门后面的短 id，防止把权限授给同名的另一个人）、`lib/drafts`（聊天草稿、Skill / 流程 / 目标计划编辑器的整张表单、已发出还没确认的原文，都放在浏览器会话存储里；换人登录只留本人的、登出全清，和 `lib/session` 是同一道边界，内核查不到）、`lib/users-workspace-picker`（选项只写工作区的名字和用途，工作区名字没有唯一约束，同名的两个分不出来，见 [C-002](backlog.md)）。
+  - 不放，内核会再校验的客户端照抄（9 个）：`goal-actions`、`goal-trials`、`role`、`role-holders`、`password-rule`、`publish-authority`、`login-input`、`name-input`、`catalog-input`。
+  - 不放，词表与文案，由 UX 席位看（15 个）：`capability-labels`、`errors`、`labels`、`status-tone`、`platform-errors`、`localized-error`、`definition-reference`、`step-reference`、`launcher-steps`、`provider-status`、`procedure-template`、`system-status`、`entry-template`、`platform-workspaces`、`trial-connect`。前四个是全控制台共用的大文件，10 月以来分别被 71、64、32、20 个提交改过（同期改 `packages/web` 的提交共 333 个），整文件列入等于把大部分控制台 PR 都送到凭证席位。`capability-labels` 可以不放：签发 Handle 时标签旁边同时显示原始能力名，授出去的是原始名字，标签写错了人看得出来。`status-tone` 不一样：审批页和策略编辑器的影响级别只显示它给的色标和字样，不显示原始值，「高影响」「低影响」写反了，批准人和写策略的人都会照着错的做决定。所以它里面的四张表要拆出去再列，登记为 [C-003](backlog.md)。`lib/format` 是同一类问题。
+  - 不放，通用工具、外壳与线上形状（13 个）：`i18n`（浏览器本地存储里只放界面语言）、`router`、`nav`、`clients`、`cn`、`own`、`tar`、`saved-note`、`tasks`、`audit`、`catalog`、`agent-profile`、`gate-instances`。
+  - 不放，选人的挑选器（1 个）：`users-directory`，以及同类的组件 `components/platform/UserPicker`、`components/members/UserLookup`。选项写的是「登录名 — 显示名」，登录名唯一，内核收到的也是这一行自己的 id 或登录名；合并账号时还要人再输一遍目标的登录名。
+
+  这张名单有一个它自己的盲区：名单里的模块以后长出了碰密钥的代码，检查不会知道。另有一处已知没盖住：`components/shell/AppShell.tsx` 在 API key 会话下调用 `keepDraftsOf`，外壳不在规则里，为这一行列上整个外壳不值，登记为 [C-004](backlog.md)（把这一处挪进 `session/`）。
+- 更彻底的办法是在能力注册表里标出哪些能力的结果带密钥，再让守卫核对调用它们的文件都在规则里。这是 `packages/shared` 的设计决定。
 - `docs/runbooks/dev-loop.md`：写入前端侧这个角色、它的 PR 怎么找到评审席位、UX 验收席位归哪边。
 - 巡检脚本 `scripts/loop-health.mjs`：登记表里「待适配」跨过一个版本还没动的，报「该处理」。
