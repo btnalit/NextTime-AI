@@ -298,10 +298,78 @@ function quoteAt(line: Line, at: number): number | undefined {
   return char === '"' || char === "'" ? p + 1 : -1;
 }
 
+/** How far after an outer string's closing `"` the check reads for the shape the stored rewrite's
+ *  repair reads (`SPLIT_QUOTED_MASK` in secret-values.ts) and for its close's partner
+ *  (`splitShapeAfter`). What a stream holds of one line while the check waits on it stays within
+ *  `STREAM_HOLD_MAX_CHARS` (4,096, secret-stream.ts): see `splitShapeAfter`. */
+const SPLIT_LOOK = 256;
+
+/**
+ * After an outer string's closing `"` — not escaped; `from` the index after it — whether what
+ * follows is the shape the stored rewrite's repair reads, unpaired: no `"` that is not escaped,
+ * then a close `C` (an odd run of backslashes and a `"`), then no `"` after a run of as many
+ * backslashes as `C`'s, its partner, within the bound below. Such a line's quotes read no one way:
+ * if the outer string closed here and plain text follows, `C` closes nothing. The check cannot
+ * show the tail clean, and hides it (the class left after legacy 990, review #501 on #1650:
+ * `token: x" svc_password = x <密钥>\" y`).
+ * `false` for the rest, as before: a `"` that is not escaped comes first, or no `C` comes, or `C`
+ * has its partner (`-e "PW_TOKEN=…" img \"x\"`, a string escaped once more written whole).
+ * `undefined` while the line may still decide it.
+ *
+ * Only `SPLIT_LOOK` characters after `from` are read, `C`'s quote and its partner's within them,
+ * the whole text and the stream alike, so both decide on the same characters (review #493 on the
+ * proposal): a partner past the bound is none, and the line is hidden; a `C` whose quote stands
+ * past it is none, and the tail stays clean, as before — the one case the repair hides and this
+ * does not (`C` more than `SPLIT_LOOK` after the close). A run of backslashes at the end of what has
+ * come may still be a `C`'s or its partner's, and waits as any other text before the bound does.
+ *
+ * Not read here: an outer string closed by an escaped quote (a string written inside a string),
+ * and one closed by `'` — the repair reads no `'`, and an unpaired `\'` is common shell text
+ * (`don\'t`; review #501 on the proposal).
+ *
+ * The stream's hold: while the check waits on such a line, what is not final yet is the value and
+ * what follows it — a quoted value of up to `TAIL_VALUE_MAX_CHARS` and its close of up to eight
+ * characters, up to `MASKS_AFTER_MAX` masks of up to 26 (seven backslashes and a quote on either
+ * side), this close, and `SPLIT_LOOK`: 3,592 + 104 + 1 + 256 = 3,953 of `STREAM_HOLD_MAX_CHARS`
+ * (4,096). The name before the value is final once its separator came (`readLine`'s `safe`), and a
+ * character is held by one of the stream's steps at a time (`after-quote.test.ts` reads such a
+ * line with every part at its longest, at every cut).
+ */
+function splitShapeAfter(line: Line, from: number): boolean | undefined {
+  const { text } = line;
+  const limit = from + SPLIT_LOOK;
+  let run = 0;
+  let close = -1;
+  for (let i = from; i < limit; i += 1) {
+    if (i >= text.length) return line.ended ? false : undefined;
+    const char = text.charAt(i);
+    if (char === '\\') {
+      run += 1;
+      continue;
+    }
+    if (char === '"') {
+      if (run % 2 === 0) return false;
+      close = i;
+      break;
+    }
+    run = 0;
+  }
+  if (close === -1) return false;
+  for (let j = close + 1; j < limit; j += 1) {
+    if (j >= text.length) return line.ended ? true : undefined;
+    if (text.charAt(j) !== '"') continue;
+    let slashes = 0;
+    while (text.charAt(j - 1 - slashes) === '\\') slashes += 1;
+    if (slashes === run) return false;
+  }
+  return true;
+}
+
 /** What stands after a value that closed at `at`: `true` when it is a boundary `table` allows
  *  (after masks, the quoted value's table; after the closing quote of a string the line opened
- *  before the name, that table too), and no `:` or `=` follows. `quotes` is the line's quote
- *  parity before the name (`TailState.quotes`). */
+ *  before the name, that table too, unless the stored repair's shape follows that quote unpaired,
+ *  `splitShapeAfter`), and no `:` or `=` follows. `quotes` is the line's quote parity before the
+ *  name (`TailState.quotes`). */
 function cleanAfter(
   line: Line,
   at: number,
@@ -334,6 +402,10 @@ function cleanAfter(
     const bit = 1 << (2 * slashes + (quote === '"' ? 0 : 1));
     if ((quotes & bit) === 0) return false;
     p += slashes + 1;
+    if (slashes === 0 && quote === '"') {
+      const split = splitShapeAfter(line, p);
+      if (split !== false) return split === undefined ? undefined : false;
+    }
     const after = boundary(p, AFTER_QUOTED);
     if (after !== true) return after;
   }

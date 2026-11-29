@@ -20,7 +20,8 @@
  *   --list                  name the generators and the mutations
  *
  * It puts the release's kernel and shared sources under .baseline/<tag>/ (gitignored) with
- * `git archive`, fetching the tag from origin first when this clone does not have it, and runs
+ * `git archive`, fetching the tag from origin first when this clone does not have it — and
+ * v0.70.1's, which every run reads as well (settings.ts `REPAIR_RELEASE`) — and runs
  * Vitest with vitest.config.ts beside this file. Exit status: Vitest's; with --mutations, 0 only
  * when every mutation failed the run — type-checked, every test file loaded, the harness passed,
  * and an acceptance test failed on an assertion; a patch that does not apply is stale, one that
@@ -50,6 +51,8 @@ const MUTATIONS = join(HERE, 'mutations');
 const SOURCES = ['packages/kernel/src', 'packages/shared/src'];
 const PROBE = 'packages/kernel/src/substrate/redaction/secret-values.ts';
 const CI_SAMPLE = { seeds: '7,8', rows: '2000', cutSets: '2' };
+/** settings.ts `REPAIR_RELEASE`: read by every run, whatever --tag (harness.test.ts checks they agree). */
+const REPAIR_RELEASE = 'v0.70.1';
 
 function parse(argv) {
   const options = {};
@@ -411,6 +414,7 @@ function main() {
   }
   const tag = options.tag ?? lastRelease();
   baseline(tag);
+  if (tag !== REPAIR_RELEASE) baseline(REPAIR_RELEASE);
   const report =
     options.report ??
     (options.writeCorpusBaseline || options.writeStreamBaseline
