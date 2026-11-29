@@ -42,8 +42,8 @@ export function lintMap(map) {
   return problems;
 }
 
-/** A test or test-helper file (`x.test.ts`, `x.test-helpers.ts`). */
-const isTestFile = (file) => /\.test[.-][^/]*$/.test(file);
+/** A test, test-helper or Playwright file (`x.test.ts`, `x.test-helpers.ts`, `x.spec.ts`). */
+const isTestFile = (file) => /\.test[.-][^/]*$|\.spec\.[cm]?[jt]sx?$/.test(file);
 
 /** Whether a path of the map still covers what it named, given the tracked files it matches:
  *    - it matches a file that is not a test: yes;
