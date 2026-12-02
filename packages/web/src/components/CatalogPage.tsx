@@ -19,11 +19,7 @@ import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
 import { actionLabel } from '../lib/capability-labels.js';
 import { opsRunnerTemplateForm, workerContractOf, workerItemId } from '../lib/catalog.js';
 import type { CapabilityCaller } from '../lib/clients.js';
-import {
-  type PublishCredentialReview,
-  reviewFieldNames,
-  usePublishCredentialReview,
-} from '../lib/credential-review.js';
+import { type PublishCredentialReview, reviewFieldNames } from '../lib/credential-review.js';
 import {
   type DefinitionReferenceRefusal,
   definitionReferenceRefusalOf,
@@ -118,6 +114,21 @@ import { PacksTab } from './catalog/PacksTab.js';
 import { ProcedureEditorHost } from './catalog/ProcedureEditorHost.js';
 import { ProcedureTemplateView } from './catalog/ProcedureTemplateView.js';
 import { ProcedureUsageSection } from './catalog/ProcedureUsage.js';
+import {
+  PublishCredentialSlot,
+  PublishFirstVersionConfirm,
+  PublishGovernanceConfirm,
+  definitionVersionKey,
+  governanceFieldsOf,
+  operationDraftKey,
+  operationPublishParams,
+  procedurePublishParams,
+  skillPublishParams,
+  useDefinitionPublishReview,
+  useOperationPublishReview,
+  useWorkerPublishReview,
+  workerPublishParams,
+} from './catalog/PublishConfirm.js';
 import { PublishReferenceProblem } from './catalog/PublishReferenceProblem.js';
 import { RejectedDrafts } from './catalog/RejectedDrafts.js';
 import { SkillDraftEvaluations } from './catalog/SkillDraftEvaluations.js';
@@ -136,20 +147,10 @@ import { WorkerEditorHost } from './catalog/WorkerEditorHost.js';
 import { WorkerGateGapsNotice, useWorkerGateGaps } from './catalog/WorkerGateGaps.js';
 import { forgetEditorDraft, useEditorReopen } from './catalog/useEditorReopen.js';
 import { gateOwnedParamsText } from './connect/GateOwnedParams.js';
-import {
-  GovernanceChangeList,
-  type OperationClassificationWire,
-  firstPublishConsequence,
-  firstPublishNeedsConfirm,
-  governanceConsequences,
-  governanceFieldChanges,
-  governanceFieldsText,
-  isLoosening,
-} from './connect/GovernanceChange.js';
+import { firstPublishNeedsConfirm, governanceFieldChanges } from './connect/GovernanceChange.js';
 import { OutputContractFields } from './goals/OutputContract.js';
 import { Button } from './kit/button.js';
 import { Confirm } from './kit/confirm.js';
-import { CredentialReview } from './kit/credential-review.js';
 import {
   Dialog,
   DialogContent,
@@ -518,166 +519,6 @@ function DeprecateConfirm({
       danger
       onConfirm={onConfirm}
       testId={testId}
-    />
-  );
-}
-
-/** R-19 (decision D-17): Publish for a draft that changes the published version's mode / blast
- *  radius / auto-approvable — a `medium` confirm listing old → new from the kernel's own
- *  `governanceChange`, danger-styled with what it means when the kernel's direction loosens. A
- *  draft with no such change (a new Operation, or one whose classification is unchanged) keeps the
- *  plain one-click Publish. */
-function PublishGovernanceConfirm({
-  row,
-  change,
-  busy,
-  blocked,
-  onConfirm,
-  testId,
-}: {
-  readonly row: OperationCatalogRow;
-  readonly change: NonNullable<OperationCatalogRow['governanceChange']>;
-  readonly busy: boolean;
-  /** An open credential question (`CredentialReview`) is unanswered. */
-  readonly blocked: boolean;
-  readonly onConfirm: () => Promise<void>;
-  readonly testId: string;
-}) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const item = { name: row.name, ...change };
-  const consequences = governanceConsequences(item, t, false);
-  return (
-    <Confirm
-      tier="medium"
-      open={open}
-      onOpenChange={setOpen}
-      anchor={
-        // ux-lint-allow-disabled: the 「已核对凭据」 checkbox (CredentialReview) right above says why.
-        <Button
-          variant="primary"
-          size="s"
-          disabled={busy || blocked}
-          aria-busy={busy || undefined}
-          onClick={() => setOpen(true)}
-          data-testid={`${testId}-trigger`}
-        >
-          {t('发布', 'Publish')}
-        </Button>
-      }
-      title={t('发布这个 Operation', 'Publish this operation')}
-      description={t(
-        '这个草稿改了当前生效版本的治理字段——它们决定这个 Operation 要不要人工审批、要不要授权、调用方等不等审批结果，以及它的请求和同一个系统上的其他请求怎么排队。发布后替换当前版本。',
-        'This draft changes governance fields of the version in effect — they decide whether this operation needs a person’s approval and a grant, whether the caller waits for the decision, and how its requests queue with other requests on the system. Publishing replaces the current version.',
-      )}
-      target={actionKindTagText(row.name)}
-      confirmLabel={t('发布', 'Publish')}
-      danger={isLoosening(change.direction)}
-      onConfirm={onConfirm}
-      testId={testId}
-    >
-      {/* Legacy 404 (UX acceptance of #653): the change being confirmed comes first, ahead of
-       *  what loosening it means — on a short window it used to sit under the fold. */}
-      <GovernanceChangeList items={[item]} single />
-      {consequences.length > 0 ? (
-        <Notice tone="warn" testId={`${testId}-loosens`}>
-          <ul className="stack-s" style={{ margin: 0, paddingLeft: '1.2em' }}>
-            {consequences.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-        </Notice>
-      ) : null}
-    </Confirm>
-  );
-}
-
-/** Legacy 349 (UX acceptance of #612): an Operation's first version that writes or is high
- *  impact is confirmed before it is published — there is no version in effect to compare with, so
- *  the confirm says what publishing lets happen instead. */
-function PublishFirstVersionConfirm({
-  row,
-  fields,
-  busy,
-  blocked,
-  onConfirm,
-  testId,
-}: {
-  readonly row: OperationCatalogRow;
-  readonly fields: OperationClassificationWire;
-  readonly busy: boolean;
-  /** An open credential question (`CredentialReview`) is unanswered. */
-  readonly blocked: boolean;
-  readonly onConfirm: () => Promise<void>;
-  readonly testId: string;
-}) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  return (
-    <Confirm
-      tier="medium"
-      open={open}
-      onOpenChange={setOpen}
-      anchor={
-        // ux-lint-allow-disabled: the 「已核对凭据」 checkbox (CredentialReview) right above says why.
-        <Button
-          variant="primary"
-          size="s"
-          disabled={busy || blocked}
-          aria-busy={busy || undefined}
-          onClick={() => setOpen(true)}
-          data-testid={`${testId}-trigger`}
-        >
-          {t('发布', 'Publish')}
-        </Button>
-      }
-      title={t('发布这个 Operation', 'Publish this operation')}
-      description={t(
-        `这是它第一次发布，分类为「${governanceFieldsText(fields, t)}」。发布后它马上可以被调用；分类决定要不要授权、要不要人工审批，发布前请核对。`,
-        `This is its first published version, classified “${governanceFieldsText(fields, t)}”. It can be called as soon as it is published; the classification decides whether it needs a grant and a person's approval — check it before publishing.`,
-      )}
-      target={actionKindTagText(row.name)}
-      impact={[firstPublishConsequence(null, fields, t)]}
-      confirmLabel={t('发布', 'Publish')}
-      onConfirm={onConfirm}
-      testId={testId}
-    />
-  );
-}
-
-/** The fields a first-publish confirm reads — `null` when the row does not carry all three (an
- *  older kernel), so it falls back to the plain button rather than guessing. */
-function governanceFieldsOf(row: OperationCatalogRow): OperationClassificationWire | null {
-  if (row.mode === undefined || row.blastRadius === undefined || row.autoApprovable === undefined) {
-    return null;
-  }
-  return {
-    mode: row.mode as OperationClassificationWire['mode'],
-    blastRadius: row.blastRadius as OperationClassificationWire['blastRadius'],
-    autoApprovable: row.autoApprovable,
-  };
-}
-
-/** The credential question in front of a draft's Publish (decision 2026-10-09 "二次确认") — open
- *  only after the kernel refused a publish of this draft (lib/credential-review.ts). */
-function PublishCredentialSlot({
-  review,
-  busy,
-  fieldNames,
-}: {
-  readonly review: PublishCredentialReview;
-  readonly busy: boolean;
-  readonly fieldNames?: Readonly<Record<string, string>>;
-}) {
-  return (
-    <CredentialReview
-      count={review.count}
-      paths={review.paths}
-      fieldNames={fieldNames}
-      subject="publish"
-      checked={review.checked}
-      onChange={review.setChecked}
-      disabled={busy}
     />
   );
 }
@@ -1679,16 +1520,10 @@ function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   const selected = itemId
     ? (rows.find((row) => catalogOperationKey(row) === itemId) ?? sameOperationAs(rows, itemId))
     : undefined;
-  // Legacy 174: the question is about one draft's content — keyed by its digest too, so a gate
-  // re-import that rewrites the draft in place drops the tick instead of confirming new content.
-  const credentialReview = usePublishCredentialReview(
-    itemId ? `${itemId}@${selected?.draftDigest ?? ''}` : null,
-  );
+  // Legacy 174: the question is about one draft's content (catalog/PublishConfirm).
+  const credentialReview = useOperationPublishReview(itemId, selected);
   // S11 「门确认不存在」 B-a: same keying — a confirmation is for the draft content shown.
-  const absentReview = useAbsentAnswersReview(
-    itemId ? `${itemId}@${selected?.draftDigest ?? ''}` : null,
-    selected,
-  );
+  const absentReview = useAbsentAnswersReview(operationDraftKey(itemId, selected), selected);
 
   function refresh(): void {
     invalidateCapability(http, 'list_operations');
@@ -1712,12 +1547,9 @@ function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
       const result = await http.call<Partial<OperationDeprecateResultWire> | undefined>(action, {
         gatekeeperId: row.gatekeeperId,
         name: row.name,
-        ...(action === 'publish_operation' ? credentialReview.params() : {}),
+        // The credential confirmation and (review #493 on #583) the draft this detail shows.
+        ...(action === 'publish_operation' ? operationPublishParams(row, credentialReview) : {}),
         ...(action === 'publish_operation' ? absentReview.params() : {}),
-        // Review #493 on #583: the draft this detail shows, not whatever replaced it since.
-        ...(action === 'publish_operation' && row.draftDigest !== undefined
-          ? { draftDigest: row.draftDigest }
-          : {}),
         // Legacy 423 (review #493 on #1223): the version this detail shows — when another one was
         // published since, the kernel refuses `version_changed` and deprecates nothing.
         ...(action === 'deprecate_operation' && row.version !== undefined
@@ -2626,9 +2458,7 @@ function SkillsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   );
   const selected = itemId ? rows.find((row) => row.id === itemId) : undefined;
   const shown = selected?.inUse && inUseOf === selected.id ? selected.inUse : selected;
-  const credentialReview = usePublishCredentialReview(
-    selected ? `${selected.id}@${selected.version}` : null,
-  );
+  const credentialReview = useDefinitionPublishReview(selected);
   // The editor only ever shows while `itemId` is the `NEW_ITEM_ID` sentinel — a stale `editor`
   // left over from a previous open (e.g. the reader picked a different, real row instead of
   // finishing it) never flashes back in; see `CatalogPage`'s own doc comment.
@@ -2700,16 +2530,8 @@ function SkillsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
     try {
       await http.call(action, {
         skillId: row.id,
-        ...(action === 'publish_skill' ? credentialReview.params() : {}),
-        // Legacy 300: the version this detail shows, not a newer one proposed since — and
-        // (review #493 on #764, F1) its content, not another draft proposed under that version.
-        ...(action === 'publish_skill'
-          ? {
-              version: row.version,
-              draftDigest: row.draftDigest,
-              ...(review !== undefined ? { evaluationReview: review } : {}),
-            }
-          : {}),
+        // Legacy 300 / review #493 on #764 (F1): the version and content this detail shows.
+        ...(action === 'publish_skill' ? skillPublishParams(row, credentialReview, review) : {}),
       });
       toast.push({
         tone: 'ok',
@@ -3253,8 +3075,8 @@ function ProceduresTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   );
   const selected = itemId ? rows.find((row) => row.id === itemId) : undefined;
   const shown = selected?.inUse && inUseOf === selected.id ? selected.inUse : selected;
-  const selectedVersion = selected ? `${selected.id}@${selected.version}` : null;
-  const credentialReview = usePublishCredentialReview(selectedVersion);
+  const selectedVersion = definitionVersionKey(selected);
+  const credentialReview = useDefinitionPublishReview(selected);
   const refusalShown =
     publishRefusal !== null && publishRefusal.version === selectedVersion ? publishRefusal : null;
   const publishProblems =
@@ -3322,12 +3144,8 @@ function ProceduresTab({ http, itemId, onSelectItem }: CatalogTabProps) {
     try {
       await http.call(action, {
         procedureId: row.id,
-        ...(action === 'publish_procedure' ? credentialReview.params() : {}),
-        // Legacy 300: the version this detail shows, not a newer one proposed since — and
-        // (review #493 on #764, F1) its content, not another draft proposed under that version.
-        ...(action === 'publish_procedure'
-          ? { version: row.version, draftDigest: row.draftDigest }
-          : {}),
+        // Legacy 300 / review #493 on #764 (F1): the version and content this detail shows.
+        ...(action === 'publish_procedure' ? procedurePublishParams(row, credentialReview) : {}),
       });
       toast.push({
         tone: 'ok',
@@ -4325,7 +4143,7 @@ function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   );
   const entryTemplate = useResource(loadEntryTemplate);
   // `itemId` is the row's `id@version` (`workerKey`), so a new version asks afresh.
-  const credentialReview = usePublishCredentialReview(itemId ?? null);
+  const credentialReview = useWorkerPublishReview(itemId);
   const workers = useCapabilityList<CatalogWorkerRow>(http, 'list_worker_definitions', {});
   // S8 W2-U2b (audit R6): a dedicated own-drafts read — `includeOwnDrafts` is additive (published
   // rows come back too, S8 W2-U2b) — only the caller's own draft rows are this section's concern.
@@ -4408,11 +4226,7 @@ function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   async function publishDraft(row: WorkerDefinitionSummary): Promise<void> {
     setBusy(workerKey(row));
     try {
-      await http.call('publish_worker_definition', {
-        definitionId: row.id,
-        version: row.version,
-        ...credentialReview.params(),
-      });
+      await http.call('publish_worker_definition', workerPublishParams(row, credentialReview));
       setPublishRefusal(null);
       toast.push({
         tone: 'ok',
