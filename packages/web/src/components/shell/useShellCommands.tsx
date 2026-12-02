@@ -8,6 +8,7 @@ import { formatRelative } from '../../lib/format.js';
 import { useLang, useT } from '../../lib/i18n.js';
 import { roleLabel, workspaceNameWithPurpose } from '../../lib/labels.js';
 import { PLATFORM_SHELL_TITLE } from '../../lib/nav.js';
+import { byRecency } from '../../lib/recent-workspaces.js';
 import type { WorkspaceRole } from '../../lib/role.js';
 import { type NavSection, hrefs, navigate } from '../../lib/router.js';
 import {
@@ -196,7 +197,7 @@ export function useShellCommands(input: ShellCommandsInput): {
     );
 
     const workspaces: PaletteItem[] = switchable
-      ? (memberships ?? []).map((membership) => ({
+      ? byRecency(memberships ?? [], (m) => m.workspaceId).map((membership) => ({
           id: `workspace:${membership.workspaceId}`,
           label: workspaceNameWithPurpose(membership.workspaceName, membership.workspacePurpose, t),
           detail: roleLabel(membership.role, t),

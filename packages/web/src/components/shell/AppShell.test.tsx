@@ -6,6 +6,7 @@ import type { WireUser } from '../../lib/auth-api.js';
 import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
 import { HttpClient, HttpError } from '../../lib/http-client.js';
 import { LangProvider } from '../../lib/i18n.js';
+import { ToastProvider } from '../kit/toast.js';
 import { AppShell, type AppShellProps } from './AppShell.js';
 
 afterEach(cleanup);
@@ -471,6 +472,74 @@ describe('AppShell shell commands', () => {
     const listed = within(palette).getAllByRole('option');
     expect(listed.map((o) => o.textContent)).toEqual(['运维中心所有者当前', '数据平台构建者']);
     fireEvent.click(listed[1] as HTMLElement);
-    expect(onSwitchWorkspace).toHaveBeenCalledWith('ws-2');
+    // A builder opens 对话 too: the switch keeps the reader there.
+    expect(onSwitchWorkspace).toHaveBeenCalledWith('ws-2', '#/work/chats');
+  });
+
+  it('a page the reader’s role there cannot open: the switch lands on 今天 and says why', async () => {
+    const onSwitchWorkspace = vi.fn();
+    const memberships = [
+      {
+        workspaceId: 'ws-1',
+        workspaceName: '运维中心',
+        workspacePurpose: 'standard' as const,
+        principalId: 'p-1',
+        role: 'owner',
+      },
+      {
+        workspaceId: 'ws-2',
+        workspaceName: '数据平台',
+        workspacePurpose: 'standard' as const,
+        principalId: 'p-2',
+        role: 'member',
+      },
+    ];
+    const props = {
+      active: 'members' as const,
+      chatClient: chatClient(),
+      user: { ...ADMIN, platformRole: 'user' as const, displayName: 'Ada' },
+      onSwitchWorkspace,
+      memberships,
+    };
+    const http = scriptedHttp({ ...baseHandlers(), list_principals: () => ({ items: [] }) });
+    const view = render(
+      <ToastProvider>
+        <PermissionsProvider>
+          <AppShell
+            http={http}
+            pushes={SILENT_PUSH_SOURCE}
+            authMode="cookie"
+            onLogout={vi.fn()}
+            selectedWorkspaceId="ws-1"
+            {...props}
+          >
+            <div />
+          </AppShell>
+        </PermissionsProvider>
+      </ToastProvider>,
+    );
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    const palette = await screen.findByTestId('command-palette');
+    fireEvent.click(within(palette).getByRole('option', { name: /数据平台/ }));
+    expect(onSwitchWorkspace).toHaveBeenCalledWith('ws-2', '#/work/today');
+    view.rerender(
+      <ToastProvider>
+        <PermissionsProvider>
+          <AppShell
+            http={http}
+            pushes={SILENT_PUSH_SOURCE}
+            authMode="cookie"
+            onLogout={vi.fn()}
+            selectedWorkspaceId="ws-2"
+            {...props}
+          >
+            <div />
+          </AppShell>
+        </PermissionsProvider>
+      </ToastProvider>,
+    );
+    expect(
+      await screen.findByText('你在「数据平台」里打不开「成员与授权」，已回到今天'),
+    ).toBeTruthy();
   });
 });

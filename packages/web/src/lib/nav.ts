@@ -264,6 +264,11 @@ const ITEM_BY_SECTION: ReadonlyMap<NavSection, NavItem> = new Map(
   [...WORK_NAV, ...GOVERN_NAV, ...PLATFORM_NAV].map((item) => [item.section, item]),
 );
 
+/** The nav item a section is, if it has one — where a section's own page starts. */
+export function navItemOf(section: NavSection): NavItem | undefined {
+  return ITEM_BY_SECTION.get(section);
+}
+
 function items(...sections: readonly NavSection[]): readonly NavItem[] {
   return sections.map((section) => {
     const item = ITEM_BY_SECTION.get(section);

@@ -535,12 +535,13 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
     );
   }, [currentSession]);
 
-  /** `destination` is where to land *after* the new workspace is authenticated — the Sidebar's own
-   *  switcher takes the default (`#/work/chats`), P-A2's "打开工作区配置" passes `#/govern/members`.
+  /** `destination` is where to land *after* the new workspace is authenticated — the shell passes
+   *  the page the reader is on when their role there opens it, else 今天 (the default, batch 1b);
+   *  P-A2's "打开工作区配置" passes `#/govern/members`.
    *  It has to be navigated here rather than by the caller: the caller's `navigate` would run
    *  while the old session is still published and this function would then overwrite it. */
   const switchWorkspace = useCallback(
-    async (workspaceId: string, destination: string = hrefs.chats()): Promise<void> => {
+    async (workspaceId: string, destination: string = hrefs.today()): Promise<void> => {
       if (!session || session.authMode !== 'cookie' || !session.user || !session.memberships)
         return;
       if (workspaceId === session.selectedWorkspaceId || switchingWorkspace) return;

@@ -91,7 +91,7 @@ test.describe('legacies 596 / 610: a trial workspace marked, and the drawer at 3
     expect(standardId).not.toBe('');
     await switcher.selectOption(standardId);
     await expect(topBarIdentity).not.toContainText('（试验）', { timeout: 15_000 });
-    // The switch lands on 对话; whether that closed the drawer depends on the page it started on,
+    // The switch stays on this page or lands on 今天; whether that closed the drawer depends on it,
     // so close it (a no-op when already shut) and open it again to read the switcher afresh.
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
