@@ -710,9 +710,9 @@ describe('Sidebar', () => {
         onLogout={vi.fn()}
       />,
     );
-    expect(screen.getByLabelText('3 个审批请求等你处理').textContent).toBe('3');
+    expect(screen.getByLabelText('3 件等你决定').textContent).toBe('3');
     // Design review P2-9: the count is part of the item's accessible name.
-    expect(screen.getByRole('link', { name: /^待我审批\s*3 个审批请求等你处理$/ })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /^待我审批\s*3 件等你决定$/ })).toBeTruthy();
   });
 
   describe('design review P2-9: the icon rail names each item on hover and keyboard focus', () => {
@@ -748,7 +748,7 @@ describe('Sidebar', () => {
       expect(approvals.getAttribute('title')).toBeNull();
       fireEvent.focus(approvals);
       const tip = await screen.findByRole('tooltip');
-      expect(tip.textContent).toContain('待我审批 · 2 个审批请求等你处理');
+      expect(tip.textContent).toContain('待我审批 · 2 件等你决定');
     });
 
     it('renders no tooltip outside the rail', () => {

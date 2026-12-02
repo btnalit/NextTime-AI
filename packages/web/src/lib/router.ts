@@ -67,6 +67,13 @@ export const CATALOG_TAB_VALUES = [
 ] as const;
 export type CatalogTab = (typeof CATALOG_TAB_VALUES)[number];
 
+/** 审批中心's tabs (console redesign batch 3, refactor plan §4.2, D3): the actions queue, the admin
+ *  proposals waiting for this workspace's owner, and the connection requests. The first is the
+ *  page's default and carries no query; the others are `?tab=` (an item path segment is already
+ *  an ActionRequest id), and an admin proposal opened there is `&item=<segment id>`. */
+export const APPROVALS_TAB_VALUES = ['actions', 'proposals', 'requests'] as const;
+export type ApprovalsTab = (typeof APPROVALS_TAB_VALUES)[number];
+
 /** 评测 Evaluation's tabs: 用例集 (S10 E3-1a; a suite's cases and 试跑 are in its detail) and
  *  草稿评测 (E3-2b). The item route is a suite's id, or a draft evaluation's. */
 export const EVALUATION_TAB_VALUES = ['suites', 'drafts'] as const;
@@ -308,6 +315,10 @@ export const hrefs = {
   chatsOpenAdminAgent: () => '#/work/chats?open=admin_agent',
   approvals: () => '#/work/approvals',
   approval: (actionRequestId: string) => `#/work/approvals/${encodeURIComponent(actionRequestId)}`,
+  approvalsTab: (tab: ApprovalsTab, itemId?: string) =>
+    tab === 'actions'
+      ? '#/work/approvals'
+      : `#/work/approvals?tab=${tab}${itemId !== undefined ? `&item=${encodeURIComponent(itemId)}` : ''}`,
   goals: () => '#/work/goals',
   goal: (goalRunId: string) => `#/work/goals/${encodeURIComponent(goalRunId)}`,
   tasks: () => '#/work/tasks',
@@ -415,6 +426,24 @@ export function readNewProviderPreset(hash: string): boolean {
   const query = hash.indexOf('?');
   if (query === -1) return false;
   return new URLSearchParams(hash.slice(query + 1)).get('new') === 'provider';
+}
+
+/** The 审批中心 tab `hrefs.approvalsTab` names (the actions queue by default), and the admin
+ *  proposal open in it. */
+export function readApprovalsTab(hash: string): {
+  readonly tab: ApprovalsTab;
+  readonly itemId: string | null;
+} {
+  const query = hash.indexOf('?');
+  if (query === -1) return { tab: 'actions', itemId: null };
+  const params = new URLSearchParams(hash.slice(query + 1));
+  const tab = params.get('tab') ?? '';
+  return {
+    tab: (APPROVALS_TAB_VALUES as readonly string[]).includes(tab)
+      ? (tab as ApprovalsTab)
+      : 'actions',
+    itemId: params.get('item') || null,
+  };
 }
 
 /** The 集成 tab `hrefs.platformIntegrationsTab` names, else `null` (the page's default). */

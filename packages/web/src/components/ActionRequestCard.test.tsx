@@ -425,4 +425,17 @@ describe('ActionRequestCard for a reader who may not decide (#541 review M3)', (
     expect(screen.queryByRole('button', { name: /批准|拒绝|总是允许/ })).toBeNull();
     expect(screen.queryByTestId('approval-open-page')).toBeNull();
   });
+
+  it('design review P1-9: copies a one-line reminder with the link, for whoever decides', async () => {
+    const writeText = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderCard({ canDecide: false });
+    const notice = screen.getByTestId('action-card-awaits-approver');
+    fireEvent.click(within(notice).getByRole('button', { name: '复制催办消息' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const text = writeText.mock.calls[0]?.[0] ?? '';
+    expect(text).toMatch(/^请帮我审批一个动作：/);
+    expect(text).toContain('#/work/approvals/');
+    expect(await within(notice).findByText('已复制')).toBeTruthy();
+  });
 });

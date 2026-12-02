@@ -27,8 +27,8 @@ import {
  *   5. 跟着那条链接到「平台 → 管理员提案」里这份提案：工作区部分只有状态，看不到它会在工作区里改
  *      什么（没有逐项的差异，也没有 Skill 的名字和正文）；平台部分（新建一个门宿主实例）勾选确认后
  *      应用。
- *   6. 登出，以目标工作区所有者登入，切到自己的工作区：侧栏「能力目录」上有角标 1，「待我审批」里
- *      提示另有 1 份管理员提案（S11 AA4e）；跟着提示到「能力目录 → 管理员提案」（页签上也是 1），
+ *   6. 登出，以目标工作区所有者登入，切到自己的工作区：侧栏「待我审批」上有角标 1（审批中心的计数，
+ *      控制台重构第 3 批，D3）；到「待我审批」的「管理员提案」页签（页签上也是 1），
  *      审阅并应用工作区部分，角标随之消失；跟着它留下的链接到「安装历史」，看到这条安装记录（来源
  *      是这份管理员提案）。
  *   7. 登出，平台管理员再登入：「管理员提案」里这份提案的平台部分已应用，跟着链接到「平台变更记录」，
@@ -229,18 +229,16 @@ test.describe('Journey ⑨: 管理员智能体提一份管理员提案', () => {
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);
-    // 有一份提案在等他：侧栏「能力目录」上的角标，「待我审批」里的提示，「管理员提案」页签上的数字
-    // ——内核按他这个所有者的范围数出来的。
-    await expect(page.getByTestId('nav-catalog-badge')).toHaveText('1', { timeout: 15_000 });
+    // 有一份提案在等他：侧栏「待我审批」上的角标（审批中心把动作、管理员提案、连接申请合在一起数），
+    // 「管理员提案」页签上的数字——内核按他这个所有者的范围数出来的。
+    await expect(page.getByTestId('nav-approvals-badge')).toHaveText('1', { timeout: 15_000 });
     await goToByLabel(page, '待我审批');
-    await expect(page.getByTestId('approvals-admin-proposals')).toContainText(
-      '另有 1 份管理员提案',
-      { timeout: 15_000 },
-    );
-    await page.getByTestId('approvals-admin-proposals-link').click();
-    const proposalsTab = page.getByRole('tab', { name: /^管理员提案/ });
+    const proposalsTab = page
+      .getByRole('tablist', { name: '审批中心' })
+      .getByRole('tab', { name: /^管理员提案/ });
+    await expect(proposalsTab).toHaveText(/^管理员提案\s*1$/, { timeout: 15_000 });
+    await proposalsTab.click();
     await expect(proposalsTab).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
-    await expect(proposalsTab).toHaveText(/^管理员提案\s*1$/);
     await page.locator('[data-testid^="catalog-proposal-row-"]').filter({ hasText: title }).click();
     const segmentDetail = page.getByTestId('catalog-proposal-detail');
     await expect(segmentDetail.getByTestId('catalog-proposal-title')).toHaveText(title, {
@@ -258,7 +256,7 @@ test.describe('Journey ⑨: 管理员智能体提一份管理员提案', () => {
       { timeout: 15_000 },
     );
     // 决定了，就不再等他：角标和页签上的数字都没了。
-    await expect(page.getByTestId('nav-catalog-badge')).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId('nav-approvals-badge')).toHaveCount(0, { timeout: 15_000 });
     await expect(proposalsTab).toHaveText(/^管理员提案$/);
     await segmentDetail.getByTestId('catalog-proposal-record').getByRole('link').click();
     const change = page.getByTestId('catalog-change-detail');

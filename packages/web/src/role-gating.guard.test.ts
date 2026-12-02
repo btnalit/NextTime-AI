@@ -1039,6 +1039,8 @@ const ROUTE_LINK_ALLOWED: Readonly<Record<string, string>> = {
   'components/platform/integrations/useGateInstancesPanel.ts':
     "that page's gate-instances tab state: drops a connector preset link's query from its own URL (S11 P1-F)",
   'lib/audit.ts': "builds the audit deep links; resourceHref takes the caller's canOpen to filter",
+  'lib/nudge.ts':
+    'design review P1-9: the address in the nudge (copy-a-reminder) is for whoever approves, sent by someone who cannot open it — a message, not a link its reader follows',
   'routes.tsx':
     'in-page navigation on a route the reader already opened (approvals, platform integrations), ' +
     'and the platform-only landing redirect',

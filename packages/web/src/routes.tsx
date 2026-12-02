@@ -15,7 +15,14 @@ import type { MeResult, SessionResult, WireUser } from './lib/auth-api.js';
 import { describeError, errorToast } from './lib/errors.js';
 import { type Translate, useT } from './lib/i18n.js';
 import { roleMayOpen } from './lib/route-access.js';
-import { type Route, hrefs, navigate, routeFromHash, sectionOf } from './lib/router.js';
+import {
+  type Route,
+  hrefs,
+  navigate,
+  readApprovalsTab,
+  routeFromHash,
+  sectionOf,
+} from './lib/router.js';
 import { reloadIntoWorkspace } from './lib/session.js';
 import type { Session } from './session/types.js';
 import type { WorkspaceSwitchFailure } from './session/useSessionMachine.js';
@@ -333,16 +340,23 @@ export function Routed({
         />
       );
       break;
-    case 'approvals':
+    case 'approvals': {
+      const approvalsTab = readApprovalsTab(window.location.hash);
       page = (
         <ApprovalQueuePage
           http={session.http}
           pushes={session.ws}
           selectedId={route.actionRequestId}
           onSelect={(id) => navigate(id ? hrefs.approval(id) : hrefs.approvals())}
+          // Console redesign batch 3 (D3): 审批中心's tab, from the address.
+          section={approvalsTab.tab}
+          sectionItemId={approvalsTab.itemId}
+          onSection={(tab, itemId) => navigate(hrefs.approvalsTab(tab, itemId))}
+          platformAdmin={session.user?.platformRole === 'admin'}
         />
       );
       break;
+    }
     case 'goals':
       page =
         route.goalRunId !== undefined ? (
