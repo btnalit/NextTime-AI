@@ -52,6 +52,9 @@
 | C-028 | 前端 → 后端 | 成员分组与按组授权 | — | 待后端 | | 给「成员」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P3 |
 | C-029 | 前端 → 后端 | 用量与费用趋势（按天、成员、定时任务） | — | 待后端 | | 给「模型与配额」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P2 |
 | C-030 | 前端 → 后端 | 邀请链接与批量导入用户 | — | 待后端 | | 给「平台 · 用户」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P2 |
+| C-031 | 前端 → 后端 | 平台用量按天，可按工作区、按模型拆分 | — | 待后端 | | 给「平台概览」的费用趋势。需求见 [backend-requests.md](backend-requests.md) 7.20。P2 |
+| C-032 | 前端 → 后端 | 配额的当前已用值与重置时间 | — | 待后端 | | 给「模型与配额」的分段条。需求见 [backend-requests.md](backend-requests.md) 7.20。P1 |
+| C-033 | 前端 → 后端 | 平台计数的 7 天前基数 | — | 待后端 | | 给「平台概览」指标块的对比行。需求见 [backend-requests.md](backend-requests.md) 7.20。P3 |
 
 ## 已关闭
 
