@@ -9,12 +9,12 @@ import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { useWsStatus } from '../../hooks/useWsStatus.js';
 import type { WireMembership, WireUser } from '../../lib/auth-api.js';
 import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
-import { keepDraftsOf } from '../../lib/drafts.js';
 import { useExplorerAvailable } from '../../lib/explorer-probe.js';
 import type { WorkspaceInfo } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import type { NavSection } from '../../lib/router.js';
+import { useApiKeyDraftBoundary } from '../../session/useApiKeyDraftBoundary.js';
 import { MobileTopBar, NavDrawer, Sidebar, scopedWorkspacePurpose } from './Sidebar.js';
 import { useKernelVersion } from './useKernelVersion.js';
 import { useNarrowViewport } from './useNarrowViewport.js';
@@ -68,11 +68,9 @@ export function AppShell({
   const adminProposalCount = useAdminProposalCount(http, pushes);
   const wsStatus = useWsStatus(pushes);
   const { workspaceName, role, principalId } = useWorkspaceIdentity(http);
-  // Legacy 658 (#501 P3-1 on #1023): an API-key session learns who it is here; drafts another
-  // principal left on this tab go. A cookie session does it at sign-in (`useSessionMachine`).
-  useEffect(() => {
-    if (authMode === 'apiKey' && principalId !== null) keepDraftsOf([principalId]);
-  }, [authMode, principalId]);
+  // Legacy 658: an API-key session learns who it is here; drafts another principal left on this
+  // tab go (session/useApiKeyDraftBoundary, C-004).
+  useApiKeyDraftBoundary(authMode, principalId);
   const kernelVersion = useKernelVersion(http, platformRole === 'admin');
   // S6-C (§5.7): hide the third-party Explorer link while caddy serves the "bundle not built"
   // placeholder; the native 图谱 page is always there.

@@ -143,6 +143,7 @@
         "packages/web/src/lib/always-allow*",
         "packages/web/src/lib/gate-address-change*",
         "packages/web/src/lib/format*",
+        "packages/web/src/lib/approval-tones*",
         "packages/web/src/lib/governance*",
         "packages/web/src/lib/action-outcome*",
         "packages/web/src/lib/queue-scope*",
