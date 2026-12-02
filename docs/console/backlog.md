@@ -26,6 +26,18 @@
 | C-002 | 核心侧请求 | 工作区挑选器（`lib/users-workspace-picker`）的选项遇到同名工作区时，用 `lib/same-name` 的 `withSameNameId` 在名字后面加上短 id | #1657 | 待适配 | | 现在选项只写名字和用途，工作区名字没有唯一约束，两个同名的分不出来；它用在新用户的默认工作区和「加入工作区」上，选错就是把人加进了另一个工作区。成员和门的挑选器已经这样做了。凭证席位在 #1657 提出 |
 | C-003 | 核心侧请求 | 把 `lib/status-tone` 里的 `ACTION_REQUEST_TONES`、`BLAST_RADIUS_TONES`、`OPERATION_MODE_TONES`、`AUTO_APPROVABLE_TONES` 四张表拆到单独的文件，同一个 PR 里把这个文件列进 `docs/state/review-map.json` 的「控制台的审批与授权决定」 | #1657 | 待适配 | | 不必优先。纯拆分，零截图差异。审批页和策略编辑器的影响级别只显示这几张表的字样，不显示原始值，所以改它们要凭证席位看；`status-tone` 整个文件改得太频繁，不能整文件列。凭证席位在 #1657 提出 |
 | C-004 | 核心侧请求 | 把 `components/shell/AppShell.tsx` 里 API key 会话下调用 `keepDraftsOf` 的那一处挪进 `session/` | #1657 | 待适配 | | 不急。换人登录时只留本人草稿的这一步是和 `lib/session` 同一道边界，`session/**` 在评审路由的规则里，外壳不在。凭证席位在 #1657 提出 |
+| C-005 | 前端 → 后端 | 对话附件：上传、解析、引用出处，人审核后整理进图谱 | — | 待后端 | | 给「对话附件」页。需求见 [backend-requests.md](backend-requests.md) 7.1。P1。契约到之前「＋ › 上传文件」置灰并写明原因 |
+| C-006 | 前端 → 后端 | 定时任务：按时间触发，流程与目标类每次建 GoalRun（遗留 10 的 Trigger），审批与目标带来源字段 | — | 待后端 | | 给「定时任务」页。需求见 [backend-requests.md](backend-requests.md) 7.2。P1。依赖 C-007 送达失败与等审批的提醒 |
+| C-007 | 前端 → 后端 | 通知：动态列表、已读、按种类的偏好；邮件与即时通讯放第二期 | — | 待后端 | | 给「待办铃铛」页。需求见 [backend-requests.md](backend-requests.md) 7.3。P1。现在铃铛只放需要本人决定的事 |
+| C-008 | 前端 → 后端 | 对话全文搜索（人工通道，只搜有权看的对话） | — | 待后端 | | 给「对话」页。需求见 [backend-requests.md](backend-requests.md) 7.4。P1 |
+| C-009 | 前端 → 后端 | 人用表单直接发起目标（现在 `propose_goal` 只开给智能体通道） | — | 待后端 | | 给「目标」页。需求见 [backend-requests.md](backend-requests.md) 7.5。P1 |
+| C-010 | 前端 → 后端 | 工作区侧重新启用成员（`disable_principal` 的反向）与移出成员（`remove_membership` 现在只在平台范围） | — | 待后端 | | 给「成员」页。需求见 [backend-requests.md](backend-requests.md) 7.6。P1。也可以定为只在平台侧做，界面照此写明 |
+| C-011 | 前端 → 后端 | 工作区侧断开已接入的系统，先预览影响 | — | 待后端 | | 给「系统与访问」页。需求见 [backend-requests.md](backend-requests.md) 7.7。P1 |
+| C-012 | 前端 → 后端 | `mark_turn_outcome` 加可选的原因与备注 | — | 待后端 | | 给「对话」页。需求见 [backend-requests.md](backend-requests.md) 7.8。P2 |
+| C-013 | 前端 → 后端 | 按对话收窄能用的能力；消息可指定目标 Worker | — | 待后端 | | 给「对话」页。需求见 [backend-requests.md](backend-requests.md) 7.9。P2 |
+| C-014 | 前端 → 后端 | 编辑后重发、重新生成（先定对话的分支模型） | — | 待后端 | | 给「对话」页。需求见 [backend-requests.md](backend-requests.md) 7.10。P2 |
+| C-015 | 前端 → 后端 | 从文件导入能力包，校验签名 | — | 待后端 | | 给「能力包」页。需求见 [backend-requests.md](backend-requests.md) 7.11。P2 |
+| C-016 | 前端 → 后端 | 图谱两点间路径与人工录入事实的人工通道 | — | 待后端 | | 给「图谱」页。需求见 [backend-requests.md](backend-requests.md) 7.12。P2 |
 
 ## 已关闭
 
