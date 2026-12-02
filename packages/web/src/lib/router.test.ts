@@ -27,6 +27,13 @@ describe('routeFromHash', () => {
     expect(routeFromHash('#/work/goals/g-1')).toEqual({ kind: 'goals', goalRunId: 'g-1' });
     expect(routeFromHash('#/work/tasks')).toEqual({ kind: 'tasks' });
     expect(routeFromHash('#/work/tasks/t-1')).toEqual({ kind: 'tasks', taskId: 't-1' });
+    // Console redesign batch 2 (D4): 设置, and the `#/me/*` aliases kept for good.
+    expect(routeFromHash('#/settings')).toEqual({ kind: 'account' });
+    expect(routeFromHash('#/settings/account')).toEqual({ kind: 'account' });
+    expect(routeFromHash('#/settings/appearance')).toEqual({ kind: 'appearance' });
+    expect(routeFromHash('#/settings/agent')).toEqual({ kind: 'agent' });
+    expect(routeFromHash('#/settings/connections')).toEqual({ kind: 'connections' });
+    expect(routeFromHash('#/settings/security')).toEqual({ kind: 'security' });
     expect(routeFromHash('#/me/agent')).toEqual({ kind: 'agent' });
     expect(routeFromHash('#/me/account')).toEqual({ kind: 'account' });
     expect(routeFromHash('#/govern/members')).toEqual({ kind: 'members' });
@@ -259,6 +266,9 @@ describe('hrefs', () => {
       { kind: 'tasks', taskId: 't-1' },
       { kind: 'agent' },
       { kind: 'account' },
+      { kind: 'appearance' },
+      { kind: 'connections' },
+      { kind: 'security' },
       { kind: 'members' },
       { kind: 'access' },
       { kind: 'systems' },
@@ -318,6 +328,12 @@ function hrefFor(route: Route): string {
       return hrefs.agent();
     case 'account':
       return hrefs.account();
+    case 'appearance':
+      return hrefs.appearance();
+    case 'connections':
+      return hrefs.connections();
+    case 'security':
+      return hrefs.security();
     case 'members':
       return hrefs.members();
     case 'access':

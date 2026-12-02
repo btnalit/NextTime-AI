@@ -157,7 +157,7 @@ describe('App: 我的账户', () => {
 
     await signInWithApiKey('sk-claim-me');
     // The shell (a published session) is up once the sidebar's nav renders.
-    await screen.findByTestId('nav-agent');
+    await screen.findByTestId('nav-chats');
     act(() => navigateTo('#/me/account'));
 
     const submit = (await screen.findByRole('button', {
@@ -179,14 +179,14 @@ describe('App: 我的账户', () => {
     expect(authApi.claimIdentity.mock.calls[0]?.[0]).toBe('sk-claim-me');
 
     // The claim's cookie session replaces the key session: the account page now renders in cookie
-    // mode for the claimed user (its header shows the login), and the stored key is gone so a
-    // later cookie logout cannot silently re-sign in over the key channel.
-    await screen.findByText('carol');
+    // mode for the claimed user (its header and login row show the login), and the stored key is
+    // gone so a later cookie logout cannot silently re-sign in over the key channel.
+    expect((await screen.findAllByText('carol')).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: '设置密码' })).toBeNull();
     expect(sessionStorage.getItem('nexttime.apiKey')).toBeNull();
   });
 
-  it('cookie session → account page: the bind-API-key card is offered', async () => {
+  it('cookie session → 设置 · 安全: binding an API key is offered', async () => {
     authApi.getMe.mockResolvedValue({
       user: CAROL,
       memberships: [
@@ -202,11 +202,12 @@ describe('App: 我的账户', () => {
     render(<App />);
 
     // Boot lands a one-membership user in that workspace's shell.
-    await screen.findByTestId('nav-agent');
-    act(() => navigateTo('#/me/account'));
+    await screen.findByTestId('nav-chats');
+    act(() => navigateTo('#/settings/security'));
 
-    await screen.findByText('carol');
-    // `BindApiKeyForm` renders only when `onBound` is wired (AccountPage.tsx) — C1's second half.
+    // `BindApiKeyForm` renders only when `onBound` is wired (routes.tsx) — C1's second half —
+    // behind its row's 「绑定…」 since batch 2.
+    fireEvent.click(await screen.findByRole('button', { name: '绑定…' }));
     await screen.findByLabelText(/API key/);
   });
 
@@ -232,7 +233,7 @@ describe('App: 我的账户', () => {
     });
     wsStub.refusedWorkspaces.add('ws-2');
     render(<App />);
-    await screen.findByTestId('nav-agent');
+    await screen.findByTestId('nav-chats');
 
     fireEvent.change(screen.getAllByTestId('workspace-switcher')[0] as HTMLElement, {
       target: { value: 'ws-2' },
@@ -241,7 +242,7 @@ describe('App: 我的账户', () => {
     await screen.findByText('没能切换到工作区「Beta」');
     expect(screen.getByText(/no active membership in the requested workspace/)).toBeTruthy();
     // Still in the shell — not dropped to the login page.
-    expect(screen.getByTestId('nav-agent')).toBeTruthy();
+    expect(screen.getByTestId('nav-chats')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '用这把 key 登录' })).toBeNull();
     // The membership list was re-read after the failure.
     await waitFor(() => expect(authApi.getMe).toHaveBeenCalledTimes(2));
@@ -270,7 +271,7 @@ describe('App: 我的账户', () => {
       ],
     });
     render(<App />);
-    await screen.findByTestId('nav-agent');
+    await screen.findByTestId('nav-chats');
 
     wsStub.unreachable = true;
     fireEvent.change(screen.getAllByTestId('workspace-switcher')[0] as HTMLElement, {
@@ -279,7 +280,7 @@ describe('App: 我的账户', () => {
 
     await screen.findByText('没能切换到工作区「mgmt」');
     expect(screen.getByText(/和平台的连接断了，点下面的按钮刷新页面并直接进入它/)).toBeTruthy();
-    expect(screen.getByTestId('nav-agent')).toBeTruthy();
+    expect(screen.getByTestId('nav-chats')).toBeTruthy();
     const reload = screen.getByRole('button', { name: '刷新页面并进入「mgmt」' });
     fireEvent.click(reload);
     // The page the switch started on (今天, the landing) is where it lands (batch 1b, P2-5).

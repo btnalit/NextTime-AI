@@ -99,6 +99,28 @@ function renderPage(http: CapabilityCaller) {
 }
 
 describe('AgentProfilePage', () => {
+  it('design review P1-6 / P2-7: the header names the workspace and who last changed its policy, and when', async () => {
+    const http = scriptedHttp({
+      get_agent_profile: () => profile(),
+      resolve_refs: (params) => ({
+        items: (params as { ids: readonly string[] }).ids.map((id) => ({
+          id,
+          kind: 'principal',
+          name: id === 'owner-1' ? '林舟' : undefined,
+          typeName: 'human',
+        })),
+      }),
+    });
+    renderPage(http);
+    const line = await screen.findByTestId('agent-policy-changed');
+    expect(line.textContent).toContain('工作区策略上次由');
+    await waitFor(() => expect(line.textContent).toContain('林舟'));
+    expect(line.querySelector('time')?.getAttribute('dateTime')).toBe('2026-09-01T00:00:00Z');
+    expect((await screen.findByTestId('settings-workspace-context')).textContent).toContain(
+      WORKSPACE.name,
+    );
+  });
+
   it('B3: the effective panel renders gatekeeper / worker-definition ids as named RefChips from the lists it already loads', async () => {
     const http = scriptedHttp({
       get_agent_profile: () =>
