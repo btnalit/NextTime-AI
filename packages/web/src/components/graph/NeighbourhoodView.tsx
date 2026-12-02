@@ -1,7 +1,7 @@
 import type { ConflictWire, FactWire } from '@nexttime/shared';
 import type { KeyboardEvent } from 'react';
 import { shortId } from '../../lib/format.js';
-import { freshnessOf } from '../../lib/graph-freshness.js';
+import { type Freshness, freshnessLabel, freshnessOf } from '../../lib/graph-freshness.js';
 import { neighbourId } from '../../lib/graph-view.js';
 import { useT } from '../../lib/i18n.js';
 import { ownEntry } from '../../lib/own.js';
@@ -39,10 +39,16 @@ interface RingNode {
   readonly y: number;
   /** Freshness tone of the strongest edge to this neighbour (danger > warn > neutral > ok). */
   readonly edgeTone: string;
+  /** The worst freshness among the Facts to this neighbour — the node's mark and its name. */
+  readonly edgeLabel: Freshness['label'];
   readonly edgeCount: number;
 }
 
 const TONE_RANK: Readonly<Record<string, number>> = { danger: 3, warn: 2, neutral: 1, ok: 0 };
+
+/** Design review P2-10: colour is never the only carrier — each tone has its own mark inside the
+ *  node (a neutral one is hollow, `styles/graph.css`) and its own edge stroke. */
+const TONE_MARK: Readonly<Record<string, string>> = { ok: '✓', warn: '!', danger: '×' };
 
 /**
  * components/graph/NeighbourhoodView (plan §5.7 "compact neighbourhood picture", optional):
@@ -64,11 +70,11 @@ export function NeighbourhoodView({
   const t = useT();
   const { nameOf } = useGraphObjects();
 
-  const byNeighbour = new Map<string, { tone: string; count: number }>();
+  const byNeighbour = new Map<string, { tone: string; label: Freshness['label']; count: number }>();
   for (const fact of facts) {
     const other = neighbourId(fact, objectId);
     if (other === objectId) continue;
-    const tone = freshnessOf(
+    const freshness = freshnessOf(
       {
         lastObservedAt: fact.lastObservedAt,
         supersededAt: fact.supersededAt,
@@ -78,13 +84,16 @@ export function NeighbourhoodView({
         inConflict: (conflicts.get(fact.id)?.length ?? 0) > 0,
       },
       asOf,
-    ).tone;
+    );
+    const { tone } = freshness;
     const current = byNeighbour.get(other);
-    if (!current) byNeighbour.set(other, { tone, count: 1 });
+    if (!current) byNeighbour.set(other, { tone, label: freshness.label, count: 1 });
     else {
       current.count += 1;
-      if ((ownEntry(TONE_RANK, tone) ?? 0) > (ownEntry(TONE_RANK, current.tone) ?? 0))
+      if ((ownEntry(TONE_RANK, tone) ?? 0) > (ownEntry(TONE_RANK, current.tone) ?? 0)) {
         current.tone = tone;
+        current.label = freshness.label;
+      }
     }
   }
   const all = [...byNeighbour.entries()];
@@ -98,6 +107,7 @@ export function NeighbourhoodView({
       x: CX + Math.cos(angle) * RING_R,
       y: CY + Math.sin(angle) * RING_R,
       edgeTone: edge.tone,
+      edgeLabel: edge.label,
       edgeCount: edge.count,
     };
   });
@@ -149,6 +159,8 @@ export function NeighbourhoodView({
         {nodes.map((node) => {
           const name = nameOf(node.id);
           const label = name ?? shortId(node.id);
+          const freshness = freshnessLabel(node.edgeLabel, t);
+          const mark = ownEntry(TONE_MARK, node.edgeTone);
           return (
             <g
               key={node.id}
@@ -156,16 +168,34 @@ export function NeighbourhoodView({
               // biome-ignore lint/a11y/useSemanticElements: an SVG node cannot be a <button>; the group carries role / tabIndex / Enter+Space itself, and the same action is a real button in the list below.
               role="button"
               tabIndex={0}
-              aria-label={t(`聚焦 ${label}`, `Focus ${label}`)}
+              aria-label={t(
+                `聚焦 ${label}（${freshness}，${node.edgeCount} 条事实）`,
+                `Focus ${label} (${freshness}, ${node.edgeCount} facts)`,
+              )}
+              data-freshness={node.edgeTone}
               data-testid="graph-node"
               data-object-id={node.id}
               onClick={() => onFocus(node.id)}
               onKeyDown={(event) => onNodeKey(event, node.id)}
             >
               <title>
-                {label} · {node.edgeCount} facts
+                {t(
+                  `${label} · ${freshness} · ${node.edgeCount} 条事实`,
+                  `${label} · ${freshness} · ${node.edgeCount} facts`,
+                )}
               </title>
               <circle cx={node.x} cy={node.y} r={NODE_R} />
+              {mark !== undefined ? (
+                <text
+                  x={node.x}
+                  y={node.y + 4}
+                  textAnchor="middle"
+                  className="graph-node-mark"
+                  aria-hidden="true"
+                >
+                  {mark}
+                </text>
+              ) : null}
               <text
                 x={node.x}
                 y={node.y + NODE_R + 12}
@@ -180,10 +210,14 @@ export function NeighbourhoodView({
       </svg>
       <figcaption className="text-3 text-small">
         {t(
-          <>环上最多 {RING_MAX} 个邻居，边色 = 该邻居各事实中最差的新鲜度</>,
           <>
-            At most {RING_MAX} on the ring; edge colour = the worst freshness among the Facts to
-            that neighbour
+            环上最多 {RING_MAX} 个邻居。每个邻居标出它与中心之间各事实里最差的新鲜度：✓ 新鲜，!
+            陈旧（虚线），× 冲突（粗线），空心为无观测或已失效。
+          </>,
+          <>
+            At most {RING_MAX} on the ring. Each neighbour shows the worst freshness among the Facts
+            joining it to the centre: ✓ fresh, ! aging (dotted), × conflict (heavy), hollow for no
+            observation or invalidated.
           </>,
         )}
       </figcaption>
