@@ -239,6 +239,16 @@ describe.each([
     },
   );
 
+  // The data-panel series colours (data-panel board, 2026-12-02): a mark, not text — 3:1.
+  it.each(['--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5'])(
+    '%s meets 3:1 (non-text) on --surface-1',
+    (series) => {
+      const fg = resolveOpaqueRgb(series, tokens, mountSurface);
+      const bg = resolveOpaqueRgb('--surface-1', tokens, mountSurface);
+      expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(WCAG_NON_TEXT_MIN);
+    },
+  );
+
   it.each(DECO_PAIRS)('%s meets 3:1 (non-text) on %s', (icon, soft) => {
     const fg = resolveOpaqueRgb(icon, tokens, mountSurface);
     const bg = resolveOpaqueRgb(soft, tokens, mountSurface);
