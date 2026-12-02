@@ -1,5 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
-import { clickNav, navLink } from './lib/nav.js';
+import { clickNav, navLink, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
@@ -36,7 +36,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
   const changedPassword = `${initialPassword}-changed`;
 
   const changePasswordHeading = page.getByTestId('change-password-title');
-  const shell = navLink(page, '运行层');
+  const shell = userMenuButton(page);
   const badCredentials = page.getByText(BAD_CREDENTIALS_MESSAGE);
 
   await page.goto('/');

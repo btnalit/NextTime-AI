@@ -6,11 +6,11 @@
 
 ## 1. 现有页面与路由清单
 
-控制台是 React + Vite 单页应用，哈希路由、无路由库。三个文件定义了全部入口：`src/lib/router.ts`（路由与链接）、`src/lib/nav.ts`（三个导航组，也是面包屑的来源）、`src/routes.tsx`（路由到页面）。谁能打开哪页由 `src/lib/route-access.ts` 的 `ROUTE_REQUIRES` 决定，侧栏、站内链接和直接输入地址都读这张表。
+控制台是 React + Vite 单页应用，哈希路由、无路由库。三个文件定义了全部入口：`src/lib/router.ts`（路由与链接）、`src/lib/nav.ts`（导航分组与所属外壳，也是面包屑的来源）、`src/routes.tsx`（路由到页面）。谁能打开哪页由 `src/lib/route-access.ts` 的 `ROUTE_REQUIRES` 决定，侧栏、站内链接和直接输入地址都读这张表。
 
 **角色口径**。工作区角色 5 个：所有者 owner、构建者 builder、运维 operator、成员 member、审计员 auditor。平台角色 2 个：管理员 admin、普通用户。下表的「审批人」指运维和所有者（`list_pending`、`approve` 的最低角色是 operator）。「全员」指工作区内任何角色。
 
-**侧栏可见性规则**（`components/shell/Sidebar.tsx`）：「使用」组人人可见；「治理」组对确认是成员角色的人整组隐藏；「平台」组只对平台管理员显示；组内单项再按 `ROUTE_REQUIRES` 过滤。窄于 960px 时侧栏换成顶栏加抽屉，内容相同。
+**侧栏可见性规则**（`components/shell/Sidebar.tsx`，控制台重构第 1 批起）：工作区控制台分「工作、审批、能力、管理、我的」五组；「能力」「管理」两组对确认是成员角色的人、以及没有工作区的会话整组隐藏（原「治理」组的规则）；组内单项再按 `ROUTE_REQUIRES` 过滤，一组里一项都不剩时整组不出现（D9）。平台页面只对平台管理员可见，在单独的「平台管理」外壳里（D1），概览之后分「租户、接入与模型、管理员智能体、运行与维护、设置与审计」五组；两个外壳经页脚的用户菜单切换，界面语言与登出也在用户菜单里。窄于 960px 时侧栏换成顶栏加抽屉，内容相同（D8）。
 
 ### 1.1 登录前与会话建立（不在导航里）
 
@@ -21,7 +21,7 @@
 | 还没有工作区 | 无独立地址 | 已登录但没有任何成员资格时的说明页，可去我的账户或登出 | 无 |
 | 平台连不上 | 无独立地址 | 启动时读不到内核的提示与重试 | `GET /api/auth/me` |
 
-### 1.2 「使用」组（7 项）
+### 1.2 工作、审批、我的（原「使用」组 7 项：待我审批在「审批」，我的智能体与我的账户在「我的」，其余在「工作」）
 
 | 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
 | --- | --- | --- | --- | --- |
@@ -33,7 +33,7 @@
 | 我的智能体 | `#/me/agent` | 自己入口智能体的模型、能力排除清单、提示词、低风险自动批准；右侧「当前生效」。所有者可在页内切到别的成员 | 全员；切换成员只有所有者 | `get_agent_profile`、`set_agent_profile`、`get_agent_policy`、`list_models`、`list_skills`、`list_worker_definitions`、`execution_readiness`、`list_principals` |
 | 我的账户 | `#/me/account` | 单列 7 张卡片：显示名、密码、界面语言、我的工作区、接 Claude Code / MCP、会话凭证、绑定 API key。API key 会话下换成「设置密码以启用密码登录」 | 全员；签发自己的 Handle 只有所有者 | `PATCH /api/auth/me`、`POST /api/auth/password`、`POST /api/auth/claim`、`POST /api/auth/bind-api-key`；`issue_handle`、`list_handles`、`revoke_handle` |
 
-### 1.3 「治理」组（6 项加 1 个外链，作用于当前工作区）
+### 1.3 能力、管理（原「治理」组 6 项加 1 个外链，作用于当前工作区：能力目录与评测在「能力」，其余在「管理」，Explorer 外链排在「工作」末尾）
 
 | 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
 | --- | --- | --- | --- | --- |
@@ -45,7 +45,7 @@
 | 审计 | `#/govern/audit`（参数 `nodeId`、`resourceType`、`resourceId`、`actionRequestId`） | 溯源、审批上下文、重建、审计流与导出 | 审计员、所有者；溯源全员可读 | `audit_query`、`explain`、`export_prov`、`reconstruct`、`get_action` |
 | 打开 Explorer（外链） | `/explorer/`，新标签页 | 第三方只读图谱界面，过渡用；只在构建了该包时显示 | 能看到治理组的角色 | 独立的只读接口，用控制台 Cookie |
 
-### 1.4 「平台」组（13 项，作用于全平台，只有平台管理员）
+### 1.4 平台管理外壳（13 项，作用于全平台，只有平台管理员；分组见 1 节开头）
 
 | 导航名 | 地址 | 做什么 | 主要接口 |
 | --- | --- | --- | --- |
@@ -157,8 +157,8 @@
 
 导航一改，下面这些会一起变，需要同一个 PR 里更新。
 
-- `e2e/00-gates/surfaces.ts`：路由清单按「使用 / 治理 / 平台」枚举，新增或改名的面要加进来。
+- `e2e/00-gates/surfaces.ts`：路由清单按工作区控制台与平台管理外壳枚举，新增或改名的面要加进来。
 - 111 张截图基线：侧栏出现在每一张里，侧栏一改全部要重出。基线只能在 CI 的 Linux 上生成，流程在 `docs/runbooks/web-console.md`（手动触发 `e2e.yml`，`update_baselines=true`）。
-- 导航：spec 去某一页一律经 `e2e/lib/nav.ts` 的 `clickNav` / `navLink`（按「Sections」导航里的可见标签找，`journeys/helpers.ts` 的 `goToByLabel` 也走它），导航一改只改这一个文件。仍直接用的定位器：`nav-section-use`、`nav-section-govern`、`nav-section-platform`、`nav-open`、`nav-catalog-badge`、`nav-explorer`，旅程 ⑧ 按 `nav-` 前缀枚举侧栏项，以及 `workspace-switcher`、`role-badge`、`ws-status`、`sign-out`、`forget-key`。
-- 旅程 ⑧：逐角色打开「使用」和「治理」里看得到的每一页，断言零 403、没有死路。分组名和可见性一变它就要改，它也是新结构最好的回归网。
+- 导航：spec 去某一页一律经 `e2e/lib/nav.ts` 的 `clickNav` / `navLink`（按「Sections」导航里的可见标签找，`journeys/helpers.ts` 的 `goToByLabel` 也走它），导航一改只改这一个文件。第 1 批起 `clickNav` 会在两个外壳之间自动切换（进平台管理走用户菜单，回来走「返回工作区」）；登出一律用 `signOut`，登录完成的标志用 `userMenuButton`（两个外壳里都有）。仍直接用的定位器：`nav-section-<组>`（`work`、`approve`、`capability`、`manage`、`personal` 与平台的六组）、`nav-catalog-badge`、`nav-explorer`、`nav-back-to-workspace`，旅程 ⑧ 按 `nav-` 前缀枚举侧栏项，以及 `workspace-switcher`、`role-badge`、`ws-status`、`current-user`。
+- 旅程 ⑧：逐角色打开工作区控制台里看得到的每一页，断言零 403、没有死路。分组名和可见性一变它就要改，它也是新结构最好的回归网。
 - 单元测试：`Sidebar.test.tsx`（817 行）、`AppShell.test.tsx`、`routes.default-landing.test.ts`、`role-gating.guard.test.ts`、`narrow-tables.guard.test.ts`。

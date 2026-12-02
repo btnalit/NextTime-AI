@@ -1,5 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
-import { navLink } from '../lib/nav.js';
+import { navLink, signOut } from '../lib/nav.js';
 import { expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -148,7 +148,7 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
 
     // --- 0. 全新工作区 + 登入自己的 owner（"空"状态覆盖：见本文件顶部说明） -------------------
     const { ownerLogin, ownerTemporaryPassword } = await createFreshWorkspace(page);
-    await page.getByTestId('sign-out').click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     // 新用户同时是平台默认工作区的 member（`create_user` 的默认行为，见 helpers.ts

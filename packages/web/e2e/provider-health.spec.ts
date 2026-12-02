@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
-import { navLink } from './lib/nav.js';
+import { navLink, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
@@ -35,7 +35,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
   const changedPassword = `${initialPassword}-changed`;
 
   const changePasswordHeading = page.getByTestId('change-password-title');
-  const shell = navLink(page, '模型与供应商');
+  const shell = userMenuButton(page);
   const badCredentials = page.getByText(BAD_CREDENTIALS_MESSAGE);
 
   await page.goto('/');

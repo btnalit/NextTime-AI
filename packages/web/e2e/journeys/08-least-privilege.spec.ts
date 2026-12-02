@@ -1,5 +1,6 @@
 import { loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { signOut } from '../lib/nav.js';
 import { type Page, type Request, expect, test } from '../lib/test.js';
 import {
   expectNoHalfEnglish,
@@ -15,7 +16,7 @@ import { OWNER_API_KEY, asAdmin, asOwner, createPlatformUser, goToByLabel } from
  *   1. （平台管理员）新建一个平台用户。
  *   2. （工作区 owner）在 成员与授权 页把这个用户加进来，选这一轮的角色。
  *   3. 这个人用临时密码登录、改密，切到这个工作区。
- *   4. 依次打开侧栏「使用」和「治理」里这个角色看得到的每一页。
+ *   4. 依次打开侧栏工作区各组（工作、审批、能力、管理、我的）里这个角色看得到的每一页。
  *   5. 每页上的"下一步"提示：给了链接的，跟着点过去；没给链接的，说清楚该找谁。
  *   6. 在「系统与授权 → 接入一个系统」里选 CI 的备用门实例（`ci-spare-mcp`，平台已启用、没有工作区
  *      启用过它），走到「在本工作区启用」这一步：这个角色看到的是「申请启用」或「由工作区所有者完成」，
@@ -84,15 +85,14 @@ async function deadEnds(page: Page): Promise<(string | null)[]> {
     .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-testid')));
 }
 
-/** The 使用 and 治理 nav items this role is shown (the Explorer link opens another app). */
+/** The workspace console's nav items this role is shown — every group (工作 / 审批 / 能力 / 管理 /
+ *  我的, console redesign batch 1); the Explorer link opens another app. */
 async function visibleNavItems(page: Page): Promise<string[]> {
-  const items = page.locator(
-    '[data-testid="nav-section-use"] [data-testid^="nav-"], [data-testid="nav-section-govern"] [data-testid^="nav-"]',
-  );
+  const items = page.locator('nav[aria-label="Sections"] a[data-testid^="nav-"]');
   const ids = await items.evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute('data-testid') ?? ''),
   );
-  return ids.filter((id) => id !== 'nav-explorer' && !id.startsWith('nav-section'));
+  return ids.filter((id) => id !== 'nav-explorer' && id !== 'nav-back-to-workspace');
 }
 
 test.describe('Journey ⑧: 非所有者角色走一遍', () => {
@@ -119,7 +119,7 @@ test.describe('Journey ⑧: 非所有者角色走一遍', () => {
         mode: 'platform_preset',
       });
       const { login, temporaryPassword } = await createPlatformUser(page, displayName);
-      await page.getByTestId('sign-out').click();
+      await signOut(page);
       await expect(page.getByTestId('login-submit')).toBeVisible();
 
       // Step 2: owner adds them with this round's role.
