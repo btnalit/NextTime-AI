@@ -38,6 +38,20 @@
 | C-014 | 前端 → 后端 | 编辑后重发、重新生成（先定对话的分支模型） | — | 待后端 | | 给「对话」页。需求见 [backend-requests.md](backend-requests.md) 7.10。P2 |
 | C-015 | 前端 → 后端 | 从文件导入能力包，校验签名 | — | 待后端 | | 给「能力包」页。需求见 [backend-requests.md](backend-requests.md) 7.11。P2 |
 | C-016 | 前端 → 后端 | 图谱两点间路径与人工录入事实的人工通道 | — | 待后端 | | 给「图谱」页。需求见 [backend-requests.md](backend-requests.md) 7.12。P2 |
+| C-017 | 前端 → 后端 | 成员看自己发起的动作请求（现在 `list_action_requests` 最低是运维） | — | 待后端 | | 给「审批中心」页。需求见 [backend-requests.md](backend-requests.md) 7.13。P1 |
+| C-018 | 前端 → 后端 | 登录记录与安全事件的读接口 | — | 待后端 | | 给「平台 · 用户」页。需求见 [backend-requests.md](backend-requests.md) 7.14。P1 |
+| C-019 | 前端 → 后端 | 对话、附件、审计的保留期 | — | 待后端 | | 给「平台设置」页。需求见 [backend-requests.md](backend-requests.md) 7.15。P2。审计的保留期只能延长 |
+| C-020 | 前端 → 后端 | 单点登录、多因素认证、会话超时 | — | 待后端 | | 给「平台设置」页。需求见 [backend-requests.md](backend-requests.md) 7.16。P1 |
+| C-021 | 前端 → 后端 | `audit_query` 与平台审计加起止时间 | — | 待后端 | | 给「审计」页。需求见 [backend-requests.md](backend-requests.md) 7.17。P1 |
+| C-022 | 前端 → 后端 | 服务端生成、本身记审计的导出 | — | 待后端 | | 给「审计」页。需求见 [backend-requests.md](backend-requests.md) 7.18。P2 |
+| C-023 | 前端 → 后端 | 浏览器会话列表与「登出所有设备」 | — | 待后端 | | 给「设置」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P2 |
+| C-024 | 前端 → 后端 | 维护窗口 | — | 待后端 | | 给「平台设置」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P3。先用「公告」 |
+| C-025 | 前端 → 后端 | 平台设置的历史版本与回滚 | — | 待后端 | | 给「平台设置」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P2 |
+| C-026 | 前端 → 后端 | 系统的环境标签，审批规则可按环境写 | — | 待后端 | | 给「审批策略」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P2 |
+| C-027 | 前端 → 后端 | `set_agent_profile` 按单个动作排除 | — | 待后端 | | 给「我的智能体」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P3 |
+| C-028 | 前端 → 后端 | 成员分组与按组授权 | — | 待后端 | | 给「成员」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P3 |
+| C-029 | 前端 → 后端 | 用量与费用趋势（按天、成员、定时任务） | — | 待后端 | | 给「模型与配额」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P2 |
+| C-030 | 前端 → 后端 | 邀请链接与批量导入用户 | — | 待后端 | | 给「平台 · 用户」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P2 |
 
 ## 已关闭
 
