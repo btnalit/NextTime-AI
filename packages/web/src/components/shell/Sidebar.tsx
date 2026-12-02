@@ -21,10 +21,12 @@ import {
   DropdownMenuTrigger,
 } from '../kit/dropdown-menu.js';
 import { Sheet, SheetContent, SheetTitle } from '../kit/sheet.js';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../kit/tooltip.js';
 import { Button } from '../ui/Button.js';
 import { Select } from '../ui/Field.js';
 import { Icon, type IconName } from '../ui/Icon.js';
 import { StatusChip } from '../ui/StatusChip.js';
+import { useNarrowViewport } from './useNarrowViewport.js';
 
 /** S8 W3 F1 (leftover 85): bilingual now — the connection dot's own text used to be English-only
  *  regardless of language, one of leftover 85's mixed-language screenshots. The `data-status`
@@ -91,6 +93,10 @@ export interface SidebarProps {
    *  would make `getByTestId('ws-status')` ambiguous. Defaults `true` (`Sidebar`'s own render,
    *  the sole copy above 960px, is unaffected). */
   readonly wsStatusTestId?: boolean;
+  /** Design review P2-9: the (960px, 1100px] icon rail, where the labels are visually hidden — each
+   *  nav item then names itself in a tooltip on hover *and* keyboard focus, not a bare `title`.
+   *  `Sidebar` sets it from the viewport (inside its own `TooltipProvider`); the drawer never does. */
+  readonly rail?: boolean;
 }
 
 /**
@@ -118,9 +124,13 @@ export interface SidebarProps {
  * real `Role` enum values, so they never borrow the enum-backed chip's vocabulary.
  */
 export function Sidebar(props: SidebarProps) {
+  // AppShell renders this component only above 960px, so at or below 1100px it is the icon rail.
+  const rail = useNarrowViewport(1100);
   return (
     <aside className="sidebar">
-      <SidebarContent {...props} />
+      <TooltipProvider delayDuration={150}>
+        <SidebarContent {...props} rail={rail} />
+      </TooltipProvider>
     </aside>
   );
 }
@@ -150,6 +160,7 @@ export function SidebarContent({
   kernelVersion,
   currentUser,
   wsStatusTestId = true,
+  rail = false,
 }: SidebarProps) {
   const t = useT();
   const badges: NavBadges = { approvals: pendingCount, catalog: adminProposalCount };
@@ -308,16 +319,21 @@ export function SidebarContent({
       )}
 
       <nav className="sidebar-nav" aria-label="Sections" ref={navRef}>
-        {onPlatform && hasWorkspace ? (
-          <a
-            href={hrefs.chats()}
-            className="nav-item nav-item-back"
-            data-testid="nav-back-to-workspace"
-          >
-            <Icon name="arrow-left" />
-            <span className="nav-label truncate">{t('返回工作区', 'Back to workspace')}</span>
-          </a>
-        ) : null}
+        {onPlatform && hasWorkspace
+          ? withRailTip(
+              <a
+                href={hrefs.chats()}
+                className="nav-item nav-item-back"
+                data-testid="nav-back-to-workspace"
+              >
+                <Icon name="arrow-left" />
+                <span className="nav-label truncate">{t('返回工作区', 'Back to workspace')}</span>
+              </a>,
+              t('返回工作区', 'Back to workspace'),
+              rail,
+              'back-to-workspace',
+            )
+          : null}
         {groups.map(({ group, items }) => (
           <NavSectionGroup
             key={group.id}
@@ -328,9 +344,9 @@ export function SidebarContent({
             }
             testId={`nav-section-${group.id}`}
           >
-            {items.map((item) => renderNavItem(item, active, badges, t))}
+            {items.map((item) => renderNavItem(item, active, badges, t, rail))}
             {group.id === 'work' && showGovern && explorerAvailable !== false
-              ? renderExternalNavItem(EXPLORER_NAV, t)
+              ? renderExternalNavItem(EXPLORER_NAV, t, rail)
               : null}
           </NavSectionGroup>
         ))}
@@ -510,11 +526,24 @@ interface NavBadges {
   readonly catalog: number | null;
 }
 
+/** On the icon rail, a nav link names itself in a tooltip (hover and keyboard focus alike); at
+ *  every other width the visible label does, and the link is returned as it is. */
+function withRailTip(link: JSX.Element, tip: string, rail: boolean, key: string): ReactNode {
+  if (!rail) return link;
+  return (
+    <Tooltip key={key}>
+      <TooltipTrigger asChild>{link}</TooltipTrigger>
+      <TooltipContent side="right">{tip}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function renderNavItem(
   item: NavItem,
   active: NavSection,
   badges: NavBadges,
   t: Translate,
+  rail: boolean,
 ): ReactNode {
   const count =
     item.section === 'approvals'
@@ -525,26 +554,26 @@ function renderNavItem(
   const badge = count !== null && count > 0;
   // S11 AA4e (UX P3-1 on #947): 等你处理, not 等你决定 — a proposal whose platform part is not
   // applied yet is counted too, and there the owner can only look at it or reject it.
+  // Design review P2-9: the count is part of the item's accessible name (the badge's own label,
+  // read after the item's label), in the console's language.
   const badgeLabel =
     item.section === 'catalog'
       ? t(`${count} 份管理员提案等你处理`, `${count} admin proposal(s) waiting for you`)
-      : `${count} pending approvals`;
-  return (
+      : t(`${count} 个审批请求等你处理`, `${count} approval request(s) waiting for you`);
+  const label = t(item.label, item.sub);
+  const link = (
     <a
       key={item.section}
       href={item.href}
       className="nav-item"
       aria-current={item.section === active ? 'page' : undefined}
-      // P3-1 (V1): the visible label is single-line, current-locale only (`t()`); the bilingual
-      // pair stays on `title` — the (960px, 1100px] icon rail's only remaining name for the item.
-      title={`${item.label} ${item.sub}`}
       data-testid={`nav-${item.section}`}
     >
       {/* item.icon is a plain string on NavItem (lib/nav.ts — that file must not import
        *  components/ui/Icon.js itself, scripts/guards/legacy-ui-importers.json only shrinks); cast
        *  back to IconName at this one render call. */}
       <Icon name={item.icon as IconName} />
-      <span className="nav-label truncate">{t(item.label, item.sub)}</span>
+      <span className="nav-label truncate">{label}</span>
       {badge ? (
         <span
           className="nav-badge"
@@ -558,16 +587,16 @@ function renderNavItem(
       ) : null}
     </a>
   );
+  return withRailTip(link, badge ? `${label} · ${badgeLabel}` : label, rail, item.section);
 }
 
-function renderExternalNavItem(item: ExternalNavItem, t: Translate): ReactNode {
+function renderExternalNavItem(item: ExternalNavItem, t: Translate, rail: boolean): ReactNode {
   const label = t(`打开 ${item.name}`, `Open ${item.name}`);
-  return (
+  const link = (
     <a
       key={item.testId}
       href={item.href}
       className="nav-item"
-      title={label}
       data-testid={item.testId}
       target="_blank"
       rel="noopener noreferrer"
@@ -576,6 +605,7 @@ function renderExternalNavItem(item: ExternalNavItem, t: Translate): ReactNode {
       <span className="nav-label truncate">{label}</span>
     </a>
   );
+  return withRailTip(link, label, rail, item.testId);
 }
 
 function NavSectionGroup({

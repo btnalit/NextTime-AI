@@ -552,9 +552,21 @@
     padding: 0;
   }
 
+  /* Design review P2-9: the rail hides a nav item's label visually only, so it stays the link's
+   * accessible name (a `display: none` label left the name to a `title`, which Chromium did not
+   * use reliably); the item names itself in a tooltip on hover and keyboard focus (Sidebar.tsx). */
+  .sidebar .nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
   .sidebar .sidebar-product,
   .sidebar .sidebar-workspace-block,
-  .sidebar .nav-label,
   .sidebar .nav-section-title,
   .sidebar .conn-status-label,
   .sidebar .sidebar-version,
@@ -613,6 +625,11 @@
 /* S8 W1-A3 (audit S2): ≤960px `.sidebar` is not in the DOM (AppShell renders `.mobile-topbar`
  * instead) — this block only has to re-stack `.shell` into a single column and narrow `.page`'s
  * own padding, the same way the pre-existing ≤1100px rail rules never touched page layout. */
+/* Design review P2-12: in the drawer (a touch layout) every row is a 44px target. */
+.nav-drawer .nav-item {
+  min-height: 44px;
+}
+
 @media (max-width: 960px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);

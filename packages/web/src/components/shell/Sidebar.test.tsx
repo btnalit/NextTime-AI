@@ -588,7 +588,7 @@ describe('Sidebar', () => {
         onLogout={vi.fn()}
       />,
     );
-    expect(screen.queryByLabelText(/pending approvals/)).toBeNull();
+    expect(screen.queryByLabelText(/审批请求等你处理/)).toBeNull();
 
     rerender(
       <Sidebar
@@ -601,7 +601,62 @@ describe('Sidebar', () => {
         onLogout={vi.fn()}
       />,
     );
-    expect(screen.getByLabelText('3 pending approvals').textContent).toBe('3');
+    expect(screen.getByLabelText('3 个审批请求等你处理').textContent).toBe('3');
+    // Design review P2-9: the count is part of the item's accessible name.
+    expect(screen.getByRole('link', { name: /^待我审批\s*3 个审批请求等你处理$/ })).toBeTruthy();
+  });
+
+  describe('design review P2-9: the icon rail names each item on hover and keyboard focus', () => {
+    const originalMatchMedia = window.matchMedia;
+    afterEach(() => {
+      window.matchMedia = originalMatchMedia;
+    });
+
+    function stubRail(): void {
+      window.matchMedia = ((query: string) => ({
+        matches: query === '(max-width: 1100px)',
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      })) as unknown as typeof window.matchMedia;
+    }
+
+    it('keeps the label as the accessible name and shows it in a tooltip when the item is focused', async () => {
+      stubRail();
+      render(
+        <Sidebar
+          active="chats"
+          pendingCount={2}
+          wsStatus="connected"
+          workspaceName="Acme"
+          role={KNOWN_OWNER}
+          authMode="apiKey"
+          onLogout={vi.fn()}
+        />,
+      );
+      const approvals = screen.getByRole('link', { name: /^待我审批/ });
+      // No bilingual `title` any more: the tooltip is the one hint.
+      expect(approvals.getAttribute('title')).toBeNull();
+      fireEvent.focus(approvals);
+      const tip = await screen.findByRole('tooltip');
+      expect(tip.textContent).toContain('待我审批 · 2 个审批请求等你处理');
+    });
+
+    it('renders no tooltip outside the rail', () => {
+      render(
+        <Sidebar
+          active="chats"
+          pendingCount={null}
+          wsStatus="connected"
+          workspaceName="Acme"
+          role={KNOWN_OWNER}
+          authMode="apiKey"
+          onLogout={vi.fn()}
+        />,
+      );
+      fireEvent.focus(screen.getByTestId('nav-chats'));
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    });
   });
 
   describe('S4.1: sign-out label + workspace switcher', () => {
