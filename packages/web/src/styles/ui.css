@@ -572,7 +572,7 @@
   min-height: 36px;
   padding: 6px 10px;
   border-radius: var(--radius-m);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border);
   background: var(--surface-1);
   color: var(--text);
   transition: border-color var(--transition), box-shadow var(--transition);

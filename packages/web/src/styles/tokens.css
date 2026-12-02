@@ -49,6 +49,11 @@
   --surface-3: #eef1f5;
   --border: #e3e7ee;
   --border-strong: #cfd5df;
+  /* The outline of a form control (input, select, textarea, combobox): WCAG 2.2 1.4.11 asks 3:1
+   * for what identifies a control, and `--border-strong` is 1.48:1 on white — an empty input was
+   * nearly invisible (design review 2026-12-02, P1-12). ≥ 3.2:1 on --bg and --surface-1/2/3
+   * (tokens-contrast.test.ts). Card and divider lines keep `--border`: they are not controls. */
+  --control-border: #7f8694;
 
   /* Ink: neutral and soft (v3.1: a charcoal, never pure black — the reference console reads light
    * because only key values are dark and labels are grey). Minimum contrast over every background:
@@ -197,6 +202,7 @@
     --surface-3: #20222c;
     --border: #292a34;
     --border-strong: #3a3c48;
+    --control-border: #6f7689;
 
     --text: #dcdfe8;
     --text-2: #aab0c0;

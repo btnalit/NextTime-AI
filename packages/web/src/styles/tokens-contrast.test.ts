@@ -239,6 +239,16 @@ describe.each([
     },
   );
 
+  // Design review P1-12: a form control's outline is what identifies it (WCAG 1.4.11).
+  it.each(['--bg', '--surface-1', '--surface-2', '--surface-3'])(
+    '--control-border meets 3:1 (non-text) on %s',
+    (bgToken) => {
+      const fg = resolveOpaqueRgb('--control-border', tokens, mountSurface);
+      const bg = resolveOpaqueRgb(bgToken, tokens, mountSurface);
+      expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(WCAG_NON_TEXT_MIN);
+    },
+  );
+
   it.each(DECO_PAIRS)('%s meets 3:1 (non-text) on %s', (icon, soft) => {
     const fg = resolveOpaqueRgb(icon, tokens, mountSurface);
     const bg = resolveOpaqueRgb(soft, tokens, mountSurface);
