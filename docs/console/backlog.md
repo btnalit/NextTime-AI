@@ -55,6 +55,7 @@
 | C-031 | 前端 → 后端 | 平台用量按天，可按工作区、按模型拆分 | — | 待后端 | | 给「平台概览」的费用趋势。需求见 [backend-requests.md](backend-requests.md) 7.20。P2 |
 | C-032 | 前端 → 后端 | 配额的当前已用值与重置时间 | — | 待后端 | | 给「模型与配额」的分段条。需求见 [backend-requests.md](backend-requests.md) 7.20。P1 |
 | C-033 | 前端 → 后端 | 平台计数的 7 天前基数 | — | 待后端 | | 给「平台概览」指标块的对比行。需求见 [backend-requests.md](backend-requests.md) 7.20。P3 |
+| C-034 | 前端 → 后端 | 能力包版本的预览标识与风险说明 | — | 待后端 | | 给「能力包」的列表和详情（评审 P3-5）。需求见 [backend-requests.md](backend-requests.md) 7.21。P3 |
 
 ## 已关闭
 
