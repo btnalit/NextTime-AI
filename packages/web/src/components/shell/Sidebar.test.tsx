@@ -367,12 +367,12 @@ describe('Sidebar', () => {
       '#/platform/integrations',
     );
     expect(screen.getByTestId('nav-platformAudit')).toBeTruthy();
-    // ...and the way back, at the top of the nav and in the user menu.
-    expect(screen.getByTestId('nav-back-to-workspace').getAttribute('href')).toBe('#/work/chats');
+    // ...and the way back to 今天 (D7), at the top of the nav and in the user menu.
+    expect(screen.getByTestId('nav-back-to-workspace').getAttribute('href')).toBe('#/work/today');
     openUserMenu('Ada');
     const menu = await screen.findByRole('menu');
     expect(within(menu).getByRole('menuitem', { name: '返回工作区' }).getAttribute('href')).toBe(
-      '#/work/chats',
+      '#/work/today',
     );
     expect(within(menu).queryByRole('menuitem', { name: '平台管理' })).toBeNull();
     // The footer says which role this shell is for.

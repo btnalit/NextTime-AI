@@ -578,6 +578,7 @@ export function Routed({
         active={active}
         http={session.http}
         pushes={session.ws}
+        chatClient={session.ws}
         authMode={session.authMode}
         onLogout={onLogout}
         memberships={session.memberships}

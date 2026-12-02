@@ -16,8 +16,10 @@ import { useT } from '../../lib/i18n.js';
 import { breadcrumbFor, surfaceOf } from '../../lib/nav.js';
 import type { NavSection } from '../../lib/router.js';
 import { MobileTopBar, NavDrawer, Sidebar, scopedWorkspacePurpose } from './Sidebar.js';
+import { ShellActionsProvider } from './shell-actions.js';
 import { useKernelVersion } from './useKernelVersion.js';
 import { useNarrowViewport } from './useNarrowViewport.js';
+import { useShellCommands } from './useShellCommands.js';
 
 /** ≤960px: `MobileTopBar` + `NavDrawer` replace `Sidebar` (S8 W1-A3, audit S2). Above it nothing
  *  changes — the icon rail in the (960px, 1100px] range is `Sidebar`'s own CSS, untouched here. */
@@ -27,6 +29,9 @@ export interface AppShellProps {
   readonly active: NavSection;
   readonly http: CapabilityCaller;
   readonly pushes: PushSource;
+  /** `session.ws`: the header's 新对话 and the palette's recent chats (chat-group calls). Without
+   *  it the shell offers neither. */
+  readonly chatClient?: CapabilityCaller;
   readonly authMode: 'apiKey' | 'cookie';
   readonly onLogout: () => void;
   /** Cookie-mode only (S4.1) — see `Sidebar`'s own doc comment on the workspace switcher. */
@@ -52,6 +57,7 @@ export function AppShell({
   active,
   http,
   pushes,
+  chatClient,
   authMode,
   onLogout,
   memberships,
@@ -100,6 +106,20 @@ export function AppShell({
   // biome-ignore lint/correctness/useExhaustiveDependencies: only `active` should retrigger this
   useEffect(() => setDrawerOpen(false), [active]);
   const pageTitle = breadcrumbFor(active, t).at(-1)?.label ?? '';
+  // Batch 1b: 新对话, ⌘K, 切换工作区…, 快捷键 — for the header, the user menu and the keyboard.
+  const isAdmin = platformRole === 'admin';
+  const shell = useShellCommands({
+    http,
+    chatClient,
+    active,
+    role,
+    authMode,
+    memberships,
+    selectedWorkspaceId,
+    onSwitchWorkspace,
+    isAdmin,
+    onPlatform: isAdmin && surfaceOf(active) === 'platform',
+  });
   const sidebarProps = {
     active,
     pendingCount,
@@ -120,29 +140,32 @@ export function AppShell({
   };
   return (
     <DecisionsProvider value={decisions}>
-      <div className="shell">
+      <ShellActionsProvider value={shell.actions}>
+        <div className="shell">
+          {isNarrow ? (
+            <MobileTopBar
+              pageTitle={pageTitle}
+              workspaceName={workspaceName}
+              workspacePurpose={scopedWorkspacePurpose(memberships, selectedWorkspaceId)}
+              role={role}
+              wsStatus={wsStatus}
+              onOpenMenu={() => setDrawerOpen(true)}
+              showBell={surfaceOf(active) !== 'platform'}
+            />
+          ) : (
+            <Sidebar {...sidebarProps} />
+          )}
+          <main className="main">
+            <AdminProposalCountProvider value={adminProposalCount}>
+              {children}
+            </AdminProposalCountProvider>
+          </main>
+        </div>
         {isNarrow ? (
-          <MobileTopBar
-            pageTitle={pageTitle}
-            workspaceName={workspaceName}
-            workspacePurpose={scopedWorkspacePurpose(memberships, selectedWorkspaceId)}
-            role={role}
-            wsStatus={wsStatus}
-            onOpenMenu={() => setDrawerOpen(true)}
-            showBell={surfaceOf(active) !== 'platform'}
-          />
-        ) : (
-          <Sidebar {...sidebarProps} />
-        )}
-        <main className="main">
-          <AdminProposalCountProvider value={adminProposalCount}>
-            {children}
-          </AdminProposalCountProvider>
-        </main>
-      </div>
-      {isNarrow ? (
-        <NavDrawer open={drawerOpen} onOpenChange={setDrawerOpen} {...sidebarProps} />
-      ) : null}
+          <NavDrawer open={drawerOpen} onOpenChange={setDrawerOpen} {...sidebarProps} />
+        ) : null}
+        {shell.overlays}
+      </ShellActionsProvider>
     </DecisionsProvider>
   );
 }

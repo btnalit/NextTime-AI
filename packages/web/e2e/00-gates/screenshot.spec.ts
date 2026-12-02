@@ -124,6 +124,25 @@ test.describe('S8 W1-B screenshot gate', () => {
 
     await captureWidths(page, 'state-approval-pending');
   });
+
+  // Console redesign batch 1b: the ⌘K palette over 今天, as the reader opens it — the shell's
+  // actions, the pages an owner can open, and the chat 'state: chat with a reply' made (its time
+  // masked: it is the run's own).
+  test('state: command palette', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    await loginAsOwner(page);
+    await expect(page.getByTestId('today-page')).toBeVisible({ timeout: 15_000 });
+    await page.keyboard.press('Control+k');
+    const palette = page.getByRole('dialog', { name: '命令面板' });
+    await expect(palette.getByRole('combobox')).toBeFocused();
+    await expect(palette.getByRole('group', { name: '最近对话' })).toBeVisible({
+      timeout: 15_000,
+    });
+    await captureWidths(page, 'state-command-palette', [
+      '[data-testid="command-palette"] [aria-label="最近对话"] .palette-option-detail',
+    ]);
+  });
 });
 
 async function captureWidths(
