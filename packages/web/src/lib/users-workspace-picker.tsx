@@ -7,6 +7,7 @@ import { type CapabilityListResult, useCapabilityList } from '../hooks/useCapabi
 import type { CapabilityCaller } from './clients.js';
 import { useT } from './i18n.js';
 import { workspaceNameWithPurpose } from './labels.js';
+import { sameNameIds, withSameNameId } from './same-name.js';
 
 /**
  * lib/users-workspace-picker: the users page's "which workspace" picker (create-user's default
@@ -17,6 +18,12 @@ import { workspaceNameWithPurpose } from './labels.js';
  *
  * The page's own default view of the workspaces page (`{status:'active', includeExpired:false}`):
  * a disabled or expired-ephemeral workspace is not one to add a person to.
+ *
+ * C-002 (docs/console/backlog.md): workspace names are not unique, so two workspaces that share a
+ * name read the same in the list — picking the wrong one adds the person to another workspace.
+ * Every option whose name another active workspace also carries gets the short id appended
+ * (`lib/same-name`'s `withSameNameId`, as the member and gate pickers do); a unique name stays as
+ * it is.
  */
 const ACTIVE_WORKSPACES = { status: 'active', includeExpired: false } as const;
 
@@ -81,6 +88,13 @@ export function WorkspacePicker({
   const excluded = new Set(exclude ?? []);
   const candidates =
     state.status === 'ready' ? state.data.items.filter((ws) => !excluded.has(ws.id)) : [];
+  // Over every active workspace, not just the ones offered: a name an excluded workspace also
+  // carries is still ambiguous to the person picking.
+  const sameName = sameNameIds(
+    state.status === 'ready' ? state.data.items : [],
+    (ws) => ws.id,
+    (ws) => ws.name,
+  );
   const needle = filter.trim().toLocaleLowerCase();
   // The picked workspace always stays an option, whatever the filter says — otherwise the native
   // select would silently show (and submit) a different value.
@@ -138,7 +152,7 @@ export function WorkspacePicker({
           {leading}
           {visible.map((ws) => (
             <option key={ws.id} value={ws.id}>
-              {workspaceNameWithPurpose(ws.name, ws.purpose, t)}
+              {withSameNameId(workspaceNameWithPurpose(ws.name, ws.purpose, t), ws.id, sameName)}
             </option>
           ))}
         </Select>
