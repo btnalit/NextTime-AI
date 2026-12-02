@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { navLink } from '../lib/nav.js';
 import { expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -107,7 +108,7 @@ test.describe('Journey ②: 接入一个新系统', () => {
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);
-    await expect(page.getByTestId('nav-chats')).toBeVisible();
+    await expect(navLink(page, '对话')).toBeVisible();
 
     // --- 空: 系统与授权还没有任何门，"接入一个系统"主按钮是唯一入口 ---------------------------
     await goToByLabel(page, '系统与授权');

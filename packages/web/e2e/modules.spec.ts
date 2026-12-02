@@ -1,4 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
+import { clickNav, navLink } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
@@ -41,7 +42,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
   const changedPassword = `${initialPassword}-changed`;
 
   const changePasswordHeading = page.getByTestId('change-password-title');
-  const shell = page.getByTestId('nav-platformWorkspaces');
+  const shell = navLink(page, '工作区');
   const badCredentials = page.getByText(BAD_CREDENTIALS_MESSAGE);
 
   await page.goto('/');
@@ -76,7 +77,7 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
   test('platform modules page lists ops-assets with its two versions', async ({ page }) => {
     await signInAsAdmin(page);
 
-    await page.getByTestId('nav-platformModules').click();
+    await clickNav(page, '模块');
     await expect(page.getByTestId('platform-modules-page')).toBeVisible({ timeout: 15_000 });
     const row = page.getByTestId('module-row-ops-assets');
     await expect(row).toBeVisible({ timeout: 15_000 });
@@ -112,7 +113,7 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     const workspaceName = `modules-e2e-${Date.now().toString(36)}`;
 
     // --- baseline: ops-assets' current "installed in n workspaces" count -------------------
-    await page.getByTestId('nav-platformModules').click();
+    await clickNav(page, '模块');
     await expect(page.getByTestId('platform-modules-page')).toBeVisible({ timeout: 15_000 });
     const modulesRow = page.getByTestId('module-row-ops-assets');
     await expect(modulesRow).toBeVisible({ timeout: 15_000 });
@@ -121,7 +122,7 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     expect(Number.isNaN(baselineInstalledCount)).toBe(false);
 
     // --- create workspace B, owned by admin itself ------------------------------------------
-    await page.getByTestId('nav-platformWorkspaces').click();
+    await clickNav(page, '工作区');
     await expect(page.getByTestId('platform-workspaces-page')).toBeVisible({ timeout: 15_000 });
 
     await page.getByTestId('new-workspace').click();
@@ -152,8 +153,8 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     // `GET /api/auth/me` refreshes it and `onOpenWorkspaceConfig` (gated on membership,
     // `PlatformWorkspacesPage`'s own `memberOf`) is offered for the workspace just created.
     await page.goto('/');
-    await expect(page.getByTestId('nav-platformWorkspaces')).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId('nav-platformWorkspaces').click();
+    await expect(navLink(page, '工作区')).toBeVisible({ timeout: 15_000 });
+    await clickNav(page, '工作区');
     await expect(page.getByTestId('platform-workspaces-page')).toBeVisible({ timeout: 15_000 });
 
     const wsRow = page
@@ -164,7 +165,7 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     const detailDrawer = page.getByTestId('workspace-drawer');
     await expect(detailDrawer.getByTestId('workspace-detail')).toBeVisible({ timeout: 15_000 });
     await detailDrawer.getByTestId('open-workspace-config').click();
-    await expect(page.getByTestId('nav-catalog')).toBeVisible({ timeout: 15_000 });
+    await expect(navLink(page, '能力目录')).toBeVisible({ timeout: 15_000 });
 
     // --- workspace catalog 能力包 tab: not installed → v2 (the latest), reviewed first ---------
     // `install_pack` always targets a pack's own **latest** version directly (one publish, never
@@ -176,7 +177,7 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     // which re-derives `selectedWorkspaceId` and would drop back out of workspace B (admin now
     // has 2+ memberships, so the "auto-select the only one" rule this file's own comment on
     // `signInAsAdmin` relies on no longer applies once B exists).
-    await page.getByTestId('nav-catalog').click();
+    await clickNav(page, '能力目录');
     // S8 W1-A10: the catalog tab label is bilingual now; default zh-CN renders '能力包'.
     await page.getByRole('tab', { name: '能力包' }).click();
     const catalogRow = page.getByTestId('catalog-pack-row-ops-assets');
@@ -205,7 +206,7 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     });
 
     // --- back on the platform 模块 page: installed-in count went up by one -----------------
-    await page.getByTestId('nav-platformModules').click();
+    await clickNav(page, '模块');
     const finalRow = page.getByTestId('module-row-ops-assets');
     await expect(finalRow).toBeVisible({ timeout: 15_000 });
     await expect
@@ -220,7 +221,7 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
 
     // --- S11 P1-B: the install left an install record; roll it back from 安装历史 ----------
     // Same client-side navigation as above: the govern sidebar stays while workspace B is in scope.
-    await page.getByTestId('nav-catalog').click();
+    await clickNav(page, '能力目录');
     await page.getByRole('tab', { name: '能力包' }).click();
     await page.getByTestId('catalog-pack-row-ops-assets').click();
     const provenanceLink = page.getByTestId('catalog-pack-provenance-link-ops-assets');

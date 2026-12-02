@@ -1,4 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
+import { clickNav, navLink } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
 /**
@@ -59,7 +60,7 @@ test.describe('P-A1 acceptance: admin first login, password login, forced change
 
     const changePasswordHeading = page.getByTestId('change-password-title');
     const overviewHeading = page.getByRole('heading', { name: '概览', exact: true });
-    const platformOverviewNav = page.getByTestId('nav-platformOverview');
+    const platformOverviewNav = navLink(page, '概览');
     const badCredentials = page.getByText(BAD_CREDENTIALS_MESSAGE);
 
     // `.first()` on every `.or()` chain below: `overviewHeading` (the page `<h1>`) and
@@ -99,7 +100,7 @@ test.describe('P-A1 acceptance: admin first login, password login, forced change
       await expect(overviewHeading).toBeVisible({ timeout: 15_000 });
     }
 
-    await page.getByTestId('nav-platformUsers').click();
+    await clickNav(page, '用户');
     await expect(page.getByRole('heading', { name: '用户', exact: true })).toBeVisible({
       timeout: 15_000,
     });

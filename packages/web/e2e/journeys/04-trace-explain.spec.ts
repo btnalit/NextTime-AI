@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { navLink } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
   OWNER_API_KEY,
@@ -175,7 +176,7 @@ test.describe('Journey ④: 追溯"agent 为什么这么说"', () => {
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);
-    await expect(page.getByTestId('nav-chats')).toBeVisible();
+    await expect(navLink(page, '对话')).toBeVisible();
 
     const factId = await seedTraceableFact(page);
 
