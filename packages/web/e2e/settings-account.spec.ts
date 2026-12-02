@@ -5,7 +5,7 @@ import {
   signInAsFreshOwner,
 } from './journeys/helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from './lib/auth.js';
-import { clickNav } from './lib/nav.js';
+import { clickNav, signOut as signOutFromMenu } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
@@ -32,7 +32,7 @@ const PROMPT_ADDENDUM = `回答先给结论（e2e ${RUN}）`;
 let owner = { login: '', password: '' };
 
 async function signOut(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '登出', exact: true }).click();
+  await signOutFromMenu(page);
   await expect(page.getByRole('button', { name: '登录', exact: true }).first()).toBeVisible();
 }
 
