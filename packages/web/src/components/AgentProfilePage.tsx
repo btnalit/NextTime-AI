@@ -314,7 +314,8 @@ function PolicyChangedLine({
   readonly policy: AgentPolicy;
 }) {
   const t = useT();
-  if (policy.updatedBy === '' || policy.updatedAt === '') return null;
+  // A fresh workspace runs on the defaults: nobody has changed the policy, so there is no line.
+  if (!policy.updatedBy || !policy.updatedAt) return null;
   return (
     <span className="agent-policy-changed" data-testid="agent-policy-changed">
       {t('工作区策略上次由', 'The workspace policy was last changed by')}{' '}

@@ -129,7 +129,9 @@ export const SURFACES: readonly Surface[] = [
     labelZh: '账户',
     hash: '#/settings/account',
     role: 'owner',
-    ready: (page) => page.getByTestId('account-memberships'), // settings/SettingsAccountPage.tsx
+    // The gates sign in with an API key, so 账户 shows the claim form (a login and password for
+    // the key's identity), not the profile — settings/SettingsAccountPage.tsx.
+    ready: (page) => page.getByTestId('settings-claim'),
   },
   {
     id: 'appearance',
