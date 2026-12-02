@@ -146,7 +146,7 @@ test.describe('Journey ⑧: 非所有者角色走一遍', () => {
       // change the temporary password, switch to this workspace.
       await page.goto('/');
       if ((await reachLoginForm(page)) === 'shell') {
-        await page.getByRole('button', { name: '清除密钥' }).click();
+        await signOut(page);
         await reachLoginForm(page);
       }
       await loginWithPassword(page, login, temporaryPassword);

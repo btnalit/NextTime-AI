@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
   asAdmin,
@@ -142,7 +143,7 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
     expect(matched?.[2] ?? '').not.toBe('');
 
     // --- 3. 目标工作区的所有者：审阅、安装 -------------------------------------------------------
-    await page.getByRole('button', { name: '登出' }).click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);
@@ -219,7 +220,7 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
     await expect(rolledBack.getByRole('button', { name: /^安装 v/ })).toHaveCount(0);
 
     // --- 6. 平台管理员（窄屏）：工作区部分已撤销，平台面没有安装入口 ----------------------------
-    await page.getByRole('button', { name: '登出' }).click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await asAdmin(page);
     await page.setViewportSize({ width: 768, height: 900 });
