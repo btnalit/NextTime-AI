@@ -125,7 +125,7 @@ test.describe('S8 W1-B screenshot gate', () => {
     await captureWidths(page, 'state-approval-pending');
   });
 
-  // Console redesign batch 1b: the ⌘K palette over 今天, as the reader opens it — the shell's
+  // Console redesign batch 1b: the ⌘K palette, as the reader opens it from 今天 — the shell's
   // actions, the pages an owner can open, and the chat 'state: chat with a reply' made (its time
   // masked: it is the run's own).
   test('state: command palette', async ({ page }) => {
@@ -139,6 +139,10 @@ test.describe('S8 W1-B screenshot gate', () => {
     await expect(palette.getByRole('group', { name: '最近对话' })).toBeVisible({
       timeout: 15_000,
     });
+    // The page behind the overlay is not what this baseline is about, and its masked times
+    // (today's decision rows) would paint their mask boxes over the palette's rows: it is
+    // emptied, so only the shell and the palette are captured.
+    await page.addStyleTag({ content: '.main > * { display: none !important; }' });
     await captureWidths(page, 'state-command-palette', [
       '[data-testid="command-palette"] [aria-label="最近对话"] .palette-option-detail',
     ]);

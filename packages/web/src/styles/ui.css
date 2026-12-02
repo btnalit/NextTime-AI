@@ -2040,6 +2040,8 @@ a.dp-strip-link:hover {
 .decision-list {
   display: flex;
   flex-direction: column;
+  list-style: none;
+  padding: 0;
 }
 
 .decision-row + .decision-row {
@@ -2058,6 +2060,7 @@ a.dp-strip-link:hover {
 
 a.decision-link:hover {
   background: var(--surface-2);
+  text-decoration: none;
 }
 
 a.decision-link:focus-visible {

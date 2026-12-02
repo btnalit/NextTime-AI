@@ -2175,6 +2175,8 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 .today-chat-list {
   display: flex;
   flex-direction: column;
+  list-style: none;
+  padding: 0;
 }
 
 .today-chat-list li + li {
@@ -2193,6 +2195,7 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 
 .today-chat-link:hover {
   background: var(--surface-2);
+  text-decoration: none;
 }
 
 .today-chat-link:focus-visible {
