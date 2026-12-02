@@ -2001,6 +2001,11 @@ a.dp-strip-link:hover {
   border-radius: 9px;
 }
 
+.dp-tile-icon .icon {
+  width: 16px;
+  height: 16px;
+}
+
 .dp-deco-blue {
   background: var(--deco-blue-soft);
   color: var(--deco-blue);

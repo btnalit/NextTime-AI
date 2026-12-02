@@ -231,6 +231,7 @@ export interface StatTileProps {
   readonly deco?: StatTileDeco;
   /** The whole tile is a link to the list behind the number. */
   readonly href?: string;
+  /** The tile's; its figure and context line take `<testId>-value` and `<testId>-sub`. */
   readonly testId?: string;
 }
 
@@ -252,11 +253,15 @@ export function StatTile({
         {label}
         {labelAddon}
       </span>
-      <span className="dp-tile-value">
+      <span className="dp-tile-value" data-testid={testId ? `${testId}-value` : undefined}>
         {value}
         {unit !== undefined ? <small>{unit}</small> : null}
       </span>
-      {sub !== undefined ? <span className="dp-tile-sub">{sub}</span> : null}
+      {sub !== undefined ? (
+        <span className="dp-tile-sub" data-testid={testId ? `${testId}-sub` : undefined}>
+          {sub}
+        </span>
+      ) : null}
       {icon !== undefined ? (
         <span className={`dp-tile-icon dp-deco-${deco}`} aria-hidden="true">
           {icon}
