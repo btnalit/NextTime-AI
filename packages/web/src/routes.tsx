@@ -442,7 +442,12 @@ export function Routed({
       break;
     case 'members':
       page = (
-        <MembersPage http={session.http} platformAdmin={session.user?.platformRole === 'admin'} />
+        <MembersPage
+          http={session.http}
+          platformAdmin={session.user?.platformRole === 'admin'}
+          principalId={route.principalId}
+          onSelectPrincipal={(id) => navigate(hrefs.members(id ?? undefined))}
+        />
       );
       break;
     // Console redesign P2: 访问 and 系统接入 merged into one page (`components/systems/

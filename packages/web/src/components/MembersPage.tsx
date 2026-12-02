@@ -43,6 +43,11 @@ export interface MembersPageProps {
   /** The signed-in user is a platform administrator: 添加成员 picks from the user directory
    *  (`list_users`) instead of a typed login. */
   readonly platformAdmin?: boolean;
+  /** Design review P2-6: the member whose drawer is open, from the address
+   *  (`#/govern/members/<id>`). With `onSelectPrincipal`, opening and closing a member's drawer
+   *  goes through the address; without it (a test), the page keeps it in its own state. */
+  readonly principalId?: string;
+  readonly onSelectPrincipal?: (principalId: string | null) => void;
 }
 
 type DrawerState =
@@ -109,7 +114,12 @@ function MoreIcon() {
  * ("签发外部运行时凭证", next to 添加成员/服务凭证) opening in its own sheet — the fourth and last
  * one this page owns, same `{drawer.kind === '…' ? <Child .../> : null}` shape as the other three.
  */
-export function MembersPage({ http, platformAdmin }: MembersPageProps) {
+export function MembersPage({
+  http,
+  platformAdmin,
+  principalId,
+  onSelectPrincipal,
+}: MembersPageProps) {
   const t = useT();
   const permissions = usePermissions();
   const can = useRoleCan(http);
@@ -133,7 +143,17 @@ export function MembersPage({ http, platformAdmin }: MembersPageProps) {
       ...data,
       items: data.items.map((row) => (row.id === updated.id ? updated : row)),
     }));
-    setDrawer({ kind: 'detail', principal: updated });
+    if (onSelectPrincipal === undefined) setDrawer({ kind: 'detail', principal: updated });
+  }
+
+  function openDetail(row: PrincipalRow): void {
+    if (onSelectPrincipal !== undefined) onSelectPrincipal(row.id);
+    else setDrawer({ kind: 'detail', principal: row });
+  }
+
+  function closeDetail(): void {
+    if (onSelectPrincipal !== undefined) onSelectPrincipal(null);
+    else setDrawer({ kind: 'closed' });
   }
 
   // S8 W4 (leftover 88 "内部服务主体...也不能作为普通成员显示"): `__gatekeeper_service__` /
@@ -166,16 +186,30 @@ export function MembersPage({ http, platformAdmin }: MembersPageProps) {
   const forbidden = principals.state.status === 'error' && isForbiddenError(principals.state.error);
   // #1198 UX P2: the open drawer follows the list once it is read again (after a refusal that
   // says the member changed meanwhile), not only the row it was opened with.
+  const detailId =
+    onSelectPrincipal !== undefined
+      ? principalId
+      : drawer.kind === 'detail'
+        ? drawer.principal.id
+        : undefined;
   const detailPrincipal =
-    drawer.kind === 'detail'
-      ? (allPrincipals.find((row) => row.id === drawer.principal.id) ?? drawer.principal)
-      : null;
+    detailId === undefined
+      ? null
+      : (allPrincipals.find((row) => row.id === detailId) ??
+        (drawer.kind === 'detail' && drawer.principal.id === detailId ? drawer.principal : null));
+  // Opened from an address that names no member this list has (removed, another workspace, a
+  // typo) — only claimed once every page is read.
+  const detailMissing =
+    detailId !== undefined &&
+    detailPrincipal === null &&
+    principals.state.status === 'ready' &&
+    principals.state.data.nextCursor === undefined;
 
   const renderRow = (row: PrincipalRow) => (
     <ListRow
       key={row.id}
       testId="member-row"
-      onSelect={() => setDrawer({ kind: 'detail', principal: row })}
+      onSelect={() => openDetail(row)}
       leading={<StatusChip machine="role" status={row.role} size="s" />}
     >
       {/* Row rhythm (console redesign P3-4): role chip leading, then name + 「你」 tag /
@@ -464,17 +498,27 @@ export function MembersPage({ http, platformAdmin }: MembersPageProps) {
       </Sheet>
 
       <Sheet
-        open={drawer.kind === 'detail'}
+        open={detailId !== undefined}
         onOpenChange={(open) => {
-          if (!open) setDrawer({ kind: 'closed' });
+          if (!open) closeDetail();
         }}
       >
         <SheetContent data-testid="principal-drawer">
           <SheetHeader>
-            <SheetTitle>
-              {drawer.kind === 'detail' ? drawer.principal.displayName : t('成员', 'Member')}
-            </SheetTitle>
+            <SheetTitle>{detailPrincipal?.displayName ?? t('成员', 'Member')}</SheetTitle>
           </SheetHeader>
+          {detailMissing ? (
+            <EmptyState
+              title={t('这个工作区里没有这个成员', 'No such member in this workspace')}
+              body={t(
+                '链接里的成员可能属于别的工作区，或者链接不完整。',
+                'The member in the link may belong to another workspace, or the link is incomplete.',
+              )}
+              testId="principal-missing"
+            />
+          ) : detailId !== undefined && detailPrincipal === null ? (
+            <SkeletonRows count={3} label={t('正在读取成员…', 'Loading the member…')} />
+          ) : null}
           {detailPrincipal ? (
             <PrincipalDetail
               key={detailPrincipal.id}

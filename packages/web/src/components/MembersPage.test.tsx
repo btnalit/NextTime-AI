@@ -615,6 +615,47 @@ describe('MembersPage', () => {
     expect(http.calls.some((call) => call.name === 'set_principal_role')).toBe(false);
   });
 
+  it('design review P2-6: a member opened from the address shows the drawer; rows and closing go through it', async () => {
+    const bob = principal();
+    const http = scriptedHttp({ list_principals: () => ({ items: [bob] }) });
+    const onSelectPrincipal = vi.fn();
+    render(
+      <PermissionsProvider>
+        <MembersPage http={http} principalId="p-1" onSelectPrincipal={onSelectPrincipal} />
+      </PermissionsProvider>,
+    );
+    await screen.findByTestId('principal-detail');
+    expect(
+      within(screen.getByTestId('principal-drawer')).getByRole('heading', { name: 'Bob' }),
+    ).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(onSelectPrincipal).toHaveBeenCalledWith(null));
+  });
+
+  it('design review P2-6: clicking a row asks for its address instead of opening on its own', async () => {
+    const http = scriptedHttp({ list_principals: () => ({ items: [principal()] }) });
+    const onSelectPrincipal = vi.fn();
+    render(
+      <PermissionsProvider>
+        <MembersPage http={http} onSelectPrincipal={onSelectPrincipal} />
+      </PermissionsProvider>,
+    );
+    fireEvent.click(await screen.findByTestId('member-row'));
+    expect(onSelectPrincipal).toHaveBeenCalledWith('p-1');
+    expect(screen.queryByTestId('principal-detail')).toBeNull();
+  });
+
+  it('design review P2-6: an address naming no member here says so', async () => {
+    const http = scriptedHttp({ list_principals: () => ({ items: [principal()] }) });
+    render(
+      <PermissionsProvider>
+        <MembersPage http={http} principalId="p-gone" onSelectPrincipal={vi.fn()} />
+      </PermissionsProvider>,
+    );
+    expect(await screen.findByTestId('principal-missing')).toBeTruthy();
+    expect(screen.queryByTestId('principal-detail')).toBeNull();
+  });
+
   it('design review P1-8: promoting a person to owner asks first, listing what they gain', async () => {
     const bob = principal();
     const http = scriptedHttp({

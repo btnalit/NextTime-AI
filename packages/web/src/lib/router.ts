@@ -106,7 +106,8 @@ export type Route =
   | { readonly kind: 'appearance' }
   | { readonly kind: 'connections' }
   | { readonly kind: 'security' }
-  | { readonly kind: 'members' }
+  /** Design review P2-6: a member's drawer has an address, so a refresh or a shared link opens it. */
+  | { readonly kind: 'members'; readonly principalId?: string }
   | { readonly kind: 'access' }
   | { readonly kind: 'systems'; readonly gatekeeperId?: string }
   | { readonly kind: 'catalog'; readonly tab: CatalogTab; readonly itemId?: string }
@@ -201,6 +202,8 @@ export function routeFromHash(fullHash: string): Route {
   if (hash === '#/settings/security') return { kind: 'security' };
 
   if (hash === '#/govern/members') return { kind: 'members' };
+  const member = /^#\/govern\/members\/([^/?#]+)$/.exec(hash);
+  if (member?.[1]) return { kind: 'members', principalId: decodeURIComponent(member[1]) };
   if (hash === '#/govern/access') return { kind: 'access' };
 
   const systems = /^#\/govern\/systems(?:\/(.+))?$/.exec(hash);
@@ -329,7 +332,8 @@ export const hrefs = {
   appearance: () => '#/settings/appearance',
   connections: () => '#/settings/connections',
   security: () => '#/settings/security',
-  members: () => '#/govern/members',
+  members: (principalId?: string) =>
+    principalId ? `#/govern/members/${encodeURIComponent(principalId)}` : '#/govern/members',
   // Console redesign P2: 访问 is no longer its own page — `#/govern/access` renders the same
   // `SystemsPage` (系统与授权) as `systems()` below (`routes.tsx`, `sectionOf` above). Left
   // pointing at its own hash rather than rewritten to `systems()`'s: every existing caller
