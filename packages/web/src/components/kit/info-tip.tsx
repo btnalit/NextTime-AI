@@ -159,7 +159,7 @@ export function InfoTip({ topic, children, side = 'top', className }: InfoTipPro
           onPointerLeave={() => {
             if (!pinned) later(false, CLOSE_DELAY_MS);
           }}
-          className="z-50 max-w-xs rounded-s border border-border bg-surface-1 px-3 py-2 text-12 leading-relaxed text-text shadow-1"
+          className="z-50 max-w-72 rounded-s border border-border bg-surface-1 px-3 py-2 text-12 leading-relaxed text-text shadow-1"
         >
           {children}
         </PopoverPrimitive.Content>

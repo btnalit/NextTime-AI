@@ -135,6 +135,7 @@ export function QuotaEditSheet({ http, open, onOpenChange, row, onSaved }: Quota
           <Field
             id="qe-value"
             label={label}
+            info={t(info.tipZh, info.tipEn)}
             // Legacy 245 b: the error already says the range — the hint is not repeated under it.
             hint={
               valueError !== null
