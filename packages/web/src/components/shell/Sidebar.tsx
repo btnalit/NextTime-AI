@@ -26,6 +26,7 @@ import { Button } from '../ui/Button.js';
 import { Select } from '../ui/Field.js';
 import { Icon, type IconName } from '../ui/Icon.js';
 import { StatusChip } from '../ui/StatusChip.js';
+import { DecisionsBell } from './DecisionsBell.js';
 import { useNarrowViewport } from './useNarrowViewport.js';
 
 /** S8 W3 F1 (leftover 85): bilingual now — the connection dot's own text used to be English-only
@@ -97,6 +98,9 @@ export interface SidebarProps {
    *  nav item then names itself in a tooltip on hover *and* keyboard focus, not a bare `title`.
    *  `Sidebar` sets it from the viewport (inside its own `TooltipProvider`); the drawer never does. */
   readonly rail?: boolean;
+  /** Batch 1b: the 「等你决定」 bell in the brand row. The ≤960px drawer passes `false` — the top
+   *  bar carries it there. */
+  readonly bell?: boolean;
 }
 
 /**
@@ -161,6 +165,7 @@ export function SidebarContent({
   currentUser,
   wsStatusTestId = true,
   rail = false,
+  bell = true,
 }: SidebarProps) {
   const t = useT();
   const badges: NavBadges = { approvals: pendingCount, catalog: adminProposalCount };
@@ -215,6 +220,9 @@ export function SidebarContent({
           N
         </div>
         <span className="sidebar-product truncate">NextTime AI</span>
+        {/* Batch 1b (D10): 「等你决定」 — the workspace console's, not the platform shell's. The
+         *  ≤960px drawer leaves it to the top bar, which is on screen with the drawer closed. */}
+        {bell && !onPlatform ? <DecisionsBell /> : null}
       </div>
 
       {/* S11 AA4c-3 (the AA4 plan F10-7): the 961–1100px icon rail hides the workspace block below,
@@ -419,6 +427,8 @@ export interface MobileTopBarProps {
    *  parent/child) so a route change can close the drawer without this component knowing about
    *  routing. */
   readonly onOpenMenu: () => void;
+  /** Batch 1b: the 「等你决定」 bell — not on a platform page (the sidebar's rule). */
+  readonly showBell?: boolean;
 }
 
 /** Legacy 572: a workspace may be named after the product itself; the top bar then says it once,
@@ -447,6 +457,7 @@ export function MobileTopBar({
   role,
   wsStatus,
   onOpenMenu,
+  showBell = true,
 }: MobileTopBarProps) {
   const t = useT();
   const scopeName =
@@ -472,6 +483,7 @@ export function MobileTopBar({
             .join(' · ')}
         </span>
       </div>
+      {showBell ? <DecisionsBell /> : null}
       <div className="conn-status" title={`Kernel connection: ${STATUS_LABEL[wsStatus].en}`}>
         <span className={`conn-dot conn-dot-${wsStatus}`} aria-hidden />
         <span className="conn-status-label" data-status={wsStatus} data-testid="ws-status">
@@ -514,7 +526,7 @@ export function NavDrawer({ open, onOpenChange, ...sidebarProps }: NavDrawerProp
         <SheetTitle className="visually-hidden">{t('导航', 'Navigation')}</SheetTitle>
         {/* wsStatusTestId={false}: MobileTopBar (always mounted at this width, unlike this
          *  drawer) already carries the DOM's one `ws-status` testid — see its own doc comment. */}
-        <SidebarContent {...sidebarProps} wsStatusTestId={false} />
+        <SidebarContent {...sidebarProps} wsStatusTestId={false} bell={false} />
       </SheetContent>
     </Sheet>
   );

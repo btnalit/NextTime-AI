@@ -57,7 +57,11 @@ export type IconName =
   | 'flask'
   // S11 AA4c-3: 平台 · 管理员智能体 (the sidebar item) — `bot` with a diamond for its antenna, so it
   // is not 我的智能体's icon.
-  | 'admin-bot';
+  | 'admin-bot'
+  // Console redesign batch 1b: 「等你决定」's bell, 今天 (the sidebar item), the user menu's 快捷键.
+  | 'bell'
+  | 'home'
+  | 'keyboard';
 
 const PATHS: Readonly<Record<IconName, string>> = {
   chat: 'M4 5h16v10H9l-5 4V5z',
@@ -105,6 +109,9 @@ const PATHS: Readonly<Record<IconName, string>> = {
   flask: 'M9 3h6M10 3v6l-5.5 9.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3M7.5 15h9',
   'admin-bot':
     'M12 1.5 14 3.5 12 5.5 10 3.5zM12 5.5V8M8 8h8a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3zM9 13v.01M15 13v.01M9 17h6',
+  bell: 'M6 16v-5a6 6 0 1 1 12 0v5l1.5 2h-15L6 16zM10 20.5a2 2 0 0 0 4 0',
+  home: 'M4 11 12 4l8 7M6 9.5V20h12V9.5M10 20v-5h4v5',
+  keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10',
 };
 
 export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {

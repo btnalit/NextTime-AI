@@ -1,5 +1,6 @@
 import { OWNER_API_KEY, loginAsOwner } from '../lib/auth.js';
 import { MASK_SELECTORS, freezeClock, settleForCapture } from '../lib/determinism.js';
+import { clickNav } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import { SURFACES, VIEWPORT_HEIGHT, WIDTHS, goToSurface } from './surfaces.js';
 
@@ -55,6 +56,7 @@ test.describe('S8 W1-B screenshot gate', () => {
     test.slow();
     await freezeClock(page);
     await loginAsOwner(page);
+    await clickNav(page, '对话');
 
     await page.locator('header').getByRole('button', { name: '新对话' }).click();
     await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();

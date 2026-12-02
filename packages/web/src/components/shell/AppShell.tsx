@@ -4,7 +4,7 @@ import {
   useAdminProposalCount,
 } from '../../hooks/useAdminProposalCount.js';
 import { useCapability } from '../../hooks/useCapability.js';
-import { usePendingCount } from '../../hooks/usePendingCount.js';
+import { DecisionsProvider, useDecisions } from '../../hooks/useDecisions.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { useWsStatus } from '../../hooks/useWsStatus.js';
 import type { WireMembership, WireUser } from '../../lib/auth-api.js';
@@ -13,7 +13,7 @@ import { keepDraftsOf } from '../../lib/drafts.js';
 import { useExplorerAvailable } from '../../lib/explorer-probe.js';
 import type { WorkspaceInfo } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
-import { breadcrumbFor } from '../../lib/nav.js';
+import { breadcrumbFor, surfaceOf } from '../../lib/nav.js';
 import type { NavSection } from '../../lib/router.js';
 import { MobileTopBar, NavDrawer, Sidebar, scopedWorkspacePurpose } from './Sidebar.js';
 import { useKernelVersion } from './useKernelVersion.js';
@@ -62,12 +62,15 @@ export function AppShell({
   user,
   children,
 }: AppShellProps) {
-  const pendingCount = usePendingCount(http, pushes);
   // S11 AA4e: admin proposals waiting for this workspace's owner — the 能力目录 badge here, and the
   // pages under the shell read the same number (`useAdminProposalCountValue`).
   const adminProposalCount = useAdminProposalCount(http, pushes);
   const wsStatus = useWsStatus(pushes);
   const { workspaceName, role, principalId } = useWorkspaceIdentity(http);
+  // Console redesign batch 1b (D10): 「等你决定」, read once here — the bell, 今天 and 待我审批's
+  // badge (its action approvals, until the approvals center holds every kind) read this result.
+  const decisions = useDecisions(http, pushes, principalId, adminProposalCount);
+  const pendingCount = decisions.actionCount;
   // Legacy 658 (#501 P3-1 on #1023): an API-key session learns who it is here; drafts another
   // principal left on this tab go. A cookie session does it at sign-in (`useSessionMachine`).
   useEffect(() => {
@@ -116,7 +119,7 @@ export function AppShell({
     currentUser,
   };
   return (
-    <>
+    <DecisionsProvider value={decisions}>
       <div className="shell">
         {isNarrow ? (
           <MobileTopBar
@@ -126,6 +129,7 @@ export function AppShell({
             role={role}
             wsStatus={wsStatus}
             onOpenMenu={() => setDrawerOpen(true)}
+            showBell={surfaceOf(active) !== 'platform'}
           />
         ) : (
           <Sidebar {...sidebarProps} />
@@ -139,6 +143,6 @@ export function AppShell({
       {isNarrow ? (
         <NavDrawer open={drawerOpen} onOpenChange={setDrawerOpen} {...sidebarProps} />
       ) : null}
-    </>
+    </DecisionsProvider>
   );
 }

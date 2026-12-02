@@ -16,6 +16,7 @@ describe('routeFromHash', () => {
   it('parses every S3.14 route, including optional trailing segments', () => {
     expect(routeFromHash('#/login')).toEqual({ kind: 'login' });
     expect(routeFromHash('#/work/chats')).toEqual({ kind: 'chats' });
+    expect(routeFromHash('#/work/today')).toEqual({ kind: 'today' });
     expect(routeFromHash('#/work/chats/c-1')).toEqual({ kind: 'chat', chatId: 'c-1' });
     expect(routeFromHash('#/work/approvals')).toEqual({ kind: 'approvals' });
     expect(routeFromHash('#/work/approvals/ar-1')).toEqual({
@@ -137,14 +138,14 @@ describe('routeFromHash', () => {
     });
   });
 
-  it('an unknown or empty hash falls back to /work/chats (the default work view)', () => {
-    expect(routeFromHash('')).toEqual({ kind: 'chats' });
-    expect(routeFromHash('#/')).toEqual({ kind: 'chats' });
-    expect(routeFromHash('#/nonsense')).toEqual({ kind: 'chats' });
+  it('an unknown or empty hash falls back to /work/today (the default work view, D7)', () => {
+    expect(routeFromHash('')).toEqual({ kind: 'today' });
+    expect(routeFromHash('#/')).toEqual({ kind: 'today' });
+    expect(routeFromHash('#/nonsense')).toEqual({ kind: 'today' });
     // Every pre-S3.14 hash (no work/me/govern prefix) also falls back — a stale bookmark never
     // 404s, it just lands on the default view.
-    expect(routeFromHash('#/chats')).toEqual({ kind: 'chats' });
-    expect(routeFromHash('#/connections')).toEqual({ kind: 'chats' });
+    expect(routeFromHash('#/chats')).toEqual({ kind: 'today' });
+    expect(routeFromHash('#/connections')).toEqual({ kind: 'today' });
   });
 });
 
@@ -237,7 +238,8 @@ describe('sectionOf', () => {
     expect(sectionOf({ kind: 'approvals', actionRequestId: 'ar-1' })).toBe('approvals');
     expect(sectionOf({ kind: 'systems', gatekeeperId: 'gk-1' })).toBe('systems');
     expect(sectionOf({ kind: 'catalog', tab: 'skills' })).toBe('catalog');
-    expect(sectionOf({ kind: 'login' })).toBe('chats');
+    expect(sectionOf({ kind: 'login' })).toBe('today');
+    expect(sectionOf({ kind: 'today' })).toBe('today');
     expect(sectionOf({ kind: 'platformOverview' })).toBe('platformOverview');
     expect(sectionOf({ kind: 'platformAudit' })).toBe('platformAudit');
   });
@@ -300,6 +302,8 @@ function hrefFor(route: Route): string {
   switch (route.kind) {
     case 'login':
       return hrefs.login();
+    case 'today':
+      return hrefs.today();
     case 'chats':
       return hrefs.chats();
     case 'chat':

@@ -64,7 +64,19 @@ export const SURFACES: readonly Surface[] = [
     ready: (page) => page.getByTestId('login-submit'),
   },
 
-  // --- the workspace console (工作 / 审批 / 我的, lib/nav.ts) -----------------------------------
+  // --- the workspace console (今天 · 对话, 工作 / 审批 / 我的, lib/nav.ts) ----------------------------
+  {
+    // Batch 1b (D7): where the console opens. Ready once every section has read: no loading
+    // silhouette or readiness line left, and the seeded approvals listed under 等你决定.
+    id: 'today',
+    labelZh: '今天',
+    hash: '#/work/today',
+    role: 'owner',
+    ready: (page) =>
+      page.locator(
+        '[data-testid="today-page"]:not(:has([data-state="loading"], [data-testid="execution-readiness-loading"])) [data-testid="today-decision-list"]',
+      ),
+  },
   {
     id: 'chats',
     labelZh: '对话',

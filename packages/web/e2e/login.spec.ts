@@ -122,7 +122,8 @@ test.describe('P-A1 acceptance: admin first login, password login, forced change
     await expect(page.getByTestId('ws-status')).toHaveAttribute('data-status', 'connected', {
       timeout: 15_000,
     });
-    await expect(page.getByRole('heading', { name: '对话' })).toBeVisible();
+    // Batch 1b (D7): the console opens on 今天.
+    await expect(page.getByTestId('today-page')).toBeVisible();
 
     // R-15: the console shows the login form at once and revokes the cookie in the background, so
     // the check below waits for that revoke to answer; asking /me before it lands races it.

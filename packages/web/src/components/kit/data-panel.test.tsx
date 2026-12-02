@@ -53,9 +53,11 @@ describe('kit/data-panel', () => {
     ]);
     expect(cells[0]?.textContent).toContain('运行中');
     expect(cells[0]?.textContent).toContain('3 个，占 30%');
-    expect(within(cells[0] as HTMLElement).getByRole('link').getAttribute('href')).toBe(
-      '#/work/tasks',
-    );
+    expect(
+      within(cells[0] as HTMLElement)
+        .getByRole('link')
+        .getAttribute('href'),
+    ).toBe('#/work/tasks');
     expect(within(cells[1] as HTMLElement).queryByRole('link')).toBeNull();
     expect(cells[1]?.textContent).toContain('等运维审批');
   });

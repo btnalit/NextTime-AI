@@ -222,7 +222,7 @@ describe('Sidebar', () => {
     expect(screen.getByTestId('nav-section-work')).toBeTruthy();
   });
 
-  it('groups the workspace console by what a person is doing: 工作 / 审批 / 能力 / 管理 / 我的 (refactor plan §4.2)', () => {
+  it('groups the workspace console by what a person is doing: 今天 and 对话, then 工作 / 审批 / 能力 / 管理 / 我的 (refactor plan §4.2, D7)', () => {
     render(
       <Sidebar
         active="chats"
@@ -236,6 +236,7 @@ describe('Sidebar', () => {
     );
     const groups = Array.from(document.querySelectorAll('.nav-section'));
     expect(groups.map((group) => group.getAttribute('data-testid'))).toEqual([
+      'nav-section-home',
       'nav-section-work',
       'nav-section-approve',
       'nav-section-capability',
@@ -243,6 +244,7 @@ describe('Sidebar', () => {
       'nav-section-personal',
     ]);
     expect(groups.map((group) => group.querySelector('.nav-section-title')?.textContent)).toEqual([
+      undefined,
       '工作',
       '审批',
       '能力',
@@ -253,8 +255,8 @@ describe('Sidebar', () => {
       Array.from(screen.getByTestId(testId).querySelectorAll('a')).map((a) =>
         a.getAttribute('data-testid'),
       );
+    expect(linksIn('nav-section-home')).toEqual(['nav-today', 'nav-chats']);
     expect(linksIn('nav-section-work')).toEqual([
-      'nav-chats',
       'nav-goals',
       'nav-tasks',
       'nav-graph',

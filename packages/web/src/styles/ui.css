@@ -2028,3 +2028,73 @@ a.dp-strip-link:hover {
   border-radius: var(--radius-inner);
   background: var(--surface-2);
 }
+
+/* Console redesign batch 1b: 「等你决定」 rows (`components/decisions/DecisionList`) — in the bell's
+ * popover and on 今天. A kind's icon tile (decorative hue), the decision, its kind and how long it
+ * has waited, a chevron when it opens somewhere. Rows divided by a hairline; 44px+ targets. */
+.decision-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.decision-row + .decision-row {
+  border-top: 1px solid var(--border);
+}
+
+.decision-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 52px;
+  padding: var(--space-2) var(--space-4);
+  color: inherit;
+  text-decoration: none;
+}
+
+a.decision-link:hover {
+  background: var(--surface-2);
+}
+
+a.decision-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.decision-mark {
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-m);
+}
+
+.decision-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.decision-title {
+  font-size: var(--fs-13);
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.decision-meta {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.decision-chevron {
+  flex-shrink: 0;
+  color: var(--text-3);
+}

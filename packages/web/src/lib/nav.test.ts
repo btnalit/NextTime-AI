@@ -7,7 +7,9 @@ const EN: Translate = (_zh, en) => en;
 
 describe('lib/nav', () => {
   it('NAV_GROUPS: the workspace console by what a person is doing, the platform shell in its own groups (refactor plan §4.2, §4.4)', () => {
+    // Batch 1b (D7): 今天 and 对话 head the workspace console with no title.
     expect(NAV_GROUPS.filter((g) => g.surface === 'workspace').map((g) => g.titleZh)).toEqual([
+      null,
       '工作',
       '审批',
       '能力',
@@ -40,7 +42,7 @@ describe('lib/nav', () => {
   });
 
   it('breadcrumbFor resolves a page to [its group, its label]', () => {
-    expect(breadcrumbFor('chats', ZH)).toEqual([{ label: '工作' }, { label: '对话' }]);
+    expect(breadcrumbFor('goals', ZH)).toEqual([{ label: '工作' }, { label: '目标' }]);
     expect(breadcrumbFor('approvals', ZH)).toEqual([{ label: '审批' }, { label: '待我审批' }]);
     expect(breadcrumbFor('catalog', ZH)).toEqual([{ label: '能力' }, { label: '能力目录' }]);
     expect(breadcrumbFor('members', ZH)).toEqual([{ label: '管理' }, { label: '成员与授权' }]);
@@ -50,6 +52,11 @@ describe('lib/nav', () => {
       { label: '设置与审计' },
       { label: '平台审计' },
     ]);
+  });
+
+  it('the workspace console’s untitled first group has no group crumb: 今天, 对话', () => {
+    expect(breadcrumbFor('today', ZH)).toEqual([{ label: '今天' }]);
+    expect(breadcrumbFor('chats', EN)).toEqual([{ label: 'Chats' }]);
   });
 
   it('a group without a title (概览) takes the platform shell’s name as its crumb', () => {
@@ -83,8 +90,9 @@ describe('lib/nav', () => {
 
   it('every NavItem in every group resolves to a non-empty breadcrumb', () => {
     for (const group of NAV_GROUPS) {
+      const untitledWorkspace = group.surface === 'workspace' && group.titleZh === null;
       for (const item of group.items) {
-        expect(breadcrumbFor(item.section, ZH)).toHaveLength(2);
+        expect(breadcrumbFor(item.section, ZH)).toHaveLength(untitledWorkspace ? 1 : 2);
       }
     }
   });
