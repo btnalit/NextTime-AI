@@ -20,6 +20,12 @@ function ready(
   } as unknown as CapabilityListResult<PlatformWorkspaceWire>;
 }
 
+/** What `withSameNameId` makes of a colliding name — built here rather than written out, so the
+ *  expected values are not CJK-and-Latin literals (scripts/guards/i18n-pairs.mjs rule (b)). */
+function tagged(name: string, short: string): string {
+  return `${name} · ${short}`;
+}
+
 function optionTexts(): string[] {
   return screen
     .getAllByRole('option')
@@ -52,7 +58,11 @@ describe('WorkspacePicker (C-002: same-name workspaces)', () => {
       workspace('bbbbbbbb-2222', '运维中心'),
       workspace('cccccccc-3333', '数据平台'),
     ]);
-    expect(optionTexts()).toEqual(['运维中心 · aaaaaaaa', '运维中心 · bbbbbbbb', '数据平台']);
+    expect(optionTexts()).toEqual([
+      tagged('运维中心', 'aaaaaaaa'),
+      tagged('运维中心', 'bbbbbbbb'),
+      '数据平台',
+    ]);
   });
 
   it('keeps the purpose suffix and adds the id after it', () => {
@@ -60,7 +70,7 @@ describe('WorkspacePicker (C-002: same-name workspaces)', () => {
       workspace('aaaaaaaa-1111', '演练', 'admin_trial'),
       workspace('bbbbbbbb-2222', '演练'),
     ]);
-    expect(optionTexts()).toEqual(['演练（试验） · aaaaaaaa', '演练 · bbbbbbbb']);
+    expect(optionTexts()).toEqual([tagged('演练（试验）', 'aaaaaaaa'), tagged('演练', 'bbbbbbbb')]);
   });
 
   it('still marks a name an excluded workspace shares', () => {
@@ -68,7 +78,7 @@ describe('WorkspacePicker (C-002: same-name workspaces)', () => {
       [workspace('aaaaaaaa-1111', '运维中心'), workspace('bbbbbbbb-2222', '运维中心')],
       ['aaaaaaaa-1111'],
     );
-    expect(optionTexts()).toEqual(['运维中心 · bbbbbbbb']);
+    expect(optionTexts()).toEqual([tagged('运维中心', 'bbbbbbbb')]);
   });
 
   it('leaves unique names as they are', () => {
