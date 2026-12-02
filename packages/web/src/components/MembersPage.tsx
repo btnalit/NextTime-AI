@@ -486,6 +486,13 @@ export function MembersPage({ http, platformAdmin }: MembersPageProps) {
               onChanged={handlePrincipalChanged}
               onForbidden={permissions.markDenied}
               onStale={refreshList}
+              notify={toast.push}
+              onReverted={(updated) =>
+                principals.mutate((data) => ({
+                  ...data,
+                  items: data.items.map((row) => (row.id === updated.id ? updated : row)),
+                }))
+              }
             />
           ) : null}
         </SheetContent>

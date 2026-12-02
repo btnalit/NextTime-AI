@@ -615,7 +615,7 @@ describe('MembersPage', () => {
     expect(http.calls.some((call) => call.name === 'set_principal_role')).toBe(false);
   });
 
-  it('R-06: promoting a person to owner saves straight away, no confirm', async () => {
+  it('design review P1-8: promoting a person to owner asks first, listing what they gain', async () => {
     const bob = principal();
     const http = scriptedHttp({
       list_principals: () => ({ items: [bob] }),
@@ -631,10 +631,40 @@ describe('MembersPage', () => {
     fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'owner' } });
     fireEvent.click(within(drawer).getByRole('button', { name: '保存' }));
 
+    const confirm = await screen.findByTestId('principal-role-confirm');
+    expect(http.calls.some((call) => call.name === 'set_principal_role')).toBe(false);
+    expect(screen.queryByTestId('principal-owner-confirm')).toBeNull();
+    expect(confirm.textContent).toContain('管理成员与凭证');
+    expect(confirm.textContent).toContain('应用或驳回管理员提案');
+    // A member already chats with their agent: that is not listed as gained.
+    expect(confirm.textContent).not.toContain('和自己的智能体对话');
+    fireEvent.click(within(confirm).getByRole('button', { name: '改为所有者' }));
     await waitFor(() =>
       expect(http.calls.some((call) => call.name === 'set_principal_role')).toBe(true),
     );
-    expect(screen.queryByTestId('principal-owner-confirm')).toBeNull();
+  });
+
+  it('design review P1-8: an owner changing their own role is told what they lose and asked first', async () => {
+    const me = principal({ id: 'p-owner', role: 'owner', displayName: 'Alice' });
+    const other = principal({ id: 'p-2', role: 'owner', displayName: 'Carol' });
+    const http = scriptedHttp({
+      list_principals: () => ({ items: [me, other] }),
+      set_principal_role: () => ({ ...me, role: 'operator' }),
+    });
+    renderPage(http);
+    const rows = await screen.findAllByTestId('member-row');
+    fireEvent.click(rows[0] as HTMLElement);
+    const drawer = await screen.findByTestId('principal-detail');
+    expect(within(drawer).getByTestId('principal-self-role').textContent).toContain(
+      '不能自己改回来',
+    );
+    fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'operator' } });
+    fireEvent.click(within(drawer).getByRole('button', { name: '保存' }));
+    const confirm = await screen.findByTestId('principal-role-confirm');
+    expect(confirm.textContent).toContain('把你自己改为操作员');
+    expect(confirm.textContent).toContain('管理成员与凭证');
+    expect(confirm.textContent).not.toContain('批准或驳回动作请求');
+    expect(http.calls.some((call) => call.name === 'set_principal_role')).toBe(false);
   });
 
   // #1198 UX P2: disabled after the drawer read it — the refusal reads the members again, so the
@@ -660,7 +690,8 @@ describe('MembersPage', () => {
     const drawer = await screen.findByTestId('principal-detail');
     expect(within(drawer).getByTestId('principal-status').textContent).toBe('活跃');
 
-    fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'builder' } });
+    // A step down, so it saves straight away (design review P1-8).
+    fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'auditor' } });
     fireEvent.click(within(drawer).getByRole('button', { name: '保存' }));
 
     await waitFor(() =>
