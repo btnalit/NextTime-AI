@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
   asAdmin,
@@ -142,11 +143,12 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
     expect(matched?.[2] ?? '').not.toBe('');
 
     // --- 3. 目标工作区的所有者：审阅、安装 -------------------------------------------------------
-    await page.getByRole('button', { name: '登出' }).click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);
-    await expect(page.getByTestId('nav-catalog-badge')).toHaveText('1', { timeout: 15_000 });
+    // The count is on 待我审批 since batch 3 (审批中心, D3); 能力目录 still lists the proposals.
+    await expect(page.getByTestId('nav-approvals-badge')).toHaveText('1', { timeout: 15_000 });
     await goToByLabel(page, '能力目录');
     const proposalsTab = page.getByRole('tab', { name: /^管理员提案/ });
     await proposalsTab.click();
@@ -185,7 +187,7 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
     );
     // 空：决定了，「待确认」下就没有它了，角标也没了。
     await expect(page.getByTestId('catalog-proposals-empty')).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId('nav-catalog-badge')).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId('nav-approvals-badge')).toHaveCount(0, { timeout: 15_000 });
 
     // --- 4. 安装记录：来源是这个能力包；整条撤销 -------------------------------------------------
     await segmentDetail
@@ -219,7 +221,7 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
     await expect(rolledBack.getByRole('button', { name: /^安装 v/ })).toHaveCount(0);
 
     // --- 6. 平台管理员（窄屏）：工作区部分已撤销，平台面没有安装入口 ----------------------------
-    await page.getByRole('button', { name: '登出' }).click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await asAdmin(page);
     await page.setViewportSize({ width: 768, height: 900 });

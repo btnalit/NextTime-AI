@@ -113,6 +113,14 @@ import {
 } from './catalog/EntryTemplateNotice.js';
 import { GateOwnedParamsNotice } from './catalog/GateOwnedParamsNotice.js';
 import { MarkdownPreview } from './catalog/MarkdownPreview.js';
+import {
+  ANY_OPERATION,
+  OPERATION_PAGE,
+  type OperationFilter,
+  OperationFilterBar,
+  ShowMoreRows,
+  matchesOperation,
+} from './catalog/OperationFilters.js';
 import { PackOrigin } from './catalog/PackOrigin.js';
 import { PacksTab } from './catalog/PacksTab.js';
 import { ProcedureEditorHost } from './catalog/ProcedureEditorHost.js';
@@ -1679,6 +1687,18 @@ function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   const selected = itemId
     ? (rows.find((row) => catalogOperationKey(row) === itemId) ?? sameOperationAs(rows, itemId))
     : undefined;
+  // Design review P2-16: narrow a long list on the rows already read, and show it a page at a
+  // time. A row opened from a link past the page still shows: the page grows to reach it.
+  const [filter, setFilterState] = useState<OperationFilter>(ANY_OPERATION);
+  const [pageSize, setPageSize] = useState(OPERATION_PAGE);
+  const setFilter = (next: OperationFilter) => {
+    setFilterState(next);
+    setPageSize(OPERATION_PAGE);
+  };
+  const matched = rows.filter((row) => matchesOperation(row, filter, actionKindTagText));
+  const selectedAt = selected === undefined ? -1 : matched.indexOf(selected);
+  const shownCount = Math.max(pageSize, selectedAt + 1);
+  const shown = matched.slice(0, shownCount);
   // Legacy 174: the question is about one draft's content — keyed by its digest too, so a gate
   // re-import that rewrites the draft in place drops the tick instead of confirming new content.
   const credentialReview = usePublishCredentialReview(
@@ -1875,51 +1895,83 @@ function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
         testId="catalog-empty"
       />
     ) : (
-      <List ariaLabel="Operations" testId="catalog-list">
-        {rows.map((row) => {
-          const key = catalogOperationKey(row);
-          const gateLabel = sharedNames.has(row.name)
-            ? (nameOf(gatekeeperNames, row.gatekeeperId) ?? shortId(row.gatekeeperId))
-            : null;
-          return (
-            <ListRow
-              key={key}
-              testId="catalog-row"
-              selected={row === selected}
-              onSelect={() => onSelectItem(key)}
-            >
-              <span className="row-wrap" style={{ justifyContent: 'space-between', minWidth: 0 }}>
-                <span className="row-wrap" style={{ minWidth: 0 }}>
-                  <StatusChip machine="publishable" status={row.status} size="s" />
-                  <span className="mono wrap-anywhere" title={actionKindRaw(row.name)}>
-                    {actionKindTagText(row.name)}
+      <>
+        <OperationFilterBar
+          rows={rows}
+          value={filter}
+          onChange={setFilter}
+          gateName={(id) => nameOf(gatekeeperNames, id) ?? undefined}
+          matched={matched.length}
+        />
+        {matched.length === 0 ? (
+          <EmptyState
+            title={t('没有符合筛选的 Operation', 'No operations match these filters')}
+            action={
+              <Button variant="secondary" onClick={() => setFilter(ANY_OPERATION)}>
+                {t('清除筛选', 'Clear filters')}
+              </Button>
+            }
+            testId="catalog-filter-empty"
+          />
+        ) : (
+          <List ariaLabel="Operations" testId="catalog-list">
+            {shown.map((row) => {
+              const key = catalogOperationKey(row);
+              const gateLabel = sharedNames.has(row.name)
+                ? (nameOf(gatekeeperNames, row.gatekeeperId) ?? shortId(row.gatekeeperId))
+                : null;
+              return (
+                <ListRow
+                  key={key}
+                  testId="catalog-row"
+                  selected={row === selected}
+                  onSelect={() => onSelectItem(key)}
+                >
+                  <span
+                    className="row-wrap"
+                    style={{ justifyContent: 'space-between', minWidth: 0 }}
+                  >
+                    <span className="row-wrap" style={{ minWidth: 0 }}>
+                      <StatusChip machine="publishable" status={row.status} size="s" />
+                      <span className="mono wrap-anywhere" title={actionKindRaw(row.name)}>
+                        {actionKindTagText(row.name)}
+                      </span>
+                      {versioned.has(operationKey(row)) && row.version !== undefined ? (
+                        <span
+                          className="text-3 text-small"
+                          data-testid={`catalog-row-version-${key}`}
+                        >
+                          v{row.version}
+                        </span>
+                      ) : null}
+                      <AgentDraftMark origin={row.origin} status={row.status} />
+                      {gateLabel !== null ? (
+                        <span className="text-3 truncate" data-testid={`catalog-row-gate-${key}`}>
+                          {t(`门：${gateLabel}`, `Gate: ${gateLabel}`)}
+                          <SameNameId id={row.gatekeeperId} same={gateSame} />
+                        </span>
+                      ) : null}
+                    </span>
+                    {row.mode ? (
+                      <StatusChip machine="operationMode" status={row.mode} size="s" />
+                    ) : null}
                   </span>
-                  {versioned.has(operationKey(row)) && row.version !== undefined ? (
-                    <span className="text-3 text-small" data-testid={`catalog-row-version-${key}`}>
-                      v{row.version}
-                    </span>
-                  ) : null}
-                  <AgentDraftMark origin={row.origin} status={row.status} />
-                  {gateLabel !== null ? (
-                    <span className="text-3 truncate" data-testid={`catalog-row-gate-${key}`}>
-                      {t(`门：${gateLabel}`, `Gate: ${gateLabel}`)}
-                      <SameNameId id={row.gatekeeperId} same={gateSame} />
-                    </span>
-                  ) : null}
-                </span>
-                {row.mode ? (
-                  <StatusChip machine="operationMode" status={row.mode} size="s" />
-                ) : null}
-              </span>
-              <span className="truncate text-3" data-testid={`catalog-row-description-${key}`}>
-                {row.description && row.description.trim().length > 0
-                  ? row.description
-                  : t('未填写描述', 'No description yet')}
-              </span>
-            </ListRow>
-          );
-        })}
-      </List>
+                  <span className="truncate text-3" data-testid={`catalog-row-description-${key}`}>
+                    {row.description && row.description.trim().length > 0
+                      ? row.description
+                      : t('未填写描述', 'No description yet')}
+                  </span>
+                </ListRow>
+              );
+            })}
+          </List>
+        )}
+        <ShowMoreRows
+          shown={shown.length}
+          total={matched.length}
+          onMore={() => setPageSize(shown.length + OPERATION_PAGE)}
+        />
+      </>
     );
 
   // D-24: a revision draft's publish also deprecates the version in effect — that row's

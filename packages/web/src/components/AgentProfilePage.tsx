@@ -6,6 +6,7 @@ import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
 import type { AgentPolicy, AgentProfile } from '../lib/agent-profile.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { isForbiddenError } from '../lib/errors.js';
+import { formatDateTime } from '../lib/format.js';
 import type { ModelRow, PrincipalRow, SkillRow } from '../lib/governance.js';
 import { type Translate, useT } from '../lib/i18n.js';
 import { breadcrumbFor } from '../lib/nav.js';
@@ -30,6 +31,7 @@ import { StatusChip } from './kit/status-chip.js';
 // `useToast` stays on `components/ui/Toast` — `App.tsx` mounts that provider (not
 // `kit/toast`'s own, separate context), so switching this one import would silently make
 // `toast.push(...)` below a no-op. Not this lane's scope (App shell wiring).
+import { WorkspaceContext, useWorkspaceName } from './settings/WorkspaceContext.js';
 import { useToast } from './ui/Toast.js';
 
 export interface AgentProfilePageProps {
@@ -64,6 +66,8 @@ export function AgentProfilePage({ http }: AgentProfilePageProps) {
   const { role } = useWorkspaceIdentity(http);
   const can = useRoleCan(http);
   const [selectedPrincipalId, setSelectedPrincipalId] = useState<string | undefined>(undefined);
+  // Console redesign batch 2 (design review P2-7): an agent is a workspace's — the header says whose.
+  const workspaceName = useWorkspaceName(http);
 
   const models = useCapabilityList<ModelRow>(http, 'list_models');
   const skills = useCapabilityList<SkillRow>(http, 'list_skills', {}, { autoLoadAll: true });
@@ -167,28 +171,45 @@ export function AgentProfilePage({ http }: AgentProfilePageProps) {
       <PageHeader
         breadcrumb={breadcrumbFor('agent', t)}
         title={t('我的智能体', 'My Agent')}
-        description={t(
-          '每个用户各自的 Agent 配置——模型、Skill、已接入系统、提示词附加。',
-          'Per-user Agent configuration — model, Skills, connected systems, prompt addendum.',
-        )}
+        description={
+          <>
+            {workspaceName !== null
+              ? t(
+                  `你在「${workspaceName}」的入口智能体：模型、Skill、已接入系统、提示词附加。它能做的不会超过工作区给的上限。`,
+                  `Your entry agent in ${workspaceName}: model, Skills, connected systems, prompt addendum. It never goes past what the workspace allows.`,
+                )
+              : t(
+                  '每个用户各自的 Agent 配置——模型、Skill、已接入系统、提示词附加。',
+                  'Per-user Agent configuration — model, Skills, connected systems, prompt addendum.',
+                )}
+            {policy.state.status === 'ready' ? (
+              <PolicyChangedLine http={http} policy={policy.state.data} />
+            ) : null}
+          </>
+        }
         actions={
           canPickPrincipal && humanPrincipals.length > 1 ? (
-            <Field id="ap-principal" label={t('查看/编辑', 'View / edit')}>
-              <Select
-                id="ap-principal"
-                aria-label={t('查看/编辑', 'View / edit')}
-                value={selectedPrincipalId ?? ''}
-                onChange={(event) => setSelectedPrincipalId(event.target.value || undefined)}
-              >
-                <option value="">{t('我自己', 'Myself')}</option>
-                {humanPrincipals.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {withSameNameId(p.displayName, p.id, humanSame)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          ) : undefined
+            <div className="row-wrap">
+              <WorkspaceContext http={http} />
+              <Field id="ap-principal" label={t('查看/编辑', 'View / edit')}>
+                <Select
+                  id="ap-principal"
+                  aria-label={t('查看/编辑', 'View / edit')}
+                  value={selectedPrincipalId ?? ''}
+                  onChange={(event) => setSelectedPrincipalId(event.target.value || undefined)}
+                >
+                  <option value="">{t('我自己', 'Myself')}</option>
+                  {humanPrincipals.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {withSameNameId(p.displayName, p.id, humanSame)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+          ) : (
+            <WorkspaceContext http={http} />
+          )
         }
       />
 
@@ -279,6 +300,30 @@ export function AgentProfilePage({ http }: AgentProfilePageProps) {
         </>
       )}
     </div>
+  );
+}
+
+/** Design review P1-6: who last changed the workspace's AgentPolicy, and when — the ceiling this
+ *  page's choices sit under (`get_agent_policy`'s `updatedBy` / `updatedAt`). A policy never set
+ *  has no such change to name. */
+function PolicyChangedLine({
+  http,
+  policy,
+}: {
+  readonly http: CapabilityCaller;
+  readonly policy: AgentPolicy;
+}) {
+  const t = useT();
+  if (policy.updatedBy === '' || policy.updatedAt === '') return null;
+  return (
+    <span className="agent-policy-changed" data-testid="agent-policy-changed">
+      {t('工作区策略上次由', 'The workspace policy was last changed by')}{' '}
+      <RefChip kind="principal" id={policy.updatedBy} http={http} size="s" /> {t('修改于', 'on')}{' '}
+      <time dateTime={policy.updatedAt} data-volatile="">
+        {formatDateTime(policy.updatedAt)}
+      </time>
+      {t('。', '.')}
+    </span>
   );
 }
 

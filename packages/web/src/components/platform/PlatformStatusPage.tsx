@@ -8,6 +8,7 @@ import { formatAuditActor, formatDateTime, formatRelative } from '../../lib/form
 import { useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import { hrefs } from '../../lib/router.js';
+import { labelText, statusChipStyle } from '../../lib/status-tone.js';
 import { AuditRefusedChip } from '../audit/AuditRefusedChip.js';
 import { AuditUnchangedChip } from '../audit/AuditUnchangedChip.js';
 import { PageHeader } from '../kit/page-header.js';
@@ -150,7 +151,9 @@ function StatusBody({
             <span
               key={entry.service}
               className="row"
-              title={entry.detail ?? entry.status}
+              // Design review P3-8: with no detail, the tooltip is the chip's own words, never
+              // the raw status (`degraded`).
+              title={entry.detail ?? labelText(statusChipStyle('serviceHealth', entry.status), t)}
               data-testid="status-health-entry"
             >
               <span className="text-small">{entry.service}</span>

@@ -1,4 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
+import { clickNav, navLink, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
@@ -35,7 +36,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
   const changedPassword = `${initialPassword}-changed`;
 
   const changePasswordHeading = page.getByTestId('change-password-title');
-  const shell = page.getByTestId('nav-platformRuntime');
+  const shell = userMenuButton(page);
   const badCredentials = page.getByText(BAD_CREDENTIALS_MESSAGE);
 
   await page.goto('/');
@@ -71,7 +72,7 @@ test.describe('S7-E acceptance: platform runtime page, honest empty state in thi
     page,
   }) => {
     await signInAsAdmin(page);
-    await page.getByTestId('nav-platformRuntime').click();
+    await clickNav(page, '运行层');
     await expect(page.getByTestId('platform-runtime-page')).toBeVisible({ timeout: 15_000 });
 
     // No `activeRuntimeImage` platform setting and worker-supervisor unreachable — never guessed.

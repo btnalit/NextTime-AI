@@ -6893,3 +6893,109 @@ describe('CatalogPage — what a published Skill version was published on (legac
     expect(within(draft).queryByTestId('skill-publish-record')).toBeNull();
   });
 });
+
+describe('Operations list filters (design review P2-16)', () => {
+  function manyOperations(count: number) {
+    return Array.from({ length: count }, (_, index) => ({
+      gatekeeperId: index % 2 === 0 ? 'gk-1' : 'gk-2',
+      name: `op.n${String(index).padStart(3, '0')}`,
+      status: index % 5 === 0 ? 'draft' : 'published',
+      mode: index % 3 === 0 ? 'execute' : 'observe',
+      blastRadius: index % 3 === 0 ? 'high' : 'low',
+      description: index === 7 ? 'Restart the payment worker' : `Operation ${index}`,
+    }));
+  }
+
+  function filtersHttp(count = 120) {
+    return scriptedHttp({
+      list_operations: () => ({ items: manyOperations(count) }),
+      get_operation_stats: () => ({ items: [] }),
+      list_gatekeepers: () => ({
+        items: [
+          { id: 'gk-1', name: 'prod-docker' },
+          { id: 'gk-2', name: 'billing' },
+        ],
+      }),
+    });
+  }
+
+  it('shows 50 rows at a time, then the next 50 on 「再显示」', async () => {
+    renderPage(filtersHttp());
+    await screen.findAllByTestId('catalog-row');
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(50);
+    expect(screen.getByTestId('operation-filter-count').textContent).toBe('共 120 条');
+    fireEvent.click(screen.getByTestId('operation-show-more'));
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(100);
+    expect(screen.getByTestId('operation-show-more').textContent).toBe('再显示 20 条');
+    fireEvent.click(screen.getByTestId('operation-show-more'));
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(120);
+    expect(screen.queryByTestId('operation-show-more')).toBeNull();
+  });
+
+  it('narrows by system, mode, impact and status, and counts what matched', async () => {
+    renderPage(filtersHttp(30));
+    await screen.findAllByTestId('catalog-row');
+    const gate = screen.getByRole('combobox', { name: '按系统筛选' });
+    expect(
+      within(gate)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['全部系统', 'billing', 'prod-docker']);
+    fireEvent.change(gate, { target: { value: 'gk-2' } });
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(15);
+    fireEvent.change(screen.getByRole('combobox', { name: '按模式筛选' }), {
+      target: { value: 'execute' },
+    });
+    // Odd indexes that are multiples of 3: 3, 9, 15, 21, 27.
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(5);
+    expect(screen.getByTestId('operation-filter-count').textContent).toBe('5 / 30 条');
+    fireEvent.change(screen.getByRole('combobox', { name: '按影响级别筛选' }), {
+      target: { value: 'low' },
+    });
+    expect(screen.queryByTestId('catalog-list')).toBeNull();
+    expect(screen.getByTestId('catalog-filter-empty')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('operation-filter-clear'));
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(30);
+    fireEvent.change(screen.getByRole('combobox', { name: '按状态筛选' }), {
+      target: { value: 'draft' },
+    });
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(6);
+  });
+
+  it('searches the name and the description', async () => {
+    renderPage(filtersHttp(30));
+    await screen.findAllByTestId('catalog-row');
+    fireEvent.change(screen.getByRole('searchbox', { name: /^搜索/ }), {
+      target: { value: 'payment' },
+    });
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(1);
+    fireEvent.change(screen.getByRole('searchbox', { name: /^搜索/ }), {
+      target: { value: 'N02' },
+    });
+    // op.n020 … op.n029.
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(10);
+  });
+
+  it('a row opened from a link past the first page is listed', async () => {
+    renderPage(filtersHttp(), 'operations', 'gk-2::op.n099');
+    await screen.findByTestId('catalog-detail');
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(100);
+  });
+
+  it('a select is offered only where the rows differ', async () => {
+    const http = scriptedHttp({
+      list_operations: () => ({
+        items: [
+          { gatekeeperId: 'gk-1', name: 'a.read', status: 'published', mode: 'observe' },
+          { gatekeeperId: 'gk-1', name: 'b.read', status: 'published', mode: 'observe' },
+        ],
+      }),
+      get_operation_stats: () => ({ items: [] }),
+    });
+    renderPage(http);
+    await screen.findAllByTestId('catalog-row');
+    expect(screen.getByTestId('operation-filters')).toBeTruthy();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByTestId('operation-show-more')).toBeNull();
+  });
+});

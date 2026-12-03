@@ -1,0 +1,231 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type Decisions, DecisionsProvider } from '../../hooks/useDecisions.js';
+import { PermissionsProvider } from '../../hooks/usePermissions.js';
+import type { CapabilityCaller } from '../../lib/clients.js';
+import { TodayPage } from './TodayPage.js';
+
+afterEach(cleanup);
+
+const WORKSPACE = {
+  id: 'ws-1',
+  name: 'Acme',
+  createdAt: '2026-01-01T00:00:00Z',
+  principalCount: 3,
+  gatekeeperCount: 1,
+  caller: { id: 'p-1', role: 'owner', displayName: 'Ada', kind: 'human' },
+};
+
+const READINESS = { principalId: 'p-1', ready: true, missing: [], gates: [], workers: [] };
+
+function goal(id: string, status: string, pauseReason: string | null = null) {
+  return {
+    id,
+    status,
+    pauseReason,
+    pausedByAuthority: null,
+    statement: id,
+    updatedAt: '2026-12-01T00:00:00Z',
+  };
+}
+
+type Script = Record<string, (params: unknown) => unknown>;
+
+function caller(script: Script): CapabilityCaller & {
+  readonly calls: { name: string; params: unknown }[];
+} {
+  const calls: { name: string; params: unknown }[] = [];
+  return {
+    calls,
+    call: vi.fn(async (name: string, params?: unknown) => {
+      calls.push({ name, params });
+      const answer = script[name];
+      if (!answer) throw new Error(`unscripted ${name}`);
+      return answer(params);
+    }) as CapabilityCaller['call'],
+  };
+}
+
+const NOTHING_WAITS: Decisions = {
+  items: [],
+  counts: { approvals: 0, goals: 0, total: 0 },
+  actionCount: 0,
+  ready: true,
+  applies: true,
+};
+
+function renderToday(
+  options: {
+    http?: Script;
+    ws?: Script;
+    decisions?: Decisions;
+    onOpenChat?: (id: string) => void;
+  } = {},
+) {
+  const http = caller({
+    get_workspace: () => WORKSPACE,
+    execution_readiness: () => READINESS,
+    list_goals: () => ({ items: [] }),
+    ...options.http,
+  });
+  const ws = caller({ list_chats: () => ({ items: [] }), ...options.ws });
+  const onOpenChat = options.onOpenChat ?? vi.fn();
+  render(
+    <PermissionsProvider>
+      <DecisionsProvider value={options.decisions ?? NOTHING_WAITS}>
+        <TodayPage http={http} client={ws} onOpenChat={onOpenChat} />
+      </DecisionsProvider>
+    </PermissionsProvider>,
+  );
+  return { http, ws, onOpenChat };
+}
+
+describe('TodayPage', () => {
+  it('greets the person by name', async () => {
+    renderToday();
+    expect(await screen.findByRole('heading', { level: 1, name: /Ada$/ })).toBeTruthy();
+  });
+
+  it('asking starts a chat, sends the question there with a key, and opens it', async () => {
+    const onOpenChat = vi.fn();
+    const { ws } = renderToday({
+      onOpenChat,
+      ws: {
+        new_chat: () => ({ id: 'c-9' }),
+        send_chat_message: () => ({ turnId: 't-1', changed: true }),
+      },
+    });
+    const box = screen.getByRole('textbox', { name: '问智能体' });
+    fireEvent.change(box, { target: { value: '  汇总本周工单  ' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(onOpenChat).toHaveBeenCalledWith('c-9'));
+    const send = ws.calls.find((c) => c.name === 'send_chat_message');
+    expect(send?.params).toMatchObject({ chatId: 'c-9', text: '汇总本周工单' });
+    expect(typeof (send?.params as { idempotencyKey?: unknown }).idempotencyKey).toBe('string');
+  });
+
+  it('a failed send keeps the question, and trying again reuses the chat and the key', async () => {
+    let fail = true;
+    const { ws } = renderToday({
+      ws: {
+        new_chat: () => ({ id: 'c-1' }),
+        send_chat_message: () => {
+          if (fail) throw new Error('timed out');
+          return { turnId: 't-1', changed: false };
+        },
+      },
+    });
+    const box = screen.getByRole('textbox', { name: '问智能体' }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: '查一下' } });
+    fireEvent.click(screen.getByRole('button', { name: /开始对话/ }));
+    await screen.findByRole('alert');
+    expect(box.value).toBe('查一下');
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: /开始对话/ }));
+    await waitFor(() =>
+      expect(ws.calls.filter((c) => c.name === 'send_chat_message')).toHaveLength(2),
+    );
+    const [first, second] = ws.calls.filter((c) => c.name === 'send_chat_message');
+    expect(ws.calls.filter((c) => c.name === 'new_chat')).toHaveLength(1);
+    expect((second?.params as { idempotencyKey: string }).idempotencyKey).toBe(
+      (first?.params as { idempotencyKey: string }).idempotencyKey,
+    );
+  });
+
+  it('lists what waits on the person, or says nothing does', async () => {
+    renderToday({
+      decisions: {
+        ...NOTHING_WAITS,
+        items: [
+          {
+            key: 'goal:g',
+            kind: 'goal',
+            title: '整理工单',
+            detail: '目标 · 等你确认后开始',
+            href: '#/work/goals/g',
+            since: null,
+          },
+        ],
+        counts: { approvals: 0, goals: 1, total: 1 },
+      },
+    });
+    const card = screen.getByTestId('today-decisions');
+    expect(within(card).getAllByTestId('decision-row')).toHaveLength(1);
+    cleanup();
+    renderToday();
+    expect(screen.getByTestId('today-decisions').textContent).toMatch(/现在没有等你决定的事/);
+  });
+
+  it('counts the person’s own goals by how they stand', async () => {
+    const { http } = renderToday({
+      http: {
+        list_goals: () => ({
+          items: [
+            goal('a', 'proposed'),
+            goal('b', 'running'),
+            goal('c', 'verifying'),
+            goal('d', 'paused', 'requested'),
+            goal('e', 'completed'),
+            goal('f', 'failed'),
+          ],
+        }),
+      },
+    });
+    const strip = await screen.findByTestId('today-goal-strip');
+    const cells = within(strip).getAllByRole('listitem');
+    expect(cells.map((cell) => cell.getAttribute('data-status'))).toEqual([
+      'waiting',
+      'running',
+      'paused',
+      'done',
+      'ended',
+    ]);
+    expect(cells.map((cell) => cell.querySelector('.dp-ring-value')?.textContent)).toEqual([
+      '1',
+      '2',
+      '1',
+      '1',
+      '1',
+    ]);
+    expect(http.calls.find((c) => c.name === 'list_goals')?.params).toMatchObject({
+      onBehalfOf: 'p-1',
+    });
+  });
+
+  it('lists the newest active chats first, at most five', async () => {
+    const chat = (id: string, at: string, archivedAt: string | null = null) => ({
+      id,
+      title: `chat ${id}`,
+      lastActivityAt: at,
+      archivedAt,
+    });
+    renderToday({
+      ws: {
+        list_chats: () => ({
+          items: [
+            chat('1', '2026-12-01T01:00:00Z'),
+            chat('2', '2026-12-01T06:00:00Z'),
+            chat('3', '2026-12-01T03:00:00Z', '2026-12-01T04:00:00Z'),
+            chat('4', '2026-12-01T05:00:00Z'),
+            chat('5', '2026-12-01T02:00:00Z'),
+            chat('6', '2026-12-01T00:30:00Z'),
+            chat('7', '2026-12-01T00:10:00Z'),
+          ],
+        }),
+      },
+    });
+    const list = await screen.findByRole('list', { name: '最近对话' });
+    expect(
+      within(list)
+        .getAllByRole('link')
+        .map((a) => a.getAttribute('href')),
+    ).toEqual([
+      '#/work/chats/2',
+      '#/work/chats/4',
+      '#/work/chats/5',
+      '#/work/chats/1',
+      '#/work/chats/6',
+    ]);
+  });
+});

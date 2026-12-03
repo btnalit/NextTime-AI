@@ -4,6 +4,7 @@ import type {
   PreviewGateInstanceEnableResultWire,
 } from '@nexttime/shared';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -95,7 +96,7 @@ test.describe('Journey ⑰: 一个 Operation 的去留', () => {
 
     // --- 0. 全新工作区 + 它的所有者；启用 fixture 门（页面外） ----------------------------------
     const { ownerLogin, ownerTemporaryPassword } = await createFreshWorkspace(page);
-    await page.getByRole('button', { name: '登出', exact: true }).click();
+    await signOut(page);
     await expect(page.getByRole('button', { name: '登录', exact: true }).first()).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);
