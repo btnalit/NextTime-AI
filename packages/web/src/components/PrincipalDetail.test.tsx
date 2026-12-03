@@ -79,3 +79,48 @@ describe('PrincipalDetail role change (design review P1-8)', () => {
     expect(screen.queryByTestId('principal-role-confirm')).toBeNull();
   });
 });
+
+/** Console redesign batch 5 (refactor plan §4.2): an owner opens a person's agent from their
+ *  drawer — it used to be a member picker on 我的智能体. */
+describe('PrincipalDetail agent section (batch 5)', () => {
+  const http: CapabilityCaller = { call: vi.fn() as CapabilityCaller['call'] };
+  const renderDetail = (
+    principal: PrincipalRow,
+    options: { readonly canManage?: boolean; readonly isSelf?: boolean } = {},
+  ) =>
+    render(
+      <PrincipalDetail
+        http={http}
+        principal={principal}
+        canManage={options.canManage ?? true}
+        isSelf={options.isSelf}
+        onChanged={vi.fn()}
+        onForbidden={vi.fn()}
+      />,
+    );
+
+  it('links an owner to this person’s agent page', () => {
+    renderDetail(BOB);
+    const link = screen.getByTestId('principal-agent-link');
+    expect(link.getAttribute('href')).toBe('#/govern/members/p-1/agent');
+    expect(link.textContent).toBe('查看和修改这个人的智能体');
+  });
+
+  it('sends the owner to 设置 · 我的智能体 for their own', () => {
+    renderDetail(BOB, { isSelf: true });
+    expect(screen.getByTestId('principal-agent-link').getAttribute('href')).toBe(
+      '#/settings/agent',
+    );
+  });
+
+  it('is not offered for a service credential, a disabled person, or a reader who cannot manage', () => {
+    const service = renderDetail({ ...BOB, kind: 'service' });
+    expect(screen.queryByTestId('principal-agent-link')).toBeNull();
+    service.unmount();
+    const disabled = renderDetail({ ...BOB, disabledAt: '2026-10-01T00:00:00.000Z' });
+    expect(screen.queryByTestId('principal-agent-link')).toBeNull();
+    disabled.unmount();
+    renderDetail(BOB, { canManage: false });
+    expect(screen.queryByTestId('principal-agent-link')).toBeNull();
+  });
+});
