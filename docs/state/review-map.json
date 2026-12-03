@@ -154,7 +154,7 @@
         "packages/web/src/components/systems/SystemsPage*",
         "packages/web/src/components/OnboardingWizardReview*",
         "packages/web/src/components/catalog/DraftProposed*",
-        "packages/web/src/components/CatalogPage*",
+        "packages/web/src/components/catalog/PublishConfirm*",
         "packages/web/src/components/AddMemberForm*",
         "packages/web/src/components/platform/UserMembershipsPanel*",
         "packages/web/src/components/platform/WorkspaceDetailPanel*"
