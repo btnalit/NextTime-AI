@@ -549,12 +549,30 @@ function collect(args) {
       const slug = repoSlug();
       const days = cfg.cadence.laneMergeAuditDays ?? 7;
       const since = now - days * DAY;
-      const merged = ghJson(`repos/${slug}/pulls?state=closed&sort=updated&direction=desc&per_page=100`).filter(
+      // Newest update first: a PR merged in the window was updated in it, so stop at the first page that reaches past it.
+      const closed = [];
+      for (let page = 1; ; page++) {
+        const batch = ghJson(`repos/${slug}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
+        closed.push(...batch);
+        if (batch.length < 100 || Date.parse(batch.at(-1).updated_at) < since) break;
+      }
+      const merged = closed.filter(
         (p) => p.merged_at && Date.parse(p.merged_at) >= since && ['MEMBER', 'COLLABORATOR'].includes(p.author_association),
       );
       const missing = [];
+      let audited = 0;
       for (const p of merged) {
-        const file = ghJson(`repos/${slug}/contents/${REVIEW_MAP}?ref=${encodeURIComponent(p.base.ref)}`);
+        // The routing map as the base had it when the PR merged: the merge commit's first parent. A PR merged
+        // before there was a map had no seats to wait for.
+        const mergedOn = ghJson(`repos/${slug}/commits/${p.merge_commit_sha}`).parents[0].sha;
+        let file;
+        try {
+          file = ghJson(`repos/${slug}/contents/${REVIEW_MAP}?ref=${mergedOn}`);
+        } catch (e) {
+          if (/HTTP 404|"status":\s*"404"/.test(`${e.message}${e.stdout ?? ''}`)) continue;
+          throw e;
+        }
+        audited++;
         const map = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
         const commits = ghPages(`repos/${slug}/pulls/${p.number}/commits`).map((c) => ({ sha: c.sha, parents: c.parents.map((x) => x.sha) }));
         const isBaseMerge = baseMergeTester((a, b) => ghJson(`repos/${slug}/compare/${a}...${b}`), p.base.ref);
@@ -570,7 +588,7 @@ function collect(args) {
         });
         if (seats.length > 0) missing.push({ number: p.number, title: p.title, head: p.head.sha, seats });
       }
-      input.laneMerged = { days, audited: merged.length, missing };
+      input.laneMerged = { days, audited, missing };
     } catch {
       input.laneMergedUnread = true;
     }

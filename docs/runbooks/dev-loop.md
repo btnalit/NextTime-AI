@@ -74,8 +74,10 @@ GitHub，所以分工、认领、评审请求和交接都落在这两处。一�
   - 主线车道的 PR 很少要 UX 席位（核心侧不改 `packages/web`，紧急修复除外）。要的时候主线车道的 UX 席位给，
     同时在登记表记一行「核心侧代改」，控制台车道下一批复核。
   - `delegableSeats` 在 `docs/state/` 里，改它要 docs 席位，也就是只有主线车道能放行。
-  - e2e 定位器基线（`scripts/guards/e2e-locators-baseline.json`）只降不升，单列一条只要 ux 的规则。抬高要带
-    `ratchet-raise` 标签；`review-map.json` 的 `labelSeats` 让带过这个标签的 PR（加过就算，撤掉也算）再要 host-ci 席位。
+  - e2e 定位器基线（`scripts/guards/e2e-locators-baseline.json`）只降不升，单列一条只要 ux 的规则，变小的控制台车道自己放行。
+  - 抬高任何只降不升的数（e2e 基线、能力矩阵的棘轮、§6 的体积上限）都要带 `ratchet-raise` 标签，等于豁免一道 CI 守卫。
+    `review-map.json` 的 `labelSeats` 让带过这个标签的 PR（加过就算，撤掉也算）不论改了什么文件都另要 host-ci 席位，
+    这个席位只有主线车道给得了。
 - **合并**：每条车道只合自己车道的 PR，都按 `pr-gate merge` 的 `RESULT ok`。`--steward` 只给所有者的 PR
   （`pr-gate` 对别的账户的 PR 拒绝它）。GitHub 不跑这道门，它在合并的人自己的检出里跑，所以要在最新 main 的检出上跑：
   路由表 `pr-gate` 从 base 分支读，门脚本和 base 的不一样时报 `gate-source` 失败，PR 分支上跑不出 `RESULT ok`。
@@ -220,7 +222,8 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
   已完成阶段的任务拆解移到 `docs/archive/`；主机升级之后，`release.md` 里主机已经走过的 §3 小节移到
   `docs/archive/`，原处留一行指针。归档做完，在同一个 PR 里把 `loop.json` 的上限降到新体积之上一点。
   `release.md` 只有主机升级之后才能瘦，所以它的上限留得宽；主机没升而它到了上限，是主机落后的信号：
-  告诉协调线程，再用带 `ratchet-raise` 标签、经评审的 PR 抬上限，不让云端的工作停在等主机上。
+  告诉协调线程，再用带 `ratchet-raise` 标签、经评审的 PR 抬上限，不让云端的工作停在等主机上；这个标签让 PR 另要
+  host-ci 席位（`labelSeats`，§2.1）。
 - **共享文件夹**按它自己 README 的归档规则；`loop-health --project-files <目录>` 列出已发版而没归档的验收稿
   和给旧 tag 写的升级提示词。
 - **项目记忆索引**不超过 12 KB；`loop-health --memory-index <文件>` 在 85% 时提醒。
