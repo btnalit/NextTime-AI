@@ -62,8 +62,11 @@ export function claimBoard(prs) {
   return board;
 }
 
+/** The lane of a PR (dev-loop §2.1): the repository owner's account is the main lane. */
+const lane = (pr) => (pr.author_association === 'OWNER' ? '主线车道' : '控制台车道');
+
 function describe(pr) {
-  return `#${pr.number}${pr.draft ? '（draft）' : ''} ${pr.head?.ref ?? ''} — ${pr.title}`;
+  return `#${pr.number}${pr.draft ? '（draft）' : ''} [${lane(pr)}] ${pr.head?.ref ?? ''} — ${pr.title}`;
 }
 
 function openPulls(slug) {

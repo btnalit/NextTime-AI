@@ -21,7 +21,7 @@
 
 - 角色、交接、遗留分档、记录节奏、巡检与上主机的流程在 `docs/runbooks/dev-loop.md`；提醒线与上限在
   `docs/state/loop.json`。必须每次都发生的事由脚本和 CI 检查，不靠会话记住：
-  - 开工前：`node scripts/claims.mjs <遗留号或 C-号>`，已有开放 PR 认领的不重复做；车道分工在 dev-loop §2.1；
+  - 开工前：`node scripts/claims.mjs <遗留号或 C-号>`，已有开放 PR 认领的不重复做；车道分工、席位由谁担任、线程用哪一档模型在 dev-loop §2.1、§2.2；
   - 开 PR 后：`node scripts/review-route.mjs --base origin/main` 算出风险级与评审席位，直接找这些席位；
   - 合并前：`node scripts/pr-gate.mjs merge <PR>`；合 release PR 前：`node scripts/pr-gate.mjs release <PR>`；
     最后一行是 `RESULT ok` 才合；
