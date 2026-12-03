@@ -2398,20 +2398,52 @@ export function scrubOutsideSpans(
  * does not decode is not read: the patterns over the text see them as they are. Keys are names,
  * not values: they are not scrubbed.
  *
- * One pass, linear in `text`: each character is visited once (a key, and a string `scrubValue`
- * reads, is decoded once more, by `JSON.parse` of its own literal), and nesting is an explicit
- * stack, never recursion.
+ * A string that decodes to JSON text in turn — JSON encoded twice, as a tool that returns another
+ * tool's JSON output in a string field writes it (legacy 917) — is read the same way, down to
+ * `MAX_ENCODED_JSON_DEPTH` levels: its own key rule, its own strings that hold an escape decoded,
+ * then the rest of it with `scrubValue`. Read once decoded only, its strings still carry their
+ * escapes, and a line such as `Bearer …` after a `\n` in them passes the value patterns by (or a
+ * value such as `PGPASSWORD=…` is taken to run on to the string's end, hiding the lines after it).
+ *
+ * One pass per level, linear in `text`: each character is visited once (a key, and a string
+ * `scrubValue` reads, is decoded once more, by `JSON.parse` of its own literal), and nesting is an
+ * explicit stack. Only a string that is JSON text itself is read again, one level down, and the
+ * strings of one level together are never longer than the text they were read from, so the whole
+ * read is at most `MAX_ENCODED_JSON_DEPTH + 1` passes over `text`.
  */
 export function redactSecretFieldsInJsonText(
   text: string,
   isSecretKey: (key: string) => boolean,
   scrubValue?: (value: string) => Scrubbed<string>,
 ): ScrubbedJsonText {
+  return readJsonText(text, isSecretKey, scrubValue, 0);
+}
+
+/** How many times a string inside JSON text is read as JSON text in turn (legacy 917). Each level
+ *  of encoding doubles the backslashes before a quote, so real output nests two or three deep; a
+ *  string deeper than this is read with `scrubValue` as it is decoded, as every string was read
+ *  before legacy 917. */
+export const MAX_ENCODED_JSON_DEPTH = 6;
+
+/** Whether `text` starts as JSON text: `{` or `[` after JSON whitespace. */
+function startsAsJsonText(text: string): boolean {
+  let index = 0;
+  while (index < text.length && isJsonWhitespace(text.charCodeAt(index))) index += 1;
+  const first = text.charCodeAt(index);
+  return first === 0x7b || first === 0x5b;
+}
+
+/** `redactSecretFieldsInJsonText` at `depth` levels of encoding inside the text it was given. */
+function readJsonText(
+  text: string,
+  isSecretKey: (key: string) => boolean,
+  scrubValue: ((value: string) => Scrubbed<string>) | undefined,
+  depth: number,
+): ScrubbedJsonText {
+  if (!startsAsJsonText(text)) return { value: text, redactedValues: 0, decodedSpans: [] };
   const length = text.length;
   let index = 0;
   while (index < length && isJsonWhitespace(text.charCodeAt(index))) index += 1;
-  const first = text.charCodeAt(index);
-  if (first !== 0x7b && first !== 0x5b) return { value: text, redactedValues: 0, decodedSpans: [] };
 
   const stack: JsonFrame[] = [];
   const parts: string[] = [];
@@ -2430,6 +2462,16 @@ export function redactSecretFieldsInJsonText(
     push(text.slice(copiedTo, start), `"${REDACTED}"`);
     copiedTo = end;
     redactedValues += 1;
+  };
+  /** A decoded string that is JSON text itself (legacy 917): read as this text is, one level down
+   *  — its strings with an escape decoded, then the rest of it with `scrub`. */
+  const encodedJsonText = (
+    decoded: string,
+    scrub: (value: string) => Scrubbed<string>,
+  ): Scrubbed<string> => {
+    const fields = readJsonText(decoded, isSecretKey, scrub, depth + 1);
+    const rest = scrubOutsideSpans(fields.value, fields.decodedSpans, scrub);
+    return { value: rest.value, redactedValues: fields.redactedValues + rest.redactedValues };
   };
   /** The string literal from `start` to its closing quote at `quote` (`length`: the text ends
    *  inside it), decoded and scrubbed; written back when `scrubValue` changed it. One the text
@@ -2463,7 +2505,10 @@ export function redactSecretFieldsInJsonText(
     const partial = closed ? 0 : partialEscapeLength(inner);
     const decoded = decodedJsonString(`"${inner.slice(0, inner.length - partial)}"`);
     if (decoded === undefined) return;
-    const read = scrubValue(decoded);
+    const read =
+      depth < MAX_ENCODED_JSON_DEPTH && startsAsJsonText(decoded)
+        ? encodedJsonText(decoded, scrubValue)
+        : scrubValue(decoded);
     const scrubbed = closed ? read : hiddenToTheCut(read);
     if (scrubbed.value === decoded) {
       // Kept as written — still read: the pass over the text skips it.
