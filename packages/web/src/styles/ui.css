@@ -2131,6 +2131,20 @@ a.decision-link:focus-visible {
   margin-top: var(--space-2);
 }
 
+/* The reminder as text, where the browser refused the clipboard: one click selects all of it. */
+.nudge-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.nudge-text {
+  user-select: all;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
 /* 审批中心 · 连接申请: one request a row — its system, who asked and when, and where to answer it. */
 .approval-requests {
   display: flex;

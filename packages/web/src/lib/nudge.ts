@@ -12,7 +12,8 @@ export function approvalPageUrl(
 /**
  * lib/nudge (design review P1-9): the message a person who cannot approve copies to whoever can —
  * what waits, on what, and the link that opens it. Plain text, one line, so it pastes into any chat
- * or mail as it is.
+ * or mail as it is. `target` is what a person reads — a gate's name or a scope that says more than
+ * the gate — never the gate's own id (the kernel stores that as `resourceScope`; L8a-10).
  */
 export function approvalNudgeText(
   request: { readonly kindText: string; readonly target?: string | null; readonly url: string },
