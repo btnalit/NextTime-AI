@@ -12,6 +12,8 @@
 | [`development-tasks.md`](development-tasks.md) | 任务拆解与每个任务的"实现说明"（随合入追加） |
 | [`runbooks/README.md`](runbooks/README.md) | 部署、验收、演练、发版、排障手册的入口；发版与主机跟随 tag 见 [`runbooks/release.md`](runbooks/release.md) §3 |
 | [`status-history.md`](status-history.md) | 已完成阶段与波次的历史记录、STATUS 精简时移出的原文 |
+| [`runbooks/dev-loop.md`](runbooks/dev-loop.md)、[`state/loop.json`](state/loop.json)、[`state/review-map.json`](state/review-map.json) | 开发闭环：角色、交接、遗留分档、记录与归档节奏、巡检；提醒线与体积上限、评审路由由脚本读这两个 JSON |
+| [`host-upgrades/README.md`](host-upgrades/README.md) | 主机升级报告的约定与历次报告 |
 
 ## 2. 现行设计与规范
 
@@ -27,6 +29,9 @@
 | [`testing.md`](testing.md) | 测试分层与命令 |
 | [`test-coverage-gaps-2026-11-06.md`](test-coverage-gaps-2026-11-06.md) | 测试覆盖缺口清单与"功能—测试同步"机制（按批次实施，进度见 STATUS） |
 | [`howto-connect-claude-code.md`](howto-connect-claude-code.md)、[`howto-connect-pi.md`](howto-connect-pi.md) | 接入 Claude Code / pi |
+| [`console/README.md`](console/README.md)、[`console/inventory.md`](console/inventory.md)、[`console/handoff.md`](console/handoff.md)、[`console/backlog.md`](console/backlog.md)、[`console/refactor-plan-2026-11-28.md`](console/refactor-plan-2026-11-28.md) | 控制台前后端同步的基准：现状清单、前端交接约定、核心侧请求登记表、重构方案（前端自 2026-11-28 起由前端侧维护） |
+| [`redaction-boundary-design-2026-11-27.md`](redaction-boundary-design-2026-11-27.md) | 脱敏换边界的设计决定（类遗留 962 及其队列） |
+| [`tool-result-and-budget-design-2026-11-27.md`](tool-result-and-budget-design-2026-11-27.md) | 门工具结果与 Task 预算的设计（遗留 967） |
 
 ## 3. 已完成或被接替的阶段方案
 
