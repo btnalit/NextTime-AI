@@ -274,6 +274,7 @@
 - 5 · 成员的智能体：「我的智能体」去掉成员下拉框；所有者在成员抽屉的「智能体」一节进入 `#/govern/members/<id>/agent`（`members/MemberAgentPage.tsx`），表单是从我的智能体拆出来的 `AgentProfileEditor`。路由只给所有者（`set_principal_role` 作为所有者能力）；旅程 ⑥ 加了这一步。
 - 5 · 系统与授权分段：页面分成已接入、可启用、连接申请三个标签（`?tab=`，`hrefs.systemsTab`），标签带条数；连接申请只对能提或能处理申请的角色显示。旧深链接 `?complete=`、`?credential=` 落到对应标签并改写地址。截图门槛新增 `systems-available`、`systems-requests` 两个面；旅程 ①、`integrations`、`gate-host`、`connection-request-link` 先点标签再找行。
 - 5 · 每页一个主操作：按视觉规格 V7 逐页核对 CI 截图，两处违例改为次要按钮——系统与授权每张卡上的「授权」（页头「接入一个系统」才是主按钮）、平台 · 模型与供应商空矩阵里的「添加供应商」（页头已有「新增供应商」）。`e2e/00-gates/content.spec.ts` 加一步断言：每个截图面上对话框外可见的主按钮不超过一个，不设基线。
+- 6 · 主题（D6）：设置 · 外观里跟随系统、浅色、深色三选一，预览用真实令牌画；⌘K 也能切。`tokens.css` 读 `<html data-theme>`，`public/theme-boot.js` 在首帧前应用钉住的主题（CSP 不许内联脚本），深色令牌两份由 `tokens-contrast.test.ts` 保持一致。D5 不另做：平台 · 模块页的页头说明已经写明「模块」与「能力包」的关系。
 
 ### 5.4 发布与回退
 

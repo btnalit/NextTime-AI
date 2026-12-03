@@ -255,3 +255,37 @@ describe.each([
     expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(WCAG_NON_TEXT_MIN);
   });
 });
+
+/** Console batch 6 (decision D6): the dark tokens live twice — under `prefers-color-scheme: dark`
+ *  (the system's choice) and under `[data-theme="dark"]` (the reader pinned dark) — because CSS
+ *  cannot share one declaration block between a media query and a selector. Every contrast check
+ *  above reads the media block; this keeps the pinned copy identical to it, so neither can drift. */
+describe('pinned dark theme (D6)', () => {
+  it('declares exactly the same tokens as the system dark block', () => {
+    const css = blankComments(readFileSync(TOKENS_PATH, 'utf8'));
+    const marker = '[data-theme="dark"] {';
+    const pinnedIndex = css.indexOf(marker);
+    expect(pinnedIndex, `no ${marker} block in tokens.css`).toBeGreaterThan(-1);
+    const pinned = new Map<string, string>();
+    for (const match of extractBlock(css, pinnedIndex + marker.length - 1).matchAll(
+      /--([\w-]+)\s*:\s*([^;]+);/g,
+    )) {
+      const [, name, value] = match;
+      if (name !== undefined && value !== undefined) pinned.set(`--${name}`, value.trim());
+    }
+    const { dark } = loadThemeTokens();
+    // Whitespace-insensitive: a multi-line value is indented one level deeper inside `@media`.
+    const normalised = (tokens: TokenMap) =>
+      Object.fromEntries([...tokens].map(([name, value]) => [name, value.replace(/\s+/g, ' ')]));
+    expect(normalised(pinned)).toEqual(normalised(dark));
+  });
+
+  it('lets the system dark block yield to a pinned light theme', () => {
+    const css = blankComments(readFileSync(TOKENS_PATH, 'utf8'));
+    const media = css.slice(css.indexOf(DARK_MEDIA_MARKER));
+    expect(media).toMatch(
+      /^@media \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-theme="light"\]\) \{/,
+    );
+    expect(css).toMatch(/:root,\s*\[data-theme="light"\] \{/);
+  });
+});

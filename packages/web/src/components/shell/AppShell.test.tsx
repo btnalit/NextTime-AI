@@ -6,6 +6,7 @@ import type { WireUser } from '../../lib/auth-api.js';
 import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
 import { HttpClient, HttpError } from '../../lib/http-client.js';
 import { LangProvider } from '../../lib/i18n.js';
+import { resetThemeForTests } from '../../lib/theme.js';
 import { ToastProvider } from '../kit/toast.js';
 import { AppShell, type AppShellProps } from './AppShell.js';
 
@@ -380,6 +381,7 @@ describe('AppShell shell commands', () => {
   afterEach(() => {
     window.location.hash = '';
     window.localStorage.clear();
+    resetThemeForTests();
   });
 
   function chatClient() {
@@ -409,6 +411,21 @@ describe('AppShell shell commands', () => {
     fireEvent.keyDown(box, { key: 'Enter' });
     await waitFor(() => expect(window.location.hash).toBe('#/work/goals'));
     expect(screen.queryByTestId('command-palette')).toBeNull();
+  });
+
+  it('D6: the palette offers the two themes the reader is not on, and switching one pins it', async () => {
+    renderShell(scriptedHttp(baseHandlers()), { chatClient: chatClient() });
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const palette = await screen.findByTestId('command-palette');
+    expect(within(palette).queryByRole('option', { name: /主题跟随系统/ })).toBeNull();
+    expect(within(palette).getByRole('option', { name: /浅色主题/ })).toBeTruthy();
+    fireEvent.click(within(palette).getByRole('option', { name: /深色主题/ }));
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const again = await screen.findByTestId('command-palette');
+    expect(within(again).queryByRole('option', { name: /深色主题/ })).toBeNull();
+    fireEvent.click(within(again).getByRole('option', { name: /主题跟随系统/ }));
+    expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
   });
 
   it('新对话 in the header and the N key start a chat and open it; N in a field types', async () => {

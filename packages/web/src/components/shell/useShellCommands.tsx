@@ -17,6 +17,7 @@ import {
   saveSingleKeysEnabled,
   singleKeyAction,
 } from '../../lib/shortcuts.js';
+import { THEME_PREFERENCES, type ThemePreference, useThemePreference } from '../../lib/theme.js';
 import { useToast } from '../kit/toast.js';
 import {
   CommandPalette,
@@ -69,6 +70,7 @@ export function useShellCommands(input: ShellCommandsInput): {
   } = input;
   const t = useT();
   const { lang, setLang } = useLang();
+  const [theme, setTheme] = useThemePreference();
   const toast = useToast();
   const can = useRoleCan(http);
 
@@ -166,6 +168,23 @@ export function useShellCommands(input: ShellCommandsInput): {
       icon: 'sparkle',
       run: () => setLang(lang === 'en' ? 'zh-CN' : 'en'),
     });
+    // Decision D6: the two theme choices the reader is not on, so either is one step away.
+    const themeLabels: Record<ThemePreference, string> = {
+      dark: t('深色主题', 'Dark theme'),
+      light: t('浅色主题', 'Light theme'),
+      system: t('主题跟随系统', 'Match system theme'),
+    };
+    for (const option of THEME_PREFERENCES) {
+      if (option === theme) continue;
+      actions.push({
+        id: `theme-${option}`,
+        label: themeLabels[option],
+        detail: t('外观', 'Appearance'),
+        keywords: 'theme dark light system 主题 深色 浅色 外观',
+        icon: 'eye',
+        run: () => setTheme(option),
+      });
+    }
     actions.push({
       id: 'shortcuts',
       label: t('快捷键', 'Keyboard shortcuts'),
@@ -234,6 +253,8 @@ export function useShellCommands(input: ShellCommandsInput): {
     t,
     lang,
     setLang,
+    theme,
+    setTheme,
     canChat,
     onPlatform,
     singleKeys,
