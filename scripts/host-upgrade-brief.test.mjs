@@ -91,7 +91,7 @@ test('renderBrief: counts, ranges, the gap, and the dispatch command when no reh
   assert.match(brief, /worker：0014（1 个）/);
   assert.match(brief, /`docker-compose\.yml`：没有改动；`\.env\.example`：\*\*有改动\*\*/);
   assert.match(brief, /共 4 节：§3\.133、§3\.222、§3\.224–§3\.225/);
-  assert.match(brief, /1 节的影响\*\*取决于主机自己的配置\*\*，窗口前逐条只读核对/);
+  assert.match(brief, /1 节的影响\*\*取决于主机自己的配置\*\*，窗口前逐条只读核对：.*grep -l '\^<变量名>=' \.env secrets\/\*\.env.*不打印值/);
   assert.match(brief, /§3\.225：`GATE_SSH_POLICY_FILE`、`A_B` 没设或为空就跳过；有值的按 §3\.225 逐条核对/);
   assert.match(brief, /编号从 §3\.222 直接到 §3\.224/);
   assert.match(brief, /1 节写明\*\*没有主机步骤\*\*：§3\.222/);

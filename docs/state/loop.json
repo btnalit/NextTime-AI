@@ -20,7 +20,8 @@
   },
   "release": {
     "hostStepTagFromSection": 222,
-    "hostConfigDepFromSection": 241
+    "hostConfigDepFromSection": 241,
+    "hostConfigNames": ["LLM_DAILY_TOKEN_BUDGET"]
   },
   "legacy": {
     "tierRequiredFromId": 821,

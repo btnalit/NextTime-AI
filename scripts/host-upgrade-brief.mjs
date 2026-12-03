@@ -143,7 +143,7 @@ export function renderBrief(d) {
     }
     if (sorted.configDeps.length > 0) {
       add(
-        `- ${sorted.configDeps.length} 节的影响**取决于主机自己的配置**，窗口前逐条只读核对（看主机检出目录的 \`.env\` 和 \`docker-compose.yml\` 里各服务的 environment，只看不改）：`,
+        `- ${sorted.configDeps.length} 节的影响**取决于主机自己的配置**，窗口前逐条只读核对：在主机检出目录用 \`grep -l '^<变量名>=' .env secrets/*.env\` 看哪个文件设了（只列文件名，不打印值），\`docker-compose.yml\` 里看服务的 environment；只看不改：`,
         ...sorted.configDeps.map(
           (s) => `  - §3.${s.n}：${s.vars.map((v) => `\`${v}\``).join('、')} 没设或为空就跳过；有值的按 §3.${s.n} 逐条核对，有要补的报给维护者决定，补好再升级。`,
         ),

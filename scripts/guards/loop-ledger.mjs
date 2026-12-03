@@ -19,8 +19,7 @@
 //                  installation sets, the line ends with 「；主机配置依赖：<变量名>[、…]」 and
 //                  host-upgrade-brief turns it into a read-only check. From
 //                  `release.hostConfigDepFromSection` on, a section that says 「主机步骤：无」 but
-//                  names a host configuration variable (one .env.example or docker-compose.yml
-//                  sets) or talks about 「别的安装」 must carry that tag, and every name in a tag
+//                  names a host configuration variable (see hostConfigNames) or talks about 「别的安装」 must carry that tag, and every name in a tag
 //                  must be such a variable.
 //   loop state     docs/state/loop.json is well-formed, and the host version it names is a
 //                  release tag no newer than this checkout's version.
@@ -213,15 +212,18 @@ export function hostStepTag(body) {
 }
 
 /**
- * Names of host configuration variables: the keys .env.example sets (commented-out ones too) and
- * the ones docker-compose.yml sets or interpolates. Only names with an underscore count: a single
+ * Names of host configuration variables: the keys .env.example sets (commented-out ones too), the
+ * ones docker-compose.yml sets or interpolates, the keys scripts/host-env-init.sh writes into the
+ * host's secrets/*.env (`echo "NAME=…"`), and `release.hostConfigNames` from docs/state/loop.json
+ * for variables a host sets by hand in those files. Only names with an underscore count: a single
  * word such as `PORT` would match too much prose.
  */
-export function hostConfigNames(envExample, compose) {
-  const names = new Set();
+export function hostConfigNames(envExample, compose, envInit = '', extra = []) {
+  const names = new Set(extra);
   for (const m of envExample.matchAll(/^#?\s*([A-Z][A-Z0-9_]*)=/gm)) names.add(m[1]);
   for (const m of compose.matchAll(/^\s+(?:-\s+)?([A-Z][A-Z0-9_]*)(?::|=)/gm)) names.add(m[1]);
   for (const m of compose.matchAll(/\$\{([A-Z][A-Z0-9_]*)/g)) names.add(m[1]);
+  for (const m of envInit.matchAll(/\becho\s+["']?([A-Z][A-Z0-9_]*)=/g)) names.add(m[1]);
   return new Set([...names].filter((n) => CONFIG_VAR.test(n)));
 }
 
@@ -236,7 +238,7 @@ export function lintConfigDeps(md, from, known) {
     const tag = s.n >= from ? hostStepTag(s.body) : undefined;
     if (!tag) continue; // a missing host-step line is lintReleaseSections' to report
     for (const v of tag.configDeps.filter((v) => !known.has(v))) {
-      problems.push(`${RELEASE_MD} §3.${s.n}: 主机配置依赖 names ${v}, which neither .env.example nor docker-compose.yml sets`);
+      problems.push(`${RELEASE_MD} §3.${s.n}: 主机配置依赖 names ${v}, which is not a host configuration variable (.env.example, docker-compose.yml, host-env-init.sh or release.hostConfigNames)`);
     }
     if (!tag.host.includes('无') || tag.configDeps.length > 0) continue;
     const named = [...new Set([...s.body.matchAll(/`([A-Z][A-Z0-9_]*)`/g)].map((m) => m[1]))].filter((v) => known.has(v));
@@ -336,6 +338,11 @@ export function lintConfig(cfg) {
   for (const key of ['hostStepTagFromSection', 'hostConfigDepFromSection']) {
     need(isCount(cfg?.release?.[key]) && cfg.release[key] > 0, `"release.${key}" must be a positive integer`);
   }
+  const extra = cfg?.release?.hostConfigNames;
+  need(
+    extra === undefined || (Array.isArray(extra) && extra.every((n) => typeof n === 'string' && CONFIG_VAR.test(n))),
+    '"release.hostConfigNames" must be a list of upper-case variable names with an underscore',
+  );
   for (const [id, rule] of Object.entries(legacy.grandfathered ?? {})) {
     need(
       /^\d+$/.test(id) && ['cells', 'level', 'state', 'tier'].includes(rule),
@@ -414,7 +421,12 @@ function main() {
     problems.push(...lintBudgets(cfg.docBudgets, fileSize));
     const releaseMd = readRepoFile(RELEASE_MD);
     problems.push(...lintReleaseSections(releaseMd, cfg.release.hostStepTagFromSection));
-    const known = hostConfigNames(readRepoFile('.env.example'), readRepoFile('docker-compose.yml'));
+    const known = hostConfigNames(
+      readRepoFile('.env.example'),
+      readRepoFile('docker-compose.yml'),
+      readRepoFile('scripts/host-env-init.sh'),
+      cfg.release.hostConfigNames ?? [],
+    );
     problems.push(...lintConfigDeps(releaseMd, cfg.release.hostConfigDepFromSection, known));
     const packageVersion = JSON.parse(readRepoFile('package.json')).version;
     problems.push(

@@ -281,7 +281,7 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 
 主机步骤取「无 / 窗口前 / 窗口内 / 应用后」，可以多个；「无」单独出现。
 升级对一个安装的影响取决于它自己设的变量时（例如自己写的门策略表），行尾加 `；主机配置依赖：<变量名>`，
-多个用 `、` 连。变量必须是 `.env.example` 或 `docker-compose.yml` 里设的；简报为每个这样的节出一条窗口前的只读核对。
+多个用 `、` 连。变量必须是 `.env.example`、`docker-compose.yml` 里设的，`host-env-init.sh` 写进 `secrets/*.env` 的，或 `loop.json` 的 `release.hostConfigNames` 列出的（主机在这些文件里手工设的）；简报为每个这样的节出一条窗口前的只读核对。
 写「主机步骤：无」的节，正文提到这类变量（反引号括起来的）或「别的安装」时必须带这个标签（遗留 1004，
 `release.hostConfigDepFromSection` 起）。
 

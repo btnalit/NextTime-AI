@@ -170,6 +170,8 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
     assert.ok(problems.some((p) => p.includes(key)), key);
   }
   assert.ok(lintConfig({}).length > 0);
+  assert.deepEqual(lintConfig({ ...CONFIG, release: { ...CONFIG.release, hostConfigNames: ['LLM_DAILY_TOKEN_BUDGET'] } }), []);
+  assert.match(lintConfig({ ...CONFIG, release: { ...CONFIG.release, hostConfigNames: ['port'] } })[0], /hostConfigNames/);
 });
 
 test('lintHostVersion: a tag no newer than the checkout; no tags is a failure only when required', () => {
@@ -252,8 +254,13 @@ test('hostConfigNames: what .env.example and docker-compose.yml set or interpola
     '      - LIST_FORM_VAR=1',
     '    image: x:${IMAGE_TAG:-latest}',
   ].join('\n');
-  const names = hostConfigNames(env, compose);
-  for (const n of ['PUBLIC_URL', 'OPTIONAL_TOKEN_FILE', 'GATE_SSH_POLICY_FILE', 'LIST_FORM_VAR', 'IMAGE_TAG']) assert.ok(names.has(n), n);
+  const init = ['KERNEL_ENV="$SECRETS_DIR/kernel.env"', '\t\techo "ADMIN_AGENT_ENABLED=1"', "echo 'DATABASE_URL=postgres://…'"].join('\n');
+  const names = hostConfigNames(env, compose, init, ['LLM_DAILY_TOKEN_BUDGET']);
+  for (const n of ['PUBLIC_URL', 'OPTIONAL_TOKEN_FILE', 'GATE_SSH_POLICY_FILE', 'LIST_FORM_VAR', 'IMAGE_TAG', 'ADMIN_AGENT_ENABLED', 'DATABASE_URL', 'LLM_DAILY_TOKEN_BUDGET']) {
+    assert.ok(names.has(n), n);
+  }
+  // A shell variable of the init script is not a key it writes into the host's env files.
+  assert.ok(!names.has('KERNEL_ENV'));
   // A single word is not taken for a variable: `PORT` would match too much prose.
   assert.ok(!names.has('PORT'));
   assert.ok(!names.has('lower_case'));
@@ -278,7 +285,7 @@ test('lintConfigDeps: 主机步骤：无 that names host config or 别的安装 
   assert.deepEqual(lintConfigDeps(CONFIG_RELEASE('> 主机步骤：窗口前；维护者本人：否', '别的安装 `PUBLIC_URL`'), 241, known), []);
   const typo = lintConfigDeps(CONFIG_RELEASE('> 主机步骤：窗口前；维护者本人：否；主机配置依赖：GATE_SSH_POLICY_FIEL'), 241, known);
   assert.equal(typo.length, 1);
-  assert.match(typo[0], /names GATE_SSH_POLICY_FIEL, which neither \.env\.example nor docker-compose\.yml sets/);
+  assert.match(typo[0], /names GATE_SSH_POLICY_FIEL, which is not a host configuration variable/);
   // A malformed or missing host-step line is lintReleaseSections' problem, not this one's.
   assert.deepEqual(lintConfigDeps(CONFIG_RELEASE('别的安装'), 241, known), []);
 });
