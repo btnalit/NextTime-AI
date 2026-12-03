@@ -933,8 +933,11 @@ describe('MembersPage', () => {
     fireEvent.change(within(form).getByLabelText(/登录名/), { target: { value: 'nobody' } });
     fireEvent.click(within(form).getByRole('button', { name: '添加' }));
 
+    // Design review P2-14: it names the login and the way on — someone else is asked to help.
     const error = await screen.findByTestId('add-member-error');
-    expect(error.textContent).toContain('找不到该用户');
+    expect(error.textContent).toContain('平台里没有可用的「nobody」账户');
+    expect(error.textContent).toContain('请平台管理员先建用户');
+    expect(within(error).queryByRole('link')).toBeNull();
   });
 
   it('disabling requires a confirm step and calls disable_principal', async () => {
