@@ -126,6 +126,9 @@ export type Route =
   | { readonly kind: 'security' }
   /** Design review P2-6: a member's drawer has an address, so a refresh or a shared link opens it. */
   | { readonly kind: 'members'; readonly principalId?: string }
+  /** Console redesign batch 5 (refactor plan §4.2): an owner viewing and editing another member's
+   *  agent — opened from that member in 成员, the same form as 我的智能体. */
+  | { readonly kind: 'memberAgent'; readonly principalId: string }
   | { readonly kind: 'access' }
   | { readonly kind: 'systems'; readonly gatekeeperId?: string }
   | { readonly kind: 'catalog'; readonly tab: CatalogTab; readonly itemId?: string }
@@ -222,6 +225,10 @@ export function routeFromHash(fullHash: string): Route {
   if (hash === '#/govern/members') return { kind: 'members' };
   const member = /^#\/govern\/members\/([^/?#]+)$/.exec(hash);
   if (member?.[1]) return { kind: 'members', principalId: decodeURIComponent(member[1]) };
+  const memberAgent = /^#\/govern\/members\/([^/?#]+)\/agent$/.exec(hash);
+  if (memberAgent?.[1]) {
+    return { kind: 'memberAgent', principalId: decodeURIComponent(memberAgent[1]) };
+  }
   if (hash === '#/govern/access') return { kind: 'access' };
 
   const systems = /^#\/govern\/systems(?:\/(.+))?$/.exec(hash);
@@ -321,6 +328,9 @@ export function sectionOf(route: Route): NavSection {
     // item (系统与授权) for either URL rather than an item that no longer exists.
     case 'access':
       return 'systems';
+    // Batch 5: a member's agent is one of 成员与授权's pages.
+    case 'memberAgent':
+      return 'members';
     // Batch 4b: 能力包 and 安装历史 light 能力包; an old 管理员提案 link lands in 审批中心.
     case 'catalog':
       return isPackTab(route.tab) ? 'packs' : route.tab === 'proposals' ? 'approvals' : 'catalog';
@@ -355,6 +365,7 @@ export const hrefs = {
   security: () => '#/settings/security',
   members: (principalId?: string) =>
     principalId ? `#/govern/members/${encodeURIComponent(principalId)}` : '#/govern/members',
+  memberAgent: (principalId: string) => `#/govern/members/${encodeURIComponent(principalId)}/agent`,
   // Console redesign P2: 访问 is no longer its own page — `#/govern/access` renders the same
   // `SystemsPage` (系统与授权) as `systems()` below (`routes.tsx`, `sectionOf` above). Left
   // pointing at its own hash rather than rewritten to `systems()`'s: every existing caller
