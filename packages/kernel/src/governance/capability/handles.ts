@@ -1469,7 +1469,9 @@ export function assertScopeIsSubset(
  *     parent's ids for that key (a key absent from the parent's `resources` has no ids at all).
  *   - `ttl`: the child's expiry must not exceed the parent's remaining ttl (see `ttlSeconds` doc).
  *
- * Any violation throws `AttenuationError`, never a partially-narrowed Handle.
+ * Any violation throws `AttenuationError`, never a partially-narrowed Handle. The allowed models
+ * (`mdl`, M1) are not an axis the parent passes down: the child carries the workspace's list as it
+ * stands at its own mint, which can be wider than the parent's when the list widened in between.
  *
  * **The session is an authority.** `get_task` returns a Task's raw input only to a Handle whose
  * `sid` is that Task's WorkerRun session (legacy 184, application/gateway's `getTaskHandler`), so

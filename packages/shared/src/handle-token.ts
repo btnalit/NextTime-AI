@@ -94,6 +94,23 @@ export function handleAllowsModel(claims: Pick<HandleClaims, 'mdl'>, modelRef: s
   return claims.mdl === undefined || claims.mdl.includes(modelRef);
 }
 
+/**
+ * M1 (review #493 on #1693): the most bytes the `mdl` claim may take, as JSON. Every Handle the
+ * workspace mints carries the whole list, and a bearer presents it in a request header: past
+ * Node's default header limit (16 KiB for the request line and every header together) each request
+ * carrying it is answered 431 before any handler runs, so nothing is audited or metered. 6 KiB of
+ * JSON is about 8 KiB in the signed token, which leaves the other claims and the request's other
+ * headers room; it holds a hundred model references of up to 58 characters. The kernel refuses a
+ * longer allowed-models list where the list is written (`set_agent_policy`, `create_workspace`,
+ * `set_allowed_models`), so the owner meets the limit when they set it, not in a later run.
+ */
+export const HANDLE_MODELS_CLAIM_MAX_BYTES = 6 * 1024;
+
+/** The bytes `models` take as the `mdl` claim (UTF-8 JSON), measured against `HANDLE_MODELS_CLAIM_MAX_BYTES`. */
+export function modelsClaimBytes(models: readonly string[]): number {
+  return new TextEncoder().encode(JSON.stringify(models)).length;
+}
+
 /** The holder a verified Handle's claims declare (see `HANDLE_HOLDERS`). */
 export function handleHolderOf(claims: Pick<HandleClaims, 'hld'>): HandleHolder {
   return claims.hld === 'container' ? 'container' : 'bearer';

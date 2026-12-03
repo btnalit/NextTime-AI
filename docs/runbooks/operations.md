@@ -514,6 +514,9 @@ llm-proxy | grep '"level":"audit"'`），和内核平台审计一行（llm-proxy
 `GET /v1/models` 只列允许的模型；日志一行 warn `llm-proxy: refused, model not allowed in the workspace`（带
 provider、model、workspaceId）。收紧列表只对之后铸的 Handle 生效：在跑的 Worker、入口容器和 MCP / service 的
 bearer Handle 用的是铸时的列表，升级前签的 Handle 没有 `mdl`、不受限，要立即生效就撤销重签（`release.md` §3.241）。
+每个 Handle 都带着整张列表，所以列表写成 JSON 不能超过 6 KiB（`HANDLE_MODELS_CLAIM_MAX_BYTES`，约一百个模型）：
+所有者的 `set_agent_policy` 回 400，平台的 `create_workspace` / `set_allowed_models` 回 409 `allowed_models_too_large`。
+再长的列表会让 Handle 超出 Node 默认的请求头上限，带它的每个请求都在处理之前被回 431，审计和用量里都没有记录。
 
 **遗留 161（慢客户端与中途断开）**：llm-proxy 始终按上游自己的速度把回答读完，不会因为客户端慢而暂停，也不会因为
 客户端走了而中止。客户端还没取走的部分放在这个请求自己的缓冲里，缓冲有上限。

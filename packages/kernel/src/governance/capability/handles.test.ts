@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CAPABILITY_REGISTRY, getCapability, handleHolderOf } from '@nexttime/shared';
+import {
+  CAPABILITY_REGISTRY,
+  HANDLE_MODELS_CLAIM_MAX_BYTES,
+  getCapability,
+  handleHolderOf,
+  modelsClaimBytes,
+} from '@nexttime/shared';
 import { SignJWT } from 'jose';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -329,6 +337,57 @@ describe('issueHandle / verifyHandle', () => {
     const open = await mint();
     expect(open.claims.mdl).toBeUndefined();
     expect(open.issued.models).toBeUndefined();
+  });
+
+  // Review #493 on #1693: every Handle carries the whole list, so its size has to fit a request
+  // header. Measured against Node's own default header limit, which llm-proxy and the kernel run
+  // with: past it the request is answered 431 before any handler runs.
+  it('M1: a Handle carrying the largest allowed-models list the kernel accepts still fits a request header', async () => {
+    const { client, addSession, setAllowedModels } = createFakeCapabilityClient();
+    const { privateKey } = await generateEphemeralHandleKeyPair();
+    const workspaceId = randomUUID();
+    const sessionId = randomUUID();
+    addSession(sessionId, { workspaceId, onBehalfOf: randomUUID(), kind: 'mcp_session' });
+
+    // Distinct references, as many as fit under the limit.
+    const atLimit: string[] = [];
+    for (let index = 0; ; index += 1) {
+      const ref = `provider/model-${String(index).padStart(4, '0')}-${'x'.repeat(24)}`;
+      if (modelsClaimBytes([...atLimit, ref]) > HANDLE_MODELS_CLAIM_MAX_BYTES) break;
+      atLimit.push(ref);
+    }
+    const tripled = [0, 1, 2].flatMap((copy) => atLimit.map((ref) => `${ref}-${copy}`));
+    // A scope as large as an entry agent's, with gates.
+    const scope = entryScope({
+      resources: { gatekeeper: Array.from({ length: 20 }, () => randomUUID()) },
+    });
+    const mint = async (models: readonly string[]): Promise<string> => {
+      setAllowedModels(workspaceId, models);
+      const issued = await issueHandle(client, {
+        sessionId,
+        scope,
+        ttlSeconds: 60,
+        privateKey,
+        basis: OWNER_BASIS,
+      });
+      return issued.token;
+    };
+
+    const server = createServer((_request, response) => response.end('ok'));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const statusWith = async (token: string): Promise<number> =>
+      (await fetch(`http://127.0.0.1:${port}/`, { headers: { authorization: `Bearer ${token}` } }))
+        .status;
+    try {
+      const fits = await mint(atLimit);
+      expect(fits.length).toBeLessThan(12 * 1024);
+      expect(await statusWith(fits)).toBe(200);
+      // Control: a list three times the limit is what the bound keeps out.
+      expect(await statusWith(await mint(tripled))).toBe(431);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it('marks an entry / worker_run / admin_agent Handle container-held (hld claim) and every other kind bearer, from the session row alone', async () => {

@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AgentProfileWire, Role } from '@nexttime/shared';
+import {
+  type AgentProfileWire,
+  HANDLE_MODELS_CLAIM_MAX_BYTES,
+  type Role,
+  modelsClaimBytes,
+} from '@nexttime/shared';
 import { generateKeyPair } from 'jose';
 import type { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -888,6 +893,58 @@ describe.runIf(DATABASE_URL !== undefined)(
           model: 'anthropic/claude-haiku-5',
         })) as WireAgentProfile;
         expect(ok.model).toBe('anthropic/claude-haiku-5');
+      });
+
+      it('allowedModels: a list too large for every Handle to carry is refused when it is written, and only then (M1)', async () => {
+        const policyWs = await adminInsertWorkspace('agent-profile-policy-workspace-m1-size');
+        const policyOwnerId = await adminInsertPrincipal(policyWs, 'owner', 'PolicyOwnerM1');
+        const owner = humanCaller(policyWs, policyOwnerId, 'owner');
+        // One catalog model repeated: every entry passes the catalog check, so only the size rule
+        // stands between the owner and a list each Handle the workspace mints would carry whole.
+        const model = 'anthropic/claude-haiku-5';
+        const fits = Array.from({ length: 227 }, () => model);
+        const over = [...fits, model];
+        expect(modelsClaimBytes(fits)).toBeLessThanOrEqual(HANDLE_MODELS_CLAIM_MAX_BYTES);
+        expect(modelsClaimBytes(over)).toBeGreaterThan(HANDLE_MODELS_CLAIM_MAX_BYTES);
+
+        const refused = await dispatchCapability({ pool }, owner, 'set_agent_policy', {
+          allowedModels: over,
+          defaultModel: model,
+        }).then(
+          () => {
+            throw new Error('expected set_agent_policy to refuse a list over the Handle limit');
+          },
+          (err: unknown) => err,
+        );
+        expect(refused).toBeInstanceOf(AgentProfileValidationError);
+        expect((refused as Error).message).toMatch(
+          /allowedModels takes \d+ bytes in every Handle the workspace mints/,
+        );
+
+        const written = (await dispatchCapability({ pool }, owner, 'set_agent_policy', {
+          allowedModels: fits,
+          defaultModel: model,
+        })) as WireAgentPolicy;
+        expect(written.allowedModels).toHaveLength(fits.length);
+
+        // A list stored over the limit (written before it existed) does not block a call that
+        // leaves the list alone.
+        await withWorkspace(
+          pool,
+          { workspaceId: policyWs, principalId: randomUUID() },
+          async (client) => {
+            await client.query(
+              'update agent_policies set allowed_models = $2::jsonb where workspace_id = $1',
+              [policyWs, JSON.stringify(over)],
+            );
+          },
+          { skipRoleSwitch: true },
+        );
+        const kept = (await dispatchCapability({ pool }, owner, 'set_agent_policy', {
+          memberCanEditProfile: false,
+        })) as WireAgentPolicy;
+        expect(kept.memberCanEditProfile).toBe(false);
+        expect(kept.allowedModels).toHaveLength(over.length);
       });
 
       it('allowedSkills/allowedGatekeepers cap the effective set without rejecting the write itself', async () => {
