@@ -260,8 +260,11 @@ test.describe('Journey ⑧: 非所有者角色走一遍', () => {
       await expect(page).toHaveURL(/#\/settings\//, { timeout: 15_000 });
       const settingsItems = await visibleNavItems(page);
       expect(settingsItems).toEqual(
-        expect.arrayContaining(['nav-account', 'nav-agent', 'nav-connections', 'nav-security']),
+        expect.arrayContaining(['nav-account', 'nav-agent', 'nav-security']),
       );
+      // 连接 is the accounts this person uses gates with; an auditor uses none (roles.ts D-07).
+      if (role === 'auditor') expect(settingsItems).not.toContain('nav-connections');
+      else expect(settingsItems).toContain('nav-connections');
       test
         .info()
         .annotations.push({ type: 'settings pages', description: settingsItems.join(' ') });

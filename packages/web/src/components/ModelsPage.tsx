@@ -553,8 +553,10 @@ export function ModelsPage({ http }: ModelsPageProps) {
           title={t('策略', 'Policies')}
           actions={
             canSetPolicy ? (
+              // A card's own action: secondary — the page's one primary is the workspace policy's
+              // 保存策略 (visual spec V7; the #1678 review's kit-aware check found two).
               <Button
-                variant="primary"
+                variant="secondary"
                 size="s"
                 onClick={() => setPolicyEditor({ kind: 'new' })}
                 data-testid="policy-new"
