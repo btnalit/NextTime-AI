@@ -1826,7 +1826,10 @@ const AGENT_CHOSEN_HEADERS = {
 };
 
 describe('createProxyServer — R-30 outbound narrowing per provider kind', () => {
-  async function setup(provider: (port: number) => ProviderConfig) {
+  async function setup(
+    provider: (port: number) => ProviderConfig,
+    claims: Partial<Record<string, unknown>> = {},
+  ) {
     const seen: SeenUpstreamRequest[] = [];
     const upstream = startCapturingUpstream(seen);
     const upstreamPort = await listen(upstream);
@@ -1846,7 +1849,7 @@ describe('createProxyServer — R-30 outbound narrowing per provider kind', () =
     });
     const proxyPort = await listen(proxy);
     cleanup.push(() => closeServer(proxy));
-    const token = await signHandle(privateKey);
+    const token = await signHandle(privateKey, claims);
     return { seen, logLines, proxyPort, token };
   }
 
@@ -1983,7 +1986,7 @@ describe('createProxyServer — R-30 outbound narrowing per provider kind', () =
     });
   });
 
-  it('a normal request with client-side tools only is forwarded byte-for-byte, and nothing is logged as stripped', async () => {
+  it('a normal request with client-side tools only is forwarded as the object checked, re-serialized, and nothing is logged as stripped', async () => {
     const cases: Array<{
       provider: (port: number) => ProviderConfig;
       path: string;
@@ -1994,7 +1997,7 @@ describe('createProxyServer — R-30 outbound narrowing per provider kind', () =
         provider: (port) => ({ ...openAiProvider(port), api: 'openai-responses' }),
         path: '/p/v1/responses',
         headers: {},
-        // Odd spacing on purpose: re-serializing would change these bytes.
+        // Odd spacing on purpose: what goes upstream is the parsed object, re-serialized (M1).
         body: '{ "model":"gpt-example",  "input":"hi", "tools":[{"type":"function","name":"read","parameters":{}}] }',
       },
       {
@@ -2024,9 +2027,116 @@ describe('createProxyServer — R-30 outbound narrowing per provider kind', () =
         body: testCase.body,
       });
       expect(res.status).toBe(200);
-      expect(seen[0]?.body.toString('utf8')).toBe(testCase.body);
+      expect(seen[0]?.body.toString('utf8')).toBe(JSON.stringify(JSON.parse(testCase.body)));
       expect(narrowedLines(logLines)).toEqual([]);
     }
+  });
+
+  describe('M1: the provider runs the model that was checked, and no other (review #501 on #1693)', () => {
+    const fallbackProvider = (port: number): ProviderConfig => ({
+      ...anthropicProvider(port),
+      models: [{ id: 'm-allowed' }, { id: 'm-other' }],
+    });
+    const ONLY_ALLOWED = { mdl: ['p/m-allowed'] };
+    const anthropicHeaders = (token: string, beta?: string): Record<string, string> => ({
+      'x-api-key': token,
+      'content-type': 'application/json',
+      'anthropic-version': '2023-06-01',
+      ...(beta ? { 'anthropic-beta': beta } : {}),
+    });
+
+    it.each([
+      ['a model the provider offers', 'm-other'],
+      ['a model the provider does not list', 'm-unlisted'],
+    ])(
+      'anthropic-messages: fallbacks to %s never reach the provider, nor does their beta',
+      async (_, fallback) => {
+        // The Handle allows `m-allowed` alone: a fallback would run a model it never allowed.
+        const { seen, logLines, proxyPort, token } = await setup(fallbackProvider, ONLY_ALLOWED);
+        const res = await rawRequest({
+          port: proxyPort,
+          method: 'POST',
+          path: '/p/v1/messages',
+          headers: anthropicHeaders(
+            token,
+            'fine-grained-tool-streaming-2025-05-14,server-side-fallback-2026-07-01',
+          ),
+          body: JSON.stringify({
+            model: 'm-allowed',
+            max_tokens: 8,
+            messages: [{ role: 'user', content: 'hi' }],
+            fallbacks: [{ model: fallback }],
+          }),
+        });
+        expect(res.status).toBe(200);
+        expect(seen).toHaveLength(1);
+        expect(seen[0]?.headers['anthropic-beta']).toBe('fine-grained-tool-streaming-2025-05-14');
+        expect(JSON.parse(seen[0]?.body.toString('utf8') ?? '{}')).toEqual({
+          model: 'm-allowed',
+          max_tokens: 8,
+          messages: [{ role: 'user', content: 'hi' }],
+        });
+        expect(narrowedLines(logLines)[0]).toMatchObject({
+          model: 'm-allowed',
+          strippedParams: ['fallbacks'],
+          droppedBetas: ['server-side-fallback-2026-07-01'],
+        });
+      },
+    );
+
+    it.each([
+      ['openai-completions', '/p/v1/chat/completions', { messages: [] }],
+      ['openai-responses', '/p/v1/responses', { input: 'hi' }],
+    ] as const)(
+      '%s: a router fallback list (models) never reaches the provider',
+      async (api, path, rest) => {
+        const { seen, logLines, proxyPort, token } = await setup((port) => ({
+          ...openAiProvider(port),
+          api,
+        }));
+        const res = await rawRequest({
+          port: proxyPort,
+          method: 'POST',
+          path,
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model: 'gpt-example',
+            ...rest,
+            models: ['gpt-example', 'gpt-unlisted'],
+            route: 'fallback',
+          }),
+        });
+        expect(res.status).toBe(200);
+        const forwarded = JSON.parse(seen[0]?.body.toString('utf8') ?? '{}') as Record<
+          string,
+          unknown
+        >;
+        expect(forwarded.models).toBeUndefined();
+        expect(forwarded.model).toBe('gpt-example');
+        expect(narrowedLines(logLines)[0]).toMatchObject({ strippedParams: ['models'] });
+      },
+    );
+
+    it('a key written twice reaches the provider once, as the value that was checked', async () => {
+      const { seen, proxyPort, token } = await setup(fallbackProvider, ONLY_ALLOWED);
+      // JSON.parse keeps the last `model` (checked, allowed); a parser that kept the first would
+      // run the other one if these bytes went upstream as they are.
+      const body =
+        '{"model":"m-other","model":"m-allowed","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}';
+      const res = await rawRequest({
+        port: proxyPort,
+        method: 'POST',
+        path: '/p/v1/messages',
+        headers: anthropicHeaders(token),
+        body,
+      });
+      expect(res.status).toBe(200);
+      const forwarded = seen[0]?.body.toString('utf8') ?? '';
+      expect(forwarded).not.toContain('m-other');
+      expect(forwarded).toBe(
+        '{"model":"m-allowed","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}',
+      );
+    });
   });
 
   it('refuses an upstream redirect (502) instead of resending the real key to the named host', async () => {

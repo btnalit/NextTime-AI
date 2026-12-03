@@ -233,7 +233,7 @@ function respondModelsList(
 }
 
 interface ParsedRequestBody {
-  /** The exact bytes to forward upstream — identical to the inbound body unless mutated below. */
+  /** The bytes to forward upstream: the object checked below, re-serialized. */
   readonly outboundBody: Buffer;
   readonly modelId: string;
   /** R-30: what `stripProviderServerTools` removed (both lists empty = nothing). */
@@ -251,9 +251,15 @@ export class InvalidRequestBodyError extends Error {
  *  action route per provider (see `ACTION_PATH_BY_API`); an empty body, non-JSON content, a
  *  non-object body, or a missing/empty `model` field all throw `InvalidRequestBodyError` (400),
  *  never silently pass through to upstream. Applies the two deliberate mutations once the body is
- *  known-valid: provider-side tools are removed (R-30, outbound-policy.ts), and for
- *  `openai-completions` with `stream: true`, `stream_options.include_usage = true` is forced. A
- *  body neither touches is forwarded as the original bytes. */
+ *  known-valid: provider-side tools and model switches are removed (R-30 and M1,
+ *  outbound-policy.ts), and for `openai-completions` with `stream: true`,
+ *  `stream_options.include_usage = true` is forced.
+ *
+ *  What goes upstream is always the parsed object, re-serialized — never the inbound bytes (M1,
+ *  review #501 on #1693). `JSON.parse` keeps the last of a key written twice; a provider whose
+ *  parser keeps the first would otherwise run the `model` (or tool `type`) this proxy never
+ *  checked. Re-serializing keeps every key in order and every value; a number past 2^53 loses
+ *  precision, which no request parameter this proxy forwards carries. */
 function parseAndMaybeMutateBody(raw: Buffer, provider: ProviderConfig): ParsedRequestBody {
   let parsed: unknown;
   try {
@@ -272,7 +278,6 @@ function parseAndMaybeMutateBody(raw: Buffer, provider: ProviderConfig): ParsedR
   }
   const isStreaming = obj.stream === true;
   const stripped = stripProviderServerTools(provider.api, obj);
-  const strippedAny = stripped.strippedTools.length > 0 || stripped.strippedParams.length > 0;
 
   // R-10: Chat Completions only. The Responses API reports usage in its terminal stream event
   // unasked, and its `stream_options` has no `include_usage` (official reference: only
@@ -284,14 +289,9 @@ function parseAndMaybeMutateBody(raw: Buffer, provider: ProviderConfig): ParsedR
         ? (obj.stream_options as Record<string, unknown>)
         : {};
     obj.stream_options = { ...existingStreamOptions, include_usage: true };
-    return { outboundBody: Buffer.from(JSON.stringify(obj), 'utf8'), modelId, stripped };
   }
 
-  return {
-    outboundBody: strippedAny ? Buffer.from(JSON.stringify(obj), 'utf8') : raw,
-    modelId,
-    stripped,
-  };
+  return { outboundBody: Buffer.from(JSON.stringify(obj), 'utf8'), modelId, stripped };
 }
 
 export interface ProxyServerOptions {
@@ -795,7 +795,8 @@ export function createProxyServer(options: ProxyServerOptions): http.Server {
       outboundHeaders.set('content-length', String(outboundBody.length));
     }
     // R-30: the trail for a narrowed request — which provider-side tools, parameters and beta
-    // values this agent asked for and the provider never saw (outbound-policy.ts).
+    // values this agent asked for and the provider never saw (outbound-policy.ts); since M1 also
+    // the parameters that would run another model than the one checked (`fallbacks`, `models`).
     if (
       stripped.strippedTools.length > 0 ||
       stripped.strippedParams.length > 0 ||
@@ -804,7 +805,7 @@ export function createProxyServer(options: ProxyServerOptions): http.Server {
       log(
         JSON.stringify({
           level: 'warn',
-          msg: 'llm-proxy: provider-side tools stripped from the request (tool types, parameters or beta values that would reach the network from the provider, outside egress-proxy)',
+          msg: 'llm-proxy: provider-side tools stripped from the request (tool types, parameters or beta values that would reach the network from the provider, outside egress-proxy, or run a model other than the one checked)',
           correlationId,
           provider: providerName,
           model: modelId,

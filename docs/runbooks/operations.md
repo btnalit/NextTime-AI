@@ -517,6 +517,9 @@ bearer Handle 用的是铸时的列表，升级前签的 Handle 没有 `mdl`、�
 每个 Handle 都带着整张列表，所以列表写成 JSON 不能超过 6 KiB（`HANDLE_MODELS_CLAIM_MAX_BYTES`，约一百个模型）：
 所有者的 `set_agent_policy` 回 400，平台的 `create_workspace` / `set_allowed_models` 回 409 `allowed_models_too_large`。
 再长的列表会让 Handle 超出 Node 默认的请求头上限，带它的每个请求都在处理之前被回 431，审计和用量里都没有记录。
+llm-proxy 只查 `model`，所以请求体里让供应商换模型的字段一律剥掉：Anthropic 的 `fallbacks` 和
+`server-side-fallback-2026-07-01` beta，OpenAI 兼容路由的 `models`。剥掉时记的是 R-30 那行 warn，
+`strippedParams` 里写着这个字段。转发上游的一律是检查过的对象重新序列化：同一个键写两次时，上游只看到检查过的那个值。
 
 **遗留 161（慢客户端与中途断开）**：llm-proxy 始终按上游自己的速度把回答读完，不会因为客户端慢而暂停，也不会因为
 客户端走了而中止。客户端还没取走的部分放在这个请求自己的缓冲里，缓冲有上限。

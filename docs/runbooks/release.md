@@ -1160,6 +1160,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   - **拒绝的记录**：每次拒绝都先记一条 `refused` 用量，0 token、0 费用，scope 为 `workspace_allowed_models`。内核收下这条记录（最多等 5 s）之后，llm-proxy 才回 403，送达超时的处理与预算拒绝相同。
   - **对运行的影响**：Worker 的调用全部这样被拒时，Task 失败 `model_refused`，它所在的 GoalRun 暂停 `model_refused`。入口 Turn 只看预算拒绝，「预算用完」的系统消息不会因为模型被拒而出现。
   - **Handle 重铸**：工作区策略改动后，入口 Handle 在下一轮重铸，这一点原来就按策略的 `updated_at` 比较。管理智能体缓存的 Handle 在允许列表变了之后重铸。
+  - **不换模型**：请求体里让供应商换模型的字段一律剥掉并记 warn：Anthropic 的 `fallbacks`（连同它的 beta）、OpenAI 兼容路由的 `models`，pi 都不发。转发上游的是检查过的对象重新序列化，不再是原字节。
 - **生效时机**：收紧允许列表只对之后铸的 Handle 生效。
   - 已经在跑的 Worker 和入口容器用的是铸 Handle 时的列表。MCP 会话与 service 的 bearer Handle 也一样，它们最长分别有效 30 天和 365 天。
   - **升级前签的 Handle 没有 `mdl`，在撤销或过期之前不受限。** 限制了模型的工作区，升级后在 `list_handles` 里撤销长期的 service / MCP Handle 并重签。
@@ -1169,6 +1170,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **回滚**（见 §6 一行）：llm-proxy 与内核一起回退，不能只回退内核。上一版内核不认这个 scope，会让这条记录重试最多一天后丢弃。
   - 默认保留 schema 与 `refused` 行。上一版的 `sessionRefusedOnly` 把这些行也算进「只被拒」，所以回滚前这样失败的会话照旧判 `model_refused`。
   - 要连 schema 一起撤，按 0004 文件头的步骤做：先删 `refusal_scope = 'workspace_allowed_models'` 的行，再加回 0003 的约束。
+  - 升级期间在限制了模型的工作区签的 service / MCP Handle 带 `mdl`，上一版不认，回滚后回 401，要重签。
 - 下一次主机升级的提示要带上本节。
 
 ## 4. Hotfix 流程
