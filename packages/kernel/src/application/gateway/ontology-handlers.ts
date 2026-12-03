@@ -1,8 +1,10 @@
 import { NAME_MAX_LENGTH, OntologyDefinitionSchema } from '@nexttime/shared';
 import {
+  OntologyNameInvalidError,
   type OntologyTypeEntry,
   type OntologyVersionListItem,
   type OntologyVersionRow,
+  findNewOntologyNameProblems,
   findNewOntologyNamesOver,
   getType,
   listOntologyVersions,
@@ -133,6 +135,9 @@ export const proposeOntologyChangeHandler: CapabilityHandler = async (
         'a name the published ontology already declares keeps working',
       );
     }
+    // Legacy 938: and is visible text on one line — the rule every publish checks again.
+    const invalid = await findNewOntologyNameProblems(client, workspaceId, parsed.data);
+    if (invalid.length > 0) throw new OntologyNameInvalidError(invalid, 'change.');
   }
   const principalId = ctx?.principalId ?? (await currentPrincipalId(client));
   const row = await proposeOntologyChange(client, workspaceId, {

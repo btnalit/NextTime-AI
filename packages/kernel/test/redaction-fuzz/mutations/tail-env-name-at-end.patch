@@ -1,0 +1,12 @@
+diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
+--- a/packages/kernel/src/substrate/redaction/tail-check.ts
++++ b/packages/kernel/src/substrate/redaction/tail-check.ts
+@@ -221,7 +221,7 @@
+   const key = match[9];
+   if (key === undefined) {
+     const name = match[5] ?? '';
+-    return namesASecretInText(name) || endsWithASecretEnvName(match, name);
++    return namesASecretInText(name) || (endsWithASecretEnvName(match, name) && name !== name);
+   }
+   const last = LAST_NAME_IN_KEY.exec(key)?.[0];
+   return namesASecretInText(key) || (last !== undefined && namesASecretInText(last));

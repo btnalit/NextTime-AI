@@ -1,0 +1,12 @@
+diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
+--- a/packages/kernel/src/substrate/redaction/tail-check.ts
++++ b/packages/kernel/src/substrate/redaction/tail-check.ts
+@@ -224,7 +224,7 @@ function isSecretName(match: RegExpExecArray): boolean {
+     return namesASecretInText(name) || endsWithASecretEnvName(match, name);
+   }
+   const last = LAST_NAME_IN_KEY.exec(key)?.[0];
+-  return namesASecretInText(key) || (last !== undefined && namesASecretInText(last));
++  return last !== undefined && namesASecretInText(last);
+ }
+ 
+ /** The quotes around a name `NAME` matched: before it and after it, each `''` for none. */

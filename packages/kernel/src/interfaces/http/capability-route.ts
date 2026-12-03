@@ -127,12 +127,15 @@ import {
   OntologyDraftNotFoundError,
   OntologyLinkEndpointError,
   OntologyLinkEndpointOutsideRequiresError,
+  OntologyNameInvalidError,
   OntologyNamespaceConflictError,
   OntologyViolationError,
   PasswordChangeRequiredError,
   PrincipalNotFoundError,
   PrincipalOperationRefusedError,
+  RETIRED_API_KEY_MESSAGE,
   type ResolveCallerDeps,
+  RetiredApiKeyFormat,
   SourceIdentityConflictError,
   SourceNotFoundError,
   SupersedeIdentityMismatchError,
@@ -322,6 +325,10 @@ export function mapCapabilityError(err: unknown, capability = 'create_connection
     // a lost credential. Every other refusal stays the generic 401.
     if (err.cause instanceof SourceBindingRefused && err.cause.reason === 'unbound_source') {
       return { status: 401, code: UNBOUND_SOURCE_CODE, message: UNBOUND_SOURCE_MESSAGE };
+    }
+    // Legacy 906: a key minted before the `ntk_` prefix is told why, still as `unauthorized`.
+    if (err.cause instanceof RetiredApiKeyFormat) {
+      return { status: 401, code: 'unauthorized', message: RETIRED_API_KEY_MESSAGE };
     }
     return { status: 401, code: 'unauthorized', message: 'unauthorized' };
   }
@@ -798,6 +805,18 @@ export function mapCapabilityError(err: unknown, capability = 'create_connection
   // new ontology type's) longer than its cap — 400 with `details` (path, maxLength).
   if (err instanceof NameTooLongError) {
     return { status: 400, code: err.code, message: err.message, details: { ...err.details } };
+  }
+  // Legacy 938: a new ontology type or identity key name that is blank, carries an invisible or
+  // control character, or names an ObjectType `*` — `propose_ontology_change` and every publish
+  // (`publish_ontology_version`, a pack's or module's install). 400 with each path and its problem
+  // in `details`, never the name.
+  if (err instanceof OntologyNameInvalidError) {
+    return {
+      status: 400,
+      code: err.code,
+      message: err.message,
+      details: { problems: err.problems.map((p) => ({ ...p })) },
+    };
   }
   // S11 GO12 (I-Q4): an imported or announced target declaration refused — 400 with its own code
   // and `details` (reason, operation, path).

@@ -38,6 +38,7 @@ export type {
 } from './writer.js';
 
 export {
+  PERSON_ACTING_CONTEXT,
   SYSTEM_ACTING_CONTEXT,
   currentActingContext,
   runWithActingContext,

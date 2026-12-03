@@ -1,0 +1,164 @@
+# 控制台现状：页面清单与 web-e2e 覆盖
+
+> 本目录的第 1、2 节，说明见 [README.md](README.md)。这是**现状**，随代码更新：每批控制台改动合入后，前端侧把这里改成合入后的样子。
+>
+> 当前对应 `main` 提交 `3a0d431`（2026-11-29 UTC），`packages/web`。数字与表格都从代码读出，与代码冲突时以代码为准并修正本文。
+
+## 1. 现有页面与路由清单
+
+控制台是 React + Vite 单页应用，哈希路由、无路由库。三个文件定义了全部入口：`src/lib/router.ts`（路由与链接）、`src/lib/nav.ts`（三个导航组，也是面包屑的来源）、`src/routes.tsx`（路由到页面）。谁能打开哪页由 `src/lib/route-access.ts` 的 `ROUTE_REQUIRES` 决定，侧栏、站内链接和直接输入地址都读这张表。
+
+**角色口径**。工作区角色 5 个：所有者 owner、构建者 builder、运维 operator、成员 member、审计员 auditor。平台角色 2 个：管理员 admin、普通用户。下表的「审批人」指运维和所有者（`list_pending`、`approve` 的最低角色是 operator）。「全员」指工作区内任何角色。
+
+**侧栏可见性规则**（`components/shell/Sidebar.tsx`）：「使用」组人人可见；「治理」组对确认是成员角色的人整组隐藏；「平台」组只对平台管理员显示；组内单项再按 `ROUTE_REQUIRES` 过滤。窄于 960px 时侧栏换成顶栏加抽屉，内容相同。
+
+### 1.1 登录前与会话建立（不在导航里）
+
+| 页面 | 地址 | 做什么 | 主要接口 |
+| --- | --- | --- | --- |
+| 登录 | `/`、`#/login` | 密码登录，或用 API key 登录 | `POST /api/auth/login`、`GET /api/auth/me` |
+| 强制改密 | 无独立地址 | 临时密码首次登录后必须改密 | `POST /api/auth/password` |
+| 还没有工作区 | 无独立地址 | 已登录但没有任何成员资格时的说明页，可去我的账户或登出 | 无 |
+| 平台连不上 | 无独立地址 | 启动时读不到内核的提示与重试 | `GET /api/auth/me` |
+
+### 1.2 「使用」组（7 项）
+
+| 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
+| --- | --- | --- | --- | --- |
+| 对话 | `#/work/chats`、`#/work/chats/<id>` | 三栏：对话列表加会话。会话里有内联审批卡、目标卡、工具调用、模型选择；列表页顶部有「执行就绪」条 | 全员 | WebSocket：`subscribe_chat`、`send_chat_message`、`new_chat`、`get_chat_history`；HTTP：`list_chats`、`rename_chat`、`archive_chat`、`stop_agent`、`execution_readiness`、`approve`、`reject` |
+| 待我审批 | `#/work/approvals`、`#/work/approvals/<id>` | 动作审批队列，列表加详情；历史；「总是允许」 | 审批人 | `list_pending`、`get_action`、`approve`、`reject`、`list_action_requests`、`set_auto_approved_action_kind` |
+| 目标 | `#/work/goals`、`#/work/goals/<id>` | 目标列表；单个目标的计划、步骤、验收、预算、修订；确认、暂停、恢复、取消、修订计划 | 全员（成员只看自己的，所有者看全工作区） | `list_goals`、`get_goal`、`get_goal_revision`、`list_goal_unresolved_actions`、`confirm_goal`、`reject_goal`、`pause_goal`、`resume_goal`、`cancel_goal`、`end_goal`、`release_goal_hold`、`revise_goal`、`decide_plan_revision`、`approve_step_trial`、`confirm_goal_acceptance`、`reconcile_goal_action` |
+| 任务 | `#/work/tasks`、`#/work/tasks/<id>` | 自己的任务，列表加详情；工具调用、关联审批、取消 | 全员 | `list_tasks`、`get_task`、`get_task_tool_calls`、`cancel_task`、`list_action_requests` |
+| 图谱 | `#/work/graph`（查询参数 `objectId`、`q`、`type`、`at`、`types`） | 对象搜索与浏览、时间回溯、溯源抽屉、事实核实与冲突裁决、本体类型与版本发布 | 全员读；发布本体版本要构建者 | `list_types`、`search`、`state_at`、`get_object`、`explain`、`graph_overview`、`graph_freshness`、`list_facts`、`verify_fact`、`attest_fact`、`invalidate_fact`、`supersede_fact`、`list_conflicts`、`resolve_conflict`、`list_ontology_versions`、`publish_ontology_version` |
+| 我的智能体 | `#/me/agent` | 自己入口智能体的模型、能力排除清单、提示词、低风险自动批准；右侧「当前生效」。所有者可在页内切到别的成员 | 全员；切换成员只有所有者 | `get_agent_profile`、`set_agent_profile`、`get_agent_policy`、`list_models`、`list_skills`、`list_worker_definitions`、`execution_readiness`、`list_principals` |
+| 我的账户 | `#/me/account` | 单列 7 张卡片：显示名、密码、界面语言、我的工作区、接 Claude Code / MCP、会话凭证、绑定 API key。API key 会话下换成「设置密码以启用密码登录」 | 全员；签发自己的 Handle 只有所有者 | `PATCH /api/auth/me`、`POST /api/auth/password`、`POST /api/auth/claim`、`POST /api/auth/bind-api-key`；`issue_handle`、`list_handles`、`revoke_handle` |
+
+### 1.3 「治理」组（6 项加 1 个外链，作用于当前工作区）
+
+| 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
+| --- | --- | --- | --- | --- |
+| 成员与授权 | `#/govern/members` | 成员列表；按登录名加人、建服务凭证、改角色、轮换 API key、停用；服务账号的会话凭证 | 读：运维及以上；写：所有者 | `list_principals`、`add_member`、`create_principal`、`set_principal_role`、`rotate_api_key`、`disable_principal`、`issue_service_handle`、`list_handles`、`revoke_handle`、`lookup_users` |
+| 系统与授权 | `#/govern/systems`、`#/govern/systems/<门 id>`，参数 `complete`、`credential`；旧地址 `#/govern/access` 同页 | 每个已接入系统一张卡：健康、Operation、谁能用；「接入一个系统」向导；连接申请；待启用的平台实例；录入我的凭证；自接门的密钥轮换与换地址 | 页面全员可开；授权、接入、看连接申请队列：所有者；提申请、录入自己的凭证：成员及以上 | `execution_readiness`、`list_gatekeepers`、`get_gatekeeper`、`list_grants`、`grant_capability`、`revoke_capability`、`list_connection_requests`、`request_connection`、`cancel_connection_request`、`create_connection`、`list_available_gate_instances`、`enable_gate_instance`、`request_gate_instance_enable`、`mint_connection_secret`、`rotate_connection_secret`、`issue_gate_credential_token`、`propose_gate_address_change` |
+| 能力目录 | `#/govern/catalog/<标签>[/<条目>]` | 7 个标签，见 1.5 | 读：全员；提议与发布：构建者及以上；装能力包、审管理员提案：所有者 | 见 1.5 |
+| 评测 | `#/govern/evaluation/<suites\|drafts>[/<id>]` | 用例集与用例、试跑、月度评测预算、草稿评测、评测封存暂停的解除 | 读：所有人类角色；写：构建者及以上；解除封存：所有者 | `list_eval_suites`、`get_eval_suite`、`create_eval_suite`、`add_eval_case`、`edit_eval_case`、`start_eval_case_trial`、`get_eval_budget`、`list_draft_evaluations`、`start_draft_evaluation`、`list_eval_seal_holds`、`release_eval_seal_hold` |
+| 模型与配额 | `#/govern/models` | 可用模型（只读）、工作区的智能体策略上限、配额、审批策略 | 模型：全员；配额与策略读：运维及以上；写：所有者 | `list_models`、`get_agent_policy`、`set_agent_policy`、`list_quotas`、`set_quota`、`list_policies`、`set_policy` |
+| 审计 | `#/govern/audit`（参数 `nodeId`、`resourceType`、`resourceId`、`actionRequestId`） | 溯源、审批上下文、重建、审计流与导出 | 审计员、所有者；溯源全员可读 | `audit_query`、`explain`、`export_prov`、`reconstruct`、`get_action` |
+| 打开 Explorer（外链） | `/explorer/`，新标签页 | 第三方只读图谱界面，过渡用；只在构建了该包时显示 | 能看到治理组的角色 | 独立的只读接口，用控制台 Cookie |
+
+### 1.4 「平台」组（13 项，作用于全平台，只有平台管理员）
+
+| 导航名 | 地址 | 做什么 | 主要接口 |
+| --- | --- | --- | --- |
+| 概览 | `#/platform/overview` | 需要人处理的事项、运行与规模计数、服务健康、版本与更新提醒、开始使用清单、最近平台改动、近 30 天费用、验收残留横幅 | `platform_overview`、`platform_updates`、`list_workspaces` |
+| 工作区 | `#/platform/workspaces`（参数 `residue`、`create`） | 建工作区、改名、停用与启用、可用模型、委派所有者、清除 | `list_workspaces`、`create_workspace`、`update_workspace`、`set_workspace_status`、`set_allowed_models`、`add_membership`、`set_membership_role`、`purge_workspace`、`list_platform_models` |
+| 用户 | `#/platform/users` | 用户目录：建用户、停用、重置密码、个人预算、管理成员资格、合并、清理待激活用户 | `list_users`、`create_user`、`update_user`、`set_user_status`、`reset_user_password`、`set_user_budget`、`add_membership`、`set_membership_role`、`remove_membership`、`merge_user`、`purge_user` |
+| 集成 | `#/platform/integrations`、`#/platform/integrations/<门实例 id>`（参数 `tab`、`preset`） | 4 个标签：连接器目录、门实例、自己接入的门、外部运行时；「接入一个系统」向导 | `list_connectors`、`set_connector_mode`、`list_gate_instances`、`create_gate_instance`、`update_gate_instance`、`test_gate_instance`、`confirm_gate_manifest`、`issue_gate_host_token`、`suspend_self_connection`、`resume_self_connection`、`approve_gate_address_change`、`list_external_runtimes`、`revoke_external_runtime` |
+| 管理员智能体 | `#/platform/admin-agent[/<试验工作区 id>[/targets]]` | 管理员智能体在每个试验工作区能否启动及原因、目标工作区、会话、停止、打开管理员对话 | `get_admin_agent_status`、`set_admin_agent_targets`、`stop_admin_agent` |
+| 管理员提案 | `#/platform/admin-proposals[/<id>]`、`#/platform/admin-proposals/records[/<id>]` | 2 个标签：提案（平台部分的审阅、应用、驳回、撤回）、平台变更记录（含撤销） | `list_admin_proposals`、`preview_platform_segment`、`apply_platform_segment`、`reject_platform_segment`、`withdraw_admin_proposal`、`list_platform_change_segments`、`roll_back_platform_change_segment`、`export_admin_proposal_pack` |
+| 模块 | `#/platform/modules` | 部署自带的模块与版本、安装数、新工作区默认模块、额外能力包 | `list_modules`、`set_default_modules` |
+| 模型与供应商 | `#/platform/models`（参数 `new`、`provider`） | 供应商增删改、连通性测试、停用、密钥录入（只写不读）、默认模型 | `issue_llm_admin_token` 取短期令牌，再调 `/api/llm-admin/*` |
+| 平台设置 | `#/platform/settings` | 站点、智能体全局指令、默认值、环境管理员（只读） | `get_platform_settings`、`update_platform_settings` |
+| 运行层 | `#/platform/runtime` | 活动镜像与回滚、镜像清单、常驻容器与待重建、运行时版本漂移 | `runtime_inventory`、`list_runtime_images`、`set_active_runtime_image`、`rollback_runtime_image`、`roll_entry_containers`、`pi_drift` |
+| 运行状态 | `#/platform/status` | 服务健康、备份新鲜度、30 天用量、最近 50 条平台审计；30 秒自动刷新 | `platform_status` |
+| 平台审计 | `#/platform/audit` | 平台范围的审计流，按动作与执行者筛选 | `platform_audit_query`、`list_users` |
+| 验收残留 | `#/platform/residue` | 跨类别汇总测试留下的工作区、草稿定义、已退出容器；只读，链到各自的清理入口 | `list_workspaces`、`platform_draft_residue`、`runtime_inventory` |
+
+### 1.5 页内标签（现有的第二层）
+
+| 页面 | 标签 | 地址片段 | 主要接口 |
+| --- | --- | --- | --- |
+| 能力目录 | Operation | `operations` | `list_operations`、`publish_operation`、`deprecate_operation`、`update_operation_description` |
+| 能力目录 | Skill | `skills` | `list_skills`、`propose_skill`、`publish_skill`、`deprecate_skill`、`reject_draft` |
+| 能力目录 | 流程 | `procedures` | `list_procedures`、`propose_procedure`、`publish_procedure`、`deprecate_procedure` |
+| 能力目录 | Worker | `workers` | `list_worker_definitions`、`propose_worker_definition`、`publish_worker_definition`、`get_combination_candidates`、`propose_entry_template_upgrade` |
+| 能力目录 | 能力包 | `packs`（旧名 `modules` 仍可用） | `list_packs`、`preview_pack_install`、`install_pack` |
+| 能力目录 | 管理员提案（只给所有者） | `proposals` | `list_admin_proposal_segments`、`preview_admin_proposal_segment`、`apply_admin_proposal_segment`、`reject_admin_proposal_segment` |
+| 能力目录 | 安装历史 | `changes` | `list_change_segments`、`get_change_segment`、`preview_roll_back_change_segment`、`roll_back_change_segment` |
+| 评测 | 用例集、草稿评测 | `suites`、`drafts` | 见 1.3 |
+| 集成 | 连接器、门实例、自己接入的门、外部运行时 | `?tab=connectors\|instances\|self\|runtimes` | 见 1.4 |
+| 管理员提案（平台） | 提案、平台变更记录 | 路径段 `records` | 见 1.4 |
+
+### 1.6 体量最大的页面文件
+
+这几页改动风险最高；方案（第 5.3 节）建议先拆分、再搬入口。行数是 `wc -l` 的结果。
+
+| 文件 | 行数 | 说明 |
+| --- | --- | --- |
+| `components/CatalogPage.tsx` | 5094 | 7 个标签共用一个文件，另有 `components/catalog/` 下 58 个文件 |
+| `components/platform/PlatformIntegrationsPage.tsx` | 1463 | 4 个标签的界面都在这里 |
+| `components/systems/SystemsPage.tsx` | 1295 | 系统卡片、连接申请、待启用实例、向导入口挤在一页 |
+| `components/platform/PlatformRuntimePage.tsx` | 998 |  |
+| `components/platform/PlatformOverviewPage.tsx` | 966 |  |
+| `components/platform/PlatformModelsPage.tsx` | 945 |  |
+| `components/ApprovalQueuePage.tsx` | 778 | 审批行为所在，重构中不改逻辑 |
+| `components/AccountPage.tsx` | 659 | 设置页的主要来源 |
+
+## 2. web-e2e 覆盖矩阵
+
+每个路由的「页面在不在、排版变没变」都有门禁，主流程有旅程覆盖；缺的是设置类页面的行为、评测页的全部写操作，和 59 个写能力。
+
+套件在 `packages/web/e2e/`，由 `.github/workflows/e2e.yml` 在 CI 里起一套临时栈（智能体运行时是只会回显的假实现）跑。分四层：
+
+| 层 | 位置 | 守什么 |
+| --- | --- | --- |
+| 门禁 | `e2e/00-gates/` | `surfaces.ts` 列出每个静态路由，逐个在 1440、1280、768 三个宽度做截图比对、axe 无障碍、文案扫描；基线 111 张截图加两个 JSON 棘轮 |
+| 功能 spec | `e2e/*.spec.ts`（30 个） | 单页或单功能的行为 |
+| 旅程 | `e2e/journeys/`（① 到 ⑱，18 条） | 一个人从头到尾把一件事做完，写操作由真实内核答复 |
+| 韧性 | `e2e/resilience/`（2 个） | 内核重启、断网、切换工作区 |
+
+另有一份机器可核对的覆盖账本：`docs/contracts/capability-matrix.yaml`。它给每个能力记「控制台有没有入口」和「e2e 有没有经控制台调到」，web-e2e 跑完时由 `scripts/guards/capability-matrix.mjs` 核对。当前：243 个能力有控制台入口；其中有副作用的 129 个里，70 个被 e2e 走到，59 个豁免（遗留 657，只减不增）。
+
+### 2.1 关键流程
+
+| 流程 | 覆盖 | 由谁覆盖 | 缺口 |
+| --- | --- | --- | --- |
+| 登录 | 有 | `login.spec.ts`：首次登录强制改密、密码登录与登出、临时密码、5 次错误锁定；`explorer.spec.ts`：Cookie 与登出；API key 登录是多数 spec 的前置步骤 | API key 认领成密码账户、绑定 API key、「还没有工作区」页没有用例 |
+| 审批 | 有 | `approvals.spec.ts`（队列批准后对话卡片同步、按授权分队列、总是允许）、`approval-failure-reason.spec.ts`、旅程 ③（桌面与 768）、门禁里的待审批详情状态 | `reject` 没有经控制台走到；对话里的内联卡片只覆盖批准 |
+| 目标与步骤 | 读与主路径有 | `goals.spec.ts`、`goal-detail.spec.ts`（11 条，1440 与 390）、`chat-goal.spec.ts`、旅程 ⑪（确认、锁定与解除、修订计划，真实内核）、旅程 ⑯ | `goal-detail` 与 `chat-goal` 的读是浏览器内替身数据；`cancel_goal`、`end_goal`、`resume_goal`、`reject_goal`、`confirm_goal_acceptance`、`decide_plan_revision`、`approve_step_trial`、`reconcile_goal_action` 未走到 |
+| 管理员智能体提案 | 有 | 旅程 ⑨（试验工作区、目标、平台部分与工作区部分分别应用）、⑩（提议装能力包并撤销）、⑭（能力包的一生） | `reject_admin_proposal_segment`、`reject_platform_segment`、`withdraw_admin_proposal`、`roll_back_platform_change_segment`、`stop_admin_agent` 未走到 |
+| 凭据与门接入 | 有，最厚 | `gate-host.spec.ts`（建实例、录入共享凭证、测试连接）、`integrations.spec.ts`（11 条）、`connection-request-link.spec.ts`、旅程 ②、⑬（自接门、轮换密钥、暂停恢复、换地址）、⑦（供应商密钥）、⑰ | 成员「录入我的凭证」（`issue_gate_credential_token`）、`revoke_capability`、`delete_gate_instance`、`publish_manifest` 未走到 |
+| 用户设置 | 只有门禁 | 我的账户、我的智能体各有截图、axe、文案门禁；`governance.spec.ts` 有一条「我的智能体能加载模型列表」；`catalog.spec.ts` 断言新 Skill 出现在我的智能体；`nav-drawer.spec.ts` 用到英文界面 | 改显示名、在账户页改密码、签发与撤销自己的 Handle（`issue_handle`）、保存智能体配置（`set_agent_profile`）都没有用例。这是动设置页之前最该补的一块 |
+
+### 2.2 按页面
+
+「门禁」列指截图、axe、文案三道，所有页面都有，下表不再重复。
+
+| 页面 | 功能 spec | 旅程 | 没有被 e2e 走到的写操作 |
+| --- | --- | --- | --- |
+| 对话 | `chat`、`chat-goal`、`chat-agent-reconnecting`、`chat-model-refused`、`chat-turn-not-started` | ①、④ | `stop_agent`、`mark_turn_outcome` |
+| 待我审批 | `approvals`、`approval-failure-reason` | ③ | `reject` |
+| 目标 | `goals`、`goal-detail` | ⑪、⑯ | 见 2.1 |
+| 任务 | `tasks` | ① | `cancel_task` |
+| 图谱 | `graph`、`explorer` | ④ | `verify_fact`、`attest_fact`、`invalidate_fact`、`supersede_fact`、`resolve_conflict`、`publish_ontology_version` |
+| 我的智能体 | `governance`（仅加载） | ⑧（仅打开） | `set_agent_profile` |
+| 我的账户 | 无 | ⑧（仅打开） | `issue_handle`，以及全部 `/api/auth/*` 写操作 |
+| 成员与授权 | `governance` | ⑥、⑱ | 无 |
+| 系统与授权 | `governance`、`connection-request-link`、`integrations`、`gate-host` | ①、②、⑫、⑬、⑰ | `revoke_capability`、`issue_gate_credential_token`、`publish_manifest` |
+| 能力目录 | `catalog`、`entry-template`、`procedure-template`、`gate-absence`、`modules` | ⑨、⑩、⑫、⑭、⑮、⑯、⑰ | `reject_admin_proposal_segment`、`verify_change_segment` |
+| 评测 | 无 | ⑧（仅打开） | 全部 12 个：建用例集、加改退用例、试跑、草稿评测、解除封存等 |
+| 模型与配额 | `approvals`、`chat-model-refused`（间接） | ⑧（仅打开） | `set_agent_policy`、`set_policy`、`set_quota` |
+| 审计 | `audit`（5 条） | ④ | 只读页，无 |
+| 平台 · 概览 | `login`、`provider-health` | ⑤ | 只读页，无 |
+| 平台 · 工作区 | `workspaces`（7 条）、`modules` | ⑤、⑨ | `update_workspace`、`set_allowed_models`、`purge_workspace` |
+| 平台 · 用户 | `workspaces`（建用户）、`login`（打开） | ⑥、⑱ | `update_user`、`set_user_status`、`reset_user_password`、`set_user_budget`、`merge_user`、`purge_user` |
+| 平台 · 集成 | `integrations`、`gate-host` | ⑬ | `delete_gate_instance` |
+| 平台 · 管理员智能体 | 无 | ⑨、⑩ | `stop_admin_agent` |
+| 平台 · 管理员提案 | 无 | ⑨、⑩、⑭ | `reject_platform_segment`、`withdraw_admin_proposal`、`roll_back_platform_change_segment` |
+| 平台 · 模块 | `modules` | ⑭ | `set_default_modules` |
+| 平台 · 模型与供应商 | `default-model`、`provider-health` | ⑦ | 不在能力矩阵内（走 `/api/llm-admin/*`） |
+| 平台 · 平台设置 | `workspaces`（仅打开） | 无 | `update_platform_settings` |
+| 平台 · 运行层 | `runtime`（空态） | 无 | `set_active_runtime_image`、`rollback_runtime_image`、`roll_entry_containers` |
+| 平台 · 运行状态 | `status` | 无 | 只读页，无 |
+| 平台 · 平台审计 | `workspaces`（仅打开） | 无 | 只读页，无 |
+| 平台 · 验收残留 | 无 | ⑤ | 只读页，无 |
+| 外壳与导航 | `nav-drawer`、`route-chunk-reload` | ⑥、⑧，韧性两个 | 不适用 |
+
+### 2.3 与导航绑定的测试资产
+
+导航一改，下面这些会一起变，需要同一个 PR 里更新。
+
+- `e2e/00-gates/surfaces.ts`：路由清单按「使用 / 治理 / 平台」枚举，新增或改名的面要加进来。
+- 111 张截图基线：侧栏出现在每一张里，侧栏一改全部要重出。基线只能在 CI 的 Linux 上生成，流程在 `docs/runbooks/web-console.md`（手动触发 `e2e.yml`，`update_baselines=true`）。
+- 定位器：`nav-<路由名>`、`nav-section-use`、`nav-section-govern`、`nav-section-platform`、`nav-open`、`workspace-switcher`、`role-badge`、`ws-status`、`sign-out`、`forget-key` 被多个 spec 和 `journeys/helpers.ts` 使用。
+- 旅程 ⑧：逐角色打开「使用」和「治理」里看得到的每一页，断言零 403、没有死路。分组名和可见性一变它就要改，它也是新结构最好的回归网。
+- 单元测试：`Sidebar.test.tsx`（817 行）、`AppShell.test.tsx`、`routes.default-landing.test.ts`、`role-gating.guard.test.ts`、`narrow-tables.guard.test.ts`。

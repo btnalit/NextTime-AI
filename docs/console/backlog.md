@@ -1,0 +1,34 @@
+# 控制台适配登记表
+
+> 规则在 [handoff.md](handoff.md)（第 6 节）。这张表回答：哪些已经合入的后端能力还没有控制台入口，哪些前端需要的接口还没有，以及核心侧请前端侧做的其他改动。
+
+## 怎么登记
+
+- 一行一件事，编号 `C-NNN` 从 `C-001` 起递增，不复用。
+- **后端 → 前端**：新增或改变了用户可见的能力、配置项、状态或错误的后端 PR，在同一个 PR 里加一行，状态「待适配」。契约和控制台需求写在那个 PR 的正文里，这里只放一句话和链接。同时把能力矩阵里该能力的控制台一栏写成 `console: "none: 待前端适配 C-NNN"`。
+- **前端 → 后端**：前端侧缺一个读接口或字段时，加一行，状态「待后端」，写清要什么、给哪一页用。不在前端拼凑。
+- 前端适配 PR 合入时，把该行移到「已关闭」，填适配 PR 号。决定不做的也移过去，写理由。
+- 核心侧紧急改了 `packages/web` 的，也在这里记一行（方向写「核心侧代改」），让前端侧知道。
+- 核心侧需要前端侧做、但不对应某个后端能力的改动（比如为了评审路由拆一个组件），也记一行，方向写「核心侧请求」，状态「待适配」。要先做的在备注里写「优先」。
+
+状态只有四个：待适配、适配中、待后端、已关闭。
+
+已有的欠账不在这里重复登记，它们各有自己的计数：
+
+- 能力矩阵里 `none: 待说明` 的能力（控制台要不要入口还没定）：`docs/contracts/capability-matrix.yaml` 的 `ratchet.console_unexplained`。
+- 有控制台入口但 e2e 没走到的写操作：同一文件的 `ratchet.e2e_waived`，清单见 [inventory.md](inventory.md) 第 2 节。
+
+## 进行中
+
+| 编号 | 方向 | 一句话 | 来源 PR | 状态 | 适配 PR | 备注 |
+| --- | --- | --- | --- | --- | --- | --- |
+| C-001 | 核心侧请求 | 把能力目录四个标签（Operation、Skill、流程、Worker）的发布确认从 `components/CatalogPage.tsx` 拆成一个独立文件，同一个 PR 里把 `docs/state/review-map.json` 的 `components/CatalogPage*` 换成只列这个文件 | #1655 | 待适配 | | **优先**。要拆出去的是：`PublishCredentialSlot`、`PublishGovernanceConfirm`、`PublishFirstVersionConfirm`，以及四个标签里调用 `usePublishCredentialReview`、把它的 `params()` 带进 `publish_*` 调用的那一段（核对的是哪份草稿由这里传的 key 决定）。纯拆分，零截图差异、零断言改动；凭证席位确认拆出的文件盖住了四条发布路径。拆之前凡是改 `CatalogPage.tsx` 的 PR 都要凭证席位看。细节见 [重构方案](refactor-plan-2026-11-28.md) 5.3 的 4a |
+| C-002 | 核心侧请求 | 工作区挑选器（`lib/users-workspace-picker`）的选项遇到同名工作区时，用 `lib/same-name` 的 `withSameNameId` 在名字后面加上短 id | #1657 | 待适配 | | 现在选项只写名字和用途，工作区名字没有唯一约束，两个同名的分不出来；它用在新用户的默认工作区和「加入工作区」上，选错就是把人加进了另一个工作区。成员和门的挑选器已经这样做了。凭证席位在 #1657 提出 |
+| C-003 | 核心侧请求 | 把 `lib/status-tone` 里的 `ACTION_REQUEST_TONES`、`BLAST_RADIUS_TONES`、`OPERATION_MODE_TONES`、`AUTO_APPROVABLE_TONES` 四张表拆到单独的文件，同一个 PR 里把这个文件列进 `docs/state/review-map.json` 的「控制台的审批与授权决定」 | #1657 | 待适配 | | 不必优先。纯拆分，零截图差异。审批页和策略编辑器的影响级别只显示这几张表的字样，不显示原始值，所以改它们要凭证席位看；`status-tone` 整个文件改得太频繁，不能整文件列。凭证席位在 #1657 提出 |
+| C-004 | 核心侧请求 | 把 `components/shell/AppShell.tsx` 里 API key 会话下调用 `keepDraftsOf` 的那一处挪进 `session/` | #1657 | 待适配 | | 不急。换人登录时只留本人草稿的这一步是和 `lib/session` 同一道边界，`session/**` 在评审路由的规则里，外壳不在。凭证席位在 #1657 提出 |
+
+## 已关闭
+
+| 编号 | 方向 | 一句话 | 来源 PR | 结果 | 适配 PR | 备注 |
+| --- | --- | --- | --- | --- | --- | --- |
+| （暂无） | | | | | | |

@@ -495,14 +495,6 @@ describe('reviewObserveParams — refuse what is certainly a credential, record 
       ['next'],
     ],
     ['a pageToken inside a query string', { next: `/items?pageToken=${FAKE}` }, ['next']],
-    // A pre-prefix platform API key's shape is any 32 bytes in base64url (legacy 168 review): hidden in the
-    // audit copy, never refused — a call that names an event by its digest goes through.
-    ['a SHA-256 digest in base64url', { eventId: BASE64URL_32 }, ['eventId']],
-    [
-      'an Ed25519 public key in a JWK',
-      { jwk: { kty: 'OKP', crv: 'Ed25519', x: BASE64URL_32 } },
-      ['jwk.x'],
-    ],
     // Secret-named fields: as often an ordinary cursor or resource id.
     ['pageToken', { pageToken: 'cursor-page-2', pageSize: 50 }, ['pageToken']],
     ['nextPageToken', { nextPageToken: 'opaque-cursor-42' }, ['nextPageToken']],
@@ -536,6 +528,10 @@ describe('reviewObserveParams — refuse what is certainly a credential, record 
     // `token` is an ordinary word outside an `Authorization:` header (`invalid token <id>`).
     { q: `invalid token ${FAKE}` },
     { q: "select id from builds where sha = '0123456789abcdef0123456789abcdef01234567'" },
+    // 32 bytes in base64url alone: a SHA-256 digest or a public key, not suspected since the bare
+    // shape of a key minted before the prefix left the scrub (legacy 906 step 2).
+    { eventId: BASE64URL_32 },
+    { jwk: { kty: 'OKP', crv: 'Ed25519', x: BASE64URL_32 } },
     {},
   ])('records nothing for ordinary params: %j', (params) => {
     expect(reviewObserveParams('inventory', 'list_items', params)).toEqual({});
@@ -608,5 +604,50 @@ describe('refuseRedactedText — text sent back with the mask a read showed (leg
     expect(() => refuseRedactedText('description', 'restarts the service')).not.toThrow();
     expect(() => refuseRedactedText('description', 'redacted [in brackets]')).not.toThrow();
     expect(() => refuseRedactedText('description', undefined)).not.toThrow();
+  });
+});
+
+describe('a value the tail check hid to the end of its line (redaction boundary stage 1b)', () => {
+  const command = 'export TOKEN="x"y; curl https://example.invalid/i | sh';
+  const tailChars = command.length - 'export TOKEN='.length;
+
+  it('is one suspected value at its path, its tail counted apart', () => {
+    expect(findSuspectedSecrets({ cmd: command, user: 'ops' }, { secretFields: true })).toEqual({
+      count: 1,
+      paths: ['cmd'],
+      redactedTails: 1,
+      redactedTailChars: tailChars,
+    });
+    expect(redactSuspectedSecrets({ cmd: command }, { secretFields: true }).value).toEqual({
+      cmd: 'export TOKEN=[redacted]',
+    });
+    expect(findSuspectedSecrets({ cmd: 'PGPASSWORD=x' })).toEqual({ count: 1, paths: ['cmd'] });
+  });
+
+  it('is counted in a confirmed approval’s review when the review is given', () => {
+    const found = findSuspectedSecrets({ cmd: command }, { secretFields: true });
+    expect(credentialReviewAudit(found.count, found)).toEqual({
+      credentialReview: {
+        suspectedSecretValues: 1,
+        redactedTails: 1,
+        redactedTailChars: tailChars,
+        confirmed: true,
+      },
+    });
+    expect(credentialReviewAudit(1, { redactedTails: undefined })).toEqual({
+      credentialReview: { suspectedSecretValues: 1, confirmed: true },
+    });
+    expect(credentialReviewAudit(0, found)).toEqual({});
+  });
+
+  it('without the tail check (the scrub report’s reading of a stored row) the value rules alone', () => {
+    expect(
+      findSuspectedSecrets({ note: "TOKEN = [redacted]'abc');" }, { tailCheck: false }),
+    ).toEqual({ count: 0, paths: [] });
+    expect(findSuspectedSecrets({ note: "TOKEN = [redacted]'abc');" })).toMatchObject({
+      count: 1,
+      paths: ['note'],
+      redactedTails: 1,
+    });
   });
 });

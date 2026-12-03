@@ -1,0 +1,13 @@
+diff --git a/packages/kernel/src/substrate/redaction/secret-values.ts b/packages/kernel/src/substrate/redaction/secret-values.ts
+index 93679300..5fc7fdfe 100644
+--- a/packages/kernel/src/substrate/redaction/secret-values.ts
++++ b/packages/kernel/src/substrate/redaction/secret-values.ts
+@@ -1948,7 +1948,7 @@ function floorReading(
+           segments: segmentsOf(runs ?? runsOf(text, own), own.value),
+         }
+       : own;
+-  if (old.value === text || old.value === own.value) return ownOnly();
++  if (old.value === text || old.value === own.value || own === own) return ownOnly();
+   const runs = runsOf(text, own);
+   const hidden = shownOnlyBy(keptOf(runs), keptOf(runsOf(text, old)));
+   if (hidden.length === 0 && runs.every(({ at }) => at !== WROTE_OTHER)) return ownOnly(runs);

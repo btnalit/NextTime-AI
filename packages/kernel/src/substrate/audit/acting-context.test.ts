@@ -13,7 +13,8 @@ import {
 /**
  * substrate/audit/acting-context (batch D3, migration core 0054): the context `writeAudit` takes
  * `acting_through` / `acting_session_id` from — open for exactly the call that set it — and the
- * rule that only dispatch, the background services and the approval drainer set one.
+ * rule that only dispatch, the background services, the approval drainer and the console's sign-in
+ * and identity routes (legacy 977) set one.
  */
 
 const KERNEL_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -84,12 +85,16 @@ describe('who sets an acting context (guard)', () => {
   const ALLOWED = new Set([
     'substrate/audit/acting-context.ts',
     'substrate/audit/index.ts',
+    // Re-exports it, as substrate/audit/index.ts does, for auth-routes (interfaces may not import
+    // substrate, .dependency-cruiser.cjs); opens none.
+    'application/gateway/index.ts',
     'application/gateway/dispatch.ts',
     'governance/approval/drainer.ts',
     'index.ts',
+    'interfaces/http/auth-routes.ts',
   ]);
 
-  it('no handler opens one: only dispatch, the background services and the approval drainer', () => {
+  it('no handler opens one: only dispatch, the background services, the approval drainer and the sign-in and identity routes', () => {
     const files = execFileSync('git', ['ls-files', '*.ts'], { cwd: KERNEL_SRC, encoding: 'utf8' })
       .split('\n')
       .filter((file) => file !== '' && !file.endsWith('.test.ts'));
@@ -102,5 +107,23 @@ describe('who sets an acting context (guard)', () => {
         ),
     );
     expect(offenders).toEqual([]);
+  });
+
+  // Legacy 977: the sign-in and identity routes register every route through `personRoutes`, never
+  // on the Fastify instance itself, so none of them writes its audit rows outside the person's.
+  // The instance is named in three places only — the parameter, `personRoutes(server)` and the
+  // `onRequest` hook — so a route on it under another name (`const s = server`) or in a plugin
+  // (`server.register`) fails here too (review #493 on #1645).
+  it('the sign-in and identity routes register every route inside the person’s context', () => {
+    const source = readFileSync(path.join(KERNEL_SRC, 'interfaces/http/auth-routes.ts'), 'utf8');
+    expect(source).toMatch(/const app = personRoutes\(server\);/);
+    const rest = source
+      .replace('registerAuthRoutes(server: FastifyInstance,', '')
+      .replace('personRoutes(server)', '')
+      .replace("server.addHook('onRequest',", '');
+    expect(rest.match(/\bserver\b.{0,24}/g)).toBeNull();
+    expect(source.match(/\bapp\.(get|post|patch)\('\/api\/auth\//g)?.length).toBeGreaterThanOrEqual(
+      7,
+    );
   });
 });

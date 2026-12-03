@@ -4,7 +4,7 @@ import type { PoolClient } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import type { PoolLike } from '../../adapters/db/pool.js';
 import { HANDLE_SIGNING_ALG } from '../../governance/capability/keys.js';
-import { hashApiKey } from './auth.js';
+import { RetiredApiKeyFormat, generateApiKey, hashApiKey } from './auth.js';
 import { UnauthorizedError, resolveCaller } from './resolve-caller.js';
 
 /**
@@ -135,7 +135,7 @@ describe('resolveCaller — Authorization header parsing', () => {
 
 describe('resolveCaller — human channel (API key)', () => {
   it('resolves a known API key to {channel:"human", ...}', async () => {
-    const apiKey = 'test-api-key-1';
+    const apiKey = generateApiKey();
     const { pool } = createFakePool({
       principals: [
         {
@@ -159,6 +159,37 @@ describe('resolveCaller — human channel (API key)', () => {
     // Legacy 712: the hash the key matched, for the Handle-issuing re-check — never the key.
     expect(caller.apiKeyHash).toBe(hashApiKey(apiKey));
     expect(JSON.stringify(caller)).not.toContain(apiKey);
+  });
+  it('a key minted before the ntk_ prefix is not looked up, though its hash is registered → UnauthorizedError (legacy 906)', async () => {
+    const oldKey = generateApiKey().slice('ntk_'.length);
+    const { publicKey } = await generateKeyPair(HANDLE_SIGNING_ALG, {
+      crv: 'Ed25519',
+      extractable: true,
+    });
+    const { pool, query } = createFakePool({
+      principals: [
+        {
+          workspace_id: 'ws1',
+          id: 'p-old',
+          kind: 'service',
+          role: 'member',
+          display_name: 'Old integration',
+          api_key_hash: hashApiKey(oldKey),
+        },
+      ],
+    });
+
+    const refused = await resolveCaller(`Bearer ${oldKey}`, {
+      pool,
+      loadHandlePublicKey: async () => publicKey,
+    }).catch((err: unknown) => err);
+    expect(refused).toBeInstanceOf(UnauthorizedError);
+    expect((refused as UnauthorizedError).cause).toBeInstanceOf(RetiredApiKeyFormat);
+    expect(
+      query.mock.calls.some(([text]) =>
+        String(text).trim().startsWith('select p.workspace_id, p.id, p.kind, p.role'),
+      ),
+    ).toBe(false);
   });
 });
 
@@ -200,12 +231,12 @@ describe('resolveCaller — handle channel fallthrough', () => {
     });
     const { pool } = createFakePool({ principals: [] });
 
-    await expect(
-      resolveCaller('Bearer not-a-real-key-or-handle', {
-        pool,
-        loadHandlePublicKey: async () => publicKey,
-      }),
-    ).rejects.toThrow(UnauthorizedError);
+    const refused = await resolveCaller('Bearer not-a-real-key-or-handle', {
+      pool,
+      loadHandlePublicKey: async () => publicKey,
+    }).catch((err: unknown) => err);
+    expect(refused).toBeInstanceOf(UnauthorizedError);
+    expect((refused as UnauthorizedError).cause).not.toBeInstanceOf(RetiredApiKeyFormat);
   });
 
   it('a revoked Handle → UnauthorizedError (401)', async () => {

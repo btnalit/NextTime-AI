@@ -1,0 +1,41 @@
+{
+  "note": "Per format, on CI's sample (2000 rows, seeds 7,8): the rows where this checkout's whole reading shows a value's character, and how many it shows. Written by run.mjs --write-corpus-baseline (compared with v0.70.1); a change may only lower it.",
+  "formats": {
+    "formats/env": {
+      "rowsShowing": 0,
+      "shownChars": 0
+    },
+    "formats/yaml": {
+      "rowsShowing": 0,
+      "shownChars": 0
+    },
+    "formats/ini": {
+      "rowsShowing": 0,
+      "shownChars": 0
+    },
+    "formats/json": {
+      "rowsShowing": 0,
+      "shownChars": 0
+    },
+    "formats/json-in-string": {
+      "rowsShowing": 0,
+      "shownChars": 0
+    },
+    "formats/shell": {
+      "rowsShowing": 0,
+      "shownChars": 0
+    },
+    "formats/arrow": {
+      "rowsShowing": 0,
+      "shownChars": 0
+    },
+    "formats/field-names": {
+      "rowsShowing": 0,
+      "shownChars": 0
+    },
+    "formats/key-spellings": {
+      "rowsShowing": 0,
+      "shownChars": 0
+    }
+  }
+}

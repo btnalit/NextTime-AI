@@ -1,0 +1,13 @@
+diff --git a/packages/kernel/src/governance/redaction/secret-stream.ts b/packages/kernel/src/governance/redaction/secret-stream.ts
+index d7b2ba22..636e0f94 100644
+--- a/packages/kernel/src/governance/redaction/secret-stream.ts
++++ b/packages/kernel/src/governance/redaction/secret-stream.ts
+@@ -442,7 +442,7 @@ export function createSecretStreamScrubber(): SecretStreamScrubber {
+     }
+     const out = composeTo(false);
+     if (held.length + steps.masker.held + steps.againMasker.held > STREAM_HOLD_MAX_CHARS) {
+-      const piece = said(out + REDACTED, 1);
++      const piece = said(out + held, 0);
+       restart();
+       dropping = true;
+       return piece;

@@ -1,0 +1,15 @@
+diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
+--- a/packages/kernel/src/substrate/redaction/tail-check.ts
++++ b/packages/kernel/src/substrate/redaction/tail-check.ts
+@@ -572,10 +572,7 @@ export function readLine(line: string, from: number, state: TailState, ended: bo
+     // #493 on #1650). Read on from where the end of the text is read from (below), or from the
+     // match where it starts before that: a longer one starts no further back.
+     if (!ended && matchEnd >= line.length) {
+-      return pending(
+-        Math.min(match.index, Math.max(searchFrom, line.length - NAME_SEPARATOR_REACH)),
+-        line.length,
+-      );
++      return pending(match.index, line.length);
+     }
+     if (!isSecretName(match)) {
+       searchFrom = matchEnd;

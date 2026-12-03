@@ -8,7 +8,11 @@
 export {
   generateApiKey,
   hashApiKey,
-  lookupPrincipalByApiKeyHash,
+  lookupPrincipalByApiKey,
+  isPlatformApiKeyShape,
+  isRetiredApiKeyShape,
+  RETIRED_API_KEY_MESSAGE,
+  RetiredApiKeyFormat,
   lookupMembershipPrincipal,
   authenticateHuman,
   authenticateUserInWorkspace,
@@ -79,6 +83,11 @@ export {
   runWithCorrelationId,
 } from '../../substrate/correlation/index.js';
 
+// Legacy 977: the acting context (substrate/audit) — re-exported for the same reason, so
+// `interfaces/http/auth-routes.ts` can run its routes as the person. This re-export opens none;
+// who may open one is held by `acting-context.test.ts`, where auth-routes is the one interface.
+export { PERSON_ACTING_CONTEXT, runWithActingContext } from '../../substrate/audit/index.js';
+
 // Error-mapping followup (docs/development-tasks.md, "unmapped error classes → 500"): four more
 // substrate error classes reachable through real S3.2/S3.3 handlers that `interfaces/http/
 // capability-route.ts`/`interfaces/ws/rpc.ts` had no mapping for — same re-export shape as
@@ -118,13 +127,16 @@ export {
 // I-P1 (S10 P0): either publish path, plus `install_module` / `upgrade_module` through the loader,
 // refuses an ObjectType / ActionType name another family already owns; legacy 303, a LinkType end
 // that would name an ObjectType no published family declares; legacy 705, a pack's LinkType end
-// naming an ObjectType of a family it does not require.
+// naming an ObjectType of a family it does not require; legacy 938, a new type or identity key
+// name that is blank, carries an invisible or control character, or names an ObjectType `*`
+// (also at `propose_ontology_change`).
 export {
   OntologyBaseMovedError,
   OntologyChangeValidationError,
   OntologyDraftNotFoundError,
   OntologyLinkEndpointError,
   OntologyLinkEndpointOutsideRequiresError,
+  OntologyNameInvalidError,
   OntologyNamespaceConflictError,
 } from '../../substrate/ontology/index.js';
 // S3.2 `verify_fact` (I3.6's "harder half" — epistemic-handlers.ts's own doc comment on this

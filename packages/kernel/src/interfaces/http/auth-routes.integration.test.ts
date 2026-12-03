@@ -1,14 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DISPLAY_NAME_MAX_LENGTH, LOGIN_MAX_LENGTH } from '@nexttime/shared';
+import { DISPLAY_NAME_MAX_LENGTH, LOGIN_MAX_LENGTH, maskSecretFields } from '@nexttime/shared';
 import { generateKeyPair } from 'jose';
 import type { CryptoKey } from 'jose';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { type PoolLike, createPool, withWorkspace } from '../../adapters/db/pool.js';
-import { withAdminClient } from '../../application/gateway/auth.js';
+import {
+  RETIRED_API_KEY_MESSAGE,
+  generateApiKey,
+  hashApiKey,
+  withAdminClient,
+} from '../../application/gateway/auth.js';
 import {
   CONSOLE_SESSION_COOKIE,
   LOGIN_MAX_FAILURES,
@@ -40,6 +45,19 @@ const KERNEL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const MIGRATIONS_DIR = path.join(KERNEL_ROOT, 'migrations');
 
 const CSRF_HEADERS = { 'x-requested-with': 'nexttime', 'content-type': 'application/json' };
+
+/** Legacy 906: gives `principalId` a key of the shape minted before the `ntk_` prefix (the bare 43
+ *  characters) in place of its own, and returns it. */
+async function giveKeyMintedBeforeThePrefix(pool: PoolLike, principalId: string): Promise<string> {
+  const oldKey = generateApiKey().slice('ntk_'.length);
+  await withAdminClient(pool, (client) =>
+    client.query('update principals set api_key_hash = $1 where id = $2', [
+      hashApiKey(oldKey),
+      principalId,
+    ]),
+  );
+  return oldKey;
+}
 
 /** The shared pool, except that every statement starting with `failingSql` rejects — a simulated
  *  database fault in exactly one step of a route (R-15). */
@@ -280,9 +298,12 @@ describe.runIf(DATABASE_URL !== undefined)(
           client.query<{
             workspace_id: string | null;
             actor_user_id: string | null;
+            acting_through: string | null;
+            acting_session_id: string | null;
             payload: { workspaceId?: string; from?: string; to?: string };
           }>(
-            `select workspace_id, actor_user_id, payload from audit_records
+            `select workspace_id, actor_user_id, acting_through, acting_session_id, payload
+               from audit_records
               where action = 'principal.user_rebound' and resource_id = $1`,
             [created.ownerPrincipalId],
           ),
@@ -291,12 +312,48 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(audit.rows[0]).toMatchObject({
           workspace_id: null,
           actor_user_id: caller.id,
+          // Legacy 977: the person by hand, as their own capability calls are.
+          acting_through: 'person',
+          acting_session_id: null,
           payload: { workspaceId: created.workspaceId, from: formerUser.id, to: caller.id },
         });
       }, 30_000);
 
       // Legacy 725: only an active membership of the caller's in that workspace clashes; a removed
       // one stops belonging to the caller and the bound key's membership takes its place.
+      it('legacy 906: a person’s key minted before the ntk_ prefix → 401 invalid_api_key, the membership stays where it was', async () => {
+        const created = await createWorkspace(
+          pool,
+          `auth-routes-bind-old-${randomUUID()}`,
+          'Owner',
+        );
+        const formerUser = await findUserByLogin(pool, created.ownerLogin);
+        if (!formerUser) throw new Error('createWorkspace linked no user');
+        const oldKey = await giveKeyMintedBeforeThePrefix(pool, created.ownerPrincipalId);
+        const login = `bind-old-${randomUUID().slice(0, 8)}`;
+        await createUser(pool, { login, displayName: 'Bind Old', password });
+        const app = appWithKeys();
+        const cookie = await loginAs(app, login, password);
+
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/auth/bind-api-key',
+          headers: { ...CSRF_HEADERS, cookie: `${CONSOLE_SESSION_COOKIE}=${cookie}` },
+          payload: { apiKey: oldKey },
+        });
+        expect(response.statusCode).toBe(401);
+        expect(response.json()).toEqual({
+          ok: false,
+          error: { code: 'invalid_api_key', message: RETIRED_API_KEY_MESSAGE },
+        });
+        const owner = await withAdminClient(pool, (client) =>
+          client.query<{ user_id: string | null }>('select user_id from principals where id = $1', [
+            created.ownerPrincipalId,
+          ]),
+        );
+        expect(owner.rows[0]?.user_id).toBe(formerUser.id);
+      });
+
       it('a removed membership of the caller’s there no longer blocks the bind; an active one does (already_member)', async () => {
         const login = `bind-back-${randomUUID().slice(0, 8)}`;
         const caller = await createUser(pool, { login, displayName: 'Bind Back', password });
@@ -725,9 +782,12 @@ describe.runIf(DATABASE_URL !== undefined)(
             workspace_id: string | null;
             actor_user_id: string | null;
             resource_id: string | null;
+            acting_through: string | null;
+            acting_session_id: string | null;
             payload: { workspaceId?: string; login?: string };
           }>(
-            `select workspace_id, actor_user_id, resource_id, payload from audit_records
+            `select workspace_id, actor_user_id, resource_id, acting_through, acting_session_id, payload
+               from audit_records
               where action = 'user.identity_claimed' and actor_user_id = $1`,
             [body.result.user.id],
           ),
@@ -736,6 +796,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(claimed.rows[0]).toMatchObject({
           workspace_id: null,
           resource_id: body.result.user.id,
+          // Legacy 977: claiming a login with one's own key is the person by hand.
+          acting_through: 'person',
+          acting_session_id: null,
           payload: { workspaceId, login },
         });
 
@@ -870,6 +933,30 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         expect(response.statusCode).toBe(401);
         expect(response.json()).toMatchObject({ ok: false, error: { code: 'unauthorized' } });
+      });
+
+      it('legacy 906: an API key minted before the ntk_ prefix → 401, and the identity behind it stays unclaimed', async () => {
+        const added = await addPrincipal(
+          pool,
+          workspaceId,
+          `Claim Old ${randomUUID().slice(0, 8)}`,
+        );
+        const oldKey = await giveKeyMintedBeforeThePrefix(pool, added.principalId);
+        const login = `claim-old-${randomUUID().slice(0, 8)}`;
+        const app = appWithKeys();
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/auth/claim',
+          headers: { ...CSRF_HEADERS, authorization: `Bearer ${oldKey}` },
+          payload: { login, displayName: 'Old Key', password },
+        });
+        expect(response.statusCode).toBe(401);
+        expect(response.json()).toEqual({
+          ok: false,
+          error: { code: 'unauthorized', message: RETIRED_API_KEY_MESSAGE },
+        });
+        expect(response.headers['set-cookie']).toBeUndefined();
+        expect(await findUserByLogin(pool, login)).toBeNull();
       });
 
       it('a cookie with no Authorization header → 401 (the API key is the proof of identity, not the cookie)', async () => {
@@ -1084,6 +1171,46 @@ describe.runIf(DATABASE_URL !== undefined)(
           payload: {},
         });
         expect(response.statusCode).toBe(200);
+      });
+
+      it('legacy 906: a service account’s key minted before the ntk_ prefix → 401 unauthorized, saying why', async () => {
+        const created = await createWorkspace(pool, `auth-routes-old-svc-${randomUUID()}`, 'Owner');
+        const service = await withAdminClient(pool, async (client) => {
+          const id = randomUUID();
+          await client.query(
+            `insert into principals (workspace_id, id, kind, role, display_name)
+             values ($1, $2, 'service', 'member', 'Old integration')`,
+            [created.workspaceId, id],
+          );
+          return id;
+        });
+        const oldKey = await giveKeyMintedBeforeThePrefix(pool, service);
+        const app = appWithKeys();
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/cap/list_chats',
+          headers: { authorization: `Bearer ${oldKey}`, 'content-type': 'application/json' },
+          payload: {},
+        });
+        expect(response.statusCode).toBe(401);
+        expect(response.json()).toEqual({
+          ok: false,
+          error: { code: 'unauthorized', message: RETIRED_API_KEY_MESSAGE },
+        });
+        // A key that was never issued, of any other shape, is told nothing more.
+        const unknown = await app.inject({
+          method: 'POST',
+          url: '/api/cap/list_chats',
+          headers: {
+            authorization: `Bearer ${generateApiKey()}`,
+            'content-type': 'application/json',
+          },
+          payload: {},
+        });
+        expect(unknown.statusCode).toBe(401);
+        expect(unknown.json()).toMatchObject({
+          error: { code: 'unauthorized', message: 'unauthorized' },
+        });
       });
     });
 
@@ -1347,6 +1474,31 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
       }
 
+      /** Legacy 965: the platform audit rows of `who`'s own password changes. */
+      async function passwordChangedRows(who: string) {
+        return (
+          await withAdminClient(pool, (client) =>
+            client.query<{
+              actor_user_id: string | null;
+              actor_principal_id: string | null;
+              resource_type: string | null;
+              resource_id: string | null;
+              acting_through: string | null;
+              acting_session_id: string | null;
+              payload: Record<string, unknown>;
+              user_id: string;
+            }>(
+              `select a.actor_user_id, a.actor_principal_id, a.resource_type, a.resource_id::text,
+                      a.acting_through, a.acting_session_id, a.payload, u.id as user_id
+                 from audit_records a join users u on u.login = $1
+                where a.workspace_id is null and a.action = 'user.password_changed'
+                  and a.resource_id = u.id`,
+              [who],
+            ),
+          )
+        ).rows;
+      }
+
       it('a new password under the platform minimum is refused (400 weak_password), the same rule the reset applies', async () => {
         const previous = await withAdminClient(pool, (client) => readPlatformSettings(client));
         await withAdminClient(pool, (client) =>
@@ -1355,6 +1507,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         try {
           const app = appWithKeys();
           const cookie = await loginAs(app, login, password);
+          const rowsBefore = (await passwordChangedRows(login)).length;
           const response = await changePassword(
             app,
             cookie,
@@ -1363,6 +1516,8 @@ describe.runIf(DATABASE_URL !== undefined)(
           );
           expect(response.statusCode).toBe(400);
           expect(response.json()).toMatchObject({ ok: false, error: { code: 'weak_password' } });
+          // Legacy 965: refused before anything changes, so no row (review #493 on #1627).
+          expect(await passwordChangedRows(login)).toHaveLength(rowsBefore);
         } finally {
           await withAdminClient(pool, (client) =>
             updatePlatformSettings(
@@ -1411,6 +1566,21 @@ describe.runIf(DATABASE_URL !== undefined)(
           payload: {},
         });
         expect(keyBefore.statusCode).toBe(200);
+        // Every console session of the user's still live — `other` and any an earlier test here
+        // left signed in — but the one making the change.
+        const otherConsoleSessions =
+          Number(
+            (
+              await withAdminClient(pool, (client) =>
+                client.query<{ n: string }>(
+                  `select count(*)::text as n from user_sessions s join users u on u.id = s.user_id
+                  where u.login = $1 and s.revoked_at is null and s.expires_at > now()`,
+                  [login],
+                ),
+              )
+            ).rows[0]?.n,
+          ) - 1;
+        expect(otherConsoleSessions).toBeGreaterThanOrEqual(1);
 
         const response = await changePassword(
           app,
@@ -1419,6 +1589,31 @@ describe.runIf(DATABASE_URL !== undefined)(
           'correct horse battery staple, changed',
         );
         expect(response.statusCode).toBe(200);
+
+        // Legacy 965: one platform row, the user's own, with what the change revoked in counts —
+        // the other console sessions and the one membership — and no password.
+        const rows = await passwordChangedRows(login);
+        expect(rows).toHaveLength(1);
+        const [row] = rows;
+        expect(row).toMatchObject({
+          actor_user_id: row?.user_id,
+          actor_principal_id: null,
+          resource_type: 'user',
+          resource_id: row?.user_id,
+          // Legacy 977: 「经由：本人」 finds it, as it finds the administrator's reset.
+          acting_through: 'person',
+          acting_session_id: null,
+        });
+        expect(row?.payload).toMatchObject({
+          login,
+          required: false,
+          consoleSessionsRevoked: otherConsoleSessions,
+          membershipAccessRevoked: 1,
+        });
+        expect(JSON.stringify(row?.payload)).not.toContain('correct horse');
+        // No field reads as a secret's: the audit pages and the kernel's reads mask by name, and a
+        // count under `…Credentials…` showed as `[redacted]` (web-e2e on #1627).
+        expect(maskSecretFields(row?.payload)).toEqual(row?.payload);
 
         expect((await me(app, making)).statusCode).toBe(200);
         expect((await me(app, other)).statusCode).toBe(401);
@@ -1456,6 +1651,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         const locked = await changePassword(app, cookie, password, `${password} new`);
         expect(locked.statusCode).toBe(423);
         expect(locked.json()).toMatchObject({ ok: false, error: { code: 'locked' } });
+        // Legacy 965: a refused change changed nothing and writes no row (the lockout counts it).
+        expect(await passwordChangedRows(user)).toEqual([]);
       }, 30_000);
     });
 

@@ -36,12 +36,7 @@ import { proposeWorkerDefinition } from '../worker/definitions.js';
 import { proposeProcedure } from '../worker/procedures.js';
 import { proposeSkill } from '../worker/skills.js';
 import { createWorkspaceWithOwner } from '../workspace/index.js';
-import {
-  generateApiKey,
-  hashApiKey,
-  lookupPrincipalByApiKeyHash,
-  withAdminClient,
-} from './auth.js';
+import { generateApiKey, hashApiKey, lookupPrincipalByApiKey, withAdminClient } from './auth.js';
 import { ForbiddenError } from './authorize.js';
 import { dispatchCapability } from './dispatch.js';
 import { PlatformAdminError } from './platform-handlers.js';
@@ -300,7 +295,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     }
 
     async function apiKeyWorks(apiKey: string): Promise<boolean> {
-      return (await lookupPrincipalByApiKeyHash(pool, hashApiKey(apiKey))) !== null;
+      return (await lookupPrincipalByApiKey(pool, apiKey)) !== null;
     }
 
     beforeAll(async () => {
@@ -2238,7 +2233,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
         expect(page.items[0]?.payload).toMatchObject({
           params: { login: 'ops', password: '[redacted]' },
-          note: 'PGPASSWORD=[redacted] was in the script',
+          // The head-of-line rule of the tail check (stage 1b, legacy 962): the rest of the line.
+          note: 'PGPASSWORD=[redacted]',
           credentialReview: { suspectedSecretValues: 1, confirmed: true },
         });
       });

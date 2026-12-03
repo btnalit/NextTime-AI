@@ -1,0 +1,12 @@
+diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
+--- a/packages/kernel/src/substrate/redaction/tail-check.ts
++++ b/packages/kernel/src/substrate/redaction/tail-check.ts
+@@ -402,7 +402,7 @@
+     const bit = 1 << (2 * slashes + (quote === '"' ? 0 : 1));
+     if ((quotes & bit) === 0) return false;
+     p += slashes + 1;
+-    if (slashes === 0 && quote === '"') {
++    if (slashes === 0 && quote === '"' && line !== line) {
+       const split = splitShapeAfter(line, p);
+       if (split !== false) return split === undefined ? undefined : false;
+     }

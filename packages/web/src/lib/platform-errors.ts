@@ -268,6 +268,14 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     zh: '这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型；能力包只能连到平台自带的本体、它自己的本体和它依赖的能力包的本体，所以本次没有安装任何内容。「技术细节」里写着是哪个关系类型、哪个本体：这要改能力包本身（在 requires.packs 里加上那个能力包），请平台管理员处理',
     en: 'A link type of this pack ends on an object type of an ontology it does not declare it builds on; a pack may only link to the platform’s own ontology, its own ontologies and those of the packs it requires, so nothing was installed. The technical details name the link type and the ontology: the pack itself needs changing (add that pack to its requires.packs); ask a platform administrator',
   },
+  // Legacy 938: a name this version gives an object, link or action type, or an identity key, that
+  // the workspace has not published is blank, carries a character nobody can see (a line break
+  // among them), or names an object type `*`. Nothing was written; the kernel's text, under the
+  // technical details, says which name by where it is.
+  invalid_ontology_name: {
+    zh: '这个版本里有类型名或标识键是空白的、含有看不见的字符（换行、控制字符、零宽字符、会颠倒文字方向的字符），或者把对象类型叫作「*」（关系类型的两端把「*」当作任意对象类型），所以没有写入任何内容。「技术细节」里写着是哪一个：改成一行看得见的名字后重新提议。本工作区已经发布过的名字照常可用',
+    en: 'A type name or identity key in this version is blank, carries a character you cannot see (a line break, a control, zero-width or text-reversing character), or names an object type “*” (a link type’s ends read “*” as any object type), so nothing was written. The technical details say which one: rename it to visible text on one line and propose it again. Names this workspace has already published keep working',
+  },
   // Legacy 145: `propose_entry_template_upgrade`. Nothing was proposed in either.
   entry_template_current: {
     zh: '当前生效的入口定义已经和平台模板一致，没有可生成的草稿',

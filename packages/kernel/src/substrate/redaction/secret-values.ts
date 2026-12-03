@@ -9,6 +9,7 @@ import {
   sliceKeepingPairs,
 } from '@nexttime/shared';
 import * as released from './secret-values-v0.70.0.js';
+import { type Segment, TailMasker, tailChecked, tailMarks } from './tail-check.js';
 
 /**
  * substrate/redaction/secret-values: the kernel's one definition of "a value that looks like a
@@ -34,7 +35,8 @@ import * as released from './secret-values-v0.70.0.js';
  *   - a PEM private key; an `Authorization` / `Cookie` header's value (the rest of the line);
  *   - a compact JWT (a Handle is one); a `Bearer`/`Basic` credential;
  *   - a vendor key with a well-known prefix; a platform API key (`ntk_` and 43 base64url
- *     characters, or the 43 characters alone for one minted before the prefix);
+ *     characters; the 43 characters alone, as keys were minted before the prefix, no longer since
+ *     legacy 906 step 2);
  *   - the value of an upper-case env assignment whose name names a secret anywhere (`PGPASSWORD=`,
  *     `CAPABILITY_HANDLE=`, quoted or not);
  *   - the value of a `name: value` / `name=value` whose name's last word names a secret (YAML,
@@ -169,9 +171,9 @@ function decodesToUserPass(value: string): boolean {
  *  (`UNCLOSED`) is written without one: it never ends with its quote, which a closed one does,
  *  and is never its opening quote alone. One read on past its closing quote as the rest of its
  *  word (`restOfTheWord`) is written as the two it is, each masked: its quoted part, closed, and
- *  the rest of the word (`"[redacted]"[redacted]`). Its quotes are kept where they stand: the
- *  rules after these read the text they rewrote, and a quote left out there pairs the quotes
- *  after it the other way (`{"token": ""x"…_password": "…"}`). */
+ *  the rest of the word (`"[redacted]"[redacted]`, `\"[redacted]\"[redacted]`). Its quotes are
+ *  kept where they stand: the rules after these read the text they rewrote, and a quote left out
+ *  there pairs the quotes after it the other way (`{"token": ""x"…_password": "…"}`). */
 function redactedValue(value: string): string {
   const opening = OPENING_QUOTE.exec(value)?.[0];
   if (opening === undefined) return REDACTED;
@@ -182,11 +184,24 @@ function redactedValue(value: string): string {
 }
 
 /** Where in `value`, which opens with `opening`, the quote stands that closed its quoted part,
- *  when it read on past that quote as the rest of its word (`restOfTheWord`: `"x"<密钥>`); else
- *  `-1`. Such a value holds its own `"` or `'` again and does not end with it, as no other value
- *  the name rules read does. */
+ *  when it read on past that quote as the rest of its word (`restOfTheWord`: `"x"<密钥>`,
+ *  `"a\"b"<密钥>`, `"a\"<密钥>`, `\"x\"<密钥>`); else `-1`. Such a value holds its own `"` or `'`
+ *  again and does not end with its opening quote, as no other value the name rules read does. For
+ *  a `"…"`, that quote is the first one no backslash escapes, where its quoted part holds `\"`
+ *  (`quotedValue`), else the one `"` it holds again (`PLAIN_QUOTED`: `"a\"<密钥>`); for a `\"…\"`,
+ *  the first `"` after its opening, with as many backslashes before it as its opening has
+ *  (`ESCAPED_QUOTED`). */
 function wordClosedAt(value: string, opening: string): number {
-  return opening.length === 1 && !value.endsWith(opening) ? value.indexOf(opening, 1) : -1;
+  if (value.endsWith(opening)) return -1;
+  if (opening === "'") return value.indexOf(opening, 1);
+  if (opening === '"') {
+    for (let at = 1; at < value.length; at += value.charAt(at) === '\\' ? 2 : 1) {
+      if (value.charAt(at) === '"') return at;
+    }
+    return value.indexOf(opening, 1);
+  }
+  const quote = value.indexOf('"', opening.length);
+  return quote === -1 ? -1 : quote - (opening.length - 1);
 }
 
 /** Returns the replacement for one match, or `undefined` to keep it as it is. */
@@ -292,7 +307,8 @@ const ESCAPED_QUOTED = String.raw`(?<escapes>\\(?:\\\\){0,3})"(?:(?=${NEXT_SECRE
  *  (`{"password": "a \"b c"}`, `PASSWORD="a\"b"`): to the first `"` no backslash escapes. Read to
  *  the first `"`, the value ended at the `\"` inside it and the rest was kept (#501 on #1577,
  *  main before it). Closed only by a quote that `AFTER_A_QUOTED_VALUE` or the end of the text
- *  follows, as a string's closing quote is, an escape read whole as the string's own reader reads
+ *  follows (`CLOSES_QUOTED`), as a string's closing quote is, or that more of its word is written
+ *  right against (`quotedValue`), an escape read whole as the string's own reader reads
  *  it; never read past the next pair whose value opens with `"` (`NEXT_SECRET_PAIR`), whose
  *  opening quote it would close at, taking that pair in. Past one whose `'…'` value holds that
  *  quote, though: that pair crosses it, and both are hidden (`readTogether`). Ended before it
@@ -302,7 +318,8 @@ const ESCAPED_QUOTED = String.raw`(?<escapes>\\(?:\\\\){0,3})"(?:(?=${NEXT_SECRE
  *  that would read the next pair in. Linear: each step reads one character or one escape, the look
  *  ahead for the next pair is tried only where a name can start, and the look ahead at a quote is
  *  bounded. */
-const QUOTED = String.raw`"(?:(?!${NEXT_SECRET_PAIR}(?<="))[^"\\\r\n]|\\[^\r\n])*"(?=${NOT_A_KEYS_QUOTE}${AFTER_A_QUOTED_VALUE}|$)`;
+const QUOTED = String.raw`"(?:(?!${NEXT_SECRET_PAIR}(?<="))[^"\\\r\n]|\\[^\r\n])*"`;
+const CLOSES_QUOTED = String.raw`(?=${NOT_A_KEYS_QUOTE}${AFTER_A_QUOTED_VALUE}|$)`;
 /** A value opened with `\"` (or more backslashes) whose closing run is not on its line — tool
  *  output cut short, a string that goes on to the next line, one closed after a `\r` (legacy 921):
  *  to the end of the line or the first `"` on it, so a value written inside a string ends with
@@ -390,32 +407,74 @@ const PLAIN_QUOTED = String.raw`"[^"\r\n]*"`;
  *  no value after any other name (`UNCLOSED`). Tried only where no `"` follows on the line, at
  *  which `PLAIN_QUOTED` closes it, so it reads no next pair (`NEXT_SECRET_PAIR`) in. */
 const UNCLOSED_AFTER_A_QUOTED_KEY = String.raw`(?<="[^"\\\r\n]{1,128}"[ \t]{0,8}:[ \t]{0,8})"[^"\r\n]+`;
-/** The rest of a word that a `"…"` or `'…'` value is closed right against (`TOKEN=""<密钥>""`,
- *  `token="x"<密钥>`, `token='x'<密钥> …`), read as a bare run reads it (`bareValue`), to a blank or
- *  a quote. Stopped at its quote, the value was the `""` alone, and the text after it was kept, in
- *  every version (`APIKEY=\"TOKEN=""<密钥>""\"`; legacy 937). It starts with no character that
- *  may follow a value's closing quote (`AFTER_A_QUOTED_VALUE`), nor a key's `:` or `=`
- *  (`token: "password": …`, read by that key's own pair), a `\` or a quote, nor a backtick or the
- *  full-width punctuation that ends a phrase of Chinese text (`，。、；：！？）」』】》`): what follows
- *  there closes the code span a value is written in (`` `API_TOKEN="…"` ``) or the phrase, and
- *  read on, the mask took it with the text up to the next blank; not after a quote a
- *  backslash escapes, which may be one of the value's own (`password="a\"b"c`); and not where the
- *  text up to the next quote is a key, a `:` or `=` after that quote (`token="x"x,passwordx": …`):
- *  the quote it is closed against opens that key, which a rule after these reads on the text they
- *  rewrote. It ends before a secret's name and its separator (`SECRET_NAME_AND_SEPARATOR`:
- *  `token="x"api_key: …`): that pair is read by its own rule, from where it starts, as after any
- *  value; read in, it was inside the value of a pair that crossed this one, read on past where
- *  this one ended, and its own value was kept. Written as the two it is (`redactedValue`). */
+/** The rest of a word that a `"…"`, `'…'` or `\"…\"` value is closed right against
+ *  (`TOKEN=""<密钥>""`, `token="x"<密钥>`, `token='x'<密钥> …`, `token=\"x\"<密钥>`), read as a bare
+ *  run reads it (`bareValue`), to a blank or a quote. Stopped at its quote, the value was the `""`
+ *  alone, and the text after it was kept, in every version (`APIKEY=\"TOKEN=""<密钥>""\"`; legacy
+ *  937). So too after a quote a backslash escapes (`password="a\"<密钥>`, `password: '\'a<密钥>`):
+ *  read as it is, the value goes on past that quote, and the word with it; stopped there, the rest
+ *  was kept, in every version (legacy 948). It starts with no character that may follow a
+ *  value's closing quote (`AFTER_A_QUOTED_VALUE`), nor a key's `:` or `=` (`token: "password": …`,
+ *  read by that key's own pair), a `\` or a quote, nor a backtick or the full-width punctuation
+ *  that ends a phrase of Chinese text (`，。、；：！？）」』】》`): what follows there closes the code
+ *  span a value is written in (`` `API_TOKEN="…"` ``) or the phrase, and read on, the mask took it
+ *  with the text up to the next blank; and not where the text up to the next quote is a key, a `:`
+ *  or `=` after that quote (`token="x"x,passwordx": …`, `token=\"x\"x,passwordx\": …`): the quote
+ *  it is closed against opens that key, which a rule after these reads on the text they rewrote. It
+ *  ends before a secret's name and its separator (`SECRET_NAME_AND_SEPARATOR`: `token="x"api_key:
+ *  …`): that pair is read by its own rule, from where it starts, as after any value; read in, it
+ *  was inside the value of a pair that crossed this one, read on past where this one ended, and
+ *  its own value was kept. Its backslashes are read two at a time, a last one only where no quote
+ *  comes after it, as main reads them. Written as the two it is (`redactedValue`). */
 const restOfTheWord = (notInIt: string): string => String.raw`(?:${moreOfTheWord(notInIt)})?`;
+const wordOf = (char: string): string =>
+  String.raw`(?=[^\s'"\\:=,;)}\]&.|<>\x60，。、；：！？）」』】》])(?![^\s'"]*["'][ \t]{0,8}[:=])(?:(?!${SECRET_NAME_AND_SEPARATOR})${char})+`;
 /** `restOfTheWord`, of at least one character. */
-const moreOfTheWord = (notInIt: string): string => {
-  const char = String.raw`(?:[^\s'"${notInIt}\\]|\\\\|\\(?!"))`;
-  return String.raw`(?<!\\["'])(?=[^\s'"\\:=,;)}\]&.|<>\x60，。、；：！？）」』】》])(?![^\s'"]*["'][ \t]{0,8}[:=])(?:(?!${SECRET_NAME_AND_SEPARATOR})${char})+`;
-};
+const moreOfTheWord = (notInIt: string): string =>
+  wordOf(String.raw`(?:[^\s'"${notInIt}\\]|\\\\|\\(?!"))`);
+/** `moreOfTheWord` after a `\"…\"` value (`ESCAPED_QUOTED`), which main reads no further. A run of
+ *  backslashes is read whole, and where a quote comes after it, only if it is even, the
+ *  backslashes escaping each other and the quote a quote, as main reads `\\"`. An odd one is not
+ *  read at all: it escapes that quote, and read two at a time, the word stopped inside a `\\\"`,
+ *  and the `\"` left closed the JSON string the value is written in, as the rules after these read
+ *  it, which kept what came after (`\"password\":\"APIKEY=TOKEN=\\\"\\\"y\\\"<密钥>`, where main
+ *  hid it; review #501 on #1600). Not after a `"…"` or `'…'` value, read on as main reads it: there
+ *  an odd run left whole ended in a `\\\"` that closed the `\\\"…\\\"` value around it, which main
+ *  reads on past (`--passwd \\\"TOKEN='\\\\\\\"'x\\\\\\\"'<密钥> y`, where main hid it; review #493 on
+ *  #1600). */
+const moreOfTheEscapedWord = (notInIt: string): string =>
+  wordOf(String.raw`(?:[^\s'"${notInIt}\\]|\\+(?!["\\])|(?:\\\\)+(?="))`);
+const restOfTheEscapedWord = (notInIt: string): string =>
+  String.raw`(?:${moreOfTheEscapedWord(notInIt)})?`;
+/** A `QUOTED` value, closed where a string's closing quote is (`CLOSES_QUOTED`) or right against
+ *  more of its word (`password="a\"b"<密钥>`). Read to the first `"`, as only `PLAIN_QUOTED` reads
+ *  it, the value ended at the `\"` inside it, and the rest of the word after its own closing quote
+ *  was kept, in every version (legacy 948). Right against more of its word only with no next
+ *  pair inside it (`NEXT_SECRET_PAIR`), not even one whose `'…'` value `QUOTED` reads past: that
+ *  value holds the closing quote, and read on to the end of the word, the value was crossed by no
+ *  such pair, and what the pair's value held past the word was kept (`apikey="TOKEN='\"'"x'<密钥>`,
+ *  where main hid it). Read to the first `"`, as main reads it, that pair crosses it. Nor one right
+ *  after a backslash, which an escape read whole took in with it (`token:"\password='\"'"n'<密钥>`). */
+const NO_PAIR_HERE = String.raw`(?!${NEXT_SECRET_PAIR})`;
+/** Nor, past the value's first `\"`, a secret's name at all, whatever its value is
+ *  (`SECRET_NAME_AND_SEPARATOR`, which `NEXT_SECRET_PAIR` begins with). Main reads the value to that
+ *  `\"`, and what follows on its own: a key written there with an escaped quote and the value after
+ *  it, or a name and its value, went on past the closing quote and hid what came after
+ *  (`token:"\"apikey,\"=\" token:="e <密钥>`, `"token": "x\"api-key\" = \"note: y token: x, "TOKEN\""x
+ *  <密钥>`, `api_key: "\"secretx\": \"a --token x y"x <密钥>`). Read on to the end of the word, that
+ *  pair was inside the value, crossing nothing, and what main hid was kept (review #501 on #1600).
+ *  A name before it is read on (`api_key: "apikey:\""<密钥>`), and one right after a backslash past
+ *  it (`token:"\"x\token:e"<密钥>`), both kept by main. */
+const NO_NAME_HERE = String.raw`(?!${SECRET_NAME_AND_SEPARATOR})`;
+/** The `"…"` value `quotedValue` reads on: its first `\"` read apart, an escape before it escapes
+ *  anything else. */
+const QUOTED_WITH_NO_PAIR_IN_IT = String.raw`"(?:${NO_PAIR_HERE}[^"\\\r\n]|\\(?!")${NO_PAIR_HERE}[^\r\n])*(?:\\"(?:${NO_NAME_HERE}[^"\\\r\n]|\\${NO_PAIR_HERE}[^\r\n])*)?"`;
+const quotedValue = (notInIt: string): string =>
+  String.raw`${QUOTED}${CLOSES_QUOTED}|${QUOTED_WITH_NO_PAIR_IN_IT}${moreOfTheWord(notInIt)}`;
 const quotedWord = (notInIt: string): string =>
   String.raw`${PLAIN_QUOTED}${restOfTheWord(notInIt)}|'[^'\r\n]*'${restOfTheWord(notInIt)}`;
-const ENV_VALUE = String.raw`(${ESCAPED_QUOTED}|${QUOTED}|${quotedWord('')}|${UNCLOSED}|${bareValue('')})`;
-const VALUE = String.raw`(${ESCAPED_QUOTED}|${QUOTED}|${quotedWord('&')}|${UNCLOSED}|${UNCLOSED_AFTER_A_QUOTED_KEY}|${bareValue('&')})`;
+const ENV_VALUE = String.raw`(${ESCAPED_QUOTED}${restOfTheEscapedWord('')}|${quotedValue('')}|${quotedWord('')}|${UNCLOSED}|${bareValue('')})`;
+const VALUE = String.raw`(${ESCAPED_QUOTED}${restOfTheEscapedWord('&')}|${quotedValue('&')}|${quotedWord('&')}|${UNCLOSED}|${UNCLOSED_AFTER_A_QUOTED_KEY}|${bareValue('&')})`;
 const NOT_ALREADY_REDACTED = String.raw`(?!(?:\\+"|["'])?\[redacted\])`;
 /** The quote a quoted value opens with — `"`, `'`, or the backslashes before a `"`. */
 const OPENING_QUOTE = /^(?:\\+"|["'])/;
@@ -555,21 +614,23 @@ const PREFIXED_PLATFORM_KEY: ValuePattern = {
  * WireGuard public key, a `SHA-256=` digest: 43 characters and `=`) and a 43-character stretch of
  * a larger block (a certificate, a data URI) between two `+` or `/` are not one. The price is a key
  * right after `/` or `+`, as in a URL path, which a key never travels in (it is sent only as
- * `Authorization: Bearer`). It has no prefix to find it by, and whoever holds it acts as that
+ * `Authorization: Bearer`). It has no prefix to find it by, and whoever held it acted as that
  * person or service account on every `/api` route (legacy 168: a key pasted into a Handle's note
- * would have been kept and listed as written). Starts only where a run starts, or right after a
- * JSON escape (`AFTER_JSON_ESCAPE`: `\n` before a key on its own line of a tool's JSON output is
- * a line break, not part of the run) — not after a URL-encoded byte, which may stand for the `/`
- * or `+` this shape is not taken after. Each start reads at most 43 characters, so it is linear.
+ * would have been kept and listed as written) — until a key of this shape stopped authenticating
+ * (application/gateway/auth.ts `isPlatformApiKeyShape`). Starts only where a run starts, or right
+ * after a JSON escape (`AFTER_JSON_ESCAPE`: `\n` before a key on its own line of a tool's JSON
+ * output is a line break, not part of the run) — not after a URL-encoded byte, which may stand for
+ * the `/` or `+` this shape is not taken after. Each start reads at most 43 characters, so it is
+ * linear.
  *
- * Hidden, never refused: any other 32 bytes in base64url (a SHA-256 digest, an Ed25519 public
- * key's JWK `x`, a random id) has the same shape, so this is in `SECRET_VALUE_PATTERNS` only — such
- * a value is masked wherever values are scrubbed (the accepted over-redaction), and not in
- * `HIGH_CONFIDENCE_SECRET_PATTERNS`, where it would refuse a call outright.
- *
- * Kept while keys minted before the prefix are still issued: they authenticate as before, and
- * without this they would be written down as they are again. Dropped once the host's old keys are
- * rotated (legacy 906, second step); only then does a digest of this shape stop being hidden.
+ * In no scrub set since legacy 906 step 2: any other 32 bytes in base64url (a SHA-256 digest, an
+ * Ed25519 public key's JWK `x`, a random id) has the same shape, and with the keys minted before
+ * the prefix rotated out, hiding it hid only those; and one left unrotated authenticates nowhere,
+ * so it is worth nothing to whoever reads it. v0.70.0's floor had it in its list, and the
+ * floor leaves it out by name (`FLOOR_EXCEPTIONS`). What it still does is find such a key in rows
+ * already stored, by its hash against the keys issued (`platformApiKeys`, scrub-raw-secrets'
+ * `liveApiKeys`), and count the rows of its shape there (`PLATFORM_KEY_SHAPE_PATTERNS`): a
+ * comparison, never a mask.
  */
 const MINTED_PLATFORM_KEY: ValuePattern = {
   pattern: new RegExp(
@@ -701,17 +762,27 @@ const NAMED_VALUES: ValuePatternsReadTogether = {
   together: [ENV_PAIR, NAME_PAIR, FLAG_PAIR, ESCAPED_JSON_NAME_PAIR, JSON_NAME_PAIR],
 };
 
-/** `NOT_ALREADY_REDACTED`, but where the mask an earlier release wrote for a `"…"` or `'…'` value
- *  has more of its word right against its closing quote, which that release kept as written
- *  (`TOKEN="[redacted]"<密钥>`, written for `TOKEN="x"<密钥>` or `TOKEN=""<密钥>`; legacy 937,
- *  review #493 on #1597): there the value is read again, as the quoted value and the rest of its
- *  word that it is, and hidden. Not where that rest is a mask already, as the rules write such a
- *  value now (`"[redacted]"[redacted]`), nor where they read no rest at all (`moreOfTheWord`: a
- *  `，` after the quote, a key's quote and `:`, a secret's name): a row written from now on is not
- *  rewritten again. For rows already stored only (`STORED_NAMED_VALUES`). */
+/** `NOT_ALREADY_REDACTED`, but where the mask an earlier release wrote for a `"…"`, `'…'` or
+ *  `\"…\"` value has more of its word right against its closing quote, which that release kept as
+ *  written (`TOKEN="[redacted]"<密钥>`, written for `TOKEN="x"<密钥>` or `TOKEN=""<密钥>`; legacy
+ *  937, review #493 on #1597; `TOKEN=\"[redacted]\"<密钥>`, written for `TOKEN=\"x\"<密钥>`; legacy
+ *  948): there the value is read again, as the quoted value and the rest of its word that it
+ *  is, and hidden. Not where that rest is a mask already, as the rules write such a value now
+ *  (`"[redacted]"[redacted]`), nor where they read no rest at all (`moreOfTheWord`: a `，` after
+ *  the quote, a key's quote and `:`, a secret's name): a row written from now on is not rewritten
+ *  again. For rows already stored only (`STORED_NAMED_VALUES`). */
 const notAlreadyRedactedInStore = (notInIt: string): string => {
+  // Only whether there is more: its first character is never a backslash, so after a `\"…\"` mask
+  // too, either reading of a run (`moreOfTheEscapedWord`) finds the same, and the value read reads it.
   const more = String.raw`(?!\[redacted\])${moreOfTheWord(notInIt)}`;
-  return String.raw`(?!(?!"\[redacted\]"${more}|'\[redacted\]'${more})(?:\\+"|["'])?\[redacted\])`;
+  // `\"`, `\\\"` … as `ESCAPED_QUOTED` reads them, spelled out: a group here would move the value's.
+  const escaped = [1, 3, 5, 7]
+    .map((backslashes) => {
+      const quote = `${'\\\\'.repeat(backslashes)}"`;
+      return String.raw`${quote}\[redacted\]${quote}${more}`;
+    })
+    .join('|');
+  return String.raw`(?!(?!"\[redacted\]"${more}|'\[redacted\]'${more}|${escaped})(?:\\+"|["'])?\[redacted\])`;
 };
 
 /** `rule` with its value read as in `notAlreadyRedactedInStore`. */
@@ -763,7 +834,6 @@ export const SECRET_VALUE_PATTERNS: readonly SecretPattern[] = [
   // Before the vendor rule (review #501 on #1571): a key's random body can spell `-sk-` and 16
   // more, and the vendor rule, run first, hid only that tail and left the rest of the key.
   PREFIXED_PLATFORM_KEY,
-  MINTED_PLATFORM_KEY,
   VENDOR_KEY,
   // `PGPASSWORD=…`, `password: …`, `--password …`: the three name rules, read together.
   NAMED_VALUES,
@@ -774,23 +844,20 @@ export const SECRET_VALUE_PATTERNS: readonly SecretPattern[] = [
 ];
 
 /**
- * `SECRET_VALUE_PATTERNS` but a pre-prefix platform API key standing alone (`MINTED_PLATFORM_KEY`;
- * a prefixed key, `PREFIXED_PLATFORM_KEY`, is rewritten like any other credential): what a
- * one-way rewrite of rows already stored hides (application/platform/scrub-raw-secrets — historical
- * Turn reports, agent Decisions, tool-call records; legacy 168 review). The key's shape is any 32
- * bytes in base64url, so masking it there would lose every digest and public key in that history for
- * good: such a value is counted by row id instead (`PLATFORM_KEY_SHAPE_PATTERNS`), for the keys
- * still valid among them to be found and rotated. What is written from now on is masked by the full
- * set. Its name rules read one thing more, which only rows an earlier release wrote hold: a quoted
- * value's mask with the rest of its word kept after it (`STORED_NAMED_VALUES`; legacy 937).
+ * `SECRET_VALUE_PATTERNS` for a one-way rewrite of rows already stored
+ * (application/platform/scrub-raw-secrets — historical Turn reports, agent Decisions, tool-call
+ * records; legacy 168 review). Its name rules read one thing more, which only rows an earlier
+ * release wrote hold: a quoted value's mask with the rest of its word kept after it
+ * (`STORED_NAMED_VALUES`; legacy 937). Until legacy 906 step 2 it also left out what the full set
+ * then had and this never did, a pre-prefix platform API key's bare shape (`MINTED_PLATFORM_KEY`):
+ * such a value in that history is counted by row id (`PLATFORM_KEY_SHAPE_PATTERNS`), never masked.
  */
-export const STORED_REWRITE_SECRET_PATTERNS: readonly SecretPattern[] =
-  SECRET_VALUE_PATTERNS.filter((valuePattern) => valuePattern !== MINTED_PLATFORM_KEY).map(
-    (valuePattern) => (valuePattern === NAMED_VALUES ? STORED_NAMED_VALUES : valuePattern),
-  );
+export const STORED_REWRITE_SECRET_PATTERNS: readonly SecretPattern[] = SECRET_VALUE_PATTERNS.map(
+  (valuePattern) => (valuePattern === NAMED_VALUES ? STORED_NAMED_VALUES : valuePattern),
+);
 
 /** Only a pre-prefix platform API key standing alone — what a rewrite of stored rows leaves and
- *  counts. */
+ *  counts; no scrub set hides it (legacy 906 step 2). */
 export const PLATFORM_KEY_SHAPE_PATTERNS: readonly ValuePattern[] = [MINTED_PLATFORM_KEY];
 
 /** `[redacted]"…\"`: a quoted value written with `\"` that the value patterns split before they
@@ -885,9 +952,9 @@ export function platformApiKeys(text: string): string[] {
  * Not here, because ordinary query text hits them: an `Authorization:` / `Cookie:` header's value
  * otherwise (`|= "Authorization: failed"`), `name=value` / `name: value` and `--flag value`
  * (`token=expired`, `--password=$VAR`), an env assignment, a `"…token…": "…"` pair and a short
- * `Bearer` value; nor a platform API key minted before the prefix, standing alone
- * (`MINTED_PLATFORM_KEY`): its shape is any 32 random bytes in base64url — a SHA-256 digest, an
- * Ed25519 public key's JWK `x` — so a call that names one by its digest would be refused (legacy
+ * `Bearer` value; nor, as in no other set, a platform API key minted before the prefix, standing
+ * alone (`MINTED_PLATFORM_KEY`): its shape is any 32 random bytes in base64url — a SHA-256 digest,
+ * an Ed25519 public key's JWK `x` — so a call that names one by its digest would be refused (legacy
  * 168 review). For refusing content outright (an
  * observe-class Operation's params, legacy 175), where every other pattern is only recorded.
  */
@@ -1016,10 +1083,12 @@ function restOfValue(match: ReadMatch, from: number, text: string): string | und
   if (from <= match.valueAt) return text.slice(from, match.valueAt) + redactedValue(value);
   const closedAt = opening === undefined ? -1 : wordClosedAt(value, opening);
   if (opening !== undefined && closedAt !== -1) {
-    // A word (`redactedValue`): the rest of its quoted part and its quote, then the rest of it.
+    // A word (`redactedValue`): the rest of its quoted part and its quote, then the rest of it —
+    // of a quote of more than one character (`\"`), what is left of it.
     const quoteAt = match.valueAt + closedAt;
+    const restAt = quoteAt + opening.length;
     if (from < quoteAt) return `${REDACTED}${opening}${REDACTED}`;
-    return from === quoteAt ? `${opening}${REDACTED}` : REDACTED;
+    return from < restAt ? `${text.slice(from, restAt)}${REDACTED}` : REDACTED;
   }
   const closing =
     opening !== undefined && value.length > opening.length && value.endsWith(opening.slice(-1))
@@ -1199,9 +1268,12 @@ function pairAtFirstCharacter(match: ReadMatch, text: string): number | undefine
 /** Whether `taken`'s value is a `"…"` closed by a quote a backslash escapes, as only `PLAIN_QUOTED`
  *  reads one (`"\"`), and `match`, right after it, a next pair whose `'…'` value holds a `"`
  *  (`NEXT_SECRET_PAIR`): read with escapes, as `QUOTED` reads it, the value is not closed there, and
- *  that `"` may be where it is (`--password "\"secret:'"='<密钥>"`; review #501 on #1591). */
+ *  that `"` may be where it is (`--password "\"secret:'"='<密钥>"`; review #501 on #1591).
+ *  Not a word read on past that quote (`restOfTheWord`): the pair comes after the word, and read
+ *  inside the value, the pair after it that crossed it, as main read it, was not
+ *  (`--passwd "\"a,TOKEN='"TOKEN:'"'<密钥>`; legacy 948). */
 function closedShortOfAPair(taken: TakenMatch, match: ReadMatch, text: string): boolean {
-  if (taken.closingQuote !== '"') return false;
+  if (taken.closingQuote !== '"' || taken.wordAt !== -1) return false;
   let backslashes = 0;
   while (text.charAt(taken.closingQuoteAt - backslashes - 1) === '\\') backslashes += 1;
   if (backslashes % 2 === 0) return false;
@@ -1209,6 +1281,17 @@ function closedShortOfAPair(taken: TakenMatch, match: ReadMatch, text: string): 
   return (
     NEXT_SECRET_PAIR_HERE.test(text) && text.charAt(NEXT_SECRET_PAIR_HERE.lastIndex - 1) === "'"
   );
+}
+
+/** Whether a value left out inside `taken` (`readTogether`) stopped, not closed, right where
+ *  `taken` ends — where `taken`'s value is a word read on past its quote to the blank that value
+ *  stopped at (`restOfTheWord`: `password:\"x… api_key: \"a --apikey=…`). What comes after is
+ *  read as after that value: read on no further than its quote, `taken` was crossed by it, and
+ *  went on as that value does (legacy 948). Only for such a word: a value closed by its own
+ *  quote where one inside it stopped (`apikey:'token=\"' password:'…`) is closed there, and a
+ *  pair after it read as inside that one hid less than main did. */
+function endsWhereALeftOutValueStopped(taken: TakenMatch): boolean {
+  return taken.wordAt !== -1 && taken.insideOpenQuote !== '' && taken.insideOpenEnd === taken.end;
 }
 
 /** How long the quote `match`'s value opens with is: at least one, so that a quote right where a
@@ -1339,13 +1422,15 @@ function readTogether(
     const valuePattern = patterns[index];
     const first = next[index];
     if (valuePattern === undefined || first === undefined) {
-      return taken.map(({ start, end, parts, values, openQuote, settledAt }) => ({
-        start,
-        end,
-        replacement: parts.join(''),
-        values,
-        ...(openQuote === '' ? {} : { open: true as const }),
-        ...(settledAt > end ? { settledAt } : {}),
+      return taken.map((match) => ({
+        start: match.start,
+        end: match.end,
+        replacement: match.parts.join(''),
+        values: match.values,
+        ...(match.openQuote === '' && !endsWhereALeftOutValueStopped(match)
+          ? {}
+          : { open: true as const }),
+        ...(match.settledAt > match.end ? { settledAt: match.settledAt } : {}),
       }));
     }
     const last = taken.at(-1);
@@ -1414,19 +1499,27 @@ function readTogether(
     } else if (
       last !== undefined &&
       first.start >= last.end &&
-      (last.openQuote !== '' || closedShortOfAPair(last, first, text)) &&
+      (last.openQuote !== '' ||
+        endsWhereALeftOutValueStopped(last) ||
+        closedShortOfAPair(last, first, text)) &&
       BLANKS_ONLY.test(text.slice(last.end, first.start))
     ) {
       // Its value stopped, not closed, before this pair: this pair is inside that value, which
-      // goes on past it (`goOnTo`). So too where it was closed short of it.
-      const quote = last.openQuote !== '' ? last.openQuote : last.closingQuote;
+      // goes on past it (`goOnTo`). So too where it was closed short of it, and where a value left
+      // out inside it stopped, not closed, where it ends: that value goes on to its own quote.
+      const [quote, jsonStrings] =
+        last.openQuote !== ''
+          ? [last.openQuote, last.jsonStrings]
+          : endsWhereALeftOutValueStopped(last)
+            ? [last.insideOpenQuote, last.insideOpenJsonStrings]
+            : [last.closingQuote, last.jsonStrings];
       append(last, text.slice(last.end, first.start));
       append(last, first.replacement);
       last.values += 1;
       last.crossedAt = last.end;
       last.end = first.end;
       last.insideOpenQuote = '';
-      goOnTo(last, quote, text, last.jsonStrings);
+      goOnTo(last, quote, text, jsonStrings);
       readOn = first.valueAt;
     } else if (last === undefined || first.start >= last.end) {
       const { start, end, replacement } = first;
@@ -1503,10 +1596,30 @@ export function secretMatches(secretPattern: SecretPattern, text: string, from =
 export interface Scrubbed<T> {
   readonly value: T;
   readonly redactedValues: number;
+  /** Of those, the values the tail check hid to the end of their line, a value read after a
+   *  secret's name that did not close cleanly (`tail-check.ts`), and the characters (UTF-16 code
+   *  units) of the text read those tails hid, each from where it starts to the end of its line.
+   *  Present only when above 0. A tail is a value in `redactedValues` too. */
+  readonly redactedTails?: number;
+  readonly redactedTailChars?: number;
+}
+
+/** `scrubbed` with `tails` tails that hid `tailChars` characters, the fields present only when
+ *  there are any. */
+export function withTailCounts<T extends Scrubbed<unknown>>(
+  scrubbed: T,
+  tails: number,
+  tailChars: number,
+): T {
+  const { redactedTails: _tails, redactedTailChars: _chars, ...rest } = scrubbed;
+  return (tails > 0 ? { ...rest, redactedTails: tails, redactedTailChars: tailChars } : rest) as T;
 }
 
 interface WalkState {
   count: number;
+  /** Of `count`, tails, and the characters they hid (`Scrubbed.redactedTails`). */
+  tails: number;
+  tailChars: number;
   nodes: number;
   chars: number;
   omitted: boolean;
@@ -1516,6 +1629,8 @@ interface WalkState {
   readonly bounded: boolean;
   /** Hidden as literals in every string, before the patterns run (`RedactSecretsOptions`). */
   readonly literals: readonly string[];
+  /** `RedactSecretsOptions.tailCheck`. */
+  readonly tailCheck: boolean;
   /** The key rule over every string that is JSON text, before the literals
    *  (`RedactSecretsOptions.jsonTextFields`). */
   readonly jsonTextKey: ((key: string) => boolean) | undefined;
@@ -1770,11 +1885,36 @@ function releasedPasses(patterns: readonly released.ValuePattern[], readFrom: nu
   );
 }
 
-/** v0.70.0's list for each list it had (`withFloor`). */
-const FLOORS = new Map<readonly SecretPattern[], readonly released.ValuePattern[]>([
-  [SECRET_VALUE_PATTERNS, released.SECRET_VALUE_PATTERNS],
-  [STORED_REWRITE_SECRET_PATTERNS, released.STORED_REWRITE_SECRET_PATTERNS],
-]);
+/**
+ * The rules of v0.70.0's lists the floor does not hold these to, by name — the floor's only
+ * exceptions, each a decision of its own (secret-values.test.ts pins the list):
+ *   - its bare shape of a platform API key minted before the prefix (`PLATFORM_KEY_SHAPE_PATTERNS`,
+ *     the one rule that list holds; legacy 906 step 2, coordinator 2026-11-28): any 32 bytes in
+ *     base64url — a digest, a public key — have it, and the keys it was for were rotated out.
+ */
+export const FLOOR_EXCEPTIONS: readonly released.ValuePattern[] = [
+  ...released.PLATFORM_KEY_SHAPE_PATTERNS,
+];
+
+/** v0.70.0's list for each list it had, but its `FLOOR_EXCEPTIONS` (`withFloor`). */
+const FLOORS = new Map<readonly SecretPattern[], readonly released.ValuePattern[]>(
+  (
+    [
+      [SECRET_VALUE_PATTERNS, released.SECRET_VALUE_PATTERNS],
+      [STORED_REWRITE_SECRET_PATTERNS, released.STORED_REWRITE_SECRET_PATTERNS],
+    ] as const
+  ).map(([patterns, floor]) => [
+    patterns,
+    floor.filter((valuePattern) => !FLOOR_EXCEPTIONS.includes(valuePattern)),
+  ]),
+);
+
+/** The floor `withFloor` reads `patterns` with (`FLOORS`), if it has one — for its tests. */
+export function floorOf(
+  patterns: readonly SecretPattern[],
+): readonly released.ValuePattern[] | undefined {
+  return FLOORS.get(patterns);
+}
 
 /** `text` read by `patterns` and by `floor`, v0.70.0's: a character either hides is hidden
  *  (legacy 939). Most text one leaves as it is, or both read alike: that reading. Else each
@@ -1793,28 +1933,72 @@ export function withFloor(
   floor: readonly released.ValuePattern[],
   readFrom: number,
 ): Scrubbed<string> {
+  const { value, redactedValues } = floorReading(text, patterns, floor, readFrom, false);
+  return { value, redactedValues };
+}
+
+/** A reading, and with `placed` where in the text it read each stretch of it comes from
+ *  (`Segment`): what the composition with the tail check takes (`composeWithTailCheck`). */
+interface FloorReading extends Scrubbed<string> {
+  readonly segments?: readonly Segment[];
+}
+
+/** The segments of what `reading` made of `text`, its runs (`runsOf`) as characters. */
+function segmentsOf(runs: readonly Run[], value: string): Segment[] {
+  const segments: Segment[] = [];
+  let from = 0;
+  for (const run of runs) {
+    segments.push({ at: run.at >= 0 ? run.at : -1, text: value.slice(from, from + run.length) });
+    from += run.length;
+  }
+  return segments;
+}
+
+/** `withFloor`, and the segments of its reading with `placed`. */
+function floorReading(
+  text: string,
+  patterns: readonly SecretPattern[],
+  floor: readonly released.ValuePattern[],
+  readFrom: number,
+  placed: boolean,
+): FloorReading {
   const own = readWith(text, ownPasses(patterns, readFrom));
   const old = readWith(text, releasedPasses(floor, readFrom));
-  if (old.value === text || old.value === own.value) return own;
+  const ownOnly = (runs?: readonly Run[]): FloorReading =>
+    placed
+      ? {
+          value: own.value,
+          redactedValues: own.redactedValues,
+          segments: segmentsOf(runs ?? runsOf(text, own), own.value),
+        }
+      : own;
+  if (old.value === text || old.value === own.value) return ownOnly();
   const runs = runsOf(text, own);
   const hidden = shownOnlyBy(keptOf(runs), keptOf(runsOf(text, old)));
-  if (hidden.length === 0 && runs.every(({ at }) => at !== WROTE_OTHER)) return own;
+  if (hidden.length === 0 && runs.every(({ at }) => at !== WROTE_OTHER)) return ownOnly(runs);
   let value = '';
   let redactedValues = own.redactedValues;
+  const segments: Segment[] = [];
   // In a stretch of hidden text: its one mask is written, and it counts one value more unless it
   // holds a mask of this file's reading, whose value is counted.
   let masking = false;
   let ownMask = false;
   const hide = (isOwnMask: boolean): void => {
-    if (!masking) value += REDACTED;
+    if (!masking) {
+      value += REDACTED;
+      if (placed) segments.push({ at: -1, text: REDACTED });
+    }
     masking = true;
     ownMask ||= isOwnMask;
   };
-  const show = (shown: string): void => {
+  const show = (at: number, until: number): void => {
     if (masking && !ownMask) redactedValues += 1;
     masking = false;
     ownMask = false;
-    value += shown;
+    if (until > at) {
+      value += text.slice(at, until);
+      if (placed) segments.push({ at, text: text.slice(at, until) });
+    }
   };
   let index = 0;
   for (const run of runs) {
@@ -1831,13 +2015,13 @@ export function withFloor(
         at = Math.min(next.end, runEnd);
       } else {
         const until = Math.min(next?.start ?? runEnd, runEnd);
-        show(text.slice(at, until));
+        show(at, until);
         at = until;
       }
     }
   }
-  show('');
-  return { value, redactedValues };
+  show(0, 0);
+  return placed ? { value, redactedValues, segments } : { value, redactedValues };
 }
 
 /** What each match of v0.70.0's rules covers in `text`, of those that start at `from` or after
@@ -1848,7 +2032,7 @@ export function floorReadSpans(text: string, from = 0): { start: number; end: nu
   const spans: { start: number; end: number }[] = [];
   let runs: Run[] = text === '' ? [] : [{ at: 0, length: text.length, first: 0, end: text.length }];
   let out = text;
-  for (const pass of releasedPasses(released.SECRET_VALUE_PATTERNS, from)) {
+  for (const pass of releasedPasses(FLOORS.get(SECRET_VALUE_PATTERNS) ?? [], from)) {
     const matches = pass(out);
     if (matches.length === 0) continue;
     let run = 0;
@@ -1879,12 +2063,14 @@ export function floorReadSpans(text: string, from = 0): { start: number; end: nu
   return spans;
 }
 
-/** `text` with the literals, then every value pattern, replaced. */
+/** `text` with the literals, then every value pattern, replaced — `SECRET_VALUE_PATTERNS` composed
+ *  with the tail check unless `tailCheck` is false (`RedactSecretsOptions.tailCheck`). */
 function scrubPlain(
   text: string,
   literals: readonly string[],
   patterns: readonly SecretPattern[],
   readFrom = 0,
+  tailCheck = true,
 ): Scrubbed<string> {
   let out = text;
   let redactedValues = 0;
@@ -1894,6 +2080,10 @@ function scrubPlain(
     out = literal.value;
   }
   const floor = FLOORS.get(patterns);
+  if (floor !== undefined && patterns === SECRET_VALUE_PATTERNS && readFrom === 0 && tailCheck) {
+    const composed = composeWithTailCheck(out, floor);
+    return { ...composed, redactedValues: redactedValues + composed.redactedValues };
+  }
   const read =
     floor === undefined
       ? readWith(out, ownPasses(patterns, readFrom))
@@ -1901,26 +2091,80 @@ function scrubPlain(
   return { value: read.value, redactedValues: redactedValues + read.redactedValues };
 }
 
+/**
+ * `text` read by `SECRET_VALUE_PATTERNS` (with their floor) and by the tail check together
+ * (`docs/redaction-boundary-design-2026-11-27.md` §4.3): the value rules read the text, the check
+ * reads the same text, and what it hides is hidden in what they kept (`TailMasker`) — every
+ * character shown is one they show. Then the check reads that once more, and what it hides there is
+ * hidden too: where the rules hid a value further than the check reads it (the `&` after it, say),
+ * the mask stands against text the check then reads as an unclean close, and the result is the
+ * text the check leaves as it is (`tailChecked` of it changes nothing). The check alone is
+ * `STORED_REWRITE_SECRET_PATTERNS`'s never (design D3), and a list of a caller's own never
+ * gets it; a stream composes the same way in its own steps (`secret-stream.ts`).
+ */
+function composeWithTailCheck(
+  text: string,
+  floor: readonly released.ValuePattern[],
+): Scrubbed<string> {
+  const checked = tailMarks(text);
+  let first: Scrubbed<string>;
+  if (checked.marks.length === 0) {
+    first = withFloor(text, SECRET_VALUE_PATTERNS, floor, 0);
+    // The rules kept `text` as it is: the read once more is of `text`, which the check has just
+    // read and marked nothing in (no marks, no tails). Most short parts end here — a JSON text's
+    // strings are read one by one (legacy 916) — so the second read is not made.
+    if (first.value === text) return first;
+  } else {
+    const read = floorReading(text, SECRET_VALUE_PATTERNS, floor, 0, true);
+    const masker = new TailMasker();
+    masker.add(read.segments ?? []);
+    const value = masker.compose(text.length, checked.marks) + masker.finish();
+    first = { value, redactedValues: read.redactedValues + masker.redactedValues };
+  }
+  const again = tailChecked(first.value);
+  return withTailCounts(
+    { value: again.value, redactedValues: first.redactedValues + again.redactedValues },
+    checked.tails + again.tails,
+    checked.tailChars + again.tailChars,
+  );
+}
+
+/** What `scrubSecretValues` makes of `text` with the value rules alone (no tail check), and where
+ *  each stretch of it comes from in `text` (`Segment`): a stream's step, which composes with the
+ *  check over the stream itself (`secret-stream.ts`). */
+export function placedSecretValues(
+  text: string,
+): Scrubbed<string> & { readonly segments: readonly Segment[] } {
+  const floor = FLOORS.get(SECRET_VALUE_PATTERNS) ?? [];
+  const read = floorReading(text, SECRET_VALUE_PATTERNS, floor, 0, true);
+  return { value: read.value, redactedValues: read.redactedValues, segments: read.segments ?? [] };
+}
+
 function scrubInto(text: string, state: WalkState): string {
+  // Each part read counts its tails here; its values are summed by whoever reads it.
+  const plain = (part: string): Scrubbed<string> => {
+    const scrubbed = scrubPlain(part, state.literals, state.patterns, 0, state.tailCheck);
+    state.tails += scrubbed.redactedTails ?? 0;
+    state.tailChars += scrubbed.redactedTailChars ?? 0;
+    return scrubbed;
+  };
   if (state.jsonTextKey !== undefined) {
     // The strings of JSON text decoded too (legacy 916), then the rest of the text as it is.
-    const fields = redactSecretFieldsInJsonText(text, state.jsonTextKey, (value) =>
-      scrubPlain(value, state.literals, state.patterns),
-    );
-    const rest = scrubOutsideSpans(fields.value, fields.decodedSpans, (part) =>
-      scrubPlain(part, state.literals, state.patterns),
-    );
+    const fields = redactSecretFieldsInJsonText(text, state.jsonTextKey, plain);
+    const rest = scrubOutsideSpans(fields.value, fields.decodedSpans, plain);
     state.count += fields.redactedValues + rest.redactedValues;
     return rest.value;
   }
-  const plain = scrubPlain(text, state.literals, state.patterns);
-  state.count += plain.redactedValues;
-  return plain.value;
+  const scrubbed = plain(text);
+  state.count += scrubbed.redactedValues;
+  return scrubbed.value;
 }
 
 function freshState(options: RedactSecretsOptions = {}): WalkState {
   return {
     count: 0,
+    tails: 0,
+    tailChars: 0,
     nodes: options.maxNodes ?? MAX_WALK_NODES,
     chars: options.maxChars ?? Number.POSITIVE_INFINITY,
     omitted: false,
@@ -1928,27 +2172,32 @@ function freshState(options: RedactSecretsOptions = {}): WalkState {
     onRedacted: options.onRedacted,
     patterns: options.patterns ?? SECRET_VALUE_PATTERNS,
     literals: options.literals ?? [],
+    tailCheck: options.tailCheck ?? true,
     jsonTextKey: options.jsonTextFields === true ? options.isSecretKey : undefined,
   };
 }
 
 /** `text` with every secret-looking value replaced. Linear in `text`; a caller holding text of
- *  unbounded size bounds it first. `patterns` defaults to `SECRET_VALUE_PATTERNS`; a rewrite of rows
- *  already stored passes `STORED_REWRITE_SECRET_PATTERNS`. `readAfter` is text that came right
- *  before `text`, already read: the patterns look back into it where a match starts (a `.` before a
- *  name), and never start one in it (`secret-stream.ts`). */
+ *  unbounded size bounds it first. `patterns` defaults to `SECRET_VALUE_PATTERNS`, with the tail
+ *  check (`tailCheck`, as `RedactSecretsOptions`'); a rewrite of rows already stored passes
+ *  `STORED_REWRITE_SECRET_PATTERNS`, which never gets it (design D3). */
 export function scrubSecretValues(
   text: string,
-  options: { readonly patterns?: readonly SecretPattern[]; readonly readAfter?: string } = {},
+  options: {
+    readonly patterns?: readonly SecretPattern[];
+    readonly tailCheck?: boolean;
+  } = {},
 ): Scrubbed<string> {
   const patterns = options.patterns ?? SECRET_VALUE_PATTERNS;
-  const before = options.readAfter ?? '';
-  if (before !== '') {
-    const read = scrubPlain(before + text, [], patterns, before.length);
-    return { value: read.value.slice(before.length), redactedValues: read.redactedValues };
-  }
-  const state = freshState({ patterns });
-  return { value: scrubInto(text, state), redactedValues: state.count };
+  const state = freshState({
+    patterns,
+    ...(options.tailCheck !== undefined ? { tailCheck: options.tailCheck } : {}),
+  });
+  return withTailCounts(
+    { value: scrubInto(text, state), redactedValues: state.count },
+    state.tails,
+    state.tailChars,
+  );
 }
 
 /** Whether a character code is JSON whitespace. */
@@ -2007,6 +2256,14 @@ function decodedJsonKey(literal: string): string {
   }
 }
 
+/** The index of the first character below U+0020 in `text` from `from`, or `text.length`. */
+function firstControlChar(text: string, from: number): number {
+  for (let index = from; index < text.length; index += 1) {
+    if (text.charCodeAt(index) < 0x20) return index;
+  }
+  return text.length;
+}
+
 /** A JSON string literal's value, or `undefined` when it does not decode. */
 function decodedJsonString(literal: string): string | undefined {
   try {
@@ -2034,6 +2291,47 @@ function partialEscapeLength(inner: string): number {
     if (startsEscape(inner, at)) return inner.length - at;
   }
   return inner.endsWith('\\') && startsEscape(inner, inner.length - 1) ? 1 : 0;
+}
+
+/** A secret's name and separator (`SECRET_NAME_AND_SEPARATOR`), and the quote its value opens
+ *  with. */
+const SECRET_NAME_AND_OPENING_QUOTE = new RegExp(String.raw`${SECRET_NAME_AND_SEPARATOR}["']`, 'g');
+
+/**
+ * Where the value starts — at its opening quote — that `decoded` ends with: a string the text ends
+ * inside, read to where it was cut (legacy 982, review #501 on #1629). Its last line ends in a value
+ * quoted after a secret's name (the last such on the line) that nothing after its quote closes. The
+ * cut took the rest of the value, so what is left of it is the start of a secret, and nothing of the
+ * string comes after it: hiding it to the cut hides nothing else. A quote left open on a line that
+ * goes on is not this (legacy 923: no rule reads it as a value). `-1` when the line does not end
+ * so, or what is left of the value is empty, the mask or the start of it (a copy cut inside a mask
+ * it wrote). Not the tail check: it reads one end the text is known to have, and never past it.
+ */
+function openValueAtTheCut(decoded: string): number {
+  const lineStart = Math.max(decoded.lastIndexOf('\n'), decoded.lastIndexOf('\r')) + 1;
+  let quoteAt = -1;
+  for (const pair of decoded.slice(lineStart).matchAll(SECRET_NAME_AND_OPENING_QUOTE)) {
+    quoteAt = lineStart + pair.index + pair[0].length - 1;
+  }
+  if (quoteAt === -1) return -1;
+  const value = decoded.slice(quoteAt + 1);
+  if (value === '' || value.includes(decoded.charAt(quoteAt)) || REDACTED.startsWith(value)) {
+    return -1;
+  }
+  return quoteAt;
+}
+
+/** `read` — a string the text ends inside, decoded and scrubbed — with the value it ends with
+ *  hidden from its quote to the cut (`openValueAtTheCut`), as the tail check hides one open at
+ *  its line's end; counted. */
+function hiddenToTheCut(read: Scrubbed<string>): Scrubbed<string> {
+  const at = openValueAtTheCut(read.value);
+  if (at === -1) return read;
+  return {
+    ...read,
+    value: `${read.value.slice(0, at)}${REDACTED}`,
+    redactedValues: read.redactedValues + 1,
+  };
 }
 
 /** Where a string `redactSecretFieldsInJsonText`'s `scrubValue` read is, in its output: from its
@@ -2130,16 +2428,39 @@ export function redactSecretFieldsInJsonText(
     redactedValues += 1;
   };
   /** The string literal from `start` to its closing quote at `quote` (`length`: the text ends
-   *  inside it), decoded and scrubbed; written back when `scrubValue` changed it. */
+   *  inside it), decoded and scrubbed; written back when `scrubValue` changed it. One the text
+   *  ends inside ends at its first raw control character, if any: JSON writes none inside a
+   *  string, so it is where the cut was — a runtime's note after it (`\n\n[... more characters
+   *  omitted ...]`) — and the string read to there decodes, the note is left to the pass over the
+   *  text as it is (review #501 on #1629). Only a line break with no key block open before it is
+   *  taken for the cut (review #501 on #1631); at any other the string is not read here. What is
+   *  left of a value it was cut inside, quoted and open to the cut, is hidden there
+   *  (`hiddenToTheCut`): only this read sees the string end. */
   const rewrite = (start: number, quote: number): void => {
     const closed = quote < length;
-    const end = closed ? quote + 1 : length;
-    const inner = text.slice(start + 1, closed ? quote : length);
-    if (scrubValue === undefined || !inner.includes('\\')) return;
+    const stop = closed ? quote : firstControlChar(text, start + 1);
+    const end = closed ? quote + 1 : stop;
+    const inner = text.slice(start + 1, stop);
+    if (scrubValue === undefined) return;
+    // A cut is only at a line break with no key block open before it (review #501 on #1631): the
+    // value rules and the tail check read a line on its own, so the two sides of a line break
+    // read as they do in the whole text, and a key block is the one rule that reads on across
+    // lines. At any other raw control character (a tab between a name and its value) the string
+    // is left whole to the pass over the text as it is, as before legacy 982.
+    if (!closed && stop < length) {
+      const atBreak = text.charAt(stop) === '\n' || text.charAt(stop) === '\r';
+      const begin = inner.lastIndexOf('-----BEGIN');
+      if (!atBreak || (begin !== -1 && !inner.includes('-----END', begin))) return;
+    }
+    // Without an escape a string reads the same decoded, and the pass over the text as it is
+    // reads it — unless it was cut inside a value.
+    const escaped = inner.includes('\\');
+    if (!escaped && (closed || openValueAtTheCut(inner) === -1)) return;
     const partial = closed ? 0 : partialEscapeLength(inner);
     const decoded = decodedJsonString(`"${inner.slice(0, inner.length - partial)}"`);
     if (decoded === undefined) return;
-    const scrubbed = scrubValue(decoded);
+    const read = scrubValue(decoded);
+    const scrubbed = closed ? read : hiddenToTheCut(read);
     if (scrubbed.value === decoded) {
       // Kept as written — still read: the pass over the text skips it.
       decodedSpans.push([written + start - copiedTo, written + end - copiedTo]);
@@ -2343,6 +2664,13 @@ export interface RedactSecretsOptions {
    *  and one that echoes the call's arguments must hide a field as they did (legacy 185). In the
    *  same walk, so it reads what the walk reads and no more (legacy 819). */
   readonly jsonTextFields?: boolean;
+  /** Whether `SECRET_VALUE_PATTERNS` are read together with the tail check (`tail-check.ts`,
+   *  `composeWithTailCheck`; design §4.2–§4.3), which hides the rest of a line from a value read
+   *  after a secret's name that did not close cleanly. Defaults to true; other patterns never get
+   *  it. Only the scrub report passes false, to read a stored row as the value rules alone read it
+   *  and tell what the check adds («收尾未证明», `application/platform/scrub-raw-secrets.ts`) —
+   *  `tail-check.guard.test.ts` holds every other caller to the default. */
+  readonly tailCheck?: boolean;
 }
 
 export interface RedactedValue extends Scrubbed<unknown> {
@@ -2525,5 +2853,9 @@ export function redactSecrets(value: unknown, options: RedactSecretsOptions = {}
     'plain',
     options.onRedacted === undefined ? undefined : '',
   );
-  return { value: redacted, redactedValues: state.count, omitted: state.omitted };
+  return withTailCounts(
+    { value: redacted, redactedValues: state.count, omitted: state.omitted },
+    state.tails,
+    state.tailChars,
+  );
 }
