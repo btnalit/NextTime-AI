@@ -560,3 +560,62 @@ describe('AppShell shell commands', () => {
     ).toBeTruthy();
   });
 });
+
+describe('AppShell: the sidebar collapses to its icon rail (batch 6, D8)', () => {
+  const originalMatchMedia = window.matchMedia;
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+    window.localStorage.clear();
+  });
+
+  function stubWidth(maxWidthsThatMatch: readonly number[]): void {
+    window.matchMedia = ((query: string) => ({
+      matches: maxWidthsThatMatch.some((px) => query === `(max-width: ${px}px)`),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })) as unknown as typeof window.matchMedia;
+  }
+
+  it('the toggle and ⌘\\ collapse and expand it, and the choice survives a remount', async () => {
+    const view = renderShell(scriptedHttp(baseHandlers()));
+    const shell = view.container.querySelector('.shell') as HTMLElement;
+    expect(shell.hasAttribute('data-rail')).toBe(false);
+
+    fireEvent.click(await screen.findByRole('button', { name: '收起侧栏' }));
+    expect(shell.hasAttribute('data-rail')).toBe(true);
+    expect(view.container.querySelector('.sidebar')?.hasAttribute('data-rail')).toBe(true);
+    expect(screen.getByRole('button', { name: '展开侧栏' })).toBeTruthy();
+    // On the rail every nav item keeps its name.
+    expect(screen.getByRole('link', { name: /对话/ })).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true });
+    expect(shell.hasAttribute('data-rail')).toBe(false);
+    fireEvent.keyDown(window, { key: '\\', metaKey: true });
+    expect(shell.hasAttribute('data-rail')).toBe(true);
+
+    view.unmount();
+    const again = renderShell(scriptedHttp(baseHandlers()));
+    expect(again.container.querySelector('.shell')?.hasAttribute('data-rail')).toBe(true);
+    expect(await screen.findByRole('button', { name: '展开侧栏' })).toBeTruthy();
+  });
+
+  it('(960px, 1100px] is always the rail: no toggle, and ⌘\\ does nothing', async () => {
+    stubWidth([1100]);
+    const view = renderShell(scriptedHttp(baseHandlers()));
+    const shell = view.container.querySelector('.shell') as HTMLElement;
+    expect(shell.hasAttribute('data-rail')).toBe(true);
+    await screen.findByRole('link', { name: /对话/ });
+    expect(screen.queryByRole('button', { name: /侧栏/ })).toBeNull();
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true });
+    expect(shell.hasAttribute('data-rail')).toBe(true);
+  });
+
+  it('≤960px has the drawer, not the rail', () => {
+    stubWidth([960, 1100]);
+    window.localStorage.setItem('nexttime.sidebar.collapsed', '1');
+    const view = renderShell(scriptedHttp(baseHandlers()));
+    expect(view.container.querySelector('.shell')?.hasAttribute('data-rail')).toBe(false);
+    expect(view.container.querySelector('.sidebar')).toBeNull();
+  });
+});

@@ -13,7 +13,9 @@ import type { WorkspaceRole } from '../../lib/role.js';
 import { type NavSection, hrefs, navigate } from '../../lib/router.js';
 import {
   isPaletteKey,
+  isSidebarKey,
   loadSingleKeysEnabled,
+  modLabel,
   saveSingleKeysEnabled,
   singleKeyAction,
 } from '../../lib/shortcuts.js';
@@ -44,6 +46,9 @@ export interface ShellCommandsInput {
   readonly onSwitchWorkspace?: (workspaceId: string) => void;
   readonly isAdmin: boolean;
   readonly onPlatform: boolean;
+  /** Batch 6 (D8): the sidebar's collapse — `null` where it cannot change (≤1100px, where the
+   *  width alone decides between the drawer and the rail). */
+  readonly sidebar?: { readonly collapsed: boolean; readonly toggle: () => void } | null;
 }
 
 /**
@@ -67,6 +72,7 @@ export function useShellCommands(input: ShellCommandsInput): {
     onSwitchWorkspace,
     isAdmin,
     onPlatform,
+    sidebar = null,
   } = input;
   const t = useT();
   const { lang, setLang } = useLang();
@@ -168,6 +174,18 @@ export function useShellCommands(input: ShellCommandsInput): {
       icon: 'sparkle',
       run: () => setLang(lang === 'en' ? 'zh-CN' : 'en'),
     });
+    if (sidebar !== null) {
+      actions.push({
+        id: 'sidebar',
+        label: sidebar.collapsed
+          ? t('展开侧栏', 'Expand sidebar')
+          : t('收起侧栏', 'Collapse sidebar'),
+        keywords: 'sidebar collapse expand rail 侧栏 收起 展开',
+        icon: 'sidebar',
+        shortcut: `${modLabel()} \\`,
+        run: sidebar.toggle,
+      });
+    }
     // Decision D6: the two theme choices the reader is not on, so either is one step away.
     const themeLabels: Record<ThemePreference, string> = {
       dark: t('深色主题', 'Dark theme'),
@@ -255,6 +273,7 @@ export function useShellCommands(input: ShellCommandsInput): {
     setLang,
     theme,
     setTheme,
+    sidebar,
     canChat,
     onPlatform,
     singleKeys,
@@ -273,8 +292,13 @@ export function useShellCommands(input: ShellCommandsInput): {
   ]);
 
   // The keys. Kept in refs so one listener serves the whole session.
-  const live = useRef({ palette: false, singleKeys, newChat });
-  live.current = { palette: palette.open, singleKeys, newChat: onPlatform ? null : newChat };
+  const live = useRef({ palette: false, singleKeys, newChat, toggleSidebar: sidebar?.toggle });
+  live.current = {
+    palette: palette.open,
+    singleKeys,
+    newChat: onPlatform ? null : newChat,
+    toggleSidebar: sidebar?.toggle,
+  };
   useEffect(() => {
     const overlayOpen = () =>
       document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]') !== null;
@@ -284,6 +308,13 @@ export function useShellCommands(input: ShellCommandsInput): {
         if (!live.current.palette && overlayOpen()) return;
         event.preventDefault();
         setPalette((current) => ({ open: !current.open, scope: 'all' }));
+        return;
+      }
+      if (isSidebarKey(event)) {
+        const toggle = live.current.toggleSidebar;
+        if (toggle === undefined || overlayOpen()) return;
+        event.preventDefault();
+        toggle();
         return;
       }
       if (!live.current.singleKeys || overlayOpen()) return;
@@ -319,6 +350,7 @@ export function useShellCommands(input: ShellCommandsInput): {
         onScopeChange={(scope) => setPalette({ open: true, scope })}
       />
       <ShortcutsDialog
+        sidebarToggle={sidebar !== null}
         open={shortcutsOpen}
         onOpenChange={setShortcutsOpen}
         singleKeys={singleKeys}

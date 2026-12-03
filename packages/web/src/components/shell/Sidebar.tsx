@@ -106,6 +106,9 @@ export interface SidebarProps {
   /** Batch 2: where 设置's 「返回…」 goes — the last page outside 设置 (`AppShell` keeps it), else
    *  今天, or the platform overview for an admin with no workspace. */
   readonly settingsReturn?: string;
+  /** Batch 6 (D8): collapses the sidebar to the icon rail and back — the button at the top of the
+   *  sidebar. `AppShell` passes it only above 1100px, where the reader has the choice. */
+  readonly onToggleRail?: () => void;
 }
 
 /**
@@ -133,10 +136,12 @@ export interface SidebarProps {
  * real `Role` enum values, so they never borrow the enum-backed chip's vocabulary.
  */
 export function Sidebar(props: SidebarProps) {
-  // AppShell renders this component only above 960px, so at or below 1100px it is the icon rail.
-  const rail = useNarrowViewport(1100);
+  // AppShell renders this component only above 960px and says whether it is the icon rail (at or
+  // below 1100px, or collapsed by the reader, D8); rendered alone, the width decides.
+  const narrow = useNarrowViewport(1100);
+  const rail = props.rail ?? narrow;
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" data-rail={rail || undefined}>
       <TooltipProvider delayDuration={150}>
         <SidebarContent {...props} rail={rail} />
       </TooltipProvider>
@@ -170,6 +175,7 @@ export function SidebarContent({
   rail = false,
   bell = true,
   settingsReturn,
+  onToggleRail,
 }: SidebarProps) {
   const t = useT();
   const badges: NavBadges = { approvals: pendingCount };
@@ -225,6 +231,7 @@ export function SidebarContent({
           N
         </div>
         <span className="sidebar-product truncate">NextTime AI</span>
+        {onToggleRail !== undefined ? <RailToggle rail={rail} onToggle={onToggleRail} /> : null}
       </div>
 
       {/* S11 AA4c-3 (the AA4 plan F10-7): the 961–1100px icon rail hides the workspace block below,
@@ -538,6 +545,32 @@ function SidebarActions({
       )}
       {bell ? <DecisionsBell /> : null}
     </div>
+  );
+}
+
+/** Batch 6 (D8): the sidebar's collapse toggle, at the end of the brand row (under the mark on the
+ *  rail). Its name says what a press does; the tooltip adds the shortcut. */
+function RailToggle({ rail, onToggle }: { readonly rail: boolean; readonly onToggle: () => void }) {
+  const t = useT();
+  const name = rail ? t('展开侧栏', 'Expand sidebar') : t('收起侧栏', 'Collapse sidebar');
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          className="sidebar-icon-button sidebar-rail-toggle"
+          aria-label={name}
+          aria-keyshortcuts={'Meta+\\ Control+\\'}
+          onClick={onToggle}
+          data-testid="sidebar-rail-toggle"
+        >
+          <Icon name="sidebar" size="s" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side={rail ? 'right' : 'bottom'}>
+        {t(`${name}（${modLabel()} \\）`, `${name} (${modLabel()} \\)`)}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
