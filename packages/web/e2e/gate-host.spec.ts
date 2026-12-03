@@ -1,5 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
-import { clickNav, navLink, signOut as signOutFromMenu, userMenuButton } from './lib/nav.js';
+import { clickNav, signOut as signOutFromMenu, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
