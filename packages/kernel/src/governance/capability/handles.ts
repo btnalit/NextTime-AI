@@ -15,6 +15,7 @@ import {
 import { SignJWT } from 'jose';
 import type { CryptoKey } from 'jose';
 import type { PoolClient } from 'pg';
+import { readAgentPolicy } from '../agent-profile/store.js';
 import { quotedName } from '../redaction/index.js';
 import { HANDLE_SIGNING_ALG } from './keys.js';
 import { roleMayUseCapability } from './roles.js';
@@ -953,6 +954,9 @@ export interface IssuedHandle {
   readonly parentJti?: string;
   /** `container` for an `entry` / `worker_run` session's Handle (`holderForSessionKind`). */
   readonly holder: HandleHolder;
+  /** M1: the models the Handle may call (its `mdl` claim, `handleAllowsModel`) — the workspace's
+   *  allowed list when it was minted. Absent: the list was `[]`, every model allowed. */
+  readonly models?: readonly string[];
 }
 
 interface SessionRow {
@@ -1275,6 +1279,12 @@ async function issue(
     );
   }
 
+  // M1 (`handleAllowsModel`): the models this Handle may call are the workspace's allowed list as
+  // it stands now — read on every mint, a child's included: the list is the workspace's own
+  // setting, not authority a parent passes down, so a narrowed (or widened) list reaches the next
+  // Handle minted under it. `[]` allows every model and puts no ceiling on the Handle.
+  const { allowedModels } = await readAgentPolicy(client, sessionRow.workspace_id);
+
   const claims: HandleClaims = {
     ws: sessionRow.workspace_id,
     sid: params.sessionId,
@@ -1285,6 +1295,7 @@ async function issue(
     exp: expSeconds,
     ...(params.parentJti !== undefined ? { par: params.parentJti } : {}),
     ...(holder === 'container' ? { hld: 'container' as const } : {}),
+    ...(allowedModels.length > 0 ? { mdl: [...allowedModels] } : {}),
   };
 
   const token = await new SignJWT(claims)
@@ -1317,6 +1328,7 @@ async function issue(
     expiresAt: new Date(expSeconds * 1000),
     ...(params.parentJti !== undefined ? { parentJti: params.parentJti } : {}),
     holder,
+    ...(claims.mdl !== undefined ? { models: claims.mdl } : {}),
   };
 }
 

@@ -592,6 +592,14 @@ function createFakeMintClient() {
       return { rows: [], rowCount: 1 };
     }
 
+    // M1: issueHandle reads the workspace's allowed models — no policy row, every model allowed.
+    if (
+      sql.startsWith('select workspace_id, allowed_models,') &&
+      sql.includes('from agent_policies')
+    ) {
+      return { rows: [], rowCount: 0 };
+    }
+
     throw new Error(`fake mint client: unhandled query: ${sql}`);
   });
 
