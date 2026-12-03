@@ -15,10 +15,14 @@
 -- The only change is the value list of `llm_usage_refusal`; the rest of the constraint is 0003's
 -- unchanged.
 --
--- Lock: as 0003. Dropping and re-adding the CHECK `not valid` is catalog-only, and validating it
--- in the same transaction reads the table once under SHARE UPDATE EXCLUSIVE, which does not block
--- the inserts llm-proxy keeps sending. Every stored row passed the narrower list, so it holds on
--- every one.
+-- Lock: the runner applies this file in one transaction (adapters/db/migrate.ts
+-- `applyMigrationFile`). Dropping the CHECK and adding it back `not valid` each take ACCESS
+-- EXCLUSIVE on `llm_usage`, held to commit, so the validation that follows reads the whole table
+-- once under that lock (0003's header says SHARE UPDATE EXCLUSIVE: not so when both run in one
+-- transaction — review #488 on #1693). Migrations run before `up`, while the previous stack still
+-- serves: its inserts into `llm_usage` and its budget sums wait for that one scan. Every stored
+-- row passed the narrower list, so the validation holds on every one; it is kept so the
+-- constraint reads as validated, as 0003's does.
 --
 -- Rolling back (docs/runbooks/release.md §6). The previous release's kernel never writes this
 -- scope, so it inserts under this schema unchanged. Never roll back the kernel alone: it does not

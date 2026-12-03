@@ -1150,7 +1150,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 
 > 主机步骤：无；维护者本人：否
 
-**迁移 llm-usage 0004**：约束 `llm_usage_refusal` 允许的 `refusal_scope` 多一个取值 `workspace_allowed_models`，其余条件与 0003 相同。迁移随正常升级自动执行，在同一个事务里重建约束并校验，只读一遍表，不挡 llm-proxy 的写入。
+**迁移 llm-usage 0004**：约束 `llm_usage_refusal` 允许的 `refusal_scope` 多一个取值 `workspace_allowed_models`，其余条件与 0003 相同。迁移随正常升级自动执行，在同一个事务里重建约束并校验：整个事务持 `llm_usage` 的 ACCESS EXCLUSIVE 锁，校验扫一遍表。迁移在 `up` 之前跑，旧栈对 `llm_usage` 的写入和预算查询在这次扫表期间等待，表不大时是毫秒到秒级。
 
 - **以前**：工作区「模型与配额」里的允许模型（AgentPolicy `allowedModels`）只在内核替运行选模型的地方生效，也就是入口智能体的模型和 WorkerSpec 的模型。llm-proxy 只查供应商白名单，所以拿着 Handle 的进程可以请求白名单里有、本工作区却不允许的模型（`docs/ai-native-architecture-review-2026-12-03.md` §5.2）。
 - **现在**：
