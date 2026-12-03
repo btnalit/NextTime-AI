@@ -186,13 +186,7 @@ export function NeighbourhoodView({
               </title>
               <circle cx={node.x} cy={node.y} r={NODE_R} />
               {mark !== undefined ? (
-                <text
-                  x={node.x}
-                  y={node.y + 4}
-                  textAnchor="middle"
-                  className="graph-node-mark"
-                  aria-hidden="true"
-                >
+                <text x={node.x} y={node.y + 4} textAnchor="middle" className="graph-node-mark">
                   {mark}
                 </text>
               ) : null}
