@@ -69,6 +69,8 @@ describe('lib/shortcuts', () => {
     expect(isSidebarKey(press({ key: '#', code: 'Backslash', ctrlKey: true }))).toBe(true);
     expect(isSidebarKey(press({ key: '\\' }))).toBe(false);
     expect(isSidebarKey(press({ key: '|', metaKey: true, shiftKey: true }))).toBe(false);
+    // AltGr on Windows arrives as Ctrl+Alt: a backslash typed that way stays a backslash.
+    expect(isSidebarKey(press({ key: '\\', ctrlKey: true, altKey: true }))).toBe(false);
   });
 
   it('D8: the sidebar is open until collapsed, and the choice is kept', () => {

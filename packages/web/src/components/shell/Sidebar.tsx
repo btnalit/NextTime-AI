@@ -234,9 +234,10 @@ export function SidebarContent({
         {onToggleRail !== undefined ? <RailToggle rail={rail} onToggle={onToggleRail} /> : null}
       </div>
 
-      {/* S11 AA4c-3 (the AA4 plan F10-7): the 961–1100px icon rail hides the workspace block below,
-       *  so a trial workspace keeps one mark there — an amber flask, said in full in its title and
-       *  accessible name. Hidden at every other width (the block itself says 「试验」 there). */}
+      {/* S11 AA4c-3 (the AA4 plan F10-7): the icon rail (961–1100px, or wider once the reader
+       *  collapses the sidebar, batch 6) hides the workspace block below, so a trial workspace keeps
+       *  one mark there — an amber flask, said in full in its title and accessible name. Hidden
+       *  whenever the full sidebar shows (the block itself says 「试验」 there). */}
       {inTrialWorkspace ? (
         <span
           className="sidebar-rail-trial"

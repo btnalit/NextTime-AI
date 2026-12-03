@@ -140,10 +140,12 @@ test.describe('S8 W1-B content gates: axe + copy guard', () => {
       // Console batch 5 (refactor plan §6 "每页一个主操作", visual spec V7): a page carries at most
       // one primary button — the rest are secondary or ghost. A dialog or drawer is its own scope,
       // so primaries inside one do not count. No ratchet: every surface already meets it, and it
-      // runs in update mode too, so a baseline refresh cannot paper over a second primary.
+      // runs in update mode too, so a baseline refresh cannot paper over a second primary. Both
+      // buttons count: the old `ui/Button` (`btn-primary`) and `kit/button` (`nt-gradient-primary`,
+      // which every new page uses — the #1678 review found the check blind to it).
       await test.step('one primary action per page', async () => {
         const primaries = await page
-          .locator('.btn-primary:visible')
+          .locator(':is(.btn-primary, .nt-gradient-primary):visible')
           .evaluateAll((nodes) =>
             nodes
               .filter((node) => node.closest('[role="dialog"], [role="alertdialog"]') === null)

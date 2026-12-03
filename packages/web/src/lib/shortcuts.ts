@@ -89,10 +89,13 @@ export function saveSingleKeysEnabled(enabled: boolean): void {
   }
 }
 
-/** ⌘\ / Ctrl+\ (batch 6, D8). By the physical key too, for layouts where 「\」 needs AltGr. */
+/** ⌘\ / Ctrl+\ (batch 6, D8). By the physical key too, for layouts where 「\」 needs AltGr. Never
+ *  with Alt: Windows reports AltGr as Ctrl+Alt, so AltGr+ß (German), AltGr+8 (French) — the way
+ *  those layouts type a backslash into a field — would collapse the sidebar instead (#1679 review). */
 export function isSidebarKey(event: KeyboardEvent): boolean {
   return (
     (event.metaKey || event.ctrlKey) &&
+    !event.altKey &&
     !event.shiftKey &&
     (event.key === '\\' || event.code === 'Backslash')
   );
