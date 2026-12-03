@@ -186,6 +186,18 @@ describe('App: 我的账户', () => {
     expect(sessionStorage.getItem('nexttime.apiKey')).toBeNull();
   });
 
+  it('API-key session → 设置 · 安全 lists the Handles of the key’s workspace', async () => {
+    authApi.getMe.mockRejectedValue(SIGNED_OUT);
+    render(<App />);
+    await signInWithApiKey('sk-handles');
+    await screen.findByTestId('nav-chats');
+    act(() => navigateTo('#/settings/security'));
+    // 连接 says issued Handles are listed and revoked here: an API-key session has a workspace
+    // (the key's), so the list is there too — before, only a cookie session with a workspace
+    // selected got it.
+    expect(await screen.findByTestId('settings-handles')).toBeTruthy();
+  });
+
   it('cookie session → 设置 · 安全: binding an API key is offered', async () => {
     authApi.getMe.mockResolvedValue({
       user: CAROL,
