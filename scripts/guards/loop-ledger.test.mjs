@@ -6,10 +6,12 @@ import { test } from 'node:test';
 import {
   budgetRaises,
   compareVersions,
+  hostConfigNames,
   hostStepTag,
   isReleaseBlocker,
   lintBudgets,
   lintConfig,
+  lintConfigDeps,
   lintHostVersion,
   lintLegacy,
   lintReleaseSections,
@@ -148,7 +150,7 @@ const CONFIG = {
   host: { version: 'v0.63.0', appliedOn: '2026-11-06' },
   cadence: { hostLagRemindReleases: 3, hostLagRemindDays: 14, recordCommitShareMax: 0.25, stalePrDays: 3, reviewNoteWindowDays: 30 },
   docBudgets: { 'a.md': { ceiling: 100, target: 50 } },
-  release: { hostStepTagFromSection: 222 },
+  release: { hostStepTagFromSection: 222, hostConfigDepFromSection: 241 },
   legacy: LEGACY,
 };
 
@@ -163,8 +165,8 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   bad.legacy.grandfathered = { 5: 'whatever' };
   bad.release = {};
   const problems = lintConfig(bad);
-  assert.equal(problems.length, 7);
-  for (const key of ['host.version', 'host.appliedOn', 'recordCommitShareMax', 'reviewNoteWindowDays', 'docBudgets.a.md', 'grandfathered.5', 'hostStepTagFromSection']) {
+  assert.equal(problems.length, 8);
+  for (const key of ['host.version', 'host.appliedOn', 'recordCommitShareMax', 'reviewNoteWindowDays', 'docBudgets.a.md', 'grandfathered.5', 'hostStepTagFromSection', 'hostConfigDepFromSection']) {
     assert.ok(problems.some((p) => p.includes(key)), key);
   }
   assert.ok(lintConfig({}).length > 0);
@@ -213,8 +215,18 @@ test('releaseSections: bodies run to the next heading; a comment in a code block
 });
 
 test('hostStepTag: the first line of the body, well-formed or nothing', () => {
-  assert.deepEqual(hostStepTag('\n> 主机步骤：无；维护者本人：否\ntext'), { host: ['无'], maintainer: false });
-  assert.deepEqual(hostStepTag('> 主机步骤：窗口前、应用后；维护者本人：是'), { host: ['窗口前', '应用后'], maintainer: true });
+  assert.deepEqual(hostStepTag('\n> 主机步骤：无；维护者本人：否\ntext'), { host: ['无'], maintainer: false, configDeps: [] });
+  assert.deepEqual(hostStepTag('> 主机步骤：窗口前、应用后；维护者本人：是'), { host: ['窗口前', '应用后'], maintainer: true, configDeps: [] });
+  assert.deepEqual(hostStepTag('> 主机步骤：窗口前；维护者本人：否；主机配置依赖：GATE_SSH_POLICY_FILE、FOO_BAR'), {
+    host: ['窗口前'],
+    maintainer: false,
+    configDeps: ['GATE_SSH_POLICY_FILE', 'FOO_BAR'],
+  });
+  assert.deepEqual(hostStepTag('> 主机步骤：无；维护者本人：否；主机配置依赖：FOO_BAR').configDeps, ['FOO_BAR']);
+  assert.equal(hostStepTag('> 主机步骤：无；维护者本人：否；主机配置依赖：'), undefined); // empty
+  assert.equal(hostStepTag('> 主机步骤：无；维护者本人：否；主机配置依赖：policy_file'), undefined); // not a variable name
+  assert.equal(hostStepTag('> 主机步骤：无；维护者本人：否；主机配置依赖：FOO_BAR、FOO_BAR'), undefined); // twice
+  assert.equal(hostStepTag('> 主机步骤：无；维护者本人：否；别的：FOO_BAR'), undefined);
   assert.equal(hostStepTag('text first\n> 主机步骤：无；维护者本人：否'), undefined); // not the first line
   assert.equal(hostStepTag('> 主机步骤：随便；维护者本人：否'), undefined);
   assert.equal(hostStepTag('> 主机步骤：无、窗口内；维护者本人：否'), undefined); // 无 stands alone
@@ -228,4 +240,45 @@ test('lintReleaseSections: only sections from the given number on need the line'
   assert.equal(problems.length, 1);
   assert.match(problems[0], /§3\.223: the section opens with its host-step line/);
   assert.equal(lintReleaseSections(RELEASE, 1).length, 2);
+});
+
+test('hostConfigNames: what .env.example and docker-compose.yml set or interpolate', () => {
+  const env = ['# comment', 'PUBLIC_URL=http://localhost', '# OPTIONAL_TOKEN_FILE=', 'lower_case=1', 'PORT=1'].join('\n');
+  const compose = [
+    'services:',
+    '  gate:',
+    '    environment:',
+    '      GATE_SSH_POLICY_FILE: "[]"',
+    '      - LIST_FORM_VAR=1',
+    '    image: x:${IMAGE_TAG:-latest}',
+  ].join('\n');
+  const names = hostConfigNames(env, compose);
+  for (const n of ['PUBLIC_URL', 'OPTIONAL_TOKEN_FILE', 'GATE_SSH_POLICY_FILE', 'LIST_FORM_VAR', 'IMAGE_TAG']) assert.ok(names.has(n), n);
+  // A single word is not taken for a variable: `PORT` would match too much prose.
+  assert.ok(!names.has('PORT'));
+  assert.ok(!names.has('lower_case'));
+});
+
+const CONFIG_RELEASE = (line, ...body) => ['## 3. 主机', '### 3.241 t', '', line, ...body, '## 4. Hotfix'].join('\n');
+
+test('lintConfigDeps: 主机步骤：无 that names host config or 别的安装 needs the tag; tags name real variables', () => {
+  const known = new Set(['GATE_SSH_POLICY_FILE', 'PUBLIC_URL']);
+  const none = '> 主机步骤：无；维护者本人：否';
+  assert.deepEqual(lintConfigDeps(CONFIG_RELEASE(none, '只改控制台文案'), 241, known), []);
+  // `FOO_BAR` is not host configuration, and prose without backticks is not a mention.
+  assert.deepEqual(lintConfigDeps(CONFIG_RELEASE(none, '内部常量 `FOO_BAR`，见 GATE_SSH_POLICY_FILE 的说明'), 241, known), []);
+  const named = lintConfigDeps(CONFIG_RELEASE(none, '自己写了 `GATE_SSH_POLICY_FILE` 的门要核对'), 241, known);
+  assert.equal(named.length, 1);
+  assert.match(named[0], /§3\.241: says 主机步骤：无 but names host configuration GATE_SSH_POLICY_FILE/);
+  assert.match(lintConfigDeps(CONFIG_RELEASE(none, '别的安装先轮换'), 241, known)[0], /talks about 别的安装/);
+  // Below the starting section nothing is asked.
+  assert.deepEqual(lintConfigDeps(CONFIG_RELEASE(none, '别的安装先轮换'), 242, known), []);
+  // The tag answers it; a host step other than 无 is already a step the brief lists.
+  assert.deepEqual(lintConfigDeps(CONFIG_RELEASE(`${none}；主机配置依赖：GATE_SSH_POLICY_FILE`, '别的安装 `GATE_SSH_POLICY_FILE`'), 241, known), []);
+  assert.deepEqual(lintConfigDeps(CONFIG_RELEASE('> 主机步骤：窗口前；维护者本人：否', '别的安装 `PUBLIC_URL`'), 241, known), []);
+  const typo = lintConfigDeps(CONFIG_RELEASE('> 主机步骤：窗口前；维护者本人：否；主机配置依赖：GATE_SSH_POLICY_FIEL'), 241, known);
+  assert.equal(typo.length, 1);
+  assert.match(typo[0], /names GATE_SSH_POLICY_FIEL, which neither \.env\.example nor docker-compose\.yml sets/);
+  // A malformed or missing host-step line is lintReleaseSections' problem, not this one's.
+  assert.deepEqual(lintConfigDeps(CONFIG_RELEASE('别的安装'), 241, known), []);
 });

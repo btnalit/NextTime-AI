@@ -19,7 +19,8 @@
     "docs/runbooks/release.md": { "ceiling": 250000, "target": 150000 }
   },
   "release": {
-    "hostStepTagFromSection": 222
+    "hostStepTagFromSection": 222,
+    "hostConfigDepFromSection": 241
   },
   "legacy": {
     "tierRequiredFromId": 821,
