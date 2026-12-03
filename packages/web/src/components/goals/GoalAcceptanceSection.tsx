@@ -25,7 +25,6 @@ import {
 import { type Translate, useT } from '../../lib/i18n.js';
 import { infoTip } from '../../lib/info-tips.js';
 import { CopyButton } from '../kit/copy-button.js';
-import { WithInfoTip } from '../kit/info-tip.js';
 import { Notice } from '../kit/notice.js';
 import { RouteLink } from '../kit/route-link.js';
 import { DashboardCard } from '../kit/section.js';
@@ -73,14 +72,8 @@ export function GoalAcceptanceSection({
   const origin = (key: string) => confirmCheckOrigin(source, key, t);
   return (
     <DashboardCard
-      title={
-        <WithInfoTip
-          topic={infoTip('goalAcceptance', t).topic}
-          tip={infoTip('goalAcceptance', t).text}
-        >
-          {t('验收', 'Acceptance')}
-        </WithInfoTip>
-      }
+      title={t('验收', 'Acceptance')}
+      titleInfo={infoTip('goalAcceptance', t)}
       data-testid="goal-acceptance"
     >
       <div className="stack">

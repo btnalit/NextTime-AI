@@ -54,7 +54,6 @@ import { GoalPlanEditor, goalRevisionDraftTarget } from './GoalPlanEditor.js';
 import { GoalPlannerSection } from './GoalPlannerSection.js';
 
 import { infoTip } from '../../lib/info-tips.js';
-import { WithInfoTip } from '../kit/info-tip.js';
 import { GoalReconcileControls } from './GoalReconcileControls.js';
 import { GoalRevisionsSection } from './GoalRevisionsSection.js';
 import { GoalStepsSection } from './GoalStepsSection.js';
@@ -352,11 +351,8 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
       {plannerFirst ? null : planner}
 
       <DashboardCard
-        title={
-          <WithInfoTip topic={infoTip('goalBudget', t).topic} tip={infoTip('goalBudget', t).text}>
-            {t('预算', 'Budget')}
-          </WithInfoTip>
-        }
+        title={t('预算', 'Budget')}
+        titleInfo={infoTip('goalBudget', t)}
         data-testid="goal-budget"
       >
         <KeyValue

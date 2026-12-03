@@ -168,8 +168,11 @@ export function InfoTip({ topic, children, side = 'top', className }: InfoTipPro
   );
 }
 
-/** A heading or inline label with its "!" right after the text — the review's rule (§7: beside
- *  the label, never at the end of the row). For a form field, `kit/Field`'s `info` does this. */
+/** Inline label text with its "!" right after it — the review's rule (§7: beside the label, never
+ *  at the end of the row). Never inside a heading, a `<label>` or a dialog title: the button's name
+ *  would join theirs (a page's <h1> read as 「审计 关于「审计」」). Those take the "!" beside them —
+ *  `PageHeader`'s and `DashboardCard`'s `titleInfo`, `kit/Field`'s `info` — and
+ *  `info-tip.guard.test.ts` holds the components to it. */
 export function WithInfoTip({
   children,
   topic,

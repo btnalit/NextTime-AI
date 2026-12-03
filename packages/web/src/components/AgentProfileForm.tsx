@@ -21,7 +21,6 @@ import { Button } from './kit/button.js';
 import { EmptyState } from './kit/empty-state.js';
 import { ErrorBanner } from './kit/error-banner.js';
 import { Field, describedBy } from './kit/field.js';
-import { WithInfoTip } from './kit/info-tip.js';
 import { ModelHealthNote, ModelOption, withModelHealthNote } from './kit/model-health.js';
 import { Notice } from './kit/notice.js';
 import { DashboardCard } from './kit/section.js';
@@ -293,16 +292,7 @@ export function AgentProfileForm({
         </Field>
       </DashboardCard>
 
-      <DashboardCard
-        title={
-          <WithInfoTip
-            topic={infoTip('agentExclusions', t).topic}
-            tip={infoTip('agentExclusions', t).text}
-          >
-            {t('能力', 'Capabilities')}
-          </WithInfoTip>
-        }
-      >
+      <DashboardCard title={t('能力', 'Capabilities')} titleInfo={infoTip('agentExclusions', t)}>
         <p className="field-hint">
           {t(
             '勾选的都会给你的智能体用；以后新授权的系统、新发布的 Skill 和 Worker 会自动加入。取消勾选即不让它用。',
@@ -451,16 +441,7 @@ export function AgentProfileForm({
         </Field>
       </DashboardCard>
 
-      <DashboardCard
-        title={
-          <WithInfoTip
-            topic={infoTip('autoApproveLow', t).topic}
-            tip={infoTip('autoApproveLow', t).text}
-          >
-            {t('自动批准', 'Auto-approve')}
-          </WithInfoTip>
-        }
-      >
+      <DashboardCard title={t('自动批准', 'Auto-approve')} titleInfo={infoTip('autoApproveLow', t)}>
         <label className="checkbox" data-testid="agent-profile-auto-approve-low">
           <input
             type="checkbox"

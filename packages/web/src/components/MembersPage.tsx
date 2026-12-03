@@ -26,7 +26,7 @@ import {
 } from './kit/dropdown-menu.js';
 import { EmptyState } from './kit/empty-state.js';
 import { ErrorBanner } from './kit/error-banner.js';
-import { WithInfoTip } from './kit/info-tip.js';
+import { InfoTip } from './kit/info-tip.js';
 import { List, ListRow } from './kit/list-row.js';
 import { Notice } from './kit/notice.js';
 import { PageHeader } from './kit/page-header.js';
@@ -456,14 +456,13 @@ export function MembersPage({
       >
         <SheetContent data-testid="create-principal-drawer">
           <SheetHeader>
-            <SheetTitle>
-              <WithInfoTip
-                topic={infoTip('serviceCredential', t).topic}
-                tip={infoTip('serviceCredential', t).text}
-              >
-                {t('服务凭证', 'Service credential (API key)')}
-              </WithInfoTip>
-            </SheetTitle>
+            {/* The "!" sits beside the title, not inside it: the sheet is named by its title. */}
+            <div className="with-info-tip">
+              <SheetTitle>{t('服务凭证', 'Service credential (API key)')}</SheetTitle>
+              <InfoTip topic={infoTip('serviceCredential', t).topic} className="field-info">
+                {infoTip('serviceCredential', t).text}
+              </InfoTip>
+            </div>
             <SheetDescription>
               {t(
                 '创建一个服务账号及其 API key——给脚本与验收工具，不给人。',

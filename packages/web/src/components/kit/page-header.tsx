@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { WithInfoTip } from './info-tip.js';
+import { InfoTip } from './info-tip.js';
 
 export interface BreadcrumbItem {
   readonly label: string;
@@ -104,15 +104,18 @@ export function PageHeader({
       ) : null}
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="flex min-w-56 flex-1 flex-col gap-1">
-          <h1 className="text-24 font-semibold text-text">
-            {titleInfo ? (
-              <WithInfoTip topic={titleInfo.topic} tip={titleInfo.text}>
-                {title}
-              </WithInfoTip>
-            ) : (
-              title
-            )}
-          </h1>
+          {titleInfo ? (
+            // The "!" sits beside the heading, not inside it, so the page's <h1> is named by its
+            // title alone.
+            <div className="with-info-tip">
+              <h1 className="text-24 font-semibold text-text">{title}</h1>
+              <InfoTip topic={titleInfo.topic} className="field-info">
+                {titleInfo.text}
+              </InfoTip>
+            </div>
+          ) : (
+            <h1 className="text-24 font-semibold text-text">{title}</h1>
+          )}
           {description !== undefined ? <p className="text-13 text-text-3">{description}</p> : null}
         </div>
         {hasActions ? (
