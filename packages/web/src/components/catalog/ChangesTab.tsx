@@ -364,7 +364,7 @@ export function typeNamesText(names: OntologyTypeNamesWire, t: Translate): strin
 }
 
 /**
- * components/catalog/ChangesTab: 能力目录 · 安装历史 (`#/govern/catalog/changes`, S11 P1-B). Every
+ * components/catalog/ChangesTab: 能力包 · 安装历史 (`#/govern/catalog/changes`, S11 P1-B). Every
  * pack install or upgrade since the ChangePlan core is one **安装记录** (a ChangePlan segment);
  * what it changed are its **改动项** (a new version of an ontology family, a Skill or a Worker,
  * P1-D; a revision of an Operation's approval settings, P1-E). Members read the list
@@ -751,7 +751,7 @@ function AdminProposalOrigin({
           {proposal.proposal.description}
         </span>
       ) : null}
-      <RouteLink href={hrefs.catalog('proposals', proposal.id)}>
+      <RouteLink href={hrefs.approvalsTab('proposals', proposal.id)}>
         {t('在「管理员提案」查看', 'Open it under Admin proposals')}
       </RouteLink>
     </div>

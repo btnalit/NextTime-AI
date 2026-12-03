@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   type Route,
   hrefs,
+  isPackTab,
+  readApprovalsTab,
   readCompleteConnectionRequest,
   readConnectorPresetLink,
   readCreateWorkspacePreset,
@@ -239,6 +241,36 @@ describe('admin agent links (S11 AA4c-3)', () => {
   });
 });
 
+describe('catalog addresses after batch 4b (refactor plan §4.2)', () => {
+  it('能力包 and 安装历史 keep their addresses; only they are 能力包’s tabs', () => {
+    expect(routeFromHash('#/govern/catalog/packs/ops-base')).toEqual({
+      kind: 'catalog',
+      tab: 'packs',
+      itemId: 'ops-base',
+    });
+    expect(routeFromHash('#/govern/catalog/changes')).toEqual({ kind: 'catalog', tab: 'changes' });
+    expect(isPackTab('packs')).toBe(true);
+    expect(isPackTab('changes')).toBe(true);
+    for (const tab of ['operations', 'workers', 'skills', 'procedures', 'proposals'] as const) {
+      expect(isPackTab(tab)).toBe(false);
+    }
+  });
+
+  it('an old 管理员提案 address still parses, and 审批中心’s address names the same proposal', () => {
+    const old = routeFromHash('#/govern/catalog/proposals/seg%2F1');
+    expect(old).toEqual({ kind: 'catalog', tab: 'proposals', itemId: 'seg/1' });
+    if (old.kind !== 'catalog') throw new Error('unreachable');
+    expect(readApprovalsTab(hrefs.approvalsTab('proposals', old.itemId))).toEqual({
+      tab: 'proposals',
+      itemId: 'seg/1',
+    });
+    expect(readApprovalsTab(hrefs.approvalsTab('proposals'))).toEqual({
+      tab: 'proposals',
+      itemId: null,
+    });
+  });
+});
+
 describe('sectionOf', () => {
   it('collapses route variants onto their one Sidebar nav item', () => {
     expect(sectionOf({ kind: 'chat', chatId: 'c-1' })).toBe('chats');
@@ -246,6 +278,10 @@ describe('sectionOf', () => {
     expect(sectionOf({ kind: 'approvals', actionRequestId: 'ar-1' })).toBe('approvals');
     expect(sectionOf({ kind: 'systems', gatekeeperId: 'gk-1' })).toBe('systems');
     expect(sectionOf({ kind: 'catalog', tab: 'skills' })).toBe('catalog');
+    // Batch 4b: 能力包 is its own nav item, and the admin proposals are 审批中心's.
+    expect(sectionOf({ kind: 'catalog', tab: 'packs' })).toBe('packs');
+    expect(sectionOf({ kind: 'catalog', tab: 'changes', itemId: 'seg-1' })).toBe('packs');
+    expect(sectionOf({ kind: 'catalog', tab: 'proposals', itemId: 'seg-1' })).toBe('approvals');
     expect(sectionOf({ kind: 'login' })).toBe('today');
     expect(sectionOf({ kind: 'today' })).toBe('today');
     expect(sectionOf({ kind: 'platformOverview' })).toBe('platformOverview');

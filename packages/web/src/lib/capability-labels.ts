@@ -1916,7 +1916,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '把已安装的模块直接升到最新版本。',
     enHint: 'Advances an installed module straight to its latest version.',
   },
-  // S11 P1-C: 能力目录 · 能力包 (a module is a pack with one ontology part).
+  // S11 P1-C: 能力包 · 可安装 (a module is a pack with one ontology part).
   list_packs: {
     zh: '查看能力包',
     en: 'List packs',
@@ -1939,7 +1939,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint:
       "Installs the pack's latest version into this workspace as reviewed, leaving an install record.",
   },
-  // S11 P1-B: 能力目录 · 安装历史.
+  // S11 P1-B: 能力包 · 安装历史.
   list_change_segments: {
     zh: '查看安装历史',
     en: 'List install history',
@@ -2180,15 +2180,15 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '写入的关系不符合本体约束，被拒绝或告警。',
     enHint: 'A link write did not fit the ontology; it was refused or flagged.',
   },
-  // UX acceptance of #650 (P3-1/P3-2): named as 能力目录 · 安装历史 names them — each pack install
+  // UX acceptance of #650 (P3-1/P3-2): named as 能力包 · 安装历史 names them — each pack install
   // or upgrade is one 安装记录, each thing it changed one 改动项.
   'change_item.apply': {
     zh: '改动项已写入',
     en: 'Change written',
     zhHint:
-      '安装或升级能力包时，安装记录里的一项改动已写入（如发布的本体版本），记下来源、前后版本和确认人。在「能力目录 · 安装历史」里查看。',
+      '安装或升级能力包时，安装记录里的一项改动已写入（如发布的本体版本），记下来源、前后版本和确认人。在「能力包 · 安装历史」里查看。',
     enHint:
-      'A change of an install record was written when a pack was installed or upgraded (such as the ontology version it published), with its source, before / after and who confirmed it. See Catalog · Install history.',
+      'A change of an install record was written when a pack was installed or upgraded (such as the ontology version it published), with its source, before / after and who confirmed it. See Packs · Install history.',
   },
   'change_item.roll_back': {
     zh: '改动项已撤销',

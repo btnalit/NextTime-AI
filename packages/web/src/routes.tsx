@@ -18,6 +18,7 @@ import { roleMayOpen } from './lib/route-access.js';
 import {
   type Route,
   hrefs,
+  isPackTab,
   navigate,
   readApprovalsTab,
   routeFromHash,
@@ -62,6 +63,9 @@ const AuditPage = lazy(() =>
 );
 const CatalogPage = lazy(() =>
   import('./components/CatalogPage.js').then((m) => ({ default: m.CatalogPage })),
+);
+const PacksPage = lazy(() =>
+  import('./components/catalog/PacksPage.js').then((m) => ({ default: m.PacksPage })),
 );
 const EvaluationPage = lazy(() =>
   import('./components/evaluation/EvaluationPage.js').then((m) => ({ default: m.EvaluationPage })),
@@ -474,18 +478,38 @@ export function Routed({
         />
       );
       break;
-    case 'catalog':
-      page = (
-        <CatalogPage
-          http={session.http}
-          tab={route.tab}
-          onTabChange={(tab) => navigate(hrefs.catalog(tab))}
-          itemId={route.itemId}
-          onSelectItem={(id) => navigate(hrefs.catalog(route.tab, id ?? undefined))}
-          platformAdmin={session.user?.platformRole === 'admin'}
-        />
-      );
+    case 'catalog': {
+      // Batch 4b (refactor plan §4.2): every `#/govern/catalog/<tab>` still opens — the four kinds
+      // of definition on 能力目录, 能力包 and 安装历史 on 能力包, and an old 管理员提案 link in
+      // 审批中心, where the proposals are now.
+      const { tab, itemId } = route;
+      if (tab === 'proposals') {
+        // `replace`, not a navigation: back skips the old address instead of bouncing on it.
+        page = <ReplaceHash to={hrefs.approvalsTab('proposals', itemId)} />;
+      } else if (isPackTab(tab)) {
+        page = (
+          <PacksPage
+            http={session.http}
+            tab={tab}
+            onTabChange={(next) => navigate(hrefs.catalog(next))}
+            itemId={itemId}
+            onSelectItem={(id) => navigate(hrefs.catalog(tab, id ?? undefined))}
+            platformAdmin={session.user?.platformRole === 'admin'}
+          />
+        );
+      } else {
+        page = (
+          <CatalogPage
+            http={session.http}
+            tab={tab}
+            onTabChange={(next) => navigate(hrefs.catalog(next))}
+            itemId={itemId}
+            onSelectItem={(id) => navigate(hrefs.catalog(tab, id ?? undefined))}
+          />
+        );
+      }
       break;
+    }
     case 'evaluation':
       page = (
         <EvaluationPage
@@ -633,6 +657,15 @@ export function Routed({
       </AppShell>
     </RouteAccessProvider>
   );
+}
+
+/** Batch 4b: an address whose page moved — swapped for the new one in place (`location.replace`,
+ *  so Back does not return to the old address and bounce here again). */
+function ReplaceHash({ to }: { readonly to: string }) {
+  useEffect(() => {
+    window.location.replace(to);
+  }, [to]);
+  return null;
 }
 
 /**
