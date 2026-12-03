@@ -143,9 +143,15 @@ export function renderBrief(d) {
     }
     if (sorted.configDeps.length > 0) {
       add(
-        `- ${sorted.configDeps.length} 节的影响**取决于主机自己的配置**，窗口前逐条只读核对：在主机检出目录用 \`grep -l '^<变量名>=' .env secrets/*.env\` 看哪个文件设了（只列文件名，不打印值），\`docker-compose.yml\` 里看服务的 environment；只看不改：`,
+        `- ${sorted.configDeps.length} 节的影响**取决于主机自己的配置**，窗口前逐条只读核对。看每个用到这个变量的容器实际生效的值，项目 compose 之外自己接入的门也算；只读出这一个变量，不整份打印 env，也不跑 \`docker compose config\`（会把 \`secrets/*.env\` 的值带进会话）：`,
+        '',
+        '  ```',
+        `  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' <容器> | grep '^<变量名>='`,
+        '  ```',
+        '',
+        '  变量是密钥类的，把 `grep` 换成 `grep -c`，只看设没设。',
         ...sorted.configDeps.map(
-          (s) => `  - §3.${s.n}：${s.vars.map((v) => `\`${v}\``).join('、')} 没设或为空就跳过；有值的按 §3.${s.n} 逐条核对，有要补的报给维护者决定，补好再升级。`,
+          (s) => `  - §3.${s.n}：${s.vars.map((v) => `\`${v}\``).join('、')} 在哪个容器上都没设或为空就跳过；有值的按 §3.${s.n} 逐条核对，有要补的报给维护者决定，补好再升级。`,
         ),
       );
     }

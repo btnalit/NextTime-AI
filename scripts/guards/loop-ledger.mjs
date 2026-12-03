@@ -228,19 +228,20 @@ export function hostConfigNames(envExample, compose, envInit = '', extra = []) {
 }
 
 /**
- * Sections numbered `from` or later whose host-config tag is missing or wrong: a tag naming
- * something that is not a host configuration variable, or 「主机步骤：无」 with no tag in a
+ * Host-config tags that are missing or wrong: a tag (in any section) naming something that is not
+ * a host configuration variable, or, from section `from` on, 「主机步骤：无」 with no tag in a
  * section that names one in backticks or talks about 「别的安装」.
  */
 export function lintConfigDeps(md, from, known) {
   const problems = [];
   for (const s of releaseSections(md)) {
-    const tag = s.n >= from ? hostStepTag(s.body) : undefined;
+    const tag = hostStepTag(s.body);
     if (!tag) continue; // a missing host-step line is lintReleaseSections' to report
+    // The names in a tag are checked in every section; the tag is required only from `from` on.
     for (const v of tag.configDeps.filter((v) => !known.has(v))) {
       problems.push(`${RELEASE_MD} §3.${s.n}: 主机配置依赖 names ${v}, which is not a host configuration variable (.env.example, docker-compose.yml, host-env-init.sh or release.hostConfigNames)`);
     }
-    if (!tag.host.includes('无') || tag.configDeps.length > 0) continue;
+    if (s.n < from || !tag.host.includes('无') || tag.configDeps.length > 0) continue;
     const named = [...new Set([...s.body.matchAll(/`([A-Z][A-Z0-9_]*)`/g)].map((m) => m[1]))].filter((v) => known.has(v));
     const others = s.body.includes('别的安装');
     if (named.length > 0 || others) {
@@ -256,9 +257,11 @@ export function lintConfigDeps(md, from, known) {
 export function lintReleaseSections(md, from) {
   return releaseSections(md)
     .filter((s) => s.n >= from && !hostStepTag(s.body))
-    .map(
-      (s) =>
-        `${RELEASE_MD} §3.${s.n}: the section opens with its host-step line, e.g. "> 主机步骤：无；维护者本人：否" (steps: ${HOST_STEPS.join(' / ')}, several joined by 、)`,
+    .map((s) =>
+      // A host-step line that only fails on its 主机配置依赖 part says so, not "add the line".
+      hostStepTag(s.body.replace(/；主机配置依赖：[^\n]*/, ''))
+        ? `${RELEASE_MD} §3.${s.n}: 主机配置依赖 lists upper-case variable names with an underscore, joined by 、, each once (e.g. "；主机配置依赖：GATE_SSH_POLICY_FILE")`
+        : `${RELEASE_MD} §3.${s.n}: the section opens with its host-step line, e.g. "> 主机步骤：无；维护者本人：否" (steps: ${HOST_STEPS.join(' / ')}, several joined by 、)`,
     );
 }
 

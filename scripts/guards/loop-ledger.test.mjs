@@ -242,6 +242,9 @@ test('lintReleaseSections: only sections from the given number on need the line'
   assert.equal(problems.length, 1);
   assert.match(problems[0], /§3\.223: the section opens with its host-step line/);
   assert.equal(lintReleaseSections(RELEASE, 1).length, 2);
+  // A line that only fails on its 主机配置依赖 part is told so.
+  const badDeps = ['## 3. x', '### 3.222 t', '> 主机步骤：无；维护者本人：否；主机配置依赖：policy', '## 4. y'].join('\n');
+  assert.match(lintReleaseSections(badDeps, 222)[0], /主机配置依赖 lists upper-case variable names with an underscore/);
 });
 
 test('hostConfigNames: what .env.example and docker-compose.yml set or interpolate', () => {
@@ -278,8 +281,9 @@ test('lintConfigDeps: 主机步骤：无 that names host config or 别的安装 
   assert.equal(named.length, 1);
   assert.match(named[0], /§3\.241: says 主机步骤：无 but names host configuration GATE_SSH_POLICY_FILE/);
   assert.match(lintConfigDeps(CONFIG_RELEASE(none, '别的安装先轮换'), 241, known)[0], /talks about 别的安装/);
-  // Below the starting section nothing is asked.
+  // Below the starting section the tag is not required, but the names in a tag are still checked.
   assert.deepEqual(lintConfigDeps(CONFIG_RELEASE(none, '别的安装先轮换'), 242, known), []);
+  assert.equal(lintConfigDeps(CONFIG_RELEASE(`${none}；主机配置依赖：NOT_HOST_CONFIG`), 242, known).length, 1);
   // The tag answers it; a host step other than 无 is already a step the brief lists.
   assert.deepEqual(lintConfigDeps(CONFIG_RELEASE(`${none}；主机配置依赖：GATE_SSH_POLICY_FILE`, '别的安装 `GATE_SSH_POLICY_FILE`'), 241, known), []);
   assert.deepEqual(lintConfigDeps(CONFIG_RELEASE('> 主机步骤：窗口前；维护者本人：否', '别的安装 `PUBLIC_URL`'), 241, known), []);
