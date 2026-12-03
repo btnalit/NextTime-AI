@@ -424,8 +424,8 @@ export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
             body={
               canInstall
                 ? t(
-                    '在「能力包」页签安装或升级一个能力包后，这里会出现它的安装记录。',
-                    'Install or upgrade a pack on the Packs tab and its install record shows up here.',
+                    '在「可安装」里安装或升级一个能力包后，这里会出现它的安装记录。',
+                    'Install or upgrade a pack under Available and its install record shows up here.',
                   )
                 : t(
                     '工作区所有者安装或升级能力包后，这里会出现安装记录。',
@@ -1116,8 +1116,8 @@ function RollBackSegment({
               "Returns this record to what was there before: each item goes back a version, or a first install is no longer installed. Data already written stays. The admin proposal cannot be applied again afterwards; to use it again, a platform administrator's admin agent has to propose it again.",
             )
           : t(
-              '把这条记录退回到安装之前：每一项回到上一版，首次安装的则不再安装。已经写入的数据保留。之后可以在「能力包」页签重新安装。',
-              'Returns this record to what was there before: each item goes back a version, or a first install is no longer installed. Data already written stays. You can install again from the Packs tab.',
+              '把这条记录退回到安装之前：每一项回到上一版，首次安装的则不再安装。已经写入的数据保留。之后可以在「可安装」里重新安装。',
+              'Returns this record to what was there before: each item goes back a version, or a first install is no longer installed. Data already written stays. You can install again under Available.',
             )}
       </p>
       <Confirm
