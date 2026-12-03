@@ -26,7 +26,7 @@
 // (--skip-audit) is a failure: a skipped step is never `RESULT ok`.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { REPO_ROOT, STATUS, isReleaseBlocker, parseLegacyTable } from './guards/loop-ledger.mjs';
+import { REPO_ROOT, STATUS, isReleaseBlocker, parseLegacyTable, readRepoFile } from './guards/loop-ledger.mjs';
 import { REVIEW_MAP, pullFiles, repoSlug, route } from './review-route.mjs';
 
 // `redaction`: the redaction acceptance against the last release (ci.yml, redaction-boundary
@@ -117,6 +117,22 @@ export function checkProblems(runs, required, mustSucceed = []) {
 export function verdictCovers(verdictHead, commits, isBaseMerge) {
   const at = commits.findIndex((c) => c.sha.startsWith(verdictHead));
   return at >= 0 && commits.slice(at + 1).every((c) => isBaseMerge(c));
+}
+
+// This script and what it imports: a gate run from a PR branch would be the PR's own gate.
+export const GATE_SOURCES = ['scripts/pr-gate.mjs', 'scripts/review-route.mjs', 'scripts/guards/loop-ledger.mjs', 'scripts/guards/staging-paths.mjs'];
+
+/**
+ * Whether the running gate is the base branch's: `drift` lists the GATE_SOURCES whose local copy
+ * differs from the base's. GitHub does not run this gate, so whoever merges runs it — from a
+ * checkout of the latest base, not from the pull request's branch (dev-loop §3).
+ */
+export function gateSourceCheck(drift, baseRef) {
+  return check(
+    'gate-source',
+    drift.length > 0 ? [`${drift.join(', ')} differ from ${baseRef}: run the gate from a checkout of the latest ${baseRef} (git fetch origin ${baseRef} && git checkout --detach origin/${baseRef})`] : [],
+    `the gate is ${baseRef}'s`,
+  );
 }
 
 const check = (name, problems, pass) => ({ name, ok: problems.length === 0, detail: problems.length === 0 ? pass : problems.join('; ') });
@@ -258,6 +274,8 @@ function main() {
       audit,
     });
   }
+  const drift = GATE_SOURCES.filter((f) => readRepoFile(f) !== gh(`repos/${slug}/contents/${f}?ref=${pr.base.ref}`, 'application/vnd.github.raw'));
+  checks.unshift(gateSourceCheck(drift, pr.base.ref));
   console.log(render(checks));
   if (checks.some((c) => !c.ok)) process.exit(1);
 }

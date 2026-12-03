@@ -1,7 +1,7 @@
 // Unit tests for scripts/pr-gate.mjs's checks, on fixtures (the command itself reads GitHub).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bringsOnly, checkProblems, countsFor, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
+import { bringsOnly, checkProblems, countsFor, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
@@ -228,4 +228,12 @@ test('releaseChecks: each gate fails on its own', () => {
   // A skipped audit is a failed gate, never RESULT ok.
   const skipped = release({ audit: { ok: false, detail: 'skipped (--skip-audit)' } });
   assert.match(render(skipped), /FAIL audit — skipped[\s\S]*RESULT failed=audit$/);
+});
+
+test('gateSourceCheck: the gate run from a PR branch is the PR\'s own gate, not a pass', () => {
+  assert.equal(gateSourceCheck([], 'main').ok, true);
+  const drifted = gateSourceCheck(['scripts/pr-gate.mjs'], 'main');
+  assert.equal(drifted.ok, false);
+  assert.match(drifted.detail, /scripts\/pr-gate\.mjs differ from main: run the gate from a checkout of the latest main/);
+  assert.match(render([drifted]), /RESULT failed=gate-source$/);
 });

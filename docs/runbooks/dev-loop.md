@@ -75,7 +75,9 @@ GitHub，所以分工、认领、评审请求和交接都落在这两处。一�
     同时在登记表记一行「核心侧代改」，控制台车道下一批复核。
   - `delegableSeats` 在 `docs/state/` 里，改它要 docs 席位，也就是只有主线车道能放行。
 - **合并**：每条车道只合自己车道的 PR，都按 `pr-gate merge` 的 `RESULT ok`。`--steward` 只给所有者的 PR
-  （`pr-gate` 对别的账户的 PR 拒绝它）。
+  （`pr-gate` 对别的账户的 PR 拒绝它）。GitHub 不跑这道门，它在合并的人自己的检出里跑，所以要在最新 main 的检出上跑：
+  路由表 `pr-gate` 从 base 分支读，门脚本和 base 的不一样时报 `gate-source` 失败，PR 分支上跑不出 `RESULT ok`。
+  这挡的是失手；不跑门直接点合并，GitHub 不拦。
 - **记录**：合并线程同一时间只有一个，在主线车道，`stewardOnly` 三份文档只有它写。控制台车道合入的 PR 照常在正文写
   「合入后由合并线程写入的状态」，合并线程成批记录时一起记（§6）。
 - **两条车道都会改的文件**（`docs/contracts/capability-matrix.yaml`、`docs/state/review-map.json`、`docs/console/`）：
@@ -98,7 +100,7 @@ GitHub，所以分工、认领、评审请求和交接都落在这两处。一�
    `block` 只用于 P0 / P1（破坏不变量、授权、可靠性，或三条底线）。P2 由席位判断是本 PR 修还是登记；
    P3 不拦合并，其中的可选建议只写在评论里并带主题词（§4）。同一席位以最后一行裁定为准。仓库是公开的，`pr-gate` 只读仓库所有者、成员和协作者写的
    评论与 review，别人写的裁定行不算。
-3. **合并线程**（控制台车道合自己车道的 PR 也一样，§2.1）：`node scripts/pr-gate.mjs merge <PR>`，`RESULT ok` 才合。它检查：不是 draft；必过检查在 head 上全绿
+3. **合并线程**（控制台车道合自己车道的 PR 也一样，§2.1）：在最新 main 的检出上跑 `node scripts/pr-gate.mjs merge <PR>`，`RESULT ok` 才合。它检查：门脚本就是 main 的（`gate-source`），路由表按 main 读；不是 draft；必过检查在 head 上全绿
    （路径含控制台时 `web-e2e` 必须成功）；不落后 main；路径要求的每个席位都对当前 head 给了 pass（`delegableSeats` 以外的席位只认仓库所有者写的）；
    `stewardOnly` 文档没被别人改；正文有交接一节。合并线程自己的记录 PR 加 `--steward`。
 
@@ -190,7 +192,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | `loop.json` 里的主机版本是一个发布 tag | 同上 | 同上 |
 | 路由表引用的席位都存在，R1 以上至少一个席位，每条路径都还对得上它点名的文件（只剩同名测试不算；目录通配里少一个文件查不出） | `scripts/review-route.mjs --check` | 同上 |
 | 合并前：检查全绿、不落后、席位都通过当前 head、热文档没被别人改 | `scripts/pr-gate.mjs merge` | 合并线程，每次合并前 |
-| 仓库所有者以外的账户写的裁定行只对 `delegableSeats` 算数；`--steward` 只给所有者的 PR | 同上 | 同上（控制台车道合自己的 PR 前也跑） |
+| 仓库所有者以外的账户写的裁定行只对 `delegableSeats` 算数；`--steward` 只给所有者的 PR；门脚本与路由表是 base 的 | 同上 | 同上（控制台车道合自己的 PR 前也跑） |
 | 开工前有没有开放 PR 认领了同一个遗留号或 C-号 | `scripts/claims.mjs` | 作者开工前 |
 | 控制台车道转 ready 的 PR 在等哪些主线车道的席位 | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 发版前：检查全绿、不落后、手写说明在、没有发版阻塞遗留、`pnpm audit` 干净 | `scripts/pr-gate.mjs release` | 合并线程，合 release PR 前 |
