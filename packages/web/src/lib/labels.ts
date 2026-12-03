@@ -303,8 +303,8 @@ const ROLE_DESCRIPTIONS: Readonly<Record<string, BilingualLabel>> = {
     en: 'Sees grants, policies and quotas; works the approval queue (approves or rejects action requests).',
   },
   builder: {
-    zh: '在能力目录里提议、发布和下线 Operation、Skill、流程和 Worker。',
-    en: 'Proposes, publishes and deprecates Operations, Skills, procedures and Workers in the catalog.',
+    zh: '在能力目录里提议、发布和下线 Operation、Worker、Skill 和流程。',
+    en: 'Proposes, publishes and deprecates Operations, Workers, Skills and procedures in the catalog.',
   },
   member: {
     zh: '和自己的智能体对话、用已授权的系统，可以申请接入新系统。',

@@ -74,8 +74,8 @@ export function CatalogPage({ http, tab, onTabChange, itemId, onSelectItem }: Ca
         breadcrumb={breadcrumbFor('catalog', t)}
         title={t('能力目录', 'Catalog')}
         description={t(
-          '工作区里已发布的 Operation、Skill、流程与 Worker 定义，以及你自己的草稿。',
-          'Published Operations, Skills, Procedures and Worker definitions across the workspace, plus your own drafts.',
+          '工作区里已发布的 Operation、Worker、Skill 与流程定义，以及你自己的草稿。',
+          'Published Operations, Worker definitions, Skills and Procedures across the workspace, plus your own drafts.',
         )}
       />
       <ExecutionReadinessCard http={http} currentHref={hrefs.catalog(tab)} />
