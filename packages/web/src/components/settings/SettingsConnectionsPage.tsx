@@ -109,7 +109,7 @@ function MyAccountsSection({ http }: { readonly http: CapabilityCaller }) {
             'This workspace has not enabled a system from the platform yet, so there is nothing to enter a credential for.',
           )}{' '}
           {canOpen(hrefs.systems()) !== false ? (
-            <RouteLink href={hrefs.systems()}>
+            <RouteLink href={hrefs.systems()} className="link-inline">
               {t('去系统与授权', 'Go to Systems & access')}
             </RouteLink>
           ) : null}
@@ -172,7 +172,7 @@ function ClaudeCodeSection({ http }: { readonly http: CapabilityCaller }) {
             '签发一个会话凭证，让你电脑上的 Claude Code 通过 MCP 以你的身份访问这个工作区。凭证只显示一次。',
             'Issue a Handle so Claude Code on your computer reaches this workspace as you, over MCP. It is shown once.',
           )}{' '}
-          <RouteLink href={hrefs.security()}>
+          <RouteLink href={hrefs.security()} className="link-inline">
             {issued > 0
               ? t('在「安全」里查看刚签发的', 'See it under Security')
               : t(
