@@ -195,10 +195,10 @@ platform-human-only by design).
 | `decision_impact` | epistemic | handle | R | audit/ProvenanceToolsSection.tsx | - |  |
 | `find_precedents` | epistemic | handle | R | audit/ProvenanceToolsSection.tsx | - |  |
 | `propose_worker_definition` | worker | handle | W | catalog/WorkerDefinitionEditor.tsx | entry |  |
-| `publish_worker_definition` | worker | human | W | catalog/WorkerDefinitionEditor.tsx; CatalogPage.tsx | - |  |
-| `deprecate_worker_definition` | worker | human | W | CatalogPage.tsx | - |  |
-| `list_worker_definitions` | worker | handle | R | CatalogPage.tsx; AgentProfilePage.tsx; TasksPage.tsx; catalog/ProcedureEditorHost.tsx | - |  |
-| `discard_draft` | worker | human | W | CatalogPage.tsx | - |  |
+| `publish_worker_definition` | worker | human | W | catalog/WorkerDefinitionEditor.tsx; catalog/WorkersTab.tsx | - |  |
+| `deprecate_worker_definition` | worker | human | W | catalog/WorkersTab.tsx | - |  |
+| `list_worker_definitions` | worker | handle | R | catalog/WorkersTab.tsx; AgentProfilePage.tsx; TasksPage.tsx; catalog/ProcedureEditorHost.tsx | - |  |
+| `discard_draft` | worker | human | W | catalog/SkillsTab.tsx; catalog/ProceduresTab.tsx; catalog/WorkersTab.tsx | - |  |
 | `assert_fact` | meta | handle | W | (none) | - | No console caller. No manual 'assert a fact' UI exists anywhere in the console -- facts are asserted only by ingest/agents. Only verify_fact and resolve_conflict exist as human-facing fact actions. |
 | `supersede_fact` | meta | handle | W | graph/FactRow.tsx → graph/SupersedeFactDialog.tsx | - | G2 closed 2026-09-27: Fact row menu 取代… (edit the value on the same identity → review the changes → confirm; audited). Was: no console caller. |
 | `invalidate_fact` | meta | handle | W | graph/FactRow.tsx | - | G2 closed 2026-09-27: Fact row menu 作废… (`kit/confirm` medium, reason required; audited). Was: no console caller. |
@@ -215,23 +215,23 @@ platform-human-only by design).
 | `list_grants` | governance | human | R | connect/ConnectSystemLauncher.tsx; systems/SystemsPage.tsx | - |  |
 | `list_policies` | governance | human | R | ModelsPage.tsx | - |  |
 | `list_quotas` | governance | human | R | ModelsPage.tsx | - |  |
-| `list_capability_names` | governance | human | R | CatalogPage.tsx (catalog/WorkerDefinitionEditor.tsx capability picker) | - |  |
+| `list_capability_names` | governance | human | R | catalog/WorkersTab.tsx (catalog/WorkerDefinitionEditor.tsx capability picker) | - |  |
 | `execution_readiness` | governance | human | R | readiness/useExecutionReadiness.ts (ExecutionReadinessCard/ExecutionPrerequisiteBar on Systems/Catalog pages, ChatListPage); systems/useMemberReachability.ts (SystemsPage per-member) | - |  |
 | `graph_freshness` | graph | handle | R | graph/GraphFreshnessNotice.tsx (GraphPage) | handle-issuable |  |
 | `request_action` | governance | handle | W | (none) | worker | No console caller anywhere -- purely a worker-mode tool (every <gate>.<op> execute call resolves through it). catalog.ts implicitly appends it to every WorkerDefinition's capability list; the console never calls it directly, which is correct by design. |
 | `propose_operation` | meta | handle | W | OnboardingWizardReview.tsx | entry |  |
-| `publish_operation` | meta | human | W | CatalogPage.tsx; OnboardingWizardReview.tsx | - |  |
-| `deprecate_operation` | meta | human | W | CatalogPage.tsx | - |  |
-| `update_operation_description` | meta | human | W | CatalogPage.tsx | - |  |
+| `publish_operation` | meta | human | W | catalog/OperationsTab.tsx; OnboardingWizardReview.tsx | - |  |
+| `deprecate_operation` | meta | human | W | catalog/OperationsTab.tsx | - |  |
+| `update_operation_description` | meta | human | W | catalog/OperationsTab.tsx | - |  |
 | `propose_skill` | meta | handle | W | catalog/SkillEditor.tsx | entry |  |
-| `publish_skill` | meta | human | W | catalog/SkillEditor.tsx; CatalogPage.tsx | - |  |
-| `deprecate_skill` | meta | human | W | CatalogPage.tsx | - |  |
-| `list_skills` | meta | handle | R | AgentProfilePage.tsx; CatalogPage.tsx; ModelsPage.tsx; catalog/WorkerEditorHost.tsx | - |  |
+| `publish_skill` | meta | human | W | catalog/SkillEditor.tsx; catalog/SkillsTab.tsx | - |  |
+| `deprecate_skill` | meta | human | W | catalog/SkillsTab.tsx | - |  |
+| `list_skills` | meta | handle | R | AgentProfilePage.tsx; catalog/SkillsTab.tsx; ModelsPage.tsx; catalog/WorkerEditorHost.tsx | - |  |
 | `get_skill` | meta | handle | R | catalog/SkillEditor.tsx | - |  |
 | `propose_procedure` | meta | handle | W | catalog/ProcedureEditor.tsx | entry |  |
 | `publish_procedure` | meta | human | W | catalog/ProcedureEditor.tsx | - |  |
-| `deprecate_procedure` | meta | human | W | CatalogPage.tsx | - |  |
-| `list_procedures` | meta | handle | R | CatalogPage.tsx | - |  |
+| `deprecate_procedure` | meta | human | W | catalog/ProceduresTab.tsx | - |  |
+| `list_procedures` | meta | handle | R | catalog/ProceduresTab.tsx | - |  |
 | `invoke_worker` | task | handle | W | issue_handle scope picker only (lib/entry-ceiling.ts) — no direct call | entry | No direct console http.call. Entry-agent tool + issue_handle scope-picker option only. |
 | `get_task` | task | handle | R | TasksPage.tsx | entry+worker |  |
 | `list_tasks` | task | human | R | TasksPage.tsx | - |  |
@@ -251,8 +251,8 @@ platform-human-only by design).
 | `publish_manifest` | connection | human | W | systems/SystemAccessCard.tsx; OnboardingWizard.tsx; systems/SystemsPage.tsx | - |  |
 | `list_gatekeepers` | connection | human | R | approvals/useDirectoryNames.tsx (`useGatekeeperDirectory`/`useGatekeeperNames`, consumed by account/IssueOwnHandleSection.tsx, AgentProfilePage.tsx, ModelsPage.tsx, catalog/ProcedureEditorHost.tsx, catalog/WorkerEditorHost.tsx); access/GrantGateForm.tsx (its own live-search picker, kept separate) | - | G7 closed 2026-09-27 (closing wave C6): the six static name/row-resolution call sites this row used to list separately now share one hook (`useGatekeeperDirectory`, `useDirectoryNames.tsx`) instead of each opening its own `useCapabilityList<GatekeeperListRow>(http, 'list_gatekeepers')`; behaviour unchanged (same `useCapabilityList` under it, same cache-by-key). `access/GrantGateForm.tsx` was deliberately **not** migrated — its call takes a live `q` search term, `autoLoadAll`, and a `load` override that skips the read entirely when `lockedGatekeeper` is given (a searchable picker, not a static directory); folding it into the shared hook would either lose that behavior or grow the hook's API for one caller. |
 | `get_gatekeeper` | connection | human | R | GatekeeperDetailDrawer.tsx | - |  |
-| `list_operations` | connection | human | R | CatalogPage.tsx; systems/SystemsPage.tsx; access/GrantGateForm.tsx | - |  |
-| `get_operation_stats` | connection | human | R | CatalogPage.tsx | - |  |
+| `list_operations` | connection | human | R | catalog/OperationsTab.tsx; systems/SystemsPage.tsx; access/GrantGateForm.tsx | - |  |
+| `get_operation_stats` | connection | human | R | catalog/OperationsTab.tsx | - |  |
 | `list_principals` | members | human | R | access/GrantGateForm.tsx; AgentProfilePage.tsx; approvals/useDirectoryNames.tsx; systems/SystemsPage.tsx; MembersPage.tsx | - |  |
 | `create_principal` | members | human | W | CreatePrincipalForm.tsx | - |  |
 | `add_member` | members | human | W | AddMemberForm.tsx | - |  |
@@ -332,7 +332,7 @@ component or its direct children found during this pass — shared sub-component
   `list_connection_requests`, `cancel_connection_request`, `publish_manifest`,
   `create_connection`, `request_connection`, `list_gatekeepers`, `list_operations`,
   `list_principals`, `execution_readiness` (`ExecutionPrerequisiteBar`)
-- `#/govern/catalog/{operations|skills|procedures|workers|modules}` → `CatalogPage.tsx`:
+- `#/govern/catalog/{operations|skills|procedures|workers|modules}` → `CatalogPage.tsx`, one file per tab under `catalog/` (`OperationsTab`, `SkillsTab`, `ProceduresTab`, `WorkersTab`; console redesign batch 4a):
   `list_operations`, `publish_operation`, `deprecate_operation`, `update_operation_description`,
   `get_operation_stats`, `list_skills`, `propose_skill`, `publish_skill`, `deprecate_skill`,
   `get_skill`, `list_procedures`, `propose_procedure`, `publish_procedure`, `deprecate_procedure`,
