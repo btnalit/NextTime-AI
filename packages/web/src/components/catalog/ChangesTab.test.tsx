@@ -986,7 +986,7 @@ describe('ChangesTab (能力包 · 安装历史, S11 P1-B)', () => {
     });
     renderTab(http);
     expect((await screen.findByTestId('catalog-changes-empty')).textContent).toContain(
-      '在「能力包」页签安装或升级一个能力包后',
+      '在「可安装」里安装或升级一个能力包后',
     );
   });
 });
