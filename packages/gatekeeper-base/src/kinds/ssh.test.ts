@@ -1,6 +1,7 @@
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { Operation } from '@nexttime/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -389,33 +390,42 @@ describe('legacy 148: every part of the line between command boundaries is class
       for (let i = 0; i < n; i += 1) line += pieces[Math.floor(random() * pieces.length)];
       lines.add(line);
     }
+    // Each line's checks are collected and asserted once at the end: 30,000 lines with a dozen
+    // `expect` calls each took longer than the default timeout on a loaded CI runner.
+    const looser: string[] = [];
+    const notExact: string[] = [];
     let tighter = 0;
     let tighterThanSearched = 0;
     for (const table of tables) {
       for (const line of lines) {
         const after = classifyCommand(line, table);
+        const whole = wholeLineOnly(line, table);
+        const searched = partsSearched(line, table);
         // Never looser than the whole-line classifier, nor than parts searched only.
-        for (const before of [wholeLineOnly(line, table), partsSearched(line, table)]) {
-          expect(MODE[after.mode] >= MODE[before.mode], line).toBe(true);
-          expect(RADIUS[after.blastRadius] >= RADIUS[before.blastRadius], line).toBe(true);
-          expect(!after.autoApprovable || before.autoApprovable, line).toBe(true);
-          expect(after.unclassified || !before.unclassified, line).toBe(true);
+        for (const before of [whole, searched]) {
+          if (
+            MODE[after.mode] < MODE[before.mode] ||
+            RADIUS[after.blastRadius] < RADIUS[before.blastRadius] ||
+            (after.autoApprovable && !before.autoApprovable) ||
+            (!after.unclassified && before.unclassified)
+          ) {
+            looser.push(line);
+          }
         }
         // Exactly: the whole line, and each part searched and held at its start.
         const parts = commandSegments(line);
-        expect(after, line).toEqual(
-          strictestRef([
-            wholeLineOnly(line, table),
-            ...parts.map((part) => wholeLineOnly(part, table)),
-            ...parts.map((part) => heldAtStartRef(part, table)),
-          ]),
-        );
-        if (JSON.stringify(after) !== JSON.stringify(wholeLineOnly(line, table))) tighter += 1;
-        if (JSON.stringify(after) !== JSON.stringify(partsSearched(line, table))) {
-          tighterThanSearched += 1;
-        }
+        const expected = strictestRef([
+          whole,
+          ...parts.map((part) => wholeLineOnly(part, table)),
+          ...parts.map((part) => heldAtStartRef(part, table)),
+        ]);
+        if (!isDeepStrictEqual(after, expected)) notExact.push(line);
+        if (JSON.stringify(after) !== JSON.stringify(whole)) tighter += 1;
+        if (JSON.stringify(after) !== JSON.stringify(searched)) tighterThanSearched += 1;
       }
     }
+    expect(looser).toEqual([]);
+    expect(notExact).toEqual([]);
     // The corpus does reach lines each step tightens (not a vacuous pass).
     expect(tighter).toBeGreaterThan(1_000);
     expect(tighterThanSearched).toBeGreaterThan(100);
