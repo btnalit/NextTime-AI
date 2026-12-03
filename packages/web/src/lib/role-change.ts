@@ -15,7 +15,10 @@ import type { Translate } from './i18n.js';
  * - Any other move up a rank: `medium`, listing what the person gains.
  * - The reader changing their own role (only an owner edits roles, so it is always a step down):
  *   `medium`, listing what they lose — they cannot change it back themselves.
- * - Everything else (a step down, sideways): saved straight away, with an undo in the toast.
+ * - Anyone but an owner made auditor: `medium`. It ranks lowest, but it opens the whole
+ *   workspace's audit trail, provenance and replays to them (#1670 review, credentials seat).
+ * - Everything else (a step down, sideways): saved straight away, with an undo in the toast —
+ *   unless undoing it would itself be `irreversible` (`PrincipalDetail`).
  */
 
 export type RoleChangeTier = 'direct' | 'medium' | 'irreversible';
@@ -38,6 +41,7 @@ export function roleChangeTier(
   if (kind === 'service' && to === 'owner') return 'irreversible';
   if (ROLE_RANK[to] > ROLE_RANK[from]) return 'medium';
   if (isSelf) return 'medium';
+  if (to === 'auditor' && from !== 'owner') return 'medium';
   return 'direct';
 }
 
@@ -81,9 +85,20 @@ const POWERS: readonly Power[] = [
     en: 'Propose, publish and deprecate Operations, Workers, Skills and procedures in the catalog',
   },
   {
+    roles: ['owner', 'auditor'],
+    zh: '查看整个工作区的审计记录，导出溯源，回放过程（只读）',
+    en: 'Read the whole workspace’s audit trail, export provenance, replay runs (read-only)',
+  },
+  {
     roles: ['owner', 'operator', 'builder', 'member'],
-    zh: '和自己的智能体对话，用已授权的系统，申请接入新系统',
-    en: 'Chat with their own agent, use the systems granted to them, request a new connection',
+    zh: '用已授权的系统，申请接入新系统',
+    en: 'Use the systems granted to them, request a new connection',
+  },
+  {
+    // An auditor keeps a chat with its own agent, which reaches no system (`roles.ts` D-07).
+    roles: ['owner', 'operator', 'builder', 'member', 'auditor'],
+    zh: '和自己的智能体对话',
+    en: 'Chat with their own agent',
   },
 ];
 

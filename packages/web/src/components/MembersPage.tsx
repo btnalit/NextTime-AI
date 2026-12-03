@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAskForAccess } from '../hooks/useAskForAccess.js';
 import { invalidateCapability, useCapabilityList } from '../hooks/useCapability.js';
 import { usePermissions } from '../hooks/usePermissions.js';
@@ -206,6 +206,18 @@ export function MembersPage({
     detailPrincipal === null &&
     principals.state.status === 'ready' &&
     principals.state.data.nextCursor === undefined;
+  // #1670 review P2: a member past the first page (`list_principals` pages by 100) is read on, page
+  // by page, until found or the list ends — the list's own 「加载更多」 sits behind the modal drawer.
+  // A failed page stops the walk; the drawer says so and offers the retry.
+  const detailWaitsOnMore =
+    detailId !== undefined &&
+    detailPrincipal === null &&
+    principals.state.status === 'ready' &&
+    principals.state.data.nextCursor !== undefined;
+  const { loadMore, loadingMore, loadMoreError } = principals;
+  useEffect(() => {
+    if (detailWaitsOnMore && !loadingMore && loadMoreError === null) void loadMore();
+  }, [detailWaitsOnMore, loadingMore, loadMoreError, loadMore]);
 
   const renderRow = (row: PrincipalRow) => (
     <ListRow
@@ -531,6 +543,13 @@ export function MembersPage({
                 'The member in the link may belong to another workspace, or the link is incomplete.',
               )}
               testId="principal-missing"
+            />
+          ) : detailWaitsOnMore && loadMoreError !== null ? (
+            <ErrorBanner
+              error={loadMoreError}
+              title={t('无法读取这个成员', 'Could not load this member')}
+              onRetry={() => void loadMore()}
+              testId="principal-load-error"
             />
           ) : detailId !== undefined && detailPrincipal === null ? (
             <SkeletonRows count={3} label={t('正在读取成员…', 'Loading the member…')} />

@@ -22,11 +22,13 @@ const BOB: PrincipalRow = {
 function Harness({
   http,
   notify,
+  initial = BOB,
 }: {
   readonly http: CapabilityCaller;
   readonly notify: (input: ConfirmNotify) => void;
+  readonly initial?: PrincipalRow;
 }) {
-  const [row, setRow] = useState(BOB);
+  const [row, setRow] = useState(initial);
   return (
     <PrincipalDetail
       http={http}
@@ -65,6 +67,36 @@ describe('PrincipalDetail role change (design review P1-8)', () => {
     await waitFor(() => expect(roles).toEqual(['member', 'builder']));
     await waitFor(() => expect(notify.mock.calls[1]?.[0].title).toBe('已把「Bob」改回构建者'));
     expect((screen.getByLabelText(/角色/) as HTMLSelectElement).value).toBe('builder');
+  });
+
+  it('#1670 review: a service credential stepped down from owner gets no one-click undo back to owner', async () => {
+    const service: PrincipalRow = { ...BOB, kind: 'service', role: 'owner', displayName: 'CI' };
+    const http: CapabilityCaller = {
+      call: vi.fn(async (_name: string, params?: unknown) => ({
+        ...service,
+        role: (params as { role: PrincipalRow['role'] }).role,
+      })) as CapabilityCaller['call'],
+    };
+    const notify = vi.fn<(input: ConfirmNotify) => void>();
+    render(<Harness http={http} notify={notify} initial={service} />);
+    fireEvent.change(screen.getByLabelText(/角色/), { target: { value: 'member' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+    expect(notify.mock.calls[0]?.[0].action).toBeUndefined();
+  });
+
+  it('#1670 review: making someone auditor asks first, saying what they gain and lose', async () => {
+    const member: PrincipalRow = { ...BOB, role: 'member' };
+    const http: CapabilityCaller = {
+      call: vi.fn(async () => ({ ...member, role: 'auditor' })) as CapabilityCaller['call'],
+    };
+    render(<Harness http={http} notify={vi.fn()} initial={member} />);
+    fireEvent.change(screen.getByLabelText(/角色/), { target: { value: 'auditor' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    const confirm = await screen.findByTestId('principal-role-confirm');
+    expect(confirm.textContent).toContain('查看整个工作区的审计记录');
+    expect(confirm.textContent).toContain('不再能：用已授权的系统，申请接入新系统');
+    expect(http.call).not.toHaveBeenCalled();
   });
 
   it('a sideways move (operator ↔ builder) saves straight away too', async () => {

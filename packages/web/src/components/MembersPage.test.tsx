@@ -667,6 +667,47 @@ describe('MembersPage', () => {
     expect(screen.queryByTestId('principal-detail')).toBeNull();
   });
 
+  it('#1670 review: an address naming a member past the first page reads on until it finds them', async () => {
+    const http = scriptedHttp({
+      list_principals: (params) =>
+        (params as { cursor?: string } | undefined)?.cursor === 'c2'
+          ? { items: [principal({ id: 'p-150', displayName: 'Zed' })] }
+          : { items: [principal()], nextCursor: 'c2' },
+    });
+    render(
+      <PermissionsProvider>
+        <MembersPage http={http} principalId="p-150" onSelectPrincipal={vi.fn()} />
+      </PermissionsProvider>,
+    );
+    expect(await screen.findByTestId('principal-detail')).toBeTruthy();
+    expect(within(screen.getByTestId('principal-drawer')).getAllByText('Zed').length).toBeGreaterThan(0);
+    expect(http.calls.filter((c) => c.name === 'list_principals').length).toBe(2);
+  });
+
+  it('#1670 review: a page that fails while looking for the member says so in the drawer, with a retry', async () => {
+    let failSecond = true;
+    const http = scriptedHttp({
+      list_principals: (params) => {
+        if ((params as { cursor?: string } | undefined)?.cursor !== 'c2') {
+          return { items: [principal()], nextCursor: 'c2' };
+        }
+        if (failSecond) {
+          failSecond = false;
+          return Promise.reject(new HttpError('network', 'offline'));
+        }
+        return { items: [principal({ id: 'p-150', displayName: 'Zed' })] };
+      },
+    });
+    render(
+      <PermissionsProvider>
+        <MembersPage http={http} principalId="p-150" onSelectPrincipal={vi.fn()} />
+      </PermissionsProvider>,
+    );
+    const error = await screen.findByTestId('principal-load-error');
+    fireEvent.click(within(error).getByRole('button', { name: /重试/ }));
+    expect(await screen.findByTestId('principal-detail')).toBeTruthy();
+  });
+
   it('design review P1-8: promoting a person to owner asks first, listing what they gain', async () => {
     const bob = principal();
     const http = scriptedHttp({
@@ -722,7 +763,7 @@ describe('MembersPage', () => {
   // #1198 UX P2: disabled after the drawer read it — the refusal reads the members again, so the
   // drawer says 已停用, offers no role change or disable, and keeps the refusal on screen.
   it('a role change refused as disabled reads the members again; the drawer turns read-only and keeps the refusal', async () => {
-    const bob = principal();
+    const bob = principal({ role: 'operator' });
     let disabledNow = false;
     const http = scriptedHttp({
       list_principals: () => ({
@@ -742,8 +783,9 @@ describe('MembersPage', () => {
     const drawer = await screen.findByTestId('principal-detail');
     expect(within(drawer).getByTestId('principal-status').textContent).toBe('活跃');
 
-    // A step down, so it saves straight away (design review P1-8).
-    fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'auditor' } });
+    // A step down, so it saves straight away (design review P1-8; to auditor asks first since the
+    // #1670 review, so this steps an operator down to member).
+    fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'member' } });
     fireEvent.click(within(drawer).getByRole('button', { name: '保存' }));
 
     await waitFor(() =>
