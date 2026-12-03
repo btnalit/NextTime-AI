@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { loginWithApiKey, loginWithPassword, reachLoginForm } from '../auth-helpers.js';
+import { withRestore } from '../lib/restore.js';
 import { type Page, expect, test } from '../lib/test.js';
 
 /**
@@ -135,7 +136,8 @@ test.describe('batch C: an open console page across a kernel restart, an outage 
     const status = page.getByTestId('ws-status');
     await expect(status).toHaveAttribute('data-status', 'connected');
 
-    try {
+    // Always bring the kernel back: every spec and step after this one needs it.
+    await withRestore(async () => {
       await run(STOP_KERNEL as string);
       await expect(status).toHaveText(/重连中|已断开/, { timeout: RECOVERY_MS });
 
@@ -153,10 +155,7 @@ test.describe('batch C: an open console page across a kernel restart, an outage 
       await expect(outage).not.toContainText('刷新');
       await expect(composer).toHaveValue(prompt);
       await expect(page.locator('.message-user .message-text')).toHaveCount(0);
-    } finally {
-      // Always bring the kernel back: every spec and step after this one needs it.
-      await restartKernel();
-    }
+    }, restartKernel);
 
     await expect(status).toHaveAttribute('data-status', 'connected', { timeout: RECOVERY_MS });
     await expect(status).toHaveText('已连接');
