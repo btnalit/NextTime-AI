@@ -320,6 +320,51 @@ function shell(r: Rng, names: readonly string[] = SECRET_NAMES): Row {
   return doc.row();
 }
 
+// ---- --flags, their separators as the grammar writes them (legacy 994) ---------------------------
+
+/** What stands between a `--flag` and its value (substrate/redaction/separators.ts): blanks alone,
+ *  the command line's way, or a name's separator, blanks on either side of a sign
+ *  (`--token = x`, `--token: x`, `--api-key := x`, `--password => x`). */
+const FLAG_SEPARATORS = [
+  ' ',
+  '\t',
+  '=',
+  ' = ',
+  '= ',
+  ' =',
+  ':',
+  ': ',
+  ' : ',
+  ':=',
+  ' := ',
+  '=>',
+  ' => ',
+  '\t=\t',
+];
+
+/** A command and its `--flags`, each with one of `FLAG_SEPARATORS`. Kept out of `FORMATS`, so the
+ *  other formats' rows are as they were. */
+function flags(r: Rng, names: readonly string[] = SECRET_NAMES): Row {
+  const doc = new Doc();
+  doc.add(
+    pick(r, [
+      'deploy --env prod',
+      './run.sh',
+      'node server.js',
+      'curl https://api.example.invalid/v1',
+      'mytool login',
+    ]),
+  );
+  for (const pair of pairs(r, names)) {
+    doc.add(` --${kebab(pair.name)}${pick(r, FLAG_SEPARATORS)}`);
+    const q = pick(r, ['', '', '"', "'"]);
+    doc.add(q);
+    write(doc, pair, pair.value(q ? pick(r, ['symbols', 'spaces'] as const) : 'word'));
+    doc.add(q);
+  }
+  return doc.row();
+}
+
 // ---- PHP and Ruby `=>` ------------------------------------------------------------------------------
 
 function arrow(r: Rng, names: readonly string[] = SECRET_NAMES): Row {
@@ -453,6 +498,7 @@ export const REAL_FORMAT_GENERATORS: Record<string, Generator> = {
   'formats/json': of(json),
   'formats/json-in-string': of(jsonInString),
   'formats/shell': of(shell),
+  'formats/flags': of(flags),
   'formats/arrow': of(arrow),
   'formats/field-names': of(fieldNames),
   'formats/key-spellings': of(keySpellings),
