@@ -90,7 +90,8 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     // #1671 review: once spent, the model proxy refuses every model call of the workspace until the
     // next UTC midnight (`kernel/.../llm-budget.ts`) — chats and running tasks too, not only new ones.
     tipZh: '本工作区每天（UTC）的模型花费上限；花完后当天的模型调用都被拒绝，对话也停。',
-    tipEn: 'The workspace’s model spend per UTC day; once spent, every model call that day is refused, chats included.',
+    tipEn:
+      'The workspace’s model spend per UTC day; once spent, every model call that day is refused, chats included.',
   },
   // S10 E3-2a: what evaluation runs may spend in a UTC month ($10 unless set); never unlimited.
   'evaluation.monthly_cost_budget_usd': {

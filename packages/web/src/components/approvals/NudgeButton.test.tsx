@@ -8,7 +8,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const TEXT = '请帮我审批一个动作：重启服务（docker-prod）。在这里打开：https://c/#/work/approvals/a';
+const TEXT =
+  '请帮我审批一个动作：重启服务（docker-prod）。在这里打开：https://c/#/work/approvals/a';
 
 /** Design review P1-9: the reminder is copied for the reader; where it cannot be, they still get it. */
 describe('NudgeButton', () => {

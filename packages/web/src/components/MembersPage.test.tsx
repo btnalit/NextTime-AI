@@ -680,7 +680,9 @@ describe('MembersPage', () => {
       </PermissionsProvider>,
     );
     expect(await screen.findByTestId('principal-detail')).toBeTruthy();
-    expect(within(screen.getByTestId('principal-drawer')).getAllByText('Zed').length).toBeGreaterThan(0);
+    expect(
+      within(screen.getByTestId('principal-drawer')).getAllByText('Zed').length,
+    ).toBeGreaterThan(0);
     expect(http.calls.filter((c) => c.name === 'list_principals').length).toBe(2);
   });
 
