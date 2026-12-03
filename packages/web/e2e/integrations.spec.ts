@@ -1,7 +1,7 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
 import { goToByLabel } from './journeys/helpers.js';
 import { OWNER_API_KEY, loginAsOwner } from './lib/auth.js';
-import { clickNav, navLink, signOut as signOutFromMenu, userMenuButton } from './lib/nav.js';
+import { clickNav, signOut as signOutFromMenu, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
