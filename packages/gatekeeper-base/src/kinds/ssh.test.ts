@@ -115,9 +115,9 @@ const UNCLASSIFIED = {
   unclassified: true,
 } as const;
 
-/** The classifier before legacy 148: the first rule searched for in the whole line. */
-function wholeLineOnly(command: string, table: readonly SshPolicyRule[]) {
-  const rule = table.find((r) => new RegExp(r.pattern).test(command));
+type Classification = ReturnType<typeof classifyCommand>;
+
+function classificationOf(rule: SshPolicyRule | undefined): Classification {
   return rule
     ? {
         mode: rule.mode,
@@ -126,6 +126,44 @@ function wholeLineOnly(command: string, table: readonly SshPolicyRule[]) {
         unclassified: false,
       }
     : UNCLASSIFIED;
+}
+
+/** The classifier before legacy 148: the first rule searched for in the whole line. */
+function wholeLineOnly(command: string, table: readonly SshPolicyRule[]): Classification {
+  return classificationOf(table.find((r) => new RegExp(r.pattern).test(command)));
+}
+
+/** A rule looser than the unclassified default in some field (written apart from the gate's). */
+function letsThroughRef(rule: SshPolicyRule): boolean {
+  return rule.mode === 'observe' || rule.blastRadius === 'low' || rule.autoApprovable;
+}
+
+/** The first rule that matches `part` when a rule that lets a command through must match at its
+ *  start — wrapped in `^(?:…)` here, where the gate uses the sticky flag. */
+function heldAtStartRef(part: string, table: readonly SshPolicyRule[]): Classification {
+  return classificationOf(
+    table.find((r) => new RegExp(letsThroughRef(r) ? `^(?:${r.pattern})` : r.pattern).test(part)),
+  );
+}
+
+const MODE_ORDER = { observe: 0, execute: 1 } as const;
+const RADIUS_ORDER = { low: 0, medium: 1, high: 2 } as const;
+
+function strictestRef(classifications: readonly Classification[]): Classification {
+  return classifications.reduce((a, b) => ({
+    mode: MODE_ORDER[a.mode] >= MODE_ORDER[b.mode] ? a.mode : b.mode,
+    blastRadius:
+      RADIUS_ORDER[a.blastRadius] >= RADIUS_ORDER[b.blastRadius] ? a.blastRadius : b.blastRadius,
+    autoApprovable: a.autoApprovable && b.autoApprovable,
+    unclassified: a.unclassified || b.unclassified,
+  }));
+}
+
+/** The classifier at legacy 148's first review: the whole line and each part, rules searched. */
+function partsSearched(command: string, table: readonly SshPolicyRule[]): Classification {
+  return strictestRef(
+    [command, ...commandSegments(command)].map((part) => wholeLineOnly(part, table)),
+  );
 }
 
 describe('legacy 148: every part of the line between command boundaries is classified', () => {
@@ -167,6 +205,12 @@ describe('legacy 148: every part of the line between command boundaries is class
       '>',
       '\n',
       '\r',
+      // No shell we know ends a command at these, but a device CLI might.
+      '\v',
+      '\f',
+      '\u0085',
+      '\u2028',
+      '\u2029',
     ]) {
       const command = `show x${boundary}reboot`;
       expect(classifyCommand(command, POLICY_TABLE), JSON.stringify(command)).toEqual(UNCLASSIFIED);
@@ -206,6 +250,70 @@ describe('legacy 148: every part of the line between command boundaries is class
     expect(classifyCommand('rm -rf /data', POLICY_TABLE).blastRadius).toBe('high');
   });
 
+  it('a rule that lets a command through lets a part through only from the part’s start', () => {
+    // #501's review of #1687: the rule's word in a comment, an argument or a path.
+    for (const command of ['reboot #uptime', 'reboot uptime', 'rm -rf /srv/uptime']) {
+      expect(wholeLineOnly(command, uptime).mode, command).toBe('observe');
+      expect(classifyCommand(command, uptime), command).toEqual(UNCLASSIFIED);
+    }
+    for (const pattern of ['uptime$', '^show\\b|uptime']) {
+      const table: SshPolicyRule[] = [
+        { pattern, mode: 'observe', blastRadius: 'low', autoApprovable: true },
+      ];
+      expect(classifyCommand('reboot #uptime', table), pattern).toEqual(UNCLASSIFIED);
+      expect(classifyCommand('uptime', table).mode, pattern).toBe('observe');
+    }
+    // A part is trimmed before it is read, so a blank before the command is no part's start.
+    expect(classifyCommand('  uptime', uptime).mode).toBe('observe');
+    expect(classifyCommand('show a; show b', POLICY_TABLE).mode).toBe('observe');
+    // Each field that lets a command through makes a rule one that must match at the start.
+    const looserIn: [string, SshPolicyRule][] = [
+      [
+        'mode',
+        { pattern: 'uptime', mode: 'observe', blastRadius: 'medium', autoApprovable: false },
+      ],
+      [
+        'blast radius',
+        { pattern: 'uptime', mode: 'execute', blastRadius: 'low', autoApprovable: false },
+      ],
+      [
+        'auto-approval',
+        { pattern: 'uptime', mode: 'execute', blastRadius: 'medium', autoApprovable: true },
+      ],
+    ];
+    for (const [field, rule] of looserIn) {
+      expect(classifyCommand('reboot uptime', [rule]), field).toEqual(UNCLASSIFIED);
+      expect(classifyCommand('uptime', [rule]).unclassified, field).toBe(false);
+    }
+  });
+
+  it('a rule that holds a command back is still found anywhere in a part, ahead of a later rule that lets it through', () => {
+    const table: SshPolicyRule[] = [
+      { pattern: 'uptime', mode: 'observe', blastRadius: 'low', autoApprovable: true },
+      { pattern: 'reboot', mode: 'execute', blastRadius: 'high', autoApprovable: false },
+      { pattern: '^foo\\b', mode: 'observe', blastRadius: 'low', autoApprovable: true },
+    ];
+    // Searched, `uptime` matches first; held at the start, `uptime` does not match, `reboot` does
+    // (searched for — it holds back), and it comes before `^foo\b`.
+    expect(classifyCommand('foo uptime reboot', table)).toEqual({
+      mode: 'execute',
+      blastRadius: 'high',
+      autoApprovable: false,
+      unclassified: false,
+    });
+    // A rule that both lets through and holds back keeps holding back wherever a part holds it.
+    const mixed: SshPolicyRule[] = [
+      { pattern: '^x\\b', mode: 'observe', blastRadius: 'low', autoApprovable: true },
+      { pattern: 'reboot', mode: 'execute', blastRadius: 'high', autoApprovable: true },
+    ];
+    expect(classifyCommand('x; y reboot', mixed)).toEqual({
+      mode: 'execute',
+      blastRadius: 'high',
+      autoApprovable: false,
+      unclassified: true,
+    });
+  });
+
   it('never classifies a line looser than the whole-line classifier did, in any field', () => {
     // mulberry32: a fixed, well-spread sequence (an LCG in doubles loses precision past 2^53).
     let seed = 148;
@@ -242,6 +350,10 @@ describe('legacy 148: every part of the line between command boundaries is class
       'cd',
       '\\',
       'show x',
+      '#',
+      'foo',
+      '\v',
+      '\u2028',
     ];
     const tables: SshPolicyRule[][] = [
       POLICY_TABLE,
@@ -256,9 +368,19 @@ describe('legacy 148: every part of the line between command boundaries is class
         { pattern: '.*', mode: 'execute', blastRadius: 'medium', autoApprovable: false },
         { pattern: '^show\\b', mode: 'observe', blastRadius: 'low', autoApprovable: true },
       ],
+      [
+        { pattern: 'uptime', mode: 'observe', blastRadius: 'low', autoApprovable: true },
+        { pattern: 'reboot', mode: 'execute', blastRadius: 'high', autoApprovable: false },
+        { pattern: '^foo\\b', mode: 'observe', blastRadius: 'low', autoApprovable: true },
+      ],
+      [
+        { pattern: '^cd\\b', mode: 'observe', blastRadius: 'low', autoApprovable: true },
+        { pattern: 'reboot', mode: 'execute', blastRadius: 'high', autoApprovable: true },
+        { pattern: 'x', mode: 'execute', blastRadius: 'low', autoApprovable: false },
+      ],
     ];
-    const MODE = { observe: 0, execute: 1 } as const;
-    const RADIUS = { low: 0, medium: 1, high: 2 } as const;
+    const MODE = MODE_ORDER;
+    const RADIUS = RADIUS_ORDER;
     const lines = new Set<string>();
     while (lines.size < 5_000) {
       const n = 1 + Math.floor(random() * 6);
@@ -267,23 +389,35 @@ describe('legacy 148: every part of the line between command boundaries is class
       lines.add(line);
     }
     let tighter = 0;
+    let tighterThanSearched = 0;
     for (const table of tables) {
       for (const line of lines) {
-        const before = wholeLineOnly(line, table);
         const after = classifyCommand(line, table);
-        expect(MODE[after.mode] >= MODE[before.mode], line).toBe(true);
-        expect(RADIUS[after.blastRadius] >= RADIUS[before.blastRadius], line).toBe(true);
-        expect(!after.autoApprovable || before.autoApprovable, line).toBe(true);
-        expect(after.unclassified || !before.unclassified, line).toBe(true);
-        // Let through only when the line and every part of it are.
-        const parts = [line, ...commandSegments(line)].map((part) => wholeLineOnly(part, table));
-        expect(after.mode === 'observe', line).toBe(parts.every((p) => p.mode === 'observe'));
-        expect(after.autoApprovable, line).toBe(parts.every((p) => p.autoApprovable));
-        if (JSON.stringify(after) !== JSON.stringify(before)) tighter += 1;
+        // Never looser than the whole-line classifier, nor than parts searched only.
+        for (const before of [wholeLineOnly(line, table), partsSearched(line, table)]) {
+          expect(MODE[after.mode] >= MODE[before.mode], line).toBe(true);
+          expect(RADIUS[after.blastRadius] >= RADIUS[before.blastRadius], line).toBe(true);
+          expect(!after.autoApprovable || before.autoApprovable, line).toBe(true);
+          expect(after.unclassified || !before.unclassified, line).toBe(true);
+        }
+        // Exactly: the whole line, and each part searched and held at its start.
+        const parts = commandSegments(line);
+        expect(after, line).toEqual(
+          strictestRef([
+            wholeLineOnly(line, table),
+            ...parts.map((part) => wholeLineOnly(part, table)),
+            ...parts.map((part) => heldAtStartRef(part, table)),
+          ]),
+        );
+        if (JSON.stringify(after) !== JSON.stringify(wholeLineOnly(line, table))) tighter += 1;
+        if (JSON.stringify(after) !== JSON.stringify(partsSearched(line, table))) {
+          tighterThanSearched += 1;
+        }
       }
     }
-    // The corpus does reach lines the change tightens (not a vacuous pass).
+    // The corpus does reach lines each step tightens (not a vacuous pass).
     expect(tighter).toBeGreaterThan(1_000);
+    expect(tighterThanSearched).toBeGreaterThan(100);
   });
 });
 

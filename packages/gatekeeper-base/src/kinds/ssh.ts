@@ -55,7 +55,9 @@ export interface SshPolicyRule {
   /** Regex source, searched for — not held at both ends like an Operation's `command_pattern`
    *  (legacy 195): write `^` yourself; `^rm -rf\b` is meant to classify `rm -rf /data` too. It is
    *  searched for in the whole line and, on its own, in each part of the line between command
-   *  boundaries (`commandSegments`, legacy 148), where `^` is the part's start. */
+   *  boundaries (`commandSegments`, legacy 148), where `^` is the part's start. A rule that lets a
+   *  command through (`letsThrough`) lets a part through only when it matches at the part's start
+   *  (`classifyCommand`). */
   readonly pattern: string;
   readonly mode: OperationMode;
   readonly blastRadius: BlastRadius;
@@ -71,6 +73,7 @@ export interface SshClassification {
 }
 
 const BLAST_RADIUS_RANK: Record<BlastRadius, number> = { low: 0, medium: 1, high: 2 };
+const MODE_RANK: Record<OperationMode, number> = { observe: 0, execute: 1 };
 
 const UNCLASSIFIED_DEFAULT: SshClassification = {
   mode: 'execute',
@@ -84,14 +87,15 @@ const UNCLASSIFIED_DEFAULT: SshClassification = {
  * another, or send it to or read it from a file (legacy 148): `;`, `&` (`&&`, a background job),
  * `|` (`||`, a pipe — also a Junos `| save`), a backtick or `(` `)` (`$(…)`, a subshell), `{` `}`
  * (a group, a RouterOS `do={…}`), `[` `]` (a RouterOS `[…]` substitution), `<` `>` (redirection),
- * and a line break. Quotes and backslashes are not read: the gate does not know the remote's
+ * and a line break — `\r`, `\n`, and the ones no shell we know reads as one but a device CLI
+ * might: a vertical tab, a form feed, U+0085, U+2028, U+2029. Quotes and backslashes are not read: the gate does not know the remote's
  * quoting rules, and a quote it read differently from the remote would hide a second command, so a
  * quoted or escaped boundary cuts too — the safe side, since every part must then be classified.
  * That holds for a param value a `command_template` rendered as well: `shellQuote`'s single quotes
  * make it one word for a POSIX shell, not for a device CLI such as RouterOS, which does not read
  * them.
  */
-const COMMAND_BOUNDARY = /[;&|`(){}[\]<>\r\n]/;
+const COMMAND_BOUNDARY = /[;&|`(){}[\]<>\r\n\v\f\u0085\u2028\u2029]/;
 
 /** The parts of `command` between command boundaries (`COMMAND_BOUNDARY`), each trimmed, empty
  *  ones dropped. */
@@ -102,10 +106,27 @@ export function commandSegments(command: string): string[] {
     .filter((part) => part.length > 0);
 }
 
-/** The first rule of `policyTable` searched for in `text` (in order), or I17's default. */
-function firstMatch(text: string, policyTable: readonly SshPolicyRule[]): SshClassification {
+/** Whether `rule` classifies a command looser than I17's default in some field — observe, a
+ *  lower blast radius, or auto-approvable: a rule that lets a command through. */
+function letsThrough(rule: SshPolicyRule): boolean {
+  return (
+    MODE_RANK[rule.mode] < MODE_RANK[UNCLASSIFIED_DEFAULT.mode] ||
+    BLAST_RADIUS_RANK[rule.blastRadius] < BLAST_RADIUS_RANK[UNCLASSIFIED_DEFAULT.blastRadius] ||
+    (rule.autoApprovable && !UNCLASSIFIED_DEFAULT.autoApprovable)
+  );
+}
+
+/** The first rule of `policyTable` that matches `text` (in order), or I17's default. A rule is
+ *  searched for anywhere in `text`; with `holdAtStart`, a rule that lets a command through
+ *  (`letsThrough`) matches only at the start of `text` (the sticky flag, from index 0). */
+function firstMatch(
+  text: string,
+  policyTable: readonly SshPolicyRule[],
+  holdAtStart = false,
+): SshClassification {
   for (const rule of policyTable) {
-    if (new RegExp(rule.pattern).test(text)) {
+    const flags = holdAtStart && letsThrough(rule) ? 'y' : '';
+    if (new RegExp(rule.pattern, flags).test(text)) {
       return {
         mode: rule.mode,
         blastRadius: rule.blastRadius,
@@ -116,8 +137,6 @@ function firstMatch(text: string, policyTable: readonly SshPolicyRule[]): SshCla
   }
   return UNCLASSIFIED_DEFAULT;
 }
-
-const MODE_RANK: Record<OperationMode, number> = { observe: 0, execute: 1 };
 
 /** The stricter of two classifications in every field: the more acting mode, the larger blast
  *  radius, auto-approvable only if both are, unclassified if either is. */
@@ -137,21 +156,34 @@ function stricter(a: SshClassification, b: SshClassification): SshClassification
  * Classifies `command` against `policyTable`; I17's default when nothing matches. Pure — no IO,
  * unit-testable without a real ssh connection.
  *
- * The whole line is classified as before (first match wins, in order), and so is each of its
- * parts between command boundaries (`commandSegments`, legacy 148); the result is the stricter of
- * all of them in every field. A rule that lets a command through (observe, a low blast radius) so
- * lets the line through only when the line and every part of it are let through: `uptime` no
- * longer classifies `reboot; uptime`, nor `^show\b` `show x; reboot`. A rule that holds a
- * command back holds back at least as much as before — the whole line's own classification is
- * one of those taken — and also finds its command behind a boundary: `^rm -rf\b` now classifies
- * `cd /; rm -rf x`. No line classifies looser than it did.
+ * The whole line is classified as before (first match wins, in order). Each of its parts between
+ * command boundaries (`commandSegments`, legacy 148) is classified twice: with every rule searched
+ * for in it, and with a rule that lets a command through (`letsThrough`) held at the part's start
+ * (a rule that holds a command back is still searched for). The result is the stricter of all of
+ * them in every field.
+ *
+ * - A rule that lets a command through lets the line through only when it lets every part through
+ *   from the part's start: `uptime` no longer classifies `reboot; uptime`, nor `reboot #uptime`
+ *   or `rm -rf /srv/uptime` (the rule's word in a comment, an argument or a path), nor `^show\b`
+ *   `show x; reboot`.
+ * - A rule that holds a command back holds back at least as much as before — the whole line's own
+ *   classification is one of those taken — and also finds its command behind a boundary:
+ *   `^rm -rf\b` now classifies `cd /; rm -rf x`. The searched pass keeps a rule that both lets
+ *   through and holds back (`reboot` → execute, high, auto-approvable) holding back wherever it is
+ *   found in a part.
+ *
+ * No line classifies looser than it did.
  */
 export function classifyCommand(
   command: string,
   policyTable: readonly SshPolicyRule[],
 ): SshClassification {
   return commandSegments(command).reduce(
-    (classification, segment) => stricter(classification, firstMatch(segment, policyTable)),
+    (classification, segment) =>
+      stricter(
+        classification,
+        stricter(firstMatch(segment, policyTable), firstMatch(segment, policyTable, true)),
+      ),
     firstMatch(command, policyTable),
   );
 }
