@@ -52,9 +52,10 @@ export interface SshTarget {
 }
 
 export interface SshPolicyRule {
-  /** Regex source, searched for in the whole command string: unlike an Operation's
-   *  `command_pattern` (which must match all of it, legacy 195) a rule is not anchored — write `^`
-   *  yourself; `^rm -rf\b` is meant to classify `rm -rf /data` too. */
+  /** Regex source, searched for — not held at both ends like an Operation's `command_pattern`
+   *  (legacy 195): write `^` yourself; `^rm -rf\b` is meant to classify `rm -rf /data` too. It is
+   *  searched for in the whole line and, on its own, in each part of the line between command
+   *  boundaries (`commandSegments`, legacy 148), where `^` is the part's start. */
   readonly pattern: string;
   readonly mode: OperationMode;
   readonly blastRadius: BlastRadius;
@@ -69,6 +70,8 @@ export interface SshClassification {
   readonly unclassified: boolean;
 }
 
+const BLAST_RADIUS_RANK: Record<BlastRadius, number> = { low: 0, medium: 1, high: 2 };
+
 const UNCLASSIFIED_DEFAULT: SshClassification = {
   mode: 'execute',
   blastRadius: 'medium',
@@ -76,14 +79,33 @@ const UNCLASSIFIED_DEFAULT: SshClassification = {
   unclassified: true,
 };
 
-/** Classifies `command` against `policyTable` (first match wins, in order); I17's default when
- *  nothing matches. Pure — no IO, unit-testable without a real ssh connection. */
-export function classifyCommand(
-  command: string,
-  policyTable: readonly SshPolicyRule[],
-): SshClassification {
+/**
+ * Where a remote shell or device CLI can start another command, hand one command's output to
+ * another, or send it to or read it from a file (legacy 148): `;`, `&` (`&&`, a background job),
+ * `|` (`||`, a pipe — also a Junos `| save`), a backtick or `(` `)` (`$(…)`, a subshell), `{` `}`
+ * (a group, a RouterOS `do={…}`), `[` `]` (a RouterOS `[…]` substitution), `<` `>` (redirection),
+ * and a line break. Quotes and backslashes are not read: the gate does not know the remote's
+ * quoting rules, and a quote it read differently from the remote would hide a second command, so a
+ * quoted or escaped boundary cuts too — the safe side, since every part must then be classified.
+ * That holds for a param value a `command_template` rendered as well: `shellQuote`'s single quotes
+ * make it one word for a POSIX shell, not for a device CLI such as RouterOS, which does not read
+ * them.
+ */
+const COMMAND_BOUNDARY = /[;&|`(){}[\]<>\r\n]/;
+
+/** The parts of `command` between command boundaries (`COMMAND_BOUNDARY`), each trimmed, empty
+ *  ones dropped. */
+export function commandSegments(command: string): string[] {
+  return command
+    .split(COMMAND_BOUNDARY)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+/** The first rule of `policyTable` searched for in `text` (in order), or I17's default. */
+function firstMatch(text: string, policyTable: readonly SshPolicyRule[]): SshClassification {
   for (const rule of policyTable) {
-    if (new RegExp(rule.pattern).test(command)) {
+    if (new RegExp(rule.pattern).test(text)) {
       return {
         mode: rule.mode,
         blastRadius: rule.blastRadius,
@@ -93,6 +115,45 @@ export function classifyCommand(
     }
   }
   return UNCLASSIFIED_DEFAULT;
+}
+
+const MODE_RANK: Record<OperationMode, number> = { observe: 0, execute: 1 };
+
+/** The stricter of two classifications in every field: the more acting mode, the larger blast
+ *  radius, auto-approvable only if both are, unclassified if either is. */
+function stricter(a: SshClassification, b: SshClassification): SshClassification {
+  return {
+    mode: MODE_RANK[a.mode] >= MODE_RANK[b.mode] ? a.mode : b.mode,
+    blastRadius:
+      BLAST_RADIUS_RANK[a.blastRadius] >= BLAST_RADIUS_RANK[b.blastRadius]
+        ? a.blastRadius
+        : b.blastRadius,
+    autoApprovable: a.autoApprovable && b.autoApprovable,
+    unclassified: a.unclassified || b.unclassified,
+  };
+}
+
+/**
+ * Classifies `command` against `policyTable`; I17's default when nothing matches. Pure — no IO,
+ * unit-testable without a real ssh connection.
+ *
+ * The whole line is classified as before (first match wins, in order), and so is each of its
+ * parts between command boundaries (`commandSegments`, legacy 148); the result is the stricter of
+ * all of them in every field. A rule that lets a command through (observe, a low blast radius) so
+ * lets the line through only when the line and every part of it are let through: `uptime` no
+ * longer classifies `reboot; uptime`, nor `^show\b` `show x; reboot`. A rule that holds a
+ * command back holds back at least as much as before — the whole line's own classification is
+ * one of those taken — and also finds its command behind a boundary: `^rm -rf\b` now classifies
+ * `cd /; rm -rf x`. No line classifies looser than it did.
+ */
+export function classifyCommand(
+  command: string,
+  policyTable: readonly SshPolicyRule[],
+): SshClassification {
+  return commandSegments(command).reduce(
+    (classification, segment) => stricter(classification, firstMatch(segment, policyTable)),
+    firstMatch(command, policyTable),
+  );
 }
 
 /** `options.signal` aborts when the transport's exec timeout passes — an impl kills the child. A
@@ -299,9 +360,10 @@ export class SshCommandRejectedError extends OperationRefusedError {
 }
 
 /** A command line is refused when it starts with `-` (would be read as an ssh option — belt to
- *  the `--` braces in defaultSshExec) or spans lines (a second command the policy regex never
- *  saw). Everything else is the operator's declared contract: the Operation's `command_pattern`
- *  and the gate's policy table classify the line as a whole. */
+ *  the `--` braces in defaultSshExec) or spans lines (a second command, sent as one). Everything
+ *  else is the operator's declared contract: the Operation's `command_pattern` must match the
+ *  whole line, and the gate's policy table classifies the line and each part of it
+ *  (`classifyCommand`). */
 export function assertCommandShape(command: string): void {
   if (/^\s*-/.test(command)) {
     throw new SshCommandRejectedError('command must not start with "-"');
@@ -310,8 +372,6 @@ export function assertCommandShape(command: string): void {
     throw new SshCommandRejectedError('command must be a single line');
   }
 }
-
-const BLAST_RADIUS_RANK: Record<BlastRadius, number> = { low: 0, medium: 1, high: 2 };
 
 /**
  * Live policy enforcement (review lane 5, P0-3): the classification used to be computed and then
@@ -382,8 +442,10 @@ function resolveCommand(operation: Operation, params: unknown): string {
         );
       }
       // One shell *word* per param: the template is a remote shell line, so a raw value like
-      // `eth0; reload` would run two commands. POSIX single-quoting makes the value inert
-      // (review lane 5, P0-2). Templates must not quote placeholders themselves.
+      // `eth0; reload` would run two commands. POSIX single-quoting makes the value inert for a
+      // POSIX shell (review lane 5, P0-2) — not for a device CLI that does not read the quotes, so
+      // the policy table still classifies what the value holds (legacy 148). Templates must not
+      // quote placeholders themselves.
       return shellQuote(String(value));
     });
   }

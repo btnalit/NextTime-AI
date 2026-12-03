@@ -17,6 +17,7 @@ import {
   assertClassificationAllowed,
   assertCommandShape,
   classifyCommand,
+  commandSegments,
   shellQuote,
   sshConnectionArgs,
   sshFailureOutcomeUnknown,
@@ -104,6 +105,185 @@ describe('classifyCommand', () => {
       { pattern: '^show\\b', mode: 'observe', blastRadius: 'low', autoApprovable: true },
     ];
     expect(classifyCommand('show version', table).mode).toBe('execute');
+  });
+});
+
+const UNCLASSIFIED = {
+  mode: 'execute',
+  blastRadius: 'medium',
+  autoApprovable: false,
+  unclassified: true,
+} as const;
+
+/** The classifier before legacy 148: the first rule searched for in the whole line. */
+function wholeLineOnly(command: string, table: readonly SshPolicyRule[]) {
+  const rule = table.find((r) => new RegExp(r.pattern).test(command));
+  return rule
+    ? {
+        mode: rule.mode,
+        blastRadius: rule.blastRadius,
+        autoApprovable: rule.autoApprovable,
+        unclassified: false,
+      }
+    : UNCLASSIFIED;
+}
+
+describe('legacy 148: every part of the line between command boundaries is classified', () => {
+  const uptime: SshPolicyRule[] = [
+    { pattern: 'uptime', mode: 'observe', blastRadius: 'low', autoApprovable: true },
+  ];
+
+  it('a rule that lets a command through no longer lets a second command ride along', () => {
+    // The roadmap's acceptance line: an `uptime` rule used to classify the whole line as observe.
+    expect(wholeLineOnly('reboot; uptime', uptime).mode).toBe('observe');
+    expect(classifyCommand('reboot; uptime', uptime)).toEqual(UNCLASSIFIED);
+    expect(classifyCommand('uptime', uptime).mode).toBe('observe');
+    expect(wholeLineOnly('show x; reboot', POLICY_TABLE).mode).toBe('observe');
+    expect(classifyCommand('show x; reboot', POLICY_TABLE)).toEqual(UNCLASSIFIED);
+    // Every part let through: the line is let through.
+    expect(classifyCommand('show a; show b | show c', POLICY_TABLE)).toEqual({
+      mode: 'observe',
+      blastRadius: 'low',
+      autoApprovable: true,
+      unclassified: false,
+    });
+  });
+
+  it('cuts at every boundary character, quoted, escaped or not', () => {
+    for (const boundary of [
+      ';',
+      '&',
+      '&&',
+      '|',
+      '||',
+      '`',
+      '$(',
+      ')',
+      '{',
+      '}',
+      '[',
+      ']',
+      '<',
+      '>',
+      '\n',
+      '\r',
+    ]) {
+      const command = `show x${boundary}reboot`;
+      expect(classifyCommand(command, POLICY_TABLE), JSON.stringify(command)).toEqual(UNCLASSIFIED);
+    }
+    // The gate does not know the remote's quoting rules: a quote or backslash it read one way and
+    // the remote another would hide a command, so a quoted or escaped boundary cuts too.
+    for (const command of ["show 'x;reboot'", 'show "x;reboot"', 'show x\\;reboot']) {
+      expect(classifyCommand(command, POLICY_TABLE), command).toEqual(UNCLASSIFIED);
+    }
+    expect(commandSegments(' show a ;; | show b ')).toEqual(['show a', 'show b']);
+    expect(commandSegments('')).toEqual([]);
+  });
+
+  it('a rule that holds a command back holds back every line it did, and finds it behind a boundary too', () => {
+    // Whole line: as before (`^show\b` matched first and the line read as observe/low).
+    expect(wholeLineOnly('show $(rm -rf /)', POLICY_TABLE).mode).toBe('observe');
+    expect(classifyCommand('show $(rm -rf /)', POLICY_TABLE)).toEqual({
+      mode: 'execute',
+      blastRadius: 'high',
+      autoApprovable: false,
+      unclassified: false,
+    });
+    expect(wholeLineOnly('cd /; rm -rf x', POLICY_TABLE).blastRadius).toBe('medium');
+    expect(classifyCommand('cd /; rm -rf x', POLICY_TABLE).blastRadius).toBe('high');
+    // A rule written to search anywhere still classifies the whole line first, as before.
+    const anywhere: SshPolicyRule[] = [
+      { pattern: 'rm -rf', mode: 'execute', blastRadius: 'high', autoApprovable: false },
+      { pattern: '^show\\b', mode: 'observe', blastRadius: 'low', autoApprovable: true },
+    ];
+    expect(classifyCommand('show x rm -rf y', anywhere).blastRadius).toBe('high');
+    // A rule written across a boundary finds it only in the whole line, which is still classified.
+    const pipeToShell: SshPolicyRule[] = [
+      { pattern: '\\|\\s*sh\\b', mode: 'execute', blastRadius: 'high', autoApprovable: false },
+      ...POLICY_TABLE,
+    ];
+    expect(classifyCommand('show x | sh', pipeToShell).blastRadius).toBe('high');
+    expect(classifyCommand('rm -rf /data', POLICY_TABLE).blastRadius).toBe('high');
+  });
+
+  it('never classifies a line looser than the whole-line classifier did, in any field', () => {
+    // mulberry32: a fixed, well-spread sequence (an LCG in doubles loses precision past 2^53).
+    let seed = 148;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pieces = [
+      'show',
+      'x',
+      'uptime',
+      'reboot',
+      'rm -rf',
+      '/',
+      ' ',
+      ' ',
+      ';',
+      '&&',
+      '|',
+      '$(',
+      ')',
+      "'",
+      '"',
+      '`',
+      '{',
+      '}',
+      '[',
+      ']',
+      '>',
+      '<',
+      '&',
+      'cd',
+      '\\',
+      'show x',
+    ];
+    const tables: SshPolicyRule[][] = [
+      POLICY_TABLE,
+      uptime,
+      [
+        { pattern: 'rm -rf', mode: 'execute', blastRadius: 'high', autoApprovable: false },
+        { pattern: 'uptime|show', mode: 'observe', blastRadius: 'low', autoApprovable: true },
+        { pattern: '^cd\\b', mode: 'execute', blastRadius: 'low', autoApprovable: true },
+        { pattern: ';\\s*reboot', mode: 'execute', blastRadius: 'high', autoApprovable: false },
+      ],
+      [
+        { pattern: '.*', mode: 'execute', blastRadius: 'medium', autoApprovable: false },
+        { pattern: '^show\\b', mode: 'observe', blastRadius: 'low', autoApprovable: true },
+      ],
+    ];
+    const MODE = { observe: 0, execute: 1 } as const;
+    const RADIUS = { low: 0, medium: 1, high: 2 } as const;
+    const lines = new Set<string>();
+    while (lines.size < 5_000) {
+      const n = 1 + Math.floor(random() * 6);
+      let line = '';
+      for (let i = 0; i < n; i += 1) line += pieces[Math.floor(random() * pieces.length)];
+      lines.add(line);
+    }
+    let tighter = 0;
+    for (const table of tables) {
+      for (const line of lines) {
+        const before = wholeLineOnly(line, table);
+        const after = classifyCommand(line, table);
+        expect(MODE[after.mode] >= MODE[before.mode], line).toBe(true);
+        expect(RADIUS[after.blastRadius] >= RADIUS[before.blastRadius], line).toBe(true);
+        expect(!after.autoApprovable || before.autoApprovable, line).toBe(true);
+        expect(after.unclassified || !before.unclassified, line).toBe(true);
+        // Let through only when the line and every part of it are.
+        const parts = [line, ...commandSegments(line)].map((part) => wholeLineOnly(part, table));
+        expect(after.mode === 'observe', line).toBe(parts.every((p) => p.mode === 'observe'));
+        expect(after.autoApprovable, line).toBe(parts.every((p) => p.autoApprovable));
+        if (JSON.stringify(after) !== JSON.stringify(before)) tighter += 1;
+      }
+    }
+    // The corpus does reach lines the change tightens (not a vacuous pass).
+    expect(tighter).toBeGreaterThan(1_000);
   });
 });
 
@@ -470,6 +650,102 @@ describe('SshTransport', () => {
     it('a policy table rule is still searched for anywhere: classification is unchanged', () => {
       expect(classifyCommand('rm -rf /data', POLICY_TABLE).blastRadius).toBe('high');
       expect(classifyCommand('show interfaces', POLICY_TABLE).mode).toBe('observe');
+    });
+  });
+
+  describe('legacy 148: the policy table classifies every part of the line', () => {
+    const transportWith = () => {
+      const execImpl = vi.fn<SshExecFn>(async () => ({ stdout: '', stderr: '' }));
+      return {
+        execImpl,
+        transport: new SshTransport({
+          target: { host: '198.51.100.10', user: 'admin' },
+          policyTable: POLICY_TABLE,
+          execImpl,
+        }),
+      };
+    };
+
+    it('an observe Operation with a loose pattern no longer runs a second command — nothing runs', async () => {
+      const { transport, execImpl } = transportWith();
+      const looseObserve: Operation = {
+        ...patternOperation,
+        name: 'show_anything',
+        binding: { kind: 'ssh', command_pattern: 'show\\b.*' },
+        mode: 'observe',
+        blast_radius: 'low',
+        auto_approvable: true,
+        await_decision: false,
+      };
+      for (const command of [
+        'show x; reboot',
+        'show x && reboot',
+        'show $(reboot)',
+        'show x | sh',
+      ]) {
+        await expect(transport.invoke(looseObserve, { command }, {})).rejects.toSatisfy(
+          (err) =>
+            err instanceof SshCommandRejectedError &&
+            /is observe-class but the command classifies as unclassified/.test(
+              (err as Error).message,
+            ),
+        );
+      }
+      expect(execImpl).not.toHaveBeenCalled();
+      await transport.invoke(looseObserve, { command: 'show x' }, {});
+      await transport.invoke(looseObserve, { command: 'show x | show y' }, {});
+      expect(execImpl).toHaveBeenCalledTimes(2);
+      // The preview says what the run would: the line as unclassified.
+      const preview = await transport.simulate(looseObserve, { command: 'show x; reboot' });
+      expect((preview.detail as { classification: unknown }).classification).toEqual(UNCLASSIFIED);
+    });
+
+    it('a command a deny rule finds behind a boundary is held to its blast radius', async () => {
+      const { transport, execImpl } = transportWith();
+      const medium: Operation = { ...patternOperation, blast_radius: 'medium' };
+      await expect(transport.invoke(medium, { command: 'cd /; rm -rf x' }, {})).rejects.toThrow(
+        /blast radius "high", above the operation's declared "medium"/,
+      );
+      expect(execImpl).not.toHaveBeenCalled();
+      // The accept-s2 shape (`.*`, execute, high) still runs it: high is what it declared.
+      await transport.invoke(patternOperation, { command: 'cd /; rm -rf x' }, {});
+      expect(execImpl).toHaveBeenCalledTimes(1);
+    });
+
+    it('a template is cut and classified like any other line, the values it quoted included', async () => {
+      const { transport, execImpl } = transportWith();
+      const observeTemplate = (command_template: string): Operation => ({
+        ...patternOperation,
+        name: 'show_interface',
+        binding: { kind: 'ssh', command_template },
+        mode: 'observe',
+        blast_radius: 'low',
+      });
+      const showInterface = observeTemplate('show interface {name}');
+      await transport.invoke(showInterface, { name: 'eth0' }, {});
+      expect(execImpl).toHaveBeenCalledTimes(1);
+      // The safe side has a cost: a harmless value with a boundary in it reads as parts as well,
+      // and an observe Operation refuses it unless the table lets each part through.
+      await expect(transport.invoke(showInterface, { name: 'uplink (wan)' }, {})).rejects.toThrow(
+        /observe-class but the command classifies as unclassified/,
+      );
+      // A quoted value is one word for a POSIX shell, but a device CLI such as RouterOS does not
+      // read single quotes: there `'a; reboot'` is two commands. Its parts are classified too.
+      await expect(transport.invoke(showInterface, { name: 'a; reboot' }, {})).rejects.toThrow(
+        /observe-class but the command classifies as unclassified/,
+      );
+      // The operator's own text after the value is cut the same way.
+      await expect(
+        transport.invoke(observeTemplate('show interface {name}; reboot'), { name: 'eth0' }, {}),
+      ).rejects.toThrow(/observe-class but the command classifies as unclassified/);
+      expect(execImpl).toHaveBeenCalledTimes(1);
+      // A part the table lets through is let through, in the value or not.
+      await transport.invoke(showInterface, { name: 'a; show b' }, {});
+      expect(execImpl).toHaveBeenLastCalledWith(
+        expect.anything(),
+        `show interface ${shellQuote('a; show b')}`,
+        expect.anything(),
+      );
     });
   });
 
