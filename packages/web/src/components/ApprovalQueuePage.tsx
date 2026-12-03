@@ -236,14 +236,13 @@ export function ApprovalQueuePage({
           workspace's owner (S11 AA4e — they used to be a note pointing at 能力目录), and the
           connection requests. Each tab shows only to a role that reads it; one tab, no strip. */}
       {sections.length > 1 ? (
-        <div className="approvals-sections">
-          <Tabs<ApprovalsTab>
-            ariaLabel={t('审批中心', 'Approval center')}
-            value={shownSection}
-            onChange={(tab) => onSection?.(tab)}
-            options={sections}
-          />
-        </div>
+        <Tabs<ApprovalsTab>
+          variant="page"
+          ariaLabel={t('审批中心', 'Approval center')}
+          value={shownSection}
+          onChange={(tab) => onSection?.(tab)}
+          options={sections}
+        />
       ) : null}
 
       {shownSection === 'proposals' ? (

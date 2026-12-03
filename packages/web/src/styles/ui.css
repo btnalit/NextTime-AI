@@ -2131,11 +2131,6 @@ a.decision-link:focus-visible {
   margin-top: var(--space-2);
 }
 
-/* Console redesign batch 3 (D3): 审批中心's tab strip above its three queues. */
-.approvals-sections {
-  margin-bottom: var(--space-4);
-}
-
 /* 审批中心 · 连接申请: one request a row — its system, who asked and when, and where to answer it. */
 .approval-requests {
   display: flex;
