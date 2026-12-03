@@ -6953,7 +6953,14 @@ describe('Operations list filters (design review P2-16)', () => {
       target: { value: 'low' },
     });
     expect(screen.queryByTestId('catalog-list')).toBeNull();
-    expect(screen.getByTestId('catalog-filter-empty')).toBeTruthy();
+    const empty = screen.getByTestId('catalog-filter-empty');
+    // The empty state's own way out clears every filter, as the bar's does.
+    fireEvent.click(within(empty).getByRole('button', { name: '清除筛选' }));
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(30);
+    fireEvent.change(screen.getByRole('combobox', { name: '按系统筛选' }), {
+      target: { value: 'gk-2' },
+    });
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(15);
     fireEvent.click(screen.getByTestId('operation-filter-clear'));
     expect(screen.getAllByTestId('catalog-row')).toHaveLength(30);
     fireEvent.change(screen.getByRole('combobox', { name: '按状态筛选' }), {
