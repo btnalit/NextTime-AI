@@ -266,6 +266,9 @@ test('assess: a console-lane PR merged without an owner-held seat is found after
   const clean = find(assess(quiet({ laneMerged: { days: 7, audited: 3, missing: [] } })), 'lane-merged');
   assert.equal(clean.level, 'ok');
   assert.match(clean.message, /近 7 天控制台车道合入 3 个 PR，都有主线车道席位的裁定/);
+  const none = find(assess(quiet({ laneMerged: { days: 7, audited: 0, missing: [] } })), 'lane-merged');
+  assert.equal(none.level, 'ok');
+  assert.match(none.message, /近 7 天控制台车道没有合入的 PR/);
   assert.equal(find(assess(quiet()), 'lane-merged'), undefined);
   assert.equal(find(assess(quiet({ laneMergedUnread: true })), 'lane-merged').level, 'no-sample');
 });

@@ -331,7 +331,15 @@ export function assess(input) {
       );
     }
     if (input.laneMerged.missing.length === 0) {
-      add('lane-merged', 'ok', '协调线程', `近 ${input.laneMerged.days} 天控制台车道合入 ${input.laneMerged.audited} 个 PR，都有主线车道席位的裁定`);
+      const { days, audited } = input.laneMerged;
+      add(
+        'lane-merged',
+        'ok',
+        '协调线程',
+        audited === 0
+          ? `近 ${days} 天控制台车道没有合入的 PR`
+          : `近 ${days} 天控制台车道合入 ${audited} 个 PR，都有主线车道席位的裁定`,
+      );
     }
   }
   if (input.laneMergedUnread) {
