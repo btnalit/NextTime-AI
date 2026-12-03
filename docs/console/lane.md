@@ -24,6 +24,7 @@ dev-loop 的规则一改，以 dev-loop 为准，并在同一个 PR 里改这一
 | 重构批次的进展 | `docs/console/refactor-plan-2026-11-28.md` 5.3 |
 | 搬了文件 | `docs/state/review-map.json` 里的路径、e2e 定位器基线、能力矩阵的控制台一栏（§2.1：评审照路由走） |
 | 截图有变化 | 基线只在 CI 上生成（`docs/runbooks/web-console.md`「UX 门槛基线」），下载下来提交；低于阈值的噪声不提交 |
+| e2e 定位器变少 | `scripts/guards/e2e-locators-baseline.json` 跟着降，ux 席位就够（§2.1）。只降不升的数（e2e 基线、能力矩阵的棘轮、体积上限）要抬高时，PR 带 `ratchet-raise` 标签，另要 host-ci 席位，这个席位只有主线给得了 |
 
 不改的：`docs/STATUS.md`、`docs/development-tasks.md`、`docs/status-history.md`（合并线程写），`CLAUDE.md`、
 `docs/state/` 的规则、CI、守卫与门脚本。要改的写进 PR 正文「合入后由合并线程写入的状态」一节，或在 PR 上评论。
@@ -40,6 +41,7 @@ dev-loop 的规则一改，以 dev-loop 为准，并在同一个 PR 里改这一
 ## 7.4 合并自己车道的 PR
 
 1. 在最新 main 的检出上（不是 PR 分支上）跑 `node scripts/pr-gate.mjs merge <PR>`，最后一行是 `RESULT ok` 才 squash 合并。
+   GitHub 不拦不跑门的合并，巡检（`loop-health --github`）会事后查控制台车道合入的 PR 缺不缺主线席位的裁定。
 2. 落后 main 时：base 是 main 的 PR，把 main 合进来；栈上的 PR 照 7.5 推进。推进后等 CI 绿，再跑一次门。
 3. 合完不写热文档。下一层的 PR 会自动改成以 main 为 base，照 7.5 推进后再合。
 
