@@ -94,6 +94,17 @@ describe('MembersPage', () => {
     await screen.findByTestId('members-error');
   });
 
+  it('design review P3-9: an empty list offers an operator nothing they cannot do', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => workspace('operator'),
+      list_principals: () => ({ items: [] }),
+    });
+    renderPage(http);
+    await waitFor(() =>
+      expect(screen.getByTestId('members-empty').textContent).toContain('工作区所有者添加成员后'),
+    );
+  });
+
   it('C9: an operator session (authoritative get_workspace.caller.role) sees no owner-only buttons', async () => {
     const http = scriptedHttp({
       get_workspace: () => workspace('operator'),

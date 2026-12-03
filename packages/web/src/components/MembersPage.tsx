@@ -309,10 +309,18 @@ export function MembersPage({
       ) : rows.length === 0 ? (
         <EmptyState
           title={t('还没有成员', 'No members yet')}
-          body={t(
-            '先添加一个成员，或创建一个服务凭证。',
-            'Add the first member, or create a service credential.',
-          )}
+          // Design review P3-9: only what this reader can do.
+          body={
+            canManage
+              ? t(
+                  '先添加一个成员，或创建一个服务凭证。',
+                  'Add the first member, or create a service credential.',
+                )
+              : t(
+                  '工作区所有者添加成员后，成员会出现在这里。',
+                  'Members show up here once a workspace owner adds them.',
+                )
+          }
           testId="members-empty"
         />
       ) : (
