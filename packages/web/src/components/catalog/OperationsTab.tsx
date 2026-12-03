@@ -42,7 +42,7 @@ import { type WorkspaceRole, isProvenMember } from '../../lib/role.js';
 import { hrefs } from '../../lib/router.js';
 import { nameOf, useGatekeeperDirectory } from '../approvals/useDirectoryNames.js';
 import { gateOwnedParamsText } from '../connect/GateOwnedParams.js';
-import { firstPublishNeedsConfirm, governanceFieldChanges } from '../connect/GovernanceChange.js';
+import { governanceFieldChanges } from '../connect/GovernanceChange.js';
 import { Button } from '../kit/button.js';
 import {
   Dialog,
@@ -105,6 +105,7 @@ import {
   PublishGovernanceConfirm,
   governanceFieldsOf,
   operationDraftKey,
+  operationPublishConfirm,
   operationPublishParams,
   useOperationPublishReview,
 } from './PublishConfirm.js';
@@ -368,6 +369,8 @@ function OperationDetailView({
   const t = useT();
   const key = catalogOperationKey(row);
   const firstPublishFields = governanceFieldsOf(row);
+  // Which confirm Publish asks for is `PublishConfirm`'s call (the credentials seat reviews it).
+  const publishConfirm = operationPublishConfirm(row);
   // Console G4 (legacy 219): publishing a definition with a gate-owned param is refused by the
   // kernel (400 gate_owned_params), so the button is not offered as if it would work.
   const gateOwned = row.gateOwnedParams ?? [];
@@ -584,8 +587,8 @@ function OperationDetailView({
       <div className="row-wrap">
         {heldBack ? null : canPublish &&
           row.status === 'draft' &&
-          row.governanceChange &&
-          row.governanceChange.direction !== 'neutral' ? (
+          row.governanceChange !== undefined &&
+          publishConfirm === 'governance' ? (
           <PublishGovernanceConfirm
             row={row}
             change={row.governanceChange}
@@ -596,9 +599,8 @@ function OperationDetailView({
           />
         ) : canPublish &&
           row.status === 'draft' &&
-          row.governanceChange === undefined &&
           firstPublishFields !== null &&
-          firstPublishNeedsConfirm(firstPublishFields) ? (
+          publishConfirm === 'first' ? (
           <PublishFirstVersionConfirm
             row={row}
             fields={firstPublishFields}
