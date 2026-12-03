@@ -121,6 +121,17 @@ describe('AgentProfilePage', () => {
     );
   });
 
+  it('a fresh workspace whose policy nobody changed yet (null author and time) opens without the line', async () => {
+    const http = scriptedHttp({
+      get_agent_profile: () => profile(),
+      get_agent_policy: () => policy({ updatedAt: null, updatedBy: null }),
+    });
+    renderPage(http);
+    expect(await screen.findByTestId('agent-profile-effective')).toBeTruthy();
+    await waitFor(() => expect(http.calls.some((c) => c.name === 'get_agent_policy')).toBe(true));
+    expect(screen.queryByTestId('agent-policy-changed')).toBeNull();
+  });
+
   it('B3: the effective panel renders gatekeeper / worker-definition ids as named RefChips from the lists it already loads', async () => {
     const http = scriptedHttp({
       get_agent_profile: () =>
