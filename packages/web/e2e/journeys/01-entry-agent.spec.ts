@@ -366,7 +366,10 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     // (V5) moved this chip onto the row itself (`gatekeeper-reachability`, driven straight by the
     // baseline `execution_readiness` gate's own `status`) — no drawer needed to see it.
     await goToByLabel(page, '系统与授权');
+    // Batch 5: the instance row is on 可启用, the gate's card on 已接入 (the page's default tab).
+    await page.getByRole('tab', { name: /^可启用/ }).click();
     await expect(availableRow.getByRole('link', { name: /已启用/ })).toBeVisible();
+    await page.getByRole('tab', { name: /^已接入/ }).click();
     const readyGateCard = page
       .getByTestId('gatekeeper-card')
       .filter({ hasText: GATE_DISPLAY_NAME });
