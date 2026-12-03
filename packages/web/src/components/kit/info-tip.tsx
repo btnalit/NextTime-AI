@@ -19,12 +19,41 @@ export interface InfoTipProps {
 const OPEN_DELAY_MS = 120;
 const CLOSE_DELAY_MS = 160;
 
+/** Marks the "!" itself, so a dialog opening on its first field can step past it
+ *  (`kit/discard-guard`'s `GuardedDialogContent`). */
+export const INFO_TIP_TRIGGER_ATTR = 'data-info-tip-trigger';
+
+/** Whether the reader's latest key was Tab. A tip opens on focus only when they tabbed onto it — not
+ *  when a dialog focuses it on opening, nor after a click (#1671 review P2-2: the quota and service
+ *  credential drawers opened with their tip already showing). One listener pair for every tip. */
+let lastKeyWasTab = false;
+let trackingKeys = false;
+function trackTabKey(): void {
+  if (trackingKeys || typeof document === 'undefined') return;
+  trackingKeys = true;
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      lastKeyWasTab = event.key === 'Tab';
+    },
+    true,
+  );
+  document.addEventListener(
+    'pointerdown',
+    () => {
+      lastKeyWasTab = false;
+    },
+    true,
+  );
+}
+
 /**
  * components/kit/info-tip (console redesign, the "!" next to a complex setting): a small round
  * "!" that shows a short explanation. It opens the way each kind of person reaches for it:
  *
  * - a mouse resting on it (after a short delay, so sweeping past does not flash it);
- * - keyboard focus (Tab onto it shows it; Tab away hides it);
+ * - keyboard focus (Tab onto it shows it; Tab away hides it) — only a Tab: a dialog that focuses
+ *   it as it opens, or a click, does not;
  * - a click or a tap, which pins it open until the next click, Escape, or a click elsewhere. A
  *   touch screen has no hover, so this is the only way in there.
  *
@@ -63,12 +92,12 @@ export function InfoTip({ topic, children, side = 'top', className }: InfoTipPro
     setOpen(false);
   }
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    trackTabKey();
+    return () => {
       if (timer.current !== null) clearTimeout(timer.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   const name =
     topic.length > 0 ? t(`关于「${topic}」`, `About “${topic}”`) : t('关于这一项', 'About this');
@@ -88,6 +117,7 @@ export function InfoTip({ topic, children, side = 'top', className }: InfoTipPro
           aria-describedby={descriptionId}
           aria-expanded={open}
           data-pinned={pinned ? 'true' : undefined}
+          {...{ [INFO_TIP_TRIGGER_ATTR]: '' }}
           className={cn(
             'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full align-middle text-text-3 hover:text-text focus-visible:text-text',
             className,
@@ -104,8 +134,9 @@ export function InfoTip({ topic, children, side = 'top', className }: InfoTipPro
             pointerDown.current = true;
           }}
           onFocus={() => {
-            // A click focuses the button too; the click itself decides what happens then.
-            if (pointerDown.current) return;
+            // A click focuses the button too; the click itself decides what happens then. Focus
+            // that did not come from Tab (a dialog opening on it) leaves the tip shut.
+            if (pointerDown.current || !lastKeyWasTab) return;
             clearTimer();
             setOpen(true);
           }}
