@@ -405,7 +405,7 @@ export function Routed({
           apiKey={session.apiKey}
           onClaimed={onClaimed}
           // Only with a real workspace in scope: a platform-only admin's session has none.
-          http={session.selectedWorkspaceId !== undefined ? session.http : undefined}
+          http={platformOnly ? undefined : session.http}
         />
       );
       break;
@@ -422,7 +422,7 @@ export function Routed({
           authMode={session.authMode}
           onLogout={onLogout}
           onBound={session.authMode === 'cookie' ? onKeyBound : undefined}
-          http={session.selectedWorkspaceId !== undefined ? session.http : undefined}
+          http={platformOnly ? undefined : session.http}
         />
       );
       break;
