@@ -1,5 +1,5 @@
 import * as PopoverPrimitive from '@radix-ui/react-popover';
-import { useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { cn } from '../../lib/cn.js';
 import { useT } from '../../lib/i18n.js';
 
@@ -165,5 +165,28 @@ export function InfoTip({ topic, children, side = 'top', className }: InfoTipPro
         </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>
     </PopoverPrimitive.Root>
+  );
+}
+
+/** A heading or inline label with its "!" right after the text — the review's rule (§7: beside
+ *  the label, never at the end of the row). For a form field, `kit/Field`'s `info` does this. */
+export function WithInfoTip({
+  children,
+  topic,
+  tip,
+  testId,
+}: {
+  readonly children: ReactNode;
+  readonly topic: string;
+  readonly tip: string;
+  readonly testId?: string;
+}) {
+  return (
+    <span className="with-info-tip" data-testid={testId}>
+      {children}
+      <InfoTip topic={topic} className="field-info">
+        {tip}
+      </InfoTip>
+    </span>
   );
 }

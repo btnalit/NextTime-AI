@@ -12,6 +12,7 @@ import { describeError } from '../lib/errors.js';
 import { shortId } from '../lib/format.js';
 import type { GatekeeperListRow, ModelRow, SkillRow } from '../lib/governance.js';
 import { type Translate, sentenceGap, useT } from '../lib/i18n.js';
+import { infoTip } from '../lib/info-tips.js';
 import { hrefs } from '../lib/router.js';
 import { sameNameIds } from '../lib/same-name.js';
 import type { WorkerDefinitionSummary } from '../lib/tasks.js';
@@ -20,6 +21,7 @@ import { Button } from './kit/button.js';
 import { EmptyState } from './kit/empty-state.js';
 import { ErrorBanner } from './kit/error-banner.js';
 import { Field, describedBy } from './kit/field.js';
+import { WithInfoTip } from './kit/info-tip.js';
 import { ModelHealthNote, ModelOption, withModelHealthNote } from './kit/model-health.js';
 import { Notice } from './kit/notice.js';
 import { DashboardCard } from './kit/section.js';
@@ -243,6 +245,7 @@ export function AgentProfileForm({
         <Field
           id="ap-model"
           label={t('模型', 'Model')}
+          info={infoTip('modelNarrowing', t).text}
           error={fieldErrors.model}
           hint={t(
             '可选模型来自工作区的模型清单，并按工作区策略收窄。',
@@ -290,7 +293,16 @@ export function AgentProfileForm({
         </Field>
       </DashboardCard>
 
-      <DashboardCard title={t('能力', 'Capabilities')}>
+      <DashboardCard
+        title={
+          <WithInfoTip
+            topic={infoTip('agentExclusions', t).topic}
+            tip={infoTip('agentExclusions', t).text}
+          >
+            {t('能力', 'Capabilities')}
+          </WithInfoTip>
+        }
+      >
         <p className="field-hint">
           {t(
             '勾选的都会给你的智能体用；以后新授权的系统、新发布的 Skill 和 Worker 会自动加入。取消勾选即不让它用。',
@@ -414,6 +426,7 @@ export function AgentProfileForm({
         <Field
           id="ap-prompt"
           label={t('提示词附加', 'Prompt addendum')}
+          info={infoTip('promptAddendum', t).text}
           error={fieldErrors.promptAddendum}
           hint={
             <span data-testid="agent-profile-prompt-count">
@@ -438,7 +451,16 @@ export function AgentProfileForm({
         </Field>
       </DashboardCard>
 
-      <DashboardCard title={t('自动批准', 'Auto-approve')}>
+      <DashboardCard
+        title={
+          <WithInfoTip
+            topic={infoTip('autoApproveLow', t).topic}
+            tip={infoTip('autoApproveLow', t).text}
+          >
+            {t('自动批准', 'Auto-approve')}
+          </WithInfoTip>
+        }
+      >
         <label className="checkbox" data-testid="agent-profile-auto-approve-low">
           <input
             type="checkbox"

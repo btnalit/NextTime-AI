@@ -9,6 +9,7 @@ import { isForbiddenError } from '../lib/errors.js';
 import { shortId } from '../lib/format.js';
 import { type PrincipalRow, apiKeyStatusLabel } from '../lib/governance.js';
 import { useT } from '../lib/i18n.js';
+import { infoTip } from '../lib/info-tips.js';
 import { principalKindLabel } from '../lib/labels.js';
 import { breadcrumbFor } from '../lib/nav.js';
 import { capabilityHolders } from '../lib/role-holders.js';
@@ -25,6 +26,7 @@ import {
 } from './kit/dropdown-menu.js';
 import { EmptyState } from './kit/empty-state.js';
 import { ErrorBanner } from './kit/error-banner.js';
+import { WithInfoTip } from './kit/info-tip.js';
 import { List, ListRow } from './kit/list-row.js';
 import { Notice } from './kit/notice.js';
 import { PageHeader } from './kit/page-header.js';
@@ -454,7 +456,14 @@ export function MembersPage({
       >
         <SheetContent data-testid="create-principal-drawer">
           <SheetHeader>
-            <SheetTitle>{t('服务凭证', 'Service credential (API key)')}</SheetTitle>
+            <SheetTitle>
+              <WithInfoTip
+                topic={infoTip('serviceCredential', t).topic}
+                tip={infoTip('serviceCredential', t).text}
+              >
+                {t('服务凭证', 'Service credential (API key)')}
+              </WithInfoTip>
+            </SheetTitle>
             <SheetDescription>
               {t(
                 '创建一个服务账号及其 API key——给脚本与验收工具，不给人。',

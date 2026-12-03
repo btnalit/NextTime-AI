@@ -16,10 +16,12 @@ import type { CapabilityCaller } from '../../lib/clients.js';
 import { decisionNotFoundText } from '../../lib/decision-visibility.js';
 import { isForbiddenError } from '../../lib/errors.js';
 import { useT } from '../../lib/i18n.js';
+import { infoTip } from '../../lib/info-tips.js';
 import { decisionStatusLabel } from '../../lib/labels.js';
 import { capabilityHolders } from '../../lib/role-holders.js';
 import { hrefs } from '../../lib/router.js';
 import { nameOf } from '../approvals/useDirectoryNames.js';
+import { InfoTip } from '../kit/info-tip.js';
 import { Select } from '../kit/select.js';
 import { Button } from '../ui/Button.js';
 import { ErrorBanner } from '../ui/ErrorBanner.js';
@@ -130,15 +132,20 @@ export function ExplainSection({ http, requestedNodeId, principalNames }: Explai
       <div className="section-header">
         <h2 id="explain-title">{t('溯源', 'Provenance (explain)')}</h2>
         {state.nodeId && state.result ? (
-          <Button
-            variant="secondary"
-            size="s"
-            loading={exporting}
-            onClick={() => void handleExport()}
-            data-testid="explain-export"
-          >
-            {t('导出 PROV-JSON', 'Export PROV-JSON')}
-          </Button>
+          <span className="with-info-tip">
+            <Button
+              variant="secondary"
+              size="s"
+              loading={exporting}
+              onClick={() => void handleExport()}
+              data-testid="explain-export"
+            >
+              {t('导出 PROV-JSON', 'Export PROV-JSON')}
+            </Button>
+            <InfoTip topic={infoTip('provExport', t).topic} className="field-info">
+              {infoTip('provExport', t).text}
+            </InfoTip>
+          </span>
         ) : null}
       </div>
       <form

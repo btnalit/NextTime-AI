@@ -23,6 +23,7 @@ import {
 } from '../../lib/format.js';
 import type { ActionRequestRow } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
+import { infoTip } from '../../lib/info-tips.js';
 import { actorRuntimeLabel, policyDecisionLabel } from '../../lib/labels.js';
 import { approvalNudgeText, approvalPageUrl } from '../../lib/nudge.js';
 import { actionTargetHoldsText, actionTargetOrSystemText } from '../../lib/queue-scope.js';
@@ -32,6 +33,7 @@ import { Confirm } from '../kit/confirm.js';
 import { CredentialReview } from '../kit/credential-review.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { Field, describedBy } from '../kit/field.js';
+import { InfoTip, WithInfoTip } from '../kit/info-tip.js';
 import { KeyValue, type KeyValueItem } from '../kit/key-value.js';
 import { Notice } from '../kit/notice.js';
 import { RedactedNote } from '../kit/redacted-note.js';
@@ -364,6 +366,8 @@ export function ApprovalDetail({
     });
   }
 
+  const blastTip = infoTip('approvalBlastRadius', t);
+  const actingTip = infoTip('approvalOnBehalfOf', t);
   return (
     <div className="stack" data-testid="approval-detail" data-action-request-id={row.id}>
       <header className="stack-s approval-detail-header">
@@ -374,6 +378,9 @@ export function ApprovalDetail({
             size="s"
             testId="approval-blast-radius"
           />
+          <InfoTip topic={blastTip.topic} className="field-info">
+            {blastTip.text}
+          </InfoTip>
           <StatusChip
             machine="actionRequest"
             status={row.status}
@@ -407,7 +414,9 @@ export function ApprovalDetail({
           {row.onBehalfOf !== undefined ? (
             <>
               <span className="meta-sep" />
-              <span>{t('代表', 'on behalf of')}</span>
+              <WithInfoTip topic={actingTip.topic} tip={actingTip.text}>
+                <span>{t('代表', 'on behalf of')}</span>
+              </WithInfoTip>
               <RefChip
                 kind="principal"
                 id={row.onBehalfOf}

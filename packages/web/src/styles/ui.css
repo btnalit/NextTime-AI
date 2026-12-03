@@ -557,6 +557,13 @@
   margin-block: calc(var(--space-1) * -1);
 }
 
+/* A heading or inline label with its "!" (`kit/info-tip` `WithInfoTip`). */
+.with-info-tip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .field-hint {
   font-size: var(--fs-13);
   color: var(--text-3);

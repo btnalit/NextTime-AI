@@ -23,7 +23,9 @@ import {
   roundCheckSentence,
 } from '../../lib/goals.js';
 import { type Translate, useT } from '../../lib/i18n.js';
+import { infoTip } from '../../lib/info-tips.js';
 import { CopyButton } from '../kit/copy-button.js';
+import { WithInfoTip } from '../kit/info-tip.js';
 import { Notice } from '../kit/notice.js';
 import { RouteLink } from '../kit/route-link.js';
 import { DashboardCard } from '../kit/section.js';
@@ -70,7 +72,17 @@ export function GoalAcceptanceSection({
   const source = goalPlanSource(detail.revisions);
   const origin = (key: string) => confirmCheckOrigin(source, key, t);
   return (
-    <DashboardCard title={t('验收', 'Acceptance')} data-testid="goal-acceptance">
+    <DashboardCard
+      title={
+        <WithInfoTip
+          topic={infoTip('goalAcceptance', t).topic}
+          tip={infoTip('goalAcceptance', t).text}
+        >
+          {t('验收', 'Acceptance')}
+        </WithInfoTip>
+      }
+      data-testid="goal-acceptance"
+    >
       <div className="stack">
         {/* What the plan's checks leave to the requester's word; hints about a step's authority
             (S11 GO5c) are the steps card's. */}

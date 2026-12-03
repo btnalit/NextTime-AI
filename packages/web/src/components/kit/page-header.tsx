@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { WithInfoTip } from './info-tip.js';
 
 export interface BreadcrumbItem {
   readonly label: string;
@@ -10,6 +11,9 @@ export interface BreadcrumbItem {
 
 export interface PageHeaderProps {
   readonly title: string;
+  /** A "!" right after the title (`kit/info-tip`, design review §7) — what the page is about,
+   *  in a sentence, when the title alone does not say it. */
+  readonly titleInfo?: { readonly topic: string; readonly text: string };
   readonly description?: ReactNode;
   /** The small-text trail above the title (§5.9 "壳与导航": 面包屑小字 + 标题 + 一句话说明 + 右侧主操作).
    *  Build this with `lib/nav.ts`'s `breadcrumbFor(section, t)` rather than writing crumbs by hand —
@@ -54,6 +58,7 @@ export interface PageHeaderProps {
  */
 export function PageHeader({
   title,
+  titleInfo,
   description,
   breadcrumb,
   primaryAction,
@@ -99,7 +104,15 @@ export function PageHeader({
       ) : null}
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="flex min-w-56 flex-1 flex-col gap-1">
-          <h1 className="text-24 font-semibold text-text">{title}</h1>
+          <h1 className="text-24 font-semibold text-text">
+            {titleInfo ? (
+              <WithInfoTip topic={titleInfo.topic} tip={titleInfo.text}>
+                {title}
+              </WithInfoTip>
+            ) : (
+              title
+            )}
+          </h1>
           {description !== undefined ? <p className="text-13 text-text-3">{description}</p> : null}
         </div>
         {hasActions ? (
