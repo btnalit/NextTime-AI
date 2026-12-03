@@ -3,9 +3,8 @@ import { useCanOpen } from '../../hooks/useCanOpen.js';
 import type { WireMembership } from '../../lib/auth-api.js';
 import { type Translate, useLang, useT } from '../../lib/i18n.js';
 import { roleLabel, workspaceNameWithPurpose } from '../../lib/labels.js';
-import type { ExternalNavItem, NavGroup, NavItem } from '../../lib/nav.js';
+import type { NavGroup, NavItem } from '../../lib/nav.js';
 import {
-  EXPLORER_NAV,
   NAV_GROUPS,
   type NavSurface,
   PLATFORM_SHELL_TITLE,
@@ -82,9 +81,6 @@ export interface SidebarProps {
    *  apiKey session (no platform user) or before a cookie session's user is known. `'admin'`
    *  opens the platform shell on a platform page and offers 「平台管理」 in the user menu. */
   readonly platformRole?: 'admin' | 'user';
-  /** S6-C: `false` = the Explorer bundle is not built (placeholder served) → hide its link;
-   *  `null` / `undefined` = still probing → shown (`lib/explorer-probe.ts`). */
-  readonly explorerAvailable?: boolean | null;
   /** S6-A0 footer: the kernel version (`useKernelVersion`; admin sessions only) — omitted when
    *  unknown. */
   readonly kernelVersion?: string | null;
@@ -168,7 +164,6 @@ export function SidebarContent({
   onSwitchWorkspace,
   switchingWorkspace,
   platformRole,
-  explorerAvailable,
   kernelVersion,
   currentUser,
   wsStatusTestId = true,
@@ -178,7 +173,6 @@ export function SidebarContent({
 }: SidebarProps) {
   const t = useT();
   const badges: NavBadges = { approvals: pendingCount };
-  const showGovern = governVisible(role, authMode, selectedWorkspaceId);
   const isAdmin = platformRole === 'admin';
   // The user menu's 「平台管理」 is an in-app link like any other: it asks the route table (#541 N2).
   const canOpen = useCanOpen();
@@ -392,9 +386,6 @@ export function SidebarContent({
             testId={`nav-section-${group.id}`}
           >
             {items.map((item) => renderNavItem(item, active, badges, t, rail))}
-            {group.id === 'work' && showGovern && explorerAvailable !== false
-              ? renderExternalNavItem(EXPLORER_NAV, t, rail)
-              : null}
           </NavSectionGroup>
         ))}
       </nav>
@@ -450,8 +441,8 @@ function governVisible(
  * The nav groups a shell shows this reader, each with the items they can open — the sidebar's
  * list and the command palette's pages are this one answer (D9: what cannot be used is not
  * offered). A page the known role cannot open is left out (`lib/route-access`, the same table
- * every in-app link asks); until the role is known every item shows. 工作 stays when it is empty
- * but Explorer would show in it.
+ * every in-app link asks); until the role is known every item shows. A group with nothing in it is
+ * left out (batch 5: Explorer, which kept 工作 when it was otherwise empty, is 图谱's header link).
  */
 export function visibleNavGroups(
   surface: NavSurface,
@@ -482,7 +473,7 @@ export function visibleNavGroups(
   };
   return NAV_GROUPS.filter((group) => group.surface === surface)
     .map((group) => ({ group, items: groupItems(group) }))
-    .filter(({ group, items }) => items.length > 0 || (group.id === 'work' && showGovern));
+    .filter(({ items }) => items.length > 0);
 }
 
 /**
@@ -743,24 +734,6 @@ function renderNavItem(
     </a>
   );
   return withRailTip(link, badge ? `${label} · ${badgeLabel}` : label, rail, item.section);
-}
-
-function renderExternalNavItem(item: ExternalNavItem, t: Translate, rail: boolean): ReactNode {
-  const label = t(`打开 ${item.name}`, `Open ${item.name}`);
-  const link = (
-    <a
-      key={item.testId}
-      href={item.href}
-      className="nav-item"
-      data-testid={item.testId}
-      target="_blank"
-      rel="noopener noreferrer"
-    >
-      <Icon name={item.icon as IconName} />
-      <span className="nav-label truncate">{label}</span>
-    </a>
-  );
-  return withRailTip(link, label, rail, item.testId);
 }
 
 function NavSectionGroup({

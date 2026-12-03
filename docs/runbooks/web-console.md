@@ -15,7 +15,7 @@
 | `#/work/tasks[/<id>]` | 任务 | 工作 |
 | `#/work/goals[/<id>]` | 目标 | 工作 |
 | `#/work/approvals[/<id>]`、`#/work/approvals?tab=proposals[&item=<段 id>]`、`?tab=requests` | 待我审批（审批中心：动作、管理员提案、连接申请三个标签） | 审批 |
-| `#/work/graph[?objectId&q&type&at]` | 图谱（原生对象浏览器，S6-D；第三方 Explorer 只在 bundle 已构建时作为附加链接） | 工作 |
+| `#/work/graph[?objectId&q&type&at]` | 图谱（原生对象浏览器，S6-D；第三方 Explorer 只在 bundle 已构建时作为页头的次要链接） | 工作 |
 | `#/settings[/account]`（旧 `#/me/account` 永久保留为别名） | 设置 · 账户：显示名、登录名与平台角色（只读）、我的工作区（各自角色，可就地切换）；API key 会话在这里设密码 | 设置 |
 | `#/settings/appearance` | 设置 · 外观：界面语言（主题手动切换按 D6 放在设置页稳定之后） | 设置 |
 | `#/settings/agent`（旧 `#/me/agent` 永久保留为别名） | 设置 · 我的智能体（S3.13：模型/Skills/系统接入/Worker 定义/提示词附加/自动批准低风险，均为 Grant∩Policy 的子集投影，owner 可切换查看/编辑其他 principal；页头写当前工作区与工作区策略上次由谁、何时修改） | 设置 |
@@ -125,7 +125,7 @@ S3.14 起的侧栏角色徽标与"治理"导航分组显隐（第 1 批起"治�
 
 ## 图谱页（S6-D）
 
-`#/work/graph`（`components/graph/`，`docs/console-completion-plan.md` §5.7 / §12 第 1 项）：原生对象浏览器，替代第三方 Explorer bundle（bundle 作为过渡保留，侧栏"打开 Explorer（第三方）"仅在构建了 bundle 时出现）。member 及以上可用——用到的能力全部 `minRole: 'member'`。
+`#/work/graph`（`components/graph/`，`docs/console-completion-plan.md` §5.7 / §12 第 1 项）：原生对象浏览器，替代第三方 Explorer bundle（bundle 作为过渡保留，图谱页头的「在 Explorer 中打开」仅在构建了 bundle 时出现，成员看不到；控制台重构第 5 批之前它是侧栏「工作」组的最后一项）。member 及以上可用——用到的能力全部 `minRole: 'member'`。
 
 - **导航状态全在 hash query**（`lib/graph-route.ts`）：`?objectId=` 深链到一个对象（任何页面的对象 `RefChip` 都可指向它）、`?q=&type=` 是已提交的搜索、`?at=` 是"截至 As of"时刻。刷新、书签、浏览器后退都回到同一视图；`lib/router.ts` 只识别路径，query 由页面自己解析。
 - **搜索与浏览（左栏）**：`list_types{kind:'object'}` 填类型下拉（失败则退化为手填类型），`search{query, objectType?, limit:25, cursor}` keyset "加载更多"。空关键字是合法的浏览——内核按 `%%` 子串匹配返回最近更新的对象，所以落地页从不空白。

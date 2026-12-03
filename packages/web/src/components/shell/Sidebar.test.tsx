@@ -98,11 +98,6 @@ describe('Sidebar', () => {
       );
       expect(screen.getByTestId('nav-members')).toBeTruthy();
       expect(screen.getByTestId('nav-audit')).toBeTruthy();
-      const explorerLink = screen.getByTestId('nav-explorer');
-      expect(explorerLink.getAttribute('href')).toBe('/explorer/');
-      // Legacy 612: the label says what it opens.
-      expect(explorerLink.textContent).toMatch(/^打开 Explorer$/);
-      expect(explorerLink.getAttribute('target')).toBe('_blank');
       unmount();
     }
 
@@ -120,45 +115,12 @@ describe('Sidebar', () => {
       );
       expect(screen.queryByTestId('nav-members')).toBeNull();
       expect(screen.queryByTestId('nav-audit')).toBeNull();
-      expect(screen.queryByTestId('nav-explorer')).toBeNull();
       // 对话 is always visible; 我的智能体 and 我的账户 are in 设置 since batch 2.
       expect(screen.getByTestId('nav-chats')).toBeTruthy();
       expect(screen.queryByTestId('nav-agent')).toBeNull();
       expect(screen.queryByTestId('nav-account')).toBeNull();
       unmount();
     }
-  });
-
-  it('S6-C / S6-D: 图谱 is always in 工作; the third-party Explorer link hides once the probe says the bundle is not built', () => {
-    const { unmount } = render(
-      <Sidebar
-        active="chats"
-        pendingCount={null}
-        wsStatus="connected"
-        workspaceName="Acme"
-        role={KNOWN_OWNER}
-        authMode="apiKey"
-        onLogout={vi.fn()}
-        explorerAvailable={false}
-      />,
-    );
-    expect(screen.getByTestId('nav-graph').getAttribute('href')).toBe('#/work/graph');
-    expect(screen.queryByTestId('nav-explorer')).toBeNull();
-    unmount();
-    render(
-      <Sidebar
-        active="chats"
-        pendingCount={null}
-        wsStatus="connected"
-        workspaceName="Acme"
-        role={KNOWN_OWNER}
-        authMode="apiKey"
-        onLogout={vi.fn()}
-        explorerAvailable={null}
-      />,
-    );
-    // Still probing → shown (fail open, same as `true`).
-    expect(screen.getByTestId('nav-explorer').getAttribute('href')).toBe('/explorer/');
   });
 
   it('hides 能力 and 管理 when no workspace is in scope', () => {
@@ -176,7 +138,6 @@ describe('Sidebar', () => {
     );
     expect(screen.queryByTestId('nav-members')).toBeNull();
     expect(screen.queryByTestId('nav-audit')).toBeNull();
-    expect(screen.queryByTestId('nav-explorer')).toBeNull();
     // A group renders only when something under it applies (D9: what a person cannot use is not
     // shown at all).
     expect(screen.queryByTestId('nav-section-capability')).toBeNull();
@@ -217,12 +178,9 @@ describe('Sidebar', () => {
         a.getAttribute('data-testid'),
       );
     expect(linksIn('nav-section-home')).toEqual(['nav-today', 'nav-chats']);
-    expect(linksIn('nav-section-work')).toEqual([
-      'nav-goals',
-      'nav-tasks',
-      'nav-graph',
-      'nav-explorer',
-    ]);
+    // Batch 5: the third-party Explorer is a link in 图谱's header, not a sidebar item.
+    expect(linksIn('nav-section-work')).toEqual(['nav-goals', 'nav-tasks', 'nav-graph']);
+    expect(screen.queryByTestId('nav-explorer')).toBeNull();
     // Batch 4b: 能力包 is its own item between the definitions and their evaluation.
     expect(linksIn('nav-section-capability')).toEqual([
       'nav-catalog',
