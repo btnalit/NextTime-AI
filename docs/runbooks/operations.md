@@ -473,10 +473,17 @@ llm-proxy | grep '"level":"audit"'`），和内核平台审计一行（llm-proxy
 
 **遗留 19（I18「100% 时代理返回预算耗尽错误」）**：llm-proxy 每 `BUDGET_SYNC_INTERVAL_MS`（缺省 15 s）拉一次
 `GET /internal/llm-budget-exhausted`——内核列出今天（UTC）已超 `task.daily_cost_budget_usd` 配额（jsonb 数字；
-`null` = 不限）或 `LLM_DAILY_TOKEN_BUDGET` 的工作区——对这些工作区的每次补全在验证 Handle 后、接触上游前直接回
+`null` = 不限；没有这一行读出厂值，M2 起是 $10）或 `LLM_DAILY_TOKEN_BUDGET` 的工作区——对这些工作区的每次补全在验证 Handle 后、接触上游前直接回
 **402 `budget_exhausted`**（body 含 `scope` / `budget` / `spent` / `resetsAt`；用 402 不用 429 是因为两家 SDK 都会
 对 429 自动重试）。每行带 `until`（下一个 UTC 零点），内核不可达时代理沿用上次集合但到点自动放行。内核事后止损
 （Task `failed: budget_exhausted` + 撤销 Handle → 401）仍是兜底。
+
+**M2（日成本上限的出厂值）**：`task.daily_cost_budget_usd` 的出厂值是 $10/天（UTC），只对升级后新建、
+没有这一行的工作区生效；task 0017 给升级前已有的工作区写了 JSON `null` 行（`updated_by` 为空），它们照旧不限。
+看一个工作区按哪个值算：`list_quotas` 的日成本一行，`isDefault: true` 是出厂值，`value: null` 是不限；同一行的
+`used` 是 UTC 今天的花费（美元），`resetsAt` 是它重新算起的时刻（下一个 UTC 零点）。花费跨过 80% 的那批用量写一条 `BudgetWarning`
+（`scope: workspace_daily`，`budget: workspace_daily_cost`；token 日预算的是 `workspace_daily_tokens`），
+目前没有消费者把它推给人。新建工作区跑到 $10 停下时，由所有者在「模型与配额」里调高或设成不限。
 
 **遗留 589（被拒的调用记成用量，模型一个字没答的结果不算数）**：
 - **记录**：llm-proxy 每回一个 402 `budget_exhausted`，都先把这次调用记成一条 `llm_usage.status = 'refused'`

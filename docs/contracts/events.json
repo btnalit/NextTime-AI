@@ -391,6 +391,13 @@
     {
       "additionalProperties": false,
       "properties": {
+        "budget": {
+          "enum": [
+            "workspace_daily_tokens",
+            "workspace_daily_cost"
+          ],
+          "type": "string"
+        },
         "percent": {
           "maximum": 100,
           "minimum": 0,
