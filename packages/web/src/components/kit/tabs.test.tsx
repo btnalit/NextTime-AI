@@ -25,6 +25,27 @@ describe('kit/Tabs', () => {
     expect(all.className).not.toContain('bg-surface-1');
   });
 
+  it('variant="page": the sections of a page are an underlined row, not a segmented chip', () => {
+    render(
+      <Tabs
+        variant="page"
+        ariaLabel="审批中心"
+        value="pending"
+        options={OPTIONS}
+        onChange={vi.fn()}
+      />,
+    );
+    const list = screen.getByRole('tablist', { name: '审批中心' });
+    expect(list.className).toContain('border-b');
+    expect(list.className).not.toContain('bg-surface-3');
+    const pending = screen.getByTestId('tab-pending');
+    expect(pending.className).toContain('border-accent');
+    expect(pending.className).not.toContain('bg-surface-1');
+    expect(screen.getByTestId('tab-all').className).toContain('border-transparent');
+    // The count reads as a small badge beside the label.
+    expect(screen.getByTestId('tab-all').querySelector('.rounded-full')?.textContent).toBe('12');
+  });
+
   it('shows the optional count', () => {
     render(<Tabs ariaLabel="对话过滤" value="pending" options={OPTIONS} onChange={vi.fn()} />);
     expect(screen.getByTestId('tab-all').textContent).toContain('12');
