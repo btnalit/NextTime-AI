@@ -230,6 +230,8 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
       timeout: 15_000,
     });
 
+    // Console redesign batch 5: the platform's instances are 系统与授权's 可启用 tab.
+    await page.getByRole('tab', { name: /^可启用/ }).click();
     const availableRow = page.getByTestId(`available-gate-${GATE_ID}`);
     await expect(availableRow).toBeVisible({ timeout: 15_000 });
     const enableButton = availableRow.getByTestId(`enable-gate-${GATE_ID}`);
@@ -259,6 +261,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
       timeout: 15_000,
     });
 
+    await page.getByRole('tab', { name: /^已接入/ }).click();
     await expect(page.getByTestId('gatekeeper-card').filter({ hasText: DISPLAY_NAME })).toHaveCount(
       1,
       { timeout: 15_000 },
@@ -277,6 +280,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
     test.skip(!OPERATOR_API_KEY || !OWNER_API_KEY, 'set WEB_E2E_API_KEY and WEB_E2E_API_KEY_B');
     await loginAsOwner(page, OPERATOR_API_KEY as string);
     await goToByLabel(page, '系统与授权');
+    await page.getByRole('tab', { name: /^可启用/ }).click();
     const request = page.getByTestId(`available-gate-request-${GATE_ID}`);
     await expect(request).toBeVisible({ timeout: 15_000 });
     const state = request.getByTestId(`available-gate-request-${GATE_ID}-state`);
@@ -308,6 +312,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
     test.skip(!OPERATOR_API_KEY || !OWNER_API_KEY, 'set WEB_E2E_API_KEY and WEB_E2E_API_KEY_B');
     await loginAsOwner(page);
     await goToByLabel(page, '系统与授权');
+    await page.getByRole('tab', { name: /^连接申请/ }).click();
     const row = page
       .getByTestId('request-row')
       .filter({ has: page.getByTestId('request-gate-instance') })

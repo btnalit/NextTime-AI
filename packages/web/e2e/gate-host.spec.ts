@@ -376,6 +376,8 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
     await expect(page.getByRole('heading', { name: '系统与授权' })).toBeVisible({
       timeout: 15_000,
     });
+    // Console redesign batch 5: the platform's instances are 系统与授权's 可启用 tab.
+    await page.getByRole('tab', { name: /^可启用/ }).click();
     const availableRow = page.getByTestId(`available-gate-${GATE_ID}`);
     await expect(availableRow).toBeVisible({ timeout: 15_000 });
     const enableButton = availableRow.getByTestId(`enable-gate-${GATE_ID}`);
@@ -395,6 +397,7 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
     await expect(availableRow.getByRole('link', { name: /已启用/ })).toBeVisible({
       timeout: 15_000,
     });
+    await page.getByRole('tab', { name: /^已接入/ }).click();
     await expect(page.getByTestId('gatekeeper-card').filter({ hasText: DISPLAY_NAME })).toHaveCount(
       1,
       { timeout: 15_000 },

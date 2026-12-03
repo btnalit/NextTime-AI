@@ -269,6 +269,7 @@
 - 4a 的 C-001 部分：四条发布路径的发布确认（凭据核对、治理字段变更确认、首次发布确认，以及每个标签确认的是哪份草稿、发布时带上的参数）拆到 `packages/web/src/components/catalog/PublishConfirm.tsx`，评审路由改为只列这个文件。
 - 4a 其余部分：`CatalogPage.tsx` 只留页头、标签条与切换（153 行）；Operation、Skill、流程、Worker 四个标签各在 `catalog/` 下一个文件，几个标签共用的部分在 `catalog/CatalogTabParts.tsx`。48 个顶层声明逐字搬移，没有改一行逻辑；能力矩阵的 3 行 `indirect:`、角色守卫的 `update_operation_description`、旧组件导入白名单（`useToast` 的四处调用跟着各自的标签走）同步改到新文件。
 - 4b：能力目录只放四类定义，标签按 Operation、Worker、Skill、流程排；能力包是「能力」组里自己的导航项（`catalog/PacksPage.tsx`，可安装、安装历史两个标签，地址 `#/govern/catalog/packs`、`#/govern/catalog/changes` 不变）；管理员提案只在审批中心，旧地址 `#/govern/catalog/proposals[/<段 id>]` 替换到 `#/work/approvals?tab=proposals`。侧栏「能力目录」上管理员提案的角标随之去掉（第 3 批起已不传数字）；平台页与提示里写的位置改成「能力包」「待我审批 → 管理员提案」。旅程 ⑩、⑭ 与 `modules.spec.ts` 改走新入口，截图门槛的三个面改名为 `packs`、`packs-changes`、`approvals-proposals`。
+- 5 · 系统与授权分段：页面分成已接入、可启用、连接申请三个标签（`?tab=`，`hrefs.systemsTab`），标签带条数；连接申请只对能提或能处理申请的角色显示。旧深链接 `?complete=`、`?credential=` 落到对应标签并改写地址。截图门槛新增 `systems-available`、`systems-requests` 两个面；旅程 ①、`integrations`、`gate-host`、`connection-request-link` 先点标签再找行。
 
 ### 5.4 发布与回退
 
