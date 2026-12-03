@@ -15,7 +15,7 @@ const USER: WireUser = {
 };
 
 describe('NoWorkspacePage', () => {
-  it('shows the user identity and offers My Account / Sign out', () => {
+  it('shows the user identity and offers account settings / Sign out', () => {
     const onOpenAccount = vi.fn();
     const onLogout = vi.fn();
     render(<NoWorkspacePage user={USER} onOpenAccount={onOpenAccount} onLogout={onLogout} />);
@@ -24,7 +24,7 @@ describe('NoWorkspacePage', () => {
     expect(screen.getByText('E2E Admin')).toBeTruthy();
     expect(screen.getByText('e2e-admin')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: /我的账户/ }));
+    fireEvent.click(screen.getByRole('button', { name: /账户设置/ }));
     expect(onOpenAccount).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: /登出/ }));

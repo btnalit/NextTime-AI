@@ -932,6 +932,25 @@ describe('MobileTopBar', () => {
     expect(document.querySelector('.mobile-topbar-sub')?.textContent).toBe('NextTime AI · 所有者');
   });
 
+  // #1662 review P2-2: on a platform page the narrow bar names the platform scope, as the wide
+  // sidebar's header does, not the workspace the admin came from.
+  it('says 平台管理 · 全平台 on a platform page', () => {
+    render(
+      <MobileTopBar
+        pageTitle="概览"
+        workspaceName="Acme"
+        role={KNOWN_OWNER}
+        wsStatus="connected"
+        onOpenMenu={vi.fn()}
+        showBell={false}
+        onPlatform
+      />,
+    );
+    expect(document.querySelector('.mobile-topbar-sub')?.textContent).toBe(
+      'NextTime AI · 平台管理 · 全平台',
+    );
+  });
+
   it('falls back to the inferred-role label when the role is not yet known', () => {
     render(
       <MobileTopBar

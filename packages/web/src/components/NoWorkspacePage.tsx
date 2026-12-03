@@ -47,7 +47,7 @@ export function NoWorkspacePage({ user, onOpenAccount, onLogout }: NoWorkspacePa
 
           <div className="row" style={{ justifyContent: 'flex-end' }}>
             <Button variant="ghost" onClick={onOpenAccount}>
-              {t('我的账户', 'My Account')}
+              {t('账户设置', 'Account settings')}
             </Button>
             <Button variant="secondary" icon="logout" onClick={onLogout}>
               {t('登出', 'Sign out')}

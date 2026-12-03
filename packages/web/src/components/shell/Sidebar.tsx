@@ -606,6 +606,9 @@ export interface MobileTopBarProps {
   readonly onOpenMenu: () => void;
   /** Batch 1b: the 「等你决定」 bell — not on a platform page (the sidebar's rule). */
   readonly showBell?: boolean;
+  /** A platform admin on a platform page: the identity line says 「平台管理 · 全平台」 as the wide
+   *  sidebar's header does, not the workspace the reader came from (D1: the shell says the scope). */
+  readonly onPlatform?: boolean;
 }
 
 /** Legacy 572: a workspace may be named after the product itself; the top bar then says it once,
@@ -635,12 +638,18 @@ export function MobileTopBar({
   wsStatus,
   onOpenMenu,
   showBell = true,
+  onPlatform = false,
 }: MobileTopBarProps) {
   const t = useT();
   const scopeName =
     workspacePurpose === undefined
       ? workspaceName
       : workspaceNameWithPurpose(workspaceName, workspacePurpose, t);
+  const identity = onPlatform
+    ? [PRODUCT_NAME, t('平台管理', 'Platform admin'), t('全平台', 'Platform-wide')]
+    : [PRODUCT_NAME, scopeName, roleText(role, t)].filter(
+        (part, index) => index === 0 || part !== PRODUCT_NAME,
+      );
   return (
     <header className="mobile-topbar">
       <Button
@@ -654,11 +663,7 @@ export function MobileTopBar({
       />
       <div className="mobile-topbar-text">
         <span className="mobile-topbar-title truncate">{pageTitle}</span>
-        <span className="mobile-topbar-sub truncate">
-          {[PRODUCT_NAME, scopeName, roleText(role, t)]
-            .filter((part, index) => index === 0 || part !== PRODUCT_NAME)
-            .join(' · ')}
-        </span>
+        <span className="mobile-topbar-sub truncate">{identity.join(' · ')}</span>
       </div>
       {showBell ? <DecisionsBell /> : null}
       <div className="conn-status" title={`Kernel connection: ${STATUS_LABEL[wsStatus].en}`}>

@@ -1,6 +1,6 @@
 import { loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
-import { signOut } from '../lib/nav.js';
+import { openUserMenu, signOut } from '../lib/nav.js';
 import { type Page, type Request, expect, test } from '../lib/test.js';
 import {
   expectNoHalfEnglish,
@@ -16,7 +16,8 @@ import { OWNER_API_KEY, asAdmin, asOwner, createPlatformUser, goToByLabel } from
  *   1. （平台管理员）新建一个平台用户。
  *   2. （工作区 owner）在 成员与授权 页把这个用户加进来，选这一轮的角色。
  *   3. 这个人用临时密码登录、改密，切到这个工作区。
- *   4. 依次打开侧栏工作区各组（工作、审批、能力、管理、我的）里这个角色看得到的每一页。
+ *   4. 依次打开侧栏工作区各组（工作、审批、能力、管理）里这个角色看得到的每一页，再经用户菜单进「设置」，
+ *      打开它的每一页（账户、外观、我的智能体、连接、安全；控制台重构第 2 批起这些个人页在设置外壳里）。
  *   5. 每页上的"下一步"提示：给了链接的，跟着点过去；没给链接的，说清楚该找谁。
  *   6. 在「系统与授权 → 接入一个系统」里选 CI 的备用门实例（`ci-spare-mcp`，平台已启用、没有工作区
  *      启用过它），走到「在本工作区启用」这一步：这个角色看到的是「申请启用」或「由工作区所有者完成」，
@@ -85,14 +86,15 @@ async function deadEnds(page: Page): Promise<(string | null)[]> {
     .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-testid')));
 }
 
-/** The workspace console's nav items this role is shown — every group (工作 / 审批 / 能力 / 管理,
- *  console redesign batch 1). The Explorer link is 图谱's header link since batch 5. */
+/** The nav items this role is shown in the current shell — the workspace console's groups (工作 /
+ *  审批 / 能力 / 管理, console redesign batch 1), or 设置's (batch 2) — without the 「返回…」 link at
+ *  the top. The Explorer link is 图谱's header link since batch 5. */
 async function visibleNavItems(page: Page): Promise<string[]> {
   const items = page.locator('nav[aria-label="Sections"] a[data-testid^="nav-"]');
   const ids = await items.evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute('data-testid') ?? ''),
   );
-  return ids.filter((id) => id !== 'nav-back-to-workspace');
+  return ids.filter((id) => id !== 'nav-back-to-workspace' && id !== 'nav-back-from-settings');
 }
 
 test.describe('Journey ⑧: 非所有者角色走一遍', () => {
@@ -180,7 +182,8 @@ test.describe('Journey ⑧: 非所有者角色走一遍', () => {
       const navItems = await visibleNavItems(page);
       expect(navItems.length).toBeGreaterThan(0);
       test.info().annotations.push({ type: 'pages', description: navItems.join(' ') });
-      for (const navTestId of navItems) {
+      // One page: opened from the nav, judged, its hints and links collected.
+      const walk = async (navTestId: string): Promise<void> => {
         await page.getByTestId(navTestId).click();
         await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15_000 });
         await settled();
@@ -247,7 +250,22 @@ test.describe('Journey ⑧: 非所有者角色走一遍', () => {
           await page.keyboard.press('Escape');
           await expect(page.getByTestId('connect-system-drawer')).toBeHidden({ timeout: 15_000 });
         }
-      }
+      };
+      for (const navTestId of navItems) await walk(navTestId);
+      // 设置 (console redesign batch 2): 我的智能体, 连接 and 安全 left the workspace sidebar for the
+      // settings shell — 连接 asks for gate instances and credential tokens, the role gating this
+      // journey guards — so every role walks it too.
+      await openUserMenu(page);
+      await page.getByRole('menuitem', { name: '设置' }).click();
+      await expect(page).toHaveURL(/#\/settings\//, { timeout: 15_000 });
+      const settingsItems = await visibleNavItems(page);
+      expect(settingsItems).toEqual(
+        expect.arrayContaining(['nav-account', 'nav-agent', 'nav-connections', 'nav-security']),
+      );
+      test
+        .info()
+        .annotations.push({ type: 'settings pages', description: settingsItems.join(' ') });
+      for (const navTestId of settingsItems) await walk(navTestId);
       // Every hint's link and every in-app link a page offered this role leads to a page with
       // content: nothing refused on the way, no section that only says "not your role".
       for (const href of new Set([...fixLinks, ...pageLinks])) {
