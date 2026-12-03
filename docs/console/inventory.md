@@ -84,7 +84,7 @@
 
 | 文件 | 行数 | 说明 |
 | --- | --- | --- |
-| `components/CatalogPage.tsx` | 5094 | 7 个标签共用一个文件，另有 `components/catalog/` 下 58 个文件 |
+| `components/CatalogPage.tsx` | 4908 | 7 个标签共用一个文件，另有 `components/catalog/` 下 59 个文件；四条发布路径的发布确认已拆到 `catalog/PublishConfirm.tsx`（C-001） |
 | `components/platform/PlatformIntegrationsPage.tsx` | 1463 | 4 个标签的界面都在这里 |
 | `components/systems/SystemsPage.tsx` | 1295 | 系统卡片、连接申请、待启用实例、向导入口挤在一页 |
 | `components/platform/PlatformRuntimePage.tsx` | 998 |  |
