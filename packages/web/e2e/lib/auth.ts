@@ -1,6 +1,6 @@
 import { type Page, expect } from '@playwright/test';
 import { loginWithApiKey, loginWithPassword, reachLoginForm } from '../auth-helpers.js';
-import { navLink, userMenuButton } from './nav.js';
+import { userMenuButton } from './nav.js';
 
 /**
  * e2e/lib/auth.ts: the two session-establishing flows the S8 W1-B gates (`e2e/00-gates/`) and
