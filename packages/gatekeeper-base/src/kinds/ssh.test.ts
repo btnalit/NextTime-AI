@@ -256,7 +256,8 @@ describe('legacy 148: every part of the line between command boundaries is class
       expect(wholeLineOnly(command, uptime).mode, command).toBe('observe');
       expect(classifyCommand(command, uptime), command).toEqual(UNCLASSIFIED);
     }
-    for (const pattern of ['uptime$', '^show\\b|uptime']) {
+    // The second rule anchors only its first branch; grouped so the `^` visibly binds that branch.
+    for (const pattern of ['uptime$', '(?:^show\\b|uptime)']) {
       const table: SshPolicyRule[] = [
         { pattern, mode: 'observe', blastRadius: 'low', autoApprovable: true },
       ];
