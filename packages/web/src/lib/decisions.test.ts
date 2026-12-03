@@ -8,6 +8,7 @@ import {
   goalDecisions,
   goalWait,
   sortDecisions,
+  waitsOnSomeoneElse,
 } from './decisions.js';
 import type { Translate } from './i18n.js';
 
@@ -125,6 +126,36 @@ describe('lib/decisions', () => {
     expect(rows[0]?.title).toMatch(/工单系统/);
     expect(rows[1]?.title).toBe('申请接入一个系统');
     expect(rows[0]?.href).toBe('#/work/approvals?tab=requests');
+  });
+
+  it('connection request titles read the address as every other place does (legacies 247, 254)', () => {
+    const rows = connectionRequestDecisions(
+      [
+        { id: 'a', status: 'requested', target: 'https://u:[redacted]@tickets.example' },
+        { id: 'b', status: 'requested', target: 'https://tickets.example', targetRedacted: true },
+        { id: 'c', status: 'requested', gateInstance: { gateId: 'gate-9', displayName: null } },
+        { id: 'd', status: 'requested', target: 'https://tickets.example' },
+      ] as unknown as ConnectionRequestWire[],
+      t,
+      open,
+    );
+    expect(rows.map((row) => row.title)).toEqual([
+      '申请接入：地址带有凭据，已隐藏',
+      '申请接入：https://tickets.example（已去掉地址里的凭据部分）',
+      '启用平台实例 gate-9（平台已删除这个实例）',
+      '申请接入：https://tickets.example',
+    ]);
+  });
+
+  it('a request made on the reader’s behalf that they may not decide waits on someone else', () => {
+    expect(waitsOnSomeoneElse({ onBehalfOf: 'p-1', requesterCanApprove: false }, 'p-1')).toBe(true);
+    expect(waitsOnSomeoneElse({ onBehalfOf: 'p-1', requesterCanApprove: true }, 'p-1')).toBe(false);
+    // Rows written before the policy carried the flag (`null`) stay the reader's to decide.
+    expect(waitsOnSomeoneElse({ onBehalfOf: 'p-1', requesterCanApprove: null }, 'p-1')).toBe(false);
+    expect(waitsOnSomeoneElse({ onBehalfOf: 'p-2', requesterCanApprove: false }, 'p-1')).toBe(
+      false,
+    );
+    expect(waitsOnSomeoneElse({ onBehalfOf: 'p-1', requesterCanApprove: false }, null)).toBe(false);
   });
 
   it('admin proposals are one summary row, counted by their number', () => {

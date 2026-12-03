@@ -193,6 +193,19 @@ describe('TodayPage', () => {
     });
   });
 
+  it('shows an auditor no goals of its own: it reads goals but never confirms one (D9)', async () => {
+    const { http } = renderToday({
+      http: {
+        get_workspace: () => ({ ...WORKSPACE, caller: { ...WORKSPACE.caller, role: 'auditor' } }),
+        list_goals: () => ({ items: [goal('a', 'proposed')] }),
+      },
+    });
+    await waitFor(() => expect(http.calls.some((c) => c.name === 'get_workspace')).toBe(true));
+    await screen.findByTestId('today-decisions');
+    expect(screen.queryByTestId('today-goals')).toBeNull();
+    expect(http.calls.some((c) => c.name === 'list_goals')).toBe(false);
+  });
+
   it('lists the newest active chats first, at most five', async () => {
     const chat = (id: string, at: string, archivedAt: string | null = null) => ({
       id,

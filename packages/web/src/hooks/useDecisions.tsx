@@ -23,6 +23,7 @@ import {
   decisionCounts,
   goalDecisions,
   sortDecisions,
+  waitsOnSomeoneElse,
 } from '../lib/decisions.js';
 import { isForbiddenError } from '../lib/errors.js';
 import { useT } from '../lib/i18n.js';
@@ -117,7 +118,9 @@ export function useDecisions(
   const can = useRoleCan(http);
   const readsQueue = can('list_pending') === true;
   const readsRequests = can('list_connection_requests') === true;
-  const readsGoals = principalId !== null && can('list_goals') !== false;
+  // Goals count for one who can confirm them: an auditor reads goals but has none to confirm (D9).
+  const readsGoals =
+    principalId !== null && can('list_goals') !== false && can('confirm_goal') !== false;
 
   // Each read asks only when the role may make it (`useRoleCan`);
   // `useRefreshingRead` is not run for one it may not.
@@ -182,8 +185,11 @@ export function useDecisions(
   }, [pushes]);
 
   return useMemo(() => {
+    // The kernel gives an owner the whole queue, the requests made on their own behalf included;
+    // one the policy will not let them decide waits on someone else (lib/decisions).
+    const decidable = (pending?.items ?? []).filter((row) => !waitsOnSomeoneElse(row, principalId));
     const items = sortDecisions([
-      ...actionDecisions(pending?.items ?? [], t, canOpen),
+      ...actionDecisions(decidable, t, canOpen),
       ...connectionRequestDecisions(requests?.items ?? [], t, canOpen),
       ...adminProposalDecisions(adminProposalCount, t, canOpen),
       ...goalDecisions(goals?.items ?? [], t, canOpen),
@@ -195,7 +201,7 @@ export function useDecisions(
     return {
       items,
       counts: decisionCounts(items, adminProposalCount),
-      actionCount: readsQueue && pending !== null ? pending.items.length : null,
+      actionCount: readsQueue && pending !== null ? decidable.length : null,
       ready,
       applies: readsQueue || readsRequests || readsGoals || adminProposalCount !== null,
     };
@@ -207,6 +213,7 @@ export function useDecisions(
     readsQueue,
     readsRequests,
     readsGoals,
+    principalId,
     t,
     canOpen,
   ]);
