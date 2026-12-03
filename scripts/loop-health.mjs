@@ -12,7 +12,8 @@
 //   node scripts/loop-health.mjs --topics [--now <ISO time>]
 //
 //   --github          also list open pull requests that went quiet, the console lane's ready pull
-//                     requests still waiting for a seat only the owner holds (dev-loop §2.1), and
+//                     requests still waiting for a seat only the owner holds (dev-loop §2.1), the
+//                     console lane's merged pull requests that went in without those seats, and
 //                     topic words of optional review suggestions that came up on a second pull
 //                     request without being registered (needs `gh`)
 //   --topics          only list the topic words in use: those in recent PR comments and those a
@@ -42,8 +43,8 @@ import {
   rowState,
   rowTier,
 } from './guards/loop-ledger.mjs';
-import { countsFor, latestVerdicts, trustedBodies } from './pr-gate.mjs';
-import { REVIEW_MAP, pullFiles, route } from './review-route.mjs';
+import { baseMergeTester, countsFor, latestVerdicts, trustedBodies, verdictCovers } from './pr-gate.mjs';
+import { REVIEW_MAP, prLabels, pullFiles, route } from './review-route.mjs';
 
 const DAY = 86_400_000;
 const MEMORY_INDEX_LIMIT = 12 * 1024;
@@ -156,17 +157,18 @@ export function releasesAhead(tags, hostVersion) {
 }
 
 /**
- * The seats a pull request by someone other than the owner still waits for from the owner's
- * lane: each seat its paths require that is not in `delegableSeats` and has no counted `pass` on
- * the current head. `comments` are trustedBodies' entries. A verdict on an earlier head counts as
- * waiting (pr-gate is the exact check; this only says whom to send the link to).
+ * The seats a pull request by someone other than the owner lacks from the owner's lane: each seat
+ * its route requires that is not in `delegableSeats` and whose latest counted verdict is not a
+ * `pass` that `covers(verdictHead)` the head. `comments` are trustedBodies' entries. For an open
+ * PR the patrol passes a head-prefix test (pr-gate is the exact check; this only says whom to send
+ * the link to); for a merged one, pr-gate's own verdictCovers.
  */
-export function ownerSeatsWaiting({ seats, comments, delegable, headSha }) {
+export function ownerSeatsWaiting({ seats, comments, delegable, covers }) {
   const verdicts = latestVerdicts(comments, (seat, entry) => countsFor(seat, entry, delegable));
   return seats.filter((seat) => {
     if (delegable.includes(seat)) return false;
     const v = verdicts.get(seat);
-    return !(v && v.verdict === 'pass' && headSha.startsWith(v.head));
+    return !(v && v.verdict === 'pass' && covers(v.head));
   });
 }
 
@@ -316,6 +318,24 @@ export function assess(input) {
   }
   if (input.laneWaitsUnread) {
     add('lane-seats', 'no-sample', '协调线程', '读不到控制台车道 PR 的文件或评论（GitHub 调用失败），等主线席位的 PR 这次没查');
+  }
+  // GitHub does not run pr-gate: a merge without it is found here, afterwards (dev-loop §2.1).
+  if (input.laneMerged !== undefined) {
+    for (const pr of input.laneMerged.missing) {
+      add(
+        `lane-merged:${pr.number}`,
+        'act',
+        '协调线程',
+        `控制台车道合入的 #${pr.number} 缺主线车道席位的裁定：${pr.seats.join('、')}（合入的 head ${pr.head.slice(0, 8)}）：${pr.title}`,
+        '请这些席位事后评审合入的 head，在 PR 上给裁定行；有问题按 §4 登记并开修复 PR（dev-loop §2.1）',
+      );
+    }
+    if (input.laneMerged.missing.length === 0) {
+      add('lane-merged', 'ok', '协调线程', `近 ${input.laneMerged.days} 天控制台车道合入 ${input.laneMerged.audited} 个 PR，都有主线车道席位的裁定`);
+    }
+  }
+  if (input.laneMergedUnread) {
+    add('lane-merged', 'no-sample', '协调线程', '读不到控制台车道合入的 PR（GitHub 调用失败），合入后的裁定这次没查');
   }
   if (input.pullsUnread) {
     add('pulls', 'no-sample', '协调线程', '读不到开着的 PR（GitHub 调用失败），沉寂的 PR 这次没查');
@@ -503,12 +523,48 @@ function collect(args) {
             ...ghPages(`repos/${slug}/issues/${p.number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
             ...ghPages(`repos/${slug}/pulls/${p.number}/reviews`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
           ]);
-          const seats = ownerSeatsWaiting({ seats: route(map, pullFiles(slug, p.number)).seats, comments, delegable, headSha: p.head.sha });
+          const seats = ownerSeatsWaiting({
+            seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,
+            comments,
+            delegable,
+            covers: (head) => p.head.sha.startsWith(head),
+          });
           return { number: p.number, title: p.title, head: p.head.sha, seats };
         })
         .filter((p) => p.seats.length > 0);
     } catch {
       input.laneWaitsUnread = true;
+    }
+    // The console lane's PRs merged in the last cadence.laneMergeAuditDays days: did every owner-held
+    // seat pass the merged head (or a commit before it that only merges of the base follow)?
+    try {
+      const slug = repoSlug();
+      const days = cfg.cadence.laneMergeAuditDays ?? 7;
+      const since = now - days * DAY;
+      const merged = ghJson(`repos/${slug}/pulls?state=closed&sort=updated&direction=desc&per_page=100`).filter(
+        (p) => p.merged_at && Date.parse(p.merged_at) >= since && ['MEMBER', 'COLLABORATOR'].includes(p.author_association),
+      );
+      const missing = [];
+      for (const p of merged) {
+        const file = ghJson(`repos/${slug}/contents/${REVIEW_MAP}?ref=${encodeURIComponent(p.base.ref)}`);
+        const map = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
+        const commits = ghPages(`repos/${slug}/pulls/${p.number}/commits`).map((c) => ({ sha: c.sha, parents: c.parents.map((x) => x.sha) }));
+        const isBaseMerge = baseMergeTester((a, b) => ghJson(`repos/${slug}/compare/${a}...${b}`), p.base.ref);
+        const comments = trustedBodies([
+          ...ghPages(`repos/${slug}/issues/${p.number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
+          ...ghPages(`repos/${slug}/pulls/${p.number}/reviews`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
+        ]);
+        const seats = ownerSeatsWaiting({
+          seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,
+          comments,
+          delegable: map.delegableSeats ?? [],
+          covers: (head) => verdictCovers(head, commits, isBaseMerge),
+        });
+        if (seats.length > 0) missing.push({ number: p.number, title: p.title, head: p.head.sha, seats });
+      }
+      input.laneMerged = { days, audited: merged.length, missing };
+    } catch {
+      input.laneMergedUnread = true;
     }
     try {
       Object.assign(input, collectTopics(cfg, now));

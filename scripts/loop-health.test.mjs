@@ -241,7 +241,7 @@ test('ownerSeatsWaiting: a console-lane PR waits for every owner-held seat witho
     body: `<!-- review-verdict seat=${seat} head=${at} verdict=${verdict} -->`,
     association,
   });
-  const base = { seats: ['credentials', 'host-ci', 'ux'], delegable: ['ux'], headSha: head };
+  const base = { seats: ['credentials', 'host-ci', 'ux'], delegable: ['ux'], covers: (at) => head.startsWith(at) };
   // Its own lines pass ux only; credentials and host-ci wait for the owner.
   assert.deepEqual(ownerSeatsWaiting({ ...base, comments: [v('ux', 'COLLABORATOR'), v('credentials', 'COLLABORATOR')] }), ['credentials', 'host-ci']);
   // An owner pass on this head clears a seat; one on an older head or a block does not.
@@ -256,4 +256,16 @@ test('assess: a console-lane PR waiting for owner-held seats is the coordinator\
   assert.match(f.message, /控制台车道的 #9 已转 ready，等主线车道的席位：credentials、host-ci（head abcdef12）/);
   assert.equal(find(assess(quiet()), 'lane-seat:9'), undefined);
   assert.equal(find(assess(quiet({ laneWaitsUnread: true })), 'lane-seats').level, 'no-sample');
+});
+
+test('assess: a console-lane PR merged without an owner-held seat is found afterwards', () => {
+  const laneMerged = { days: 7, audited: 2, missing: [{ number: 11, title: 'feat(web): y', head: '1234567890abcdef', seats: ['credentials'] }] };
+  const f = find(assess(quiet({ laneMerged })), 'lane-merged:11');
+  assert.equal(f.level, 'act');
+  assert.match(f.message, /控制台车道合入的 #11 缺主线车道席位的裁定：credentials（合入的 head 12345678）/);
+  const clean = find(assess(quiet({ laneMerged: { days: 7, audited: 3, missing: [] } })), 'lane-merged');
+  assert.equal(clean.level, 'ok');
+  assert.match(clean.message, /近 7 天控制台车道合入 3 个 PR，都有主线车道席位的裁定/);
+  assert.equal(find(assess(quiet()), 'lane-merged'), undefined);
+  assert.equal(find(assess(quiet({ laneMergedUnread: true })), 'lane-merged').level, 'no-sample');
 });
