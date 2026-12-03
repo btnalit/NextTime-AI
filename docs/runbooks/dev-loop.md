@@ -74,10 +74,15 @@ GitHub，所以分工、认领、评审请求和交接都落在这两处。一�
   - 主线车道的 PR 很少要 UX 席位（核心侧不改 `packages/web`，紧急修复除外）。要的时候主线车道的 UX 席位给，
     同时在登记表记一行「核心侧代改」，控制台车道下一批复核。
   - `delegableSeats` 在 `docs/state/` 里，改它要 docs 席位，也就是只有主线车道能放行。
+  - e2e 定位器基线（`scripts/guards/e2e-locators-baseline.json`）只降不升，单列一条只要 ux 的规则，变小的控制台车道自己放行。
+  - 抬高任何只降不升的数（e2e 基线、能力矩阵的棘轮、§6 的体积上限）都要带 `ratchet-raise` 标签，等于豁免一道 CI 守卫。
+    `review-map.json` 的 `labelSeats` 让带过这个标签的 PR（加过就算，撤掉也算）不论改了什么文件都另要 host-ci 席位，
+    这个席位只有主线车道给得了。
 - **合并**：每条车道只合自己车道的 PR，都按 `pr-gate merge` 的 `RESULT ok`。`--steward` 只给所有者的 PR
   （`pr-gate` 对别的账户的 PR 拒绝它）。GitHub 不跑这道门，它在合并的人自己的检出里跑，所以要在最新 main 的检出上跑：
   路由表 `pr-gate` 从 base 分支读，门脚本和 base 的不一样时报 `gate-source` 失败，PR 分支上跑不出 `RESULT ok`。
-  这挡的是失手；不跑门直接点合并，GitHub 不拦。
+  这挡的是失手；不跑门直接点合并，GitHub 不拦，由巡检事后查（`loop-health --github` 的「控制台车道合入的 PR 缺主线车道
+  席位的裁定」），协调线程请席位补看。
 - **记录**：合并线程同一时间只有一个，在主线车道，`stewardOnly` 三份文档只有它写。控制台车道合入的 PR 照常在正文写
   「合入后由合并线程写入的状态」，合并线程成批记录时一起记（§6）。
 - **两条车道都会改的文件**（`docs/contracts/capability-matrix.yaml`、`docs/state/review-map.json`、`docs/console/`）：
@@ -189,12 +194,15 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 遗留表的格式、编号递增、状态词、新 P3 写明档 | `scripts/guards/loop-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | 热文档与 `CLAUDE.md` 不超过体积上限，上限只降不升 | 同上（`docBudgets`，升上限要 `ratchet-raise` 标签） | 同上 |
 | `release.md` 新的 §3 小节第一行写明主机步骤与是否要维护者本人 | 同上（`release.hostStepTagFromSection` 起） | 同上 |
+| 写「主机步骤：无」却提到主机配置变量或「别的安装」的 §3 小节带「主机配置依赖」标签，标签里的名字是主机配置变量 | 同上（`release.hostConfigDepFromSection` 起） | 同上 |
 | `loop.json` 里的主机版本是一个发布 tag | 同上 | 同上 |
 | 路由表引用的席位都存在，R1 以上至少一个席位，每条路径都还对得上它点名的文件（只剩同名测试不算；目录通配里少一个文件查不出） | `scripts/review-route.mjs --check` | 同上 |
 | 合并前：检查全绿、不落后、席位都通过当前 head、热文档没被别人改 | `scripts/pr-gate.mjs merge` | 合并线程，每次合并前 |
 | 仓库所有者以外的账户写的裁定行只对 `delegableSeats` 算数；`--steward` 只给所有者的 PR；门脚本与路由表是 base 的 | 同上 | 同上（控制台车道合自己的 PR 前也跑） |
 | 开工前有没有开放 PR 认领了同一个遗留号或 C-号 | `scripts/claims.mjs` | 作者开工前 |
 | 控制台车道转 ready 的 PR 在等哪些主线车道的席位 | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
+| 控制台车道近 `cadence.laneMergeAuditDays` 天合入的 PR，主线车道的席位是否都对合入的 head 给了 pass | 同上 | 同上 |
+| 带过 `ratchet-raise` 标签的 PR 另要 `labelSeats` 列的席位 | `scripts/pr-gate.mjs merge`、`review-route.mjs --pr` | 合并前 |
 | 发版前：检查全绿、不落后、手写说明在、没有发版阻塞遗留、`pnpm audit` 干净 | `scripts/pr-gate.mjs release` | 合并线程，合 release PR 前 |
 | 主机升级的起点、迁移数、要读的小节、演练是这条路径且是绿的 | `scripts/host-upgrade-brief.mjs` | 合并线程，出简报时 |
 | 主机落后、遗留净流入、记录提交占比、文档体积、沉寂的 PR、该归档的稿子 | `scripts/loop-health.mjs` | 协调线程的定时巡检 |
@@ -215,7 +223,8 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
   已完成阶段的任务拆解移到 `docs/archive/`；主机升级之后，`release.md` 里主机已经走过的 §3 小节移到
   `docs/archive/`，原处留一行指针。归档做完，在同一个 PR 里把 `loop.json` 的上限降到新体积之上一点。
   `release.md` 只有主机升级之后才能瘦，所以它的上限留得宽；主机没升而它到了上限，是主机落后的信号：
-  告诉协调线程，再用带 `ratchet-raise` 标签、经评审的 PR 抬上限，不让云端的工作停在等主机上。
+  告诉协调线程，再用带 `ratchet-raise` 标签、经评审的 PR 抬上限，不让云端的工作停在等主机上；这个标签让 PR 另要
+  host-ci 席位（`labelSeats`，§2.1）。
 - **共享文件夹**按它自己 README 的归档规则；`loop-health --project-files <目录>` 列出已发版而没归档的验收稿
   和给旧 tag 写的升级提示词。
 - **项目记忆索引**不超过 12 KB；`loop-health --memory-index <文件>` 在 85% 时提醒。
@@ -241,6 +250,7 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 | 记录提交占比过高（看的是过去 7 天，改了做法也要几天才降，所以报「留意」） | 合并线程 | 记录按批（§6） |
 | PR 沉寂超过 `cadence.stalePrDays` 天 | 协调线程 | 问作者线程卡在哪；等评审的直接找席位 |
 | 控制台车道转 ready 的 PR 等主线车道的席位 | 协调线程 | 把 PR 链接和 head 发给这些席位的线程（§2.1） |
+| 控制台车道合入的 PR 缺主线车道席位的裁定 | 协调线程 | 请这些席位事后评审合入的 head；有问题按 §4 登记并开修复 PR |
 | 可选建议的主题词在第二个 PR 出现而没有登记 | 协调线程 | 让合并线程登记一条并定档，行里写 `topic=<主题词>`（§4） |
 | 记忆索引接近上限 | 协调线程 | 删流水和已入库的规则 |
 | 有已发版而没归档的稿子 | 协调线程 | 按共享文件夹 README 归档 |
@@ -270,6 +280,10 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 ```
 
 主机步骤取「无 / 窗口前 / 窗口内 / 应用后」，可以多个；「无」单独出现。
+升级对一个安装的影响取决于它自己设的变量时（例如自己写的门策略表），行尾加 `；主机配置依赖：<变量名>`，
+多个用 `、` 连，名字全大写、带下划线（单个词不认）。变量必须是 `.env.example`、`docker-compose.yml` 里设的，`host-env-init.sh` 写进 `secrets/*.env` 的，或 `loop.json` 的 `release.hostConfigNames` 列出的（主机在这些文件里手工设的）；简报为每个这样的节出一条窗口前的只读核对。
+写「主机步骤：无」的节，正文提到这类变量（反引号括起来的）或「别的安装」时必须带这个标签（遗留 1004，
+`release.hostConfigDepFromSection` 起）。
 
 ## 9. 教训怎么沉淀
 
