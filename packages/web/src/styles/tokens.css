@@ -232,13 +232,16 @@
     --ok-soft: rgba(79, 195, 138, 0.16);
     --warn: #e5b454;
     --warn-soft: rgba(229, 180, 84, 0.18);
-    --danger: #f0716a;
+    /* Design review P2-11: lifted from #f0716a — a danger chip on a card (`--surface-2`) read
+     * 4.44:1; the soft tint keeps the old hue so the chip itself does not change. */
+    --danger: #f58a84;
     --danger-soft: rgba(240, 113, 106, 0.18);
     --info: #8aa2ff;
     --info-soft: rgba(77, 113, 239, 0.18);
     --observe: #5ec8bf;
     --observe-soft: rgba(94, 200, 191, 0.16);
-    --muted: #8b94a5;
+    /* Same reason (P2-11): #8b94a5 read 4.29:1 on its chip over a card. */
+    --muted: #939cad;
     --muted-soft: rgba(139, 148, 165, 0.16);
 
     /* Decorative multi-hue (P3-6, V10) — dark: lighter icon colours, translucent soft tiles (every

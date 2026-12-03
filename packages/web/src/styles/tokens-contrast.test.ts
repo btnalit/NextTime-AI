@@ -239,6 +239,15 @@ describe.each([
     },
   );
 
+  // Design review P2-11: a chip also sits on a card's `--surface-2`, where a translucent dark
+  // `-soft` composites lighter than over `--surface-1` (the dark danger chip read 4.45:1 there).
+  it.each(SEMANTIC_TEXT_TOKENS)('%s meets 4.5:1 on its own -soft over --surface-2', (token) => {
+    const card = resolveOpaqueRgb('--surface-2', tokens, mountSurface);
+    const fg = resolveOpaqueRgb(token, tokens, card);
+    const bg = resolveOpaqueRgb(`${token}-soft`, tokens, card);
+    expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(WCAG_AA_NORMAL_TEXT_MIN);
+  });
+
   // Design review P1-12: a form control's outline is what identifies it (WCAG 1.4.11).
   it.each(['--bg', '--surface-1', '--surface-2', '--surface-3'])(
     '--control-border meets 3:1 (non-text) on %s',
