@@ -27,7 +27,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { REPO_ROOT, STATUS, isReleaseBlocker, parseLegacyTable } from './guards/loop-ledger.mjs';
-import { pullFiles, readMap, repoSlug, route } from './review-route.mjs';
+import { REVIEW_MAP, pullFiles, repoSlug, route } from './review-route.mjs';
 
 // `redaction`: the redaction acceptance against the last release (ci.yml, redaction-boundary
 // design §7), same `changes` condition as `test`, so a docs-only change skips both.
@@ -239,7 +239,9 @@ function main() {
         ...pages(`repos/${slug}/issues/${number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
         ...pages(`repos/${slug}/pulls/${number}/reviews`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
       ]),
-      map: readMap(),
+      // The base branch's map, not the checkout's: a PR that changes the routing or delegableSeats
+      // is judged by the map it would replace (host-ci on #1684).
+      map: JSON.parse(gh(`repos/${slug}/contents/${REVIEW_MAP}?ref=${pr.base.ref}`, 'application/vnd.github.raw')),
       steward: flags.includes('--steward'),
     });
   } else {

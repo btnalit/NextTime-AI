@@ -43,7 +43,7 @@ import {
   rowTier,
 } from './guards/loop-ledger.mjs';
 import { countsFor, latestVerdicts, trustedBodies } from './pr-gate.mjs';
-import { pullFiles, readMap, route } from './review-route.mjs';
+import { REVIEW_MAP, pullFiles, route } from './review-route.mjs';
 
 const DAY = 86_400_000;
 const MEMORY_INDEX_LIMIT = 12 * 1024;
@@ -156,10 +156,6 @@ export function releasesAhead(tags, hostVersion) {
 }
 
 /**
- * The report: `[{ key, level, owner, message, action }]`, most urgent first. `input` holds what
- * `collect` read; a part that could not be read is undefined and becomes a no-sample finding.
- */
-/**
  * The seats a pull request by someone other than the owner still waits for from the owner's
  * lane: each seat its paths require that is not in `delegableSeats` and has no counted `pass` on
  * the current head. `comments` are trustedBodies' entries. A verdict on an earlier head counts as
@@ -174,6 +170,10 @@ export function ownerSeatsWaiting({ seats, comments, delegable, headSha }) {
   });
 }
 
+/**
+ * The report: `[{ key, level, owner, message, action }]`, most urgent first. `input` holds what
+ * `collect` read; a part that could not be read is undefined and becomes a no-sample finding.
+ */
 export function assess(input) {
   const { cfg, now } = input;
   const findings = [];
@@ -384,6 +384,15 @@ const flag = (args, name) => {
 const repoSlug = () =>
   process.env.GITHUB_REPOSITORY ?? /github\.com[:/]([^/]+\/[^/.\s]+)/.exec(git(['remote', 'get-url', 'origin']) ?? '')?.[1];
 const ghJson = (endpoint) => JSON.parse(execFileSync('gh', ['api', endpoint], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
+/** Every page of a GitHub listing (per_page=100). */
+function ghPages(endpoint) {
+  const all = [];
+  for (let page = 1; ; page++) {
+    const batch = ghJson(`${endpoint}${endpoint.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
+    all.push(...batch);
+    if (batch.length < 100) return all;
+  }
+}
 
 /**
  * Comments written on pull requests since `since`: conversation comments and inline review
@@ -473,17 +482,26 @@ function collect(args) {
       input.pullsUnread = true;
     }
     // The console lane's ready PRs (author not the owner, not a bot): which owner-held seats they
-    // still wait for. Three requests per such PR.
+    // still wait for. Three requests per such PR. The map is the PR's base branch's, read from
+    // GitHub as pr-gate does: a PR that widens delegableSeats does not get to apply it to itself.
     try {
       const slug = repoSlug();
-      const map = readMap();
-      const delegable = map.delegableSeats ?? [];
+      const maps = new Map();
+      const mapOf = (ref) => {
+        if (!maps.has(ref)) {
+          const file = ghJson(`repos/${slug}/contents/${REVIEW_MAP}?ref=${encodeURIComponent(ref)}`);
+          maps.set(ref, JSON.parse(Buffer.from(file.content, 'base64').toString('utf8')));
+        }
+        return maps.get(ref);
+      };
       input.laneWaits = (open ?? [])
         .filter((p) => !p.draft && ['MEMBER', 'COLLABORATOR'].includes(p.author_association))
         .map((p) => {
+          const map = mapOf(p.base.ref);
+          const delegable = map.delegableSeats ?? [];
           const comments = trustedBodies([
-            ...ghJson(`repos/${slug}/issues/${p.number}/comments?per_page=100`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
-            ...ghJson(`repos/${slug}/pulls/${p.number}/reviews?per_page=100`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
+            ...ghPages(`repos/${slug}/issues/${p.number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
+            ...ghPages(`repos/${slug}/pulls/${p.number}/reviews`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
           ]);
           const seats = ownerSeatsWaiting({ seats: route(map, pullFiles(slug, p.number)).seats, comments, delegable, headSha: p.head.sha });
           return { number: p.number, title: p.title, head: p.head.sha, seats };
