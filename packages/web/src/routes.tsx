@@ -52,6 +52,9 @@ import type { WorkspaceSwitchFailure } from './session/useSessionMachine.js';
  * there so the next kit component that lands in a page (W1-A3 wires tooltip; more will follow)
  * gets its Radix code split from that page's own chunk instead of inflating it, per-page, forever.
  */
+const MemberAgentPage = lazy(() =>
+  import('./components/members/MemberAgentPage.js').then((m) => ({ default: m.MemberAgentPage })),
+);
 const AgentProfilePage = lazy(() =>
   import('./components/AgentProfilePage.js').then((m) => ({ default: m.AgentProfilePage })),
 );
@@ -453,6 +456,10 @@ export function Routed({
           onSelectPrincipal={(id) => navigate(hrefs.members(id ?? undefined))}
         />
       );
+      break;
+    // Batch 5 (refactor plan §4.2): an owner's view of another member's agent.
+    case 'memberAgent':
+      page = <MemberAgentPage http={session.http} principalId={route.principalId} />;
       break;
     // Console redesign P2: 访问 and 系统接入 merged into one page (`components/systems/
     // SystemsPage.tsx`, docs/console-redesign-plan-2026-09-25.md §4) — `#/govern/access` keeps
