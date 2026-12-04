@@ -377,6 +377,7 @@ export function typeNamesText(names: OntologyTypeNamesWire, t: Translate): strin
  */
 export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
   const t = useT();
+  const canInstall = useRoleCan(http)('install_pack') === true;
   const segments = useCapabilityList<ChangeSegmentWire>(http, 'list_change_segments', {});
   const proposalTitles = useAdminProposalTitles(
     http,
@@ -419,10 +420,18 @@ export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
         {rows.length === 0 ? (
           <EmptyState
             title={t('还没有安装记录', 'No install records yet')}
-            body={t(
-              '在「能力包」页签安装或升级一个能力包后，这里会出现它的安装记录。',
-              'Install or upgrade a pack on the Packs tab and its install record shows up here.',
-            )}
+            // Design review P3-9: installing is the workspace owner's.
+            body={
+              canInstall
+                ? t(
+                    '在「能力包」页签安装或升级一个能力包后，这里会出现它的安装记录。',
+                    'Install or upgrade a pack on the Packs tab and its install record shows up here.',
+                  )
+                : t(
+                    '工作区所有者安装或升级能力包后，这里会出现安装记录。',
+                    'Install records show up here once a workspace owner installs or upgrades a pack.',
+                  )
+            }
             testId="catalog-changes-empty"
           />
         ) : (

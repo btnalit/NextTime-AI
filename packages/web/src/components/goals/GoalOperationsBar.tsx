@@ -23,7 +23,12 @@ import {
   revisionsSince,
   verificationRoundOnResume,
 } from '../../lib/goal-actions.js';
-import { plannerWorkDropped, runningPlanningRound } from '../../lib/goal-planner.js';
+import {
+  mayDecidePlannerProposal,
+  pendingPlannerProposal,
+  plannerWorkDropped,
+  runningPlanningRound,
+} from '../../lib/goal-planner.js';
 import {
   confirmCheckOrigin,
   confirmRefusedText,
@@ -375,29 +380,42 @@ export function GoalOperationsBar({
     );
   }
 
+  // Design review P2-1 (one primary per page): while the planner's proposal waits for this reader,
+  // its 「接受并继续」 is the page's primary, so 继续 here steps back.
+  const plannerDecides =
+    pendingPlannerProposal(goal) !== null &&
+    mayDecidePlannerProposal(goal, viewer) &&
+    can('decide_plan_revision') !== false;
   if (ops.resume && can('resume_goal') !== false) {
-    confirmFor('resume', t('继续', 'Resume'), 'primary', ops.resume.disabledReason, (anchor) => (
-      <ResumeConfirm
-        {...openProps('resume')}
-        anchor={anchor}
-        goal={goal}
-        onResume={(retrySteps) =>
-          run(
-            http.call<ResumeGoalResultWire>('resume_goal', {
-              goalRunId,
-              ...(retrySteps.length > 0 ? { retrySteps } : {}),
-            }),
-            (result) =>
-              result.retriedStepRunIds.length > 0
-                ? t(
-                    `目标已继续，重试 ${result.retriedStepRunIds.length} 个步骤`,
-                    `Goal resumed, retrying ${result.retriedStepRunIds.length} steps`,
-                  )
-                : t('目标已继续', 'Goal resumed'),
-          )
-        }
-      />
-    ));
+    const resumeVariant = plannerDecides ? 'secondary' : 'primary';
+    confirmFor(
+      'resume',
+      t('继续', 'Resume'),
+      resumeVariant,
+      ops.resume.disabledReason,
+      (anchor) => (
+        <ResumeConfirm
+          {...openProps('resume')}
+          anchor={anchor}
+          goal={goal}
+          onResume={(retrySteps) =>
+            run(
+              http.call<ResumeGoalResultWire>('resume_goal', {
+                goalRunId,
+                ...(retrySteps.length > 0 ? { retrySteps } : {}),
+              }),
+              (result) =>
+                result.retriedStepRunIds.length > 0
+                  ? t(
+                      `目标已继续，重试 ${result.retriedStepRunIds.length} 个步骤`,
+                      `Goal resumed, retrying ${result.retriedStepRunIds.length} steps`,
+                    )
+                  : t('目标已继续', 'Goal resumed'),
+            )
+          }
+        />
+      ),
+    );
   }
 
   if (ops.revise && onRevise && can('revise_goal') !== false) {

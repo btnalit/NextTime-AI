@@ -248,6 +248,14 @@ test.describe('Journey ⑱: 成员资格与服务凭证的一生', () => {
     await role.selectOption('operator');
     const save = drawer.getByRole('button', { name: '保存', exact: true });
     await save.click();
+    // Member → operator is a move up a rank, so the drawer asks first and lists what the
+    // credential gains (design review P1-8); nothing is saved until it is confirmed.
+    const roleConfirm = page.getByTestId('principal-role-confirm');
+    await expect(roleConfirm).toContainText('把角色改为操作员');
+    await expect(roleConfirm).toContainText(SERVICE_NAME);
+    expect(await listedPrincipal(page, service.principal.id)).toMatchObject({ role: 'member' });
+    await roleConfirm.getByRole('button', { name: '改为操作员', exact: true }).click();
+    await expect(roleConfirm).toHaveCount(0, { timeout: 15_000 });
     // Saved: the picked role is the principal's role now, so 保存 has nothing left to save.
     await expect(save).toBeDisabled({ timeout: 15_000 });
     expect(await listedPrincipal(page, service.principal.id)).toMatchObject({
