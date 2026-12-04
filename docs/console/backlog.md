@@ -22,8 +22,6 @@
 
 | 编号 | 方向 | 一句话 | 来源 PR | 状态 | 适配 PR | 备注 |
 | --- | --- | --- | --- | --- | --- | --- |
-| C-003 | 核心侧请求 | 把 `lib/status-tone` 里的 `ACTION_REQUEST_TONES`、`BLAST_RADIUS_TONES`、`OPERATION_MODE_TONES`、`AUTO_APPROVABLE_TONES` 四张表拆到单独的文件，同一个 PR 里把这个文件列进 `docs/state/review-map.json` 的「控制台的审批与授权决定」 | #1657 | 待适配 | | 不必优先。纯拆分，零截图差异。审批页和策略编辑器的影响级别只显示这几张表的字样，不显示原始值，所以改它们要凭证席位看；`status-tone` 整个文件改得太频繁，不能整文件列。凭证席位在 #1657 提出 |
-| C-004 | 核心侧请求 | 把 `components/shell/AppShell.tsx` 里 API key 会话下调用 `keepDraftsOf` 的那一处挪进 `session/` | #1657 | 待适配 | | 不急。换人登录时只留本人草稿的这一步是和 `lib/session` 同一道边界，`session/**` 在评审路由的规则里，外壳不在。凭证席位在 #1657 提出 |
 | C-005 | 前端 → 后端 | 对话附件：上传、解析、引用出处，人审核后整理进图谱 | — | 待后端 | | 给「对话附件」页。需求见 [backend-requests.md](backend-requests.md) 7.1。P1。契约到之前「＋ › 上传文件」置灰并写明原因 |
 | C-006 | 前端 → 后端 | 定时任务：按时间触发，流程与目标类每次建 GoalRun（遗留 10 的 Trigger），审批与目标带来源字段 | #1705（TR1 契约） | 待适配 | | 给「定时任务」页。需求见 [backend-requests.md](backend-requests.md) 7.2。P1。依赖 C-007 送达失败与等审批的提醒。**实现在途**：TR1 合了契约（14 个能力、`trigger.updated` / `trigger.run` 推送、提议卡片、`fromTrigger`，见[设计](../console-backend-followup-design-2026-12-03.md) 5.12）；TR2 接上列表、读、运行记录、预览、增、改、暂停、恢复、解除锁定、删（5.13），平台设置多了总开关和两个上限；`run_trigger_now` 由 TR3、提议与确认由 TR3c 接上，之前返回 501，`prompt` 这一种在 TR3b 之前也返回 501。页面（含平台设置页的三项）排在控制台栈的导航与设置外壳合入之后，由后端作者做（车道暂停期间） |
 | C-007 | 前端 → 后端 | 通知：动态列表、已读、推送（站内最小版） | #1703 | 待适配 | | 给「待办铃铛」页。需求见 [backend-requests.md](backend-requests.md) 7.3。P1。后端是 CB7：`list_notifications`、`mark_notifications_read`、推送 `notification.created`，七种通知见 `docs/runbooks/release.md` §3.245；铃铛是改版第 1b 批（#1663，等你决定的铃铛）的一部分，那一层合入后由后端作者接上通知（车道暂停期间），和 C-032 一样排在接手栈之后。偏好与站外送达拆到 C-035 |
@@ -62,3 +60,5 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | C-001 | 核心侧请求 | 把能力目录四个标签的发布确认从 `components/CatalogPage.tsx` 拆成独立文件，评审路由只列这个文件 | #1655 | 已拆到 `components/catalog/PublishConfirm.tsx`：凭据核对、治理字段变更确认、首次发布确认，四个标签确认的是哪份草稿（subject key）和 `publish_*` 带上的确认参数；`review-map.json` 的 `components/CatalogPage*` 换成这个文件 | #1659 | 纯搬运，零断言改动；`publish_*` 调用本身和出错处理仍在各标签里 |
 | C-002 | 核心侧请求 | 工作区挑选器（`lib/users-workspace-picker`）遇到同名工作区时在名字后加短 id | #1657 | 名字与另一个启用中的工作区相同的选项追加 ` · <短 id>`（`withSameNameId`），名字唯一的不变；判断同名看全部启用中的工作区 | #1661 | 用在新建用户的默认工作区和成员资格面板的「加入工作区」 |
+| C-003 | 核心侧请求 | 把 `lib/status-tone` 的四张审批与授权色标表拆到单独文件，评审路由列这个文件 | #1657 | 已拆到 `lib/approval-tones.ts`：`ACTION_REQUEST_TONES`、`OPERATION_MODE_TONES`、`BLAST_RADIUS_TONES`、`AUTO_APPROVABLE_TONES`（连同 `AUTO_APPROVABLE_VALUES`）；`review-map.json` 的「控制台的审批与授权决定」列进 `lib/approval-tones*` | #1667 | 纯搬移，零截图差异；`status-tone` 原样再导出，调用处不变；徽标类型移到 `lib/chip-style.ts` |
+| C-004 | 核心侧请求 | 把外壳里 API key 会话调用 `keepDraftsOf` 的那一处挪进 `session/` | #1657 | 挪到 `session/useApiKeyDraftBoundary.ts`，外壳只调用 `useApiKeyDraftBoundary(authMode, principalId)`，落在评审路由 `session/**` 的规则里 | #1667 | 行为不变；cookie 会话仍在登录时由 `useSessionMachine` 处理 |
