@@ -1,13 +1,15 @@
 // Unit tests for scripts/pr-gate.mjs's checks, on fixtures (the command itself reads GitHub).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bringsOnly, checkProblems, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
+import { baseMergeTester, bringsOnly, checkProblems, countsFor, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
   schema: 1,
   seats: { kernel: '内核', credentials: '凭据', ux: 'UX' },
   stewardOnly: ['docs/STATUS.md'],
+  delegableSeats: ['ux'],
+  labelSeats: { 'ratchet-raise': ['kernel'] },
   rules: [
     { name: 'redaction', risk: 'R3', seats: ['credentials', 'kernel'], paths: ['packages/kernel/src/redaction/**'] },
     { name: 'kernel', risk: 'R1', seats: ['kernel'], paths: ['packages/kernel/**'] },
@@ -18,7 +20,9 @@ const MAP = {
 };
 const run = (name, conclusion = 'success', status = 'completed') => ({ name, status, conclusion });
 const GREEN = [run('guards'), run('quality'), run('test'), run('redaction'), run('changes'), run('changes')];
-const verdict = (seat, head = HEAD.slice(0, 8), v = 'pass') => `review text\n<!-- review-verdict seat=${seat} head=${head} verdict=${v} -->`;
+const line = (seat, head = HEAD.slice(0, 8), v = 'pass') => `review text\n<!-- review-verdict seat=${seat} head=${head} verdict=${v} -->`;
+// A verdict as main() hands it over (trustedBodies): the owner's unless said otherwise.
+const verdict = (seat, head, v, association = 'OWNER') => ({ body: line(seat, head, v), association });
 const pr = (over = {}) => ({
   state: 'open',
   merged: false,
@@ -27,6 +31,7 @@ const pr = (over = {}) => ({
   body: '## 合入后由合并线程写入的状态\n- …',
   head: { sha: HEAD, ref: 'claude/x' },
   base: { ref: 'main' },
+  author_association: 'OWNER',
   ...over,
 });
 const merge = (over = {}) =>
@@ -45,7 +50,7 @@ const merge = (over = {}) =>
 const failed = (checks) => checks.filter((c) => !c.ok).map((c) => c.name);
 
 test('latestVerdicts: the last line of each seat wins', () => {
-  const v = latestVerdicts([verdict('kernel', 'aaaaaaa', 'block'), 'no marker here', verdict('kernel', 'bbbbbbb'), verdict('ux', 'ccccccc'), null]);
+  const v = latestVerdicts([line('kernel', 'aaaaaaa', 'block'), 'no marker here', verdict('kernel', 'bbbbbbb'), line('ux', 'ccccccc'), null]);
   assert.deepEqual([...v], [
     ['kernel', { head: 'bbbbbbb', verdict: 'pass' }],
     ['ux', { head: 'ccccccc', verdict: 'pass' }],
@@ -73,6 +78,35 @@ test('trustedBodies: only the owner, members and collaborators can write a verdi
     { at: '2026-11-27T04:00:00Z', body: block('kernel'), association: 'MEMBER' },
   ]);
   assert.equal(latestVerdicts(later).get('kernel').verdict, 'pass');
+});
+
+test('countsFor: the owner speaks for every seat, a collaborator only for a delegable one', () => {
+  assert.equal(countsFor('credentials', { association: 'OWNER' }, ['ux']), true);
+  assert.equal(countsFor('credentials', { association: 'COLLABORATOR' }, ['ux']), false);
+  assert.equal(countsFor('ux', { association: 'COLLABORATOR' }, ['ux']), true);
+  assert.equal(countsFor('kernel', { association: 'MEMBER' }, []), false);
+  assert.equal(countsFor('kernel', 'a bare body: writer unknown', ['ux']), false);
+});
+
+test('mergeChecks: a collaborator passes ux on its own PR, never a seat that is the owner\'s', () => {
+  const lane = { pr: pr({ author_association: 'COLLABORATOR' }), runs: [...GREEN, run('web-e2e')] };
+  // packages/web: ux only — the console lane's own fresh-context review is enough.
+  assert.deepEqual(failed(merge({ ...lane, files: ['packages/web/src/a.tsx'], comments: [verdict('ux', undefined, 'pass', 'COLLABORATOR')] })), []);
+  // A redaction file wants credentials and kernel: the collaborator's own lines do not count.
+  const files = ['packages/kernel/src/redaction/a.ts'];
+  const own = [verdict('credentials', undefined, 'pass', 'COLLABORATOR'), verdict('kernel', undefined, 'pass', 'COLLABORATOR')];
+  const checks = merge({ ...lane, files, comments: own });
+  assert.deepEqual(failed(checks), ['reviews']);
+  assert.match(checks.find((c) => c.name === 'reviews').detail, /credentials: no verdict by the repository owner — a collaborator's line counts only for ux/);
+  assert.match(checks.find((c) => c.name === 'reviews').detail, /kernel: no verdict by the repository owner/);
+  // The owner's lines pass it, and a collaborator's later block does not replace them.
+  const owner = [verdict('credentials'), verdict('kernel'), verdict('kernel', undefined, 'block', 'COLLABORATOR')];
+  assert.deepEqual(failed(merge({ ...lane, files, comments: owner })), []);
+  // The same holds on the owner's own PR: a seat outside delegableSeats is the owner's.
+  assert.deepEqual(failed(merge({ files, comments: own })), ['reviews']);
+  // A map without delegableSeats delegates nothing.
+  const strict = { ...MAP, delegableSeats: undefined };
+  assert.deepEqual(failed(merge({ ...lane, map: strict, files: ['packages/web/src/a.tsx'], comments: [verdict('ux', undefined, 'pass', 'COLLABORATOR')] })), ['reviews']);
 });
 
 test('bringsOnly: a merge may change only the files its second parent brought', () => {
@@ -157,6 +191,10 @@ test('mergeChecks: hot docs are the steward’s; docs and the steward need no ha
   const docs = { files: ['docs/STATUS.md'], comments: [], pr: pr({ body: '' }) };
   assert.deepEqual(failed(merge(docs)), ['steward-only']);
   assert.deepEqual(failed(merge({ ...docs, steward: true })), []);
+  // --steward is the owner's merge thread: a collaborator's PR cannot be a record PR.
+  const theirs = merge({ ...docs, steward: true, pr: pr({ body: '', author_association: 'COLLABORATOR' }) });
+  assert.deepEqual(failed(theirs), ['steward-only']);
+  assert.match(theirs.find((c) => c.name === 'steward-only').detail, /not by the repository owner/);
   assert.deepEqual(failed(merge({ files: ['docs/a.md'], comments: [], pr: pr({ body: '' }) })), []);
   assert.deepEqual(failed(merge({ pr: pr({ body: 'no section' }) })), ['handoff']);
   assert.deepEqual(failed(merge({ files: [] })), ['reviews']); // an empty change is not a pass
@@ -191,4 +229,41 @@ test('releaseChecks: each gate fails on its own', () => {
   // A skipped audit is a failed gate, never RESULT ok.
   const skipped = release({ audit: { ok: false, detail: 'skipped (--skip-audit)' } });
   assert.match(render(skipped), /FAIL audit — skipped[\s\S]*RESULT failed=audit$/);
+});
+
+test('gateSourceCheck: the gate run from a PR branch is the PR\'s own gate, not a pass', () => {
+  assert.equal(gateSourceCheck([], 'main').ok, true);
+  const drifted = gateSourceCheck(['scripts/pr-gate.mjs'], 'main');
+  assert.equal(drifted.ok, false);
+  assert.match(drifted.detail, /scripts\/pr-gate\.mjs differ from main: run the gate from a checkout of the latest main/);
+  assert.match(render([drifted]), /RESULT failed=gate-source$/);
+});
+
+test('mergeChecks: a label in labelSeats adds its seat, and the owner must give it', () => {
+  const lane = { pr: pr({ author_association: 'COLLABORATOR' }), runs: [...GREEN, run('web-e2e')], files: ['packages/web/src/a.tsx'] };
+  const ux = verdict('ux', undefined, 'pass', 'COLLABORATOR');
+  assert.deepEqual(failed(merge({ ...lane, comments: [ux] })), []);
+  // A label ever put on the PR (prLabels) asks for kernel here; the collaborator cannot give it.
+  const raised = merge({ ...lane, comments: [ux, verdict('kernel', undefined, 'pass', 'COLLABORATOR')], labels: ['ratchet-raise'] });
+  assert.deepEqual(failed(raised), ['reviews']);
+  assert.match(raised.find((c) => c.name === 'reviews').detail, /kernel: no verdict by the repository owner/);
+  assert.deepEqual(failed(merge({ ...lane, comments: [ux, verdict('kernel')], labels: ['ratchet-raise'] })), []);
+  // Without `labels`, the PR's current labels are read.
+  const current = { ...lane, pr: pr({ author_association: 'COLLABORATOR', labels: [{ name: 'ratchet-raise' }] }) };
+  assert.deepEqual(failed(merge({ ...current, comments: [ux] })), ['reviews']);
+});
+
+test('baseMergeTester: two parents, the second on the base, and only what it brought', () => {
+  const files = (...names) => ({ files: names.map((filename) => ({ filename })) });
+  const compare = (a, b) => {
+    if (a === 'main') return { ahead_by: b === 'main1' ? 0 : 2 };
+    if (b === 'm') return files('a.ts');
+    if (b === 'main1' || b === 'other1') return files('a.ts', 'b.ts');
+    return files('mine.ts');
+  };
+  const isBaseMerge = baseMergeTester(compare, 'main');
+  assert.equal(isBaseMerge({ sha: 'm', parents: ['p', 'main1'] }), true);
+  assert.equal(isBaseMerge({ sha: 'm', parents: ['p', 'other1'] }), false); // not on main
+  assert.equal(isBaseMerge({ sha: 'x', parents: ['p', 'main1'] }), false); // changed mine.ts
+  assert.equal(isBaseMerge({ sha: 'm', parents: ['p'] }), false);
 });

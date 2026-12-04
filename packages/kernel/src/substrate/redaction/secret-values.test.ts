@@ -5,6 +5,7 @@ import {
   CUT_LOOKAHEAD_CHARS,
   FLOOR_EXCEPTIONS,
   HIGH_CONFIDENCE_SECRET_PATTERNS,
+  MAX_ENCODED_JSON_DEPTH,
   MAX_SECRET_LITERALS,
   OMITTED,
   PLATFORM_API_KEY_PREFIX,
@@ -4573,6 +4574,130 @@ describe('redactSecretFieldsInJsonText — its escaped strings scrubbed decoded 
     // Against plain prose read in the same process as well, not a wall clock alone: a loaded
     // runner slows both (review #493 on #1631). What it holds is that these shapes read in time
     // linear in their length, as prose does; a read gone quadratic is thousands of times slower.
+    const plain = PROSE.repeat(Math.ceil(text.length / PROSE.length)).slice(0, text.length);
+    scrubAll(text.slice(0, 1_000));
+    scrubAll(plain.slice(0, 1_000));
+    const took = timed(() => scrubAll(text));
+    expect(took).toBeLessThan(Math.max(1_000, 20 * timed(() => scrubAll(plain))));
+  });
+});
+
+describe('redactSecretFieldsInJsonText — JSON text inside a string, read as JSON in turn (legacy 917)', () => {
+  /** As the callers use it: the field rule and decoded strings, then the value patterns over the
+   *  rest of the text as it is (`scrubResultText`). */
+  const scrubAll = (text: string): Scrubbed<string> => {
+    const fields = redactSecretFieldsInJsonText(text, namesASecretField, scrubSecretValues);
+    const rest = scrubOutsideSpans(fields.value, fields.decodedSpans, scrubSecretValues);
+    return { value: rest.value, redactedValues: fields.redactedValues + rest.redactedValues };
+  };
+  /** A tool's JSON output with `stdout`, put in a string field of another `levels` times, as a
+   *  tool that returns another tool's output writes it. */
+  const nested = (stdout: string, levels: number): string => {
+    let level: unknown = { stdout, code: 0 };
+    for (let n = 0; n < levels; n += 1) level = { output: JSON.stringify(level), status: 'done' };
+    return JSON.stringify(level);
+  };
+  const BASIC = Buffer.from(`app:${FAKE}`).toString('base64');
+  const LINES: readonly [string, string, string][] = [
+    ['an env line', `PGPASSWORD=${FAKE}`, `PGPASSWORD=${REDACTED}`],
+    ['a Bearer credential', `Bearer ${FAKE}`, `Bearer ${REDACTED}`],
+    ['a Basic credential', `Basic ${BASIC}`, `Basic ${REDACTED}`],
+    ['a --password flag', `psql --password ${FAKE}`, `psql --password ${REDACTED}`],
+    ['a YAML key', `password: ${FAKE}`, `password: ${REDACTED}`],
+    ['a quoted value', `API_TOKEN="${FAKE}"`, `API_TOKEN="${REDACTED}"`],
+  ];
+  const output = (line: string) => `HOME=/workspace\n${line}\nnext line\ndone`;
+
+  // Read once decoded only, the string still holds `…\nBearer …` with its escape: the `n` reads as
+  // the end of a word and the line passes the value patterns by; an env line read to the end of
+  // that string took the lines after it.
+  it.each(
+    LINES.flatMap(([label, line, hidden]) =>
+      [1, 2, 3].map((levels) => [label, levels, line, hidden] as const),
+    ),
+  )(
+    'hides %s in output encoded %i more times, and only that value',
+    (_label, levels, line, hidden) => {
+      expect(scrubAll(nested(output(line), levels))).toEqual({
+        value: nested(output(hidden), levels),
+        redactedValues: 1,
+      });
+    },
+  );
+
+  // The key rule, the decoded strings and the value patterns each read the inner text as they read
+  // a tool's JSON result itself: what is hidden is the same, written back as JSON.stringify does.
+  it('reads the JSON text inside a string as it reads that text given alone', () => {
+    const inners = [
+      { user: 'svc', credentials: { pass: FAKE, pin: 1234 }, note: 'kept' },
+      { user: 'svc', password: FAKE, pin: 1234, note: 'kept\nx' },
+      [{ stdout: `ok\nBearer ${FAKE}\nnext` }, { headers: { authorization: `Basic ${BASIC}` } }],
+    ];
+    for (const inner of inners) {
+      for (const indent of [undefined, 2]) {
+        const alone = scrubAll(JSON.stringify(inner, null, indent));
+        expect(alone.value).not.toContain(FAKE);
+        expect(scrubAll(JSON.stringify({ output: JSON.stringify(inner, null, indent) }))).toEqual({
+          value: JSON.stringify({ output: alone.value }),
+          redactedValues: alone.redactedValues,
+        });
+      }
+    }
+  });
+
+  it('reads the strings of each level once: a second pass changes nothing, and counts nothing', () => {
+    for (const [, line] of LINES) {
+      for (const levels of [1, 3]) {
+        const once = scrubAll(nested(output(line), levels));
+        expect(scrubAll(once.value)).toEqual({ value: once.value, redactedValues: 0 });
+      }
+    }
+  });
+
+  it('reads a string that starts as JSON but is not as one string, as before', () => {
+    for (const stdout of [`{oops\nBearer ${FAKE}`, `[1, 2\nPGPASSWORD=${FAKE}\nnext line`]) {
+      const text = JSON.stringify({ stdout });
+      const read = scrubAll(text);
+      expect(read.value).not.toContain(FAKE);
+      expect(JSON.parse(read.value).stdout).toBe(scrubSecretValues(stdout).value);
+    }
+  });
+
+  it(`reads JSON text ${MAX_ENCODED_JSON_DEPTH} strings deep, and a string deeper as one string`, () => {
+    const seen = (levels: number): string[] => {
+      const read: string[] = [];
+      redactSecretFieldsInJsonText(
+        nested(output(`Bearer ${FAKE}`), levels),
+        namesASecretField,
+        (part) => {
+          read.push(part);
+          return scrubSecretValues(part);
+        },
+      );
+      return read;
+    };
+    // At the cap the output is still read as JSON: its `stdout` reaches scrubValue decoded.
+    expect(seen(MAX_ENCODED_JSON_DEPTH)).toContain(output(`Bearer ${FAKE}`));
+    // One level more, the output's JSON text is handed over as one string, as every string was
+    // before legacy 917: the read stays bounded however deep the text nests.
+    const deeper = seen(MAX_ENCODED_JSON_DEPTH + 1);
+    expect(deeper).not.toContain(output(`Bearer ${FAKE}`));
+    expect(deeper.some((part) => part.startsWith('{"stdout":'))).toBe(true);
+  });
+
+  it.each([
+    ['one string nested six deep', () => nested(`\nPGPASSWORD=x${'\\n"y" '.repeat(1_500)}`, 6)],
+    [
+      'many strings that are JSON text',
+      () => `[${`"{\\"a\\":\\"\\\\nPGPASSWORD=x\\"}",`.repeat(6_000)}"y"]`,
+    ],
+    [
+      'many strings that start as JSON and are not',
+      () => `[${'"{\\nPGPASSWORD=x",'.repeat(10_000)}"y"]`,
+    ],
+  ])('%s within 1 s, or within 20 times plain prose of its length', (_name, make) => {
+    const text = make();
+    expect(text.length).toBeGreaterThan(150_000);
     const plain = PROSE.repeat(Math.ceil(text.length / PROSE.length)).slice(0, text.length);
     scrubAll(text.slice(0, 1_000));
     scrubAll(plain.slice(0, 1_000));
