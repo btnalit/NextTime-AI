@@ -78,9 +78,11 @@ export function _resetChatPushEventsForTests(): void {
 // import, not two near-identical ones).
 // -------------------------------------------------------------------------------------------
 
+// CB7 (C-007): `notification.created` rides the same bus — a notification is one person's, so it is
+// principal-scoped like the three above (`application/linkage/notifications.ts` publishes it).
 export type PrincipalPushEvent = Extract<
   PlatformEvent,
-  { type: 'action.pending' | 'action.updated' | 'task.updated' }
+  { type: 'action.pending' | 'action.updated' | 'task.updated' | 'notification.created' }
 >;
 
 export type PrincipalPushListener = (event: PrincipalPushEvent) => void;
