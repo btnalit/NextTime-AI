@@ -6,27 +6,22 @@ import type { Translate } from './i18n.js';
  * workspace role change gets, and what it gives or takes away, in the reader's words.
  *
  * Roles are not a line: an owner holds everything; an operator (approvals) and a builder (the
- * catalog) each add their own part to a member's; an auditor only reads (`roleSatisfiesMinRole`
- * in `@nexttime/shared`). The rank below is that lattice flattened — operator and builder share a
- * rank, so moving between them is sideways.
+ * catalog) each add their own part to a member's; an auditor only reads, but reads the whole
+ * workspace's audit trail (`roleSatisfiesMinRole` in `@nexttime/shared`). So the tier follows what
+ * the change gives, not a rank (#1670 review, credentials seat):
  *
  * - A service credential made owner: `irreversible`, as when one is created as owner (the key can
  *   then do everything an owner can).
- * - Any other move up a rank: `medium`, listing what the person gains.
+ * - Any change that gives the person something they could not do before (`roleGains` is not
+ *   empty — a move up, operator ↔ builder, anyone but an owner made auditor): `medium`, listing
+ *   what they gain and lose.
  * - The reader changing their own role (only an owner edits roles, so it is always a step down):
  *   `medium`, listing what they lose — they cannot change it back themselves.
- * - Everything else (a step down, sideways): saved straight away, with an undo in the toast.
+ * - Everything else (only taking powers away): saved straight away, with an undo in the toast —
+ *   unless undoing it would itself be `irreversible` (`PrincipalDetail`).
  */
 
 export type RoleChangeTier = 'direct' | 'medium' | 'irreversible';
-
-const ROLE_RANK: Readonly<Record<Role, number>> = {
-  auditor: 0,
-  member: 1,
-  operator: 2,
-  builder: 2,
-  owner: 3,
-};
 
 export function roleChangeTier(
   kind: string,
@@ -36,7 +31,7 @@ export function roleChangeTier(
 ): RoleChangeTier {
   if (from === to) return 'direct';
   if (kind === 'service' && to === 'owner') return 'irreversible';
-  if (ROLE_RANK[to] > ROLE_RANK[from]) return 'medium';
+  if (gainedPowers(from, to).length > 0) return 'medium';
   if (isSelf) return 'medium';
   return 'direct';
 }
@@ -71,32 +66,42 @@ const POWERS: readonly Power[] = [
     en: 'Approve or reject action requests',
   },
   {
-    roles: ['operator'],
+    // The owner sees them too (it changes them): without it here, every change an owner makes
+    // to someone else's role would "gain" this line and ask first.
+    roles: ['owner', 'operator'],
     zh: '查看授权、策略和配额',
     en: 'See grants, policies and quotas',
   },
   {
     roles: ['owner', 'builder'],
-    zh: '在能力目录里提议、发布和下线 Operation、Skill、流程与 Worker 定义',
-    en: 'Propose, publish and deprecate Operations, Skills, procedures and Workers in the catalog',
+    zh: '在能力目录里提议、发布和下线 Operation、Worker、Skill 与流程定义',
+    en: 'Propose, publish and deprecate Operations, Workers, Skills and procedures in the catalog',
+  },
+  {
+    roles: ['owner', 'auditor'],
+    zh: '查看整个工作区的审计记录，导出溯源，回放过程（只读）',
+    en: 'Read the whole workspace’s audit trail, export provenance, replay runs (read-only)',
   },
   {
     roles: ['owner', 'operator', 'builder', 'member'],
-    zh: '和自己的智能体对话，用已授权的系统，申请接入新系统',
-    en: 'Chat with their own agent, use the systems granted to them, request a new connection',
+    zh: '用已授权的系统，申请接入新系统',
+    en: 'Use the systems granted to them, request a new connection',
+  },
+  {
+    // An auditor keeps a chat with its own agent, which reaches no system (`roles.ts` D-07).
+    roles: ['owner', 'operator', 'builder', 'member', 'auditor'],
+    zh: '和自己的智能体对话',
+    en: 'Chat with their own agent',
   },
 ];
 
-function powersOf(role: Role): ReadonlySet<Power> {
-  return new Set(POWERS.filter((power) => power.roles.includes(role)));
+function gainedPowers(from: Role, to: Role): readonly Power[] {
+  return POWERS.filter((power) => power.roles.includes(to) && !power.roles.includes(from));
 }
 
 /** What `to` can do that `from` could not, one line each. */
 export function roleGains(from: Role, to: Role, t: Translate): readonly string[] {
-  const had = powersOf(from);
-  return POWERS.filter((power) => power.roles.includes(to) && !had.has(power)).map((power) =>
-    t(power.zh, power.en),
-  );
+  return gainedPowers(from, to).map((power) => t(power.zh, power.en));
 }
 
 /** What `from` could do that `to` cannot, one line each. */

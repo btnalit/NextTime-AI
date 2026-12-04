@@ -147,7 +147,7 @@ const PURGE_COUNT_LABELS = {
   agentProfiles: { zh: '智能体配置', en: 'Agent profiles' },
   capabilityGrants: { zh: '授权', en: 'Grants' },
   // S11 P1 (migrations/governance/0025): what each module install / upgrade changed — the names
-  // 能力目录 · 安装历史 uses (one 安装记录 per install or upgrade, its 改动项 under it).
+  // 能力包 · 安装历史 uses (one 安装记录 per install or upgrade, its 改动项 under it).
   changeItems: { zh: '安装记录里的改动项', en: 'Install record changes' },
   changeSegments: { zh: '安装记录', en: 'Install records' },
   // S11 AA3b (migrations/governance/0032): what an admin agent proposed from a trial workspace —
@@ -189,6 +189,10 @@ const PURGE_COUNT_LABELS = {
   procedures: { zh: '流程', en: 'Procedures' },
   quotas: { zh: '配额', en: 'Quotas' },
   skills: { zh: 'Skill', en: 'Skills' },
+  // C-006 TR2 (migrations/goal/0021): scheduled tasks, their revisions and runs.
+  triggerRevisions: { zh: '定时任务的版本', en: 'Scheduled task revisions' },
+  triggerRuns: { zh: '定时任务的运行记录', en: 'Scheduled task runs' },
+  triggers: { zh: '定时任务', en: 'Scheduled tasks' },
   turnOutcomes: { zh: '对话结果标记', en: 'Turn outcomes' },
   turnProcedureClaims: { zh: '流程使用记录', en: 'Procedure usage records' },
   workerDefinitionDerivations: { zh: 'Worker 定义的来历', en: 'Worker definition origins' },

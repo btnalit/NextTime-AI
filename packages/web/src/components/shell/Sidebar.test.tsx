@@ -27,43 +27,6 @@ function openUserMenu(name?: string): void {
 }
 
 describe('Sidebar', () => {
-  it('S11 AA4e: 能力目录 carries how many admin proposals wait for the owner, none when there are none', () => {
-    render(
-      <Sidebar
-        active="chats"
-        pendingCount={null}
-        adminProposalCount={3}
-        wsStatus="connected"
-        workspaceName="Acme"
-        role={KNOWN_OWNER}
-        authMode="apiKey"
-        onLogout={vi.fn()}
-      />,
-    );
-    const badge = screen.getByTestId('nav-catalog-badge');
-    expect(badge.textContent).toBe('3');
-    expect(badge.getAttribute('aria-label')).toBe('3 份管理员提案等你处理');
-    expect(badge.getAttribute('title')).toBe('3 份管理员提案等你处理');
-    expect(screen.getByTestId('nav-catalog').contains(badge)).toBe(true);
-    cleanup();
-    for (const adminProposalCount of [0, null]) {
-      render(
-        <Sidebar
-          active="chats"
-          pendingCount={null}
-          adminProposalCount={adminProposalCount}
-          wsStatus="connected"
-          workspaceName="Acme"
-          role={KNOWN_OWNER}
-          authMode="apiKey"
-          onLogout={vi.fn()}
-        />,
-      );
-      expect(screen.queryByTestId('nav-catalog-badge')).toBeNull();
-      cleanup();
-    }
-  });
-
   it('#541 acceptance: hides a 治理 page the known role cannot load at all (审计 for an operator)', () => {
     render(
       <Sidebar
@@ -135,11 +98,6 @@ describe('Sidebar', () => {
       );
       expect(screen.getByTestId('nav-members')).toBeTruthy();
       expect(screen.getByTestId('nav-audit')).toBeTruthy();
-      const explorerLink = screen.getByTestId('nav-explorer');
-      expect(explorerLink.getAttribute('href')).toBe('/explorer/');
-      // Legacy 612: the label says what it opens.
-      expect(explorerLink.textContent).toMatch(/^打开 Explorer$/);
-      expect(explorerLink.getAttribute('target')).toBe('_blank');
       unmount();
     }
 
@@ -157,45 +115,12 @@ describe('Sidebar', () => {
       );
       expect(screen.queryByTestId('nav-members')).toBeNull();
       expect(screen.queryByTestId('nav-audit')).toBeNull();
-      expect(screen.queryByTestId('nav-explorer')).toBeNull();
       // 对话 is always visible; 我的智能体 and 我的账户 are in 设置 since batch 2.
       expect(screen.getByTestId('nav-chats')).toBeTruthy();
       expect(screen.queryByTestId('nav-agent')).toBeNull();
       expect(screen.queryByTestId('nav-account')).toBeNull();
       unmount();
     }
-  });
-
-  it('S6-C / S6-D: 图谱 is always in 工作; the third-party Explorer link hides once the probe says the bundle is not built', () => {
-    const { unmount } = render(
-      <Sidebar
-        active="chats"
-        pendingCount={null}
-        wsStatus="connected"
-        workspaceName="Acme"
-        role={KNOWN_OWNER}
-        authMode="apiKey"
-        onLogout={vi.fn()}
-        explorerAvailable={false}
-      />,
-    );
-    expect(screen.getByTestId('nav-graph').getAttribute('href')).toBe('#/work/graph');
-    expect(screen.queryByTestId('nav-explorer')).toBeNull();
-    unmount();
-    render(
-      <Sidebar
-        active="chats"
-        pendingCount={null}
-        wsStatus="connected"
-        workspaceName="Acme"
-        role={KNOWN_OWNER}
-        authMode="apiKey"
-        onLogout={vi.fn()}
-        explorerAvailable={null}
-      />,
-    );
-    // Still probing → shown (fail open, same as `true`).
-    expect(screen.getByTestId('nav-explorer').getAttribute('href')).toBe('/explorer/');
   });
 
   it('hides 能力 and 管理 when no workspace is in scope', () => {
@@ -213,7 +138,6 @@ describe('Sidebar', () => {
     );
     expect(screen.queryByTestId('nav-members')).toBeNull();
     expect(screen.queryByTestId('nav-audit')).toBeNull();
-    expect(screen.queryByTestId('nav-explorer')).toBeNull();
     // A group renders only when something under it applies (D9: what a person cannot use is not
     // shown at all).
     expect(screen.queryByTestId('nav-section-capability')).toBeNull();
@@ -254,13 +178,15 @@ describe('Sidebar', () => {
         a.getAttribute('data-testid'),
       );
     expect(linksIn('nav-section-home')).toEqual(['nav-today', 'nav-chats']);
-    expect(linksIn('nav-section-work')).toEqual([
-      'nav-goals',
-      'nav-tasks',
-      'nav-graph',
-      'nav-explorer',
+    // Batch 5: the third-party Explorer is a link in 图谱's header, not a sidebar item.
+    expect(linksIn('nav-section-work')).toEqual(['nav-goals', 'nav-tasks', 'nav-graph']);
+    expect(screen.queryByTestId('nav-explorer')).toBeNull();
+    // Batch 4b: 能力包 is its own item between the definitions and their evaluation.
+    expect(linksIn('nav-section-capability')).toEqual([
+      'nav-catalog',
+      'nav-packs',
+      'nav-evaluation',
     ]);
-    expect(linksIn('nav-section-capability')).toEqual(['nav-catalog', 'nav-evaluation']);
     expect(linksIn('nav-section-manage')).toEqual([
       'nav-members',
       'nav-systems',
@@ -1004,6 +930,25 @@ describe('MobileTopBar', () => {
       />,
     );
     expect(document.querySelector('.mobile-topbar-sub')?.textContent).toBe('NextTime AI · 所有者');
+  });
+
+  // #1662 review P2-2: on a platform page the narrow bar names the platform scope, as the wide
+  // sidebar's header does, not the workspace the admin came from.
+  it('says 平台管理 · 全平台 on a platform page', () => {
+    render(
+      <MobileTopBar
+        pageTitle="概览"
+        workspaceName="Acme"
+        role={KNOWN_OWNER}
+        wsStatus="connected"
+        onOpenMenu={vi.fn()}
+        showBell={false}
+        onPlatform
+      />,
+    );
+    expect(document.querySelector('.mobile-topbar-sub')?.textContent).toBe(
+      'NextTime AI · 平台管理 · 全平台',
+    );
   });
 
   it('falls back to the inferred-role label when the role is not yet known', () => {

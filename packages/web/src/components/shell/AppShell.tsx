@@ -11,7 +11,6 @@ import { useWsStatus } from '../../hooks/useWsStatus.js';
 import type { WireMembership, WireUser } from '../../lib/auth-api.js';
 import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
 import { keepDraftsOf } from '../../lib/drafts.js';
-import { useExplorerAvailable } from '../../lib/explorer-probe.js';
 import type { WorkspaceInfo } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
 import { workspaceNameWithPurpose } from '../../lib/labels.js';
@@ -19,6 +18,7 @@ import { breadcrumbFor, navItemOf, surfaceOf } from '../../lib/nav.js';
 import { rememberWorkspace } from '../../lib/recent-workspaces.js';
 import { roleMayOpen } from '../../lib/route-access.js';
 import { type NavSection, hrefs } from '../../lib/router.js';
+import { loadSidebarCollapsed, saveSidebarCollapsed } from '../../lib/shortcuts.js';
 import { useToast } from '../kit/toast.js';
 import { MobileTopBar, NavDrawer, Sidebar, scopedWorkspacePurpose } from './Sidebar.js';
 import { ShellActionsProvider } from './shell-actions.js';
@@ -26,9 +26,11 @@ import { useKernelVersion } from './useKernelVersion.js';
 import { useNarrowViewport } from './useNarrowViewport.js';
 import { useShellCommands } from './useShellCommands.js';
 
-/** ≤960px: `MobileTopBar` + `NavDrawer` replace `Sidebar` (S8 W1-A3, audit S2). Above it nothing
- *  changes — the icon rail in the (960px, 1100px] range is `Sidebar`'s own CSS, untouched here. */
+/** ≤960px: `MobileTopBar` + `NavDrawer` replace `Sidebar` (S8 W1-A3, audit S2). Above it the
+ *  sidebar is full or the icon rail: `data-rail` on `.shell` and `.sidebar` (styles/shell.css). */
 const NARROW_BREAKPOINT_PX = 960;
+/** At or below this width the sidebar is the icon rail whatever the reader chose (no room). */
+const RAIL_BREAKPOINT_PX = 1100;
 
 export interface AppShellProps {
   readonly active: NavSection;
@@ -92,9 +94,6 @@ export function AppShell({
     if (authMode === 'apiKey' && principalId !== null) keepDraftsOf([principalId]);
   }, [authMode, principalId]);
   const kernelVersion = useKernelVersion(http, platformRole === 'admin');
-  // S6-C (§5.7): hide the third-party Explorer link while caddy serves the "bundle not built"
-  // placeholder; the native 图谱 page is always there.
-  const explorerAvailable = useExplorerAvailable();
   // A second read of the same key as `useWorkspaceIdentity`'s `get_workspace` — served warm from
   // hooks/useCapability's per-caller cache while it refreshes, so the footer never flashes, but
   // still one extra request per shell mount. `caller.displayName` is the apiKey session's only
@@ -108,6 +107,19 @@ export function AppShell({
       : null;
   const t = useT();
   const isNarrow = useNarrowViewport(NARROW_BREAKPOINT_PX);
+  // Batch 6 (D8): above 1100px the reader can collapse the sidebar to the icon rail (⌘\, the
+  // button at its top, ⌘K) and the choice is kept in this browser; (960px, 1100px] is always the
+  // rail and ≤960px the drawer, so there it cannot be toggled.
+  const forcedRail = useNarrowViewport(RAIL_BREAKPOINT_PX);
+  const [collapsed, setCollapsed] = useState(loadSidebarCollapsed);
+  const toggleSidebar = useCallback(() => {
+    setCollapsed((current) => {
+      saveSidebarCollapsed(!current);
+      return !current;
+    });
+  }, []);
+  const rail = !isNarrow && (forcedRail || collapsed);
+  const canToggleSidebar = !isNarrow && !forcedRail;
   const [drawerOpen, setDrawerOpen] = useState(false);
   // Closes the drawer on navigation (kit/sheet's own doc comment on `NavDrawer`) when `active`
   // changes; a click on the current section's own link changes nothing here, so `NavDrawer` also
@@ -178,12 +190,11 @@ export function AppShell({
     onSwitchWorkspace: onSwitchWorkspace !== undefined ? switchTo : undefined,
     isAdmin,
     onPlatform: isAdmin && surfaceOf(active) === 'platform',
+    sidebar: canToggleSidebar ? { collapsed, toggle: toggleSidebar } : null,
   });
   const sidebarProps = {
     active,
     pendingCount,
-    // The admin proposals are counted on 待我审批 now (batch 3), not on 能力目录.
-    adminProposalCount: null,
     wsStatus,
     workspaceName,
     role,
@@ -194,7 +205,6 @@ export function AppShell({
     onSwitchWorkspace: onSwitchWorkspace !== undefined ? switchTo : undefined,
     switchingWorkspace,
     platformRole,
-    explorerAvailable,
     kernelVersion,
     currentUser,
     settingsReturn,
@@ -202,7 +212,7 @@ export function AppShell({
   return (
     <DecisionsProvider value={decisions}>
       <ShellActionsProvider value={shell.actions}>
-        <div className="shell">
+        <div className="shell" data-rail={rail || undefined}>
           {isNarrow ? (
             <MobileTopBar
               pageTitle={pageTitle}
@@ -212,9 +222,14 @@ export function AppShell({
               wsStatus={wsStatus}
               onOpenMenu={() => setDrawerOpen(true)}
               showBell={surfaceOf(active) === 'workspace'}
+              onPlatform={isAdmin && surfaceOf(active) === 'platform'}
             />
           ) : (
-            <Sidebar {...sidebarProps} />
+            <Sidebar
+              {...sidebarProps}
+              rail={rail}
+              onToggleRail={canToggleSidebar ? toggleSidebar : undefined}
+            />
           )}
           <main className="main">
             <AdminProposalCountProvider value={adminProposalCount}>

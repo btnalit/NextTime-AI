@@ -84,7 +84,8 @@ export function isEmptyEntry(entry: AuditEntry): boolean {
  * `plan_revision`, `step_run` (`application/goal`, written since GO1); S10 E3-1a: `eval_suite`
  * (`eval-handlers.ts`); E3-1b: `eval_case` (`get_eval_case`); E3-2a: `eval_run` (a run's start
  * and reads, and each trial's end); E3-2b: `draft_evaluation` (its start, stages, verdict, reads
- * and cancel); E3-2c: `eval_seal_hold` (a pause's opening and release).
+ * and cancel); E3-2c: `eval_seal_hold` (a pause's opening and release); C-006 TR2: `trigger` (a
+ * scheduled task's reads and changes, `application/trigger`).
  */
 export const AUDIT_RESOURCE_TYPES = [
   'action_request',
@@ -122,6 +123,7 @@ export const AUDIT_RESOURCE_TYPES = [
   'source',
   'step_run',
   'task',
+  'trigger',
   'worker_definition',
   'worker_run',
   'workspace',
@@ -232,6 +234,14 @@ export const AUDIT_LIFECYCLE_ACTIONS = [
   'step_run.skip',
   'plan_revision.accept',
   'plan_revision.reject',
+  // C-006 TR2: a person's changes to a scheduled task (`application/trigger/service.ts`).
+  'trigger.create',
+  'trigger.revise',
+  'trigger.pause',
+  'trigger.hold',
+  'trigger.release_hold',
+  'trigger.resume',
+  'trigger.delete',
   // S11 GO8b: a person approving one trial of a step's draft Skills (`trial-approvals.ts`).
   'step_trial.approve',
   // S11 GO9a: the goal planner — the requester's leave, its rounds, what it proposed
@@ -439,7 +449,7 @@ function resourceRoute(
 ): string | undefined {
   if (!resourceId) return undefined;
   switch (resourceType) {
-    // S11 P1-B: an install record opens in 能力目录 · 安装历史; one of its changes opens the record
+    // S11 P1-B: an install record opens in 能力包 · 安装历史; one of its changes opens the record
     // it belongs to (the row's payload names it).
     case 'change_segment':
       return hrefs.catalog('changes', resourceId);

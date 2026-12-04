@@ -125,6 +125,97 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint: 'Marks some of your notifications, or all up to one, as read.',
   },
 
+  // Capabilities — scheduled tasks (C-006: a person's Trigger, its revisions and its runs)
+  list_triggers: {
+    zh: '查看定时任务',
+    en: 'List scheduled tasks',
+    zhHint: '列出定时任务：操作员和所有者看全部，其他人只看自己的。',
+    enHint: 'Lists scheduled tasks: operators and owners see all, others their own.',
+  },
+  get_trigger: {
+    zh: '查看定时任务详情',
+    en: 'View scheduled task',
+    zhHint: '读一个定时任务和它的每一版修订。',
+    enHint: 'Reads one scheduled task and every revision of it.',
+  },
+  list_trigger_runs: {
+    zh: '查看定时任务的运行记录',
+    en: 'List scheduled task runs',
+    zhHint: '列出一个定时任务每次到点或手动运行的结果，跳过的也在内。',
+    enHint: 'Lists each time a scheduled task came due or was run, skipped ones included.',
+  },
+  preview_trigger_schedule: {
+    zh: '预览运行时间',
+    en: 'Preview run times',
+    zhHint: '由平台算出一个时间安排接下来的几次运行时刻。',
+    enHint: 'Has the platform compute the next times a schedule fires.',
+  },
+  create_trigger: {
+    zh: '新建定时任务',
+    en: 'Create scheduled task',
+    zhHint: '到点以自己的名义、在预算内发起目标。',
+    enHint: 'Starts a goal in your name, within a budget, at the times you set.',
+  },
+  update_trigger: {
+    zh: '修改定时任务',
+    en: 'Edit scheduled task',
+    zhHint: '改自己的定时任务，留下一版新的修订。',
+    enHint: 'Changes your scheduled task as a new revision.',
+  },
+  pause_trigger: {
+    zh: '暂停定时任务',
+    en: 'Pause scheduled task',
+    zhHint: '它不再到点发起，直到创建人恢复；所有者暂停别人的会锁定，解除后创建人才能恢复。',
+    enHint:
+      'Stops it firing until its creator resumes it; an owner pausing someone else’s locks it until an owner lifts the lock.',
+  },
+  resume_trigger: {
+    zh: '恢复定时任务',
+    en: 'Resume scheduled task',
+    zhHint: '创建人让暂停的定时任务从下一次到点起恢复运行；被所有者锁定的要先解除。',
+    enHint:
+      'Its creator makes a paused scheduled task fire again from its next time; a locked one needs the lock lifted first.',
+  },
+  release_trigger_hold: {
+    zh: '解除定时任务锁定',
+    en: 'Lift scheduled task lock',
+    zhHint: '工作区所有者解除对定时任务的锁定；它仍是暂停状态，由创建人决定是否恢复。',
+    enHint:
+      'The workspace owner lifts the lock on a scheduled task; it stays paused for its creator to resume.',
+  },
+  delete_trigger: {
+    zh: '删除定时任务',
+    en: 'Delete scheduled task',
+    zhHint: '它不再运行；已有的运行记录、目标和审计都保留。',
+    enHint: 'It never runs again; its runs, goals and audit stay.',
+  },
+  run_trigger_now: {
+    zh: '立即运行定时任务',
+    en: 'Run scheduled task now',
+    zhHint: '在时间安排之外运行一次，和到点时一样先过各项检查（预算、上一次是否还在跑等）。',
+    enHint:
+      'Runs it once outside its schedule, through the same checks as a scheduled run (budget, whether the last one is still running).',
+  },
+  propose_trigger: {
+    zh: '提议定时任务',
+    en: 'Propose scheduled task',
+    zhHint: '入口智能体替人提出定时任务或修改，本人确认后才生效。',
+    enHint:
+      'The entry agent proposes a scheduled task or a change; it takes effect only once its person confirms it.',
+  },
+  confirm_trigger: {
+    zh: '确认定时任务提议',
+    en: 'Confirm scheduled task proposal',
+    zhHint: '本人确认入口智能体替自己提出的定时任务或修改。',
+    enHint: 'Confirms a scheduled task or change your entry agent proposed for you.',
+  },
+  reject_trigger: {
+    zh: '拒绝定时任务提议',
+    en: 'Reject scheduled task proposal',
+    zhHint: '本人拒绝入口智能体替自己提出的定时任务或修改。',
+    enHint: 'Turns down a scheduled task or change your entry agent proposed for you.',
+  },
+
   // -----------------------------------------------------------------------------------------
   // Capabilities — ontology
   // -----------------------------------------------------------------------------------------
@@ -1932,7 +2023,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '把已安装的模块直接升到最新版本。',
     enHint: 'Advances an installed module straight to its latest version.',
   },
-  // S11 P1-C: 能力目录 · 能力包 (a module is a pack with one ontology part).
+  // S11 P1-C: 能力包 · 可安装 (a module is a pack with one ontology part).
   list_packs: {
     zh: '查看能力包',
     en: 'List packs',
@@ -1955,7 +2046,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint:
       "Installs the pack's latest version into this workspace as reviewed, leaving an install record.",
   },
-  // S11 P1-B: 能力目录 · 安装历史.
+  // S11 P1-B: 能力包 · 安装历史.
   list_change_segments: {
     zh: '查看安装历史',
     en: 'List install history',
@@ -2196,15 +2287,15 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '写入的关系不符合本体约束，被拒绝或告警。',
     enHint: 'A link write did not fit the ontology; it was refused or flagged.',
   },
-  // UX acceptance of #650 (P3-1/P3-2): named as 能力目录 · 安装历史 names them — each pack install
+  // UX acceptance of #650 (P3-1/P3-2): named as 能力包 · 安装历史 names them — each pack install
   // or upgrade is one 安装记录, each thing it changed one 改动项.
   'change_item.apply': {
     zh: '改动项已写入',
     en: 'Change written',
     zhHint:
-      '安装或升级能力包时，安装记录里的一项改动已写入（如发布的本体版本），记下来源、前后版本和确认人。在「能力目录 · 安装历史」里查看。',
+      '安装或升级能力包时，安装记录里的一项改动已写入（如发布的本体版本），记下来源、前后版本和确认人。在「能力包 · 安装历史」里查看。',
     enHint:
-      'A change of an install record was written when a pack was installed or upgraded (such as the ontology version it published), with its source, before / after and who confirmed it. See Catalog · Install history.',
+      'A change of an install record was written when a pack was installed or upgraded (such as the ontology version it published), with its source, before / after and who confirmed it. See Packs · Install history.',
   },
   'change_item.roll_back': {
     zh: '改动项已撤销',
@@ -2259,6 +2350,51 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     en: 'Goal resumed',
     zhHint: '请求人让暂停的目标继续推进。',
     enHint: 'The requester resumed the paused goal.',
+  },
+  // C-006 TR2: a person's changes to a scheduled task (`application/trigger/service.ts`).
+  'trigger.create': {
+    zh: '定时任务已创建',
+    en: 'Scheduled task created',
+    zhHint: '创建人建了定时任务，立即生效，第 1 版由本人确认。',
+    enHint: 'Its creator made a scheduled task, active at once; revision 1 confirmed by them.',
+  },
+  'trigger.revise': {
+    zh: '定时任务已修改',
+    en: 'Scheduled task revised',
+    zhHint: '创建人改了定时任务，生成新的一版，已在跑的不受影响。',
+    enHint:
+      'Its creator changed the scheduled task: a new revision; a run already started keeps its own.',
+  },
+  'trigger.pause': {
+    zh: '定时任务已暂停',
+    en: 'Scheduled task paused',
+    zhHint: '定时任务暂停，不再按时启动；所有者暂停别人的即锁定。',
+    enHint: 'The scheduled task stopped firing; an owner pausing someone else’s holds it.',
+  },
+  'trigger.hold': {
+    zh: '定时任务已锁定',
+    en: 'Scheduled task held',
+    zhHint: '工作区所有者锁定了已暂停的定时任务，创建人要等解除后才能恢复。',
+    enHint:
+      'A workspace owner held a paused scheduled task; its creator can resume it once the hold is lifted.',
+  },
+  'trigger.release_hold': {
+    zh: '定时任务已解除锁定',
+    en: 'Scheduled task hold lifted',
+    zhHint: '所有者解除了锁定，定时任务仍暂停，等创建人决定。',
+    enHint: 'An owner lifted the hold; the scheduled task stays paused for its creator to decide.',
+  },
+  'trigger.resume': {
+    zh: '定时任务已恢复',
+    en: 'Scheduled task resumed',
+    zhHint: '创建人恢复了暂停的定时任务，从下一个时间点起按时启动。',
+    enHint: 'Its creator resumed the paused scheduled task; it fires from its next time.',
+  },
+  'trigger.delete': {
+    zh: '定时任务已删除',
+    en: 'Scheduled task deleted',
+    zhHint: '定时任务删除，不再启动；运行记录、目标和审计都保留。',
+    enHint: 'The scheduled task will never fire again; its runs, goals and audit stay.',
   },
   'goal_run.revise': {
     zh: '目标计划已修订',

@@ -241,12 +241,14 @@ function WaitingOnYou() {
   );
 }
 
-/** How the person's own goals stand: one status strip, each status opening 目标. */
+/** How the person's own goals stand: one status strip, each status opening 目标. Only for a role
+ *  that can confirm a goal: an auditor reads goals but never has one of its own to confirm (D9, and
+ *  the empty state's next step — ask in a chat, then confirm — would be a dead end for it). */
 function MyGoals({ http }: { readonly http: CapabilityCaller }) {
   const t = useT();
   const { principalId } = useWorkspaceIdentity(http);
   const can = useRoleCan(http);
-  const reads = principalId !== null && can('list_goals') === true;
+  const reads = principalId !== null && can('list_goals') === true && can('confirm_goal') === true;
   const goals = useCapability<{ items: readonly GoalRunWire[]; nextCursor?: string | null }>(
     http,
     'list_goals',

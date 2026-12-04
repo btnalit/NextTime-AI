@@ -119,6 +119,24 @@ export function verdictCovers(verdictHead, commits, isBaseMerge) {
   return at >= 0 && commits.slice(at + 1).every((c) => isBaseMerge(c));
 }
 
+/**
+ * A pull request's own commits, oldest first, as `[{ sha, parents }]`, from GitHub's compare of
+ * `base...head` read page by page (`getJson(path)` reads `repos/<slug>/<path>`), with the count
+ * compare reports. Given the pull request's `base.sha`, the list is the one `pulls/<n>/commits`
+ * gives, in the same order. Not `pulls/<n>/commits`: it stops at 250 commits (GitHub's documented cap), and
+ * verdictCovers given a list cut short would pass every commit past the cut (legacy 1018). The
+ * caller still compares the length with the pull request's own count and fails on a difference.
+ */
+export function compareCommits(getJson, base, head) {
+  const all = [];
+  for (let page = 1; ; page++) {
+    const r = getJson(`compare/${base}...${head}?per_page=100&page=${page}`);
+    const batch = r.commits ?? [];
+    all.push(...batch.map((c) => ({ sha: c.sha, parents: c.parents.map((p) => p.sha) })));
+    if (batch.length < 100 || all.length >= r.total_commits) return { commits: all, total: r.total_commits };
+  }
+}
+
 // This script and what it imports: a gate run from a PR branch would be the PR's own gate.
 export const GATE_SOURCES = ['scripts/pr-gate.mjs', 'scripts/review-route.mjs', 'scripts/guards/loop-ledger.mjs', 'scripts/guards/staging-paths.mjs'];
 
@@ -149,15 +167,29 @@ export function gateSourceCheck(drift, baseRef) {
  * (loop-health).
  */
 export function baseMergeTester(compare, baseRef) {
-  return (c) => {
+  // verdictCovers runs once per seat over the same commits, and a stack's merges share their
+  // second parents: each compare and each commit's answer is asked for once (legacy 1019).
+  const compared = new Map();
+  const cached = (a, b) => {
+    const key = `${a}...${b}`;
+    if (!compared.has(key)) compared.set(key, compare(a, b));
+    return compared.get(key);
+  };
+  const answers = new Map();
+  const test = (c) => {
     if (c.parents.length !== 2) return false;
     const [mine, theirs] = c.parents;
-    if (compare(baseRef, theirs).ahead_by !== 0) return false;
+    if (cached(baseRef, theirs).ahead_by !== 0) return false;
     const names = (r) => (r.files ?? []).map((f) => f.filename);
     return (
-      bringsOnly(names(compare(mine, c.sha)), names(compare(mine, theirs))) &&
-      bringsOnly(names(compare(theirs, c.sha)), names(compare(theirs, mine)))
+      bringsOnly(names(cached(mine, c.sha)), names(cached(mine, theirs))) &&
+      bringsOnly(names(cached(theirs, c.sha)), names(cached(theirs, mine)))
     );
+  };
+  return (c) => {
+    const key = `${c.sha} ${c.parents.join(' ')}`;
+    if (!answers.has(key)) answers.set(key, test(c));
+    return answers.get(key);
   };
 }
 
@@ -185,12 +217,16 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, c
   const verdicts = latestVerdicts(comments, (seat, entry) => countsFor(seat, entry, delegable));
   const uncounted = latestVerdicts(comments);
   const missing = [];
+  // Every verdict is checked against the commits after it; one the gate did not read is never
+  // passed by default.
+  const unread = typeof pr.commits === 'number' && commits.length !== pr.commits;
   for (const seat of routed.seats) {
     const v = verdicts.get(seat);
     if (!v && uncounted.has(seat)) {
       missing.push(`${seat}: no verdict by the repository owner — a collaborator's line counts only for ${delegable.join(', ') || 'no seat'} (dev-loop §2.1)`);
     } else if (!v) missing.push(`${seat}: no verdict`);
     else if (v.verdict !== 'pass') missing.push(`${seat}: ${v.verdict}`);
+    else if (unread) missing.push(`${seat}: the gate read ${commits.length} of the pull request's ${pr.commits} commits, so it cannot check what came after ${v.head}`);
     else if (!verdictCovers(v.head, commits, isBaseMerge)) {
       missing.push(`${seat}: passed ${v.head}, but the head ${pr.head.sha.slice(0, 8)} has later changes`);
     }
@@ -268,7 +304,9 @@ function main() {
       runs,
       behindBy,
       files: pullFiles(slug, number),
-      commits: pages(`repos/${slug}/pulls/${number}/commits`).map((c) => ({ sha: c.sha, parents: c.parents.map((p) => p.sha) })),
+      // Against `base.sha`, the base GitHub counts the PR's commits from (`pr.commits`), not the
+      // branch's tip: the two lists then agree commit for commit, and a behind PR fails up-to-date.
+      commits: compareCommits((path) => JSON.parse(gh(`repos/${slug}/${path}`)), pr.base.sha, pr.head.sha).commits,
       // Asked only for commits pushed after a verdict. The second parent is on the base branch
       // when the base is not behind it.
       isBaseMerge: baseMergeTester((a, b) => JSON.parse(gh(`repos/${slug}/compare/${a}...${b}`)), pr.base.ref),

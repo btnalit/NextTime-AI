@@ -10,6 +10,7 @@ import {
   SessionKindSchema,
 } from '../enums.js';
 import { HANDLE_HOLDERS } from '../handle-token.js';
+import { FromTriggerWireSchema } from './trigger.js';
 
 /**
  * wire/governance: ActionRequest / CapabilityGrant / Policy / Quota wire shapes
@@ -176,6 +177,9 @@ export const ActionRequestWireSchema = z
     // (`credential_unavailable`). Absent for a shared-credential gate, a gate that did not answer,
     // any other status, and every read an agent or a Handle makes.
     onBehalfOfAccount: z.enum(['connected', 'not_connected']).optional(),
+    // C-006 (TR1 contract): the scheduled task (Trigger) run whose goal made this request. Absent
+    // on every other request. Set from TR4 on.
+    fromTrigger: FromTriggerWireSchema.optional(),
   })
   .strict();
 export type ActionRequestWire = z.infer<typeof ActionRequestWireSchema>;

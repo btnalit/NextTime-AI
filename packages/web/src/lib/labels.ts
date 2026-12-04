@@ -202,6 +202,7 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Readonly<Record<AuditResourceType, Bili
   source: { zh: '来源', en: 'Source' },
   step_run: { zh: '目标步骤', en: 'Goal step' },
   task: { zh: '任务', en: 'Task' },
+  trigger: { zh: '定时任务', en: 'Scheduled task' },
   worker_definition: { zh: 'Worker 定义', en: 'Worker definition' },
   worker_run: { zh: 'Worker 运行', en: 'Worker run' },
   workspace: { zh: '工作区', en: 'Workspace' },
@@ -303,8 +304,8 @@ const ROLE_DESCRIPTIONS: Readonly<Record<string, BilingualLabel>> = {
     en: 'Sees grants, policies and quotas; works the approval queue (approves or rejects action requests).',
   },
   builder: {
-    zh: '在能力目录里提议、发布和下线 Operation、Skill、流程和 Worker。',
-    en: 'Proposes, publishes and deprecates Operations, Skills, procedures and Workers in the catalog.',
+    zh: '在能力目录里提议、发布和下线 Operation、Worker、Skill 和流程。',
+    en: 'Proposes, publishes and deprecates Operations, Workers, Skills and procedures in the catalog.',
   },
   member: {
     zh: '和自己的智能体对话、用已授权的系统，可以申请接入新系统。',

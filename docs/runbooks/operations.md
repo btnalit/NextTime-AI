@@ -732,8 +732,8 @@ Skill / Worker 文件与跨清单规则）：目录名就是包名和版本号�
 
 - 平台页「模块」（`#/platform/modules`，仅管理员）列出本部署带的模块、装到了几个工作区、哪些工作区有新版可用，
   并设「默认模块」（新建工作区自动装哪些）。
-- 工作区 owner 在「能力目录 → 能力包」页签（`#/govern/catalog/packs`；旧链接 `#/govern/catalog/modules`
-  仍落到这里）安装 / 升级：先在确认框里审阅（`preview_pack_install`：每个本体新增、修改、去掉哪些类型，经过
+- 工作区 owner 在侧栏「能力 → 能力包」的「可安装」页签（`#/govern/catalog/packs`；旧链接
+  `#/govern/catalog/modules` 仍落到这里；控制台重构第 4b 批之前它是「能力目录」的一个页签）安装 / 升级：先在确认框里审阅（`preview_pack_install`：每个本体新增、修改、去掉哪些类型，经过
   哪些版本、有没有不兼容升级，工作区里有多少对象 / 关系用到要去掉的类型），会改变权限边界的项逐项勾选后，
   `install_pack` 带着审阅过的摘要（`reviewedDigest`）安装；审阅之后内容或工作区变了一律不装（409
   `version_changed` / `change_plan_changed`），确认框自动换成现在的样子。每次安装是「安装历史」里的一条
@@ -800,7 +800,7 @@ docker compose up -d kernel   # 无新迁移；等 healthy（§4.1）
 平台页「模块」每行一个「默认安装」勾选框，勾上即调用 `set_default_modules`（立即生效，仅对**之后新建**的
 工作区）——`create_workspace` 在同一事务里以新 owner Principal 把每个默认模块装到它**当前的最新版本**
 （先例见 `create.ts` `seedPlatformMetaOntology` 那段），记成平台代为安装的安装记录。已存在的工作区不受影响，
-也没有批量补装的入口——owner 自己在能力目录里装。
+也没有批量补装的入口——owner 自己在「能力包」里装。
 
 ### 14.3 验证
 
@@ -808,7 +808,7 @@ docker compose up -d kernel   # 无新迁移；等 healthy（§4.1）
 # 1. packs/ 与哈希对得上（本机跑单测，不需要数据库）
 pnpm --filter @nexttime/kernel exec vitest run src/application/packs/registry.test.ts src/application/platform/modules.test.ts
 
-# 2. 控制台：平台页「模块」能看到新版本 + notes + breaking 标记；某工作区「能力目录 → 能力包」里这个包
+# 2. 控制台：平台页「模块」能看到新版本 + notes + breaking 标记；某工作区「能力包 → 可安装」里这个包
 #    显示「有新版」，点「升级到 vN…」：确认框列出经过的版本、每个本体的类型变化；有不兼容升级或「已定制」
 #    会黄字提示，有改变权限边界的项要逐项勾选后才能升级；装好后「查看安装记录」打开安装历史里的这一条
 ```
@@ -1063,7 +1063,7 @@ rm -r .incoming
 `config/packs/` 下的路径写，疑似凭证的值打码），和内核日志里每个原因一行 `{"event":"extra_pack_skipped", ...}`
 （每个进程每个原因只记一次）。改好文件后不用做别的，下次调用就会重新读。
 
-**附加包永远不是模块**：不出现在平台「模块」页，不能设成默认模块，工作区里只在「能力目录 → 能力包」里出现，
+**附加包永远不是模块**：不出现在平台「模块」页，不能设成默认模块，工作区里只在「能力包 → 可安装」里出现，
 `list_packs` 里 `source: "extra"`（自带的是 `"builtin"`）。安装、审阅、安装记录、撤销、核验和自带包完全一样。
 
 **版本规矩和自带包一样**：已经放进去的版本不要改，要改内容就加一个新版本目录（§14.1）。改了已有版本的文件，

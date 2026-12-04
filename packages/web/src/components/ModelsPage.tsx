@@ -21,6 +21,7 @@ import { DataTable, type DataTableColumn } from './kit/data-table.js';
 import { PageHeader } from './kit/page-header.js';
 import { RefChip } from './kit/ref-chip.js';
 import { DashboardCard } from './kit/section.js';
+import { ModelScopeChain } from './models/ModelScopeChain.js';
 import { EmptyState } from './ui/EmptyState.js';
 import { ErrorBanner } from './ui/ErrorBanner.js';
 import { Notice } from './ui/Notice.js';
@@ -423,6 +424,8 @@ export function ModelsPage({ http }: ModelsPageProps) {
           'Models, the workspace policy, quotas, and policy rules.',
         )}
       />
+      {/* Batch 5 (refactor plan §4.5): which models a person can use, and who decides. */}
+      <ModelScopeChain />
 
       <DashboardCard title={t('模型', 'Models')}>
         {models.state.status === 'loading' ? (
@@ -550,8 +553,10 @@ export function ModelsPage({ http }: ModelsPageProps) {
           title={t('策略', 'Policies')}
           actions={
             canSetPolicy ? (
+              // A card's own action: secondary — the page's one primary is the workspace policy's
+              // 保存策略 (visual spec V7; the #1678 review's kit-aware check found two).
               <Button
-                variant="primary"
+                variant="secondary"
                 size="s"
                 onClick={() => setPolicyEditor({ kind: 'new' })}
                 data-testid="policy-new"

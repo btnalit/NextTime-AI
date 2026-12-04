@@ -57,6 +57,7 @@ describe('kit/InfoTip', () => {
 
   it('opens on keyboard focus and closes on blur, keeping focus on the trigger', () => {
     const trigger = renderTip();
+    fireEvent.keyDown(document.body, { key: 'Tab' });
     act(() => {
       trigger.focus();
     });
@@ -66,6 +67,16 @@ describe('kit/InfoTip', () => {
       trigger.blur();
     });
     expect(popup()).toBeNull();
+  });
+
+  it('stays shut when focus did not come from Tab — a dialog focusing it as it opens (#1671 review)', () => {
+    const trigger = renderTip();
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    act(() => {
+      trigger.focus();
+    });
+    expect(popup()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it('pins open on click (the only way in on touch), and a second click closes it', () => {
