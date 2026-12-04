@@ -110,6 +110,22 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   },
 
   // -----------------------------------------------------------------------------------------
+  // Capabilities — notifications (CB7: each person's own, in the bell)
+  // -----------------------------------------------------------------------------------------
+  list_notifications: {
+    zh: '查看通知',
+    en: 'List notifications',
+    zhHint: '列出发给自己的站内通知和未读数。',
+    enHint: 'Lists your own in-app notifications and how many are unread.',
+  },
+  mark_notifications_read: {
+    zh: '标记通知已读',
+    en: 'Mark notifications read',
+    zhHint: '把自己的几条通知，或到某一条为止的全部通知，标为已读。',
+    enHint: 'Marks some of your notifications, or all up to one, as read.',
+  },
+
+  // -----------------------------------------------------------------------------------------
   // Capabilities — ontology
   // -----------------------------------------------------------------------------------------
   publish_ontology_version: {
