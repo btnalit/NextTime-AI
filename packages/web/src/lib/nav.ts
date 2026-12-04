@@ -30,19 +30,37 @@ export interface ExternalNavItem {
   readonly href: string;
 }
 
-export type NavGroupId = 'use' | 'govern' | 'platform';
+/** Which shell a section belongs to (docs/console/refactor-plan-2026-11-28.md §4.1, decision D1):
+ *  the workspace console, or the separate platform-admin shell. */
+export type NavSurface = 'workspace' | 'platform';
+
+export type NavGroupId =
+  | 'work'
+  | 'approve'
+  | 'capability'
+  | 'manage'
+  | 'personal'
+  | 'platformHome'
+  | 'tenants'
+  | 'connect'
+  | 'adminAgent'
+  | 'operate'
+  | 'platformGovern';
 
 export interface NavGroup {
   readonly id: NavGroupId;
-  readonly titleZh: string;
-  readonly titleEn: string;
+  readonly surface: NavSurface;
+  /** The group's title in the sidebar and its breadcrumb crumb. `null` for the platform shell's
+   *  first group (概览 alone, no title row above it), whose crumb is the shell's own name. */
+  readonly titleZh: string | null;
+  readonly titleEn: string | null;
   readonly items: readonly NavItem[];
 }
 
 /** Explorer（第三方）— the read-only graph/decision/provenance UI (kernel `interfaces/explorer-
  *  contract`), an unmodified third-party static bundle served by caddy at `/explorer/` on this
- *  same origin. Opens in a new tab; same visibility as the 治理 group (`showGovern`) since
- *  every Explorer endpoint requires at least the same role. S6-C / S6-D: the console's own 图谱
+ *  same origin. Opens in a new tab, listed last in 工作; shown on the same rule as 能力 / 管理
+ *  (`showGovern`) since every Explorer endpoint requires at least the same role. S6-C / S6-D: the console's own 图谱
  *  page (`WORK_NAV`) is the primary graph entry; this link is rendered only while the bundle is
  *  built (`explorerAvailable !== false`, `lib/explorer-probe.ts`). */
 export const EXPLORER_NAV: ExternalNavItem = {
@@ -52,8 +70,10 @@ export const EXPLORER_NAV: ExternalNavItem = {
   href: '/explorer/',
 };
 
-/** 使用 Use (design doc §2/§5 "使用面") — always visible, every role. 我的智能体 (S3.13 placeholder)
- *  sits here rather than in a separate section: it is per-user configuration, not governance. */
+/** The pages everyone works in, and the per-person pages (我的智能体, 我的账户). Console redesign
+ *  batch 1: these three pools only write the items down (they keep the order the earlier 使用 /
+ *  治理 / 平台 groups had); `NAV_GROUPS` below decides which group — and which shell — each one
+ *  shows in. */
 export const WORK_NAV: readonly NavItem[] = [
   { section: 'chats', label: '对话', sub: 'Chats', icon: 'chat', href: hrefs.chats() },
   {
@@ -76,13 +96,12 @@ export const WORK_NAV: readonly NavItem[] = [
   { section: 'account', label: '我的账户', sub: 'My Account', icon: 'user', href: hrefs.account() },
 ];
 
-/** 治理 Govern (S6-A0 §5.9 "壳与导航": 使用 / 治理 / 平台) — the per-workspace owner/operator pages,
- *  hidden for a *proven* member (S3.11: "member 只见工作区 + 「我的智能体」"), shown otherwise
- *  (owner/operator, or role not yet known this session — see `lib/role.ts` and the runbook's
- *  "角色与可见性": show governance nav to everyone and let the kernel's 403 render as an inline
- *  state — never invent a capability) and only once a workspace is in scope (`showGovern` — an
- *  apiKey session always has one implicitly; a cookie session needs `selectedWorkspaceId`, since a
- *  platform admin with zero memberships has nothing here to configure). */
+/** The per-workspace pages that were 治理 (S6-A0 §5.9), now split over 审批 / 能力 / 管理. Who sees
+ *  them is the Sidebar's rule, unchanged by the regrouping: not a *proven* member (S3.11), shown
+ *  while the role is not yet known (the runbook's 「角色与可见性」: the kernel's refusal renders as
+ *  an inline state), and only once a workspace is in scope — an apiKey session always has one, a
+ *  cookie session needs `selectedWorkspaceId`. A page the known role cannot open is not offered
+ *  (`lib/route-access`). */
 export const GOVERN_NAV: readonly NavItem[] = [
   {
     section: 'members',
@@ -127,11 +146,9 @@ export const GOVERN_NAV: readonly NavItem[] = [
   },
 ];
 
-/** 平台 Platform (S6-A0 §5.9) — platform-admin only (`platformRole === 'admin'`), independent of
- *  workspace role/selection: an administrator configures workspaces they are not a member of,
- *  manages users and platform settings with zero memberships. Overview first (the control tower
- *  of §5.9 "页面对照原型"), then the four management pages, then the platform audit stream —
- *  the former 管理 → 工作区配置 / 用户 / 平台设置 和 维护 groups folded into one labelled group. */
+/** The platform pages — platform admin only (`platformRole === 'admin'`), independent of
+ *  workspace role and selection: an administrator configures workspaces they are not a member of.
+ *  Console redesign batch 1 (D1): they open a shell of their own, grouped in `NAV_GROUPS`. */
 export const PLATFORM_NAV: readonly NavItem[] = [
   {
     section: 'platformOverview',
@@ -237,36 +254,142 @@ export const PLATFORM_NAV: readonly NavItem[] = [
   },
 ];
 
+/** Every nav item, by section — the three pools above are only where the items are written down;
+ *  the groups below decide where each one shows. */
+const ITEM_BY_SECTION: ReadonlyMap<NavSection, NavItem> = new Map(
+  [...WORK_NAV, ...GOVERN_NAV, ...PLATFORM_NAV].map((item) => [item.section, item]),
+);
+
+function items(...sections: readonly NavSection[]): readonly NavItem[] {
+  return sections.map((section) => {
+    const item = ITEM_BY_SECTION.get(section);
+    if (item === undefined) throw new Error(`lib/nav: no nav item for section ${section}`);
+    return item;
+  });
+}
+
 /** lib/nav: the single place that names every nav group and page (S8 W1-A1, docs/development-
- *  tasks.md §5e "W1 拆分" — "面包屑与分组命名 S12"). `components/shell/Sidebar` renders these three
+ *  tasks.md §5e "W1 拆分" — "面包屑与分组命名 S12"). `components/shell/Sidebar` renders these
  *  groups; `breadcrumbFor` below is every kit `PageHeader`'s breadcrumb source — the same
  *  `NavItem.label` the Sidebar shows for that section, so a page's breadcrumb can never drift from
- *  the Sidebar's own wording the way ad hoc per-page breadcrumb strings did before this lane
- *  (three spellings of the same group coexisted: "工作/使用 Work/USE", "治理 Govern/Governance/
- *  GOVERN"). */
+ *  the Sidebar's own wording.
+ *
+ *  Console redesign batch 1 (docs/console/refactor-plan-2026-11-28.md §4.2 and §4.4): the workspace
+ *  console groups pages by what a person is doing — 工作, 审批, 能力, 管理 — and the platform pages
+ *  live in their own shell (decision D1) under five titled groups after 概览. 我的 holds 我的智能体
+ *  and 我的账户 only until the settings page (batch 2) takes them over. Every address is unchanged;
+ *  only where an item shows moved. */
 export const NAV_GROUPS: readonly NavGroup[] = [
-  { id: 'use', titleZh: '使用', titleEn: 'Use', items: WORK_NAV },
-  { id: 'govern', titleZh: '治理', titleEn: 'Govern', items: GOVERN_NAV },
-  { id: 'platform', titleZh: '平台', titleEn: 'Platform', items: PLATFORM_NAV },
+  {
+    id: 'work',
+    surface: 'workspace',
+    titleZh: '工作',
+    titleEn: 'Work',
+    items: items('chats', 'goals', 'tasks', 'graph'),
+  },
+  {
+    id: 'approve',
+    surface: 'workspace',
+    titleZh: '审批',
+    titleEn: 'Review',
+    items: items('approvals'),
+  },
+  {
+    id: 'capability',
+    surface: 'workspace',
+    titleZh: '能力',
+    titleEn: 'Capabilities',
+    items: items('catalog', 'evaluation'),
+  },
+  {
+    id: 'manage',
+    surface: 'workspace',
+    titleZh: '管理',
+    titleEn: 'Manage',
+    items: items('members', 'systems', 'models', 'audit'),
+  },
+  {
+    id: 'personal',
+    surface: 'workspace',
+    titleZh: '我的',
+    titleEn: 'Mine',
+    items: items('agent', 'account'),
+  },
+  {
+    id: 'platformHome',
+    surface: 'platform',
+    titleZh: null,
+    titleEn: null,
+    items: items('platformOverview'),
+  },
+  {
+    id: 'tenants',
+    surface: 'platform',
+    titleZh: '租户',
+    titleEn: 'Tenants',
+    items: items('platformWorkspaces', 'platformUsers'),
+  },
+  {
+    id: 'connect',
+    surface: 'platform',
+    titleZh: '接入与模型',
+    titleEn: 'Connections & models',
+    items: items('platformIntegrations', 'platformModels', 'platformModules'),
+  },
+  {
+    id: 'adminAgent',
+    surface: 'platform',
+    titleZh: '管理员智能体',
+    titleEn: 'Admin agent',
+    items: items('platformAdminAgent', 'platformAdminProposals'),
+  },
+  {
+    id: 'operate',
+    surface: 'platform',
+    titleZh: '运行与维护',
+    titleEn: 'Operations',
+    items: items('platformStatus', 'platformRuntime', 'platformResidue'),
+  },
+  {
+    id: 'platformGovern',
+    surface: 'platform',
+    titleZh: '设置与审计',
+    titleEn: 'Settings & audit',
+    items: items('platformSettings', 'platformAudit'),
+  },
 ];
 
+/** The platform shell's own name: its header, and the breadcrumb crumb of a group without a title. */
+export const PLATFORM_SHELL_TITLE = { zh: '平台管理', en: 'Platform admin' } as const;
+
+/** Which shell a section is shown in: a platform page opens the platform shell, everything else the
+ *  workspace console. A section with no nav entry (a drawer over another page) is a workspace one. */
+export function surfaceOf(section: NavSection): NavSurface {
+  for (const group of NAV_GROUPS) {
+    if (group.items.some((item) => item.section === section)) return group.surface;
+  }
+  return 'workspace';
+}
+
 /** Every kit `PageHeader`'s breadcrumb: `[{group}, {page}]`, read from `NAV_GROUPS` above. The
- *  group crumb has no `href` — none of the three groups has a landing page of its own to link to
- *  — and renders as plain text (`kit/page-header.tsx`'s own rule: no `href` = plain text). One
- *  language per crumb, the reader's (`t`): the group's `titleZh`/`titleEn` and the item's
- *  `label`/`sub`, the same pair the Sidebar's own `t(item.label, item.sub)` shows, so a breadcrumb
- *  and the narrow top bar's page title (`AppShell`, its last crumb) never drift from the nav's
- *  wording in either language (legacy 611 / 572: both were Chinese in the English console). Never
- *  the "中文 English" pairing — audit S4 found that pairing was the main cause of header text
- *  wrapping at 1280/768. `t` is required so a new caller cannot forget the language.
- *  Returns `[]` for a section with no nav entry (routes that are drawers over another page's own
- *  route, e.g. `chat`'s `chatId` detail — `router.ts`'s `sectionOf` already collapses that onto
- *  `chats` before anything would call this with a value that isn't in `NAV_GROUPS`). */
+ *  group crumb has no `href` — no group has a landing page of its own to link to — and renders as
+ *  plain text (`kit/page-header.tsx`'s own rule: no `href` = plain text). A group without a title
+ *  (the platform shell's 概览) uses the shell's name. One language per crumb, the reader's (`t`):
+ *  the group's title and the item's `label`/`sub`, the same pair the Sidebar's own
+ *  `t(item.label, item.sub)` shows, so a breadcrumb and the narrow top bar's page title
+ *  (`AppShell`, its last crumb) never drift from the nav's wording in either language (legacy
+ *  611 / 572). Never the "中文 English" pairing (audit S4). `t` is required so a new caller cannot
+ *  forget the language. Returns `[]` for a section with no nav entry (routes that are drawers over
+ *  another page's own route — `router.ts`'s `sectionOf` already collapses those). */
 export function breadcrumbFor(section: NavSection, t: Translate): readonly BreadcrumbItem[] {
   for (const group of NAV_GROUPS) {
     const item = group.items.find((candidate) => candidate.section === section);
     if (item !== undefined) {
-      return [{ label: t(group.titleZh, group.titleEn) }, { label: t(item.label, item.sub) }];
+      const groupLabel =
+        group.titleZh !== null && group.titleEn !== null
+          ? t(group.titleZh, group.titleEn)
+          : t(PLATFORM_SHELL_TITLE.zh, PLATFORM_SHELL_TITLE.en);
+      return [{ label: groupLabel }, { label: t(item.label, item.sub) }];
     }
   }
   return [];

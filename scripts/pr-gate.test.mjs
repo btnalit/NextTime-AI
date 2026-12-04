@@ -254,16 +254,45 @@ test('mergeChecks: a label in labelSeats adds its seat, and the owner must give 
 });
 
 test('baseMergeTester: two parents, the second on the base, and only what it brought', () => {
+  // Branch p changed mine.ts; main1 (on main) changed a.ts and b.ts since they diverged.
   const files = (...names) => ({ files: names.map((filename) => ({ filename })) });
-  const compare = (a, b) => {
-    if (a === 'main') return { ahead_by: b === 'main1' ? 0 : 2 };
-    if (b === 'm') return files('a.ts');
-    if (b === 'main1' || b === 'other1') return files('a.ts', 'b.ts');
-    return files('mine.ts');
+  const table = {
+    'p...m': files('a.ts', 'b.ts'), // a normal merge brings main1's files
+    'p...main1': files('a.ts', 'b.ts'),
+    'main1...m': files('mine.ts'), // and differs from main1 only where the branch changed
+    'main1...p': files('mine.ts'),
+    'p...x': files('a.ts', 'mine.ts'), // an edit slipped into the merge
+    'p...o': files(), // -s ours: keeps p's tree, changes nothing
+    'main1...o': files('a.ts', 'b.ts', 'mine.ts'), // so it differs from main1 where main1 changed
+    'p...other1': files('a.ts', 'b.ts'),
+    'other1...m': files('mine.ts'),
+    'other1...p': files('mine.ts'),
   };
+  const compare = (a, b) => (a === 'main' ? { ahead_by: b === 'main1' ? 0 : 2 } : table[`${a}...${b}`]);
   const isBaseMerge = baseMergeTester(compare, 'main');
   assert.equal(isBaseMerge({ sha: 'm', parents: ['p', 'main1'] }), true);
   assert.equal(isBaseMerge({ sha: 'm', parents: ['p', 'other1'] }), false); // not on main
   assert.equal(isBaseMerge({ sha: 'x', parents: ['p', 'main1'] }), false); // changed mine.ts
   assert.equal(isBaseMerge({ sha: 'm', parents: ['p'] }), false);
+  // Legacy 1013: a merge that takes the branch's side records main1 as merged without bringing it;
+  // the squash would revert a.ts and b.ts on main.
+  assert.equal(isBaseMerge({ sha: 'o', parents: ['p', 'main1'] }), false);
+});
+
+test('baseMergeTester: a stack records the squash of its lower layer with -s ours (stack-advance)', () => {
+  // q is the upper layer: the lower layer's lower.ts and its own upper.ts. sq squashed the lower
+  // layer onto main, so the recorded merge s keeps q's tree and differs from sq only in upper.ts.
+  const files = (...names) => ({ files: names.map((filename) => ({ filename })) });
+  const table = {
+    'q...s': files(),
+    'q...sq': files('lower.ts'),
+    'sq...s': files('upper.ts'),
+    'sq...q': files('lower.ts', 'upper.ts'),
+  };
+  const compare = (a, b) => (a === 'main' ? { ahead_by: 0 } : table[`${a}...${b}`]);
+  assert.equal(baseMergeTester(compare, 'main')({ sha: 's', parents: ['q', 'sq'] }), true);
+  // A list at the compare API's cap is not trusted, in either direction.
+  const many = files(...Array.from({ length: 300 }, (_, k) => `f${k}.ts`));
+  const capped = (a, b) => (a === 'sq' && b === 's' ? many : compare(a, b));
+  assert.equal(baseMergeTester(capped, 'main')({ sha: 's', parents: ['q', 'sq'] }), false);
 });

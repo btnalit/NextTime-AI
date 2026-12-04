@@ -10,6 +10,7 @@ import type {
 } from '@nexttime/shared';
 import { loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN, loginAsAdmin } from '../lib/auth.js';
+import { signOut } from '../lib/nav.js';
 import { type Locator, type Page, expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -284,7 +285,7 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     const fresh = await createFreshWorkspace(page);
     workspaceName = fresh.workspaceName;
     ownerLogin = fresh.ownerLogin;
-    await page.getByRole('button', { name: '登出', exact: true }).click();
+    await signOut(page);
     await expect(page.getByRole('button', { name: '登录', exact: true }).first()).toBeVisible();
     ownerPassword = await signInAsFreshOwner(page, fresh.ownerLogin, fresh.ownerTemporaryPassword);
     await selectOwnedWorkspace(page);

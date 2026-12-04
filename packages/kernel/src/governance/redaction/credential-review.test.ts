@@ -355,6 +355,103 @@ describe("redactSuspectedSecrets — the audit copy of a call's params", () => {
   });
 });
 
+/**
+ * Legacy 1011: a field whose string is JSON text — a gate's, a program's or another tool's JSON
+ * output passed on in a field. Read once as text, a line after a `\n` in its strings is not at
+ * the head of a line (`Bearer …` passed the patterns by), and a value such as `PGPASSWORD=…` was
+ * taken to run on to the string's end, hiding the lines and fields after it. Read as JSON text, as
+ * a tool call's result is (legacy 916, 917): its escaped strings decoded, with the field rule over
+ * its keys too under `secretFields`.
+ */
+describe('a field whose string is JSON text — read as JSON text (legacy 1011)', () => {
+  const lines = [
+    `Bearer ${FAKE}`,
+    `export PGPASSWORD=${FAKE}`,
+    `PGPASSWORD="${FAKE}"`,
+    `psql --password=${FAKE} -h db`,
+    `password: ${FAKE}`,
+    `Authorization: Basic ${BASIC}`,
+  ];
+
+  it.each(lines)('%s on its own line: hidden, and only it', (line) => {
+    const params = { body: JSON.stringify({ stdout: `a\n${line}\nb`, code: 0 }), user: 'ops' };
+    for (const secretFields of [true, false]) {
+      const audited = redactSuspectedSecrets(params, { secretFields });
+      const copy = audited.value as { body: string; user: string };
+      const body = JSON.parse(copy.body) as { stdout: string; code: number };
+      expect(body.stdout).not.toContain(FAKE);
+      expect(body.stdout).not.toContain(BASIC);
+      expect(body.stdout).toMatch(/^a\n.*\[redacted\].*\nb$/);
+      expect(body.code).toBe(0);
+      expect(copy.user).toBe('ops');
+      expect(audited.count).toBe(1);
+      expect(audited.paths).toEqual(['body']);
+      const counted = findSuspectedSecrets(params, { secretFields });
+      expect([counted.count, counted.paths]).toEqual([1, ['body']]);
+      // The copy read again replaces nothing.
+      expect(redactSuspectedSecrets(copy, { secretFields }).count).toBe(0);
+    }
+  });
+
+  it('JSON text inside JSON text too, down to the depth a tool result is read to', () => {
+    let body = JSON.stringify({ stdout: `a\nBearer ${FAKE}\nb` });
+    for (let level = 0; level < 3; level += 1) body = JSON.stringify({ out: body });
+    const audited = redactSuspectedSecrets({ body }, { secretFields: true });
+    const copy = (audited.value as { body: string }).body;
+    expect(copy).not.toContain(FAKE);
+    expect(copy).toContain('Bearer [redacted]');
+    expect(audited.count).toBe(1);
+  });
+
+  it('the field rule over its keys, with secretFields or without — the field’s own key only with it', () => {
+    // `handle` names a secret field; a number, on its own, is no secret-looking value. Decoded, a
+    // value is read without the name before it: inside JSON text the name is read as a key, as
+    // the value patterns read `"password": "…"` in text by its name.
+    const params = { body: JSON.stringify({ name: 'db-1', handle: 4321 }), handle: 4321 };
+    const fields = redactSuspectedSecrets(params, { secretFields: true });
+    expect(fields.value).toEqual({
+      body: JSON.stringify({ name: 'db-1', handle: '[redacted]' }),
+      handle: '[redacted]',
+    });
+    expect(fields.count).toBe(2);
+    const values = redactSuspectedSecrets(params);
+    expect(values.value).toEqual({
+      body: JSON.stringify({ name: 'db-1', handle: '[redacted]' }),
+      handle: 4321,
+    });
+    expect([values.count, values.paths]).toEqual([1, ['body']]);
+    expect(findSuspectedSecrets(params).count).toBe(1);
+  });
+
+  it('a value under a secret name with an escape in it stays hidden without secretFields', () => {
+    // Read as text, `"password": "…"` is hidden by its name; decoded, the value alone is `a"b …`.
+    const params = { body: JSON.stringify({ password: `a"b ${FAKE}` }) };
+    const values = redactSuspectedSecrets(params);
+    expect((values.value as { body: string }).body).toBe(
+      JSON.stringify({ password: '[redacted]' }),
+    );
+    expect(values.count).toBe(1);
+  });
+
+  it('a string that only starts like JSON is read as text, as before', () => {
+    const params = { note: `{ not json\nBearer ${FAKE}`, list: `[x] PGPASSWORD=${FAKE}` };
+    const audited = redactSuspectedSecrets(params, { secretFields: true });
+    expect(audited.value).toEqual({
+      note: '{ not json\nBearer [redacted]',
+      list: '[x] PGPASSWORD=[redacted]',
+    });
+    expect(audited.count).toBe(2);
+  });
+
+  it('the bounded copy reads it the same way (a gate call Observation, legacy 237)', () => {
+    const value = { body: JSON.stringify({ stdout: `a\nBearer ${FAKE}\nb`, code: 0 }) };
+    expect(redactSuspectedSecretsUpTo(value, 10_000, { secretFields: true })).toEqual({
+      value: redactSuspectedSecrets(value, { secretFields: true }).value,
+      omitted: false,
+    });
+  });
+});
+
 describe('redactSuspectedSecretsUpTo — the same copy, read only up to a bound (legacy 237)', () => {
   const value = {
     user: 'ops',

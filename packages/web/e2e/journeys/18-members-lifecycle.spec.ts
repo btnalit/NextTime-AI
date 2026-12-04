@@ -5,6 +5,7 @@ import type {
   WorkspaceWire,
 } from '@nexttime/shared';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -189,7 +190,7 @@ test.describe('Journey ⑱: 成员资格与服务凭证的一生', () => {
     await expect(page.getByTestId('drawer-overlay')).toHaveCount(0);
 
     // --- 4. 所有者：成员与授权里的服务凭证，角色从成员改成运维 ---------------------------------------
-    await page.getByRole('button', { name: '登出', exact: true }).click();
+    await signOut(page);
     await expect(page.getByRole('button', { name: '登录', exact: true }).first()).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);

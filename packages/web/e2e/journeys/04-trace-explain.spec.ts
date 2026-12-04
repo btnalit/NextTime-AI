@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { navLink, signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
   OWNER_API_KEY,
@@ -171,11 +172,11 @@ test.describe('Journey ④: 追溯"agent 为什么这么说"', () => {
     // `page.request.post`, which shares the browser's cookies, never the app's own client-side
     // API-key storage (see this file's own header comment).
     const { ownerLogin, ownerTemporaryPassword } = await createFreshWorkspace(page);
-    await page.getByTestId('sign-out').click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);
-    await expect(page.getByTestId('nav-chats')).toBeVisible();
+    await expect(navLink(page, '对话')).toBeVisible();
 
     const factId = await seedTraceableFact(page);
 

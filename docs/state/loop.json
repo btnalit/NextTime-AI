@@ -12,6 +12,9 @@
     "reviewNoteWindowDays": 30,
     "laneMergeAuditDays": 7
   },
+  "lanes": {
+    "console": { "state": "paused", "since": "2026-12-04" }
+  },
   "docBudgets": {
     "CLAUDE.md": { "ceiling": 8000, "target": 8000 },
     "docs/STATUS.md": { "ceiling": 230000, "target": 120000 },
