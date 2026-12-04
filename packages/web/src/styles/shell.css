@@ -752,8 +752,8 @@
   overflow-y: auto;
 }
 
-/* Console redesign batch 1b (D10): 「等你决定」's bell — the brand row's right end, the top bar's
- * right end at ≤960px. A 32px ghost button; the count is the nav badge's warn pill, ringed in the
+/* Console redesign batch 1b (D10): 「等你决定」's bell — in the sidebar's header row under the
+ * workspace block, the top bar's right end at ≤960px. A 32px ghost button; the count is the nav badge's warn pill, ringed in the
  * surface so it reads over the glyph. */
 .decisions-bell {
   position: relative;

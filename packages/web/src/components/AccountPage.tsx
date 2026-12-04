@@ -62,11 +62,10 @@ export interface AccountPageProps {
   /** 控制台产品化重构方案 D3 (docs/console-redesign-plan-2026-09-25.md §7): a workspace-scoped
    *  `CapabilityCaller`, needed only for the "接 Claude Code / MCP" card (`issue_handle`) below —
    *  optional and omitted by every call site that has no workspace in scope (`App.tsx`'s
-   *  `noWorkspace` pre-session state has no session/http at all; `routes.tsx` also withholds it for
-   *  a platform-only admin session, `selectedWorkspaceId === undefined`, the same case `Routed`
-   *  redirects away from every *other* workspace-scoped route). This keeps this page's own
-   *  long-standing invariant — reachable with no capability call at all — true for both of those,
-   *  and the card simply does not render without `http`. */
+   *  `noWorkspace` pre-session state has no session/http at all — since console batch 2 the only
+   *  place that renders this page; 设置 · 账户 in `routes.tsx` is `SettingsAccountPage`). This keeps
+   *  this page's own long-standing invariant — reachable with no capability call at all — true
+   *  there, and the card simply does not render without `http`. */
   readonly http?: CapabilityCaller;
 }
 
