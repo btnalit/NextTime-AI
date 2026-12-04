@@ -435,9 +435,11 @@ export async function updateTrigger(
   };
   const revision = await nextRevisionNumber(client, workspaceId, trigger.id);
   await insertConfirmedRevision(client, workspaceId, trigger.id, revision, revised);
+  // Failures in a row are counted under the revision in force (`fire.ts`'s `failureStreak`): the
+  // new one has none yet.
   await client.query(
     `update triggers
-        set revision = $3, updated_at = now(),
+        set revision = $3, updated_at = now(), consecutive_failures = 0,
             next_run_at = case when status = 'active' then $4::timestamptz else null end
       where workspace_id = $1 and id = $2`,
     [

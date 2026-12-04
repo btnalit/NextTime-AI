@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { shownFreeText } from '../../governance/redaction/index.js';
 import type { AuditRecordRow } from '../../substrate/audit/index.js';
 
 /**
@@ -40,7 +41,8 @@ function triggerRunOf(row: AuditRecordRow): string | null {
   return typeof runId === 'string' && UUID.test(runId) ? runId : null;
 }
 
-/** C-006 TR3: each `trigger` row's run → the Trigger's name in the revision the run ran under. */
+/** C-006 TR3: each `trigger` row's run → the Trigger's name in the revision the run ran under,
+ *  shown as the Trigger's own read shows it (`shownFreeText`, `application/trigger/views.ts`). */
 async function triggerNamesOf(
   client: PoolClient,
   workspaceId: string,
@@ -60,7 +62,7 @@ async function triggerNamesOf(
   );
   const names = new Map<string, string>();
   for (const row of result.rows) {
-    if (row.name.trim() !== '') names.set(`trigger-run:${row.id}`, row.name);
+    if (row.name.trim() !== '') names.set(`trigger-run:${row.id}`, shownFreeText(row.name));
   }
   return names;
 }

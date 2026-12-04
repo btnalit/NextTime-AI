@@ -21,8 +21,10 @@ import {
  *      {@link DEFAULT_TRIGGER_TIMER_INTERVAL_MS}: nothing while the platform has scheduled tasks
  *      turned off; otherwise it reads the active Triggers due ({@link claimDueTriggers}) and runs
  *      each in its own transaction (`fire.ts`), pushing what changed once that commits. A run that
- *      throws rolls back whole — nothing of it happened — and its Trigger is due again at the next
- *      tick.
+ *      throws rolls back whole — nothing of it happened — and is recorded failed `internal_error`
+ *      in a transaction of its own that attempts nothing (`FireOptions.failure`): its Trigger
+ *      moves on to its next time and counts it among its failures in a row, so one that throws at
+ *      every time is paused at its limit rather than first in every batch, every tick.
  *   2. {@link registerTriggerGoalConsumer} — the `GoalRunUpdated` consumer: a Trigger's goal that
  *      ended is read back onto its Trigger (`settleTriggerGoal`: its failures in a row, the
  *      platform's pause at the limit) and its run pushed with the goal's end. Read from the rows,
@@ -65,9 +67,10 @@ export async function claimDueTriggers(
   }
 }
 
-export interface TriggerTickOptions extends FireOptions {
+export interface TriggerTickOptions extends Pick<FireOptions, 'now'> {
   readonly limit?: number;
-  /** One Trigger's failed run — the others in the batch still run. */
+  /** One Trigger's run threw (and again, if recording it failed threw too) — the others in the
+   *  batch still run. */
   readonly onError?: (error: unknown, target: DueTrigger) => void;
 }
 
@@ -77,13 +80,19 @@ export async function runTriggerTick(
   options: TriggerTickOptions = {},
 ): Promise<number> {
   const due = await claimDueTriggers(deps.pool, options);
+  const at = options.now ? { now: options.now } : {};
   for (const target of due) {
     try {
-      publishTriggerPushes(
-        await fireDueTrigger(deps, target, options.now ? { now: options.now } : {}),
-      );
+      publishTriggerPushes(await fireDueTrigger(deps, target, at));
     } catch (err) {
       options.onError?.(err, target);
+      try {
+        publishTriggerPushes(
+          await fireDueTrigger(deps, target, { ...at, failure: 'internal_error' }),
+        );
+      } catch (again) {
+        options.onError?.(again, target);
+      }
     }
   }
   return due.length;
