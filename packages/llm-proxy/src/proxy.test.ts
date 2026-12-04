@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderConfig } from './config.js';
 import { createLlmProxyMetrics } from './metrics.js';
 import {
+  type ProxyServerOptions,
+  WORKSPACE_MODEL_NOT_ALLOWED_MESSAGE,
   bodyDecodedByFetch,
   createProxyServer,
   fetchDecodedCodings,
@@ -1173,6 +1175,226 @@ describe('createProxyServer — S6-B budget-exhausted refusal (leftover 19) and 
     });
   });
 
+  // M1: the workspace's allowed models ride on the Handle (`mdl`); llm-proxy refuses the rest.
+  describe("the Handle's allowed models (M1)", () => {
+    const twoModelProvider = (upstreamPort: number): ProviderConfig => ({
+      ...openAiProvider(upstreamPort),
+      models: [{ id: 'gpt-example' }, { id: 'gpt-other' }],
+    });
+
+    async function startProxy(options: {
+      readonly upstreamPort: number;
+      readonly reporter: ProxyServerOptions['reporter'];
+      readonly isBudgetExhausted?: ProxyServerOptions['isBudgetExhausted'];
+      readonly log?: (line: string) => void;
+    }): Promise<{ port: number; privateKey: CryptoKey }> {
+      const { privateKey, publicKey } = await ephemeralKeyPair();
+      const proxy = createProxyServer({
+        providers: { openai: twoModelProvider(options.upstreamPort) },
+        publicKey,
+        isRevoked: () => false,
+        ...(options.isBudgetExhausted ? { isBudgetExhausted: options.isBudgetExhausted } : {}),
+        reporter: options.reporter,
+        maxRequestBodyBytes: 1_000_000,
+        upstreamConnectTimeoutMs: 2000,
+        upstreamIdleTimeoutMs: 2000,
+        resolveApiKey,
+        log: options.log ?? (() => {}),
+      });
+      const port = await listen(proxy);
+      cleanup.push(() => closeServer(proxy));
+      return { port, privateKey };
+    }
+
+    const complete = (port: number, handle: string, model: string) =>
+      rawRequest({
+        port,
+        method: 'POST',
+        path: '/openai/v1/chat/completions',
+        headers: { authorization: `Bearer ${handle}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ model, stream: true }),
+      });
+
+    it('403s a model the provider offers but the workspace does not allow, records the refusal before answering, and forwards nothing', async () => {
+      let upstreamHits = 0;
+      const upstream = http.createServer((_req, res) => {
+        upstreamHits += 1;
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end(OPENAI_SSE_BODY);
+      });
+      const upstreamPort = await listen(upstream);
+      cleanup.push(() => closeServer(upstream));
+      const delivered: LlmUsageRecord[] = [];
+      let finishDelivery: ((value: boolean) => void) | undefined;
+      const lines: string[] = [];
+      const { port, privateKey } = await startProxy({
+        upstreamPort,
+        reporter: {
+          record: () => {},
+          deliver: (record) => {
+            delivered.push(record);
+            return new Promise<boolean>((resolve) => {
+              finishDelivery = resolve;
+            });
+          },
+        },
+        log: (line) => lines.push(line),
+      });
+
+      const workspaceId = randomUUID();
+      const sessionId = randomUUID();
+      const jti = randomUUID();
+      const handle = await signHandle(privateKey, {
+        ws: workspaceId,
+        sid: sessionId,
+        jti,
+        mdl: ['openai/gpt-example'],
+      });
+      let answered = false;
+      const response = complete(port, handle, 'gpt-other').then((res) => {
+        answered = true;
+        return res;
+      });
+      await waitUntil(() => delivered.length > 0);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(answered).toBe(false); // the kernel holds the record before the Worker can report
+      expect(delivered).toEqual([
+        {
+          workspaceId,
+          sessionId,
+          jti,
+          provider: 'openai',
+          model: 'gpt-other',
+          inputTokens: 0,
+          outputTokens: 0,
+          costUsd: 0,
+          startedAt: expect.any(String),
+          finishedAt: expect.any(String),
+          status: 'refused',
+          refusalScope: 'workspace_allowed_models',
+          requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        },
+      ]);
+      finishDelivery?.(true);
+      const refused = await response;
+      expect(refused.status).toBe(403);
+      const body = JSON.parse(refused.body.toString('utf8'));
+      expect(body.error).toEqual({
+        code: 'model_not_allowed',
+        message: WORKSPACE_MODEL_NOT_ALLOWED_MESSAGE,
+        scope: 'workspace_allowed_models',
+      });
+      // Nothing in the message reads as a transient error to pi's retry.
+      expect(body.error.message).not.toMatch(/\d|timeout|terminated|error/i);
+      expect(upstreamHits).toBe(0);
+      expect(
+        lines
+          .map((line) => JSON.parse(line) as Record<string, unknown>)
+          .filter((line) => line.msg === 'llm-proxy: refused, model not allowed in the workspace'),
+      ).toEqual([
+        expect.objectContaining({
+          level: 'warn',
+          provider: 'openai',
+          model: 'gpt-other',
+          workspaceId,
+        }),
+      ]);
+
+      // The model it allows goes through on the same Handle.
+      const allowed = await complete(port, handle, 'gpt-example');
+      expect(allowed.status).toBe(200);
+      expect(upstreamHits).toBe(1);
+    });
+
+    it('a Handle without mdl calls every model the provider offers, as before', async () => {
+      let upstreamHits = 0;
+      const upstream = http.createServer((_req, res) => {
+        upstreamHits += 1;
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end(OPENAI_SSE_BODY);
+      });
+      const upstreamPort = await listen(upstream);
+      cleanup.push(() => closeServer(upstream));
+      const recorded: LlmUsageRecord[] = [];
+      const { port, privateKey } = await startProxy({
+        upstreamPort,
+        reporter: { record: (record) => recorded.push(record) },
+      });
+      const handle = await signHandle(privateKey);
+      expect((await complete(port, handle, 'gpt-example')).status).toBe(200);
+      expect((await complete(port, handle, 'gpt-other')).status).toBe(200);
+      expect(upstreamHits).toBe(2);
+      expect(recorded.filter((record) => record.status === 'refused')).toEqual([]);
+    });
+
+    it('matches the provider too: the same model id under another provider is not allowed', async () => {
+      const recorded: LlmUsageRecord[] = [];
+      const { port, privateKey } = await startProxy({
+        upstreamPort: 1,
+        reporter: { record: (record) => recorded.push(record) },
+      });
+      const handle = await signHandle(privateKey, { mdl: ['anthropic/gpt-example'] });
+      const res = await complete(port, handle, 'gpt-example');
+      expect(res.status).toBe(403);
+      expect(JSON.parse(res.body.toString('utf8')).error.scope).toBe('workspace_allowed_models');
+      expect(recorded.map((record) => record.refusalScope)).toEqual(['workspace_allowed_models']);
+    });
+
+    it('is checked before the budget: a spent workspace asking for a model it does not allow is told the model, once', async () => {
+      const recorded: LlmUsageRecord[] = [];
+      const workspaceId = randomUUID();
+      const { port, privateKey } = await startProxy({
+        upstreamPort: 1,
+        reporter: { record: (record) => recorded.push(record) },
+        isBudgetExhausted: (ws) =>
+          ws === workspaceId
+            ? {
+                workspaceId: ws,
+                scope: 'workspace_daily_cost',
+                budget: 5,
+                spent: 6,
+                until: '2099-01-01T00:00:00.000Z',
+              }
+            : undefined,
+      });
+      const handle = await signHandle(privateKey, { ws: workspaceId, mdl: ['openai/gpt-example'] });
+      const refused = await complete(port, handle, 'gpt-other');
+      expect(refused.status).toBe(403);
+      expect(recorded.map((record) => record.refusalScope)).toEqual(['workspace_allowed_models']);
+      // An allowed model meets the budget as before.
+      const spent = await complete(port, handle, 'gpt-example');
+      expect(spent.status).toBe(402);
+      expect(recorded.map((record) => record.refusalScope)).toEqual([
+        'workspace_allowed_models',
+        'workspace_daily_cost',
+      ]);
+    });
+
+    it('the model list offers only the models the Handle may call', async () => {
+      const { port, privateKey } = await startProxy({
+        upstreamPort: 1,
+        reporter: { record: () => {} },
+      });
+      const list = async (handle: string) => {
+        const res = await rawRequest({
+          port,
+          method: 'GET',
+          path: '/openai/v1/models',
+          headers: { authorization: `Bearer ${handle}` },
+        });
+        expect(res.status).toBe(200);
+        return (JSON.parse(res.body.toString('utf8')).data as Array<{ id: string }>).map(
+          (model) => model.id,
+        );
+      };
+      expect(await list(await signHandle(privateKey, { mdl: ['openai/gpt-other'] }))).toEqual([
+        'gpt-other',
+      ]);
+      expect(await list(await signHandle(privateKey, { mdl: ['anthropic/x'] }))).toEqual([]);
+      expect(await list(await signHandle(privateKey))).toEqual(['gpt-example', 'gpt-other']);
+    });
+  });
+
   it('a function-shaped providers option is consulted per request (a provider added later routes without restart)', async () => {
     const upstream = startFakeUpstream({
       sseBody: OPENAI_SSE_BODY,
@@ -1604,7 +1826,10 @@ const AGENT_CHOSEN_HEADERS = {
 };
 
 describe('createProxyServer — R-30 outbound narrowing per provider kind', () => {
-  async function setup(provider: (port: number) => ProviderConfig) {
+  async function setup(
+    provider: (port: number) => ProviderConfig,
+    claims: Partial<Record<string, unknown>> = {},
+  ) {
     const seen: SeenUpstreamRequest[] = [];
     const upstream = startCapturingUpstream(seen);
     const upstreamPort = await listen(upstream);
@@ -1624,7 +1849,7 @@ describe('createProxyServer — R-30 outbound narrowing per provider kind', () =
     });
     const proxyPort = await listen(proxy);
     cleanup.push(() => closeServer(proxy));
-    const token = await signHandle(privateKey);
+    const token = await signHandle(privateKey, claims);
     return { seen, logLines, proxyPort, token };
   }
 
@@ -1761,7 +1986,7 @@ describe('createProxyServer — R-30 outbound narrowing per provider kind', () =
     });
   });
 
-  it('a normal request with client-side tools only is forwarded byte-for-byte, and nothing is logged as stripped', async () => {
+  it('a normal request with client-side tools only is forwarded as the object checked, re-serialized, and nothing is logged as stripped', async () => {
     const cases: Array<{
       provider: (port: number) => ProviderConfig;
       path: string;
@@ -1772,7 +1997,7 @@ describe('createProxyServer — R-30 outbound narrowing per provider kind', () =
         provider: (port) => ({ ...openAiProvider(port), api: 'openai-responses' }),
         path: '/p/v1/responses',
         headers: {},
-        // Odd spacing on purpose: re-serializing would change these bytes.
+        // Odd spacing on purpose: what goes upstream is the parsed object, re-serialized (M1).
         body: '{ "model":"gpt-example",  "input":"hi", "tools":[{"type":"function","name":"read","parameters":{}}] }',
       },
       {
@@ -1802,9 +2027,116 @@ describe('createProxyServer — R-30 outbound narrowing per provider kind', () =
         body: testCase.body,
       });
       expect(res.status).toBe(200);
-      expect(seen[0]?.body.toString('utf8')).toBe(testCase.body);
+      expect(seen[0]?.body.toString('utf8')).toBe(JSON.stringify(JSON.parse(testCase.body)));
       expect(narrowedLines(logLines)).toEqual([]);
     }
+  });
+
+  describe('M1: the provider runs the model that was checked, and no other (review #501 on #1693)', () => {
+    const fallbackProvider = (port: number): ProviderConfig => ({
+      ...anthropicProvider(port),
+      models: [{ id: 'm-allowed' }, { id: 'm-other' }],
+    });
+    const ONLY_ALLOWED = { mdl: ['p/m-allowed'] };
+    const anthropicHeaders = (token: string, beta?: string): Record<string, string> => ({
+      'x-api-key': token,
+      'content-type': 'application/json',
+      'anthropic-version': '2023-06-01',
+      ...(beta ? { 'anthropic-beta': beta } : {}),
+    });
+
+    it.each([
+      ['a model the provider offers', 'm-other'],
+      ['a model the provider does not list', 'm-unlisted'],
+    ])(
+      'anthropic-messages: fallbacks to %s never reach the provider, nor does their beta',
+      async (_, fallback) => {
+        // The Handle allows `m-allowed` alone: a fallback would run a model it never allowed.
+        const { seen, logLines, proxyPort, token } = await setup(fallbackProvider, ONLY_ALLOWED);
+        const res = await rawRequest({
+          port: proxyPort,
+          method: 'POST',
+          path: '/p/v1/messages',
+          headers: anthropicHeaders(
+            token,
+            'fine-grained-tool-streaming-2025-05-14,server-side-fallback-2026-07-01',
+          ),
+          body: JSON.stringify({
+            model: 'm-allowed',
+            max_tokens: 8,
+            messages: [{ role: 'user', content: 'hi' }],
+            fallbacks: [{ model: fallback }],
+          }),
+        });
+        expect(res.status).toBe(200);
+        expect(seen).toHaveLength(1);
+        expect(seen[0]?.headers['anthropic-beta']).toBe('fine-grained-tool-streaming-2025-05-14');
+        expect(JSON.parse(seen[0]?.body.toString('utf8') ?? '{}')).toEqual({
+          model: 'm-allowed',
+          max_tokens: 8,
+          messages: [{ role: 'user', content: 'hi' }],
+        });
+        expect(narrowedLines(logLines)[0]).toMatchObject({
+          model: 'm-allowed',
+          strippedParams: ['fallbacks'],
+          droppedBetas: ['server-side-fallback-2026-07-01'],
+        });
+      },
+    );
+
+    it.each([
+      ['openai-completions', '/p/v1/chat/completions', { messages: [] }],
+      ['openai-responses', '/p/v1/responses', { input: 'hi' }],
+    ] as const)(
+      '%s: a router fallback list (models) never reaches the provider',
+      async (api, path, rest) => {
+        const { seen, logLines, proxyPort, token } = await setup((port) => ({
+          ...openAiProvider(port),
+          api,
+        }));
+        const res = await rawRequest({
+          port: proxyPort,
+          method: 'POST',
+          path,
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model: 'gpt-example',
+            ...rest,
+            models: ['gpt-example', 'gpt-unlisted'],
+            route: 'fallback',
+          }),
+        });
+        expect(res.status).toBe(200);
+        const forwarded = JSON.parse(seen[0]?.body.toString('utf8') ?? '{}') as Record<
+          string,
+          unknown
+        >;
+        expect(forwarded.models).toBeUndefined();
+        expect(forwarded.model).toBe('gpt-example');
+        expect(narrowedLines(logLines)[0]).toMatchObject({ strippedParams: ['models'] });
+      },
+    );
+
+    it('a key written twice reaches the provider once, as the value that was checked', async () => {
+      const { seen, proxyPort, token } = await setup(fallbackProvider, ONLY_ALLOWED);
+      // JSON.parse keeps the last `model` (checked, allowed); a parser that kept the first would
+      // run the other one if these bytes went upstream as they are.
+      const body =
+        '{"model":"m-other","model":"m-allowed","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}';
+      const res = await rawRequest({
+        port: proxyPort,
+        method: 'POST',
+        path: '/p/v1/messages',
+        headers: anthropicHeaders(token),
+        body,
+      });
+      expect(res.status).toBe(200);
+      const forwarded = seen[0]?.body.toString('utf8') ?? '';
+      expect(forwarded).not.toContain('m-other');
+      expect(forwarded).toBe(
+        '{"model":"m-allowed","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}',
+      );
+    });
   });
 
   it('refuses an upstream redirect (502) instead of resending the real key to the named host', async () => {
