@@ -839,6 +839,8 @@
 - 脱敏阶段 2 名字文法与遗留 990（#1647、#1648、#1649、#1650、#1651，2026-11-28 至 11-29 合入，release.md §3.233–§3.237）：尾部检查（`substrate/redaction/tail-check.ts`）里不带引号的名字也按字段规则认（I-R4，#1647）；带引号的键整个算一个名字，转义也算在内（#1648，关 943 与 938 的键写法一半）；本体新名字在提议和发布时必须是一行看得见的字，ObjectType 不能叫 `*`（#1649，400 `invalid_ontology_name`，关 938）；尾部检查从值规则开始名字的同一处开始读名字（#1650，关 990），包括较长键末尾 `.`、`-` 后面的大写环境变量名（#1651）。脱敏验收的语料与流基线（`test/redaction-fuzz/`）随各 PR 重写；还开着的是 993（引号之后）和 994（flag 的分隔）。
 - 遗留 993（#1656，2026-11-29 合入，ca77d37，release.md §3.238）：`substrate/redaction/tail-check.ts` 的 `splitShapeAfter` 只在 `cleanAfter` 遇到不带转义的外层收尾 `"` 时调用，往后 `SPLIT_LOOK`（256）个字符内先没有不带转义的 `"`、再遇到没有配对的转义引号 C（配对也只在界内找，按 `"` 落在哪儿算界），就判证明不了干净、从值起遮到行尾。扣留的账写在函数注释里。脱敏验收（`test/redaction-fuzz/`）加 `rep` 门：本版写下的对照 v0.70.1 写下再经它自己的存量修复的（`REPAIR_RELEASE`，与 `run.mjs` 的准备由 `harness.test.ts` 钉成同一版），CI 小样本上卡 0；变异 `tail-outer-close-ignores-split-shape`。
 - 遗留 994（#1658，2026-12-03 合入，68110e7，release.md §3.239）：`substrate/redaction/separators.ts` 给出 `--flag` 与值之间分隔（`=`、`:`、`:=`、`=>`，前后可带空白，符号只写一次）的统一拼法与可及距离 `NAME_SEPARATOR_REACH`，值规则（`secret-values.ts`）、尾部检查（`tail-check.ts`）与流（`secret-stream.ts`）三处都从它读；裸值后面同一行还有字时遮到行尾。脱敏验收加生成器 `formats/flags` 与变异 `separators-flag-narrow`；`separators.test.ts` 钉三处一致。
+- 遗留 917（#1699，2026-12-04 合入，6d24158，release.md §3.243）：工具结果里字符串解码后本身又是 JSON 文本时按 JSON 再读，最多往里 6 层，读法和它单独给出时相同；存量清洗改写这类工具调用记录。
+- 遗留 1011（#1700，2026-12-04 合入，fe6bcb9，release.md §3.244）：工具调用参数（直播的增量和记录）、`redactSuspectedSecrets` 的副本与计数（调用参数和审计载荷的副本、门调用 Observation、审批与验收的原因、凭据审查与拒收检查的计数）、图里 Fact 与 Object 的属性遇到 JSON 文本都按工具结果的读法读，里面的键按字段名规则读；存量清洗只计数的几类按新读法数。
 - `graph_overview`：graph 组 / observe / handle / member，auditor 可读，返回每种关系类型的活跃 Fact 计数，复用 #514 的 `GraphStore.countFactsByLinkType` 与草稿可见性；自动进入入口与 Worker 的能力上限，入口 agent 的工具表不加（注入上下文已有同样的计数）。契约快照 `capabilities.json` 已更新。
 - 同 PR 修的超线性正则：`interfaces/mcp/index.ts` 的 Bearer 解析改为前缀检查加切片；`identity/users.ts` 的 `derivedLogin` 去首尾 `-` 改为 `/^-|-$/g`；gatekeeper-base `kinds/http.ts` 路径模板改为 `[^{}]`、base URL 去尾 `/` 改为循环。Zod 3 的 `.max()` 不阻止 `.regex()` 执行，参数正则看到的输入上限是传输层的 1 MiB。
 - 控制台应显示什么（PR 描述"控制台（前端）应显示什么"，归「控制台前端易用性整改」）：持久化工具行与实时 `ToolCallRowView` 同形、按 Turn 归组、运行中按 `toolCallId` 去重、标注"agent 报告的工具调用"、按关系浏览（遗留 147）；扣留超限提示与审计页 `redactedValues` 提示（遗留 159）。
@@ -1757,6 +1759,35 @@
   - **收尾**（#1118，2026-11-12 合入，8430ac6）：遗留 693 的反向测试（running 的评审 Task 写 `result` 被拒）；S15 在整个 input 里找 `passAt`、没过线只一个评审 Task；遗留 695 关闭。阶段 V 门的内核测试放在下一个内核 PR。
   - **GO18a 两条 P3**（#1123，2026-11-13 合入，3e2790a；无迁移，运行时契约 2 → 3）：`review.ts`、`advance.ts` 阶段 V 先结算再开新的，墙钟、评测封存、token、推迟重试都按阶段 D 的规则约束评审员，时长上限取墙钟剩余；`spawn.ts` 按 `purpose` 给评审 Task 带 `builtinTools: read_only`，supervisor 设 `NEXTTIME_BUILTIN_TOOLS` 与 label，entrypoint 换成 `pi-settings-read-only.json`（read、grep、find、ls），未知取值 fail-closed；阶段 V 门测试（#493 的 V1、V3 变异被杀）；fake-llm 评审员剧本检查工具集，rehearsal 的 S15 因此核对只读。规划器同样收紧为遗留 697。
   - **评审员的 `find` 能用了**（#1137，遗留 698，df6d76d）：GO18a 之后评审员只有 read、grep、find、ls，但镜像没有 fd、又设了 `PI_OFFLINE=1`，`find` 每次都失败。镜像装钉版本的 fd 官方静态构建（v10.5.2，`dpkg --print-architecture` 选包，`sha256sum -c` 校验，装到 `/usr/local/bin/fd`，许可证到 `/usr/local/share/doc/fd/`）；Debian 的 `fd-find`（8.6）不认 pi 的 `--no-require-git`（v8.7.0 起才有）。`ENV PI_OFFLINE=1` 之后用 `RUN --mount=type=bind` 跑 `selfcheck-search-tools.mjs`：在临时目录放一个已知文件，用 pi 导出的 `createFindTool` / `createGrepTool` 各跑一次，找不到就非零退出。fd 版本没有 bot 盯，每个依赖波次手动核对（遗留 703，`pi-upgrade.md` 2.2）。
+
+### 控制台后端跟进（2026-12-03 方案 #1685，`console-backend-followup-design-2026-12-03.md`）
+
+任务表、依赖、迁移与规模以方案第 7 节为准；跨线顺序以 `global-roadmap-2026-10-16.md` §7 为准。前面两项是 AI 原生核查排进本阶段的前置（#1682）。
+
+**M1 — 工作区允许的模型进 Handle**（遗留 1001）
+
+- 实现说明：#1693 合入（2026-12-03，2fce873，llm-usage 0004，release.md §3.241）：Handle 带上工作区允许的模型，llm-proxy 只放行这些，列表外回 403；升级前签发的长期 Handle 不带这个限制。登记 1007、1008。
+
+**M2 — 新工作区日成本上限默认值**（遗留 1002）
+
+- 实现说明：#1698 合入（2026-12-04，97e785f，task 0017，release.md §3.242）：新工作区每天模型花费默认上限 $10，跨过 80% 写 `BudgetWarning`（`budget: workspace_daily_cost`），已有工作区不改；同时完成 TR0 的前一半与 CB2。登记 1009、1010。
+
+**AT0–AT7 — 对话附件**（C-005，方案第 4 节）：AT0 契约；AT1 存储与通道；AT2 文本作为上下文；AT3 图片（遗留 1012 随它）；AT4 解析服务；AT5 文字识别；AT6 整理进图谱；AT7 映射导入。第一期 AT0–AT3。
+
+- 实现说明：（未开工）
+
+**TR0–TR5 — 定时任务**（C-006，遗留 10 的 Trigger，方案第 5 节）
+
+- TR0：新工作区默认上限已由 M2 完成；剩下的是已有工作区上限为空时，激活 Trigger 先提示所有者设置（并进 TR3 的发起前核对）。
+- TR1：#1705 合入（2026-12-04，76c19e9，无迁移）：契约定稿见方案 5.12；处理函数按 `contract-only.ts` 先答 501，由 TR2、TR3、TR3c 接上。
+- TR2：#1707 合入（2026-12-04，05fb9a3，goal 0021、worker 0015，release.md §3.246）：取舍见方案 5.13；建、改、暂停、恢复、删、查询，所有者锁定，平台总开关，每人生效数上限；定时器、错过与重叠挪到 TR3；`prompt` 在 TR3b 之前答 501。TR2b（控制台页面）排在控制台导航与设置外壳之后。
+- TR3（到点运行）、TR3b（给智能体一段话）、TR3c（入口智能体提议）、TR4（来源贯通）、TR5（第二期）：未开工。
+
+**CB1–CB12 — 其余契约项**（方案 7.3）
+
+- CB2：随 M2（#1698）完成，`list_quotas` 带已用值与重置时间。
+- CB7：#1703 合入（2026-12-04，c5b16ae，linkage 0004，release.md §3.245）：七种与本人有关的事件写成通知（同一事务写、提交后推 `notification.created`），只带种类、对象与封闭取值，不抄自由文本；`list_notifications`、`mark_notifications_read`；关闭遗留 1009。控制台铃铛随 C-007 前端一半。
+- CB1、CB3–CB6、CB8–CB12：未开工。
 
 ### W5 — 管理员 Agent 代码层（待定）
 
