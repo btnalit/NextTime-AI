@@ -262,6 +262,10 @@ export function lintConfig(cfg) {
     need(isCount(cadence[key]) && cadence[key] > 0, `"cadence.${key}" must be a positive integer`);
   }
   need(
+    cadence.laneMergeAuditDays === undefined || (isCount(cadence.laneMergeAuditDays) && cadence.laneMergeAuditDays > 0),
+    '"cadence.laneMergeAuditDays" must be a positive integer when given',
+  );
+  need(
     typeof cadence.recordCommitShareMax === 'number' &&
       cadence.recordCommitShareMax > 0 &&
       cadence.recordCommitShareMax <= 1,
