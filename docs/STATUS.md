@@ -479,26 +479,26 @@ P3 分两档（维护者 2026-11-17）：「一律登记」不变，2026-11-17 �
 | 1004 | 类：对别的安装的影响只写在文档里、升级流程不检查（第三次出现：#1639、#1640、#1687 §3.240；#1687 那条归进来）。做法按主机/CI 席位方向：release.md 节首行加「主机配置依赖：<变量名>」标签，`host-upgrade-brief` 遇到它就把该节归到要看的一组并生成一条只读核对步骤；守卫让带这类影响的节不能写「主机步骤：无」而不带标签（协调线程 2026-12-03 设计决定，可撤回） | P2 | 主机/CI | 关闭（#1694，6eff317：release.md 主机步骤行可带「主机配置依赖」，升级简报出按容器的只读核对，守卫从 §3.241 起要求带标签） |
 | 1005 | `loop-health` 没有事后审计：非所有者账户的 PR 合入时，`delegableSeats` 以外的席位有没有仓库所有者在合入的 head 上给的 pass；GitHub 不跑 `pr-gate`，不跑门直接点合并只有事后才查得出来（#1684 文档席位提出） | P3 | 主机/CI | 关闭（#1690，bd0586a：巡检的合入审计查控制台车道近 7 天合入的 PR 有没有仓库所有者给主线席位的裁定） |
 | 1006 | ssh 门模板的参数值用 POSIX 单引号包成一个词（`shellQuote`），对 RouterOS 这类不认单引号的设备 CLI 不起作用，值里的 `;` 会让第二条命令真的跑。148 之后：observe 与声明 low 的 execute 会拒绝（那一段未分类）；声明 medium 的 execute 在有人点过一次「总是允许」后，引擎对门级规则加上 Operation 自己的 `auto_approvable` 在 medium 上也给 allow（`governance/policy/engine.ts`），注入的命令不经人跑；声明 high 的要人批，但卡片按 POSIX 读法看不出第二条命令。修法候选：值里有切点字符或引号就在门上拒绝（不分 mode）；按远端方言配置引用方式；非 POSIX 远端只收 `shellQuote` 原样放过的字符集（#1687 凭据席位要求登记） | P2 | 门 / 凭据 | 开放（阶段内处理：作者建议不挂起，协调线程可改档） |
-| 1007 | 内核不提前拒绝工作区不允许的模型：WorkerDefinition 钉死的模型与入口兜底模型要先拉起运行，到 llm-proxy 才 403，Task 以 `model_refused` 失败（#1693 评审） | P3 | 内核 | 开放（挂起：待分档） |
-| 1008 | `list_handles` 不显示 Handle 有没有模型上限，收紧允许模型后分不清哪些长期 Handle 要撤销重签（#1693 评审） | P3 | 内核 / 控制台 | 开放（挂起：待分档） |
+| 1007 | 内核不提前拒绝工作区不允许的模型：WorkerDefinition 钉死的模型与入口兜底模型要先拉起运行，到 llm-proxy 才 403，Task 以 `model_refused` 失败（#1693 评审） | P3 | 内核 | 开放（挂起：本周新 P3 超过每周 10 条，下周回顾；协调线程 12-04） |
+| 1008 | `list_handles` 不显示 Handle 有没有模型上限，收紧允许模型后分不清哪些长期 Handle 要撤销重签（#1693 评审） | P3 | 内核 / 控制台 | 开放（挂起：本周新 P3 超过每周 10 条，下周回顾；协调线程 12-04） |
 | 1009 | `workspace_daily` 的 `BudgetWarning` 没有消费者，所有者看不到 80% 提醒（#1698 评审） | P3 | 内核 | 关闭（#1703，c5b16ae：站内通知把它推给工作区在用的人类所有者，release.md §3.245） |
-| 1010 | 日成本上限值三处各自解析，抽共用函数；`recordUsage` 注释写明 80% 提醒依赖用量批次不并发（#1698 评审，`topic=daily-cost-single-parser`、`topic=daily-warning-concurrency`） | P3 | 内核 | 开放（挂起：待分档） |
+| 1010 | 日成本上限值三处各自解析，抽共用函数；`recordUsage` 注释写明 80% 提醒依赖用量批次不并发（#1698 评审，`topic=daily-cost-single-parser`、`topic=daily-warning-concurrency`） | P3 | 内核 | 开放（挂起：本周新 P3 超过每周 10 条，下周回顾；协调线程 12-04） |
 | 1011 | `redactToolArgs` 与 `redactSuspectedSecrets`（建议审计、门调用 Observation）没有 JSON 文本读法：字符串值本身是 JSON 文本时行首 `Bearer` 值露着、env 行遮到字符串末尾；917 在结构化读法一侧的另一半，比 v0.70.1 不多露（#1699 评审，`topic=structured-json-text-strings`） | P3 | 内核 / 凭据 | 关闭（#1700，fe6bcb9：工具参数、审计副本、门调用 Observation、图属性里的 JSON 文本按工具结果的读法读，release.md §3.244） |
 | 1012 | 模型目录没有「能看图」的标志（后端跟进方案 §4，#1685） | P3 | 内核 | 开放（阶段内处理：随 AT3） |
 | 1013 | `pr-gate` 的基线合并判定只查「合并改动的文件 ⊆ base 带来的文件」，`git merge -s ours main` 或解冲突整文件取自己这边时永远满足，旧裁定继续有效、squash 会把 main 的修复改回去（主机/CI 席位本地复现） | P2 | 主机/CI | 关闭（#1702，23a24d9：两向只带 base 的改动；解决过冲突的合并要重给裁定，dev-loop §3） |
-| 1014 | 密钥名下的 `null`、空串也算一个密钥值（main 既有），文本规则和 shared 字段规则答案不同；#1700 把它带进字符串里的 JSON 文本，输出里夹着的 `"nextPageToken": null` 会被拒收检查误拒。只多拦，不漏（`topic=null-value-under-secret-name`） | P3 | 内核 | 开放（挂起：待分档） |
-| 1015 | 参数 JSON 文本里键规则遮掉的值不进 `secretFieldLiterals`（#1700 正文「已知没做的」第一条，`topic=json-text-args-literals`） | P3 | 凭据 | 开放（挂起：待分档，和 818 一起排） |
-| 1016 | stdout 里夹一行 JSON 日志时，行首 `Bearer`、`--password` 仍露，各读法与 main 相同；和 916、917、1011 同类，第四次（`topic=jsonl-line-in-text`） | P3 | 凭据 | 开放（挂起：待分档；协调线程定是否归并成类遗留） |
+| 1014 | 密钥名下的 `null`、空串也算一个密钥值（main 既有），文本规则和 shared 字段规则答案不同；#1700 把它带进字符串里的 JSON 文本，输出里夹着的 `"nextPageToken": null` 会被拒收检查误拒。只多拦，不漏（`topic=null-value-under-secret-name`） | P3 | 内核 | 开放（挂起：本周新 P3 超过每周 10 条，下周回顾；协调线程 12-04） |
+| 1015 | 参数 JSON 文本里键规则遮掉的值不进 `secretFieldLiterals`（#1700 正文「已知没做的」第一条，`topic=json-text-args-literals`） | P3 | 凭据 | 开放（挂起：本周新 P3 超过每周 10 条，下周回顾；协调线程 12-04） |
+| 1016 | 类：结构化读法以外的文本形状里，按名字认的值仍露（第四次：916、917、1011 已关；这次是 stdout 里夹一行 JSON 日志时，行首 `Bearer`、`--password` 仍露，各读法与 main 相同；`topic=jsonl-line-in-text`） | P3 | 凭据 | 开放（阶段内处理：类遗留，协调线程 12-04 开一个设计决定找四次的共同边界） |
 | 1017 | 门对基线合并再查「合并是否就是 git 自动合出来的」（`git merge-tree --write-tree M^1 M^2` 等于 `M^{tree}`），把冲突解决也交给新裁定；compare 的文件列表到 300 个就截断，大栈里纯粹合入 base 的提交会被误拒（方向安全），本地算三点 diff 一并解决（#1702、#1706 主机/CI 席位） | P3 | 主机/CI | 开放（挂起：门现在只用 API，要在合并人的检出里取 PR 对象，是另一层改动；在人的规矩之外再漏一次再做） |
 | 1018 | `pr-gate` 和 `loop-health` 合入审计按 `pulls/N/commits` 取提交，GitHub 最多返回 250 个，看不到的提交被放过（方向不安全；stack-advance 每推进一次给上层加约 35 个提交） | P2 | 主机/CI | 关闭（#1706，21ab995：改从 compare 分页读，读不齐不认裁定；`loop-health` 超过 250 个报「审不了」） |
 | 1019 | `loop-health --github` 一次约 1480 秒，2132 次 compare 全出自合入审计：每个合并 5 次、按席位各算一遍、没有缓存 | P3 | 主机/CI | 关闭（#1708，a52cddd：compare 与判定按 PR 缓存，样本 14 → 16 个 PR 时 1485 → 884 秒，结论相同） |
-| 1020 | 类：文档和决定引用跟不上改动（巡检 12-04：`topic=doc-stale-after-change` 7 个 PR、`topic=decision-ref-unmerged` 3 个 PR、`topic=doc-list-drift`） | P3 | 文档 | 开放（挂起：控制台接手栈合完后统一处理；条件已满足，待协调线程派） |
+| 1020 | 类：文档和决定引用跟不上改动（巡检 12-04：`topic=doc-stale-after-change` 7 个 PR、`topic=decision-ref-unmerged` 3 个 PR、`topic=doc-list-drift`） | P3 | 文档 | 开放（阶段内处理：合并线程顺手做；协调线程 12-04） |
 | 1021 | 类：测试没有钉住所说的行为（巡检 12-04：`topic=test-claim-unasserted` 5 个 PR、`topic=untested-change`、`topic=redirect-untested`、`topic=vacuous-negative-assert`）。设计决定（协调线程 2026-12-04）：把「空断言 / 只断言否定」做成守卫（lint 或测试扫描） | P3 | 主机/CI | 开放（阶段内处理：主机/CI 席位，排在 TR2 之后，不抢内核主线） |
-| 1022 | UX 验收截图没覆盖改动（巡检 12-04：`topic=screenshot-coverage`、`topic=screenshot-misses-change`） | P3 | ux | 开放（挂起：控制台接手栈合完后统一处理；条件已满足，待协调线程派） |
-| 1023 | 控制台文案与命名细节（巡检 12-04：`topic=copy-fallback`、`topic=label-in-name`、`topic=page-desc-scope`、`topic=same-name-unmarked`、`topic=nav-fold`）；含 #1695 的两条：1440×900 下侧栏折线以下看不到「管理 → 审计」，铃铛弹层与侧栏的「待我审批」同名两个数 | P3 | ux | 开放（挂起：控制台接手栈合完后统一处理；条件已满足，待协调线程派） |
-| 1024 | `lib/recent-workspaces.ts` 存在 localStorage，不按用户分、登出不清；同一浏览器换账号能看到上一位的工作区顺序（#1695，只影响排序） | P3 | 控制台 | 开放（挂起：待分档） |
-| 1025 | `AvailableGateInstanceWire` 不带 `credentialMode`，设置 · 连接把用共享凭证的门实例也列成要录入的；要改线上契约，内核加字段、控制台按它过滤，控制台一半随内核 PR 做（#1665 凭据席位，#1695 登记） | P3 | 内核 / 控制台 | 开放（挂起：待分档） |
-| 1026 | 控制台小毛病两处（#1695 主线 UX 验收）：审批中心「动作」页签的计数把本人锁住的那条也算进去；角色确认框取消后，下拉框停在新选的角色上 | P3 | ux | 开放（挂起：待分档） |
+| 1022 | UX 验收截图没覆盖改动（巡检 12-04：`topic=screenshot-coverage`、`topic=screenshot-misses-change`） | P3 | ux | 开放（阶段内处理：控制台接手线程；协调线程 12-04） |
+| 1023 | 控制台文案与命名细节（巡检 12-04：`topic=copy-fallback`、`topic=label-in-name`、`topic=page-desc-scope`、`topic=same-name-unmarked`、`topic=nav-fold`）；含 #1695 的两条：1440×900 下侧栏折线以下看不到「管理 → 审计」，铃铛弹层与侧栏的「待我审批」同名两个数 | P3 | ux | 开放（阶段内处理：控制台接手线程；协调线程 12-04） |
+| 1024 | `lib/recent-workspaces.ts` 存在 localStorage，不按用户分、登出不清；同一浏览器换账号能看到上一位的工作区顺序（#1695，只影响排序） | P3 | 控制台（车道暂停期间由内核作者做） | 开放（阶段内处理：按隔离底线，内核作者在 TR2 之后先做；协调线程 12-04） |
+| 1025 | `AvailableGateInstanceWire` 不带 `credentialMode`，设置 · 连接把用共享凭证的门实例也列成要录入的；要改线上契约，内核加字段、控制台按它过滤，控制台一半随内核 PR 做（#1665 凭据席位，#1695 登记） | P3 | 内核 / 控制台 | 开放（阶段内处理：内核，契约改动走凭据席位；协调线程 12-04） |
+| 1026 | 控制台小毛病两处（#1695 主线 UX 验收）：审批中心「动作」页签的计数把本人锁住的那条也算进去；角色确认框取消后，下拉框停在新选的角色上 | P3 | ux | 开放（挂起：本周新 P3 超过每周 10 条，下周回顾；协调线程 12-04） |
 | 1027 | `VENDOR_KEY` 的 `AIza[0-9A-Za-z_-]{30,}` 以 `\b` 起、无尾边界，标准 base64 里能在 `+`、`/` 后或 PEM 行首凑出并贪婪吃到下一个 `+`/`/`：observe 参数、管理员提案带 base64 时有小概率误拒，`secret-values.test.ts`「no stretch of a 4 KB standard base64 block」约每 770 次跑红一次（#1662 的 CI 出现过）。修法：`AIza` 改恰好 35 位加两侧边界、`AKIA` 加尾边界，测试改比较文本并加 `+…+` 之间的固定用例。只多遮，不漏（`topic=vendor-aiza-in-base64`） | P3 | 内核 / 凭据 | 开放（阶段内处理：凭据席位定档） |
 
 ## 5. 更新规则
