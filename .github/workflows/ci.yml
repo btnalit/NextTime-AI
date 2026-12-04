@@ -191,7 +191,7 @@ jobs:
       - name: e2e specs run on e2e/lib/test.ts, which records the capabilities the console calls (scripts/guards/e2e-fixture.mjs, E1)
         run: node scripts/guards/e2e-fixture.mjs
 
-      - name: Dev-loop script unit tests (ledger guard, patrol report, review routing, merge/release gate, host-upgrade brief)
+      - name: Dev-loop script unit tests (ledger guard, patrol report, review routing, merge/release gate, host-upgrade brief, stack advance)
         run: >-
           node --test
           scripts/guards/loop-ledger.test.mjs
@@ -199,6 +199,7 @@ jobs:
           scripts/review-route.test.mjs
           scripts/pr-gate.test.mjs
           scripts/host-upgrade-brief.test.mjs
+          scripts/stack-advance.test.mjs
 
       - name: Ratchet guard unit tests
         run: node --test scripts/guards/ratchet-shrinks.test.mjs
