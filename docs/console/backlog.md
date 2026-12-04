@@ -22,7 +22,6 @@
 
 | 编号 | 方向 | 一句话 | 来源 PR | 状态 | 适配 PR | 备注 |
 | --- | --- | --- | --- | --- | --- | --- |
-| C-002 | 核心侧请求 | 工作区挑选器（`lib/users-workspace-picker`）的选项遇到同名工作区时，用 `lib/same-name` 的 `withSameNameId` 在名字后面加上短 id | #1657 | 待适配 | | 现在选项只写名字和用途，工作区名字没有唯一约束，两个同名的分不出来；它用在新用户的默认工作区和「加入工作区」上，选错就是把人加进了另一个工作区。成员和门的挑选器已经这样做了。凭证席位在 #1657 提出 |
 | C-003 | 核心侧请求 | 把 `lib/status-tone` 里的 `ACTION_REQUEST_TONES`、`BLAST_RADIUS_TONES`、`OPERATION_MODE_TONES`、`AUTO_APPROVABLE_TONES` 四张表拆到单独的文件，同一个 PR 里把这个文件列进 `docs/state/review-map.json` 的「控制台的审批与授权决定」 | #1657 | 待适配 | | 不必优先。纯拆分，零截图差异。审批页和策略编辑器的影响级别只显示这几张表的字样，不显示原始值，所以改它们要凭证席位看；`status-tone` 整个文件改得太频繁，不能整文件列。凭证席位在 #1657 提出 |
 | C-004 | 核心侧请求 | 把 `components/shell/AppShell.tsx` 里 API key 会话下调用 `keepDraftsOf` 的那一处挪进 `session/` | #1657 | 待适配 | | 不急。换人登录时只留本人草稿的这一步是和 `lib/session` 同一道边界，`session/**` 在评审路由的规则里，外壳不在。凭证席位在 #1657 提出 |
 | C-005 | 前端 → 后端 | 对话附件：上传、解析、引用出处，人审核后整理进图谱 | — | 待后端 | | 给「对话附件」页。需求见 [backend-requests.md](backend-requests.md) 7.1。P1。契约到之前「＋ › 上传文件」置灰并写明原因 |
@@ -62,3 +61,4 @@
 | 编号 | 方向 | 一句话 | 来源 PR | 结果 | 适配 PR | 备注 |
 | --- | --- | --- | --- | --- | --- | --- |
 | C-001 | 核心侧请求 | 把能力目录四个标签的发布确认从 `components/CatalogPage.tsx` 拆成独立文件，评审路由只列这个文件 | #1655 | 已拆到 `components/catalog/PublishConfirm.tsx`：凭据核对、治理字段变更确认、首次发布确认，四个标签确认的是哪份草稿（subject key）和 `publish_*` 带上的确认参数；`review-map.json` 的 `components/CatalogPage*` 换成这个文件 | #1659 | 纯搬运，零断言改动；`publish_*` 调用本身和出错处理仍在各标签里 |
+| C-002 | 核心侧请求 | 工作区挑选器（`lib/users-workspace-picker`）遇到同名工作区时在名字后加短 id | #1657 | 名字与另一个启用中的工作区相同的选项追加 ` · <短 id>`（`withSameNameId`），名字唯一的不变；判断同名看全部启用中的工作区 | #1661 | 用在新建用户的默认工作区和成员资格面板的「加入工作区」 |

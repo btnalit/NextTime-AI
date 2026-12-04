@@ -553,7 +553,8 @@ export function ApprovalDetail({
                   text={approvalNudgeText(
                     {
                       kindText: actionKindTagText(row.actionKindTag),
-                      target: row.resourceScope,
+                      // L8a-10: the scope is the gate's own id unless it says more; name the gate.
+                      target: scopeLabel ?? nameOf(gatekeeperNames, row.gatekeeperId),
                       url: approvalPageUrl(row.id),
                     },
                     t,

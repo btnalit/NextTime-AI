@@ -10,7 +10,7 @@
 
 **角色口径**。工作区角色 5 个：所有者 owner、构建者 builder、运维 operator、成员 member、审计员 auditor。平台角色 2 个：管理员 admin、普通用户。下表的「审批人」指运维和所有者（`list_pending`、`approve` 的最低角色是 operator）。「全员」指工作区内任何角色。
 
-**侧栏可见性规则**（`components/shell/Sidebar.tsx`，控制台重构第 1 批起）：工作区控制台分「工作、审批、能力、管理、我的」五组；「能力」「管理」两组对确认是成员角色的人、以及没有工作区的会话整组隐藏（原「治理」组的规则）；组内单项再按 `ROUTE_REQUIRES` 过滤，一组里一项都不剩时整组不出现（D9）。平台页面只对平台管理员可见，在单独的「平台管理」外壳里（D1），概览之后分「租户、接入与模型、管理员智能体、运行与维护、设置与审计」五组；两个外壳经页脚的用户菜单切换，界面语言与登出也在用户菜单里。窄于 960px 时侧栏换成顶栏加抽屉，内容相同（D8）。
+**侧栏可见性规则**（`components/shell/Sidebar.tsx`，控制台重构第 1 批起）：工作区控制台分「工作、审批、能力、管理」四组（原「我的」两页第 2 批并入「设置」）；「能力」「管理」两组对确认是成员角色的人、以及没有工作区的会话整组隐藏（原「治理」组的规则）；组内单项再按 `ROUTE_REQUIRES` 过滤，一组里一项都不剩时整组不出现（D9）。平台页面只对平台管理员可见，在单独的「平台管理」外壳里（D1），概览之后分「租户、接入与模型、管理员智能体、运行与维护、设置与审计」五组；个人的页面在第三个外壳「设置」里（第 2 批），分账户、外观、我的智能体、连接、安全五组，顶部「返回…」回到进来前的页面；没有工作区的平台管理员只看到账户、外观、安全三组（`routes.tsx` 的 `SETTINGS_WITHOUT_WORKSPACE`）。外壳之间经页脚的用户菜单切换，界面语言与登出也在用户菜单里。窄于 960px 时侧栏换成顶栏加抽屉，内容相同（D8）。
 
 ### 1.1 登录前与会话建立（不在导航里）
 
@@ -18,20 +18,24 @@
 | --- | --- | --- | --- |
 | 登录 | `/`、`#/login` | 密码登录，或用 API key 登录 | `POST /api/auth/login`、`GET /api/auth/me` |
 | 强制改密 | 无独立地址 | 临时密码首次登录后必须改密 | `POST /api/auth/password` |
-| 还没有工作区 | 无独立地址 | 已登录但没有任何成员资格时的说明页，可去我的账户或登出 | 无 |
+| 还没有工作区 | 无独立地址 | 已登录但没有任何成员资格时的说明页，可去设置 · 账户或登出 | 无 |
 | 平台连不上 | 无独立地址 | 启动时读不到内核的提示与重试 | `GET /api/auth/me` |
 
-### 1.2 工作、审批、我的（原「使用」组 7 项：待我审批在「审批」，我的智能体与我的账户在「我的」，其余在「工作」）
+### 1.2 工作、审批、设置（原「使用」组 7 项：待我审批在「审批」，我的智能体与我的账户第 2 批移进「设置」外壳，其余在「工作」；今天是第 1 批新加的）
 
 | 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
 | --- | --- | --- | --- | --- |
+| 今天 | `#/work/today`（默认落点；审计员落在审计页） | 等你决定（和铃铛同一份，D10）、我的目标的状态条、最近的对话、问一句就开新对话 | 全员；我的目标只给能确认目标的角色，等你决定只数这个角色能处理的 | `get_workspace`、`execution_readiness`、`list_goals`、`list_chats`、`new_chat`、`send_chat_message` |
 | 对话 | `#/work/chats`、`#/work/chats/<id>` | 三栏：对话列表加会话。会话里有内联审批卡、目标卡、工具调用、模型选择；列表页顶部有「执行就绪」条 | 全员 | WebSocket：`subscribe_chat`、`send_chat_message`、`new_chat`、`get_chat_history`；HTTP：`list_chats`、`rename_chat`、`archive_chat`、`stop_agent`、`execution_readiness`、`approve`、`reject` |
 | 待我审批 | `#/work/approvals`、`#/work/approvals/<id>` | 动作审批队列，列表加详情；历史；「总是允许」 | 审批人 | `list_pending`、`get_action`、`approve`、`reject`、`list_action_requests`、`set_auto_approved_action_kind` |
 | 目标 | `#/work/goals`、`#/work/goals/<id>` | 目标列表；单个目标的计划、步骤、验收、预算、修订；确认、暂停、恢复、取消、修订计划 | 全员（成员只看自己的，所有者看全工作区） | `list_goals`、`get_goal`、`get_goal_revision`、`list_goal_unresolved_actions`、`confirm_goal`、`reject_goal`、`pause_goal`、`resume_goal`、`cancel_goal`、`end_goal`、`release_goal_hold`、`revise_goal`、`decide_plan_revision`、`approve_step_trial`、`confirm_goal_acceptance`、`reconcile_goal_action` |
 | 任务 | `#/work/tasks`、`#/work/tasks/<id>` | 自己的任务，列表加详情；工具调用、关联审批、取消 | 全员 | `list_tasks`、`get_task`、`get_task_tool_calls`、`cancel_task`、`list_action_requests` |
-| 图谱 | `#/work/graph`（查询参数 `objectId`、`q`、`type`、`at`、`types`） | 对象搜索与浏览、时间回溯、溯源抽屉、事实核实与冲突裁决、本体类型与版本发布；页头「在 Explorer 中打开」（第三方只读图谱界面，新标签页，只在构建了该包时出现） | 全员读；发布本体版本要构建者；Explorer 链接不给成员 | `list_types`、`search`、`state_at`、`get_object`、`explain`、`graph_overview`、`graph_freshness`、`list_facts`、`verify_fact`、`attest_fact`、`invalidate_fact`、`supersede_fact`、`list_conflicts`、`resolve_conflict`、`list_ontology_versions`、`publish_ontology_version` |
-| 我的智能体 | `#/me/agent` | 自己入口智能体的模型、能力排除清单、提示词、低风险自动批准；右侧「当前生效」。别人的由所有者在成员详情里改（第 5 批） | 全员 | `get_agent_profile`、`set_agent_profile`、`get_agent_policy`、`list_models`、`list_skills`、`list_worker_definitions`、`execution_readiness` |
-| 我的账户 | `#/me/account` | 单列 7 张卡片：显示名、密码、界面语言、我的工作区、接 Claude Code / MCP、会话凭证、绑定 API key。API key 会话下换成「设置密码以启用密码登录」 | 全员；签发自己的 Handle 只有所有者 | `PATCH /api/auth/me`、`POST /api/auth/password`、`POST /api/auth/claim`、`POST /api/auth/bind-api-key`；`issue_handle`、`list_handles`、`revoke_handle` |
+| 图谱 | `#/work/graph`（查询参数 `objectId`、`q`、`type`、`at`、`types`） | 对象搜索与浏览、时间回溯、溯源抽屉、事实核实与冲突裁决、本体类型与版本发布；页头「在 Explorer 中打开」（第三方只读图谱界面，新标签页，只在构建了该包时出现） | 全员读；发布本体版本要构建者 | `list_types`、`search`、`state_at`、`get_object`、`explain`、`graph_overview`、`graph_freshness`、`list_facts`、`verify_fact`、`attest_fact`、`invalidate_fact`、`supersede_fact`、`list_conflicts`、`resolve_conflict`、`list_ontology_versions`、`publish_ontology_version` |
+| 设置 · 账户 | `#/settings`、`#/settings/account`（旧 `#/me/account` 永久保留为别名） | 显示名、登录名与平台角色（只读）、我的工作区（各自的角色，可就地切换）。API key 会话下换成「设置密码以启用密码登录」 | 全员；没有工作区的平台管理员也能打开 | `PATCH /api/auth/me`、`POST /api/auth/claim`、`get_workspace` |
+| 设置 · 外观 | `#/settings/appearance` | 主题（跟随系统、浅色、深色，第 6 批）与界面语言，即点即生效，存在这台浏览器 | 全员；没有工作区也能打开 | 无 |
+| 设置 · 我的智能体 | `#/settings/agent`（旧 `#/me/agent` 永久保留为别名） | 自己入口智能体的模型、能力排除清单、提示词、低风险自动批准；右侧「当前生效」。别人的由所有者在成员详情里改（第 5 批） | 全员 | `get_agent_profile`、`set_agent_profile`、`get_agent_policy`、`list_models`、`list_skills`、`list_worker_definitions`、`execution_readiness` |
+| 设置 · 连接 | `#/settings/connections` | 我在各系统上的账户（本工作区从平台启用的系统，逐个「录入我的凭证」）；接 Claude Code / MCP | 全员；签发自己的 Handle 只有所有者 | `list_available_gate_instances`、`issue_gate_credential_token`、`issue_handle` |
+| 设置 · 安全 | `#/settings/security` | 密码、绑定 API key（只给密码会话）、会话凭证（列出与撤销）、这台浏览器登出 / 清除密钥 | 全员；没有工作区也能打开 | `POST /api/auth/password`、`POST /api/auth/bind-api-key`、`list_handles`、`revoke_handle` |
 
 ### 1.3 能力、管理（原「治理」组的页面，作用于当前工作区：能力目录、能力包与评测在「能力」，其余在「管理」；Explorer 外链在图谱页头，见 1.2 图谱一行）
 
@@ -42,7 +46,7 @@
 | 能力目录 | `#/govern/catalog/<标签>[/<条目>]` | 4 个标签，四类定义：Operation、Worker、Skill、流程，见 1.5 | 读：全员；提议与发布：构建者及以上 | 见 1.5 |
 | 能力包 | `#/govern/catalog/packs[/<包名>]`、`#/govern/catalog/changes[/<记录 id>]`（第 4b 批之前是能力目录的两个标签，地址不变） | 2 个标签：可安装、安装历史，见 1.5 | 读：全员；安装、升级、撤销：所有者 | 见 1.5 |
 | 评测 | `#/govern/evaluation/<suites\|drafts>[/<id>]` | 用例集与用例、试跑、月度评测预算、草稿评测、评测封存暂停的解除 | 读：所有人类角色；写：构建者及以上；解除封存：所有者 | `list_eval_suites`、`get_eval_suite`、`create_eval_suite`、`add_eval_case`、`edit_eval_case`、`start_eval_case_trial`、`get_eval_budget`、`list_draft_evaluations`、`start_draft_evaluation`、`list_eval_seal_holds`、`release_eval_seal_hold` |
-| 模型与配额 | `#/govern/models` | 页头下「模型从哪里来」四层链（平台目录 → 本工作区可用 → 工作区策略 → 个人选择，各链到设置处）；可用模型（只读）、工作区的智能体策略上限、配额、审批策略 | 模型：全员；配额与策略读：运维及以上；写：所有者 | `list_models`、`get_agent_policy`、`set_agent_policy`、`list_quotas`、`set_quota`、`list_policies`、`set_policy` |
+| 模型与配额 | `#/govern/models` | 页头下「模型从哪里来」三层链（平台目录 → 本工作区可选 → 个人选择，各链到设置处；本工作区可选是平台管理员和所有者都能改的同一份名单）；可用模型（只读）、工作区的智能体策略上限、配额、审批策略 | 模型：全员；配额与策略读：运维及以上；写：所有者 | `list_models`、`get_agent_policy`、`set_agent_policy`、`list_quotas`、`set_quota`、`list_policies`、`set_policy` |
 | 审计 | `#/govern/audit`（参数 `nodeId`、`resourceType`、`resourceId`、`actionRequestId`） | 溯源、审批上下文、重建、审计流与导出 | 审计员、所有者；溯源全员可读 | `audit_query`、`explain`、`export_prov`、`reconstruct`、`get_action` |
 
 ### 1.4 平台管理外壳（13 项，作用于全平台，只有平台管理员；分组见 1 节开头）
@@ -130,8 +134,8 @@
 | 目标 | `goals`、`goal-detail` | ⑪、⑯ | 见 2.1 |
 | 任务 | `tasks` | ① | `cancel_task` |
 | 图谱 | `graph`、`explorer` | ④ | `verify_fact`、`attest_fact`、`invalidate_fact`、`supersede_fact`、`resolve_conflict`、`publish_ontology_version` |
-| 我的智能体 | `governance`（仅加载）、`settings-account` | ⑧（仅打开） | 无 |
-| 我的账户 | `settings-account` | ⑧（仅打开） | `POST /api/auth/claim`、`POST /api/auth/bind-api-key` |
+| 设置 · 我的智能体 | `governance`（仅加载）、`settings-account` | ⑧（仅打开） | 无 |
+| 设置 · 账户、外观、连接、安全 | `settings-account` | ⑧（仅打开） | `POST /api/auth/claim`、`POST /api/auth/bind-api-key` |
 | 成员与授权 | `governance` | ⑥、⑱ | 无 |
 | 系统与授权 | `governance`、`connection-request-link`、`integrations`、`gate-host` | ①、②、⑫、⑬、⑰ | `revoke_capability`、`issue_gate_credential_token`、`publish_manifest` |
 | 能力目录 | `catalog`、`entry-template`、`procedure-template`、`gate-absence`、`modules` | ⑨、⑩、⑫、⑭、⑮、⑯、⑰ | `reject_admin_proposal_segment`、`verify_change_segment` |

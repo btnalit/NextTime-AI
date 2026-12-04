@@ -106,6 +106,9 @@ export interface SidebarProps {
   /** Batch 2: where 设置's 「返回…」 goes — the last page outside 设置 (`AppShell` keeps it), else
    *  今天, or the platform overview for an admin with no workspace. */
   readonly settingsReturn?: string;
+  /** Batch 6 (D8): collapses the sidebar to the icon rail and back — the button at the top of the
+   *  sidebar. `AppShell` passes it only above 1100px, where the reader has the choice. */
+  readonly onToggleRail?: () => void;
 }
 
 /**
@@ -133,10 +136,12 @@ export interface SidebarProps {
  * real `Role` enum values, so they never borrow the enum-backed chip's vocabulary.
  */
 export function Sidebar(props: SidebarProps) {
-  // AppShell renders this component only above 960px, so at or below 1100px it is the icon rail.
-  const rail = useNarrowViewport(1100);
+  // AppShell renders this component only above 960px and says whether it is the icon rail (at or
+  // below 1100px, or collapsed by the reader, D8); rendered alone, the width decides.
+  const narrow = useNarrowViewport(1100);
+  const rail = props.rail ?? narrow;
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" data-rail={rail || undefined}>
       <TooltipProvider delayDuration={150}>
         <SidebarContent {...props} rail={rail} />
       </TooltipProvider>
@@ -170,6 +175,7 @@ export function SidebarContent({
   rail = false,
   bell = true,
   settingsReturn,
+  onToggleRail,
 }: SidebarProps) {
   const t = useT();
   const badges: NavBadges = { approvals: pendingCount };
@@ -225,11 +231,13 @@ export function SidebarContent({
           N
         </div>
         <span className="sidebar-product truncate">NextTime AI</span>
+        {onToggleRail !== undefined ? <RailToggle rail={rail} onToggle={onToggleRail} /> : null}
       </div>
 
-      {/* S11 AA4c-3 (the AA4 plan F10-7): the 961–1100px icon rail hides the workspace block below,
-       *  so a trial workspace keeps one mark there — an amber flask, said in full in its title and
-       *  accessible name. Hidden at every other width (the block itself says 「试验」 there). */}
+      {/* S11 AA4c-3 (the AA4 plan F10-7): the icon rail (961–1100px, or wider once the reader
+       *  collapses the sidebar, batch 6) hides the workspace block below, so a trial workspace keeps
+       *  one mark there — an amber flask, said in full in its title and accessible name. Hidden
+       *  whenever the full sidebar shows (the block itself says 「试验」 there). */}
       {inTrialWorkspace ? (
         <span
           className="sidebar-rail-trial"
@@ -541,6 +549,32 @@ function SidebarActions({
   );
 }
 
+/** Batch 6 (D8): the sidebar's collapse toggle, at the end of the brand row (under the mark on the
+ *  rail). Its name says what a press does; the tooltip adds the shortcut. */
+function RailToggle({ rail, onToggle }: { readonly rail: boolean; readonly onToggle: () => void }) {
+  const t = useT();
+  const name = rail ? t('展开侧栏', 'Expand sidebar') : t('收起侧栏', 'Collapse sidebar');
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          className="sidebar-icon-button sidebar-rail-toggle"
+          aria-label={name}
+          aria-keyshortcuts={'Meta+\\ Control+\\'}
+          onClick={onToggle}
+          data-testid="sidebar-rail-toggle"
+        >
+          <Icon name="sidebar" size="s" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side={rail ? 'right' : 'bottom'}>
+        {t(`${name}（${modLabel()} \\）`, `${name} (${modLabel()} \\)`)}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** Legacy 596: the purpose of the workspace in scope, from the signed-in user's memberships
  *  (cookie sessions) — `undefined` for an apiKey session, which has none. */
 export function scopedWorkspacePurpose(
@@ -573,6 +607,9 @@ export interface MobileTopBarProps {
   readonly onOpenMenu: () => void;
   /** Batch 1b: the 「等你决定」 bell — not on a platform page (the sidebar's rule). */
   readonly showBell?: boolean;
+  /** A platform admin on a platform page: the identity line says 「平台管理 · 全平台」 as the wide
+   *  sidebar's header does, not the workspace the reader came from (D1: the shell says the scope). */
+  readonly onPlatform?: boolean;
 }
 
 /** Legacy 572: a workspace may be named after the product itself; the top bar then says it once,
@@ -602,12 +639,18 @@ export function MobileTopBar({
   wsStatus,
   onOpenMenu,
   showBell = true,
+  onPlatform = false,
 }: MobileTopBarProps) {
   const t = useT();
   const scopeName =
     workspacePurpose === undefined
       ? workspaceName
       : workspaceNameWithPurpose(workspaceName, workspacePurpose, t);
+  const identity = onPlatform
+    ? [PRODUCT_NAME, t('平台管理', 'Platform admin'), t('全平台', 'Platform-wide')]
+    : [PRODUCT_NAME, scopeName, roleText(role, t)].filter(
+        (part, index) => index === 0 || part !== PRODUCT_NAME,
+      );
   return (
     <header className="mobile-topbar">
       <Button
@@ -621,11 +664,7 @@ export function MobileTopBar({
       />
       <div className="mobile-topbar-text">
         <span className="mobile-topbar-title truncate">{pageTitle}</span>
-        <span className="mobile-topbar-sub truncate">
-          {[PRODUCT_NAME, scopeName, roleText(role, t)]
-            .filter((part, index) => index === 0 || part !== PRODUCT_NAME)
-            .join(' · ')}
-        </span>
+        <span className="mobile-topbar-sub truncate">{identity.join(' · ')}</span>
       </div>
       {showBell ? <DecisionsBell /> : null}
       <div className="conn-status" title={`Kernel connection: ${STATUS_LABEL[wsStatus].en}`}>

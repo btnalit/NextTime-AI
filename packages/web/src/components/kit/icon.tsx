@@ -63,7 +63,8 @@ export type IconName =
   | 'home'
   | 'keyboard'
   // Batch 5 (refactor plan §4.5): a link that leaves the console for a new tab (图谱's Explorer).
-  | 'external';
+  | 'external'
+  | 'sidebar';
 
 const PATHS: Readonly<Record<IconName, string>> = {
   chat: 'M4 5h16v10H9l-5 4V5z',
@@ -115,6 +116,8 @@ const PATHS: Readonly<Record<IconName, string>> = {
   home: 'M4 11 12 4l8 7M6 9.5V20h12V9.5M10 20v-5h4v5',
   keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10',
   external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+  // Batch 6 (D8): a window with its left panel — the sidebar collapse toggle.
+  sidebar: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM10 4v16',
 };
 
 export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {

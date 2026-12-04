@@ -3,7 +3,7 @@ import { type Translate, useT } from '../../lib/i18n.js';
 import { hrefs } from '../../lib/router.js';
 import { RouteLink } from '../kit/route-link.js';
 
-type ScopeKey = 'catalog' | 'workspace' | 'policy' | 'personal';
+type ScopeKey = 'catalog' | 'workspace' | 'personal';
 
 interface ScopeStep {
   readonly key: ScopeKey;
@@ -16,10 +16,15 @@ interface ScopeStep {
 }
 
 /**
- * The four places a model is narrowed, widest first. The refactor plan (§3.2) counted five
- * places a model shows up; the chat header's switch is not a fifth layer — it writes the same
- * personal choice 我的智能体 does (`set_agent_profile{model}`, `chat/ModelSwitcher`), so it is the
- * fourth step's second way in, not a step of its own.
+ * The three layers a model is chosen in, widest first; each chooses only within the one before.
+ * The refactor plan (§3.2) counted five places a model shows up, and they are not five layers:
+ * - 平台 · 工作区 and this page's 工作区策略 card write the same list: a platform admin's
+ *   `set_allowed_models` and the owner's `set_agent_policy` both write the workspace's
+ *   `agent_policies.allowed_models`, each checked only against the catalog, and the later write
+ *   wins. Drawn as two layers, the chain told a platform admin they set a ceiling the owner then
+ *   narrows, which the kernel does not do — so it is one layer with two ways in.
+ * - The chat header's switch writes the same personal choice 我的智能体 does
+ *   (`set_agent_profile{model}`, `chat/ModelSwitcher`): the last layer's second way in.
  */
 const STEPS: readonly ScopeStep[] = [
   {
@@ -32,18 +37,11 @@ const STEPS: readonly ScopeStep[] = [
   },
   {
     key: 'workspace',
-    zh: '本工作区可用',
-    en: 'Open to this workspace',
-    subZh: '平台管理员可只给本工作区开放一部分。',
-    subEn: 'Platform admins can open only some of them to this workspace.',
-    here: false,
-  },
-  {
-    key: 'policy',
-    zh: '工作区策略',
-    en: 'Workspace policy',
-    subZh: '所有者在下方再收窄，并定默认模型。',
-    subEn: 'The owner narrows it again below and sets the default.',
+    zh: '本工作区可选',
+    en: 'Allowed in this workspace',
+    subZh: '一份名单，平台管理员和所有者都能改，后改的为准；所有者在下方定默认模型。',
+    subEn:
+      'One list a platform admin or the owner can change — the later change stands; the owner sets the default below.',
     here: true,
   },
   {
@@ -82,8 +80,6 @@ function stepLinks(key: ScopeKey, t: Translate): ReactNode {
           {t('平台 · 工作区', 'Platform · Workspaces')}
         </RouteLink>
       );
-    case 'policy':
-      return null;
     case 'personal':
       return (
         <>
@@ -111,7 +107,7 @@ function stepLinks(key: ScopeKey, t: Translate): ReactNode {
 /**
  * components/models/ModelScopeChain: 模型与配额's answer to "which models can this person use,
  * and who decides?" (console redesign batch 5, refactor plan §4.5: 页头加一行范围说明，链到平台
- * 供给和个人选择). Models are named in five places across the console and narrowed in four layers;
+ * 供给和个人选择). Models are named in five places across the console and chosen in three layers;
  * no page drew that chain before. Each layer links to where it is set — a link only for a reader
  * who can open it, so a member sees the chain and the two places they choose, and a platform admin
  * also sees the two platform pages.
@@ -126,14 +122,13 @@ export function ModelScopeChain() {
         </h2>
         <p className="model-scope-lead">
           {t(
-            '一层比一层窄：每一层只能在上一层允许的范围里选。',
-            'Each layer narrows the one before it and can only choose within it.',
+            '后一层只能在前一层允许的范围里选。',
+            'Each layer can only choose within the one before it.',
           )}
         </p>
       </div>
       <ol className="model-scope-steps">
         {STEPS.map((step, index) => {
-          const links = stepLinks(step.key, t);
           return (
             <li
               key={step.key}
@@ -152,7 +147,7 @@ export function ModelScopeChain() {
                   ) : null}
                 </span>
                 <span className="model-scope-sub">{t(step.subZh, step.subEn)}</span>
-                {links !== null ? <span className="model-scope-links">{links}</span> : null}
+                <span className="model-scope-links">{stepLinks(step.key, t)}</span>
               </span>
             </li>
           );

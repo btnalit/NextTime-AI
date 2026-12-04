@@ -143,7 +143,12 @@ export function PrincipalDetail({
           `${principal.displayName} is now ${roleLabel(after, t)}`,
         ),
         key: `principal-role:${principal.id}`,
-        action: { label: t('撤销', 'Undo'), onClick: () => void revert(before) },
+        // #1670 review (credentials seat): an undo that would itself need the irreversible
+        // confirmation (a service credential back to owner) is not offered as one click.
+        action:
+          roleChangeTier(principal.kind, after, before, isSelf) === 'irreversible'
+            ? undefined
+            : { label: t('撤销', 'Undo'), onClick: () => void revert(before) },
       });
     } catch (err) {
       if (isForbiddenError(err)) onForbidden('set_principal_role');
@@ -237,6 +242,7 @@ export function PrincipalDetail({
   const platformManaged = principal.kind === 'agent' || principal.internal === true;
   const ownerCopy = ownerCredentialConfirmCopy(t);
   const newRoleText = roleLabel(role, t);
+  const lostByChange = roleLosses(principal.role, role, t);
   const confirmCopy =
     tier === 'irreversible'
       ? {
@@ -257,11 +263,20 @@ export function PrincipalDetail({
           }
         : {
             title: t(`把角色改为${newRoleText}`, `Change the role to ${newRoleText}`),
-            description: t(
-              '立即生效，这个人将获得下面这些权限。',
-              'This takes effect at once; they gain what is listed below.',
-            ),
-            impact: roleGains(principal.role, role, t),
+            description:
+              lostByChange.length === 0
+                ? t(
+                    '立即生效，这个人将获得下面这些权限。',
+                    'This takes effect at once; they gain what is listed below.',
+                  )
+                : t(
+                    '立即生效，这个人的权限按下面这样变。',
+                    'This takes effect at once; what they can do changes as listed below.',
+                  ),
+            impact: [
+              ...roleGains(principal.role, role, t),
+              ...lostByChange.map((power) => t(`不再能：${power}`, `No longer: ${power}`)),
+            ],
             confirmLabel: t(`改为${newRoleText}`, `Make ${newRoleText}`),
           };
 
