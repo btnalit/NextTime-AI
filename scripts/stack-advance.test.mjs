@@ -165,6 +165,42 @@ test('a lower PR whose merge carries a hand edit is not contained: its work woul
   }
 });
 
+test('a layer two up records a squash whose PR recorded the layer below it with -s ours', () => {
+  const r = stack();
+  try {
+    r.git('checkout', '-q', '-b', 'c', r.bHead);
+    const cHead = r.commit('c', { 'f.txt': 'four' });
+    r.git('checkout', '-q', 'main');
+    const aSquash = r.squash(r.aHead);
+    // b is brought up to main before it merges; its record of a's squash keeps b's tree.
+    r.git('checkout', '-q', '--detach', r.bHead);
+    advance(r.dir, { main: 'main', prHeadOf: (c) => (c === aSquash ? r.aHead : null) });
+    const bFinal = r.git('rev-parse', 'HEAD');
+    r.git('checkout', '-q', 'main');
+    const bSquash = r.squash(bFinal);
+    r.git('checkout', '-q', '--detach', cHead);
+    const heads = { [aSquash]: r.aHead, [bSquash]: bFinal };
+    const steps = advance(r.dir, { main: 'main', prHeadOf: (c) => heads[c] ?? null });
+    assert.deepEqual(
+      steps.map((s) => [s.commit, s.kind]),
+      [
+        [aSquash, 'ours'],
+        [bSquash, 'ours'],
+      ],
+      'b’s record merge changed nothing, so b counts as contained; merging b’s squash would conflict on f.txt',
+    );
+    assert.equal(r.git('diff', cHead, 'HEAD'), '', 'the branch tree is unchanged');
+    assert.equal(
+      r.git('diff', '--name-only', 'main', 'HEAD'),
+      'f.txt',
+      'only c’s own change is left',
+    );
+    bringsOnlyMain(r, cHead);
+  } finally {
+    r.cleanup();
+  }
+});
+
 test('a squash the branch does not contain is merged, and a real conflict stops the walk', () => {
   const r = stack();
   try {

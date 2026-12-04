@@ -43,8 +43,10 @@ const lines = (text) => text.split('\n').filter((line) => line !== '');
 /**
  * Whether the branch checked out in `cwd` already holds all of pull request head `prHead`'s own
  * work: every commit of the PR that the branch lacks is a merge (the PR's own update-from-main
- * merges) that git would have made on its own. A commit with changes of its own that the branch
- * lacks is never a merge, so it fails this, and so does anything a lacking merge brought in.
+ * merges) that git would have made on its own, or one that changed nothing (a layer below that
+ * this walk brought up to main records its own lower squash with `-s ours`). A commit with
+ * changes of its own that the branch lacks is never a merge, so it fails this, and so does
+ * anything a lacking merge brought in.
  * Judged on history, not by a trial merge of the whole branch: a stack's criss-cross merges give
  * git several merge bases, and a trial merge can then conflict on content both sides share.
  */
@@ -52,7 +54,8 @@ export function contained(cwd, prHead) {
   if (!prHead) return false;
   return lines(git(cwd, ['rev-list', prHead, '--not', 'HEAD'])).every(
     (commit) =>
-      succeeds(cwd, ['rev-parse', '--verify', '-q', `${commit}^2`]) && cleanMerge(cwd, commit),
+      succeeds(cwd, ['rev-parse', '--verify', '-q', `${commit}^2`]) &&
+      (cleanMerge(cwd, commit) || changesNothing(cwd, commit)),
   );
 }
 
@@ -68,6 +71,17 @@ function cleanMerge(cwd, commit) {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether merge `commit` keeps its first parent's tree. It adds nothing the branch could lack, so
+ * the squash that carries it loses nothing when recorded; what its second parent brought in is in
+ * the rev-list and checked on its own.
+ */
+function changesNothing(cwd, commit) {
+  return (
+    git(cwd, ['rev-parse', `${commit}^{tree}`]) === git(cwd, ['rev-parse', `${commit}^1^{tree}`])
+  );
 }
 
 /**
