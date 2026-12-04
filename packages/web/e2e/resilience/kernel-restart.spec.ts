@@ -26,7 +26,8 @@ import { type Page, expect, test } from '../lib/test.js';
 const RESTART_KERNEL = process.env.E2E_RESTART_KERNEL_CMD;
 /** Stops the kernel and returns once caddy no longer reaches it (`RESTART_KERNEL` brings it back). */
 const STOP_KERNEL = process.env.E2E_STOP_KERNEL_CMD;
-/** `<script> <login>`: expires every open console session of that login in Postgres. */
+/** `<script> <login>`: expires the newest open console session of that login in Postgres, the one
+ *  the test has just signed in with (the suite runs on one worker). */
 const EXPIRE_SESSIONS = process.env.E2E_EXPIRE_SESSIONS_CMD;
 const API_KEY = process.env.WEB_E2E_API_KEY;
 const OWNER_LOGIN = process.env.WEB_E2E_OWNER_LOGIN;
