@@ -666,8 +666,10 @@ export function SystemAccessCard({
           </Button>
         ) : null}
         {canManage ? (
+          // Batch 5 (one primary per page, visual spec V7): the page's primary is 「接入一个系统」 in
+          // its header; a per-card action is secondary, or a list of N systems shows N primaries.
           <Button
-            variant="primary"
+            variant="secondary"
             size="s"
             onClick={() => setGrantOpen(true)}
             data-testid="gatekeeper-grant-button"

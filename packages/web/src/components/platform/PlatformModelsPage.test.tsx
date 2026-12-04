@@ -882,6 +882,9 @@ describe('PlatformModelsPage', () => {
     renderPage(http, proxy.fetchImpl);
     const empty = await screen.findByTestId('workspace-model-matrix-no-models');
     expect(empty.textContent).toContain('还没有模型');
+    // Batch 5 (one primary per page): the header's 新增供应商 is the primary; this repeat is not.
+    expect(document.querySelectorAll('.btn-primary')).toHaveLength(1);
+    expect(screen.getByTestId('provider-create').className).toContain('btn-primary');
     fireEvent.click(within(empty).getByTestId('workspace-model-matrix-add-provider'));
     expect(await screen.findByTestId('provider-form')).toBeTruthy();
   });
