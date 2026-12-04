@@ -155,6 +155,14 @@ export interface RecordUsageOptions {
    *  also unset) means unlimited — no budget check runs at all. */
   readonly dailyTokenBudgetTokens?: number;
   /**
+   * M2: the workspace's daily cost quota (`task.daily_cost_budget_usd`, as application/task's
+   * `resolveQuotas` reads it — default included). This module may not import `application/task`
+   * (§7.10, as `onRecordInserted` below), so `interfaces/http/internal/llm-usage.ts` resolves it in
+   * the same transaction and passes it. `null` or `undefined` (unlimited), or a budget of 0 (every
+   * call is already refused at 100%), runs no cost check.
+   */
+  readonly dailyCostBudgetUsd?: number | null;
+  /**
    * S2.7 addition (docs/development-tasks.md S2.7 "usage reports carry sessionId; a Worker
    * session's usage must count against its Task's budget" — "same layer-legal shape as the turn
    * attribution added in PR #37"): called once per record *actually inserted* this call (never
@@ -176,10 +184,34 @@ export interface RecordUsageResult {
    *  the workspace was purged while llm-proxy still held its usage. Not inserted and not an
    *  error: retrying can never succeed, so the caller acknowledges them and logs. */
   readonly rejected: number;
-  /** Set only on the batch whose insert(s) pushed the workspace's UTC-day token total from below
-   *  80% of the configured budget to at or above it (an edge-triggered crossing — see module doc
-   *  comment on why this alone guarantees "once per workspace per day" with no extra state). */
-  readonly budgetWarning?: { readonly percent: number };
+  /** Set only on the batch whose insert(s) pushed a workspace's UTC-day total from below 80% of a
+   *  budget to at or above it (an edge-triggered crossing: a later batch starts at or above the
+   *  line, so it never crosses again that day), one entry per budget crossed — the token sum, the
+   *  cost sum (M2), or both. Each was enqueued as a `BudgetWarning`. */
+  readonly budgetWarnings?: readonly BudgetWarningCrossing[];
+}
+
+/** One budget a batch pushed past 80%: which (the refusal scope llm-proxy uses for it at 100%)
+ *  and how much of it is spent after the batch, capped at 100. */
+export interface BudgetWarningCrossing {
+  readonly budget: LlmRefusalScope;
+  readonly percent: number;
+}
+
+/** The share of a daily budget at which `recordUsage` warns. */
+const BUDGET_WARNING_SHARE = 0.8;
+
+/** The percent spent when `before` → `after` crossed `BUDGET_WARNING_SHARE` of `budget`, else
+ *  `undefined`. */
+function warningCrossing(before: number, after: number, budget: number): number | undefined {
+  const line = budget * BUDGET_WARNING_SHARE;
+  if (before < line && after >= line) return Math.min(100, (after / budget) * 100);
+  return undefined;
+}
+
+/** A cost budget `recordUsage` checks: a finite amount above 0. */
+function checkedCostBudget(budget: number | null | undefined): number | undefined {
+  return typeof budget === 'number' && Number.isFinite(budget) && budget > 0 ? budget : undefined;
 }
 
 function defaultResolveTurnId(): null {
@@ -341,11 +373,13 @@ async function insertUsageRecord(
 }
 
 /**
- * Idempotently inserts `records` into `llm_usage` and, when `LLM_DAILY_TOKEN_BUDGET` (or
- * `options.dailyTokenBudgetTokens`) is configured, checks whether this call's insert(s) crossed
- * 80% of the workspace's UTC-day token budget; if so, enqueues exactly one `BudgetWarning` domain
- * event (design doc §7.10 event vocabulary) via `substrate/outbox`'s `enqueue()`, in the same
- * transaction as the insert.
+ * Idempotently inserts `records` into `llm_usage` and checks whether this call's insert(s) crossed
+ * 80% of a workspace daily budget: the UTC-day token budget when `LLM_DAILY_TOKEN_BUDGET` (or
+ * `options.dailyTokenBudgetTokens`) is configured, and (M2) the UTC-day cost budget when
+ * `options.dailyCostBudgetUsd` is a positive amount. For each budget crossed it enqueues one
+ * `BudgetWarning` domain event (design doc §7.10 event vocabulary) via `substrate/outbox`'s
+ * `enqueue()`, in the same transaction as the insert, with `scope: 'workspace_daily'` and
+ * `budget` naming which.
  *
  * Identity (R-67, migrations/llm-usage/0002): a record's `requestId` — llm-proxy mints one per
  * upstream request — so concurrent requests under one Handle are separate rows and a replay of
@@ -379,9 +413,11 @@ export async function recordUsage(
 
   const resolveTurnId = options.resolveTurnId ?? defaultResolveTurnId;
   const onRecordInserted = options.onRecordInserted ?? (() => {});
-  const budget = options.dailyTokenBudgetTokens ?? readDailyTokenBudgetFromEnv();
+  const tokenBudget = options.dailyTokenBudgetTokens ?? readDailyTokenBudgetFromEnv();
+  const costBudget = checkedCostBudget(options.dailyCostBudgetUsd);
 
-  const before = budget !== undefined ? await sumTodayTokens(client, workspaceId) : 0;
+  const tokensBefore = tokenBudget !== undefined ? await sumTodayTokens(client, workspaceId) : 0;
+  const costBefore = costBudget !== undefined ? await sumTodayCostUsd(client, workspaceId) : 0;
 
   let inserted = 0;
   let rejected = 0;
@@ -397,22 +433,29 @@ export async function recordUsage(
     }
   }
 
-  if (budget === undefined) return { inserted, rejected };
+  const budgetWarnings: BudgetWarningCrossing[] = [];
+  if (tokenBudget !== undefined) {
+    const after = await sumTodayTokens(client, workspaceId);
+    const percent = warningCrossing(tokensBefore, after, tokenBudget);
+    if (percent !== undefined) budgetWarnings.push({ budget: 'workspace_daily_tokens', percent });
+  }
+  if (costBudget !== undefined) {
+    const after = await sumTodayCostUsd(client, workspaceId);
+    const percent = warningCrossing(costBefore, after, costBudget);
+    if (percent !== undefined) budgetWarnings.push({ budget: 'workspace_daily_cost', percent });
+  }
+  if (budgetWarnings.length === 0) return { inserted, rejected };
 
-  const after = await sumTodayTokens(client, workspaceId);
-  const warningThreshold = budget * 0.8;
-  if (before < warningThreshold && after >= warningThreshold) {
-    const percent = Math.min(100, (after / budget) * 100);
+  for (const warning of budgetWarnings) {
     await enqueue(client, {
       type: 'BudgetWarning',
       workspaceId,
       scope: 'workspace_daily',
-      percent,
+      budget: warning.budget,
+      percent: warning.percent,
     });
-    return { inserted, rejected, budgetWarning: { percent } };
   }
-
-  return { inserted, rejected };
+  return { inserted, rejected, budgetWarnings };
 }
 
 // -------------------------------------------------------------------------------------------
