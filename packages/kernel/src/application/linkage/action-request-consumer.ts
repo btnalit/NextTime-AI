@@ -1,7 +1,16 @@
-import type { ActionRequestStatus, SystemMessageContent } from '@nexttime/shared';
+import {
+  type ActionRequestStatus,
+  NOTIFIED_ACTION_REQUEST_DECISION_VALUES,
+  type NotifiedActionRequestDecision,
+  type SystemMessageContent,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { withWorkspace } from '../../adapters/db/pool.js';
-import { computeActionRequestHolders, getActionRequest } from '../../governance/approval/index.js';
+import {
+  computeActionRequestHolders,
+  getActionRequest,
+  readApprovalDecisions,
+} from '../../governance/approval/index.js';
 import { countSuspectedSecrets } from '../../governance/redaction/index.js';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
 import type { ChatRow } from '../chat/index.js';
@@ -18,6 +27,12 @@ import {
 } from './chat-targets.js';
 import { buildActionPendingContent, buildActionUpdateContent } from './content.js';
 import type { LinkageDeps } from './deps.js';
+import {
+  type NotificationInput,
+  type NotificationRow,
+  insertNotification,
+  publishNotifications,
+} from './notifications.js';
 import { insertPendingContextItem } from './store.js';
 
 /**
@@ -61,6 +76,15 @@ import { insertPendingContextItem } from './store.js';
  * durably idempotent in its own right, which matters more here than in task-consumer.ts: a
  * mid-fan-out failure (e.g. the second of three holders) must not turn a retry into a duplicate
  * message for the holders that already got theirs.
+ *
+ * CB7 (C-007): two of these events are also notifications (`notifications.ts`), written in the
+ * transaction of the recipient's chat message and pushed once it commits — a holder hears an
+ * ActionRequest is waiting for their decision (`action_request_pending`), and the requester hears
+ * a person approved or rejected theirs, or it expired undecided (`action_request_decided`). Not the
+ * requester's own decision (a solo owner approving what their agent asked: they know), and not one
+ * a goal step raised (`stepRunId`): the goal acts on the decision itself, and the person hears of
+ * the goal (`goal-consumer.ts`). The other statuses are the platform's (`auto_approved`, `denied`,
+ * the execution's own) and stay chat messages only.
  */
 
 type ActionRequestEventType = 'ActionRequestPending' | 'ActionRequestUpdated';
@@ -101,6 +125,11 @@ const NOTABLE_UPDATE_STATUSES: ReadonlySet<ActionRequestStatus> = new Set([
   'withdrawn',
 ]);
 
+/** The decisions the requester is notified of (`action_request_decided`). */
+const NOTIFIED_DECISIONS: ReadonlySet<ActionRequestStatus> = new Set(
+  NOTIFIED_ACTION_REQUEST_DECISION_VALUES,
+);
+
 async function writeActionMessage(
   deps: LinkageDeps,
   workspaceId: string,
@@ -121,8 +150,11 @@ async function writeActionMessage(
    *  (not here) because the two events need different rules, and both need the same
    *  `withWorkspace`-scoped `client` this function already opens. */
   resolveChat: (client: PoolClient, workspaceId: string, principalId: string) => Promise<ChatRow>,
-): Promise<void> {
-  await withWorkspace(deps.pool, { workspaceId, principalId }, async (client) => {
+  /** CB7: the notification `principalId` gets for this event, if any — written in the same
+   *  transaction; the caller pushes the returned row once this resolves (committed). */
+  notification: NotificationInput | null,
+): Promise<NotificationRow | null> {
+  return withWorkspace(deps.pool, { workspaceId, principalId }, async (client) => {
     const chat = await resolveChat(client, workspaceId, principalId);
     const message = await insertChatMessage(client, workspaceId, {
       chatId: chat.id,
@@ -154,7 +186,37 @@ async function writeActionMessage(
         sourceOutboxId: outboxId,
       });
     }
+    return notification ? insertNotification(client, workspaceId, notification) : null;
   });
+}
+
+/**
+ * The decision the requester is notified of for this update (CB7 `action_request_decided`), or
+ * `null`: a status that is not a person's decision or the request's expiry, a request a goal step
+ * raised, or a decision the requester made themselves (I-N5).
+ */
+async function notifiedDecision(
+  deps: LinkageDeps,
+  workspaceId: string,
+  status: ActionRequestStatus,
+  actionRequest: {
+    readonly id: string;
+    readonly onBehalfOf: string;
+    readonly stepRunId: string | null;
+    readonly approvalDecisionId: string | null;
+  },
+): Promise<NotifiedActionRequestDecision | null> {
+  if (!NOTIFIED_DECISIONS.has(status) || actionRequest.stepRunId !== null) return null;
+  const decisionId = actionRequest.approvalDecisionId;
+  if (decisionId !== null) {
+    const decisions = await withWorkspace(
+      deps.pool,
+      { workspaceId, principalId: actionRequest.id },
+      (client) => readApprovalDecisions(client, workspaceId, [decisionId]),
+    );
+    if (decisions.get(decisionId)?.decidedBy === actionRequest.onBehalfOf) return null;
+  }
+  return status as NotifiedActionRequestDecision;
 }
 
 /** Registers both consumers on `dispatcher`. Returns a combined unsubscribe function. */
@@ -207,7 +269,7 @@ export function registerActionRequestConsumers(
         isHolder,
         suspectedSecretValues: countSuspectedSecrets(actionRequest.params, { secretFields: true }),
       });
-      await writeActionMessage(
+      const notification = await writeActionMessage(
         deps,
         event.workspaceId,
         principalId,
@@ -219,7 +281,17 @@ export function registerActionRequestConsumers(
           ? (client, ws, pid) =>
               resolveRequesterChat(client, ws, pid, actionRequest.parentWorkerRunId)
           : resolveDefaultChat,
+        isHolder
+          ? {
+              recipientId: principalId,
+              kind: 'action_request_pending',
+              subjectId: event.actionRequestId,
+              data: {},
+              sourceOutboxId: meta.outboxId,
+            }
+          : null,
       );
+      publishNotifications([notification]);
     }
 
     seenPendingOutboxIds.add(meta.outboxId);
@@ -248,6 +320,7 @@ export function registerActionRequestConsumers(
       ),
     );
     const targets = new Set([...holderIds, actionRequest.onBehalfOf]);
+    const decision = await notifiedDecision(deps, event.workspaceId, event.status, actionRequest);
 
     for (const principalId of targets) {
       const isHolder = holderIds.has(principalId);
@@ -266,7 +339,7 @@ export function registerActionRequestConsumers(
         isHolder,
         failureKind: actionRequest.failureKind,
       });
-      await writeActionMessage(
+      const notification = await writeActionMessage(
         deps,
         event.workspaceId,
         principalId,
@@ -282,7 +355,17 @@ export function registerActionRequestConsumers(
             event.actionRequestId,
             isRequester ? actionRequest.parentWorkerRunId : null,
           ),
+        isRequester && decision
+          ? {
+              recipientId: principalId,
+              kind: 'action_request_decided',
+              subjectId: event.actionRequestId,
+              data: { status: decision },
+              sourceOutboxId: meta.outboxId,
+            }
+          : null,
       );
+      publishNotifications([notification]);
     }
 
     seenUpdatedOutboxIds.add(meta.outboxId);
