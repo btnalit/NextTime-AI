@@ -44,7 +44,7 @@ import {
   rowState,
   rowTier,
 } from './guards/loop-ledger.mjs';
-import { baseMergeTester, countsFor, latestVerdicts, trustedBodies, verdictCovers } from './pr-gate.mjs';
+import { baseMergeTester, compareCommits, countsFor, latestVerdicts, trustedBodies, verdictCovers } from './pr-gate.mjs';
 import { REVIEW_MAP, prLabels, pullFiles, route } from './review-route.mjs';
 
 const DAY = 86_400_000;
@@ -604,7 +604,10 @@ function collect(args) {
         }
         audited++;
         const map = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
-        const commits = ghPages(`repos/${slug}/pulls/${p.number}/commits`).map((c) => ({ sha: c.sha, parents: c.parents.map((x) => x.sha) }));
+        // The PR's commits as GitHub lists them, read past 250 (pr-gate's compareCommits). A list of
+        // pull requests carries no commit count, so the read is held to compare's own.
+        const { commits, total } = compareCommits((path) => ghJson(`repos/${slug}/${path}`), p.base.sha, p.head.sha);
+        const read = commits.length === total;
         const isBaseMerge = baseMergeTester((a, b) => ghJson(`repos/${slug}/compare/${a}...${b}`), p.base.ref);
         const comments = trustedBodies([
           ...ghPages(`repos/${slug}/issues/${p.number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
@@ -614,7 +617,7 @@ function collect(args) {
           seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,
           comments,
           delegable: map.delegableSeats ?? [],
-          covers: (head) => verdictCovers(head, commits, isBaseMerge),
+          covers: (head) => read && verdictCovers(head, commits, isBaseMerge),
         });
         if (seats.length > 0) missing.push({ number: p.number, title: p.title, head: p.head.sha, seats });
       }
