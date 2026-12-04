@@ -235,9 +235,9 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
   }
 
   /** The §4 cascade's row kinds: a session + live Handle for the owner, a chat with two messages,
-   *  a task with a worker run and the owner's notification of it (CB7), a workspace audit row, and
-   *  a `service` Principal (a collector) with its own session and live Handle — edge (a)'s
-   *  trigger. */
+   *  a task with a worker run and the owner's notification of it (CB7), the owner's scheduled task
+   *  with its revision and one skipped run (C-006 TR2), a workspace audit row, and a `service`
+   *  Principal (a collector) with its own session and live Handle — edge (a)'s trigger. */
   async function seedRows(ws: SeededWorkspace): Promise<SeededRows> {
     const ctx = { workspaceId: ws.workspaceId, principalId: ws.ownerPrincipalId };
     return withWorkspace(
@@ -290,6 +290,29 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
              (workspace_id, recipient_id, kind, subject_type, subject_id, data, source_outbox_id)
            values ($1, $2, 'task_failed', 'task', $3, '{"failureCategory":"platform"}'::jsonb, 1)`,
           [ws.workspaceId, ws.ownerPrincipalId, task.rows[0]?.id],
+        );
+        // A scheduled task in the chat above: active, revision 1 in force (adopted in this
+        // transaction, as migrations/goal/0021 requires), one skipped run.
+        const scheduled = await client.query<{ id: string }>(
+          `insert into triggers (workspace_id, created_by, status, revision, chat_id, next_run_at)
+           values ($1, $2, 'active', 1, $3, now() + interval '1 day') returning id`,
+          [ws.workspaceId, ws.ownerPrincipalId, chat.rows[0]?.id],
+        );
+        await client.query(
+          `insert into trigger_revisions
+             (workspace_id, trigger_id, revision, status, author, name, schedule_kind,
+              cron_expression, timezone, action_kind, prompt_text, read_only, budget_max_tokens,
+              budget_max_steps, budget_max_revisions, budget_max_wall_clock_seconds,
+              pause_after_failures, decided_at)
+           values ($1, $2, 1, 'confirmed', 'person', 'purge test schedule', 'cron', '0 3 * * *',
+                   'UTC', 'prompt', 'summarise the night', true, 1000, 1, 0, 60, 3, now())`,
+          [ws.workspaceId, scheduled.rows[0]?.id],
+        );
+        await client.query(
+          `insert into trigger_runs
+             (workspace_id, trigger_id, revision, cause, scheduled_for, outcome, skip_reason)
+           values ($1, $2, 1, 'schedule', now(), 'skipped', 'overlap')`,
+          [ws.workspaceId, scheduled.rows[0]?.id],
         );
         await client.query(
           `insert into audit_records (workspace_id, actor_principal_id, action)
@@ -555,6 +578,9 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
       // A preview deletes nothing.
       expect(await countRows(ws.workspaceId, 'chat_messages')).toBe(2);
       expect(await countRows(ws.workspaceId, 'notifications')).toBe(1);
+      expect(await countRows(ws.workspaceId, 'triggers')).toBe(1);
+      expect(await countRows(ws.workspaceId, 'trigger_revisions')).toBe(1);
+      expect(await countRows(ws.workspaceId, 'trigger_runs')).toBe(1);
       expect(await countRows(ws.workspaceId, 'capability_handles')).toBe(2);
       expect(await countRows(ws.workspaceId, 'principals')).toBe(5);
       expect(await userExists(ws.ownerUserId)).toBe(true);

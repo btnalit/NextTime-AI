@@ -34830,6 +34830,19 @@
         "siteName": {
           "type": "string"
         },
+        "triggerActiveLimitPerPerson": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggerMinIntervalMinutes": {
+          "maximum": 1440,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggersEnabled": {
+          "type": "boolean"
+        },
         "updatedAt": {
           "type": [
             "string",
@@ -34853,6 +34866,9 @@
         "passwordMinLength",
         "activeRuntimeImage",
         "defaultModules",
+        "triggersEnabled",
+        "triggerMinIntervalMinutes",
+        "triggerActiveLimitPerPerson",
         "envAdmins",
         "version",
         "updatedAt"
@@ -84121,6 +84137,19 @@
         "siteName": {
           "type": "string"
         },
+        "triggerActiveLimitPerPerson": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggerMinIntervalMinutes": {
+          "maximum": 1440,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggersEnabled": {
+          "type": "boolean"
+        },
         "updatedAt": {
           "type": [
             "string",
@@ -84144,6 +84173,9 @@
         "passwordMinLength",
         "activeRuntimeImage",
         "defaultModules",
+        "triggersEnabled",
+        "triggerMinIntervalMinutes",
+        "triggerActiveLimitPerPerson",
         "envAdmins",
         "version",
         "updatedAt"
@@ -84885,6 +84917,19 @@
         "siteName": {
           "type": "string"
         },
+        "triggerActiveLimitPerPerson": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggerMinIntervalMinutes": {
+          "maximum": 1440,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggersEnabled": {
+          "type": "boolean"
+        },
         "updatedAt": {
           "type": [
             "string",
@@ -84908,6 +84953,9 @@
         "passwordMinLength",
         "activeRuntimeImage",
         "defaultModules",
+        "triggersEnabled",
+        "triggerMinIntervalMinutes",
+        "triggerActiveLimitPerPerson",
         "envAdmins",
         "version",
         "updatedAt"
@@ -85830,6 +85878,19 @@
         "siteName": {
           "type": "string"
         },
+        "triggerActiveLimitPerPerson": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggerMinIntervalMinutes": {
+          "maximum": 1440,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggersEnabled": {
+          "type": "boolean"
+        },
         "updatedAt": {
           "type": [
             "string",
@@ -85853,6 +85914,9 @@
         "passwordMinLength",
         "activeRuntimeImage",
         "defaultModules",
+        "triggersEnabled",
+        "triggerMinIntervalMinutes",
+        "triggerActiveLimitPerPerson",
         "envAdmins",
         "version",
         "updatedAt"
@@ -86059,6 +86123,19 @@
         "siteName": {
           "type": "string"
         },
+        "triggerActiveLimitPerPerson": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggerMinIntervalMinutes": {
+          "maximum": 1440,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggersEnabled": {
+          "type": "boolean"
+        },
         "updatedAt": {
           "type": [
             "string",
@@ -86082,6 +86159,9 @@
         "passwordMinLength",
         "activeRuntimeImage",
         "defaultModules",
+        "triggersEnabled",
+        "triggerMinIntervalMinutes",
+        "triggerActiveLimitPerPerson",
         "envAdmins",
         "version",
         "updatedAt"
@@ -91133,6 +91213,19 @@
           "maxLength": 80,
           "minLength": 1,
           "type": "string"
+        },
+        "triggerActiveLimitPerPerson": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggerMinIntervalMinutes": {
+          "maximum": 1440,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggersEnabled": {
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -91215,6 +91308,19 @@
         "siteName": {
           "type": "string"
         },
+        "triggerActiveLimitPerPerson": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggerMinIntervalMinutes": {
+          "maximum": 1440,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggersEnabled": {
+          "type": "boolean"
+        },
         "updatedAt": {
           "type": [
             "string",
@@ -91238,6 +91344,9 @@
         "passwordMinLength",
         "activeRuntimeImage",
         "defaultModules",
+        "triggersEnabled",
+        "triggerMinIntervalMinutes",
+        "triggerActiveLimitPerPerson",
         "envAdmins",
         "version",
         "updatedAt"

@@ -1,4 +1,8 @@
-import type { PlatformSettingsWire } from '@nexttime/shared';
+import {
+  type PlatformSettingsWire,
+  TRIGGER_ACTIVE_LIMIT_DEFAULT,
+  TRIGGER_MIN_INTERVAL_DEFAULT_MINUTES,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { envAdminLogins } from '../identity/users.js';
 
@@ -33,6 +37,13 @@ export interface PlatformSettings {
   /** P-B2b (`set_default_modules`, design §6.4 "默认模块"): module family names `create_workspace`
    *  installs into every new workspace (§5d S7-D 决定 D4). `[]` = none. */
   readonly defaultModules: readonly string[];
+  /** C-006 (TR2): scheduled tasks on or off for the whole platform, the shortest interval between
+   *  two times of a schedule, and how many active Triggers one person may have
+   *  (`PlatformSettingsWire`). Off until an administrator turns them on (design §6 item 4: a new
+   *  capability is off until both halves are merged and accepted on the host). */
+  readonly triggersEnabled: boolean;
+  readonly triggerMinIntervalMinutes: number;
+  readonly triggerActiveLimitPerPerson: number;
 }
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
@@ -47,6 +58,9 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   passwordMinLength: 8,
   activeRuntimeImage: null,
   defaultModules: [],
+  triggersEnabled: false,
+  triggerMinIntervalMinutes: TRIGGER_MIN_INTERVAL_DEFAULT_MINUTES,
+  triggerActiveLimitPerPerson: TRIGGER_ACTIVE_LIMIT_DEFAULT,
 };
 
 export interface PlatformSettingsRow {
@@ -82,6 +96,9 @@ function project(raw: Record<string, unknown>): PlatformSettings {
     passwordMinLength: pick('passwordMinLength'),
     activeRuntimeImage: pick('activeRuntimeImage'),
     defaultModules: pick('defaultModules'),
+    triggersEnabled: pick('triggersEnabled'),
+    triggerMinIntervalMinutes: pick('triggerMinIntervalMinutes'),
+    triggerActiveLimitPerPerson: pick('triggerActiveLimitPerPerson'),
   };
 }
 

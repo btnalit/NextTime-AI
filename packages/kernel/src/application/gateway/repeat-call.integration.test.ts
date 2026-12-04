@@ -492,6 +492,61 @@ async function pendingV2(ctx: RecipeContext, kind: 'skill' | 'procedure') {
 
 /** Workspaces a goal recipe moved a run in: `afterAll` ends their runs, so no advancer of a later
  *  file (one that starts a whole kernel) claims one (as goal-operations.integration.test.ts does). */
+/** C-006 TR2: scheduled tasks turned on for the case (the platform switch is off by default) —
+ *  put back by `restoreSetting` once the case ends. */
+async function enableTriggers(ctx: RecipeContext): Promise<void> {
+  await keepSetting(ctx.pool, 'triggersEnabled');
+  await ctx.pool.query(
+    `update platform_settings set settings = jsonb_set(settings, '{triggersEnabled}', 'true')
+      where singleton`,
+  );
+}
+
+/** A Trigger of `creator`'s (the owner, unless named) that runs a published Procedure of one
+ *  worker step, nightly — active, revision 1; `pausedBy`: then paused by that caller. */
+async function scheduledTask(
+  ctx: RecipeContext,
+  { creator = ctx.caller, pausedBy }: { creator?: ResolvedCaller; pausedBy?: ResolvedCaller } = {},
+): Promise<string> {
+  await enableTriggers(ctx);
+  const created = (await dispatchCapability(
+    { pool: ctx.pool },
+    creator,
+    'create_trigger',
+    triggerDefinition(await triggerProcedure(ctx)),
+  )) as { id: string };
+  if (pausedBy !== undefined) {
+    await dispatchCapability({ pool: ctx.pool }, pausedBy, 'pause_trigger', {
+      triggerId: created.id,
+    });
+  }
+  return created.id;
+}
+
+/** A published Procedure of one worker step, for a Trigger to run. */
+async function triggerProcedure(ctx: RecipeContext): Promise<string> {
+  const worker = await workerV1(ctx, true);
+  const procedure = await as<Proposed>(ctx, 'propose_procedure', {
+    procedure: {
+      ...procedureBody(),
+      steps: [{ kind: 'worker', key: 'check', definitionId: worker.id, version: 1, input: {} }],
+    },
+  });
+  await as(ctx, 'publish_procedure', {
+    procedureId: procedure.id,
+    version: 1,
+    draftDigest: procedure.draftDigest,
+  });
+  return procedure.id;
+}
+
+const triggerDefinition = (procedureId: string) => ({
+  name: 'Nightly check',
+  schedule: { kind: 'cron', expression: '0 3 * * *', timezone: 'UTC' },
+  action: { kind: 'procedure', procedureId },
+  budget: GOAL_BUDGET,
+});
+
 const GOAL_WORKSPACES = new Set<string>();
 const GOAL_BUDGET = {
   maxTokens: 100_000,
@@ -2094,6 +2149,59 @@ const RECIPES: Readonly<Record<string, Readonly<Record<string, Recipe>>>> = {
       },
     },
   },
+  // C-006 TR2: scheduled tasks. Each case turns the platform switch on and puts it back.
+  create_trigger: {
+    'a nightly Trigger on a published Procedure': {
+      setUp: async (ctx) => {
+        await enableTriggers(ctx);
+        return triggerDefinition(await triggerProcedure(ctx));
+      },
+      restore: restoreSetting,
+    },
+  },
+  // The first call makes revision 2; the same call again names revision 1, no longer in force.
+  update_trigger: {
+    'an active Trigger at revision 1': {
+      first: expect.objectContaining({ revision: 2, name: 'Renamed' }),
+      setUp: async (ctx) => ({ triggerId: await scheduledTask(ctx), revision: 1, name: 'Renamed' }),
+      restore: restoreSetting,
+    },
+  },
+  pause_trigger: {
+    'an active Trigger': {
+      first: expect.objectContaining({ status: 'paused', pausedByAuthority: 'creator' }),
+      setUp: async (ctx) => ({ triggerId: await scheduledTask(ctx) }),
+      restore: restoreSetting,
+    },
+  },
+  resume_trigger: {
+    'a Trigger its creator paused': {
+      first: expect.objectContaining({ status: 'active' }),
+      setUp: async (ctx) => ({ triggerId: await scheduledTask(ctx, { pausedBy: ctx.caller }) }),
+      restore: restoreSetting,
+    },
+  },
+  release_trigger_hold: {
+    "an owner's hold on a builder's Trigger": {
+      first: expect.objectContaining({ status: 'paused', pausedBy: null }),
+      setUp: async (ctx) => {
+        await ctx.pool.query(
+          "update principals set role = 'builder' where workspace_id = $1 and id = $2",
+          [ctx.seed.workspaceId, ctx.memberId],
+        );
+        const builder = humanCaller(ctx.seed.workspaceId, ctx.memberId, 'builder');
+        return { triggerId: await scheduledTask(ctx, { creator: builder, pausedBy: ctx.caller }) };
+      },
+      restore: restoreSetting,
+    },
+  },
+  delete_trigger: {
+    'an active Trigger': {
+      first: expect.objectContaining({ status: 'deleted' }),
+      setUp: async (ctx) => ({ triggerId: await scheduledTask(ctx) }),
+      restore: restoreSetting,
+    },
+  },
   propose_goal: {
     // The same proposal from the same session, while it is still proposed, is the run it proposed
     // (R-54) — in the console the person is the session, so a double submit is one run.
@@ -3544,6 +3652,13 @@ const RECIPES_ONLY: ReadonlySet<string> = new Set([
   'revise_goal',
   'reconcile_goal_action',
   'propose_goal',
+  // C-006 TR2: a Trigger needs a published Procedure and the platform switch on.
+  'create_trigger',
+  'update_trigger',
+  'pause_trigger',
+  'resume_trigger',
+  'release_trigger_hold',
+  'delete_trigger',
   'assert_fact',
   'supersede_fact',
   'invalidate_fact',

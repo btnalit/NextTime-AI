@@ -189,6 +189,10 @@ const PURGE_COUNT_LABELS = {
   procedures: { zh: '流程', en: 'Procedures' },
   quotas: { zh: '配额', en: 'Quotas' },
   skills: { zh: 'Skill', en: 'Skills' },
+  // C-006 TR2 (migrations/goal/0021): scheduled tasks, their revisions and runs.
+  triggerRevisions: { zh: '定时任务的版本', en: 'Scheduled task revisions' },
+  triggerRuns: { zh: '定时任务的运行记录', en: 'Scheduled task runs' },
+  triggers: { zh: '定时任务', en: 'Scheduled tasks' },
   turnOutcomes: { zh: '对话结果标记', en: 'Turn outcomes' },
   turnProcedureClaims: { zh: '流程使用记录', en: 'Procedure usage records' },
   workerDefinitionDerivations: { zh: 'Worker 定义的来历', en: 'Worker definition origins' },

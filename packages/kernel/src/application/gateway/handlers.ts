@@ -500,6 +500,18 @@ import {
   publishProcedureHandler,
   publishSkillHandler,
 } from './skill-procedure-handlers.js';
+import {
+  createTriggerHandler,
+  deleteTriggerHandler,
+  getTriggerHandler,
+  listTriggerRunsHandler,
+  listTriggersHandler,
+  pauseTriggerHandler,
+  previewTriggerScheduleHandler,
+  releaseTriggerHoldHandler,
+  resumeTriggerHandler,
+  updateTriggerHandler,
+} from './trigger-handlers.js';
 import { NoActiveTurnError, TurnNotFoundError } from './turn-errors.js';
 import {
   listAllowedOperationsHandler,
@@ -3201,6 +3213,17 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   // CB7 (C-007): the caller's own in-app notifications (notification-handlers.ts).
   ['list_notifications', listNotificationsHandler],
   ['mark_notifications_read', markNotificationsReadHandler],
+  // C-006 TR2: scheduled tasks — reads and a person's changes (trigger-handlers.ts).
+  ['list_triggers', listTriggersHandler],
+  ['get_trigger', getTriggerHandler],
+  ['list_trigger_runs', listTriggerRunsHandler],
+  ['preview_trigger_schedule', previewTriggerScheduleHandler],
+  ['create_trigger', createTriggerHandler],
+  ['update_trigger', updateTriggerHandler],
+  ['pause_trigger', pauseTriggerHandler],
+  ['resume_trigger', resumeTriggerHandler],
+  ['release_trigger_hold', releaseTriggerHoldHandler],
+  ['delete_trigger', deleteTriggerHandler],
   ['unarchive_chat', unarchiveChatHandler],
   ['rename_chat', renameChatHandler],
   ['get_entry_context', getEntryContextHandler],
