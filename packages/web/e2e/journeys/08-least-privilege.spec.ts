@@ -85,14 +85,14 @@ async function deadEnds(page: Page): Promise<(string | null)[]> {
     .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-testid')));
 }
 
-/** The workspace console's nav items this role is shown — every group (工作 / 审批 / 能力 / 管理 /
- *  我的, console redesign batch 1); the Explorer link opens another app. */
+/** The workspace console's nav items this role is shown — every group (工作 / 审批 / 能力 / 管理,
+ *  console redesign batch 1). The Explorer link is 图谱's header link since batch 5. */
 async function visibleNavItems(page: Page): Promise<string[]> {
   const items = page.locator('nav[aria-label="Sections"] a[data-testid^="nav-"]');
   const ids = await items.evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute('data-testid') ?? ''),
   );
-  return ids.filter((id) => id !== 'nav-explorer' && id !== 'nav-back-to-workspace');
+  return ids.filter((id) => id !== 'nav-back-to-workspace');
 }
 
 test.describe('Journey ⑧: 非所有者角色走一遍', () => {
