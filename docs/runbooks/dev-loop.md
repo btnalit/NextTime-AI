@@ -194,6 +194,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 遗留表的格式、编号递增、状态词、新 P3 写明档 | `scripts/guards/loop-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | 热文档与 `CLAUDE.md` 不超过体积上限，上限只降不升 | 同上（`docBudgets`，升上限要 `ratchet-raise` 标签） | 同上 |
 | `release.md` 新的 §3 小节第一行写明主机步骤与是否要维护者本人 | 同上（`release.hostStepTagFromSection` 起） | 同上 |
+| 写「主机步骤：无」却提到主机配置变量或「别的安装」的 §3 小节带「主机配置依赖」标签，标签里的名字是主机配置变量 | 同上（`release.hostConfigDepFromSection` 起） | 同上 |
 | `loop.json` 里的主机版本是一个发布 tag | 同上 | 同上 |
 | 路由表引用的席位都存在，R1 以上至少一个席位，每条路径都还对得上它点名的文件（只剩同名测试不算；目录通配里少一个文件查不出） | `scripts/review-route.mjs --check` | 同上 |
 | 合并前：检查全绿、不落后、席位都通过当前 head、热文档没被别人改 | `scripts/pr-gate.mjs merge` | 合并线程，每次合并前 |
@@ -279,6 +280,10 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 ```
 
 主机步骤取「无 / 窗口前 / 窗口内 / 应用后」，可以多个；「无」单独出现。
+升级对一个安装的影响取决于它自己设的变量时（例如自己写的门策略表），行尾加 `；主机配置依赖：<变量名>`，
+多个用 `、` 连，名字全大写、带下划线（单个词不认）。变量必须是 `.env.example`、`docker-compose.yml` 里设的，`host-env-init.sh` 写进 `secrets/*.env` 的，或 `loop.json` 的 `release.hostConfigNames` 列出的（主机在这些文件里手工设的）；简报为每个这样的节出一条窗口前的只读核对。
+写「主机步骤：无」的节，正文提到这类变量（反引号括起来的）或「别的安装」时必须带这个标签（遗留 1004，
+`release.hostConfigDepFromSection` 起）。
 
 ## 9. 教训怎么沉淀
 
