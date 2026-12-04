@@ -15,6 +15,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { readLoopState } from './guards/loop-ledger.mjs';
 import { repoSlug } from './review-route.mjs';
 
 /** `遗留` / `legacy` / `legacies` followed by one or more numbers joined by 、 , ， / and 和 及 与. */
@@ -62,11 +63,16 @@ export function claimBoard(prs) {
   return board;
 }
 
-/** The lane of a PR (dev-loop §2.1): the repository owner's account is the main lane. */
-const lane = (pr) => (pr.author_association === 'OWNER' ? '主线车道' : '控制台车道');
+/**
+ * The lane of a PR (dev-loop §2.1): the repository owner's account is the main lane. While the
+ * console lane is paused (docs/state/loop.json `lanes.console`), the main lane has taken over the
+ * collaborator's open PRs, so a claim held by one of them is the main lane's.
+ */
+export const lane = (pr, consolePaused = false) =>
+  pr.author_association === 'OWNER' ? '主线车道' : consolePaused ? '控制台车道，暂停中由主线车道接手' : '控制台车道';
 
-function describe(pr) {
-  return `#${pr.number}${pr.draft ? '（draft）' : ''} [${lane(pr)}] ${pr.head?.ref ?? ''} — ${pr.title}`;
+function describe(pr, consolePaused) {
+  return `#${pr.number}${pr.draft ? '（draft）' : ''} [${lane(pr, consolePaused)}] ${pr.head?.ref ?? ''} — ${pr.title}`;
 }
 
 function openPulls(slug) {
@@ -94,10 +100,12 @@ function main() {
     process.exit(2);
   }
   const board = claimBoard(openPulls(repoSlug()));
+  const paused = readLoopState().lanes?.console?.state === 'paused';
+  const show = (prs) => prs.map((pr) => describe(pr, paused)).join('; ');
   if (ids.length === 0) {
     if (board.size === 0) console.log('no open PR claims anything');
     for (const [item, prs] of [...board].sort(([a], [b]) => a.localeCompare(b, 'zh'))) {
-      console.log(`${item}: ${prs.map(describe).join('; ')}`);
+      console.log(`${item}: ${show(prs)}`);
     }
     return;
   }
@@ -107,7 +115,7 @@ function main() {
     if (prs.length === 0) console.log(`${id}: free`);
     else {
       claimed = true;
-      console.log(`${id}: claimed by ${prs.map(describe).join('; ')}`);
+      console.log(`${id}: claimed by ${show(prs)}`);
     }
   }
   process.exit(claimed ? 1 : 0);
