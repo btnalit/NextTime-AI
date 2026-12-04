@@ -1,0 +1,305 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRoleCan } from '../../hooks/useRoleCan.js';
+import type { WireMembership } from '../../lib/auth-api.js';
+import { type ChatSummary, chatTitle, isArchived } from '../../lib/chat-lifecycle.js';
+import type { CapabilityCaller } from '../../lib/clients.js';
+import { errorToast } from '../../lib/errors.js';
+import { formatRelative } from '../../lib/format.js';
+import { useLang, useT } from '../../lib/i18n.js';
+import { roleLabel, workspaceNameWithPurpose } from '../../lib/labels.js';
+import { PLATFORM_SHELL_TITLE } from '../../lib/nav.js';
+import { byRecency } from '../../lib/recent-workspaces.js';
+import type { WorkspaceRole } from '../../lib/role.js';
+import { type NavSection, hrefs, navigate } from '../../lib/router.js';
+import {
+  isPaletteKey,
+  loadSingleKeysEnabled,
+  saveSingleKeysEnabled,
+  singleKeyAction,
+} from '../../lib/shortcuts.js';
+import { useToast } from '../kit/toast.js';
+import {
+  CommandPalette,
+  type PaletteItem,
+  type PaletteScope,
+  type PaletteSection,
+} from './CommandPalette.js';
+import { ShortcutsDialog } from './ShortcutsDialog.js';
+import { visibleNavGroups } from './Sidebar.js';
+import type { ShellActions } from './shell-actions.js';
+
+/** How many recent chats the palette lists. */
+const PALETTE_CHATS = 5;
+
+export interface ShellCommandsInput {
+  readonly http: CapabilityCaller;
+  /** `session.ws` — `new_chat` and `list_chats` are chat-group calls. `undefined`: no chats here. */
+  readonly chatClient?: CapabilityCaller;
+  readonly active: NavSection;
+  readonly role: WorkspaceRole;
+  readonly authMode: 'apiKey' | 'cookie';
+  readonly memberships?: readonly WireMembership[];
+  readonly selectedWorkspaceId?: string | null;
+  readonly onSwitchWorkspace?: (workspaceId: string) => void;
+  readonly isAdmin: boolean;
+  readonly onPlatform: boolean;
+}
+
+/**
+ * components/shell/useShellCommands (console redesign batch 1b): the shell's actions — 新对话, the
+ * ⌘K command palette, 切换工作区…, 快捷键 — the keys that reach them (`lib/shortcuts`), and the two
+ * overlays they open. `AppShell` provides the actions to the header and user menu
+ * (`ShellActionsProvider`) and renders the overlays.
+ */
+export function useShellCommands(input: ShellCommandsInput): {
+  readonly actions: ShellActions;
+  readonly overlays: JSX.Element;
+} {
+  const {
+    http,
+    chatClient,
+    active,
+    role,
+    authMode,
+    memberships,
+    selectedWorkspaceId,
+    onSwitchWorkspace,
+    isAdmin,
+    onPlatform,
+  } = input;
+  const t = useT();
+  const { lang, setLang } = useLang();
+  const toast = useToast();
+  const can = useRoleCan(http);
+
+  const [palette, setPalette] = useState<{ open: boolean; scope: PaletteScope }>({
+    open: false,
+    scope: 'all',
+  });
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [singleKeys, setSingleKeys] = useState(loadSingleKeysEnabled);
+  const [creatingChat, setCreatingChat] = useState(false);
+
+  const hasWorkspace = authMode === 'apiKey' || selectedWorkspaceId != null;
+  const canChat = chatClient !== undefined && hasWorkspace && can('new_chat') !== false;
+  const switchable =
+    authMode === 'cookie' && onSwitchWorkspace !== undefined && (memberships?.length ?? 0) > 1;
+
+  const creating = useRef(false);
+  const startChat = useCallback(async () => {
+    if (chatClient === undefined || creating.current) return;
+    creating.current = true;
+    setCreatingChat(true);
+    try {
+      const chat = await chatClient.call<ChatSummary>('new_chat', {});
+      navigate(hrefs.chat(chat.id));
+    } catch (err) {
+      toast.push({
+        tone: 'danger',
+        title: t('没能开始新对话', 'Could not start a new chat'),
+        ...errorToast(err, t),
+      });
+    } finally {
+      creating.current = false;
+      setCreatingChat(false);
+    }
+  }, [chatClient, toast, t]);
+  const newChat = canChat ? () => void startChat() : null;
+
+  const openPalette = useCallback((scope: PaletteScope = 'all') => {
+    setPalette({ open: true, scope });
+  }, []);
+  const changeSingleKeys = useCallback((enabled: boolean) => {
+    setSingleKeys(enabled);
+    saveSingleKeysEnabled(enabled);
+  }, []);
+
+  // Recent chats, read each time the palette opens (a chat started since shows).
+  const [chats, setChats] = useState<readonly ChatSummary[]>([]);
+  useEffect(() => {
+    if (!palette.open || chatClient === undefined || !hasWorkspace) return;
+    let live = true;
+    chatClient
+      .call<{ items: readonly ChatSummary[] }>('list_chats', {})
+      .then((page) => {
+        if (!live) return;
+        setChats(
+          [...page.items]
+            .filter((chat) => !isArchived(chat))
+            .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt))
+            .slice(0, PALETTE_CHATS),
+        );
+      })
+      // The palette works without them: the section is left out.
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [palette.open, chatClient, hasWorkspace]);
+
+  const sections = useMemo((): PaletteSection[] => {
+    const actions: PaletteItem[] = [];
+    if (canChat && !onPlatform) {
+      actions.push({
+        id: 'new-chat',
+        label: t('新对话', 'New chat'),
+        keywords: 'new chat xin duihua',
+        icon: 'plus',
+        ...(singleKeys ? { shortcut: 'N' } : {}),
+        run: () => void startChat(),
+      });
+    }
+    if (switchable) {
+      actions.push({
+        id: 'switch-workspace',
+        label: t('切换工作区…', 'Switch workspace…'),
+        keywords: 'switch workspace',
+        icon: 'grid',
+        run: () => openPalette('workspaces'),
+      });
+    }
+    actions.push({
+      id: 'language',
+      label: lang === 'en' ? '简体中文' : 'English',
+      detail: t('界面语言', 'Interface language'),
+      keywords: 'language lang 语言',
+      icon: 'sparkle',
+      run: () => setLang(lang === 'en' ? 'zh-CN' : 'en'),
+    });
+    actions.push({
+      id: 'shortcuts',
+      label: t('快捷键', 'Keyboard shortcuts'),
+      keywords: 'keyboard shortcuts',
+      icon: 'keyboard',
+      ...(singleKeys ? { shortcut: '?' } : {}),
+      run: () => setShortcutsOpen(true),
+    });
+
+    const reader = { role, authMode, selectedWorkspaceId, isAdmin };
+    const pages: PaletteItem[] = [
+      ...(hasWorkspace ? visibleNavGroups('workspace', reader) : []),
+      ...(isAdmin ? visibleNavGroups('platform', reader) : []),
+    ].flatMap(({ group, items }) =>
+      items.map((item) => ({
+        id: `page:${item.section}`,
+        label: t(item.label, item.sub),
+        detail:
+          group.titleZh !== null && group.titleEn !== null
+            ? t(group.titleZh, group.titleEn)
+            : group.surface === 'platform'
+              ? t(PLATFORM_SHELL_TITLE.zh, PLATFORM_SHELL_TITLE.en)
+              : undefined,
+        keywords: `${item.label} ${item.sub}`,
+        icon: item.icon as PaletteItem['icon'],
+        current: item.section === active,
+        run: () => navigate(item.href),
+      })),
+    );
+
+    const workspaces: PaletteItem[] = switchable
+      ? byRecency(memberships ?? [], (m) => m.workspaceId).map((membership) => ({
+          id: `workspace:${membership.workspaceId}`,
+          label: workspaceNameWithPurpose(membership.workspaceName, membership.workspacePurpose, t),
+          detail: roleLabel(membership.role, t),
+          icon: 'grid' as const,
+          current: membership.workspaceId === selectedWorkspaceId,
+          run: () => {
+            if (membership.workspaceId !== selectedWorkspaceId) {
+              onSwitchWorkspace?.(membership.workspaceId);
+            }
+          },
+        }))
+      : [];
+
+    const recent: PaletteItem[] = hasWorkspace
+      ? chats.map((chat) => ({
+          id: `chat:${chat.id}`,
+          label: chatTitle(chat, t),
+          detail: formatRelative(chat.lastActivityAt, t),
+          icon: 'chat' as const,
+          run: () => navigate(hrefs.chat(chat.id)),
+        }))
+      : [];
+
+    return [
+      { id: 'actions', title: t('操作', 'Actions'), items: actions },
+      { id: 'pages', title: t('页面', 'Pages'), items: pages },
+      { id: 'workspaces', title: t('工作区', 'Workspaces'), items: workspaces },
+      { id: 'chats', title: t('最近对话', 'Recent chats'), items: recent },
+    ];
+  }, [
+    t,
+    lang,
+    setLang,
+    canChat,
+    onPlatform,
+    singleKeys,
+    switchable,
+    startChat,
+    openPalette,
+    role,
+    authMode,
+    selectedWorkspaceId,
+    isAdmin,
+    hasWorkspace,
+    active,
+    memberships,
+    onSwitchWorkspace,
+    chats,
+  ]);
+
+  // The keys. Kept in refs so one listener serves the whole session.
+  const live = useRef({ palette: false, singleKeys, newChat });
+  live.current = { palette: palette.open, singleKeys, newChat: onPlatform ? null : newChat };
+  useEffect(() => {
+    const overlayOpen = () =>
+      document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]') !== null;
+    const onKey = (event: KeyboardEvent) => {
+      if (isPaletteKey(event)) {
+        // Over another dialog it would stack a second modal: that one is closed first.
+        if (!live.current.palette && overlayOpen()) return;
+        event.preventDefault();
+        setPalette((current) => ({ open: !current.open, scope: 'all' }));
+        return;
+      }
+      if (!live.current.singleKeys || overlayOpen()) return;
+      const action = singleKeyAction(event);
+      if (action === 'shortcuts') {
+        event.preventDefault();
+        setShortcutsOpen(true);
+      } else if (action === 'newChat' && live.current.newChat !== null) {
+        event.preventDefault();
+        live.current.newChat();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const actions: ShellActions = {
+    openPalette,
+    openShortcuts: () => setShortcutsOpen(true),
+    newChat: onPlatform ? null : newChat,
+    creatingChat,
+    canSwitchWorkspace: switchable,
+    singleKeys,
+  };
+  const overlays = (
+    <>
+      <CommandPalette
+        open={palette.open}
+        onOpenChange={(open) => setPalette((current) => ({ ...current, open }))}
+        sections={sections}
+        scope={palette.scope}
+        onScopeChange={(scope) => setPalette({ open: true, scope })}
+      />
+      <ShortcutsDialog
+        open={shortcutsOpen}
+        onOpenChange={setShortcutsOpen}
+        singleKeys={singleKeys}
+        onSingleKeysChange={changeSingleKeys}
+      />
+    </>
+  );
+  return { actions, overlays };
+}

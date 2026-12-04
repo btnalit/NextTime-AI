@@ -1,4 +1,5 @@
 import { loginWithApiKey, reachLoginForm } from './auth-helpers.js';
+import { clickNav } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
 /**
@@ -36,7 +37,8 @@ test.describe('S1.8 acceptance: login -> new chat -> send -> streamed reply -> r
     await reachLoginForm(page);
     await loginWithApiKey(page, apiKey);
 
-    // --- chat list: new chat ---
+    // --- chat list: new chat (the console opens on 今天, batch 1b D7) ---
+    await clickNav(page, '对话');
     await expect(page.getByRole('heading', { name: '对话' })).toBeVisible();
     // Scoped to the page `<header>` (components/ui/PageHeader.tsx): a fresh workspace with zero
     // chats also renders a second, identical "New chat" button inside the `chats-empty` state
@@ -88,6 +90,7 @@ test.describe('S1.8 acceptance: login -> new chat -> send -> streamed reply -> r
     await page.goto('/');
     await reachLoginForm(page);
     await loginWithApiKey(page, apiKey);
+    await clickNav(page, '对话');
     await page.locator('header').getByRole('button', { name: '新对话' }).click();
     await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
 
@@ -118,6 +121,7 @@ test.describe('S1.8 acceptance: login -> new chat -> send -> streamed reply -> r
     await page.goto('/');
     await reachLoginForm(page);
     await loginWithApiKey(page, apiKey);
+    await clickNav(page, '对话');
     await expect(page.getByRole('heading', { name: /对话/ })).toBeVisible();
     await page
       .locator('header')

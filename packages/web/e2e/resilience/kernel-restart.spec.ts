@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { loginWithApiKey, loginWithPassword, reachLoginForm } from '../auth-helpers.js';
+import { clickNav } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 
 /**
@@ -61,6 +62,8 @@ async function sendAndSeeReply(page: Page, prompt: string): Promise<void> {
 }
 
 async function openNewChat(page: Page): Promise<void> {
+  // The console opens on 今天 (batch 1b, D7): go to 对话 first — a no-op when already there.
+  await clickNav(page, '对话');
   await expect(page.getByRole('heading', { name: '对话' })).toBeVisible();
   await page.locator('header').getByRole('button', { name: '新对话' }).click();
   await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();

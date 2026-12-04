@@ -118,6 +118,26 @@
   --deco-indigo: #5b52e0;
   --deco-indigo-soft: #efeefe;
 
+  /* Chart series (data-panel board, round 4 of the console redesign canvas, 2026-12-02): five hues
+   * in a fixed order, never cycled — brand blue, orange, aqua, violet, magenta. Green and red are
+   * left out on purpose: they are governance colours here, and a series never borrows one. Checked
+   * with the dataviz palette validator (adjacent pairs: CVD ΔE 16.3, normal-vision 22.5, each
+   * ≥ 3:1 on white; the first three pass all-pairs) and held at ≥ 3:1 on --surface-1 by
+   * tokens-contrast.test.ts. Text never takes a series colour: values and legends use text inks. */
+  --chart-1: #3551f9;
+  --chart-2: #e8710e;
+  --chart-3: #0c9fb0;
+  --chart-4: #7e4eef;
+  --chart-5: #d64a8e;
+  /* The unfilled part of a meter or bar ("how far from full"): a 135° hatch over the track, so
+   * what is left reads as absence without a second colour. */
+  --chart-track: var(--surface-3);
+  --chart-hatch: repeating-linear-gradient(
+    135deg,
+    var(--border-strong) 0 1.5px,
+    transparent 1.5px 6px
+  );
+
   /* Type scale (C24; S8 W1-A8 dropped the `--fs-11` stop, audit S8: 11px text below the 12px
    * accessible floor — every former `var(--fs-11)` use now reads `var(--fs-12)`, and the
    * Tailwind `text-11` alias in tailwind.css is gone with it). Six stops, 12px minimum. */
@@ -134,6 +154,9 @@
   --radius-s: 6px;
   --radius-m: 8px;
   --radius-l: 14px;
+  /* A filled block inside a card (a key-value well): the card's 14 less its inner padding, so the
+   * corners nest. */
+  --radius-inner: 10px;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -197,6 +220,13 @@
     --surface-3: #20222c;
     --border: #292a34;
     --border-strong: #3a3c48;
+    /* Same five hues, stepped for the dark surface (validated against #161823: CVD ΔE ≥ 9.4,
+     * normal-vision ≥ 15.8, each ≥ 3:1) — selected, not an automatic flip. */
+    --chart-1: #6f86ff;
+    --chart-2: #e07526;
+    --chart-3: #16a2b3;
+    --chart-4: #a385f5;
+    --chart-5: #e46aa5;
 
     --text: #dcdfe8;
     --text-2: #aab0c0;

@@ -711,3 +711,434 @@
   padding: var(--space-4) var(--space-3);
   overflow-y: auto;
 }
+
+/* Console redesign batch 1b (D10): 「等你决定」's bell — the brand row's right end, the top bar's
+ * right end at ≤960px. A 32px ghost button; the count is the nav badge's warn pill, ringed in the
+ * surface so it reads over the glyph. */
+.decisions-bell {
+  position: relative;
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color var(--transition), color var(--transition);
+}
+
+.decisions-bell:hover,
+.decisions-bell[data-state="open"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.decisions-bell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.decisions-bell-count {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  box-shadow: 0 0 0 2px var(--surface-1);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.decisions-popover {
+  width: min(380px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+}
+
+.decisions-popover-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.decisions-popover-title {
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.decisions-popover-total {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.decisions-popover-note {
+  padding: var(--space-4);
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}
+
+.decisions-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-5) var(--space-4);
+  text-align: center;
+}
+
+.decisions-empty-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: var(--space-1);
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.decisions-empty-title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.decisions-empty-sub {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.decisions-more {
+  display: block;
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-12);
+  color: var(--accent);
+}
+
+.decisions-more:hover {
+  background: var(--surface-2);
+}
+
+.decisions-popover-foot {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 0 0 var(--radius-l) var(--radius-l);
+}
+
+.decisions-popover-foot a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-s);
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+
+.decisions-popover-foot a:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.decisions-popover-foot b {
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Batch 1b: the header row under the workspace block — 新对话 (fills the row), 搜索 ⌘K and the
+ * bell. The platform shell has 搜索 alone, at the row's end. */
+.sidebar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+.sidebar-actions .decisions-bell {
+  margin-left: 0;
+}
+
+.sidebar-new-chat {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface-1);
+  color: var(--text);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--transition), border-color var(--transition);
+}
+
+.sidebar-new-chat:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.sidebar-new-chat:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.sidebar-action-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-icon-button {
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color var(--transition), color var(--transition);
+}
+
+.sidebar-icon-button:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.sidebar-new-chat:focus-visible,
+.sidebar-icon-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The icon rail: the row stacks — 新对话 an icon like the other two, its name in the tooltip. */
+@media (max-width: 1100px) and (min-width: 961px) {
+  .sidebar .sidebar-actions {
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .sidebar .sidebar-new-chat {
+    flex: none;
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .sidebar .sidebar-action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .sidebar .sidebar-action-kbd {
+    display: none;
+  }
+}
+
+/* Batch 1b: the ⌘K command palette — a dialog near the top of the viewport, the search box over a
+ * grouped list. */
+.command-palette {
+  width: calc(100vw - 32px);
+  display: flex;
+  flex-direction: column;
+}
+
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+}
+
+.palette-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-16);
+  outline: none;
+}
+
+.palette-input::placeholder {
+  color: var(--text-3);
+}
+
+.palette-list {
+  max-height: min(60vh, 440px);
+  overflow-y: auto;
+  padding: var(--space-2);
+}
+
+.palette-group + .palette-group {
+  margin-top: var(--space-2);
+}
+
+.palette-group-title {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.palette-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: var(--space-2);
+  border-radius: var(--radius-m);
+  color: var(--text);
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.palette-option[aria-selected="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.palette-option-icon {
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+.palette-option[aria-selected="true"] .palette-option-icon {
+  color: var(--accent);
+}
+
+.palette-option-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-option-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.palette-option-current {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+
+.palette-option .kbd {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.palette-empty {
+  display: block;
+  padding: var(--space-5) var(--space-4);
+  text-align: center;
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}
+
+.palette-foot {
+  display: flex;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.palette-foot .kbd + .kbd {
+  margin-left: 2px;
+}
+
+/* The 快捷键 dialog: one row per shortcut, the keys on the left. */
+.shortcut-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.shortcut-row {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.shortcut-row[data-off="true"] {
+  color: var(--text-3);
+}
+
+.shortcut-keys {
+  white-space: nowrap;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.shortcut-what {
+  font-size: var(--fs-13);
+}
+
+.shortcut-off {
+  color: var(--text-3);
+}
+
+.shortcut-switch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  font-size: var(--fs-13);
+}
+
+.mobile-topbar .decisions-bell {
+  margin-left: 0;
+}
