@@ -6,30 +6,22 @@ import type { Translate } from './i18n.js';
  * workspace role change gets, and what it gives or takes away, in the reader's words.
  *
  * Roles are not a line: an owner holds everything; an operator (approvals) and a builder (the
- * catalog) each add their own part to a member's; an auditor only reads (`roleSatisfiesMinRole`
- * in `@nexttime/shared`). The rank below is that lattice flattened — operator and builder share a
- * rank, so moving between them is sideways.
+ * catalog) each add their own part to a member's; an auditor only reads, but reads the whole
+ * workspace's audit trail (`roleSatisfiesMinRole` in `@nexttime/shared`). So the tier follows what
+ * the change gives, not a rank (#1670 review, credentials seat):
  *
  * - A service credential made owner: `irreversible`, as when one is created as owner (the key can
  *   then do everything an owner can).
- * - Any other move up a rank: `medium`, listing what the person gains.
+ * - Any change that gives the person something they could not do before (`roleGains` is not
+ *   empty — a move up, operator ↔ builder, anyone but an owner made auditor): `medium`, listing
+ *   what they gain and lose.
  * - The reader changing their own role (only an owner edits roles, so it is always a step down):
  *   `medium`, listing what they lose — they cannot change it back themselves.
- * - Anyone but an owner made auditor: `medium`. It ranks lowest, but it opens the whole
- *   workspace's audit trail, provenance and replays to them (#1670 review, credentials seat).
- * - Everything else (a step down, sideways): saved straight away, with an undo in the toast —
+ * - Everything else (only taking powers away): saved straight away, with an undo in the toast —
  *   unless undoing it would itself be `irreversible` (`PrincipalDetail`).
  */
 
 export type RoleChangeTier = 'direct' | 'medium' | 'irreversible';
-
-const ROLE_RANK: Readonly<Record<Role, number>> = {
-  auditor: 0,
-  member: 1,
-  operator: 2,
-  builder: 2,
-  owner: 3,
-};
 
 export function roleChangeTier(
   kind: string,
@@ -39,9 +31,8 @@ export function roleChangeTier(
 ): RoleChangeTier {
   if (from === to) return 'direct';
   if (kind === 'service' && to === 'owner') return 'irreversible';
-  if (ROLE_RANK[to] > ROLE_RANK[from]) return 'medium';
+  if (gainedPowers(from, to).length > 0) return 'medium';
   if (isSelf) return 'medium';
-  if (to === 'auditor' && from !== 'owner') return 'medium';
   return 'direct';
 }
 
@@ -75,7 +66,9 @@ const POWERS: readonly Power[] = [
     en: 'Approve or reject action requests',
   },
   {
-    roles: ['operator'],
+    // The owner sees them too (it changes them): without it here, every change an owner makes
+    // to someone else's role would "gain" this line and ask first.
+    roles: ['owner', 'operator'],
     zh: '查看授权、策略和配额',
     en: 'See grants, policies and quotas',
   },
@@ -102,16 +95,13 @@ const POWERS: readonly Power[] = [
   },
 ];
 
-function powersOf(role: Role): ReadonlySet<Power> {
-  return new Set(POWERS.filter((power) => power.roles.includes(role)));
+function gainedPowers(from: Role, to: Role): readonly Power[] {
+  return POWERS.filter((power) => power.roles.includes(to) && !power.roles.includes(from));
 }
 
 /** What `to` can do that `from` could not, one line each. */
 export function roleGains(from: Role, to: Role, t: Translate): readonly string[] {
-  const had = powersOf(from);
-  return POWERS.filter((power) => power.roles.includes(to) && !had.has(power)).map((power) =>
-    t(power.zh, power.en),
-  );
+  return gainedPowers(from, to).map((power) => t(power.zh, power.en));
 }
 
 /** What `from` could do that `to` cannot, one line each. */

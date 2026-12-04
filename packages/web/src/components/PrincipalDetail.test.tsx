@@ -99,16 +99,17 @@ describe('PrincipalDetail role change (design review P1-8)', () => {
     expect(http.call).not.toHaveBeenCalled();
   });
 
-  it('a sideways move (operator ↔ builder) saves straight away too', async () => {
+  it('#1670 review: builder → operator asks first — it gains approvals and loses the catalog', async () => {
     const http: CapabilityCaller = {
       call: vi.fn(async () => ({ ...BOB, role: 'operator' })) as CapabilityCaller['call'],
     };
-    const notify = vi.fn<(input: ConfirmNotify) => void>();
-    render(<Harness http={http} notify={notify} />);
+    render(<Harness http={http} notify={vi.fn()} />);
     fireEvent.change(screen.getByLabelText(/角色/), { target: { value: 'operator' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
-    expect(screen.queryByTestId('principal-role-confirm')).toBeNull();
+    const confirm = await screen.findByTestId('principal-role-confirm');
+    expect(confirm.textContent).toContain('批准或驳回动作请求');
+    expect(confirm.textContent).toContain('不再能：在能力目录里提议、发布和下线');
+    expect(http.call).not.toHaveBeenCalled();
   });
 });
 
