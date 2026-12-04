@@ -21,6 +21,7 @@ import { DataTable, type DataTableColumn } from './kit/data-table.js';
 import { PageHeader } from './kit/page-header.js';
 import { RefChip } from './kit/ref-chip.js';
 import { DashboardCard } from './kit/section.js';
+import { ModelScopeChain } from './models/ModelScopeChain.js';
 import { EmptyState } from './ui/EmptyState.js';
 import { ErrorBanner } from './ui/ErrorBanner.js';
 import { Notice } from './ui/Notice.js';
@@ -423,6 +424,8 @@ export function ModelsPage({ http }: ModelsPageProps) {
           'Models, the workspace policy, quotas, and policy rules.',
         )}
       />
+      {/* Batch 5 (refactor plan §4.5): which models a person can use, and who decides. */}
+      <ModelScopeChain />
 
       <DashboardCard title={t('模型', 'Models')}>
         {models.state.status === 'loading' ? (

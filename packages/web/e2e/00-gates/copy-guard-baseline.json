@@ -41,6 +41,8 @@
   "platform-workspaces": {},
   "security": {},
   "systems": {},
+  "systems-available": {},
+  "systems-requests": {},
   "tasks": {},
   "today": {}
 }

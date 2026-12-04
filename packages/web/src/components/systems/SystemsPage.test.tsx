@@ -7,12 +7,16 @@ import type { CapabilityCaller } from '../../lib/clients.js';
 import type { GrantRow, PrincipalRow } from '../../lib/governance.js';
 import { HttpError } from '../../lib/http-client.js';
 import { LangProvider } from '../../lib/i18n.js';
-import { hrefs } from '../../lib/router.js';
+import { type SystemsTab, hrefs } from '../../lib/router.js';
 import { governanceFields } from '../connect/governance-fixtures.test-helpers.js';
 import { comboboxOptionTexts, openCombobox } from '../kit/combobox.test-helpers.js';
 import { SystemsPage } from './SystemsPage.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // Batch 5: the page's tab is in the address — each test starts on the page's own default.
+  window.history.replaceState(null, '', '#/');
+});
 
 function workspace(role: string, id = 'p-self') {
   return {
@@ -111,7 +115,15 @@ function scriptedHttp(
   };
 }
 
-function renderPage(http: CapabilityCaller, platformAdmin = false, trialWorkspace = false) {
+/** `tab`: open 系统与授权 on that tab (console redesign batch 5: 已接入 · 可启用 · 连接申请), as a
+ *  link to it would. */
+function renderPage(
+  http: CapabilityCaller,
+  platformAdmin = false,
+  trialWorkspace = false,
+  tab?: SystemsTab,
+) {
+  if (tab !== undefined) window.history.replaceState(null, '', hrefs.systemsTab(tab));
   return render(
     <PermissionsProvider>
       <SystemsPage http={http} platformAdmin={platformAdmin} trialWorkspace={trialWorkspace} />
@@ -268,11 +280,61 @@ describe('SystemsPage', () => {
         ],
       }),
     });
+    window.history.replaceState(null, '', hrefs.systems());
     renderPage(http);
     const empty = await screen.findByTestId('systems-empty');
     await waitFor(() => expect(empty.textContent).toContain('有 1 个系统已就绪，等待启用'));
     expect(empty.textContent).not.toContain('还没有接入任何系统');
     expect(within(empty).getByTestId('systems-empty-see-available')).toBeTruthy();
+    // Batch 5: the button goes to 可启用, which says so in the address.
+    fireEvent.click(within(empty).getByTestId('systems-empty-see-available'));
+    await screen.findByTestId('available-gate-docker');
+    expect(screen.getByTestId('systems-tab-available').getAttribute('aria-selected')).toBe('true');
+    expect(window.location.hash).toBe('#/govern/systems?tab=available');
+  });
+
+  it('batch 5 (系统与授权分段): three tabs — 已接入 by default — each with how many it holds', async () => {
+    window.history.replaceState(null, '', hrefs.systems());
+    const http = scriptedHttp({
+      list_available_gate_instances: () => ({
+        items: [
+          LINKED_STOCK_INSTANCE,
+          { ...LINKED_STOCK_INSTANCE, gateId: 'docker', displayName: 'Docker', gatekeeperId: null },
+        ],
+      }),
+      list_connection_requests: () => ({ items: [requestRow()] }),
+    });
+    renderPage(http);
+    const strip = await screen.findByRole('tablist', { name: '系统与授权' });
+    await waitFor(() =>
+      expect(
+        within(strip)
+          .getAllByRole('tab')
+          .map((tab) => tab.textContent),
+      ).toEqual(['已接入', '可启用1', '连接申请1']),
+    );
+    expect(screen.getByTestId('systems-tab-connected').getAttribute('aria-selected')).toBe('true');
+    // Only the selected part renders: no request row and no instance row on 已接入.
+    expect(screen.queryByTestId('request-row')).toBeNull();
+    expect(screen.queryByTestId('available-gate-docker')).toBeNull();
+    fireEvent.click(screen.getByTestId('systems-tab-requests'));
+    await screen.findByTestId('request-row');
+    expect(window.location.hash).toBe('#/govern/systems?tab=requests');
+    fireEvent.click(screen.getByTestId('systems-tab-connected'));
+    expect(window.location.hash).toBe('#/govern/systems');
+  });
+
+  it('batch 5: a reader who neither makes nor answers connection requests gets no 连接申请 tab', async () => {
+    renderPage(
+      scriptedHttp({ get_workspace: () => workspace('auditor') }),
+      false,
+      false,
+      'requests',
+    );
+    const strip = await screen.findByRole('tablist', { name: '系统与授权' });
+    await waitFor(() => expect(within(strip).queryByRole('tab', { name: /连接申请/ })).toBeNull());
+    // The address asked for it; the page shows its default instead.
+    expect(screen.getByTestId('systems-tab-connected').getAttribute('aria-selected')).toBe('true');
   });
 
   it('#541 acceptance: an auditor gets a read-only page — no readiness read, no 接入一个系统, no 录入我的凭证', async () => {
@@ -297,6 +359,9 @@ describe('SystemsPage', () => {
     });
     renderPage(http);
     expect((await screen.findByTestId('systems-read-only')).textContent).toContain('只读');
+    // Batch 5: the systems the platform prepared are under 可启用.
+    expect(screen.getByTestId('systems-read-only').textContent).toContain('「可启用」');
+    fireEvent.click(screen.getByTestId('systems-tab-available'));
     await waitFor(() => expect(screen.getByText('Docker prod')).toBeTruthy());
     expect(screen.queryByTestId('connect-system-button')).toBeNull();
     expect(screen.queryByText('录入我的凭证')).toBeNull();
@@ -366,6 +431,7 @@ describe('SystemsPage', () => {
         ],
       }),
     });
+    window.history.replaceState(null, '', hrefs.systemsTab('available'));
     render(
       <PermissionsProvider>
         <SystemsPage http={http} platformAdmin />
@@ -400,6 +466,7 @@ describe('SystemsPage', () => {
         ],
       }),
     });
+    window.history.replaceState(null, '', hrefs.systemsTab('available'));
     render(
       <PermissionsProvider>
         <SystemsPage http={http} platformAdmin />
@@ -414,14 +481,14 @@ describe('SystemsPage', () => {
   });
 
   it('P0-4: a non-admin is told who has to enable an instance', async () => {
-    renderPage(scriptedHttp({}));
+    renderPage(scriptedHttp({}), false, false, 'available');
     const empty = await screen.findByTestId('available-gates-empty');
     expect(empty.textContent).toContain('请联系平台管理员');
   });
 
   it('bugfix (PR #324 review): the selected 连接申请 filter tab renders its visible label (kit/tabs, not an invisible primary-button pill)', async () => {
     const http = scriptedHttp({});
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     const tab = await screen.findByRole('tab', { name: '已申请' });
     expect(tab.getAttribute('aria-selected')).toBe('true');
     expect(tab.textContent?.trim()).not.toBe('');
@@ -448,7 +515,7 @@ describe('SystemsPage', () => {
         ],
       }),
     });
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     const row = await screen.findByTestId('request-row');
     expect(within(row).getByTestId('request-kind').textContent).toBe('SSH');
     expect(within(row).queryByText('ssh')).toBeNull();
@@ -475,7 +542,7 @@ describe('SystemsPage', () => {
         ],
       }),
     });
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     const row = await screen.findByTestId('request-row');
     expect(within(row).getByTestId('request-target-masked').textContent).toContain('带有凭据');
     expect(within(row).queryByText('[redacted]')).toBeNull();
@@ -506,7 +573,7 @@ describe('SystemsPage', () => {
         ],
       }),
     });
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     const row = await screen.findByTestId('request-row');
     await waitFor(() => expect(within(row).getByTestId('request-by').textContent).toContain('Bob'));
     fireEvent.click(within(row).getByRole('button', { name: '完成' }));
@@ -524,7 +591,8 @@ describe('SystemsPage', () => {
       const row = await screen.findByTestId('available-gate-stock');
       const button = within(row).getByTestId('gate-credential-token-button');
       await waitFor(() => expect(document.activeElement).toBe(button));
-      expect(window.location.hash).toBe(hrefs.systems());
+      // Batch 5: the credential link lands on 可启用, and the address says so.
+      expect(window.location.hash).toBe(hrefs.systemsTab('available'));
       expect(screen.queryByTestId('available-gates-credential-missing')).toBeNull();
     } finally {
       window.location.hash = '';
@@ -564,7 +632,7 @@ describe('SystemsPage', () => {
         ],
       }),
     });
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     const row = await screen.findByTestId('request-row');
     expect(within(row).getByTestId('request-target-masked')).toBeTruthy();
     expect(row.textContent).not.toContain('[redacted]');
@@ -589,7 +657,7 @@ describe('SystemsPage', () => {
         ],
       }),
     });
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     const row = await screen.findByTestId('request-row');
     expect(row.textContent).toContain('https://api.example.com/x');
     expect(within(row).getByTestId('request-target-cut').textContent).toBe(
@@ -692,7 +760,11 @@ describe('SystemsPage', () => {
       expect(http.calls.some((call) => call.name === 'revoke_capability')).toBe(true),
     );
 
-    // Grant: opens the shared drawer locked to this gate.
+    // Grant: opens the shared drawer locked to this gate. A per-card action, so secondary — the
+    // page's one primary is 接入一个系统 in the header (batch 5, visual spec V7).
+    expect(within(card).getByTestId('gatekeeper-grant-button').className).not.toContain(
+      'btn-primary',
+    );
     fireEvent.click(within(card).getByTestId('gatekeeper-grant-button'));
     const grantDrawer = await screen.findByTestId('grant-gate-drawer');
     const form = within(grantDrawer).getByTestId('grant-gate-form');
@@ -2096,12 +2168,13 @@ describe('SystemsPage: S11 AA5b — the admin chat opens one connection request 
     renderPage(http);
     const drawer = await screen.findByTestId('complete-connection-drawer');
     expect(drawer.textContent).toContain('https://tickets.example.com');
-    expect(window.location.hash).toBe('#/govern/systems');
+    // Batch 5: the request link lands on 连接申请, and the address says so.
+    expect(window.location.hash).toBe('#/govern/systems?tab=requests');
     expect(screen.queryByTestId('linked-request-note')).toBeNull();
   });
 
   it('a link followed while the page is open opens the drawer too', async () => {
-    window.history.replaceState(null, '', '#/govern/systems');
+    window.history.replaceState(null, '', '#/govern/systems?tab=requests');
     const http = scriptedHttp({
       list_connection_requests: () => ({ items: [requestRow()] }),
     });
@@ -2111,7 +2184,7 @@ describe('SystemsPage: S11 AA5b — the admin chat opens one connection request 
     window.history.replaceState(null, '', '#/govern/systems?complete=cr-1');
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     await screen.findByTestId('complete-connection-drawer');
-    expect(window.location.hash).toBe('#/govern/systems');
+    expect(window.location.hash).toBe('#/govern/systems?tab=requests');
   });
 
   it('a request already completed says so, links the connected system, and lists every request', async () => {
@@ -2182,7 +2255,7 @@ describe('SystemsPage: S11 AA5b — requests in a trial workspace', () => {
         items: [requestRow(), requestRow({ id: 'cr-2', kind: 'ssh', target: 'ops@host' })],
       }),
     });
-    renderPage(http, false, true);
+    renderPage(http, false, true, 'requests');
     const rows = await screen.findAllByTestId('request-row');
     expect(rows).toHaveLength(2);
     expect(within(rows[0] as HTMLElement).getByTestId('request-trial-note').textContent).toContain(
@@ -2196,11 +2269,11 @@ describe('SystemsPage: S11 AA5b — requests in a trial workspace', () => {
 
   it('a platform administrator, or any workspace that is not a trial one, reads no such note', async () => {
     const items = { items: [requestRow()] };
-    renderPage(scriptedHttp({ list_connection_requests: () => items }), true, true);
+    renderPage(scriptedHttp({ list_connection_requests: () => items }), true, true, 'requests');
     await screen.findByTestId('request-row');
     expect(screen.queryByTestId('request-trial-note')).toBeNull();
     cleanup();
-    renderPage(scriptedHttp({ list_connection_requests: () => items }), false, false);
+    renderPage(scriptedHttp({ list_connection_requests: () => items }), false, false, 'requests');
     await screen.findByTestId('request-row');
     expect(screen.queryByTestId('request-trial-note')).toBeNull();
   });
@@ -2214,7 +2287,7 @@ describe('SystemsPage: S11 AA5b — requests in a trial workspace', () => {
         ],
       }),
     });
-    renderPage(http, true, true);
+    renderPage(http, true, true, 'requests');
     const rows = await screen.findAllByTestId('request-row');
     expect(within(rows[0] as HTMLElement).getByTestId('request-admin-agent').textContent).toContain(
       '由管理员智能体代为',
@@ -2241,7 +2314,7 @@ describe('SystemsPage: legacy 254 — a request to enable a platform instance in
       list_connection_requests: () => ({ items: [gateRequest()] }),
       list_available_gate_instances: () => ({ items: [STOCK_INSTANCE] }),
     });
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     const row = await screen.findByTestId('request-row');
     expect(within(row).getByTestId('request-gate-instance').textContent).toBe(
       '启用平台实例「库存」',
@@ -2260,7 +2333,7 @@ describe('SystemsPage: legacy 254 — a request to enable a platform instance in
         items: [gateRequest({ gateInstance: { gateId: 'stock', displayName: null } })],
       }),
     });
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     const row = await screen.findByTestId('request-row');
     expect(within(row).getByTestId('request-gate-instance').textContent).toBe(
       '启用平台实例 stock（平台已删除这个实例）',
@@ -2279,7 +2352,7 @@ describe('SystemsPage: legacy 254 — a request to enable a platform instance in
           cancelledAt: '2026-09-02T00:00:00.000Z',
         }),
     });
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     const row = await screen.findByTestId('request-row');
     fireEvent.click(within(row).getByTestId('cancel-request-cr-g'));
     const confirm = await screen.findByTestId('cancel-request-confirm');
@@ -2302,7 +2375,7 @@ describe('SystemsPage: legacy 254 — a request to enable a platform instance in
     const http = scriptedHttp({
       list_connection_requests: () => ({ items: [gateRequest({ requestedBy: 'p-self' })] }),
     });
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     const row = await screen.findByTestId('request-row');
     expect(within(row).getByTestId('cancel-request-cr-g').textContent).toBe('撤回');
   });
@@ -2344,7 +2417,7 @@ describe('SystemsPage: legacy 254 — a request to enable a platform instance in
         completedConnectionRequestIds: ['cr-g'],
       }),
     });
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     const row = await screen.findByTestId('request-row');
     fireEvent.click(within(row).getByTestId('enable-request-cr-g'));
     const confirm = await screen.findByTestId('enable-request-cr-g-confirm');
@@ -2393,7 +2466,7 @@ describe('SystemsPage: legacy 254 — a request to enable a platform instance in
         completedConnectionRequestIds: ['cr-g'],
       }),
     });
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     const row = await screen.findByTestId('request-row');
     fireEvent.click(within(row).getByTestId('enable-request-cr-g'));
     const confirm = await screen.findByTestId('enable-request-cr-g-confirm');
@@ -2440,7 +2513,7 @@ describe('SystemsPage: legacy 254 — a request to enable a platform instance in
         completedConnectionRequestIds: ['cr-g'],
       }),
     });
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     const row = await screen.findByTestId('request-row');
     fireEvent.click(within(row).getByTestId('enable-request-cr-g'));
     fireEvent.click(
@@ -2473,7 +2546,7 @@ describe('SystemsPage: legacy 254 — a request to enable a platform instance in
         ],
       }),
     });
-    renderPage(http);
+    renderPage(http, false, false, 'requests');
     await screen.findByTestId('requests-empty');
     fireEvent.click(screen.getByRole('tab', { name: '全部' }));
     const rows = await screen.findAllByTestId('request-row');
@@ -2496,7 +2569,7 @@ describe('SystemsPage: legacy 254 — a request to enable a platform instance in
     });
     renderPage(http);
     await screen.findByTestId('request-row');
-    await waitFor(() => expect(window.location.hash).toBe('#/govern/systems'));
+    await waitFor(() => expect(window.location.hash).toBe('#/govern/systems?tab=requests'));
     expect(screen.queryByTestId('complete-connection-drawer')).toBeNull();
     expect(screen.queryByTestId('linked-request-note')).toBeNull();
   });

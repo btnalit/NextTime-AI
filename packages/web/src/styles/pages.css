@@ -2411,3 +2411,154 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   gap: var(--space-3);
   padding-top: var(--space-3);
 }
+
+/* Console redesign batch 5 (refactor plan §4.5): 模型与配额's "where models come from" chain —
+ * four layers, widest first, joined by a rail between their numbers; the layers shown on this
+ * page carry an accent number and a 「本页」 tag. Stacks into a vertical rail at ≤768px. */
+.model-scope {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-1);
+}
+
+.model-scope-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.model-scope-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.model-scope-lead {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.model-scope-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.model-scope-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* The rail: from just past this step's number to the next step's number. */
+.model-scope-step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 11px;
+  left: 30px;
+  right: calc(var(--space-2) - var(--space-4));
+  height: 1px;
+  background: var(--border-strong);
+}
+
+.model-scope-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.model-scope-step[data-here] .model-scope-index {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.model-scope-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.model-scope-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  /* The 「本页」 tag's height, so a title with and without it sits on the same line. */
+  min-height: 20px;
+  color: var(--text);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: var(--lh-tight);
+}
+
+.model-scope-here {
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.model-scope-sub {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: var(--lh-tight);
+}
+
+.model-scope-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--fs-12);
+}
+
+@media (max-width: 768px) {
+  .model-scope-steps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+
+  .model-scope-step {
+    flex-direction: row;
+    gap: var(--space-3);
+  }
+
+  .model-scope-index {
+    flex: none;
+  }
+
+  /* The rail turns vertical: down from this number to the next. */
+  .model-scope-step:not(:last-child)::after {
+    top: 26px;
+    bottom: calc(var(--space-1) - var(--space-3));
+    left: 11px;
+    right: auto;
+    width: 1px;
+    height: auto;
+  }
+}

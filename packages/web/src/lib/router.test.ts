@@ -40,6 +40,11 @@ describe('routeFromHash', () => {
     expect(routeFromHash('#/me/account')).toEqual({ kind: 'account' });
     expect(routeFromHash('#/govern/members')).toEqual({ kind: 'members' });
     expect(routeFromHash('#/govern/members/p-1')).toEqual({ kind: 'members', principalId: 'p-1' });
+    // Batch 5: a member's agent, opened from that member.
+    expect(routeFromHash('#/govern/members/p-1/agent')).toEqual({
+      kind: 'memberAgent',
+      principalId: 'p-1',
+    });
     expect(routeFromHash('#/govern/access')).toEqual({ kind: 'access' });
     expect(routeFromHash('#/govern/systems')).toEqual({ kind: 'systems' });
     expect(routeFromHash('#/govern/systems/gk-1')).toEqual({
@@ -278,6 +283,7 @@ describe('sectionOf', () => {
     expect(sectionOf({ kind: 'approvals', actionRequestId: 'ar-1' })).toBe('approvals');
     expect(sectionOf({ kind: 'systems', gatekeeperId: 'gk-1' })).toBe('systems');
     expect(sectionOf({ kind: 'catalog', tab: 'skills' })).toBe('catalog');
+    expect(sectionOf({ kind: 'memberAgent', principalId: 'p-1' })).toBe('members');
     // Batch 4b: 能力包 is its own nav item, and the admin proposals are 审批中心's.
     expect(sectionOf({ kind: 'catalog', tab: 'packs' })).toBe('packs');
     expect(sectionOf({ kind: 'catalog', tab: 'changes', itemId: 'seg-1' })).toBe('packs');
@@ -308,6 +314,7 @@ describe('hrefs', () => {
       { kind: 'security' },
       { kind: 'members' },
       { kind: 'members', principalId: 'p 1/x' },
+      { kind: 'memberAgent', principalId: 'p 1/x' },
       { kind: 'access' },
       { kind: 'systems' },
       { kind: 'systems', gatekeeperId: 'gk-1' },
@@ -374,6 +381,8 @@ function hrefFor(route: Route): string {
       return hrefs.security();
     case 'members':
       return hrefs.members(route.principalId);
+    case 'memberAgent':
+      return hrefs.memberAgent(route.principalId);
     case 'access':
       return hrefs.access();
     case 'systems':

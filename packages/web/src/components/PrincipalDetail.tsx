@@ -13,6 +13,7 @@ import {
 import { useT } from '../lib/i18n.js';
 import { principalKindLabel, roleDescription, roleLabel } from '../lib/labels.js';
 import { roleChangeTier, roleGains, roleLosses } from '../lib/role-change.js';
+import { hrefs } from '../lib/router.js';
 import { Button } from './kit/button.js';
 import { Confirm, type ConfirmNotify } from './kit/confirm.js';
 import { CopyButton } from './kit/copy-button.js';
@@ -22,6 +23,7 @@ import { Field } from './kit/field.js';
 import { KeyValue, type KeyValueItem } from './kit/key-value.js';
 import { Notice } from './kit/notice.js';
 import { RefChip } from './kit/ref-chip.js';
+import { RouteLink } from './kit/route-link.js';
 import { Select } from './kit/select.js';
 import { StatusChip } from './kit/status-chip.js';
 
@@ -338,6 +340,41 @@ export function PrincipalDetail({
                 },
               ]}
             />
+          </DrawerSection>
+        ) : null}
+
+        {/* Console redesign batch 5 (refactor plan §4.2): an owner opens a person's agent from
+         *  here — it used to be a member picker on 我的智能体. The form is that page's own. */}
+        {canManage && principal.kind === 'human' && !disabled ? (
+          <DrawerSection title={t('智能体', 'Agent')}>
+            <p className="text-3 text-small">
+              {t(
+                '这个人的入口智能体：模型、Skill、已接入系统和提示词附加。',
+                'This person’s entry agent: model, Skills, connected systems and prompt addendum.',
+              )}
+            </p>
+            {isSelf ? (
+              <RouteLink
+                href={hrefs.agent()}
+                whenRefused="hide"
+                className="link-inline"
+                testId="principal-agent-link"
+              >
+                {t(
+                  '在「设置 · 我的智能体」里查看和修改',
+                  'View and change it in Settings · My Agent',
+                )}
+              </RouteLink>
+            ) : (
+              <RouteLink
+                href={hrefs.memberAgent(principal.id)}
+                whenRefused="hide"
+                className="link-inline"
+                testId="principal-agent-link"
+              >
+                {t('查看和修改这个人的智能体', 'View and change this person’s agent')}
+              </RouteLink>
+            )}
           </DrawerSection>
         ) : null}
 

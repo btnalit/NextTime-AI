@@ -14,6 +14,7 @@ import { Button } from '../kit/button.js';
 import { PageHeader } from '../kit/page-header.js';
 import { EmptyState } from '../ui/EmptyState.js';
 import { ConflictsPanel } from './ConflictsPanel.js';
+import { ExplorerLink } from './ExplorerLink.js';
 import { FreshnessLegend } from './FreshnessLegend.js';
 import { GraphFreshnessNotice } from './GraphFreshnessNotice.js';
 import { GraphObjectsProvider } from './GraphObjectsContext.js';
@@ -147,14 +148,18 @@ export function GraphPage({ http }: GraphPageProps) {
           'Browse Objects, expand neighbours, trace a Fact’s provenance; colour is freshness.',
         )}
         actions={
-          <Button
-            variant="secondary"
-            size="s"
-            onClick={() => setQuery({ ...query, types: '1' })}
-            data-testid="graph-open-types"
-          >
-            {t('类型', 'Types')}
-          </Button>
+          <>
+            {/* Batch 5 (refactor plan §4.5): the third-party Explorer, out of the sidebar. */}
+            <ExplorerLink http={http} />
+            <Button
+              variant="secondary"
+              size="s"
+              onClick={() => setQuery({ ...query, types: '1' })}
+              data-testid="graph-open-types"
+            >
+              {t('类型', 'Types')}
+            </Button>
+          </>
         }
       />
       <GraphFreshnessNotice http={http} />

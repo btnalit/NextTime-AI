@@ -84,6 +84,11 @@ export function isPackTab(tab: CatalogTab): tab is PackTab {
  *  proposals waiting for this workspace's owner, and the connection requests. The first is the
  *  page's default and carries no query; the others are `?tab=` (an item path segment is already
  *  an ActionRequest id), and an admin proposal opened there is `&item=<segment id>`. */
+/** Console redesign batch 5 (refactor plan §5.3, 系统与授权分段): the page's three parts — the
+ *  systems connected here, the platform's instances this workspace can enable, and the
+ *  connection requests. */
+export const SYSTEMS_TAB_VALUES = ['connected', 'available', 'requests'] as const;
+export type SystemsTab = (typeof SYSTEMS_TAB_VALUES)[number];
 export const APPROVALS_TAB_VALUES = ['actions', 'proposals', 'requests'] as const;
 export type ApprovalsTab = (typeof APPROVALS_TAB_VALUES)[number];
 
@@ -121,6 +126,9 @@ export type Route =
   | { readonly kind: 'security' }
   /** Design review P2-6: a member's drawer has an address, so a refresh or a shared link opens it. */
   | { readonly kind: 'members'; readonly principalId?: string }
+  /** Console redesign batch 5 (refactor plan §4.2): an owner viewing and editing another member's
+   *  agent — opened from that member in 成员, the same form as 我的智能体. */
+  | { readonly kind: 'memberAgent'; readonly principalId: string }
   | { readonly kind: 'access' }
   | { readonly kind: 'systems'; readonly gatekeeperId?: string }
   | { readonly kind: 'catalog'; readonly tab: CatalogTab; readonly itemId?: string }
@@ -217,6 +225,10 @@ export function routeFromHash(fullHash: string): Route {
   if (hash === '#/govern/members') return { kind: 'members' };
   const member = /^#\/govern\/members\/([^/?#]+)$/.exec(hash);
   if (member?.[1]) return { kind: 'members', principalId: decodeURIComponent(member[1]) };
+  const memberAgent = /^#\/govern\/members\/([^/?#]+)\/agent$/.exec(hash);
+  if (memberAgent?.[1]) {
+    return { kind: 'memberAgent', principalId: decodeURIComponent(memberAgent[1]) };
+  }
   if (hash === '#/govern/access') return { kind: 'access' };
 
   const systems = /^#\/govern\/systems(?:\/(.+))?$/.exec(hash);
@@ -316,6 +328,9 @@ export function sectionOf(route: Route): NavSection {
     // item (系统与授权) for either URL rather than an item that no longer exists.
     case 'access':
       return 'systems';
+    // Batch 5: a member's agent is one of 成员与授权's pages.
+    case 'memberAgent':
+      return 'members';
     // Batch 4b: 能力包 and 安装历史 light 能力包; an old 管理员提案 link lands in 审批中心.
     case 'catalog':
       return isPackTab(route.tab) ? 'packs' : route.tab === 'proposals' ? 'approvals' : 'catalog';
@@ -350,6 +365,7 @@ export const hrefs = {
   security: () => '#/settings/security',
   members: (principalId?: string) =>
     principalId ? `#/govern/members/${encodeURIComponent(principalId)}` : '#/govern/members',
+  memberAgent: (principalId: string) => `#/govern/members/${encodeURIComponent(principalId)}/agent`,
   // Console redesign P2: 访问 is no longer its own page — `#/govern/access` renders the same
   // `SystemsPage` (系统与授权) as `systems()` below (`routes.tsx`, `sectionOf` above). Left
   // pointing at its own hash rather than rewritten to `systems()`'s: every existing caller
@@ -368,6 +384,9 @@ export const hrefs = {
    *  approval page's link when the requester has not connected their own account on it. */
   gateCredential: (gatekeeperId: string) =>
     `#/govern/systems?credential=${encodeURIComponent(gatekeeperId)}`,
+  /** Batch 5: 系统与授权 on one of its tabs (已接入 is the page's default address). */
+  systemsTab: (tab: SystemsTab) =>
+    tab === 'connected' ? '#/govern/systems' : `#/govern/systems?tab=${tab}`,
   catalog: (tab: CatalogTab = 'operations', itemId?: string) =>
     itemId !== undefined
       ? `#/govern/catalog/${tab}/${encodeURIComponent(itemId)}`
@@ -492,6 +511,14 @@ export function readCompleteConnectionRequest(hash: string): string | null {
   if (query === -1) return null;
   const id = new URLSearchParams(hash.slice(query + 1)).get('complete');
   return id ? id : null;
+}
+
+/** The 系统与授权 tab `hrefs.systemsTab` names, else `null` (the page's default, 已接入). */
+export function readSystemsTab(hash: string): SystemsTab | null {
+  const query = hash.indexOf('?');
+  if (query === -1) return null;
+  const tab = new URLSearchParams(hash.slice(query + 1)).get('tab') ?? '';
+  return (SYSTEMS_TAB_VALUES as readonly string[]).includes(tab) ? (tab as SystemsTab) : null;
 }
 
 /** The gate `hrefs.gateCredential` asks 系统与授权 to put 「录入我的凭证」 in focus for, else `null`. */

@@ -11,6 +11,8 @@ import { OWNER_API_KEY, asAdmin, asOwner, createPlatformUser, goToByLabel } from
  *   1. （平台管理员）新建一个平台用户（不预先绑定到任何工作区）。
  *   2. （工作区 owner）在 成员与授权 页"添加成员"，按登录名查找该用户、从列表里选中，把它加入这个工作区，给一个角色。
  *   3. 新成员用平台账户的临时密码登录，被强制改密。
+ *   2b. 所有者在成员抽屉的「智能体」一节点「查看和修改这个人的智能体」：打开这个人的智能体页，和「我的
+ *      智能体」同一个表单（控制台重构第 5 批，原来是「我的智能体」页头的成员下拉框）。
  *   4. 新成员切到这个工作区，确认"可用"：能看到 工作 分组（对话/任务/图谱；我的智能体与账户自第 2 批起在 设置 里；
  *      待我审批只给读得了审批队列的 operator 与所有者），看不到 能力 与 管理 两组（member 角色，§5.9
  *      "治理只对非 member 可见"，控制台重构第 1 批起分成 能力 与 管理）。
@@ -70,6 +72,22 @@ test.describe('Journey ⑥: 添加成员并让其可用', () => {
     await expect(
       page.getByTestId('member-row').filter({ hasText: `Journey member ${suffix}` }),
     ).toBeVisible({ timeout: 15_000 });
+
+    // Step 2b (console redesign batch 5): the owner opens this person's agent from their drawer —
+    // it used to be a member picker on 我的智能体 — and gets the same form, about them.
+    await page
+      .getByRole('list', { name: 'Members', exact: true })
+      .getByRole('button')
+      .filter({ hasText: `Journey member ${suffix}` })
+      .click({ timeout: 15_000 });
+    await page
+      .getByTestId('principal-drawer')
+      .getByRole('link', { name: '查看和修改这个人的智能体' })
+      .click();
+    await expect(
+      page.getByRole('heading', { level: 1, name: `Journey member ${suffix} 的智能体` }),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('agent-profile-form')).toBeVisible({ timeout: 15_000 });
 
     // Step 3: the new member signs in with their temporary password, forced through a change.
     // `page.goto('/')` alone would land back in the still-authenticated owner shell (apiKey
