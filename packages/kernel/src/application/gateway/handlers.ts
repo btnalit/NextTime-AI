@@ -518,8 +518,9 @@ export { NoActiveTurnError, TurnNotFoundError };
  * `search` / `state_at` / `explain` / `audit_query` / `reconstruct`) and the S1.4 chat and
  * entry-agent sets, and every later capability (`export_prov`, `list_conflicts`, the platform
  * plane, …) is wired here too — dispatch.test.ts pins that every registry capability has an
- * entry. dispatch.ts's `CapabilityNotImplementedError` (HTTP 501) remains only as the guard for a
- * registry row added without a handler.
+ * entry. dispatch.ts's `CapabilityNotImplementedError` (HTTP 501) answers a registry row with no
+ * handler: deliberately, a capability registered ahead of its implementation (`contract-only.ts`,
+ * C-006 onward); otherwise a row added without one, which dispatch.test.ts refuses.
  *
  * Each handler receives an already-open `PoolClient` inside dispatch.ts's `withWorkspace()`
  * transaction (the same one `writeAudit` appends to — I11) and already-`paramsSchema`-validated
