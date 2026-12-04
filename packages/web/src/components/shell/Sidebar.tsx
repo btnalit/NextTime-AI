@@ -62,9 +62,6 @@ const ROLE_BADGE_CLASS: Readonly<Record<InferredRole, string>> = {
 export interface SidebarProps {
   readonly active: NavSection;
   readonly pendingCount: number | null;
-  /** S11 AA4e: admin proposals waiting for this workspace's owner (`useAdminProposalCount`) — the
-   *  badge on 能力目录; `null`/absent for anyone else. */
-  readonly adminProposalCount?: number | null;
   readonly wsStatus: WsConnectionStatus;
   readonly workspaceName: string;
   readonly role: WorkspaceRole;
@@ -161,7 +158,6 @@ export function Sidebar(props: SidebarProps) {
 export function SidebarContent({
   active,
   pendingCount,
-  adminProposalCount = null,
   wsStatus,
   workspaceName,
   role,
@@ -181,7 +177,7 @@ export function SidebarContent({
   settingsReturn,
 }: SidebarProps) {
   const t = useT();
-  const badges: NavBadges = { approvals: pendingCount, catalog: adminProposalCount };
+  const badges: NavBadges = { approvals: pendingCount };
   const showGovern = governVisible(role, authMode, selectedWorkspaceId);
   const isAdmin = platformRole === 'admin';
   // The user menu's 「平台管理」 is an in-app link like any other: it asks the route table (#541 N2).
@@ -689,10 +685,11 @@ export function NavDrawer({ open, onOpenChange, ...sidebarProps }: NavDrawerProp
   );
 }
 
-/** The counts nav items carry: requests waiting on 待我审批, admin proposals on 能力目录 (S11 AA4e). */
+/** The counts nav items carry: what waits on 待我审批 — actions, connection requests and admin
+ *  proposals alike (batch 3, D3). Admin proposals were counted on 能力目录 before (S11 AA4e); they
+ *  are 审批中心's now (batch 4b), so 能力目录 carries no count. */
 interface NavBadges {
   readonly approvals: number | null;
-  readonly catalog: number | null;
 }
 
 /** On the icon rail, a nav link names itself in a tooltip (hover and keyboard focus alike); at
@@ -714,22 +711,12 @@ function renderNavItem(
   t: Translate,
   rail: boolean,
 ): ReactNode {
-  const count =
-    item.section === 'approvals'
-      ? badges.approvals
-      : item.section === 'catalog'
-        ? badges.catalog
-        : null;
+  const count = item.section === 'approvals' ? badges.approvals : null;
   const badge = count !== null && count > 0;
-  // S11 AA4e (UX P3-1 on #947): 等你处理, not 等你决定 — a proposal whose platform part is not
-  // applied yet is counted too, and there the owner can only look at it or reject it.
   // Design review P2-9: the count is part of the item's accessible name (the badge's own label,
-  // read after the item's label), in the console's language.
-  const badgeLabel =
-    item.section === 'catalog'
-      ? t(`${count} 份管理员提案等你处理`, `${count} admin proposal(s) waiting for you`)
-      : // Batch 3 (D3): 审批中心's count — actions, connection requests and admin proposals.
-        t(`${count} 件等你决定`, `${count} waiting for your decision`);
+  // read after the item's label), in the console's language. Batch 3 (D3): 审批中心's count —
+  // actions, connection requests and admin proposals.
+  const badgeLabel = t(`${count} 件等你决定`, `${count} waiting for your decision`);
   const label = t(item.label, item.sub);
   const link = (
     <a
@@ -748,8 +735,6 @@ function renderNavItem(
         <span
           className="nav-badge"
           aria-label={badgeLabel}
-          // S11 AA4e (UX P3-4 on #947): the same words on hover, not only to a screen reader.
-          title={item.section === 'catalog' ? badgeLabel : undefined}
           data-testid={`nav-${item.section}-badge`}
         >
           {count > 99 ? '99+' : count}

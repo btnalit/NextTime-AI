@@ -42,8 +42,8 @@ export function ExtraPacksSection({ http }: { readonly http: CapabilityCaller })
       <div className="stack-s">
         <p className="text-3 text-small">
           {t(
-            '放在主机 config/packs/ 里的能力包，比如由管理员提案导出的包。工作区所有者在「能力目录 · 能力包」里看到它们（标着「本部署附加」），像其他能力包一样审阅和安装。它们不是模块，不能设成默认安装。内核每次都重新读这个目录，改好文件后点「重新读取」就能看到。',
-            'Packs in the host’s config/packs/, such as one exported from an admin proposal. Workspace owners find them under Catalog · Packs (marked Added by this deployment), and review and install them like any pack. They are never modules, so none is installed by default. The kernel reads the directory on every call: once a file is fixed, Read again shows it.',
+            '放在主机 config/packs/ 里的能力包，比如由管理员提案导出的包。工作区所有者在「能力包」里看到它们（标着「本部署附加」），像其他能力包一样审阅和安装。它们不是模块，不能设成默认安装。内核每次都重新读这个目录，改好文件后点「重新读取」就能看到。',
+            'Packs in the host’s config/packs/, such as one exported from an admin proposal. Workspace owners find them under Packs (marked Added by this deployment), and review and install them like any pack. They are never modules, so none is installed by default. The kernel reads the directory on every call: once a file is fixed, Read again shows it.',
           )}
         </p>
         {status.state.status === 'loading' ? (

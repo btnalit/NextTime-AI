@@ -156,7 +156,7 @@ function renderTab(http: CapabilityCaller, initialItemId?: string) {
   );
 }
 
-describe('ChangesTab (能力目录 · 安装历史, S11 P1-B)', () => {
+describe('ChangesTab (能力包 · 安装历史, S11 P1-B)', () => {
   it('lists install records; a record shows what it changed and names the record that replaced it', async () => {
     const http = scriptedHttp({
       get_workspace: () => OWNER_WORKSPACE,
@@ -953,7 +953,7 @@ describe('ChangesTab (能力目录 · 安装历史, S11 P1-B)', () => {
     expect(origin.textContent).toContain('整理容器运维');
     expect(origin.textContent).toContain('给运维加一个排障 Skill。');
     expect(origin.querySelector('a')?.getAttribute('href')).toBe(
-      `#/govern/catalog/proposals/${PROPOSAL_SEGMENT}`,
+      `#/work/approvals?tab=proposals&item=${PROPOSAL_SEGMENT}`,
     );
     fireEvent.click(screen.getByTestId(`catalog-change-row-${LATER}`));
     expect((await screen.findByTestId('catalog-change-proposal-gone')).textContent).toContain(
@@ -986,7 +986,7 @@ describe('ChangesTab (能力目录 · 安装历史, S11 P1-B)', () => {
     });
     renderTab(http);
     expect((await screen.findByTestId('catalog-changes-empty')).textContent).toContain(
-      '在「能力包」页签安装或升级一个能力包后',
+      '在「可安装」里安装或升级一个能力包后',
     );
   });
 });

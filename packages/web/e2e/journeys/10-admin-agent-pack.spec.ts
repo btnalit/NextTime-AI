@@ -19,11 +19,12 @@ import {
  *      目标并保存。
  *   2. 「打开管理员对话」，发一条带 CI 专用标记的消息（见下方「标记」）：这一轮完成，回复里是它用
  *      `propose_pack_install` 提出的管理员提案。
- *   3. 登出，以目标工作区所有者登入、切到自己的工作区：「能力目录 → 管理员提案」里有这份提案；打开它，
+ *   3. 登出，以目标工作区所有者登入、切到自己的工作区：「待我审批 → 管理员提案」里有这份提案；打开它，
  *      写明它请求装哪个能力包的哪一版，「安装 vN…」审阅会改动什么（和在「能力包」页安装时同一个审阅），
  *      确认安装。这一部分记为已应用；「待确认」下已经没有它。
- *   4. 跟着它留下的「在「安装历史」查看」到这条安装记录，「撤销这条安装记录…」确认撤销：记录已撤销。
- *   5. 回到「管理员提案」，筛「全部」：这份提案的这一部分随之记为已撤销（同一个事务，rollback.ts），
+ *   4. 跟着它留下的「在「安装历史」查看」到「能力包 → 安装历史」里这条安装记录，「撤销这条安装记录…」
+ *      确认撤销：记录已撤销。
+ *   5. 回到「待我审批 → 管理员提案」，筛「全部」：这份提案的这一部分随之记为已撤销（同一个事务，rollback.ts），
  *      写明是应用后又撤销的。
  *   6. 登出，平台管理员再登入：「平台 → 管理员提案」里这份提案的工作区部分也是已撤销，写着请求的能力包。
  *
@@ -41,7 +42,7 @@ import {
  *   - 错: 没有目标时提议会失败，已由 ⑨ 覆盖；这里覆盖的是终态——撤销之后这一部分不再提供「安装」，
  *     记录上也不再提供撤销。
  *   - 无权限: 平台面只看得到工作区部分的状态和请求的能力包，没有安装入口（步骤 6）；装不装由目标工作区
- *     的所有者在他自己的「能力目录」里决定（他不是平台管理员）。
+ *     的所有者在他自己的「待我审批」里决定（他不是平台管理员）。
  *   - 窄屏: 步骤 6 在 768px 下经抽屉导航到「管理员提案」，照样看得到这一部分已撤销。
  *
  * 成功判据:
@@ -147,10 +148,13 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);
-    // The count is on 待我审批 since batch 3 (审批中心, D3); 能力目录 still lists the proposals.
+    // 审批中心 counts and lists the proposals (batch 3, D3); 能力目录 no longer has a tab for them
+    // (batch 4b).
     await expect(page.getByTestId('nav-approvals-badge')).toHaveText('1', { timeout: 15_000 });
-    await goToByLabel(page, '能力目录');
-    const proposalsTab = page.getByRole('tab', { name: /^管理员提案/ });
+    await goToByLabel(page, '待我审批');
+    const proposalsTab = page
+      .getByRole('tablist', { name: '审批中心' })
+      .getByRole('tab', { name: /^管理员提案/ });
     await proposalsTab.click();
     await expect(proposalsTab).toHaveAttribute('aria-selected', 'true');
     await page.getByRole('button', { name: new RegExp(title) }).click();
@@ -196,6 +200,9 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
       .click();
     const change = page.getByTestId('catalog-change-detail');
     await expect(change).toContainText(`能力包 ${packName} v${version}`, { timeout: 15_000 });
+    // The record opens on 能力包's own page (batch 4b), its 安装历史 tab.
+    await expect(page.getByRole('heading', { level: 1, name: '能力包' })).toBeVisible();
+    await expect(page.getByTestId('packs-tab-changes')).toHaveAttribute('aria-selected', 'true');
     await change.getByRole('button', { name: '撤销这条安装记录…' }).click();
     const rollbackConfirm = page.getByTestId('catalog-change-rollback-confirm');
     await expect(rollbackConfirm.getByTestId('catalog-change-preview')).toBeVisible({
@@ -208,6 +215,7 @@ test.describe('Journey ⑩: 管理员智能体提议装能力包，所有者装�
     await expect(change.getByRole('button', { name: '撤销这条安装记录…' })).toHaveCount(0);
 
     // --- 5. 管理员提案的这一部分随之已撤销 -------------------------------------------------------
+    await goToByLabel(page, '待我审批');
     await proposalsTab.click();
     await page.getByLabel('按状态筛选').selectOption('all');
     await page.getByRole('button', { name: new RegExp(title) }).click();

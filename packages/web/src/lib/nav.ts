@@ -145,6 +145,9 @@ export const GOVERN_NAV: readonly NavItem[] = [
     href: hrefs.systems(),
   },
   { section: 'catalog', label: '能力目录', sub: 'Catalog', icon: 'inbox', href: hrefs.catalog() },
+  // Batch 4b (refactor plan §4.2): the packs this deployment ships and every install of one —
+  // distribution, not a definition, so a page of its own (`#/govern/catalog/packs`, unchanged).
+  { section: 'packs', label: '能力包', sub: 'Packs', icon: 'box', href: hrefs.catalog('packs') },
   // S10 E3-1a: evaluation suites — what a Worker version is measured against, open to every person
   // (`list_eval_suites`), never to an agent.
   {
@@ -339,7 +342,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     surface: 'workspace',
     titleZh: '能力',
     titleEn: 'Capabilities',
-    items: items('catalog', 'evaluation'),
+    items: items('catalog', 'packs', 'evaluation'),
   },
   {
     id: 'manage',

@@ -12,8 +12,8 @@
  * S3.14 restructure: routes now sit under three prefixes — `work/*` (chat/approvals/tasks, the
  * S1/S2 acceptance surface), `settings/*` (the reader's own settings; `me/*` aliases, S3.13's first mount point), `govern/*` (the
  * owner/operator control plane, S3.11's mount point). `NavSection` is one-to-one with a Sidebar nav
- * item; `sectionOf` collapses route variants (`chat` detail → `chats` section, a catalog tab →
- * `catalog` section) onto their nav item for `aria-current`/active-state.
+ * item; `sectionOf` collapses route variants (`chat` detail → `chats` section, a definition tab →
+ * `catalog`, 能力包 / 安装历史 → `packs`) onto their nav item for `aria-current`/active-state.
  */
 export type NavSection =
   | 'today'
@@ -30,6 +30,7 @@ export type NavSection =
   | 'access'
   | 'systems'
   | 'catalog'
+  | 'packs'
   | 'evaluation'
   | 'models'
   | 'audit'
@@ -66,6 +67,18 @@ export const CATALOG_TAB_VALUES = [
   'changes',
 ] as const;
 export type CatalogTab = (typeof CATALOG_TAB_VALUES)[number];
+
+/** Console redesign batch 4b (refactor plan §4.2): 能力目录 keeps the four kinds of definition;
+ *  能力包 and 安装历史 are their own page (能力包, `PacksPage`); 管理员提案 is 审批中心's. Every
+ *  `#/govern/catalog/<tab>` address still opens — only which page and nav item it is changed. */
+export const DEFINITION_TABS = ['operations', 'workers', 'skills', 'procedures'] as const;
+export type DefinitionTab = (typeof DEFINITION_TABS)[number];
+export const PACK_TABS = ['packs', 'changes'] as const;
+export type PackTab = (typeof PACK_TABS)[number];
+
+export function isPackTab(tab: CatalogTab): tab is PackTab {
+  return (PACK_TABS as readonly string[]).includes(tab);
+}
 
 /** 审批中心's tabs (console redesign batch 3, refactor plan §4.2, D3): the actions queue, the admin
  *  proposals waiting for this workspace's owner, and the connection requests. The first is the
@@ -303,6 +316,9 @@ export function sectionOf(route: Route): NavSection {
     // item (系统与授权) for either URL rather than an item that no longer exists.
     case 'access':
       return 'systems';
+    // Batch 4b: 能力包 and 安装历史 light 能力包; an old 管理员提案 link lands in 审批中心.
+    case 'catalog':
+      return isPackTab(route.tab) ? 'packs' : route.tab === 'proposals' ? 'approvals' : 'catalog';
     default:
       return route.kind;
   }

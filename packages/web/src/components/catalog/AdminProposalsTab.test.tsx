@@ -21,7 +21,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-/** S11 AA4a: 能力目录 · 管理员提案 — the owner reviews, applies or rejects the part of an admin
+/** S11 AA4a: 待我审批 · 管理员提案 — the owner reviews, applies or rejects the part of an admin
  *  proposal addressed to this workspace. */
 
 const SEGMENT = '33333333-3333-4333-8333-333333333333';
@@ -223,7 +223,7 @@ function renderTab(http: CapabilityCaller, initialItemId?: string, platformAdmin
   );
 }
 
-describe('AdminProposalsTab (能力目录 · 管理员提案, S11 AA4a)', () => {
+describe('AdminProposalsTab (待我审批 · 管理员提案, S11 AA4a)', () => {
   it('lists what awaits a decision; the owner reviews it, ticks each widening item, and applies the reviewed digest', async () => {
     let applied = false;
     const http = scriptedHttp({

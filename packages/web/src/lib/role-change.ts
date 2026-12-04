@@ -77,8 +77,8 @@ const POWERS: readonly Power[] = [
   },
   {
     roles: ['owner', 'builder'],
-    zh: '在能力目录里提议、发布和下线 Operation、Skill、流程与 Worker 定义',
-    en: 'Propose, publish and deprecate Operations, Skills, procedures and Workers in the catalog',
+    zh: '在能力目录里提议、发布和下线 Operation、Worker、Skill 与流程定义',
+    en: 'Propose, publish and deprecate Operations, Workers, Skills and procedures in the catalog',
   },
   {
     roles: ['owner', 'operator', 'builder', 'member'],
