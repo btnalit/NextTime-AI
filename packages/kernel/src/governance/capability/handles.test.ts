@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CAPABILITY_REGISTRY, getCapability, handleHolderOf } from '@nexttime/shared';
+import {
+  CAPABILITY_REGISTRY,
+  HANDLE_MODELS_CLAIM_MAX_BYTES,
+  getCapability,
+  handleHolderOf,
+  modelsClaimBytes,
+} from '@nexttime/shared';
 import { SignJWT } from 'jose';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -83,6 +91,8 @@ interface FakeHandleRow {
 function createFakeCapabilityClient() {
   const sessions = new Map<string, FakeSessionRow>();
   const handles = new Map<string, FakeHandleRow>();
+  /** M1: each workspace's AgentPolicy `allowedModels`; no entry = no policy row (every model). */
+  const allowedModels = new Map<string, readonly string[]>();
 
   const query = vi.fn(async (text: string, params: unknown[] = []) => {
     const sql = text.trim();
@@ -198,6 +208,34 @@ function createFakeCapabilityClient() {
       return { rows: [], rowCount: count };
     }
 
+    // M1: issueHandle reads the workspace's allowed models (`readAgentPolicy`).
+    if (
+      sql.startsWith('select workspace_id, allowed_models,') &&
+      sql.includes('from agent_policies')
+    ) {
+      const [workspaceId] = params as [string];
+      const models = allowedModels.get(workspaceId);
+      return models === undefined
+        ? { rows: [], rowCount: 0 }
+        : {
+            rows: [
+              {
+                workspace_id: workspaceId,
+                allowed_models: models,
+                default_model: models[0] ?? null,
+                member_can_edit_profile: true,
+                max_prompt_addendum_chars: 2000,
+                allowed_skills: [],
+                allowed_gatekeepers: [],
+                allow_member_auto_approve_low: true,
+                updated_by: null,
+                updated_at: new Date(),
+              },
+            ],
+            rowCount: 1,
+          };
+    }
+
     throw new Error(`fake capability client: unhandled query: ${sql}`);
   });
 
@@ -207,7 +245,11 @@ function createFakeCapabilityClient() {
     sessions.set(sessionId, row);
   }
 
-  return { client, addSession, handles };
+  function setAllowedModels(workspaceId: string, models: readonly string[]): void {
+    allowedModels.set(workspaceId, models);
+  }
+
+  return { client, addSession, handles, setAllowedModels };
 }
 
 /** Legacy 702: what this file's Handles are issued under — the fake reads every Principal back as
@@ -256,7 +298,96 @@ describe('issueHandle / verifyHandle', () => {
     expect(claims.scope).toEqual(scope);
     expect(claims.par).toBeUndefined();
     expect(claims.hld).toBeUndefined();
+    expect(claims.mdl).toBeUndefined(); // no policy row: every model allowed, no ceiling
+    expect(issued.models).toBeUndefined();
     expect(issued.holder).toBe('bearer');
+  });
+
+  it("M1: carries the workspace's allowed models (mdl) when its list is not empty, read on every mint", async () => {
+    const { client, addSession, setAllowedModels } = createFakeCapabilityClient();
+    const { privateKey, publicKey } = await generateEphemeralHandleKeyPair();
+    const workspaceId = randomUUID();
+    const sessionId = randomUUID();
+    addSession(sessionId, { workspaceId, onBehalfOf: randomUUID(), kind: 'worker_run' });
+    const mint = async () => {
+      const issued = await issueHandle(client, {
+        sessionId,
+        scope: { capabilities: ['get_object'], resources: {} },
+        ttlSeconds: 60,
+        privateKey,
+        basis: OWNER_BASIS,
+      });
+      return {
+        issued,
+        claims: await verifyHandle(issued.token, { publicKey, isRevoked: neverRevoked }),
+      };
+    };
+
+    setAllowedModels(workspaceId, ['openai/gpt-a', 'anthropic/b']);
+    const narrowed = await mint();
+    expect(narrowed.claims.mdl).toEqual(['openai/gpt-a', 'anthropic/b']);
+    expect(narrowed.issued.models).toEqual(['openai/gpt-a', 'anthropic/b']);
+
+    // The list as it stands at each mint: a narrowed list reaches the next Handle.
+    setAllowedModels(workspaceId, ['anthropic/b']);
+    expect((await mint()).claims.mdl).toEqual(['anthropic/b']);
+
+    // `[]` allows every model: no claim, rather than an empty one.
+    setAllowedModels(workspaceId, []);
+    const open = await mint();
+    expect(open.claims.mdl).toBeUndefined();
+    expect(open.issued.models).toBeUndefined();
+  });
+
+  // Review #493 on #1693: every Handle carries the whole list, so its size has to fit a request
+  // header. Measured against Node's own default header limit, which llm-proxy and the kernel run
+  // with: past it the request is answered 431 before any handler runs.
+  it('M1: a Handle carrying the largest allowed-models list the kernel accepts still fits a request header', async () => {
+    const { client, addSession, setAllowedModels } = createFakeCapabilityClient();
+    const { privateKey } = await generateEphemeralHandleKeyPair();
+    const workspaceId = randomUUID();
+    const sessionId = randomUUID();
+    addSession(sessionId, { workspaceId, onBehalfOf: randomUUID(), kind: 'mcp_session' });
+
+    // Distinct references, as many as fit under the limit.
+    const atLimit: string[] = [];
+    for (let index = 0; ; index += 1) {
+      const ref = `provider/model-${String(index).padStart(4, '0')}-${'x'.repeat(24)}`;
+      if (modelsClaimBytes([...atLimit, ref]) > HANDLE_MODELS_CLAIM_MAX_BYTES) break;
+      atLimit.push(ref);
+    }
+    const tripled = [0, 1, 2].flatMap((copy) => atLimit.map((ref) => `${ref}-${copy}`));
+    // A scope as large as an entry agent's, with gates.
+    const scope = entryScope({
+      resources: { gatekeeper: Array.from({ length: 20 }, () => randomUUID()) },
+    });
+    const mint = async (models: readonly string[]): Promise<string> => {
+      setAllowedModels(workspaceId, models);
+      const issued = await issueHandle(client, {
+        sessionId,
+        scope,
+        ttlSeconds: 60,
+        privateKey,
+        basis: OWNER_BASIS,
+      });
+      return issued.token;
+    };
+
+    const server = createServer((_request, response) => response.end('ok'));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const statusWith = async (token: string): Promise<number> =>
+      (await fetch(`http://127.0.0.1:${port}/`, { headers: { authorization: `Bearer ${token}` } }))
+        .status;
+    try {
+      const fits = await mint(atLimit);
+      expect(fits.length).toBeLessThan(12 * 1024);
+      expect(await statusWith(fits)).toBe(200);
+      // Control: a list three times the limit is what the bound keeps out.
+      expect(await statusWith(await mint(tripled))).toBe(431);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it('marks an entry / worker_run / admin_agent Handle container-held (hld claim) and every other kind bearer, from the session row alone', async () => {
@@ -553,6 +684,46 @@ describe('attenuate', () => {
 
     const childClaims = await verifyHandle(child.token, { publicKey, isRevoked: neverRevoked });
     expect(childClaims.par).toBe(parent.jti);
+  });
+
+  it("M1: a child carries the workspace's allowed models as they stand when it is minted, not its parent's", async () => {
+    const { client, addSession, setAllowedModels } = createFakeCapabilityClient();
+    const { privateKey, publicKey } = await generateEphemeralHandleKeyPair();
+    const workspaceId = randomUUID();
+    const sessionId = randomUUID();
+    addSession(sessionId, { workspaceId, onBehalfOf: randomUUID() });
+    setAllowedModels(workspaceId, ['openai/gpt-a', 'anthropic/b']);
+    const scope: CapabilityScope = { capabilities: ['get_object'], resources: {} };
+    const parent = await issueHandle(client, {
+      sessionId,
+      scope,
+      ttlSeconds: 3600,
+      privateKey,
+      basis: OWNER_BASIS,
+    });
+    expect(parent.models).toEqual(['openai/gpt-a', 'anthropic/b']);
+
+    setAllowedModels(workspaceId, ['anthropic/b']);
+    const narrowed = await attenuate(client, parent.token, scope, {
+      privateKey,
+      publicKey,
+      isRevoked: neverRevoked,
+    });
+    expect(
+      (await verifyHandle(narrowed.token, { publicKey, isRevoked: neverRevoked })).mdl,
+    ).toEqual(['anthropic/b']);
+
+    // Widened since the parent was minted: the child gets the wider list too — the list is the
+    // workspace's setting, not authority the parent hands down.
+    setAllowedModels(workspaceId, []);
+    const open = await attenuate(client, parent.token, scope, {
+      privateKey,
+      publicKey,
+      isRevoked: neverRevoked,
+    });
+    expect(
+      (await verifyHandle(open.token, { publicKey, isRevoked: neverRevoked })).mdl,
+    ).toBeUndefined();
   });
 
   it('rejects a capability not present in the parent scope', async () => {
