@@ -802,10 +802,23 @@ export function SystemsPage({
       ) : gates.length === 0 ? (
         <EmptyState
           title={t('还没有接入任何系统', 'No system connected yet')}
-          body={t(
-            '点上方的「接入一个系统」，把第一个系统接到门后面，之后就能在这里授权成员使用它。',
-            'Use "Connect a system" above to bring the first one in behind a gate; you can then grant members access to it here.',
-          )}
+          // Design review P3-9: only what this reader can do.
+          body={
+            createsConnections === true
+              ? t(
+                  '点上方的「接入一个系统」，把第一个系统接到门后面，之后就能在这里授权成员使用它。',
+                  'Use "Connect a system" above to bring the first one in behind a gate; you can then grant members access to it here.',
+                )
+              : canRequest
+                ? t(
+                    '点上方的「接入一个系统」提出申请；工作区所有者完成接入后，它会出现在这里。',
+                    'Use "Connect a system" above to ask for one; it shows up here once a workspace owner connects it.',
+                  )
+                : t(
+                    '工作区所有者接入系统后，它会出现在这里。',
+                    'Systems show up here once a workspace owner connects them.',
+                  )
+          }
           testId="systems-empty"
         />
       ) : (

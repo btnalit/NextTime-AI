@@ -170,6 +170,19 @@ const decided = (resumed: boolean) => ({
 });
 
 describe('goal planner on the goal page (S11 GO9a)', () => {
+  it('design review P2-1: while the proposal waits for the requester, 接受并继续 is the one primary', async () => {
+    const http = scriptedHttp(handlers(proposedDetail(), workspace('p-alice', 'member')));
+    renderPage(http);
+    const accept = await screen.findByTestId('goal-planner-acceptResume');
+    expect(accept.className).toContain('bg-primary');
+    const resume = await screen.findByTestId('goal-op-resume');
+    expect(resume.className).not.toContain('bg-primary');
+    const primaries = screen
+      .getAllByRole('button')
+      .filter((button) => button.className.includes('bg-primary'));
+    expect(primaries).toEqual([accept]);
+  });
+
   it('the requester reads what the proposal changes and accepts it with a resume', async () => {
     const http = scriptedHttp(
       handlers(proposedDetail(), workspace('p-alice', 'member'), {

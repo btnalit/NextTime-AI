@@ -37,6 +37,7 @@ describe('routeFromHash', () => {
     expect(routeFromHash('#/me/agent')).toEqual({ kind: 'agent' });
     expect(routeFromHash('#/me/account')).toEqual({ kind: 'account' });
     expect(routeFromHash('#/govern/members')).toEqual({ kind: 'members' });
+    expect(routeFromHash('#/govern/members/p-1')).toEqual({ kind: 'members', principalId: 'p-1' });
     expect(routeFromHash('#/govern/access')).toEqual({ kind: 'access' });
     expect(routeFromHash('#/govern/systems')).toEqual({ kind: 'systems' });
     expect(routeFromHash('#/govern/systems/gk-1')).toEqual({
@@ -270,6 +271,7 @@ describe('hrefs', () => {
       { kind: 'connections' },
       { kind: 'security' },
       { kind: 'members' },
+      { kind: 'members', principalId: 'p 1/x' },
       { kind: 'access' },
       { kind: 'systems' },
       { kind: 'systems', gatekeeperId: 'gk-1' },
@@ -335,7 +337,7 @@ function hrefFor(route: Route): string {
     case 'security':
       return hrefs.security();
     case 'members':
-      return hrefs.members();
+      return hrefs.members(route.principalId);
     case 'access':
       return hrefs.access();
     case 'systems':

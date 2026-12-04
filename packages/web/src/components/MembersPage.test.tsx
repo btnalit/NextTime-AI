@@ -94,6 +94,17 @@ describe('MembersPage', () => {
     await screen.findByTestId('members-error');
   });
 
+  it('design review P3-9: an empty list offers an operator nothing they cannot do', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => workspace('operator'),
+      list_principals: () => ({ items: [] }),
+    });
+    renderPage(http);
+    await waitFor(() =>
+      expect(screen.getByTestId('members-empty').textContent).toContain('工作区所有者添加成员后'),
+    );
+  });
+
   it('C9: an operator session (authoritative get_workspace.caller.role) sees no owner-only buttons', async () => {
     const http = scriptedHttp({
       get_workspace: () => workspace('operator'),
@@ -615,7 +626,48 @@ describe('MembersPage', () => {
     expect(http.calls.some((call) => call.name === 'set_principal_role')).toBe(false);
   });
 
-  it('R-06: promoting a person to owner saves straight away, no confirm', async () => {
+  it('design review P2-6: a member opened from the address shows the drawer; rows and closing go through it', async () => {
+    const bob = principal();
+    const http = scriptedHttp({ list_principals: () => ({ items: [bob] }) });
+    const onSelectPrincipal = vi.fn();
+    render(
+      <PermissionsProvider>
+        <MembersPage http={http} principalId="p-1" onSelectPrincipal={onSelectPrincipal} />
+      </PermissionsProvider>,
+    );
+    await screen.findByTestId('principal-detail');
+    expect(
+      within(screen.getByTestId('principal-drawer')).getByRole('heading', { name: 'Bob' }),
+    ).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(onSelectPrincipal).toHaveBeenCalledWith(null));
+  });
+
+  it('design review P2-6: clicking a row asks for its address instead of opening on its own', async () => {
+    const http = scriptedHttp({ list_principals: () => ({ items: [principal()] }) });
+    const onSelectPrincipal = vi.fn();
+    render(
+      <PermissionsProvider>
+        <MembersPage http={http} onSelectPrincipal={onSelectPrincipal} />
+      </PermissionsProvider>,
+    );
+    fireEvent.click(await screen.findByTestId('member-row'));
+    expect(onSelectPrincipal).toHaveBeenCalledWith('p-1');
+    expect(screen.queryByTestId('principal-detail')).toBeNull();
+  });
+
+  it('design review P2-6: an address naming no member here says so', async () => {
+    const http = scriptedHttp({ list_principals: () => ({ items: [principal()] }) });
+    render(
+      <PermissionsProvider>
+        <MembersPage http={http} principalId="p-gone" onSelectPrincipal={vi.fn()} />
+      </PermissionsProvider>,
+    );
+    expect(await screen.findByTestId('principal-missing')).toBeTruthy();
+    expect(screen.queryByTestId('principal-detail')).toBeNull();
+  });
+
+  it('design review P1-8: promoting a person to owner asks first, listing what they gain', async () => {
     const bob = principal();
     const http = scriptedHttp({
       list_principals: () => ({ items: [bob] }),
@@ -631,10 +683,40 @@ describe('MembersPage', () => {
     fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'owner' } });
     fireEvent.click(within(drawer).getByRole('button', { name: '保存' }));
 
+    const confirm = await screen.findByTestId('principal-role-confirm');
+    expect(http.calls.some((call) => call.name === 'set_principal_role')).toBe(false);
+    expect(screen.queryByTestId('principal-owner-confirm')).toBeNull();
+    expect(confirm.textContent).toContain('管理成员与凭证');
+    expect(confirm.textContent).toContain('应用或驳回管理员提案');
+    // A member already chats with their agent: that is not listed as gained.
+    expect(confirm.textContent).not.toContain('和自己的智能体对话');
+    fireEvent.click(within(confirm).getByRole('button', { name: '改为所有者' }));
     await waitFor(() =>
       expect(http.calls.some((call) => call.name === 'set_principal_role')).toBe(true),
     );
-    expect(screen.queryByTestId('principal-owner-confirm')).toBeNull();
+  });
+
+  it('design review P1-8: an owner changing their own role is told what they lose and asked first', async () => {
+    const me = principal({ id: 'p-owner', role: 'owner', displayName: 'Alice' });
+    const other = principal({ id: 'p-2', role: 'owner', displayName: 'Carol' });
+    const http = scriptedHttp({
+      list_principals: () => ({ items: [me, other] }),
+      set_principal_role: () => ({ ...me, role: 'operator' }),
+    });
+    renderPage(http);
+    const rows = await screen.findAllByTestId('member-row');
+    fireEvent.click(rows[0] as HTMLElement);
+    const drawer = await screen.findByTestId('principal-detail');
+    expect(within(drawer).getByTestId('principal-self-role').textContent).toContain(
+      '不能自己改回来',
+    );
+    fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'operator' } });
+    fireEvent.click(within(drawer).getByRole('button', { name: '保存' }));
+    const confirm = await screen.findByTestId('principal-role-confirm');
+    expect(confirm.textContent).toContain('把你自己改为操作员');
+    expect(confirm.textContent).toContain('管理成员与凭证');
+    expect(confirm.textContent).not.toContain('批准或驳回动作请求');
+    expect(http.calls.some((call) => call.name === 'set_principal_role')).toBe(false);
   });
 
   // #1198 UX P2: disabled after the drawer read it — the refusal reads the members again, so the
@@ -660,7 +742,8 @@ describe('MembersPage', () => {
     const drawer = await screen.findByTestId('principal-detail');
     expect(within(drawer).getByTestId('principal-status').textContent).toBe('活跃');
 
-    fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'builder' } });
+    // A step down, so it saves straight away (design review P1-8).
+    fireEvent.change(within(drawer).getByLabelText(/角色/), { target: { value: 'auditor' } });
     fireEvent.click(within(drawer).getByRole('button', { name: '保存' }));
 
     await waitFor(() =>
@@ -861,8 +944,11 @@ describe('MembersPage', () => {
     fireEvent.change(within(form).getByLabelText(/登录名/), { target: { value: 'nobody' } });
     fireEvent.click(within(form).getByRole('button', { name: '添加' }));
 
+    // Design review P2-14: it names the login and the way on — someone else is asked to help.
     const error = await screen.findByTestId('add-member-error');
-    expect(error.textContent).toContain('找不到该用户');
+    expect(error.textContent).toContain('平台里没有可用的「nobody」账户');
+    expect(error.textContent).toContain('请平台管理员先建用户');
+    expect(within(error).queryByRole('link')).toBeNull();
   });
 
   it('disabling requires a confirm step and calls disable_principal', async () => {

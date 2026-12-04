@@ -1,6 +1,7 @@
 import type { GoalRunWire } from '@nexttime/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useResource } from '../../hooks/useResource.js';
+import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
 import { excerpt, formatDateTime, formatRelative, shortId } from '../../lib/format.js';
 import {
@@ -47,6 +48,7 @@ const ANY_REQUESTER = '';
  */
 export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
   const t = useT();
+  const can = useRoleCan(http);
   const load = useCallback(async () => {
     let items: readonly GoalRunWire[] = [];
     let cursor: string | undefined;
@@ -146,6 +148,7 @@ export function GoalsPage({ http, pushes, onOpen }: GoalsPageProps) {
         principalNames={principalNames}
         onRetry={() => void goals.reload()}
         onOpen={onOpen}
+        chats={can('confirm_goal') !== false}
       />
     </div>
   );
@@ -158,9 +161,11 @@ interface GoalsListProps {
   readonly principalNames: ReadonlyMap<string, string>;
   readonly onRetry: () => void;
   readonly onOpen: (goalRunId: string) => void;
+  /** The reader's agent proposes goals for them to confirm (not an auditor's). */
+  readonly chats: boolean;
 }
 
-function GoalsList({ state, rows, total, principalNames, onRetry, onOpen }: GoalsListProps) {
+function GoalsList({ state, rows, total, principalNames, onRetry, onOpen, chats }: GoalsListProps) {
   const t = useT();
   if (state.status === 'loading') {
     return <SkeletonRows count={4} label="Loading goals" testId="goals-loading" />;
@@ -183,10 +188,18 @@ function GoalsList({ state, rows, total, principalNames, onRetry, onOpen }: Goal
             ? t('还没有目标', 'No goals yet')
             : t('没有符合筛选的目标', 'No goals match this filter')
         }
-        body={t(
-          '在对话里把一件多步、跨系统或要等待的事交给入口智能体，它会提出一个目标。提出后目标就出现在这里，等你看过计划再确认。',
-          'Hand the entry agent something multi-step, cross-system or long-waiting in a chat and it proposes a goal. The goal shows up here as soon as it is proposed, for you to read its plan and confirm it.',
-        )}
+        // Design review P3-9: an auditor hands the agent nothing, so it is not told to.
+        body={
+          chats
+            ? t(
+                '在对话里把一件多步、跨系统或要等待的事交给入口智能体，它会提出一个目标。提出后目标就出现在这里，等你看过计划再确认。',
+                'Hand the entry agent something multi-step, cross-system or long-waiting in a chat and it proposes a goal. The goal shows up here as soon as it is proposed, for you to read its plan and confirm it.',
+              )
+            : t(
+                '成员在对话里交给入口智能体的多步任务会成为目标，出现在这里。',
+                'Multi-step work members hand their entry agent in a chat becomes a goal and shows up here.',
+              )
+        }
         testId="goals-empty"
       />
     );
