@@ -27,7 +27,7 @@
 | C-004 | 核心侧请求 | 把 `components/shell/AppShell.tsx` 里 API key 会话下调用 `keepDraftsOf` 的那一处挪进 `session/` | #1657 | 待适配 | | 不急。换人登录时只留本人草稿的这一步是和 `lib/session` 同一道边界，`session/**` 在评审路由的规则里，外壳不在。凭证席位在 #1657 提出 |
 | C-005 | 前端 → 后端 | 对话附件：上传、解析、引用出处，人审核后整理进图谱 | — | 待后端 | | 给「对话附件」页。需求见 [backend-requests.md](backend-requests.md) 7.1。P1。契约到之前「＋ › 上传文件」置灰并写明原因 |
 | C-006 | 前端 → 后端 | 定时任务：按时间触发，流程与目标类每次建 GoalRun（遗留 10 的 Trigger），审批与目标带来源字段 | — | 待后端 | | 给「定时任务」页。需求见 [backend-requests.md](backend-requests.md) 7.2。P1。依赖 C-007 送达失败与等审批的提醒 |
-| C-007 | 前端 → 后端 | 通知：动态列表、已读、按种类的偏好；邮件与即时通讯放第二期 | — | 待后端 | | 给「待办铃铛」页。需求见 [backend-requests.md](backend-requests.md) 7.3。P1。现在铃铛只放需要本人决定的事 |
+| C-007 | 前端 → 后端 | 通知：动态列表、已读、推送（站内最小版） | #1703 | 待适配 | | 给「待办铃铛」页。需求见 [backend-requests.md](backend-requests.md) 7.3。P1。后端是 CB7：`list_notifications`、`mark_notifications_read`、推送 `notification.created`，七种通知见 `docs/runbooks/release.md` §3.245；铃铛是改版第 1b 批（#1663，等你决定的铃铛）的一部分，那一层合入后由后端作者接上通知（车道暂停期间），和 C-032 一样排在接手栈之后。偏好与站外送达拆到 C-035 |
 | C-008 | 前端 → 后端 | 对话全文搜索（人工通道，只搜有权看的对话） | — | 待后端 | | 给「对话」页。需求见 [backend-requests.md](backend-requests.md) 7.4。P1 |
 | C-009 | 前端 → 后端 | 人用表单直接发起目标（现在 `propose_goal` 只开给智能体通道） | — | 待后端 | | 给「目标」页。需求见 [backend-requests.md](backend-requests.md) 7.5。P1 |
 | C-010 | 前端 → 后端 | 工作区侧重新启用成员（`disable_principal` 的反向）与移出成员（`remove_membership` 现在只在平台范围） | — | 待后端 | | 给「成员」页。需求见 [backend-requests.md](backend-requests.md) 7.6。P1。也可以定为只在平台侧做，界面照此写明 |
@@ -55,6 +55,7 @@
 | C-032 | 前端 → 后端 | 「模型与配额」的每工作区日成本一行显示今天已花多少、几点重新算（`list_quotas` 新字段 `used`、`resetsAt`），这一行不限时给所有者一条设上限的提示 | #1698 | 待适配 | | M2：新工作区出厂 $10/天，升级前的工作区由迁移写成不限。编号沿用控制台需求 C-032（配额的已用值与重置时间），后端一半即后端跟进方案的 CB2。需求里并发 Worker 数的当前值这次没做，要的话另起一行。契约见来源 PR 正文「控制台契约」 |
 | C-033 | 前端 → 后端 | 平台计数的 7 天前基数 | — | 待后端 | | 给「平台概览」指标块的对比行。需求见 [backend-requests.md](backend-requests.md) 7.20。P3 |
 | C-034 | 前端 → 后端 | 能力包版本的预览标识与风险说明 | — | 待后端 | | 给「能力包」的列表和详情（评审 P3-5）。需求见 [backend-requests.md](backend-requests.md) 7.21。P3 |
+| C-035 | 前端 → 后端 | 通知：按种类的偏好、免打扰时段、邮件与即时通讯送达 | — | 待后端 | | 从 C-007 拆出：站内最小版（CB7）不含这些，[前后端跟进设计](../console-backend-followup-design-2026-12-03.md) 定为推迟。需求见 [backend-requests.md](backend-requests.md) 7.3 |
 
 ## 已关闭
 

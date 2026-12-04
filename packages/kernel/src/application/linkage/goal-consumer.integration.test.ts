@@ -24,10 +24,11 @@ import {
 } from '../goal/index.js';
 import type { GoalRunBudget } from '../goal/types.js';
 import type { OutboxDeliveryMeta } from '../outbox/index.js';
-import { completeTaskWithResult } from '../task/index.js';
+import { completeTaskWithResult, failTaskForModelRefusal } from '../task/index.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
 import { registerBudgetWarningConsumer } from './budget-consumer.js';
 import { registerGoalRunUpdatedConsumer } from './goal-consumer.js';
+import { listNotifications, toWireNotification } from './notifications.js';
 import { leaseContextItemsToTurn } from './store.js';
 import { registerTaskUpdatedConsumer } from './task-consumer.js';
 
@@ -520,6 +521,161 @@ describe.runIf(DATABASE_URL !== undefined)(
         stepKey: 'collect',
       });
       expect(await contextKinds(requester, taskId)).toEqual([]);
+    });
+
+    // CB7 (C-007, #493 on CB7): a goal step's Task that fails is the goal's to act on — its line is
+    // written under the step in the goal's chat, and its requester gets no task_failed of it.
+    it("a goal step's failed Task is no task_failed notification", async () => {
+      const requester = await newPrincipal();
+      const origin = await inTx(requester, (client) => newChat(client, workspaceId, requester, {}));
+      const goalRunId = await propose(requester, await turnIn(requester, origin.id));
+      await confirm(requester, goalRunId);
+      const advanced = await advanceGoalRun(
+        { pool, taskRuntime: { pool, privateKey, supervisorClient } },
+        { workspaceId, goalRunId, requesterId: requester },
+      );
+      const [taskId] = advanced.startedTaskIds;
+      if (!taskId) throw new Error('the step started no Task');
+      const workerRunId = await admin(async (client) => {
+        const result = await client.query<{ id: string }>(
+          'select id from worker_runs where workspace_id = $1 and task_id = $2',
+          [workspaceId, taskId],
+        );
+        const id = result.rows[0]?.id;
+        if (!id) throw new Error(`Task ${taskId} has no WorkerRun`);
+        return id;
+      });
+      await inTx(requester, (client) =>
+        failTaskForModelRefusal(client, workspaceId, requester, taskId, workerRunId),
+      );
+      const failed = await admin(async (client) => {
+        const result = await client.query<{ id: string; payload: TaskUpdatedEvent }>(
+          `select id, payload from outbox
+            where workspace_id = $1 and event_type = 'TaskUpdated'
+              and payload->>'taskId' = $2 and payload->>'status' = 'failed'`,
+          [workspaceId, taskId],
+        );
+        const row = result.rows[0];
+        if (!row) throw new Error('expected a TaskUpdated{failed} row');
+        return row;
+      });
+      await tasks.emit(String(failed.id), failed.payload);
+
+      // The consumer took it: the step's line is in the goal's chat.
+      const lines = (await systemMessages(requester)).filter(
+        (row) => row.content.kind === 'system.task_update' && row.content.taskId === taskId,
+      );
+      expect(lines).toHaveLength(1);
+      expect(lines[0]?.content).toMatchObject({ status: 'failed', goalRunId, stepKey: 'collect' });
+      const notified = await inTx(requester, (client) =>
+        listNotifications(client, workspaceId, requester, { kinds: ['task_failed'] }),
+      );
+      expect(notified.items).toEqual([]);
+    });
+
+    // CB7 (C-007): the requester hears that their goal completed, failed, or was paused by someone
+    // else — the platform, or an owner holding it — never of their own pause or their own word.
+    it("notifies the requester of their goal's end and of a pause not their own", async () => {
+      const notes = async (requester: string, goalRunId: string) =>
+        (
+          await inTx(requester, (client) => listNotifications(client, workspaceId, requester, {}))
+        ).items
+          .filter((row) => row.subjectId === goalRunId)
+          .map((row) => {
+            const wire = toWireNotification(row);
+            return { kind: wire.kind, data: wire.data };
+          });
+      const requester = await newPrincipal();
+      const origin = await inTx(requester, (client) => newChat(client, workspaceId, requester, {}));
+      const running = async () => {
+        const goalRunId = await propose(requester, await turnIn(requester, origin.id));
+        await confirm(requester, goalRunId);
+        return goalRunId;
+      };
+
+      // Their own pause: nothing. An owner's hold over it: they hear, and that only an owner lifts it.
+      const held = await running();
+      await inTx(requester, (client) =>
+        pauseGoalRun(client, workspaceId, {
+          goalRunId: held,
+          actor: { principalId: requester, role: 'member' },
+        }),
+      );
+      await deliverGoalChange(held, 'pause');
+      expect(await notes(requester, held)).toEqual([]);
+      await inTx(ownerId, (client) =>
+        pauseGoalRun(client, workspaceId, {
+          goalRunId: held,
+          actor: { principalId: ownerId, role: 'owner' },
+        }),
+      );
+      await deliverGoalChange(held, 'hold');
+      expect(await notes(requester, held)).toEqual([
+        { kind: 'goal_paused', data: { pauseReason: 'requested', held: true } },
+      ]);
+
+      // The advancer's own changes, set on the row by hand (the replica role skips the status
+      // guard) and delivered as the event the advancer writes with them.
+      const settle = async (
+        goalRunId: string,
+        set: string,
+        event: {
+          change?: 'pause' | 'complete' | 'fail';
+          status: 'paused' | 'completed' | 'failed';
+        },
+      ) => {
+        await admin(async (client) => {
+          await client.query('set local session_replication_role = replica');
+          await client.query(`update goal_runs set ${set} where workspace_id = $1 and id = $2`, [
+            workspaceId,
+            goalRunId,
+          ]);
+        });
+        await goals.emit(String(9_000_000_000 + Math.floor(Math.random() * 1_000_000)), {
+          type: 'GoalRunUpdated',
+          workspaceId,
+          goalRunId,
+          ...event,
+        });
+      };
+      const ended = 'ended_at = now(), next_tick_at = null, pause_reason = null';
+
+      const outOfBudget = await running();
+      await settle(outOfBudget, "status = 'paused', pause_reason = 'budget_exhausted'", {
+        change: 'pause',
+        status: 'paused',
+      });
+      expect(await notes(requester, outOfBudget)).toEqual([
+        { kind: 'goal_paused', data: { pauseReason: 'budget_exhausted', held: false } },
+      ]);
+
+      // Written before `change` existed: the status says it ended.
+      const verified = await running();
+      await settle(
+        verified,
+        `status = 'completed', outcome = 'achieved', outcome_basis = 'verified_by_check', ${ended}`,
+        { status: 'completed' },
+      );
+      expect(await notes(requester, verified)).toEqual([
+        { kind: 'goal_completed', data: { outcome: 'achieved' } },
+      ]);
+
+      const onTheirWord = await running();
+      await settle(
+        onTheirWord,
+        `status = 'completed', outcome = 'not_achieved', outcome_basis = 'requester', ${ended}`,
+        { change: 'complete', status: 'completed' },
+      );
+      expect(await notes(requester, onTheirWord)).toEqual([]);
+
+      const failed = await running();
+      await settle(failed, `status = 'failed', ${ended}`, { change: 'fail', status: 'failed' });
+      expect(await notes(requester, failed)).toEqual([{ kind: 'goal_failed', data: {} }]);
+
+      // A pause read after the run moved on (resumed): nothing to say any more.
+      const resumed = await running();
+      await settle(resumed, "status = 'running'", { change: 'pause', status: 'paused' });
+      expect(await notes(requester, resumed)).toEqual([]);
     });
   },
 );

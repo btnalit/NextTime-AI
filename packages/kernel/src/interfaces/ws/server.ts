@@ -442,7 +442,8 @@ function isHumanChannel(caller: ResolvedCaller): caller is HumanCaller {
 }
 
 /** S2.11 deliverable 2: subscribes `socket` to `caller`'s own `action.pending`/`action.updated`/
- *  `task.updated` push events (§9.4's "no `id`" notification shape, same as `subscribe_chat`'s live
+ *  `task.updated` push events, and CB7's `notification.created` (application/linkage/
+ *  notifications.ts) (§9.4's "no `id`" notification shape, same as `subscribe_chat`'s live
  *  path) and records the unsubscribe function on `state`. Called once, immediately after
  *  `state.caller` is set, from both places that happens below (an `Authorization` header present
  *  at upgrade, or the first-frame `authenticate` RPC) — "reuse authenticate's session" per the

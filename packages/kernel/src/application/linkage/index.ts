@@ -12,9 +12,13 @@
  *   2. `pending_context_items` (migrations/linkage/0001_pending_context_items.sql, 0002) — the
  *      per-Chat delivery store `get_entry_context` (application/gateway/handlers.ts) leases to a
  *      Turn and `report_turn` acknowledges (`store.ts`, 2026-10-02 review R-57 / D-23).
- *   3. Nothing else — this module owns no Task/ActionRequest/Chat *state* of its own beyond that
- *      one delivery-tracking table; it is pure orchestration over other modules' public surfaces
- *      (chat, task, approval and, S11 GO5e-2, goal).
+ *   3. `notifications` (migrations/linkage/0004, CB7) — the per-person delivery store: the same
+ *      consumers write a notification for each person an event concerns, in the transaction that
+ *      writes its chat message, and `list_notifications` / `mark_notifications_read` read and mark
+ *      it (`notifications.ts`).
+ *   4. Nothing else — this module owns no Task/ActionRequest/Chat *state* of its own beyond those
+ *      two delivery-tracking tables, one to agents and one to people; it is pure orchestration
+ *      over other modules' public surfaces (chat, task, approval and, S11 GO5e-2, goal).
  *
  * **Why this is not `application/chat` itself**, even though the S2.11 task brief's own prose
  * describes it as "outbox consumers in application/chat": `.dependency-cruiser.cjs`'s
@@ -65,6 +69,23 @@ export type {
   EntryContextTurn,
   InsertPendingContextItemInput,
 } from './store.js';
+
+export {
+  DEFAULT_NOTIFICATION_LIST_LIMIT,
+  MAX_NOTIFICATION_LIST_LIMIT,
+  countUnreadNotifications,
+  insertNotification,
+  listNotifications,
+  markNotificationsRead,
+  publishNotifications,
+  toWireNotification,
+} from './notifications.js';
+export type {
+  MarkNotificationsReadTarget,
+  NotificationInput,
+  NotificationPage,
+  NotificationRow,
+} from './notifications.js';
 
 export { CONTEXT_ITEM_KIND_VALUES, contextItemBucket } from './types.js';
 export type { ContextItemKind, PendingContextItemRow } from './types.js';

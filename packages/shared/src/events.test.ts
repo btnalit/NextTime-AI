@@ -178,6 +178,17 @@ const SAMPLE_EVENTS: PlatformEvent[] = [
   },
   { type: 'action.updated', id: 'ar1', status: 'approved' },
   { type: 'task.updated', id: 'task1', status: 'completed' },
+  {
+    type: 'notification.created',
+    notification: {
+      id: 'n1',
+      kind: 'goal_paused',
+      subject: { type: 'goal_run', id: 'g1' },
+      data: { pauseReason: 'budget_exhausted', held: false },
+      createdAt: '2026-12-04T00:00:00.000Z',
+      readAt: null,
+    },
+  },
 ];
 
 describe('PlatformEventSchema', () => {
@@ -188,9 +199,9 @@ describe('PlatformEventSchema', () => {
     }
   });
 
-  it('covers all twenty variants (14 domain + 6 chat/ws)', () => {
+  it('covers all twenty-one variants (14 domain + 7 chat/ws)', () => {
     const seenTypes = new Set(SAMPLE_EVENTS.map((e) => e.type));
-    expect(seenTypes.size).toBe(20);
+    expect(seenTypes.size).toBe(21);
   });
 
   it('rejects an event with an unknown discriminant', () => {
