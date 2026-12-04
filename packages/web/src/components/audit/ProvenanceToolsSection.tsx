@@ -155,8 +155,9 @@ function CausalChainTool({ http }: { readonly http: CapabilityCaller }) {
           disabled={state.busy}
           testId="causal-chain-node-id"
         />
+        {/* Secondary: 审计's one primary is 解释 above (visual spec V7). */}
         {/* ux-lint-allow-disabled: one field — nothing typed or picked yet. */}
-        <Button type="submit" variant="primary" disabled={!nodeId.trim() || state.busy}>
+        <Button type="submit" variant="secondary" disabled={!nodeId.trim() || state.busy}>
           {t('追溯', 'Trace')}
         </Button>
       </form>

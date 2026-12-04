@@ -239,6 +239,25 @@ describe.each([
     },
   );
 
+  // Design review P2-11: a chip also sits on a card's `--surface-2`, where a translucent dark
+  // `-soft` composites lighter than over `--surface-1` (the dark danger chip read 4.45:1 there).
+  it.each(SEMANTIC_TEXT_TOKENS)('%s meets 4.5:1 on its own -soft over --surface-2', (token) => {
+    const card = resolveOpaqueRgb('--surface-2', tokens, mountSurface);
+    const fg = resolveOpaqueRgb(token, tokens, card);
+    const bg = resolveOpaqueRgb(`${token}-soft`, tokens, card);
+    expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(WCAG_AA_NORMAL_TEXT_MIN);
+  });
+
+  // Design review P1-12: a form control's outline is what identifies it (WCAG 1.4.11).
+  it.each(['--bg', '--surface-1', '--surface-2', '--surface-3'])(
+    '--control-border meets 3:1 (non-text) on %s',
+    (bgToken) => {
+      const fg = resolveOpaqueRgb('--control-border', tokens, mountSurface);
+      const bg = resolveOpaqueRgb(bgToken, tokens, mountSurface);
+      expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(WCAG_NON_TEXT_MIN);
+    },
+  );
+
   // The data-panel series colours (data-panel board, 2026-12-02): a mark, not text — 3:1.
   it.each(['--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5'])(
     '%s meets 3:1 (non-text) on --surface-1',
@@ -253,5 +272,39 @@ describe.each([
     const fg = resolveOpaqueRgb(icon, tokens, mountSurface);
     const bg = resolveOpaqueRgb(soft, tokens, mountSurface);
     expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(WCAG_NON_TEXT_MIN);
+  });
+});
+
+/** Console batch 6 (decision D6): the dark tokens live twice — under `prefers-color-scheme: dark`
+ *  (the system's choice) and under `[data-theme="dark"]` (the reader pinned dark) — because CSS
+ *  cannot share one declaration block between a media query and a selector. Every contrast check
+ *  above reads the media block; this keeps the pinned copy identical to it, so neither can drift. */
+describe('pinned dark theme (D6)', () => {
+  it('declares exactly the same tokens as the system dark block', () => {
+    const css = blankComments(readFileSync(TOKENS_PATH, 'utf8'));
+    const marker = '[data-theme="dark"] {';
+    const pinnedIndex = css.indexOf(marker);
+    expect(pinnedIndex, `no ${marker} block in tokens.css`).toBeGreaterThan(-1);
+    const pinned = new Map<string, string>();
+    for (const match of extractBlock(css, pinnedIndex + marker.length - 1).matchAll(
+      /--([\w-]+)\s*:\s*([^;]+);/g,
+    )) {
+      const [, name, value] = match;
+      if (name !== undefined && value !== undefined) pinned.set(`--${name}`, value.trim());
+    }
+    const { dark } = loadThemeTokens();
+    // Whitespace-insensitive: a multi-line value is indented one level deeper inside `@media`.
+    const normalised = (tokens: TokenMap) =>
+      Object.fromEntries([...tokens].map(([name, value]) => [name, value.replace(/\s+/g, ' ')]));
+    expect(normalised(pinned)).toEqual(normalised(dark));
+  });
+
+  it('lets the system dark block yield to a pinned light theme', () => {
+    const css = blankComments(readFileSync(TOKENS_PATH, 'utf8'));
+    const media = css.slice(css.indexOf(DARK_MEDIA_MARKER));
+    expect(media).toMatch(
+      /^@media \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-theme="light"\]\) \{/,
+    );
+    expect(css).toMatch(/:root,\s*\[data-theme="light"\] \{/);
   });
 });

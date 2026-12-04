@@ -1,5 +1,5 @@
 /* App shell: fixed left sidebar (240px) + main. In the (960px, 1100px] range the sidebar collapses
- * to an icon rail. ≤960px (S8 W1-A3, audit S2) `AppShell` stops rendering `.sidebar` at all and
+ * to an icon rail, and wider than that when the reader collapses it (batch 6, D8: `data-rail`). ≤960px (S8 W1-A3, audit S2) `AppShell` stops rendering `.sidebar` at all and
  * renders `.mobile-topbar` + a `NavDrawer` (`.nav-drawer`, below) instead — see that component's
  * own doc comment for why: the old icon-rail-then-horizontal-row treatment left 21 unlabeled,
  * partly-duplicate icons and dropped the workspace, role and current user entirely. */
@@ -51,7 +51,16 @@
   flex-shrink: 0;
 }
 
-/* S11 AA4c-3: a trial workspace's mark in the icon rail only (see the ≤1100px block below). */
+/* Batch 6 (D8): the collapse toggle closes the brand row; on the rail it sits under the mark. */
+.sidebar-rail-toggle {
+  margin-left: auto;
+}
+
+.sidebar[data-rail] .sidebar-rail-toggle {
+  margin-left: 0;
+}
+
+/* S11 AA4c-3: a trial workspace's mark in the icon rail only (see the `[data-rail]` rules below). */
 .sidebar-rail-trial {
   display: none;
 }
@@ -554,92 +563,97 @@
   align-self: flex-start;
 }
 
+/* The icon rail. Batch 6 (D8): driven by `data-rail` (on `.shell` and `.sidebar`), not a media
+ * query, so one set of rules serves both ways in: the (960px, 1100px] width, where there is no room
+ * for labels, and a wider screen whose reader collapsed the sidebar (⌘\, `AppShell`). */
+.shell[data-rail] {
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+}
+
+/* Legacy 610: every rule below is the wide `<aside class="sidebar">` collapsing to its icon rail,
+ * so each is scoped to `.sidebar[data-rail]`. `NavDrawer` (≤960px, `.nav-drawer`) renders the same
+ * `SidebarContent` classes and is inside this width too: unscoped, these rules left the drawer a
+ * column of unlabelled icons with no workspace switcher, current user or language switch. */
+.sidebar[data-rail] {
+  padding: var(--space-4) var(--space-2);
+  align-items: stretch;
+}
+
+.sidebar[data-rail] .sidebar-brand {
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 0;
+}
+
+/* Design review P2-9: the rail hides a nav item's label visually only, so it stays the link's
+ * accessible name (a `display: none` label left the name to a `title`, which Chromium did not
+ * use reliably); the item names itself in a tooltip on hover and keyboard focus (Sidebar.tsx). */
+.sidebar[data-rail] .nav-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+.sidebar[data-rail] .sidebar-product,
+.sidebar[data-rail] .sidebar-workspace-block,
+.sidebar[data-rail] .nav-section-title,
+.sidebar[data-rail] .conn-status-label,
+.sidebar[data-rail] .sidebar-version,
+.sidebar[data-rail] .sidebar-user-name,
+.sidebar[data-rail] .sidebar-user-more {
+  display: none;
+}
+
+.sidebar[data-rail] .sidebar-rail-trial {
+  display: flex;
+  align-self: center;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 22px;
+  border-radius: var(--radius-m);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.sidebar[data-rail] .nav-item {
+  justify-content: center;
+  padding: 10px 0;
+  position: relative;
+}
+
+.sidebar[data-rail] .nav-badge {
+  position: absolute;
+  top: 2px;
+  right: 8px;
+  min-width: 16px;
+  height: 16px;
+  font-size: var(--fs-12);
+  padding: 0 4px;
+  box-shadow: 0 0 0 2px var(--surface-1);
+}
+
+.sidebar[data-rail] .conn-status {
+  justify-content: center;
+  padding: 6px 0;
+}
+
+/* The rail keeps the avatar alone; the button's accessible name still says whose menu it is. */
+.sidebar[data-rail] .sidebar-user-trigger {
+  justify-content: center;
+  padding: 6px 0;
+}
+
 @media (max-width: 1100px) {
-  .shell {
-    grid-template-columns: var(--rail-w) minmax(0, 1fr);
-  }
-
-  /* Legacy 610: every rule below is the wide `<aside class="sidebar">` collapsing to its icon rail,
-   * so each is scoped to `.sidebar`. `NavDrawer` (≤960px, `.nav-drawer`) renders the same
-   * `SidebarContent` classes and is inside this width too: unscoped, these rules left the drawer a
-   * column of unlabelled icons with no workspace switcher, current user or language switch. */
-  .sidebar {
-    padding: var(--space-4) var(--space-2);
-    align-items: stretch;
-  }
-
-  .sidebar .sidebar-brand {
-    justify-content: center;
-    padding: 0;
-  }
-
-  /* Design review P2-9: the rail hides a nav item's label visually only, so it stays the link's
-   * accessible name (a `display: none` label left the name to a `title`, which Chromium did not
-   * use reliably); the item names itself in a tooltip on hover and keyboard focus (Sidebar.tsx). */
-  .sidebar .nav-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-  }
-
-  .sidebar .sidebar-product,
-  .sidebar .sidebar-workspace-block,
-  .sidebar .nav-section-title,
-  .sidebar .conn-status-label,
-  .sidebar .sidebar-version,
-  .sidebar .sidebar-user-name,
-  .sidebar .sidebar-user-more {
-    display: none;
-  }
-
   /* `MobileTopBar` keeps only the connection dot, as it always has (the label holds the
    * `ws-status` testid; the dot's `title` names the state). */
   .mobile-topbar .conn-status-label {
     display: none;
-  }
-
-  .sidebar .sidebar-rail-trial {
-    display: flex;
-    align-self: center;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 22px;
-    border-radius: var(--radius-m);
-    background: var(--warn-soft);
-    color: var(--warn);
-  }
-
-  .sidebar .nav-item {
-    justify-content: center;
-    padding: 10px 0;
-    position: relative;
-  }
-
-  .sidebar .nav-badge {
-    position: absolute;
-    top: 2px;
-    right: 8px;
-    min-width: 16px;
-    height: 16px;
-    font-size: var(--fs-12);
-    padding: 0 4px;
-    box-shadow: 0 0 0 2px var(--surface-1);
-  }
-
-  .sidebar .conn-status {
-    justify-content: center;
-    padding: 6px 0;
-  }
-
-  /* The rail keeps the avatar alone; the button's accessible name still says whose menu it is. */
-  .sidebar .sidebar-user-trigger {
-    justify-content: center;
-    padding: 6px 0;
   }
 }
 
@@ -963,32 +977,30 @@
 }
 
 /* The icon rail: the row stacks — 新对话 an icon like the other two, its name in the tooltip. */
-@media (max-width: 1100px) and (min-width: 961px) {
-  .sidebar .sidebar-actions {
-    flex-direction: column;
-    gap: var(--space-2);
-  }
+.sidebar[data-rail] .sidebar-actions {
+  flex-direction: column;
+  gap: var(--space-2);
+}
 
-  .sidebar .sidebar-new-chat {
-    flex: none;
-    width: 32px;
-    padding: 0;
-    justify-content: center;
-  }
+.sidebar[data-rail] .sidebar-new-chat {
+  flex: none;
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+}
 
-  .sidebar .sidebar-action-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-  }
+.sidebar[data-rail] .sidebar-action-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
 
-  .sidebar .sidebar-action-kbd {
-    display: none;
-  }
+.sidebar[data-rail] .sidebar-action-kbd {
+  display: none;
 }
 
 /* Batch 1b: the ⌘K command palette — a dialog near the top of the viewport, the search box over a

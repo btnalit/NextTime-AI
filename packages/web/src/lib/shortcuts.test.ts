@@ -2,8 +2,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   isPaletteKey,
+  isSidebarKey,
   isTypingTarget,
+  loadSidebarCollapsed,
   loadSingleKeysEnabled,
+  saveSidebarCollapsed,
   saveSingleKeysEnabled,
   singleKeyAction,
 } from './shortcuts.js';
@@ -58,5 +61,23 @@ describe('lib/shortcuts', () => {
     expect(loadSingleKeysEnabled()).toBe(false);
     saveSingleKeysEnabled(true);
     expect(loadSingleKeysEnabled()).toBe(true);
+  });
+
+  it('D8: ⌘\\ and Ctrl+\\ toggle the sidebar, by the key or by its physical place', () => {
+    expect(isSidebarKey(press({ key: '\\', metaKey: true }))).toBe(true);
+    expect(isSidebarKey(press({ key: '\\', ctrlKey: true }))).toBe(true);
+    expect(isSidebarKey(press({ key: '#', code: 'Backslash', ctrlKey: true }))).toBe(true);
+    expect(isSidebarKey(press({ key: '\\' }))).toBe(false);
+    expect(isSidebarKey(press({ key: '|', metaKey: true, shiftKey: true }))).toBe(false);
+    // AltGr on Windows arrives as Ctrl+Alt: a backslash typed that way stays a backslash.
+    expect(isSidebarKey(press({ key: '\\', ctrlKey: true, altKey: true }))).toBe(false);
+  });
+
+  it('D8: the sidebar is open until collapsed, and the choice is kept', () => {
+    expect(loadSidebarCollapsed()).toBe(false);
+    saveSidebarCollapsed(true);
+    expect(loadSidebarCollapsed()).toBe(true);
+    saveSidebarCollapsed(false);
+    expect(loadSidebarCollapsed()).toBe(false);
   });
 });

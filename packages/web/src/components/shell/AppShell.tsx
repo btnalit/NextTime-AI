@@ -10,7 +10,6 @@ import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { useWsStatus } from '../../hooks/useWsStatus.js';
 import type { WireMembership, WireUser } from '../../lib/auth-api.js';
 import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
-import { keepDraftsOf } from '../../lib/drafts.js';
 import type { WorkspaceInfo } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
 import { workspaceNameWithPurpose } from '../../lib/labels.js';
@@ -18,6 +17,8 @@ import { breadcrumbFor, navItemOf, surfaceOf } from '../../lib/nav.js';
 import { rememberWorkspace } from '../../lib/recent-workspaces.js';
 import { roleMayOpen } from '../../lib/route-access.js';
 import { type NavSection, hrefs } from '../../lib/router.js';
+import { loadSidebarCollapsed, saveSidebarCollapsed } from '../../lib/shortcuts.js';
+import { useApiKeyDraftBoundary } from '../../session/useApiKeyDraftBoundary.js';
 import { useToast } from '../kit/toast.js';
 import { MobileTopBar, NavDrawer, Sidebar, scopedWorkspacePurpose } from './Sidebar.js';
 import { ShellActionsProvider } from './shell-actions.js';
@@ -25,9 +26,11 @@ import { useKernelVersion } from './useKernelVersion.js';
 import { useNarrowViewport } from './useNarrowViewport.js';
 import { useShellCommands } from './useShellCommands.js';
 
-/** ≤960px: `MobileTopBar` + `NavDrawer` replace `Sidebar` (S8 W1-A3, audit S2). Above it nothing
- *  changes — the icon rail in the (960px, 1100px] range is `Sidebar`'s own CSS, untouched here. */
+/** ≤960px: `MobileTopBar` + `NavDrawer` replace `Sidebar` (S8 W1-A3, audit S2). Above it the
+ *  sidebar is full or the icon rail: `data-rail` on `.shell` and `.sidebar` (styles/shell.css). */
 const NARROW_BREAKPOINT_PX = 960;
+/** At or below this width the sidebar is the icon rail whatever the reader chose (no room). */
+const RAIL_BREAKPOINT_PX = 1100;
 
 export interface AppShellProps {
   readonly active: NavSection;
@@ -85,11 +88,9 @@ export function AppShell({
   // requests and the admin proposals (`decisionCounts`'s 审批 figure). Without the actions queue
   // (a role that does not read it) there is no badge, as before.
   const pendingCount = decisions.actionCount === null ? null : decisions.counts.approvals;
-  // Legacy 658 (#501 P3-1 on #1023): an API-key session learns who it is here; drafts another
-  // principal left on this tab go. A cookie session does it at sign-in (`useSessionMachine`).
-  useEffect(() => {
-    if (authMode === 'apiKey' && principalId !== null) keepDraftsOf([principalId]);
-  }, [authMode, principalId]);
+  // Legacy 658: an API-key session learns who it is here; drafts another principal left on this
+  // tab go (session/useApiKeyDraftBoundary, C-004).
+  useApiKeyDraftBoundary(authMode, principalId);
   const kernelVersion = useKernelVersion(http, platformRole === 'admin');
   // A second read of the same key as `useWorkspaceIdentity`'s `get_workspace` — served warm from
   // hooks/useCapability's per-caller cache while it refreshes, so the footer never flashes, but
@@ -104,6 +105,19 @@ export function AppShell({
       : null;
   const t = useT();
   const isNarrow = useNarrowViewport(NARROW_BREAKPOINT_PX);
+  // Batch 6 (D8): above 1100px the reader can collapse the sidebar to the icon rail (⌘\, the
+  // button at its top, ⌘K) and the choice is kept in this browser; (960px, 1100px] is always the
+  // rail and ≤960px the drawer, so there it cannot be toggled.
+  const forcedRail = useNarrowViewport(RAIL_BREAKPOINT_PX);
+  const [collapsed, setCollapsed] = useState(loadSidebarCollapsed);
+  const toggleSidebar = useCallback(() => {
+    setCollapsed((current) => {
+      saveSidebarCollapsed(!current);
+      return !current;
+    });
+  }, []);
+  const rail = !isNarrow && (forcedRail || collapsed);
+  const canToggleSidebar = !isNarrow && !forcedRail;
   const [drawerOpen, setDrawerOpen] = useState(false);
   // Closes the drawer on navigation (kit/sheet's own doc comment on `NavDrawer`) when `active`
   // changes; a click on the current section's own link changes nothing here, so `NavDrawer` also
@@ -174,6 +188,7 @@ export function AppShell({
     onSwitchWorkspace: onSwitchWorkspace !== undefined ? switchTo : undefined,
     isAdmin,
     onPlatform: isAdmin && surfaceOf(active) === 'platform',
+    sidebar: canToggleSidebar ? { collapsed, toggle: toggleSidebar } : null,
   });
   const sidebarProps = {
     active,
@@ -195,7 +210,7 @@ export function AppShell({
   return (
     <DecisionsProvider value={decisions}>
       <ShellActionsProvider value={shell.actions}>
-        <div className="shell">
+        <div className="shell" data-rail={rail || undefined}>
           {isNarrow ? (
             <MobileTopBar
               pageTitle={pageTitle}
@@ -205,9 +220,14 @@ export function AppShell({
               wsStatus={wsStatus}
               onOpenMenu={() => setDrawerOpen(true)}
               showBell={surfaceOf(active) === 'workspace'}
+              onPlatform={isAdmin && surfaceOf(active) === 'platform'}
             />
           ) : (
-            <Sidebar {...sidebarProps} />
+            <Sidebar
+              {...sidebarProps}
+              rail={rail}
+              onToggleRail={canToggleSidebar ? toggleSidebar : undefined}
+            />
           )}
           <main className="main">
             <AdminProposalCountProvider value={adminProposalCount}>

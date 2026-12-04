@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WireMembership, WireUser } from '../../lib/auth-api.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
+import { THEME_STORAGE_KEY, resetThemeForTests } from '../../lib/theme.js';
 import { type ShellActions, ShellActionsProvider } from '../shell/shell-actions.js';
 import { SettingsAccountPage } from './SettingsAccountPage.js';
 import { SettingsAppearancePage } from './SettingsAppearancePage.js';
@@ -164,10 +165,45 @@ describe('设置 · 账户', () => {
 });
 
 describe('设置 · 外观', () => {
-  it('holds the interface language, and nothing stands in for the theme (D6)', () => {
+  afterEach(() => {
+    window.localStorage.clear();
+    resetThemeForTests();
+  });
+
+  it('holds the theme and the interface language', () => {
     render(<SettingsAppearancePage />);
+    expect(screen.getByRole('radiogroup', { name: '主题' })).toBeTruthy();
     expect(screen.getByRole('tablist', { name: '界面语言' })).toBeTruthy();
-    expect(screen.queryByText(/主题/)).toBeNull();
+  });
+
+  it('D6: follows the system until the reader pins a theme, and remembers the choice', () => {
+    render(<SettingsAppearancePage />);
+    const group = screen.getByRole('radiogroup', { name: '主题' });
+    expect(within(group).getByRole('radio', { name: '跟随系统' })).toHaveProperty('checked', true);
+    expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
+
+    fireEvent.click(within(group).getByRole('radio', { name: '深色' }));
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+    expect(within(group).getByRole('radio', { name: '深色' })).toHaveProperty('checked', true);
+
+    fireEvent.click(within(group).getByRole('radio', { name: '浅色' }));
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+
+    fireEvent.click(within(group).getByRole('radio', { name: '跟随系统' }));
+    expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
+  });
+
+  it('D6: each preview is drawn by the theme it names', () => {
+    render(<SettingsAppearancePage />);
+    const themesIn = (option: string) =>
+      [...screen.getByTestId(`theme-option-${option}`).querySelectorAll('[data-theme]')].map(
+        (pane) => pane.getAttribute('data-theme'),
+      );
+    expect(themesIn('system')).toEqual(['light', 'dark']);
+    expect(themesIn('light')).toEqual(['light']);
+    expect(themesIn('dark')).toEqual(['dark']);
   });
 });
 

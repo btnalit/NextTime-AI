@@ -18,6 +18,7 @@ import { useT } from '../../lib/i18n.js';
 import { isInToasts } from '../../lib/toast-region.js';
 import { Button, type ButtonProps } from './button.js';
 import { focusOrigin } from './focus-origin.js';
+import { INFO_TIP_TRIGGER_ATTR } from './info-tip.js';
 
 /**
  * components/kit/discard-guard (legacy 497, coordinator's rule of 2026-10-29): a drawer whose form
@@ -299,6 +300,24 @@ export interface GuardedDialogContentProps
  * `onEscapeKeyDown` / `onInteractOutside` runs first; one that prevents the close keeps it. A
  * click in a toast is never outside (#1398 UX P2).
  */
+/** The elements Tab stops on, in document order. */
+const TABBABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** #1671 review P2-2: a dialog whose first stop is a "!" beside a label (`kit/info-tip`) opens on
+ *  the first field instead — the reader came to fill it in, and the tip is one Shift+Tab away.
+ *  Otherwise Radix's own choice (the first stop) stands. */
+function skipInfoTipOnOpen(event: Event): void {
+  const root = event.currentTarget;
+  if (!(root instanceof HTMLElement)) return;
+  const stops = Array.from(root.querySelectorAll<HTMLElement>(TABBABLE));
+  if (!stops[0]?.hasAttribute(INFO_TIP_TRIGGER_ATTR)) return;
+  const field = stops.find((stop) => !stop.hasAttribute(INFO_TIP_TRIGGER_ATTR));
+  if (field === undefined) return;
+  event.preventDefault();
+  field.focus();
+}
+
 export const GuardedDialogContent = forwardRef<
   ElementRef<typeof DialogPrimitive.Content>,
   GuardedDialogContentProps
@@ -333,6 +352,7 @@ export const GuardedDialogContent = forwardRef<
       onOpenAutoFocus={(event) => {
         discard.reset();
         onOpenAutoFocus?.(event);
+        if (!event.defaultPrevented) skipInfoTipOnOpen(event);
       }}
       onCloseAutoFocus={(event) => {
         onCloseAutoFocus?.(event);

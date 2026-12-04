@@ -2,7 +2,8 @@
  * lib/shortcuts: the console's keyboard shortcuts (console redesign batch 1b), the one list the
  * shell listens for and the 快捷键 dialog shows.
  *
- * - With a modifier, everywhere: ⌘K / Ctrl+K opens the command palette.
+ * - With a modifier, everywhere: ⌘K / Ctrl+K opens the command palette; ⌘\ / Ctrl+\ collapses
+ *   the sidebar to its icon rail and back (batch 6, decision D8).
  * - Single keys, only when focus is not in a field: N starts a new chat, ? lists the shortcuts.
  *   WCAG 2.1.4 (character key shortcuts): the reader can turn the single keys off in the 快捷键
  *   dialog, and the choice is kept in this browser.
@@ -85,5 +86,37 @@ export function saveSingleKeysEnabled(enabled: boolean): void {
     window.localStorage.setItem(SINGLE_KEYS_STORAGE, enabled ? 'on' : 'off');
   } catch {
     // Storage refused (a private window): the choice holds for this page only.
+  }
+}
+
+/** ⌘\ / Ctrl+\ (batch 6, D8). By the physical key too, for layouts where 「\」 needs AltGr. Never
+ *  with Alt: Windows reports AltGr as Ctrl+Alt, so AltGr+ß (German), AltGr+8 (French) — the way
+ *  those layouts type a backslash into a field — would collapse the sidebar instead (#1679 review). */
+export function isSidebarKey(event: KeyboardEvent): boolean {
+  return (
+    (event.metaKey || event.ctrlKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    (event.key === '\\' || event.code === 'Backslash')
+  );
+}
+
+const SIDEBAR_COLLAPSED_STORAGE = 'nexttime.sidebar.collapsed';
+
+/** Whether the reader collapsed the sidebar to its icon rail in this browser (D8). */
+export function loadSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveSidebarCollapsed(collapsed: boolean): void {
+  try {
+    if (collapsed) window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE, '1');
+    else window.localStorage.removeItem(SIDEBAR_COLLAPSED_STORAGE);
+  } catch {
+    // Storage refused (a private window): the sidebar stays as set for this page only.
   }
 }

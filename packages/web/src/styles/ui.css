@@ -591,7 +591,7 @@
   min-height: 36px;
   padding: 6px 10px;
   border-radius: var(--radius-m);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border);
   background: var(--surface-1);
   color: var(--text);
   transition: border-color var(--transition), box-shadow var(--transition);
@@ -2129,6 +2129,20 @@ a.decision-link:focus-visible {
 /* Design review P1-9: 「复制催办消息」 under 「要由谁批准」 in a chat's approval card. */
 .action-card-nudge {
   margin-top: var(--space-2);
+}
+
+/* The reminder as text, where the browser refused the clipboard: one click selects all of it. */
+.nudge-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.nudge-text {
+  user-select: all;
+  overflow-wrap: anywhere;
+  color: var(--text);
 }
 
 /* 审批中心 · 连接申请: one request a row — its system, who asked and when, and where to answer it. */

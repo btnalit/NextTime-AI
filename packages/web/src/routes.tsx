@@ -690,7 +690,6 @@ export function isDefaultLanding(hash: string): boolean {
   return routeFromHash(hash).kind === 'today' && path !== hrefs.today();
 }
 
-/** True for every `#/platform/*` route kind — used by `Routed`'s platform-only redirect. */
 /** 设置's groups that need no workspace (batch 2): a platform-only admin opens them too. 我的智能体
  *  and 连接 are a workspace's. */
 const SETTINGS_WITHOUT_WORKSPACE: ReadonlySet<Route['kind']> = new Set<Route['kind']>([
@@ -699,6 +698,7 @@ const SETTINGS_WITHOUT_WORKSPACE: ReadonlySet<Route['kind']> = new Set<Route['ki
   'security',
 ]);
 
+/** True for every `#/platform/*` route kind — used by `Routed`'s platform-only redirect. */
 export function isPlatformRoute(kind: Route['kind']): boolean {
   return (
     kind === 'platformOverview' ||

@@ -14,6 +14,8 @@ export interface ShortcutsDialogProps {
   readonly onOpenChange: (open: boolean) => void;
   readonly singleKeys: boolean;
   readonly onSingleKeysChange: (enabled: boolean) => void;
+  /** Batch 6 (D8): ⌘\ collapses the sidebar — listed only where it can (wider than 1100px). */
+  readonly sidebarToggle?: boolean;
 }
 
 /**
@@ -26,6 +28,7 @@ export function ShortcutsDialog({
   onOpenChange,
   singleKeys,
   onSingleKeysChange,
+  sidebarToggle = false,
 }: ShortcutsDialogProps) {
   const t = useT();
   const switchId = useId();
@@ -35,6 +38,9 @@ export function ShortcutsDialog({
       keys: [mod, 'K'],
       what: t('打开命令面板：去任意页面、切换工作区', 'Open the command palette'),
     },
+    ...(sidebarToggle
+      ? [{ keys: [mod, '\\'], what: t('收起或展开侧栏', 'Collapse or expand the sidebar') }]
+      : []),
     { keys: ['N'], what: t('新对话', 'New chat'), single: true },
     { keys: ['?'], what: t('查看快捷键', 'Show keyboard shortcuts'), single: true },
     { keys: ['Enter'], what: t('在对话里发送消息', 'Send a message in a chat') },

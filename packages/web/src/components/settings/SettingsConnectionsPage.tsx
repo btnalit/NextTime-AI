@@ -45,8 +45,8 @@ export function SettingsConnectionsPage({ http }: SettingsConnectionsPageProps) 
         description={
           workspaceName !== null
             ? t(
-                `智能体以你的身份在「${workspaceName}」接入的系统上做事。`,
-                `Your agent acts as you on the systems ${workspaceName} is connected to.`,
+                `「${workspaceName}」接入的系统，有的按成员各自的账户执行，有的用平台配置的共享凭证；按成员账户执行的，在这里录入你自己的。`,
+                `Some systems ${workspaceName} is connected to run on each member’s own account, others on a credential the platform shares; for the first kind, enter yours here.`,
               )
             : undefined
         }
@@ -136,8 +136,8 @@ function SystemAccountRow({
       description={
         platformEnabled
           ? t(
-              '智能体在这里用你的账户做事；没录入时，它在这里的动作会失败。',
-              'Your agent acts here on your account; until you enter it, its actions here fail.',
+              '这个系统按成员各自的账户执行时，智能体在这里用你的账户做事，没录入前它在这里的动作会失败；用平台共享凭证的系统不用录入。',
+              'If this system runs on each member’s own account, your agent acts here on yours and its actions here fail until you enter it; a system on a shared platform credential needs nothing from you.',
             )
           : t(
               '平台已停用这个系统，现在不能录入。',

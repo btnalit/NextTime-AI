@@ -11,7 +11,8 @@ afterEach(cleanup);
 
 type Answers = Record<string, () => unknown>;
 
-/** Answers by capability name; `get_workspace` is left unread, so the role is learned from 403s. */
+/** Answers by capability name; `get_workspace` is left unread unless scripted, so the role is
+ *  learned from 403s. */
 function scriptedCaller(answers: Answers): CapabilityCaller & {
   readonly calls: { name: string; params: unknown }[];
 } {
@@ -19,7 +20,7 @@ function scriptedCaller(answers: Answers): CapabilityCaller & {
   return {
     calls,
     call: vi.fn(async (name: string, params?: unknown) => {
-      if (name === 'get_workspace') throw new Error('not scripted');
+      if (name === 'get_workspace' && !answers.get_workspace) throw new Error('not scripted');
       calls.push({ name, params });
       const answer = answers[name];
       if (!answer) throw new Error(`unscripted ${name}`);
@@ -90,6 +91,71 @@ describe('useDecisions', () => {
     expect(http.calls.find((c) => c.name === 'list_connection_requests')?.params).toEqual({
       status: 'requested',
     });
+  });
+
+  it('leaves out a request made on the person’s behalf that the policy does not let them decide', async () => {
+    const http = scriptedCaller({
+      list_pending: () => ({
+        items: [
+          ...PENDING.items,
+          // Theirs, and the policy says requesters may not decide it: it waits on someone else.
+          {
+            id: 'ar-2',
+            onBehalfOf: 'p-1',
+            requesterCanApprove: false,
+            requestedAt: '2026-12-01T09:01:00Z',
+          },
+          // Theirs, but they may decide it.
+          {
+            id: 'ar-3',
+            onBehalfOf: 'p-1',
+            requesterCanApprove: true,
+            requestedAt: '2026-12-01T09:02:00Z',
+          },
+          // Someone else's, locked for that someone.
+          {
+            id: 'ar-4',
+            onBehalfOf: 'p-2',
+            requesterCanApprove: false,
+            requestedAt: '2026-12-01T09:03:00Z',
+          },
+        ],
+      }),
+      list_connection_requests: () => ({ items: [] }),
+      list_goals: () => ({ items: [] }),
+    });
+    const { result } = renderHook(() => useDecisions(http, SILENT_PUSH_SOURCE, 'p-1', null), {
+      wrapper: PermissionsProvider,
+    });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(result.current.items.map((item) => item.key)).toEqual([
+      'action:ar-1',
+      'action:ar-3',
+      'action:ar-4',
+    ]);
+    expect(result.current.actionCount).toBe(3);
+    expect(result.current.counts.approvals).toBe(3);
+  });
+
+  it('counts no goals for an auditor, who reads goals but never confirms one (D9)', async () => {
+    const http = scriptedCaller({
+      get_workspace: () => ({
+        id: 'ws-1',
+        name: 'Acme',
+        createdAt: '2026-01-01T00:00:00Z',
+        principalCount: 2,
+        gatekeeperCount: 0,
+        caller: { id: 'p-1', role: 'auditor', displayName: 'Ada', kind: 'human' },
+      }),
+      list_goals: () => GOALS,
+    });
+    const { result } = renderHook(() => useDecisions(http, SILENT_PUSH_SOURCE, 'p-1', null), {
+      wrapper: PermissionsProvider,
+    });
+    await waitFor(() => expect(http.calls.some((c) => c.name === 'get_workspace')).toBe(true));
+    await waitFor(() => expect(result.current.applies).toBe(false));
+    expect(result.current.items).toEqual([]);
+    expect(result.current.counts.total).toBe(0);
   });
 
   it('asks nothing about goals until it knows who is signed in', async () => {

@@ -6,6 +6,7 @@ import type { WireUser } from '../../lib/auth-api.js';
 import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
 import { HttpClient, HttpError } from '../../lib/http-client.js';
 import { LangProvider } from '../../lib/i18n.js';
+import { resetThemeForTests } from '../../lib/theme.js';
 import { ToastProvider } from '../kit/toast.js';
 import { AppShell, type AppShellProps } from './AppShell.js';
 
@@ -380,6 +381,7 @@ describe('AppShell shell commands', () => {
   afterEach(() => {
     window.location.hash = '';
     window.localStorage.clear();
+    resetThemeForTests();
   });
 
   function chatClient() {
@@ -409,6 +411,21 @@ describe('AppShell shell commands', () => {
     fireEvent.keyDown(box, { key: 'Enter' });
     await waitFor(() => expect(window.location.hash).toBe('#/work/goals'));
     expect(screen.queryByTestId('command-palette')).toBeNull();
+  });
+
+  it('D6: the palette offers the two themes the reader is not on, and switching one pins it', async () => {
+    renderShell(scriptedHttp(baseHandlers()), { chatClient: chatClient() });
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const palette = await screen.findByTestId('command-palette');
+    expect(within(palette).queryByRole('option', { name: /主题跟随系统/ })).toBeNull();
+    expect(within(palette).getByRole('option', { name: /浅色主题/ })).toBeTruthy();
+    fireEvent.click(within(palette).getByRole('option', { name: /深色主题/ }));
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const again = await screen.findByTestId('command-palette');
+    expect(within(again).queryByRole('option', { name: /深色主题/ })).toBeNull();
+    fireEvent.click(within(again).getByRole('option', { name: /主题跟随系统/ }));
+    expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
   });
 
   it('新对话 in the header and the N key start a chat and open it; N in a field types', async () => {
@@ -541,5 +558,64 @@ describe('AppShell shell commands', () => {
     expect(
       await screen.findByText('你在「数据平台」里打不开「成员与授权」，已回到今天'),
     ).toBeTruthy();
+  });
+});
+
+describe('AppShell: the sidebar collapses to its icon rail (batch 6, D8)', () => {
+  const originalMatchMedia = window.matchMedia;
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+    window.localStorage.clear();
+  });
+
+  function stubWidth(maxWidthsThatMatch: readonly number[]): void {
+    window.matchMedia = ((query: string) => ({
+      matches: maxWidthsThatMatch.some((px) => query === `(max-width: ${px}px)`),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })) as unknown as typeof window.matchMedia;
+  }
+
+  it('the toggle and ⌘\\ collapse and expand it, and the choice survives a remount', async () => {
+    const view = renderShell(scriptedHttp(baseHandlers()));
+    const shell = view.container.querySelector('.shell') as HTMLElement;
+    expect(shell.hasAttribute('data-rail')).toBe(false);
+
+    fireEvent.click(await screen.findByRole('button', { name: '收起侧栏' }));
+    expect(shell.hasAttribute('data-rail')).toBe(true);
+    expect(view.container.querySelector('.sidebar')?.hasAttribute('data-rail')).toBe(true);
+    expect(screen.getByRole('button', { name: '展开侧栏' })).toBeTruthy();
+    // On the rail every nav item keeps its name.
+    expect(screen.getByRole('link', { name: /对话/ })).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true });
+    expect(shell.hasAttribute('data-rail')).toBe(false);
+    fireEvent.keyDown(window, { key: '\\', metaKey: true });
+    expect(shell.hasAttribute('data-rail')).toBe(true);
+
+    view.unmount();
+    const again = renderShell(scriptedHttp(baseHandlers()));
+    expect(again.container.querySelector('.shell')?.hasAttribute('data-rail')).toBe(true);
+    expect(await screen.findByRole('button', { name: '展开侧栏' })).toBeTruthy();
+  });
+
+  it('(960px, 1100px] is always the rail: no toggle, and ⌘\\ does nothing', async () => {
+    stubWidth([1100]);
+    const view = renderShell(scriptedHttp(baseHandlers()));
+    const shell = view.container.querySelector('.shell') as HTMLElement;
+    expect(shell.hasAttribute('data-rail')).toBe(true);
+    await screen.findByRole('link', { name: /对话/ });
+    expect(screen.queryByRole('button', { name: /侧栏/ })).toBeNull();
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true });
+    expect(shell.hasAttribute('data-rail')).toBe(true);
+  });
+
+  it('≤960px has the drawer, not the rail', () => {
+    stubWidth([960, 1100]);
+    window.localStorage.setItem('nexttime.sidebar.collapsed', '1');
+    const view = renderShell(scriptedHttp(baseHandlers()));
+    expect(view.container.querySelector('.shell')?.hasAttribute('data-rail')).toBe(false);
+    expect(view.container.querySelector('.sidebar')).toBeNull();
   });
 });

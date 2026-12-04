@@ -1,8 +1,5 @@
-import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
-import type { CapabilityCaller } from '../../lib/clients.js';
 import { EXPLORER_PATH, useExplorerAvailable } from '../../lib/explorer-probe.js';
 import { useT } from '../../lib/i18n.js';
-import { isProvenMember } from '../../lib/role.js';
 import { Button } from '../kit/button.js';
 import { Icon } from '../kit/icon.js';
 
@@ -12,16 +9,18 @@ import { Icon } from '../kit/icon.js';
  * batch 5 (refactor plan §4.2 / §4.5): it was the last item of the sidebar's 工作 group; it is a
  * secondary link in 图谱's own header now, the page whose job it extends.
  *
- * Offered on the rule the sidebar had (D9: what the reader cannot use is not offered): never to a
- * proven member, whom the Explorer's endpoints refuse; and only once `lib/explorer-probe.ts` says
- * the bundle is built — not while it is still asking (`null`), so a deployment serving the
- * placeholder page never shows a link that flashes away, and the header does not shift under it.
+ * Offered to every role: the Explorer's endpoints ask only for a human session and a membership in
+ * the workspace, never a role, and filter what they return by the caller
+ * (`kernel/src/interfaces/explorer-contract`, docs/runbooks/host-explorer.md), so a member can use
+ * it like the 图谱 page itself (D9 hides only what the reader cannot use). Shown only once
+ * `lib/explorer-probe.ts` says the bundle is built — not while it is still asking (`null`), so a
+ * deployment serving the placeholder page never shows a link that flashes away, and the header does
+ * not shift under it.
  */
-export function ExplorerLink({ http }: { readonly http: CapabilityCaller }) {
+export function ExplorerLink() {
   const t = useT();
   const available = useExplorerAvailable();
-  const { role } = useWorkspaceIdentity(http);
-  if (available !== true || isProvenMember(role)) return null;
+  if (available !== true) return null;
   return (
     <Button asChild variant="ghost" size="s">
       <a
