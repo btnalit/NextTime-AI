@@ -122,9 +122,14 @@ export function tailCountsOf(found: {
 
 function suspectedSecretsRule(
   options: SuspectedSecretsOptions,
-): Pick<RedactSecretsOptions, 'isSecretKey' | 'schemaLiterals' | 'tailCheck'> {
+): Pick<RedactSecretsOptions, 'isSecretKey' | 'jsonTextFields' | 'schemaLiterals' | 'tailCheck'> {
   return {
     ...(options.secretFields === true ? { isSecretKey: namesASecretField } : {}),
+    // A string that is JSON text — a gate's or a program's JSON output inside a field — read as
+    // JSON text: its escaped strings decoded, and the field rule over its keys (legacy 1011) —
+    // with `secretFields` or without: a value decoded is read without the name before it, so the
+    // name is read as a key instead (the value patterns read `"password": "…"` in text by it).
+    jsonTextFields: namesASecretField,
     schemaLiterals: true,
     ...(options.tailCheck !== undefined ? { tailCheck: options.tailCheck } : {}),
   };
