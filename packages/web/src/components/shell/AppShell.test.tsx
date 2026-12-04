@@ -96,7 +96,7 @@ describe('AppShell', () => {
     const user = screen.getByTestId('current-user');
     expect(user.textContent).toContain('Platform Admin');
     expect(
-      screen.getByRole('button', { name: /^账户菜单：Platform Admin$/ }).getAttribute('title'),
+      screen.getByRole('button', { name: /^账户菜单：Platform Admin · / }).getAttribute('title'),
     ).toBe('Platform Admin (admin)');
 
     // The workspace name and the authoritative role badge come from get_workspace.
@@ -161,7 +161,7 @@ describe('AppShell', () => {
     renderShell(http, { authMode: 'apiKey', selectedWorkspaceId: undefined });
     const user = await screen.findByTestId('current-user');
     expect(user.textContent).toContain('Alice (principal)');
-    const trigger = screen.getByRole('button', { name: /^账户菜单：Alice \(principal\)$/ });
+    const trigger = screen.getByRole('button', { name: /^账户菜单：Alice \(principal\) · / });
     expect(trigger.getAttribute('title')).toBe('Alice (principal)');
     fireEvent.pointerDown(trigger, { button: 0 });
     const menu = await screen.findByRole('menu');

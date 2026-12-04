@@ -15,7 +15,8 @@ export function SettingsAppearancePage() {
   return (
     <div className="page settings-page">
       <PageHeader breadcrumb={breadcrumbFor('appearance', t)} title={t('外观', 'Appearance')} />
-      <SettingsSection title={t('外观', 'Appearance')} testId="settings-appearance">
+      {/* Legacy 1023 (#1665): the section says what it holds, not the page title again. */}
+      <SettingsSection title={t('主题与语言', 'Theme and language')} testId="settings-appearance">
         <SettingsRow
           label={t('主题', 'Theme')}
           description={t(

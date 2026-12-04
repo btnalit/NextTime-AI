@@ -1,6 +1,7 @@
 {
   "access": {},
   "account": {},
+  "account-password": {},
   "agent": {},
   "appearance": {},
   "approvals": {},
@@ -36,6 +37,7 @@
   "platform-users": {},
   "platform-workspaces": {},
   "security": {},
+  "security-password": {},
   "systems": {},
   "systems-available": {},
   "systems-requests": {},

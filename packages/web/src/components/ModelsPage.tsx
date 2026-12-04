@@ -496,7 +496,7 @@ export function ModelsPage({ http }: ModelsPageProps) {
               <dt>{t('提示词附加字数上限', 'Prompt addendum character limit')}</dt>
               <dd>{agentPolicy.state.data.maxPromptAddendumChars}</dd>
               <dt>
-                {t('允许成员自动批准低风险', 'Allow members to auto-approve low-impact actions')}
+                {t('允许成员自动批准低影响', 'Allow members to auto-approve low-impact actions')}
               </dt>
               <dd>
                 {agentPolicy.state.data.allowMemberAutoApproveLow ? t('是', 'Yes') : t('否', 'No')}

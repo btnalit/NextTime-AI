@@ -155,8 +155,10 @@ export async function ensureShellFor(page: Page, label: NavLabel): Promise<void>
     } else {
       // 返回工作区 (platform shell, or 设置 opened from a workspace page) / 返回平台管理 (设置
       // opened from a platform page) — whichever this shell offers, then once more if needed.
+      // The platform shell's sits in the row above the nav (legacy 1023), 设置's at the nav's top:
+      // looked for in the sidebar or the drawer, wherever the shell shows it.
       await page
-        .getByRole('navigation', { name: 'Sections' })
+        .locator('aside.sidebar, .nav-drawer')
         .getByRole('link', { name: /^返回(工作区|平台管理)$/ })
         .click();
       await expect(page).not.toHaveURL(here === 'platform' ? /#\/platform\// : /#\/settings\//);

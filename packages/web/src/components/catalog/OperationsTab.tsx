@@ -40,6 +40,7 @@ import type { ProposerOnlyAction } from '../../lib/publish-authority.js';
 import { operationQueueScopeText } from '../../lib/queue-scope.js';
 import { type WorkspaceRole, isProvenMember } from '../../lib/role.js';
 import { hrefs } from '../../lib/router.js';
+import { withSameNameId } from '../../lib/same-name.js';
 import { nameOf, useGatekeeperDirectory } from '../approvals/useDirectoryNames.js';
 import { gateOwnedParamsText } from '../connect/GateOwnedParams.js';
 import { governanceFieldChanges } from '../connect/GovernanceChange.js';
@@ -954,7 +955,12 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
           rows={rows}
           value={filter}
           onChange={setFilter}
-          gateName={(id) => nameOf(gatekeeperNames, id) ?? undefined}
+          gateLabel={(id) => {
+            // Legacy 1023 (#1669): as the rows below name a gate — the short id while the name is
+            // not read, and the short id beside a name two gates share.
+            const name = nameOf(gatekeeperNames, id);
+            return name === null ? shortId(id) : withSameNameId(name, id, gateSame);
+          }}
           matched={matched.length}
         />
         {matched.length === 0 ? (
@@ -981,11 +987,17 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
                   selected={row === selected}
                   onSelect={() => onSelectItem(key)}
                 >
+                  {/* The mode chip keeps the first line's right edge; a long name or gate label
+                      wraps inside its own half instead of pushing the chip under it. */}
                   <span
-                    className="row-wrap"
-                    style={{ justifyContent: 'space-between', minWidth: 0 }}
+                    className="row"
+                    style={{
+                      justifyContent: 'space-between',
+                      alignItems: 'flex-start',
+                      minWidth: 0,
+                    }}
                   >
-                    <span className="row-wrap" style={{ minWidth: 0 }}>
+                    <span className="row-wrap grow">
                       <StatusChip machine="publishable" status={row.status} size="s" />
                       <span className="mono wrap-anywhere" title={actionKindRaw(row.name)}>
                         {actionKindTagText(row.name)}

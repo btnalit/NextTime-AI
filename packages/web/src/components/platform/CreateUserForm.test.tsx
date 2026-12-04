@@ -115,6 +115,25 @@ describe('CreateUserForm', () => {
     expect(texts.length).toBe(5);
   });
 
+  it('legacy 1023 (#1661): a default workspace sharing its name with another says which option it is', async () => {
+    renderForm({
+      list_workspaces: () => ({
+        items: [
+          workspace(),
+          workspace({ id: 'ws-uuid-2', name: 'Acme 团队', isDefault: false }),
+          workspace({ id: 'ws-uuid-3', name: 'Beta', isDefault: false }),
+        ],
+      }),
+    });
+    const hint = await screen.findByText(/^默认工作区：Acme 团队 · /);
+    const picker = document.getElementById('cu-workspace') as HTMLSelectElement;
+    const named = [...picker.options].map((option) => option.textContent ?? '');
+    // The hint names the default exactly as its option does, short id included; a unique name
+    // stays bare.
+    expect(named).toContain(hint.textContent?.replace('默认工作区：', ''));
+    expect(named).toContain('Beta');
+  });
+
   it('#1476 follow-up: a display name past 128 characters says how far over it is and keeps Create disabled', () => {
     renderForm();
     fireEvent.change(screen.getByLabelText(/登录名/), { target: { value: 'carol' } });

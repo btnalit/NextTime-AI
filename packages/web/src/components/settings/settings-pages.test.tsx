@@ -172,6 +172,9 @@ describe('设置 · 外观', () => {
 
   it('holds the theme and the interface language', () => {
     render(<SettingsAppearancePage />);
+    // Legacy 1023: the section is named for what it holds, not 「外观」 a second time.
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('外观');
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('主题与语言');
     expect(screen.getByRole('radiogroup', { name: '主题' })).toBeTruthy();
     expect(screen.getByRole('tablist', { name: '界面语言' })).toBeTruthy();
   });
