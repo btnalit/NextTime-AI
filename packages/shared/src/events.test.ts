@@ -3,7 +3,7 @@ import { PLATFORM_EVENT_NAMES, PlatformEventNameSchema, PlatformEventSchema } fr
 import type { PlatformEvent } from './events.js';
 
 describe('PLATFORM_EVENT_NAMES', () => {
-  it('lists the canonical domain events from design doc §7.10 (S2.7 adds WorkerRunUpdated, S2.13 adds ConnectionRequested, S11 GO2 adds GoalRunUpdated and StepRunUpdated, legacy 701 adds GatekeeperAddressChanged)', () => {
+  it('lists the canonical domain events from design doc §7.10 (S2.7 adds WorkerRunUpdated, S2.13 adds ConnectionRequested, S11 GO2 adds GoalRunUpdated and StepRunUpdated, legacy 701 adds GatekeeperAddressChanged, C-006 TR3 adds TriggerUpdated)', () => {
     expect(PLATFORM_EVENT_NAMES).toEqual([
       'TurnStarted',
       'TurnCompleted',
@@ -19,6 +19,7 @@ describe('PLATFORM_EVENT_NAMES', () => {
       'BudgetWarning',
       'GoalRunUpdated',
       'StepRunUpdated',
+      'TriggerUpdated',
     ]);
   });
 
@@ -97,6 +98,14 @@ const SAMPLE_EVENTS: PlatformEvent[] = [
     goalRunId: 'g1',
     stepRunId: 's1',
     status: 'ready',
+  },
+  {
+    type: 'TriggerUpdated',
+    workspaceId: 'ws1',
+    triggerId: 't1',
+    triggerRunId: 'r1',
+    notice: 'auto_paused',
+    pauseReason: 'consecutive_failures',
   },
   {
     type: 'chat.message',
@@ -253,9 +262,9 @@ describe('PlatformEventSchema', () => {
     }
   });
 
-  it('covers all twenty-three variants (14 domain + 9 chat/ws)', () => {
+  it('covers all twenty-four variants (15 domain + 9 chat/ws)', () => {
     const seenTypes = new Set(SAMPLE_EVENTS.map((e) => e.type));
-    expect(seenTypes.size).toBe(23);
+    expect(seenTypes.size).toBe(24);
   });
 
   it('rejects an event with an unknown discriminant', () => {

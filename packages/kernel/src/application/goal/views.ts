@@ -146,10 +146,17 @@ export interface GoalRunSummary {
   readonly goal: GoalRunRow;
   readonly usage: GoalRunUsageView;
   readonly stepCounts: Readonly<Record<StepRunStatus, number>>;
+  /** C-006 TR3: the scheduled task that started it, named as it is now — `null` for a run no
+   *  Trigger started. */
+  readonly fromTrigger: {
+    readonly triggerId: string;
+    readonly triggerName: string;
+    readonly triggerRunId: string;
+  } | null;
 }
 
 /** {@link GoalRunSummary} of each of `goals`, in their order — three queries, whatever their
- *  number. */
+ *  number (four when a Trigger started one of them). */
 export async function summarizeGoalRuns(
   client: PoolClient,
   workspaceId: string,
@@ -179,6 +186,11 @@ export async function summarizeGoalRuns(
     own[row.status] = row.count;
     counts.set(row.goal_run_id, own);
   }
+  const triggerNames = await readTriggerNames(
+    client,
+    workspaceId,
+    goals.flatMap((goal) => (goal.fromTrigger ? [goal.fromTrigger.triggerId] : [])),
+  );
   return goals.map((goal) => ({
     goal,
     usage: {
@@ -190,7 +202,33 @@ export async function summarizeGoalRuns(
       plannerRounds: usage.get(goal.id)?.plannerRounds ?? 0,
     },
     stepCounts: counts.get(goal.id) ?? emptyStepCounts(),
+    fromTrigger: goal.fromTrigger
+      ? {
+          triggerId: goal.fromTrigger.triggerId,
+          // Every Trigger that ever started a run has a revision in force (goal/0021).
+          triggerName: triggerNames.get(goal.fromTrigger.triggerId) ?? '',
+          triggerRunId: goal.fromTrigger.triggerRunId,
+        }
+      : null,
   }));
+}
+
+/** Each Trigger's name as it reads now: its revision in force's (goal/0021). */
+async function readTriggerNames(
+  client: PoolClient,
+  workspaceId: string,
+  triggerIds: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  if (triggerIds.length === 0) return new Map();
+  const result = await client.query<{ id: string; name: string }>(
+    `select t.id, r.name
+       from triggers t
+       join trigger_revisions r
+         on r.workspace_id = t.workspace_id and r.trigger_id = t.id and r.revision = t.revision
+      where t.workspace_id = $1 and t.id = any($2::uuid[])`,
+    [workspaceId, [...new Set(triggerIds)]],
+  );
+  return new Map(result.rows.map((row) => [row.id, row.name]));
 }
 
 function emptyStepCounts(): Record<StepRunStatus, number> {

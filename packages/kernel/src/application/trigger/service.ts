@@ -123,11 +123,11 @@ function assertRoleFor(actor: TriggerActor, action: { readonly kind: string }): 
   }
 }
 
-async function platformSettings(client: PoolClient): Promise<PlatformSettings> {
+export async function platformSettings(client: PoolClient): Promise<PlatformSettings> {
   return (await readPlatformSettings(client)).settings;
 }
 
-function assertTriggersEnabled(settings: PlatformSettings): void {
+export function assertTriggersEnabled(settings: PlatformSettings): void {
   if (!settings.triggersEnabled) {
     throw new TriggerError(
       'triggers_disabled',
@@ -227,7 +227,7 @@ function firstRunAfter(schedule: TriggerSchedule, now: Date): Date {
 }
 
 /** The Trigger `actor` acts on, locked — not found unless they may read it. */
-async function lockVisible(
+export async function lockVisible(
   client: PoolClient,
   workspaceId: string,
   actor: TriggerActor,
@@ -242,7 +242,7 @@ async function lockVisible(
   return trigger;
 }
 
-function assertCreator(actor: TriggerActor, trigger: TriggerRow, doing: string): void {
+export function assertCreator(actor: TriggerActor, trigger: TriggerRow, doing: string): void {
   if (trigger.createdBy !== actor.principalId) {
     throw new TriggerError('forbidden', `only its creator ${doing} a scheduled task`);
   }
@@ -257,7 +257,7 @@ function assertCreatorOrOwner(actor: TriggerActor, trigger: TriggerRow, doing: s
   }
 }
 
-function illegal(trigger: TriggerRow, doing: string): TriggerError {
+export function illegal(trigger: TriggerRow, doing: string): TriggerError {
   return new TriggerError(
     'illegal_transition',
     `scheduled task ${trigger.id} is ${trigger.status}; it cannot be ${doing}`,

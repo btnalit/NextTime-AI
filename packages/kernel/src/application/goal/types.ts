@@ -62,6 +62,12 @@ export interface GoalRunRow {
   readonly nextTickAt: Date | null;
   /** Advances of this run that failed in a row (goal/0004, legacy 356); reset by one that commits. */
   readonly advanceFailures: number;
+  /** C-006 TR3 (goal/0022): the scheduled task that started this run, and its run that did —
+   *  `null` for a run no Trigger started. Written with the run, never changed. */
+  readonly fromTrigger: { readonly triggerId: string; readonly triggerRunId: string } | null;
+  /** C-006 TR3 (goal/0022): its steps only observe — each step's Handle carries no execute-class
+   *  capability (I-T3). Only a Trigger's run is; never changes. */
+  readonly readOnly: boolean;
 }
 
 /** What a revision decided about one step it removes (goal/0004 `plan_revisions.removals`) — the
@@ -123,7 +129,8 @@ export const GOAL_RUN_ROW_COLUMNS =
   'outcome, outcome_basis, outcome_decision_id, on_behalf_of, originated_in_turn_id, statement, ' +
   'current_revision, ' +
   'budget_max_tokens, budget_max_steps, budget_max_revisions, budget_max_wall_clock_seconds, ' +
-  'created_at, updated_at, confirmed_at, ended_at, next_tick_at, advance_failures';
+  'created_at, updated_at, confirmed_at, ended_at, next_tick_at, advance_failures, ' +
+  'trigger_id, trigger_run_id, read_only';
 
 export interface GoalRunDbRow {
   workspace_id: string;
@@ -150,6 +157,9 @@ export interface GoalRunDbRow {
   ended_at: Date | null;
   next_tick_at: Date | null;
   advance_failures: number;
+  trigger_id: string | null;
+  trigger_run_id: string | null;
+  read_only: boolean;
 }
 
 export function mapGoalRunRow(row: GoalRunDbRow): GoalRunRow {
@@ -181,6 +191,11 @@ export function mapGoalRunRow(row: GoalRunDbRow): GoalRunRow {
     endedAt: row.ended_at,
     nextTickAt: row.next_tick_at,
     advanceFailures: row.advance_failures,
+    fromTrigger:
+      row.trigger_id !== null && row.trigger_run_id !== null
+        ? { triggerId: row.trigger_id, triggerRunId: row.trigger_run_id }
+        : null,
+    readOnly: row.read_only,
   };
 }
 

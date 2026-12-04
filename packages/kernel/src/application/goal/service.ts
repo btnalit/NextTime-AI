@@ -146,6 +146,14 @@ export interface CreateGoalRunInput {
   /** S11 GO8a: the model catalog a step's WorkerSpec model is checked against (`validatePlan`'s
    *  sources); none: not checked. */
   readonly modelCatalog?: PlanReferenceSources['modelCatalog'];
+  /** C-006 TR3: the scheduled task and the run of it that start this goal, and whether its steps
+   *  only observe (the revision's `readOnly`) — `application/trigger/fire.ts` only; goal/0022 holds
+   *  the three to the run that names this goal. */
+  readonly fromTrigger?: {
+    readonly triggerId: string;
+    readonly triggerRunId: string;
+    readonly readOnly: boolean;
+  };
 }
 
 export interface CreatedGoalRun {
@@ -383,8 +391,9 @@ async function insertGoalRun(
   const goal = await client.query<{ id: string }>(
     `insert into goal_runs (
        workspace_id, on_behalf_of, originated_in_turn_id, statement, budget_max_tokens,
-       budget_max_steps, budget_max_revisions, budget_max_wall_clock_seconds, idempotency_key
-     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       budget_max_steps, budget_max_revisions, budget_max_wall_clock_seconds, idempotency_key,
+       trigger_id, trigger_run_id, read_only
+     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      returning id`,
     [
       workspaceId,
@@ -396,6 +405,9 @@ async function insertGoalRun(
       input.budget.maxRevisions,
       input.budget.maxWallClockSeconds,
       input.idempotencyKey ?? null,
+      input.fromTrigger?.triggerId ?? null,
+      input.fromTrigger?.triggerRunId ?? null,
+      input.fromTrigger?.readOnly ?? false,
     ],
   );
   const goalRunId = goal.rows[0]?.id;

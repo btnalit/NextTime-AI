@@ -242,6 +242,10 @@ export const AUDIT_LIFECYCLE_ACTIONS = [
   'trigger.release_hold',
   'trigger.resume',
   'trigger.delete',
+  // C-006 TR3: what the platform writes of a scheduled task's runs (`application/trigger/fire.ts`).
+  'trigger.missed',
+  'trigger.auto_pause',
+  'trigger.end',
   // S11 GO8b: a person approving one trial of a step's draft Skills (`trial-approvals.ts`).
   'step_trial.approve',
   // S11 GO9a: the goal planner — the requester's leave, its rounds, what it proposed

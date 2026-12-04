@@ -1,0 +1,1199 @@
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  type OutputSchema,
+  type PlatformEvent,
+  type PrincipalKind,
+  type ProcedureStep,
+  type Role,
+  type TriggerRunWire,
+  TriggerRunWireSchema,
+  type TriggerWire,
+  TriggerWireSchema,
+} from '@nexttime/shared';
+import type { Pool, PoolClient } from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runMigrations } from '../../adapters/db/migrate.js';
+import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import type {
+  TaskSpawnInput,
+  TaskSpawnOutcome,
+  TaskSupervisorClientPort,
+  TaskSupervisorStatus,
+} from '../../adapters/supervisor-client/index.js';
+import { requestAction } from '../../governance/approval/index.js';
+import { generateEphemeralHandleKeyPair } from '../../governance/capability/index.js';
+import { registerGatekeeper } from '../../governance/gatekeepers/index.js';
+import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
+import { startActivity } from '../../substrate/epistemic/index.js';
+import type { DomainEvent } from '../../substrate/outbox/index.js';
+import { subscribeToPrincipalPushEvents } from '../chat/index.js';
+import { withAdminClient } from '../gateway/auth.js';
+import { dispatchCapability } from '../gateway/dispatch.js';
+import type { ResolvedCaller } from '../gateway/resolve-caller.js';
+import { advanceGoalRun, getGoalRun } from '../goal/index.js';
+import type { GoalRunRow } from '../goal/types.js';
+import { listNotifications, registerTriggerUpdatedConsumer } from '../linkage/index.js';
+import type { OutboxDeliveryMeta } from '../outbox/index.js';
+import {
+  type PlatformSettings,
+  readPlatformSettings,
+  updatePlatformSettings,
+} from '../platform/index.js';
+import { RunConfigSnapshotSchema } from '../task/index.js';
+import {
+  deprecateProcedure,
+  deprecateWorkerDefinition,
+  procedureDraftDigest,
+  proposeProcedure,
+  proposeWorkerDefinition,
+  publishWorkerDefinition,
+} from '../worker/index.js';
+import {
+  CATCH_UP_GRACE_MS,
+  type TriggerPushes,
+  claimDueTriggers,
+  dueTimes,
+  fireDueTrigger,
+  publishTriggerPushes,
+  runTriggerTick,
+  settleTriggerGoal,
+} from './index.js';
+
+/**
+ * Integration tests (real Postgres; auto-skip without DATABASE_URL) for C-006 TR3: what makes a
+ * scheduled task (Trigger) run — a scheduled run when it comes due (`fireDueTrigger`, the timer's
+ * tick), a run by hand (`run_trigger_now`), and what the end of a run's goal changes on its Trigger
+ * (`settleTriggerGoal`). Each scheduled time runs once (I-T6); a kernel down across times records
+ * them missed and runs once to catch up (I-T7); the checks before a run (§5.8) skip it in order,
+ * the two that would skip it at every later time pausing it; a run's goal is confirmed by the
+ * revision in force (I-T4), written as the Trigger (I-T9), read-only when the revision is (I-T3);
+ * failures in a row, read from the runs, pause it at its limit; the creator hears of a pause, a
+ * failed start and the first of a row of skips (linkage 0005), never of a run by hand.
+ *
+ * The scheduled runs are made at an instant the test names (`FireOptions.now`), so no test waits
+ * for a clock. The platform settings are one global row: this file turns scheduled tasks on for
+ * its run and puts them back after.
+ */
+
+const DATABASE_URL = process.env.DATABASE_URL;
+const KERNEL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const MIGRATIONS_DIR = path.join(KERNEL_ROOT, 'migrations');
+
+const BUDGET = { maxTokens: 100_000, maxSteps: 10, maxRevisions: 2, maxWallClockSeconds: 3600 };
+const NIGHTLY = { kind: 'cron', expression: '0 3 * * *', timezone: 'UTC' } as const;
+const DAY_MS = 86_400_000;
+const NAME = 'Nightly site check';
+
+const SITE: OutputSchema = {
+  type: 'object',
+  properties: { site: { type: 'string', minLength: 1 } },
+  required: ['site'],
+};
+
+type TriggerUpdatedEvent = Extract<DomainEvent, { type: 'TriggerUpdated' }>;
+
+class FakeTaskSupervisorClient implements TaskSupervisorClientPort {
+  readonly spawnCalls: TaskSpawnInput[] = [];
+  private readonly statuses = new Map<string, TaskSupervisorStatus>();
+
+  async spawn(input: TaskSpawnInput): Promise<TaskSpawnOutcome> {
+    this.spawnCalls.push(input);
+    const containerId = `container-${input.workerRunId}`;
+    this.statuses.set(input.workerRunId, {
+      workerRunId: input.workerRunId,
+      status: 'running',
+      exitCode: undefined,
+      containerId,
+      ip: '198.51.100.40',
+      startedAt: new Date().toISOString(),
+      finishedAt: undefined,
+      reason: undefined,
+    });
+    return { containerId, ip: '198.51.100.40' };
+  }
+
+  async terminate(workerRunId: string): Promise<boolean> {
+    return this.statuses.delete(workerRunId);
+  }
+
+  async status(workerRunId: string): Promise<TaskSupervisorStatus | undefined> {
+    return this.statuses.get(workerRunId);
+  }
+}
+
+function humanCaller(
+  workspaceId: string,
+  principalId: string,
+  role: Role,
+  kind: PrincipalKind = 'human',
+): ResolvedCaller {
+  return {
+    channel: 'human',
+    principal: { workspaceId, id: principalId, kind, role, displayName: null },
+    session: {
+      workspaceId,
+      id: randomUUID(),
+      principalId,
+      kind: 'web',
+      onBehalfOf: principalId,
+      status: 'active',
+      createdAt: new Date(),
+      expiresAt: null,
+    },
+  };
+}
+
+/** What the HTTP transport answers for the call's refusal (it must refuse). */
+async function refusal(call: Promise<unknown>) {
+  let thrown: unknown;
+  try {
+    await call;
+  } catch (err) {
+    thrown = err;
+  }
+  if (thrown === undefined) throw new Error('expected the call to be refused');
+  return mapCapabilityError(thrown);
+}
+
+interface RunRow {
+  readonly id: string;
+  readonly revision: number;
+  readonly cause: string;
+  readonly scheduled_for: Date;
+  readonly outcome: string;
+  readonly skip_reason: string | null;
+  readonly failure: string | null;
+  readonly goal_run_id: string | null;
+}
+
+interface TriggerDbRow {
+  readonly status: string;
+  readonly pause_reason: string | null;
+  readonly paused_by: string | null;
+  readonly next_run_at: Date | null;
+  readonly consecutive_failures: number;
+  readonly ended_at: Date | null;
+}
+
+describe.runIf(DATABASE_URL !== undefined)(
+  'scheduled tasks — C-006 TR3 runs (integration, real Postgres)',
+  () => {
+    let pool: Pool;
+    let workspaceId: string;
+    let privateKey: Awaited<ReturnType<typeof generateEphemeralHandleKeyPair>>['privateKey'];
+    const supervisor = new FakeTaskSupervisorClient();
+    const ids = {
+      owner: randomUUID(),
+      alice: randomUUID(), // builder: the creator in most cases
+      bob: randomUUID(), // builder
+    };
+    const roles: Record<keyof typeof ids, Role> = {
+      owner: 'owner',
+      alice: 'builder',
+      bob: 'builder',
+    };
+    let worker: { definitionId: string; version: number };
+    let procedure: { procedureId: string; version: number };
+    let keptSettings: PlatformSettings;
+
+    const admin = <T>(fn: (client: PoolClient) => Promise<T>) =>
+      withWorkspace(pool, { workspaceId, principalId: ids.owner }, fn, { skipRoleSwitch: true });
+    const rows = <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+      admin(async (client) => (await client.query(sql, [...params])).rows as T[]);
+
+    const call = (
+      who: string,
+      role: Role,
+      name: string,
+      params: Record<string, unknown>,
+    ): Promise<unknown> =>
+      dispatchCapability({ pool }, humanCaller(workspaceId, who, role), name, params);
+    const as = (who: keyof typeof ids, name: string, params: Record<string, unknown>) =>
+      call(ids[who], roles[who], name, params);
+
+    const setPlatform = (patch: Partial<PlatformSettings>) =>
+      withAdminClient(pool, (client) => updatePlatformSettings(client, patch, null));
+
+    const setDailyCap = (usd: number | null) =>
+      admin(async (client) => {
+        await client.query(
+          "delete from quotas where workspace_id = $1 and key = 'task.daily_cost_budget_usd'",
+          [workspaceId],
+        );
+        await client.query(
+          `insert into quotas (workspace_id, key, value, updated_by)
+           values ($1, 'task.daily_cost_budget_usd', $2::jsonb, $3)`,
+          [workspaceId, JSON.stringify(usd), ids.owner],
+        );
+      });
+
+    async function newPrincipal(role: Role): Promise<string> {
+      const id = randomUUID();
+      await admin((client) =>
+        client.query(
+          `insert into principals (workspace_id, id, kind, role, display_name)
+           values ($1, $2, 'human', $3, $4)`,
+          [workspaceId, id, role, `p-${id.slice(0, 8)}`],
+        ),
+      );
+      return id;
+    }
+
+    async function publishWorker(
+      definition: Record<string, unknown>,
+    ): Promise<{ definitionId: string; version: number }> {
+      const proposed = await withWorkspace(
+        pool,
+        { workspaceId, principalId: ids.owner },
+        (client) =>
+          proposeWorkerDefinition(client, workspaceId, ids.owner, {
+            origin: 'human',
+            kind: 'worker',
+            definition,
+          }),
+      );
+      await withWorkspace(pool, { workspaceId, principalId: ids.owner }, (client) =>
+        publishWorkerDefinition(client, workspaceId, ids.owner, {
+          definitionId: proposed.id,
+          version: proposed.version,
+        }),
+      );
+      return { definitionId: proposed.id, version: proposed.version };
+    }
+
+    /** A published Procedure with one worker step, its `site` parameter bound into the input. */
+    async function publishedProcedure(
+      stepWorker: { definitionId: string; version: number } = worker,
+    ): Promise<{ procedureId: string; version: number }> {
+      const row = await withWorkspace(pool, { workspaceId, principalId: ids.owner }, (client) =>
+        proposeProcedure(client, workspaceId, ids.owner, {
+          origin: 'human',
+          name: `check-${randomUUID().slice(0, 8)}`,
+          description: 'Check a site.',
+          steps: [
+            {
+              kind: 'worker',
+              ...stepWorker,
+              key: 'check',
+              input: { mode: 'read' },
+              bindings: [{ to: 'target.site', from: '$params', path: 'site' }],
+            } as ProcedureStep,
+          ],
+          parameters: SITE,
+        }),
+      );
+      await as('owner', 'publish_procedure', {
+        procedureId: row.id,
+        version: row.version,
+        draftDigest: procedureDraftDigest(row),
+        credentialsReviewed: true,
+      });
+      return { procedureId: row.id, version: row.version };
+    }
+
+    const definition = (fields: Record<string, unknown> = {}) => ({
+      name: NAME,
+      schedule: NIGHTLY,
+      action: { kind: 'procedure', ...procedure, parameters: { site: 'main' } },
+      budget: BUDGET,
+      ...fields,
+    });
+
+    /** A Trigger made active by `creator` (alice unless named). */
+    const create = async (
+      fields: Record<string, unknown> = {},
+      creator: { readonly id: string; readonly role: Role } = { id: ids.alice, role: 'builder' },
+    ): Promise<TriggerWire> =>
+      TriggerWireSchema.parse(
+        await call(creator.id, creator.role, 'create_trigger', definition(fields)),
+      );
+
+    const firstTime = (trigger: TriggerWire): Date => {
+      if (trigger.nextRunAt === null) throw new Error(`${trigger.id} has no next time`);
+      return new Date(trigger.nextRunAt);
+    };
+    const later = (time: Date, ms: number) => new Date(time.getTime() + ms);
+
+    const fire = (trigger: TriggerWire, now: Date): Promise<TriggerPushes | null> =>
+      fireDueTrigger(
+        { pool },
+        { workspaceId, triggerId: trigger.id, createdBy: trigger.createdBy },
+        { now },
+      );
+
+    const runsOf = (triggerId: string) =>
+      rows<RunRow>(
+        `select id, revision, cause, scheduled_for, outcome, skip_reason, failure, goal_run_id
+           from trigger_runs where workspace_id = $1 and trigger_id = $2
+          order by scheduled_for, fired_at, id`,
+        [workspaceId, triggerId],
+      );
+    const lastRunOf = async (triggerId: string): Promise<RunRow> => {
+      const all = await runsOf(triggerId);
+      const last = all[all.length - 1];
+      if (!last) throw new Error(`${triggerId} has no run`);
+      return last;
+    };
+    const rowOf = async (triggerId: string): Promise<TriggerDbRow> => {
+      const [row] = await rows<TriggerDbRow>(
+        `select status, pause_reason, paused_by, next_run_at, consecutive_failures, ended_at
+           from triggers where workspace_id = $1 and id = $2`,
+        [workspaceId, triggerId],
+      );
+      if (!row) throw new Error(`no trigger ${triggerId}`);
+      return row;
+    };
+    const goalOf = async (goalRunId: string | null): Promise<GoalRunRow> => {
+      if (goalRunId === null) throw new Error('the run started no goal');
+      const goal = await admin((client) => getGoalRun(client, workspaceId, goalRunId));
+      if (!goal) throw new Error(`no goal run ${goalRunId}`);
+      return goal;
+    };
+    const goalsOf = async (triggerId: string) =>
+      (
+        await rows<{ count: number }>(
+          'select count(*)::int as count from goal_runs where workspace_id = $1 and trigger_id = $2',
+          [workspaceId, triggerId],
+        )
+      )[0]?.count ?? 0;
+
+    /** The goal advancer's own end of a goal, set on the row by hand (the replica role skips the
+     *  status guard), as goal-consumer.integration does. */
+    const endGoal = (goalRunId: string | null, status: 'failed' | 'completed') =>
+      admin(async (client) => {
+        if (goalRunId === null) throw new Error('the run started no goal');
+        await client.query('set local session_replication_role = replica');
+        await client.query(
+          `update goal_runs
+              set status = $3, ended_at = now(), next_tick_at = null, pause_reason = null,
+                  outcome = case when $3 = 'completed' then 'achieved' end,
+                  outcome_basis = case when $3 = 'completed' then 'verified_by_check' end
+            where workspace_id = $1 and id = $2`,
+          [workspaceId, goalRunId, status],
+        );
+      });
+
+    const auditOf = (resourceId: string, action?: string) =>
+      rows<{
+        action: string;
+        actor_principal_id: string;
+        acting_through: string | null;
+        payload: Record<string, unknown>;
+      }>(
+        `select action, actor_principal_id, acting_through, payload from audit_records
+          where workspace_id = $1 and resource_id = $2 ${action ? 'and action = $3' : ''}
+          order by created_at, id`,
+        action ? [workspaceId, resourceId, action] : [workspaceId, resourceId],
+      );
+
+    // The `TriggerUpdated` consumer, fed the outbox rows by hand.
+    let triggerConsumer:
+      | ((event: TriggerUpdatedEvent, meta: OutboxDeliveryMeta) => Promise<void> | void)
+      | undefined;
+    const deliver = async (triggerId: string) => {
+      const events = await rows<{ id: string; payload: TriggerUpdatedEvent }>(
+        `select id, payload from outbox
+          where workspace_id = $1 and event_type = 'TriggerUpdated' and payload->>'triggerId' = $2
+          order by id`,
+        [workspaceId, triggerId],
+      );
+      for (const event of events) {
+        await triggerConsumer?.(event.payload, { outboxId: String(event.id), workspaceId });
+      }
+      return events.map((event) => event.payload.notice);
+    };
+    const notesOf = async (recipientId: string, triggerId: string) =>
+      (
+        await withWorkspace(pool, { workspaceId, principalId: recipientId }, (client) =>
+          listNotifications(client, workspaceId, recipientId, {}),
+        )
+      ).items
+        .filter((row) => row.subjectId === triggerId)
+        .map((row) => ({ kind: row.kind, subjectType: row.subjectType, data: row.data }));
+
+    /** Every push to `who` while `fn` runs. */
+    async function pushedTo<T>(
+      who: string,
+      fn: () => Promise<T>,
+    ): Promise<{ result: T; triggers: TriggerWire[]; runs: TriggerRunWire[] }> {
+      const triggers: TriggerWire[] = [];
+      const runs: TriggerRunWire[] = [];
+      const unsubscribe = subscribeToPrincipalPushEvents(who, (event: PlatformEvent) => {
+        if (event.type === 'trigger.updated') triggers.push(event.trigger);
+        if (event.type === 'trigger.run') runs.push(event.run);
+      });
+      try {
+        return { result: await fn(), triggers, runs };
+      } finally {
+        unsubscribe();
+      }
+    }
+
+    beforeAll(async () => {
+      pool = createPool();
+      await runMigrations(pool, MIGRATIONS_DIR);
+      privateKey = (await generateEphemeralHandleKeyPair()).privateKey;
+      workspaceId = randomUUID();
+      await withWorkspace(
+        pool,
+        { workspaceId, principalId: ids.owner },
+        async (client) => {
+          await client.query('insert into workspaces (id, name) values ($1, $2)', [
+            workspaceId,
+            'tr3-trigger-runs',
+          ]);
+          for (const who of Object.keys(ids) as (keyof typeof ids)[]) {
+            await client.query(
+              `insert into principals (workspace_id, id, kind, role, display_name)
+               values ($1, $2, 'human', $3, $4)`,
+              [workspaceId, ids[who], roles[who], who],
+            );
+          }
+        },
+        { skipRoleSwitch: true },
+      );
+      worker = await publishWorker({ systemPrompt: 'You check a site.' });
+      procedure = await publishedProcedure();
+      await setDailyCap(10);
+      keptSettings = (await withAdminClient(pool, readPlatformSettings)).settings;
+      await setPlatform({ triggersEnabled: true, triggerActiveLimitPerPerson: 100 });
+      registerTriggerUpdatedConsumer(
+        {
+          subscribe: (_type, consumer) => {
+            triggerConsumer = consumer;
+            return () => {
+              triggerConsumer = undefined;
+            };
+          },
+        },
+        { pool },
+      );
+    });
+
+    afterAll(async () => {
+      // One global row on the shared test database: never leave it changed for the next file.
+      await setPlatform({
+        triggersEnabled: keptSettings.triggersEnabled,
+        triggerActiveLimitPerPerson: keptSettings.triggerActiveLimitPerPerson,
+      });
+      // Nothing this file started is left for a later file's goal advancer.
+      await admin(async (client) => {
+        await client.query('set local session_replication_role = replica');
+        await client.query(
+          `update goal_runs set status = 'cancelled', pause_reason = null, paused_by = null,
+                  paused_by_authority = null, ended_at = now(), next_tick_at = null
+            where workspace_id = $1 and status not in ('completed', 'cancelled', 'failed')`,
+          [workspaceId],
+        );
+        await client.query(
+          `update triggers set status = 'paused', pause_reason = 'requested',
+                  paused_by = created_by, paused_by_authority = 'creator', next_run_at = null
+            where workspace_id = $1 and status = 'active'`,
+          [workspaceId],
+        );
+      });
+      await pool.end();
+    });
+
+    describe('dueTimes', () => {
+      it('the latest time due runs, the ones before it are missed, and the next is after now', () => {
+        const first = new Date('2026-12-01T03:00:00.000Z');
+        const onTime = dueTimes(NIGHTLY, first, later(first, 1000));
+        expect(onTime).toMatchObject({ at: first, missed: [], missedTotal: 0 });
+        expect(onTime.next).toEqual(later(first, DAY_MS));
+
+        const down = dueTimes(NIGHTLY, first, later(first, 3 * DAY_MS + 3_600_000));
+        expect(down.at).toEqual(later(first, 3 * DAY_MS));
+        expect(down.missed).toEqual([first, later(first, DAY_MS), later(first, 2 * DAY_MS)]);
+        expect(down).toMatchObject({ missedTotal: 3, missedCountAtLeast: false });
+        expect(down.next).toEqual(later(first, 4 * DAY_MS));
+      });
+
+      it('records at most 100 missed times, the latest ones, and counts the rest', () => {
+        const first = new Date('2026-01-01T03:00:00.000Z');
+        const down = dueTimes(NIGHTLY, first, later(first, 300 * DAY_MS + 60_000));
+        expect(down.missedTotal).toBe(300);
+        expect(down.missed).toHaveLength(100);
+        expect(down.missed[99]).toEqual(later(first, 299 * DAY_MS));
+        expect(down.at).toEqual(later(first, 300 * DAY_MS));
+      });
+
+      it('a frequent schedule down for long: the latest time from the last day, the count a floor', () => {
+        const every15 = { kind: 'cron', expression: '*/15 * * * *', timezone: 'UTC' } as const;
+        const first = new Date('2026-01-01T00:00:00.000Z');
+        const now = new Date('2026-06-01T10:07:00.000Z');
+        const down = dueTimes(every15, first, now);
+        expect(down.at).toEqual(new Date('2026-06-01T10:00:00.000Z'));
+        expect(down.next).toEqual(new Date('2026-06-01T10:15:00.000Z'));
+        expect(down.missedCountAtLeast).toBe(true);
+        expect(down.missedTotal).toBeGreaterThan(4999);
+        expect(down.missed).toHaveLength(100);
+      });
+
+      it('a once schedule has nothing after it', () => {
+        const at = new Date('2026-12-24T01:00:00.000Z');
+        const once = { kind: 'once', at: at.toISOString(), timezone: 'UTC' } as const;
+        expect(dueTimes(once, at, later(at, 10))).toMatchObject({ at, missed: [], next: null });
+      });
+    });
+
+    describe('a scheduled run', () => {
+      it('starts and confirms the goal its revision stands for, written as the Trigger, and moves to the next time — pushed to the creator', async () => {
+        const made = await create();
+        const at = firstTime(made);
+        const { result, triggers, runs } = await pushedTo(ids.alice, async () => {
+          const pushes = await fire(made, at);
+          publishTriggerPushes(pushes);
+          return pushes;
+        });
+        expect(result).not.toBeNull();
+
+        const [run, ...more] = await runsOf(made.id);
+        expect(more).toEqual([]);
+        expect(run).toMatchObject({
+          revision: 1,
+          cause: 'schedule',
+          scheduled_for: at,
+          outcome: 'started',
+          skip_reason: null,
+          failure: null,
+        });
+        const goal = await goalOf(run?.goal_run_id ?? null);
+        expect(goal).toMatchObject({
+          status: 'running',
+          onBehalfOf: ids.alice,
+          statement: NAME,
+          fromTrigger: { triggerId: made.id, triggerRunId: run?.id },
+          readOnly: false,
+        });
+        expect(await rowOf(made.id)).toMatchObject({
+          status: 'active',
+          next_run_at: later(at, DAY_MS),
+          consecutive_failures: 0,
+        });
+
+        // I-T4, I-T9: the goal's every row is the Trigger's, naming it and the run — its
+        // confirmation by the creator included.
+        const goalAudit = await auditOf(goal.id);
+        expect(goalAudit.length).toBeGreaterThan(0);
+        expect(goalAudit.map((row) => row.action)).toEqual(
+          expect.arrayContaining(['goal_run.propose', 'goal_run.confirm']),
+        );
+        for (const row of goalAudit) {
+          expect(row).toMatchObject({
+            actor_principal_id: ids.alice,
+            acting_through: 'trigger',
+            payload: { fromTrigger: { triggerId: made.id, triggerRunId: run?.id } },
+          });
+        }
+        // A read names the Trigger as what the act came through.
+        const read = (await as('owner', 'audit_query', {
+          filter: { resourceId: goal.id, actingThrough: 'trigger' },
+        })) as { items: { actingThrough: string; actingName?: string | null }[] };
+        expect(read.items.length).toBe(goalAudit.length);
+        for (const item of read.items) {
+          expect(item).toMatchObject({ actingThrough: 'trigger', actingName: NAME });
+        }
+
+        expect(runs).toEqual([
+          expect.objectContaining({ id: run?.id, outcome: 'started', goalRunId: goal.id }),
+        ]);
+        expect(triggers).toEqual([
+          expect.objectContaining({ id: made.id, nextRunAt: later(at, DAY_MS).toISOString() }),
+        ]);
+        // A run that started is no notification.
+        expect(await deliver(made.id)).toEqual([]);
+      });
+
+      it('two timers reaching the same time run it once (I-T6)', async () => {
+        const made = await create();
+        const at = firstTime(made);
+        const results = await Promise.all([fire(made, at), fire(made, at), fire(made, at)]);
+        expect(results.filter((result) => result !== null)).toHaveLength(1);
+        expect(await runsOf(made.id)).toHaveLength(1);
+        expect(await goalsOf(made.id)).toBe(1);
+        // Not due any more at that time.
+        expect(await fire(made, at)).toBeNull();
+        expect(await runsOf(made.id)).toHaveLength(1);
+      });
+
+      it('nothing before its time, and nothing while scheduled tasks are turned off', async () => {
+        const made = await create();
+        const at = firstTime(made);
+        expect(await fire(made, later(at, -1000))).toBeNull();
+        await setPlatform({ triggersEnabled: false });
+        try {
+          expect(await fire(made, at)).toBeNull();
+        } finally {
+          await setPlatform({ triggersEnabled: true });
+        }
+        expect(await runsOf(made.id)).toEqual([]);
+      });
+
+      it('a kernel down across times: the times between recorded missed, one run to catch up (I-T7)', async () => {
+        const made = await create();
+        const first = firstTime(made);
+        await fire(made, later(first, 3 * DAY_MS + 3_600_000));
+        const runs = await runsOf(made.id);
+        expect(
+          runs.map((run) => [run.scheduled_for, run.cause, run.outcome, run.skip_reason]),
+        ).toEqual([
+          [first, 'schedule', 'skipped', 'missed'],
+          [later(first, DAY_MS), 'schedule', 'skipped', 'missed'],
+          [later(first, 2 * DAY_MS), 'schedule', 'skipped', 'missed'],
+          [later(first, 3 * DAY_MS), 'catch_up', 'started', null],
+        ]);
+        expect(await goalsOf(made.id)).toBe(1);
+        expect((await rowOf(made.id)).next_run_at).toEqual(later(first, 4 * DAY_MS));
+        expect(await auditOf(made.id, 'trigger.missed')).toEqual([
+          expect.objectContaining({
+            actor_principal_id: ids.alice,
+            acting_through: 'trigger',
+            payload: expect.objectContaining({
+              missed: 3,
+              recorded: 3,
+              firstMissedAt: first.toISOString(),
+              catchUpAt: later(first, 3 * DAY_MS).toISOString(),
+            }),
+          }),
+        ]);
+        // A missed time is no notification: the catch-up run tells.
+        expect(await deliver(made.id)).toEqual([]);
+      });
+
+      it(`late past ${CATCH_UP_GRACE_MS / 60_000} minutes with nothing missed: still a catch-up run`, async () => {
+        const onTime = await create();
+        await fire(onTime, later(firstTime(onTime), CATCH_UP_GRACE_MS));
+        expect((await lastRunOf(onTime.id)).cause).toBe('schedule');
+        const late = await create();
+        await fire(late, later(firstTime(late), CATCH_UP_GRACE_MS + 1000));
+        expect((await lastRunOf(late.id)).cause).toBe('catch_up');
+        expect(await runsOf(late.id)).toHaveLength(1);
+      });
+
+      it('a once schedule ends its Trigger after its run', async () => {
+        const at = new Date(Date.now() + 2 * 3_600_000);
+        at.setUTCSeconds(0, 0);
+        const made = await create({
+          schedule: { kind: 'once', at: at.toISOString(), timezone: 'UTC' },
+        });
+        expect(firstTime(made)).toEqual(at);
+        await fire(made, at);
+        expect(await lastRunOf(made.id)).toMatchObject({ outcome: 'started', cause: 'schedule' });
+        const ended = await rowOf(made.id);
+        expect(ended).toMatchObject({ status: 'ended', next_run_at: null });
+        expect(ended.ended_at).not.toBeNull();
+        expect(await auditOf(made.id, 'trigger.end')).toEqual([
+          expect.objectContaining({ acting_through: 'trigger', actor_principal_id: ids.alice }),
+        ]);
+      });
+    });
+
+    describe('the checks before a run (§5.8)', () => {
+      it('the previous run’s goal still going: skipped `overlap`, one notification for the row of them', async () => {
+        const made = await create();
+        const first = firstTime(made);
+        await fire(made, first);
+        await fire(made, later(first, DAY_MS));
+        await fire(made, later(first, 2 * DAY_MS));
+        const runs = await runsOf(made.id);
+        expect(runs.map((run) => [run.outcome, run.skip_reason])).toEqual([
+          ['started', null],
+          ['skipped', 'overlap'],
+          ['skipped', 'overlap'],
+        ]);
+        expect(await rowOf(made.id)).toMatchObject({
+          status: 'active',
+          next_run_at: later(first, 3 * DAY_MS),
+          consecutive_failures: 0,
+        });
+        expect(await deliver(made.id)).toEqual(['run_skipped']);
+        // Delivered again (a restarted kernel's consumer too): no second notification.
+        await deliver(made.id);
+        expect(await notesOf(ids.alice, made.id)).toEqual([
+          { kind: 'trigger_run_skipped', subjectType: 'trigger', data: { skipReason: 'overlap' } },
+        ]);
+
+        // The goal ended: the next time runs.
+        await endGoal(runs[0]?.goal_run_id ?? null, 'completed');
+        await fire(made, later(first, 3 * DAY_MS));
+        expect((await lastRunOf(made.id)).outcome).toBe('started');
+      });
+
+      it('the daily cost cap unset, or spent: skipped `daily_cap_unset` / `budget`', async () => {
+        const made = await create();
+        const first = firstTime(made);
+        try {
+          await setDailyCap(null);
+          await fire(made, first);
+          expect(await lastRunOf(made.id)).toMatchObject({
+            outcome: 'skipped',
+            skip_reason: 'daily_cap_unset',
+          });
+          await setDailyCap(0);
+          await fire(made, later(first, DAY_MS));
+          expect(await lastRunOf(made.id)).toMatchObject({
+            outcome: 'skipped',
+            skip_reason: 'budget',
+          });
+        } finally {
+          await setDailyCap(10);
+        }
+        expect(await goalsOf(made.id)).toBe(0);
+        expect((await rowOf(made.id)).status).toBe('active');
+        // Two rows of skips, each for its own reason: one notification each.
+        expect(await deliver(made.id)).toEqual(['run_skipped', 'run_skipped']);
+        expect((await notesOf(ids.alice, made.id)).map((note) => note.data)).toEqual([
+          { skipReason: 'budget' },
+          { skipReason: 'daily_cap_unset' },
+        ]);
+      });
+
+      it('the creator’s agents paused by an evaluation seal: skipped `agents_paused`', async () => {
+        const dana = await newPrincipal('builder');
+        const made = await create({}, { id: dana, role: 'builder' });
+        await admin((client) =>
+          client.query(
+            `insert into eval_seal_holds (workspace_id, principal_id, hits, places)
+             values ($1, $2, 5, '{"capabilityResult": 5, "capabilityError": 0, "workerStart": 0}')`,
+            [workspaceId, dana],
+          ),
+        );
+        await fire(made, firstTime(made));
+        expect(await lastRunOf(made.id)).toMatchObject({
+          outcome: 'skipped',
+          skip_reason: 'agents_paused',
+        });
+        expect((await rowOf(made.id)).status).toBe('active');
+      });
+
+      it('its creator no longer a builder: skipped `owner_ineligible`, and paused `owner_authority_lost` — one notification, the pause', async () => {
+        const erin = await newPrincipal('builder');
+        const made = await create({}, { id: erin, role: 'builder' });
+        await admin((client) =>
+          client.query(
+            "update principals set role = 'member' where workspace_id = $1 and id = $2",
+            [workspaceId, erin],
+          ),
+        );
+        const { triggers } = await pushedTo(erin, async () =>
+          publishTriggerPushes(await fire(made, firstTime(made))),
+        );
+        const run = await lastRunOf(made.id);
+        expect(run).toMatchObject({ outcome: 'skipped', skip_reason: 'owner_ineligible' });
+        expect(await rowOf(made.id)).toMatchObject({
+          status: 'paused',
+          pause_reason: 'owner_authority_lost',
+          paused_by: null,
+          next_run_at: null,
+        });
+        expect(triggers).toEqual([
+          expect.objectContaining({
+            status: 'paused',
+            pauseReason: 'owner_authority_lost',
+            pausedBy: null,
+          }),
+        ]);
+        expect(await auditOf(made.id, 'trigger.auto_pause')).toEqual([
+          expect.objectContaining({
+            actor_principal_id: erin,
+            acting_through: 'trigger',
+            payload: expect.objectContaining({
+              resultingStatus: 'paused',
+              pauseReason: 'owner_authority_lost',
+              consecutiveFailures: 0,
+              triggerRunId: run.id,
+              fromTrigger: { triggerId: made.id, triggerRunId: run.id },
+            }),
+          }),
+        ]);
+        expect(await deliver(made.id)).toEqual(['auto_paused']);
+        expect(await notesOf(erin, made.id)).toEqual([
+          {
+            kind: 'trigger_auto_paused',
+            subjectType: 'trigger',
+            data: { pauseReason: 'owner_authority_lost' },
+          },
+        ]);
+      });
+
+      it('its Procedure version no longer published: skipped `target_unpublished`, and paused `procedure_unpublished`', async () => {
+        const own = await publishedProcedure();
+        const made = await create({
+          action: { kind: 'procedure', ...own, parameters: { site: 'main' } },
+        });
+        await withWorkspace(pool, { workspaceId, principalId: ids.owner }, (client) =>
+          deprecateProcedure(client, workspaceId, own.procedureId),
+        );
+        await fire(made, firstTime(made));
+        expect(await lastRunOf(made.id)).toMatchObject({
+          outcome: 'skipped',
+          skip_reason: 'target_unpublished',
+        });
+        expect(await rowOf(made.id)).toMatchObject({
+          status: 'paused',
+          pause_reason: 'procedure_unpublished',
+        });
+        expect(await deliver(made.id)).toEqual(['auto_paused']);
+      });
+
+      it('its plan refused when it runs: failed `plan_refused`, no goal left — failures in a row pause it at its limit', async () => {
+        const ownWorker = await publishWorker({ systemPrompt: 'You check a site.' });
+        const own = await publishedProcedure(ownWorker);
+        const made = await create({
+          action: { kind: 'procedure', ...own, parameters: { site: 'main' } },
+          pauseAfterFailures: 2,
+        });
+        await withWorkspace(pool, { workspaceId, principalId: ids.owner }, (client) =>
+          deprecateWorkerDefinition(client, workspaceId, ownWorker),
+        );
+        const first = firstTime(made);
+        await fire(made, first);
+        expect(await lastRunOf(made.id)).toMatchObject({
+          outcome: 'failed',
+          failure: 'plan_refused',
+          goal_run_id: null,
+        });
+        expect(await goalsOf(made.id)).toBe(0);
+        expect(await rowOf(made.id)).toMatchObject({ status: 'active', consecutive_failures: 1 });
+        expect(await deliver(made.id)).toEqual(['run_failed']);
+
+        await fire(made, later(first, DAY_MS));
+        expect(await rowOf(made.id)).toMatchObject({
+          status: 'paused',
+          pause_reason: 'consecutive_failures',
+          consecutive_failures: 2,
+        });
+        // The pause says it; the second failed start is no notification of its own.
+        expect(await deliver(made.id)).toEqual(['run_failed', 'auto_paused']);
+        expect((await notesOf(ids.alice, made.id)).map((note) => [note.kind, note.data])).toEqual([
+          ['trigger_auto_paused', { pauseReason: 'consecutive_failures' }],
+          ['trigger_run_failed', { failure: 'plan_refused' }],
+        ]);
+      });
+    });
+
+    describe('a run’s goal ended (settleTriggerGoal)', () => {
+      it('a failed goal counts toward the limit — read from the runs, so delivered twice it counts once — and a resume does not clear it', async () => {
+        const made = await create({ pauseAfterFailures: 2 });
+        const first = firstTime(made);
+        const settle = async (goalRunId: string | null) => {
+          if (goalRunId === null) throw new Error('the run started no goal');
+          const pushes = await settleTriggerGoal(pool, workspaceId, goalRunId);
+          publishTriggerPushes(pushes);
+          return pushes;
+        };
+
+        await fire(made, first);
+        const g0 = (await lastRunOf(made.id)).goal_run_id;
+        // Not ended yet: nothing.
+        expect(await settle(g0)).toBeNull();
+        await endGoal(g0, 'failed');
+        const once = await settle(g0);
+        expect(once?.run).toMatchObject({ goalStatus: 'failed' });
+        expect(once?.trigger).toMatchObject({ status: 'active', consecutiveFailures: 1 });
+        // Again: nothing changed.
+        expect((await settle(g0))?.trigger).toBeNull();
+        expect(await rowOf(made.id)).toMatchObject({ status: 'active', consecutive_failures: 1 });
+
+        await fire(made, later(first, DAY_MS));
+        const g1 = (await lastRunOf(made.id)).goal_run_id;
+        await endGoal(g1, 'failed');
+        await settle(g1);
+        await settle(g1);
+        expect(await rowOf(made.id)).toMatchObject({
+          status: 'paused',
+          pause_reason: 'consecutive_failures',
+          consecutive_failures: 2,
+        });
+        expect(await auditOf(made.id, 'trigger.auto_pause')).toHaveLength(1);
+        expect(await deliver(made.id)).toEqual(['auto_paused']);
+
+        // Resumed: its next time read from the database's clock, which this test's made-up times
+        // are ahead of — a time already run, as a clock gone back would give. That time is not run
+        // again; the Trigger moves on to the first time after the last one run.
+        await as('alice', 'resume_trigger', { triggerId: made.id });
+        const resumedAt = (await rowOf(made.id)).next_run_at;
+        if (resumedAt === null) throw new Error('a resumed Trigger has a next time');
+        expect(resumedAt.getTime()).toBeLessThanOrEqual(later(first, DAY_MS).getTime());
+        const movedOn = await fire(made, resumedAt);
+        expect(movedOn).toMatchObject({
+          run: null,
+          trigger: { status: 'active', nextRunAt: later(first, 2 * DAY_MS).toISOString() },
+        });
+        expect(await runsOf(made.id)).toHaveLength(2);
+
+        // Its next run's goal failing again pauses it again.
+        await fire(made, later(first, 2 * DAY_MS));
+        const g2 = (await lastRunOf(made.id)).goal_run_id;
+        await endGoal(g2, 'failed');
+        await settle(g2);
+        expect(await rowOf(made.id)).toMatchObject({
+          status: 'paused',
+          pause_reason: 'consecutive_failures',
+          consecutive_failures: 3,
+        });
+      });
+
+      it('a goal that ended otherwise stops the count', async () => {
+        const made = await create({ pauseAfterFailures: 2 });
+        const first = firstTime(made);
+        await fire(made, first);
+        const g0 = (await lastRunOf(made.id)).goal_run_id;
+        await endGoal(g0, 'failed');
+        await settleTriggerGoal(pool, workspaceId, g0 as string);
+        await fire(made, later(first, DAY_MS));
+        const g1 = (await lastRunOf(made.id)).goal_run_id;
+        await endGoal(g1, 'completed');
+        await settleTriggerGoal(pool, workspaceId, g1 as string);
+        expect(await rowOf(made.id)).toMatchObject({ status: 'active', consecutive_failures: 0 });
+      });
+    });
+
+    describe('run_trigger_now', () => {
+      it('runs it now through the same checks: its status, next time and failures unchanged, the run pushed to the caller, no notification', async () => {
+        const made = await create();
+        const before = await rowOf(made.id);
+        const { result, runs } = await pushedTo(ids.alice, async () =>
+          TriggerRunWireSchema.parse(await as('alice', 'run_trigger_now', { triggerId: made.id })),
+        );
+        expect(result).toMatchObject({
+          triggerId: made.id,
+          revision: 1,
+          cause: 'manual',
+          outcome: 'started',
+          goalStatus: 'running',
+        });
+        expect(runs).toEqual([expect.objectContaining({ id: result.id })]);
+        const goal = await goalOf(result.goalRunId);
+        expect(goal.fromTrigger).toEqual({ triggerId: made.id, triggerRunId: result.id });
+        for (const row of await auditOf(goal.id)) expect(row.acting_through).toBe('trigger');
+        expect(await rowOf(made.id)).toEqual(before);
+
+        // Again while that goal goes: skipped, said in the answer, no notification.
+        const again = TriggerRunWireSchema.parse(
+          await as('alice', 'run_trigger_now', { triggerId: made.id }),
+        );
+        expect(again).toMatchObject({ outcome: 'skipped', skipReason: 'overlap', cause: 'manual' });
+        expect(await deliver(made.id)).toEqual([]);
+        expect(await rowOf(made.id)).toEqual(before);
+
+        // A run by hand is no failure in a row, nor does it stop one.
+        await endGoal(goal.id, 'failed');
+        const settled = await settleTriggerGoal(pool, workspaceId, goal.id);
+        expect(settled?.trigger).toBeNull();
+        expect((await rowOf(made.id)).consecutive_failures).toBe(0);
+      });
+
+      it('runs a paused one its creator paused; refuses one an owner holds, one not theirs, and any while scheduled tasks are off', async () => {
+        const paused = await create();
+        await as('alice', 'pause_trigger', { triggerId: paused.id });
+        const run = TriggerRunWireSchema.parse(
+          await as('alice', 'run_trigger_now', { triggerId: paused.id }),
+        );
+        expect(run.outcome).toBe('started');
+        expect((await rowOf(paused.id)).status).toBe('paused');
+
+        const held = await create();
+        await as('owner', 'pause_trigger', { triggerId: held.id });
+        expect(await refusal(as('alice', 'run_trigger_now', { triggerId: held.id }))).toMatchObject(
+          { status: 409, code: 'illegal_transition' },
+        );
+        // Another builder does not see it; an owner sees it but does not run what is not theirs.
+        expect(await refusal(as('bob', 'run_trigger_now', { triggerId: held.id }))).toMatchObject({
+          status: 404,
+        });
+        expect(await refusal(as('owner', 'run_trigger_now', { triggerId: held.id }))).toMatchObject(
+          { status: 403, code: 'forbidden' },
+        );
+
+        const active = await create();
+        await setPlatform({ triggersEnabled: false });
+        try {
+          expect(
+            await refusal(as('alice', 'run_trigger_now', { triggerId: active.id })),
+          ).toMatchObject({ status: 409, code: 'triggers_disabled' });
+        } finally {
+          await setPlatform({ triggersEnabled: true });
+        }
+        expect(await runsOf(held.id)).toEqual([]);
+        expect(await runsOf(active.id)).toEqual([]);
+      });
+    });
+
+    describe('the timer', () => {
+      it('reads the Triggers due only while scheduled tasks are on, and runs each', async () => {
+        const made = await create();
+        // Due since yesterday's time (the database's clock: the timer reads `now()`).
+        const yesterday = new Date();
+        yesterday.setUTCHours(3, 0, 0, 0);
+        yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+        await admin((client) =>
+          client.query('update triggers set next_run_at = $3 where workspace_id = $1 and id = $2', [
+            workspaceId,
+            made.id,
+            yesterday,
+          ]),
+        );
+        await setPlatform({ triggersEnabled: false });
+        try {
+          expect(await claimDueTriggers(pool, { limit: 1000 })).toEqual([]);
+          expect(await runTriggerTick({ pool }, { limit: 1000 })).toBe(0);
+        } finally {
+          await setPlatform({ triggersEnabled: true });
+        }
+        expect(await claimDueTriggers(pool, { limit: 1000 })).toEqual(
+          expect.arrayContaining([{ workspaceId, triggerId: made.id, createdBy: ids.alice }]),
+        );
+        const errors: unknown[] = [];
+        await runTriggerTick(
+          { pool },
+          {
+            limit: 1000,
+            onError: (err, target) => {
+              if (target.triggerId === made.id) errors.push(err);
+            },
+          },
+        );
+        expect(errors).toEqual([]);
+        const run = (await runsOf(made.id)).find((row) => row.skip_reason !== 'missed');
+        expect(run).toMatchObject({ cause: 'catch_up', outcome: 'started' });
+        const next = (await rowOf(made.id)).next_run_at;
+        expect(next?.getTime()).toBeGreaterThan(Date.now());
+        expect(
+          (await claimDueTriggers(pool, { limit: 1000 })).some((due) => due.triggerId === made.id),
+        ).toBe(false);
+      });
+    });
+
+    describe('a read-only Trigger (I-T3)', () => {
+      it('its goal is read-only, and its step’s Handle only observes — no execute-class capability, no gate; a Trigger that may act still waits for approval like any goal', async () => {
+        const gate = await admin(async (client) => {
+          const activity = await startActivity(client, workspaceId, {
+            kind: 'test.connection',
+            principalId: ids.owner,
+          });
+          const registered = await registerGatekeeper(client, workspaceId, {
+            name: `tr3-gate-${randomUUID().slice(0, 8)}`,
+            transportKind: 'http',
+            target: 'example-system',
+            endpoint: 'http://127.0.0.1:9',
+            connectionSecretSalt: 'tr3-salt',
+            activityId: activity.id,
+            registeredBy: { id: ids.owner, kind: 'human' },
+          });
+          await client.query(
+            `insert into capability_grants (workspace_id, principal_id, resource_type, resource_id, granted_by)
+             values ($1, $2, 'gatekeeper', $3::uuid, $4)`,
+            [workspaceId, ids.alice, registered.gatekeeperId, ids.owner],
+          );
+          return registered.gatekeeperId;
+        });
+        const acting = await publishWorker({
+          systemPrompt: 'You check a site.',
+          capabilities: ['request_action', 'observe_operation'],
+          gates: [gate],
+        });
+        const own = await publishedProcedure(acting);
+        const action = { kind: 'procedure', ...own, parameters: { site: 'main' } };
+
+        const handleOf = async (readOnly: boolean) => {
+          const made = await create({ action, readOnly });
+          await fire(made, firstTime(made));
+          const goal = await goalOf((await lastRunOf(made.id)).goal_run_id);
+          expect(goal.readOnly).toBe(readOnly);
+          await advanceGoalRun(
+            {
+              pool,
+              taskRuntime: { pool, privateKey, supervisorClient: supervisor },
+              options: { retryBackoffMs: () => 0 },
+            },
+            { workspaceId, goalRunId: goal.id, requesterId: ids.alice },
+          );
+          const [task] = await rows<{
+            id: string;
+            step_run_id: string;
+            run_config_snapshot: unknown;
+          }>(
+            `select t.id, t.step_run_id, t.run_config_snapshot from tasks t
+               join step_runs s on s.workspace_id = t.workspace_id and s.id = t.step_run_id
+              where t.workspace_id = $1 and s.goal_run_id = $2 and t.step_attempt is not null`,
+            [workspaceId, goal.id],
+          );
+          if (!task) throw new Error(`goal ${goal.id} started no step attempt`);
+          const handle = RunConfigSnapshotSchema.parse(task.run_config_snapshot).handle;
+          return { handle, taskId: task.id, stepRunId: task.step_run_id };
+        };
+
+        const { handle: acts, taskId, stepRunId } = await handleOf(false);
+        expect(acts.capabilities).toContain('request_action');
+        expect(acts.gatekeepers).toEqual([gate]);
+        // §8 TR3: a write its step asks for that needs an approval waits for one, like any goal's —
+        // the Trigger's standing confirmation is of the plan (I-T4), never of the actions in it.
+        const [workerRun] = await rows<{ id: string }>(
+          'select id from worker_runs where workspace_id = $1 and task_id = $2',
+          [workspaceId, taskId],
+        );
+        if (!workerRun) throw new Error(`step attempt ${taskId} has no WorkerRun`);
+        const asked = await admin((client) =>
+          requestAction(client, workspaceId, {
+            gatekeeperId: gate,
+            actionKind: 'test.tr3.write',
+            blastRadius: 'medium',
+            operationAutoApprovable: true,
+            awaitDecision: false,
+            onBehalfOf: ids.alice,
+            actorRuntime: 'pi',
+            stepRunId,
+            parentWorkerRunId: workerRun.id,
+            requesterScope: { capabilities: ['request_action'], resources: { gatekeeper: [gate] } },
+          }),
+        );
+        expect(asked.status).toBe('pending_approval');
+        const { handle: observes } = await handleOf(true);
+        expect(observes.capabilities).toContain('observe_operation');
+        expect(observes.capabilities).not.toContain('request_action');
+        expect(observes.gatekeepers ?? []).toEqual([]);
+      });
+    });
+
+    describe('the database holds a run and its goal to each other (goal/0022)', () => {
+      const BUDGET_COLUMNS =
+        'budget_max_tokens, budget_max_steps, budget_max_revisions, budget_max_wall_clock_seconds';
+
+      it('a goal naming a run that did not start it, a read-only goal no Trigger started, a run naming a goal that does not name it', async () => {
+        const made = await create();
+        await fire(made, firstTime(made));
+        const run = await lastRunOf(made.id);
+        await expect(
+          rows(
+            `insert into goal_runs (workspace_id, status, on_behalf_of, statement, trigger_id, trigger_run_id, ${BUDGET_COLUMNS})
+             values ($1, 'proposed', $2, 'x', $3, $4, 1, 1, 0, 1)`,
+            [workspaceId, ids.alice, made.id, run.id],
+          ),
+        ).rejects.toThrow(/did not start it/);
+        await expect(
+          rows(
+            `insert into goal_runs (workspace_id, status, on_behalf_of, statement, read_only, ${BUDGET_COLUMNS})
+             values ($1, 'proposed', $2, 'x', true, 1, 1, 0, 1)`,
+            [workspaceId, ids.alice],
+          ),
+        ).rejects.toThrow(/goal_runs_from_trigger/);
+        const [plain] = await rows<{ id: string }>(
+          `insert into goal_runs (workspace_id, status, on_behalf_of, statement, ${BUDGET_COLUMNS})
+           values ($1, 'proposed', $2, 'x', 1, 1, 0, 1) returning id`,
+          [workspaceId, ids.alice],
+        );
+        await expect(
+          rows(
+            `insert into trigger_runs (workspace_id, trigger_id, revision, cause, scheduled_for, outcome, goal_run_id)
+             values ($1, $2, 1, 'manual', now(), 'started', $3)`,
+            [workspaceId, made.id, plain?.id],
+          ),
+        ).rejects.toThrow(/does not name it/);
+      });
+    });
+  },
+);

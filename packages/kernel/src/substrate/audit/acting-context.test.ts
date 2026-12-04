@@ -92,9 +92,11 @@ describe('who sets an acting context (guard)', () => {
     'governance/approval/drainer.ts',
     'index.ts',
     'interfaces/http/auth-routes.ts',
+    // C-006 TR3: what a scheduled task does for its creator (`trigger`, with the run it is for).
+    'application/trigger/fire.ts',
   ]);
 
-  it('no handler opens one: only dispatch, the background services, the approval drainer and the sign-in and identity routes', () => {
+  it("no handler opens one: only dispatch, the background services, the approval drainer, the sign-in and identity routes and a scheduled task's run", () => {
     const files = execFileSync('git', ['ls-files', '*.ts'], { cwd: KERNEL_SRC, encoding: 'utf8' })
       .split('\n')
       .filter((file) => file !== '' && !file.endsWith('.test.ts'));

@@ -187,6 +187,8 @@ function toWireGoalRun(summary: GoalRunSummary): GoalRunWire {
     updatedAt: goal.updatedAt.toISOString(),
     confirmedAt: iso(goal.confirmedAt),
     endedAt: iso(goal.endedAt),
+    // C-006 TR3: present only on a run a scheduled task started.
+    ...(summary.fromTrigger ? { fromTrigger: { ...summary.fromTrigger } } : {}),
   };
 }
 

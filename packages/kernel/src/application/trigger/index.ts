@@ -6,10 +6,36 @@
  *   - `store.ts`: the `triggers` / `trigger_revisions` rows (migrations/goal/0021).
  *   - `views.ts`: who may read one, and every read of one as `wire/trigger.ts` shapes it.
  *   - `service.ts`: a person's changes to theirs (TR2).
+ *   - `fire.ts`: a run of one — scheduled, by hand — and what the end of its goal changes (TR3).
+ *   - `timer.ts`: what makes the scheduled ones run (TR3).
  *   - `errors.ts`: why an operation on one is refused.
  */
 
 export { TriggerError, type TriggerErrorCode, triggerNotFound } from './errors.js';
+export {
+  CATCH_UP_GRACE_MS,
+  type DueTrigger,
+  type FireOptions,
+  MAX_MISSED_RECORDED,
+  type RunTriggerNowInput,
+  type TriggerFireDeps,
+  type TriggerPushes,
+  dueTimes,
+  failureStreak,
+  fireDueTrigger,
+  publishTriggerPushes,
+  runTriggerNow,
+  settleTriggerGoal,
+} from './fire.js';
+export {
+  DEFAULT_TRIGGER_FIRE_BATCH,
+  DEFAULT_TRIGGER_TIMER_INTERVAL_MS,
+  type TriggerGoalSource,
+  type TriggerTickOptions,
+  claimDueTriggers,
+  registerTriggerGoalConsumer,
+  runTriggerTick,
+} from './timer.js';
 export {
   type CronSpec,
   type ScheduleProblem,
@@ -52,6 +78,7 @@ export {
   getTriggerRowVisibleTo,
   getTriggerVisibleTo,
   listTriggerRunsVisibleTo,
+  readTriggerRunWire,
   listTriggersVisibleTo,
   previewTriggerSchedule,
   toWireTrigger,

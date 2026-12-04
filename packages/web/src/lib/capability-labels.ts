@@ -2368,7 +2368,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   'trigger.pause': {
     zh: '定时任务已暂停',
     en: 'Scheduled task paused',
-    zhHint: '定时任务暂停，不再按时启动；所有者暂停别人的即锁定。',
+    zhHint: '定时任务暂停，不再到点发起；所有者暂停别人的即锁定。',
     enHint: 'The scheduled task stopped firing; an owner pausing someone else’s holds it.',
   },
   'trigger.hold': {
@@ -2387,7 +2387,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   'trigger.resume': {
     zh: '定时任务已恢复',
     en: 'Scheduled task resumed',
-    zhHint: '创建人恢复了暂停的定时任务，从下一个时间点起按时启动。',
+    zhHint: '创建人恢复了暂停的定时任务，从下一个时间点起到点发起。',
     enHint: 'Its creator resumed the paused scheduled task; it fires from its next time.',
   },
   'trigger.delete': {
@@ -2395,6 +2395,27 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     en: 'Scheduled task deleted',
     zhHint: '定时任务删除，不再启动；运行记录、目标和审计都保留。',
     enHint: 'The scheduled task will never fire again; its runs, goals and audit stay.',
+  },
+  // C-006 TR3: the platform's own records of a scheduled task's runs (`application/trigger/fire.ts`).
+  'trigger.missed': {
+    zh: '定时任务错过时间点',
+    en: 'Scheduled task missed times',
+    zhHint: '平台停机或总开关关着期间错过的时间点逐个记为错过，之后只补跑最近一次。',
+    enHint:
+      'Times passed while the platform was down or scheduled tasks were off are each recorded missed; only the latest one runs to catch up.',
+  },
+  'trigger.auto_pause': {
+    zh: '定时任务被平台暂停',
+    en: 'Scheduled task paused by the platform',
+    zhHint: '连续失败到上限、创建人失去权限或流程不再发布时，平台暂停它，等创建人处理后恢复。',
+    enHint:
+      'Failures in a row reached its limit, its creator lost the right to run it, or its procedure is no longer published; its creator resumes it.',
+  },
+  'trigger.end': {
+    zh: '定时任务已结束',
+    en: 'Scheduled task ended',
+    zhHint: '最后一个时间点已运行，定时任务不再发起；运行记录和目标都保留。',
+    enHint: 'Its last time has run; it will not fire again. Its runs and goals stay.',
   },
   'goal_run.revise': {
     zh: '目标计划已修订',

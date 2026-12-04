@@ -213,6 +213,24 @@ export async function lockTrigger(
   return row ? mapTriggerRow(row) : null;
 }
 
+/** C-006 TR3: the Trigger's row, locked for its scheduled run — `null` when there is none, or when
+ *  another transaction holds it (a run of it already going, or a person's change: the next tick
+ *  finds it again). */
+export async function lockTriggerForRun(
+  client: PoolClient,
+  workspaceId: string,
+  triggerId: string,
+): Promise<TriggerRow | null> {
+  const result = await client.query<TriggerDbRow>(
+    `select ${TRIGGER_COLUMNS} from triggers
+      where workspace_id = $1 and id = $2
+        for no key update skip locked`,
+    [workspaceId, triggerId],
+  );
+  const row = result.rows[0];
+  return row ? mapTriggerRow(row) : null;
+}
+
 export async function readTrigger(
   client: PoolClient,
   workspaceId: string,

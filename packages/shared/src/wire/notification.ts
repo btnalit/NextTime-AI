@@ -6,6 +6,9 @@ import {
   NotifiedActionRequestDecisionSchema,
   ObjectiveOutcomeSchema,
   TaskFailureCategorySchema,
+  TriggerPauseReasonSchema,
+  TriggerRunFailureSchema,
+  TriggerRunSkipReasonSchema,
 } from '../enums.js';
 
 /**
@@ -99,6 +102,38 @@ export const BudgetWarningNotificationWireSchema = z
   })
   .strict();
 
+// C-006 TR3: what a scheduled task's creator hears of — the platform paused it, or a run of it
+// started nothing. The reader opens the Trigger (`get_trigger`, `list_trigger_runs`).
+
+export const TriggerAutoPausedNotificationWireSchema = z
+  .object({
+    ...notificationBase,
+    kind: z.literal('trigger_auto_paused'),
+    subject: subject('trigger'),
+    /** Why the platform paused it: `consecutive_failures`, `owner_authority_lost` or
+     *  `procedure_unpublished` — never `requested`, a person's own pause. */
+    data: z.object({ pauseReason: TriggerPauseReasonSchema }).strict(),
+  })
+  .strict();
+
+export const TriggerRunSkippedNotificationWireSchema = z
+  .object({
+    ...notificationBase,
+    kind: z.literal('trigger_run_skipped'),
+    subject: subject('trigger'),
+    data: z.object({ skipReason: TriggerRunSkipReasonSchema }).strict(),
+  })
+  .strict();
+
+export const TriggerRunFailedNotificationWireSchema = z
+  .object({
+    ...notificationBase,
+    kind: z.literal('trigger_run_failed'),
+    subject: subject('trigger'),
+    data: z.object({ failure: TriggerRunFailureSchema }).strict(),
+  })
+  .strict();
+
 export const NotificationWireSchema = z.discriminatedUnion('kind', [
   ActionRequestPendingNotificationWireSchema,
   ActionRequestDecidedNotificationWireSchema,
@@ -107,6 +142,9 @@ export const NotificationWireSchema = z.discriminatedUnion('kind', [
   GoalFailedNotificationWireSchema,
   GoalPausedNotificationWireSchema,
   BudgetWarningNotificationWireSchema,
+  TriggerAutoPausedNotificationWireSchema,
+  TriggerRunSkippedNotificationWireSchema,
+  TriggerRunFailedNotificationWireSchema,
 ]);
 export type NotificationWire = z.infer<typeof NotificationWireSchema>;
 
@@ -124,6 +162,9 @@ export const NOTIFICATION_DATA_SCHEMAS = {
   goal_failed: GoalFailedNotificationWireSchema.shape.data,
   goal_paused: GoalPausedNotificationWireSchema.shape.data,
   budget_warning: BudgetWarningNotificationWireSchema.shape.data,
+  trigger_auto_paused: TriggerAutoPausedNotificationWireSchema.shape.data,
+  trigger_run_skipped: TriggerRunSkippedNotificationWireSchema.shape.data,
+  trigger_run_failed: TriggerRunFailedNotificationWireSchema.shape.data,
 } as const satisfies Record<NotificationKind, z.ZodObject>;
 
 /** The `data` of each kind, for the producers (`application/linkage`) to type what they write. */
