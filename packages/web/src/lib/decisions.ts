@@ -4,6 +4,7 @@ import type {
   GoalRunPauseReason,
   GoalRunWire,
 } from '@nexttime/shared';
+import { requestTargetText } from './connections.js';
 import { actionKindLabel } from './format.js';
 import type { Translate } from './i18n.js';
 
@@ -23,7 +24,8 @@ import { labelText, statusChipStyle } from './status-tone.js';
  * - Only what this person can act on counts: each kind comes from a read the kernel answers only
  *   for a role that may decide it (`list_pending` → operator or owner, connection requests and
  *   admin proposals → owner), and a goal counts for the person who asked for it.
- * - A request this person made and someone else must approve is not 「等你决定」.
+ * - A request this person made and someone else must approve is not 「等你决定」
+ *   ({@link waitsOnSomeoneElse}).
  *
  * Pure: the hook (`hooks/useDecisions`) reads, this decides what the rows mean.
  */
@@ -104,7 +106,21 @@ export function goalDecisions(
   });
 }
 
-/** One row per action request pending this person's approval (`list_pending`). */
+/** A request made on this person's behalf that the policy does not let them decide
+ *  (`requesterCanApprove === false`, a high blast radius by default — the owner is not exempt). The
+ *  approval page and the chat card lock their buttons on the same rule (`ownRequestLocked`); it
+ *  waits on someone else, so it is not in the bell, on 今天 or in 待我审批's count. */
+export function waitsOnSomeoneElse(
+  row: Pick<ActionRequestWire, 'requesterCanApprove' | 'onBehalfOf'>,
+  principalId: string | null,
+): boolean {
+  return (
+    row.requesterCanApprove === false && principalId !== null && row.onBehalfOf === principalId
+  );
+}
+
+/** One row per action request pending this person's approval (`list_pending`) — the caller drops
+ *  the ones that {@link waitsOnSomeoneElse}. */
 export function actionDecisions(
   pending: readonly ActionRequestWire[],
   t: Translate,
@@ -146,15 +162,18 @@ export function connectionRequestDecisions(
   return requests
     .filter((request) => request.status === 'requested')
     .map((request) => {
-      const what =
-        request.gateInstance?.displayName ?? request.gateInstance?.gateId ?? request.target ?? null;
+      // Legacies 247 / 412 / 254: the target as every other place shows it — a masked address
+      // with its note, a cut one saying so, a deleted platform instance saying it was deleted.
+      const what = requestTargetText(request, t);
       return {
         key: `connection:${request.id}`,
         kind: 'connectionRequest' as const,
         title:
-          what !== null
-            ? t(`申请接入：${what}`, `Connection request: ${what}`)
-            : t('申请接入一个系统', 'Connection request'),
+          what === ''
+            ? t('申请接入一个系统', 'Connection request')
+            : request.target === undefined
+              ? what
+              : t(`申请接入：${what}`, `Connection request: ${what}`),
         detail: t('连接申请', 'Connection request'),
         href: canOpen(href) !== false ? href : null,
         since: when(request.requestedAt),

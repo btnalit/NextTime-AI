@@ -26,9 +26,11 @@ export const INFO_TIPS = {
     en: 'Graded by how far the action can reach; a high-impact one needs a reason and cannot be always allowed.',
   },
   approvalOnBehalfOf: {
-    topic: { zh: '执行身份', en: 'Acting as' },
-    zh: '动作用这个人在目标系统上的账户执行；凭证在门宿主，智能体拿不到。',
-    en: 'The action runs as this person’s account on the target system; the credential stays with the gate host, out of the agent’s reach.',
+    // #1671 review: the visible word is 「代表」, and a shared-credential gate does not run the action
+    // as this person's own account (`enums.ts` credential modes) — so the tip says both ways.
+    topic: { zh: '代表', en: 'On behalf of' },
+    zh: '动作替这个人发起；门用共享凭证或这个人自己连上的账户执行，智能体拿不到凭证。',
+    en: 'The action is made for this person; the gate runs it with a shared credential or their own connected account, never one the agent holds.',
   },
   requesterSelfApprove: {
     topic: { zh: '申请人可自批', en: 'Requester may approve' },
@@ -52,8 +54,8 @@ export const INFO_TIPS = {
   },
   autoApproveLow: {
     topic: { zh: '自动批准', en: 'Auto-approve' },
-    zh: '低影响动作不再逐个问你；工作区关掉这一项时，以工作区为准。',
-    en: 'Low-impact actions stop asking you one by one; when the workspace turns this off, the workspace wins.',
+    zh: '低风险动作不再逐个问你；工作区关掉这一项时，以工作区为准。',
+    en: 'Low-risk actions stop asking you one by one; when the workspace turns this off, the workspace wins.',
   },
   goalBudget: {
     topic: { zh: '预算', en: 'Budget' },

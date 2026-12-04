@@ -102,7 +102,7 @@ export function AccountPage({
   if (!user) {
     return (
       <div className="page">
-        <PageHeader breadcrumb={breadcrumbFor('account', t)} title={t('我的账户', 'My Account')} />
+        <PageHeader breadcrumb={breadcrumbFor('account', t)} title={t('账户', 'Account')} />
         {http ? (
           <ClaimPasswordCardForCaller
             http={http}
@@ -122,7 +122,7 @@ export function AccountPage({
     <div className="page">
       <PageHeader
         breadcrumb={breadcrumbFor('account', t)}
-        title={t('我的账户', 'My Account')}
+        title={t('账户', 'Account')}
         description={user.login}
       />
       <DisplayNameCard user={user} onUserChanged={onUserChanged} fetchImpl={fetchImpl} />

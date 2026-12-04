@@ -222,6 +222,7 @@ export function AppShell({
               wsStatus={wsStatus}
               onOpenMenu={() => setDrawerOpen(true)}
               showBell={surfaceOf(active) === 'workspace'}
+              onPlatform={isAdmin && surfaceOf(active) === 'platform'}
             />
           ) : (
             <Sidebar

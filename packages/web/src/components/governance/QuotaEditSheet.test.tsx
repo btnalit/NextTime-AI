@@ -64,6 +64,14 @@ describe('QuotaEditSheet', () => {
     );
   });
 
+  it('opens on the value, not on the "!" beside its label, and the tip stays shut (#1671 review)', async () => {
+    renderSheet(row('task.max_depth', 2));
+    await waitFor(() => expect(document.activeElement).toBe(input()));
+    const tip = screen.getByRole('button', { name: '关于「派生链深度上限」' });
+    expect(tip.getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector('[data-info-tip]')).toBeNull();
+  });
+
   it('a blank value on a non-nullable axis is rejected with the allowed range', () => {
     renderSheet(row('task.max_depth', 2));
     fireEvent.change(input(), { target: { value: '' } });

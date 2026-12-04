@@ -20,19 +20,18 @@ function renderChain(platformAdmin: boolean | null) {
 /** Console redesign batch 5 (refactor plan §4.5): 模型与配额 draws the chain a model is narrowed
  *  along, and links each layer to where it is set — for a reader who can open it. */
 describe('ModelScopeChain (models page, batch 5)', () => {
-  it('lists the four layers widest first, marking the two this page shows', () => {
+  it('lists the three layers widest first, marking the two this page shows', () => {
     renderChain(true);
     const chain = screen.getByRole('region', { name: '模型从哪里来' });
     const steps = within(chain).getAllByRole('listitem');
     expect(steps.map((step) => step.getAttribute('data-testid'))).toEqual([
       'model-scope-catalog',
       'model-scope-workspace',
-      'model-scope-policy',
       'model-scope-personal',
     ]);
     expect(steps.filter((step) => step.textContent?.includes('本页')).length).toBe(2);
     expect(screen.getByTestId('model-scope-catalog').textContent).toContain('本页');
-    expect(screen.getByTestId('model-scope-policy').textContent).toContain('本页');
+    expect(screen.getByTestId('model-scope-workspace').textContent).toContain('本页');
   });
 
   it('links a platform admin to the two platform pages, and everyone to where they choose', () => {
@@ -53,8 +52,9 @@ describe('ModelScopeChain (models page, batch 5)', () => {
     renderChain(false);
     expect(screen.queryByTestId('model-scope-link-providers')).toBeNull();
     expect(screen.queryByTestId('model-scope-link-workspaces')).toBeNull();
+    // The kernel keeps one list per workspace, written by either role; the later write stands.
     expect(screen.getByTestId('model-scope-workspace').textContent).toContain(
-      '平台管理员可只给本工作区开放一部分。',
+      '平台管理员和所有者都能改，后改的为准',
     );
     expect(screen.getByTestId('model-scope-link-agent')).toBeTruthy();
   });

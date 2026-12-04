@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PermissionsProvider } from '../../hooks/usePermissions.js';
-import type { CapabilityCaller } from '../../lib/clients.js';
 import { EXPLORER_PLACEHOLDER_MARKER, resetExplorerProbeCache } from '../../lib/explorer-probe.js';
 import { ExplorerLink } from './ExplorerLink.js';
 
@@ -18,28 +16,8 @@ function serveExplorer(body: string): void {
   );
 }
 
-function workspaceAs(role: 'owner' | 'member'): CapabilityCaller {
-  return {
-    call: vi.fn(async (name: string) => {
-      if (name !== 'get_workspace') throw new Error(`unscripted capability ${name}`);
-      return {
-        id: 'ws-1',
-        name: 'Acme',
-        createdAt: '2026-01-01T00:00:00Z',
-        principalCount: 2,
-        gatekeeperCount: 0,
-        caller: { id: `p-${role}`, role, displayName: role, kind: 'human' },
-      };
-    }) as CapabilityCaller['call'],
-  };
-}
-
-function renderLink(http: CapabilityCaller) {
-  return render(
-    <PermissionsProvider>
-      <ExplorerLink http={http} />
-    </PermissionsProvider>,
-  );
+function renderLink() {
+  return render(<ExplorerLink />);
 }
 
 beforeEach(resetExplorerProbeCache);
@@ -49,12 +27,11 @@ afterEach(() => {
 });
 
 /** Console redesign batch 5 (refactor plan §4.5): the third-party Explorer left the sidebar for a
- *  secondary link in 图谱's header, on the rule the sidebar item had. */
+ *  secondary link in 图谱's header. */
 describe('ExplorerLink (graph page header, batch 5)', () => {
   it('opens the built bundle in a new tab and says so', async () => {
     serveExplorer(BUNDLE);
-    const http = workspaceAs('owner');
-    renderLink(http);
+    renderLink();
     const link = await screen.findByTestId('graph-open-explorer');
     expect(link.getAttribute('href')).toBe('/explorer/');
     expect(link.getAttribute('target')).toBe('_blank');
@@ -65,20 +42,17 @@ describe('ExplorerLink (graph page header, batch 5)', () => {
 
   it('is not offered while caddy serves the placeholder page', async () => {
     serveExplorer(PLACEHOLDER);
-    const http = workspaceAs('owner');
-    renderLink(http);
+    renderLink();
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
-    await waitFor(() => expect(vi.mocked(http.call)).toHaveBeenCalled());
+    // Let the probe's answer land: the link must still be absent once it has.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByTestId('graph-open-explorer')).toBeNull();
   });
 
-  it('is not offered to a member, whom the Explorer’s endpoints refuse (D9)', async () => {
+  it('asks for no role: the Explorer’s endpoints take any member of the workspace', async () => {
     serveExplorer(BUNDLE);
-    const http = workspaceAs('member');
-    renderLink(http);
-    await waitFor(() => expect(vi.mocked(http.call)).toHaveBeenCalled());
-    // Give both reads time to land: the link must still be absent once the role is known.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(screen.queryByTestId('graph-open-explorer')).toBeNull();
+    // No capability caller at all: the link must not wait on, or be withheld by, the reader's role.
+    renderLink();
+    expect(await screen.findByTestId('graph-open-explorer')).toBeTruthy();
   });
 });

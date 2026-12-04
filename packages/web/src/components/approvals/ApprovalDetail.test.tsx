@@ -437,6 +437,24 @@ describe('ApprovalDetail (S6-A B2 / B3 / C25)', () => {
     expect(screen.queryByTestId('approval-blocking')).toBeNull();
   });
 
+  it('the reminder names the gate, never its id, when the scope is only the gate (L8a-10)', async () => {
+    const writeText = vi.fn(async (_text: string) => undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    try {
+      renderDetail(
+        { requesterCanApprove: false, resourceScope: 'gk-1' },
+        { callerPrincipalId: 'principal-a' },
+      );
+      fireEvent.click(screen.getByTestId('approval-nudge'));
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+      const message = writeText.mock.calls[0]?.[0] ?? '';
+      expect(message).toContain('（docker-prod）');
+      expect(message).not.toContain('gk-1');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('someone else’s request, or one the requester may decide, keeps the buttons', () => {
     renderDetail({ requesterCanApprove: false }, { callerPrincipalId: 'principal-b' });
     expect(screen.getByTestId('approval-approve')).toBeTruthy();

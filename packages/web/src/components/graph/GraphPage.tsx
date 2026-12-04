@@ -150,7 +150,7 @@ export function GraphPage({ http }: GraphPageProps) {
         actions={
           <>
             {/* Batch 5 (refactor plan §4.5): the third-party Explorer, out of the sidebar. */}
-            <ExplorerLink http={http} />
+            <ExplorerLink />
             <Button
               variant="secondary"
               size="s"

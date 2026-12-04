@@ -52,8 +52,8 @@ Explorer 凭证。若内核没配 Handle 签名密钥，`POST /api/auth/login` �
 caddy 的 `handle_path /explorer/*` 以 `try_files {path} /index.html` 收尾，所以无论 bundle 是否构建都
 回 200——判据是**响应体**里是否含占位页 `deploy/caddy/explorer-placeholder/index.html` 的标题
 "Explorer bundle not built"。含 → 图谱页头的「在 Explorer 中打开」**不出现**（而不是让人点进去看占位说明）；
-不含（真实 bundle）或探测失败（网络错误、非 2xx）→ 出现（只给成员以外的角色：Explorer 的接口不接受成员）（宁可多显示一次 404，不因瞬时错误藏起真
-bundle）。每次页面加载只探测一次，不轮询；按上面步骤 1 构建并 `up -d caddy` 后**刷新控制台**入口
+不含（真实 bundle）或探测失败（网络错误、非 2xx）→ 出现，任何角色都给（接口只要工作区的成员资格，见上文）；探测失败也出现，宁可多显示一次 404，不因瞬时错误藏起真
+bundle。每次页面加载只探测一次，不轮询；按上面步骤 1 构建并 `up -d caddy` 后**刷新控制台**入口
 即出现。这一段只管第三方 bundle 的入口；原生"图谱"页（S6-D）本身不受此探测影响。
 CI 不构建 bundle，`e2e/explorer.spec.ts` 断言那里图谱页头没有这个链接。
 

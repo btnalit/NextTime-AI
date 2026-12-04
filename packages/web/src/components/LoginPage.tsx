@@ -170,7 +170,7 @@ export function LoginPage({
           onLogin={onApiKeyLogin}
           pending={apiKeyPending}
           error={apiKeyError}
-          footerExtra="用 key 登录后可在「我的账户」设置密码，之后用密码登录。"
+          footerExtra="用 key 登录后可在「设置 · 账户」设置密码，之后用密码登录。"
           defaultOpen={reason === 'keyInvalid'}
         />
       </Card>

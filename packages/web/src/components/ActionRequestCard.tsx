@@ -26,6 +26,7 @@ import { capabilityHolders } from '../lib/role-holders.js';
 import { hrefs } from '../lib/router.js';
 import { NudgeButton } from './approvals/NudgeButton.js';
 import { RequesterAccountNotice } from './approvals/RequesterAccountNotice.js';
+import { resourceScopeLabel } from './approvals/useDirectoryNames.js';
 import { Confirm } from './kit/confirm.js';
 import { ApprovalCard } from './ui/ApprovalCard.js';
 import { ErrorBanner } from './ui/ErrorBanner.js';
@@ -147,7 +148,8 @@ export function ActionRequestCard({
       text={approvalNudgeText(
         {
           kindText: actionKindTagText(card.actionKindTag),
-          target: card.resourceScope,
+          // L8a-10: a scope equal to the gate's own id says nothing a person can read.
+          target: resourceScopeLabel(card, undefined),
           url: approvalPageUrl(card.actionRequestId),
         },
         t,

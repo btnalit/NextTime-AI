@@ -11,6 +11,7 @@ import {
   GovernanceChangeList,
   type OperationClassificationWire,
   firstPublishConsequence,
+  firstPublishNeedsConfirm,
   governanceConsequences,
   governanceFieldsText,
   isLoosening,
@@ -238,6 +239,29 @@ export function PublishFirstVersionConfirm({
       testId={testId}
     />
   );
+}
+
+/**
+ * Which confirmation an Operation draft's Publish asks for — decided here, not in the tab, because
+ * the kernel cannot decide it: `publish_operation` carries no "governance change seen" flag, so a
+ * draft the console lets through in one click is published (#1659 review, credentials seat: a
+ * condition narrowed to `loosened` would publish a `mixed` draft unasked).
+ *
+ * - `governance`: a revision whose governance fields move (`governanceChange.direction` is not
+ *   `neutral`) — {@link PublishGovernanceConfirm};
+ * - `first`: a first version whose classification needs a look (`firstPublishNeedsConfirm`) —
+ *   {@link PublishFirstVersionConfirm};
+ * - `none`: the plain Publish button (a neutral revision; a row from an older kernel without the
+ *   three fields).
+ */
+export type OperationPublishConfirm = 'governance' | 'first' | 'none';
+
+export function operationPublishConfirm(row: OperationCatalogRow): OperationPublishConfirm {
+  if (row.governanceChange !== undefined) {
+    return row.governanceChange.direction !== 'neutral' ? 'governance' : 'none';
+  }
+  const fields = governanceFieldsOf(row);
+  return fields !== null && firstPublishNeedsConfirm(fields) ? 'first' : 'none';
 }
 
 /** The fields a first-publish confirm reads — `null` when the row does not carry all three (an
