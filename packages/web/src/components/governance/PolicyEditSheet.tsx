@@ -6,6 +6,7 @@ import { actionKindTagText } from '../../lib/format.js';
 import { type OperationChoice, useGateOperations } from '../../lib/gate-operations.js';
 import { type GatekeeperListRow, operationKey } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
+import { infoTip } from '../../lib/info-tips.js';
 import { hrefs } from '../../lib/router.js';
 import { sameNameIds, withSameNameId } from '../../lib/same-name.js';
 import { BLAST_RADIUS_TONES } from '../../lib/status-tone.js';
@@ -595,6 +596,7 @@ export function PolicyEditSheet({
           <Field
             id="pe-requester-can-approve"
             label={t('申请人可自批', 'Requester may approve')}
+            info={infoTip('requesterSelfApprove', t).text}
             hint={
               requesterLocked
                 ? t(

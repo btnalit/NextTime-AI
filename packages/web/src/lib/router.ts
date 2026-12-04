@@ -10,18 +10,22 @@
  * straight into one.
  *
  * S3.14 restructure: routes now sit under three prefixes — `work/*` (chat/approvals/tasks, the
- * S1/S2 acceptance surface), `me/*` (per-user settings, S3.13's mount point), `govern/*` (the
+ * S1/S2 acceptance surface), `settings/*` (the reader's own settings; `me/*` aliases, S3.13's first mount point), `govern/*` (the
  * owner/operator control plane, S3.11's mount point). `NavSection` is one-to-one with a Sidebar nav
  * item; `sectionOf` collapses route variants (`chat` detail → `chats` section, a catalog tab →
  * `catalog` section) onto their nav item for `aria-current`/active-state.
  */
 export type NavSection =
+  | 'today'
   | 'chats'
   | 'approvals'
   | 'goals'
   | 'tasks'
   | 'agent'
   | 'account'
+  | 'appearance'
+  | 'connections'
+  | 'security'
   | 'members'
   | 'access'
   | 'systems'
@@ -63,6 +67,13 @@ export const CATALOG_TAB_VALUES = [
 ] as const;
 export type CatalogTab = (typeof CATALOG_TAB_VALUES)[number];
 
+/** 审批中心's tabs (console redesign batch 3, refactor plan §4.2, D3): the actions queue, the admin
+ *  proposals waiting for this workspace's owner, and the connection requests. The first is the
+ *  page's default and carries no query; the others are `?tab=` (an item path segment is already
+ *  an ActionRequest id), and an admin proposal opened there is `&item=<segment id>`. */
+export const APPROVALS_TAB_VALUES = ['actions', 'proposals', 'requests'] as const;
+export type ApprovalsTab = (typeof APPROVALS_TAB_VALUES)[number];
+
 /** 评测 Evaluation's tabs: 用例集 (S10 E3-1a; a suite's cases and 试跑 are in its detail) and
  *  草稿评测 (E3-2b). The item route is a suite's id, or a draft evaluation's. */
 export const EVALUATION_TAB_VALUES = ['suites', 'drafts'] as const;
@@ -83,6 +94,7 @@ export type PlatformProposalsTab = (typeof PLATFORM_PROPOSALS_TAB_VALUES)[number
 
 export type Route =
   | { readonly kind: 'login' }
+  | { readonly kind: 'today' }
   | { readonly kind: 'graph' }
   | { readonly kind: 'chats' }
   | { readonly kind: 'chat'; readonly chatId: string }
@@ -91,7 +103,11 @@ export type Route =
   | { readonly kind: 'tasks'; readonly taskId?: string }
   | { readonly kind: 'agent' }
   | { readonly kind: 'account' }
-  | { readonly kind: 'members' }
+  | { readonly kind: 'appearance' }
+  | { readonly kind: 'connections' }
+  | { readonly kind: 'security' }
+  /** Design review P2-6: a member's drawer has an address, so a refresh or a shared link opens it. */
+  | { readonly kind: 'members'; readonly principalId?: string }
   | { readonly kind: 'access' }
   | { readonly kind: 'systems'; readonly gatekeeperId?: string }
   | { readonly kind: 'catalog'; readonly tab: CatalogTab; readonly itemId?: string }
@@ -135,10 +151,10 @@ const LEGACY_CATALOG_TABS: Readonly<Record<string, CatalogTab>> = { modules: 'pa
 
 /** Unmatched/unknown hashes (including a stale `#/login` while already signed in, and every pre-
  *  S3.14 `#/chats`-style hash a bookmark might still carry) fall back to the default work view —
- *  the "unknown route → redirect to /work/chats" rule. This mirrors the pre-S3.14 fallback's own
+ *  今天 since console redesign batch 1b (decision D7; it was 对话 before). This mirrors the pre-S3.14 fallback's own
  *  shape (return the default `Route` object rather than rewriting `window.location.hash` itself);
  *  see this module's doc comment. */
-const DEFAULT_ROUTE: Route = { kind: 'chats' };
+const DEFAULT_ROUTE: Route = { kind: 'today' };
 
 export function routeFromHash(fullHash: string): Route {
   // S6-A / S6-D: a `?query` after the path belongs to the page (`#/platform/workspaces?residue=1`
@@ -147,6 +163,8 @@ export function routeFromHash(fullHash: string): Route {
   const query = fullHash.indexOf('?');
   const hash = query === -1 ? fullHash : fullHash.slice(0, query);
   if (hash === '#/login') return { kind: 'login' };
+  // Console redesign batch 1b (D7): 今天 — what waits on the reader, and a place to start.
+  if (hash === '#/work/today') return { kind: 'today' };
   if (hash === '#/work/graph') return { kind: 'graph' };
 
   const chat = /^#\/work\/chats\/(.+)$/.exec(hash);
@@ -172,10 +190,20 @@ export function routeFromHash(fullHash: string): Route {
     return task[1] ? { kind: 'tasks', taskId: decodeURIComponent(task[1]) } : { kind: 'tasks' };
   }
 
-  if (hash === '#/me/agent') return { kind: 'agent' };
-  if (hash === '#/me/account') return { kind: 'account' };
+  // Console redesign batch 2 (refactor plan §4.3, D4): 设置 — the reader's own settings, five
+  // groups. `#/me/account` and `#/me/agent` (S4.1, S3.13) stay as aliases for good: links already
+  // sent in chats and prompts, and bookmarks, still land.
+  if (hash === '#/settings' || hash === '#/settings/account' || hash === '#/me/account') {
+    return { kind: 'account' };
+  }
+  if (hash === '#/settings/appearance') return { kind: 'appearance' };
+  if (hash === '#/settings/agent' || hash === '#/me/agent') return { kind: 'agent' };
+  if (hash === '#/settings/connections') return { kind: 'connections' };
+  if (hash === '#/settings/security') return { kind: 'security' };
 
   if (hash === '#/govern/members') return { kind: 'members' };
+  const member = /^#\/govern\/members\/([^/?#]+)$/.exec(hash);
+  if (member?.[1]) return { kind: 'members', principalId: decodeURIComponent(member[1]) };
   if (hash === '#/govern/access') return { kind: 'access' };
 
   const systems = /^#\/govern\/systems(?:\/(.+))?$/.exec(hash);
@@ -268,7 +296,7 @@ export function sectionOf(route: Route): NavSection {
     case 'chat':
       return 'chats';
     case 'login':
-      return 'chats';
+      return 'today';
     // Console redesign P2: `#/govern/access` still parses to its own `Route` (kept working, see
     // `routeFromHash`'s own doc comment on not rewriting a stale hash) and `routes.tsx` renders the
     // same `SystemsPage` for it as for `systems` — the Sidebar highlights the one remaining nav
@@ -282,6 +310,7 @@ export function sectionOf(route: Route): NavSection {
 
 export const hrefs = {
   login: () => '#/login',
+  today: () => '#/work/today',
   chats: () => '#/work/chats',
   chat: (chatId: string) => `#/work/chats/${encodeURIComponent(chatId)}`,
   /** S11 AA4c-3: 对话, opening the reader's latest admin agent Chat there — or a new one when they
@@ -289,13 +318,22 @@ export const hrefs = {
   chatsOpenAdminAgent: () => '#/work/chats?open=admin_agent',
   approvals: () => '#/work/approvals',
   approval: (actionRequestId: string) => `#/work/approvals/${encodeURIComponent(actionRequestId)}`,
+  approvalsTab: (tab: ApprovalsTab, itemId?: string) =>
+    tab === 'actions'
+      ? '#/work/approvals'
+      : `#/work/approvals?tab=${tab}${itemId !== undefined ? `&item=${encodeURIComponent(itemId)}` : ''}`,
   goals: () => '#/work/goals',
   goal: (goalRunId: string) => `#/work/goals/${encodeURIComponent(goalRunId)}`,
   tasks: () => '#/work/tasks',
   task: (taskId: string) => `#/work/tasks/${encodeURIComponent(taskId)}`,
-  agent: () => '#/me/agent',
-  account: () => '#/me/account',
-  members: () => '#/govern/members',
+  // Console redesign batch 2: the settings groups (`#/me/*` still parse, see `routeFromHash`).
+  agent: () => '#/settings/agent',
+  account: () => '#/settings/account',
+  appearance: () => '#/settings/appearance',
+  connections: () => '#/settings/connections',
+  security: () => '#/settings/security',
+  members: (principalId?: string) =>
+    principalId ? `#/govern/members/${encodeURIComponent(principalId)}` : '#/govern/members',
   // Console redesign P2: 访问 is no longer its own page — `#/govern/access` renders the same
   // `SystemsPage` (系统与授权) as `systems()` below (`routes.tsx`, `sectionOf` above). Left
   // pointing at its own hash rather than rewritten to `systems()`'s: every existing caller
@@ -392,6 +430,24 @@ export function readNewProviderPreset(hash: string): boolean {
   const query = hash.indexOf('?');
   if (query === -1) return false;
   return new URLSearchParams(hash.slice(query + 1)).get('new') === 'provider';
+}
+
+/** The 审批中心 tab `hrefs.approvalsTab` names (the actions queue by default), and the admin
+ *  proposal open in it. */
+export function readApprovalsTab(hash: string): {
+  readonly tab: ApprovalsTab;
+  readonly itemId: string | null;
+} {
+  const query = hash.indexOf('?');
+  if (query === -1) return { tab: 'actions', itemId: null };
+  const params = new URLSearchParams(hash.slice(query + 1));
+  const tab = params.get('tab') ?? '';
+  return {
+    tab: (APPROVALS_TAB_VALUES as readonly string[]).includes(tab)
+      ? (tab as ApprovalsTab)
+      : 'actions',
+    itemId: params.get('item') || null,
+  };
 }
 
 /** The 集成 tab `hrefs.platformIntegrationsTab` names, else `null` (the page's default). */

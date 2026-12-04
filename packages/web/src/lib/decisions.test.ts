@@ -1,0 +1,166 @@
+import type { ActionRequestWire, ConnectionRequestWire, GoalRunWire } from '@nexttime/shared';
+import { describe, expect, it } from 'vitest';
+import {
+  actionDecisions,
+  adminProposalDecisions,
+  connectionRequestDecisions,
+  decisionCounts,
+  goalDecisions,
+  goalWait,
+  sortDecisions,
+} from './decisions.js';
+import type { Translate } from './i18n.js';
+
+const t: Translate = (zh) => zh;
+const open = () => true;
+
+function goal(over: Partial<GoalRunWire>): GoalRunWire {
+  return {
+    id: 'g-1',
+    status: 'running',
+    pauseReason: null,
+    pausedBy: null,
+    pausedByAuthority: null,
+    statement: '每周汇总工单',
+    updatedAt: '2026-12-01T08:00:00.000Z',
+    ...over,
+  } as GoalRunWire;
+}
+
+describe('lib/decisions', () => {
+  it('a goal waits on its requester when proposed, or paused for anything but their own or an owner hold', () => {
+    expect(goalWait(goal({ status: 'proposed' }))).toBe('confirm');
+    expect(goalWait(goal({ status: 'running' }))).toBeNull();
+    expect(goalWait(goal({ status: 'paused', pauseReason: 'needs_decision' }))).toBe(
+      'needs_decision',
+    );
+    expect(goalWait(goal({ status: 'paused', pauseReason: 'awaiting_reconcile' }))).toBe(
+      'awaiting_reconcile',
+    );
+    expect(goalWait(goal({ status: 'paused', pauseReason: 'requested' }))).toBeNull();
+    expect(
+      goalWait(
+        goal({ status: 'paused', pauseReason: 'budget_exhausted', pausedByAuthority: 'owner' }),
+      ),
+    ).toBeNull();
+  });
+
+  it('goal rows open the goal and say why it waits', () => {
+    const rows = goalDecisions(
+      [
+        goal({ id: 'a', status: 'proposed' }),
+        goal({ id: 'b', status: 'running' }),
+        goal({ id: 'c', status: 'paused', pauseReason: 'needs_decision' }),
+      ],
+      t,
+      open,
+    );
+    expect(rows.map((row) => row.key)).toEqual(['goal:a', 'goal:c']);
+    expect(rows[0]?.href).toBe('#/work/goals/a');
+    expect(rows[0]?.detail).toMatch(/确认/);
+    expect(rows[1]?.detail).toMatch(/决定/);
+    expect(rows.every((row) => row.kind === 'goal')).toBe(true);
+  });
+
+  it('action rows open the approval and carry the impact', () => {
+    const [row] = actionDecisions(
+      [
+        {
+          id: 'ar-1',
+          actionKindTag: 'gate.ticket.create',
+          blastRadius: 'high',
+          requestedAt: '2026-12-01T07:00:00.000Z',
+        } as ActionRequestWire,
+      ],
+      t,
+      open,
+    );
+    expect(row?.key).toBe('action:ar-1');
+    expect(row?.kind).toBe('action');
+    expect(row?.href).toBe('#/work/approvals/ar-1');
+    expect(row?.detail).toMatch(/^动作审批 · /);
+    expect(row?.since).toBe('2026-12-01T07:00:00.000Z');
+  });
+
+  it('a pending row missing its kind or impact still counts and still reads', () => {
+    const [row] = actionDecisions([{ id: 'ar-3' } as never], t, open);
+    expect(row?.title).toBe('一个动作');
+    expect(row?.detail).toBe('动作审批');
+  });
+
+  it('a row the reader cannot open there still says what waits, without a link', () => {
+    const [row] = actionDecisions(
+      [{ id: 'ar-2', actionKindTag: 'x', blastRadius: 'low', requestedAt: null } as never],
+      t,
+      () => false,
+    );
+    expect(row?.href).toBeNull();
+    expect(row?.title).not.toBe('');
+  });
+
+  it('connection request rows name the system, and only still-requested ones count', () => {
+    const rows = connectionRequestDecisions(
+      [
+        {
+          id: 'cr-1',
+          status: 'requested',
+          gateInstance: { displayName: '工单系统' },
+          requestedAt: '2026-12-01T06:00:00.000Z',
+        } as unknown as ConnectionRequestWire,
+        {
+          id: 'cr-2',
+          status: 'approved',
+          requestedAt: '2026-12-01T05:00:00.000Z',
+        } as unknown as ConnectionRequestWire,
+        {
+          id: 'cr-3',
+          status: 'requested',
+          requestedAt: '2026-12-01T04:00:00.000Z',
+        } as unknown as ConnectionRequestWire,
+      ],
+      t,
+      open,
+    );
+    expect(rows.map((row) => row.key)).toEqual(['connection:cr-1', 'connection:cr-3']);
+    expect(rows[0]?.title).toMatch(/工单系统/);
+    expect(rows[1]?.title).toBe('申请接入一个系统');
+    expect(rows[0]?.href).toBe('#/work/approvals?tab=requests');
+  });
+
+  it('admin proposals are one summary row, counted by their number', () => {
+    expect(adminProposalDecisions(null, t, open)).toEqual([]);
+    expect(adminProposalDecisions(0, t, open)).toEqual([]);
+    const rows = adminProposalDecisions(3, t, open);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.title).toMatch(/^3 /);
+    expect(rows[0]?.href).toMatch(/proposals/);
+
+    const counts = decisionCounts(
+      [
+        ...rows,
+        { key: 'action:1', kind: 'action', title: '', detail: '', href: '', since: null },
+        { key: 'goal:1', kind: 'goal', title: '', detail: '', href: '', since: null },
+        { key: 'goal:2', kind: 'goal', title: '', detail: '', href: '', since: null },
+      ],
+      3,
+    );
+    expect(counts).toEqual({ approvals: 4, goals: 2, total: 6 });
+  });
+
+  it('sorts oldest first, rows without a time last', () => {
+    const at = (key: string, since: string | null) => ({
+      key,
+      kind: 'action' as const,
+      title: '',
+      detail: '',
+      href: '',
+      since,
+    });
+    const sorted = sortDecisions([
+      at('none', null),
+      at('late', '2026-12-01T09:00:00.000Z'),
+      at('early', '2026-11-30T09:00:00.000Z'),
+    ]);
+    expect(sorted.map((row) => row.key)).toEqual(['early', 'late', 'none']);
+  });
+});

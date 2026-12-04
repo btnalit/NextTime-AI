@@ -74,6 +74,26 @@ test('lintMap: the fixture passes; unknown seats, bad tiers and seatless risk ar
   assert.ok(lintMap({}).length > 0);
 });
 
+test('route: a label in labelSeats adds its seats; lintMap checks the shape', () => {
+  const map = { ...MAP, labelSeats: { 'ratchet-raise': ['kernel'] } };
+  const plain = route(map, ['packages/web/src/c.tsx']);
+  assert.deepEqual(plain.seats, ['ux']);
+  const raised = route(map, ['packages/web/src/c.tsx'], ['ratchet-raise', 'other']);
+  assert.deepEqual(raised.seats, ['kernel', 'ux']);
+  assert.deepEqual(raised.labelSeats, ['kernel']);
+  assert.match(render(map, raised), /\+ kernel: a label on the PR asks for them/);
+  assert.deepEqual(lintMap(map), []);
+  assert.match(lintMap({ ...MAP, labelSeats: { x: [] } })[0], /"labelSeats" must map a label/);
+  assert.match(lintMap({ ...MAP, labelSeats: { x: ['nobody'] } })[0], /"labelSeats" must map a label/);
+  assert.match(lintMap({ ...MAP, labelSeats: ['kernel'] })[0], /"labelSeats" must map a label/);
+});
+
+test('lintMap: delegableSeats is optional, and names only known seats', () => {
+  assert.deepEqual(lintMap({ ...MAP, delegableSeats: ['ux'] }), []);
+  assert.match(lintMap({ ...MAP, delegableSeats: ['nobody'] })[0], /"delegableSeats" must be a list of seats/);
+  assert.match(lintMap({ ...MAP, delegableSeats: 'ux' })[0], /"delegableSeats" must be a list of seats/);
+});
+
 test('pathIsAlive: a source file keeps a path alive; a lone test does only for a directory glob', () => {
   assert.equal(pathIsAlive('packages/web/src/components/AccountPage*', ['packages/web/src/components/AccountPage.tsx', 'packages/web/src/components/AccountPage.test.tsx']), true);
   // The component moved and its test stayed behind: the line names nothing that ships.

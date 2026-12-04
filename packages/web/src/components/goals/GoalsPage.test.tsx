@@ -134,4 +134,24 @@ describe('GoalsPage (S11 GO6)', () => {
     renderPage(http);
     expect((await screen.findByTestId('goals-empty')).textContent).toMatch(/入口智能体/);
   });
+
+  it('design review P3-9: an auditor’s empty list does not tell them to hand the agent a task', async () => {
+    const http = scriptedHttp({
+      list_goals: () => ({ items: [] }),
+      list_principals: () => PRINCIPALS,
+      get_workspace: () => ({
+        id: 'ws-1',
+        name: 'Acme',
+        createdAt: '2026-01-01T00:00:00Z',
+        principalCount: 2,
+        gatekeeperCount: 0,
+        caller: { id: 'p-aud', role: 'auditor', displayName: 'Ana', kind: 'human' },
+      }),
+    });
+    renderPage(http);
+    await waitFor(() =>
+      expect(screen.getByTestId('goals-empty').textContent).toContain('成员在对话里交给'),
+    );
+    expect(screen.getByTestId('goals-empty').textContent).not.toContain('等你看过计划');
+  });
 });

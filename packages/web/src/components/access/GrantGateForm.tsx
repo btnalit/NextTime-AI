@@ -32,6 +32,9 @@ export interface GrantGateFormProps {
   /** Opened from a system card: the gate is fixed and no picker renders for it — the audit's own
    *  "pre-selected when opened from a card" (J6/SY2). Omitted: a member + multi-gate picker. */
   readonly lockedGatekeeper?: { readonly id: string; readonly name: string };
+  /** Design review P2-13: the member chosen to begin with — the person who asked for the system
+   *  that was just connected. Still changeable, and nothing is granted until 授予. */
+  readonly initialPrincipalId?: string;
   readonly onGranted: (grants: readonly GrantRow[]) => void;
   readonly onCancel?: () => void;
   readonly submitLabel?: string;
@@ -84,6 +87,7 @@ export function GrantGateForm(props: GrantGateFormProps) {
 function GrantGateFormBody({
   http,
   lockedGatekeeper,
+  initialPrincipalId,
   onGranted,
   onCancel,
   submitLabel,
@@ -119,7 +123,7 @@ function GrantGateFormBody({
     (row) => row.id,
     (row) => row.displayName,
   );
-  const [principalId, setPrincipalId] = useState('');
+  const [principalId, setPrincipalId] = useState(initialPrincipalId ?? '');
   const selectedPrincipal = memberOptions.find((row) => row.id === principalId);
   // Who already holds the locked gate: they stay in the picker, marked 「已授权」 and not pickable —
   // granting them again would only add a second grant for the same person (`grant_capability`

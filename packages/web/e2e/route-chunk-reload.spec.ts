@@ -1,4 +1,5 @@
 import { loginWithApiKey, reachLoginForm } from './auth-helpers.js';
+import { clickNav } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
 function escapeRegExp(value: string): string {
@@ -29,6 +30,7 @@ test('a page script that fails to load once: the page reloads by itself and open
   await page.goto('/');
   await reachLoginForm(page);
   await loginWithApiKey(page, API_KEY as string);
+  await clickNav(page, '对话');
   await expect(page.getByRole('heading', { name: '对话' })).toBeVisible();
 
   // The built chunk is `assets/ChatPage-<hash>.js`; a dev server serves `src/components/ChatPage.tsx`.
@@ -61,6 +63,7 @@ test('the chat’s Markdown failing to load with a draft in the composer: no rel
   await page.goto('/');
   await reachLoginForm(page);
   await loginWithApiKey(page, API_KEY as string);
+  await clickNav(page, '对话');
   await page.locator('header').getByRole('button', { name: '新对话' }).click();
   await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
 

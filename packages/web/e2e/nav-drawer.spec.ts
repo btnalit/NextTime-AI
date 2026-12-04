@@ -4,6 +4,7 @@ import {
   signInAsFreshOwner,
 } from './journeys/helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from './lib/auth.js';
+import { openNavDrawer, openUserMenu, signOut } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
 /**
@@ -33,7 +34,7 @@ test.describe('legacies 596 / 610: a trial workspace marked, and the drawer at 3
     const { workspaceName, ownerLogin, ownerTemporaryPassword } = await createFreshWorkspace(page, {
       purpose: 'admin_trial',
     });
-    await page.getByTestId('sign-out').click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);
@@ -41,7 +42,9 @@ test.describe('legacies 596 / 610: a trial workspace marked, and the drawer at 3
     // --- 1440: the caption 「工作区 · 试验 · 所有者」, and in English it stays inside its card ----
     const sidebar = page.locator('aside.sidebar');
     await expect(sidebar.getByTestId('sidebar-workspace-trial')).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId('lang-switch-en').click();
+    // Batch 1: the interface language is in the user menu, each language named in itself.
+    await openUserMenu(page);
+    await page.getByRole('menuitemradio', { name: 'English' }).click();
     const caption = sidebar.locator('.sidebar-workspace-caption');
     await expect(caption).toContainText('Owner');
     // Wider than the card in English (UX on #924: 200px of content, 177px of card); it wraps.
@@ -52,7 +55,8 @@ test.describe('legacies 596 / 610: a trial workspace marked, and the drawer at 3
         return [...el.children].every((child) => child.getBoundingClientRect().right <= right);
       }),
     ).toBe(true);
-    await page.getByTestId('lang-switch-zh').click();
+    await openUserMenu(page);
+    await page.getByRole('menuitemradio', { name: '简体中文' }).click();
     await expect(caption).toContainText('所有者');
 
     // --- 390: the top bar names the trial workspace; nothing scrolls sideways -----------------
@@ -64,14 +68,15 @@ test.describe('legacies 596 / 610: a trial workspace marked, and the drawer at 3
     ).toBe(true);
 
     // --- 390: the drawer is labelled and carries the workspace block and its switcher ---------
-    await page.getByTestId('nav-open').click();
+    await openNavDrawer(page);
     const drawer = page.locator('.nav-drawer');
     await expect(drawer).toBeVisible();
     await expect(drawer.getByTestId('nav-chats').locator('.nav-label')).toBeVisible();
     await expect(drawer.getByTestId('nav-chats')).toContainText('对话');
-    await expect(drawer.getByTestId('nav-section-use')).toBeVisible();
+    await expect(drawer.getByTestId('nav-section-work')).toBeVisible();
     await expect(drawer.getByTestId('sidebar-workspace-trial')).toBeVisible();
-    await expect(drawer.getByTestId('sign-out')).toBeVisible();
+    // D8: the same items as the wide sidebar — the user menu included.
+    await expect(drawer.getByRole('button', { name: /^账户菜单/ })).toBeVisible();
     const switcher = drawer.getByTestId('workspace-switcher');
     await expect(switcher).toBeVisible();
     await expect(switcher.locator('option', { hasText: `${workspaceName}（试验）` })).toHaveCount(
@@ -86,11 +91,11 @@ test.describe('legacies 596 / 610: a trial workspace marked, and the drawer at 3
     expect(standardId).not.toBe('');
     await switcher.selectOption(standardId);
     await expect(topBarIdentity).not.toContainText('（试验）', { timeout: 15_000 });
-    // The switch lands on 对话; whether that closed the drawer depends on the page it started on,
+    // The switch stays on this page or lands on 今天; whether that closed the drawer depends on it,
     // so close it (a no-op when already shut) and open it again to read the switcher afresh.
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
-    await page.getByTestId('nav-open').click();
+    await openNavDrawer(page);
     await expect(drawer.getByTestId('workspace-switcher')).toHaveValue(standardId, {
       timeout: 15_000,
     });

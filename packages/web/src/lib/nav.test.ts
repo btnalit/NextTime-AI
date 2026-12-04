@@ -1,39 +1,98 @@
 import { describe, expect, it } from 'vitest';
 import type { Translate } from './i18n.js';
-import { GOVERN_NAV, NAV_GROUPS, PLATFORM_NAV, WORK_NAV, breadcrumbFor } from './nav.js';
+import {
+  GOVERN_NAV,
+  NAV_GROUPS,
+  PLATFORM_NAV,
+  SETTINGS_NAV,
+  WORK_NAV,
+  breadcrumbFor,
+  surfaceOf,
+} from './nav.js';
 
 const ZH: Translate = (zh) => zh;
 const EN: Translate = (_zh, en) => en;
 
 describe('lib/nav', () => {
-  it('NAV_GROUPS holds the three groups in 使用/治理/平台', () => {
-    expect(NAV_GROUPS.map((g) => g.id)).toEqual(['use', 'govern', 'platform']);
-    expect(NAV_GROUPS.map((g) => g.titleZh)).toEqual(['使用', '治理', '平台']);
-    expect(NAV_GROUPS[0]?.items).toBe(WORK_NAV);
-    expect(NAV_GROUPS[1]?.items).toBe(GOVERN_NAV);
-    expect(NAV_GROUPS[2]?.items).toBe(PLATFORM_NAV);
+  it('NAV_GROUPS: the workspace console by what a person is doing, the platform shell in its own groups (refactor plan §4.2, §4.4)', () => {
+    // Batch 1b (D7): 今天 and 对话 head the workspace console with no title.
+    expect(NAV_GROUPS.filter((g) => g.surface === 'workspace').map((g) => g.titleZh)).toEqual([
+      null,
+      '工作',
+      '审批',
+      '能力',
+      '管理',
+    ]);
+    expect(NAV_GROUPS.filter((g) => g.surface === 'platform').map((g) => g.titleZh)).toEqual([
+      null,
+      '租户',
+      '接入与模型',
+      '管理员智能体',
+      '运行与维护',
+      '设置与审计',
+    ]);
+    // Batch 2 (§4.3): 设置 is its own shell — five groups, each its own page.
+    expect(
+      NAV_GROUPS.filter((g) => g.surface === 'settings').flatMap((g) =>
+        g.items.map((i) => i.label),
+      ),
+    ).toEqual(['账户', '外观', '我的智能体', '连接', '安全']);
   });
 
-  it('breadcrumbFor resolves a 使用-group section to [使用, <page label>]', () => {
-    expect(breadcrumbFor('chats', ZH)).toEqual([{ label: '使用' }, { label: '对话' }]);
-    expect(breadcrumbFor('agent', ZH)).toEqual([{ label: '使用' }, { label: '我的智能体' }]);
+  it('every page is in exactly one group, and every page that was in the nav still is', () => {
+    const sections = NAV_GROUPS.flatMap((g) => g.items.map((item) => item.section));
+    expect(new Set(sections).size).toBe(sections.length);
+    expect(new Set(sections)).toEqual(
+      new Set(
+        [...WORK_NAV, ...GOVERN_NAV, ...PLATFORM_NAV, ...SETTINGS_NAV].map((item) => item.section),
+      ),
+    );
   });
 
-  it('breadcrumbFor resolves a 治理-group section to [治理, <page label>]', () => {
-    expect(breadcrumbFor('members', ZH)).toEqual([{ label: '治理' }, { label: '成员与授权' }]);
-    expect(breadcrumbFor('systems', ZH)).toEqual([{ label: '治理' }, { label: '系统与授权' }]);
+  it('surfaceOf: a platform page opens the platform shell, everything else the workspace console', () => {
+    expect(surfaceOf('platformUsers')).toBe('platform');
+    expect(surfaceOf('platformOverview')).toBe('platform');
+    expect(surfaceOf('members')).toBe('workspace');
+    expect(surfaceOf('chats')).toBe('workspace');
+    expect(surfaceOf('agent')).toBe('settings');
+    expect(surfaceOf('security')).toBe('settings');
   });
 
-  it('breadcrumbFor resolves a 平台-group section to [平台, <page label>]', () => {
-    expect(breadcrumbFor('platformOverview', ZH)).toEqual([{ label: '平台' }, { label: '概览' }]);
-    expect(breadcrumbFor('platformAudit', ZH)).toEqual([{ label: '平台' }, { label: '平台审计' }]);
+  it('breadcrumbFor resolves a page to [its group, its label]', () => {
+    expect(breadcrumbFor('goals', ZH)).toEqual([{ label: '工作' }, { label: '目标' }]);
+    expect(breadcrumbFor('approvals', ZH)).toEqual([{ label: '审批' }, { label: '待我审批' }]);
+    expect(breadcrumbFor('catalog', ZH)).toEqual([{ label: '能力' }, { label: '能力目录' }]);
+    expect(breadcrumbFor('members', ZH)).toEqual([{ label: '管理' }, { label: '成员与授权' }]);
+    expect(breadcrumbFor('agent', ZH)).toEqual([{ label: '设置' }, { label: '我的智能体' }]);
+    expect(breadcrumbFor('security', EN)).toEqual([{ label: 'Settings' }, { label: 'Security' }]);
+    expect(breadcrumbFor('platformUsers', ZH)).toEqual([{ label: '租户' }, { label: '用户' }]);
+    expect(breadcrumbFor('platformAudit', ZH)).toEqual([
+      { label: '设置与审计' },
+      { label: '平台审计' },
+    ]);
+  });
+
+  it('the workspace console’s untitled first group has no group crumb: 今天, 对话', () => {
+    expect(breadcrumbFor('today', ZH)).toEqual([{ label: '今天' }]);
+    expect(breadcrumbFor('chats', EN)).toEqual([{ label: 'Chats' }]);
+  });
+
+  it('a group without a title (概览) takes the platform shell’s name as its crumb', () => {
+    expect(breadcrumbFor('platformOverview', ZH)).toEqual([
+      { label: '平台管理' },
+      { label: '概览' },
+    ]);
+    expect(breadcrumbFor('platformOverview', EN)).toEqual([
+      { label: 'Platform admin' },
+      { label: 'Overview' },
+    ]);
   });
 
   it('breadcrumbFor follows the console language: the English console reads English crumbs (legacy 611)', () => {
-    expect(breadcrumbFor('approvals', EN)).toEqual([{ label: 'Use' }, { label: 'Approvals' }]);
-    expect(breadcrumbFor('catalog', EN)).toEqual([{ label: 'Govern' }, { label: 'Catalog' }]);
+    expect(breadcrumbFor('approvals', EN)).toEqual([{ label: 'Review' }, { label: 'Approvals' }]);
+    expect(breadcrumbFor('catalog', EN)).toEqual([{ label: 'Capabilities' }, { label: 'Catalog' }]);
     expect(breadcrumbFor('platformSettings', EN)).toEqual([
-      { label: 'Platform' },
+      { label: 'Settings & audit' },
       { label: 'Platform settings' },
     ]);
   });
@@ -47,10 +106,11 @@ describe('lib/nav', () => {
     }
   });
 
-  it('every NavItem across all three groups resolves to a non-empty breadcrumb', () => {
+  it('every NavItem in every group resolves to a non-empty breadcrumb', () => {
     for (const group of NAV_GROUPS) {
+      const untitledWorkspace = group.surface === 'workspace' && group.titleZh === null;
       for (const item of group.items) {
-        expect(breadcrumbFor(item.section, ZH)).toHaveLength(2);
+        expect(breadcrumbFor(item.section, ZH)).toHaveLength(untitledWorkspace ? 1 : 2);
       }
     }
   });

@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { PackWire } from '@nexttime/shared';
 import { loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { signOut as signOutFromMenu } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
   asAdmin,
@@ -95,7 +96,7 @@ async function signInAs(page: Page, owner: { login: string; password: string }):
 }
 
 async function signOut(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '登出', exact: true }).click();
+  await signOutFromMenu(page);
   await expect(page.getByRole('button', { name: '登录', exact: true }).first()).toBeVisible();
 }
 

@@ -21,8 +21,10 @@ import {
 } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 import { actorRuntimeLabel, policyDecisionLabel } from '../lib/labels.js';
+import { approvalNudgeText, approvalPageUrl } from '../lib/nudge.js';
 import { capabilityHolders } from '../lib/role-holders.js';
 import { hrefs } from '../lib/router.js';
+import { NudgeButton } from './approvals/NudgeButton.js';
 import { RequesterAccountNotice } from './approvals/RequesterAccountNotice.js';
 import { Confirm } from './kit/confirm.js';
 import { ApprovalCard } from './ui/ApprovalCard.js';
@@ -139,6 +141,20 @@ export function ActionRequestCard({
   // 400 on an approve (a card written before the count existed carries none). Either way the card
   // then sends the approver to the approvals page instead of approving here.
   const suspectedSecretValues = card.suspectedSecretValues ?? credentialReviewCount(error) ?? 0;
+  // Design review P1-9: someone who cannot decide it sends whoever can a one-line reminder.
+  const nudge = (
+    <NudgeButton
+      text={approvalNudgeText(
+        {
+          kindText: actionKindTagText(card.actionKindTag),
+          target: card.resourceScope,
+          url: approvalPageUrl(card.actionRequestId),
+        },
+        t,
+      )}
+      testId="action-card-nudge"
+    />
+  );
 
   const approvalCard = (
     <ApprovalCard
@@ -172,6 +188,7 @@ export function ActionRequestCard({
             '这条请求是代表你发起的，策略不允许发起人自己批准或拒绝（高影响的动作默认如此）：要由另一位有审批权的人决定。',
             'This request was made on your behalf, and the policy does not let the requester approve or reject it (the default for high-impact actions): someone else with approval rights decides.',
           )}
+          <div className="action-card-nudge">{nudge}</div>
         </Notice>
       ) : null}
       {/* Legacy 216 ①: which definition the request was made under, when the always-allow hints
@@ -208,6 +225,7 @@ export function ActionRequestCard({
             `这一步要由${capabilityHolders('approve', t, 'or')}批准；这里会显示结果。`,
             `${capabilityHolders('approve', t, 'or')} approves this step; the outcome shows here.`,
           )}
+          <div className="action-card-nudge">{nudge}</div>
         </Notice>
       ) : null}
       {card.description && card.description !== card.title ? (

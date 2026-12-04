@@ -724,6 +724,7 @@ function PackDependencyList({
               <InstallPack
                 http={http}
                 pack={target}
+                emphasis="secondary"
                 onInstalled={(result) => {
                   setInstalled(result);
                   setFocusOnMet(dependency.name);
@@ -1070,9 +1071,13 @@ export function InstallPack({
   onStale,
   adminProposalSegmentId,
   onProposalStale,
+  emphasis = 'primary',
 }: {
   readonly http: CapabilityCaller;
   readonly pack: PackWire;
+  /** Design review P2-1: the page's own install is its one primary action; an install offered
+   *  beside it (a dependency still missing) is secondary. The confirm inside is the same. */
+  readonly emphasis?: 'primary' | 'secondary';
   readonly onInstalled: (result: PackInstallResultWire) => void;
   /** The list is out of date (a newer version, or the workspace changed since it was read). */
   readonly onStale: () => void;
@@ -1224,7 +1229,7 @@ export function InstallPack({
         onOpenChange={setOpen}
         anchor={
           <Button
-            variant="primary"
+            variant={emphasis}
             onClick={() => {
               setChoice({});
               setOpen(true);

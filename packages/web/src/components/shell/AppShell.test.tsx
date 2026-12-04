@@ -6,6 +6,7 @@ import type { WireUser } from '../../lib/auth-api.js';
 import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
 import { HttpClient, HttpError } from '../../lib/http-client.js';
 import { LangProvider } from '../../lib/i18n.js';
+import { ToastProvider } from '../kit/toast.js';
 import { AppShell, type AppShellProps } from './AppShell.js';
 
 afterEach(cleanup);
@@ -72,17 +73,19 @@ function renderShell(http: CapabilityCaller, overrides: Partial<AppShellProps> =
 }
 
 /** C22 (docs/console-completion-plan.md §2b, §5.9 "壳与导航"): the shell wires the sidebar's
- *  three groups, the footer version / user, and the pending badge from its own reads. */
+ *  groups (console redesign batch 1: 工作 / 审批 / 能力 / 管理 / 我的, the platform in its own
+ *  shell), the footer version / user, and the pending badge from its own reads. */
 describe('AppShell', () => {
-  it('admin cookie session: 使用 / 治理 / 平台', async () => {
+  it('admin cookie session: the workspace groups here, the platform pages in their own shell', async () => {
     const http = scriptedHttp(baseHandlers());
-    renderShell(http, { platformRole: 'admin', user: ADMIN });
+    const view = renderShell(http, { platformRole: 'admin', user: ADMIN });
 
     expect(screen.getByTestId('page-body')).toBeTruthy();
-    expect(screen.getByTestId('nav-section-use')).toBeTruthy();
-    expect(screen.getByTestId('nav-section-govern')).toBeTruthy();
-    expect(screen.getByTestId('nav-section-platform')).toBeTruthy();
-    expect(screen.getByTestId('nav-platformWorkspaces')).toBeTruthy();
+    expect(screen.getByTestId('nav-section-work')).toBeTruthy();
+    expect(screen.getByTestId('nav-section-capability')).toBeTruthy();
+    expect(screen.getByTestId('nav-section-manage')).toBeTruthy();
+    // D1: no platform page in the workspace console — the user menu leads there.
+    expect(screen.queryByTestId('nav-platformWorkspaces')).toBeNull();
 
     const version = await screen.findByTestId('kernel-version');
     expect(version.textContent).toBe('0.13.2 (0fa5a1e)');
@@ -91,7 +94,9 @@ describe('AppShell', () => {
     // The cookie user wins over the principal's display name.
     const user = screen.getByTestId('current-user');
     expect(user.textContent).toContain('Platform Admin');
-    expect(user.getAttribute('title')).toBe('Platform Admin (admin)');
+    expect(
+      screen.getByRole('button', { name: /^账户菜单：Platform Admin$/ }).getAttribute('title'),
+    ).toBe('Platform Admin (admin)');
 
     // The workspace name and the authoritative role badge come from get_workspace.
     await waitFor(() => expect(screen.getByText('Acme')).toBeTruthy());
@@ -101,29 +106,53 @@ describe('AppShell', () => {
     await waitFor(() =>
       expect(within(screen.getByTestId('nav-approvals')).getByText('2')).toBeTruthy(),
     );
-    expect(screen.getByRole('button', { name: /登出/ })).toBeTruthy();
+
+    // A platform page: the platform shell, its groups, and the way back.
+    view.rerender(
+      <PermissionsProvider>
+        <AppShell
+          active="platformWorkspaces"
+          http={http}
+          pushes={SILENT_PUSH_SOURCE}
+          authMode="cookie"
+          onLogout={vi.fn()}
+          selectedWorkspaceId="ws-1"
+          platformRole="admin"
+          user={ADMIN}
+        >
+          <div data-testid="page-body">page</div>
+        </AppShell>
+      </PermissionsProvider>,
+    );
+    expect(screen.getByTestId('sidebar-platform-block')).toBeTruthy();
+    expect(screen.getByTestId('nav-section-tenants')).toBeTruthy();
+    expect(screen.getByTestId('nav-platformWorkspaces').getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByTestId('nav-chats')).toBeNull();
+    expect(screen.getByTestId('nav-back-to-workspace')).toBeTruthy();
   });
 
-  it('non-admin user: no 平台', async () => {
+  it('non-admin user: no platform shell, no 平台管理', async () => {
     const http = scriptedHttp(baseHandlers('operator'));
     renderShell(http, {
       platformRole: 'user',
       user: { ...ADMIN, login: 'bob', displayName: 'Bob', platformRole: 'user' },
     });
     await waitFor(() => expect(screen.getByText('Acme')).toBeTruthy());
-    expect(screen.queryByTestId('nav-section-platform')).toBeNull();
-    expect(screen.getByTestId('nav-section-govern')).toBeTruthy();
+    expect(screen.queryByTestId('sidebar-platform-block')).toBeNull();
+    expect(screen.queryByTestId('nav-platformOverview')).toBeNull();
+    expect(screen.getByTestId('nav-section-manage')).toBeTruthy();
     expect(screen.queryByTestId('kernel-version')).toBeNull();
     expect(http.calls.some((call) => call.name === 'platform_overview')).toBe(false);
     expect(screen.getByTestId('current-user').textContent).toContain('Bob');
   });
 
-  it('proven member: the 治理', async () => {
+  it('proven member: no 能力, no 管理', async () => {
     const http = scriptedHttp(baseHandlers('member'));
     renderShell(http, { platformRole: 'user' });
     await waitFor(() => expect(screen.getByText('Acme')).toBeTruthy());
-    expect(screen.queryByTestId('nav-section-govern')).toBeNull();
-    expect(screen.getByTestId('nav-section-use')).toBeTruthy();
+    expect(screen.queryByTestId('nav-section-capability')).toBeNull();
+    expect(screen.queryByTestId('nav-section-manage')).toBeNull();
+    expect(screen.getByTestId('nav-section-work')).toBeTruthy();
   });
 
   it('apiKey session: the footer falls back to the caller principal name and offers 清除密钥', async () => {
@@ -131,10 +160,13 @@ describe('AppShell', () => {
     renderShell(http, { authMode: 'apiKey', selectedWorkspaceId: undefined });
     const user = await screen.findByTestId('current-user');
     expect(user.textContent).toContain('Alice (principal)');
-    expect(user.getAttribute('title')).toBe('Alice (principal)');
-    expect(screen.getByRole('button', { name: /清除密钥/ })).toBeTruthy();
-    // apiKey always has a workspace in scope: 治理 shows for an owner.
-    expect(screen.getByTestId('nav-section-govern')).toBeTruthy();
+    const trigger = screen.getByRole('button', { name: /^账户菜单：Alice \(principal\)$/ });
+    expect(trigger.getAttribute('title')).toBe('Alice (principal)');
+    fireEvent.pointerDown(trigger, { button: 0 });
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: '清除密钥' })).toBeTruthy();
+    // apiKey always has a workspace in scope: 管理 shows for an owner.
+    expect(screen.getByTestId('nav-section-manage')).toBeTruthy();
   });
 
   it('a failed platform_overview read leaves the footer without a version line', async () => {
@@ -185,7 +217,7 @@ describe('AppShell', () => {
       await waitFor(() => expect(screen.getByText(/Acme/)).toBeTruthy());
 
       expect(document.querySelector('aside.sidebar')).toBeNull();
-      expect(screen.queryByTestId('nav-section-use')).toBeNull();
+      expect(screen.queryByTestId('nav-section-work')).toBeNull();
       const opener = screen.getByTestId('nav-open');
       expect(opener).toBeTruthy();
       expect(screen.getByText('对话')).toBeTruthy(); // pageTitle for active="chats"
@@ -199,7 +231,7 @@ describe('AppShell', () => {
       fireEvent.click(opener);
       const dialog = await screen.findByRole('dialog');
       expect(within(dialog).getByTestId('nav-chats')).toBeTruthy();
-      expect(within(dialog).getByTestId('nav-section-use')).toBeTruthy();
+      expect(within(dialog).getByTestId('nav-section-work')).toBeTruthy();
       // Still exactly one — the drawer's own connection line renders (visually complete) but
       // does not carry the testid a second time (NavDrawer's `wsStatusTestId={false}`).
       expect(screen.getAllByTestId('ws-status')).toHaveLength(1);
@@ -274,7 +306,7 @@ describe('AppShell', () => {
 });
 
 describe('AppShell follows a role change without a reload (#541 review M2)', () => {
-  it('a member promoted to builder gets 治理 as soon as any get_workspace read sees it', async () => {
+  it('a member promoted to builder gets 能力 as soon as any get_workspace read sees it', async () => {
     let role = 'member';
     const fetchImpl = vi.fn(async (url: string) => {
       const name = url.replace('/api/cap/', '');
@@ -301,12 +333,12 @@ describe('AppShell follows a role change without a reload (#541 review M2)', () 
       expect(screen.getByTestId('role-badge').getAttribute('data-role')).toBe('member'),
     );
     expect(screen.getByTestId('role-badge').getAttribute('title')).toBe('角色：成员');
-    expect(screen.queryByTestId('nav-section-govern')).toBeNull();
+    expect(screen.queryByTestId('nav-section-capability')).toBeNull();
 
     role = 'builder';
     // Some page's own read (or the request layer's re-read) — not the shell's.
     await http.call('get_workspace', {});
-    await waitFor(() => expect(screen.getByTestId('nav-section-govern')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('nav-section-capability')).toBeTruthy());
     expect(screen.getByTestId('role-badge').getAttribute('data-role')).toBe('builder');
     expect(screen.getByTestId('role-badge').getAttribute('title')).toBe('角色：构建者');
     expect(screen.getByTestId('nav-catalog')).toBeTruthy();
@@ -339,5 +371,175 @@ describe('AppShell: drafts another principal left on this tab', () => {
       expect(http.calls.some((call) => call.name === 'get_workspace')).toBe(true),
     );
     expect(JSON.parse(sessionStorage.getItem('nexttime.drafts') ?? '{}')).toEqual(DRAFTS);
+  });
+});
+
+/** Console redesign batch 1b: the header's 新对话 and 搜索, the ⌘K palette, the single keys and
+ *  the user menu's 切换工作区…. */
+describe('AppShell shell commands', () => {
+  afterEach(() => {
+    window.location.hash = '';
+    window.localStorage.clear();
+  });
+
+  function chatClient() {
+    return scriptedHttp({
+      new_chat: () => ({ id: 'c-7' }),
+      list_chats: () => ({
+        items: [
+          { id: 'c-1', title: '周报', lastActivityAt: '2026-12-01T00:00:00Z', archivedAt: null },
+        ],
+      }),
+    });
+  }
+
+  it('⌘K opens the palette with the pages this reader can open; Enter goes there', async () => {
+    renderShell(scriptedHttp(baseHandlers('member')), { chatClient: chatClient() });
+    await waitFor(() =>
+      expect(screen.getByTestId('role-badge').getAttribute('data-role')).toBe('member'),
+    );
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const palette = await screen.findByTestId('command-palette');
+    const box = within(palette).getByRole('combobox');
+    // A member opens neither 成员与授权 nor 审计 (D9): not offered.
+    expect(within(palette).queryByRole('option', { name: /成员与授权/ })).toBeNull();
+    expect(within(palette).queryByRole('option', { name: /审计/ })).toBeNull();
+    expect(await within(palette).findByRole('option', { name: /周报/ })).toBeTruthy();
+    fireEvent.change(box, { target: { value: '目标' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(window.location.hash).toBe('#/work/goals'));
+    expect(screen.queryByTestId('command-palette')).toBeNull();
+  });
+
+  it('新对话 in the header and the N key start a chat and open it; N in a field types', async () => {
+    const chats = chatClient();
+    renderShell(scriptedHttp(baseHandlers()), { chatClient: chats });
+    fireEvent.click(await screen.findByTestId('sidebar-new-chat'));
+    await waitFor(() => expect(window.location.hash).toBe('#/work/chats/c-7'));
+    window.location.hash = '';
+
+    const field = document.createElement('input');
+    document.body.append(field);
+    fireEvent.keyDown(field, { key: 'n' });
+    expect(chats.calls.filter((c) => c.name === 'new_chat')).toHaveLength(1);
+    field.remove();
+
+    fireEvent.keyDown(document.body, { key: 'n' });
+    await waitFor(() => expect(chats.calls.filter((c) => c.name === 'new_chat')).toHaveLength(2));
+  });
+
+  it('? lists the shortcuts; turned off there, N and ? do nothing', async () => {
+    const chats = chatClient();
+    renderShell(scriptedHttp(baseHandlers()), { chatClient: chats });
+    fireEvent.keyDown(document.body, { key: '?', shiftKey: true });
+    const dialog = await screen.findByTestId('shortcuts-dialog');
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /单键快捷键/ }));
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('shortcuts-dialog')).toBeNull());
+    fireEvent.keyDown(document.body, { key: 'n' });
+    fireEvent.keyDown(document.body, { key: '?', shiftKey: true });
+    expect(chats.calls.filter((c) => c.name === 'new_chat')).toHaveLength(0);
+    expect(screen.queryByTestId('shortcuts-dialog')).toBeNull();
+    expect(screen.getByTestId('sidebar-new-chat').textContent).not.toContain('N');
+  });
+
+  it('切换工作区… lists the reader’s workspaces; choosing one switches to it', async () => {
+    const onSwitchWorkspace = vi.fn();
+    renderShell(scriptedHttp(baseHandlers()), {
+      chatClient: chatClient(),
+      user: { ...ADMIN, platformRole: 'user', displayName: 'Ada' },
+      onSwitchWorkspace,
+      memberships: [
+        {
+          workspaceId: 'ws-1',
+          workspaceName: '运维中心',
+          workspacePurpose: 'standard',
+          principalId: 'p-1',
+          role: 'owner',
+        },
+        {
+          workspaceId: 'ws-2',
+          workspaceName: '数据平台',
+          workspacePurpose: 'standard',
+          principalId: 'p-2',
+          role: 'builder',
+        },
+      ],
+    });
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^账户菜单/ }), { button: 0 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: '切换工作区…' }));
+    const palette = await screen.findByTestId('command-palette');
+    const listed = within(palette).getAllByRole('option');
+    expect(listed.map((o) => o.textContent)).toEqual(['运维中心所有者当前', '数据平台构建者']);
+    fireEvent.click(listed[1] as HTMLElement);
+    // A builder opens 对话 too: the switch keeps the reader there.
+    expect(onSwitchWorkspace).toHaveBeenCalledWith('ws-2', '#/work/chats');
+  });
+
+  it('a page the reader’s role there cannot open: the switch lands on 今天 and says why', async () => {
+    const onSwitchWorkspace = vi.fn();
+    const memberships = [
+      {
+        workspaceId: 'ws-1',
+        workspaceName: '运维中心',
+        workspacePurpose: 'standard' as const,
+        principalId: 'p-1',
+        role: 'owner',
+      },
+      {
+        workspaceId: 'ws-2',
+        workspaceName: '数据平台',
+        workspacePurpose: 'standard' as const,
+        principalId: 'p-2',
+        role: 'member',
+      },
+    ];
+    const props = {
+      active: 'members' as const,
+      chatClient: chatClient(),
+      user: { ...ADMIN, platformRole: 'user' as const, displayName: 'Ada' },
+      onSwitchWorkspace,
+      memberships,
+    };
+    const http = scriptedHttp({ ...baseHandlers(), list_principals: () => ({ items: [] }) });
+    const view = render(
+      <ToastProvider>
+        <PermissionsProvider>
+          <AppShell
+            http={http}
+            pushes={SILENT_PUSH_SOURCE}
+            authMode="cookie"
+            onLogout={vi.fn()}
+            selectedWorkspaceId="ws-1"
+            {...props}
+          >
+            <div />
+          </AppShell>
+        </PermissionsProvider>
+      </ToastProvider>,
+    );
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    const palette = await screen.findByTestId('command-palette');
+    fireEvent.click(within(palette).getByRole('option', { name: /数据平台/ }));
+    expect(onSwitchWorkspace).toHaveBeenCalledWith('ws-2', '#/work/today');
+    view.rerender(
+      <ToastProvider>
+        <PermissionsProvider>
+          <AppShell
+            http={http}
+            pushes={SILENT_PUSH_SOURCE}
+            authMode="cookie"
+            onLogout={vi.fn()}
+            selectedWorkspaceId="ws-2"
+            {...props}
+          >
+            <div />
+          </AppShell>
+        </PermissionsProvider>
+      </ToastProvider>,
+    );
+    expect(
+      await screen.findByText('你在「数据平台」里打不开「成员与授权」，已回到今天'),
+    ).toBeTruthy();
   });
 });
