@@ -490,7 +490,7 @@ P3 分两档（维护者 2026-11-17）：「一律登记」不变，2026-11-17 �
 | 1015 | 参数 JSON 文本里键规则遮掉的值不进 `secretFieldLiterals`（#1700 正文「已知没做的」第一条，`topic=json-text-args-literals`） | P3 | 凭据 | 开放（挂起：本周新 P3 超过每周 10 条，下周回顾；协调线程 12-04） |
 | 1016 | 类：结构化读法以外的文本形状里，按名字认的值仍露（第四次：916、917、1011 已关；这次是 stdout 里夹一行 JSON 日志时，行首 `Bearer`、`--password` 仍露，各读法与 main 相同；`topic=jsonl-line-in-text`） | P3 | 凭据 | 开放（阶段内处理：类遗留，协调线程 12-04 开一个设计决定找四次的共同边界） |
 | 1017 | 门对基线合并再查「合并是否就是 git 自动合出来的」（`git merge-tree --write-tree M^1 M^2` 等于 `M^{tree}`），把冲突解决也交给新裁定；compare 的文件列表到 300 个就截断，大栈里纯粹合入 base 的提交会被误拒（方向安全），本地算三点 diff 一并解决（#1702、#1706 主机/CI 席位） | P3 | 主机/CI | 开放（挂起：门现在只用 API，要在合并人的检出里取 PR 对象，是另一层改动；在人的规矩之外再漏一次再做） |
-| 1018 | `pr-gate` 和 `loop-health` 合入审计按 `pulls/N/commits` 取提交，GitHub 最多返回 250 个，看不到的提交被放过（方向不安全；stack-advance 每推进一次给上层加约 35 个提交） | P2 | 主机/CI | 关闭（#1706，21ab995：改从 compare 分页读，读不齐不认裁定；`loop-health` 超过 250 个报「审不了」） |
+| 1018 | `pr-gate` 和 `loop-health` 合入审计按 `pulls/N/commits` 取提交，GitHub 最多返回 250 个，看不到的提交被放过（方向不安全；stack-advance 每推进一次给上层加约 35 个提交） | P2 | 主机/CI | 关闭（#1706，21ab995：改从 compare 分页读，`pr-gate` 与 `loop-health` 读不齐都不认裁定） |
 | 1019 | `loop-health --github` 一次约 1480 秒，2132 次 compare 全出自合入审计：每个合并 5 次、按席位各算一遍、没有缓存 | P3 | 主机/CI | 关闭（#1708，a52cddd：compare 与判定按 PR 缓存，样本 14 → 16 个 PR 时 1485 → 884 秒，结论相同） |
 | 1020 | 类：文档和决定引用跟不上改动（巡检 12-04：`topic=doc-stale-after-change` 7 个 PR、`topic=decision-ref-unmerged` 3 个 PR、`topic=doc-list-drift`） | P3 | 文档 | 开放（阶段内处理：合并线程顺手做；协调线程 12-04） |
 | 1021 | 类：测试没有钉住所说的行为（巡检 12-04：`topic=test-claim-unasserted` 5 个 PR、`topic=untested-change`、`topic=redirect-untested`、`topic=vacuous-negative-assert`）。设计决定（协调线程 2026-12-04）：把「空断言 / 只断言否定」做成守卫（lint 或测试扫描） | P3 | 主机/CI | 开放（阶段内处理：主机/CI 席位，排在 TR2 之后，不抢内核主线） |
