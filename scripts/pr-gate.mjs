@@ -27,7 +27,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { REPO_ROOT, STATUS, isReleaseBlocker, parseLegacyTable, readRepoFile } from './guards/loop-ledger.mjs';
-import { REVIEW_MAP, pullFiles, repoSlug, route } from './review-route.mjs';
+import { REVIEW_MAP, prLabels, pullFiles, repoSlug, route } from './review-route.mjs';
 
 // `redaction`: the redaction acceptance against the last release (ci.yml, redaction-boundary
 // design §7), same `changes` condition as `test`, so a docs-only change skips both.
@@ -135,6 +135,21 @@ export function gateSourceCheck(drift, baseRef) {
   );
 }
 
+/**
+ * `isBaseMerge` for verdictCovers, given `compare(a, b)` (GitHub's compare of a...b) and the base
+ * branch: a commit with two parents whose second is on the base and that changes only what the
+ * second brought in (bringsOnly). Shared with the patrol's audit of merged PRs (loop-health).
+ */
+export function baseMergeTester(compare, baseRef) {
+  return (c) => {
+    if (c.parents.length !== 2) return false;
+    const [mine, theirs] = c.parents;
+    if (compare(baseRef, theirs).ahead_by !== 0) return false;
+    const names = (r) => (r.files ?? []).map((f) => f.filename);
+    return bringsOnly(names(compare(mine, c.sha)), names(compare(mine, theirs)));
+  };
+}
+
 const check = (name, problems, pass) => ({ name, ok: problems.length === 0, detail: problems.length === 0 ? pass : problems.join('; ') });
 
 function commonChecks(pr, runs, behindBy, required, mustSucceed) {
@@ -145,9 +160,12 @@ function commonChecks(pr, runs, behindBy, required, mustSucceed) {
   ];
 }
 
-/** Merge checks. `input`: { pr, runs, behindBy, files, commits, isBaseMerge, comments, map, steward }. */
-export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, comments, map, steward }) {
-  const routed = route(map, files);
+/**
+ * Merge checks. `input`: { pr, runs, behindBy, files, commits, isBaseMerge, comments, map, steward,
+ * labels }. `labels` are the labels the PR has or ever had (prLabels); without it, its current ones.
+ */
+export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, comments, map, steward, labels }) {
+  const routed = route(map, files, labels ?? (pr.labels ?? []).map((l) => l.name));
   const needsUx = routed.seats.includes('ux');
   const checks = commonChecks(pr, runs, behindBy, needsUx ? [...REQUIRED_CHECKS, 'web-e2e'] : REQUIRED_CHECKS, needsUx ? ['web-e2e'] : []);
   checks.splice(1, 0, check('ready', pr.draft ? ['still a draft: the author marks it ready'] : [], 'not a draft'));
@@ -242,14 +260,7 @@ function main() {
       commits: pages(`repos/${slug}/pulls/${number}/commits`).map((c) => ({ sha: c.sha, parents: c.parents.map((p) => p.sha) })),
       // Asked only for commits pushed after a verdict. The second parent is on the base branch
       // when the base is not behind it.
-      isBaseMerge: (c) => {
-        if (c.parents.length !== 2) return false;
-        const [mine, theirs] = c.parents;
-        const compare = (a, b) => JSON.parse(gh(`repos/${slug}/compare/${a}...${b}`));
-        if (compare(pr.base.ref, theirs).ahead_by !== 0) return false;
-        const names = (r) => (r.files ?? []).map((f) => f.filename);
-        return bringsOnly(names(compare(mine, c.sha)), names(compare(mine, theirs)));
-      },
+      isBaseMerge: baseMergeTester((a, b) => JSON.parse(gh(`repos/${slug}/compare/${a}...${b}`)), pr.base.ref),
       // A seat may answer in a comment or in a review body; the latest of either counts.
       comments: trustedBodies([
         ...pages(`repos/${slug}/issues/${number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
@@ -259,6 +270,8 @@ function main() {
       // is judged by the map it would replace (host-ci on #1684).
       map: JSON.parse(gh(`repos/${slug}/contents/${REVIEW_MAP}?ref=${pr.base.ref}`, 'application/vnd.github.raw')),
       steward: flags.includes('--steward'),
+      // A label ever put on the PR counts, so taking ratchet-raise off after CI cannot drop host-ci.
+      labels: prLabels(slug, number),
     });
   } else {
     let audit = { ok: false, detail: 'skipped (--skip-audit): run `pnpm audit --audit-level high` before merging' };
