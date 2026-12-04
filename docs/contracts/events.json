@@ -1475,6 +1475,20 @@
                 {
                   "additionalProperties": false,
                   "properties": {
+                    "failure": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "plan_refused",
+                            "internal_error"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "goalRunId": {
                       "type": [
                         "string",
@@ -1494,12 +1508,34 @@
                     },
                     "scheduledFor": {
                       "type": "string"
+                    },
+                    "skipReason": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "paused",
+                            "owner_ineligible",
+                            "target_unpublished",
+                            "overlap",
+                            "daily_cap_unset",
+                            "budget",
+                            "agents_paused",
+                            "missed"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
                     "id",
                     "scheduledFor",
                     "outcome",
+                    "skipReason",
+                    "failure",
                     "goalRunId"
                   ],
                   "type": "object"
@@ -1543,6 +1579,20 @@
               "type": [
                 "string",
                 "null"
+              ]
+            },
+            "pausedByAuthority": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "creator",
+                    "owner"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "pendingRevision": {
@@ -1647,6 +1697,7 @@
             "status",
             "pauseReason",
             "pausedBy",
+            "pausedByAuthority",
             "createdBy",
             "revision",
             "pendingRevision",

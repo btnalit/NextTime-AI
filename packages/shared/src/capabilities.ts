@@ -75,6 +75,7 @@ import {
   TriggerChangeParamsSchema,
   TriggerDefinitionParamsSchema,
   TriggerScheduleSchema,
+  checkTriggerChange,
   checkTriggerDefinition,
 } from './trigger.js';
 import * as wire from './wire/index.js';
@@ -6156,14 +6157,17 @@ const notificationCapabilities = [
 // the baseline before work, each step's authorization against its creator's authority at that
 // time (I-T2). It adds no approval path (I-T3).
 //
-// Who: the reads are on both channels — an operator or above reads every Trigger, anyone else (and
-// their agent, as its obo) only their own; one they cannot read is 404 not_found, like an unknown
-// id. Every change is a person's, on the human channel (HUMAN_ONLY_CAPABILITY_NAMES): making one
-// active — creating it, confirming a proposal, revising it, resuming it, running it now — only its
-// creator (I-T1), a `procedure` one only as builder or above, a `prompt` one as member or above
-// (D2); stopping it — pausing, deleting — its creator or a workspace owner. The one thing an agent
-// may do is propose (`propose_trigger`, the entry agent's, for its person): a proposal never
-// fires until that person confirms it.
+// Who: the reads are on both channels — an operator or a workspace owner reads every Trigger,
+// anyone else (and their agent, as its obo) only their own; one they cannot read is 404 not_found,
+// like an unknown id. Every change is a person's, on the human channel
+// (HUMAN_ONLY_CAPABILITY_NAMES): making one active — creating it, confirming a proposal, revising
+// it, resuming it, running it now — only its creator (I-T1), a `procedure` one only as builder or
+// above, a `prompt` one as member or above (D2); stopping it — pausing, deleting — its creator or a
+// workspace owner. A workspace owner's pause of someone else's Trigger holds it, as a goal's does:
+// its creator can neither resume it nor run it now until an owner lifts the hold
+// (`release_trigger_hold`), which leaves it paused for its creator. The one thing an agent may do
+// is propose (`propose_trigger`, the entry agent's, for its person): a proposal never fires until
+// that person confirms it.
 //
 // Contract first (docs/console/handoff.md §6.8): until each capability's handler lands (TR2, TR3,
 // TR3b, TR3c) the kernel answers it 501 — `application/gateway/contract-only.ts` names each and the
@@ -6193,7 +6197,7 @@ const triggerCapabilities = [
       })
       .strict(),
     resultSchema: listEnvelope(wire.TriggerWireSchema),
-    description: `List scheduled tasks (Triggers), newest first, each with its status (and why it is paused), the revision in force, a proposal waiting for its person, its next run time and its latest run. An operator or above sees every Trigger of the workspace on the human channel; anyone else — and a Handle, whoever its obo — only their own; createdBy filters by creator (for anyone who sees only their own, any other creator lists nothing). Deleted and discarded ones are listed only when status asks for them. Keyset-paginated (limit, default ${TRIGGER_LIST_DEFAULT_LIMIT}, at most ${TRIGGER_LIST_MAX_LIMIT}; cursor → nextCursor; truncated when limit was above the ceiling).`,
+    description: `List scheduled tasks (Triggers), newest first, each with its status (and why it is paused, and whether a workspace owner holds it), the revision in force, a proposal waiting for its person, its next run time and its latest run (why it was skipped or failed to start, too). An operator or a workspace owner sees every Trigger of the workspace on the human channel; anyone else — and a Handle, whoever its obo — only their own; createdBy filters by creator (for anyone who sees only their own, any other creator lists nothing). Deleted and discarded ones are listed only when status asks for them. Keyset-paginated (limit, default ${TRIGGER_LIST_DEFAULT_LIMIT}, at most ${TRIGGER_LIST_MAX_LIMIT}; cursor → nextCursor; truncated when limit was above the ceiling).`,
   },
   {
     name: 'get_trigger',
@@ -6267,9 +6271,10 @@ const triggerCapabilities = [
       .refine(
         (value) => Object.keys(value).some((key) => key !== 'triggerId' && key !== 'revision'),
         { message: 'change at least one field' },
-      ),
+      )
+      .superRefine(checkTriggerChange),
     resultSchema: wire.TriggerWireSchema,
-    description: `Change your scheduled task (Trigger) — its creator alone: each field given replaces the revision in force's, whole, and the result is a new revision, confirmed by you as you make it; a run already started keeps the revision it started under. revision is the revision in force you read: one that moved since (another change, a proposal you confirmed) is 409 trigger_changed with details.revision — read it again. A change that makes it a procedure Trigger needs builder or above (403 forbidden). 409 illegal_transition on a Trigger that is proposed (confirm or reject it), ended, deleted or discarded. ${TRIGGER_DEFINITION_RULES} The same 409s as create_trigger when the change needs them (a prompt Trigger with no read-only Worker; scheduled tasks turned off).${TRIGGER_REFUSALS}`,
+    description: `Change your scheduled task (Trigger) — its creator alone: each field given replaces the revision in force's, whole, and the result is a new revision, confirmed by you as you make it; a run already started keeps the revision it started under. The revision it makes is checked whole, as create_trigger checks a new one: a prompt action never with readOnly false (refused even before the Trigger is read when both are given), and a change from a prompt action to a procedure one names its budget in the same call (400 invalid_params with details.problems). A paused one stays paused, held or not. revision is the revision in force you read: one that moved since (another change, a proposal you confirmed) is 409 trigger_changed with details.revision — read it again. A change that makes it a procedure Trigger needs builder or above (403 forbidden). 409 illegal_transition on a Trigger that is proposed (confirm or reject it), ended, deleted or discarded. ${TRIGGER_DEFINITION_RULES} The same 409s as create_trigger when the change needs them (a prompt Trigger with no read-only Worker; scheduled tasks turned off).${TRIGGER_REFUSALS}`,
   },
   {
     name: 'pause_trigger',
@@ -6280,7 +6285,7 @@ const triggerCapabilities = [
     actsForPerson: true,
     paramsSchema: z.object({ triggerId }).strict(),
     resultSchema: wire.TriggerWireSchema,
-    description: `Pause a scheduled task (Trigger) — its creator, or a workspace owner: it fires no more (each time it comes due while paused is recorded as a skipped run) until its creator resumes it; a run already started goes on (pause or cancel its goal for that). pauseReason requested, pausedBy the caller. Already paused, for whatever reason: changes nothing. 409 illegal_transition on one that is proposed, ended, deleted or discarded.${TRIGGER_REFUSALS}`,
+    description: `Pause a scheduled task (Trigger) — its creator, or a workspace owner: it fires no more (each time it comes due while paused is recorded as a skipped run) until its creator resumes it; a run already started goes on (pause or cancel its goal for that). pauseReason requested, pausedBy the caller. A workspace owner pausing someone else's Trigger holds it (pausedByAuthority owner): its creator can neither resume it nor run it now until an owner lifts the hold (release_trigger_hold); on one already paused — by its creator, or by the platform, whose pauseReason stays — an owner's pause of someone else's places the hold. Any other pause of one already paused, or of one already held: changes nothing. 409 illegal_transition on one that is proposed, ended, deleted or discarded.${TRIGGER_REFUSALS}`,
   },
   {
     name: 'resume_trigger',
@@ -6291,7 +6296,18 @@ const triggerCapabilities = [
     actsForPerson: true,
     paramsSchema: z.object({ triggerId }).strict(),
     resultSchema: wire.TriggerWireSchema,
-    description: `Resume a paused scheduled task (Trigger) — its creator alone, whatever paused it (the platform never resumes one): it is active again from its next scheduled time; the times it missed while paused do not run. It is checked as if it were made now — your role for its action, the pinned version still published (a deprecated one: revise it first) — ${TRIGGER_ACTIVATION_REFUSALS} Already active: changes nothing. 409 illegal_transition on one that is proposed, ended, deleted or discarded.${TRIGGER_REFUSALS}`,
+    description: `Resume a paused scheduled task (Trigger) — its creator alone, whatever paused it (the platform never resumes one), and not while a workspace owner holds it (409 illegal_transition until release_trigger_hold): it is active again from its next scheduled time; the times it missed while paused do not run. It is checked as if it were made now — your role for its action, the pinned version still published (a deprecated one: revise it first) — ${TRIGGER_ACTIVATION_REFUSALS} Already active: changes nothing. 409 illegal_transition on one that is proposed, ended, deleted or discarded.${TRIGGER_REFUSALS}`,
+  },
+  {
+    name: 'release_trigger_hold',
+    group: 'trigger',
+    mode: 'execute',
+    channel: 'human',
+    minRole: 'owner',
+    actsForPerson: true,
+    paramsSchema: z.object({ triggerId }).strict(),
+    resultSchema: wire.TriggerWireSchema,
+    description: `Lift a workspace owner's hold on a paused scheduled task (Trigger) — a workspace owner only. It stays paused, for its creator to resume, change or delete: lifting the hold never makes it fire (I-T1 — making it active is its creator's). pausedBy and pausedByAuthority become null; pauseReason stays. One nobody holds: changes nothing.${TRIGGER_REFUSALS}`,
   },
   {
     name: 'delete_trigger',
@@ -6313,7 +6329,7 @@ const triggerCapabilities = [
     actsForPerson: true,
     paramsSchema: z.object({ triggerId }).strict(),
     resultSchema: wire.TriggerRunWireSchema,
-    description: `Run your scheduled task (Trigger) once, now, outside its schedule — its creator alone, to try it or to make up a run: a manual run, checked exactly like a scheduled one and held to the same "at most one run at a time" (I-T5) — while its previous goal has not ended, the run is recorded as skipped (overlap) and nothing starts. Allowed on an active or paused Trigger; it changes neither its status nor its next scheduled time. 409 illegal_transition on one that is proposed, ended, deleted or discarded; 409 triggers_disabled while the platform has scheduled tasks turned off. Each call records another run.${TRIGGER_REFUSALS}`,
+    description: `Run your scheduled task (Trigger) once, now, outside its schedule — its creator alone, to try it or to make up a run. A manual run goes through the checks a scheduled one does, in the same order, except whether the Trigger is active — its creator still eligible, the pinned version still published, its previous goal ended (I-T5: otherwise the run is recorded as skipped, overlap, and nothing starts), the workspace's daily cost cap set and not spent, its creator's agents not paused; a check that does not pass records the run as skipped with its reason. Allowed on an active Trigger, or a paused one no workspace owner holds; it changes neither its status nor its next scheduled time. 409 illegal_transition on one an owner holds (until release_trigger_hold), or that is proposed, ended, deleted or discarded; 409 triggers_disabled while the platform has scheduled tasks turned off. Each call records another run.${TRIGGER_REFUSALS}`,
   },
   {
     name: 'propose_trigger',
@@ -6524,6 +6540,7 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   'update_trigger',
   'pause_trigger',
   'resume_trigger',
+  'release_trigger_hold',
   'delete_trigger',
   'run_trigger_now',
   'confirm_trigger',

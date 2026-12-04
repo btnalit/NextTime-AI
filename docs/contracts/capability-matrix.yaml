@@ -872,6 +872,10 @@ capabilities:
     agents: []
     e2e: observed
     repeat: idempotent
+  release_trigger_hold:
+    console: "none: 待前端适配 C-006（定时任务：契约先行，TR2 起随后端逐项接上，控制台车道暂停期间由后端作者做）"
+    agents: []
+    repeat: idempotent  # 没被锁定的不再改
   remove_eval_fixture_gate:
     console: required
     agents: []

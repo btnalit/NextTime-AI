@@ -149,3 +149,22 @@ export const TriggerChangeParamsSchema = z
     pauseAfterFailures: triggerDefinitionShape.pauseAfterFailures,
   })
   .strict();
+
+/**
+ * `update_trigger`'s rule across fields given together: a pair no revision may hold is refused
+ * before the kernel reads the Trigger (a `prompt` action with `readOnly: false`). The kernel then
+ * checks the whole revision the change makes — merged with the one in force — as
+ * {@link checkTriggerDefinition} checks a new one.
+ */
+export function checkTriggerChange(
+  value: { readonly action?: TriggerActionParams; readonly readOnly?: boolean },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.action?.kind === 'prompt' && value.readOnly === false) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['readOnly'],
+      message: 'a prompt trigger is always read-only',
+    });
+  }
+}

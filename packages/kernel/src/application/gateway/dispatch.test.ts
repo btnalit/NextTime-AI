@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CAPABILITY_REGISTRY } from '@nexttime/shared';
+import { CAPABILITY_REGISTRY, type Role } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
@@ -177,8 +177,9 @@ describe('dispatchCapability — decided before any transaction (unit, no DB)', 
       action: { kind: 'prompt', text: 'Did last night’s backup succeed?' },
     };
     // `propose_trigger` is handle-channel: a person's console session reaches it too (handoff
-    // §6.8 item 6), so the same caller exercises it.
-    const calls: readonly (readonly [string, Record<string, unknown>])[] = [
+    // §6.8 item 6), so the same caller exercises it. Lifting a hold is a workspace owner's: that
+    // one is called as an owner, so its 501 is not its 403.
+    const calls: readonly (readonly [string, Record<string, unknown>, Role?])[] = [
       ['list_triggers', {}],
       ['get_trigger', { triggerId }],
       ['list_trigger_runs', { triggerId }],
@@ -187,6 +188,7 @@ describe('dispatchCapability — decided before any transaction (unit, no DB)', 
       ['update_trigger', { triggerId, revision: 1, name: 'Renamed' }],
       ['pause_trigger', { triggerId }],
       ['resume_trigger', { triggerId }],
+      ['release_trigger_hold', { triggerId }, 'owner'],
       ['delete_trigger', { triggerId }],
       ['run_trigger_now', { triggerId }],
       ['propose_trigger', definition],
@@ -196,14 +198,9 @@ describe('dispatchCapability — decided before any transaction (unit, no DB)', 
     expect(calls.map(([name]) => name).sort()).toEqual(
       Object.keys(CONTRACT_ONLY_CAPABILITIES).sort(),
     );
-    for (const [name, params] of calls) {
+    for (const [name, params, role = 'member'] of calls) {
       await expect(
-        dispatchCapability(
-          { pool: neverConnectPool },
-          humanCaller({ role: 'member' }),
-          name,
-          params,
-        ),
+        dispatchCapability({ pool: neverConnectPool }, humanCaller({ role }), name, params),
         name,
       ).rejects.toThrow(CapabilityNotImplementedError);
     }

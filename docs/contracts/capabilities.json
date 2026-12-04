@@ -10347,6 +10347,20 @@
             {
               "additionalProperties": false,
               "properties": {
+                "failure": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "plan_refused",
+                        "internal_error"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "goalRunId": {
                   "type": [
                     "string",
@@ -10366,12 +10380,34 @@
                 },
                 "scheduledFor": {
                   "type": "string"
+                },
+                "skipReason": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "paused",
+                        "owner_ineligible",
+                        "target_unpublished",
+                        "overlap",
+                        "daily_cap_unset",
+                        "budget",
+                        "agents_paused",
+                        "missed"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "scheduledFor",
                 "outcome",
+                "skipReason",
+                "failure",
                 "goalRunId"
               ],
               "type": "object"
@@ -10415,6 +10451,20 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "pausedByAuthority": {
+          "anyOf": [
+            {
+              "enum": [
+                "creator",
+                "owner"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "pendingRevision": {
@@ -10519,6 +10569,7 @@
         "status",
         "pauseReason",
         "pausedBy",
+        "pausedByAuthority",
         "createdBy",
         "revision",
         "pendingRevision",
@@ -12895,6 +12946,20 @@
             {
               "additionalProperties": false,
               "properties": {
+                "failure": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "plan_refused",
+                        "internal_error"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "goalRunId": {
                   "type": [
                     "string",
@@ -12914,12 +12979,34 @@
                 },
                 "scheduledFor": {
                   "type": "string"
+                },
+                "skipReason": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "paused",
+                        "owner_ineligible",
+                        "target_unpublished",
+                        "overlap",
+                        "daily_cap_unset",
+                        "budget",
+                        "agents_paused",
+                        "missed"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "scheduledFor",
                 "outcome",
+                "skipReason",
+                "failure",
                 "goalRunId"
               ],
               "type": "object"
@@ -12963,6 +13050,20 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "pausedByAuthority": {
+          "anyOf": [
+            {
+              "enum": [
+                "creator",
+                "owner"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "pendingRevision": {
@@ -13067,6 +13168,7 @@
         "status",
         "pauseReason",
         "pausedBy",
+        "pausedByAuthority",
         "createdBy",
         "revision",
         "pendingRevision",
@@ -14119,6 +14221,20 @@
             {
               "additionalProperties": false,
               "properties": {
+                "failure": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "plan_refused",
+                        "internal_error"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "goalRunId": {
                   "type": [
                     "string",
@@ -14138,12 +14254,34 @@
                 },
                 "scheduledFor": {
                   "type": "string"
+                },
+                "skipReason": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "paused",
+                        "owner_ineligible",
+                        "target_unpublished",
+                        "overlap",
+                        "daily_cap_unset",
+                        "budget",
+                        "agents_paused",
+                        "missed"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "scheduledFor",
                 "outcome",
+                "skipReason",
+                "failure",
                 "goalRunId"
               ],
               "type": "object"
@@ -14187,6 +14325,20 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "pausedByAuthority": {
+          "anyOf": [
+            {
+              "enum": [
+                "creator",
+                "owner"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "pendingRevision": {
@@ -14291,6 +14443,7 @@
         "status",
         "pauseReason",
         "pausedBy",
+        "pausedByAuthority",
         "createdBy",
         "revision",
         "pendingRevision",
@@ -38678,6 +38831,20 @@
             {
               "additionalProperties": false,
               "properties": {
+                "failure": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "plan_refused",
+                        "internal_error"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "goalRunId": {
                   "type": [
                     "string",
@@ -38697,12 +38864,34 @@
                 },
                 "scheduledFor": {
                   "type": "string"
+                },
+                "skipReason": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "paused",
+                        "owner_ineligible",
+                        "target_unpublished",
+                        "overlap",
+                        "daily_cap_unset",
+                        "budget",
+                        "agents_paused",
+                        "missed"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "scheduledFor",
                 "outcome",
+                "skipReason",
+                "failure",
                 "goalRunId"
               ],
               "type": "object"
@@ -38746,6 +38935,20 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "pausedByAuthority": {
+          "anyOf": [
+            {
+              "enum": [
+                "creator",
+                "owner"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "pendingRevision": {
@@ -39081,6 +39284,7 @@
         "status",
         "pauseReason",
         "pausedBy",
+        "pausedByAuthority",
         "createdBy",
         "revision",
         "pendingRevision",
@@ -54813,6 +55017,20 @@
                   {
                     "additionalProperties": false,
                     "properties": {
+                      "failure": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "plan_refused",
+                              "internal_error"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "goalRunId": {
                         "type": [
                           "string",
@@ -54832,12 +55050,34 @@
                       },
                       "scheduledFor": {
                         "type": "string"
+                      },
+                      "skipReason": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "paused",
+                              "owner_ineligible",
+                              "target_unpublished",
+                              "overlap",
+                              "daily_cap_unset",
+                              "budget",
+                              "agents_paused",
+                              "missed"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
                       "id",
                       "scheduledFor",
                       "outcome",
+                      "skipReason",
+                      "failure",
                       "goalRunId"
                     ],
                     "type": "object"
@@ -54881,6 +55121,20 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "pausedByAuthority": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "creator",
+                      "owner"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "pendingRevision": {
@@ -54985,6 +55239,7 @@
               "status",
               "pauseReason",
               "pausedBy",
+              "pausedByAuthority",
               "createdBy",
               "revision",
               "pendingRevision",
@@ -56877,6 +57132,20 @@
             {
               "additionalProperties": false,
               "properties": {
+                "failure": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "plan_refused",
+                        "internal_error"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "goalRunId": {
                   "type": [
                     "string",
@@ -56896,12 +57165,34 @@
                 },
                 "scheduledFor": {
                   "type": "string"
+                },
+                "skipReason": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "paused",
+                        "owner_ineligible",
+                        "target_unpublished",
+                        "overlap",
+                        "daily_cap_unset",
+                        "budget",
+                        "agents_paused",
+                        "missed"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "scheduledFor",
                 "outcome",
+                "skipReason",
+                "failure",
                 "goalRunId"
               ],
               "type": "object"
@@ -56945,6 +57236,20 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "pausedByAuthority": {
+          "anyOf": [
+            {
+              "enum": [
+                "creator",
+                "owner"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "pendingRevision": {
@@ -57049,6 +57354,7 @@
         "status",
         "pauseReason",
         "pausedBy",
+        "pausedByAuthority",
         "createdBy",
         "revision",
         "pendingRevision",
@@ -70742,6 +71048,20 @@
                 {
                   "additionalProperties": false,
                   "properties": {
+                    "failure": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "plan_refused",
+                            "internal_error"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "goalRunId": {
                       "type": [
                         "string",
@@ -70761,12 +71081,34 @@
                     },
                     "scheduledFor": {
                       "type": "string"
+                    },
+                    "skipReason": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "paused",
+                            "owner_ineligible",
+                            "target_unpublished",
+                            "overlap",
+                            "daily_cap_unset",
+                            "budget",
+                            "agents_paused",
+                            "missed"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
                     "id",
                     "scheduledFor",
                     "outcome",
+                    "skipReason",
+                    "failure",
                     "goalRunId"
                   ],
                   "type": "object"
@@ -70810,6 +71152,20 @@
               "type": [
                 "string",
                 "null"
+              ]
+            },
+            "pausedByAuthority": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "creator",
+                    "owner"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "pendingRevision": {
@@ -70914,6 +71270,7 @@
             "status",
             "pauseReason",
             "pausedBy",
+            "pausedByAuthority",
             "createdBy",
             "revision",
             "pendingRevision",
@@ -75545,6 +75902,20 @@
             {
               "additionalProperties": false,
               "properties": {
+                "failure": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "plan_refused",
+                        "internal_error"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "goalRunId": {
                   "type": [
                     "string",
@@ -75564,12 +75935,34 @@
                 },
                 "scheduledFor": {
                   "type": "string"
+                },
+                "skipReason": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "paused",
+                        "owner_ineligible",
+                        "target_unpublished",
+                        "overlap",
+                        "daily_cap_unset",
+                        "budget",
+                        "agents_paused",
+                        "missed"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "scheduledFor",
                 "outcome",
+                "skipReason",
+                "failure",
                 "goalRunId"
               ],
               "type": "object"
@@ -75613,6 +76006,20 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "pausedByAuthority": {
+          "anyOf": [
+            {
+              "enum": [
+                "creator",
+                "owner"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "pendingRevision": {
@@ -75717,6 +76124,7 @@
         "status",
         "pauseReason",
         "pausedBy",
+        "pausedByAuthority",
         "createdBy",
         "revision",
         "pendingRevision",
@@ -75923,6 +76331,411 @@
         "goalRunId",
         "status",
         "changed"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "trigger",
+    "minRole": "owner",
+    "mode": "execute",
+    "name": "release_trigger_hold",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "triggerId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "triggerId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "procedure",
+                  "type": "string"
+                },
+                "parameters": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "procedureId": {
+                  "type": "string"
+                },
+                "procedureName": {
+                  "type": "string"
+                },
+                "version": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "procedureId",
+                "version",
+                "procedureName",
+                "parameters"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "prompt",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "workerDefinitionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workerVersion": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "text",
+                "workerDefinitionId",
+                "workerVersion"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "budget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
+        "chatId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "consecutiveFailures": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastRun": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "failure": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "plan_refused",
+                        "internal_error"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "goalRunId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "enum": [
+                    "started",
+                    "skipped",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "scheduledFor": {
+                  "type": "string"
+                },
+                "skipReason": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "paused",
+                        "owner_ineligible",
+                        "target_unpublished",
+                        "overlap",
+                        "daily_cap_unset",
+                        "budget",
+                        "agents_paused",
+                        "missed"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "scheduledFor",
+                "outcome",
+                "skipReason",
+                "failure",
+                "goalRunId"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextRunAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pauseAfterFailures": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "enum": [
+                "requested",
+                "consecutive_failures",
+                "owner_authority_lost",
+                "procedure_unpublished",
+                "platform_hold"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pausedByAuthority": {
+          "anyOf": [
+            {
+              "enum": [
+                "creator",
+                "owner"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pendingRevision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "endsAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expression": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cron",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "expression",
+                "timezone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "once",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "timezone"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "active",
+            "paused",
+            "ended",
+            "deleted",
+            "discarded"
+          ],
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "pauseReason",
+        "pausedBy",
+        "pausedByAuthority",
+        "createdBy",
+        "revision",
+        "pendingRevision",
+        "name",
+        "schedule",
+        "action",
+        "readOnly",
+        "budget",
+        "pauseAfterFailures",
+        "chatId",
+        "nextRunAt",
+        "consecutiveFailures",
+        "lastRun",
+        "createdAt",
+        "updatedAt",
+        "endedAt"
       ],
       "type": "object"
     },
@@ -79756,6 +80569,20 @@
             {
               "additionalProperties": false,
               "properties": {
+                "failure": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "plan_refused",
+                        "internal_error"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "goalRunId": {
                   "type": [
                     "string",
@@ -79775,12 +80602,34 @@
                 },
                 "scheduledFor": {
                   "type": "string"
+                },
+                "skipReason": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "paused",
+                        "owner_ineligible",
+                        "target_unpublished",
+                        "overlap",
+                        "daily_cap_unset",
+                        "budget",
+                        "agents_paused",
+                        "missed"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "scheduledFor",
                 "outcome",
+                "skipReason",
+                "failure",
                 "goalRunId"
               ],
               "type": "object"
@@ -79824,6 +80673,20 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "pausedByAuthority": {
+          "anyOf": [
+            {
+              "enum": [
+                "creator",
+                "owner"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "pendingRevision": {
@@ -79928,6 +80791,7 @@
         "status",
         "pauseReason",
         "pausedBy",
+        "pausedByAuthority",
         "createdBy",
         "revision",
         "pendingRevision",
@@ -90695,6 +91559,20 @@
             {
               "additionalProperties": false,
               "properties": {
+                "failure": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "plan_refused",
+                        "internal_error"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "goalRunId": {
                   "type": [
                     "string",
@@ -90714,12 +91592,34 @@
                 },
                 "scheduledFor": {
                   "type": "string"
+                },
+                "skipReason": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "paused",
+                        "owner_ineligible",
+                        "target_unpublished",
+                        "overlap",
+                        "daily_cap_unset",
+                        "budget",
+                        "agents_paused",
+                        "missed"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "scheduledFor",
                 "outcome",
+                "skipReason",
+                "failure",
                 "goalRunId"
               ],
               "type": "object"
@@ -90763,6 +91663,20 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "pausedByAuthority": {
+          "anyOf": [
+            {
+              "enum": [
+                "creator",
+                "owner"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "pendingRevision": {
@@ -90867,6 +91781,7 @@
         "status",
         "pauseReason",
         "pausedBy",
+        "pausedByAuthority",
         "createdBy",
         "revision",
         "pendingRevision",

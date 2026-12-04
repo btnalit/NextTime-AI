@@ -1772,7 +1772,8 @@ export const NotifiedActionRequestDecisionSchema = asEnum(NOTIFIED_ACTION_REQUES
  *     `active`.
  *   - `active`: fires at its times.
  *   - `paused`: fires no more until its creator resumes it (`resume_trigger`) — always a person,
- *     never the platform. Why: {@link TRIGGER_PAUSE_REASON_VALUES}.
+ *     never the platform; while a workspace owner holds it, only once an owner has lifted the hold
+ *     ({@link TRIGGER_PAUSE_AUTHORITY_VALUES}). Why: {@link TRIGGER_PAUSE_REASON_VALUES}.
  *   - `ended`: a one-time Trigger that ran, or one past its end date. Terminal.
  *   - `deleted`: deleted by its creator or a workspace owner. Terminal; a tombstone — its runs, its
  *     goals and their audit stay.
@@ -1792,7 +1793,8 @@ export const TriggerStatusSchema = asEnum(TRIGGER_STATUS_VALUES);
 
 /**
  * Why a Trigger is `paused` (§5.6) — set exactly while it is paused:
- *   - `requested`: its creator or a workspace owner paused it (`pause_trigger`);
+ *   - `requested`: its creator or a workspace owner paused it (`pause_trigger`; with what authority:
+ *     {@link TRIGGER_PAUSE_AUTHORITY_VALUES});
  *   - `consecutive_failures`: its last runs failed to start, or their goals failed, as many times
  *     in a row as it allows (`pauseAfterFailures`);
  *   - `owner_authority_lost`: its creator was disabled, left the workspace, or no longer holds the
@@ -1812,6 +1814,19 @@ export const TRIGGER_PAUSE_REASON_VALUES = [
 ] as const;
 export type TriggerPauseReason = (typeof TRIGGER_PAUSE_REASON_VALUES)[number];
 export const TriggerPauseReasonSchema = asEnum(TRIGGER_PAUSE_REASON_VALUES);
+
+/**
+ * The authority a person's pause of a Trigger carries (`pausedByAuthority`), as a GoalRun's does
+ * ({@link GOAL_RUN_PAUSE_AUTHORITY_VALUES}): its creator paused their own (`creator` — they may
+ * resume it, or run it now), or a workspace owner paused someone else's (`owner` — a hold: its
+ * creator can neither resume it nor run it now until an owner lifts the hold,
+ * `release_trigger_hold`). An owner pausing someone else's Trigger that is already paused places
+ * the hold; a pause the platform made keeps its reason. Absent when only the platform paused it,
+ * and once an owner has lifted the hold.
+ */
+export const TRIGGER_PAUSE_AUTHORITY_VALUES = ['creator', 'owner'] as const;
+export type TriggerPauseAuthority = (typeof TRIGGER_PAUSE_AUTHORITY_VALUES)[number];
+export const TriggerPauseAuthoritySchema = asEnum(TRIGGER_PAUSE_AUTHORITY_VALUES);
 
 /**
  * What a Trigger starts (§5.2, decided by the maintainer 2026-12-03, D2): a GoalRun made from a

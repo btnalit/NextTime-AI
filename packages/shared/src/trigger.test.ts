@@ -109,12 +109,35 @@ describe('the trigger capabilities’ params', () => {
     ).toBe(true);
   });
 
+  it('update_trigger refuses a prompt action given with readOnly false, as create_trigger does', () => {
+    const triggerId = '0b9d2f0e-7d7c-4a59-8f7e-2a1d5c6b9e01';
+    const promptAction = { kind: 'prompt', text: 'Check last night’s backups' };
+    const refused = params('update_trigger').safeParse({
+      triggerId,
+      revision: 2,
+      action: promptAction,
+      readOnly: false,
+    });
+    expect(refused.success).toBe(false);
+    expect(refused.error?.issues.map((issue) => issue.path)).toEqual([['readOnly']]);
+    for (const change of [
+      { action: promptAction },
+      { readOnly: false },
+      { action: promptAction, readOnly: true },
+    ]) {
+      expect(
+        params('update_trigger').safeParse({ triggerId, revision: 2, ...change }).success,
+      ).toBe(true);
+    }
+  });
+
   it('every change is a person’s on the human channel; the reads and the proposal are on both', () => {
     for (const name of [
       'create_trigger',
       'update_trigger',
       'pause_trigger',
       'resume_trigger',
+      'release_trigger_hold',
       'delete_trigger',
       'run_trigger_now',
       'confirm_trigger',
@@ -122,6 +145,8 @@ describe('the trigger capabilities’ params', () => {
     ]) {
       expect(getCapability(name)).toMatchObject({ channel: 'human', actsForPerson: true });
     }
+    // Lifting a workspace owner's hold is an owner's, as a goal's is (release_goal_hold).
+    expect(getCapability('release_trigger_hold')).toMatchObject({ minRole: 'owner' });
     for (const name of ['list_triggers', 'get_trigger', 'list_trigger_runs']) {
       expect(getCapability(name)).toMatchObject({ channel: 'handle', mode: 'observe' });
     }

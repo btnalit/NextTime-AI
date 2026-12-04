@@ -165,14 +165,23 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   pause_trigger: {
     zh: '暂停定时任务',
     en: 'Pause scheduled task',
-    zhHint: '创建人或所有者暂停后，它不再到点发起，直到创建人恢复。',
-    enHint: 'Stops it firing until its creator resumes it; its creator or an owner may pause.',
+    zhHint: '它不再到点发起，直到创建人恢复；所有者暂停别人的会锁定，解除后创建人才能恢复。',
+    enHint:
+      'Stops it firing until its creator resumes it; an owner pausing someone else’s locks it until an owner lifts the lock.',
   },
   resume_trigger: {
     zh: '恢复定时任务',
     en: 'Resume scheduled task',
-    zhHint: '创建人让暂停的定时任务从下一次到点起恢复运行。',
-    enHint: 'Its creator makes a paused scheduled task fire again from its next time.',
+    zhHint: '创建人让暂停的定时任务从下一次到点起恢复运行；被所有者锁定的要先解除。',
+    enHint:
+      'Its creator makes a paused scheduled task fire again from its next time; a locked one needs the lock lifted first.',
+  },
+  release_trigger_hold: {
+    zh: '解除定时任务锁定',
+    en: 'Lift scheduled task lock',
+    zhHint: '工作区所有者解除对定时任务的锁定；它仍是暂停状态，由创建人决定是否恢复。',
+    enHint:
+      'The workspace owner lifts the lock on a scheduled task; it stays paused for its creator to resume.',
   },
   delete_trigger: {
     zh: '删除定时任务',
@@ -183,8 +192,9 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   run_trigger_now: {
     zh: '立即运行定时任务',
     en: 'Run scheduled task now',
-    zhHint: '在时间安排之外运行一次，核对与到点时相同。',
-    enHint: 'Runs it once outside its schedule, checked as a scheduled run is.',
+    zhHint: '在时间安排之外运行一次，和到点时一样先过各项检查（预算、上一次是否还在跑等）。',
+    enHint:
+      'Runs it once outside its schedule, through the same checks as a scheduled run (budget, whether the last one is still running).',
   },
   propose_trigger: {
     zh: '提议定时任务',

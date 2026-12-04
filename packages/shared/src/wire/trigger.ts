@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   GoalRunStatusSchema,
+  TriggerPauseAuthoritySchema,
   TriggerPauseReasonSchema,
   TriggerRevisionAuthorSchema,
   TriggerRevisionStatusSchema,
@@ -89,13 +90,17 @@ export type TriggerRevisionWire = z.infer<typeof TriggerRevisionWireSchema>;
  *   none). For a `proposed` Trigger, the proposal itself.
  * - `revision` is also what `update_trigger` sends back: a change made on a revision that is no
  *   longer the one in force is refused (409 `trigger_changed`).
- * - `pauseReason` / `pausedBy`: set exactly while `paused`; `pausedBy` is the person who paused it,
- *   `null` when the platform did.
+ * - `pauseReason`: set exactly while `paused`. `pausedBy` / `pausedByAuthority`: the person who
+ *   paused it, or who holds it, and with what authority — `owner`: a workspace owner holds it, and
+ *   its creator can neither resume it nor run it now until an owner lifts the hold
+ *   (`release_trigger_hold`); `null` when only the platform paused it, and once an owner has lifted
+ *   the hold. A hold placed on a Trigger the platform paused keeps the platform's `pauseReason`.
  * - `chatId`: the conversation the platform made for it, where each run's goal card and report
  *   are written (§5.8 "结果去向"); `null` while only proposed.
  * - `nextRunAt`: its next scheduled time while `active`; `null` otherwise.
  * - `consecutiveFailures`: failures in a row since its last run that did not fail.
- * - `lastRun`: its latest run, in short.
+ * - `lastRun`: its latest run, in short — with why it was skipped or failed to start, so a list can
+ *   say so without reading its runs.
  */
 export const TriggerWireSchema = z
   .object({
@@ -103,6 +108,7 @@ export const TriggerWireSchema = z
     status: TriggerStatusSchema,
     pauseReason: TriggerPauseReasonSchema.nullable(),
     pausedBy: z.string().nullable(),
+    pausedByAuthority: TriggerPauseAuthoritySchema.nullable(),
     createdBy: z.string(),
     revision: z.number().int().positive().nullable(),
     pendingRevision: z.number().int().positive().nullable(),
@@ -115,6 +121,8 @@ export const TriggerWireSchema = z
         id: z.string(),
         scheduledFor: z.string(),
         outcome: TriggerRunOutcomeSchema,
+        skipReason: TriggerRunSkipReasonSchema.nullable(),
+        failure: TriggerRunFailureSchema.nullable(),
         goalRunId: z.string().nullable(),
       })
       .strict()

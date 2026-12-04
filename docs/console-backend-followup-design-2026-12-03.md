@@ -372,6 +372,10 @@ Trigger：`proposed → active ⇄ paused`。`proposed` 只在入口智能体提
 
 人做的转移只走人工通道。平台做的自动暂停是一条领域事件，记审计，并发一条通知。恢复永远由人做。
 
+所有者暂停别人的定时任务就是锁定，和目标的做法一样（`pausedByAuthority: owner`）：锁定期间创建人既不能恢复，也不能立即运行，
+由所有者解除（`release_trigger_hold`）；解除后仍是暂停，由创建人决定是否恢复。所有者对已被平台或创建人暂停的再按暂停，同样加上锁定，
+平台给的暂停原因不变。解除锁定不让它生效，生效仍只能是创建人（I-T1）。
+
 ### 5.7 不变量
 
 | # | 不变量 | 机制 |
@@ -403,19 +407,21 @@ I-T4 放宽了 S11 的一条规则（计划由请求人逐次确认）。只开�
   Task 的时钟在等审批时不暂停（遗留 290 的决定），目标步骤不受这个影响，所以定时任务要长等的事都在目标步骤里。
 - **结果去向**：建 Trigger 时平台给它建一个属于创建人的对话，目标卡片和里程碑行照已有的做法写进去，不起 Turn。创建人在里面回复就是普通的一轮。
   团队里别的人看结果走目标页和定时任务页的运行记录。
-- **立即运行**：`run_trigger_now` 建一条手动的 TriggerRun，核对相同，也受「同时最多一次」约束。
+- **立即运行**：`run_trigger_now` 建一条手动的 TriggerRun。它照到点时的顺序过同样的核对，只是不看「是否 `active`」：生效中的、
+  和没被所有者锁定的暂停中的都能跑（比如连续失败暂停后先手动试一次再恢复），被锁定的回 409；也受「同时最多一次」约束。
 - **平台开关**：平台设置里一个总开关，默认关。升级窗口里内核停着自然不触发，恢复后按 I-T7 处理。
 
 ### 5.9 契约要点（TR1 定稿）
 
 | 能力 | 通道与角色 |
 | --- | --- |
-| `list_triggers`、`get_trigger`、`list_trigger_runs` | 两个通道；运维及以上看全部，其他人（和他的智能体）只看自己的 |
+| `list_triggers`、`get_trigger`、`list_trigger_runs` | 两个通道；操作员和所有者看全部，其他人（和他的智能体）只看自己的 |
 | `preview_trigger_schedule` | 人工通道；成员 |
 | `create_trigger`、`update_trigger`（带读到的版本号，冲突 409）、`resume_trigger`、`run_trigger_now` | 人工通道；本人。`prompt` 要成员，`procedure` 要构建者 |
 | `propose_trigger` | Handle 通道，提议类，只为人代理；能提议的不超过这个人自己能建的 |
 | `confirm_trigger`、`reject_trigger` | 人工通道；被代理的本人 |
-| `pause_trigger`、`delete_trigger` | 人工通道；创建人，或工作区所有者 |
+| `pause_trigger`、`delete_trigger` | 人工通道；创建人，或工作区所有者。所有者暂停别人的即锁定（5.6） |
+| `release_trigger_hold` | 人工通道；工作区所有者。解除后仍暂停，由创建人恢复 |
 
 最低角色按动作分（D2）：`prompt` 只能读、预算有平台上限，开给成员；`procedure` 可以含要审批的写，先开给构建者及以上，有了真实数据再看要不要放宽。
 
@@ -435,10 +441,10 @@ wire 上的新增：GoalRun、Task、ActionRequest 各加可选的 `fromTrigger`
 
 ### 5.12 TR1 定稿
 
-TR1 只合契约：shared 的枚举、wire、13 个能力、两种推送、提议卡片的系统消息、`fromTrigger` 字段和审计「经由」的新值。内核里这 13 个能力
+TR1 只合契约：shared 的枚举、wire、14 个能力、两种推送、提议卡片的系统消息、`fromTrigger` 字段和审计「经由」的新值。内核里这 14 个能力
 先不接处理函数，由 `application/gateway/contract-only.ts` 列出，各写明哪个任务接上（TR2、TR3、TR3c）。在那之前调用一律 501，
 `dispatch.test` 两头核对：注册了却没处理函数的必须在这张表里，在表里的不许有处理函数，所以这张表只会变短。
-能力矩阵里这 13 行的 `repeat` 现在就写；重复调用测试暂时跳过表里的名字，名字一离开表就开始核对。
+能力矩阵里这 14 行的 `repeat` 现在就写；重复调用测试暂时跳过表里的名字，名字一离开表就开始核对。
 
 **定下来的契约细节**
 
@@ -455,11 +461,16 @@ TR1 只合契约：shared 的枚举、wire、13 个能力、两种推送、提�
 | 提议卡片 | 系统消息 `system.trigger_proposal`：`triggerId`、`revision`、`status`（取修订状态），TR3c 写 | 卡片只带 id 与状态，内容由前端读 `get_trigger`，不抄一份定义进对话 |
 | Handle 上限 | `propose_trigger` 靠 `propose_` 前缀自动进入口的上限（5.5）；从 Worker 的上限里排除，和 `propose_goal` 一样 | 无人值守的 Worker 不替人提议长期委托 |
 | 审批截止时间 | 不另加。目标步骤的请求照旧由 24 小时的回收规则过期 | 见下 |
+| 所有者的暂停 | 所有者暂停别人的就是锁定（`pausedByAuthority: owner`），锁定期间创建人恢复、立即运行都回 409 `illegal_transition`；由所有者 `release_trigger_hold` 解除，解除后仍暂停、由创建人恢复。为此加第 14 个能力 | 和目标一致（`release_goal_hold`）：所有者叫停的是一份不再逐次问本人的长期委托，创建人一个人不能推翻；I-T1 不变，生效仍只能是创建人 |
+| 立即运行的核对 | 照到点时的顺序过同样的核对，只是不看「是否 `active`」；生效中的、没被锁定的暂停中的都能跑 | 暂停后先手动试一次再恢复是正当用法；平台开关关着回 409 `triggers_disabled`，创建人失格、版本被弃用照常记跳过 |
+| 列表的「最近一次」 | `lastRun` 带 `skipReason` 与 `failure` | 列表要说得出为什么跳过、为什么没发起，不用每行再读运行记录 |
+| `update_trigger` 的跨字段检查 | 同一次给了 `prompt` 与 `readOnly: false` 时参数检查就拒；内核拿合并后的整份修订按 `create_trigger` 的规则再核一遍，从 `prompt` 改成 `procedure` 时同一次要给预算 | 只改 `action` 的一次调用，参数检查看不出它和生效中的修订合起来违规；`prompt` 的预算是平台默认值，换成可能含写操作的流程时要人自己定 |
 
 5.8 留给 TR1 的「审批截止时间怎么和回收规则对齐」，定为不另加截止时间。上一次的目标没到终态，下一次就不会开始（I-T5）；
 目标被取消时，它还没开始的步骤请求随步骤一起收回（I-G9，`application/goal/cancelling.ts`）。所以一个批准不会落到已被后一次取代的运行上。
 再加一个「不晚于下一次计划时刻」的截止时间，只会把「在等人批」提前变成失败、计入连续失败、触发自动暂停，信号是错的。
-等审批期间到点的运行记为 `skipped: overlap`。TR3 对同一个还在等的目标只发一次「被跳过」的通知，不每次到点都发。
+等审批期间到点的运行记为 `skipped: overlap`。TR3 对同一个还在等的目标只发一次「被跳过」的通知，不每次到点都发，并用测试钉住
+（每小时一次的任务，等一次审批可能连着跳过二十来次）。
 TR4 因此不需要迁移。
 
 **不判达成的结束（5.4），各处怎么改**
@@ -470,14 +481,25 @@ TR4 因此不需要迁移。
   `ObjectiveOutcome` 仍是两值，Task 与 Turn 不变。状态仍是 `completed`，`outcomeBasis` 为空，因为没有人或检查做过判断。
 - **库**：`goal_runs_outcome` 这条 CHECK 今天要求结果与依据同空同不空（goal 0001）。改成依据非空当且仅当结果是 `achieved` 或 `not_achieved`；
   再加一条：`reported` 只出现在来源是 Trigger 的目标上。
+- **转移路径**：加一条 `running → completed`（事件 `report`），只给 `reported` 用。不经 `verifying`：那一步是平台跑验收检查，
+  而 `goal_acceptance_checks_guard` 的规则是「一条都没声明就是请求人确认」，和「这种目标不补隐含确认」冲突。`reported` 只能经这一条写，
+  这一条也只能写 `reported`；shared 的转移表和 `goal_run_transition_allowed` 一起加，两边的比对测试照旧。
 - **守卫与检查（I-G5）**：推进器只在三条同时成立时写 `reported`：来源是 Trigger；计划里没有执行类步骤；没有任何验收检查（包括 `roundAcceptance`
-  补的隐含「请求人确认」，这种目标不补它）。`substrate/audit/goal-invariant-checks.ts` 加同样的三条，事后核对每一行 `reported`。
+  补的隐含「请求人确认」，这种目标不补它）。库在写入那一刻也核这三条，和另外三种依据一样，写错的分支在落库时就被拒：
+  `goal_runs_status_guard` 加 `outcome = 'reported'` 的分支，三条有一条不过就拒——
+  - 来源是 Trigger：目标行上 TriggerRun 的引用非空；
+  - 没有执行类步骤：目标是只读运行，看目标行上建时写定、之后不改的只读标记（TR3b 加列；每一步的 Handle 收窄到观察类，执行类请求直接被拒）。
+    库里认不出哪个能力是执行类，所以写入时核这个标记，事后检查再按能力表逐步核；
+  - 没有验收检查：这个目标没有任何 `goal_acceptance_checks` 行，生效的计划也没声明（`goal_declared_acceptance` 为空）。
+
+  `substrate/audit/goal-invariant-checks.ts` 加同样的三条，事后核对每一行 `reported`，并核这个守卫在。
   `achieved` 的来源规则一字不改：它仍然只能来自平台检查、请求人或评审。
 - **先例**：`find_goal_precedents` 今天就只取 `outcome_basis is not null` 的（`application/goal/precedents.ts`），`reported` 自然不进；
   TR3b 加一条测试钉住，先例的 wire 不变。
 - **统计**：E2 的各个统计读的是有依据的结果（`tallyOutcomesByBasis`），TR3b 让每个读 `goal_runs.outcome` 的统计只取 `achieved` 与 `not_achieved`，
   各加一条带 `reported` 目标的测试，`reported` 永远不进达成率的分母。
 - **推送与通知**：`system.goal_update` 带 `reported`；不发 `goal_completed` 通知，因为报告本身已经写进定时任务的对话（5.8「结果去向」）。
+  TR3b 在 `goalNotification` 里对 `reported` 直接不建通知：CB7 的 `goal_completed` 只收两值的结果，交给它会被写入校验拒掉、每次留一条日志。
 
 ## 6. 协作规范
 
