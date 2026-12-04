@@ -16,7 +16,10 @@ import type {
 import { DatabaseError, type PoolClient } from 'pg';
 import { setWorkspaceContext, withPlatform } from '../../adapters/db/platform-context.js';
 import type { PoolLike } from '../../adapters/db/pool.js';
-import { modelPolicyViolation } from '../../governance/agent-profile/index.js';
+import {
+  allowedModelsSizeViolation,
+  modelPolicyViolation,
+} from '../../governance/agent-profile/index.js';
 import { lockAuthoritiesForChange } from '../../governance/capability/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
 import { DEFAULT_COLLECTOR_SILENCE_THRESHOLD_MS } from '../../substrate/audit/invariant-checks.js';
@@ -95,6 +98,8 @@ export type PlatformErrorCode =
   | 'default_workspace'
   | 'unknown_model'
   | 'entry_model_not_allowed'
+  // M1: an allowed-models list too large for every Handle the workspace mints to carry.
+  | 'allowed_models_too_large'
   // P-B1 (platform-gates-handlers.ts)
   | 'connector_not_found'
   | 'connector_mode_not_allowed'
@@ -1262,6 +1267,12 @@ async function assertModelsInCatalog(models: readonly string[]): Promise<void> {
   }
 }
 
+/** M1: the list this call writes must fit in a Handle (`allowedModelsSizeViolation`). */
+function assertAllowedModelsFitHandle(allowedModels: readonly string[]): void {
+  const violation = allowedModelsSizeViolation(allowedModels);
+  if (violation) throw new PlatformAdminError('allowed_models_too_large', violation);
+}
+
 /**
  * A non-empty allow-list must contain the entry model, and there must be one: otherwise
  * `resolveEffectiveAgentProfile` (which caps by the list) resolves to `''` and the runtime falls
@@ -1437,6 +1448,7 @@ export const createWorkspaceHandler: CapabilityHandler = async (
   // that conflicts with a non-empty `allowedModels` this call also sets fails loudly
   // (`entry_model_not_allowed`) rather than silently being dropped.
   const effectiveEntryModel = input.entryModel ?? settings.defaultEntryModel ?? undefined;
+  assertAllowedModelsFitHandle(allowedModels);
   await assertModelsInCatalog([
     ...(effectiveEntryModel ? [effectiveEntryModel] : []),
     ...allowedModels,
@@ -1694,6 +1706,7 @@ export const setWorkspaceStatusHandler: CapabilityHandler = async (
 export const setAllowedModelsHandler: CapabilityHandler = async (client, _workspaceId, params) => {
   const input = params as { workspaceId: string; allowedModels: string[] };
   const before = await loadPlatformWorkspaceRow(client, input.workspaceId);
+  assertAllowedModelsFitHandle(input.allowedModels);
   await assertModelsInCatalog(input.allowedModels);
   assertEntryModelAllowed(entryModelOf(before), input.allowedModels);
   await writeWorkspaceModelPolicy(client, input.workspaceId, {

@@ -8,6 +8,7 @@ import {
   HandleClaimsSchema,
   HandleTokenExpired,
   HandleTokenInvalid,
+  handleAllowsModel,
   handleHolderOf,
   importHandlePublicKey,
   verifyHandleToken,
@@ -66,6 +67,28 @@ describe('CapabilityScopeSchema / HandleClaimsSchema', () => {
     expect(handleHolderOf(HandleClaimsSchema.parse(validClaims()))).toBe('bearer');
     expect(() => HandleClaimsSchema.parse(validClaims({ hld: 'bearer' }))).toThrow();
     expect(() => HandleClaimsSchema.parse(validClaims({ hld: 'anything' }))).toThrow();
+  });
+
+  it('M1: mdl is a non-empty list of model refs, and a Handle without it allows every model', () => {
+    const narrowed = HandleClaimsSchema.parse(
+      validClaims({ mdl: ['openai/gpt-a', 'anthropic/b'] }),
+    );
+    expect(narrowed.mdl).toEqual(['openai/gpt-a', 'anthropic/b']);
+    expect(handleAllowsModel(narrowed, 'openai/gpt-a')).toBe(true);
+    expect(handleAllowsModel(narrowed, 'anthropic/b')).toBe(true);
+    // Exact refs only: another provider's model of the same id, a prefix, or a bare id is not one.
+    expect(handleAllowsModel(narrowed, 'anthropic/gpt-a')).toBe(false);
+    expect(handleAllowsModel(narrowed, 'openai/gpt-a-mini')).toBe(false);
+    expect(handleAllowsModel(narrowed, 'gpt-a')).toBe(false);
+
+    const open = HandleClaimsSchema.parse(validClaims());
+    expect(open.mdl).toBeUndefined();
+    expect(handleAllowsModel(open, 'openai/anything')).toBe(true);
+
+    // `[]` would read as "no model at all": the kernel leaves the claim out instead.
+    expect(() => HandleClaimsSchema.parse(validClaims({ mdl: [] }))).toThrow();
+    expect(() => HandleClaimsSchema.parse(validClaims({ mdl: [''] }))).toThrow();
+    expect(() => HandleClaimsSchema.parse(validClaims({ mdl: 'openai/gpt-a' }))).toThrow();
   });
 });
 

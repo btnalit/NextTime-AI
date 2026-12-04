@@ -1,3 +1,4 @@
+import { HANDLE_MODELS_CLAIM_MAX_BYTES, modelsClaimBytes } from '@nexttime/shared';
 import type { AgentPolicyRow, AgentProfileRow } from './types.js';
 
 /**
@@ -148,6 +149,23 @@ export function modelPolicyViolation(
     return `the defaultModel (entry model) "${defaultModel}" must be in allowedModels`;
   }
   return null;
+}
+
+/**
+ * M1 (review #493 on #1693): an allowed-models list too large for a Handle to carry. Every Handle
+ * minted in the workspace carries the list (`mdl`), so a list past `HANDLE_MODELS_CLAIM_MAX_BYTES`
+ * would make each of them too large for a request header. Checked where a list is written, on both
+ * planes (`set_agent_policy`; `create_workspace` and `set_allowed_models`), and only on the list
+ * the call writes, so a call that leaves the list alone is never refused for it. Returns the
+ * human-readable violation, or `null` when the list fits.
+ */
+export function allowedModelsSizeViolation(allowedModels: readonly string[]): string | null {
+  const bytes = modelsClaimBytes(allowedModels);
+  if (bytes <= HANDLE_MODELS_CLAIM_MAX_BYTES) return null;
+  return (
+    `allowedModels takes ${bytes} bytes in every Handle the workspace mints, over the ` +
+    `${HANDLE_MODELS_CLAIM_MAX_BYTES}-byte limit: list fewer models`
+  );
 }
 
 /**
