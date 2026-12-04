@@ -2,11 +2,17 @@ import type { GoalRunChange } from '@nexttime/shared';
 import { withWorkspace } from '../../adapters/db/pool.js';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
 import { insertChatMessage, publishChatPushEvent } from '../chat/index.js';
-import { getGoalRun } from '../goal/index.js';
+import { type GoalRunRow, getGoalRun } from '../goal/index.js';
 import type { OutboxDeliveryMeta } from '../outbox/index.js';
 import { resolveGoalChat } from './chat-targets.js';
 import { buildGoalUpdateContent } from './content.js';
 import type { LinkageDeps } from './deps.js';
+import {
+  type NotificationInput,
+  type NotificationRow,
+  insertNotification,
+  publishNotifications,
+} from './notifications.js';
 import { insertPendingContextItem } from './store.js';
 
 /**
@@ -28,6 +34,13 @@ import { insertPendingContextItem } from './store.js';
  * (`goal_runs` RLS is workspace-only); the writes run scoped to the requester, whose chat it is.
  * Both writes are idempotent on the outbox id (`chat_messages.source_outbox_id`,
  * `pending_context_items_dedupe_uidx`), and `seenOutboxIds` is filled only after they commit.
+ *
+ * CB7 (C-007): three of the changes are also a notification for the requester (`notifications.ts`),
+ * written in the same transaction and pushed once it commits — the goal completed, failed, or was
+ * paused (`goalNotification`). Not when the requester's own act made the change (I-N5): their own
+ * pause or hold, or a completion on their own word (`outcomeBasis: requester`, a paused run they
+ * ended). The other changes are the requester's own (confirm, reject, resume, cancel, revise) or
+ * the platform's steps on the way (verify, cleanup).
  */
 
 type GoalRunUpdatedEvent = Extract<DomainEvent, { type: 'GoalRunUpdated' }>;
@@ -41,6 +54,40 @@ export interface GoalRunUpdatedSource {
 
 /** The changes that are not a context item: see the module doc comment. */
 const NOT_FOR_THE_AGENT: ReadonlySet<GoalRunChange> = new Set(['propose']);
+
+/**
+ * The notification a `GoalRunUpdated` is for the requester, or `null`. Read from the row as it is
+ * now, so an event delivered late reads the run's current state: a pause already lifted is no
+ * notification. An event written before GO5e-2 has no `change`; its status says whether it ended.
+ */
+function goalNotification(
+  event: GoalRunUpdatedEvent,
+  goal: GoalRunRow,
+  sourceOutboxId: string,
+): NotificationInput | null {
+  const base = { recipientId: goal.onBehalfOf, subjectId: goal.id, sourceOutboxId } as const;
+  const change = event.change;
+  if (change === 'complete' || (change === undefined && event.status === 'completed')) {
+    if (goal.status !== 'completed' || goal.outcome === null) return null;
+    if (goal.outcomeBasis === 'requester') return null;
+    return { ...base, kind: 'goal_completed', data: { outcome: goal.outcome } };
+  }
+  if (change === 'fail' || (change === undefined && event.status === 'failed')) {
+    if (goal.status !== 'failed') return null;
+    return { ...base, kind: 'goal_failed', data: {} };
+  }
+  if (change === 'pause' || change === 'hold') {
+    if (goal.status !== 'paused' || goal.pauseReason === null) return null;
+    // `pausedBy` null: the advancer paused it (budget, no progress, a decision it needs).
+    if (goal.pausedBy === goal.onBehalfOf) return null;
+    return {
+      ...base,
+      kind: 'goal_paused',
+      data: { pauseReason: goal.pauseReason, held: goal.pausedByAuthority === 'owner' },
+    };
+  }
+  return null;
+}
 
 /** Registers the `GoalRunUpdated` consumer on `dispatcher`. Returns an unsubscribe function. */
 export function registerGoalRunUpdatedConsumer(
@@ -59,6 +106,8 @@ export function registerGoalRunUpdatedConsumer(
     );
     if (!goal) return;
 
+    const notificationInput = goalNotification(event, goal, meta.outboxId);
+    let notification: NotificationRow | null = null;
     await withWorkspace(
       deps.pool,
       { workspaceId: event.workspaceId, principalId: goal.onBehalfOf },
@@ -91,6 +140,10 @@ export function registerGoalRunUpdatedConsumer(
           },
         });
 
+        if (notificationInput) {
+          notification = await insertNotification(client, event.workspaceId, notificationInput);
+        }
+
         if (event.change !== undefined && NOT_FOR_THE_AGENT.has(event.change)) return;
         await insertPendingContextItem(client, event.workspaceId, {
           principalId: goal.onBehalfOf,
@@ -103,6 +156,7 @@ export function registerGoalRunUpdatedConsumer(
       },
     );
 
+    publishNotifications([notification]);
     seenOutboxIds.add(meta.outboxId);
   });
 }

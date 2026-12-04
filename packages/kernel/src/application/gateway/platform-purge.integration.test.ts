@@ -235,8 +235,9 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
   }
 
   /** The §4 cascade's row kinds: a session + live Handle for the owner, a chat with two messages,
-   *  a task with a worker run, a workspace audit row, and a `service` Principal (a collector)
-   *  with its own session and live Handle — edge (a)'s trigger. */
+   *  a task with a worker run and the owner's notification of it (CB7), a workspace audit row, and
+   *  a `service` Principal (a collector) with its own session and live Handle — edge (a)'s
+   *  trigger. */
   async function seedRows(ws: SeededWorkspace): Promise<SeededRows> {
     const ctx = { workspaceId: ws.workspaceId, principalId: ws.ownerPrincipalId };
     return withWorkspace(
@@ -283,6 +284,12 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
           `insert into worker_runs (workspace_id, status, task_id, session_id, depth, attempt)
            values ($1, 'terminated', $2, $3, 0, 1)`,
           [ws.workspaceId, task.rows[0]?.id, session.rows[0]?.id],
+        );
+        await client.query(
+          `insert into notifications
+             (workspace_id, recipient_id, kind, subject_type, subject_id, data, source_outbox_id)
+           values ($1, $2, 'task_failed', 'task', $3, '{"failureCategory":"platform"}'::jsonb, 1)`,
+          [ws.workspaceId, ws.ownerPrincipalId, task.rows[0]?.id],
         );
         await client.query(
           `insert into audit_records (workspace_id, actor_principal_id, action)
@@ -547,6 +554,7 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
 
       // A preview deletes nothing.
       expect(await countRows(ws.workspaceId, 'chat_messages')).toBe(2);
+      expect(await countRows(ws.workspaceId, 'notifications')).toBe(1);
       expect(await countRows(ws.workspaceId, 'capability_handles')).toBe(2);
       expect(await countRows(ws.workspaceId, 'principals')).toBe(5);
       expect(await userExists(ws.ownerUserId)).toBe(true);

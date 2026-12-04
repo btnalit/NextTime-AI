@@ -11,6 +11,7 @@ import {
 } from './enums.js';
 import { GOAL_RUN_CHANGE_VALUES } from './transitions.js';
 import { ActionRequestWireSchema } from './wire/governance.js';
+import { NotificationWireSchema } from './wire/notification.js';
 import { TaskWireSchema } from './wire/task.js';
 
 /**
@@ -359,6 +360,15 @@ const TaskUpdatedPushEvent = z.object({
   ...TaskWireSchema.pick({ id: true, status: true }).shape,
 });
 
+// CB7 (C-007): a notification was written for the person this connection is (`application/linkage`,
+// after its transaction commits). Like `chat.message`, the resource rides whole under its own key —
+// the same `NotificationWire` `list_notifications` returns, never a second shape. Nothing is pushed
+// when one is marked read: the caller already has `mark_notifications_read`'s answer.
+const NotificationCreatedEvent = z.object({
+  type: z.literal('notification.created'),
+  notification: NotificationWireSchema,
+});
+
 /** Discriminated union of every event that crosses a module, WS, or MCP boundary in the platform. */
 export const PlatformEventSchema = z.discriminatedUnion('type', [
   TurnStartedEvent,
@@ -381,6 +391,7 @@ export const PlatformEventSchema = z.discriminatedUnion('type', [
   ActionPendingEvent,
   ActionUpdatedEvent,
   TaskUpdatedPushEvent,
+  NotificationCreatedEvent,
 ]);
 
 export type PlatformEvent = z.infer<typeof PlatformEventSchema>;
