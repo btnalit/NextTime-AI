@@ -41,13 +41,17 @@ test('sortSections: by host-step line; untagged sections are only screened', () 
     tagged(222, '无；维护者本人：否'),
     tagged(223, '窗口前、应用后；维护者本人：是'),
     tagged(224, '窗口内；维护者本人：否'),
+    tagged(225, '无；维护者本人：否；主机配置依赖：GATE_SSH_POLICY_FILE'),
+    tagged(226, '窗口前；维护者本人：否；主机配置依赖：A_B、C_D'),
     { n: 133, title: 'old a', body: '只改控制台文案' },
     { n: 134, title: 'old b', body: '升级后由维护者轮换 key' },
     { n: 135, title: 'old c', body: '升级前只读核对：用 psql -U nexttime 跑' },
   ]);
   const ids = (list) => list.map((s) => s.n);
+  // A section whose effect depends on the host's configuration is not one with no host step.
   assert.deepEqual(ids(sorted.none), [222]);
-  assert.deepEqual([ids(sorted.steps.窗口前), ids(sorted.steps.窗口内), ids(sorted.steps.应用后)], [[223], [224], [223]]);
+  assert.deepEqual([ids(sorted.steps.窗口前), ids(sorted.steps.窗口内), ids(sorted.steps.应用后)], [[223, 226], [224], [223]]);
+  assert.deepEqual(sorted.configDeps.map((s) => [s.n, s.vars]), [[225, ['GATE_SSH_POLICY_FILE']], [226, ['A_B', 'C_D']]]);
   assert.deepEqual(ids(sorted.maintainer), [223]);
   assert.deepEqual(ids(sorted.untagged), [133, 134, 135]);
   assert.deepEqual(ids(sorted.screened), [134]);
@@ -68,7 +72,12 @@ const DATA = {
   envChanged: true,
   applyChanged: true,
   deployChanged: 3,
-  sections: [{ n: 133, title: 'old', body: '升级前预检' }, tagged(222, '无；维护者本人：否'), tagged(224, '窗口内；维护者本人：是')],
+  sections: [
+    { n: 133, title: 'old', body: '升级前预检' },
+    tagged(222, '无；维护者本人：否'),
+    tagged(224, '窗口内；维护者本人：是'),
+    tagged(225, '无；维护者本人：否；主机配置依赖：GATE_SSH_POLICY_FILE、A_B'),
+  ],
   staging: undefined,
   slug: 'owner/repo',
   warnings: [],
@@ -81,7 +90,11 @@ test('renderBrief: counts, ranges, the gap, and the dispatch command when no reh
   assert.match(brief, /core：0054–0055、0057（3 个）/);
   assert.match(brief, /worker：0014（1 个）/);
   assert.match(brief, /`docker-compose\.yml`：没有改动；`\.env\.example`：\*\*有改动\*\*/);
-  assert.match(brief, /共 3 节：§3\.133、§3\.222、§3\.224/);
+  assert.match(brief, /共 4 节：§3\.133、§3\.222、§3\.224–§3\.225/);
+  assert.match(brief, /1 节的影响\*\*取决于主机自己的配置\*\*，窗口前逐条只读核对。看每个用到这个变量的容器实际生效的值，项目 compose 之外自己接入的门也算/);
+  assert.match(brief, /docker inspect -f '\{\{range \.Config\.Env\}\}\{\{println \.\}\}\{\{end\}\}' <容器> \| grep '\^<变量名>='/);
+  assert.match(brief, /不跑 `docker compose config`/);
+  assert.match(brief, /§3\.225：`GATE_SSH_POLICY_FILE`、`A_B` 在哪个容器上都没设或为空就跳过；有值的按 §3\.225 逐条核对/);
   assert.match(brief, /编号从 §3\.222 直接到 §3\.224/);
   assert.match(brief, /1 节写明\*\*没有主机步骤\*\*：§3\.222/);
   assert.match(brief, /\*\*窗口内\*\*要做的 1 节/);
