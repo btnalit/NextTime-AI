@@ -167,7 +167,8 @@ src/
                            768px responsive-table breakpoint kit/data-table reads
     usePermissions.tsx    403/200-derived "may/may not call X" for the session (denied + allowed)
     useWorkspaceIdentity.ts  Sidebar's workspace name + role badge
-    usePendingCount.ts    sidebar badge; useWsStatus.ts; usePushToasts.ts
+    useDecisions.tsx      「等你决定」: one read for the bell, 今天 and the 待我审批 badge;
+                          useWsStatus.ts; usePushToasts.ts
   components/ui/          Button StatusChip Card EmptyState ErrorBanner Notice Skeleton
                           Field(+Input/Select/Textarea) Drawer Toast DataList Tabs Kbd CopyId Icon
                           — pre-S8; migrates to components/kit/* one page at a time (see "UI
