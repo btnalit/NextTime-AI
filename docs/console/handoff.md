@@ -4,7 +4,7 @@
 
 ## 6. 前后端交接约定
 
-维护者 2026-11-28（美西）定：控制台前端交给前端侧（另一个账户，向同一个仓库提 PR），核心侧只做核心功能与全局统筹；两边以 `docs/console/` 为同步基准。两边之间的接口就是能力注册表（`packages/shared/src/capabilities.ts`）加契约快照（`docs/contracts/`），交接物是每个后端 PR 附的「控制台需求说明」。
+维护者 2026-11-28（美西）定：控制台前端交给前端侧（另一个账户，向同一个仓库提 PR），核心侧只做核心功能与全局统筹；两边以 `docs/console/` 为同步基准。2026-12-03 起两边叫「车道」：核心侧是主线车道，前端侧是控制台车道，控制台车道还分担一部分遗留与周边，范围、认领、席位由谁担任与合并见 `docs/runbooks/dev-loop.md` §2.1，与本节不一致时以那里为准。两边之间的接口就是能力注册表（`packages/shared/src/capabilities.ts`）加契约快照（`docs/contracts/`），交接物是每个后端 PR 附的「控制台需求说明」。
 
 这一节定的是做法，其中登记表和「待前端适配」的写法现在就能用；6.7 列的几处仓库机制还没改，改之前以本节为准。
 
@@ -16,8 +16,8 @@
 | `packages/web/src`、`packages/web/e2e`、截图基线 | 不改；紧急修复除外，改了要在登记表里说明 | 负责 |
 | `docs/console/` | 写需求和登记 | 写现状、适配结果、信息架构的变更 |
 | `docs/contracts/capability-matrix.yaml` | 新能力加行，控制台入口写「待前端适配」 | 适配时改成 `required`，填 e2e 状态 |
-| 评审 | 内核、凭证等席位；UX 验收席位目前也在核心侧 | 作者自查；在 PR 正文写出 `review-route` 的结果 |
-| 合并、发版、主机升级 | 合并线程按 `pr-gate` 合；发版和主机由核心侧与维护者负责 | 不参与 |
+| 评审 | 内核、凭证、pi、主机与 CI、文档席位：`pr-gate` 只认仓库所有者账户写的裁定行 | UX 席位（自己起全新上下文的评审代理）；在 PR 正文写出 `review-route` 的结果 |
+| 合并、发版、主机升级 | 合并线程按 `pr-gate` 合；发版和主机由核心侧与维护者负责 | 按 `pr-gate merge` 的 `RESULT ok` 合自己车道的 PR；不碰发版和主机 |
 | `docs/STATUS.md`、`docs/development-tasks.md`、`docs/status-history.md` | 只由合并线程写 | 不改，在 PR 正文写明要记什么 |
 
 ### 6.2 后端 PR 要附的「控制台需求说明」
@@ -94,5 +94,4 @@
 
   这张名单有一个它自己的盲区：名单里的模块以后长出了碰密钥的代码，检查不会知道。另有一处已知没盖住：`components/shell/AppShell.tsx` 在 API key 会话下调用 `keepDraftsOf`，外壳不在规则里，为这一行列上整个外壳不值，登记为 [C-004](backlog.md)（把这一处挪进 `session/`）。
 - 更彻底的办法是在能力注册表里标出哪些能力的结果带密钥，再让守卫核对调用它们的文件都在规则里。这是 `packages/shared` 的设计决定。
-- `docs/runbooks/dev-loop.md`：写入前端侧这个角色、它的 PR 怎么找到评审席位、UX 验收席位归哪边。
 - 巡检脚本 `scripts/loop-health.mjs`：登记表里「待适配」跨过一个版本还没动的，报「该处理」。
