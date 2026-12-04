@@ -1,3 +1,4 @@
+import { FLAG_SEPARATOR, NAME_SEPARATOR } from '../../substrate/redaction/separators.js';
 import {
   type Segment,
   TailMasker,
@@ -74,15 +75,17 @@ const SCHEME_WORD_BEFORE = /(?:^|[^A-Za-z0-9_])(bearer|basic)$/i;
 /** A name at the end of a short slice, with as much of a separator as has arrived: `password`
  *  followed by `: `, `=`, ` ` (a `--flag`'s separator, or the space before a `:` or `=` still to
  *  come), or ` = `. */
-const NAME_AND_SEPARATOR_AT_END =
-  /(?<![A-Za-z0-9_.-])(--)?([A-Za-z][A-Za-z0-9_.-]{0,63})(["']?)([ \t]{0,8}[:=][ \t]{0,8}|[ \t]{1,8})$/;
+const NAME_AND_SEPARATOR_AT_END = new RegExp(
+  String.raw`(?<![A-Za-z0-9_.-])(--)?([A-Za-z][A-Za-z0-9_.-]{0,63})(["']?)(${NAME_SEPARATOR}|[ \t]{1,8})$`,
+);
 /** What the `--flag` and env-line rules of `secret-values.ts` take for a name where the one above
  *  does not, with what they read as its separator: a flag after `.`, `_` or a quote
  *  (`say "hi".--password …`), and an env name of up to 128 characters, after `.` or `-` too
  *  (`"hi".API_TOKEN=…`). Each as the rule's own boundary has it — or the value it hides streamed
  *  out before it was whole (legacy 925). */
-const FLAG_AND_SEPARATOR_AT_END =
-  /(?<![A-Za-z0-9-])--([A-Za-z][A-Za-z0-9-]{0,63})(?:=|[ \t]{1,8})$/;
+const FLAG_AND_SEPARATOR_AT_END = new RegExp(
+  String.raw`(?<![A-Za-z0-9-])--([A-Za-z][A-Za-z0-9-]{0,63})${FLAG_SEPARATOR}$`,
+);
 const ENV_NAME_AND_EQUALS_AT_END = /(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{0,127})=$/;
 /** A quoted JSON key at the end of a short slice, with as much of its colon as has arrived:
  *  `"api key"`, `"api key" `, `"api key": `. */
