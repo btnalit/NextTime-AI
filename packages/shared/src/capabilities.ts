@@ -65,8 +65,10 @@ import {
 import { OntologyDefinitionSchema } from './ontology-definition.js';
 import { GoalFromProcedureSchema } from './procedure.js';
 import {
+  TRIGGER_ACTIVE_LIMIT_CEILING,
   TRIGGER_LIST_DEFAULT_LIMIT,
   TRIGGER_LIST_MAX_LIMIT,
+  TRIGGER_MIN_INTERVAL_FLOOR_MINUTES,
   TRIGGER_PAUSE_AFTER_FAILURES_DEFAULT,
   TRIGGER_PAUSE_AFTER_FAILURES_MAX,
   TRIGGER_PREVIEW_DEFAULT_COUNT,
@@ -3989,11 +3991,26 @@ const platformCapabilities = [
         defaultMonthlyTokenBudget: z.number().int().nonnegative().nullable().optional(),
         defaultPlatformRole: wire.PlatformRoleWireSchema.optional(),
         passwordMinLength: z.number().int().min(8).max(128).optional(),
+        // C-006 (TR2): scheduled tasks — the platform switch and its two limits
+        // (`PlatformSettingsWire` says what each means).
+        triggersEnabled: z.boolean().optional(),
+        triggerMinIntervalMinutes: z
+          .number()
+          .int()
+          .min(TRIGGER_MIN_INTERVAL_FLOOR_MINUTES)
+          .max(1440)
+          .optional(),
+        triggerActiveLimitPerPerson: z
+          .number()
+          .int()
+          .min(1)
+          .max(TRIGGER_ACTIVE_LIMIT_CEILING)
+          .optional(),
       })
       .strict(),
     resultSchema: wire.PlatformSettingsWireSchema,
     description:
-      'Partial update of the platform settings — omitted fields are left unchanged. Every write is audited and bumps `version`; the previous row is kept for rollback. `defaultEntryModel` is not settable here — use `set_platform_default_model`.',
+      'Partial update of the platform settings — omitted fields are left unchanged. Every write is audited and bumps `version`; the previous row is kept for rollback. `defaultEntryModel` is not settable here — use `set_platform_default_model`. triggersEnabled turns scheduled tasks on or off for the whole platform (off unless turned on): while off, no Trigger is made active and none fires. A lower triggerMinIntervalMinutes or triggerActiveLimitPerPerson applies to the next Trigger made active or changed, not to those already active.',
   },
   {
     name: 'set_platform_default_model',

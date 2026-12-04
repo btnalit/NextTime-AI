@@ -1234,6 +1234,22 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **回滚**（见 §6 一行）：只需回退代码，上一版不读不写这张表，表和已写的行留着无害。
 - 下一次主机升级的提示要带上本节。
 
+### 3.246 定时任务：建、改、暂停、恢复、删除与查询（C-006 TR2，goal 0021、worker 0015，0.70.1 之后的下一版）
+
+> 主机步骤：无；维护者本人：否
+
+**迁移 goal 0021、worker 0015**：新表 `triggers`（定时任务）、`trigger_revisions`（每一版做什么、何时、预算）、`trigger_runs`（每次到点，TR3 起写），各带强制工作区隔离的 RLS 和守卫：状态只走设计 5.6 / 5.13 的边，修订写下后不改，生效中的修订只前进，同一计划时刻至多一条运行。worker 0015 给修订加到它钉住的 Procedure 或 WorkerDefinition 版本的外键。纯新增，迁移随正常升级自动执行。
+
+- **以前**：定时任务只有契约（TR1），14 个能力调用都答 501。
+- **现在**：
+  - 平台设置多三项，平台管理员用 `update_platform_settings` 改：`triggersEnabled`（总开关，默认关）、`triggerMinIntervalMinutes`（两次时刻的最短间隔，默认 15 分钟）、`triggerActiveLimitPerPerson`（每人同时生效的上限，默认 5）。控制台的设置页还没有这三项，等定时任务页面一起做（`docs/console/backlog.md` C-006）。
+  - 接上 10 个能力：`list_triggers`、`get_trigger`、`list_trigger_runs`、`preview_trigger_schedule`、`create_trigger`、`update_trigger`、`pause_trigger`、`resume_trigger`、`release_trigger_hold`、`delete_trigger`。建和恢复按固定顺序核对，开关关着回 409 `triggers_disabled`，工作区每日成本上限为空回 409 `daily_cost_cap_unset`，超过每人上限回 409 `active_trigger_limit`。所有者暂停别人的定时任务就是锁定，只有所有者能解除。
+  - 每次变化写一条审计 `trigger.<变化>`，提交后给创建人推 `trigger.updated`。
+  - 还不会到点运行：开关打开后建出的定时任务只记下一次时刻，定时器在 TR3。`run_trigger_now` 与提议三件仍答 501，`prompt` 这一种在 TR3b 之前答 501。
+- **升级影响**：没有手工步骤。开关默认关，升级后行为不变，直到平台管理员打开它。删工作区（`purge_workspace`）一并删掉它的定时任务、修订和运行记录。
+- **回滚**（见 §6 两行）：只需回退代码，上一版不读不写这三张表，表和已写的行留着无害；平台设置里多出的三项上一版不读。
+- 下一次主机升级的提示要带上本节。
+
 ## 4. Hotfix 流程
 
 线上 tag 之后发现一个必须马上修的问题，不等下一次常规 release：
@@ -1343,6 +1359,8 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | llm-usage `0004_usage_refusal_models`（M1）：约束 `llm_usage_refusal` 允许的 `refusal_scope` 多一个 `workspace_allowed_models`，其余条件与 0003 相同；先以 `not valid` 重建，再在同一事务里校验 | 可逆 | 只放宽一个取值列表：上一版内核与 llm-proxy 从不写新取值，在新 schema 上照常插入；已有的行都满足更窄的旧列表。**不能只回滚内核**：上一版内核的用量 schema 不认 `refusalScope: 'workspace_allowed_models'`（`invalid_value`），会让这条记录重试最多一天后丢弃。llm-proxy 与内核同版回滚 | 默认保留 schema 与 refused 行，只回退代码（llm-proxy 与内核一起）。上一版的 `sessionRefusedOnly` 把这些行也算进「只被拒」。要撤 schema：停内核，一个事务里 `delete from llm_usage where refusal_scope = 'workspace_allowed_models'`，重建 0003 的 `llm_usage_refusal`，再删 `schema_migrations` 的 llm-usage 4（见 0004 文件头） |
 | 0.70.1 之后的下一版 | task `0017_daily_cost_budget_kept_unlimited`（M2）：给每个还没有 `task.daily_cost_budget_usd` 行的工作区写一行 JSON `null`（不限），`updated_by` 为空；已有的行不动。出厂值同时从不限改为 $10 | 可逆 | 上一版的出厂值也是不限，它读这些行与读不到行结果相同；上一版不写 `budget` 字段、不读 `used` 与 `resetsAt` | 只需回退代码，保留这些行。要撤：停内核后 `delete from quotas where key = 'task.daily_cost_budget_usd' and value = 'null'::jsonb and updated_by is null`，再删 `schema_migrations` 里 task 17 那一行 |
 | 0.70.1 之后的下一版 | linkage `0004_notifications`（CB7）：新表 `notifications`，带触发器函数 `notifications_guard`、三条 RLS 策略、三个索引 | 可逆 | 纯新增：上一版代码不读不写这张表；上一版的 `purge_workspace` 按 `workspace_id` 列动态找到它，删工作区时一并删除。CI 可逆性探针在本 PR 上对 v0.70.1 实测 | 只需回退代码，表留着。要撤 schema：`drop table notifications; drop function notifications_guard();`，再删 `schema_migrations` 里 linkage 4 那一行 |
+| 0.70.1 之后的下一版 | goal `0021_triggers`（C-006 TR2）：新表 `triggers`、`trigger_revisions`、`trigger_runs`，三条 RLS 策略、五个索引（其中两个唯一），函数 `trigger_transition_allowed`、`trigger_revision_transition_allowed`、`triggers_guard`、`triggers_revision_in_force`、`trigger_revisions_guard`、`trigger_revisions_adopted` 和它们的触发器（两条为延迟到提交的约束触发器） | 可逆 | 纯新增：上一版代码不读不写这三张表；上一版的 `purge_workspace` 按 `workspace_id` 列动态找到它们、按外键排好顺序，删工作区时一并删除。CI 可逆性探针在本 PR 上对 v0.70.1 实测 | 只需回退代码，表留着。要撤 schema：先撤 worker 15（下一行），再 `drop table trigger_runs, trigger_revisions, triggers;` 并删上面六个函数，最后删 `schema_migrations` 里 goal 21 那一行 |
+| 0.70.1 之后的下一版 | worker `0015_trigger_revision_targets`（C-006 TR2）：`trigger_revisions` 加到 `procedures`、`worker_definitions` 版本的两个外键和两个部分索引 | 可逆 | 只约束 goal 0021 的新表；只钉已发布的版本，worker 0003 只让应用角色删草稿，所以这两个键不会挡住任何删除。上一版不写这张表 | 只需回退代码。要撤 schema：`alter table trigger_revisions drop constraint trigger_revisions_procedure_fk, drop constraint trigger_revisions_worker_fk;`、删两个索引，再删 `schema_migrations` 里 worker 15 那一行 |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：

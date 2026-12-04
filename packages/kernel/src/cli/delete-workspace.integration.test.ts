@@ -105,6 +105,14 @@ describe.runIf(DATABASE_URL !== undefined)('deleteWorkspace (integration, real P
     // S11 P1 (migrations/governance/0025).
     before('change_items', 'change_segments');
     before('change_segments', 'principals');
+    // C-006 TR2 (migrations/goal/0021, worker/0015): a scheduled task, its revisions and runs.
+    before('triggers', 'principals');
+    before('triggers', 'chats');
+    before('trigger_revisions', 'triggers');
+    before('trigger_revisions', 'procedures');
+    before('trigger_revisions', 'worker_definitions');
+    before('trigger_runs', 'trigger_revisions');
+    before('trigger_runs', 'goal_runs');
   });
 
   it('deletes a Workspace and every row of its own across all workspace-scoped tables, leaving another Workspace untouched', async () => {

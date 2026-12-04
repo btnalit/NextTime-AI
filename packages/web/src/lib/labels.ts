@@ -202,6 +202,7 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Readonly<Record<AuditResourceType, Bili
   source: { zh: '来源', en: 'Source' },
   step_run: { zh: '目标步骤', en: 'Goal step' },
   task: { zh: '任务', en: 'Task' },
+  trigger: { zh: '定时任务', en: 'Scheduled task' },
   worker_definition: { zh: 'Worker 定义', en: 'Worker definition' },
   worker_run: { zh: 'Worker 运行', en: 'Worker run' },
   workspace: { zh: '工作区', en: 'Workspace' },

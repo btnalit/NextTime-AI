@@ -129,8 +129,8 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   list_triggers: {
     zh: '查看定时任务',
     en: 'List scheduled tasks',
-    zhHint: '列出定时任务：运维及以上看全部，其他人只看自己的。',
-    enHint: 'Lists scheduled tasks: operators and above see all, others their own.',
+    zhHint: '列出定时任务：操作员和所有者看全部，其他人只看自己的。',
+    enHint: 'Lists scheduled tasks: operators and owners see all, others their own.',
   },
   get_trigger: {
     zh: '查看定时任务详情',
@@ -2350,6 +2350,51 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     en: 'Goal resumed',
     zhHint: '请求人让暂停的目标继续推进。',
     enHint: 'The requester resumed the paused goal.',
+  },
+  // C-006 TR2: a person's changes to a scheduled task (`application/trigger/service.ts`).
+  'trigger.create': {
+    zh: '定时任务已创建',
+    en: 'Scheduled task created',
+    zhHint: '创建人建了定时任务，立即生效，第 1 版由本人确认。',
+    enHint: 'Its creator made a scheduled task, active at once; revision 1 confirmed by them.',
+  },
+  'trigger.revise': {
+    zh: '定时任务已修改',
+    en: 'Scheduled task revised',
+    zhHint: '创建人改了定时任务，生成新的一版，已在跑的不受影响。',
+    enHint:
+      'Its creator changed the scheduled task: a new revision; a run already started keeps its own.',
+  },
+  'trigger.pause': {
+    zh: '定时任务已暂停',
+    en: 'Scheduled task paused',
+    zhHint: '定时任务暂停，不再按时启动；所有者暂停别人的即锁定。',
+    enHint: 'The scheduled task stopped firing; an owner pausing someone else’s holds it.',
+  },
+  'trigger.hold': {
+    zh: '定时任务已锁定',
+    en: 'Scheduled task held',
+    zhHint: '工作区所有者锁定了已暂停的定时任务，创建人要等解除后才能恢复。',
+    enHint:
+      'A workspace owner held a paused scheduled task; its creator can resume it once the hold is lifted.',
+  },
+  'trigger.release_hold': {
+    zh: '定时任务已解除锁定',
+    en: 'Scheduled task hold lifted',
+    zhHint: '所有者解除了锁定，定时任务仍暂停，等创建人决定。',
+    enHint: 'An owner lifted the hold; the scheduled task stays paused for its creator to decide.',
+  },
+  'trigger.resume': {
+    zh: '定时任务已恢复',
+    en: 'Scheduled task resumed',
+    zhHint: '创建人恢复了暂停的定时任务，从下一个时间点起按时启动。',
+    enHint: 'Its creator resumed the paused scheduled task; it fires from its next time.',
+  },
+  'trigger.delete': {
+    zh: '定时任务已删除',
+    en: 'Scheduled task deleted',
+    zhHint: '定时任务删除，不再启动；运行记录、目标和审计都保留。',
+    enHint: 'The scheduled task will never fire again; its runs, goals and audit stay.',
   },
   'goal_run.revise': {
     zh: '目标计划已修订',
