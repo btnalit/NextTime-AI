@@ -541,7 +541,7 @@ TR3 接上 `run_trigger_now`，加定时器、到点运行、错过与重叠、�
 | 目标与运行互指 | `goal_runs.trigger_id` 是外键；`trigger_run_id` 不建外键（`trigger_runs.goal_run_id` 已引用 `goal_runs`，两边都建会成环，删工作区排不出顺序），改由两条延迟到提交的约束触发器互相核对 | 一个目标说是哪次运行建的，那次运行就得说建的是它，只读标记也得一致 |
 | 立即运行 | 在调用人的事务里过同样的核对，返回那条 TriggerRun；不改状态、下一次时刻和连续失败数。调用本身的审计行是人的，目标的行是 Trigger 的 | 5.8 的语义；手动的一次不算进「连着失败」，也不打断它 |
 | `prompt` 动作 | TR3b 之前建不出来；万一遇到，记 `failed: internal_error` 并写一行告警 | 不静默跳过 |
-| 验收脚本的场景 | TR3 之后紧接的小 PR：`accept_s2.sh` 的 fake 路径先建一个 Procedure 并发布，再建一个 `once` 的只读定时任务，等定时器自己接起它，核对运行记录、目标、结果对话与审计（`scripts/lib/accept-s2-triggers.sh`，`docs/runbooks/host-accept-s2.md` 的 `trigger-*`）。平台开关关着时只在 `ACCEPT_TRIGGERS=1`（staging 预演设了）才由本次的平台管理员打开、收尾时关上，否则一行 NOTE：生产主机上开着的那一分钟里，每个生效的定时任务都会跑 | 内核的行为由真库上的集成测试钉住；验收场景多证明的是定时器在整套服务里确实启动，值得做，但不该拖住内核的评审 |
+| 验收脚本的场景 | 已做（#1712，2026-12-04）。TR3 之后紧接的小 PR：`accept_s2.sh` 的 fake 路径先建一个 Procedure 并发布，再建一个 `once` 的只读定时任务，等定时器自己接起它，核对运行记录、目标、结果对话与审计（`scripts/lib/accept-s2-triggers.sh`，`docs/runbooks/host-accept-s2.md` 的 `trigger-*`）。平台开关关着时只在 `ACCEPT_TRIGGERS=1`（staging 预演设了）才由本次的平台管理员打开、收尾时关上，否则一行 NOTE：生产主机上开着的那一分钟里，每个生效的定时任务都会跑 | 内核的行为由真库上的集成测试钉住；验收场景多证明的是定时器在整套服务里确实启动，值得做，但不该拖住内核的评审 |
 
 ## 6. 协作规范
 

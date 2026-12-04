@@ -100,7 +100,7 @@ export interface SidebarProps {
    *  nav item then names itself in a tooltip on hover *and* keyboard focus, not a bare `title`.
    *  `Sidebar` sets it from the viewport (inside its own `TooltipProvider`); the drawer never does. */
   readonly rail?: boolean;
-  /** Batch 1b: the 「等你决定」 bell in the brand row. The ≤960px drawer passes `false` — the top
+  /** Batch 1b: the 「等你决定」 bell in the header row under the workspace block. The ≤960px drawer passes `false` — the top
    *  bar carries it there. */
   readonly bell?: boolean;
   /** Batch 2: where 设置's 「返回…」 goes — the last page outside 设置 (`AppShell` keeps it), else
