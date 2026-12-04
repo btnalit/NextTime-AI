@@ -19,12 +19,18 @@ import {
   issueHandle,
 } from '../../governance/capability/index.js';
 import { endActivity, startActivity } from '../../substrate/epistemic/index.js';
-import { newChat } from '../chat/index.js';
-import { completeTaskWithResult, invokeWorker, readTask } from '../task/index.js';
+import { type PrincipalPushEvent, newChat, subscribeToPrincipalPushEvents } from '../chat/index.js';
+import {
+  completeTaskWithResult,
+  failTaskForModelRefusal,
+  invokeWorker,
+  readTask,
+} from '../task/index.js';
 import type { TaskRuntimeDeps } from '../task/index.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
 import { registerBudgetWarningConsumer } from './budget-consumer.js';
 import type { BudgetWarningSource } from './budget-consumer.js';
+import { listNotifications, toWireNotification } from './notifications.js';
 import { acknowledgeTurnContextItems, leaseContextItemsToTurn } from './store.js';
 import { registerTaskUpdatedConsumer } from './task-consumer.js';
 import type { TaskUpdatedSource } from './task-consumer.js';
@@ -97,6 +103,11 @@ function createFakeTaskUpdatedDispatcher(): TaskUpdatedSource & {
       await registered?.(event, { outboxId, workspaceId: event.workspaceId });
     },
   };
+}
+
+interface OutboxRow {
+  readonly id: string;
+  readonly payload: Record<string, unknown>;
 }
 
 describe.runIf(DATABASE_URL !== undefined)(
@@ -498,6 +509,107 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
       expect(items).toEqual([{ kind: 'budget_warning', chat_id: chat.id }]);
       await inTx(ownerId, (client) => endActivity(client, workspaceId, turn.id, 'completed'));
+    });
+
+    // CB7 (C-007): a failed Task of the person's own is a notification for them; one with a
+    // purpose (the platform's work) is not, and neither is a completed one.
+    it('a failed Task is a task_failed notification for the person it acted for, pushed once, never twice', async () => {
+      async function invokeAndFail(): Promise<{ taskId: string; outbox: OutboxRow }> {
+        const chat = await inTx(ownerId, (client) => newChat(client, workspaceId, ownerId, {}));
+        const turn = await inTx(ownerId, (client) =>
+          startActivity(client, workspaceId, {
+            kind: 'agent_turn',
+            chatId: chat.id,
+            principalId: ownerId,
+          }),
+        );
+        const sessionId = await insertSession('entry', ownerId, ownerId);
+        const issued = await issueTestHandle(sessionId, entryScope());
+        const spawned = await invokeWorker(
+          workspaceId,
+          {
+            principalId: ownerId,
+            channel: 'handle',
+            claims: claimsFromIssued(issued),
+            turnId: turn.id,
+          },
+          { definitionId: workerDefinitionId, version: 1, input: {}, wait: false },
+          deps(new FakeTaskSupervisorClient()),
+        );
+        await inTx(ownerId, (client) =>
+          failTaskForModelRefusal(
+            client,
+            workspaceId,
+            ownerId,
+            spawned.taskId,
+            spawned.workerRunId,
+          ),
+        );
+        await inTx(ownerId, (client) => endActivity(client, workspaceId, turn.id, 'completed'));
+        const outbox = await inTx(ownerId, async (client) => {
+          const result = await client.query<OutboxRow>(
+            `select id, payload from outbox
+             where workspace_id = $1 and event_type = 'TaskUpdated'
+               and payload->>'taskId' = $2 and payload->>'status' = 'failed'`,
+            [workspaceId, spawned.taskId],
+          );
+          const row = result.rows[0];
+          if (!row) throw new Error('expected a TaskUpdated{failed} outbox row');
+          return row;
+        });
+        return { taskId: spawned.taskId, outbox };
+      }
+      const notificationsFor = async (taskId: string) =>
+        (
+          await inTx(ownerId, (client) =>
+            listNotifications(client, workspaceId, ownerId, { kinds: ['task_failed'] }),
+          )
+        ).items.filter((row) => row.subjectId === taskId);
+
+      const ordinary = await invokeAndFail();
+      const evaluation = await invokeAndFail();
+      // A Task with a purpose, made so by hand: neither the purpose nor the observe scope an
+      // evaluation Task needs ever changes after creation (task/0010, 0011's triggers), which the
+      // replica role skips for this one write.
+      await withWorkspace(
+        pool,
+        { workspaceId, principalId: ownerId },
+        async (client) => {
+          await client.query('set local session_replication_role = replica');
+          await client.query(
+            `update tasks set purpose = 'evaluation', observe_scope = '{}'
+              where workspace_id = $1 and id = $2`,
+            [workspaceId, evaluation.taskId],
+          );
+        },
+        { skipRoleSwitch: true },
+      );
+
+      const pushed: PrincipalPushEvent[] = [];
+      const unsubscribe = subscribeToPrincipalPushEvents(ownerId, (event) => pushed.push(event));
+      for (const failed of [ordinary, evaluation]) {
+        // Two process lifetimes: the second delivery finds the row, writes and pushes nothing.
+        for (let delivery = 0; delivery < 2; delivery += 1) {
+          const dispatcher = createFakeTaskUpdatedDispatcher();
+          registerTaskUpdatedConsumer(dispatcher, { pool });
+          await dispatcher.emit(failed.outbox.id, failed.outbox.payload as never);
+        }
+      }
+      unsubscribe();
+
+      const [notification] = await notificationsFor(ordinary.taskId);
+      expect(await notificationsFor(ordinary.taskId)).toHaveLength(1);
+      if (!notification) throw new Error('expected a task_failed notification');
+      expect(toWireNotification(notification)).toMatchObject({
+        kind: 'task_failed',
+        subject: { type: 'task', id: ordinary.taskId },
+        data: { failureCategory: 'platform' },
+        readAt: null,
+      });
+      expect(pushed.filter((event) => event.type === 'notification.created')).toEqual([
+        { type: 'notification.created', notification: toWireNotification(notification) },
+      ]);
+      expect(await notificationsFor(evaluation.taskId)).toEqual([]);
     });
   },
 );
