@@ -1,7 +1,7 @@
 // Tests for scripts/claims.mjs: what a PR claims, and how a typed item id is read.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { claimBoard, claimsOf, itemId, itemsIn } from './claims.mjs';
+import { claimBoard, claimsOf, itemId, itemsIn, lane } from './claims.mjs';
 
 test('a typed item id is normalised', () => {
   assert.equal(itemId('657'), '遗留 657');
@@ -40,4 +40,11 @@ test('the board lists every PR holding an item, lowest number first', () => {
     board.get('遗留 657').map((pr) => pr.number),
     [3, 12],
   );
+});
+
+test('lane: the owner is the main lane; a collaborator\'s PR is the console lane\'s, or taken over while it is paused', () => {
+  assert.equal(lane({ author_association: 'OWNER' }), '主线车道');
+  assert.equal(lane({ author_association: 'OWNER' }, true), '主线车道');
+  assert.equal(lane({ author_association: 'COLLABORATOR' }), '控制台车道');
+  assert.equal(lane({ author_association: 'COLLABORATOR' }, true), '控制台车道，暂停中由主线车道接手');
 });
