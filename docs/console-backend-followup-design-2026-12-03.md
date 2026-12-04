@@ -343,7 +343,7 @@ GoalRun 已经提供了无人值守执行所需的一切：计划、每步开始
   步骤都结束，目标就到终态，结果记「已汇报」，不是达成也不是没达成。它只对同时满足三条的目标开放：由 Trigger 发起、计划里没有执行类步骤、
   没有任何验收检查。这类目标不作正例先例，不进达成率的分母。
   这一条改动碰 I-G5（达成只能来自平台检查、请求人或评审）的守卫与检查、`find_goal_precedents` 的极性和 E2 的统计，
-  在 TR1 里写清，按最高一档评审。它不开任何不经人的 `achieved`。
+  在 TR1 里写清（5.12），按最高一档评审。它不开任何不经人的 `achieved`。
 - **预算不用人填**：每次运行的预算取平台设置里的默认值（有上限），界面显示出来，人可以调低。
 - **结果**：这一步的报告作为里程碑行写进这个定时任务的对话（5.8「结果去向」）。
 - **和「跟入口智能体说一句」的差别**：运行它的是一个只读 Worker，不是这个人的入口智能体。入口的个人配置和会话上下文它拿不到；它的权限上限仍是这个人当时的授权。界面要把这一点说清，别让人以为是自己的智能体在定时醒来。
@@ -399,7 +399,7 @@ I-T4 放宽了 S11 的一条规则（计划由请求人逐次确认）。只开�
 - **「上一次还在进行」怎么判**：以 GoalRun 到终态为准。`procedure` 的目标停在等人确认验收时，下一次到点会被跳过并发通知；`prompt` 的目标步骤结束即到终态（5.4）。
 - **失败的计数**：发起失败，或建出的目标以 `failed` 结束，算一次失败；连续 N 次（默认 3）自动暂停。目标停在等人决定不算失败，
   但下一次到点会因为重叠被跳过，并发通知。
-- **等审批**：运行中的 ActionRequest 带来源和截止时间。截止时间不晚于下一次计划时刻；与现有审批收割规则怎么对齐在 TR1 里定。
+- **等审批**：运行中的 ActionRequest 带来源（`fromTrigger`）。不另加截止时间，照旧由回收规则过期；TR1 的理由见 5.12。
   Task 的时钟在等审批时不暂停（遗留 290 的决定），目标步骤不受这个影响，所以定时任务要长等的事都在目标步骤里。
 - **结果去向**：建 Trigger 时平台给它建一个属于创建人的对话，目标卡片和里程碑行照已有的做法写进去，不起 Turn。创建人在里面回复就是普通的一轮。
   团队里别的人看结果走目标页和定时任务页的运行记录。
@@ -419,7 +419,7 @@ I-T4 放宽了 S11 的一条规则（计划由请求人逐次确认）。只开�
 
 最低角色按动作分（D2）：`prompt` 只能读、预算有平台上限，开给成员；`procedure` 可以含要审批的写，先开给构建者及以上，有了真实数据再看要不要放宽。
 
-wire 上的新增：GoalRun、Task、ActionRequest 各加可选的 `origin`（种类、Trigger 的 id 与名字、TriggerRun 的 id）；
+wire 上的新增：GoalRun、Task、ActionRequest 各加可选的 `fromTrigger`（Trigger 的 id 与名字、TriggerRun 的 id；TR1 定稿时从 `origin` 改名，见 5.12）；
 推送加 `trigger.updated` 与 `trigger.run`；对话消息加一种系统消息承载提议卡片；审计的「经由」加一种。
 
 ### 5.10 三条底线
@@ -432,6 +432,52 @@ wire 上的新增：GoalRun、Task、ActionRequest 各加可选的 `origin`（�
 
 1. 新工作区的每日成本上限有非空默认值（M2，#1698，已合入）；已有工作区为空的，激活 Trigger 时提示所有者先设（TR0）。
 2. 站内通知最小版（CB7）：自动暂停、运行失败、被跳过，要有人能看到。
+
+### 5.12 TR1 定稿
+
+TR1 只合契约：shared 的枚举、wire、13 个能力、两种推送、提议卡片的系统消息、`fromTrigger` 字段和审计「经由」的新值。内核里这 13 个能力
+先不接处理函数，由 `application/gateway/contract-only.ts` 列出，各写明哪个任务接上（TR2、TR3、TR3c）。在那之前调用一律 501，
+`dispatch.test` 两头核对：注册了却没处理函数的必须在这张表里，在表里的不许有处理函数，所以这张表只会变短。
+能力矩阵里这 13 行的 `repeat` 现在就写；重复调用测试暂时跳过表里的名字，名字一离开表就开始核对。
+
+**定下来的契约细节**
+
+| 项 | 定为 | 理由 |
+| --- | --- | --- |
+| 来源字段 | `fromTrigger`，不叫 `origin` | `origin` 在词表里已经是「草稿从哪个通道起草」（`docs/wire-contract-conventions.md` §1），一词一义 |
+| 并发令牌 | `update_trigger` 带读到的 `revision`（生效中的修订号），不另设版本号；已不是生效中的那一版返回 409 `trigger_changed`，带 `details.revision` | 每次改动本来就产生新修订（I-T4），修订号就是版本 |
+| Trigger 状态 | 在 5.6 之外加 `discarded`：提议被拒或过期。和 `deleted` 分开 | 一个从没生效过，一个生效过；列表默认都不显示 |
+| 修订状态 | `proposed`、`confirmed`、`rejected`、`expired`；作者 `person` 或 `entry_agent` | 人直接改的修订建出即 `confirmed` |
+| TriggerRun | `cause`：`schedule`、`catch_up`（I-T7 的补跑）、`manual`。`outcome`：`started`、`skipped`、`failed`。`skipReason`：`paused`、`owner_ineligible`、`target_unpublished`、`overlap`、`daily_cap_unset`、`budget`、`agents_paused`、`missed`。`failure`：`plan_refused`、`internal_error` | 5.8 发起前核对的每一条各有一个跳过原因；`missed` 是错过超过一个周期只记不跑的那种 |
+| 错误码 | 404 `not_found`（看不见的与不存在的一样）、403 `forbidden`、400 `invalid_params`（带 `details.problems`）、400 `credentials_in_text`、409 `illegal_transition`、`trigger_changed`、`active_trigger_limit`、`daily_cost_cap_unset`、`no_read_only_worker`、`triggers_disabled`、`trigger_proposal_pending` | 每个都写进了对应能力的说明 |
+| 审计「经由」 | wire 现在加 `trigger`，不带会话，`actingName` 是 Trigger 的名字；库里的 CHECK（core 0054）在 TR3 写第一行时一起改 | 契约先行，库跟着第一个写它的 PR 改 |
+| 通知种类 | 自动暂停、运行被跳过、运行失败三种放到 TR3 | 要改 linkage 0004 的种类 CHECK，跟写它们的代码一起改 |
+| 提议卡片 | 系统消息 `system.trigger_proposal`：`triggerId`、`revision`、`status`（取修订状态），TR3c 写 | 卡片只带 id 与状态，内容由前端读 `get_trigger`，不抄一份定义进对话 |
+| Handle 上限 | `propose_trigger` 靠 `propose_` 前缀自动进入口的上限（5.5）；从 Worker 的上限里排除，和 `propose_goal` 一样 | 无人值守的 Worker 不替人提议长期委托 |
+| 审批截止时间 | 不另加。目标步骤的请求照旧由 24 小时的回收规则过期 | 见下 |
+
+5.8 留给 TR1 的「审批截止时间怎么和回收规则对齐」，定为不另加截止时间。上一次的目标没到终态，下一次就不会开始（I-T5）；
+目标被取消时，它还没开始的步骤请求随步骤一起收回（I-G9，`application/goal/cancelling.ts`）。所以一个批准不会落到已被后一次取代的运行上。
+再加一个「不晚于下一次计划时刻」的截止时间，只会把「在等人批」提前变成失败、计入连续失败、触发自动暂停，信号是错的。
+等审批期间到点的运行记为 `skipped: overlap`。TR3 对同一个还在等的目标只发一次「被跳过」的通知，不每次到点都发。
+TR4 因此不需要迁移。
+
+**不判达成的结束（5.4），各处怎么改**
+
+这一条改动 I-G5 的边界，按最高一档评审；TR1 只写清，代码在 TR3b。
+
+- **取值**：目标的结果加 `reported`（已汇报）。只加在目标上：shared 里另起一个目标专用的结果枚举（`achieved`、`not_achieved`、`reported`），
+  `ObjectiveOutcome` 仍是两值，Task 与 Turn 不变。状态仍是 `completed`，`outcomeBasis` 为空，因为没有人或检查做过判断。
+- **库**：`goal_runs_outcome` 这条 CHECK 今天要求结果与依据同空同不空（goal 0001）。改成依据非空当且仅当结果是 `achieved` 或 `not_achieved`；
+  再加一条：`reported` 只出现在来源是 Trigger 的目标上。
+- **守卫与检查（I-G5）**：推进器只在三条同时成立时写 `reported`：来源是 Trigger；计划里没有执行类步骤；没有任何验收检查（包括 `roundAcceptance`
+  补的隐含「请求人确认」，这种目标不补它）。`substrate/audit/goal-invariant-checks.ts` 加同样的三条，事后核对每一行 `reported`。
+  `achieved` 的来源规则一字不改：它仍然只能来自平台检查、请求人或评审。
+- **先例**：`find_goal_precedents` 今天就只取 `outcome_basis is not null` 的（`application/goal/precedents.ts`），`reported` 自然不进；
+  TR3b 加一条测试钉住，先例的 wire 不变。
+- **统计**：E2 的各个统计读的是有依据的结果（`tallyOutcomesByBasis`），TR3b 让每个读 `goal_runs.outcome` 的统计只取 `achieved` 与 `not_achieved`，
+  各加一条带 `reported` 目标的测试，`reported` 永远不进达成率的分母。
+- **推送与通知**：`system.goal_update` 带 `reported`；不发 `goal_completed` 通知，因为报告本身已经写进定时任务的对话（5.8「结果去向」）。
 
 ## 6. 协作规范
 
@@ -474,12 +520,12 @@ wire 上的新增：GoalRun、Task、ActionRequest 各加可选的 `origin`（�
 | 任务 | 内容 | 依赖 | 迁移与主机 | 规模 |
 | --- | --- | --- | --- | --- |
 | TR0 | 前置：新工作区的每日成本上限默认值已由 M2（#1698）完成；剩下的是已有工作区上限为空时，激活 Trigger 先提示所有者设置（并进 TR3 的发起前核对） | M2（已合入） | 无 | S |
-| TR1 | 契约 PR：Trigger 与 TriggerRun 的 wire、能力（含提议与确认）、错误码、推送、`origin` 字段；写清「不判达成的结束」对 I-G5、先例极性与统计的改动（5.4） | 设计（本文第 5 节够用，细节在 PR 里定） | 无 | S |
+| TR1 | 契约 PR：Trigger 与 TriggerRun 的 wire、能力（含提议与确认）、错误码、推送、`fromTrigger` 字段（5.12）；写清「不判达成的结束」对 I-G5、先例极性与统计的改动（5.4） | 设计（本文第 5 节够用，细节在 PR 里定） | 无 | S |
 | TR2 | 模型与调度：三张表、调度定时器、时区与 cron、错过与重叠、增删改与暂停恢复、时刻预览、平台开关 | TR1 | 有迁移 | M |
 | TR3 | 到点建 GoalRun：来源字段、长期确认（I-T4，同时改 S11 方案里对应不变量的文字）、发起前核对、只读运行、自动暂停、结果对话、通知；`accept_s2.sh` 的 fake 路径加一个场景 | TR2、TR0、CB7 | 有迁移 | L |
 | TR3b | 「给智能体一段话」：编成单步只读计划、钉住 Worker 版本、不判达成的结束（改目标的结果取值与状态守卫）、没有可用只读 Worker 时的错误与出路、平台默认预算、每人生效数上限、报告写进定时任务的对话 | TR3 | 有迁移（目标表） | L |
 | TR3c | 入口智能体提议：`propose_trigger`、`proposed` 状态与过期、对话里的提议卡片、`confirm_trigger`、入口的工具与提示词（过 prompt-contract 守卫） | TR3b | 有迁移 | M |
-| TR4 | 来源贯通：ActionRequest 与 Task 的 `origin`、审批截止时间、按定时任务的用量 | TR3、CB8 | 无 | S |
+| TR4 | 来源贯通：ActionRequest 与 Task 的 `fromTrigger`、按定时任务的用量（不另加审批截止时间，见 5.12） | TR3、CB8 | 无 | S |
 | TR5 | 第二期：事件触发、评测用例集、能力包自带的建议定时、关注的图谱对象 | TR3 上主机并有真实运行之后；设计 | — | — |
 
 ### 7.3 其余契约项

@@ -6084,6 +6084,26 @@
         "failureReasonTruncated": {
           "type": "boolean"
         },
+        "fromTrigger": {
+          "additionalProperties": false,
+          "properties": {
+            "triggerId": {
+              "type": "string"
+            },
+            "triggerName": {
+              "type": "string"
+            },
+            "triggerRunId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "triggerId",
+            "triggerName",
+            "triggerRunId"
+          ],
+          "type": "object"
+        },
         "gatekeeperId": {
           "type": "string"
         },
@@ -7009,7 +7029,8 @@
                       "worker_handle",
                       "service_handle",
                       "member_handle",
-                      "system"
+                      "system",
+                      "trigger"
                     ],
                     "type": "string"
                   },
@@ -10161,6 +10182,365 @@
     "sideEffects": true
   },
   {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "trigger",
+    "minRole": "member",
+    "mode": "execute",
+    "name": "confirm_trigger",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "triggerId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "triggerId",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "procedure",
+                  "type": "string"
+                },
+                "parameters": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "procedureId": {
+                  "type": "string"
+                },
+                "procedureName": {
+                  "type": "string"
+                },
+                "version": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "procedureId",
+                "version",
+                "procedureName",
+                "parameters"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "prompt",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "workerDefinitionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workerVersion": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "text",
+                "workerDefinitionId",
+                "workerVersion"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "budget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
+        "chatId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "consecutiveFailures": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastRun": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "goalRunId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "enum": [
+                    "started",
+                    "skipped",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "scheduledFor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "scheduledFor",
+                "outcome",
+                "goalRunId"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextRunAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pauseAfterFailures": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "enum": [
+                "requested",
+                "consecutive_failures",
+                "owner_authority_lost",
+                "procedure_unpublished",
+                "platform_hold"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingRevision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "endsAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expression": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cron",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "expression",
+                "timezone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "once",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "timezone"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "active",
+            "paused",
+            "ended",
+            "deleted",
+            "discarded"
+          ],
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "pauseReason",
+        "pausedBy",
+        "createdBy",
+        "revision",
+        "pendingRevision",
+        "name",
+        "schedule",
+        "action",
+        "readOnly",
+        "budget",
+        "pauseAfterFailures",
+        "chatId",
+        "nextRunAt",
+        "consecutiveFailures",
+        "lastRun",
+        "createdAt",
+        "updatedAt",
+        "endedAt"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
     "channel": "human",
     "group": "connection",
     "minRole": "owner",
@@ -12210,6 +12590,505 @@
     "sideEffects": true
   },
   {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "trigger",
+    "minRole": "member",
+    "mode": "execute",
+    "name": "create_trigger",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "procedure",
+                  "type": "string"
+                },
+                "parameters": {
+                  "additionalProperties": {},
+                  "type": "object"
+                },
+                "procedureId": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "version": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "procedureId",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "prompt",
+                  "type": "string"
+                },
+                "text": {
+                  "maxLength": 2000,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "text"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "budget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
+        "name": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "pauseAfterFailures": {
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "endsAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expression": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cron",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "expression",
+                "timezone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "once",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "timezone"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "schedule",
+        "action"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "procedure",
+                  "type": "string"
+                },
+                "parameters": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "procedureId": {
+                  "type": "string"
+                },
+                "procedureName": {
+                  "type": "string"
+                },
+                "version": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "procedureId",
+                "version",
+                "procedureName",
+                "parameters"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "prompt",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "workerDefinitionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workerVersion": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "text",
+                "workerDefinitionId",
+                "workerVersion"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "budget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
+        "chatId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "consecutiveFailures": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastRun": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "goalRunId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "enum": [
+                    "started",
+                    "skipped",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "scheduledFor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "scheduledFor",
+                "outcome",
+                "goalRunId"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextRunAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pauseAfterFailures": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "enum": [
+                "requested",
+                "consecutive_failures",
+                "owner_authority_lost",
+                "procedure_unpublished",
+                "platform_hold"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingRevision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "endsAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expression": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cron",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "expression",
+                "timezone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "once",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "timezone"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "active",
+            "paused",
+            "ended",
+            "deleted",
+            "discarded"
+          ],
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "pauseReason",
+        "pausedBy",
+        "createdBy",
+        "revision",
+        "pendingRevision",
+        "name",
+        "schedule",
+        "action",
+        "readOnly",
+        "budget",
+        "pauseAfterFailures",
+        "chatId",
+        "nextRunAt",
+        "consecutiveFailures",
+        "lastRun",
+        "createdAt",
+        "updatedAt",
+        "endedAt"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
     "channel": "human",
     "group": "platform",
     "mode": "write",
@@ -13074,6 +13953,360 @@
       "required": [
         "gateId",
         "deleted"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "trigger",
+    "minRole": "member",
+    "mode": "write",
+    "name": "delete_trigger",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "triggerId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "triggerId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "procedure",
+                  "type": "string"
+                },
+                "parameters": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "procedureId": {
+                  "type": "string"
+                },
+                "procedureName": {
+                  "type": "string"
+                },
+                "version": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "procedureId",
+                "version",
+                "procedureName",
+                "parameters"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "prompt",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "workerDefinitionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workerVersion": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "text",
+                "workerDefinitionId",
+                "workerVersion"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "budget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
+        "chatId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "consecutiveFailures": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastRun": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "goalRunId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "enum": [
+                    "started",
+                    "skipped",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "scheduledFor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "scheduledFor",
+                "outcome",
+                "goalRunId"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextRunAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pauseAfterFailures": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "enum": [
+                "requested",
+                "consecutive_failures",
+                "owner_authority_lost",
+                "procedure_unpublished",
+                "platform_hold"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingRevision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "endsAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expression": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cron",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "expression",
+                "timezone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "once",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "timezone"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "active",
+            "paused",
+            "ended",
+            "deleted",
+            "discarded"
+          ],
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "pauseReason",
+        "pausedBy",
+        "createdBy",
+        "revision",
+        "pendingRevision",
+        "name",
+        "schedule",
+        "action",
+        "readOnly",
+        "budget",
+        "pauseAfterFailures",
+        "chatId",
+        "nextRunAt",
+        "consecutiveFailures",
+        "lastRun",
+        "createdAt",
+        "updatedAt",
+        "endedAt"
       ],
       "type": "object"
     },
@@ -18918,6 +20151,26 @@
         },
         "failureReasonTruncated": {
           "type": "boolean"
+        },
+        "fromTrigger": {
+          "additionalProperties": false,
+          "properties": {
+            "triggerId": {
+              "type": "string"
+            },
+            "triggerName": {
+              "type": "string"
+            },
+            "triggerRunId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "triggerId",
+            "triggerName",
+            "triggerRunId"
+          ],
+          "type": "object"
         },
         "gatekeeperId": {
           "type": "string"
@@ -28330,6 +29583,26 @@
             "null"
           ]
         },
+        "fromTrigger": {
+          "additionalProperties": false,
+          "properties": {
+            "triggerId": {
+              "type": "string"
+            },
+            "triggerName": {
+              "type": "string"
+            },
+            "triggerRunId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "triggerId",
+            "triggerName",
+            "triggerRunId"
+          ],
+          "type": "object"
+        },
         "id": {
           "type": "string"
         },
@@ -36297,6 +37570,26 @@
             "null"
           ]
         },
+        "fromTrigger": {
+          "additionalProperties": false,
+          "properties": {
+            "triggerId": {
+              "type": "string"
+            },
+            "triggerName": {
+              "type": "string"
+            },
+            "triggerRunId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "triggerId",
+            "triggerName",
+            "triggerRunId"
+          ],
+          "type": "object"
+        },
         "id": {
           "type": "string"
         },
@@ -37220,6 +38513,591 @@
       "required": [
         "taskId",
         "items"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
+    "channel": "handle",
+    "group": "trigger",
+    "minRole": "member",
+    "mode": "observe",
+    "name": "get_trigger",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "triggerId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "triggerId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "procedure",
+                  "type": "string"
+                },
+                "parameters": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "procedureId": {
+                  "type": "string"
+                },
+                "procedureName": {
+                  "type": "string"
+                },
+                "version": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "procedureId",
+                "version",
+                "procedureName",
+                "parameters"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "prompt",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "workerDefinitionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workerVersion": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "text",
+                "workerDefinitionId",
+                "workerVersion"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "budget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
+        "chatId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "consecutiveFailures": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastRun": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "goalRunId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "enum": [
+                    "started",
+                    "skipped",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "scheduledFor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "scheduledFor",
+                "outcome",
+                "goalRunId"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextRunAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pauseAfterFailures": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "enum": [
+                "requested",
+                "consecutive_failures",
+                "owner_authority_lost",
+                "procedure_unpublished",
+                "platform_hold"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingRevision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revisions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "procedure",
+                        "type": "string"
+                      },
+                      "parameters": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": {},
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "procedureId": {
+                        "type": "string"
+                      },
+                      "procedureName": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "exclusiveMinimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "procedureId",
+                      "version",
+                      "procedureName",
+                      "parameters"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "prompt",
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "workerDefinitionId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "workerVersion": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "text",
+                      "workerDefinitionId",
+                      "workerVersion"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "author": {
+                "enum": [
+                  "person",
+                  "entry_agent"
+                ],
+                "type": "string"
+              },
+              "budget": {
+                "additionalProperties": false,
+                "properties": {
+                  "maxRevisions": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxSteps": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  },
+                  "maxTokens": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  },
+                  "maxWallClockSeconds": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "maxTokens",
+                  "maxSteps",
+                  "maxRevisions",
+                  "maxWallClockSeconds"
+                ],
+                "type": "object"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "decidedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "expiresAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "pauseAfterFailures": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              "readOnly": {
+                "type": "boolean"
+              },
+              "revision": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              "schedule": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "endsAt": {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "expression": {
+                        "maxLength": 120,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "cron",
+                        "type": "string"
+                      },
+                      "timezone": {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "expression",
+                      "timezone"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "once",
+                        "type": "string"
+                      },
+                      "timezone": {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "at",
+                      "timezone"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "proposed",
+                  "confirmed",
+                  "rejected",
+                  "expired"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "revision",
+              "status",
+              "name",
+              "schedule",
+              "action",
+              "readOnly",
+              "budget",
+              "pauseAfterFailures",
+              "author",
+              "createdAt",
+              "expiresAt",
+              "decidedAt"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "endsAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expression": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cron",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "expression",
+                "timezone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "once",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "timezone"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "active",
+            "paused",
+            "ended",
+            "deleted",
+            "discarded"
+          ],
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "pauseReason",
+        "pausedBy",
+        "createdBy",
+        "revision",
+        "pendingRevision",
+        "name",
+        "schedule",
+        "action",
+        "readOnly",
+        "budget",
+        "pauseAfterFailures",
+        "chatId",
+        "nextRunAt",
+        "consecutiveFailures",
+        "lastRun",
+        "createdAt",
+        "updatedAt",
+        "endedAt",
+        "revisions"
       ],
       "type": "object"
     },
@@ -40741,6 +42619,26 @@
               },
               "failureReasonTruncated": {
                 "type": "boolean"
+              },
+              "fromTrigger": {
+                "additionalProperties": false,
+                "properties": {
+                  "triggerId": {
+                    "type": "string"
+                  },
+                  "triggerName": {
+                    "type": "string"
+                  },
+                  "triggerRunId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "triggerId",
+                  "triggerName",
+                  "triggerRunId"
+                ],
+                "type": "object"
               },
               "gatekeeperId": {
                 "type": "string"
@@ -45843,6 +47741,26 @@
                   "null"
                 ]
               },
+              "fromTrigger": {
+                "additionalProperties": false,
+                "properties": {
+                  "triggerId": {
+                    "type": "string"
+                  },
+                  "triggerName": {
+                    "type": "string"
+                  },
+                  "triggerRunId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "triggerId",
+                  "triggerName",
+                  "triggerRunId"
+                ],
+                "type": "object"
+              },
               "id": {
                 "type": "string"
               },
@@ -48889,6 +50807,26 @@
               "failureReasonTruncated": {
                 "type": "boolean"
               },
+              "fromTrigger": {
+                "additionalProperties": false,
+                "properties": {
+                  "triggerId": {
+                    "type": "string"
+                  },
+                  "triggerName": {
+                    "type": "string"
+                  },
+                  "triggerRunId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "triggerId",
+                  "triggerName",
+                  "triggerRunId"
+                ],
+                "type": "object"
+              },
               "gatekeeperId": {
                 "type": "string"
               },
@@ -51735,6 +53673,26 @@
                   "null"
                 ]
               },
+              "fromTrigger": {
+                "additionalProperties": false,
+                "properties": {
+                  "triggerId": {
+                    "type": "string"
+                  },
+                  "triggerName": {
+                    "type": "string"
+                  },
+                  "triggerRunId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "triggerId",
+                  "triggerName",
+                  "triggerRunId"
+                ],
+                "type": "object"
+              },
               "id": {
                 "type": "string"
               },
@@ -52480,6 +54438,569 @@
               "reworkOf",
               "observeScope",
               "purpose"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "type": "string"
+        },
+        "truncated": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
+    "channel": "handle",
+    "group": "trigger",
+    "minRole": "member",
+    "mode": "observe",
+    "name": "list_trigger_runs",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "outcome": {
+          "items": {
+            "enum": [
+              "started",
+              "skipped",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "triggerId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "triggerId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "enum": [
+                  "schedule",
+                  "catch_up",
+                  "manual"
+                ],
+                "type": "string"
+              },
+              "failure": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "plan_refused",
+                      "internal_error"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "firedAt": {
+                "type": "string"
+              },
+              "goalRunId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "goalStatus": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "proposed",
+                      "running",
+                      "paused",
+                      "verifying",
+                      "completed",
+                      "cancelling",
+                      "cancelled",
+                      "failed"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "outcome": {
+                "enum": [
+                  "started",
+                  "skipped",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "revision": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              "scheduledFor": {
+                "type": "string"
+              },
+              "skipReason": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "paused",
+                      "owner_ineligible",
+                      "target_unpublished",
+                      "overlap",
+                      "daily_cap_unset",
+                      "budget",
+                      "agents_paused",
+                      "missed"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "triggerId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "triggerId",
+              "revision",
+              "cause",
+              "scheduledFor",
+              "firedAt",
+              "outcome",
+              "skipReason",
+              "failure",
+              "goalRunId",
+              "goalStatus"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "type": "string"
+        },
+        "truncated": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
+    "channel": "handle",
+    "group": "trigger",
+    "minRole": "member",
+    "mode": "observe",
+    "name": "list_triggers",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "createdBy": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "items": {
+            "enum": [
+              "proposed",
+              "active",
+              "paused",
+              "ended",
+              "deleted",
+              "discarded"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "procedure",
+                        "type": "string"
+                      },
+                      "parameters": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": {},
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "procedureId": {
+                        "type": "string"
+                      },
+                      "procedureName": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "exclusiveMinimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "procedureId",
+                      "version",
+                      "procedureName",
+                      "parameters"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "prompt",
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "workerDefinitionId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "workerVersion": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "text",
+                      "workerDefinitionId",
+                      "workerVersion"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "budget": {
+                "additionalProperties": false,
+                "properties": {
+                  "maxRevisions": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxSteps": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  },
+                  "maxTokens": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  },
+                  "maxWallClockSeconds": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "maxTokens",
+                  "maxSteps",
+                  "maxRevisions",
+                  "maxWallClockSeconds"
+                ],
+                "type": "object"
+              },
+              "chatId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "consecutiveFailures": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "createdBy": {
+                "type": "string"
+              },
+              "endedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "lastRun": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "goalRunId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "enum": [
+                          "started",
+                          "skipped",
+                          "failed"
+                        ],
+                        "type": "string"
+                      },
+                      "scheduledFor": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "scheduledFor",
+                      "outcome",
+                      "goalRunId"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "nextRunAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pauseAfterFailures": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              "pauseReason": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "requested",
+                      "consecutive_failures",
+                      "owner_authority_lost",
+                      "procedure_unpublished",
+                      "platform_hold"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "pausedBy": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pendingRevision": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "readOnly": {
+                "type": "boolean"
+              },
+              "revision": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "schedule": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "endsAt": {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "expression": {
+                        "maxLength": 120,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "cron",
+                        "type": "string"
+                      },
+                      "timezone": {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "expression",
+                      "timezone"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "once",
+                        "type": "string"
+                      },
+                      "timezone": {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "at",
+                      "timezone"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "proposed",
+                  "active",
+                  "paused",
+                  "ended",
+                  "deleted",
+                  "discarded"
+                ],
+                "type": "string"
+              },
+              "updatedAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "pauseReason",
+              "pausedBy",
+              "createdBy",
+              "revision",
+              "pendingRevision",
+              "name",
+              "schedule",
+              "action",
+              "readOnly",
+              "budget",
+              "pauseAfterFailures",
+              "chatId",
+              "nextRunAt",
+              "consecutiveFailures",
+              "lastRun",
+              "createdAt",
+              "updatedAt",
+              "endedAt"
             ],
             "type": "object"
           },
@@ -54196,6 +56717,360 @@
     "sideEffects": true
   },
   {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "trigger",
+    "minRole": "member",
+    "mode": "write",
+    "name": "pause_trigger",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "triggerId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "triggerId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "procedure",
+                  "type": "string"
+                },
+                "parameters": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "procedureId": {
+                  "type": "string"
+                },
+                "procedureName": {
+                  "type": "string"
+                },
+                "version": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "procedureId",
+                "version",
+                "procedureName",
+                "parameters"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "prompt",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "workerDefinitionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workerVersion": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "text",
+                "workerDefinitionId",
+                "workerVersion"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "budget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
+        "chatId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "consecutiveFailures": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastRun": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "goalRunId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "enum": [
+                    "started",
+                    "skipped",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "scheduledFor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "scheduledFor",
+                "outcome",
+                "goalRunId"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextRunAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pauseAfterFailures": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "enum": [
+                "requested",
+                "consecutive_failures",
+                "owner_authority_lost",
+                "procedure_unpublished",
+                "platform_hold"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingRevision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "endsAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expression": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cron",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "expression",
+                "timezone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "once",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "timezone"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "active",
+            "paused",
+            "ended",
+            "deleted",
+            "discarded"
+          ],
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "pauseReason",
+        "pausedBy",
+        "createdBy",
+        "revision",
+        "pendingRevision",
+        "name",
+        "schedule",
+        "action",
+        "readOnly",
+        "budget",
+        "pauseAfterFailures",
+        "chatId",
+        "nextRunAt",
+        "consecutiveFailures",
+        "lastRun",
+        "createdAt",
+        "updatedAt",
+        "endedAt"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
     "channel": "human",
     "group": "platform",
     "mode": "observe",
@@ -54275,7 +57150,8 @@
             "worker_handle",
             "service_handle",
             "member_handle",
-            "system"
+            "system",
+            "trigger"
           ],
           "type": "string"
         },
@@ -54334,7 +57210,8 @@
                       "worker_handle",
                       "service_handle",
                       "member_handle",
-                      "system"
+                      "system",
+                      "trigger"
                     ],
                     "type": "string"
                   },
@@ -54710,7 +57587,8 @@
                       "worker_handle",
                       "service_handle",
                       "member_handle",
-                      "system"
+                      "system",
+                      "trigger"
                     ],
                     "type": "string"
                   },
@@ -56112,7 +58990,8 @@
                       "worker_handle",
                       "service_handle",
                       "member_handle",
-                      "system"
+                      "system",
+                      "trigger"
                     ],
                     "type": "string"
                   },
@@ -62823,6 +65702,107 @@
     "sideEffects": false
   },
   {
+    "channel": "human",
+    "group": "trigger",
+    "minRole": "member",
+    "mode": "observe",
+    "name": "preview_trigger_schedule",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "maximum": 20,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "endsAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expression": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cron",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "expression",
+                "timezone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "once",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "timezone"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schedule"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "minIntervalMinutes": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "nextRunsAt": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "nextRunsAt",
+        "minIntervalMinutes"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
     "adminAgentOnly": true,
     "channel": "handle",
     "group": "admin_proposal",
@@ -67222,6 +70202,747 @@
     "sideEffects": true
   },
   {
+    "actsForPerson": true,
+    "channel": "handle",
+    "group": "trigger",
+    "minRole": "member",
+    "mode": "propose",
+    "name": "propose_trigger",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "procedure",
+                  "type": "string"
+                },
+                "parameters": {
+                  "additionalProperties": {},
+                  "type": "object"
+                },
+                "procedureId": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "version": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "procedureId",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "prompt",
+                  "type": "string"
+                },
+                "text": {
+                  "maxLength": 2000,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "text"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "budget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
+        "name": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "pauseAfterFailures": {
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "endsAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expression": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cron",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "expression",
+                "timezone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "once",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "timezone"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "triggerId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "schedule",
+        "action"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "proposal": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "procedure",
+                      "type": "string"
+                    },
+                    "parameters": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "procedureId": {
+                      "type": "string"
+                    },
+                    "procedureName": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "procedureId",
+                    "version",
+                    "procedureName",
+                    "parameters"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "prompt",
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "workerDefinitionId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "workerVersion": {
+                      "anyOf": [
+                        {
+                          "exclusiveMinimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "text",
+                    "workerDefinitionId",
+                    "workerVersion"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "author": {
+              "enum": [
+                "person",
+                "entry_agent"
+              ],
+              "type": "string"
+            },
+            "budget": {
+              "additionalProperties": false,
+              "properties": {
+                "maxRevisions": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxSteps": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                "maxTokens": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                "maxWallClockSeconds": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "maxTokens",
+                "maxSteps",
+                "maxRevisions",
+                "maxWallClockSeconds"
+              ],
+              "type": "object"
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "decidedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expiresAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "pauseAfterFailures": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "readOnly": {
+              "type": "boolean"
+            },
+            "revision": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "schedule": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "endsAt": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "expression": {
+                      "maxLength": 120,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "kind": {
+                      "const": "cron",
+                      "type": "string"
+                    },
+                    "timezone": {
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "expression",
+                    "timezone"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "const": "once",
+                      "type": "string"
+                    },
+                    "timezone": {
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "at",
+                    "timezone"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "status": {
+              "enum": [
+                "proposed",
+                "confirmed",
+                "rejected",
+                "expired"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "revision",
+            "status",
+            "name",
+            "schedule",
+            "action",
+            "readOnly",
+            "budget",
+            "pauseAfterFailures",
+            "author",
+            "createdAt",
+            "expiresAt",
+            "decidedAt"
+          ],
+          "type": "object"
+        },
+        "trigger": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "procedure",
+                      "type": "string"
+                    },
+                    "parameters": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "procedureId": {
+                      "type": "string"
+                    },
+                    "procedureName": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "procedureId",
+                    "version",
+                    "procedureName",
+                    "parameters"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "prompt",
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "workerDefinitionId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "workerVersion": {
+                      "anyOf": [
+                        {
+                          "exclusiveMinimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "text",
+                    "workerDefinitionId",
+                    "workerVersion"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "budget": {
+              "additionalProperties": false,
+              "properties": {
+                "maxRevisions": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxSteps": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                "maxTokens": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                "maxWallClockSeconds": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "maxTokens",
+                "maxSteps",
+                "maxRevisions",
+                "maxWallClockSeconds"
+              ],
+              "type": "object"
+            },
+            "chatId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "consecutiveFailures": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "createdBy": {
+              "type": "string"
+            },
+            "endedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "lastRun": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "goalRunId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "outcome": {
+                      "enum": [
+                        "started",
+                        "skipped",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "scheduledFor": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "scheduledFor",
+                    "outcome",
+                    "goalRunId"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "nextRunAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pauseAfterFailures": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "pauseReason": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "requested",
+                    "consecutive_failures",
+                    "owner_authority_lost",
+                    "procedure_unpublished",
+                    "platform_hold"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pausedBy": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pendingRevision": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "readOnly": {
+              "type": "boolean"
+            },
+            "revision": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "schedule": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "endsAt": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "expression": {
+                      "maxLength": 120,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "kind": {
+                      "const": "cron",
+                      "type": "string"
+                    },
+                    "timezone": {
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "expression",
+                    "timezone"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "const": "once",
+                      "type": "string"
+                    },
+                    "timezone": {
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "at",
+                    "timezone"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "status": {
+              "enum": [
+                "proposed",
+                "active",
+                "paused",
+                "ended",
+                "deleted",
+                "discarded"
+              ],
+              "type": "string"
+            },
+            "updatedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "pauseReason",
+            "pausedBy",
+            "createdBy",
+            "revision",
+            "pendingRevision",
+            "name",
+            "schedule",
+            "action",
+            "readOnly",
+            "budget",
+            "pauseAfterFailures",
+            "chatId",
+            "nextRunAt",
+            "consecutiveFailures",
+            "lastRun",
+            "createdAt",
+            "updatedAt",
+            "endedAt"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "trigger",
+        "proposal"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
     "channel": "handle",
     "group": "worker",
     "minRole": "builder",
@@ -68937,7 +72658,8 @@
                       "worker_handle",
                       "service_handle",
                       "member_handle",
-                      "system"
+                      "system",
+                      "trigger"
                     ],
                     "type": "string"
                   },
@@ -69796,6 +73518,26 @@
         },
         "failureReasonTruncated": {
           "type": "boolean"
+        },
+        "fromTrigger": {
+          "additionalProperties": false,
+          "properties": {
+            "triggerId": {
+              "type": "string"
+            },
+            "triggerName": {
+              "type": "string"
+            },
+            "triggerRunId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "triggerId",
+            "triggerName",
+            "triggerRunId"
+          ],
+          "type": "object"
         },
         "gatekeeperId": {
           "type": "string"
@@ -71632,6 +75374,365 @@
         "description",
         "contentDigest",
         "segments"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "trigger",
+    "minRole": "member",
+    "mode": "execute",
+    "name": "reject_trigger",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "triggerId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "triggerId",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "procedure",
+                  "type": "string"
+                },
+                "parameters": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "procedureId": {
+                  "type": "string"
+                },
+                "procedureName": {
+                  "type": "string"
+                },
+                "version": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "procedureId",
+                "version",
+                "procedureName",
+                "parameters"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "prompt",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "workerDefinitionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workerVersion": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "text",
+                "workerDefinitionId",
+                "workerVersion"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "budget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
+        "chatId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "consecutiveFailures": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastRun": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "goalRunId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "enum": [
+                    "started",
+                    "skipped",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "scheduledFor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "scheduledFor",
+                "outcome",
+                "goalRunId"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextRunAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pauseAfterFailures": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "enum": [
+                "requested",
+                "consecutive_failures",
+                "owner_authority_lost",
+                "procedure_unpublished",
+                "platform_hold"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingRevision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "endsAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expression": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cron",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "expression",
+                "timezone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "once",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "timezone"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "active",
+            "paused",
+            "ended",
+            "deleted",
+            "discarded"
+          ],
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "pauseReason",
+        "pausedBy",
+        "createdBy",
+        "revision",
+        "pendingRevision",
+        "name",
+        "schedule",
+        "action",
+        "readOnly",
+        "budget",
+        "pauseAfterFailures",
+        "chatId",
+        "nextRunAt",
+        "consecutiveFailures",
+        "lastRun",
+        "createdAt",
+        "updatedAt",
+        "endedAt"
       ],
       "type": "object"
     },
@@ -74500,6 +78601,26 @@
             "failureReasonTruncated": {
               "type": "boolean"
             },
+            "fromTrigger": {
+              "additionalProperties": false,
+              "properties": {
+                "triggerId": {
+                  "type": "string"
+                },
+                "triggerName": {
+                  "type": "string"
+                },
+                "triggerRunId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "triggerId",
+                "triggerName",
+                "triggerRunId"
+              ],
+              "type": "object"
+            },
             "gatekeeperId": {
               "type": "string"
             },
@@ -75469,6 +79590,360 @@
         "suspendedByLogin",
         "suspensionReason",
         "catalogGateId"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "trigger",
+    "minRole": "member",
+    "mode": "execute",
+    "name": "resume_trigger",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "triggerId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "triggerId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "procedure",
+                  "type": "string"
+                },
+                "parameters": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "procedureId": {
+                  "type": "string"
+                },
+                "procedureName": {
+                  "type": "string"
+                },
+                "version": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "procedureId",
+                "version",
+                "procedureName",
+                "parameters"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "prompt",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "workerDefinitionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workerVersion": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "text",
+                "workerDefinitionId",
+                "workerVersion"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "budget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
+        "chatId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "consecutiveFailures": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastRun": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "goalRunId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "enum": [
+                    "started",
+                    "skipped",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "scheduledFor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "scheduledFor",
+                "outcome",
+                "goalRunId"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextRunAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pauseAfterFailures": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "enum": [
+                "requested",
+                "consecutive_failures",
+                "owner_authority_lost",
+                "procedure_unpublished",
+                "platform_hold"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingRevision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "endsAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expression": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cron",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "expression",
+                "timezone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "once",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "timezone"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "active",
+            "paused",
+            "ended",
+            "deleted",
+            "discarded"
+          ],
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "pauseReason",
+        "pausedBy",
+        "createdBy",
+        "revision",
+        "pendingRevision",
+        "name",
+        "schedule",
+        "action",
+        "readOnly",
+        "budget",
+        "pauseAfterFailures",
+        "chatId",
+        "nextRunAt",
+        "consecutiveFailures",
+        "lastRun",
+        "createdAt",
+        "updatedAt",
+        "endedAt"
       ],
       "type": "object"
     },
@@ -78886,6 +83361,141 @@
       "required": [
         "gatekeeperId",
         "connectionSecret"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "trigger",
+    "minRole": "member",
+    "mode": "execute",
+    "name": "run_trigger_now",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "triggerId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "triggerId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "cause": {
+          "enum": [
+            "schedule",
+            "catch_up",
+            "manual"
+          ],
+          "type": "string"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "enum": [
+                "plan_refused",
+                "internal_error"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "firedAt": {
+          "type": "string"
+        },
+        "goalRunId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "goalStatus": {
+          "anyOf": [
+            {
+              "enum": [
+                "proposed",
+                "running",
+                "paused",
+                "verifying",
+                "completed",
+                "cancelling",
+                "cancelled",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "started",
+            "skipped",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "revision": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "scheduledFor": {
+          "type": "string"
+        },
+        "skipReason": {
+          "anyOf": [
+            {
+              "enum": [
+                "paused",
+                "owner_ineligible",
+                "target_unpublished",
+                "overlap",
+                "daily_cap_unset",
+                "budget",
+                "agents_paused",
+                "missed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "triggerId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "triggerId",
+        "revision",
+        "cause",
+        "scheduledFor",
+        "firedAt",
+        "outcome",
+        "skipReason",
+        "failure",
+        "goalRunId",
+        "goalStatus"
       ],
       "type": "object"
     },
@@ -85767,6 +90377,512 @@
         "envAdmins",
         "version",
         "updatedAt"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
+    "actsForPerson": true,
+    "channel": "human",
+    "group": "trigger",
+    "minRole": "member",
+    "mode": "execute",
+    "name": "update_trigger",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "procedure",
+                  "type": "string"
+                },
+                "parameters": {
+                  "additionalProperties": {},
+                  "type": "object"
+                },
+                "procedureId": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "version": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "procedureId",
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "prompt",
+                  "type": "string"
+                },
+                "text": {
+                  "maxLength": 2000,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "text"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "budget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
+        "name": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "pauseAfterFailures": {
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "revision": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "endsAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expression": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cron",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "expression",
+                "timezone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "once",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "timezone"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "triggerId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "triggerId",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "procedure",
+                  "type": "string"
+                },
+                "parameters": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "procedureId": {
+                  "type": "string"
+                },
+                "procedureName": {
+                  "type": "string"
+                },
+                "version": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "procedureId",
+                "version",
+                "procedureName",
+                "parameters"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "prompt",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "workerDefinitionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workerVersion": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "text",
+                "workerDefinitionId",
+                "workerVersion"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "budget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
+        "chatId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "consecutiveFailures": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastRun": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "goalRunId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "enum": [
+                    "started",
+                    "skipped",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "scheduledFor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "scheduledFor",
+                "outcome",
+                "goalRunId"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextRunAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pauseAfterFailures": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "enum": [
+                "requested",
+                "consecutive_failures",
+                "owner_authority_lost",
+                "procedure_unpublished",
+                "platform_hold"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingRevision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "endsAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expression": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cron",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "expression",
+                "timezone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "once",
+                  "type": "string"
+                },
+                "timezone": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at",
+                "timezone"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "active",
+            "paused",
+            "ended",
+            "deleted",
+            "discarded"
+          ],
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "pauseReason",
+        "pausedBy",
+        "createdBy",
+        "revision",
+        "pendingRevision",
+        "name",
+        "schedule",
+        "action",
+        "readOnly",
+        "budget",
+        "pauseAfterFailures",
+        "chatId",
+        "nextRunAt",
+        "consecutiveFailures",
+        "lastRun",
+        "createdAt",
+        "updatedAt",
+        "endedAt"
       ],
       "type": "object"
     },

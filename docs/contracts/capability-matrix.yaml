@@ -140,6 +140,10 @@ capabilities:
     agents: []
     e2e: "waived: 657"
     repeat: idempotent  # also once the advance completed the run on that confirmation (legacy 682)
+  confirm_trigger:
+    console: "none: 待前端适配 C-006（定时任务：契约先行，TR2 起随后端逐项接上，控制台车道暂停期间由后端作者做）"
+    agents: []
+    repeat: idempotent  # 已确认的再发不改
   connect_gatekeeper:
     console: "none: 待说明（2026-11-06 盘点）"
     agents: []
@@ -164,6 +168,10 @@ capabilities:
     agents: []
     e2e: observed
     repeat: creates
+  create_trigger:
+    console: "none: 待前端适配 C-006（定时任务：契约先行，TR2 起随后端逐项接上，控制台车道暂停期间由后端作者做）"
+    agents: []
+    repeat: creates  # 每次调用另建一个 Trigger
   create_user:
     console: required
     agents: []
@@ -187,6 +195,10 @@ capabilities:
     agents: []
     e2e: "waived: 657"
     repeat: "conflict: gate_not_found"  # the first call deletes the instance, so the same call again finds none (404)
+  delete_trigger:
+    console: "none: 待前端适配 C-006（定时任务：契约先行，TR2 起随后端逐项接上，控制台车道暂停期间由后端作者做）"
+    agents: []
+    repeat: idempotent  # 状态删除（行留着供审计与运行记录），已删除的不再改
   deprecate_operation:
     console: "indirect: packages/web/src/components/CatalogPage.tsx"
     agents: []
@@ -361,6 +373,9 @@ capabilities:
   get_task_tool_calls:
     console: required
     agents: []
+  get_trigger:
+    console: "none: 待前端适配 C-006（定时任务：契约先行，TR2 起随后端逐项接上，控制台车道暂停期间由后端作者做）"
+    agents: []  # 同 list_triggers
   get_turn_tool_calls:
     console: required
     agents: []
@@ -563,6 +578,12 @@ capabilities:
   list_tasks:
     console: required
     agents: []
+  list_trigger_runs:
+    console: "none: 待前端适配 C-006（定时任务：契约先行，TR2 起随后端逐项接上，控制台车道暂停期间由后端作者做）"
+    agents: []  # 同 list_triggers
+  list_triggers:
+    console: "none: 待前端适配 C-006（定时任务：契约先行，TR2 起随后端逐项接上，控制台车道暂停期间由后端作者做）"
+    agents: []  # 入口 agent 是否读定时任务，TR3c 接提议时一起定
   list_types:
     console: required
     agents: [admin]
@@ -617,6 +638,10 @@ capabilities:
     agents: []
     e2e: observed
     repeat: idempotent
+  pause_trigger:
+    console: "none: 待前端适配 C-006（定时任务：契约先行，TR2 起随后端逐项接上，控制台车道暂停期间由后端作者做）"
+    agents: []
+    repeat: idempotent  # 已暂停的不再改
   pi_drift:
     console: required
     agents: []
@@ -677,6 +702,9 @@ capabilities:
   preview_roll_back_platform_change_segment:
     console: required
     agents: []
+  preview_trigger_schedule:
+    console: "none: 待前端适配 C-006（定时任务：契约先行，TR2 起随后端逐项接上，控制台车道暂停期间由后端作者做）"
+    agents: []
   propose_admin_proposal:
     console: "none: 管理员智能体专用（adminAgentOnly），控制台里的人调不了；人看管理员提案走能力目录里的提案页"
     agents: [admin]
@@ -723,6 +751,10 @@ capabilities:
     agents: [entry, admin]
     e2e: observed
     repeat: creates  # without an id; with a published family's id: "conflict: draft_pending" (repeat-call recipe)
+  propose_trigger:
+    console: "none: 入口 agent 替人提议定时任务；人在控制台或对话卡片上确认或拒绝（confirm_trigger / reject_trigger）"
+    agents: []  # TR3c 给入口 agent 注册成工具
+    repeat: creates  # 新建的提议每次另起一个；对已有 Trigger 的改动在已有待定提议时 409 trigger_proposal_pending
   propose_worker_definition:
     console: required
     agents: [entry, admin]
@@ -826,6 +858,10 @@ capabilities:
     agents: []
     e2e: "waived: 657"
     repeat: "conflict: admin_proposal_segment_not_open"  # rejected by the first call, so the same call again finds it decided (409)
+  reject_trigger:
+    console: "none: 待前端适配 C-006（定时任务：契约先行，TR2 起随后端逐项接上，控制台车道暂停期间由后端作者做）"
+    agents: []
+    repeat: idempotent  # 已拒绝的再发不改
   release_eval_seal_hold:
     console: required
     agents: []
@@ -909,6 +945,10 @@ capabilities:
     agents: []
     e2e: observed
     repeat: idempotent # not suspended any more: nothing is written, nothing is re-issued
+  resume_trigger:
+    console: "none: 待前端适配 C-006（定时任务：契约先行，TR2 起随后端逐项接上，控制台车道暂停期间由后端作者做）"
+    agents: []
+    repeat: idempotent  # 已在运行的不再改
   retire_eval_case:
     console: required
     agents: []
@@ -964,6 +1004,10 @@ capabilities:
     agents: []
     e2e: observed
     repeat: repeats # a new salt on the same Gatekeeper each call; the secret before it stops working
+  run_trigger_now:
+    console: "none: 待前端适配 C-006（定时任务：契约先行，TR2 起随后端逐项接上，控制台车道暂停期间由后端作者做）"
+    agents: []
+    repeat: creates  # 每次调用另记一次运行（上一个目标未结束时记为 skipped: overlap）
   runtime_inventory:
     console: required
     agents: []
@@ -1129,6 +1173,10 @@ capabilities:
     agents: []
     e2e: "waived: 657"
     repeat: repeats  # each update keeps the replaced version in the history and takes the next
+  update_trigger:
+    console: "none: 待前端适配 C-006（定时任务：契约先行，TR2 起随后端逐项接上，控制台车道暂停期间由后端作者做）"
+    agents: []
+    repeat: "conflict: trigger_changed"  # 第一次调用产生新修订，同一个 revision 再发就不是生效中的那一版了（409）
   update_user:
     console: required
     agents: []

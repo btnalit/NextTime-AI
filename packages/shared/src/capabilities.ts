@@ -14,6 +14,8 @@ import {
   PlatformChangeSegmentStatusSchema,
   RejectableDraftKindSchema,
   RoleSchema,
+  TriggerRunOutcomeSchema,
+  TriggerStatusSchema,
   WorkerDefinitionKindSchema,
 } from './enums.js';
 import {
@@ -62,6 +64,19 @@ import {
 } from './name-limits.js';
 import { OntologyDefinitionSchema } from './ontology-definition.js';
 import { GoalFromProcedureSchema } from './procedure.js';
+import {
+  TRIGGER_LIST_DEFAULT_LIMIT,
+  TRIGGER_LIST_MAX_LIMIT,
+  TRIGGER_PAUSE_AFTER_FAILURES_DEFAULT,
+  TRIGGER_PAUSE_AFTER_FAILURES_MAX,
+  TRIGGER_PREVIEW_DEFAULT_COUNT,
+  TRIGGER_PREVIEW_MAX_COUNT,
+  TRIGGER_PROMPT_MAX_CHARS,
+  TriggerChangeParamsSchema,
+  TriggerDefinitionParamsSchema,
+  TriggerScheduleSchema,
+  checkTriggerDefinition,
+} from './trigger.js';
 import * as wire from './wire/index.js';
 import { WorkerResultCapabilityParamsSchema } from './worker-result.js';
 import { MAX_TASK_TOOL_CALLS_LIMIT, ReportToolCallsParamsSchema } from './worker-tool-calls.js';
@@ -162,6 +177,10 @@ export const CAPABILITY_GROUP_VALUES = [
   // group: neither a conversation (`chat`) nor a governance record, and every member reads or
   // marks only the caller's own rows.
   'notification',
+  // C-006 (docs/console-backend-followup-design-2026-12-03.md §5): scheduled tasks — a person's
+  // Trigger, its revisions and its runs (`trigger.ts`, `wire/trigger.ts`). Its own group: a Trigger
+  // is neither a goal (it starts them) nor a governance record.
+  'trigger',
 ] as const;
 export type CapabilityGroup = (typeof CAPABILITY_GROUP_VALUES)[number];
 export const CapabilityGroupSchema = z.enum(CAPABILITY_GROUP_VALUES);
@@ -6129,6 +6148,215 @@ const notificationCapabilities = [
   },
 ] as const satisfies readonly Capability[];
 
+// -----------------------------------------------------------------------------------------------
+// C-006 scheduled tasks (legacy 10's Trigger; docs/console-backend-followup-design-2026-12-03.md §5,
+// the TR1 contract in §5.12). A Trigger is a person's standing delegation: at given times, start a
+// GoalRun in their name, within a budget (`trigger.ts`, `wire/trigger.ts`). It never acts by
+// itself: every run is a GoalRun the platform checks and governs like any other — the plan check,
+// the baseline before work, each step's authorization against its creator's authority at that
+// time (I-T2). It adds no approval path (I-T3).
+//
+// Who: the reads are on both channels — an operator or above reads every Trigger, anyone else (and
+// their agent, as its obo) only their own; one they cannot read is 404 not_found, like an unknown
+// id. Every change is a person's, on the human channel (HUMAN_ONLY_CAPABILITY_NAMES): making one
+// active — creating it, confirming a proposal, revising it, resuming it, running it now — only its
+// creator (I-T1), a `procedure` one only as builder or above, a `prompt` one as member or above
+// (D2); stopping it — pausing, deleting — its creator or a workspace owner. The one thing an agent
+// may do is propose (`propose_trigger`, the entry agent's, for its person): a proposal never
+// fires until that person confirms it.
+//
+// Contract first (docs/console/handoff.md §6.8): until each capability's handler lands (TR2, TR3,
+// TR3b, TR3c) the kernel answers it 501 — `application/gateway/contract-only.ts` names each and the
+// task it waits on. Each row's description is the contract the implementation is held to.
+// -----------------------------------------------------------------------------------------------
+
+const triggerId = z.guid();
+const TRIGGER_REFUSALS =
+  ' Who cannot read the Trigger gets 404 not_found (like get_trigger); who can but may not do this, 403 forbidden.';
+const TRIGGER_DEFINITION_RULES = `What it does is action: procedure (a published Procedure — its latest published version unless version names one, which the Trigger pins — and the parameters its parameters schema asks for, checked as propose_goal's fromProcedure checks them: 400 invalid_params with details.problems) or prompt (text, at most ${TRIGGER_PROMPT_MAX_CHARS} characters, handed each time to the workspace's read-only Worker as a one-step goal that can only read and report). When is schedule: cron (a five-field expression and an IANA timezone, with an optional endsAt) or once (at, in a timezone); a schedule that fires more often than the platform's shortest interval (minIntervalMinutes, 15 unless configured) or that the kernel cannot read is 400 invalid_params with details.problems — preview_trigger_schedule says the next times first. readOnly: each run's steps may only observe and an execute request is refused, never queued for approval; a prompt Trigger is always read-only. budget: each run's goal budget — required for procedure; for prompt the platform's default when absent, and never above its ceiling. pauseAfterFailures (1 to ${TRIGGER_PAUSE_AFTER_FAILURES_MAX}, default ${TRIGGER_PAUSE_AFTER_FAILURES_DEFAULT}): failures in a row — a run that could not start, or whose goal failed — before the platform pauses it. The name, the parameters and the text must not carry credentials (400 credentials_in_text with details.field: a run authenticates through the gates, never with a value stored here).`;
+const TRIGGER_ACTIVATION_REFUSALS =
+  '409 active_trigger_limit when the person already has as many active Triggers as the platform allows each person (5 unless configured; details.limit, details.active); 409 daily_cost_cap_unset while the workspace has no daily cost cap (I-T8: a workspace owner sets one first); 409 no_read_only_worker for a prompt Trigger when the workspace has no published read-only Worker to carry it (a workspace owner installs and binds one); 409 triggers_disabled while the platform has scheduled tasks turned off.';
+
+const triggerCapabilities = [
+  {
+    name: 'list_triggers',
+    group: 'trigger',
+    mode: 'observe',
+    channel: 'handle',
+    minRole: 'member',
+    paramsSchema: z
+      .object({
+        status: z.array(TriggerStatusSchema).min(1).optional(),
+        createdBy: z.guid().optional(),
+        limit: z.number().int().positive().optional(),
+        cursor: z.string().optional(),
+      })
+      .strict(),
+    resultSchema: listEnvelope(wire.TriggerWireSchema),
+    description: `List scheduled tasks (Triggers), newest first, each with its status (and why it is paused), the revision in force, a proposal waiting for its person, its next run time and its latest run. An operator or above sees every Trigger of the workspace on the human channel; anyone else — and a Handle, whoever its obo — only their own; createdBy filters by creator (for anyone who sees only their own, any other creator lists nothing). Deleted and discarded ones are listed only when status asks for them. Keyset-paginated (limit, default ${TRIGGER_LIST_DEFAULT_LIMIT}, at most ${TRIGGER_LIST_MAX_LIMIT}; cursor → nextCursor; truncated when limit was above the ceiling).`,
+  },
+  {
+    name: 'get_trigger',
+    group: 'trigger',
+    mode: 'observe',
+    channel: 'handle',
+    minRole: 'member',
+    paramsSchema: z.object({ triggerId }).strict(),
+    resultSchema: wire.TriggerDetailWireSchema,
+    description:
+      'Read one scheduled task (Trigger) with every revision of it, newest first — who wrote each (the person, or their entry agent proposing it), whether it was confirmed, rejected or expired. Same visibility as list_triggers: one the caller may not read is 404 not_found, exactly like an unknown id.',
+  },
+  {
+    name: 'list_trigger_runs',
+    group: 'trigger',
+    mode: 'observe',
+    channel: 'handle',
+    minRole: 'member',
+    paramsSchema: z
+      .object({
+        triggerId,
+        outcome: z.array(TriggerRunOutcomeSchema).min(1).optional(),
+        limit: z.number().int().positive().optional(),
+        cursor: z.string().optional(),
+      })
+      .strict(),
+    resultSchema: listEnvelope(wire.TriggerRunWireSchema),
+    description: `List one Trigger's runs, newest scheduled time first: every time it came due or was run by hand, the skipped ones too — what caused it (schedule, catch_up, manual), the revision it ran under, whether it started its goal (and that goal's status now), was skipped (skipReason) or failed to start (failure). outcome filters. Same visibility as get_trigger. Keyset-paginated (limit, default ${TRIGGER_LIST_DEFAULT_LIMIT}, at most ${TRIGGER_LIST_MAX_LIMIT}; cursor → nextCursor).`,
+  },
+  {
+    name: 'preview_trigger_schedule',
+    group: 'trigger',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'member',
+    paramsSchema: z
+      .object({
+        schedule: TriggerScheduleSchema,
+        count: z.number().int().min(1).max(TRIGGER_PREVIEW_MAX_COUNT).optional(),
+      })
+      .strict(),
+    resultSchema: wire.TriggerSchedulePreviewWireSchema,
+    description: `Compute the next times a schedule fires (count, default ${TRIGGER_PREVIEW_DEFAULT_COUNT}, at most ${TRIGGER_PREVIEW_MAX_COUNT}), as ISO 8601 UTC instants — fewer when a once or endsAt schedule has fewer left — and the platform's shortest allowed interval. The kernel is the one that reads cron expressions and time zones: a time a daylight-saving change skips moves to the next valid time, one that occurs twice counts once. A schedule it cannot read, or that fires more often than the shortest interval, is 400 invalid_params with details.problems — what create_trigger would refuse. Writes nothing.`,
+  },
+  {
+    name: 'create_trigger',
+    group: 'trigger',
+    mode: 'execute',
+    channel: 'human',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: TriggerDefinitionParamsSchema,
+    resultSchema: wire.TriggerWireSchema,
+    description: `Create a scheduled task (Trigger) that, at its times, starts a goal in your name and within its budget — active at once, revision 1, confirmed by you as you make it (I-T4: what it does, when, its bounds and whose authority it runs with are one confirmation; changing any of them is a new one). Each run is a GoalRun with you as requester, checked like any other at the time it starts — your role then, the pinned version still published, the previous run ended, the workspace's daily cost cap — and every step authorized against what you may do then; nothing is approved for it that would not be approved for you. A procedure Trigger needs builder or above, a prompt one member or above (403 forbidden). The platform makes it a conversation of yours, where each run's goal card and report are written. ${TRIGGER_DEFINITION_RULES} ${TRIGGER_ACTIVATION_REFUSALS} The requester must be a person (403). Each call makes another Trigger.`,
+  },
+  {
+    name: 'update_trigger',
+    group: 'trigger',
+    mode: 'execute',
+    channel: 'human',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: z
+      .object({
+        triggerId,
+        /** The revision in force the change was made on (`TriggerWire.revision`). */
+        revision: z.number().int().positive(),
+        ...TriggerChangeParamsSchema.shape,
+      })
+      .strict()
+      .refine(
+        (value) => Object.keys(value).some((key) => key !== 'triggerId' && key !== 'revision'),
+        { message: 'change at least one field' },
+      ),
+    resultSchema: wire.TriggerWireSchema,
+    description: `Change your scheduled task (Trigger) — its creator alone: each field given replaces the revision in force's, whole, and the result is a new revision, confirmed by you as you make it; a run already started keeps the revision it started under. revision is the revision in force you read: one that moved since (another change, a proposal you confirmed) is 409 trigger_changed with details.revision — read it again. A change that makes it a procedure Trigger needs builder or above (403 forbidden). 409 illegal_transition on a Trigger that is proposed (confirm or reject it), ended, deleted or discarded. ${TRIGGER_DEFINITION_RULES} The same 409s as create_trigger when the change needs them (a prompt Trigger with no read-only Worker; scheduled tasks turned off).${TRIGGER_REFUSALS}`,
+  },
+  {
+    name: 'pause_trigger',
+    group: 'trigger',
+    mode: 'write',
+    channel: 'human',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: z.object({ triggerId }).strict(),
+    resultSchema: wire.TriggerWireSchema,
+    description: `Pause a scheduled task (Trigger) — its creator, or a workspace owner: it fires no more (each time it comes due while paused is recorded as a skipped run) until its creator resumes it; a run already started goes on (pause or cancel its goal for that). pauseReason requested, pausedBy the caller. Already paused, for whatever reason: changes nothing. 409 illegal_transition on one that is proposed, ended, deleted or discarded.${TRIGGER_REFUSALS}`,
+  },
+  {
+    name: 'resume_trigger',
+    group: 'trigger',
+    mode: 'execute',
+    channel: 'human',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: z.object({ triggerId }).strict(),
+    resultSchema: wire.TriggerWireSchema,
+    description: `Resume a paused scheduled task (Trigger) — its creator alone, whatever paused it (the platform never resumes one): it is active again from its next scheduled time; the times it missed while paused do not run. It is checked as if it were made now — your role for its action, the pinned version still published (a deprecated one: revise it first) — ${TRIGGER_ACTIVATION_REFUSALS} Already active: changes nothing. 409 illegal_transition on one that is proposed, ended, deleted or discarded.${TRIGGER_REFUSALS}`,
+  },
+  {
+    name: 'delete_trigger',
+    group: 'trigger',
+    mode: 'write',
+    channel: 'human',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: z.object({ triggerId }).strict(),
+    resultSchema: wire.TriggerWireSchema,
+    description: `Delete a scheduled task (Trigger) — its creator, or a workspace owner: it never fires again and is listed only when asked for (status deleted). What it did stays: its runs, the goals they started (a goal still running goes on — cancel it for that), its conversation and every audit row. Already deleted: changes nothing. A proposed one is rejected (reject_trigger), not deleted.${TRIGGER_REFUSALS}`,
+  },
+  {
+    name: 'run_trigger_now',
+    group: 'trigger',
+    mode: 'execute',
+    channel: 'human',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: z.object({ triggerId }).strict(),
+    resultSchema: wire.TriggerRunWireSchema,
+    description: `Run your scheduled task (Trigger) once, now, outside its schedule — its creator alone, to try it or to make up a run: a manual run, checked exactly like a scheduled one and held to the same "at most one run at a time" (I-T5) — while its previous goal has not ended, the run is recorded as skipped (overlap) and nothing starts. Allowed on an active or paused Trigger; it changes neither its status nor its next scheduled time. 409 illegal_transition on one that is proposed, ended, deleted or discarded; 409 triggers_disabled while the platform has scheduled tasks turned off. Each call records another run.${TRIGGER_REFUSALS}`,
+  },
+  {
+    name: 'propose_trigger',
+    group: 'trigger',
+    mode: 'propose',
+    channel: 'handle',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: z
+      .object({
+        /** A change to this existing Trigger of the person's, instead of a new one. */
+        triggerId: triggerId.optional(),
+        ...TriggerDefinitionParamsSchema.shape,
+      })
+      .strict()
+      .superRefine(checkTriggerDefinition),
+    resultSchema: wire.ProposeTriggerResultWireSchema,
+    description: `Propose a scheduled task (Trigger) for the person you act for — or, with triggerId, a change to one of theirs — for them to confirm in the console (confirm_trigger) or on the card in this conversation. Nothing fires until they confirm it: a new one is proposed (it never runs), a change waits beside the revision in force, which keeps running. You propose the whole definition — name, schedule, action, readOnly, budget, pauseAfterFailures — exactly as create_trigger takes it; the person confirms it as one. You may propose only what they could create themselves (a member's agent a prompt Trigger, a builder's a procedure one too; 403 forbidden otherwise) — checked now and again when they confirm. A proposal not confirmed within 7 days expires. Pausing, resuming, deleting or running a Trigger is the person's alone, in the console. ${TRIGGER_DEFINITION_RULES} 409 trigger_proposal_pending when the Trigger already has a change waiting for them. Each call makes another proposal.`,
+  },
+  {
+    name: 'confirm_trigger',
+    group: 'trigger',
+    mode: 'execute',
+    channel: 'human',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: z.object({ triggerId, revision: z.number().int().positive() }).strict(),
+    resultSchema: wire.TriggerWireSchema,
+    description: `Confirm a proposal your entry agent made for you — the person it was made for alone, on the revision you read: a proposed Trigger becomes active (revision 1, its conversation made), a proposed change becomes the revision in force. It is checked again as if you made it now — your role for its action, the Procedure and parameters, the schedule — 400 invalid_params with details.problems when it no longer passes. ${TRIGGER_ACTIVATION_REFUSALS} Sent again once confirmed, it changes nothing. 409 illegal_transition when the revision is not one waiting (rejected, expired, or another one).${TRIGGER_REFUSALS}`,
+  },
+  {
+    name: 'reject_trigger',
+    group: 'trigger',
+    mode: 'execute',
+    channel: 'human',
+    minRole: 'member',
+    actsForPerson: true,
+    paramsSchema: z.object({ triggerId, revision: z.number().int().positive() }).strict(),
+    resultSchema: wire.TriggerWireSchema,
+    description: `Turn down a proposal your entry agent made for you — the person it was made for alone, on the revision you read: a proposed Trigger is discarded (it never ran), a proposed change is rejected and the revision in force stays. Sent again, it changes nothing. 409 illegal_transition when the revision was confirmed or expired.${TRIGGER_REFUSALS}`,
+  },
+] as const satisfies readonly Capability[];
+
 /**
  * The registry's groups, each with its literal names kept (`as const`), for `CapabilityName`. The
  * annotation names each group's type rather than letting the compiler infer the whole tuple: the
@@ -6158,6 +6386,7 @@ const GROUPS: readonly [
   typeof platformStateCapabilities,
   typeof adminProposalCapabilities,
   typeof notificationCapabilities,
+  typeof triggerCapabilities,
 ] = [
   chatCapabilities,
   ontologyCapabilities,
@@ -6180,6 +6409,7 @@ const GROUPS: readonly [
   platformStateCapabilities,
   adminProposalCapabilities,
   notificationCapabilities,
+  triggerCapabilities,
 ];
 
 /** The complete capability registry (design doc §9.3). */
@@ -6288,6 +6518,16 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   'rotate_api_key',
   'disable_principal',
   'list_grants',
+  // C-006 (I-T1): every change to a scheduled task is a person's, in the console — an agent may
+  // only propose one (`propose_trigger`), which never fires until its person confirms it.
+  'create_trigger',
+  'update_trigger',
+  'pause_trigger',
+  'resume_trigger',
+  'delete_trigger',
+  'run_trigger_now',
+  'confirm_trigger',
+  'reject_trigger',
   'list_policies',
   'list_quotas',
   'list_gatekeepers',
