@@ -188,17 +188,17 @@ capabilities:
     e2e: "waived: 657"
     repeat: "conflict: gate_not_found"  # the first call deletes the instance, so the same call again finds none (404)
   deprecate_operation:
-    console: "indirect: packages/web/src/components/CatalogPage.tsx"
+    console: "indirect: packages/web/src/components/catalog/OperationsTab.tsx"
     agents: []
     e2e: observed
     repeat: "conflict: illegal_transition"
   deprecate_procedure:
-    console: "indirect: packages/web/src/components/CatalogPage.tsx"
+    console: "indirect: packages/web/src/components/catalog/ProceduresTab.tsx"
     agents: []
     e2e: observed
     repeat: "conflict: illegal_transition"
   deprecate_skill:
-    console: "indirect: packages/web/src/components/CatalogPage.tsx"
+    console: "indirect: packages/web/src/components/catalog/SkillsTab.tsx"
     agents: []
     e2e: observed
     repeat: "conflict: illegal_transition"

@@ -271,7 +271,8 @@
 
 进度：
 
-- 4a 的 C-001 部分：四条发布路径的发布确认（凭据核对、治理字段变更确认、首次发布确认，以及每个标签确认的是哪份草稿、发布时带上的参数）拆到 `packages/web/src/components/catalog/PublishConfirm.tsx`，评审路由改为只列这个文件。4a 其余部分（按标签拆文件）未做。
+- 4a 的 C-001 部分：四条发布路径的发布确认（凭据核对、治理字段变更确认、首次发布确认，以及每个标签确认的是哪份草稿、发布时带上的参数）拆到 `packages/web/src/components/catalog/PublishConfirm.tsx`，评审路由改为只列这个文件。
+- 4a 其余部分：`CatalogPage.tsx` 只留页头、标签条与切换（153 行）；Operation、Skill、流程、Worker 四个标签各在 `catalog/` 下一个文件，几个标签共用的部分在 `catalog/CatalogTabParts.tsx`。48 个顶层声明逐字搬移，没有改一行逻辑；能力矩阵的 3 行 `indirect:`、角色守卫的 `update_operation_description`、旧组件导入白名单（`useToast` 的四处调用跟着各自的标签走）同步改到新文件。
 
 ### 5.4 发布与回退
 
