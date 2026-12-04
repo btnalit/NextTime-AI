@@ -35,6 +35,7 @@ export interface ExternalNavItem {
 export type NavSurface = 'workspace' | 'platform';
 
 export type NavGroupId =
+  | 'home'
   | 'work'
   | 'approve'
   | 'capability'
@@ -50,8 +51,9 @@ export type NavGroupId =
 export interface NavGroup {
   readonly id: NavGroupId;
   readonly surface: NavSurface;
-  /** The group's title in the sidebar and its breadcrumb crumb. `null` for the platform shell's
-   *  first group (概览 alone, no title row above it), whose crumb is the shell's own name. */
+  /** The group's title in the sidebar and its breadcrumb crumb. `null` for a shell's first group
+   *  (今天 and 对话; the platform shell's 概览), which has no title row above it: in the platform
+   *  shell the crumb is the shell's own name, in the workspace console there is none. */
   readonly titleZh: string | null;
   readonly titleEn: string | null;
   readonly items: readonly NavItem[];
@@ -75,6 +77,8 @@ export const EXPLORER_NAV: ExternalNavItem = {
  *  治理 / 平台 groups had); `NAV_GROUPS` below decides which group — and which shell — each one
  *  shows in. */
 export const WORK_NAV: readonly NavItem[] = [
+  // Console redesign batch 1b (D7): where the console opens.
+  { section: 'today', label: '今天', sub: 'Today', icon: 'home', href: hrefs.today() },
   { section: 'chats', label: '对话', sub: 'Chats', icon: 'chat', href: hrefs.chats() },
   {
     section: 'approvals',
@@ -260,6 +264,11 @@ const ITEM_BY_SECTION: ReadonlyMap<NavSection, NavItem> = new Map(
   [...WORK_NAV, ...GOVERN_NAV, ...PLATFORM_NAV].map((item) => [item.section, item]),
 );
 
+/** The nav item a section is, if it has one — where a section's own page starts. */
+export function navItemOf(section: NavSection): NavItem | undefined {
+  return ITEM_BY_SECTION.get(section);
+}
+
 function items(...sections: readonly NavSection[]): readonly NavItem[] {
   return sections.map((section) => {
     const item = ITEM_BY_SECTION.get(section);
@@ -281,11 +290,19 @@ function items(...sections: readonly NavSection[]): readonly NavItem[] {
  *  only where an item shows moved. */
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
+    // Batch 1b (D7): 今天 and 对话 head the console with no title row — where a person starts.
+    id: 'home',
+    surface: 'workspace',
+    titleZh: null,
+    titleEn: null,
+    items: items('today', 'chats'),
+  },
+  {
     id: 'work',
     surface: 'workspace',
     titleZh: '工作',
     titleEn: 'Work',
-    items: items('chats', 'goals', 'tasks', 'graph'),
+    items: items('goals', 'tasks', 'graph'),
   },
   {
     id: 'approve',
@@ -385,11 +402,13 @@ export function breadcrumbFor(section: NavSection, t: Translate): readonly Bread
   for (const group of NAV_GROUPS) {
     const item = group.items.find((candidate) => candidate.section === section);
     if (item !== undefined) {
-      const groupLabel =
-        group.titleZh !== null && group.titleEn !== null
-          ? t(group.titleZh, group.titleEn)
-          : t(PLATFORM_SHELL_TITLE.zh, PLATFORM_SHELL_TITLE.en);
-      return [{ label: groupLabel }, { label: t(item.label, item.sub) }];
+      const page = { label: t(item.label, item.sub) };
+      if (group.titleZh !== null && group.titleEn !== null) {
+        return [{ label: t(group.titleZh, group.titleEn) }, page];
+      }
+      return group.surface === 'platform'
+        ? [{ label: t(PLATFORM_SHELL_TITLE.zh, PLATFORM_SHELL_TITLE.en) }, page]
+        : [page];
     }
   }
   return [];

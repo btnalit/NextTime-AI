@@ -9,6 +9,7 @@ import type { InferredRole, WorkspaceRole } from '../../lib/role.js';
 import { inferredRoleLabel, isProvenMember } from '../../lib/role.js';
 import { roleMayOpen } from '../../lib/route-access.js';
 import { type NavSection, hrefs } from '../../lib/router.js';
+import { modLabel } from '../../lib/shortcuts.js';
 import type { WsConnectionStatus } from '../../lib/ws-client.js';
 import {
   DropdownMenu,
@@ -26,6 +27,8 @@ import { Button } from '../ui/Button.js';
 import { Select } from '../ui/Field.js';
 import { Icon, type IconName } from '../ui/Icon.js';
 import { StatusChip } from '../ui/StatusChip.js';
+import { DecisionsBell } from './DecisionsBell.js';
+import { useShellActions } from './shell-actions.js';
 import { useNarrowViewport } from './useNarrowViewport.js';
 
 /** S8 W3 F1 (leftover 85): bilingual now — the connection dot's own text used to be English-only
@@ -97,6 +100,9 @@ export interface SidebarProps {
    *  nav item then names itself in a tooltip on hover *and* keyboard focus, not a bare `title`.
    *  `Sidebar` sets it from the viewport (inside its own `TooltipProvider`); the drawer never does. */
   readonly rail?: boolean;
+  /** Batch 1b: the 「等你决定」 bell in the brand row. The ≤960px drawer passes `false` — the top
+   *  bar carries it there. */
+  readonly bell?: boolean;
 }
 
 /**
@@ -161,15 +167,11 @@ export function SidebarContent({
   currentUser,
   wsStatusTestId = true,
   rail = false,
+  bell = true,
 }: SidebarProps) {
   const t = useT();
   const badges: NavBadges = { approvals: pendingCount, catalog: adminProposalCount };
-  const showGovern =
-    !isProvenMember(role) && (authMode === 'apiKey' || selectedWorkspaceId != null);
-  // A page the known role cannot open is not offered (`lib/route-access`, the same table every
-  // in-app link asks); until the role is known every item shows.
-  const roleSeesItem = (item: NavItem) =>
-    role.kind !== 'known' || roleMayOpen(role.role, item.href);
+  const showGovern = governVisible(role, authMode, selectedWorkspaceId);
   const isAdmin = platformRole === 'admin';
   // The user menu's 「平台管理」 is an in-app link like any other: it asks the route table (#541 N2).
   const canOpen = useCanOpen();
@@ -177,17 +179,12 @@ export function SidebarContent({
   // its five groups only, no workspace block — and the user menu is the way between the two.
   const onPlatform = isAdmin && surfaceOf(active) === 'platform';
   const hasWorkspace = authMode === 'apiKey' || selectedWorkspaceId != null;
-  const groupItems = (group: NavGroup): readonly NavItem[] => {
-    if (group.surface === 'platform') return isAdmin ? group.items : [];
-    // 能力 and 管理 keep 治理's rule (D2): not for a proven member, and only with a workspace.
-    if ((group.id === 'capability' || group.id === 'manage') && !showGovern) return [];
-    return group.items.filter(roleSeesItem);
-  };
-  const groups = NAV_GROUPS.filter(
-    (group) => group.surface === (onPlatform ? 'platform' : 'workspace'),
-  )
-    .map((group) => ({ group, items: groupItems(group) }))
-    .filter(({ group, items }) => items.length > 0 || (group.id === 'work' && showGovern));
+  const groups = visibleNavGroups(onPlatform ? 'platform' : 'workspace', {
+    role,
+    authMode,
+    selectedWorkspaceId,
+    isAdmin,
+  });
   const showSwitcher = authMode === 'cookie' && memberships !== undefined && memberships.length > 1;
   // Legacy 596: inside a trial workspace (`admin_trial`, the admin agent's sandbox) the block says
   // so — an amber 「试验」 chip in the caption, 「工作区 · 试验 · 所有者」. Known from the
@@ -318,11 +315,13 @@ export function SidebarContent({
         </div>
       )}
 
+      <SidebarActions bell={bell && !onPlatform} onPlatform={onPlatform} rail={rail} />
+
       <nav className="sidebar-nav" aria-label="Sections" ref={navRef}>
         {onPlatform && hasWorkspace
           ? withRailTip(
               <a
-                href={hrefs.chats()}
+                href={hrefs.today()}
                 className="nav-item nav-item-back"
                 data-testid="nav-back-to-workspace"
               >
@@ -382,10 +381,114 @@ export function SidebarContent({
               ? hrefs.platformOverview()
               : null
           }
-          workspaceLink={onPlatform && hasWorkspace ? hrefs.chats() : null}
+          workspaceLink={onPlatform && hasWorkspace ? hrefs.today() : null}
         />
       </div>
     </>
+  );
+}
+
+/** 能力 and 管理 keep 治理's rule (D2): not for a proven member, and only with a workspace. */
+function governVisible(
+  role: WorkspaceRole,
+  authMode: 'apiKey' | 'cookie',
+  selectedWorkspaceId: string | null | undefined,
+): boolean {
+  return !isProvenMember(role) && (authMode === 'apiKey' || selectedWorkspaceId != null);
+}
+
+/**
+ * The nav groups a shell shows this reader, each with the items they can open — the sidebar's
+ * list and the command palette's pages are this one answer (D9: what cannot be used is not
+ * offered). A page the known role cannot open is left out (`lib/route-access`, the same table
+ * every in-app link asks); until the role is known every item shows. 工作 stays when it is empty
+ * but Explorer would show in it.
+ */
+export function visibleNavGroups(
+  surface: 'workspace' | 'platform',
+  reader: {
+    readonly role: WorkspaceRole;
+    readonly authMode: 'apiKey' | 'cookie';
+    readonly selectedWorkspaceId?: string | null;
+    readonly isAdmin: boolean;
+  },
+): readonly { readonly group: NavGroup; readonly items: readonly NavItem[] }[] {
+  const { role, authMode, selectedWorkspaceId, isAdmin } = reader;
+  const showGovern = governVisible(role, authMode, selectedWorkspaceId);
+  const roleSeesItem = (item: NavItem) =>
+    role.kind !== 'known' || roleMayOpen(role.role, item.href);
+  const groupItems = (group: NavGroup): readonly NavItem[] => {
+    if (group.surface === 'platform') return isAdmin ? group.items : [];
+    if ((group.id === 'capability' || group.id === 'manage') && !showGovern) return [];
+    return group.items.filter(roleSeesItem);
+  };
+  return NAV_GROUPS.filter((group) => group.surface === surface)
+    .map((group) => ({ group, items: groupItems(group) }))
+    .filter(({ group, items }) => items.length > 0 || (group.id === 'work' && showGovern));
+}
+
+/**
+ * The shell board's header row (batch 1b): 新对话, 搜索 (⌘K) and the 「等你决定」 bell, under the
+ * workspace block. The platform shell keeps only 搜索. On the icon rail each is an icon with its
+ * name in a tooltip; the ≤960px drawer leaves the bell to the top bar, which shows it with the
+ * drawer closed.
+ */
+function SidebarActions({
+  bell,
+  onPlatform,
+  rail,
+}: {
+  readonly bell: boolean;
+  readonly onPlatform: boolean;
+  readonly rail: boolean;
+}) {
+  const t = useT();
+  const { newChat, creatingChat, openPalette, singleKeys } = useShellActions();
+  const searchName = t(`搜索（${modLabel()}K）`, `Search (${modLabel()}K)`);
+  return (
+    <div className="sidebar-actions">
+      {newChat !== null && !onPlatform
+        ? withRailTip(
+            // ux-lint-allow-disabled: a new chat is being created; it opens when it is.
+            <button
+              type="button"
+              className="sidebar-new-chat"
+              onClick={newChat}
+              disabled={creatingChat}
+              aria-busy={creatingChat || undefined}
+              aria-keyshortcuts={singleKeys ? 'N' : undefined}
+              data-testid="sidebar-new-chat"
+            >
+              <Icon name="plus" size="s" />
+              <span className="sidebar-action-label">{t('新对话', 'New chat')}</span>
+              {singleKeys ? (
+                <span className="kbd sidebar-action-kbd" aria-hidden="true">
+                  N
+                </span>
+              ) : null}
+            </button>,
+            t('新对话', 'New chat'),
+            rail,
+            'new-chat',
+          )
+        : null}
+      {withRailTip(
+        <button
+          type="button"
+          className="sidebar-icon-button"
+          aria-label={searchName}
+          aria-keyshortcuts="Meta+K Control+K"
+          onClick={() => openPalette()}
+          data-testid="sidebar-search"
+        >
+          <Icon name="search" size="s" />
+        </button>,
+        searchName,
+        rail,
+        'search',
+      )}
+      {bell ? <DecisionsBell /> : null}
+    </div>
   );
 }
 
@@ -419,6 +522,8 @@ export interface MobileTopBarProps {
    *  parent/child) so a route change can close the drawer without this component knowing about
    *  routing. */
   readonly onOpenMenu: () => void;
+  /** Batch 1b: the 「等你决定」 bell — not on a platform page (the sidebar's rule). */
+  readonly showBell?: boolean;
 }
 
 /** Legacy 572: a workspace may be named after the product itself; the top bar then says it once,
@@ -447,6 +552,7 @@ export function MobileTopBar({
   role,
   wsStatus,
   onOpenMenu,
+  showBell = true,
 }: MobileTopBarProps) {
   const t = useT();
   const scopeName =
@@ -472,6 +578,7 @@ export function MobileTopBar({
             .join(' · ')}
         </span>
       </div>
+      {showBell ? <DecisionsBell /> : null}
       <div className="conn-status" title={`Kernel connection: ${STATUS_LABEL[wsStatus].en}`}>
         <span className={`conn-dot conn-dot-${wsStatus}`} aria-hidden />
         <span className="conn-status-label" data-status={wsStatus} data-testid="ws-status">
@@ -514,7 +621,7 @@ export function NavDrawer({ open, onOpenChange, ...sidebarProps }: NavDrawerProp
         <SheetTitle className="visually-hidden">{t('导航', 'Navigation')}</SheetTitle>
         {/* wsStatusTestId={false}: MobileTopBar (always mounted at this width, unlike this
          *  drawer) already carries the DOM's one `ws-status` testid — see its own doc comment. */}
-        <SidebarContent {...sidebarProps} wsStatusTestId={false} />
+        <SidebarContent {...sidebarProps} wsStatusTestId={false} bell={false} />
       </SheetContent>
     </Sheet>
   );
@@ -661,6 +768,7 @@ function UserMenu({
 }: UserMenuProps) {
   const t = useT();
   const { lang, setLang } = useLang();
+  const { canSwitchWorkspace, openPalette, openShortcuts, singleKeys } = useShellActions();
   const name = currentUser?.displayName ?? null;
   const triggerName =
     name !== null ? t(`账户菜单：${name}`, `Account menu: ${name}`) : t('账户菜单', 'Account menu');
@@ -707,7 +815,15 @@ function UserMenu({
             </a>
           </DropdownMenuItem>
         ) : null}
-        {platformLink !== null || workspaceLink !== null ? <DropdownMenuSeparator /> : null}
+        {canSwitchWorkspace ? (
+          <DropdownMenuItem onSelect={() => openPalette('workspaces')}>
+            <Icon name="grid" size="s" />
+            {t('切换工作区…', 'Switch workspace…')}
+          </DropdownMenuItem>
+        ) : null}
+        {platformLink !== null || workspaceLink !== null || canSwitchWorkspace ? (
+          <DropdownMenuSeparator />
+        ) : null}
         <DropdownMenuLabel>{t('界面语言', 'Interface language')}</DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={lang}
@@ -722,6 +838,15 @@ function UserMenu({
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={openShortcuts}>
+          <Icon name="keyboard" size="s" />
+          {t('快捷键', 'Keyboard shortcuts')}
+          {singleKeys ? (
+            <span className="kbd ml-auto" aria-hidden="true">
+              ?
+            </span>
+          ) : null}
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={onLogout}>
           <Icon name="logout" size="s" />
           {authMode === 'cookie' ? t('登出', 'Sign out') : t('清除密钥', 'Forget key')}

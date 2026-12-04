@@ -85,7 +85,7 @@ async function openOverview(page: Page): Promise<void> {
 
 /** The 可用模型 tile's big number. */
 function modelsTileValue(page: Page) {
-  return page.getByTestId('platform-count-models').locator('.platform-tile-value');
+  return page.getByTestId('platform-count-models-value');
 }
 
 test.describe('provider health reaches the overview and the model pickers (#530)', () => {

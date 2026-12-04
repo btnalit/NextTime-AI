@@ -1,5 +1,6 @@
 import { OWNER_API_KEY, loginAsOwner } from '../lib/auth.js';
 import { MASK_SELECTORS, freezeClock, settleForCapture } from '../lib/determinism.js';
+import { clickNav } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import { SURFACES, VIEWPORT_HEIGHT, WIDTHS, goToSurface } from './surfaces.js';
 
@@ -55,6 +56,7 @@ test.describe('S8 W1-B screenshot gate', () => {
     test.slow();
     await freezeClock(page);
     await loginAsOwner(page);
+    await clickNav(page, '对话');
 
     await page.locator('header').getByRole('button', { name: '新对话' }).click();
     await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
@@ -121,6 +123,29 @@ test.describe('S8 W1-B screenshot gate', () => {
     await expect(page.getByTestId('approval-drawer')).toBeVisible();
 
     await captureWidths(page, 'state-approval-pending');
+  });
+
+  // Console redesign batch 1b: the ⌘K palette, as the reader opens it from 今天 — the shell's
+  // actions, the pages an owner can open, and the chat 'state: chat with a reply' made (its time
+  // masked: it is the run's own).
+  test('state: command palette', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    await loginAsOwner(page);
+    await expect(page.getByTestId('today-page')).toBeVisible({ timeout: 15_000 });
+    await page.keyboard.press('Control+k');
+    const palette = page.getByRole('dialog', { name: '命令面板' });
+    await expect(palette.getByRole('combobox')).toBeFocused();
+    await expect(palette.getByRole('group', { name: '最近对话' })).toBeVisible({
+      timeout: 15_000,
+    });
+    // The page behind the overlay is not what this baseline is about, and its masked times
+    // (today's decision rows) would paint their mask boxes over the palette's rows: it is
+    // emptied, so only the shell and the palette are captured.
+    await page.addStyleTag({ content: '.main > * { display: none !important; }' });
+    await captureWidths(page, 'state-command-palette', [
+      '[data-testid="command-palette"] [aria-label="最近对话"] .palette-option-detail',
+    ]);
   });
 });
 

@@ -6,11 +6,12 @@
 
 ## 路由（S3.14）
 
-`lib/router.ts` 的 hash 路由，未匹配（含所有 S3.14 之前的旧 hash，如 `#/chats`）一律回落到 `#/work/chats`。S6 起路由只按路径匹配，`?query` 归页面自己读（`#/platform/workspaces?residue=1`、`#/govern/audit?nodeId=…`、`#/work/graph?objectId=…`）：
+`lib/router.ts` 的 hash 路由，未匹配（含所有 S3.14 之前的旧 hash，如 `#/chats`）一律回落到 `#/work/today`（第 1b 批起，决定 D7；之前是 `#/work/chats`）。没有指定地址的登录落在「今天」；审计员落在「审计」；平台管理员落在平台概览（不变）。S6 起路由只按路径匹配，`?query` 归页面自己读（`#/platform/workspaces?residue=1`、`#/govern/audit?nodeId=…`、`#/work/graph?objectId=…`）：
 
 | 路径 | 页面 | 导航分组 |
 |---|---|---|
-| `#/work/chats[/<id>]` | 对话列表 / 对话 | 工作 |
+| `#/work/today` | 今天：问候与提问框（开一个新对话并发出）、等你决定、我的目标、执行就绪、最近对话 | 顶部无标题组 |
+| `#/work/chats[/<id>]` | 对话列表 / 对话 | 顶部无标题组 |
 | `#/work/tasks[/<id>]` | 任务 | 工作 |
 | `#/work/goals[/<id>]` | 目标 | 工作 |
 | `#/work/approvals[/<id>]` | 待我审批 | 审批 |
@@ -39,6 +40,10 @@
 | `#/platform/audit` | 平台审计 | 平台管理 · 设置与审计 |
 
 控制台重构第 1 批（`docs/console/refactor-plan-2026-11-28.md` 第 4 节，决定 D1、D8、D9）之后的导航：工作区控制台的侧栏按「人在做什么」分五组——工作、审批、能力、管理、我的（我的在设置页上线后并入设置）；平台页面在单独的「平台管理」外壳里，概览之后分租户、接入与模型、管理员智能体、运行与维护、设置与审计五组，顶部有「返回工作区」。两个外壳之间经页脚的用户菜单切换（平台管理员才有「平台管理」一项）；界面语言与登出 / 清除密钥也在用户菜单里。所有地址不变。
+
+第 1b 批（决定 D7、D10）：侧栏最上面是不带标题的一组「今天」「对话」，登录默认落在今天。工作区控制台的品牌行右侧（≤960px 在顶栏）有「等你决定」铃铛，数字是等这个人决定的事：动作审批（`list_pending`，运维与所有者）、连接申请（`list_connection_requests{status:'requested'}`，所有者）、管理员提案（所有者，按条数计）、本人发起的目标里等确认或因需要决定而暂停的（`list_goals{onBehalfOf: 本人, status:['proposed','paused']}`，本人主动暂停与所有者的暂停不算）。点开是最早的 6 条，其余在今天页看全；`lib/decisions.ts` 决定什么算、`hooks/useDecisions.tsx` 读一次给铃铛、今天页和「待我审批」徽标共用。一项都决定不了的角色不显示铃铛。「待我审批」的徽标在审批中心收进另两类之前（第 3 批）仍只数动作审批。
+
+侧栏工作区块下面是头部一行：「新对话」（开一个新对话并打开）、搜索（⌘K / Ctrl+K）、铃铛；平台外壳只有搜索，图标栏里三样都只留图标、名字在 Tooltip 里。⌘K 是命令面板：操作（新对话、切换工作区…、界面语言、快捷键）、页面（与侧栏同一份可见规则：角色打不开的页不出现）、工作区（有多个成员资格时）、最近 5 个对话；输入筛选，↑↓ 选，回车执行。用户菜单加了「切换工作区…」（打开面板的工作区列表）和「快捷键」。单键快捷键 N（新对话）与 ?（快捷键列表）只在焦点不在输入框时生效，可在快捷键对话框里关掉（WCAG 2.1.4），选择存在本浏览器。设计稿里切换工作区的 ⌘⇧W 没有做：Chrome 里它关闭整个窗口，页面拦不住。
 
 ## 页面与 capability 对照
 
@@ -283,6 +288,8 @@ pnpm setup（本地已有）。
 ```bash
 # 1. 在要出基线的分支上手动触发一次 workflow_dispatch，update_baselines=true：
 gh workflow run e2e.yml --ref <branch> -f update_baselines=true
+#    只触发一次：e2e.yml 的 concurrency 按分支取消进行中的运行，再触发会取消刚建的那次。新运行
+#    要过几十秒才出现在按分支筛选的列表里，不带 branch 查 `actions/workflows/e2e.yml/runs` 更快。
 
 # 2. 等它跑完（这一步等价于正常跑一遍 web-e2e，只是 Run web e2e 换成 --update-snapshots=changed
 #    且 axe/copy-guard 换成"写基线"模式——其余 15+ 个 spec 的断言不受影响，仍然是一次完整验证）。

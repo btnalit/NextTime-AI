@@ -8,6 +8,7 @@ import { EmptyState } from './components/ui/EmptyState.js';
 import { useToast } from './components/ui/Toast.js';
 import { RouteAccessProvider, useCanOpen } from './hooks/useCanOpen.js';
 import { usePushToasts } from './hooks/usePushToasts.js';
+import { useWorkspaceIdentity } from './hooks/useWorkspaceIdentity.js';
 import type { MeResult, SessionResult, WireUser } from './lib/auth-api.js';
 import { describeError, errorToast } from './lib/errors.js';
 import { type Translate, useT } from './lib/i18n.js';
@@ -55,6 +56,10 @@ const CatalogPage = lazy(() =>
 );
 const EvaluationPage = lazy(() =>
   import('./components/evaluation/EvaluationPage.js').then((m) => ({ default: m.EvaluationPage })),
+);
+// Console redesign batch 1b (D7): 今天, where the console opens.
+const TodayPage = lazy(() =>
+  import('./components/today/TodayPage.js').then((m) => ({ default: m.TodayPage })),
 );
 const ChatListPage = lazy(() =>
   import('./components/ChatListPage.js').then((m) => ({ default: m.ChatListPage })),
@@ -263,7 +268,7 @@ export function Routed({
   // sensible to render — redirect to the default work view, same as an unmatched hash
   // (`lib/router.ts`'s own fallback).
   useEffect(() => {
-    if (route.kind === 'login') navigate(hrefs.chats());
+    if (route.kind === 'login') navigate(hrefs.today());
   }, [route.kind]);
 
   // A platform-only session (`useSessionMachine`'s `openPlatformOnlySession` — a cookie admin with
@@ -279,6 +284,18 @@ export function Routed({
   useEffect(() => {
     if (platformOnlyBlocked) navigate(hrefs.platformOverview());
   }, [platformOnlyBlocked]);
+
+  // Console redesign batch 1b (D7): an auditor's console opens on 审计, the page their role is
+  // for; everyone else's on 今天. Only a landing moves — an explicit `#/work/today` stays.
+  const { role } = useWorkspaceIdentity(session.http);
+  const auditorLanding =
+    route.kind === 'today' &&
+    role.kind === 'known' &&
+    role.role === 'auditor' &&
+    isDefaultLanding(window.location.hash);
+  useEffect(() => {
+    if (auditorLanding) navigate(hrefs.audit());
+  }, [auditorLanding]);
 
   if (route.kind === 'login') return null;
   if (platformOnlyBlocked) return null;
@@ -342,6 +359,16 @@ export function Routed({
           selectedId={route.taskId}
           onSelect={(id) => navigate(id ? hrefs.task(id) : hrefs.tasks())}
           onOpenApproval={openApproval}
+        />
+      );
+      break;
+    case 'today':
+      page = (
+        <TodayPage
+          http={session.http}
+          client={session.ws}
+          onOpenChat={(id) => navigate(hrefs.chat(id))}
+          trialWorkspace={adminAgentHere}
         />
       );
       break;
@@ -544,33 +571,33 @@ export function Routed({
   }
 
   return (
-    <AppShell
-      active={active}
-      http={session.http}
-      pushes={session.ws}
-      authMode={session.authMode}
-      onLogout={onLogout}
-      memberships={session.memberships}
-      selectedWorkspaceId={session.selectedWorkspaceId}
-      onSwitchWorkspace={onSwitchWorkspace}
-      switchingWorkspace={switchingWorkspace}
-      platformRole={session.user?.platformRole}
-      user={session.user}
-    >
-      <RouteAccessProvider
+    // The route table wraps the shell too: the sidebar's and the bell's links ask it like the
+    // page's do.
+    <RouteAccessProvider http={session.http} platformAdmin={session.user?.platformRole === 'admin'}>
+      <AppShell
+        active={active}
         http={session.http}
-        platformAdmin={session.user?.platformRole === 'admin'}
+        pushes={session.ws}
+        chatClient={session.ws}
+        authMode={session.authMode}
+        onLogout={onLogout}
+        memberships={session.memberships}
+        selectedWorkspaceId={session.selectedWorkspaceId}
+        onSwitchWorkspace={onSwitchWorkspace}
+        switchingWorkspace={switchingWorkspace}
+        platformRole={session.user?.platformRole}
+        user={session.user}
       >
         <RouteBoundary key={route.kind}>{page}</RouteBoundary>
-      </RouteAccessProvider>
-    </AppShell>
+      </AppShell>
+    </RouteAccessProvider>
   );
 }
 
 /**
  * True when the current hash names no deliberate destination: empty (a fresh load), a bare `#`/
  * `#/`, a stale `#/login`, or anything unknown that `routeFromHash` had to fall back to the
- * default `chats` route for. An explicit `#/work/chats` — or any other real route — *is* a
+ * default `today` route for. An explicit `#/work/today` — or any other real route — *is* a
  * destination and is left alone, so a reload never moves the reader off the page they were on.
  */
 export function isDefaultLanding(hash: string): boolean {
@@ -579,7 +606,7 @@ export function isDefaultLanding(hash: string): boolean {
   // names the chats page as much as `#/work/chats` does; its query is the page's.
   const query = hash.indexOf('?');
   const path = query === -1 ? hash : hash.slice(0, query);
-  return routeFromHash(hash).kind === 'chats' && path !== hrefs.chats();
+  return routeFromHash(hash).kind === 'today' && path !== hrefs.today();
 }
 
 /** True for every `#/platform/*` route kind — used by `Routed`'s platform-only redirect. */
