@@ -6,6 +6,7 @@ import {
 } from '../../hooks/useAdminProposalCount.js';
 import { useCapability } from '../../hooks/useCapability.js';
 import { DecisionsProvider, useDecisions } from '../../hooks/useDecisions.js';
+import { NotificationsProvider, useNotifications } from '../../hooks/useNotifications.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { useWsStatus } from '../../hooks/useWsStatus.js';
 import type { WireMembership, WireUser } from '../../lib/auth-api.js';
@@ -84,6 +85,8 @@ export function AppShell({
   // Console redesign batch 1b (D10): 「等你决定」, read once here — the bell, 今天 and 待我审批's
   // badge (its action approvals, until the approvals center holds every kind) read this result.
   const decisions = useDecisions(http, pushes, principalId, adminProposalCount);
+  // CB7 (C-007): the reader's own notifications — the bell's 通知, read once here too.
+  const notifications = useNotifications(http, pushes);
   // Batch 3 (D3): 待我审批 is 审批中心 — its badge counts every tab: the actions, the connection
   // requests and the admin proposals (`decisionCounts`'s 审批 figure). Without the actions queue
   // (a role that does not read it) there is no badge, as before.
@@ -211,37 +214,39 @@ export function AppShell({
   };
   return (
     <DecisionsProvider value={decisions}>
-      <ShellActionsProvider value={shell.actions}>
-        <div className="shell" data-rail={rail || undefined}>
+      <NotificationsProvider value={notifications}>
+        <ShellActionsProvider value={shell.actions}>
+          <div className="shell" data-rail={rail || undefined}>
+            {isNarrow ? (
+              <MobileTopBar
+                pageTitle={pageTitle}
+                workspaceName={workspaceName}
+                workspacePurpose={scopedWorkspacePurpose(memberships, selectedWorkspaceId)}
+                role={role}
+                wsStatus={wsStatus}
+                onOpenMenu={() => setDrawerOpen(true)}
+                showBell={surfaceOf(active) === 'workspace'}
+                onPlatform={isAdmin && surfaceOf(active) === 'platform'}
+              />
+            ) : (
+              <Sidebar
+                {...sidebarProps}
+                rail={rail}
+                onToggleRail={canToggleSidebar ? toggleSidebar : undefined}
+              />
+            )}
+            <main className="main">
+              <AdminProposalCountProvider value={adminProposalCount}>
+                {children}
+              </AdminProposalCountProvider>
+            </main>
+          </div>
           {isNarrow ? (
-            <MobileTopBar
-              pageTitle={pageTitle}
-              workspaceName={workspaceName}
-              workspacePurpose={scopedWorkspacePurpose(memberships, selectedWorkspaceId)}
-              role={role}
-              wsStatus={wsStatus}
-              onOpenMenu={() => setDrawerOpen(true)}
-              showBell={surfaceOf(active) === 'workspace'}
-              onPlatform={isAdmin && surfaceOf(active) === 'platform'}
-            />
-          ) : (
-            <Sidebar
-              {...sidebarProps}
-              rail={rail}
-              onToggleRail={canToggleSidebar ? toggleSidebar : undefined}
-            />
-          )}
-          <main className="main">
-            <AdminProposalCountProvider value={adminProposalCount}>
-              {children}
-            </AdminProposalCountProvider>
-          </main>
-        </div>
-        {isNarrow ? (
-          <NavDrawer open={drawerOpen} onOpenChange={setDrawerOpen} {...sidebarProps} />
-        ) : null}
-        {shell.overlays}
-      </ShellActionsProvider>
+            <NavDrawer open={drawerOpen} onOpenChange={setDrawerOpen} {...sidebarProps} />
+          ) : null}
+          {shell.overlays}
+        </ShellActionsProvider>
+      </NotificationsProvider>
     </DecisionsProvider>
   );
 }

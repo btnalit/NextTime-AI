@@ -485,6 +485,32 @@ describe('WsClient', () => {
       expect(onTaskUpdated).toHaveBeenCalledWith(push);
     });
 
+    it('delivers notification.created (CB7) whole, and not after unsubscribing', async () => {
+      const { client, sockets } = harness;
+      const socket = await connectAndAuth(client, sockets);
+      const onCreated = vi.fn();
+      const unsubscribe = client.onNotificationCreated(onCreated);
+
+      const push = {
+        type: 'notification.created',
+        notification: {
+          id: 'n-1',
+          createdAt: '2026-12-04T08:00:00.000Z',
+          readAt: null,
+          kind: 'trigger_run_failed',
+          subject: { type: 'trigger', id: 'tr-1' },
+          data: { failure: 'internal_error' },
+        },
+      };
+      socket.receive({ jsonrpc: '2.0', method: 'notification.created', params: push });
+      expect(onCreated).toHaveBeenCalledTimes(1);
+      expect(onCreated).toHaveBeenCalledWith(push);
+
+      unsubscribe();
+      socket.receive({ jsonrpc: '2.0', method: 'notification.created', params: push });
+      expect(onCreated).toHaveBeenCalledTimes(1);
+    });
+
     it('stops delivering to a listener after it unsubscribes', async () => {
       const { client, sockets } = harness;
       const socket = await connectAndAuth(client, sockets);

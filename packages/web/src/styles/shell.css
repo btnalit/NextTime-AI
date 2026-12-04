@@ -794,10 +794,61 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* CB7 (C-007): unread notifications — a dot at the glyph's lower right, apart from 「等你决定」's
+ * count (D10: the count on the bell is that one number). */
+.decisions-bell-dot {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface-1);
+}
+
 .decisions-popover {
   width: min(380px, calc(100vw - 24px));
   display: flex;
   flex-direction: column;
+}
+
+/* CB7: 「等你决定」 | 「通知」 at the popover's top. */
+.bell-tabs {
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.notifications-mark-all {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-size: var(--fs-12);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.notifications-mark-all:hover {
+  text-decoration: underline;
+}
+
+.notifications-mark-all:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The newest few, scrolling inside the popover rather than past the window. */
+.notification-list {
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+}
+
+/* An unread row's mark: the bell's dot, at the row's end. */
+.notification-unread {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
 }
 
 .decisions-popover-head {

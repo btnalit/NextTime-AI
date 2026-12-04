@@ -2,6 +2,7 @@ import type { CapabilityName } from '@nexttime/shared';
 import type {
   ActionPendingPush,
   ActionUpdatedPush,
+  NotificationCreatedPush,
   TaskUpdatedPush,
   Unsubscribe,
   WsConnectionStatus,
@@ -21,6 +22,8 @@ export interface PushSource {
   onActionPending(handler: (event: ActionPendingPush) => void): Unsubscribe;
   onActionUpdated(handler: (event: ActionUpdatedPush) => void): Unsubscribe;
   onTaskUpdated(handler: (event: TaskUpdatedPush) => void): Unsubscribe;
+  /** CB7: one of the reader's notifications was written (`WsClient.onNotificationCreated`). */
+  onNotificationCreated(handler: (event: NotificationCreatedPush) => void): Unsubscribe;
   getStatus(): WsConnectionStatus;
   onStatusChange(handler: (status: WsConnectionStatus) => void): Unsubscribe;
   /** R-63: the socket reconnected and re-authenticated — pushes sent while it was down were lost,
@@ -33,6 +36,7 @@ export const SILENT_PUSH_SOURCE: PushSource = {
   onActionPending: () => () => undefined,
   onActionUpdated: () => () => undefined,
   onTaskUpdated: () => () => undefined,
+  onNotificationCreated: () => () => undefined,
   getStatus: () => 'closed',
   onStatusChange: () => () => undefined,
   onResynced: () => () => undefined,

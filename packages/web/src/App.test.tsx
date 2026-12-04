@@ -94,6 +94,9 @@ vi.mock('./lib/ws-client.js', async (importOriginal) => {
     onTaskUpdated(): () => void {
       return () => undefined;
     }
+    onNotificationCreated(): () => void {
+      return () => undefined;
+    }
     getStatus(): string {
       return this.status;
     }

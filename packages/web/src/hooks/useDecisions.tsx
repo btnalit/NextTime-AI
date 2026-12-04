@@ -1,18 +1,5 @@
-import type {
-  ActionRequestWire,
-  CapabilityName,
-  ConnectionRequestWire,
-  GoalRunWire,
-} from '@nexttime/shared';
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import type { ActionRequestWire, ConnectionRequestWire, GoalRunWire } from '@nexttime/shared';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import type { CapabilityCaller, PushSource } from '../lib/clients.js';
 import {
   type DecisionCounts,
@@ -25,10 +12,9 @@ import {
   sortDecisions,
   waitsOnSomeoneElse,
 } from '../lib/decisions.js';
-import { isForbiddenError } from '../lib/errors.js';
 import { useT } from '../lib/i18n.js';
 import { useCanOpen } from './useCanOpen.js';
-import { usePermissions } from './usePermissions.js';
+import { useRefreshingRead } from './useRefreshingRead.js';
 import { useRoleCan } from './useRoleCan.js';
 
 interface ListPage<T> {
@@ -36,51 +22,6 @@ interface ListPage<T> {
 }
 
 const NO_ROWS: ListPage<never> = { items: [] };
-
-/**
- * A read that is asked again on its triggers, at most one at a time: a refresh asked for while one
- * is in flight runs once more when it settles (the in-flight read may predate the change that asked,
- * L7a-16). `null` until the first answer; a failure keeps the last answer (the
- * pages themselves show load errors — a count is a hint, not a second error channel), and a
- * refusal records the denial and stops asking.
- */
-function useRefreshingRead<T>(
-  enabled: boolean,
-  read: () => Promise<T>,
-  capability: CapabilityName,
-): readonly [T | null, () => void] {
-  const [value, setValue] = useState<T | null>(null);
-  const permissions = usePermissions();
-  const inFlight = useRef(false);
-  const again = useRef(false);
-  const refresh = useCallback(async () => {
-    if (!enabled) return;
-    if (inFlight.current) {
-      again.current = true;
-      return;
-    }
-    inFlight.current = true;
-    try {
-      do {
-        again.current = false;
-        try {
-          setValue(await read());
-        } catch (err) {
-          if (isForbiddenError(err)) {
-            permissions.markDenied(capability);
-            again.current = false;
-          }
-        }
-      } while (again.current);
-    } finally {
-      inFlight.current = false;
-    }
-  }, [enabled, read, capability, permissions]);
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-  return [enabled ? value : null, () => void refresh()] as const;
-}
 
 export interface Decisions {
   /** Oldest first. */
