@@ -10,6 +10,7 @@ import {
   LlmRefusalScopeSchema,
   ObjectiveOutcomeSchema,
   TaskStatusSchema,
+  TriggerRevisionStatusSchema,
 } from './enums.js';
 import { StepKeySchema } from './goal-plan.js';
 import { GOAL_RUN_CHANGE_VALUES } from './transitions.js';
@@ -45,6 +46,7 @@ export const SYSTEM_MESSAGE_KIND_VALUES = [
   'system.model_refused',
   'system.turn_not_started',
   'system.agent_reconnecting',
+  'system.trigger_proposal',
 ] as const;
 export type SystemMessageKind = (typeof SYSTEM_MESSAGE_KIND_VALUES)[number];
 
@@ -162,6 +164,23 @@ const SystemAgentReconnectingContent = z.object({
   turnId: z.string(),
 });
 
+/**
+ * C-006 (TR1 contract; docs/console-backend-followup-design-2026-12-03.md §5.5): the entry agent
+ * proposed a scheduled task for its person, or a change to one (`propose_trigger`) — the card the
+ * person confirms or rejects it from (`confirm_trigger` / `reject_trigger`, in the console only).
+ * Written into the conversation the agent proposed it in. `revision` is the proposed revision,
+ * `status` that revision's status when the message was written; the card reads the Trigger
+ * (`get_trigger`) for what it shows — the schedule, the action, the next times — and for whether it
+ * is still waiting. Nothing the agent wrote is copied in. Written from TR3c on.
+ */
+const SystemTriggerProposalContent = z.object({
+  kind: z.literal('system.trigger_proposal'),
+  text: z.string(),
+  triggerId: z.string(),
+  revision: z.number().int().positive(),
+  status: TriggerRevisionStatusSchema,
+});
+
 export const SystemMessageContentSchema = z.discriminatedUnion('kind', [
   SystemTaskUpdateContent,
   SystemActionPendingContent,
@@ -170,6 +189,7 @@ export const SystemMessageContentSchema = z.discriminatedUnion('kind', [
   SystemModelRefusedContent,
   SystemTurnNotStartedContent,
   SystemAgentReconnectingContent,
+  SystemTriggerProposalContent,
 ]);
 export type SystemMessageContent = z.infer<typeof SystemMessageContentSchema>;
 
