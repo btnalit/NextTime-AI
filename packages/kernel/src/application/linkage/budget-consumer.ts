@@ -15,9 +15,12 @@ import { insertPendingContextItem } from './store.js';
  * ever needs to reach the calling entry agent's next `get_entry_context`, not a live chat card.
  *
  * Only `scope: 'task'` warnings carry a `taskId` to attribute to a principal (`packages/shared/src/
- * events.ts`'s `BudgetWarningEvent`) — `turn`/`workspace_daily` scope warnings are not emitted by
- * any code path yet (`application/task/invoke.ts`'s S2.7 I18 budget check is `scope: 'task'` only,
- * per that task's own implementation notes) and are silently ignored here rather than guessed at.
+ * events.ts`'s `BudgetWarningEvent`). No code path emits a `turn` warning. A `workspace_daily`
+ * warning (`governance/llm-usage`'s `recordUsage`: 80% of the daily token budget, or from M2 of the
+ * daily cost quota, named by its `budget`) names no principal — it is the workspace's, and which
+ * of its people hear of it is not this consumer's call — so both are ignored here rather than
+ * guessed at. Until a consumer delivers it, `list_quotas` carries what the workspace spent today
+ * beside its daily cost budget (`used`, and `resetsAt`), for the console to show.
  *
  * At-least-once dedupe (lane-4 P1 fix, docs/development-tasks.md): `seenOutboxIds` is only
  * populated *after* the write below has actually committed — see `application/linkage/
