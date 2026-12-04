@@ -2317,6 +2317,133 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   color: var(--text-2);
 }
 
+/* 设置 · 外观's theme picker (decision D6, components/settings/ThemePicker.tsx): three radio cards,
+ * each a console in miniature. Every `.theme-pane` carries its own `data-theme`, so the tokens it
+ * reads are that theme's (styles/tokens.css) — the preview is the real palette, not a picture. */
+.theme-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  max-width: 36rem;
+}
+
+.theme-option {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-1);
+  cursor: pointer;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+.theme-option:hover {
+  border-color: var(--border-strong);
+}
+
+.theme-option[data-checked] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.theme-option:has(input:focus-visible) {
+  box-shadow: var(--ring);
+}
+
+.theme-preview {
+  display: flex;
+  height: 4.5rem;
+  overflow: hidden;
+  border-radius: var(--radius-m);
+  border: 1px solid var(--border);
+}
+
+.theme-pane {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  background: var(--bg);
+}
+
+.theme-pane-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 32%;
+  padding: var(--space-2) var(--space-1);
+  background: var(--surface-2);
+  border-right: 1px solid var(--border);
+}
+
+.theme-pane-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 0;
+  min-width: 0;
+  padding: var(--space-2);
+}
+
+.theme-pane-pill {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--gradient-primary);
+}
+
+.theme-pane-line {
+  display: block;
+  height: 4px;
+  width: 80%;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+
+.theme-pane-line-title {
+  width: 55%;
+  height: 6px;
+  background: var(--text-2);
+}
+
+.theme-pane-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  margin-top: auto;
+  padding: var(--space-1);
+  border-radius: var(--radius-s);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+}
+
+.theme-pane-card .theme-pane-line {
+  width: 50%;
+}
+
+.theme-pane-button {
+  width: 30%;
+  height: 7px;
+  border-radius: 3px;
+  background: var(--gradient-primary);
+}
+
+.theme-option-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding: 0 var(--space-1);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.theme-option-label .icon {
+  color: var(--accent);
+}
+
 @media (max-width: 640px) {
   .settings-row-main {
     flex-direction: column;
@@ -2324,8 +2451,18 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
     gap: var(--space-3);
   }
 
+  /* The row turned into a column, so the text's 16rem flex-basis became its height — a blank gap
+   * under every setting on a phone. Size it to its content again. */
+  .settings-row-text {
+    flex: none;
+  }
+
   .settings-row-control {
     flex-wrap: wrap;
+  }
+
+  .theme-picker {
+    gap: var(--space-2);
   }
 
   .settings-section-head,
