@@ -22,7 +22,8 @@ import { distinctRows } from '../row.js';
  *   which the rewrite hides from its quote to the cut (`openValueAtTheCut`). `cut-elsewhere`: not
  *   cut, cut where the string has closed, or cut inside it before the value. `open-control`: text
  *   that is not JSON as written, a raw control character in its open string (review #501 on
- *   #1631).
+ *   #1631). `twice`: not cut — a string field holds another tool's JSON output, encoded two to
+ *   four times in all, the secret on a line of that output (legacy 917).
  */
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -257,10 +258,46 @@ function openControl(r: Rng): Row | undefined {
   return { t: `${lead}${pair}${after}${tail}`, req: [value], record: true };
 }
 
+/**
+ * Legacy 917: a tool result whose string field holds another tool's JSON output — the text is JSON
+ * encoded two to four times — with the secret on a line of that output, written one of the four
+ * ways a name says what follows (an env line, `Bearer` / `Basic` opening a line, `--password`,
+ * `password:`). Below the outer level the line break before it is an escape still (`\\n`), so
+ * v0.70.1's record reads `Bearer` against the `n` of it and passes the value by, or takes an env
+ * line's value to run on to the end of the string. Not cut.
+ */
+const TWICE_KEYS = ['output', 'stdout', 'body', 'result'];
+const TWICE_LINES: readonly ((r: Rng, value: string) => string)[] = [
+  (r, value) => `${pick(r, ['', 'export '])}${pick(r, SECRET_NAMES)}=${value}`,
+  (_r, value) => `Bearer ${value}`,
+  (r, value) => `${pick(r, ['mysql', 'psql', 'run'])} --password ${value}`,
+  (_r, value) => `password: ${value}`,
+];
+
+function withDigit(value: string): string {
+  return /\d/.test(value) ? value : `${value}7`;
+}
+
+function twice(r: Rng): Row | undefined {
+  const basic = int(r, 5) === 0;
+  // A `Basic` value is base64 of `user:password`: the rule hides only one that decodes so. A
+  // `Bearer` value is hidden when it looks issued — a digit, or 20 characters — so each value
+  // here carries a digit (`Bearer realm` is prose, not a credential).
+  const value = basic ? Buffer.from(`app:${secret(r)}`).toString('base64') : withDigit(secret(r));
+  const line = basic ? `Basic ${value}` : pick(r, TWICE_LINES)(r, value);
+  const stdout = [...someLines(r, 3), line, ...someLines(r, 3)].join('\n');
+  let level: unknown = { stdout, code: 0 };
+  for (let n = between(r, 1, 3); n > 0; n -= 1) {
+    level = { [pick(r, TWICE_KEYS)]: JSON.stringify(level), status: 'done' };
+  }
+  return { t: JSON.stringify(level, null, pick(r, INDENTS)), req: [value], record: true };
+}
+
 /** Tool results read as tool-call records (`Row.record`). */
 export const RECORD_GENERATORS: Record<string, Generator> = {
   'stored/records-cut-after-value': (r, n) => distinctRows(r, n, cutAfterValue),
   'stored/records-cut-in-value': (r, n) => distinctRows(r, n, cutInValue),
   'stored/records-cut-elsewhere': (r, n) => distinctRows(r, n, cutElsewhere),
   'stored/records-open-control': (r, n) => distinctRows(r, n, openControl),
+  'stored/records-twice': (r, n) => distinctRows(r, n, twice),
 };

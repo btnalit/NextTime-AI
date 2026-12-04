@@ -1,0 +1,12 @@
+diff --git a/packages/kernel/src/substrate/redaction/secret-values.ts b/packages/kernel/src/substrate/redaction/secret-values.ts
+--- a/packages/kernel/src/substrate/redaction/secret-values.ts
++++ b/packages/kernel/src/substrate/redaction/secret-values.ts
+@@ -2506,7 +2506,7 @@
+     const decoded = decodedJsonString(`"${inner.slice(0, inner.length - partial)}"`);
+     if (decoded === undefined) return;
+     const read =
+-      depth < MAX_ENCODED_JSON_DEPTH && startsAsJsonText(decoded)
++      depth < 0 && startsAsJsonText(decoded)
+         ? encodedJsonText(decoded, scrubValue)
+         : scrubValue(decoded);
+     const scrubbed = closed ? read : hiddenToTheCut(read);
