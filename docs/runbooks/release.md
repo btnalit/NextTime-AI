@@ -1183,7 +1183,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **现在**：
   - **出厂值 $10/天（UTC）**：升级后新建的工作区没有这一行，读出厂值：花到 $10 时新的委派被拒，llm-proxy 对它的模型调用回 402 `budget_exhausted`（`scope: workspace_daily_cost`），这两处原来就有，只是出厂值从不限变成 $10。`/internal/llm-budget-exhausted` 对没有这一行的工作区也按出厂值算。
   - **升级前就有的工作区不变**：迁移写的不限行让它们照旧不限。`list_quotas` 里这一行 `isDefault: false`、`updatedBy: null`，所有者用 `set_quota` 改。
-  - **80% 提醒**：一批用量让工作区当天花费从 80% 以下跨到 80% 以上时，内核写一条 `BudgetWarning`（`scope: workspace_daily`，新字段 `budget: workspace_daily_cost`），每天每工作区一次。原来的 token 日预算提醒带 `budget: workspace_daily_tokens`。这个事件目前没有消费者推给人。
+  - **80% 提醒**：一批用量让工作区当天花费从 80% 以下跨到 80% 以上时，内核写一条 `BudgetWarning`（`scope: workspace_daily`，新字段 `budget: workspace_daily_cost`），每天每工作区一次。原来的 token 日预算提醒带 `budget: workspace_daily_tokens`。这个事件由站内通知推给所有者（§3.245）。
   - **`list_quotas`**：日成本那一行多带 `used`（UTC 今天的花费，美元）和 `resetsAt`（下一个 UTC 零点，花费从这时重新算），不限时也带；其他行不带。这是控制台后端跟进的 CB2（控制台需求 C-032），显示由控制台车道适配（`docs/console/backlog.md` C-032）。
 - **升级影响**：没有手工步骤，已有工作区行为不变。之后新建的工作区（包括试用工作区）一天花到 $10 就停，要更高由所有者设。
 - **回滚**（见 §6 一行）：只需回退代码，迁移写的行在上一版读作不限，与没有这一行相同。升级后新建、没有这一行的工作区在上一版里不限。
@@ -1211,6 +1211,27 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **现在**：工具调用参数（直播的工具增量和记录里的参数）、`redactSuspectedSecrets` 这条规则下的副本与计数（调用参数和审计载荷的副本、门调用 Observation、审批与验收的原因、凭据审查与拒收检查的计数）、图里 Fact 与 Object 的属性，遇到这样的字符串都按工具结果的读法读：转义的字符串解码后读，最多往里 6 层，里面的键按字段名规则读（不带字段名规则的副本也是，只用在 JSON 文本里的键上）。
 - **升级影响**：没有手工步骤，不改写存量。存量清洗只计数的几类（`taskInputs`、`auditPayloads`、没带标记的 `gateCallObservations`、`factProperties`、`objectProperties`）按新读法数，和上一次可能不同。拒收检查在这类字符串里多认出的值也算，以前收下的少数内容可能被拒。
 - **回滚**（见 §5，没有迁移）：只回退代码；之后写下的副本保持写下时的样子。
+- 下一次主机升级的提示要带上本节。
+
+### 3.245 站内通知：与本人有关的七种事件写成通知，`list_notifications` / `mark_notifications_read`（CB7，linkage 0004，0.70.1 之后的下一版）
+
+> 主机步骤：无；维护者本人：否
+
+**迁移 linkage 0004**：新表 `notifications`，每人每个事件一行；强制 RLS 只让本人读和标已读，触发器只允许把未读标成已读、一次。纯新增，迁移随正常升级自动执行。
+
+- **以前**：审批等人决定、自己的请求有了结论、任务失败、目标完成 / 失败 / 暂停，只在相关对话里写一条消息，人不在那个对话里就看不到。工作区日预算到 80% 的 `BudgetWarning`（§3.242）没有推给人。
+- **现在**：
+  - 内核在写那条对话消息的同一个事务里给相关的人各写一条通知，提交后向这个人在线的会话推 `notification.created`：
+    - `action_request_pending`：给每个能决定这条审批的人；
+    - `action_request_decided`：批准、拒绝、过期时给发起人；本人自己做的决定不发，目标步骤的审批不发；
+    - `task_failed`：发起人的任务失败时，带失败类别；目标步骤和带用途的任务（评估等）不发；
+    - `goal_completed` / `goal_failed` / `goal_paused`：给目标的发起人；本人暂停的不发，按本人的话确认完成的不发；所有者挂起时带 `held: true`；
+    - `budget_warning`：工作区日预算（token 或成本）跨过 80% 时，给每个在用的人类所有者。
+  - 通知只带种类、对象（类型和 id）和几个封闭取值（枚举、数字、布尔），不抄任何自由文本；打开对象时由对象自己的读权限决定看到什么。只发给在用的人类 Principal；同一事件重投只写一条、只推一次。
+  - 新能力（人类通道，成员及以上）：`list_notifications` 列本人的通知，新的在前，可按未读、种类过滤，按游标翻页，答复带未读数；`mark_notifications_read` 按 id（最多 200 个）或「到某一条为止」标已读，重复调用不再改变什么，别人的 id 忽略、不报 404。每次调用照常写审计。
+  - 控制台还没有入口：控制台改版的铃铛合入后再接上（`docs/console/backlog.md` C-007）。在那之前通知照常写下和推送，控制台不显示。
+- **升级影响**：没有手工步骤。升级前已经处理过的事件不补发通知。删工作区（`purge_workspace`）一并删掉它的通知。
+- **回滚**（见 §6 一行）：只需回退代码，上一版不读不写这张表，表和已写的行留着无害。
 - 下一次主机升级的提示要带上本节。
 
 ## 4. Hotfix 流程
@@ -1321,6 +1342,7 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | core `0065_operation_insert_draft`（遗留 484）：`objects` 加 AFTER INSERT 触发器 `objects_operation_insert_draft`，新插入的 Operation 行只能是草稿（没有 `status` 或 JSON null 也算），其余拒绝；`insert … on conflict do update` 落到更新时不触发，更新仍归 core 0047 | 可逆 | 读了 v0.70.1 的写入：产品路径只经 `registerOperationDraftObject` 插草稿，`setOperationStatusObject` 的三处调用（发布、弃用、丢弃）都先读到那一行、不存在就报 `OperationNotFoundError`，所以落到更新；v0.70.1 的测试夹具在遗留 484 第 1 步（#1287，v0.70.0 起）已改成先插草稿再翻状态。CI 可逆性探针在本 PR 上对 v0.70.1 实测 | 只需回退代码。要撤 schema：`drop trigger objects_operation_insert_draft on objects; drop function objects_operation_insert_draft();`，再删 `schema_migrations` 里 core 65 那一行 |
 | 0.70.1 之后的下一版 | llm-usage `0004_usage_refusal_models`（M1）：约束 `llm_usage_refusal` 允许的 `refusal_scope` 多一个 `workspace_allowed_models`，其余条件与 0003 相同；先以 `not valid` 重建，再在同一事务里校验 | 可逆 | 只放宽一个取值列表：上一版内核与 llm-proxy 从不写新取值，在新 schema 上照常插入；已有的行都满足更窄的旧列表。**不能只回滚内核**：上一版内核的用量 schema 不认 `refusalScope: 'workspace_allowed_models'`（`invalid_value`），会让这条记录重试最多一天后丢弃。llm-proxy 与内核同版回滚 | 默认保留 schema 与 refused 行，只回退代码（llm-proxy 与内核一起）。上一版的 `sessionRefusedOnly` 把这些行也算进「只被拒」。要撤 schema：停内核，一个事务里 `delete from llm_usage where refusal_scope = 'workspace_allowed_models'`，重建 0003 的 `llm_usage_refusal`，再删 `schema_migrations` 的 llm-usage 4（见 0004 文件头） |
 | 0.70.1 之后的下一版 | task `0017_daily_cost_budget_kept_unlimited`（M2）：给每个还没有 `task.daily_cost_budget_usd` 行的工作区写一行 JSON `null`（不限），`updated_by` 为空；已有的行不动。出厂值同时从不限改为 $10 | 可逆 | 上一版的出厂值也是不限，它读这些行与读不到行结果相同；上一版不写 `budget` 字段、不读 `used` 与 `resetsAt` | 只需回退代码，保留这些行。要撤：停内核后 `delete from quotas where key = 'task.daily_cost_budget_usd' and value = 'null'::jsonb and updated_by is null`，再删 `schema_migrations` 里 task 17 那一行 |
+| 0.70.1 之后的下一版 | linkage `0004_notifications`（CB7）：新表 `notifications`，带触发器函数 `notifications_guard`、三条 RLS 策略、三个索引 | 可逆 | 纯新增：上一版代码不读不写这张表；上一版的 `purge_workspace` 按 `workspace_id` 列动态找到它，删工作区时一并删除。CI 可逆性探针在本 PR 上对 v0.70.1 实测 | 只需回退代码，表留着。要撤 schema：`drop table notifications; drop function notifications_guard();`，再删 `schema_migrations` 里 linkage 4 那一行 |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：
