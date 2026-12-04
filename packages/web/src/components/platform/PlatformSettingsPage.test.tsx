@@ -307,6 +307,121 @@ describe('PlatformSettingsPage', () => {
     expect(screen.queryByTestId('platform-settings-workspaces-error')).toBeNull();
   });
 
+  describe('C-006 (TR2b): 定时任务', () => {
+    it('turning scheduled tasks on warns what saving does and sends only the switch', async () => {
+      const http = scriptedHttp({
+        get_platform_settings: () => settings(),
+        list_workspaces: () => ({ items: [] }),
+        update_platform_settings: (params) => {
+          expect(params).toEqual({ triggersEnabled: true });
+          return settings({ triggersEnabled: true, version: 4 });
+        },
+      });
+      renderPage(http);
+
+      const form = await screen.findByTestId('platform-settings-form');
+      const box = within(form).getByRole('checkbox', {
+        name: '允许定时任务',
+      }) as HTMLInputElement;
+      expect(box.checked).toBe(false);
+      // The hint names what off means, tied to the box for a screen reader.
+      expect(box.getAttribute('aria-describedby')).toBe('ps-triggers-enabled-hint');
+      expect(form.querySelector('#ps-triggers-enabled-hint')?.textContent).toContain('默认关');
+      expect(within(form).queryByTestId('platform-settings-triggers-turning-on')).toBeNull();
+      expect((within(form).getByLabelText(/两次运行的最短间隔/) as HTMLInputElement).value).toBe(
+        '15',
+      );
+      expect(
+        (within(form).getByLabelText(/每人同时生效的定时任务数/) as HTMLInputElement).value,
+      ).toBe('5');
+
+      fireEvent.click(box);
+      const warning = within(form).getByTestId('platform-settings-triggers-turning-on');
+      expect(warning.textContent).toContain('以创建人的名义发起目标');
+      expect(warning.textContent).toContain('最多补跑一次');
+      fireEvent.click(within(form).getByRole('button', { name: '保存' }));
+
+      await screen.findByTestId('platform-settings-saved');
+      // Re-seeded from the saved row: on, and nothing left to warn about.
+      const saved = screen.getByRole('checkbox', { name: '允许定时任务' }) as HTMLInputElement;
+      expect(saved.checked).toBe(true);
+      expect(screen.queryByTestId('platform-settings-triggers-turning-on')).toBeNull();
+    });
+
+    it('turning them off sends false and warns nothing', async () => {
+      const http = scriptedHttp({
+        get_platform_settings: () => settings({ triggersEnabled: true }),
+        list_workspaces: () => ({ items: [] }),
+        update_platform_settings: (params) => {
+          expect(params).toEqual({ triggersEnabled: false });
+          return settings({ triggersEnabled: false, version: 4 });
+        },
+      });
+      renderPage(http);
+
+      const form = await screen.findByTestId('platform-settings-form');
+      const box = within(form).getByRole('checkbox', { name: '允许定时任务' }) as HTMLInputElement;
+      expect(box.checked).toBe(true);
+      fireEvent.click(box);
+      expect(within(form).queryByTestId('platform-settings-triggers-turning-on')).toBeNull();
+      fireEvent.click(within(form).getByRole('button', { name: '保存' }));
+      await screen.findByTestId('platform-settings-saved');
+    });
+
+    it('sends the two limits as integers, and only the ones changed', async () => {
+      const http = scriptedHttp({
+        get_platform_settings: () => settings(),
+        list_workspaces: () => ({ items: [] }),
+        update_platform_settings: (params) => {
+          expect(params).toEqual({
+            triggerMinIntervalMinutes: 60,
+            triggerActiveLimitPerPerson: 10,
+          });
+          return settings({
+            triggerMinIntervalMinutes: 60,
+            triggerActiveLimitPerPerson: 10,
+            version: 4,
+          });
+        },
+      });
+      renderPage(http);
+
+      const form = await screen.findByTestId('platform-settings-form');
+      fireEvent.change(within(form).getByLabelText(/两次运行的最短间隔/), {
+        target: { value: ' 60 ' },
+      });
+      fireEvent.change(within(form).getByLabelText(/每人同时生效的定时任务数/), {
+        target: { value: '10' },
+      });
+      fireEvent.click(within(form).getByRole('button', { name: '保存' }));
+      await screen.findByTestId('platform-settings-saved');
+    });
+
+    it.each([
+      ['两次运行的最短间隔', '0', '必须是 1–1440 的整数', '定时任务的最短间隔填 1–1440'],
+      ['两次运行的最短间隔', '1441', '必须是 1–1440 的整数', '定时任务的最短间隔填 1–1440'],
+      ['两次运行的最短间隔', '', '必须是 1–1440 的整数', '定时任务的最短间隔填 1–1440'],
+      ['每人同时生效的定时任务数', '0', '必须是 1–100 的整数', '每人生效的定时任务数填 1–100'],
+      ['每人同时生效的定时任务数', '101', '必须是 1–100 的整数', '每人生效的定时任务数填 1–100'],
+      ['每人同时生效的定时任务数', '2.5', '必须是 1–100 的整数', '每人生效的定时任务数填 1–100'],
+    ])('%s %j is refused before it is sent', async (label, value, fieldError, stillNeeded) => {
+      const http = scriptedHttp({
+        get_platform_settings: () => settings(),
+        list_workspaces: () => ({ items: [] }),
+      });
+      renderPage(http);
+
+      const form = await screen.findByTestId('platform-settings-form');
+      fireEvent.change(within(form).getByLabelText(new RegExp(label)), { target: { value } });
+      expect(within(form).getByText(fieldError)).toBeTruthy();
+      expect(within(form).getByRole('button', { name: '保存' }).hasAttribute('disabled')).toBe(
+        true,
+      );
+      expect(screen.getByTestId('platform-settings-missing').textContent).toContain(stillNeeded);
+      expect(http.calls.some((call) => call.name === 'update_platform_settings')).toBe(false);
+    });
+  });
+
   it('the default platform role options are words, not raw enum values', async () => {
     const http = scriptedHttp({
       get_platform_settings: () => settings(),
