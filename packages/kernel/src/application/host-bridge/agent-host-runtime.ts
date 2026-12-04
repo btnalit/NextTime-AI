@@ -202,8 +202,9 @@ interface CachedHandle {
 
 /** S11 AA4c-2: an admin agent's cached Handle — per person and trial workspace, under the
  *  session its Turns run under. Reused while that session is the Turn's, the Handle is not
- *  revoked (`stop_admin_agent`, a demotion), the person's role and gate Grants are unchanged and
- *  more than 10% of its (at most one hour) life is left. */
+ *  revoked (`stop_admin_agent`, a demotion), the person's role and gate Grants and the trial
+ *  workspace's allowed models are unchanged and more than 10% of its (at most one hour) life is
+ *  left. */
 interface CachedAdminHandle {
   readonly token: string;
   readonly issuedAtMs: number;
@@ -215,6 +216,12 @@ interface CachedAdminHandle {
    *  Grants in this trial workspace, compared on every Turn as `CachedHandle.gatekeeperIds` is, so
    *  a Grant made or revoked since is picked up on the next Turn. */
   readonly gatekeeperIds: readonly string[];
+  /** M1: the models the Handle may call (`IssuedHandle.models`, `[]` when its workspace allowed
+   *  every model), compared on every Turn with the trial workspace's allowed list: a changed list
+   *  reissues the Handle, so the model this Turn resolves (`agentProfile.effective.model`) is never
+   *  refused by llm-proxy on a Handle minted under the old list. The entry agent's cache catches the
+   *  same change through `CachedHandle.profileVersionKey`. */
+  readonly models: readonly string[];
 }
 
 /** What a Turn is started with — the `startTurn` frame's fields beyond the Turn's own ids, from
@@ -236,6 +243,13 @@ function sameGatekeeperScope(a: readonly string[], b: readonly string[]): boolea
   if (a.length !== b.length) return false;
   const setA = new Set(a);
   return b.every((id) => setA.has(id));
+}
+
+/** M1: whether two model lists allow the same models (order and repeats aside). */
+function sameModelSet(a: readonly string[], b: readonly string[]): boolean {
+  const setA = new Set(a);
+  const setB = new Set(b);
+  return setA.size === setB.size && [...setB].every((model) => setA.has(model));
 }
 
 /** S3.13: resolved AgentProfile/AgentPolicy for one principal, alongside a version key derived
@@ -1302,12 +1316,14 @@ export class AgentHostRuntime implements AgentRuntime {
       const gatekeeperIds = entryGatekeeperIds(
         await readExecuteAccess(client, workspaceId, principalId),
       );
+      const { allowedModels } = await readAgentPolicy(client, workspaceId);
       if (
         cached &&
         !cachedRevoked &&
         cached.sessionId === sessionId &&
         cached.role === role &&
         sameGatekeeperScope(cached.gatekeeperIds, gatekeeperIds) &&
+        sameModelSet(cached.models, allowedModels) &&
         cached.expiresAtMs - this.now() >
           (cached.expiresAtMs - cached.issuedAtMs) * HANDLE_REISSUE_THRESHOLD
       ) {
@@ -1337,6 +1353,7 @@ export class AgentHostRuntime implements AgentRuntime {
         jti: issued.jti,
         sessionId,
         gatekeeperIds,
+        models: issued.models ?? [],
       });
       return issued.token;
     });

@@ -62,9 +62,9 @@ export type HandleHolder = (typeof HANDLE_HOLDERS)[number];
 /**
  * The JWT Claims Set every Handle carries (design doc S1.9 task brief): `ws`=workspace_id,
  * `sid`=session_id, `obo`=on_behalf_of (I13), `scope`, `jti`, `exp`/`iat` (standard JWT claims,
- * seconds since epoch), `par`=parent_jti (present only on an attenuated child Handle), and
+ * seconds since epoch), `par`=parent_jti (present only on an attenuated child Handle),
  * `hld: 'container'` on a container-held Handle (absent = `bearer`, which is also what every
- * Handle minted before the claim existed is).
+ * Handle minted before the claim existed is), and `mdl` (M1, see `handleAllowsModel`).
  */
 export const HandleClaimsSchema = z
   .object({
@@ -77,9 +77,39 @@ export const HandleClaimsSchema = z
     exp: z.number(),
     par: uuidClaim.optional(),
     hld: z.literal('container').optional(),
+    mdl: z.array(z.string().min(1)).min(1).optional(),
   })
   .strict();
 export type HandleClaims = z.infer<typeof HandleClaimsSchema>;
+
+/**
+ * M1 (docs/ai-native-architecture-review-2026-12-03.md §5.2): the models a Handle may call, as
+ * `<provider>/<id>` — the workspace's AgentPolicy `allowedModels` when the kernel minted it, read
+ * afresh on every mint (`issueHandle`, `attenuate` included), so a workspace that narrows its list
+ * narrows every Handle minted after. llm-proxy refuses a call for any other model (403
+ * `model_not_allowed`). An absent `mdl` sets no ceiling: the workspace allows every model (its
+ * list is `[]`), or the Handle was minted before the claim existed.
+ */
+export function handleAllowsModel(claims: Pick<HandleClaims, 'mdl'>, modelRef: string): boolean {
+  return claims.mdl === undefined || claims.mdl.includes(modelRef);
+}
+
+/**
+ * M1 (review #493 on #1693): the most bytes the `mdl` claim may take, as JSON. Every Handle the
+ * workspace mints carries the whole list, and a bearer presents it in a request header: past
+ * Node's default header limit (16 KiB for the request line and every header together) each request
+ * carrying it is answered 431 before any handler runs, so nothing is audited or metered. 6 KiB of
+ * JSON is about 8 KiB in the signed token, which leaves the other claims and the request's other
+ * headers room; it holds a hundred model references of up to 58 characters. The kernel refuses a
+ * longer allowed-models list where the list is written (`set_agent_policy`, `create_workspace`,
+ * `set_allowed_models`), so the owner meets the limit when they set it, not in a later run.
+ */
+export const HANDLE_MODELS_CLAIM_MAX_BYTES = 6 * 1024;
+
+/** The bytes `models` take as the `mdl` claim (UTF-8 JSON), measured against `HANDLE_MODELS_CLAIM_MAX_BYTES`. */
+export function modelsClaimBytes(models: readonly string[]): number {
+  return new TextEncoder().encode(JSON.stringify(models)).length;
+}
 
 /** The holder a verified Handle's claims declare (see `HANDLE_HOLDERS`). */
 export function handleHolderOf(claims: Pick<HandleClaims, 'hld'>): HandleHolder {

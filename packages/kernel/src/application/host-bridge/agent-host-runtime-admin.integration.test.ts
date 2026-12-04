@@ -284,6 +284,47 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await handleCount(member)).toBe(2);
     });
 
+    it("M1: once the trial workspace's allowed models change, the cached Handle (minted under the old list) is not reused — the new one carries the new list", async () => {
+      const member = await newTrialMember();
+      const sessionId = await sessionOf(member);
+      const harness = newRuntime();
+      const setAllowed = (models: readonly string[]) =>
+        withAdminClient(pool, (client) =>
+          client.query(
+            `insert into agent_policies (workspace_id, allowed_models, default_model)
+             values ($1, $2::jsonb, $3)
+             on conflict (workspace_id) do update
+               set allowed_models = excluded.allowed_models,
+                   default_model = excluded.default_model, updated_at = now()`,
+            [member.workspaceId, JSON.stringify(models), models[0] ?? null],
+          ),
+        );
+      const mdlOf = (index: number) =>
+        decodeJwt(startFrames(harness.sent)[index]?.handle as string).mdl;
+
+      await setAllowed(['example-provider/a', 'example-provider/b']);
+      await startAdminTurn(harness, member, sessionId);
+      expect(mdlOf(0)).toEqual(['example-provider/a', 'example-provider/b']);
+
+      // The same list, written again in another order: the Handle is reused.
+      await setAllowed(['example-provider/a', 'example-provider/b'].reverse());
+      await startAdminTurn(harness, member, sessionId);
+      expect(jtiOf(harness.sent, 1)).toBe(jtiOf(harness.sent, 0));
+
+      // Changed: the next Turn's model is resolved from the new list, and so is its Handle's.
+      await setAllowed(['example-provider/c']);
+      await startAdminTurn(harness, member, sessionId);
+      expect(jtiOf(harness.sent, 2)).not.toBe(jtiOf(harness.sent, 0));
+      expect(mdlOf(2)).toEqual(['example-provider/c']);
+
+      // Every model allowed again: a Handle without the claim.
+      await setAllowed([]);
+      await startAdminTurn(harness, member, sessionId);
+      expect(jtiOf(harness.sent, 3)).not.toBe(jtiOf(harness.sent, 2));
+      expect(mdlOf(3)).toBeUndefined();
+      expect(await handleCount(member)).toBe(3);
+    });
+
     it('#941 review (#493 P3): a Turn queued under a session that ended while its Handle stayed live fails rather than reusing the cached Handle', async () => {
       const member = await newTrialMember();
       const sessionId = await sessionOf(member);
