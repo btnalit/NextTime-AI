@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { LlmAdminTokenWire, Role } from '@nexttime/shared';
@@ -20,6 +21,7 @@ import { createServer } from '../../index.js';
 import { deriveInternalCredential } from '../../interfaces/internal-auth/index.js';
 import { createPlatformAdmin } from '../identity/index.js';
 import type { UserRow } from '../identity/index.js';
+import { listQuotas } from '../task/index.js';
 import { configureTaskRuntime, resetTaskRuntimeForTests } from '../task/runtime.js';
 import { createWorkspaceWithOwner } from '../workspace/index.js';
 import { ForbiddenError } from './authorize.js';
@@ -34,7 +36,8 @@ import type { ResolvedCaller } from './resolve-caller.js';
  * one platform audit row, unknown actor refused), and the leftover-19 signal `GET /internal/
  * llm-budget-exhausted` (a workspace over its `task.daily_cost_budget_usd` quota is listed with
  * the next UTC midnight; an unlimited (JSON null) quota never is; the token axis follows
- * `LLM_DAILY_TOKEN_BUDGET`).
+ * `LLM_DAILY_TOKEN_BUDGET`). M2: a workspace with no row reads the $10 default there too, and
+ * migration task/0017 keeps a workspace that existed before it unlimited.
  *
  * Same scaffolding as platform-gate-host.integration.test.ts (private database per file).
  */
@@ -44,6 +47,11 @@ const KERNEL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const MIGRATIONS_DIR = path.join(KERNEL_ROOT, 'migrations');
 const REPO_ROOT = path.resolve(KERNEL_ROOT, '..', '..');
 const ONTOLOGY_DIR = path.join(REPO_ROOT, 'ontology');
+const MIGRATION_0017 = path.join(
+  MIGRATIONS_DIR,
+  'task',
+  '0017_daily_cost_budget_kept_unlimited.sql',
+);
 const INTERNAL_TOKEN = 's6b-internal-token-0123456789abcdef0123456789abcdef';
 const PASSWORD = 'correct horse battery staple';
 
@@ -367,6 +375,149 @@ describe.runIf(DATABASE_URL !== undefined)('S6-B llm admin (integration, real Po
       headers,
     });
     expect((released.json() as { exhausted: unknown[] }).exhausted).toEqual([]);
+    await server.close();
+  });
+
+  it('d. M2: a workspace with no daily cost row reads the $10 default, listed once it spends that; migration task/0017 gives one that existed before an explicit unlimited row and keeps an owner-set value', async () => {
+    const server = app();
+    const headers = {
+      authorization: internalAuthorizationHeader(
+        deriveInternalCredential(INTERNAL_TOKEN, 'llm-proxy'),
+      ),
+    };
+    async function newWorkspace(name: string) {
+      return createWorkspaceWithOwner(pool, {
+        name,
+        owner: { userId: admin.id, displayName: 'Admin' },
+        ontologyDir: ONTOLOGY_DIR,
+      });
+    }
+    async function spendToday(ws: { workspaceId: string; ownerPrincipalId: string }, usd: number) {
+      await withWorkspace(
+        pool,
+        { workspaceId: ws.workspaceId, principalId: ws.ownerPrincipalId },
+        async (client) => {
+          const sessionId = randomUUID();
+          await client.query(
+            `insert into sessions (workspace_id, id, principal_id, kind, on_behalf_of, status)
+             values ($1, $2, $3, 'entry', $3, 'ready')`,
+            [ws.workspaceId, sessionId, ws.ownerPrincipalId],
+          );
+          const issued = await issueHandle(client, {
+            sessionId,
+            scope: { capabilities: [], resources: {} },
+            ttlSeconds: 3600,
+            privateKey,
+            basis: { kind: 'role', role: 'owner', credential: null },
+          });
+          await client.query(
+            `insert into llm_usage (workspace_id, session_id, jti, provider, model, input_tokens, output_tokens, cost_usd, started_at, status)
+             values ($1, $2, $3, 'p', 'm', 10, 5, $4, now(), 'completed')`,
+            [ws.workspaceId, sessionId, issued.jti, usd],
+          );
+        },
+      );
+    }
+    /** The UTC midnight after now (both the kernel's and the database's clock are this host's). */
+    function nextMidnight(): string {
+      const midnight = new Date();
+      midnight.setUTCHours(24, 0, 0, 0);
+      return midnight.toISOString();
+    }
+    async function dailyCostEntry(ws: { workspaceId: string; ownerPrincipalId: string }) {
+      const before = nextMidnight();
+      const entries = await withWorkspace(
+        pool,
+        { workspaceId: ws.workspaceId, principalId: ws.ownerPrincipalId },
+        (client) => listQuotas(client, ws.workspaceId),
+      );
+      expect(entries.filter((entry) => entry.used !== undefined)).toHaveLength(1);
+      const daily = entries.find((entry) => entry.key === 'task.daily_cost_budget_usd');
+      // Read around the call, so a run that crosses midnight still has one of the two.
+      expect([before, nextMidnight()]).toContain(daily?.resetsAt);
+      return daily;
+    }
+    async function exhaustedFor(...ids: string[]) {
+      const res = await server.inject({
+        method: 'GET',
+        url: '/internal/llm-budget-exhausted',
+        headers,
+      });
+      expect(res.statusCode).toBe(200);
+      return (res.json() as { exhausted: Array<Record<string, unknown>> }).exhausted.filter((row) =>
+        ids.includes(row.workspaceId as string),
+      );
+    }
+
+    // Before the upgrade: one workspace with no row, one whose owner set $3.
+    const existing = await newWorkspace('m2-existing-workspace');
+    const ownerSet = await newWorkspace('m2-owner-set-workspace');
+    await withWorkspace(
+      pool,
+      { workspaceId: ownerSet.workspaceId, principalId: ownerSet.ownerPrincipalId },
+      (client) =>
+        client.query(
+          `insert into quotas (workspace_id, key, value, updated_by) values ($1, 'task.daily_cost_budget_usd', '3'::jsonb, $2)`,
+          [ownerSet.workspaceId, ownerSet.ownerPrincipalId],
+        ),
+    );
+
+    // The upgrade's migration, run again over these rows.
+    await pool.query(readFileSync(MIGRATION_0017, 'utf8'));
+
+    // After it: a new workspace has no row.
+    const created = await newWorkspace('m2-new-workspace');
+
+    expect(await dailyCostEntry(existing)).toMatchObject({
+      value: null,
+      isDefault: false,
+      updatedBy: null,
+      used: 0,
+    });
+    expect(await dailyCostEntry(ownerSet)).toMatchObject({
+      value: 3,
+      isDefault: false,
+      updatedBy: ownerSet.ownerPrincipalId,
+    });
+    expect(await dailyCostEntry(created)).toMatchObject({
+      value: 10,
+      isDefault: true,
+      updatedBy: null,
+      updatedAt: null,
+      used: 0,
+    });
+
+    await spendToday(existing, 11);
+    await spendToday(ownerSet, 4);
+    await spendToday(created, 9.5);
+    // $9.50 of the default $10: not yet.
+    expect(await exhaustedFor(created.workspaceId)).toEqual([]);
+    expect((await dailyCostEntry(created))?.used).toBeCloseTo(9.5, 6);
+
+    await spendToday(created, 0.5);
+    const exhausted = await exhaustedFor(
+      existing.workspaceId,
+      ownerSet.workspaceId,
+      created.workspaceId,
+    );
+    expect(exhausted).toHaveLength(2);
+    expect(exhausted).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          workspaceId: created.workspaceId,
+          scope: 'workspace_daily_cost',
+          budget: 10,
+          spent: 10,
+        }),
+        expect.objectContaining({
+          workspaceId: ownerSet.workspaceId,
+          scope: 'workspace_daily_cost',
+          budget: 3,
+          spent: 4,
+        }),
+      ]),
+    );
+    expect((await dailyCostEntry(existing))?.used).toBeCloseTo(11, 6);
     await server.close();
   });
 });
