@@ -84,6 +84,11 @@ export function isPackTab(tab: CatalogTab): tab is PackTab {
  *  proposals waiting for this workspace's owner, and the connection requests. The first is the
  *  page's default and carries no query; the others are `?tab=` (an item path segment is already
  *  an ActionRequest id), and an admin proposal opened there is `&item=<segment id>`. */
+/** Console redesign batch 5 (refactor plan §5.3, 系统与授权分段): the page's three parts — the
+ *  systems connected here, the platform's instances this workspace can enable, and the
+ *  connection requests. */
+export const SYSTEMS_TAB_VALUES = ['connected', 'available', 'requests'] as const;
+export type SystemsTab = (typeof SYSTEMS_TAB_VALUES)[number];
 export const APPROVALS_TAB_VALUES = ['actions', 'proposals', 'requests'] as const;
 export type ApprovalsTab = (typeof APPROVALS_TAB_VALUES)[number];
 
@@ -379,6 +384,9 @@ export const hrefs = {
    *  approval page's link when the requester has not connected their own account on it. */
   gateCredential: (gatekeeperId: string) =>
     `#/govern/systems?credential=${encodeURIComponent(gatekeeperId)}`,
+  /** Batch 5: 系统与授权 on one of its tabs (已接入 is the page's default address). */
+  systemsTab: (tab: SystemsTab) =>
+    tab === 'connected' ? '#/govern/systems' : `#/govern/systems?tab=${tab}`,
   catalog: (tab: CatalogTab = 'operations', itemId?: string) =>
     itemId !== undefined
       ? `#/govern/catalog/${tab}/${encodeURIComponent(itemId)}`
@@ -503,6 +511,14 @@ export function readCompleteConnectionRequest(hash: string): string | null {
   if (query === -1) return null;
   const id = new URLSearchParams(hash.slice(query + 1)).get('complete');
   return id ? id : null;
+}
+
+/** The 系统与授权 tab `hrefs.systemsTab` names, else `null` (the page's default, 已接入). */
+export function readSystemsTab(hash: string): SystemsTab | null {
+  const query = hash.indexOf('?');
+  if (query === -1) return null;
+  const tab = new URLSearchParams(hash.slice(query + 1)).get('tab') ?? '';
+  return (SYSTEMS_TAB_VALUES as readonly string[]).includes(tab) ? (tab as SystemsTab) : null;
 }
 
 /** The gate `hrefs.gateCredential` asks 系统与授权 to put 「录入我的凭证」 in focus for, else `null`. */

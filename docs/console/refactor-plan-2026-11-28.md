@@ -277,6 +277,7 @@
 - 5 · 图谱：Explorer 外链从侧栏「工作」组移到图谱页页头，次要链接「在 Explorer 中打开」（`graph/ExplorerLink.tsx`，新标签页），显隐规则不变：成员看不到，bundle 没构建时不出现；不再在探测未返回时先显示。
 - 5 · 模型与配额：页头下加「模型从哪里来」（`models/ModelScopeChain.tsx`），平台目录 → 本工作区可用 → 工作区策略 → 个人选择四层，各链到设置处、打不开的不给链接。3.2 数的第五处「单次对话」与个人选择是同一个设置（对话页头的切换写 `set_agent_profile`），画成四层。D5 无需改动：平台「模块」页头已写明「模块是只含一个本体的能力包」。
 - 5 · 成员的智能体：「我的智能体」去掉成员下拉框；所有者在成员抽屉的「智能体」一节进入 `#/govern/members/<id>/agent`（`members/MemberAgentPage.tsx`），表单是从我的智能体拆出来的 `AgentProfileEditor`。路由只给所有者（`set_principal_role` 作为所有者能力）；旅程 ⑥ 加了这一步。
+- 5 · 系统与授权分段：页面分成已接入、可启用、连接申请三个标签（`?tab=`，`hrefs.systemsTab`），标签带条数；连接申请只对能提或能处理申请的角色显示。旧深链接 `?complete=`、`?credential=` 落到对应标签并改写地址。截图门槛新增 `systems-available`、`systems-requests` 两个面；旅程 ①、`integrations`、`gate-host`、`connection-request-link` 先点标签再找行。
 
 ### 5.4 发布与回退
 
