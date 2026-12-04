@@ -111,8 +111,8 @@ export function checkProblems(runs, required, mustSucceed = []) {
  * Whether a verdict given on `verdictHead` still covers the pull request's head: it does when
  * every commit after it only merges the base branch in (the steward's update-branch before a
  * merge). `commits` is the pull request's own commits, oldest first: `[{ sha, parents: [sha…] }]`;
- * `isBaseMerge(commit)` says whether a commit is such a merge (main() asks GitHub: two parents,
- * the second on the base branch, and bringsOnly).
+ * `isBaseMerge(commit)` says whether a commit is such a merge (main() asks GitHub through
+ * baseMergeTester: two parents, the second on the base branch, and bringsOnly both ways).
  */
 export function verdictCovers(verdictHead, commits, isBaseMerge) {
   const at = commits.findIndex((c) => c.sha.startsWith(verdictHead));
@@ -137,8 +137,16 @@ export function gateSourceCheck(drift, baseRef) {
 
 /**
  * `isBaseMerge` for verdictCovers, given `compare(a, b)` (GitHub's compare of a...b) and the base
- * branch: a commit with two parents whose second is on the base and that changes only what the
- * second brought in (bringsOnly). Shared with the patrol's audit of merged PRs (loop-health).
+ * branch: a commit with two parents whose second is on the base, that changes only what the
+ * second brought in, and whose result differs from the second only in files the branch itself
+ * changed (bringsOnly both ways). The second half catches a merge that drops what the base brought
+ * in files the branch never touched (`-s ours`): it changes no file, so the first half passes it,
+ * yet squashing the pull request would then revert the base's work (legacy 1013). A stack's
+ * recorded merge of a squashed lower layer still passes: the base differs from it only in the
+ * upper layer's own files. Not seen, by either half: how a conflict was resolved. A conflicted file
+ * is one the branch changed too, so keeping the branch's side of it passes; dev-loop §3 has the
+ * seats re-verdict a merge that resolved conflicts. Shared with the patrol's audit of merged PRs
+ * (loop-health).
  */
 export function baseMergeTester(compare, baseRef) {
   return (c) => {
@@ -146,7 +154,10 @@ export function baseMergeTester(compare, baseRef) {
     const [mine, theirs] = c.parents;
     if (compare(baseRef, theirs).ahead_by !== 0) return false;
     const names = (r) => (r.files ?? []).map((f) => f.filename);
-    return bringsOnly(names(compare(mine, c.sha)), names(compare(mine, theirs)));
+    return (
+      bringsOnly(names(compare(mine, c.sha)), names(compare(mine, theirs))) &&
+      bringsOnly(names(compare(theirs, c.sha)), names(compare(theirs, mine)))
+    );
   };
 }
 
