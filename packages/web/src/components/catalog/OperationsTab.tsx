@@ -987,11 +987,17 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
                   selected={row === selected}
                   onSelect={() => onSelectItem(key)}
                 >
+                  {/* The mode chip keeps the first line's right edge; a long name or gate label
+                      wraps inside its own half instead of pushing the chip under it. */}
                   <span
-                    className="row-wrap"
-                    style={{ justifyContent: 'space-between', minWidth: 0 }}
+                    className="row"
+                    style={{
+                      justifyContent: 'space-between',
+                      alignItems: 'flex-start',
+                      minWidth: 0,
+                    }}
                   >
-                    <span className="row-wrap" style={{ minWidth: 0 }}>
+                    <span className="row-wrap grow">
                       <StatusChip machine="publishable" status={row.status} size="s" />
                       <span className="mono wrap-anywhere" title={actionKindRaw(row.name)}>
                         {actionKindTagText(row.name)}

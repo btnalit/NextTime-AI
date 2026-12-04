@@ -7,6 +7,7 @@ import {
   GRAPH_CENTRE,
   GRAPH_FACTS,
   GRAPH_OBJECTS,
+  GRAPH_OVERVIEW,
   OPERATIONS,
   connectionRequests,
   standIn,
@@ -218,6 +219,7 @@ test.describe('S8 W1-B screenshot gate', () => {
       facts: params.objectId === GRAPH_CENTRE ? GRAPH_FACTS : [],
     }));
     await standInFor(page, 'get_object', (params) => byId.get(String(params.objectId)) ?? null);
+    await standIn(page, 'graph_overview', GRAPH_OVERVIEW);
     await loginAsOwner(page);
     await page.goto(`/#/work/graph?objectId=${GRAPH_CENTRE}`);
     await expect(page.getByTestId('graph-node')).toHaveCount(GRAPH_FACTS.length, {

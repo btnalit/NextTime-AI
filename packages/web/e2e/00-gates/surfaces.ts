@@ -180,6 +180,9 @@ export const SURFACES: readonly Surface[] = [
     hash: '#/settings/account',
     role: 'ownerPassword',
     ready: (page) => page.getByTestId('account-memberships'),
+    // The CI owner's login carries its principal's id (new each run): the page line under the
+    // title and the 登录名 row.
+    masks: ['.settings-page h1 + p', '[data-testid="settings-profile"] .settings-row-value.mono'],
   },
   {
     id: 'security-password',

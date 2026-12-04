@@ -194,3 +194,14 @@ export const GRAPH_FACTS = [
   graphFact(4, 'attached_to', centre as string, backend as string, null),
   graphFact(5, 'depends_on', billingSync as string, centre as string, before(30)),
 ];
+
+/** `graph_overview` for the same picture: 按关系浏览 counts these Facts per relationship type, so the
+ *  left column does not say "no relationships yet" beside a centre with five. */
+export const GRAPH_OVERVIEW = {
+  factCountsByLinkType: [...new Set(GRAPH_FACTS.map((fact) => fact.linkType))]
+    .sort()
+    .map((linkType) => ({
+      linkType,
+      count: GRAPH_FACTS.filter((fact) => fact.linkType === linkType).length,
+    })),
+};
