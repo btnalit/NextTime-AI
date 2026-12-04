@@ -86,9 +86,11 @@ kind:
   through `^show\b`. Write the whole line, and let the arguments hold only characters the remote
   shell reads as plain text: `show( [A-Za-z0-9_./:@%+=,-]+)*` (the set `shellQuote` passes through
   unquoted). `.*`, `\S+`, `[^ ]+` or any class that admits `;`, `&`, `|`, `$`, a backtick, `<`, `>`
-  or a quote lets a second command ride along — `show x; reboot`, `show $(reboot)`, `show x | sh` —
-  and the policy table below does not stop it: its rules are searched for, so `^show\b` classifies
-  `show x; reboot` as observe. Avoid nested quantifiers such as `(\w+\s?)+`: held at both ends, a
+  or a quote lets a second command ride along — `show x; reboot`, `show $(reboot)`, `show x | sh`.
+  The policy table below classifies each part of the line (legacy 148), so it stops the rider only
+  where that part classifies above what the Operation declared: an `observe` Operation refuses
+  `show x; reboot` unless the table lets `reboot` through as observe, but an `execute` Operation
+  that declared `high` runs it unclassified. Avoid nested quantifiers such as `(\w+\s?)+`: held at both ends, a
   command that almost matches makes the match backtrack exponentially. A pattern that does not
   compile on its own is a plain failure (legacy 310); an empty one matches no command.
 
@@ -197,11 +199,37 @@ schema, still take any params, as before.
 
 `classifyCommand(command, policyTable)` (`src/kinds/ssh.ts`) matches an ordered list of
 `{pattern, mode, blastRadius, autoApprovable}` rules against a literal command string; the first
-match wins. A rule is searched for anywhere in the line, not held at both ends like an Operation's
-`command_pattern`: write `^` yourself, and keep a deny-style rule such as `^rm -rf\b` a prefix so
-it classifies `rm -rf /data` too. No match → the unclassified default (`mode: 'execute',
-blastRadius: 'medium', autoApprovable: false, unclassified: true`) — I17's "unclassified操作一律
-require_approval".
+match wins. No match → the unclassified default (`mode: 'execute', blastRadius: 'medium',
+autoApprovable: false, unclassified: true`) — I17's "unclassified操作一律 require_approval".
+
+The line is classified as a whole, and so is each part of it between command boundaries — `;`,
+`&`, `|`, a backtick, `(`, `)`, `{`, `}`, `[`, `]`, `<`, `>` and a line break (`\r`, `\n`, a
+vertical tab, a form feed, U+0085, U+2028, U+2029) — legacy 148. The result is the strictest of
+them in every field: `execute` if any part is, the largest blast radius, auto-approvable only if
+every part is, unclassified if any part is. No line classifies looser than before.
+
+- A rule that **lets a command through** — `observe`, `low`, or `autoApprovable`, any field looser
+  than the unclassified default — lets a part through only when it matches at the part's start,
+  as if it began with `^`. So an `uptime` rule no longer classifies `reboot; uptime` as observe,
+  nor `reboot #uptime`, `reboot uptime` or `rm -rf /srv/uptime` (the word in a comment, an
+  argument or a path). Write such a rule for the whole command, from its first word:
+  `^uptime\b`, `^show interface\b`, `^systemctl status\b` — not `status`, which no longer lets
+  `systemctl status nginx` through.
+- A rule that **holds a command back** (`execute`, `medium` or `high`, not auto-approvable) is
+  searched for anywhere in the line and in each part, so `^rm -rf\b` classifies `rm -rf /data` and
+  `cd /; rm -rf x` as high, and an unanchored `rm -rf` finds it after other words too. A rule that
+  does both (`reboot` → `execute`, `high`, auto-approvable) holds back wherever it is found.
+- A rule is not held at both ends like an Operation's `command_pattern`: `^` is the part's start,
+  and nothing holds the end unless you write `$` or `\b`.
+- A boundary cuts wherever it stands, inside quotes or after a backslash too: the gate does not
+  know the remote's quoting rules. That includes a param value a `command_template` rendered —
+  single quotes make it one word for a POSIX shell, not for a device CLI such as RouterOS. A
+  harmless value with a boundary in it (`uplink (wan)`) is cut as well, so an `observe` Operation
+  refuses it unless the table lets each part through. To keep such values out, narrow the param in
+  `params_schema` (a `pattern` without boundary characters) rather than loosening the table with
+  a rule such as `.*`.
+- A piped or chained read (`show log | include error`) needs a rule for each part: on an
+  `observe` Operation, `include error` must classify as observe too.
 
 ## Credential resolution
 
