@@ -458,8 +458,10 @@ export const EvaluationStartRefusalSchema = asEnum(EVALUATION_START_REFUSAL_VALU
  *   - `error`: the upstream answered non-2xx, its stream broke, or the proxy gave up on it (idle
  *     timeout), whether or not the client was still there — the tokens are whatever the provider
  *     reported before that;
- *   - `refused` (legacy 589): the proxy answered 402 `budget_exhausted` without forwarding the
- *     call — no tokens, no cost, and `refusal_scope` names the budget;
+ *   - `refused` (legacy 589): the proxy answered 402 `budget_exhausted`, or (M1) 403
+ *     `model_not_allowed` for a model the workspace does not allow, without forwarding the call —
+ *     no tokens, no cost, and `refusal_scope` names what refused it
+ *     (`LLM_USAGE_REFUSAL_SCOPE_VALUES`);
  *   - `client_closed` (legacy 161): the client went away before the whole answer reached it, or
  *     fell too far or too long behind and was cut off (llm-proxy's per-request buffer limit and
  *     `CLIENT_STALL_TIMEOUT_MS`). The proxy still read the upstream answer to its end at the
@@ -501,6 +503,22 @@ export const LLM_USAGE_TOKENS_MAX = 1e12;
 export const LLM_REFUSAL_SCOPE_VALUES = ['workspace_daily_tokens', 'workspace_daily_cost'] as const;
 export type LlmRefusalScope = (typeof LLM_REFUSAL_SCOPE_VALUES)[number];
 export const LlmRefusalScopeSchema = asEnum(LLM_REFUSAL_SCOPE_VALUES);
+
+/**
+ * What refused a model call llm-proxy recorded as a `refused` usage record
+ * (`llm_usage.refusal_scope`): one of the two budgets (`LLM_REFUSAL_SCOPE_VALUES`), or (M1) the
+ * workspace's allowed models — the Handle's `mdl` does not name the model asked for (403
+ * `model_not_allowed`). A budget refusal ends when the budget resets or is raised; a model refusal
+ * only when the workspace's list changes. `sessionRefusedOnly` counts both — a Worker whose every
+ * call was refused never answered, whatever refused it; `entryTurnRefusedOnly` reads only the
+ * budget values, because what it feeds tells the chat a budget is spent and when it resets.
+ */
+export const LLM_USAGE_REFUSAL_SCOPE_VALUES = [
+  ...LLM_REFUSAL_SCOPE_VALUES,
+  'workspace_allowed_models',
+] as const;
+export type LlmUsageRefusalScope = (typeof LLM_USAGE_REFUSAL_SCOPE_VALUES)[number];
+export const LlmUsageRefusalScopeSchema = asEnum(LLM_USAGE_REFUSAL_SCOPE_VALUES);
 
 /**
  * S11 W1a E2 (S10 §5.4 "确定性失败分组"; victor 2026-10-23): the kind of failure a failed Task's

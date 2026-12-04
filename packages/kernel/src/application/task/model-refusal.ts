@@ -7,8 +7,9 @@ import type { TaskRow } from './types.js';
  * Legacy 589: a Task whose Worker's model never answered fails `model_refused` instead of
  * completing.
  *
- * When llm-proxy refuses every model call of a Worker because the workspace's daily budget is
- * spent (402 `budget_exhausted`), the model never produces a word, so it never calls
+ * When llm-proxy refuses every model call of a Worker — the workspace's daily budget is spent
+ * (402 `budget_exhausted`), or, since M1, the Worker asks for a model the workspace does not allow
+ * (403 `model_not_allowed`) — the model never produces a word, so it never calls
  * `report_result`; worker mode's `agent_settled` fallback still posts a contract it synthesized
  * from nothing. Completing the Task with that contract made an evaluation trial score an empty
  * answer as `failed` and a goal step judge it. The report path asks the usage the Worker's session

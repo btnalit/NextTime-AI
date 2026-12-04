@@ -87,6 +87,12 @@ const CSRF_HEADERS = { 'x-requested-with': 'nexttime', 'content-type': 'applicat
 const MODEL_A = 'anthropic/claude-sonnet-5';
 const MODEL_B = 'anthropic/claude-haiku-5';
 const MODEL_UNKNOWN = 'anthropic/claude-not-in-the-catalog';
+/** M1: a hundred references (the schema's own cap) of 70 characters each — over the 6 KiB the
+ *  Handle's `mdl` claim may take. Not in the catalog either: the size is checked first. */
+const OVERSIZED_MODEL_LIST: readonly string[] = Array.from(
+  { length: 100 },
+  (_, index) => `provider/${'m'.repeat(57)}-${String(index).padStart(3, '0')}`,
+);
 
 /** `list_platform_models`'s item shape — `packages/shared`'s `ModelCatalogEntryWireSchema` is
  *  exported as a schema only, so the projection is spelled out here rather than `z.infer`red. */
@@ -748,6 +754,19 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
       });
 
+      it('M1: rejects an allowed list too large for every Handle the workspace mints to carry', async () => {
+        await expectPlatformError(
+          () =>
+            callAsAdmin('create_workspace', {
+              name: `oversized-list-${randomUUID().slice(0, 8)}`,
+              ownerUserId: owner.id,
+              entryModel: OVERSIZED_MODEL_LIST[0],
+              allowedModels: [...OVERSIZED_MODEL_LIST],
+            }),
+          'allowed_models_too_large',
+        );
+      });
+
       it('rejects an allowed list that excludes the entry model', async () => {
         await expectPlatformError(
           () =>
@@ -1238,6 +1257,20 @@ describe.runIf(DATABASE_URL !== undefined)(
           () => callAsAdmin('set_allowed_models', { workspaceId, allowedModels: [MODEL_UNKNOWN] }),
           'unknown_model',
         );
+      });
+
+      it('M1: rejects a list too large for every Handle the workspace mints to carry, and writes nothing', async () => {
+        const before = await readWorkspace(workspaceId);
+        await expectPlatformError(
+          () =>
+            callAsAdmin('set_allowed_models', {
+              workspaceId,
+              allowedModels: [...OVERSIZED_MODEL_LIST],
+            }),
+          'allowed_models_too_large',
+        );
+        const after = await readWorkspace(workspaceId);
+        expect(after.allowedModels).toEqual(before.allowedModels);
       });
     });
 
