@@ -257,7 +257,6 @@
     "dialog.getByTestId('admin-agent-targets-save').click()": 1,
     "option.locator('input[type=\"checkbox\"]').check()": 1,
     "page .getByTestId('admin-agent-header-create-trial') .or(page.getByTestId('admin-agent-create-trial')) .click()": 1,
-    "page.getByTestId('approvals-admin-proposals-link').click()": 1,
     "page.getByTestId('catalog-proposal-apply-confirm').getByTestId('confirm-button').click()": 1,
     "page.getByTestId('chat-admin-agent-choose-targets').click()": 1,
     "page.getByTestId('platform-segment-apply-confirm').getByTestId('confirm-button').click()": 1,

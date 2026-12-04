@@ -1,5 +1,6 @@
 import type {
   AvailableGateInstanceWire,
+  EnableGateInstanceResultWire,
   GatekeeperListItemWire,
   OperationSummaryWire,
   Role,
@@ -45,6 +46,7 @@ import { CompleteConnectionForm } from '../CompleteConnectionForm.js';
 import { GatekeeperDetailDrawer } from '../GatekeeperDetailDrawer.js';
 import { OnboardingWizard } from '../OnboardingWizard.js';
 import { RequestConnectionForm } from '../RequestConnectionForm.js';
+import { GrantGateDrawer } from '../access/GrantGateDrawer.js';
 import { AdminAgentActingMark } from '../audit/AdminAgentActingChip.js';
 import { ConnectSystemLauncher } from '../connect/ConnectSystemLauncher.js';
 import { EnableGateConfirm } from '../connect/EnableGateConfirm.js';
@@ -506,10 +508,31 @@ export function SystemsPage({
       ? requests.state.data.filter((row) => row.status === 'requested').length
       : 0;
 
+  // Design review P2-13: a connection someone asked for is not usable by them until it is granted
+  // to them — so finishing their request goes straight on to 「授权给成员」 for the new system,
+  // with them already chosen. Nothing is granted until the owner says 授予; closing it is fine.
+  const [grantAfter, setGrantAfter] = useState<{
+    readonly gatekeeper: { readonly id: string; readonly name: string };
+    readonly principalId: string;
+  } | null>(null);
+  function offerGrantFor(row: ConnectionRequestRow | undefined, gatekeeperId: string): boolean {
+    if (row === undefined || row.requestedBy === selfPrincipalId || !canManage) return false;
+    setGrantAfter({
+      gatekeeper: { id: gatekeeperId, name: requestTargetText(row, t) },
+      principalId: row.requestedBy,
+    });
+    return true;
+  }
+
   function handleCompleted(result: CreateConnectionResult): void {
     setDrawer({ kind: 'closed' });
     void requests.reload();
     reloadRegistry();
+    const answered =
+      requests.state.status === 'ready' && result.connectionRequestId !== null
+        ? requests.state.data.find((row) => row.id === result.connectionRequestId)
+        : undefined;
+    if (offerGrantFor(answered, result.gatekeeperId)) return;
     if (result.gatekeeperId) onSelectGatekeeper?.(result.gatekeeperId);
   }
 
@@ -613,10 +636,14 @@ export function SystemsPage({
 
   /** Legacy 254: enabling from a request completes it (and any other open one for that instance);
    *  the queue, the catalog and the system cards read it back. */
-  function handleEnabledFromRequest(): void {
+  function handleEnabledFromRequest(
+    row: ConnectionRequestRow,
+    result: EnableGateInstanceResultWire,
+  ): void {
     void requests.reload();
     void available.reload();
     reloadRegistry();
+    offerGrantFor(row, result.gatekeeperId);
   }
   const createsConnections = can('create_connection');
   const canCreate = createsConnections !== false;
@@ -963,7 +990,7 @@ export function SystemsPage({
                             gateDisplayName={row.gateInstance.displayName}
                             label={t('启用', 'Enable')}
                             platformAdmin={platformAdmin}
-                            onEnabled={handleEnabledFromRequest}
+                            onEnabled={(result) => handleEnabledFromRequest(row, result)}
                             testId={`enable-request-${row.id}`}
                           />
                         ) : null
@@ -1058,6 +1085,25 @@ export function SystemsPage({
           ) : null}
         </SheetContent>
       </Sheet>
+
+      {/* Design review P2-13: right after a request is answered, who may use the system. */}
+      <GrantGateDrawer
+        http={http}
+        open={grantAfter !== null}
+        onOpenChange={(open) => {
+          if (!open) setGrantAfter(null);
+        }}
+        lockedGatekeeper={grantAfter?.gatekeeper}
+        initialPrincipalId={grantAfter?.principalId}
+        description={t(
+          '系统已经接好。申请它的人要获得授权才能用：确认人选后点「授予」，也可以先关掉，以后在这个系统的卡片上授权。',
+          'The system is connected. Whoever asked for it can use it once it is granted to them: check the member and choose Grant — or close this and grant it later from the system’s card.',
+        )}
+        onGranted={() => {
+          setGrantAfter(null);
+          void grantsList.reload();
+        }}
+      />
 
       <Sheet
         open={drawer.kind === 'complete'}

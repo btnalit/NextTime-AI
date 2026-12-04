@@ -24,6 +24,7 @@ import {
 import type { ActionRequestRow } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { actorRuntimeLabel, policyDecisionLabel } from '../../lib/labels.js';
+import { approvalNudgeText, approvalPageUrl } from '../../lib/nudge.js';
 import { actionTargetHoldsText, actionTargetOrSystemText } from '../../lib/queue-scope.js';
 import { labelText, statusChipStyle } from '../../lib/status-tone.js';
 import { Button } from '../kit/button.js';
@@ -39,6 +40,7 @@ import { StatusChip } from '../kit/status-chip.js';
 import { Textarea } from '../kit/textarea.js';
 import { ActionFailureNotice, FailureReasonWhere } from './ActionFailure.js';
 import { ActionWaitingNotice } from './ActionWaiting.js';
+import { NudgeButton } from './NudgeButton.js';
 import { RequesterAccountNotice } from './RequesterAccountNotice.js';
 import { nameOf, resourceScopeLabel } from './useDirectoryNames.js';
 
@@ -536,6 +538,20 @@ export function ApprovalDetail({
                 '这条请求是代表你发起的，策略不允许发起人自己批准或拒绝（高影响的动作默认如此），所以这里没有决定按钮：要由另一位有审批权的人决定。',
                 'This request was made on your behalf, and the policy does not let the requester approve or reject it (the default for high-impact actions), so there are no decision buttons here: someone else with approval rights decides.',
               )}
+              {/* Design review P1-9: send whoever decides a one-line reminder with this link. */}
+              <div className="action-card-nudge">
+                <NudgeButton
+                  text={approvalNudgeText(
+                    {
+                      kindText: actionKindTagText(row.actionKindTag),
+                      target: row.resourceScope,
+                      url: approvalPageUrl(row.id),
+                    },
+                    t,
+                  )}
+                  testId="approval-nudge"
+                />
+              </div>
             </Notice>
           ) : decidable ? (
             <div className="stack-s approval-decision-footer">

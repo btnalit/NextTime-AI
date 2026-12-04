@@ -2358,6 +2358,100 @@ describe('SystemsPage: legacy 254 — a request to enable a platform instance in
     await waitFor(() => expect(screen.queryByTestId('request-row')).toBeNull());
   });
 
+  it('design review P2-13: enabling a member’s request goes straight on to granting it to them', async () => {
+    let listed = 0;
+    const http = scriptedHttp({
+      list_principals: () => ({
+        items: [principal({ id: 'p-2', displayName: 'Bob' })],
+      }),
+      list_connection_requests: () => {
+        listed += 1;
+        return {
+          items: [
+            listed === 1
+              ? gateRequest()
+              : gateRequest({ status: 'completed', gatekeeperId: 'gk-9', completedBy: 'p-self' }),
+          ],
+        };
+      },
+      list_available_gate_instances: () => ({ items: [STOCK_INSTANCE] }),
+      preview_gate_instance_enable: () => ({
+        gateId: 'stock',
+        wouldLink: null,
+        ambiguousCandidates: [],
+        operationsToImport: [],
+        operationsAlreadyPresent: [],
+        awaitingPlatformAdoption: null,
+        manifestDigest: 'sha256:previewed',
+      }),
+      enable_gate_instance: () => ({
+        gateId: 'stock',
+        gatekeeperId: 'gk-9',
+        publishedOperationNames: [],
+        skippedOperationNames: [],
+        linkedExisting: false,
+        completedConnectionRequestIds: ['cr-g'],
+      }),
+    });
+    renderPage(http);
+    const row = await screen.findByTestId('request-row');
+    fireEvent.click(within(row).getByTestId('enable-request-cr-g'));
+    const confirm = await screen.findByTestId('enable-request-cr-g-confirm');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    const drawer = await screen.findByTestId('grant-gate-drawer');
+    expect(drawer.textContent).toContain('系统已经接好');
+    expect(drawer.textContent).toContain('库存');
+    // The requester is already chosen; nothing is granted until 授予.
+    await waitFor(() =>
+      expect(within(drawer).getByRole('combobox')).toHaveProperty('value', 'Bob'),
+    );
+    expect(http.calls.some((call) => call.name === 'grant_capability')).toBe(false);
+  });
+
+  it('design review P2-13: the owner’s own request is not followed by a grant to themselves', async () => {
+    let listed = 0;
+    const http = scriptedHttp({
+      list_connection_requests: () => {
+        listed += 1;
+        return {
+          items: [
+            listed === 1
+              ? gateRequest({ requestedBy: 'p-self' })
+              : gateRequest({ requestedBy: 'p-self', status: 'completed', gatekeeperId: 'gk-9' }),
+          ],
+        };
+      },
+      list_available_gate_instances: () => ({ items: [STOCK_INSTANCE] }),
+      preview_gate_instance_enable: () => ({
+        gateId: 'stock',
+        wouldLink: null,
+        ambiguousCandidates: [],
+        operationsToImport: [],
+        operationsAlreadyPresent: [],
+        awaitingPlatformAdoption: null,
+        manifestDigest: 'sha256:previewed',
+      }),
+      enable_gate_instance: () => ({
+        gateId: 'stock',
+        gatekeeperId: 'gk-9',
+        publishedOperationNames: [],
+        skippedOperationNames: [],
+        linkedExisting: false,
+        completedConnectionRequestIds: ['cr-g'],
+      }),
+    });
+    renderPage(http);
+    const row = await screen.findByTestId('request-row');
+    fireEvent.click(within(row).getByTestId('enable-request-cr-g'));
+    fireEvent.click(
+      within(await screen.findByTestId('enable-request-cr-g-confirm')).getByTestId(
+        'confirm-button',
+      ),
+    );
+    await waitFor(() => expect(listed).toBe(2));
+    expect(screen.queryByTestId('grant-gate-drawer')).toBeNull();
+  });
+
   it('a cancelled request says why; one whose instance the platform deleted shows its id', async () => {
     const http = scriptedHttp({
       list_connection_requests: () => ({

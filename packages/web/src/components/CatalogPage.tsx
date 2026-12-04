@@ -284,6 +284,7 @@ export function CatalogPage({
       <ExecutionReadinessCard http={http} currentHref={hrefs.catalog(tab)} />
       <div className="page-toolbar">
         <Tabs<CatalogTab>
+          variant="page"
           ariaLabel="Catalog section"
           value={tab}
           onChange={onTabChange}

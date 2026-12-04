@@ -2106,3 +2106,63 @@ a.decision-link:focus-visible {
   flex-shrink: 0;
   color: var(--text-3);
 }
+
+/* Design review P1-9: 「复制催办消息」 under 「要由谁批准」 in a chat's approval card. */
+.action-card-nudge {
+  margin-top: var(--space-2);
+}
+
+/* 审批中心 · 连接申请: one request a row — its system, who asked and when, and where to answer it. */
+.approval-requests {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-card);
+}
+
+.approval-request {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 56px;
+  padding: var(--space-3) var(--space-4);
+}
+
+.approval-request + .approval-request {
+  border-top: 1px solid var(--border);
+}
+
+.approval-request-mark {
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-m);
+  background: var(--deco-cyan-soft);
+  color: var(--deco-cyan);
+}
+
+.approval-request-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.approval-request-subject {
+  font-size: var(--fs-14);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.approval-request-meta {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
