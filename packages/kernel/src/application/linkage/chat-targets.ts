@@ -138,6 +138,10 @@ export async function resolveTaskChat(
  * or the requester's `resolveDefaultChat` for a goal proposed with no Turn behind it (the console,
  * or a Handle call outside any Turn). Same caller contract as `resolveTaskChat`, scoped to the
  * goal's requester (`onBehalfOf`).
+ *
+ * C-006 TR3 (§5.8 "结果去向"): a goal a scheduled task started belongs to that Trigger's own
+ * conversation — made with it, its creator's, the goal's requester — so every run's goal card and
+ * milestones land in one place, never in whichever chat the person used last.
  */
 export async function resolveGoalChat(
   client: PoolClient,
@@ -146,8 +150,13 @@ export async function resolveGoalChat(
     readonly onBehalfOf: string;
     readonly originatedInTurnId: string | null;
     readonly statement: string;
+    readonly fromTrigger?: { readonly triggerId: string } | null;
   },
 ): Promise<ChatRow> {
+  if (goal.fromTrigger) {
+    const chatId = await triggerChatId(client, workspaceId, goal.fromTrigger.triggerId);
+    if (chatId) return requireChatAccess(client, workspaceId, chatId);
+  }
   if (goal.originatedInTurnId) {
     const chatId = await activityChatId(client, workspaceId, goal.originatedInTurnId);
     if (chatId) return requireChatAccess(client, workspaceId, chatId);
@@ -158,6 +167,18 @@ export async function resolveGoalChat(
   // auto-title only fills a null one.
   const title = normalizeChatTitle(goal.statement, CHAT_AUTO_TITLE_MAX_CHARS) ?? undefined;
   return resolveDefaultChat(client, workspaceId, goal.onBehalfOf, title);
+}
+
+async function triggerChatId(
+  client: PoolClient,
+  workspaceId: string,
+  triggerId: string,
+): Promise<string | null> {
+  const result = await client.query<{ chat_id: string | null }>(
+    'select chat_id from triggers where workspace_id = $1 and id = $2',
+    [workspaceId, triggerId],
+  );
+  return result.rows[0]?.chat_id ?? null;
 }
 
 async function activityChatId(

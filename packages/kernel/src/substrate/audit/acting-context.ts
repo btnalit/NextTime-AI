@@ -8,7 +8,7 @@ import type { AuditActingThrough } from '@nexttime/shared';
  *
  * One `AsyncLocalStorage`, like substrate/correlation's, read by `writeAudit` (writer.ts) for every
  * row — `AuditRecordInput` has no field for either column, so no handler can choose them. Set in
- * exactly four places:
+ * exactly five places:
  *
  *   - `dispatchCapability` (application/gateway/dispatch.ts), derived from the call's caller and,
  *     for a Handle, from the kind of the session it was issued under, around the whole call: every
@@ -22,15 +22,23 @@ import type { AuditActingThrough } from '@nexttime/shared';
  *     every route (legacy 977): claiming a login with a key (`user.identity_claimed`), binding a
  *     key to one's account (`principal.user_rebound`) and changing one's own password
  *     (`user.password_changed`) are the person by hand, as a capability call from their own
- *     session is (dispatch). Those rows name the acting user in `actor_user_id`.
+ *     session is (dispatch). Those rows name the acting user in `actor_user_id`;
+ *   - a scheduled task acting for its creator (application/trigger/fire.ts, C-006 TR3), `trigger`
+ *     with the Trigger and the run (`fromTrigger`) around what one run does — the GoalRun it
+ *     starts and the confirmation the Trigger stands for (I-T4) — and around the platform's own
+ *     pause or end of a Trigger. `writeAudit` adds `fromTrigger` to each such row's payload
+ *     (I-T9). A run by hand (`run_trigger_now`) opens it inside the person's dispatch context: the
+ *     call's own row stays the person's, the goal's rows are the Trigger's. The goal's steps are
+ *     the advancer's (`system`) and their Workers' (`worker_handle`), as any goal's; the goal
+ *     names the Trigger (goal/0022).
  *
  * {@link runWithActingContext} closes the context when the call it wraps settles. Work the call
  * left running behind it (a promise nobody awaited, a timer it set) inherits the store but finds it
  * closed, and its rows carry neither column: they were written after the call ended, so nothing
- * says the call's caller did them. Outside all four places (the llm-proxy's administrator reports,
+ * says the call's caller did them. Outside all five places (the llm-proxy's administrator reports,
  * the operator CLI) there is no context and both columns stay `null`.
  *
- * "Only those four places" is held by `acting-context.test.ts`, which fails when any other
+ * "Only those five places" is held by `acting-context.test.ts`, which fails when any other
  * non-test kernel file names {@link runWithActingContext} or {@link runWithStandingActingContext}.
  */
 
@@ -39,6 +47,9 @@ export interface ActingContext {
   /** Only with an `actingThrough` a Handle is issued under (`AUDIT_ACTING_THROUGH_WITH_SESSION_VALUES`,
    *  CHECK `audit_records_acting_session_shape`). */
   readonly actingSessionId?: string;
+  /** Only with `trigger`: the scheduled task and the run the rows are written for — added to every
+   *  row's payload as `fromTrigger` (writer.ts), so each is traceable to the person behind it. */
+  readonly fromTrigger?: { readonly triggerId: string; readonly triggerRunId: string };
 }
 
 /** The kernel's own work: background loops, and a drain whoever started it. */

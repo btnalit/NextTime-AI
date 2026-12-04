@@ -387,6 +387,42 @@ export interface ListTriggerRunsFilter {
   readonly cursor?: string;
 }
 
+function toWireRun(row: TriggerRunDbRow): TriggerRunWire {
+  return {
+    id: row.id,
+    triggerId: row.trigger_id,
+    revision: row.revision,
+    cause: row.cause,
+    scheduledFor: row.scheduled_for.toISOString(),
+    firedAt: row.fired_at.toISOString(),
+    outcome: row.outcome,
+    skipReason: row.skip_reason,
+    failure: row.failure,
+    goalRunId: row.goal_run_id,
+    goalStatus: row.goal_status,
+  };
+}
+
+/** One run as `list_trigger_runs` shows it, its goal's status as of this read (`null`: no such
+ *  run) — for the push that follows a run (C-006 TR3, `trigger.run`) and `run_trigger_now`'s
+ *  answer. No visibility check: the caller already holds the Trigger. */
+export async function readTriggerRunWire(
+  client: PoolClient,
+  workspaceId: string,
+  runId: string,
+): Promise<TriggerRunWire | null> {
+  const result = await client.query<TriggerRunDbRow>(
+    `select tr.id, tr.trigger_id, tr.revision, tr.cause, tr.scheduled_for, tr.fired_at,
+            tr.outcome, tr.skip_reason, tr.failure, tr.goal_run_id, g.status as goal_status
+       from trigger_runs tr
+       left join goal_runs g on g.workspace_id = tr.workspace_id and g.id = tr.goal_run_id
+      where tr.workspace_id = $1 and tr.id = $2`,
+    [workspaceId, runId],
+  );
+  const row = result.rows[0];
+  return row ? toWireRun(row) : null;
+}
+
 /** `list_trigger_runs`: one Trigger's runs, newest scheduled time first, each with its goal's
  *  status as of this read. */
 export async function listTriggerRunsVisibleTo(
@@ -427,19 +463,7 @@ export async function listTriggerRunsVisibleTo(
   const nextCursor =
     result.rows.length > limit && last ? encodeCursor(last.scheduled_for, last.id) : undefined;
   return {
-    items: page.map((row) => ({
-      id: row.id,
-      triggerId: row.trigger_id,
-      revision: row.revision,
-      cause: row.cause,
-      scheduledFor: row.scheduled_for.toISOString(),
-      firedAt: row.fired_at.toISOString(),
-      outcome: row.outcome,
-      skipReason: row.skip_reason,
-      failure: row.failure,
-      goalRunId: row.goal_run_id,
-      goalStatus: row.goal_status,
-    })),
+    items: page.map(toWireRun),
     ...(nextCursor !== undefined ? { nextCursor } : {}),
     ...(truncated !== undefined ? { truncated } : {}),
   };

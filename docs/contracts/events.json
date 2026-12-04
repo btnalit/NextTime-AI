@@ -530,6 +530,50 @@
     {
       "additionalProperties": false,
       "properties": {
+        "notice": {
+          "enum": [
+            "run_skipped",
+            "run_failed",
+            "auto_paused"
+          ],
+          "type": "string"
+        },
+        "pauseReason": {
+          "enum": [
+            "requested",
+            "consecutive_failures",
+            "owner_authority_lost",
+            "procedure_unpublished",
+            "platform_hold"
+          ],
+          "type": "string"
+        },
+        "triggerId": {
+          "type": "string"
+        },
+        "triggerRunId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "TriggerUpdated",
+          "type": "string"
+        },
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "workspaceId",
+        "triggerId",
+        "triggerRunId",
+        "notice"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
         "chatId": {
           "type": "string"
         },
@@ -1300,6 +1344,204 @@
                     },
                     "type": {
                       "const": "workspace",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "id",
+                "createdAt",
+                "readAt",
+                "kind",
+                "subject",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "createdAt": {
+                  "type": "string"
+                },
+                "data": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "pauseReason": {
+                      "enum": [
+                        "requested",
+                        "consecutive_failures",
+                        "owner_authority_lost",
+                        "procedure_unpublished",
+                        "platform_hold"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "pauseReason"
+                  ],
+                  "type": "object"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "trigger_auto_paused",
+                  "type": "string"
+                },
+                "readAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subject": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "const": "trigger",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "id",
+                "createdAt",
+                "readAt",
+                "kind",
+                "subject",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "createdAt": {
+                  "type": "string"
+                },
+                "data": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "skipReason": {
+                      "enum": [
+                        "paused",
+                        "owner_ineligible",
+                        "target_unpublished",
+                        "overlap",
+                        "daily_cap_unset",
+                        "budget",
+                        "agents_paused",
+                        "missed"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "skipReason"
+                  ],
+                  "type": "object"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "trigger_run_skipped",
+                  "type": "string"
+                },
+                "readAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subject": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "const": "trigger",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "id",
+                "createdAt",
+                "readAt",
+                "kind",
+                "subject",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "createdAt": {
+                  "type": "string"
+                },
+                "data": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "failure": {
+                      "enum": [
+                        "plan_refused",
+                        "internal_error"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "failure"
+                  ],
+                  "type": "object"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "trigger_run_failed",
+                  "type": "string"
+                },
+                "readAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subject": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "const": "trigger",
                       "type": "string"
                     }
                   },

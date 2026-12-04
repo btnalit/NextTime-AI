@@ -113,6 +113,8 @@ describe.runIf(DATABASE_URL !== undefined)('deleteWorkspace (integration, real P
     before('trigger_revisions', 'worker_definitions');
     before('trigger_runs', 'trigger_revisions');
     before('trigger_runs', 'goal_runs');
+    // C-006 TR3 (migrations/goal/0022): a goal names the Trigger that started it.
+    before('goal_runs', 'triggers');
   });
 
   it('deletes a Workspace and every row of its own across all workspace-scoped tables, leaving another Workspace untouched', async () => {

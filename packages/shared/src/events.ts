@@ -7,6 +7,7 @@ import {
   LlmRefusalScopeSchema,
   StepRunStatusSchema,
   TaskStatusSchema,
+  TriggerPauseReasonSchema,
   WorkerRunStatusSchema,
 } from './enums.js';
 import { GOAL_RUN_CHANGE_VALUES } from './transitions.js';
@@ -52,6 +53,7 @@ export const PLATFORM_EVENT_NAMES = [
   'BudgetWarning',
   'GoalRunUpdated',
   'StepRunUpdated',
+  'TriggerUpdated',
 ] as const;
 
 export type PlatformEventName = (typeof PLATFORM_EVENT_NAMES)[number];
@@ -224,6 +226,29 @@ const StepRunUpdatedEvent = z.object({
   goalRunId: z.string(),
   stepRunId: z.string(),
   status: StepRunStatusSchema,
+});
+
+/**
+ * C-006 TR3: something its creator should hear of happened to a scheduled task (Trigger) — written
+ * by `application/trigger` in the transaction that made it happen:
+ *   - `run_skipped`: a scheduled run started nothing, and it is the first of a row of skips for
+ *     that reason (the run says which, `trigger_runs.skip_reason`);
+ *   - `run_failed`: starting a scheduled run's goal was refused (`trigger_runs.failure`);
+ *   - `auto_paused`: the platform paused it (`pauseReason`, never `requested`) — at a run, or when
+ *     the goal of one failed and made the row of failures as long as it allows.
+ * Ids and closed values only, like {@link GoalRunUpdatedEvent}: `application/linkage` reads the
+ * Trigger and the run back under its creator's RLS and writes their notification. Not the
+ * `trigger.updated` push below, which carries the Trigger whole to a connected console.
+ */
+const TriggerUpdatedDomainEvent = z.object({
+  type: z.literal('TriggerUpdated'),
+  workspaceId: z.string(),
+  triggerId: z.string(),
+  /** The run it is about — for `auto_paused`, the run that paused it or whose goal did. */
+  triggerRunId: z.string(),
+  notice: z.enum(['run_skipped', 'run_failed', 'auto_paused']),
+  /** With `auto_paused` only. */
+  pauseReason: TriggerPauseReasonSchema.optional(),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -402,6 +427,7 @@ export const PlatformEventSchema = z.discriminatedUnion('type', [
   BudgetWarningEvent,
   GoalRunUpdatedEvent,
   StepRunUpdatedEvent,
+  TriggerUpdatedDomainEvent,
   ChatMessageEvent,
   ChatStreamEvent,
   ChatMetadataEvent,

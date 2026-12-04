@@ -1,0 +1,112 @@
+import type { PoolLike } from '../../adapters/db/pool.js';
+import type { DomainEvent } from '../../substrate/outbox/index.js';
+import type { OutboxDeliveryMeta } from '../outbox/index.js';
+import { readPlatformSettings } from '../platform/index.js';
+import {
+  type DueTrigger,
+  type FireOptions,
+  type TriggerFireDeps,
+  fireDueTrigger,
+  publishTriggerPushes,
+  settleTriggerGoal,
+} from './fire.js';
+
+/**
+ * application/trigger/timer (C-006 TR3; docs/console-backend-followup-design-2026-12-03.md §5.8,
+ * §5.14): what makes scheduled tasks (Triggers) run — all of it state in the database
+ * (`triggers.next_run_at`), none of it in the process, so a restart or a second kernel loses or
+ * doubles nothing.
+ *
+ *   1. {@link runTriggerTick} — the composition root's tick, every
+ *      {@link DEFAULT_TRIGGER_TIMER_INTERVAL_MS}: nothing while the platform has scheduled tasks
+ *      turned off; otherwise it reads the active Triggers due ({@link claimDueTriggers}) and runs
+ *      each in its own transaction (`fire.ts`), pushing what changed once that commits. A run that
+ *      throws rolls back whole — nothing of it happened — and its Trigger is due again at the next
+ *      tick.
+ *   2. {@link registerTriggerGoalConsumer} — the `GoalRunUpdated` consumer: a Trigger's goal that
+ *      ended is read back onto its Trigger (`settleTriggerGoal`: its failures in a row, the
+ *      platform's pause at the limit) and its run pushed with the goal's end. Read from the rows,
+ *      so a redelivered event changes nothing twice; a throw redelivers it.
+ *
+ * The read of due Triggers is a raw cross-workspace statement on a pooled connection with no
+ * workspace context, the posture of the goal advancer's claim (`application/goal/advancer.ts`): it
+ * reads across workspaces and writes nothing. It takes no lock and no lease — the run's own
+ * transaction locks its Trigger (`skip locked`) and finds it still due, so two ticks at once (or
+ * two kernels) run a time once (I-T6; `trigger_runs_one_per_time` too).
+ */
+
+/** How often the composition root runs {@link runTriggerTick}: a run starts at most this late. */
+export const DEFAULT_TRIGGER_TIMER_INTERVAL_MS = 15 * 1000;
+/** Triggers run per tick; the rest are due at the next one. */
+export const DEFAULT_TRIGGER_FIRE_BATCH = 20;
+
+/** Reads up to `limit` active Triggers due, the earliest first. */
+export async function claimDueTriggers(
+  pool: PoolLike,
+  options: { readonly limit?: number } = {},
+): Promise<readonly DueTrigger[]> {
+  const client = await pool.connect();
+  try {
+    if (!(await readPlatformSettings(client)).settings.triggersEnabled) return [];
+    const result = await client.query<{ workspace_id: string; id: string; created_by: string }>(
+      `select workspace_id, id, created_by from triggers
+        where status = 'active' and next_run_at <= now()
+        order by next_run_at, id
+        limit $1`,
+      [options.limit ?? DEFAULT_TRIGGER_FIRE_BATCH],
+    );
+    return result.rows.map((row) => ({
+      workspaceId: row.workspace_id,
+      triggerId: row.id,
+      createdBy: row.created_by,
+    }));
+  } finally {
+    client.release();
+  }
+}
+
+export interface TriggerTickOptions extends FireOptions {
+  readonly limit?: number;
+  /** One Trigger's failed run — the others in the batch still run. */
+  readonly onError?: (error: unknown, target: DueTrigger) => void;
+}
+
+/** Runs the Triggers due, one after another. Returns how many were read due. */
+export async function runTriggerTick(
+  deps: TriggerFireDeps,
+  options: TriggerTickOptions = {},
+): Promise<number> {
+  const due = await claimDueTriggers(deps.pool, options);
+  for (const target of due) {
+    try {
+      publishTriggerPushes(
+        await fireDueTrigger(deps, target, options.now ? { now: options.now } : {}),
+      );
+    } catch (err) {
+      options.onError?.(err, target);
+    }
+  }
+  return due.length;
+}
+
+type GoalRunUpdatedEvent = Extract<DomainEvent, { type: 'GoalRunUpdated' }>;
+
+export interface TriggerGoalSource {
+  subscribe(
+    eventType: 'GoalRunUpdated',
+    consumer: (event: GoalRunUpdatedEvent, meta: OutboxDeliveryMeta) => Promise<void> | void,
+  ): () => void;
+}
+
+const GOAL_ENDS: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled']);
+
+/** Registers the `GoalRunUpdated` consumer — see the module comment. Returns an unsubscribe. */
+export function registerTriggerGoalConsumer(
+  dispatcher: TriggerGoalSource,
+  pool: PoolLike,
+): () => void {
+  return dispatcher.subscribe('GoalRunUpdated', async (event) => {
+    if (!GOAL_ENDS.has(event.status)) return;
+    publishTriggerPushes(await settleTriggerGoal(pool, event.workspaceId, event.goalRunId));
+  });
+}

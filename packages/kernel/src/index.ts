@@ -88,6 +88,11 @@ import {
   registerActionRequestRoutingConsumer,
   runTaskReaper,
 } from './application/task/index.js';
+import {
+  DEFAULT_TRIGGER_TIMER_INTERVAL_MS,
+  registerTriggerGoalConsumer,
+  runTriggerTick,
+} from './application/trigger/index.js';
 import { DEFAULT_DRAFT_EXPIRY_DAYS, expireDraftsOnce } from './application/worker/index.js';
 import {
   createFakeAdminProposeHandler,
@@ -557,9 +562,14 @@ export interface CreateBackgroundServicesOptions {
    *  and `DEFAULT_ACCEPTANCE_CHECK_MAX_DURATION_MS`, 15 minutes) — and their lease and backoff,
    *  for tests. */
   readonly goalAcceptanceCheckOptions?: AcceptanceCheckOptions;
-  /** Called with every goal advancer, wake-consumer, reconcile-scan, reconcile-check or
-   *  acceptance-check failure — same shape as `onTaskReaperError`. Defaults to a no-op; `main()`
-   *  passes `app.log.error`. */
+  /** C-006 TR3: how often the scheduled tasks due are run (`application/trigger/timer.ts`'s
+   *  `runTriggerTick`). Default `DEFAULT_TRIGGER_TIMER_INTERVAL_MS` (15 s — the most a run starts
+   *  late). Wired with the goal advancer, which runs the goals they start; its failures go to
+   *  `onGoalAdvancerError`. */
+  readonly triggerTimerIntervalMs?: number;
+  /** Called with every goal advancer, wake-consumer, reconcile-scan, reconcile-check,
+   *  acceptance-check or scheduled-task timer failure — same shape as `onTaskReaperError`. Defaults
+   *  to a no-op; `main()` passes `app.log.error`. */
   readonly onGoalAdvancerError?: (error: unknown) => void;
   /** S10 E3-2a: how often evaluation trials whose Task ended are scored (`application/eval`'s
    *  `runEvalTrialTick`). Default `DEFAULT_EVAL_TRIAL_INTERVAL_MS` (5 s). Wired with the task
@@ -958,7 +968,11 @@ export function createBackgroundServices(
   const onGoalFilesKeepComplete = options.onGoalFilesKeepComplete ?? (() => {});
   let goalFilesKeepTimer: NodeJS.Timeout | undefined;
   let goalFilesKeepRunning = false;
+  // C-006 TR3: the scheduled-task timer, beside the advancer; ticks do not overlap.
+  let triggerTimer: NodeJS.Timeout | undefined;
+  let triggerTimerRunning = false;
   let unsubscribeGoalWake: (() => void) | undefined;
+  let unsubscribeTriggerGoal: (() => void) | undefined;
   let taskDeps:
     | {
         pool: typeof options.pool;
@@ -982,6 +996,7 @@ export function createBackgroundServices(
     configureTaskRuntime(taskDeps);
     unsubscribeActionRequestRouting = registerActionRequestRoutingConsumer(dispatcher, taskDeps);
     unsubscribeGoalWake = registerGoalWakeConsumer(dispatcher, options.pool, onGoalAdvancerError);
+    unsubscribeTriggerGoal = registerTriggerGoalConsumer(dispatcher, options.pool);
   }
 
   return {
@@ -1112,6 +1127,18 @@ export function createBackgroundServices(
             options.goalAdvancerIntervalMs ?? DEFAULT_GOAL_ADVANCER_INTERVAL_MS,
           );
           goalAdvancerTimer.unref?.();
+          // C-006 TR3: scheduled tasks — each run in its own transaction, acting for its creator.
+          const triggerDeps = { pool: options.pool, modelCatalog: () => readModelCatalogIds() };
+          triggerTimer = setInterval(() => {
+            if (triggerTimerRunning) return;
+            triggerTimerRunning = true;
+            runTriggerTick(triggerDeps, { onError: (err) => onGoalAdvancerError(err) })
+              .catch(onGoalAdvancerError)
+              .finally(() => {
+                triggerTimerRunning = false;
+              });
+          }, options.triggerTimerIntervalMs ?? DEFAULT_TRIGGER_TIMER_INTERVAL_MS);
+          triggerTimer.unref?.();
           // Legacy 364: the cleanup sweep goes on where the previous one stopped.
           const goalCleanupCursor: GoalCleanupCursor = { after: null };
           goalReconcileTimer = setInterval(() => {
@@ -1281,6 +1308,7 @@ export function createBackgroundServices(
       unsubscribeGatekeeperAddressChanged();
       unsubscribeActionRequestRouting?.();
       unsubscribeGoalWake?.();
+      unsubscribeTriggerGoal?.();
       if (gateLivenessTimer) {
         clearInterval(gateLivenessTimer);
         gateLivenessTimer = undefined;
@@ -1304,6 +1332,10 @@ export function createBackgroundServices(
       if (goalAdvancerTimer) {
         clearInterval(goalAdvancerTimer);
         goalAdvancerTimer = undefined;
+      }
+      if (triggerTimer) {
+        clearInterval(triggerTimer);
+        triggerTimer = undefined;
       }
       if (goalReconcileTimer) {
         clearInterval(goalReconcileTimer);

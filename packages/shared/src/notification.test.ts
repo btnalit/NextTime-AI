@@ -13,6 +13,9 @@ const SAMPLES = {
   goal_failed: { data: {} },
   goal_paused: { data: { pauseReason: 'requested', held: true } },
   budget_warning: { data: { budget: 'workspace_daily_cost', percent: 80 } },
+  trigger_auto_paused: { data: { pauseReason: 'consecutive_failures' } },
+  trigger_run_skipped: { data: { skipReason: 'overlap' } },
+  trigger_run_failed: { data: { failure: 'plan_refused' } },
 } as const;
 
 function sample(kind: keyof typeof SAMPLES) {

@@ -81,7 +81,8 @@ export function _resetChatPushEventsForTests(): void {
 // CB7 (C-007): `notification.created` rides the same bus — a notification is one person's, so it is
 // principal-scoped like the three above (`application/linkage/notifications.ts` publishes it).
 // C-006 TR2: `trigger.updated` too — a scheduled task changed, pushed to its creator
-// (`application/gateway/trigger-handlers.ts`, after the change commits).
+// (`application/gateway/trigger-handlers.ts`, after the change commits). TR3: and `trigger.run` — a
+// run of one was recorded or its goal ended (`application/trigger/fire.ts`), the same way.
 export type PrincipalPushEvent = Extract<
   PlatformEvent,
   {
@@ -90,7 +91,8 @@ export type PrincipalPushEvent = Extract<
       | 'action.updated'
       | 'task.updated'
       | 'notification.created'
-      | 'trigger.updated';
+      | 'trigger.updated'
+      | 'trigger.run';
   }
 >;
 

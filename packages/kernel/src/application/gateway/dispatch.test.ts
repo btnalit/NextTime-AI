@@ -169,7 +169,8 @@ describe('dispatchCapability — decided before any transaction (unit, no DB)', 
   // caller's authorization and its params check, before any transaction. Each is named here (the
   // capability matrix's `kernel_test` reads test files for the name), and called with params its
   // schema accepts, so the 501 is the missing handler and nothing earlier. TR2's ten have handlers
-  // now (trigger-handlers.ts; tried in trigger-service.integration.test.ts).
+  // now (trigger-handlers.ts; tried in trigger-service.integration.test.ts), and TR3's
+  // `run_trigger_now` (fire.integration.test.ts).
   it('a contract-only capability answers 501 once its caller and params pass, before any transaction', async () => {
     const triggerId = randomUUID();
     const definition = {
@@ -180,7 +181,6 @@ describe('dispatchCapability — decided before any transaction (unit, no DB)', 
     // `propose_trigger` is handle-channel: a person's console session reaches it too (handoff
     // §6.8 item 6), so the same caller exercises it.
     const calls: readonly (readonly [string, Record<string, unknown>, Role?])[] = [
-      ['run_trigger_now', { triggerId }],
       ['propose_trigger', definition],
       ['confirm_trigger', { triggerId, revision: 1 }],
       ['reject_trigger', { triggerId, revision: 1 }],

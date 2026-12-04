@@ -1,7 +1,7 @@
 import type { AuditActingThrough } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { currentCorrelationId } from '../correlation/index.js';
-import { currentActingContext } from './acting-context.js';
+import { type ActingContext, currentActingContext } from './acting-context.js';
 
 /**
  * substrate/audit/writer: append-only writes to and filtered reads of `audit_records`
@@ -108,9 +108,27 @@ function withCorrelationId(payload: Record<string, unknown> | undefined): Record
 }
 
 /**
+ * `payload` plus the scheduled task and run a `trigger` acting context names (C-006 TR3, I-T9) — set
+ * over whatever the payload says, so no row written for a run can name another one.
+ */
+function withFromTrigger(
+  payload: Record<string, unknown>,
+  acting: ActingContext | undefined,
+): Record<string, unknown> {
+  if (acting?.actingThrough !== 'trigger' || acting.fromTrigger === undefined) return payload;
+  return {
+    ...payload,
+    fromTrigger: {
+      triggerId: acting.fromTrigger.triggerId,
+      triggerRunId: acting.fromTrigger.triggerRunId,
+    },
+  };
+}
+
+/**
  * Appends one AuditRecord. Throws (and, per the caller's transaction, rolls it back) on failure.
  * `acting_through` / `acting_session_id` come from the current acting context (acting-context.ts),
- * never from `record`.
+ * never from `record` — and so does a `trigger` row's `fromTrigger`.
  */
 export async function writeAudit(
   client: PoolClient,
@@ -128,7 +146,7 @@ export async function writeAudit(
       record.action,
       record.resourceType ?? null,
       record.resourceId ?? null,
-      JSON.stringify(withCorrelationId(record.payload)),
+      JSON.stringify(withFromTrigger(withCorrelationId(record.payload), acting)),
       acting?.actingThrough ?? null,
       acting?.actingSessionId ?? null,
     ],

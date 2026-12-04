@@ -15,7 +15,6 @@ import type { CapabilityName } from '@nexttime/shared';
  */
 export const CONTRACT_ONLY_CAPABILITIES: Readonly<Partial<Record<CapabilityName, string>>> = {
   // C-006 scheduled tasks (TR1 contract; docs/console-backend-followup-design-2026-12-03.md §7.2).
-  run_trigger_now: 'TR3',
   propose_trigger: 'TR3c',
   confirm_trigger: 'TR3c',
   reject_trigger: 'TR3c',

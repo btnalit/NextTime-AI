@@ -92,6 +92,7 @@ export {
   createStepAttemptTask,
   pinnedSkillsRefusal,
   previousAttemptSkillsRefusal,
+  requesterStartAuthority,
   resolveStepAuthority,
   startStepAttemptTask,
   stepTrialDrafts,
