@@ -1,7 +1,7 @@
 // Unit tests for scripts/pr-gate.mjs's checks, on fixtures (the command itself reads GitHub).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { baseMergeTester, bringsOnly, checkProblems, countsFor, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
+import { baseMergeTester, bringsOnly, checkProblems, compareCommits, countsFor, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
@@ -295,4 +295,39 @@ test('baseMergeTester: a stack records the squash of its lower layer with -s our
   const many = files(...Array.from({ length: 300 }, (_, k) => `f${k}.ts`));
   const capped = (a, b) => (a === 'sq' && b === 's' ? many : compare(a, b));
   assert.equal(baseMergeTester(capped, 'main')({ sha: 's', parents: ['q', 'sq'] }), false);
+});
+
+test('compareCommits: reads compare page by page past the 250 commits pulls/<n>/commits stops at', () => {
+  const all = Array.from({ length: 260 }, (_, k) => ({ sha: `c${k}`, parents: [{ sha: k === 0 ? 'base' : `c${k - 1}` }] }));
+  const asked = [];
+  const getJson = (path) => {
+    asked.push(path);
+    const page = Number(/[?&]page=(\d+)/.exec(path)[1]);
+    return { total_commits: 260, commits: all.slice((page - 1) * 100, page * 100) };
+  };
+  const { commits, total } = compareCommits(getJson, 'main', 'head1');
+  assert.equal(total, 260);
+  assert.deepEqual(commits.map((c) => c.sha), all.map((c) => c.sha));
+  assert.deepEqual(commits[1], { sha: 'c1', parents: ['c0'] });
+  assert.deepEqual(asked, [1, 2, 3].map((n) => `compare/main...head1?per_page=100&page=${n}`));
+  // A full last page stops on the count instead of asking for an empty one.
+  const pages = [];
+  const even = (path) => {
+    const page = Number(/[?&]page=(\d+)/.exec(path)[1]);
+    pages.push(page);
+    return { total_commits: 200, commits: all.slice((page - 1) * 100, Math.min(page * 100, 200)) };
+  };
+  assert.equal(compareCommits(even, 'main', 'h').commits.length, 200);
+  assert.deepEqual(pages, [1, 2]);
+});
+
+test('mergeChecks: a verdict is not checked against commits the gate did not read (legacy 1018)', () => {
+  // The verdict is on an early commit; 260 commits follow it on GitHub, the list read stops at 250.
+  const early = 'eeeeeee1';
+  const read = [{ sha: early, parents: ['p0'] }, ...Array.from({ length: 249 }, (_, k) => ({ sha: `m${k}`, parents: [`x${k}`, `main${k}`] }))];
+  const short = merge({ pr: pr({ commits: 260 }), commits: read, comments: [verdict('kernel', early)] });
+  assert.deepEqual(failed(short), ['reviews']);
+  assert.match(short.find((c) => c.name === 'reviews').detail, /read 250 of the pull request's 260 commits/);
+  // The same list read whole passes: every commit after the verdict merges main in.
+  assert.deepEqual(failed(merge({ pr: pr({ commits: 250 }), commits: read, comments: [verdict('kernel', early)] })), []);
 });
