@@ -33,13 +33,14 @@
 | 我的智能体 | `#/me/agent` | 自己入口智能体的模型、能力排除清单、提示词、低风险自动批准；右侧「当前生效」。所有者可在页内切到别的成员 | 全员；切换成员只有所有者 | `get_agent_profile`、`set_agent_profile`、`get_agent_policy`、`list_models`、`list_skills`、`list_worker_definitions`、`execution_readiness`、`list_principals` |
 | 我的账户 | `#/me/account` | 单列 7 张卡片：显示名、密码、界面语言、我的工作区、接 Claude Code / MCP、会话凭证、绑定 API key。API key 会话下换成「设置密码以启用密码登录」 | 全员；签发自己的 Handle 只有所有者 | `PATCH /api/auth/me`、`POST /api/auth/password`、`POST /api/auth/claim`、`POST /api/auth/bind-api-key`；`issue_handle`、`list_handles`、`revoke_handle` |
 
-### 1.3 能力、管理（原「治理」组 6 项加 1 个外链，作用于当前工作区：能力目录与评测在「能力」，其余在「管理」，Explorer 外链排在「工作」末尾）
+### 1.3 能力、管理（原「治理」组 6 项加 1 个外链，作用于当前工作区：能力目录、能力包与评测在「能力」，其余在「管理」，Explorer 外链排在「工作」末尾）
 
 | 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
 | --- | --- | --- | --- | --- |
 | 成员与授权 | `#/govern/members` | 成员列表；按登录名加人、建服务凭证、改角色、轮换 API key、停用；服务账号的会话凭证 | 读：运维及以上；写：所有者 | `list_principals`、`add_member`、`create_principal`、`set_principal_role`、`rotate_api_key`、`disable_principal`、`issue_service_handle`、`list_handles`、`revoke_handle`、`lookup_users` |
 | 系统与授权 | `#/govern/systems`、`#/govern/systems/<门 id>`，参数 `complete`、`credential`；旧地址 `#/govern/access` 同页 | 每个已接入系统一张卡：健康、Operation、谁能用；「接入一个系统」向导；连接申请；待启用的平台实例；录入我的凭证；自接门的密钥轮换与换地址 | 页面全员可开；授权、接入、看连接申请队列：所有者；提申请、录入自己的凭证：成员及以上 | `execution_readiness`、`list_gatekeepers`、`get_gatekeeper`、`list_grants`、`grant_capability`、`revoke_capability`、`list_connection_requests`、`request_connection`、`cancel_connection_request`、`create_connection`、`list_available_gate_instances`、`enable_gate_instance`、`request_gate_instance_enable`、`mint_connection_secret`、`rotate_connection_secret`、`issue_gate_credential_token`、`propose_gate_address_change` |
-| 能力目录 | `#/govern/catalog/<标签>[/<条目>]` | 7 个标签，见 1.5 | 读：全员；提议与发布：构建者及以上；装能力包、审管理员提案：所有者 | 见 1.5 |
+| 能力目录 | `#/govern/catalog/<标签>[/<条目>]` | 4 个标签，四类定义：Operation、Worker、Skill、流程，见 1.5 | 读：全员；提议与发布：构建者及以上 | 见 1.5 |
+| 能力包 | `#/govern/catalog/packs[/<包名>]`、`#/govern/catalog/changes[/<记录 id>]`（第 4b 批之前是能力目录的两个标签，地址不变） | 2 个标签：可安装、安装历史，见 1.5 | 读：全员；安装、升级、撤销：所有者 | 见 1.5 |
 | 评测 | `#/govern/evaluation/<suites\|drafts>[/<id>]` | 用例集与用例、试跑、月度评测预算、草稿评测、评测封存暂停的解除 | 读：所有人类角色；写：构建者及以上；解除封存：所有者 | `list_eval_suites`、`get_eval_suite`、`create_eval_suite`、`add_eval_case`、`edit_eval_case`、`start_eval_case_trial`、`get_eval_budget`、`list_draft_evaluations`、`start_draft_evaluation`、`list_eval_seal_holds`、`release_eval_seal_hold` |
 | 模型与配额 | `#/govern/models` | 可用模型（只读）、工作区的智能体策略上限、配额、审批策略 | 模型：全员；配额与策略读：运维及以上；写：所有者 | `list_models`、`get_agent_policy`、`set_agent_policy`、`list_quotas`、`set_quota`、`list_policies`、`set_policy` |
 | 审计 | `#/govern/audit`（参数 `nodeId`、`resourceType`、`resourceId`、`actionRequestId`） | 溯源、审批上下文、重建、审计流与导出 | 审计员、所有者；溯源全员可读 | `audit_query`、`explain`、`export_prov`、`reconstruct`、`get_action` |
@@ -68,12 +69,12 @@
 | 页面 | 标签 | 地址片段 | 主要接口 |
 | --- | --- | --- | --- |
 | 能力目录 | Operation | `operations` | `list_operations`、`publish_operation`、`deprecate_operation`、`update_operation_description` |
+| 能力目录 | Worker | `workers` | `list_worker_definitions`、`propose_worker_definition`、`publish_worker_definition`、`get_combination_candidates`、`propose_entry_template_upgrade` |
 | 能力目录 | Skill | `skills` | `list_skills`、`propose_skill`、`publish_skill`、`deprecate_skill`、`reject_draft` |
 | 能力目录 | 流程 | `procedures` | `list_procedures`、`propose_procedure`、`publish_procedure`、`deprecate_procedure` |
-| 能力目录 | Worker | `workers` | `list_worker_definitions`、`propose_worker_definition`、`publish_worker_definition`、`get_combination_candidates`、`propose_entry_template_upgrade` |
-| 能力目录 | 能力包 | `packs`（旧名 `modules` 仍可用） | `list_packs`、`preview_pack_install`、`install_pack` |
-| 能力目录 | 管理员提案（只给所有者） | `proposals` | `list_admin_proposal_segments`、`preview_admin_proposal_segment`、`apply_admin_proposal_segment`、`reject_admin_proposal_segment` |
-| 能力目录 | 安装历史 | `changes` | `list_change_segments`、`get_change_segment`、`preview_roll_back_change_segment`、`roll_back_change_segment` |
+| 能力包 | 可安装 | `packs`（旧名 `modules` 仍可用） | `list_packs`、`preview_pack_install`、`install_pack` |
+| 能力包 | 安装历史 | `changes` | `list_change_segments`、`get_change_segment`、`preview_roll_back_change_segment`、`roll_back_change_segment`、`verify_change_segment` |
+| 待我审批 | 管理员提案（只给所有者；旧地址 `#/govern/catalog/proposals[/<段 id>]` 替换到这里） | `?tab=proposals[&item=<段 id>]` | `list_admin_proposal_segments`、`preview_admin_proposal_segment`、`apply_admin_proposal_segment`、`reject_admin_proposal_segment` |
 | 评测 | 用例集、草稿评测 | `suites`、`drafts` | 见 1.3 |
 | 集成 | 连接器、门实例、自己接入的门、外部运行时 | `?tab=connectors\|instances\|self\|runtimes` | 见 1.4 |
 | 管理员提案（平台） | 提案、平台变更记录 | 路径段 `records` | 见 1.4 |

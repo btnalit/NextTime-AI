@@ -21,7 +21,7 @@ import {
  *
  * 步骤:
  *   1. 平台管理员建一个试验工作区、选一个常规工作区 A 为目标，让管理员智能体提一份管理员提案（⑨ 的
- *      CI 标记：A 一个新 Skill，平台一个门宿主实例），在平台面应用平台部分；A 的所有者在「能力目录 →
+ *      CI 标记：A 一个新 Skill，平台一个门宿主实例），在平台面应用平台部分；A 的所有者在「待我审批 →
  *      管理员提案」应用 A 的部分（应用即核验一次）。
  *   2. 平台管理员在「平台 → 管理员提案」这份提案的 A 部分「导出成能力包…」，写简介、导出、下载 tar
  *      （`export_admin_proposal_pack`，包名是提案的来源名，版本 1）。
@@ -40,7 +40,7 @@ import {
  *     重名等）由 ExportPack 的组件测试和内核集成测试覆盖。
  *   - 无权限: 跳过——非所有者只看到「安装和升级能力包由工作区所有者操作」，由 PacksTab 的组件测试
  *     覆盖；平台面看不到工作区部分的内容，由 ⑨ 覆盖。
- *   - 窄屏: 跳过——`00-gates/` 的截图门槛在 768 宽度下截过「能力目录」。
+ *   - 窄屏: 跳过——`00-gates/` 的截图门槛在 768 宽度下截过「能力包」。
  * 成功判据:
  *   - 导出的 tar 能被维护者按 runbook 原样解进去，内核当场读到（不重启），`list_packs` 里它是
  *     `source: extra`。
@@ -110,10 +110,10 @@ async function freshOwner(page: Page) {
   return { workspaceName: fresh.workspaceName, login: fresh.ownerLogin, password };
 }
 
-/** 「能力目录 → 能力包」, this pack selected. */
+/** 「能力包」 (its own nav item since batch 4b; 可安装 is its first tab), this pack selected. */
 async function openPack(page: Page) {
-  await goToByLabel(page, '能力目录');
-  await page.getByRole('tab', { name: /^能力包/ }).click();
+  await goToByLabel(page, '能力包');
+  await expect(page.getByTestId('packs-tab-packs')).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('listitem').filter({ hasText: PACK }).click();
   const detail = page.getByTestId('catalog-pack-detail');
   await expect(detail.getByTestId('catalog-pack-title')).toHaveText(PACK, { timeout: 15_000 });
@@ -221,8 +221,11 @@ test.describe('Journey ⑭: 能力包的一生：导出、放进部署、审阅�
 
     // --- A 的所有者应用 A 的部分 -------------------------------------------------------------------
     await signInAs(page, ownerA);
-    await goToByLabel(page, '能力目录');
-    await page.getByRole('tab', { name: /^管理员提案/ }).click();
+    await goToByLabel(page, '待我审批');
+    await page
+      .getByRole('tablist', { name: '审批中心' })
+      .getByRole('tab', { name: /^管理员提案/ })
+      .click();
     await page.getByRole('button', { name: new RegExp(title) }).click();
     const part = page.getByTestId('catalog-proposal-detail');
     const items = part.getByTestId('catalog-proposal-items');

@@ -66,12 +66,13 @@ import { MarkdownPreview } from './MarkdownPreview.js';
 import { InstallPack, nothingToInstall } from './PacksTab.js';
 
 /**
- * components/catalog/AdminProposalsTab: 能力目录 · 管理员提案 (`#/govern/catalog/proposals`, S11
- * AA4a; plan §3.1–§3.3, §5.4). A platform administrator's 管理员智能体 tries a change out in a
+ * components/catalog/AdminProposalsTab: 审批中心 · 管理员提案 (`#/work/approvals?tab=proposals`, S11
+ * AA4a; plan §3.1–§3.3, §5.4 — 能力目录's tab until console redesign batch 4b; the old
+ * `#/govern/catalog/proposals[/<id>]` address still opens it, `routes.tsx`). A platform administrator's 管理员智能体 tries a change out in a
  * trial workspace and proposes it as an **管理员提案**; the part of it for this workspace (its
  * workspace segment, the 工作区部分) arrives here, and only this workspace's owner reads, applies or
  * rejects it (F10-2: every capability below is `minRole: owner`, so the tab is offered to owners
- * alone — `CatalogPage`).
+ * alone — `ApprovalQueuePage`).
  *
  * The list is `list_admin_proposal_segments` (待确认 by default). A segment still awaiting a
  * decision is reviewed in its detail: `preview_admin_proposal_segment` dry-runs it here — what each
@@ -89,7 +90,7 @@ import { InstallPack, nothingToInstall } from './PacksTab.js';
 
 export interface AdminProposalsTabProps {
   readonly http: CapabilityCaller;
-  /** The selected segment's id (`#/govern/catalog/proposals/<id>`). */
+  /** The selected segment's id (`#/work/approvals?tab=proposals&item=<id>`). */
   readonly itemId: string | undefined;
   readonly onSelectItem: (itemId: string | null) => void;
   /** `session.user?.platformRole === 'admin'`: a system the platform has to offer first says so

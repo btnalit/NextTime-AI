@@ -30,6 +30,8 @@ export const NAV_LABELS = [
   '成员与授权',
   '系统与授权',
   '能力目录',
+  // Batch 4b: 能力包 is its own item (it was a tab of 能力目录).
+  '能力包',
   '评测',
   '模型与配额',
   '审计',

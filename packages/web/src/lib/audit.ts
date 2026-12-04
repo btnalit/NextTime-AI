@@ -439,7 +439,7 @@ function resourceRoute(
 ): string | undefined {
   if (!resourceId) return undefined;
   switch (resourceType) {
-    // S11 P1-B: an install record opens in 能力目录 · 安装历史; one of its changes opens the record
+    // S11 P1-B: an install record opens in 能力包 · 安装历史; one of its changes opens the record
     // it belongs to (the row's payload names it).
     case 'change_segment':
       return hrefs.catalog('changes', resourceId);
