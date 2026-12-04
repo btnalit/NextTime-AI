@@ -331,3 +331,25 @@ test('mergeChecks: a verdict is not checked against commits the gate did not rea
   // The same list read whole passes: every commit after the verdict merges main in.
   assert.deepEqual(failed(merge({ pr: pr({ commits: 250 }), commits: read, comments: [verdict('kernel', early)] })), []);
 });
+
+test('baseMergeTester: asks for each compare once, and answers a commit once, across seats (legacy 1019)', () => {
+  const files = (...names) => ({ files: names.map((filename) => ({ filename })) });
+  const table = { 'p...m': files('a.ts'), 'p...main1': files('a.ts'), 'main1...m': files('mine.ts'), 'main1...p': files('mine.ts') };
+  const asked = [];
+  const compare = (a, b) => {
+    asked.push(`${a}...${b}`);
+    return a === 'main' ? { ahead_by: 0 } : table[`${a}...${b}`];
+  };
+  const isBaseMerge = baseMergeTester(compare, 'main');
+  const commits = [{ sha: 'v', parents: ['p0'] }, { sha: 'm', parents: ['p', 'main1'] }];
+  // Three seats passed `v`: each checks the merge after it.
+  for (let seat = 0; seat < 3; seat++) assert.equal(verdictCovers('v', commits, isBaseMerge), true);
+  assert.deepEqual(asked, ['main...main1', 'p...m', 'p...main1', 'main1...m', 'main1...p']);
+  // A second merge onto the same second parent asks only what is new to it.
+  table['q...n'] = files('a.ts');
+  table['q...main1'] = files('a.ts');
+  table['main1...n'] = files('b.ts');
+  table['main1...q'] = files('b.ts');
+  assert.equal(isBaseMerge({ sha: 'n', parents: ['q', 'main1'] }), true);
+  assert.deepEqual(asked.slice(5), ['q...n', 'q...main1', 'main1...n', 'main1...q']);
+});
