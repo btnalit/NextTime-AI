@@ -1,7 +1,9 @@
-import type {
-  PlatformRoleWire,
-  PlatformSettingsWire,
-  PlatformWorkspaceWire,
+import {
+  type PlatformRoleWire,
+  type PlatformSettingsWire,
+  type PlatformWorkspaceWire,
+  TRIGGER_ACTIVE_LIMIT_CEILING,
+  TRIGGER_MIN_INTERVAL_FLOOR_MINUTES,
 } from '@nexttime/shared';
 import { type FormEvent, useState } from 'react';
 import {
@@ -36,6 +38,10 @@ export interface PlatformSettingsPageProps {
  * `envAdmins` mirrors `NEXTTIME_PLATFORM_ADMINS` and is read-only — it is shown so the users page's
  * "cannot be disabled or demoted" refusals have a visible cause.
  *
+ * C-006 (TR2b): 定时任务 is the platform switch for scheduled tasks and its two limits — off unless an
+ * administrator turns it on; the kernel reads it before a Trigger is made active and at every
+ * tick (`docs/console-backend-followup-design-2026-12-03.md` 5.8 「平台开关」, 5.13).
+ *
  * The save is a **partial** update: only the fields the reader actually changed are sent, so two
  * administrators editing different fields do not overwrite each other (`update_platform_settings`
  * leaves omitted fields untouched and bumps `version`). The form is re-seeded by remounting it on
@@ -52,8 +58,8 @@ export function PlatformSettingsPage({ http }: PlatformSettingsPageProps) {
         breadcrumb={breadcrumbFor('platformSettings', t)}
         title={t('平台设置', 'Platform settings')}
         description={t(
-          '站点名、公告、默认值，以及这个平台的密码策略。',
-          'Site name, announcement, defaults, and password policy for this platform.',
+          '站点名、公告、默认值、定时任务，以及这个平台的密码策略。',
+          'Site name, announcement, defaults, scheduled tasks, and password policy for this platform.',
         )}
       />
 
@@ -102,9 +108,12 @@ type EditableKey =
   | 'defaultDailyCallLimit'
   | 'defaultMonthlyTokenBudget'
   | 'defaultPlatformRole'
-  | 'passwordMinLength';
+  | 'passwordMinLength'
+  | 'triggerMinIntervalMinutes'
+  | 'triggerActiveLimitPerPerson';
 
-/** Every field is edited as a string; `''` means "not set" for the nullable ones. */
+/** Every field is edited as a string; `''` means "not set" for the nullable ones. The one boolean,
+ *  `triggersEnabled`, is its own state in the form. */
 type FormValues = Readonly<Record<EditableKey, string>>;
 
 function toFormValues(settings: PlatformSettingsWire): FormValues {
@@ -119,8 +128,14 @@ function toFormValues(settings: PlatformSettingsWire): FormValues {
       settings.defaultMonthlyTokenBudget === null ? '' : String(settings.defaultMonthlyTokenBudget),
     defaultPlatformRole: settings.defaultPlatformRole,
     passwordMinLength: String(settings.passwordMinLength),
+    triggerMinIntervalMinutes: String(settings.triggerMinIntervalMinutes),
+    triggerActiveLimitPerPerson: String(settings.triggerActiveLimitPerPerson),
   };
 }
+
+/** The two scheduled-task limits' bounds — `update_platform_settings`' own (`capabilities.ts`). */
+const TRIGGER_INTERVAL_MAX_MINUTES = 1440;
+const TRIGGER_ACTIVE_LIMIT_FLOOR = 1;
 
 /** Every workspace, whatever its status — a currently-set (possibly disabled) default is still
  *  shown by name. Module-level so the params object is stable across renders. */
@@ -141,6 +156,15 @@ function nullableCount(raw: string): number | null | undefined {
   return value;
 }
 
+/** An integer within `[min, max]` → that number, anything else (empty included) → `undefined`. */
+function boundedCount(raw: string, min: number, max: number): number | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === '') return undefined;
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < min || value > max) return undefined;
+  return value;
+}
+
 function PlatformSettingsForm({
   http,
   initial,
@@ -152,6 +176,7 @@ function PlatformSettingsForm({
 }) {
   const t = useT();
   const [values, setValues] = useState<FormValues>(() => toFormValues(initial));
+  const [triggersEnabled, setTriggersEnabled] = useState(initial.triggersEnabled);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
   const [nothingToSave, setNothingToSave] = useState(false);
@@ -185,11 +210,25 @@ function PlatformSettingsForm({
   const passwordMinLengthValid =
     Number.isInteger(passwordMinLength) && passwordMinLength >= 8 && passwordMinLength <= 128;
   const siteNameValid = values.siteName.trim().length > 0;
+  const triggerInterval = boundedCount(
+    values.triggerMinIntervalMinutes,
+    TRIGGER_MIN_INTERVAL_FLOOR_MINUTES,
+    TRIGGER_INTERVAL_MAX_MINUTES,
+  );
+  const triggerLimit = boundedCount(
+    values.triggerActiveLimitPerPerson,
+    TRIGGER_ACTIVE_LIMIT_FLOOR,
+    TRIGGER_ACTIVE_LIMIT_CEILING,
+  );
+  const intervalRange = `${TRIGGER_MIN_INTERVAL_FLOOR_MINUTES}–${TRIGGER_INTERVAL_MAX_MINUTES}`;
+  const limitRange = `${TRIGGER_ACTIVE_LIMIT_FLOOR}–${TRIGGER_ACTIVE_LIMIT_CEILING}`;
   const valid =
     siteNameValid &&
     passwordMinLengthValid &&
     dailyLimit !== undefined &&
-    monthlyBudget !== undefined;
+    monthlyBudget !== undefined &&
+    triggerInterval !== undefined &&
+    triggerLimit !== undefined;
   // DoD item 4: a disabled 保存 says which field still needs fixing (the field labels' own words).
   const missing = [
     siteNameValid ? null : t('填写站点名', 'enter a site name'),
@@ -198,6 +237,15 @@ function PlatformSettingsForm({
       ? null
       : t('改正默认每月 token 预算', 'fix the default monthly token budget'),
     passwordMinLengthValid ? null : t('密码最短长度填 8–128', 'set the password minimum to 8–128'),
+    triggerInterval !== undefined
+      ? null
+      : t(
+          `定时任务的最短间隔填 ${intervalRange}`,
+          `set the scheduled-task interval to ${intervalRange}`,
+        ),
+    triggerLimit !== undefined
+      ? null
+      : t(`每人生效的定时任务数填 ${limitRange}`, `set the per-person limit to ${limitRange}`),
   ].filter((item): item is string => item !== null);
 
   /** Only the keys whose value actually differs from the loaded row — `update_platform_settings`
@@ -220,6 +268,13 @@ function PlatformSettingsForm({
     }
     if (passwordMinLength !== initial.passwordMinLength) {
       patch.passwordMinLength = passwordMinLength;
+    }
+    if (triggersEnabled !== initial.triggersEnabled) patch.triggersEnabled = triggersEnabled;
+    if (triggerInterval !== initial.triggerMinIntervalMinutes) {
+      patch.triggerMinIntervalMinutes = triggerInterval;
+    }
+    if (triggerLimit !== initial.triggerActiveLimitPerPerson) {
+      patch.triggerActiveLimitPerPerson = triggerLimit;
     }
     return patch;
   }
@@ -463,6 +518,90 @@ function PlatformSettingsForm({
                 onChange={(event) => set('passwordMinLength', event.target.value)}
                 disabled={submitting}
                 invalid={!passwordMinLengthValid}
+                inputMode="numeric"
+                mono
+              />
+            </Field>
+          </div>
+        </FormCardSection>
+
+        <FormCardSection title={t('定时任务', 'Scheduled tasks')}>
+          <div className="stack" data-testid="platform-settings-triggers">
+            <div className="stack-s">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  id="ps-triggers-enabled"
+                  checked={triggersEnabled}
+                  onChange={(event) => {
+                    setTriggersEnabled(event.currentTarget.checked);
+                    setNothingToSave(false);
+                  }}
+                  disabled={submitting}
+                  aria-describedby="ps-triggers-enabled-hint"
+                  data-testid="platform-settings-triggers-enabled"
+                />
+                <span>{t('允许定时任务', 'Allow scheduled tasks')}</span>
+              </label>
+              <p id="ps-triggers-enabled-hint" className="field-hint">
+                {t(
+                  '默认关。关着时，定时任务不能生效，已生效的到点也不运行；关上不改变任何定时任务的状态。',
+                  'Off by default. While off, no scheduled task can be made active and none runs at its time; turning it off changes no task’s state.',
+                )}
+              </p>
+              {triggersEnabled && !initial.triggersEnabled ? (
+                <Notice tone="warn" testId="platform-settings-triggers-turning-on">
+                  {t(
+                    '保存后，每个生效中的定时任务到点就以创建人的名义发起目标。关着期间错过的时刻只记为错过，每个定时任务最多补跑一次。',
+                    'Once saved, every active scheduled task starts its goal, in its creator’s name, when its time comes. Times missed while it was off are recorded as missed; each task catches up at most once.',
+                  )}
+                </Notice>
+              ) : null}
+            </div>
+
+            <Field
+              id="ps-trigger-min-interval"
+              label={t('两次运行的最短间隔（分钟）', 'Shortest interval between runs (minutes)')}
+              hint={t(
+                `${intervalRange}，默认 15。比这更密的调度建不了也改不成；只约束之后生效或改动的定时任务，已生效的照旧。`,
+                `${intervalRange}, 15 by default. A schedule that runs more often is refused; applies to tasks made active or changed afterwards, not to those already active.`,
+              )}
+              error={
+                triggerInterval === undefined
+                  ? t(`必须是 ${intervalRange} 的整数`, `Must be an integer ${intervalRange}`)
+                  : null
+              }
+            >
+              <Input
+                id="ps-trigger-min-interval"
+                value={values.triggerMinIntervalMinutes}
+                onChange={(event) => set('triggerMinIntervalMinutes', event.target.value)}
+                disabled={submitting}
+                invalid={triggerInterval === undefined}
+                inputMode="numeric"
+                mono
+              />
+            </Field>
+
+            <Field
+              id="ps-trigger-active-limit"
+              label={t('每人同时生效的定时任务数', 'Active scheduled tasks per person')}
+              hint={t(
+                `${limitRange}，默认 5。暂停中的不算；只约束之后生效的，已生效的照旧。`,
+                `${limitRange}, 5 by default. Paused ones do not count; applies to tasks made active afterwards, not to those already active.`,
+              )}
+              error={
+                triggerLimit === undefined
+                  ? t(`必须是 ${limitRange} 的整数`, `Must be an integer ${limitRange}`)
+                  : null
+              }
+            >
+              <Input
+                id="ps-trigger-active-limit"
+                value={values.triggerActiveLimitPerPerson}
+                onChange={(event) => set('triggerActiveLimitPerPerson', event.target.value)}
+                disabled={submitting}
+                invalid={triggerLimit === undefined}
                 inputMode="numeric"
                 mono
               />
