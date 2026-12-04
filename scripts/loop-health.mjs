@@ -12,7 +12,8 @@
 //   node scripts/loop-health.mjs --topics [--now <ISO time>]
 //
 //   --github          also list open pull requests that went quiet, the console lane's ready pull
-//                     requests still waiting for a seat only the owner holds (dev-loop §2.1), the
+//                     requests still waiting for a seat only the owner holds (dev-loop §2.1; while
+//                     loop.json pauses the lane, only which of its PRs are still open), the
 //                     console lane's merged pull requests that went in without those seats, and
 //                     topic words of optional review suggestions that came up on a second pull
 //                     request without being registered (needs `gh`)
@@ -319,6 +320,19 @@ export function assess(input) {
   if (input.laneWaitsUnread) {
     add('lane-seats', 'no-sample', '协调线程', '读不到控制台车道 PR 的文件或评论（GitHub 调用失败），等主线席位的 PR 这次没查');
   }
+  if (input.lanePaused !== undefined) {
+    const { since, pulls } = input.lanePaused;
+    const list = (draft) => pulls.filter((p) => p.draft === draft).map((p) => `#${p.number}`).join(' ') || '无';
+    add(
+      'lane-paused',
+      pulls.length > 0 ? 'watch' : 'ok',
+      '协调线程',
+      pulls.length > 0
+        ? `控制台车道暂停（自 ${since}），协作者账户还开着 ${pulls.length} 个 PR，由主线车道接手：ready ${list(false)}；draft ${list(true)}`
+        : `控制台车道暂停（自 ${since}），协作者账户没有开着的 PR`,
+      pulls.length > 0 ? '接手的作者线程自己找席位、按栈的顺序合；巡检不逐个派（dev-loop §2.1 车道暂停）' : '',
+    );
+  }
   // GitHub does not run pr-gate: a merge without it is found here, afterwards (dev-loop §2.1).
   if (input.laneMerged !== undefined) {
     for (const pr of input.laneMerged.missing) {
@@ -509,39 +523,55 @@ function collect(args) {
     } catch {
       input.pullsUnread = true;
     }
-    // The console lane's ready PRs (author not the owner, not a bot): which owner-held seats they
-    // still wait for. Three requests per such PR. The map is the PR's base branch's, read from
-    // GitHub as pr-gate does: a PR that widens delegableSeats does not get to apply it to itself.
-    try {
-      const slug = repoSlug();
-      const maps = new Map();
-      const mapOf = (ref) => {
-        if (!maps.has(ref)) {
-          const file = ghJson(`repos/${slug}/contents/${REVIEW_MAP}?ref=${encodeURIComponent(ref)}`);
-          maps.set(ref, JSON.parse(Buffer.from(file.content, 'base64').toString('utf8')));
-        }
-        return maps.get(ref);
-      };
-      input.laneWaits = (open ?? [])
-        .filter((p) => !p.draft && ['MEMBER', 'COLLABORATOR'].includes(p.author_association))
-        .map((p) => {
-          const map = mapOf(p.base.ref);
-          const delegable = map.delegableSeats ?? [];
-          const comments = trustedBodies([
-            ...ghPages(`repos/${slug}/issues/${p.number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
-            ...ghPages(`repos/${slug}/pulls/${p.number}/reviews`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
-          ]);
-          const seats = ownerSeatsWaiting({
-            seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,
-            comments,
-            delegable,
-            covers: (head) => p.head.sha.startsWith(head),
-          });
-          return { number: p.number, title: p.title, head: p.head.sha, seats };
-        })
-        .filter((p) => p.seats.length > 0);
-    } catch {
-      input.laneWaitsUnread = true;
+    // While the console lane is paused (loop.json `lanes.console`, dev-loop §2.1) the main lane has
+    // taken over the collaborator's open PRs and their authors route the seats themselves, so the
+    // patrol only counts them instead of sending each one to the seats. Unread pulls are already
+    // the `pulls` no-sample finding.
+    if (cfg.lanes?.console?.state === 'paused') {
+      if (open !== undefined) {
+        input.lanePaused = {
+          since: cfg.lanes.console.since,
+          pulls: open
+            .filter((p) => ['MEMBER', 'COLLABORATOR'].includes(p.author_association))
+            .map((p) => ({ number: p.number, draft: p.draft }))
+            .sort((a, b) => a.number - b.number),
+        };
+      }
+    } else {
+      // The console lane's ready PRs (author not the owner, not a bot): which owner-held seats they
+      // still wait for. Three requests per such PR. The map is the PR's base branch's, read from
+      // GitHub as pr-gate does: a PR that widens delegableSeats does not get to apply it to itself.
+      try {
+        const slug = repoSlug();
+        const maps = new Map();
+        const mapOf = (ref) => {
+          if (!maps.has(ref)) {
+            const file = ghJson(`repos/${slug}/contents/${REVIEW_MAP}?ref=${encodeURIComponent(ref)}`);
+            maps.set(ref, JSON.parse(Buffer.from(file.content, 'base64').toString('utf8')));
+          }
+          return maps.get(ref);
+        };
+        input.laneWaits = (open ?? [])
+          .filter((p) => !p.draft && ['MEMBER', 'COLLABORATOR'].includes(p.author_association))
+          .map((p) => {
+            const map = mapOf(p.base.ref);
+            const delegable = map.delegableSeats ?? [];
+            const comments = trustedBodies([
+              ...ghPages(`repos/${slug}/issues/${p.number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
+              ...ghPages(`repos/${slug}/pulls/${p.number}/reviews`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
+            ]);
+            const seats = ownerSeatsWaiting({
+              seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,
+              comments,
+              delegable,
+              covers: (head) => p.head.sha.startsWith(head),
+            });
+            return { number: p.number, title: p.title, head: p.head.sha, seats };
+          })
+          .filter((p) => p.seats.length > 0);
+      } catch {
+        input.laneWaitsUnread = true;
+      }
     }
     // The console lane's PRs merged in the last cadence.laneMergeAuditDays days: did every owner-held
     // seat pass the merged head (or a commit before it that only merges of the base follow)?
