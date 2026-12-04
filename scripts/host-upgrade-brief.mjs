@@ -7,6 +7,8 @@
 //   - the release.md §3 sections to read: every `### 3.N` heading the target tag has and the
 //     starting tag does not, with gaps in the numbering called out, and which of them name a
 //     step only the maintainer does;
+//   - for each section whose host-step line names host configuration (「主机配置依赖：<变量名>」),
+//     a read-only check of that variable on the host before the window;
 //   - whether compose, .env.example, scripts/apply-release.sh or deploy/ changed;
 //   - the staging rehearsal of this exact path (`--staging-run <id>`): checked on GitHub to be
 //     green and to be this from -> to, or the command that dispatches it.
@@ -39,22 +41,28 @@ const WINDOW_PATHS = ['docker-compose.yml', '.env.example', 'scripts/apply-relea
 
 /**
  * Sorts the sections of an upgrade by their host-step line: `{ none, steps: { 窗口前: […], … },
- * maintainer, untagged, screened, prechecks }`. `untagged` have no line (older sections); of those,
+ * maintainer, configDeps, untagged, screened, prechecks }`. `configDeps` name host configuration
+ * (a section in it is not in `none`, since what it does depends on the host's value); `untagged`
+ * have no line (older sections); of those,
  * `screened` mention the maintainer or the console and `prechecks` mention a check before the
  * upgrade, a host action or psql — rough screens, not a classification.
  */
 export function sortSections(list) {
-  const out = { none: [], steps: { 窗口前: [], 窗口内: [], 应用后: [] }, maintainer: [], untagged: [], screened: [], prechecks: [] };
+  const out = { none: [], steps: { 窗口前: [], 窗口内: [], 应用后: [] }, maintainer: [], configDeps: [], untagged: [], screened: [], prechecks: [] };
   for (const s of list) {
     const tag = hostStepTag(s.body);
     if (!tag) {
       out.untagged.push(s);
       if (MAINTAINER_WORDS.test(s.body)) out.screened.push(s);
       if (PRECHECK_WORDS.test(s.body)) out.prechecks.push(s);
-    } else if (tag.host.includes('无')) out.none.push(s);
-    else {
-      for (const h of tag.host) out.steps[h].push(s);
-      if (tag.maintainer) out.maintainer.push(s);
+    } else {
+      if (tag.configDeps.length > 0) out.configDeps.push({ ...s, vars: tag.configDeps });
+      if (tag.host.includes('无')) {
+        if (tag.configDeps.length === 0) out.none.push(s);
+      } else {
+        for (const h of tag.host) out.steps[h].push(s);
+        if (tag.maintainer) out.maintainer.push(s);
+      }
     }
   }
   return out;
@@ -132,6 +140,20 @@ export function renderBrief(d) {
     if (sorted.none.length > 0) add(`- ${sorted.none.length} 节写明**没有主机步骤**：${refs(sorted.none)}。`);
     for (const [when, list] of Object.entries(sorted.steps)) {
       if (list.length > 0) add(`- **${when}**要做的 ${list.length} 节：`, ...names(list));
+    }
+    if (sorted.configDeps.length > 0) {
+      add(
+        `- ${sorted.configDeps.length} 节的影响**取决于主机自己的配置**，窗口前逐条只读核对。看每个用到这个变量的容器实际生效的值，项目 compose 之外自己接入的门也算；只读出这一个变量，不整份打印 env，也不跑 \`docker compose config\`（会把 \`secrets/*.env\` 的值带进会话）：`,
+        '',
+        '  ```',
+        `  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' <容器> | grep '^<变量名>='`,
+        '  ```',
+        '',
+        '  变量是密钥类的，把 `grep` 换成 `grep -c`，只看设没设。',
+        ...sorted.configDeps.map(
+          (s) => `  - §3.${s.n}：${s.vars.map((v) => `\`${v}\``).join('、')} 在哪个容器上都没设或为空就跳过；有值的按 §3.${s.n} 逐条核对，有要补的报给维护者决定，补好再升级。`,
+        ),
+      );
     }
     if (sorted.maintainer.length > 0) {
       add(`- 其中 ${sorted.maintainer.length} 节要**维护者本人**在场或决定，下发前先告诉他：${refs(sorted.maintainer)}。`);

@@ -11,9 +11,11 @@
 //                                [--github] [--memory-index <file>] [--project-files <dir>]
 //   node scripts/loop-health.mjs --topics [--now <ISO time>]
 //
-//   --github          also list open pull requests that went quiet, and topic words of optional
-//                     review suggestions that came up on a second pull request without being
-//                     registered (needs `gh`)
+//   --github          also list open pull requests that went quiet, the console lane's ready pull
+//                     requests still waiting for a seat only the owner holds (dev-loop §2.1), the
+//                     console lane's merged pull requests that went in without those seats, and
+//                     topic words of optional review suggestions that came up on a second pull
+//                     request without being registered (needs `gh`)
 //   --topics          only list the topic words in use: those in recent PR comments and those a
 //                     ledger row already carries, so a reviewer reuses a word instead of coining one
 //   --memory-index    also check the project memory index against its 12 KB limit
@@ -41,6 +43,8 @@ import {
   rowState,
   rowTier,
 } from './guards/loop-ledger.mjs';
+import { baseMergeTester, countsFor, latestVerdicts, trustedBodies, verdictCovers } from './pr-gate.mjs';
+import { REVIEW_MAP, prLabels, pullFiles, route } from './review-route.mjs';
 
 const DAY = 86_400_000;
 const MEMORY_INDEX_LIMIT = 12 * 1024;
@@ -150,6 +154,22 @@ export function releasesAhead(tags, hostVersion) {
   return tags
     .filter((t) => compareVersions(t.name, hostVersion) > 0)
     .sort((a, b) => compareVersions(a.name, b.name));
+}
+
+/**
+ * The seats a pull request by someone other than the owner lacks from the owner's lane: each seat
+ * its route requires that is not in `delegableSeats` and whose latest counted verdict is not a
+ * `pass` that `covers(verdictHead)` the head. `comments` are trustedBodies' entries. For an open
+ * PR the patrol passes a head-prefix test (pr-gate is the exact check; this only says whom to send
+ * the link to); for a merged one, pr-gate's own verdictCovers.
+ */
+export function ownerSeatsWaiting({ seats, comments, delegable, covers }) {
+  const verdicts = latestVerdicts(comments, (seat, entry) => countsFor(seat, entry, delegable));
+  return seats.filter((seat) => {
+    if (delegable.includes(seat)) return false;
+    const v = verdicts.get(seat);
+    return !(v && v.verdict === 'pass' && covers(v.head));
+  });
 }
 
 /**
@@ -287,6 +307,44 @@ export function assess(input) {
       '问作者线程卡在哪一步；等评审的直接找对应席位',
     );
   }
+  for (const pr of input.laneWaits ?? []) {
+    add(
+      `lane-seat:${pr.number}`,
+      'act',
+      '协调线程',
+      `控制台车道的 #${pr.number} 已转 ready，等主线车道的席位：${pr.seats.join('、')}（head ${pr.head.slice(0, 8)}）：${pr.title}`,
+      '把 PR 链接和 head 发给这些席位的线程（dev-loop §2.1）',
+    );
+  }
+  if (input.laneWaitsUnread) {
+    add('lane-seats', 'no-sample', '协调线程', '读不到控制台车道 PR 的文件或评论（GitHub 调用失败），等主线席位的 PR 这次没查');
+  }
+  // GitHub does not run pr-gate: a merge without it is found here, afterwards (dev-loop §2.1).
+  if (input.laneMerged !== undefined) {
+    for (const pr of input.laneMerged.missing) {
+      add(
+        `lane-merged:${pr.number}`,
+        'act',
+        '协调线程',
+        `控制台车道合入的 #${pr.number} 缺主线车道席位的裁定：${pr.seats.join('、')}（合入的 head ${pr.head.slice(0, 8)}）：${pr.title}`,
+        '请这些席位事后评审合入的 head，在 PR 上给裁定行；有问题按 §4 登记并开修复 PR（dev-loop §2.1）',
+      );
+    }
+    if (input.laneMerged.missing.length === 0) {
+      const { days, audited } = input.laneMerged;
+      add(
+        'lane-merged',
+        'ok',
+        '协调线程',
+        audited === 0
+          ? `近 ${days} 天控制台车道没有合入的 PR`
+          : `近 ${days} 天控制台车道合入 ${audited} 个 PR，都有主线车道席位的裁定`,
+      );
+    }
+  }
+  if (input.laneMergedUnread) {
+    add('lane-merged', 'no-sample', '协调线程', '读不到控制台车道合入的 PR（GitHub 调用失败），合入后的裁定这次没查');
+  }
   if (input.pullsUnread) {
     add('pulls', 'no-sample', '协调线程', '读不到开着的 PR（GitHub 调用失败），沉寂的 PR 这次没查');
   }
@@ -354,6 +412,15 @@ const flag = (args, name) => {
 const repoSlug = () =>
   process.env.GITHUB_REPOSITORY ?? /github\.com[:/]([^/]+\/[^/.\s]+)/.exec(git(['remote', 'get-url', 'origin']) ?? '')?.[1];
 const ghJson = (endpoint) => JSON.parse(execFileSync('gh', ['api', endpoint], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
+/** Every page of a GitHub listing (per_page=100). */
+function ghPages(endpoint) {
+  const all = [];
+  for (let page = 1; ; page++) {
+    const batch = ghJson(`${endpoint}${endpoint.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
+    all.push(...batch);
+    if (batch.length < 100) return all;
+  }
+}
 
 /**
  * Comments written on pull requests since `since`: conversation comments and inline review
@@ -433,12 +500,97 @@ function collect(args) {
 
   if (args.includes('--github')) {
     // About twenty requests in all; one that fails must not take the rest of the report with it.
+    let open;
     try {
-      input.quietPulls = ghJson(`repos/${repoSlug()}/pulls?state=open&per_page=100`)
+      open = ghJson(`repos/${repoSlug()}/pulls?state=open&per_page=100`);
+      input.quietPulls = open
         .map((p) => ({ number: p.number, title: p.title, draft: p.draft, days: daysBetween(Date.parse(p.updated_at), now) }))
         .filter((p) => p.days >= cfg.cadence.stalePrDays && !/^chore\(main\): release /.test(p.title));
     } catch {
       input.pullsUnread = true;
+    }
+    // The console lane's ready PRs (author not the owner, not a bot): which owner-held seats they
+    // still wait for. Three requests per such PR. The map is the PR's base branch's, read from
+    // GitHub as pr-gate does: a PR that widens delegableSeats does not get to apply it to itself.
+    try {
+      const slug = repoSlug();
+      const maps = new Map();
+      const mapOf = (ref) => {
+        if (!maps.has(ref)) {
+          const file = ghJson(`repos/${slug}/contents/${REVIEW_MAP}?ref=${encodeURIComponent(ref)}`);
+          maps.set(ref, JSON.parse(Buffer.from(file.content, 'base64').toString('utf8')));
+        }
+        return maps.get(ref);
+      };
+      input.laneWaits = (open ?? [])
+        .filter((p) => !p.draft && ['MEMBER', 'COLLABORATOR'].includes(p.author_association))
+        .map((p) => {
+          const map = mapOf(p.base.ref);
+          const delegable = map.delegableSeats ?? [];
+          const comments = trustedBodies([
+            ...ghPages(`repos/${slug}/issues/${p.number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
+            ...ghPages(`repos/${slug}/pulls/${p.number}/reviews`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
+          ]);
+          const seats = ownerSeatsWaiting({
+            seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,
+            comments,
+            delegable,
+            covers: (head) => p.head.sha.startsWith(head),
+          });
+          return { number: p.number, title: p.title, head: p.head.sha, seats };
+        })
+        .filter((p) => p.seats.length > 0);
+    } catch {
+      input.laneWaitsUnread = true;
+    }
+    // The console lane's PRs merged in the last cadence.laneMergeAuditDays days: did every owner-held
+    // seat pass the merged head (or a commit before it that only merges of the base follow)?
+    try {
+      const slug = repoSlug();
+      const days = cfg.cadence.laneMergeAuditDays ?? 7;
+      const since = now - days * DAY;
+      // Newest update first: a PR merged in the window was updated in it, so stop at the first page that reaches past it.
+      const closed = [];
+      for (let page = 1; ; page++) {
+        const batch = ghJson(`repos/${slug}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
+        closed.push(...batch);
+        if (batch.length < 100 || Date.parse(batch.at(-1).updated_at) < since) break;
+      }
+      const merged = closed.filter(
+        (p) => p.merged_at && Date.parse(p.merged_at) >= since && ['MEMBER', 'COLLABORATOR'].includes(p.author_association),
+      );
+      const missing = [];
+      let audited = 0;
+      for (const p of merged) {
+        // The routing map as the base had it when the PR merged: the merge commit's first parent. A PR merged
+        // before there was a map had no seats to wait for.
+        const mergedOn = ghJson(`repos/${slug}/commits/${p.merge_commit_sha}`).parents[0].sha;
+        let file;
+        try {
+          file = ghJson(`repos/${slug}/contents/${REVIEW_MAP}?ref=${mergedOn}`);
+        } catch (e) {
+          if (/HTTP 404|"status":\s*"404"/.test(`${e.message}${e.stdout ?? ''}`)) continue;
+          throw e;
+        }
+        audited++;
+        const map = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
+        const commits = ghPages(`repos/${slug}/pulls/${p.number}/commits`).map((c) => ({ sha: c.sha, parents: c.parents.map((x) => x.sha) }));
+        const isBaseMerge = baseMergeTester((a, b) => ghJson(`repos/${slug}/compare/${a}...${b}`), p.base.ref);
+        const comments = trustedBodies([
+          ...ghPages(`repos/${slug}/issues/${p.number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
+          ...ghPages(`repos/${slug}/pulls/${p.number}/reviews`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
+        ]);
+        const seats = ownerSeatsWaiting({
+          seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,
+          comments,
+          delegable: map.delegableSeats ?? [],
+          covers: (head) => verdictCovers(head, commits, isBaseMerge),
+        });
+        if (seats.length > 0) missing.push({ number: p.number, title: p.title, head: p.head.sha, seats });
+      }
+      input.laneMerged = { days, audited, missing };
+    } catch {
+      input.laneMergedUnread = true;
     }
     try {
       Object.assign(input, collectTopics(cfg, now));

@@ -13,6 +13,14 @@
     "docs/development-tasks.md",
     "docs/status-history.md"
   ],
+  "delegableSeats": [
+    "ux"
+  ],
+  "labelSeats": {
+    "ratchet-raise": [
+      "host-ci"
+    ]
+  },
   "rules": [
     {
       "name": "脱敏、凭据与门（内核）",
@@ -194,6 +202,16 @@
       ],
       "paths": [
         "scripts/check-caddy-log-redaction*"
+      ]
+    },
+    {
+      "name": "e2e 定位器基线（只降不升，抬高要带 ratchet-raise 标签）",
+      "risk": "R1",
+      "seats": [
+        "ux"
+      ],
+      "paths": [
+        "scripts/guards/e2e-locators-baseline.json"
       ]
     },
     {
