@@ -81,7 +81,7 @@
 - 默认每个 Task 200,000（配额 `task.default_token_budget`，所有者可用 `set_quota` 改）；`invoke_worker` 没有预算参数；
   WorkerDefinition 上没有预算字段，只有目标计划里的 WorkerSpec 有 `tokenBudget`。〔读〕
 - 花费另有一条线：每条用量按模型的费率算出 `cost_usd`（缓存读有单独的费率），工作区有日成本配额
-  `task.daily_cost_budget_usd`，默认不设上限。〔读〕
+  `task.daily_cost_budget_usd`，默认不设上限（M2 起新工作区默认 $10，见 §4.8）。〔读〕
 
 ### 1.4 为什么是平方
 
@@ -386,6 +386,11 @@ Worker 自己判断做不下去的其它情形（没到线）不触发续作。
 
 现状：`task.daily_cost_budget_usd` 默认不设上限；设了之后，到线时新的委派被拒，`llm-proxy` 对这个工作区的所有模型调用返回预算耗尽，
 到下一个 UTC 零点恢复。工作区级的 80% 提醒在代码里还没有任何地方发出。〔读〕
+
+M2（0.70.1 之后的下一版）做了其中三件：出厂值 $10/天（协调线程 2026-12-03 定，取代下面建议的中间一档）；
+升级前已有的工作区由 task 0017 写成显式不限；花费跨过 80% 时内核记一条 `BudgetWarning`
+（`budget: workspace_daily_cost`），还没有消费者推给人。`list_quotas` 带今天的花费和重新算起的时刻，给所有者的提示归控制台
+（`docs/console/backlog.md` C-032）。三档预设和「没有费率的模型」的说明没有做。
 
 改成：
 
