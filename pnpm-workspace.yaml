@@ -36,6 +36,10 @@ allowBuilds:
 # hono 4.13.16 and @hono/node-server 2.1.6 (0.69.0 pre-release audit, 2026-11-14) fix seven moderate and
 # low advisories in the copies the MCP SDK brings in (GHSA-4m76-xfj5-7975, GHSA-h7mg-cq63-vhpq,
 # GHSA-46wx-v44x-9hh2, GHSA-4h7h-rv7c-7m2v, GHSA-3gg2-335m-rxc6, GHSA-qv5m-9pm6-hqp3, GHSA-jpvv-r467-5p4w).
+# 2026-12-03 audit: ws 8.23.0 bounds automatic pong replies (memory-exhaustion DoS; the kernel and
+# agent-host serve WebSockets with it); minimatch 11.0.8 fixes the wildcard compile-time, pattern-cache
+# and escape() advisories; cross-spawn 7.1.0 fixes command injection when spawning batch files on Windows
+# (the copy the MCP SDK and pi bring in).
 overrides:
   'undici@>=8.0.0 <8.12.2': ^8.12.2
   'body-parser@>=2.0.0 <2.4.0': ^2.4.0
@@ -45,4 +49,6 @@ overrides:
   'hono@<4.13.16': ^4.13.16
   'fast-uri@>=3.0.0 <3.1.9': ^3.1.9
   'fast-uri@>=4.0.0 <4.2.3': ^4.2.3
-  'minimatch@>=10.0.0 <11.0.1': ^11.0.1
+  'minimatch@>=10.0.0 <11.0.8': ^11.0.8
+  'ws@>=8.0.0 <8.23.0': ^8.23.0
+  'cross-spawn@>=7.0.0 <7.1.0': ^7.1.0
