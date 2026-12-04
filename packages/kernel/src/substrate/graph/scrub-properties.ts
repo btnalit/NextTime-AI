@@ -23,6 +23,8 @@ export function scrubGraphProperties(
   // scrubbed copy is what is written.
   const scrubbed = redactSecrets(properties, {
     isSecretKey: namesASecretField,
+    // A property that is JSON text read as JSON text, as that copy reads it (legacy 1011).
+    jsonTextFields: true,
     schemaLiterals: true,
     maxNodes: Number.POSITIVE_INFINITY,
     ...options,
