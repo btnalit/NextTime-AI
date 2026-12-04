@@ -1,5 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
-import { clickNav, navLink } from './lib/nav.js';
+import { clickNav, navLink, signOut as signOutFromMenu, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
@@ -67,7 +67,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
   // The platform 工作区 nav item: rendered by `Sidebar` for `platformRole === 'admin'` whatever
   // route the admin lands on (including the platform-only session an admin with zero workspace
   // memberships gets), so it is the one "we are past the login screen" signal that always holds.
-  const shell = navLink(page, '工作区');
+  const shell = userMenuButton(page);
   const badCredentials = page.getByText(BAD_CREDENTIALS_MESSAGE);
 
   await page.goto('/');
@@ -96,7 +96,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
 }
 
 async function signOut(page: Page): Promise<void> {
-  await page.getByTestId('sign-out').click();
+  await signOutFromMenu(page);
   await expect(page.getByTestId('login-submit')).toBeVisible();
 }
 

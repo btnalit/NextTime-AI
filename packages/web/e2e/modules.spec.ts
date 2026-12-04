@@ -1,5 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
-import { clickNav, navLink } from './lib/nav.js';
+import { clickNav, navLink, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
@@ -42,7 +42,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
   const changedPassword = `${initialPassword}-changed`;
 
   const changePasswordHeading = page.getByTestId('change-password-title');
-  const shell = navLink(page, '工作区');
+  const shell = userMenuButton(page);
   const badCredentials = page.getByText(BAD_CREDENTIALS_MESSAGE);
 
   await page.goto('/');
@@ -153,7 +153,7 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     // `GET /api/auth/me` refreshes it and `onOpenWorkspaceConfig` (gated on membership,
     // `PlatformWorkspacesPage`'s own `memberOf`) is offered for the workspace just created.
     await page.goto('/');
-    await expect(navLink(page, '工作区')).toBeVisible({ timeout: 15_000 });
+    await expect(userMenuButton(page)).toBeVisible({ timeout: 15_000 });
     await clickNav(page, '工作区');
     await expect(page.getByTestId('platform-workspaces-page')).toBeVisible({ timeout: 15_000 });
 

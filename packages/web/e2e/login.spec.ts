@@ -1,5 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
-import { clickNav, navLink } from './lib/nav.js';
+import { clickNav, signOut, userMenuButton } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
 /**
@@ -60,11 +60,12 @@ test.describe('P-A1 acceptance: admin first login, password login, forced change
 
     const changePasswordHeading = page.getByTestId('change-password-title');
     const overviewHeading = page.getByRole('heading', { name: '概览', exact: true });
-    const platformOverviewNav = navLink(page, '概览');
+    // The user menu's button: in both shells, wherever this admin lands (batch 1, D1).
+    const shell = userMenuButton(page);
     const badCredentials = page.getByText(BAD_CREDENTIALS_MESSAGE);
 
     // `.first()` on every `.or()` chain below: `overviewHeading` (the page `<h1>`) and
-    // `platformOverviewNav` (the sidebar item) are designed to be on screen *together* once the
+    // `shell` (the user menu's button) are designed to be on screen *together* once the
     // admin is past the change-password screen — a bare `expect(a.or(b)).toBeVisible()` would hit
     // Playwright's strict-mode "resolved to 2 elements" error the instant both match, unlike
     // `changePasswordHeading`/`wsStatus` elsewhere in this file, which never co-occur.
@@ -72,7 +73,7 @@ test.describe('P-A1 acceptance: admin first login, password login, forced change
     await reachLoginForm(page);
     await loginWithPassword(page, adminLogin, initialPassword);
     await expect(
-      changePasswordHeading.or(overviewHeading).or(platformOverviewNav).or(badCredentials).first(),
+      changePasswordHeading.or(overviewHeading).or(shell).or(badCredentials).first(),
     ).toBeVisible({ timeout: 15_000 });
 
     if (await badCredentials.isVisible().catch(() => false)) {
@@ -80,9 +81,9 @@ test.describe('P-A1 acceptance: admin first login, password login, forced change
       // the deterministic changed password instead.
       await page.locator('#login-password').fill(changedPassword);
       await page.getByTestId('login-submit').click();
-      await expect(
-        changePasswordHeading.or(overviewHeading).or(platformOverviewNav).first(),
-      ).toBeVisible({ timeout: 15_000 });
+      await expect(changePasswordHeading.or(overviewHeading).or(shell).first()).toBeVisible({
+        timeout: 15_000,
+      });
     }
 
     if (await changePasswordHeading.isVisible().catch(() => false)) {
@@ -92,11 +93,11 @@ test.describe('P-A1 acceptance: admin first login, password login, forced change
       await page.getByTestId('change-password-submit').click();
     }
 
-    await expect(overviewHeading.or(platformOverviewNav).first()).toBeVisible({
+    await expect(overviewHeading.or(shell).first()).toBeVisible({
       timeout: 15_000,
     });
     if (!(await overviewHeading.isVisible().catch(() => false))) {
-      await platformOverviewNav.click();
+      await clickNav(page, '概览');
       await expect(overviewHeading).toBeVisible({ timeout: 15_000 });
     }
 
@@ -105,7 +106,7 @@ test.describe('P-A1 acceptance: admin first login, password login, forced change
       timeout: 15_000,
     });
 
-    await page.getByTestId('sign-out').click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
   });
 
@@ -128,7 +129,7 @@ test.describe('P-A1 acceptance: admin first login, password login, forced change
     const loggedOut = page.waitForResponse(
       (r) => r.url().endsWith('/api/auth/logout') && r.request().method() === 'POST',
     );
-    await page.getByTestId('sign-out').click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
     expect((await loggedOut).status()).toBe(200);
 
@@ -175,7 +176,7 @@ test.describe('P-A1 acceptance: admin first login, password login, forced change
     }
     await expect(wsStatus).toHaveAttribute('data-status', 'connected', { timeout: 15_000 });
 
-    await page.getByTestId('sign-out').click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
 
     // Sign in again with the NEW password.

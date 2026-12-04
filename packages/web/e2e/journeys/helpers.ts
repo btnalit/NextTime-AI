@@ -1,7 +1,7 @@
 import { type Page, expect } from '@playwright/test';
 import { loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { loginAsAdmin, loginAsOwner } from '../lib/auth.js';
-import { type NavLabel, navLink } from '../lib/nav.js';
+import { type NavLabel, clickNav, navLink, openNavDrawer } from '../lib/nav.js';
 
 /**
  * e2e/journeys/helpers.ts: shared plumbing for the six S8 F4 journey specs (`journeys/*.spec.ts`)
@@ -64,7 +64,7 @@ export function navItem(page: Page, labelZh: NavLabel) {
 async function openNavDrawerIfNarrow(page: Page): Promise<void> {
   const viewport = page.viewportSize();
   if (viewport !== null && viewport.width > 960) return;
-  await page.getByTestId('nav-open').click();
+  await openNavDrawer(page);
 }
 
 /** Clicks the nav item and waits for the resulting page's own `<h1>` (every page uses
@@ -76,7 +76,8 @@ async function openNavDrawerIfNarrow(page: Page): Promise<void> {
  *  actually guarantees, a plain substring match on "heading, any level" does not. */
 export async function goToByLabel(page: Page, labelZh: NavLabel): Promise<void> {
   await openNavDrawerIfNarrow(page);
-  await navItem(page, labelZh).click();
+  // `clickNav` moves between the workspace console and the platform shell when it has to.
+  await clickNav(page, labelZh);
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(labelZh) })).toBeVisible({
     timeout: 15_000,
   });

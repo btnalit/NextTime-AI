@@ -12,17 +12,33 @@
 |---|---|---|
 | `#/work/chats[/<id>]` | 对话列表 / 对话 | 工作 |
 | `#/work/tasks[/<id>]` | 任务 | 工作 |
-| `#/work/approvals[/<id>]` | 待我审批 | 工作 |
+| `#/work/goals[/<id>]` | 目标 | 工作 |
+| `#/work/approvals[/<id>]` | 待我审批 | 审批 |
 | `#/work/graph[?objectId&q&type&at]` | 图谱（原生对象浏览器，S6-D；第三方 Explorer 只在 bundle 已构建时作为附加链接） | 工作 |
-| `#/me/agent` | 我的智能体（S3.13：模型/Skills/系统接入/Worker 定义/提示词附加/自动批准低风险，均为 Grant∩Policy 的子集投影，owner 可切换查看/编辑其他 principal） | 工作 |
-| `#/govern/members` | 成员与授权 | 治理 |
-| `#/govern/access` | 访问（Grant 矩阵） | 治理 |
-| `#/govern/systems[/<gatekeeperId>]` | 系统接入（原 Connections 页；健康与 Operation 详情抽屉新增） | 治理 |
-| `#/govern/catalog[/<tab>]` | 能力目录（operations/skills/procedures/workers 四个 tab） | 治理 |
-| `#/govern/evaluation[/<tab>[/<id>]]` | 评测（S10 E3-1a：用例集；E3-1b：用例；E3-2a：单条用例「试跑」与本月评测预算；E3-2b：草稿评测。tab 是 `suites`（尾段为用例集 id）或 `drafts`（尾段为草稿评测 id），未知 tab 回到用例集并丢掉尾段） | 治理 |
-| `#/govern/models` | 模型与配额 | 治理 |
-| `#/govern/audit[?nodeId&resourceType&resourceId&actionRequestId&actorPrincipalId&action]` | 审计（explain / reconstruct / audit_query；S6-A 起从任务 / 审批 / 图谱页带入口参数进入） | 治理 |
-| `#/platform/integrations[/<gateId>]` | 集成（S6-C：尾段打开该门实例抽屉） | 平台 |
+| `#/me/agent` | 我的智能体（S3.13：模型/Skills/系统接入/Worker 定义/提示词附加/自动批准低风险，均为 Grant∩Policy 的子集投影，owner 可切换查看/编辑其他 principal） | 我的 |
+| `#/me/account` | 我的账户 | 我的 |
+| `#/govern/members` | 成员与授权 | 管理 |
+| `#/govern/access` | 访问（Grant 矩阵）；已并入系统与授权，旧地址渲染同一页 | 管理（同「系统与授权」） |
+| `#/govern/systems[/<gatekeeperId>]` | 系统接入（原 Connections 页；健康与 Operation 详情抽屉新增） | 管理 |
+| `#/govern/catalog[/<tab>]` | 能力目录（operations/skills/procedures/workers 四个 tab） | 能力 |
+| `#/govern/evaluation[/<tab>[/<id>]]` | 评测（S10 E3-1a：用例集；E3-1b：用例；E3-2a：单条用例「试跑」与本月评测预算；E3-2b：草稿评测。tab 是 `suites`（尾段为用例集 id）或 `drafts`（尾段为草稿评测 id），未知 tab 回到用例集并丢掉尾段） | 能力 |
+| `#/govern/models` | 模型与配额 | 管理 |
+| `#/govern/audit[?nodeId&resourceType&resourceId&actionRequestId&actorPrincipalId&action]` | 审计（explain / reconstruct / audit_query；S6-A 起从任务 / 审批 / 图谱页带入口参数进入） | 管理 |
+| `#/platform/integrations[/<gateId>]` | 集成（S6-C：尾段打开该门实例抽屉） | 平台管理 · 接入与模型 |
+| `#/platform/overview` | 概览（平台管理的首页） | 平台管理（概览不带组名） |
+| `#/platform/workspaces` | 工作区 | 平台管理 · 租户 |
+| `#/platform/users` | 用户 | 平台管理 · 租户 |
+| `#/platform/models` | 模型与供应商 | 平台管理 · 接入与模型 |
+| `#/platform/modules` | 模块 | 平台管理 · 接入与模型 |
+| `#/platform/admin-agent` | 管理员智能体 | 平台管理 · 管理员智能体 |
+| `#/platform/admin-proposals[/records]` | 管理员提案 | 平台管理 · 管理员智能体 |
+| `#/platform/status` | 运行状态 | 平台管理 · 运行与维护 |
+| `#/platform/runtime` | 运行层 | 平台管理 · 运行与维护 |
+| `#/platform/residue` | 验收残留 | 平台管理 · 运行与维护 |
+| `#/platform/settings` | 平台设置 | 平台管理 · 设置与审计 |
+| `#/platform/audit` | 平台审计 | 平台管理 · 设置与审计 |
+
+控制台重构第 1 批（`docs/console/refactor-plan-2026-11-28.md` 第 4 节，决定 D1、D8、D9）之后的导航：工作区控制台的侧栏按「人在做什么」分五组——工作、审批、能力、管理、我的（我的在设置页上线后并入设置）；平台页面在单独的「平台管理」外壳里，概览之后分租户、接入与模型、管理员智能体、运行与维护、设置与审计五组，顶部有「返回工作区」。两个外壳之间经页脚的用户菜单切换（平台管理员才有「平台管理」一项）；界面语言与登出 / 清除密钥也在用户菜单里。所有地址不变。
 
 ## 页面与 capability 对照
 
@@ -61,7 +77,7 @@
 
 按钮级别的可见性：成员与授权 / 访问两页的 owner-only 写按钮自 S6-A0（C9）起以 `get_workspace.caller.role === 'owner'` 为准（403 推断只在该读未 ready 时作 fallback）；其余页面仍按**首次 403** 推断（与角色徽标独立，因为具体页面自身的 capability 调用永远是比粗粒度角色标签更精确的证据）：某个 capability 一旦返回 `forbidden`，本会话内它以及注册表里同一 `minRole`（及更高）的 capability 一并视为不可用（`hooks/usePermissions.tsx` 的 `deniedClosure`，按 `@nexttime/shared` 的 `CAPABILITY_REGISTRY` 派生），相关按钮隐藏或替换为说明。
 
-S3.14 起的侧栏角色徽标与"治理"导航分组显隐：角色**已知**（`get_workspace.caller.role`）时徽标直接显示真实角色（复用成员页同一个 `StatusChip machine="role"`，与 owner/builder/operator/member/auditor 同一套色调）；角色仍是**推断**（`lib/role.ts` `inferRole`）时用尽力而为的正面推断——owner-minRole 的 capability 一旦调用成功 → 徽标显示 Owner；operator-minRole 的一旦被拒 → 徽标显示 Member 且"治理"分组隐藏（这是最强的反证：拒绝证明既非 operator 也非 owner）；operator-minRole 成功但尚无 owner-only 被拒的证据 → 显示 Operator+（诚实的区间，而非猜测）；两者都还没有证据 → 显示 "—"（未知）。无论已知还是推断，"治理"分组只在角色被证实为 `member` 时隐藏（`isProvenMember`）；其余情况下**默认展示**给所有人，具体页面按各自 capability 的 403 就地渲染"需要 owner/operator 权限"的说明。
+S3.14 起的侧栏角色徽标与"治理"导航分组显隐（第 1 批起"治理"分成"能力"与"管理"两组，规则不变；另外角色已知时，打不开的页面不出现，一组里一项都没有时整组不出现——决定 D9）：角色**已知**（`get_workspace.caller.role`）时徽标直接显示真实角色（复用成员页同一个 `StatusChip machine="role"`，与 owner/builder/operator/member/auditor 同一套色调）；角色仍是**推断**（`lib/role.ts` `inferRole`）时用尽力而为的正面推断——owner-minRole 的 capability 一旦调用成功 → 徽标显示 Owner；operator-minRole 的一旦被拒 → 徽标显示 Member 且"治理"分组隐藏（这是最强的反证：拒绝证明既非 operator 也非 owner）；operator-minRole 成功但尚无 owner-only 被拒的证据 → 显示 Operator+（诚实的区间，而非猜测）；两者都还没有证据 → 显示 "—"（未知）。无论已知还是推断，"治理"分组只在角色被证实为 `member` 时隐藏（`isProvenMember`）；其余情况下**默认展示**给所有人，具体页面按各自 capability 的 403 就地渲染"需要 owner/operator 权限"的说明。
 
 - `member`：Chats / Tasks 正常；Approvals 页显示"需要 operator 角色"的说明（`list_pending` 返回 403 `forbidden`），侧栏不显示徽标；系统接入页可发起 `request_connection`，"Connection requests" 区显示 owner-only 说明；"治理"导航分组一旦角色被证实为 member 即隐藏（在此之前仍可见，进入后各页自行按 403 收窄）。
 - `operator`：以上加审批队列、"Always allow this kind"（只在自己能批的门上，遗留 218）、模型与配额页的配额小节。
@@ -81,7 +97,7 @@ S3.14 起的侧栏角色徽标与"治理"导航分组显隐：角色**已知**�
 - **字体**：随包自托管——`styles/fonts.css` 通过 `@fontsource/ibm-plex-sans`（latin 400/500/600）、`@fontsource/ibm-plex-mono`（latin 400/500）、`@fontsource/noto-sans-sc`（unicode-range 切片，400/500）引入，Vite 把 woff2 打进 `dist/assets/`，页面只拉它实际渲染到的中文切片；没有任何外部字体服务（caddy 的 `font-src` 不放行外域）。换字重只改 `fonts.css` 的 `@import` 行。
 - **状态芯片**：`lib/status-tone.ts` 是状态 → 色调的唯一映射，S6-A0 起覆盖平台面（用户状态、工作区状态 / 用途、门实例状态 / 健康 / 信任、接入包模式、服务健康、平台角色）与 ActionRequest 的两个治理标量（Operation 模式、影响范围）。`components/platform/` 不再手拼 `chip chip-*`；派生态（`待激活`、`等待宿主接管`）由 `deriveUserStatus` / `deriveGateInstanceStatus` 得出。
 - **UI kit**：`ui/RefChip`（id → 名称，配 `useRefNames`）、`ui/ConfirmTier`（低 / 中 / 高 / 不可逆四档确认）、`ui/ApprovalCard`、`ui/ProvenanceChain`、`ui/FollowPill`、`ui/Launcher`（四步接入启动器壳）。`PageHeader` 新增 `breadcrumb` 与 `primaryAction`。
-- **壳**：侧栏三组 使用 / 治理 / 平台（可见性规则见上文"角色与可见性"，未变），底部连接状态 + 内核版本（`platform_overview.version.kernel`，仅管理员会话读取）+ 当前用户。
+- **壳**（控制台重构第 1 批起）：工作区控制台侧栏五组 工作 / 审批 / 能力 / 管理 / 我的，平台页面在单独的「平台管理」外壳（见上文路由表后的说明；可见性规则见"角色与可见性"）；页脚是连接状态 + 内核版本（`platform_overview.version.kernel`，仅管理员会话读取）+ 用户菜单（身份、平台管理 / 返回工作区、界面语言、登出 / 清除密钥）。
 - **CSP**（C21）：`deploy/caddy/Caddyfile` 对 SPA 下发严格 `Content-Security-Policy`（`default-src 'self'`；`style-src` 暂含 `'unsafe-inline'`，待内联 `style={{…}}` 清理后收紧；`font-src 'self' data:` 因 Vite 会把 < 4 KB 的字体切片内联成 data URI）与 `Permissions-Policy`；`/explorer/*` 单独一块略宽的策略。改动后用 `caddy validate --config deploy/caddy/Caddyfile --adapter caddyfile` 校验。
 
 ## 图谱页（S6-D）

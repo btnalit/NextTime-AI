@@ -1,6 +1,6 @@
 import { loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
-import { clickNav, navLink } from '../lib/nav.js';
+import { clickNav, navLink, signOut } from '../lib/nav.js';
 import { expect, test } from '../lib/test.js';
 import { OWNER_API_KEY, asAdmin, asOwner, createPlatformUser, goToByLabel } from './helpers.js';
 
@@ -12,8 +12,8 @@ import { OWNER_API_KEY, asAdmin, asOwner, createPlatformUser, goToByLabel } from
  *   2. （工作区 owner）在 成员与授权 页"添加成员"，按登录名查找该用户、从列表里选中，把它加入这个工作区，给一个角色。
  *   3. 新成员用平台账户的临时密码登录，被强制改密。
  *   4. 新成员切到这个工作区，确认"可用"：能看到 使用 分组（对话/任务/图谱/我的智能体/我的账户；
- *      待我审批只给读得了审批队列的 operator 与所有者），看不到 治理 分组（member 角色，§5.9
- *      "治理只对非 member 可见"）。
+ *      待我审批只给读得了审批队列的 operator 与所有者），看不到 能力 与 管理 两组（member 角色，§5.9
+ *      "治理只对非 member 可见"，控制台重构第 1 批起分成 能力 与 管理）。
  * 状态覆盖:
  *   - 空: 本旅程覆盖的就是"从零添加"这个空态本身。
  *   - 错: 用一个不存在的登录名添加——`add_member` 的 `user_not_found` 应该给出行内错误，不是通用
@@ -48,7 +48,7 @@ test.describe('Journey ⑥: 添加成员并让其可用', () => {
       page,
       `Journey member ${suffix}`,
     );
-    await page.getByTestId('sign-out').click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
 
     // Step 2: owner adds them by login, from 成员与授权's own "添加成员" entry point.
@@ -77,7 +77,7 @@ test.describe('Journey ⑥: 添加成员并让其可用', () => {
     // so sign the owner out first the same way approvals.spec.ts's `login()` helper does.
     await page.goto('/');
     if ((await reachLoginForm(page)) === 'shell') {
-      await page.getByRole('button', { name: '清除密钥' }).click();
+      await signOut(page);
       await reachLoginForm(page);
     }
     await loginWithPassword(page, memberLogin, temporaryPassword);
@@ -92,7 +92,7 @@ test.describe('Journey ⑥: 添加成员并让其可用', () => {
 
     // Step 4: switch to this workspace (the new member also belongs to the platform default
     // workspace from account creation — `createPlatformUser`'s own doc comment) and confirm 使用
-    // is usable while 治理 stays hidden (member role, §5.9).
+    // is usable while 能力 and 管理 stay hidden (member role, §5.9).
     const switcher = page.getByTestId('workspace-switcher');
     await expect(switcher).toBeVisible({ timeout: 15_000 });
     const ciE2eOption = switcher.locator('option', { hasText: 'ci-e2e' });
@@ -102,7 +102,8 @@ test.describe('Journey ⑥: 添加成员并让其可用', () => {
     await expect(switcher).toHaveValue(workspaceId as string, { timeout: 15_000 });
 
     await expect(navLink(page, '对话')).toBeVisible();
-    await expect(page.getByTestId('nav-section-govern')).toHaveCount(0);
+    await expect(page.getByTestId('nav-section-capability')).toHaveCount(0);
+    await expect(page.getByTestId('nav-section-manage')).toHaveCount(0);
     await clickNav(page, '对话');
     await expect(page.getByRole('heading', { name: '对话' })).toBeVisible();
   });

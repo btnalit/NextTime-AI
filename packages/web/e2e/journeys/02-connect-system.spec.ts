@@ -1,5 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
-import { navLink } from '../lib/nav.js';
+import { navLink, signOut } from '../lib/nav.js';
 import { expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -104,7 +104,7 @@ test.describe('Journey ②: 接入一个新系统', () => {
 
     // --- 0. 全新工作区 + 登入自己的 owner（"空"状态覆盖：见本文件顶部说明） -------------------
     const { ownerLogin, ownerTemporaryPassword } = await createFreshWorkspace(page);
-    await page.getByTestId('sign-out').click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);

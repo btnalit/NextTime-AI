@@ -5,6 +5,7 @@ import {
   signInAsFreshOwner,
 } from './journeys/helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from './lib/auth.js';
+import { signOut } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
 /**
@@ -38,7 +39,7 @@ test.describe('S11 AA5b: 系统与授权 opened on one connection request', () =
     test.setTimeout(120_000);
 
     const { ownerLogin, ownerTemporaryPassword } = await createFreshWorkspace(page);
-    await page.getByTestId('sign-out').click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);

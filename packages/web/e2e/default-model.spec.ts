@@ -1,5 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
-import { clickNav, navLink } from './lib/nav.js';
+import { clickNav, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
@@ -36,7 +36,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
   const changedPassword = `${initialPassword}-changed`;
 
   const changePasswordHeading = page.getByTestId('change-password-title');
-  const shell = navLink(page, '模型与供应商');
+  const shell = userMenuButton(page);
   const badCredentials = page.getByText(BAD_CREDENTIALS_MESSAGE);
 
   await page.goto('/');
@@ -90,7 +90,7 @@ test.describe('S7-E acceptance: platform default entry model round-trips through
 
       // Reload: the select is re-seeded from a fresh get_platform_settings, not client state.
       await page.goto('/');
-      await expect(navLink(page, '模型与供应商')).toBeVisible({ timeout: 15_000 });
+      await expect(userMenuButton(page)).toBeVisible({ timeout: 15_000 });
       await clickNav(page, '模型与供应商');
       const reloadedSelect = page.getByTestId('platform-default-model-select');
       await expect(reloadedSelect).toHaveValue('fake/fake-echo', { timeout: 15_000 });

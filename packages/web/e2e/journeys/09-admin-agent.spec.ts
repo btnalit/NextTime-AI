@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
   asAdmin,
@@ -224,7 +225,7 @@ test.describe('Journey ⑨: 管理员智能体提一份管理员提案', () => {
     await expect(detail).not.toContainText(skillName);
 
     // --- 6. 目标工作区的所有者在自己的「能力目录」里应用工作区部分 --------------------------------
-    await page.getByTestId('sign-out').click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);
@@ -266,7 +267,7 @@ test.describe('Journey ⑨: 管理员智能体提一份管理员提案', () => {
     await expect(change.getByTestId('catalog-change-items')).toContainText(skillName);
 
     // --- 7. 平台管理员：平台变更记录撤销不了，因为有已应用的工作区部分 ----------------------------
-    await page.getByTestId('sign-out').click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await asAdmin(page);
     await goToByLabel(page, '管理员提案');

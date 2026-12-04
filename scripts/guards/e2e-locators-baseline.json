@@ -60,7 +60,6 @@
     "row.getByTestId('chat-row-archive').click()": 1
   },
   "packages/web/e2e/connection-request-link.spec.ts": {
-    "page.getByTestId('sign-out').click()": 1,
     "page.getByTestId(`cancel-request-${requestId}`).click()": 1,
     "requestDrawer.locator('#rc-kind').selectOption('http')": 1,
     "requestDrawer.locator('#rc-target').fill(TARGET)": 1
@@ -82,9 +81,6 @@
     "page.getByTestId('entry-template-propose').click()": 1,
     "summary.getByTestId('entry-template-summary-open').click()": 1
   },
-  "packages/web/e2e/explorer.spec.ts": {
-    "page.getByTestId('sign-out').click()": 1
-  },
   "packages/web/e2e/gate-absence.spec.ts": {
     "draft.getByTestId('operation-absent-review-confirm').check()": 1
   },
@@ -105,7 +101,6 @@
     "page.getByTestId('integrations-tab-instances').click()": 4,
     "page.getByTestId('login-submit').click()": 1,
     "page.getByTestId('new-gate-instance').click()": 1,
-    "page.getByTestId('sign-out').click()": 1,
     "page.locator('#cp-confirm-password').fill(changedPassword)": 1,
     "page.locator('#cp-current-password').fill(initialPassword)": 1,
     "page.locator('#cp-new-password').fill(changedPassword)": 1,
@@ -169,7 +164,6 @@
     "page.getByTestId('login-submit').click()": 1,
     "page.getByTestId('members-header-menu').click()": 3,
     "page.getByTestId('members-service-credential-trigger').click()": 1,
-    "page.getByTestId('sign-out').click()": 1,
     "page.locator('#cp-confirm-password').fill(changedPassword)": 1,
     "page.locator('#cp-current-password').fill(initialPassword)": 1,
     "page.locator('#cp-new-password').fill(changedPassword)": 1,
@@ -200,7 +194,6 @@
     "grantForm.getByTestId('ggf-submit').click()": 1,
     "narrowForm.getByTestId('worker-submit').click()": 1,
     "narrowForm.locator('#wd-system-prompt').fill('768px journey smoke test system prompt.')": 1,
-    "page.getByTestId('sign-out').click()": 1,
     "page.getByTestId('workers-new-draft').click()": 1,
     "page.getByTestId('workers-template-button').click()": 1,
     "wdGateCheckbox.check()": 1,
@@ -216,7 +209,6 @@
     "enableConfirm.getByTestId('confirm-button').click()": 1,
     "gateCard.getByTestId('system-access-summary').click()": 1,
     "page .getByTestId('gatekeeper-card') .filter({ hasText: GATE_DISPLAY_NAME }) .getByTestId('system-access-summary') .click()": 1,
-    "page.getByTestId('sign-out').click()": 1,
     "page.getByTestId('system-access-drawer').getByTestId('system-governance-refresh').click()": 1,
     "tall.getByTestId('confirm-cancel').click()": 1
   },
@@ -226,7 +218,6 @@
   },
   "packages/web/e2e/journeys/04-trace-explain.spec.ts": {
     "chain.getByTestId('prov-raw').locator('summary').click()": 1,
-    "page.getByTestId('sign-out').click()": 1,
     "referenceLink.click()": 1
   },
   "packages/web/e2e/journeys/05-cleanup-residue.spec.ts": {
@@ -238,7 +229,6 @@
   },
   "packages/web/e2e/journeys/06-add-member.spec.ts": {
     "page.getByTestId('change-password-submit').click()": 1,
-    "page.getByTestId('sign-out').click()": 1,
     "page.locator('#cp-confirm-password').fill(newPassword)": 1,
     "page.locator('#cp-current-password').fill(temporaryPassword)": 1,
     "page.locator('#cp-new-password').fill(newPassword)": 1,
@@ -254,7 +244,6 @@
     "addDrawer.locator('#am-role').selectOption(role)": 1,
     "connect.click()": 1,
     "page.getByTestId('change-password-submit').click()": 1,
-    "page.getByTestId('sign-out').click()": 1,
     "page.getByTestId(navTestId).click()": 1,
     "page.locator('#cp-confirm-password').fill(newPassword)": 1,
     "page.locator('#cp-current-password').fill(temporaryPassword)": 1,
@@ -272,7 +261,6 @@
     "page.getByTestId('catalog-proposal-apply-confirm').getByTestId('confirm-button').click()": 1,
     "page.getByTestId('chat-admin-agent-choose-targets').click()": 1,
     "page.getByTestId('platform-segment-apply-confirm').getByTestId('confirm-button').click()": 1,
-    "page.getByTestId('sign-out').click()": 2,
     "page.getByTestId(`platform-admin-proposal-row-${proposalId}`).click()": 1,
     "page.locator('[data-testid^=\"catalog-proposal-row-\"]').filter({ hasText: title }).click()": 1,
     "proposalLink.click()": 1,
@@ -285,7 +273,6 @@
   "packages/web/e2e/journeys/helpers.ts": {
     "ownerBox.fill(ownerLogin)": 1,
     "page.getByTestId('change-password-submit').click()": 1,
-    "page.getByTestId('nav-open').click()": 1,
     "page.getByTestId('new-user').click()": 1,
     "page.getByTestId('new-workspace').click()": 1,
     "page.getByTestId('temporary-password-ack').click()": 1,
@@ -311,7 +298,6 @@
   "packages/web/e2e/login.spec.ts": {
     "page.getByTestId('change-password-submit').click()": 3,
     "page.getByTestId('login-submit').click()": 4,
-    "page.getByTestId('sign-out').click()": 3,
     "page.locator('#cp-confirm-password').fill(changedPassword)": 1,
     "page.locator('#cp-confirm-password').fill(newPassword)": 1,
     "page.locator('#cp-current-password').fill('definitely-wrong')": 1,
@@ -344,10 +330,6 @@
     "wsRow.click()": 1
   },
   "packages/web/e2e/nav-drawer.spec.ts": {
-    "page.getByTestId('lang-switch-en').click()": 1,
-    "page.getByTestId('lang-switch-zh').click()": 1,
-    "page.getByTestId('nav-open').click()": 2,
-    "page.getByTestId('sign-out').click()": 1,
     "switcher.selectOption(standardId)": 1
   },
   "packages/web/e2e/procedure-template.spec.ts": {
@@ -413,7 +395,6 @@
     "page.getByTestId('change-password-submit').click()": 2,
     "page.getByTestId('login-submit').click()": 2,
     "page.getByTestId('new-workspace').click()": 2,
-    "page.getByTestId('sign-out').click()": 1,
     "page.locator('#cp-confirm-password').fill(changedPassword)": 1,
     "page.locator('#cp-confirm-password').fill(newPassword)": 1,
     "page.locator('#cp-current-password').fill(initialPassword)": 1,
