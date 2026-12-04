@@ -9,6 +9,7 @@ import {
   sliceKeepingPairs,
 } from '@nexttime/shared';
 import * as released from './secret-values-v0.70.0.js';
+import { FLAG_SEPARATOR } from './separators.js';
 import { type Segment, TailMasker, tailChecked, tailMarks } from './tail-check.js';
 
 /**
@@ -262,7 +263,7 @@ function anyCase(source: string): string {
  *  `password: `, `'token': `, `"api_key": `, `my.token=`, `--token `, `--token=`, `.--token `,
  *  `$env:API_TOKEN=`, `"API_TOKEN = `). Bounded: a name is at most 64 characters (an env name
  *  128) and is tried only where one can start. */
-const SECRET_NAME_AND_SEPARATOR = String.raw`(?:(?<![A-Za-z0-9_.-])(?=[A-Za-z][A-Za-z0-9_.-]{0,63}["']?[ \t]{0,8}[:=])(?:(?:[A-Za-z0-9_.-]*[_.-])?(?:${anyCase(LAST_SECRET_WORDS)})|[A-Za-z0-9_.-]*[a-z0-9](?:${CAMEL_CASE_SECRET_WORDS}))["']?[ \t]{0,8}[:=][ \t]{0,8}|(?<![A-Za-z0-9-])--(?=[A-Za-z][A-Za-z0-9-]{0,63}(?:=|[ \t]))(?:(?:[A-Za-z0-9-]*-)?(?:${anyCase(LAST_SECRET_WORDS)})|[A-Za-z0-9-]*[a-z0-9](?:${CAMEL_CASE_SECRET_WORDS}))(?:=|[ \t]{1,8})|(?<![A-Za-z0-9_])(?=[A-Z][A-Z0-9_]{0,127}=)[A-Z0-9_]*?(?:${ENV_SECRET_WORDS})[A-Z0-9_]*=)`;
+const SECRET_NAME_AND_SEPARATOR = String.raw`(?:(?<![A-Za-z0-9_.-])(?=[A-Za-z][A-Za-z0-9_.-]{0,63}["']?[ \t]{0,8}[:=])(?:(?:[A-Za-z0-9_.-]*[_.-])?(?:${anyCase(LAST_SECRET_WORDS)})|[A-Za-z0-9_.-]*[a-z0-9](?:${CAMEL_CASE_SECRET_WORDS}))["']?[ \t]{0,8}[:=][ \t]{0,8}|(?<![A-Za-z0-9-])--(?=[A-Za-z][A-Za-z0-9-]{0,63}[ \t:=])(?:(?:[A-Za-z0-9-]*-)?(?:${anyCase(LAST_SECRET_WORDS)})|[A-Za-z0-9-]*[a-z0-9](?:${CAMEL_CASE_SECRET_WORDS}))${FLAG_SEPARATOR}|(?<![A-Za-z0-9_])(?=[A-Z][A-Z0-9_]{0,127}=)[A-Z0-9_]*?(?:${ENV_SECRET_WORDS})[A-Z0-9_]*=)`;
 /** The next pair: a name and its separator (`SECRET_NAME_AND_SEPARATOR`), and the quote its value
  *  opens with. The quote is a `"`, or a `'` whose `'…'` holds a `"` before its closing `'` — the
  *  quote a value read on would close at (`token='x" …'`); one that holds none, or is not closed,
@@ -676,7 +677,10 @@ const NAME_PAIR: ValuePattern = {
 
 // `--password hunter2`, `--api-key=…`.
 const FLAG_PAIR: ValuePattern = {
-  pattern: /(?<![A-Za-z0-9-])(--[A-Za-z][A-Za-z0-9-]{0,63})(=|[ \t]{1,8})/g,
+  pattern: new RegExp(
+    String.raw`(?<![A-Za-z0-9-])(--[A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})`,
+    'g',
+  ),
   value: {
     names: (flag) => namesASecret(flag.slice(2)),
     pattern: new RegExp(`${NOT_ALREADY_REDACTED}${VALUE}`, 'y'),

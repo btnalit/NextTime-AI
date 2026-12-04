@@ -1,0 +1,9 @@
+diff --git a/packages/kernel/src/substrate/redaction/separators.ts b/packages/kernel/src/substrate/redaction/separators.ts
+--- a/packages/kernel/src/substrate/redaction/separators.ts
++++ b/packages/kernel/src/substrate/redaction/separators.ts
+@@ -24,4 +24,4 @@ export const NAME_SEPARATOR = `${BLANKS}${ASSIGN}${BLANKS}`;
+ 
+ /** A `--flag`'s separator: a name's, or blanks alone, the command line's way (`--token x`). A
+  *  name's first: `--token = x`'s value is `x`, not `=`. */
+-export const FLAG_SEPARATOR = String.raw`(?:${NAME_SEPARATOR}|[ \t]{1,${BLANKS_MAX}})`;
++export const FLAG_SEPARATOR = String.raw`(?:=|[ \t]{1,${BLANKS_MAX}})`;
