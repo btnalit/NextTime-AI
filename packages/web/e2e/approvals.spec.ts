@@ -348,3 +348,46 @@ test.describe('legacy 317: 「总是允许」 is offered on a request made under
     await expect(autoApprove).toHaveText('自动批准 · v1');
   });
 });
+
+test.describe('batch 0: rejecting a request in the approval queue', () => {
+  test.skip(
+    !API_KEY || !ALWAYS_ALLOW_SEED,
+    'set WEB_E2E_BASE_URL and WEB_E2E_API_KEY, and WEB_E2E_ALWAYS_ALLOW_SEED to a seed script (see README.md "Seeding the always-allow scenario") to run this suite',
+  );
+
+  test('the owner rejects a pending request with a reason — it leaves the queue and is decided rejected', async ({
+    page,
+    request,
+  }) => {
+    const apiKey = API_KEY as string;
+    // The always-allow seed makes a fresh gate and one pending request on it; this test only
+    // needs a pending request it owns alone (docs/console/refactor-plan-2026-11-28.md §5.3 batch 0:
+    // `reject` had no e2e through the console).
+    const seeded = seedAlwaysAllowRequest(ALWAYS_ALLOW_SEED as string);
+    await login(page, apiKey);
+
+    await page.goto('/#/work/approvals');
+    const row = queueRowByGate(page, seeded.gatekeeperId);
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    const drawer = await openRow(page, row);
+
+    // --- every Reject goes through the confirm (`ApprovalDetail`), carrying the reason typed ---
+    await drawer.getByRole('textbox', { name: '理由' }).fill('e2e：批次零的拒绝演练');
+    await drawer.getByRole('button', { name: '拒绝…' }).click();
+    const confirm = page.getByTestId('approval-confirm');
+    await expect(confirm).toBeVisible();
+    await confirm.getByRole('button', { name: '确认拒绝', exact: true }).click();
+
+    // --- `reject` against the real kernel: the toast, the row gone, the request decided ---
+    await expect(page.getByText(/^已拒绝 Rejected/)).toBeVisible({ timeout: 15_000 });
+    await expect(row).toHaveCount(0, { timeout: 15_000 });
+    const action = await request.post('/api/cap/get_action', {
+      headers: { authorization: `Bearer ${apiKey}` },
+      data: { actionRequestId: seeded.actionRequestId },
+    });
+    expect(action.ok()).toBe(true);
+    const actionBody = (await action.json()) as { ok: boolean; result?: { status?: string } };
+    expect(actionBody.ok).toBe(true);
+    expect(actionBody.result?.status).toBe('rejected');
+  });
+});

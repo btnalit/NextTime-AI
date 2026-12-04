@@ -1,5 +1,6 @@
 import { loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { clickNav, navLink } from '../lib/nav.js';
 import { expect, test } from '../lib/test.js';
 import { OWNER_API_KEY, asAdmin, asOwner, createPlatformUser, goToByLabel } from './helpers.js';
 
@@ -100,9 +101,9 @@ test.describe('Journey ⑥: 添加成员并让其可用', () => {
     await switcher.selectOption(workspaceId as string);
     await expect(switcher).toHaveValue(workspaceId as string, { timeout: 15_000 });
 
-    await expect(page.getByTestId('nav-chats')).toBeVisible();
+    await expect(navLink(page, '对话')).toBeVisible();
     await expect(page.getByTestId('nav-section-govern')).toHaveCount(0);
-    await page.getByTestId('nav-chats').click();
+    await clickNav(page, '对话');
     await expect(page.getByRole('heading', { name: '对话' })).toBeVisible();
   });
 
