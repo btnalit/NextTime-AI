@@ -1,13 +1,12 @@
 diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
-index ca4954f..36baf5a 100644
 --- a/packages/kernel/src/substrate/redaction/tail-check.ts
 +++ b/packages/kernel/src/substrate/redaction/tail-check.ts
-@@ -61,7 +61,7 @@ const MASKS_AFTER_MAX = 4;
+@@ -68,7 +68,7 @@ const QUOTE_MAX = 8;
   *  one run before what follows it is tried. Each form starts with a `-`, a letter, a backslash or a
   *  quote: the lookahead in front passes over every other position before a lookbehind is tried. */
- const NAME =
--  /(?=[-A-Za-z\\"'])(?:(?<![A-Za-z0-9-])(--)([A-Za-z][A-Za-z0-9-]{0,63})(=|[ \t]{1,8})|(?:(?<![A-Za-z0-9_.-])|(?<![A-Za-z0-9_])(?=[A-Z][A-Z0-9_]{0,127}=))((?:\\{0,7}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,127})((?:\\{0,7}["'])?)[ \t]{0,8}(=>|:=|[:=])[ \t]{0,8}|(?<![A-Za-z0-9_.-])(\\{0,7})"([^"'\s:=]{1,128}?)\8"[ \t]{0,8}(=>|:=|[:=])[ \t]{0,8})/g;
-+  /(?<![A-Za-z0-9_.-])(?:(--)([A-Za-z][A-Za-z0-9-]{0,63})(=|[ \t]{1,8})|((?:\\{0,7}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,127})((?:\\{0,7}["'])?)[ \t]{0,8}(=>|:=|[:=])[ \t]{0,8}|(\\{0,7})"([^"'\s:=]{1,128}?)\8"[ \t]{0,8}(=>|:=|[:=])[ \t]{0,8})/g;
+ const NAME = new RegExp(
+-  String.raw`(?=[-A-Za-z\\"'])(?:(?<![A-Za-z0-9-])(--)([A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})|(?:(?<![A-Za-z0-9_.-])|(?<![A-Za-z0-9_])(?=[A-Z][A-Z0-9_]{0,${NAME_MAX - 1}}=))((?:\\{0,${QUOTE_MAX - 1}}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,${NAME_MAX - 1}})((?:\\{0,${QUOTE_MAX - 1}}["'])?)${BLANKS}(${ASSIGN})${BLANKS}|(?<![A-Za-z0-9_.-])(\\{0,${QUOTE_MAX - 1}})"([^"'\s:=]{1,${NAME_MAX}}?)\8"${BLANKS}(${ASSIGN})${BLANKS})`,
++  String.raw`(?<![A-Za-z0-9_.-])(?:(--)([A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})|((?:\\{0,${QUOTE_MAX - 1}}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,${NAME_MAX - 1}})((?:\\{0,${QUOTE_MAX - 1}}["'])?)${BLANKS}(${ASSIGN})${BLANKS}|(\\{0,${QUOTE_MAX - 1}})"([^"'\s:=]{1,${NAME_MAX}}?)\8"${BLANKS}(${ASSIGN})${BLANKS})`,
+   'g',
+ );
  
- /** How far after where a name starts the separator `NAME` needs can stand: a quote with seven
-  *  backslashes, 128 characters of a name or a key, another such quote, eight blanks. A name that
