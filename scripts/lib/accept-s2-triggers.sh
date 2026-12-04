@@ -29,20 +29,27 @@
 # (platform settings, triggersEnabled). On, the scenario runs and leaves it on. Off, it runs only
 # with ACCEPT_TRIGGERS=1 (scripts/staging-rehearsal.sh sets it): the run's platform administrator
 # (the admin agent scenarios', or one made here the same way, platform_admin_login) turns them on,
-# and trigger_cleanup turns them off again. Otherwise nothing here creates anything and one
-# `NOTE triggers …` line says so (a NOTE, not a SKIP: the run still ends in "S2 OK"). On the
+# and turns them off again as soon as the run has started its goal (trigger_switch_off, part of
+# trigger-fired): nothing after that reads the switch — only the timer taking up a due Trigger
+# does (application/trigger/timer.ts, fire.ts), never a goal's advance or a run's settling. They
+# are on for about a minute, then: 45 s to its time plus at most one 15 s tick. trigger_cleanup
+# turns them off when the scenario stops before that. Otherwise nothing here creates anything and
+# one `NOTE triggers …` line says so (a NOTE, not a SKIP: the run still ends in "S2 OK"). On the
 # production host ACCEPT_TRIGGERS stays unset unless the maintainer agrees on the spot
-# (docs/runbooks/host-accept-s2.md): for the scenario's minute, every active Trigger on the host
-# would fire too.
+# (docs/runbooks/host-accept-s2.md): in that minute, every active Trigger on the host whose time
+# comes fires too.
 #
 # Cleanup (trigger_cleanup, logged, never failed; with --keep too — the switch is the platform's,
 # not a fixture): a Trigger still active (its time never came) deleted, then the switch turned off
-# when this run turned it on. Its goal is in GOALS_STARTED, ended by cleanup_step like the goal
-# scenarios' if it is still live. The Procedure stays published in the run's workspace, as every
-# other row there does.
+# when this run turned it on and it is still on (the scenario stopped before its run started, or
+# turning it off there failed); when that fails too, one line points to the way by hand
+# (docs/runbooks/host-accept-s2.md §6). Its goal is in GOALS_STARTED, ended by cleanup_step like
+# the goal scenarios' if it is still live. The Procedure stays published in the run's workspace,
+# as every other row there does.
 
 TRIGGER_ID=""
 TRIGGER_SWITCHED_ON=0
+TRIGGER_SWITCH_NOTE=""
 
 # 1 lets the scenario turn scheduled tasks on when they are off (header); otherwise a NOTE line.
 ACCEPT_TRIGGERS="${ACCEPT_TRIGGERS:-0}"
@@ -78,7 +85,7 @@ trigger_switch_on() {
     return 0
   fi
   if [ "$ACCEPT_TRIGGERS" != "1" ]; then
-    echo "NOTE triggers the scheduled task scenario not run: the platform has scheduled tasks off and ACCEPT_TRIGGERS is not 1 — it turns them on for its minute only when asked (docs/runbooks/host-accept-s2.md)"
+    echo "NOTE triggers the scheduled task scenario not run: the platform has scheduled tasks off and ACCEPT_TRIGGERS is not 1 — it turns them on, for about a minute, only when asked (docs/runbooks/host-accept-s2.md)"
     return 1
   fi
   platform_admin_login trigger-switch
@@ -89,7 +96,19 @@ trigger_switch_on() {
   [ "$status" = "200" ] || fail "trigger-switch" "update_platform_settings(triggersEnabled true) HTTP $status: $(parse_kv "$out" BODY)"
   [ "$(parse_kv "$out" EXTRACTED)" = "true" ] || fail "trigger-switch" "update_platform_settings answered triggersEnabled '$(parse_kv "$out" EXTRACTED)', expected true"
   [ "$(trigger_switch)" = "t" ] || fail "trigger-switch" "the stored settings read triggersEnabled '$(trigger_switch)' after the call, expected t"
-  pass "trigger-switch" "administrator $ADMIN_USER_ID turned scheduled tasks on for this run (ACCEPT_TRIGGERS=1); cleanup turns them off again"
+  pass "trigger-switch" "administrator $ADMIN_USER_ID turned scheduled tasks on for this run (ACCEPT_TRIGGERS=1); off again once its run has started"
+}
+
+# Turns the switch off again once the run has started its goal (header), when this run turned it
+# on. A failure FAILs trigger-switch; trigger_cleanup then tries again.
+trigger_switch_off() {
+  [ "$TRIGGER_SWITCHED_ON" = "1" ] || return 0
+  out=$(cap "$(admin_cred)" update_platform_settings '{"triggersEnabled":false}' 'String(d.result.triggersEnabled)')
+  status=$(parse_kv "$out" HTTP_STATUS)
+  [ "$status" = "200" ] || fail "trigger-switch" "turning scheduled tasks off again once the run started: update_platform_settings(triggersEnabled false) HTTP $status: $(parse_kv "$out" BODY)"
+  [ "$(trigger_switch)" = "f" ] || fail "trigger-switch" "the stored settings read triggersEnabled '$(trigger_switch)' after turning scheduled tasks off again, expected f"
+  TRIGGER_SWITCHED_ON=0
+  TRIGGER_SWITCH_NOTE="; scheduled tasks turned off again (this run turned them on)"
 }
 
 # trigger_procedure <nonce>: alice proposes and publishes the Procedure the Trigger starts. Sets
@@ -149,9 +168,10 @@ trigger_scenario_step() {
   [ "$late" -ge 0 ] 2>/dev/null && [ "$late" -le 60000 ] || trigger_fail "trigger-fired" "the run was taken up ${late} ms after its time, expected within 60 s (a 15 s tick)"
   [ -n "$TRIGGER_GOAL_ID" ] || trigger_fail "trigger-fired" "the run started no GoalRun it names"
   GOALS_STARTED="$GOALS_STARTED $TRIGGER_GOAL_ID"
+  trigger_switch_off
   ended=$(trigger_get "[d.result.status, d.result.nextRunAt, d.result.consecutiveFailures, d.result.lastRun ? d.result.lastRun.goalRunId : ''].join(',')")
   [ "$ended" = "ended,,0,$TRIGGER_GOAL_ID" ] || trigger_fail "trigger-fired" "after its one time Trigger $TRIGGER_ID reads '$ended', expected ended, no next time, no failures, its last run naming goal $TRIGGER_GOAL_ID"
-  pass "trigger-fired" "the timer took Trigger $TRIGGER_ID up ${late} ms after its time on its own: one run, cause schedule, started goal $TRIGGER_GOAL_ID; the Trigger then ended"
+  pass "trigger-fired" "the timer took Trigger $TRIGGER_ID up ${late} ms after its time on its own: one run, cause schedule, started goal $TRIGGER_GOAL_ID; the Trigger then ended$TRIGGER_SWITCH_NOTE"
 
   from=$(goal_get "$TRIGGER_GOAL_ID" "[d.result.fromTrigger ? d.result.fromTrigger.triggerId : 'none', d.result.onBehalfOf, d.result.turnId || '', d.result.currentRevision].join(',')")
   [ "$from" = "$TRIGGER_ID,$ALICE_PRINCIPAL_ID,,1" ] || goal_fail "trigger-goal" "$TRIGGER_GOAL_ID" "goal $TRIGGER_GOAL_ID reads '$from', expected fromTrigger $TRIGGER_ID, on alice's behalf ($ALICE_PRINCIPAL_ID), no Turn, revision 1 confirmed"
@@ -202,11 +222,14 @@ trigger_cleanup() {
     fi
   fi
   [ "$TRIGGER_SWITCHED_ON" = "1" ] || return 0
-  if [ -z "$ADMIN_SESSION" ]; then
-    echo "cleanup: scheduled tasks were turned on for this run but no administrator session is left to turn them off — turn them off on 平台 · 设置"
-    return 0
+  if [ -n "$ADMIN_SESSION" ]; then
+    out=$(cap "$(admin_cred)" update_platform_settings '{"triggersEnabled":false}' 'String(d.result.triggersEnabled)')
+    status=$(parse_kv "$out" HTTP_STATUS)
+    echo "cleanup: update_platform_settings(triggersEnabled false) HTTP $status, now '$(parse_kv "$out" EXTRACTED)'"
+    if [ "$status" = "200" ]; then
+      TRIGGER_SWITCHED_ON=0
+      return 0
+    fi
   fi
-  out=$(cap "$(admin_cred)" update_platform_settings '{"triggersEnabled":false}' 'String(d.result.triggersEnabled)')
-  echo "cleanup: update_platform_settings(triggersEnabled false) HTTP $(parse_kv "$out" HTTP_STATUS), now '$(parse_kv "$out" EXTRACTED)'"
-  TRIGGER_SWITCHED_ON=0
+  echo "cleanup: scheduled tasks are still on — this run turned them on and could not turn them off (no administrator session left, or the call failed); a platform administrator turns them off by hand: docs/runbooks/host-accept-s2.md §6"
 }

@@ -39,9 +39,10 @@
 #
 # The scheduled task scenario (S11 C-006 TR3, scripts/lib/accept-s2-triggers.sh) runs on the fake
 # path while the platform has scheduled tasks on. With them off it runs only with
-# ACCEPT_TRIGGERS=1, turning them on for its minute through this run's platform administrator and
-# off again in cleanup; otherwise one NOTE line. scripts/staging-rehearsal.sh sets it; on the
-# production host only once the maintainer has agreed on the spot (docs/runbooks/host-accept-s2.md).
+# ACCEPT_TRIGGERS=1, turning them on through this run's platform administrator and off again once
+# its run has started, about a minute (cleanup turns them off if it stops before); otherwise one
+# NOTE line. scripts/staging-rehearsal.sh sets it; on the production host only once the maintainer
+# has agreed on the spot (docs/runbooks/host-accept-s2.md).
 #
 # --keep skips removing the accept-s2 fixture containers (leaves the fixtures/gates/workspace up
 # for inspection). --keep does not skip the fake-provider restore below — the EXIT trap always

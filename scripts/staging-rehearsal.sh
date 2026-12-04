@@ -111,9 +111,10 @@ export ACCEPT_DISRUPTIVE="${ACCEPT_DISRUPTIVE:-1}"
 # with that default already wrote ADMIN_AGENT_ENABLED=1 in step 3; the append repeats the same value.
 export ACCEPT_REQUIRE_ADMIN_AGENT="${ACCEPT_REQUIRE_ADMIN_AGENT:-1}"
 # S11 C-006 TR3: the target's accept_s2 runs its scheduled task scenario while the platform has
-# scheduled tasks on, or with this set — it then turns them on for its minute and off again in
-# cleanup (scripts/lib/accept-s2-triggers.sh). A fresh platform has them off; this host is
-# disposable, so the scenario runs here. A target release without that scenario ignores it.
+# scheduled tasks on, or with this set — it then turns them on and off again once its run has
+# started, about a minute (scripts/lib/accept-s2-triggers.sh). A fresh platform has them off;
+# this host is disposable, so the scenario runs here. A target release without that scenario
+# ignores it.
 export ACCEPT_TRIGGERS="${ACCEPT_TRIGGERS:-1}"
 [ -n "$FROM" ] && [ -n "$TO" ] && [ -n "$WORK" ] || die "--from, --to and --work are required"
 [ "$(id -u)" -eq 0 ] || die "run as root (the host-init scripts chown the data root to the container uid)"
