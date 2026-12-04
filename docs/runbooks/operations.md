@@ -473,16 +473,24 @@ llm-proxy | grep '"level":"audit"'`），和内核平台审计一行（llm-proxy
 
 **遗留 19（I18「100% 时代理返回预算耗尽错误」）**：llm-proxy 每 `BUDGET_SYNC_INTERVAL_MS`（缺省 15 s）拉一次
 `GET /internal/llm-budget-exhausted`——内核列出今天（UTC）已超 `task.daily_cost_budget_usd` 配额（jsonb 数字；
-`null` = 不限）或 `LLM_DAILY_TOKEN_BUDGET` 的工作区——对这些工作区的每次补全在验证 Handle 后、接触上游前直接回
+`null` = 不限；没有这一行读出厂值，M2 起是 $10）或 `LLM_DAILY_TOKEN_BUDGET` 的工作区——对这些工作区的每次补全在验证 Handle 后、接触上游前直接回
 **402 `budget_exhausted`**（body 含 `scope` / `budget` / `spent` / `resetsAt`；用 402 不用 429 是因为两家 SDK 都会
 对 429 自动重试）。每行带 `until`（下一个 UTC 零点），内核不可达时代理沿用上次集合但到点自动放行。内核事后止损
 （Task `failed: budget_exhausted` + 撤销 Handle → 401）仍是兜底。
+
+**M2（日成本上限的出厂值）**：`task.daily_cost_budget_usd` 的出厂值是 $10/天（UTC），只对升级后新建、
+没有这一行的工作区生效；task 0017 给升级前已有的工作区写了 JSON `null` 行（`updated_by` 为空），它们照旧不限。
+看一个工作区按哪个值算：`list_quotas` 的日成本一行，`isDefault: true` 是出厂值，`value: null` 是不限；同一行的
+`used` 是 UTC 今天的花费（美元），`resetsAt` 是它重新算起的时刻（下一个 UTC 零点）。花费跨过 80% 的那批用量写一条 `BudgetWarning`
+（`scope: workspace_daily`，`budget: workspace_daily_cost`；token 日预算的是 `workspace_daily_tokens`），
+目前没有消费者把它推给人。新建工作区跑到 $10 停下时，由所有者在「模型与配额」里调高或设成不限。
 
 **遗留 589（被拒的调用记成用量，模型一个字没答的结果不算数）**：
 - **记录**：llm-proxy 每回一个 402 `budget_exhausted`，都先把这次调用记成一条 `llm_usage.status = 'refused'`
   的用量：0 token、0 费用，`refusal_scope` 是 `workspace_daily_tokens` 或 `workspace_daily_cost`，带
   `requestId` 和请求的模型（migrations/llm-usage/0003）。它立刻把记录送给内核，等内核收下（最多 5 s）
-  才回 402。模型不在白名单的 403 照旧不计量。
+  才回 402。工作区不允许的模型回 403 `model_not_allowed` 时也这样先记一条，`refusal_scope` 是
+  `workspace_allowed_models`（M1，见下）。模型不在供应商白名单的 403 照旧不计量。
 - **判定「只被拒」**：至少一条 `refused`，且没有一条 `completed`；`error` 和 `client_closed`（遗留 161，见下）两边都不算。Worker 按它自己的会话
   判；入口 Turn 只看这个 Turn 自己的调用，而且只看入口会话的（Worker 替同一个人干活，它的调用也挂在这个
   Turn 上，不算）。命中后：
@@ -491,7 +499,7 @@ llm-proxy | grep '"level":"audit"'`），和内核平台审计一行（llm-proxy
   - 评测试跑：`errored`，原因 `model_refused`，不判分，也不算哪一边没通过。
   - 目标：步骤 Task 这样失败后 GoalRun 暂停 `model_refused`（goal/0017）。不会自动恢复，预算重置或调高后
     由请求者继续。
-  - 入口 Turn：结束为 `failed`，`metadata.modelRefused` 记下预算和次数，对话里写一条 `system.model_refused`
+  - 入口 Turn：只看预算拒绝，`workspace_allowed_models` 的拒绝不算。结束为 `failed`，`metadata.modelRefused` 记下预算和次数，对话里写一条 `system.model_refused`
     系统消息（哪个预算、什么时候重置）。用户先点了停止的，照旧是 `interrupted`。
 - **统计**：`refused` 行不进 Task 的 token 数、预算和试跑费用；平台「运行状态」的调用次数不算它们；
   `scripts/report-usage.sh` 把它们单列在 `refused` 一栏，`calls` 只数真正发给供应商的。
@@ -506,6 +514,19 @@ llm-proxy | grep '"level":"audit"'`），和内核平台审计一行（llm-proxy
   UTC 0 点，而且客户端自己重试了）。回答的那条用量按批量送达，通常晚不到 2 s，内核暂时收不下时按退避最多晚 60 s；如果 Worker 恰好在这段时间里上报，
   内核会看到「只有被拒」，把它判成 `model_refused`，丢掉真实结果。这个窗口有意不补；真要补，就让被拒过的
   会话之后的回答也像拒绝一样先送达再回。
+
+**M1（工作区允许的模型在 llm-proxy 生效）**：内核铸 Handle 时把工作区「模型与配额」里当时的允许列表写进 Handle
+的 `mdl`（`<provider>/<模型 id>`；列表为空时不写，不限）。llm-proxy 查完供应商白名单、查预算之前看它：列表外的模型回
+403 `model_not_allowed`（`scope: workspace_allowed_models`），先记上面那条 `refused` 用量，不转发上游；
+`GET /v1/models` 只列允许的模型；日志一行 warn `llm-proxy: refused, model not allowed in the workspace`（带
+provider、model、workspaceId）。收紧列表只对之后铸的 Handle 生效：在跑的 Worker、入口容器和 MCP / service 的
+bearer Handle 用的是铸时的列表，升级前签的 Handle 没有 `mdl`、不受限，要立即生效就撤销重签（`release.md` §3.241）。
+每个 Handle 都带着整张列表，所以列表写成 JSON 不能超过 6 KiB（`HANDLE_MODELS_CLAIM_MAX_BYTES`，约一百个模型）：
+所有者的 `set_agent_policy` 回 400，平台的 `create_workspace` / `set_allowed_models` 回 409 `allowed_models_too_large`。
+再长的列表会让 Handle 超出 Node 默认的请求头上限，带它的每个请求都在处理之前被回 431，审计和用量里都没有记录。
+llm-proxy 只查 `model`，所以请求体里让供应商换模型的字段一律剥掉：Anthropic 的 `fallbacks` 和
+`server-side-fallback-2026-07-01` beta，OpenAI 兼容路由的 `models`。剥掉时记的是 R-30 那行 warn，
+`strippedParams` 里写着这个字段。转发上游的一律是检查过的对象重新序列化：同一个键写两次时，上游只看到检查过的那个值。
 
 **遗留 161（慢客户端与中途断开）**：llm-proxy 始终按上游自己的速度把回答读完，不会因为客户端慢而暂停，也不会因为
 客户端走了而中止。客户端还没取走的部分放在这个请求自己的缓冲里，缓冲有上限。
@@ -540,7 +561,7 @@ llm-proxy | grep '"level":"audit"'`），和内核平台审计一行（llm-proxy
 | 新供应商在工作区「模型与配额」里看不到 | models.json 未重写（见 `modelsJsonError`）或浏览器缓存 | 刷新平台页看 `models.json 已于 … 重写`；内核每次调用都重读该文件，无需重启 |
 | `/api/llm-admin/*` 403 | 缺 `X-Requested-With` 头（非控制台调用） | 只有控制台会调这些端点；脚本化管理请用 `issue_llm_admin_token` 拿令牌并带上该头 |
 | `/api/llm-admin/*` 401 `token_expired` | 令牌 5 分钟到期 | 控制台自动重取一次；持续 401 检查 caddy → llm-proxy 与 `config/handle.pub` 是否同一密钥对 |
-| Task 失败「模型调用被平台拒绝」（`model_refused`）/ 目标暂停 `model_refused` / 对话里「模型调用被平台拒绝」 | 工作区当天的 token 或费用配额用完了，llm-proxy 拒绝了这次的每一个模型调用（遗留 589） | 等下一个 UTC 零点重置，或调高配额：费用配额在工作区「模型与配额」；`LLM_DAILY_TOKEN_BUDGET` 在 kernel.env，改它是主机变更。暂停的目标由请求者继续 |
+| Task 失败「模型调用被平台拒绝」（`model_refused`）/ 目标暂停 `model_refused` / 对话里「模型调用被平台拒绝」 | 工作区当天的 token 或费用配额用完了，llm-proxy 拒绝了这次的每一个模型调用（遗留 589）；或者 Worker 请求的模型不在工作区允许的模型里（M1，审计 `modelRefused.scope` 是 `workspace_allowed_models`，llm-proxy 日志 `refused, model not allowed in the workspace`） | 预算：等下一个 UTC 零点重置，或调高配额：费用配额在工作区「模型与配额」；`LLM_DAILY_TOKEN_BUDGET` 在 kernel.env，改它是主机变更。模型：在「模型与配额」把它加进允许的模型，或改 WorkerDefinition 固定的模型。暂停的目标由请求者继续 |
 | 对话里「智能体正在重新连接平台」，消息没有处理完 / agent-host 日志 `modelRefusal: "unbound_source"` / 工具错误以 `unbound_source:` 开头 | llm-proxy 或内核按来源绑定拒绝了入口容器的请求：这个容器的地址上还没有、或已经没有绑定（容器刚换，或绑定写入失败），遗留 168 | 偶尔一次是正常的，请人再发一次即可。持续出现时，查 worker-supervisor 日志里的绑定写入和对账，以及 `env-source-binding` 自检 |
 | `nexttime_llm_proxy_refusal_delivery_timeouts_total` 在涨 / llm-proxy 日志 `refusal delivery timed out` | llm-proxy 5 s 内没能把拒绝记录交给内核（内核慢或连不上） | 先查内核健康和 `/internal/llm-usage` 有没有报错；同一时段结束的 Task、试跑、Turn 可能按旧判定收了空结果，对照 `llm_usage` 里该工作区 `status = 'refused'` 的行人工复核 |
 | 从旧版本升级后密钥表单一直显示「待配置」 | 主机仍是升级前的目录布局（`models.json` 还在 `config/` 下） | 按 `docs/runbooks/release.md` §3.2 做一次性目录迁移 |

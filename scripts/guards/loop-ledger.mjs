@@ -15,6 +15,12 @@
 //                  step happens and whether the maintainer has to be there, so that
 //                  scripts/host-upgrade-brief.mjs can sort the sections of an upgrade:
 //                  「> 主机步骤：无｜窗口前｜窗口内｜应用后[、…]；维护者本人：是｜否」.
+//                  When what the upgrade does to an installation depends on a variable that
+//                  installation sets, the line ends with 「；主机配置依赖：<变量名>[、…]」 and
+//                  host-upgrade-brief turns it into a read-only check. From
+//                  `release.hostConfigDepFromSection` on, a section that says 「主机步骤：无」 but
+//                  names a host configuration variable (see hostConfigNames) or talks about 「别的安装」 must carry that tag, and every name in a tag
+//                  must be such a variable.
 //   loop state     docs/state/loop.json is well-formed, and the host version it names is a
 //                  release tag no newer than this checkout's version.
 //
@@ -186,27 +192,76 @@ export function releaseSections(md) {
 
 const HOST_STEPS = ['无', '窗口前', '窗口内', '应用后'];
 
+const CONFIG_VAR = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
+
 /**
- * The host-step line a section opens with: `{ host: ['窗口前', …], maintainer: boolean }`, or
- * undefined when the first line of the body is not a well-formed one. 「无」 stands alone.
+ * The host-step line a section opens with: `{ host: ['窗口前', …], maintainer: boolean,
+ * configDeps: ['GATE_SSH_POLICY_FILE', …] }`, or undefined when the first line of the body is not a
+ * well-formed one. 「无」 stands alone; the 「主机配置依赖」 part is optional.
  */
 export function hostStepTag(body) {
   const first = body.split('\n').find((l) => l.trim() !== '') ?? '';
-  const m = /^> 主机步骤：([^；]+)；维护者本人：(是|否)\s*$/.exec(first);
+  const m = /^> 主机步骤：([^；]+)；维护者本人：(是|否)(?:；主机配置依赖：([^；]+?))?\s*$/.exec(first);
   if (!m) return undefined;
   const host = m[1].split('、').map((h) => h.trim());
   if (!host.every((h) => HOST_STEPS.includes(h)) || new Set(host).size !== host.length) return undefined;
   if (host.includes('无') && (host.length > 1 || m[2] === '是')) return undefined;
-  return { host, maintainer: m[2] === '是' };
+  const configDeps = m[3] === undefined ? [] : m[3].split('、').map((v) => v.trim());
+  if (!configDeps.every((v) => CONFIG_VAR.test(v)) || new Set(configDeps).size !== configDeps.length) return undefined;
+  return { host, maintainer: m[2] === '是', configDeps };
+}
+
+/**
+ * Names of host configuration variables: the keys .env.example sets (commented-out ones too), the
+ * ones docker-compose.yml sets or interpolates, the keys scripts/host-env-init.sh writes into the
+ * host's secrets/*.env (`echo "NAME=…"`), and `release.hostConfigNames` from docs/state/loop.json
+ * for variables a host sets by hand in those files. Only names with an underscore count: a single
+ * word such as `PORT` would match too much prose.
+ */
+export function hostConfigNames(envExample, compose, envInit = '', extra = []) {
+  const names = new Set(extra);
+  for (const m of envExample.matchAll(/^#?\s*([A-Z][A-Z0-9_]*)=/gm)) names.add(m[1]);
+  for (const m of compose.matchAll(/^\s+(?:-\s+)?([A-Z][A-Z0-9_]*)(?::|=)/gm)) names.add(m[1]);
+  for (const m of compose.matchAll(/\$\{([A-Z][A-Z0-9_]*)/g)) names.add(m[1]);
+  for (const m of envInit.matchAll(/\becho\s+["']?([A-Z][A-Z0-9_]*)=/g)) names.add(m[1]);
+  return new Set([...names].filter((n) => CONFIG_VAR.test(n)));
+}
+
+/**
+ * Host-config tags that are missing or wrong: a tag (in any section) naming something that is not
+ * a host configuration variable, or, from section `from` on, 「主机步骤：无」 with no tag in a
+ * section that names one in backticks or talks about 「别的安装」.
+ */
+export function lintConfigDeps(md, from, known) {
+  const problems = [];
+  for (const s of releaseSections(md)) {
+    const tag = hostStepTag(s.body);
+    if (!tag) continue; // a missing host-step line is lintReleaseSections' to report
+    // The names in a tag are checked in every section; the tag is required only from `from` on.
+    for (const v of tag.configDeps.filter((v) => !known.has(v))) {
+      problems.push(`${RELEASE_MD} §3.${s.n}: 主机配置依赖 names ${v}, which is not a host configuration variable (.env.example, docker-compose.yml, host-env-init.sh or release.hostConfigNames)`);
+    }
+    if (s.n < from || !tag.host.includes('无') || tag.configDeps.length > 0) continue;
+    const named = [...new Set([...s.body.matchAll(/`([A-Z][A-Z0-9_]*)`/g)].map((m) => m[1]))].filter((v) => known.has(v));
+    const others = s.body.includes('别的安装');
+    if (named.length > 0 || others) {
+      problems.push(
+        `${RELEASE_MD} §3.${s.n}: says 主机步骤：无 but ${named.length > 0 ? `names host configuration ${named.join(', ')}` : 'talks about 别的安装'} — end the host-step line with "；主机配置依赖：<变量名>" so the upgrade brief checks it, or name the host step the check needs`,
+      );
+    }
+  }
+  return problems;
 }
 
 /** Sections numbered `from` or later that do not open with a host-step line. */
 export function lintReleaseSections(md, from) {
   return releaseSections(md)
     .filter((s) => s.n >= from && !hostStepTag(s.body))
-    .map(
-      (s) =>
-        `${RELEASE_MD} §3.${s.n}: the section opens with its host-step line, e.g. "> 主机步骤：无；维护者本人：否" (steps: ${HOST_STEPS.join(' / ')}, several joined by 、)`,
+    .map((s) =>
+      // A host-step line that only fails on its 主机配置依赖 part says so, not "add the line".
+      hostStepTag(s.body.replace(/；主机配置依赖：[^\n]*/, ''))
+        ? `${RELEASE_MD} §3.${s.n}: 主机配置依赖 lists upper-case variable names with an underscore, joined by 、, each once (e.g. "；主机配置依赖：GATE_SSH_POLICY_FILE")`
+        : `${RELEASE_MD} §3.${s.n}: the section opens with its host-step line, e.g. "> 主机步骤：无；维护者本人：否" (steps: ${HOST_STEPS.join(' / ')}, several joined by 、)`,
     );
 }
 
@@ -262,6 +317,10 @@ export function lintConfig(cfg) {
     need(isCount(cadence[key]) && cadence[key] > 0, `"cadence.${key}" must be a positive integer`);
   }
   need(
+    cadence.laneMergeAuditDays === undefined || (isCount(cadence.laneMergeAuditDays) && cadence.laneMergeAuditDays > 0),
+    '"cadence.laneMergeAuditDays" must be a positive integer when given',
+  );
+  need(
     typeof cadence.recordCommitShareMax === 'number' &&
       cadence.recordCommitShareMax > 0 &&
       cadence.recordCommitShareMax <= 1,
@@ -279,9 +338,13 @@ export function lintConfig(cfg) {
   for (const key of ['tierRequiredFromId', 'inStageWipCap', 'weeklyNewP3Soft']) {
     need(isCount(legacy[key]), `"legacy.${key}" must be a non-negative integer`);
   }
+  for (const key of ['hostStepTagFromSection', 'hostConfigDepFromSection']) {
+    need(isCount(cfg?.release?.[key]) && cfg.release[key] > 0, `"release.${key}" must be a positive integer`);
+  }
+  const extra = cfg?.release?.hostConfigNames;
   need(
-    isCount(cfg?.release?.hostStepTagFromSection) && cfg.release.hostStepTagFromSection > 0,
-    '"release.hostStepTagFromSection" must be a positive integer',
+    extra === undefined || (Array.isArray(extra) && extra.every((n) => typeof n === 'string' && CONFIG_VAR.test(n))),
+    '"release.hostConfigNames" must be a list of upper-case variable names with an underscore',
   );
   for (const [id, rule] of Object.entries(legacy.grandfathered ?? {})) {
     need(
@@ -359,7 +422,15 @@ function main() {
     const rows = parseLegacyTable(readRepoFile(STATUS));
     problems.push(...lintLegacy(rows, cfg.legacy));
     problems.push(...lintBudgets(cfg.docBudgets, fileSize));
-    problems.push(...lintReleaseSections(readRepoFile(RELEASE_MD), cfg.release.hostStepTagFromSection));
+    const releaseMd = readRepoFile(RELEASE_MD);
+    problems.push(...lintReleaseSections(releaseMd, cfg.release.hostStepTagFromSection));
+    const known = hostConfigNames(
+      readRepoFile('.env.example'),
+      readRepoFile('docker-compose.yml'),
+      readRepoFile('scripts/host-env-init.sh'),
+      cfg.release.hostConfigNames ?? [],
+    );
+    problems.push(...lintConfigDeps(releaseMd, cfg.release.hostConfigDepFromSection, known));
     const packageVersion = JSON.parse(readRepoFile('package.json')).version;
     problems.push(
       ...lintHostVersion(cfg.host.version, packageVersion, releaseTags(), args.includes('--require-tags')),

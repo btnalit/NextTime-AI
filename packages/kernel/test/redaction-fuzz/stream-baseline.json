@@ -117,6 +117,10 @@
       "rows": 0,
       "atRelease": 0
     },
+    "formats/flags": {
+      "rows": 0,
+      "atRelease": 0
+    },
     "formats/ini": {
       "rows": 0,
       "atRelease": 0
@@ -186,6 +190,10 @@
       "atRelease": 0
     },
     "stored/records-open-control": {
+      "rows": 0,
+      "atRelease": 0
+    },
+    "stored/records-twice": {
       "rows": 0,
       "atRelease": 0
     },
