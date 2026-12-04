@@ -276,6 +276,7 @@
 - 4b：能力目录只放四类定义，标签按 Operation、Worker、Skill、流程排；能力包是「能力」组里自己的导航项（`catalog/PacksPage.tsx`，可安装、安装历史两个标签，地址 `#/govern/catalog/packs`、`#/govern/catalog/changes` 不变）；管理员提案只在审批中心，旧地址 `#/govern/catalog/proposals[/<段 id>]` 替换到 `#/work/approvals?tab=proposals`。侧栏「能力目录」上管理员提案的角标随之去掉（第 3 批起已不传数字）；平台页与提示里写的位置改成「能力包」「待我审批 → 管理员提案」。旅程 ⑩、⑭ 与 `modules.spec.ts` 改走新入口，截图门槛的三个面改名为 `packs`、`packs-changes`、`approvals-proposals`。
 - 5 · 图谱：Explorer 外链从侧栏「工作」组移到图谱页页头，次要链接「在 Explorer 中打开」（`graph/ExplorerLink.tsx`，新标签页），显隐规则不变：成员看不到，bundle 没构建时不出现；不再在探测未返回时先显示。
 - 5 · 模型与配额：页头下加「模型从哪里来」（`models/ModelScopeChain.tsx`），平台目录 → 本工作区可用 → 工作区策略 → 个人选择四层，各链到设置处、打不开的不给链接。3.2 数的第五处「单次对话」与个人选择是同一个设置（对话页头的切换写 `set_agent_profile`），画成四层。D5 无需改动：平台「模块」页头已写明「模块是只含一个本体的能力包」。
+- 5 · 成员的智能体：「我的智能体」去掉成员下拉框；所有者在成员抽屉的「智能体」一节进入 `#/govern/members/<id>/agent`（`members/MemberAgentPage.tsx`），表单是从我的智能体拆出来的 `AgentProfileEditor`。路由只给所有者（`set_principal_role` 作为所有者能力）；旅程 ⑥ 加了这一步。
 
 ### 5.4 发布与回退
 
