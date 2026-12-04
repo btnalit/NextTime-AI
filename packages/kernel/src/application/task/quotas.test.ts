@@ -1,10 +1,12 @@
 import type { PoolClient } from 'pg';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_QUOTA_VALUES,
   HARD_MAX_DEPTH,
   InvalidQuotaValueError,
+  QUOTA_KEY_VALUES,
   UnknownQuotaKeyError,
+  listQuotas,
   resolveQuotas,
   setQuotaValue,
 } from './quotas.js';
@@ -60,6 +62,100 @@ describe('resolveQuotas', () => {
       'ws1',
     );
     expect(resolved.defaultTokenBudget).toBeNull();
+  });
+
+  // M2: a new workspace's daily cost is capped at $10; one that existed before M2 holds an explicit
+  // null row (migrations/task/0017), which still reads as unlimited.
+  it('caps the daily cost at $10 by default; an explicit null row is unlimited', async () => {
+    expect(DEFAULT_QUOTA_VALUES['task.daily_cost_budget_usd']).toBe(10);
+    expect((await resolveQuotas(fakeClient([]), 'ws1')).dailyCostBudgetUsd).toBe(10);
+    const unlimited = await resolveQuotas(
+      fakeClient([{ key: 'task.daily_cost_budget_usd', value: null }]),
+      'ws1',
+    );
+    expect(unlimited.dailyCostBudgetUsd).toBeNull();
+  });
+});
+
+describe('listQuotas', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-03T17:30:00.000Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Answers the override read with `rows` and today's cost sum with `spent`. */
+  function listingClient(
+    rows: readonly { key: string; value: unknown; updated_by: string | null; updated_at: Date }[],
+    spent: string,
+  ): PoolClient {
+    return {
+      query: async (sql: string) =>
+        sql.includes('from llm_usage')
+          ? { rows: [{ total: spent }], rowCount: 1 }
+          : { rows, rowCount: rows.length },
+    } as unknown as PoolClient;
+  }
+
+  it('puts what the workspace spent today and when that starts again on the daily cost entry only (M2)', async () => {
+    const entries = await listQuotas(listingClient([], '4.25'), 'ws1');
+    expect(entries.map((entry) => entry.key)).toEqual([...QUOTA_KEY_VALUES]);
+    const daily = entries.find((entry) => entry.key === 'task.daily_cost_budget_usd');
+    expect(daily).toEqual({
+      key: 'task.daily_cost_budget_usd',
+      value: 10,
+      isDefault: true,
+      updatedBy: null,
+      updatedAt: null,
+      used: 4.25,
+      resetsAt: '2026-12-04T00:00:00.000Z',
+    });
+    for (const entry of entries.filter((e) => e.key !== 'task.daily_cost_budget_usd')) {
+      expect(entry, entry.key).not.toHaveProperty('used');
+      expect(entry, entry.key).not.toHaveProperty('resetsAt');
+    }
+  });
+
+  it('also on an override, unlimited included', async () => {
+    const at = new Date('2026-12-03T00:00:00.000Z');
+    const entries = await listQuotas(
+      listingClient(
+        [{ key: 'task.daily_cost_budget_usd', value: null, updated_by: 'p1', updated_at: at }],
+        '0',
+      ),
+      'ws1',
+    );
+    expect(entries.find((entry) => entry.key === 'task.daily_cost_budget_usd')).toEqual({
+      key: 'task.daily_cost_budget_usd',
+      value: null,
+      isDefault: false,
+      updatedBy: 'p1',
+      updatedAt: at.toISOString(),
+      used: 0,
+      resetsAt: '2026-12-04T00:00:00.000Z',
+    });
+  });
+
+  it('reads an unlimited row the upgrade wrote (no one set it) as not the default', async () => {
+    const at = new Date('2026-12-03T00:00:00.000Z');
+    const entries = await listQuotas(
+      listingClient(
+        [{ key: 'task.daily_cost_budget_usd', value: null, updated_by: null, updated_at: at }],
+        '1.5',
+      ),
+      'ws1',
+    );
+    expect(entries.find((entry) => entry.key === 'task.daily_cost_budget_usd')).toEqual({
+      key: 'task.daily_cost_budget_usd',
+      value: null,
+      isDefault: false,
+      updatedBy: null,
+      updatedAt: at.toISOString(),
+      used: 1.5,
+      resetsAt: '2026-12-04T00:00:00.000Z',
+    });
   });
 });
 

@@ -4,6 +4,7 @@ import {
   ActionRequestStatusSchema,
   EpistemicStatusSchema,
   GoalRunStatusSchema,
+  LlmRefusalScopeSchema,
   StepRunStatusSchema,
   TaskStatusSchema,
   WorkerRunStatusSchema,
@@ -186,10 +187,15 @@ const EgressObservedEvent = z.object({
   bytes: z.number().int().nonnegative().optional(),
 });
 
+/** `budget` (M2) says which of a `workspace_daily` warning's two budgets crossed 80%: the daily
+ *  token sum (`LLM_DAILY_TOKEN_BUDGET`) or the daily cost quota (`task.daily_cost_budget_usd`) —
+ *  the same names llm-proxy's refusal at 100% carries (`LLM_REFUSAL_SCOPE_VALUES`). Absent on a
+ *  `task` / `turn` warning, and on a `workspace_daily` one written before it (always tokens). */
 const BudgetWarningEvent = z.object({
   type: z.literal('BudgetWarning'),
   workspaceId: z.string(),
   scope: z.enum(['task', 'turn', 'workspace_daily']),
+  budget: LlmRefusalScopeSchema.optional(),
   taskId: z.string().optional(),
   turnId: z.string().optional(),
   percent: z.number().min(0).max(100),
