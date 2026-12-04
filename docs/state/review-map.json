@@ -13,6 +13,14 @@
     "docs/development-tasks.md",
     "docs/status-history.md"
   ],
+  "delegableSeats": [
+    "ux"
+  ],
+  "labelSeats": {
+    "ratchet-raise": [
+      "host-ci"
+    ]
+  },
   "rules": [
     {
       "name": "脱敏、凭据与门（内核）",
@@ -87,6 +95,9 @@
         "packages/web/src/components/systems/SystemAccessCard*",
         "packages/web/src/components/account/**",
         "packages/web/src/components/AccountPage*",
+        "packages/web/src/components/settings/SettingsAccountPage*",
+        "packages/web/src/components/settings/SettingsConnectionsPage*",
+        "packages/web/src/components/settings/SettingsSecurityPage*",
         "packages/web/src/components/BindApiKeyForm*",
         "packages/web/src/components/ApiKeyLoginDetails*",
         "packages/web/src/components/LoginPage*",
@@ -131,6 +142,8 @@
         "packages/web/src/components/chat/useActionCards*",
         "packages/web/src/components/goals/StepTrialApproval*",
         "packages/web/src/components/catalog/AdminProposalsTab*",
+        "packages/web/src/components/catalog/AbsentAnswersReview*",
+        "packages/web/src/components/catalog/OperationsTab*",
         "packages/web/src/components/platform/admin-proposals/**",
         "packages/web/src/components/platform/PendingManifestReview*",
         "packages/web/src/components/platform/integrations/GateAddressChanges*",
@@ -155,7 +168,7 @@
         "packages/web/src/components/systems/SystemsPage*",
         "packages/web/src/components/OnboardingWizardReview*",
         "packages/web/src/components/catalog/DraftProposed*",
-        "packages/web/src/components/CatalogPage*",
+        "packages/web/src/components/catalog/PublishConfirm*",
         "packages/web/src/components/AddMemberForm*",
         "packages/web/src/components/platform/UserMembershipsPanel*",
         "packages/web/src/components/platform/WorkspaceDetailPanel*"
@@ -195,6 +208,16 @@
       ],
       "paths": [
         "scripts/check-caddy-log-redaction*"
+      ]
+    },
+    {
+      "name": "e2e 定位器基线（只降不升，抬高要带 ratchet-raise 标签）",
+      "risk": "R1",
+      "seats": [
+        "ux"
+      ],
+      "paths": [
+        "scripts/guards/e2e-locators-baseline.json"
       ]
     },
     {

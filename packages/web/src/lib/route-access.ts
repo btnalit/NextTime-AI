@@ -29,8 +29,15 @@ const PLATFORM: RouteRequirement = { platformAdmin: true };
 export const ROUTE_REQUIRES: Readonly<Partial<Record<Route['kind'], RouteRequirement>>> = {
   approvals: { capability: 'list_pending' },
   members: { capability: 'list_principals' },
+  // Batch 5: another member's agent is an owner's to read and change (the kernel's own rule for
+  // `get_agent_profile` / `set_agent_profile` on a different principal); `set_principal_role` is
+  // the owner-only capability of the same page.
+  memberAgent: { capability: 'set_principal_role' },
   audit: { capability: 'audit_query' },
   evaluation: { capability: 'list_eval_suites' },
+  // Console redesign batch 2: 设置 · 连接 is where a person enters their own credential on each
+  // system (and an owner issues their own Handle) — an auditor does neither.
+  connections: { capability: 'issue_gate_credential_token' },
   platformOverview: PLATFORM,
   platformUsers: PLATFORM,
   platformWorkspaces: PLATFORM,

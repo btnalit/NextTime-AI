@@ -35,6 +35,8 @@ const ACTING_THROUGH_LABELS: Readonly<Record<AuditActingThrough, BilingualLabel>
     en: 'Platform background work',
     enInline: 'platform background work',
   },
+  // C-006: a person's scheduled task starting a run for them (written from TR3 on).
+  trigger: { zh: '定时任务', en: 'Scheduled task', enInline: 'scheduled task' },
 };
 
 /** Every value, in the order the filter offers them: the person first, the platform last. */

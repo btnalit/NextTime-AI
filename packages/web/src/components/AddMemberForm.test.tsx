@@ -232,6 +232,38 @@ describe('AddMemberForm', () => {
     expect(screen.getByTestId('add-member-user')).toBeTruthy();
   });
 
+  it('design review P2-14: a platform administrator refused user_not_found gets the link to create the user', async () => {
+    const http = scriptedHttp({
+      list_users: () => ({ items: [user()] }),
+      add_member: () =>
+        Promise.reject(new HttpError('capability_error', 'user not found', 'user_not_found')),
+    });
+    renderForm(http, true);
+    fireEvent.click(await screen.findByTestId('add-member-type-instead'));
+    fireEvent.change(screen.getByLabelText(/登录名/), { target: { value: 'Erin ' } });
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    const error = await screen.findByTestId('add-member-error');
+    expect(error.textContent).toContain('平台里没有可用的「erin」账户：可能还没建，或者已经停用。');
+    expect(within(error).getByTestId('add-member-create-user').getAttribute('href')).toBe(
+      '#/platform/users',
+    );
+  });
+
+  it('design review P2-14: already_member names the login and where to change the role', async () => {
+    const http = scriptedHttp({
+      add_member: () =>
+        Promise.reject(new HttpError('capability_error', 'already', 'already_member')),
+    });
+    renderForm(http, false);
+    fireEvent.click(screen.getByTestId('add-member-type-instead'));
+    fireEvent.change(screen.getByLabelText(/登录名/), { target: { value: 'dana' } });
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    const error = await screen.findByTestId('add-member-error');
+    expect(error.textContent).toBe(
+      '「dana」已经是这个工作区的成员，不用再添加；要改角色，在成员列表里打开这个人。',
+    );
+  });
+
   it('platformAdmin={false}: never reads the directory, and types a login when asked to', async () => {
     const http = scriptedHttp({ add_member: () => added });
     renderForm(http, false);

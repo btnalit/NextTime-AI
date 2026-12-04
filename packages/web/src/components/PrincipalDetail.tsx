@@ -12,8 +12,10 @@ import {
 } from '../lib/governance.js';
 import { useT } from '../lib/i18n.js';
 import { principalKindLabel, roleDescription, roleLabel } from '../lib/labels.js';
+import { roleChangeTier, roleGains, roleLosses } from '../lib/role-change.js';
+import { hrefs } from '../lib/router.js';
 import { Button } from './kit/button.js';
-import { Confirm } from './kit/confirm.js';
+import { Confirm, type ConfirmNotify } from './kit/confirm.js';
 import { CopyButton } from './kit/copy-button.js';
 import { DrawerSection, DrawerSections } from './kit/drawer-section.js';
 import { ErrorBanner } from './kit/error-banner.js';
@@ -21,6 +23,7 @@ import { Field } from './kit/field.js';
 import { KeyValue, type KeyValueItem } from './kit/key-value.js';
 import { Notice } from './kit/notice.js';
 import { RefChip } from './kit/ref-chip.js';
+import { RouteLink } from './kit/route-link.js';
 import { Select } from './kit/select.js';
 import { StatusChip } from './kit/status-chip.js';
 
@@ -40,6 +43,11 @@ export interface PrincipalDetailProps {
    *  (`set_principal_role` → `disabled`): the caller reads the members again, so the drawer shows
    *  it as disabled (#1198 UX P2). */
   readonly onStale?: () => void;
+  /** Design review P1-8: a step down or sideways saves straight away and says so in a toast with
+   *  「撤销」; the caller wires its own `useToast().push`. */
+  readonly notify?: (input: ConfirmNotify) => void;
+  /** The undo put the role back: the caller updates its list (the drawer may be closed by then). */
+  readonly onReverted?: (principal: PrincipalRow) => void;
 }
 
 /**
@@ -59,8 +67,12 @@ export interface PrincipalDetailProps {
  * platform's own identities it refuses (`platform_managed`): a Worker's `agent` Principal and an
  * internal service Principal (`internal`, kernel-derived). Promoting a service credential to
  * owner goes through the same `kit/confirm tier="irreversible"` as creating one
- * (`CreatePrincipalForm`), so "create as member, then promote" cannot skip it; promoting a person,
- * or demoting anyone, saves straight away as before.
+ * (`CreatePrincipalForm`), so "create as member, then promote" cannot skip it.
+ *
+ * Design review P1-8 (`lib/role-change`): any other move up a rank asks first, `medium`, listing
+ * what the person gains; an owner changing their own role asks first too, listing what they lose
+ * and that they cannot change it back themselves. A step down or sideways saves straight away,
+ * and the toast offers 「撤销」, which puts the role back.
  *
  * Review 2026-10-02 D-25 (L8a-11): "Rotate API key" is a service credential's control only — the
  * kernel refuses to mint a key for a person (a key the owner could use to act as the member), so a
@@ -79,12 +91,20 @@ export function PrincipalDetail({
   onChanged,
   onForbidden,
   onStale,
+  notify,
+  onReverted,
 }: PrincipalDetailProps) {
   const t = useT();
   const [role, setRole] = useState<Role>(principal.role);
+  // The role read again (an undo, another owner's change): the picker follows it.
+  const [seenRole, setSeenRole] = useState<Role>(principal.role);
+  if (principal.role !== seenRole) {
+    setSeenRole(principal.role);
+    setRole(principal.role);
+  }
   const [savingRole, setSavingRole] = useState(false);
   const [roleError, setRoleError] = useState<unknown | null>(null);
-  const [confirmingOwner, setConfirmingOwner] = useState(false);
+  const [confirming, setConfirming] = useState(false);
 
   const [rotating, setRotating] = useState(false);
   const [rotateError, setRotateError] = useState<unknown | null>(null);
@@ -93,6 +113,8 @@ export function PrincipalDetail({
   const [confirmingDisable, setConfirmingDisable] = useState(false);
   const [disabling, setDisabling] = useState(false);
   const [disableError, setDisableError] = useState<unknown | null>(null);
+
+  const tier = roleChangeTier(principal.kind, principal.role, role, isSelf);
 
   async function callSetRole(): Promise<void> {
     const updated = await http.call<PrincipalRow>('set_principal_role', {
@@ -104,15 +126,30 @@ export function PrincipalDetail({
 
   async function saveRole(): Promise<void> {
     if (role === principal.role) return;
-    if (principal.kind === 'service' && role === 'owner') {
-      setRoleError(null);
-      setConfirmingOwner(true);
+    setRoleError(null);
+    if (tier !== 'direct') {
+      setConfirming(true);
       return;
     }
+    const before = principal.role;
+    const after = role;
     setSavingRole(true);
-    setRoleError(null);
     try {
       await callSetRole();
+      notify?.({
+        tone: 'ok',
+        title: t(
+          `已把「${principal.displayName}」改为${roleLabel(after, t)}`,
+          `${principal.displayName} is now ${roleLabel(after, t)}`,
+        ),
+        key: `principal-role:${principal.id}`,
+        // #1670 review (credentials seat): an undo that would itself need the irreversible
+        // confirmation (a service credential back to owner) is not offered as one click.
+        action:
+          roleChangeTier(principal.kind, after, before, isSelf) === 'irreversible'
+            ? undefined
+            : { label: t('撤销', 'Undo'), onClick: () => void revert(before) },
+      });
     } catch (err) {
       if (isForbiddenError(err)) onForbidden('set_principal_role');
       setRoleError(err);
@@ -123,13 +160,39 @@ export function PrincipalDetail({
     }
   }
 
-  async function promoteServiceToOwner(): Promise<void> {
+  /** The toast's 「撤销」: the role it had before, by the same capability. */
+  async function revert(before: Role): Promise<void> {
+    try {
+      const updated = await http.call<PrincipalRow>('set_principal_role', {
+        principalId: principal.id,
+        role: before,
+      });
+      onReverted?.(updated);
+      notify?.({
+        tone: 'ok',
+        title: t(
+          `已把「${principal.displayName}」改回${roleLabel(before, t)}`,
+          `${principal.displayName} is ${roleLabel(before, t)} again`,
+        ),
+        key: `principal-role:${principal.id}`,
+      });
+    } catch (err) {
+      if (isForbiddenError(err)) onForbidden('set_principal_role');
+      notify?.({
+        tone: 'danger',
+        title: t('没能撤销角色修改', 'Could not undo the role change'),
+        key: `principal-role:${principal.id}`,
+      });
+    }
+  }
+
+  async function confirmRoleChange(): Promise<void> {
     try {
       await callSetRole();
     } catch (err) {
       if (isForbiddenError(err)) onForbidden('set_principal_role');
       if (isPrincipalRefusal(err, 'disabled')) {
-        setConfirmingOwner(false);
+        setConfirming(false);
         setRoleError(err);
         setRole(principal.role);
         onStale?.();
@@ -178,6 +241,44 @@ export function PrincipalDetail({
   const disabled = Boolean(principal.disabledAt);
   const platformManaged = principal.kind === 'agent' || principal.internal === true;
   const ownerCopy = ownerCredentialConfirmCopy(t);
+  const newRoleText = roleLabel(role, t);
+  const lostByChange = roleLosses(principal.role, role, t);
+  const confirmCopy =
+    tier === 'irreversible'
+      ? {
+          title: t('把服务凭证提升为所有者', 'Promote a service credential to owner'),
+          description: ownerCopy.description,
+          impact: ownerCopy.impact,
+          confirmLabel: t('提升为所有者', 'Promote to owner'),
+        }
+      : isSelf
+        ? {
+            title: t(`把你自己改为${newRoleText}`, `Make yourself ${newRoleText}`),
+            description: t(
+              '立即生效。你会失去下面这些权限，也不能自己改回来；要改回来，请另一位所有者操作。',
+              'This takes effect at once. You lose what is listed below and cannot change it back yourself; another owner has to.',
+            ),
+            impact: roleLosses(principal.role, role, t),
+            confirmLabel: t(`改为${newRoleText}`, `Make me ${newRoleText}`),
+          }
+        : {
+            title: t(`把角色改为${newRoleText}`, `Change the role to ${newRoleText}`),
+            description:
+              lostByChange.length === 0
+                ? t(
+                    '立即生效，这个人将获得下面这些权限。',
+                    'This takes effect at once; they gain what is listed below.',
+                  )
+                : t(
+                    '立即生效，这个人的权限按下面这样变。',
+                    'This takes effect at once; what they can do changes as listed below.',
+                  ),
+            impact: [
+              ...roleGains(principal.role, role, t),
+              ...lostByChange.map((power) => t(`不再能：${power}`, `No longer: ${power}`)),
+            ],
+            confirmLabel: t(`改为${newRoleText}`, `Make ${newRoleText}`),
+          };
 
   const metadataItems: KeyValueItem[] = [
     {
@@ -257,6 +358,41 @@ export function PrincipalDetail({
           </DrawerSection>
         ) : null}
 
+        {/* Console redesign batch 5 (refactor plan §4.2): an owner opens a person's agent from
+         *  here — it used to be a member picker on 我的智能体. The form is that page's own. */}
+        {canManage && principal.kind === 'human' && !disabled ? (
+          <DrawerSection title={t('智能体', 'Agent')}>
+            <p className="text-3 text-small">
+              {t(
+                '这个人的入口智能体：模型、Skill、已接入系统和提示词附加。',
+                'This person’s entry agent: model, Skills, connected systems and prompt addendum.',
+              )}
+            </p>
+            {isSelf ? (
+              <RouteLink
+                href={hrefs.agent()}
+                whenRefused="hide"
+                className="link-inline"
+                testId="principal-agent-link"
+              >
+                {t(
+                  '在「设置 · 我的智能体」里查看和修改',
+                  'View and change it in Settings · My Agent',
+                )}
+              </RouteLink>
+            ) : (
+              <RouteLink
+                href={hrefs.memberAgent(principal.id)}
+                whenRefused="hide"
+                className="link-inline"
+                testId="principal-agent-link"
+              >
+                {t('查看和修改这个人的智能体', 'View and change this person’s agent')}
+              </RouteLink>
+            )}
+          </DrawerSection>
+        ) : null}
+
         {canManage && !platformManaged ? (
           <DrawerSection title={t('编辑', 'Edit')}>
             {lastActiveOwner ? (
@@ -303,9 +439,9 @@ export function PrincipalDetail({
                       ))}
                     </Select>
                     <Confirm
-                      tier="irreversible"
-                      open={confirmingOwner}
-                      onOpenChange={setConfirmingOwner}
+                      tier={tier === 'irreversible' ? 'irreversible' : 'medium'}
+                      open={confirming}
+                      onOpenChange={setConfirming}
                       anchor={
                         // ux-lint-allow-disabled: the picked role is the current one.
                         <Button
@@ -317,16 +453,29 @@ export function PrincipalDetail({
                           {t('保存', 'Save')}
                         </Button>
                       }
-                      title={t('把服务凭证提升为所有者', 'Promote a service credential to owner')}
-                      description={ownerCopy.description}
+                      title={confirmCopy.title}
+                      description={confirmCopy.description}
                       target={principal.displayName}
-                      impact={ownerCopy.impact}
-                      confirmLabel={t('提升为所有者', 'Promote to owner')}
-                      onConfirm={promoteServiceToOwner}
-                      testId="principal-owner-confirm"
+                      impact={confirmCopy.impact}
+                      confirmLabel={confirmCopy.confirmLabel}
+                      danger={isSelf}
+                      onConfirm={confirmRoleChange}
+                      testId={
+                        tier === 'irreversible'
+                          ? 'principal-owner-confirm'
+                          : 'principal-role-confirm'
+                      }
                     />
                   </div>
                 </Field>
+                {isSelf ? (
+                  <p className="text-3 text-small" data-testid="principal-self-role">
+                    {t(
+                      '这是你自己。改成别的角色后，你不能再管理成员，也不能自己改回来。',
+                      'This is you. Once you take another role you can no longer manage members, and cannot change it back yourself.',
+                    )}
+                  </p>
+                ) : null}
               </>
             )}
             {/* Outside the picker: kept when the refusal turns the drawer read-only. */}

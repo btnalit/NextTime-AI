@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { FieldDescriptionContext } from './field-description.js';
+import { InfoTip } from './info-tip.js';
 
 export interface FieldProps {
   /** The control's `id`; the label points at it and hint/error ids derive from it. */
@@ -8,6 +9,12 @@ export interface FieldProps {
   readonly hint?: ReactNode;
   readonly error?: string | null;
   readonly required?: boolean;
+  /** A short explanation behind a "!" next to the label (`kit/info-tip`), for a setting whose
+   *  effect is not obvious from its name. Never the only place something essential is said: that
+   *  goes in `hint`, which is always visible. */
+  readonly info?: string;
+  /** What the "!" is about, when `label` is not plain text. Defaults to `label` itself. */
+  readonly infoTopic?: string;
   readonly children: ReactNode;
 }
 
@@ -27,17 +34,43 @@ export function describedBy(id: string, hasHint: boolean, hasError: boolean): st
  * caller — keeps the primitive dumb and the form code explicit about which control it is
  * validating.
  */
-export function Field({ id, label, hint, error, required = false, children }: FieldProps) {
+export function Field({
+  id,
+  label,
+  hint,
+  error,
+  required = false,
+  info,
+  infoTopic,
+  children,
+}: FieldProps) {
+  const labelElement = (
+    <label className="field-label" htmlFor={id}>
+      {label}
+      {required ? (
+        <span className="field-required" aria-hidden>
+          *
+        </span>
+      ) : null}
+    </label>
+  );
   return (
     <div className="field">
-      <label className="field-label" htmlFor={id}>
-        {label}
-        {required ? (
-          <span className="field-required" aria-hidden>
-            *
-          </span>
-        ) : null}
-      </label>
+      {info !== undefined ? (
+        // The "!" sits next to the label, not inside it: a button inside a <label> would also
+        // activate the control it labels.
+        <div className="field-label-row">
+          {labelElement}
+          <InfoTip
+            topic={infoTopic ?? (typeof label === 'string' ? label : '')}
+            className="field-info"
+          >
+            {info}
+          </InfoTip>
+        </div>
+      ) : (
+        labelElement
+      )}
       <FieldDescriptionContext.Provider
         value={{ controlId: id, describedBy: describedBy(id, hint !== undefined, !!error) }}
       >

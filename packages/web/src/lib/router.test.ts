@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   type Route,
   hrefs,
+  isPackTab,
+  readApprovalsTab,
   readCompleteConnectionRequest,
   readConnectorPresetLink,
   readCreateWorkspacePreset,
@@ -16,6 +18,7 @@ describe('routeFromHash', () => {
   it('parses every S3.14 route, including optional trailing segments', () => {
     expect(routeFromHash('#/login')).toEqual({ kind: 'login' });
     expect(routeFromHash('#/work/chats')).toEqual({ kind: 'chats' });
+    expect(routeFromHash('#/work/today')).toEqual({ kind: 'today' });
     expect(routeFromHash('#/work/chats/c-1')).toEqual({ kind: 'chat', chatId: 'c-1' });
     expect(routeFromHash('#/work/approvals')).toEqual({ kind: 'approvals' });
     expect(routeFromHash('#/work/approvals/ar-1')).toEqual({
@@ -26,9 +29,22 @@ describe('routeFromHash', () => {
     expect(routeFromHash('#/work/goals/g-1')).toEqual({ kind: 'goals', goalRunId: 'g-1' });
     expect(routeFromHash('#/work/tasks')).toEqual({ kind: 'tasks' });
     expect(routeFromHash('#/work/tasks/t-1')).toEqual({ kind: 'tasks', taskId: 't-1' });
+    // Console redesign batch 2 (D4): 设置, and the `#/me/*` aliases kept for good.
+    expect(routeFromHash('#/settings')).toEqual({ kind: 'account' });
+    expect(routeFromHash('#/settings/account')).toEqual({ kind: 'account' });
+    expect(routeFromHash('#/settings/appearance')).toEqual({ kind: 'appearance' });
+    expect(routeFromHash('#/settings/agent')).toEqual({ kind: 'agent' });
+    expect(routeFromHash('#/settings/connections')).toEqual({ kind: 'connections' });
+    expect(routeFromHash('#/settings/security')).toEqual({ kind: 'security' });
     expect(routeFromHash('#/me/agent')).toEqual({ kind: 'agent' });
     expect(routeFromHash('#/me/account')).toEqual({ kind: 'account' });
     expect(routeFromHash('#/govern/members')).toEqual({ kind: 'members' });
+    expect(routeFromHash('#/govern/members/p-1')).toEqual({ kind: 'members', principalId: 'p-1' });
+    // Batch 5: a member's agent, opened from that member.
+    expect(routeFromHash('#/govern/members/p-1/agent')).toEqual({
+      kind: 'memberAgent',
+      principalId: 'p-1',
+    });
     expect(routeFromHash('#/govern/access')).toEqual({ kind: 'access' });
     expect(routeFromHash('#/govern/systems')).toEqual({ kind: 'systems' });
     expect(routeFromHash('#/govern/systems/gk-1')).toEqual({
@@ -137,14 +153,14 @@ describe('routeFromHash', () => {
     });
   });
 
-  it('an unknown or empty hash falls back to /work/chats (the default work view)', () => {
-    expect(routeFromHash('')).toEqual({ kind: 'chats' });
-    expect(routeFromHash('#/')).toEqual({ kind: 'chats' });
-    expect(routeFromHash('#/nonsense')).toEqual({ kind: 'chats' });
+  it('an unknown or empty hash falls back to /work/today (the default work view, D7)', () => {
+    expect(routeFromHash('')).toEqual({ kind: 'today' });
+    expect(routeFromHash('#/')).toEqual({ kind: 'today' });
+    expect(routeFromHash('#/nonsense')).toEqual({ kind: 'today' });
     // Every pre-S3.14 hash (no work/me/govern prefix) also falls back — a stale bookmark never
     // 404s, it just lands on the default view.
-    expect(routeFromHash('#/chats')).toEqual({ kind: 'chats' });
-    expect(routeFromHash('#/connections')).toEqual({ kind: 'chats' });
+    expect(routeFromHash('#/chats')).toEqual({ kind: 'today' });
+    expect(routeFromHash('#/connections')).toEqual({ kind: 'today' });
   });
 });
 
@@ -230,6 +246,36 @@ describe('admin agent links (S11 AA4c-3)', () => {
   });
 });
 
+describe('catalog addresses after batch 4b (refactor plan §4.2)', () => {
+  it('能力包 and 安装历史 keep their addresses; only they are 能力包’s tabs', () => {
+    expect(routeFromHash('#/govern/catalog/packs/ops-base')).toEqual({
+      kind: 'catalog',
+      tab: 'packs',
+      itemId: 'ops-base',
+    });
+    expect(routeFromHash('#/govern/catalog/changes')).toEqual({ kind: 'catalog', tab: 'changes' });
+    expect(isPackTab('packs')).toBe(true);
+    expect(isPackTab('changes')).toBe(true);
+    for (const tab of ['operations', 'workers', 'skills', 'procedures', 'proposals'] as const) {
+      expect(isPackTab(tab)).toBe(false);
+    }
+  });
+
+  it('an old 管理员提案 address still parses, and 审批中心’s address names the same proposal', () => {
+    const old = routeFromHash('#/govern/catalog/proposals/seg%2F1');
+    expect(old).toEqual({ kind: 'catalog', tab: 'proposals', itemId: 'seg/1' });
+    if (old.kind !== 'catalog') throw new Error('unreachable');
+    expect(readApprovalsTab(hrefs.approvalsTab('proposals', old.itemId))).toEqual({
+      tab: 'proposals',
+      itemId: 'seg/1',
+    });
+    expect(readApprovalsTab(hrefs.approvalsTab('proposals'))).toEqual({
+      tab: 'proposals',
+      itemId: null,
+    });
+  });
+});
+
 describe('sectionOf', () => {
   it('collapses route variants onto their one Sidebar nav item', () => {
     expect(sectionOf({ kind: 'chat', chatId: 'c-1' })).toBe('chats');
@@ -237,7 +283,13 @@ describe('sectionOf', () => {
     expect(sectionOf({ kind: 'approvals', actionRequestId: 'ar-1' })).toBe('approvals');
     expect(sectionOf({ kind: 'systems', gatekeeperId: 'gk-1' })).toBe('systems');
     expect(sectionOf({ kind: 'catalog', tab: 'skills' })).toBe('catalog');
-    expect(sectionOf({ kind: 'login' })).toBe('chats');
+    expect(sectionOf({ kind: 'memberAgent', principalId: 'p-1' })).toBe('members');
+    // Batch 4b: 能力包 is its own nav item, and the admin proposals are 审批中心's.
+    expect(sectionOf({ kind: 'catalog', tab: 'packs' })).toBe('packs');
+    expect(sectionOf({ kind: 'catalog', tab: 'changes', itemId: 'seg-1' })).toBe('packs');
+    expect(sectionOf({ kind: 'catalog', tab: 'proposals', itemId: 'seg-1' })).toBe('approvals');
+    expect(sectionOf({ kind: 'login' })).toBe('today');
+    expect(sectionOf({ kind: 'today' })).toBe('today');
     expect(sectionOf({ kind: 'platformOverview' })).toBe('platformOverview');
     expect(sectionOf({ kind: 'platformAudit' })).toBe('platformAudit');
   });
@@ -257,7 +309,12 @@ describe('hrefs', () => {
       { kind: 'tasks', taskId: 't-1' },
       { kind: 'agent' },
       { kind: 'account' },
+      { kind: 'appearance' },
+      { kind: 'connections' },
+      { kind: 'security' },
       { kind: 'members' },
+      { kind: 'members', principalId: 'p 1/x' },
+      { kind: 'memberAgent', principalId: 'p 1/x' },
       { kind: 'access' },
       { kind: 'systems' },
       { kind: 'systems', gatekeeperId: 'gk-1' },
@@ -300,6 +357,8 @@ function hrefFor(route: Route): string {
   switch (route.kind) {
     case 'login':
       return hrefs.login();
+    case 'today':
+      return hrefs.today();
     case 'chats':
       return hrefs.chats();
     case 'chat':
@@ -314,8 +373,16 @@ function hrefFor(route: Route): string {
       return hrefs.agent();
     case 'account':
       return hrefs.account();
+    case 'appearance':
+      return hrefs.appearance();
+    case 'connections':
+      return hrefs.connections();
+    case 'security':
+      return hrefs.security();
     case 'members':
-      return hrefs.members();
+      return hrefs.members(route.principalId);
+    case 'memberAgent':
+      return hrefs.memberAgent(route.principalId);
     case 'access':
       return hrefs.access();
     case 'systems':

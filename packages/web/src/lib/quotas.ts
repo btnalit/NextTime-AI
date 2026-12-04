@@ -29,6 +29,10 @@ export interface QuotaKeyInfo {
    *  depth, concurrency, duration and the evaluation budget always resolve to a concrete number
    *  (`resolveQuotas`'s own defaults). */
   readonly nullable: boolean;
+  /** The "!" beside the field in the editor (`kit/info-tip`): what the limit governs, in one
+   *  sentence. The range and "empty means unlimited" stay in the visible hint. */
+  readonly tipZh: string;
+  readonly tipEn: string;
 }
 
 /** Mirrors kernel `QUOTA_VALUE_SCHEMAS` / `HARD_MAX_DEPTH` (`application/task/quotas.ts`) — keep
@@ -43,6 +47,8 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     max: 3,
     integer: true,
     nullable: false,
+    tipZh: '一个 Worker 再调用 Worker 的最大层数，防止无限委派。',
+    tipEn: 'How many levels deep Workers may call other Workers; stops runaway delegation.',
   },
   'task.max_concurrent_worker_runs_per_user': {
     zh: '每用户并发 WorkerRun 数',
@@ -51,6 +57,8 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     min: 0,
     integer: true,
     nullable: false,
+    tipZh: '每个人同时运行的 Worker 数上限；到上限时，新的任务会被拒绝。',
+    tipEn: 'How many Workers one person may run at once; new tasks are refused at the limit.',
   },
   'task.default_token_budget': {
     zh: '每 Task token 预算',
@@ -59,6 +67,8 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     min: 0,
     integer: true,
     nullable: true,
+    tipZh: '单个任务最多能用的模型用量（tokens）。',
+    tipEn: 'The most model usage (tokens) a single task may spend.',
   },
   'task.default_duration_limit_sec': {
     zh: '每 Task 时长上限',
@@ -67,6 +77,8 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     min: 1,
     integer: true,
     nullable: false,
+    tipZh: '单个任务最长能运行多久。',
+    tipEn: 'How long a single task may run.',
   },
   'task.daily_cost_budget_usd': {
     zh: '每工作区日成本',
@@ -75,6 +87,11 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     min: 0,
     integer: false,
     nullable: true,
+    // #1671 review: once spent, the model proxy refuses every model call of the workspace until the
+    // next UTC midnight (`kernel/.../llm-budget.ts`) — chats and running tasks too, not only new ones.
+    tipZh: '本工作区每天（UTC）的模型花费上限；花完后当天的模型调用都被拒绝，对话也停。',
+    tipEn:
+      'The workspace’s model spend per UTC day; once spent, every model call that day is refused, chats included.',
   },
   // S10 E3-2a: what evaluation runs may spend in a UTC month ($10 unless set); never unlimited.
   'evaluation.monthly_cost_budget_usd': {
@@ -84,5 +101,8 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     min: 0,
     integer: false,
     nullable: false,
+    tipZh: '评测每个自然月（UTC）最多能花多少；花完后，新的评测运行会被拒绝。',
+    tipEn:
+      'What evaluation runs may spend per calendar month (UTC); new runs are refused once it is spent.',
   },
 };

@@ -178,6 +178,71 @@ const SAMPLE_EVENTS: PlatformEvent[] = [
   },
   { type: 'action.updated', id: 'ar1', status: 'approved' },
   { type: 'task.updated', id: 'task1', status: 'completed' },
+  {
+    type: 'notification.created',
+    notification: {
+      id: 'n1',
+      kind: 'goal_paused',
+      subject: { type: 'goal_run', id: 'g1' },
+      data: { pauseReason: 'budget_exhausted', held: false },
+      createdAt: '2026-12-04T00:00:00.000Z',
+      readAt: null,
+    },
+  },
+  {
+    type: 'trigger.updated',
+    trigger: {
+      id: 't1',
+      status: 'paused',
+      pauseReason: 'consecutive_failures',
+      pausedBy: null,
+      pausedByAuthority: null,
+      createdBy: 'p1',
+      revision: 2,
+      pendingRevision: null,
+      name: 'Nightly read-only check',
+      schedule: { kind: 'cron', expression: '0 3 * * *', timezone: 'Asia/Shanghai' },
+      action: {
+        kind: 'prompt',
+        text: 'Did last night’s backup succeed?',
+        workerDefinitionId: 'w1',
+        workerVersion: 3,
+      },
+      readOnly: true,
+      budget: { maxTokens: 20000, maxSteps: 1, maxRevisions: 0, maxWallClockSeconds: 600 },
+      pauseAfterFailures: 3,
+      chatId: 'c1',
+      nextRunAt: null,
+      consecutiveFailures: 3,
+      lastRun: {
+        id: 'r1',
+        scheduledFor: '2026-12-04T19:00:00.000Z',
+        outcome: 'failed',
+        skipReason: null,
+        failure: 'plan_refused',
+        goalRunId: null,
+      },
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-04T19:00:01.000Z',
+      endedAt: null,
+    },
+  },
+  {
+    type: 'trigger.run',
+    run: {
+      id: 'r2',
+      triggerId: 't1',
+      revision: 2,
+      cause: 'schedule',
+      scheduledFor: '2026-12-05T19:00:00.000Z',
+      firedAt: '2026-12-05T19:00:00.400Z',
+      outcome: 'skipped',
+      skipReason: 'overlap',
+      failure: null,
+      goalRunId: null,
+      goalStatus: null,
+    },
+  },
 ];
 
 describe('PlatformEventSchema', () => {
@@ -188,9 +253,9 @@ describe('PlatformEventSchema', () => {
     }
   });
 
-  it('covers all twenty variants (14 domain + 6 chat/ws)', () => {
+  it('covers all twenty-three variants (14 domain + 9 chat/ws)', () => {
     const seenTypes = new Set(SAMPLE_EVENTS.map((e) => e.type));
-    expect(seenTypes.size).toBe(20);
+    expect(seenTypes.size).toBe(23);
   });
 
   it('rejects an event with an unknown discriminant', () => {

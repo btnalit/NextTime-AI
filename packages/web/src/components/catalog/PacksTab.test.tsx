@@ -167,7 +167,7 @@ function renderTab(
 const named = <T extends { readonly name: string }>(calls: readonly T[], name: string) =>
   calls.filter((call) => call.name === name);
 
-describe('PacksTab (能力目录 · 能力包, S11 P1-C)', () => {
+describe('PacksTab (能力包 · 可安装, S11 P1-C)', () => {
   it('lists packs; a pack shows its parts with the record behind each, and its versions', async () => {
     const http = scriptedHttp({
       get_workspace: () => OWNER_WORKSPACE,

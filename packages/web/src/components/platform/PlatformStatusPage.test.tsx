@@ -134,6 +134,10 @@ describe('PlatformStatusPage', () => {
     expect(nameIndex).toBeGreaterThanOrEqual(0);
     expect(nameIndex).toBeLessThan(chipIndex);
 
+    // Design review P3-8: a service with no detail is titled in words, never its raw status.
+    const kernel = entries.find((entry) => entry.textContent?.includes('kernel'));
+    expect(kernel?.getAttribute('title')).toBe('健康');
+
     const note = screen.getByTestId('status-egress-proxy-unknown-note');
     expect(note.textContent).toContain('按设计不对外暴露');
     // The kernel's own internal-path-bearing detail never renders as visible text.

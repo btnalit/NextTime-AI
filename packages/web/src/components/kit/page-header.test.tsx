@@ -15,6 +15,13 @@ describe('kit/PageHeader', () => {
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
   });
 
+  it('titleInfo: the "!" sits beside the h1, so the heading is named by the title alone', () => {
+    render(<PageHeader title="审计" titleInfo={{ topic: '审计', text: '记录只追加。' }} />);
+    expect(screen.getByRole('heading', { level: 1, name: '审计' })).toBeTruthy();
+    const tip = screen.getByRole('button', { name: '关于「审计」' });
+    expect(screen.getByRole('heading', { level: 1 }).contains(tip)).toBe(false);
+  });
+
   it('renders no breadcrumb nav for an empty breadcrumb array', () => {
     render(<PageHeader title="对话" breadcrumb={[]} />);
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();

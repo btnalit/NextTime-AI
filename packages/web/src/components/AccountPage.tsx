@@ -1,5 +1,5 @@
 import { DISPLAY_NAME_MAX_LENGTH, type WorkspaceWire } from '@nexttime/shared';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, type ReactNode, useState } from 'react';
 import { useCapability } from '../hooks/useCapability.js';
 import { useRoleCan } from '../hooks/useRoleCan.js';
 import {
@@ -102,7 +102,7 @@ export function AccountPage({
   if (!user) {
     return (
       <div className="page">
-        <PageHeader breadcrumb={breadcrumbFor('account', t)} title={t('我的账户', 'My Account')} />
+        <PageHeader breadcrumb={breadcrumbFor('account', t)} title={t('账户', 'Account')} />
         {http ? (
           <ClaimPasswordCardForCaller
             http={http}
@@ -122,7 +122,7 @@ export function AccountPage({
     <div className="page">
       <PageHeader
         breadcrumb={breadcrumbFor('account', t)}
-        title={t('我的账户', 'My Account')}
+        title={t('账户', 'Account')}
         description={user.login}
       />
       <DisplayNameCard user={user} onUserChanged={onUserChanged} fetchImpl={fetchImpl} />
@@ -167,6 +167,20 @@ function HandleCards({ http }: { readonly http: CapabilityCaller }) {
   );
 }
 
+/** Console redesign batch 2: a card, or — `bare` — only what it holds, for 设置's sections, which
+ *  title their own rows. The form inside is the same either way. */
+function CardOr({
+  bare,
+  title,
+  children,
+}: {
+  readonly bare: boolean;
+  readonly title: string;
+  readonly children: ReactNode;
+}) {
+  return bare ? <>{children}</> : <Card title={title}>{children}</Card>;
+}
+
 /** S8 W1-A9 (audit S4/S7): the one place a signed-in user can change the console's display
  *  language outside the sidebar footer/drawer — useful once the footer's own toggle has scrolled
  *  out of view, and the natural "preferences" spot on this page. */
@@ -209,6 +223,8 @@ function claimErrorMessage(err: unknown, t: Translate): string | null {
 }
 
 interface ClaimPasswordCardProps {
+  /** Console redesign batch 2: the form alone, for a settings section that titles it itself. */
+  readonly bare?: boolean;
   readonly apiKey?: string;
   readonly onClaimed?: (result: SessionResult) => void;
   readonly fetchImpl?: typeof fetch;
@@ -217,7 +233,7 @@ interface ClaimPasswordCardProps {
 /** API-key mode with a workspace in scope: the key's own Principal already has a display name
  *  (`get_workspace.caller.displayName` — the same read `useWorkspaceIdentity` makes, so it is
  *  usually cached), and the claimed identity should start from it rather than from an empty box. */
-function ClaimPasswordCardForCaller({
+export function ClaimPasswordCardForCaller({
   http,
   ...props
 }: ClaimPasswordCardProps & { readonly http: CapabilityCaller }) {
@@ -227,7 +243,8 @@ function ClaimPasswordCardForCaller({
   return <ClaimPasswordCard {...props} suggestedDisplayName={suggested} />;
 }
 
-function ClaimPasswordCard({
+export function ClaimPasswordCard({
+  bare = false,
   apiKey,
   onClaimed,
   fetchImpl,
@@ -309,7 +326,10 @@ function ClaimPasswordCard({
   const inline = claimErrorMessage(error, t);
 
   return (
-    <Card title={t('设置密码以启用密码登录', 'Set a password to enable password login')}>
+    <CardOr
+      bare={bare}
+      title={t('设置密码以启用密码登录', 'Set a password to enable password login')}
+    >
       <form className="stack" onSubmit={(event) => void handleSubmit(event)} noValidate>
         <Field
           id="account-claim-login"
@@ -401,15 +421,18 @@ function ClaimPasswordCard({
           </Button>
         </div>
       </form>
-    </Card>
+    </CardOr>
   );
 }
 
-function DisplayNameCard({
+export function DisplayNameCard({
+  bare = false,
   user,
   onUserChanged,
   fetchImpl,
 }: {
+  /** Console redesign batch 2: the form alone, for a settings section that titles it itself. */
+  readonly bare?: boolean;
   readonly user: WireUser;
   readonly onUserChanged: (user: WireUser) => void;
   readonly fetchImpl?: typeof fetch;
@@ -440,7 +463,7 @@ function DisplayNameCard({
   }
 
   return (
-    <Card title={t('显示名', 'Display name')}>
+    <CardOr bare={bare} title={t('显示名', 'Display name')}>
       <form className="stack" onSubmit={(event) => void handleSubmit(event)} noValidate>
         <Field
           id="account-display-name"
@@ -479,11 +502,18 @@ function DisplayNameCard({
           </Button>
         </div>
       </form>
-    </Card>
+    </CardOr>
   );
 }
 
-function PasswordCard({ fetchImpl }: { readonly fetchImpl?: typeof fetch }) {
+export function PasswordCard({
+  bare = false,
+  fetchImpl,
+}: {
+  /** Console redesign batch 2: the form alone, for a settings section that titles it itself. */
+  readonly bare?: boolean;
+  readonly fetchImpl?: typeof fetch;
+}) {
   const t = useT();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -542,7 +572,7 @@ function PasswordCard({ fetchImpl }: { readonly fetchImpl?: typeof fetch }) {
   }
 
   return (
-    <Card title={t('密码', 'Password')}>
+    <CardOr bare={bare} title={t('密码', 'Password')}>
       <form className="stack" onSubmit={(event) => void handleSubmit(event)} noValidate>
         <Field
           id="account-current-password"
@@ -617,7 +647,7 @@ function PasswordCard({ fetchImpl }: { readonly fetchImpl?: typeof fetch }) {
           </Button>
         </div>
       </form>
-    </Card>
+    </CardOr>
   );
 }
 

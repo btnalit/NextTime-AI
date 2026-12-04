@@ -15,6 +15,7 @@ import {
 import { SignJWT } from 'jose';
 import type { CryptoKey } from 'jose';
 import type { PoolClient } from 'pg';
+import { readAgentPolicy } from '../agent-profile/store.js';
 import { quotedName } from '../redaction/index.js';
 import { HANDLE_SIGNING_ALG } from './keys.js';
 import { roleMayUseCapability } from './roles.js';
@@ -323,7 +324,12 @@ const WORKER_CEILING_GATE_EXECUTE_CAPABILITY_NAME = '<gate>.<op>:execute';
  * budget and dependencies — the reason a step's Handle carries no `invoke_worker` unless its plan
  * says `nested`. (A W2 planner proposes revisions through its own capability, not this one.)
  */
-const WORKER_CEILING_EXCLUDED_PROPOSE_NAMES: ReadonlySet<string> = new Set(['propose_goal']);
+const WORKER_CEILING_EXCLUDED_PROPOSE_NAMES: ReadonlySet<string> = new Set([
+  'propose_goal',
+  // C-006 (§5.4, §5.5): a scheduled task is proposed by the entry agent for its person, never by a
+  // Worker — an unattended run must not set up runs of its own.
+  'propose_trigger',
+]);
 
 function buildWorkerCeilingCapabilityNames(): readonly string[] {
   const names = new Set<string>();
@@ -953,6 +959,9 @@ export interface IssuedHandle {
   readonly parentJti?: string;
   /** `container` for an `entry` / `worker_run` session's Handle (`holderForSessionKind`). */
   readonly holder: HandleHolder;
+  /** M1: the models the Handle may call (its `mdl` claim, `handleAllowsModel`) — the workspace's
+   *  allowed list when it was minted. Absent: the list was `[]`, every model allowed. */
+  readonly models?: readonly string[];
 }
 
 interface SessionRow {
@@ -1275,6 +1284,12 @@ async function issue(
     );
   }
 
+  // M1 (`handleAllowsModel`): the models this Handle may call are the workspace's allowed list as
+  // it stands now — read on every mint, a child's included: the list is the workspace's own
+  // setting, not authority a parent passes down, so a narrowed (or widened) list reaches the next
+  // Handle minted under it. `[]` allows every model and puts no ceiling on the Handle.
+  const { allowedModels } = await readAgentPolicy(client, sessionRow.workspace_id);
+
   const claims: HandleClaims = {
     ws: sessionRow.workspace_id,
     sid: params.sessionId,
@@ -1285,6 +1300,7 @@ async function issue(
     exp: expSeconds,
     ...(params.parentJti !== undefined ? { par: params.parentJti } : {}),
     ...(holder === 'container' ? { hld: 'container' as const } : {}),
+    ...(allowedModels.length > 0 ? { mdl: [...allowedModels] } : {}),
   };
 
   const token = await new SignJWT(claims)
@@ -1317,6 +1333,7 @@ async function issue(
     expiresAt: new Date(expSeconds * 1000),
     ...(params.parentJti !== undefined ? { parentJti: params.parentJti } : {}),
     holder,
+    ...(claims.mdl !== undefined ? { models: claims.mdl } : {}),
   };
 }
 
@@ -1457,7 +1474,9 @@ export function assertScopeIsSubset(
  *     parent's ids for that key (a key absent from the parent's `resources` has no ids at all).
  *   - `ttl`: the child's expiry must not exceed the parent's remaining ttl (see `ttlSeconds` doc).
  *
- * Any violation throws `AttenuationError`, never a partially-narrowed Handle.
+ * Any violation throws `AttenuationError`, never a partially-narrowed Handle. The allowed models
+ * (`mdl`, M1) are not an axis the parent passes down: the child carries the workspace's list as it
+ * stands at its own mint, which can be wider than the parent's when the list widened in between.
  *
  * **The session is an authority.** `get_task` returns a Task's raw input only to a Handle whose
  * `sid` is that Task's WorkerRun session (legacy 184, application/gateway's `getTaskHandler`), so

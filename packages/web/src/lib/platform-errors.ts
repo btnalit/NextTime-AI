@@ -326,7 +326,7 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     en: 'Some of its changes cannot be rolled back now (changed again since, the version to return to is gone, or a type name is taken by another ontology) — nothing was written. Refresh and deal with the reasons the rollback preview lists',
   },
   // S11 AA4a (`application/change-plan/admin-proposal-segments.ts`): the owner's review of an admin
-  // proposal's segment in 能力目录 · 管理员提案. Nothing was written in any of them.
+  // proposal's segment in 待我审批 · 管理员提案. Nothing was written in any of them.
   admin_proposal_segment_not_found: {
     zh: '这个工作区没有这份管理员提案，它可能是发给另一个工作区的，本次没有写入任何内容。回到「管理员提案」重新选择',
     en: 'This workspace has no such admin proposal — it may be addressed to another workspace. Nothing was written. Pick it again from Admin proposals',

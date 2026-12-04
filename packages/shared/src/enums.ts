@@ -69,7 +69,11 @@ export const SessionKindSchema = asEnum(SESSION_KIND_VALUES);
  *   - `service_handle`: an external runtime's service Handle (session kind `service`);
  *   - `member_handle`: a Handle a member issued to their own client (`issue_handle`, session kind
  *     `mcp_session`) — a client acting for the person, not the person by hand;
- *   - `system`: the kernel's own background work (the scheduled loops), with no caller.
+ *   - `system`: the kernel's own background work (the scheduled loops), with no caller;
+ *   - `trigger` (C-006, TR1 contract): a person's scheduled task (Trigger) starting a run for them
+ *     — the act of the platform's scheduler, answerable to the Trigger's creator (I-T9). No
+ *     session: the row's payload names the Trigger and the TriggerRun (`fromTrigger`), and a read
+ *     names the Trigger (`actingName`). Written from migration TR3 on; nothing writes it before.
  *
  * Absent (`null`) on a row written before the column existed, and on one written outside every
  * capability call, background loop and sign-in or identity route (the llm-proxy's administrator
@@ -85,6 +89,7 @@ export const AUDIT_ACTING_THROUGH_VALUES = [
   'service_handle',
   'member_handle',
   'system',
+  'trigger',
 ] as const;
 export type AuditActingThrough = (typeof AUDIT_ACTING_THROUGH_VALUES)[number];
 export const AuditActingThroughSchema = asEnum(AUDIT_ACTING_THROUGH_VALUES);
@@ -458,8 +463,10 @@ export const EvaluationStartRefusalSchema = asEnum(EVALUATION_START_REFUSAL_VALU
  *   - `error`: the upstream answered non-2xx, its stream broke, or the proxy gave up on it (idle
  *     timeout), whether or not the client was still there — the tokens are whatever the provider
  *     reported before that;
- *   - `refused` (legacy 589): the proxy answered 402 `budget_exhausted` without forwarding the
- *     call — no tokens, no cost, and `refusal_scope` names the budget;
+ *   - `refused` (legacy 589): the proxy answered 402 `budget_exhausted`, or (M1) 403
+ *     `model_not_allowed` for a model the workspace does not allow, without forwarding the call —
+ *     no tokens, no cost, and `refusal_scope` names what refused it
+ *     (`LLM_USAGE_REFUSAL_SCOPE_VALUES`);
  *   - `client_closed` (legacy 161): the client went away before the whole answer reached it, or
  *     fell too far or too long behind and was cut off (llm-proxy's per-request buffer limit and
  *     `CLIENT_STALL_TIMEOUT_MS`). The proxy still read the upstream answer to its end at the
@@ -501,6 +508,22 @@ export const LLM_USAGE_TOKENS_MAX = 1e12;
 export const LLM_REFUSAL_SCOPE_VALUES = ['workspace_daily_tokens', 'workspace_daily_cost'] as const;
 export type LlmRefusalScope = (typeof LLM_REFUSAL_SCOPE_VALUES)[number];
 export const LlmRefusalScopeSchema = asEnum(LLM_REFUSAL_SCOPE_VALUES);
+
+/**
+ * What refused a model call llm-proxy recorded as a `refused` usage record
+ * (`llm_usage.refusal_scope`): one of the two budgets (`LLM_REFUSAL_SCOPE_VALUES`), or (M1) the
+ * workspace's allowed models — the Handle's `mdl` does not name the model asked for (403
+ * `model_not_allowed`). A budget refusal ends when the budget resets or is raised; a model refusal
+ * only when the workspace's list changes. `sessionRefusedOnly` counts both — a Worker whose every
+ * call was refused never answered, whatever refused it; `entryTurnRefusedOnly` reads only the
+ * budget values, because what it feeds tells the chat a budget is spent and when it resets.
+ */
+export const LLM_USAGE_REFUSAL_SCOPE_VALUES = [
+  ...LLM_REFUSAL_SCOPE_VALUES,
+  'workspace_allowed_models',
+] as const;
+export type LlmUsageRefusalScope = (typeof LLM_USAGE_REFUSAL_SCOPE_VALUES)[number];
+export const LlmUsageRefusalScopeSchema = asEnum(LLM_USAGE_REFUSAL_SCOPE_VALUES);
 
 /**
  * S11 W1a E2 (S10 §5.4 "确定性失败分组"; victor 2026-10-23): the kind of failure a failed Task's
@@ -1664,3 +1687,220 @@ export const MetaOntologyObjectTypeSchema = asEnum(META_ONTOLOGY_OBJECT_TYPE_VAL
 export function isMetaOntologyObjectType(objectType: string): objectType is MetaOntologyObjectType {
   return (META_ONTOLOGY_OBJECT_TYPE_VALUES as readonly string[]).includes(objectType);
 }
+
+// ---------------------------------------------------------------------------------------------
+// CB7 in-app notifications (docs/console-backend-followup-design-2026-12-03.md §3 C-007;
+// migrations/linkage/0004_notifications.sql). A Notification is one person's pointer to a domain
+// event that concerns them — never the source of truth (the subject is), never free text.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * What a notification says happened. Each kind has one subject type
+ * ({@link NOTIFICATION_KIND_SUBJECT_TYPE}) and its own small `data` (wire/notification.ts), and is
+ * written by one outbox consumer of `application/linkage`:
+ *   - `action_request_pending`: an ActionRequest waits for the recipient's decision — they hold a
+ *     grant that can decide it (I14). From `ActionRequestPending`.
+ *   - `action_request_decided`: the recipient's own ActionRequest was approved or rejected by
+ *     someone else, or expired undecided. Not for a goal step's request (the goal pauses and says
+ *     so). From `ActionRequestUpdated`.
+ *   - `task_failed`: the recipient's Task failed — ordinary work only, not a goal step's attempt
+ *     nor a planning, review or evaluation run. From `TaskUpdated`.
+ *   - `goal_completed`: the recipient's GoalRun completed on the platform's or a reviewer's word
+ *     (not on the recipient's own confirmation). From `GoalRunUpdated`.
+ *   - `goal_failed`: the recipient's GoalRun failed. From `GoalRunUpdated`.
+ *   - `goal_paused`: the recipient's GoalRun paused for a reason of the platform's, or a workspace
+ *     owner holds it — never the recipient's own pause. From `GoalRunUpdated`.
+ *   - `budget_warning`: the workspace crossed 80% of a daily budget; every active owner hears of
+ *     it. From `BudgetWarning` (`scope: workspace_daily`).
+ */
+export const NOTIFICATION_KIND_VALUES = [
+  'action_request_pending',
+  'action_request_decided',
+  'task_failed',
+  'goal_completed',
+  'goal_failed',
+  'goal_paused',
+  'budget_warning',
+] as const;
+export type NotificationKind = (typeof NOTIFICATION_KIND_VALUES)[number];
+export const NotificationKindSchema = asEnum(NOTIFICATION_KIND_VALUES);
+
+/** What a notification points at: the resource a reader opens to see what happened, by its own
+ *  read (`get_action`, `get_task`, `get_goal`, the owner's quota page for the workspace). */
+export const NOTIFICATION_SUBJECT_TYPE_VALUES = [
+  'action_request',
+  'task',
+  'goal_run',
+  'workspace',
+] as const;
+export type NotificationSubjectType = (typeof NOTIFICATION_SUBJECT_TYPE_VALUES)[number];
+export const NotificationSubjectTypeSchema = asEnum(NOTIFICATION_SUBJECT_TYPE_VALUES);
+
+/** The one subject type of each kind — the database holds rows to it (linkage 0004's
+ *  `notifications_kind_subject` CHECK) and the wire schema per kind repeats it. */
+export const NOTIFICATION_KIND_SUBJECT_TYPE: Readonly<
+  Record<NotificationKind, NotificationSubjectType>
+> = {
+  action_request_pending: 'action_request',
+  action_request_decided: 'action_request',
+  task_failed: 'task',
+  goal_completed: 'goal_run',
+  goal_failed: 'goal_run',
+  goal_paused: 'goal_run',
+  budget_warning: 'workspace',
+};
+
+/** The ActionRequest statuses an `action_request_decided` notification reports: a person's
+ *  decision either way, or the wait running out. */
+export const NOTIFIED_ACTION_REQUEST_DECISION_VALUES = ['approved', 'rejected', 'expired'] as const;
+export type NotifiedActionRequestDecision =
+  (typeof NOTIFIED_ACTION_REQUEST_DECISION_VALUES)[number];
+export const NotifiedActionRequestDecisionSchema = asEnum(NOTIFIED_ACTION_REQUEST_DECISION_VALUES);
+
+// ---------------------------------------------------------------------------------------------
+// C-006 scheduled tasks — Trigger, its revisions and its runs (legacy 10's Trigger;
+// docs/console-backend-followup-design-2026-12-03.md §5, contract TR1 §5.12). A Trigger is a
+// person's standing delegation: at given times, start a GoalRun in their name, within a budget.
+// It never acts by itself — every run is a GoalRun, checked and governed like any other.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Trigger status (§5.6): `proposed → active ⇄ paused`, `active | paused → ended | deleted`,
+ * `proposed → discarded`.
+ *   - `proposed`: an entry agent proposed it for its person (`propose_trigger`); it never fires
+ *     until that person confirms it (`confirm_trigger`, I-T1). One a person creates starts
+ *     `active`.
+ *   - `active`: fires at its times.
+ *   - `paused`: fires no more until its creator resumes it (`resume_trigger`) — always a person,
+ *     never the platform; while a workspace owner holds it, only once an owner has lifted the hold
+ *     ({@link TRIGGER_PAUSE_AUTHORITY_VALUES}). Why: {@link TRIGGER_PAUSE_REASON_VALUES}.
+ *   - `ended`: a one-time Trigger that ran, or one past its end date. Terminal.
+ *   - `deleted`: deleted by its creator or a workspace owner. Terminal; a tombstone — its runs, its
+ *     goals and their audit stay.
+ *   - `discarded`: a proposal its person rejected, or one that expired unconfirmed. Terminal; it
+ *     never ran.
+ */
+export const TRIGGER_STATUS_VALUES = [
+  'proposed',
+  'active',
+  'paused',
+  'ended',
+  'deleted',
+  'discarded',
+] as const;
+export type TriggerStatus = (typeof TRIGGER_STATUS_VALUES)[number];
+export const TriggerStatusSchema = asEnum(TRIGGER_STATUS_VALUES);
+
+/**
+ * Why a Trigger is `paused` (§5.6) — set exactly while it is paused:
+ *   - `requested`: its creator or a workspace owner paused it (`pause_trigger`; with what authority:
+ *     {@link TRIGGER_PAUSE_AUTHORITY_VALUES});
+ *   - `consecutive_failures`: its last runs failed to start, or their goals failed, as many times
+ *     in a row as it allows (`pauseAfterFailures`);
+ *   - `owner_authority_lost`: its creator was disabled, left the workspace, or no longer holds the
+ *     role its action needs (a `procedure` Trigger needs builder or above);
+ *   - `procedure_unpublished`: the Procedure version it pins — or, for a `prompt` Trigger, the
+ *     read-only Worker version that carries it — was deprecated;
+ *   - `platform_hold`: the platform's switch for scheduled tasks was turned off.
+ * Every pause but `requested` is the platform's own: a domain event, audited, and notified to the
+ * creator. Resuming is always a person's (`resume_trigger`).
+ */
+export const TRIGGER_PAUSE_REASON_VALUES = [
+  'requested',
+  'consecutive_failures',
+  'owner_authority_lost',
+  'procedure_unpublished',
+  'platform_hold',
+] as const;
+export type TriggerPauseReason = (typeof TRIGGER_PAUSE_REASON_VALUES)[number];
+export const TriggerPauseReasonSchema = asEnum(TRIGGER_PAUSE_REASON_VALUES);
+
+/**
+ * The authority a person's pause of a Trigger carries (`pausedByAuthority`), as a GoalRun's does
+ * ({@link GOAL_RUN_PAUSE_AUTHORITY_VALUES}): its creator paused their own (`creator` — they may
+ * resume it, or run it now), or a workspace owner paused someone else's (`owner` — a hold: its
+ * creator can neither resume it nor run it now until an owner lifts the hold,
+ * `release_trigger_hold`). An owner pausing someone else's Trigger that is already paused places
+ * the hold; a pause the platform made keeps its reason. Absent when only the platform paused it,
+ * and once an owner has lifted the hold.
+ */
+export const TRIGGER_PAUSE_AUTHORITY_VALUES = ['creator', 'owner'] as const;
+export type TriggerPauseAuthority = (typeof TRIGGER_PAUSE_AUTHORITY_VALUES)[number];
+export const TriggerPauseAuthoritySchema = asEnum(TRIGGER_PAUSE_AUTHORITY_VALUES);
+
+/**
+ * What a Trigger starts (§5.2, decided by the maintainer 2026-12-03, D2): a GoalRun made from a
+ * published Procedure version and its parameters (`procedure` — builder or above), or a one-step,
+ * read-only GoalRun that hands a sentence to a read-only Worker (`prompt` — member or above).
+ */
+export const TRIGGER_ACTION_KIND_VALUES = ['procedure', 'prompt'] as const;
+export type TriggerActionKind = (typeof TRIGGER_ACTION_KIND_VALUES)[number];
+export const TriggerActionKindSchema = asEnum(TRIGGER_ACTION_KIND_VALUES);
+
+/**
+ * A Trigger revision's status (§5.3): every change a person makes is a new revision, `confirmed`
+ * as it is made; one an entry agent proposes waits for its person (`proposed`) and is `confirmed`,
+ * `rejected`, or `expired` (7 days unconfirmed). The Trigger runs under its latest confirmed
+ * revision; each run records which.
+ */
+export const TRIGGER_REVISION_STATUS_VALUES = [
+  'proposed',
+  'confirmed',
+  'rejected',
+  'expired',
+] as const;
+export type TriggerRevisionStatus = (typeof TRIGGER_REVISION_STATUS_VALUES)[number];
+export const TriggerRevisionStatusSchema = asEnum(TRIGGER_REVISION_STATUS_VALUES);
+
+/** Who wrote a Trigger revision: its person, in the console, or their entry agent proposing it for
+ *  them (`propose_trigger`) — then it waits for that person. */
+export const TRIGGER_REVISION_AUTHOR_VALUES = ['person', 'entry_agent'] as const;
+export type TriggerRevisionAuthor = (typeof TRIGGER_REVISION_AUTHOR_VALUES)[number];
+export const TriggerRevisionAuthorSchema = asEnum(TRIGGER_REVISION_AUTHOR_VALUES);
+
+/** Why a TriggerRun exists: one of its scheduled times came (`schedule`); the one catch-up run for
+ *  times missed while the platform was down (`catch_up`, I-T7); its creator ran it now
+ *  (`manual`, `run_trigger_now`). */
+export const TRIGGER_RUN_CAUSE_VALUES = ['schedule', 'catch_up', 'manual'] as const;
+export type TriggerRunCause = (typeof TRIGGER_RUN_CAUSE_VALUES)[number];
+export const TriggerRunCauseSchema = asEnum(TRIGGER_RUN_CAUSE_VALUES);
+
+/** How a TriggerRun came out (§5.3): it started its GoalRun (`started`), a check before starting
+ *  did not pass and nothing was started (`skipped`, {@link TRIGGER_RUN_SKIP_REASON_VALUES}), or
+ *  starting the GoalRun was refused (`failed`, {@link TRIGGER_RUN_FAILURE_VALUES}). */
+export const TRIGGER_RUN_OUTCOME_VALUES = ['started', 'skipped', 'failed'] as const;
+export type TriggerRunOutcome = (typeof TRIGGER_RUN_OUTCOME_VALUES)[number];
+export const TriggerRunOutcomeSchema = asEnum(TRIGGER_RUN_OUTCOME_VALUES);
+
+/**
+ * Why a TriggerRun started nothing (§5.8, the checks before starting, in their order):
+ *   - `paused`: the time came while the Trigger was paused (a missed run, recorded);
+ *   - `owner_ineligible`: its creator is no longer eligible (the Trigger pauses too,
+ *     `owner_authority_lost`);
+ *   - `target_unpublished`: the pinned Procedure or Worker version is no longer published (the
+ *     Trigger pauses too, `procedure_unpublished`);
+ *   - `overlap`: its previous run's GoalRun has not ended (I-T5);
+ *   - `daily_cap_unset`: the workspace has no daily cost cap (I-T8; the owner is told to set one);
+ *   - `budget`: the workspace's daily cost cap is spent;
+ *   - `agents_paused`: the evaluation seal pauses the agents acting for its creator;
+ *   - `missed`: a time missed while the platform was down, beyond the one catch-up run (I-T7).
+ */
+export const TRIGGER_RUN_SKIP_REASON_VALUES = [
+  'paused',
+  'owner_ineligible',
+  'target_unpublished',
+  'overlap',
+  'daily_cap_unset',
+  'budget',
+  'agents_paused',
+  'missed',
+] as const;
+export type TriggerRunSkipReason = (typeof TRIGGER_RUN_SKIP_REASON_VALUES)[number];
+export const TriggerRunSkipReasonSchema = asEnum(TRIGGER_RUN_SKIP_REASON_VALUES);
+
+/** Why starting a TriggerRun's GoalRun was refused: its plan no longer passes the plan check
+ *  (`plan_refused` — e.g. a Procedure parameter its schema now refuses), or the platform failed
+ *  (`internal_error`). Each counts as one failure toward `pauseAfterFailures`. */
+export const TRIGGER_RUN_FAILURE_VALUES = ['plan_refused', 'internal_error'] as const;
+export type TriggerRunFailure = (typeof TRIGGER_RUN_FAILURE_VALUES)[number];
+export const TriggerRunFailureSchema = asEnum(TRIGGER_RUN_FAILURE_VALUES);

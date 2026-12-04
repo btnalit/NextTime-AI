@@ -1,5 +1,6 @@
 import type {
   AvailableGateInstanceWire,
+  EnableGateInstanceResultWire,
   GatekeeperListItemWire,
   OperationSummaryWire,
   Role,
@@ -34,7 +35,13 @@ import { useT } from '../../lib/i18n.js';
 import { principalShownName, transportKindLabel } from '../../lib/labels.js';
 import { launcherStepsText } from '../../lib/launcher-steps.js';
 import { breadcrumbFor } from '../../lib/nav.js';
-import { hrefs, readCompleteConnectionRequest, readGateCredentialLink } from '../../lib/router.js';
+import {
+  type SystemsTab,
+  hrefs,
+  readCompleteConnectionRequest,
+  readGateCredentialLink,
+  readSystemsTab,
+} from '../../lib/router.js';
 import { labelText, statusChipStyle, statusValues } from '../../lib/status-tone.js';
 import {
   trialRequestNeedsPlatformAdminNote,
@@ -45,6 +52,7 @@ import { CompleteConnectionForm } from '../CompleteConnectionForm.js';
 import { GatekeeperDetailDrawer } from '../GatekeeperDetailDrawer.js';
 import { OnboardingWizard } from '../OnboardingWizard.js';
 import { RequestConnectionForm } from '../RequestConnectionForm.js';
+import { GrantGateDrawer } from '../access/GrantGateDrawer.js';
 import { AdminAgentActingMark } from '../audit/AdminAgentActingChip.js';
 import { ConnectSystemLauncher } from '../connect/ConnectSystemLauncher.js';
 import { EnableGateConfirm } from '../connect/EnableGateConfirm.js';
@@ -172,6 +180,34 @@ export function SystemsPage({
   const can = useRoleCan(http);
   const [filter, setFilter] = useState<RequestFilter>('requested');
   const [drawer, setDrawer] = useState<DrawerMode>({ kind: 'closed' });
+  // Console redesign batch 5 (refactor plan §5.3, 系统与授权分段): the page's three parts are tabs —
+  // 已接入, 可启用, 连接申请 — instead of one long scroll. The tab is in the address
+  // (`?tab=`, `hrefs.systemsTab`) so it survives a reload and can be linked; a deep link to a
+  // request (`?complete=`) or to one's own credential (`?credential=`) lands on its tab.
+  const [tab, setTabState] = useState<SystemsTab>(
+    () => readSystemsTab(window.location.hash) ?? 'connected',
+  );
+  useEffect(() => {
+    function follow(): void {
+      const hash = window.location.hash;
+      // A request or credential link is the consumers' below: they pick its tab.
+      if (readCompleteConnectionRequest(hash) !== null || readGateCredentialLink(hash) !== null) {
+        return;
+      }
+      setTabState(readSystemsTab(hash) ?? 'connected');
+    }
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
+  }, []);
+  const setTab = useCallback((next: SystemsTab) => {
+    setTabState(next);
+    const hash = window.location.hash;
+    const path = hash.includes('?') ? hash.slice(0, hash.indexOf('?')) : hash;
+    // Only on the page's own address: a gate's drawer (`#/govern/systems/<id>`) keeps its own.
+    if (path === hrefs.systems() || path === hrefs.access()) {
+      window.history.pushState(null, '', next === 'connected' ? path : `${path}?tab=${next}`);
+    }
+  }, []);
   const [cancelling, setCancelling] = useState<ConnectionRequestRow | null>(null);
   // S11 AA5b: the admin chat's 「在 系统与授权 完成这个连接」 links here with
   // `?complete=<request id>` (`hrefs.completeConnectionRequest`): that request's 完成连接 drawer opens
@@ -188,7 +224,8 @@ export function SystemsPage({
       const requestId = readCompleteConnectionRequest(hash);
       if (requestId === null) return;
       setLinkedRequestId(requestId);
-      window.history.replaceState(null, '', hash.slice(0, hash.indexOf('?')));
+      setTabState('requests');
+      window.history.replaceState(null, '', `${hash.slice(0, hash.indexOf('?'))}?tab=requests`);
     }
     consume();
     window.addEventListener('hashchange', consume);
@@ -207,7 +244,8 @@ export function SystemsPage({
       const gatekeeperId = readGateCredentialLink(hash);
       if (gatekeeperId === null) return;
       setCredentialGatekeeperId(gatekeeperId);
-      window.history.replaceState(null, '', hash.slice(0, hash.indexOf('?')));
+      setTabState('available');
+      window.history.replaceState(null, '', `${hash.slice(0, hash.indexOf('?'))}?tab=available`);
     }
     consume();
     window.addEventListener('hashchange', consume);
@@ -506,10 +544,31 @@ export function SystemsPage({
       ? requests.state.data.filter((row) => row.status === 'requested').length
       : 0;
 
+  // Design review P2-13: a connection someone asked for is not usable by them until it is granted
+  // to them — so finishing their request goes straight on to 「授权给成员」 for the new system,
+  // with them already chosen. Nothing is granted until the owner says 授予; closing it is fine.
+  const [grantAfter, setGrantAfter] = useState<{
+    readonly gatekeeper: { readonly id: string; readonly name: string };
+    readonly principalId: string;
+  } | null>(null);
+  function offerGrantFor(row: ConnectionRequestRow | undefined, gatekeeperId: string): boolean {
+    if (row === undefined || row.requestedBy === selfPrincipalId || !canManage) return false;
+    setGrantAfter({
+      gatekeeper: { id: gatekeeperId, name: requestTargetText(row, t) },
+      principalId: row.requestedBy,
+    });
+    return true;
+  }
+
   function handleCompleted(result: CreateConnectionResult): void {
     setDrawer({ kind: 'closed' });
     void requests.reload();
     reloadRegistry();
+    const answered =
+      requests.state.status === 'ready' && result.connectionRequestId !== null
+        ? requests.state.data.find((row) => row.id === result.connectionRequestId)
+        : undefined;
+    if (offerGrantFor(answered, result.gatekeeperId)) return;
     if (result.gatekeeperId) onSelectGatekeeper?.(result.gatekeeperId);
   }
 
@@ -613,10 +672,14 @@ export function SystemsPage({
 
   /** Legacy 254: enabling from a request completes it (and any other open one for that instance);
    *  the queue, the catalog and the system cards read it back. */
-  function handleEnabledFromRequest(): void {
+  function handleEnabledFromRequest(
+    row: ConnectionRequestRow,
+    result: EnableGateInstanceResultWire,
+  ): void {
     void requests.reload();
     void available.reload();
     reloadRegistry();
+    offerGrantFor(row, result.gatekeeperId);
   }
   const createsConnections = can('create_connection');
   const canCreate = createsConnections !== false;
@@ -665,6 +728,36 @@ export function SystemsPage({
     document.getElementById('connection-requests-title')?.scrollIntoView?.({ block: 'start' });
   }, [linkedRequestId, requests.state, requestsForbidden, createsConnections]);
 
+  // Batch 5: the tabs this reader is shown, each with how many it holds — systems connected here,
+  // platform instances not enabled yet, requests waiting. 连接申请 only for a reader who can make
+  // or answer one, as the section was.
+  const showsRequests = canRequest || canCreate;
+  const shownTab: SystemsTab = tab === 'requests' && !showsRequests ? 'connected' : tab;
+  const tabOptions: { value: SystemsTab; label: string; count?: number; testId: string }[] = [
+    {
+      value: 'connected',
+      label: t('已接入', 'Connected'),
+      count: gates.length > 0 ? gates.length : undefined,
+      testId: 'systems-tab-connected',
+    },
+    {
+      value: 'available',
+      label: t('可启用', 'Available'),
+      count: enableableCount > 0 ? enableableCount : undefined,
+      testId: 'systems-tab-available',
+    },
+    ...(showsRequests
+      ? [
+          {
+            value: 'requests' as const,
+            label: t('连接申请', 'Connection requests'),
+            count: requestedCount > 0 ? requestedCount : undefined,
+            testId: 'systems-tab-requests',
+          },
+        ]
+      : []),
+  ];
+
   return (
     <div className="page">
       <PageHeader
@@ -709,328 +802,357 @@ export function SystemsPage({
         }
       />
 
-      {!readsReadiness ? (
-        <Notice testId="systems-read-only">
-          {t(
-            '你的角色是只读的：谁能用哪个系统由工作区所有者管理，这里不显示。下面列出平台为本工作区准备的系统；要查某个系统被谁调用过，到「审计」页按资源筛选。',
-            'Your role is read-only: who may use which system is managed by a workspace owner and is not shown here. The systems the platform prepared for this workspace are listed below; to see who called a system, filter the Audit page by resource.',
-          )}
-        </Notice>
-      ) : readiness.state.status === 'loading' ? (
-        <p className="text-3 text-small" data-testid="systems-loading">
-          {t('正在加载系统…', 'Loading systems…')}
-        </p>
-      ) : readiness.state.status === 'error' ? (
-        <ErrorBanner
-          error={readiness.state.error}
-          title={t('无法加载系统', 'Could not load systems')}
-          onRetry={() => void readiness.reload()}
-          testId="systems-error"
-        />
-      ) : gates.length === 0 && enableableCount > 0 ? (
-        // Audit P1-16: systems the platform already prepared are one click away below — "nothing
-        // connected yet" next to them read as a contradiction. The header's 接入一个系统 stays the
-        // one primary button on the page. #541 review: only rows not yet enabled count, and only a
-        // reader who can enable them (`canEnable` below) is told to.
-        <EmptyState
-          title={
-            canEnable
-              ? t(
-                  `有 ${enableableCount} 个系统已就绪，等待启用`,
-                  `${enableableCount} system(s) ready to enable`,
-                )
-              : t(
-                  `有 ${enableableCount} 个系统已就绪，等工作区所有者启用`,
-                  `${enableableCount} system(s) ready, waiting for a workspace owner to enable`,
-                )
-          }
-          body={
-            canEnable
-              ? t(
-                  '平台已经准备好了下面这些系统，启用后就能在这里授权成员使用。',
-                  'The platform has prepared the systems below; enable one, then grant members access to it here.',
-                )
-              : t(
-                  '平台已经准备好了下面这些系统，需要工作区所有者启用并授权后你才能使用，请联系工作区所有者。',
-                  'The platform has prepared the systems below; a workspace owner has to enable one and grant you access before you can use it. Ask a workspace owner.',
-                )
-          }
-          action={
-            <Button
-              variant="secondary"
-              onClick={() =>
-                document
-                  .getElementById(AVAILABLE_SECTION_ID)
-                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              }
-              data-testid="systems-empty-see-available"
-            >
-              {canEnable
-                ? t('查看待启用的系统', 'See the systems to enable')
-                : t('查看这些系统', 'See these systems')}
-            </Button>
-          }
-          testId="systems-empty"
-        />
-      ) : gates.length === 0 ? (
-        <EmptyState
-          title={t('还没有接入任何系统', 'No system connected yet')}
-          body={t(
-            '点上方的「接入一个系统」，把第一个系统接到门后面，之后就能在这里授权成员使用它。',
-            'Use "Connect a system" above to bring the first one in behind a gate; you can then grant members access to it here.',
-          )}
-          testId="systems-empty"
-        />
-      ) : (
-        <ul className="data-list systems-list" aria-label={t('已接入的系统', 'Connected systems')}>
-          {gates.map((gate) => {
-            const rows: readonly SystemAccessGranteeRow[] = directory
-              ? (grantsByGate.get(gate.gateId) ?? []).map((row) => ({
-                  grantId: row.id,
-                  principalId: row.principalId,
-                  principalName: principalNames.get(row.principalId),
-                  principalRole: principalRoles.get(row.principalId),
-                }))
-              : selfPrincipalId
-                ? [{ grantId: '', principalId: selfPrincipalId }]
-                : [];
-            return (
-              <SystemAccessCard
-                key={gate.gateId}
-                http={http}
-                gate={gate}
-                healthInfo={
-                  healthByGate.get(gate.gateId) ?? {
-                    linked: false,
-                    ...(gateHealth.has(gate.gateId) ? { health: gateHealth.get(gate.gateId) } : {}),
-                  }
-                }
-                drafts={draftsByGate.get(gate.gateId) ?? NO_DRAFTS}
-                publishableCount={publishableByGate.get(gate.gateId) ?? 0}
-                firstPublishes={firstPublishesByGate.get(gate.gateId) ?? NO_FIRST_PUBLISHES}
-                heldForAPerson={heldForAPersonByGate.get(gate.gateId) ?? NO_HELD_DRAFTS}
-                heldBack={heldBackByGate.get(gate.gateId)}
-                canPublish={can('publish_manifest') !== false}
-                onPublished={reloadRegistry}
-                workerNames={workerNames}
-                rows={rows}
-                directory={directory}
-                canManage={canManage}
-                readinessByPrincipal={readinessByPrincipal}
-                // The cards below only render once `readiness` (the baseline, self read) is
-                // itself `ready` — so a row's own "pending" state only ever needs to track the
-                // batched per-*other*-member reads; the self row's entry is already in
-                // `readinessByPrincipal` by construction (`readiness.state.status === 'ready'` is
-                // exactly the condition under which `gates` — and this whole branch — renders).
-                readinessLoading={memberReadiness.loading}
-                onOpenDetail={(id) => onSelectGatekeeper?.(id)}
-                onRevoke={handleRevoke}
-                onGranted={reloadGrants}
-                selfPrincipalId={selfPrincipalId}
-                platformAdmin={platformAdmin}
-                current={gate.gateId === pointedGatekeeperId}
-                addressChangePending={movePendingGates.has(gate.gateId)}
-                onAddressChangeClosed={rereadMoves}
-              />
-            );
-          })}
-        </ul>
-      )}
+      <Tabs<SystemsTab>
+        variant="page"
+        ariaLabel={t('系统与授权', 'Systems & access')}
+        value={shownTab}
+        onChange={setTab}
+        options={tabOptions}
+      />
 
-      {/* --- 连接申请 Connection requests (owner queue; ported unchanged from ConnectionsPage) --- */}
-      {canRequest || canCreate ? (
-        <section className="section" aria-labelledby="connection-requests-title">
-          <div className="section-header">
-            <h2 id="connection-requests-title">
-              {t('连接申请', 'Connection requests')}
-              {requestedCount > 0 ? <span className="nav-badge">{requestedCount}</span> : null}
-            </h2>
-            {!requestsForbidden ? (
-              // Bugfix (PR #324 review): this was a `<fieldset>` of individual `kit/button`
-              // `primary`/`secondary` pairs — a proper segmented control (`kit/tabs`) instead, same
-              // component the rest of the redesign already uses for this exact pattern (e.g.
-              // 能力目录's Skill/Worker tabs).
-              <Tabs
-                ariaLabel={t('筛选连接申请', 'Filter connection requests')}
-                value={filter}
-                onChange={setFilter}
-                options={REQUEST_FILTERS.map((value) => ({
-                  value,
-                  label:
-                    value === 'all'
-                      ? t('全部', 'All')
-                      : labelText(statusChipStyle('connectionRequest', value), t),
-                }))}
-              />
-            ) : null}
-          </div>
-
-          {linkedRequestNote !== null ? <LinkedRequestNotice note={linkedRequestNote} /> : null}
-          {requestsForbidden ? (
-            <Notice testId="requests-forbidden">
+      {shownTab === 'connected' ? (
+        <>
+          {!readsReadiness ? (
+            <Notice testId="systems-read-only">
               {t(
-                '只有工作区所有者能看到连接申请列表。你仍可以发起申请，由所有者完成。',
-                'Only the workspace owner can see the connection requests. You can still raise one; the owner completes it.',
+                '你的角色是只读的：谁能用哪个系统由工作区所有者管理，这里不显示。平台为本工作区准备的系统在「可启用」里；要查某个系统被谁调用过，到「审计」页按资源筛选。',
+                'Your role is read-only: who may use which system is managed by a workspace owner and is not shown here. The systems the platform prepared for this workspace are under Available; to see who called a system, filter the Audit page by resource.',
               )}
             </Notice>
-          ) : requests.state.status === 'loading' ? (
-            <p className="text-3 text-small" data-testid="requests-loading">
-              {t('正在加载连接申请…', 'Loading connection requests')}
+          ) : readiness.state.status === 'loading' ? (
+            <p className="text-3 text-small" data-testid="systems-loading">
+              {t('正在加载系统…', 'Loading systems…')}
             </p>
-          ) : requests.state.status === 'error' ? (
+          ) : readiness.state.status === 'error' ? (
             <ErrorBanner
-              error={requests.state.error}
-              title={t('无法加载连接申请', 'Could not load connection requests')}
-              onRetry={() => void requests.reload()}
-              testId="requests-error"
+              error={readiness.state.error}
+              title={t('无法加载系统', 'Could not load systems')}
+              onRetry={() => void readiness.reload()}
+              testId="systems-error"
             />
-          ) : requestRows.length === 0 ? (
+          ) : gates.length === 0 && enableableCount > 0 ? (
+            // Audit P1-16: systems the platform already prepared are one click away below — "nothing
+            // connected yet" next to them read as a contradiction. The header's 接入一个系统 stays the
+            // one primary button on the page. #541 review: only rows not yet enabled count, and only a
+            // reader who can enable them (`canEnable` below) is told to.
             <EmptyState
               title={
-                filter === 'requested'
-                  ? t('没有待处理的连接申请', 'No open connection requests')
-                  : t('没有连接申请', 'No connection requests')
+                canEnable
+                  ? t(
+                      `有 ${enableableCount} 个系统已就绪，等待启用`,
+                      `${enableableCount} system(s) ready to enable`,
+                    )
+                  : t(
+                      `有 ${enableableCount} 个系统已就绪，等工作区所有者启用`,
+                      `${enableableCount} system(s) ready, waiting for a workspace owner to enable`,
+                    )
               }
-              body={t(
-                '智能体（或你自己）可以申请接入一个系统；在这里完成申请，会注册这个门，并把它的 Operation 导入为草稿。',
-                'An agent (or you) can request a system; completing the request here registers the Gatekeeper and imports its Operations as drafts.',
-              )}
+              body={
+                canEnable
+                  ? t(
+                      '平台已经准备好了这些系统，在「可启用」里启用后，就能在这里授权成员使用。',
+                      'The platform has prepared these systems; enable one under Available, then grant members access to it here.',
+                    )
+                  : t(
+                      '平台已经准备好了这些系统，需要工作区所有者启用并授权后你才能使用，请联系工作区所有者。',
+                      'The platform has prepared these systems; a workspace owner has to enable one and grant you access before you can use it. Ask a workspace owner.',
+                    )
+              }
               action={
-                <Button variant="secondary" onClick={() => setDrawer({ kind: 'request' })}>
-                  {t('申请连接', 'Request connection')}
+                <Button
+                  variant="secondary"
+                  onClick={() => setTab('available')}
+                  data-testid="systems-empty-see-available"
+                >
+                  {canEnable
+                    ? t('查看待启用的系统', 'See the systems to enable')
+                    : t('查看这些系统', 'See these systems')}
                 </Button>
               }
-              testId="requests-empty"
+              testId="systems-empty"
+            />
+          ) : gates.length === 0 ? (
+            <EmptyState
+              title={t('还没有接入任何系统', 'No system connected yet')}
+              // Design review P3-9: only what this reader can do.
+              body={
+                createsConnections === true
+                  ? t(
+                      '点上方的「接入一个系统」，把第一个系统接到门后面，之后就能在这里授权成员使用它。',
+                      'Use "Connect a system" above to bring the first one in behind a gate; you can then grant members access to it here.',
+                    )
+                  : canRequest
+                    ? t(
+                        '点上方的「接入一个系统」提出申请；工作区所有者完成接入后，它会出现在这里。',
+                        'Use "Connect a system" above to ask for one; it shows up here once a workspace owner connects it.',
+                      )
+                    : t(
+                        '工作区所有者接入系统后，它会出现在这里。',
+                        'Systems show up here once a workspace owner connects them.',
+                      )
+              }
+              testId="systems-empty"
             />
           ) : (
-            <div className="stack-s" data-testid="requests-list">
-              {requestRows.map((row) => (
-                <div className="row-wrap" key={row.id} data-testid="request-row">
-                  <StatusChip machine="connectionRequest" status={row.status} size="s" />
-                  {/* Legacy 254: a request to enable a platform instance asks for the instance,
-                   *  not for a kind of connection — its transport says nothing to the owner. */}
-                  {row.gateInstance === undefined ? (
-                    <span className="tag" data-testid="request-kind">
-                      {transportKindLabel(row.kind, t)}
-                    </span>
-                  ) : null}
-                  <RequestSubject row={row} />
-                  {row.status === 'cancelled' && row.cancelReason !== undefined ? (
-                    <span className="text-3 text-small" data-testid="request-cancel-reason">
-                      {cancelReasonText(row.cancelReason, t)}
-                    </span>
-                  ) : null}
-                  {/* Legacy 247 ②: the requester by name (the page already reads the members). */}
-                  <span
-                    className="text-3 text-small"
-                    title={row.requestedBy}
-                    data-testid="request-by"
-                  >
-                    {t('由', 'by')}{' '}
-                    {principalNames.get(row.requestedBy) ?? shortId(row.requestedBy)}
-                  </span>
-                  {row.adminAgentSessionId !== undefined ? (
-                    <AdminAgentActingMark testId="request-admin-agent" />
-                  ) : null}
-                  <time className="text-3 text-small" title={formatDateTime(row.requestedAt)}>
-                    {formatRelative(row.requestedAt, t)}
-                  </time>
-                  {row.gatekeeperId ? (
-                    <span className="text-3 text-small" title={row.gatekeeperId}>
-                      {t('门', 'gate')} {shortId(row.gatekeeperId)}
-                    </span>
-                  ) : null}
-                  {row.status === 'requested' &&
-                  row.gateInstance === undefined &&
-                  !platformAdmin &&
-                  trialSelfConnectApplies(trialWorkspace, row.kind) ? (
-                    <span className="text-3 text-small" data-testid="request-trial-note">
-                      {trialRequestNeedsPlatformAdminNote(t)}
-                    </span>
-                  ) : null}
-                  {row.status === 'requested' ? (
-                    <span className="row-wrap">
-                      {row.gateInstance !== undefined ? (
-                        // Legacy 254: the owner answers by enabling the instance — the same
-                        // preview and confirm as 「待启用的平台实例」; the enable completes it. An
-                        // instance the platform deleted (no name left to read) cannot be
-                        // enabled: only 拒绝 is offered.
-                        canEnable && row.gateInstance.displayName !== null ? (
-                          <EnableGateConfirm
-                            key={row.id}
-                            http={http}
-                            gateId={row.gateInstance.gateId}
-                            gateDisplayName={row.gateInstance.displayName}
-                            label={t('启用', 'Enable')}
-                            platformAdmin={platformAdmin}
-                            onEnabled={handleEnabledFromRequest}
-                            testId={`enable-request-${row.id}`}
-                          />
-                        ) : null
-                      ) : canCreate ? (
-                        <Button
-                          variant="secondary"
-                          size="s"
-                          onClick={() => setDrawer({ kind: 'complete', request: row })}
-                        >
-                          {t('完成', 'Complete')}
-                        </Button>
-                      ) : null}
-                      <Confirm
-                        tier="medium"
-                        open={cancelling?.id === row.id}
-                        onOpenChange={(open) => setCancelling(open ? row : null)}
-                        anchor={
-                          <Button
-                            variant="ghost"
-                            size="s"
-                            onClick={() => setCancelling(row)}
-                            data-testid={`cancel-request-${row.id}`}
-                          >
-                            {cancelCopy(row).button}
-                          </Button>
-                        }
-                        title={cancelCopy(row).title}
-                        description={cancelCopy(row).description}
-                        target={
-                          row.gateInstance === undefined
-                            ? `${transportKindLabel(row.kind, t)} · ${requestTargetText(row, t)}`
-                            : requestTargetText(row, t)
-                        }
-                        confirmLabel={cancelCopy(row).confirm}
-                        cancelLabel={t('保留', 'Keep')}
-                        danger
-                        onConfirm={() => cancelRequest(row)}
-                        errorOverrides={cancelOverrides}
-                        testId="cancel-request-confirm"
-                      />
-                    </span>
-                  ) : null}
-                </div>
-              ))}
-            </div>
+            <ul
+              className="data-list systems-list"
+              aria-label={t('已接入的系统', 'Connected systems')}
+            >
+              {gates.map((gate) => {
+                const rows: readonly SystemAccessGranteeRow[] = directory
+                  ? (grantsByGate.get(gate.gateId) ?? []).map((row) => ({
+                      grantId: row.id,
+                      principalId: row.principalId,
+                      principalName: principalNames.get(row.principalId),
+                      principalRole: principalRoles.get(row.principalId),
+                    }))
+                  : selfPrincipalId
+                    ? [{ grantId: '', principalId: selfPrincipalId }]
+                    : [];
+                return (
+                  <SystemAccessCard
+                    key={gate.gateId}
+                    http={http}
+                    gate={gate}
+                    healthInfo={
+                      healthByGate.get(gate.gateId) ?? {
+                        linked: false,
+                        ...(gateHealth.has(gate.gateId)
+                          ? { health: gateHealth.get(gate.gateId) }
+                          : {}),
+                      }
+                    }
+                    drafts={draftsByGate.get(gate.gateId) ?? NO_DRAFTS}
+                    publishableCount={publishableByGate.get(gate.gateId) ?? 0}
+                    firstPublishes={firstPublishesByGate.get(gate.gateId) ?? NO_FIRST_PUBLISHES}
+                    heldForAPerson={heldForAPersonByGate.get(gate.gateId) ?? NO_HELD_DRAFTS}
+                    heldBack={heldBackByGate.get(gate.gateId)}
+                    canPublish={can('publish_manifest') !== false}
+                    onPublished={reloadRegistry}
+                    workerNames={workerNames}
+                    rows={rows}
+                    directory={directory}
+                    canManage={canManage}
+                    readinessByPrincipal={readinessByPrincipal}
+                    // The cards below only render once `readiness` (the baseline, self read) is
+                    // itself `ready` — so a row's own "pending" state only ever needs to track the
+                    // batched per-*other*-member reads; the self row's entry is already in
+                    // `readinessByPrincipal` by construction (`readiness.state.status === 'ready'` is
+                    // exactly the condition under which `gates` — and this whole branch — renders).
+                    readinessLoading={memberReadiness.loading}
+                    onOpenDetail={(id) => onSelectGatekeeper?.(id)}
+                    onRevoke={handleRevoke}
+                    onGranted={reloadGrants}
+                    selfPrincipalId={selfPrincipalId}
+                    platformAdmin={platformAdmin}
+                    current={gate.gateId === pointedGatekeeperId}
+                    addressChangePending={movePendingGates.has(gate.gateId)}
+                    onAddressChangeClosed={rereadMoves}
+                  />
+                );
+              })}
+            </ul>
           )}
-        </section>
+        </>
+      ) : null}
+
+      {/* --- 连接申请 Connection requests (owner queue; ported unchanged from ConnectionsPage) --- */}
+      {shownTab === 'requests' ? (
+        <>
+          {showsRequests ? (
+            <section className="section" aria-labelledby="connection-requests-title">
+              <div className="section-header">
+                <h2 id="connection-requests-title">{t('连接申请', 'Connection requests')}</h2>
+                {!requestsForbidden ? (
+                  // Bugfix (PR #324 review): this was a `<fieldset>` of individual `kit/button`
+                  // `primary`/`secondary` pairs — a proper segmented control (`kit/tabs`) instead, same
+                  // component the rest of the redesign already uses for this exact pattern (e.g.
+                  // 能力目录's Skill/Worker tabs).
+                  <Tabs
+                    ariaLabel={t('筛选连接申请', 'Filter connection requests')}
+                    value={filter}
+                    onChange={setFilter}
+                    options={REQUEST_FILTERS.map((value) => ({
+                      value,
+                      label:
+                        value === 'all'
+                          ? t('全部', 'All')
+                          : labelText(statusChipStyle('connectionRequest', value), t),
+                    }))}
+                  />
+                ) : null}
+              </div>
+
+              {linkedRequestNote !== null ? <LinkedRequestNotice note={linkedRequestNote} /> : null}
+              {requestsForbidden ? (
+                <Notice testId="requests-forbidden">
+                  {t(
+                    '只有工作区所有者能看到连接申请列表。你仍可以发起申请，由所有者完成。',
+                    'Only the workspace owner can see the connection requests. You can still raise one; the owner completes it.',
+                  )}
+                </Notice>
+              ) : requests.state.status === 'loading' ? (
+                <p className="text-3 text-small" data-testid="requests-loading">
+                  {t('正在加载连接申请…', 'Loading connection requests')}
+                </p>
+              ) : requests.state.status === 'error' ? (
+                <ErrorBanner
+                  error={requests.state.error}
+                  title={t('无法加载连接申请', 'Could not load connection requests')}
+                  onRetry={() => void requests.reload()}
+                  testId="requests-error"
+                />
+              ) : requestRows.length === 0 ? (
+                <EmptyState
+                  title={
+                    filter === 'requested'
+                      ? t('没有待处理的连接申请', 'No open connection requests')
+                      : t('没有连接申请', 'No connection requests')
+                  }
+                  body={t(
+                    '智能体（或你自己）可以申请接入一个系统；在这里完成申请，会注册这个门，并把它的 Operation 导入为草稿。',
+                    'An agent (or you) can request a system; completing the request here registers the Gatekeeper and imports its Operations as drafts.',
+                  )}
+                  action={
+                    <Button variant="secondary" onClick={() => setDrawer({ kind: 'request' })}>
+                      {t('申请连接', 'Request connection')}
+                    </Button>
+                  }
+                  testId="requests-empty"
+                />
+              ) : (
+                <div className="stack-s" data-testid="requests-list">
+                  {requestRows.map((row) => (
+                    <div className="row-wrap" key={row.id} data-testid="request-row">
+                      <StatusChip machine="connectionRequest" status={row.status} size="s" />
+                      {/* Legacy 254: a request to enable a platform instance asks for the instance,
+                       *  not for a kind of connection — its transport says nothing to the owner. */}
+                      {row.gateInstance === undefined ? (
+                        <span className="tag" data-testid="request-kind">
+                          {transportKindLabel(row.kind, t)}
+                        </span>
+                      ) : null}
+                      <RequestSubject row={row} />
+                      {row.status === 'cancelled' && row.cancelReason !== undefined ? (
+                        <span className="text-3 text-small" data-testid="request-cancel-reason">
+                          {cancelReasonText(row.cancelReason, t)}
+                        </span>
+                      ) : null}
+                      {/* Legacy 247 ②: the requester by name (the page already reads the members). */}
+                      <span
+                        className="text-3 text-small"
+                        title={row.requestedBy}
+                        data-testid="request-by"
+                      >
+                        {t('由', 'by')}{' '}
+                        {principalNames.get(row.requestedBy) ?? shortId(row.requestedBy)}
+                      </span>
+                      {row.adminAgentSessionId !== undefined ? (
+                        <AdminAgentActingMark testId="request-admin-agent" />
+                      ) : null}
+                      <time className="text-3 text-small" title={formatDateTime(row.requestedAt)}>
+                        {formatRelative(row.requestedAt, t)}
+                      </time>
+                      {row.gatekeeperId ? (
+                        <span className="text-3 text-small" title={row.gatekeeperId}>
+                          {t('门', 'gate')} {shortId(row.gatekeeperId)}
+                        </span>
+                      ) : null}
+                      {row.status === 'requested' &&
+                      row.gateInstance === undefined &&
+                      !platformAdmin &&
+                      trialSelfConnectApplies(trialWorkspace, row.kind) ? (
+                        <span className="text-3 text-small" data-testid="request-trial-note">
+                          {trialRequestNeedsPlatformAdminNote(t)}
+                        </span>
+                      ) : null}
+                      {row.status === 'requested' ? (
+                        <span className="row-wrap">
+                          {row.gateInstance !== undefined ? (
+                            // Legacy 254: the owner answers by enabling the instance — the same
+                            // preview and confirm as 「待启用的平台实例」; the enable completes it. An
+                            // instance the platform deleted (no name left to read) cannot be
+                            // enabled: only 拒绝 is offered.
+                            canEnable && row.gateInstance.displayName !== null ? (
+                              <EnableGateConfirm
+                                key={row.id}
+                                http={http}
+                                gateId={row.gateInstance.gateId}
+                                gateDisplayName={row.gateInstance.displayName}
+                                label={t('启用', 'Enable')}
+                                platformAdmin={platformAdmin}
+                                onEnabled={(result) => handleEnabledFromRequest(row, result)}
+                                testId={`enable-request-${row.id}`}
+                              />
+                            ) : null
+                          ) : canCreate ? (
+                            <Button
+                              variant="secondary"
+                              size="s"
+                              onClick={() => setDrawer({ kind: 'complete', request: row })}
+                            >
+                              {t('完成', 'Complete')}
+                            </Button>
+                          ) : null}
+                          <Confirm
+                            tier="medium"
+                            open={cancelling?.id === row.id}
+                            onOpenChange={(open) => setCancelling(open ? row : null)}
+                            anchor={
+                              <Button
+                                variant="ghost"
+                                size="s"
+                                onClick={() => setCancelling(row)}
+                                data-testid={`cancel-request-${row.id}`}
+                              >
+                                {cancelCopy(row).button}
+                              </Button>
+                            }
+                            title={cancelCopy(row).title}
+                            description={cancelCopy(row).description}
+                            target={
+                              row.gateInstance === undefined
+                                ? `${transportKindLabel(row.kind, t)} · ${requestTargetText(row, t)}`
+                                : requestTargetText(row, t)
+                            }
+                            confirmLabel={cancelCopy(row).confirm}
+                            cancelLabel={t('保留', 'Keep')}
+                            danger
+                            onConfirm={() => cancelRequest(row)}
+                            errorOverrides={cancelOverrides}
+                            testId="cancel-request-confirm"
+                          />
+                        </span>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          ) : null}
+        </>
       ) : null}
 
       {/* --- 待启用的平台实例 (unchanged component) ------------------------------------------- */}
-      <section className="section" id={AVAILABLE_SECTION_ID}>
-        <AvailableGateInstancesSection
-          http={http}
-          available={available}
-          onEnabled={() => {
-            reloadRegistry();
-            // Legacy 254: the enable completed any open request for that instance.
-            void requests.reload();
-          }}
-          canEnable={canEnable}
-          canRequestEnable={can('request_gate_instance_enable') !== false}
-          canEnterCredential={can('issue_gate_credential_token') !== false}
-          platformAdmin={platformAdmin}
-          focusCredentialFor={credentialGatekeeperId}
-          onCredentialFocused={clearCredentialLink}
-        />
-      </section>
+      {shownTab === 'available' ? (
+        <section className="section" id={AVAILABLE_SECTION_ID}>
+          <AvailableGateInstancesSection
+            http={http}
+            available={available}
+            onEnabled={() => {
+              reloadRegistry();
+              // Legacy 254: the enable completed any open request for that instance.
+              void requests.reload();
+            }}
+            canEnable={canEnable}
+            canRequestEnable={can('request_gate_instance_enable') !== false}
+            canEnterCredential={can('issue_gate_credential_token') !== false}
+            platformAdmin={platformAdmin}
+            focusCredentialFor={credentialGatekeeperId}
+            onCredentialFocused={clearCredentialLink}
+          />
+        </section>
+      ) : null}
 
       <Sheet
         open={drawer.kind === 'request'}
@@ -1058,6 +1180,25 @@ export function SystemsPage({
           ) : null}
         </SheetContent>
       </Sheet>
+
+      {/* Design review P2-13: right after a request is answered, who may use the system. */}
+      <GrantGateDrawer
+        http={http}
+        open={grantAfter !== null}
+        onOpenChange={(open) => {
+          if (!open) setGrantAfter(null);
+        }}
+        lockedGatekeeper={grantAfter?.gatekeeper}
+        initialPrincipalId={grantAfter?.principalId}
+        description={t(
+          '系统已经接好。申请它的人要获得授权才能用：确认人选后点「授予」，也可以先关掉，以后在这个系统的卡片上授权。',
+          'The system is connected. Whoever asked for it can use it once it is granted to them: check the member and choose Grant — or close this and grant it later from the system’s card.',
+        )}
+        onGranted={() => {
+          setGrantAfter(null);
+          void grantsList.reload();
+        }}
+      />
 
       <Sheet
         open={drawer.kind === 'complete'}

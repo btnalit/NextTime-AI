@@ -17,6 +17,7 @@ import {
   ReleaseChannelReleaseSchema,
   ReleaseChannelUrlSchema,
 } from '../release-channel.js';
+import { TRIGGER_ACTIVE_LIMIT_CEILING, TRIGGER_MIN_INTERVAL_FLOOR_MINUTES } from '../trigger.js';
 import { ChangeProvenanceWireSchema } from './change-plan.js';
 import { CONNECTOR_NAME_PATTERN } from './gate-instance-fields.js';
 
@@ -147,6 +148,16 @@ export const PlatformSettingsWireSchema = z
      *  `create_workspace` installs into every new workspace, in this order. Names not currently in
      *  `list_modules`' own index are rejected by `set_default_modules`, never silently kept. */
     defaultModules: z.array(z.string().min(1)),
+    /** C-006 (TR2; docs/console-backend-followup-design-2026-12-03.md §5.8 "平台开关"): scheduled
+     *  tasks on or off for the whole platform — off unless an administrator turns them on. While
+     *  off, no Trigger is made active (409 `triggers_disabled`) and none fires. */
+    triggersEnabled: z.boolean(),
+    /** The shortest interval allowed between two times of a Trigger's schedule, in minutes (15
+     *  unless configured): a schedule that fires more often is refused. */
+    triggerMinIntervalMinutes: z.number().int().min(TRIGGER_MIN_INTERVAL_FLOOR_MINUTES).max(1440),
+    /** How many active Triggers one person may have at once (5 unless configured); a paused one
+     *  does not count until it is resumed. */
+    triggerActiveLimitPerPerson: z.number().int().min(1).max(TRIGGER_ACTIVE_LIMIT_CEILING),
     envAdmins: z.array(z.string()),
     version: z.number().int().nonnegative(),
     updatedAt: z.string().nullable(),
