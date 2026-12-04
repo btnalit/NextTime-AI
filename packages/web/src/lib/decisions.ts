@@ -141,7 +141,8 @@ export function connectionRequestDecisions(
   t: Translate,
   canOpen: CanOpen,
 ): DecisionItem[] {
-  const href = hrefs.systems();
+  // Batch 3 (D3): 审批中心's 连接申请 tab, which links each one on to where it is answered.
+  const href = hrefs.approvalsTab('requests');
   return requests
     .filter((request) => request.status === 'requested')
     .map((request) => {
@@ -169,7 +170,8 @@ export function adminProposalDecisions(
   canOpen: CanOpen,
 ): DecisionItem[] {
   if (count === null || count <= 0) return [];
-  const href = hrefs.catalog('proposals');
+  // Batch 3 (D3): 审批中心's 管理员提案 tab (能力目录's tab still lists them too until batch 4b).
+  const href = hrefs.approvalsTab('proposals');
   return [
     {
       key: 'admin-proposals',

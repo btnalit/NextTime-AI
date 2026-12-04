@@ -124,7 +124,7 @@ describe('lib/decisions', () => {
     expect(rows.map((row) => row.key)).toEqual(['connection:cr-1', 'connection:cr-3']);
     expect(rows[0]?.title).toMatch(/工单系统/);
     expect(rows[1]?.title).toBe('申请接入一个系统');
-    expect(rows[0]?.href).toBe('#/govern/systems');
+    expect(rows[0]?.href).toBe('#/work/approvals?tab=requests');
   });
 
   it('admin proposals are one summary row, counted by their number', () => {

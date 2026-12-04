@@ -78,6 +78,7 @@ export function PlatformAdminProposalsPage({
         }
       />
       <Tabs<PlatformProposalsTab>
+        variant="page"
         ariaLabel={t('管理员提案页签', 'Admin proposal tabs')}
         value={tab}
         onChange={(next) => onNavigate(next, null)}

@@ -15,7 +15,7 @@ import { type Locator, type Page, expect } from '@playwright/test';
  * landmark (`components/shell/Sidebar.tsx`'s `<nav aria-label="Sections">`, the same element in
  * the sidebar and, at ≤960px, in the drawer `nav-open` opens) — `scripts/guards/e2e-locators.mjs`
  * rule L1. The label is the e2e locale's (zh) `lib/nav.ts` label. An item with a count badge reads
- * 「待我审批 3 个审批请求等你处理」 to assistive technology, so the name is matched from its start,
+ * 「待我审批 3 件等你决定」 to assistive technology, so the name is matched from its start,
  * up to a space or its end — 「审计」 does not match 「平台审计」.
  *
  * At the (960px, 1100px] icon-rail width the label is hidden visually only (design review P2-9),

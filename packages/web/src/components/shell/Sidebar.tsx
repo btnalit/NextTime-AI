@@ -728,7 +728,8 @@ function renderNavItem(
   const badgeLabel =
     item.section === 'catalog'
       ? t(`${count} 份管理员提案等你处理`, `${count} admin proposal(s) waiting for you`)
-      : t(`${count} 个审批请求等你处理`, `${count} approval request(s) waiting for you`);
+      : // Batch 3 (D3): 审批中心's count — actions, connection requests and admin proposals.
+        t(`${count} 件等你决定`, `${count} waiting for your decision`);
   const label = t(item.label, item.sub);
   const link = (
     <a
@@ -749,7 +750,7 @@ function renderNavItem(
           aria-label={badgeLabel}
           // S11 AA4e (UX P3-4 on #947): the same words on hover, not only to a screen reader.
           title={item.section === 'catalog' ? badgeLabel : undefined}
-          data-testid={item.section === 'catalog' ? 'nav-catalog-badge' : undefined}
+          data-testid={`nav-${item.section}-badge`}
         >
           {count > 99 ? '99+' : count}
         </span>
