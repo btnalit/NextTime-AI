@@ -42,5 +42,6 @@
   "systems-available": {},
   "systems-requests": {},
   "tasks": {},
-  "today": {}
+  "today": {},
+  "triggers": {}
 }
