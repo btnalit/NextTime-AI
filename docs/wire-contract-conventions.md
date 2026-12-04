@@ -17,6 +17,7 @@
 | `mode`（Operation，门侧） | 不变：`observe` / `execute`（设计 §7.4）。两处 `mode` 的取值集合不同，靠类型名区分：`CapabilityMode` vs `OperationMode`。 | — |
 | `kind` | 只用于**类型判别**字段（`principals.kind`、`chat.message.kind`、`ChatMessageContent.kind`）。 | 不得用作"种类描述"的自由文本 |
 | `origin`（草稿，S11 AA3a，遗留 293） | 一个 Skill / Procedure / WorkerDefinition / OntologyVersion 版本是从哪个通道起草的：`human`（人的通道，或人自己的动作——装能力包、应用变更段、CLI）、`agent`（不是人：智能体会话经 Handle，或服务 Principal 的 API key 经人的通道——自动化凭证）、`platform`（内核自己的模板，没有调用方——新工作区的入口模板、平台元本体、目标规划器的定义）。由内核按调用通道和调用方 Principal 的种类推出，调用方不能传；写入后不可改（库触发器）。之前写的行没有它，线上省略该字段。与 `proposedBy`（哪个 Principal）互补，不是同义词。 | 不得从 `proposedBy` 的 Principal 种类倒推；不得作为参数接收 |
+| `fromTrigger`（C-006，TR1） | 一个 GoalRun、Task 或 ActionRequest 是由哪个定时任务的哪一次运行发起的：`{ triggerId, triggerName, triggerRunId }`，`triggerName` 是读的时候的名字。只在由 Trigger 发起的对象上出现，别的省略；由内核写入，调用方不能传。GoalRun 上从 TR3 起有值，Task 与 ActionRequest 上从 TR4 起 | 不得叫 `origin`（那个词已是草稿的起草通道）；不得作为参数接收 |
 | `*At` | 时间戳一律 ISO 8601 UTC 字符串（`createdAt`、`expiresAt`、`observedAt`）。 | 线上不得出现 epoch 数字或 `Date` 对象序列化差异 |
 
 ## 2. 标识（Identity）

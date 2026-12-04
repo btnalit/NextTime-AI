@@ -68,6 +68,7 @@ import { workerSpecDigest } from '../task/step-attempt.js';
 import { createWorkspaceWithOwner } from '../workspace/index.js';
 import { createAdminWithTransaction, createGatekeeperActionExecutor } from './action-executor.js';
 import { setConnectionHandlerDeps } from './connection-handlers.js';
+import { isContractOnly } from './contract-only.js';
 import { dispatchCapability } from './dispatch.js';
 import { setGatekeeperReadHandlerDeps } from './gatekeeper-read-handlers.js';
 import { setRequestActionDeps } from './request-action-handler.js';
@@ -3594,6 +3595,9 @@ function declaredRows(): Declared[] {
   const out: Declared[] = [];
   for (const [name, row] of Object.entries(matrix.capabilities)) {
     if (row.repeat === undefined || row.repeat.startsWith('unclear:')) continue;
+    // Registered ahead of its handler (contract-only.ts): it answers 501 until its task's PR, which
+    // takes it off that list — and from then on its declared answer is walked here like any other.
+    if (isContractOnly(name)) continue;
     const capability = getCapability(name);
     if (capability === undefined) throw new Error(`matrix row ${name} has no capability`);
     const recipes = Object.keys(RECIPES[name] ?? {});

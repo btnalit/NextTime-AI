@@ -7,6 +7,7 @@ import {
   SkillLoadWireSchema,
   TurnAttributionWireSchema,
 } from './attribution.js';
+import { FromTriggerWireSchema } from './trigger.js';
 
 /**
  * wire/task: Task / WorkerRun wire shapes (docs/wire-contract-conventions.md §5, S3.7) — mirrors
@@ -199,6 +200,9 @@ export const TaskWireSchema = z
      *  ontology, so no Link it writes is checked. Absent for an evaluation trial's Worker, whose
      *  world is the suite's fixtures (review #501 on #1633). */
     ontologyVocabulary: WorkerVocabularyWireSchema.nullable().optional(),
+    /** C-006 (TR1 contract): the scheduled task (Trigger) run whose goal this Task works for.
+     *  Absent on every other Task. Set from TR4 on. */
+    fromTrigger: FromTriggerWireSchema.optional(),
   })
   .strict();
 export type TaskWire = z.infer<typeof TaskWireSchema>;

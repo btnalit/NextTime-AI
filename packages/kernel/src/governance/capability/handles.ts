@@ -324,7 +324,12 @@ const WORKER_CEILING_GATE_EXECUTE_CAPABILITY_NAME = '<gate>.<op>:execute';
  * budget and dependencies — the reason a step's Handle carries no `invoke_worker` unless its plan
  * says `nested`. (A W2 planner proposes revisions through its own capability, not this one.)
  */
-const WORKER_CEILING_EXCLUDED_PROPOSE_NAMES: ReadonlySet<string> = new Set(['propose_goal']);
+const WORKER_CEILING_EXCLUDED_PROPOSE_NAMES: ReadonlySet<string> = new Set([
+  'propose_goal',
+  // C-006 (§5.4, §5.5): a scheduled task is proposed by the entry agent for its person, never by a
+  // Worker — an unattended run must not set up runs of its own.
+  'propose_trigger',
+]);
 
 function buildWorkerCeilingCapabilityNames(): readonly string[] {
   const names = new Set<string>();
