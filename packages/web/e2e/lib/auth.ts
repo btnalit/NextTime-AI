@@ -16,6 +16,10 @@ import { userMenuButton } from './nav.js';
 export const OWNER_API_KEY = process.env.WEB_E2E_API_KEY;
 export const ADMIN_LOGIN = process.env.WEB_E2E_ADMIN_LOGIN;
 export const ADMIN_INITIAL_PASSWORD = process.env.WEB_E2E_ADMIN_INITIAL_PASSWORD;
+/** The same workspace owner as `OWNER_API_KEY`'s, with a permanent console password (CI's "Set
+ *  console passwords" step) — for the pages a password session shows differently. */
+export const OWNER_LOGIN = process.env.WEB_E2E_OWNER_LOGIN;
+export const OWNER_PASSWORD = process.env.WEB_E2E_OWNER_PASSWORD;
 
 /** Workspace owner, apiKey session — same shape as every existing spec's own `login()` helper
  *  (chat.spec.ts, governance.spec.ts, …). */
@@ -26,6 +30,20 @@ export async function loginAsOwner(
   await page.goto('/');
   await reachLoginForm(page);
   await loginWithApiKey(page, apiKey);
+}
+
+/** Workspace owner, password (cookie) session — legacy 1022: 设置 · 账户 and 安全 show their profile,
+ *  workspaces, password and API key rows only to a password session. The owner belongs to one
+ *  workspace, which the console selects on sign-in. */
+export async function loginAsOwnerWithPassword(
+  page: Page,
+  login: string = OWNER_LOGIN as string,
+  password: string = OWNER_PASSWORD as string,
+): Promise<void> {
+  await page.goto('/');
+  await reachLoginForm(page);
+  await loginWithPassword(page, login, password);
+  await expect(userMenuButton(page)).toBeVisible({ timeout: 15_000 });
 }
 
 /**

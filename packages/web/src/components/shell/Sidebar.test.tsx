@@ -21,7 +21,9 @@ const KNOWN_MEMBER: WorkspaceRole = { kind: 'known', role: 'member' };
  *  not `onClick` (the Radix primitive's own handler; `kit/dropdown-menu.test.tsx`). */
 function openUserMenu(name?: string): void {
   fireEvent.pointerDown(
-    screen.getByRole('button', { name: name === undefined ? '账户菜单' : `账户菜单：${name}` }),
+    screen.getByRole('button', {
+      name: name === undefined ? '账户菜单' : new RegExp(`^账户菜单：${name}( · |$)`),
+    }),
     { button: 0 },
   );
 }
@@ -308,6 +310,9 @@ describe('Sidebar', () => {
       />,
     );
     expect(screen.getByTestId('sidebar-settings-block').textContent).toBe('设置你的账户');
+    // Legacy 1023 (#1665): an admin with no workspace is 「平台管理员」 here too, never 「Ada · —」.
+    expect(screen.getByTestId('current-user').textContent).toBe('Ada · 平台管理员');
+    expect(screen.getByRole('button', { name: /^账户菜单：Ada · 平台管理员$/ })).toBeTruthy();
     expect(screen.queryByTestId('nav-agent')).toBeNull();
     expect(screen.queryByTestId('nav-connections')).toBeNull();
     expect(screen.getByTestId('nav-security')).toBeTruthy();
@@ -400,8 +405,14 @@ describe('Sidebar', () => {
       '#/platform/integrations',
     );
     expect(screen.getByTestId('nav-platformAudit')).toBeTruthy();
-    // ...and the way back to 今天 (D7), at the top of the nav and in the user menu.
-    expect(screen.getByTestId('nav-back-to-workspace').getAttribute('href')).toBe('#/work/today');
+    // ...and the way back to 今天 (D7), in the top row and in the user menu. Legacy 1023
+    // (nav-fold): it takes 新对话's place beside 搜索 rather than a row of its own in the nav.
+    const back = screen.getByRole('link', { name: '返回工作区' });
+    expect(back.getAttribute('href')).toBe('#/work/today');
+    expect(back.closest('.sidebar-actions')).not.toBeNull();
+    expect(
+      within(screen.getByRole('navigation')).queryByRole('link', { name: '返回工作区' }),
+    ).toBeNull();
     openUserMenu('Ada');
     const menu = await screen.findByRole('menu');
     expect(within(menu).getByRole('menuitem', { name: '返回工作区' }).getAttribute('href')).toBe(
@@ -539,9 +550,28 @@ describe('Sidebar', () => {
     // Console redesign batch 1: the identity row is the user menu's trigger — the avatar initial,
     // then "name · role"; the login is on the trigger's title.
     expect(screen.getByTestId('current-user').textContent).toBe('Ada · 所有者');
-    const trigger = screen.getByRole('button', { name: /^账户菜单：Ada$/ });
+    // Legacy 1023 (WCAG 2.5.3): the name holds the whole visible line, role included.
+    const trigger = screen.getByRole('button', { name: /^账户菜单：Ada · 所有者$/ });
     expect(trigger.getAttribute('title')).toBe('Ada (ada)');
     expect(trigger.contains(screen.getByTestId('current-user'))).toBe(true);
+  });
+
+  it('legacy 1023: a role not read yet and not inferable leaves the footer at the name, no 「· —」', () => {
+    render(
+      <Sidebar
+        active="chats"
+        pendingCount={null}
+        wsStatus="connected"
+        workspaceName="Acme"
+        role={INFERRED_UNKNOWN}
+        authMode="cookie"
+        onLogout={vi.fn()}
+        selectedWorkspaceId="ws-1"
+        currentUser={{ displayName: 'Ada', login: 'ada' }}
+      />,
+    );
+    expect(screen.getByTestId('current-user').textContent).toBe('Ada');
+    expect(screen.getByRole('button', { name: /^账户菜单：Ada$/ })).toBeTruthy();
   });
 
   it('marks the active section current for a11y/highlight', () => {

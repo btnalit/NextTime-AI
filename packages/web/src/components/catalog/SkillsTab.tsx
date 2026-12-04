@@ -671,8 +671,11 @@ export function SkillsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
                 selected={row.id === itemId}
                 onSelect={() => selectRow(row.id)}
               >
-                <span className="row-wrap" style={{ justifyContent: 'space-between', minWidth: 0 }}>
-                  <span className="row-wrap" style={{ minWidth: 0 }}>
+                <span
+                  className="row"
+                  style={{ justifyContent: 'space-between', alignItems: 'flex-start', minWidth: 0 }}
+                >
+                  <span className="row-wrap grow">
                     <span className="wrap-anywhere">{row.name}</span>
                     <AgentDraftMark origin={row.origin} status={row.status} />
                   </span>

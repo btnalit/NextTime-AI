@@ -210,6 +210,15 @@ export function SidebarContent({
   // membership (cookie sessions); an apiKey session has none and shows no chip.
   const inTrialWorkspace =
     scopedWorkspacePurpose(memberships, selectedWorkspaceId) === 'admin_trial';
+  // Legacy 1023 (#1665): the footer's 「name · role」 never ends in 「—」. A platform admin with no
+  // workspace (设置, or anywhere outside a workspace) is 「平台管理员」 as in the platform shell; a
+  // role not read yet and not inferable says nothing rather than a dash.
+  const footerRole =
+    onPlatform || (isAdmin && !hasWorkspace)
+      ? t('平台管理员', 'Platform admin')
+      : role.kind === 'inferred' && role.role === 'unknown'
+        ? null
+        : roleText(role, t);
   const navRef = useRef<HTMLElement>(null);
   // Design review follow-up (platform-overview-1440.png): with an owner who is also platform
   // admin, ~21 nav items cannot all fit inside a 900px-tall sidebar even at the tightened row
@@ -349,7 +358,16 @@ export function SidebarContent({
       )}
 
       {onSettings ? null : (
-        <SidebarActions bell={bell && !onPlatform} onPlatform={onPlatform} rail={rail} />
+        <SidebarActions
+          bell={bell && !onPlatform}
+          onPlatform={onPlatform}
+          rail={rail}
+          back={
+            onPlatform && hasWorkspace
+              ? { href: hrefs.today(), label: t('返回工作区', 'Back to workspace') }
+              : null
+          }
+        />
       )}
 
       <nav className="sidebar-nav" aria-label="Sections" ref={navRef}>
@@ -366,21 +384,6 @@ export function SidebarContent({
               settingsBackLabel,
               rail,
               'back-from-settings',
-            )
-          : null}
-        {onPlatform && hasWorkspace
-          ? withRailTip(
-              <a
-                href={hrefs.today()}
-                className="nav-item nav-item-back"
-                data-testid="nav-back-to-workspace"
-              >
-                <Icon name="arrow-left" />
-                <span className="nav-label truncate">{t('返回工作区', 'Back to workspace')}</span>
-              </a>,
-              t('返回工作区', 'Back to workspace'),
-              rail,
-              'back-to-workspace',
             )
           : null}
         {groups.map(({ group, items }) => (
@@ -420,7 +423,7 @@ export function SidebarContent({
         </div>
         <UserMenu
           currentUser={currentUser ?? null}
-          roleText={onPlatform ? t('平台管理员', 'Platform admin') : roleText(role, t)}
+          roleText={footerRole}
           workspaceText={onPlatform || !hasWorkspace ? null : workspaceName}
           authMode={authMode}
           onLogout={onLogout}
@@ -486,7 +489,7 @@ export function visibleNavGroups(
 
 /**
  * The shell board's header row (batch 1b): 新对话, 搜索 (⌘K) and the 「等你决定」 bell, under the
- * workspace block. The platform shell keeps only 搜索. On the icon rail each is an icon with its
+ * workspace block. The platform shell has 「返回工作区」 in 新对话's place, then 搜索. On the icon rail each is an icon with its
  * name in a tooltip; the ≤960px drawer leaves the bell to the top bar, which shows it with the
  * drawer closed.
  */
@@ -494,16 +497,32 @@ function SidebarActions({
   bell,
   onPlatform,
   rail,
+  back,
 }: {
   readonly bell: boolean;
   readonly onPlatform: boolean;
   readonly rail: boolean;
+  /** 「返回工作区」 in the platform shell (for someone with a workspace): it takes the row 新对话
+   *  takes in the workspace console, so the platform groups start one row higher (legacy 1023,
+   *  nav-fold — with it on its own row the last group sat under the fold at 900px tall). */
+  readonly back: { readonly href: string; readonly label: string } | null;
 }) {
   const t = useT();
   const { newChat, creatingChat, openPalette, singleKeys } = useShellActions();
   const searchName = t(`搜索（${modLabel()}K）`, `Search (${modLabel()}K)`);
   return (
     <div className="sidebar-actions">
+      {back !== null
+        ? withRailTip(
+            <a href={back.href} className="sidebar-back" data-testid="nav-back-to-workspace">
+              <Icon name="arrow-left" size="s" />
+              <span className="sidebar-action-label">{back.label}</span>
+            </a>,
+            back.label,
+            rail,
+            'back-to-workspace',
+          )
+        : null}
       {newChat !== null && !onPlatform
         ? withRailTip(
             // ux-lint-allow-disabled: a new chat is being created; it opens when it is.
@@ -703,7 +722,9 @@ export function NavDrawer({ open, onOpenChange, ...sidebarProps }: NavDrawerProp
         side="left"
         className="nav-drawer"
         onClick={(event) => {
-          if ((event.target as HTMLElement).closest('a.nav-item')) onOpenChange(false);
+          if ((event.target as HTMLElement).closest('a.nav-item, a.sidebar-back')) {
+            onOpenChange(false);
+          }
         }}
       >
         <SheetTitle className="visually-hidden">{t('导航', 'Navigation')}</SheetTitle>
@@ -801,7 +822,8 @@ function NavSectionGroup({
 
 interface UserMenuProps {
   readonly currentUser: { readonly displayName: string; readonly login?: string } | null;
-  readonly roleText: string;
+  /** The footer's second half, 「name · role」 — `null` when there is no role worth saying. */
+  readonly roleText: string | null;
   /** The workspace in scope, named in the menu's identity rows — `null` in the platform shell and
    *  without a workspace. */
   readonly workspaceText: string | null;
@@ -835,8 +857,13 @@ function UserMenu({
   const { lang, setLang } = useLang();
   const { canSwitchWorkspace, openPalette, openShortcuts, singleKeys } = useShellActions();
   const name = currentUser?.displayName ?? null;
+  const identity = name !== null && role !== null ? `${name} · ${role}` : name;
+  // Legacy 1023 (#1662, WCAG 2.5.3 label in name): the button's name holds the whole visible line,
+  // role included — 「账户菜单：Ada · 所有者」, not 「账户菜单：Ada」 beside 「Ada · 所有者」.
   const triggerName =
-    name !== null ? t(`账户菜单：${name}`, `Account menu: ${name}`) : t('账户菜单', 'Account menu');
+    identity !== null
+      ? t(`账户菜单：${identity}`, `Account menu: ${identity}`)
+      : t('账户菜单', 'Account menu');
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -855,7 +882,7 @@ function UserMenu({
           </span>
           {name !== null ? (
             <span className="sidebar-user-name truncate" data-testid="current-user">
-              {name} · {role}
+              {identity}
             </span>
           ) : (
             <span className="sidebar-user-name truncate">{t('账户', 'Account')}</span>

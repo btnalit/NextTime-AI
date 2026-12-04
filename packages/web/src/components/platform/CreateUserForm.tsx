@@ -8,7 +8,7 @@ import {
 import { type FormEvent, useState } from 'react';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { useT } from '../../lib/i18n.js';
-import { roleDescription, roleLabel } from '../../lib/labels.js';
+import { roleDescription, roleLabel, workspaceNameWithPurpose } from '../../lib/labels.js';
 import {
   loginError,
   loginNormalizedNote,
@@ -18,6 +18,7 @@ import {
 } from '../../lib/login-input.js';
 import { nameOverflow, nameTooLongText } from '../../lib/name-input.js';
 import { passwordLengthNeed, passwordLengthProblem } from '../../lib/password-rule.js';
+import { sameNameIds, withSameNameId } from '../../lib/same-name.js';
 import { WorkspacePicker, useActiveWorkspaces } from '../../lib/users-workspace-picker.js';
 import { useGuardedClose } from '../kit/discard-guard.js';
 import { StillNeeded } from '../kit/still-needed.js';
@@ -77,14 +78,29 @@ export function CreateUserForm({
   const [error, setError] = useState<unknown | null>(null);
 
   const workspaces = useActiveWorkspaces(http);
-  const defaultWorkspace =
-    workspaces.state.status === 'ready'
-      ? workspaces.state.data.items.find((workspace) => workspace.id === defaultWorkspaceId)
-      : undefined;
+  const activeWorkspaces =
+    workspaces.state.status === 'ready' ? workspaces.state.data.items : undefined;
+  const defaultWorkspace = activeWorkspaces?.find(
+    (workspace) => workspace.id === defaultWorkspaceId,
+  );
   // `undefined` while the list loads (the picker says so itself), `null` once it is known the
-  // default is not among the active workspaces (disabled, expired, or purged).
+  // default is not among the active workspaces (disabled, expired, or purged). Named the way the
+  // picker's option names it (legacy 1023, #1661): with its purpose, and with the short id when
+  // another active workspace has the same name — the hint must say which option is the default.
   const defaultWorkspaceName =
-    defaultWorkspace?.name ?? (workspaces.state.status === 'ready' ? null : undefined);
+    defaultWorkspace !== undefined
+      ? withSameNameId(
+          workspaceNameWithPurpose(defaultWorkspace.name, defaultWorkspace.purpose, t),
+          defaultWorkspace.id,
+          sameNameIds(
+            activeWorkspaces,
+            (workspace) => workspace.id,
+            (workspace) => workspace.name,
+          ),
+        )
+      : activeWorkspaces !== undefined
+        ? null
+        : undefined;
 
   // The kernel trims and lower-cases the login (`normalizeLogin`), so "Alice " is fine: we do the
   // same, say what will be saved, and only reject what the kernel would also reject.

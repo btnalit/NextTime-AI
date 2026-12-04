@@ -36,7 +36,7 @@ export interface AgentProfilePageProps {
 
 /**
  * components/AgentProfilePage: 我的智能体 My Agent (`/me/agent`, S3.13) — per-user model, Skills,
- * connected systems, Worker definitions, prompt addendum, and low-risk auto-approve, all a
+ * connected systems, Worker definitions, prompt addendum, and low-impact auto-approve, all a
  * subset-only projection of the caller's own Grants and the workspace's AgentPolicy (never wider —
  * §S3.13 "Profile 是 Grant 的子集投影，永不扩权"). `get_agent_profile` / `set_agent_profile` /
  * `get_agent_policy` shipped with the S3.13 kernel half; B6 (console-completion-plan §2) removed
@@ -478,7 +478,7 @@ function EffectivePanel({
           },
           {
             key: 'auto-approve',
-            label: t('自动批准低风险', 'Auto-approve low risk'),
+            label: t('自动批准低影响', 'Auto-approve low impact'),
             value: effective.autoApproveLow ? t('是', 'Yes') : t('否', 'No'),
           },
         ]}

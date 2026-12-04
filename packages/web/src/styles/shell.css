@@ -172,7 +172,11 @@
 .sidebar-nav {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  /* Legacy 1023 (nav-fold): 8px between groups and a 2px-padded, tight-leading group title keep
+   * the workspace console's groups (an owner's, the most there are) inside a 900px-tall window —
+   * at 12px and 4px the last item (管理 → 审计) sat under the fold, and a page lower down scrolled
+   * the list so 今天 left the top. `e2e/00-gates/nav-fold.spec.ts` holds the line. */
+  gap: var(--space-2);
   flex: 1;
   overflow-y: auto;
   /* Signature layer: when the platform group makes the list scroll, items fade out at the edges
@@ -206,7 +210,8 @@
   display: flex;
   align-items: baseline;
   min-width: 0;
-  padding: 4px 8px;
+  padding: 2px 8px;
+  line-height: var(--lh-tight);
   font-size: var(--fs-12);
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -902,7 +907,8 @@
 }
 
 /* Batch 1b: the header row under the workspace block — 新对话 (fills the row), 搜索 ⌘K and the
- * bell. The platform shell has 搜索 alone, at the row's end. */
+ * bell. The platform shell has 「返回工作区」 in 新对话's place (legacy 1023), or 搜索 alone at the
+ * row's end for an admin with no workspace. */
 .sidebar-actions {
   display: flex;
   align-items: center;
@@ -914,7 +920,8 @@
   margin-left: 0;
 }
 
-.sidebar-new-chat {
+.sidebar-new-chat,
+.sidebar-back {
   flex: 1;
   min-width: 0;
   display: inline-flex;
@@ -932,9 +939,11 @@
   transition: background-color var(--transition), border-color var(--transition);
 }
 
-.sidebar-new-chat:hover {
+.sidebar-new-chat:hover,
+.sidebar-back:hover {
   background: var(--surface-2);
   border-color: var(--border-strong);
+  text-decoration: none;
 }
 
 .sidebar-new-chat:disabled {
@@ -971,6 +980,7 @@
 }
 
 .sidebar-new-chat:focus-visible,
+.sidebar-back:focus-visible,
 .sidebar-icon-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -982,7 +992,8 @@
   gap: var(--space-2);
 }
 
-.sidebar[data-rail] .sidebar-new-chat {
+.sidebar[data-rail] .sidebar-new-chat,
+.sidebar[data-rail] .sidebar-back {
   flex: none;
   width: 32px;
   padding: 0;
