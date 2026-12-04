@@ -348,5 +348,74 @@ describe.runIf(DATABASE_URL !== undefined)(
       const turnIdColumn = await readTurnId(workspaceId, principalId, jti);
       expect(turnIdColumn).toBeNull();
     });
+
+    // M2: the route resolves the workspace's daily cost quota (compiled-in default included) and
+    // `recordUsage` warns at 80% of it — never for a workspace whose quota is unlimited.
+    it('warns at 80% of the daily cost quota the workspace resolves, default included', async () => {
+      app = Fastify();
+      await registerLlmUsageRoutes(app, { pool });
+
+      async function report(costUsd: number, unlimited: boolean) {
+        const workspaceId = await adminInsertWorkspace(
+          `llm-usage-route-cost-warning-${unlimited ? 'unlimited' : 'default'}`,
+        );
+        const principalId = await adminInsertPrincipal(workspaceId);
+        if (unlimited) {
+          await withWorkspace(
+            pool,
+            { workspaceId, principalId },
+            (client) =>
+              client.query(
+                `insert into quotas (workspace_id, key, value, updated_by) values ($1, 'task.daily_cost_budget_usd', 'null'::jsonb, $2)`,
+                [workspaceId, principalId],
+              ),
+            { skipRoleSwitch: true },
+          );
+        }
+        const sessionId = await insertSession(workspaceId, principalId);
+        const jti = await issueTestHandle(workspaceId, principalId, sessionId);
+        const record: LlmUsageRecord = {
+          workspaceId,
+          sessionId,
+          jti,
+          requestId: randomUUID(),
+          provider: 'example-provider',
+          model: 'example-model',
+          inputTokens: 10,
+          outputTokens: 5,
+          costUsd,
+          startedAt: new Date().toISOString(),
+          status: 'completed',
+        };
+        const res = await app?.inject({
+          method: 'POST',
+          url: '/internal/llm-usage',
+          payload: [record],
+        });
+        expect(res?.statusCode).toBe(200);
+        return withWorkspace(
+          pool,
+          { workspaceId, principalId },
+          async (client) =>
+            (
+              await client.query<{ payload: Record<string, unknown> }>(
+                "select payload from outbox where workspace_id = $1 and event_type = 'BudgetWarning'",
+                [workspaceId],
+              )
+            ).rows.map((row) => row.payload),
+          { skipRoleSwitch: true },
+        );
+      }
+
+      // $9 of the default $10.
+      expect(await report(9, false)).toEqual([
+        expect.objectContaining({
+          scope: 'workspace_daily',
+          budget: 'workspace_daily_cost',
+          percent: 90,
+        }),
+      ]);
+      expect(await report(9, true)).toEqual([]);
+    });
   },
 );
