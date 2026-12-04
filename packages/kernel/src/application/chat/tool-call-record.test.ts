@@ -367,6 +367,44 @@ describe('review #493 on #1571 — a key on its own line of a tool’s JSON outp
   });
 });
 
+describe('legacy 1011 — an argument that is JSON text is read as the result’s text is', () => {
+  /** Synthetic — `.gitleaks.toml` allows `abcdefghijklmnopqrstuvwxyz`. */
+  const SECRET = 'FAKEabcdefghijklmnopqrstuvwxyz';
+  /** Another tool's JSON output passed on as an argument: each line after a `\n`. */
+  const output = (line: string) => JSON.stringify({ stdout: `a\n${line}\nb`, code: 0 });
+
+  it.each([
+    [`Bearer ${SECRET}`, `Bearer ${REDACTED}`],
+    [`PGPASSWORD=${SECRET}`, `PGPASSWORD=${REDACTED}`],
+    [`psql --password=${SECRET} -h db`, `psql --password=${REDACTED} -h db`],
+  ])('%s: hidden, and only it — live and in the record', (line, shown) => {
+    const args = { input: output(line), cwd: '/workspace' };
+    const live = redactToolArgs(args, 'bash');
+    expect(live.value).toEqual({ input: output(shown), cwd: '/workspace' });
+    expect(live.redactedValues).toBe(1);
+    const stored = record({ args, hasArgs: true });
+    expect(stored.args?.text).toBe(JSON.stringify(live.value));
+    expect(stored.redactedValues).toBe(1);
+  });
+
+  it('the key rule over its keys, as over the result’s; a result that echoes the JSON hides it the same way', () => {
+    // `handle` names a secret field; the value, on its own, is no secret-looking value.
+    const json = JSON.stringify({ name: 'db-1', handle: 'plain-word-7' });
+    const live = redactToolArgs({ input: json }, 'bash');
+    expect(live.value).toEqual({ input: JSON.stringify({ name: 'db-1', handle: REDACTED }) });
+    const result = redactToolResult(textResult(json), 'bash', { input: json });
+    expect(result.value).toEqual(textResult(JSON.stringify({ name: 'db-1', handle: REDACTED })));
+  });
+
+  it('a value hidden there by the key rule alone is not a literal: a result that quotes it in prose shows it', () => {
+    // `secretFieldLiterals` walks the arguments' structure, not the text of their strings: what
+    // the key rule hides inside one is hidden in the result only where the result is JSON text.
+    const json = JSON.stringify({ handle: 'plain-word-7' });
+    const result = redactToolResult(textResult('sent plain-word-7'), 'bash', { input: json });
+    expect(result.value).toEqual(textResult('sent plain-word-7'));
+  });
+});
+
 describe('legacy 916 — a secret on its own line of a tool’s JSON output, by its name', () => {
   /** Synthetic — `.gitleaks.toml` allows `abcdefghijklmnopqrstuvwxyz`. */
   const SECRET = 'FAKEabcdefghijklmnopqrstuvwxyz';
