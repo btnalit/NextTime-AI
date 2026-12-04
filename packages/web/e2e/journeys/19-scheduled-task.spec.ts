@@ -1,6 +1,6 @@
 import type {
+  CreateUserResultWire,
   PlatformSettingsWire,
-  PrincipalWire,
   TriggerRunWire,
   TriggerWire,
   WorkerDefinitionWire,
@@ -9,10 +9,9 @@ import {
   ADMIN_INITIAL_PASSWORD,
   ADMIN_LOGIN,
   loginAsAdmin,
-  loginAsOwner,
   loginAsOwnerWithPassword,
 } from '../lib/auth.js';
-import { signOut } from '../lib/nav.js';
+import { signOut, userMenuButton } from '../lib/nav.js';
 import { withRestore } from '../lib/restore.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
@@ -55,8 +54,10 @@ import {
  *     已删除；开关在旅程开始时打开、结束时关上。
  *
  * 准备工作在页面外做，不算控制台操作：所有者发布一个 Worker 和一个用它做一步的流程（旅程 ⑮ 在控制台
- * 里写过流程），建一个构建者（`create_principal`，旅程 ⑥ 走过成员）——定时任务按流程建目标，要构建者或
- * 所有者，别人的定时任务所有者暂停才是锁定。立即运行建的目标由 CI 的假 Worker 执行器跑
+ * 里写过流程）；平台管理员建一个不加入任何工作区的用户（`create_user`），所有者按构建者把这个用户加进
+ * 工作区（`add_member`，旅程 ⑥ 在控制台里走过）。定时任务以创建人的名义发起目标，只有人能建（服务凭证
+ * 建会被拒绝，`not_for_person`），要构建者或所有者的角色；别人的定时任务所有者暂停才是锁定。构建者第一次
+ * 登录时改掉临时密码。立即运行建的目标由 CI 的假 Worker 执行器跑
  * （`FAKE_INVOKE_WORKER=1`）。新工作区有每天 10 美元的成本上限（M2），所以定时任务能生效。
  * 只有页面发出的调用才算数（`lib/test.ts`），准备和核对都从 Node 调。平台开关是全平台的：旅程失败
  * 时也由 `withRestore` 以平台管理员关上它。
@@ -67,6 +68,8 @@ const WORKER = `journey19-worker-${RUN}`;
 const PROCEDURE = `journey19-proc-${RUN}`;
 const NAME = `旅程⑲ 每年整理一次（${RUN}）`;
 const RENAMED = `旅程⑲ 每年一月整理（${RUN}）`;
+const BUILDER_LOGIN = `j19builder${RUN}`;
+const BUILDER_NAME = `旅程⑲ 构建者 ${RUN}`;
 const HELD_NOTE = '工作区所有者锁定了它：你不能恢复或立即运行，要等所有者解除';
 
 interface CapResult {
@@ -91,15 +94,6 @@ async function capResult<T>(name: string, res: { json(): Promise<unknown> }): Pr
 async function callCap<T>(page: Page, name: string, data: unknown): Promise<T> {
   const res = await page.request.post(`/api/cap/${name}`, {
     headers: { 'x-requested-with': 'nexttime' },
-    data,
-  });
-  return capResult<T>(name, res);
-}
-
-/** A capability called with an API key from Node (the builder) — reads only. */
-async function callAs<T>(page: Page, apiKey: string, name: string, data: unknown): Promise<T> {
-  const res = await page.request.post(`/api/cap/${name}`, {
-    headers: { authorization: `Bearer ${apiKey}` },
     data,
   });
   return capResult<T>(name, res);
@@ -173,6 +167,12 @@ test.describe('Journey ⑲: 定时任务的一生', () => {
 
     // --- 0. 全新工作区 + 它的所有者（平台管理员仍登录着） -----------------------------------------
     const { ownerLogin, ownerTemporaryPassword } = await createFreshWorkspace(page);
+    // The builder-to-be: a person, in no workspace yet (the owner adds them below).
+    const { temporaryPassword: builderTemporaryPassword } = await callCap<CreateUserResultWire>(
+      page,
+      'create_user',
+      { login: BUILDER_LOGIN, displayName: BUILDER_NAME, workspaceId: null },
+    );
 
     // --- 1. 平台管理员打开定时任务 --------------------------------------------------------------
     await setTriggersSwitch(page, true);
@@ -216,11 +216,7 @@ test.describe('Journey ⑲: 定时任务的一生', () => {
           version: procedure.version,
           draftDigest: procedure.draftDigest,
         });
-        const builder = await callCap<{ principal: PrincipalWire; apiKey: string }>(
-          page,
-          'create_principal',
-          { role: 'builder', displayName: `旅程⑲ 构建者 ${RUN}` },
-        );
+        await callCap(page, 'add_member', { login: BUILDER_LOGIN, role: 'builder' });
         await signedOut(page);
 
         const ownerAgain = async () => {
@@ -228,10 +224,16 @@ test.describe('Journey ⑲: 定时任务的一生', () => {
           await selectOwnedWorkspace(page);
         };
         let triggerId = '';
-        const read = () => callAs<TriggerWire>(page, builder.apiKey, 'get_trigger', { triggerId });
+        // Read as whoever is signed in: the builder and the owner both see it.
+        const read = () => callCap<TriggerWire>(page, 'get_trigger', { triggerId });
 
-        // --- 2. 构建者建一个定时任务 ------------------------------------------------------------
-        await loginAsOwner(page, builder.apiKey);
+        // --- 2. 构建者建一个定时任务（第一次登录，先改掉临时密码；只在这一个工作区） --------------
+        const builderPassword = await signInAsFreshOwner(
+          page,
+          BUILDER_LOGIN,
+          builderTemporaryPassword,
+        );
+        await expect(userMenuButton(page)).toBeVisible({ timeout: 15_000 });
         await openTriggers(page);
         await expect(page.getByTestId('triggers-empty')).toContainText('还没有定时任务');
         await page.getByRole('link', { name: '新建定时任务', exact: true }).click();
@@ -256,12 +258,9 @@ test.describe('Journey ⑲: 定时任务的一生', () => {
 
         // --- 3. 立即运行 ------------------------------------------------------------------------
         await operate(page, '立即运行', '立即运行一次', '立即运行', '已立即运行');
-        const runs = await callAs<{ items: TriggerRunWire[] }>(
-          page,
-          builder.apiKey,
-          'list_trigger_runs',
-          { triggerId },
-        );
+        const runs = await callCap<{ items: TriggerRunWire[] }>(page, 'list_trigger_runs', {
+          triggerId,
+        });
         expect(runs.items).toHaveLength(1);
         expect(runs.items[0]).toMatchObject({ outcome: 'started' });
 
@@ -301,7 +300,7 @@ test.describe('Journey ⑲: 定时任务的一生', () => {
         await signedOut(page);
 
         // --- 7. 锁定期间，创建人不能恢复或立即运行 ----------------------------------------------
-        await loginAsOwner(page, builder.apiKey);
+        await loginAsOwnerWithPassword(page, BUILDER_LOGIN, builderPassword);
         await openTrigger(page, RENAMED);
         await expect(page.getByText(HELD_NOTE)).toBeVisible();
         await expect(page.getByRole('button', { name: '恢复', exact: true })).toBeDisabled();
