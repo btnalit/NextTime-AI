@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAdminProposalCountValue } from '../hooks/useAdminProposalCount.js';
 import { useAskForAccess } from '../hooks/useAskForAccess.js';
 import { useCapabilityList } from '../hooks/useCapability.js';
+import { useDecisionsValue } from '../hooks/useDecisions.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useRoleCan } from '../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
@@ -25,11 +26,12 @@ import { type Translate, useT } from '../lib/i18n.js';
 import { actorRuntimeLabel } from '../lib/labels.js';
 import { breadcrumbFor } from '../lib/nav.js';
 import { capabilityHolders } from '../lib/role-holders.js';
-import { hrefs } from '../lib/router.js';
+import type { ApprovalsTab } from '../lib/router.js';
 import { labelText, statusChipStyle } from '../lib/status-tone.js';
 import { ActionFailureLine } from './approvals/ActionFailure.js';
 import { ActionWaitingLine } from './approvals/ActionWaiting.js';
 import { ApprovalDetail } from './approvals/ApprovalDetail.js';
+import { ConnectionRequestsTab } from './approvals/ConnectionRequestsTab.js';
 import { useApprovalQueue } from './approvals/useApprovalQueue.js';
 import {
   nameOf,
@@ -37,15 +39,14 @@ import {
   useGatekeeperDirectory,
   usePrincipalDirectory,
 } from './approvals/useDirectoryNames.js';
+import { AdminProposalsTab } from './catalog/AdminProposalsTab.js';
 import { Button } from './kit/button.js';
 import { EmptyState } from './kit/empty-state.js';
 import { ErrorBanner } from './kit/error-banner.js';
 import { List, ListRow } from './kit/list-row.js';
 import { MasterDetail, nothingToPick } from './kit/master-detail.js';
-import { Notice } from './kit/notice.js';
 import { PageHeader } from './kit/page-header.js';
 import { RedactedNote } from './kit/redacted-note.js';
-import { RouteLink } from './kit/route-link.js';
 import { SameNameId } from './kit/same-name-id.js';
 import { Select } from './kit/select.js';
 import { SkeletonRows } from './kit/skeleton.js';
@@ -63,6 +64,13 @@ export interface ApprovalQueuePageProps {
    *  wide layout's own detail pane, or in a `kit/sheet` at narrower widths. */
   readonly selectedId?: string;
   readonly onSelect: (actionRequestId: string | null) => void;
+  /** Console redesign batch 3 (D3): which of 审批中心's tabs is open — 动作 by default — and the
+   *  admin proposal open under 管理员提案 (`hrefs.approvalsTab`). */
+  readonly section?: ApprovalsTab;
+  readonly sectionItemId?: string | null;
+  readonly onSection?: (tab: ApprovalsTab, itemId?: string) => void;
+  /** `session.user?.platformRole === 'admin'`, for 管理员提案 (`AdminProposalsTab`'s own prop). */
+  readonly platformAdmin?: boolean;
 }
 
 type Filter = 'pending' | 'history';
@@ -109,9 +117,19 @@ function waitingLabel(iso: string | undefined, t: Translate): string {
  * — no auto-select. In the wide layout, nothing selected renders a `kit/empty-state` naming the
  * object instead of a blank pane.
  */
-export function ApprovalQueuePage({ http, pushes, selectedId, onSelect }: ApprovalQueuePageProps) {
+export function ApprovalQueuePage({
+  http,
+  pushes,
+  selectedId,
+  onSelect,
+  section = 'actions',
+  sectionItemId = null,
+  onSection,
+  platformAdmin = false,
+}: ApprovalQueuePageProps) {
   const t = useT();
   const adminProposals = useAdminProposalCountValue();
+  const decisions = useDecisionsValue();
   const permissions = usePermissions();
   const can = useRoleCan(http);
   const { principalId } = useWorkspaceIdentity(http);
@@ -133,6 +151,42 @@ export function ApprovalQueuePage({ http, pushes, selectedId, onSelect }: Approv
   });
   const queue = useApprovalQueue({ http, pushes, selectedId, permissions, toast, t });
   const { pending, rows, pendingCount, forbidden, selectedRow, detailError } = queue;
+
+  // D3: the tabs this reader's role reads, each with what waits in it.
+  const showsProposals = can('list_admin_proposal_segments') === true;
+  const showsRequests = can('list_connection_requests') === true;
+  const requestCount = decisions.items.filter((item) => item.kind === 'connectionRequest').length;
+  const sections: { value: ApprovalsTab; label: string; count?: number; testId: string }[] = [
+    {
+      value: 'actions',
+      label: t('动作', 'Actions'),
+      count: pendingCount > 0 ? pendingCount : undefined,
+      testId: 'approvals-section-actions',
+    },
+    ...(showsProposals
+      ? [
+          {
+            value: 'proposals' as const,
+            label: t('管理员提案', 'Admin proposals'),
+            count: adminProposals !== null && adminProposals > 0 ? adminProposals : undefined,
+            testId: 'approvals-section-proposals',
+          },
+        ]
+      : []),
+    ...(showsRequests
+      ? [
+          {
+            value: 'requests' as const,
+            label: t('连接申请', 'Connection requests'),
+            count: requestCount > 0 ? requestCount : undefined,
+            testId: 'approvals-section-requests',
+          },
+        ]
+      : []),
+  ];
+  const shownSection: ApprovalsTab = sections.some((option) => option.value === section)
+    ? section
+    : 'actions';
 
   const detailContent = (
     <ApprovalDetailContent
@@ -162,7 +216,7 @@ export function ApprovalQueuePage({ http, pushes, selectedId, onSelect }: Approv
           'Execute-class actions Workers proposed within your scope. Approving lets the Gatekeeper run them.',
         )}
         actions={
-          filter === 'pending' ? (
+          shownSection === 'actions' && filter === 'pending' ? (
             <Button
               variant="ghost"
               aria-busy={pending.state.status === 'ready' && pending.state.refreshing}
@@ -175,86 +229,98 @@ export function ApprovalQueuePage({ http, pushes, selectedId, onSelect }: Approv
         }
       />
 
-      {/* S11 AA4e (journey ⑨, UX P2-3 on #945): the owner's other todo — admin proposals waiting
-          here are decided under 能力目录, not in this queue. Counted by the kernel in the owner's
-          scope (`useAdminProposalCount`); nothing for anyone else. */}
-      {adminProposals !== null && adminProposals > 0 ? (
-        <Notice testId="approvals-admin-proposals">
-          {t(
-            `另有 ${adminProposals} 份管理员提案等你在「能力目录 → 管理员提案」里处理。`,
-            `${adminProposals} admin proposal(s) also wait for you under Catalog → Admin proposals.`,
-          )}{' '}
-          <RouteLink href={hrefs.catalog('proposals')} testId="approvals-admin-proposals-link">
-            {t('去处理', 'Open them')}
-          </RouteLink>
-        </Notice>
+      {/* Console redesign batch 3 (refactor plan §4.2, D3): 审批中心 — everything waiting for the
+          reader's decision, side by side: the actions queue, the admin proposals for this
+          workspace's owner (S11 AA4e — they used to be a note pointing at 能力目录), and the
+          connection requests. Each tab shows only to a role that reads it; one tab, no strip. */}
+      {sections.length > 1 ? (
+        <Tabs<ApprovalsTab>
+          variant="page"
+          ariaLabel={t('审批中心', 'Approval center')}
+          value={shownSection}
+          onChange={(tab) => onSection?.(tab)}
+          options={sections}
+        />
       ) : null}
 
-      <div className="page-toolbar">
-        <Tabs<Filter>
-          ariaLabel="Filter approvals"
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: 'pending', label: t('待处理', 'Pending'), count: pendingCount },
-            { value: 'history', label: t('历史', 'History') },
-          ]}
+      {shownSection === 'proposals' ? (
+        <AdminProposalsTab
+          http={http}
+          itemId={sectionItemId ?? undefined}
+          onSelectItem={(itemId) => onSection?.('proposals', itemId ?? undefined)}
+          platformAdmin={platformAdmin}
         />
-      </div>
+      ) : shownSection === 'requests' ? (
+        <ConnectionRequestsTab http={http} />
+      ) : (
+        <>
+          <div className="page-toolbar">
+            <Tabs<Filter>
+              ariaLabel="Filter approvals"
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: 'pending', label: t('待处理', 'Pending'), count: pendingCount },
+                { value: 'history', label: t('历史', 'History') },
+              ]}
+            />
+          </div>
 
-      <MasterDetail
-        list={
-          filter === 'pending' ? (
-            <PendingList
-              t={t}
-              ask={ask}
-              pending={pending}
-              rows={rows}
-              forbidden={forbidden}
-              selectedId={selectedId}
-              onSelect={onSelect}
-              principalNames={principalNames}
-              gatekeeperNames={gatekeeperNames}
-              sameNames={sameNames}
-            />
-          ) : (
-            <ApprovalHistoryTab
-              http={http}
-              onListChange={setHistoryList}
-              selectedId={selectedId}
-              onSelect={onSelect}
-              principalNames={principalNames}
-              gatekeeperNames={gatekeeperNames}
-              sameNames={sameNames}
-            />
-          )
-        }
-        footer={
-          filter === 'pending' && rows.length > 0 ? (
-            <div className="md-pane-footer">
-              {t(
-                '未处理的请求会在策略规定时间后自动过期，不会被执行。',
-                'Unhandled requests automatically expire after a policy-defined window and are never executed.',
-              )}
-            </div>
-          ) : undefined
-        }
-        detail={
-          (
-            filter === 'pending'
-              ? nothingToPick(pending.state.status, rows.length, selectedId)
-              : nothingToPick(historyList.status, historyList.rowCount, selectedId)
-          )
-            ? null
-            : detailContent
-        }
-        open={selectedId !== undefined}
-        onClose={() => onSelect(null)}
-        // Generic on purpose: the detail's own h2 already names the action and target, so a
-        // specific sheet title would repeat it one line above (P3-4 screenshot review).
-        sheetTitle={t('审批详情', 'Approval detail')}
-        detailTestId="approval-drawer"
-      />
+          <MasterDetail
+            list={
+              filter === 'pending' ? (
+                <PendingList
+                  t={t}
+                  ask={ask}
+                  pending={pending}
+                  rows={rows}
+                  forbidden={forbidden}
+                  selectedId={selectedId}
+                  onSelect={onSelect}
+                  principalNames={principalNames}
+                  gatekeeperNames={gatekeeperNames}
+                  sameNames={sameNames}
+                />
+              ) : (
+                <ApprovalHistoryTab
+                  http={http}
+                  onListChange={setHistoryList}
+                  selectedId={selectedId}
+                  onSelect={onSelect}
+                  principalNames={principalNames}
+                  gatekeeperNames={gatekeeperNames}
+                  sameNames={sameNames}
+                />
+              )
+            }
+            footer={
+              filter === 'pending' && rows.length > 0 ? (
+                <div className="md-pane-footer">
+                  {t(
+                    '未处理的请求会在策略规定时间后自动过期，不会被执行。',
+                    'Unhandled requests automatically expire after a policy-defined window and are never executed.',
+                  )}
+                </div>
+              ) : undefined
+            }
+            detail={
+              (
+                filter === 'pending'
+                  ? nothingToPick(pending.state.status, rows.length, selectedId)
+                  : nothingToPick(historyList.status, historyList.rowCount, selectedId)
+              )
+                ? null
+                : detailContent
+            }
+            open={selectedId !== undefined}
+            onClose={() => onSelect(null)}
+            // Generic on purpose: the detail's own h2 already names the action and target, so a
+            // specific sheet title would repeat it one line above (P3-4 screenshot review).
+            sheetTitle={t('审批详情', 'Approval detail')}
+            detailTestId="approval-drawer"
+          />
+        </>
+      )}
     </div>
   );
 }

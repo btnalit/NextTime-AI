@@ -1,7 +1,7 @@
 import type { CapabilityCaller } from '../../lib/clients.js';
 import type { GrantRow } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../kit/sheet.js';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../kit/sheet.js';
 import { GrantGateForm } from './GrantGateForm.js';
 
 export interface GrantGateDrawerProps {
@@ -10,6 +10,10 @@ export interface GrantGateDrawerProps {
   readonly onOpenChange: (open: boolean) => void;
   /** Opened from a system card: fixes the gate, matching `GrantGateForm`'s own prop. */
   readonly lockedGatekeeper?: { readonly id: string; readonly name: string };
+  /** Design review P2-13: see `GrantGateForm`'s own prop. */
+  readonly initialPrincipalId?: string;
+  /** What the drawer is for, under its title (P2-13: 「这个系统已接好…」). */
+  readonly description?: string;
   readonly onGranted: (grants: readonly GrantRow[]) => void;
 }
 
@@ -24,6 +28,8 @@ export function GrantGateDrawer({
   open,
   onOpenChange,
   lockedGatekeeper,
+  initialPrincipalId,
+  description,
   onGranted,
 }: GrantGateDrawerProps) {
   const t = useT();
@@ -32,11 +38,13 @@ export function GrantGateDrawer({
       <SheetContent data-testid="grant-gate-drawer">
         <SheetHeader>
           <SheetTitle>{t('授权给成员', 'Grant to a member')}</SheetTitle>
+          {description !== undefined ? <SheetDescription>{description}</SheetDescription> : null}
         </SheetHeader>
         {open ? (
           <GrantGateForm
             http={http}
             lockedGatekeeper={lockedGatekeeper}
+            initialPrincipalId={initialPrincipalId}
             onGranted={onGranted}
             onCancel={() => onOpenChange(false)}
           />

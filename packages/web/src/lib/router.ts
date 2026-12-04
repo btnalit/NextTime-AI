@@ -10,7 +10,7 @@
  * straight into one.
  *
  * S3.14 restructure: routes now sit under three prefixes — `work/*` (chat/approvals/tasks, the
- * S1/S2 acceptance surface), `me/*` (per-user settings, S3.13's mount point), `govern/*` (the
+ * S1/S2 acceptance surface), `settings/*` (the reader's own settings; `me/*` aliases, S3.13's first mount point), `govern/*` (the
  * owner/operator control plane, S3.11's mount point). `NavSection` is one-to-one with a Sidebar nav
  * item; `sectionOf` collapses route variants (`chat` detail → `chats` section, a catalog tab →
  * `catalog` section) onto their nav item for `aria-current`/active-state.
@@ -23,6 +23,9 @@ export type NavSection =
   | 'tasks'
   | 'agent'
   | 'account'
+  | 'appearance'
+  | 'connections'
+  | 'security'
   | 'members'
   | 'access'
   | 'systems'
@@ -64,6 +67,13 @@ export const CATALOG_TAB_VALUES = [
 ] as const;
 export type CatalogTab = (typeof CATALOG_TAB_VALUES)[number];
 
+/** 审批中心's tabs (console redesign batch 3, refactor plan §4.2, D3): the actions queue, the admin
+ *  proposals waiting for this workspace's owner, and the connection requests. The first is the
+ *  page's default and carries no query; the others are `?tab=` (an item path segment is already
+ *  an ActionRequest id), and an admin proposal opened there is `&item=<segment id>`. */
+export const APPROVALS_TAB_VALUES = ['actions', 'proposals', 'requests'] as const;
+export type ApprovalsTab = (typeof APPROVALS_TAB_VALUES)[number];
+
 /** 评测 Evaluation's tabs: 用例集 (S10 E3-1a; a suite's cases and 试跑 are in its detail) and
  *  草稿评测 (E3-2b). The item route is a suite's id, or a draft evaluation's. */
 export const EVALUATION_TAB_VALUES = ['suites', 'drafts'] as const;
@@ -93,6 +103,9 @@ export type Route =
   | { readonly kind: 'tasks'; readonly taskId?: string }
   | { readonly kind: 'agent' }
   | { readonly kind: 'account' }
+  | { readonly kind: 'appearance' }
+  | { readonly kind: 'connections' }
+  | { readonly kind: 'security' }
   | { readonly kind: 'members' }
   | { readonly kind: 'access' }
   | { readonly kind: 'systems'; readonly gatekeeperId?: string }
@@ -176,8 +189,16 @@ export function routeFromHash(fullHash: string): Route {
     return task[1] ? { kind: 'tasks', taskId: decodeURIComponent(task[1]) } : { kind: 'tasks' };
   }
 
-  if (hash === '#/me/agent') return { kind: 'agent' };
-  if (hash === '#/me/account') return { kind: 'account' };
+  // Console redesign batch 2 (refactor plan §4.3, D4): 设置 — the reader's own settings, five
+  // groups. `#/me/account` and `#/me/agent` (S4.1, S3.13) stay as aliases for good: links already
+  // sent in chats and prompts, and bookmarks, still land.
+  if (hash === '#/settings' || hash === '#/settings/account' || hash === '#/me/account') {
+    return { kind: 'account' };
+  }
+  if (hash === '#/settings/appearance') return { kind: 'appearance' };
+  if (hash === '#/settings/agent' || hash === '#/me/agent') return { kind: 'agent' };
+  if (hash === '#/settings/connections') return { kind: 'connections' };
+  if (hash === '#/settings/security') return { kind: 'security' };
 
   if (hash === '#/govern/members') return { kind: 'members' };
   if (hash === '#/govern/access') return { kind: 'access' };
@@ -294,12 +315,20 @@ export const hrefs = {
   chatsOpenAdminAgent: () => '#/work/chats?open=admin_agent',
   approvals: () => '#/work/approvals',
   approval: (actionRequestId: string) => `#/work/approvals/${encodeURIComponent(actionRequestId)}`,
+  approvalsTab: (tab: ApprovalsTab, itemId?: string) =>
+    tab === 'actions'
+      ? '#/work/approvals'
+      : `#/work/approvals?tab=${tab}${itemId !== undefined ? `&item=${encodeURIComponent(itemId)}` : ''}`,
   goals: () => '#/work/goals',
   goal: (goalRunId: string) => `#/work/goals/${encodeURIComponent(goalRunId)}`,
   tasks: () => '#/work/tasks',
   task: (taskId: string) => `#/work/tasks/${encodeURIComponent(taskId)}`,
-  agent: () => '#/me/agent',
-  account: () => '#/me/account',
+  // Console redesign batch 2: the settings groups (`#/me/*` still parse, see `routeFromHash`).
+  agent: () => '#/settings/agent',
+  account: () => '#/settings/account',
+  appearance: () => '#/settings/appearance',
+  connections: () => '#/settings/connections',
+  security: () => '#/settings/security',
   members: () => '#/govern/members',
   // Console redesign P2: 访问 is no longer its own page — `#/govern/access` renders the same
   // `SystemsPage` (系统与授权) as `systems()` below (`routes.tsx`, `sectionOf` above). Left
@@ -397,6 +426,24 @@ export function readNewProviderPreset(hash: string): boolean {
   const query = hash.indexOf('?');
   if (query === -1) return false;
   return new URLSearchParams(hash.slice(query + 1)).get('new') === 'provider';
+}
+
+/** The 审批中心 tab `hrefs.approvalsTab` names (the actions queue by default), and the admin
+ *  proposal open in it. */
+export function readApprovalsTab(hash: string): {
+  readonly tab: ApprovalsTab;
+  readonly itemId: string | null;
+} {
+  const query = hash.indexOf('?');
+  if (query === -1) return { tab: 'actions', itemId: null };
+  const params = new URLSearchParams(hash.slice(query + 1));
+  const tab = params.get('tab') ?? '';
+  return {
+    tab: (APPROVALS_TAB_VALUES as readonly string[]).includes(tab)
+      ? (tab as ApprovalsTab)
+      : 'actions',
+    itemId: params.get('item') || null,
+  };
 }
 
 /** The 集成 tab `hrefs.platformIntegrationsTab` names, else `null` (the page's default). */

@@ -31,8 +31,9 @@ export interface ExternalNavItem {
 }
 
 /** Which shell a section belongs to (docs/console/refactor-plan-2026-11-28.md §4.1, decision D1):
- *  the workspace console, or the separate platform-admin shell. */
-export type NavSurface = 'workspace' | 'platform';
+ *  the workspace console, the separate platform-admin shell, or — console redesign batch 2, §4.3 —
+ *  设置, the reader's own settings. */
+export type NavSurface = 'workspace' | 'platform' | 'settings';
 
 export type NavGroupId =
   | 'home'
@@ -40,7 +41,7 @@ export type NavGroupId =
   | 'approve'
   | 'capability'
   | 'manage'
-  | 'personal'
+  | 'settings'
   | 'platformHome'
   | 'tenants'
   | 'connect'
@@ -72,10 +73,9 @@ export const EXPLORER_NAV: ExternalNavItem = {
   href: '/explorer/',
 };
 
-/** The pages everyone works in, and the per-person pages (我的智能体, 我的账户). Console redesign
- *  batch 1: these three pools only write the items down (they keep the order the earlier 使用 /
- *  治理 / 平台 groups had); `NAV_GROUPS` below decides which group — and which shell — each one
- *  shows in. */
+/** The pages everyone works in. Console redesign batch 1: these pools only write the items down
+ *  (they keep the order the earlier 使用 / 治理 / 平台 groups had); `NAV_GROUPS` below decides which
+ *  group — and which shell — each one shows in. The per-person pages are `SETTINGS_NAV` (batch 2). */
 export const WORK_NAV: readonly NavItem[] = [
   // Console redesign batch 1b (D7): where the console opens.
   { section: 'today', label: '今天', sub: 'Today', icon: 'home', href: hrefs.today() },
@@ -95,9 +95,29 @@ export const WORK_NAV: readonly NavItem[] = [
   // S6-D: the native 图谱 page (object browser on search / state_at / explain) replaces the
   // third-party Explorer bundle as the console's graph entry.
   { section: 'graph', label: '图谱', sub: 'Graph', icon: 'link', href: hrefs.graph() },
+];
+
+/** Console redesign batch 2 (refactor plan §4.3): 设置's five groups, each its own page — what used
+ *  to be 我的账户 (S4.1) split over 账户, 外观 and 安全, 我的智能体 (S3.13) whole, and 连接: the
+ *  reader's own credential on each system and their own Claude Code / MCP Handle. */
+export const SETTINGS_NAV: readonly NavItem[] = [
+  { section: 'account', label: '账户', sub: 'Account', icon: 'user', href: hrefs.account() },
+  {
+    section: 'appearance',
+    label: '外观',
+    sub: 'Appearance',
+    icon: 'eye',
+    href: hrefs.appearance(),
+  },
   { section: 'agent', label: '我的智能体', sub: 'My Agent', icon: 'bot', href: hrefs.agent() },
-  // S4.1: sits right next to 我的智能体 — both are per-user "我的" settings, not governance.
-  { section: 'account', label: '我的账户', sub: 'My Account', icon: 'user', href: hrefs.account() },
+  {
+    section: 'connections',
+    label: '连接',
+    sub: 'Connections',
+    icon: 'connections',
+    href: hrefs.connections(),
+  },
+  { section: 'security', label: '安全', sub: 'Security', icon: 'shield', href: hrefs.security() },
 ];
 
 /** The per-workspace pages that were 治理 (S6-A0 §5.9), now split over 审批 / 能力 / 管理. Who sees
@@ -261,7 +281,10 @@ export const PLATFORM_NAV: readonly NavItem[] = [
 /** Every nav item, by section — the three pools above are only where the items are written down;
  *  the groups below decide where each one shows. */
 const ITEM_BY_SECTION: ReadonlyMap<NavSection, NavItem> = new Map(
-  [...WORK_NAV, ...GOVERN_NAV, ...PLATFORM_NAV].map((item) => [item.section, item]),
+  [...WORK_NAV, ...GOVERN_NAV, ...PLATFORM_NAV, ...SETTINGS_NAV].map((item) => [
+    item.section,
+    item,
+  ]),
 );
 
 /** The nav item a section is, if it has one — where a section's own page starts. */
@@ -285,9 +308,9 @@ function items(...sections: readonly NavSection[]): readonly NavItem[] {
  *
  *  Console redesign batch 1 (docs/console/refactor-plan-2026-11-28.md §4.2 and §4.4): the workspace
  *  console groups pages by what a person is doing — 工作, 审批, 能力, 管理 — and the platform pages
- *  live in their own shell (decision D1) under five titled groups after 概览. 我的 holds 我的智能体
- *  and 我的账户 only until the settings page (batch 2) takes them over. Every address is unchanged;
- *  only where an item shows moved. */
+ *  live in their own shell (decision D1) under five titled groups after 概览. Batch 2: 我的智能体
+ *  and 我的账户 left the sidebar for 设置, a third shell (§4.3), opened from the user menu. Every
+ *  address still works; only where an item shows moved. */
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
     // Batch 1b (D7): 今天 and 对话 head the console with no title row — where a person starts.
@@ -324,13 +347,6 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     titleZh: '管理',
     titleEn: 'Manage',
     items: items('members', 'systems', 'models', 'audit'),
-  },
-  {
-    id: 'personal',
-    surface: 'workspace',
-    titleZh: '我的',
-    titleEn: 'Mine',
-    items: items('agent', 'account'),
   },
   {
     id: 'platformHome',
@@ -374,10 +390,21 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     titleEn: 'Settings & audit',
     items: items('platformSettings', 'platformAudit'),
   },
+  {
+    // Batch 2: 设置 is a shell of its own, like the platform's — its groups, no title row.
+    id: 'settings',
+    surface: 'settings',
+    titleZh: null,
+    titleEn: null,
+    items: items('account', 'appearance', 'agent', 'connections', 'security'),
+  },
 ];
 
 /** The platform shell's own name: its header, and the breadcrumb crumb of a group without a title. */
 export const PLATFORM_SHELL_TITLE = { zh: '平台管理', en: 'Platform admin' } as const;
+
+/** 设置's own name (batch 2): its header, and the breadcrumb crumb above each group's page. */
+export const SETTINGS_SHELL_TITLE = { zh: '设置', en: 'Settings' } as const;
 
 /** Which shell a section is shown in: a platform page opens the platform shell, everything else the
  *  workspace console. A section with no nav entry (a drawer over another page) is a workspace one. */
@@ -406,8 +433,11 @@ export function breadcrumbFor(section: NavSection, t: Translate): readonly Bread
       if (group.titleZh !== null && group.titleEn !== null) {
         return [{ label: t(group.titleZh, group.titleEn) }, page];
       }
-      return group.surface === 'platform'
-        ? [{ label: t(PLATFORM_SHELL_TITLE.zh, PLATFORM_SHELL_TITLE.en) }, page]
+      if (group.surface === 'platform') {
+        return [{ label: t(PLATFORM_SHELL_TITLE.zh, PLATFORM_SHELL_TITLE.en) }, page];
+      }
+      return group.surface === 'settings'
+        ? [{ label: t(SETTINGS_SHELL_TITLE.zh, SETTINGS_SHELL_TITLE.en) }, page]
         : [page];
     }
   }

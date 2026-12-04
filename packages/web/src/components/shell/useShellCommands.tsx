@@ -7,7 +7,7 @@ import { errorToast } from '../../lib/errors.js';
 import { formatRelative } from '../../lib/format.js';
 import { useLang, useT } from '../../lib/i18n.js';
 import { roleLabel, workspaceNameWithPurpose } from '../../lib/labels.js';
-import { PLATFORM_SHELL_TITLE } from '../../lib/nav.js';
+import { PLATFORM_SHELL_TITLE, SETTINGS_SHELL_TITLE } from '../../lib/nav.js';
 import { byRecency } from '../../lib/recent-workspaces.js';
 import type { WorkspaceRole } from '../../lib/role.js';
 import { type NavSection, hrefs, navigate } from '../../lib/router.js';
@@ -179,6 +179,7 @@ export function useShellCommands(input: ShellCommandsInput): {
     const pages: PaletteItem[] = [
       ...(hasWorkspace ? visibleNavGroups('workspace', reader) : []),
       ...(isAdmin ? visibleNavGroups('platform', reader) : []),
+      ...visibleNavGroups('settings', reader),
     ].flatMap(({ group, items }) =>
       items.map((item) => ({
         id: `page:${item.section}`,
@@ -188,7 +189,9 @@ export function useShellCommands(input: ShellCommandsInput): {
             ? t(group.titleZh, group.titleEn)
             : group.surface === 'platform'
               ? t(PLATFORM_SHELL_TITLE.zh, PLATFORM_SHELL_TITLE.en)
-              : undefined,
+              : group.surface === 'settings'
+                ? t(SETTINGS_SHELL_TITLE.zh, SETTINGS_SHELL_TITLE.en)
+                : undefined,
         keywords: `${item.label} ${item.sub}`,
         icon: item.icon as PaletteItem['icon'],
         current: item.section === active,
@@ -282,6 +285,7 @@ export function useShellCommands(input: ShellCommandsInput): {
     newChat: onPlatform ? null : newChat,
     creatingChat,
     canSwitchWorkspace: switchable,
+    switchWorkspace: switchable && onSwitchWorkspace !== undefined ? onSwitchWorkspace : null,
     singleKeys,
   };
   const overlays = (

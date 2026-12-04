@@ -365,7 +365,28 @@
   color: var(--text-3);
 }
 
-/* 「返回工作区」 at the top of the platform shell's nav: a quiet row set apart from the groups. */
+/* Batch 2 (design review P1-2): who is signed in, at the top of the user menu — not an item. */
+.user-menu-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  max-width: 18rem;
+}
+
+.user-menu-name {
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.user-menu-meta {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+/* 「返回工作区」 at the top of the platform shell's nav (and 「返回…」 at the top of 设置's): a quiet
+ * row set apart from the groups. */
 .nav-item-back {
   margin-bottom: var(--space-2);
 }

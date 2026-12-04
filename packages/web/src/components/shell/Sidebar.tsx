@@ -4,11 +4,18 @@ import type { WireMembership } from '../../lib/auth-api.js';
 import { type Translate, useLang, useT } from '../../lib/i18n.js';
 import { roleLabel, workspaceNameWithPurpose } from '../../lib/labels.js';
 import type { ExternalNavItem, NavGroup, NavItem } from '../../lib/nav.js';
-import { EXPLORER_NAV, NAV_GROUPS, PLATFORM_SHELL_TITLE, surfaceOf } from '../../lib/nav.js';
+import {
+  EXPLORER_NAV,
+  NAV_GROUPS,
+  type NavSurface,
+  PLATFORM_SHELL_TITLE,
+  SETTINGS_SHELL_TITLE,
+  surfaceOf,
+} from '../../lib/nav.js';
 import type { InferredRole, WorkspaceRole } from '../../lib/role.js';
 import { inferredRoleLabel, isProvenMember } from '../../lib/role.js';
 import { roleMayOpen } from '../../lib/route-access.js';
-import { type NavSection, hrefs } from '../../lib/router.js';
+import { type NavSection, hrefs, routeFromHash, sectionOf } from '../../lib/router.js';
 import { modLabel } from '../../lib/shortcuts.js';
 import type { WsConnectionStatus } from '../../lib/ws-client.js';
 import {
@@ -103,6 +110,9 @@ export interface SidebarProps {
   /** Batch 1b: the 「等你决定」 bell in the brand row. The ≤960px drawer passes `false` — the top
    *  bar carries it there. */
   readonly bell?: boolean;
+  /** Batch 2: where 设置's 「返回…」 goes — the last page outside 设置 (`AppShell` keeps it), else
+   *  今天, or the platform overview for an admin with no workspace. */
+  readonly settingsReturn?: string;
 }
 
 /**
@@ -168,6 +178,7 @@ export function SidebarContent({
   wsStatusTestId = true,
   rail = false,
   bell = true,
+  settingsReturn,
 }: SidebarProps) {
   const t = useT();
   const badges: NavBadges = { approvals: pendingCount, catalog: adminProposalCount };
@@ -178,13 +189,25 @@ export function SidebarContent({
   // Console redesign batch 1 (refactor plan §4.1, D1): a platform page opens the platform shell —
   // its five groups only, no workspace block — and the user menu is the way between the two.
   const onPlatform = isAdmin && surfaceOf(active) === 'platform';
+  // Batch 2 (refactor plan §4.3): 设置 is a third shell — its five groups, 「返回…」 at the top.
+  const onSettings = surfaceOf(active) === 'settings';
   const hasWorkspace = authMode === 'apiKey' || selectedWorkspaceId != null;
-  const groups = visibleNavGroups(onPlatform ? 'platform' : 'workspace', {
+  const surface: NavSurface = onPlatform ? 'platform' : onSettings ? 'settings' : 'workspace';
+  const groups = visibleNavGroups(surface, {
     role,
     authMode,
     selectedWorkspaceId,
     isAdmin,
   });
+  const settingsBack =
+    settingsReturn ??
+    (!hasWorkspace && isAdmin && canOpen(hrefs.platformOverview()) !== false
+      ? hrefs.platformOverview()
+      : hrefs.today());
+  const settingsBackLabel =
+    surfaceOf(sectionOf(routeFromHash(settingsBack))) === 'platform'
+      ? t('返回平台管理', 'Back to platform admin')
+      : t('返回工作区', 'Back to workspace');
   const showSwitcher = authMode === 'cookie' && memberships !== undefined && memberships.length > 1;
   // Legacy 596: inside a trial workspace (`admin_trial`, the admin agent's sandbox) the block says
   // so — an amber 「试验」 chip in the caption, 「工作区 · 试验 · 所有者」. Known from the
@@ -237,7 +260,19 @@ export function SidebarContent({
        *  Previously the workspace name/switcher and role badge lived inside `.sidebar-brand-text`,
        *  a plain text row under the product name that read as a small pill rather than the
        *  console's own primary scope selector — screenshot review of the P3 design artboards. */}
-      {onPlatform ? (
+      {onSettings ? (
+        // Batch 2 (design review P2-7): 我的智能体 and 连接 are this workspace's — the block names it.
+        <div className="sidebar-workspace-block" data-testid="sidebar-settings-block">
+          <span className="sidebar-workspace-name">
+            {t(SETTINGS_SHELL_TITLE.zh, SETTINGS_SHELL_TITLE.en)}
+          </span>
+          <span className="sidebar-workspace-caption">
+            <span className="truncate" title={hasWorkspace ? workspaceName : undefined}>
+              {hasWorkspace ? workspaceName : t('你的账户', 'Your account')}
+            </span>
+          </span>
+        </div>
+      ) : onPlatform ? (
         <div className="sidebar-workspace-block" data-testid="sidebar-platform-block">
           <span className="sidebar-workspace-name">
             {t(PLATFORM_SHELL_TITLE.zh, PLATFORM_SHELL_TITLE.en)}
@@ -315,9 +350,26 @@ export function SidebarContent({
         </div>
       )}
 
-      <SidebarActions bell={bell && !onPlatform} onPlatform={onPlatform} rail={rail} />
+      {onSettings ? null : (
+        <SidebarActions bell={bell && !onPlatform} onPlatform={onPlatform} rail={rail} />
+      )}
 
       <nav className="sidebar-nav" aria-label="Sections" ref={navRef}>
+        {onSettings
+          ? withRailTip(
+              <a
+                href={settingsBack}
+                className="nav-item nav-item-back"
+                data-testid="nav-back-from-settings"
+              >
+                <Icon name="arrow-left" />
+                <span className="nav-label truncate">{settingsBackLabel}</span>
+              </a>,
+              settingsBackLabel,
+              rail,
+              'back-from-settings',
+            )
+          : null}
         {onPlatform && hasWorkspace
           ? withRailTip(
               <a
@@ -374,6 +426,7 @@ export function SidebarContent({
         <UserMenu
           currentUser={currentUser ?? null}
           roleText={onPlatform ? t('平台管理员', 'Platform admin') : roleText(role, t)}
+          workspaceText={onPlatform || !hasWorkspace ? null : workspaceName}
           authMode={authMode}
           onLogout={onLogout}
           platformLink={
@@ -405,7 +458,7 @@ function governVisible(
  * but Explorer would show in it.
  */
 export function visibleNavGroups(
-  surface: 'workspace' | 'platform',
+  surface: NavSurface,
   reader: {
     readonly role: WorkspaceRole;
     readonly authMode: 'apiKey' | 'cookie';
@@ -417,8 +470,17 @@ export function visibleNavGroups(
   const showGovern = governVisible(role, authMode, selectedWorkspaceId);
   const roleSeesItem = (item: NavItem) =>
     role.kind !== 'known' || roleMayOpen(role.role, item.href);
+  const hasWorkspace = authMode === 'apiKey' || selectedWorkspaceId != null;
   const groupItems = (group: NavGroup): readonly NavItem[] => {
     if (group.surface === 'platform') return isAdmin ? group.items : [];
+    // Batch 2: 我的智能体 and 连接 are a workspace's — not offered with none in scope.
+    if (group.surface === 'settings') {
+      return group.items.filter(
+        (item) =>
+          (hasWorkspace || (item.section !== 'agent' && item.section !== 'connections')) &&
+          roleSeesItem(item),
+      );
+    }
     if ((group.id === 'capability' || group.id === 'manage') && !showGovern) return [];
     return group.items.filter(roleSeesItem);
   };
@@ -666,7 +728,8 @@ function renderNavItem(
   const badgeLabel =
     item.section === 'catalog'
       ? t(`${count} 份管理员提案等你处理`, `${count} admin proposal(s) waiting for you`)
-      : t(`${count} 个审批请求等你处理`, `${count} approval request(s) waiting for you`);
+      : // Batch 3 (D3): 审批中心's count — actions, connection requests and admin proposals.
+        t(`${count} 件等你决定`, `${count} waiting for your decision`);
   const label = t(item.label, item.sub);
   const link = (
     <a
@@ -687,7 +750,7 @@ function renderNavItem(
           aria-label={badgeLabel}
           // S11 AA4e (UX P3-4 on #947): the same words on hover, not only to a screen reader.
           title={item.section === 'catalog' ? badgeLabel : undefined}
-          data-testid={item.section === 'catalog' ? 'nav-catalog-badge' : undefined}
+          data-testid={`nav-${item.section}-badge`}
         >
           {count > 99 ? '99+' : count}
         </span>
@@ -742,6 +805,9 @@ function NavSectionGroup({
 interface UserMenuProps {
   readonly currentUser: { readonly displayName: string; readonly login?: string } | null;
   readonly roleText: string;
+  /** The workspace in scope, named in the menu's identity rows — `null` in the platform shell and
+   *  without a workspace. */
+  readonly workspaceText: string | null;
   readonly authMode: 'apiKey' | 'cookie';
   readonly onLogout: () => void;
   /** Where 「平台管理」 goes — only for a platform admin in the workspace console. */
@@ -755,12 +821,14 @@ interface UserMenuProps {
  * footer's identity row opens it. It holds what used to sit loose in the footer — the interface
  * language and sign-out (or, for an API key session, 「清除密钥」) — plus the way between the two
  * shells: 「平台管理」 for a platform admin in the workspace console, 「返回工作区」 in the platform
- * shell. Settings joins it in batch 2. Radix Dropdown Menu supplies focus, roving, Escape and
- * outside-click; at the icon-rail width only the avatar shows and the button keeps its full name.
+ * shell. Batch 2 adds 设置 and the identity rows, in the design review's order (P1-2). Radix
+ * Dropdown Menu supplies focus, roving, Escape and outside-click; at the icon-rail width only the
+ * avatar shows and the button keeps its full name.
  */
 function UserMenu({
   currentUser,
   roleText: role,
+  workspaceText,
   authMode,
   onLogout,
   platformLink,
@@ -799,31 +867,30 @@ function UserMenu({
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className="min-w-56">
-        {platformLink !== null ? (
-          <DropdownMenuItem asChild>
-            <a href={platformLink}>
-              <Icon name="settings" size="s" />
-              {t('平台管理', 'Platform admin')}
-            </a>
-          </DropdownMenuItem>
-        ) : null}
-        {workspaceLink !== null ? (
-          <DropdownMenuItem asChild>
-            <a href={workspaceLink}>
-              <Icon name="arrow-left" size="s" />
-              {t('返回工作区', 'Back to workspace')}
-            </a>
-          </DropdownMenuItem>
-        ) : null}
+        {/* Design review P1-2: the standard menu — who, then 切换工作区…, 设置, the language, the
+         *  way between shells, 快捷键, and sign-out. */}
+        <div className="user-menu-identity" data-testid="user-menu-identity">
+          <span className="user-menu-name truncate">{name ?? t('账户', 'Account')}</span>
+          <span className="user-menu-meta truncate">
+            {[currentUser?.login, workspaceText, role]
+              .filter((part): part is string => typeof part === 'string' && part !== '')
+              .join(' · ')}
+          </span>
+        </div>
+        <DropdownMenuSeparator />
         {canSwitchWorkspace ? (
           <DropdownMenuItem onSelect={() => openPalette('workspaces')}>
             <Icon name="grid" size="s" />
             {t('切换工作区…', 'Switch workspace…')}
           </DropdownMenuItem>
         ) : null}
-        {platformLink !== null || workspaceLink !== null || canSwitchWorkspace ? (
-          <DropdownMenuSeparator />
-        ) : null}
+        <DropdownMenuItem asChild>
+          <a href={hrefs.account()}>
+            <Icon name="settings" size="s" />
+            {t('设置', 'Settings')}
+          </a>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuLabel>{t('界面语言', 'Interface language')}</DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={lang}
@@ -838,6 +905,22 @@ function UserMenu({
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
+        {platformLink !== null ? (
+          <DropdownMenuItem asChild>
+            <a href={platformLink}>
+              <Icon name="cpu" size="s" />
+              {t('平台管理', 'Platform admin')}
+            </a>
+          </DropdownMenuItem>
+        ) : null}
+        {workspaceLink !== null ? (
+          <DropdownMenuItem asChild>
+            <a href={workspaceLink}>
+              <Icon name="arrow-left" size="s" />
+              {t('返回工作区', 'Back to workspace')}
+            </a>
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem onSelect={openShortcuts}>
           <Icon name="keyboard" size="s" />
           {t('快捷键', 'Keyboard shortcuts')}

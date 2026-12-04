@@ -82,7 +82,10 @@ export function AppShell({
   // Console redesign batch 1b (D10): 「等你决定」, read once here — the bell, 今天 and 待我审批's
   // badge (its action approvals, until the approvals center holds every kind) read this result.
   const decisions = useDecisions(http, pushes, principalId, adminProposalCount);
-  const pendingCount = decisions.actionCount;
+  // Batch 3 (D3): 待我审批 is 审批中心 — its badge counts every tab: the actions, the connection
+  // requests and the admin proposals (`decisionCounts`'s 审批 figure). Without the actions queue
+  // (a role that does not read it) there is no badge, as before.
+  const pendingCount = decisions.actionCount === null ? null : decisions.counts.approvals;
   // Legacy 658 (#501 P3-1 on #1023): an API-key session learns who it is here; drafts another
   // principal left on this tab go. A cookie session does it at sign-in (`useSessionMachine`).
   useEffect(() => {
@@ -146,6 +149,11 @@ export function AppShell({
     },
     [onSwitchWorkspace, memberships, active, t],
   );
+  // Batch 2: 设置's 「返回…」 goes back to the last page outside it — kept as the reader moves.
+  const [settingsReturn, setSettingsReturn] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (surfaceOf(active) !== 'settings') setSettingsReturn(window.location.hash || undefined);
+  }, [active]);
   // The workspace in use is the most recent one (the palette's 切换工作区 order).
   useEffect(() => {
     if (selectedWorkspaceId) rememberWorkspace(selectedWorkspaceId);
@@ -174,7 +182,8 @@ export function AppShell({
   const sidebarProps = {
     active,
     pendingCount,
-    adminProposalCount,
+    // The admin proposals are counted on 待我审批 now (batch 3), not on 能力目录.
+    adminProposalCount: null,
     wsStatus,
     workspaceName,
     role,
@@ -188,6 +197,7 @@ export function AppShell({
     explorerAvailable,
     kernelVersion,
     currentUser,
+    settingsReturn,
   };
   return (
     <DecisionsProvider value={decisions}>
@@ -201,7 +211,7 @@ export function AppShell({
               role={role}
               wsStatus={wsStatus}
               onOpenMenu={() => setDrawerOpen(true)}
-              showBell={surfaceOf(active) !== 'platform'}
+              showBell={surfaceOf(active) === 'workspace'}
             />
           ) : (
             <Sidebar {...sidebarProps} />
