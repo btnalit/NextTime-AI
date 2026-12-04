@@ -518,6 +518,9 @@ capabilities:
   list_modules:
     console: required
     agents: []
+  list_notifications:
+    console: "none: 待前端适配 C-007（铃铛与通知列表在紧接的 PR 里做，控制台车道暂停期间由后端作者做）"
+    agents: []  # 人的通知：智能体不读，它从对话里的系统消息和 get_entry_context 知道同一件事
   list_ontology_versions:
     console: required
     agents: [admin]
@@ -581,6 +584,10 @@ capabilities:
   lookup_users:
     console: required
     agents: []
+  mark_notifications_read:
+    console: "none: 待前端适配 C-007（铃铛与通知列表在紧接的 PR 里做，控制台车道暂停期间由后端作者做）"
+    agents: []
+    repeat: idempotent  # 已读的不再改（首次 readAt 保留，linkage 0004 的触发器拒绝重标），第二次 marked 为 0
   mark_turn_outcome:
     console: required
     agents: []

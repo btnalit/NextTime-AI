@@ -53,7 +53,11 @@ import { manifestDigest, upsertAnnouncement } from '../gates/index.js';
 import { advanceGoalRun } from '../goal/advance.js';
 import { createGoalRun } from '../goal/index.js';
 import { type UserRow, createPlatformAdmin, createUser } from '../identity/index.js';
-import { insertPendingContextItem } from '../linkage/index.js';
+import {
+  type NotificationRow,
+  insertNotification,
+  insertPendingContextItem,
+} from '../linkage/index.js';
 import { completeTaskWithResult, getOrCreateGoalPlannerPrincipal } from '../task/index.js';
 import {
   configureTaskRuntime,
@@ -1952,6 +1956,35 @@ const RECIPES: Readonly<Record<string, Readonly<Record<string, Recipe>>>> = {
       },
     },
   },
+  // CB7: a notification is marked read once; the second call finds it read and changes nothing —
+  // its first `readAt` stays (linkage 0004's trigger refuses re-marking).
+  mark_notifications_read: {
+    'an unread notification, by id': {
+      first: { marked: 1, unread: 0 },
+      second: { marked: 0, unread: 0 },
+      entity: (_result, params) => (params.ids as string[])[0],
+      setUp: async (ctx) => ({ ids: [(await ownerNotification(ctx)).id] }),
+    },
+    'every notification up to one': {
+      first: { marked: 2, unread: 0 },
+      second: { marked: 0, unread: 0 },
+      entity: (_result, params) => params.throughId as string,
+      setUp: async (ctx) => {
+        // The newer of two in list order (createdAt, then id): two written in one millisecond
+        // order by id.
+        const [a, b] = [await ownerNotification(ctx), await ownerNotification(ctx)];
+        const newer =
+          a.createdAt.getTime() !== b.createdAt.getTime()
+            ? a.createdAt > b.createdAt
+              ? a
+              : b
+            : a.id > b.id
+              ? a
+              : b;
+        return { throughId: newer.id };
+      },
+    },
+  },
   reject_draft: {
     // The rejected draft is taken off its family, so the second call finds no such version.
     'a pending Skill v2': { setUp: (ctx) => pendingV2(ctx, 'skill') },
@@ -3382,6 +3415,22 @@ const RECIPES: Readonly<Record<string, Readonly<Record<string, Recipe>>>> = {
   },
 };
 
+/** An unread notification of the seeded owner (CB7), written as a linkage consumer writes one. */
+async function ownerNotification(ctx: RecipeContext): Promise<NotificationRow> {
+  const { workspaceId, ownerId } = ctx.seed;
+  const row = await withWorkspace(ctx.pool, { workspaceId, principalId: ownerId }, (client) =>
+    insertNotification(client, workspaceId, {
+      recipientId: ownerId,
+      kind: 'goal_failed',
+      subjectId: randomUUID(),
+      data: {},
+      sourceOutboxId: String(Date.now() * 1000 + Math.floor(Math.random() * 1000)),
+    }),
+  );
+  if (!row) throw new Error('expected a notification for the seeded owner');
+  return row;
+}
+
 /** Rows whose schema-built params cannot make a first call succeed on the bare seed — a param
  *  naming something the walk has no value for — run their recipes instead of that case. */
 const RECIPES_ONLY: ReadonlySet<string> = new Set([
@@ -3480,6 +3529,8 @@ const RECIPES_ONLY: ReadonlySet<string> = new Set([
   'deprecate_operation',
   'report_turn',
   'mark_turn_outcome',
+  // Exactly one of `ids` and `throughId`: schema-built params name both or neither.
+  'mark_notifications_read',
   'get_entry_context',
   'confirm_goal',
   'reject_goal',

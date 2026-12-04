@@ -6,7 +6,12 @@ import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
-import { approveActionRequest, requestAction } from '../../governance/approval/index.js';
+import {
+  approveActionRequest,
+  expireActionRequest,
+  rejectActionRequest,
+  requestAction,
+} from '../../governance/approval/index.js';
 import { grantCapability } from '../../governance/capability/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { newChat } from '../chat/index.js';
@@ -14,6 +19,7 @@ import {
   type ActionRequestEventSource,
   registerActionRequestConsumers,
 } from './action-request-consumer.js';
+import { listNotifications, toWireNotification } from './notifications.js';
 import { leaseContextItemsToTurn, peekContextItems } from './store.js';
 
 /**
@@ -709,6 +715,110 @@ describe.runIf(DATABASE_URL !== undefined)(
         actionRequestId: row.id,
         status: 'approved',
       });
+    });
+
+    // CB7 (C-007): a holder hears a request waits for their decision; the requester hears a person
+    // decided it, or that it expired — never of their own decision.
+    it('notifies each holder of a pending request, and its requester of a decision not their own', async () => {
+      const dispatcher = createFakeDispatcher();
+      registerActionRequestConsumers(dispatcher, { pool });
+
+      async function request(onBehalfOf: string): Promise<string> {
+        const row = await withWorkspace(pool, { workspaceId, principalId: onBehalfOf }, (client) =>
+          requestAction(client, workspaceId, {
+            gatekeeperId,
+            actionKind: 'linkage.test.action',
+            blastRadius: 'medium',
+            operationAutoApprovable: true,
+            awaitDecision: false,
+            onBehalfOf,
+            actorRuntime: 'pi',
+            requesterScope: scopeCovering(gatekeeperId),
+          }),
+        );
+        expect(row.status).toBe('pending_approval');
+        await deliver(row.id, 'ActionRequestPending');
+        return row.id;
+      }
+
+      async function deliver(
+        actionRequestId: string,
+        eventType: 'ActionRequestPending' | 'ActionRequestUpdated',
+      ): Promise<void> {
+        const outbox = await withWorkspace(
+          pool,
+          { workspaceId, principalId: ownerId },
+          async (client) => {
+            const result = await client.query<{ id: string; payload: Record<string, unknown> }>(
+              `select id, payload from outbox
+             where workspace_id = $1 and event_type = $2 and payload->>'actionRequestId' = $3
+             order by id desc limit 1`,
+              [workspaceId, eventType, actionRequestId],
+            );
+            const found = result.rows[0];
+            if (!found) throw new Error(`expected an ${eventType} outbox row`);
+            return found;
+          },
+        );
+        await dispatcher.emit(eventType, outbox.id, outbox.payload as never);
+      }
+
+      const about = async (principalId: string, actionRequestId: string) =>
+        (
+          await withWorkspace(pool, { workspaceId, principalId }, (client) =>
+            listNotifications(client, workspaceId, principalId, {}),
+          )
+        ).items
+          .filter((row) => row.subjectId === actionRequestId)
+          .map((row) => {
+            const wire = toWireNotification(row);
+            return { kind: wire.kind, data: wire.data };
+          });
+
+      // Raised for a member: both holders hear it waits; the requester hears nothing yet.
+      const rejected = await request(requesterId);
+      for (const holder of [ownerId, holderId]) {
+        expect(await about(holder, rejected)).toEqual([
+          { kind: 'action_request_pending', data: {} },
+        ]);
+      }
+      expect(await about(requesterId, rejected)).toEqual([]);
+      // A holder rejects it: the requester hears; the holders hear nothing more.
+      await withWorkspace(pool, { workspaceId, principalId: holderId }, (client) =>
+        rejectActionRequest(client, workspaceId, {
+          actionRequestId: rejected,
+          approverPrincipalId: holderId,
+          approverRole: 'operator',
+        }),
+      );
+      await deliver(rejected, 'ActionRequestUpdated');
+      expect(await about(requesterId, rejected)).toEqual([
+        { kind: 'action_request_decided', data: { status: 'rejected' } },
+      ]);
+      expect(await about(holderId, rejected)).toHaveLength(1);
+
+      // Expired undecided: no one decided, so the requester hears.
+      const expired = await request(requesterId);
+      await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+        expireActionRequest(client, workspaceId, expired),
+      );
+      await deliver(expired, 'ActionRequestUpdated');
+      expect(await about(requesterId, expired)).toEqual([
+        { kind: 'action_request_decided', data: { status: 'expired' } },
+      ]);
+
+      // The owner's own request: they hold it, so they hear it waits; they approve it themselves,
+      // so they hear nothing of the decision (I-N5).
+      const own = await request(ownerId);
+      await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+        approveActionRequest(client, workspaceId, {
+          actionRequestId: own,
+          approverPrincipalId: ownerId,
+          approverRole: 'owner',
+        }),
+      );
+      await deliver(own, 'ActionRequestUpdated');
+      expect(await about(ownerId, own)).toEqual([{ kind: 'action_request_pending', data: {} }]);
     });
   },
 );
