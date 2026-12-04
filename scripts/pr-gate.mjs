@@ -167,15 +167,29 @@ export function gateSourceCheck(drift, baseRef) {
  * (loop-health).
  */
 export function baseMergeTester(compare, baseRef) {
-  return (c) => {
+  // verdictCovers runs once per seat over the same commits, and a stack's merges share their
+  // second parents: each compare and each commit's answer is asked for once (legacy 1019).
+  const compared = new Map();
+  const cached = (a, b) => {
+    const key = `${a}...${b}`;
+    if (!compared.has(key)) compared.set(key, compare(a, b));
+    return compared.get(key);
+  };
+  const answers = new Map();
+  const test = (c) => {
     if (c.parents.length !== 2) return false;
     const [mine, theirs] = c.parents;
-    if (compare(baseRef, theirs).ahead_by !== 0) return false;
+    if (cached(baseRef, theirs).ahead_by !== 0) return false;
     const names = (r) => (r.files ?? []).map((f) => f.filename);
     return (
-      bringsOnly(names(compare(mine, c.sha)), names(compare(mine, theirs))) &&
-      bringsOnly(names(compare(theirs, c.sha)), names(compare(theirs, mine)))
+      bringsOnly(names(cached(mine, c.sha)), names(cached(mine, theirs))) &&
+      bringsOnly(names(cached(theirs, c.sha)), names(cached(theirs, mine)))
     );
+  };
+  return (c) => {
+    const key = `${c.sha} ${c.parents.join(' ')}`;
+    if (!answers.has(key)) answers.set(key, test(c));
+    return answers.get(key);
   };
 }
 
