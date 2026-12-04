@@ -1,4 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
+import { signOut } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
 /**
@@ -99,7 +100,7 @@ test.describe('S4.1: Explorer cookie auth', () => {
     await login(page, ownerLogin, ownerPassword);
     expect((await page.request.get('/api/graph/nodes')).status()).toBe(200);
 
-    await page.getByTestId('sign-out').click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
 
     await expect

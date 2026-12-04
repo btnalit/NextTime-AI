@@ -15,15 +15,17 @@ import { type Page, expect } from '@playwright/test';
  */
 export async function reachLoginForm(page: Page): Promise<'shell' | 'login'> {
   // By test id, not visible copy: these are the doors every spec walks through, and the console's
-  // wording keeps being tuned — a renamed button once timed out every test in the suite.
-  const forgetKey = page.getByTestId('forget-key');
+  // wording keeps being tuned — a renamed button once timed out every test in the suite. The
+  // signed-in shell is told by its connection status, which both shells and every width show
+  // (console redesign batch 1 moved 登出 / 清除密钥 into the user menu, out of sight).
+  const shell = page.getByTestId('ws-status');
   const apiKeySummary = page.getByTestId('api-key-login-toggle');
   const passwordLoginButton = page.getByTestId('login-submit');
 
   await expect
     .poll(
       async () => {
-        if (await forgetKey.isVisible().catch(() => false)) return 'shell';
+        if (await shell.isVisible().catch(() => false)) return 'shell';
         if (await apiKeySummary.isVisible().catch(() => false)) return 'login';
         if (await passwordLoginButton.isVisible().catch(() => false)) return 'login';
         return 'pending';
@@ -32,7 +34,7 @@ export async function reachLoginForm(page: Page): Promise<'shell' | 'login'> {
     )
     .not.toBe('pending');
 
-  return (await forgetKey.isVisible().catch(() => false)) ? 'shell' : 'login';
+  return (await shell.isVisible().catch(() => false)) ? 'shell' : 'login';
 }
 
 /** Expands `LoginPage`'s collapsed `<details>` and fills/submits the API-key form — the

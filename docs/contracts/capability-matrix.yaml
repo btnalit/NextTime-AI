@@ -21,7 +21,7 @@
 ratchet:
   console_unexplained: 9
   kernel_test_missing: 1
-  e2e_waived: 59
+  e2e_waived: 56
   repeat_unclear: 0
 capabilities:
   add_eval_case:
@@ -418,7 +418,7 @@ capabilities:
   issue_handle:
     console: required
     agents: []
-    e2e: "waived: 657"
+    e2e: observed
     repeat: creates
   issue_llm_admin_token:
     console: required
@@ -799,7 +799,7 @@ capabilities:
   reject:
     console: required
     agents: []
-    e2e: "waived: 657"
+    e2e: observed
     repeat: "conflict: illegal_transition"
   reject_admin_proposal_segment:
     console: required
@@ -995,7 +995,7 @@ capabilities:
   set_agent_profile:
     console: required
     agents: []
-    e2e: "waived: 657"
+    e2e: observed
     repeat: idempotent  # the same values again: nothing written, no entry Handle revoked (legacy 679)
   set_allowed_models:
     console: required
