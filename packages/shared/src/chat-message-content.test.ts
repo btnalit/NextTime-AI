@@ -14,7 +14,7 @@ import {
  */
 
 describe('SYSTEM_MESSAGE_KIND_VALUES', () => {
-  it('lists the three S2.11 chat message kinds, S11 GO5e-2 system.goal_update, legacy 589 system.model_refused, legacy 515 system.turn_not_started and legacy 168 system.agent_reconnecting', () => {
+  it('lists the three S2.11 chat message kinds, S11 GO5e-2 system.goal_update, legacy 589 system.model_refused, legacy 515 system.turn_not_started, legacy 168 system.agent_reconnecting and C-006 system.trigger_proposal', () => {
     expect(SYSTEM_MESSAGE_KIND_VALUES).toEqual([
       'system.task_update',
       'system.action_pending',
@@ -23,6 +23,7 @@ describe('SYSTEM_MESSAGE_KIND_VALUES', () => {
       'system.model_refused',
       'system.turn_not_started',
       'system.agent_reconnecting',
+      'system.trigger_proposal',
     ]);
   });
 });
@@ -119,6 +120,14 @@ const SAMPLE_CONTENTS: SystemMessageContent[] = [
     text: 'The agent is reconnecting to the platform: send the message again shortly',
     turnId: 'turn4',
   },
+  // C-006: the entry agent proposed a scheduled task for its person, who confirms it on the card.
+  {
+    kind: 'system.trigger_proposal',
+    text: 'A scheduled task was proposed for you to confirm',
+    triggerId: 'trigger1',
+    revision: 1,
+    status: 'proposed',
+  },
 ];
 
 describe('SystemMessageContentSchema', () => {
@@ -184,6 +193,26 @@ describe('SystemMessageContentSchema', () => {
   it('rejects system.agent_reconnecting without the Turn it ended (turnId)', () => {
     expect(() =>
       SystemMessageContentSchema.parse({ kind: 'system.agent_reconnecting', text: 'x' }),
+    ).toThrow();
+  });
+
+  it('rejects system.trigger_proposal without the revision it proposes, or with a status no revision has', () => {
+    expect(() =>
+      SystemMessageContentSchema.parse({
+        kind: 'system.trigger_proposal',
+        text: 'x',
+        triggerId: 'trigger1',
+        status: 'proposed',
+      }),
+    ).toThrow();
+    expect(() =>
+      SystemMessageContentSchema.parse({
+        kind: 'system.trigger_proposal',
+        text: 'x',
+        triggerId: 'trigger1',
+        revision: 1,
+        status: 'active',
+      }),
     ).toThrow();
   });
 
