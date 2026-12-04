@@ -1146,6 +1146,33 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **升级影响**：平台自带的门没有非空的策略表，没有手工步骤。自己写了策略表的门见上一条，没补的规则会让 observe 的 Operation 拒绝执行，往严的一侧失败。
 - **回滚**：只回退代码。
 
+### 3.241 Handle 带上工作区允许的模型，llm-proxy 只放行这些模型（M1，llm-usage 0004，0.70.1 之后的下一版）
+
+> 主机步骤：无；维护者本人：否
+
+**迁移 llm-usage 0004**：约束 `llm_usage_refusal` 允许的 `refusal_scope` 多一个取值 `workspace_allowed_models`，其余条件与 0003 相同。迁移随正常升级自动执行，在同一个事务里重建约束并校验：整个事务持 `llm_usage` 的 ACCESS EXCLUSIVE 锁，校验扫一遍表。迁移在 `up` 之前跑，旧栈对 `llm_usage` 的写入和预算查询在这次扫表期间等待，表不大时是毫秒到秒级。
+
+- **以前**：工作区「模型与配额」里的允许模型（AgentPolicy `allowedModels`）只在内核替运行选模型的地方生效，也就是入口智能体的模型和 WorkerSpec 的模型。llm-proxy 只查供应商白名单，所以拿着 Handle 的进程可以请求白名单里有、本工作区却不允许的模型（`docs/ai-native-architecture-review-2026-12-03.md` §5.2）。
+- **现在**：
+  - **Handle 上带列表**：内核铸每个 Handle 时都读一次工作区当前的允许列表，覆盖入口、Worker、管理智能体、MCP 会话、service，衰减出来的子 Handle 也一样。列表非空时写进 Handle 的 `mdl`，每项是 `<provider>/<模型 id>`。列表为空表示不限，这时 Handle 不带 `mdl`，行为与以前相同。
+  - **子 Handle 不继承父 Handle 的列表**：子 Handle 带的是它被铸那一刻工作区的列表，不与父 Handle 的列表取交集。列表是工作区的设置，不是父 Handle 往下传的授权。
+  - **llm-proxy 的拒绝**：查完供应商白名单之后、查预算之前，llm-proxy 检查 `mdl`。列表外的模型回 **403 `model_not_allowed`**（`scope: workspace_allowed_models`），请求不转发上游。`GET /v1/models` 也只列出允许的模型。错误消息里不写模型名，也不含数字，pi 不会把它当成临时错误自动重试。
+  - **拒绝的记录**：每次拒绝都先记一条 `refused` 用量，0 token、0 费用，scope 为 `workspace_allowed_models`。内核收下这条记录（最多等 5 s）之后，llm-proxy 才回 403，送达超时的处理与预算拒绝相同。
+  - **对运行的影响**：Worker 的调用全部这样被拒时，Task 失败 `model_refused`，它所在的 GoalRun 暂停 `model_refused`。入口 Turn 只看预算拒绝，「预算用完」的系统消息不会因为模型被拒而出现。
+  - **Handle 重铸**：工作区策略改动后，入口 Handle 在下一轮重铸，这一点原来就按策略的 `updated_at` 比较。管理智能体缓存的 Handle 在允许列表变了之后重铸。
+  - **不换模型**：请求体里让供应商换模型的字段一律剥掉并记 warn：Anthropic 的 `fallbacks`（连同它的 beta）、OpenAI 兼容路由的 `models`，pi 都不发。转发上游的是检查过的对象重新序列化，不再是原字节。
+- **生效时机**：收紧允许列表只对之后铸的 Handle 生效。
+  - 已经在跑的 Worker 和入口容器用的是铸 Handle 时的列表。MCP 会话与 service 的 bearer Handle 也一样，它们最长分别有效 30 天和 365 天。
+  - **升级前签的 Handle 没有 `mdl`，在撤销或过期之前不受限。** 限制了模型的工作区，升级后在 `list_handles` 里撤销长期的 service / MCP Handle 并重签。
+- **升级影响**：没有手工步骤。
+  - 没设允许列表（列表为空）的工作区，行为不变。
+  - 设了列表的工作区，请求列表外模型的调用以前会放行，升级后回 403。
+- **回滚**（见 §6 一行）：llm-proxy 与内核一起回退，不能只回退内核。上一版内核不认这个 scope，会让这条记录重试最多一天后丢弃。
+  - 默认保留 schema 与 `refused` 行。上一版的 `sessionRefusedOnly` 把这些行也算进「只被拒」，所以回滚前这样失败的会话照旧判 `model_refused`。
+  - 要连 schema 一起撤，按 0004 文件头的步骤做：先删 `refusal_scope = 'workspace_allowed_models'` 的行，再加回 0003 的约束。
+  - 升级期间在限制了模型的工作区签的 service / MCP Handle 带 `mdl`，上一版不认，回滚后回 401，要重签。
+- 下一次主机升级的提示要带上本节。
+
 ## 4. Hotfix 流程
 
 线上 tag 之后发现一个必须马上修的问题，不等下一次常规 release：
@@ -1252,6 +1279,7 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.69.2 之后的下一版 | governance `0049_session_note`（#1549，遗留 168 补充）：`sessions` 加可空列 `note`（签发 Handle 时写的备注）和约束 `sessions_note_bounded`（为空，或 1–200 个字符且首尾没有空格）；不回填 | 可逆 | 只加一列：上一版按列名插入 `sessions`、从不读写 `note`，空值总满足约束；新版本写下的备注上一版看不到，不影响它的行为 | 只需回退代码。要撤 schema：`alter table sessions drop column note`，再删 `schema_migrations` 里 governance 49 那一行（备注随之丢失） |
 | 0.69.2 之后的下一版 | core `0064_lookup_users_for_owner`（遗留 150）：`security definer` 函数 `lookup_users_for_owner(text, integer)`，只回答本工作区有效的 owner，返回可添加用户的登录名和显示名（最多 21 行），不改数据 | 可逆 | 只加函数：上一版从不调它 | 只需回退代码。要撤 schema：`drop function lookup_users_for_owner(text, integer);`，再删 `schema_migrations` 里 core 64 那一行 |
 | 0.70.1 之后的下一版 | core `0065_operation_insert_draft`（遗留 484）：`objects` 加 AFTER INSERT 触发器 `objects_operation_insert_draft`，新插入的 Operation 行只能是草稿（没有 `status` 或 JSON null 也算），其余拒绝；`insert … on conflict do update` 落到更新时不触发，更新仍归 core 0047 | 可逆 | 读了 v0.70.1 的写入：产品路径只经 `registerOperationDraftObject` 插草稿，`setOperationStatusObject` 的三处调用（发布、弃用、丢弃）都先读到那一行、不存在就报 `OperationNotFoundError`，所以落到更新；v0.70.1 的测试夹具在遗留 484 第 1 步（#1287，v0.70.0 起）已改成先插草稿再翻状态。CI 可逆性探针在本 PR 上对 v0.70.1 实测 | 只需回退代码。要撤 schema：`drop trigger objects_operation_insert_draft on objects; drop function objects_operation_insert_draft();`，再删 `schema_migrations` 里 core 65 那一行 |
+| 0.70.1 之后的下一版 | llm-usage `0004_usage_refusal_models`（M1）：约束 `llm_usage_refusal` 允许的 `refusal_scope` 多一个 `workspace_allowed_models`，其余条件与 0003 相同；先以 `not valid` 重建，再在同一事务里校验 | 可逆 | 只放宽一个取值列表：上一版内核与 llm-proxy 从不写新取值，在新 schema 上照常插入；已有的行都满足更窄的旧列表。**不能只回滚内核**：上一版内核的用量 schema 不认 `refusalScope: 'workspace_allowed_models'`（`invalid_value`），会让这条记录重试最多一天后丢弃。llm-proxy 与内核同版回滚 | 默认保留 schema 与 refused 行，只回退代码（llm-proxy 与内核一起）。上一版的 `sessionRefusedOnly` 把这些行也算进「只被拒」。要撤 schema：停内核，一个事务里 `delete from llm_usage where refusal_scope = 'workspace_allowed_models'`，重建 0003 的 `llm_usage_refusal`，再删 `schema_migrations` 的 llm-usage 4（见 0004 文件头） |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：

@@ -8,6 +8,7 @@ import type {
   SetAgentProfileFields,
 } from '../../governance/agent-profile/index.js';
 import {
+  allowedModelsSizeViolation,
   modelPolicyViolation,
   readAgentPolicy,
   readAgentProfile,
@@ -488,7 +489,10 @@ export const setAgentPolicyHandler: CapabilityHandler = async (
       );
     }
   }
-  const violation = modelPolicyViolation(nextDefault, nextAllowed);
+  const violation =
+    (params.allowedModels !== undefined
+      ? allowedModelsSizeViolation(params.allowedModels)
+      : null) ?? modelPolicyViolation(nextDefault, nextAllowed);
   if (violation) throw new AgentProfileValidationError(`set_agent_policy: ${violation}`);
 
   const updated = await setAgentPolicy(client, workspaceId, ctx.principal.id, params);
