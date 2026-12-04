@@ -443,16 +443,22 @@ describe('legacy 916 — a secret on its own line of a tool’s JSON output, by 
     });
 
     it.each([
-      ['an env line, single quotes', `start\nPGPASSWORD='${SECRET}' psql`, 'start\\nPGPASSWORD='],
-      ['an export, double quotes', `export API_TOKEN="${SECRET}"\nok`, 'export API_TOKEN='],
-      ['the first line, no escape before it', `password: '${SECRET}'`, 'password: '],
-      // The rule for a JSON key's value not closed on its line hid it already, its quote kept.
-      ['a JSON key in the output', `{"password": "${SECRET}"}`, '{\\"password\\": \\"'],
-    ])('%s: hidden from its quote to the cut, the note kept, once', (_, stdout, before) => {
+      [
+        'an env line, single quotes',
+        `start\nPGPASSWORD='${SECRET}' psql`,
+        'start\\nPGPASSWORD=',
+        '',
+      ],
+      ['an export, double quotes', `export API_TOKEN="${SECRET}"\nok`, 'export API_TOKEN=', ''],
+      ['the first line, no escape before it', `password: '${SECRET}'`, 'password: ', ''],
+      // JSON text itself, so read as JSON text in turn (legacy 917), as it is read alone: the key
+      // rule writes the mask as the key's value, quoted.
+      ['a JSON key in the output', `{"password": "${SECRET}"}`, '{\\"password\\": \\"', '\\"'],
+    ])('%s: hidden from its quote to the cut, the note kept, once', (_, stdout, before, after) => {
       const cut = cutIn(stdout);
       const once = rescrubStoredToolCallResult(stored(cut));
       const text = (once.value.result as { text: string }).text;
-      expect(text).toBe(`{"stdout":"${before}${REDACTED}${NOTE}`);
+      expect(text).toBe(`{"stdout":"${before}${REDACTED}${after}${NOTE}`);
       expect(once.redactedValues).toBe(1);
       expect(rescrubStoredToolCallResult(once.value)).toEqual({
         value: once.value,
