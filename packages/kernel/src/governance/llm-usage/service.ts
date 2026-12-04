@@ -1,8 +1,10 @@
 import {
+  LLM_REFUSAL_SCOPE_VALUES,
   LLM_USAGE_COST_USD_LIMIT,
   LLM_USAGE_TOKENS_MAX,
   type LlmRefusalScope,
-  LlmRefusalScopeSchema,
+  type LlmUsageRefusalScope,
+  LlmUsageRefusalScopeSchema,
   type LlmUsageStatus,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
@@ -80,10 +82,12 @@ export const LlmUsageRecordSchema = z
      *  The values llm-proxy writes are `LLM_USAGE_STATUS_VALUES` (packages/shared enums.ts:
      *  `completed` / `error` / `refused` / `client_closed`, each explained there). `refused`
      *  (legacy 589, migrations/llm-usage/0003): llm-proxy answered the call 402 because the
-     *  workspace's daily budget was spent — it never reached the provider. */
+     *  workspace's daily budget was spent, or (M1, migrations/llm-usage/0004) 403 because the
+     *  workspace does not allow the model — it never reached the provider. */
     status: z.string().min(1),
-    /** Which budget refused the call — set exactly when `status` is `refused` (legacy 589). */
-    refusalScope: LlmRefusalScopeSchema.optional(),
+    /** What refused the call (`LLM_USAGE_REFUSAL_SCOPE_VALUES`): a budget (legacy 589) or the
+     *  workspace's allowed models (M1) — set exactly when `status` is `refused`. */
+    refusalScope: LlmUsageRefusalScopeSchema.optional(),
     /** R-67: llm-proxy's id for the one upstream request this record meters, minted per request
      *  (never taken from the caller) and identical on every replay of the record — the record's
      *  identity (`llm_usage.request_id`, migrations/llm-usage/0002). Absent from an llm-proxy that
@@ -478,19 +482,20 @@ export function nextUtcMidnight(now: Date = new Date()): Date {
 // Legacy 589 — a session whose model never answered (migrations/llm-usage/0003).
 // -------------------------------------------------------------------------------------------
 
-/** A session (or one Turn of it) whose model calls llm-proxy all refused for a spent budget. */
-export interface RefusedOnlyUsage {
+/** A session (or one Turn of it) whose model calls llm-proxy all refused. */
+export interface RefusedOnlyUsage<Scope extends LlmUsageRefusalScope = LlmUsageRefusalScope> {
   /** Refused calls counted. */
   readonly refusedCalls: number;
-  /** The budget that refused the latest of them. */
-  readonly scope: LlmRefusalScope;
+  /** What refused the latest of them. */
+  readonly scope: Scope;
   /** When the latest of them started. */
   readonly lastRefusedAt: Date;
 }
 
 /**
- * Whether `sessionId`'s model never answered: at least one call llm-proxy refused for a spent
- * workspace budget (`status = 'refused'`) and none the provider answered (`status = 'completed'`)
+ * Whether `sessionId`'s model never answered: at least one call llm-proxy refused
+ * (`status = 'refused'`: a spent workspace budget, or — M1 — a model the workspace does not allow)
+ * and none the provider answered (`status = 'completed'`)
  * — `null` otherwise, including a session with no usage at all (a run that never called the model
  * is judged by its result, as before). An upstream error row (`error`) is no answer either, so it
  * neither makes nor breaks the verdict; nor is a call whose client went away before the whole
@@ -512,7 +517,7 @@ export async function sessionRefusedOnly(
   // only for a session that had a refusal.
   const refused = await client.query<{
     refused_calls: string;
-    scope: LlmRefusalScope | null;
+    scope: LlmUsageRefusalScope | null;
     last_refused_at: Date | null;
   }>(
     `select count(*) as refused_calls,
@@ -536,7 +541,9 @@ export async function sessionRefusedOnly(
 }
 
 /**
- * `sessionRefusedOnly` for one agent Turn: the rows attributed to `turnId` that the agent's own
+ * `sessionRefusedOnly` for one agent Turn, counting only the refusals of a spent budget (its
+ * caller tells the Chat which budget and when it resets): the rows attributed to `turnId` that
+ * the agent's own
  * session metered — an `entry` session, or (S11 AA4c) the `admin_agent` session an admin agent's
  * Turn runs under — refused calls and no answered one, or `null`. Only the agent's own calls
  * count: a Worker's session acts for the same person, so its calls during the Turn carry the
@@ -553,7 +560,7 @@ export async function entryTurnRefusedOnly(
   client: PoolClient,
   workspaceId: string,
   turnId: string,
-): Promise<RefusedOnlyUsage | null> {
+): Promise<RefusedOnlyUsage<LlmRefusalScope> | null> {
   const refused = await client.query<{
     refused_calls: string;
     scope: LlmRefusalScope | null;
@@ -565,8 +572,8 @@ export async function entryTurnRefusedOnly(
        from llm_usage u
        join sessions s on s.workspace_id = u.workspace_id and s.id = u.session_id
       where u.workspace_id = $1 and u.status = '${REFUSED_USAGE_STATUS}' and u.turn_id = $2
-        and s.kind in ('entry', 'admin_agent')`,
-    [workspaceId, turnId],
+        and s.kind in ('entry', 'admin_agent') and u.refusal_scope = any($3::text[])`,
+    [workspaceId, turnId, [...LLM_REFUSAL_SCOPE_VALUES]],
   );
   const row = refused.rows[0];
   const refusedCalls = Number(row?.refused_calls ?? 0);

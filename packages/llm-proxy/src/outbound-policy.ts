@@ -29,8 +29,11 @@ import type { ProviderApiKind, ProviderConfig } from './config.js';
  *     `computer*`, `file_search`, `image_generation`, a vendor's built-in search, …) is removed,
  *     and so are the request parameters that switch provider-side tools on without a tool entry
  *     (`SERVER_TOOL_PARAMS`). Tool lists nested in messages / input items, and Anthropic's
- *     mid-conversation `tool_addition` definitions, are filtered the same way. Nothing else in
- *     the body changes; a request with nothing to strip is forwarded byte-for-byte.
+ *     mid-conversation `tool_addition` definitions, are filtered the same way. So are the
+ *     parameters that let the provider run another model than `model` (`MODEL_SWITCH_PARAMS`,
+ *     M1). Nothing else in the body changes. proxy.ts forwards the object it checked,
+ *     re-serialized, never the inbound bytes: a key written twice reaches the provider once, as
+ *     the value that was checked.
  *
  * Stripping, not rejecting (D-29): the request still runs, without the provider-side tools.
  * proxy.ts logs every narrowed request with what was removed (the trail for an attempt).
@@ -66,7 +69,9 @@ const FORWARDED_REQUEST_HEADERS: Readonly<Record<ProviderApiKind, readonly strin
 export const FORWARDED_ANTHROPIC_BETAS: ReadonlySet<string> = new Set([
   'fine-grained-tool-streaming-2025-05-14',
   'interleaved-thinking-2025-05-14',
-  'server-side-fallback-2026-07-01',
+  // Not `server-side-fallback-2026-07-01`: it lets the provider answer from a `fallbacks` model,
+  // which is stripped (`MODEL_SWITCH_PARAMS`). pi sends it only for a model whose
+  // `compat.allowedFallbackModels` is set, which gen-models-json never writes.
   'mid-conversation-output-config-2026-07-01',
   'thinking-binding-controls-2026-08-01',
   'inline-tools-2026-09-15',
@@ -105,6 +110,25 @@ const SERVER_TOOL_PARAMS: Readonly<Record<ProviderApiKind, readonly string[]>> =
   'openai-completions': ['web_search_options', 'plugins', 'enable_search', 'search_parameters'],
   'openai-responses': [],
   'anthropic-messages': ['mcp_servers', 'container'],
+};
+
+/**
+ * M1 (review #501 on #1693): top-level parameters that let the provider run a model other than
+ * `model`. llm-proxy checks `model` alone — against the provider's whitelist and the Handle's
+ * `mdl` — and meters and prices the call as `model`, so a model named here would run unchecked
+ * and be billed as another:
+ *
+ *   - `fallbacks` — Anthropic's server-side fallback (`[{ model }]`, with the
+ *     `server-side-fallback-2026-07-01` beta, which is not forwarded either);
+ *   - `models` — the fallback list an OpenAI-compatible router reads (with `route`), on either
+ *     OpenAI kind.
+ *
+ * Stripped like the provider-side tools: the request runs on `model` alone. pi sends neither.
+ */
+const MODEL_SWITCH_PARAMS: Readonly<Record<ProviderApiKind, readonly string[]>> = {
+  'openai-completions': ['models'],
+  'openai-responses': ['models'],
+  'anthropic-messages': ['fallbacks'],
 };
 
 /** Bounds what one agent-chosen value can add to a log line. */
@@ -177,7 +201,7 @@ export function buildOutboundSearch(api: ProviderApiKind, params: URLSearchParam
 export interface ServerToolStripResult {
   /** `type` values of the removed tool entries (bounded; `(none)` for a missing type). */
   readonly strippedTools: readonly string[];
-  /** Removed top-level parameters. */
+  /** Removed top-level parameters: provider-side tool switches and model switches (M1). */
   readonly strippedParams: readonly string[];
 }
 
@@ -260,8 +284,8 @@ function filterAnthropicToolAdditions(
 }
 
 /**
- * Removes provider-side tools from a parsed request body, in place (see the module comment).
- * The `tools` key stays — possibly as `[]`, which pi itself sends for a conversation with tool
+ * Removes provider-side tools, and the parameters that switch the model (`MODEL_SWITCH_PARAMS`),
+ * from a parsed request body, in place (see the module comment). The `tools` key stays — possibly as `[]`, which pi itself sends for a conversation with tool
  * history — and `tool_choice` is left alone: one that names a removed tool fails at the provider
  * rather than running it.
  */
@@ -292,7 +316,7 @@ export function stripProviderServerTools(
     filterAnthropicToolAdditions(body, allowed, strippedTools);
   }
 
-  for (const param of SERVER_TOOL_PARAMS[api]) {
+  for (const param of [...SERVER_TOOL_PARAMS[api], ...MODEL_SWITCH_PARAMS[api]]) {
     if (Object.hasOwn(body, param)) {
       delete body[param];
       strippedParams.push(param);
