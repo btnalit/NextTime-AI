@@ -1,11 +1,15 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 import { cn } from '../../lib/cn.js';
+import { InfoTip } from './info-tip.js';
 
 export interface DashboardCardProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
   /** Renders a header row with the title left and `actions` right — same contract as
    *  `components/ui/Card`, so a page dropping this in for that one keeps its existing
    *  `title`/`actions`/`padded` call sites unchanged. */
   readonly title?: ReactNode;
+  /** A "!" beside the title (`kit/info-tip`, design review §7). It sits next to the `<h2>`, not
+   *  inside it, so the heading's name stays the title. */
+  readonly titleInfo?: { readonly topic: string; readonly text: string };
   readonly actions?: ReactNode;
   /** Pads the body (default). Pass `false` when the body is a list that sets its own edges. */
   readonly padded?: boolean;
@@ -24,6 +28,7 @@ export interface DashboardCardProps extends Omit<HTMLAttributes<HTMLElement>, 't
  */
 export function DashboardCard({
   title,
+  titleInfo,
   actions,
   padded = true,
   className,
@@ -38,7 +43,14 @@ export function DashboardCard({
     >
       {hasHeader ? (
         <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-          {title !== undefined ? (
+          {title !== undefined && titleInfo !== undefined ? (
+            <div className="with-info-tip">
+              <h2 className="text-14 font-semibold text-text">{title}</h2>
+              <InfoTip topic={titleInfo.topic} className="field-info">
+                {titleInfo.text}
+              </InfoTip>
+            </div>
+          ) : title !== undefined ? (
             <h2 className="text-14 font-semibold text-text">{title}</h2>
           ) : (
             <span />

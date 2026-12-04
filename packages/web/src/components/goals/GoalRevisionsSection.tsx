@@ -14,6 +14,7 @@ import {
   stepRemovalText,
 } from '../../lib/goals.js';
 import { type Translate, useT } from '../../lib/i18n.js';
+import { infoTip } from '../../lib/info-tips.js';
 import { type StepChange, planStepDiff } from '../../lib/plan-step-diff.js';
 import { hrefs } from '../../lib/router.js';
 import { ErrorBanner } from '../kit/error-banner.js';
@@ -42,7 +43,11 @@ export function GoalRevisionsSection({ detail, http, gateNames }: GoalRevisionsS
   const t = useT();
   const revisions = [...detail.revisions].reverse();
   return (
-    <DashboardCard title={t('计划版本', 'Plan revisions')} data-testid="goal-revisions">
+    <DashboardCard
+      title={t('计划版本', 'Plan revisions')}
+      titleInfo={infoTip('goalRevisions', t)}
+      data-testid="goal-revisions"
+    >
       <ol className="stack">
         {revisions.map((revision) => (
           <RevisionItem

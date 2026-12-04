@@ -146,14 +146,14 @@ test.describe
 
       // --- `set_agent_profile` with a changed prompt addendum ---
       const form = page.getByTestId('agent-profile-form');
-      await form.getByLabel('提示词附加').fill(PROMPT_ADDENDUM);
+      await form.getByLabel('提示词附加', { exact: true }).fill(PROMPT_ADDENDUM);
       await form.getByRole('button', { name: '保存', exact: true }).click();
       await expect(page.getByText('已保存', { exact: true })).toBeVisible({ timeout: 15_000 });
 
       await page.reload();
-      await expect(page.getByTestId('agent-profile-form').getByLabel('提示词附加')).toHaveValue(
-        PROMPT_ADDENDUM,
-        { timeout: 15_000 },
-      );
+      // `exact`: the field's "!" is named 关于「提示词附加」.
+      await expect(
+        page.getByTestId('agent-profile-form').getByLabel('提示词附加', { exact: true }),
+      ).toHaveValue(PROMPT_ADDENDUM, { timeout: 15_000 });
     });
   });

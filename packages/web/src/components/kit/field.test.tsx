@@ -30,6 +30,28 @@ describe('kit/Field', () => {
     expect(label?.querySelector('.field-required')?.getAttribute('aria-hidden')).toBe('true');
   });
 
+  it('puts a "!" beside (not inside) the label when given info, named after the label', () => {
+    render(
+      <Field id="f-info" label="碰到审批时" info="只有等人、跳过、只读三种，没有自动批准。">
+        <input id="f-info" />
+      </Field>,
+    );
+    expect(screen.getByRole('textbox', { name: '碰到审批时' })).toBeTruthy();
+    const tip = screen.getByRole('button', { name: '关于「碰到审批时」' });
+    expect(tip.closest('label')).toBeNull();
+    expect(tip.getAttribute('aria-describedby')).toBeTruthy();
+  });
+
+  it('renders no "!" and keeps the plain label markup without info', () => {
+    render(
+      <Field id="f-plain" label="姓名">
+        <input id="f-plain" />
+      </Field>,
+    );
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(document.querySelector('.field-label-row')).toBeNull();
+  });
+
   it('keeps the hint visible alongside the error so the rule stays on screen', () => {
     const { rerender } = render(
       <Field id="f3" label="邮箱" hint="用于登录">

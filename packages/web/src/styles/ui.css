@@ -545,6 +545,25 @@
   color: var(--danger);
 }
 
+/* A label with a "!" (`kit/info-tip`) beside it. The tip's 24px hit area is pulled back into the
+ * label's line height so a field with a "!" lines up with one without. */
+.field-label-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.field-info {
+  margin-block: calc(var(--space-1) * -1);
+}
+
+/* A heading or inline label with its "!" (`kit/info-tip` `WithInfoTip`). */
+.with-info-tip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .field-hint {
   font-size: var(--fs-13);
   color: var(--text-3);
