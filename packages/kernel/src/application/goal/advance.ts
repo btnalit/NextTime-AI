@@ -1505,6 +1505,8 @@ class Advance {
       ...(this.modelCatalog ? { modelCatalog: this.modelCatalog } : {}),
       ...(trialApprovals.length > 0 ? { trialApprovals } : {}),
       ...(upstreamFiles.length > 0 ? { upstreamFiles } : {}),
+      // C-006 TR3 (I-T3): a scheduled read-only run's every step only observes.
+      readOnly: this.goal.readOnly,
     });
     if (result.kind === 'refused') {
       if (result.refusal.kind === 'paused') {

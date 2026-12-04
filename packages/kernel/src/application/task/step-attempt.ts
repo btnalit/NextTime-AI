@@ -8,7 +8,11 @@ import {
   readAgentProfile,
   readEffectiveAgentProfile,
 } from '../../governance/agent-profile/index.js';
-import { WORKER_CEILING_CAPABILITIES, entryScope } from '../../governance/capability/index.js';
+import {
+  WORKER_CEILING_CAPABILITIES,
+  entryScope,
+  isExecuteClassCapability,
+} from '../../governance/capability/index.js';
 import { hasActiveSealHold } from '../eval-seal/index.js';
 import { entryGatekeeperIds, readExecuteAccess } from '../gates/execute-access.js';
 import {
@@ -234,6 +238,9 @@ export interface CreateStepAttemptInput {
    *  at `/upstream/<stepKey>`, named in the system prompt and on the `task.queue` audit row.
    *  Absent or empty: it reads none. */
   readonly upstreamFiles?: readonly TaskUpstreamFilesInput[];
+  /** C-006 TR3: the goal run is read-only (`goal_runs.read_only`) — the attempt's Handle only
+   *  observes ({@link resolveStepAuthority}). */
+  readonly readOnly: boolean;
 }
 
 /** Everything {@link startStepAttemptTask} needs after the creating transaction commits. */
@@ -361,6 +368,14 @@ export interface StepAuthority {
  * S11 GO8a: the step's WorkerSpec (`spec`) replaces the definition's declared `capabilities` and
  * `gates` with its own when it sets them — declared needs, narrowed the same way (the Worker
  * ceiling, the requester's scope now), so a WorkerSpec cannot reach past either.
+ *
+ * C-006 TR3 (I-T3): a read-only run's step (`readOnly`, the goal's `read_only`) gets a Handle that
+ * only observes — no execute-class capability (`isExecuteClassCapability`: `request_action`, a
+ * gate's execute projection), whatever its definition or WorkerSpec declares, and no gate in
+ * `resources.gatekeeper`, which is execute authority (`handle-mint.ts`: a child it invokes could
+ * otherwise be handed `request_action` for those gates). An action it asks for is refused at the
+ * Handle, never queued for approval. Observing needs neither (`observe_operation`, worker
+ * infrastructure, decided per call by `observeRefusal`).
  */
 export async function resolveStepAuthority(
   client: PoolClient,
@@ -368,6 +383,7 @@ export async function resolveStepAuthority(
   requesterId: string,
   ref: { readonly definitionId: string; readonly version: number },
   spec: WorkerSpec | null = null,
+  options: { readonly readOnly?: boolean } = {},
 ): Promise<StepAuthority | { readonly kind: 'refused'; readonly refusal: StepAttemptRefusal }> {
   const refused = (refusal: StepAttemptRefusal) => ({ kind: 'refused' as const, refusal });
   const definition = await getWorkerDefinition(client, workspaceId, ref);
@@ -392,10 +408,13 @@ export async function resolveStepAuthority(
   }
 
   const content = readDefinitionContent(definition.definition);
-  const declaredCapabilities =
+  const declared =
     spec?.capabilities ??
     content.capabilities ??
     defaultWorkerCapabilities(WORKER_CEILING_CAPABILITIES);
+  const declaredCapabilities = options.readOnly
+    ? declared.filter((name) => !isExecuteClassCapability(name))
+    : declared;
   const declaredGates = spec?.gates ?? content.gates ?? [];
 
   const parent = await stepParentScope(client, workspaceId, requesterId);
@@ -429,6 +448,14 @@ export async function resolveStepAuthority(
       });
     }
     throw err;
+  }
+  if (options.readOnly) {
+    childScope = {
+      capabilities: childScope.capabilities.filter((name) => !isExecuteClassCapability(name)),
+      resources: Object.fromEntries(
+        Object.entries(childScope.resources).filter(([kind]) => kind !== 'gatekeeper'),
+      ),
+    };
   }
   return {
     kind: 'ok',
@@ -723,7 +750,9 @@ export async function createStepAttemptTask(
       });
     }
   }
-  const authority = await resolveStepAuthority(client, workspaceId, requesterId, ref, input.spec);
+  const authority = await resolveStepAuthority(client, workspaceId, requesterId, ref, input.spec, {
+    readOnly: input.readOnly,
+  });
   if (authority.kind === 'refused') return refused(authority.refusal);
   const { definition, content, declaredCapabilities, declaredGates, parent, childScope } =
     authority;

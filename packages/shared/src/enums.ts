@@ -1712,6 +1712,15 @@ export function isMetaOntologyObjectType(objectType: string): objectType is Meta
  *     owner holds it — never the recipient's own pause. From `GoalRunUpdated`.
  *   - `budget_warning`: the workspace crossed 80% of a daily budget; every active owner hears of
  *     it. From `BudgetWarning` (`scope: workspace_daily`).
+ *   - `trigger_auto_paused` (C-006 TR3): the platform paused the recipient's scheduled task — its
+ *     scheduled runs failed as many times in a row as it allows, its creator lost the authority
+ *     its action needs, or the version it pins was deprecated. From `TriggerUpdated`.
+ *   - `trigger_run_skipped` (TR3): a scheduled run of the recipient's scheduled task started
+ *     nothing — the first of a row of skips for one reason only (its previous goal still going,
+ *     the workspace's daily cost cap unset or spent, its agents paused), not every one. From
+ *     `TriggerUpdated`.
+ *   - `trigger_run_failed` (TR3): starting a scheduled run's goal was refused. From
+ *     `TriggerUpdated`.
  */
 export const NOTIFICATION_KIND_VALUES = [
   'action_request_pending',
@@ -1721,17 +1730,22 @@ export const NOTIFICATION_KIND_VALUES = [
   'goal_failed',
   'goal_paused',
   'budget_warning',
+  'trigger_auto_paused',
+  'trigger_run_skipped',
+  'trigger_run_failed',
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KIND_VALUES)[number];
 export const NotificationKindSchema = asEnum(NOTIFICATION_KIND_VALUES);
 
 /** What a notification points at: the resource a reader opens to see what happened, by its own
- *  read (`get_action`, `get_task`, `get_goal`, the owner's quota page for the workspace). */
+ *  read (`get_action`, `get_task`, `get_goal`, the owner's quota page for the workspace,
+ *  `get_trigger` with `list_trigger_runs`). */
 export const NOTIFICATION_SUBJECT_TYPE_VALUES = [
   'action_request',
   'task',
   'goal_run',
   'workspace',
+  'trigger',
 ] as const;
 export type NotificationSubjectType = (typeof NOTIFICATION_SUBJECT_TYPE_VALUES)[number];
 export const NotificationSubjectTypeSchema = asEnum(NOTIFICATION_SUBJECT_TYPE_VALUES);
@@ -1748,6 +1762,9 @@ export const NOTIFICATION_KIND_SUBJECT_TYPE: Readonly<
   goal_failed: 'goal_run',
   goal_paused: 'goal_run',
   budget_warning: 'workspace',
+  trigger_auto_paused: 'trigger',
+  trigger_run_skipped: 'trigger',
+  trigger_run_failed: 'trigger',
 };
 
 /** The ActionRequest statuses an `action_request_decided` notification reports: a person's

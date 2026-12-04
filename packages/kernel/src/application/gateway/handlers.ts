@@ -510,6 +510,7 @@ import {
   previewTriggerScheduleHandler,
   releaseTriggerHoldHandler,
   resumeTriggerHandler,
+  runTriggerNowHandler,
   updateTriggerHandler,
 } from './trigger-handlers.js';
 import { NoActiveTurnError, TurnNotFoundError } from './turn-errors.js';
@@ -3224,6 +3225,8 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['resume_trigger', resumeTriggerHandler],
   ['release_trigger_hold', releaseTriggerHoldHandler],
   ['delete_trigger', deleteTriggerHandler],
+  // C-006 TR3: a run by hand.
+  ['run_trigger_now', runTriggerNowHandler],
   ['unarchive_chat', unarchiveChatHandler],
   ['rename_chat', renameChatHandler],
   ['get_entry_context', getEntryContextHandler],

@@ -2202,6 +2202,18 @@ const RECIPES: Readonly<Record<string, Readonly<Record<string, Recipe>>>> = {
       restore: restoreSetting,
     },
   },
+  // C-006 TR3: each call records a run of its own — the first starts a goal, the second (that goal
+  // still going) is recorded skipped `overlap`.
+  run_trigger_now: {
+    'an active Trigger': {
+      first: expect.objectContaining({ cause: 'manual', outcome: 'started' }),
+      setUp: async (ctx) => {
+        GOAL_WORKSPACES.add(ctx.seed.workspaceId);
+        return { triggerId: await scheduledTask(ctx) };
+      },
+      restore: restoreSetting,
+    },
+  },
   propose_goal: {
     // The same proposal from the same session, while it is still proposed, is the run it proposed
     // (R-54) — in the console the person is the session, so a double submit is one run.
@@ -3659,6 +3671,7 @@ const RECIPES_ONLY: ReadonlySet<string> = new Set([
   'resume_trigger',
   'release_trigger_hold',
   'delete_trigger',
+  'run_trigger_now',
   'assert_fact',
   'supersede_fact',
   'invalidate_fact',

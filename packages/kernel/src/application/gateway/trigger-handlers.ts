@@ -26,6 +26,7 @@ import {
   previewTriggerSchedule,
   releaseTriggerHold,
   resumeTrigger,
+  runTriggerNow,
   updateTrigger,
 } from '../../application/trigger/index.js';
 import type {
@@ -48,7 +49,8 @@ import { readModelCatalogIds } from './models-catalog-handler.js';
  *
  * Each change is pushed (`trigger.updated`) to the Trigger's creator once it has committed — a push
  * for a change that then rolled back would announce something no read can find; one that changed
- * nothing is not pushed. The AuditRecord of each call is `dispatch.ts`'s; `application/trigger`
+ * nothing is not pushed. TR3: a run by hand (`run_trigger_now`) is pushed the same way
+ * (`trigger.run`). The AuditRecord of each call is `dispatch.ts`'s; `application/trigger`
  * writes the change's own (`trigger.<change>`).
  */
 
@@ -238,4 +240,26 @@ export const deleteTriggerHandler: CapabilityHandler = async (client, workspaceI
   const { triggerId } = params as { triggerId: string };
   const actor = triggerActor('delete_trigger', ctx);
   return answered(await deleteTrigger(client, workspaceId, { actor, triggerId }));
+};
+
+// -------------------------------------------------------------------------------------------
+// run_trigger_now (C-006 TR3)
+// -------------------------------------------------------------------------------------------
+
+/** A run by hand (`application/trigger/fire.ts`): answers the run recorded, and pushes it to the
+ *  creator — who is the caller — once it has committed. The goal it started is the Trigger's
+ *  (its audit rows `acting_through = 'trigger'`); this call's own row is the person's. */
+export const runTriggerNowHandler: CapabilityHandler = async (client, workspaceId, params, ctx) => {
+  const { triggerId } = params as { triggerId: string };
+  const actor = triggerActor('run_trigger_now', ctx);
+  const run = await runTriggerNow(client, workspaceId, { actor, triggerId, modelCatalog });
+  return {
+    result: run,
+    resourceType: 'trigger',
+    resourceId: run.triggerId,
+    afterCommit: async () => {
+      publishPrincipalPushEvent(actor.principalId, { type: 'trigger.run', run });
+      return run;
+    },
+  };
 };

@@ -1144,6 +1144,7 @@ describe.runIf(DATABASE_URL !== undefined)(
               previous: from,
               tokenCap: null,
               durationCapSec: 60,
+              readOnly: false,
             }),
           );
         const changed = await attempt({ tokenBudget: 3000 }, previous);
