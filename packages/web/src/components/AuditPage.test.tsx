@@ -462,6 +462,7 @@ describe('AuditPage entry points', () => {
       '服务账号',
       '成员的 MCP 会话',
       '平台后台任务',
+      '定时任务',
     ]);
     fireEvent.change(select, { target: { value: 'entry_agent' } });
     fireEvent.click(within(form).getByRole('button', { name: '应用' }));
