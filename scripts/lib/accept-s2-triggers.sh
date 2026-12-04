@@ -1,0 +1,212 @@
+# scripts/lib/accept-s2-triggers.sh — S11 C-006 TR3 (docs/console-backend-followup-design-2026-12-03.md
+# §5.14 last row, §7.2): a scheduled task (Trigger) whose time comes while the stack runs. Run by
+# scripts/accept_s2.sh in its fake-provider path (`trigger_scenario_step`, before the goal
+# scenarios) and cleaned up by its cleanup_step (`trigger_cleanup`). Sourced by accept_s2.sh after
+# accept-s2-admin-agent.sh, whose administrator it may share; POSIX sh, same conventions
+# (pass/fail, cap, parse_kv, run_driver, no temp file, no jq).
+#
+# What it proves on the stack as deployed — what the kernel's integration tests
+# (application/trigger/*.integration.test.ts, on a real database) cannot: the composition root
+# really starts the timer, and a run it starts goes through the goal advancer, a Worker Task and
+# the platform's acceptance check to its end with nobody calling anything in between.
+#   - alice (owner) proposes and publishes a Procedure — one ops-runner step that reports
+#     (fake-llm's goal_step) and a verify step whose check the platform makes on the http gate
+#     (stock.get shows NXT). The accept stack has no Procedure of its own;
+#   - she makes a read-only Trigger from it, its schedule `once`, 45 s ahead on the database's
+#     clock (the one the timer compares with): active at once, revision 1, that time next;
+#   - the timer takes it up on its own: one run, cause `schedule` (not a catch-up), at most 60 s
+#     after its time (a 15 s tick), started, naming the GoalRun it made; the Trigger then reads
+#     `ended`;
+#   - that goal names this Trigger and run (fromTrigger), is alice's, and completes achieved,
+#     verified by its check, one Task for its one step; its milestones land in the Trigger's own
+#     conversation;
+#   - the rows written for the run are the Trigger's: acting_through `trigger`, alice the actor,
+#     the run named in the payload (I-T9).
+# What a run does when it cannot start, is skipped or fails, and the platform's pause, are the
+# integration tests' (fire.integration.test.ts, trigger-service.integration.test.ts).
+#
+# The switch: scheduled tasks are off for the whole platform until an administrator turns them on
+# (platform settings, triggersEnabled). On, the scenario runs and leaves it on. Off, it runs only
+# with ACCEPT_TRIGGERS=1 (scripts/staging-rehearsal.sh sets it): the run's platform administrator
+# (the admin agent scenarios', or one made here the same way, platform_admin_login) turns them on,
+# and trigger_cleanup turns them off again. Otherwise nothing here creates anything and one
+# `NOTE triggers …` line says so (a NOTE, not a SKIP: the run still ends in "S2 OK"). On the
+# production host ACCEPT_TRIGGERS stays unset unless the maintainer agrees on the spot
+# (docs/runbooks/host-accept-s2.md): for the scenario's minute, every active Trigger on the host
+# would fire too.
+#
+# Cleanup (trigger_cleanup, logged, never failed; with --keep too — the switch is the platform's,
+# not a fixture): a Trigger still active (its time never came) deleted, then the switch turned off
+# when this run turned it on. Its goal is in GOALS_STARTED, ended by cleanup_step like the goal
+# scenarios' if it is still live. The Procedure stays published in the run's workspace, as every
+# other row there does.
+
+TRIGGER_ID=""
+TRIGGER_SWITCHED_ON=0
+
+# 1 lets the scenario turn scheduled tasks on when they are off (header); otherwise a NOTE line.
+ACCEPT_TRIGGERS="${ACCEPT_TRIGGERS:-0}"
+
+# The platform's switch as stored: `t` when on; `f`, or nothing while the settings were never
+# written, when off.
+trigger_switch() {
+  psql_ws "select coalesce((settings->>'triggersEnabled')::boolean, false) from platform_settings where singleton"
+}
+
+# trigger_get <expr>: get_trigger as alice, <expr> evaluated against the parsed body (`d`).
+trigger_get() {
+  parse_kv "$(cap "$ALICE_KEY" get_trigger "{\"triggerId\":\"$TRIGGER_ID\"}" "$1")" EXTRACTED
+}
+
+# trigger_runs <expr>: list_trigger_runs as alice, <expr> evaluated against the parsed body (`d`).
+trigger_runs() {
+  parse_kv "$(cap "$ALICE_KEY" list_trigger_runs "{\"triggerId\":\"$TRIGGER_ID\"}" "$1")" EXTRACTED
+}
+
+# What a failed check prints about the Trigger: its state and every run.
+TRIGGER_EVIDENCE_EXPR="JSON.stringify({status: d.result.status, pauseReason: d.result.pauseReason, nextRunAt: d.result.nextRunAt, consecutiveFailures: d.result.consecutiveFailures, lastRun: d.result.lastRun})"
+TRIGGER_RUNS_EXPR="JSON.stringify(d.result.items.map((r) => [r.cause, r.outcome, r.skipReason, r.failure, r.scheduledFor, r.firedAt, r.goalRunId, r.goalStatus]))"
+
+trigger_fail() {
+  fail "$1" "$2 — trigger: $(trigger_get "$TRIGGER_EVIDENCE_EXPR") runs: $(trigger_runs "$TRIGGER_RUNS_EXPR")"
+}
+
+# Returns 1, after its NOTE line, when the scenario does not run (header).
+trigger_switch_on() {
+  if [ "$(trigger_switch)" = "t" ]; then
+    pass "trigger-switch" "the platform has scheduled tasks on already; the scenario leaves that as it is"
+    return 0
+  fi
+  if [ "$ACCEPT_TRIGGERS" != "1" ]; then
+    echo "NOTE triggers the scheduled task scenario not run: the platform has scheduled tasks off and ACCEPT_TRIGGERS is not 1 — it turns them on for its minute only when asked (docs/runbooks/host-accept-s2.md)"
+    return 1
+  fi
+  platform_admin_login trigger-switch
+  # Before the call: a call that went through but whose answer was lost is turned off again too.
+  TRIGGER_SWITCHED_ON=1
+  out=$(cap "$(admin_cred)" update_platform_settings '{"triggersEnabled":true}' 'String(d.result.triggersEnabled)')
+  status=$(parse_kv "$out" HTTP_STATUS)
+  [ "$status" = "200" ] || fail "trigger-switch" "update_platform_settings(triggersEnabled true) HTTP $status: $(parse_kv "$out" BODY)"
+  [ "$(parse_kv "$out" EXTRACTED)" = "true" ] || fail "trigger-switch" "update_platform_settings answered triggersEnabled '$(parse_kv "$out" EXTRACTED)', expected true"
+  [ "$(trigger_switch)" = "t" ] || fail "trigger-switch" "the stored settings read triggersEnabled '$(trigger_switch)' after the call, expected t"
+  pass "trigger-switch" "administrator $ADMIN_USER_ID turned scheduled tasks on for this run (ACCEPT_TRIGGERS=1); cleanup turns them off again"
+}
+
+# trigger_procedure <nonce>: alice proposes and publishes the Procedure the Trigger starts. Sets
+# TRIGGER_PROCEDURE_ID.
+trigger_procedure() {
+  check=$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')
+  procedure="{\"name\":\"accept-s2-trigger-$1\",\"description\":\"accept_s2 scheduled task $1: one ops-runner step reports; the platform reads the test stock API.\",\"steps\":[{\"kind\":\"worker\",\"definitionId\":\"$OPS_RUNNER_ID\",\"version\":$OPS_RUNNER_VERSION,\"key\":\"report\",\"input\":\"ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=trigger-$1 STEP=report\"},{\"kind\":\"verify\",\"description\":\"the test stock API shows NXT\",\"check\":$check}]}"
+  out=$(cap "$ALICE_KEY" propose_procedure "{\"procedure\":$procedure}" "[d.result.id, d.result.version, d.result.status, d.result.draftDigest].join(',')")
+  status=$(parse_kv "$out" HTTP_STATUS)
+  [ "$status" = "200" ] || fail "trigger-procedure" "propose_procedure HTTP $status: $(parse_kv "$out" BODY)"
+  proposed=$(parse_kv "$out" EXTRACTED)
+  TRIGGER_PROCEDURE_ID=$(printf '%s' "$proposed" | cut -d, -f1)
+  digest=$(printf '%s' "$proposed" | cut -d, -f4)
+  [ "$(printf '%s' "$proposed" | cut -d, -f2,3)" = "1,draft" ] && [ -n "$digest" ] \
+    || fail "trigger-procedure" "propose_procedure answered '$proposed', expected a new draft, version 1, with its digest"
+  out=$(cap "$ALICE_KEY" publish_procedure "{\"procedureId\":\"$TRIGGER_PROCEDURE_ID\",\"version\":1,\"draftDigest\":\"$digest\"}" "[d.result.status, d.result.version].join(',')")
+  status=$(parse_kv "$out" HTTP_STATUS)
+  [ "$status" = "200" ] || fail "trigger-procedure" "publish_procedure HTTP $status: $(parse_kv "$out" BODY)"
+  [ "$(parse_kv "$out" EXTRACTED)" = "published,1" ] || fail "trigger-procedure" "publish_procedure answered '$(parse_kv "$out" EXTRACTED)', expected published,1"
+  pass "trigger-procedure" "alice proposed and published Procedure $TRIGGER_PROCEDURE_ID (accept-s2-trigger-$1, version 1): one ops-runner step reporting, its check on stock.get"
+}
+
+trigger_scenario_step() {
+  trigger_switch_on || return 0
+  n=$(real_token)
+  trigger_procedure "$n"
+
+  # The time, on the database's clock: the timer's claim compares next_run_at with its now().
+  at=$(psql_ws "select to_char(date_trunc('second', now() + interval '45 seconds') at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
+  [ -n "$at" ] || fail "trigger-created" "could not read the database's clock"
+  out=$(cap "$ALICE_KEY" create_trigger "{\"name\":\"accept-s2 scheduled task $n\",\"schedule\":{\"kind\":\"once\",\"at\":\"$at\",\"timezone\":\"UTC\"},\"action\":{\"kind\":\"procedure\",\"procedureId\":\"$TRIGGER_PROCEDURE_ID\"},\"readOnly\":true,\"budget\":$GOAL_BUDGET}" "[d.result.id, d.result.status, d.result.revision, Date.parse(d.result.nextRunAt) === Date.parse('$at'), d.result.readOnly, d.result.action.version, d.result.chatId || ''].join(',')")
+  status=$(parse_kv "$out" HTTP_STATUS)
+  [ "$status" = "200" ] || fail "trigger-created" "create_trigger HTTP $status: $(parse_kv "$out" BODY)"
+  made=$(parse_kv "$out" EXTRACTED)
+  TRIGGER_ID=${made%%,*}
+  trigger_chat=${made##*,}
+  [ "$(printf '%s' "$made" | cut -d, -f2-6)" = "active,1,true,true,1" ] && [ -n "$trigger_chat" ] \
+    || trigger_fail "trigger-created" "create_trigger answered '$made', expected active, revision 1, next at $at, read-only, the Procedure's version 1 pinned, and its own conversation"
+  pass "trigger-created" "alice made Trigger $TRIGGER_ID from it, read-only, once at $at (UTC): active, revision 1, version 1 pinned, its own conversation $trigger_chat"
+
+  # Nobody calls anything from here on: the timer takes it up (a 15 s tick), the advancer runs it.
+  # 45 s to its time, 60 s for the timer to be late, a margin.
+  runs_expr="d.result.items.map((r) => [r.cause, r.outcome, r.revision, Date.parse(r.scheduledFor) === Date.parse('$at'), Date.parse(r.firedAt) - Date.parse(r.scheduledFor), r.goalRunId || ''].join(':')).join(',')"
+  deadline=$(($(date +%s) + 150))
+  while :; do
+    runs=$(trigger_runs "$runs_expr")
+    [ -z "$runs" ] || break
+    [ "$(date +%s)" -lt "$deadline" ] || trigger_fail "trigger-fired" "no run of Trigger $TRIGGER_ID within 150 s of making it (its time $at)"
+    sleep 3
+  done
+  case "$runs" in
+    schedule:started:1:true:*:*) : ;;
+    *) trigger_fail "trigger-fired" "Trigger $TRIGGER_ID's runs read '$runs', expected one, cause schedule, started under revision 1 at $at" ;;
+  esac
+  late=$(printf '%s' "$runs" | cut -d: -f5)
+  TRIGGER_GOAL_ID=$(printf '%s' "$runs" | cut -d: -f6)
+  [ "$late" -ge 0 ] 2>/dev/null && [ "$late" -le 60000 ] || trigger_fail "trigger-fired" "the run was taken up ${late} ms after its time, expected within 60 s (a 15 s tick)"
+  [ -n "$TRIGGER_GOAL_ID" ] || trigger_fail "trigger-fired" "the run started no GoalRun it names"
+  GOALS_STARTED="$GOALS_STARTED $TRIGGER_GOAL_ID"
+  ended=$(trigger_get "[d.result.status, d.result.nextRunAt, d.result.consecutiveFailures, d.result.lastRun ? d.result.lastRun.goalRunId : ''].join(',')")
+  [ "$ended" = "ended,,0,$TRIGGER_GOAL_ID" ] || trigger_fail "trigger-fired" "after its one time Trigger $TRIGGER_ID reads '$ended', expected ended, no next time, no failures, its last run naming goal $TRIGGER_GOAL_ID"
+  pass "trigger-fired" "the timer took Trigger $TRIGGER_ID up ${late} ms after its time on its own: one run, cause schedule, started goal $TRIGGER_GOAL_ID; the Trigger then ended"
+
+  from=$(goal_get "$TRIGGER_GOAL_ID" "[d.result.fromTrigger ? d.result.fromTrigger.triggerId : 'none', d.result.onBehalfOf, d.result.turnId || '', d.result.currentRevision].join(',')")
+  [ "$from" = "$TRIGGER_ID,$ALICE_PRINCIPAL_ID,,1" ] || goal_fail "trigger-goal" "$TRIGGER_GOAL_ID" "goal $TRIGGER_GOAL_ID reads '$from', expected fromTrigger $TRIGGER_ID, on alice's behalf ($ALICE_PRINCIPAL_ID), no Turn, revision 1 confirmed"
+  goal_wait "$TRIGGER_GOAL_ID" 360 "$GOAL_END_EXPR" 'completed,*' 'paused,*' 'cancelled,*' 'failed,*' \
+    || goal_fail "trigger-goal" "$TRIGGER_GOAL_ID" "goal $TRIGGER_GOAL_ID did not settle within 360s (last '$GOAL_WAIT_VALUE')"
+  [ "$GOAL_WAIT_VALUE" = "completed,achieved,verified_by_check," ] || goal_fail "trigger-goal" "$TRIGGER_GOAL_ID" "goal $TRIGGER_GOAL_ID ended '$GOAL_WAIT_VALUE', expected completed,achieved,verified_by_check"
+  steps=$(goal_get "$TRIGGER_GOAL_ID" "d.result.steps.map((s) => s.stepKey + ':' + s.status + ':' + s.attempts.length).join(',')")
+  tasks=$(goal_tasks "$TRIGGER_GOAL_ID")
+  [ "$steps|$tasks" = "report:succeeded:1|1" ] || goal_fail "trigger-goal" "$TRIGGER_GOAL_ID" "the steps read '$steps' with $tasks Task row(s), expected report succeeded on its first attempt, one Task"
+  pass "trigger-goal" "goal $TRIGGER_GOAL_ID, started by Trigger $TRIGGER_ID for alice, completed(achieved, verified_by_check) on its own: one step, one Task"
+
+  # Its milestones in the Trigger's own conversation (§5.8 结果去向): through the outbox, in no
+  # promised order (as S1's), polled until all four are there or 60 s are up.
+  lines=""
+  attempt=0
+  while [ "$attempt" -lt 60 ]; do
+    lines=$(psql_ws "select coalesce(string_agg(content->>'change', ',' order by content->>'change'), '') from chat_messages where workspace_id='$WORKSPACE_ID' and chat_id='$trigger_chat' and role='system' and content->>'kind'='system.goal_update' and content->>'goalRunId'='$TRIGGER_GOAL_ID'")
+    [ "$lines" = "complete,confirm,propose,verify" ] && break
+    attempt=$((attempt + 1))
+    sleep 1
+  done
+  [ "$lines" = "complete,confirm,propose,verify" ] || goal_fail "trigger-conversation" "$TRIGGER_GOAL_ID" "the Trigger's conversation $trigger_chat holds goal $TRIGGER_GOAL_ID's milestones '$lines' (sorted) after 60s, expected complete,confirm,propose,verify, each once"
+  run_settled=$(trigger_runs "d.result.items.map((r) => r.goalStatus).join(',')")
+  [ "$run_settled" = "completed" ] || trigger_fail "trigger-conversation" "the run reads its goal '$run_settled', expected completed"
+  pass "trigger-conversation" "the Trigger's conversation $trigger_chat shows the goal's milestones (proposed, confirmed, checking, completed); its run reads the goal completed"
+
+  # I-T9: what was written for the run is the Trigger's — alice the actor, through the Trigger,
+  # the run in the payload — never a session's.
+  run_id=$(trigger_runs "d.result.items[0].id")
+  rows=$(psql_ws "select coalesce(string_agg(distinct action, ',' order by action), '') from audit_records where workspace_id='$WORKSPACE_ID' and acting_through='trigger' and payload->'fromTrigger'->>'triggerRunId'='$run_id'")
+  strays=$(psql_ws "select count(*) from audit_records where workspace_id='$WORKSPACE_ID' and acting_through='trigger' and payload->'fromTrigger'->>'triggerRunId'='$run_id' and (actor_principal_id is distinct from '$ALICE_PRINCIPAL_ID' or acting_session_id is not null)")
+  case ",$rows," in
+    *,plan_revision.accept,*) : ;;
+    *) trigger_fail "trigger-audit" "the audit rows written through Trigger $TRIGGER_ID for run $run_id read '$rows', expected the goal's confirmation (plan_revision.accept) among them" ;;
+  esac
+  [ "$strays" = "0" ] || trigger_fail "trigger-audit" "$strays audit row(s) written through Trigger $TRIGGER_ID for run $run_id name another actor than alice or a session"
+  pass "trigger-audit" "the rows written for run $run_id ($rows) are the Trigger's: acting_through trigger, alice the actor, no session"
+}
+
+# Logged, never failed (header). Before admin_agent_cleanup: turning the switch off is the
+# administrator's call, and that cleanup demotes it.
+trigger_cleanup() {
+  if [ -n "$TRIGGER_ID" ]; then
+    state=$(trigger_get "d.result.status")
+    if [ "$state" = "active" ] || [ "$state" = "paused" ]; then
+      out=$(cap "$ALICE_KEY" delete_trigger "{\"triggerId\":\"$TRIGGER_ID\"}" "d.result.status")
+      echo "cleanup: Trigger $TRIGGER_ID was $state — delete_trigger HTTP $(parse_kv "$out" HTTP_STATUS), now '$(parse_kv "$out" EXTRACTED)'"
+    fi
+  fi
+  [ "$TRIGGER_SWITCHED_ON" = "1" ] || return 0
+  if [ -z "$ADMIN_SESSION" ]; then
+    echo "cleanup: scheduled tasks were turned on for this run but no administrator session is left to turn them off — turn them off on 平台 · 设置"
+    return 0
+  fi
+  out=$(cap "$(admin_cred)" update_platform_settings '{"triggersEnabled":false}' 'String(d.result.triggersEnabled)')
+  echo "cleanup: update_platform_settings(triggersEnabled false) HTTP $(parse_kv "$out" HTTP_STATUS), now '$(parse_kv "$out" EXTRACTED)'"
+  TRIGGER_SWITCHED_ON=0
+}
