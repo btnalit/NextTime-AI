@@ -139,11 +139,14 @@ export function gateSourceCheck(drift, baseRef) {
  * `isBaseMerge` for verdictCovers, given `compare(a, b)` (GitHub's compare of a...b) and the base
  * branch: a commit with two parents whose second is on the base, that changes only what the
  * second brought in, and whose result differs from the second only in files the branch itself
- * changed (bringsOnly both ways). The second half catches a merge that takes the branch's side
- * (`-s ours`, or "mine" for every conflict): it changes no file, so the first half passes it, yet
- * squashing the pull request would then revert what the base brought (legacy 1013). A stack's
+ * changed (bringsOnly both ways). The second half catches a merge that drops what the base brought
+ * in files the branch never touched (`-s ours`): it changes no file, so the first half passes it,
+ * yet squashing the pull request would then revert the base's work (legacy 1013). A stack's
  * recorded merge of a squashed lower layer still passes: the base differs from it only in the
- * upper layer's own files. Shared with the patrol's audit of merged PRs (loop-health).
+ * upper layer's own files. Not seen, by either half: how a conflict was resolved. A conflicted file
+ * is one the branch changed too, so keeping the branch's side of it passes; dev-loop §3 has the
+ * seats re-verdict a merge that resolved conflicts. Shared with the patrol's audit of merged PRs
+ * (loop-health).
  */
 export function baseMergeTester(compare, baseRef) {
   return (c) => {
