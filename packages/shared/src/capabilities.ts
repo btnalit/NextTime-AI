@@ -6128,9 +6128,9 @@ const notificationCapabilities = [
     description:
       'List your own notifications in this workspace, newest first, optionally only unread ones ' +
       'or only some kinds; keyset-paginated (limit, cursor → nextCursor). Each names what ' +
-      'happened (kind), the resource it is about (subject: an ActionRequest, a Task, a GoalRun or ' +
-      'the workspace) and a few closed values (data); never free text. `unread` counts all your ' +
-      'unread notifications, whatever the filters.',
+      'happened (kind), the resource it is about (subject: an ActionRequest, a Task, a GoalRun, ' +
+      'the workspace or a Trigger) and a few closed values (data); never free text. `unread` counts ' +
+      'all your unread notifications, whatever the filters.',
   },
   {
     name: 'mark_notifications_read',

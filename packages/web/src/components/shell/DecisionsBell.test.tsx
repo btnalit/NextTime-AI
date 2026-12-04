@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import type { NotificationWire } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Decisions, DecisionsProvider } from '../../hooks/useDecisions.js';
+import { type Notifications, NotificationsProvider } from '../../hooks/useNotifications.js';
 import type { DecisionItem } from '../../lib/decisions.js';
 import { BELL_ROWS, DecisionsBell } from './DecisionsBell.js';
 
@@ -31,12 +33,43 @@ function decisions(over: Partial<Decisions> = {}): Decisions {
   };
 }
 
-function renderBell(value: Decisions) {
+function renderBell(value: Decisions, notes?: Notifications) {
   return render(
     <DecisionsProvider value={value}>
-      <DecisionsBell />
+      {notes ? (
+        <NotificationsProvider value={notes}>
+          <DecisionsBell />
+        </NotificationsProvider>
+      ) : (
+        <DecisionsBell />
+      )}
     </DecisionsProvider>,
   );
+}
+
+function note(id: string, over: Partial<NotificationWire> = {}): NotificationWire {
+  return {
+    id,
+    createdAt: '2026-12-04T08:00:00.000Z',
+    readAt: null,
+    kind: 'goal_failed',
+    subject: { type: 'goal_run', id: `goal-${id}` },
+    data: {},
+    ...over,
+  } as NotificationWire;
+}
+
+function notifications(over: Partial<Notifications> = {}): Notifications {
+  const items = over.items ?? [];
+  return {
+    items,
+    unread: items.filter((n) => n.readAt === null).length,
+    ready: true,
+    applies: true,
+    markRead: vi.fn(),
+    markAllRead: vi.fn(),
+    ...over,
+  };
 }
 
 function openBell() {
@@ -126,5 +159,110 @@ describe('DecisionsBell', () => {
     renderBell(decisions({ items: [], actionCount: null }));
     const links = within(openBell()).getAllByRole('link');
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['#/work/goals']);
+  });
+});
+
+describe('DecisionsBell — 通知 (CB7)', () => {
+  it('keeps 「等你决定」 as the count, adds a dot and the unread number to its name, and opens there while something waits', () => {
+    renderBell(
+      decisions({ items: [row(1)] }),
+      notifications({ items: [note('n-1'), note('n-2')] }),
+    );
+    const bell = screen.getByRole('button', { name: /^等你决定：1 件，2 条未读通知$/ });
+    expect(bell.querySelector('.decisions-bell-count')?.textContent).toBe('1');
+    expect(within(bell).getByTestId('notifications-dot')).toBeTruthy();
+    const popover = openBell();
+    expect(
+      within(popover)
+        .getByRole('tab', { name: /等你决定/ })
+        .getAttribute('aria-selected'),
+    ).toBe('true');
+    expect(within(popover).getAllByTestId('decision-row')).toHaveLength(1);
+    fireEvent.click(within(popover).getByTestId('bell-tab-notifications'));
+    expect(within(popover).getAllByTestId('notification-row')).toHaveLength(2);
+    expect(within(popover).queryByTestId('decision-row')).toBeNull();
+  });
+
+  it('opens on 通知 when nothing waits and something is unread', () => {
+    renderBell(decisions({ items: [] }), notifications({ items: [note('n-1')] }));
+    const popover = openBell();
+    expect(within(popover).getByRole('tab', { name: /通知/ }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    const [only] = within(popover).getAllByTestId('notification-row');
+    expect(only?.textContent).toMatch(/你的目标失败了/);
+    expect(within(only as HTMLElement).getByTestId('notification-unread')).toBeTruthy();
+  });
+
+  it('opening a row marks it read and closes the popover; a read row is not marked again', () => {
+    const notes = notifications({
+      items: [note('n-1'), note('n-2', { readAt: '2026-12-04T09:00:00.000Z' })],
+    });
+    renderBell(decisions({ items: [] }), notes);
+    let popover = openBell();
+    const [first, second] = within(popover).getAllByTestId('notification-row');
+    expect(within(second as HTMLElement).queryByTestId('notification-unread')).toBeNull();
+    const link = within(first as HTMLElement).getByRole('link');
+    expect(link.getAttribute('href')).toBe('#/work/goals/goal-n-1');
+    fireEvent.click(link);
+    expect(notes.markRead).toHaveBeenCalledWith(['n-1']);
+    expect(screen.queryByTestId('decisions-popover')).toBeNull();
+    popover = openBell();
+    fireEvent.click(within(popover).getByTestId('bell-tab-notifications'));
+    const [, readRow] = within(popover).getAllByTestId('notification-row');
+    fireEvent.click(within(readRow as HTMLElement).getByRole('link'));
+    expect(notes.markRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('a scheduled task’s notification stays as text until its page exists', () => {
+    renderBell(
+      decisions({ items: [] }),
+      notifications({
+        items: [
+          note('n-1', {
+            kind: 'trigger_run_skipped',
+            subject: { type: 'trigger', id: 'tr-1' },
+            data: { skipReason: 'budget' },
+          } as Partial<NotificationWire>),
+        ],
+      }),
+    );
+    const [only] = within(openBell()).getAllByTestId('notification-row');
+    expect(within(only as HTMLElement).queryByRole('link')).toBeNull();
+    expect(only?.textContent).toMatch(/定时任务这次没有运行：工作区今天的花费已到日成本上限/);
+  });
+
+  it('全部标为已读 marks them all; it is not there when nothing is unread', () => {
+    const notes = notifications({ items: [note('n-1')] });
+    renderBell(decisions({ items: [] }), notes);
+    fireEvent.click(within(openBell()).getByTestId('notifications-mark-all'));
+    expect(notes.markAllRead).toHaveBeenCalledTimes(1);
+    cleanup();
+    renderBell(
+      decisions({ items: [] }),
+      notifications({ items: [note('n-1', { readAt: '2026-12-04T09:00:00.000Z' })] }),
+    );
+    const bell = screen.getByRole('button', { name: '等你决定' });
+    expect(within(bell).queryByTestId('notifications-dot')).toBeNull();
+    fireEvent.click(bell);
+    const popover = screen.getByTestId('decisions-popover');
+    fireEvent.click(within(popover).getByTestId('bell-tab-notifications'));
+    expect(within(popover).queryByTestId('notifications-mark-all')).toBeNull();
+  });
+
+  it('says so when there are none yet', () => {
+    renderBell(decisions({ items: [] }), notifications({ items: [] }));
+    const popover = openBell();
+    fireEvent.click(within(popover).getByTestId('bell-tab-notifications'));
+    expect(within(popover).getByTestId('notifications-empty').textContent).toMatch(/还没有通知/);
+  });
+
+  it('for a reader who can decide nothing but has notifications, the bell is 通知 alone', () => {
+    renderBell(decisions({ applies: false }), notifications({ items: [note('n-1')] }));
+    const bell = screen.getByRole('button', { name: '通知：1 条未读通知' });
+    expect(bell.querySelector('.decisions-bell-count')).toBeNull();
+    const popover = openBell();
+    expect(within(popover).queryByRole('tablist')).toBeNull();
+    expect(within(popover).getAllByTestId('notification-row')).toHaveLength(1);
   });
 });

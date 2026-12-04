@@ -1,0 +1,184 @@
+import type {
+  NotificationWire,
+  TaskFailureCategory,
+  TriggerPauseReason,
+  TriggerRunFailure,
+  TriggerRunSkipReason,
+} from '@nexttime/shared';
+import { goalPauseReasonLabel } from './goals.js';
+import type { Translate } from './i18n.js';
+import { hrefs } from './router.js';
+
+/**
+ * lib/notifications (CB7, C-007): one of the reader's notifications in words, and where it opens.
+ *
+ * A notification carries no text of its own (I-N3: `kind`, a subject id and a few closed values),
+ * so every line here is the console's own wording of `kind` and `data`. Each line says what
+ * happened to something of the reader's — their action request, their task, their goal, their
+ * scheduled task — or to the workspace whose budget they own; the subject page says the rest.
+ */
+
+/** How many the bell reads; the newest first. */
+export const NOTIFICATIONS_SHOWN = 20;
+
+/** What a notification is about, for its mark in the list. */
+export type NotificationSubjectKind = NotificationWire['subject']['type'];
+
+// Shorter than `taskFailureCategoryLabel` (a Skill's failure groups explain `platform` in full):
+// one line in a popover says which kind of failure, the Task page says the rest.
+const TASK_FAILURE: Readonly<Record<TaskFailureCategory, readonly [string, string]>> = {
+  no_result: ['没有交回结果', 'no result handed back'],
+  worker_error: ['Worker 运行出错', 'the Worker’s run failed'],
+  limit_reached: ['超出时长或 token 预算', 'ran past its duration or token budget'],
+  platform: ['平台原因', 'a platform-side reason'],
+  other: ['其他原因', 'another reason'],
+};
+
+// Every pause the platform makes notifies the creator; `requested` (a person's own pause) never
+// does (`TriggerAutoPausedNotificationWireSchema`), so its line is only a fallback.
+const TRIGGER_PAUSED: Readonly<Record<TriggerPauseReason, readonly [string, string]>> = {
+  requested: ['定时任务已暂停', 'A scheduled task was paused'],
+  consecutive_failures: [
+    '定时任务连续失败，平台已暂停它',
+    'A scheduled task failed too many times in a row; the platform paused it',
+  ],
+  owner_authority_lost: [
+    '你已不能运行这个定时任务，平台已暂停它',
+    'You can no longer run a scheduled task; the platform paused it',
+  ],
+  procedure_unpublished: [
+    '定时任务用的版本已下架，平台已暂停它',
+    'The version a scheduled task uses was withdrawn; the platform paused it',
+  ],
+  platform_hold: [
+    '平台关闭了定时任务，它已暂停',
+    'The platform turned scheduled tasks off; it is paused',
+  ],
+};
+
+const TRIGGER_SKIPPED: Readonly<Record<TriggerRunSkipReason, readonly [string, string]>> = {
+  paused: ['它已暂停', 'it is paused'],
+  owner_ineligible: ['你现在不能运行它', 'you cannot run it now'],
+  target_unpublished: ['它用的版本已下架', 'the version it uses was withdrawn'],
+  overlap: ['上一次还没结束', 'its last run has not finished'],
+  daily_cap_unset: ['工作区没有设日成本上限', 'the workspace has no daily cost cap'],
+  budget: ['工作区今天的花费已到日成本上限', 'the workspace reached its daily cost cap'],
+  agents_paused: ['你的智能体被评测封存暂停了', 'your agents are paused by an evaluation hold'],
+  missed: ['错过了这个时间', 'that time was missed'],
+};
+
+const TRIGGER_FAILED: Readonly<Record<TriggerRunFailure, readonly [string, string]>> = {
+  plan_refused: ['计划没有通过核对', 'its plan was refused'],
+  internal_error: ['平台内部出错', 'the platform hit an internal error'],
+};
+
+function pick(pair: readonly [string, string], t: Translate): string {
+  return t(pair[0], pair[1]);
+}
+
+/** One line for the notification — what happened, in the reader's words. */
+export function notificationLine(notification: NotificationWire, t: Translate): string {
+  switch (notification.kind) {
+    case 'action_request_pending':
+      return t('有一个动作请求等你审批', 'An action request is waiting for your approval');
+    case 'action_request_decided':
+      switch (notification.data.status) {
+        case 'approved':
+          return t('你发起的动作请求已批准', 'Your action request was approved');
+        case 'rejected':
+          return t('你发起的动作请求被拒绝了', 'Your action request was rejected');
+        case 'expired':
+          return t('你发起的动作请求没人处理，已过期', 'Your action request expired undecided');
+      }
+      break;
+    case 'task_failed': {
+      const reason = pick(TASK_FAILURE[notification.data.failureCategory], t);
+      return t(`你的任务失败了：${reason}`, `Your task failed: ${reason}`);
+    }
+    case 'goal_completed':
+      return notification.data.outcome === 'achieved'
+        ? t('你的目标完成了，已达成', 'Your goal finished and was achieved')
+        : t('你的目标结束了，没有达成', 'Your goal finished without being achieved');
+    case 'goal_failed':
+      return t('你的目标失败了', 'Your goal failed');
+    case 'goal_paused': {
+      if (notification.data.held) {
+        return t(
+          '所有者暂停了你的目标，要由所有者解除',
+          'A workspace owner paused your goal; only an owner can lift it',
+        );
+      }
+      const reason = goalPauseReasonLabel(notification.data.pauseReason, t);
+      return t(`你的目标暂停了：${reason}`, `Your goal paused: ${reason}`);
+    }
+    case 'budget_warning': {
+      const { budget, percent } = notification.data;
+      const shown = Math.round(percent);
+      return budget === 'workspace_daily_cost'
+        ? t(
+            `工作区今天的日成本上限已用 ${shown}%`,
+            `The workspace has used ${shown}% of today’s cost cap`,
+          )
+        : t(
+            `工作区今天的 token 预算已用 ${shown}%`,
+            `The workspace has used ${shown}% of today’s token budget`,
+          );
+    }
+    case 'trigger_auto_paused':
+      return pick(TRIGGER_PAUSED[notification.data.pauseReason], t);
+    case 'trigger_run_skipped': {
+      const reason = pick(TRIGGER_SKIPPED[notification.data.skipReason], t);
+      return t(`定时任务这次没有运行：${reason}`, `A scheduled run did not start: ${reason}`);
+    }
+    case 'trigger_run_failed': {
+      const reason = pick(TRIGGER_FAILED[notification.data.failure], t);
+      return t(`定时任务这次没能发起：${reason}`, `A scheduled run could not start: ${reason}`);
+    }
+  }
+  return t('有一条新通知', 'A new notification');
+}
+
+/** What kind of thing it is about, in a word or two (the row's second line). */
+export function notificationSubjectLabel(notification: NotificationWire, t: Translate): string {
+  switch (notification.subject.type) {
+    case 'action_request':
+      return t('动作请求', 'Action request');
+    case 'task':
+      return t('任务', 'Task');
+    case 'goal_run':
+      return t('目标', 'Goal');
+    case 'workspace':
+      return t('模型与配额', 'Models & quotas');
+    case 'trigger':
+      return t('定时任务', 'Scheduled task');
+  }
+}
+
+/**
+ * Where the notification opens: the page of what it is about, when the reader may open it
+ * (`canOpen`, `hooks/useCanOpen` — the route table: an action request's page is the approvals
+ * queue, which a member cannot open). `null` where they may not, or where the console has no page
+ * for it yet — a scheduled task's page comes with TR2b, so its notifications stay as text until then.
+ */
+export function notificationHref(
+  notification: NotificationWire,
+  canOpen: (href: string) => boolean | null,
+): string | null {
+  const href = subjectHref(notification);
+  return href !== null && canOpen(href) !== false ? href : null;
+}
+
+function subjectHref(notification: NotificationWire): string | null {
+  switch (notification.subject.type) {
+    case 'action_request':
+      return hrefs.approval(notification.subject.id);
+    case 'task':
+      return hrefs.task(notification.subject.id);
+    case 'goal_run':
+      return hrefs.goal(notification.subject.id);
+    case 'workspace':
+      return hrefs.models();
+    case 'trigger':
+      return null;
+  }
+}

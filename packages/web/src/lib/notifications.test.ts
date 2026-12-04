@@ -1,0 +1,169 @@
+import {
+  NOTIFICATION_KIND_VALUES,
+  type NotificationWire,
+  NotificationWireSchema,
+  TRIGGER_PAUSE_REASON_VALUES,
+  TRIGGER_RUN_FAILURE_VALUES,
+  TRIGGER_RUN_SKIP_REASON_VALUES,
+} from '@nexttime/shared';
+import { describe, expect, it } from 'vitest';
+import { ZH } from './format.js';
+import type { Translate } from './i18n.js';
+import { notificationHref, notificationLine, notificationSubjectLabel } from './notifications.js';
+
+const EN: Translate = (_zh, en) => en;
+
+const base = { id: 'n-1', createdAt: '2026-12-04T08:00:00.000Z', readAt: null } as const;
+
+/** One of each kind, parsed by the wire schema so a fixture cannot drift from the contract. */
+const SAMPLES: readonly NotificationWire[] = [
+  {
+    ...base,
+    kind: 'action_request_pending',
+    subject: { type: 'action_request', id: 'ar-1' },
+    data: {},
+  },
+  {
+    ...base,
+    kind: 'action_request_decided',
+    subject: { type: 'action_request', id: 'ar-2' },
+    data: { status: 'rejected' },
+  },
+  {
+    ...base,
+    kind: 'task_failed',
+    subject: { type: 'task', id: 'task-1' },
+    data: { failureCategory: 'limit_reached' },
+  },
+  {
+    ...base,
+    kind: 'goal_completed',
+    subject: { type: 'goal_run', id: 'goal-1' },
+    data: { outcome: 'not_achieved' },
+  },
+  { ...base, kind: 'goal_failed', subject: { type: 'goal_run', id: 'goal-2' }, data: {} },
+  {
+    ...base,
+    kind: 'goal_paused',
+    subject: { type: 'goal_run', id: 'goal-3' },
+    data: { pauseReason: 'budget_exhausted', held: false },
+  },
+  {
+    ...base,
+    kind: 'budget_warning',
+    subject: { type: 'workspace', id: 'ws-1' },
+    data: { budget: 'workspace_daily_cost', percent: 80 },
+  },
+  {
+    ...base,
+    kind: 'trigger_auto_paused',
+    subject: { type: 'trigger', id: 'tr-1' },
+    data: { pauseReason: 'consecutive_failures' },
+  },
+  {
+    ...base,
+    kind: 'trigger_run_skipped',
+    subject: { type: 'trigger', id: 'tr-1' },
+    data: { skipReason: 'overlap' },
+  },
+  {
+    ...base,
+    kind: 'trigger_run_failed',
+    subject: { type: 'trigger', id: 'tr-1' },
+    data: { failure: 'plan_refused' },
+  },
+].map((sample) => NotificationWireSchema.parse(sample));
+
+function sample<K extends NotificationWire['kind']>(
+  kind: K,
+): Extract<NotificationWire, { kind: K }> {
+  const found = SAMPLES.find((n) => n.kind === kind);
+  if (!found) throw new Error(`no sample for ${kind}`);
+  return found as Extract<NotificationWire, { kind: K }>;
+}
+
+describe('notificationLine', () => {
+  it('covers every kind, in both languages, without the fallback', () => {
+    expect(SAMPLES.map((n) => n.kind)).toEqual([...NOTIFICATION_KIND_VALUES]);
+    for (const n of SAMPLES) {
+      expect(notificationLine(n, ZH)).not.toBe('有一条新通知');
+      expect(notificationLine(n, EN)).not.toBe('A new notification');
+    }
+  });
+
+  it('says what happened to the reader’s own thing', () => {
+    expect(notificationLine(sample('action_request_pending'), ZH)).toBe('有一个动作请求等你审批');
+    expect(notificationLine(sample('action_request_decided'), ZH)).toBe('你发起的动作请求被拒绝了');
+    expect(notificationLine(sample('task_failed'), ZH)).toBe(
+      '你的任务失败了：超出时长或 token 预算',
+    );
+    expect(notificationLine(sample('goal_completed'), ZH)).toBe('你的目标结束了，没有达成');
+    expect(notificationLine(sample('goal_paused'), ZH)).toBe('你的目标暂停了：预算用完');
+    expect(notificationLine(sample('budget_warning'), ZH)).toBe('工作区今天的日成本上限已用 80%');
+    expect(notificationLine(sample('trigger_auto_paused'), ZH)).toBe(
+      '定时任务连续失败，平台已暂停它',
+    );
+    expect(notificationLine(sample('trigger_run_skipped'), ZH)).toBe(
+      '定时任务这次没有运行：上一次还没结束',
+    );
+    expect(notificationLine(sample('trigger_run_failed'), ZH)).toBe(
+      '定时任务这次没能发起：计划没有通过核对',
+    );
+  });
+
+  it('a goal an owner paused says only an owner lifts it', () => {
+    const held = {
+      ...sample('goal_paused'),
+      data: { pauseReason: 'requested', held: true },
+    } as const;
+    expect(notificationLine(held, ZH)).toBe('所有者暂停了你的目标，要由所有者解除');
+  });
+
+  it('words every scheduled-task reason', () => {
+    const paused = sample('trigger_auto_paused');
+    const lines = new Set(
+      TRIGGER_PAUSE_REASON_VALUES.map((pauseReason) =>
+        notificationLine({ ...paused, data: { pauseReason } }, ZH),
+      ),
+    );
+    expect(lines.size).toBe(TRIGGER_PAUSE_REASON_VALUES.length);
+    const skipped = sample('trigger_run_skipped');
+    const skips = new Set(
+      TRIGGER_RUN_SKIP_REASON_VALUES.map((skipReason) =>
+        notificationLine({ ...skipped, data: { skipReason } }, ZH),
+      ),
+    );
+    expect(skips.size).toBe(TRIGGER_RUN_SKIP_REASON_VALUES.length);
+    const failed = sample('trigger_run_failed');
+    const failures = new Set(
+      TRIGGER_RUN_FAILURE_VALUES.map((failure) =>
+        notificationLine({ ...failed, data: { failure } }, ZH),
+      ),
+    );
+    expect(failures.size).toBe(TRIGGER_RUN_FAILURE_VALUES.length);
+  });
+});
+
+describe('notificationHref', () => {
+  const opensAll = () => true;
+
+  it('opens the page of what it is about', () => {
+    expect(notificationHref(sample('action_request_decided'), opensAll)).toBe(
+      '#/work/approvals/ar-2',
+    );
+    expect(notificationHref(sample('task_failed'), opensAll)).toBe('#/work/tasks/task-1');
+    expect(notificationHref(sample('goal_failed'), opensAll)).toBe('#/work/goals/goal-2');
+    expect(notificationHref(sample('budget_warning'), opensAll)).toBe('#/govern/models');
+  });
+
+  it('a page the reader may not open is no link; one not known yet still is', () => {
+    const notApprovals = (href: string) => (href.startsWith('#/work/approvals') ? false : null);
+    expect(notificationHref(sample('action_request_decided'), notApprovals)).toBeNull();
+    expect(notificationHref(sample('task_failed'), notApprovals)).toBe('#/work/tasks/task-1');
+  });
+
+  it('a scheduled task has no page yet, so its notifications open nothing', () => {
+    expect(notificationHref(sample('trigger_run_skipped'), opensAll)).toBeNull();
+    expect(notificationSubjectLabel(sample('trigger_run_skipped'), ZH)).toBe('定时任务');
+  });
+});

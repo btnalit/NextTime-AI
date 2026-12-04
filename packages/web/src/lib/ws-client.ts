@@ -1,4 +1,9 @@
-import type { ActionRequestStatus, ChatStreamPayload, TaskStatus } from '@nexttime/shared';
+import type {
+  ActionRequestStatus,
+  ChatStreamPayload,
+  NotificationWire,
+  TaskStatus,
+} from '@nexttime/shared';
 
 /**
  * lib/ws-client: typed JSON-RPC 2.0 client for the kernel's `/ws` chat socket (design doc §9.4;
@@ -106,6 +111,13 @@ export interface ActionUpdatedPush {
 export interface TaskUpdatedPush {
   readonly id: string;
   readonly status: TaskStatus;
+}
+
+/** CB7 (C-007): `notification.created` (packages/shared/src/events.ts `NotificationCreatedEvent`)
+ *  — one of this person's notifications was just written, whole, the same `NotificationWire`
+ *  `list_notifications` returns. Principal-scoped like the three above. */
+export interface NotificationCreatedPush {
+  readonly notification: NotificationWire;
 }
 
 interface ChatHistoryResult {
@@ -403,6 +415,9 @@ export class WsClient {
   private readonly actionPendingListeners = new Set<(event: ActionPendingPush) => void>();
   private readonly actionUpdatedListeners = new Set<(event: ActionUpdatedPush) => void>();
   private readonly taskUpdatedListeners = new Set<(event: TaskUpdatedPush) => void>();
+  private readonly notificationCreatedListeners = new Set<
+    (event: NotificationCreatedPush) => void
+  >();
   /** R-63: told after a reconnect re-authenticated (see `onResynced`). */
   private readonly resyncedListeners = new Set<() => void>();
 
@@ -689,9 +704,15 @@ export class WsClient {
     return () => this.taskUpdatedListeners.delete(handler);
   }
 
+  /** CB7: registers a listener for this person's `notification.created` pushes. */
+  onNotificationCreated(handler: (event: NotificationCreatedPush) => void): Unsubscribe {
+    this.notificationCreatedListeners.add(handler);
+    return () => this.notificationCreatedListeners.delete(handler);
+  }
+
   /** R-63 (review 2026-10-02, L7b-2): registers a listener for "the socket dropped and is
    *  authenticated again". The principal-scoped pushes above are delivered once, live, and never
-   *  replayed: an `action.pending`, `action.updated` or `task.updated` the kernel sent while the
+   *  replayed: an `action.pending`, `action.updated`, `task.updated` or `notification.created` the kernel sent while the
    *  socket was down is gone. Everything a page derives from those pushes — the pending-count
    *  badge, the approvals queue, the Tasks list, a `useCapability` with `reloadOn` — reloads on this
    *  signal instead. It fires once per successful reconnect, after the new socket's
@@ -806,6 +827,11 @@ export class WsClient {
         return;
       case 'task.updated':
         for (const fn of this.taskUpdatedListeners) fn(frame.params as TaskUpdatedPush);
+        return;
+      case 'notification.created':
+        for (const fn of this.notificationCreatedListeners) {
+          fn(frame.params as NotificationCreatedPush);
+        }
         return;
       default:
         break;

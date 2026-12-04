@@ -155,7 +155,7 @@
 | 平台 · 运行状态 | `status` | 无 | 只读页，无 |
 | 平台 · 平台审计 | `workspaces`（仅打开） | 无 | 只读页，无 |
 | 平台 · 验收残留 | 无 | ⑤ | 只读页，无 |
-| 外壳与导航 | `nav-drawer`、`route-chunk-reload` | ⑥、⑧，韧性两个 | 不适用 |
+| 外壳与导航 | `nav-drawer`、`route-chunk-reload`、`notifications`（铃铛的「通知」） | ⑥、⑧，韧性两个 | 不适用 |
 
 ### 2.3 与导航绑定的测试资产
 
