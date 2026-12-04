@@ -13,17 +13,21 @@
 // A review seat passes a head by a comment or review on the pull request carrying one line:
 //   <!-- review-verdict seat=<seat> head=<commit sha, 7+ hex> verdict=pass|block -->
 // Only comments and reviews by the repository's owner, members and collaborators are read: the
-// repository is public, and anyone can comment. Among those it is bookkeeping against a missed
-// review, not authentication — every thread posts as the same user. The latest line of a seat
-// counts. It covers the head while every later commit of the pull request only merges the base
-// branch in (isBaseMerge); any other push needs a new verdict.
+// repository is public, and anyone can comment. Two accounts write here (docs/runbooks/dev-loop.md
+// §2.1, lanes): the owner's — the main lane, every one of its threads posting as the same user —
+// and a collaborator's, the console lane. A seat listed in the map's `delegableSeats` takes a
+// verdict from either; every other seat counts only a line the owner wrote, so the console lane
+// cannot pass its own PR for the credentials, kernel, pi, host-ci or docs seat. Within one account
+// a verdict is still bookkeeping against a missed review, not authentication. The latest counted
+// line of a seat counts. It covers the head while every later commit of the pull request only
+// merges the base branch in (isBaseMerge); any other push needs a new verdict.
 //
 // Last line: `RESULT ok` or `RESULT failed=<check>[,<check>…]`. A check that was skipped
 // (--skip-audit) is a failure: a skipped step is never `RESULT ok`.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { REPO_ROOT, STATUS, isReleaseBlocker, parseLegacyTable } from './guards/loop-ledger.mjs';
-import { pullFiles, readMap, repoSlug, route } from './review-route.mjs';
+import { REPO_ROOT, STATUS, isReleaseBlocker, parseLegacyTable, readRepoFile } from './guards/loop-ledger.mjs';
+import { REVIEW_MAP, pullFiles, repoSlug, route } from './review-route.mjs';
 
 // `redaction`: the redaction acceptance against the last release (ci.yml, redaction-boundary
 // design §7), same `changes` condition as `test`, so a docs-only change skips both.
@@ -36,15 +40,23 @@ const VERDICT = /<!--\s*review-verdict\s+seat=([\w-]+)\s+head=([0-9a-f]{7,40})\s
 const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 
 /**
- * Bodies of the comments and reviews that may carry a verdict, oldest first. `items` is
- * `[{ at, body, association }]` from both lists; anything not written by the owner, a member or
- * a collaborator is dropped, whatever it says.
+ * The comments and reviews that may carry a verdict, oldest first, as `{ body, association }`.
+ * `items` is `[{ at, body, association }]` from both lists; anything not written by the owner, a
+ * member or a collaborator is dropped, whatever it says.
  */
 export function trustedBodies(items) {
   return items
     .filter((c) => TRUSTED_ASSOCIATIONS.includes(c.association))
     .sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))
-    .map((c) => c.body);
+    .map((c) => ({ body: c.body, association: c.association }));
+}
+
+/**
+ * Whether a verdict line for `seat` in `entry` counts: the owner's always; anyone else's (a
+ * collaborator, or a bare body whose writer is unknown) only for a seat in `delegable`.
+ */
+export function countsFor(seat, entry, delegable) {
+  return entry?.association === 'OWNER' || delegable.includes(seat);
 }
 
 /**
@@ -59,11 +71,18 @@ export function bringsOnly(changed, brought, cap = 300) {
   return changed.every((f) => from.has(f));
 }
 
-/** The latest verdict of each seat, from comment bodies in the order they were posted. */
-export function latestVerdicts(commentBodies) {
+/**
+ * The latest verdict of each seat, from comments in the order they were posted. An entry is a
+ * body or `{ body, association }` (trustedBodies); `counts(seat, entry)` drops a line that may not
+ * speak for its seat (countsFor). Without it every line counts.
+ */
+export function latestVerdicts(comments, counts = () => true) {
   const out = new Map();
-  for (const body of commentBodies) {
-    for (const m of (body ?? '').matchAll(VERDICT)) out.set(m[1], { head: m[2], verdict: m[3] });
+  for (const entry of comments) {
+    const body = typeof entry === 'string' || entry == null ? entry : entry.body;
+    for (const m of (body ?? '').matchAll(VERDICT)) {
+      if (counts(m[1], entry)) out.set(m[1], { head: m[2], verdict: m[3] });
+    }
   }
   return out;
 }
@@ -100,6 +119,22 @@ export function verdictCovers(verdictHead, commits, isBaseMerge) {
   return at >= 0 && commits.slice(at + 1).every((c) => isBaseMerge(c));
 }
 
+// This script and what it imports: a gate run from a PR branch would be the PR's own gate.
+export const GATE_SOURCES = ['scripts/pr-gate.mjs', 'scripts/review-route.mjs', 'scripts/guards/loop-ledger.mjs', 'scripts/guards/staging-paths.mjs'];
+
+/**
+ * Whether the running gate is the base branch's: `drift` lists the GATE_SOURCES whose local copy
+ * differs from the base's. GitHub does not run this gate, so whoever merges runs it — from a
+ * checkout of the latest base, not from the pull request's branch (dev-loop §3).
+ */
+export function gateSourceCheck(drift, baseRef) {
+  return check(
+    'gate-source',
+    drift.length > 0 ? [`${drift.join(', ')} differ from ${baseRef}: run the gate from a checkout of the latest ${baseRef} (git fetch origin ${baseRef} && git checkout --detach origin/${baseRef})`] : [],
+    `the gate is ${baseRef}'s`,
+  );
+}
+
 const check = (name, problems, pass) => ({ name, ok: problems.length === 0, detail: problems.length === 0 ? pass : problems.join('; ') });
 
 function commonChecks(pr, runs, behindBy, required, mustSucceed) {
@@ -117,11 +152,15 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, c
   const checks = commonChecks(pr, runs, behindBy, needsUx ? [...REQUIRED_CHECKS, 'web-e2e'] : REQUIRED_CHECKS, needsUx ? ['web-e2e'] : []);
   checks.splice(1, 0, check('ready', pr.draft ? ['still a draft: the author marks it ready'] : [], 'not a draft'));
 
-  const verdicts = latestVerdicts(comments);
+  const delegable = map.delegableSeats ?? [];
+  const verdicts = latestVerdicts(comments, (seat, entry) => countsFor(seat, entry, delegable));
+  const uncounted = latestVerdicts(comments);
   const missing = [];
   for (const seat of routed.seats) {
     const v = verdicts.get(seat);
-    if (!v) missing.push(`${seat}: no verdict`);
+    if (!v && uncounted.has(seat)) {
+      missing.push(`${seat}: no verdict by the repository owner — a collaborator's line counts only for ${delegable.join(', ') || 'no seat'} (dev-loop §2.1)`);
+    } else if (!v) missing.push(`${seat}: no verdict`);
     else if (v.verdict !== 'pass') missing.push(`${seat}: ${v.verdict}`);
     else if (!verdictCovers(v.head, commits, isBaseMerge)) {
       missing.push(`${seat}: passed ${v.head}, but the head ${pr.head.sha.slice(0, 8)} has later changes`);
@@ -130,13 +169,11 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, c
   if (routed.risk === undefined) missing.push('no changed files');
   checks.push(check('reviews', missing, `${routed.risk}: ${routed.seats.join(', ') || 'no seat required'}`));
 
-  checks.push(
-    check(
-      'steward-only',
-      routed.stewardOnly.length > 0 && !steward ? [`touches ${routed.stewardOnly.join(', ')} — only the steward's record PR does (--steward)`] : [],
-      routed.stewardOnly.length > 0 ? 'steward record PR' : 'hot docs untouched',
-    ),
-  );
+  const stewardProblems = [];
+  if (routed.stewardOnly.length > 0 && !steward) stewardProblems.push(`touches ${routed.stewardOnly.join(', ')} — only the steward's record PR does (--steward)`);
+  // The steward is the main lane's merge thread: a collaborator's pull request is never its record PR.
+  if (steward && pr.author_association !== 'OWNER') stewardProblems.push(`--steward: this pull request is not by the repository owner — the record PRs are the main lane's merge thread's (dev-loop §2.1)`);
+  checks.push(check('steward-only', stewardProblems, routed.stewardOnly.length > 0 ? 'steward record PR' : 'hot docs untouched'));
   const needsHandoff = !steward && routed.risk !== 'R0';
   checks.push(
     check(
@@ -218,7 +255,9 @@ function main() {
         ...pages(`repos/${slug}/issues/${number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
         ...pages(`repos/${slug}/pulls/${number}/reviews`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
       ]),
-      map: readMap(),
+      // The base branch's map, not the checkout's: a PR that changes the routing or delegableSeats
+      // is judged by the map it would replace (host-ci on #1684).
+      map: JSON.parse(gh(`repos/${slug}/contents/${REVIEW_MAP}?ref=${pr.base.ref}`, 'application/vnd.github.raw')),
       steward: flags.includes('--steward'),
     });
   } else {
@@ -235,6 +274,8 @@ function main() {
       audit,
     });
   }
+  const drift = GATE_SOURCES.filter((f) => readRepoFile(f) !== gh(`repos/${slug}/contents/${f}?ref=${pr.base.ref}`, 'application/vnd.github.raw'));
+  checks.unshift(gateSourceCheck(drift, pr.base.ref));
   console.log(render(checks));
   if (checks.some((c) => !c.ok)) process.exit(1);
 }
