@@ -87,6 +87,7 @@
         "packages/web/src/components/systems/SystemAccessCard*",
         "packages/web/src/components/account/**",
         "packages/web/src/components/AccountPage*",
+        "packages/web/src/components/settings/SettingsAccountPage*",
         "packages/web/src/components/settings/SettingsConnectionsPage*",
         "packages/web/src/components/settings/SettingsSecurityPage*",
         "packages/web/src/components/BindApiKeyForm*",
