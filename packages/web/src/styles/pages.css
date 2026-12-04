@@ -2358,3 +2358,56 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   font-weight: 600;
   color: var(--text);
 }
+
+/* ── List filters (console redesign batch 4b, design review P2-16) ──────────────────────────────
+ * The bar above a long catalog list: a search box, a select per dimension the rows actually vary
+ * on, the count, and 清除筛选 once anything narrows it. It wraps in a narrow list pane; the count
+ * keeps to the right edge of whichever line it lands on. */
+.list-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.list-filters-search {
+  position: relative;
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 360px;
+}
+
+.list-filters-search-icon {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.list-filters-search-input {
+  padding-left: 32px;
+}
+
+.list-filters-select {
+  width: auto;
+  max-width: 200px;
+}
+
+.list-filters-count {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.list-show-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+}
