@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import type { WireMembership } from '../../lib/auth-api.js';
+import { LangProvider, useLang } from '../../lib/i18n.js';
 import type { WorkspaceRole } from '../../lib/role.js';
 import { MobileTopBar, NavDrawer, Sidebar } from './Sidebar.js';
 
@@ -15,6 +16,15 @@ const INFERRED_OPERATOR_PLUS: WorkspaceRole = { kind: 'inferred', role: 'operato
 const INFERRED_MEMBER: WorkspaceRole = { kind: 'inferred', role: 'member' };
 const KNOWN_OWNER: WorkspaceRole = { kind: 'known', role: 'owner' };
 const KNOWN_MEMBER: WorkspaceRole = { kind: 'known', role: 'member' };
+
+/** The footer's identity row opens the user menu. `DropdownMenuTrigger` opens on `onPointerDown`,
+ *  not `onClick` (the Radix primitive's own handler; `kit/dropdown-menu.test.tsx`). */
+function openUserMenu(name?: string): void {
+  fireEvent.pointerDown(
+    screen.getByRole('button', { name: name === undefined ? '账户菜单' : `账户菜单：${name}` }),
+    { button: 0 },
+  );
+}
 
 describe('Sidebar', () => {
   it('S11 AA4e: 能力目录 carries how many admin proposals wait for the owner, none when there are none', () => {
@@ -148,7 +158,7 @@ describe('Sidebar', () => {
       expect(screen.queryByTestId('nav-members')).toBeNull();
       expect(screen.queryByTestId('nav-audit')).toBeNull();
       expect(screen.queryByTestId('nav-explorer')).toBeNull();
-      // 使用 Use (including 我的智能体/我的账户) is always visible.
+      // 工作 and 我的 (我的智能体/我的账户) are always visible.
       expect(screen.getByTestId('nav-chats')).toBeTruthy();
       expect(screen.getByTestId('nav-agent')).toBeTruthy();
       expect(screen.getByTestId('nav-account')).toBeTruthy();
@@ -156,7 +166,7 @@ describe('Sidebar', () => {
     }
   });
 
-  it('S6-C / S6-D: 图谱 is always in 使用; the third-party Explorer link hides once the probe says the bundle is not built', () => {
+  it('S6-C / S6-D: 图谱 is always in 工作; the third-party Explorer link hides once the probe says the bundle is not built', () => {
     const { unmount } = render(
       <Sidebar
         active="chats"
@@ -188,7 +198,7 @@ describe('Sidebar', () => {
     expect(screen.getByTestId('nav-explorer').getAttribute('href')).toBe('/explorer/');
   });
 
-  it('hides 治理', () => {
+  it('hides 能力 and 管理 when no workspace is in scope', () => {
     render(
       <Sidebar
         active="chats"
@@ -204,15 +214,80 @@ describe('Sidebar', () => {
     expect(screen.queryByTestId('nav-members')).toBeNull();
     expect(screen.queryByTestId('nav-audit')).toBeNull();
     expect(screen.queryByTestId('nav-explorer')).toBeNull();
-    // Neither the 治理 nor the 平台 group renders when nothing under them applies (S6-A0 §5.9:
-    // three labelled groups 使用 / 治理 / 平台).
-    expect(screen.queryByTestId('nav-section-govern')).toBeNull();
-    expect(screen.queryByTestId('nav-section-platform')).toBeNull();
+    // A group renders only when something under it applies (D9: what a person cannot use is not
+    // shown at all).
+    expect(screen.queryByTestId('nav-section-capability')).toBeNull();
+    expect(screen.queryByTestId('nav-section-manage')).toBeNull();
     expect(screen.queryByTestId('nav-platformWorkspaces')).toBeNull();
-    expect(screen.getByTestId('nav-section-use')).toBeTruthy();
+    expect(screen.getByTestId('nav-section-work')).toBeTruthy();
   });
 
-  it('shows the 平台', () => {
+  it('groups the workspace console by what a person is doing: 今天 and 对话, then 工作 / 审批 / 能力 / 管理 / 我的 (refactor plan §4.2, D7)', () => {
+    render(
+      <Sidebar
+        active="chats"
+        pendingCount={null}
+        wsStatus="connected"
+        workspaceName="Acme"
+        role={KNOWN_OWNER}
+        authMode="apiKey"
+        onLogout={vi.fn()}
+      />,
+    );
+    const groups = Array.from(document.querySelectorAll('.nav-section'));
+    expect(groups.map((group) => group.getAttribute('data-testid'))).toEqual([
+      'nav-section-home',
+      'nav-section-work',
+      'nav-section-approve',
+      'nav-section-capability',
+      'nav-section-manage',
+      'nav-section-personal',
+    ]);
+    expect(groups.map((group) => group.querySelector('.nav-section-title')?.textContent)).toEqual([
+      undefined,
+      '工作',
+      '审批',
+      '能力',
+      '管理',
+      '我的',
+    ]);
+    const linksIn = (testId: string) =>
+      Array.from(screen.getByTestId(testId).querySelectorAll('a')).map((a) =>
+        a.getAttribute('data-testid'),
+      );
+    expect(linksIn('nav-section-home')).toEqual(['nav-today', 'nav-chats']);
+    expect(linksIn('nav-section-work')).toEqual([
+      'nav-goals',
+      'nav-tasks',
+      'nav-graph',
+      'nav-explorer',
+    ]);
+    expect(linksIn('nav-section-capability')).toEqual(['nav-catalog', 'nav-evaluation']);
+    expect(linksIn('nav-section-manage')).toEqual([
+      'nav-members',
+      'nav-systems',
+      'nav-models',
+      'nav-audit',
+    ]);
+    // One shell per scope (D1): no 「本工作区」 scope note next to a title any more.
+    expect(screen.queryByText('本工作区')).toBeNull();
+  });
+
+  it('D9: a group a role cannot use is not rendered at all — 审批 for a builder, 管理 for a member', () => {
+    render(
+      <Sidebar
+        active="chats"
+        pendingCount={null}
+        wsStatus="connected"
+        workspaceName="Acme"
+        role={{ kind: 'known', role: 'builder' }}
+        authMode="apiKey"
+        onLogout={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId('nav-section-approve')).toBeNull();
+    expect(screen.getByTestId('nav-section-work')).toBeTruthy();
+    cleanup();
     render(
       <Sidebar
         active="chats"
@@ -220,67 +295,141 @@ describe('Sidebar', () => {
         wsStatus="connected"
         workspaceName="Acme"
         role={KNOWN_MEMBER}
-        authMode="cookie"
+        authMode="apiKey"
         onLogout={vi.fn()}
-        selectedWorkspaceId={undefined}
-        platformRole="admin"
       />,
     );
-    // A proven member with no workspace selected still gets none of the per-workspace pages...
-    expect(screen.queryByTestId('nav-members')).toBeNull();
-    expect(screen.queryByTestId('nav-explorer')).toBeNull();
-    expect(screen.queryByTestId('nav-section-govern')).toBeNull();
-    // ...but the whole 平台 group renders, overview first, carrying P-A2's platform 工作区 list:
-    // an administrator configures workspaces they are not a member of.
-    const platform = screen.getByTestId('nav-section-platform');
-    expect(platform.querySelector('a')?.getAttribute('data-testid')).toBe('nav-platformOverview');
-    expect(screen.getByTestId('nav-platformWorkspaces').getAttribute('href')).toBe(
-      '#/platform/workspaces',
+    expect(screen.queryByTestId('nav-section-approve')).toBeNull();
+    expect(screen.queryByTestId('nav-section-capability')).toBeNull();
+    expect(screen.queryByTestId('nav-section-manage')).toBeNull();
+    expect(screen.getByTestId('nav-section-personal')).toBeTruthy();
+  });
+
+  it('D1: a platform admin reaches 平台管理 from the user menu; the workspace console lists no platform page', async () => {
+    render(
+      <Sidebar
+        active="chats"
+        pendingCount={null}
+        wsStatus="connected"
+        workspaceName="Acme"
+        role={KNOWN_OWNER}
+        authMode="cookie"
+        onLogout={vi.fn()}
+        selectedWorkspaceId="ws-1"
+        platformRole="admin"
+        currentUser={{ displayName: 'Ada', login: 'ada' }}
+      />,
     );
-    // ...and the rest of the platform-admin items.
-    expect(screen.getByTestId('nav-platformUsers')).toBeTruthy();
+    expect(screen.queryByTestId('nav-platformOverview')).toBeNull();
+    expect(screen.queryByTestId('sidebar-platform-block')).toBeNull();
+    expect(screen.queryByTestId('nav-back-to-workspace')).toBeNull();
+    openUserMenu('Ada');
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: '平台管理' }).getAttribute('href')).toBe(
+      '#/platform/overview',
+    );
+    expect(within(menu).queryByRole('menuitem', { name: '返回工作区' })).toBeNull();
+  });
+
+  it('D1: a platform page opens the platform shell — its own block, six groups, a way back', async () => {
+    const props = {
+      pendingCount: null,
+      wsStatus: 'connected' as const,
+      workspaceName: 'Acme',
+      role: KNOWN_MEMBER,
+      authMode: 'cookie' as const,
+      onLogout: vi.fn(),
+      platformRole: 'admin' as const,
+      currentUser: { displayName: 'Ada', login: 'ada' },
+    };
+    render(<Sidebar active="platformWorkspaces" {...props} selectedWorkspaceId="ws-1" />);
+    expect(screen.getByTestId('sidebar-platform-block').textContent).toBe('平台管理全平台');
+    expect(screen.queryByTestId('workspace-switcher')).toBeNull();
+    expect(screen.queryByTestId('role-badge')).toBeNull();
+    // No workspace page in this shell...
+    expect(screen.queryByTestId('nav-chats')).toBeNull();
+    expect(screen.queryByTestId('nav-account')).toBeNull();
+    // ...the platform pages in their groups, 概览 first and without a title row...
+    const groups = Array.from(document.querySelectorAll('.nav-section'));
+    expect(groups.map((group) => group.getAttribute('data-testid'))).toEqual([
+      'nav-section-platformHome',
+      'nav-section-tenants',
+      'nav-section-connect',
+      'nav-section-adminAgent',
+      'nav-section-operate',
+      'nav-section-platformGovern',
+    ]);
+    expect(groups[0]?.querySelector('.nav-section-title')).toBeNull();
+    expect(groups[0]?.querySelector('a')?.getAttribute('data-testid')).toBe('nav-platformOverview');
+    expect(groups[1]?.querySelector('.nav-section-title')?.textContent).toBe('租户');
+    expect(screen.getByTestId('nav-platformWorkspaces').getAttribute('aria-current')).toBe('page');
     expect(screen.getByTestId('nav-platformIntegrations').getAttribute('href')).toBe(
       '#/platform/integrations',
     );
-    expect(screen.getByTestId('nav-platformSettings')).toBeTruthy();
-    expect(screen.getByTestId('nav-platformOverview')).toBeTruthy();
     expect(screen.getByTestId('nav-platformAudit')).toBeTruthy();
-    // S8 W4 (audit U1 "两组的作用范围从未说明"): 平台 carries a "全平台" scope note.
-    expect(screen.getByTestId('nav-section-platform-scope').textContent).toContain('全平台');
-    // Design review follow-up (P3-1): the group title and its scope note are current-locale only
-    // now (zh-CN default) — no glued-on bilingual half ("Platform"/"Platform-wide") anywhere in
-    // the title row.
-    expect(platform.querySelector('.nav-section-title')?.textContent).toBe('平台全平台');
-    expect(platform.querySelector('.nav-section-title')?.textContent).not.toContain('Platform');
+    // ...and the way back to 今天 (D7), at the top of the nav and in the user menu.
+    expect(screen.getByTestId('nav-back-to-workspace').getAttribute('href')).toBe('#/work/today');
+    openUserMenu('Ada');
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: '返回工作区' }).getAttribute('href')).toBe(
+      '#/work/today',
+    );
+    expect(within(menu).queryByRole('menuitem', { name: '平台管理' })).toBeNull();
+    // The footer says which role this shell is for.
+    expect(screen.getByTestId('current-user').textContent).toBe('Ada · 平台管理员');
+    cleanup();
+
+    // A platform-only admin (no workspace membership) has no workspace to go back to.
+    render(<Sidebar active="platformOverview" {...props} selectedWorkspaceId={undefined} />);
+    expect(screen.getByTestId('sidebar-platform-block')).toBeTruthy();
+    expect(screen.queryByTestId('nav-back-to-workspace')).toBeNull();
   });
 
-  it('shows no platform-admin items for a non-admin platformRole, or an apiKey session (no platform user)', () => {
+  it('shows no platform-admin items for a non-admin platformRole, or an apiKey session (no platform user)', async () => {
     for (const platformRole of ['user', undefined] as const) {
-      const { unmount } = render(
-        <Sidebar
-          active="chats"
-          pendingCount={null}
-          wsStatus="connected"
-          workspaceName="Acme"
-          role={KNOWN_OWNER}
-          authMode="apiKey"
-          onLogout={vi.fn()}
-          platformRole={platformRole}
-        />,
-      );
-      expect(screen.queryByTestId('nav-platformUsers')).toBeNull();
-      expect(screen.queryByTestId('nav-platformIntegrations')).toBeNull();
-      expect(screen.queryByTestId('nav-platformSettings')).toBeNull();
-      expect(screen.queryByTestId('nav-section-platform')).toBeNull();
-      // P-A2's platform 工作区 list is admin-only too — the owner pages are not.
-      expect(screen.queryByTestId('nav-platformWorkspaces')).toBeNull();
-      // 治理 still shows — an apiKey session always has an implicit workspace.
-      expect(screen.getByTestId('nav-section-govern')).toBeTruthy();
-      expect(screen.getByTestId('nav-members')).toBeTruthy();
-      // S8 W4 (audit U1 "两组的作用范围从未说明"): 治理 carries a "本工作区" scope note.
-      expect(screen.getByTestId('nav-section-govern-scope').textContent).toContain('本工作区');
-      unmount();
+      // Even on a platform hash (the router never serves one to them), the shell stays the
+      // workspace console.
+      for (const active of ['chats', 'platformUsers'] as const) {
+        const { unmount } = render(
+          <Sidebar
+            active={active}
+            pendingCount={null}
+            wsStatus="connected"
+            workspaceName="Acme"
+            role={KNOWN_OWNER}
+            authMode="apiKey"
+            onLogout={vi.fn()}
+            platformRole={platformRole}
+          />,
+        );
+        expect(screen.queryByTestId('nav-platformUsers')).toBeNull();
+        expect(screen.queryByTestId('nav-platformIntegrations')).toBeNull();
+        expect(screen.queryByTestId('nav-platformSettings')).toBeNull();
+        expect(screen.queryByTestId('sidebar-platform-block')).toBeNull();
+        // P-A2's platform 工作区 list is admin-only too — the owner pages are not.
+        expect(screen.queryByTestId('nav-platformWorkspaces')).toBeNull();
+        // 管理 still shows — an apiKey session always has an implicit workspace.
+        expect(screen.getByTestId('nav-section-manage')).toBeTruthy();
+        expect(screen.getByTestId('nav-members')).toBeTruthy();
+        unmount();
+      }
     }
+    render(
+      <Sidebar
+        active="chats"
+        pendingCount={null}
+        wsStatus="connected"
+        workspaceName="Acme"
+        role={KNOWN_OWNER}
+        authMode="cookie"
+        onLogout={vi.fn()}
+        selectedWorkspaceId="ws-1"
+        platformRole="user"
+      />,
+    );
+    openUserMenu();
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByRole('menuitem', { name: '平台管理' })).toBeNull();
   });
 
   it('shows the workspace name and an inferred-role bucket badge while the role is not yet known', () => {
@@ -354,11 +503,12 @@ describe('Sidebar', () => {
       />,
     );
     expect(screen.getByTestId('kernel-version').textContent).toBe('0.13.2');
-    // P3-1 (V1): the footer identity row is now "<avatar initial>" + "name · role" — no longer
-    // exactly the bare name (the avatar and role text are new, non-testid'd siblings inside the
-    // same `current-user` element).
-    expect(screen.getByTestId('current-user').textContent).toContain('Ada');
-    expect(screen.getByTestId('current-user').getAttribute('title')).toBe('Ada (ada)');
+    // Console redesign batch 1: the identity row is the user menu's trigger — the avatar initial,
+    // then "name · role"; the login is on the trigger's title.
+    expect(screen.getByTestId('current-user').textContent).toBe('Ada · 所有者');
+    const trigger = screen.getByRole('button', { name: /^账户菜单：Ada$/ });
+    expect(trigger.getAttribute('title')).toBe('Ada (ada)');
+    expect(trigger.contains(screen.getByTestId('current-user'))).toBe(true);
   });
 
   it('marks the active section current for a11y/highlight', () => {
@@ -440,7 +590,7 @@ describe('Sidebar', () => {
         onLogout={vi.fn()}
       />,
     );
-    expect(screen.queryByLabelText(/pending approvals/)).toBeNull();
+    expect(screen.queryByLabelText(/审批请求等你处理/)).toBeNull();
 
     rerender(
       <Sidebar
@@ -453,7 +603,62 @@ describe('Sidebar', () => {
         onLogout={vi.fn()}
       />,
     );
-    expect(screen.getByLabelText('3 pending approvals').textContent).toBe('3');
+    expect(screen.getByLabelText('3 个审批请求等你处理').textContent).toBe('3');
+    // Design review P2-9: the count is part of the item's accessible name.
+    expect(screen.getByRole('link', { name: /^待我审批\s*3 个审批请求等你处理$/ })).toBeTruthy();
+  });
+
+  describe('design review P2-9: the icon rail names each item on hover and keyboard focus', () => {
+    const originalMatchMedia = window.matchMedia;
+    afterEach(() => {
+      window.matchMedia = originalMatchMedia;
+    });
+
+    function stubRail(): void {
+      window.matchMedia = ((query: string) => ({
+        matches: query === '(max-width: 1100px)',
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      })) as unknown as typeof window.matchMedia;
+    }
+
+    it('keeps the label as the accessible name and shows it in a tooltip when the item is focused', async () => {
+      stubRail();
+      render(
+        <Sidebar
+          active="chats"
+          pendingCount={2}
+          wsStatus="connected"
+          workspaceName="Acme"
+          role={KNOWN_OWNER}
+          authMode="apiKey"
+          onLogout={vi.fn()}
+        />,
+      );
+      const approvals = screen.getByRole('link', { name: /^待我审批/ });
+      // No bilingual `title` any more: the tooltip is the one hint.
+      expect(approvals.getAttribute('title')).toBeNull();
+      fireEvent.focus(approvals);
+      const tip = await screen.findByRole('tooltip');
+      expect(tip.textContent).toContain('待我审批 · 2 个审批请求等你处理');
+    });
+
+    it('renders no tooltip outside the rail', () => {
+      render(
+        <Sidebar
+          active="chats"
+          pendingCount={null}
+          wsStatus="connected"
+          workspaceName="Acme"
+          role={KNOWN_OWNER}
+          authMode="apiKey"
+          onLogout={vi.fn()}
+        />,
+      );
+      fireEvent.focus(screen.getByTestId('nav-chats'));
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    });
   });
 
   describe('S4.1: sign-out label + workspace switcher', () => {
@@ -474,9 +679,9 @@ describe('Sidebar', () => {
       },
     ];
 
-    it('labels the sign-out button "清除密钥" in apiKey mode and "登出" in cookie mode', () => {
+    it('the user menu labels sign-out "清除密钥" in apiKey mode and "登出" in cookie mode', async () => {
       const onLogout = vi.fn();
-      const { rerender } = render(
+      render(
         <Sidebar
           active="chats"
           pendingCount={null}
@@ -487,9 +692,15 @@ describe('Sidebar', () => {
           onLogout={onLogout}
         />,
       );
-      expect(screen.getByRole('button', { name: '清除密钥' })).toBeTruthy();
+      // Nothing loose in the footer any more: sign-out lives in the menu.
+      expect(screen.queryByRole('button', { name: '清除密钥' })).toBeNull();
+      openUserMenu();
+      let menu = await screen.findByRole('menu');
+      expect(within(menu).getByRole('menuitem', { name: '清除密钥' })).toBeTruthy();
+      expect(within(menu).queryByRole('menuitem', { name: '登出' })).toBeNull();
+      cleanup();
 
-      rerender(
+      render(
         <Sidebar
           active="chats"
           pendingCount={null}
@@ -498,11 +709,45 @@ describe('Sidebar', () => {
           role={KNOWN_OWNER}
           authMode="cookie"
           onLogout={onLogout}
+          currentUser={{ displayName: 'Ada' }}
         />,
       );
-      const signOut = screen.getByRole('button', { name: /登出/ });
-      fireEvent.click(signOut);
+      openUserMenu('Ada');
+      menu = await screen.findByRole('menu');
+      fireEvent.click(within(menu).getByRole('menuitem', { name: '登出' }));
       expect(onLogout).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    });
+
+    it('the user menu switches the interface language, each language named in itself', async () => {
+      function LangProbe() {
+        return <span data-testid="lang-probe">{useLang().lang}</span>;
+      }
+      render(
+        <LangProvider>
+          <Sidebar
+            active="chats"
+            pendingCount={null}
+            wsStatus="connected"
+            workspaceName="Acme"
+            role={KNOWN_OWNER}
+            authMode="apiKey"
+            onLogout={vi.fn()}
+          />
+          <LangProbe />
+        </LangProvider>,
+      );
+      openUserMenu();
+      const menu = await screen.findByRole('menu');
+      expect(within(menu).getByText('界面语言')).toBeTruthy();
+      const zh = within(menu).getByRole('menuitemradio', { name: '简体中文' });
+      const en = within(menu).getByRole('menuitemradio', { name: 'English' });
+      expect(zh.getAttribute('aria-checked')).toBe('true');
+      expect(en.getAttribute('lang')).toBe('en');
+      fireEvent.click(en);
+      expect(screen.getByTestId('lang-probe').textContent).toBe('en');
+      // The trigger follows the new language.
+      expect(screen.getByRole('button', { name: 'Account menu' })).toBeTruthy();
     });
 
     it('renders no workspace switcher for apiKey mode or a single membership', () => {
@@ -740,7 +985,7 @@ const NAV_DRAWER_BASE = {
 };
 
 describe('NavDrawer', () => {
-  it('renders nothing until open, then the full labelled nav — groups, workspace, current user, sign-out', () => {
+  it('renders nothing until open, then the full labelled nav — groups, workspace, current user, sign-out', async () => {
     const { rerender } = render(
       <NavDrawer open={false} onOpenChange={vi.fn()} {...NAV_DRAWER_BASE} />,
     );
@@ -749,12 +994,16 @@ describe('NavDrawer', () => {
 
     rerender(<NavDrawer open onOpenChange={vi.fn()} {...NAV_DRAWER_BASE} />);
     expect(screen.getByRole('dialog')).toBeTruthy();
-    expect(screen.getByTestId('nav-section-use')).toBeTruthy();
-    expect(screen.getByTestId('nav-section-govern')).toBeTruthy();
+    // D8: the drawer holds the same groups as the wide sidebar.
+    expect(screen.getByTestId('nav-section-work')).toBeTruthy();
+    expect(screen.getByTestId('nav-section-manage')).toBeTruthy();
     expect(screen.getByTestId('nav-chats')).toBeTruthy();
     expect(screen.getByText('Acme')).toBeTruthy();
     expect(screen.getByTestId('current-user').textContent).toContain('Ada');
-    expect(screen.getByRole('button', { name: /登出/ })).toBeTruthy();
+    // ...and the user menu, where sign-out is.
+    openUserMenu('Ada');
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: '登出' })).toBeTruthy();
   });
 
   /** The real ≤960px pairing — `MobileTopBar` always mounted, `NavDrawer` toggled by its own

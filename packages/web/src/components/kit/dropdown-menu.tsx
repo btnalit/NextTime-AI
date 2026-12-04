@@ -60,3 +60,53 @@ export const DropdownMenuSeparator = forwardRef<
     />
   );
 });
+
+/** A one-of-several choice inside a menu (`role="menuitemradio"`, `aria-checked`): the user menu's
+ *  界面语言 is the first. The check mark is the only visual difference from a plain item. */
+export const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup;
+
+export const DropdownMenuRadioItem = forwardRef<
+  ElementRef<typeof DropdownMenuPrimitive.RadioItem>,
+  ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.RadioItem>
+>(function DropdownMenuRadioItem({ className, children, ...rest }, ref) {
+  return (
+    <DropdownMenuPrimitive.RadioItem
+      ref={ref}
+      className={cn(
+        'flex min-h-9 cursor-pointer select-none items-center gap-2 rounded-s px-2 py-1.5 text-13 text-text outline-none data-[highlighted]:bg-surface-2',
+        className,
+      )}
+      {...rest}
+    >
+      <span className="inline-flex w-4 justify-center" aria-hidden="true">
+        <DropdownMenuPrimitive.ItemIndicator>
+          <svg viewBox="0 0 24 24" width="14" height="14" focusable="false" aria-hidden="true">
+            <path
+              d="M5 12.5 9.5 17 19 7.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </DropdownMenuPrimitive.ItemIndicator>
+      </span>
+      {children}
+    </DropdownMenuPrimitive.RadioItem>
+  );
+});
+
+/** A small caption above a group of items (the user menu's 「界面语言」). Not focusable. */
+export const DropdownMenuLabel = forwardRef<
+  ElementRef<typeof DropdownMenuPrimitive.Label>,
+  ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Label>
+>(function DropdownMenuLabel({ className, ...rest }, ref) {
+  return (
+    <DropdownMenuPrimitive.Label
+      ref={ref}
+      className={cn('px-2 pt-1.5 pb-1 text-12 text-text-3', className)}
+      {...rest}
+    />
+  );
+});

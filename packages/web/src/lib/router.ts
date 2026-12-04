@@ -16,6 +16,7 @@
  * `catalog` section) onto their nav item for `aria-current`/active-state.
  */
 export type NavSection =
+  | 'today'
   | 'chats'
   | 'approvals'
   | 'goals'
@@ -83,6 +84,7 @@ export type PlatformProposalsTab = (typeof PLATFORM_PROPOSALS_TAB_VALUES)[number
 
 export type Route =
   | { readonly kind: 'login' }
+  | { readonly kind: 'today' }
   | { readonly kind: 'graph' }
   | { readonly kind: 'chats' }
   | { readonly kind: 'chat'; readonly chatId: string }
@@ -135,10 +137,10 @@ const LEGACY_CATALOG_TABS: Readonly<Record<string, CatalogTab>> = { modules: 'pa
 
 /** Unmatched/unknown hashes (including a stale `#/login` while already signed in, and every pre-
  *  S3.14 `#/chats`-style hash a bookmark might still carry) fall back to the default work view —
- *  the "unknown route → redirect to /work/chats" rule. This mirrors the pre-S3.14 fallback's own
+ *  今天 since console redesign batch 1b (decision D7; it was 对话 before). This mirrors the pre-S3.14 fallback's own
  *  shape (return the default `Route` object rather than rewriting `window.location.hash` itself);
  *  see this module's doc comment. */
-const DEFAULT_ROUTE: Route = { kind: 'chats' };
+const DEFAULT_ROUTE: Route = { kind: 'today' };
 
 export function routeFromHash(fullHash: string): Route {
   // S6-A / S6-D: a `?query` after the path belongs to the page (`#/platform/workspaces?residue=1`
@@ -147,6 +149,8 @@ export function routeFromHash(fullHash: string): Route {
   const query = fullHash.indexOf('?');
   const hash = query === -1 ? fullHash : fullHash.slice(0, query);
   if (hash === '#/login') return { kind: 'login' };
+  // Console redesign batch 1b (D7): 今天 — what waits on the reader, and a place to start.
+  if (hash === '#/work/today') return { kind: 'today' };
   if (hash === '#/work/graph') return { kind: 'graph' };
 
   const chat = /^#\/work\/chats\/(.+)$/.exec(hash);
@@ -268,7 +272,7 @@ export function sectionOf(route: Route): NavSection {
     case 'chat':
       return 'chats';
     case 'login':
-      return 'chats';
+      return 'today';
     // Console redesign P2: `#/govern/access` still parses to its own `Route` (kept working, see
     // `routeFromHash`'s own doc comment on not rewriting a stale hash) and `routes.tsx` renders the
     // same `SystemsPage` for it as for `systems` — the Sidebar highlights the one remaining nav
@@ -282,6 +286,7 @@ export function sectionOf(route: Route): NavSection {
 
 export const hrefs = {
   login: () => '#/login',
+  today: () => '#/work/today',
   chats: () => '#/work/chats',
   chat: (chatId: string) => `#/work/chats/${encodeURIComponent(chatId)}`,
   /** S11 AA4c-3: 对话, opening the reader's latest admin agent Chat there — or a new one when they

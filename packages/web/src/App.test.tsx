@@ -282,7 +282,8 @@ describe('App: 我的账户', () => {
     expect(screen.getByTestId('nav-agent')).toBeTruthy();
     const reload = screen.getByRole('button', { name: '刷新页面并进入「mgmt」' });
     fireEvent.click(reload);
-    expect(sessionLib.reloadIntoWorkspace).toHaveBeenCalledWith('ws-trial', '#/work/chats');
+    // The page the switch started on (今天, the landing) is where it lands (batch 1b, P2-5).
+    expect(sessionLib.reloadIntoWorkspace).toHaveBeenCalledWith('ws-trial', '#/work/today');
   });
 
   it('cookie user with no workspace → account page: the bind-API-key card is offered there too', async () => {

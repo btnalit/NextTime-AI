@@ -191,15 +191,11 @@
   gap: 2px;
 }
 
-/* Design review follow-up (P3-1): a single, non-wrapping row — the title never shrinks
- * (`.nav-section-title-label`'s `flex-shrink: 0`), the scope note truncates instead
- * (`.nav-section-scope`'s `flex: 1; min-width: 0` + the shared `.truncate` utility) when the two
- * together do not fit the sidebar's width. */
+/* A group's title row (Sidebar.tsx `NavSectionGroup`). Console redesign batch 1: one shell per
+ * scope (D1), so the 「本工作区」/「全平台」 scope note that used to share this row is gone. */
 .nav-section-title {
   display: flex;
   align-items: baseline;
-  flex-wrap: nowrap;
-  gap: 6px;
   min-width: 0;
   padding: 4px 8px;
   font-size: var(--fs-12);
@@ -210,30 +206,7 @@
 }
 
 .nav-section-title-label {
-  flex-shrink: 0;
-}
-
-.nav-section-title-sub {
-  font-size: var(--fs-12);
-  font-weight: 500;
-  /* S8 W1-A8 (audit S5): was `opacity: 0.75` on top of the inherited --text-3 — under full
-   * opacity --text-3 clears 4.5:1 everywhere (tokens-contrast.test.ts), but compositing it at
-   * 75% against --surface-1 pulled the *effective* colour down to 3.37:1 (light) / 4.43:1 (dark).
-   * The lighter font-weight (500 vs the title's 600) already reads as secondary; dropping the
-   * opacity keeps that without silently undoing the token's contrast guarantee. */
-}
-
-/* S8 W4 (audit U1 "两组的作用范围从未说明"): the 治理/平台 group's one-line scope note. P3-1 (V1)
- * folds this onto the group-title row itself (`components/shell/Sidebar.tsx`'s `NavSectionGroup`)
- * instead of its own full-height line below the title — same testid/text, one less row per group. */
-.nav-section-scope {
-  flex: 1;
   min-width: 0;
-  font-size: var(--fs-12);
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--text-3);
 }
 
 .nav-label-sub {
@@ -338,24 +311,32 @@
   max-width: 50%;
 }
 
-/* P3-1 (V1): identity + sign-out on one row — `.sidebar-user` (the identity block, testid
- * `current-user`) and the sign-out/forget-key icon button are siblings inside this row; the button
- * still renders even while `.sidebar-user` is absent (identity not resolved yet). */
-.sidebar-user-row {
+/* Console redesign batch 1 (refactor plan §4.1): the footer's identity row is the user menu's
+ * trigger (`components/shell/Sidebar.tsx` `UserMenu`) — avatar initial, 「name · role」 and a ⋯ that
+ * says it opens something. Language and sign-out, which used to sit loose in this row, are in
+ * the menu. */
+.sidebar-user-trigger {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2);
-  padding: 0 2px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-13);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
 }
 
-.sidebar-user {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--fs-13);
-  color: var(--text-2);
-  min-width: 0;
+.sidebar-user-trigger:hover,
+.sidebar-user-trigger[data-state="open"] {
+  background: var(--surface-3);
+  color: var(--text);
 }
 
 /* Initial-letter avatar (console redesign P3-1 V1) — same accent-soft/accent pairing as a selected
@@ -375,15 +356,18 @@
 }
 
 .sidebar-user-name {
+  flex: 1;
   min-width: 0;
 }
 
-/* Footer language toggle (V1 "compact"): the same `.tabs`/`.tab` LangSwitch renders elsewhere
- * (e.g. the account page), just smaller — this is the only place it sits in a tight footer row. */
-.sidebar-lang-switch .tab {
-  padding: 2px 8px;
-  min-height: 24px;
-  font-size: var(--fs-12);
+.sidebar-user-more {
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+/* 「返回工作区」 at the top of the platform shell's nav: a quiet row set apart from the groups. */
+.nav-item-back {
+  margin-bottom: var(--space-2);
 }
 
 .conn-dot {
@@ -568,14 +552,26 @@
     padding: 0;
   }
 
+  /* Design review P2-9: the rail hides a nav item's label visually only, so it stays the link's
+   * accessible name (a `display: none` label left the name to a `title`, which Chromium did not
+   * use reliably); the item names itself in a tooltip on hover and keyboard focus (Sidebar.tsx). */
+  .sidebar .nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
   .sidebar .sidebar-product,
   .sidebar .sidebar-workspace-block,
-  .sidebar .nav-label,
   .sidebar .nav-section-title,
   .sidebar .conn-status-label,
   .sidebar .sidebar-version,
-  .sidebar .sidebar-user,
-  .sidebar .lang-switch {
+  .sidebar .sidebar-user-name,
+  .sidebar .sidebar-user-more {
     display: none;
   }
 
@@ -619,15 +615,21 @@
     padding: 6px 0;
   }
 
-  .sidebar .sidebar-user-row {
+  /* The rail keeps the avatar alone; the button's accessible name still says whose menu it is. */
+  .sidebar .sidebar-user-trigger {
     justify-content: center;
-    padding: 0;
+    padding: 6px 0;
   }
 }
 
 /* S8 W1-A3 (audit S2): ≤960px `.sidebar` is not in the DOM (AppShell renders `.mobile-topbar`
  * instead) — this block only has to re-stack `.shell` into a single column and narrow `.page`'s
  * own padding, the same way the pre-existing ≤1100px rail rules never touched page layout. */
+/* Design review P2-12: in the drawer (a touch layout) every row is a 44px target. */
+.nav-drawer .nav-item {
+  min-height: 44px;
+}
+
 @media (max-width: 960px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
@@ -708,4 +710,435 @@
   height: 100%;
   padding: var(--space-4) var(--space-3);
   overflow-y: auto;
+}
+
+/* Console redesign batch 1b (D10): 「等你决定」's bell — the brand row's right end, the top bar's
+ * right end at ≤960px. A 32px ghost button; the count is the nav badge's warn pill, ringed in the
+ * surface so it reads over the glyph. */
+.decisions-bell {
+  position: relative;
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color var(--transition), color var(--transition);
+}
+
+.decisions-bell:hover,
+.decisions-bell[data-state="open"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.decisions-bell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.decisions-bell-count {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  box-shadow: 0 0 0 2px var(--surface-1);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.decisions-popover {
+  width: min(380px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+}
+
+.decisions-popover-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.decisions-popover-title {
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.decisions-popover-total {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.decisions-popover-note {
+  padding: var(--space-4);
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}
+
+.decisions-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-5) var(--space-4);
+  text-align: center;
+}
+
+.decisions-empty-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: var(--space-1);
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.decisions-empty-title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.decisions-empty-sub {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.decisions-more {
+  display: block;
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-12);
+  color: var(--accent);
+}
+
+.decisions-more:hover {
+  background: var(--surface-2);
+}
+
+.decisions-popover-foot {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 0 0 var(--radius-l) var(--radius-l);
+}
+
+.decisions-popover-foot a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-s);
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+
+.decisions-popover-foot a:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.decisions-popover-foot b {
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Batch 1b: the header row under the workspace block — 新对话 (fills the row), 搜索 ⌘K and the
+ * bell. The platform shell has 搜索 alone, at the row's end. */
+.sidebar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+.sidebar-actions .decisions-bell {
+  margin-left: 0;
+}
+
+.sidebar-new-chat {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface-1);
+  color: var(--text);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--transition), border-color var(--transition);
+}
+
+.sidebar-new-chat:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.sidebar-new-chat:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.sidebar-action-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-icon-button {
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color var(--transition), color var(--transition);
+}
+
+.sidebar-icon-button:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.sidebar-new-chat:focus-visible,
+.sidebar-icon-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The icon rail: the row stacks — 新对话 an icon like the other two, its name in the tooltip. */
+@media (max-width: 1100px) and (min-width: 961px) {
+  .sidebar .sidebar-actions {
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .sidebar .sidebar-new-chat {
+    flex: none;
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .sidebar .sidebar-action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .sidebar .sidebar-action-kbd {
+    display: none;
+  }
+}
+
+/* Batch 1b: the ⌘K command palette — a dialog near the top of the viewport, the search box over a
+ * grouped list. */
+.command-palette {
+  width: calc(100vw - 32px);
+  display: flex;
+  flex-direction: column;
+}
+
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+}
+
+.palette-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-16);
+  outline: none;
+}
+
+.palette-input::placeholder {
+  color: var(--text-3);
+}
+
+.palette-list {
+  max-height: min(60vh, 440px);
+  overflow-y: auto;
+  padding: var(--space-2);
+}
+
+.palette-group + .palette-group {
+  margin-top: var(--space-2);
+}
+
+.palette-group-title {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.palette-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: var(--space-2);
+  border-radius: var(--radius-m);
+  color: var(--text);
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.palette-option[aria-selected="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.palette-option-icon {
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+.palette-option[aria-selected="true"] .palette-option-icon {
+  color: var(--accent);
+}
+
+.palette-option-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-option-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.palette-option-current {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+
+.palette-option .kbd {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.palette-empty {
+  display: block;
+  padding: var(--space-5) var(--space-4);
+  text-align: center;
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}
+
+.palette-foot {
+  display: flex;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.palette-foot .kbd + .kbd {
+  margin-left: 2px;
+}
+
+/* The 快捷键 dialog: one row per shortcut, the keys on the left. */
+.shortcut-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.shortcut-row {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.shortcut-row[data-off="true"] {
+  color: var(--text-3);
+}
+
+.shortcut-keys {
+  white-space: nowrap;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.shortcut-what {
+  font-size: var(--fs-13);
+}
+
+.shortcut-off {
+  color: var(--text-3);
+}
+
+.shortcut-switch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  font-size: var(--fs-13);
+}
+
+.mobile-topbar .decisions-bell {
+  margin-left: 0;
 }

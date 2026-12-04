@@ -1,5 +1,6 @@
 import { type Page, expect } from '@playwright/test';
 import { loginWithApiKey, loginWithPassword, reachLoginForm } from '../auth-helpers.js';
+import { userMenuButton } from './nav.js';
 
 /**
  * e2e/lib/auth.ts: the two session-establishing flows the S8 W1-B gates (`e2e/00-gates/`) and
@@ -42,7 +43,7 @@ export async function loginAsAdmin(
 ): Promise<void> {
   const changedPassword = `${initialPassword}-changed`;
   const changePasswordHeading = page.getByTestId('change-password-title');
-  const shell = page.getByTestId('nav-platformWorkspaces');
+  const shell = userMenuButton(page);
   const badCredentials = page.getByText('登录名或密码不正确');
 
   await page.goto('/');

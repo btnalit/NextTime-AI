@@ -1,4 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
+import { clickNav, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
@@ -32,7 +33,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
   const changedPassword = `${initialPassword}-changed`;
 
   const changePasswordHeading = page.getByTestId('change-password-title');
-  const shell = page.getByTestId('nav-platformStatus');
+  const shell = userMenuButton(page);
   const badCredentials = page.getByText(BAD_CREDENTIALS_MESSAGE);
 
   await page.goto('/');
@@ -68,7 +69,7 @@ test.describe('S7-E acceptance: platform status page, honest service health in t
     page,
   }) => {
     await signInAsAdmin(page);
-    await page.getByTestId('nav-platformStatus').click();
+    await clickNav(page, '运行状态');
     await expect(page.getByTestId('platform-status-page')).toBeVisible({ timeout: 15_000 });
 
     const health = page.getByTestId('status-health');

@@ -14,10 +14,10 @@ import { useRoleCan } from './useRoleCan.js';
  * todo marks; nothing is sent outside it.
  *
  * `null` while unknown, and for anyone the capability is not theirs (not the owner: 403, recorded
- * like `usePendingCount` records `list_pending`'s). No push carries proposals, so it is read again
+ * like `useDecisions` records `list_pending`'s). No push carries proposals, so it is read again
  * when the reader moves in the console (a hash change), comes back to the tab, after a WS
  * reconnect, and when the owner decides one here ({@link notifyAdminProposalsDecided}). A refresh
- * asked for while one is in flight runs once more when it settles, as in `usePendingCount`.
+ * asked for while one is in flight runs once more when it settles, as in `useDecisions`.
  */
 export function useAdminProposalCount(http: CapabilityCaller, pushes: PushSource): number | null {
   const [count, setCount] = useState<number | null>(null);

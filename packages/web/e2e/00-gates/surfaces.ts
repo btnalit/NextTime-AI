@@ -7,8 +7,8 @@ import { settleForCapture } from '../lib/determinism.js';
  * e2e/00-gates/surfaces.ts: the enumerated set of console routes S8 W1-B's three CI gates
  * (screenshot/axe/copy-guard, `docs/development-tasks.md` §5e F5) all iterate over — one registry
  * shared by `screenshot.spec.ts` and `content.spec.ts` rather than two independent route lists
- * drifting apart. Enumerated from `lib/router.ts`'s `Route` union plus `components/shell/
- * Sidebar.tsx`'s three nav groups (使用/治理/平台) — every `Route.kind` that is reachable from the
+ * drifting apart. Enumerated from `lib/router.ts`'s `Route` union plus `lib/nav.ts`'s nav groups
+ * (the workspace console's and the platform shell's) — every `Route.kind` that is reachable from the
  * signed-in shell on the fake stack is here once, except:
  * - `login`: not a `Route.kind` reachable *from* the shell (App.tsx redirects a stray `#/login`
  *   away once signed in) — handled as its own pre-auth surface below instead.
@@ -64,7 +64,19 @@ export const SURFACES: readonly Surface[] = [
     ready: (page) => page.getByTestId('login-submit'),
   },
 
-  // --- 使用 Use (WORK_NAV, Sidebar.tsx) ----------------------------------------------------------
+  // --- the workspace console (今天 · 对话, 工作 / 审批 / 我的, lib/nav.ts) ----------------------------
+  {
+    // Batch 1b (D7): where the console opens. Ready once every section has read: no loading
+    // silhouette or readiness line left, and the seeded approvals listed under 等你决定.
+    id: 'today',
+    labelZh: '今天',
+    hash: '#/work/today',
+    role: 'owner',
+    ready: (page) =>
+      page.locator(
+        '[data-testid="today-page"]:not(:has([data-state="loading"], [data-testid="execution-readiness-loading"])) [data-testid="today-decision-list"]',
+      ),
+  },
   {
     id: 'chats',
     labelZh: '对话',
@@ -125,7 +137,7 @@ export const SURFACES: readonly Surface[] = [
     ready: (page) => heading(page, '我的账户'), // AccountPage.tsx
   },
 
-  // --- 治理 Govern (GOVERN_NAV) -----------------------------------------------------------------
+  // --- the workspace console (能力 / 管理, lib/nav.ts) ----------------------------------------
   {
     id: 'members',
     labelZh: '成员与授权',
@@ -221,7 +233,7 @@ export const SURFACES: readonly Surface[] = [
     ready: (page) => heading(page, '审计'), // AuditPage.tsx
   },
 
-  // --- 平台 Platform (PLATFORM_NAV, admin only) -------------------------------------------------
+  // --- the platform shell (admin only, lib/nav.ts) --------------------------------------------
   {
     id: 'platform-overview',
     labelZh: '平台 · 概览',
