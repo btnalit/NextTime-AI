@@ -258,6 +258,20 @@ test('assess: a console-lane PR waiting for owner-held seats is the coordinator\
   assert.equal(find(assess(quiet({ laneWaitsUnread: true })), 'lane-seats').level, 'no-sample');
 });
 
+test('assess: while the console lane is paused its open PRs are one watch line, not one dispatch each', () => {
+  const lanePaused = { since: '2026-12-04', pulls: [{ number: 1659, draft: false }, { number: 1661, draft: true }, { number: 1660, draft: false }] };
+  const f = find(assess(quiet({ lanePaused })), 'lane-paused');
+  assert.equal(f.level, 'watch');
+  assert.match(f.message, /控制台车道暂停（自 2026-12-04），协作者账户还开着 3 个 PR，由主线车道接手：ready #1659 #1660；draft #1661/);
+  assert.match(f.action, /自己找席位/);
+  const onlyDrafts = find(assess(quiet({ lanePaused: { since: '2026-12-04', pulls: [{ number: 1661, draft: true }] } })), 'lane-paused');
+  assert.match(onlyDrafts.message, /ready 无；draft #1661/);
+  const empty = find(assess(quiet({ lanePaused: { since: '2026-12-04', pulls: [] } })), 'lane-paused');
+  assert.equal(empty.level, 'ok');
+  assert.match(empty.message, /协作者账户没有开着的 PR/);
+  assert.equal(find(assess(quiet()), 'lane-paused'), undefined);
+});
+
 test('assess: a console-lane PR merged without an owner-held seat is found afterwards', () => {
   const laneMerged = { days: 7, audited: 2, missing: [{ number: 11, title: 'feat(web): y', head: '1234567890abcdef', seats: ['credentials'] }] };
   const f = find(assess(quiet({ laneMerged })), 'lane-merged:11');

@@ -4725,6 +4725,8 @@ describe('redactSecrets — jsonTextFields: the key rule over strings that are J
 
   // Stage 1b: the tail check reads a container balanced on its line as the value and hides it
   // whole; spread over lines, only the value patterns run over the text and take the `{`.
+  // Without isSecretKey the JSON text is read for its strings alone (legacy 1011): this one has
+  // no escape, so the text pass reads it all, as without jsonTextFields.
   it('without it (or without isSecretKey), the text pass alone: the container on its line, the `{` over lines', () => {
     const pretty = JSON.stringify(JSON.parse(text), null, 2);
     for (const options of [{ isSecretKey: namesASecretField }, { jsonTextFields: true }]) {
@@ -4736,6 +4738,31 @@ describe('redactSecrets — jsonTextFields: the key rule over strings that are J
       expect(spread.text).toContain(
         '"credentials": [redacted]\n    "user": "bob",\n    "pin": 1234',
       );
+    }
+  });
+
+  it('a key rule of its own: that rule over its keys, whatever the walk’s (legacy 1011)', () => {
+    const dump = JSON.stringify({ stdout: `a\nBearer ${FAKE}\nb`, handle: 4321 });
+    const redacted = redactSecrets(
+      { text: dump, handle: 4321 },
+      { jsonTextFields: namesASecretField },
+    );
+    expect(redacted.value).toEqual({
+      text: JSON.stringify({ stdout: `a\nBearer ${REDACTED}\nb`, handle: REDACTED }),
+      handle: 4321,
+    });
+    expect(redacted.redactedValues).toBe(2);
+  });
+
+  it('without isSecretKey, its escaped strings decoded all the same — no key rule (legacy 1011)', () => {
+    const dump = JSON.stringify({ stdout: `a\nBearer ${FAKE}\nb`, handle: 4321 });
+    for (const jsonTextFields of [false, true]) {
+      const redacted = redactSecrets({ text: dump }, { jsonTextFields });
+      const text = (redacted.value as { text: string }).text;
+      if (jsonTextFields) {
+        expect(text).toBe(JSON.stringify({ stdout: `a\nBearer ${REDACTED}\nb`, handle: 4321 }));
+        expect(redacted.redactedValues).toBe(1);
+      } else expect(text).toContain(FAKE);
     }
   });
 
