@@ -88,11 +88,13 @@ import { readTriggerRunWire, toWireTrigger } from './views.js';
  * to one run, and a run the transaction did not commit never happened.
  *
  * **Failures in a row** are read from the runs, never counted up ({@link failureStreak}): newest
- * first over the scheduled runs that started or failed to (a skip neither counts nor breaks it; a
- * run by hand is not one), a failed start and a goal that ended `failed` each count, a goal still
- * going is passed over, and any other end stops the count. So a run redelivered or read twice
- * counts once, and resuming a Trigger does not clear it: a resumed Trigger whose next run fails
- * again is paused again. At the Trigger's `pauseAfterFailures` a scheduled run that failed to
+ * first over the scheduled runs under the revision in force that started or failed to (a skip
+ * neither counts nor breaks it; a run by hand is not one), a failed start and a goal that ended
+ * `failed` each count, a goal still going is passed over, and any other end stops the count. So a
+ * run redelivered or read twice counts once, and resuming a Trigger does not clear it: a resumed
+ * Trigger whose next run fails again is paused again. A change does: the runs of an earlier
+ * revision say nothing of the one its creator made since (`update_trigger` sets the count back to
+ * 0). At the Trigger's `pauseAfterFailures` a scheduled run that failed to
  * start, or the end of a scheduled run's goal that failed ({@link settleTriggerGoal}), pauses it
  * `consecutive_failures`; a run skipped because its creator lost the right to run it pauses it
  * `owner_authority_lost`, and one whose Procedure version is no longer published
@@ -104,6 +106,12 @@ import { readTriggerRunWire, toWireTrigger } from './views.js';
  * start, or one was skipped — the first of a row of skips for one reason only, so a long goal
  * skipped past at every time is one notification. A missed time is none (its catch-up run tells),
  * and a run by hand is none (I-N5: the person's own act, answered in the call).
+ *
+ * **A run that threw** rolled back whole — nothing of it happened — and its Trigger is still due:
+ * left at that, it would throw again at every tick, first in every batch. The timer records it
+ * failed instead ({@link FireOptions.failure}: the same run, in a transaction of its own, that
+ * attempts nothing — `timer.ts`), so it moves on to its next time and counts toward its failures in
+ * a row like any failed start.
  *
  * **A run by hand** ({@link runTriggerNow}) goes through the same checks inside the person's call
  * — the call's own audit row stays theirs, the goal's rows are the Trigger's — on an active
@@ -399,21 +407,22 @@ async function insertRun(
 // Failures in a row, and the platform's pause
 // -------------------------------------------------------------------------------------------
 
-/** The Trigger's failures in a row — see the module comment. */
+/** The Trigger's failures in a row under `revision` (the one in force) — see the module comment. */
 export async function failureStreak(
   client: PoolClient,
   workspaceId: string,
   triggerId: string,
+  revision: number,
 ): Promise<number> {
   const result = await client.query<{ outcome: string; goal_status: GoalRunStatus | null }>(
     `select tr.outcome, g.status as goal_status
        from trigger_runs tr
        left join goal_runs g on g.workspace_id = tr.workspace_id and g.id = tr.goal_run_id
-      where tr.workspace_id = $1 and tr.trigger_id = $2
+      where tr.workspace_id = $1 and tr.trigger_id = $2 and tr.revision = $3
         and tr.cause <> 'manual' and tr.outcome <> 'skipped'
       order by tr.scheduled_for desc, tr.id desc
-      limit $3`,
-    [workspaceId, triggerId, STREAK_RUNS_READ],
+      limit $4`,
+    [workspaceId, triggerId, revision, STREAK_RUNS_READ],
   );
   let streak = 0;
   for (const run of result.rows) {
@@ -539,6 +548,9 @@ async function endTrigger(
 export interface FireOptions {
   /** The instant the run is made at (tests pass one); the transaction's `now()` when absent. */
   readonly now?: Date;
+  /** Record the run failed with this, attempting nothing: the timer's record of a run that threw
+   *  (`timer.ts`; the module comment). */
+  readonly failure?: Extract<TriggerRunFailure, 'internal_error'>;
 }
 
 /** One scheduled run of `target` — see the module comment. `null`: it was not due any more (or
@@ -629,7 +641,10 @@ export async function fireDueTrigger(
             },
           });
         }
-        const attempt = await attemptRun(client, workspaceId, trigger, revision, runId, deps);
+        const attempt: Attempt =
+          options.failure !== undefined
+            ? { outcome: 'failed', failure: options.failure }
+            : await attemptRun(client, workspaceId, trigger, revision, runId, deps);
         const notifySkip =
           attempt.outcome === 'skipped' &&
           (await startsRowOfSkips(client, workspaceId, trigger.id, attempt.skipReason));
@@ -642,7 +657,7 @@ export async function fireDueTrigger(
           attempt,
         });
 
-        const streak = await failureStreak(client, workspaceId, trigger.id);
+        const streak = await failureStreak(client, workspaceId, trigger.id, revision.revision);
         const pauseReason =
           attempt.outcome === 'skipped'
             ? PAUSE_FOR_SKIP[attempt.skipReason]
@@ -765,12 +780,13 @@ export async function settleTriggerGoal(
     const unchanged: TriggerPushes = { createdBy: trigger.createdBy, trigger: null, run };
     if (run.cause === 'manual') return unchanged;
     if (trigger.status !== 'active' && trigger.status !== 'paused') return unchanged;
-    const streak = await failureStreak(client, workspaceId, trigger.id);
     const revision =
       trigger.revision === null
         ? null
         : await readRevision(client, workspaceId, trigger.id, trigger.revision);
-    const limit = revision?.pauseAfterFailures ?? Number.POSITIVE_INFINITY;
+    if (!revision) return unchanged;
+    const streak = await failureStreak(client, workspaceId, trigger.id, revision.revision);
+    const limit = revision.pauseAfterFailures;
     if (goal.status === 'failed' && trigger.status === 'active' && streak >= limit) {
       await runWithActingContext(actingFor(trigger.id, triggerRunId), () =>
         autoPause(client, workspaceId, trigger, 'consecutive_failures', streak, triggerRunId),

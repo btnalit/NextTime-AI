@@ -98,7 +98,8 @@ export type TriggerRevisionWire = z.infer<typeof TriggerRevisionWireSchema>;
  * - `chatId`: the conversation the platform made for it, where each run's goal card and report
  *   are written (§5.8 "结果去向"); `null` while only proposed.
  * - `nextRunAt`: its next scheduled time while `active`; `null` otherwise.
- * - `consecutiveFailures`: failures in a row since its last run that did not fail.
+ * - `consecutiveFailures`: failures in a row under the revision in force since its last run that
+ *   did not fail — a change sets it back to 0, a resume does not.
  * - `lastRun`: its latest run, in short — with why it was skipped or failed to start, so a list can
  *   say so without reading its runs.
  */

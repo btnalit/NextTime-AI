@@ -18,6 +18,7 @@ import {
   listStepsActionOutcomes,
   readActionRequestFailureReasons,
 } from '../../governance/approval/index.js';
+import { shownFreeText } from '../../governance/redaction/index.js';
 import { hasActiveSealHold } from '../eval-seal/index.js';
 import {
   type GoalStepAttempt,
@@ -213,7 +214,8 @@ export async function summarizeGoalRuns(
   }));
 }
 
-/** Each Trigger's name as it reads now: its revision in force's (goal/0021). */
+/** Each Trigger's name as it reads now: its revision in force's (goal/0021), shown as the
+ *  Trigger's own read shows it (`shownFreeText`, `application/trigger/views.ts`). */
 async function readTriggerNames(
   client: PoolClient,
   workspaceId: string,
@@ -228,7 +230,7 @@ async function readTriggerNames(
       where t.workspace_id = $1 and t.id = any($2::uuid[])`,
     [workspaceId, [...new Set(triggerIds)]],
   );
-  return new Map(result.rows.map((row) => [row.id, row.name]));
+  return new Map(result.rows.map((row) => [row.id, shownFreeText(row.name)]));
 }
 
 function emptyStepCounts(): Record<StepRunStatus, number> {

@@ -15,7 +15,7 @@ import {
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
-import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { type PoolLike, createPool, withWorkspace } from '../../adapters/db/pool.js';
 import type {
   TaskSpawnInput,
   TaskSpawnOutcome,
@@ -607,6 +607,25 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await deliver(made.id)).toEqual([]);
       });
 
+      it('its name reads the same wherever the Trigger is named: its own read, its goal, the rows written as it', async () => {
+        // A bidirectional control is no credential, so the name keeps it; every read shows it
+        // escaped (`shownFreeText`), never as the reordering it would be.
+        const made = await create({ name: `${NAME} \u202Eevil` });
+        const shown = `${NAME} \\u{202E}evil`;
+        expect(made.name).toBe(shown);
+        await fire(made, firstTime(made));
+        const goalRunId = (await lastRunOf(made.id)).goal_run_id;
+        const goal = (await as('alice', 'get_goal', { goalRunId })) as {
+          fromTrigger?: { triggerName: string };
+        };
+        expect(goal.fromTrigger?.triggerName).toBe(shown);
+        const read = (await as('owner', 'audit_query', {
+          filter: { resourceId: goalRunId, actingThrough: 'trigger' },
+        })) as { items: { actingName?: string | null }[] };
+        expect(read.items.length).toBeGreaterThan(0);
+        for (const item of read.items) expect(item.actingName).toBe(shown);
+      });
+
       it('two timers reaching the same time run it once (I-T6)', async () => {
         const made = await create();
         const at = firstTime(made);
@@ -950,6 +969,51 @@ describe.runIf(DATABASE_URL !== undefined)(
         await settleTriggerGoal(pool, workspaceId, g1 as string);
         expect(await rowOf(made.id)).toMatchObject({ status: 'active', consecutive_failures: 0 });
       });
+
+      it('a change starts the count again: the failures of an earlier revision say nothing of the one in force', async () => {
+        const made = await create({ pauseAfterFailures: 2 });
+        const first = firstTime(made);
+        await fire(made, first);
+        const g0 = (await lastRunOf(made.id)).goal_run_id;
+        await endGoal(g0, 'failed');
+        await settleTriggerGoal(pool, workspaceId, g0 as string);
+        expect(await rowOf(made.id)).toMatchObject({ status: 'active', consecutive_failures: 1 });
+
+        const revised = TriggerWireSchema.parse(
+          await as('alice', 'update_trigger', {
+            triggerId: made.id,
+            revision: made.revision,
+            name: `${NAME}, every page`,
+          }),
+        );
+        expect(revised).toMatchObject({ revision: 2, consecutiveFailures: 0 });
+
+        // Its next time from the database's clock is the one already run; it runs the day after.
+        await fire(made, later(first, DAY_MS));
+        const run = await lastRunOf(made.id);
+        expect(run).toMatchObject({ revision: 2, outcome: 'started' });
+        await endGoal(run.goal_run_id, 'failed');
+        await settleTriggerGoal(pool, workspaceId, run.goal_run_id as string);
+        // One failure under revision 2 — not two in a row, which would have paused it.
+        expect(await rowOf(made.id)).toMatchObject({ status: 'active', consecutive_failures: 1 });
+      });
+
+      it('a run by hand never counts: its goal failing pauses nothing, and the scheduled count leaves it out', async () => {
+        const made = await create({ pauseAfterFailures: 1 });
+        const byHand = TriggerRunWireSchema.parse(
+          await as('alice', 'run_trigger_now', { triggerId: made.id }),
+        );
+        await endGoal(byHand.goalRunId, 'failed');
+        const settled = await settleTriggerGoal(pool, workspaceId, byHand.goalRunId as string);
+        expect(settled).toMatchObject({ trigger: null, run: { goalStatus: 'failed' } });
+        expect(await rowOf(made.id)).toMatchObject({ status: 'active', consecutive_failures: 0 });
+
+        // The next scheduled run starts; its goal still going, the failure by hand before it is
+        // not counted either.
+        await fire(made, firstTime(made));
+        expect(await lastRunOf(made.id)).toMatchObject({ cause: 'schedule', outcome: 'started' });
+        expect(await rowOf(made.id)).toMatchObject({ status: 'active', consecutive_failures: 0 });
+      });
     });
 
     describe('run_trigger_now', () => {
@@ -1062,6 +1126,111 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(run).toMatchObject({ cause: 'catch_up', outcome: 'started' });
         const next = (await rowOf(made.id)).next_run_at;
         expect(next?.getTime()).toBeGreaterThan(Date.now());
+        expect(
+          (await claimDueTriggers(pool, { limit: 1000 })).some((due) => due.triggerId === made.id),
+        ).toBe(false);
+      });
+    });
+
+    describe('a run that throws partway', () => {
+      /** `pool`, with the first statement `fails` picks refused before it reaches the database. */
+      const failingOnce = (
+        fails: (text: string, values: readonly unknown[]) => boolean,
+      ): PoolLike => {
+        let armed = true;
+        return {
+          async connect() {
+            const client = await pool.connect();
+            return new Proxy(client, {
+              get(target, prop) {
+                const value: unknown = Reflect.get(target, prop, target);
+                if (prop !== 'query') {
+                  return typeof value === 'function' ? value.bind(target) : value;
+                }
+                return (text: unknown, values?: unknown) => {
+                  if (
+                    armed &&
+                    typeof text === 'string' &&
+                    fails(text, Array.isArray(values) ? values : [])
+                  ) {
+                    armed = false;
+                    return Promise.reject(new Error('injected: this statement failed'));
+                  }
+                  return (target.query as (...args: unknown[]) => unknown)(text, values);
+                };
+              },
+            });
+          },
+        };
+      };
+
+      it('its goal written, then its confirmation failing: failed `internal_error`, and the goal undone with it (the savepoint)', async () => {
+        const made = await create();
+        const first = firstTime(made);
+        const pushes = await fireDueTrigger(
+          {
+            pool: failingOnce((text) => /update plan_revisions set status = 'accepted'/.test(text)),
+          },
+          { workspaceId, triggerId: made.id, createdBy: made.createdBy },
+          { now: first },
+        );
+        expect(pushes?.run).toMatchObject({
+          outcome: 'failed',
+          failure: 'internal_error',
+          goalRunId: null,
+        });
+        expect(await goalsOf(made.id)).toBe(0);
+        expect(await rowOf(made.id)).toMatchObject({
+          status: 'active',
+          consecutive_failures: 1,
+          next_run_at: later(first, DAY_MS),
+        });
+        expect(await deliver(made.id)).toEqual(['run_failed']);
+      });
+
+      it('one that throws outside the attempt is recorded failed by the timer, moves on and pauses at its limit — never first in every batch', async () => {
+        const made = await create({ pauseAfterFailures: 1 });
+        const yesterday = new Date();
+        yesterday.setUTCHours(3, 0, 0, 0);
+        yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+        await admin((client) =>
+          client.query('update triggers set next_run_at = $3 where workspace_id = $1 and id = $2', [
+            workspaceId,
+            made.id,
+            yesterday,
+          ]),
+        );
+        // The overlap check reads this Trigger's goals before any goal is written: outside the
+        // savepoint, so the whole run rolls back.
+        const throwing = failingOnce(
+          (text, values) => /from goal_runs\s+where/.test(text) && values[1] === made.id,
+        );
+        const errors: unknown[] = [];
+        await runTriggerTick(
+          { pool: throwing },
+          {
+            limit: 1000,
+            onError: (err, target) => {
+              if (target.triggerId === made.id) errors.push(err);
+            },
+          },
+        );
+        expect(errors.map(String)).toEqual(['Error: injected: this statement failed']);
+        const run = (await runsOf(made.id)).find((row) => row.skip_reason !== 'missed');
+        expect(run).toMatchObject({
+          cause: 'catch_up',
+          outcome: 'failed',
+          failure: 'internal_error',
+          goal_run_id: null,
+        });
+        expect(await goalsOf(made.id)).toBe(0);
+        expect(await rowOf(made.id)).toMatchObject({
+          status: 'paused',
+          pause_reason: 'consecutive_failures',
+          consecutive_failures: 1,
+          next_run_at: null,
+        });
+        expect(await deliver(made.id)).toEqual(['auto_paused']);
         expect(
           (await claimDueTriggers(pool, { limit: 1000 })).some((due) => due.triggerId === made.id),
         ).toBe(false);
@@ -1193,6 +1362,31 @@ describe.runIf(DATABASE_URL !== undefined)(
             [workspaceId, made.id, plain?.id],
           ),
         ).rejects.toThrow(/does not name it/);
+      });
+
+      it('a goal read-only otherwise than the revision its run ran under', async () => {
+        const made = await create();
+        expect(made.readOnly).toBe(false);
+        const goalRunId = randomUUID();
+        const runId = randomUUID();
+        // A goal and the run that started it, written together as a run writes them.
+        const both = (readOnly: boolean) =>
+          admin(async (client) => {
+            await client.query(
+              `insert into goal_runs (workspace_id, id, status, on_behalf_of, statement, trigger_id, trigger_run_id, read_only, ${BUDGET_COLUMNS})
+               values ($1, $2, 'proposed', $3, 'x', $4, $5, $6, 1, 1, 0, 1)`,
+              [workspaceId, goalRunId, ids.alice, made.id, runId, readOnly],
+            );
+            await client.query(
+              `insert into trigger_runs (workspace_id, id, trigger_id, revision, cause, scheduled_for, outcome, goal_run_id)
+               values ($1, $2, $3, 1, 'manual', now(), 'started', $4)`,
+              [workspaceId, runId, made.id, goalRunId],
+            );
+          });
+        await expect(both(true)).rejects.toThrow(/not read-only as it is/);
+        // The same two, read-only as the revision is: held.
+        await both(false);
+        expect(await goalsOf(made.id)).toBe(1);
       });
     });
   },
