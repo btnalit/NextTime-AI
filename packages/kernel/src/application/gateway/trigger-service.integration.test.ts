@@ -93,6 +93,27 @@ function humanCaller(
   };
 }
 
+/** A Handle acting for `obo` — the agent channel, which reads only `obo`'s own Triggers. */
+function handleCaller(
+  workspaceId: string,
+  obo: string,
+  capabilities: readonly string[],
+): ResolvedCaller {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    channel: 'handle',
+    claims: {
+      ws: workspaceId,
+      sid: randomUUID(),
+      obo,
+      scope: { capabilities: [...capabilities], resources: {} },
+      jti: randomUUID(),
+      iat: now,
+      exp: now + 600,
+    },
+  };
+}
+
 /** What the HTTP transport answers for the call's refusal (it must refuse). */
 async function refusal(call: Promise<unknown>) {
   let thrown: unknown;
@@ -206,6 +227,16 @@ describe.runIf(DATABASE_URL !== undefined)(
           [workspaceId],
         )
       )[0]?.count ?? 0;
+
+    /** How many active Triggers `who` has — what the per-person limit counts. */
+    const activeOf = async (who: keyof typeof ids) =>
+      (
+        await rows<{ active: number }>(
+          `select count(*)::int as active from triggers
+            where workspace_id = $1 and created_by = $2 and status = 'active'`,
+          [workspaceId, ids[who]],
+        )
+      )[0]?.active ?? 0;
 
     const changes = (triggerId: string) =>
       rows<{ action: string; actor_principal_id: string; payload: Record<string, unknown> }>(
@@ -441,11 +472,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           await setDailyCap(10);
         }
         // As many active as the platform allows each person.
-        const [{ active } = { active: 0 }] = await rows<{ active: number }>(
-          `select count(*)::int as active from triggers
-            where workspace_id = $1 and created_by = $2 and status = 'active'`,
-          [workspaceId, ids.alice],
-        );
+        const active = await activeOf('alice');
         await setPlatform({ triggerActiveLimitPerPerson: active });
         try {
           expect(await refused('alice', 'create_trigger', definition())).toMatchObject({
@@ -498,6 +525,36 @@ describe.runIf(DATABASE_URL !== undefined)(
             await call('alice', 'list_trigger_runs', { triggerId: alices.id }),
           ).items,
         ).toEqual([]);
+      });
+
+      it('on the handle channel an agent reads only its person’s own, even an owner’s or an operator’s (review #501 on #1707)', async () => {
+        const alices = await create('alice');
+        const owners = await create('owner');
+        const viaHandle = (who: keyof typeof ids, name: string, params: Record<string, unknown>) =>
+          dispatchCapability({ pool }, handleCaller(workspaceId, ids[who], [name]), name, params);
+        for (const who of ['owner', 'operator'] as const) {
+          const listed = TriggerListSchema.parse(
+            await viaHandle(who, 'list_triggers', { limit: 200 }),
+          ).items;
+          expect(listed.map((item) => item.createdBy)).toEqual(listed.map(() => ids[who]));
+          expect(listed.map((item) => item.id)).not.toContain(alices.id);
+          expect(
+            await refusal(viaHandle(who, 'get_trigger', { triggerId: alices.id })),
+          ).toMatchObject({ status: 404, code: 'not_found' });
+          expect(
+            await refusal(viaHandle(who, 'list_trigger_runs', { triggerId: alices.id })),
+          ).toMatchObject({ status: 404, code: 'not_found' });
+        }
+        expect(
+          TriggerListSchema.parse(
+            await viaHandle('owner', 'list_triggers', { limit: 200 }),
+          ).items.map((item) => item.id),
+        ).toContain(owners.id);
+        expect(
+          TriggerDetailWireSchema.parse(
+            await viaHandle('alice', 'get_trigger', { triggerId: alices.id }),
+          ),
+        ).toMatchObject({ id: alices.id });
       });
 
       it('pages newest first by cursor', async () => {
@@ -572,6 +629,34 @@ describe.runIf(DATABASE_URL !== undefined)(
             action: { kind: 'prompt', text: 'Is it up?' },
           }),
         ).toMatchObject({ status: 501, code: 'not_implemented' });
+      });
+
+      it('refuses a credential in the new name or the new parameters first, writing no revision (review #501 on #1707)', async () => {
+        const made = await create();
+        const named = await refused('alice', 'update_trigger', {
+          triggerId: made.id,
+          revision: 1,
+          name: `Check with Bearer ${FAKE}`,
+        });
+        expect(named).toMatchObject({ status: 400, code: 'credentials_in_text' });
+        expect(named.message).not.toContain(FAKE);
+        const params = await refused('alice', 'update_trigger', {
+          triggerId: made.id,
+          revision: 1,
+          action: {
+            kind: 'procedure',
+            ...procedure,
+            parameters: { site: 'main', auth: { token: FAKE } },
+          },
+        });
+        expect(params).toMatchObject({ status: 400, code: 'credentials_in_text' });
+        expect(params.message).not.toContain(FAKE);
+        const detail = TriggerDetailWireSchema.parse(
+          await call('alice', 'get_trigger', { triggerId: made.id }),
+        );
+        expect(detail).toMatchObject({ revision: 1, name: 'Nightly site check' });
+        expect(detail.revisions.map((revision) => revision.revision)).toEqual([1]);
+        expect((await changes(made.id)).map((row) => row.action)).toEqual(['trigger.create']);
       });
 
       it('a paused one stays paused; with scheduled tasks off only an active one is refused', async () => {
@@ -673,6 +758,24 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
       });
 
+      it('resuming is its creator’s alone: an owner or an operator who may read someone else’s paused one is refused, and it stays paused (I-T1; review #501 on #1707)', async () => {
+        const made = await create();
+        await trigger('alice', 'pause_trigger', { triggerId: made.id });
+        for (const who of ['owner', 'operator'] as const) {
+          expect(await refused(who, 'resume_trigger', { triggerId: made.id })).toMatchObject({
+            status: 403,
+            code: 'forbidden',
+          });
+        }
+        expect(
+          TriggerDetailWireSchema.parse(await call('alice', 'get_trigger', { triggerId: made.id })),
+        ).toMatchObject({ status: 'paused', pausedBy: ids.alice, nextRunAt: null });
+        expect((await changes(made.id)).map((row) => row.action)).toEqual([
+          'trigger.create',
+          'trigger.pause',
+        ]);
+      });
+
       it('an owner pausing an active one of someone else’s holds it at once; an operator may read it but not pause it', async () => {
         const made = await create();
         expect(await refused('operator', 'pause_trigger', { triggerId: made.id })).toMatchObject({
@@ -704,6 +807,28 @@ describe.runIf(DATABASE_URL !== undefined)(
         } finally {
           await setPlatform({ triggersEnabled: true });
         }
+        // No daily cost cap (I-T8).
+        await setDailyCap(null);
+        try {
+          expect(await refused('alice', 'resume_trigger', { triggerId: made.id })).toMatchObject({
+            status: 409,
+            code: 'daily_cost_cap_unset',
+          });
+        } finally {
+          await setDailyCap(10);
+        }
+        // As many active as the platform allows each person: this one would be one more.
+        const active = await activeOf('alice');
+        await setPlatform({ triggerActiveLimitPerPerson: active });
+        try {
+          expect(await refused('alice', 'resume_trigger', { triggerId: made.id })).toMatchObject({
+            status: 409,
+            code: 'active_trigger_limit',
+            details: { limit: active, active },
+          });
+        } finally {
+          await setPlatform({ triggerActiveLimitPerPerson: 100 });
+        }
         await withWorkspace(pool, { workspaceId, principalId: ids.owner }, (client) =>
           deprecateProcedure(client, workspaceId, own.procedureId),
         );
@@ -716,6 +841,51 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(
           TriggerDetailWireSchema.parse(await call('alice', 'get_trigger', { triggerId: made.id })),
         ).toMatchObject({ status: 'paused', pausedBy: ids.alice });
+      });
+    });
+
+    describe('the per-person limit', () => {
+      /** Six calls at once, with one place left under the limit: exactly one makes a Trigger
+       *  active, the rest are 409 `active_trigger_limit` — the count and the activation are one
+       *  step under the person's lock (review #493 on #1707). */
+      async function oneOfSix(calls: () => Promise<unknown>[]): Promise<void> {
+        await setPlatform({ triggerActiveLimitPerPerson: (await activeOf('bob')) + 1 });
+        try {
+          const settled = await Promise.allSettled(calls());
+          expect(settled.filter((one) => one.status === 'fulfilled')).toHaveLength(1);
+          for (const one of settled) {
+            if (one.status === 'rejected') {
+              expect(mapCapabilityError(one.reason)).toMatchObject({
+                status: 409,
+                code: 'active_trigger_limit',
+              });
+            }
+          }
+        } finally {
+          await setPlatform({ triggerActiveLimitPerPerson: 100 });
+        }
+      }
+
+      it('six creates at once with one place left make exactly one', async () => {
+        const before = await activeOf('bob');
+        await oneOfSix(() =>
+          Array.from({ length: 6 }, () => call('bob', 'create_trigger', definition())),
+        );
+        expect(await activeOf('bob')).toBe(before + 1);
+      });
+
+      it('six resumes at once with one place left make exactly one active', async () => {
+        const paused: string[] = [];
+        for (let i = 0; i < 6; i += 1) {
+          const made = await create('bob');
+          await trigger('bob', 'pause_trigger', { triggerId: made.id });
+          paused.push(made.id);
+        }
+        const before = await activeOf('bob');
+        await oneOfSix(() =>
+          paused.map((triggerId) => call('bob', 'resume_trigger', { triggerId })),
+        );
+        expect(await activeOf('bob')).toBe(before + 1);
       });
     });
 
