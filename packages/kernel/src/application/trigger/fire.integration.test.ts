@@ -22,6 +22,7 @@ import type {
   TaskSupervisorClientPort,
   TaskSupervisorStatus,
 } from '../../adapters/supervisor-client/index.js';
+import { requestAction } from '../../governance/approval/index.js';
 import { generateEphemeralHandleKeyPair } from '../../governance/capability/index.js';
 import { registerGatekeeper } from '../../governance/gatekeepers/index.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
@@ -1068,7 +1069,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     describe('a read-only Trigger (I-T3)', () => {
-      it('its goal is read-only, and its step’s Handle only observes — no execute-class capability, no gate', async () => {
+      it('its goal is read-only, and its step’s Handle only observes — no execute-class capability, no gate; a Trigger that may act still waits for approval like any goal', async () => {
         const gate = await admin(async (client) => {
           const activity = await startActivity(client, workspaceId, {
             kind: 'test.connection',
@@ -1111,20 +1112,47 @@ describe.runIf(DATABASE_URL !== undefined)(
             },
             { workspaceId, goalRunId: goal.id, requesterId: ids.alice },
           );
-          const [task] = await rows<{ run_config_snapshot: unknown }>(
-            `select t.run_config_snapshot from tasks t
+          const [task] = await rows<{
+            id: string;
+            step_run_id: string;
+            run_config_snapshot: unknown;
+          }>(
+            `select t.id, t.step_run_id, t.run_config_snapshot from tasks t
                join step_runs s on s.workspace_id = t.workspace_id and s.id = t.step_run_id
               where t.workspace_id = $1 and s.goal_run_id = $2 and t.step_attempt is not null`,
             [workspaceId, goal.id],
           );
           if (!task) throw new Error(`goal ${goal.id} started no step attempt`);
-          return RunConfigSnapshotSchema.parse(task.run_config_snapshot).handle;
+          const handle = RunConfigSnapshotSchema.parse(task.run_config_snapshot).handle;
+          return { handle, taskId: task.id, stepRunId: task.step_run_id };
         };
 
-        const acts = await handleOf(false);
+        const { handle: acts, taskId, stepRunId } = await handleOf(false);
         expect(acts.capabilities).toContain('request_action');
         expect(acts.gatekeepers).toEqual([gate]);
-        const observes = await handleOf(true);
+        // §8 TR3: a write its step asks for that needs an approval waits for one, like any goal's —
+        // the Trigger's standing confirmation is of the plan (I-T4), never of the actions in it.
+        const [workerRun] = await rows<{ id: string }>(
+          'select id from worker_runs where workspace_id = $1 and task_id = $2',
+          [workspaceId, taskId],
+        );
+        if (!workerRun) throw new Error(`step attempt ${taskId} has no WorkerRun`);
+        const asked = await admin((client) =>
+          requestAction(client, workspaceId, {
+            gatekeeperId: gate,
+            actionKind: 'test.tr3.write',
+            blastRadius: 'medium',
+            operationAutoApprovable: true,
+            awaitDecision: false,
+            onBehalfOf: ids.alice,
+            actorRuntime: 'pi',
+            stepRunId,
+            parentWorkerRunId: workerRun.id,
+            requesterScope: { capabilities: ['request_action'], resources: { gatekeeper: [gate] } },
+          }),
+        );
+        expect(asked.status).toBe('pending_approval');
+        const { handle: observes } = await handleOf(true);
         expect(observes.capabilities).toContain('observe_operation');
         expect(observes.capabilities).not.toContain('request_action');
         expect(observes.gatekeepers ?? []).toEqual([]);
