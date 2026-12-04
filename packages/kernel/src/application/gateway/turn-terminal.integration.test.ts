@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { KernelToAgentHostFrame, LlmRefusalScope } from '@nexttime/shared';
+import type { KernelToAgentHostFrame, LlmUsageRefusalScope } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
@@ -679,7 +679,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     async function meter(
       session: { sessionId: string; jti: string },
       turnId: string,
-      outcome: 'completed' | 'error' | LlmRefusalScope,
+      outcome: 'completed' | 'error' | LlmUsageRefusalScope,
     ): Promise<Date> {
       usageClock += 1000;
       const startedAt = new Date(usageClock);
@@ -825,6 +825,31 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((await turnRow(turnId))?.status).toBe('completed');
       expect((await systemMessages(chatId)).map((message) => message.content.turnId)).toEqual([
         next,
+      ]);
+    });
+
+    it('M1: calls refused for a model the workspace does not allow are no spent budget — such a Turn ends as reported; a budget refusal among them still fails it, named', async () => {
+      const onlyModel = await startTurn();
+      const entry = await meteredSession('entry');
+      await meter(entry, onlyModel.turnId, 'workspace_allowed_models');
+      await meter(entry, onlyModel.turnId, 'workspace_allowed_models');
+      await sink.handle(turnEnded(onlyModel.chatId, onlyModel.turnId, 'completed'));
+      expect((await turnRow(onlyModel.turnId))?.status).toBe('completed');
+      expect(await systemMessages(onlyModel.chatId)).toEqual([]);
+
+      const both = await startTurn();
+      await meter(entry, both.turnId, 'workspace_daily_tokens');
+      await meter(entry, both.turnId, 'workspace_allowed_models');
+      await sink.handle(turnEnded(both.chatId, both.turnId, 'completed'));
+      const row = await turnRow(both.turnId);
+      expect(row?.status).toBe('failed');
+      // The budget refusal, counted alone: the message says which budget and when it resets.
+      expect(row?.metadata.modelRefused).toEqual({
+        scope: 'workspace_daily_tokens',
+        refusedCalls: 1,
+      });
+      expect((await systemMessages(both.chatId)).map((message) => message.content.scope)).toEqual([
+        'workspace_daily_tokens',
       ]);
     });
 
