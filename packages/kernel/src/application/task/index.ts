@@ -205,6 +205,7 @@ export {
 } from './handle-mint.js';
 
 export {
+  DAILY_COST_QUOTA_KEY,
   DEFAULT_QUOTA_VALUES,
   HARD_MAX_DEPTH,
   QUOTA_KEY_VALUES,
