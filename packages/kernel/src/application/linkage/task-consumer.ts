@@ -1,3 +1,4 @@
+import { taskFailureCategory } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { withWorkspace } from '../../adapters/db/pool.js';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
@@ -12,6 +13,7 @@ import { readTask, readTaskGoalStep } from '../task/index.js';
 import { resolveTaskChat } from './chat-targets.js';
 import { buildTaskUpdateContent } from './content.js';
 import type { LinkageDeps } from './deps.js';
+import { type NotificationRow, insertNotification, publishNotifications } from './notifications.js';
 import { insertPendingContextItem } from './store.js';
 import type { ContextItemKind } from './types.js';
 
@@ -44,6 +46,12 @@ import type { ContextItemKind } from './types.js';
  * that avoids a redundant DB round trip for the common case (this same process seeing the same
  * outboxId twice with nothing in between), but is no longer the only thing standing between a
  * redelivery and data loss.
+ *
+ * CB7 (C-007): a failed Task of the person's own (`purpose` null, not a goal step's) is also a
+ * `task_failed` notification for them, written in the same transaction and pushed once it commits
+ * (`notifications.ts`). A goal step's Task is the goal's, and the goal's own end is the
+ * notification (`goal-consumer.ts`); a Task with a purpose (an evaluation trial, a goal's planner
+ * or reviewer) is the platform's work, not something the person asked for.
  */
 
 type TaskUpdatedEvent = Extract<DomainEvent, { type: 'TaskUpdated' }>;
@@ -119,6 +127,7 @@ export function registerTaskUpdatedConsumer(
     const kind = TASK_STATUS_TO_CONTEXT_KIND[event.status];
     if (!kind) return;
 
+    let notification: NotificationRow | null = null;
     await withWorkspace(
       deps.pool,
       { workspaceId: event.workspaceId, principalId: task.onBehalfOf },
@@ -154,6 +163,16 @@ export function registerTaskUpdatedConsumer(
           },
         });
 
+        if (event.status === 'failed' && !goalStep && task.purpose === null) {
+          notification = await insertNotification(client, event.workspaceId, {
+            recipientId: task.onBehalfOf,
+            kind: 'task_failed',
+            subjectId: event.taskId,
+            data: { failureCategory: taskFailureCategory(task.failureReason) },
+            sourceOutboxId: meta.outboxId,
+          });
+        }
+
         // S11 GO5e-2: a goal step's Task is the goal's business, not the entry agent's — the
         // platform runs the next step, and the agent hears about the goal from its milestones
         // (`goal-consumer.ts`). Its outcome as a Task of the agent's own would read as work to
@@ -170,6 +189,7 @@ export function registerTaskUpdatedConsumer(
       },
     );
 
+    publishNotifications([notification]);
     // Marked seen only once the durable write above has actually committed — see this module's
     // own doc comment for why (a throw anywhere above this line leaves the id un-added, so a
     // redelivery retries the write in full rather than silently no-op'ing).
