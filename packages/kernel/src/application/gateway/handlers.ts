@@ -375,6 +375,7 @@ import {
 } from './members-handlers.js';
 import { listModelsHandler, readModelCatalog } from './models-catalog-handler.js';
 import { assertVersionNameWithin } from './name-length.js';
+import { listNotificationsHandler, markNotificationsReadHandler } from './notification-handlers.js';
 import {
   getTypeHandler,
   listOntologyVersionsHandler,
@@ -3196,6 +3197,9 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['archive_chat', archiveChatHandler],
   ['list_chat_turns', listChatTurnsHandler],
   ['mark_turn_outcome', markTurnOutcomeHandler],
+  // CB7 (C-007): the caller's own in-app notifications (notification-handlers.ts).
+  ['list_notifications', listNotificationsHandler],
+  ['mark_notifications_read', markNotificationsReadHandler],
   ['unarchive_chat', unarchiveChatHandler],
   ['rename_chat', renameChatHandler],
   ['get_entry_context', getEntryContextHandler],
