@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { getCapability } from './capabilities.js';
 import { NOTIFICATION_KIND_SUBJECT_TYPE, NOTIFICATION_KIND_VALUES } from './enums.js';
-import { NotificationWireSchema } from './wire/notification.js';
+import { NOTIFICATION_DATA_SCHEMAS, NotificationWireSchema } from './wire/notification.js';
 
 /** One valid notification of each kind. */
 const SAMPLES = {
@@ -50,6 +51,56 @@ describe('NotificationWireSchema (CB7)', () => {
       };
       expect(NotificationWireSchema.safeParse(extra).success).toBe(false);
     }
+  });
+});
+
+// I-N3 by structure (#501 on CB7): the test above only catches a field the schema does not name.
+// This one catches a field the schema names that can hold free text — a `z.string()` added to a
+// kind's `data`, with a sample to match, would pass that one and fail here, whoever reviews it.
+describe('NOTIFICATION_DATA_SCHEMAS', () => {
+  /** A closed value: an enum, a literal, a number or a boolean, optional or nullable at most. */
+  function closed(field: z.ZodType): boolean {
+    if (field instanceof z.ZodOptional || field instanceof z.ZodNullable) {
+      return closed(field.unwrap() as z.ZodType);
+    }
+    return (
+      field instanceof z.ZodEnum ||
+      field instanceof z.ZodLiteral ||
+      field instanceof z.ZodNumber ||
+      field instanceof z.ZodBoolean
+    );
+  }
+
+  it('is each kind’s own data schema, and nothing else', () => {
+    expect(Object.keys(NOTIFICATION_DATA_SCHEMAS).sort()).toEqual(
+      [...NOTIFICATION_KIND_VALUES].sort(),
+    );
+    for (const kind of NOTIFICATION_KIND_VALUES) {
+      expect(NOTIFICATION_DATA_SCHEMAS[kind].safeParse(SAMPLES[kind].data).success, kind).toBe(
+        true,
+      );
+    }
+  });
+
+  it('holds every field of every kind to a closed value, and takes no other field', () => {
+    for (const kind of NOTIFICATION_KIND_VALUES) {
+      const schema = NOTIFICATION_DATA_SCHEMAS[kind];
+      // `.strict()`: an unknown key is refused, not passed through or stripped.
+      expect(schema.def.catchall, kind).toBeInstanceOf(z.ZodNever);
+      for (const [name, field] of Object.entries(schema.shape)) {
+        expect(closed(field as z.ZodType), `${kind}.${name}`).toBe(true);
+      }
+    }
+  });
+
+  it('refuses a free-text field however it is spelled', () => {
+    expect(closed(z.string())).toBe(false);
+    expect(closed(z.string().nullable())).toBe(false);
+    expect(closed(z.unknown())).toBe(false);
+    expect(closed(z.any())).toBe(false);
+    expect(closed(z.record(z.string(), z.boolean()))).toBe(false);
+    expect(closed(z.array(z.enum(['a'])))).toBe(false);
+    expect(closed(z.enum(['a', 'b']).optional())).toBe(true);
   });
 });
 

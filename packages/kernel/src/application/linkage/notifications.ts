@@ -1,4 +1,5 @@
 import {
+  NOTIFICATION_DATA_SCHEMAS,
   NOTIFICATION_KIND_SUBJECT_TYPE,
   NOTIFICATION_KIND_VALUES,
   type NotificationData,
@@ -93,6 +94,11 @@ export type NotificationInput = {
  * was written; only a new row is pushed (`publishNotifications`), so a redelivery pushes nothing
  * twice.
  *
+ * `data` is held to its kind's schema before anything is written (I-N3: closed values only). One
+ * that fails it — a producer that got past its types — is not written and is logged by its kind and
+ * the fields at fault, never their values; nothing is thrown, so the event's chat message, in the
+ * same transaction, still lands and the event is not redelivered for ever.
+ *
  * The caller's transaction must be scoped to `input.recipientId` (linkage 0004's insert policy).
  */
 export async function insertNotification(
@@ -100,6 +106,22 @@ export async function insertNotification(
   workspaceId: string,
   input: NotificationInput,
 ): Promise<NotificationRow | null> {
+  const data = NOTIFICATION_DATA_SCHEMAS[input.kind].safeParse(input.data);
+  if (!data.success) {
+    console.warn(
+      JSON.stringify({
+        event: 'notification.data_refused',
+        workspaceId,
+        kind: input.kind,
+        sourceOutboxId: input.sourceOutboxId,
+        problems: data.error.issues.map((issue) => ({
+          code: issue.code,
+          path: issue.path.map(String),
+        })),
+      }),
+    );
+    return null;
+  }
   const result = await client.query<NotificationDbRow>(
     `insert into notifications
        (workspace_id, recipient_id, kind, subject_type, subject_id, data, source_outbox_id)
@@ -114,7 +136,7 @@ export async function insertNotification(
       input.kind,
       NOTIFICATION_KIND_SUBJECT_TYPE[input.kind],
       input.subjectId,
-      JSON.stringify(input.data),
+      JSON.stringify(data.data),
       input.sourceOutboxId,
     ],
   );

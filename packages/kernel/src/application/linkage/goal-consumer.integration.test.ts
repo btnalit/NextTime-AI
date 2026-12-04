@@ -24,7 +24,7 @@ import {
 } from '../goal/index.js';
 import type { GoalRunBudget } from '../goal/types.js';
 import type { OutboxDeliveryMeta } from '../outbox/index.js';
-import { completeTaskWithResult } from '../task/index.js';
+import { completeTaskWithResult, failTaskForModelRefusal } from '../task/index.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
 import { registerBudgetWarningConsumer } from './budget-consumer.js';
 import { registerGoalRunUpdatedConsumer } from './goal-consumer.js';
@@ -521,6 +521,56 @@ describe.runIf(DATABASE_URL !== undefined)(
         stepKey: 'collect',
       });
       expect(await contextKinds(requester, taskId)).toEqual([]);
+    });
+
+    // CB7 (C-007, #493 on CB7): a goal step's Task that fails is the goal's to act on — its line is
+    // written under the step in the goal's chat, and its requester gets no task_failed of it.
+    it("a goal step's failed Task is no task_failed notification", async () => {
+      const requester = await newPrincipal();
+      const origin = await inTx(requester, (client) => newChat(client, workspaceId, requester, {}));
+      const goalRunId = await propose(requester, await turnIn(requester, origin.id));
+      await confirm(requester, goalRunId);
+      const advanced = await advanceGoalRun(
+        { pool, taskRuntime: { pool, privateKey, supervisorClient } },
+        { workspaceId, goalRunId, requesterId: requester },
+      );
+      const [taskId] = advanced.startedTaskIds;
+      if (!taskId) throw new Error('the step started no Task');
+      const workerRunId = await admin(async (client) => {
+        const result = await client.query<{ id: string }>(
+          'select id from worker_runs where workspace_id = $1 and task_id = $2',
+          [workspaceId, taskId],
+        );
+        const id = result.rows[0]?.id;
+        if (!id) throw new Error(`Task ${taskId} has no WorkerRun`);
+        return id;
+      });
+      await inTx(requester, (client) =>
+        failTaskForModelRefusal(client, workspaceId, requester, taskId, workerRunId),
+      );
+      const failed = await admin(async (client) => {
+        const result = await client.query<{ id: string; payload: TaskUpdatedEvent }>(
+          `select id, payload from outbox
+            where workspace_id = $1 and event_type = 'TaskUpdated'
+              and payload->>'taskId' = $2 and payload->>'status' = 'failed'`,
+          [workspaceId, taskId],
+        );
+        const row = result.rows[0];
+        if (!row) throw new Error('expected a TaskUpdated{failed} row');
+        return row;
+      });
+      await tasks.emit(String(failed.id), failed.payload);
+
+      // The consumer took it: the step's line is in the goal's chat.
+      const lines = (await systemMessages(requester)).filter(
+        (row) => row.content.kind === 'system.task_update' && row.content.taskId === taskId,
+      );
+      expect(lines).toHaveLength(1);
+      expect(lines[0]?.content).toMatchObject({ status: 'failed', goalRunId, stepKey: 'collect' });
+      const notified = await inTx(requester, (client) =>
+        listNotifications(client, workspaceId, requester, { kinds: ['task_failed'] }),
+      );
+      expect(notified.items).toEqual([]);
     });
 
     // CB7 (C-007): the requester hears that their goal completed, failed, or was paused by someone

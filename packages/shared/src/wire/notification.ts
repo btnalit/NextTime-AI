@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   GoalRunPauseReasonSchema,
   LlmRefusalScopeSchema,
+  type NotificationKind,
   NotifiedActionRequestDecisionSchema,
   ObjectiveOutcomeSchema,
   TaskFailureCategorySchema,
@@ -108,6 +109,22 @@ export const NotificationWireSchema = z.discriminatedUnion('kind', [
   BudgetWarningNotificationWireSchema,
 ]);
 export type NotificationWire = z.infer<typeof NotificationWireSchema>;
+
+/**
+ * Each kind's `data` schema, for the one write path (the kernel's `insertNotification`) to hold a
+ * row to before it is stored — so I-N3 rests on a check every row passes, not only on each
+ * producer's types (#501 on CB7). `notification.test.ts` holds every field here to a closed value:
+ * an enum, a literal, a number or a boolean.
+ */
+export const NOTIFICATION_DATA_SCHEMAS = {
+  action_request_pending: ActionRequestPendingNotificationWireSchema.shape.data,
+  action_request_decided: ActionRequestDecidedNotificationWireSchema.shape.data,
+  task_failed: TaskFailedNotificationWireSchema.shape.data,
+  goal_completed: GoalCompletedNotificationWireSchema.shape.data,
+  goal_failed: GoalFailedNotificationWireSchema.shape.data,
+  goal_paused: GoalPausedNotificationWireSchema.shape.data,
+  budget_warning: BudgetWarningNotificationWireSchema.shape.data,
+} as const satisfies Record<NotificationKind, z.ZodObject>;
 
 /** The `data` of each kind, for the producers (`application/linkage`) to type what they write. */
 export type NotificationData<K extends NotificationWire['kind']> = Extract<

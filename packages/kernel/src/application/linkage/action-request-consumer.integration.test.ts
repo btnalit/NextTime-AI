@@ -819,6 +819,73 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
       await deliver(own, 'ActionRequestUpdated');
       expect(await about(ownerId, own)).toEqual([{ kind: 'action_request_pending', data: {} }]);
+
+      // A goal step's request (#493 on CB7): its holders hear it waits, as for any other, but its
+      // requester hears nothing of the decision — the goal acts on it and says so in its own chat.
+      // A running goal with one running step, by hand: the replica role skips the lifecycle
+      // triggers (a goal is created proposed), as governance/approval/reconcile.integration does.
+      const admin = <T>(fn: (client: PoolClient) => Promise<T>) =>
+        withWorkspace(
+          pool,
+          { workspaceId, principalId: ownerId },
+          async (client) => {
+            await client.query('set local session_replication_role = replica');
+            return fn(client);
+          },
+          { skipRoleSwitch: true },
+        );
+      const stepRunId = await admin(async (client) => {
+        const goal = await client.query<{ id: string }>(
+          `insert into goal_runs (workspace_id, status, on_behalf_of, statement, current_revision,
+             confirmed_at, budget_max_tokens, budget_max_steps, budget_max_revisions,
+             budget_max_wall_clock_seconds)
+           values ($1, 'running', $2, 'a goal', 1, now(), 100000, 10, 5, 3600) returning id`,
+          [workspaceId, requesterId],
+        );
+        await client.query(
+          `insert into plan_revisions (workspace_id, goal_run_id, revision, status, plan,
+             proposed_by, decided_by, decided_at)
+           values ($1, $2, 1, 'accepted', '{"steps":[{"key":"s"}]}', $3, $3, now())`,
+          [workspaceId, goal.rows[0]?.id, requesterId],
+        );
+        const step = await client.query<{ id: string }>(
+          `insert into step_runs (workspace_id, goal_run_id, step_key, introduced_in_revision,
+             status, attempt_count)
+           values ($1, $2, 's', 1, 'running', 1) returning id`,
+          [workspaceId, goal.rows[0]?.id],
+        );
+        return step.rows[0]?.id as string;
+      });
+      const stepRequest = await withWorkspace(
+        pool,
+        { workspaceId, principalId: requesterId },
+        (client) =>
+          requestAction(client, workspaceId, {
+            gatekeeperId,
+            actionKind: 'linkage.test.action',
+            blastRadius: 'medium',
+            operationAutoApprovable: true,
+            awaitDecision: false,
+            onBehalfOf: requesterId,
+            actorRuntime: 'pi',
+            stepRunId,
+            requesterScope: scopeCovering(gatekeeperId),
+          }),
+      );
+      expect(stepRequest).toMatchObject({ status: 'pending_approval', stepRunId });
+      await deliver(stepRequest.id, 'ActionRequestPending');
+      expect(await about(holderId, stepRequest.id)).toEqual([
+        { kind: 'action_request_pending', data: {} },
+      ]);
+      await withWorkspace(pool, { workspaceId, principalId: holderId }, (client) =>
+        rejectActionRequest(client, workspaceId, {
+          actionRequestId: stepRequest.id,
+          approverPrincipalId: holderId,
+          approverRole: 'operator',
+        }),
+      );
+      await deliver(stepRequest.id, 'ActionRequestUpdated');
+      expect(await about(requesterId, stepRequest.id)).toEqual([]);
     });
   },
 );

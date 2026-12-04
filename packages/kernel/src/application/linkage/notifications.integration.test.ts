@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NotificationWireSchema } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
@@ -158,6 +158,77 @@ describe.runIf(DATABASE_URL !== undefined)(
       const bob = await newPrincipal();
       await expect(insert(bob, taskFailed(alice))).rejects.toThrow(/row-level security/);
       expect((await list(alice)).items).toEqual([]);
+    });
+
+    // I-N1, each policy on its own (#501 on CB7): with `returning`, the select policy would refuse
+    // the insert above even without the insert policy; the mark statement names its recipient
+    // itself. These two take both away, so only the insert and the update policy stand in the way.
+    it('the insert and the update policy each keep a person to their own rows, alone', async () => {
+      const alice = await newPrincipal();
+      const bob = await newPrincipal();
+      await expect(
+        inTx(bob, (client) =>
+          client.query(
+            `insert into notifications
+               (workspace_id, recipient_id, kind, subject_type, subject_id, data, source_outbox_id)
+             values ($1, $2, 'goal_failed', 'goal_run', $3, '{}', $4)`,
+            [workspaceId, alice, randomUUID(), outboxId()],
+          ),
+        ),
+      ).rejects.toThrow(/row-level security/);
+
+      const row = await insert(alice, taskFailed(alice));
+      if (!row) throw new Error('expected a row');
+      // No where clause: no select policy applies, the update policy alone picks the rows.
+      const marked = await inTx(bob, async (client) => {
+        const result = await client.query('update notifications set read_at = now()');
+        return result.rowCount;
+      });
+      expect(marked).toBe(0);
+      expect((await list(alice)).items.map((item) => item.readAt)).toEqual([null]);
+    });
+
+    // I-N3 by mechanism (#501 on CB7): a producer that got past its types writes nothing, the
+    // event's own transaction goes on, and the log names the kind and the field, not the value.
+    it('a row whose data is not its kind’s closed shape is not written, and its log holds no value', async () => {
+      const alice = await newPrincipal();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const freeText = {
+          ...taskFailed(alice),
+          data: { failureCategory: 'worker_error', summary: 'synthetic-free-text-7f3a' },
+        } as never;
+        const wrongValue = {
+          ...taskFailed(alice),
+          data: { failureCategory: 'synthetic-category-7f3a' },
+        } as never;
+        const written = await inTx(alice, async (client) => {
+          const rows = [
+            await insertNotification(client, workspaceId, freeText),
+            await insertNotification(client, workspaceId, wrongValue),
+          ];
+          // The transaction is still usable: nothing was thrown, nothing aborted it.
+          await client.query('select 1');
+          return rows;
+        });
+        expect(written).toEqual([null, null]);
+        expect((await list(alice)).items).toEqual([]);
+        const logged = warn.mock.calls.map(([line]) => String(line));
+        expect(logged).toHaveLength(2);
+        for (const line of logged) {
+          expect(JSON.parse(line)).toMatchObject({
+            event: 'notification.data_refused',
+            workspaceId,
+            kind: 'task_failed',
+          });
+          expect(line).not.toContain('7f3a');
+        }
+        expect(JSON.parse(logged[1] as string).problems).toEqual([
+          { code: 'invalid_value', path: ['failureCategory'] },
+        ]);
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it('one row per recipient per event: a redelivered event writes nothing', async () => {
