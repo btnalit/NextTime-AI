@@ -2222,3 +2222,139 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ── 设置 (console redesign batch 2, refactor plan §4.3) ─────────────────────────────────────────
+ * One column, no wider than a form reads well; each section a bordered surface whose rows say what
+ * a setting is on the left and hold its control on the right (`components/settings/settings-layout`).
+ */
+.settings-page {
+  max-width: 52rem;
+}
+
+.settings-section {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-card);
+}
+
+.settings-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-4) var(--space-5) var(--space-3);
+}
+
+.settings-section-title {
+  margin: 0;
+  font-size: var(--fs-16);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.settings-section-description {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+.settings-section-body {
+  padding: 0 var(--space-5) var(--space-2);
+}
+
+.settings-section-body > .settings-empty {
+  padding: var(--space-4) 0 var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.settings-row {
+  border-top: 1px solid var(--border);
+  padding: var(--space-4) 0;
+}
+
+.settings-row-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+}
+
+.settings-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.settings-row-label {
+  font-size: var(--fs-14);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.settings-row-description {
+  font-size: var(--fs-13);
+  line-height: 1.55;
+  color: var(--text-3);
+}
+
+.settings-row-control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.settings-row-panel {
+  margin-top: var(--space-4);
+}
+
+.settings-row-value {
+  font-size: var(--fs-14);
+  color: var(--text-2);
+}
+
+@media (max-width: 640px) {
+  .settings-row-main {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-3);
+  }
+
+  .settings-row-control {
+    flex-wrap: wrap;
+  }
+
+  .settings-section-head,
+  .settings-section-body {
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+  }
+}
+
+/* Design review P1-6: who last changed the workspace's agent policy, under 我的智能体's description. */
+.agent-policy-changed {
+  display: block;
+  margin-top: var(--space-1);
+}
+
+/* Design review P2-7: the workspace a per-workspace settings page shows, and the switch. */
+.settings-workspace-context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.settings-workspace-context-name {
+  font-size: var(--fs-13);
+  color: var(--text-2);
+}
+
+.settings-workspace-context-name strong {
+  font-weight: 600;
+  color: var(--text);
+}

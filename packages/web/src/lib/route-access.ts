@@ -31,6 +31,9 @@ export const ROUTE_REQUIRES: Readonly<Partial<Record<Route['kind'], RouteRequire
   members: { capability: 'list_principals' },
   audit: { capability: 'audit_query' },
   evaluation: { capability: 'list_eval_suites' },
+  // Console redesign batch 2: 设置 · 连接 is where a person enters their own credential on each
+  // system (and an owner issues their own Handle) — an auditor does neither.
+  connections: { capability: 'issue_gate_credential_token' },
   platformOverview: PLATFORM,
   platformUsers: PLATFORM,
   platformWorkspaces: PLATFORM,

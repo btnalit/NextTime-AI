@@ -152,7 +152,7 @@ platform-human-only by design).
 | `test_gate_instance` | platform | human | R | connect/ConnectSystemLauncher.tsx; platform/GateInstanceDetailPanel.tsx | - |  |
 | `list_external_runtimes` | platform | human | R | PlatformIntegrationsPage.tsx | - |  |
 | `revoke_external_runtime` | platform | human | W | integrations/useRevokeRuntime.ts | - |  |
-| `list_available_gate_instances` | connection | human | R | AvailableGateInstancesSection.tsx; connect/ConnectSystemLauncher.tsx; systems/SystemsPage.tsx; platform/GateInstanceDetailPanel.tsx | - |  |
+| `list_available_gate_instances` | connection | human | R | AvailableGateInstancesSection.tsx; connect/ConnectSystemLauncher.tsx; systems/SystemsPage.tsx; platform/GateInstanceDetailPanel.tsx; settings/SettingsConnectionsPage.tsx | - |  |
 | `enable_gate_instance` | connection | human | W | connect/EnableGateConfirm.tsx | - |  |
 | `preview_gate_instance_enable` | connection | human | R | connect/EnableGateConfirm.tsx; connect/RefreshOperationGovernanceConfirm.tsx | - |  |
 | `refresh_operation_governance` | connection | human | W | connect/RefreshOperationGovernanceConfirm.tsx (systems/SystemAccessCard.tsx's detail drawer) | - | G3 closed 2026-09-27 (closing wave C6, leftover 79's exit): the drawer's 「与门公告对齐 / Align with the gate's announcement」 action — `preview_gate_instance_enable` loads the diff, a `kit/confirm` `tier="medium"` lists exactly which already-deployed Operations' mode/blastRadius/autoApprovable disagree with the gate's current manifest (not `irreversible`: the write only re-syncs governance metadata on an already-published, already-granted Operation — it grants no Handle anything new and is trivially reversible), then this write, then the caller reloads readiness/operations. Was: no console caller. Registered as 'the write half of preview_gate_instance_enable's diff' (S8 W3-K1) but nothing in web/src invokes it -- looks like an unfinished wire-up (leftover 79 follow-up may be incomplete). |
@@ -160,7 +160,7 @@ platform-human-only by design).
 | `create_gate_instance` | platform | human | W | platform/CreateGateInstanceForm.tsx | - |  |
 | `delete_gate_instance` | platform | human | W | platform/GateInstanceDetailPanel.tsx | - |  |
 | `issue_gate_host_token` | platform | human | W | connect/ConnectSystemLauncher.tsx; platform/GateInstanceDetailPanel.tsx | - |  |
-| `issue_gate_credential_token` | connection | human | W | AvailableGateInstancesSection.tsx | - |  |
+| `issue_gate_credential_token` | connection | human | W | AvailableGateInstancesSection.tsx; settings/SettingsConnectionsPage.tsx | - |  |
 | `list_modules` | platform | human | R | PlatformModulesPage.tsx | - |  |
 | `set_default_modules` | platform | human | W | PlatformModulesPage.tsx | - |  |
 | `list_workspace_modules` | modules | human | R | catalog/ModulesTab.tsx | - |  |
@@ -306,10 +306,18 @@ component or its direct children found during this pass — shared sub-component
 - `#/work/graph` → `GraphPage.tsx`: `get_object`, `search`, `state_at`, `explain`, `list_types`,
   `list_conflicts`, `resolve_conflict`, `verify_fact`, `graph_freshness`, `resolve_refs` (ref
   chips, shared widget)
-- `#/me/agent` → `AgentProfilePage.tsx`: `get_agent_profile`, `set_agent_profile`,
-  `get_agent_policy`, `list_models`, `list_worker_definitions`, `list_skills`, `list_gatekeepers`,
-  `list_principals`
-- `#/me/account` → `AccountPage.tsx`: `get_workspace`, `issue_handle`
+- 设置 (console redesign batch 2; the `#/me/*` addresses are aliases):
+  - `#/settings/account` → `settings/SettingsAccountPage.tsx` (forms from `AccountPage.tsx`):
+    `get_workspace` (the claim form's suggested name); `/api/auth/*` otherwise
+  - `#/settings/agent` → `AgentProfilePage.tsx`: `get_agent_profile`, `set_agent_profile`,
+    `get_agent_policy`, `list_models`, `list_worker_definitions`, `list_skills`,
+    `list_gatekeepers`, `list_principals`, `get_workspace`, `resolve_refs` (who last changed the
+    policy)
+  - `#/settings/connections` → `settings/SettingsConnectionsPage.tsx`:
+    `list_available_gate_instances`, `issue_gate_credential_token`, `issue_handle`
+    (`account/IssueOwnHandleSection`)
+  - `#/settings/security` → `settings/SettingsSecurityPage.tsx`: `list_handles`, `revoke_handle`
+    (`handles/HandlesList`); `/api/auth/*` for the password and binding a key
 
 **治理 Govern** (this workspace; hidden for a proven member)
 - `#/govern/members` → `MembersPage.tsx`: `list_principals`, `get_workspace`, plus child forms

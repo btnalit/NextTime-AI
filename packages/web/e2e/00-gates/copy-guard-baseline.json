@@ -2,6 +2,7 @@
   "access": {},
   "account": {},
   "agent": {},
+  "appearance": {},
   "approvals": {},
   "audit": {},
   "catalog-changes": {},
@@ -12,6 +13,7 @@
   "catalog-skills": {},
   "catalog-workers": {},
   "chats": {},
+  "connections": {},
   "evaluation": {},
   "goals": {},
   "graph": {},
@@ -37,6 +39,8 @@
   "platform-status": {},
   "platform-users": {},
   "platform-workspaces": {},
+  "security": {},
   "systems": {},
-  "tasks": {}
+  "tasks": {},
+  "today": {}
 }

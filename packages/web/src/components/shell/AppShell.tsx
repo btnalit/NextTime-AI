@@ -146,6 +146,11 @@ export function AppShell({
     },
     [onSwitchWorkspace, memberships, active, t],
   );
+  // Batch 2: 设置's 「返回…」 goes back to the last page outside it — kept as the reader moves.
+  const [settingsReturn, setSettingsReturn] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (surfaceOf(active) !== 'settings') setSettingsReturn(window.location.hash || undefined);
+  }, [active]);
   // The workspace in use is the most recent one (the palette's 切换工作区 order).
   useEffect(() => {
     if (selectedWorkspaceId) rememberWorkspace(selectedWorkspaceId);
@@ -188,6 +193,7 @@ export function AppShell({
     explorerAvailable,
     kernelVersion,
     currentUser,
+    settingsReturn,
   };
   return (
     <DecisionsProvider value={decisions}>
@@ -201,7 +207,7 @@ export function AppShell({
               role={role}
               wsStatus={wsStatus}
               onOpenMenu={() => setDrawerOpen(true)}
-              showBell={surfaceOf(active) !== 'platform'}
+              showBell={surfaceOf(active) === 'workspace'}
             />
           ) : (
             <Sidebar {...sidebarProps} />

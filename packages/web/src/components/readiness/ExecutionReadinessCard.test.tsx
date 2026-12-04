@@ -179,7 +179,7 @@ describe('ExecutionReadinessCard', () => {
     // The incident this strip exists for: granted but unticked on My Agent — says so, links there.
     expect(rows[1]?.textContent).toContain('取消了勾选');
     const rowLink = rows[1]?.querySelector('a');
-    expect(rowLink?.getAttribute('href')).toBe('#/me/agent');
+    expect(rowLink?.getAttribute('href')).toBe('#/settings/agent');
     expect(rowLink?.className).toContain('link-inline');
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
   });

@@ -6,10 +6,10 @@ import { type Locator, type Page, expect } from '@playwright/test';
  * and shells (batch 1); every spec that goes somewhere through the navigation does it through
  * `clickNav` / `navLink` here, so that change edits this file rather than ~50 call sites.
  *
- * Batch 1 (decision D1): the platform pages live in their own shell. `clickNav` switches shells
- * first when the label is on the other side — the user menu's 「平台管理」 into the platform shell,
- * the nav's 「返回工作区」 out of it — so a spec still names only the page it wants. Sign-out is in
- * the user menu too (`signOut`).
+ * Batch 1 (decision D1): the platform pages live in their own shell; batch 2 adds 设置, a third.
+ * `clickNav` switches shells first when the label is on another side — the user menu's 「平台管理」
+ * or 「设置」 into one, the nav's 「返回…」 out of it — so a spec still names only the page it wants.
+ * Sign-out is in the user menu too (`signOut`).
  *
  * A nav item is found the way a person finds it: by its visible label inside the navigation
  * landmark (`components/shell/Sidebar.tsx`'s `<nav aria-label="Sections">`, the same element in
@@ -27,8 +27,6 @@ export const NAV_LABELS = [
   '目标',
   '任务',
   '图谱',
-  '我的智能体',
-  '我的账户',
   '成员与授权',
   '系统与授权',
   '能力目录',
@@ -48,6 +46,12 @@ export const NAV_LABELS = [
   '运行状态',
   '平台审计',
   '验收残留',
+  // Batch 2: 设置's groups.
+  '账户',
+  '外观',
+  '我的智能体',
+  '连接',
+  '安全',
 ] as const;
 
 export type NavLabel = (typeof NAV_LABELS)[number];
@@ -73,6 +77,29 @@ const PLATFORM_LABELS: ReadonlySet<NavLabel> = new Set<NavLabel>([
   '平台审计',
   '验收残留',
 ]);
+
+/** The labels that open in 设置 (batch 2, `lib/nav.ts`'s `SETTINGS_NAV`). */
+const SETTINGS_LABELS: ReadonlySet<NavLabel> = new Set<NavLabel>([
+  '账户',
+  '外观',
+  '我的智能体',
+  '连接',
+  '安全',
+]);
+
+type Shell = 'workspace' | 'platform' | 'settings';
+
+function shellOfHash(hash: string): Shell {
+  if (hash.startsWith('#/platform/')) return 'platform';
+  if (hash.startsWith('#/settings') || hash.startsWith('#/me/')) return 'settings';
+  return 'workspace';
+}
+
+function shellOfLabel(label: NavLabel): Shell {
+  if (PLATFORM_LABELS.has(label)) return 'platform';
+  if (SETTINGS_LABELS.has(label)) return 'settings';
+  return 'workspace';
+}
 
 /** The ≤960px layout, where the navigation and the user menu sit in the drawer `MobileTopBar`'s
  *  menu button opens. Every spec sets its width before it navigates, so this never races a resize. */
@@ -110,27 +137,32 @@ export async function signOut(page: Page): Promise<void> {
   await page.getByRole('menuitem', { name: /^(登出|清除密钥|Sign out|Forget key)$/ }).click();
 }
 
-/** Moves to the shell that holds `label` when the current page is in the other one: into the
- *  platform shell through the user menu, back through the nav's 「返回工作区」. At ≤960px the drawer
- *  must be open; it closes on the move, so it is opened again for the caller's click. */
+/** Moves to the shell that holds `label` when the current page is in another one: into the platform
+ *  shell or 设置 through the user menu (「平台管理」, 「设置」), out of either through the nav's
+ *  「返回…」 at its top. At ≤960px the drawer must be open; it closes on the move, so it is opened
+ *  again for the caller's click. */
 export async function ensureShellFor(page: Page, label: NavLabel): Promise<void> {
-  const onPlatform = new URL(page.url()).hash.startsWith('#/platform/');
-  const wantPlatform = PLATFORM_LABELS.has(label);
-  if (onPlatform === wantPlatform) return;
-  if (wantPlatform) {
-    await openUserMenu(page);
-    await page.getByRole('menuitem', { name: '平台管理' }).click();
-    await expect(page).toHaveURL(/#\/platform\//);
-  } else {
-    await page
-      .getByRole('navigation', { name: 'Sections' })
-      .getByRole('link', { name: '返回工作区' })
-      .click();
-    await expect(page).not.toHaveURL(/#\/platform\//);
-  }
-  if (isNarrow(page)) {
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    await openNavDrawer(page);
+  const want = shellOfLabel(label);
+  for (let step = 0; step < 2; step += 1) {
+    const here = shellOfHash(new URL(page.url()).hash);
+    if (here === want) return;
+    if (here === 'workspace' || (here === 'platform' && want === 'settings')) {
+      await openUserMenu(page);
+      await page.getByRole('menuitem', { name: want === 'platform' ? '平台管理' : '设置' }).click();
+      await expect(page).toHaveURL(want === 'platform' ? /#\/platform\// : /#\/settings\//);
+    } else {
+      // 返回工作区 (platform shell, or 设置 opened from a workspace page) / 返回平台管理 (设置
+      // opened from a platform page) — whichever this shell offers, then once more if needed.
+      await page
+        .getByRole('navigation', { name: 'Sections' })
+        .getByRole('link', { name: /^返回(工作区|平台管理)$/ })
+        .click();
+      await expect(page).not.toHaveURL(here === 'platform' ? /#\/platform\// : /#\/settings\//);
+    }
+    if (isNarrow(page)) {
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await openNavDrawer(page);
+    }
   }
 }
 

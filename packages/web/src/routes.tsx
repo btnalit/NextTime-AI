@@ -1,7 +1,9 @@
 import { ROLE_VALUES, type Role } from '@nexttime/shared';
 import { lazy, useCallback, useEffect, useState } from 'react';
-import { AccountPage } from './components/AccountPage.js';
 import { RouteBoundary } from './components/RouteBoundary.js';
+import { SettingsAccountPage } from './components/settings/SettingsAccountPage.js';
+import { SettingsAppearancePage } from './components/settings/SettingsAppearancePage.js';
+import { SettingsSecurityPage } from './components/settings/SettingsSecurityPage.js';
 import { AppShell } from './components/shell/AppShell.js';
 import { scopedWorkspacePurpose } from './components/shell/Sidebar.js';
 import { EmptyState } from './components/ui/EmptyState.js';
@@ -56,6 +58,13 @@ const CatalogPage = lazy(() =>
 );
 const EvaluationPage = lazy(() =>
   import('./components/evaluation/EvaluationPage.js').then((m) => ({ default: m.EvaluationPage })),
+);
+// Console redesign batch 2 (refactor plan §4.3): 设置's groups. 账户 and 安全 stay in the main chunk
+// with `AccountPage`, whose forms they reuse; the others are their own chunks.
+const SettingsConnectionsPage = lazy(() =>
+  import('./components/settings/SettingsConnectionsPage.js').then((m) => ({
+    default: m.SettingsConnectionsPage,
+  })),
 );
 // Console redesign batch 1b (D7): 今天, where the console opens.
 const TodayPage = lazy(() =>
@@ -273,14 +282,14 @@ export function Routed({
 
   // A platform-only session (`useSessionMachine`'s `openPlatformOnlySession` — a cookie admin with
   // zero workspace memberships, `selectedWorkspaceId` undefined) has no workspace to render any
-  // workspace-scoped route against. `#/me/account` is let through (`AccountPage` takes only
-  // `user`/`memberships`, no capability call — same as the old `noWorkspace` preSession state
-  // allowed) — every other non-platform route redirects to `#/platform/overview`, covering both a
+  // workspace-scoped route against. 设置's 账户, 外观 and 安全 are let through (batch 2; they make no
+  // capability call without a workspace — what `#/me/account` alone allowed before) — every other
+  // non-platform route redirects to `#/platform/overview`, covering both a
   // fresh landing and a reload on a stale workspace hash. Computed before either early `return`
   // below so both `useEffect` calls above always run in the same order (Rules of Hooks).
   const platformOnly = session.authMode === 'cookie' && session.selectedWorkspaceId === undefined;
   const platformOnlyBlocked =
-    platformOnly && !isPlatformRoute(route.kind) && route.kind !== 'account';
+    platformOnly && !isPlatformRoute(route.kind) && !SETTINGS_WITHOUT_WORKSPACE.has(route.kind);
   useEffect(() => {
     if (platformOnlyBlocked) navigate(hrefs.platformOverview());
   }, [platformOnlyBlocked]);
@@ -386,21 +395,34 @@ export function Routed({
       page = <AgentProfilePage http={session.http} />;
       break;
     case 'account':
-      // C1: an API-key session needs its key for the claim form; a cookie session needs the bind
-      // handler for the "bind another API key" card — neither was wired before, so both flows
-      // the login page advertises were unreachable (console-completion-plan §2b C1).
+      // C1: an API-key session needs its key for the claim form (console-completion-plan §2b C1).
       page = (
-        <AccountPage
+        <SettingsAccountPage
           user={session.user ?? null}
           memberships={session.memberships ?? []}
+          selectedWorkspaceId={session.selectedWorkspaceId}
           onUserChanged={onUserChanged}
           apiKey={session.apiKey}
           onClaimed={onClaimed}
-          onBound={onKeyBound}
-          // D3: only when a real workspace is in scope — the same condition `platformOnly` above
-          // reads, so a platform-only admin (`selectedWorkspaceId` undefined) never gets a `http`
-          // whose `issue_handle` call would target no workspace at all.
-          http={session.selectedWorkspaceId !== undefined ? session.http : undefined}
+          // Only with a real workspace in scope: a platform-only admin's session has none.
+          http={platformOnly ? undefined : session.http}
+        />
+      );
+      break;
+    case 'appearance':
+      page = <SettingsAppearancePage />;
+      break;
+    case 'connections':
+      page = <SettingsConnectionsPage http={session.http} />;
+      break;
+    case 'security':
+      // C1: a cookie session needs the bind handler for 「绑定 API key」.
+      page = (
+        <SettingsSecurityPage
+          authMode={session.authMode}
+          onLogout={onLogout}
+          onBound={session.authMode === 'cookie' ? onKeyBound : undefined}
+          http={platformOnly ? undefined : session.http}
         />
       );
       break;
@@ -610,6 +632,14 @@ export function isDefaultLanding(hash: string): boolean {
 }
 
 /** True for every `#/platform/*` route kind — used by `Routed`'s platform-only redirect. */
+/** 设置's groups that need no workspace (batch 2): a platform-only admin opens them too. 我的智能体
+ *  and 连接 are a workspace's. */
+const SETTINGS_WITHOUT_WORKSPACE: ReadonlySet<Route['kind']> = new Set<Route['kind']>([
+  'account',
+  'appearance',
+  'security',
+]);
+
 export function isPlatformRoute(kind: Route['kind']): boolean {
   return (
     kind === 'platformOverview' ||
