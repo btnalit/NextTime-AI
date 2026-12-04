@@ -1635,8 +1635,8 @@ interface WalkState {
   readonly literals: readonly string[];
   /** `RedactSecretsOptions.tailCheck`. */
   readonly tailCheck: boolean;
-  /** The key rule over every string that is JSON text, before the literals
-   *  (`RedactSecretsOptions.jsonTextFields`). */
+  /** The key rule over every string that is JSON text, before the literals — one that names no
+   *  key when the walk has none (`RedactSecretsOptions.jsonTextFields`). */
   readonly jsonTextKey: ((key: string) => boolean) | undefined;
   /** Where values were replaced — only for a caller that asked (`onRedacted`). */
   readonly onRedacted: ((path: string, count: number) => void) | undefined;
@@ -2177,8 +2177,21 @@ function freshState(options: RedactSecretsOptions = {}): WalkState {
     patterns: options.patterns ?? SECRET_VALUE_PATTERNS,
     literals: options.literals ?? [],
     tailCheck: options.tailCheck ?? true,
-    jsonTextKey: options.jsonTextFields === true ? options.isSecretKey : undefined,
+    jsonTextKey: jsonTextKeyRule(options),
   };
+}
+
+/** The key rule `RedactSecretsOptions.jsonTextFields` reads JSON text with, if any. */
+function jsonTextKeyRule(options: RedactSecretsOptions): ((key: string) => boolean) | undefined {
+  const { jsonTextFields } = options;
+  if (typeof jsonTextFields === 'function') return jsonTextFields;
+  return jsonTextFields === true ? (options.isSecretKey ?? namesNoKey) : undefined;
+}
+
+/** A key rule that names no key: JSON text read for its strings alone (`jsonTextFields: true`
+ *  without `isSecretKey`). */
+function namesNoKey(): boolean {
+  return false;
 }
 
 /** `text` with every secret-looking value replaced. Linear in `text`; a caller holding text of
@@ -2708,11 +2721,15 @@ export interface RedactSecretsOptions {
   /** Known secret values (`secretFieldLiterals` of the content this value quotes — a tool call's
    *  arguments, for its result) hidden as literals in every string, before the patterns. */
   readonly literals?: readonly string[];
-  /** With `isSecretKey`: every string that is JSON text gets the same key rule over its text
-   *  (`redactSecretFieldsInJsonText`), before the literals — a tool's result is its JSON as text,
-   *  and one that echoes the call's arguments must hide a field as they did (legacy 185). In the
-   *  same walk, so it reads what the walk reads and no more (legacy 819). */
-  readonly jsonTextFields?: boolean;
+  /** Every string that is JSON text is read as JSON text (`redactSecretFieldsInJsonText`): its
+   *  strings that hold an escape decoded — a line after a `\n` in them read as a line (legacy
+   *  916, 917) — and a key rule over its keys, before the literals: `true`, the walk's own
+   *  (`isSecretKey`; none without it); a rule, that one. A tool's result is its JSON as text, and
+   *  one that echoes the call's arguments must hide a field as they did (legacy 185); a string in
+   *  an argument, a gate's result or a call's params can hold another program's JSON output just
+   *  as well (legacy 1011). In the same walk, so it reads what the walk reads and no more (legacy
+   *  819). */
+  readonly jsonTextFields?: boolean | ((key: string) => boolean);
   /** Whether `SECRET_VALUE_PATTERNS` are read together with the tail check (`tail-check.ts`,
    *  `composeWithTailCheck`; design §4.2–§4.3), which hides the rest of a line from a value read
    *  after a secret's name that did not close cleanly. Defaults to true; other patterns never get

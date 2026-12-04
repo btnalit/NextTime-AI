@@ -125,6 +125,21 @@ describe('keptGatePayload (legacy 237)', () => {
   });
 });
 
+describe('keptGatePayload — a field that is JSON text (legacy 1011)', () => {
+  it('reads it as JSON text: a line after a `\\n` in it hidden, the lines and fields after it kept', () => {
+    const jwt = syntheticJwt();
+    const output = (line: string) => JSON.stringify({ stdout: `a\n${line}\nb`, code: 0 });
+    const payload = { host: 'h1', output: output(`Bearer ${jwt}`) };
+    const kept = keptGatePayload(payload);
+    expect(kept).toEqual({
+      value: { host: 'h1', output: output('Bearer [redacted]') },
+      truncated: false,
+    });
+    expect(gatePayloadKeptRaw({ payload: kept.value })).toBe(false);
+    expect(gatePayloadKeptRaw({ payload })).toBe(true);
+  });
+});
+
 describe('gatePayloadKeptRaw — what the scrub counts (legacy 817)', () => {
   /** No value pattern knows it: only the field it sits under gives it away. */
   const PLAIN = 'hunter2-plain-word';
