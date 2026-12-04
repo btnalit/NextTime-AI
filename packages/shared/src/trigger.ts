@@ -28,6 +28,16 @@ export const TRIGGER_PROMPT_MAX_CHARS = 2000;
 export const TRIGGER_PAUSE_AFTER_FAILURES_DEFAULT = 3;
 export const TRIGGER_PAUSE_AFTER_FAILURES_MAX = 10;
 
+/** The platform settings for scheduled tasks (`PlatformSettingsWire`, TR2): the shortest interval
+ *  between two times of a schedule (15 minutes unless configured; never under 1, a cron
+ *  expression's own resolution) and how many active Triggers one person may have (5 unless
+ *  configured, at most 100). Scheduled tasks themselves are off unless an administrator turns them
+ *  on (`triggersEnabled`). */
+export const TRIGGER_MIN_INTERVAL_DEFAULT_MINUTES = 15;
+export const TRIGGER_MIN_INTERVAL_FLOOR_MINUTES = 1;
+export const TRIGGER_ACTIVE_LIMIT_DEFAULT = 5;
+export const TRIGGER_ACTIVE_LIMIT_CEILING = 100;
+
 /** `preview_trigger_schedule`: how many next times it computes (default 5, at most 20). */
 export const TRIGGER_PREVIEW_DEFAULT_COUNT = 5;
 export const TRIGGER_PREVIEW_MAX_COUNT = 20;

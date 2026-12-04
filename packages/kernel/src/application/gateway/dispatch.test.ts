@@ -168,7 +168,8 @@ describe('dispatchCapability — decided before any transaction (unit, no DB)', 
   // C-006 (TR1): each scheduled-task capability answers 501 until its handler lands — after the
   // caller's authorization and its params check, before any transaction. Each is named here (the
   // capability matrix's `kernel_test` reads test files for the name), and called with params its
-  // schema accepts, so the 501 is the missing handler and nothing earlier.
+  // schema accepts, so the 501 is the missing handler and nothing earlier. TR2's ten have handlers
+  // now (trigger-handlers.ts; tried in trigger-service.integration.test.ts).
   it('a contract-only capability answers 501 once its caller and params pass, before any transaction', async () => {
     const triggerId = randomUUID();
     const definition = {
@@ -177,19 +178,8 @@ describe('dispatchCapability — decided before any transaction (unit, no DB)', 
       action: { kind: 'prompt', text: 'Did last night’s backup succeed?' },
     };
     // `propose_trigger` is handle-channel: a person's console session reaches it too (handoff
-    // §6.8 item 6), so the same caller exercises it. Lifting a hold is a workspace owner's: that
-    // one is called as an owner, so its 501 is not its 403.
+    // §6.8 item 6), so the same caller exercises it.
     const calls: readonly (readonly [string, Record<string, unknown>, Role?])[] = [
-      ['list_triggers', {}],
-      ['get_trigger', { triggerId }],
-      ['list_trigger_runs', { triggerId }],
-      ['preview_trigger_schedule', { schedule: definition.schedule }],
-      ['create_trigger', definition],
-      ['update_trigger', { triggerId, revision: 1, name: 'Renamed' }],
-      ['pause_trigger', { triggerId }],
-      ['resume_trigger', { triggerId }],
-      ['release_trigger_hold', { triggerId }, 'owner'],
-      ['delete_trigger', { triggerId }],
       ['run_trigger_now', { triggerId }],
       ['propose_trigger', definition],
       ['confirm_trigger', { triggerId, revision: 1 }],

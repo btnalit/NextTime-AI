@@ -202,6 +202,7 @@ import {
   TaskRuntimeNotConfiguredError,
   UnknownQuotaKeyError,
 } from '../../application/task/index.js';
+import { TriggerError } from '../../application/trigger/index.js';
 import {
   DraftEvaluatingError,
   DraftNotDiscardableError,
@@ -1246,6 +1247,18 @@ export function mapCapabilityError(err: unknown, capability = 'create_connection
       code: 'invalid_params',
       message: err.message,
       details: { problems: [...err.problems] },
+    };
+  }
+  // C-006 TR2 (application/trigger/errors.ts): a scheduled task not found or not the caller's to
+  // change (404/403), a definition it cannot hold (400, `details.problems`), a prompt action before
+  // TR3b (501), and the 409s — its state, a stale revision (`details.revision`), the person's
+  // active limit (`details.limit` / `details.active`), no daily cost cap, scheduled tasks off.
+  if (err instanceof TriggerError) {
+    return {
+      status: err.status,
+      code: err.code,
+      message: err.message,
+      ...(err.details !== undefined ? { details: { ...err.details } } : {}),
     };
   }
   // S10 E3-1a (application/eval): a suite that is not there (404); a pin or gate no suite state

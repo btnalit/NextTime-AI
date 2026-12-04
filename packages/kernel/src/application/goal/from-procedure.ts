@@ -229,27 +229,24 @@ function buildPlan(template: ProcedureTemplate, parameters: Parameters): Built {
  * The plan `template` makes with `parameters` (absent: none given) — see the module comment.
  * Throws {@link GoalPlanValidationError} with every problem of the parameters and of the making;
  * the plan it returns is not checked yet (the caller holds it to everything a written plan is).
+ * `at`: where the call carries the Procedure reference, which the problems name
+ * (`fromProcedure`; a scheduled task's `action`, C-006 TR2).
  */
 export function expandProcedure(
   template: ProcedureTemplate,
   parameters: Record<string, unknown> | undefined,
+  at = 'fromProcedure',
 ): unknown {
   const problems: string[] = [];
   if (template.parameters) {
-    const checked = validateOutput(
-      template.parameters,
-      parameters ?? {},
-      'fromProcedure.parameters',
-    );
+    const checked = validateOutput(template.parameters, parameters ?? {}, `${at}.parameters`);
     for (const problem of checked.problems) problems.push(`${problem.path}: ${problem.message}`);
     if (checked.problemCount > checked.problems.length) {
-      problems.push(
-        `fromProcedure.parameters: and ${checked.problemCount - checked.problems.length} more`,
-      );
+      problems.push(`${at}.parameters: and ${checked.problemCount - checked.problems.length} more`);
     }
   } else if (parameters !== undefined && Object.keys(parameters).length > 0) {
     problems.push(
-      `fromProcedure.parameters: Procedure ${template.id} version ${template.version} takes no parameters`,
+      `${at}.parameters: Procedure ${template.id} version ${template.version} takes no parameters`,
     );
   }
   if (problems.length > 0) throw new GoalPlanValidationError(problems);
@@ -316,11 +313,16 @@ function asProcedureBinding(problem: string, built: Built): string {
  * S11 GO5d-2: the parameters a goal is proposed with carry nothing a read would mask — no
  * suspected credential under the call-argument rule a step's input is held to (they go into one),
  * no `[redacted]` mark copied from a read — refused before anything else, places under
- * `fromProcedure.parameters` (`RedactedTextSubmittedError`, `TextCarriesCredentialsError`).
+ * `fromProcedure.parameters` (`RedactedTextSubmittedError`, `TextCarriesCredentialsError`), or
+ * under `<at>.parameters` for another reference ({@link expandProcedure}'s `at`).
  */
-export function refuseProcedureParameters(parameters: Record<string, unknown> | undefined): void {
+export function refuseProcedureParameters(
+  parameters: Record<string, unknown> | undefined,
+  at = 'fromProcedure',
+): void {
   if (parameters === undefined) return;
-  const place = (path: string) => refusalPlace('fromProcedure.parameters', path);
+  const where = `${at}.parameters`;
+  const place = (path: string) => refusalPlace(where, path);
   const redacted = redactedPathsIn(parameters).map(place);
   if (redacted.length > 0) {
     throw new RedactedTextSubmittedError(
@@ -331,7 +333,7 @@ export function refuseProcedureParameters(parameters: Record<string, unknown> | 
   const found = paramsAsRead(parameters);
   if (found.count === 0) return;
   const paths = [...new Set(found.paths.map(place))].slice(0, MAX_REFUSAL_PATHS);
-  throw new TextCarriesCredentialsError(paths[0] ?? 'fromProcedure.parameters', found.count, paths);
+  throw new TextCarriesCredentialsError(paths[0] ?? where, found.count, paths);
 }
 
 /** The Procedure version a plan is made from, as the revision records it, and the start
@@ -346,21 +348,22 @@ export interface PlanSource {
  * The plan `fromProcedure` makes: the Procedure's published version it names (else its latest
  * published one) expanded with its parameters ({@link expandProcedure}), and which version that
  * was. A Procedure that is not published — unknown, a draft, deprecated — is a problem of the
- * call, not found the same way whatever it is.
+ * call, not found the same way whatever it is. `at`: as {@link expandProcedure}'s.
  */
 export async function planFromProcedure(
   client: PoolClient,
   workspaceId: string,
   fromProcedure: GoalFromProcedure,
+  at = 'fromProcedure',
 ): Promise<{ readonly plan: unknown; readonly source: PlanSource }> {
   const template = await getPublishedProcedure(client, workspaceId, fromProcedure);
   if (!template) {
     throw new GoalPlanValidationError([
-      `fromProcedure: no published Procedure ${fromProcedure.procedureId}${fromProcedure.version !== undefined ? ` version ${fromProcedure.version}` : ''} — find_procedures lists the published ones`,
+      `${at}: no published Procedure ${fromProcedure.procedureId}${fromProcedure.version !== undefined ? ` version ${fromProcedure.version}` : ''} — find_procedures lists the published ones`,
     ]);
   }
   return {
-    plan: expandProcedure(template, fromProcedure.parameters),
+    plan: expandProcedure(template, fromProcedure.parameters, at),
     source: {
       procedureId: template.id,
       version: template.version,
