@@ -1682,3 +1682,72 @@ export const MetaOntologyObjectTypeSchema = asEnum(META_ONTOLOGY_OBJECT_TYPE_VAL
 export function isMetaOntologyObjectType(objectType: string): objectType is MetaOntologyObjectType {
   return (META_ONTOLOGY_OBJECT_TYPE_VALUES as readonly string[]).includes(objectType);
 }
+
+// ---------------------------------------------------------------------------------------------
+// CB7 in-app notifications (docs/console-backend-followup-design-2026-12-03.md §3 C-007;
+// migrations/linkage/0004_notifications.sql). A Notification is one person's pointer to a domain
+// event that concerns them — never the source of truth (the subject is), never free text.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * What a notification says happened. Each kind has one subject type
+ * ({@link NOTIFICATION_KIND_SUBJECT_TYPE}) and its own small `data` (wire/notification.ts), and is
+ * written by one outbox consumer of `application/linkage`:
+ *   - `action_request_pending`: an ActionRequest waits for the recipient's decision — they hold a
+ *     grant that can decide it (I14). From `ActionRequestPending`.
+ *   - `action_request_decided`: the recipient's own ActionRequest was approved or rejected by
+ *     someone else, or expired undecided. Not for a goal step's request (the goal pauses and says
+ *     so). From `ActionRequestUpdated`.
+ *   - `task_failed`: the recipient's Task failed — ordinary work only, not a goal step's attempt
+ *     nor a planning, review or evaluation run. From `TaskUpdated`.
+ *   - `goal_completed`: the recipient's GoalRun completed on the platform's or a reviewer's word
+ *     (not on the recipient's own confirmation). From `GoalRunUpdated`.
+ *   - `goal_failed`: the recipient's GoalRun failed. From `GoalRunUpdated`.
+ *   - `goal_paused`: the recipient's GoalRun paused for a reason of the platform's, or a workspace
+ *     owner holds it — never the recipient's own pause. From `GoalRunUpdated`.
+ *   - `budget_warning`: the workspace crossed 80% of a daily budget; every active owner hears of
+ *     it. From `BudgetWarning` (`scope: workspace_daily`).
+ */
+export const NOTIFICATION_KIND_VALUES = [
+  'action_request_pending',
+  'action_request_decided',
+  'task_failed',
+  'goal_completed',
+  'goal_failed',
+  'goal_paused',
+  'budget_warning',
+] as const;
+export type NotificationKind = (typeof NOTIFICATION_KIND_VALUES)[number];
+export const NotificationKindSchema = asEnum(NOTIFICATION_KIND_VALUES);
+
+/** What a notification points at: the resource a reader opens to see what happened, by its own
+ *  read (`get_action`, `get_task`, `get_goal`, the owner's quota page for the workspace). */
+export const NOTIFICATION_SUBJECT_TYPE_VALUES = [
+  'action_request',
+  'task',
+  'goal_run',
+  'workspace',
+] as const;
+export type NotificationSubjectType = (typeof NOTIFICATION_SUBJECT_TYPE_VALUES)[number];
+export const NotificationSubjectTypeSchema = asEnum(NOTIFICATION_SUBJECT_TYPE_VALUES);
+
+/** The one subject type of each kind — the database holds rows to it (linkage 0004's
+ *  `notifications_kind_subject` CHECK) and the wire schema per kind repeats it. */
+export const NOTIFICATION_KIND_SUBJECT_TYPE: Readonly<
+  Record<NotificationKind, NotificationSubjectType>
+> = {
+  action_request_pending: 'action_request',
+  action_request_decided: 'action_request',
+  task_failed: 'task',
+  goal_completed: 'goal_run',
+  goal_failed: 'goal_run',
+  goal_paused: 'goal_run',
+  budget_warning: 'workspace',
+};
+
+/** The ActionRequest statuses an `action_request_decided` notification reports: a person's
+ *  decision either way, or the wait running out. */
+export const NOTIFIED_ACTION_REQUEST_DECISION_VALUES = ['approved', 'rejected', 'expired'] as const;
+export type NotifiedActionRequestDecision =
+  (typeof NOTIFIED_ACTION_REQUEST_DECISION_VALUES)[number];
+export const NotifiedActionRequestDecisionSchema = asEnum(NOTIFIED_ACTION_REQUEST_DECISION_VALUES);

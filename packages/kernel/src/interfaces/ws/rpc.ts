@@ -235,9 +235,10 @@ import {
  * exactly one `{jsonrpc:"2.0", id, result}` or `{jsonrpc:"2.0", id, error:{code,message}}` reply.
  * Server-initiated pushes carry no `id`: `{jsonrpc:"2.0", method, params}`, where `method` is the
  * platform event's own `type` (`chat.message` / `chat.stream` / `chat.metadata` / `action.pending`
- * / `action.updated` / `task.updated`, packages/shared/src/events.ts) and `params` is that event
- * object verbatim (including its own `type` field — redundant with `method`, kept anyway so a
- * client can validate `params` alone against `PlatformEventSchema` without consulting `method`).
+ * / `action.updated` / `task.updated` / CB7's `notification.created`, packages/shared/src/events.ts)
+ * and `params` is that event object verbatim (including its own `type` field — redundant with
+ * `method`, kept anyway so a client can validate `params` alone against `PlatformEventSchema`
+ * without consulting `method`).
  */
 
 export const JsonRpcIdSchema = z.union([z.string(), z.number(), z.null()]);
