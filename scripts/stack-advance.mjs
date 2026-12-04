@@ -43,16 +43,31 @@ const lines = (text) => text.split('\n').filter((line) => line !== '');
 /**
  * Whether the branch checked out in `cwd` already holds all of pull request head `prHead`'s own
  * work: every commit of the PR that the branch lacks is a merge (the PR's own update-from-main
- * merges). A commit with changes of its own that the branch lacks is never a merge, so it fails
- * this, and so does anything a lacking merge brought in. Judged on history, not by a trial merge:
- * a stack's criss-cross merges give git several merge bases, and a trial merge can then conflict
- * on content both sides share.
+ * merges) that git would have made on its own. A commit with changes of its own that the branch
+ * lacks is never a merge, so it fails this, and so does anything a lacking merge brought in.
+ * Judged on history, not by a trial merge of the whole branch: a stack's criss-cross merges give
+ * git several merge bases, and a trial merge can then conflict on content both sides share.
  */
 export function contained(cwd, prHead) {
   if (!prHead) return false;
-  return lines(git(cwd, ['rev-list', prHead, '--not', 'HEAD'])).every((commit) =>
-    succeeds(cwd, ['rev-parse', '--verify', '-q', `${commit}^2`]),
+  return lines(git(cwd, ['rev-list', prHead, '--not', 'HEAD'])).every(
+    (commit) =>
+      succeeds(cwd, ['rev-parse', '--verify', '-q', `${commit}^2`]) && cleanMerge(cwd, commit),
   );
+}
+
+/**
+ * Whether merge `commit` is exactly what git makes of its two parents. A merge whose conflicts
+ * were resolved by hand, or that carries an edit of its own, is not: recording the squash with
+ * `-s ours` would drop that work, and the branch's own squash would later revert it on main.
+ */
+function cleanMerge(cwd, commit) {
+  try {
+    const merged = git(cwd, ['merge-tree', '--write-tree', `${commit}^1`, `${commit}^2`]);
+    return lines(merged)[0] === git(cwd, ['rev-parse', `${commit}^{tree}`]);
+  } catch {
+    return false;
+  }
 }
 
 /**

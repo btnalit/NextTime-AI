@@ -135,6 +135,36 @@ test('a PR that merged main into itself before its squash still counts as contai
   }
 });
 
+test('a lower PR whose merge carries a hand edit is not contained: its work would be dropped', () => {
+  const r = stack();
+  try {
+    const other = r.commit('other', { 'g.txt': 'g2' });
+    r.git('checkout', '-q', '--detach', r.aHead);
+    r.git('merge', '-q', '--no-edit', '--no-commit', other);
+    r.commit('merge main, plus an edit', { 'i.txt': 'resolved by hand' });
+    const aFinal = r.git('rev-parse', 'HEAD');
+    r.git('checkout', '-q', 'main');
+    const squashed = r.squash(aFinal);
+    r.git('checkout', '-q', '--detach', r.bHead);
+    assert.equal(contained(r.dir, aFinal), false);
+    const steps = advance(r.dir, {
+      main: 'main',
+      prHeadOf: (c) => (c === squashed ? aFinal : null),
+    });
+    assert.deepEqual(
+      steps.map((s) => [s.commit, s.kind]),
+      [
+        [other, 'merge'],
+        [squashed, 'conflict'],
+      ],
+      'the squash is merged for real, so a person sees the conflict instead of losing i.txt',
+    );
+    r.git('merge', '--abort');
+  } finally {
+    r.cleanup();
+  }
+});
+
 test('a squash the branch does not contain is merged, and a real conflict stops the walk', () => {
   const r = stack();
   try {
