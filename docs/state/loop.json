@@ -19,7 +19,9 @@
     "docs/runbooks/release.md": { "ceiling": 250000, "target": 150000 }
   },
   "release": {
-    "hostStepTagFromSection": 222
+    "hostStepTagFromSection": 222,
+    "hostConfigDepFromSection": 241,
+    "hostConfigNames": ["LLM_DAILY_TOKEN_BUDGET"]
   },
   "legacy": {
     "tierRequiredFromId": 821,
