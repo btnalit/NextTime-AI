@@ -54,8 +54,8 @@ export const INFO_TIPS = {
   },
   autoApproveLow: {
     topic: { zh: '自动批准', en: 'Auto-approve' },
-    zh: '低风险动作不再逐个问你；工作区关掉这一项时，以工作区为准。',
-    en: 'Low-risk actions stop asking you one by one; when the workspace turns this off, the workspace wins.',
+    zh: '低影响动作不再逐个问你；工作区关掉这一项时，以工作区为准。',
+    en: 'Low-impact actions stop asking you one by one; when the workspace turns this off, the workspace wins.',
   },
   goalBudget: {
     topic: { zh: '预算', en: 'Budget' },

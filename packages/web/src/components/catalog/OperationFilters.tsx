@@ -97,8 +97,9 @@ export interface OperationFilterBarProps {
   readonly rows: readonly FilterableOperation[];
   readonly value: OperationFilter;
   readonly onChange: (next: OperationFilter) => void;
-  /** A gate's display name; `undefined` falls back to its id. */
-  readonly gateName: (gatekeeperId: string) => string | undefined;
+  /** A gate's option text, as the list rows name it: its name (with the short id where another
+   *  gate has the same name), or its short id while the name is unknown — never a bare full id. */
+  readonly gateLabel: (gatekeeperId: string) => string;
   readonly matched: number;
 }
 
@@ -106,7 +107,7 @@ export function OperationFilterBar({
   rows,
   value,
   onChange,
-  gateName,
+  gateLabel,
   matched,
 }: OperationFilterBarProps) {
   const t = useT();
@@ -121,7 +122,7 @@ export function OperationFilterBar({
     return style ? labelText(style, t) : key;
   };
   const gateOptions = gates
-    .map((id) => ({ id, label: gateName(id) ?? id }))
+    .map((id) => ({ id, label: gateLabel(id) }))
     .sort((a, b) => a.label.localeCompare(b.label));
 
   return (

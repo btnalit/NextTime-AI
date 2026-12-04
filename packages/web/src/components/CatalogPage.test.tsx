@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../lib/clients.js';
+import { shortId } from '../lib/format.js';
 import { HttpError } from '../lib/http-client.js';
 import { LangProvider } from '../lib/i18n.js';
 import { type DefinitionTab, hrefs, isPackTab, navigate, routeFromHash } from '../lib/router.js';
@@ -6903,6 +6904,48 @@ describe('Operations list filters (design review P2-16)', () => {
       target: { value: 'draft' },
     });
     expect(screen.getAllByTestId('catalog-row')).toHaveLength(6);
+  });
+
+  it('legacy 1023 (#1669): system options read as the rows do — short id while unnamed, short id beside a shared name', async () => {
+    const http = scriptedHttp({
+      list_operations: () => ({
+        items: [
+          ...manyOperations(4),
+          { gatekeeperId: 'gk-3', name: 'op.x', status: 'published', mode: 'observe' },
+          {
+            gatekeeperId: 'f3c1a2b4-0000-4000-8000-00000000abcd',
+            name: 'op.y',
+            status: 'published',
+            mode: 'observe',
+          },
+        ],
+      }),
+      get_operation_stats: () => ({ items: [] }),
+      list_gatekeepers: () => ({
+        items: [
+          { id: 'gk-1', name: 'prod-docker' },
+          { id: 'gk-2', name: 'billing' },
+          { id: 'gk-3', name: 'billing' },
+        ],
+      }),
+    });
+    renderPage(http);
+    await screen.findAllByTestId('catalog-row');
+    const gate = screen.getByRole('combobox', { name: '按系统筛选' });
+    await waitFor(() =>
+      expect(
+        within(gate)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      ).toEqual([
+        '全部系统',
+        `billing · ${shortId('gk-2')}`,
+        `billing · ${shortId('gk-3')}`,
+        shortId('f3c1a2b4-0000-4000-8000-00000000abcd'),
+        'prod-docker',
+      ]),
+    );
+    expect(gate.textContent).not.toContain('f3c1a2b4-0000-4000-8000-00000000abcd');
   });
 
   it('searches the name and the description', async () => {

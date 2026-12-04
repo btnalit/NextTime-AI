@@ -1,7 +1,18 @@
-import { OWNER_API_KEY, loginAsOwner } from '../lib/auth.js';
+import { OWNER_API_KEY, loginAsOwner, signedInOwner } from '../lib/auth.js';
 import { MASK_SELECTORS, freezeClock, settleForCapture } from '../lib/determinism.js';
 import { clickNav } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
+import {
+  GATEKEEPERS,
+  GRAPH_CENTRE,
+  GRAPH_FACTS,
+  GRAPH_OBJECTS,
+  GRAPH_OVERVIEW,
+  OPERATIONS,
+  connectionRequests,
+  standIn,
+  standInFor,
+} from './stand-ins.js';
 import { SURFACES, VIEWPORT_HEIGHT, WIDTHS, goToSurface } from './surfaces.js';
 
 /**
@@ -146,6 +157,75 @@ test.describe('S8 W1-B screenshot gate', () => {
     await captureWidths(page, 'state-command-palette', [
       '[data-testid="command-palette"] [aria-label="最近对话"] .palette-option-detail',
     ]);
+  });
+
+  // Legacy 1022: the states below show a page with the data a change was about, which the stack
+  // has none of while the gates run (`stand-ins.ts` says why and what each one stands in for).
+
+  // #1669: 能力目录 · Operation with rows — the filter bar, its count, and two gates sharing a
+  // name, each marked with its short id in the rows and the system filter.
+  test('state: operations with rows', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    await standIn(page, 'list_operations', { items: OPERATIONS });
+    await standIn(page, 'get_operation_stats', { items: [] });
+    await standIn(page, 'list_gatekeepers', { items: GATEKEEPERS });
+    await loginAsOwner(page);
+    await page.goto('/#/govern/catalog/operations');
+    await expect(page.getByTestId('operation-filter-count')).toHaveText(
+      `共 ${OPERATIONS.length} 条`,
+      { timeout: 20_000 },
+    );
+    await expect(page.getByTestId('catalog-row')).toHaveCount(50);
+    await captureWidths(page, 'state-operations-rows');
+  });
+
+  // #1668: 待我审批 · 连接申请 with two open requests — the `.approval-request` rows.
+  test('state: connection requests waiting', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    // The requester is the signed-in owner, read off the page's own `get_workspace`: a real
+    // Principal, so the 申请人 chip resolves to a name as it would (the bell and the nav badge
+    // count the two requests too, the same on every run).
+    const owner = await signedInOwner(page);
+    await standInFor(page, 'list_connection_requests', async () => ({
+      items: connectionRequests(await owner.id),
+    }));
+    await loginAsOwner(page);
+    await page.goto('/#/work/approvals?tab=requests');
+    await expect(page.getByTestId('approvals-request-row')).toHaveCount(2, { timeout: 20_000 });
+    await captureWidths(page, 'state-connection-requests');
+  });
+
+  // #1670: 成员与授权 with a member's drawer open — role, what the role may do, and the key.
+  test('state: member drawer', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    await loginAsOwner(page);
+    await page.goto('/#/govern/members');
+    await page.getByTestId('members-list').getByRole('button', { name: /bob/ }).click();
+    await expect(page.getByTestId('principal-detail')).toBeVisible({ timeout: 20_000 });
+    await captureWidths(page, 'state-member-drawer');
+  });
+
+  // #1670: 图谱 with an object focused — the neighbour picture, its legend, and one neighbour of
+  // each freshness (observed minutes ago, days ago, never observed).
+  test('state: graph neighbours', async ({ page }) => {
+    test.slow();
+    await freezeClock(page);
+    const byId = new Map<string, unknown>(GRAPH_OBJECTS.map((each) => [each.id, each]));
+    await standInFor(page, 'state_at', (params) => ({
+      object: byId.get(String(params.objectId)) ?? null,
+      facts: params.objectId === GRAPH_CENTRE ? GRAPH_FACTS : [],
+    }));
+    await standInFor(page, 'get_object', (params) => byId.get(String(params.objectId)) ?? null);
+    await standIn(page, 'graph_overview', GRAPH_OVERVIEW);
+    await loginAsOwner(page);
+    await page.goto(`/#/work/graph?objectId=${GRAPH_CENTRE}`);
+    await expect(page.getByTestId('graph-node')).toHaveCount(GRAPH_FACTS.length, {
+      timeout: 20_000,
+    });
+    await captureWidths(page, 'state-graph-neighbours');
   });
 });
 

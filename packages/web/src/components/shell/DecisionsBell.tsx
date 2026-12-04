@@ -35,7 +35,9 @@ type BellView = 'decisions' | 'notifications';
  * 通知 when nothing waits but something is unread.
  *
  * Reads `AppShell`'s results (`useDecisionsValue`, `useNotificationsValue`), so the bell, 今天 and
- * the nav badge move together.
+ * the nav badge move together. The footer's 「待我审批」 carries the nav badge's number
+ * (`counts.approvals`: the actions the reader can decide plus the connection requests), not the
+ * actions alone — two numbers under one name on the same screen read as a miscount (legacy 1023).
  */
 export function DecisionsBell() {
   const t = useT();
@@ -191,7 +193,7 @@ function DecisionsPane({ title, onOpen }: PaneProps) {
         {actionCount !== null && canOpen(approvalsHref) !== false ? (
           <a href={approvalsHref} onClick={onOpen}>
             {t('待我审批', 'My approvals')}
-            <b>{actionCount}</b>
+            <b>{counts.approvals}</b>
           </a>
         ) : null}
         {canOpen(goalsHref) !== false ? (

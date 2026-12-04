@@ -450,13 +450,13 @@ export function AgentProfileForm({
             disabled={disabled || autoApproveLowDisabled}
           />
           <span>
-            {t('低风险动作自动批准', 'Auto-approve low blast-radius actions')}
+            {t('低影响动作自动批准', 'Auto-approve low-impact actions')}
             {autoApproveLowForcedOff && !editForbidden ? (
               <span className="text-3 text-small">
                 {' '}
                 {t(
-                  '— 工作区策略已关闭低风险自动批准，对所有人强制生效',
-                  '— the workspace policy has turned low-risk auto-approval off for everyone',
+                  '— 工作区策略已关闭低影响自动批准，对所有人强制生效',
+                  '— the workspace policy has turned low-impact auto-approval off for everyone',
                 )}
               </span>
             ) : null}
@@ -465,8 +465,8 @@ export function AgentProfileForm({
         {!autoApproveLowDisabled ? (
           <p className="field-hint" data-testid="agent-profile-auto-approve-low-hint">
             {t(
-              '勾选：跟随工作区策略（当前允许）。取消勾选：你发起的低风险动作也都要人工审批。',
-              'Ticked: follow the workspace policy (currently allowed). Unticked: your low-blast-radius actions need human approval too.',
+              '勾选：跟随工作区策略（当前允许）。取消勾选：你发起的低影响动作也都要人工审批。',
+              'Ticked: follow the workspace policy (currently allowed). Unticked: your low-impact actions need human approval too.',
             )}
           </p>
         ) : null}

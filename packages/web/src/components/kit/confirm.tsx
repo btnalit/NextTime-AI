@@ -671,7 +671,7 @@ function IrreversibleTier({
                     onChange={(event) => setTyped(event.target.value)}
                     autoComplete="off"
                     spellCheck={false}
-                    className="h-9 rounded-m border border-border-strong bg-surface-1 px-2 text-13 text-text"
+                    className="h-9 rounded-m border border-control-border bg-surface-1 px-2 text-13 text-text"
                     data-testid="confirm-typed-name"
                   />
                 </div>
