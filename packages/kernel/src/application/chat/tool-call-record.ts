@@ -88,10 +88,6 @@ function secretKeyRule(toolName: string | null | undefined): (key: string) => bo
   return toolCallSecretKeyRule(toolName);
 }
 
-function redactPayload(value: unknown, toolName: string | null | undefined, maxChars: number) {
-  return redactSecrets(value, { isSecretKey: secretKeyRule(toolName), maxChars });
-}
-
 /** How one call's result is scrubbed: the key rule, and the values its arguments hid. */
 interface ResultRule {
   readonly isSecretKey: (key: string) => boolean;
@@ -136,9 +132,18 @@ function scrubResultText(text: string, rule: ResultRule): Scrubbed<string> {
 /** A tool call's arguments with secret-looking keys and values replaced, read only as far as their
  *  record shows — the shape is kept, so the live console renders it as before, except that past
  *  the read bound the rest of an object or array is one `[…]` entry or item (`redactSecrets`'s
- *  `maxChars`). */
+ *  `maxChars`). A string that is JSON text — a command's or another tool's JSON output passed on
+ *  — is read as the result's text is: its escaped strings decoded, the same key rule over its
+ *  keys (`jsonTextFields`, legacy 1011). The values that key rule hides there are not among the
+ *  literals the result is scrubbed with (`secretFieldLiterals` walks the arguments' structure,
+ *  not their text): a result that echoes the JSON hides them by the same key rule, one that
+ *  quotes one in prose does not. */
 export function redactToolArgs(value: unknown, toolName?: string | null): RedactedValue {
-  return redactPayload(value, toolName, ARGS_READ_CHARS);
+  return redactSecrets(value, {
+    isSecretKey: secretKeyRule(toolName),
+    jsonTextFields: true,
+    maxChars: ARGS_READ_CHARS,
+  });
 }
 
 /** A tool call's result, likewise — a string that is JSON (pi's text parts) with the same key
