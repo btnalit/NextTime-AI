@@ -1,4 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
+import { clickNav, navLink } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
@@ -66,7 +67,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
   // The platform 工作区 nav item: rendered by `Sidebar` for `platformRole === 'admin'` whatever
   // route the admin lands on (including the platform-only session an admin with zero workspace
   // memberships gets), so it is the one "we are past the login screen" signal that always holds.
-  const shell = page.getByTestId('nav-platformWorkspaces');
+  const shell = navLink(page, '工作区');
   const badCredentials = page.getByText(BAD_CREDENTIALS_MESSAGE);
 
   await page.goto('/');
@@ -129,7 +130,7 @@ test.describe('P-A2 acceptance: a second workspace, delegated to its own owner',
 
     await signInAsAdmin(page);
 
-    await page.getByTestId('nav-platformUsers').click();
+    await clickNav(page, '用户');
     await expect(page.getByRole('heading', { name: '用户', exact: true })).toBeVisible({
       timeout: 15_000,
     });
@@ -160,7 +161,7 @@ test.describe('P-A2 acceptance: a second workspace, delegated to its own owner',
     test.slow();
     await signInAsAdmin(page);
 
-    await page.getByTestId('nav-platformWorkspaces').click();
+    await clickNav(page, '工作区');
     await expect(page.getByTestId('platform-workspaces-page')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('platform-workspaces-table')).toBeVisible({ timeout: 15_000 });
 
@@ -297,19 +298,13 @@ test.describe('P-A2 acceptance: a second workspace, delegated to its own owner',
     }
 
     // 管理 → 工作区配置 for W2 …
-    await expect(page.getByTestId('nav-members')).toBeVisible({ timeout: 15_000 });
+    await expect(navLink(page, '成员与授权')).toBeVisible({ timeout: 15_000 });
     // … and nothing from the platform plane: no 工作区 list, no 用户/平台设置, no 维护 group.
-    for (const platformNav of [
-      'nav-platformWorkspaces',
-      'nav-platformUsers',
-      'nav-platformSettings',
-      'nav-platformOverview',
-      'nav-platformAudit',
-    ]) {
-      await expect(page.getByTestId(platformNav)).toHaveCount(0);
+    for (const platformNav of ['工作区', '用户', '平台设置', '概览', '平台审计'] as const) {
+      await expect(navLink(page, platformNav)).toHaveCount(0);
     }
 
-    await page.getByTestId('nav-agent').click();
+    await clickNav(page, '我的智能体');
     await expect(page.getByTestId('agent-profile-effective')).toBeVisible({ timeout: 15_000 });
     const modelSelect = page.locator('#ap-model');
     await expect(modelSelect).toBeVisible();
@@ -328,7 +323,7 @@ test.describe('P-A2 acceptance: a second workspace, delegated to its own owner',
     test.slow();
     await signInAsAdmin(page);
 
-    await page.getByTestId('nav-platformWorkspaces').click();
+    await clickNav(page, '工作区');
     await expect(page.getByTestId('platform-workspaces-page')).toBeVisible({ timeout: 15_000 });
     const row = workspaceRow(page, workspaceName);
     await expect(row).toHaveCount(1);
@@ -375,7 +370,7 @@ test.describe('P-A2 acceptance: a second workspace, delegated to its own owner',
     await signInAsAdmin(page);
     const trialName = `${workspaceName}-trial`;
 
-    await page.getByTestId('nav-platformWorkspaces').click();
+    await clickNav(page, '工作区');
     await expect(page.getByTestId('platform-workspaces-page')).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('new-workspace').click();
     const createDrawer = page.getByTestId('create-workspace-drawer');

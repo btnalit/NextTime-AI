@@ -106,18 +106,18 @@
 | 旅程 | `e2e/journeys/`（① 到 ⑱，18 条） | 一个人从头到尾把一件事做完，写操作由真实内核答复 |
 | 韧性 | `e2e/resilience/`（2 个） | 内核重启、断网、切换工作区 |
 
-另有一份机器可核对的覆盖账本：`docs/contracts/capability-matrix.yaml`。它给每个能力记「控制台有没有入口」和「e2e 有没有经控制台调到」，web-e2e 跑完时由 `scripts/guards/capability-matrix.mjs` 核对。当前：243 个能力有控制台入口；其中有副作用的 129 个里，70 个被 e2e 走到，59 个豁免（遗留 657，只减不增）。
+另有一份机器可核对的覆盖账本：`docs/contracts/capability-matrix.yaml`。它给每个能力记「控制台有没有入口」和「e2e 有没有经控制台调到」，web-e2e 跑完时由 `scripts/guards/capability-matrix.mjs` 核对。当前：243 个能力有控制台入口；其中有副作用的 129 个里，73 个被 e2e 走到，56 个豁免（遗留 657，只减不增）。
 
 ### 2.1 关键流程
 
 | 流程 | 覆盖 | 由谁覆盖 | 缺口 |
 | --- | --- | --- | --- |
 | 登录 | 有 | `login.spec.ts`：首次登录强制改密、密码登录与登出、临时密码、5 次错误锁定；`explorer.spec.ts`：Cookie 与登出；API key 登录是多数 spec 的前置步骤 | API key 认领成密码账户、绑定 API key、「还没有工作区」页没有用例 |
-| 审批 | 有 | `approvals.spec.ts`（队列批准后对话卡片同步、按授权分队列、总是允许）、`approval-failure-reason.spec.ts`、旅程 ③（桌面与 768）、门禁里的待审批详情状态 | `reject` 没有经控制台走到；对话里的内联卡片只覆盖批准 |
+| 审批 | 有 | `approvals.spec.ts`（队列批准后对话卡片同步、按授权分队列、总是允许、在队列里带理由拒绝）、`approval-failure-reason.spec.ts`、旅程 ③（桌面与 768）、门禁里的待审批详情状态 | 对话里的内联卡片只覆盖批准 |
 | 目标与步骤 | 读与主路径有 | `goals.spec.ts`、`goal-detail.spec.ts`（11 条，1440 与 390）、`chat-goal.spec.ts`、旅程 ⑪（确认、锁定与解除、修订计划，真实内核）、旅程 ⑯ | `goal-detail` 与 `chat-goal` 的读是浏览器内替身数据；`cancel_goal`、`end_goal`、`resume_goal`、`reject_goal`、`confirm_goal_acceptance`、`decide_plan_revision`、`approve_step_trial`、`reconcile_goal_action` 未走到 |
 | 管理员智能体提案 | 有 | 旅程 ⑨（试验工作区、目标、平台部分与工作区部分分别应用）、⑩（提议装能力包并撤销）、⑭（能力包的一生） | `reject_admin_proposal_segment`、`reject_platform_segment`、`withdraw_admin_proposal`、`roll_back_platform_change_segment`、`stop_admin_agent` 未走到 |
 | 凭据与门接入 | 有，最厚 | `gate-host.spec.ts`（建实例、录入共享凭证、测试连接）、`integrations.spec.ts`（11 条）、`connection-request-link.spec.ts`、旅程 ②、⑬（自接门、轮换密钥、暂停恢复、换地址）、⑦（供应商密钥）、⑰ | 成员「录入我的凭证」（`issue_gate_credential_token`）、`revoke_capability`、`delete_gate_instance`、`publish_manifest` 未走到 |
-| 用户设置 | 只有门禁 | 我的账户、我的智能体各有截图、axe、文案门禁；`governance.spec.ts` 有一条「我的智能体能加载模型列表」；`catalog.spec.ts` 断言新 Skill 出现在我的智能体；`nav-drawer.spec.ts` 用到英文界面 | 改显示名、在账户页改密码、签发与撤销自己的 Handle（`issue_handle`）、保存智能体配置（`set_agent_profile`）都没有用例。这是动设置页之前最该补的一块 |
+| 用户设置 | 有 | `settings-account.spec.ts`（新所有者用密码会话：改显示名并刷新后仍在、在账户页改密码后用新密码登录、签发自己的 Handle 并在「会话凭证」里撤销、保存智能体配置并刷新后仍在）；门禁；`governance.spec.ts`「我的智能体能加载模型列表」；`catalog.spec.ts` 断言新 Skill 出现在我的智能体；`nav-drawer.spec.ts` 用到英文界面 | API key 认领成密码账户、绑定 API key 仍没有用例 |
 
 ### 2.2 按页面
 
@@ -126,12 +126,12 @@
 | 页面 | 功能 spec | 旅程 | 没有被 e2e 走到的写操作 |
 | --- | --- | --- | --- |
 | 对话 | `chat`、`chat-goal`、`chat-agent-reconnecting`、`chat-model-refused`、`chat-turn-not-started` | ①、④ | `stop_agent`、`mark_turn_outcome` |
-| 待我审批 | `approvals`、`approval-failure-reason` | ③ | `reject` |
+| 待我审批 | `approvals`、`approval-failure-reason` | ③ | 无 |
 | 目标 | `goals`、`goal-detail` | ⑪、⑯ | 见 2.1 |
 | 任务 | `tasks` | ① | `cancel_task` |
 | 图谱 | `graph`、`explorer` | ④ | `verify_fact`、`attest_fact`、`invalidate_fact`、`supersede_fact`、`resolve_conflict`、`publish_ontology_version` |
-| 我的智能体 | `governance`（仅加载） | ⑧（仅打开） | `set_agent_profile` |
-| 我的账户 | 无 | ⑧（仅打开） | `issue_handle`，以及全部 `/api/auth/*` 写操作 |
+| 我的智能体 | `governance`（仅加载）、`settings-account` | ⑧（仅打开） | 无 |
+| 我的账户 | `settings-account` | ⑧（仅打开） | `POST /api/auth/claim`、`POST /api/auth/bind-api-key` |
 | 成员与授权 | `governance` | ⑥、⑱ | 无 |
 | 系统与授权 | `governance`、`connection-request-link`、`integrations`、`gate-host` | ①、②、⑫、⑬、⑰ | `revoke_capability`、`issue_gate_credential_token`、`publish_manifest` |
 | 能力目录 | `catalog`、`entry-template`、`procedure-template`、`gate-absence`、`modules` | ⑨、⑩、⑫、⑭、⑮、⑯、⑰ | `reject_admin_proposal_segment`、`verify_change_segment` |
@@ -159,6 +159,6 @@
 
 - `e2e/00-gates/surfaces.ts`：路由清单按「使用 / 治理 / 平台」枚举，新增或改名的面要加进来。
 - 111 张截图基线：侧栏出现在每一张里，侧栏一改全部要重出。基线只能在 CI 的 Linux 上生成，流程在 `docs/runbooks/web-console.md`（手动触发 `e2e.yml`，`update_baselines=true`）。
-- 定位器：`nav-<路由名>`、`nav-section-use`、`nav-section-govern`、`nav-section-platform`、`nav-open`、`workspace-switcher`、`role-badge`、`ws-status`、`sign-out`、`forget-key` 被多个 spec 和 `journeys/helpers.ts` 使用。
+- 导航：spec 去某一页一律经 `e2e/lib/nav.ts` 的 `clickNav` / `navLink`（按「Sections」导航里的可见标签找，`journeys/helpers.ts` 的 `goToByLabel` 也走它），导航一改只改这一个文件。仍直接用的定位器：`nav-section-use`、`nav-section-govern`、`nav-section-platform`、`nav-open`、`nav-catalog-badge`、`nav-explorer`，旅程 ⑧ 按 `nav-` 前缀枚举侧栏项，以及 `workspace-switcher`、`role-badge`、`ws-status`、`sign-out`、`forget-key`。
 - 旅程 ⑧：逐角色打开「使用」和「治理」里看得到的每一页，断言零 403、没有死路。分组名和可见性一变它就要改，它也是新结构最好的回归网。
 - 单元测试：`Sidebar.test.tsx`（817 行）、`AppShell.test.tsx`、`routes.default-landing.test.ts`、`role-gating.guard.test.ts`、`narrow-tables.guard.test.ts`。

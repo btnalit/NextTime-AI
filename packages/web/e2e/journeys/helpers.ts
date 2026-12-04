@@ -1,6 +1,7 @@
 import { type Page, expect } from '@playwright/test';
 import { loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { loginAsAdmin, loginAsOwner } from '../lib/auth.js';
+import { type NavLabel, navLink } from '../lib/nav.js';
 
 /**
  * e2e/journeys/helpers.ts: shared plumbing for the six S8 F4 journey specs (`journeys/*.spec.ts`)
@@ -49,68 +50,10 @@ export async function asSecondPrincipal(page: Page): Promise<void> {
   await loginAsOwner(page, SECOND_PRINCIPAL_API_KEY as string);
 }
 
-/**
- * `NavSection` values (`lib/router.ts`) keyed by the Chinese label every journey spec calls
- * `goToByLabel` with — `Sidebar.tsx`'s own `data-testid={`nav-${item.section}`}` convention,
- * already how every *other* spec in this suite clicks a nav item (workspaces.spec.ts,
- * login.spec.ts, catalog.spec.ts, …), reused here rather than re-derived. Not every `NavSection`
- * needs an entry — only the ones a journey actually navigates to today.
- *
- * Why not click by the nav item's own accessible name (an earlier version of this file did): at
- * the (960px, 1100px] icon-rail width `.nav-label` is `display: none`, and the first
- * baseline-generation CI run showed the link's accessible name does not reliably fall back to its
- * `title` attribute in that state — `getByRole('link', {name: …})` timed out waiting for a click
- * target that was in fact on screen (an icon-only rail item), full stop. `data-testid` is a DOM
- * attribute, unaffected by what CSS hides — the fix, not a workaround, and it's F4's actual intent
- * either way: "navigate by what the Sidebar item *is*", not by a hash route.
- *
- * S8 W1-A3 follow-up (audit S2): 768px — the F4 narrow-screen state every journey is supposed to
- * cover — moved out of the icon rail entirely. `AppShell` no longer renders `Sidebar` at all at
- * ≤960px; `nav-<section>` only exists once `MobileTopBar`'s menu button (`nav-open`) has opened
- * `NavDrawer`. `goToByLabel` below opens it first whenever the current viewport is that narrow —
- * every single call, not just the first, since `AppShell` closes the drawer again on the
- * navigation this same function causes (an effect keyed on the active `NavSection`).
- */
-const NAV_TESTID_BY_LABEL: Readonly<Record<string, string>> = {
-  对话: 'chats',
-  待我审批: 'approvals',
-  任务: 'tasks',
-  目标: 'goals',
-  图谱: 'graph',
-  我的智能体: 'agent',
-  我的账户: 'account',
-  成员与授权: 'members',
-  // Console redesign P2: 访问 merged into 系统与授权 — one nav item, one testid.
-  系统与授权: 'systems',
-  能力目录: 'catalog',
-  评测: 'evaluation',
-  模型与配额: 'models',
-  审计: 'audit',
-  概览: 'platformOverview',
-  工作区: 'platformWorkspaces',
-  用户: 'platformUsers',
-  集成: 'platformIntegrations',
-  管理员智能体: 'platformAdminAgent',
-  管理员提案: 'platformAdminProposals',
-  模块: 'platformModules',
-  模型与供应商: 'platformModels',
-  平台设置: 'platformSettings',
-  运行层: 'platformRuntime',
-  运行状态: 'platformStatus',
-  平台审计: 'platformAudit',
-  验收残留: 'platformResidue',
-};
-
-/** The Sidebar nav item labelled (in Chinese) `labelZh` — see `NAV_TESTID_BY_LABEL`'s doc comment
- *  for why this is `data-testid`-based rather than accessible-name-based. */
-export function navItem(page: Page, labelZh: string) {
-  const testId = NAV_TESTID_BY_LABEL[labelZh];
-  if (testId === undefined) {
-    throw new Error(
-      `no NavSection mapped for "${labelZh}" — add it to NAV_TESTID_BY_LABEL in journeys/helpers.ts`,
-    );
-  }
-  return page.getByTestId(`nav-${testId}`);
+/** The nav item labelled (in Chinese) `labelZh` — `e2e/lib/nav.ts`, the one place specs reach the
+ *  navigation (by its visible label inside the 「Sections」 navigation; see that file for why). */
+export function navItem(page: Page, labelZh: NavLabel) {
+  return navLink(page, labelZh);
 }
 
 /** ≤960px (`components/shell/AppShell.tsx`'s own breakpoint) `Sidebar` is not in the DOM — open
@@ -131,7 +74,7 @@ async function openNavDrawerIfNarrow(page: Page): Promise<void> {
  *  contains `labelZh` as a substring (e.g. AuditPage's own `<h1>审计 Audit</h1>` plus a nested
  *  `<h2>审计流 Audit log</h2>`) — restricting to `<h1>` is what every page's single PageHeader
  *  actually guarantees, a plain substring match on "heading, any level" does not. */
-export async function goToByLabel(page: Page, labelZh: string): Promise<void> {
+export async function goToByLabel(page: Page, labelZh: NavLabel): Promise<void> {
   await openNavDrawerIfNarrow(page);
   await navItem(page, labelZh).click();
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(labelZh) })).toBeVisible({

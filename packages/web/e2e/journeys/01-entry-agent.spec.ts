@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { navLink } from '../lib/nav.js';
 import { expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -153,7 +154,7 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     // 新用户同时是平台默认工作区的 member（`create_user` 的默认行为，见 helpers.ts
     // `selectOwnedWorkspace` 的 doc comment）和这个新工作区的 owner——切到后者。
     await selectOwnedWorkspace(page);
-    await expect(page.getByTestId('nav-chats')).toBeVisible();
+    await expect(navLink(page, '对话')).toBeVisible();
 
     const availableRow = page.getByTestId(`available-gate-${GATE_ID}`);
     const enableButton = availableRow.getByTestId(`enable-gate-${GATE_ID}`);
