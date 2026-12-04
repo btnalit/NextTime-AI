@@ -1173,6 +1173,22 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   - 升级期间在限制了模型的工作区签的 service / MCP Handle 带 `mdl`，上一版不认，回滚后回 401，要重签。
 - 下一次主机升级的提示要带上本节。
 
+### 3.242 新工作区的日成本上限默认 $10，到 80% 提醒（M2，task 0017，0.70.1 之后的下一版）
+
+> 主机步骤：无；维护者本人：否
+
+**迁移 task 0017**：给每个还没有 `task.daily_cost_budget_usd` 行的工作区写一行 JSON `null`（不限），`updated_by` 为空。已有这一行的工作区（所有者设过数字或不限）不动。迁移随正常升级自动执行。
+
+- **以前**：`task.daily_cost_budget_usd` 的出厂值是不限，所有者不设，工作区一天花多少都没有上限。
+- **现在**：
+  - **出厂值 $10/天（UTC）**：升级后新建的工作区没有这一行，读出厂值：花到 $10 时新的委派被拒，llm-proxy 对它的模型调用回 402 `budget_exhausted`（`scope: workspace_daily_cost`），这两处原来就有，只是出厂值从不限变成 $10。`/internal/llm-budget-exhausted` 对没有这一行的工作区也按出厂值算。
+  - **升级前就有的工作区不变**：迁移写的不限行让它们照旧不限。`list_quotas` 里这一行 `isDefault: false`、`updatedBy: null`，所有者用 `set_quota` 改。
+  - **80% 提醒**：一批用量让工作区当天花费从 80% 以下跨到 80% 以上时，内核写一条 `BudgetWarning`（`scope: workspace_daily`，新字段 `budget: workspace_daily_cost`），每天每工作区一次。原来的 token 日预算提醒带 `budget: workspace_daily_tokens`。这个事件目前没有消费者推给人。
+  - **`list_quotas`**：日成本那一行多带 `used`（UTC 今天的花费，美元）和 `resetsAt`（下一个 UTC 零点，花费从这时重新算），不限时也带；其他行不带。这是控制台后端跟进的 CB2（控制台需求 C-032），显示由控制台车道适配（`docs/console/backlog.md` C-032）。
+- **升级影响**：没有手工步骤，已有工作区行为不变。之后新建的工作区（包括试用工作区）一天花到 $10 就停，要更高由所有者设。
+- **回滚**（见 §6 一行）：只需回退代码，迁移写的行在上一版读作不限，与没有这一行相同。升级后新建、没有这一行的工作区在上一版里不限。
+- 下一次主机升级的提示要带上本节。
+
 ## 4. Hotfix 流程
 
 线上 tag 之后发现一个必须马上修的问题，不等下一次常规 release：
@@ -1280,6 +1296,7 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.69.2 之后的下一版 | core `0064_lookup_users_for_owner`（遗留 150）：`security definer` 函数 `lookup_users_for_owner(text, integer)`，只回答本工作区有效的 owner，返回可添加用户的登录名和显示名（最多 21 行），不改数据 | 可逆 | 只加函数：上一版从不调它 | 只需回退代码。要撤 schema：`drop function lookup_users_for_owner(text, integer);`，再删 `schema_migrations` 里 core 64 那一行 |
 | 0.70.1 之后的下一版 | core `0065_operation_insert_draft`（遗留 484）：`objects` 加 AFTER INSERT 触发器 `objects_operation_insert_draft`，新插入的 Operation 行只能是草稿（没有 `status` 或 JSON null 也算），其余拒绝；`insert … on conflict do update` 落到更新时不触发，更新仍归 core 0047 | 可逆 | 读了 v0.70.1 的写入：产品路径只经 `registerOperationDraftObject` 插草稿，`setOperationStatusObject` 的三处调用（发布、弃用、丢弃）都先读到那一行、不存在就报 `OperationNotFoundError`，所以落到更新；v0.70.1 的测试夹具在遗留 484 第 1 步（#1287，v0.70.0 起）已改成先插草稿再翻状态。CI 可逆性探针在本 PR 上对 v0.70.1 实测 | 只需回退代码。要撤 schema：`drop trigger objects_operation_insert_draft on objects; drop function objects_operation_insert_draft();`，再删 `schema_migrations` 里 core 65 那一行 |
 | 0.70.1 之后的下一版 | llm-usage `0004_usage_refusal_models`（M1）：约束 `llm_usage_refusal` 允许的 `refusal_scope` 多一个 `workspace_allowed_models`，其余条件与 0003 相同；先以 `not valid` 重建，再在同一事务里校验 | 可逆 | 只放宽一个取值列表：上一版内核与 llm-proxy 从不写新取值，在新 schema 上照常插入；已有的行都满足更窄的旧列表。**不能只回滚内核**：上一版内核的用量 schema 不认 `refusalScope: 'workspace_allowed_models'`（`invalid_value`），会让这条记录重试最多一天后丢弃。llm-proxy 与内核同版回滚 | 默认保留 schema 与 refused 行，只回退代码（llm-proxy 与内核一起）。上一版的 `sessionRefusedOnly` 把这些行也算进「只被拒」。要撤 schema：停内核，一个事务里 `delete from llm_usage where refusal_scope = 'workspace_allowed_models'`，重建 0003 的 `llm_usage_refusal`，再删 `schema_migrations` 的 llm-usage 4（见 0004 文件头） |
+| 0.70.1 之后的下一版 | task `0017_daily_cost_budget_kept_unlimited`（M2）：给每个还没有 `task.daily_cost_budget_usd` 行的工作区写一行 JSON `null`（不限），`updated_by` 为空；已有的行不动。出厂值同时从不限改为 $10 | 可逆 | 上一版的出厂值也是不限，它读这些行与读不到行结果相同；上一版不写 `budget` 字段、不读 `used` 与 `resetsAt` | 只需回退代码，保留这些行。要撤：停内核后 `delete from quotas where key = 'task.daily_cost_budget_usd' and value = 'null'::jsonb and updated_by is null`，再删 `schema_migrations` 里 task 17 那一行 |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：
