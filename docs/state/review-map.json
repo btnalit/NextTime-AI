@@ -134,6 +134,8 @@
         "packages/web/src/components/chat/useActionCards*",
         "packages/web/src/components/goals/StepTrialApproval*",
         "packages/web/src/components/catalog/AdminProposalsTab*",
+        "packages/web/src/components/catalog/AbsentAnswersReview*",
+        "packages/web/src/components/catalog/OperationsTab*",
         "packages/web/src/components/platform/admin-proposals/**",
         "packages/web/src/components/platform/PendingManifestReview*",
         "packages/web/src/components/platform/integrations/GateAddressChanges*",
