@@ -173,6 +173,29 @@ D-W5 的证据（AA5 方案 §4 第 3 份清单）：「授权门（试验）」
 `mv` 之前就失败的，删掉留下的 `.incoming-<nonce>/`）。它启用的门
 随工单旅程的清理一起断开（停用 gate-host 实例）。
 
+**定时任务场景（S11 C-006 TR3，`scripts/lib/accept-s2-triggers.sh`，设计 `docs/console-backend-followup-design-2026-12-03.md`
+5.14 末行）在能力包之后、目标场景之前跑。** 内核的集成测试在真库上钉住了到点、错过、重叠、跳过、失败和自动暂停；这里证明的是
+整套服务里定时器确实在跑，它发起的目标没人再调用任何东西也能走完推进器、Worker Task 和平台验收：
+
+1. alice（所有者）提议并发布一个 Procedure `accept-s2-trigger-<nonce>`：一步 ops-runner（fake-llm 的 `goal_step`，只汇报），一个
+   带检查的 verify 步（平台经 http 门读 `stock.get`，看到 `NXT`）。验收栈本来没有 Procedure；
+2. 她用它建一个只读定时任务，调度是 `once`，时间取数据库时钟（定时器比较用的就是它）的 45 秒后：建好就是 `active`、修订 1、
+   钉住 Procedure 版本 1、自带一个结果对话；
+3. 之后谁也不调用：定时器自己接起它，一次运行，`cause = schedule`（不是补跑），比它的时间晚不超过 60 秒（每 15 秒一次 tick），
+   `started` 并指向它建的目标；定时任务随后是 `ended`；
+4. 那个目标的 `fromTrigger` 指向这个定时任务和这次运行，是 alice 的、没有 Turn，`completed / achieved / verified_by_check`，
+   一步一次尝试一个 Task；它的四个里程碑（提出、确认、核对、完成）落在定时任务自己的对话里；
+5. 这次运行写下的审计行都是定时任务的：`acting_through = trigger`、操作者是 alice、payload 里有这次运行、没有会话（I-T9）。
+
+开关是平台设置里的 `triggersEnabled`（定时任务对整个平台默认关）：
+
+- **已经开着**：场景照跑，不动它；
+- **关着且 `ACCEPT_TRIGGERS=1`**：本次的平台管理员（管理员智能体场景建的那个，没跑那个场景时按同样做法在这里建一个）把它打开，
+  定时任务一发起目标就关上：之后目标的推进和这次运行的收尾都不读开关，只有定时器接起到点的定时任务时读。所以开着的时间约一分钟，
+  即建好后 45 秒到点，再加至多一次 15 秒的 tick；场景在那之前失败时由清理关上（§6）。`scripts/staging-rehearsal.sh` 设了这一项，所以每次预演都跑；
+- **关着、没设**：什么也不建，日志里只有一行 `NOTE triggers the scheduled task scenario not run: the platform has scheduled tasks off and ACCEPT_TRIGGERS is not 1 …`，
+  最后照样是 `S2 OK`。生产主机上只有维护者当场同意才设 `ACCEPT_TRIGGERS=1`：开着的那一分钟里，主机上每个到点的 `active` 定时任务也会跑。
+
 不要在别人正用这台主机上的栈时跑 fake 路径（`ACCEPT_DISRUPTIVE=1` 时尤其如此）。`--real` 不跑这些场景，并且在发布 http 门的清单之前把夹具测试账本的
 两个草稿（`ledger.get` / `ledger.add`）丢弃，发布后用 `real-ledger-withheld` 证明门上已发布的只有
 `stock.get`：真实模型的工具列表和加账本之前一样，`api_observe` 不会多一个 GET 可选。
@@ -334,6 +357,13 @@ HUMAN admin-agent-pack 按段审阅与逐项确认: preview_pack_install accept-
 HUMAN admin-agent-pack 安装: install_pack accept-tickets-<hex> 1 in <uuid>
 PASS admin-agent-pack-install the owner installed accept-tickets-<hex> in <uuid> (change segment <uuid>, verified by itself): the target's Skill and Worker ids, the Worker <uuid> bound to <uuid>
 PASS admin-agent-pack-human what the people did to reuse it: 启用门×1 安装×1 导出×1 按段审阅与逐项确认×1 放进附加包目录×1
+PASS trigger-switch administrator <uuid> turned scheduled tasks on for this run (ACCEPT_TRIGGERS=1); off again once its run has started
+PASS trigger-procedure alice proposed and published Procedure <uuid> (accept-s2-trigger-<hex>, version 1): one ops-runner step reporting, its check on stock.get
+PASS trigger-created alice made Trigger <uuid> from it, read-only, once at <time> (UTC): active, revision 1, version 1 pinned, its own conversation <uuid>
+PASS trigger-fired the timer took Trigger <uuid> up <n> ms after its time on its own: one run, cause schedule, started goal <uuid>; the Trigger then ended; scheduled tasks turned off again (this run turned them on)
+PASS trigger-goal goal <uuid>, started by Trigger <uuid> for alice, completed(achieved, verified_by_check) on its own: one step, one Task
+PASS trigger-conversation the Trigger's conversation <uuid> shows the goal's milestones (proposed, confirmed, checking, completed); its run reads the goal completed
+PASS trigger-audit the rows written for run <uuid> (<n>) are the Trigger's: acting_through trigger, alice the actor, no session
 PASS goals-planner-model alice's AgentProfile model set to fake/fake-echo, the model her goal planner runs on (S6, S13)
 PASS s6-verifying goal <uuid>: its step reported success, the platform is checking the stock API for a symbol it never shows
 PASS s4u-approved alice approved the write <uuid> under lose-s4u-<hex>; it ran and its answer was lost: failed(outcome_unknown), never run again by the gate
@@ -422,7 +452,9 @@ S2 OK
 其余不变，最后仍是 `S2 OK`。`admin-agent-*` 这 7 行和其后 `admin-agent-tickets` 的 20 行 PASS、15 行 HUMAN、2 行 NOTE
 是内核开着 `ADMIN_AGENT_ENABLED` 时的输出（staging 预演；工单账本的张数在 `--keep` 重跑、夹具没重建时会更多，脚本只认「多一张」）；
 没开时（升级上来、`kernel.env` 没写这一项的主机）换成两行 `NOTE admin-agent … not run: the kernel reads ADMIN_AGENT_ENABLED='unset' …` 和
-`NOTE admin-agent-tickets … not run: the admin agent scenario did not run …`，其余不变。
+`NOTE admin-agent-tickets … not run: the admin agent scenario did not run …`，其余不变。`trigger-*` 这 7 行是 staging 预演
+（`ACCEPT_TRIGGERS=1`，开关原本关着）的输出；开关原本开着时 `trigger-switch` 那一行说 `the platform has scheduled tasks on already …`，`trigger-fired` 那一行没有最后一句（开关不动）；
+关着又没设 `ACCEPT_TRIGGERS=1` 时 7 行换成一行 `NOTE triggers the scheduled task scenario not run: …`（见 §2），其余不变。
 
 **在 `packages/platform-extension` 的 entry-mode 工具注册修复落地之前**，对着当前 `main` 跑这个脚本，
 预期在 `ops-runner-publish` 之后很快看到：
@@ -456,6 +488,7 @@ FAIL step2-chat-entry-tools kernel/platform-extension entry tools not deployed �
 | `step9-*` | S11 GO5e-1：前后依赖、要在对话之外跑完的一串委派步骤，在对话里发起成目标（`docs/goal-orchestration-and-admin-agent-plan-2026-10-16.md`） | 真实 chat 驱动链路：`entryGoalChatScenario`（fake-llm）驱动入口 agent 依次调 `find_workers` → `find_operations('stock')` → `propose_goal`（一步跑在 ops-runner 上；验收是平台自己对 http 门 `stock.get` 的观察 `observe_predicate`，`symbol` 等于 `NXT`；带 `idempotencyKey`），再自己试一次 `confirm_goal`。`agent-cannot-confirm`：回复里 `CONFIRM_GOAL=unavailable`，且 `get_goal` 读到的仍是 `proposed`、未确认、来源 Turn 就是这一轮——入口模式不注册 `confirm_goal`，内核对任何 Handle 也拒绝它（仅人通道）；`idempotent`：同一对话再问一次，回同一个目标、`changed=false`，`list_goals` 里这次请求只有一个目标；`confirm`：alice 以人通道确认（一个 StepRun），再确认一次 `changed=false`；`achieved`：轮询 `get_goal` 至 `completed / achieved / verified_by_check`，唯一一步成功、首次尝试，`stock-visible` 检查 `passed` 且有 Observation——Worker 不写任何 Fact，验收不靠它的话；`one-task`：`tasks` 里这个目标恰好一行；`milestones`（S11 GO5e-2）：发起目标的那个对话里依次出现 `propose`、`confirm`、`verify`、`complete` 四条 `system.goal_update` 状态行，最后一条带 `completed / achieved / verified_by_check`；那一步的 Task 在同一个对话里报告，带 `stepKey`=`report`；除发起那条之外的三条在这个对话下一轮的上下文里等着，那一步的 Task 不进上下文；`precedent`（S11 GO17b）：同一个对话里再问一次同类目标（`entryGoalPrecedentChatScenario`：`find_workers` → `find_goal_precedents` 按 ops-runner 这一族查 → `propose_goal` 带 `precedents`），入口 agent 引用的正是上面那个达成、平台检查通过的目标；新目标第 1 版 `get_goal_revision` 读回 `citedPrecedents` 为它（`achieved / verified_by_check / positive`）；随后 `reject_goal` 驳回，什么也没跑 |
 | `admin-agent-*` | S11 AA4d（AA4 方案 F9 的预演一半）：平台管理员的管理员智能体在真实运行时里提一份管理员提案；只在内核开着 `ADMIN_AGENT_ENABLED` 时跑（见 §2） | `administrator`：bootstrap CLI 建的本次专用平台管理员登录控制台（驱动的 console 凭据 `console:<workspaceId\|->:<cookie>`，经环境变量传，R-34），`get_admin_agent_status` 读到平台已开。`workspaces`：`create_workspace` 建试验（`purpose: admin_trial`）和常规目标两个工作区，`set_admin_agent_targets` 选目标，试验工作区没有拒绝原因。`container`：新的管理员对话（`new_chat {agentKind:'admin_agent'}`）这一轮跑完、`completed`，`docker inspect` 读到它跑在 `nexttime-admin-<principal>` 里：运行中，`nexttime.role=admin`，`nexttime.principal` 和 `nexttime.workspace` 是管理员在试验工作区的 Principal 和试验工作区；这个 Principal 没有入口容器。`tools`：fake-llm 看 pi 交给模型的工具列表：有这一轮调用的三个管理员智能体工具，没有只属于入口 agent 的四个（`record_decision`、`record_procedure_followed`、`report_task_outcome`、`propose_goal`；`invoke_worker` 和 `request_connection` 自 AA5a-1 起两种模式都有，管理员智能体只能在试验工作区里用），回 `ADMIN_TOOLS=ok`；这两份名单由 `packages/platform-extension/src/fake-llm-admin-tools.test.ts` 钉在两种模式各自注册的工具上。`proposed`：三次调用依次是 `agent_list_proposal_targets`、`platform_state_connectors`、`propose_admin_proposal`，都没出错；每次都带着容器里的管理员 Handle 到内核，内核每次复查这个人仍是平台管理员、试验工作区仍启用、开关仍开；提案 `proposed`、一个目标，智能体读回的门主机实例不带地址（`addressWithheld`）。`proposal`：管理员在平台面读到的提案是智能体提的（`origin = agent`）、目标工作区一段、平台一段（一个 `gate_instance`）、都未决定。`audit`：试验工作区里这份提案的 `propose_admin_proposal` 审计只有一行，操作者是管理员在试验工作区的 Principal，`sessionKind = admin_agent`，会话就是 `get_admin_agent_status` 显示开着的那个。拒绝路径（开关关、会话已结束、不再是管理员、没选目标、入口对话的一轮）由内核集成测试覆盖（`fake-admin-propose.integration.test.ts` 和管理员智能体、gateway 的测试），这里只在真容器里跑一遍正路 |
 | `admin-agent-tickets-*` | S11 AA5c（AA5 方案 §5.8）：在上一行的试验工作区里，管理员智能体接入测试工单系统、起草工单 Worker 并试跑一次，再提一份管理员提案把它带进上一行选的目标工作区；人只做录凭证、发布、授权门、批准、按部分审阅确认与应用、启用门；只在上一行跑了时跑（见 §2） | `gate`：`accept-s2-tickets-gate` 用试验工作区铸的连接密钥起来、健康检查通过。`request`：第一轮只调了 `request_connection`（http，`helpdesk`），`connection_requests` 这一行是管理员的 Principal 提的、`admin_agent_session_id` 是 `get_admin_agent_status` 显示的会话。`connect`：人用这张请求的 id 完成连接（`create_connection`，测试凭证直送门的 ConnectedAccount 存储，清单来源 `/tickets/openapi.json`），请求变成 `completed` 且指向新门；连接器 `http` 是 `self_serve`，试验工作区没有 `connection.trial_self_connect` 审计（没用到 #954 的试验例外）。`operations`：门导入成 `tickets.list`、`tickets.get`（observe）和 `tickets.create`（execute），按读到的发布。`grant`：门授权给管理员在试验工作区的 Principal。`draft`：第二轮依次调 `find_operations`、投影的 `<门>_tickets_list`、两次 `propose_skill`、`propose_worker_definition`，都没出错；这一轮没交给它 `*_tickets_create`（`TICKETS_TOOLS=ok`）；它读到至少两张单；两份 Skill 和 Worker 都是草稿、`origin = agent`，Worker 只声明这个门和 `request_action`。`publish`：人发布两份 Skill（带 `draftDigest`）和 Worker。`try`：第三轮只调了 `invoke_worker`，回了 Task。`approve`：Worker 的 `tickets.create` 落成一条待人审批的 ActionRequest（为管理员），人批准后 `executed`，Task `completed`。`book`：人经门读 `tickets.list`，比试跑前恰好多一张，标题是本次的、`via: trial`、优先级 `normal`；这个门上只有这一条 ActionRequest。`task`：Task 为管理员、`admin_agent_session_id` 是同一个会话，五轮里会话没换。`propose`：第四轮只调了 `agent_list_proposal_targets`、`propose_admin_proposal`；`get_admin_proposal` 读到两部分都是 `proposed`：工作区部分给目标工作区、四项依次是 `skill_version`×2、`worker_definition_version`（`systems` 是 `accept-s2-tickets`）、`operation_version`，平台部分一项 `gate_instance`；回给智能体的平台部分 `addressWithheld`、不带地址和清单来源。`platform`：`preview_platform_segment` 一项、`authority_widening`、`target/added`，连接器 `accept-s2-tickets`；按序号确认、应用；`get_gate_instance` 等到 `discovered`、看到三个 Operation（`tickets.create` execute/medium，`tickets.get`、`tickets.list` observe/low）；经 gate-host 录生产凭证（`issue_gate_host_token` 换的令牌，POST 200，`credentialMode = shared`）；`update_gate_instance` 启用。`enable`：所有者 `preview_gate_instance_enable` 可启用、三个 Operation、带清单摘要，`enable_gate_instance` 按这个摘要启用；经新 Gatekeeper 读 `tickets.list`，`readBy = production`、张数与试跑后相同。`apply`：`preview_admin_proposal_segment` 四项都是 `authority_widening`（`skill/added`×2、`worker/added`、`operation.blast_radius/loosened`）、没有阻断；Worker 一项的 `gateBinding` 是 `apply`、系统 `accept-s2-tickets`、候选只有生产 Gatekeeper 且 `held: false`，`gates` 就是它（S11 AA5f）；四项按序号确认、应用，回了 change segment 和应用自带的验证：`trigger: system`、通过、四项 `in_effect`，要求恰好一条：连接器 `accept-s2-tickets` `connected`、满足，生产 Gatekeeper 探到 `ok`（遗留 630：管理员提案的部分探它写入的东西经过的门）；`get_change_segment` 读到 `verified`、`trigger: system`；Worker 已发布、`origin = agent`、门只有生产 Gatekeeper、能力只有 `request_action`；`tickets.create` 最新发布版 execute、low、仍不可自动批准。`reads`：平台的 `get_admin_proposal` 和第五轮智能体的 `agent_get_admin_proposal`（只调了它）都读到两部分 `applied`，两边的键里都没有 `TICKETS_DRY_RUN_KEYS` 里的任何一个。`audit`：试验工作区里 `request_connection`、两次 `propose_skill`、`propose_worker_definition`、`invoke_worker`、`propose_admin_proposal`（只数本次这份：上一行的场景在同一个试验工作区、同一会话里也提过一份）是管理员的 Principal、`sessionKind = admin_agent`、同一会话；`create_connection`、两次 `publish_skill`、`publish_worker_definition` 和这条 ActionRequest 的 `action_request.approve` 不带会话（人）。`audit-production`：目标工作区里四条 `change_item.apply`（序号 1–4）`origin: agent`、提案人是这位管理员、带确认人和本次 change segment，是所有者做的；所有者的启用、应用行和应用自带的验证行（`change_segment.verify`，`trigger: system`）都是所有者、不带会话，没有人调 `verify_change_segment`；平台的 `apply_platform_segment` 那一行带提案 id、是这位管理员、不带会话。`no-token-leak`：试验和生产两份凭证都不在内核库任何表里（同 S2.13 的检查，`token_rows_in_kernel_db`）；生产那一半没有开单。`human`：人做过的事只有「录凭证」「试验工作区发布」「批准试验动作」「按段审阅与逐项确认」「每段应用」「启用门」，前一类、后三类各两次，外加「授权门（试验）」一类；它 AA5 方案没列，打一行 NOTE 作 D-W5 证据；没有「验证」（S11 AA5f：应用后自动验证） |
+| `trigger-*` | S11 C-006 TR3（`docs/console-backend-followup-design-2026-12-03.md` 5.14 末行）：定时任务到点自己发起目标，没人再调用任何东西也走完；平台开关关着又没设 `ACCEPT_TRIGGERS=1` 时不跑（见 §2） | alice `propose_procedure` → `publish_procedure`（一步 ops-runner 汇报，一个带 `stock.get` 检查的 verify 步）→ `create_trigger`（`once`，数据库时钟 45 秒后，只读，钉版本 1，自带结果对话）；之后只读：`list_trigger_runs` 看到一次 `cause = schedule`、晚于时刻不超过 60 秒、`started` 的运行，`get_trigger` 是 `ended`；`get_goal` 的 `fromTrigger` 指向它、`onBehalfOf` 是 alice、没有 Turn、`completed / achieved / verified_by_check`；定时任务对话里有四个 `system.goal_update` 里程碑；这次运行的审计行 `acting_through = trigger`、操作者 alice、没有会话（I-T9）。开关由本次的平台管理员 `update_platform_settings` 打开，目标一发起就关上（场景在那之前失败时由清理关上） |
 | `goals-planner-model` / `goals-planner-model-reset` | S6、S13 的前置：目标规划器跑在请求人的模型上 | 目标场景开始前把 alice 的 AgentProfile 模型设成 fake 模型（`--real` 不跑目标场景）——规划器自己不定模型、跑请求人的模型，accept_s2 只给入口定义和各 Worker 钉了同一个模型，不设的话规划器会跑在栈的默认提供方上（主机上是真实模型）。S6 的规划轮要等它的验收检查重试完才开，所以设一次、到 S6 和 S4 反向都收尾后再设回 `null`（S2 之前）；中途失败时 `cleanup_step` 也会设回 |
 | `s1-*` | S11 §7.2 S1：用户发起目标（a、b 并行，c 依赖 a、b）并确认后不再发消息（GO7a，`scripts/lib/accept-s2-goals.sh`） | 新对话里发「发起三步验收目标 GOAL_NONCE=…」，`entryGoalDagChatScenario`（fake-llm）驱动入口 agent `find_workers` → `find_operations('stock')` → `propose_goal`（三步都跑 ops-runner 的 `goal_step` 剧本，c 的 `dependsOn` 是 a、b；验收同第 9 步）。`proposed`：计划读出来 a、b 无依赖、c 依赖两者；`confirmed`：alice 在对话外以人通道确认，一次建出三个 StepRun；`achieved`：轮询至多 360s 到 `completed / achieved / verified_by_check`，三步各成功一次、各一个 Task；`order`：c 的尝试建于 a、b 都结束之后（a、b 是否真的重叠取决于请求者的并发配额，只报告不判定）；`no-new-turn`：从确认到结束，整个 workspace 没有新的 `agent_turn` Activity；`milestones`：发起对话里依次是 `propose`、`confirm`、`verify`、`complete`，a、b、c 各一条完成的 Task 状态行 |
 | `s11-*` | S11 §7.2 S11：一步的执行动作被拒绝 → 步骤与目标进入需要决定，不自动重试同一动作 | alice 以人通道提一步目标（ops-runner 的 `goal_ledger` 剧本：经 http 门调 `ledger.add` 往夹具账本写一条，`await_decision: true`；`maxAttempts` 2，留一次尝试不用），确认；等这条写入 `pending_approval` 后 alice `reject`。`needs-decision`：目标 `paused(needs_decision)`，步骤 `failed / action_refused`、一次尝试、那条写入 `rejected`；`no-retry`：15s 后状态不变、仍一次尝试一个 Task，夹具账本在这个键下计数 0（门侧根本没执行）；`cancelled`：alice `cancel_goal` 收尾 |
@@ -622,6 +655,28 @@ FAIL step2-chat-entry-tools kernel/platform-extension entry tools not deployed �
 120s），S12、S2 还持有的行锁用 `pg_terminate_backend` 结束（只结束 `application_name` 为 `accept_s2_lock_<名字>`
 的那个会话），fake-llm 还扣着的回答放行——这些都不是要留着排障的夹具，留着只会让内核不可用、让别的推进卡在锁上；
 只打日志（`cleanup: …`），不判失败。行锁即使脚本被直接杀掉、这一步没跑，也会在各自的上限（S12 90s、S2 180s）后自己提交结束。
+
+定时任务场景的收尾（`trigger_cleanup`）在管理员智能体的各项收尾之前跑，也不看 `--keep`，只打日志、不判失败：定时任务还没到点
+（场景中途失败）时由 alice 删除（`cleanup: Trigger <uuid> was active — delete_trigger HTTP 200, now 'deleted'`），它不会在脚本退出后
+对已删的门再发起目标。开关是本场景打开的、又还开着（场景在定时任务发起目标之前就停了，或那时关失败了），就由本次的管理员关上
+（`cleanup: update_platform_settings(triggersEnabled false) HTTP 200, now 'false'`）。它发起的目标和别的目标一样由下面的 `goal_end_live` 收尾；
+Procedure、运行记录、定时任务的对话和审计都留着（审计只增不减）。
+
+管理员会话已经没有、或者这一调用失败时，日志里是一行 `cleanup: scheduled tasks are still on …`，开关要手工关。控制台的设置页要等定时任务页面
+（`docs/console/backlog.md` C-006）才有这一项；在那之前，由一个平台管理员在项目目录里、栈起着时用验收驱动调 `update_platform_settings`
+（口令和会话都只经环境变量进容器，不进命令行；最后登出）：
+
+```sh
+drv() { docker compose run --rm --no-deps -T -e NT_ACCEPT_TOKEN -e NT_ACCEPT_PARAMS \
+  -v "$PWD/deploy/accept/driver.mjs:/tmp/driver.mjs:ro" kernel node /tmp/driver.mjs "$@" </dev/null; }
+stty -echo; printf 'password: '; read -r NT_ACCEPT_TOKEN; stty echo; echo; export NT_ACCEPT_TOKEN
+s=$(drv login '<平台管理员的登录名>' env:NT_ACCEPT_TOKEN | sed -n 's/^SESSION=//p')
+export NT_ACCEPT_TOKEN="console:-:$s" NT_ACCEPT_PARAMS='{"triggersEnabled":false}'
+drv cap env:NT_ACCEPT_TOKEN update_platform_settings env:NT_ACCEPT_PARAMS 'String(d.result.triggersEnabled)'
+drv logout env:NT_ACCEPT_TOKEN; unset NT_ACCEPT_TOKEN NT_ACCEPT_PARAMS s
+```
+
+`cap` 那一步应打出 `HTTP_STATUS=200` 和 `EXTRACTED=false`。
 
 管理员智能体场景的收尾（`admin_agent_cleanup`）也不看 `--keep`：会话和管理员账号不是排障用的夹具。只打日志、不判失败：
 撤回智能体的提案（`withdraw_admin_proposal`，从未应用）、停止管理员智能体（`stop_admin_agent`：会话和 Handle 吊销）、

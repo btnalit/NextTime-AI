@@ -40,7 +40,8 @@
 # page does. The agent's proposal is never applied.
 #
 # Cleanup (admin_agent_cleanup, logged, never failed; with --keep too — a session and an
-# administrator are not fixtures): the proposal withdrawn, the admin agent stopped (its session and
+# administrator are not fixtures; it runs for the administrator the scheduled task scenario made
+# too, platform_admin_login, when the admin agent scenarios did not run): the proposal withdrawn, the admin agent stopped (its session and
 # Handle revoked), its container reclaimed, both workspaces disabled (their rows stay: audit only
 # grows), the administrator demoted to a user, then signed out; each part's HTTP status is logged,
 # the reclaim's too. A demoted administrator stays an active user (it cannot disable itself): each
@@ -82,6 +83,25 @@ admin_cap() {
   ADMIN_VALUE=$(parse_kv "$ac_out" EXTRACTED)
 }
 
+# platform_admin_login <check name>: this run's platform administrator, made once — the bootstrap
+# CLI with a random password through stdin, then a console login; the password lives in this
+# function only. Shared by the admin agent scenarios and the scheduled task scenario's switch
+# (accept-s2-triggers.sh); admin_agent_cleanup demotes it and signs it out either way. FAILs
+# <check name> when either part does.
+platform_admin_login() {
+  [ -z "$ADMIN_SESSION" ] || return 0
+  ADMIN_NONCE=$(real_token)
+  ADMIN_LOGIN="accept-s2-admin-$ADMIN_NONCE"
+  admin_pw=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+  out=$(printf '%s' "$admin_pw" | docker compose run --rm --no-deps -T kernel node dist/cli/bootstrap.js create-platform-admin --login "$ADMIN_LOGIN" 2>&1)
+  ADMIN_USER_ID=$(printf '%s\n' "$out" | sed -n 's/^platform admin created: //p')
+  [ -n "$ADMIN_USER_ID" ] || { admin_pw=""; fail "$1" "create-platform-admin: $(printf '%s' "$out" | tail -5)"; }
+  out=$(run_driver login "$ADMIN_LOGIN" "$admin_pw")
+  admin_pw=""
+  ADMIN_SESSION=$(parse_kv "$out" SESSION)
+  [ -n "$ADMIN_SESSION" ] || fail "$1" "console login as $ADMIN_LOGIN: HTTP $(parse_kv "$out" HTTP_STATUS)"
+}
+
 # admin_agent_setup: the administrator, its trial workspace and one target, chosen — what the
 # admin agent scenarios share (admin_agent_step here; real_admin_tickets_step with --real,
 # accept-s2-real-admin-agent.sh). Returns 1, after its NOTE line, when the running kernel has the
@@ -99,18 +119,7 @@ admin_agent_setup() {
       ;;
   esac
 
-  # The administrator: the bootstrap CLI with a random password through stdin, then a console
-  # login. The password lives in this function only.
-  ADMIN_NONCE=$(real_token)
-  ADMIN_LOGIN="accept-s2-admin-$ADMIN_NONCE"
-  admin_pw=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-  out=$(printf '%s' "$admin_pw" | docker compose run --rm --no-deps -T kernel node dist/cli/bootstrap.js create-platform-admin --login "$ADMIN_LOGIN" 2>&1)
-  ADMIN_USER_ID=$(printf '%s\n' "$out" | sed -n 's/^platform admin created: //p')
-  [ -n "$ADMIN_USER_ID" ] || { admin_pw=""; fail "admin-agent-administrator" "create-platform-admin: $(printf '%s' "$out" | tail -5)"; }
-  out=$(run_driver login "$ADMIN_LOGIN" "$admin_pw")
-  admin_pw=""
-  ADMIN_SESSION=$(parse_kv "$out" SESSION)
-  [ -n "$ADMIN_SESSION" ] || fail "admin-agent-administrator" "console login as $ADMIN_LOGIN: HTTP $(parse_kv "$out" HTTP_STATUS)"
+  platform_admin_login admin-agent-administrator
   admin_cap get_admin_agent_status '{}' 'String(d.result.enabled)'
   [ "$ADMIN_VALUE" = "true" ] || fail "admin-agent-administrator" "get_admin_agent_status reads enabled=$ADMIN_VALUE while the kernel's environment has the switch on"
   pass "admin-agent-administrator" "platform administrator $ADMIN_USER_ID ($ADMIN_LOGIN) signed in to the console; the platform has the admin agent on"

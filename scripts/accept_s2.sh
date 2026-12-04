@@ -37,6 +37,13 @@
 # ACCEPT_REQUIRE_ADMIN_AGENT=1 makes the switch being off a FAIL — scripts/staging-rehearsal.sh
 # sets both.
 #
+# The scheduled task scenario (S11 C-006 TR3, scripts/lib/accept-s2-triggers.sh) runs on the fake
+# path while the platform has scheduled tasks on. With them off it runs only with
+# ACCEPT_TRIGGERS=1, turning them on through this run's platform administrator and off again once
+# its run has started, about a minute (cleanup turns them off if it stops before); otherwise one
+# NOTE line. scripts/staging-rehearsal.sh sets it; on the production host only once the maintainer
+# has agreed on the spot (docs/runbooks/host-accept-s2.md).
+#
 # --keep skips removing the accept-s2 fixture containers (leaves the fixtures/gates/workspace up
 # for inspection). --keep does not skip the fake-provider restore below — the EXIT trap always
 # runs.
@@ -156,6 +163,12 @@ fi
 # installed in a third workspace (admin_agent_pack_step, right after admin_agent_tickets_step) and
 # its cleanup (admin_agent_pack_cleanup) — see that file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-admin-agent-pack.sh"
+# S11 C-006 TR3: a scheduled task (Trigger) made from a Procedure published here, its one time
+# coming while the stack runs, its goal run to its end with nobody calling anything
+# (trigger_scenario_step, before the goal scenarios; only while the platform has scheduled tasks
+# on, or with ACCEPT_TRIGGERS=1) and its cleanup (trigger_cleanup) — see that file's own header
+# comment.
+. "$(dirname "$0")/lib/accept-s2-triggers.sh"
 # --real only: a goal proposed from chat (#829), evaluation trials (#822) and one draft evaluation
 # (#833) under the real model — see that file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-real-goal-eval.sh"
@@ -1478,7 +1491,10 @@ cleanup_step() {
   # The admin agent scenarios' administrator, session and workspaces, --keep or not: a console
   # session and a platform administrator are not fixtures (admin_agent_cleanup); before it, the
   # ticket journey's Task if one is still running (admin_agent_tickets_cleanup), and before that the
-  # pack it exported (admin_agent_pack_cleanup: every workspace reads config/packs/).
+  # pack it exported (admin_agent_pack_cleanup: every workspace reads config/packs/). Before all
+  # three, the scheduled task scenario's Trigger if its time never came, and the platform's switch
+  # for scheduled tasks if that scenario turned it on — the administrator's call (trigger_cleanup).
+  trigger_cleanup
   admin_agent_pack_cleanup
   admin_agent_tickets_cleanup
   admin_agent_cleanup
@@ -2132,6 +2148,7 @@ else
   admin_agent_step
   admin_agent_tickets_step
   admin_agent_pack_step
+  trigger_scenario_step
   goal_scenarios_step
   cleanup_step
 fi
