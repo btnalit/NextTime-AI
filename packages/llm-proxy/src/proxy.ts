@@ -4,10 +4,12 @@ import zlib from 'node:zlib';
 import {
   CORRELATION_ID_HEADER,
   type HandleClaims,
+  type LlmUsageRefusalScope,
   type LlmUsageStatus,
   SOURCE_BOUND_CAPABILITY_HANDLE,
   UNBOUND_SOURCE_CODE,
   UNBOUND_SOURCE_MESSAGE,
+  handleAllowsModel,
   handleHolderOf,
   isRedirectStatus,
   resolveCorrelationId,
@@ -208,24 +210,30 @@ function upstreamHeadersToNodeHeaders(
  * forwarding to upstream (S1.7 dispatch note: forwarding would leak every model the real
  * provider account can see, not just the ones this Handle is allowed to use).
  */
+/** The provider's models this Handle may call — every one the provider offers, narrowed to the
+ *  workspace's allowed models when the Handle carries them (M1, `handleAllowsModel`), so the list a
+ *  client reads never offers a model the next call would be refused for. */
 function respondModelsList(
   res: http.ServerResponse,
   providerName: string,
   provider: ProviderConfig,
+  claims: HandleClaims,
 ): void {
   sendJson(res, 200, {
     object: 'list',
-    data: provider.models.map((model) => ({
-      id: model.id,
-      object: 'model',
-      created: 0,
-      owned_by: providerName,
-    })),
+    data: provider.models
+      .filter((model) => handleAllowsModel(claims, `${providerName}/${model.id}`))
+      .map((model) => ({
+        id: model.id,
+        object: 'model',
+        created: 0,
+        owned_by: providerName,
+      })),
   });
 }
 
 interface ParsedRequestBody {
-  /** The exact bytes to forward upstream — identical to the inbound body unless mutated below. */
+  /** The bytes to forward upstream: the object checked below, re-serialized. */
   readonly outboundBody: Buffer;
   readonly modelId: string;
   /** R-30: what `stripProviderServerTools` removed (both lists empty = nothing). */
@@ -243,9 +251,15 @@ export class InvalidRequestBodyError extends Error {
  *  action route per provider (see `ACTION_PATH_BY_API`); an empty body, non-JSON content, a
  *  non-object body, or a missing/empty `model` field all throw `InvalidRequestBodyError` (400),
  *  never silently pass through to upstream. Applies the two deliberate mutations once the body is
- *  known-valid: provider-side tools are removed (R-30, outbound-policy.ts), and for
- *  `openai-completions` with `stream: true`, `stream_options.include_usage = true` is forced. A
- *  body neither touches is forwarded as the original bytes. */
+ *  known-valid: provider-side tools and model switches are removed (R-30 and M1,
+ *  outbound-policy.ts), and for `openai-completions` with `stream: true`,
+ *  `stream_options.include_usage = true` is forced.
+ *
+ *  What goes upstream is always the parsed object, re-serialized — never the inbound bytes (M1,
+ *  review #501 on #1693). `JSON.parse` keeps the last of a key written twice; a provider whose
+ *  parser keeps the first would otherwise run the `model` (or tool `type`) this proxy never
+ *  checked. Re-serializing keeps every key in order and every value; a number past 2^53 loses
+ *  precision, which no request parameter this proxy forwards carries. */
 function parseAndMaybeMutateBody(raw: Buffer, provider: ProviderConfig): ParsedRequestBody {
   let parsed: unknown;
   try {
@@ -264,7 +278,6 @@ function parseAndMaybeMutateBody(raw: Buffer, provider: ProviderConfig): ParsedR
   }
   const isStreaming = obj.stream === true;
   const stripped = stripProviderServerTools(provider.api, obj);
-  const strippedAny = stripped.strippedTools.length > 0 || stripped.strippedParams.length > 0;
 
   // R-10: Chat Completions only. The Responses API reports usage in its terminal stream event
   // unasked, and its `stream_options` has no `include_usage` (official reference: only
@@ -276,14 +289,9 @@ function parseAndMaybeMutateBody(raw: Buffer, provider: ProviderConfig): ParsedR
         ? (obj.stream_options as Record<string, unknown>)
         : {};
     obj.stream_options = { ...existingStreamOptions, include_usage: true };
-    return { outboundBody: Buffer.from(JSON.stringify(obj), 'utf8'), modelId, stripped };
   }
 
-  return {
-    outboundBody: strippedAny ? Buffer.from(JSON.stringify(obj), 'utf8') : raw,
-    modelId,
-    stripped,
-  };
+  return { outboundBody: Buffer.from(JSON.stringify(obj), 'utf8'), modelId, stripped };
 }
 
 export interface ProxyServerOptions {
@@ -382,6 +390,19 @@ export interface ProxyServerOptions {
  * "out of budget" is on pi's non-retryable list, which it checks first.
  */
 export const BUDGET_EXHAUSTED_STATUS = 402;
+
+/**
+ * M1: the status for a model the workspace does not allow (the Handle's `mdl`,
+ * `handleAllowsModel`) — the same 403 `model_not_allowed` a model outside the provider's own list
+ * gets, told apart by `scope: 'workspace_allowed_models'` in the body. Neither SDK pi wraps
+ * retries a 403.
+ */
+export const MODEL_NOT_ALLOWED_STATUS = 403;
+
+/** M1: the message of that 403. It names no model, so nothing in it reads as a transient error to
+ *  pi's retry (see the check in `handleRequest`). */
+export const WORKSPACE_MODEL_NOT_ALLOWED_MESSAGE =
+  "model not allowed: this workspace does not allow the model; the workspace's administrator sets which models it may use";
 
 /**
  * Legacy 589: the longest a budget refusal waits for its `refused` usage record to reach the
@@ -566,7 +587,7 @@ export function createProxyServer(options: ProxyServerOptions): http.Server {
     // The model list is synthesized locally and costs nothing: it stays answerable whatever the
     // workspace's budget (the refusal below comes after it).
     if (req.method === 'GET' && remainderPath === '/v1/models') {
-      respondModelsList(res, providerName, provider);
+      respondModelsList(res, providerName, provider, claims);
       return;
     }
 
@@ -617,6 +638,82 @@ export function createProxyServer(options: ProxyServerOptions): http.Server {
     }
     observed.model = modelId;
 
+    /** Legacy 589: records a call refused before anything was forwarded — no tokens, no cost —
+     *  and waits for the kernel to hold the record before the refusal is answered: a Worker
+     *  reports as soon as it sees the refusal, and the kernel judges the report by these records
+     *  (`REFUSAL_DELIVERY_TIMEOUT_MS`). */
+    const recordRefusal = async (
+      scope: LlmUsageRefusalScope,
+      answeredStatus: number,
+    ): Promise<void> => {
+      const refusal: LlmUsageRecord = {
+        workspaceId: claims.ws,
+        sessionId: claims.sid,
+        jti: claims.jti,
+        provider: providerName,
+        model: modelId,
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: 0,
+        startedAt: startedAt.toISOString(),
+        finishedAt: new Date().toISOString(),
+        status: 'refused',
+        refusalScope: scope,
+        requestId: randomUUID(),
+      };
+      if (!options.reporter.deliver) {
+        options.reporter.record(refusal, { correlationId });
+        return;
+      }
+      const delivered = await options.reporter.deliver(
+        refusal,
+        { correlationId },
+        options.refusalDeliveryTimeoutMs ?? REFUSAL_DELIVERY_TIMEOUT_MS,
+      );
+      if (!delivered) {
+        metrics.recordRefusalDeliveryTimeout(providerName);
+        log(
+          JSON.stringify({
+            level: 'warn',
+            msg: `llm-proxy: refusal delivery timed out; answering ${answeredStatus}, the record is resent in the background`,
+            correlationId,
+            provider: providerName,
+            workspaceId: claims.ws,
+            scope,
+          }),
+        );
+      }
+    };
+
+    // M1 (docs/ai-native-architecture-review-2026-12-03.md §5.2): the workspace's allowed models,
+    // carried on the Handle (`mdl`, minted by the kernel from AgentPolicy `allowedModels`). A model
+    // the provider offers but the workspace does not allow is refused here, before anything is
+    // forwarded, and recorded like a budget refusal. Checked before the budget: the model would be
+    // refused whatever the budget, and a "resets at midnight" answer would mislead. The message
+    // names no model: pi retries a call whose error text holds "500", "timeout" and the like
+    // anywhere (pi-ai `isRetryableAssistantError`), and a model id may.
+    if (!handleAllowsModel(claims, `${providerName}/${modelId}`)) {
+      log(
+        JSON.stringify({
+          level: 'warn',
+          msg: 'llm-proxy: refused, model not allowed in the workspace',
+          correlationId,
+          provider: providerName,
+          model: modelId,
+          workspaceId: claims.ws,
+        }),
+      );
+      await recordRefusal('workspace_allowed_models', MODEL_NOT_ALLOWED_STATUS);
+      sendJson(res, MODEL_NOT_ALLOWED_STATUS, {
+        error: {
+          code: 'model_not_allowed',
+          message: WORKSPACE_MODEL_NOT_ALLOWED_MESSAGE,
+          scope: 'workspace_allowed_models',
+        },
+      });
+      return;
+    }
+
     // S6-B leftover 19 (design doc I18 "到 100% 时 llm-proxy 返回预算耗尽错误"): refused after the
     // Handle is verified (an unauthenticated caller learns nothing about a workspace's budget) and
     // before anything is forwarded — no upstream spend at all. Legacy 589: after the model is
@@ -634,44 +731,7 @@ export function createProxyServer(options: ProxyServerOptions): http.Server {
           scope: exhausted.scope,
         }),
       );
-      const refusedAt = new Date().toISOString();
-      const refusal: LlmUsageRecord = {
-        workspaceId: claims.ws,
-        sessionId: claims.sid,
-        jti: claims.jti,
-        provider: providerName,
-        model: modelId,
-        inputTokens: 0,
-        outputTokens: 0,
-        costUsd: 0,
-        startedAt: startedAt.toISOString(),
-        finishedAt: refusedAt,
-        status: 'refused',
-        refusalScope: exhausted.scope,
-        requestId: randomUUID(),
-      };
-      if (options.reporter.deliver) {
-        const delivered = await options.reporter.deliver(
-          refusal,
-          { correlationId },
-          options.refusalDeliveryTimeoutMs ?? REFUSAL_DELIVERY_TIMEOUT_MS,
-        );
-        if (!delivered) {
-          metrics.recordRefusalDeliveryTimeout(providerName);
-          log(
-            JSON.stringify({
-              level: 'warn',
-              msg: 'llm-proxy: refusal delivery timed out; answering 402, the record is resent in the background',
-              correlationId,
-              provider: providerName,
-              workspaceId: claims.ws,
-              scope: exhausted.scope,
-            }),
-          );
-        }
-      } else {
-        options.reporter.record(refusal, { correlationId });
-      }
+      await recordRefusal(exhausted.scope, BUDGET_EXHAUSTED_STATUS);
       sendJson(res, BUDGET_EXHAUSTED_STATUS, {
         error: {
           code: 'budget_exhausted',
@@ -735,7 +795,8 @@ export function createProxyServer(options: ProxyServerOptions): http.Server {
       outboundHeaders.set('content-length', String(outboundBody.length));
     }
     // R-30: the trail for a narrowed request — which provider-side tools, parameters and beta
-    // values this agent asked for and the provider never saw (outbound-policy.ts).
+    // values this agent asked for and the provider never saw (outbound-policy.ts); since M1 also
+    // the parameters that would run another model than the one checked (`fallbacks`, `models`).
     if (
       stripped.strippedTools.length > 0 ||
       stripped.strippedParams.length > 0 ||
@@ -744,7 +805,7 @@ export function createProxyServer(options: ProxyServerOptions): http.Server {
       log(
         JSON.stringify({
           level: 'warn',
-          msg: 'llm-proxy: provider-side tools stripped from the request (tool types, parameters or beta values that would reach the network from the provider, outside egress-proxy)',
+          msg: 'llm-proxy: provider-side tools stripped from the request (tool types, parameters or beta values that would reach the network from the provider, outside egress-proxy, or run a model other than the one checked)',
           correlationId,
           provider: providerName,
           model: modelId,
