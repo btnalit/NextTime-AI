@@ -42,7 +42,8 @@ import {
  *   - 七步都由真实内核答复：页面说出结果（「已发布 · 名称」「名称 已弃用」「名称 已丢弃」「已拒绝 名称 v1」
  *     「描述已更新」），并从页面外读内核状态确认真的变了：`list_procedures` 先列出已发布的流程、弃用和
  *     丢弃后不再列出；构建者自己的 `list_draft_rejections` 里有这次拒绝和原因；`list_skills` 不再列出
- *     被拒绝的草稿和被弃用的 Skill；`get_worker_definition` 说那个版本已弃用；`list_operations` 里
+ *     被拒绝的草稿和被弃用的 Skill，`audit_query` 里有这个流程和这个 Skill 的弃用记录（遗留 683：列表里不见了
+ *     分不出是弃用、删除还是被筛掉）；`get_worker_definition` 说那个版本已弃用；`list_operations` 里
  *     这个 Operation 的描述是刚写的。
  *
  * 准备工作在页面外做，不算控制台操作：启用 CI 的 fixture 门（旅程 ① ② 在控制台里走过；它公告的
@@ -113,6 +114,22 @@ async function listedProcedure(
 ): Promise<ProcedureSummaryWire | undefined> {
   const { items } = await callCap<{ items: ProcedureSummaryWire[] }>(page, 'list_procedures', {});
   return items.find((row) => row.name === name);
+}
+
+/** Legacy 683: the actions the audit trail recorded against one resource. A row gone from
+ *  `list_procedures` / `list_skills` cannot tell a deprecation from a deletion or a filter; the
+ *  kernel's audit row of the call (`action` is the capability's name, the resource the one the
+ *  handler names — `application/gateway/dispatch.ts`) can. */
+async function auditedActions(
+  page: Page,
+  resourceType: string,
+  resourceId: string,
+): Promise<string[]> {
+  const { items } = await callCap<{ items: { action: string }[] }>(page, 'audit_query', {
+    filter: { resourceType, resourceId, excludeReads: true },
+    limit: 50,
+  });
+  return items.map((item) => item.action);
 }
 
 async function listedSkill(page: Page, id: string): Promise<SkillSummaryWire | undefined> {
@@ -258,8 +275,12 @@ test.describe('Journey ⑮: 能力目录里一件内容的一生', () => {
     await expect(
       procedures.getByRole('button', { name: new RegExp(PUBLISHED_PROCEDURE) }),
     ).toHaveCount(0);
-    // list_procedures leaves deprecated Procedures out, and there is no get_procedure.
+    // list_procedures leaves deprecated Procedures out, and there is no get_procedure: the audit
+    // trail says it was deprecated, not deleted or filtered out (legacy 683).
     expect(await listedProcedure(page, PUBLISHED_PROCEDURE)).toBeUndefined();
+    expect(
+      await auditedActions(page, 'procedure', (published as ProcedureSummaryWire).id),
+    ).toContain('deprecate_procedure');
 
     // --- 3. 再写一个草稿，不发布；打开它，写上原因，丢弃 ------------------------------------------
     const second = await proposeProcedure(page, DISCARDED_PROCEDURE);
@@ -322,8 +343,10 @@ test.describe('Journey ⑮: 能力目录里一件内容的一生', () => {
       timeout: 15_000,
     });
     await expect(skills.getByRole('button', { name: new RegExp(SKILL) })).toHaveCount(0);
-    // list_skills, like list_procedures, leaves deprecated versions out.
+    // list_skills, like list_procedures, leaves deprecated versions out; the audit trail says why
+    // (legacy 683).
     expect(await listedSkill(page, skill.id)).toBeUndefined();
+    expect(await auditedActions(page, 'skill', skill.id)).toContain('deprecate_skill');
 
     // --- 6. Worker：已发布的定义，弃用 -----------------------------------------------------------
     await openSection(page, 'Worker');

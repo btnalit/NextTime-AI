@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { loginWithApiKey, loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { clickNav } from '../lib/nav.js';
+import { withRestore } from '../lib/restore.js';
 import { type Page, expect, test } from '../lib/test.js';
 
 /**
@@ -102,26 +103,27 @@ test.describe('batch C3: an open console page across a network cut and a switch 
     const status = page.getByTestId('ws-status');
     // Legacy 673: the page cannot know whether a send it got no answer to ran, so it says so.
     const uncertain = page.getByRole('alert').filter({ hasText: '不确定消息发出没有' });
-    try {
-      await run(CUT_NETWORK as string, 'on');
-      await composer.fill(during);
-      await page.getByRole('button', { name: '发送' }).click();
-      // Legacy 672: the heartbeat notices the dead socket well inside the RPC deadline — the
-      // status line stops saying 已连接 while the cut lasts.
-      await expect(status).toHaveText('重连中', { timeout: HEARTBEAT_MS });
-      // No answer came: the page says the message may or may not have gone out, keeps the draft
-      // and does not show the message as sent. It does not ask for a retry.
-      await expect(uncertain).toBeVisible({ timeout: RPC_DEADLINE_MS });
-      await expect(uncertain).toContainText('可能已经发出，也可能没有');
-      await expect(uncertain).not.toContainText('重试');
-      await expect(composer).toHaveValue(during);
-      await expect(users).toHaveText([before]);
-      // 「再发一次」 waits for the connection.
-      await expect(uncertain.getByRole('button', { name: '再发一次' })).toBeDisabled();
-    } finally {
-      // Always restore the network: every step and spec after this one needs it.
-      await run(CUT_NETWORK as string, 'off');
-    }
+    // Always restore the network: every step and spec after this one needs it.
+    await withRestore(
+      async () => {
+        await run(CUT_NETWORK as string, 'on');
+        await composer.fill(during);
+        await page.getByRole('button', { name: '发送' }).click();
+        // Legacy 672: the heartbeat notices the dead socket well inside the RPC deadline — the
+        // status line stops saying 已连接 while the cut lasts.
+        await expect(status).toHaveText('重连中', { timeout: HEARTBEAT_MS });
+        // No answer came: the page says the message may or may not have gone out, keeps the draft
+        // and does not show the message as sent. It does not ask for a retry.
+        await expect(uncertain).toBeVisible({ timeout: RPC_DEADLINE_MS });
+        await expect(uncertain).toContainText('可能已经发出，也可能没有');
+        await expect(uncertain).not.toContainText('重试');
+        await expect(composer).toHaveValue(during);
+        await expect(users).toHaveText([before]);
+        // 「再发一次」 waits for the connection.
+        await expect(uncertain.getByRole('button', { name: '再发一次' })).toBeDisabled();
+      },
+      () => run(CUT_NETWORK as string, 'off'),
+    );
 
     // Legacy 672: the page is back on a new socket soon after the network, without a reload.
     await expect(status).toHaveText('已连接', { timeout: RECONNECT_MS });
@@ -213,21 +215,22 @@ test.describe('batch C3: an open console page across a network cut and a switch 
     await expect(status).toHaveAttribute('data-status', 'connected');
 
     const reloadInto = page.getByRole('button', { name: '刷新页面并进入「ci-e2e-switch」' });
-    try {
-      await run(STOP_KERNEL as string);
-      await expect(status).toHaveText(/重连中|已断开/, { timeout: RECOVERY_MS });
-      await switcher.selectOption(target as string);
-      // R-64 / legacy 649: it says, in words, that the switch did not happen and where the page
-      // still is, and offers the way in — the page is not left looking switched but dead.
-      await expect(page.getByText('没能切换到工作区「ci-e2e-switch」')).toBeVisible({
-        timeout: 15_000,
-      });
-      await expect(page.getByText(/仍在当前工作区/)).toBeVisible();
-      await expect(reloadInto).toBeVisible();
-      await expect(switcher).toHaveValue(here);
-    } finally {
-      await run(RESTART_KERNEL as string);
-    }
+    await withRestore(
+      async () => {
+        await run(STOP_KERNEL as string);
+        await expect(status).toHaveText(/重连中|已断开/, { timeout: RECOVERY_MS });
+        await switcher.selectOption(target as string);
+        // R-64 / legacy 649: it says, in words, that the switch did not happen and where the page
+        // still is, and offers the way in — the page is not left looking switched but dead.
+        await expect(page.getByText('没能切换到工作区「ci-e2e-switch」')).toBeVisible({
+          timeout: 15_000,
+        });
+        await expect(page.getByText(/仍在当前工作区/)).toBeVisible();
+        await expect(reloadInto).toBeVisible();
+        await expect(switcher).toHaveValue(here);
+      },
+      () => run(RESTART_KERNEL as string),
+    );
 
     // Back up: the page reconnects in the workspace it stayed in, and the offered way in opens the
     // one asked for — the first write there included.
