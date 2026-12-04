@@ -212,7 +212,7 @@ graph LR
 | I15 | 每用户入口容器的工作目录与 pi 目录只挂载给该用户的入口容器；其他用户的容器与任何 Worker 容器都不挂载 | 容器边界 + supervisor 的挂载规则 |
 | I16 | 平台元本体对象只能经 human 通道**发布**；Handle 通道只能写对提议者私有的草稿 | gateway 按 ObjectType 与状态判定：Handle 通道写入非 `draft` 状态或修改他人草稿一律拒绝 |
 | I17 | 未在接口清单中分类的操作一律 `require_approval`；分类只能经 human 通道发布 | 门在 `describe_operations` 之外、仍有草稿定义的调用默认走审批；门上没有任何定义（或只剩已弃用）的动作名在边界以 `unknown_operation` 拒绝，不建审批（遗留 232）；`propose_operation` 只产草稿 |
-| I18 | 失控防护：`invoke_worker` 派生链深度 ≤ 3；每用户并发 WorkerRun、每 Task 的 token 与时长、每工作区日成本都有上限 | 深度超限时内核拒绝 `invoke_worker` 并返回入口 agent 可转述的错误；token 到 80% 时内核经 `context` 给发起调用的入口 agent 一条警告；Worker 自己由平台扩展本地累加用量，余量不足最近一次调用的三倍时在 `context` 末尾提示它带着没做完的部分上报（遗留 967，`docs/tool-result-and-budget-design-2026-11-27.md` §4.2）；到 100% 时内核终止运行、Task 进入 `failed: budget_exhausted`、入口 agent 得知（`llm-proxy` 到线即拒目前只做在工作区日预算上）；时长超限由 reaper 终止；配额是工作区策略数据，owner 可调 |
+| I18 | 失控防护：`invoke_worker` 派生链深度 ≤ 3；每用户并发 WorkerRun、每 Task 的 token 与时长、每工作区日成本都有上限（日成本出厂 $10/天，M2；M2 之前就有的工作区保留不限，由所有者设） | 深度超限时内核拒绝 `invoke_worker` 并返回入口 agent 可转述的错误；token 到 80% 时内核经 `context` 给发起调用的入口 agent 一条警告；Worker 自己由平台扩展本地累加用量，余量不足最近一次调用的三倍时在 `context` 末尾提示它带着没做完的部分上报（遗留 967，`docs/tool-result-and-budget-design-2026-11-27.md` §4.2）；到 100% 时内核终止运行、Task 进入 `failed: budget_exhausted`、入口 agent 得知（`llm-proxy` 到线即拒目前只做在工作区日预算上；工作区日预算到 80% 时记一条 `BudgetWarning`，`budget` 说是成本还是 token）；时长超限由 reaper 终止；配额是工作区策略数据，owner 可调 |
 | I19 | 模型可控进程（入口 / Worker 容器里的 pi 及其工具，同一 uid、同一 shell）读不到任何 Handle；容器持有的 Handle（`hld: container`）只在该容器的地址上有效 | **来源绑定**（§11「agent 容器」）：Handle 不进容器 env 与文件，worker-supervisor 把它按容器在 `workers` 网络上的地址写进只有平台服务能读的绑定文件；内核与 `llm-proxy` 对 `workers` 网络来的请求只认绑定在对端地址上的 Handle，请求自带凭证即拒；容器持有的 Handle 从任何其他来源出示一律拒；`workers` 网络只能到能力路由与模型路由；容器启动自检拒绝 JWT 形态的 env 值 |
 
 ### 5.5 状态机
@@ -396,7 +396,7 @@ flowchart TB
 
 ### 7.7 模型策略
 
-不绑定单一厂商。Worker 与入口 agent 侧复用 pi-ai 的 provider 实现；独立的 `llm-proxy` 服务做按 provider 的透传代理：用内核公钥在本地验证 Handle 签名（不逐请求回调内核；agent 容器的请求用绑定在其地址上的 Handle，I19）、注入真实 key、模型白名单、入站头白名单且默认剥离供应商侧工具（web 搜索 / 抓取、代码执行、MCP 连接器等由供应商出网的工具，R-30）、SSE 原样、用量与 80% 预算警告上报内核；内核进程不持有任何 provider key。内核自用调用（P3 起）用 OpenAI 兼容子集，同样经 `llm-proxy`。厂商与模型是配置 `${NEXTTIME_DATA}/config/llm-providers.yaml`，同一份配置生成内核路由表与 `models.json`。成本元数据复用 pi-ai 的 `ModelCost`。
+不绑定单一厂商。Worker 与入口 agent 侧复用 pi-ai 的 provider 实现；独立的 `llm-proxy` 服务做按 provider 的透传代理：用内核公钥在本地验证 Handle 签名（不逐请求回调内核；agent 容器的请求用绑定在其地址上的 Handle，I19）、注入真实 key、模型白名单（供应商的，再加 Handle 带的工作区允许模型 `mdl`：内核铸 Handle 时写入工作区当时的允许列表，列表外的模型 403 `model_not_allowed`，M1）、入站头白名单且默认剥离供应商侧工具（web 搜索 / 抓取、代码执行、MCP 连接器等由供应商出网的工具，R-30）、SSE 原样、用量与 80% 预算警告上报内核；内核进程不持有任何 provider key。内核自用调用（P3 起）用 OpenAI 兼容子集，同样经 `llm-proxy`。厂商与模型是配置 `${NEXTTIME_DATA}/config/llm-providers.yaml`，同一份配置生成内核路由表与 `models.json`。成本元数据复用 pi-ai 的 `ModelCost`。
 
 ### 7.8 采集器（TS）
 

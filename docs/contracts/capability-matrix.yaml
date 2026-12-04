@@ -21,7 +21,7 @@
 ratchet:
   console_unexplained: 9
   kernel_test_missing: 1
-  e2e_waived: 59
+  e2e_waived: 56
   repeat_unclear: 0
 capabilities:
   add_eval_case:
@@ -188,17 +188,17 @@ capabilities:
     e2e: "waived: 657"
     repeat: "conflict: gate_not_found"  # the first call deletes the instance, so the same call again finds none (404)
   deprecate_operation:
-    console: "indirect: packages/web/src/components/CatalogPage.tsx"
+    console: "indirect: packages/web/src/components/catalog/OperationsTab.tsx"
     agents: []
     e2e: observed
     repeat: "conflict: illegal_transition"
   deprecate_procedure:
-    console: "indirect: packages/web/src/components/CatalogPage.tsx"
+    console: "indirect: packages/web/src/components/catalog/ProceduresTab.tsx"
     agents: []
     e2e: observed
     repeat: "conflict: illegal_transition"
   deprecate_skill:
-    console: "indirect: packages/web/src/components/CatalogPage.tsx"
+    console: "indirect: packages/web/src/components/catalog/SkillsTab.tsx"
     agents: []
     e2e: observed
     repeat: "conflict: illegal_transition"
@@ -418,7 +418,7 @@ capabilities:
   issue_handle:
     console: required
     agents: []
-    e2e: "waived: 657"
+    e2e: observed
     repeat: creates
   issue_llm_admin_token:
     console: required
@@ -518,6 +518,9 @@ capabilities:
   list_modules:
     console: required
     agents: []
+  list_notifications:
+    console: "none: 待前端适配 C-007（控制台改版第 1b 批的铃铛合入后接上通知，控制台车道暂停期间由后端作者做）"
+    agents: []  # 人的通知：智能体不读，它从对话里的系统消息和 get_entry_context 知道同一件事
   list_ontology_versions:
     console: required
     agents: [admin]
@@ -581,6 +584,10 @@ capabilities:
   lookup_users:
     console: required
     agents: []
+  mark_notifications_read:
+    console: "none: 待前端适配 C-007（控制台改版第 1b 批的铃铛合入后接上通知，控制台车道暂停期间由后端作者做）"
+    agents: []
+    repeat: idempotent  # 已读的不再改（首次 readAt 保留，linkage 0004 的触发器拒绝重标），第二次 marked 为 0
   mark_turn_outcome:
     console: required
     agents: []
@@ -792,7 +799,7 @@ capabilities:
   reject:
     console: required
     agents: []
-    e2e: "waived: 657"
+    e2e: observed
     repeat: "conflict: illegal_transition"
   reject_admin_proposal_segment:
     console: required
@@ -988,7 +995,7 @@ capabilities:
   set_agent_profile:
     console: required
     agents: []
-    e2e: "waived: 657"
+    e2e: observed
     repeat: idempotent  # the same values again: nothing written, no entry Handle revoked (legacy 679)
   set_allowed_models:
     console: required

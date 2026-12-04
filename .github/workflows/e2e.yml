@@ -688,6 +688,8 @@ jobs:
           if [ "$code" = 200 ]; then echo "stop-kernel: /api/health still answers 200" >&2; exit 1; fi
           SH
           echo "E2E_STOP_KERNEL_CMD=$RUNNER_TEMP/stop-kernel.sh" >>"$GITHUB_ENV"
+          # Only the newest open session of the login: the one the spec has just signed in with.
+          # The rest of that user's sessions (other specs' signed-in states) stay live (legacy 660).
           cat >"$RUNNER_TEMP/expire-sessions.sh" <<'SH'
           set -eu
           cd "$GITHUB_WORKSPACE"
@@ -695,8 +697,12 @@ jobs:
             exec -T postgres psql -U nexttime -d nexttime -v ON_ERROR_STOP=1 -q -At -v login="$1" <<'SQL'
           with expired as (
             update user_sessions set expires_at = now() - interval '1 second'
-            where revoked_at is null and expires_at > now()
-              and user_id = (select id from users where login = :'login')
+            where id = (
+              select s.id from user_sessions s join users u on u.id = s.user_id
+              where u.login = :'login' and s.revoked_at is null and s.expires_at > now()
+              order by s.created_at desc
+              limit 1
+            )
             returning 1
           )
           select count(*) from expired;
@@ -704,7 +710,7 @@ jobs:
           )
           # Nothing expired would let the spec pass against a session that is still live.
           if [ "$n" -lt 1 ]; then echo "expire-sessions: no open session for $1" >&2; exit 1; fi
-          echo "expire-sessions: expired $n session(s) of $1" >&2
+          echo "expire-sessions: expired the newest session of $1" >&2
           SH
           echo "E2E_EXPIRE_SESSIONS_CMD=$RUNNER_TEMP/expire-sessions.sh" >>"$GITHUB_ENV"
           # The gate-host container the suite starts with; the check after the suite holds the

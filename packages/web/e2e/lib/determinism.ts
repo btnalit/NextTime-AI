@@ -96,8 +96,11 @@ export async function waitForFonts(page: Page): Promise<void> {
 
 /** The three steps above, in the order that makes them meaningful (clock before anything renders,
  *  fonts/motion once the page has settled) — call after the page has reached its "ready" signal
- *  (the surface's own heading/testid), immediately before capturing. */
+ *  (the surface's own heading/testid), immediately before capturing. The pointer is parked in the
+ *  top-left corner first: wherever the last click left it, a row under it would be captured in its
+ *  hover state (console redesign batch 1b, 今天's decision list). */
 export async function settleForCapture(page: Page): Promise<void> {
+  await page.mouse.move(0, 0);
   await waitForFonts(page);
   await injectMotionKillSwitch(page);
 }

@@ -1,6 +1,7 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
 import { goToByLabel } from './journeys/helpers.js';
 import { OWNER_API_KEY, loginAsOwner } from './lib/auth.js';
+import { clickNav, signOut as signOutFromMenu, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
@@ -70,7 +71,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
   // The platform 工作区 nav item: rendered by `Sidebar` for `platformRole === 'admin'` whatever
   // route the admin lands on, so it is the one "we are past the login screen" signal that always
   // holds (same reasoning as `workspaces.spec.ts`'s own copy of this helper).
-  const shell = page.getByTestId('nav-platformWorkspaces');
+  const shell = userMenuButton(page);
   const badCredentials = page.getByText(BAD_CREDENTIALS_MESSAGE);
 
   await page.goto('/');
@@ -97,7 +98,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
 }
 
 async function signOut(page: Page): Promise<void> {
-  await page.getByTestId('sign-out').click();
+  await signOutFromMenu(page);
   await expect(page.getByTestId('login-submit')).toBeVisible();
 }
 
@@ -169,7 +170,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
     test.slow();
     await signInAsAdmin(page);
 
-    await page.getByTestId('nav-platformIntegrations').click();
+    await clickNav(page, '集成');
     await expect(page.getByTestId('platform-integrations-page')).toBeVisible({ timeout: 15_000 });
 
     // --- 接入包 Connectors (default tab) -----------------------------------------------------
@@ -224,7 +225,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
     await signInAsAdmin(page);
     await ensureOwnedWorkspaceSelected(page);
 
-    await page.getByTestId('nav-systems').click();
+    await clickNav(page, '系统与授权');
     await expect(page.getByRole('heading', { name: '系统与授权' })).toBeVisible({
       timeout: 15_000,
     });
@@ -338,7 +339,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
     await ensureOwnedWorkspaceSelected(page);
 
     async function expandFixtureDenyList(): Promise<void> {
-      await page.getByTestId('nav-platformIntegrations').click();
+      await clickNav(page, '集成');
       await expect(page.getByTestId('platform-integrations-page')).toBeVisible({
         timeout: 15_000,
       });
@@ -352,7 +353,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
     }
 
     async function catalogHasOperation(name: string): Promise<boolean> {
-      await page.getByTestId('nav-catalog').click();
+      await clickNav(page, '能力目录');
       await expect(page.getByRole('heading', { name: '能力目录' })).toBeVisible({
         timeout: 15_000,
       });
@@ -393,7 +394,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
     test.slow();
     await signInAsAdmin(page);
 
-    await page.getByTestId('nav-platformIntegrations').click();
+    await clickNav(page, '集成');
     await expect(page.getByTestId('platform-integrations-page')).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('connect-system-button').click();
     const platformDrawer = page.getByTestId('connect-system-drawer');
@@ -416,7 +417,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
     await expect(platformDrawer).toBeHidden();
 
     await ensureOwnedWorkspaceSelected(page);
-    await page.getByTestId('nav-systems').click();
+    await clickNav(page, '系统与授权');
     await expect(page.getByRole('heading', { name: '系统与授权' })).toBeVisible({
       timeout: 15_000,
     });
@@ -461,7 +462,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
     // service Principal now live on the one page. Screenshot review of #305: the full form was too
     // heavy to render inline under the member list, so it now opens from a header button into its
     // own `Drawer` (same one `MembersPage` uses for 添加成员/服务凭证/成员详情).
-    await page.getByTestId('nav-members').click();
+    await clickNav(page, '成员与授权');
     await expect(page.getByRole('heading', { name: '成员与授权', exact: true })).toBeVisible({
       timeout: 15_000,
     });
@@ -547,7 +548,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
     await expect(handleDrawer).toBeHidden();
 
     // --- 集成 → 外部运行时: the new session shows up, then gets revoked -------------------------
-    await page.getByTestId('nav-platformIntegrations').click();
+    await clickNav(page, '集成');
     await expect(page.getByTestId('platform-integrations-page')).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('integrations-tab-runtimes').click();
     await expect(page.getByTestId('external-runtimes-table')).toBeVisible({ timeout: 15_000 });
@@ -569,7 +570,7 @@ test.describe('P-B1 acceptance: the platform gate-instance catalog', () => {
   test('admin: 自己接入的门 lists the gates workspaces connected themselves', async ({ page }) => {
     test.slow();
     await signInAsAdmin(page);
-    await page.getByTestId('nav-platformIntegrations').click();
+    await clickNav(page, '集成');
     await expect(page.getByTestId('platform-integrations-page')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('connector-row-http')).toBeVisible({ timeout: 15_000 });
 

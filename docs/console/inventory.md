@@ -6,11 +6,11 @@
 
 ## 1. 现有页面与路由清单
 
-控制台是 React + Vite 单页应用，哈希路由、无路由库。三个文件定义了全部入口：`src/lib/router.ts`（路由与链接）、`src/lib/nav.ts`（三个导航组，也是面包屑的来源）、`src/routes.tsx`（路由到页面）。谁能打开哪页由 `src/lib/route-access.ts` 的 `ROUTE_REQUIRES` 决定，侧栏、站内链接和直接输入地址都读这张表。
+控制台是 React + Vite 单页应用，哈希路由、无路由库。三个文件定义了全部入口：`src/lib/router.ts`（路由与链接）、`src/lib/nav.ts`（导航分组与所属外壳，也是面包屑的来源）、`src/routes.tsx`（路由到页面）。谁能打开哪页由 `src/lib/route-access.ts` 的 `ROUTE_REQUIRES` 决定，侧栏、站内链接和直接输入地址都读这张表。
 
 **角色口径**。工作区角色 5 个：所有者 owner、构建者 builder、运维 operator、成员 member、审计员 auditor。平台角色 2 个：管理员 admin、普通用户。下表的「审批人」指运维和所有者（`list_pending`、`approve` 的最低角色是 operator）。「全员」指工作区内任何角色。
 
-**侧栏可见性规则**（`components/shell/Sidebar.tsx`）：「使用」组人人可见；「治理」组对确认是成员角色的人整组隐藏；「平台」组只对平台管理员显示；组内单项再按 `ROUTE_REQUIRES` 过滤。窄于 960px 时侧栏换成顶栏加抽屉，内容相同。
+**侧栏可见性规则**（`components/shell/Sidebar.tsx`，控制台重构第 1 批起）：工作区控制台分「工作、审批、能力、管理、我的」五组；「能力」「管理」两组对确认是成员角色的人、以及没有工作区的会话整组隐藏（原「治理」组的规则）；组内单项再按 `ROUTE_REQUIRES` 过滤，一组里一项都不剩时整组不出现（D9）。平台页面只对平台管理员可见，在单独的「平台管理」外壳里（D1），概览之后分「租户、接入与模型、管理员智能体、运行与维护、设置与审计」五组；两个外壳经页脚的用户菜单切换，界面语言与登出也在用户菜单里。窄于 960px 时侧栏换成顶栏加抽屉，内容相同（D8）。
 
 ### 1.1 登录前与会话建立（不在导航里）
 
@@ -21,7 +21,7 @@
 | 还没有工作区 | 无独立地址 | 已登录但没有任何成员资格时的说明页，可去我的账户或登出 | 无 |
 | 平台连不上 | 无独立地址 | 启动时读不到内核的提示与重试 | `GET /api/auth/me` |
 
-### 1.2 「使用」组（7 项）
+### 1.2 工作、审批、我的（原「使用」组 7 项：待我审批在「审批」，我的智能体与我的账户在「我的」，其余在「工作」）
 
 | 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
 | --- | --- | --- | --- | --- |
@@ -33,7 +33,7 @@
 | 我的智能体 | `#/me/agent` | 自己入口智能体的模型、能力排除清单、提示词、低风险自动批准；右侧「当前生效」。所有者可在页内切到别的成员 | 全员；切换成员只有所有者 | `get_agent_profile`、`set_agent_profile`、`get_agent_policy`、`list_models`、`list_skills`、`list_worker_definitions`、`execution_readiness`、`list_principals` |
 | 我的账户 | `#/me/account` | 单列 7 张卡片：显示名、密码、界面语言、我的工作区、接 Claude Code / MCP、会话凭证、绑定 API key。API key 会话下换成「设置密码以启用密码登录」 | 全员；签发自己的 Handle 只有所有者 | `PATCH /api/auth/me`、`POST /api/auth/password`、`POST /api/auth/claim`、`POST /api/auth/bind-api-key`；`issue_handle`、`list_handles`、`revoke_handle` |
 
-### 1.3 「治理」组（6 项加 1 个外链，作用于当前工作区）
+### 1.3 能力、管理（原「治理」组 6 项加 1 个外链，作用于当前工作区：能力目录与评测在「能力」，其余在「管理」，Explorer 外链排在「工作」末尾）
 
 | 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
 | --- | --- | --- | --- | --- |
@@ -45,7 +45,7 @@
 | 审计 | `#/govern/audit`（参数 `nodeId`、`resourceType`、`resourceId`、`actionRequestId`） | 溯源、审批上下文、重建、审计流与导出 | 审计员、所有者；溯源全员可读 | `audit_query`、`explain`、`export_prov`、`reconstruct`、`get_action` |
 | 打开 Explorer（外链） | `/explorer/`，新标签页 | 第三方只读图谱界面，过渡用；只在构建了该包时显示 | 能看到治理组的角色 | 独立的只读接口，用控制台 Cookie |
 
-### 1.4 「平台」组（13 项，作用于全平台，只有平台管理员）
+### 1.4 平台管理外壳（13 项，作用于全平台，只有平台管理员；分组见 1 节开头）
 
 | 导航名 | 地址 | 做什么 | 主要接口 |
 | --- | --- | --- | --- |
@@ -84,7 +84,7 @@
 
 | 文件 | 行数 | 说明 |
 | --- | --- | --- |
-| `components/CatalogPage.tsx` | 5094 | 7 个标签共用一个文件，另有 `components/catalog/` 下 58 个文件 |
+| `components/CatalogPage.tsx` | 153 | 页头、标签条与各标签的切换；四种定义各在 `catalog/` 下一个文件（`OperationsTab` 1217、`SkillsTab` 824、`ProceduresTab` 794、`WorkersTab` 1524 行），几个标签共用的部分在 `catalog/CatalogTabParts.tsx`（652 行，第 4a 批）；四条发布路径的发布确认在 `catalog/PublishConfirm.tsx`（C-001） |
 | `components/platform/PlatformIntegrationsPage.tsx` | 1463 | 4 个标签的界面都在这里 |
 | `components/systems/SystemsPage.tsx` | 1295 | 系统卡片、连接申请、待启用实例、向导入口挤在一页 |
 | `components/platform/PlatformRuntimePage.tsx` | 998 |  |
@@ -106,18 +106,18 @@
 | 旅程 | `e2e/journeys/`（① 到 ⑱，18 条） | 一个人从头到尾把一件事做完，写操作由真实内核答复 |
 | 韧性 | `e2e/resilience/`（2 个） | 内核重启、断网、切换工作区 |
 
-另有一份机器可核对的覆盖账本：`docs/contracts/capability-matrix.yaml`。它给每个能力记「控制台有没有入口」和「e2e 有没有经控制台调到」，web-e2e 跑完时由 `scripts/guards/capability-matrix.mjs` 核对。当前：243 个能力有控制台入口；其中有副作用的 129 个里，70 个被 e2e 走到，59 个豁免（遗留 657，只减不增）。
+另有一份机器可核对的覆盖账本：`docs/contracts/capability-matrix.yaml`。它给每个能力记「控制台有没有入口」和「e2e 有没有经控制台调到」，web-e2e 跑完时由 `scripts/guards/capability-matrix.mjs` 核对。当前：243 个能力有控制台入口；其中有副作用的 129 个里，73 个被 e2e 走到，56 个豁免（遗留 657，只减不增）。
 
 ### 2.1 关键流程
 
 | 流程 | 覆盖 | 由谁覆盖 | 缺口 |
 | --- | --- | --- | --- |
 | 登录 | 有 | `login.spec.ts`：首次登录强制改密、密码登录与登出、临时密码、5 次错误锁定；`explorer.spec.ts`：Cookie 与登出；API key 登录是多数 spec 的前置步骤 | API key 认领成密码账户、绑定 API key、「还没有工作区」页没有用例 |
-| 审批 | 有 | `approvals.spec.ts`（队列批准后对话卡片同步、按授权分队列、总是允许）、`approval-failure-reason.spec.ts`、旅程 ③（桌面与 768）、门禁里的待审批详情状态 | `reject` 没有经控制台走到；对话里的内联卡片只覆盖批准 |
+| 审批 | 有 | `approvals.spec.ts`（队列批准后对话卡片同步、按授权分队列、总是允许、在队列里带理由拒绝）、`approval-failure-reason.spec.ts`、旅程 ③（桌面与 768）、门禁里的待审批详情状态 | 对话里的内联卡片只覆盖批准 |
 | 目标与步骤 | 读与主路径有 | `goals.spec.ts`、`goal-detail.spec.ts`（11 条，1440 与 390）、`chat-goal.spec.ts`、旅程 ⑪（确认、锁定与解除、修订计划，真实内核）、旅程 ⑯ | `goal-detail` 与 `chat-goal` 的读是浏览器内替身数据；`cancel_goal`、`end_goal`、`resume_goal`、`reject_goal`、`confirm_goal_acceptance`、`decide_plan_revision`、`approve_step_trial`、`reconcile_goal_action` 未走到 |
 | 管理员智能体提案 | 有 | 旅程 ⑨（试验工作区、目标、平台部分与工作区部分分别应用）、⑩（提议装能力包并撤销）、⑭（能力包的一生） | `reject_admin_proposal_segment`、`reject_platform_segment`、`withdraw_admin_proposal`、`roll_back_platform_change_segment`、`stop_admin_agent` 未走到 |
 | 凭据与门接入 | 有，最厚 | `gate-host.spec.ts`（建实例、录入共享凭证、测试连接）、`integrations.spec.ts`（11 条）、`connection-request-link.spec.ts`、旅程 ②、⑬（自接门、轮换密钥、暂停恢复、换地址）、⑦（供应商密钥）、⑰ | 成员「录入我的凭证」（`issue_gate_credential_token`）、`revoke_capability`、`delete_gate_instance`、`publish_manifest` 未走到 |
-| 用户设置 | 只有门禁 | 我的账户、我的智能体各有截图、axe、文案门禁；`governance.spec.ts` 有一条「我的智能体能加载模型列表」；`catalog.spec.ts` 断言新 Skill 出现在我的智能体；`nav-drawer.spec.ts` 用到英文界面 | 改显示名、在账户页改密码、签发与撤销自己的 Handle（`issue_handle`）、保存智能体配置（`set_agent_profile`）都没有用例。这是动设置页之前最该补的一块 |
+| 用户设置 | 有 | `settings-account.spec.ts`（新所有者用密码会话：改显示名并刷新后仍在、在账户页改密码后用新密码登录、签发自己的 Handle 并在「会话凭证」里撤销、保存智能体配置并刷新后仍在）；门禁；`governance.spec.ts`「我的智能体能加载模型列表」；`catalog.spec.ts` 断言新 Skill 出现在我的智能体；`nav-drawer.spec.ts` 用到英文界面 | API key 认领成密码账户、绑定 API key 仍没有用例 |
 
 ### 2.2 按页面
 
@@ -126,12 +126,12 @@
 | 页面 | 功能 spec | 旅程 | 没有被 e2e 走到的写操作 |
 | --- | --- | --- | --- |
 | 对话 | `chat`、`chat-goal`、`chat-agent-reconnecting`、`chat-model-refused`、`chat-turn-not-started` | ①、④ | `stop_agent`、`mark_turn_outcome` |
-| 待我审批 | `approvals`、`approval-failure-reason` | ③ | `reject` |
+| 待我审批 | `approvals`、`approval-failure-reason` | ③ | 无 |
 | 目标 | `goals`、`goal-detail` | ⑪、⑯ | 见 2.1 |
 | 任务 | `tasks` | ① | `cancel_task` |
 | 图谱 | `graph`、`explorer` | ④ | `verify_fact`、`attest_fact`、`invalidate_fact`、`supersede_fact`、`resolve_conflict`、`publish_ontology_version` |
-| 我的智能体 | `governance`（仅加载） | ⑧（仅打开） | `set_agent_profile` |
-| 我的账户 | 无 | ⑧（仅打开） | `issue_handle`，以及全部 `/api/auth/*` 写操作 |
+| 我的智能体 | `governance`（仅加载）、`settings-account` | ⑧（仅打开） | 无 |
+| 我的账户 | `settings-account` | ⑧（仅打开） | `POST /api/auth/claim`、`POST /api/auth/bind-api-key` |
 | 成员与授权 | `governance` | ⑥、⑱ | 无 |
 | 系统与授权 | `governance`、`connection-request-link`、`integrations`、`gate-host` | ①、②、⑫、⑬、⑰ | `revoke_capability`、`issue_gate_credential_token`、`publish_manifest` |
 | 能力目录 | `catalog`、`entry-template`、`procedure-template`、`gate-absence`、`modules` | ⑨、⑩、⑫、⑭、⑮、⑯、⑰ | `reject_admin_proposal_segment`、`verify_change_segment` |
@@ -157,8 +157,8 @@
 
 导航一改，下面这些会一起变，需要同一个 PR 里更新。
 
-- `e2e/00-gates/surfaces.ts`：路由清单按「使用 / 治理 / 平台」枚举，新增或改名的面要加进来。
+- `e2e/00-gates/surfaces.ts`：路由清单按工作区控制台与平台管理外壳枚举，新增或改名的面要加进来。
 - 111 张截图基线：侧栏出现在每一张里，侧栏一改全部要重出。基线只能在 CI 的 Linux 上生成，流程在 `docs/runbooks/web-console.md`（手动触发 `e2e.yml`，`update_baselines=true`）。
-- 定位器：`nav-<路由名>`、`nav-section-use`、`nav-section-govern`、`nav-section-platform`、`nav-open`、`workspace-switcher`、`role-badge`、`ws-status`、`sign-out`、`forget-key` 被多个 spec 和 `journeys/helpers.ts` 使用。
-- 旅程 ⑧：逐角色打开「使用」和「治理」里看得到的每一页，断言零 403、没有死路。分组名和可见性一变它就要改，它也是新结构最好的回归网。
+- 导航：spec 去某一页一律经 `e2e/lib/nav.ts` 的 `clickNav` / `navLink`（按「Sections」导航里的可见标签找，`journeys/helpers.ts` 的 `goToByLabel` 也走它），导航一改只改这一个文件。第 1 批起 `clickNav` 会在两个外壳之间自动切换（进平台管理走用户菜单，回来走「返回工作区」）；登出一律用 `signOut`，登录完成的标志用 `userMenuButton`（两个外壳里都有）。仍直接用的定位器：`nav-section-<组>`（`work`、`approve`、`capability`、`manage`、`personal` 与平台的六组）、`nav-catalog-badge`、`nav-explorer`、`nav-back-to-workspace`，旅程 ⑧ 按 `nav-` 前缀枚举侧栏项，以及 `workspace-switcher`、`role-badge`、`ws-status`、`current-user`。
+- 旅程 ⑧：逐角色打开工作区控制台里看得到的每一页，断言零 403、没有死路。分组名和可见性一变它就要改，它也是新结构最好的回归网。
 - 单元测试：`Sidebar.test.tsx`（817 行）、`AppShell.test.tsx`、`routes.default-landing.test.ts`、`role-gating.guard.test.ts`、`narrow-tables.guard.test.ts`。

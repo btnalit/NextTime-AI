@@ -10,7 +10,7 @@ import type { MeResult } from '../../lib/auth-api.js';
 import { actionLabel } from '../../lib/capability-labels.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatAuditActor, formatDateTime } from '../../lib/format.js';
-import { type Translate, sentenceGap, useT } from '../../lib/i18n.js';
+import { type Translate, sentenceGap, useLang, useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import { isResidueWorkspace, residueWorkspacesHref } from '../../lib/platform-workspaces.js';
 import { type ProviderStatusKind, describeProviderHealth } from '../../lib/provider-status.js';
@@ -19,6 +19,7 @@ import { labelText, statusChipStyle } from '../../lib/status-tone.js';
 import { BindApiKeyForm } from '../BindApiKeyForm.js';
 import { AuditRefusedChip } from '../audit/AuditRefusedChip.js';
 import { AuditUnchangedChip } from '../audit/AuditUnchangedChip.js';
+import { Meter, StatTile, type StatTileDeco } from '../kit/data-panel.js';
 import { EmptyState as KitEmptyState } from '../kit/empty-state.js';
 import { KeyValue } from '../kit/key-value.js';
 import { PageHeader } from '../kit/page-header.js';
@@ -599,9 +600,8 @@ function PlatformOverviewBody({
   );
 }
 
-/** O1's "图谱新鲜度" tile — same `CountTile` shell (the big number is `staleSourceCount`, uniform
- *  with its sibling tiles), plus a small sub-line: "全部新鲜" at `0`, otherwise how many
- *  workspaces those stale sources are spread across. */
+/** O1's "图谱新鲜度" tile — the same tile as its siblings (the figure is `staleSourceCount`), with
+ *  a context line: 「全部新鲜」 at `0`, otherwise how many workspaces those stale sources are in. */
 function GraphFreshnessTile({
   freshness,
   t,
@@ -611,25 +611,21 @@ function GraphFreshnessTile({
 }) {
   const fresh = freshness.staleSourceCount === 0;
   return (
-    <div className="card platform-tile" data-testid="platform-count-graph-freshness">
-      <div className="platform-tile-head">
-        <span className="platform-tile-icon platform-tile-icon-cyan">
-          <Icon name="link" />
-        </span>
-        <span className="platform-tile-label">{t('图谱新鲜度', 'Graph freshness')}</span>
-      </div>
-      <div className="platform-tile-value" data-testid="platform-graph-freshness-value">
-        {freshness.staleSourceCount}
-      </div>
-      <div className="text-3 text-small" data-testid="platform-graph-freshness-detail">
-        {fresh
+    <StatTile
+      testId="platform-count-graph-freshness"
+      icon={<Icon name="link" />}
+      deco="cyan"
+      label={t('图谱新鲜度', 'Graph freshness')}
+      value={freshness.staleSourceCount}
+      sub={
+        fresh
           ? t('全部新鲜', 'All fresh')
           : t(
               `陈旧 · ${freshness.affectedWorkspaceCount} 个工作区`,
               `stale · ${freshness.affectedWorkspaceCount} workspace(s)`,
-            )}
-      </div>
-    </div>
+            )
+      }
+    />
   );
 }
 
@@ -833,39 +829,77 @@ function CostCard({ status }: { readonly status: Resource<PlatformStatusWire> })
           testId="platform-cost-error"
         />
       ) : (
-        <KeyValue
-          testId="platform-cost"
-          items={[
-            {
-              key: 'calls',
-              label: t('调用次数', 'Calls'),
-              value: status.state.data.llmUsage30d.callCount,
-            },
-            {
-              key: 'input',
-              label: t('输入 tokens', 'Input tokens'),
-              value: status.state.data.llmUsage30d.totalInputTokens,
-            },
-            {
-              key: 'output',
-              label: t('输出 tokens', 'Output tokens'),
-              value: status.state.data.llmUsage30d.totalOutputTokens,
-            },
-            {
-              key: 'cost',
-              label: t('费用', 'Cost'),
-              value: (
-                <span data-testid="platform-cost-value">
-                  {status.state.data.llmUsage30d.totalCostUsd !== null
-                    ? `$${status.state.data.llmUsage30d.totalCostUsd.toFixed(2)}`
-                    : t('无费用记录', 'No cost recorded')}
-                </span>
-              ),
-            },
-          ]}
-        />
+        <>
+          <TokenSplit usage={status.state.data.llmUsage30d} />
+          <KeyValue
+            testId="platform-cost"
+            items={[
+              {
+                key: 'calls',
+                label: t('调用次数', 'Calls'),
+                value: status.state.data.llmUsage30d.callCount,
+              },
+              {
+                key: 'input',
+                label: t('输入 tokens', 'Input tokens'),
+                value: status.state.data.llmUsage30d.totalInputTokens,
+              },
+              {
+                key: 'output',
+                label: t('输出 tokens', 'Output tokens'),
+                value: status.state.data.llmUsage30d.totalOutputTokens,
+              },
+              {
+                key: 'cost',
+                label: t('费用', 'Cost'),
+                value: (
+                  <span data-testid="platform-cost-value">
+                    {status.state.data.llmUsage30d.totalCostUsd !== null
+                      ? `$${status.state.data.llmUsage30d.totalCostUsd.toFixed(2)}`
+                      : t('无费用记录', 'No cost recorded')}
+                  </span>
+                ),
+              },
+            ]}
+          />
+        </>
       )}
     </DashboardCard>
+  );
+}
+
+/** How the 30 days' tokens split between input and output — one meter, both series named in its
+ *  legend and read out in its caption. Nothing is drawn before there are any tokens. */
+function TokenSplit({ usage }: { readonly usage: PlatformStatusWire['llmUsage30d'] }) {
+  const t = useT();
+  const { lang } = useLang();
+  const input = usage.totalInputTokens;
+  const output = usage.totalOutputTokens;
+  if (input + output <= 0) return null;
+  const number = new Intl.NumberFormat(lang === 'en' ? 'en' : 'zh-CN', { notation: 'compact' });
+  return (
+    <div className="mb-4">
+      <Meter
+        label={t('近 30 天的 tokens', 'Tokens, last 30 days')}
+        testId="platform-token-split"
+        segments={[
+          {
+            key: 'input',
+            label: t('输入', 'Input'),
+            value: input,
+            display: number.format(input),
+            series: 1,
+          },
+          {
+            key: 'output',
+            label: t('输出', 'Output'),
+            value: output,
+            display: number.format(output),
+            series: 2,
+          },
+        ]}
+      />
+    </div>
   );
 }
 
@@ -928,9 +962,9 @@ function checklistTrailing(
   return undefined;
 }
 
-/** The five decorative (never governance) icon-tile hues P3-6 added — `tokens.css`'s `--deco-*`. */
-type TileDeco = 'blue' | 'violet' | 'pink' | 'cyan' | 'indigo';
-
+/** A count on the overview — the kit's `StatTile` (console redesign batch 1b, the data-panel
+ *  board): label, figure, an optional context line, its decorative icon tile (`--deco-*`, a
+ *  category, never good or bad). */
 function CountTile({
   testId,
   icon,
@@ -941,26 +975,20 @@ function CountTile({
 }: {
   readonly testId: string;
   readonly icon: IconName;
-  readonly deco: TileDeco;
+  readonly deco: StatTileDeco;
   readonly label: string;
   readonly value: number | string;
   /** A line under the value qualifying it. */
   readonly sub?: string;
 }) {
   return (
-    <div className="card platform-tile" data-testid={testId}>
-      <div className="platform-tile-head">
-        <span className={`platform-tile-icon platform-tile-icon-${deco}`}>
-          <Icon name={icon} />
-        </span>
-        <span className="platform-tile-label">{label}</span>
-      </div>
-      <div className="platform-tile-value">{value}</div>
-      {sub !== undefined ? (
-        <div className="text-3 text-small" data-testid={`${testId}-sub`}>
-          {sub}
-        </div>
-      ) : null}
-    </div>
+    <StatTile
+      testId={testId}
+      icon={<Icon name={icon} />}
+      deco={deco}
+      label={label}
+      value={value}
+      sub={sub}
+    />
   );
 }

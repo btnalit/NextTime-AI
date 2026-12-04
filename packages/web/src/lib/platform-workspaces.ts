@@ -179,6 +179,8 @@ const PURGE_COUNT_LABELS = {
   gateAddressChanges: { zh: '门地址申请', en: 'Gate address changes' },
   gatekeeperPolicies: { zh: '按门的审批策略', en: 'Per-gate approval policies' },
   llmUsage: { zh: '模型用量记录', en: 'Model usage records' },
+  // CB7 (migrations/linkage/0004): each person's in-app notifications.
+  notifications: { zh: '站内通知', en: 'Notifications' },
   ontologyFamilies: { zh: '本体的名字', en: 'Ontology family names' },
   ontologyVersions: { zh: '本体版本', en: 'Ontology versions' },
   outbox: { zh: '待投递事件', en: 'Outbox events' },

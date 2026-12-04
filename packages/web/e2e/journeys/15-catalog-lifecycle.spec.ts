@@ -9,6 +9,7 @@ import type {
   WorkerDefinitionWire,
 } from '@nexttime/shared';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
+import { signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -176,7 +177,7 @@ test.describe('Journey ⑮: 能力目录里一件内容的一生', () => {
 
     // --- 0. 全新工作区 + 它的所有者；门、构建者的草稿、要弃用的 Skill 与 Worker（页面外） --------
     const { ownerLogin, ownerTemporaryPassword } = await createFreshWorkspace(page);
-    await page.getByRole('button', { name: '登出', exact: true }).click();
+    await signOut(page);
     await expect(page.getByRole('button', { name: '登录', exact: true }).first()).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);

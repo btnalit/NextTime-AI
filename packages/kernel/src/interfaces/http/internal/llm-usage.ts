@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { PoolLike } from '../../../adapters/db/pool.js';
 import { withWorkspace } from '../../../adapters/db/pool.js';
 import { findAttributableTurnForSession } from '../../../application/host-bridge/index.js';
-import { recordWorkerRunUsage } from '../../../application/task/index.js';
+import { recordWorkerRunUsage, resolveQuotas } from '../../../application/task/index.js';
 import {
   type LlmUsageRecord,
   LlmUsageRecordSchema,
@@ -105,6 +105,11 @@ import {
  * usage row that pushed it there commit or roll back together). `recordWorkerRunUsage` itself is a
  * no-op for any session that is not a `worker_run` (an entry/other session's usage has no Task to
  * accumulate onto) — this route does not need to know which sessions those are.
+ *
+ * Daily cost warning (M2): `recordUsage` warns at 80% of the workspace's daily cost quota, which
+ * `application/task` owns (`resolveQuotas`, compiled-in default included) and governance may not
+ * read. This route resolves it in the same per-group transaction, before the insert, and passes it
+ * as `options.dailyCostBudgetUsd`.
  */
 
 export interface LlmUsageRoutesDeps {
@@ -307,7 +312,7 @@ export async function registerLlmUsageRoutes(
         const result = await withWorkspace(
           deps.pool,
           { workspaceId, principalId: first.sessionId },
-          (client) => {
+          async (client) => {
             // See module doc "Turn attribution" — bound to this group's `client`/`workspaceId` so
             // it can resolve each record's own `sessionId` within the same transaction the insert
             // below runs in.
@@ -339,7 +344,9 @@ export async function registerLlmUsageRoutes(
                 cacheWriteTokens: usageRecord.cacheWriteTokens,
               });
             };
-            return record(client, records, { resolveTurnId, onRecordInserted });
+            // See module doc "Daily cost warning (M2)".
+            const { dailyCostBudgetUsd } = await resolveQuotas(client, workspaceId);
+            return record(client, records, { resolveTurnId, onRecordInserted, dailyCostBudgetUsd });
           },
         );
         if (result.rejected > 0) {

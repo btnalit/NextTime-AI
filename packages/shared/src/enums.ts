@@ -458,8 +458,10 @@ export const EvaluationStartRefusalSchema = asEnum(EVALUATION_START_REFUSAL_VALU
  *   - `error`: the upstream answered non-2xx, its stream broke, or the proxy gave up on it (idle
  *     timeout), whether or not the client was still there — the tokens are whatever the provider
  *     reported before that;
- *   - `refused` (legacy 589): the proxy answered 402 `budget_exhausted` without forwarding the
- *     call — no tokens, no cost, and `refusal_scope` names the budget;
+ *   - `refused` (legacy 589): the proxy answered 402 `budget_exhausted`, or (M1) 403
+ *     `model_not_allowed` for a model the workspace does not allow, without forwarding the call —
+ *     no tokens, no cost, and `refusal_scope` names what refused it
+ *     (`LLM_USAGE_REFUSAL_SCOPE_VALUES`);
  *   - `client_closed` (legacy 161): the client went away before the whole answer reached it, or
  *     fell too far or too long behind and was cut off (llm-proxy's per-request buffer limit and
  *     `CLIENT_STALL_TIMEOUT_MS`). The proxy still read the upstream answer to its end at the
@@ -501,6 +503,22 @@ export const LLM_USAGE_TOKENS_MAX = 1e12;
 export const LLM_REFUSAL_SCOPE_VALUES = ['workspace_daily_tokens', 'workspace_daily_cost'] as const;
 export type LlmRefusalScope = (typeof LLM_REFUSAL_SCOPE_VALUES)[number];
 export const LlmRefusalScopeSchema = asEnum(LLM_REFUSAL_SCOPE_VALUES);
+
+/**
+ * What refused a model call llm-proxy recorded as a `refused` usage record
+ * (`llm_usage.refusal_scope`): one of the two budgets (`LLM_REFUSAL_SCOPE_VALUES`), or (M1) the
+ * workspace's allowed models — the Handle's `mdl` does not name the model asked for (403
+ * `model_not_allowed`). A budget refusal ends when the budget resets or is raised; a model refusal
+ * only when the workspace's list changes. `sessionRefusedOnly` counts both — a Worker whose every
+ * call was refused never answered, whatever refused it; `entryTurnRefusedOnly` reads only the
+ * budget values, because what it feeds tells the chat a budget is spent and when it resets.
+ */
+export const LLM_USAGE_REFUSAL_SCOPE_VALUES = [
+  ...LLM_REFUSAL_SCOPE_VALUES,
+  'workspace_allowed_models',
+] as const;
+export type LlmUsageRefusalScope = (typeof LLM_USAGE_REFUSAL_SCOPE_VALUES)[number];
+export const LlmUsageRefusalScopeSchema = asEnum(LLM_USAGE_REFUSAL_SCOPE_VALUES);
 
 /**
  * S11 W1a E2 (S10 §5.4 "确定性失败分组"; victor 2026-10-23): the kind of failure a failed Task's
@@ -1664,3 +1682,72 @@ export const MetaOntologyObjectTypeSchema = asEnum(META_ONTOLOGY_OBJECT_TYPE_VAL
 export function isMetaOntologyObjectType(objectType: string): objectType is MetaOntologyObjectType {
   return (META_ONTOLOGY_OBJECT_TYPE_VALUES as readonly string[]).includes(objectType);
 }
+
+// ---------------------------------------------------------------------------------------------
+// CB7 in-app notifications (docs/console-backend-followup-design-2026-12-03.md §3 C-007;
+// migrations/linkage/0004_notifications.sql). A Notification is one person's pointer to a domain
+// event that concerns them — never the source of truth (the subject is), never free text.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * What a notification says happened. Each kind has one subject type
+ * ({@link NOTIFICATION_KIND_SUBJECT_TYPE}) and its own small `data` (wire/notification.ts), and is
+ * written by one outbox consumer of `application/linkage`:
+ *   - `action_request_pending`: an ActionRequest waits for the recipient's decision — they hold a
+ *     grant that can decide it (I14). From `ActionRequestPending`.
+ *   - `action_request_decided`: the recipient's own ActionRequest was approved or rejected by
+ *     someone else, or expired undecided. Not for a goal step's request (the goal pauses and says
+ *     so). From `ActionRequestUpdated`.
+ *   - `task_failed`: the recipient's Task failed — ordinary work only, not a goal step's attempt
+ *     nor a planning, review or evaluation run. From `TaskUpdated`.
+ *   - `goal_completed`: the recipient's GoalRun completed on the platform's or a reviewer's word
+ *     (not on the recipient's own confirmation). From `GoalRunUpdated`.
+ *   - `goal_failed`: the recipient's GoalRun failed. From `GoalRunUpdated`.
+ *   - `goal_paused`: the recipient's GoalRun paused for a reason of the platform's, or a workspace
+ *     owner holds it — never the recipient's own pause. From `GoalRunUpdated`.
+ *   - `budget_warning`: the workspace crossed 80% of a daily budget; every active owner hears of
+ *     it. From `BudgetWarning` (`scope: workspace_daily`).
+ */
+export const NOTIFICATION_KIND_VALUES = [
+  'action_request_pending',
+  'action_request_decided',
+  'task_failed',
+  'goal_completed',
+  'goal_failed',
+  'goal_paused',
+  'budget_warning',
+] as const;
+export type NotificationKind = (typeof NOTIFICATION_KIND_VALUES)[number];
+export const NotificationKindSchema = asEnum(NOTIFICATION_KIND_VALUES);
+
+/** What a notification points at: the resource a reader opens to see what happened, by its own
+ *  read (`get_action`, `get_task`, `get_goal`, the owner's quota page for the workspace). */
+export const NOTIFICATION_SUBJECT_TYPE_VALUES = [
+  'action_request',
+  'task',
+  'goal_run',
+  'workspace',
+] as const;
+export type NotificationSubjectType = (typeof NOTIFICATION_SUBJECT_TYPE_VALUES)[number];
+export const NotificationSubjectTypeSchema = asEnum(NOTIFICATION_SUBJECT_TYPE_VALUES);
+
+/** The one subject type of each kind — the database holds rows to it (linkage 0004's
+ *  `notifications_kind_subject` CHECK) and the wire schema per kind repeats it. */
+export const NOTIFICATION_KIND_SUBJECT_TYPE: Readonly<
+  Record<NotificationKind, NotificationSubjectType>
+> = {
+  action_request_pending: 'action_request',
+  action_request_decided: 'action_request',
+  task_failed: 'task',
+  goal_completed: 'goal_run',
+  goal_failed: 'goal_run',
+  goal_paused: 'goal_run',
+  budget_warning: 'workspace',
+};
+
+/** The ActionRequest statuses an `action_request_decided` notification reports: a person's
+ *  decision either way, or the wait running out. */
+export const NOTIFIED_ACTION_REQUEST_DECISION_VALUES = ['approved', 'rejected', 'expired'] as const;
+export type NotifiedActionRequestDecision =
+  (typeof NOTIFIED_ACTION_REQUEST_DECISION_VALUES)[number];
+export const NotifiedActionRequestDecisionSchema = asEnum(NOTIFIED_ACTION_REQUEST_DECISION_VALUES);
