@@ -36,7 +36,7 @@
  * request names one of them. So the batch is sent with `storableText` of every string
  * (`storable-text.ts`); the queue and this proxy's own log line keep the record as it was.
  */
-import type { LlmRefusalScope, LlmUsageStatus } from '@nexttime/shared';
+import type { LlmUsageRefusalScope, LlmUsageStatus } from '@nexttime/shared';
 import { storableText } from './storable-text.js';
 
 export interface LlmUsageRecord {
@@ -54,13 +54,15 @@ export interface LlmUsageRecord {
   readonly finishedAt?: string;
   /** How the call ended — `LLM_USAGE_STATUS_VALUES` (packages/shared enums.ts) says what each
    *  value means; proxy.ts's call sites say exactly when each is written. `refused` (legacy 589):
-   *  this proxy answered the request 402 `budget_exhausted` without forwarding it; 0 tokens, cost
-   *  0, and `refusalScope` names the budget. `client_closed` (legacy 161): the client went away
+   *  this proxy answered the request 402 `budget_exhausted`, or (M1) 403 `model_not_allowed` for a
+   *  model the workspace does not allow, without forwarding it; 0 tokens, cost 0, and
+   *  `refusalScope` names what refused it. `client_closed` (legacy 161): the client went away
    *  before the whole answer reached it; the upstream answer was still read to its end, so the
    *  usage is the provider's full count. */
   readonly status: LlmUsageStatus;
-  /** Legacy 589: on a `refused` record only — which workspace budget ran out. */
-  readonly refusalScope?: LlmRefusalScope;
+  /** On a `refused` record only — which workspace budget ran out (legacy 589), or
+   *  `workspace_allowed_models` (M1). */
+  readonly refusalScope?: LlmUsageRefusalScope;
   /** R-67: a UUID minted for the one upstream request this record meters (proxy.ts), resent
    *  unchanged on every retry — the kernel's dedupe key, so concurrent requests under one Handle
    *  that start in the same millisecond stay separate records. */

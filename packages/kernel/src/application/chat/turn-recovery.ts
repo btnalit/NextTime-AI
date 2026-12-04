@@ -1,5 +1,6 @@
 import {
   type EvaluationStartRefusal,
+  type LlmRefusalScope,
   type SystemMessageContent,
   TURN_TRANSITIONS,
   type TurnModelRefusal,
@@ -127,7 +128,7 @@ export interface TurnEndReason {
  *  the fallback a client without the kind's own rendering shows. */
 export function modelRefusedContent(
   turnId: string,
-  refusal: RefusedOnlyUsage,
+  refusal: RefusedOnlyUsage<LlmRefusalScope>,
 ): SystemModelRefusedMessage {
   const resetsAt = nextUtcMidnight(refusal.lastRefusedAt).toISOString();
   const budget =
