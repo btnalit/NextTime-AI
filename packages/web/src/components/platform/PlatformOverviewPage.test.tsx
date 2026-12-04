@@ -325,8 +325,7 @@ describe('PlatformOverviewPage', () => {
       expect(checklist.textContent).toContain(cause);
       expect(screen.getByTestId('checklist-test-provider')).toBeTruthy();
       expect(
-        screen.getByTestId('platform-count-models').querySelector('.platform-tile-value')
-          ?.textContent,
+        screen.getByTestId('platform-count-models').querySelector('.dp-tile-value')?.textContent,
       ).toBe('—');
       expect(screen.getByTestId('platform-count-models-sub').textContent).toBe(
         '已配置 14 个，状态未知',
@@ -830,11 +829,11 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
       expect(tile.textContent).toContain(String(value));
       // Every tile carries a small tinted icon (MihomoOrbit reference) — `kit`/`ui` primitives
       // both render an inline `<svg class="icon">`.
-      expect(tile.querySelector('.platform-tile-icon svg')).not.toBeNull();
+      expect(tile.querySelector('.dp-tile-icon svg')).not.toBeNull();
     }
 
     const freshness = screen.getByTestId('platform-count-graph-freshness');
-    expect(freshness.querySelector('.platform-tile-icon svg')).not.toBeNull();
+    expect(freshness.querySelector('.dp-tile-icon svg')).not.toBeNull();
   });
 
   it('费用（近 30 天）: renders calls, tokens and cost from platform_status', async () => {
@@ -904,7 +903,7 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     renderPage(http);
     const tile = await screen.findByTestId('platform-count-graph-freshness');
     expect(tile.textContent).toContain('0');
-    expect(screen.getByTestId('platform-graph-freshness-detail').textContent).toBe('全部新鲜');
+    expect(screen.getByTestId('platform-count-graph-freshness-sub').textContent).toBe('全部新鲜');
   });
 
   it('S8 W4-C: 图谱新鲜度 shows the stale count and how many workspaces it spans', async () => {
@@ -922,7 +921,7 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     renderPage(http);
     const tile = await screen.findByTestId('platform-count-graph-freshness');
     expect(tile.textContent).toContain('3');
-    expect(screen.getByTestId('platform-graph-freshness-detail').textContent).toBe(
+    expect(screen.getByTestId('platform-count-graph-freshness-sub').textContent).toBe(
       '陈旧 · 2 个工作区',
     );
   });

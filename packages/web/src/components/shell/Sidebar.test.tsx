@@ -158,10 +158,10 @@ describe('Sidebar', () => {
       expect(screen.queryByTestId('nav-members')).toBeNull();
       expect(screen.queryByTestId('nav-audit')).toBeNull();
       expect(screen.queryByTestId('nav-explorer')).toBeNull();
-      // 工作 and 我的 (我的智能体/我的账户) are always visible.
+      // 对话 is always visible; 我的智能体 and 我的账户 are in 设置 since batch 2.
       expect(screen.getByTestId('nav-chats')).toBeTruthy();
-      expect(screen.getByTestId('nav-agent')).toBeTruthy();
-      expect(screen.getByTestId('nav-account')).toBeTruthy();
+      expect(screen.queryByTestId('nav-agent')).toBeNull();
+      expect(screen.queryByTestId('nav-account')).toBeNull();
       unmount();
     }
   });
@@ -222,7 +222,7 @@ describe('Sidebar', () => {
     expect(screen.getByTestId('nav-section-work')).toBeTruthy();
   });
 
-  it('groups the workspace console by what a person is doing: 工作 / 审批 / 能力 / 管理 / 我的 (refactor plan §4.2)', () => {
+  it('groups the workspace console by what a person is doing: 今天 and 对话, then 工作 / 审批 / 能力 / 管理 (refactor plan §4.2, D7)', () => {
     render(
       <Sidebar
         active="chats"
@@ -236,25 +236,25 @@ describe('Sidebar', () => {
     );
     const groups = Array.from(document.querySelectorAll('.nav-section'));
     expect(groups.map((group) => group.getAttribute('data-testid'))).toEqual([
+      'nav-section-home',
       'nav-section-work',
       'nav-section-approve',
       'nav-section-capability',
       'nav-section-manage',
-      'nav-section-personal',
     ]);
     expect(groups.map((group) => group.querySelector('.nav-section-title')?.textContent)).toEqual([
+      undefined,
       '工作',
       '审批',
       '能力',
       '管理',
-      '我的',
     ]);
     const linksIn = (testId: string) =>
       Array.from(screen.getByTestId(testId).querySelectorAll('a')).map((a) =>
         a.getAttribute('data-testid'),
       );
+    expect(linksIn('nav-section-home')).toEqual(['nav-today', 'nav-chats']);
     expect(linksIn('nav-section-work')).toEqual([
-      'nav-chats',
       'nav-goals',
       'nav-tasks',
       'nav-graph',
@@ -300,7 +300,7 @@ describe('Sidebar', () => {
     expect(screen.queryByTestId('nav-section-approve')).toBeNull();
     expect(screen.queryByTestId('nav-section-capability')).toBeNull();
     expect(screen.queryByTestId('nav-section-manage')).toBeNull();
-    expect(screen.getByTestId('nav-section-personal')).toBeTruthy();
+    expect(screen.getByTestId('nav-section-home')).toBeTruthy();
   });
 
   it('D1: a platform admin reaches 平台管理 from the user menu; the workspace console lists no platform page', async () => {
@@ -327,6 +327,115 @@ describe('Sidebar', () => {
       '#/platform/overview',
     );
     expect(within(menu).queryByRole('menuitem', { name: '返回工作区' })).toBeNull();
+  });
+
+  it('batch 2 (§4.3): a settings page opens 设置 — its five groups, the workspace it is about, and a way back', () => {
+    render(
+      <Sidebar
+        active="security"
+        pendingCount={null}
+        wsStatus="connected"
+        workspaceName="Acme"
+        role={KNOWN_OWNER}
+        authMode="cookie"
+        onLogout={vi.fn()}
+        selectedWorkspaceId="ws-1"
+        currentUser={{ displayName: 'Ada', login: 'ada' }}
+        settingsReturn="#/govern/members"
+      />,
+    );
+    expect(screen.getByTestId('sidebar-settings-block').textContent).toBe('设置Acme');
+    expect(screen.queryByTestId('workspace-switcher')).toBeNull();
+    // 设置 is a focus mode: no 新对话 / 搜索 / bell row, no workspace page.
+    expect(screen.queryByTestId('sidebar-search')).toBeNull();
+    expect(screen.queryByTestId('nav-chats')).toBeNull();
+    const links = Array.from(
+      screen.getByRole('navigation', { name: 'Sections' }).querySelectorAll('a'),
+    ).map((a) => a.getAttribute('data-testid'));
+    expect(links).toEqual([
+      'nav-back-from-settings',
+      'nav-account',
+      'nav-appearance',
+      'nav-agent',
+      'nav-connections',
+      'nav-security',
+    ]);
+    const back = screen.getByTestId('nav-back-from-settings');
+    expect(back.getAttribute('href')).toBe('#/govern/members');
+    expect(back.textContent).toBe('返回工作区');
+    expect(screen.getByTestId('nav-security').getAttribute('aria-current')).toBe('page');
+  });
+
+  it('batch 2 (D9): 设置 offers 我的智能体 and 连接 only with a workspace, and 连接 not to an auditor', () => {
+    render(
+      <Sidebar
+        active="account"
+        pendingCount={null}
+        wsStatus="connected"
+        workspaceName=""
+        role={INFERRED_UNKNOWN}
+        authMode="cookie"
+        onLogout={vi.fn()}
+        platformRole="admin"
+        currentUser={{ displayName: 'Ada', login: 'ada' }}
+        settingsReturn="#/platform/users"
+      />,
+    );
+    expect(screen.getByTestId('sidebar-settings-block').textContent).toBe('设置你的账户');
+    expect(screen.queryByTestId('nav-agent')).toBeNull();
+    expect(screen.queryByTestId('nav-connections')).toBeNull();
+    expect(screen.getByTestId('nav-security')).toBeTruthy();
+    // Back to the platform page the admin came from.
+    const back = screen.getByTestId('nav-back-from-settings');
+    expect(back.getAttribute('href')).toBe('#/platform/users');
+    expect(back.textContent).toBe('返回平台管理');
+    cleanup();
+    render(
+      <Sidebar
+        active="account"
+        pendingCount={null}
+        wsStatus="connected"
+        workspaceName="Acme"
+        role={{ kind: 'known', role: 'auditor' }}
+        authMode="cookie"
+        onLogout={vi.fn()}
+        selectedWorkspaceId="ws-1"
+      />,
+    );
+    expect(screen.getByTestId('nav-agent')).toBeTruthy();
+    expect(screen.queryByTestId('nav-connections')).toBeNull();
+    // With nowhere remembered, back goes to 今天.
+    expect(screen.getByTestId('nav-back-from-settings').getAttribute('href')).toBe('#/work/today');
+  });
+
+  it('design review P1-2: the user menu says who and where, then 设置, the language, 快捷键 and sign-out', async () => {
+    render(
+      <Sidebar
+        active="chats"
+        pendingCount={null}
+        wsStatus="connected"
+        workspaceName="Acme"
+        role={KNOWN_OWNER}
+        authMode="cookie"
+        onLogout={vi.fn()}
+        selectedWorkspaceId="ws-1"
+        platformRole="admin"
+        currentUser={{ displayName: 'Ada', login: 'ada' }}
+      />,
+    );
+    openUserMenu('Ada');
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByTestId('user-menu-identity').textContent).toBe(
+      'Adaada · Acme · 所有者',
+    );
+    expect(within(menu).getByRole('menuitem', { name: '设置' }).getAttribute('href')).toBe(
+      '#/settings/account',
+    );
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['设置', '平台管理', '快捷键', '登出']);
   });
 
   it('D1: a platform page opens the platform shell — its own block, six groups, a way back', async () => {
@@ -365,12 +474,12 @@ describe('Sidebar', () => {
       '#/platform/integrations',
     );
     expect(screen.getByTestId('nav-platformAudit')).toBeTruthy();
-    // ...and the way back, at the top of the nav and in the user menu.
-    expect(screen.getByTestId('nav-back-to-workspace').getAttribute('href')).toBe('#/work/chats');
+    // ...and the way back to 今天 (D7), at the top of the nav and in the user menu.
+    expect(screen.getByTestId('nav-back-to-workspace').getAttribute('href')).toBe('#/work/today');
     openUserMenu('Ada');
     const menu = await screen.findByRole('menu');
     expect(within(menu).getByRole('menuitem', { name: '返回工作区' }).getAttribute('href')).toBe(
-      '#/work/chats',
+      '#/work/today',
     );
     expect(within(menu).queryByRole('menuitem', { name: '平台管理' })).toBeNull();
     // The footer says which role this shell is for.

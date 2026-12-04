@@ -6,6 +6,7 @@ import type { WireUser } from '../../lib/auth-api.js';
 import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
 import { HttpClient, HttpError } from '../../lib/http-client.js';
 import { LangProvider } from '../../lib/i18n.js';
+import { ToastProvider } from '../kit/toast.js';
 import { AppShell, type AppShellProps } from './AppShell.js';
 
 afterEach(cleanup);
@@ -370,5 +371,175 @@ describe('AppShell: drafts another principal left on this tab', () => {
       expect(http.calls.some((call) => call.name === 'get_workspace')).toBe(true),
     );
     expect(JSON.parse(sessionStorage.getItem('nexttime.drafts') ?? '{}')).toEqual(DRAFTS);
+  });
+});
+
+/** Console redesign batch 1b: the header's 新对话 and 搜索, the ⌘K palette, the single keys and
+ *  the user menu's 切换工作区…. */
+describe('AppShell shell commands', () => {
+  afterEach(() => {
+    window.location.hash = '';
+    window.localStorage.clear();
+  });
+
+  function chatClient() {
+    return scriptedHttp({
+      new_chat: () => ({ id: 'c-7' }),
+      list_chats: () => ({
+        items: [
+          { id: 'c-1', title: '周报', lastActivityAt: '2026-12-01T00:00:00Z', archivedAt: null },
+        ],
+      }),
+    });
+  }
+
+  it('⌘K opens the palette with the pages this reader can open; Enter goes there', async () => {
+    renderShell(scriptedHttp(baseHandlers('member')), { chatClient: chatClient() });
+    await waitFor(() =>
+      expect(screen.getByTestId('role-badge').getAttribute('data-role')).toBe('member'),
+    );
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const palette = await screen.findByTestId('command-palette');
+    const box = within(palette).getByRole('combobox');
+    // A member opens neither 成员与授权 nor 审计 (D9): not offered.
+    expect(within(palette).queryByRole('option', { name: /成员与授权/ })).toBeNull();
+    expect(within(palette).queryByRole('option', { name: /审计/ })).toBeNull();
+    expect(await within(palette).findByRole('option', { name: /周报/ })).toBeTruthy();
+    fireEvent.change(box, { target: { value: '目标' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(window.location.hash).toBe('#/work/goals'));
+    expect(screen.queryByTestId('command-palette')).toBeNull();
+  });
+
+  it('新对话 in the header and the N key start a chat and open it; N in a field types', async () => {
+    const chats = chatClient();
+    renderShell(scriptedHttp(baseHandlers()), { chatClient: chats });
+    fireEvent.click(await screen.findByTestId('sidebar-new-chat'));
+    await waitFor(() => expect(window.location.hash).toBe('#/work/chats/c-7'));
+    window.location.hash = '';
+
+    const field = document.createElement('input');
+    document.body.append(field);
+    fireEvent.keyDown(field, { key: 'n' });
+    expect(chats.calls.filter((c) => c.name === 'new_chat')).toHaveLength(1);
+    field.remove();
+
+    fireEvent.keyDown(document.body, { key: 'n' });
+    await waitFor(() => expect(chats.calls.filter((c) => c.name === 'new_chat')).toHaveLength(2));
+  });
+
+  it('? lists the shortcuts; turned off there, N and ? do nothing', async () => {
+    const chats = chatClient();
+    renderShell(scriptedHttp(baseHandlers()), { chatClient: chats });
+    fireEvent.keyDown(document.body, { key: '?', shiftKey: true });
+    const dialog = await screen.findByTestId('shortcuts-dialog');
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /单键快捷键/ }));
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('shortcuts-dialog')).toBeNull());
+    fireEvent.keyDown(document.body, { key: 'n' });
+    fireEvent.keyDown(document.body, { key: '?', shiftKey: true });
+    expect(chats.calls.filter((c) => c.name === 'new_chat')).toHaveLength(0);
+    expect(screen.queryByTestId('shortcuts-dialog')).toBeNull();
+    expect(screen.getByTestId('sidebar-new-chat').textContent).not.toContain('N');
+  });
+
+  it('切换工作区… lists the reader’s workspaces; choosing one switches to it', async () => {
+    const onSwitchWorkspace = vi.fn();
+    renderShell(scriptedHttp(baseHandlers()), {
+      chatClient: chatClient(),
+      user: { ...ADMIN, platformRole: 'user', displayName: 'Ada' },
+      onSwitchWorkspace,
+      memberships: [
+        {
+          workspaceId: 'ws-1',
+          workspaceName: '运维中心',
+          workspacePurpose: 'standard',
+          principalId: 'p-1',
+          role: 'owner',
+        },
+        {
+          workspaceId: 'ws-2',
+          workspaceName: '数据平台',
+          workspacePurpose: 'standard',
+          principalId: 'p-2',
+          role: 'builder',
+        },
+      ],
+    });
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^账户菜单/ }), { button: 0 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: '切换工作区…' }));
+    const palette = await screen.findByTestId('command-palette');
+    const listed = within(palette).getAllByRole('option');
+    expect(listed.map((o) => o.textContent)).toEqual(['运维中心所有者当前', '数据平台构建者']);
+    fireEvent.click(listed[1] as HTMLElement);
+    // A builder opens 对话 too: the switch keeps the reader there.
+    expect(onSwitchWorkspace).toHaveBeenCalledWith('ws-2', '#/work/chats');
+  });
+
+  it('a page the reader’s role there cannot open: the switch lands on 今天 and says why', async () => {
+    const onSwitchWorkspace = vi.fn();
+    const memberships = [
+      {
+        workspaceId: 'ws-1',
+        workspaceName: '运维中心',
+        workspacePurpose: 'standard' as const,
+        principalId: 'p-1',
+        role: 'owner',
+      },
+      {
+        workspaceId: 'ws-2',
+        workspaceName: '数据平台',
+        workspacePurpose: 'standard' as const,
+        principalId: 'p-2',
+        role: 'member',
+      },
+    ];
+    const props = {
+      active: 'members' as const,
+      chatClient: chatClient(),
+      user: { ...ADMIN, platformRole: 'user' as const, displayName: 'Ada' },
+      onSwitchWorkspace,
+      memberships,
+    };
+    const http = scriptedHttp({ ...baseHandlers(), list_principals: () => ({ items: [] }) });
+    const view = render(
+      <ToastProvider>
+        <PermissionsProvider>
+          <AppShell
+            http={http}
+            pushes={SILENT_PUSH_SOURCE}
+            authMode="cookie"
+            onLogout={vi.fn()}
+            selectedWorkspaceId="ws-1"
+            {...props}
+          >
+            <div />
+          </AppShell>
+        </PermissionsProvider>
+      </ToastProvider>,
+    );
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    const palette = await screen.findByTestId('command-palette');
+    fireEvent.click(within(palette).getByRole('option', { name: /数据平台/ }));
+    expect(onSwitchWorkspace).toHaveBeenCalledWith('ws-2', '#/work/today');
+    view.rerender(
+      <ToastProvider>
+        <PermissionsProvider>
+          <AppShell
+            http={http}
+            pushes={SILENT_PUSH_SOURCE}
+            authMode="cookie"
+            onLogout={vi.fn()}
+            selectedWorkspaceId="ws-2"
+            {...props}
+          >
+            <div />
+          </AppShell>
+        </PermissionsProvider>
+      </ToastProvider>,
+    );
+    expect(
+      await screen.findByText('你在「数据平台」里打不开「成员与授权」，已回到今天'),
+    ).toBeTruthy();
   });
 });

@@ -64,7 +64,19 @@ export const SURFACES: readonly Surface[] = [
     ready: (page) => page.getByTestId('login-submit'),
   },
 
-  // --- the workspace console (工作 / 审批 / 我的, lib/nav.ts) -----------------------------------
+  // --- the workspace console (今天 · 对话, 工作 / 审批 / 我的, lib/nav.ts) ----------------------------
+  {
+    // Batch 1b (D7): where the console opens. Ready once every section has read: no loading
+    // silhouette or readiness line left, and the seeded approvals listed under 等你决定.
+    id: 'today',
+    labelZh: '今天',
+    hash: '#/work/today',
+    role: 'owner',
+    ready: (page) =>
+      page.locator(
+        '[data-testid="today-page"]:not(:has([data-state="loading"], [data-testid="execution-readiness-loading"])) [data-testid="today-decision-list"]',
+      ),
+  },
   {
     id: 'chats',
     labelZh: '对话',
@@ -110,19 +122,47 @@ export const SURFACES: readonly Surface[] = [
     role: 'owner',
     ready: (page) => page.getByTestId('graph-types-drawer'),
   },
+
+  // --- 设置 (console redesign batch 2, lib/nav.ts SETTINGS_NAV) -------------------------------
+  {
+    id: 'account',
+    labelZh: '账户',
+    hash: '#/settings/account',
+    role: 'owner',
+    // The gates sign in with an API key, so 账户 shows the claim form (a login and password for
+    // the key's identity), not the profile — settings/SettingsAccountPage.tsx.
+    ready: (page) => page.getByTestId('settings-claim'),
+  },
+  {
+    id: 'appearance',
+    labelZh: '外观',
+    hash: '#/settings/appearance',
+    role: 'owner',
+    ready: (page) => page.getByTestId('settings-appearance'), // settings/SettingsAppearancePage.tsx
+  },
   {
     id: 'agent',
     labelZh: '我的智能体',
-    hash: '#/me/agent',
+    hash: '#/settings/agent',
     role: 'owner',
     ready: (page) => page.getByTestId('agent-profile-effective'), // AgentProfilePage.tsx
   },
   {
-    id: 'account',
-    labelZh: '我的账户',
-    hash: '#/me/account',
+    id: 'connections',
+    labelZh: '连接',
+    hash: '#/settings/connections',
     role: 'owner',
-    ready: (page) => heading(page, '我的账户'), // AccountPage.tsx
+    // settings/SettingsConnectionsPage.tsx — the owner's two sections, once the systems are read.
+    ready: (page) => page.getByTestId('settings-claude-code'),
+  },
+  {
+    id: 'security',
+    labelZh: '安全',
+    hash: '#/settings/security',
+    role: 'owner',
+    ready: (page) => page.getByTestId('settings-this-browser'), // settings/SettingsSecurityPage.tsx
+    // The Handles other specs issued for this owner come and go with the run.
+    masks: ['[data-testid="settings-handles"] .settings-section-body'],
   },
 
   // --- the workspace console (能力 / 管理, lib/nav.ts) ----------------------------------------

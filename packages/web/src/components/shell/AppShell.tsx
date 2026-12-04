@@ -1,10 +1,11 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { ROLE_VALUES, type Role } from '@nexttime/shared';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AdminProposalCountProvider,
   useAdminProposalCount,
 } from '../../hooks/useAdminProposalCount.js';
 import { useCapability } from '../../hooks/useCapability.js';
-import { usePendingCount } from '../../hooks/usePendingCount.js';
+import { DecisionsProvider, useDecisions } from '../../hooks/useDecisions.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { useWsStatus } from '../../hooks/useWsStatus.js';
 import type { WireMembership, WireUser } from '../../lib/auth-api.js';
@@ -13,11 +14,17 @@ import { keepDraftsOf } from '../../lib/drafts.js';
 import { useExplorerAvailable } from '../../lib/explorer-probe.js';
 import type { WorkspaceInfo } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
-import { breadcrumbFor } from '../../lib/nav.js';
-import type { NavSection } from '../../lib/router.js';
+import { workspaceNameWithPurpose } from '../../lib/labels.js';
+import { breadcrumbFor, navItemOf, surfaceOf } from '../../lib/nav.js';
+import { rememberWorkspace } from '../../lib/recent-workspaces.js';
+import { roleMayOpen } from '../../lib/route-access.js';
+import { type NavSection, hrefs } from '../../lib/router.js';
+import { useToast } from '../kit/toast.js';
 import { MobileTopBar, NavDrawer, Sidebar, scopedWorkspacePurpose } from './Sidebar.js';
+import { ShellActionsProvider } from './shell-actions.js';
 import { useKernelVersion } from './useKernelVersion.js';
 import { useNarrowViewport } from './useNarrowViewport.js';
+import { useShellCommands } from './useShellCommands.js';
 
 /** ≤960px: `MobileTopBar` + `NavDrawer` replace `Sidebar` (S8 W1-A3, audit S2). Above it nothing
  *  changes — the icon rail in the (960px, 1100px] range is `Sidebar`'s own CSS, untouched here. */
@@ -27,12 +34,16 @@ export interface AppShellProps {
   readonly active: NavSection;
   readonly http: CapabilityCaller;
   readonly pushes: PushSource;
+  /** `session.ws`: the header's 新对话 and the palette's recent chats (chat-group calls). Without
+   *  it the shell offers neither. */
+  readonly chatClient?: CapabilityCaller;
   readonly authMode: 'apiKey' | 'cookie';
   readonly onLogout: () => void;
   /** Cookie-mode only (S4.1) — see `Sidebar`'s own doc comment on the workspace switcher. */
   readonly memberships?: readonly WireMembership[];
   readonly selectedWorkspaceId?: string | null;
-  readonly onSwitchWorkspace?: (workspaceId: string) => void;
+  /** `destination`: where to land once the new workspace is open (`useSessionMachine`). */
+  readonly onSwitchWorkspace?: (workspaceId: string, destination?: string) => void;
   /** A switch is in flight — the Sidebar disables its switcher so a second pick cannot race. */
   readonly switchingWorkspace?: boolean;
   /** P-A1: `session.user?.platformRole` — `undefined` for an apiKey session. Threaded straight to
@@ -52,6 +63,7 @@ export function AppShell({
   active,
   http,
   pushes,
+  chatClient,
   authMode,
   onLogout,
   memberships,
@@ -62,12 +74,15 @@ export function AppShell({
   user,
   children,
 }: AppShellProps) {
-  const pendingCount = usePendingCount(http, pushes);
   // S11 AA4e: admin proposals waiting for this workspace's owner — the 能力目录 badge here, and the
   // pages under the shell read the same number (`useAdminProposalCountValue`).
   const adminProposalCount = useAdminProposalCount(http, pushes);
   const wsStatus = useWsStatus(pushes);
   const { workspaceName, role, principalId } = useWorkspaceIdentity(http);
+  // Console redesign batch 1b (D10): 「等你决定」, read once here — the bell, 今天 and 待我审批's
+  // badge (its action approvals, until the approvals center holds every kind) read this result.
+  const decisions = useDecisions(http, pushes, principalId, adminProposalCount);
+  const pendingCount = decisions.actionCount;
   // Legacy 658 (#501 P3-1 on #1023): an API-key session learns who it is here; drafts another
   // principal left on this tab go. A cookie session does it at sign-in (`useSessionMachine`).
   useEffect(() => {
@@ -97,6 +112,70 @@ export function AppShell({
   // biome-ignore lint/correctness/useExhaustiveDependencies: only `active` should retrigger this
   useEffect(() => setDrawerOpen(false), [active]);
   const pageTitle = breadcrumbFor(active, t).at(-1)?.label ?? '';
+  // Batch 1b (design review P2-5): a switch keeps the reader on this page when their role in the
+  // other workspace opens it (at the page's own start: an item open here is not there), and
+  // otherwise lands on 今天 and says why, once the new workspace is open.
+  const toast = useToast();
+  const switchNotice = useRef<{ workspaceId: string; text: string } | null>(null);
+  const switchTo = useCallback(
+    (workspaceId: string) => {
+      if (onSwitchWorkspace === undefined) return;
+      const target = memberships?.find((m) => m.workspaceId === workspaceId);
+      const item = navItemOf(active);
+      const targetRole = (ROLE_VALUES as readonly string[]).includes(target?.role ?? '')
+        ? (target?.role as Role)
+        : null;
+      switchNotice.current = null;
+      let destination = hrefs.today();
+      if (item !== undefined && surfaceOf(active) === 'platform') {
+        destination = item.href;
+      } else if (item !== undefined && targetRole !== null && roleMayOpen(targetRole, item.href)) {
+        destination = item.href;
+      } else if (item !== undefined && item.section !== 'today' && target !== undefined) {
+        const name = workspaceNameWithPurpose(target.workspaceName, target.workspacePurpose, t);
+        const page = t(item.label, item.sub);
+        switchNotice.current = {
+          workspaceId,
+          text: t(
+            `你在「${name}」里打不开「${page}」，已回到今天`,
+            `You cannot open ${page} in ${name}, so you are on Today`,
+          ),
+        };
+      }
+      onSwitchWorkspace(workspaceId, destination);
+    },
+    [onSwitchWorkspace, memberships, active, t],
+  );
+  // Batch 2: 设置's 「返回…」 goes back to the last page outside it — kept as the reader moves.
+  const [settingsReturn, setSettingsReturn] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (surfaceOf(active) !== 'settings') setSettingsReturn(window.location.hash || undefined);
+  }, [active]);
+  // The workspace in use is the most recent one (the palette's 切换工作区 order).
+  useEffect(() => {
+    if (selectedWorkspaceId) rememberWorkspace(selectedWorkspaceId);
+  }, [selectedWorkspaceId]);
+  useEffect(() => {
+    const notice = switchNotice.current;
+    if (notice !== null && notice.workspaceId === selectedWorkspaceId) {
+      switchNotice.current = null;
+      toast.push({ tone: 'info', title: notice.text });
+    }
+  }, [selectedWorkspaceId, toast]);
+  // Batch 1b: 新对话, ⌘K, 切换工作区…, 快捷键 — for the header, the user menu and the keyboard.
+  const isAdmin = platformRole === 'admin';
+  const shell = useShellCommands({
+    http,
+    chatClient,
+    active,
+    role,
+    authMode,
+    memberships,
+    selectedWorkspaceId,
+    onSwitchWorkspace: onSwitchWorkspace !== undefined ? switchTo : undefined,
+    isAdmin,
+    onPlatform: isAdmin && surfaceOf(active) === 'platform',
+  });
   const sidebarProps = {
     active,
     pendingCount,
@@ -108,37 +187,42 @@ export function AppShell({
     onLogout,
     memberships,
     selectedWorkspaceId,
-    onSwitchWorkspace,
+    onSwitchWorkspace: onSwitchWorkspace !== undefined ? switchTo : undefined,
     switchingWorkspace,
     platformRole,
     explorerAvailable,
     kernelVersion,
     currentUser,
+    settingsReturn,
   };
   return (
-    <>
-      <div className="shell">
+    <DecisionsProvider value={decisions}>
+      <ShellActionsProvider value={shell.actions}>
+        <div className="shell">
+          {isNarrow ? (
+            <MobileTopBar
+              pageTitle={pageTitle}
+              workspaceName={workspaceName}
+              workspacePurpose={scopedWorkspacePurpose(memberships, selectedWorkspaceId)}
+              role={role}
+              wsStatus={wsStatus}
+              onOpenMenu={() => setDrawerOpen(true)}
+              showBell={surfaceOf(active) === 'workspace'}
+            />
+          ) : (
+            <Sidebar {...sidebarProps} />
+          )}
+          <main className="main">
+            <AdminProposalCountProvider value={adminProposalCount}>
+              {children}
+            </AdminProposalCountProvider>
+          </main>
+        </div>
         {isNarrow ? (
-          <MobileTopBar
-            pageTitle={pageTitle}
-            workspaceName={workspaceName}
-            workspacePurpose={scopedWorkspacePurpose(memberships, selectedWorkspaceId)}
-            role={role}
-            wsStatus={wsStatus}
-            onOpenMenu={() => setDrawerOpen(true)}
-          />
-        ) : (
-          <Sidebar {...sidebarProps} />
-        )}
-        <main className="main">
-          <AdminProposalCountProvider value={adminProposalCount}>
-            {children}
-          </AdminProposalCountProvider>
-        </main>
-      </div>
-      {isNarrow ? (
-        <NavDrawer open={drawerOpen} onOpenChange={setDrawerOpen} {...sidebarProps} />
-      ) : null}
-    </>
+          <NavDrawer open={drawerOpen} onOpenChange={setDrawerOpen} {...sidebarProps} />
+        ) : null}
+        {shell.overlays}
+      </ShellActionsProvider>
+    </DecisionsProvider>
   );
 }

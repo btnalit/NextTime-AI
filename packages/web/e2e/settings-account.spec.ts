@@ -10,13 +10,16 @@ import { type Page, expect, test } from './lib/test.js';
 
 /**
  * e2e/settings-account.spec.ts — console redesign batch 0 (docs/console/refactor-plan-2026-11-28.md
- * §5.3): the safety net under 我的账户 and 我的智能体 before batch 2 moves them into 设置. Until
- * now these pages had only the screenshot / axe / copy gates and one "the model list loads" check
- * (docs/console/inventory.md §2.1 「用户设置」): nothing saved a display name, changed a password,
- * issued or revoked one's own Handle, or saved the agent profile through the console.
+ * §5.3): the safety net under 我的账户 and 我的智能体, written before batch 2 moved them into 设置.
+ * Before it these pages had only the screenshot / axe / copy gates and one "the model list loads"
+ * check (docs/console/inventory.md §2.1 「用户设置」): nothing saved a display name, changed a
+ * password, issued or revoked one's own Handle, or saved the agent profile through the console.
  *
- * The display-name, password and Handle cards render only for a password (cookie) session
- * (`AccountPage` with a `user`), so the suite signs in as a fresh workspace owner of its own
+ * Batch 2 kept every assertion and moved only where each step happens: the display name on
+ * 设置 · 账户, the password on 设置 · 安全 (behind 「修改密码」), issuing the Handle on 设置 · 连接
+ * and listing and revoking it on 设置 · 安全.
+ *
+ * The display-name, password and Handle forms render only for a password (cookie) session, so the suite signs in as a fresh workspace owner of its own
  * (`journeys/helpers.ts`'s `createFreshWorkspace`) rather than the shared API-key owner — and so
  * the password it changes is no one else's. The tests share that owner and run in order.
  *
@@ -44,13 +47,13 @@ async function signInAsOwner(page: Page): Promise<void> {
 }
 
 test.describe
-  .serial('batch 0: 我的账户 and 我的智能体 write through the console', () => {
+  .serial('batch 0: 设置 (账户, 安全, 连接, 我的智能体) writes through the console', () => {
     test.skip(
       !ADMIN_LOGIN || !ADMIN_INITIAL_PASSWORD,
       'set WEB_E2E_ADMIN_LOGIN and WEB_E2E_ADMIN_INITIAL_PASSWORD (see README.md)',
     );
 
-    test('a new owner changes their display name and password on 我的账户, then signs in with the new password', async ({
+    test('a new owner changes their display name on 账户 and password on 安全, then signs in with the new password', async ({
       page,
     }) => {
       test.setTimeout(120_000);
@@ -63,8 +66,8 @@ test.describe
       );
       await selectOwnedWorkspace(page);
 
-      await clickNav(page, '我的账户');
-      await expect(page.getByRole('heading', { level: 1, name: '我的账户' })).toBeVisible({
+      await clickNav(page, '账户');
+      await expect(page.getByRole('heading', { level: 1, name: '账户' })).toBeVisible({
         timeout: 15_000,
       });
 
@@ -76,7 +79,12 @@ test.describe
       await page.reload();
       await expect(page.getByLabel('显示名')).toHaveValue(DISPLAY_NAME, { timeout: 15_000 });
 
-      // --- password: changed (`POST /api/auth/password`) ---
+      // --- password: changed (`POST /api/auth/password`), on 安全 behind 「修改密码」 ---
+      await clickNav(page, '安全');
+      await expect(page.getByRole('heading', { level: 1, name: '安全' })).toBeVisible({
+        timeout: 15_000,
+      });
+      await page.getByRole('button', { name: '修改密码', exact: true }).click();
       const newPassword = `${password}-2`;
       const passwordForm = page.locator('form').filter({ has: page.getByLabel('当前密码') });
       await passwordForm.getByLabel('当前密码').fill(password);
@@ -94,12 +102,12 @@ test.describe
       await signInAsOwner(page);
     });
 
-    test('the owner issues a Handle for their own client on 我的账户, sees it listed, and revokes it', async ({
+    test('the owner issues a Handle for their own client on 连接, sees it listed on 安全, and revokes it', async ({
       page,
     }) => {
       test.skip(owner.login === '', 'the previous test did not set the owner up');
       await signInAsOwner(page);
-      await clickNav(page, '我的账户');
+      await clickNav(page, '连接');
 
       // --- issue (`issue_handle`): shown once, in its own dialog ---
       const issue = page.getByTestId('issue-own-handle-section');
@@ -112,7 +120,8 @@ test.describe
       await issued.getByRole('button', { name: '我已保存' }).click();
       await expect(issued).toBeHidden();
 
-      // --- 会话凭证 lists it at once (legacy 168), by the note it was issued with ---
+      // --- 会话凭证 on 安全 lists it (legacy 168), by the note it was issued with ---
+      await clickNav(page, '安全');
       const session = page
         .getByTestId('handles-self')
         .getByRole('listitem')

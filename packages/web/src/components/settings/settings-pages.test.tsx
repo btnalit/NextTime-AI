@@ -1,0 +1,251 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { WireMembership, WireUser } from '../../lib/auth-api.js';
+import type { CapabilityCaller } from '../../lib/clients.js';
+import { HttpError } from '../../lib/http-client.js';
+import { type ShellActions, ShellActionsProvider } from '../shell/shell-actions.js';
+import { SettingsAccountPage } from './SettingsAccountPage.js';
+import { SettingsAppearancePage } from './SettingsAppearancePage.js';
+import { SettingsConnectionsPage } from './SettingsConnectionsPage.js';
+import { SettingsSecurityPage } from './SettingsSecurityPage.js';
+
+afterEach(cleanup);
+
+function workspace(role: string) {
+  return {
+    id: 'ws-1',
+    name: 'Acme',
+    createdAt: '2026-01-01T00:00:00Z',
+    principalCount: 2,
+    gatekeeperCount: 1,
+    caller: { id: 'p-1', role, displayName: 'Ada', kind: 'human' },
+  };
+}
+
+function scriptedHttp(
+  role: string,
+  handlers: Record<string, (params: unknown) => unknown> = {},
+): CapabilityCaller & { readonly calls: string[] } {
+  const calls: string[] = [];
+  const base: Record<string, (params: unknown) => unknown> = {
+    get_workspace: () => workspace(role),
+    list_gatekeepers: () => ({ items: [] }),
+    list_handles: () => ({ items: [] }),
+    list_available_gate_instances: () => ({ items: [] }),
+    ...handlers,
+  };
+  return {
+    calls,
+    call: vi.fn(async (name: string, params?: unknown) => {
+      calls.push(name);
+      const handler = base[name];
+      if (!handler) throw new Error(`unscripted capability ${name}`);
+      return handler(params);
+    }) as CapabilityCaller['call'],
+  };
+}
+
+const USER: WireUser = {
+  id: 'u1',
+  login: 'ada',
+  displayName: 'Ada',
+  platformRole: 'admin',
+  mustChangePassword: false,
+};
+
+const MEMBERSHIPS: readonly WireMembership[] = [
+  {
+    workspaceId: 'ws-1',
+    workspaceName: 'Acme',
+    workspacePurpose: 'standard',
+    principalId: 'p-1',
+    role: 'owner',
+  },
+  {
+    workspaceId: 'ws-2',
+    workspaceName: '数据平台',
+    workspacePurpose: 'standard',
+    principalId: 'p-2',
+    role: 'builder',
+  },
+];
+
+function actions(overrides: Partial<ShellActions> = {}): ShellActions {
+  return {
+    openPalette: vi.fn(),
+    openShortcuts: vi.fn(),
+    newChat: null,
+    creatingChat: false,
+    canSwitchWorkspace: true,
+    switchWorkspace: vi.fn(),
+    singleKeys: true,
+    ...overrides,
+  };
+}
+
+function gate(
+  gateId: string,
+  displayName: string,
+  gatekeeperId: string | null,
+  status = 'enabled',
+) {
+  return {
+    gateId,
+    connector: 'gitlab',
+    displayName,
+    transportKind: 'http',
+    target: 'https://gate.example',
+    status,
+    trust: 'vetted',
+    health: 'ok',
+    operationCount: 3,
+    gatekeeperId,
+  };
+}
+
+describe('设置 · 账户', () => {
+  it('shows the profile — display name form, login and platform role read-only', () => {
+    render(
+      <SettingsAccountPage
+        user={USER}
+        memberships={MEMBERSHIPS}
+        selectedWorkspaceId="ws-1"
+        onUserChanged={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('heading', { level: 1, name: '账户' })).toBeTruthy();
+    expect(screen.getByLabelText(/显示名/)).toHaveProperty('value', 'Ada');
+    expect(screen.getByTestId('settings-platform-role').textContent).toBe('平台管理员');
+    expect(screen.getAllByText('ada').length).toBeGreaterThan(0);
+  });
+
+  it('lists each workspace with the role there; the current one says so, another switches in place', () => {
+    const shell = actions();
+    render(
+      <ShellActionsProvider value={shell}>
+        <SettingsAccountPage
+          user={USER}
+          memberships={MEMBERSHIPS}
+          selectedWorkspaceId="ws-1"
+          onUserChanged={vi.fn()}
+        />
+      </ShellActionsProvider>,
+    );
+    const current = screen.getByTestId('settings-workspace-ws-1');
+    expect(within(current).getByText('当前')).toBeTruthy();
+    expect(within(current).queryByRole('button')).toBeNull();
+    const other = screen.getByTestId('settings-workspace-ws-2');
+    expect(other.textContent).toContain('构建者');
+    fireEvent.click(within(other).getByRole('button', { name: '切换到「数据平台」' }));
+    expect(shell.switchWorkspace).toHaveBeenCalledWith('ws-2');
+  });
+
+  it('with nothing to switch to, another workspace has no button', () => {
+    render(
+      <ShellActionsProvider value={actions({ switchWorkspace: null, canSwitchWorkspace: false })}>
+        <SettingsAccountPage
+          user={USER}
+          memberships={MEMBERSHIPS}
+          selectedWorkspaceId="ws-1"
+          onUserChanged={vi.fn()}
+        />
+      </ShellActionsProvider>,
+    );
+    expect(within(screen.getByTestId('settings-workspace-ws-2')).queryByRole('button')).toBeNull();
+  });
+
+  it('an API-key session sets a password here instead of a profile', () => {
+    render(<SettingsAccountPage user={null} memberships={[]} onUserChanged={vi.fn()} apiKey="k" />);
+    expect(screen.getByTestId('settings-claim')).toBeTruthy();
+    expect(screen.queryByTestId('settings-profile')).toBeNull();
+    expect(screen.getByRole('button', { name: '设置密码' })).toBeTruthy();
+  });
+});
+
+describe('设置 · 外观', () => {
+  it('holds the interface language, and nothing stands in for the theme (D6)', () => {
+    render(<SettingsAppearancePage />);
+    expect(screen.getByRole('tablist', { name: '界面语言' })).toBeTruthy();
+    expect(screen.queryByText(/主题/)).toBeNull();
+  });
+});
+
+describe('设置 · 安全', () => {
+  it('opens the password form from its row, and closes it again', () => {
+    render(<SettingsSecurityPage authMode="cookie" onLogout={vi.fn()} />);
+    expect(screen.queryByLabelText(/当前密码/)).toBeNull();
+    const open = screen.getByRole('button', { name: '修改密码' });
+    expect(open.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(open);
+    expect(screen.getByLabelText(/当前密码/)).toBeTruthy();
+    const close = screen.getByRole('button', { name: '收起' });
+    expect(close.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(close);
+    expect(screen.queryByLabelText(/当前密码/)).toBeNull();
+  });
+
+  it('offers binding an API key only when the session can take it, and signs out of this browser', () => {
+    const onLogout = vi.fn();
+    render(<SettingsSecurityPage authMode="cookie" onLogout={onLogout} onBound={vi.fn()} />);
+    expect(screen.getByTestId('settings-bind-api-key')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('settings-sign-out'));
+    expect(onLogout).toHaveBeenCalledTimes(1);
+    cleanup();
+    render(<SettingsSecurityPage authMode="apiKey" onLogout={vi.fn()} />);
+    expect(screen.queryByTestId('settings-sign-in')).toBeNull();
+    expect(screen.getByTestId('settings-sign-out').textContent).toBe('清除密钥');
+  });
+
+  it('lists the Handles acting for the reader in this workspace', async () => {
+    const http = scriptedHttp('member');
+    render(<SettingsSecurityPage authMode="cookie" onLogout={vi.fn()} http={http} />);
+    expect(await screen.findByTestId('settings-handles')).toBeTruthy();
+    await waitFor(() => expect(http.calls).toContain('list_handles'));
+  });
+});
+
+describe('设置 · 连接', () => {
+  it('a member enters their own credential on each system this workspace enabled — and issues no Handle', async () => {
+    const http = scriptedHttp('member', {
+      list_available_gate_instances: () => ({
+        items: [gate('g-1', 'GitLab', 'gk-1'), gate('g-2', '工单系统', null)],
+      }),
+    });
+    render(<SettingsConnectionsPage http={http} />);
+    const row = await screen.findByTestId('settings-system-g-1');
+    expect(within(row).getByRole('button', { name: '录入我的凭证' })).toBeTruthy();
+    // Not enabled in this workspace: nothing to enter a credential for here.
+    expect(screen.queryByTestId('settings-system-g-2')).toBeNull();
+    expect(screen.queryByTestId('settings-claude-code')).toBeNull();
+    expect(http.calls).not.toContain('issue_handle');
+    expect(screen.getByTestId('settings-workspace-context').textContent).toContain('Acme');
+  });
+
+  it('a system the platform turned off says so and offers no entry', async () => {
+    const http = scriptedHttp('member', {
+      list_available_gate_instances: () => ({ items: [gate('g-1', 'GitLab', 'gk-1', 'disabled')] }),
+    });
+    render(<SettingsConnectionsPage http={http} />);
+    const row = await screen.findByTestId('settings-system-g-1');
+    expect(row.textContent).toContain('平台已停用这个系统');
+    expect(within(row).queryByRole('button')).toBeNull();
+  });
+
+  it('with no system enabled here it says so; an owner also gets 接 Claude Code / MCP', async () => {
+    const http = scriptedHttp('owner');
+    render(<SettingsConnectionsPage http={http} />);
+    expect(await screen.findByTestId('settings-no-systems')).toBeTruthy();
+    expect(await screen.findByTestId('settings-claude-code')).toBeTruthy();
+  });
+
+  it('a refused read shows the error with a retry', async () => {
+    const http = scriptedHttp('member', {
+      list_available_gate_instances: () => {
+        throw new HttpError('capability_error', 'boom', 'internal');
+      },
+    });
+    render(<SettingsConnectionsPage http={http} />);
+    expect(await screen.findByRole('button', { name: /重试/ })).toBeTruthy();
+  });
+});
