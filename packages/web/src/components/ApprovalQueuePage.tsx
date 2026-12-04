@@ -57,6 +57,16 @@ import { Tabs } from './kit/tabs.js';
 // 已批准 / 已拒绝 toasts a silent no-op (same reason as `AgentProfilePage.tsx`).
 import { useToast } from './ui/Toast.js';
 
+/** What each 审批中心 tab holds, for the page's own description (batch 4b). */
+const SECTION_KIND: Readonly<Record<ApprovalsTab, { readonly zh: string; readonly en: string }>> = {
+  actions: {
+    zh: 'Worker 提出的执行类动作（批准后由门执行）',
+    en: 'execute-class actions Workers propose (approving lets the Gatekeeper run them)',
+  },
+  proposals: { zh: '管理员提案里本工作区的部分', en: 'this workspace’s part of admin proposals' },
+  requests: { zh: '成员的连接申请', en: 'members’ connection requests' },
+};
+
 export interface ApprovalQueuePageProps {
   readonly http: CapabilityCaller;
   readonly pushes: PushSource;
@@ -187,6 +197,18 @@ export function ApprovalQueuePage({
   const shownSection: ApprovalsTab = sections.some((option) => option.value === section)
     ? section
     : 'actions';
+  // Batch 4b: the header says what the whole center holds for this reader — the kinds of tab they
+  // are shown, not only the actions queue — so it still fits on 管理员提案 or 连接申请.
+  const description =
+    sections.length > 1
+      ? t(
+          `等你决定的事：${sections.map((option) => SECTION_KIND[option.value].zh).join('、')}。`,
+          `What waits for your decision: ${sections.map((option) => SECTION_KIND[option.value].en).join('; ')}.`,
+        )
+      : t(
+          'Worker 在你的授权范围内提出的执行类动作；批准后由门执行。',
+          'Execute-class actions Workers proposed within your scope. Approving lets the Gatekeeper run them.',
+        );
 
   const detailContent = (
     <ApprovalDetailContent
@@ -211,10 +233,7 @@ export function ApprovalQueuePage({
       <PageHeader
         breadcrumb={breadcrumbFor('approvals', t)}
         title={t('待我审批', 'Approvals')}
-        description={t(
-          'Worker 在你的授权范围内提出的执行类动作；批准后由门执行。',
-          'Execute-class actions Workers proposed within your scope. Approving lets the Gatekeeper run them.',
-        )}
+        description={description}
         actions={
           shownSection === 'actions' && filter === 'pending' ? (
             <Button

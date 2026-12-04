@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CAPABILITY_REGISTRY } from '@nexttime/shared';
+import { CAPABILITY_REGISTRY, type Role } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
@@ -11,6 +11,7 @@ import { queryAudit, writeAudit } from '../../substrate/audit/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { SqlGraphStore } from '../../substrate/graph/index.js';
 import { ForbiddenError } from './authorize.js';
+import { CONTRACT_ONLY_CAPABILITIES, isContractOnly } from './contract-only.js';
 import {
   CapabilityNotFoundError,
   CapabilityNotImplementedError,
@@ -136,19 +137,73 @@ describe('dispatchCapability — decided before any transaction (unit, no DB)', 
   // always only approximating one example of: every registered capability has a wired handler. A
   // future capability added to the registry without a handler (deliberately, mid-development, same
   // as every capability this chain ever swapped to) will fail this test by name, no swap needed.
-  it('every registered capability has a wired handler (no registered-but-unimplemented capability remains)', () => {
+  //
+  // C-006 (TR1): the one exception is now deliberate and named — a capability registered ahead of
+  // its implementation (docs/console/handoff.md §6.8, contract first) is listed, with the task that
+  // implements it, in `contract-only.ts`. The invariant becomes: every registered capability has a
+  // handler or is on that list, and nothing on the list has one, so the list only shrinks.
+  it('every registered capability has a wired handler, unless it is contract-only (and then it has none)', () => {
     // `<gate>.<op>`/`<gate>.<op>:execute` are runtime-generated placeholder *patterns* in the
     // registry (packages/shared/src/capabilities.ts's own neighboring comment: "never actually
     // dispatched by this literal name" — the concrete capabilities behind them are
     // `observe_operation`/`request_action`) — docs/development-tasks.md S3.7's own accounting
     // excludes exactly these two from the "registered but unimplemented" count for the same
-    // reason. Every other registry entry must have a real handler.
+    // reason. Every other registry entry must have a real handler or be contract-only.
     const GATE_PLACEHOLDER_NAMES = new Set(['<gate>.<op>', '<gate>.<op>:execute']);
     const unimplemented = CAPABILITY_REGISTRY.filter(
       (capability) =>
-        !GATE_PLACEHOLDER_NAMES.has(capability.name) && !CAPABILITY_HANDLERS.has(capability.name),
+        !GATE_PLACEHOLDER_NAMES.has(capability.name) &&
+        !CAPABILITY_HANDLERS.has(capability.name) &&
+        !isContractOnly(capability.name),
     ).map((capability) => capability.name);
     expect(unimplemented).toEqual([]);
+
+    const contractOnly = Object.keys(CONTRACT_ONLY_CAPABILITIES);
+    expect(contractOnly.filter((name) => CAPABILITY_HANDLERS.has(name))).toEqual([]);
+    expect(
+      contractOnly.filter((name) => !CAPABILITY_REGISTRY.some((c) => c.name === name)),
+    ).toEqual([]);
+  });
+
+  // C-006 (TR1): each scheduled-task capability answers 501 until its handler lands — after the
+  // caller's authorization and its params check, before any transaction. Each is named here (the
+  // capability matrix's `kernel_test` reads test files for the name), and called with params its
+  // schema accepts, so the 501 is the missing handler and nothing earlier.
+  it('a contract-only capability answers 501 once its caller and params pass, before any transaction', async () => {
+    const triggerId = randomUUID();
+    const definition = {
+      name: 'Nightly backup check',
+      schedule: { kind: 'cron', expression: '0 3 * * *', timezone: 'Asia/Shanghai' },
+      action: { kind: 'prompt', text: 'Did last night’s backup succeed?' },
+    };
+    // `propose_trigger` is handle-channel: a person's console session reaches it too (handoff
+    // §6.8 item 6), so the same caller exercises it. Lifting a hold is a workspace owner's: that
+    // one is called as an owner, so its 501 is not its 403.
+    const calls: readonly (readonly [string, Record<string, unknown>, Role?])[] = [
+      ['list_triggers', {}],
+      ['get_trigger', { triggerId }],
+      ['list_trigger_runs', { triggerId }],
+      ['preview_trigger_schedule', { schedule: definition.schedule }],
+      ['create_trigger', definition],
+      ['update_trigger', { triggerId, revision: 1, name: 'Renamed' }],
+      ['pause_trigger', { triggerId }],
+      ['resume_trigger', { triggerId }],
+      ['release_trigger_hold', { triggerId }, 'owner'],
+      ['delete_trigger', { triggerId }],
+      ['run_trigger_now', { triggerId }],
+      ['propose_trigger', definition],
+      ['confirm_trigger', { triggerId, revision: 1 }],
+      ['reject_trigger', { triggerId, revision: 1 }],
+    ];
+    expect(calls.map(([name]) => name).sort()).toEqual(
+      Object.keys(CONTRACT_ONLY_CAPABILITIES).sort(),
+    );
+    for (const [name, params, role = 'member'] of calls) {
+      await expect(
+        dispatchCapability({ pool: neverConnectPool }, humanCaller({ role }), name, params),
+        name,
+      ).rejects.toThrow(CapabilityNotImplementedError);
+    }
   });
 
   // The mechanism itself (`dispatch.ts`'s `if (!handler) throw new CapabilityNotImplementedError

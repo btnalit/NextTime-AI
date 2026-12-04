@@ -956,10 +956,12 @@ describe('AgentHostRuntime — startTurn happy path', () => {
     const claims = JSON.parse(Buffer.from(payloadSegment, 'base64url').toString('utf8')) as {
       scope: { capabilities: readonly string[] };
     };
-    // The only member-level propose_* is S11 GO5c's `propose_goal`: the entry agent proposes a
-    // goal for its person to confirm.
+    // The member-level propose_* are what the entry agent proposes for its person to confirm: a
+    // goal (S11 GO5c's `propose_goal`) and a scheduled task (C-006's `propose_trigger` — in the
+    // ceiling from its contract on, answering 501 until TR3c; no entry tool calls it before then).
     expect(claims.scope.capabilities.filter((name) => name.startsWith('propose_'))).toEqual([
       'propose_goal',
+      'propose_trigger',
     ]);
     expect(claims.scope.capabilities).toContain('get_object');
 

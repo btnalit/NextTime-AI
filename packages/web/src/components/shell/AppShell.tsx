@@ -182,8 +182,6 @@ export function AppShell({
   const sidebarProps = {
     active,
     pendingCount,
-    // The admin proposals are counted on 待我审批 now (batch 3), not on 能力目录.
-    adminProposalCount: null,
     wsStatus,
     workspaceName,
     role,
