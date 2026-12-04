@@ -1,7 +1,7 @@
 // Unit tests for scripts/pr-gate.mjs's checks, on fixtures (the command itself reads GitHub).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bringsOnly, checkProblems, countsFor, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
+import { baseMergeTester, bringsOnly, checkProblems, countsFor, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
@@ -9,6 +9,7 @@ const MAP = {
   seats: { kernel: '内核', credentials: '凭据', ux: 'UX' },
   stewardOnly: ['docs/STATUS.md'],
   delegableSeats: ['ux'],
+  labelSeats: { 'ratchet-raise': ['kernel'] },
   rules: [
     { name: 'redaction', risk: 'R3', seats: ['credentials', 'kernel'], paths: ['packages/kernel/src/redaction/**'] },
     { name: 'kernel', risk: 'R1', seats: ['kernel'], paths: ['packages/kernel/**'] },
@@ -236,4 +237,33 @@ test('gateSourceCheck: the gate run from a PR branch is the PR\'s own gate, not 
   assert.equal(drifted.ok, false);
   assert.match(drifted.detail, /scripts\/pr-gate\.mjs differ from main: run the gate from a checkout of the latest main/);
   assert.match(render([drifted]), /RESULT failed=gate-source$/);
+});
+
+test('mergeChecks: a label in labelSeats adds its seat, and the owner must give it', () => {
+  const lane = { pr: pr({ author_association: 'COLLABORATOR' }), runs: [...GREEN, run('web-e2e')], files: ['packages/web/src/a.tsx'] };
+  const ux = verdict('ux', undefined, 'pass', 'COLLABORATOR');
+  assert.deepEqual(failed(merge({ ...lane, comments: [ux] })), []);
+  // A label ever put on the PR (prLabels) asks for kernel here; the collaborator cannot give it.
+  const raised = merge({ ...lane, comments: [ux, verdict('kernel', undefined, 'pass', 'COLLABORATOR')], labels: ['ratchet-raise'] });
+  assert.deepEqual(failed(raised), ['reviews']);
+  assert.match(raised.find((c) => c.name === 'reviews').detail, /kernel: no verdict by the repository owner/);
+  assert.deepEqual(failed(merge({ ...lane, comments: [ux, verdict('kernel')], labels: ['ratchet-raise'] })), []);
+  // Without `labels`, the PR's current labels are read.
+  const current = { ...lane, pr: pr({ author_association: 'COLLABORATOR', labels: [{ name: 'ratchet-raise' }] }) };
+  assert.deepEqual(failed(merge({ ...current, comments: [ux] })), ['reviews']);
+});
+
+test('baseMergeTester: two parents, the second on the base, and only what it brought', () => {
+  const files = (...names) => ({ files: names.map((filename) => ({ filename })) });
+  const compare = (a, b) => {
+    if (a === 'main') return { ahead_by: b === 'main1' ? 0 : 2 };
+    if (b === 'm') return files('a.ts');
+    if (b === 'main1' || b === 'other1') return files('a.ts', 'b.ts');
+    return files('mine.ts');
+  };
+  const isBaseMerge = baseMergeTester(compare, 'main');
+  assert.equal(isBaseMerge({ sha: 'm', parents: ['p', 'main1'] }), true);
+  assert.equal(isBaseMerge({ sha: 'm', parents: ['p', 'other1'] }), false); // not on main
+  assert.equal(isBaseMerge({ sha: 'x', parents: ['p', 'main1'] }), false); // changed mine.ts
+  assert.equal(isBaseMerge({ sha: 'm', parents: ['p'] }), false);
 });
