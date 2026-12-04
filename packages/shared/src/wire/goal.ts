@@ -47,6 +47,7 @@ import {
   ObservationAbsenceCheckSchema,
   ObservationCheckSchema,
 } from '../predicate.js';
+import { FromTriggerWireSchema } from './trigger.js';
 
 /**
  * wire/goal (S11 GO5a; docs/wire-contract-conventions.md §5): the GoalRun as the `goal` capability
@@ -120,6 +121,9 @@ export const GoalRunWireSchema = z
     updatedAt: z.string(),
     confirmedAt: z.string().nullable(),
     endedAt: z.string().nullable(),
+    /** C-006 (TR1 contract): the scheduled task (Trigger) run that started this goal. Absent on a
+     *  goal a person or their agent proposed. Set from TR3 on. */
+    fromTrigger: FromTriggerWireSchema.optional(),
   })
   .strict();
 export type GoalRunWire = z.infer<typeof GoalRunWireSchema>;
