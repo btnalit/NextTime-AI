@@ -162,6 +162,8 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     // --- 空: 两样都还没有（访问的授权半边已并入这一页，不再是第三处独立空态）-------------------
     await goToByLabel(page, '系统与授权');
     await expect(page.getByTestId('systems-empty')).toBeVisible();
+    // Console redesign batch 5: the platform's instances are 系统与授权's 可启用 tab.
+    await page.getByRole('tab', { name: /^可启用/ }).click();
     await expect(availableRow).toBeVisible();
     await expect(enableButton).toBeVisible();
 
@@ -184,6 +186,7 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
 
     // --- 1. 系统与授权: 启用 ci-fixture-mcp 到本工作区 ----------------------------------------
     await goToByLabel(page, '系统与授权');
+    await page.getByRole('tab', { name: /^可启用/ }).click();
     await enableButton.click();
     const enableConfirm = page.getByTestId(`enable-gate-${GATE_ID}-confirm`);
     await expect(enableConfirm).toBeVisible({ timeout: 15_000 });
@@ -193,6 +196,8 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     await expect(availableRow.getByRole('link', { name: /已启用/ })).toBeVisible({
       timeout: 15_000,
     });
+    // The enabled system is one of 已接入's cards now.
+    await page.getByRole('tab', { name: /^已接入/ }).click();
     const gateCard = page.getByTestId('gatekeeper-card').filter({ hasText: GATE_DISPLAY_NAME });
     await expect(gateCard).toHaveCount(1, { timeout: 15_000 });
 
@@ -361,7 +366,10 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     // (V5) moved this chip onto the row itself (`gatekeeper-reachability`, driven straight by the
     // baseline `execution_readiness` gate's own `status`) — no drawer needed to see it.
     await goToByLabel(page, '系统与授权');
+    // Batch 5: the instance row is on 可启用, the gate's card on 已接入 (the page's default tab).
+    await page.getByRole('tab', { name: /^可启用/ }).click();
     await expect(availableRow.getByRole('link', { name: /已启用/ })).toBeVisible();
+    await page.getByRole('tab', { name: /^已接入/ }).click();
     const readyGateCard = page
       .getByTestId('gatekeeper-card')
       .filter({ hasText: GATE_DISPLAY_NAME });

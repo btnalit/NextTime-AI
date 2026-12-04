@@ -18,6 +18,7 @@ import { roleMayOpen } from './lib/route-access.js';
 import {
   type Route,
   hrefs,
+  isPackTab,
   navigate,
   readApprovalsTab,
   routeFromHash,
@@ -51,6 +52,9 @@ import type { WorkspaceSwitchFailure } from './session/useSessionMachine.js';
  * there so the next kit component that lands in a page (W1-A3 wires tooltip; more will follow)
  * gets its Radix code split from that page's own chunk instead of inflating it, per-page, forever.
  */
+const MemberAgentPage = lazy(() =>
+  import('./components/members/MemberAgentPage.js').then((m) => ({ default: m.MemberAgentPage })),
+);
 const AgentProfilePage = lazy(() =>
   import('./components/AgentProfilePage.js').then((m) => ({ default: m.AgentProfilePage })),
 );
@@ -62,6 +66,9 @@ const AuditPage = lazy(() =>
 );
 const CatalogPage = lazy(() =>
   import('./components/CatalogPage.js').then((m) => ({ default: m.CatalogPage })),
+);
+const PacksPage = lazy(() =>
+  import('./components/catalog/PacksPage.js').then((m) => ({ default: m.PacksPage })),
 );
 const EvaluationPage = lazy(() =>
   import('./components/evaluation/EvaluationPage.js').then((m) => ({ default: m.EvaluationPage })),
@@ -450,6 +457,10 @@ export function Routed({
         />
       );
       break;
+    // Batch 5 (refactor plan §4.2): an owner's view of another member's agent.
+    case 'memberAgent':
+      page = <MemberAgentPage http={session.http} principalId={route.principalId} />;
+      break;
     // Console redesign P2: 访问 and 系统接入 merged into one page (`components/systems/
     // SystemsPage.tsx`, docs/console-redesign-plan-2026-09-25.md §4) — `#/govern/access` keeps
     // working (a bookmark, or `hrefs.access()`'s own callers) by rendering the same page; only
@@ -474,18 +485,38 @@ export function Routed({
         />
       );
       break;
-    case 'catalog':
-      page = (
-        <CatalogPage
-          http={session.http}
-          tab={route.tab}
-          onTabChange={(tab) => navigate(hrefs.catalog(tab))}
-          itemId={route.itemId}
-          onSelectItem={(id) => navigate(hrefs.catalog(route.tab, id ?? undefined))}
-          platformAdmin={session.user?.platformRole === 'admin'}
-        />
-      );
+    case 'catalog': {
+      // Batch 4b (refactor plan §4.2): every `#/govern/catalog/<tab>` still opens — the four kinds
+      // of definition on 能力目录, 能力包 and 安装历史 on 能力包, and an old 管理员提案 link in
+      // 审批中心, where the proposals are now.
+      const { tab, itemId } = route;
+      if (tab === 'proposals') {
+        // `replace`, not a navigation: back skips the old address instead of bouncing on it.
+        page = <ReplaceHash to={hrefs.approvalsTab('proposals', itemId)} />;
+      } else if (isPackTab(tab)) {
+        page = (
+          <PacksPage
+            http={session.http}
+            tab={tab}
+            onTabChange={(next) => navigate(hrefs.catalog(next))}
+            itemId={itemId}
+            onSelectItem={(id) => navigate(hrefs.catalog(tab, id ?? undefined))}
+            platformAdmin={session.user?.platformRole === 'admin'}
+          />
+        );
+      } else {
+        page = (
+          <CatalogPage
+            http={session.http}
+            tab={tab}
+            onTabChange={(next) => navigate(hrefs.catalog(next))}
+            itemId={itemId}
+            onSelectItem={(id) => navigate(hrefs.catalog(tab, id ?? undefined))}
+          />
+        );
+      }
       break;
+    }
     case 'evaluation':
       page = (
         <EvaluationPage
@@ -635,6 +666,15 @@ export function Routed({
   );
 }
 
+/** Batch 4b: an address whose page moved — swapped for the new one in place (`location.replace`,
+ *  so Back does not return to the old address and bounce here again). */
+function ReplaceHash({ to }: { readonly to: string }) {
+  useEffect(() => {
+    window.location.replace(to);
+  }, [to]);
+  return null;
+}
+
 /**
  * True when the current hash names no deliberate destination: empty (a fresh load), a bare `#`/
  * `#/`, a stale `#/login`, or anything unknown that `routeFromHash` had to fall back to the
@@ -650,7 +690,6 @@ export function isDefaultLanding(hash: string): boolean {
   return routeFromHash(hash).kind === 'today' && path !== hrefs.today();
 }
 
-/** True for every `#/platform/*` route kind — used by `Routed`'s platform-only redirect. */
 /** 设置's groups that need no workspace (batch 2): a platform-only admin opens them too. 我的智能体
  *  and 连接 are a workspace's. */
 const SETTINGS_WITHOUT_WORKSPACE: ReadonlySet<Route['kind']> = new Set<Route['kind']>([
@@ -659,6 +698,7 @@ const SETTINGS_WITHOUT_WORKSPACE: ReadonlySet<Route['kind']> = new Set<Route['ki
   'security',
 ]);
 
+/** True for every `#/platform/*` route kind — used by `Routed`'s platform-only redirect. */
 export function isPlatformRoute(kind: Route['kind']): boolean {
   return (
     kind === 'platformOverview' ||

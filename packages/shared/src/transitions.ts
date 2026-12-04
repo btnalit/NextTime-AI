@@ -13,6 +13,8 @@ import type {
   PublishableStatus,
   StepRunStatus,
   TaskStatus,
+  TriggerRevisionStatus,
+  TriggerStatus,
   TurnStatus,
   WorkerRunStatus,
 } from './enums.js';
@@ -653,6 +655,89 @@ export const ADMIN_PROPOSAL_SEGMENT_TRANSITIONS: TransitionTable<
   edges: ADMIN_PROPOSAL_SEGMENT_EDGES,
 };
 
+// ---------------------------------------------------------------------------------------------
+// Trigger (C-006, TR2; docs/console-backend-followup-design-2026-12-03.md §5.6): a scheduled task.
+// A person's is created `active`; an entry agent's proposal starts `proposed` and its person
+// confirms or discards it (TR3c). `ended` (a one-time Trigger that ran, or one past its end) never
+// fires again and may only be deleted; `deleted` and `discarded` are final. Who may make each
+// move — and that making one active is only ever its creator's (I-T1) — is the kernel's
+// (`application/trigger`); the database enforces the edges themselves (migrations/goal/0021
+// `triggers_guard`; a test compares the two edge sets pair by pair).
+// ---------------------------------------------------------------------------------------------
+
+export const TRIGGER_EVENT_VALUES = [
+  'confirm',
+  'discard',
+  'pause',
+  'resume',
+  'end',
+  'delete',
+] as const;
+export type TriggerEvent = (typeof TRIGGER_EVENT_VALUES)[number];
+
+/**
+ * What happened to a Trigger: an event of the table below, or a change that is not a transition —
+ * a person created it (`create`, `active` at once), an entry agent proposed it (`propose`, TR3c),
+ * a new revision took effect (`revise`), a workspace owner placed or lifted a hold on it (`hold` /
+ * `release_hold`, as a goal's). The audit action names it (`trigger.<change>`).
+ */
+export const TRIGGER_CHANGE_VALUES = [
+  ...TRIGGER_EVENT_VALUES,
+  'create',
+  'propose',
+  'revise',
+  'hold',
+  'release_hold',
+] as const;
+export type TriggerChange = (typeof TRIGGER_CHANGE_VALUES)[number];
+
+export const TRIGGER_EDGES: readonly StateTransition<TriggerStatus, TriggerEvent>[] = [
+  // Its person confirms an entry agent's proposal, or turns it down (or it expires).
+  { from: 'proposed', event: 'confirm', to: 'active' },
+  { from: 'proposed', event: 'discard', to: 'discarded' },
+  // Paused by its creator, a workspace owner or the platform; resumed only by its creator.
+  { from: 'active', event: 'pause', to: 'paused' },
+  { from: 'paused', event: 'resume', to: 'active' },
+  // No time left: a one-time Trigger that ran, or one past its end (the scheduler's, TR3). A paused
+  // one with no time left stays paused: resuming it is refused until its schedule is changed.
+  { from: 'active', event: 'end', to: 'ended' },
+  // A tombstone: its runs, its goals and their audit stay; lists leave it out unless asked.
+  { from: 'active', event: 'delete', to: 'deleted' },
+  { from: 'paused', event: 'delete', to: 'deleted' },
+  { from: 'ended', event: 'delete', to: 'deleted' },
+];
+
+export const TRIGGER_TRANSITIONS: TransitionTable<TriggerStatus, TriggerEvent> = {
+  machine: 'Trigger',
+  edges: TRIGGER_EDGES,
+};
+
+// ---------------------------------------------------------------------------------------------
+// TriggerRevision (C-006, TR2, §5.3): a person's revision is `confirmed` as it is written; an entry
+// agent's waits (`proposed`) until its person confirms or rejects it, or it expires (TR3c). Content
+// never changes (migrations/goal/0021 `trigger_revisions_guard`).
+// ---------------------------------------------------------------------------------------------
+
+export const TRIGGER_REVISION_EVENT_VALUES = ['confirm', 'reject', 'expire'] as const;
+export type TriggerRevisionEvent = (typeof TRIGGER_REVISION_EVENT_VALUES)[number];
+
+export const TRIGGER_REVISION_EDGES: readonly StateTransition<
+  TriggerRevisionStatus,
+  TriggerRevisionEvent
+>[] = [
+  { from: 'proposed', event: 'confirm', to: 'confirmed' },
+  { from: 'proposed', event: 'reject', to: 'rejected' },
+  { from: 'proposed', event: 'expire', to: 'expired' },
+];
+
+export const TRIGGER_REVISION_TRANSITIONS: TransitionTable<
+  TriggerRevisionStatus,
+  TriggerRevisionEvent
+> = {
+  machine: 'TriggerRevision',
+  edges: TRIGGER_REVISION_EDGES,
+};
+
 /** Every transition table, for generic iteration (e.g. exhaustive tests, doc generation). */
 export const ALL_TRANSITION_TABLES = [
   FACT_LIFECYCLE_TRANSITIONS,
@@ -672,4 +757,6 @@ export const ALL_TRANSITION_TABLES = [
   STEP_RUN_TRANSITIONS,
   CHANGE_SEGMENT_TRANSITIONS,
   ADMIN_PROPOSAL_SEGMENT_TRANSITIONS,
+  TRIGGER_TRANSITIONS,
+  TRIGGER_REVISION_TRANSITIONS,
 ] as const;

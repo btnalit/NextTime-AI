@@ -21,7 +21,8 @@
  *
  * The only stylesheet allowed to carry colour and px font-size literals — `scripts/guards/
  * css-tokens.mjs` (`pnpm ci:guards`) rejects them anywhere else under `styles/`. */
-:root {
+:root,
+[data-theme="light"] {
   color-scheme: light;
 
   /* Design system v3 (2026-09-27, `design-system/nexttime-ai-console/MASTER.md`). The maintainer
@@ -208,9 +209,16 @@
 }
 
 /* Dark: same names, same contrast intent (each general text token ≥ 4.5:1 on --bg / --surface-1/2/3
- * / --accent-soft / every semantic -soft; each semantic ≥ 4.5:1 on its own -soft). */
+ * / --accent-soft / every semantic -soft; each semantic ≥ 4.5:1 on its own -soft).
+ *
+ * Decision D6 (console batch 6): the reader can pin a theme in 设置 · 外观 (`lib/theme.ts`), which
+ * sets `data-theme` on <html>. No attribute follows the system — this media block, unless the
+ * reader pinned light; `[data-theme="dark"]` below pins dark whatever the system says. The two dark
+ * blocks must stay identical (CSS cannot share one declaration block between a media query and a
+ * selector); `tokens-contrast.test.ts` fails if they drift. Both selectors also work on any element,
+ * not only <html>: the 外观 page's previews render each theme with the real tokens that way. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     color-scheme: dark;
 
     /* Design system v3: a deep neutral with a hint of blue, not black; off-white text, not #fff. */
@@ -289,4 +297,85 @@
       radial-gradient(ellipse at 100% 0%, rgba(156, 59, 255, 0.07) 0%, transparent 50%),
       radial-gradient(ellipse at 100% 100%, rgba(0, 199, 255, 0.05) 0%, transparent 50%);
   }
+}
+
+/* Decision D6: the reader pinned dark (`lib/theme.ts`). Identical to the media block above. */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Design system v3: a deep neutral with a hint of blue, not black; off-white text, not #fff. */
+  --bg: #0f1018;
+  --surface-1: #161823;
+  --surface-2: #1b1d29;
+  --surface-3: #20222c;
+  --border: #292a34;
+  --border-strong: #3a3c48;
+  /* Same five hues, stepped for the dark surface (validated against #161823: CVD ΔE ≥ 9.4,
+   * normal-vision ≥ 15.8, each ≥ 3:1) — selected, not an automatic flip. */
+  --chart-1: #6f86ff;
+  --chart-2: #e07526;
+  --chart-3: #16a2b3;
+  --chart-4: #a385f5;
+  --chart-5: #e46aa5;
+
+  --text: #dcdfe8;
+  --text-2: #aab0c0;
+  --text-3: #98a1b5;
+  --text-on-accent: #0f1018;
+
+  --accent: #8aa2ff;
+  --accent-hover: #a3b6ff;
+  --accent-soft: rgba(77, 113, 239, 0.18);
+
+  /* The pill and the primary button keep a saturated fill with a white label in dark too
+   * (4.79:1 / 5.19:1 / 5.62:1) — a pale fill with dark text read washed-out. */
+  --primary: #4466ee;
+  --primary-hover: #3f60e8;
+  --primary-press: #3858e0;
+  --text-on-primary: #ffffff;
+  --gradient-primary: linear-gradient(135deg, #4466ee 0%, #6a4ff0 100%);
+  --gradient-primary-hover: linear-gradient(135deg, #3f60e8 0%, #6139e8 100%);
+  --gradient-primary-press: linear-gradient(135deg, #3858e0 0%, #5436e0 100%);
+  --gradient-text: linear-gradient(135deg, #8aa2ff 0%, #b197fc 100%);
+  --highlight-inset: rgba(255, 255, 255, 0.14);
+  --grid-dot: rgba(255, 255, 255, 0.05);
+  --surface-glass: rgba(22, 24, 35, 0.72);
+  --selection: rgba(138, 162, 255, 0.28);
+
+  --ok: #4fc38a;
+  --ok-soft: rgba(79, 195, 138, 0.16);
+  --warn: #e5b454;
+  --warn-soft: rgba(229, 180, 84, 0.18);
+  --danger: #f0716a;
+  --danger-soft: rgba(240, 113, 106, 0.18);
+  --info: #8aa2ff;
+  --info-soft: rgba(77, 113, 239, 0.18);
+  --observe: #5ec8bf;
+  --observe-soft: rgba(94, 200, 191, 0.16);
+  --muted: #8b94a5;
+  --muted-soft: rgba(139, 148, 165, 0.16);
+
+  /* Decorative multi-hue (P3-6, V10) — dark: lighter icon colours, translucent soft tiles (every
+   * dark `-soft` chip/tile background in this file is `rgba()` over whatever surface it sits on;
+   * see tokens-contrast.test.ts's own doc comment for why `--surface-1` is the composite base). */
+  --deco-blue: #86a2ff;
+  --deco-blue-soft: rgba(77, 113, 239, 0.2);
+  --deco-violet: #b49aff;
+  --deco-violet-soft: rgba(126, 78, 239, 0.2);
+  --deco-pink: #f0a0c8;
+  --deco-pink-soft: rgba(214, 74, 142, 0.2);
+  --deco-cyan: #6fd6e0;
+  --deco-cyan-soft: rgba(14, 147, 166, 0.22);
+  --deco-indigo: #a29bff;
+  --deco-indigo-soft: rgba(91, 82, 224, 0.22);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.25);
+  --shadow-raised: 0 2px 4px rgba(0, 0, 0, 0.3), 0 8px 20px rgba(0, 0, 0, 0.35);
+  --shadow-1: 0 4px 12px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.45);
+  --shadow-primary: 0 2px 4px rgba(68, 102, 238, 0.25), 0 6px 18px rgba(68, 102, 238, 0.35);
+  --ring: 0 0 0 3px rgba(138, 162, 255, 0.35);
+  --overlay: rgba(4, 5, 10, 0.65);
+  --bg-ambient: radial-gradient(ellipse at 0% 0%, rgba(68, 102, 238, 0.1) 0%, transparent 50%),
+    radial-gradient(ellipse at 100% 0%, rgba(156, 59, 255, 0.07) 0%, transparent 50%),
+    radial-gradient(ellipse at 100% 100%, rgba(0, 199, 255, 0.05) 0%, transparent 50%);
 }

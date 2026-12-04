@@ -183,7 +183,28 @@ export const SURFACES: readonly Surface[] = [
     role: 'owner',
     ready: (page) => heading(page, '系统与授权'), // components/systems/SystemsPage.tsx
   },
-  // CatalogPage.tsx renders the same "能力目录 Catalog" heading for all seven tabs — only the tab
+  // Console batch 5: 系统与授权 split into page tabs (已接入 · 可启用 · 连接申请); the default tab
+  // is the `systems` surface above, the other two are addressable with `?tab=`.
+  {
+    id: 'systems-available',
+    labelZh: '系统与授权 · 可启用',
+    hash: '#/govern/systems?tab=available',
+    role: 'owner',
+    // components/AvailableGateInstancesSection.tsx — the table, or one of its empty states.
+    ready: (page) =>
+      page
+        .getByTestId('available-gates-table')
+        .or(page.getByTestId('available-gates-empty'))
+        .first(),
+  },
+  {
+    id: 'systems-requests',
+    labelZh: '系统与授权 · 连接申请',
+    hash: '#/govern/systems?tab=requests',
+    role: 'owner',
+    ready: (page) => page.getByTestId('requests-list').or(page.getByTestId('requests-empty')),
+  },
+  // CatalogPage.tsx renders the same "能力目录 Catalog" heading for its four tabs — only the tab
   // body under it changes (Tabs component, `#/govern/catalog/<tab>`).
   {
     id: 'catalog-operations',
@@ -213,30 +234,32 @@ export const SURFACES: readonly Surface[] = [
     role: 'owner',
     ready: (page) => heading(page, '能力目录'),
   },
+  // Console redesign batch 4b (refactor plan §4.2): 能力包 is its own page — the two tabs keep their
+  // `#/govern/catalog/<tab>` addresses (`routes.tsx`) — and the admin proposals are 审批中心's.
   {
     // S11 P1-C: the capability packs (it replaced the 模块 tab, `catalog-modules`).
-    id: 'catalog-packs',
-    labelZh: '能力目录 · 能力包',
+    id: 'packs',
+    labelZh: '能力包 · 可安装',
     hash: '#/govern/catalog/packs',
     role: 'owner',
-    ready: (page) => heading(page, '能力目录'),
+    ready: (page) => heading(page, '能力包'), // catalog/PacksPage.tsx
+  },
+  {
+    // S11 P1-B: the install records (the workspace's default packs, installed by the platform).
+    id: 'packs-changes',
+    labelZh: '能力包 · 安装历史',
+    hash: '#/govern/catalog/changes',
+    role: 'owner',
+    ready: (page) => heading(page, '能力包'),
   },
   {
     // S11 AA4a: the admin proposals addressed to this workspace (owners only; none in CI, so the
     // empty state).
-    id: 'catalog-proposals',
-    labelZh: '能力目录 · 管理员提案',
-    hash: '#/govern/catalog/proposals',
+    id: 'approvals-proposals',
+    labelZh: '待我审批 · 管理员提案',
+    hash: '#/work/approvals?tab=proposals',
     role: 'owner',
     ready: (page) => page.getByTestId('catalog-proposals-empty'),
-  },
-  {
-    // S11 P1-B: the install records (the workspace's default packs, installed by the platform).
-    id: 'catalog-changes',
-    labelZh: '能力目录 · 安装历史',
-    hash: '#/govern/catalog/changes',
-    role: 'owner',
-    ready: (page) => heading(page, '能力目录'),
   },
   {
     // S10 E3-1a: 评测 — the evaluation suites (none in CI: nothing seeds one).

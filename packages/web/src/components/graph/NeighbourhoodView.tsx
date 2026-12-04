@@ -206,12 +206,12 @@ export function NeighbourhoodView({
         {t(
           <>
             环上最多 {RING_MAX} 个邻居。每个邻居标出它与中心之间各事实里最差的新鲜度：✓ 新鲜，!
-            陈旧（虚线），× 冲突（粗线），空心为无观测或已失效。
+            陈旧（点线），× 冲突（粗线），空心为无观测或已失效（虚线）。
           </>,
           <>
             At most {RING_MAX} on the ring. Each neighbour shows the worst freshness among the Facts
             joining it to the centre: ✓ fresh, ! aging (dotted), × conflict (heavy), hollow for no
-            observation or invalidated.
+            observation or invalidated (dashed).
           </>,
         )}
       </figcaption>

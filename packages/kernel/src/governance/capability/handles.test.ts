@@ -1116,6 +1116,15 @@ describe('ADMIN_AGENT_CEILING_CAPABILITIES (S11 AA1, AA3a, AA3b, AA4c, AA5a, AA5
     );
   });
 
+  it('keeps the proposals that start a person’s standing work off the Worker ceiling (GO5c, C-006)', () => {
+    // An unattended run must not set up runs of its own: a goal and a scheduled task are proposed
+    // by the entry agent, for its person to confirm — never by a Worker.
+    for (const name of ['propose_goal', 'propose_trigger']) {
+      expect(ENTRY_CEILING_CAPABILITIES, name).toContain(name);
+      expect(WORKER_CEILING_CAPABILITIES, name).not.toContain(name);
+    }
+  });
+
   it('holds every capability only an admin agent calls, and no other ceiling holds one (S11 AA2)', () => {
     const agentOnly = CAPABILITY_REGISTRY.filter((capability) => capability.adminAgentOnly).map(
       (capability) => capability.name,

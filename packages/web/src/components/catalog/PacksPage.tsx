@@ -1,0 +1,74 @@
+import type { CapabilityCaller } from '../../lib/clients.js';
+import { useT } from '../../lib/i18n.js';
+import { breadcrumbFor } from '../../lib/nav.js';
+import type { PackTab } from '../../lib/router.js';
+import { PageHeader } from '../kit/page-header.js';
+import { Tabs } from '../kit/tabs.js';
+import { ChangesTab } from './ChangesTab.js';
+import { PacksTab } from './PacksTab.js';
+
+export interface PacksPageProps {
+  readonly http: CapabilityCaller;
+  readonly tab: PackTab;
+  readonly onTabChange: (tab: PackTab) => void;
+  /** 可安装: a pack's name. 安装历史: an install record's id. */
+  readonly itemId?: string;
+  readonly onSelectItem: (itemId: string | null) => void;
+  /** `session.user?.platformRole === 'admin'` (可安装's link to 平台 · 集成). */
+  readonly platformAdmin?: boolean;
+}
+
+/**
+ * components/catalog/PacksPage: 能力包 (console redesign batch 4b, refactor plan §4.2) — the packs
+ * this deployment ships (可安装, `PacksTab`) and every install, upgrade and roll-back of one in
+ * this workspace (安装历史, `ChangesTab`). They were two of 能力目录's seven tabs; a pack is how
+ * definitions are distributed, not a definition, so it is its own nav item now. The addresses
+ * stay `#/govern/catalog/packs[/<name>]` and `#/govern/catalog/changes[/<id>]`, and both tabs are
+ * the components they were, unchanged.
+ */
+export function PacksPage({
+  http,
+  tab,
+  onTabChange,
+  itemId,
+  onSelectItem,
+  platformAdmin = false,
+}: PacksPageProps) {
+  const t = useT();
+  return (
+    <div className="page">
+      <PageHeader
+        breadcrumb={breadcrumbFor('packs', t)}
+        title={t('能力包', 'Packs')}
+        description={t(
+          '安装和升级能力包，查看每一次安装改动了什么，需要时整条撤销。',
+          'Install and upgrade packs, see what each install changed, and roll one back when you need to.',
+        )}
+      />
+      <Tabs<PackTab>
+        variant="page"
+        ariaLabel={t('能力包', 'Packs')}
+        value={tab}
+        onChange={onTabChange}
+        options={[
+          { value: 'packs', label: t('可安装', 'Available'), testId: 'packs-tab-packs' },
+          {
+            value: 'changes',
+            label: t('安装历史', 'Install history'),
+            testId: 'packs-tab-changes',
+          },
+        ]}
+      />
+      {tab === 'packs' ? (
+        <PacksTab
+          http={http}
+          itemId={itemId}
+          onSelectItem={onSelectItem}
+          platformAdmin={platformAdmin}
+        />
+      ) : (
+        <ChangesTab http={http} itemId={itemId} onSelectItem={onSelectItem} />
+      )}
+    </div>
+  );
+}

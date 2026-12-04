@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   type Route,
   hrefs,
+  isPackTab,
+  readApprovalsTab,
   readCompleteConnectionRequest,
   readConnectorPresetLink,
   readCreateWorkspacePreset,
@@ -38,6 +40,11 @@ describe('routeFromHash', () => {
     expect(routeFromHash('#/me/account')).toEqual({ kind: 'account' });
     expect(routeFromHash('#/govern/members')).toEqual({ kind: 'members' });
     expect(routeFromHash('#/govern/members/p-1')).toEqual({ kind: 'members', principalId: 'p-1' });
+    // Batch 5: a member's agent, opened from that member.
+    expect(routeFromHash('#/govern/members/p-1/agent')).toEqual({
+      kind: 'memberAgent',
+      principalId: 'p-1',
+    });
     expect(routeFromHash('#/govern/access')).toEqual({ kind: 'access' });
     expect(routeFromHash('#/govern/systems')).toEqual({ kind: 'systems' });
     expect(routeFromHash('#/govern/systems/gk-1')).toEqual({
@@ -239,6 +246,36 @@ describe('admin agent links (S11 AA4c-3)', () => {
   });
 });
 
+describe('catalog addresses after batch 4b (refactor plan §4.2)', () => {
+  it('能力包 and 安装历史 keep their addresses; only they are 能力包’s tabs', () => {
+    expect(routeFromHash('#/govern/catalog/packs/ops-base')).toEqual({
+      kind: 'catalog',
+      tab: 'packs',
+      itemId: 'ops-base',
+    });
+    expect(routeFromHash('#/govern/catalog/changes')).toEqual({ kind: 'catalog', tab: 'changes' });
+    expect(isPackTab('packs')).toBe(true);
+    expect(isPackTab('changes')).toBe(true);
+    for (const tab of ['operations', 'workers', 'skills', 'procedures', 'proposals'] as const) {
+      expect(isPackTab(tab)).toBe(false);
+    }
+  });
+
+  it('an old 管理员提案 address still parses, and 审批中心’s address names the same proposal', () => {
+    const old = routeFromHash('#/govern/catalog/proposals/seg%2F1');
+    expect(old).toEqual({ kind: 'catalog', tab: 'proposals', itemId: 'seg/1' });
+    if (old.kind !== 'catalog') throw new Error('unreachable');
+    expect(readApprovalsTab(hrefs.approvalsTab('proposals', old.itemId))).toEqual({
+      tab: 'proposals',
+      itemId: 'seg/1',
+    });
+    expect(readApprovalsTab(hrefs.approvalsTab('proposals'))).toEqual({
+      tab: 'proposals',
+      itemId: null,
+    });
+  });
+});
+
 describe('sectionOf', () => {
   it('collapses route variants onto their one Sidebar nav item', () => {
     expect(sectionOf({ kind: 'chat', chatId: 'c-1' })).toBe('chats');
@@ -246,6 +283,11 @@ describe('sectionOf', () => {
     expect(sectionOf({ kind: 'approvals', actionRequestId: 'ar-1' })).toBe('approvals');
     expect(sectionOf({ kind: 'systems', gatekeeperId: 'gk-1' })).toBe('systems');
     expect(sectionOf({ kind: 'catalog', tab: 'skills' })).toBe('catalog');
+    expect(sectionOf({ kind: 'memberAgent', principalId: 'p-1' })).toBe('members');
+    // Batch 4b: 能力包 is its own nav item, and the admin proposals are 审批中心's.
+    expect(sectionOf({ kind: 'catalog', tab: 'packs' })).toBe('packs');
+    expect(sectionOf({ kind: 'catalog', tab: 'changes', itemId: 'seg-1' })).toBe('packs');
+    expect(sectionOf({ kind: 'catalog', tab: 'proposals', itemId: 'seg-1' })).toBe('approvals');
     expect(sectionOf({ kind: 'login' })).toBe('today');
     expect(sectionOf({ kind: 'today' })).toBe('today');
     expect(sectionOf({ kind: 'platformOverview' })).toBe('platformOverview');
@@ -272,6 +314,7 @@ describe('hrefs', () => {
       { kind: 'security' },
       { kind: 'members' },
       { kind: 'members', principalId: 'p 1/x' },
+      { kind: 'memberAgent', principalId: 'p 1/x' },
       { kind: 'access' },
       { kind: 'systems' },
       { kind: 'systems', gatekeeperId: 'gk-1' },
@@ -338,6 +381,8 @@ function hrefFor(route: Route): string {
       return hrefs.security();
     case 'members':
       return hrefs.members(route.principalId);
+    case 'memberAgent':
+      return hrefs.memberAgent(route.principalId);
     case 'access':
       return hrefs.access();
     case 'systems':

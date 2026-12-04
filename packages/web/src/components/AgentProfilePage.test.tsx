@@ -713,82 +713,28 @@ describe('AgentProfilePage', () => {
     expect(saveButton.disabled).toBe(true);
   });
 
-  it('a non-owner gets no principal picker: only the owner may read another member’s agent', async () => {
-    const http = scriptedHttp({
-      get_workspace: () => ({
-        id: 'ws-1',
-        name: 'Acme',
-        createdAt: '2026-01-01T00:00:00Z',
-        principalCount: 2,
-        gatekeeperCount: 0,
-        caller: { id: 'p-2', role: 'operator', displayName: 'Bob', kind: 'human' },
-      }),
-      list_principals: () => ({ items: [] }),
-      get_agent_profile: () => profile({ principalId: 'p-2' }),
-    });
-    renderPage(http);
-    await screen.findByTestId('agent-profile-form');
-    expect(screen.queryByLabelText(/查看\/编辑/)).toBeNull();
-  });
-
-  it('an owner sees a principal picker and can switch to another principal’s profile', async () => {
-    const http = scriptedHttp({
-      get_workspace: () => ({
-        id: 'ws-1',
-        name: 'Acme',
-        createdAt: '2026-01-01T00:00:00Z',
-        principalCount: 2,
-        gatekeeperCount: 0,
-        caller: { id: 'p-1', role: 'owner', displayName: 'Alice', kind: 'human' },
-      }),
-      list_principals: () => ({
-        items: [
-          {
-            id: 'p-1',
-            kind: 'human',
-            role: 'owner',
-            displayName: 'Alice',
-            createdAt: '',
-            hasApiKey: true,
-          },
-          {
-            id: 'p-2',
-            kind: 'human',
-            role: 'member',
-            displayName: 'Bob',
-            createdAt: '',
-            hasApiKey: true,
-          },
-        ],
-      }),
-      get_agent_profile: (params) => {
-        const principalId = (params as { principalId?: string } | undefined)?.principalId;
-        return profile({ principalId: principalId ?? 'p-1' });
-      },
-    });
-    renderPage(http);
-    const select = await screen.findByLabelText(/查看\/编辑/);
-    fireEvent.change(select, { target: { value: 'p-2' } });
-
-    await waitFor(() =>
+  it('batch 5: 我的智能体 is the reader’s own agent — no member picker, no roster read, even for an owner', async () => {
+    for (const role of ['operator', 'owner'] as const) {
+      const http = scriptedHttp({
+        get_workspace: () => ({
+          ...WORKSPACE,
+          caller: { id: 'p-1', role, displayName: 'Alice', kind: 'human' },
+        }),
+        get_agent_profile: () => profile(),
+      });
+      const view = renderPage(http);
+      await screen.findByTestId('agent-profile-form');
+      expect(screen.queryByLabelText(/查看\/编辑/)).toBeNull();
+      expect(http.calls.some((c) => c.name === 'list_principals')).toBe(false);
+      // Only the reader's own profile is read: no `principalId`.
       expect(
-        http.calls.some(
-          (c) =>
-            c.name === 'get_agent_profile' &&
-            (c.params as { principalId?: string })?.principalId === 'p-2',
-        ),
-      ).toBe(true),
-    );
-    // #1394 review P3-2: another member's agent is read with its gates' health too (legacy 816:
-    // beside the form's own read).
-    const p2Reads = http.calls
-      .filter(
-        (c) =>
-          c.name === 'get_agent_profile' &&
-          (c.params as { principalId?: string })?.principalId === 'p-2',
-      )
-      .map((c) => c.params);
-    expect(p2Reads).toContainEqual({ principalId: 'p-2' });
-    expect(p2Reads).toContainEqual({ principalId: 'p-2', includeGateHealth: true });
+        http.calls
+          .filter((c) => c.name === 'get_agent_profile')
+          .every(
+            (c) => (c.params as { principalId?: string } | undefined)?.principalId === undefined,
+          ),
+      ).toBe(true);
+      view.unmount();
+    }
   });
 });

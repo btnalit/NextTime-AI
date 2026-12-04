@@ -3,10 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- S6-A0 §5.9: light is the default theme, dark follows the OS (styles/tokens.css); declaring
-         both here lets the browser paint form controls and scrollbars in the right scheme before
-         the stylesheet arrives. -->
+    <!-- S6-A0 §5.9: light is the default theme, dark follows the OS unless the reader pinned one
+         (D6, styles/tokens.css); declaring both here lets the browser paint form controls and
+         scrollbars in the right scheme before the stylesheet arrives. -->
     <meta name="color-scheme" content="light dark" />
+    <!-- Decision D6: a theme the reader pinned in 设置 · 外观 is applied before the first paint. A
+         classic blocking script on purpose (it must run before <body> renders); same-origin
+         because the CSP allows no inline script. -->
+    <script src="/theme-boot.js"></script>
     <title>NextTime AI</title>
   </head>
   <body>

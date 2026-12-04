@@ -31,7 +31,7 @@ import { Textarea } from '../../kit/textarea.js';
  * the proposal's source name (`export_admin_proposal_pack`, docs/runbooks/operations.md §14.11) —
  * downloaded as one `.tar` a maintainer unpacks into the host's `config/packs/` (§14.10). Then
  * the workspace it was applied to has that pack up to date, and any other installs it from
- * Catalog · Packs.
+ * Packs.
  *
  * Exporting writes nothing, so there is no confirmation tier: the dialog asks for what workspace
  * owners read before installing (`summary`, started from the proposal's title; `notes`, started
@@ -221,8 +221,8 @@ function ExportPackDialog({
           <DialogTitle>{t('导出成能力包', 'Export as a pack')}</DialogTitle>
           <DialogDescription>
             {t(
-              `把这个部分应用的本体、Skill 和 Worker 导出成能力包「${proposal.sourceName}」的版本 1。放进主机的附加能力包目录后，它应用过的工作区里这个包就是「已是最新」，别的工作区可以在「能力目录 · 能力包」里安装。导出不改动任何东西。`,
-              `Exports the ontology, Skills and Workers this part applied as version 1 of the pack “${proposal.sourceName}”. Once it is in the host’s extra packs directory, the workspace it was applied to has the pack up to date, and any other workspace can install it under Catalog · Packs. Exporting changes nothing.`,
+              `把这个部分应用的本体、Skill 和 Worker 导出成能力包「${proposal.sourceName}」的版本 1。放进主机的附加能力包目录后，它应用过的工作区里这个包就是「已是最新」，别的工作区可以在「能力包」里安装。导出不改动任何东西。`,
+              `Exports the ontology, Skills and Workers this part applied as version 1 of the pack “${proposal.sourceName}”. Once it is in the host’s extra packs directory, the workspace it was applied to has the pack up to date, and any other workspace can install it under Packs. Exporting changes nothing.`,
             )}
           </DialogDescription>
         </DialogHeader>

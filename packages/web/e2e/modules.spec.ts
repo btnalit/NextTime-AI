@@ -8,13 +8,14 @@ import { type Page, expect, test } from './lib/test.js';
  * checked-in `ops-assets` module, an administrator creates a second workspace (owned by
  * themselves — this file needs no separate owner login, unlike `workspaces.spec.ts`'s P-A2
  * delegation flow, which this one does not re-test), and installs `ops-assets` into it from the
- * workspace's own 能力目录 (S11 P1-C: the 能力包 tab, which replaced the 模块 tab — a module is a
- * pack with one ontology part): not installed → v2 (the pack's latest version, reviewed in the
- * install confirm first — `install_pack` always targets the latest directly, never v1 first); the
- * platform 模块 page's own "installed in n workspaces" count reflects it afterward. S11 P1-B: the
- * part's 查看安装记录 link then opens the install record in 安装历史, whose 撤销 rolls the install
- * back (preview inside the confirm first) and the pack reads 未安装 again. S11 P1-E: the install
- * verifies itself as it finishes, so the record reads 已核验 by then.
+ * workspace's own 能力包 page (S11 P1-C: it replaced the 模块 tab — a module is a pack with one
+ * ontology part; its own nav item since console redesign batch 4b): not installed → v2 (the
+ * pack's latest version, reviewed in the install confirm first — `install_pack` always targets the
+ * latest directly, never v1 first); the platform 模块 page's own "installed in n workspaces" count
+ * reflects it afterward. S11 P1-B: the part's 查看安装记录 link then opens the install record in
+ * 能力包's 安装历史 tab, whose 撤销 rolls the install back (preview inside the confirm first) and
+ * the pack reads 未安装 again. S11 P1-E: the install verifies itself as it finishes, so the record
+ * reads 已核验 by then.
  *
  * Both scenarios run as **one** `test()` (not split further): Playwright gives every `test()` a
  * fresh browser context (no persisted cookies, no persisted `session.memberships` client state)
@@ -167,19 +168,18 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     await detailDrawer.getByTestId('open-workspace-config').click();
     await expect(navLink(page, '能力目录')).toBeVisible({ timeout: 15_000 });
 
-    // --- workspace catalog 能力包 tab: not installed → v2 (the latest), reviewed first ---------
+    // --- workspace 能力包 page: not installed → v2 (the latest), reviewed first -----------------
     // `install_pack` always targets a pack's own **latest** version directly (one publish, never
     // stepping through v1 first) — see `application/packs/install.ts`. ops-assets v2 declares no
     // action type, so its review has no authority-boundary change to tick.
     //
-    // Sidebar click + tab click (both client-side hash navigation, `lib/router.ts`'s `navigate`)
+    // Sidebar click (client-side hash navigation, `lib/router.ts`'s `navigate`)
     // — never `page.goto` here: a full reload re-mounts the session from `GET /api/auth/me`,
     // which re-derives `selectedWorkspaceId` and would drop back out of workspace B (admin now
     // has 2+ memberships, so the "auto-select the only one" rule this file's own comment on
     // `signInAsAdmin` relies on no longer applies once B exists).
-    await clickNav(page, '能力目录');
-    // S8 W1-A10: the catalog tab label is bilingual now; default zh-CN renders '能力包'.
-    await page.getByRole('tab', { name: '能力包' }).click();
+    // Batch 4b: 能力包 is its own nav item; it opens on 可安装.
+    await clickNav(page, '能力包');
     const catalogRow = page.getByTestId('catalog-pack-row-ops-assets');
     await expect(catalogRow).toBeVisible({ timeout: 15_000 });
     // S8 W1-A10: the status chip is bilingual (t(zh, en)); default zh-CN renders one language.
@@ -221,8 +221,7 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
 
     // --- S11 P1-B: the install left an install record; roll it back from 安装历史 ----------
     // Same client-side navigation as above: the govern sidebar stays while workspace B is in scope.
-    await clickNav(page, '能力目录');
-    await page.getByRole('tab', { name: '能力包' }).click();
+    await clickNav(page, '能力包');
     await page.getByTestId('catalog-pack-row-ops-assets').click();
     const provenanceLink = page.getByTestId('catalog-pack-provenance-link-ops-assets');
     await expect(provenanceLink).toBeVisible({ timeout: 15_000 });
@@ -245,7 +244,7 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     });
     await expect(page.getByTestId('catalog-change-rolled-back')).toBeVisible();
 
-    await page.getByRole('tab', { name: '能力包' }).click();
+    await page.getByRole('tab', { name: '可安装' }).click();
     await expect(page.getByTestId('catalog-pack-row-ops-assets')).toContainText('未安装', {
       timeout: 15_000,
     });

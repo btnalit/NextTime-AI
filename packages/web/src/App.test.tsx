@@ -299,11 +299,26 @@ describe('App: 我的账户', () => {
     expect(sessionLib.reloadIntoWorkspace).toHaveBeenCalledWith('ws-trial', '#/work/today');
   });
 
+  // #1662 review P2-1 / #1665 review: a platform admin with no workspace changes their password in
+  // 设置 · 安全 — the platform-only redirect lets 账户, 外观 and 安全 through, and only those.
+  it('platform admin with no workspace → 设置 · 安全 opens, a workspace page does not', async () => {
+    authApi.getMe.mockResolvedValue({ user: { ...CAROL, platformRole: 'admin' }, memberships: [] });
+    render(<App />);
+    await waitFor(() => expect(window.location.hash).toBe('#/platform/overview'));
+
+    act(() => navigateTo('#/settings/security'));
+    expect(await screen.findByRole('button', { name: '修改密码' })).toBeTruthy();
+    expect(window.location.hash).toBe('#/settings/security');
+
+    act(() => navigateTo('#/settings/agent'));
+    await waitFor(() => expect(window.location.hash).toBe('#/platform/overview'));
+  });
+
   it('cookie user with no workspace → account page: the bind-API-key card is offered there too', async () => {
     authApi.getMe.mockResolvedValue({ user: CAROL, memberships: [] });
     render(<App />);
 
-    await screen.findByRole('button', { name: /我的账户|My Account/ });
+    await screen.findByRole('button', { name: /账户设置|Account settings/ });
     act(() => navigateTo('#/me/account'));
 
     await screen.findByText('carol');

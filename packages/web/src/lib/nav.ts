@@ -17,19 +17,6 @@ export interface NavItem {
   readonly href: string;
 }
 
-/** A nav entry that opens outside the console's own hash-routed shell — no `section` (it never
- *  matches `NavSection`/`aria-current`), always `target="_blank"`. Rendered separately from
- *  `NavItem`s rather than folding it into `NavSection` (`lib/router.ts`), which is one-to-one with
- *  an internal hash route. */
-export interface ExternalNavItem {
-  readonly testId: string;
-  /** What it opens, a proper name the same in both languages (`Explorer`). The Sidebar labels the
-   *  item 「打开 <name>」 / "Open <name>" (legacy 612: a bare 「打开」 did not say what it opens). */
-  readonly name: string;
-  readonly icon: string;
-  readonly href: string;
-}
-
 /** Which shell a section belongs to (docs/console/refactor-plan-2026-11-28.md §4.1, decision D1):
  *  the workspace console, the separate platform-admin shell, or — console redesign batch 2, §4.3 —
  *  设置, the reader's own settings. */
@@ -59,19 +46,6 @@ export interface NavGroup {
   readonly titleEn: string | null;
   readonly items: readonly NavItem[];
 }
-
-/** Explorer（第三方）— the read-only graph/decision/provenance UI (kernel `interfaces/explorer-
- *  contract`), an unmodified third-party static bundle served by caddy at `/explorer/` on this
- *  same origin. Opens in a new tab, listed last in 工作; shown on the same rule as 能力 / 管理
- *  (`showGovern`) since every Explorer endpoint requires at least the same role. S6-C / S6-D: the console's own 图谱
- *  page (`WORK_NAV`) is the primary graph entry; this link is rendered only while the bundle is
- *  built (`explorerAvailable !== false`, `lib/explorer-probe.ts`). */
-export const EXPLORER_NAV: ExternalNavItem = {
-  testId: 'nav-explorer',
-  name: 'Explorer',
-  icon: 'search',
-  href: '/explorer/',
-};
 
 /** The pages everyone works in. Console redesign batch 1: these pools only write the items down
  *  (they keep the order the earlier 使用 / 治理 / 平台 groups had); `NAV_GROUPS` below decides which
@@ -145,6 +119,9 @@ export const GOVERN_NAV: readonly NavItem[] = [
     href: hrefs.systems(),
   },
   { section: 'catalog', label: '能力目录', sub: 'Catalog', icon: 'inbox', href: hrefs.catalog() },
+  // Batch 4b (refactor plan §4.2): the packs this deployment ships and every install of one —
+  // distribution, not a definition, so a page of its own (`#/govern/catalog/packs`, unchanged).
+  { section: 'packs', label: '能力包', sub: 'Packs', icon: 'box', href: hrefs.catalog('packs') },
   // S10 E3-1a: evaluation suites — what a Worker version is measured against, open to every person
   // (`list_eval_suites`), never to an agent.
   {
@@ -339,7 +316,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     surface: 'workspace',
     titleZh: '能力',
     titleEn: 'Capabilities',
-    items: items('catalog', 'evaluation'),
+    items: items('catalog', 'packs', 'evaluation'),
   },
   {
     id: 'manage',

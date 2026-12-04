@@ -1,5 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
-import { signOut } from './lib/nav.js';
+import { clickNav, signOut } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
 /**
@@ -63,35 +63,31 @@ test.describe('S4.1: Explorer cookie auth', () => {
     expect(res.status()).toBe(200);
     const body = await res.json();
     expect(Array.isArray(body.nodes)).toBe(true);
-
-    // S6-C (§5.7): the sidebar hides the 图 entry when caddy serves the placeholder page
-    // ("Explorer bundle not built" — `lib/explorer-probe.ts`). CI does not build the bundle, so
-    // the entry is expected to be absent there once the shell wiring lands; a deployment with a
-    // real bundle keeps the link. Until the Sidebar change is merged the placeholder case may
-    // still show the link — both are accepted here, and the strict check is the fixme below.
-    const explorerBody = await (await page.request.get('/explorer/')).text();
-    const bundleBuilt = !explorerBody.includes('Explorer bundle not built');
-    const explorerLink = page.getByTestId('nav-explorer');
-    if (bundleBuilt) {
-      await expect(explorerLink).toHaveAttribute('href', '/explorer/');
-    } else if (await explorerLink.isVisible().catch(() => false)) {
-      await expect(explorerLink).toHaveAttribute('href', '/explorer/');
-    }
   });
 
-  test('S6-C: the 图 Explorer entry is hidden while caddy serves the placeholder page', async ({
+  test('S6-C / batch 5: 图谱’s header links to the Explorer only while its bundle is built', async ({
     page,
   }) => {
-    // Strict form of the check above: `AppShell` passes `useExplorerAvailable()` to `Sidebar`
-    // (S6-C integration), so the entry's visibility follows the placeholder probe exactly.
+    // The link left the sidebar for 图谱's header (console redesign batch 5); its visibility
+    // follows the placeholder probe exactly (`lib/explorer-probe.ts`). CI does not build the
+    // bundle, so there it is absent; a deployment with a real bundle shows it.
     const ownerLogin = OWNER_LOGIN as string;
     const ownerPassword = OWNER_PASSWORD as string;
     await login(page, ownerLogin, ownerPassword);
+    await clickNav(page, '图谱');
+    await expect(page.getByRole('heading', { level: 1, name: '图谱' })).toBeVisible();
+    await expect(page.getByTestId('nav-explorer')).toHaveCount(0);
     const explorerBody = await (await page.request.get('/explorer/')).text();
     const bundleBuilt = !explorerBody.includes('Explorer bundle not built');
-    const explorerLink = page.getByTestId('nav-explorer');
-    if (bundleBuilt) await expect(explorerLink).toBeVisible();
-    else await expect(explorerLink).toBeHidden();
+    const explorerLink = page.getByTestId('graph-open-explorer');
+    if (bundleBuilt) {
+      await expect(explorerLink).toHaveAttribute('href', '/explorer/');
+      await expect(explorerLink).toHaveAttribute('target', '_blank');
+    } else {
+      // The probe answers once per page load: wait for 图谱's own reads, then the link is absent.
+      await expect(page.getByTestId('graph-open-types')).toBeVisible();
+      await expect(explorerLink).toHaveCount(0);
+    }
   });
 
   test('Sign out clears both cookies -> 401 again', async ({ page }) => {
