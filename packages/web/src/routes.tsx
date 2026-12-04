@@ -1,18 +1,29 @@
 import { ROLE_VALUES, type Role } from '@nexttime/shared';
 import { lazy, useCallback, useEffect, useState } from 'react';
-import { AccountPage } from './components/AccountPage.js';
 import { RouteBoundary } from './components/RouteBoundary.js';
+import { SettingsAccountPage } from './components/settings/SettingsAccountPage.js';
+import { SettingsAppearancePage } from './components/settings/SettingsAppearancePage.js';
+import { SettingsSecurityPage } from './components/settings/SettingsSecurityPage.js';
 import { AppShell } from './components/shell/AppShell.js';
 import { scopedWorkspacePurpose } from './components/shell/Sidebar.js';
 import { EmptyState } from './components/ui/EmptyState.js';
 import { useToast } from './components/ui/Toast.js';
 import { RouteAccessProvider, useCanOpen } from './hooks/useCanOpen.js';
 import { usePushToasts } from './hooks/usePushToasts.js';
+import { useWorkspaceIdentity } from './hooks/useWorkspaceIdentity.js';
 import type { MeResult, SessionResult, WireUser } from './lib/auth-api.js';
 import { describeError, errorToast } from './lib/errors.js';
 import { type Translate, useT } from './lib/i18n.js';
 import { roleMayOpen } from './lib/route-access.js';
-import { type Route, hrefs, navigate, routeFromHash, sectionOf } from './lib/router.js';
+import {
+  type Route,
+  hrefs,
+  isPackTab,
+  navigate,
+  readApprovalsTab,
+  routeFromHash,
+  sectionOf,
+} from './lib/router.js';
 import { reloadIntoWorkspace } from './lib/session.js';
 import type { Session } from './session/types.js';
 import type { WorkspaceSwitchFailure } from './session/useSessionMachine.js';
@@ -41,6 +52,9 @@ import type { WorkspaceSwitchFailure } from './session/useSessionMachine.js';
  * there so the next kit component that lands in a page (W1-A3 wires tooltip; more will follow)
  * gets its Radix code split from that page's own chunk instead of inflating it, per-page, forever.
  */
+const MemberAgentPage = lazy(() =>
+  import('./components/members/MemberAgentPage.js').then((m) => ({ default: m.MemberAgentPage })),
+);
 const AgentProfilePage = lazy(() =>
   import('./components/AgentProfilePage.js').then((m) => ({ default: m.AgentProfilePage })),
 );
@@ -53,8 +67,22 @@ const AuditPage = lazy(() =>
 const CatalogPage = lazy(() =>
   import('./components/CatalogPage.js').then((m) => ({ default: m.CatalogPage })),
 );
+const PacksPage = lazy(() =>
+  import('./components/catalog/PacksPage.js').then((m) => ({ default: m.PacksPage })),
+);
 const EvaluationPage = lazy(() =>
   import('./components/evaluation/EvaluationPage.js').then((m) => ({ default: m.EvaluationPage })),
+);
+// Console redesign batch 2 (refactor plan §4.3): 设置's groups. 账户 and 安全 stay in the main chunk
+// with `AccountPage`, whose forms they reuse; the others are their own chunks.
+const SettingsConnectionsPage = lazy(() =>
+  import('./components/settings/SettingsConnectionsPage.js').then((m) => ({
+    default: m.SettingsConnectionsPage,
+  })),
+);
+// Console redesign batch 1b (D7): 今天, where the console opens.
+const TodayPage = lazy(() =>
+  import('./components/today/TodayPage.js').then((m) => ({ default: m.TodayPage })),
 );
 const ChatListPage = lazy(() =>
   import('./components/ChatListPage.js').then((m) => ({ default: m.ChatListPage })),
@@ -263,22 +291,34 @@ export function Routed({
   // sensible to render — redirect to the default work view, same as an unmatched hash
   // (`lib/router.ts`'s own fallback).
   useEffect(() => {
-    if (route.kind === 'login') navigate(hrefs.chats());
+    if (route.kind === 'login') navigate(hrefs.today());
   }, [route.kind]);
 
   // A platform-only session (`useSessionMachine`'s `openPlatformOnlySession` — a cookie admin with
   // zero workspace memberships, `selectedWorkspaceId` undefined) has no workspace to render any
-  // workspace-scoped route against. `#/me/account` is let through (`AccountPage` takes only
-  // `user`/`memberships`, no capability call — same as the old `noWorkspace` preSession state
-  // allowed) — every other non-platform route redirects to `#/platform/overview`, covering both a
+  // workspace-scoped route against. 设置's 账户, 外观 and 安全 are let through (batch 2; they make no
+  // capability call without a workspace — what `#/me/account` alone allowed before) — every other
+  // non-platform route redirects to `#/platform/overview`, covering both a
   // fresh landing and a reload on a stale workspace hash. Computed before either early `return`
   // below so both `useEffect` calls above always run in the same order (Rules of Hooks).
   const platformOnly = session.authMode === 'cookie' && session.selectedWorkspaceId === undefined;
   const platformOnlyBlocked =
-    platformOnly && !isPlatformRoute(route.kind) && route.kind !== 'account';
+    platformOnly && !isPlatformRoute(route.kind) && !SETTINGS_WITHOUT_WORKSPACE.has(route.kind);
   useEffect(() => {
     if (platformOnlyBlocked) navigate(hrefs.platformOverview());
   }, [platformOnlyBlocked]);
+
+  // Console redesign batch 1b (D7): an auditor's console opens on 审计, the page their role is
+  // for; everyone else's on 今天. Only a landing moves — an explicit `#/work/today` stays.
+  const { role } = useWorkspaceIdentity(session.http);
+  const auditorLanding =
+    route.kind === 'today' &&
+    role.kind === 'known' &&
+    role.role === 'auditor' &&
+    isDefaultLanding(window.location.hash);
+  useEffect(() => {
+    if (auditorLanding) navigate(hrefs.audit());
+  }, [auditorLanding]);
 
   if (route.kind === 'login') return null;
   if (platformOnlyBlocked) return null;
@@ -307,16 +347,23 @@ export function Routed({
         />
       );
       break;
-    case 'approvals':
+    case 'approvals': {
+      const approvalsTab = readApprovalsTab(window.location.hash);
       page = (
         <ApprovalQueuePage
           http={session.http}
           pushes={session.ws}
           selectedId={route.actionRequestId}
           onSelect={(id) => navigate(id ? hrefs.approval(id) : hrefs.approvals())}
+          // Console redesign batch 3 (D3): 审批中心's tab, from the address.
+          section={approvalsTab.tab}
+          sectionItemId={approvalsTab.itemId}
+          onSection={(tab, itemId) => navigate(hrefs.approvalsTab(tab, itemId))}
+          platformAdmin={session.user?.platformRole === 'admin'}
         />
       );
       break;
+    }
     case 'goals':
       page =
         route.goalRunId !== undefined ? (
@@ -345,6 +392,16 @@ export function Routed({
         />
       );
       break;
+    case 'today':
+      page = (
+        <TodayPage
+          http={session.http}
+          client={session.ws}
+          onOpenChat={(id) => navigate(hrefs.chat(id))}
+          trialWorkspace={adminAgentHere}
+        />
+      );
+      break;
     case 'chats':
       page = (
         <ChatListPage
@@ -359,28 +416,50 @@ export function Routed({
       page = <AgentProfilePage http={session.http} />;
       break;
     case 'account':
-      // C1: an API-key session needs its key for the claim form; a cookie session needs the bind
-      // handler for the "bind another API key" card — neither was wired before, so both flows
-      // the login page advertises were unreachable (console-completion-plan §2b C1).
+      // C1: an API-key session needs its key for the claim form (console-completion-plan §2b C1).
       page = (
-        <AccountPage
+        <SettingsAccountPage
           user={session.user ?? null}
           memberships={session.memberships ?? []}
+          selectedWorkspaceId={session.selectedWorkspaceId}
           onUserChanged={onUserChanged}
           apiKey={session.apiKey}
           onClaimed={onClaimed}
-          onBound={onKeyBound}
-          // D3: only when a real workspace is in scope — the same condition `platformOnly` above
-          // reads, so a platform-only admin (`selectedWorkspaceId` undefined) never gets a `http`
-          // whose `issue_handle` call would target no workspace at all.
-          http={session.selectedWorkspaceId !== undefined ? session.http : undefined}
+          // Only with a real workspace in scope: a platform-only admin's session has none.
+          http={platformOnly ? undefined : session.http}
+        />
+      );
+      break;
+    case 'appearance':
+      page = <SettingsAppearancePage />;
+      break;
+    case 'connections':
+      page = <SettingsConnectionsPage http={session.http} />;
+      break;
+    case 'security':
+      // C1: a cookie session needs the bind handler for 「绑定 API key」.
+      page = (
+        <SettingsSecurityPage
+          authMode={session.authMode}
+          onLogout={onLogout}
+          onBound={session.authMode === 'cookie' ? onKeyBound : undefined}
+          http={platformOnly ? undefined : session.http}
         />
       );
       break;
     case 'members':
       page = (
-        <MembersPage http={session.http} platformAdmin={session.user?.platformRole === 'admin'} />
+        <MembersPage
+          http={session.http}
+          platformAdmin={session.user?.platformRole === 'admin'}
+          principalId={route.principalId}
+          onSelectPrincipal={(id) => navigate(hrefs.members(id ?? undefined))}
+        />
       );
+      break;
+    // Batch 5 (refactor plan §4.2): an owner's view of another member's agent.
+    case 'memberAgent':
+      page = <MemberAgentPage http={session.http} principalId={route.principalId} />;
       break;
     // Console redesign P2: 访问 and 系统接入 merged into one page (`components/systems/
     // SystemsPage.tsx`, docs/console-redesign-plan-2026-09-25.md §4) — `#/govern/access` keeps
@@ -406,18 +485,38 @@ export function Routed({
         />
       );
       break;
-    case 'catalog':
-      page = (
-        <CatalogPage
-          http={session.http}
-          tab={route.tab}
-          onTabChange={(tab) => navigate(hrefs.catalog(tab))}
-          itemId={route.itemId}
-          onSelectItem={(id) => navigate(hrefs.catalog(route.tab, id ?? undefined))}
-          platformAdmin={session.user?.platformRole === 'admin'}
-        />
-      );
+    case 'catalog': {
+      // Batch 4b (refactor plan §4.2): every `#/govern/catalog/<tab>` still opens — the four kinds
+      // of definition on 能力目录, 能力包 and 安装历史 on 能力包, and an old 管理员提案 link in
+      // 审批中心, where the proposals are now.
+      const { tab, itemId } = route;
+      if (tab === 'proposals') {
+        // `replace`, not a navigation: back skips the old address instead of bouncing on it.
+        page = <ReplaceHash to={hrefs.approvalsTab('proposals', itemId)} />;
+      } else if (isPackTab(tab)) {
+        page = (
+          <PacksPage
+            http={session.http}
+            tab={tab}
+            onTabChange={(next) => navigate(hrefs.catalog(next))}
+            itemId={itemId}
+            onSelectItem={(id) => navigate(hrefs.catalog(tab, id ?? undefined))}
+            platformAdmin={session.user?.platformRole === 'admin'}
+          />
+        );
+      } else {
+        page = (
+          <CatalogPage
+            http={session.http}
+            tab={tab}
+            onTabChange={(next) => navigate(hrefs.catalog(next))}
+            itemId={itemId}
+            onSelectItem={(id) => navigate(hrefs.catalog(tab, id ?? undefined))}
+          />
+        );
+      }
       break;
+    }
     case 'evaluation':
       page = (
         <EvaluationPage
@@ -544,33 +643,42 @@ export function Routed({
   }
 
   return (
-    <AppShell
-      active={active}
-      http={session.http}
-      pushes={session.ws}
-      authMode={session.authMode}
-      onLogout={onLogout}
-      memberships={session.memberships}
-      selectedWorkspaceId={session.selectedWorkspaceId}
-      onSwitchWorkspace={onSwitchWorkspace}
-      switchingWorkspace={switchingWorkspace}
-      platformRole={session.user?.platformRole}
-      user={session.user}
-    >
-      <RouteAccessProvider
+    // The route table wraps the shell too: the sidebar's and the bell's links ask it like the
+    // page's do.
+    <RouteAccessProvider http={session.http} platformAdmin={session.user?.platformRole === 'admin'}>
+      <AppShell
+        active={active}
         http={session.http}
-        platformAdmin={session.user?.platformRole === 'admin'}
+        pushes={session.ws}
+        chatClient={session.ws}
+        authMode={session.authMode}
+        onLogout={onLogout}
+        memberships={session.memberships}
+        selectedWorkspaceId={session.selectedWorkspaceId}
+        onSwitchWorkspace={onSwitchWorkspace}
+        switchingWorkspace={switchingWorkspace}
+        platformRole={session.user?.platformRole}
+        user={session.user}
       >
         <RouteBoundary key={route.kind}>{page}</RouteBoundary>
-      </RouteAccessProvider>
-    </AppShell>
+      </AppShell>
+    </RouteAccessProvider>
   );
+}
+
+/** Batch 4b: an address whose page moved — swapped for the new one in place (`location.replace`,
+ *  so Back does not return to the old address and bounce here again). */
+function ReplaceHash({ to }: { readonly to: string }) {
+  useEffect(() => {
+    window.location.replace(to);
+  }, [to]);
+  return null;
 }
 
 /**
  * True when the current hash names no deliberate destination: empty (a fresh load), a bare `#`/
  * `#/`, a stale `#/login`, or anything unknown that `routeFromHash` had to fall back to the
- * default `chats` route for. An explicit `#/work/chats` — or any other real route — *is* a
+ * default `today` route for. An explicit `#/work/today` — or any other real route — *is* a
  * destination and is left alone, so a reload never moves the reader off the page they were on.
  */
 export function isDefaultLanding(hash: string): boolean {
@@ -579,8 +687,16 @@ export function isDefaultLanding(hash: string): boolean {
   // names the chats page as much as `#/work/chats` does; its query is the page's.
   const query = hash.indexOf('?');
   const path = query === -1 ? hash : hash.slice(0, query);
-  return routeFromHash(hash).kind === 'chats' && path !== hrefs.chats();
+  return routeFromHash(hash).kind === 'today' && path !== hrefs.today();
 }
+
+/** 设置's groups that need no workspace (batch 2): a platform-only admin opens them too. 我的智能体
+ *  and 连接 are a workspace's. */
+const SETTINGS_WITHOUT_WORKSPACE: ReadonlySet<Route['kind']> = new Set<Route['kind']>([
+  'account',
+  'appearance',
+  'security',
+]);
 
 /** True for every `#/platform/*` route kind — used by `Routed`'s platform-only redirect. */
 export function isPlatformRoute(kind: Route['kind']): boolean {

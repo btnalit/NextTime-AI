@@ -5,6 +5,7 @@ import {
   signInAsFreshOwner,
 } from './journeys/helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from './lib/auth.js';
+import { signOut } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
 /**
@@ -38,13 +39,15 @@ test.describe('S11 AA5b: 系统与授权 opened on one connection request', () =
     test.setTimeout(120_000);
 
     const { ownerLogin, ownerTemporaryPassword } = await createFreshWorkspace(page);
-    await page.getByTestId('sign-out').click();
+    await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);
 
     // --- 1. Raise a connection request -----------------------------------------------------------
     await goToByLabel(page, '系统与授权');
+    // Console redesign batch 5: the requests are 系统与授权's 连接申请 tab.
+    await page.getByRole('tab', { name: /^连接申请/ }).click();
     await page.getByTestId('requests-empty').getByRole('button', { name: '申请连接' }).click();
     const requestDrawer = page.getByTestId('request-connection-drawer');
     await requestDrawer.locator('#rc-kind').selectOption('http');
@@ -68,7 +71,10 @@ test.describe('S11 AA5b: 系统与授权 opened on one connection request', () =
     await expect(completeDrawer).toBeVisible({ timeout: 15_000 });
     await expect(completeDrawer.getByRole('heading', { name: '完成连接' })).toBeVisible();
     await expect(completeDrawer.locator('#cc-target')).toHaveValue(TARGET);
-    await expect.poll(() => page.evaluate(() => window.location.hash)).toBe('#/govern/systems');
+    // The link lands on 连接申请, and the address keeps that tab.
+    await expect
+      .poll(() => page.evaluate(() => window.location.hash))
+      .toBe('#/govern/systems?tab=requests');
     await page.keyboard.press('Escape');
     await expect(completeDrawer).toBeHidden();
     await expect(page.getByTestId('linked-request-note')).toHaveCount(0);

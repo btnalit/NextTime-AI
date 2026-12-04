@@ -326,10 +326,12 @@
 
 .graph-edge-warn {
   stroke: var(--warn);
+  stroke-dasharray: 1 4;
 }
 
 .graph-edge-danger {
   stroke: var(--danger);
+  stroke-width: 3.5;
 }
 
 .graph-edge-neutral {
@@ -359,8 +361,28 @@
 }
 
 .graph-node-neutral circle {
-  fill: var(--muted-soft);
+  fill: var(--surface-1);
   stroke: var(--muted);
+  stroke-dasharray: 3 2;
+}
+
+/* Design review P2-10: the tone's mark inside a node, so the shape carries it as well as colour. */
+.graph-node-mark {
+  font-size: var(--fs-12);
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.graph-node-ok .graph-node-mark {
+  fill: var(--ok);
+}
+
+.graph-node-warn .graph-node-mark {
+  fill: var(--warn);
+}
+
+.graph-node-danger .graph-node-mark {
+  fill: var(--danger);
 }
 
 .graph-node-centre circle {

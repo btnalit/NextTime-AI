@@ -1,35 +1,33 @@
 import type { GateHealthWire } from '@nexttime/shared';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useMemo } from 'react';
 import { invalidateCapability, useCapability, useCapabilityList } from '../hooks/useCapability.js';
 import { useRoleCan } from '../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
 import type { AgentPolicy, AgentProfile } from '../lib/agent-profile.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { isForbiddenError } from '../lib/errors.js';
-import type { ModelRow, PrincipalRow, SkillRow } from '../lib/governance.js';
+import { formatDateTime } from '../lib/format.js';
+import type { ModelRow, SkillRow } from '../lib/governance.js';
 import { type Translate, useT } from '../lib/i18n.js';
 import { breadcrumbFor } from '../lib/nav.js';
 import { hrefs } from '../lib/router.js';
-import { sameNameIds, withSameNameId } from '../lib/same-name.js';
 import { type WorkerDefinitionSummary, distinctDefinitionName } from '../lib/tasks.js';
 import { AgentProfileForm, GateHealthChip, gateHealthMark } from './AgentProfileForm.js';
 import { useGatekeeperDirectory } from './approvals/useDirectoryNames.js';
 import { Button } from './kit/button.js';
 import { EmptyState } from './kit/empty-state.js';
 import { ErrorBanner } from './kit/error-banner.js';
-import { Field } from './kit/field.js';
 import { KeyValue } from './kit/key-value.js';
 import { ModelHealthTag } from './kit/model-health.js';
 import { Notice } from './kit/notice.js';
 import { PageHeader } from './kit/page-header.js';
 import { RefChip } from './kit/ref-chip.js';
 import { DashboardCard } from './kit/section.js';
-import { Select } from './kit/select.js';
 import { SkeletonRows } from './kit/skeleton.js';
-import { StatusChip } from './kit/status-chip.js';
 // `useToast` stays on `components/ui/Toast` — `App.tsx` mounts that provider (not
 // `kit/toast`'s own, separate context), so switching this one import would silently make
 // `toast.push(...)` below a no-op. Not this lane's scope (App shell wiring).
+import { WorkspaceContext, useWorkspaceName } from './settings/WorkspaceContext.js';
 import { useToast } from './ui/Toast.js';
 
 export interface AgentProfilePageProps {
@@ -46,11 +44,11 @@ export interface AgentProfilePageProps {
  * renders as an ordinary error banner (for the owner's principal picker it genuinely means "no
  * such principal").
  *
- * An owner may switch the target principal via a dropdown seeded from `list_principals`.
+ * Another member's agent is not opened here: an owner opens it from that member in 成员 (console
+ * redesign batch 5, `members/MemberAgentPage`), which renders the same `AgentProfileEditor`.
  *
- * S8 W1-C (#243) made `list_skills` / `list_worker_definitions` / `list_principals` keyset-
- * paginated. Every one of them backs a checklist or a picker on this page (never a browsable list
- * of its own) — `{ autoLoadAll: true }` walks every page up front so a workspace with more than
+ * S8 W1-C (#243) made `list_skills` / `list_worker_definitions` keyset-paginated. Each backs a
+ * checklist on this page (never a browsable list of its own) — `{ autoLoadAll: true }` walks every page up front so a workspace with more than
  * the default 100 rows still offers all of them, instead of a checklist silently missing some.
  *
  * Console redesign P3-3 (V4): two columns at ≥1280px — form sections (`AgentProfileForm`, each its
@@ -60,11 +58,57 @@ export interface AgentProfilePageProps {
  */
 export function AgentProfilePage({ http }: AgentProfilePageProps) {
   const t = useT();
+  // Console redesign batch 2 (design review P2-7): an agent is a workspace's — the header says whose.
+  const workspaceName = useWorkspaceName(http);
+  // The editor reads the same key, so the header's line costs no second request.
+  const policy = useCapability<AgentPolicy>(http, 'get_agent_policy');
+  return (
+    <div className="page">
+      <PageHeader
+        breadcrumb={breadcrumbFor('agent', t)}
+        title={t('我的智能体', 'My Agent')}
+        description={
+          <>
+            {workspaceName !== null
+              ? t(
+                  `你在「${workspaceName}」的入口智能体：模型、Skill、已接入系统、提示词附加。它能做的不会超过工作区给的上限。`,
+                  `Your entry agent in ${workspaceName}: model, Skills, connected systems, prompt addendum. It never goes past what the workspace allows.`,
+                )
+              : t(
+                  '每个用户各自的 Agent 配置——模型、Skill、已接入系统、提示词附加。',
+                  'Per-user Agent configuration — model, Skills, connected systems, prompt addendum.',
+                )}
+            {policy.state.status === 'ready' ? (
+              <PolicyChangedLine http={http} policy={policy.state.data} />
+            ) : null}
+          </>
+        }
+        actions={<WorkspaceContext http={http} />}
+      />
+      <AgentProfileEditor http={http} />
+    </div>
+  );
+}
+
+export interface AgentProfileEditorProps {
+  readonly http: CapabilityCaller;
+  /** Whose agent: absent for the reader's own (我的智能体); another member's id when an owner
+   *  opens theirs from 成员 (console redesign batch 5, `members/MemberAgentPage`). */
+  readonly principalId?: string;
+}
+
+/**
+ * The agent form and its 「当前生效」 summary, for the reader's own agent or — an owner only, the
+ * kernel's rule for `get_agent_profile` / `set_agent_profile` on a different `principalId` —
+ * another member's. Console redesign batch 5 (refactor plan §4.2): the owner's member picker left
+ * 我的智能体's header; another member's agent opens from their row in 成员 and renders this same
+ * component, so the two never drift.
+ */
+export function AgentProfileEditor({ http, principalId }: AgentProfileEditorProps) {
+  const t = useT();
   const toast = useToast();
   const { role } = useWorkspaceIdentity(http);
   const can = useRoleCan(http);
-  const [selectedPrincipalId, setSelectedPrincipalId] = useState<string | undefined>(undefined);
-
   const models = useCapabilityList<ModelRow>(http, 'list_models');
   const skills = useCapabilityList<SkillRow>(http, 'list_skills', {}, { autoLoadAll: true });
   // G7 (closing wave C6): the shared name/row directory — was its own
@@ -82,18 +126,10 @@ export function AgentProfilePage({ http }: AgentProfilePageProps) {
     { kind: 'worker' },
     { autoLoadAll: true },
   );
-  // Only the owner's picker needs the roster — no other role is asked for it (#541 review M3:
-  // operator may read it, builder / member / auditor may not, and none of them gets the picker).
-  const principals = useCapabilityList<PrincipalRow>(
-    http,
-    'list_principals',
-    {},
-    { autoLoadAll: true, enabled: can('list_principals') === true && role.role === 'owner' },
-  );
   const policy = useCapability<AgentPolicy>(http, 'get_agent_policy');
   // The form reads the profile without the gates' health, so it renders at once (the chat
   // header's model switcher reads the same key, so opening a chat probes no gate).
-  const profileParams = selectedPrincipalId ? { principalId: selectedPrincipalId } : undefined;
+  const profileParams = principalId ? { principalId } : undefined;
   const profile = useCapability<AgentProfile>(http, 'get_agent_profile', profileParams);
   // Legacy 200 / 812 / 816: a gate that is offline must not look usable. This page alone also asks
   // for each offered gate's health (`includeGateHealth`: a platform gate's stored health, a
@@ -128,19 +164,6 @@ export function AgentProfilePage({ http }: AgentProfilePageProps) {
     distinctDefinitionName(workerDefinitionRows, w.id, w.version),
   );
 
-  // Only an owner may read another member's agent (get_agent_profile); offering the picker to
-  // anyone else only leads to a refusal (console audit P1-1).
-  const canPickPrincipal = principals.state.status === 'ready' && role.role === 'owner';
-  const humanPrincipals =
-    principals.state.status === 'ready'
-      ? principals.state.data.items.filter((p) => p.kind === 'human')
-      : [];
-  const humanSame = sameNameIds(
-    humanPrincipals,
-    (p) => p.id,
-    (p) => p.displayName,
-  );
-
   function handleSaved(saved: AgentProfile): void {
     invalidateCapability(http, 'get_agent_profile');
     // A save changes what the agent uses, not how the gates stand: the health read stays as it is.
@@ -157,128 +180,117 @@ export function AgentProfilePage({ http }: AgentProfilePageProps) {
   const roleForbidsEdit = role.kind === 'known' && can('set_agent_profile') === false;
   const editForbidden =
     roleForbidsEdit ||
-    (selectedPrincipalId === undefined &&
+    (principalId === undefined &&
       policy.state.status === 'ready' &&
       !policy.state.data.memberCanEditProfile &&
       role.role !== 'owner');
 
-  return (
-    <div className="page">
-      <PageHeader
-        breadcrumb={breadcrumbFor('agent', t)}
-        title={t('我的智能体', 'My Agent')}
-        description={t(
-          '每个用户各自的 Agent 配置——模型、Skill、已接入系统、提示词附加。',
-          'Per-user Agent configuration — model, Skills, connected systems, prompt addendum.',
+  return profile.state.status === 'loading' ? (
+    <SkeletonRows
+      count={4}
+      label={t('正在加载 Agent profile…', 'Loading Agent profile')}
+      testId="agent-profile-loading"
+    />
+  ) : profile.state.status === 'error' ? (
+    isForbiddenError(profile.state.error) ? (
+      <EmptyState
+        title={t('无权查看这个智能体', 'You cannot view this agent')}
+        body={t(
+          '只有工作区所有者能查看其他成员的智能体。你可以查看和修改自己的。',
+          'Only the workspace owner can view other members’ agents. You can view and edit your own.',
         )}
-        actions={
-          canPickPrincipal && humanPrincipals.length > 1 ? (
-            <Field id="ap-principal" label={t('查看/编辑', 'View / edit')}>
-              <Select
-                id="ap-principal"
-                aria-label={t('查看/编辑', 'View / edit')}
-                value={selectedPrincipalId ?? ''}
-                onChange={(event) => setSelectedPrincipalId(event.target.value || undefined)}
-              >
-                <option value="">{t('我自己', 'Myself')}</option>
-                {humanPrincipals.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {withSameNameId(p.displayName, p.id, humanSame)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+        action={
+          principalId !== undefined ? (
+            <Button asChild variant="secondary">
+              <a href={hrefs.agent()} data-testid="agent-profile-back-to-own">
+                {t('查看我自己的', 'View my own')}
+              </a>
+            </Button>
           ) : undefined
         }
+        testId="agent-profile-forbidden"
       />
+    ) : (
+      <ErrorBanner
+        error={profile.state.error}
+        title={t('无法加载该 Agent profile', 'Could not load this Agent profile')}
+        onRetry={() => void profile.reload()}
+        testId="agent-profile-error"
+      />
+    )
+  ) : (
+    <>
+      {policy.state.status === 'error' ? (
+        <Notice tone="warn" testId="agent-policy-load-warning">
+          {t(
+            '无法加载工作区 AgentPolicy —— 下面的选项按未收窄显示。',
+            'Could not load workspace AgentPolicy — options below are shown unnarrowed.',
+          )}
+        </Notice>
+      ) : null}
 
-      {profile.state.status === 'loading' ? (
-        <SkeletonRows
-          count={4}
-          label={t('正在加载 Agent profile…', 'Loading Agent profile')}
-          testId="agent-profile-loading"
-        />
-      ) : profile.state.status === 'error' ? (
-        isForbiddenError(profile.state.error) ? (
-          <EmptyState
-            title={t('无权查看这个智能体', 'You cannot view this agent')}
-            body={t(
-              '只有工作区所有者能查看其他成员的智能体。你可以查看和修改自己的。',
-              'Only the workspace owner can view other members’ agents. You can view and edit your own.',
-            )}
-            action={
-              selectedPrincipalId !== undefined ? (
-                <Button
-                  variant="secondary"
-                  onClick={() => setSelectedPrincipalId(undefined)}
-                  data-testid="agent-profile-back-to-own"
-                >
-                  {t('查看我自己的', 'View my own')}
-                </Button>
-              ) : undefined
+      {/* Console redesign P3-3 (V4): two columns at ≥1280px — form sections left, a sticky
+       *  "当前生效" summary right; one column below 1280 (`.agent-profile-layout`,
+       *  `styles/pages.css`). */}
+      <div className="agent-profile-layout">
+        <div className="agent-profile-main stack">
+          <AgentProfileForm
+            key={profile.state.data.principalId}
+            http={http}
+            principalId={profile.state.data.principalId}
+            profile={profile.state.data}
+            policy={policy.state.status === 'ready' ? policy.state.data : undefined}
+            models={models.state.status === 'ready' ? models.state.data.items : []}
+            skills={skills.state.status === 'ready' ? skills.state.data.items : []}
+            gatekeepers={gatekeepers.rows ?? []}
+            gateHealth={gateHealth}
+            gateHealthStatus={healthRead.state.status}
+            onRetryGateHealth={() => void healthRead.reload()}
+            workerDefinitions={
+              workerDefinitions.state.status === 'ready' ? workerDefinitions.state.data.items : []
             }
-            testId="agent-profile-forbidden"
+            editForbidden={editForbidden}
+            forbiddenBy={roleForbidsEdit ? 'role' : 'policy'}
+            onSaved={handleSaved}
           />
-        ) : (
-          <ErrorBanner
-            error={profile.state.error}
-            title={t('无法加载该 Agent profile', 'Could not load this Agent profile')}
-            onRetry={() => void profile.reload()}
-            testId="agent-profile-error"
+        </div>
+        <aside className="agent-profile-summary">
+          <EffectivePanel
+            profile={profile.state.data}
+            skillNames={skillNames}
+            gatekeeperNames={gatekeeperNames}
+            gateHealth={{ status: healthRead.state.status, byId: gateHealth }}
+            workerDefinitionNames={workerDefinitionNames}
+            models={models.state.status === 'ready' ? models.state.data.items : []}
           />
-        )
-      ) : (
-        <>
-          {policy.state.status === 'error' ? (
-            <Notice tone="warn" testId="agent-policy-load-warning">
-              {t(
-                '无法加载工作区 AgentPolicy —— 下面的选项按未收窄显示。',
-                'Could not load workspace AgentPolicy — options below are shown unnarrowed.',
-              )}
-            </Notice>
-          ) : null}
+        </aside>
+      </div>
+    </>
+  );
+}
 
-          {/* Console redesign P3-3 (V4): two columns at ≥1280px — form sections left, a sticky
-           *  "当前生效" summary right; one column below 1280 (`.agent-profile-layout`,
-           *  `styles/pages.css`). */}
-          <div className="agent-profile-layout">
-            <div className="agent-profile-main stack">
-              <AgentProfileForm
-                key={profile.state.data.principalId}
-                http={http}
-                principalId={profile.state.data.principalId}
-                profile={profile.state.data}
-                policy={policy.state.status === 'ready' ? policy.state.data : undefined}
-                models={models.state.status === 'ready' ? models.state.data.items : []}
-                skills={skills.state.status === 'ready' ? skills.state.data.items : []}
-                gatekeepers={gatekeepers.rows ?? []}
-                gateHealth={gateHealth}
-                gateHealthStatus={healthRead.state.status}
-                onRetryGateHealth={() => void healthRead.reload()}
-                workerDefinitions={
-                  workerDefinitions.state.status === 'ready'
-                    ? workerDefinitions.state.data.items
-                    : []
-                }
-                editForbidden={editForbidden}
-                forbiddenBy={roleForbidsEdit ? 'role' : 'policy'}
-                onSaved={handleSaved}
-              />
-            </div>
-            <aside className="agent-profile-summary">
-              <EffectivePanel
-                profile={profile.state.data}
-                skillNames={skillNames}
-                gatekeeperNames={gatekeeperNames}
-                gateHealth={{ status: healthRead.state.status, byId: gateHealth }}
-                workerDefinitionNames={workerDefinitionNames}
-                models={models.state.status === 'ready' ? models.state.data.items : []}
-              />
-            </aside>
-          </div>
-        </>
-      )}
-    </div>
+/** Design review P1-6: who last changed the workspace's AgentPolicy, and when — the ceiling this
+ *  page's choices sit under (`get_agent_policy`'s `updatedBy` / `updatedAt`). A policy never set
+ *  has no such change to name. */
+function PolicyChangedLine({
+  http,
+  policy,
+}: {
+  readonly http: CapabilityCaller;
+  readonly policy: AgentPolicy;
+}) {
+  const t = useT();
+  // A fresh workspace runs on the defaults: nobody has changed the policy, so there is no line.
+  if (!policy.updatedBy || !policy.updatedAt) return null;
+  return (
+    <span className="agent-policy-changed" data-testid="agent-policy-changed">
+      {t('工作区策略上次由', 'The workspace policy was last changed by')}{' '}
+      <RefChip kind="principal" id={policy.updatedBy} http={http} size="s" /> {t('修改于', 'on')}{' '}
+      <time dateTime={policy.updatedAt} data-volatile="">
+        {formatDateTime(policy.updatedAt)}
+      </time>
+      {t('。', '.')}
+    </span>
   );
 }
 

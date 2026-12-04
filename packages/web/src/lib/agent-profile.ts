@@ -86,8 +86,9 @@ export interface AgentPolicy {
   /** R-21 / D-16: `false` is enforced — low-blast-radius auto-approval is off for every requester
    *  in the workspace, whatever their profile says. Default `true`. */
   readonly allowMemberAutoApproveLow: boolean;
-  readonly updatedAt: string;
-  readonly updatedBy: string;
+  /** `null` until someone changes the policy (a fresh workspace runs on the defaults). */
+  readonly updatedAt: string | null;
+  readonly updatedBy: string | null;
 }
 
 export interface SetAgentPolicyParams {

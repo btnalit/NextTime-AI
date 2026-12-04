@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { loginWithApiKey, loginWithPassword, reachLoginForm } from '../auth-helpers.js';
+import { clickNav } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 
 /**
@@ -25,7 +26,8 @@ import { type Page, expect, test } from '../lib/test.js';
 const RESTART_KERNEL = process.env.E2E_RESTART_KERNEL_CMD;
 /** Stops the kernel and returns once caddy no longer reaches it (`RESTART_KERNEL` brings it back). */
 const STOP_KERNEL = process.env.E2E_STOP_KERNEL_CMD;
-/** `<script> <login>`: expires every open console session of that login in Postgres. */
+/** `<script> <login>`: expires the newest open console session of that login in Postgres, the one
+ *  the test has just signed in with (the suite runs on one worker). */
 const EXPIRE_SESSIONS = process.env.E2E_EXPIRE_SESSIONS_CMD;
 const API_KEY = process.env.WEB_E2E_API_KEY;
 const OWNER_LOGIN = process.env.WEB_E2E_OWNER_LOGIN;
@@ -60,6 +62,8 @@ async function sendAndSeeReply(page: Page, prompt: string): Promise<void> {
 }
 
 async function openNewChat(page: Page): Promise<void> {
+  // The console opens on 今天 (batch 1b, D7): go to 对话 first — a no-op when already there.
+  await clickNav(page, '对话');
   await expect(page.getByRole('heading', { name: '对话' })).toBeVisible();
   await page.locator('header').getByRole('button', { name: '新对话' }).click();
   await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();

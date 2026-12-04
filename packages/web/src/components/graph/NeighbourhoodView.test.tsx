@@ -28,6 +28,12 @@ describe('NeighbourhoodView', () => {
     expect(edges).toHaveLength(2);
     expect(edges[0]?.getAttribute('class')).toContain('graph-edge-neutral');
     expect(edges[1]?.getAttribute('class')).toContain('graph-edge-danger');
+    // Design review P2-10: not by colour alone — a mark inside the node (none: hollow) and the
+    // freshness in its accessible name.
+    expect(nodes[1]?.querySelector('.graph-node-mark')?.textContent).toBe('×');
+    expect(nodes[0]?.querySelector('.graph-node-mark')).toBeNull();
+    expect(nodes[1]?.getAttribute('aria-label')).toBe('聚焦 c-2（冲突，1 条事实）');
+    expect(nodes[0]?.getAttribute('aria-label')).toContain('无观测');
     // Keyboard path: Enter / Space on a node focuses it; other keys do nothing.
     fireEvent.keyDown(nodes[1] as Element, { key: 'Tab' });
     expect(onFocus).not.toHaveBeenCalled();

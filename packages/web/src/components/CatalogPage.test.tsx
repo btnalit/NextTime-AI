@@ -2,12 +2,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AdminProposalCountProvider } from '../hooks/useAdminProposalCount.js';
 import { PermissionsProvider } from '../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { HttpError } from '../lib/http-client.js';
 import { LangProvider } from '../lib/i18n.js';
-import { type CatalogTab, hrefs, navigate, routeFromHash } from '../lib/router.js';
+import { type DefinitionTab, hrefs, isPackTab, navigate, routeFromHash } from '../lib/router.js';
 import { CatalogPage } from './CatalogPage.js';
 import { governanceFields } from './connect/governance-fixtures.test-helpers.js';
 import { ToastProvider } from './ui/Toast.js';
@@ -52,7 +51,7 @@ function Harness({
   initialItemId,
 }: {
   readonly http: CapabilityCaller;
-  readonly initialTab?: CatalogTab;
+  readonly initialTab?: DefinitionTab;
   readonly initialItemId?: string;
 }) {
   const [tab, setTab] = useState(initialTab);
@@ -81,30 +80,24 @@ function HashHarness({ http }: { readonly http: CapabilityCaller }) {
     return () => window.removeEventListener('hashchange', onChange);
   }, []);
   const route = routeFromHash(hash);
-  if (route.kind !== 'catalog') return null;
+  if (route.kind !== 'catalog' || route.tab === 'proposals' || isPackTab(route.tab)) return null;
+  const tab = route.tab;
   return (
     <CatalogPage
       http={http}
-      tab={route.tab}
+      tab={tab}
       onTabChange={(next) => navigate(hrefs.catalog(next))}
       itemId={route.itemId}
-      onSelectItem={(id) => navigate(hrefs.catalog(route.tab, id ?? undefined))}
+      onSelectItem={(id) => navigate(hrefs.catalog(tab, id ?? undefined))}
     />
   );
 }
 
-function renderPage(
-  http: CapabilityCaller,
-  initialTab?: CatalogTab,
-  initialItemId?: string,
-  adminProposalCount: number | null = null,
-) {
+function renderPage(http: CapabilityCaller, initialTab?: DefinitionTab, initialItemId?: string) {
   return render(
     <PermissionsProvider>
       <ToastProvider>
-        <AdminProposalCountProvider value={adminProposalCount}>
-          <Harness http={http} initialTab={initialTab} initialItemId={initialItemId} />
-        </AdminProposalCountProvider>
+        <Harness http={http} initialTab={initialTab} initialItemId={initialItemId} />
       </ToastProvider>
     </PermissionsProvider>,
   );
@@ -184,61 +177,6 @@ describe('CatalogPage', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Skill' }));
     await waitFor(() => expect(http.calls.some((c) => c.name === 'list_skills')).toBe(true));
     expect(screen.getByRole('tab', { name: 'Skill' }).getAttribute('aria-selected')).toBe('true');
-  });
-
-  it('S11 AA4a: only an owner is offered the 管理员提案 tab, which lists what awaits their decision', async () => {
-    const workspace = (role: 'owner' | 'member') => ({
-      id: 'ws-1',
-      name: 'Acme',
-      createdAt: '2026-01-01T00:00:00Z',
-      principalCount: 2,
-      gatekeeperCount: 0,
-      caller: { id: `p-${role}`, role, displayName: role, kind: 'human' },
-    });
-    const reads = {
-      list_operations: () => ({ items: [] }),
-      get_operation_stats: () => ({ items: [] }),
-      list_admin_proposal_segments: () => ({ items: [] }),
-    };
-
-    const member = scriptedHttp({ get_workspace: () => workspace('member'), ...reads });
-    const { unmount } = renderPage(member);
-    await waitFor(() => expect(member.calls.some((c) => c.name === 'get_workspace')).toBe(true));
-    await screen.findByRole('tab', { name: '安装历史' });
-    expect(screen.queryByRole('tab', { name: '管理员提案' })).toBeNull();
-    unmount();
-
-    const owner = scriptedHttp({ get_workspace: () => workspace('owner'), ...reads });
-    renderPage(owner);
-    fireEvent.click(await screen.findByRole('tab', { name: '管理员提案' }));
-    expect((await screen.findByTestId('catalog-proposals-empty')).textContent).toContain(
-      '没有待确认的管理员提案',
-    );
-    expect(owner.calls.find((c) => c.name === 'list_admin_proposal_segments')?.params).toEqual({
-      status: 'proposed',
-    });
-    unmount();
-  });
-
-  it('S11 AA4e: the 管理员提案 tab carries how many wait for the owner (the shell’s count)', async () => {
-    const owner = scriptedHttp({
-      get_workspace: () => ({
-        id: 'ws-1',
-        name: 'Acme',
-        createdAt: '2026-01-01T00:00:00Z',
-        principalCount: 2,
-        gatekeeperCount: 0,
-        caller: { id: 'p-owner', role: 'owner', displayName: 'owner', kind: 'human' },
-      }),
-      list_operations: () => ({ items: [] }),
-      get_operation_stats: () => ({ items: [] }),
-    });
-    const { unmount } = renderPage(owner, undefined, undefined, 2);
-    const tab = await screen.findByRole('tab', { name: /管理员提案/ });
-    expect(tab.textContent).toBe('管理员提案2');
-    unmount();
-    renderPage(owner, undefined, undefined, 0);
-    expect((await screen.findByRole('tab', { name: /管理员提案/ })).textContent).toBe('管理员提案');
   });
 
   it('renders a not_found from a tab capability as an ordinary error banner (B6: the "not live yet" branch is gone)', async () => {
@@ -5221,9 +5159,7 @@ describe('legacy 493 and the deprecated Operation’s detail (UX acceptance of #
       render(
         <PermissionsProvider>
           <ToastProvider>
-            <AdminProposalCountProvider value={null}>
-              <HashHarness http={http} />
-            </AdminProposalCountProvider>
+            <HashHarness http={http} />
           </ToastProvider>
         </PermissionsProvider>,
       );
@@ -6891,5 +6827,118 @@ describe('CatalogPage — what a published Skill version was published on (legac
     const draft = await selectRow(await screen.findByTestId('catalog-row'));
     await within(draft).findByTestId('skill-detail-body');
     expect(within(draft).queryByTestId('skill-publish-record')).toBeNull();
+  });
+});
+
+describe('Operations list filters (design review P2-16)', () => {
+  function manyOperations(count: number) {
+    return Array.from({ length: count }, (_, index) => ({
+      gatekeeperId: index % 2 === 0 ? 'gk-1' : 'gk-2',
+      name: `op.n${String(index).padStart(3, '0')}`,
+      status: index % 5 === 0 ? 'draft' : 'published',
+      mode: index % 3 === 0 ? 'execute' : 'observe',
+      blastRadius: index % 3 === 0 ? 'high' : 'low',
+      description: index === 7 ? 'Restart the payment worker' : `Operation ${index}`,
+    }));
+  }
+
+  function filtersHttp(count = 120) {
+    return scriptedHttp({
+      list_operations: () => ({ items: manyOperations(count) }),
+      get_operation_stats: () => ({ items: [] }),
+      list_gatekeepers: () => ({
+        items: [
+          { id: 'gk-1', name: 'prod-docker' },
+          { id: 'gk-2', name: 'billing' },
+        ],
+      }),
+    });
+  }
+
+  it('shows 50 rows at a time, then the next 50 on 「再显示」', async () => {
+    renderPage(filtersHttp());
+    await screen.findAllByTestId('catalog-row');
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(50);
+    expect(screen.getByTestId('operation-filter-count').textContent).toBe('共 120 条');
+    fireEvent.click(screen.getByTestId('operation-show-more'));
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(100);
+    expect(screen.getByTestId('operation-show-more').textContent).toBe('再显示 20 条');
+    fireEvent.click(screen.getByTestId('operation-show-more'));
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(120);
+    expect(screen.queryByTestId('operation-show-more')).toBeNull();
+  });
+
+  it('narrows by system, mode, impact and status, and counts what matched', async () => {
+    renderPage(filtersHttp(30));
+    await screen.findAllByTestId('catalog-row');
+    const gate = screen.getByRole('combobox', { name: '按系统筛选' });
+    expect(
+      within(gate)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['全部系统', 'billing', 'prod-docker']);
+    fireEvent.change(gate, { target: { value: 'gk-2' } });
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(15);
+    fireEvent.change(screen.getByRole('combobox', { name: '按模式筛选' }), {
+      target: { value: 'execute' },
+    });
+    // Odd indexes that are multiples of 3: 3, 9, 15, 21, 27.
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(5);
+    expect(screen.getByTestId('operation-filter-count').textContent).toBe('5 / 30 条');
+    fireEvent.change(screen.getByRole('combobox', { name: '按影响级别筛选' }), {
+      target: { value: 'low' },
+    });
+    expect(screen.queryByTestId('catalog-list')).toBeNull();
+    const empty = screen.getByTestId('catalog-filter-empty');
+    // The empty state's own way out clears every filter, as the bar's does.
+    fireEvent.click(within(empty).getByRole('button', { name: '清除筛选' }));
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(30);
+    fireEvent.change(screen.getByRole('combobox', { name: '按系统筛选' }), {
+      target: { value: 'gk-2' },
+    });
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(15);
+    fireEvent.click(screen.getByTestId('operation-filter-clear'));
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(30);
+    fireEvent.change(screen.getByRole('combobox', { name: '按状态筛选' }), {
+      target: { value: 'draft' },
+    });
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(6);
+  });
+
+  it('searches the name and the description', async () => {
+    renderPage(filtersHttp(30));
+    await screen.findAllByTestId('catalog-row');
+    fireEvent.change(screen.getByRole('searchbox', { name: /^搜索/ }), {
+      target: { value: 'payment' },
+    });
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(1);
+    fireEvent.change(screen.getByRole('searchbox', { name: /^搜索/ }), {
+      target: { value: 'N02' },
+    });
+    // op.n020 … op.n029.
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(10);
+  });
+
+  it('a row opened from a link past the first page is listed', async () => {
+    renderPage(filtersHttp(), 'operations', 'gk-2::op.n099');
+    await screen.findByTestId('catalog-detail');
+    expect(screen.getAllByTestId('catalog-row')).toHaveLength(100);
+  });
+
+  it('a select is offered only where the rows differ', async () => {
+    const http = scriptedHttp({
+      list_operations: () => ({
+        items: [
+          { gatekeeperId: 'gk-1', name: 'a.read', status: 'published', mode: 'observe' },
+          { gatekeeperId: 'gk-1', name: 'b.read', status: 'published', mode: 'observe' },
+        ],
+      }),
+      get_operation_stats: () => ({ items: [] }),
+    });
+    renderPage(http);
+    await screen.findAllByTestId('catalog-row');
+    expect(screen.getByTestId('operation-filters')).toBeTruthy();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByTestId('operation-show-more')).toBeNull();
   });
 });

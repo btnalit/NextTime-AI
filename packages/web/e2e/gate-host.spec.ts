@@ -1,4 +1,5 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
+import { clickNav, signOut as signOutFromMenu, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
 
 /**
@@ -78,7 +79,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
   // The platform 工作区 nav item: rendered by `Sidebar` for `platformRole === 'admin'` whatever
   // route the admin lands on, so it is the one "we are past the login screen" signal that always
   // holds (same reasoning as `integrations.spec.ts`'s own copy of this helper).
-  const shell = page.getByTestId('nav-platformWorkspaces');
+  const shell = userMenuButton(page);
   const badCredentials = page.getByText(BAD_CREDENTIALS_MESSAGE);
 
   await page.goto('/');
@@ -105,7 +106,7 @@ async function signInAsAdmin(page: Page): Promise<void> {
 }
 
 async function signOut(page: Page): Promise<void> {
-  await page.getByTestId('sign-out').click();
+  await signOutFromMenu(page);
   await expect(page.getByTestId('login-submit')).toBeVisible();
 }
 
@@ -244,7 +245,7 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
     test.setTimeout(150_000);
     await signInAsAdmin(page);
 
-    await page.getByTestId('nav-platformIntegrations').click();
+    await clickNav(page, '集成');
     await expect(page.getByTestId('platform-integrations-page')).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('integrations-tab-instances').click();
     await expect(
@@ -280,7 +281,7 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
     test.slow();
     await signInAsAdmin(page);
 
-    await page.getByTestId('nav-platformIntegrations').click();
+    await clickNav(page, '集成');
     await expect(page.getByTestId('platform-integrations-page')).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('integrations-tab-instances').click();
     const row = page.getByTestId(`gate-instance-row-${GATE_ID}`);
@@ -358,7 +359,7 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
     //     connector test 1 created for this system already is, so nothing is switched here — and
     //     the generic `mcp` connector stays `self_serve` (workspaces keep connecting mcp systems
     //     themselves). ---
-    await page.getByTestId('nav-platformIntegrations').click();
+    await clickNav(page, '集成');
     await expect(page.getByTestId('platform-integrations-page')).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('integrations-tab-connectors').click();
     const connectorRow = page.getByTestId(`connector-row-${CONNECTOR}`);
@@ -371,10 +372,12 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
 
     // --- 系统与授权 Systems & access: enable it from the platform catalog (idempotent — a retry
     //     that already enabled it just finds the "本工作区已启用 Enabled here" link with no button left). ---
-    await page.getByTestId('nav-systems').click();
+    await clickNav(page, '系统与授权');
     await expect(page.getByRole('heading', { name: '系统与授权' })).toBeVisible({
       timeout: 15_000,
     });
+    // Console redesign batch 5: the platform's instances are 系统与授权's 可启用 tab.
+    await page.getByRole('tab', { name: /^可启用/ }).click();
     const availableRow = page.getByTestId(`available-gate-${GATE_ID}`);
     await expect(availableRow).toBeVisible({ timeout: 15_000 });
     const enableButton = availableRow.getByTestId(`enable-gate-${GATE_ID}`);
@@ -394,13 +397,14 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
     await expect(availableRow.getByRole('link', { name: /已启用/ })).toBeVisible({
       timeout: 15_000,
     });
+    await page.getByRole('tab', { name: /^已接入/ }).click();
     await expect(page.getByTestId('gatekeeper-card').filter({ hasText: DISPLAY_NAME })).toHaveCount(
       1,
       { timeout: 15_000 },
     );
 
     // --- 能力目录 Catalog: both fixture tools are published, end state either way. ---
-    await page.getByTestId('nav-catalog').click();
+    await clickNav(page, '能力目录');
     await expect(page.getByRole('heading', { name: '能力目录' })).toBeVisible({
       timeout: 15_000,
     });
@@ -424,7 +428,7 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
     // --- 门实例: mark it `vetted` (mcp-only control — see `GateInstanceDetailPanel`'s own doc
     //     comment) so its idempotent tools become auto-approvable; not itself asserted here (that
     //     is an approvals-flow concern, not this catalog-visibility one), just set. ---
-    await page.getByTestId('nav-platformIntegrations').click();
+    await clickNav(page, '集成');
     await expect(page.getByTestId('platform-integrations-page')).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('integrations-tab-instances').click();
     const row = page.getByTestId(`gate-instance-row-${GATE_ID}`);
@@ -443,7 +447,7 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
     await expect(drawer).toBeHidden();
 
     async function expandDenyList(): Promise<void> {
-      await page.getByTestId('nav-platformIntegrations').click();
+      await clickNav(page, '集成');
       await expect(page.getByTestId('platform-integrations-page')).toBeVisible({
         timeout: 15_000,
       });
@@ -455,7 +459,7 @@ test.describe('P-B2a acceptance: a generic mcp gate-host instance, end to end', 
     }
 
     async function catalogHasOperation(name: string): Promise<boolean> {
-      await page.getByTestId('nav-catalog').click();
+      await clickNav(page, '能力目录');
       await expect(page.getByRole('heading', { name: '能力目录' })).toBeVisible({
         timeout: 15_000,
       });

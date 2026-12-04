@@ -678,35 +678,114 @@ describe('ApprovalQueuePage decisions (S6-A B2 / C25)', () => {
     );
   });
 
-  it('S11 AA4e: points the owner at the admin proposals waiting under 能力目录 (the shell’s count)', async () => {
-    const http = scriptedHttp([() => Promise.resolve([])]);
+  it('batch 3 (D3): the owner’s 审批中心 puts the actions, admin proposals and connection requests side by side', async () => {
+    const workspace = (role: string) => () =>
+      Promise.resolve({
+        id: 'ws-1',
+        name: 'Acme',
+        createdAt: '2026-01-01T00:00:00Z',
+        principalCount: 2,
+        gatekeeperCount: 1,
+        caller: { id: 'p-1', role, displayName: 'Ada', kind: 'human' },
+      });
+    const onSection = vi.fn();
     const view = render(
       <AdminProposalCountProvider value={2}>
-        <ApprovalQueuePage http={http} pushes={SILENT_PUSH_SOURCE} onSelect={vi.fn()} />
+        <ApprovalQueuePage
+          http={scriptedHttp([() => Promise.resolve([])], { get_workspace: workspace('owner') })}
+          pushes={SILENT_PUSH_SOURCE}
+          onSelect={vi.fn()}
+          onSection={onSection}
+        />
       </AdminProposalCountProvider>,
     );
-    await screen.findByTestId('approvals-empty');
-    expect(screen.getByTestId('approvals-admin-proposals').textContent).toContain(
-      '另有 2 份管理员提案',
+    const strip = await screen.findByRole('tablist', { name: '审批中心' });
+    expect(
+      within(strip)
+        .getAllByRole('tab')
+        .map((tab) => tab.textContent),
+    ).toEqual(['动作', '管理员提案2', '连接申请']);
+    // Batch 4b: the header says what the whole center holds, so it still fits on every tab.
+    expect(
+      screen.getByRole('heading', { level: 1, name: '待我审批' }).parentElement?.textContent,
+    ).toContain(
+      '等你决定的事：Worker 提出的执行类动作（批准后由门执行）、管理员提案里本工作区的部分、成员的连接申请。',
     );
-    expect(screen.getByTestId('approvals-admin-proposals-link').getAttribute('href')).toBe(
-      '#/govern/catalog/proposals',
-    );
+    fireEvent.click(within(strip).getByRole('tab', { name: /管理员提案/ }));
+    expect(onSection).toHaveBeenCalledWith('proposals');
+    // The old pointer to 能力目录 is gone: the tab is the way there.
+    expect(screen.queryByTestId('approvals-admin-proposals')).toBeNull();
     view.unmount();
 
-    for (const value of [0, null]) {
-      const again = render(
-        <AdminProposalCountProvider value={value}>
-          <ApprovalQueuePage
-            http={scriptedHttp([() => Promise.resolve([])])}
-            pushes={SILENT_PUSH_SOURCE}
-            onSelect={vi.fn()}
-          />
-        </AdminProposalCountProvider>,
-      );
-      await screen.findByTestId('approvals-empty');
-      expect(screen.queryByTestId('approvals-admin-proposals'), String(value)).toBeNull();
-      again.unmount();
-    }
+    // An operator reads only the actions: no tab strip at all.
+    render(
+      <ApprovalQueuePage
+        http={scriptedHttp([() => Promise.resolve([])], { get_workspace: workspace('operator') })}
+        pushes={SILENT_PUSH_SOURCE}
+        onSelect={vi.fn()}
+        section="requests"
+      />,
+    );
+    await screen.findByTestId('approvals-empty');
+    await waitFor(() => expect(screen.queryByRole('tablist', { name: '审批中心' })).toBeNull());
+    // One kind only: the header describes the actions queue itself.
+    expect(
+      screen.getByRole('heading', { level: 1, name: '待我审批' }).parentElement?.textContent,
+    ).toContain('Worker 在你的授权范围内提出的执行类动作；批准后由门执行。');
+  });
+
+  it('batch 3 (D3): 连接申请 lists the open requests oldest first, each linked to where it is answered', async () => {
+    const owner = () =>
+      Promise.resolve({
+        id: 'ws-1',
+        name: 'Acme',
+        createdAt: '2026-01-01T00:00:00Z',
+        principalCount: 2,
+        gatekeeperCount: 1,
+        caller: { id: 'p-1', role: 'owner', displayName: 'Ada', kind: 'human' },
+      });
+    const request = (id: string, requestedAt: string, extra: object = {}) => ({
+      id,
+      status: 'requested',
+      kind: 'http',
+      target: `https://${id}.example`,
+      requestedBy: 'p-2',
+      gatekeeperId: null,
+      completedBy: null,
+      requestedAt,
+      completedAt: null,
+      ...extra,
+    });
+    render(
+      <ApprovalQueuePage
+        http={scriptedHttp([() => Promise.resolve([])], {
+          get_workspace: owner,
+          resolve_refs: () => Promise.resolve({ items: [] }),
+          list_connection_requests: () =>
+            Promise.resolve({
+              items: [
+                request('late', '2026-09-03T00:00:00Z'),
+                request('done', '2026-09-01T00:00:00Z', { status: 'completed' }),
+                request('early', '2026-09-02T00:00:00Z', {
+                  target: undefined,
+                  gateInstance: { gateId: 'stock', displayName: '库存' },
+                }),
+              ],
+            }),
+        })}
+        pushes={SILENT_PUSH_SOURCE}
+        onSelect={vi.fn()}
+        section="requests"
+      />,
+    );
+    const rows = await screen.findAllByTestId('approvals-request-row');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain('库存');
+    expect(screen.getByTestId('approvals-request-open-early').getAttribute('href')).toBe(
+      '#/govern/systems',
+    );
+    expect(screen.getByTestId('approvals-request-open-late').getAttribute('href')).toBe(
+      '#/govern/systems?complete=late',
+    );
   });
 });

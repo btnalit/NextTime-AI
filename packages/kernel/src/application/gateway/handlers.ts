@@ -375,6 +375,7 @@ import {
 } from './members-handlers.js';
 import { listModelsHandler, readModelCatalog } from './models-catalog-handler.js';
 import { assertVersionNameWithin } from './name-length.js';
+import { listNotificationsHandler, markNotificationsReadHandler } from './notification-handlers.js';
 import {
   getTypeHandler,
   listOntologyVersionsHandler,
@@ -499,6 +500,18 @@ import {
   publishProcedureHandler,
   publishSkillHandler,
 } from './skill-procedure-handlers.js';
+import {
+  createTriggerHandler,
+  deleteTriggerHandler,
+  getTriggerHandler,
+  listTriggerRunsHandler,
+  listTriggersHandler,
+  pauseTriggerHandler,
+  previewTriggerScheduleHandler,
+  releaseTriggerHoldHandler,
+  resumeTriggerHandler,
+  updateTriggerHandler,
+} from './trigger-handlers.js';
 import { NoActiveTurnError, TurnNotFoundError } from './turn-errors.js';
 import {
   listAllowedOperationsHandler,
@@ -517,8 +530,9 @@ export { NoActiveTurnError, TurnNotFoundError };
  * `search` / `state_at` / `explain` / `audit_query` / `reconstruct`) and the S1.4 chat and
  * entry-agent sets, and every later capability (`export_prov`, `list_conflicts`, the platform
  * plane, …) is wired here too — dispatch.test.ts pins that every registry capability has an
- * entry. dispatch.ts's `CapabilityNotImplementedError` (HTTP 501) remains only as the guard for a
- * registry row added without a handler.
+ * entry. dispatch.ts's `CapabilityNotImplementedError` (HTTP 501) answers a registry row with no
+ * handler: deliberately, a capability registered ahead of its implementation (`contract-only.ts`,
+ * C-006 onward); otherwise a row added without one, which dispatch.test.ts refuses.
  *
  * Each handler receives an already-open `PoolClient` inside dispatch.ts's `withWorkspace()`
  * transaction (the same one `writeAudit` appends to — I11) and already-`paramsSchema`-validated
@@ -3196,6 +3210,20 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['archive_chat', archiveChatHandler],
   ['list_chat_turns', listChatTurnsHandler],
   ['mark_turn_outcome', markTurnOutcomeHandler],
+  // CB7 (C-007): the caller's own in-app notifications (notification-handlers.ts).
+  ['list_notifications', listNotificationsHandler],
+  ['mark_notifications_read', markNotificationsReadHandler],
+  // C-006 TR2: scheduled tasks — reads and a person's changes (trigger-handlers.ts).
+  ['list_triggers', listTriggersHandler],
+  ['get_trigger', getTriggerHandler],
+  ['list_trigger_runs', listTriggerRunsHandler],
+  ['preview_trigger_schedule', previewTriggerScheduleHandler],
+  ['create_trigger', createTriggerHandler],
+  ['update_trigger', updateTriggerHandler],
+  ['pause_trigger', pauseTriggerHandler],
+  ['resume_trigger', resumeTriggerHandler],
+  ['release_trigger_hold', releaseTriggerHoldHandler],
+  ['delete_trigger', deleteTriggerHandler],
   ['unarchive_chat', unarchiveChatHandler],
   ['rename_chat', renameChatHandler],
   ['get_entry_context', getEntryContextHandler],

@@ -19,6 +19,16 @@ describe('kit/DashboardCard', () => {
     expect(screen.getByRole('button', { name: '查看全部' })).toBeTruthy();
   });
 
+  it('titleInfo: the "!" sits beside the h2, so the section is named by its title alone', () => {
+    render(
+      <DashboardCard title="预算" titleInfo={{ topic: '预算', text: '用完前会暂停。' }}>
+        body
+      </DashboardCard>,
+    );
+    const heading = screen.getByRole('heading', { level: 2, name: '预算' });
+    expect(heading.contains(screen.getByRole('button', { name: '关于「预算」' }))).toBe(false);
+  });
+
   it('skips the padded body wrapper when padded={false}, for a list that sets its own edges', () => {
     render(
       <DashboardCard title="最近平台审计" padded={false}>

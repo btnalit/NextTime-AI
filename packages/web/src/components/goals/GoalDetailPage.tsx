@@ -53,6 +53,7 @@ import {
 import { GoalPlanEditor, goalRevisionDraftTarget } from './GoalPlanEditor.js';
 import { GoalPlannerSection } from './GoalPlannerSection.js';
 
+import { infoTip } from '../../lib/info-tips.js';
 import { GoalReconcileControls } from './GoalReconcileControls.js';
 import { GoalRevisionsSection } from './GoalRevisionsSection.js';
 import { GoalStepsSection } from './GoalStepsSection.js';
@@ -349,7 +350,11 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
       </DashboardCard>
       {plannerFirst ? null : planner}
 
-      <DashboardCard title={t('预算', 'Budget')} data-testid="goal-budget">
+      <DashboardCard
+        title={t('预算', 'Budget')}
+        titleInfo={infoTip('goalBudget', t)}
+        data-testid="goal-budget"
+      >
         <KeyValue
           items={budgetCard.map((row) => {
             const pct = row.max > 0 ? Math.min(100, Math.round((row.used / row.max) * 100)) : 0;

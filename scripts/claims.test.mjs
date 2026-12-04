@@ -1,0 +1,50 @@
+// Tests for scripts/claims.mjs: what a PR claims, and how a typed item id is read.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { claimBoard, claimsOf, itemId, itemsIn, lane } from './claims.mjs';
+
+test('a typed item id is normalised', () => {
+  assert.equal(itemId('657'), '遗留 657');
+  assert.equal(itemId('遗留 657'), '遗留 657');
+  assert.equal(itemId('legacy 0994'), '遗留 994');
+  assert.equal(itemId('C-021'), 'C-021');
+  assert.equal(itemId('c-21'), 'C-021');
+  assert.equal(itemId('GO5'), null);
+});
+
+test('legacy numbers in lists and C- requests are all found', () => {
+  assert.deepEqual(itemsIn('遗留 740、743、744 关闭'), ['遗留 740', '遗留 743', '遗留 744']);
+  assert.deepEqual(itemsIn('fix(kernel): blanks around = (legacy 994)'), ['遗留 994']);
+  assert.deepEqual(itemsIn('legacies 596 and 610'), ['遗留 596', '遗留 610']);
+  assert.deepEqual(itemsIn('refactor(web): split (C-001)'), ['C-001']);
+  assert.deepEqual(itemsIn('no items here, R3 and S11'), []);
+});
+
+test('a PR claims its title and its 认领 line, not numbers in its prose', () => {
+  const pr = {
+    number: 7,
+    title: 'test(web): walk the goal writes (legacy 657)',
+    body: '## 这个 PR 做了什么\n\n顺带提到遗留 245 和 C-017，不是认领。\n\n认领：遗留 909、C-021\n',
+  };
+  assert.deepEqual(claimsOf(pr), ['遗留 657', '遗留 909', 'C-021']);
+  assert.deepEqual(claimsOf({ number: 8, title: 'x', body: 'Claims: legacy 49' }), ['遗留 49']);
+  assert.deepEqual(claimsOf({ number: 9, title: 'docs: map', body: null }), []);
+});
+
+test('the board lists every PR holding an item, lowest number first', () => {
+  const board = claimBoard([
+    { number: 12, title: 'b (legacy 657)', body: '' },
+    { number: 3, title: 'a', body: '认领：遗留 657' },
+  ]);
+  assert.deepEqual(
+    board.get('遗留 657').map((pr) => pr.number),
+    [3, 12],
+  );
+});
+
+test('lane: the owner is the main lane; a collaborator\'s PR is the console lane\'s, or taken over while it is paused', () => {
+  assert.equal(lane({ author_association: 'OWNER' }), '主线车道');
+  assert.equal(lane({ author_association: 'OWNER' }, true), '主线车道');
+  assert.equal(lane({ author_association: 'COLLABORATOR' }), '控制台车道');
+  assert.equal(lane({ author_association: 'COLLABORATOR' }, true), '控制台车道，暂停中由主线车道接手');
+});

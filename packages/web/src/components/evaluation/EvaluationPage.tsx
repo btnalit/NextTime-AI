@@ -170,6 +170,7 @@ export function EvaluationPage({ http, tab, itemId, onNavigate }: EvaluationPage
       <SealHoldsNotice http={http} holds={sealHolds} onReleased={onSealHoldReleased} />
 
       <Tabs<EvaluationTab>
+        variant="page"
         ariaLabel={t('评测', 'Evaluation')}
         value={tab}
         options={[

@@ -53,7 +53,11 @@ import { manifestDigest, upsertAnnouncement } from '../gates/index.js';
 import { advanceGoalRun } from '../goal/advance.js';
 import { createGoalRun } from '../goal/index.js';
 import { type UserRow, createPlatformAdmin, createUser } from '../identity/index.js';
-import { insertPendingContextItem } from '../linkage/index.js';
+import {
+  type NotificationRow,
+  insertNotification,
+  insertPendingContextItem,
+} from '../linkage/index.js';
 import { completeTaskWithResult, getOrCreateGoalPlannerPrincipal } from '../task/index.js';
 import {
   configureTaskRuntime,
@@ -64,6 +68,7 @@ import { workerSpecDigest } from '../task/step-attempt.js';
 import { createWorkspaceWithOwner } from '../workspace/index.js';
 import { createAdminWithTransaction, createGatekeeperActionExecutor } from './action-executor.js';
 import { setConnectionHandlerDeps } from './connection-handlers.js';
+import { isContractOnly } from './contract-only.js';
 import { dispatchCapability } from './dispatch.js';
 import { setGatekeeperReadHandlerDeps } from './gatekeeper-read-handlers.js';
 import { setRequestActionDeps } from './request-action-handler.js';
@@ -487,6 +492,61 @@ async function pendingV2(ctx: RecipeContext, kind: 'skill' | 'procedure') {
 
 /** Workspaces a goal recipe moved a run in: `afterAll` ends their runs, so no advancer of a later
  *  file (one that starts a whole kernel) claims one (as goal-operations.integration.test.ts does). */
+/** C-006 TR2: scheduled tasks turned on for the case (the platform switch is off by default) —
+ *  put back by `restoreSetting` once the case ends. */
+async function enableTriggers(ctx: RecipeContext): Promise<void> {
+  await keepSetting(ctx.pool, 'triggersEnabled');
+  await ctx.pool.query(
+    `update platform_settings set settings = jsonb_set(settings, '{triggersEnabled}', 'true')
+      where singleton`,
+  );
+}
+
+/** A Trigger of `creator`'s (the owner, unless named) that runs a published Procedure of one
+ *  worker step, nightly — active, revision 1; `pausedBy`: then paused by that caller. */
+async function scheduledTask(
+  ctx: RecipeContext,
+  { creator = ctx.caller, pausedBy }: { creator?: ResolvedCaller; pausedBy?: ResolvedCaller } = {},
+): Promise<string> {
+  await enableTriggers(ctx);
+  const created = (await dispatchCapability(
+    { pool: ctx.pool },
+    creator,
+    'create_trigger',
+    triggerDefinition(await triggerProcedure(ctx)),
+  )) as { id: string };
+  if (pausedBy !== undefined) {
+    await dispatchCapability({ pool: ctx.pool }, pausedBy, 'pause_trigger', {
+      triggerId: created.id,
+    });
+  }
+  return created.id;
+}
+
+/** A published Procedure of one worker step, for a Trigger to run. */
+async function triggerProcedure(ctx: RecipeContext): Promise<string> {
+  const worker = await workerV1(ctx, true);
+  const procedure = await as<Proposed>(ctx, 'propose_procedure', {
+    procedure: {
+      ...procedureBody(),
+      steps: [{ kind: 'worker', key: 'check', definitionId: worker.id, version: 1, input: {} }],
+    },
+  });
+  await as(ctx, 'publish_procedure', {
+    procedureId: procedure.id,
+    version: 1,
+    draftDigest: procedure.draftDigest,
+  });
+  return procedure.id;
+}
+
+const triggerDefinition = (procedureId: string) => ({
+  name: 'Nightly check',
+  schedule: { kind: 'cron', expression: '0 3 * * *', timezone: 'UTC' },
+  action: { kind: 'procedure', procedureId },
+  budget: GOAL_BUDGET,
+});
+
 const GOAL_WORKSPACES = new Set<string>();
 const GOAL_BUDGET = {
   maxTokens: 100_000,
@@ -1952,6 +2012,35 @@ const RECIPES: Readonly<Record<string, Readonly<Record<string, Recipe>>>> = {
       },
     },
   },
+  // CB7: a notification is marked read once; the second call finds it read and changes nothing —
+  // its first `readAt` stays (linkage 0004's trigger refuses re-marking).
+  mark_notifications_read: {
+    'an unread notification, by id': {
+      first: { marked: 1, unread: 0 },
+      second: { marked: 0, unread: 0 },
+      entity: (_result, params) => (params.ids as string[])[0],
+      setUp: async (ctx) => ({ ids: [(await ownerNotification(ctx)).id] }),
+    },
+    'every notification up to one': {
+      first: { marked: 2, unread: 0 },
+      second: { marked: 0, unread: 0 },
+      entity: (_result, params) => params.throughId as string,
+      setUp: async (ctx) => {
+        // The newer of two in list order (createdAt, then id): two written in one millisecond
+        // order by id.
+        const [a, b] = [await ownerNotification(ctx), await ownerNotification(ctx)];
+        const newer =
+          a.createdAt.getTime() !== b.createdAt.getTime()
+            ? a.createdAt > b.createdAt
+              ? a
+              : b
+            : a.id > b.id
+              ? a
+              : b;
+        return { throughId: newer.id };
+      },
+    },
+  },
   reject_draft: {
     // The rejected draft is taken off its family, so the second call finds no such version.
     'a pending Skill v2': { setUp: (ctx) => pendingV2(ctx, 'skill') },
@@ -2058,6 +2147,59 @@ const RECIPES: Readonly<Record<string, Readonly<Record<string, Recipe>>>> = {
           reason: 'step b does it another way',
         };
       },
+    },
+  },
+  // C-006 TR2: scheduled tasks. Each case turns the platform switch on and puts it back.
+  create_trigger: {
+    'a nightly Trigger on a published Procedure': {
+      setUp: async (ctx) => {
+        await enableTriggers(ctx);
+        return triggerDefinition(await triggerProcedure(ctx));
+      },
+      restore: restoreSetting,
+    },
+  },
+  // The first call makes revision 2; the same call again names revision 1, no longer in force.
+  update_trigger: {
+    'an active Trigger at revision 1': {
+      first: expect.objectContaining({ revision: 2, name: 'Renamed' }),
+      setUp: async (ctx) => ({ triggerId: await scheduledTask(ctx), revision: 1, name: 'Renamed' }),
+      restore: restoreSetting,
+    },
+  },
+  pause_trigger: {
+    'an active Trigger': {
+      first: expect.objectContaining({ status: 'paused', pausedByAuthority: 'creator' }),
+      setUp: async (ctx) => ({ triggerId: await scheduledTask(ctx) }),
+      restore: restoreSetting,
+    },
+  },
+  resume_trigger: {
+    'a Trigger its creator paused': {
+      first: expect.objectContaining({ status: 'active' }),
+      setUp: async (ctx) => ({ triggerId: await scheduledTask(ctx, { pausedBy: ctx.caller }) }),
+      restore: restoreSetting,
+    },
+  },
+  release_trigger_hold: {
+    "an owner's hold on a builder's Trigger": {
+      first: expect.objectContaining({ status: 'paused', pausedBy: null }),
+      setUp: async (ctx) => {
+        await ctx.pool.query(
+          "update principals set role = 'builder' where workspace_id = $1 and id = $2",
+          [ctx.seed.workspaceId, ctx.memberId],
+        );
+        const builder = humanCaller(ctx.seed.workspaceId, ctx.memberId, 'builder');
+        return { triggerId: await scheduledTask(ctx, { creator: builder, pausedBy: ctx.caller }) };
+      },
+      restore: restoreSetting,
+    },
+  },
+  delete_trigger: {
+    'an active Trigger': {
+      first: expect.objectContaining({ status: 'deleted' }),
+      setUp: async (ctx) => ({ triggerId: await scheduledTask(ctx) }),
+      restore: restoreSetting,
     },
   },
   propose_goal: {
@@ -3382,6 +3524,22 @@ const RECIPES: Readonly<Record<string, Readonly<Record<string, Recipe>>>> = {
   },
 };
 
+/** An unread notification of the seeded owner (CB7), written as a linkage consumer writes one. */
+async function ownerNotification(ctx: RecipeContext): Promise<NotificationRow> {
+  const { workspaceId, ownerId } = ctx.seed;
+  const row = await withWorkspace(ctx.pool, { workspaceId, principalId: ownerId }, (client) =>
+    insertNotification(client, workspaceId, {
+      recipientId: ownerId,
+      kind: 'goal_failed',
+      subjectId: randomUUID(),
+      data: {},
+      sourceOutboxId: String(Date.now() * 1000 + Math.floor(Math.random() * 1000)),
+    }),
+  );
+  if (!row) throw new Error('expected a notification for the seeded owner');
+  return row;
+}
+
 /** Rows whose schema-built params cannot make a first call succeed on the bare seed — a param
  *  naming something the walk has no value for — run their recipes instead of that case. */
 const RECIPES_ONLY: ReadonlySet<string> = new Set([
@@ -3480,6 +3638,8 @@ const RECIPES_ONLY: ReadonlySet<string> = new Set([
   'deprecate_operation',
   'report_turn',
   'mark_turn_outcome',
+  // Exactly one of `ids` and `throughId`: schema-built params name both or neither.
+  'mark_notifications_read',
   'get_entry_context',
   'confirm_goal',
   'reject_goal',
@@ -3492,6 +3652,13 @@ const RECIPES_ONLY: ReadonlySet<string> = new Set([
   'revise_goal',
   'reconcile_goal_action',
   'propose_goal',
+  // C-006 TR2: a Trigger needs a published Procedure and the platform switch on.
+  'create_trigger',
+  'update_trigger',
+  'pause_trigger',
+  'resume_trigger',
+  'release_trigger_hold',
+  'delete_trigger',
   'assert_fact',
   'supersede_fact',
   'invalidate_fact',
@@ -3543,6 +3710,9 @@ function declaredRows(): Declared[] {
   const out: Declared[] = [];
   for (const [name, row] of Object.entries(matrix.capabilities)) {
     if (row.repeat === undefined || row.repeat.startsWith('unclear:')) continue;
+    // Registered ahead of its handler (contract-only.ts): it answers 501 until its task's PR, which
+    // takes it off that list — and from then on its declared answer is walked here like any other.
+    if (isContractOnly(name)) continue;
     const capability = getCapability(name);
     if (capability === undefined) throw new Error(`matrix row ${name} has no capability`);
     const recipes = Object.keys(RECIPES[name] ?? {});

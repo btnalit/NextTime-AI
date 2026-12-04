@@ -7,8 +7,8 @@ import { settleForCapture } from '../lib/determinism.js';
  * e2e/00-gates/surfaces.ts: the enumerated set of console routes S8 W1-B's three CI gates
  * (screenshot/axe/copy-guard, `docs/development-tasks.md` §5e F5) all iterate over — one registry
  * shared by `screenshot.spec.ts` and `content.spec.ts` rather than two independent route lists
- * drifting apart. Enumerated from `lib/router.ts`'s `Route` union plus `components/shell/
- * Sidebar.tsx`'s three nav groups (使用/治理/平台) — every `Route.kind` that is reachable from the
+ * drifting apart. Enumerated from `lib/router.ts`'s `Route` union plus `lib/nav.ts`'s nav groups
+ * (the workspace console's and the platform shell's) — every `Route.kind` that is reachable from the
  * signed-in shell on the fake stack is here once, except:
  * - `login`: not a `Route.kind` reachable *from* the shell (App.tsx redirects a stray `#/login`
  *   away once signed in) — handled as its own pre-auth surface below instead.
@@ -64,7 +64,19 @@ export const SURFACES: readonly Surface[] = [
     ready: (page) => page.getByTestId('login-submit'),
   },
 
-  // --- 使用 Use (WORK_NAV, Sidebar.tsx) ----------------------------------------------------------
+  // --- the workspace console (今天 · 对话, 工作 / 审批 / 我的, lib/nav.ts) ----------------------------
+  {
+    // Batch 1b (D7): where the console opens. Ready once every section has read: no loading
+    // silhouette or readiness line left, and the seeded approvals listed under 等你决定.
+    id: 'today',
+    labelZh: '今天',
+    hash: '#/work/today',
+    role: 'owner',
+    ready: (page) =>
+      page.locator(
+        '[data-testid="today-page"]:not(:has([data-state="loading"], [data-testid="execution-readiness-loading"])) [data-testid="today-decision-list"]',
+      ),
+  },
   {
     id: 'chats',
     labelZh: '对话',
@@ -110,22 +122,50 @@ export const SURFACES: readonly Surface[] = [
     role: 'owner',
     ready: (page) => page.getByTestId('graph-types-drawer'),
   },
+
+  // --- 设置 (console redesign batch 2, lib/nav.ts SETTINGS_NAV) -------------------------------
+  {
+    id: 'account',
+    labelZh: '账户',
+    hash: '#/settings/account',
+    role: 'owner',
+    // The gates sign in with an API key, so 账户 shows the claim form (a login and password for
+    // the key's identity), not the profile — settings/SettingsAccountPage.tsx.
+    ready: (page) => page.getByTestId('settings-claim'),
+  },
+  {
+    id: 'appearance',
+    labelZh: '外观',
+    hash: '#/settings/appearance',
+    role: 'owner',
+    ready: (page) => page.getByTestId('settings-appearance'), // settings/SettingsAppearancePage.tsx
+  },
   {
     id: 'agent',
     labelZh: '我的智能体',
-    hash: '#/me/agent',
+    hash: '#/settings/agent',
     role: 'owner',
     ready: (page) => page.getByTestId('agent-profile-effective'), // AgentProfilePage.tsx
   },
   {
-    id: 'account',
-    labelZh: '我的账户',
-    hash: '#/me/account',
+    id: 'connections',
+    labelZh: '连接',
+    hash: '#/settings/connections',
     role: 'owner',
-    ready: (page) => heading(page, '我的账户'), // AccountPage.tsx
+    // settings/SettingsConnectionsPage.tsx — the owner's two sections, once the systems are read.
+    ready: (page) => page.getByTestId('settings-claude-code'),
+  },
+  {
+    id: 'security',
+    labelZh: '安全',
+    hash: '#/settings/security',
+    role: 'owner',
+    ready: (page) => page.getByTestId('settings-this-browser'), // settings/SettingsSecurityPage.tsx
+    // The Handles other specs issued for this owner come and go with the run.
+    masks: ['[data-testid="settings-handles"] .settings-section-body'],
   },
 
-  // --- 治理 Govern (GOVERN_NAV) -----------------------------------------------------------------
+  // --- the workspace console (能力 / 管理, lib/nav.ts) ----------------------------------------
   {
     id: 'members',
     labelZh: '成员与授权',
@@ -143,7 +183,28 @@ export const SURFACES: readonly Surface[] = [
     role: 'owner',
     ready: (page) => heading(page, '系统与授权'), // components/systems/SystemsPage.tsx
   },
-  // CatalogPage.tsx renders the same "能力目录 Catalog" heading for all seven tabs — only the tab
+  // Console batch 5: 系统与授权 split into page tabs (已接入 · 可启用 · 连接申请); the default tab
+  // is the `systems` surface above, the other two are addressable with `?tab=`.
+  {
+    id: 'systems-available',
+    labelZh: '系统与授权 · 可启用',
+    hash: '#/govern/systems?tab=available',
+    role: 'owner',
+    // components/AvailableGateInstancesSection.tsx — the table, or one of its empty states.
+    ready: (page) =>
+      page
+        .getByTestId('available-gates-table')
+        .or(page.getByTestId('available-gates-empty'))
+        .first(),
+  },
+  {
+    id: 'systems-requests',
+    labelZh: '系统与授权 · 连接申请',
+    hash: '#/govern/systems?tab=requests',
+    role: 'owner',
+    ready: (page) => page.getByTestId('requests-list').or(page.getByTestId('requests-empty')),
+  },
+  // CatalogPage.tsx renders the same "能力目录 Catalog" heading for its four tabs — only the tab
   // body under it changes (Tabs component, `#/govern/catalog/<tab>`).
   {
     id: 'catalog-operations',
@@ -173,30 +234,32 @@ export const SURFACES: readonly Surface[] = [
     role: 'owner',
     ready: (page) => heading(page, '能力目录'),
   },
+  // Console redesign batch 4b (refactor plan §4.2): 能力包 is its own page — the two tabs keep their
+  // `#/govern/catalog/<tab>` addresses (`routes.tsx`) — and the admin proposals are 审批中心's.
   {
     // S11 P1-C: the capability packs (it replaced the 模块 tab, `catalog-modules`).
-    id: 'catalog-packs',
-    labelZh: '能力目录 · 能力包',
+    id: 'packs',
+    labelZh: '能力包 · 可安装',
     hash: '#/govern/catalog/packs',
     role: 'owner',
-    ready: (page) => heading(page, '能力目录'),
+    ready: (page) => heading(page, '能力包'), // catalog/PacksPage.tsx
+  },
+  {
+    // S11 P1-B: the install records (the workspace's default packs, installed by the platform).
+    id: 'packs-changes',
+    labelZh: '能力包 · 安装历史',
+    hash: '#/govern/catalog/changes',
+    role: 'owner',
+    ready: (page) => heading(page, '能力包'),
   },
   {
     // S11 AA4a: the admin proposals addressed to this workspace (owners only; none in CI, so the
     // empty state).
-    id: 'catalog-proposals',
-    labelZh: '能力目录 · 管理员提案',
-    hash: '#/govern/catalog/proposals',
+    id: 'approvals-proposals',
+    labelZh: '待我审批 · 管理员提案',
+    hash: '#/work/approvals?tab=proposals',
     role: 'owner',
     ready: (page) => page.getByTestId('catalog-proposals-empty'),
-  },
-  {
-    // S11 P1-B: the install records (the workspace's default packs, installed by the platform).
-    id: 'catalog-changes',
-    labelZh: '能力目录 · 安装历史',
-    hash: '#/govern/catalog/changes',
-    role: 'owner',
-    ready: (page) => heading(page, '能力目录'),
   },
   {
     // S10 E3-1a: 评测 — the evaluation suites (none in CI: nothing seeds one).
@@ -221,7 +284,7 @@ export const SURFACES: readonly Surface[] = [
     ready: (page) => heading(page, '审计'), // AuditPage.tsx
   },
 
-  // --- 平台 Platform (PLATFORM_NAV, admin only) -------------------------------------------------
+  // --- the platform shell (admin only, lib/nav.ts) --------------------------------------------
   {
     id: 'platform-overview',
     labelZh: '平台 · 概览',

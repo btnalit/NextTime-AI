@@ -4,13 +4,16 @@ import {
   ActionRequestStatusSchema,
   EpistemicStatusSchema,
   GoalRunStatusSchema,
+  LlmRefusalScopeSchema,
   StepRunStatusSchema,
   TaskStatusSchema,
   WorkerRunStatusSchema,
 } from './enums.js';
 import { GOAL_RUN_CHANGE_VALUES } from './transitions.js';
 import { ActionRequestWireSchema } from './wire/governance.js';
+import { NotificationWireSchema } from './wire/notification.js';
 import { TaskWireSchema } from './wire/task.js';
+import { TriggerRunWireSchema, TriggerWireSchema } from './wire/trigger.js';
 
 /**
  * Platform event vocabulary (design doc §7.10 domain/outbox events; §9.4 chat WebSocket push
@@ -186,10 +189,15 @@ const EgressObservedEvent = z.object({
   bytes: z.number().int().nonnegative().optional(),
 });
 
+/** `budget` (M2) says which of a `workspace_daily` warning's two budgets crossed 80%: the daily
+ *  token sum (`LLM_DAILY_TOKEN_BUDGET`) or the daily cost quota (`task.daily_cost_budget_usd`) —
+ *  the same names llm-proxy's refusal at 100% carries (`LLM_REFUSAL_SCOPE_VALUES`). Absent on a
+ *  `task` / `turn` warning, and on a `workspace_daily` one written before it (always tokens). */
 const BudgetWarningEvent = z.object({
   type: z.literal('BudgetWarning'),
   workspaceId: z.string(),
   scope: z.enum(['task', 'turn', 'workspace_daily']),
+  budget: LlmRefusalScopeSchema.optional(),
   taskId: z.string().optional(),
   turnId: z.string().optional(),
   percent: z.number().min(0).max(100),
@@ -353,6 +361,31 @@ const TaskUpdatedPushEvent = z.object({
   ...TaskWireSchema.pick({ id: true, status: true }).shape,
 });
 
+// CB7 (C-007): a notification was written for the person this connection is (`application/linkage`,
+// after its transaction commits). Like `chat.message`, the resource rides whole under its own key —
+// the same `NotificationWire` `list_notifications` returns, never a second shape. Nothing is pushed
+// when one is marked read: the caller already has `mark_notifications_read`'s answer.
+const NotificationCreatedEvent = z.object({
+  type: z.literal('notification.created'),
+  notification: NotificationWireSchema,
+});
+
+// C-006 (TR1 contract; docs/console-backend-followup-design-2026-12-03.md §5.9): a scheduled task
+// changed — created, confirmed, revised, paused (by a person or the platform), resumed, ended or
+// deleted — or one of its runs was recorded (started, skipped or failed) or its GoalRun ended.
+// Pushed to its creator's connected sessions, the resource whole under its own key — the same
+// `TriggerWire` / `TriggerRunWire` the reads return. Anyone else who may read it (an operator, an
+// owner) refreshes with `list_triggers` / `list_trigger_runs`. Sent from TR2 on.
+const TriggerUpdatedEvent = z.object({
+  type: z.literal('trigger.updated'),
+  trigger: TriggerWireSchema,
+});
+
+const TriggerRunEvent = z.object({
+  type: z.literal('trigger.run'),
+  run: TriggerRunWireSchema,
+});
+
 /** Discriminated union of every event that crosses a module, WS, or MCP boundary in the platform. */
 export const PlatformEventSchema = z.discriminatedUnion('type', [
   TurnStartedEvent,
@@ -375,6 +408,9 @@ export const PlatformEventSchema = z.discriminatedUnion('type', [
   ActionPendingEvent,
   ActionUpdatedEvent,
   TaskUpdatedPushEvent,
+  NotificationCreatedEvent,
+  TriggerUpdatedEvent,
+  TriggerRunEvent,
 ]);
 
 export type PlatformEvent = z.infer<typeof PlatformEventSchema>;

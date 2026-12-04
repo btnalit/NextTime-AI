@@ -162,6 +162,7 @@ import {
   TaskRuntimeNotConfiguredError,
   UnknownQuotaKeyError,
 } from '../../application/task/index.js';
+import { TriggerError } from '../../application/trigger/index.js';
 import {
   DraftEvaluatingError,
   DraftNotDiscardableError,
@@ -235,9 +236,10 @@ import {
  * exactly one `{jsonrpc:"2.0", id, result}` or `{jsonrpc:"2.0", id, error:{code,message}}` reply.
  * Server-initiated pushes carry no `id`: `{jsonrpc:"2.0", method, params}`, where `method` is the
  * platform event's own `type` (`chat.message` / `chat.stream` / `chat.metadata` / `action.pending`
- * / `action.updated` / `task.updated`, packages/shared/src/events.ts) and `params` is that event
- * object verbatim (including its own `type` field — redundant with `method`, kept anyway so a
- * client can validate `params` alone against `PlatformEventSchema` without consulting `method`).
+ * / `action.updated` / `task.updated` / CB7's `notification.created`, packages/shared/src/events.ts)
+ * and `params` is that event object verbatim (including its own `type` field — redundant with
+ * `method`, kept anyway so a client can validate `params` alone against `PlatformEventSchema`
+ * without consulting `method`).
  */
 
 export const JsonRpcIdSchema = z.union([z.string(), z.number(), z.null()]);
@@ -364,6 +366,27 @@ const WS_CODE_FOR_GATE_REFUSAL_STATUS: Readonly<Record<number, number>> = {
   409: WS_ERROR_CODES.ILLEGAL_TRANSITION,
 };
 
+/** C-006 TR2: a refused operation on a scheduled task (application/trigger/errors.ts) over WS — the
+ *  code its HTTP status has here; a 409 other than `illegal_transition` carries its own code at the
+ *  head of the message, as a gate refusal's does (WS has no string code), so the console can tell
+ *  `active_trigger_limit` from `daily_cost_cap_unset` from `trigger_changed`. */
+function triggerErrorOverWs(err: TriggerError): { code: number; message: string } {
+  switch (err.status) {
+    case 404:
+      return { code: WS_ERROR_CODES.NOT_FOUND, message: err.message };
+    case 403:
+      return { code: WS_ERROR_CODES.FORBIDDEN, message: err.message };
+    case 400:
+      return { code: WS_ERROR_CODES.INVALID_PARAMS, message: err.message };
+    case 501:
+      return { code: WS_ERROR_CODES.NOT_IMPLEMENTED, message: err.message };
+    case 409:
+      return {
+        code: WS_ERROR_CODES.ILLEGAL_TRANSITION,
+        message: err.code === 'illegal_transition' ? err.message : `${err.code}: ${err.message}`,
+      };
+  }
+}
 /** Maps an error thrown by `resolveCaller`/`dispatchCapability` (application/gateway) or by
  *  application/chat's service functions to a JSON-RPC error code + message. Mirrors
  *  interfaces/http/capability-route.ts's `mapCapabilityError` (same error classes, same
@@ -883,6 +906,8 @@ export function mapDispatchError(err: unknown): { code: number; message: string 
   if (err instanceof GoalRunInputError || err instanceof GoalPlanValidationError) {
     return { code: WS_ERROR_CODES.INVALID_PARAMS, message: err.message };
   }
+  // C-006 TR2 — the WS form of capability-route.ts's mapping (`triggerErrorOverWs`).
+  if (err instanceof TriggerError) return triggerErrorOverWs(err);
   // S10 E3-1a — same mapping as interfaces/http/capability-route.ts.
   if (err instanceof EvalSuiteNotFoundError || err instanceof EvalRunNotFoundError) {
     return { code: WS_ERROR_CODES.NOT_FOUND, message: err.message };

@@ -37,7 +37,7 @@ export interface PlatformAdminProposalsPageProps {
  * S11 AA4b; the AA4 plan F7). A platform administrator's 管理员智能体 tries a change out in a trial
  * workspace and proposes it as an 管理员提案: at most one 平台部分 (new gate-host instances, decided
  * here by a platform administrator) and a 工作区部分 for each workspace it changes (decided by that
- * workspace's owner in their 能力目录 · 管理员提案 — this page shows only how each stands and the
+ * workspace's owner in their 待我审批 · 管理员提案 — this page shows only how each stands and the
  * owner's reason, never what it changes in the workspace).
  *
  * Two tabs:
@@ -67,8 +67,8 @@ export function PlatformAdminProposalsPage({
       <PageHeader
         title={t('管理员提案', 'Admin proposals')}
         description={t(
-          '平台管理员的管理员智能体在试验工作区里试好改动后提出的管理员提案。平台部分（新建门宿主实例）在这里审阅、应用或拒绝；工作区部分由各工作区的所有者在他们的「能力目录」里决定，这里只看状态。',
-          'The admin proposals platform administrators’ admin agents make once they have tried a change out in a trial workspace. The platform part (new gate-host instances) is reviewed, applied or rejected here; each workspace part is decided by that workspace’s owner in their Catalog, and only its status shows here.',
+          '平台管理员的管理员智能体在试验工作区里试好改动后提出的管理员提案。平台部分（新建门宿主实例）在这里审阅、应用或拒绝；工作区部分由各工作区的所有者在他们的「待我审批」里决定，这里只看状态。',
+          'The admin proposals platform administrators’ admin agents make once they have tried a change out in a trial workspace. The platform part (new gate-host instances) is reviewed, applied or rejected here; each workspace part is decided by that workspace’s owner in their Approvals, and only its status shows here.',
         )}
         breadcrumb={breadcrumbFor('platformAdminProposals', t)}
         actions={
@@ -78,6 +78,7 @@ export function PlatformAdminProposalsPage({
         }
       />
       <Tabs<PlatformProposalsTab>
+        variant="page"
         ariaLabel={t('管理员提案页签', 'Admin proposal tabs')}
         value={tab}
         onChange={(next) => onNavigate(next, null)}

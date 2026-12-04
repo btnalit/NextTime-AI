@@ -217,7 +217,7 @@ function actionLabel(pack: PackWire, t: Translate): string | null {
 }
 
 /**
- * components/catalog/PacksTab: 能力目录 · 能力包 (`#/govern/catalog/packs`, S11 P1-C / P1-D). A
+ * components/catalog/PacksTab: 能力包 · 可安装 (`#/govern/catalog/packs`, S11 P1-C / P1-D). A
  * **能力包** is a versioned set of components this deployment ships (Pack Contract v1, `packs/
  * <name>/<version>/pack.yaml`: ontology families, Skills, Workers) — a module is one with a single
  * ontology part, so this tab replaces the 模块 tab. Members read every pack, its versions, and
@@ -724,6 +724,7 @@ function PackDependencyList({
               <InstallPack
                 http={http}
                 pack={target}
+                emphasis="secondary"
                 onInstalled={(result) => {
                   setInstalled(result);
                   setFocusOnMet(dependency.name);
@@ -1070,13 +1071,17 @@ export function InstallPack({
   onStale,
   adminProposalSegmentId,
   onProposalStale,
+  emphasis = 'primary',
 }: {
   readonly http: CapabilityCaller;
   readonly pack: PackWire;
+  /** Design review P2-1: the page's own install is its one primary action; an install offered
+   *  beside it (a dependency still missing) is secondary. The confirm inside is the same. */
+  readonly emphasis?: 'primary' | 'secondary';
   readonly onInstalled: (result: PackInstallResultWire) => void;
   /** The list is out of date (a newer version, or the workspace changed since it was read). */
   readonly onStale: () => void;
-  /** S11 AA5g-3: the admin proposal segment this install answers (能力目录 · 管理员提案): the
+  /** S11 AA5g-3: the admin proposal segment this install answers (待我审批 · 管理员提案): the
    *  install is recorded as coming from it, and the segment reads 已应用. */
   readonly adminProposalSegmentId?: string;
   /** The admin proposal it answers is not open to this install any more (the refusal's code). */
@@ -1224,7 +1229,7 @@ export function InstallPack({
         onOpenChange={setOpen}
         anchor={
           <Button
-            variant="primary"
+            variant={emphasis}
             onClick={() => {
               setChoice({});
               setOpen(true);

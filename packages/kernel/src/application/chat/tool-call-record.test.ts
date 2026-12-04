@@ -367,6 +367,44 @@ describe('review #493 on #1571 — a key on its own line of a tool’s JSON outp
   });
 });
 
+describe('legacy 1011 — an argument that is JSON text is read as the result’s text is', () => {
+  /** Synthetic — `.gitleaks.toml` allows `abcdefghijklmnopqrstuvwxyz`. */
+  const SECRET = 'FAKEabcdefghijklmnopqrstuvwxyz';
+  /** Another tool's JSON output passed on as an argument: each line after a `\n`. */
+  const output = (line: string) => JSON.stringify({ stdout: `a\n${line}\nb`, code: 0 });
+
+  it.each([
+    [`Bearer ${SECRET}`, `Bearer ${REDACTED}`],
+    [`PGPASSWORD=${SECRET}`, `PGPASSWORD=${REDACTED}`],
+    [`psql --password=${SECRET} -h db`, `psql --password=${REDACTED} -h db`],
+  ])('%s: hidden, and only it — live and in the record', (line, shown) => {
+    const args = { input: output(line), cwd: '/workspace' };
+    const live = redactToolArgs(args, 'bash');
+    expect(live.value).toEqual({ input: output(shown), cwd: '/workspace' });
+    expect(live.redactedValues).toBe(1);
+    const stored = record({ args, hasArgs: true });
+    expect(stored.args?.text).toBe(JSON.stringify(live.value));
+    expect(stored.redactedValues).toBe(1);
+  });
+
+  it('the key rule over its keys, as over the result’s; a result that echoes the JSON hides it the same way', () => {
+    // `handle` names a secret field; the value, on its own, is no secret-looking value.
+    const json = JSON.stringify({ name: 'db-1', handle: 'plain-word-7' });
+    const live = redactToolArgs({ input: json }, 'bash');
+    expect(live.value).toEqual({ input: JSON.stringify({ name: 'db-1', handle: REDACTED }) });
+    const result = redactToolResult(textResult(json), 'bash', { input: json });
+    expect(result.value).toEqual(textResult(JSON.stringify({ name: 'db-1', handle: REDACTED })));
+  });
+
+  it('a value hidden there by the key rule alone is not a literal: a result that quotes it in prose shows it', () => {
+    // `secretFieldLiterals` walks the arguments' structure, not the text of their strings: what
+    // the key rule hides inside one is hidden in the result only where the result is JSON text.
+    const json = JSON.stringify({ handle: 'plain-word-7' });
+    const result = redactToolResult(textResult('sent plain-word-7'), 'bash', { input: json });
+    expect(result.value).toEqual(textResult('sent plain-word-7'));
+  });
+});
+
 describe('legacy 916 — a secret on its own line of a tool’s JSON output, by its name', () => {
   /** Synthetic — `.gitleaks.toml` allows `abcdefghijklmnopqrstuvwxyz`. */
   const SECRET = 'FAKEabcdefghijklmnopqrstuvwxyz';
@@ -443,16 +481,22 @@ describe('legacy 916 — a secret on its own line of a tool’s JSON output, by 
     });
 
     it.each([
-      ['an env line, single quotes', `start\nPGPASSWORD='${SECRET}' psql`, 'start\\nPGPASSWORD='],
-      ['an export, double quotes', `export API_TOKEN="${SECRET}"\nok`, 'export API_TOKEN='],
-      ['the first line, no escape before it', `password: '${SECRET}'`, 'password: '],
-      // The rule for a JSON key's value not closed on its line hid it already, its quote kept.
-      ['a JSON key in the output', `{"password": "${SECRET}"}`, '{\\"password\\": \\"'],
-    ])('%s: hidden from its quote to the cut, the note kept, once', (_, stdout, before) => {
+      [
+        'an env line, single quotes',
+        `start\nPGPASSWORD='${SECRET}' psql`,
+        'start\\nPGPASSWORD=',
+        '',
+      ],
+      ['an export, double quotes', `export API_TOKEN="${SECRET}"\nok`, 'export API_TOKEN=', ''],
+      ['the first line, no escape before it', `password: '${SECRET}'`, 'password: ', ''],
+      // JSON text itself, so read as JSON text in turn (legacy 917), as it is read alone: the key
+      // rule writes the mask as the key's value, quoted.
+      ['a JSON key in the output', `{"password": "${SECRET}"}`, '{\\"password\\": \\"', '\\"'],
+    ])('%s: hidden from its quote to the cut, the note kept, once', (_, stdout, before, after) => {
       const cut = cutIn(stdout);
       const once = rescrubStoredToolCallResult(stored(cut));
       const text = (once.value.result as { text: string }).text;
-      expect(text).toBe(`{"stdout":"${before}${REDACTED}${NOTE}`);
+      expect(text).toBe(`{"stdout":"${before}${REDACTED}${after}${NOTE}`);
       expect(once.redactedValues).toBe(1);
       expect(rescrubStoredToolCallResult(once.value)).toEqual({
         value: once.value,

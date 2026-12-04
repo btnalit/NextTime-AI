@@ -142,7 +142,7 @@ describe('PlatformAdminProposalsPage (平台 · 管理员提案, S11 AA4b)', () 
 
     // Workspace parts: who decides, how each stands — never what it changes (F7).
     const parts = within(detail).getByTestId('platform-admin-proposal-workspace-parts');
-    expect(parts.textContent).toContain('能力目录 → 管理员提案');
+    expect(parts.textContent).toContain('待我审批 → 管理员提案');
     const prod = within(parts).getByTestId('platform-admin-proposal-workspace-part-2');
     expect(
       within(prod).getByTestId('platform-admin-proposal-workspace-part-2-workspace').textContent,
@@ -452,7 +452,7 @@ describe('PlatformAdminProposalsPage (平台 · 管理员提案, S11 AA4b)', () 
     });
     // Applied with no workspace part applied yet: the workspace part may now be applied.
     expect(screen.getByTestId('platform-admin-proposal-workspace-part-2-state').textContent).toBe(
-      '等工作区所有者在「能力目录 → 管理员提案」里决定',
+      '等工作区所有者在「待我审批 → 管理员提案」里决定',
     );
   });
 
@@ -645,7 +645,7 @@ describe('PlatformAdminProposalsPage (平台 · 管理员提案, S11 AA4b)', () 
     await screen.findByTestId('platform-admin-proposal-withdraw-trigger');
     expect(screen.queryByTestId('platform-admin-proposal-platform-part')).toBeNull();
     expect(screen.getByTestId('platform-admin-proposal-workspace-part-1-state').textContent).toBe(
-      '等工作区所有者在「能力目录 → 管理员提案」里决定',
+      '等工作区所有者在「待我审批 → 管理员提案」里决定',
     );
   });
 

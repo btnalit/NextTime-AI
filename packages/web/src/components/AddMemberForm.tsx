@@ -1,11 +1,13 @@
 import { type LookedUpUserWire, ROLE_VALUES, type Role } from '@nexttime/shared';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { useCanOpen } from '../hooks/useCanOpen.js';
 import { invalidateCapability } from '../hooks/useCapability.js';
 import { useFocusWhenLost } from '../hooks/useFocusWhenLost.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { isForbiddenError } from '../lib/errors.js';
 import type { PrincipalRow } from '../lib/governance.js';
+import { HttpError } from '../lib/http-client.js';
 import { useT } from '../lib/i18n.js';
 import { roleDescription, roleLabel } from '../lib/labels.js';
 import {
@@ -15,12 +17,14 @@ import {
   normalizeLoginInput,
 } from '../lib/login-input.js';
 import { platformErrorMessage } from '../lib/platform-errors.js';
+import { hrefs } from '../lib/router.js';
 import { useUserDirectoryTap } from '../lib/users-directory.js';
 import { Button } from './kit/button.js';
 import { useGuardedClose } from './kit/discard-guard.js';
 import { ErrorBanner } from './kit/error-banner.js';
 import { Field, describedBy } from './kit/field.js';
 import { Notice } from './kit/notice.js';
+import { RouteLink } from './kit/route-link.js';
 import { Select } from './kit/select.js';
 import { StillNeeded } from './kit/still-needed.js';
 import { UserLookup } from './members/UserLookup.js';
@@ -73,7 +77,10 @@ type DirectoryState =
  *
  * Two kernel refusals get their own bilingual line instead of a banner: `user_not_found` (404 —
  * no such platform login, or it is disabled) and `already_member` (409), the two a typo or a
- * double-click actually produces.
+ * double-click actually produces. Design review P2-14: each names the login it was about and says
+ * what to do next — the kernel answers one code for "no such account" and "disabled", so the line
+ * names both; a platform administrator gets the link to 平台管理 · 用户 to create or re-enable it,
+ * anyone else is told to ask one.
  */
 export function AddMemberForm({
   http,
@@ -107,6 +114,9 @@ export function AddMemberForm({
   const [role, setRole] = useState<Role>('member');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
+  /** The login the last refusal was about — the box may have changed since. */
+  const [refusedLogin, setRefusedLogin] = useState('');
+  const canOpen = useCanOpen(http);
   // Legacy 500: the submit button is disabled while it runs, so a refusal left focus on <body>
   // and its banner, above the pinned action row, below the fold — focus goes to the banner.
   const submitErrorRef = useFocusWhenLost<HTMLDivElement>(error);
@@ -183,6 +193,7 @@ export function AddMemberForm({
       invalidateCapability(http, 'lookup_users');
       onDone(principal);
     } catch (err) {
+      setRefusedLogin(submitLogin);
       setError(err);
     } finally {
       setSubmitting(false);
@@ -228,7 +239,35 @@ export function AddMemberForm({
     </div>
   );
 
-  const inline = platformErrorMessage(error, t);
+  const refusal =
+    error instanceof HttpError && error.kind === 'capability_error' ? error.code : undefined;
+  const canCreateUsers = platformAdmin === true && canOpen(hrefs.platformUsers()) !== false;
+  const inline =
+    refusal === 'user_not_found' ? (
+      <>
+        {t(
+          `平台里没有可用的「${refusedLogin}」账户：可能还没建，或者已经停用。`,
+          `There is no usable platform account "${refusedLogin}": it may not exist yet, or it was disabled.`,
+        )}{' '}
+        {canCreateUsers ? (
+          <RouteLink href={hrefs.platformUsers()} testId="add-member-create-user">
+            {t('去平台管理 · 用户建用户或重新启用', 'Create or re-enable it in Platform · Users')}
+          </RouteLink>
+        ) : (
+          t(
+            '请平台管理员先建用户，或重新启用这个账户。',
+            'Ask a platform administrator to create the user, or to enable the account again.',
+          )
+        )}
+      </>
+    ) : refusal === 'already_member' ? (
+      t(
+        `「${refusedLogin}」已经是这个工作区的成员，不用再添加；要改角色，在成员列表里打开这个人。`,
+        `"${refusedLogin}" is already a member of this workspace. To change their role, open them in the member list.`,
+      )
+    ) : (
+      platformErrorMessage(error, t)
+    );
   const typedHint = [
     t(
       '平台用户的登录名；这里不创建账户，也不签发 API key。',

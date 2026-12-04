@@ -907,8 +907,10 @@ function WorkspaceModelMatrix({
             'Add a model provider first; its models show up here, then pick which ones each workspace may use.',
           )}
           action={
+            // The header's 「新增供应商」 is this page's primary (visual spec V7); this is the same
+            // action repeated where the matrix would be.
             <Button
-              variant="primary"
+              variant="secondary"
               onClick={onAddProvider}
               data-testid="workspace-model-matrix-add-provider"
             >

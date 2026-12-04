@@ -8,16 +8,16 @@ import { useEffect, useState } from 'react';
  * placeholder page `deploy/caddy/explorer-placeholder/index.html`. Because that block ends in
  * `try_files {path} /index.html`, the request always answers 200 — the *body* is the only signal,
  * and the placeholder's `<title>` and `<h1>` are both literally "Explorer bundle not built"
- * ({@link EXPLORER_PLACEHOLDER_MARKER}). The Sidebar hides the 图 Explorer entry on `false`
- * instead of letting a reader click through to the placeholder (§5.7: "bundle 未构建时隐藏侧栏
- * '图'入口（caddy 返回占位页可探测）").
+ * ({@link EXPLORER_PLACEHOLDER_MARKER}). 图谱's header link (`components/graph/ExplorerLink.tsx`)
+ * is left out on `false` instead of letting a reader click through to the placeholder (§5.7, which
+ * placed the entry in the sidebar until console redesign batch 5).
  *
  * Fails open: a transport failure, a non-2xx, or an unreadable body resolves `true` — hiding a
  * real bundle over a transient error is worse than showing an entry that 404s once. Same-origin,
  * `credentials: 'same-origin'`, so the console session cookie rides along exactly as it does when
  * the Explorer itself is opened (S4.1 cookie auth) — a deployment that gates `/explorer/` on the
  * cookie still probes correctly. One probe per page load (module-level cache): the bundle does not
- * appear or vanish while a tab is open, and every `AppShell` mount would otherwise re-fetch it.
+ * appear or vanish while a tab is open, and every 图谱 visit would otherwise re-fetch it.
  */
 
 export const EXPLORER_PLACEHOLDER_MARKER = 'Explorer bundle not built';
@@ -56,11 +56,9 @@ function cachedProbe(fetchImpl?: typeof fetch): Promise<boolean> {
 }
 
 /**
- * `true` / `false` once the probe has answered, `null` while it is in flight. Consumers treat
- * `null` like `true` (show the entry until proven placeholder) so the Sidebar never flashes the
- * entry out and back in. Intended sidebar wiring (components/shell is another lane's file — see
- * the S6-C report): `AppShell` calls this and passes `explorerAvailable` to `Sidebar`, which
- * renders the 图 entry only when it is not `false`.
+ * `true` / `false` once the probe has answered, `null` while it is in flight. The one consumer,
+ * `components/graph/ExplorerLink.tsx`, shows its link only on `true`, so the link never appears
+ * and then flashes away on a deployment serving the placeholder.
  */
 export function useExplorerAvailable(fetchImpl?: typeof fetch): boolean | null {
   const [available, setAvailable] = useState<boolean | null>(null);

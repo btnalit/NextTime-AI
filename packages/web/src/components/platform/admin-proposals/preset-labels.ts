@@ -9,7 +9,7 @@ export type PresetLabel = (name: string) => string;
 const ALL_PRESETS: Readonly<Record<string, unknown>> = {};
 
 /** The presets this deployment ships (`list_connector_presets`, the platform plane's — a workspace
- *  owner cannot read it, so 能力目录 · 管理员提案 shows the name), as {@link PresetLabel}. */
+ *  owner cannot read it, so 待我审批 · 管理员提案 shows the name), as {@link PresetLabel}. */
 export function usePresetLabel(http: CapabilityCaller): PresetLabel {
   const list = useCapabilityList<ConnectorPresetWire>(http, 'list_connector_presets', ALL_PRESETS, {
     autoLoadAll: true,

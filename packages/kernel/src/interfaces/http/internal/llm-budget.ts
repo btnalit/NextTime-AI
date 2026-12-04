@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { PoolLike } from '../../../adapters/db/pool.js';
+import { DAILY_COST_QUOTA_KEY, DEFAULT_QUOTA_VALUES } from '../../../application/task/index.js';
 import {
   configuredDailyTokenBudget,
   nextUtcMidnight,
@@ -20,9 +21,10 @@ import {
  * Two budget axes, both "today" in UTC, both already defined elsewhere and only *read* here:
  *
  *   - `workspace_daily_cost` — the I18 "每工作区日成本" quota, `task.daily_cost_budget_usd`
- *     (application/task/quotas.ts; a `quotas` row per workspace that set one; `null` = unlimited),
- *     against `governance/llm-usage`'s `cost_usd` sum. Until now this was checked only at
- *     `invoke_worker` time — the leftover's exact gap.
+ *     (application/task/quotas.ts; a `quotas` row per workspace that set one; `null` = unlimited;
+ *     no row = the compiled-in default, $10 from M2 on), against `governance/llm-usage`'s
+ *     `cost_usd` sum. Until now this was checked only at `invoke_worker` time — the leftover's
+ *     exact gap.
  *   - `workspace_daily_tokens` — S1.7's global `LLM_DAILY_TOKEN_BUDGET` (`governance/llm-usage`,
  *     whose 80% crossing already emits `BudgetWarning`), against the token sum. Unset = no rows.
  *
@@ -37,7 +39,8 @@ import {
  * handle-revocations.ts documents: a bare `pool.connect()` (superuser login role, no
  * `SET LOCAL ROLE`, so RLS does not scope the reads), and one direct read of the `quotas` table
  * (application/task's; `resolveQuotas` there is per-workspace and needs a workspace transaction,
- * which is exactly what a "which workspaces are over budget" question does not have). The
+ * which is exactly what a "which workspaces are over budget" question does not have — so this
+ * read applies `resolveQuotas`' rule itself: a row's value, else `DEFAULT_QUOTA_VALUES`). The
  * `llm_usage` sums are governance/llm-usage's own exported reads — that table is never queried
  * from here.
  */
@@ -57,8 +60,6 @@ export interface ListExhaustedBudgetsResult {
   readonly now: string;
 }
 
-const DAILY_COST_QUOTA_KEY = 'task.daily_cost_budget_usd';
-
 export async function defaultListExhaustedBudgets(
   pool: PoolLike,
   env: NodeJS.ProcessEnv = process.env,
@@ -70,31 +71,37 @@ export async function defaultListExhaustedBudgets(
     const until = nextUtcMidnight(now).toISOString();
     const exhausted: ExhaustedBudgetRow[] = [];
 
-    // Axis 1: per-workspace daily cost quota — only rows holding a JSON *number*. `value` is
-    // jsonb, so an "unlimited" quota is stored as JSON `null`, which is not SQL NULL: filtering
-    // on `jsonb_typeof` (not `is not null`) is what keeps an unlimited workspace off this list
-    // instead of reading it as a budget of 0.
+    // Axis 1: per-workspace daily cost quota. A workspace's budget is its row's value when it has
+    // one — a JSON *number*, or JSON `null` for "unlimited" (jsonb `null` is not SQL NULL, so it
+    // is read as a value, never as a budget of 0) — and the compiled-in default when it has none
+    // (M2: $10; every workspace that existed before M2 got an explicit `null` row from
+    // migrations/task/0017, so only a workspace created since then reads the default). Every
+    // workspace with spending today is checked against its budget, and so is every one whose row
+    // holds a number, so a budget of 0 lists a workspace before it spends anything; a workspace
+    // with neither reads the default against nothing spent.
     const quotas = await client.query<{ workspace_id: string; value: unknown }>(
-      "select workspace_id, value from quotas where key = $1 and jsonb_typeof(value) = 'number'",
+      'select workspace_id, value from quotas where key = $1',
       [DAILY_COST_QUOTA_KEY],
     );
-    if (quotas.rows.length > 0) {
-      const spentByWorkspace = new Map(
-        (await sumTodayCostUsdByWorkspace(client)).map((row) => [row.workspaceId, row.total]),
-      );
-      for (const row of quotas.rows) {
-        if (typeof row.value !== 'number' || !Number.isFinite(row.value)) continue;
-        const budget = row.value;
-        const spent = spentByWorkspace.get(row.workspace_id) ?? 0;
-        if (spent >= budget) {
-          exhausted.push({
-            workspaceId: row.workspace_id,
-            scope: 'workspace_daily_cost',
-            budget,
-            spent,
-            until,
-          });
-        }
+    const budgetByWorkspace = new Map<string, number | null>(
+      quotas.rows.map((row) => [
+        row.workspace_id,
+        typeof row.value === 'number' && Number.isFinite(row.value) ? row.value : null,
+      ]),
+    );
+    const spentByWorkspace = new Map(
+      (await sumTodayCostUsdByWorkspace(client)).map((row) => [row.workspaceId, row.total]),
+    );
+    const defaultBudget = DEFAULT_QUOTA_VALUES[DAILY_COST_QUOTA_KEY];
+    const checked = new Set([...budgetByWorkspace.keys(), ...spentByWorkspace.keys()]);
+    for (const workspaceId of checked) {
+      const budget = budgetByWorkspace.has(workspaceId)
+        ? (budgetByWorkspace.get(workspaceId) ?? null)
+        : defaultBudget;
+      if (budget === null) continue;
+      const spent = spentByWorkspace.get(workspaceId) ?? 0;
+      if (spent >= budget) {
+        exhausted.push({ workspaceId, scope: 'workspace_daily_cost', budget, spent, until });
       }
     }
 
