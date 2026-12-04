@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
+import { nextUtcMidnight, sumTodayCostUsd } from '../../governance/llm-usage/index.js';
 
 /**
  * application/task/quotas: I18's compiled-in defaults + `quotas` table override resolution
@@ -18,7 +19,12 @@ import { z } from 'zod';
  *                                                child Handle's ttl).
  *   - `task.daily_cost_budget_usd`            — per-workspace daily `llm_usage.cost_usd` sum cap
  *                                                (`governance/llm-usage`'s `sumTodayCostUsd`);
- *                                                `null` = unlimited.
+ *                                                `null` = unlimited. $10 by default (M2,
+ *                                                docs/ai-native-architecture-review-2026-12-03.md
+ *                                                §6): a workspace created from M2 on is capped
+ *                                                until its owner sets another value; one that
+ *                                                existed before M2 keeps its unlimited budget as
+ *                                                an explicit `null` row (migrations/task/0017).
  *   - `evaluation.monthly_cost_budget_usd`     — S10 E3-2a: what evaluation runs may spend in a
  *                                                UTC month (`llm_usage.cost_usd` of evaluation
  *                                                Tasks' runs, `application/eval`), apart from the
@@ -60,9 +66,12 @@ export const DEFAULT_QUOTA_VALUES: {
   'task.max_concurrent_worker_runs_per_user': 5,
   'task.default_token_budget': 200_000,
   'task.default_duration_limit_sec': 3600,
-  'task.daily_cost_budget_usd': null,
+  'task.daily_cost_budget_usd': 10,
   'evaluation.monthly_cost_budget_usd': 10,
 };
+
+/** The quota key whose `list_quotas` entry also carries what the workspace has spent today. */
+export const DAILY_COST_QUOTA_KEY = 'task.daily_cost_budget_usd' satisfies QuotaKey;
 
 /** Per-key value validation for `set_quota` (`application/task/service.ts`'s `setQuotaValue`) —
  *  every key here is a single number (or `null` for the two "unlimited" axes), never an object,
@@ -156,6 +165,15 @@ export async function resolveQuotas(
  * whether that value is an explicit override or still the compiled-in default. Always exactly
  * `QUOTA_KEY_VALUES.length` rows — every key is reported even when the workspace has never
  * `set_quota`'d it, so the console's "模型与配额" page always shows the full, current axis set.
+ *
+ * A quota spent over a window also carries how much of it is used and when that count starts
+ * again (M2; the console follow-up's CB2, console item C-032). Today that is only
+ * `task.daily_cost_budget_usd`: `used` is the workspace's `llm_usage.cost_usd` sum since the last
+ * UTC midnight in dollars (`sumTodayCostUsd`, the same sum the `invoke_worker` check and
+ * `/internal/llm-budget-exhausted` compare with the budget), and `resetsAt` the next UTC midnight
+ * (`nextUtcMidnight`, the `until` that route gives llm-proxy). Both are there whatever the value,
+ * unlimited included, so an owner sees what a budget would have to cover. The other keys are
+ * limits on one Task or one person, not spent by the workspace over time, and carry neither.
  */
 export interface QuotaListEntry {
   readonly key: QuotaKey;
@@ -163,12 +181,14 @@ export interface QuotaListEntry {
   readonly isDefault: boolean;
   readonly updatedBy: string | null;
   readonly updatedAt: string | null;
+  readonly used?: number;
+  readonly resetsAt?: string;
 }
 
 interface QuotaOverrideRow {
   key: QuotaKey;
   value: number | null;
-  updated_by: string;
+  updated_by: string | null;
   updated_at: Date;
 }
 
@@ -182,8 +202,13 @@ export async function listQuotas(
   );
   const overrides = new Map<QuotaKey, QuotaOverrideRow>();
   for (const row of result.rows) overrides.set(row.key, row);
+  const today = {
+    used: await sumTodayCostUsd(client, workspaceId),
+    resetsAt: nextUtcMidnight().toISOString(),
+  };
 
-  return QUOTA_KEY_VALUES.map((key) => {
+  return QUOTA_KEY_VALUES.map((key): QuotaListEntry => {
+    const usage = key === DAILY_COST_QUOTA_KEY ? today : {};
     const override = overrides.get(key);
     if (!override) {
       return {
@@ -192,6 +217,7 @@ export async function listQuotas(
         isDefault: true,
         updatedBy: null,
         updatedAt: null,
+        ...usage,
       };
     }
     const value =
@@ -204,6 +230,7 @@ export async function listQuotas(
       isDefault: false,
       updatedBy: override.updated_by,
       updatedAt: override.updated_at.toISOString(),
+      ...usage,
     };
   });
 }
