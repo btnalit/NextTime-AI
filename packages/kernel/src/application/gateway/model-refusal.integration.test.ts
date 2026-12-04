@@ -345,6 +345,23 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(written.rowCount).toBe(0);
     });
 
+    it('M1: every call refused for a model the workspace does not allow fails the Task model_refused too, the audit naming it', async () => {
+      const { taskId, workerRunId, claims } = await spawnWorkerRun();
+      await ingest([
+        usage(claims, { refusalScope: 'workspace_allowed_models' }),
+        usage(claims, { refusalScope: 'workspace_allowed_models' }),
+      ]);
+      const result = await reportSynthesized(claims);
+      expect(result.status).toBe('failed');
+      const state = await readState(taskId, workerRunId, claims.jti);
+      expect(state.task).toMatchObject({ failure_reason: 'model_refused', result: null });
+      expect(state.audit).toEqual([
+        expect.objectContaining({
+          modelRefused: { scope: 'workspace_allowed_models', refusedCalls: 2 },
+        }),
+      ]);
+    });
+
     it("one call answered before the budget ran out: the report is the Worker's and completes the Task", async () => {
       const { taskId, workerRunId, claims } = await spawnWorkerRun();
       await ingest([
@@ -476,7 +493,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((2n ** 63n - 1n) / perRecord).toBeGreaterThan(2_000_000n);
     });
 
-    it('the table holds the same invariant (llm-usage/0003 llm_usage_refusal)', async () => {
+    it('the table holds the same invariant (llm-usage/0003 llm_usage_refusal, its scopes widened by 0004)', async () => {
       const { claims } = await spawnWorkerRun();
       const insert = (status: string, scope: string | null, input: number) =>
         asAdmin(async (client) => {
@@ -497,6 +514,8 @@ describe.runIf(DATABASE_URL !== undefined)(
           }
         });
       expect(await insert('refused', 'workspace_daily_tokens', 0)).toBe('inserted');
+      expect(await insert('refused', 'workspace_allowed_models', 0)).toBe('inserted');
+      expect(await insert('refused', 'workspace_allowed_models', 5)).toBe('llm_usage_refusal');
       expect(await insert('refused', null, 0)).toBe('llm_usage_refusal');
       expect(await insert('refused', 'workspace_daily_tokens', 5)).toBe('llm_usage_refusal');
       expect(await insert('refused', 'some_other_budget', 0)).toBe('llm_usage_refusal');

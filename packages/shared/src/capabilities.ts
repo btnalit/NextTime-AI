@@ -3632,7 +3632,9 @@ const membersCapabilities = [
 
 /** Legacy 305: how many entries one AgentProfile exclusion list or AgentPolicy allow-list may
  *  hold. Each only narrows what the agent is given, so it is a bound on stored size, not on
- *  authority — far above any workspace's catalog, so the console's whole-list write never meets it. */
+ *  authority — far above any workspace's catalog, so the console's whole-list write never meets it.
+ *  `allowedModels` has a tighter bound besides: every Handle carries it, so the kernel refuses a
+ *  list over `HANDLE_MODELS_CLAIM_MAX_BYTES` (M1). */
 export const AGENT_PROFILE_LIST_MAX = 1000;
 
 /** Legacy 305: how long one entry of the Skill / Gatekeeper / Worker definition lists may be. Every
@@ -3718,7 +3720,7 @@ const agentProfileCapabilities = [
       .strict(),
     resultSchema: wire.AgentPolicyWireSchema,
     description:
-      'Update the workspace’s AgentPolicy — a partial update, omitted fields are left unchanged. Owner only. allowMemberAutoApproveLow (default true) is enforced: false turns off low-blast-radius auto-approval for every requester, whatever their AgentProfile says (D-16).',
+      'Update the workspace’s AgentPolicy — a partial update, omitted fields are left unchanged. Owner only. allowMemberAutoApproveLow (default true) is enforced: false turns off low-blast-radius auto-approval for every requester, whatever their AgentProfile says (D-16). allowedModels is carried by every Handle the workspace mints (M1), so a list over 6 KiB as JSON is refused 400 invalid_params.',
   },
 ] as const satisfies readonly Capability[];
 
@@ -4051,7 +4053,7 @@ const platformCapabilities = [
         ownerUserId: platformUserId,
         /** `<provider>/<id>`; must be in the catalog. Omit for pi's own default. */
         entryModel: z.string().min(1).optional(),
-        /** `[]` (default) = every catalog model. When non-empty it must contain `entryModel`. */
+        /** `[]` (default) = every catalog model. When non-empty it must contain `entryModel`. Over 6 KiB as JSON: 409 `allowed_models_too_large` (M1). */
         allowedModels: z.array(z.string().min(1)).max(100).optional(),
         /** S5.1: what a Link write the published ontology does not license does. Omitted → the kernel's `ONTOLOGY_ENFORCEMENT` default (`reject`). */
         ontologyEnforcement: wire.OntologyEnforcementWireSchema.optional(),
@@ -4111,7 +4113,7 @@ const platformCapabilities = [
       .strict(),
     resultSchema: wire.PlatformWorkspaceWireSchema,
     description:
-      'Set the models a workspace’s members may pick in 我的智能体 (the AgentPolicy allow-list). A member whose current choice falls outside the list is served the entry model from their next Turn.',
+      'Set the models a workspace’s members may pick in 我的智能体 (the AgentPolicy allow-list). A member whose current choice falls outside the list is served the entry model from their next Turn. Every Handle the workspace mints carries the list (M1), so a list over 6 KiB as JSON is refused 409 allowed_models_too_large.',
   },
   // S6 A1 / A6 (docs/console-completion-plan.md §4 "Workspace 生命周期", §5.2, §6, §7): the purge
   // plane. Governed, administrator-only, two-step on the console, platform audit kept
