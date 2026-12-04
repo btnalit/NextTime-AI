@@ -1,5 +1,6 @@
 import { SECRET_FIELD_MASK, namesASecretField } from '@nexttime/shared';
 import { namesASecretValue } from './secret-values.js';
+import { ASSIGN, BLANKS, BLANKS_MAX, FLAG_SEPARATOR } from './separators.js';
 
 /**
  * substrate/redaction/tail-check: the check that a value read after a secret's name closed
@@ -36,6 +37,12 @@ export const TAIL_VALUE_MAX_CHARS = 3_584;
  *  write one they read on past its quote) before the next text is taken for what follows it. */
 const MASKS_AFTER_MAX = 4;
 
+/** The most characters of a name, or of a key between its quotes. */
+const NAME_MAX = 128;
+/** The most characters of the quote on either side of a name or a key: up to seven backslashes and
+ *  the quote (`\\\\\\\"`, a string's escapes written three times over). */
+const QUOTE_MAX = 8;
+
 /** A name and its separator, in one of three forms:
  *   - a `--flag` and `=` or blanks;
  *   - a name, quoted on either side or not (`\"`, up to seven backslashes), up to eight blanks,
@@ -60,18 +67,20 @@ const MASKS_AFTER_MAX = 4;
  *  Linear: a name starts only where none of its own characters stands before it, and is matched as
  *  one run before what follows it is tried. Each form starts with a `-`, a letter, a backslash or a
  *  quote: the lookahead in front passes over every other position before a lookbehind is tried. */
-const NAME =
-  /(?=[-A-Za-z\\"'])(?:(?<![A-Za-z0-9-])(--)([A-Za-z][A-Za-z0-9-]{0,63})(=|[ \t]{1,8})|(?:(?<![A-Za-z0-9_.-])|(?<![A-Za-z0-9_])(?=[A-Z][A-Z0-9_]{0,127}=))((?:\\{0,7}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,127})((?:\\{0,7}["'])?)[ \t]{0,8}(=>|:=|[:=])[ \t]{0,8}|(?<![A-Za-z0-9_.-])(\\{0,7})"([^"'\s:=]{1,128}?)\8"[ \t]{0,8}(=>|:=|[:=])[ \t]{0,8})/g;
+const NAME = new RegExp(
+  String.raw`(?=[-A-Za-z\\"'])(?:(?<![A-Za-z0-9-])(--)([A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})|(?:(?<![A-Za-z0-9_.-])|(?<![A-Za-z0-9_])(?=[A-Z][A-Z0-9_]{0,${NAME_MAX - 1}}=))((?:\\{0,${QUOTE_MAX - 1}}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,${NAME_MAX - 1}})((?:\\{0,${QUOTE_MAX - 1}}["'])?)${BLANKS}(${ASSIGN})${BLANKS}|(?<![A-Za-z0-9_.-])(\\{0,${QUOTE_MAX - 1}})"([^"'\s:=]{1,${NAME_MAX}}?)\8"${BLANKS}(${ASSIGN})${BLANKS})`,
+  'g',
+);
 
 /** How far after where a name starts the separator `NAME` needs can stand: a quote with seven
  *  backslashes, 128 characters of a name or a key, another such quote, eight blanks. A name that
  *  starts this far before the end of what has come is settled; one nearer may still turn into one. */
-const NAME_SEPARATOR_REACH = 8 + 128 + 8 + 8;
+const NAME_SEPARATOR_REACH = QUOTE_MAX + NAME_MAX + QUOTE_MAX + BLANKS_MAX;
 
 /** How far after the end of a bare value the separator of a name that starts in it can stand: a
  *  quote with seven backslashes and eight blanks (the name itself ends with the value: a bare
  *  value stops at no character a name holds). */
-const NAME_AFTER_VALUE_REACH = 8 + 8 + 1;
+const NAME_AFTER_VALUE_REACH = QUOTE_MAX + BLANKS_MAX + 1;
 
 /** Full-width punctuation: ends a quoted value's text as `.` does. */
 const FULL_WIDTH = '，。、；：！？）」』】》';
@@ -676,6 +685,13 @@ export function readLine(line: string, from: number, state: TailState, ended: bo
     current = fold(current, line, scanned, match.index);
     scanned = match.index;
     const atName = current;
+    // A bare value that runs to the end of its line where more stands after it: a line's first
+    // pair's (`.env`, YAML, INI), and a `--flag`'s whose separator is a name's (`--token = x y`,
+    // `--token: x y`, `--token= x y`). Only the command line's way, `=` alone or blanks alone,
+    // ends a flag's value at a blank (`--token x y`: `y` is the next argument). Before legacy 994
+    // read a name's separator after a flag, the check found no value there and hid to the end of
+    // the line.
+    const toLineEnd = flag ? !/^(?:=|[ \t]+)$/.test(match[3] ?? '') : startsTheLine(atName.head);
     // A key with only its opening quote counts that quote as an outer string's (`"TOKEN=…`).
     const quotes = openingOnly
       ? fold(current, line, match.index, match.index + before.length).quotes
@@ -684,9 +700,7 @@ export function readLine(line: string, from: number, state: TailState, ended: bo
     if (read.kind === 'more') return pending(match.index, valueAt);
     if (read.kind === 'tail')
       return { hide, tailAt: valueAt, safe: line.length, resume: line.length, state: atName };
-    if (read.kind === 'hide' && read.bare && !flag && startsTheLine(atName.head)) {
-      // A line's first pair with a bare value (`.env`, YAML, INI): its value runs to the end of
-      // the line, where more stands after it.
+    if (read.kind === 'hide' && read.bare && toLineEnd) {
       let at = read.end;
       while (at < line.length && /\s/.test(line.charAt(at))) at += 1;
       if (at < line.length) {
