@@ -50691,6 +50691,9 @@
               "key": {
                 "type": "string"
               },
+              "resetsAt": {
+                "type": "string"
+              },
               "updatedAt": {
                 "type": [
                   "string",
@@ -50702,6 +50705,10 @@
                   "string",
                   "null"
                 ]
+              },
+              "used": {
+                "minimum": 0,
+                "type": "number"
               },
               "value": {
                 "type": [
