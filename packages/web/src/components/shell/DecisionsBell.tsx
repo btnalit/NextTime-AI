@@ -17,7 +17,9 @@ export const BELL_ROWS = 6;
  * who can decide none of it (D9: what cannot be used is not shown).
  *
  * Reads `AppShell`'s one result (`useDecisionsValue`), so the bell, 今天 and the nav badge move
- * together.
+ * together. The footer's 「待我审批」 carries the nav badge's number (`counts.approvals`: the actions
+ * the reader can decide plus the connection requests), not the actions alone — two numbers under
+ * one name on the same screen read as a miscount (legacy 1023).
  */
 export function DecisionsBell() {
   const t = useT();
@@ -93,7 +95,7 @@ export function DecisionsBell() {
           {actionCount !== null && canOpen(approvalsHref) !== false ? (
             <a href={approvalsHref} onClick={close}>
               {t('待我审批', 'My approvals')}
-              <b>{actionCount}</b>
+              <b>{counts.approvals}</b>
             </a>
           ) : null}
           {canOpen(goalsHref) !== false ? (

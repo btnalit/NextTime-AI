@@ -439,13 +439,13 @@ export function AgentPolicyForm({
           onChange={(event) => update('allowMemberAutoApproveLow', event.target.checked)}
           disabled={submitting}
         />
-        <span>{t('低风险动作可以自动批准', 'Low-blast-radius actions may be auto-approved')}</span>
+        <span>{t('低影响动作可以自动批准', 'Low-impact actions may be auto-approved')}</span>
       </label>
       {/* R-21 / D-16: an enforced narrowing — the runtime reads exactly this. */}
       <p className="field-hint" data-testid="agent-policy-auto-approve-low-hint">
         {t(
-          '关闭后强制生效：工作区内所有人发起的低风险动作都要人工审批，个人的「我的智能体」设置不能改回。开启时，每个人仍可在「我的智能体」里为自己关闭。',
-          'Off is enforced: every low-blast-radius action anyone in this workspace requests needs human approval, and no personal My Agent setting can turn it back on. While on, each person can still turn it off for themselves on My Agent.',
+          '关闭后强制生效：工作区内所有人发起的低影响动作都要人工审批，个人的「我的智能体」设置不能改回。开启时，每个人仍可在「我的智能体」里为自己关闭。',
+          'Off is enforced: every low-impact action anyone in this workspace requests needs human approval, and no personal My Agent setting can turn it back on. While on, each person can still turn it off for themselves on My Agent.',
         )}
       </p>
 

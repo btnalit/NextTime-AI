@@ -68,6 +68,28 @@ describe('DecisionsBell', () => {
     expect(foot.map((a) => a.textContent)).toEqual(['待我审批1', '目标1']);
   });
 
+  it("gives 「待我审批」 the nav badge's number: connection requests count with the actions", () => {
+    // One decidable action and one connection request (legacy 1023: the footer said 1 while the
+    // sidebar's 「待我审批」 said 2 on the same screen).
+    renderBell(
+      decisions({
+        items: [
+          row(1),
+          row(2, {
+            kind: 'connectionRequest',
+            key: 'connectionRequest:2',
+            href: '#/work/approvals?tab=requests',
+          }),
+        ],
+        counts: { approvals: 2, goals: 0, total: 2 },
+        actionCount: 1,
+      }),
+    );
+    const popover = openBell();
+    const foot = within(popover).getByRole('link', { name: /^待我审批/ });
+    expect(foot.textContent).toBe('待我审批2');
+  });
+
   it('shows the first few and sends the rest to 今天', () => {
     const items = Array.from({ length: BELL_ROWS + 3 }, (_, i) => row(i));
     renderBell(decisions({ items }));

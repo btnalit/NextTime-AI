@@ -1,7 +1,14 @@
 import { type Locator, type Page, expect } from '@playwright/test';
 import { reachLoginForm } from '../auth-helpers.js';
-import { loginAsAdmin, loginAsOwner } from '../lib/auth.js';
+import {
+  OWNER_LOGIN,
+  OWNER_PASSWORD,
+  loginAsAdmin,
+  loginAsOwner,
+  loginAsOwnerWithPassword,
+} from '../lib/auth.js';
 import { settleForCapture } from '../lib/determinism.js';
+import { test } from '../lib/test.js';
 
 /**
  * e2e/00-gates/surfaces.ts: the enumerated set of console routes S8 W1-B's three CI gates
@@ -27,7 +34,8 @@ export const WIDTHS = [1440, 1280, 768] as const;
 export type Width = (typeof WIDTHS)[number];
 export const VIEWPORT_HEIGHT = 900;
 
-export type Role = 'none' | 'owner' | 'admin';
+/** `ownerPassword`: the same owner as `owner`, signed in with a password instead of the API key. */
+export type Role = 'none' | 'owner' | 'ownerPassword' | 'admin';
 
 export interface Surface {
   /** Stable id — used as the screenshot/baseline key ("page × width at a glance"). kebab-case,
@@ -162,6 +170,23 @@ export const SURFACES: readonly Surface[] = [
     role: 'owner',
     ready: (page) => page.getByTestId('settings-this-browser'), // settings/SettingsSecurityPage.tsx
     // The Handles other specs issued for this owner come and go with the run.
+    masks: ['[data-testid="settings-handles"] .settings-section-body'],
+  },
+  // Legacy 1022 (#1665): the same two pages for a password session — 账户's profile and 我的工作区,
+  // 安全's 登录 section (password, binding an API key) — which an API key session never shows.
+  {
+    id: 'account-password',
+    labelZh: '账户（密码登录）',
+    hash: '#/settings/account',
+    role: 'ownerPassword',
+    ready: (page) => page.getByTestId('account-memberships'),
+  },
+  {
+    id: 'security-password',
+    labelZh: '安全（密码登录）',
+    hash: '#/settings/security',
+    role: 'ownerPassword',
+    ready: (page) => page.getByTestId('settings-sign-in'),
     masks: ['[data-testid="settings-handles"] .settings-section-body'],
   },
 
@@ -427,6 +452,12 @@ export async function goToSurface(page: Page, surface: Surface): Promise<void> {
   }
   if (surface.role === 'admin') {
     await loginAsAdmin(page);
+  } else if (surface.role === 'ownerPassword') {
+    test.skip(
+      !OWNER_LOGIN || !OWNER_PASSWORD,
+      'set WEB_E2E_OWNER_LOGIN and WEB_E2E_OWNER_PASSWORD for the password-session surfaces',
+    );
+    await loginAsOwnerWithPassword(page);
   } else {
     await loginAsOwner(page);
   }

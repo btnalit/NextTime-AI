@@ -280,7 +280,7 @@ describe('ModelsPage', () => {
     const select = within(form).getByTestId('agent-policy-default-model') as HTMLSelectElement;
     expect(select.value).toBe('');
     expect(select.selectedOptions[0]?.textContent).toContain('不设置');
-    fireEvent.click(within(form).getByLabelText(/低风险动作可以自动批准/));
+    fireEvent.click(within(form).getByLabelText(/低影响动作可以自动批准/));
     fireEvent.click(within(form).getByRole('button', { name: /保存策略/ }));
     await waitFor(() => expect(http.calls.some((c) => c.name === 'set_agent_policy')).toBe(true));
   });

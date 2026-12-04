@@ -40,6 +40,7 @@ import type { ProposerOnlyAction } from '../../lib/publish-authority.js';
 import { operationQueueScopeText } from '../../lib/queue-scope.js';
 import { type WorkspaceRole, isProvenMember } from '../../lib/role.js';
 import { hrefs } from '../../lib/router.js';
+import { withSameNameId } from '../../lib/same-name.js';
 import { nameOf, useGatekeeperDirectory } from '../approvals/useDirectoryNames.js';
 import { gateOwnedParamsText } from '../connect/GateOwnedParams.js';
 import { governanceFieldChanges } from '../connect/GovernanceChange.js';
@@ -954,7 +955,12 @@ export function OperationsTab({ http, itemId, onSelectItem }: CatalogTabProps) {
           rows={rows}
           value={filter}
           onChange={setFilter}
-          gateName={(id) => nameOf(gatekeeperNames, id) ?? undefined}
+          gateLabel={(id) => {
+            // Legacy 1023 (#1669): as the rows below name a gate — the short id while the name is
+            // not read, and the short id beside a name two gates share.
+            const name = nameOf(gatekeeperNames, id);
+            return name === null ? shortId(id) : withSameNameId(name, id, gateSame);
+          }}
           matched={matched.length}
         />
         {matched.length === 0 ? (
