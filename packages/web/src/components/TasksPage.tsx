@@ -28,6 +28,7 @@ import { PageHeader } from './kit/page-header.js';
 import { SkeletonRows } from './kit/skeleton.js';
 import { StatusChip } from './kit/status-chip.js';
 import { Tabs } from './kit/tabs.js';
+import { TasksTabs } from './triggers/TasksTabs.js';
 // `useToast` stays on `components/ui/Toast` — `App.tsx` mounts that provider (not `kit/toast`'s
 // own, separate context), so `kit/toast`'s hook would make this page's "任务已取消" toast a silent
 // no-op (same reason as `ApprovalQueuePage.tsx`/`AgentProfilePage.tsx`).
@@ -205,6 +206,7 @@ export function TasksPage({ http, pushes, selectedId, onSelect, onOpenApproval }
           </Button>
         }
       />
+      <TasksTabs value="tasks" />
 
       <div className="page-toolbar">
         <Tabs<Filter>

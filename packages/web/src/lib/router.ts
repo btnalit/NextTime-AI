@@ -119,6 +119,13 @@ export type Route =
   | { readonly kind: 'approvals'; readonly actionRequestId?: string }
   | { readonly kind: 'goals'; readonly goalRunId?: string }
   | { readonly kind: 'tasks'; readonly taskId?: string }
+  /** S11 TR2b: 定时任务 — the list, one scheduled task's page, and the form that makes or changes
+   *  one (`mode`). A tab of 任务 (`sectionOf`), not a nav item of its own. */
+  | {
+      readonly kind: 'triggers';
+      readonly triggerId?: string;
+      readonly mode?: 'new' | 'edit';
+    }
   | { readonly kind: 'agent' }
   | { readonly kind: 'account' }
   | { readonly kind: 'appearance' }
@@ -204,6 +211,19 @@ export function routeFromHash(fullHash: string): Route {
   const goal = /^#\/work\/goals(?:\/(.+))?$/.exec(hash);
   if (goal) {
     return goal[1] ? { kind: 'goals', goalRunId: decodeURIComponent(goal[1]) } : { kind: 'goals' };
+  }
+
+  // S11 TR2b: 定时任务 — `new` is never a trigger id (they are UUIDs).
+  if (hash === '#/work/triggers/new') return { kind: 'triggers', mode: 'new' };
+  const triggerEdit = /^#\/work\/triggers\/([^/]+)\/edit$/.exec(hash);
+  if (triggerEdit?.[1]) {
+    return { kind: 'triggers', triggerId: decodeURIComponent(triggerEdit[1]), mode: 'edit' };
+  }
+  const trigger = /^#\/work\/triggers(?:\/([^/]+))?$/.exec(hash);
+  if (trigger) {
+    return trigger[1]
+      ? { kind: 'triggers', triggerId: decodeURIComponent(trigger[1]) }
+      : { kind: 'triggers' };
   }
 
   const task = /^#\/work\/tasks(?:\/(.+))?$/.exec(hash);
@@ -331,6 +351,9 @@ export function sectionOf(route: Route): NavSection {
     // Batch 5: a member's agent is one of 成员与授权's pages.
     case 'memberAgent':
       return 'members';
+    // S11 TR2b: 定时任务 is a tab of 任务.
+    case 'triggers':
+      return 'tasks';
     // Batch 4b: 能力包 and 安装历史 light 能力包; an old 管理员提案 link lands in 审批中心.
     case 'catalog':
       return isPackTab(route.tab) ? 'packs' : route.tab === 'proposals' ? 'approvals' : 'catalog';
@@ -357,6 +380,10 @@ export const hrefs = {
   goal: (goalRunId: string) => `#/work/goals/${encodeURIComponent(goalRunId)}`,
   tasks: () => '#/work/tasks',
   task: (taskId: string) => `#/work/tasks/${encodeURIComponent(taskId)}`,
+  triggers: () => '#/work/triggers',
+  trigger: (triggerId: string) => `#/work/triggers/${encodeURIComponent(triggerId)}`,
+  newTrigger: () => '#/work/triggers/new',
+  editTrigger: (triggerId: string) => `#/work/triggers/${encodeURIComponent(triggerId)}/edit`,
   // Console redesign batch 2: the settings groups (`#/me/*` still parse, see `routeFromHash`).
   agent: () => '#/settings/agent',
   account: () => '#/settings/account',

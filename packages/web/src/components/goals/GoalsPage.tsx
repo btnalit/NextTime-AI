@@ -251,6 +251,17 @@ function GoalsList({ state, rows, total, principalNames, onRetry, onOpen, chats 
                 <span className="truncate">
                   {principalNames.get(goal.onBehalfOf) ?? shortId(goal.onBehalfOf)}
                 </span>
+                {goal.fromTrigger ? (
+                  <>
+                    <span className="meta-sep" />
+                    <span className="truncate" data-testid="goal-row-from-trigger">
+                      {t(
+                        `来自定时任务「${goal.fromTrigger.triggerName}」`,
+                        `From scheduled task “${goal.fromTrigger.triggerName}”`,
+                      )}
+                    </span>
+                  </>
+                ) : null}
                 <span className="meta-sep" />
                 <span className="tabular">
                   {t(

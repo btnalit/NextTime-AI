@@ -108,6 +108,19 @@ const GoalDetailPage = lazy(() =>
 const TasksPage = lazy(() =>
   import('./components/TasksPage.js').then((m) => ({ default: m.TasksPage })),
 );
+const TriggersPage = lazy(() =>
+  import('./components/triggers/TriggersPage.js').then((m) => ({ default: m.TriggersPage })),
+);
+const TriggerDetailPage = lazy(() =>
+  import('./components/triggers/TriggerDetailPage.js').then((m) => ({
+    default: m.TriggerDetailPage,
+  })),
+);
+const TriggerFormPage = lazy(() =>
+  import('./components/triggers/TriggerFormPage.js').then((m) => ({
+    default: m.TriggerFormPage,
+  })),
+);
 const GraphPage = lazy(() =>
   import('./components/graph/GraphPage.js').then((m) => ({ default: m.GraphPage })),
 );
@@ -391,6 +404,35 @@ export function Routed({
           onOpenApproval={openApproval}
         />
       );
+      break;
+    case 'triggers':
+      page =
+        route.mode === 'new' ? (
+          <TriggerFormPage
+            http={session.http}
+            onSaved={(trigger) => navigate(hrefs.trigger(trigger.id))}
+          />
+        ) : route.triggerId !== undefined && route.mode === 'edit' ? (
+          <TriggerFormPage
+            key={`edit-${route.triggerId}`}
+            http={session.http}
+            triggerId={route.triggerId}
+            onSaved={(trigger) => navigate(hrefs.trigger(trigger.id))}
+          />
+        ) : route.triggerId !== undefined ? (
+          <TriggerDetailPage
+            key={route.triggerId}
+            http={session.http}
+            pushes={session.ws}
+            triggerId={route.triggerId}
+          />
+        ) : (
+          <TriggersPage
+            http={session.http}
+            pushes={session.ws}
+            onOpen={(id) => navigate(hrefs.trigger(id))}
+          />
+        );
       break;
     case 'today':
       page = (

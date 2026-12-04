@@ -114,6 +114,15 @@ export const SURFACES: readonly Surface[] = [
     role: 'owner',
     ready: (page) => heading(page, '任务'), // TasksPage.tsx
   },
+  // S11 TR2b: 任务 → 定时任务 — empty on the shared CI workspace (journey ⑲ makes its scheduled task
+  // in a fresh workspace of its own).
+  {
+    id: 'triggers',
+    labelZh: '任务 · 定时任务',
+    hash: '#/work/triggers',
+    role: 'owner',
+    ready: (page) => page.getByTestId('triggers-empty').or(page.getByTestId('triggers-list')), // triggers/TriggersPage.tsx
+  },
   {
     id: 'graph',
     labelZh: '图谱',

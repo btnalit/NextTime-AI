@@ -17,6 +17,9 @@ import {
   ROLE_VALUES,
   ServiceHealthWireSchema,
   TASK_STATUS_VALUES,
+  TRIGGER_REVISION_STATUS_VALUES,
+  TRIGGER_RUN_OUTCOME_VALUES,
+  TRIGGER_STATUS_VALUES,
   WORKER_RUN_STATUS_VALUES,
   WorkspacePurposeWireSchema,
   WorkspaceStatusWireSchema,
@@ -91,6 +94,10 @@ const MACHINES: readonly { readonly machine: StatusMachine; readonly values: rea
     // Legacy 597: who wrote a draft version, and an Operation version.
     { machine: 'draftOrigin', values: DRAFT_ORIGIN_VALUES },
     { machine: 'operationOrigin', values: OPERATION_ORIGIN_VALUES },
+    // S11 TR2b: a scheduled task, its runs and its revisions.
+    { machine: 'trigger', values: TRIGGER_STATUS_VALUES },
+    { machine: 'triggerRun', values: TRIGGER_RUN_OUTCOME_VALUES },
+    { machine: 'triggerRevision', values: TRIGGER_REVISION_STATUS_VALUES },
   ];
 
 describe('StatusChip', () => {

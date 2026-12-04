@@ -190,4 +190,59 @@ describe('useNotifications', () => {
     expect(result.current.applies).toBe(false);
     expect(reads(http)).toBe(0);
   });
+
+  it('reads the name of each scheduled task they are about, once, and follows a rename (legacy 1035)', async () => {
+    const triggerNote = (id: string, triggerId: string): NotificationWire => ({
+      id,
+      createdAt: '2026-12-04T08:00:00.000Z',
+      readAt: null,
+      kind: 'trigger_run_skipped',
+      subject: { type: 'trigger', id: triggerId },
+      data: { skipReason: 'overlap' },
+    });
+    const names: Record<string, string> = { 'tr-1': '每日巡检', 'tr-2': '周报' };
+    const http = scriptedCaller({
+      get_workspace: () => ({
+        id: 'ws-1',
+        name: 'Acme',
+        createdAt: '2026-01-01T00:00:00Z',
+        principalCount: 2,
+        gatekeeperCount: 0,
+        caller: { id: 'p-1', role: 'builder', displayName: 'Ada', kind: 'human' },
+      }),
+      list_notifications: () => ({
+        items: [triggerNote('n-1', 'tr-1'), triggerNote('n-2', 'tr-1'), triggerNote('n-3', 'tr-2')],
+        unread: 3,
+      }),
+      get_trigger: (params) => {
+        const { triggerId } = params as { triggerId: string };
+        const name = names[triggerId];
+        if (name === undefined) throw new HttpError('capability_error', 'not found', 'not_found');
+        return { id: triggerId, name };
+      },
+    });
+    const updated = new Set<(event: { trigger: { id: string; name: string } }) => void>();
+    const source: PushSource = {
+      ...SILENT_PUSH_SOURCE,
+      onTriggerUpdated: (handler) => {
+        updated.add(handler as never);
+        return () => updated.delete(handler as never);
+      },
+    };
+    const { result } = renderHook(() => useNotifications(http, source), {
+      wrapper: PermissionsProvider,
+    });
+    await waitFor(() => expect(result.current.triggerNames.get('tr-2')).toBe('周报'));
+    expect(result.current.triggerNames.get('tr-1')).toBe('每日巡检');
+    // One read per scheduled task, however many notifications are about it.
+    expect(http.calls.filter((c) => c.name === 'get_trigger').map((c) => c.params)).toEqual([
+      { triggerId: 'tr-1' },
+      { triggerId: 'tr-2' },
+    ]);
+
+    act(() => {
+      for (const fn of updated) fn({ trigger: { id: 'tr-1', name: '每日巡检（新）' } });
+    });
+    expect(result.current.triggerNames.get('tr-1')).toBe('每日巡检（新）');
+  });
 });

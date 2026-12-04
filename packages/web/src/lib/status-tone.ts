@@ -31,6 +31,9 @@ import type {
   SkillPublishCandidateState,
   StepRunStatus,
   TaskStatus,
+  TriggerRevisionStatus,
+  TriggerRunOutcome,
+  TriggerStatus,
   UserStatusWire,
   WorkerRunStatus,
   WorkspacePurposeWire,
@@ -72,6 +75,9 @@ import {
   STEP_RUN_STATUS_VALUES,
   ServiceHealthWireSchema,
   TASK_STATUS_VALUES,
+  TRIGGER_REVISION_STATUS_VALUES,
+  TRIGGER_RUN_OUTCOME_VALUES,
+  TRIGGER_STATUS_VALUES,
   UserStatusWireSchema,
   WORKER_RUN_STATUS_VALUES,
   WorkspacePurposeWireSchema,
@@ -175,7 +181,10 @@ export type StatusMachine =
   | 'draftEvaluationStage'
   | 'skillPublishCandidate'
   | 'draftOrigin'
-  | 'operationOrigin';
+  | 'operationOrigin'
+  | 'trigger'
+  | 'triggerRun'
+  | 'triggerRevision';
 
 export const TASK_TONES: Readonly<Record<TaskStatus, ChipStyle>> = {
   created: { tone: 'neutral', label: { zh: '已创建', en: 'Created' } },
@@ -455,6 +464,32 @@ export const GOAL_RUN_TONES: Readonly<Record<GoalRunStatus, ChipStyle>> = {
   failed: { tone: 'danger', label: { zh: '已失败', en: 'Failed' } },
 };
 
+/** S11 TR2b: a scheduled task (`TriggerWire.status`). Why it is paused, and whether an owner holds
+ *  it, is said beside the chip (`lib/triggers.ts`). */
+export const TRIGGER_TONES: Readonly<Record<TriggerStatus, ChipStyle>> = {
+  proposed: { tone: 'warn', label: { zh: '待确认', en: 'Awaiting confirmation' } },
+  active: { tone: 'ok', label: { zh: '生效中', en: 'Active' } },
+  paused: { tone: 'warn', label: { zh: '已暂停', en: 'Paused' } },
+  ended: { tone: 'neutral', label: { zh: '已结束', en: 'Ended' } },
+  deleted: { tone: 'neutral', label: { zh: '已删除', en: 'Deleted' } },
+  discarded: { tone: 'neutral', label: { zh: '未采用', en: 'Discarded' } },
+};
+
+/** S11 TR2b: what one time a scheduled task came due did (`TriggerRunWire.outcome`). */
+export const TRIGGER_RUN_TONES: Readonly<Record<TriggerRunOutcome, ChipStyle>> = {
+  started: { tone: 'ok', label: { zh: '已发起', en: 'Started' } },
+  skipped: { tone: 'warn', label: { zh: '已跳过', en: 'Skipped' } },
+  failed: { tone: 'danger', label: { zh: '没能发起', en: 'Could not start' } },
+};
+
+/** S11 TR2b: one revision of a scheduled task (`TriggerRevisionWire.status`). */
+export const TRIGGER_REVISION_TONES: Readonly<Record<TriggerRevisionStatus, ChipStyle>> = {
+  proposed: { tone: 'warn', label: { zh: '待确认', en: 'Awaiting confirmation' } },
+  confirmed: { tone: 'ok', label: { zh: '已确认', en: 'Confirmed' } },
+  rejected: { tone: 'neutral', label: { zh: '已拒绝', en: 'Rejected' } },
+  expired: { tone: 'neutral', label: { zh: '已过期', en: 'Expired' } },
+};
+
 /** S11 GO6: one step of a goal (`StepRunWire.status`). */
 export const STEP_RUN_TONES: Readonly<Record<StepRunStatus, ChipStyle>> = {
   pending: { tone: 'neutral', label: { zh: '等前置步骤', en: 'Waiting on earlier steps' } },
@@ -668,6 +703,9 @@ const MACHINES: Readonly<
   },
   draftOrigin: { values: DRAFT_ORIGIN_VALUES, tones: DRAFT_ORIGIN_TONES },
   operationOrigin: { values: OPERATION_ORIGIN_VALUES, tones: OPERATION_ORIGIN_TONES },
+  trigger: { values: TRIGGER_STATUS_VALUES, tones: TRIGGER_TONES },
+  triggerRun: { values: TRIGGER_RUN_OUTCOME_VALUES, tones: TRIGGER_RUN_TONES },
+  triggerRevision: { values: TRIGGER_REVISION_STATUS_VALUES, tones: TRIGGER_REVISION_TONES },
 };
 
 export interface ResolvedChipStyle extends ChipStyle {

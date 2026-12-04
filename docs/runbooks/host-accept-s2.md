@@ -663,7 +663,7 @@ FAIL step2-chat-entry-tools kernel/platform-extension entry tools not deployed �
 Procedure、运行记录、定时任务的对话和审计都留着（审计只增不减）。
 
 管理员会话已经没有、或者这一调用失败时，日志里是一行 `cleanup: scheduled tasks are still on …`，开关要手工关：一个平台管理员在控制台的
-「平台 · 设置」里，「定时任务」一节取消勾选「允许定时任务」并保存，保存后那一项显示未勾选即可。控制台进不去时，由一个平台管理员在项目目录里、
+「设置与审计」下的「平台设置」里，「定时任务」一节取消勾选「允许定时任务」并保存，保存后那一项显示未勾选即可。控制台进不去时，由一个平台管理员在项目目录里、
 栈起着时用验收驱动调 `update_platform_settings`（口令和会话都只经环境变量进容器，不进命令行；最后登出）：
 
 ```sh

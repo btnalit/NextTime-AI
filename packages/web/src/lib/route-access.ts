@@ -35,6 +35,8 @@ export const ROUTE_REQUIRES: Readonly<Partial<Record<Route['kind'], RouteRequire
   memberAgent: { capability: 'set_principal_role' },
   audit: { capability: 'audit_query' },
   evaluation: { capability: 'list_eval_suites' },
+  // S11 TR2b: 定时任务 — an auditor cannot list them (not on its read allowlist).
+  triggers: { capability: 'list_triggers' },
   // Console redesign batch 2: 设置 · 连接 is where a person enters their own credential on each
   // system (and an owner issues their own Handle) — an auditor does neither.
   connections: { capability: 'issue_gate_credential_token' },
