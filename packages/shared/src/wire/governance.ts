@@ -247,7 +247,12 @@ export type QuotaWire = z.infer<typeof QuotaWireSchema>;
 
 /** `list_quotas` (`application/task/quotas.ts`'s `QuotaListEntry` — already wire-clean, distinct
  *  shape from `QuotaWireSchema` above: reports every known key, not only ones with an explicit
- *  override, plus whether the current value is an override or the compiled-in default). */
+ *  override, plus whether the current value is an override or the compiled-in default).
+ *  `used` and `resetsAt` (M2; CB2, console item C-032) are on a quota the workspace spends over a
+ *  window, and always there, also when `value` is `null` (unlimited). Today that is only
+ *  `task.daily_cost_budget_usd`: `used` is what its model calls cost since the last UTC midnight,
+ *  in dollars, the sum that budget is compared with; `resetsAt` is the next UTC midnight, when that
+ *  sum starts again. */
 export const QuotaListEntryWireSchema = z
   .object({
     key: z.string(),
@@ -255,6 +260,8 @@ export const QuotaListEntryWireSchema = z
     isDefault: z.boolean(),
     updatedBy: z.string().nullable(),
     updatedAt: z.string().nullable(),
+    used: z.number().min(0).optional(),
+    resetsAt: z.string().optional(),
   })
   .strict();
 export type QuotaListEntryWire = z.infer<typeof QuotaListEntryWireSchema>;
