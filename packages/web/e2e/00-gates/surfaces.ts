@@ -183,6 +183,27 @@ export const SURFACES: readonly Surface[] = [
     role: 'owner',
     ready: (page) => heading(page, '系统与授权'), // components/systems/SystemsPage.tsx
   },
+  // Console batch 5: 系统与授权 split into page tabs (已接入 · 可启用 · 连接申请); the default tab
+  // is the `systems` surface above, the other two are addressable with `?tab=`.
+  {
+    id: 'systems-available',
+    labelZh: '系统与授权 · 可启用',
+    hash: '#/govern/systems?tab=available',
+    role: 'owner',
+    // components/AvailableGateInstancesSection.tsx — the table, or one of its empty states.
+    ready: (page) =>
+      page
+        .getByTestId('available-gates-table')
+        .or(page.getByTestId('available-gates-empty'))
+        .first(),
+  },
+  {
+    id: 'systems-requests',
+    labelZh: '系统与授权 · 连接申请',
+    hash: '#/govern/systems?tab=requests',
+    role: 'owner',
+    ready: (page) => page.getByTestId('requests-list').or(page.getByTestId('requests-empty')),
+  },
   // CatalogPage.tsx renders the same "能力目录 Catalog" heading for its four tabs — only the tab
   // body under it changes (Tabs component, `#/govern/catalog/<tab>`).
   {
