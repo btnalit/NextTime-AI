@@ -15,6 +15,7 @@ import { isForbiddenError } from '../lib/errors.js';
 import { prettyJsonVisible, redactSensitive } from '../lib/format.js';
 import type { ActionRequestRow } from '../lib/governance.js';
 import { useT } from '../lib/i18n.js';
+import { infoTip } from '../lib/info-tips.js';
 import { breadcrumbFor } from '../lib/nav.js';
 import { capabilityHolders } from '../lib/role-holders.js';
 import { useGatekeeperNames, usePrincipalDirectory } from './approvals/useDirectoryNames.js';
@@ -80,6 +81,7 @@ export function AuditPage({ http, entry: entryProp }: AuditPageProps) {
       <PageHeader
         breadcrumb={breadcrumbFor('audit', t)}
         title={t('审计', 'Audit')}
+        titleInfo={infoTip('auditAppendOnly', t)}
         description={t(
           '按 ID 或筛选做溯源（explain / reconstruct）与审计流查询；从任务、审批与对话中的事实一键进入。',
           'Provenance lookups (explain, reconstruct) and the audit log, by id or filter — reachable from tasks, approvals and facts in a chat.',
