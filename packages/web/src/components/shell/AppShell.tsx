@@ -10,7 +10,6 @@ import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { useWsStatus } from '../../hooks/useWsStatus.js';
 import type { WireMembership, WireUser } from '../../lib/auth-api.js';
 import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
-import { keepDraftsOf } from '../../lib/drafts.js';
 import type { WorkspaceInfo } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
 import { workspaceNameWithPurpose } from '../../lib/labels.js';
@@ -19,6 +18,7 @@ import { rememberWorkspace } from '../../lib/recent-workspaces.js';
 import { roleMayOpen } from '../../lib/route-access.js';
 import { type NavSection, hrefs } from '../../lib/router.js';
 import { loadSidebarCollapsed, saveSidebarCollapsed } from '../../lib/shortcuts.js';
+import { useApiKeyDraftBoundary } from '../../session/useApiKeyDraftBoundary.js';
 import { useToast } from '../kit/toast.js';
 import { MobileTopBar, NavDrawer, Sidebar, scopedWorkspacePurpose } from './Sidebar.js';
 import { ShellActionsProvider } from './shell-actions.js';
@@ -88,11 +88,9 @@ export function AppShell({
   // requests and the admin proposals (`decisionCounts`'s 审批 figure). Without the actions queue
   // (a role that does not read it) there is no badge, as before.
   const pendingCount = decisions.actionCount === null ? null : decisions.counts.approvals;
-  // Legacy 658 (#501 P3-1 on #1023): an API-key session learns who it is here; drafts another
-  // principal left on this tab go. A cookie session does it at sign-in (`useSessionMachine`).
-  useEffect(() => {
-    if (authMode === 'apiKey' && principalId !== null) keepDraftsOf([principalId]);
-  }, [authMode, principalId]);
+  // Legacy 658: an API-key session learns who it is here; drafts another principal left on this
+  // tab go (session/useApiKeyDraftBoundary, C-004).
+  useApiKeyDraftBoundary(authMode, principalId);
   const kernelVersion = useKernelVersion(http, platformRole === 'admin');
   // A second read of the same key as `useWorkspaceIdentity`'s `get_workspace` — served warm from
   // hooks/useCapability's per-caller cache while it refreshes, so the footer never flashes, but

@@ -77,6 +77,13 @@ import {
   WorkspacePurposeWireSchema,
   WorkspaceStatusWireSchema,
 } from '@nexttime/shared';
+import {
+  ACTION_REQUEST_TONES,
+  AUTO_APPROVABLE_TONES,
+  AUTO_APPROVABLE_VALUES,
+  BLAST_RADIUS_TONES,
+  OPERATION_MODE_TONES,
+} from './approval-tones.js';
 import type { Translate } from './i18n.js';
 
 /**
@@ -102,21 +109,21 @@ import type { Translate } from './i18n.js';
  * and the two governance scalars every ActionRequest carries (operation mode, blast radius).
  */
 
-export type Tone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'accent' | 'observe';
+// C-003: the approval-decision tables live in `lib/approval-tones` (on the credentials seat's
+// review rule); re-exported so every existing import keeps working.
+export {
+  ACTION_REQUEST_TONES,
+  AUTO_APPROVABLE_TONES,
+  AUTO_APPROVABLE_VALUES,
+  type AutoApprovableDisplay,
+  BLAST_RADIUS_TONES,
+  OPERATION_MODE_TONES,
+} from './approval-tones.js';
 
-/** S8 W1-A9 (audit S4/S7) left the seven pre-S8 machines (action request, task, worker run,
- *  connection request, publishable, grant, role) English-only ("keep the existing wording, only
- *  split the pairs" — out of scope for that lane). S8 W1-A10 (audit S14) gave every one of them a
- *  `{zh, en}` pair, so `label` is always bilingual now; the `string` arm stays on the type only for
- *  an `unknown` value (`statusChipStyle`'s fallback echoes the raw wire string verbatim — see its
- *  own doc comment) and any future machine ported the same way `resolveChipLabel` already supports
- *  either shape without a caller-visible change. */
-export interface ChipStyle {
-  readonly tone: Tone;
-  readonly label: string | { readonly zh: string; readonly en: string };
-  /** Pulsing dot — the state is in motion (running, waiting on someone). */
-  readonly live?: boolean;
-}
+// The chip types live in `lib/chip-style` so `lib/approval-tones` can use them without importing
+// this file back (no cycle); re-exported here for every existing import.
+import type { ChipStyle, Tone } from './chip-style.js';
+export type { ChipStyle, Tone };
 
 /** S8 W1-A10 (audit S14): the one place a `ChipStyle.label` (bilingual or plain) is resolved to
  *  the text for the active language — `StatusChip` and `lib/labels.ts`'s enum-label helpers both
@@ -169,28 +176,6 @@ export type StatusMachine =
   | 'skillPublishCandidate'
   | 'draftOrigin'
   | 'operationOrigin';
-
-export const ACTION_REQUEST_TONES: Readonly<Record<ActionRequestStatus, ChipStyle>> = {
-  proposed: { tone: 'neutral', label: { zh: '已提议', en: 'Proposed' } },
-  policy_evaluated: { tone: 'neutral', label: { zh: '策略已评估', en: 'Policy evaluated' } },
-  auto_approved: { tone: 'ok', label: { zh: '已自动批准', en: 'Auto-approved' } },
-  pending_approval: {
-    tone: 'warn',
-    label: { zh: '待审批', en: 'Pending approval' },
-    live: true,
-  },
-  approved: { tone: 'ok', label: { zh: '已批准', en: 'Approved' } },
-  rejected: { tone: 'danger', label: { zh: '已拒绝', en: 'Rejected' } },
-  expired: { tone: 'neutral', label: { zh: '已过期', en: 'Expired' } },
-  denied: { tone: 'danger', label: { zh: '策略已否决', en: 'Denied by policy' } },
-  executing: { tone: 'info', label: { zh: '执行中', en: 'Executing' }, live: true },
-  executed: { tone: 'ok', label: { zh: '已执行', en: 'Executed' } },
-  failed: { tone: 'danger', label: { zh: '已失败', en: 'Failed' } },
-  verified: { tone: 'ok', label: { zh: '已验证', en: 'Verified' } },
-  compensated: { tone: 'warn', label: { zh: '已补偿', en: 'Compensated' } },
-  // S11 GO1: taken back before it ran (its step was cancelled or revised away) — nothing ran.
-  withdrawn: { tone: 'neutral', label: { zh: '已撤回', en: 'Withdrawn' } },
-};
 
 export const TASK_TONES: Readonly<Record<TaskStatus, ChipStyle>> = {
   created: { tone: 'neutral', label: { zh: '已创建', en: 'Created' } },
@@ -247,32 +232,6 @@ export const ROLE_TONES: Readonly<Record<Role, ChipStyle>> = {
 // S6-A0 / C17: the governance scalars and the platform plane (docs/console-completion-plan.md
 // §5.9 "StatusChip 扩到平台面枚举"). Runtime arrays come from the shared Zod enums' `.options`.
 // -------------------------------------------------------------------------------------------
-
-/** `Operation.mode` (design §6.3): observe is read-only reach (teal), execute changes the world
- *  and is the mode approvals exist for (amber). */
-export const OPERATION_MODE_TONES: Readonly<Record<OperationMode, ChipStyle>> = {
-  observe: { tone: 'observe', label: { zh: '观察', en: 'Observe' } },
-  execute: { tone: 'warn', label: { zh: '执行', en: 'Execute' } },
-};
-
-/** `ActionRequest.blastRadius` — the confirmation tier driver (§5.9 principle 4). */
-export const BLAST_RADIUS_TONES: Readonly<Record<BlastRadius, ChipStyle>> = {
-  low: { tone: 'ok', label: { zh: '低影响', en: 'Low' } },
-  medium: { tone: 'warn', label: { zh: '中影响', en: 'Medium' } },
-  high: { tone: 'danger', label: { zh: '高影响', en: 'High' } },
-};
-
-/** `Operation.autoApprovable` (S8 W1-A11, audit L3 "影响级展示"): whether a policy-approved
- *  `execute` operation can skip the human approval step. A boolean, not a kernel enum, so its
- *  two string values are declared here rather than imported from `@nexttime/shared` — the same
- *  `Record<<literal-union>, ChipStyle>` shape every other machine uses, keyed by
- *  `String(autoApprovable)` at the call site. */
-export const AUTO_APPROVABLE_VALUES = ['true', 'false'] as const;
-export type AutoApprovableDisplay = (typeof AUTO_APPROVABLE_VALUES)[number];
-export const AUTO_APPROVABLE_TONES: Readonly<Record<AutoApprovableDisplay, ChipStyle>> = {
-  true: { tone: 'ok', label: { zh: '可自动批准', en: 'Auto-approvable' } },
-  false: { tone: 'neutral', label: { zh: '需人工审批', en: 'Needs approval' } },
-};
 
 /** `pending_activation` is a *derived* display state (`UserWire.hasPassword === false` on an
  *  `active` user — a backfilled or password-less account; never a `list_users` filter value, see
