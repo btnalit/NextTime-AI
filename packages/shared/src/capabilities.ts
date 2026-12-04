@@ -10,6 +10,7 @@ import {
   DraftKindSchema,
   GateCredentialModeSchema,
   GoalPlannerModeSchema,
+  NotificationKindSchema,
   PlatformChangeSegmentStatusSchema,
   RejectableDraftKindSchema,
   RoleSchema,
@@ -156,6 +157,11 @@ export const CAPABILITY_GROUP_VALUES = [
   // and withdraws proposals through the `platform` group's own `list_admin_proposals` / `get_admin_proposal`
   // / `withdraw_admin_proposal`.
   'admin_proposal',
+  // CB7 (C-007, docs/console-backend-followup-design-2026-12-03.md §3): a person's own in-app
+  // notifications — pointers to domain events that concern them (migrations/linkage/0004). Its own
+  // group: neither a conversation (`chat`) nor a governance record, and every member reads or
+  // marks only the caller's own rows.
+  'notification',
 ] as const;
 export type CapabilityGroup = (typeof CAPABILITY_GROUP_VALUES)[number];
 export const CapabilityGroupSchema = z.enum(CAPABILITY_GROUP_VALUES);
@@ -6048,6 +6054,81 @@ const adminProposalCapabilities = [
   },
 ] as const satisfies readonly Capability[];
 
+// -----------------------------------------------------------------------------------------------
+// CB7 in-app notifications (C-007; docs/console-backend-followup-design-2026-12-03.md §3, §6.2 of
+// docs/console/handoff.md for the contract section). A notification is written by
+// `application/linkage`'s outbox consumers, one row per recipient per event (migrations/linkage/
+// 0004); these two capabilities are its only readers and its only writer besides them. Row-level
+// security keeps every call to the caller's own rows (I-N1): there is no id another person's row
+// answers to, so an unknown or foreign id is simply not counted, never a 404 that would say it
+// exists.
+// -----------------------------------------------------------------------------------------------
+
+/** `mark_notifications_read`: at most this many ids in one call. */
+export const MARK_NOTIFICATIONS_READ_MAX_IDS = 200;
+
+const notificationCapabilities = [
+  {
+    name: 'list_notifications',
+    group: 'notification',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'member',
+    paramsSchema: z
+      .object({
+        /** `true`: only unread ones. Absent or `false`: read and unread alike. */
+        unread: z.boolean().optional(),
+        kind: z.union([NotificationKindSchema, z.array(NotificationKindSchema).min(1)]).optional(),
+        // Same default/max as `list_action_requests` (docs/wire-contract-conventions.md §3).
+        limit: z.number().int().positive().optional(),
+        cursor: z.string().optional(),
+      })
+      .strict(),
+    resultSchema: listEnvelope(wire.NotificationWireSchema).extend({
+      /** How many of the caller's notifications are unread, whatever the filters. */
+      unread: z.number().int().nonnegative(),
+    }),
+    description:
+      'List your own notifications in this workspace, newest first, optionally only unread ones ' +
+      'or only some kinds; keyset-paginated (limit, cursor → nextCursor). Each names what ' +
+      'happened (kind), the resource it is about (subject: an ActionRequest, a Task, a GoalRun or ' +
+      'the workspace) and a few closed values (data); never free text. `unread` counts all your ' +
+      'unread notifications, whatever the filters.',
+  },
+  {
+    name: 'mark_notifications_read',
+    group: 'notification',
+    mode: 'write',
+    channel: 'human',
+    minRole: 'member',
+    paramsSchema: z
+      .object({
+        ids: z.array(id).min(1).max(MARK_NOTIFICATIONS_READ_MAX_IDS).optional(),
+        /** Every one of your notifications up to and including this one, newest-first order —
+         *  what "mark all read" sends, so one that arrived after the reader looked stays unread. */
+        throughId: id.optional(),
+      })
+      .strict()
+      .refine((params) => (params.ids === undefined) !== (params.throughId === undefined), {
+        message: 'give exactly one of ids and throughId',
+      }),
+    resultSchema: z
+      .object({
+        /** How many were unread and are read now: one already read, or not yours, is not
+         *  counted. */
+        marked: z.number().int().nonnegative(),
+        /** How many of your notifications are still unread. */
+        unread: z.number().int().nonnegative(),
+      })
+      .strict(),
+    description:
+      'Mark your own notifications read: the ones named by ids (at most 200), or every one up to ' +
+      'and including throughId. One already read keeps its first readAt; an id that is not one of ' +
+      'your notifications is ignored. Returns how many changed and how many are still unread. ' +
+      'Repeating a call changes nothing.',
+  },
+] as const satisfies readonly Capability[];
+
 /**
  * The registry's groups, each with its literal names kept (`as const`), for `CapabilityName`. The
  * annotation names each group's type rather than letting the compiler infer the whole tuple: the
@@ -6076,6 +6157,7 @@ const GROUPS: readonly [
   typeof evaluationCapabilities,
   typeof platformStateCapabilities,
   typeof adminProposalCapabilities,
+  typeof notificationCapabilities,
 ] = [
   chatCapabilities,
   ontologyCapabilities,
@@ -6097,6 +6179,7 @@ const GROUPS: readonly [
   evaluationCapabilities,
   platformStateCapabilities,
   adminProposalCapabilities,
+  notificationCapabilities,
 ];
 
 /** The complete capability registry (design doc §9.3). */
