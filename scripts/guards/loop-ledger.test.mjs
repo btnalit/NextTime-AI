@@ -174,6 +174,16 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   assert.match(lintConfig({ ...CONFIG, release: { ...CONFIG.release, hostConfigNames: ['port'] } })[0], /hostConfigNames/);
 });
 
+test('lintConfig: the console lane is active or paused since a date; no other lane can be paused', () => {
+  const withLanes = (lanes) => lintConfig({ ...CONFIG, lanes });
+  assert.deepEqual(withLanes({ console: { state: 'paused', since: '2026-12-04' } }), []);
+  assert.deepEqual(withLanes({ console: { state: 'active' } }), []);
+  assert.match(withLanes({ console: { state: 'pasued', since: '2026-12-04' } })[0], /lanes\.console/);
+  assert.match(withLanes({ console: { state: 'paused' } })[0], /lanes\.console.*since/);
+  assert.match(withLanes({ console: { state: 'paused', since: '12-04' } })[0], /lanes\.console/);
+  assert.match(withLanes({ main: { state: 'paused', since: '2026-12-04' } })[0], /only lane that can be paused/);
+});
+
 test('lintHostVersion: a tag no newer than the checkout; no tags is a failure only when required', () => {
   const tags = ['v0.63.0', 'v0.70.1'];
   assert.deepEqual(lintHostVersion('v0.63.0', '0.70.1', tags, true), []);
