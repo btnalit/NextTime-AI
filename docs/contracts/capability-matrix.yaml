@@ -200,17 +200,17 @@ capabilities:
     agents: []
     repeat: idempotent  # 状态删除（行留着供审计与运行记录），已删除的不再改
   deprecate_operation:
-    console: "indirect: packages/web/src/components/CatalogPage.tsx"
+    console: "indirect: packages/web/src/components/catalog/OperationsTab.tsx"
     agents: []
     e2e: observed
     repeat: "conflict: illegal_transition"
   deprecate_procedure:
-    console: "indirect: packages/web/src/components/CatalogPage.tsx"
+    console: "indirect: packages/web/src/components/catalog/ProceduresTab.tsx"
     agents: []
     e2e: observed
     repeat: "conflict: illegal_transition"
   deprecate_skill:
-    console: "indirect: packages/web/src/components/CatalogPage.tsx"
+    console: "indirect: packages/web/src/components/catalog/SkillsTab.tsx"
     agents: []
     e2e: observed
     repeat: "conflict: illegal_transition"

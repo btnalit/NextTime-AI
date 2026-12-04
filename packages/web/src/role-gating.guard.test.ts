@@ -943,7 +943,7 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
     names: ['approve', 'reject', 'set_auto_approved_action_kind'],
     why: "ChatPage's canDecide / canAlwaysAllow",
   },
-  'components/CatalogPage.tsx': {
+  'components/catalog/OperationsTab.tsx': {
     names: ['update_operation_description'],
     why: "saveDescription runs from the description dialog, opened only behind can('update_operation_description') && mayEditOperationDescription",
   },
