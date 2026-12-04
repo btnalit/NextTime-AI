@@ -9,6 +9,7 @@ import {
   commitMix,
   legacyCounts,
   legacyFlow,
+  ownerSeatsWaiting,
   registeredTopics,
   releasesAhead,
   render,
@@ -232,4 +233,27 @@ test('archivableNotes: released acceptance notes and prompts for an older tag', 
   ];
   assert.deepEqual(archivableNotes(names, (pr) => pr === 1, 'v0.70.1'), ['host-upgrade-v0.70.0.md', 'console-ux/acceptance-1.md']);
   assert.deepEqual(archivableNotes(names, () => false, undefined), []);
+});
+
+test('ownerSeatsWaiting: a console-lane PR waits for every owner-held seat without an owner pass on this head', () => {
+  const head = 'abcdef1234567890';
+  const v = (seat, association, at = head.slice(0, 8), verdict = 'pass') => ({
+    body: `<!-- review-verdict seat=${seat} head=${at} verdict=${verdict} -->`,
+    association,
+  });
+  const base = { seats: ['credentials', 'host-ci', 'ux'], delegable: ['ux'], headSha: head };
+  // Its own lines pass ux only; credentials and host-ci wait for the owner.
+  assert.deepEqual(ownerSeatsWaiting({ ...base, comments: [v('ux', 'COLLABORATOR'), v('credentials', 'COLLABORATOR')] }), ['credentials', 'host-ci']);
+  // An owner pass on this head clears a seat; one on an older head or a block does not.
+  assert.deepEqual(ownerSeatsWaiting({ ...base, comments: [v('credentials', 'OWNER'), v('host-ci', 'OWNER', '1111111')] }), ['host-ci']);
+  assert.deepEqual(ownerSeatsWaiting({ ...base, comments: [v('credentials', 'OWNER', undefined, 'block'), v('host-ci', 'OWNER')] }), ['credentials']);
+});
+
+test('assess: a console-lane PR waiting for owner-held seats is the coordinator\'s to route', () => {
+  const laneWaits = [{ number: 9, title: 'feat(web): x', head: 'abcdef1234567890', seats: ['credentials', 'host-ci'] }];
+  const f = find(assess(quiet({ laneWaits })), 'lane-seat:9');
+  assert.equal(f.level, 'act');
+  assert.match(f.message, /控制台车道的 #9 已转 ready，等主线车道的席位：credentials、host-ci（head abcdef12）/);
+  assert.equal(find(assess(quiet()), 'lane-seat:9'), undefined);
+  assert.equal(find(assess(quiet({ laneWaitsUnread: true })), 'lane-seats').level, 'no-sample');
 });

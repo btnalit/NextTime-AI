@@ -74,6 +74,12 @@ test('lintMap: the fixture passes; unknown seats, bad tiers and seatless risk ar
   assert.ok(lintMap({}).length > 0);
 });
 
+test('lintMap: delegableSeats is optional, and names only known seats', () => {
+  assert.deepEqual(lintMap({ ...MAP, delegableSeats: ['ux'] }), []);
+  assert.match(lintMap({ ...MAP, delegableSeats: ['nobody'] })[0], /"delegableSeats" must be a list of seats/);
+  assert.match(lintMap({ ...MAP, delegableSeats: 'ux' })[0], /"delegableSeats" must be a list of seats/);
+});
+
 test('pathIsAlive: a source file keeps a path alive; a lone test does only for a directory glob', () => {
   assert.equal(pathIsAlive('packages/web/src/components/AccountPage*', ['packages/web/src/components/AccountPage.tsx', 'packages/web/src/components/AccountPage.test.tsx']), true);
   // The component moved and its test stayed behind: the line names nothing that ships.
