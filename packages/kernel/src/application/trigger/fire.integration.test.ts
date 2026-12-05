@@ -1517,11 +1517,22 @@ describe.runIf(DATABASE_URL !== undefined)(
         const goal = await ranOnce(made, firstTime(made));
         expect(goal).toMatchObject({ status: 'completed', outcome: null, outcomeBasis: null });
         expect(goal.endedAt).not.toBeNull();
-        expect(await as('alice', 'get_goal', { goalRunId: goal.id })).toMatchObject({
+        const read = (await as('alice', 'get_goal', { goalRunId: goal.id })) as {
+          planRevision: { hints: { code: string }[] };
+        };
+        expect(read).toMatchObject({
           status: 'completed',
           outcome: 'reported',
           outcomeBasis: null,
+          readOnly: true,
+          // Its results are in the Trigger's own conversation (UX on #1721).
+          fromTrigger: { triggerId: made.id, chatId: made.chatId },
         });
+        expect(made.chatId).not.toBeNull();
+        // Nothing is left to the requester's word either (UX on #1721).
+        expect(read.planRevision.hints.map((hint) => hint.code)).not.toContain(
+          'requester_confirm_only',
+        );
         // Nothing was checked: no round, not even the requester's implicit confirmation.
         expect(
           await rows(
@@ -1552,10 +1563,17 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       it('a run that may act, or whose plan declares a check, is verified as before', async () => {
         const acting = await create();
-        expect(await ranOnce(acting, firstTime(acting))).toMatchObject({
-          status: 'verifying',
-          outcome: null,
-        });
+        const verifying = await ranOnce(acting, firstTime(acting));
+        expect(verifying).toMatchObject({ status: 'verifying', outcome: null });
+        // The requester confirms it, and its plan says so.
+        const read = (await as('alice', 'get_goal', { goalRunId: verifying.id })) as {
+          readOnly: boolean;
+          planRevision: { hints: { code: string }[] };
+        };
+        expect(read.readOnly).toBe(false);
+        expect(read.planRevision.hints.map((hint) => hint.code)).toContain(
+          'requester_confirm_only',
+        );
         const checked = await publishedProcedure(worker, [
           { kind: 'verify', description: 'The site answers.' },
         ]);

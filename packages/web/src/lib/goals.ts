@@ -1860,6 +1860,10 @@ export function acceptanceDiff(before: GoalPlan, after: GoalPlan): AcceptanceDif
 export interface GoalStateNote {
   readonly tone: 'info' | 'warn' | 'danger';
   readonly text: string;
+  /** C-006 TR3b: a last sentence pointing to a conversation — a scheduled task's own, where a
+   *  reported run's results are (`chatId`, `null` if it has none). The page makes it a link for
+   *  whoever may open that conversation: the requester, who made the task (UX on #1721). */
+  readonly chat?: { readonly chatId: string | null; readonly text: string };
 }
 
 /** S11 GO10b: the goal's verification round a planning round was for, when it was for one (the
@@ -2595,6 +2599,28 @@ function admissionPauseText(
   }
 }
 
+/**
+ * C-006 TR3b: whether the run is reported rather than verified once its steps are done — read-only,
+ * a scheduled task's, its plan declaring no acceptance check, never verified before (the kernel's
+ * `endsReported`, `application/goal/reported.ts`) — or already ended so. Nothing is left to the
+ * requester's word on such a run; the acceptance section says so instead of asking them.
+ */
+export function goalEndsReported(
+  detail: Pick<
+    GoalDetailWire,
+    'outcome' | 'readOnly' | 'fromTrigger' | 'planRevision' | 'acceptance'
+  >,
+): boolean {
+  if (detail.outcome === 'reported') return true;
+  return (
+    detail.outcome === null &&
+    detail.readOnly &&
+    detail.fromTrigger !== undefined &&
+    (detail.planRevision.plan.acceptance ?? []).length === 0 &&
+    detail.acceptance.rounds.length === 0
+  );
+}
+
 function completedNote(goal: GoalRunWire, t: Translate): GoalStateNote | null {
   if (goal.outcome === null) return null;
   if (goal.outcome === 'reported') {
@@ -2602,9 +2628,13 @@ function completedNote(goal: GoalRunWire, t: Translate): GoalStateNote | null {
     return {
       tone: 'info',
       text: t(
-        '已汇报：定时任务的只读运行，步骤都已完成；没有验收，不判达成与否，结果见定时任务的对话。',
-        'Reported — a scheduled task’s read-only run: its steps are done; nothing was checked, so it is neither achieved nor not achieved. Its results are in the scheduled task’s chat.',
+        '已汇报：定时任务的只读运行，步骤都已完成；没有验收，不判达成与否。',
+        'Reported — a scheduled task’s read-only run: its steps are done; nothing was checked, so it is neither achieved nor not achieved.',
       ),
+      chat: {
+        chatId: goal.fromTrigger?.chatId ?? null,
+        text: t('结果见定时任务的对话。', 'Its results are in the scheduled task’s chat.'),
+      },
     };
   }
   const basis = goal.outcomeBasis ? outcomeBasisLabel(goal.outcomeBasis, t) : null;

@@ -65,7 +65,6 @@ import { type GoalMoveActor, moveGoalRun, moveStepRun } from './moves.js';
 import {
   DEFAULT_MAX_ATTEMPTS,
   type PlanStep,
-  declaresNoAcceptance,
   isPlatformAcceptanceCheck,
   planStep,
   roundAcceptance,
@@ -79,6 +78,7 @@ import {
 } from './planner.js';
 import { readGoalPlannerMode } from './planning-rounds.js';
 import { getPlanRevision, lockStepRuns } from './reads.js';
+import { endsReported } from './reported.js';
 import { readRunReviews, reviewTasksToStop, reviewUnmetDetail, runReviews } from './review.js';
 import { lockGoalRun } from './service.js';
 import { type StepFilesPort, checkStepFiles, resolveStepFilesSources } from './step-files.js';
@@ -1765,19 +1765,12 @@ class Advance {
     return (result.rowCount ?? 0) > 0;
   }
 
-  /** C-006 TR3b (design §5.4, goal/0023): whether the run, every step done, is reported rather
-   *  than verified — read-only, started by a scheduled task, its plan in force declaring no
-   *  acceptance check, and never verified before (a round of an earlier stay in `verifying`
-   *  stays its record; such a run is verified again). The database checks the same. */
+  /** C-006 TR3b: whether the run, every step done, is reported rather than verified — by its plan
+   *  in force (`endsReported`, `reported.ts`). */
   private async reportable(): Promise<boolean> {
     const revision = this.goal.currentRevision;
     if (this.goal.fromTrigger === null || !this.goal.readOnly || revision === null) return false;
-    if (!declaresNoAcceptance(await this.plan(revision))) return false;
-    const rounds = await this.client.query(
-      'select 1 from goal_acceptance_checks where workspace_id = $1 and goal_run_id = $2 limit 1',
-      [this.ws, this.goal.id],
-    );
-    return rounds.rowCount === 0;
+    return endsReported(this.client, this.ws, this.goal, await this.plan(revision));
   }
 
   private async moveGoal(

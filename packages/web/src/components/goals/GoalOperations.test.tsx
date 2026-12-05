@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
+import { hrefs } from '../../lib/router.js';
 import { GoalDetailPage } from './GoalDetailPage.js';
 import { GATE_ID, goalDetail, stepRun } from './goal-fixtures.test-helpers.js';
 
@@ -732,5 +733,86 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     expect(within(confirm).getByTestId('confirm-impact').textContent).toMatch(
       /记为「请求人判定通过」并写进审计：certs（在门「.*」上观察 /,
     );
+  });
+
+  describe('C-006 TR3b: a scheduled task’s read-only run that is reported (UX on #1721)', () => {
+    /** One step, no check declared — what a scheduled task's sentence makes (`promptPlan`). */
+    const reportedRun = (overrides: Partial<GoalDetailWire> = {}): GoalDetailWire => {
+      const base = goalDetail();
+      return goalDetail({
+        readOnly: true,
+        fromTrigger: {
+          triggerId: 'tr-1',
+          triggerName: '每日巡检',
+          triggerRunId: 'trr-1',
+          chatId: 'chat-tr-1',
+        },
+        planRevision: {
+          ...base.planRevision,
+          plan: { steps: [{ key: 'prompt', worker: { definitionId: 'w-ro', version: 1 } }] },
+        },
+        steps: [stepRun({ id: 'sr-prompt', stepKey: 'prompt', status: 'succeeded' })],
+        status: 'completed',
+        outcome: 'reported',
+        outcomeBasis: null,
+        endedAt: '2026-10-20T00:20:00.000Z',
+        ...overrides,
+      });
+    };
+
+    it('its requester opens the scheduled task’s conversation from the note; the acceptance section asks no one', async () => {
+      renderPage(scriptedHttp(handlers(reportedRun(), workspace('p-alice', 'member'))));
+      const note = await screen.findByTestId('goal-state-note');
+      await waitFor(() =>
+        expect(within(note).getByTestId('goal-trigger-chat-link').getAttribute('href')).toBe(
+          hrefs.chat('chat-tr-1'),
+        ),
+      );
+      expect(note.textContent).toBe(
+        '已汇报：定时任务的只读运行，步骤都已完成；没有验收，不判达成与否。结果见定时任务的对话。',
+      );
+      const acceptance = screen.getByTestId('goal-acceptance');
+      expect(within(acceptance).getByTestId('goal-acceptance-implicit').textContent).toBe(
+        '计划没有写验收检查：这是定时任务的只读运行，所有步骤完成后记为「已汇报」，不判达成与否，也不请请求人确认。',
+      );
+      expect(within(acceptance).queryByTestId('goal-acceptance-not-started')).toBeNull();
+      expect(acceptance.textContent).not.toMatch(/由请求人确认|只凭请求人确认/);
+    });
+
+    it('anyone else reads the same sentence, not a link to a conversation that is not theirs', async () => {
+      const http = scriptedHttp(handlers(reportedRun(), workspace('p-owner', 'owner')));
+      renderPage(http);
+      const note = await screen.findByTestId('goal-state-note');
+      // Who reads is known: `get_workspace` asked, and its answer landed.
+      await waitFor(() => expect(http.calls.map((call) => call.name)).toContain('get_workspace'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(note.textContent).toMatch(/结果见定时任务的对话。$/);
+      expect(within(note).queryByTestId('goal-trigger-chat-link')).toBeNull();
+    });
+
+    it('says so while it runs too; a run that may act, or was verified before, still asks the requester', async () => {
+      const running = reportedRun({
+        status: 'running',
+        outcome: null,
+        endedAt: null,
+        steps: [stepRun({ id: 'sr-prompt', stepKey: 'prompt', status: 'running' })],
+      });
+      const { unmount } = renderPage(
+        scriptedHttp(handlers(running, workspace('p-alice', 'member'))),
+      );
+      expect((await screen.findByTestId('goal-acceptance-implicit')).textContent).toMatch(
+        /记为「已汇报」/,
+      );
+      expect(screen.queryByTestId('goal-acceptance-not-started')).toBeNull();
+      unmount();
+
+      renderPage(
+        scriptedHttp(handlers({ ...running, readOnly: false }, workspace('p-alice', 'member'))),
+      );
+      expect((await screen.findByTestId('goal-acceptance-implicit')).textContent).toBe(
+        '计划没有写验收检查：所有步骤完成后，由请求人确认目标是否达成。',
+      );
+      expect(screen.getByTestId('goal-acceptance-not-started')).toBeTruthy();
+    });
   });
 });

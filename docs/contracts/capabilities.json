@@ -6087,6 +6087,12 @@
         "fromTrigger": {
           "additionalProperties": false,
           "properties": {
+            "chatId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "triggerId": {
               "type": "string"
             },
@@ -6100,7 +6106,8 @@
           "required": [
             "triggerId",
             "triggerName",
-            "triggerRunId"
+            "triggerRunId",
+            "chatId"
           ],
           "type": "object"
         },
@@ -20308,6 +20315,12 @@
         "fromTrigger": {
           "additionalProperties": false,
           "properties": {
+            "chatId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "triggerId": {
               "type": "string"
             },
@@ -20321,7 +20334,8 @@
           "required": [
             "triggerId",
             "triggerName",
-            "triggerRunId"
+            "triggerRunId",
+            "chatId"
           ],
           "type": "object"
         },
@@ -29739,6 +29753,12 @@
         "fromTrigger": {
           "additionalProperties": false,
           "properties": {
+            "chatId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "triggerId": {
               "type": "string"
             },
@@ -29752,7 +29772,8 @@
           "required": [
             "triggerId",
             "triggerName",
-            "triggerRunId"
+            "triggerRunId",
+            "chatId"
           ],
           "type": "object"
         },
@@ -31801,6 +31822,9 @@
           },
           "type": "array"
         },
+        "readOnly": {
+          "type": "boolean"
+        },
         "requesterAgentsPaused": {
           "type": "boolean"
         },
@@ -32585,6 +32609,7 @@
         "updatedAt",
         "confirmedAt",
         "endedAt",
+        "readOnly",
         "planRevision",
         "revisions",
         "steps",
@@ -37772,6 +37797,12 @@
         "fromTrigger": {
           "additionalProperties": false,
           "properties": {
+            "chatId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "triggerId": {
               "type": "string"
             },
@@ -37785,7 +37816,8 @@
           "required": [
             "triggerId",
             "triggerName",
-            "triggerRunId"
+            "triggerRunId",
+            "chatId"
           ],
           "type": "object"
         },
@@ -42873,6 +42905,12 @@
               "fromTrigger": {
                 "additionalProperties": false,
                 "properties": {
+                  "chatId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "triggerId": {
                     "type": "string"
                   },
@@ -42886,7 +42924,8 @@
                 "required": [
                   "triggerId",
                   "triggerName",
-                  "triggerRunId"
+                  "triggerRunId",
+                  "chatId"
                 ],
                 "type": "object"
               },
@@ -47994,6 +48033,12 @@
               "fromTrigger": {
                 "additionalProperties": false,
                 "properties": {
+                  "chatId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "triggerId": {
                     "type": "string"
                   },
@@ -48007,7 +48052,8 @@
                 "required": [
                   "triggerId",
                   "triggerName",
-                  "triggerRunId"
+                  "triggerRunId",
+                  "chatId"
                 ],
                 "type": "object"
               },
@@ -48091,6 +48137,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "readOnly": {
+                "type": "boolean"
               },
               "statement": {
                 "type": "string"
@@ -48224,7 +48273,8 @@
               "createdAt",
               "updatedAt",
               "confirmedAt",
-              "endedAt"
+              "endedAt",
+              "readOnly"
             ],
             "type": "object"
           },
@@ -51265,6 +51315,12 @@
               "fromTrigger": {
                 "additionalProperties": false,
                 "properties": {
+                  "chatId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "triggerId": {
                     "type": "string"
                   },
@@ -51278,7 +51334,8 @@
                 "required": [
                   "triggerId",
                   "triggerName",
-                  "triggerRunId"
+                  "triggerRunId",
+                  "chatId"
                 ],
                 "type": "object"
               },
@@ -54131,6 +54188,12 @@
               "fromTrigger": {
                 "additionalProperties": false,
                 "properties": {
+                  "chatId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "triggerId": {
                     "type": "string"
                   },
@@ -54144,7 +54207,8 @@
                 "required": [
                   "triggerId",
                   "triggerName",
-                  "triggerRunId"
+                  "triggerRunId",
+                  "chatId"
                 ],
                 "type": "object"
               },
@@ -74159,6 +74223,12 @@
         "fromTrigger": {
           "additionalProperties": false,
           "properties": {
+            "chatId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "triggerId": {
               "type": "string"
             },
@@ -74172,7 +74242,8 @@
           "required": [
             "triggerId",
             "triggerName",
-            "triggerRunId"
+            "triggerRunId",
+            "chatId"
           ],
           "type": "object"
         },
@@ -79697,6 +79768,12 @@
             "fromTrigger": {
               "additionalProperties": false,
               "properties": {
+                "chatId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "triggerId": {
                   "type": "string"
                 },
@@ -79710,7 +79787,8 @@
               "required": [
                 "triggerId",
                 "triggerName",
-                "triggerRunId"
+                "triggerRunId",
+                "chatId"
               ],
               "type": "object"
             },

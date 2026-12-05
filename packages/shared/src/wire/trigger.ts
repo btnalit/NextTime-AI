@@ -196,7 +196,9 @@ export type ProposeTriggerResultWire = z.infer<typeof ProposeTriggerResultWireSc
 /**
  * Where a GoalRun, a Task or an ActionRequest came from when a Trigger started it (§5.3: a
  * TriggerRun `started` a GoalRun, and that run's Tasks and requests carry the same reference).
- * Absent on everything else. `triggerName` as the Trigger is named now.
+ * Absent on everything else. `triggerName` as the Trigger is named now; `chatId` its own
+ * conversation, where each run's goal card and report land (§5.8) — every Trigger that started a
+ * run has one (goal/0021), `null` only were that ever not so. Only its creator may open it.
  *
  * Not called `origin`: that word already has one meaning on the wire — which channel drafted a
  * version (docs/wire-contract-conventions.md §1).
@@ -206,6 +208,7 @@ export const FromTriggerWireSchema = z
     triggerId: z.string(),
     triggerName: z.string(),
     triggerRunId: z.string(),
+    chatId: z.string().nullable(),
   })
   .strict();
 export type FromTriggerWire = z.infer<typeof FromTriggerWireSchema>;

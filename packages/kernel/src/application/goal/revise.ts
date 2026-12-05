@@ -27,6 +27,7 @@ import {
 import { closePlanning } from './planning-rounds.js';
 import { planAuthorityHints } from './precheck.js';
 import { getPlanRevision, listStepRuns, lockStepRuns } from './reads.js';
+import { runPlanHints } from './reported.js';
 import {
   GoalRunForbiddenError,
   GoalRunInputError,
@@ -528,7 +529,8 @@ export async function adoptRevision(
     // would not pauses the run when it gets there (`precheck.ts`); a kept step that ended never
     // starts again.
     hints: [
-      ...planHints(plan),
+      // C-006 TR3b: a run that is reported leaves nothing to the requester's word.
+      ...(await runPlanHints(client, workspaceId, goal, plan)),
       // S11 GO13: and what its steps still to start leave out of, or do not meet in, their
       // Workers' contracts (`contract-hints.ts`) — advice; they start as the plan says.
       ...(await planContractHints(client, workspaceId, {

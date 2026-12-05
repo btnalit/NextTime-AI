@@ -694,10 +694,23 @@ describe('lib/goals', () => {
       status: 'completed' as const,
       outcome: 'reported' as const,
       outcomeBasis: null,
+      readOnly: true,
+      fromTrigger: {
+        triggerId: 'tr-1',
+        triggerName: '每日巡检',
+        triggerRunId: 'trr-1',
+        chatId: 'chat-tr-1',
+      },
     };
+    // Its last sentence points to the scheduled task's own conversation (UX on #1721).
     expect(goalStateNote(reported, undefined, budget, zh)).toEqual({
       tone: 'info',
-      text: '已汇报：定时任务的只读运行，步骤都已完成；没有验收，不判达成与否，结果见定时任务的对话。',
+      text: '已汇报：定时任务的只读运行，步骤都已完成；没有验收，不判达成与否。',
+      chat: { chatId: 'chat-tr-1', text: '结果见定时任务的对话。' },
+    });
+    expect(goalStateNote(reported, undefined, budget, en)?.chat).toEqual({
+      chatId: 'chat-tr-1',
+      text: 'Its results are in the scheduled task’s chat.',
     });
 
     // Before it stops: a running goal, and one waiting for its confirmation.

@@ -39,13 +39,7 @@ import { readCancelLeftovers } from './cancelling.js';
 import { type CitedPrecedentView, readCitedPrecedents } from './cited-precedents.js';
 import { planContractHints } from './contract-hints.js';
 import { procedureConfirmCheck } from './from-procedure.js';
-import {
-  paramsAsRead,
-  planAsRead,
-  planHints,
-  procedureParametersAsRead,
-  samePlanEntry,
-} from './plan.js';
+import { paramsAsRead, planAsRead, procedureParametersAsRead, samePlanEntry } from './plan.js';
 import {
   type PlanningRoundRow,
   listPlanningRounds,
@@ -54,6 +48,7 @@ import {
 import { planAuthorityHints } from './precheck.js';
 import { getGoalRun, getPlanRevision, listPlanRevisions, listStepRuns } from './reads.js';
 import { type UnresolvedGoalAction, listGoalRunUnresolvedActions } from './reconcile.js';
+import { runPlanHints } from './reported.js';
 import { ENDED_STEP_STATUSES } from './revise.js';
 import { GoalRunNotFoundError } from './service.js';
 import {
@@ -147,12 +142,13 @@ export interface GoalRunSummary {
   readonly goal: GoalRunRow;
   readonly usage: GoalRunUsageView;
   readonly stepCounts: Readonly<Record<StepRunStatus, number>>;
-  /** C-006 TR3: the scheduled task that started it, named as it is now — `null` for a run no
-   *  Trigger started. */
+  /** C-006 TR3: the scheduled task that started it, named as it is now, with its conversation —
+   *  `null` for a run no Trigger started. */
   readonly fromTrigger: {
     readonly triggerId: string;
     readonly triggerName: string;
     readonly triggerRunId: string;
+    readonly chatId: string | null;
   } | null;
 }
 
@@ -187,7 +183,7 @@ export async function summarizeGoalRuns(
     own[row.status] = row.count;
     counts.set(row.goal_run_id, own);
   }
-  const triggerNames = await readTriggerNames(
+  const triggers = await readTriggerRefs(
     client,
     workspaceId,
     goals.flatMap((goal) => (goal.fromTrigger ? [goal.fromTrigger.triggerId] : [])),
@@ -206,31 +202,36 @@ export async function summarizeGoalRuns(
     fromTrigger: goal.fromTrigger
       ? {
           triggerId: goal.fromTrigger.triggerId,
-          // Every Trigger that ever started a run has a revision in force (goal/0021).
-          triggerName: triggerNames.get(goal.fromTrigger.triggerId) ?? '',
+          // Every Trigger that ever started a run has a revision in force, and so a conversation
+          // (goal/0021).
+          triggerName: triggers.get(goal.fromTrigger.triggerId)?.name ?? '',
           triggerRunId: goal.fromTrigger.triggerRunId,
+          chatId: triggers.get(goal.fromTrigger.triggerId)?.chatId ?? null,
         }
       : null,
   }));
 }
 
-/** Each Trigger's name as it reads now: its revision in force's (goal/0021), shown as the
- *  Trigger's own read shows it (`shownFreeText`, `application/trigger/views.ts`). */
-async function readTriggerNames(
+/** Each Trigger's name as it reads now — its revision in force's (goal/0021), shown as the
+ *  Trigger's own read shows it (`shownFreeText`, `application/trigger/views.ts`) — and its
+ *  conversation. */
+async function readTriggerRefs(
   client: PoolClient,
   workspaceId: string,
   triggerIds: readonly string[],
-): Promise<ReadonlyMap<string, string>> {
+): Promise<ReadonlyMap<string, { readonly name: string; readonly chatId: string | null }>> {
   if (triggerIds.length === 0) return new Map();
-  const result = await client.query<{ id: string; name: string }>(
-    `select t.id, r.name
+  const result = await client.query<{ id: string; name: string; chat_id: string | null }>(
+    `select t.id, r.name, t.chat_id
        from triggers t
        join trigger_revisions r
          on r.workspace_id = t.workspace_id and r.trigger_id = t.id and r.revision = t.revision
       where t.workspace_id = $1 and t.id = any($2::uuid[])`,
     [workspaceId, [...new Set(triggerIds)]],
   );
-  return new Map(result.rows.map((row) => [row.id, shownFreeText(row.name)]));
+  return new Map(
+    result.rows.map((row) => [row.id, { name: shownFreeText(row.name), chatId: row.chat_id }]),
+  );
 }
 
 function emptyStepCounts(): Record<StepRunStatus, number> {
@@ -521,7 +522,8 @@ async function planRevisionView(
     revision,
     plan: planAsRead(plan),
     hints: [
-      ...planHints(plan),
+      // C-006 TR3b: a run that is reported leaves nothing to the requester's word.
+      ...(await runPlanHints(client, workspaceId, goal, plan)),
       // S11 GO13: the same steps' contract advice (`contract-hints.ts`).
       ...(checked.length > 0
         ? await planContractHints(client, workspaceId, { ...plan, steps: checked })
