@@ -144,6 +144,73 @@ describe('createServer — a malformed JSON body stays out of the log (legacy 24
   }
 });
 
+// #1731 (credentials seat, P1): Fastify logs `req.url` whole — the `incoming request` line comes
+// before any route, hook or check, and its 404 writes the URL into the message — and the kernel's
+// log is readable through the docker gate's `container.logs_tail`. A query carries free text (an
+// upload's file name, the Explorer's search), so the access log keeps the path and each
+// parameter's name, never a value (interfaces/http/access-log.ts). The refused upload with a
+// person signed in (400 credentials_in_text) is attachment-route.integration.test.ts's.
+describe('createServer — a query value stays out of the access log (#1731)', () => {
+  /** A synthetic credential: what a file name pasted from a config would hold. */
+  const SECRET = 'zqxjwvkpmbtr';
+
+  function serverWithCapturedLog() {
+    const lines: string[] = [];
+    const app = createServer(
+      { pool: unusedPool },
+      { logger: { level: 'info', stream: { write: (line: string) => lines.push(line) } } },
+    );
+    const entries = () => lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    return { app, lines, entries };
+  }
+
+  const cases: readonly (readonly [string, 'GET' | 'POST' | 'PUT', string, number, string])[] = [
+    [
+      'an upload with no one signed in',
+      'POST',
+      `/api/attachments?chatId=00000000-0000-4000-8000-000000000000&filename=password%3D${SECRET}.txt`,
+      401,
+      '/api/attachments?chatId=REDACTED&filename=REDACTED',
+    ],
+    [
+      'a route that ignores its query',
+      'GET',
+      `/api/health?search=${SECRET}&limit=5`,
+      200,
+      '/api/health?search=REDACTED&limit=REDACTED',
+    ],
+    [
+      'an unknown route',
+      'PUT',
+      `/api/attachments?filename=${SECRET}.txt#${SECRET}`,
+      404,
+      '/api/attachments?filename=REDACTED',
+    ],
+  ];
+
+  for (const [name, method, url, status, kept] of cases) {
+    it(`${name}: ${status}, and the log keeps ${kept}`, async () => {
+      const { app, lines, entries } = serverWithCapturedLog();
+      const response = await app.inject({
+        method,
+        url,
+        headers: { 'content-type': 'application/octet-stream' },
+        payload: method === 'GET' ? undefined : 'x',
+      });
+      expect(response.statusCode).toBe(status);
+      // A real line names the request — so the assertion below reads it, not silence.
+      const incoming = entries().filter((entry) => entry.msg === 'incoming request');
+      expect(incoming).toHaveLength(1);
+      expect((incoming[0]?.req as { url?: string }).url).toBe(kept);
+      if (status === 404) {
+        expect(entries().map((entry) => entry.msg)).toContain(`Route ${method}:${kept} not found`);
+      }
+      expect(lines.join('')).not.toContain(SECRET);
+      await app.close();
+    });
+  }
+});
+
 describe('GET /api/health', () => {
   it('responds with status ok, with no database access', async () => {
     const app = createServer({ pool: unusedPool });

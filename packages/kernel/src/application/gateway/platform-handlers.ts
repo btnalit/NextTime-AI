@@ -52,6 +52,7 @@ import { shownAuditRecordPayload } from './audit-copy.js';
 import { READ_AUDIT_ACTIONS } from './audit-reads.js';
 import { isLastActiveHumanOwner } from './auth.js';
 import type { CapabilityHandler, CapabilityHandlerContext } from './capability-handler.js';
+import { InvalidCapabilityParamsError } from './invalid-params.js';
 import { readModelCatalog, readModelCatalogWithHealth } from './models-catalog-handler.js';
 import { EVERY_RESIDENT_CONTAINER_KIND, stopResidentContainers } from './resident-containers.js';
 import { publishSessionKick } from './session-revocation.js';
@@ -1094,6 +1095,16 @@ export const updatePlatformSettingsHandler: CapabilityHandler = async (
   context,
 ) => {
   const patch = params as Partial<PlatformSettings>;
+  // C-005 AT1 (#1731 credentials seat): an upload stays `processing` until AT2 checks and reads it
+  // — never ready, never expired, not removable — holding its bytes against the quota. So the
+  // switch stays off until AT2, which takes this refusal out; turning it off is always fine.
+  if (patch.attachmentsEnabled === true) {
+    throw new InvalidCapabilityParamsError(
+      'update_platform_settings',
+      [],
+      'attachments cannot be turned on yet: uploaded files are not checked or read until C-005 AT2',
+    );
+  }
   if (patch.defaultWorkspaceId) {
     const workspace = await loadWorkspace(client, patch.defaultWorkspaceId);
     if (workspace.status !== 'active') {

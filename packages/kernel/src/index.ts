@@ -8,7 +8,7 @@ import {
   internalAuthorizationHeader,
   resolveCorrelationId,
 } from '@nexttime/shared';
-import Fastify, { type FastifyInstance, type FastifyServerOptions, LogController } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { CryptoKey } from 'jose';
 import type { Pool } from 'pg';
 import { createPool, logIdleClientErrorToStderr, withWorkspace } from './adapters/db/pool.js';
@@ -21,6 +21,7 @@ import {
 import { TaskSupervisorClient } from './adapters/supervisor-client/index.js';
 import type { TaskSupervisorClientPort } from './adapters/supervisor-client/index.js';
 import { adminAgentEnabled } from './application/admin-agent/index.js';
+import { expireAttachmentsOnce } from './application/attachment/index.js';
 import { adminProposalRejectionBreaker } from './application/change-plan/index.js';
 import {
   chatMessageText,
@@ -109,9 +110,11 @@ import {
 import type { HandleKeyPair } from './governance/capability/index.js';
 import { loadHandleKeyPair } from './governance/capability/index.js';
 import { SYSTEM_ACTOR_PLACEHOLDER } from './governance/gatekeepers/index.js';
+import { AccessLogController, accessLogOptions } from './interfaces/http/access-log.js';
 import type { CapabilityRouteDeps } from './interfaces/http/index.js';
 import {
   type ExplorerRouteDeps,
+  registerAttachmentHttpRoutes,
   registerAuthHttpRoutes,
   registerCapabilityRoutes,
   registerExplorerHttpRoutes,
@@ -201,10 +204,14 @@ export function createServer(
   // Legacy 241: no custom `application/json` parser. Fastify's default refuses a malformed body
   // with the fixed FST_ERR_CTP_INVALID_JSON_BODY message and drops V8's own, which quotes a slice
   // of the input into the 4xx reply and log line (index.test.ts pins it).
+  //
+  // The access log keeps a URL's path and its query parameters' names, never their values
+  // (interfaces/http/access-log.ts): the kernel's log is readable from inside the platform, and a
+  // query carries free text — an upload's file name among it — before anything has checked it.
   const app = Fastify({
-    logger: options.logger ?? false,
+    logger: accessLogOptions(options.logger ?? false),
     genReqId: (req) => resolveCorrelationId(req.headers[CORRELATION_ID_HEADER]),
-    logController: new LogController({ requestIdLogLabel: 'correlationId' }),
+    logController: new AccessLogController({ requestIdLogLabel: 'correlationId' }),
   });
   // Echoed on every response so a caller (console, script, operator) can quote it.
   app.addHook('onRequest', (request, reply, done) => {
@@ -278,6 +285,9 @@ export function createServer(
   registerSourceBindingSelfRoute(app, options.sourceBinding);
   // S4.1: console login / first-run setup routes (interfaces/http/auth-routes.ts).
   registerAuthHttpRoutes(app, deps);
+  // C-005 AT1: a person's files in their own Chat — the upload and the download of the original
+  // (interfaces/http/attachment-route.ts). Same `deps` as the routes above.
+  registerAttachmentHttpRoutes(app, deps);
   // S3.5 (docs/development-tasks.md §S3.5, design doc §9.5): the nine Explorer endpoints, same
   // `deps` (only `pool`/`loadHandlePublicKey` are used — `ExplorerRouteDeps` is structurally a
   // subset of `CapabilityRouteDeps`).
@@ -632,6 +642,21 @@ export interface CreateBackgroundServicesOptions {
    *  as `onOutboxPruneComplete`. Defaults to a no-op; `main()` logs `{ expired }` at info. */
   readonly onDraftExpiryComplete?: (result: { expired: number }) => void;
   /**
+   * C-005 AT1 (docs/console-backend-followup-design-2026-12-03.md §4.9): how often
+   * `application/attachment`'s `expireAttachmentsOnce` runs — every ready attachment of a Chat
+   * archived longer ago than the platform's `attachmentRetentionDaysAfterArchive` setting becomes
+   * `expired` and its content is released. The retention period is that setting, read on each
+   * tick; this is only the cadence. Default `DEFAULT_ATTACHMENT_EXPIRY_INTERVAL_MS` (6 hours);
+   * `main()` reads it from `ATTACHMENT_EXPIRY_INTERVAL_MS`; `0` disables the sweep (no timer is
+   * ever started — the convention `outboxPruneDays === 0` established).
+   */
+  readonly attachmentExpiryIntervalMs?: number;
+  /** Called whenever an attachment-expiry tick throws — same shape as `onDraftExpiryError`. */
+  readonly onAttachmentExpiryError?: (error: unknown) => void;
+  /** Called after each successful attachment-expiry tick with the number expired — same shape
+   *  as `onDraftExpiryComplete`. */
+  readonly onAttachmentExpiryComplete?: (result: { expired: number }) => void;
+  /**
    * S3.8: how often `substrate/audit`'s `runInvariantChecks` runs. Default
    * `DEFAULT_INVARIANT_CHECK_INTERVAL_MS` (10 minutes); `0` disables the scheduler entirely (no
    * timer is ever started — see that constant's own doc comment). `main()` reads this from
@@ -767,6 +792,11 @@ export const OUTBOX_PRUNE_INITIAL_DELAY_MS = 10 * 1000;
  *  scheduling/lifecycle pattern"), not outbox-prune's short-initial-delay one — a few hours'
  *  additional lag before the first post-restart sweep is immaterial against a 30-day threshold. */
 export const DEFAULT_DRAFT_EXPIRY_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+/** Default attachment-expiry sweep tick interval — 6 hours (C-005 AT1): retention is counted in
+ *  days from a Chat's archival, so a few hours' lag is immaterial; the first tick waits a full
+ *  interval, as the draft-expiry sweep's does. */
+export const DEFAULT_ATTACHMENT_EXPIRY_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 /** Default S3.8 invariant-check tick interval — 10 minutes (docs/development-tasks.md S3.8
  *  deliverable 1: "`INVARIANT_CHECK_INTERVAL_MS`, default 10 min, 0 disables"). `main()` reads
@@ -938,6 +968,13 @@ export function createBackgroundServices(
   const onDraftExpiryComplete = options.onDraftExpiryComplete ?? (() => {});
   let draftExpiryTimer: NodeJS.Timeout | undefined;
   let draftExpiryRunning = false;
+
+  // C-005 AT1: the attachment-expiry sweep — the draft-expiry sweep's shape, its no-overlap guard
+  // included (a tick walks every workspace's candidates, one transaction each).
+  const onAttachmentExpiryError = options.onAttachmentExpiryError ?? (() => {});
+  const onAttachmentExpiryComplete = options.onAttachmentExpiryComplete ?? (() => {});
+  let attachmentExpiryTimer: NodeJS.Timeout | undefined;
+  let attachmentExpiryRunning = false;
 
   // S3.8: same "composition root holds the timer handle, start()/stop() paired" shape as every
   // reaper above — see this file's own doc comment on `DEFAULT_INVARIANT_CHECK_INTERVAL_MS`/
@@ -1253,6 +1290,24 @@ export function createBackgroundServices(
           draftExpiryTimer.unref?.();
         }
 
+        // C-005 AT1: the attachment-expiry sweep — `attachmentExpiryIntervalMs === 0` opts out.
+        const attachmentExpiryIntervalMs =
+          options.attachmentExpiryIntervalMs ?? DEFAULT_ATTACHMENT_EXPIRY_INTERVAL_MS;
+        if (attachmentExpiryIntervalMs > 0) {
+          const attachmentExpiryTick = (): void => {
+            if (attachmentExpiryRunning) return;
+            attachmentExpiryRunning = true;
+            expireAttachmentsOnce(options.pool)
+              .then(onAttachmentExpiryComplete)
+              .catch(onAttachmentExpiryError)
+              .finally(() => {
+                attachmentExpiryRunning = false;
+              });
+          };
+          attachmentExpiryTimer = setInterval(attachmentExpiryTick, attachmentExpiryIntervalMs);
+          attachmentExpiryTimer.unref?.();
+        }
+
         // fix/invoke-worker-wait-and-outbox-prune: `pruneDispatched` (PR #76) had nothing calling
         // it — wire it up the same "composition root holds the timer handle, start()/stop() paired"
         // way every reaper above does. `outboxPruneDays === 0` is a deliberate opt-out (no timer
@@ -1368,6 +1423,10 @@ export function createBackgroundServices(
       if (draftExpiryTimer) {
         clearInterval(draftExpiryTimer);
         draftExpiryTimer = undefined;
+      }
+      if (attachmentExpiryTimer) {
+        clearInterval(attachmentExpiryTimer);
+        attachmentExpiryTimer = undefined;
       }
       if (outboxPruneInitialTimer) {
         clearTimeout(outboxPruneInitialTimer);
@@ -1719,6 +1778,11 @@ export function main(): void {
       'DRAFT_EXPIRY_INTERVAL_MS',
       process.env.DRAFT_EXPIRY_INTERVAL_MS,
     );
+    // C-005 AT1 — `0` is a deliberate opt-out (same convention as OUTBOX_PRUNE_DAYS).
+    const attachmentExpiryIntervalMs = parseNonNegativeIntEnvVar(
+      'ATTACHMENT_EXPIRY_INTERVAL_MS',
+      process.env.ATTACHMENT_EXPIRY_INTERVAL_MS,
+    );
     // `0` is a deliberate opt-out (same convention as OUTBOX_PRUNE_DAYS), not a misconfiguration —
     // parseNonNegativeIntEnvVar, not parsePositiveIntEnvVar.
     const invariantCheckIntervalMs = parseNonNegativeIntEnvVar(
@@ -1850,6 +1914,10 @@ export function main(): void {
       onDraftExpiryError: (err: unknown) => app.log.error(err),
       onDraftExpiryComplete: ({ expired }: { expired: number }) =>
         app.log.info({ expired }, 'draft expiry sweep complete'),
+      attachmentExpiryIntervalMs,
+      onAttachmentExpiryError: (err: unknown) => app.log.error(err),
+      onAttachmentExpiryComplete: ({ expired }: { expired: number }) =>
+        app.log.info({ expired }, 'attachment expiry sweep complete'),
       invariantCheckIntervalMs,
       invariantMetrics,
       onInvariantCheckError: (err: unknown) => app.log.error(err),

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
@@ -236,7 +236,8 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
 
   /** The §4 cascade's row kinds: a session + live Handle for the owner, a chat with two messages,
    *  a task with a worker run and the owner's notification of it (CB7), the owner's scheduled task
-   *  with its revision and one skipped run (C-006 TR2), a workspace audit row, and a `service`
+   *  with its revision and one skipped run (C-006 TR2), the owner's ready attachment in the chat
+   *  with its content and one segment (C-005 AT1), a workspace audit row, and a `service`
    *  Principal (a collector) with its own session and live Handle — edge (a)'s trigger. */
   async function seedRows(ws: SeededWorkspace): Promise<SeededRows> {
     const ctx = { workspaceId: ws.workspaceId, principalId: ws.ownerPrincipalId };
@@ -313,6 +314,51 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
              (workspace_id, trigger_id, revision, cause, scheduled_for, outcome, skip_reason)
            values ($1, $2, 1, 'schedule', now(), 'skipped', 'overlap')`,
           [ws.workspaceId, scheduled.rows[0]?.id],
+        );
+        // A ready attachment of the owner's in the chat (C-005 AT1), with its stored content and
+        // one segment of text — written as the platform would leave one once read.
+        const bytes = Buffer.from('purge test file\n', 'utf8');
+        const fingerprint = createHash('sha256').update(bytes).digest('hex');
+        await client.query(
+          `insert into attachment_contents (workspace_id, owner_id, fingerprint, size_bytes, bytes)
+           values ($1, $2, $3, $4, $5)`,
+          [ws.workspaceId, ws.ownerPrincipalId, fingerprint, bytes.length, bytes],
+        );
+        const attachment = await client.query<{ id: string }>(
+          `insert into attachments (workspace_id, chat_id, uploaded_by, filename, category,
+             media_type, size_bytes, fingerprint, status, stage)
+           values ($1, $2, $3, 'purge-test.txt', 'text', 'text/plain', $4, $5, 'processing',
+                   'screening')
+           returning id`,
+          [ws.workspaceId, chat.rows[0]?.id, ws.ownerPrincipalId, bytes.length, fingerprint],
+        );
+        await client.query(
+          `update attachments set status = 'ready', stage = null, summary = $3
+            where workspace_id = $1 and id = $2`,
+          [
+            ws.workspaceId,
+            attachment.rows[0]?.id,
+            {
+              chars: bytes.length,
+              lines: 1,
+              pages: null,
+              sheets: null,
+              rows: null,
+              width: null,
+              height: null,
+              ocr: false,
+            },
+          ],
+        );
+        await client.query(
+          `insert into attachment_segments (workspace_id, attachment_id, seq, owner_id, locator, text)
+           values ($1, $2, 0, $3, $4, 'purge test file')`,
+          [
+            ws.workspaceId,
+            attachment.rows[0]?.id,
+            ws.ownerPrincipalId,
+            { kind: 'lines', from: 1, to: 1 },
+          ],
         );
         await client.query(
           `insert into audit_records (workspace_id, actor_principal_id, action)
@@ -553,6 +599,9 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
       expect(preview.counts.chats).toBe(1);
       expect(preview.counts.tasks).toBe(1);
       expect(preview.counts.workerRuns).toBe(1);
+      expect(preview.counts.attachments).toBe(1);
+      expect(preview.counts.attachmentContents).toBe(1);
+      expect(preview.counts.attachmentSegments).toBe(1);
       expect(preview.counts.capabilityHandles).toBe(2);
       expect(preview.counts.sessions).toBe(2);
       // owner + service + the three added members
@@ -581,6 +630,9 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
       expect(await countRows(ws.workspaceId, 'triggers')).toBe(1);
       expect(await countRows(ws.workspaceId, 'trigger_revisions')).toBe(1);
       expect(await countRows(ws.workspaceId, 'trigger_runs')).toBe(1);
+      expect(await countRows(ws.workspaceId, 'attachments')).toBe(1);
+      expect(await countRows(ws.workspaceId, 'attachment_contents')).toBe(1);
+      expect(await countRows(ws.workspaceId, 'attachment_segments')).toBe(1);
       expect(await countRows(ws.workspaceId, 'capability_handles')).toBe(2);
       expect(await countRows(ws.workspaceId, 'principals')).toBe(5);
       expect(await userExists(ws.ownerUserId)).toBe(true);
@@ -605,6 +657,9 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
       expect(result.executed).toBe(true);
       expect(result.reason).toBe('ephemeral_expired');
       expect(result.counts.chatMessages).toBe(2);
+      expect(result.counts.attachments).toBe(1);
+      expect(result.counts.attachmentContents).toBe(1);
+      expect(result.counts.attachmentSegments).toBe(1);
       expect(result.counts.capabilityHandles).toBe(2);
       expect(result.counts.principals).toBe(5);
       expect(result.counts.users).toBe(1);
@@ -1069,6 +1124,84 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
         params: { userId: removed.id },
       });
       expect((purgedRow?.payload.detachedPrincipals as unknown[]).length).toBe(1);
+    });
+
+    // C-005 AT1: attachments name a workspace's Principal, never a user, so a purged user's
+    // uploads neither hold the purge back nor leave a row that points at the deleted user. What the
+    // removed membership uploaded stays with its Principal, as its chats and messages do — the
+    // detached row is kept for audit lineage, and the workspace purge takes it all.
+    it('an attachment the removed membership uploaded neither blocks the purge nor names the user', async () => {
+      const userFks = await adminQuery<{ table_name: string }>(
+        `select c.conrelid::regclass::text as table_name
+           from pg_constraint c
+          where c.contype = 'f' and c.confrelid = 'users'::regclass
+            and c.conrelid::regclass::text in
+                ('attachments', 'attachment_contents', 'attachment_segments')`,
+      );
+      expect(userFks).toEqual([]);
+
+      const uploader = await createUser(pool, {
+        login: `uploader-${randomUUID().slice(0, 8)}`,
+        displayName: 'Uploader',
+      });
+      await callAsAdmin('add_membership', {
+        userId: uploader.id,
+        workspaceId: homeWorkspaceId,
+        role: 'member',
+      });
+      const [membership] = await adminQuery<{ id: string }>(
+        'select id from principals where workspace_id = $1 and user_id = $2',
+        [homeWorkspaceId, uploader.id],
+      );
+      const principalId = membership?.id as string;
+      const bytes = Buffer.from('uploaded before removal\n', 'utf8');
+      const fingerprint = createHash('sha256').update(bytes).digest('hex');
+      const attachmentId = await withWorkspace(
+        pool,
+        { workspaceId: homeWorkspaceId, principalId },
+        async (client) => {
+          const chat = await client.query<{ id: string }>(
+            `insert into chats (workspace_id, owner_principal_id, title, visibility)
+             values ($1, $2, 'uploader chat', 'private') returning id`,
+            [homeWorkspaceId, principalId],
+          );
+          await client.query(
+            `insert into attachment_contents (workspace_id, owner_id, fingerprint, size_bytes, bytes)
+             values ($1, $2, $3, $4, $5)`,
+            [homeWorkspaceId, principalId, fingerprint, bytes.length, bytes],
+          );
+          const attachment = await client.query<{ id: string }>(
+            `insert into attachments (workspace_id, chat_id, uploaded_by, filename, category,
+               media_type, size_bytes, fingerprint, status, stage)
+             values ($1, $2, $3, 'before.txt', 'text', 'text/plain', $4, $5, 'processing',
+                     'screening')
+             returning id`,
+            [homeWorkspaceId, chat.rows[0]?.id, principalId, bytes.length, fingerprint],
+          );
+          return attachment.rows[0]?.id as string;
+        },
+        { skipRoleSwitch: true },
+      );
+      await callAsAdmin('remove_membership', {
+        userId: uploader.id,
+        workspaceId: homeWorkspaceId,
+      });
+
+      const result = await callAsAdmin<PurgeUsersResultWire>('purge_user', {
+        userIds: [uploader.id],
+      });
+      expect(result.outcomes).toEqual([
+        { userId: uploader.id, login: uploader.login, status: 'purged' },
+      ]);
+      expect(await userExists(uploader.id)).toBe(false);
+      const kept = await adminQuery<{ uploaded_by: string; user_id: string | null }>(
+        `select a.uploaded_by, p.user_id
+           from attachments a join principals p
+             on p.workspace_id = a.workspace_id and p.id = a.uploaded_by
+          where a.workspace_id = $1 and a.id = $2`,
+        [homeWorkspaceId, attachmentId],
+      );
+      expect(kept).toEqual([{ uploaded_by: principalId, user_id: null }]);
     });
   });
 

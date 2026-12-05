@@ -2443,7 +2443,7 @@ const governanceCapabilities = [
     paramsSchema: z.object({ key: z.string(), value: z.unknown().optional() }).strict(),
     resultSchema: wire.QuotaWireSchema,
     description:
-      'Set an I18 quota (invoke_worker depth, concurrency, token/time, daily cost) or the monthly evaluation budget (evaluation.monthly_cost_budget_usd, a number of USD, never null).',
+      'Set an I18 quota (invoke_worker depth, concurrency, token/time, daily cost), the monthly evaluation budget (evaluation.monthly_cost_budget_usd, a number of USD, never null) or the attachment quota (attachment.storage_bytes, the bytes the workspace’s chat attachments may hold together, a whole number, never null; a lower one refuses the next upload past it and removes nothing).',
   },
   {
     // S3.6 registry-entry fix (docs/development-tasks.md W2-B): previously `{sessionId,
@@ -6496,7 +6496,7 @@ const attachmentCapabilities = [
     minRole: 'member',
     paramsSchema: z.object({ attachmentId }).strict(),
     resultSchema: wire.AttachmentWireSchema,
-    description: `Remove a ready attachment — its uploader, or a workspace owner: its content and the text read from it are deleted in the same transaction, and no Turn reads it again; the message that carried it keeps saying it was there. What a Turn already read stays in that Turn's record, and a Fact anyone derived from it stays: removing changes nothing that already happened. Audit: attachment.remove. Sent again once removed or expired, it changes nothing. 409 illegal_transition while it is processing, or once it was refused (nothing of it is stored). 403 forbidden for anyone else who can see it.${ATTACHMENT_REFUSALS}`,
+    description: `Remove a ready attachment — its uploader, or a workspace owner: its content and the text read from it are deleted in the same transaction, and no Turn reads it again; the message that carried it keeps saying it was there. What a Turn already read stays in that Turn's record, and a Fact anyone derived from it stays: removing changes nothing that already happened. Audit: attachment.remove. Sent again once removed or expired, it changes nothing. 409 illegal_transition while it is processing, or once it was rejected or failed (nothing of it is stored). 403 forbidden for anyone else who can see it.${ATTACHMENT_REFUSALS}`,
   },
   {
     name: 'get_attachment_limits',

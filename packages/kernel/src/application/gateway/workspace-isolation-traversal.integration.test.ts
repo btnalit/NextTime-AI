@@ -25,13 +25,14 @@ import {
  * data in the answer — 37 test files touch cross-workspace cases, each for its own feature.
  *
  * The invariant, over the whole registry rather than per capability: workspace A gets one of each
- * kind of row a read could return (objects of several types, a chat, an action request), every
- * one carrying a marker string in what a reader would see. Then B's owner — the widest role —
- * calls every workspace `observe` capability through `dispatchCapability`, with params built from
- * the capability's own schema and every id-shaped field pointed at A's rows. Whatever comes back
- * must name neither the marker, nor A's workspace id, nor any of A's row ids. A call may fail (an
- * unknown id, a param the builder could not satisfy) — failing is not leaking — but enough must
- * succeed that the walk proves something, so the count of answered reads is asserted too.
+ * kind of row a read could return (objects of several types, a chat, an action request, an
+ * attachment), every one carrying a marker string in what a reader would see. Then B's owner — the
+ * widest role — calls every workspace `observe` capability through `dispatchCapability`, with
+ * params built from the capability's own schema and every id-shaped field pointed at A's rows.
+ * Whatever comes back must name neither the marker, nor A's workspace id, nor any of A's row ids. A
+ * call may fail (an unknown id, a param the builder could not satisfy) — failing is not leaking —
+ * but enough must succeed that the walk proves something, so the count of answered reads is
+ * asserted too.
  *
  * A new `observe` capability is walked the moment it is registered; nothing here names one.
  */
@@ -134,8 +135,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
       const fetched = await walk(ownerA, byId, () => [a.marker]);
       const found = new Set([...listed.hits, ...fetched.hits].map((hit) => hit.split('(')[0]));
-      // Lists, by-id reads and a text search alike: the chat, the gate, the Operation and the
-      // request each surface.
+      // Lists, by-id reads and a text search alike: the chat, the gate, the Operation, the
+      // request and the attachment each surface.
       for (const name of [
         'list_chats',
         'list_gatekeepers',
@@ -143,6 +144,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         'get_object',
         'get_action',
         'find_operations', // searched by the marker's first half
+        'list_chat_attachments',
+        'get_attachment',
       ]) {
         expect(found).toContain(name);
       }

@@ -466,6 +466,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         { method: 'GET' as const, url: '/api/auth/me' },
         { method: 'GET' as const, url: '/internal/handle-revocations' },
         { method: 'GET' as const, url: '/api/explorer/objects' },
+        // C-005 AT1: an agent never uploads, and never downloads an original.
+        { method: 'POST' as const, url: `/api/attachments?chatId=${randomUUID()}&filename=a.txt` },
+        { method: 'GET' as const, url: `/api/attachments/${randomUUID()}/content` },
         { method: 'GET' as const, url: '/no-such-route' },
       ]) {
         const response = await app.inject({

@@ -293,7 +293,7 @@ export function isPgInvalidTextRepresentation(err: unknown): boolean {
   return err instanceof Error && (err as Error & { code?: unknown }).code === '22P02';
 }
 
-interface ErrorMapping {
+export interface ErrorMapping {
   readonly status: number;
   readonly code: string;
   readonly message: string;

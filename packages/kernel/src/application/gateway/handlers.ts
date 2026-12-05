@@ -219,6 +219,12 @@ import {
   setAgentProfileHandler,
 } from './agent-profile-handlers.js';
 import {
+  getAttachmentHandler,
+  getAttachmentLimitsHandler,
+  listChatAttachmentsHandler,
+  removeAttachmentHandler,
+} from './attachment-handlers.js';
+import {
   listChatTurnsHandler,
   markTurnOutcomeHandler,
   recordProcedureFollowedHandler,
@@ -3241,6 +3247,12 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['propose_trigger', proposeTriggerHandler],
   ['confirm_trigger', confirmTriggerHandler],
   ['reject_trigger', rejectTriggerHandler],
+  // C-005 AT1: chat attachments — the metadata reads, removal and the limits
+  // (attachment-handlers.ts; the upload and the download are HTTP routes of their own).
+  ['list_chat_attachments', listChatAttachmentsHandler],
+  ['get_attachment', getAttachmentHandler],
+  ['remove_attachment', removeAttachmentHandler],
+  ['get_attachment_limits', getAttachmentLimitsHandler],
   ['unarchive_chat', unarchiveChatHandler],
   ['rename_chat', renameChatHandler],
   ['get_entry_context', getEntryContextHandler],

@@ -1,4 +1,10 @@
-import { ATTACHMENT_SEND_ERROR_STATUS } from '@nexttime/shared';
+import {
+  ATTACHMENT_SEND_ERROR_STATUS,
+  ATTACHMENT_UPLOAD_ERROR_STATUS,
+  type AttachmentCategory,
+  type AttachmentStatus,
+  type AttachmentUnavailableReason,
+} from '@nexttime/shared';
 
 /**
  * application/attachment/errors (C-005; docs/console-backend-followup-design-2026-12-03.md §4.10):
@@ -19,6 +25,25 @@ import { ATTACHMENT_SEND_ERROR_STATUS } from '@nexttime/shared';
  * answered with the attachment, `rejected` or `failed`, saying why.
  */
 
+/**
+ * What a refusal's `details` may carry: the fields the contract names (`attachment.ts` in shared),
+ * nothing else — both transports pass `details` on as they are, so a refusal can never echo what
+ * was sent or what is stored.
+ */
+export interface AttachmentErrorDetails {
+  /** The attachment the refusal is about. */
+  readonly attachmentId?: string;
+  /** Its status, when that is why (`illegal_transition`). */
+  readonly status?: AttachmentStatus;
+  /** The limit it would pass (`too_large`, `quota_exceeded`). */
+  readonly limitBytes?: number;
+  /** What the workspace's attachments hold now (`quota_exceeded`). */
+  readonly usedBytes?: number;
+  /** The category not taken now, and why (`unsupported_type`). */
+  readonly category?: AttachmentCategory;
+  readonly reason?: AttachmentUnavailableReason;
+}
+
 const CALL_ERROR_STATUS = {
   not_found: 404,
   forbidden: 403,
@@ -32,12 +57,8 @@ export type AttachmentCallErrorStatus = (typeof CALL_ERROR_STATUS)[AttachmentCal
 export class AttachmentError extends Error {
   readonly code: AttachmentCallErrorCode;
   readonly status: AttachmentCallErrorStatus;
-  readonly details: Readonly<Record<string, unknown>> | undefined;
-  constructor(
-    code: AttachmentCallErrorCode,
-    message: string,
-    details?: Readonly<Record<string, unknown>>,
-  ) {
+  readonly details: AttachmentErrorDetails | undefined;
+  constructor(code: AttachmentCallErrorCode, message: string, details?: AttachmentErrorDetails) {
     super(message);
     this.name = 'AttachmentError';
     this.code = code;
@@ -49,4 +70,32 @@ export class AttachmentError extends Error {
 /** One the caller cannot read: the answer an unknown id gets. */
 export function attachmentNotFound(attachmentId: string): AttachmentError {
   return new AttachmentError('not_found', `attachment ${attachmentId} not found`);
+}
+
+const UPLOAD_ERROR_STATUS = {
+  ...ATTACHMENT_UPLOAD_ERROR_STATUS,
+  not_found: 404,
+  chat_archived: 409,
+} as const;
+
+export type AttachmentUploadErrorCode = keyof typeof UPLOAD_ERROR_STATUS;
+
+/**
+ * Why an upload (`POST /api/attachments`, `interfaces/http/attachment-route.ts`) stored nothing —
+ * the contract's upload codes (`ATTACHMENT_UPLOAD_ERROR_STATUS`: `too_large` is 413 here), plus
+ * `not_found` (404) for a Chat that is not the uploader's own — one they may read but do not own
+ * included: an upload goes into one's own Chat only — and `chat_archived` (409), the code
+ * `send_chat_message` answers an archived Chat with: an archived Chat takes nothing new.
+ */
+export class AttachmentUploadError extends Error {
+  readonly code: AttachmentUploadErrorCode;
+  readonly status: (typeof UPLOAD_ERROR_STATUS)[AttachmentUploadErrorCode];
+  readonly details: AttachmentErrorDetails | undefined;
+  constructor(code: AttachmentUploadErrorCode, message: string, details?: AttachmentErrorDetails) {
+    super(message);
+    this.name = 'AttachmentUploadError';
+    this.code = code;
+    this.status = UPLOAD_ERROR_STATUS[code];
+    this.details = details;
+  }
 }

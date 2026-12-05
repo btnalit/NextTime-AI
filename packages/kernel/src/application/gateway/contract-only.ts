@@ -14,12 +14,8 @@ import type { CapabilityName } from '@nexttime/shared';
  * capability's declared `repeat` the moment it leaves this list.
  */
 export const CONTRACT_ONLY_CAPABILITIES: Readonly<Partial<Record<CapabilityName, string>>> = {
-  // C-005 chat attachments (AT0 contract): the metadata reads, removal and the limits with the
-  // upload (AT1); reading an attachment's text with the agent's tool (AT2).
-  list_chat_attachments: 'AT1',
-  get_attachment: 'AT1',
-  remove_attachment: 'AT1',
-  get_attachment_limits: 'AT1',
+  // C-005 chat attachments: reading an attachment's text with the agent's tool (AT2). The metadata
+  // reads, removal and the limits landed with the upload (AT1).
   read_attachment: 'AT2',
 };
 

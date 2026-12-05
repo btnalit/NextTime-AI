@@ -2781,7 +2781,7 @@ function childPath(
  */
 function shownKey(
   key: string,
-  taken: Record<string, unknown>,
+  taken: ReadonlyMap<string, unknown>,
   state: WalkState,
   path: string | undefined,
   options: RedactSecretsOptions,
@@ -2798,7 +2798,7 @@ function shownKey(
     scrubbed = `${scrubbedCut(key, length, (read) => scrubInto(read, state))}…`;
   }
   let shown = scrubbed;
-  for (let n = 2; Object.hasOwn(taken, shown); n += 1) shown = `${scrubbed} (${n})`;
+  for (let n = 2; taken.has(shown); n += 1) shown = `${scrubbed} (${n})`;
   noted(state, childPath(path, shown, options), before);
   return shown;
 }
@@ -2867,13 +2867,15 @@ function redactInto(
     }
     return items;
   }
-  const out: Record<string, unknown> = {};
+  // The copy's fields, in the order read, become its own data properties only at the end
+  // (`Object.fromEntries`): a `"__proto__"` key stays a field, never the copy's prototype.
+  const out = new Map<string, unknown>();
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
     if (spent(state)) {
       let marker = OMITTED;
-      for (let n = 2; Object.hasOwn(out, marker); n += 1) marker = `${OMITTED} (${n})`;
-      defineEntry(out, marker, OMITTED);
+      for (let n = 2; out.has(marker); n += 1) marker = `${OMITTED} (${n})`;
+      out.set(marker, OMITTED);
       break;
     }
     const inner = record[key];
@@ -2884,19 +2886,12 @@ function redactInto(
       innerWithin =
         options.schemaLiterals === true && namesASecretField(key) ? 'property' : 'plain';
     const written = shownKey(key, out, state, path, options);
-    defineEntry(
-      out,
+    out.set(
       written,
       redactInto(inner, options, state, innerWithin, childPath(path, written, options)),
     );
   }
-  return out;
-}
-
-/** Defined as an own property: assigning `out[key]` with a `"__proto__"` key would swap the
- *  prototype instead of keeping a field. */
-function defineEntry(out: Record<string, unknown>, key: string, value: unknown): void {
-  Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true });
+  return Object.fromEntries(out);
 }
 
 /** A bounded walk (`maxChars`) whose characters or nodes are spent reads no further: the rest of

@@ -266,6 +266,7 @@
 - 加固与内核一致：非 root、`read_only`、`cap_drop: [ALL]`、内存与单次时长上限；每个文件在一个新的子进程里解析，解析完就结束，上一个文件影响不到下一个。
 - 解析库在 AT4 开工时选，标准是：维护活跃、尽量没有原生代码、版本钉死并进 `pnpm audit`。加密文件识别出来就拒绝，不尝试打开。
 - 这是第 12 个镜像：要进镜像构建、签名与扫描、`validate-compose`、镜像来源守卫，以及一条主机步骤。
+- 工作表名是文件内容（AT0 凭据评审）：`rows` 定位的 `sheet` 取自文件，会出现在 `credential_suspected` 的位置里（被拒的附件内容删了，错误还在，工作区所有者也读得到）和 `usedAttachments` 里。AT4 让工作表名和正文一起过凭据与遮罩标记检查；名字没过检查时，位置改用工作表的序号，不用名字。
 
 第一期不需要它：文本只做 UTF-8 解码，图片只读文件头判断类型与尺寸。
 
@@ -353,6 +354,33 @@ schema 强制「图片不超过文件」「每条消息合计不少于一个文�
 
 **出处**：`TurnAttributionWire.usedAttachments` 每项是附件 id、读的时候的文件名、读过的定位（至少一个）。
 是平台的观察，不是模型的说法（4.7 第 5 点），线上词表的约定写在 `docs/wire-contract-conventions.md`。
+
+### 4.13 AT1 定稿
+
+AT1 接上四个能力（`list_chat_attachments`、`get_attachment`、`remove_attachment`、`get_attachment_limits`）、上传与下载两条路由、
+保留期收割和配额键（迁移 core 0067）。`contract-only.ts` 只剩 `read_attachment`（AT2）。代码在 `application/attachment/`
+（`service.ts`、`store.ts`、`sniff.ts`）、`application/gateway/attachment-handlers.ts` 与 `interfaces/http/attachment-route.ts`。
+下面几条与 4.3 到 4.6、4.12 的写法不同或是它们没写到的，理由在右栏，维护者可以撤回。
+
+| 项 | 定为 | 理由 |
+| --- | --- | --- |
+| AT1 到哪一步 | 上传后停在 `processing`（`screening`），不读、不检查、不转 `ready`；检查、读文本、转 `ready`，以及把停在 `processing` 的行接着处理，都是 AT2 的 | I-AT5「检查先于可读」：AT1 没有检查，就不能有可读的附件。所以 AT2 之前不打开 `attachmentsEnabled`，否则上传的文件永远停在处理中 |
+| AT1 收的类别 | 只收 `text`；`pdf`、`document`、`table`、`image` 认得出来，但答 415 `unsupported_type`，`details.reason` 为 `not_supported_yet` | 那几类要解析服务（4.9）或看图（AT3）；先认出来，拒绝时能说清是哪一类 |
+| 类别怎么判断 | 只看字节：签名优先于文件名；ZIP 只凭扩展名定为 docx 或 xlsx；文本要合法 UTF-8、除制表、换行、换页、回车外没有控制字符，且扩展名是文本类或没有扩展名；`.html`、`.svg`、`.js` 之类的文本拒收 | 请求头和文件名都由上传方决定；浏览器会渲染或执行的文本不进库，下载时也就无从被当成页面 |
+| 文件名 | 持久自由文本，与其他持久自由文本同一条规则：上传时拒收疑似凭据和读出时留下的遮罩标记（400 `credentials_in_text` / `redacted_text_submitted`，`details.field` 为 `filename`，什么也不存）；每个读出面（列表、详情、上传的回答、推送、下载时的文件名）按 `shownFreeText` 显示，疑似凭据遮住，看不见的字符（如双向覆盖）写成 `\u{XXXX}`；文件名走在查询串里，内核的访问日志只记路径和查询参数名，值一律记作 `REDACTED`（`interfaces/http/access-log.ts`，所有路由同一条） | 文件名给对话的读者、工作区所有者、入口智能体看，移除后还留在审计里；只查内容不查名字，凭据就能从名字进来。凭据席位在 #1730 评审时提出。访问日志在任何检查之前就记下 URL，而内核日志经 docker 门的 `container.logs_tail` 能到智能体（与遗留 236 同一条链），凭据席位在 #1731 评审时提出 |
+| 内容按谁去重 | 按（工作区、上传人、指纹）存一份；同一人在别的对话传同样的内容不再存、不再计配额；不同的人各存一份 | I-AT1 要内容只有上传人能读。跨人共享一份内容，就要为「谁还持有它」另立规则，释放时也要跨人判断；按人存，RLS 一条规则管到底 |
+| 内容什么时候释放 | 附件转到 `removed`、`expired`、`rejected`、`failed` 时，由触发器在同一事务里删掉分段，并在这个人没有别的在用附件指向这份内容时删掉内容 | I-AT7 由数据库保证，不靠调用方记得；触发器先拿工作区的附件锁，与上传的计数互斥 |
+| 配额 | 键 `attachment.storage_bytes`，计的是工作区里存着的内容字节数；上传在工作区的附件锁下先数再存，超了答 409 `quota_exceeded`，带 `usedBytes`、`limitBytes` | 锁住数，两次同时上传不会都占到最后一点配额；计内容而不是附件行，与去重一致 |
+| 两条路由的凭证 | 同 `/api/cap/*`（API key 或控制台会话加工作区选择）；上传走会话时要 CSRF 头，下载不要（浏览器的下载是导航，加不了头）；Handle 一律拒绝（403） | 智能体不上传，读内容只走 `read_attachment`（AT2）。容器的 `workers` 平面只放行 `/api/cap/*`，两条路由从容器里够不着 |
+| 下载的回答 | 只给上传人；`Content-Disposition: attachment`（带 RFC 5987 的文件名）、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`；工作区所有者看得到元数据也答 403 | I-AT1；浏览器不嗅探、不渲染，原件不进缓存 |
+| 谁能改一条附件 | 上传人：发送、平台的处理、保留期收割都以上传人的身份跑。工作区所有者只能把 `ready` 的移除，`removed_by` 是自己，别的一概不能跟着改；这由表的守卫拦，不只靠能力层 | 改动策略为了移除才放所有者进来，守卫把它收窄到移除；离开 `processing`（检查，I-AT5）只属于上传人。凭据席位在 #1731 评审时提出 |
+| 先认人后收文件 | 上传在读请求体之前就核对凭证，没认出来的人不会让内核收下一个文件；路由的体积上限是任何设置能放到的最大值，按类别的上限在读完之后再核 | 未认证的请求不应占用内核的内存和带宽 |
+| 保留期收割 | 内核里每 6 小时扫一次（`ATTACHMENT_EXPIRY_INTERVAL_MS`，0 关掉）；对话归档满 `attachmentRetentionDaysAfterArchive` 天的 `ready` 附件转 `expired`；每个附件一个事务，以上传人的身份做，审计的行为人是内核的服务主体 `__attachment_retention__`，`payload.reason` 为 `retention` | 以上传人的身份做，RLS 不用为平台开口子；归档后又取消归档的对话不收 |
+| 审计 | `attachment.upload`、`attachment.download`、`attachment.remove`、`attachment.expire`；重复上传、重复移除不写 | I-AT6 的人工下载留痕；没变化的调用不留行，与定时任务一致 |
+| 推送 | 上传建了行、移除、过期之后，给对话的订阅者推 `chat.attachment`；重复上传、重复移除不推 | 同 5.13 |
+| 清除与合并 | `purge_workspace` 按 `workspace_id` 列找到三张表，按外键排好顺序删除；三张表没有指向 `users` 的外键，`purge_user`、`merge_user` 不用改：附件跟着工作区里的 Principal 走，合并时随成员资格移过去，清除用户时随那个已停用、已解绑的 Principal 留下，和它的对话、消息一样，等清除工作区时一并删除 | 第 2.3 节第 6 条要求每张新表进清除路径；按表的现有机制已经覆盖，测试钉住了 |
+| 存量清洗 | `scrub-raw-secrets` 的「仍在签发的 key」一遍按目录扫所有文本、JSON 列，文件名、摘要、分段文本自动在内；内容本身是 `bytea`，不扫 | 文件在可读之前要过凭据检查（AT2），查出来的拒收并释放内容；AT2 之前开关关着 |
+| 停用成员的附件 | 不在 AT1 处理：成员被移出或停用后，他传的内容谁都读不到，但仍占配额，直到所有者移除或工作区被清除 | 停用可以撤回（CB6 要加重新启用），停用时就删内容是不能撤回的决定，放到 CB6 一起定 |
 
 ## 5. 定时任务（C-006，遗留 10 的 Trigger）
 

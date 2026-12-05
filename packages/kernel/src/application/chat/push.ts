@@ -3,7 +3,8 @@ import type { PlatformEvent } from '@nexttime/shared';
 /**
  * application/chat/push: the in-process pub/sub `interfaces/ws` and `application/chat`'s own
  * `AgentRuntimeEventSink` share for a Chat's live push events — `chat.message` / `chat.stream` /
- * `chat.metadata` (design doc §9.4). Deliberately in-process only (one kernel instance, matching
+ * `chat.metadata` (design doc §9.4), and `chat.attachment` (C-005 AT1: an attachment's metadata
+ * whenever it is uploaded or changes, `application/attachment`). Deliberately in-process only (one kernel instance, matching
  * every other S1.4 in-process mechanism — the outbox dispatcher, `application/host-bridge`'s
  * `TurnStarted` consumer): there is exactly one Fastify/Node process, so a plain `Map` of
  * listeners is sufficient; a multi-instance kernel would need this to become a real pub/sub
@@ -19,7 +20,7 @@ import type { PlatformEvent } from '@nexttime/shared';
 
 export type ChatPushEvent = Extract<
   PlatformEvent,
-  { type: 'chat.message' | 'chat.stream' | 'chat.metadata' }
+  { type: 'chat.message' | 'chat.stream' | 'chat.metadata' | 'chat.attachment' }
 >;
 
 export type ChatPushListener = (event: ChatPushEvent) => void;
