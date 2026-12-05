@@ -56,6 +56,15 @@ export const ATTACHMENT_MESSAGE_BYTES_CEILING = 200 * MIB;
 export const ATTACHMENT_FILES_PER_MESSAGE_CEILING = 20;
 export const ATTACHMENT_INLINE_MAX_CHARS_CEILING = 32_000;
 
+/**
+ * The most pixels an image may have (width × height, read from its header — AT3): one with more is
+ * `failed` (`parse_failed`) when it is processed. The kernel never decodes an image, but the agent's
+ * runtime does, to fit it to its model before giving it (pi decodes it whole in memory, four bytes a
+ * pixel), and a small file can say it is a very large picture. 25 million pixels is a 24-megapixel
+ * photograph with room to spare, about 100 MB decoded.
+ */
+export const ATTACHMENT_IMAGE_MAX_PIXELS = 25_000_000;
+
 /** How long a ready attachment outlives the archiving of its Chat before it expires
  *  (`PlatformSettingsWire.attachmentRetentionDaysAfterArchive`): 30 days unless configured. */
 export const ATTACHMENT_RETENTION_DEFAULT_DAYS = 30;
@@ -215,12 +224,14 @@ export const AttachmentRefusalSchema = z.enum(ATTACHMENT_REFUSAL_VALUES);
  *
  *   upload (`POST /api/attachments`; nothing is stored):
  *     `unsupported_type` 415 — a category this workspace does not take now (`get_attachment_limits`
- *       `categories`), or none at all;
+ *       `categories`: not supported yet, or turned off — every category, or images alone), or
+ *       none at all;
  *     `too_large` 413 — over `maxFileBytes`, or `maxImageBytes` for an image (`details.limitBytes`);
  *     `quota_exceeded` 409 — the workspace's attachments would pass its quota
  *       (`details.usedBytes`, `details.limitBytes`);
  *     `model_no_vision` 409 — an image, and the model the uploader's entry agent uses cannot see
- *       images (AT3).
+ *       images (AT3): the model catalog does not mark it as taking images, or no model is set
+ *       (the runtime's own default, which the platform cannot vouch for).
  *   carried by the attachment (its `error.code`): {@link ATTACHMENT_REFUSAL_VALUES}.
  *   sending (`send_chat_message` with `attachmentIds`; nothing is sent):
  *     `too_many_files` 400 — more than `maxFilesPerMessage`, or `maxImagesPerMessage` images

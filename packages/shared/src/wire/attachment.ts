@@ -32,7 +32,8 @@ import {
  *   - `lines`: a text's lines;
  *   - `pages`: a PDF's pages (AT4);
  *   - `sheets`, `rows`: a table's worksheets, and their rows together (AT4);
- *   - `width`, `height`: an image's size in pixels, read from its header;
+ *   - `width`, `height`: an image's size in pixels, read from its header (at most
+ *     `ATTACHMENT_IMAGE_MAX_PIXELS` together);
  *   - `ocr`: some of its text was recognized from a picture of it (AT5).
  */
 export const AttachmentSummaryWireSchema = z
@@ -161,9 +162,11 @@ export type AttachmentReadWire = z.infer<typeof AttachmentReadWireSchema>;
  * Why a category is not taken now (`AttachmentLimitsWire.categories`):
  *   - `not_supported_yet`: this platform does not read it yet (documents, tables and PDFs come
  *     with AT4);
- *   - `model_no_vision`: an image, and the model the caller's entry agent uses cannot see images;
+ *   - `model_no_vision`: an image, and the model the caller's entry agent uses cannot see images
+ *     (`list_models`' `vision`; no model set counts as one that cannot);
  *   - `turned_off`: an administrator turned it off for the platform — every category while
- *     `PlatformSettingsWire.attachmentsEnabled` is off, or images alone (AT3).
+ *     `PlatformSettingsWire.attachmentsEnabled` is off, images alone while
+ *     `attachmentImagesEnabled` is off (AT3). Turned off is said before the model.
  */
 export const ATTACHMENT_UNAVAILABLE_REASON_VALUES = [
   'not_supported_yet',

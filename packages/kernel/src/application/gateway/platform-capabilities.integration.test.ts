@@ -2187,6 +2187,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         const before = await callAsAdmin<PlatformSettingsWire>('get_platform_settings');
         // Off unless an administrator turns attachments on (§4.12 "平台开关").
         expect(before.attachmentsEnabled).toBe(false);
+        // Images have a switch of their own (AT3, design D1), off too.
+        expect(before.attachmentImagesEnabled).toBe(false);
         expect(before.attachmentLimits).toEqual(ATTACHMENT_LIMITS_DEFAULT);
         expect(before.attachmentRetentionDaysAfterArchive).toBe(ATTACHMENT_RETENTION_DEFAULT_DAYS);
 
@@ -2202,6 +2204,13 @@ describe.runIf(DATABASE_URL !== undefined)(
             attachmentRetentionDaysAfterArchive: 7,
           });
           expect(after.attachmentsEnabled).toBe(true);
+          // The image switch is its own: turning attachments on leaves it off.
+          expect(after.attachmentImagesEnabled).toBe(false);
+          const images = await callAsAdmin<PlatformSettingsWire>('update_platform_settings', {
+            attachmentImagesEnabled: true,
+          });
+          expect(images.attachmentImagesEnabled).toBe(true);
+          expect(images.attachmentsEnabled).toBe(true);
           expect(after.attachmentLimits).toEqual(limits);
           expect(after.attachmentRetentionDaysAfterArchive).toBe(7);
           // One field alone is not limits: the schema refuses it, and nothing changes.
@@ -2210,10 +2219,11 @@ describe.runIf(DATABASE_URL !== undefined)(
           ).rejects.toThrow();
           const read = await callAsAdmin<PlatformSettingsWire>('get_platform_settings');
           expect(read.attachmentLimits).toEqual(limits);
-          expect(read.version).toBe(after.version);
+          expect(read.version).toBe(images.version);
         } finally {
           await callAsAdmin('update_platform_settings', {
             attachmentsEnabled: false,
+            attachmentImagesEnabled: false,
             attachmentLimits: ATTACHMENT_LIMITS_DEFAULT,
             attachmentRetentionDaysAfterArchive: ATTACHMENT_RETENTION_DEFAULT_DAYS,
           });

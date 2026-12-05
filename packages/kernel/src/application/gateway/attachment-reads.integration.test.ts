@@ -95,6 +95,12 @@ async function refusalOf(call: Promise<unknown>): Promise<unknown> {
 /** `count` numbered lines: `line 1\n` … */
 const numbered = (count: number, width = 0) =>
   Array.from({ length: count }, (_, i) => `line ${i + 1}${'.'.repeat(width)}\n`).join('');
+/** A text as a withheld read hands it out: each of its lines `[redacted]`, an empty one empty. */
+const withheld = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => (line === '' ? '' : '[redacted]'))
+    .join('\n');
 
 describe.runIf(DATABASE_URL !== undefined)(
   'chat attachments — C-005 AT2 processing, sending, reading, the prompt (integration, real Postgres)',
@@ -1024,7 +1030,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         await finish('alice', sent.turnId);
       });
 
-      it('a value today’s credential rule takes, stored before it: masked in every read and in the prompt, its lines kept', async () => {
+      it('a value today’s credential rule takes, stored before it: every read and the prompt that hold it withheld, their lines kept', async () => {
         // The screening refuses this value now; a text screened under an earlier rule can hold
         // one (written into the stored segment here). Every value is fake.
         const token = `${'gh'}p_abcdefghijklmnopqrstuvwxyz0123`;
@@ -1039,15 +1045,26 @@ describe.runIf(DATABASE_URL !== undefined)(
           );
         await plant(small, 'line 2\n');
         await plant(large, `line 2${'.'.repeat(30)}\n`);
-        const masked = (text: string, at: string) => text.replace(at, 'token [redacted]\n');
-        const smallShown = masked(numbered(8), 'line 2\n');
+        const smallShown = withheld(numbered(8));
 
         expect(await readAs('alice', small)).toMatchObject({ text: smallShown, next: null });
         expect(await readAs('alice', small, { kind: 'lines', from: 2, to: 3 })).toMatchObject({
           locator: { kind: 'lines', from: 2, to: 3 },
-          text: 'token [redacted]\nline 3\n',
+          text: '[redacted]\n[redacted]\n',
           next: { kind: 'lines', from: 4, to: 5 },
         });
+        // A read after the value, read with the lines before it: withheld too.
+        expect(await readAs('alice', small, { kind: 'lines', from: 5, to: 6 })).toMatchObject({
+          text: '[redacted]\n[redacted]\n',
+          next: { kind: 'lines', from: 7, to: 8 },
+        });
+        // About 6,000 characters after the value — within the 8,192 read with a part: withheld.
+        expect((await readAs('alice', large, { kind: 'lines', from: 160, to: 160 })).text).toBe(
+          '[redacted]\n',
+        );
+        // About 11,500 after it, past what is read with a part: as stored.
+        const far = await readAs('alice', large, { kind: 'lines', from: 300, to: 301 });
+        expect(far.text).toBe(`line 300${'.'.repeat(30)}\nline 301${'.'.repeat(30)}\n`);
         const sent = await send('alice', chatId, [small, large]);
         expect((await readAs(await agentOf('alice'), small)).text).toBe(smallShown);
         const prompt = await promptFor('alice', sent.messageId, sent.turnId);
@@ -1055,9 +1072,45 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(prompt).not.toContain(token);
         expect(prompt).toContain(`<<<file ${nonce} begin>>>\n${smallShown}<<<file ${nonce} end>>>`);
         expect(prompt).toContain(
-          `<<<file ${nonce} begin>>>\n${masked(numbered(ATTACHMENT_EXCERPT_MAX_LINES, 30), `line 2${'.'.repeat(30)}\n`)}<<<file ${nonce} end>>>`,
+          `<<<file ${nonce} begin>>>\n${withheld(numbered(ATTACHMENT_EXCERPT_MAX_LINES, 30))}<<<file ${nonce} end>>>`,
         );
         await finish('alice', sent.turnId);
+      });
+
+      it('a value on the line after its name, the name in the segment before the read: the read withheld', async () => {
+        // The rule fires on the name line and leaves the token; the read starts at the token, in
+        // the next segment. Every value is fake.
+        const token = 'abcdefghijklmnopqrstuvwxyz0123abcdefghijklmnopqrstuvwxyz0123';
+        const chatId = await chatOf('alice');
+        const id = await ready('alice', chatId, numbered(1200, 30), 'long.txt');
+        const segments = await rows<{ locator: { from: number; to: number } }>(
+          `select locator from attachment_segments
+            where workspace_id = $1 and attachment_id = $2 order by seq`,
+          [workspaceId, id],
+        );
+        expect(segments.length).toBeGreaterThan(1);
+        const at = (segments[1] as { locator: { from: number } }).locator.from;
+        const lineOf = (n: number) => `line ${n}${'.'.repeat(30)}\n`;
+        const replace = (from: string, to: string) =>
+          rows(
+            `update attachment_segments set text = replace(text, $3, $4)
+              where workspace_id = $1 and attachment_id = $2`,
+            [workspaceId, id, from, to],
+          );
+        await replace(lineOf(at - 1), 'Authorization: Bearer\n');
+        await replace(lineOf(at), `${token}\n`);
+
+        const read = await readAs('alice', id, { kind: 'lines', from: at, to: at + 1 });
+        expect(read.text).not.toContain(token);
+        expect(read).toMatchObject({
+          locator: { kind: 'lines', from: at, to: at + 1 },
+          text: '[redacted]\n[redacted]\n',
+          next: { kind: 'lines', from: at + 2 },
+        });
+        // Far enough past it, a read is as stored.
+        expect(
+          (await readAs('alice', id, { kind: 'lines', from: at + 300, to: at + 300 })).text,
+        ).toBe(lineOf(at + 300));
       });
     });
   },

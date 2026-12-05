@@ -123,39 +123,30 @@ export async function screenAttachmentText(
 }
 
 /**
- * A file's text as the platform hands it out — a `read_attachment` part, and the prompt's whole text
- * or first lines (`reads.ts`) — under the credential rule in force now, as every other stored free
- * text reads (`substrate/redaction/shown-text`). It was screened once, when it was processed: a rule
- * added since may find a value in it. Each value the
- * screening's own rule finds (`redactSuspectedSecrets`, a document's) reads `[redacted]`, so a text
- * that passed reads as it is stored. A value is replaced, never a line break, so line numbers and
- * a read's `next` stay those of the stored text; when the rule takes a value over several lines (a
- * private key block), every line from the first change to the last reads `[redacted]` instead.
+ * A read of a file's text as the platform hands it out — a `read_attachment` part, and the prompt's
+ * whole text or first lines (`reads.ts`) — under the credential rule in force now, as every other
+ * stored free text reads (`substrate/redaction/shown-text`). `text` is whole lines; `before` is the
+ * whole lines right before them, at least {@link CREDENTIAL_PART_OVERLAP_CHARS} characters of them
+ * or every one from the first line (`''` for a read from the first line), so the rule reads the two
+ * together as the screening reads each of its parts (`credentialParts`). The file was screened
+ * once, when it was processed: a rule added since may find something in it.
+ *
+ * When the rule finds nothing, `text` reads as it is stored. When it finds anything, the read is
+ * withheld: every line of `text` reads `[redacted]` (an empty one stays empty), its line breaks
+ * kept, so line numbers and a read's `next` stay those of the stored text and the reader can go on
+ * past it. Withheld, not masked value by value: a rule may fire on the line that names a value —
+ * `Authorization: Bearer` with the token on the next line, YAML's `password: |` — and change only
+ * that line, leaving the value as it is; and that line may be before the read. Withholding covers
+ * the value wherever it is from what the rule found. Over-withholding is the accepted failure mode
+ * here, as over-refusing is at processing; and a file processed under today's rule passed it, so
+ * every read of it is as stored.
  */
-export function shownAttachmentText(text: string): string {
-  const redacted = String(redactSuspectedSecrets(text).value);
-  if (redacted === text || lineBreaksIn(redacted) === lineBreaksIn(text)) return redacted;
-  const from = firstChange(text, redacted) ?? 0;
-  let kept = 0;
-  while (
-    kept < text.length - from &&
-    kept < redacted.length - from &&
-    text.charCodeAt(text.length - 1 - kept) === redacted.charCodeAt(redacted.length - 1 - kept)
-  ) {
-    kept++;
-  }
-  const masked = text
-    .slice(from, text.length - kept)
+export function shownAttachmentText(text: string, before = ''): string {
+  if (redactSuspectedSecrets(before + text).count === 0) return text;
+  return text
     .split('\n')
     .map((line) => (line === '' ? '' : SECRET_FIELD_MASK))
     .join('\n');
-  return `${text.slice(0, from)}${masked}${text.slice(text.length - kept)}`;
-}
-
-function lineBreaksIn(text: string): number {
-  let count = 0;
-  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) count++;
-  return count;
 }
 
 /** Gives the event loop back: whatever else is waiting runs before the next part is read. */

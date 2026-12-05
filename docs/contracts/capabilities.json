@@ -35277,6 +35277,9 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentImagesEnabled": {
+          "type": "boolean"
+        },
         "attachmentLimits": {
           "additionalProperties": false,
           "properties": {
@@ -35463,6 +35466,7 @@
         "triggerActiveLimitPerPerson",
         "triggerPromptBudget",
         "attachmentsEnabled",
+        "attachmentImagesEnabled",
         "attachmentLimits",
         "attachmentRetentionDaysAfterArchive",
         "envAdmins",
@@ -86494,6 +86498,9 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentImagesEnabled": {
+          "type": "boolean"
+        },
         "attachmentLimits": {
           "additionalProperties": false,
           "properties": {
@@ -86680,6 +86687,7 @@
         "triggerActiveLimitPerPerson",
         "triggerPromptBudget",
         "attachmentsEnabled",
+        "attachmentImagesEnabled",
         "attachmentLimits",
         "attachmentRetentionDaysAfterArchive",
         "envAdmins",
@@ -87366,6 +87374,9 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentImagesEnabled": {
+          "type": "boolean"
+        },
         "attachmentLimits": {
           "additionalProperties": false,
           "properties": {
@@ -87552,6 +87563,7 @@
         "triggerActiveLimitPerPerson",
         "triggerPromptBudget",
         "attachmentsEnabled",
+        "attachmentImagesEnabled",
         "attachmentLimits",
         "attachmentRetentionDaysAfterArchive",
         "envAdmins",
@@ -88411,6 +88423,9 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentImagesEnabled": {
+          "type": "boolean"
+        },
         "attachmentLimits": {
           "additionalProperties": false,
           "properties": {
@@ -88597,6 +88612,7 @@
         "triggerActiveLimitPerPerson",
         "triggerPromptBudget",
         "attachmentsEnabled",
+        "attachmentImagesEnabled",
         "attachmentLimits",
         "attachmentRetentionDaysAfterArchive",
         "envAdmins",
@@ -88740,6 +88756,9 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentImagesEnabled": {
+          "type": "boolean"
+        },
         "attachmentLimits": {
           "additionalProperties": false,
           "properties": {
@@ -88926,6 +88945,7 @@
         "triggerActiveLimitPerPerson",
         "triggerPromptBudget",
         "attachmentsEnabled",
+        "attachmentImagesEnabled",
         "attachmentLimits",
         "attachmentRetentionDaysAfterArchive",
         "envAdmins",
@@ -93926,6 +93946,9 @@
           "maxLength": 2000,
           "type": "string"
         },
+        "attachmentImagesEnabled": {
+          "type": "boolean"
+        },
         "attachmentLimits": {
           "additionalProperties": false,
           "properties": {
@@ -94088,6 +94111,9 @@
         },
         "announcement": {
           "type": "string"
+        },
+        "attachmentImagesEnabled": {
+          "type": "boolean"
         },
         "attachmentLimits": {
           "additionalProperties": false,
@@ -94275,6 +94301,7 @@
         "triggerActiveLimitPerPerson",
         "triggerPromptBudget",
         "attachmentsEnabled",
+        "attachmentImagesEnabled",
         "attachmentLimits",
         "attachmentRetentionDaysAfterArchive",
         "envAdmins",

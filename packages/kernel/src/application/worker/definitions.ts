@@ -678,6 +678,16 @@ export async function requirePublishedWorkerDefinition(
   return row;
 }
 
+/** The model a WorkerDefinition's content names (`model`, `<provider>/<id>`), or `undefined` when
+ *  it names none — how the entry agent's Turn reads its published entry definition
+ *  (`AgentHostRuntime`), and how C-005 AT3 reads it to tell whether that model takes images. */
+export function definitionModel(
+  definition: Pick<WorkerDefinitionRow, 'definition'>,
+): string | undefined {
+  const model = definition.definition.model;
+  return typeof model === 'string' && model.length > 0 ? model : undefined;
+}
+
 /** The workspace's current published `kind='entry'` WorkerDefinition: of the entry family
  *  published to most recently (across every entry-kind `id` in the workspace — see this module's
  *  doc comment: there is no `principal_id` column on `worker_definitions`, so the entry

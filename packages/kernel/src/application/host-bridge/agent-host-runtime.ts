@@ -10,6 +10,7 @@ import type { PoolLike } from '../../adapters/db/pool.js';
 import { withWorkspace } from '../../adapters/db/pool.js';
 import type { EffectiveAgentProfile } from '../../governance/agent-profile/index.js';
 import {
+  entryTurnModel,
   readAgentPolicy,
   readAgentProfile,
   resolveEffectiveAgentProfile,
@@ -41,6 +42,7 @@ import {
 } from '../platform/instance-instructions.js';
 import { resolveActiveRuntimeImage } from '../platform/runtime.js';
 import {
+  definitionModel,
   getPublishedEntryDefinition,
   listPublishedSkillIds,
   renderSkillMarkdownFile,
@@ -537,9 +539,7 @@ export class AgentHostRuntime implements AgentRuntime {
 
       // S3.13: the person's AgentProfile `model` wins when set; otherwise the published entry
       // WorkerDefinition's (see `sendStartTurnFrame`).
-      const model = agentProfile.effective.model
-        ? agentProfile.effective.model
-        : entryDefinition?.model;
+      const model = entryTurnModel(agentProfile.effective.model, entryDefinition?.model);
 
       return {
         handle: handleToken,
@@ -598,7 +598,7 @@ export class AgentHostRuntime implements AgentRuntime {
       return {
         handle: handleToken,
         systemPrompt: composeSystemPrompt({ base: basePrompt, instanceInstructions }),
-        model: agentProfile.effective.model ? agentProfile.effective.model : entryDefinition?.model,
+        model: entryTurnModel(agentProfile.effective.model, entryDefinition?.model),
         egressDeny: undefined,
         skillsInline: [],
         image,
@@ -1145,15 +1145,13 @@ export class AgentHostRuntime implements AgentRuntime {
 
     const content = definition.definition as {
       systemPrompt?: unknown;
-      model?: unknown;
       egressDeny?: unknown;
     };
     const systemPrompt =
       typeof content.systemPrompt === 'string' && content.systemPrompt.length > 0
         ? content.systemPrompt
         : undefined;
-    const model =
-      typeof content.model === 'string' && content.model.length > 0 ? content.model : undefined;
+    const model = definitionModel(definition);
     const egressDeny = Array.isArray(content.egressDeny)
       ? content.egressDeny.filter((d): d is string => typeof d === 'string')
       : undefined;

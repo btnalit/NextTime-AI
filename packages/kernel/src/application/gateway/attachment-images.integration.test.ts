@@ -1,0 +1,463 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  ATTACHMENT_CATEGORY_VALUES,
+  ATTACHMENT_IMAGE_MAX_PIXELS,
+  type AttachmentLimitsWire,
+  AttachmentLimitsWireSchema,
+  AttachmentReadWireSchema,
+  AttachmentWireSchema,
+  type Role,
+} from '@nexttime/shared';
+import type { Pool, PoolClient } from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { runMigrations } from '../../adapters/db/migrate.js';
+import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import {
+  AttachmentUploadError,
+  entryAgentModel,
+  processAttachment,
+  uploadAttachment,
+} from '../attachment/index.js';
+import { newChat } from '../chat/index.js';
+import {
+  type PlatformSettings,
+  readPlatformSettings,
+  updatePlatformSettings,
+} from '../platform/index.js';
+import { withAdminClient } from './auth.js';
+import { dispatchCapability } from './dispatch.js';
+import type { ResolvedCaller } from './resolve-caller.js';
+
+/**
+ * Integration tests (real Postgres; auto-skip without DATABASE_URL) for C-005 AT3: images.
+ *
+ *   - **The switch** (design D1): images are taken only while their own platform switch is on,
+ *     and never while attachments are off — `turned_off`, said before anything about the model.
+ *   - **The model** (§4.7 item 4): an image goes to the model the uploader's entry agent's next Turn
+ *     starts with — their own within the workspace's policy, else the published entry
+ *     WorkerDefinition's — so it is taken only when the model catalog says that model sees images
+ *     (`vision`); no model, one the catalog does not list, a catalog that cannot be read: 409
+ *     `model_no_vision` at the upload, nothing stored. `get_attachment_limits` says the same.
+ *   - **Processing**: the header gives the size (`image.ts`); ready with no segments and its
+ *     Source; a header that gives no size, or more than `ATTACHMENT_IMAGE_MAX_PIXELS` pixels,
+ *     fails it (`parse_failed`).
+ * Every value is fake. The platform settings are one global row, and the model catalog is the
+ * process's `MODELS_JSON_FILE`: this file sets both for its run and puts them back after.
+ */
+
+const DATABASE_URL = process.env.DATABASE_URL;
+const KERNEL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const MIGRATIONS_DIR = path.join(KERNEL_ROOT, 'migrations');
+
+/** A model the catalog says sees images, and one it says takes text only. */
+const SEES = 'fake/eye';
+const BLIND = 'fake/text';
+
+/** A PNG's signature and `IHDR` — all the platform reads of one. */
+function png(width: number, height: number): Buffer {
+  const header = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header, 0);
+  header.writeUInt32BE(13, 8);
+  header.write('IHDR', 12, 'latin1');
+  header.writeUInt32BE(width, 16);
+  header.writeUInt32BE(height, 20);
+  header.set([8, 6, 0, 0, 0], 24);
+  return header;
+}
+
+function humanCaller(workspaceId: string, principalId: string, role: Role): ResolvedCaller {
+  return {
+    channel: 'human',
+    principal: { workspaceId, id: principalId, kind: 'human', role, displayName: null },
+    session: {
+      workspaceId,
+      id: randomUUID(),
+      principalId,
+      kind: 'web',
+      onBehalfOf: principalId,
+      status: 'active',
+      createdAt: new Date(),
+      expiresAt: null,
+    },
+  };
+}
+
+async function refusalOf(call: Promise<unknown>): Promise<unknown> {
+  try {
+    await call;
+  } catch (err) {
+    return err;
+  }
+  throw new Error('expected the call to be refused');
+}
+
+describe.runIf(DATABASE_URL !== undefined)(
+  'chat attachments — C-005 AT3 images: the switch, the model, the header (integration, real Postgres)',
+  () => {
+    let pool: Pool;
+    let workspaceId: string;
+    let catalogDir: string;
+    let keptCatalog: string | undefined;
+    let keptSettings: PlatformSettings;
+    const ids = { owner: randomUUID(), alice: randomUUID() };
+    const roles: Record<keyof typeof ids, Role> = { owner: 'owner', alice: 'member' };
+    /** Each upload a new image: the same bytes again would be the first upload. */
+    let nextWidth = 100;
+    const freshPng = () => png(nextWidth++, 50);
+
+    const call = <T = unknown>(who: keyof typeof ids, name: string, params: object) =>
+      dispatchCapability(
+        { pool },
+        humanCaller(workspaceId, ids[who], roles[who]),
+        name,
+        params as Record<string, unknown>,
+      ) as Promise<T>;
+    const admin = <T>(fn: (client: PoolClient) => Promise<T>) =>
+      withWorkspace(pool, { workspaceId, principalId: ids.owner }, fn, { skipRoleSwitch: true });
+    const rows = <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+      admin(async (client) => (await client.query(sql, [...params])).rows as T[]);
+    const setPlatform = (patch: Partial<PlatformSettings>) =>
+      withAdminClient(pool, (client) => updatePlatformSettings(client, patch, null));
+
+    /** What decides alice's entry agent's model: her own, the workspace's policy, the published
+     *  entry WorkerDefinition's. `undefined` leaves none. */
+    async function setModels(models: {
+      own?: string;
+      policyDefault?: string;
+      allowed?: readonly string[];
+      entry?: string;
+    }) {
+      await admin(async (client) => {
+        await client.query('delete from agent_profiles where workspace_id = $1', [workspaceId]);
+        await client.query('delete from agent_policies where workspace_id = $1', [workspaceId]);
+        await client.query(
+          `update worker_definitions set status = 'deprecated'
+            where workspace_id = $1 and kind = 'entry' and status = 'published'`,
+          [workspaceId],
+        );
+        if (models.own !== undefined) {
+          await client.query(
+            `insert into agent_profiles (workspace_id, principal_id, model, updated_by)
+             values ($1, $2, $3, $2)`,
+            [workspaceId, ids.alice, models.own],
+          );
+        }
+        if (models.policyDefault !== undefined || models.allowed !== undefined) {
+          await client.query(
+            `insert into agent_policies (workspace_id, allowed_models, default_model, updated_by)
+             values ($1, $2::jsonb, $3, $4)`,
+            [
+              workspaceId,
+              JSON.stringify(models.allowed ?? []),
+              models.policyDefault ?? null,
+              ids.owner,
+            ],
+          );
+        }
+        if (models.entry !== undefined) {
+          await client.query(
+            `insert into worker_definitions (workspace_id, id, version, kind, status, definition,
+               proposed_by, published_at)
+             values ($1, $2, 1, 'entry', 'published', $3::jsonb, $4, now())`,
+            [workspaceId, randomUUID(), JSON.stringify({ model: models.entry }), ids.owner],
+          );
+        }
+      });
+    }
+
+    const chat = () =>
+      withWorkspace(pool, { workspaceId, principalId: ids.alice }, async (client) => {
+        return (await newChat(client, workspaceId, ids.alice, { title: 'pictures' })).id;
+      });
+    const upload = (chatId: string, bytes: Buffer, filename = 'photo.png') =>
+      withWorkspace(pool, { workspaceId, principalId: ids.alice }, (client) =>
+        uploadAttachment(client, workspaceId, ids.alice, { chatId, filename, bytes }),
+      );
+    const uploadRefusal = async (chatId: string, bytes: Buffer) => {
+      const err = await refusalOf(upload(chatId, bytes));
+      expect(err).toBeInstanceOf(AttachmentUploadError);
+      const { code, status, details } = err as AttachmentUploadError;
+      return { code, status, details };
+    };
+    const processed = (attachmentId: string) =>
+      processAttachment(
+        pool,
+        { workspaceId, attachmentId, uploadedBy: ids.alice },
+        { pause: async () => {} },
+      );
+    const limits = async () =>
+      AttachmentLimitsWireSchema.parse(await call('alice', 'get_attachment_limits', {}));
+    const imageAvailability = (wire: AttachmentLimitsWire) =>
+      wire.categories.find((entry) => entry.category === 'image');
+    const held = async () => {
+      const [counts] = await rows<{ attachments: number; contents: number }>(
+        `select (select count(*)::int from attachments where workspace_id = $1) as attachments,
+                (select count(*)::int from attachment_contents where workspace_id = $1) as contents`,
+        [workspaceId],
+      );
+      return counts;
+    };
+    const writeCatalog = (models: Record<string, readonly string[]>) => {
+      const providers: Record<string, { models: { id: string; input: readonly string[] }[] }> = {};
+      for (const [ref, input] of Object.entries(models)) {
+        const [provider, model] = ref.split('/') as [string, string];
+        providers[provider] ??= { models: [] };
+        providers[provider].models.push({ id: model, input });
+      }
+      return writeFile(path.join(catalogDir, 'models.json'), JSON.stringify({ providers }));
+    };
+
+    beforeAll(async () => {
+      pool = createPool();
+      await runMigrations(pool, MIGRATIONS_DIR);
+      workspaceId = randomUUID();
+      await withWorkspace(
+        pool,
+        { workspaceId, principalId: ids.owner },
+        async (client) => {
+          await client.query('insert into workspaces (id, name) values ($1, $2)', [
+            workspaceId,
+            'at3-images',
+          ]);
+          for (const who of Object.keys(ids) as (keyof typeof ids)[]) {
+            await client.query(
+              `insert into principals (workspace_id, id, kind, role, display_name)
+               values ($1, $2, 'human', $3, $4)`,
+              [workspaceId, ids[who], roles[who], who],
+            );
+          }
+        },
+        { skipRoleSwitch: true },
+      );
+      catalogDir = await mkdtemp(path.join(os.tmpdir(), 'at3-models-'));
+      keptCatalog = process.env.MODELS_JSON_FILE;
+      process.env.MODELS_JSON_FILE = path.join(catalogDir, 'models.json');
+      keptSettings = (await withAdminClient(pool, readPlatformSettings)).settings;
+    });
+
+    beforeEach(async () => {
+      await writeCatalog({ [SEES]: ['text', 'image'], [BLIND]: ['text'] });
+      await setPlatform({ attachmentsEnabled: true, attachmentImagesEnabled: true });
+      await setModels({ own: SEES });
+    });
+
+    afterAll(async () => {
+      // One global row on the shared test database: never leave it changed for the next file.
+      await setPlatform({
+        attachmentsEnabled: keptSettings.attachmentsEnabled,
+        attachmentImagesEnabled: keptSettings.attachmentImagesEnabled,
+      });
+      if (keptCatalog === undefined) Reflect.deleteProperty(process.env, 'MODELS_JSON_FILE');
+      else process.env.MODELS_JSON_FILE = keptCatalog;
+      await rm(catalogDir, { recursive: true, force: true });
+      await pool.end();
+    });
+
+    describe('the switch (D1)', () => {
+      it('images off: an image is refused turned_off, the model never asked; text still taken', async () => {
+        await setPlatform({ attachmentImagesEnabled: false });
+        // A model that cannot see images: the switch is said first.
+        await setModels({ own: BLIND });
+        const chatId = await chat();
+        const before = await held();
+        expect(await uploadRefusal(chatId, freshPng())).toEqual({
+          code: 'unsupported_type',
+          status: 415,
+          details: { category: 'image', reason: 'turned_off' },
+        });
+        expect(await held()).toEqual(before);
+        expect((await limits()).categories).toEqual(
+          ATTACHMENT_CATEGORY_VALUES.map((category) =>
+            category === 'text'
+              ? { category, available: true, unavailableReason: null }
+              : category === 'image'
+                ? { category, available: false, unavailableReason: 'turned_off' }
+                : { category, available: false, unavailableReason: 'not_supported_yet' },
+          ),
+        );
+        const text = await upload(chatId, Buffer.from('notes\n'), 'notes.txt');
+        expect(text.created).toBe(true);
+      });
+
+      it('attachments off: images too, whatever their own switch says', async () => {
+        await setPlatform({ attachmentsEnabled: false, attachmentImagesEnabled: true });
+        const chatId = await chat();
+        expect(await uploadRefusal(chatId, freshPng())).toEqual({
+          code: 'unsupported_type',
+          status: 415,
+          details: { reason: 'turned_off' },
+        });
+        expect((await limits()).categories).toEqual(
+          ATTACHMENT_CATEGORY_VALUES.map((category) => ({
+            category,
+            available: false,
+            unavailableReason: 'turned_off',
+          })),
+        );
+      });
+    });
+
+    describe('the model (§4.7 item 4)', () => {
+      it('one that sees images: taken, read from its header, ready with no segments and its Source', async () => {
+        const chatId = await chat();
+        expect(imageAvailability(await limits())).toEqual({
+          category: 'image',
+          available: true,
+          unavailableReason: null,
+        });
+        const outcome = await upload(chatId, png(640, 480));
+        expect(outcome).toMatchObject({
+          created: true,
+          attachment: { status: 'processing', category: 'image', mediaType: 'image/png' },
+        });
+        const id = outcome.attachment.id;
+        const wire = AttachmentWireSchema.parse(await processed(id));
+        expect(wire).toMatchObject({
+          id,
+          status: 'ready',
+          error: null,
+          summary: { chars: null, lines: null, width: 640, height: 480, ocr: false },
+        });
+        expect(
+          await rows(
+            'select seq from attachment_segments where workspace_id = $1 and attachment_id = $2',
+            [workspaceId, id],
+          ),
+        ).toEqual([]);
+        expect(
+          await rows(
+            `select kind, owner_principal_id from sources
+              where workspace_id = $1 and kind = 'attachment' and name = $2`,
+            [workspaceId, id],
+          ),
+        ).toEqual([{ kind: 'attachment', owner_principal_id: ids.alice }]);
+        // Nothing of it to read as text until it is recognized (AT5).
+        expect(
+          AttachmentReadWireSchema.parse(
+            await call('alice', 'read_attachment', { attachmentId: id }),
+          ),
+        ).toMatchObject({ locator: { kind: 'whole' }, text: '', next: null });
+      });
+
+      it('one the catalog says takes text only: 409 model_no_vision, nothing stored', async () => {
+        await setModels({ own: BLIND });
+        const chatId = await chat();
+        const before = await held();
+        expect(await uploadRefusal(chatId, freshPng())).toEqual({
+          code: 'model_no_vision',
+          status: 409,
+          details: { category: 'image' },
+        });
+        expect(await held()).toEqual(before);
+        expect(imageAvailability(await limits())).toEqual({
+          category: 'image',
+          available: false,
+          unavailableReason: 'model_no_vision',
+        });
+        // Text is not the model's question.
+        expect((await upload(chatId, Buffer.from('more notes\n'), 'more.txt')).created).toBe(true);
+      });
+
+      it('no model anywhere, one the catalog does not list, a catalog that cannot be read: model_no_vision', async () => {
+        const chatId = await chat();
+        const refused = async () => (await uploadRefusal(chatId, freshPng())).code;
+
+        await setModels({});
+        expect(await refused()).toBe('model_no_vision');
+
+        await setModels({ own: 'fake/unlisted' });
+        expect(await refused()).toBe('model_no_vision');
+
+        await setModels({ own: SEES });
+        await rm(path.join(catalogDir, 'models.json'));
+        expect(await refused()).toBe('model_no_vision');
+        expect(imageAvailability(await limits())?.unavailableReason).toBe('model_no_vision');
+
+        await writeFile(path.join(catalogDir, 'models.json'), '{ not json');
+        expect(await refused()).toBe('model_no_vision');
+      });
+
+      it('the model is the one the next Turn starts with: her own within the policy, else the policy default, else the entry definition', async () => {
+        const modelOf = () =>
+          withWorkspace(pool, { workspaceId, principalId: ids.alice }, (client) =>
+            entryAgentModel(client, workspaceId, ids.alice),
+          );
+        const takes = async () => imageAvailability(await limits())?.available;
+
+        // Her own, allowed.
+        await setModels({ own: SEES, policyDefault: BLIND, allowed: [SEES, BLIND] });
+        expect(await modelOf()).toBe(SEES);
+        expect(await takes()).toBe(true);
+        // Her own, no longer allowed: the policy default.
+        await setModels({ own: SEES, policyDefault: BLIND, allowed: [BLIND] });
+        expect(await modelOf()).toBe(BLIND);
+        expect(await takes()).toBe(false);
+        // None of her own: the policy default.
+        await setModels({ policyDefault: SEES });
+        expect(await modelOf()).toBe(SEES);
+        expect(await takes()).toBe(true);
+        // Neither: the published entry WorkerDefinition's.
+        await setModels({ entry: SEES });
+        expect(await modelOf()).toBe(SEES);
+        expect(await takes()).toBe(true);
+        await setModels({ entry: BLIND });
+        expect(await takes()).toBe(false);
+        // Her own before the entry definition's.
+        await setModels({ own: BLIND, entry: SEES });
+        expect(await modelOf()).toBe(BLIND);
+        expect(await takes()).toBe(false);
+        // Nothing anywhere: no model, which counts as one that cannot see.
+        await setModels({});
+        expect(await modelOf()).toBeUndefined();
+        expect(await takes()).toBe(false);
+      });
+    });
+
+    describe('processing (the header)', () => {
+      it('a header that gives no size, or too many pixels: failed parse_failed and audited, the cause to the operator only', async () => {
+        const chatId = await chat();
+        const cut = await upload(
+          chatId,
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]),
+        );
+        const side = Math.ceil(Math.sqrt(ATTACHMENT_IMAGE_MAX_PIXELS)) + 1;
+        const huge = await upload(chatId, png(side, side));
+        // Exactly the cap is taken.
+        const atCap = await upload(chatId, png(ATTACHMENT_IMAGE_MAX_PIXELS / 5_000, 5_000));
+        const reasons: string[] = [];
+        for (const id of [cut.attachment.id, huge.attachment.id]) {
+          const wire = await processAttachment(
+            pool,
+            { workspaceId, attachmentId: id, uploadedBy: ids.alice },
+            { pause: async () => {}, onFailure: (_candidate, reason) => reasons.push(reason) },
+          );
+          expect(wire).toMatchObject({
+            id,
+            status: 'failed',
+            error: { code: 'parse_failed', location: null },
+            summary: null,
+          });
+          const audit = await rows<{ action: string; payload: Record<string, unknown> }>(
+            `select action, payload from audit_records
+              where workspace_id = $1 and resource_id = $2 order by created_at, id`,
+            [workspaceId, id],
+          );
+          expect(audit.map((row) => row.action)).toEqual(['attachment.upload', 'attachment.fail']);
+          expect(audit[1]?.payload).toMatchObject({ code: 'parse_failed' });
+        }
+        expect(reasons).toEqual([
+          'its header does not give its size',
+          `it has more than ${ATTACHMENT_IMAGE_MAX_PIXELS} pixels (${side}×${side})`,
+        ]);
+        expect(await processed(atCap.attachment.id)).toMatchObject({
+          status: 'ready',
+          summary: { width: ATTACHMENT_IMAGE_MAX_PIXELS / 5_000, height: 5_000 },
+        });
+      });
+    });
+  },
+);

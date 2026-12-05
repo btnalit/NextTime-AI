@@ -315,6 +315,26 @@ export async function readSegmentsFrom(
   return result.rows.map((row) => ({ from: row.from_line, to: row.to_line, text: row.text }));
 }
 
+/** The segments holding lines before `beforeLine`, the nearest first, at most `limit` of them — the
+ *  lines a part of the text is read again with (`reads.ts`). */
+export async function readSegmentsBefore(
+  client: PoolClient,
+  workspaceId: string,
+  attachmentId: string,
+  beforeLine: number,
+  limit: number,
+): Promise<{ readonly from: number; readonly to: number; readonly text: string }[]> {
+  const result = await client.query<{ from_line: number; to_line: number; text: string }>(
+    `select (locator->>'from')::int as from_line, (locator->>'to')::int as to_line, text
+       from attachment_segments
+      where workspace_id = $1 and attachment_id = $2 and (locator->>'from')::int < $3
+      order by seq desc
+      limit $4`,
+    [workspaceId, attachmentId, beforeLine, limit],
+  );
+  return result.rows.map((row) => ({ from: row.from_line, to: row.to_line, text: row.text }));
+}
+
 /** Updates one attachment row and returns it — the processing's end, a message carrying it. */
 export async function updateAttachmentRow(
   client: PoolClient,

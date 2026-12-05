@@ -169,6 +169,13 @@ export const PlatformSettingsWireSchema = z
      *  refused (415 `unsupported_type`); attachments already stored stay readable, sendable and
      *  removable. */
     attachmentsEnabled: z.boolean(),
+    /** C-005 (AT3; design D1): images on or off, apart from the other attachments — off unless an
+     *  administrator turns them on, and off whatever it says while `attachmentsEnabled` is. An
+     *  image has no text the platform can screen until text is recognized in it (AT5), so it has
+     *  a switch of its own. While off, `get_attachment_limits` reports `image` `turned_off` and an
+     *  image upload is refused (415 `unsupported_type`); images already stored stay readable,
+     *  sendable and removable. */
+    attachmentImagesEnabled: z.boolean(),
     /** C-005 (AT0; docs/console-backend-followup-design-2026-12-03.md §4.6): what each upload and
      *  each message is held to (`ATTACHMENT_LIMITS_DEFAULT` unless configured) — clients read them
      *  through `get_attachment_limits` and never hard-code them. */

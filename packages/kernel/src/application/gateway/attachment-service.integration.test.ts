@@ -406,10 +406,12 @@ describe.runIf(DATABASE_URL !== undefined)(
           expect(refusal, filename).toMatchObject({ code: 'unsupported_type', status: 415 });
           expect(refusal.details, filename).toBeUndefined();
         }
+        // An image while the image switch is off (AT3; the image upload itself is
+        // attachment-images.integration.test.ts's).
         expect(await uploadRefusal('alice', own, 'photo.png', PNG)).toMatchObject({
           code: 'unsupported_type',
           status: 415,
-          details: { category: 'image', reason: 'not_supported_yet' },
+          details: { category: 'image', reason: 'turned_off' },
         });
 
         const limits = keptSettings.attachmentLimits;
@@ -655,7 +657,9 @@ describe.runIf(DATABASE_URL !== undefined)(
             ATTACHMENT_CATEGORY_VALUES.map((category) =>
               category === 'text'
                 ? { category, available: true, unavailableReason: null }
-                : { category, available: false, unavailableReason: 'not_supported_yet' },
+                : category === 'image'
+                  ? { category, available: false, unavailableReason: 'turned_off' }
+                  : { category, available: false, unavailableReason: 'not_supported_yet' },
             ),
           );
           await setPlatform({ attachmentsEnabled: false });

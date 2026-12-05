@@ -55,6 +55,9 @@ export interface PlatformSettings {
   /** C-005 (AT0): chat attachments on or off for the whole platform (off unless turned on). While
    *  off, no file is uploaded; attachments already stored stay readable, sendable and removable. */
   readonly attachmentsEnabled: boolean;
+  /** C-005 (AT3, design D1): images on or off apart from the other attachments (off unless turned
+   *  on, and off while `attachmentsEnabled` is): an image has no text to screen until AT5. */
+  readonly attachmentImagesEnabled: boolean;
   /** C-005 (AT0): what an upload and a message are held to (`AttachmentLimits`), and how many days
    *  a Chat's attachments outlive its archiving before they expire. Saved whole — a client reads
    *  them with `get_attachment_limits`. */
@@ -79,6 +82,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   triggerActiveLimitPerPerson: TRIGGER_ACTIVE_LIMIT_DEFAULT,
   triggerPromptBudget: TRIGGER_PROMPT_BUDGET_DEFAULT,
   attachmentsEnabled: false,
+  attachmentImagesEnabled: false,
   attachmentLimits: ATTACHMENT_LIMITS_DEFAULT,
   attachmentRetentionDaysAfterArchive: ATTACHMENT_RETENTION_DEFAULT_DAYS,
 };
@@ -121,6 +125,7 @@ function project(raw: Record<string, unknown>): PlatformSettings {
     triggerActiveLimitPerPerson: pick('triggerActiveLimitPerPerson'),
     triggerPromptBudget: pick('triggerPromptBudget'),
     attachmentsEnabled: pick('attachmentsEnabled'),
+    attachmentImagesEnabled: pick('attachmentImagesEnabled'),
     attachmentLimits: pick('attachmentLimits'),
     attachmentRetentionDaysAfterArchive: pick('attachmentRetentionDaysAfterArchive'),
   };

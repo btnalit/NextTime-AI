@@ -209,6 +209,9 @@ describe('attachment limits', () => {
     expect(params?.safeParse({ attachmentRetentionDaysAfterArchive: 0 }).success).toBe(false);
     expect(params?.safeParse({ attachmentsEnabled: true }).success).toBe(true);
     expect(params?.safeParse({ attachmentsEnabled: 'yes' }).success).toBe(false);
+    // Images have a switch of their own (AT3).
+    expect(params?.safeParse({ attachmentImagesEnabled: true }).success).toBe(true);
+    expect(params?.safeParse({ attachmentImagesEnabled: 1 }).success).toBe(false);
   });
 
   it('get_attachment_limits lists every category, with a reason exactly when one is not taken', () => {

@@ -47,7 +47,7 @@ export interface AttachmentErrorDetails {
   /** The limit on a message's files, or on its images, it would pass (`too_many_files`). */
   readonly maxFilesPerMessage?: number;
   readonly maxImagesPerMessage?: number;
-  /** The category not taken now, and why (`unsupported_type`). */
+  /** The category not taken now, and why (`unsupported_type`); an image's (`model_no_vision`). */
   readonly category?: AttachmentCategory;
   readonly reason?: AttachmentUnavailableReason;
 }

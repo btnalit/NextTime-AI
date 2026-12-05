@@ -163,8 +163,9 @@ import { GATE_OBSERVATION_ACTIVITY_KIND, gatePayloadKeptRaw } from '../task/gate
  * `BACKUP_NOW` takes, the logs — nor a stored file's bytes (`attachment_contents.bytes`, a `bytea`;
  * C-005): a file is screened for credentials before anything reads it, and one that holds one is
  * rejected and its content released (AT2 — until then the platform switch `attachmentsEnabled`
- * stays off). What is read from a file (`attachment_segments.text`), its name and its summary are
- * compared like any other text and JSON column.
+ * stays off); an image has no text to screen and is a picture, not text, to compare (AT3, design
+ * D1: images have a switch of their own). What is read from a file (`attachment_segments.text`),
+ * its name and its summary are compared like any other text and JSON column.
  *
  * **How.** Per table, windows of `batchSize` rows in primary-key order, each one short transaction
  * on the login role (`skipRoleSwitch`, RLS-bypassing like compact-observations: `nexttime_app` has
