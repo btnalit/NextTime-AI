@@ -320,6 +320,7 @@ describe('hrefs', () => {
       { kind: 'tasks' },
       { kind: 'tasks', taskId: 't-1' },
       { kind: 'triggers' },
+      { kind: 'notifications' },
       { kind: 'triggers', triggerId: 'tr 1/x' },
       { kind: 'triggers', mode: 'new' },
       { kind: 'triggers', triggerId: 'tr 1/x', mode: 'edit' },
@@ -419,6 +420,8 @@ function hrefFor(route: Route): string {
       return hrefs.audit();
     case 'graph':
       return hrefs.graph();
+    case 'notifications':
+      return hrefs.notifications();
     case 'platformModules':
       return hrefs.platformModules();
     case 'platformModels':

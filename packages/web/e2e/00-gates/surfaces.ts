@@ -123,6 +123,16 @@ export const SURFACES: readonly Surface[] = [
     role: 'owner',
     ready: (page) => page.getByTestId('triggers-empty').or(page.getByTestId('triggers-list')), // triggers/TriggersPage.tsx
   },
+  // C-036: 通知 — opened from the bell's 查看全部通知, not the nav. The seeded pending ActionRequests'
+  // notifications, all unread here (notifications.spec.ts marks them read after 00-gates/).
+  {
+    id: 'notifications',
+    labelZh: '通知',
+    hash: '#/work/notifications',
+    role: 'owner',
+    ready: (page) =>
+      page.getByTestId('notifications-page-list').or(page.getByTestId('notifications-page-empty')), // notifications/NotificationsPage.tsx
+  },
   {
     id: 'graph',
     labelZh: '图谱',

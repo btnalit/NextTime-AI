@@ -1,15 +1,8 @@
-import type { NotificationWire, TriggerWire } from '@nexttime/shared';
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import type { NotificationWire } from '@nexttime/shared';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import type { CapabilityCaller, PushSource } from '../lib/clients.js';
 import { NOTIFICATIONS_SHOWN } from '../lib/notifications.js';
+import { useNotificationTriggerNames } from './useNotificationTriggerNames.js';
 import { useRefreshingRead } from './useRefreshingRead.js';
 import { useRoleCan } from './useRoleCan.js';
 
@@ -41,6 +34,8 @@ export interface Notifications {
   readonly markAllRead: () => void;
   /** The name of each scheduled task the shown ones are about, by id, once read (legacy 1035). */
   readonly triggerNames: ReadonlyMap<string, string>;
+  /** Reads them again — after 通知 page marked one read, which the bell's rows may not include. */
+  readonly refresh: () => void;
 }
 
 const NO_NAMES: ReadonlyMap<string, string> = new Map();
@@ -116,58 +111,8 @@ export function useNotifications(http: CapabilityCaller, pushes: PushSource): No
   );
 
   const items = page?.items;
-
-  // Legacy 1035: a notification about a scheduled task carries only its id (I-N3: no text of its
-  // own), so its name is read here — once per scheduled task, and kept up to date by its pushes
-  // (`trigger.updated` reaches its creator, the one its notifications are for).
-  const [triggerNames, setTriggerNames] = useState<ReadonlyMap<string, string>>(NO_NAMES);
-  const namesRef = useRef(triggerNames);
-  namesRef.current = triggerNames;
-  const triggerIds = useMemo(
-    () =>
-      [
-        ...new Set(
-          (items ?? []).flatMap((n) => (n.subject.type === 'trigger' ? [n.subject.id] : [])),
-        ),
-      ]
-        .sort()
-        .join(' '),
-    [items],
-  );
-  useEffect(() => {
-    if (can('get_trigger') !== true) return;
-    const wanted = triggerIds.split(' ').filter((id) => id !== '' && !namesRef.current.has(id));
-    if (wanted.length === 0) return;
-    let live = true;
-    void Promise.all(
-      wanted.map((triggerId) =>
-        http.call<TriggerWire>('get_trigger', { triggerId }).then(
-          (trigger) => [triggerId, trigger.name] as const,
-          // One that cannot be read now shows without its name.
-          () => null,
-        ),
-      ),
-    ).then((found) => {
-      if (!live) return;
-      setTriggerNames((held) => {
-        const next = new Map(held);
-        for (const entry of found) if (entry !== null) next.set(entry[0], entry[1]);
-        return next;
-      });
-    });
-    return () => {
-      live = false;
-    };
-  }, [triggerIds, http, can]);
-  useEffect(
-    () =>
-      pushes.onTriggerUpdated(({ trigger }) => {
-        if (namesRef.current.get(trigger.id) === undefined) return;
-        if (namesRef.current.get(trigger.id) === trigger.name) return;
-        setTriggerNames((held) => new Map(held).set(trigger.id, trigger.name));
-      }),
-    [pushes],
-  );
+  // Legacy 1035: the name of each scheduled task the shown ones are about.
+  const triggerNames = useNotificationTriggerNames(http, pushes, items);
 
   const markRead = useCallback(
     (ids: readonly string[]) => {
@@ -181,6 +126,7 @@ export function useNotifications(http: CapabilityCaller, pushes: PushSource): No
     const newest = items?.[0];
     if (newest !== undefined) void mark({ throughId: newest.id });
   }, [items, mark]);
+  const again = useCallback(() => refreshRef.current(), []);
 
   return useMemo(
     () => ({
@@ -191,8 +137,9 @@ export function useNotifications(http: CapabilityCaller, pushes: PushSource): No
       markRead,
       markAllRead,
       triggerNames,
+      refresh: again,
     }),
-    [items, page, reads, markRead, markAllRead, triggerNames],
+    [items, page, reads, markRead, markAllRead, triggerNames, again],
   );
 }
 
@@ -204,6 +151,7 @@ const EMPTY: Notifications = {
   markRead: () => undefined,
   markAllRead: () => undefined,
   triggerNames: NO_NAMES,
+  refresh: () => undefined,
 };
 
 const NotificationsContext = createContext<Notifications>(EMPTY);

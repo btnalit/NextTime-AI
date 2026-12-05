@@ -856,6 +856,22 @@
   background: var(--accent);
 }
 
+/* 通知 page (C-036): an unread row also offers 标为已读, after the row's own link. */
+.notification-row-with-action {
+  display: flex;
+  align-items: center;
+}
+
+.notification-row-with-action > .decision-link {
+  flex: 1;
+  min-width: 0;
+}
+
+.notification-mark-read {
+  flex-shrink: 0;
+  margin-right: var(--space-3);
+}
+
 .decisions-popover-head {
   display: flex;
   align-items: baseline;

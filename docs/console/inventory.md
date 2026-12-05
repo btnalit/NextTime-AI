@@ -31,6 +31,7 @@
 | 目标 | `#/work/goals`、`#/work/goals/<id>` | 目标列表；单个目标的计划、步骤、验收、预算、修订；确认、暂停、恢复、取消、修订计划 | 全员（成员只看自己的，所有者看全工作区） | `list_goals`、`get_goal`、`get_goal_revision`、`list_goal_unresolved_actions`、`confirm_goal`、`reject_goal`、`pause_goal`、`resume_goal`、`cancel_goal`、`end_goal`、`release_goal_hold`、`revise_goal`、`decide_plan_revision`、`approve_step_trial`、`confirm_goal_acceptance`、`reconcile_goal_action` |
 | 任务 | `#/work/tasks`、`#/work/tasks/<id>` | 自己的任务，列表加详情；工具调用、关联审批、取消 | 全员 | `list_tasks`、`get_task`、`get_task_tool_calls`、`cancel_task`、`list_action_requests` |
 | 任务 · 定时任务（任务页的标签） | `#/work/triggers`、`#/work/triggers/new`、`#/work/triggers/<id>`、`#/work/triggers/<id>/edit` | 定时任务列表（按状态、创建人筛选）；单个定时任务的概览、运行记录、版本；立即运行、暂停（所有者暂停别人的即锁定）、恢复、解除锁定、删除；新建与修改表单（选已发布的流程与参数、时间表与接下来几次的运行时间、每次的预算、只读、连续失败上限） | 审计员以外；成员与构建者只看自己的，运维与所有者看全工作区；建一个要构建者或所有者 | `list_triggers`、`get_trigger`、`list_trigger_runs`、`preview_trigger_schedule`、`create_trigger`、`update_trigger`、`run_trigger_now`、`pause_trigger`、`resume_trigger`、`release_trigger_hold`、`delete_trigger`、`list_procedures` |
+| 通知（不在导航里：铃铛「通知」底部的「查看全部通知」） | `#/work/notifications` | 自己在这个工作区的全部通知，新的在前；按对象筛选（任务、目标、动作请求、定时任务、工作区）、只看未读、加载更多；打开一条或点「标为已读」即标为已读，「全部标为已读」与铃铛同一个 | 全员，只看自己的 | `list_notifications`、`mark_notifications_read`、`get_trigger`（定时任务名） |
 | 图谱 | `#/work/graph`（查询参数 `objectId`、`q`、`type`、`at`、`types`） | 对象搜索与浏览、时间回溯、溯源抽屉、事实核实与冲突裁决、本体类型与版本发布；页头「在 Explorer 中打开」（第三方只读图谱界面，新标签页，只在构建了该包时出现） | 全员读；发布本体版本要构建者 | `list_types`、`search`、`state_at`、`get_object`、`explain`、`graph_overview`、`graph_freshness`、`list_facts`、`verify_fact`、`attest_fact`、`invalidate_fact`、`supersede_fact`、`list_conflicts`、`resolve_conflict`、`list_ontology_versions`、`publish_ontology_version` |
 | 设置 · 账户 | `#/settings`、`#/settings/account`（旧 `#/me/account` 永久保留为别名） | 显示名、登录名与平台角色（只读）、我的工作区（各自的角色，可就地切换）。API key 会话下换成「设置密码以启用密码登录」 | 全员；没有工作区的平台管理员也能打开 | `PATCH /api/auth/me`、`POST /api/auth/claim`、`get_workspace` |
 | 设置 · 外观 | `#/settings/appearance` | 主题（跟随系统、浅色、深色，第 6 批）与界面语言，即点即生效，存在这台浏览器 | 全员；没有工作区也能打开 | 无 |
@@ -135,6 +136,7 @@
 | 目标 | `goals`、`goal-detail` | ⑪、⑯ | 见 2.1 |
 | 任务 | `tasks` | ① | `cancel_task` |
 | 任务 · 定时任务 | 无 | ⑲ | 无 |
+| 通知 | `notifications` | 无 | 无 |
 | 图谱 | `graph`、`explorer` | ④ | `verify_fact`、`attest_fact`、`invalidate_fact`、`supersede_fact`、`resolve_conflict`、`publish_ontology_version` |
 | 设置 · 我的智能体 | `governance`（仅加载）、`settings-account` | ⑧（仅打开） | 无 |
 | 设置 · 账户、外观、连接、安全 | `settings-account` | ⑧（仅打开） | `POST /api/auth/claim`、`POST /api/auth/bind-api-key` |
@@ -157,7 +159,7 @@
 | 平台 · 运行状态 | `status` | 无 | 只读页，无 |
 | 平台 · 平台审计 | `workspaces`（仅打开） | 无 | 只读页，无 |
 | 平台 · 验收残留 | 无 | ⑤ | 只读页，无 |
-| 外壳与导航 | `nav-drawer`、`route-chunk-reload`、`notifications`（铃铛的「通知」） | ⑥、⑧，韧性两个 | 不适用 |
+| 外壳与导航 | `nav-drawer`、`route-chunk-reload`、`notifications`（铃铛的「通知」与通知页） | ⑥、⑧，韧性两个 | 不适用 |
 
 ### 2.3 与导航绑定的测试资产
 

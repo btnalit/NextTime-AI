@@ -105,6 +105,11 @@ const GoalsPage = lazy(() =>
 const GoalDetailPage = lazy(() =>
   import('./components/goals/GoalDetailPage.js').then((m) => ({ default: m.GoalDetailPage })),
 );
+const NotificationsPage = lazy(() =>
+  import('./components/notifications/NotificationsPage.js').then((m) => ({
+    default: m.NotificationsPage,
+  })),
+);
 const TasksPage = lazy(() =>
   import('./components/TasksPage.js').then((m) => ({ default: m.TasksPage })),
 );
@@ -433,6 +438,9 @@ export function Routed({
             onOpen={(id) => navigate(hrefs.trigger(id))}
           />
         );
+      break;
+    case 'notifications':
+      page = <NotificationsPage http={session.http} pushes={session.ws} />;
       break;
     case 'today':
       page = (

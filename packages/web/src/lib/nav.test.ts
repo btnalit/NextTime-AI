@@ -74,6 +74,11 @@ describe('lib/nav', () => {
     ]);
   });
 
+  it('a page opened from elsewhere than the nav is its own crumb: 通知 (C-036)', () => {
+    expect(breadcrumbFor('notifications', ZH)).toEqual([{ label: '通知' }]);
+    expect(breadcrumbFor('notifications', EN)).toEqual([{ label: 'Notifications' }]);
+  });
+
   it('the workspace console’s untitled first group has no group crumb: 今天, 对话', () => {
     expect(breadcrumbFor('today', ZH)).toEqual([{ label: '今天' }]);
     expect(breadcrumbFor('chats', EN)).toEqual([{ label: 'Chats' }]);

@@ -1,22 +1,14 @@
-import type { NotificationWire } from '@nexttime/shared';
 import { useState } from 'react';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
 import { useDecisionsValue } from '../../hooks/useDecisions.js';
 import { useNotificationsValue } from '../../hooks/useNotifications.js';
-import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
-import {
-  type NotificationSubjectKind,
-  notificationHref,
-  notificationLine,
-  notificationSubjectLabel,
-} from '../../lib/notifications.js';
 import { hrefs } from '../../lib/router.js';
 import { DecisionList } from '../decisions/DecisionList.js';
-import type { StatTileDeco } from '../kit/data-panel.js';
-import { Icon, type IconName } from '../kit/icon.js';
+import { Icon } from '../kit/icon.js';
 import { Popover, PopoverContent, PopoverTrigger } from '../kit/popover.js';
 import { Tabs } from '../kit/tabs.js';
+import { NotificationRow } from '../notifications/NotificationRow.js';
 
 /** How many rows the bell shows; 今天 lists them all. */
 export const BELL_ROWS = 6;
@@ -207,20 +199,11 @@ function DecisionsPane({ title, onOpen }: PaneProps) {
   );
 }
 
-/** Each subject's mark: an icon in a decorative tile, as 「等你决定」's rows (`DecisionList`). */
-const SUBJECT_MARK: Readonly<
-  Record<NotificationSubjectKind, { icon: IconName; deco: StatTileDeco }>
-> = {
-  action_request: { icon: 'approvals', deco: 'violet' },
-  task: { icon: 'tasks', deco: 'cyan' },
-  goal_run: { icon: 'flag', deco: 'blue' },
-  workspace: { icon: 'sparkle', deco: 'indigo' },
-  trigger: { icon: 'clock', deco: 'pink' },
-};
-
 function NotificationsPane({ title, onOpen }: PaneProps) {
   const t = useT();
-  const { items, unread, ready, markAllRead } = useNotificationsValue();
+  const canOpen = useCanOpen();
+  const { items, unread, ready, markAllRead, markRead, triggerNames } = useNotificationsValue();
+  const allHref = hrefs.notifications();
   return (
     <>
       <div className="decisions-popover-head">
@@ -254,77 +237,30 @@ function NotificationsPane({ title, onOpen }: PaneProps) {
       ) : (
         <ul className="decision-list notification-list" aria-label={title}>
           {items.map((notification) => (
-            <NotificationRow key={notification.id} notification={notification} onOpen={onOpen} />
+            <NotificationRow
+              key={notification.id}
+              notification={notification}
+              triggerName={
+                notification.subject.type === 'trigger'
+                  ? (triggerNames.get(notification.subject.id) ?? null)
+                  : null
+              }
+              onMarkRead={(id) => markRead([id])}
+              onOpen={onOpen}
+            />
           ))}
         </ul>
       )}
-    </>
-  );
-}
-
-function NotificationRow({
-  notification,
-  onOpen,
-}: {
-  readonly notification: NotificationWire;
-  readonly onOpen: () => void;
-}) {
-  const t = useT();
-  const canOpen = useCanOpen();
-  const { markRead, triggerNames } = useNotificationsValue();
-  const unread = notification.readAt === null;
-  const href = notificationHref(notification, canOpen);
-  const mark = SUBJECT_MARK[notification.subject.type];
-  const body = (
-    <>
-      <span className={`decision-mark dp-deco-${mark.deco}`} aria-hidden="true">
-        <Icon name={mark.icon} size="s" />
-      </span>
-      <span className="decision-text">
-        <span className="decision-title">{notificationLine(notification, t)}</span>
-        <span className="decision-meta">
-          {notificationSubjectLabel(
-            notification,
-            t,
-            notification.subject.type === 'trigger'
-              ? (triggerNames.get(notification.subject.id) ?? null)
-              : null,
-          )}
-          <span aria-hidden="true"> · </span>
-          <time dateTime={notification.createdAt} title={formatDateTime(notification.createdAt)}>
-            {formatRelative(notification.createdAt, t)}
-          </time>
-        </span>
-      </span>
-      {unread ? (
-        <span className="notification-unread" data-testid="notification-unread">
-          <span className="visually-hidden">{t('未读', 'Unread')}</span>
-        </span>
-      ) : null}
-      {href !== null ? <Icon name="chevron-right" size="s" className="decision-chevron" /> : null}
-    </>
-  );
-  return (
-    <li
-      className="decision-row"
-      data-kind={notification.kind}
-      data-unread={unread || undefined}
-      data-testid="notification-row"
-    >
-      {href !== null ? (
+      {ready && items.length > 0 && canOpen(allHref) !== false ? (
         <a
-          href={href}
-          className="decision-link"
-          onClick={() => {
-            if (unread) markRead([notification.id]);
-            onOpen();
-          }}
+          href={allHref}
+          className="decisions-more"
+          onClick={onOpen}
+          data-testid="notifications-see-all"
         >
-          {body}
+          {t('查看全部通知', 'See all notifications')}
         </a>
-      ) : (
-        <span className="decision-link">{body}</span>
-      )}
-    </li>
+      ) : null}
+    </>
   );
 }
