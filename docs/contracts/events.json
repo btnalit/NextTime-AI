@@ -444,6 +444,7 @@
             "resume",
             "verify",
             "complete",
+            "report",
             "cancel",
             "finish_cancel",
             "fail",

@@ -140,7 +140,8 @@ export interface GoalMove {
    *  stays as it is — the advance writes it last — and a final status clears it (goal/0002). */
   readonly due?: 'now';
   /** Only on `complete` (`goal_runs_outcome`): the objective outcome, what it rests on (I-G5) and,
-   *  for an outcome on the requester's word, their Decision (goal/0005). */
+   *  for an outcome on the requester's word, their Decision (goal/0005). Never on `report`
+   *  (C-006 TR3b, goal/0023): a reported run completes with no outcome — nobody judged it. */
   readonly outcome?: {
     readonly outcome: ObjectiveOutcome;
     readonly basis: GoalOutcomeBasis;
@@ -164,8 +165,10 @@ export async function moveGoalRun(
   move: GoalMove = {},
 ): Promise<GoalRunStatus> {
   const to = transition(GOAL_RUN_TRANSITIONS, from, event);
-  if ((to === 'completed') !== (move.outcome !== undefined)) {
-    throw new Error(`goal run ${goal.id}: an outcome is given exactly when it completes`);
+  if ((to === 'completed' && event !== 'report') !== (move.outcome !== undefined)) {
+    throw new Error(
+      `goal run ${goal.id}: an outcome is given exactly when it completes, except by a report`,
+    );
   }
   const final = FINAL_GOAL_STATUSES.has(to);
   const result = await client.query(

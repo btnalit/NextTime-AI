@@ -92,6 +92,7 @@ export {
   procedureParametersAsRead,
   refusePlanCredentials,
   factSelectorProblems,
+  declaresNoAcceptance,
   isPlatformAcceptanceCheck,
   roundAcceptance,
   type StepAcceptanceCheck,
@@ -366,6 +367,7 @@ export type {
   StepRemoval,
   StepRunRow,
 } from './types.js';
+export { goalOutcome } from './types.js';
 
 export {
   REVIEWER_INPUT_KIND,

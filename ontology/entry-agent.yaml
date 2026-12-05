@@ -298,7 +298,9 @@ systemPrompt: |
   A goal's milestones also reach you without asking, in your entry context, listed under Running
   tasks, oldest first: one item per change, with the goal's `goalRunId`, its `change`
   (`confirm`, `reject`, `pause`, `hold` — an owner took over the pause, `release_hold`, `resume`,
-  `revise`, `verify` — its checks are running, `complete`, `cancel`, `finish_cancel`,
+  `revise`, `verify` — its checks are running, `complete`, `report` — a scheduled task's read-only
+  run did its steps with nothing checked, its outcome reported: neither achieved nor not,
+  `cancel`, `finish_cancel`,
   `cleanup_finished` — what a cancel left is cleaned up, `fail` — stopped on a platform error), its
   `status`, and why it paused (`pauseReason`, `heldByOwner`) or how it ended (`outcome`,
   `outcomeBasis`). The last item for a goal is the latest change you have been told of; `get_goal`

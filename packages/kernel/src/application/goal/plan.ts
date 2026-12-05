@@ -456,6 +456,14 @@ export function isPlatformAcceptanceCheck(kind: GoalAcceptanceCheckKind): boolea
 /** The key and prompt of the implicit `requester_confirm` of a plan without acceptance checks. */
 export const IMPLICIT_CONFIRM_KEY = 'requester_confirm';
 
+/** Whether `plan` (a stored `plan_revisions.plan`) is valid and declares no acceptance check — the
+ *  plan of a run that may be reported (C-006 TR3b): {@link roundAcceptance} would add the implicit
+ *  confirmation to it, which a reported run never gets. */
+export function declaresNoAcceptance(plan: unknown): boolean {
+  const parsed = GoalPlanSchema.safeParse(plan);
+  return parsed.success && (parsed.data.acceptance ?? []).length === 0;
+}
+
 /** The acceptance checks a verification round of `plan` (a stored `plan_revisions.plan`) is made
  *  of: its `acceptance`, or — without any — one `requester_confirm` asking about `statement`.
  *  `null` when the stored plan is not a valid plan. */

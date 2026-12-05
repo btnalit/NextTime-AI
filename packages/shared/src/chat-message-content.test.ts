@@ -85,6 +85,15 @@ const SAMPLE_CONTENTS: SystemMessageContent[] = [
     outcome: 'achieved',
     outcomeBasis: 'verified_by_check',
   },
+  // C-006 TR3b: a scheduled task's read-only run, reported when its steps were done — no basis.
+  {
+    kind: 'system.goal_update',
+    text: 'Goal goal1 reported: its steps are done',
+    goalRunId: 'goal1',
+    change: 'report',
+    status: 'completed',
+    outcome: 'reported',
+  },
   // An event written before `change` existed.
   {
     kind: 'system.goal_update',

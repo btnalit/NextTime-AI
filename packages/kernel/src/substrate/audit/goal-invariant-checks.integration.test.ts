@@ -128,18 +128,30 @@ describe.runIf(DATABASE_URL !== undefined)(
       readonly maxSteps?: number;
       readonly maxRevisions?: number;
       readonly maxWallClockSeconds?: number;
-      readonly outcome?: 'achieved' | 'not_achieved';
+      /** `null` on a completed run: reported (C-006 TR3b, goal/0023), with no basis. */
+      readonly outcome?: 'achieved' | 'not_achieved' | null;
       readonly outcomeBasis?: 'verified_by_check' | 'requester' | 'reviewer_assessed';
+      /** A read-only run a scheduled task started (goal/0022): a Trigger and its run, read at rest
+       *  only — the guards are off, so neither has to exist. */
+      readonly fromTrigger?: boolean;
     }
 
     async function goal(fields: GoalFields = {}): Promise<string> {
       const status = fields.status ?? 'running';
       const ended = ['completed', 'cancelled', 'failed'].includes(status);
+      const outcome =
+        status === 'completed'
+          ? fields.outcome === undefined
+            ? 'achieved'
+            : fields.outcome
+          : null;
       const rows = await raw<{ id: string }>(
         `insert into goal_runs (workspace_id, status, on_behalf_of, statement, current_revision,
            confirmed_at, ended_at, updated_at, budget_max_tokens, budget_max_steps,
-           budget_max_revisions, budget_max_wall_clock_seconds, outcome, outcome_basis)
-         values ($1, $2, $3, 'a goal', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
+           budget_max_revisions, budget_max_wall_clock_seconds, outcome, outcome_basis,
+           trigger_id, trigger_run_id, read_only)
+         values ($1, $2, $3, 'a goal', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+         returning id`,
         [
           workspaceId,
           status,
@@ -152,8 +164,11 @@ describe.runIf(DATABASE_URL !== undefined)(
           fields.maxSteps ?? 100,
           fields.maxRevisions ?? 10,
           fields.maxWallClockSeconds ?? 86_400,
-          status === 'completed' ? (fields.outcome ?? 'achieved') : null,
-          status === 'completed' ? (fields.outcomeBasis ?? 'requester') : null,
+          outcome,
+          outcome !== null ? (fields.outcomeBasis ?? 'requester') : null,
+          fields.fromTrigger ? randomUUID() : null,
+          fields.fromTrigger ? randomUUID() : null,
+          fields.fromTrigger === true,
         ],
       );
       return rows[0]?.id as string;
@@ -846,6 +861,42 @@ describe.runIf(DATABASE_URL !== undefined)(
               `requester-basis ${workspaceId}:${none} (not_achieved on the requester's word, decision none is not theirs saying so)`,
           ),
         ).toBe(true);
+      });
+
+      it('counts a reported run (completed, no outcome) with an acceptance check, a plan in force declaring one, or a step not done (C-006 TR3b, goal/0023)', async () => {
+        // What the CHECKs already hold at rest (`goal_runs_reported`: a read-only scheduled run's)
+        // cannot be written even with the guards off; these are what only the guard holds.
+        const reported = async (
+          steps: Record<string, string> = { s: 'succeeded' },
+          declared: readonly Record<string, unknown>[] = [],
+        ) => {
+          const id = await goal({ status: 'completed', outcome: null, fromTrigger: true });
+          await revision(id, 1, Object.keys(steps), 'accepted', null, declared);
+          for (const [key, status] of Object.entries(steps)) await step(id, key, { status });
+          return id;
+        };
+        const healthy = await reported({ s: 'succeeded', t: 'skipped' });
+        const checked = await reported();
+        await acceptance(checked, 'report', { kind: 'requester_confirm' });
+        const declared = await reported({ s: 'succeeded' }, [observed('up')]);
+        const undone = await reported({ s: 'succeeded', t: 'failed' });
+        const stepless = await reported({});
+
+        const result = await check((client) => checkIG5(client, ALL));
+        expect(mentioned(result, healthy)).toBe(false);
+        for (const [id, detail] of [
+          [checked, '1 acceptance checks'],
+          [declared, 'its plan in force declares acceptance'],
+          [undone, '1 steps not done of 2'],
+          [stepless, '0 steps not done of 0'],
+        ] as const) {
+          expect(result.sample, detail).toContain(`reported ${workspaceId}:${id} (${detail})`);
+        }
+        // The guard and the CHECK hold the rest: no reported run that is not a read-only
+        // scheduled task's.
+        await expect(goal({ status: 'completed', outcome: null })).rejects.toThrow(
+          /goal_runs_reported/,
+        );
       });
 
       it('counts a passed check without its evidence: an Observation of that check that satisfied its predicate, or the requester’s own Decision for it', async () => {

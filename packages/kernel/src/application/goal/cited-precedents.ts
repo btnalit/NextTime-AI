@@ -38,8 +38,9 @@ export interface CitedPrecedentProblem {
 
 /**
  * What is wrong with `ids` as the precedents a plan of `requesterId`'s goal cites, one problem per
- * id at `<at>.<i>` — none when each is a completed goal of theirs, cited once (and, for a planner,
- * one its input gave it). Migration goal/0018 holds the same at the insert
+ * id at `<at>.<i>` — none when each is a completed goal of theirs with an outcome (a reported one,
+ * C-006 TR3b, has none: `find_goal_precedents` never lists it), cited once (and, for a planner,
+ * one its input gave it). Migrations goal/0018 and goal/0023 hold the same at the insert
  * (`plan_revisions_cited_precedents`); this answers first, with the place, nothing written. A goal
  * someone else requested reads exactly like an unknown id.
  */
@@ -54,7 +55,7 @@ export async function citedPrecedentProblems(
   const own = await client.query<{ id: string }>(
     `select id from goal_runs
       where workspace_id = $1 and id = any($2::uuid[]) and on_behalf_of = $3
-        and status = 'completed'`,
+        and status = 'completed' and outcome is not null`,
     [workspaceId, [...new Set(ids)], requesterId],
   );
   const completed = new Set(own.rows.map((row) => row.id));
@@ -68,7 +69,9 @@ export async function citedPrecedentProblems(
     else if (check.offered && !check.offered.has(id)) {
       refuse(`${id} is not one of the precedents your input gives`);
     } else if (!completed.has(id)) {
-      refuse(`${id} is not a completed goal of the requester — find_goal_precedents lists theirs`);
+      refuse(
+        `${id} is not a completed goal of the requester judged achieved or not — find_goal_precedents lists theirs`,
+      );
     }
     seen.add(id);
   });

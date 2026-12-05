@@ -235,7 +235,7 @@ function GoalsList({ state, rows, total, principalNames, onRetry, onOpen, chats 
                     </span>
                   ) : null}
                   {goal.outcome ? (
-                    <StatusChip machine="objectiveOutcome" status={goal.outcome} size="s" />
+                    <StatusChip machine="goalOutcome" status={goal.outcome} size="s" />
                   ) : null}
                   {goal.cleanupPending ? (
                     <span className="text-small text-warn">{t('有残留', 'Leftovers')}</span>

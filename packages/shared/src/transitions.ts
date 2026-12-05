@@ -457,6 +457,7 @@ export const GOAL_RUN_EVENT_VALUES = [
   'resume',
   'verify',
   'complete',
+  'report',
   'cancel',
   'finish_cancel',
   'fail',
@@ -496,6 +497,11 @@ export const GOAL_RUN_EDGES: readonly StateTransition<GoalRunStatus, GoalRunEven
   // `not_achieved` when the requester ends a paused run that way.
   { from: 'verifying', event: 'complete', to: 'completed' },
   { from: 'paused', event: 'complete', to: 'completed' },
+  // C-006 TR3b (goal/0023): a read-only run a scheduled task started, with no acceptance check at
+  // all, is `reported` (已汇报) once its steps are done — no verification, since there is nothing
+  // to verify and no implicit confirmation is added for it. This edge writes only `reported`, and
+  // `reported` is written only here.
+  { from: 'running', event: 'report', to: 'completed' },
   // Cancel: no new step starts; `cancelling` lasts until Tasks are terminated, pending and approved
   // actions withdrawn, and executing actions terminal — or the deadline passes
   // (`cleanup_pending`).

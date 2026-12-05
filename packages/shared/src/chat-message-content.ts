@@ -5,10 +5,10 @@ import {
   BlastRadiusSchema,
   EvaluationStartRefusalSchema,
   GoalOutcomeBasisSchema,
+  GoalOutcomeSchema,
   GoalRunPauseReasonSchema,
   GoalRunStatusSchema,
   LlmRefusalScopeSchema,
-  ObjectiveOutcomeSchema,
   TaskStatusSchema,
   TriggerRevisionStatusSchema,
 } from './enums.js';
@@ -103,7 +103,7 @@ const SystemActionUpdateContent = z.object({
  * when the event that produced it predates it), `status` the run's status after it. The sub-state
  * fields are read from the run when the message is written and only while they still describe
  * that change — `pauseReason` (and `heldByOwner`) for a pause, `outcome` + `outcomeBasis` once
- * completed, `cleanupPending` once cancelled, `revision` for a revision. The goal's statement is
+ * completed (`reported`, C-006 TR3b, with no basis), `cleanupPending` once cancelled, `revision` for a revision. The goal's statement is
  * never copied in: a client reads it with `get_goal`, which shows it the way every read does.
  */
 const SystemGoalUpdateContent = z.object({
@@ -114,7 +114,7 @@ const SystemGoalUpdateContent = z.object({
   status: GoalRunStatusSchema,
   pauseReason: GoalRunPauseReasonSchema.optional(),
   heldByOwner: z.boolean().optional(),
-  outcome: ObjectiveOutcomeSchema.optional(),
+  outcome: GoalOutcomeSchema.optional(),
   outcomeBasis: GoalOutcomeBasisSchema.optional(),
   cleanupPending: z.boolean().optional(),
   revision: z.number().int().positive().optional(),

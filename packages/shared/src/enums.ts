@@ -732,8 +732,21 @@ export type GoalRunPauseAuthority = (typeof GOAL_RUN_PAUSE_AUTHORITY_VALUES)[num
 export const GoalRunPauseAuthoritySchema = asEnum(GOAL_RUN_PAUSE_AUTHORITY_VALUES);
 
 /**
+ * A GoalRun's objective outcome (C-006 TR3b; docs/console-backend-followup-design-2026-12-03.md
+ * §5.4, §5.12 「不判达成的结束」): one of {@link OBJECTIVE_OUTCOME_VALUES}, each resting on a basis
+ * (I-G5, below), or `reported` (已汇报) — a read-only run a scheduled task started, with no
+ * acceptance check at all, ended when its steps did. Nobody judged it, so it has no basis: it is
+ * never a precedent and never counts in an achievement rate. A GoalRun's only — a Turn's and a
+ * Task's outcome stays two-valued. The database allows `reported` only on a read-only Trigger's
+ * run, written only on the `report` edge (goal/0023).
+ */
+export const GOAL_OUTCOME_VALUES = [...OBJECTIVE_OUTCOME_VALUES, 'reported'] as const;
+export type GoalOutcome = (typeof GOAL_OUTCOME_VALUES)[number];
+export const GoalOutcomeSchema = asEnum(GOAL_OUTCOME_VALUES);
+
+/**
  * What a `completed` GoalRun's objective outcome (`achieved` / `not_achieved`,
- * {@link OBJECTIVE_OUTCOME_VALUES}) rests on (I-G5): a platform-run acceptance check the requester
+ * {@link OBJECTIVE_OUTCOME_VALUES}; never `reported`, which rests on nothing) rests on (I-G5): a platform-run acceptance check the requester
  * confirmed (`verified_by_check`), the requester's own word (`requester`), or an independent review
  * (`reviewer_assessed`, W4). `agent_reported` — a Task outcome's basis in `wire/attribution.ts` —
  * is deliberately not one of them: neither a step's Worker nor the entry agent can declare a goal

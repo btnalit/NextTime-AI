@@ -576,11 +576,11 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     describe('the database edge sets equal the shared transition tables', () => {
-      it.each([
-        ['goal_run_transition_allowed', GOAL_RUN_STATUS_VALUES, GOAL_RUN_EDGES],
-        ['plan_revision_transition_allowed', PLAN_REVISION_STATUS_VALUES, PLAN_REVISION_EDGES],
-        ['step_run_transition_allowed', STEP_RUN_STATUS_VALUES, STEP_RUN_EDGES],
-      ] as const)('%s, every (from, to) pair', async (fn, statuses, edges) => {
+      async function edgesMatch(
+        fn: string,
+        statuses: readonly string[],
+        edges: readonly { readonly from: string; readonly to: string }[],
+      ): Promise<void> {
         const result = await sql(
           `select f, t, ${fn}(f, t) as allowed
              from unnest($1::text[]) as f cross join unnest($1::text[]) as t`,
@@ -591,6 +591,22 @@ describe.runIf(DATABASE_URL !== undefined)(
         for (const row of result.rows as { f: string; t: string; allowed: boolean }[]) {
           expect(row.allowed, `${row.f}->${row.t}`).toBe(legal.has(`${row.f}->${row.t}`));
         }
+      }
+
+      // goal/0023 adds `running -> completed` (a read-only Trigger run that reports); the previous
+      // release's copy of this test asserts the edge set without it (reversibility-deltas.json).
+      it('goal_run_transition_allowed, every (from, to) pair, running -> completed among them (goal/0023)', async () => {
+        expect(GOAL_RUN_EDGES).toContainEqual(
+          expect.objectContaining({ from: 'running', to: 'completed' }),
+        );
+        await edgesMatch('goal_run_transition_allowed', GOAL_RUN_STATUS_VALUES, GOAL_RUN_EDGES);
+      });
+
+      it.each([
+        ['plan_revision_transition_allowed', PLAN_REVISION_STATUS_VALUES, PLAN_REVISION_EDGES],
+        ['step_run_transition_allowed', STEP_RUN_STATUS_VALUES, STEP_RUN_EDGES],
+      ] as const)('%s, every (from, to) pair', async (fn, statuses, edges) => {
+        await edgesMatch(fn, statuses, edges);
       });
     });
 
@@ -3230,6 +3246,88 @@ describe.runIf(DATABASE_URL !== undefined)(
         await passStepGone((goalRunId) =>
           takeBaseline(goalRunId, 'gone', ABSENT, { stepKey: 'A' }),
         );
+      });
+    });
+
+    describe('goal/0023: a completed run with no outcome is a read-only scheduled run’s report (C-006 TR3b)', () => {
+      /** The function's body, its comments dropped and its whitespace collapsed. */
+      const bodyOf = (file: string, fn: string) => {
+        const text = readFileSync(path.join(MIGRATIONS_DIR, 'goal', file), 'utf8');
+        const start = text.indexOf(`create or replace function ${fn}(`);
+        expect(start, file).toBeGreaterThanOrEqual(0);
+        const end = text.indexOf('\n$$;', start);
+        expect(end, file).toBeGreaterThan(start);
+        return text
+          .slice(start, end)
+          .replace(/--[^\n]*/g, '')
+          .replace(/\s+/g, ' ');
+      };
+      const collapsed = (text: string) => text.replace(/\s+/g, ' ');
+
+      it('is goal/0019’s goal_runs_status_guard with two checks added — the report edge carries no outcome, and a run with none is a read-only scheduled run’s, unverified, every step done — and nothing else changed', () => {
+        const before = bodyOf('0019_review_acceptance.sql', 'goal_runs_status_guard');
+        const after = bodyOf('0023_reported_outcome.sql', 'goal_runs_status_guard');
+        const added = [
+          collapsed(`if old.status = 'running' and new.status = 'completed' and new.outcome is not null then
+            raise exception 'goal_runs: illegal transition % -> % with an outcome: only a report ends a running run, and it carries none (I-G5)',
+              old.status, new.status;
+          end if; `),
+          collapsed(`if new.outcome is null then
+            if old.status <> 'running' then`),
+        ];
+        for (const text of added) expect(after.split(text), text).toHaveLength(2);
+        // The second block runs to its `end if;` before the basis branches: cut it out whole.
+        const reported = after.slice(
+          after.indexOf(added[1] as string),
+          after.indexOf("if new.outcome_basis = 'verified_by_check' then"),
+        );
+        expect(reported).toContain('new.trigger_run_id is null or not new.read_only');
+        expect(reported).toContain('from goal_acceptance_checks c');
+        expect(reported).toContain("p.plan -> 'acceptance'");
+        expect(reported).toContain("s.status not in ('succeeded', 'skipped', 'superseded')");
+        expect(after.replace(added[0] as string, '').replace(reported, '')).toBe(before);
+      });
+
+      it('is goal/0018’s cited-precedents guard with a precedent needing an outcome, and goal/0001’s edge set with running -> completed', () => {
+        const cited = 'plan_revisions_cited_precedents_guard';
+        expect(bodyOf('0023_reported_outcome.sql', cited)).toBe(
+          bodyOf('0018_plan_revision_cited_precedents.sql', cited)
+            .replace(
+              "and p.status = 'completed' and p.on_behalf_of = requester",
+              "and p.status = 'completed' and p.outcome is not null and p.on_behalf_of = requester",
+            )
+            .replace(
+              'is not a completed goal of the same requester (',
+              'is not a completed goal of the same requester, judged achieved or not (',
+            ),
+        );
+        const edges = 'goal_run_transition_allowed';
+        expect(bodyOf('0023_reported_outcome.sql', edges)).toBe(
+          bodyOf('0001_goal_runs.sql', edges).replace(
+            "('paused', 'completed'),",
+            "('paused', 'completed'), ('running', 'completed'),",
+          ),
+        );
+      });
+
+      it('never lets a run no scheduled task started complete without an outcome, nor one out of verifying or paused', async () => {
+        const running = await runningGoal();
+        await expect(setGoal(running, "status = 'completed', ended_at = now()")).rejects.toThrow(
+          /only a read-only run a scheduled task started is reported/,
+        );
+        const verifying = await runningGoal();
+        await setGoal(verifying, "status = 'verifying'");
+        await expect(setGoal(verifying, "status = 'completed', ended_at = now()")).rejects.toThrow(
+          /only a running run is reported/,
+        );
+        await setGoal(verifying, "status = 'paused', pause_reason = 'needs_decision'");
+        await expect(
+          setGoal(verifying, "status = 'completed', pause_reason = null, ended_at = now()"),
+        ).rejects.toThrow(/only a running run is reported/);
+        // An outcome still only on a completed run, with its basis (goal_runs_outcome).
+        await expect(
+          setGoal(running, "outcome = 'not_achieved', outcome_basis = 'requester'"),
+        ).rejects.toThrow(/goal_runs_outcome/);
       });
     });
 

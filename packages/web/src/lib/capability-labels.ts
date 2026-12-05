@@ -2435,6 +2435,13 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '目标结束，记下结果（达成或未达成）和依据。',
     enHint: 'The goal ended, with its outcome (achieved or not) and the basis for it.',
   },
+  'goal_run.report': {
+    zh: '目标已汇报',
+    en: 'Goal reported',
+    zhHint: '定时任务的只读运行步骤都做完了：没有验收，不判达成与否，结果在定时任务的对话里。',
+    enHint:
+      'A scheduled task’s read-only run finished its steps: nothing was checked, so it is neither achieved nor not achieved; its results are in the scheduled task’s chat.',
+  },
   'goal_run.fail': {
     zh: '目标已失败',
     en: 'Goal failed',

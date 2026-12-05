@@ -479,14 +479,18 @@ TR4 因此不需要迁移。
 
 - **取值**：目标的结果加 `reported`（已汇报）。只加在目标上：shared 里另起一个目标专用的结果枚举（`achieved`、`not_achieved`、`reported`），
   `ObjectiveOutcome` 仍是两值，Task 与 Turn 不变。状态仍是 `completed`，`outcomeBasis` 为空，因为没有人或检查做过判断。
-- **库**：`goal_runs_outcome` 这条 CHECK 今天要求结果与依据同空同不空（goal 0001）。改成依据非空当且仅当结果是 `achieved` 或 `not_achieved`；
-  再加一条：`reported` 只出现在来源是 Trigger 的目标上。
+- **库**（TR3b 定稿时改了写法，goal 0023）：`goal_runs.outcome` 不加第三个值。已汇报在库里就是「已完成，结果和依据都为空」：
+  `goal_runs_outcome` 放宽成「结果只在已完成的目标上，和依据同空同不空」，新加 `goal_runs_reported` 要求这种行是定时任务的只读运行。
+  线上的 `GoalRun.outcome` 与 `system.goal_update.outcome` 由内核从这个状态映射成 `reported`（`application/goal/types.ts` `goalOutcome`）。
+  理由是回滚：上一版的统计（`tallyOutcomesByBasis`）遇到有结果、没依据的行会抛错，规划器的 Worker 提示、技能与 Worker 统计、组合候选会一起断掉；
+  结果为空的行，所有现有的读者本来就不计，回滚只退代码。语义上也对：已汇报就是没有人或检查做过判断。
 - **转移路径**：加一条 `running → completed`（事件 `report`），只给 `reported` 用。不经 `verifying`：那一步是平台跑验收检查，
   而 `goal_acceptance_checks_guard` 的规则是「一条都没声明就是请求人确认」，和「这种目标不补隐含确认」冲突。`reported` 只能经这一条写，
   这一条也只能写 `reported`；shared 的转移表和 `goal_run_transition_allowed` 一起加，两边的比对测试照旧。
 - **守卫与检查（I-G5）**：推进器只在三条同时成立时写 `reported`：来源是 Trigger；计划里没有执行类步骤；没有任何验收检查（包括 `roundAcceptance`
   补的隐含「请求人确认」，这种目标不补它）。库在写入那一刻也核这三条，和另外三种依据一样，写错的分支在落库时就被拒：
-  `goal_runs_status_guard` 加 `outcome = 'reported'` 的分支，三条有一条不过就拒——
+  `goal_runs_status_guard` 加「已完成而没有结果」的分支（只能从 `running` 来，`running → completed` 这条边也不许带结果），
+  三条有一条不过、或者计划里还有步骤没做完，就拒——
   - 来源是 Trigger：目标行上 TriggerRun 的引用非空；
   - 没有执行类步骤：目标是只读运行，看目标行上建时写定、之后不改的只读标记（TR3b 加列；每一步的 Handle 收窄到观察类，执行类请求直接被拒）。
     库里认不出哪个能力是执行类，所以写入时核这个标记，事后检查再按能力表逐步核；

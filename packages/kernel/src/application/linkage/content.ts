@@ -12,6 +12,7 @@ import type {
   TaskStatus,
 } from '@nexttime/shared';
 import { boundedEcho } from '@nexttime/shared';
+import { goalOutcome } from '../goal/index.js';
 
 /**
  * application/linkage/content: pure builders for the `SystemMessageContent` shapes
@@ -216,7 +217,8 @@ export function buildGoalUpdateContent(input: GoalUpdateContentInput): SystemGoa
   const pauseReason = pause ? run.pauseReason : null;
   const heldByOwner = pause && run.pausedByAuthority === 'owner';
   const ended = current && status === 'completed';
-  const outcome = ended ? run.outcome : null;
+  // C-006 TR3b: a completed run with no verdict was reported.
+  const outcome = ended ? goalOutcome(run) : null;
   const outcomeBasis = ended ? run.outcomeBasis : null;
   const cleanupPending =
     current && status === 'cancelled' && change !== 'cleanup_finished' ? run.cleanupPending : false;
@@ -253,9 +255,15 @@ export function buildGoalUpdateContent(input: GoalUpdateContentInput): SystemGoa
       text = `${goal}: every step is done; the platform is checking whether it was achieved`;
       break;
     case 'complete':
-      text = outcome
-        ? `${goal} completed: ${outcome === 'achieved' ? 'achieved' : 'not achieved'}${outcomeBasis ? `, on ${OUTCOME_BASIS_TEXT[outcomeBasis]}` : ''}`
-        : `${goal} completed`;
+      text =
+        outcome === 'achieved' || outcome === 'not_achieved'
+          ? `${goal} completed: ${outcome === 'achieved' ? 'achieved' : 'not achieved'}${outcomeBasis ? `, on ${OUTCOME_BASIS_TEXT[outcomeBasis]}` : ''}`
+          : `${goal} completed`;
+      break;
+    case 'report':
+      // C-006 TR3b: a scheduled task's read-only run; what its step found is in its report, not
+      // judged achieved or not.
+      text = `${goal} reported: every step is done; nothing was checked, so it is neither achieved nor not achieved`;
       break;
     case 'cancel':
       text = `${goal} is being cancelled: no new step starts, running ones are stopped`;

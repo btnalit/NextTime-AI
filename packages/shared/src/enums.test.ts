@@ -29,6 +29,7 @@ import {
   GOAL_ACCEPTANCE_CHECK_KIND_VALUES,
   GOAL_ACCEPTANCE_CHECK_STATUS_VALUES,
   GOAL_OUTCOME_BASIS_VALUES,
+  GOAL_OUTCOME_VALUES,
   GOAL_RUN_PAUSE_AUTHORITY_VALUES,
   GOAL_RUN_PAUSE_REASON_VALUES,
   GOAL_RUN_STATUS_VALUES,
@@ -38,6 +39,7 @@ import {
   GoalAcceptanceCheckKindSchema,
   GoalAcceptanceCheckStatusSchema,
   GoalOutcomeBasisSchema,
+  GoalOutcomeSchema,
   GoalRunPauseAuthoritySchema,
   GoalRunPauseReasonSchema,
   GoalRunStatusSchema,
@@ -310,6 +312,7 @@ const enumsUnderTest = [
     GoalRunPauseAuthoritySchema,
     ['requester', 'owner'],
   ],
+  ['GoalOutcome', GOAL_OUTCOME_VALUES, GoalOutcomeSchema, ['achieved', 'not_achieved', 'reported']],
   [
     'GoalOutcomeBasis',
     GOAL_OUTCOME_BASIS_VALUES,
@@ -378,8 +381,8 @@ const enumsUnderTest = [
 ] as const;
 
 describe('enums', () => {
-  it('covers all 41 domain enums required by R4 + S2.2 + S2.6 + R-55 (TurnStatus) + legacy 278 (OperationStatus) + S11 GO1 (ActionRequestFailureKind and the GoalRun / PlanRevision / StepRun vocabulary) + legacy 324 (TaskFailureReason) + the member-management refusal reasons (PrincipalRefusalReason) + S11 GO3b (GoalRunPauseAuthority) + S11 GO4a (GoalAcceptanceCheckKind / Status) + S11 W1a E2-1 (TaskFailureCategory / TaskRefusal) + S11 「门确认不存在」 B-c (GoalAbsenceBaselineStatus) + S11 AA3a (DraftOrigin, legacy 293) + legacy 757 (GateCredentialMode) + legacy 515 (EvaluationStartRefusal)', () => {
-    expect(enumsUnderTest).toHaveLength(41);
+  it('covers all 41 domain enums required by R4 + S2.2 + S2.6 + R-55 (TurnStatus) + legacy 278 (OperationStatus) + S11 GO1 (ActionRequestFailureKind and the GoalRun / PlanRevision / StepRun vocabulary) + legacy 324 (TaskFailureReason) + the member-management refusal reasons (PrincipalRefusalReason) + S11 GO3b (GoalRunPauseAuthority) + S11 GO4a (GoalAcceptanceCheckKind / Status) + S11 W1a E2-1 (TaskFailureCategory / TaskRefusal) + S11 「门确认不存在」 B-c (GoalAbsenceBaselineStatus) + S11 AA3a (DraftOrigin, legacy 293) + legacy 757 (GateCredentialMode) + legacy 515 (EvaluationStartRefusal) + C-006 TR3b (GoalOutcome)', () => {
+    expect(enumsUnderTest).toHaveLength(42);
   });
 
   for (const [name, values, schema, expected] of enumsUnderTest) {

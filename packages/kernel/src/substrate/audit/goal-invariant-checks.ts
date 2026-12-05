@@ -597,6 +597,43 @@ export async function checkIG5(
                  )
                order by g.ended_at desc, g.id desc`,
       },
+      // C-006 TR3b (goal/0023): a completed run with no outcome was reported — only a read-only
+      // run a scheduled task started, with no acceptance check in any round and none its plan in
+      // force declares, every step done (`goal_runs_status_guard` holds the same at the write).
+      {
+        label: 'reported',
+        sql: `with reported as (
+                select g.workspace_id, g.id, g.ended_at, g.trigger_run_id, g.read_only,
+                       (select count(*) from goal_acceptance_checks c
+                         where c.workspace_id = g.workspace_id and c.goal_run_id = g.id) as checks,
+                       (select count(*) from plan_revisions p
+                         where p.workspace_id = g.workspace_id and p.goal_run_id = g.id
+                           and p.revision = g.current_revision and p.status = 'accepted'
+                           and (coalesce(jsonb_typeof(p.plan -> 'acceptance'), 'null') = 'null'
+                                or (jsonb_typeof(p.plan -> 'acceptance') = 'array'
+                                    and jsonb_array_length(p.plan -> 'acceptance') = 0))) as undeclared,
+                       (select count(*) from step_runs s
+                         where s.workspace_id = g.workspace_id and s.goal_run_id = g.id
+                           and s.status not in ('succeeded', 'skipped', 'superseded')) as not_done,
+                       (select count(*) from step_runs s
+                         where s.workspace_id = g.workspace_id and s.goal_run_id = g.id
+                           and s.status in ('succeeded', 'skipped')) as done
+                  from goal_runs g
+                 where g.status = 'completed' and g.outcome is null
+              )
+              select workspace_id, id,
+                     concat_ws(', ',
+                       case when trigger_run_id is null then 'no scheduled task''s run' end,
+                       case when not read_only then 'not read-only' end,
+                       case when checks > 0 then checks || ' acceptance checks' end,
+                       case when undeclared = 0 then 'its plan in force declares acceptance' end,
+                       case when not_done > 0 or done = 0 then not_done || ' steps not done of '
+                         || (not_done + done) end) as detail
+                from reported
+               where trigger_run_id is null or not read_only or checks > 0 or undeclared = 0
+                  or not_done > 0 or done = 0
+               order by ended_at desc, id desc`,
+      },
       {
         label: 'passed-without-evidence',
         sql: `select c.workspace_id, c.goal_run_id as id,

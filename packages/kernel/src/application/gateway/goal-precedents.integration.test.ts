@@ -63,6 +63,8 @@ interface GoalFixture {
   readonly checks?: readonly { readonly key: string; readonly status: 'passed' | 'failed' }[];
   /** The checks the requester overrode — an `achieved` on their word over them. */
   readonly overridden?: readonly string[];
+  /** C-006 TR3b (goal/0023): a scheduled task's read-only run that ended with no outcome. */
+  readonly reported?: boolean;
 }
 
 describe.runIf(DATABASE_URL !== undefined)(
@@ -167,7 +169,8 @@ describe.runIf(DATABASE_URL !== undefined)(
     async function goal(name: string, input: GoalFixture): Promise<string> {
       const status = input.status ?? 'completed';
       const endedAt = input.endedAt ?? daysAgo(1);
-      const outcome = status === 'completed' ? (input.outcome ?? 'achieved') : null;
+      const outcome =
+        status === 'completed' && !input.reported ? (input.outcome ?? 'achieved') : null;
       const basis = outcome ? (input.basis ?? 'verified_by_check') : null;
       const requester = principals[input.requester];
       let decisionId: string | null = null;
@@ -200,8 +203,10 @@ describe.runIf(DATABASE_URL !== undefined)(
       const [row] = await raw<{ id: string }>(
         `insert into goal_runs (workspace_id, status, outcome, outcome_basis, outcome_decision_id,
            on_behalf_of, statement, current_revision, confirmed_at, budget_max_tokens,
-           budget_max_steps, budget_max_revisions, budget_max_wall_clock_seconds, ended_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 100000, 10, 5, 3600, $9) returning id`,
+           budget_max_steps, budget_max_revisions, budget_max_wall_clock_seconds, ended_at,
+           trigger_id, trigger_run_id, read_only)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 100000, 10, 5, 3600, $9, $10, $11, $12)
+         returning id`,
         [
           workspaceId,
           status,
@@ -212,6 +217,9 @@ describe.runIf(DATABASE_URL !== undefined)(
           input.statement ?? `goal ${name}`,
           revision,
           endedAt,
+          input.reported ? randomUUID() : null,
+          input.reported ? randomUUID() : null,
+          input.reported === true,
         ],
       );
       const goalRunId = row?.id as string;
@@ -340,6 +348,14 @@ describe.runIf(DATABASE_URL !== undefined)(
         status: 'cancelled',
         steps: [{ key: 'renew', worker: workerA }],
       });
+      // C-006 TR3b: reported — ended with no verdict, the most recent of alice's of every kind.
+      await goal('reported', {
+        requester: 'alice',
+        endedAt: daysAgo(0.5),
+        procedure: { id: procedureId, version: 2 },
+        steps: [{ key: 'renew', worker: workerA }],
+        reported: true,
+      });
       await goal('tooOld', {
         requester: 'alice',
         endedAt: daysAgo(GOAL_PRECEDENT_WINDOW_DAYS + 1),
@@ -441,7 +457,7 @@ describe.runIf(DATABASE_URL !== undefined)(
 
     it("only the requester's own goals — an owner's too — and never a cancelled or too old one", async () => {
       const alices = ids(await precedents(human('alice'), { limit: 10 }));
-      for (const name of ['cancelled', 'tooOld', 'bobs', 'owners']) {
+      for (const name of ['cancelled', 'reported', 'tooOld', 'bobs', 'owners']) {
         expect(alices).not.toContain(goals[name]);
       }
       // The owner reads every goal in the console, but its precedents are its own goals alone.

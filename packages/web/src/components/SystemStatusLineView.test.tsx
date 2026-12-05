@@ -269,6 +269,33 @@ describe('SystemStatusLineView', () => {
     expect(outcome.className).toMatch(/chip-danger/);
   });
 
+  it('C-006 TR3b: a reported end says so in words and with a grey 已汇报 chip, never achieved or not', () => {
+    render(
+      <SystemStatusLineView
+        line={{
+          variant: 'goal_update',
+          text: 'Goal goal-1 reported: every step is done',
+          goalRunId: 'goal-1',
+          change: 'report',
+          status: 'completed',
+          pauseReason: null,
+          heldByOwner: false,
+          outcome: 'reported',
+          outcomeBasis: null,
+          cleanupPending: false,
+          revision: null,
+        }}
+      />,
+    );
+    const line = screen.getByTestId('system-status-line');
+    expect(line.textContent).toMatch(/已汇报：所有步骤都已完成，没有验收，不判达成与否/);
+    expect(line.textContent).not.toMatch(/未达成结束|目标已达成/);
+    const outcome = screen.getByTestId('system-status-goal-outcome');
+    expect(outcome.getAttribute('data-status')).toBe('reported');
+    expect(outcome.textContent).toBe('已汇报');
+    expect(outcome.className).toMatch(/chip-neutral/);
+  });
+
   it('#737 UX P2-2: a milestone and a goal step say which goal, on one line with the whole statement as its title', () => {
     const statement = '复核二号仓的低库存 SKU，并确认库存系统读数正常。';
     const { unmount } = render(

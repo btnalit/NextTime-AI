@@ -9,6 +9,7 @@ import {
   GoalAcceptanceCheckKindSchema,
   GoalAcceptanceCheckStatusSchema,
   GoalOutcomeBasisSchema,
+  GoalOutcomeSchema,
   GoalPlannerModeSchema,
   GoalRunPauseAuthoritySchema,
   GoalRunPauseReasonSchema,
@@ -94,8 +95,10 @@ export type GoalStepCountsWire = z.infer<typeof GoalStepCountsWireSchema>;
 
 /** A GoalRun — `list_goals`' item and the head of `get_goal`'s result. Sub-states are set exactly
  *  while their status holds: `pauseReason` (and, for a person's pause, `pausedBy` with the
- *  authority it carries — `owner` holds someone else's run) while paused, `outcome` with its basis
- *  once completed, `outcomeDecisionId` when the outcome rests on the requester's word.
+ *  authority it carries — `owner` holds someone else's run) while paused, `outcome` once completed
+ *  — with its basis, except a scheduled task's read-only run that is `reported` (C-006 TR3b, which
+ *  rests on no one's judgment) — and `outcomeDecisionId` when the outcome rests on the requester's
+ *  word.
  *  `cleanupPending`: cancelled while Tasks or executing actions were still left (`get_goal`'s
  *  `leftovers`). `currentRevision` is `null` until confirmed. */
 export const GoalRunWireSchema = z
@@ -106,7 +109,7 @@ export const GoalRunWireSchema = z
     pausedBy: z.string().nullable(),
     pausedByAuthority: GoalRunPauseAuthoritySchema.nullable(),
     cleanupPending: z.boolean(),
-    outcome: ObjectiveOutcomeSchema.nullable(),
+    outcome: GoalOutcomeSchema.nullable(),
     outcomeBasis: GoalOutcomeBasisSchema.nullable(),
     outcomeDecisionId: z.string().nullable(),
     onBehalfOf: z.string(),
