@@ -1187,6 +1187,14 @@ describe('ADMIN_AGENT_CEILING_CAPABILITIES (S11 AA1, AA3a, AA3b, AA4c, AA5a, AA5
     }
   });
 
+  it('lets the entry agent read its person’s scheduled tasks before it proposes one (C-006 TR3c)', () => {
+    // On a Handle each read sees only the obo's own (application/trigger views.ts).
+    for (const name of ['list_triggers', 'get_trigger', 'list_trigger_runs']) {
+      expect(ENTRY_CEILING_CAPABILITIES, name).toContain(name);
+      expect(WORKER_CEILING_CAPABILITIES, name).not.toContain(name);
+    }
+  });
+
   it('holds every capability only an admin agent calls, and no other ceiling holds one (S11 AA2)', () => {
     const agentOnly = CAPABILITY_REGISTRY.filter((capability) => capability.adminAgentOnly).map(
       (capability) => capability.name,

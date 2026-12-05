@@ -1442,6 +1442,48 @@ describe.runIf(DATABASE_URL !== undefined)(
         }
       });
 
+      it('writes its card only into its person’s own conversation: their running Turn in someone else’s gets none (#1725 credentials seat)', async () => {
+        const [session] = await rows<{ id: string }>(
+          `insert into sessions (workspace_id, principal_id, kind, on_behalf_of, status)
+           values ($1, $2, 'entry', $2, 'active') returning id`,
+          [workspaceId, ids.carol],
+        );
+        // Shared with the workspace, so she reads it and her Turn there is found: it is still
+        // not hers to write a card into.
+        const [chat] = await rows<{ id: string }>(
+          `insert into chats (workspace_id, owner_principal_id, visibility)
+           values ($1, $2, 'workspace') returning id`,
+          [workspaceId, ids.alice],
+        );
+        const [turn] = await rows<{ id: string }>(
+          `insert into activities (workspace_id, kind, chat_id, sequence, status, started_by)
+           values ($1, 'agent_turn', $2, 1, 'running', $3) returning id`,
+          [workspaceId, chat?.id, ids.carol],
+        );
+        try {
+          const { trigger: made } = await propose(
+            'carol',
+            sentence({ name: 'Not in her conversation' }),
+            session?.id,
+          );
+          expect(made.status).toBe('proposed');
+          expect(
+            await rows(
+              `select chat_id from chat_messages
+                where workspace_id = $1 and content->>'kind' = 'system.trigger_proposal'
+                  and content->>'triggerId' = $2`,
+              [workspaceId, made.id],
+            ),
+          ).toEqual([]);
+        } finally {
+          await rows(
+            `update activities set status = 'completed', ended_at = now()
+              where workspace_id = $1 and id = $2`,
+            [workspaceId, turn?.id],
+          );
+        }
+      });
+
       it('refused, writing nothing: from the human channel, a member’s agent proposing a Procedure, a credential, scheduled tasks off', async () => {
         const count = await triggerCount();
         // The person makes one themselves (create_trigger); proposing is their agent’s.
@@ -1662,7 +1704,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
       });
 
-      it('checked again when confirmed, as if made now — a Procedure no longer published, no daily cost cap — and nothing changes', async () => {
+      it('checked again when confirmed, as if made now — a Procedure no longer published, no daily cost cap, the active limit reached — and nothing changes', async () => {
         const own = await publishedProcedure();
         const { trigger: made } = await propose(
           'alice',
@@ -1677,6 +1719,19 @@ describe.runIf(DATABASE_URL !== undefined)(
           });
         } finally {
           await setDailyCap(10);
+        }
+        // As many active as the platform allows each person: a new one confirmed would be one
+        // more (#1725 kernel seat).
+        const active = await activeOf('alice');
+        await setPlatform({ triggerActiveLimitPerPerson: active });
+        try {
+          expect(await refused('alice', 'confirm_trigger', decide)).toMatchObject({
+            status: 409,
+            code: 'active_trigger_limit',
+            details: { limit: active, active },
+          });
+        } finally {
+          await setPlatform({ triggerActiveLimitPerPerson: 100 });
         }
         await withWorkspace(pool, { workspaceId, principalId: ids.owner }, (client) =>
           deprecateProcedure(client, workspaceId, own.procedureId),
@@ -1703,6 +1758,20 @@ describe.runIf(DATABASE_URL !== undefined)(
           }),
         );
         const stale = old.result.trigger.id;
+        // Past its time and not swept yet: expired all the same — neither confirmed nor turned
+        // down, and nothing is written (#1725 kernel seat).
+        for (const name of ['confirm_trigger', 'reject_trigger']) {
+          const late = await refused('carol', name, { triggerId: stale, revision: 1 });
+          expect(late, name).toMatchObject({ status: 409, code: 'illegal_transition' });
+          expect(late.message, name).toContain(
+            `, unconfirmed for ${TRIGGER_PROPOSAL_TTL_DAYS} days;`,
+          );
+        }
+        expect(await revisionRow(stale, 1)).toMatchObject({ status: 'proposed', decided_at: null });
+        expect((await changes(stale)).map((row) => row.action)).toEqual(['trigger.propose']);
+        expect(
+          TriggerDetailWireSchema.parse(await call('carol', 'get_trigger', { triggerId: stale })),
+        ).toMatchObject({ status: 'proposed', revision: null });
         const due = async () =>
           (await claimExpiredProposals(pool, { limit: 1000 })).filter(
             (target) => target.workspaceId === workspaceId,

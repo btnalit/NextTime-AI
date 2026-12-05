@@ -310,7 +310,8 @@ export interface DecideProposalInput extends TriggerWriteOptions {
 }
 
 /** The proposal `input.revision` names, or the answer when it is already as asked (`settled`) —
- *  a proposal only: a revision the person wrote themselves was never one to confirm or turn down. */
+ *  a proposal only: a revision the person wrote themselves was never one to confirm or turn down,
+ *  and one past its time is expired whether or not the timer's sweep has reached it yet. */
 async function lockProposal(
   client: PoolClient,
   workspaceId: string,
@@ -331,6 +332,15 @@ async function lockProposal(
     throw new TriggerError(
       'illegal_transition',
       `${revisionOf(trigger.id, input.revision)} is ${what}, not a proposal waiting; it cannot be ${doing.verb === 'confirms' ? 'confirmed' : 'turned down'}`,
+    );
+  }
+  // Past its time (TRIGGER_PROPOSAL_TTL_DAYS) and not swept yet: expired all the same — the sweep
+  // writes it so on its next tick (#1725 kernel seat).
+  const now = input.now ?? new Date();
+  if (proposal.expiresAt !== null && proposal.expiresAt.getTime() <= now.getTime()) {
+    throw new TriggerError(
+      'illegal_transition',
+      `${revisionOf(trigger.id, input.revision)} expired at ${proposal.expiresAt.toISOString()}, unconfirmed for ${TRIGGER_PROPOSAL_TTL_DAYS} days; it cannot be ${doing.verb === 'confirms' ? 'confirmed' : 'turned down'}`,
     );
   }
   return { trigger, proposal };
