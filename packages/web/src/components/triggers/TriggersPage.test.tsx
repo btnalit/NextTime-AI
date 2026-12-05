@@ -84,13 +84,16 @@ describe('TriggersPage (S11 TR2b)', () => {
     expect(within(items[0] as HTMLElement).getByTestId('trigger-row-next').textContent).toBe(
       '下次 2026-12-05 09:00 (Asia/Shanghai)',
     );
+    // Paused by a person: who (#1718 UX P3-3) — here the reader, an owner, holding Bob's.
     expect(
       within(items[1] as HTMLElement).getByTestId('trigger-row-pause-reason').textContent,
-    ).toMatch(/（所有者锁定）$/);
+    ).toBe('你锁定了它');
     expect(items[1]?.textContent).toContain('Bob');
     expect(items[1]?.textContent).toContain('上次');
     // A builder or an owner may make one.
     expect(screen.getByTestId('trigger-new').getAttribute('href')).toBe('#/work/triggers/new');
+    // An owner sees everyone's, and is not told otherwise.
+    expect(screen.queryByText(/你只能看到自己建的/)).toBeNull();
     // More than one creator: the reader can narrow to one.
     fireEvent.change(screen.getByTestId('triggers-creator-filter'), { target: { value: OTHER } });
     expect(within(list).getAllByTestId('trigger-row')).toHaveLength(1);
@@ -136,8 +139,12 @@ describe('TriggersPage (S11 TR2b)', () => {
     });
     renderPage(builder);
     await waitFor(() =>
-      expect(screen.getByTestId('triggers-empty').textContent).toContain('点「新建定时任务」'),
+      expect(screen.getByTestId('triggers-empty').textContent).toContain(
+        '点右上角「新建定时任务」：选一个已发布的流程',
+      ),
     );
+    // A builder sees only their own, and is told so (#1718 UX P3-4).
+    expect(screen.getByText(/你只能看到自己建的。$/)).toBeTruthy();
     expect(screen.getByTestId('trigger-new')).toBeTruthy();
     cleanup();
 

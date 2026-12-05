@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { describeError, presentError } from './errors.js';
+import { trigger, triggerRun } from './trigger-fixtures.test-helpers.js';
 import type {
   ActionPendingPush,
   ChatMessage,
@@ -509,6 +510,31 @@ describe('WsClient', () => {
       unsubscribe();
       socket.receive({ jsonrpc: '2.0', method: 'notification.created', params: push });
       expect(onCreated).toHaveBeenCalledTimes(1);
+    });
+
+    it('delivers trigger.updated and trigger.run (TR2b) whole, and not after unsubscribing', async () => {
+      const { client, sockets } = harness;
+      const socket = await connectAndAuth(client, sockets);
+      const onUpdated = vi.fn();
+      const onRun = vi.fn();
+      const stopUpdated = client.onTriggerUpdated(onUpdated);
+      const stopRun = client.onTriggerRun(onRun);
+
+      const updated = { type: 'trigger.updated', trigger: trigger({ status: 'paused' }) };
+      const run = { type: 'trigger.run', run: triggerRun({ outcome: 'skipped' }) };
+      socket.receive({ jsonrpc: '2.0', method: 'trigger.updated', params: updated });
+      socket.receive({ jsonrpc: '2.0', method: 'trigger.run', params: run });
+      expect(onUpdated).toHaveBeenCalledTimes(1);
+      expect(onUpdated).toHaveBeenCalledWith(updated);
+      expect(onRun).toHaveBeenCalledTimes(1);
+      expect(onRun).toHaveBeenCalledWith(run);
+
+      stopUpdated();
+      stopRun();
+      socket.receive({ jsonrpc: '2.0', method: 'trigger.updated', params: updated });
+      socket.receive({ jsonrpc: '2.0', method: 'trigger.run', params: run });
+      expect(onUpdated).toHaveBeenCalledTimes(1);
+      expect(onRun).toHaveBeenCalledTimes(1);
     });
 
     it('stops delivering to a listener after it unsubscribes', async () => {

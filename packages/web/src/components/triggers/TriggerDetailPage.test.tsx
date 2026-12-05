@@ -194,8 +194,12 @@ describe('TriggerDetailPage (S11 TR2b)', () => {
   it('its creator, held, sees why 恢复 and 立即运行 wait and cannot lift the hold; an owner can', async () => {
     const creator = scriptedHttp(handlers(asCreator, heldDetail));
     renderPage(creator);
-    expect((await screen.findByTestId('trigger-held')).textContent).toContain(
-      '工作区所有者锁定了它',
+    // Who holds it, and what that means for its creator (#1718 UX P3-3).
+    expect((await screen.findByTestId('trigger-held')).textContent).toBe(
+      '你不能恢复或立即运行，要等所有者解除锁定',
+    );
+    expect(screen.getByTestId('trigger-pause-reason').textContent).toMatch(
+      /^工作区所有者.*锁定了它$/,
     );
     for (const op of ['runNow', 'resume']) {
       const button = screen.getByTestId(`trigger-op-${op}`) as HTMLButtonElement;

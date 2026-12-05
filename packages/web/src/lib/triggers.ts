@@ -44,6 +44,37 @@ export function triggerPauseReasonLabel(reason: TriggerPauseReason, t: Translate
   return pick(PAUSE_REASON[reason], t);
 }
 
+/**
+ * Why it is paused, naming who paused it when a person did (`requested`, #1718 UX P3-3): 你 for the
+ * reader, the person's name (`nameOf`) for someone else, and a workspace owner's pause of someone
+ * else's as the hold it is (`triggerHeld`). Only its creator or an owner pauses one, so a pause
+ * that is no hold is its creator's. `null` when it is not paused for a reason.
+ */
+export function triggerPauseText(
+  trigger: Pick<TriggerWire, 'status' | 'pauseReason' | 'pausedBy' | 'pausedByAuthority'>,
+  readerId: string | null,
+  nameOf: (principalId: string) => string | null,
+  t: Translate,
+): string | null {
+  if (trigger.pauseReason === null) return null;
+  if (trigger.pauseReason !== 'requested' || trigger.pausedBy === null) {
+    return triggerPauseReasonLabel(trigger.pauseReason, t);
+  }
+  const held = triggerHeld(trigger);
+  if (trigger.pausedBy === readerId) {
+    return held ? t('你锁定了它', 'You hold it') : t('你暂停了它', 'You paused it');
+  }
+  const name = nameOf(trigger.pausedBy);
+  if (held) {
+    return name !== null
+      ? t(`工作区所有者 ${name} 锁定了它`, `Workspace owner ${name} holds it`)
+      : t('工作区所有者锁定了它', 'A workspace owner holds it');
+  }
+  return name !== null
+    ? t(`${name} 暂停了它`, `${name} paused it`)
+    : triggerPauseReasonLabel('requested', t);
+}
+
 const SKIP_REASON: Readonly<Record<TriggerRunSkipReason, Pair>> = {
   paused: ['定时任务已暂停', 'The scheduled task is paused'],
   owner_ineligible: ['创建人现在不能运行它', 'Its creator cannot run it now'],

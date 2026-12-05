@@ -163,6 +163,54 @@ describe('TriggerFormPage (S11 TR2b)', () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 
+  it('a Procedure that makes no goal is offered greyed out, saying why; the one it runs now says so (#1718 UX P2)', async () => {
+    const manual = procedureRow({
+      id: '00000000-0000-4000-8000-000000000093',
+      name: '手动巡检',
+      steps: [{ kind: 'approval', description: '找值班的人批' }],
+    });
+    const http = scriptedHttp(
+      handlers(asCreator, { list_procedures: () => ({ items: [procedureRow(), manual] }) }),
+    );
+    renderForm(http);
+    const option = (await screen.findByRole('option', {
+      name: '手动巡检 · v2（有门操作或审批步骤，不能定时运行）',
+    })) as HTMLOptionElement;
+    expect(option.disabled).toBe(true);
+    expect(
+      (screen.getByRole('option', { name: `${procedureRow().name} · v2` }) as HTMLOptionElement)
+        .disabled,
+    ).toBe(false);
+    expect(screen.getByTestId('trigger-form-no-plan-hint').textContent).toMatch(
+      /^灰掉的流程不能定时运行/,
+    );
+    cleanup();
+
+    // One it runs already (made before this was checked) stays chosen, and says why it cannot save.
+    const pinnedToManual = scriptedHttp(
+      handlers(asCreator, {
+        list_procedures: () => ({ items: [procedureRow(), manual] }),
+        get_trigger: () =>
+          triggerDetail({
+            action: {
+              kind: 'procedure',
+              procedureId: manual.id,
+              procedureName: manual.name,
+              version: 2,
+              parameters: null,
+            },
+          } as Partial<TriggerDetailWire>),
+      }),
+    );
+    renderForm(pinnedToManual, TRIGGER_ID);
+    expect((await screen.findByTestId('trigger-form-no-plan')).textContent).toMatch(
+      /有门操作或审批步骤.*换一个流程才能保存/,
+    );
+    expect((screen.getByRole('option', { name: /^手动巡检/ }) as HTMLOptionElement).disabled).toBe(
+      false,
+    );
+  });
+
   it('a refusal that names fields lands on them; the rest is listed above the button', async () => {
     const http = scriptedHttp(
       handlers(asCreator, {
@@ -172,6 +220,7 @@ describe('TriggerFormPage (S11 TR2b)', () => {
             problems: [
               'schedule.expression: this expression matches no date (like 30 February)',
               'budget: above the workspace limit',
+              "Procedure step 2 is an operation step — a goal's plan runs Workers and checks their work, so a Procedure with an operation step makes no plan",
               'something the form does not place',
             ],
           });
@@ -183,10 +232,19 @@ describe('TriggerFormPage (S11 TR2b)', () => {
       target: { value: '0 9 30 2 *' },
     });
     fireEvent.click(screen.getByTestId('trigger-form-submit'));
-    await waitFor(() =>
-      expect(screen.getByTestId('trigger-form-problems').textContent).toBe(
-        'something the form does not place',
-      ),
+    // The rest above the button, in the person's words; the kernel's own text only under 技术细节
+    // where the sentence cannot say what it does (#1718 UX P2).
+    const rest = await screen.findByTestId('trigger-form-problems');
+    expect(
+      within(rest)
+        .getAllByRole('listitem')
+        .map((item) => item.firstChild?.textContent),
+    ).toEqual([
+      '这个流程的第 2 步是门操作步骤：这种流程只能由人照着做，建不成目标，不能定时运行',
+      '这个流程现在建不成目标',
+    ]);
+    expect(within(rest).getByTestId('trigger-form-problem-detail').textContent).toBe(
+      'something the form does not place',
     );
     const expression = screen.getByTestId('trigger-form-expression');
     const describedBy = expression.getAttribute('aria-describedby') ?? '';

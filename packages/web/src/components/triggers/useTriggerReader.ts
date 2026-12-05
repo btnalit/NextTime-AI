@@ -9,6 +9,8 @@ export interface TriggerReader extends TriggerViewer {
   readonly mayRunProcedures: boolean;
   /** Sees every scheduled task of the workspace, not only their own (operator, owner). */
   readonly seesAll: boolean;
+  /** Known to see only their own (#1718 UX P3-4): the role is read, and it is not one above. */
+  readonly seesOnlyOwn: boolean;
 }
 
 /** S11 TR2b: who is reading, as the scheduled task pages need it. */
@@ -20,5 +22,6 @@ export function useTriggerReader(http: CapabilityCaller): TriggerReader {
     isOwner: role === 'owner',
     mayRunProcedures: role !== null && roleSatisfiesMinRole(role, 'builder'),
     seesAll: role === 'owner' || role === 'operator',
+    seesOnlyOwn: role !== null && role !== 'owner' && role !== 'operator',
   };
 }

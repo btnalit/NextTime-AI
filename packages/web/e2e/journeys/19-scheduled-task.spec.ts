@@ -70,7 +70,7 @@ const NAME = `旅程⑲ 每年整理一次（${RUN}）`;
 const RENAMED = `旅程⑲ 每年一月整理（${RUN}）`;
 const BUILDER_LOGIN = `j19builder${RUN}`;
 const BUILDER_NAME = `旅程⑲ 构建者 ${RUN}`;
-const HELD_NOTE = '工作区所有者锁定了它：你不能恢复或立即运行，要等所有者解除';
+const HELD_NOTE = '你不能恢复或立即运行，要等所有者解除锁定';
 
 interface CapResult {
   readonly ok: boolean;
@@ -174,12 +174,12 @@ test.describe('Journey ⑲: 定时任务的一生', () => {
       { login: BUILDER_LOGIN, displayName: BUILDER_NAME, workspaceId: null },
     );
 
-    // --- 1. 平台管理员打开定时任务 --------------------------------------------------------------
-    await setTriggersSwitch(page, true);
     let switchedOff = false;
-
     await withRestore(
       async () => {
+        // --- 1. 平台管理员打开定时任务（在 withRestore 里：打开后哪一步失败，都由它关上）------------
+        await setTriggersSwitch(page, true);
+
         // --- 准备（页面外）: Worker、用它做一步的流程、构建者 ------------------------------------
         await signedOut(page);
         const ownerPassword = await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
@@ -302,6 +302,9 @@ test.describe('Journey ⑲: 定时任务的一生', () => {
         // --- 7. 锁定期间，创建人不能恢复或立即运行 ----------------------------------------------
         await loginAsOwnerWithPassword(page, BUILDER_LOGIN, builderPassword);
         await openTrigger(page, RENAMED);
+        await expect(page.getByTestId('trigger-pause-reason')).toHaveText(
+          /^工作区所有者.*锁定了它$/,
+        );
         await expect(page.getByText(HELD_NOTE)).toBeVisible();
         await expect(page.getByRole('button', { name: '恢复', exact: true })).toBeDisabled();
         await expect(page.getByRole('button', { name: '立即运行', exact: true })).toBeDisabled();

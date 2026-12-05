@@ -262,6 +262,11 @@ legend {
   white-space: nowrap;
 }
 
+/* A name that reads as one unit (a button's name in a sentence) stays on one line. */
+.no-wrap {
+  white-space: nowrap;
+}
+
 .pre-wrap {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

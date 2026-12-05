@@ -14,7 +14,7 @@ import {
   formatInZone,
   scheduleText,
   triggerHeld,
-  triggerPauseReasonLabel,
+  triggerPauseText,
   triggerRunNote,
 } from '../../lib/triggers.js';
 import { usePrincipalNames } from '../approvals/useDirectoryNames.js';
@@ -98,10 +98,17 @@ export function TriggersPage({ http, pushes, onOpen }: TriggersPageProps) {
       <PageHeader
         breadcrumb={breadcrumbFor('tasks', t)}
         title={t('定时任务', 'Scheduled tasks')}
-        description={t(
-          '按时间表从已发布的流程建目标：每次都以创建人的名义、在预算内运行，结果写回它的对话。',
-          'Start a goal from a published Procedure on a schedule: each run is in its creator’s name and within its budget, and reports back to its conversation.',
-        )}
+        description={
+          reader.seesOnlyOwn
+            ? t(
+                '按时间表从已发布的流程建目标：每次都以创建人的名义、在预算内运行，结果写回它的对话。你只能看到自己建的。',
+                'Start a goal from a published Procedure on a schedule: each run is in its creator’s name and within its budget, and reports back to its conversation. You see only the ones you made.',
+              )
+            : t(
+                '按时间表从已发布的流程建目标：每次都以创建人的名义、在预算内运行，结果写回它的对话。',
+                'Start a goal from a published Procedure on a schedule: each run is in its creator’s name and within its budget, and reports back to its conversation.',
+              )
+        }
         primaryAction={
           mayCreate ? (
             <Button variant="primary" asChild>
@@ -179,17 +186,22 @@ export function TriggersPage({ http, pushes, onOpen }: TriggersPageProps) {
               : t('没有符合筛选的定时任务', 'No scheduled tasks match this filter')
           }
           body={
-            filter !== 'all' || allRows.length > 0
-              ? undefined
-              : mayCreate
-                ? t(
-                    '定时任务按时间表从一个已发布的流程建目标。点「新建定时任务」，选流程、写时间表和每次的预算。',
-                    'A scheduled task starts a goal from a published Procedure on a schedule. Choose New scheduled task, pick the Procedure, and set its schedule and the budget of each run.',
-                  )
-                : t(
-                    '定时任务按时间表从已发布的流程建目标。建一个要有构建者或工作区所有者的角色。',
-                    'A scheduled task starts a goal from a published Procedure on a schedule. Making one takes the builder or workspace owner role.',
-                  )
+            filter !== 'all' || allRows.length > 0 ? undefined : mayCreate ? (
+              // The header already says what one is (#1718 UX P3-2); the button's name stays whole.
+              <>
+                {t('点右上角', 'Choose ')}
+                <span className="no-wrap">{t('「新建定时任务」', 'New scheduled task')}</span>
+                {t(
+                  '：选一个已发布的流程，写时间表和每次的预算。',
+                  ' at the top right: pick a published Procedure, and set its schedule and the budget of each run.',
+                )}
+              </>
+            ) : (
+              t(
+                '定时任务按时间表从已发布的流程建目标。建一个要有构建者或工作区所有者的角色。',
+                'A scheduled task starts a goal from a published Procedure on a schedule. Making one takes the builder or workspace owner role.',
+              )
+            )
           }
           testId="triggers-empty"
         />
@@ -215,6 +227,12 @@ export function TriggersPage({ http, pushes, onOpen }: TriggersPageProps) {
                       )
                     : null
                 }
+                pauseText={triggerPauseText(
+                  row,
+                  reader.principalId,
+                  (id) => principalNames.get(id) ?? null,
+                  t,
+                )}
                 onOpen={onOpen}
               />
             ))}
@@ -243,11 +261,14 @@ export function TriggersPage({ http, pushes, onOpen }: TriggersPageProps) {
 function TriggerRow({
   trigger,
   creatorName,
+  pauseText,
   onOpen,
 }: {
   readonly trigger: TriggerWire;
   /** Shown to a reader who sees everyone's; `null` for one who sees only their own. */
   readonly creatorName: string | null;
+  /** Why it is paused, and by whom when a person paused it (`triggerPauseText`). */
+  readonly pauseText: string | null;
   readonly onOpen: (triggerId: string) => void;
 }) {
   const t = useT();
@@ -270,10 +291,13 @@ function TriggerRow({
         <span className="row-wrap">
           <span className="font-medium truncate">{trigger.name}</span>
           <StatusChip machine="trigger" status={trigger.status} size="s" />
-          {trigger.pauseReason ? (
+          {pauseText !== null ? (
             <span className="text-small text-warn" data-testid="trigger-row-pause-reason">
-              {triggerPauseReasonLabel(trigger.pauseReason, t)}
-              {held ? t('（所有者锁定）', ' (owner hold)') : ''}
+              {pauseText}
+              {/* A person's pause already says it is a hold. */}
+              {held && trigger.pauseReason !== 'requested'
+                ? t('（所有者锁定）', ' (owner hold)')
+                : ''}
             </span>
           ) : null}
           {trigger.pendingRevision !== null && trigger.status !== 'proposed' ? (

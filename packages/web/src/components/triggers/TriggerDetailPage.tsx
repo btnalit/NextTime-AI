@@ -15,10 +15,11 @@ import {
   formatInZone,
   scheduleText,
   triggerHeld,
-  triggerPauseReasonLabel,
+  triggerPauseText,
   triggerRunCauseLabel,
   triggerRunNote,
 } from '../../lib/triggers.js';
+import { usePrincipalNames } from '../approvals/useDirectoryNames.js';
 import { Button } from '../kit/button.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
@@ -55,6 +56,7 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
   const t = useT();
   const can = useRoleCan(http);
   const reader = useTriggerReader(http);
+  const principalNames = usePrincipalNames(http);
   const detail = useCapability<TriggerDetailWire>(
     http,
     'get_trigger',
@@ -158,6 +160,14 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
   const trigger = detail.state.data;
   const held = triggerHeld(trigger);
   const creator = reader.principalId === trigger.createdBy;
+  const pauseText = triggerPauseText(
+    trigger,
+    reader.principalId,
+    (id) => principalNames.get(id) ?? null,
+    t,
+  );
+  // A person's hold names who holds it in `pauseText`; what it means for its creator still shows.
+  const holdNamed = held && trigger.pauseReason === 'requested';
   const { timezone } = trigger.schedule;
   const overview: KeyValueItem[] = [
     {
@@ -260,22 +270,27 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
       {header(trigger.name)}
       <div className="row-wrap" data-testid="trigger-state">
         <StatusChip machine="trigger" status={trigger.status} testId="trigger-status" />
-        {trigger.pauseReason ? (
+        {pauseText !== null ? (
           <span className="text-small text-warn" data-testid="trigger-pause-reason">
-            {triggerPauseReasonLabel(trigger.pauseReason, t)}
+            {pauseText}
           </span>
         ) : null}
-        {held ? (
+        {held && (creator || !holdNamed) ? (
           <span className="text-small text-warn" data-testid="trigger-held">
             {creator
-              ? t(
-                  '工作区所有者锁定了它：你不能恢复或立即运行，要等所有者解除',
-                  'A workspace owner holds it: you can neither resume nor run it until an owner lifts the hold',
-                )
+              ? holdNamed
+                ? t(
+                    '你不能恢复或立即运行，要等所有者解除锁定',
+                    'You can neither resume nor run it until an owner lifts the hold',
+                  )
+                : t(
+                    '工作区所有者锁定了它：你不能恢复或立即运行，要等所有者解除',
+                    'A workspace owner holds it: you can neither resume nor run it until an owner lifts the hold',
+                  )
               : t('所有者锁定', 'Owner hold')}
           </span>
         ) : null}
-        {held && trigger.pausedBy !== null ? (
+        {held && !holdNamed && trigger.pausedBy !== null ? (
           <RefChip
             kind="principal"
             id={trigger.pausedBy}

@@ -26,15 +26,18 @@ import { hrefs } from '../../lib/router.js';
 import {
   type ProcedureChoice,
   type TriggerFormField,
+  type TriggerFormProblem,
   type TriggerFormValues,
   fieldOfTriggerProblem,
   newTriggerForm,
   parametersTemplate,
   procedureChoices,
+  procedureNoPlanLabel,
   procedureParameterFields,
   readTriggerForm,
   triggerChange,
   triggerFormFrom,
+  triggerFormProblem,
 } from '../../lib/trigger-form.js';
 import {
   CRON_PRESETS,
@@ -48,6 +51,7 @@ import {
 import { Button } from '../kit/button.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
+import { ErrorDetails } from '../kit/error-details.js';
 import { useFieldDescribedBy } from '../kit/field-description.js';
 import { Field } from '../kit/field.js';
 import { Notice } from '../kit/notice.js';
@@ -310,7 +314,7 @@ function TriggerForm({
   const [moveToLatest, setMoveToLatest] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [serverErrors, setServerErrors] = useState<Errors>({});
-  const [formProblems, setFormProblems] = useState<readonly string[]>([]);
+  const [formProblems, setFormProblems] = useState<readonly TriggerFormProblem[]>([]);
   const [error, setError] = useState<unknown | null>(null);
   const [nothingToSave, setNothingToSave] = useState(false);
 
@@ -338,6 +342,7 @@ function TriggerForm({
           name: pinned.procedureName,
           version: pinned.version,
           parameters: null,
+          noPlan: null,
         } satisfies ProcedureChoice,
         ...listed,
       ];
@@ -418,19 +423,25 @@ function TriggerForm({
     }
   }
 
-  /** A refusal that names the fields it is about: on them. */
-  function placeRefusal(err: unknown): { fields: Errors; rest: readonly string[] } | null {
+  /** A refusal that names the fields it is about: on them; the rest above 保存, in the person's
+   *  words (`triggerFormProblem`). */
+  function placeRefusal(
+    err: unknown,
+  ): { fields: Errors; rest: readonly TriggerFormProblem[] } | null {
     if (!(err instanceof HttpError)) return null;
     const problems = err.details?.problems;
     if (err.code === 'invalid_params' && Array.isArray(problems)) {
       const fields: Errors = {};
-      const rest: string[] = [];
+      const rest: TriggerFormProblem[] = [];
       for (const problem of problems) {
         if (typeof problem !== 'string') continue;
         const at = fieldOfTriggerProblem(problem);
-        const text = at !== null && at !== 'procedure' ? scheduleProblemText(problem, t) : problem;
-        if (at === null) rest.push(text);
-        else fields[at] = fields[at] ? `${fields[at]}；${text}` : text;
+        if (at === null) {
+          rest.push(triggerFormProblem(problem, t));
+          continue;
+        }
+        const text = at !== 'procedure' ? scheduleProblemText(problem, t) : problem;
+        fields[at] = fields[at] ? `${fields[at]}；${text}` : text;
       }
       return { fields, rest };
     }
@@ -593,12 +604,39 @@ function TriggerForm({
                         : t('选择一个流程', 'Choose a Procedure')}
                     </option>
                     {choices.map((choice) => (
-                      <option key={choice.id} value={choice.id}>
-                        {`${choice.name} · v${choice.version}`}
+                      <option
+                        key={choice.id}
+                        value={choice.id}
+                        // One that makes no goal is not offered; the one it runs now stays chosen.
+                        disabled={choice.noPlan !== null && choice.id !== values.procedureId}
+                      >
+                        {choice.noPlan !== null
+                          ? `${choice.name} · v${choice.version}${t('（', ' (')}${procedureNoPlanLabel(choice.noPlan, t)}${t('）', ')')}`
+                          : `${choice.name} · v${choice.version}`}
                       </option>
                     ))}
                   </Select>
                 </Field>
+                {chosen?.noPlan ? (
+                  <Notice tone="warn" testId="trigger-form-no-plan">
+                    {chosen.noPlan === 'manual_step'
+                      ? t(
+                          '这个流程有门操作或审批步骤，只能由人照着做，建不成目标，所以不能定时运行。换一个流程才能保存。',
+                          'This Procedure has an Operation or approval step: it is followed by hand and makes no goal, so it cannot run on a schedule. Choose another Procedure to save.',
+                        )
+                      : t(
+                          '这个流程没有 Worker 步骤，建不成目标，所以不能定时运行。换一个流程才能保存。',
+                          'This Procedure has no Worker step and makes no goal, so it cannot run on a schedule. Choose another Procedure to save.',
+                        )}
+                  </Notice>
+                ) : choices.some((choice) => choice.noPlan !== null) ? (
+                  <p className="text-small text-3" data-testid="trigger-form-no-plan-hint">
+                    {t(
+                      '灰掉的流程不能定时运行：有门操作或审批步骤的只能由人照着做，没有 Worker 步骤的建不成目标。',
+                      'The greyed-out Procedures cannot run on a schedule: one with an Operation or approval step is followed by hand, and one with no Worker step makes no goal.',
+                    )}
+                  </p>
+                ) : null}
                 {procedures.state.status === 'error' ? (
                   <ErrorBanner
                     error={procedures.state.error}
@@ -948,7 +986,16 @@ function TriggerForm({
             <Notice tone="danger" testId="trigger-form-problems">
               <ul className="stack-s">
                 {formProblems.map((problem) => (
-                  <li key={problem}>{problem}</li>
+                  <li key={`${problem.text}\n${problem.raw ?? ''}`}>
+                    {problem.text}
+                    {problem.raw !== null ? (
+                      <ErrorDetails
+                        code="invalid_params"
+                        raw={problem.raw}
+                        testId="trigger-form-problem"
+                      />
+                    ) : null}
+                  </li>
                 ))}
               </ul>
             </Notice>

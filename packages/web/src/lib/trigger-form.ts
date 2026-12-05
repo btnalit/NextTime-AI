@@ -13,7 +13,11 @@ import {
   isOutputJsonValue,
 } from '@nexttime/shared';
 import type { Translate } from './i18n.js';
-import { parsedProcedureParameters } from './procedure-template.js';
+import {
+  parsedProcedureParameters,
+  parsedProcedureSteps,
+  procedureNoPlanReason,
+} from './procedure-template.js';
 import { instantToZonedWallTime, zonedWallTimeToInstant } from './triggers.js';
 
 /**
@@ -130,6 +134,9 @@ export interface ProcedureChoice {
   readonly name: string;
   readonly version: number;
   readonly parameters: Readonly<Record<string, unknown>> | null;
+  /** Why it makes no goal, so no scheduled task can run it (`procedureNoPlanReason`, the kernel's
+   *  own rule in `goal/from-procedure.ts`); `null` when it makes one, or when that is not known. */
+  readonly noPlan: 'manual_step' | 'no_worker' | null;
 }
 
 /**
@@ -150,6 +157,7 @@ export function procedureChoices(items: readonly ProcedureSummaryWire[]): Proced
       name: published.name,
       version: published.version,
       parameters: published.parameters,
+      noPlan: procedureNoPlanReason(parsedProcedureSteps(published.steps)),
     });
   }
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -535,4 +543,73 @@ export function fieldOfTriggerProblem(problem: string): TriggerFormField | null 
     return head;
   }
   return null;
+}
+
+/** Why a Procedure choice cannot run on a schedule, after its name in the list (#1718 UX P2). */
+export function procedureNoPlanLabel(
+  reason: NonNullable<ProcedureChoice['noPlan']>,
+  t: Translate,
+): string {
+  return reason === 'manual_step'
+    ? t(
+        '有门操作或审批步骤，不能定时运行',
+        'has an Operation or approval step: cannot run on a schedule',
+      )
+    : t('没有 Worker 步骤，不能定时运行', 'no Worker step: cannot run on a schedule');
+}
+
+/** One of the kernel's problems no field holds, as the person reads it: `raw` is the kernel's
+ *  own text, for 「技术细节」, when the sentence leaves out what it names (an id). */
+export interface TriggerFormProblem {
+  readonly text: string;
+  readonly raw: string | null;
+}
+
+/**
+ * #1718 UX P2: a problem `create_trigger` / `update_trigger` refused for that no field of the form
+ * holds — they come from making a goal of the Procedure (`goal/from-procedure.ts`, the plan's own
+ * checks) — in the person's words: the ones the kernel words the same way each time, and for any
+ * other a sentence that it cannot make a goal now, the kernel's text under 「技术细节」.
+ */
+export function triggerFormProblem(problem: string, t: Translate): TriggerFormProblem {
+  const manual = /^Procedure step (\d+) is an? (operation|approval) step — /.exec(problem);
+  if (manual) {
+    const [, n, kind] = manual;
+    return {
+      text:
+        kind === 'operation'
+          ? t(
+              `这个流程的第 ${n} 步是门操作步骤：这种流程只能由人照着做，建不成目标，不能定时运行`,
+              `Step ${n} of this Procedure is an Operation step: such a Procedure is followed by hand and makes no goal, so it cannot run on a schedule`,
+            )
+          : t(
+              `这个流程的第 ${n} 步是审批步骤：这种流程只能由人照着做，建不成目标，不能定时运行`,
+              `Step ${n} of this Procedure is an approval step: such a Procedure is followed by hand and makes no goal, so it cannot run on a schedule`,
+            ),
+      raw: null,
+    };
+  }
+  if (problem === "the Procedure has no worker step — a goal's plan runs at least one Worker") {
+    return {
+      text: t(
+        '这个流程没有 Worker 步骤：目标的计划至少要运行一个 Worker，所以它不能定时运行',
+        'This Procedure has no Worker step: a goal’s plan runs at least one Worker, so it cannot run on a schedule',
+      ),
+      raw: null,
+    };
+  }
+  const missing = /^step "([^"]+)": WorkerDefinition \S+ does not exist$/.exec(problem);
+  if (missing) {
+    return {
+      text: t(
+        `流程的步骤 ${missing[1]} 要运行的 Worker 版本在这个工作区里没有：换一个流程，或先在「能力目录」里把那个 Worker 发布出来`,
+        `The Worker version step ${missing[1]} of the Procedure runs is not in this workspace: choose another Procedure, or publish that Worker in the Catalog first`,
+      ),
+      raw: problem,
+    };
+  }
+  return {
+    text: t('这个流程现在建不成目标', 'This Procedure cannot make a goal now'),
+    raw: problem,
+  };
 }
