@@ -67,7 +67,11 @@ function goalNotification(
 ): NotificationInput | null {
   const base = { recipientId: goal.onBehalfOf, subjectId: goal.id, sourceOutboxId } as const;
   const change = event.change;
+  // C-006 TR3b: a reported run is no notification — its report is in its scheduled task's chat
+  // (design §5.8 「结果去向」), and `goal_completed` carries a verdict it does not have.
+  if (change === 'report') return null;
   if (change === 'complete' || (change === undefined && event.status === 'completed')) {
+    // No verdict: a reported run (goal/0023) whose event predates `change`.
     if (goal.status !== 'completed' || goal.outcome === null) return null;
     if (goal.outcomeBasis === 'requester') return null;
     return { ...base, kind: 'goal_completed', data: { outcome: goal.outcome } };

@@ -13,6 +13,7 @@ import type {
   GateInstanceStatusWire,
   GateTrustWire,
   GoalAcceptanceCheckStatus,
+  GoalOutcome,
   GoalRunStatus,
   GrantStatus,
   ObjectiveOutcome,
@@ -52,6 +53,7 @@ import {
   DRAFT_EVALUATION_VERDICT_VALUES,
   DRAFT_ORIGIN_VALUES,
   GOAL_ACCEPTANCE_CHECK_STATUS_VALUES,
+  GOAL_OUTCOME_VALUES,
   GOAL_RUN_STATUS_VALUES,
   GRANT_STATUS_VALUES,
   GateHealthWireSchema,
@@ -162,6 +164,7 @@ export type StatusMachine =
   | 'backupFreshness'
   | 'updateFeed'
   | 'objectiveOutcome'
+  | 'goalOutcome'
   | 'selfConnection'
   | 'changeSegment'
   | 'adminProposalSegment'
@@ -376,6 +379,14 @@ export const PI_DRIFT_TONES: Readonly<Record<PiDriftStatusWire, ChipStyle>> = {
 export const OBJECTIVE_OUTCOME_TONES: Readonly<Record<ObjectiveOutcome, ChipStyle>> = {
   achieved: { tone: 'ok', label: { zh: '达成', en: 'Achieved' } },
   not_achieved: { tone: 'danger', label: { zh: '未达成', en: 'Not achieved' } },
+};
+
+/** C-006 TR3b: how a goal ended (`GoalRunWire.outcome`) — a verdict, or `reported` (已汇报): a
+ *  scheduled task's read-only run that ended when its steps were done, with nothing checked. Grey:
+ *  neither achieved nor not achieved. */
+export const GOAL_OUTCOME_TONES: Readonly<Record<GoalOutcome, ChipStyle>> = {
+  ...OBJECTIVE_OUTCOME_TONES,
+  reported: { tone: 'neutral', label: { zh: '已汇报', en: 'Reported' } },
 };
 
 /** `platform_status.backup.status` (review 2026-10-02 D-28): the nightly backup's freshness, from
@@ -671,6 +682,7 @@ const MACHINES: Readonly<
     tones: UPDATE_FEED_TONES,
   },
   objectiveOutcome: { values: OBJECTIVE_OUTCOME_VALUES, tones: OBJECTIVE_OUTCOME_TONES },
+  goalOutcome: { values: GOAL_OUTCOME_VALUES, tones: GOAL_OUTCOME_TONES },
   selfConnection: { values: SELF_CONNECTION_STATUS_VALUES, tones: SELF_CONNECTION_TONES },
   changeSegment: { values: CHANGE_SEGMENT_STATUS_VALUES, tones: CHANGE_SEGMENT_TONES },
   adminProposalSegment: {

@@ -1,4 +1,4 @@
-import type { GoalDetailWire, GoalRunStatus, ObjectiveOutcome } from '@nexttime/shared';
+import type { GoalDetailWire, GoalOutcome, GoalRunStatus } from '@nexttime/shared';
 import { excerpt, formatTime } from '../../lib/format.js';
 import { goalBudgetRows, goalMilestoneText } from '../../lib/goals.js';
 import { useT } from '../../lib/i18n.js';
@@ -50,7 +50,7 @@ export function GoalProposalCard({
     ? latestStatus.status
     : (goal?.status ?? latestStatus?.status ?? 'proposed');
   // How it ended, beside 「已结束」: green alone would read "not achieved" as done (#737 UX P2-1).
-  const outcome: ObjectiveOutcome | null =
+  const outcome: GoalOutcome | null =
     status !== 'completed' ? null : fromMilestone ? latestStatus.outcome : (goal?.outcome ?? null);
   const awaitsViewer =
     status === 'proposed' && goal !== null && viewerId !== null && goal.onBehalfOf === viewerId;
@@ -96,7 +96,7 @@ export function GoalProposalCard({
           <StatusChip machine="goalRun" status={status} size="s" />
           {outcome ? (
             <StatusChip
-              machine="objectiveOutcome"
+              machine="goalOutcome"
               status={outcome}
               size="s"
               testId="goal-proposal-outcome"

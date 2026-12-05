@@ -10,6 +10,7 @@ import type {
   GoalAcceptanceCheckKind,
   GoalAcceptanceCheckWire,
   GoalDetailWire,
+  GoalOutcome,
   GoalOutcomeBasis,
   GoalPlan,
   GoalRunChange,
@@ -512,7 +513,7 @@ export interface GoalMilestone {
   readonly status: GoalRunStatus;
   readonly pauseReason: GoalRunPauseReason | null;
   readonly heldByOwner: boolean;
-  readonly outcome: ObjectiveOutcome | null;
+  readonly outcome: GoalOutcome | null;
   readonly outcomeBasis: GoalOutcomeBasis | null;
   readonly cleanupPending: boolean;
   readonly revision: number | null;
@@ -577,6 +578,13 @@ export function goalMilestoneText(milestone: GoalMilestone, t: Translate): strin
       }
       return t('目标已结束', 'Goal ended');
     }
+    case 'report':
+      // C-006 TR3b: a scheduled task's read-only run ends when its steps are done, with nothing
+      // checked — what they found is its report, in this chat.
+      return t(
+        '已汇报：所有步骤都已完成，没有验收，不判达成与否',
+        'Reported: every step is done; nothing was checked, so it is neither achieved nor not achieved',
+      );
     case 'cancel':
       return t(
         '目标正在取消：不再开始新步骤，正在停止运行中的步骤',
@@ -2589,6 +2597,16 @@ function admissionPauseText(
 
 function completedNote(goal: GoalRunWire, t: Translate): GoalStateNote | null {
   if (goal.outcome === null) return null;
+  if (goal.outcome === 'reported') {
+    // C-006 TR3b: the end of a scheduled task's read-only run that declared no check.
+    return {
+      tone: 'info',
+      text: t(
+        '已汇报：定时任务的只读运行，步骤都已完成；没有验收，不判达成与否，结果见定时任务的对话。',
+        'Reported — a scheduled task’s read-only run: its steps are done; nothing was checked, so it is neither achieved nor not achieved. Its results are in the scheduled task’s chat.',
+      ),
+    };
+  }
   const basis = goal.outcomeBasis ? outcomeBasisLabel(goal.outcomeBasis, t) : null;
   if (goal.outcome === 'achieved') {
     return {

@@ -688,6 +688,18 @@ describe('lib/goals', () => {
       '需要人决定：目标规划器为这次失败提了第 2 版修订，在下面「目标规划器」里决定接受还是拒绝。',
     );
 
+    // C-006 TR3b: a reported end is neither achieved nor not achieved — never warned as one.
+    const reported = {
+      ...goalDetail(),
+      status: 'completed' as const,
+      outcome: 'reported' as const,
+      outcomeBasis: null,
+    };
+    expect(goalStateNote(reported, undefined, budget, zh)).toEqual({
+      tone: 'info',
+      text: '已汇报：定时任务的只读运行，步骤都已完成；没有验收，不判达成与否，结果见定时任务的对话。',
+    });
+
     // Before it stops: a running goal, and one waiting for its confirmation.
     const running = { ...goalDetail(), status: 'running' as const, requesterAgentsPaused: true };
     expect(goalStateNote(running, undefined, budget, zh)).toEqual({
@@ -1795,6 +1807,13 @@ describe('goalMilestoneText (S11 GO5e-2)', () => {
       ),
     ).toBe('目标已达成 · 依据平台验收检查');
     expect(goalMilestoneText({ ...base, change: 'complete' }, zh)).toBe('目标已结束');
+    // C-006 TR3b: a report names no verdict, in either language.
+    expect(goalMilestoneText({ ...base, change: 'report', outcome: 'reported' }, zh)).toBe(
+      '已汇报：所有步骤都已完成，没有验收，不判达成与否',
+    );
+    expect(goalMilestoneText({ ...base, change: 'report', outcome: 'reported' }, en)).toBe(
+      'Reported: every step is done; nothing was checked, so it is neither achieved nor not achieved',
+    );
     expect(goalMilestoneText({ ...base, change: 'revise', revision: 3 }, zh)).toContain('第 3 版');
     expect(goalMilestoneText({ ...base, change: 'finish_cancel', cleanupPending: true }, zh)).toBe(
       '目标已取消，还有遗留要清理',

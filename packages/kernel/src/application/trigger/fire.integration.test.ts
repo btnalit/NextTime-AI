@@ -41,7 +41,7 @@ import {
   readPlatformSettings,
   updatePlatformSettings,
 } from '../platform/index.js';
-import { RunConfigSnapshotSchema } from '../task/index.js';
+import { RunConfigSnapshotSchema, completeTaskWithResult } from '../task/index.js';
 import {
   deprecateProcedure,
   deprecateWorkerDefinition,
@@ -263,9 +263,11 @@ describe.runIf(DATABASE_URL !== undefined)(
       return { definitionId: proposed.id, version: proposed.version };
     }
 
-    /** A published Procedure with one worker step, its `site` parameter bound into the input. */
+    /** A published Procedure with one worker step, its `site` parameter bound into the input, and
+     *  `more` steps after it. */
     async function publishedProcedure(
       stepWorker: { definitionId: string; version: number } = worker,
+      more: readonly ProcedureStep[] = [],
     ): Promise<{ procedureId: string; version: number }> {
       const row = await withWorkspace(pool, { workspaceId, principalId: ids.owner }, (client) =>
         proposeProcedure(client, workspaceId, ids.owner, {
@@ -280,6 +282,7 @@ describe.runIf(DATABASE_URL !== undefined)(
               input: { mode: 'read' },
               bindings: [{ to: 'target.site', from: '$params', path: 'site' }],
             } as ProcedureStep,
+            ...more,
           ],
           parameters: SITE,
         }),
@@ -1325,6 +1328,149 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(observes.capabilities).toContain('observe_operation');
         expect(observes.capabilities).not.toContain('request_action');
         expect(observes.gatekeepers ?? []).toEqual([]);
+      });
+    });
+
+    describe('a read-only run whose plan declares no acceptance check is reported (C-006 TR3b, goal/0023)', () => {
+      const advance = (goalRunId: string) =>
+        advanceGoalRun(
+          {
+            pool,
+            taskRuntime: { pool, privateKey, supervisorClient: supervisor },
+            options: { retryBackoffMs: () => 0 },
+          },
+          { workspaceId, goalRunId, requesterId: ids.alice },
+        );
+
+      /** `made`'s run at `at`, its one worker step run to a result, advanced until it stops running. */
+      async function ranOnce(made: TriggerWire, at: Date): Promise<GoalRunRow> {
+        await fire(made, at);
+        const started = await goalOf((await lastRunOf(made.id)).goal_run_id);
+        const [taskId] = (await advance(started.id)).startedTaskIds;
+        if (!taskId) throw new Error(`goal ${started.id} started no step attempt`);
+        const [workerRun] = await rows<{ id: string }>(
+          'select id from worker_runs where workspace_id = $1 and task_id = $2',
+          [workspaceId, taskId],
+        );
+        if (!workerRun) throw new Error(`step attempt ${taskId} has no WorkerRun`);
+        await withWorkspace(pool, { workspaceId, principalId: ids.alice }, (client) =>
+          completeTaskWithResult(client, workspaceId, ids.alice, taskId, workerRun.id, {
+            summary: 'the site answers',
+          }),
+        );
+        for (let round = 0; round < 4; round += 1) {
+          if ((await goalOf(started.id)).status !== 'running') break;
+          await advance(started.id);
+        }
+        return goalOf(started.id);
+      }
+
+      /** The goal advancer's end of a run, written as it would be — the status guard on. */
+      const reportByHand = (goalRunId: string) =>
+        rows(
+          `update goal_runs set status = 'completed', ended_at = now(), next_tick_at = null
+            where workspace_id = $1 and id = $2`,
+          [workspaceId, goalRunId],
+        );
+
+      it('ends when its step is done: completed with no outcome, read as reported, no check made; the next time runs', async () => {
+        const own = await publishWorker({ systemPrompt: 'You check a site.' });
+        const made = await create({
+          action: {
+            kind: 'procedure',
+            ...(await publishedProcedure(own)),
+            parameters: { site: 'main' },
+          },
+          readOnly: true,
+        });
+        const goal = await ranOnce(made, firstTime(made));
+        expect(goal).toMatchObject({ status: 'completed', outcome: null, outcomeBasis: null });
+        expect(goal.endedAt).not.toBeNull();
+        expect(await as('alice', 'get_goal', { goalRunId: goal.id })).toMatchObject({
+          status: 'completed',
+          outcome: 'reported',
+          outcomeBasis: null,
+        });
+        // Nothing was checked: no round, not even the requester's implicit confirmation.
+        expect(
+          await rows(
+            'select 1 from goal_acceptance_checks where workspace_id = $1 and goal_run_id = $2',
+            [workspaceId, goal.id],
+          ),
+        ).toEqual([]);
+        const report = await auditOf(goal.id, 'goal_run.report');
+        expect(report).toHaveLength(1);
+        expect(report[0]?.payload).not.toHaveProperty('outcome');
+        // It ended, so the Trigger's next time is no overlap.
+        await fire(made, later(firstTime(made), DAY_MS));
+        expect((await lastRunOf(made.id)).outcome).toBe('started');
+
+        // Never a precedent, never an attainment: no verdict to learn from.
+        const precedents = (await as('alice', 'find_goal_precedents', {
+          workerDefinitionIds: [own.definitionId],
+        })) as { items: unknown[] };
+        expect(precedents.items).toEqual([]);
+        const stats = (await as('alice', 'get_worker_definition_stats', {
+          definitionId: own.definitionId,
+        })) as {
+          versions: { outcomes: { primary: { total: number }; proxy: { total: number } } }[];
+        };
+        expect(stats.versions[0]?.outcomes.primary.total).toBe(0);
+        expect(stats.versions[0]?.outcomes.proxy.total).toBe(0);
+      });
+
+      it('a run that may act, or whose plan declares a check, is verified as before', async () => {
+        const acting = await create();
+        expect(await ranOnce(acting, firstTime(acting))).toMatchObject({
+          status: 'verifying',
+          outcome: null,
+        });
+        const checked = await publishedProcedure(worker, [
+          { kind: 'verify', description: 'The site answers.' },
+        ]);
+        const confirming = await create({
+          action: { kind: 'procedure', ...checked, parameters: { site: 'main' } },
+          readOnly: true,
+        });
+        expect(await ranOnce(confirming, firstTime(confirming))).toMatchObject({
+          status: 'verifying',
+          outcome: null,
+        });
+      });
+
+      it('the database ends a run with no outcome only as a report: read-only, from a Trigger, nothing declared, every step done', async () => {
+        const notDone = await create({ readOnly: true });
+        await fire(notDone, firstTime(notDone));
+        const fresh = await goalOf((await lastRunOf(notDone.id)).goal_run_id);
+        expect(fresh.status).toBe('running');
+        await expect(reportByHand(fresh.id)).rejects.toThrow(
+          /reported only once every step of its plan is done/,
+        );
+
+        const declared = await create({
+          action: {
+            kind: 'procedure',
+            ...(await publishedProcedure(worker, [
+              { kind: 'verify', description: 'The site answers.' },
+            ])),
+            parameters: { site: 'main' },
+          },
+          readOnly: true,
+        });
+        await fire(declared, firstTime(declared));
+        const withCheck = (await lastRunOf(declared.id)).goal_run_id;
+        if (withCheck === null) throw new Error('the run started no goal');
+        await expect(reportByHand(withCheck)).rejects.toThrow(
+          /plan in force declares acceptance checks is verified, never reported/,
+        );
+
+        const acting = await create();
+        await fire(acting, firstTime(acting));
+        const mayAct = (await lastRunOf(acting.id)).goal_run_id;
+        if (mayAct === null) throw new Error('the run started no goal');
+        await expect(reportByHand(mayAct)).rejects.toThrow(
+          /only a read-only run a scheduled task started is reported/,
+        );
       });
     });
 

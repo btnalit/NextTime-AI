@@ -66,6 +66,7 @@ import {
   findGoalPrecedents,
   getGoalRun,
   getGoalRunVisibleTo,
+  goalOutcome,
   listGoalRunUnresolvedActionsVisibleTo,
   listGoalRunsVisibleTo,
   maxProposedGoalsPerRequester,
@@ -171,7 +172,8 @@ function toWireGoalRun(summary: GoalRunSummary): GoalRunWire {
     pausedBy: goal.pausedBy,
     pausedByAuthority: goal.pausedByAuthority,
     cleanupPending: goal.cleanupPending,
-    outcome: goal.outcome,
+    // C-006 TR3b: a completed run nobody judged reads `reported`.
+    outcome: goalOutcome(goal),
     outcomeBasis: goal.outcomeBasis,
     outcomeDecisionId: goal.outcomeDecisionId,
     onBehalfOf: goal.onBehalfOf,

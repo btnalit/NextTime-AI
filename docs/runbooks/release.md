@@ -1268,7 +1268,25 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   - `run_trigger_now` 接上：创建人让生效中或暂停中的定时任务立即跑一次（`cause: manual`），核对同上，不改状态、下一次时刻和连续失败数，不发通知；所有者锁定中 409 `illegal_transition`，开关关着 409 `triggers_disabled`。
   - 每次运行给创建人推 `trigger.run`，状态变了推 `trigger.updated`。提议三件（TR3c）仍答 501，`prompt` 这一种在 TR3b 之前答 501。控制台还没有定时任务页、立即运行按钮和这三种通知的显示（`docs/console/backlog.md` C-006、C-007）。
 - **升级影响**：没有手工步骤。总开关默认关，关着时定时器什么都不取。开关打开时已经过了时刻的定时任务，第一次取到时把过去的时刻记成错过、只补跑最近的一次。
-- **回滚**（见 §6 三行）：只需回退代码。上一版不写这些列、这个取值和这三种通知，定时任务写下的审计行、目标和通知留着；回滚期间定时任务不再到点运行，再升级时按错过处理。
+- **回滚**（见 §6 三行）：回滚前先由平台管理员关掉总开关（`update_platform_settings` 设 `triggersEnabled: false`），再取消还没结束的只读定时任务目标（`cancel_goal`；查哪些：`select workspace_id, id from goal_runs where read_only and status not in ('completed', 'cancelled', 'failed')`）。上一版不读 `read_only`，没结束的只读目标回滚后不再只读，有低影响自动批准规则时它的写操作可能被自动执行。然后只需回退代码。上一版不写这些列、这个取值和这三种通知，定时任务写下的审计行、目标和通知留着；回滚期间定时任务不再到点运行，再升级时按错过处理。
+- 下一次主机升级的提示要带上本节。
+
+### 3.248 定时任务的只读运行以「已汇报」结束（C-006 TR3b，goal 0023，0.70.1 之后的下一版）
+
+> 主机步骤：无；维护者本人：否
+
+**迁移 goal 0023**：检查约束 `goal_runs_outcome` 放宽成「已完成的目标可以没有结果」（结果仍只在已完成的目标上，仍与依据同空同不空）；新加检查约束 `goal_runs_reported`（已完成而没有结果的，只能是定时任务建的只读目标）；状态转换函数多一条 `running → completed`；状态守卫加两条核对：这条边不带结果，没有结果的结束只能从 `running` 来、只读、由定时任务建、没有任何验收检查、生效计划没声明验收、每一步都已做完；引用先例的守卫只认有结果的目标。都是放宽或只在新边上生效，迁移随正常升级自动执行。
+
+- **以前**：定时任务的只读运行步骤做完就进入验收。计划里没有验收检查时，平台补一条请求人确认，目标停在「验收中」等人点。下一次时刻因为上一次没结束被跳过（`overlap`）。
+- **现在**：
+  - 定时任务建的只读目标，计划没声明验收检查的，步骤做完就以「已汇报」结束：库里是 `status = completed`，`outcome` 与 `outcome_basis` 都为空；线上 `GoalRun.outcome` 与对话里 `system.goal_update.outcome` 是 `reported`，变化（`change`）是 `report`，审计 `goal_run.report`。不判达成与否，不补请求人确认。
+  - 已汇报的目标不当先例（`find_goal_precedents` 和入口上下文都不列，`propose_goal` 引用它答 400，库也拒），不进 Worker、Procedure、技能的达成率统计，不发 `goal_completed` 通知（结果在定时任务的对话里）。`propose_goal` 引用不合格先例的提示改成「不是请求人判过达成与否的已完成目标」。
+  - 会动手的定时任务（非只读）、或计划声明了验收检查的（包括 Procedure 里没写检查的「验证」步骤，它变成请求人确认），照旧进入验收。
+  - 控制台：目标页、目标列表、对话里的进度行和目标卡片显示灰色「已汇报」，说明写明没有验收、不判达成与否；审计页认得 `goal_run.report`。
+  - 内核审计核对（I-G5）多一项 `reported`：已完成而没有结果的目标，若不是定时任务的只读运行、有验收检查、生效计划声明了验收或者有步骤没做完，就报出来。
+  - 契约：shared 新增 `GoalOutcome`（`achieved`、`not_achieved`、`reported`），`GoalRun.outcome` 与 `system.goal_update.outcome` 改用它；`ObjectiveOutcome` 仍是两值，Task 与 Turn 不变。入口智能体的提示词在里程碑的变化列表里加上 `report`。
+- **升级影响**：没有手工步骤。升级前已在「验收中」等确认的只读定时任务目标照旧等确认，由请求人确认或取消。
+- **回滚**（见 §6 一行）：先照 §3.247 关总开关、取消没结束的只读定时任务目标，再回退代码。上一版把已汇报的行读成一个没有结果的已完成目标（不计数、不当先例、不发通知），它自己不写这种行；回滚后新的只读运行重新进入验收、等请求人确认。
 - 下一次主机升级的提示要带上本节。
 
 ## 4. Hotfix 流程
@@ -1383,8 +1401,9 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | goal `0021_triggers`（C-006 TR2）：新表 `triggers`、`trigger_revisions`、`trigger_runs`，三条 RLS 策略、五个索引（其中两个唯一），函数 `trigger_transition_allowed`、`trigger_revision_transition_allowed`、`triggers_guard`、`triggers_revision_in_force`、`trigger_revisions_guard`、`trigger_revisions_adopted` 和它们的触发器（两条为延迟到提交的约束触发器） | 可逆 | 纯新增：上一版代码不读不写这三张表；上一版的 `purge_workspace` 按 `workspace_id` 列动态找到它们、按外键排好顺序，删工作区时一并删除。CI 可逆性探针在本 PR 上对 v0.70.1 实测 | 只需回退代码，表留着。要撤 schema：先撤 goal 22 与 worker 15（下面几行），再 `drop table trigger_runs, trigger_revisions, triggers;` 并删上面六个函数，最后删 `schema_migrations` 里 goal 21 那一行 |
 | 0.70.1 之后的下一版 | worker `0015_trigger_revision_targets`（C-006 TR2）：`trigger_revisions` 加到 `procedures`、`worker_definitions` 版本的两个外键和两个部分索引 | 可逆 | 只约束 goal 0021 的新表；只钉已发布的版本，worker 0003 只让应用角色删草稿，所以这两个键不会挡住任何删除。上一版不写这张表 | 只需回退代码。要撤 schema：`alter table trigger_revisions drop constraint trigger_revisions_procedure_fk, drop constraint trigger_revisions_worker_fk;`、删两个索引，再删 `schema_migrations` 里 worker 15 那一行 |
 | 0.70.1 之后的下一版 | core `0066_audit_acting_through_trigger`（C-006 TR3）：约束 `audit_records_acting_through_check` 的取值多一个 `trigger`，以 `not valid` 重建 | 可逆 | 只放宽一个取值列表：上一版从不写 `trigger`，把这一列当文本读；v0.70.1 的控制台把不认识的取值原样显示 | 只需回退代码，定时任务写下的审计行留着。要撤 schema：以 `not valid` 重建 core 0054 的约束（不检查已有的行），再删 `schema_migrations` 里 core 66 那一行 |
-| 0.70.1 之后的下一版 | goal `0022_goal_runs_from_trigger`（C-006 TR3）：`goal_runs` 加列 `trigger_id`（外键 `goal_runs_trigger_fk` 到 `triggers`）、`trigger_run_id`、`read_only`（默认 false），检查约束 `goal_runs_from_trigger`，索引 `goal_runs_by_trigger`、`triggers_due`，函数 `goal_runs_trigger_run_recorded`、`trigger_runs_goal_recorded` 和它们的约束触发器（延迟到提交） | 可逆 | 上一版不读这三列，插入取默认值，满足检查约束；两条约束触发器只在行里写了对方时才核对，上一版从不写。`trigger_run_id` 不建外键，删工作区时外键不成环，上一版的 `purge_workspace` 照常排出顺序。CI 可逆性探针在本 PR 上对 v0.70.1 实测 | 只需回退代码，列和值留着。要撤 schema：删两条约束触发器和两个函数、`goal_runs_from_trigger` 与 `goal_runs_trigger_fk`、两个索引和三列，再删 `schema_migrations` 里 goal 22 那一行 |
+| 0.70.1 之后的下一版 | goal `0022_goal_runs_from_trigger`（C-006 TR3）：`goal_runs` 加列 `trigger_id`（外键 `goal_runs_trigger_fk` 到 `triggers`）、`trigger_run_id`、`read_only`（默认 false），检查约束 `goal_runs_from_trigger`，索引 `goal_runs_by_trigger`、`triggers_due`，函数 `goal_runs_trigger_run_recorded`、`trigger_runs_goal_recorded` 和它们的约束触发器（延迟到提交） | 可逆 | 上一版不读这三列，插入取默认值，满足检查约束；两条约束触发器只在行里写了对方时才核对，上一版从不写。`trigger_run_id` 不建外键，删工作区时外键不成环，上一版的 `purge_workspace` 照常排出顺序。CI 可逆性探针在本 PR 上对 v0.70.1 实测 | 回滚前先关总开关、取消没结束的只读定时任务目标（上一版不读 `read_only`，见 §3.247）。然后只需回退代码，列和值留着。要撤 schema：删两条约束触发器和两个函数、`goal_runs_from_trigger` 与 `goal_runs_trigger_fk`、两个索引和三列，再删 `schema_migrations` 里 goal 22 那一行 |
 | 0.70.1 之后的下一版 | linkage `0005_trigger_notifications`（C-006 TR3）：约束 `notifications_kind_subject` 多三种 kind（`trigger_auto_paused`、`trigger_run_skipped`、`trigger_run_failed`，对象类型都是 `trigger`） | 可逆 | 只放宽：上一版不写这三种；带 linkage 0004 的版本只列、只数它认识的种类，v0.70.1 不读通知 | 只需回退代码，行留着。要撤 schema：删这三种 kind 的行，再重建 linkage 0004 的约束，删 `schema_migrations` 里 linkage 5 那一行 |
+| 0.70.1 之后的下一版 | goal `0023_reported_outcome`（C-006 TR3b）：重建检查约束 `goal_runs_outcome`（已完成的目标可以没有结果），新加检查约束 `goal_runs_reported`，函数 `goal_run_transition_allowed` 多一条 `running → completed`，替换函数 `goal_runs_status_guard`（goal 0019 的加两条核对）与 `plan_revisions_cited_precedents_guard`（goal 0018 的只认有结果的目标） | 可逆 | 上一版不写没有结果的已完成目标，也不走 `running → completed`，它写的行照旧满足放宽后的约束和守卫；守卫拒绝时的提示保留上一版测试匹配的原文。已汇报的行，上一版的每个读者都按「没有结果」跳过（统计、先例、通知本来就只取有结果的）。CI 可逆性探针在本 PR 上对上一版实测 | 先照 §3.247 关总开关、取消没结束的只读定时任务目标，再回退代码，约束和函数留着。要撤 schema（内核停着，且 `select count(*) from goal_runs where status = 'completed' and outcome is null` 为 0，否则保留 schema）：恢复 goal 0019 的 `goal_runs_status_guard`、goal 0018 的 `plan_revisions_cited_precedents_guard`、goal 0001 的 `goal_run_transition_allowed` 与 `goal_runs_outcome`，删 `goal_runs_reported`，再删 `schema_migrations` 里 goal 23 那一行 |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：

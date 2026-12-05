@@ -65,6 +65,7 @@ import { type GoalMoveActor, moveGoalRun, moveStepRun } from './moves.js';
 import {
   DEFAULT_MAX_ATTEMPTS,
   type PlanStep,
+  declaresNoAcceptance,
   isPlatformAcceptanceCheck,
   planStep,
   roundAcceptance,
@@ -167,7 +168,11 @@ import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
  *      opened and phase V run at once — once nothing of the run is left running: no Task of it (a
  *      step let finish after a revision) and no request of a superseded step still in flight (one
  *      released, or executing when the revision came); one whose outcome is unknown pauses
- *      `awaiting_reconcile` first (GO3b). Otherwise the budget is checked (I-G6: wall clock from
+ *      `awaiting_reconcile` first (GO3b). A read-only run a scheduled task started whose plan
+ *      declares no acceptance check, and that has never had a round, is `completed` with no
+ *      outcome instead — reported (已汇报, C-006 TR3b, goal/0023): there is nothing to verify, and
+ *      it gets no implicit confirmation to wait for (its Trigger's next time would be skipped as an
+ *      overlap). Otherwise the budget is checked (I-G6: wall clock from
  *      confirmation, tokens used by the GoalRun's Tasks; past either → `paused(budget_exhausted)`,
  *      never failed), then each
  *      `ready` step starts one attempt while the step budget allows, the attempts of one advance
@@ -1256,6 +1261,10 @@ class Advance {
     const live = steps.filter((step) => step.status !== 'superseded');
     if (live.length > 0 && live.every((step) => DONE_STEP_STATUSES.has(step.status))) {
       if (await this.settled(steps)) {
+        if (await this.reportable()) {
+          await this.moveGoal('report', null, { steps: live.length });
+          return;
+        }
         await this.moveGoal('verify', null, { steps: live.length });
         await this.verify(true);
       }
@@ -1756,8 +1765,23 @@ class Advance {
     return (result.rowCount ?? 0) > 0;
   }
 
+  /** C-006 TR3b (design §5.4, goal/0023): whether the run, every step done, is reported rather
+   *  than verified — read-only, started by a scheduled task, its plan in force declaring no
+   *  acceptance check, and never verified before (a round of an earlier stay in `verifying`
+   *  stays its record; such a run is verified again). The database checks the same. */
+  private async reportable(): Promise<boolean> {
+    const revision = this.goal.currentRevision;
+    if (this.goal.fromTrigger === null || !this.goal.readOnly || revision === null) return false;
+    if (!declaresNoAcceptance(await this.plan(revision))) return false;
+    const rounds = await this.client.query(
+      'select 1 from goal_acceptance_checks where workspace_id = $1 and goal_run_id = $2 limit 1',
+      [this.ws, this.goal.id],
+    );
+    return rounds.rowCount === 0;
+  }
+
   private async moveGoal(
-    event: Extract<GoalRunEvent, 'pause' | 'verify'>,
+    event: Extract<GoalRunEvent, 'pause' | 'verify' | 'report'>,
     pauseReason: GoalRunPauseReason | null,
     audit: Record<string, unknown>,
   ): Promise<void> {

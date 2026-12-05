@@ -285,6 +285,22 @@ describe('buildGoalUpdateContent (S11 GO5e-2)', () => {
       outcome: 'achieved',
       outcomeBasis: 'verified_by_check',
     });
+    // C-006 TR3b: a report ends a run with no verdict — named so, never read as either.
+    expect(
+      buildGoalUpdateContent({
+        goalRunId: 'g',
+        change: 'report',
+        status: 'completed',
+        run: { ...RUN, status: 'completed' },
+      }),
+    ).toEqual({
+      kind: 'system.goal_update',
+      text: 'Goal g reported: every step is done; nothing was checked, so it is neither achieved nor not achieved',
+      goalRunId: 'g',
+      change: 'report',
+      status: 'completed',
+      outcome: 'reported',
+    });
     const cancelled = { ...RUN, status: 'cancelled' as const, cleanupPending: true };
     expect(
       buildGoalUpdateContent({

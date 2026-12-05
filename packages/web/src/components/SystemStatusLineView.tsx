@@ -111,7 +111,7 @@ export function SystemStatusLineView({
         {/* How it ended, beside 「已结束」 (#737 UX P2-1) — as the goal's page shows it. */}
         {line.outcome ? (
           <StatusChip
-            machine="objectiveOutcome"
+            machine="goalOutcome"
             status={line.outcome}
             size="s"
             testId="system-status-goal-outcome"

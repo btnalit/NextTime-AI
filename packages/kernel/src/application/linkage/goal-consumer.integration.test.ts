@@ -620,7 +620,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         goalRunId: string,
         set: string,
         event: {
-          change?: 'pause' | 'complete' | 'fail';
+          change?: 'pause' | 'complete' | 'report' | 'fail';
           status: 'paused' | 'completed' | 'failed';
         },
       ) => {
@@ -667,6 +667,18 @@ describe.runIf(DATABASE_URL !== undefined)(
         { change: 'complete', status: 'completed' },
       );
       expect(await notes(requester, onTheirWord)).toEqual([]);
+
+      // C-006 TR3b: a report has no verdict to tell (its report is in its scheduled task's chat) —
+      // nor does the same end read by its status alone.
+      const reported = await running();
+      await settle(
+        reported,
+        `status = 'completed', trigger_id = gen_random_uuid(), trigger_run_id = gen_random_uuid(),
+         read_only = true, ${ended}`,
+        { change: 'report', status: 'completed' },
+      );
+      await settle(reported, "status = 'completed'", { status: 'completed' });
+      expect(await notes(requester, reported)).toEqual([]);
 
       const failed = await running();
       await settle(failed, `status = 'failed', ${ended}`, { change: 'fail', status: 'failed' });

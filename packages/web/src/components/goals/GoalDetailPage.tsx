@@ -301,7 +301,7 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
             {goal.pausedByAuthority === 'owner' ? t('（所有者锁定）', ' (owner hold)') : ''}
           </span>
         ) : null}
-        {goal.outcome ? <StatusChip machine="objectiveOutcome" status={goal.outcome} /> : null}
+        {goal.outcome ? <StatusChip machine="goalOutcome" status={goal.outcome} /> : null}
         {goal.outcome && goal.outcomeBasis ? (
           <span className="text-3">{outcomeBasisLabel(goal.outcomeBasis, t)}</span>
         ) : null}

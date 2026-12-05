@@ -3,17 +3,17 @@ import {
   EVALUATION_START_REFUSAL_VALUES,
   type EvaluationStartRefusal,
   GOAL_OUTCOME_BASIS_VALUES,
+  GOAL_OUTCOME_VALUES,
   GOAL_RUN_CHANGE_VALUES,
   GOAL_RUN_PAUSE_REASON_VALUES,
   GOAL_RUN_STATUS_VALUES,
+  type GoalOutcome,
   type GoalOutcomeBasis,
   type GoalRunChange,
   type GoalRunPauseReason,
   type GoalRunStatus,
   LLM_REFUSAL_SCOPE_VALUES,
   type LlmRefusalScope,
-  OBJECTIVE_OUTCOME_VALUES,
-  type ObjectiveOutcome,
 } from '@nexttime/shared';
 import { formatDateTime } from './format.js';
 import type { Translate } from './i18n.js';
@@ -68,7 +68,8 @@ export interface GoalUpdateStatusLine {
   readonly status: GoalRunStatus;
   readonly pauseReason: GoalRunPauseReason | null;
   readonly heldByOwner: boolean;
-  readonly outcome: ObjectiveOutcome | null;
+  /** How it ended: a verdict, or `reported` (C-006 TR3b) — none was made. */
+  readonly outcome: GoalOutcome | null;
   readonly outcomeBasis: GoalOutcomeBasis | null;
   readonly cleanupPending: boolean;
   readonly revision: number | null;
@@ -181,7 +182,7 @@ export function systemStatusLineFromMessage(
       status,
       pauseReason: oneOf(GOAL_RUN_PAUSE_REASON_VALUES, content.pauseReason),
       heldByOwner: content.heldByOwner === true,
-      outcome: oneOf(OBJECTIVE_OUTCOME_VALUES, content.outcome),
+      outcome: oneOf(GOAL_OUTCOME_VALUES, content.outcome),
       outcomeBasis: oneOf(GOAL_OUTCOME_BASIS_VALUES, content.outcomeBasis),
       cleanupPending: content.cleanupPending === true,
       revision: typeof content.revision === 'number' ? content.revision : null,
@@ -291,7 +292,7 @@ export function modelRefusedText(
 /** A goal's status, and how it ended once it has, as its latest milestone in a chat says. */
 export interface LatestGoalStatus {
   readonly status: GoalRunStatus;
-  readonly outcome: ObjectiveOutcome | null;
+  readonly outcome: GoalOutcome | null;
 }
 
 /** S11 GO5e-2: each goal's status as the latest of its milestones in `messages` says — what a

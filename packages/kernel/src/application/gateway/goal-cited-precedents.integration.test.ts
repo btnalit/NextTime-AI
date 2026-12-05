@@ -389,7 +389,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           [5, unknown],
         ].map(
           ([index, id]) =>
-            `precedents.${index}: ${id} is not a completed goal of the requester — find_goal_precedents lists theirs`,
+            `precedents.${index}: ${id} is not a completed goal of the requester judged achieved or not — find_goal_precedents lists theirs`,
         ),
       ]);
       expect(await goalCount()).toBe(before);
@@ -417,6 +417,32 @@ describe.runIf(DATABASE_URL !== undefined)(
         ).toBe(400);
       }
       expect(await goalCount()).toBe(before);
+    });
+
+    it('a reported goal (C-006 TR3b, goal/0023) is no precedent: refused when cited, and by the database', async () => {
+      // A scheduled task's read-only run that ended with no verdict, as the advancer leaves it.
+      const reported = (await propose(entryAgent(aliceId), proposal('check the site'))).goalRunId;
+      await complete(reported);
+      await raw(
+        `update goal_runs set outcome = null, outcome_basis = null, trigger_id = $3,
+                trigger_run_id = $4, read_only = true
+          where workspace_id = $1 and id = $2`,
+        [workspaceId, reported, randomUUID(), randomUUID()],
+      );
+      const before = await goalCount();
+      expect(await problemsOf(proposal('check it again', { precedents: [reported] }))).toEqual([
+        `precedents.0: ${reported} is not a completed goal of the requester judged achieved or not — find_goal_precedents lists theirs`,
+      ]);
+      expect(await goalCount()).toBe(before);
+      const fresh = (await propose(entryAgent(aliceId), proposal('a goal to revise'))).goalRunId;
+      await expect(
+        guarded(
+          `insert into plan_revisions (workspace_id, goal_run_id, revision, based_on_revision, plan,
+             proposed_by, cited_precedents)
+           values ($1, $2, 2, 1, $3::jsonb, $4, $5::uuid[])`,
+          [workspaceId, fresh, JSON.stringify(planOf('again')), aliceId, [reported]],
+        ),
+      ).rejects.toThrow(/not a completed goal of the same requester, judged achieved or not/);
     });
 
     it('a citation is not part of what makes two proposals the same', async () => {

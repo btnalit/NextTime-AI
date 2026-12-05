@@ -1,5 +1,6 @@
 import type {
   GoalBudget,
+  GoalOutcome,
   GoalOutcomeBasis,
   GoalRunPauseAuthority,
   GoalRunPauseReason,
@@ -16,8 +17,8 @@ import type {
 /**
  * application/goal/types: the row shapes of migrations/goal/0001_goal_runs.sql. Each sub-state
  * column is set exactly while its status holds (DB CHECKs): `pauseReason` while paused,
- * `outcome` + `outcomeBasis` once completed, `waitingReason` while waiting, `failureCategory` while
- * failed.
+ * `outcome` + `outcomeBasis` once completed (both absent on a reported run, goal/0023),
+ * `waitingReason` while waiting, `failureCategory` while failed.
  */
 
 /** A person deciding about a GoalRun (`control.ts`, `revise.ts`, `acceptance.ts`, `service.ts`'s
@@ -42,6 +43,8 @@ export interface GoalRunRow {
   readonly pausedBy: string | null;
   readonly pausedByAuthority: GoalRunPauseAuthority | null;
   readonly cleanupPending: boolean;
+  /** The verdict, once completed — `null` on a completed run nobody judged: reported (C-006 TR3b,
+   *  goal/0023). {@link goalOutcome} names that state for the wire. */
   readonly outcome: ObjectiveOutcome | null;
   readonly outcomeBasis: GoalOutcomeBasis | null;
   /** S11 GO4a (goal/0005): the requester's Decision an outcome on their word rests on — set only
@@ -160,6 +163,20 @@ export interface GoalRunDbRow {
   trigger_id: string | null;
   trigger_run_id: string | null;
   read_only: boolean;
+}
+
+/**
+ * A GoalRun's outcome as the wire names it (`@nexttime/shared` `GoalOutcome`): the verdict, or —
+ * for a completed run with none — `reported` (C-006 TR3b). The database holds that state as a
+ * completed run with no outcome, which `goal_runs_reported` (goal/0023) allows only on a read-only
+ * run a scheduled task started, so the mapping names exactly one state; every reader of the
+ * verdict (statistics, precedents, notifications) already counts a missing one nowhere.
+ */
+export function goalOutcome(run: {
+  readonly status: GoalRunStatus;
+  readonly outcome: ObjectiveOutcome | null;
+}): GoalOutcome | null {
+  return run.status === 'completed' ? (run.outcome ?? 'reported') : run.outcome;
 }
 
 export function mapGoalRunRow(row: GoalRunDbRow): GoalRunRow {
