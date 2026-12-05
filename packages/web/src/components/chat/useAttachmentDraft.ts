@@ -156,10 +156,18 @@ export function useAttachmentDraft(
   );
 
   const draftAttachments = useMemo(() => {
+    // The push that a file is being checked can land before its upload's answer: until the answer
+    // names it, the upload's card stands for it, so the same file never shows twice.
+    const inFlight = new Set(
+      local
+        .filter((entry) => entry.refusal === null)
+        .map((entry) => sameFileKey(entry.filename, entry.sizeBytes)),
+    );
     const files: AttachmentWire[] = [];
     for (const attachment of chatAttachments.list) {
       if (attachment.uploadedBy !== viewerId || attachment.messageId !== null) continue;
       if (hidden.has(attachment.id) || sentIds.has(attachment.id)) continue;
+      if (inFlight.has(sameFileKey(attachment.filename, attachment.sizeBytes))) continue;
       const live = attachment.status === 'processing' || attachment.status === 'ready';
       const refusedHere =
         (attachment.status === 'rejected' || attachment.status === 'failed') &&
@@ -167,7 +175,7 @@ export function useAttachmentDraft(
       if (live || refusedHere) files.push(attachment);
     }
     return files;
-  }, [chatAttachments.list, viewerId, hidden, sentIds, uploaded]);
+  }, [chatAttachments.list, viewerId, hidden, sentIds, uploaded, local]);
 
   const files = useMemo<readonly DraftFile[]>(
     () => [
@@ -275,6 +283,11 @@ export function useAttachmentDraft(
   );
 
   return { files, readyIds, waiting, add, leaveOut, sent };
+}
+
+/** A file as the page and the push can both name it before the upload's answer gives its id. */
+function sameFileKey(filename: string, sizeBytes: number): string {
+  return `${sizeBytes}:${filename}`;
 }
 
 function without(set: ReadonlySet<string>, id: string): ReadonlySet<string> {

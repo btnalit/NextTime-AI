@@ -455,6 +455,50 @@ describe('ChatPage files — the message box (C-005)', () => {
     expect(chips()).toHaveLength(0);
   });
 
+  it('the push that a file is being checked can land before its upload’s answer: the file shows once', async () => {
+    const fake = fakeClient();
+    const http = filesHttp();
+    let answer: ((result: AttachmentUploadResultWire) => void) | undefined;
+    const transport = fakeTransport(
+      vi.fn(
+        () =>
+          new Promise<AttachmentUploadResultWire>((resolve) => {
+            answer = resolve;
+          }),
+      ),
+    );
+    renderChat(fake.client, http, transport);
+    await opened(fake, http);
+    await waitFor(() =>
+      expect((screen.getByTestId('composer-attach') as HTMLButtonElement).disabled).toBe(false),
+    );
+    pick(new File(['hello world\n'], 'notes.txt', { type: 'text/plain' }));
+    await waitFor(() => expect(chips()).toHaveLength(1));
+    expect(screen.getByTestId('composer-file-status').textContent).toBe('上传中');
+
+    // The platform's push comes first: the upload's card still stands for the file.
+    act(() => fake.push(attachment()));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(chips()).toHaveLength(1);
+    expect(screen.getByTestId('composer-file-status').textContent).toBe('上传中');
+
+    // Then the upload's answer: one card, the platform's.
+    await act(async () => {
+      answer?.({ attachment: attachment(), duplicate: false });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('composer-file-status').textContent).toBe('检查中'),
+    );
+    expect(chips()).toHaveLength(1);
+    act(() => fake.push(ready()));
+    await waitFor(() =>
+      expect(screen.getByTestId('composer-file-status').textContent).toBe('可以发送'),
+    );
+    expect(chips()).toHaveLength(1);
+  });
+
   it('不带上 on a file still being checked hides it at once, and removes it once it is ready', async () => {
     const fake = fakeClient();
     const removed = attachment({
