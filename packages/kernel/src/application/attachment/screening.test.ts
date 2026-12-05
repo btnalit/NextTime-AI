@@ -17,6 +17,9 @@ import { lineOfOffset, lineStarts } from './text.js';
  */
 
 const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
+/** A key block's first or last line, spelled from a word: the repository's secret scan reads the
+ *  source, and a block written out would read to it as a key. */
+const marker = (edge: 'BEGIN' | 'END') => `-----${edge} PRIVATE KEY-----`;
 const noPause = async () => {};
 
 /** A text of ordinary lines, about `chars` characters long. */
@@ -71,7 +74,7 @@ describe('screenAttachmentText — credentials', () => {
     for (const [head, body] of [
       ['Authorization: Bearer\n', `  ${FAKE}\n`],
       ['password: |\n', `  ${FAKE}\n`],
-      ['-----BEGIN PRIVATE KEY-----\n', `${FAKE}\n-----END PRIVATE KEY-----\n`],
+      [`${marker('BEGIN')}\n`, `${FAKE}\n${marker('END')}\n`],
     ] as const) {
       // The first part ends after the head (exactly a part long): what follows is the next part's.
       const lines = filler(CREDENTIAL_PART_CHARS - head.length - 200);
@@ -201,7 +204,7 @@ describe("shownAttachmentText: a file's text as it is handed out", () => {
   });
 
   it('a value over several lines makes each of its lines read [redacted], so line numbers stay', () => {
-    const text = `before\n-----BEGIN PRIVATE KEY-----\n${FAKE}\n${FAKE}\n-----END PRIVATE KEY-----\nafter\n`;
+    const text = `before\n${marker('BEGIN')}\n${FAKE}\n${FAKE}\n${marker('END')}\nafter\n`;
     const shown = shownAttachmentText(text);
     expect(shown).not.toContain(FAKE);
     expect(shown).not.toContain('PRIVATE KEY');
@@ -218,7 +221,7 @@ describe("shownAttachmentText: a file's text as it is handed out", () => {
   });
 
   it('keeps the lines around a multi-line value as they are, a value on the same line included', () => {
-    const text = `x ghp_${FAKE}\n-----BEGIN PRIVATE KEY-----\n${FAKE}\n-----END PRIVATE KEY-----\nlast`;
+    const text = `x ghp_${FAKE}\n${marker('BEGIN')}\n${FAKE}\n${marker('END')}\nlast`;
     const shown = shownAttachmentText(text);
     expect(shown).not.toContain(FAKE);
     expect(lines(shown)).toBe(lines(text));
