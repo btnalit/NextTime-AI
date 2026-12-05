@@ -69,6 +69,7 @@ import type {
   AgentRuntime,
   FakeAdminProposeOutcome,
   FakeDelegateOutcome,
+  FakeProposeOutcome,
   IsTurnRunning,
   ResolveTurnPrompt,
   StartTurnInput,
@@ -99,6 +100,7 @@ import {
   createFakeAdminProposePackHandler,
 } from './fake-admin-propose.js';
 import { FakeTaskSupervisorClient, createFakeDelegateHandler } from './fake-invoke-worker.js';
+import { createFakeTriggerProposeHandler } from './fake-trigger-propose.js';
 import {
   ApprovalDrainer,
   expireOverduePendingApprovals,
@@ -519,6 +521,11 @@ export interface CreateBackgroundServicesOptions {
   readonly fakeAgentRuntimeOnAdminProposePack?: (
     input: StartTurnInput,
   ) => Promise<FakeAdminProposeOutcome>;
+  /** C-006 TR3c (test-only): `FakeAgentRuntime`'s `onTriggerPropose`, the same way
+   *  (`fake-trigger-propose.ts`). */
+  readonly fakeAgentRuntimeOnTriggerPropose?: (
+    input: StartTurnInput,
+  ) => Promise<FakeProposeOutcome>;
   /** How often the S2.7 task reaper polls (duration-limit enforcement + supervisor-status
    *  reconciliation). Default `DEFAULT_TASK_REAPER_INTERVAL_MS` (30s — much tighter than the
    *  approval reaper's 5 minutes, matching `worker-supervisor`'s own 30s `reap()` cadence). */
@@ -685,6 +692,7 @@ function buildDefaultRuntime(options: CreateBackgroundServicesOptions): AgentRun
       onDelegate: options.fakeAgentRuntimeOnDelegate,
       onAdminPropose: options.fakeAgentRuntimeOnAdminPropose,
       onAdminProposePack: options.fakeAgentRuntimeOnAdminProposePack,
+      onTriggerPropose: options.fakeAgentRuntimeOnTriggerPropose,
     });
   }
 
@@ -1740,6 +1748,11 @@ export function main(): void {
     let fakeAgentRuntimeOnAdminProposePack:
       | ((input: StartTurnInput) => Promise<FakeAdminProposeOutcome>)
       | undefined;
+    // C-006 TR3c: and an entry Turn carrying `FAKE_TRIGGER_PROPOSE_MARKER` proposes a scheduled
+    // task through the real dispatch with the person's entry Handle (fake-trigger-propose.ts).
+    let fakeAgentRuntimeOnTriggerPropose:
+      | ((input: StartTurnInput) => Promise<FakeProposeOutcome>)
+      | undefined;
     if (process.env.FAKE_INVOKE_WORKER === '1' && kind === 'fake' && handleKeyPair) {
       fakeTaskSupervisorClient = new FakeTaskSupervisorClient({
         pool,
@@ -1758,8 +1771,12 @@ export function main(): void {
         pool,
         privateKey: handleKeyPair.privateKey,
       });
+      fakeAgentRuntimeOnTriggerPropose = createFakeTriggerProposeHandler({
+        pool,
+        privateKey: handleKeyPair.privateKey,
+      });
       app.log.warn(
-        "FAKE_INVOKE_WORKER=1: invoke_worker and the admin agent's propose_admin_proposal / propose_pack_install are scripted (no real worker-supervisor spawn, no pi) — never set this outside CI",
+        "FAKE_INVOKE_WORKER=1: invoke_worker, the entry agent's propose_trigger and the admin agent's propose_admin_proposal / propose_pack_install are scripted (no real worker-supervisor spawn, no pi) — never set this outside CI",
       );
     }
 
@@ -1773,6 +1790,7 @@ export function main(): void {
       fakeAgentRuntimeOnDelegate,
       fakeAgentRuntimeOnAdminPropose,
       fakeAgentRuntimeOnAdminProposePack,
+      fakeAgentRuntimeOnTriggerPropose,
       taskReaperIntervalMs,
       onTaskReaperError: (err: unknown) => app.log.error(err),
       onGoalAdvancerError: (err: unknown) => app.log.error(err),

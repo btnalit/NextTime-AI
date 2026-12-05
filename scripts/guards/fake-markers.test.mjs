@@ -11,7 +11,7 @@ import {
   markerFindings,
 } from './fake-markers.mjs';
 
-const [DELEGATE, ADMIN] = MARKERS;
+const [DELEGATE, ADMIN, , TRIGGER] = MARKERS;
 
 test('a marker is allowed in the fake runtime, its tests and the e2e specs only', () => {
   const text = `const MARKER = '${ADMIN}';`;
@@ -23,6 +23,21 @@ test('a marker is allowed in the fake runtime, its tests and the e2e specs only'
     'packages/web/e2e/journeys/10-admin-agent-pack.spec.ts',
   ]) {
     assert.deepEqual(markerFindings(rel, text), [], rel);
+  }
+  // C-006 TR3c: the entry agent's scripted propose_trigger — its integration test and journey.
+  const trigger = `const MARKER = '${TRIGGER}';`;
+  for (const rel of [
+    'packages/kernel/src/fake-trigger-propose.integration.test.ts',
+    'packages/web/e2e/journeys/20-trigger-proposal.spec.ts',
+  ]) {
+    assert.deepEqual(markerFindings(rel, trigger), [], rel);
+  }
+  for (const rel of [
+    'packages/kernel/src/fake-trigger-propose.ts',
+    'packages/kernel/src/application/trigger/proposals.ts',
+    'packages/worker-runtime/platform-extension/src/modes/entry.ts',
+  ]) {
+    assert.equal(markerFindings(rel, trigger).length, 1, rel);
   }
   for (const rel of [
     'packages/agent-host/src/turns.ts',
@@ -51,6 +66,16 @@ test('a hook is built only by index.ts, inside the FAKE_INVOKE_WORKER gate', () 
   assert.deepEqual(hookFindings('packages/kernel/src/index.ts', outside), [
     'packages/kernel/src/index.ts: builds createFakeAdminProposeHandler outside the FAKE_INVOKE_WORKER gate',
   ]);
+  // C-006 TR3c: the entry agent's scripted propose_trigger, the same way.
+  assert.deepEqual(
+    hookFindings(
+      'packages/kernel/src/index.ts',
+      `${inside}\n    const leaked = createFakeTriggerProposeHandler({ pool, privateKey });`,
+    ),
+    [
+      'packages/kernel/src/index.ts: builds createFakeTriggerProposeHandler outside the FAKE_INVOKE_WORKER gate',
+    ],
+  );
 
   assert.deepEqual(
     hookFindings('packages/kernel/src/index.ts', 'createFakeDelegateHandler({ pool });'),
@@ -91,6 +116,7 @@ test('a hook cannot be reached under another name: its module is imported by ind
     "import * as fake from '../fake-invoke-worker.js';",
     "const { createFakeDelegateHandler: build } = await import('../../fake-invoke-worker.js');",
     "const hooks = require('./fake-admin-propose');",
+    "import { createFakeTriggerProposeHandler } from '../../fake-trigger-propose.js';",
   ]) {
     assert.deepEqual(
       hookFindings('packages/kernel/src/application/host-bridge/agent-host-runtime.ts', text),

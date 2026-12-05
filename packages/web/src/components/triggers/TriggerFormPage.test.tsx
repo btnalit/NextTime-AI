@@ -10,6 +10,7 @@ import {
   OWNER,
   PROCEDURE_ID,
   TRIGGER_ID,
+  pendingChangeDetail,
   procedureRow,
   trigger,
   triggerDetail,
@@ -144,6 +145,23 @@ describe('TriggerFormPage (S11 TR2b)', () => {
       revision: 1,
       name: '每晚巡检',
     });
+  });
+
+  it('says a proposal of the entry agent’s still waiting lapses once a change is saved (S11 TR3c)', async () => {
+    renderForm(
+      scriptedHttp(handlers(asCreator, { get_trigger: () => pendingChangeDetail() })),
+      TRIGGER_ID,
+    );
+    expect((await screen.findByTestId('trigger-form-pending-proposal')).textContent).toContain(
+      '第 2 版还在等你确认。你保存改动后，那份提议就作废',
+    );
+    cleanup();
+    renderForm(
+      scriptedHttp(handlers(asCreator, { get_trigger: () => triggerDetail() })),
+      TRIGGER_ID,
+    );
+    await screen.findByTestId('trigger-form-name');
+    expect(screen.queryByTestId('trigger-form-pending-proposal')).toBeNull();
   });
 
   it('a change refused because it moved on shows it as it now is and says so', async () => {
@@ -407,6 +425,45 @@ describe('TriggerFormPage: a scheduled task that hands over a sentence (S11 TR3b
       revision: 1,
       action: { kind: 'prompt', text: '看一下各主机的磁盘使用' },
     });
+  });
+
+  it('one made with the platform’s budget reads as taking it, and stays as the person leaves the box (#1724 UX)', async () => {
+    const http = scriptedHttp(
+      handlers(asMember, {
+        get_trigger: () =>
+          triggerDetail({ action: PROMPT_ACTION, budget: TRIGGER_PROMPT_BUDGET_DEFAULT }),
+        // Each read answers its own copy, as one off the wire does.
+        preview_trigger_schedule: () => ({
+          nextRunsAt: ['2026-12-05T01:00:00.000Z'],
+          minIntervalMinutes: 15,
+          promptBudget: { ...TRIGGER_PROMPT_BUDGET_DEFAULT },
+        }),
+      }),
+    );
+    renderForm(http, TRIGGER_ID);
+    const box = (await screen.findByTestId(
+      'trigger-form-prompt-budget-default',
+    )) as HTMLInputElement;
+    await waitFor(() => expect(box.checked).toBe(true));
+    expect(screen.queryByTestId('trigger-form-budget-maxTokens')).toBeNull();
+    expect(screen.getByTestId('trigger-form-prompt-budget').textContent).toContain(
+      '保存时按平台现在的数值记下',
+    );
+
+    // Unticked, it stays unticked when the schedule is read again.
+    fireEvent.click(box);
+    expect(box.checked).toBe(false);
+    const previews = callsOf(http, 'preview_trigger_schedule').length;
+    fireEvent.change(screen.getByTestId('trigger-form-expression'), {
+      target: { value: '0 10 * * *' },
+    });
+    await waitFor(() =>
+      expect(callsOf(http, 'preview_trigger_schedule').length).toBeGreaterThan(previews),
+    );
+    expect(box.checked).toBe(false);
+    expect((screen.getByTestId('trigger-form-budget-maxTokens') as HTMLInputElement).value).toBe(
+      '200000',
+    );
   });
 
   it('one whose budget is above a lowered ceiling says so; taking the platform’s sends it', async () => {

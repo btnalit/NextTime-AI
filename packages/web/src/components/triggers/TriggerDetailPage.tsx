@@ -12,7 +12,11 @@ import { breadcrumbFor } from '../../lib/nav.js';
 import { hrefs } from '../../lib/router.js';
 import {
   actionText,
+  budgetText,
   formatInZone,
+  proposalRevision,
+  readOnlyText,
+  revisionInForce,
   scheduleText,
   triggerHeld,
   triggerPauseText,
@@ -31,6 +35,11 @@ import { DashboardCard } from '../kit/section.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { type TriggerOperationOutcome, TriggerOperationsBar } from './TriggerOperationsBar.js';
+import {
+  TriggerProposalActions,
+  TriggerProposalSummary,
+  proposalAwaits,
+} from './TriggerProposal.js';
 import { useTriggerReader } from './useTriggerReader.js';
 
 export interface TriggerDetailPageProps {
@@ -241,20 +250,12 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
     {
       key: 'readOnly',
       label: t('只读', 'Read-only'),
-      value: trigger.readOnly
-        ? t(
-            '是：每次的步骤只能读取和汇报，执行类请求直接拒绝',
-            'Yes: each run’s steps may only read and report; an execute request is refused',
-          )
-        : t('否：执行类请求照常走审批', 'No: an execute request goes through approval as usual'),
+      value: readOnlyText(trigger.readOnly, t),
     },
     {
       key: 'budget',
       label: t('每次预算', 'Budget of each run'),
-      value: t(
-        `${trigger.budget.maxTokens.toLocaleString()} token · ${trigger.budget.maxSteps} 次步骤尝试 · ${trigger.budget.maxRevisions} 次计划修订 · ${Math.round(trigger.budget.maxWallClockSeconds / 60)} 分钟`,
-        `${trigger.budget.maxTokens.toLocaleString()} tokens · ${trigger.budget.maxSteps} step attempts · ${trigger.budget.maxRevisions} plan revisions · ${Math.round(trigger.budget.maxWallClockSeconds / 60)} minutes`,
-      ),
+      value: budgetText(trigger.budget, t),
     },
     {
       key: 'failures',
@@ -353,6 +354,13 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
       ) : null}
 
       <TriggerOperationsBar trigger={trigger} viewer={reader} http={http} onDone={onDone} />
+
+      <WaitingProposal
+        trigger={trigger}
+        viewerId={reader.principalId}
+        http={http}
+        onDone={onDone}
+      />
 
       <DashboardCard title={t('概览', 'Overview')}>
         <KeyValue items={overview} testId="trigger-overview" />
@@ -454,6 +462,74 @@ function TriggerRuns({
   );
 }
 
+/** The proposal waiting for its person, if any: for a new one (`proposed`), its next times and
+ *  when it lapses — the overview below already holds what it is; for a change, what it changes. */
+function WaitingProposal({
+  trigger,
+  viewerId,
+  http,
+  onDone,
+}: {
+  readonly trigger: TriggerDetailWire;
+  readonly viewerId: string | null;
+  readonly http: CapabilityCaller;
+  readonly onDone: (outcome: TriggerOperationOutcome) => void;
+}) {
+  const t = useT();
+  if (trigger.pendingRevision === null) return null;
+  const proposal = proposalRevision(trigger, trigger.pendingRevision);
+  if (proposal === undefined) return null;
+  const awaits = proposalAwaits(trigger, proposal, viewerId);
+  if (awaits === null) return null;
+  const isNew = trigger.status === 'proposed';
+  return (
+    <DashboardCard
+      title={
+        isNew
+          ? t('入口智能体提议的定时任务', 'Proposed by the entry agent')
+          : t(
+              `入口智能体提议的改动 · 第 ${proposal.revision} 版`,
+              `Change proposed by the entry agent · revision ${proposal.revision}`,
+            )
+      }
+      data-testid="trigger-proposal"
+    >
+      <div className="stack-s">
+        <p className="text-small" data-testid="trigger-proposal-intro">
+          {awaits === 'viewer'
+            ? isNew
+              ? t(
+                  '它还没有生效，也不会运行，等你确认。下面的「概览」就是它提议的内容。',
+                  'It is not active and does not run until you confirm it. The overview below is what it proposes.',
+                )
+              : t(
+                  '这份改动等你确认；在那之前，正在生效的版本照常运行。',
+                  'This change waits for you to confirm it; until then the revision in force keeps running.',
+                )
+            : t(
+                '它等创建人确认：只有提议所代表的那个人能确认或拒绝。',
+                'It waits for its creator: only the person it was proposed for can confirm or turn it down.',
+              )}
+        </p>
+        <TriggerProposalSummary
+          http={http}
+          proposal={proposal}
+          inForce={isNew ? undefined : revisionInForce(trigger)}
+          onlyChanges
+          testId="trigger-proposal-summary"
+        />
+        <TriggerProposalActions
+          http={http}
+          trigger={trigger}
+          proposal={proposal}
+          viewerId={viewerId}
+          onDone={onDone}
+        />
+      </div>
+    </DashboardCard>
+  );
+}
+
 function TriggerRevisions({ revisions }: { readonly revisions: readonly TriggerRevisionWire[] }) {
   const t = useT();
   if (revisions.length === 0) return <p className="text-3">—</p>;
@@ -474,6 +550,14 @@ function TriggerRevisions({ revisions }: { readonly revisions: readonly TriggerR
             <time className="text-3" title={formatDateTime(revision.createdAt)}>
               {formatRelative(revision.createdAt, t)}
             </time>
+            {revision.status === 'proposed' && revision.expiresAt !== null ? (
+              <span className="text-small text-warn" data-testid="trigger-revision-expires">
+                {t(
+                  `${formatDateTime(revision.expiresAt)} 前不确认就作废`,
+                  `lapses unless confirmed by ${formatDateTime(revision.expiresAt)}`,
+                )}
+              </span>
+            ) : null}
           </span>
           <span className="text-small text-3">
             {revision.name} · {scheduleText(revision.schedule, t)} ·{' '}
