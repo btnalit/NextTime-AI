@@ -14,7 +14,14 @@ import { type Translate, useT } from '../../lib/i18n.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { Icon } from '../kit/icon.js';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../kit/sheet.js';
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '../kit/sheet.js';
 import { refusedWhy } from './ComposerAttachments.js';
 
 /**
@@ -23,8 +30,10 @@ import { refusedWhy } from './ComposerAttachments.js';
  * agent read.
  *
  * The original downloads only for its uploader (the kernel answers anyone else 403, a workspace
- * owner included), so only they get the link. A removed or expired file keeps its place under the
- * message it went with, as 「已移除」/「已过期」: the message still says it carried a file.
+ * owner included), and only once it is ready (409 while it is checked, or once refused), so only
+ * then do they get the link — and only signed in with an account: a download is a plain navigation,
+ * which an API-key sign-in has no credential for. A removed or expired file keeps its place under
+ * the message it went with, as 「已移除」/「已过期」: the message still says it carried a file.
  */
 
 export interface MessageFilesProps {
@@ -79,11 +88,14 @@ function FileName({
   transport: AttachmentTransport;
   t: Translate;
 }) {
-  if (attachment.uploadedBy === viewerId) {
+  const mine = attachment.uploadedBy === viewerId;
+  const url =
+    mine && attachment.status === 'ready' ? transport.attachmentContentUrl(attachment.id) : null;
+  if (url !== null) {
     return (
       <a
         className="message-file-name link-inline"
-        href={transport.attachmentContentUrl(attachment.id)}
+        href={url}
         download={attachment.filename}
         title={t(`下载 ${attachment.filename}`, `Download ${attachment.filename}`)}
         data-testid="message-file-download"
@@ -92,14 +104,20 @@ function FileName({
       </a>
     );
   }
-  return (
-    <span
-      className="message-file-name"
-      title={t(
+  // Not ready, the state beside it says why; ready but no link, this sign-in cannot download.
+  const title = !mine
+    ? t(
         `${attachment.filename}（只有上传人能下载）`,
         `${attachment.filename} (only its uploader can download it)`,
-      )}
-    >
+      )
+    : attachment.status === 'ready'
+      ? t(
+          `${attachment.filename}（用账号登录控制台才能下载）`,
+          `${attachment.filename} (sign in to the console with an account to download it)`,
+        )
+      : attachment.filename;
+  return (
+    <span className="message-file-name" title={title}>
       {attachment.filename}
     </span>
   );
@@ -147,7 +165,16 @@ export function ChatFilesSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent data-testid="chat-files-sheet">
         <SheetHeader>
-          <SheetTitle>{t('对话附件', 'Chat files')}</SheetTitle>
+          <div className="flex items-center justify-between gap-2">
+            <SheetTitle>{t('对话附件', 'Chat files')}</SheetTitle>
+            {/* At a phone's width the sheet fills the screen and has no overlay to tap or Esc to
+             *  press (UX acceptance of #1733), so an explicit close, as the other sheets have. */}
+            <SheetClose asChild>
+              <Button variant="ghost" size="s" data-testid="chat-files-close">
+                {t('关闭', 'Close')}
+              </Button>
+            </SheetClose>
+          </div>
           <SheetDescription>
             {t(
               '这个对话里传过的文件。智能体只读发出的消息带上的文件，而且只替上传人读；移除后它就再也读不到了。',

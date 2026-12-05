@@ -36,8 +36,10 @@ export interface AttachmentTransport {
     filename: string,
     signal?: AbortSignal,
   ): Promise<AttachmentUploadResultWire>;
-  /** Where the original downloads from (its uploader alone may). */
-  attachmentContentUrl(attachmentId: string): string;
+  /** Where the original downloads from (its uploader alone may); `null` when this sign-in cannot
+   *  download — a download is a plain navigation, which carries the console session's cookie but
+   *  no API key (a key never goes in a URL). */
+  attachmentContentUrl(attachmentId: string): string | null;
 }
 
 /** The path the kernel serves a file's original at (`interfaces/http/attachment-route.ts`). */
@@ -85,7 +87,10 @@ export function uploadsUnavailableReason(
 export function unavailableReasonText(reason: AttachmentUnavailableReason, t: Translate): string {
   switch (reason) {
     case 'turned_off':
-      return t('附件功能还没开放。', 'Attachments are not turned on yet.');
+      return t(
+        '平台管理员还没打开对话附件。',
+        'A platform administrator has not turned on chat attachments yet.',
+      );
     case 'not_supported_yet':
       return t('这种文件暂不支持。', 'This kind of file is not supported yet.');
     case 'model_no_vision':
@@ -149,6 +154,23 @@ function tooLargeText(limitBytes: number, t: Translate): string {
   return t(
     `超过单个文件的上限（${limit}）。可以拆开，或只传相关的部分。`,
     `Over the limit for one file (${limit}). Split it, or send only the part that matters.`,
+  );
+}
+
+/** A message's files over `maxBytesPerMessage` together (`send_chat_message`'s `too_large`, and
+ *  the page's own check as files are added): the limit is for all of them, not for one. Over WS the
+ *  refusal carries no `details`, so the limit is left out there. */
+export function messageTooLargeText(limitBytes: number | undefined, t: Translate): string {
+  if (limitBytes === undefined) {
+    return t(
+      '这条消息带的文件合计太大。去掉一些再发。',
+      'The files of this message are too large together. Leave some out, then send.',
+    );
+  }
+  const limit = formatFileSize(limitBytes);
+  return t(
+    `这条消息带的文件合计太大（上限 ${limit}）。去掉一些再发。`,
+    `The files of this message are too large together (at most ${limit}). Leave some out, then send.`,
   );
 }
 

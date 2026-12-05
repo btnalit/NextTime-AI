@@ -225,3 +225,22 @@ describe('carriesGateReason (legacy 224 ③, 779)', () => {
     expect(carriesGateReason('not json at all: "reason": "gate_unreachable"')).toBe(false);
   });
 });
+
+// Review of #1733 (kernel P3): `send_chat_message`'s `too_large` is the message's files together
+// (`maxBytesPerMessage`), so it does not read as one file's limit — over HTTP with the number the
+// kernel sent, over WS (no details) without one.
+describe('presentError — a message whose files are too large together (C-005)', () => {
+  const zh: Translate = (a) => a;
+  it('names the files together, and the limit when the kernel sent it', () => {
+    const http = new HttpError('capability_error', 'too large', 'too_large', {
+      limitBytes: 40 * 1024 * 1024,
+    });
+    expect(presentError(http, zh).title).toBe('文件太大');
+    expect(presentError(http, zh).message).toBe(
+      '这条消息带的文件合计太大（上限 40 MB）。去掉一些再发。',
+    );
+    const ws = new RpcError(-32602, 'too_large: the files of a message are at most 41943040 bytes');
+    expect(describeError(ws).code).toBe('too_large');
+    expect(presentError(ws, zh).message).toBe('这条消息带的文件合计太大。去掉一些再发。');
+  });
+});

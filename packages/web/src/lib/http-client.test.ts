@@ -385,7 +385,17 @@ describe('HttpClient attachments (C-005)', () => {
   });
 
   it('a file’s original downloads from its own path, the id as one segment', () => {
-    const client = apiKeyClient(vi.fn() as unknown as typeof fetch);
+    const client = new HttpClient({
+      auth: { kind: 'cookie', workspaceId: 'ws-1' },
+      fetchImpl: vi.fn() as unknown as typeof fetch,
+    });
     expect(client.attachmentContentUrl('att/1')).toBe('/api/attachments/att%2F1/content');
+  });
+
+  // Credentials review of #1733: a download is a plain navigation, which carries the session cookie
+  // but could carry an API key only in its URL — so an API-key sign-in gets no link at all.
+  it('an API-key sign-in has no download link (the key never goes in a URL)', () => {
+    const client = apiKeyClient(vi.fn() as unknown as typeof fetch);
+    expect(client.attachmentContentUrl('att-1')).toBeNull();
   });
 });

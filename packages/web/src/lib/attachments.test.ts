@@ -21,6 +21,7 @@ import {
   isAttachmentErrorCode,
   isLiveAttachment,
   locatorText,
+  messageTooLargeText,
   preflightFile,
   refusalLocationText,
   uploadsUnavailableReason,
@@ -135,7 +136,7 @@ describe('lib/attachments — the page’s own check before a byte leaves', () =
 
   it('a category unavailable for another reason says that reason', () => {
     expect(preflightFile({ name: 'notes.txt', size: 10 }, limits([], 'turned_off'), zh)?.text).toBe(
-      '附件功能还没开放。',
+      '平台管理员还没打开对话附件。',
     );
     expect(
       preflightFile({ name: 'photo.png', size: 10 }, limits(['text'], 'model_no_vision'), zh)?.text,
@@ -207,8 +208,19 @@ describe('lib/attachments — sizes, refusals and parts as people read them', ()
       '这条消息带的文件太多了。',
     );
     expect(attachmentErrorText('unsupported_type', { reason: 'turned_off' }, zh)).toBe(
-      '附件功能还没开放。',
+      '平台管理员还没打开对话附件。',
     );
+  });
+
+  // Review of #1733 (kernel P3): a message's `too_large` is its files together, not one file.
+  it('a message over its limit together says so — the limit when known — and not one file’s limit', () => {
+    expect(messageTooLargeText(40 * MIB, zh)).toBe(
+      '这条消息带的文件合计太大（上限 40 MB）。去掉一些再发。',
+    );
+    expect(messageTooLargeText(undefined, en)).toBe(
+      'The files of this message are too large together. Leave some out, then send.',
+    );
+    expect(messageTooLargeText(40 * MIB, zh)).not.toContain('单个文件');
   });
 
   it('parts of a file: a line or a span, a page, a sheet’s rows', () => {

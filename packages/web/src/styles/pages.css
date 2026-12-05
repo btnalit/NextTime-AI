@@ -818,6 +818,13 @@
   padding: 0 4px;
 }
 
+/* C-005: 附加文件 while nothing can be uploaded — grey as a disabled button, but it keeps its
+ * pointer and focus so its reason shows on hover and is read out (`aria-describedby`). */
+.composer-attach-unavailable {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 /* C-005: the files the message being written carries, above the box — each with its state and
  * 「不带上」, and the line that says what still holds the send. */
 .composer-files {

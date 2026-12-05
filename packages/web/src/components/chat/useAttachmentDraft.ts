@@ -5,6 +5,7 @@ import {
   type AttachmentTransport,
   attachmentErrorText,
   isAttachmentErrorCode,
+  messageTooLargeText,
   preflightFile,
 } from '../../lib/attachments.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -208,6 +209,9 @@ export function useAttachmentDraft(
       if (transport === undefined || limits === null || picked.length === 0) return;
       const counted = files.filter((file) => file.kind !== 'refused').length;
       const room = Math.max(0, limits.limits.maxFilesPerMessage - counted);
+      // The message's files together are held to `maxBytesPerMessage` too (`send_chat_message`
+      // answers `too_large`): the ones the box would send, and each new one as it is taken.
+      let bytes = files.reduce((sum, file) => sum + carriedBytes(file), 0);
       const entries: LocalFile[] = [];
       const starts: { file: File; key: string; controller: AbortController }[] = [];
       picked.forEach((file, index) => {
@@ -219,7 +223,10 @@ export function useAttachmentDraft(
                 { maxFilesPerMessage: limits.limits.maxFilesPerMessage },
                 t,
               )
-            : (preflightFile(file, limits, t)?.text ?? null);
+            : (preflightFile(file, limits, t)?.text ??
+              (bytes + file.size > limits.limits.maxBytesPerMessage
+                ? messageTooLargeText(limits.limits.maxBytesPerMessage, t)
+                : null));
         if (refusal !== null) {
           entries.push({
             key,
@@ -230,6 +237,7 @@ export function useAttachmentDraft(
           });
           return;
         }
+        bytes += file.size;
         const controller = new AbortController();
         entries.push({ key, filename: file.name, sizeBytes: file.size, controller, refusal: null });
         starts.push({ file, key, controller });
@@ -283,6 +291,21 @@ export function useAttachmentDraft(
   );
 
   return { files, readyIds, waiting, add, leaveOut, sent };
+}
+
+/** The bytes a file in the box adds to the message: an upload under way, or one of the chat's files
+ *  being checked or ready (a refused one goes nowhere). */
+function carriedBytes(file: DraftFile): number {
+  switch (file.kind) {
+    case 'uploading':
+      return file.sizeBytes;
+    case 'refused':
+      return 0;
+    case 'attachment':
+      return file.attachment.status === 'processing' || file.attachment.status === 'ready'
+        ? file.attachment.sizeBytes
+        : 0;
+  }
 }
 
 /** A file as the page and the push can both name it before the upload's answer gives its id. */

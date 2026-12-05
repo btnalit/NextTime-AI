@@ -344,9 +344,10 @@ export class HttpClient {
   }
 
   /** C-005: where a file's original downloads from — a plain navigation, which carries the console
-   *  session cookie and the workspace selector cookie (`lib/auth-api.ts`). */
-  attachmentContentUrl(attachmentId: string): string {
-    return attachmentContentPath(attachmentId);
+   *  session cookie and the workspace selector cookie (`lib/auth-api.ts`). Signed in with an API key
+   *  there is nothing it could carry (the key goes in a header, never in a URL), so no link. */
+  attachmentContentUrl(attachmentId: string): string | null {
+    return this.auth.kind === 'apiKey' ? null : attachmentContentPath(attachmentId);
   }
 
   /** The request every call makes: the caller's credentials and the CSRF header. */

@@ -108,7 +108,8 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
       'What evaluation runs may spend per calendar month (UTC); new runs are refused once it is spent.',
   },
   // C-005 AT1 (I-AT10): what the workspace's chat files may hold together (2 GiB unless set);
-  // never unlimited. Set in bytes, shown as a size (`quotaValueText`).
+  // never unlimited. Set in bytes, shown as a size (`ModelsPage`, and beside the value as it is
+  // typed in `QuotaEditSheet`).
   'attachment.storage_bytes': {
     zh: '对话附件存储',
     en: 'Chat attachment storage',

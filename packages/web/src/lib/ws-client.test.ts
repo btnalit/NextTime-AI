@@ -829,6 +829,8 @@ describe('WsClient', () => {
     it('a refusal of a message’s files over WS reads by its code, not its number', async () => {
       const cases: [number, string, string, string][] = [
         [-32602, 'too_many_files', '文件太多', '这条消息带的文件太多了。'],
+        // Review of #1733: the files together, not one file's limit (WS carries no number).
+        [-32602, 'too_large', '文件太大', '这条消息带的文件合计太大。去掉一些再发。'],
         [-32011, 'attachment_not_ready', '有文件还没就绪', '有文件还没检查完'],
         [-32011, 'attachment_removed', '文件已经移除', '这个文件已经移除。'],
         [-32011, 'attachment_already_sent', '文件已经发过', '这个文件已经随前面的消息发过了'],

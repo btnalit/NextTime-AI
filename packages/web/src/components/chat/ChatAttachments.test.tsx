@@ -254,14 +254,23 @@ const chips = () => screen.queryAllByTestId('composer-file');
 const sendButton = () => screen.getByRole('button', { name: '发送' }) as HTMLButtonElement;
 
 describe('ChatPage files — the message box (C-005)', () => {
-  it('with attachments turned off, 附加文件 is grey and says why', async () => {
+  // UX acceptance of #1733: grey, but it still takes the pointer and focus, so the reason shows on
+  // hover and is read out with the button; pressing it opens nothing.
+  it('with attachments turned off, 附加文件 is grey and says why — on hover and to a screen reader', async () => {
     const fake = fakeClient();
     const http = filesHttp({ limits: limits('turned_off') });
     renderChat(fake.client, http, fakeTransport());
     await opened(fake, http);
     const attach = (await screen.findByTestId('composer-attach')) as HTMLButtonElement;
-    await waitFor(() => expect(attach.title).toBe('附件功能还没开放。'));
-    expect(attach.disabled).toBe(true);
+    await waitFor(() => expect(attach.title).toBe('平台管理员还没打开对话附件。'));
+    expect(attach.disabled).toBe(false);
+    expect(attach.getAttribute('aria-disabled')).toBe('true');
+    const describedBy = attach.getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(describedBy)?.textContent).toBe('平台管理员还没打开对话附件。');
+    const input = screen.getByTestId('composer-file-input') as HTMLInputElement;
+    const opensPicker = vi.spyOn(input, 'click');
+    fireEvent.click(attach);
+    expect(opensPicker).not.toHaveBeenCalled();
   });
 
   it('uploads a picked file, holds the send while it is checked, and sends it with the message once ready', async () => {
@@ -355,6 +364,47 @@ describe('ChatPage files — the message box (C-005)', () => {
         [],
       ),
     );
+  });
+
+  // Review of #1733 (kernel P3): the message's files together are held to `maxBytesPerMessage`, so
+  // the page refuses the one that would cross it instead of letting the send be refused.
+  it('refuses a file that would take the message’s files over their limit together', async () => {
+    const fake = fakeClient();
+    const tight = limits();
+    const http = filesHttp({
+      limits: { ...tight, limits: { ...tight.limits, maxFileBytes: 10, maxBytesPerMessage: 15 } },
+    });
+    const upload = vi.fn(
+      async (
+        _chatId: string,
+        file: Blob,
+        filename: string,
+      ): Promise<AttachmentUploadResultWire> => ({
+        attachment: attachment({ id: `att-${filename}`, filename, sizeBytes: file.size }),
+        duplicate: false,
+      }),
+    );
+    renderChat(fake.client, http, fakeTransport(upload));
+    await opened(fake, http);
+    await waitFor(() =>
+      expect((screen.getByTestId('composer-attach') as HTMLButtonElement).disabled).toBe(false),
+    );
+    pick(new File(['a'.repeat(8)], 'a.txt'), new File(['b'.repeat(8)], 'b.txt'));
+    await waitFor(() => expect(chips()).toHaveLength(2));
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('composer-file-why').textContent).toBe(
+      '这条消息带的文件合计太大（上限 15 B）。去掉一些再发。',
+    );
+    // What the box already holds counts: 8 + 7 is at the limit, so it goes.
+    await waitFor(() =>
+      expect(chips().some((chip) => chip.dataset.status === 'processing')).toBe(true),
+    );
+    pick(new File(['c'.repeat(7)], 'c.txt'));
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+    // One more byte crosses it: the box's 8 + 7 are counted, not only the files picked together.
+    pick(new File(['d'], 'd.txt'));
+    await waitFor(() => expect(chips()).toHaveLength(4));
+    expect(upload).toHaveBeenCalledTimes(2);
   });
 
   it('refuses a kind of file it cannot take before sending a byte', async () => {
@@ -585,6 +635,22 @@ describe('ChatPage files — in the conversation (C-005)', () => {
     expect(gone.textContent).not.toContain('gone.txt');
   });
 
+  // Credentials review of #1733: a download is a plain navigation, which carries no API key — so
+  // signed in with one, the uploader's own file is its name, saying how to download it.
+  it('signed in with an API key, the uploader’s own file has no link and says how to download it', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({ files: [ready({ messageId: 'm1', filename: 'mine.txt' })] });
+    renderChat(fake.client, http, { ...fakeTransport(), attachmentContentUrl: () => null });
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver(userMessage);
+      fake.caughtUp();
+    });
+    const file = await screen.findByTestId('message-file');
+    expect(within(file).queryByTestId('message-file-download')).toBeNull();
+    expect(within(file).getByTitle(/用账号登录控制台才能下载/).textContent).toBe('mine.txt');
+  });
+
   it('under a Turn: 读取了 names the files its agent read, and which parts', async () => {
     const fake = fakeClient();
     const http = filesHttp({
@@ -675,7 +741,9 @@ describe('ChatPage files — in the conversation (C-005)', () => {
     }
   });
 
-  it('only a ready file has 移除: one being checked or refused has none, even for an owner', async () => {
+  // UX acceptance of #1733: the original of a file being checked, or refused, answers 409 — so its
+  // uploader gets no link to it either.
+  it('only a ready file has 移除 or a download link: one being checked or refused has neither, even for an owner', async () => {
     const fake = fakeClient();
     const http = filesHttp({
       role: 'owner',
@@ -695,6 +763,20 @@ describe('ChatPage files — in the conversation (C-005)', () => {
     const sheet = await screen.findByTestId('chat-files-sheet');
     await waitFor(() => expect(within(sheet).getAllByTestId('chat-file')).toHaveLength(2));
     expect(within(sheet).queryAllByTestId('chat-file-remove')).toHaveLength(0);
+    expect(within(sheet).queryAllByTestId('message-file-download')).toHaveLength(0);
+  });
+
+  // UX acceptance of #1733 (P1): at a phone's width the sheet fills the screen, with no overlay to
+  // tap and no Esc — it closes from its own button.
+  it('附件 closes from its own 关闭', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({ files: [ready({ messageId: 'm1' })] });
+    renderChat(fake.client, http, fakeTransport());
+    await opened(fake, http);
+    fireEvent.click(await screen.findByTestId('chat-files-open'));
+    const sheet = await screen.findByTestId('chat-files-sheet');
+    fireEvent.click(within(sheet).getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByTestId('chat-files-sheet')).toBeNull());
   });
 
   it('without a way to upload, the page reads no files and offers none', async () => {

@@ -22,8 +22,9 @@ import {
  *   3. 被拒的那个「不带上」，它从输入框上方消失。写一句话，发送：消息下面列着笔记，文件名是下载链接；
  *      入口智能体这一轮的回答里有笔记的正文（CI 的假运行时把收到的提示词原样回显），这一轮下面写着
  *      「读取了 <笔记>」。下载链接拿到的就是上传的字节。
- *   4. 打开对话头上的「附件」：两个文件都在，笔记「已发送」，另一个「被拒」并写着原因。「移除」笔记，
- *      确认：这一行变成「已移除」，消息下面变成「已移除的文件」。
+ *   4. 打开对话头上的「附件」：两个文件都在，笔记「已发送」、文件名是下载链接，另一个「被拒」并写着
+ *      原因、没有下载链接。「移除」笔记，确认：这一行变成「已移除」。用面板自己的「关闭」关上它（手机宽度
+ *      下没有 Esc 也点不到面板外），消息下面变成「已移除的文件」。
  *   5. 平台管理员回到「平台设置」取消勾选，保存，开关回到关。
  * 状态覆盖:
  *   - 空: 跳过——没有文件时输入框上方没有文件区、对话头没有「附件」按钮，由 ChatAttachments 的组件测试
@@ -209,10 +210,12 @@ test.describe('Journey ㉑: 在对话里带文件给入口智能体', () => {
         const keysRow = rows.filter({ hasText: KEYS });
         await expect(keysRow).toContainText('被拒');
         await expect(keysRow).toContainText('第 3 行');
-        // A refused file holds no content: nothing to remove.
+        // A refused file holds no content: nothing to remove, and nothing to download.
         await expect(keysRow.getByRole('button', { name: '移除' })).toHaveCount(0);
+        await expect(keysRow.getByRole('link')).toHaveCount(0);
         const notesRow = rows.filter({ hasText: NOTES });
         await expect(notesRow).toContainText('已发送');
+        await expect(notesRow.getByRole('link', { name: NOTES })).toBeVisible();
         await sheet.screenshot({ path: 'test-results/review/journey21-files-sheet.png' });
         await notesRow.getByRole('button', { name: '移除' }).click();
         const confirm = page.getByTestId('chat-file-remove-confirm');
@@ -222,7 +225,7 @@ test.describe('Journey ㉑: 在对话里带文件给入口智能体', () => {
         await expect(confirm).toBeHidden({ timeout: 15_000 });
         await expect(notesRow).toHaveAttribute('data-status', 'removed', { timeout: 15_000 });
         await expect(notesRow).toContainText('已移除');
-        await page.keyboard.press('Escape');
+        await sheet.getByRole('button', { name: '关闭' }).click();
         await expect(sheet).toBeHidden();
         await expect(page.getByTestId('message-file')).toHaveAttribute('data-status', 'removed');
         await expect(page.getByTestId('message-file')).toContainText('已移除的文件');

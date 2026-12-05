@@ -7,7 +7,7 @@ import {
   describeOutboundTargetRefusal,
 } from '@nexttime/shared';
 import { adminAgentRefusalMessage } from './admin-agent.js';
-import { attachmentErrorText, isAttachmentErrorCode } from './attachments.js';
+import { attachmentErrorText, isAttachmentErrorCode, messageTooLargeText } from './attachments.js';
 import { definitionReferenceRefusalOf, definitionReferenceText } from './definition-reference.js';
 import { HttpError } from './http-client.js';
 import { type Translate, sentenceGap } from './i18n.js';
@@ -317,6 +317,7 @@ export const CODE_TITLES: Readonly<Record<string, string>> = {
   evaluation_review_required: 'Failures to acknowledge first',
   // C-005: a message's files (`send_chat_message.attachmentIds`), over WS by their coded message.
   too_many_files: 'Too many files',
+  too_large: 'Files too large',
   attachment_not_ready: 'A file is not ready',
   attachment_removed: 'File removed',
   attachment_already_sent: 'File already sent',
@@ -454,6 +455,7 @@ export const CODE_TITLES_ZH: Readonly<Record<string, string>> = {
   evaluation_changed: '评测证据变了',
   evaluation_review_required: '有失败要先逐条确认',
   too_many_files: '文件太多',
+  too_large: '文件太大',
   attachment_not_ready: '有文件还没就绪',
   attachment_removed: '文件已经移除',
   attachment_already_sent: '文件已经发过',
@@ -1438,6 +1440,7 @@ const TARGET_REFUSED_MESSAGE = /^target_refused: gatekeeper client: \S+ not sent
  *  cannot tell apart. */
 const WS_CODED_ATTACHMENT_ERRORS: ReadonlySet<string> = new Set([
   'too_many_files',
+  'too_large',
   'attachment_not_ready',
   'attachment_removed',
   'attachment_already_sent',
@@ -1461,11 +1464,20 @@ function attachmentRefusalMessage(
   const code = described.code;
   if (code === 'quota_exceeded' || code === 'evaluation_content_withheld') return null;
   if (err instanceof RpcError) {
-    return WS_CODED_ATTACHMENT_ERRORS.has(code) && isAttachmentErrorCode(code)
-      ? attachmentErrorText(code, undefined, t)
-      : null;
+    if (!WS_CODED_ATTACHMENT_ERRORS.has(code) || !isAttachmentErrorCode(code)) return null;
+    // A message's `too_large` is its files together (`maxBytesPerMessage`), not one file's limit.
+    return code === 'too_large'
+      ? messageTooLargeText(undefined, t)
+      : attachmentErrorText(code, undefined, t);
   }
   if (err instanceof HttpError && err.kind === 'capability_error' && isAttachmentErrorCode(code)) {
+    if (code === 'too_large') {
+      const limit = err.details?.limitBytes;
+      return messageTooLargeText(
+        typeof limit === 'number' && Number.isFinite(limit) ? limit : undefined,
+        t,
+      );
+    }
     return attachmentErrorText(code, err.details, t);
   }
   return null;

@@ -1,5 +1,5 @@
 import type { AttachmentLimitsWire, AttachmentWire } from '@nexttime/shared';
-import { type ChangeEvent, useRef } from 'react';
+import { type ChangeEvent, useId, useRef } from 'react';
 import {
   acceptedExtensions,
   attachmentErrorText,
@@ -28,6 +28,11 @@ export interface AttachFileButtonProps {
  * components/chat/ComposerAttachments `AttachFileButton` (C-005): 附加文件, beside the send
  * button. The picker offers the kinds of file the caller may upload now; when none can be, the
  * button stays grey and says why (the platform switch off, or none of the kinds supported yet).
+ *
+ * Grey for a reason is `aria-disabled`, not `disabled` (UX acceptance of #1733): a disabled button
+ * takes no pointer and no focus, so its `title` reached neither a hover nor a screen reader. This
+ * one still takes both, does nothing when pressed, and its reason is its description. While the
+ * limits are being read, and while the box is closed, it is plainly disabled.
  */
 export function AttachFileButton({
   limits,
@@ -37,6 +42,7 @@ export function AttachFileButton({
 }: AttachFileButtonProps) {
   const t = useT();
   const input = useRef<HTMLInputElement>(null);
+  const reasonId = useId();
   const unavailable = limits === null ? null : uploadsUnavailableReason(limits);
   const reason =
     limits === null
@@ -49,6 +55,8 @@ export function AttachFileButton({
       : unavailable !== null
         ? unavailableReasonText(unavailable, t)
         : undefined;
+  const reading = limits === null && !limitsFailed;
+  const blocked = !disabled && !reading && reason !== undefined;
 
   function picked(event: ChangeEvent<HTMLInputElement>): void {
     const files = Array.from(event.target.files ?? []);
@@ -73,14 +81,24 @@ export function AttachFileButton({
       <Button
         variant="ghost"
         size="s"
+        className={blocked ? 'composer-attach-unavailable' : undefined}
         aria-label={t('附加文件', 'Attach files')}
         title={reason ?? t('附加文件', 'Attach files')}
-        disabled={disabled || reason !== undefined}
-        onClick={() => input.current?.click()}
+        disabled={disabled || reading}
+        aria-disabled={blocked || undefined}
+        aria-describedby={blocked ? reasonId : undefined}
+        onClick={() => {
+          if (!blocked) input.current?.click();
+        }}
         data-testid="composer-attach"
       >
         <Icon name="paperclip" />
       </Button>
+      {blocked ? (
+        <span id={reasonId} className="visually-hidden" data-testid="composer-attach-reason">
+          {reason}
+        </span>
+      ) : null}
     </>
   );
 }
