@@ -245,8 +245,16 @@ describe('sideEffects (review 2026-10-02 D-08)', () => {
     const writingObserves = CAPABILITY_REGISTRY.filter(
       (capability) => capability.mode === 'observe' && capabilityHasSideEffects(capability),
     ).map((capability) => capability.name);
+    // read_attachment (AT0): reading a part of an attachment records it on the Turn's
+    // `usedAttachments` — the platform's own observation of what the Turn read.
     expect(writingObserves.sort()).toEqual(
-      ['<gate>.<op>', 'get_entry_context', 'observe_operation', 'test_gate_instance'].sort(),
+      [
+        '<gate>.<op>',
+        'get_entry_context',
+        'observe_operation',
+        'read_attachment',
+        'test_gate_instance',
+      ].sort(),
     );
   });
 

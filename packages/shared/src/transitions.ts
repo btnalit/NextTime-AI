@@ -1,6 +1,7 @@
 import type {
   ActionRequestStatus,
   AdminProposalSegmentStatus,
+  AttachmentStatus,
   ChangeSegmentStatus,
   ConflictStatus,
   ConnectionRequestStatus,
@@ -744,6 +745,35 @@ export const TRIGGER_REVISION_TRANSITIONS: TransitionTable<
   edges: TRIGGER_REVISION_EDGES,
 };
 
+// ---------------------------------------------------------------------------------------------
+// Attachment (C-005, AT0, §4.4): a file a person uploads into their own Chat. The platform checks
+// it and reads it (`processing`), then makes it readable (`ready`) or refuses it (`rejected`,
+// `failed`); a ready one ends when its uploader or a workspace owner removes it, or when its Chat
+// stays archived past the platform's retention. Every move but `remove` is the platform's own;
+// AT1 enforces the edges in the database.
+// ---------------------------------------------------------------------------------------------
+
+export const ATTACHMENT_EVENT_VALUES = ['pass', 'reject', 'fail', 'remove', 'expire'] as const;
+export type AttachmentEvent = (typeof ATTACHMENT_EVENT_VALUES)[number];
+
+export const ATTACHMENT_EDGES: readonly StateTransition<AttachmentStatus, AttachmentEvent>[] = [
+  // Every check passed: readable, and a message may carry it.
+  { from: 'processing', event: 'pass', to: 'ready' },
+  // A suspected credential, content held back for evaluation, an encrypted file: content deleted.
+  { from: 'processing', event: 'reject', to: 'rejected' },
+  // Reading it failed or timed out: content deleted; uploading it again is a new attachment.
+  { from: 'processing', event: 'fail', to: 'failed' },
+  // Its uploader or a workspace owner removes it; content and what was read from it are deleted.
+  { from: 'ready', event: 'remove', to: 'removed' },
+  // Its Chat stayed archived past the retention (platform setting): as a removal.
+  { from: 'ready', event: 'expire', to: 'expired' },
+];
+
+export const ATTACHMENT_TRANSITIONS: TransitionTable<AttachmentStatus, AttachmentEvent> = {
+  machine: 'Attachment',
+  edges: ATTACHMENT_EDGES,
+};
+
 /** Every transition table, for generic iteration (e.g. exhaustive tests, doc generation). */
 export const ALL_TRANSITION_TABLES = [
   FACT_LIFECYCLE_TRANSITIONS,
@@ -765,4 +795,5 @@ export const ALL_TRANSITION_TABLES = [
   ADMIN_PROPOSAL_SEGMENT_TRANSITIONS,
   TRIGGER_TRANSITIONS,
   TRIGGER_REVISION_TRANSITIONS,
+  ATTACHMENT_TRANSITIONS,
 ] as const;

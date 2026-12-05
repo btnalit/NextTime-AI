@@ -13,6 +13,7 @@ import {
   AdminAgentTargetsInvalidError,
   AdminAgentTrialWorkspaceNotFoundError,
 } from '../../application/admin-agent/index.js';
+import { AttachmentError } from '../../application/attachment/index.js';
 // S11 P1: the ChangePlan core's refusals (application/change-plan), same direct import.
 import {
   AdminProposalCredentialError,
@@ -385,6 +386,27 @@ function triggerErrorOverWs(err: TriggerError): { code: number; message: string 
       };
   }
 }
+/** C-005 AT0: a refused call on a chat attachment (application/attachment/errors.ts) over WS, as
+ *  `triggerErrorOverWs` does: the code its HTTP status has here, and every code but the three
+ *  generic ones at the head of the message (WS has no string code), so the console can tell
+ *  `too_many_files` from `too_large`, and `attachment_not_ready` from `attachment_removed`. */
+function attachmentErrorOverWs(err: AttachmentError): { code: number; message: string } {
+  const coded = `${err.code}: ${err.message}`;
+  switch (err.status) {
+    case 404:
+      return { code: WS_ERROR_CODES.NOT_FOUND, message: err.message };
+    case 403:
+      return { code: WS_ERROR_CODES.FORBIDDEN, message: err.message };
+    case 400:
+      return { code: WS_ERROR_CODES.INVALID_PARAMS, message: coded };
+    case 409:
+      return {
+        code: WS_ERROR_CODES.ILLEGAL_TRANSITION,
+        message: err.code === 'illegal_transition' ? err.message : coded,
+      };
+  }
+}
+
 /** Maps an error thrown by `resolveCaller`/`dispatchCapability` (application/gateway) or by
  *  application/chat's service functions to a JSON-RPC error code + message. Mirrors
  *  interfaces/http/capability-route.ts's `mapCapabilityError` (same error classes, same
@@ -906,6 +928,8 @@ export function mapDispatchError(err: unknown): { code: number; message: string 
   }
   // C-006 TR2 — the WS form of capability-route.ts's mapping (`triggerErrorOverWs`).
   if (err instanceof TriggerError) return triggerErrorOverWs(err);
+  // C-005 AT0 — the WS form of capability-route.ts's mapping (`attachmentErrorOverWs`).
+  if (err instanceof AttachmentError) return attachmentErrorOverWs(err);
   // S10 E3-1a — same mapping as interfaces/http/capability-route.ts.
   if (err instanceof EvalSuiteNotFoundError || err instanceof EvalRunNotFoundError) {
     return { code: WS_ERROR_CODES.NOT_FOUND, message: err.message };

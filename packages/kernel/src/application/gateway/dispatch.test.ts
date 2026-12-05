@@ -168,12 +168,38 @@ describe('dispatchCapability — decided before any transaction (unit, no DB)', 
   // C-006 (TR1): the scheduled-task capabilities were registered ahead of their handlers and each
   // answered 501 until it landed — TR2's ten (trigger-service.integration.test.ts), TR3's
   // `run_trigger_now` (fire.integration.test.ts) and TR3c's `propose_trigger`, `confirm_trigger`
-  // and `reject_trigger` (trigger-service.integration.test.ts). None is left; the next capability
-  // registered ahead of its code goes on the list again, with the task that implements it.
-  it('no capability is contract-only now: TR3c wired the last three', () => {
-    expect(CONTRACT_ONLY_CAPABILITIES).toEqual({});
+  // and `reject_trigger` (trigger-service.integration.test.ts).
+  it('the scheduled-task capabilities left the list: TR3c wired the last three', () => {
     for (const name of ['propose_trigger', 'confirm_trigger', 'reject_trigger']) {
+      expect(isContractOnly(name), name).toBe(false);
       expect(CAPABILITY_HANDLERS.has(name), name).toBe(true);
+    }
+  });
+
+  // C-005 (AT0): each chat-attachment capability answers 501 until its handler lands (AT1;
+  // `read_attachment`, AT2) — after the caller's authorization and its params check, before any
+  // transaction. Each is named here (the capability matrix's `kernel_test` reads test files for
+  // the name), and called with params its schema accepts, so the 501 is the missing handler and
+  // nothing earlier. The three reads are handle-channel: a person's console session reaches them
+  // too, so the same caller exercises every one.
+  it('a contract-only capability answers 501 once its caller and params pass, before any transaction', async () => {
+    const chatId = randomUUID();
+    const attachmentId = randomUUID();
+    const calls: readonly (readonly [string, Record<string, unknown>, Role?])[] = [
+      ['list_chat_attachments', { chatId, limit: 20 }],
+      ['get_attachment', { attachmentId }],
+      ['read_attachment', { attachmentId, locator: { kind: 'lines', from: 1, to: 40 } }],
+      ['remove_attachment', { attachmentId }],
+      ['get_attachment_limits', {}],
+    ];
+    expect(calls.map(([name]) => name).sort()).toEqual(
+      Object.keys(CONTRACT_ONLY_CAPABILITIES).sort(),
+    );
+    for (const [name, params, role = 'member'] of calls) {
+      await expect(
+        dispatchCapability({ pool: neverConnectPool }, humanCaller({ role }), name, params),
+        name,
+      ).rejects.toThrow(CapabilityNotImplementedError);
     }
   });
 

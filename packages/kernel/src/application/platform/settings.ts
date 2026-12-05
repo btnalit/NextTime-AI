@@ -1,4 +1,7 @@
 import {
+  ATTACHMENT_LIMITS_DEFAULT,
+  ATTACHMENT_RETENTION_DEFAULT_DAYS,
+  type AttachmentLimits,
   type GoalBudget,
   type PlatformSettingsWire,
   TRIGGER_ACTIVE_LIMIT_DEFAULT,
@@ -49,6 +52,14 @@ export interface PlatformSettings {
   /** C-006 TR3b: a `prompt` Trigger's budget for each run — what one gets when it names none, and
    *  the most it may name, field by field (`application/trigger/service.ts`). */
   readonly triggerPromptBudget: GoalBudget;
+  /** C-005 (AT0): chat attachments on or off for the whole platform (off unless turned on). While
+   *  off, no file is uploaded; attachments already stored stay readable, sendable and removable. */
+  readonly attachmentsEnabled: boolean;
+  /** C-005 (AT0): what an upload and a message are held to (`AttachmentLimits`), and how many days
+   *  a Chat's attachments outlive its archiving before they expire. Saved whole — a client reads
+   *  them with `get_attachment_limits`. */
+  readonly attachmentLimits: AttachmentLimits;
+  readonly attachmentRetentionDaysAfterArchive: number;
 }
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
@@ -67,6 +78,9 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   triggerMinIntervalMinutes: TRIGGER_MIN_INTERVAL_DEFAULT_MINUTES,
   triggerActiveLimitPerPerson: TRIGGER_ACTIVE_LIMIT_DEFAULT,
   triggerPromptBudget: TRIGGER_PROMPT_BUDGET_DEFAULT,
+  attachmentsEnabled: false,
+  attachmentLimits: ATTACHMENT_LIMITS_DEFAULT,
+  attachmentRetentionDaysAfterArchive: ATTACHMENT_RETENTION_DEFAULT_DAYS,
 };
 
 export interface PlatformSettingsRow {
@@ -106,6 +120,9 @@ function project(raw: Record<string, unknown>): PlatformSettings {
     triggerMinIntervalMinutes: pick('triggerMinIntervalMinutes'),
     triggerActiveLimitPerPerson: pick('triggerActiveLimitPerPerson'),
     triggerPromptBudget: pick('triggerPromptBudget'),
+    attachmentsEnabled: pick('attachmentsEnabled'),
+    attachmentLimits: pick('attachmentLimits'),
+    attachmentRetentionDaysAfterArchive: pick('attachmentRetentionDaysAfterArchive'),
   };
 }
 
@@ -163,6 +180,7 @@ export function toWirePlatformSettings(
     ...row.settings,
     defaultModules: [...row.settings.defaultModules],
     triggerPromptBudget: { ...row.settings.triggerPromptBudget },
+    attachmentLimits: { ...row.settings.attachmentLimits },
     envAdmins: [...envAdminLogins(env)],
     version: row.version,
     updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,

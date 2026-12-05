@@ -18,6 +18,7 @@ import {
   AdminAgentTargetsInvalidError,
   AdminAgentTrialWorkspaceNotFoundError,
 } from '../../application/admin-agent/index.js';
+import { AttachmentError } from '../../application/attachment/index.js';
 // S11 P1: the ChangePlan core's refusals (application/change-plan), same direct import.
 import {
   AdminProposalCredentialError,
@@ -1254,6 +1255,18 @@ export function mapCapabilityError(err: unknown, capability = 'create_connection
   // state, a stale revision (`details.revision`), the person's active limit (`details.limit` /
   // `details.active`), no daily cost cap, scheduled tasks off, no read-only Worker (TR3b).
   if (err instanceof TriggerError) {
+    return {
+      status: err.status,
+      code: err.code,
+      message: err.message,
+      ...(err.details !== undefined ? { details: { ...err.details } } : {}),
+    };
+  }
+  // C-005 AT0 (application/attachment/errors.ts): an attachment not found or not the caller's to
+  // read or remove (404/403), its status (409 illegal_transition), and a message's own refusals of
+  // the attachments it names (400 too_many_files / too_large, 409 attachment_not_ready /
+  // attachment_removed / attachment_already_sent, `details.attachmentId`).
+  if (err instanceof AttachmentError) {
     return {
       status: err.status,
       code: err.code,

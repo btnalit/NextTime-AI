@@ -13,7 +13,15 @@ import type { CapabilityName } from '@nexttime/shared';
  * list only shrinks. The repeat-call walk (repeat-call.integration.test.ts) starts exercising a
  * capability's declared `repeat` the moment it leaves this list.
  */
-export const CONTRACT_ONLY_CAPABILITIES: Readonly<Partial<Record<CapabilityName, string>>> = {};
+export const CONTRACT_ONLY_CAPABILITIES: Readonly<Partial<Record<CapabilityName, string>>> = {
+  // C-005 chat attachments (AT0 contract): the metadata reads, removal and the limits with the
+  // upload (AT1); reading an attachment's text with the agent's tool (AT2).
+  list_chat_attachments: 'AT1',
+  get_attachment: 'AT1',
+  remove_attachment: 'AT1',
+  get_attachment_limits: 'AT1',
+  read_attachment: 'AT2',
+};
 
 export function isContractOnly(name: string): boolean {
   return Object.hasOwn(CONTRACT_ONLY_CAPABILITIES, name);

@@ -1934,3 +1934,55 @@ export const TriggerRunSkipReasonSchema = asEnum(TRIGGER_RUN_SKIP_REASON_VALUES)
 export const TRIGGER_RUN_FAILURE_VALUES = ['plan_refused', 'internal_error'] as const;
 export type TriggerRunFailure = (typeof TRIGGER_RUN_FAILURE_VALUES)[number];
 export const TriggerRunFailureSchema = asEnum(TRIGGER_RUN_FAILURE_VALUES);
+
+// ---------------------------------------------------------------------------------------------
+// C-005 chat attachments (AT0 contract; docs/console-backend-followup-design-2026-12-03.md §4)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * What kind of file an attachment is, judged from its content (the file name's extension is only a
+ * hint, §4.2) — it decides how the platform reads it:
+ *   - `text`: UTF-8 text (`.txt` `.md` `.log` `.json`, and `.csv` read as text);
+ *   - `image`: a picture, given to the model with the prompt (AT3), never decoded by the platform;
+ *   - `document`: a `.docx` (AT4);
+ *   - `table`: a `.xlsx`, or a `.csv` read as a table (AT4);
+ *   - `pdf`: a PDF (AT4; scanned pages read by text recognition, AT5).
+ * Which ones a workspace accepts now is `get_attachment_limits`' `categories`.
+ */
+export const ATTACHMENT_CATEGORY_VALUES = ['text', 'image', 'document', 'table', 'pdf'] as const;
+export type AttachmentCategory = (typeof ATTACHMENT_CATEGORY_VALUES)[number];
+export const AttachmentCategorySchema = asEnum(ATTACHMENT_CATEGORY_VALUES);
+
+/**
+ * An attachment's lifecycle (§4.4; `ATTACHMENT_TRANSITIONS`, transitions.ts). A file the kernel
+ * refuses while it receives it (its type, its size, the workspace's quota, a model that cannot see
+ * images) never becomes an attachment: the upload answers an error and nothing is stored.
+ *   - `processing`: received and stored apart, readable by no capability, while the platform checks
+ *     it (`stage: 'screening'`) and reads it (`stage: 'parsing'`).
+ *   - `ready`: every check passed; its person's agent may read it and a message may carry it.
+ *   - `rejected`: a check refused it (a suspected credential, content held back for evaluation, an
+ *     encrypted file). Its content is deleted at once; the row stays, naming why.
+ *   - `failed`: reading it failed or timed out. Its content is deleted; the person may upload it
+ *     again.
+ *   - `removed`: removed by its uploader or a workspace owner. Its content and what was read from it
+ *     are deleted; the row stays so the message that carried it can say so.
+ *   - `expired`: its Chat stayed archived past the platform's retention. As `removed`.
+ * `rejected`, `failed`, `removed` and `expired` are terminal.
+ */
+export const ATTACHMENT_STATUS_VALUES = [
+  'processing',
+  'ready',
+  'rejected',
+  'failed',
+  'removed',
+  'expired',
+] as const;
+export type AttachmentStatus = (typeof ATTACHMENT_STATUS_VALUES)[number];
+export const AttachmentStatusSchema = asEnum(ATTACHMENT_STATUS_VALUES);
+
+/** Where a `processing` attachment is (§4.4): being checked (`screening` — credentials, content
+ *  held back for evaluation, encryption) or being read (`parsing`). Set exactly while it is
+ *  `processing`. */
+export const ATTACHMENT_STAGE_VALUES = ['screening', 'parsing'] as const;
+export type AttachmentStage = (typeof ATTACHMENT_STAGE_VALUES)[number];
+export const AttachmentStageSchema = asEnum(ATTACHMENT_STAGE_VALUES);

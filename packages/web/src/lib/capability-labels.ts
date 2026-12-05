@@ -217,6 +217,44 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   },
 
   // -----------------------------------------------------------------------------------------
+  // Capabilities — chat attachments (C-005)
+  // -----------------------------------------------------------------------------------------
+  list_chat_attachments: {
+    zh: '查看对话附件',
+    en: 'List chat attachments',
+    zhHint: '列出一个对话里的附件和各自的状态，不含文件内容。',
+    enHint: 'Lists the files put into a chat and where each stands, without their content.',
+  },
+  get_attachment: {
+    zh: '查看附件',
+    en: 'View attachment',
+    zhHint: '看一个附件的文件名、大小、状态和读出的概况，不含文件内容。',
+    enHint:
+      'Shows one attachment’s name, size, status and what reading it found, without its content.',
+  },
+  read_attachment: {
+    zh: '读附件内容',
+    en: 'Read attachment',
+    zhHint: '按行、页或工作表读附件的一段文字；只有上传的人（或替他工作的智能体）能读。',
+    enHint:
+      'Reads part of an attachment’s text by lines, pages or worksheet rows; only its uploader, or their agent, may.',
+  },
+  remove_attachment: {
+    zh: '移除附件',
+    en: 'Remove attachment',
+    zhHint: '删掉附件的内容；对话里留着「曾有这个附件」，已经读过的记录不变。',
+    enHint:
+      'Deletes an attachment’s content; the chat still shows it was there, and what was already read stays recorded.',
+  },
+  get_attachment_limits: {
+    zh: '查看附件上限',
+    en: 'View attachment limits',
+    zhHint: '上传和发送前要遵守的大小、数量上限，现在能传哪些类型，以及工作区的附件配额。',
+    enHint:
+      'The size and count limits for uploads and messages, which file types you can upload now, and the workspace’s attachment quota.',
+  },
+
+  // -----------------------------------------------------------------------------------------
   // Capabilities — ontology
   // -----------------------------------------------------------------------------------------
   publish_ontology_version: {

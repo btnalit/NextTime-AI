@@ -18,6 +18,7 @@ function turn(overrides: Partial<TurnAttributionWire> = {}): TurnAttributionWire
     endedAt: '2026-10-08T00:01:00.000Z',
     procedure: null,
     outcome: null,
+    usedAttachments: [],
     ...overrides,
   };
 }
