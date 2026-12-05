@@ -13,6 +13,7 @@ import type { ErrorToastDetails } from '../../lib/errors.js';
 import { useT } from '../../lib/i18n.js';
 import { TOAST_REGION_CLASS, markToastPointerDown } from '../../lib/toast-region.js';
 import { ErrorDetails } from '../kit/error-details.js';
+import { ToastApiBridge } from '../kit/toast.js';
 import { Button } from './Button.js';
 import { Icon, type IconName } from './Icon.js';
 import { Kbd } from './Kbd.js';
@@ -343,7 +344,7 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
 
   return (
     <ToastContext.Provider value={api}>
-      {children}
+      <ToastApiBridge value={api}>{children}</ToastApiBridge>
       {entered ? (
         <FocusScope
           asChild

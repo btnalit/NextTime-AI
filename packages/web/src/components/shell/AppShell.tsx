@@ -1,5 +1,5 @@
 import { ROLE_VALUES, type Role } from '@nexttime/shared';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import {
   AdminProposalCountProvider,
   useAdminProposalCount,
@@ -32,6 +32,12 @@ import { useShellCommands } from './useShellCommands.js';
 const NARROW_BREAKPOINT_PX = 960;
 /** At or below this width the sidebar is the icon rail whatever the reader chose (no room). */
 const RAIL_BREAKPOINT_PX = 1100;
+
+/** The 「已回到今天」 notice a workspace switch owes the reader once the other workspace is open.
+ *  Kept outside the component: `App` keys the session's tree by its generation, so a switch that
+ *  opens replaces this shell with a new one, and a ref would not outlive it (external review
+ *  2026-12-05 X1). Each switch clears it first. */
+let pendingSwitchNotice: { readonly workspaceId: string; readonly text: string } | null = null;
 
 export interface AppShellProps {
   readonly active: NavSection;
@@ -130,9 +136,8 @@ export function AppShell({
   const pageTitle = breadcrumbFor(active, t).at(-1)?.label ?? '';
   // Batch 1b (design review P2-5): a switch keeps the reader on this page when their role in the
   // other workspace opens it (at the page's own start: an item open here is not there), and
-  // otherwise lands on 今天 and says why, once the new workspace is open.
+  // otherwise lands on 今天 and says why, once the new workspace is open (`pendingSwitchNotice`).
   const toast = useToast();
-  const switchNotice = useRef<{ workspaceId: string; text: string } | null>(null);
   const switchTo = useCallback(
     (workspaceId: string) => {
       if (onSwitchWorkspace === undefined) return;
@@ -141,7 +146,7 @@ export function AppShell({
       const targetRole = (ROLE_VALUES as readonly string[]).includes(target?.role ?? '')
         ? (target?.role as Role)
         : null;
-      switchNotice.current = null;
+      pendingSwitchNotice = null;
       let destination = hrefs.today();
       if (item !== undefined && surfaceOf(active) === 'platform') {
         destination = item.href;
@@ -150,7 +155,7 @@ export function AppShell({
       } else if (item !== undefined && item.section !== 'today' && target !== undefined) {
         const name = workspaceNameWithPurpose(target.workspaceName, target.workspacePurpose, t);
         const page = t(item.label, item.sub);
-        switchNotice.current = {
+        pendingSwitchNotice = {
           workspaceId,
           text: t(
             `你在「${name}」里打不开「${page}」，已回到今天`,
@@ -172,9 +177,9 @@ export function AppShell({
     if (selectedWorkspaceId) rememberWorkspace(selectedWorkspaceId);
   }, [selectedWorkspaceId]);
   useEffect(() => {
-    const notice = switchNotice.current;
+    const notice = pendingSwitchNotice;
     if (notice !== null && notice.workspaceId === selectedWorkspaceId) {
-      switchNotice.current = null;
+      pendingSwitchNotice = null;
       toast.push({ tone: 'info', title: notice.text });
     }
   }, [selectedWorkspaceId, toast]);
