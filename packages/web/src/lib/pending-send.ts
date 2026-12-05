@@ -14,11 +14,17 @@ import type { ChatMessage } from './ws-client.js';
  *
  * Kept next to the draft (`lib/drafts.ts`, same `sessionStorage` rules and scope) so a reload
  * keeps the key too — the restored draft sent again is still the same message.
+ *
+ * C-005: a message is its text and the files it carries. The kernel answers a second try with the
+ * first message only when both are the same (the files as a set), and refuses anything else under
+ * the key (`idempotency_key_reused`) — so a file added or left out is a new message, with a new key.
  */
 export interface PendingSend {
   /** The text as sent (trimmed). */
   readonly text: string;
   readonly idempotencyKey: string;
+  /** The files it carries (`send_chat_message.attachmentIds`), sorted. */
+  readonly attachmentIds: readonly string[];
   /** The highest `sequence` the chat showed when this text was first sent: the message, if it
    *  landed, is after it. */
   readonly afterSequence: number;
@@ -39,7 +45,7 @@ function storageScope(draftScope: string): string {
 export function loadPendingSend(draftScope: string): PendingSend | null {
   const value = loadDraftValue(storageScope(draftScope));
   if (!value || typeof value !== 'object') return null;
-  const { text, idempotencyKey, afterSequence } = value as Record<string, unknown>;
+  const { text, idempotencyKey, attachmentIds, afterSequence } = value as Record<string, unknown>;
   if (
     typeof text !== 'string' ||
     typeof idempotencyKey !== 'string' ||
@@ -47,7 +53,12 @@ export function loadPendingSend(draftScope: string): PendingSend | null {
   ) {
     return null;
   }
-  return { text, idempotencyKey, afterSequence };
+  // Kept before messages carried files: it carried none.
+  const ids =
+    Array.isArray(attachmentIds) && attachmentIds.every((id) => typeof id === 'string')
+      ? sortedIds(attachmentIds as string[])
+      : [];
+  return { text, idempotencyKey, attachmentIds: ids, afterSequence };
 }
 
 export function savePendingSend(draftScope: string, pending: PendingSend | null): void {
@@ -55,15 +66,38 @@ export function savePendingSend(draftScope: string, pending: PendingSend | null)
   else saveDraftValue(storageScope(draftScope), pending);
 }
 
-/** The send to make for `text`: the same key again when it is the text last tried, else a new
- *  one counted from the chat as it is now. */
+/** The send to make for `text` carrying `attachmentIds`: the same key again when it is the message
+ *  last tried (the same text and the same files), else a new one counted from the chat as it is
+ *  now. */
 export function pendingSendFor(
   text: string,
+  attachmentIds: readonly string[],
   previous: PendingSend | null,
   messages: readonly ChatMessage[],
 ): PendingSend {
-  if (previous !== null && previous.text === text) return previous;
-  return { text, idempotencyKey: newIdempotencyKey(), afterSequence: lastSequence(messages) };
+  const ids = sortedIds(attachmentIds);
+  if (previous !== null && isSameSend(previous, text, ids)) return previous;
+  return {
+    text,
+    idempotencyKey: newIdempotencyKey(),
+    attachmentIds: ids,
+    afterSequence: lastSequence(messages),
+  };
+}
+
+/** Whether `pending` is the message `text` carrying `attachmentIds` (in any order). */
+export function isSameSend(
+  pending: PendingSend,
+  text: string,
+  attachmentIds: readonly string[],
+): boolean {
+  if (pending.text !== text || pending.attachmentIds.length !== attachmentIds.length) return false;
+  const ids = sortedIds(attachmentIds);
+  return pending.attachmentIds.every((id, at) => id === ids[at]);
+}
+
+function sortedIds(ids: readonly string[]): readonly string[] {
+  return [...ids].sort();
 }
 
 /** Whether the chat now shows the message `pending` tried to send. */

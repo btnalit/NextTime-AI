@@ -305,3 +305,97 @@ describe('HttpClient roleGate follows a role change (#541 review M2)', () => {
     stop();
   });
 });
+
+describe('HttpClient attachments (C-005)', () => {
+  const uploaded = {
+    attachment: { id: 'att-1', chatId: 'chat-1', status: 'processing' },
+    duplicate: false,
+  };
+
+  it('uploads the raw bytes to /api/attachments with the chat and the name in the query, and the same credentials', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(201, { ok: true, result: uploaded }));
+    const client = new HttpClient({
+      auth: { kind: 'cookie', workspaceId: 'ws-1' },
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    const file = new Blob(['hello'], { type: 'text/plain' });
+    const controller = new AbortController();
+
+    const result = await client.uploadAttachment('chat-1', file, 'a b&c=d.txt', controller.signal);
+
+    expect(result).toEqual(uploaded);
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/attachments?chatId=chat-1&filename=a+b%26c%3Dd.txt');
+    expect(init.method).toBe('POST');
+    expect(init.body).toBe(file);
+    expect(init.signal).toBe(controller.signal);
+    const headers = init.headers as Record<string, string>;
+    expect(headers['content-type']).toBe('application/octet-stream');
+    expect(headers['x-requested-with']).toBe('nexttime');
+    expect(headers['x-workspace-id']).toBe('ws-1');
+    expect(init.credentials).toBe('same-origin');
+
+    const keyed = vi.fn(async () => jsonResponse(201, { ok: true, result: uploaded }));
+    await apiKeyClient(keyed as typeof fetch).uploadAttachment('chat-1', file, 'n.txt');
+    const [, keyedInit] = keyed.mock.calls[0] as unknown as [string, RequestInit];
+    expect((keyedInit.headers as Record<string, string>).authorization).toBe('Bearer sk-test');
+    expect(keyedInit.signal).toBeUndefined();
+  });
+
+  it('a refusal is the kernel’s code and details; a cancel is the AbortError itself; a dropped connection is a network error', async () => {
+    const refused = vi.fn(async () =>
+      jsonResponse(413, {
+        ok: false,
+        error: { code: 'too_large', message: 'over', details: { limitBytes: 1024 } },
+      }),
+    );
+    const refusal = await apiKeyClient(refused as typeof fetch)
+      .uploadAttachment('chat-1', new Blob(['x']), 'n.txt')
+      .catch((e: unknown) => e);
+    expect(refusal).toBeInstanceOf(HttpError);
+    expect((refusal as HttpError).kind).toBe('capability_error');
+    expect((refusal as HttpError).code).toBe('too_large');
+    expect((refusal as HttpError).details).toEqual({ limitBytes: 1024 });
+
+    const abort = new DOMException('The operation was aborted.', 'AbortError');
+    const aborted = vi.fn(async () => {
+      throw abort;
+    });
+    await expect(
+      apiKeyClient(aborted as typeof fetch).uploadAttachment('chat-1', new Blob(['x']), 'n.txt'),
+    ).rejects.toBe(abort);
+
+    const dropped = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    const network = await apiKeyClient(dropped as typeof fetch)
+      .uploadAttachment('chat-1', new Blob(['x']), 'n.txt')
+      .catch((e: unknown) => e);
+    expect((network as HttpError).kind).toBe('network');
+    expect((network as HttpError).message).toBe('attachment upload failed: Failed to fetch');
+
+    const html = vi.fn(async () => new Response('<html>', { status: 502 }));
+    const invalid = await apiKeyClient(html as typeof fetch)
+      .uploadAttachment('chat-1', new Blob(['x']), 'n.txt')
+      .catch((e: unknown) => e);
+    expect((invalid as HttpError).kind).toBe('invalid_response');
+    expect((invalid as HttpError).message).toBe(
+      'attachment upload returned a non-JSON response (HTTP 502)',
+    );
+  });
+
+  it('a file’s original downloads from its own path, the id as one segment', () => {
+    const client = new HttpClient({
+      auth: { kind: 'cookie', workspaceId: 'ws-1' },
+      fetchImpl: vi.fn() as unknown as typeof fetch,
+    });
+    expect(client.attachmentContentUrl('att/1')).toBe('/api/attachments/att%2F1/content');
+  });
+
+  // Credentials review of #1733: a download is a plain navigation, which carries the session cookie
+  // but could carry an API key only in its URL — so an API-key sign-in gets no link at all.
+  it('an API-key sign-in has no download link (the key never goes in a URL)', () => {
+    const client = apiKeyClient(vi.fn() as unknown as typeof fetch);
+    expect(client.attachmentContentUrl('att-1')).toBeNull();
+  });
+});

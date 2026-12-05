@@ -818,6 +818,160 @@
   padding: 0 4px;
 }
 
+/* C-005: 附加文件 while nothing can be uploaded — grey as a disabled button, but it keeps its
+ * pointer and focus so its reason shows on hover and is read out (`aria-describedby`). */
+.composer-attach-unavailable {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* C-005: the files the message being written carries, above the box — each with its state and
+ * 「不带上」, and the line that says what still holds the send. */
+.composer-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.composer-file-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.composer-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  max-width: 100%;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+
+.composer-file-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.composer-file-size {
+  color: var(--text-3);
+}
+
+.composer-file-why {
+  flex-basis: 100%;
+  margin: 0 0 2px;
+  color: var(--danger);
+}
+
+.composer-files-hint {
+  margin: 0;
+  padding: 0 4px;
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+
+/* C-005: the files a message carried, under it; the line under a Turn that says what it read. */
+.message-files {
+  align-self: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  max-width: 88%;
+  margin: -4px 0 0;
+  padding: 0 4px;
+  list-style: none;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.message-file {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.message-file-name {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.message-file-gone {
+  font-style: italic;
+}
+
+.turn-read-files {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 88%;
+  margin: -4px 0 0;
+  padding: 0 4px;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+/* C-005: 对话附件 (the sheet). */
+.chat-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-file {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.chat-file-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+}
+
+.chat-file-name {
+  overflow-wrap: anywhere;
+  color: var(--text-3);
+}
+
+.chat-file-meta {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.chat-file-why {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--danger);
+}
+
 /* "停止本轮" (console redesign P3-2, V3 "对话") — pinned to the row's far end regardless of how
  * many hint segments wrap before it, same as the mono chat-id it displaces from that spot only
  * while a Turn is running. */

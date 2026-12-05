@@ -1,7 +1,8 @@
 /**
  * lib/quotas: the quota keys (`application/task/quotas.ts` `QUOTA_KEY_VALUES` in the kernel —
  * not re-exported through `@nexttime/shared`, so mirrored here by hand): the five I18 axes and,
- * S10 E3-2a, the monthly evaluation budget — each with a human label, unit, and the value bounds
+ * S10 E3-2a, the monthly evaluation budget; C-005 AT1, the bytes a workspace's chat attachments may
+ * hold — each with a human label, unit, and the value bounds
  * `set_quota` enforces server-side (`QUOTA_VALUE_SCHEMAS`/`HARD_MAX_DEPTH`, same file). Kept in
  * one place so `ModelsPage`'s read-only table and `governance/QuotaEditSheet`'s editor never drift
  * from each other — extend this file (not either component) when the kernel adds a key.
@@ -14,6 +15,7 @@ export const QUOTA_KEY_VALUES = [
   'task.default_duration_limit_sec',
   'task.daily_cost_budget_usd',
   'evaluation.monthly_cost_budget_usd',
+  'attachment.storage_bytes',
 ] as const;
 export type QuotaKey = (typeof QUOTA_KEY_VALUES)[number];
 
@@ -104,5 +106,19 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     tipZh: '评测每个自然月（UTC）最多能花多少；花完后，新的评测运行会被拒绝。',
     tipEn:
       'What evaluation runs may spend per calendar month (UTC); new runs are refused once it is spent.',
+  },
+  // C-005 AT1 (I-AT10): what the workspace's chat files may hold together (2 GiB unless set);
+  // never unlimited. Set in bytes, shown as a size (`ModelsPage`, and beside the value as it is
+  // typed in `QuotaEditSheet`).
+  'attachment.storage_bytes': {
+    zh: '对话附件存储',
+    en: 'Chat attachment storage',
+    unit: 'bytes',
+    min: 0,
+    integer: true,
+    nullable: false,
+    tipZh: '所有对话附件合计能占的空间（字节）；满了拒绝新上传，调低不删文件。',
+    tipEn:
+      'How much space the workspace’s chat attachments may take together, in bytes; new uploads are refused once it is full, and lowering it removes nothing.',
   },
 };

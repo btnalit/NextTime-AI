@@ -439,6 +439,106 @@ describe('PlatformSettingsPage', () => {
     });
   });
 
+  describe('C-005: 对话附件', () => {
+    it('turning chat files on warns what saving does and sends only the switch', async () => {
+      const http = scriptedHttp({
+        get_platform_settings: () => settings(),
+        list_workspaces: () => ({ items: [] }),
+        update_platform_settings: (params) => {
+          expect(params).toEqual({ attachmentsEnabled: true });
+          return settings({ attachmentsEnabled: true, version: 4 });
+        },
+      });
+      renderPage(http);
+
+      const form = await screen.findByTestId('platform-settings-form');
+      const box = within(form).getByRole('checkbox', { name: '允许对话附件' }) as HTMLInputElement;
+      expect(box.checked).toBe(false);
+      expect(box.getAttribute('aria-describedby')).toBe('ps-attachments-enabled-hint');
+      expect(form.querySelector('#ps-attachments-enabled-hint')?.textContent).toContain(
+        '已经存下的文件照常能读',
+      );
+      expect(within(form).queryByTestId('platform-settings-attachments-turning-on')).toBeNull();
+      expect(
+        (within(form).getByLabelText(/对话归档后附件保留的天数/) as HTMLInputElement).value,
+      ).toBe('30');
+
+      fireEvent.click(box);
+      const warning = within(form).getByTestId('platform-settings-attachments-turning-on');
+      expect(warning.textContent).toContain('查过才给入口智能体读');
+      expect(warning.textContent).toContain('附件存储配额');
+      fireEvent.click(within(form).getByRole('button', { name: '保存' }));
+
+      await screen.findByTestId('platform-settings-saved');
+      const saved = screen.getByRole('checkbox', { name: '允许对话附件' }) as HTMLInputElement;
+      expect(saved.checked).toBe(true);
+      expect(screen.queryByTestId('platform-settings-attachments-turning-on')).toBeNull();
+    });
+
+    it('turning them off sends false and warns nothing', async () => {
+      const http = scriptedHttp({
+        get_platform_settings: () => settings({ attachmentsEnabled: true }),
+        list_workspaces: () => ({ items: [] }),
+        update_platform_settings: (params) => {
+          expect(params).toEqual({ attachmentsEnabled: false });
+          return settings({ attachmentsEnabled: false, version: 4 });
+        },
+      });
+      renderPage(http);
+
+      const form = await screen.findByTestId('platform-settings-form');
+      const box = within(form).getByRole('checkbox', { name: '允许对话附件' }) as HTMLInputElement;
+      expect(box.checked).toBe(true);
+      fireEvent.click(box);
+      expect(within(form).queryByTestId('platform-settings-attachments-turning-on')).toBeNull();
+      fireEvent.click(within(form).getByRole('button', { name: '保存' }));
+      await screen.findByTestId('platform-settings-saved');
+    });
+
+    it('sends the days kept after archiving as an integer', async () => {
+      const http = scriptedHttp({
+        get_platform_settings: () => settings(),
+        list_workspaces: () => ({ items: [] }),
+        update_platform_settings: (params) => {
+          expect(params).toEqual({ attachmentRetentionDaysAfterArchive: 90 });
+          return settings({ attachmentRetentionDaysAfterArchive: 90, version: 4 });
+        },
+      });
+      renderPage(http);
+
+      const form = await screen.findByTestId('platform-settings-form');
+      fireEvent.change(within(form).getByLabelText(/对话归档后附件保留的天数/), {
+        target: { value: ' 90 ' },
+      });
+      fireEvent.click(within(form).getByRole('button', { name: '保存' }));
+      await screen.findByTestId('platform-settings-saved');
+    });
+
+    it.each(['0', '3651', '', '7.5'])(
+      'days kept %j is refused before it is sent',
+      async (value) => {
+        const http = scriptedHttp({
+          get_platform_settings: () => settings(),
+          list_workspaces: () => ({ items: [] }),
+        });
+        renderPage(http);
+
+        const form = await screen.findByTestId('platform-settings-form');
+        fireEvent.change(within(form).getByLabelText(/对话归档后附件保留的天数/), {
+          target: { value },
+        });
+        expect(within(form).getByText('必须是 1–3650 的整数')).toBeTruthy();
+        expect(within(form).getByRole('button', { name: '保存' }).hasAttribute('disabled')).toBe(
+          true,
+        );
+        expect(screen.getByTestId('platform-settings-missing').textContent).toContain(
+          '附件在对话归档后保留的天数填 1–3650',
+        );
+        expect(http.calls.some((call) => call.name === 'update_platform_settings')).toBe(false);
+      },
+    );
+  });
+
   describe('TR3b: 「一段话」每次运行的预算', () => {
     it('sends the whole budget when any of it changed, the wall clock in seconds', async () => {
       const http = scriptedHttp({

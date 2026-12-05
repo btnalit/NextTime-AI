@@ -1,5 +1,6 @@
 import type { QuotaListEntryWire, QuotaWire } from '@nexttime/shared';
 import { useState } from 'react';
+import { formatFileSize } from '../../lib/attachments.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { useT } from '../../lib/i18n.js';
 import { QUOTA_KEY_INFO, type QuotaKey } from '../../lib/quotas.js';
@@ -86,6 +87,12 @@ export function QuotaEditSheet({ http, open, onOpenChange, row, onSaved }: Quota
             `${cleaned} is out of range — enter ${rangeText}.`,
           );
   const canSubmit = valueValid && !submitting;
+  // A value set in bytes says what size it is as it is typed (UX acceptance of #1733: 2147483648
+  // reads as nothing until it reads as 2.0 GB).
+  const sizeEcho =
+    info.unit === 'bytes' && valueValid && !isUnlimited
+      ? t(`= ${formatFileSize(numeric)}。`, `= ${formatFileSize(numeric)}. `)
+      : '';
 
   const nextValue: number | null = isUnlimited ? null : numeric;
   // "Larger limit, or cleared to unlimited" = loosening; "smaller limit, or newly capped" =
@@ -140,12 +147,14 @@ export function QuotaEditSheet({ http, open, onOpenChange, row, onSaved }: Quota
             hint={
               valueError !== null
                 ? undefined
-                : info.nullable
-                  ? t(
-                      `留空或勾选“不限”表示没有上限；否则填 ${rangeText}。`,
-                      `Leave empty or tick “unlimited” for no cap; otherwise enter ${rangeText}.`,
-                    )
-                  : t(`必须是 ${rangeText}。`, `Must be ${rangeText}.`)
+                : `${sizeEcho}${
+                    info.nullable
+                      ? t(
+                          `留空或勾选“不限”表示没有上限；否则填 ${rangeText}。`,
+                          `Leave empty or tick “unlimited” for no cap; otherwise enter ${rangeText}.`,
+                        )
+                      : t(`必须是 ${rangeText}。`, `Must be ${rangeText}.`)
+                  }`
             }
             error={valueError}
           >

@@ -301,10 +301,10 @@ capabilities:
     console: required
     agents: []
   get_attachment:
-    console: "none: 待前端适配 C-005（对话附件：契约先行，AT1 起随后端接上，控制台车道暂停期间由后端作者做）"
+    console: "none: 控制台从 list_chat_attachments 和推送拿到每个文件，不单独取一个"
     agents: [entry]  # AT2：清单里的一个附件
   get_attachment_limits:
-    console: "none: 待前端适配 C-005（对话附件：契约先行，AT1 起随后端接上，控制台车道暂停期间由后端作者做）"
+    console: required
     agents: []  # 人在控制台选文件前读；入口 agent 不上传
   get_change_segment:
     console: required
@@ -477,7 +477,7 @@ capabilities:
     console: required
     agents: []
   list_chat_attachments:
-    console: "none: 待前端适配 C-005（对话附件：契约先行，AT1 起随后端接上，控制台车道暂停期间由后端作者做）"
+    console: required
     agents: [entry]  # AT2：入口 agent 看这个对话里人发来的文件
   list_chat_turns:
     console: required
@@ -818,7 +818,7 @@ capabilities:
     console: required
     agents: []
   read_attachment:
-    console: "none: 待前端适配 C-005（对话附件：契约先行，AT1 起随后端接上，控制台车道暂停期间由后端作者做）"
+    console: "none: 控制台取原件走下载路由（只给上传人）；按段读是入口 agent 的事"
     agents: [entry]  # AT2：消息带来的文件，按需读一段
     repeat: repeats  # 每次读都记进 Turn 的读取记录（usedAttachments 里同一段只列一次），返回同样的文本
   reconcile_goal_action:
@@ -897,8 +897,9 @@ capabilities:
     e2e: observed
     repeat: idempotent  # 没被锁定的不再改
   remove_attachment:
-    console: "none: 待前端适配 C-005（对话附件：契约先行，AT1 起随后端接上，控制台车道暂停期间由后端作者做）"
+    console: required
     agents: []
+    e2e: observed  # 旅程 ㉑ 在「附件」里移除
     repeat: idempotent  # 已移除或已过期的再发不改
   remove_eval_fixture_gate:
     console: required

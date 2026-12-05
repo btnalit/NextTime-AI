@@ -1,4 +1,5 @@
 import {
+  ATTACHMENT_RETENTION_MAX_DAYS,
   type GoalBudget,
   type PlatformRoleWire,
   type PlatformSettingsWire,
@@ -43,6 +44,11 @@ export interface PlatformSettingsPageProps {
  * administrator turns it on; the kernel reads it before a Trigger is made active and at every
  * tick (`docs/console-backend-followup-design-2026-12-03.md` 5.8 「平台开关」, 5.13).
  *
+ * C-005: 对话附件 is the platform switch for chat attachments and how long a file outlives the
+ * archiving of its chat (4.12 「平台开关」). The limits on each upload and message stay at their
+ * defaults here: they are set through `update_platform_settings`, and the image ones only mean
+ * something once images are read (AT3).
+ *
  * The save is a **partial** update: only the fields the reader actually changed are sent, so two
  * administrators editing different fields do not overwrite each other (`update_platform_settings`
  * leaves omitted fields untouched and bumps `version`). The form is re-seeded by remounting it on
@@ -59,8 +65,8 @@ export function PlatformSettingsPage({ http }: PlatformSettingsPageProps) {
         breadcrumb={breadcrumbFor('platformSettings', t)}
         title={t('平台设置', 'Platform settings')}
         description={t(
-          '站点名、公告、默认值、定时任务，以及这个平台的密码策略。',
-          'Site name, announcement, defaults, scheduled tasks, and password policy for this platform.',
+          '站点名、公告、默认值、定时任务、对话附件，以及这个平台的密码策略。',
+          'Site name, announcement, defaults, scheduled tasks, chat files, and password policy for this platform.',
         )}
       />
 
@@ -115,10 +121,11 @@ type EditableKey =
   | 'promptMaxTokens'
   | 'promptMaxSteps'
   | 'promptMaxRevisions'
-  | 'promptMaxWallClockMinutes';
+  | 'promptMaxWallClockMinutes'
+  | 'attachmentRetentionDays';
 
-/** Every field is edited as a string; `''` means "not set" for the nullable ones. The one boolean,
- *  `triggersEnabled`, is its own state in the form. */
+/** Every field is edited as a string; `''` means "not set" for the nullable ones. The two
+ *  booleans, `triggersEnabled` and `attachmentsEnabled`, are their own state in the form. */
 type FormValues = Readonly<Record<EditableKey, string>>;
 
 function toFormValues(settings: PlatformSettingsWire): FormValues {
@@ -141,6 +148,7 @@ function toFormValues(settings: PlatformSettingsWire): FormValues {
     promptMaxWallClockMinutes: String(
       Number((settings.triggerPromptBudget.maxWallClockSeconds / 60).toFixed(2)),
     ),
+    attachmentRetentionDays: String(settings.attachmentRetentionDaysAfterArchive),
   };
 }
 
@@ -182,6 +190,7 @@ function sameBudget(a: GoalBudget, b: GoalBudget): boolean {
 /** The two scheduled-task limits' bounds — `update_platform_settings`' own (`capabilities.ts`). */
 const TRIGGER_INTERVAL_MAX_MINUTES = 1440;
 const TRIGGER_ACTIVE_LIMIT_FLOOR = 1;
+const ATTACHMENT_RETENTION_MIN_DAYS = 1;
 
 /** Every workspace, whatever its status — a currently-set (possibly disabled) default is still
  *  shown by name. Module-level so the params object is stable across renders. */
@@ -223,6 +232,7 @@ function PlatformSettingsForm({
   const t = useT();
   const [values, setValues] = useState<FormValues>(() => toFormValues(initial));
   const [triggersEnabled, setTriggersEnabled] = useState(initial.triggersEnabled);
+  const [attachmentsEnabled, setAttachmentsEnabled] = useState(initial.attachmentsEnabled);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
   const [nothingToSave, setNothingToSave] = useState(false);
@@ -267,6 +277,12 @@ function PlatformSettingsForm({
     TRIGGER_ACTIVE_LIMIT_CEILING,
   );
   const promptBudget = promptBudgetOf(values);
+  const retentionDays = boundedCount(
+    values.attachmentRetentionDays,
+    ATTACHMENT_RETENTION_MIN_DAYS,
+    ATTACHMENT_RETENTION_MAX_DAYS,
+  );
+  const retentionRange = `${ATTACHMENT_RETENTION_MIN_DAYS}–${ATTACHMENT_RETENTION_MAX_DAYS}`;
   const intervalRange = `${TRIGGER_MIN_INTERVAL_FLOOR_MINUTES}–${TRIGGER_INTERVAL_MAX_MINUTES}`;
   const limitRange = `${TRIGGER_ACTIVE_LIMIT_FLOOR}–${TRIGGER_ACTIVE_LIMIT_CEILING}`;
   const valid =
@@ -276,7 +292,8 @@ function PlatformSettingsForm({
     monthlyBudget !== undefined &&
     triggerInterval !== undefined &&
     triggerLimit !== undefined &&
-    promptBudget !== null;
+    promptBudget !== null &&
+    retentionDays !== undefined;
   // DoD item 4: a disabled 保存 says which field still needs fixing (the field labels' own words).
   const missing = [
     siteNameValid ? null : t('填写站点名', 'enter a site name'),
@@ -297,6 +314,12 @@ function PlatformSettingsForm({
     promptBudget !== null
       ? null
       : t('改正「一段话」每次运行的预算', 'fix the budget of a sentence’s run'),
+    retentionDays !== undefined
+      ? null
+      : t(
+          `附件在对话归档后保留的天数填 ${retentionRange}`,
+          `set the days files are kept after archiving to ${retentionRange}`,
+        ),
   ].filter((item): item is string => item !== null);
 
   /** Only the keys whose value actually differs from the loaded row — `update_platform_settings`
@@ -329,6 +352,12 @@ function PlatformSettingsForm({
     }
     if (promptBudget !== null && !sameBudget(promptBudget, initial.triggerPromptBudget)) {
       patch.triggerPromptBudget = promptBudget;
+    }
+    if (attachmentsEnabled !== initial.attachmentsEnabled) {
+      patch.attachmentsEnabled = attachmentsEnabled;
+    }
+    if (retentionDays !== initial.attachmentRetentionDaysAfterArchive) {
+      patch.attachmentRetentionDaysAfterArchive = retentionDays;
     }
     return patch;
   }
@@ -704,6 +733,66 @@ function PlatformSettingsForm({
                 </p>
               )}
             </fieldset>
+          </div>
+        </FormCardSection>
+
+        <FormCardSection title={t('对话附件', 'Chat files')}>
+          <div className="stack" data-testid="platform-settings-attachments">
+            <div className="stack-s">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  id="ps-attachments-enabled"
+                  checked={attachmentsEnabled}
+                  onChange={(event) => {
+                    setAttachmentsEnabled(event.currentTarget.checked);
+                    setNothingToSave(false);
+                  }}
+                  disabled={submitting}
+                  aria-describedby="ps-attachments-enabled-hint"
+                  data-testid="platform-settings-attachments-enabled"
+                />
+                <span>{t('允许对话附件', 'Allow chat files')}</span>
+              </label>
+              <p id="ps-attachments-enabled-hint" className="field-hint">
+                {t(
+                  '默认关。关着时，对话里不能上传新文件；已经存下的文件照常能读、能随消息发出、能移除。',
+                  'Off by default. While off, no new file can be uploaded in a chat; files already stored can still be read, sent with a message and removed.',
+                )}
+              </p>
+              {attachmentsEnabled && !initial.attachmentsEnabled ? (
+                <Notice tone="warn" testId="platform-settings-attachments-turning-on">
+                  {t(
+                    '保存后，成员可以在对话里上传文本文件。文件先查有没有密钥、密码和评测用例的内容，查过才给入口智能体读；内容存在数据库里，计入各工作区的附件存储配额。',
+                    'Once saved, members can upload text files in their chats. Each file is first checked for keys, passwords and evaluation content, and only then can the entry agent read it; the content is stored in the database and counts toward each workspace’s file storage quota.',
+                  )}
+                </Notice>
+              ) : null}
+            </div>
+
+            <Field
+              id="ps-attachment-retention"
+              label={t('对话归档后附件保留的天数', 'Days files are kept after a chat is archived')}
+              hint={t(
+                `${retentionRange}，默认 30。到期的文件转为「已过期」，内容删除；归档后又恢复的对话不受影响。`,
+                `${retentionRange}, 30 by default. A file past it becomes expired and its content is deleted; a chat restored from the archive is not affected.`,
+              )}
+              error={
+                retentionDays === undefined
+                  ? t(`必须是 ${retentionRange} 的整数`, `Must be an integer ${retentionRange}`)
+                  : null
+              }
+            >
+              <Input
+                id="ps-attachment-retention"
+                value={values.attachmentRetentionDays}
+                onChange={(event) => set('attachmentRetentionDays', event.target.value)}
+                disabled={submitting}
+                invalid={retentionDays === undefined}
+                inputMode="numeric"
+                mono
+              />
+            </Field>
           </div>
         </FormCardSection>
 

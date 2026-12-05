@@ -7,6 +7,7 @@ import {
   describeOutboundTargetRefusal,
 } from '@nexttime/shared';
 import { adminAgentRefusalMessage } from './admin-agent.js';
+import { attachmentErrorText, isAttachmentErrorCode, messageTooLargeText } from './attachments.js';
 import { definitionReferenceRefusalOf, definitionReferenceText } from './definition-reference.js';
 import { HttpError } from './http-client.js';
 import { type Translate, sentenceGap } from './i18n.js';
@@ -314,6 +315,12 @@ export const CODE_TITLES: Readonly<Record<string, string>> = {
   draft_evaluating: 'The draft is being evaluated',
   evaluation_changed: 'The evaluation evidence changed',
   evaluation_review_required: 'Failures to acknowledge first',
+  // C-005: a message's files (`send_chat_message.attachmentIds`), over WS by their coded message.
+  too_many_files: 'Too many files',
+  too_large: 'Files too large',
+  attachment_not_ready: 'A file is not ready',
+  attachment_removed: 'File removed',
+  attachment_already_sent: 'File already sent',
   // `PrincipalOperationRefusedError`'s reasons (`principalRefusalCode`); `last_owner` and
   // `self_disable` are platform-plane codes too.
   ...PRINCIPAL_REFUSAL_TITLES,
@@ -447,6 +454,11 @@ export const CODE_TITLES_ZH: Readonly<Record<string, string>> = {
   draft_evaluating: '草稿正在评测',
   evaluation_changed: '评测证据变了',
   evaluation_review_required: '有失败要先逐条确认',
+  too_many_files: '文件太多',
+  too_large: '文件太大',
+  attachment_not_ready: '有文件还没就绪',
+  attachment_removed: '文件已经移除',
+  attachment_already_sent: '文件已经发过',
   ...PRINCIPAL_REFUSAL_TITLES_ZH,
   unknown: '出错了',
 };
@@ -1053,6 +1065,7 @@ export function presentError(
     stepReferenceMessage(err, t) ??
     definitionReferenceMessage(err, t) ??
     targetRefusedMessage(err, described, t) ??
+    attachmentRefusalMessage(err, described, t) ??
     (described.code === 'unstorable_text'
       ? unstorableTextNextStep(described.message, t)
       : step
@@ -1422,6 +1435,54 @@ const MANIFEST_FETCH_FAILED_MESSAGE = /^[^\s:]+: failed to fetch manifestSource\
 const GATEKEEPER_TIMEOUT_MESSAGE = /^gatekeeper client: \S+ timed out after \d+ ?ms\b/;
 const TARGET_REFUSED_MESSAGE = /^target_refused: gatekeeper client: \S+ not sent — /;
 
+/** C-005: the refusals of a message's files the kernel sends over WS as `<code>: <message>` under
+ *  -32602 / -32011 (`interfaces/ws/rpc.ts` `attachmentErrorOverWs`), which a code number alone
+ *  cannot tell apart. */
+const WS_CODED_ATTACHMENT_ERRORS: ReadonlySet<string> = new Set([
+  'too_many_files',
+  'too_large',
+  'attachment_not_ready',
+  'attachment_removed',
+  'attachment_already_sent',
+]);
+
+function wsCodedAttachmentError(err: RpcError): string | undefined {
+  if (err.code !== -32602 && err.code !== -32011) return undefined;
+  const coded = /^([a-z_]+): /.exec(err.message)?.[1];
+  return coded !== undefined && WS_CODED_ATTACHMENT_ERRORS.has(coded) ? coded : undefined;
+}
+
+/** C-005: a refusal of a chat file — an attachment call's, or a message's that carried files — in
+ *  `lib/attachments`' words. Not `quota_exceeded` or `evaluation_content_withheld`, which other
+ *  calls answer too and have their own sentences; an upload's refusal is the chat page's own
+ *  (`useAttachmentDraft`). */
+function attachmentRefusalMessage(
+  err: unknown,
+  described: ErrorDescription,
+  t: Translate,
+): string | null {
+  const code = described.code;
+  if (code === 'quota_exceeded' || code === 'evaluation_content_withheld') return null;
+  if (err instanceof RpcError) {
+    if (!WS_CODED_ATTACHMENT_ERRORS.has(code) || !isAttachmentErrorCode(code)) return null;
+    // A message's `too_large` is its files together (`maxBytesPerMessage`), not one file's limit.
+    return code === 'too_large'
+      ? messageTooLargeText(undefined, t)
+      : attachmentErrorText(code, undefined, t);
+  }
+  if (err instanceof HttpError && err.kind === 'capability_error' && isAttachmentErrorCode(code)) {
+    if (code === 'too_large') {
+      const limit = err.details?.limitBytes;
+      return messageTooLargeText(
+        typeof limit === 'number' && Number.isFinite(limit) ? limit : undefined,
+        t,
+      );
+    }
+    return attachmentErrorText(code, err.details, t);
+  }
+  return null;
+}
+
 function upstreamCodeName(message: string): string {
   if (MANIFEST_FETCH_FAILED_MESSAGE.test(message)) return 'manifest_fetch_failed';
   if (GATEKEEPER_TIMEOUT_MESSAGE.test(message)) return 'gatekeeper_timeout';
@@ -1482,7 +1543,7 @@ export function describeError(err: unknown): ErrorDescription {
     const code =
       err.code === -32014
         ? upstreamCodeName(err.message)
-        : (ownEntry(RPC_CODE_NAMES, err.code) ?? `rpc_${err.code}`);
+        : (wsCodedAttachmentError(err) ?? ownEntry(RPC_CODE_NAMES, err.code) ?? `rpc_${err.code}`);
     return {
       code,
       title: ownEntry(CODE_TITLES, code) ?? titleFromCode(code),

@@ -121,4 +121,20 @@ describe('QuotaEditSheet', () => {
     expect(screen.getByRole('alert').textContent).toContain('整数');
     expect(submit().disabled).toBe(true);
   });
+
+  // UX acceptance of #1733 (P3): a value set in bytes says what size it is as it is typed.
+  it('a value in bytes says its size under the field as it is typed, and only while valid', () => {
+    renderSheet(row('attachment.storage_bytes', 2_147_483_648));
+    const hint = () => document.getElementById('qe-value-hint')?.textContent ?? '';
+    expect(hint()).toMatch(/^= 2\.0 GB。必须是/);
+    fireEvent.change(input(), { target: { value: '536,870,912' } });
+    expect(hint()).toMatch(/^= 512 MB。/);
+    fireEvent.change(input(), { target: { value: '5k' } });
+    expect(document.getElementById('qe-value-hint')).toBeNull();
+    expect(screen.getByRole('alert').textContent).not.toContain('= ');
+    // Another unit has no size to say.
+    cleanup();
+    renderSheet(row('task.max_depth', 2));
+    expect(hint()).toMatch(/^必须是/);
+  });
 });

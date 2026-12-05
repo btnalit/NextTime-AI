@@ -233,18 +233,19 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
       'Shows one attachment’s name, size, status and what reading it found, without its content.',
   },
   read_attachment: {
-    zh: '读附件内容',
+    zh: '读取附件内容',
     en: 'Read attachment',
-    zhHint: '按行、页或工作表读附件的一段文字；只有上传的人（或替他工作的智能体）能读。',
+    zhHint: '按行、页或工作表读附件的一段文字；只有上传的人（或代表上传人的智能体）能读。',
     enHint:
       'Reads part of an attachment’s text by lines, pages or worksheet rows; only its uploader, or their agent, may.',
   },
   remove_attachment: {
     zh: '移除附件',
     en: 'Remove attachment',
-    zhHint: '删掉附件的内容；对话里留着「曾有这个附件」，已经读过的记录不变。',
+    zhHint:
+      '删掉附件的内容，上传人或工作区所有者可以移除；对话里留着「曾有这个附件」，已经读过的记录不变。',
     enHint:
-      'Deletes an attachment’s content; the chat still shows it was there, and what was already read stays recorded.',
+      'Deletes an attachment’s content; its uploader or a workspace owner may. The chat still shows it was there, and what was already read stays recorded.',
   },
   get_attachment_limits: {
     zh: '查看附件上限',

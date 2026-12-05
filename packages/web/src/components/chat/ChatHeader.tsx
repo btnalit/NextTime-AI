@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { type ChatSummary, chatTitle, isArchived } from '../../lib/chat-lifecycle.js';
@@ -44,6 +44,8 @@ export interface ChatHeaderProps {
   readonly toolCallCount?: number;
   /** Forwarded to `ModelSwitcher` (the model the next Turn runs, for the composer's notice). */
   readonly onRunningModel?: (running: RunningModelHealth | null) => void;
+  /** C-005: the chat's 附件 button, first on the right (`ChatPage` owns it and its sheet). */
+  readonly files?: ReactNode;
 }
 
 /**
@@ -71,6 +73,7 @@ export function ChatHeader({
   onChatChanged,
   toolCallCount,
   onRunningModel,
+  files,
 }: ChatHeaderProps) {
   const t = useT();
   const [renaming, setRenaming] = useState(false);
@@ -152,6 +155,7 @@ export function ChatHeader({
           </div>
         </div>
         <div className="chat-header-side">
+          {files}
           <ModelSwitcher
             http={http}
             turnRunning={turnStatus === 'running'}

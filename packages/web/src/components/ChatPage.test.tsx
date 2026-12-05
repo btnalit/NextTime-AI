@@ -623,6 +623,8 @@ describe('ChatPage send and stream (C22)', () => {
         'chat-1',
         'restart web-1',
         expect.stringMatching(/^[0-9a-f]{32}$/),
+        // C-005: no files in the box.
+        [],
       ),
     );
     // S8 W1-A10: TurnStatusBadge text is bilingual via t() now; default zh-CN renders '回复中'.
@@ -1457,6 +1459,7 @@ describe('ChatPage per-Turn outcome (S10 E1)', () => {
             endedAt: '2026-10-08T00:01:00.000Z',
             procedure: null,
             outcome: null,
+            usedAttachments: [],
           },
         ],
       }),

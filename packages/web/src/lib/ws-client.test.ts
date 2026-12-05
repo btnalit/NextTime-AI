@@ -768,6 +768,94 @@ describe('WsClient', () => {
     });
   });
 
+  describe('C-005: a message’s files', () => {
+    it('a send carries attachmentIds only when it has files, beside the idempotency key', async () => {
+      const { client, sockets } = harness;
+      const socket = await connectAndAuth(client, sockets);
+
+      // Each send stays unanswered; closing at the end fails them, which is not what is tested.
+      const unanswered = (sent: Promise<unknown>) => void sent.catch(() => undefined);
+      unanswered(client.sendChatMessage('chat-1', 'plain'));
+      expect(sentFrame(socket, socket.sent.length - 1).params).toEqual({
+        chatId: 'chat-1',
+        text: 'plain',
+      });
+      unanswered(client.sendChatMessage('chat-1', 'keyed', 'k-1', []));
+      expect(sentFrame(socket, socket.sent.length - 1).params).toEqual({
+        chatId: 'chat-1',
+        text: 'keyed',
+        idempotencyKey: 'k-1',
+      });
+      unanswered(client.sendChatMessage('chat-1', 'with files', 'k-2', ['att-1', 'att-2']));
+      expect(sentFrame(socket, socket.sent.length - 1).params).toEqual({
+        chatId: 'chat-1',
+        text: 'with files',
+        idempotencyKey: 'k-2',
+        attachmentIds: ['att-1', 'att-2'],
+      });
+      client.close();
+    });
+
+    it('delivers chat.attachment whole for the subscribed chat only, and not after unsubscribing', async () => {
+      const { client, sockets } = harness;
+      const socket = await connectAndAuth(client, sockets);
+      const onAttachment = vi.fn();
+      const stop = client.onChatAttachment(onAttachment);
+      const push = (chatId: string, id: string) =>
+        socket.receive({
+          jsonrpc: '2.0',
+          method: 'chat.attachment',
+          params: { chatId, attachment: { id, chatId, status: 'ready' } },
+        });
+
+      // No chat subscribed yet: nothing is delivered.
+      push('chat-1', 'att-0');
+      const subscribed = client.subscribeChat('chat-1', 0, noopHandlers());
+      respond(socket, sentFrame(socket, socket.sent.length - 1), { subscribed: true });
+      await flush();
+      respond(socket, sentFrame(socket, socket.sent.length - 1), { items: [] });
+      await subscribed;
+
+      push('chat-1', 'att-1');
+      push('other-chat', 'att-2');
+      expect(onAttachment.mock.calls).toEqual([
+        [{ chatId: 'chat-1', attachment: { id: 'att-1', chatId: 'chat-1', status: 'ready' } }],
+      ]);
+      stop();
+      push('chat-1', 'att-3');
+      expect(onAttachment).toHaveBeenCalledTimes(1);
+    });
+
+    it('a refusal of a message’s files over WS reads by its code, not its number', async () => {
+      const cases: [number, string, string, string][] = [
+        [-32602, 'too_many_files', '文件太多', '这条消息带的文件太多了。'],
+        // Review of #1733: the files together, not one file's limit (WS carries no number).
+        [-32602, 'too_large', '文件太大', '这条消息带的文件合计太大。去掉一些再发。'],
+        [-32011, 'attachment_not_ready', '有文件还没就绪', '有文件还没检查完'],
+        [-32011, 'attachment_removed', '文件已经移除', '这个文件已经移除。'],
+        [-32011, 'attachment_already_sent', '文件已经发过', '这个文件已经随前面的消息发过了'],
+      ];
+      const zh = <T>(a: T, _b: T): T => a;
+      for (const [number, code, title, sentence] of cases) {
+        const err = new RpcError(number, `${code}: attachment att-1 cannot be sent`);
+        const described = describeError(err);
+        expect(described.code, code).toBe(code);
+        expect(presentError(err, zh).title, code).toBe(title);
+        expect(presentError(err, zh).message, code).toContain(sentence);
+      }
+      // Another code under the same numbers, or a coded message under another number, is not one.
+      expect(describeError(new RpcError(-32602, 'quota_exceeded: no room')).code).toBe(
+        'invalid_params',
+      );
+      expect(describeError(new RpcError(-32011, 'chat_archived: no')).code).toBe(
+        'illegal_transition',
+      );
+      expect(describeError(new RpcError(-32010, 'attachment_removed: x')).code).toBe(
+        'turn_already_running',
+      );
+    });
+  });
+
   describe('C5: per-call timeout', () => {
     it('rejects with RpcTimeoutError when the socket never answers, logs it, and ignores a late frame', async () => {
       const sockets: FakeWebSocket[] = [];

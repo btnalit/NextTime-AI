@@ -41,14 +41,24 @@
  */
 
 import {
+  type AttachmentUploadResultWire,
   type CapabilityName,
   ROLE_VALUES,
   type Role,
   getCapability,
   roleMayUseCapability,
 } from '@nexttime/shared';
+import { attachmentContentPath } from './attachments.js';
 
 export type HttpErrorKind = 'network' | 'invalid_response' | 'capability_error';
+
+/** Whether `err` is the rejection of an aborted request. Read by name: `fetch` rejects with a
+ *  `DOMException`, which is not an `Error` in every runtime (jsdom's is not). */
+export function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'AbortError'
+  );
+}
 
 /** Typed error thrown by every {@link HttpClient.call} failure mode. `code` is the wire
  *  `error.code` (e.g. `not_found`, `forbidden`, `invalid_params`) when `kind ===
@@ -305,18 +315,64 @@ export class HttpClient {
     return this.roleRead.role;
   }
 
-  private async send<T>(capabilityName: string, params: unknown): Promise<T> {
-    const headers: Record<string, string> = {
-      'content-type': 'application/json',
-      'x-requested-with': 'nexttime',
-    };
-    const init: RequestInit = { method: 'POST', headers, body: JSON.stringify(params ?? {}) };
+  /**
+   * C-005: uploads one file into the caller's own Chat (`POST /api/attachments`, its raw bytes —
+   * a file does not fit a capability call's JSON). The same credentials and CSRF header as every
+   * capability call; the answer is the same envelope, so a refusal is the same `HttpError` with the
+   * kernel's code and `details`. An abort rejects with the `AbortError` `fetch` raises, untouched,
+   * so the caller tells a cancel from a failure.
+   */
+  async uploadAttachment(
+    chatId: string,
+    file: Blob,
+    filename: string,
+    signal?: AbortSignal,
+  ): Promise<AttachmentUploadResultWire> {
+    const query = new URLSearchParams({ chatId, filename });
+    const init = this.requestInit({ 'content-type': 'application/octet-stream' }, file, signal);
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`/api/attachments?${query.toString()}`, init);
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      throw new HttpError(
+        'network',
+        `attachment upload failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    return this.readEnvelope<AttachmentUploadResultWire>(response, 'attachment upload');
+  }
+
+  /** C-005: where a file's original downloads from — a plain navigation, which carries the console
+   *  session cookie and the workspace selector cookie (`lib/auth-api.ts`). Signed in with an API key
+   *  there is nothing it could carry (the key goes in a header, never in a URL), so no link. */
+  attachmentContentUrl(attachmentId: string): string | null {
+    return this.auth.kind === 'apiKey' ? null : attachmentContentPath(attachmentId);
+  }
+
+  /** The request every call makes: the caller's credentials and the CSRF header. */
+  private requestInit(
+    extraHeaders: Readonly<Record<string, string>>,
+    body: BodyInit,
+    signal?: AbortSignal,
+  ): RequestInit {
+    const headers: Record<string, string> = { ...extraHeaders, 'x-requested-with': 'nexttime' };
+    const init: RequestInit = { method: 'POST', headers, body };
+    if (signal !== undefined) init.signal = signal;
     if (this.auth.kind === 'apiKey') {
       headers.authorization = `Bearer ${this.auth.apiKey}`;
     } else {
       if (this.auth.workspaceId) headers['x-workspace-id'] = this.auth.workspaceId;
       init.credentials = 'same-origin';
     }
+    return init;
+  }
+
+  private async send<T>(capabilityName: string, params: unknown): Promise<T> {
+    const init = this.requestInit(
+      { 'content-type': 'application/json' },
+      JSON.stringify(params ?? {}),
+    );
 
     let response: Response;
     try {
@@ -327,14 +383,18 @@ export class HttpClient {
         `capability call "${capabilityName}" failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+    return this.readEnvelope<T>(response, `capability call "${capabilityName}"`);
+  }
 
+  /** The kernel's `{ok, result}` / `{ok: false, error}` answer, read the same for every route. */
+  private async readEnvelope<T>(response: Response, what: string): Promise<T> {
     let body: unknown;
     try {
       body = await response.json();
     } catch {
       throw new HttpError(
         'invalid_response',
-        `capability call "${capabilityName}" returned a non-JSON response (HTTP ${response.status})`,
+        `${what} returned a non-JSON response (HTTP ${response.status})`,
       );
     }
 
@@ -342,7 +402,7 @@ export class HttpClient {
     if (!envelope) {
       throw new HttpError(
         'invalid_response',
-        `capability call "${capabilityName}" returned an unrecognized response shape (HTTP ${response.status})`,
+        `${what} returned an unrecognized response shape (HTTP ${response.status})`,
       );
     }
     if (!envelope.ok) {
