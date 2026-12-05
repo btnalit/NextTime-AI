@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import { setAgentProfile } from '../../governance/agent-profile/index.js';
+import { isExecuteClassCapability } from '../../governance/capability/index.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { WS_ERROR_CODES, mapDispatchError } from '../../interfaces/ws/rpc.js';
 import { subscribeToPrincipalPushEvents } from '../chat/index.js';
@@ -28,6 +29,13 @@ import {
   readPlatformSettings,
   updatePlatformSettings,
 } from '../platform/index.js';
+import {
+  ensurePlannerDefinition,
+  ensureReviewerDefinition,
+  loadPlannerTemplate,
+  loadReviewerTemplate,
+  readDefinitionContent,
+} from '../task/index.js';
 import { TriggerError, nextRunTimes } from '../trigger/index.js';
 import {
   deprecateProcedure,
@@ -637,6 +645,110 @@ describe.runIf(DATABASE_URL !== undefined)(
         } finally {
           await withWorkspace(pool, { workspaceId, principalId: ids.owner }, (client) =>
             deprecateWorkerDefinition(client, workspaceId, acting),
+          );
+        }
+      });
+
+      it('pins no Worker of the goal planner’s or the goal reviewer’s family: 409 when those are all its creator may use', async () => {
+        const families = await admin(async (client) => {
+          const planner = await ensurePlannerDefinition(
+            client,
+            workspaceId,
+            await loadPlannerTemplate(),
+          );
+          const reviewer = await ensureReviewerDefinition(
+            client,
+            workspaceId,
+            await loadReviewerTemplate(),
+          );
+          if (!planner || !reviewer) throw new Error('no planner or reviewer definition');
+          // Neither declares an execute-class capability: only the family rule keeps them out.
+          for (const row of [planner, reviewer]) {
+            const { capabilities } = readDefinitionContent(row.definition);
+            expect(capabilities?.some(isExecuteClassCapability) ?? false).toBe(false);
+          }
+          return [planner.id, reviewer.id];
+        });
+        const frank = randomUUID();
+        await admin(async (client) => {
+          await client.query(
+            `insert into principals (workspace_id, id, kind, role, display_name)
+             values ($1, $2, 'human', 'member', 'frank')`,
+            [workspaceId, frank],
+          );
+          const others = await client.query<{ id: string }>(
+            `select distinct id from worker_definitions
+              where workspace_id = $1 and kind = 'worker' and status = 'published'
+                and not (id = any($2::uuid[]))`,
+            [workspaceId, families],
+          );
+          await setAgentProfile(client, workspaceId, frank, ids.owner, {
+            excludedWorkerDefinitions: others.rows.map((row) => row.id),
+          });
+        });
+        const count = await triggerCount();
+        const none = await refusal(
+          dispatchCapability(
+            { pool },
+            humanCaller(workspaceId, frank, 'member'),
+            'create_trigger',
+            prompt(),
+          ),
+        );
+        expect(none).toMatchObject({ status: 409, code: 'no_read_only_worker' });
+        expect(await triggerCount()).toBe(count);
+      });
+
+      it('a new one pins the newest published version of the Worker; a change keeps the version its runs have had (#493 on #1723)', async () => {
+        const made = await trigger('carol', 'create_trigger', prompt());
+        expect(made.action).toMatchObject({
+          workerDefinitionId: worker.definitionId,
+          workerVersion: worker.version,
+        });
+        // A newer version of the same Worker, published: the one before stays published.
+        const next = await withWorkspace(
+          pool,
+          { workspaceId, principalId: ids.owner },
+          async (client) => {
+            const proposed = await proposeWorkerDefinition(client, workspaceId, ids.owner, {
+              definitionId: worker.definitionId,
+              origin: 'human',
+              kind: 'worker',
+              definition: { systemPrompt: 'You check a site, and say how fast it answered.' },
+            });
+            const ref = { definitionId: proposed.id, version: proposed.version };
+            await publishWorkerDefinition(client, workspaceId, ids.owner, ref);
+            return ref;
+          },
+        );
+        try {
+          expect(next.version).toBeGreaterThan(worker.version);
+          const [before] = (
+            await admin((client) =>
+              client.query<{ status: string }>(
+                'select status from worker_definitions where workspace_id = $1 and id = $2 and version = $3',
+                [workspaceId, worker.definitionId, worker.version],
+              ),
+            )
+          ).rows;
+          expect(before?.status).toBe('published');
+          const changed = await trigger('carol', 'update_trigger', {
+            triggerId: made.id,
+            revision: 1,
+            name: 'Is the site up, and fast?',
+          });
+          expect(changed.action).toMatchObject({
+            workerDefinitionId: worker.definitionId,
+            workerVersion: worker.version,
+          });
+          const fresh = await trigger('carol', 'create_trigger', prompt());
+          expect(fresh.action).toMatchObject({
+            workerDefinitionId: worker.definitionId,
+            workerVersion: next.version,
+          });
+        } finally {
+          await withWorkspace(pool, { workspaceId, principalId: ids.owner }, (client) =>
+            deprecateWorkerDefinition(client, workspaceId, next),
           );
         }
       });

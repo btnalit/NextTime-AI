@@ -23,9 +23,11 @@ import { TriggerError } from './errors.js';
  * is one.
  *
  * Which one (`pinReadOnlyWorker`), when the workspace has several: the one the revision in force
- * pins, while it still is one (a change keeps the Worker its runs have had); else the version of
- * the same definition published now (a pack's new version replaced it); else the one published
- * first in the workspace, then by id. Never one the creator's AgentProfile excludes — its step
+ * pins, while it still is one (a change keeps the Worker its runs have had); else the newest
+ * version of the same definition published now (a pack's new version replaced it); else, of the
+ * definition published first in the workspace (then by id), its newest published version —
+ * publishing a version leaves the ones before it published, so "first published" alone would pin
+ * a definition's oldest (#493 on #1723). Never one the creator's AgentProfile excludes — its step
  * would be refused at every run. None: 409 `no_read_only_worker`.
  */
 
@@ -45,8 +47,8 @@ function declaresNoExecute(definition: unknown): boolean {
   return capabilities === undefined || !capabilities.some(isExecuteClassCapability);
 }
 
-/** The workspace's read-only Workers the creator's AgentProfile does not exclude, the one
- *  published first first. */
+/** The workspace's read-only Workers the creator's AgentProfile does not exclude: definitions in
+ *  the order they were first published (then by id), each one's newest version first. */
 async function readOnlyWorkers(
   client: PoolClient,
   workspaceId: string,
@@ -55,7 +57,7 @@ async function readOnlyWorkers(
   const result = await client.query<PublishedWorkerRow>(
     `select id, version, definition from worker_definitions
       where workspace_id = $1 and kind = 'worker' and status = 'published'
-      order by published_at nulls last, id, version`,
+      order by min(published_at) over (partition by id) nulls last, id, version desc`,
     [workspaceId],
   );
   const excluded = new Set(
