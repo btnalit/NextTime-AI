@@ -1,5 +1,5 @@
 import type { NotificationWire } from '@nexttime/shared';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
 import { useNotificationTriggerNames } from '../../hooks/useNotificationTriggerNames.js';
 import { useNotificationsValue } from '../../hooks/useNotifications.js';
@@ -106,38 +106,61 @@ export function NotificationsPage({ http, pushes }: NotificationsPageProps) {
   const refreshing = list.state.status === 'ready' && list.state.refreshing;
   const filtered = subject !== 'all' || unreadOnly;
   const unread = bell.ready ? bell.unread : null;
+  const header = (primaryAction?: ReactNode, actions?: ReactNode) => (
+    <PageHeader
+      breadcrumb={breadcrumbFor('notifications', t)}
+      title={t('通知', 'Notifications')}
+      description={t(
+        '与你有关的事：你的任务失败、目标结束或暂停、动作请求有了结果或等你审批、定时任务被跳过或暂停，以及工作区的预算提醒。只有你看得到自己的通知。',
+        'What concerns you: your task failed, your goal ended or paused, an action request was decided or awaits your approval, your scheduled task was skipped or paused, or the workspace neared its budget. Only you see your notifications.',
+      )}
+      primaryAction={primaryAction}
+      actions={actions}
+    />
+  );
+
+  // A role the kernel sends no notifications (an auditor): the list is never read, so say why
+  // rather than wait (UX on #1719).
+  if (can('list_notifications') === false) {
+    return (
+      <div className="page notifications-page">
+        {header()}
+        <EmptyState
+          title={t('你的角色不收通知', 'Your role receives no notifications')}
+          body={t(
+            '通知发给成员及以上的角色：他们的任务、目标、动作请求和定时任务有了变化时会收到。',
+            'Notifications go to members and above: they get one when their task, goal, action request or scheduled task changes.',
+          )}
+          testId="notifications-page-no-role"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="page notifications-page">
-      <PageHeader
-        breadcrumb={breadcrumbFor('notifications', t)}
-        title={t('通知', 'Notifications')}
-        description={t(
-          '与你有关的事：你的任务失败、目标结束或暂停、动作请求有了结果或等你审批、定时任务被跳过或暂停，以及工作区的预算提醒。只有你看得到自己的通知。',
-          'What concerns you: your task failed, your goal ended or paused, an action request was decided or awaits your approval, your scheduled task was skipped or paused, or the workspace neared its budget. Only you see your notifications.',
-        )}
-        primaryAction={
-          unread !== null && unread > 0 ? (
-            <Button
-              variant="secondary"
-              onClick={bell.markAllRead}
-              data-testid="notifications-page-mark-all"
-            >
-              {t('全部标为已读', 'Mark all read')}
-            </Button>
-          ) : undefined
-        }
-        actions={
+      {header(
+        // The bell's: every one of the reader's notifications, whatever this page shows. Under a
+        // subject it would mark the other subjects' too, so it is offered only on 全部
+        // (UX on #1719; the kernel marks by ids or up to the newest, not by kind).
+        unread !== null && unread > 0 && subject === 'all' ? (
           <Button
-            variant="ghost"
-            aria-busy={refreshing}
-            disabled={refreshing}
-            onClick={() => void list.reload()}
+            variant="secondary"
+            onClick={bell.markAllRead}
+            data-testid="notifications-page-mark-all"
           >
-            {t('刷新', 'Refresh')}
+            {t('全部标为已读', 'Mark all read')}
           </Button>
-        }
-      />
+        ) : undefined,
+        <Button
+          variant="ghost"
+          aria-busy={refreshing}
+          disabled={refreshing}
+          onClick={() => void list.reload()}
+        >
+          {t('刷新', 'Refresh')}
+        </Button>,
+      )}
 
       <div className="page-toolbar row-wrap">
         <Tabs<SubjectFilter>

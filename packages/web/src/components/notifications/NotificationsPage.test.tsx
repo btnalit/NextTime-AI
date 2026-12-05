@@ -147,7 +147,8 @@ describe('NotificationsPage (C-036)', () => {
     await waitFor(() => expect(within(list).queryAllByRole('link')).toHaveLength(1));
     const [first] = within(list).getAllByTestId('notification-row');
     const mark = within(first as HTMLElement).getByTestId('notification-mark-read');
-    expect(mark.getAttribute('aria-label')).toMatch(/^标为已读：/);
+    // Its line and its time: two notifications may say the same thing (UX on #1719).
+    expect(mark.getAttribute('aria-label')).toMatch(/^标为已读：.+，\d\d-\d\d \d\d:\d\d/);
     fireEvent.click(mark);
 
     await waitFor(() => expect(value.refresh).toHaveBeenCalledTimes(1));
@@ -225,7 +226,7 @@ describe('NotificationsPage (C-036)', () => {
     expect(listCalls(http)).toHaveLength(2);
   });
 
-  it('全部标为已读 is the bell’s', async () => {
+  it('全部标为已读 is the bell’s, offered only on 全部: under a subject it would mark the others too (UX on #1719)', async () => {
     const http = scriptedHttp({
       get_workspace: () => workspaceAs(READER, 'owner'),
       list_notifications: () => ({ items: [note('n-1')], unread: 1 }),
@@ -235,6 +236,29 @@ describe('NotificationsPage (C-036)', () => {
     await screen.findByTestId('notifications-page-list');
     fireEvent.click(screen.getByTestId('notifications-page-mark-all'));
     expect(value.markAllRead).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('tab', { name: '工作区' }));
+    await waitFor(() => expect(screen.queryByTestId('notifications-page-mark-all')).toBeNull());
+    // 只看未读 under 全部 still means all of them.
+    fireEvent.click(screen.getByRole('tab', { name: '全部' }));
+    fireEvent.click(screen.getByTestId('notifications-unread-only'));
+    expect(screen.getByTestId('notifications-page-mark-all')).toBeTruthy();
+  });
+
+  it('a role that receives no notifications is told so, and nothing is read (UX on #1719)', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => ({
+        ...workspaceAs(READER, 'member'),
+        caller: { id: READER, role: 'auditor', displayName: READER, kind: 'human' },
+      }),
+      list_notifications: () => ({ items: [], unread: 0 }),
+    });
+    renderPage(http, bell({ ready: false, applies: false }));
+    expect((await screen.findByTestId('notifications-page-no-role')).textContent).toMatch(
+      /你的角色不收通知/,
+    );
+    expect(listCalls(http)).toHaveLength(0);
+    expect(screen.queryByTestId('notifications-loading')).toBeNull();
   });
 
   it('names the scheduled task a row is about once its name is read (legacy 1035)', async () => {

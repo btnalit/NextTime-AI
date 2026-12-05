@@ -106,7 +106,7 @@ describe('notificationLine', () => {
     );
     expect(notificationLine(sample('goal_completed'), ZH)).toBe('你的目标结束了，没有达成');
     expect(notificationLine(sample('goal_paused'), ZH)).toBe('你的目标暂停了：预算用完');
-    expect(notificationLine(sample('budget_warning'), ZH)).toBe('工作区今天的日成本上限已用 80%');
+    expect(notificationLine(sample('budget_warning'), ZH)).toBe('工作区当天的日成本上限已用 80%');
     expect(notificationLine(sample('trigger_auto_paused'), ZH)).toBe(
       '定时任务连续失败，平台已暂停它',
     );

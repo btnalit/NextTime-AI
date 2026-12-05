@@ -102,7 +102,7 @@ const TRIGGER_SKIPPED: Readonly<Record<TriggerRunSkipReason, readonly [string, s
   target_unpublished: ['它用的版本已下架', 'the version it uses was withdrawn'],
   overlap: ['上一次还没结束', 'its last run has not finished'],
   daily_cap_unset: ['工作区没有设日成本上限', 'the workspace has no daily cost cap'],
-  budget: ['工作区今天的花费已到日成本上限', 'the workspace reached its daily cost cap'],
+  budget: ['工作区当天的花费已到日成本上限', 'the workspace reached its daily cost cap'],
   agents_paused: ['你的智能体被评测封存暂停了', 'your agents are paused by an evaluation hold'],
   missed: ['错过了这个时间', 'that time was missed'],
 };
@@ -156,12 +156,12 @@ export function notificationLine(notification: NotificationWire, t: Translate): 
       const shown = Math.round(percent);
       return budget === 'workspace_daily_cost'
         ? t(
-            `工作区今天的日成本上限已用 ${shown}%`,
-            `The workspace has used ${shown}% of today’s cost cap`,
+            `工作区当天的日成本上限已用 ${shown}%`,
+            `The workspace has used ${shown}% of that day’s cost cap`,
           )
         : t(
-            `工作区今天的 token 预算已用 ${shown}%`,
-            `The workspace has used ${shown}% of today’s token budget`,
+            `工作区当天的 token 预算已用 ${shown}%`,
+            `The workspace has used ${shown}% of that day’s token budget`,
           );
     }
     case 'trigger_auto_paused':

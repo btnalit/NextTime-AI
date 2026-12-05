@@ -229,7 +229,7 @@ describe('DecisionsBell — 通知 (CB7)', () => {
         .getByRole('link')
         .getAttribute('href'),
     ).toBe('#/work/triggers/tr-1');
-    expect(only?.textContent).toMatch(/定时任务这次没有运行：工作区今天的花费已到日成本上限/);
+    expect(only?.textContent).toMatch(/定时任务这次没有运行：工作区当天的花费已到日成本上限/);
     expect(only?.textContent).not.toMatch(/「/);
     cleanup();
 

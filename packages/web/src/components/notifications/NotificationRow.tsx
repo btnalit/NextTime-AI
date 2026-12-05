@@ -31,7 +31,8 @@ export interface NotificationRowProps {
   readonly onMarkRead: (id: string) => void;
   /** Runs when the row is opened (the bell's popover closes). */
   readonly onOpen?: () => void;
-  /** 通知 page: an unread row also offers 标为已读 (one it cannot open has no other way). */
+  /** 通知 page: every row has an action column, where an unread one offers 标为已读 (one it
+   *  cannot open has no other way). */
   readonly markButton?: boolean;
   /** Its mark is on its way: 标为已读 waits. */
   readonly pending?: boolean;
@@ -83,7 +84,7 @@ export function NotificationRow({
   const offersMark = markButton && unread;
   return (
     <li
-      className={offersMark ? 'decision-row notification-row-with-action' : 'decision-row'}
+      className={markButton ? 'decision-row notification-row-with-action' : 'decision-row'}
       data-kind={notification.kind}
       data-unread={unread || undefined}
       data-testid="notification-row"
@@ -102,19 +103,28 @@ export function NotificationRow({
       ) : (
         <span className="decision-link">{body}</span>
       )}
-      {offersMark ? (
-        <Button
-          variant="ghost"
-          size="s"
-          className="notification-mark-read"
-          aria-label={t(`标为已读：${line}`, `Mark read: ${line}`)}
-          aria-busy={pending}
-          disabled={pending}
-          onClick={() => onMarkRead(notification.id)}
-          data-testid="notification-mark-read"
-        >
-          {t('标为已读', 'Mark read')}
-        </Button>
+      {markButton ? (
+        // A column of its own on every row of the page, so the unread marks and the chevrons line
+        // up whether or not a row offers 标为已读 (UX on #1719).
+        <span className="notification-action">
+          {offersMark ? (
+            <Button
+              variant="ghost"
+              size="s"
+              // With its time: two notifications may say the same thing (UX on #1719).
+              aria-label={t(
+                `标为已读：${line}，${formatDateTime(notification.createdAt)}`,
+                `Mark read: ${line}, ${formatDateTime(notification.createdAt)}`,
+              )}
+              aria-busy={pending}
+              disabled={pending}
+              onClick={() => onMarkRead(notification.id)}
+              data-testid="notification-mark-read"
+            >
+              {t('标为已读', 'Mark read')}
+            </Button>
+          ) : null}
+        </span>
       ) : null}
     </li>
   );
