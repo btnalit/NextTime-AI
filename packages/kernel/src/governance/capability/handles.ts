@@ -291,8 +291,8 @@ export const ENTRY_CEILING_CAPABILITIES: readonly string[] = buildEntryCeilingCa
 // This is the *maximum* any WorkerRun Handle could ever carry, not what a specific WorkerRun
 // actually gets: `application/task/invoke.ts`'s `computeChildHandleScope` further narrows this
 // ceiling by (a) the invoked WorkerDefinition's own declared `capabilities` (defaults to this
-// ceiling minus every execute-class name when the definition does not declare one — least
-// privilege) and (b) a hard requirement that any execute-class capability the definition declares
+// ceiling minus every execute-class name and `invoke_worker` / `find_workers` when the definition
+// does not declare one — least privilege; legacy 642) and (b) a hard requirement that any execute-class capability the definition declares
 // must already be present in the *calling* Handle's own scope, or the whole `invoke_worker` call
 // is rejected (never silently dropped) — see that function's own doc comment for the full rule,
 // including why this is the literal mechanism behind "入口 Handle 请求含 execute 的子 Handle 被拒"

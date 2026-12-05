@@ -704,10 +704,11 @@ export function WorkerDefinitionEditor({
               hint={
                 isWorker
                   ? t(
-                      '未勾选 = 平台 Worker 上限去掉执行类能力。执行类动作仍需审批（按策略自动批准或人工审批）。',
-                      'None checked = the worker ceiling minus execute-class capabilities. ' +
-                        'Execute-class actions still require approval either way (auto-approved ' +
-                        'by policy, or by a person).',
+                      '未勾选 = 平台 Worker 上限去掉执行类能力和「查找 Worker 定义」「委派 Worker 任务」，它不会再委派其他 Worker；要它委派就勾上这两项。执行类动作仍需审批（按策略自动批准或人工审批）。',
+                      'None checked = the worker ceiling minus execute-class capabilities and ' +
+                        '“Find Worker definitions” / “Invoke Worker”, so it delegates to no other ' +
+                        'Worker; check those two to let it. Execute-class actions still require ' +
+                        'approval either way (auto-approved by policy, or by a person).',
                     )
                   : t(
                       '必须在 entry 上限之内（内核校验）。',

@@ -2584,7 +2584,7 @@ describe('CatalogPage', () => {
   // non-execute-class name from that directory plus `request_action` — never omitted
   // (the kernel default for omitted `capabilities` silently drops `request_action`) and never
   // `['request_action']` alone (that would drop every observe capability).
-  it('Workers tab: "从模板创建（ops-runner）" is disabled until list_capability_names loads, then opens the editor prefilled with the full non-execute set plus request_action', async () => {
+  it('Workers tab: "从模板创建（ops-runner）" is disabled until list_capability_names loads, then opens the editor prefilled with the non-execute set minus the two that start Workers, plus request_action', async () => {
     let resolveCapabilityNames: (() => void) | undefined;
     const capabilityNamesGate = new Promise<void>((resolve) => {
       resolveCapabilityNames = resolve;
@@ -2612,13 +2612,8 @@ describe('CatalogPage', () => {
           definition: {
             systemPrompt: expect.stringContaining('ops-runner'),
             name: 'ops-runner',
-            capabilities: [
-              'assert_fact',
-              'find_workers',
-              'get_object',
-              'propose_skill',
-              'request_action',
-            ],
+            // Legacy 642: find_workers (and invoke_worker) start Workers, so the template leaves them out.
+            capabilities: ['assert_fact', 'get_object', 'propose_skill', 'request_action'],
           },
         });
         return { id: 'wd-tmpl', version: 1, status: 'draft' };
@@ -2640,18 +2635,15 @@ describe('CatalogPage', () => {
     expect(kindSelect.value).toBe('worker');
     expect(kindSelect.disabled).toBe(true);
     const capabilitiesField = within(drawer).getByTestId('wd-capabilities');
-    // Every non-execute name is checked, plus request_action — nothing execute-class besides it.
-    for (const name of [
-      'assert_fact',
-      'find_workers',
-      'get_object',
-      'propose_skill',
-      'request_action',
-    ]) {
+    // Every non-execute name is checked except find_workers (legacy 642), plus request_action —
+    // nothing execute-class besides it.
+    for (const name of ['assert_fact', 'get_object', 'propose_skill', 'request_action']) {
       // Audit P1-8: the checkbox reads "<label> <name>", so match the name at the end.
       const box = within(capabilitiesField).getByLabelText(new RegExp(`(^|\\s)${name}$`));
       expect((box as HTMLInputElement).checked).toBe(true);
     }
+    const findWorkersBox = within(capabilitiesField).getByLabelText(/(^|\s)find_workers$/);
+    expect((findWorkersBox as HTMLInputElement).checked).toBe(false);
     fireEvent.click(within(drawer).getByTestId('worker-submit'));
     await within(drawer).findByTestId('draft-proposed');
     expect(http.calls.some((c) => c.name === 'propose_worker_definition')).toBe(true);

@@ -1702,6 +1702,10 @@ describe.runIf(DATABASE_URL !== undefined)(
           expect(handle.capabilities.filter(isExecuteClassCapability)).toEqual([]);
           expect(handle.capabilities).toContain('report_task_result');
           expect(handle.gatekeepers ?? []).toEqual([]);
+          // Legacy 642: nor does it start Workers — the run's one Worker is the advancer's — and
+          // the run still reports, below.
+          expect(handle.capabilities).not.toContain('invoke_worker');
+          expect(handle.capabilities).not.toContain('find_workers');
           const [minted] = await rows<{ scope: { capabilities: string[] } }>(
             `select h.scope from worker_runs w
              join capability_handles h
