@@ -4006,6 +4006,19 @@ describe('redactSecrets — object keys (legacy 444)', () => {
     expect(redactedValues).toBe(2);
   });
 
+  it('keeps a "__proto__" key as a field of the copy, never its prototype', () => {
+    // A key read from JSON (a call's arguments, a gate's output, an upload's name checked as
+    // text) is the input's to choose.
+    const input = JSON.parse(`{"__proto__": {"polluted": "Bearer ${FAKE}"}, "a": 1}`) as unknown;
+    const { value, redactedValues } = redactSecrets(input);
+    expect(Object.getPrototypeOf(value)).toBe(Object.prototype);
+    expect(Object.keys(value as object)).toEqual(['__proto__', 'a']);
+    expect(Object.hasOwn(value as object, '__proto__')).toBe(true);
+    expect((value as { polluted?: unknown }).polluted).toBeUndefined();
+    expect(JSON.stringify(value)).toBe(`{"__proto__":{"polluted":"Bearer ${REDACTED}"},"a":1}`);
+    expect(redactedValues).toBe(1);
+  });
+
   it('leaves ordinary keys, secret-named ones included, as they are', () => {
     const input = {
       password: 'x',
