@@ -39,6 +39,7 @@ export * from './skill-stats.js';
 export * from './goal-plan.js';
 export * from './trigger.js';
 export * from './attachment.js';
+export * from './source-kinds.js';
 export * from './combination.js';
 export * from './goal-planner.js';
 export * from './goal-review.js';

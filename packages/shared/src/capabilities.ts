@@ -6,7 +6,6 @@ import {
   ATTACHMENT_LIST_MAX_LIMIT,
   ATTACHMENT_READ_MAX_CHARS,
   ATTACHMENT_RETENTION_MAX_DAYS,
-  ATTACHMENT_SOURCE_KIND,
   AttachmentLimitsSchema,
   AttachmentLocatorSchema,
   checkDistinctAttachmentIds,
@@ -75,6 +74,7 @@ import {
 } from './name-limits.js';
 import { OntologyDefinitionSchema } from './ontology-definition.js';
 import { GoalFromProcedureSchema } from './procedure.js';
+import { PLATFORM_SOURCE_KINDS } from './source-kinds.js';
 import {
   TRIGGER_ACTIVE_LIMIT_CEILING,
   TRIGGER_LIST_DEFAULT_LIMIT,
@@ -3355,7 +3355,7 @@ const ingestCapabilities = [
       })
       .strict(),
     resultSchema: wire.RegisterSourceResultWireSchema,
-    description: `Register a Source (document/DB/API/person/agent session). Idempotent on (kind, name): registering a name you already own with the same visibility returns the existing Source with created: false; a name held by another owner, or registered with the other visibility, is 409 source_identity_conflict. A new Source’s name is at most ${NAME_MAX_LENGTH} characters (400 invalid_params); one already registered is not checked again. Kind "${ATTACHMENT_SOURCE_KIND}" is the platform’s own (a file sent in a Chat): 400 invalid_params.`,
+    description: `Register a Source (document/DB/API/person/agent session). Idempotent on (kind, name): registering a name you already own with the same visibility returns the existing Source with created: false; a name held by another owner, or registered with the other visibility, is 409 source_identity_conflict. A new Source’s name is at most ${NAME_MAX_LENGTH} characters (400 invalid_params); one already registered is not checked again. Kinds ${PLATFORM_SOURCE_KINDS.map((kind) => `"${kind}"`).join(', ')} are the platform’s own (a gate’s record, a Worker run’s results and session, the draft evaluations’ summaries, a file sent in a Chat): 400 invalid_params.`,
   },
   {
     // S3.3: real handler (`submitObservationsHandler`). `activityId` optional — see this file's
@@ -3395,7 +3395,7 @@ const ingestCapabilities = [
       }),
     resultSchema: wire.SubmitObservationsResultWireSchema,
     description:
-      'Submit a batch of Observations from one Activity (collectors, §7.8). Every objectType must be declared by the published ontology with its identityKey fields present; every link’s linkType must be declared and accept source -> target (I2) — a violation fails the whole batch with 400 ontology_violation (or is written and audited when the workspace’s ontology enforcement is warn). Re-observing an unchanged Fact advances its lastObservedAt; `window: {complete: true, objectTypes}` declares this submission the Source’s complete view of those ObjectTypes within the Activity and invalidates (not_reobserved) every Fact of this Source starting at such an Object that the Activity did not re-observe — pass it on a run’s last submission (observations may then be empty).',
+      'Submit a batch of Observations from one Activity (collectors, §7.8). Every objectType must be declared by the published ontology with its identityKey fields present; every link’s linkType must be declared and accept source -> target (I2) — a violation fails the whole batch with 400 ontology_violation (or is written and audited when the workspace’s ontology enforcement is warn). Re-observing an unchanged Fact advances its lastObservedAt; `window: {complete: true, objectTypes}` declares this submission the Source’s complete view of those ObjectTypes within the Activity and invalidates (not_reobserved) every Fact of this Source starting at such an Object that the Activity did not re-observe — pass it on a run’s last submission (observations may then be empty). Only the Source’s owner submits to it (403 otherwise), and a Source of one of the platform’s own kinds (see register_source) is refused to everyone (403).',
   },
 ] as const satisfies readonly Capability[];
 

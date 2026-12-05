@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ATTACHMENT_SOURCE_KIND } from '@nexttime/shared';
+import { GATEKEEPER_SOURCE_KIND, PLATFORM_SOURCE_KINDS } from '@nexttime/shared';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { getOrCreateGatekeeperServicePrincipal } from '../../governance/gatekeepers/index.js';
 import {
   listSourceFreshness,
-  registerPrivateSource,
+  registerSource,
   resolveFactOrigin,
 } from '../../substrate/epistemic/index.js';
 import { publishOntologyDomainPack } from '../../substrate/ontology/index.js';
@@ -16,6 +17,7 @@ import { ForbiddenError } from './authorize.js';
 import { dispatchCapability, isResultValidationEnabled } from './dispatch.js';
 import { SourceIdentityConflictError } from './ingest-handlers.js';
 import { InvalidCapabilityParamsError } from './invalid-params.js';
+import { getOrCreateGatekeeperSource } from './observed-facts.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 
 /**
@@ -259,52 +261,97 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
-    describe("C-005 AT2: a file's Source is the platform's", () => {
-      it('register_source refuses its kind: 400, nothing stored — no caller takes a file’s Source name first', async () => {
+    describe("the platform's own Source kinds (C-005 AT2; credentials review of #1732)", () => {
+      it('register_source refuses each of them: 400 naming the kind, nothing stored', async () => {
         const caller = handleCaller(workspaceId, servicePrincipalId, INGEST_CAPABILITIES);
-        const name = randomUUID();
-        for (const visibility of ['private', 'workspace'] as const) {
-          await expect(
-            dispatchCapability({ pool }, caller, 'register_source', {
-              kind: ATTACHMENT_SOURCE_KIND,
+        for (const kind of PLATFORM_SOURCE_KINDS) {
+          const name = randomUUID();
+          for (const visibility of ['private', 'workspace'] as const) {
+            const refused = await dispatchCapability({ pool }, caller, 'register_source', {
+              kind,
               name,
               visibility,
-            }),
-          ).rejects.toBeInstanceOf(InvalidCapabilityParamsError);
+            }).then(
+              () => undefined,
+              (err: unknown) => err,
+            );
+            expect(refused, kind).toBeInstanceOf(InvalidCapabilityParamsError);
+            expect((refused as Error).message).toContain(`kind "${kind}" is the platform's own`);
+          }
+          const rows = await pool.query(
+            'select 1 from sources where workspace_id = $1 and kind = $2 and name = $3',
+            [workspaceId, kind, name],
+          );
+          expect(rows.rows, kind).toHaveLength(0);
         }
-        const rows = await pool.query(
-          'select 1 from sources where workspace_id = $1 and kind = $2 and name = $3',
-          [workspaceId, ATTACHMENT_SOURCE_KIND, name],
-        );
-        expect(rows.rows).toHaveLength(0);
       });
 
-      it('submit_observations refuses such a Source, even its owner’s: what a Turn read of a file is the platform’s record', async () => {
-        // The platform registers it (attachment/processing.ts) owned by the uploader — here the
-        // caller's own principal, so only the kind refuses it.
-        const source = await withWorkspace(
-          pool,
-          { workspaceId, principalId: servicePrincipalId },
-          (client) =>
-            registerPrivateSource(client, workspaceId, {
-              kind: ATTACHMENT_SOURCE_KIND,
-              ownerPrincipalId: servicePrincipalId,
-              name: randomUUID(),
-              metadata: {},
-            }),
-        );
+      it("a gate's Source cannot be taken first: the gate's first observation registers its own, owned by the gates' service Principal", async () => {
+        // The squat the review found: a `gatekeeper` Source named by a gate that has not observed
+        // yet, with `metadata.gatekeeperId` the same — the gate's lookup would have taken it.
+        const gateId = randomUUID();
         const caller = handleCaller(workspaceId, servicePrincipalId, INGEST_CAPABILITIES);
         await expect(
-          dispatchCapability({ pool }, caller, 'submit_observations', {
-            sourceId: source.id,
-            observations: [{ objectType: 'Host', identity: { hostname: 'file-read.example' } }],
+          dispatchCapability({ pool }, caller, 'register_source', {
+            kind: GATEKEEPER_SOURCE_KIND,
+            name: gateId,
+            visibility: 'workspace',
+            metadata: { gatekeeperId: gateId },
           }),
-        ).rejects.toBeInstanceOf(ForbiddenError);
-        const observed = await pool.query(
-          'select 1 from observations where workspace_id = $1 and source_id = $2',
-          [workspaceId, source.id],
+        ).rejects.toBeInstanceOf(InvalidCapabilityParamsError);
+
+        const { sourceId, gatePrincipalId } = await withWorkspace(
+          pool,
+          { workspaceId, principalId: ownerId },
+          async (client) => {
+            const principal = await getOrCreateGatekeeperServicePrincipal(client, workspaceId);
+            return {
+              sourceId: await getOrCreateGatekeeperSource(client, workspaceId, gateId, principal),
+              gatePrincipalId: principal,
+            };
+          },
         );
-        expect(observed.rows).toHaveLength(0);
+        const rows = await pool.query(
+          `select id, owner_principal_id from sources
+            where workspace_id = $1 and kind = $2 and metadata ->> 'gatekeeperId' = $3`,
+          [workspaceId, GATEKEEPER_SOURCE_KIND, gateId],
+        );
+        expect(rows.rows).toEqual([{ id: sourceId, owner_principal_id: gatePrincipalId }]);
+        expect(gatePrincipalId).not.toBe(servicePrincipalId);
+      });
+
+      it('submit_observations refuses a Source of each of them, even its owner’s: one registered before register_source refused its kind is no way in either', async () => {
+        const caller = handleCaller(workspaceId, servicePrincipalId, INGEST_CAPABILITIES);
+        for (const kind of PLATFORM_SOURCE_KINDS) {
+          // Owned by the caller itself, so only the kind refuses it — as an attachment's Source is
+          // its uploader's, and a squatted one its registrant's.
+          const source = await withWorkspace(
+            pool,
+            { workspaceId, principalId: servicePrincipalId },
+            (client) =>
+              registerSource(client, workspaceId, {
+                kind,
+                ownerPrincipalId: servicePrincipalId,
+                name: randomUUID(),
+                visibility: 'workspace',
+                metadata: {},
+              }),
+          );
+          const refused = await dispatchCapability({ pool }, caller, 'submit_observations', {
+            sourceId: source.id,
+            observations: [{ objectType: 'Host', identity: { hostname: `${kind}.example` } }],
+          }).then(
+            () => undefined,
+            (err: unknown) => err,
+          );
+          expect(refused, kind).toBeInstanceOf(ForbiddenError);
+          expect((refused as Error).message).toContain("is the platform's own");
+          const observed = await pool.query(
+            'select 1 from observations where workspace_id = $1 and source_id = $2',
+            [workspaceId, source.id],
+          );
+          expect(observed.rows, kind).toHaveLength(0);
+        }
       });
     });
 

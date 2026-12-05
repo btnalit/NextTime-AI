@@ -1,8 +1,9 @@
-import type {
-  OperationNameProblem,
-  OperationStatus,
-  WorkerResultCapabilityParams,
-  WorkerResultObjectRef,
+import {
+  type OperationNameProblem,
+  type OperationStatus,
+  WORKER_SESSION_SOURCE_KIND,
+  type WorkerResultCapabilityParams,
+  type WorkerResultObjectRef,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import {
@@ -315,7 +316,7 @@ export async function postWorkerResult(
     // kernel never reads the file itself — `uri` is a pointer.
     const transcriptSource = contract.sessionJsonlPath
       ? await registerPrivateSource(client, workspaceId, {
-          kind: 'worker_session',
+          kind: WORKER_SESSION_SOURCE_KIND,
           ownerPrincipalId: actorPrincipalId,
           uri: contract.sessionJsonlPath,
           metadata: { taskId: input.taskId, workerRunId: input.workerRunId },
