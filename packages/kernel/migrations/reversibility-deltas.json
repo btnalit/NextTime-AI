@@ -547,6 +547,22 @@
         }
       ],
       "rationale": "docs/runbooks/release.md §6, governance 0046: the platform's effect_seen nobody decided on a \"not there\" answer now needs a published or deprecated version of the reconcile check's Operation to record the confirmation its Observation carries, as goal 0020 does for an absence check. The previous release's test records that finding on an Observation carrying a confirmation it makes up, with no Operation row behind it; the fixture now publishes inventory.get with its confirmation first. reconcile-check.ts copies the confirmation of the published version it asks, so the previous release's reconciliations pass unchanged (its advancer suite reconciles a lost removal on a \"not there\" answer through the product path and passes on this schema); a person's finding is not touched."
+    },
+    {
+      "migration": "goal/0023_reported_outcome.sql",
+      "baseTests": [
+        {
+          "file": "src/application/goal/goal-schema.integration.test.ts",
+          "fullName": "application/goal — goal_runs, plan_revisions, step_runs (S11 GO1, integration, real Postgres) the database edge sets equal the shared transition tables goal_run_transition_allowed, every (from, to) pair"
+        }
+      ],
+      "replacedBy": [
+        {
+          "file": "src/application/goal/goal-schema.integration.test.ts",
+          "fullName": "application/goal — goal_runs, plan_revisions, step_runs (S11 GO1, integration, real Postgres) the database edge sets equal the shared transition tables goal_run_transition_allowed, every (from, to) pair, running -> completed among them (goal/0023)"
+        }
+      ],
+      "rationale": "docs/runbooks/release.md §6, goal 0023 row: 0023 adds the edge running -> completed to goal_run_transition_allowed on purpose (a read-only Trigger run that reports). The previous release's suite asserts the function equals its own GOAL_RUN_EDGES, which lacks that edge; its code never takes the edge, so its runs are unaffected."
     }
   ]
 }

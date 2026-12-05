@@ -576,11 +576,11 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     describe('the database edge sets equal the shared transition tables', () => {
-      it.each([
-        ['goal_run_transition_allowed', GOAL_RUN_STATUS_VALUES, GOAL_RUN_EDGES],
-        ['plan_revision_transition_allowed', PLAN_REVISION_STATUS_VALUES, PLAN_REVISION_EDGES],
-        ['step_run_transition_allowed', STEP_RUN_STATUS_VALUES, STEP_RUN_EDGES],
-      ] as const)('%s, every (from, to) pair', async (fn, statuses, edges) => {
+      async function edgesMatch(
+        fn: string,
+        statuses: readonly string[],
+        edges: readonly { readonly from: string; readonly to: string }[],
+      ): Promise<void> {
         const result = await sql(
           `select f, t, ${fn}(f, t) as allowed
              from unnest($1::text[]) as f cross join unnest($1::text[]) as t`,
@@ -591,6 +591,22 @@ describe.runIf(DATABASE_URL !== undefined)(
         for (const row of result.rows as { f: string; t: string; allowed: boolean }[]) {
           expect(row.allowed, `${row.f}->${row.t}`).toBe(legal.has(`${row.f}->${row.t}`));
         }
+      }
+
+      // goal/0023 adds `running -> completed` (a read-only Trigger run that reports); the previous
+      // release's copy of this test asserts the edge set without it (reversibility-deltas.json).
+      it('goal_run_transition_allowed, every (from, to) pair, running -> completed among them (goal/0023)', async () => {
+        expect(GOAL_RUN_EDGES).toContainEqual(
+          expect.objectContaining({ from: 'running', to: 'completed' }),
+        );
+        await edgesMatch('goal_run_transition_allowed', GOAL_RUN_STATUS_VALUES, GOAL_RUN_EDGES);
+      });
+
+      it.each([
+        ['plan_revision_transition_allowed', PLAN_REVISION_STATUS_VALUES, PLAN_REVISION_EDGES],
+        ['step_run_transition_allowed', STEP_RUN_STATUS_VALUES, STEP_RUN_EDGES],
+      ] as const)('%s, every (from, to) pair', async (fn, statuses, edges) => {
+        await edgesMatch(fn, statuses, edges);
       });
     });
 
