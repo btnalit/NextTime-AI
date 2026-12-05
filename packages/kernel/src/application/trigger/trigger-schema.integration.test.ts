@@ -12,7 +12,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import { newChat } from '../chat/index.js';
-import { type TriggerDefinition, insertConfirmedRevision } from './store.js';
+import {
+  type TriggerDefinition,
+  decideProposal,
+  discardTrigger,
+  insertConfirmedRevision,
+  insertProposedRevision,
+} from './store.js';
 
 /**
  * application/trigger — trigger-schema.integration (C-006 TR2, migrations/goal/0021): what the
@@ -23,7 +29,10 @@ import { type TriggerDefinition, insertConfirmedRevision } from './store.js';
  * hold someone else; the revision in force only moves forward and is a confirmed revision of the
  * Trigger, and a confirmed revision is adopted in its transaction; a revision is numbered after the
  * last, never written for a final Trigger, and its content never changes; a deleted Trigger stays
- * a row; a scheduled time starts at most one run, and a run is never changed.
+ * a row; a scheduled time starts at most one run, and a run is never changed. C-006 TR3c
+ * (goal/0024): one proposal waits at a time, and no person's revision is written while it does; a
+ * confirmed proposal is the revision in force at commit, exactly; one turned down or expired
+ * before its Trigger was ever in force leaves that Trigger discarded.
  *
  * Gated on `DATABASE_URL`.
  */
@@ -316,6 +325,90 @@ describe.runIf(DATABASE_URL !== undefined)(
             );
           }),
         ).rejects.toThrow(/trigger_revisions_prompt_read_only/);
+      });
+    });
+
+    describe('proposals (C-006 TR3c, goal/0024)', () => {
+      const expiresAt = () => new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+      /** A new Trigger an entry agent proposed for `createdBy`: proposed, revision 1 waiting. */
+      async function proposedTrigger(createdBy = memberId): Promise<string> {
+        return asApp(createdBy, async (client) => {
+          const inserted = await client.query<{ id: string }>(
+            `insert into triggers (workspace_id, created_by, status)
+             values ($1, $2, 'proposed') returning id`,
+            [workspaceId, createdBy],
+          );
+          const id = inserted.rows[0]?.id as string;
+          await insertProposedRevision(client, workspaceId, id, 1, DEFINITION, expiresAt());
+          return id;
+        });
+      }
+
+      const propose = (id: string, revision: number) =>
+        asApp(memberId, (client) =>
+          insertProposedRevision(client, workspaceId, id, revision, DEFINITION, expiresAt()),
+        );
+
+      /** The person's own revision `revision`, adopted in its transaction. */
+      const revise = (id: string, revision: number) =>
+        asApp(memberId, async (client) => {
+          await insertConfirmedRevision(client, workspaceId, id, revision, DEFINITION);
+          await client.query(
+            'update triggers set revision = $3 where workspace_id = $1 and id = $2',
+            [workspaceId, id, revision],
+          );
+        });
+
+      it('one waits at a time, and no person’s revision is written while it does', async () => {
+        const id = await activeTrigger();
+        await propose(id, 2);
+        await expect(propose(id, 3)).rejects.toThrow(/trigger_revisions_one_waiting/);
+        await expect(revise(id, 3)).rejects.toThrow(
+          /revision 3 is written while a proposal of this trigger still waits/,
+        );
+        // Decided, it no longer stands in the way.
+        await asApp(memberId, (client) => decideProposal(client, workspaceId, id, 2, 'expired'));
+        await revise(id, 3);
+        expect(await triggerRow(id)).toMatchObject({ status: 'active', revision: 3 });
+      });
+
+      it('a confirmed proposal is the revision in force at commit — exactly, not one before it', async () => {
+        const id = await activeTrigger();
+        await propose(id, 2);
+        await expect(
+          asApp(memberId, async (client) => {
+            await decideProposal(client, workspaceId, id, 2, 'confirmed');
+            // A later revision adopted in the same transaction does not stand in for it.
+            await insertConfirmedRevision(client, workspaceId, id, 3, DEFINITION);
+            await client.query(
+              'update triggers set revision = 3 where workspace_id = $1 and id = $2',
+              [workspaceId, id],
+            );
+          }),
+        ).rejects.toThrow(/revision 2 was confirmed, but its trigger did not adopt it/);
+        expect(await triggerRow(id)).toMatchObject({ revision: 1 });
+      });
+
+      it('turned down or expired before its Trigger was ever in force, that Trigger is discarded in the same transaction', async () => {
+        const id = await proposedTrigger();
+        for (const status of ['rejected', 'expired'] as const) {
+          await expect(
+            asApp(memberId, (client) => decideProposal(client, workspaceId, id, 1, status)),
+          ).rejects.toThrow(
+            /its trigger, never in force, was not discarded in the same transaction/,
+          );
+        }
+        await asApp(memberId, async (client) => {
+          await decideProposal(client, workspaceId, id, 1, 'expired');
+          await discardTrigger(client, workspaceId, id);
+        });
+        expect(await triggerRow(id)).toMatchObject({ status: 'discarded', revision: null });
+        // Beside a revision in force, a change turned down leaves the Trigger as it is.
+        const live = await activeTrigger();
+        await propose(live, 2);
+        await asApp(memberId, (client) => decideProposal(client, workspaceId, live, 2, 'rejected'));
+        expect(await triggerRow(live)).toMatchObject({ status: 'active', revision: 1 });
       });
     });
 

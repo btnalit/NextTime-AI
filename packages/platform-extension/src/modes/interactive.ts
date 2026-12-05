@@ -92,6 +92,12 @@ const INTERACTIVE_TOOL_CAPABILITY_NAMES = [
   'list_goal_unresolved_actions',
   // S11 GO17: as in entry mode.
   'find_goal_precedents',
+  // C-006 TR3c: as in entry mode — propose a scheduled task for the member this Handle acts for
+  // (no card: no entry Turn), and read their own; confirming one stays in the console.
+  'propose_trigger',
+  'list_triggers',
+  'get_trigger',
+  'list_trigger_runs',
 ] as const;
 
 export interface InteractiveModeOptions {

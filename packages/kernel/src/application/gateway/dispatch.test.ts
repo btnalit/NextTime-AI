@@ -165,34 +165,15 @@ describe('dispatchCapability — decided before any transaction (unit, no DB)', 
     ).toEqual([]);
   });
 
-  // C-006 (TR1): each scheduled-task capability answers 501 until its handler lands — after the
-  // caller's authorization and its params check, before any transaction. Each is named here (the
-  // capability matrix's `kernel_test` reads test files for the name), and called with params its
-  // schema accepts, so the 501 is the missing handler and nothing earlier. TR2's ten have handlers
-  // now (trigger-handlers.ts; tried in trigger-service.integration.test.ts), and TR3's
-  // `run_trigger_now` (fire.integration.test.ts).
-  it('a contract-only capability answers 501 once its caller and params pass, before any transaction', async () => {
-    const triggerId = randomUUID();
-    const definition = {
-      name: 'Nightly backup check',
-      schedule: { kind: 'cron', expression: '0 3 * * *', timezone: 'Asia/Shanghai' },
-      action: { kind: 'prompt', text: 'Did last night’s backup succeed?' },
-    };
-    // `propose_trigger` is handle-channel: a person's console session reaches it too (handoff
-    // §6.8 item 6), so the same caller exercises it.
-    const calls: readonly (readonly [string, Record<string, unknown>, Role?])[] = [
-      ['propose_trigger', definition],
-      ['confirm_trigger', { triggerId, revision: 1 }],
-      ['reject_trigger', { triggerId, revision: 1 }],
-    ];
-    expect(calls.map(([name]) => name).sort()).toEqual(
-      Object.keys(CONTRACT_ONLY_CAPABILITIES).sort(),
-    );
-    for (const [name, params, role = 'member'] of calls) {
-      await expect(
-        dispatchCapability({ pool: neverConnectPool }, humanCaller({ role }), name, params),
-        name,
-      ).rejects.toThrow(CapabilityNotImplementedError);
+  // C-006 (TR1): the scheduled-task capabilities were registered ahead of their handlers and each
+  // answered 501 until it landed — TR2's ten (trigger-service.integration.test.ts), TR3's
+  // `run_trigger_now` (fire.integration.test.ts) and TR3c's `propose_trigger`, `confirm_trigger`
+  // and `reject_trigger` (trigger-service.integration.test.ts). None is left; the next capability
+  // registered ahead of its code goes on the list again, with the task that implements it.
+  it('no capability is contract-only now: TR3c wired the last three', () => {
+    expect(CONTRACT_ONLY_CAPABILITIES).toEqual({});
+    for (const name of ['propose_trigger', 'confirm_trigger', 'reject_trigger']) {
+      expect(CAPABILITY_HANDLERS.has(name), name).toBe(true);
     }
   });
 

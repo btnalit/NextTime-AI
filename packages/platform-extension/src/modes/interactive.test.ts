@@ -68,7 +68,7 @@ describe('registerInteractiveMode', () => {
     await kernel.close();
   });
 
-  it('registers the same 23 capability tools as entry mode, from the shared registry', () => {
+  it('registers the same 29 capability tools as entry mode, from the shared registry', () => {
     expect([...fake.tools.keys()]).toEqual([
       'get_object',
       'traverse',
@@ -95,6 +95,10 @@ describe('registerInteractiveMode', () => {
       'get_goal_revision',
       'list_goal_unresolved_actions',
       'find_goal_precedents',
+      'propose_trigger',
+      'list_triggers',
+      'get_trigger',
+      'list_trigger_runs',
     ]);
     const getObject = fake.tools.get('get_object');
     expect(getObject?.description).toContain('Object');

@@ -501,6 +501,7 @@ import {
   publishSkillHandler,
 } from './skill-procedure-handlers.js';
 import {
+  confirmTriggerHandler,
   createTriggerHandler,
   deleteTriggerHandler,
   getTriggerHandler,
@@ -508,6 +509,8 @@ import {
   listTriggersHandler,
   pauseTriggerHandler,
   previewTriggerScheduleHandler,
+  proposeTriggerHandler,
+  rejectTriggerHandler,
   releaseTriggerHoldHandler,
   resumeTriggerHandler,
   runTriggerNowHandler,
@@ -3227,6 +3230,10 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['delete_trigger', deleteTriggerHandler],
   // C-006 TR3: a run by hand.
   ['run_trigger_now', runTriggerNowHandler],
+  // C-006 TR3c: an entry agent's proposals, and their person's decision on each.
+  ['propose_trigger', proposeTriggerHandler],
+  ['confirm_trigger', confirmTriggerHandler],
+  ['reject_trigger', rejectTriggerHandler],
   ['unarchive_chat', unarchiveChatHandler],
   ['rename_chat', renameChatHandler],
   ['get_entry_context', getEntryContextHandler],

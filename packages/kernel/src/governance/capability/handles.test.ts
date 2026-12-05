@@ -1073,6 +1073,15 @@ describe('isReadOnlyRunCapability (C-006 I-T3, legacy 1032)', () => {
     for (const name of REPORTING) expect(WORKER_INFRASTRUCTURE_CAPABILITY_NAMES).toContain(name);
   });
 
+  it('keeps every Worker infrastructure name, since the mint adds them all after the step is narrowed', () => {
+    // step-attempt narrows a read-only run's declared names; handle-mint then unions the Worker
+    // infrastructure back in, unnarrowed. A name joining that list that this allow list would drop
+    // reaches a read-only run's Handle anyway — so each one must already be one it keeps.
+    for (const name of WORKER_INFRASTRUCTURE_CAPABILITY_NAMES) {
+      expect(isReadOnlyRunCapability(name), name).toBe(true);
+    }
+  });
+
   it('drops every proposal, every execute-class name and every other write the Worker ceiling has', () => {
     // Not vacuous: the ceiling holds each kind.
     expect(dropped.filter((name) => name.startsWith('propose_')).length).toBeGreaterThan(0);

@@ -229,6 +229,13 @@ const ENTRY_CEILING_EXTRA_CAPABILITY_NAMES = [
   // S10 E3-3 (I-E4, §5.5 封闭 / 防噪): how the evaluations of its person's own Skill drafts came
   // out, on the dev cases only — read before proposing a Skill's next version.
   'get_skill_draft_verdicts',
+  // C-006 TR3c (§5.5): its person's own scheduled tasks — on a Handle only the obo's, whatever their
+  // role (application/trigger views.ts) — read before proposing one or a change to one, and to say
+  // how they ran. `propose_trigger` joins through the `propose_` prefix; every change is the
+  // person's, on the human channel.
+  'list_triggers',
+  'get_trigger',
+  'list_trigger_runs',
 ] as const;
 
 /**

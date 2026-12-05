@@ -190,6 +190,14 @@ async function loadModeToolSets() {
   if (!proposeGoal) throw new Error('prompt-contract: propose_goal is missing from the registry');
   const proposeGoalSchemaWords = jsonSchemaWords(shared.toJsonSchema(proposeGoal.paramsSchema));
 
+  const proposeTrigger = shared.getCapability('propose_trigger');
+  if (!proposeTrigger) {
+    throw new Error('prompt-contract: propose_trigger is missing from the registry');
+  }
+  const proposeTriggerSchemaWords = jsonSchemaWords(
+    shared.toJsonSchema(proposeTrigger.paramsSchema),
+  );
+
   const goalUpdate = shared.SystemMessageContentSchema.options.find(
     (option) => option.shape.kind.value === 'system.goal_update',
   );
@@ -210,6 +218,10 @@ async function loadModeToolSets() {
     adminCeilingNames,
     resultContractKeys,
     proposeGoal: { schemaWords: proposeGoalSchemaWords, description: proposeGoal.description },
+    proposeTrigger: {
+      schemaWords: proposeTriggerSchemaWords,
+      description: proposeTrigger.description,
+    },
     goalUpdateWords,
     goalChangeWords,
     precedentPolarityWords,
@@ -249,6 +261,27 @@ export const PROPOSE_GOAL_REFUSAL_CODES = new Set([
   'invalid_params',
   'credentials_in_text',
   'proposed_goal_limit',
+]);
+
+// C-006 TR3c: the entry prompt's "Scheduled tasks" section names `propose_trigger`'s own fields, its
+// action and schedule kinds, and the codes it refuses with — checked against `propose_trigger` the
+// same way.
+export const PROPOSE_TRIGGER_SCHEMA_WORDS = new Set([
+  'triggerId',
+  'action',
+  'prompt',
+  'procedure',
+  'budget',
+  'schedule',
+  'once',
+]);
+
+export const PROPOSE_TRIGGER_REFUSAL_CODES = new Set([
+  'invalid_params',
+  'credentials_in_text',
+  'trigger_proposal_pending',
+  'triggers_disabled',
+  'no_read_only_worker',
 ]);
 
 // S11 GO5e-2: the same section names the fields of a goal's milestone, the `system.goal_update`
@@ -332,23 +365,58 @@ export function jsonSchemaWords(schema, out = new Set()) {
   return out;
 }
 
-/** Every `PROPOSE_GOAL_SCHEMA_WORDS` word is in `propose_goal`'s params schema, and every
- *  `PROPOSE_GOAL_REFUSAL_CODES` code in its description. */
-export function checkProposeGoalWords(relativePath, schemaWords, description) {
+/** Every word of `words` is in the capability's params schema, and every code of `codes` in its
+ *  description. `listName` is the prefix of the two lists' names here. */
+function checkCapabilityWords(
+  relativePath,
+  capability,
+  listName,
+  words,
+  codes,
+  schemaWords,
+  description,
+) {
   const violations = [];
-  for (const word of PROPOSE_GOAL_SCHEMA_WORDS) {
+  for (const word of words) {
     if (schemaWords.has(word)) continue;
     violations.push(
-      `${relativePath}: "${word}" is named as a propose_goal field or check kind, but propose_goal's params schema has no property or value of that name — fix the prompt and PROPOSE_GOAL_SCHEMA_WORDS in scripts/guards/prompt-contract.mjs`,
+      `${relativePath}: "${word}" is named as a ${capability} field or kind, but ${capability}'s params schema has no property or value of that name — fix the prompt and ${listName}_SCHEMA_WORDS in scripts/guards/prompt-contract.mjs`,
     );
   }
-  for (const code of PROPOSE_GOAL_REFUSAL_CODES) {
+  for (const code of codes) {
     if (description.includes(code)) continue;
     violations.push(
-      `${relativePath}: "${code}" is named as a code propose_goal refuses with, but propose_goal's description never mentions it — fix the prompt and PROPOSE_GOAL_REFUSAL_CODES in scripts/guards/prompt-contract.mjs`,
+      `${relativePath}: "${code}" is named as a code ${capability} refuses with, but ${capability}'s description never mentions it — fix the prompt and ${listName}_REFUSAL_CODES in scripts/guards/prompt-contract.mjs`,
     );
   }
   return violations;
+}
+
+/** Every `PROPOSE_GOAL_SCHEMA_WORDS` word is in `propose_goal`'s params schema, and every
+ *  `PROPOSE_GOAL_REFUSAL_CODES` code in its description. */
+export function checkProposeGoalWords(relativePath, schemaWords, description) {
+  return checkCapabilityWords(
+    relativePath,
+    'propose_goal',
+    'PROPOSE_GOAL',
+    PROPOSE_GOAL_SCHEMA_WORDS,
+    PROPOSE_GOAL_REFUSAL_CODES,
+    schemaWords,
+    description,
+  );
+}
+
+/** C-006 TR3c: the same for `propose_trigger` and the "Scheduled tasks" section's words. */
+export function checkProposeTriggerWords(relativePath, schemaWords, description) {
+  return checkCapabilityWords(
+    relativePath,
+    'propose_trigger',
+    'PROPOSE_TRIGGER',
+    PROPOSE_TRIGGER_SCHEMA_WORDS,
+    PROPOSE_TRIGGER_REFUSAL_CODES,
+    schemaWords,
+    description,
+  );
 }
 
 // -------------------------------------------------------------------------------------------
@@ -688,6 +756,7 @@ export async function main() {
     adminCeilingNames,
     resultContractKeys,
     proposeGoal,
+    proposeTrigger,
     goalUpdateWords,
     goalChangeWords,
     precedentPolarityWords,
@@ -721,6 +790,9 @@ export async function main() {
             ...goalChangeWords,
             // S11 GO17: the registry's own polarity values, each required just below.
             ...precedentPolarityWords,
+            // C-006 TR3c: checked against propose_trigger just below.
+            ...PROPOSE_TRIGGER_SCHEMA_WORDS,
+            ...PROPOSE_TRIGGER_REFUSAL_CODES,
           ]
         : []),
     ]);
@@ -732,6 +804,11 @@ export async function main() {
     if (isEntry) {
       violations.push(
         ...checkProposeGoalWords(file.path, proposeGoal.schemaWords, proposeGoal.description),
+        ...checkProposeTriggerWords(
+          file.path,
+          proposeTrigger.schemaWords,
+          proposeTrigger.description,
+        ),
         ...checkGoalUpdateWords(file.path, goalUpdateWords),
         ...checkGoalChangeWords(file.path, systemPrompt, goalChangeWords),
         ...checkPrecedentPolarityWords(file.path, systemPrompt, precedentPolarityWords),

@@ -53,6 +53,10 @@ export const TRIGGER_PROMPT_BUDGET_DEFAULT: GoalBudget = {
   maxWallClockSeconds: 1800,
 };
 
+/** `propose_trigger` (TR3c): how long a proposal waits for its person before it expires — a new
+ *  Trigger proposed is then discarded, a proposed change dropped beside the revision in force. */
+export const TRIGGER_PROPOSAL_TTL_DAYS = 7;
+
 /** `preview_trigger_schedule`: how many next times it computes (default 5, at most 20). */
 export const TRIGGER_PREVIEW_DEFAULT_COUNT = 5;
 export const TRIGGER_PREVIEW_MAX_COUNT = 20;

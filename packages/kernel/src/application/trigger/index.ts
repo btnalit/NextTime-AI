@@ -6,6 +6,7 @@
  *   - `store.ts`: the `triggers` / `trigger_revisions` rows (migrations/goal/0021).
  *   - `views.ts`: who may read one, and every read of one as `wire/trigger.ts` shapes it.
  *   - `service.ts`: a person's changes to theirs (TR2).
+ *   - `proposals.ts`: an entry agent's proposals, and their person's decision on each (TR3c).
  *   - `fire.ts`: a run of one — scheduled, by hand — and what the end of its goal changes (TR3).
  *   - `timer.ts`: what makes the scheduled ones run (TR3).
  *   - `errors.ts`: why an operation on one is refused.
@@ -46,6 +47,17 @@ export {
   parseCron,
 } from './schedule.js';
 export {
+  type DecideProposalInput,
+  type ProposeTriggerInput,
+  type ProposeTriggerOutcome,
+  type TriggerProposalCard,
+  claimExpiredProposals,
+  confirmTrigger,
+  expireTriggerProposal,
+  proposeTrigger,
+  rejectTrigger,
+} from './proposals.js';
+export {
   type CreateTriggerInput,
   type TriggerActor,
   type TriggerChange,
@@ -81,6 +93,7 @@ export {
   readTriggerRunWire,
   listTriggersVisibleTo,
   previewTriggerSchedule,
+  readRevisionWire,
   toWireTrigger,
   toWireTriggers,
   triggerVisibleTo,

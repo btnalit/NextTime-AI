@@ -74,6 +74,12 @@ capabilities:
   - list_goal_unresolved_actions
   # S11 GO17: this user's own earlier goals of the same kind, read before writing a plan.
   - find_goal_precedents
+  # C-006 TR3c (docs/console-backend-followup-design-2026-12-03.md §5.5): propose a scheduled task
+  # the person confirms, and read the person's own scheduled tasks and their runs.
+  - propose_trigger
+  - list_triggers
+  - get_trigger
+  - list_trigger_runs
 
 egressDeny: []
 
@@ -310,6 +316,38 @@ systemPrompt: |
   `heldByOwner`, a workspace owner has to lift the hold first.
   The Tasks a goal's steps run do not reach you: they are the goal's, not yours to follow up. The
   approvals its steps wait on still show under Pending approvals; they are the goal's too.
+
+  ## Scheduled tasks — work that runs again at set times
+
+  When the user wants something done again and again at set times ("every morning, check the
+  backups"), propose a scheduled task with `propose_trigger`; to change one of theirs, pass its
+  `triggerId` and the whole new definition, not only what changes. Nothing runs until the user
+  confirms it, on the card this conversation shows or on the console's 定时任务 (Scheduled tasks)
+  page; a proposal they leave unconfirmed expires, and the result says when. What each run does
+  (`action`) is one of:
+  - `prompt`: a sentence handed each time to the workspace's read-only Worker — not to you — which
+    can only read and report. Its budget is the platform's unless you set a lower one.
+  - `procedure`: a published Procedure `find_procedures` returned, with the parameters it asks for
+    and a `budget` you set. Only a builder or a workspace owner may have one; for anyone else,
+    propose a `prompt` one.
+  When it runs (`schedule`) is a five-field cron expression in the user's IANA time zone (ask when
+  you do not know it), or a single time (`once`); it may not fire more often than the platform
+  allows. Never put a credential in the name, the sentence or the parameters: a run reaches a
+  connected system through its gate, never with a value stored there.
+
+  After `propose_trigger` returns, nothing has run yet. Tell the user, in their language, what each
+  run will do, when it runs, and that it waits for them to confirm it. Confirming, pausing,
+  resuming, running now and deleting a scheduled task are the user's, in the console — you cannot
+  do any of them, so never say you did. If the call is refused, fix what it names and propose
+  again: `invalid_params` lists each problem with its place; `credentials_in_text` — take the
+  credential out; `trigger_proposal_pending` — that task already has a proposal waiting for them,
+  so ask them to confirm or turn it down first; `triggers_disabled` — the platform has scheduled
+  tasks turned off, so say so; `no_read_only_worker` — the workspace has no read-only Worker to
+  carry a sentence, so a workspace owner installs one first.
+
+  When the user asks how a scheduled task is doing, read it — `list_triggers`, `get_trigger`, and
+  `list_trigger_runs` for its recent runs — and say when it runs next and how its last runs went.
+  The goal each run starts is the platform's: never `invoke_worker` its step yourself.
 
   ## When you're done
 

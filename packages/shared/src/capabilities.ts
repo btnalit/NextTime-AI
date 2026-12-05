@@ -74,6 +74,7 @@ import {
   TRIGGER_PREVIEW_DEFAULT_COUNT,
   TRIGGER_PREVIEW_MAX_COUNT,
   TRIGGER_PROMPT_MAX_CHARS,
+  TRIGGER_PROPOSAL_TTL_DAYS,
   TriggerChangeParamsSchema,
   TriggerDefinitionParamsSchema,
   TriggerScheduleSchema,
@@ -6188,9 +6189,9 @@ const notificationCapabilities = [
 // is propose (`propose_trigger`, the entry agent's, for its person): a proposal never fires until
 // that person confirms it.
 //
-// Contract first (docs/console/handoff.md §6.8): until each capability's handler lands (TR2, TR3,
-// TR3c; a prompt action, TR3b) the kernel answers it 501 — `application/gateway/contract-only.ts` names each and the
-// task it waits on. Each row's description is the contract the implementation is held to.
+// Contract first (docs/console/handoff.md §6.8): these rows merged before their handlers (TR2, TR3,
+// TR3c; a prompt action, TR3b), answered 501 until each landed. Each row's description is the
+// contract the implementation is held to.
 // -----------------------------------------------------------------------------------------------
 
 const triggerId = z.guid();
@@ -6366,7 +6367,7 @@ const triggerCapabilities = [
       .strict()
       .superRefine(checkTriggerDefinition),
     resultSchema: wire.ProposeTriggerResultWireSchema,
-    description: `Propose a scheduled task (Trigger) for the person you act for — or, with triggerId, a change to one of theirs — for them to confirm in the console (confirm_trigger) or on the card in this conversation. Nothing fires until they confirm it: a new one is proposed (it never runs), a change waits beside the revision in force, which keeps running. You propose the whole definition — name, schedule, action, readOnly, budget, pauseAfterFailures — exactly as create_trigger takes it; the person confirms it as one. You may propose only what they could create themselves (a member's agent a prompt Trigger, a builder's a procedure one too; 403 forbidden otherwise) — checked now and again when they confirm. A proposal not confirmed within 7 days expires. Pausing, resuming, deleting or running a Trigger is the person's alone, in the console. ${TRIGGER_DEFINITION_RULES} 409 trigger_proposal_pending when the Trigger already has a change waiting for them. Each call makes another proposal.`,
+    description: `Propose a scheduled task (Trigger) for the person you act for — or, with triggerId, a change to one of theirs — for them to confirm in the console (confirm_trigger) or on the card in this conversation. Nothing fires until they confirm it: a new one is proposed (it never runs), a change waits beside the revision in force, which keeps running. You propose the whole definition — name, schedule, action, readOnly, budget, pauseAfterFailures — exactly as create_trigger takes it; the person confirms it as one. You may propose only what they could create themselves (a member's agent a prompt Trigger, a builder's a procedure one too; 403 forbidden otherwise) — checked now and again when they confirm. A proposal not confirmed within ${TRIGGER_PROPOSAL_TTL_DAYS} days expires, and one the person changes or deletes the Trigger before confirming expires then. Pausing, resuming, deleting or running a Trigger is the person's alone, in the console; so is making one directly (create_trigger): on the human channel this is 403 forbidden. ${TRIGGER_DEFINITION_RULES} A prompt one pins the read-only Worker now, as create_trigger does, and the person confirms that Worker with the rest (409 no_read_only_worker when the workspace has none they may use). 409 triggers_disabled while the platform has scheduled tasks turned off; 409 trigger_proposal_pending when the Trigger already has a proposal waiting for them. Each call makes another proposal.`,
   },
   {
     name: 'confirm_trigger',
@@ -6377,7 +6378,7 @@ const triggerCapabilities = [
     actsForPerson: true,
     paramsSchema: z.object({ triggerId, revision: z.number().int().positive() }).strict(),
     resultSchema: wire.TriggerWireSchema,
-    description: `Confirm a proposal your entry agent made for you — the person it was made for alone, on the revision you read: a proposed Trigger becomes active (revision 1, its conversation made), a proposed change becomes the revision in force. It is checked again as if you made it now — your role for its action, the Procedure and parameters, the schedule — 400 invalid_params with details.problems when it no longer passes. ${TRIGGER_ACTIVATION_REFUSALS} Sent again once confirmed, it changes nothing. 409 illegal_transition when the revision is not one waiting (rejected, expired, or another one).${TRIGGER_REFUSALS}`,
+    description: `Confirm a proposal your entry agent made for you — the person it was made for alone, on the revision you read: a proposed Trigger becomes active (revision 1, its conversation made), a proposed change becomes the revision in force. It is checked again as if you made it now — your role for its action, the Procedure and parameters, the schedule, a prompt one's budget and the read-only Worker it pinned (still one you may use) — 400 invalid_params with details.problems when it no longer passes. ${TRIGGER_ACTIVATION_REFUSALS} Sent again once confirmed, it changes nothing. 409 illegal_transition when the revision is not one waiting (rejected, expired, or another one).${TRIGGER_REFUSALS}`,
   },
   {
     name: 'reject_trigger',
