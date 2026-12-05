@@ -115,6 +115,23 @@ export const EntryWorkerDefinitionContentSchema = WorkerDefinitionContentBaseSch
 export type EntryWorkerDefinitionContent = z.infer<typeof EntryWorkerDefinitionContentSchema>;
 
 /**
+ * Legacy 642 (external review 2026-12-05, X2): the capabilities a Worker starts Workers of its own
+ * with — finding one it may delegate to and starting it. A WorkerDefinition that does not declare
+ * `capabilities` never gets them (the kernel's `defaultWorkerCapabilities`), and a goal step's
+ * Handle never holds them whatever its definition declares (legacy 981: the advancer starts every
+ * step's Worker itself). Worker mode registers no tool for either, but any process in a Worker's
+ * container can call the kernel with the run's Handle: a Worker that reads logs or documents and
+ * held `invoke_worker` could start any published Worker on its own gates, `request_action`
+ * included (`delegatedRequestAction`), with an input of its choosing. A definition that nests
+ * declares them itself — and the console's ops-runner template, whose Worker does not, leaves them
+ * out too.
+ */
+export const WORKER_DERIVATION_CAPABILITY_NAMES: ReadonlySet<string> = new Set([
+  'invoke_worker',
+  'find_workers',
+]);
+
+/**
  * `kind='worker'` content. `skills` names published Skills this definition `uses` (§5.1.4 "Skill
  * ... WorkerDefinition uses Skill，容器启动时装载", S2.14) — referenced by name/id only; resolving
  * and mounting them is S2.14's job.
@@ -140,23 +157,6 @@ export type EntryWorkerDefinitionContent = z.infer<typeof EntryWorkerDefinitionC
  * top of (never in place of) the platform's fixed deny list — never a widening. Optional; a
  * WorkerDefinition with none behaves exactly as before this field existed.
  */
-/**
- * Legacy 642 (external review 2026-12-05, X2): the capabilities a Worker starts Workers of its own
- * with — finding one it may delegate to and starting it. A WorkerDefinition that does not declare
- * `capabilities` never gets them (the kernel's `defaultWorkerCapabilities`), and a goal step's
- * Handle never holds them whatever its definition declares (legacy 981: the advancer starts every
- * step's Worker itself). Worker mode registers no tool for either, but any process in a Worker's
- * container can call the kernel with the run's Handle: a Worker that reads logs or documents and
- * held `invoke_worker` could start any published Worker on its own gates, `request_action`
- * included (`delegatedRequestAction`), with an input of its choosing. A definition that nests
- * declares them itself — and the console's ops-runner template, whose Worker does not, leaves them
- * out too.
- */
-export const WORKER_DERIVATION_CAPABILITY_NAMES: ReadonlySet<string> = new Set([
-  'invoke_worker',
-  'find_workers',
-]);
-
 export const WorkerWorkerDefinitionContentSchema = WorkerDefinitionContentBaseSchema.extend({
   skills: z.array(z.string().min(1)).optional(),
   capabilities: z.array(z.string().min(1)).optional(),
