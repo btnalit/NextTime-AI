@@ -8,13 +8,14 @@
  *   - `forbidden` (403): one they may read but may not change this way.
  *   - `invalid_params` (400): what was written cannot be a Trigger's (`details.problems`, each
  *     `<place>: <why>`, as a goal plan's problems are).
- *   - `not_implemented` (501): a `prompt` action, until TR3b carries one.
  *   - `illegal_transition` (409): its state does not allow this now (the console reloads).
  *   - `trigger_changed` (409): a change made on a revision that is no longer the one in force
  *     (`details.revision`, the one in force now).
  *   - `active_trigger_limit`, `daily_cost_cap_unset`, `triggers_disabled` (409): making it active is
  *     refused by a limit the platform or the workspace sets (`details.limit` / `details.active`
  *     for the first).
+ *   - `no_read_only_worker` (409, TR3b): a `prompt` action, and the workspace has no published
+ *     read-only Worker to carry it (`read-only-worker.ts`) — a workspace owner installs one.
  *
  * The Procedure checks a `procedure` action goes through are `propose_goal`'s and refuse as theirs
  * do (`GoalPlanValidationError`, `TextCarriesCredentialsError`, `RedactedTextSubmittedError`).
@@ -24,28 +25,28 @@ export type TriggerErrorCode =
   | 'not_found'
   | 'forbidden'
   | 'invalid_params'
-  | 'not_implemented'
   | 'illegal_transition'
   | 'trigger_changed'
   | 'active_trigger_limit'
   | 'daily_cost_cap_unset'
-  | 'triggers_disabled';
+  | 'triggers_disabled'
+  | 'no_read_only_worker';
 
-const STATUS_OF: Readonly<Record<TriggerErrorCode, 400 | 403 | 404 | 409 | 501>> = {
+const STATUS_OF: Readonly<Record<TriggerErrorCode, 400 | 403 | 404 | 409>> = {
   not_found: 404,
   forbidden: 403,
   invalid_params: 400,
-  not_implemented: 501,
   illegal_transition: 409,
   trigger_changed: 409,
   active_trigger_limit: 409,
   daily_cost_cap_unset: 409,
   triggers_disabled: 409,
+  no_read_only_worker: 409,
 };
 
 export class TriggerError extends Error {
   readonly code: TriggerErrorCode;
-  readonly status: 400 | 403 | 404 | 409 | 501;
+  readonly status: 400 | 403 | 404 | 409;
   readonly details: Readonly<Record<string, unknown>> | undefined;
   constructor(
     code: TriggerErrorCode,

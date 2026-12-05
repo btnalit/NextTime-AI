@@ -21,8 +21,10 @@ import {
  *      {@link DEFAULT_TRIGGER_TIMER_INTERVAL_MS}: nothing while the platform has scheduled tasks
  *      turned off; otherwise it reads the active Triggers due ({@link claimDueTriggers}) and runs
  *      each in its own transaction (`fire.ts`), pushing what changed once that commits. A run that
- *      throws rolls back whole — nothing of it happened — and is recorded failed `internal_error`
- *      in a transaction of its own that attempts nothing (`FireOptions.failure`): its Trigger
+ *      throws rolls back whole — nothing of it happened — and is tried once more at once, in this
+ *      tick: a fault that passes (a dropped connection, a serialization failure) does not cost
+ *      the time. Throwing again, it is recorded failed `internal_error` in a transaction of its own
+ *      that attempts nothing (`FireOptions.failure`): its Trigger
  *      moves on to its next time and counts it among its failures in a row, so one that throws at
  *      every time is paused at its limit rather than first in every batch, every tick.
  *   2. {@link registerTriggerGoalConsumer} — the `GoalRunUpdated` consumer: a Trigger's goal that
@@ -69,9 +71,25 @@ export async function claimDueTriggers(
 
 export interface TriggerTickOptions extends Pick<FireOptions, 'now'> {
   readonly limit?: number;
-  /** One Trigger's run threw (and again, if recording it failed threw too) — the others in the
-   *  batch still run. */
+  /** One Trigger's run threw (each go: the run, its one retry, recording it failed) — the others
+   *  in the batch still run. */
   readonly onError?: (error: unknown, target: DueTrigger) => void;
+}
+
+/** One go at a due Trigger: `false` when it threw (reported to `onError`). */
+async function fireReported(
+  deps: TriggerFireDeps,
+  target: DueTrigger,
+  fire: FireOptions,
+  options: TriggerTickOptions,
+): Promise<boolean> {
+  try {
+    publishTriggerPushes(await fireDueTrigger(deps, target, fire));
+    return true;
+  } catch (err) {
+    options.onError?.(err, target);
+    return false;
+  }
 }
 
 /** Runs the Triggers due, one after another. Returns how many were read due. */
@@ -82,18 +100,9 @@ export async function runTriggerTick(
   const due = await claimDueTriggers(deps.pool, options);
   const at = options.now ? { now: options.now } : {};
   for (const target of due) {
-    try {
-      publishTriggerPushes(await fireDueTrigger(deps, target, at));
-    } catch (err) {
-      options.onError?.(err, target);
-      try {
-        publishTriggerPushes(
-          await fireDueTrigger(deps, target, { ...at, failure: 'internal_error' }),
-        );
-      } catch (again) {
-        options.onError?.(again, target);
-      }
-    }
+    if (await fireReported(deps, target, at, options)) continue;
+    if (await fireReported(deps, target, at, options)) continue;
+    await fireReported(deps, target, { ...at, failure: 'internal_error' }, options);
   }
   return due.length;
 }

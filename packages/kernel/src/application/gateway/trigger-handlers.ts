@@ -178,7 +178,10 @@ export const previewTriggerScheduleHandler: CapabilityHandler = async (client, _
     schedule,
     count ?? TRIGGER_PREVIEW_DEFAULT_COUNT,
     new Date(),
-    settings.triggerMinIntervalMinutes,
+    {
+      minIntervalMinutes: settings.triggerMinIntervalMinutes,
+      promptBudget: settings.triggerPromptBudget,
+    },
   );
   return { result };
 };

@@ -378,8 +378,6 @@ function triggerErrorOverWs(err: TriggerError): { code: number; message: string 
       return { code: WS_ERROR_CODES.FORBIDDEN, message: err.message };
     case 400:
       return { code: WS_ERROR_CODES.INVALID_PARAMS, message: err.message };
-    case 501:
-      return { code: WS_ERROR_CODES.NOT_IMPLEMENTED, message: err.message };
     case 409:
       return {
         code: WS_ERROR_CODES.ILLEGAL_TRANSITION,

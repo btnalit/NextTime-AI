@@ -21,7 +21,14 @@
 #     verified by its check, one Task for its one step; its milestones land in the Trigger's own
 #     conversation;
 #   - the rows written for the run are the Trigger's: acting_through `trigger`, alice the actor,
-#     the run named in the payload (I-T9).
+#     the run named in the payload (I-T9);
+#   - beside it, at the same time, a read-only Trigger of a sentence (TR3b, `action.kind = prompt`):
+#     the workspace's read-only Worker pinned when it is made (alice publishes `trigger-reader`
+#     for it first: ops-runner here declares `request_action`, so it does not qualify), its goal one
+#     step that reports and no check, so it ends `reported` (goal 0023) — and the rehearsal's
+#     rollback stage then runs the previous release on a database holding such a goal (#1721
+#     host-ci seat). `trigger-reader` is deprecated again once that goal has ended, so the goal
+#     scenarios after this one find the Workers they look for, as before.
 # What a run does when it cannot start, is skipped or fails, and the platform's pause, are the
 # integration tests' (fire.integration.test.ts, trigger-service.integration.test.ts).
 #
@@ -40,7 +47,8 @@
 # comes fires too.
 #
 # Cleanup (trigger_cleanup, logged, never failed; with --keep too — the switch is the platform's,
-# not a fixture): a Trigger still active (its time never came) deleted, then the switch turned off
+# not a fixture): a Trigger still active (its time never came) deleted, `trigger-reader` deprecated
+# while it is still published, then the switch turned off
 # when this run turned it on and it is still on (the scenario stopped before its run started, or
 # turning it off there failed); when that fails too, one line points to the way by hand
 # (docs/runbooks/host-accept-s2.md §6). Its goal is in GOALS_STARTED, ended by cleanup_step like
@@ -48,6 +56,9 @@
 # as every other row there does.
 
 TRIGGER_ID=""
+TRIGGER_PROMPT_ID=""
+TRIGGER_READER_ID=""
+TRIGGER_READER_VERSION=""
 TRIGGER_SWITCHED_ON=0
 TRIGGER_SWITCH_NOTE=""
 
@@ -60,14 +71,16 @@ trigger_switch() {
   psql_ws "select coalesce((settings->>'triggersEnabled')::boolean, false) from platform_settings where singleton"
 }
 
-# trigger_get <expr>: get_trigger as alice, <expr> evaluated against the parsed body (`d`).
+# trigger_get <expr> [triggerId]: get_trigger as alice (of TRIGGER_ID unless named), <expr>
+# evaluated against the parsed body (`d`).
 trigger_get() {
-  parse_kv "$(cap "$ALICE_KEY" get_trigger "{\"triggerId\":\"$TRIGGER_ID\"}" "$1")" EXTRACTED
+  parse_kv "$(cap "$ALICE_KEY" get_trigger "{\"triggerId\":\"${2:-$TRIGGER_ID}\"}" "$1")" EXTRACTED
 }
 
-# trigger_runs <expr>: list_trigger_runs as alice, <expr> evaluated against the parsed body (`d`).
+# trigger_runs <expr> [triggerId]: list_trigger_runs as alice (of TRIGGER_ID unless named), <expr>
+# evaluated against the parsed body (`d`).
 trigger_runs() {
-  parse_kv "$(cap "$ALICE_KEY" list_trigger_runs "{\"triggerId\":\"$TRIGGER_ID\"}" "$1")" EXTRACTED
+  parse_kv "$(cap "$ALICE_KEY" list_trigger_runs "{\"triggerId\":\"${2:-$TRIGGER_ID}\"}" "$1")" EXTRACTED
 }
 
 # What a failed check prints about the Trigger: its state and every run.
@@ -131,10 +144,38 @@ trigger_procedure() {
   pass "trigger-procedure" "alice proposed and published Procedure $TRIGGER_PROCEDURE_ID (accept-s2-trigger-$1, version 1): one ops-runner step reporting, its check on stock.get"
 }
 
+# trigger_reader: alice proposes and publishes `trigger-reader` — no gate and no `capabilities`
+# (the Worker ceiling without any execute-class capability: a read-only Worker, design 5.15), the
+# run's fake model, as report-runner (accept-s2-goals.sh). Sets TRIGGER_READER_ID and _VERSION.
+trigger_reader() {
+  def="{\"name\":\"trigger-reader\",\"description\":\"Read-only Worker for accept_s2's scheduled sentence: reports what its Task's input asks; no gate, acts on no system.\",\"skills\":[],\"egressDeny\":[],\"model\":\"${ACCEPT_S2_MODEL:-fake/fake-echo}\",\"systemPrompt\":\"You are a read-only Worker. Read your Task's input and report what it asks for with report_result. You have no gate and cannot act on any system.\"}"
+  out=$(cap "$ALICE_KEY" propose_worker_definition "{\"kind\":\"worker\",\"definition\":$def}" "[d.result.id, d.result.version].join(',')")
+  status=$(parse_kv "$out" HTTP_STATUS)
+  [ "$status" = "200" ] || fail "trigger-reader" "propose_worker_definition HTTP $status: $(parse_kv "$out" BODY)"
+  pair=$(parse_kv "$out" EXTRACTED)
+  TRIGGER_READER_ID=${pair%%,*}
+  TRIGGER_READER_VERSION=${pair#*,}
+  out=$(cap "$ALICE_KEY" publish_worker_definition "{\"definitionId\":\"$TRIGGER_READER_ID\",\"version\":$TRIGGER_READER_VERSION}" "d.result.status")
+  status=$(parse_kv "$out" HTTP_STATUS)
+  [ "$status" = "200" ] || fail "trigger-reader" "publish_worker_definition HTTP $status: $(parse_kv "$out" BODY)"
+  pass "trigger-reader" "trigger-reader@$TRIGGER_READER_VERSION published ($TRIGGER_READER_ID): no gate, nothing it can execute"
+}
+
+# trigger_reader_deprecate: deprecates `trigger-reader` again (header). FAILs trigger-reader.
+trigger_reader_deprecate() {
+  [ -n "$TRIGGER_READER_ID" ] || return 0
+  out=$(cap "$ALICE_KEY" deprecate_worker_definition "{\"definitionId\":\"$TRIGGER_READER_ID\",\"version\":$TRIGGER_READER_VERSION}" "d.result.status")
+  status=$(parse_kv "$out" HTTP_STATUS)
+  [ "$status" = "200" ] && [ "$(parse_kv "$out" EXTRACTED)" = "deprecated" ] \
+    || fail "trigger-reader" "deprecate_worker_definition HTTP $status, '$(parse_kv "$out" EXTRACTED)': $(parse_kv "$out" BODY)"
+  TRIGGER_READER_ID=""
+}
+
 trigger_scenario_step() {
   trigger_switch_on || return 0
   n=$(real_token)
   trigger_procedure "$n"
+  trigger_reader
 
   # The time, on the database's clock: the timer's claim compares next_run_at with its now().
   at=$(psql_ws "select to_char(date_trunc('second', now() + interval '45 seconds') at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
@@ -148,6 +189,19 @@ trigger_scenario_step() {
   [ "$(printf '%s' "$made" | cut -d, -f2-6)" = "active,1,true,true,1" ] && [ -n "$trigger_chat" ] \
     || trigger_fail "trigger-created" "create_trigger answered '$made', expected active, revision 1, next at $at, read-only, the Procedure's version 1 pinned, and its own conversation"
   pass "trigger-created" "alice made Trigger $TRIGGER_ID from it, read-only, once at $at (UTC): active, revision 1, version 1 pinned, its own conversation $trigger_chat"
+
+  # A sentence for the read-only Worker, at the same time: no budget (the platform's), no check.
+  # fake-llm's goal_step answers its one step as it answers the Procedure's.
+  out=$(cap "$ALICE_KEY" create_trigger "{\"name\":\"accept-s2 scheduled sentence $n\",\"schedule\":{\"kind\":\"once\",\"at\":\"$at\",\"timezone\":\"UTC\"},\"action\":{\"kind\":\"prompt\",\"text\":\"ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=trigger-prompt-$n STEP=report\"},\"readOnly\":true}" "[d.result.id, d.result.status, d.result.revision, Date.parse(d.result.nextRunAt) === Date.parse('$at'), d.result.readOnly, d.result.action.kind, d.result.action.workerDefinitionId || '', d.result.chatId || ''].join(',')")
+  status=$(parse_kv "$out" HTTP_STATUS)
+  [ "$status" = "200" ] || fail "trigger-prompt-created" "create_trigger (prompt) HTTP $status: $(parse_kv "$out" BODY)"
+  made=$(parse_kv "$out" EXTRACTED)
+  TRIGGER_PROMPT_ID=${made%%,*}
+  prompt_chat=${made##*,}
+  prompt_worker=$(printf '%s' "$made" | cut -d, -f7)
+  [ "$(printf '%s' "$made" | cut -d, -f2-6)" = "active,1,true,true,prompt" ] && [ -n "$prompt_worker" ] && [ -n "$prompt_chat" ] \
+    || fail "trigger-prompt-created" "create_trigger (prompt) answered '$made', expected active, revision 1, next at $at, read-only, a sentence with the read-only Worker pinned, and its own conversation"
+  pass "trigger-prompt-created" "alice made Trigger $TRIGGER_PROMPT_ID of a sentence, read-only, once at $at (UTC): active, read-only Worker $prompt_worker pinned, its own conversation $prompt_chat"
 
   # Nobody calls anything from here on: the timer takes it up (a 15 s tick), the advancer runs it.
   # 45 s to its time, 60 s for the timer to be late, a margin.
@@ -168,6 +222,22 @@ trigger_scenario_step() {
   [ "$late" -ge 0 ] 2>/dev/null && [ "$late" -le 60000 ] || trigger_fail "trigger-fired" "the run was taken up ${late} ms after its time, expected within 60 s (a 15 s tick)"
   [ -n "$TRIGGER_GOAL_ID" ] || trigger_fail "trigger-fired" "the run started no GoalRun it names"
   GOALS_STARTED="$GOALS_STARTED $TRIGGER_GOAL_ID"
+  # The same time: the same tick takes both up. Polled a little, then the switch goes off.
+  prompt_runs_expr="d.result.items.map((r) => [r.cause, r.outcome, r.revision, Date.parse(r.scheduledFor) === Date.parse('$at'), r.goalRunId || ''].join(':')).join(',')"
+  deadline=$(($(date +%s) + 30))
+  while :; do
+    prompt_runs=$(trigger_runs "$prompt_runs_expr" "$TRIGGER_PROMPT_ID")
+    [ -z "$prompt_runs" ] || break
+    [ "$(date +%s)" -lt "$deadline" ] || fail "trigger-prompt-fired" "no run of Trigger $TRIGGER_PROMPT_ID within 30 s of the other one's (their time $at)"
+    sleep 3
+  done
+  case "$prompt_runs" in
+    schedule:started:1:true:*) : ;;
+    *) fail "trigger-prompt-fired" "Trigger $TRIGGER_PROMPT_ID's runs read '$prompt_runs', expected one, cause schedule, started under revision 1 at $at" ;;
+  esac
+  TRIGGER_PROMPT_GOAL_ID=${prompt_runs##*:}
+  [ -n "$TRIGGER_PROMPT_GOAL_ID" ] || fail "trigger-prompt-fired" "the sentence's run started no GoalRun it names"
+  GOALS_STARTED="$GOALS_STARTED $TRIGGER_PROMPT_GOAL_ID"
   trigger_switch_off
   ended=$(trigger_get "[d.result.status, d.result.nextRunAt, d.result.consecutiveFailures, d.result.lastRun ? d.result.lastRun.goalRunId : ''].join(',')")
   [ "$ended" = "ended,,0,$TRIGGER_GOAL_ID" ] || trigger_fail "trigger-fired" "after its one time Trigger $TRIGGER_ID reads '$ended', expected ended, no next time, no failures, its last run naming goal $TRIGGER_GOAL_ID"
@@ -209,17 +279,46 @@ trigger_scenario_step() {
   esac
   [ "$strays" = "0" ] || trigger_fail "trigger-audit" "$strays audit row(s) written through Trigger $TRIGGER_ID for run $run_id name another actor than alice or a session"
   pass "trigger-audit" "the rows written for run $run_id ($rows) are the Trigger's: acting_through trigger, alice the actor, no session"
+
+  # The sentence's goal: one step on the pinned Worker, read-only, no check — it ends reported
+  # (completed, no outcome on the row; `reported` on the wire), its report in its own conversation.
+  from=$(goal_get "$TRIGGER_PROMPT_GOAL_ID" "[d.result.fromTrigger ? d.result.fromTrigger.triggerId : 'none', d.result.onBehalfOf, d.result.currentRevision].join(',')"),$(psql_ws "select read_only from goal_runs where workspace_id='$WORKSPACE_ID' and id='$TRIGGER_PROMPT_GOAL_ID'")
+  [ "$from" = "$TRIGGER_PROMPT_ID,$ALICE_PRINCIPAL_ID,1,t" ] || goal_fail "trigger-prompt-goal" "$TRIGGER_PROMPT_GOAL_ID" "goal $TRIGGER_PROMPT_GOAL_ID reads '$from', expected fromTrigger $TRIGGER_PROMPT_ID, on alice's behalf ($ALICE_PRINCIPAL_ID), read-only, revision 1 confirmed"
+  goal_wait "$TRIGGER_PROMPT_GOAL_ID" 360 "$GOAL_END_EXPR" 'completed,*' 'paused,*' 'cancelled,*' 'failed,*' \
+    || goal_fail "trigger-prompt-goal" "$TRIGGER_PROMPT_GOAL_ID" "goal $TRIGGER_PROMPT_GOAL_ID did not settle within 360s (last '$GOAL_WAIT_VALUE')"
+  [ "$GOAL_WAIT_VALUE" = "completed,reported,," ] || goal_fail "trigger-prompt-goal" "$TRIGGER_PROMPT_GOAL_ID" "goal $TRIGGER_PROMPT_GOAL_ID ended '$GOAL_WAIT_VALUE', expected completed,reported (no outcome basis)"
+  stored=$(psql_ws "select coalesce(outcome, 'null') || ',' || coalesce(outcome_basis, 'null') from goal_runs where workspace_id='$WORKSPACE_ID' and id='$TRIGGER_PROMPT_GOAL_ID'")
+  steps=$(goal_get "$TRIGGER_PROMPT_GOAL_ID" "d.result.steps.map((s) => s.stepKey + ':' + s.status + ':' + s.attempts.length).join(',')")
+  tasks=$(psql_ws "select coalesce(string_agg(worker_definition_id::text, ','), '') from tasks where workspace_id='$WORKSPACE_ID' and goal_run_id='$TRIGGER_PROMPT_GOAL_ID'")
+  [ "$stored|$steps|$tasks" = "null,null|report:succeeded:1|$prompt_worker" ] || goal_fail "trigger-prompt-goal" "$TRIGGER_PROMPT_GOAL_ID" "the row's outcome reads '$stored', the steps '$steps', its Tasks' Workers '$tasks'; expected no outcome stored, report succeeded on its first attempt, one Task on the pinned Worker $prompt_worker"
+  lines=""
+  attempt=0
+  while [ "$attempt" -lt 60 ]; do
+    lines=$(psql_ws "select coalesce(string_agg(content->>'change', ',' order by content->>'change'), '') from chat_messages where workspace_id='$WORKSPACE_ID' and chat_id='$prompt_chat' and role='system' and content->>'kind'='system.goal_update' and content->>'goalRunId'='$TRIGGER_PROMPT_GOAL_ID'")
+    [ "$lines" = "confirm,propose,report" ] && break
+    attempt=$((attempt + 1))
+    sleep 1
+  done
+  [ "$lines" = "confirm,propose,report" ] || goal_fail "trigger-prompt-goal" "$TRIGGER_PROMPT_GOAL_ID" "the sentence's conversation $prompt_chat holds goal $TRIGGER_PROMPT_GOAL_ID's milestones '$lines' (sorted) after 60s, expected confirm,propose,report, each once"
+  ended=$(trigger_get "[d.result.status, d.result.consecutiveFailures].join(',')" "$TRIGGER_PROMPT_ID")
+  [ "$ended" = "ended,0" ] || fail "trigger-prompt-goal" "after its one time Trigger $TRIGGER_PROMPT_ID reads '$ended', expected ended, no failures"
+  trigger_reader_deprecate
+  pass "trigger-prompt-goal" "goal $TRIGGER_PROMPT_GOAL_ID, started by the sentence's Trigger $TRIGGER_PROMPT_ID for alice, ended reported on its own: no outcome stored, one step on the pinned Worker, one Task, its milestones (proposed, confirmed, reported) in its own conversation; trigger-reader deprecated again"
 }
 
 # Logged, never failed (header). Before admin_agent_cleanup: turning the switch off is the
 # administrator's call, and that cleanup demotes it.
 trigger_cleanup() {
-  if [ -n "$TRIGGER_ID" ]; then
-    state=$(trigger_get "d.result.status")
+  for made in $TRIGGER_ID $TRIGGER_PROMPT_ID; do
+    state=$(trigger_get "d.result.status" "$made")
     if [ "$state" = "active" ] || [ "$state" = "paused" ]; then
-      out=$(cap "$ALICE_KEY" delete_trigger "{\"triggerId\":\"$TRIGGER_ID\"}" "d.result.status")
-      echo "cleanup: Trigger $TRIGGER_ID was $state — delete_trigger HTTP $(parse_kv "$out" HTTP_STATUS), now '$(parse_kv "$out" EXTRACTED)'"
+      out=$(cap "$ALICE_KEY" delete_trigger "{\"triggerId\":\"$made\"}" "d.result.status")
+      echo "cleanup: Trigger $made was $state — delete_trigger HTTP $(parse_kv "$out" HTTP_STATUS), now '$(parse_kv "$out" EXTRACTED)'"
     fi
+  done
+  if [ -n "$TRIGGER_READER_ID" ]; then
+    out=$(cap "$ALICE_KEY" deprecate_worker_definition "{\"definitionId\":\"$TRIGGER_READER_ID\",\"version\":$TRIGGER_READER_VERSION}" "d.result.status")
+    echo "cleanup: trigger-reader $TRIGGER_READER_ID — deprecate_worker_definition HTTP $(parse_kv "$out" HTTP_STATUS), now '$(parse_kv "$out" EXTRACTED)'"
   fi
   [ "$TRIGGER_SWITCHED_ON" = "1" ] || return 0
   if [ -n "$ADMIN_SESSION" ]; then

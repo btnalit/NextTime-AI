@@ -1250,9 +1250,9 @@ export function mapCapabilityError(err: unknown, capability = 'create_connection
     };
   }
   // C-006 TR2 (application/trigger/errors.ts): a scheduled task not found or not the caller's to
-  // change (404/403), a definition it cannot hold (400, `details.problems`), a prompt action before
-  // TR3b (501), and the 409s — its state, a stale revision (`details.revision`), the person's
-  // active limit (`details.limit` / `details.active`), no daily cost cap, scheduled tasks off.
+  // change (404/403), a definition it cannot hold (400, `details.problems`), and the 409s — its
+  // state, a stale revision (`details.revision`), the person's active limit (`details.limit` /
+  // `details.active`), no daily cost cap, scheduled tasks off, no read-only Worker (TR3b).
   if (err instanceof TriggerError) {
     return {
       status: err.status,

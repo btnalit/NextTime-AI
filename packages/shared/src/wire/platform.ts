@@ -8,6 +8,7 @@ import {
   PublishableStatusSchema,
   RoleSchema,
 } from '../enums.js';
+import { GoalBudgetSchema } from '../goal-plan.js';
 import { ProviderHealthWireSchema } from '../provider-health.js';
 import {
   MigrationRefSchema,
@@ -158,6 +159,9 @@ export const PlatformSettingsWireSchema = z
     /** How many active Triggers one person may have at once (5 unless configured); a paused one
      *  does not count until it is resumed. */
     triggerActiveLimitPerPerson: z.number().int().min(1).max(TRIGGER_ACTIVE_LIMIT_CEILING),
+    /** A `prompt` Trigger's budget for each run (TR3b): what one gets when it names none, and the
+     *  most it may name, field by field (`TRIGGER_PROMPT_BUDGET_DEFAULT` unless configured). */
+    triggerPromptBudget: GoalBudgetSchema,
     envAdmins: z.array(z.string()),
     version: z.number().int().nonnegative(),
     updatedAt: z.string().nullable(),

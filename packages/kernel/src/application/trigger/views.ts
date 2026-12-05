@@ -1,4 +1,5 @@
 import type {
+  GoalBudget,
   GoalRunStatus,
   TriggerActionWire,
   TriggerDetailWire,
@@ -470,17 +471,19 @@ export async function listTriggerRunsVisibleTo(
 }
 
 /** `preview_trigger_schedule`: the next `count` times `schedule` fires after `now`, refused (400
- *  `invalid_params`) as `create_trigger` would refuse it. Reads only the platform's interval. */
+ *  `invalid_params`) as `create_trigger` would refuse it, and the platform's two bounds a form
+ *  shows — its shortest interval and (TR3b) a `prompt` Trigger's budget for each run. */
 export function previewTriggerSchedule(
   schedule: TriggerSchedule,
   count: number,
   now: Date,
-  minIntervalMinutes: number,
+  platform: { readonly minIntervalMinutes: number; readonly promptBudget: GoalBudget },
 ): TriggerSchedulePreviewWire {
-  assertScheduleAllowed(schedule, now, minIntervalMinutes);
+  assertScheduleAllowed(schedule, now, platform.minIntervalMinutes);
   return {
     nextRunsAt: nextRunTimes(schedule, now, count).map((at) => at.toISOString()),
-    minIntervalMinutes,
+    minIntervalMinutes: platform.minIntervalMinutes,
+    promptBudget: { ...platform.promptBudget },
   };
 }
 

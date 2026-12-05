@@ -11,7 +11,7 @@ import {
 import {
   WORKER_CEILING_CAPABILITIES,
   entryScope,
-  isExecuteClassCapability,
+  isReadOnlyRunCapability,
 } from '../../governance/capability/index.js';
 import { hasActiveSealHold } from '../eval-seal/index.js';
 import { entryGatekeeperIds, readExecuteAccess } from '../gates/execute-access.js';
@@ -371,7 +371,9 @@ export interface StepAuthority {
  *
  * C-006 TR3 (I-T3): a read-only run's step (`readOnly`, the goal's `read_only`) gets a Handle that
  * only observes — no execute-class capability (`isExecuteClassCapability`: `request_action`, a
- * gate's execute projection), whatever its definition or WorkerSpec declares, and no gate in
+ * gate's execute projection) and, legacy 1032, no proposal (`propose_*`: nothing an unattended run
+ * does waits on a person's review later) — `isReadOnlyRunCapability`, whatever its definition or
+ * WorkerSpec declares — and no gate in
  * `resources.gatekeeper`, which is execute authority (`handle-mint.ts`: a child it invokes could
  * otherwise be handed `request_action` for those gates). An action it asks for is refused at the
  * Handle, never queued for approval. Observing needs neither (`observe_operation`, worker
@@ -417,7 +419,7 @@ export async function resolveStepAuthority(
     content.capabilities ??
     defaultWorkerCapabilities(WORKER_CEILING_CAPABILITIES);
   const declaredCapabilities = options.readOnly
-    ? declared.filter((name) => !isExecuteClassCapability(name))
+    ? declared.filter(isReadOnlyRunCapability)
     : declared;
   const declaredGates = options.readOnly ? [] : (spec?.gates ?? content.gates ?? []);
 

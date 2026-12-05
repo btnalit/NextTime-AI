@@ -38,6 +38,7 @@ import { readPlatformSettings } from '../platform/index.js';
 import { requesterStartAuthority, resolveQuotas } from '../task/index.js';
 import { getPublishedProcedure } from '../worker/index.js';
 import { TriggerError, triggerNotFound } from './errors.js';
+import { type ReadOnlyWorkerRef, isReadOnlyWorkerNow, promptPlan } from './read-only-worker.js';
 import { nextRunTimes } from './schedule.js';
 import {
   type TriggerActor,
@@ -77,7 +78,8 @@ import { readTriggerRunWire, toWireTrigger } from './views.js';
  * or more than {@link CATCH_UP_GRACE_MS} past it) — otherwise `schedule`. The run goes through the
  * checks of §5.8 in order ({@link attemptRun}): its creator still eligible (enabled, a role that
  * starts Workers, builder or above for a `procedure` action), the pinned Procedure version still
- * published, the previous run's goal ended (I-T5), the workspace's daily cost cap set (I-T8) and
+ * published — for a `prompt` action (TR3b), the pinned Worker still one of the workspace's
+ * read-only Workers (`read-only-worker.ts`) — the previous run's goal ended (I-T5), the workspace's daily cost cap set (I-T8) and
  * not spent today, the creator's agents not paused by an evaluation seal. The first that does not
  * pass records the run skipped with its reason; past them all the GoalRun is created and confirmed
  * at once, the Trigger's revision standing for the confirmation (I-T4) — refused (the plan no
@@ -97,8 +99,9 @@ import { readTriggerRunWire, toWireTrigger } from './views.js';
  * 0). At the Trigger's `pauseAfterFailures` a scheduled run that failed to
  * start, or the end of a scheduled run's goal that failed ({@link settleTriggerGoal}), pauses it
  * `consecutive_failures`; a run skipped because its creator lost the right to run it pauses it
- * `owner_authority_lost`, and one whose Procedure version is no longer published
- * `procedure_unpublished` — both would be skipped at every time after. A platform pause names no
+ * `owner_authority_lost`, and one whose Procedure version is no longer published (or whose pinned
+ * read-only Worker no longer is one) `procedure_unpublished` — both would be skipped at every time
+ * after. A platform pause names no
  * one (`paused_by` null): its creator resumes it.
  *
  * **Notifications** (linkage 0005) are the creator's, through a `TriggerUpdated` domain event
@@ -298,24 +301,38 @@ async function attemptRun(
   const authority = await requesterStartAuthority(client, workspaceId, creator);
   if ('refusal' in authority) return skipped('owner_ineligible');
   const { action } = revision;
-  if (action.kind !== 'procedure') {
-    // TR3b carries a `prompt` action; none can be made before it (TR2 answers 501).
-    console.warn(
-      JSON.stringify({
-        event: 'trigger.run_prompt_action',
-        workspaceId,
-        triggerId: trigger.id,
-        triggerRunId,
-      }),
-    );
-    return { outcome: 'failed', failure: 'internal_error' };
+  // What the goal is made from: the pinned Procedure version, or — a `prompt` action (TR3b) — the
+  // pinned read-only Worker handed the sentence (`promptPlan`). Either one not there to run any
+  // more is `target_unpublished`, and the Trigger is paused (`procedure_unpublished`).
+  let made: { readonly fromProcedure: GoalFromProcedure } | { readonly plan: unknown };
+  if (action.kind === 'prompt') {
+    // A member or above makes one (`requesterStartAuthority` above: a role that starts Workers).
+    const worker: ReadOnlyWorkerRef | null =
+      action.workerDefinitionId !== null && action.workerVersion !== null
+        ? { definitionId: action.workerDefinitionId, version: action.workerVersion }
+        : null;
+    if (worker === null || !(await isReadOnlyWorkerNow(client, workspaceId, creator, worker))) {
+      return skipped('target_unpublished');
+    }
+    made = { plan: promptPlan(action.text, worker) };
+  } else {
+    if (!roleSatisfiesMinRole(authority.role, 'builder')) return skipped('owner_ineligible');
+    const published = await getPublishedProcedure(client, workspaceId, {
+      procedureId: action.procedureId,
+      version: action.version,
+    });
+    if (!published) return skipped('target_unpublished');
+    made = {
+      fromProcedure: {
+        procedureId: action.procedureId,
+        version: action.version,
+        // Stored as given, once checked as plain JSON (`GoalFromProcedureSchema`).
+        ...(action.parameters !== null
+          ? { parameters: { ...action.parameters } as GoalFromProcedure['parameters'] }
+          : {}),
+      },
+    };
   }
-  if (!roleSatisfiesMinRole(authority.role, 'builder')) return skipped('owner_ineligible');
-  const published = await getPublishedProcedure(client, workspaceId, {
-    procedureId: action.procedureId,
-    version: action.version,
-  });
-  if (!published) return skipped('target_unpublished');
   if (await goalStillGoing(client, workspaceId, trigger.id)) return skipped('overlap');
   const quotas = await resolveQuotas(client, workspaceId);
   if (quotas.dailyCostBudgetUsd === null) return skipped('daily_cap_unset');
@@ -324,14 +341,6 @@ async function attemptRun(
   }
   if (await hasActiveSealHold(client, workspaceId, creator)) return skipped('agents_paused');
 
-  const fromProcedure: GoalFromProcedure = {
-    procedureId: action.procedureId,
-    version: action.version,
-    // Stored as given, once checked as plain JSON (`GoalFromProcedureSchema`).
-    ...(action.parameters !== null
-      ? { parameters: { ...action.parameters } as GoalFromProcedure['parameters'] }
-      : {}),
-  };
   const catalog = deps.modelCatalog ? { modelCatalog: deps.modelCatalog } : {};
   await client.query('SAVEPOINT trigger_run_goal');
   try {
@@ -339,7 +348,7 @@ async function attemptRun(
       requesterId: creator,
       proposedBy: creator,
       statement: revision.name,
-      fromProcedure,
+      ...made,
       budget: revision.budget,
       fromTrigger: { triggerId: trigger.id, triggerRunId, readOnly: revision.readOnly },
       ...catalog,

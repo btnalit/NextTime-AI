@@ -7,6 +7,7 @@ import {
   type PrincipalKind,
   type ProcedureStep,
   type Role,
+  TRIGGER_PROMPT_BUDGET_DEFAULT,
   TriggerDetailWireSchema,
   TriggerSchedulePreviewWireSchema,
   type TriggerWire,
@@ -17,6 +18,7 @@ import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { setAgentProfile } from '../../governance/agent-profile/index.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { WS_ERROR_CODES, mapDispatchError } from '../../interfaces/ws/rpc.js';
 import { subscribeToPrincipalPushEvents } from '../chat/index.js';
@@ -313,16 +315,18 @@ describe.runIf(DATABASE_URL !== undefined)(
         triggersEnabled: keptSettings.triggersEnabled,
         triggerActiveLimitPerPerson: keptSettings.triggerActiveLimitPerPerson,
         triggerMinIntervalMinutes: keptSettings.triggerMinIntervalMinutes,
+        triggerPromptBudget: keptSettings.triggerPromptBudget,
       });
       await pool.end();
     });
 
     describe('preview_trigger_schedule', () => {
-      it('the next times a schedule fires, and the shortest interval allowed', async () => {
+      it('the next times a schedule fires, the shortest interval allowed and a prompt one’s budget', async () => {
         const preview = TriggerSchedulePreviewWireSchema.parse(
           await call('carol', 'preview_trigger_schedule', { schedule: NIGHTLY, count: 3 }),
         );
         expect(preview.minIntervalMinutes).toBe(15);
+        expect(preview.promptBudget).toEqual(TRIGGER_PROMPT_BUDGET_DEFAULT);
         expect(preview.nextRunsAt).toHaveLength(3);
         for (const at of preview.nextRunsAt) expect(at).toMatch(/T03:00:00\.000Z$/);
       });
@@ -392,7 +396,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(made.action).toMatchObject({ version: procedure.version });
       });
 
-      it('refuses in order — credentials, a prompt action, the role, the switch, the schedule, the Procedure, the daily cap, the limit — writing nothing', async () => {
+      it('refuses in order — credentials, the role, the switch, the schedule, the Procedure, the daily cap, the limit — writing nothing', async () => {
         const count = await triggerCount();
         // A credential in the name, before anything else (even a prompt action).
         const named = await refused('carol', 'create_trigger', {
@@ -413,14 +417,6 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         expect(params).toMatchObject({ status: 400, code: 'credentials_in_text' });
         expect(params.message).not.toContain(FAKE);
-        // A prompt action, until TR3b — before the role.
-        expect(
-          await refused('carol', 'create_trigger', {
-            name: 'Is it up?',
-            schedule: NIGHTLY,
-            action: { kind: 'prompt', text: 'Is the site up?' },
-          }),
-        ).toMatchObject({ status: 501, code: 'not_implemented' });
         // A procedure action needs builder or above.
         expect(await refused('carol', 'create_trigger', definition())).toMatchObject({
           status: 403,
@@ -484,6 +480,203 @@ describe.runIf(DATABASE_URL !== undefined)(
           await setPlatform({ triggerActiveLimitPerPerson: 100 });
         }
         expect(await triggerCount()).toBe(count);
+      });
+    });
+
+    describe('a prompt action — a sentence for the read-only Worker (C-006 TR3b)', () => {
+      const TEXT = 'Is the main site up? Say what you saw.';
+      const prompt = (fields: Record<string, unknown> = {}) => ({
+        name: 'Is the site up?',
+        schedule: NIGHTLY,
+        action: { kind: 'prompt', text: TEXT },
+        ...fields,
+      });
+      const withCeiling = async <T>(ceiling: typeof BUDGET, fn: () => Promise<T>): Promise<T> => {
+        await setPlatform({ triggerPromptBudget: ceiling });
+        try {
+          return await fn();
+        } finally {
+          await setPlatform({ triggerPromptBudget: TRIGGER_PROMPT_BUDGET_DEFAULT });
+        }
+      };
+
+      it('a member makes one: the workspace’s read-only Worker pinned, read-only, on the platform’s budget unless it names a lower one', async () => {
+        await setPlatform({ triggerPromptBudget: TRIGGER_PROMPT_BUDGET_DEFAULT });
+        const made = await trigger('carol', 'create_trigger', prompt());
+        expect(made).toMatchObject({
+          status: 'active',
+          readOnly: true,
+          budget: TRIGGER_PROMPT_BUDGET_DEFAULT,
+          action: {
+            kind: 'prompt',
+            text: TEXT,
+            workerDefinitionId: worker.definitionId,
+            workerVersion: worker.version,
+          },
+        });
+        expect((await changes(made.id)).map((row) => row.action)).toEqual(['trigger.create']);
+        const lower = await trigger(
+          'carol',
+          'create_trigger',
+          prompt({ budget: { ...TRIGGER_PROMPT_BUDGET_DEFAULT, maxTokens: 1000 } }),
+        );
+        expect(lower.budget).toEqual({ ...TRIGGER_PROMPT_BUDGET_DEFAULT, maxTokens: 1000 });
+      });
+
+      it('refuses a budget above the platform’s ceiling field by field, a credential in the sentence, and readOnly false — writing nothing', async () => {
+        const count = await triggerCount();
+        const over = await refused(
+          'carol',
+          'create_trigger',
+          prompt({
+            budget: { ...TRIGGER_PROMPT_BUDGET_DEFAULT, maxTokens: 10_000_000, maxRevisions: 1 },
+          }),
+        );
+        expect(over).toMatchObject({ status: 400, code: 'invalid_params' });
+        expect((over.details as { problems: string[] }).problems).toEqual([
+          expect.stringMatching(/^budget\.maxTokens: at most 200000 /),
+          expect.stringMatching(/^budget\.maxRevisions: at most 0 /),
+        ]);
+        const secret = await refused('carol', 'create_trigger', {
+          ...prompt(),
+          action: { kind: 'prompt', text: `Check with Bearer ${FAKE}` },
+        });
+        expect(secret).toMatchObject({ status: 400, code: 'credentials_in_text' });
+        expect(secret.message).not.toContain(FAKE);
+        expect(await refused('carol', 'create_trigger', prompt({ readOnly: false }))).toMatchObject(
+          { status: 400, code: 'invalid_params' },
+        );
+        expect(await triggerCount()).toBe(count);
+      });
+
+      it('409 no_read_only_worker when the workspace has none for its creator (their AgentProfile excludes the only one)', async () => {
+        const dave = randomUUID();
+        await admin(async (client) => {
+          await client.query(
+            `insert into principals (workspace_id, id, kind, role, display_name)
+             values ($1, $2, 'human', 'member', 'dave')`,
+            [workspaceId, dave],
+          );
+          await setAgentProfile(client, workspaceId, dave, ids.owner, {
+            excludedWorkerDefinitions: [worker.definitionId],
+          });
+        });
+        const count = await triggerCount();
+        const none = await refusal(
+          dispatchCapability(
+            { pool },
+            humanCaller(workspaceId, dave, 'member'),
+            'create_trigger',
+            prompt(),
+          ),
+        );
+        expect(none).toMatchObject({ status: 409, code: 'no_read_only_worker' });
+        expect(await triggerCount()).toBe(count);
+      });
+
+      it('a revision keeps the pin, takes the platform’s budget when it turns a Procedure into a sentence, and holds a lowered ceiling; resume holds it too', async () => {
+        const made = await create('alice');
+        const turned = await trigger('alice', 'update_trigger', {
+          triggerId: made.id,
+          revision: 1,
+          action: { kind: 'prompt', text: TEXT },
+        });
+        expect(turned).toMatchObject({
+          revision: 2,
+          readOnly: true,
+          budget: TRIGGER_PROMPT_BUDGET_DEFAULT,
+          action: { kind: 'prompt', workerDefinitionId: worker.definitionId },
+        });
+        expect(
+          await refused('alice', 'update_trigger', {
+            triggerId: made.id,
+            revision: 2,
+            readOnly: false,
+          }),
+        ).toMatchObject({ status: 400, code: 'invalid_params' });
+        // Back to a Procedure: it names its budget in the same call.
+        expect(
+          await refused('alice', 'update_trigger', {
+            triggerId: made.id,
+            revision: 2,
+            action: { kind: 'procedure', ...procedure, parameters: { site: 'main' } },
+          }),
+        ).toMatchObject({ status: 400, code: 'invalid_params' });
+
+        await call('alice', 'pause_trigger', { triggerId: made.id });
+        await withCeiling({ ...TRIGGER_PROMPT_BUDGET_DEFAULT, maxTokens: 50_000 }, async () => {
+          const renamed = await refused('alice', 'update_trigger', {
+            triggerId: made.id,
+            revision: 2,
+            name: 'Renamed',
+          });
+          expect(renamed).toMatchObject({ status: 400, code: 'invalid_params' });
+          expect((renamed.details as { problems: string[] }).problems).toEqual([
+            expect.stringMatching(/^budget\.maxTokens: at most 50000 /),
+          ]);
+          expect(await refused('alice', 'resume_trigger', { triggerId: made.id })).toMatchObject({
+            status: 400,
+            code: 'invalid_params',
+          });
+          const lowered = await trigger('alice', 'update_trigger', {
+            triggerId: made.id,
+            revision: 2,
+            budget: { ...TRIGGER_PROMPT_BUDGET_DEFAULT, maxTokens: 50_000 },
+          });
+          expect(lowered).toMatchObject({ revision: 3, status: 'paused' });
+          expect(await trigger('alice', 'resume_trigger', { triggerId: made.id })).toMatchObject({
+            status: 'active',
+          });
+        });
+      });
+
+      it('resume refuses a pin that is no longer a read-only Worker for its creator — a revision pins one that is', async () => {
+        const made = await trigger('carol', 'create_trigger', prompt());
+        await call('carol', 'pause_trigger', { triggerId: made.id });
+        // Another read-only Worker in the workspace, and the pinned one excluded by carol's
+        // AgentProfile: her runs could not start on it any more.
+        const other = await withWorkspace(pool, { workspaceId, principalId: ids.owner }, (client) =>
+          proposeWorkerDefinition(client, workspaceId, ids.owner, {
+            origin: 'human',
+            kind: 'worker',
+            definition: { systemPrompt: 'You read and report.' },
+          }),
+        );
+        await withWorkspace(pool, { workspaceId, principalId: ids.owner }, (client) =>
+          publishWorkerDefinition(client, workspaceId, ids.owner, {
+            definitionId: other.id,
+            version: other.version,
+          }),
+        );
+        const exclude = (excluded: string[]) =>
+          admin((client) =>
+            setAgentProfile(client, workspaceId, ids.carol, ids.owner, {
+              excludedWorkerDefinitions: excluded,
+            }),
+          );
+        await exclude([worker.definitionId]);
+        try {
+          const stale = await refused('carol', 'resume_trigger', { triggerId: made.id });
+          expect(stale).toMatchObject({ status: 400, code: 'invalid_params' });
+          expect((stale.details as { problems: string[] }).problems[0]).toMatch(
+            /^action: the read-only Worker this scheduled task pinned .* revise the scheduled task/,
+          );
+          const revised = await trigger('carol', 'update_trigger', {
+            triggerId: made.id,
+            revision: 1,
+            name: 'Is the site up, still?',
+          });
+          expect(revised.action).toMatchObject({
+            kind: 'prompt',
+            workerDefinitionId: other.id,
+            workerVersion: other.version,
+          });
+          expect(await trigger('carol', 'resume_trigger', { triggerId: made.id })).toMatchObject({
+            status: 'active',
+          });
+        } finally {
+          await exclude([]);
+        }
       });
     });
 
@@ -614,7 +807,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
       });
 
-      it('is its creator’s alone; a prompt action is not available yet', async () => {
+      it('is its creator’s alone', async () => {
         const made = await create();
         expect(
           await refused('owner', 'update_trigger', { triggerId: made.id, revision: 1, name: 'x' }),
@@ -622,13 +815,6 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(
           await refused('bob', 'update_trigger', { triggerId: made.id, revision: 1, name: 'x' }),
         ).toMatchObject({ status: 404, code: 'not_found' });
-        expect(
-          await refused('alice', 'update_trigger', {
-            triggerId: made.id,
-            revision: 1,
-            action: { kind: 'prompt', text: 'Is it up?' },
-          }),
-        ).toMatchObject({ status: 501, code: 'not_implemented' });
       });
 
       it('refuses a credential in the new name or the new parameters first, writing no revision (review #501 on #1707)', async () => {
@@ -926,7 +1112,6 @@ describe('a refused operation on a scheduled task over WS (C-006 TR2, unit)', ()
       [new TriggerError('not_found', 'gone'), WS_ERROR_CODES.NOT_FOUND, 'gone'],
       [new TriggerError('forbidden', 'no'), WS_ERROR_CODES.FORBIDDEN, 'no'],
       [new TriggerError('invalid_params', 'bad'), WS_ERROR_CODES.INVALID_PARAMS, 'bad'],
-      [new TriggerError('not_implemented', 'later'), WS_ERROR_CODES.NOT_IMPLEMENTED, 'later'],
       [new TriggerError('illegal_transition', 'held'), WS_ERROR_CODES.ILLEGAL_TRANSITION, 'held'],
       [
         new TriggerError('active_trigger_limit', 'full', { limit: 5, active: 5 }),
@@ -937,6 +1122,11 @@ describe('a refused operation on a scheduled task over WS (C-006 TR2, unit)', ()
         new TriggerError('trigger_changed', 'moved', { revision: 2 }),
         WS_ERROR_CODES.ILLEGAL_TRANSITION,
         'trigger_changed: moved',
+      ],
+      [
+        new TriggerError('no_read_only_worker', 'none'),
+        WS_ERROR_CODES.ILLEGAL_TRANSITION,
+        'no_read_only_worker: none',
       ],
     ];
     for (const [err, code, message] of cases) {
