@@ -375,7 +375,11 @@ export interface StepAuthority {
  * `resources.gatekeeper`, which is execute authority (`handle-mint.ts`: a child it invokes could
  * otherwise be handed `request_action` for those gates). An action it asks for is refused at the
  * Handle, never queued for approval. Observing needs neither (`observe_operation`, worker
- * infrastructure, decided per call by `observeRefusal`).
+ * infrastructure, decided per call by `observeRefusal`) — so the step declares no gate at all, and
+ * the requester need not hold the ones its definition names. Both are narrowed in what the step
+ * *declares*, not in the scope computed from it: `spawn.ts` mints the Handle from
+ * `declaredCapabilities` and `declaredGates` with the same `computeChildHandleScope`, so the scope
+ * returned here (the attempt's `run_config_snapshot`) is the Handle the Worker gets.
  */
 export async function resolveStepAuthority(
   client: PoolClient,
@@ -415,7 +419,7 @@ export async function resolveStepAuthority(
   const declaredCapabilities = options.readOnly
     ? declared.filter((name) => !isExecuteClassCapability(name))
     : declared;
-  const declaredGates = spec?.gates ?? content.gates ?? [];
+  const declaredGates = options.readOnly ? [] : (spec?.gates ?? content.gates ?? []);
 
   const parent = await stepParentScope(client, workspaceId, requesterId);
   if ('refusal' in parent) return refused(parent.refusal);
@@ -448,14 +452,6 @@ export async function resolveStepAuthority(
       });
     }
     throw err;
-  }
-  if (options.readOnly) {
-    childScope = {
-      capabilities: childScope.capabilities.filter((name) => !isExecuteClassCapability(name)),
-      resources: Object.fromEntries(
-        Object.entries(childScope.resources).filter(([kind]) => kind !== 'gatekeeper'),
-      ),
-    };
   }
   return {
     kind: 'ok',

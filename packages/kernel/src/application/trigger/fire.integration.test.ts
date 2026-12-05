@@ -1296,6 +1296,20 @@ describe.runIf(DATABASE_URL !== undefined)(
           );
           if (!task) throw new Error(`goal ${goal.id} started no step attempt`);
           const handle = RunConfigSnapshotSchema.parse(task.run_config_snapshot).handle;
+          // The Handle the WorkerRun was minted with is what the snapshot records — what the Worker
+          // can actually do, not only what the attempt says it can.
+          const [minted] = await rows<{
+            scope: { capabilities: string[]; resources: Record<string, string[]> };
+          }>(
+            `select h.scope from worker_runs w
+               join capability_handles h
+                 on h.workspace_id = w.workspace_id and h.session_id = w.session_id
+              where w.workspace_id = $1 and w.task_id = $2`,
+            [workspaceId, task.id],
+          );
+          if (!minted) throw new Error(`step attempt ${task.id} minted no Handle`);
+          expect([...minted.scope.capabilities].sort()).toEqual([...handle.capabilities].sort());
+          expect(minted.scope.resources.gatekeeper ?? []).toEqual(handle.gatekeepers ?? []);
           return { handle, taskId: task.id, stepRunId: task.step_run_id };
         };
 
@@ -1328,6 +1342,59 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(observes.capabilities).toContain('observe_operation');
         expect(observes.capabilities).not.toContain('request_action');
         expect(observes.gatekeepers ?? []).toEqual([]);
+      });
+
+      it('a read-only run’s step declares no gate, so it starts though its requester holds none of the gates its Worker names', async () => {
+        const ungranted = await admin(async (client) => {
+          const activity = await startActivity(client, workspaceId, {
+            kind: 'test.connection',
+            principalId: ids.owner,
+          });
+          return (
+            await registerGatekeeper(client, workspaceId, {
+              name: `tr3-ungranted-${randomUUID().slice(0, 8)}`,
+              transportKind: 'http',
+              target: 'example-system',
+              endpoint: 'http://127.0.0.1:9',
+              connectionSecretSalt: 'tr3-salt',
+              activityId: activity.id,
+              registeredBy: { id: ids.owner, kind: 'human' },
+            })
+          ).gatekeeperId;
+        });
+        const worker = await publishWorker({
+          systemPrompt: 'You check a site.',
+          gates: [ungranted],
+        });
+        const made = await create({
+          action: {
+            kind: 'procedure',
+            ...(await publishedProcedure(worker)),
+            parameters: { site: 'main' },
+          },
+          readOnly: true,
+        });
+        await fire(made, firstTime(made));
+        const goalRunId = (await lastRunOf(made.id)).goal_run_id;
+        if (goalRunId === null) throw new Error(`scheduled task ${made.id} started no goal`);
+        await advanceGoalRun(
+          {
+            pool,
+            taskRuntime: { pool, privateKey, supervisorClient: supervisor },
+            options: { retryBackoffMs: () => 0 },
+          },
+          { workspaceId, goalRunId, requesterId: ids.alice },
+        );
+        const [task] = await rows<{ run_config_snapshot: unknown }>(
+          `select t.run_config_snapshot from tasks t
+             join step_runs s on s.workspace_id = t.workspace_id and s.id = t.step_run_id
+            where t.workspace_id = $1 and s.goal_run_id = $2 and t.step_attempt is not null`,
+          [workspaceId, goalRunId],
+        );
+        if (!task) throw new Error(`goal ${goalRunId} started no step attempt`);
+        expect(
+          RunConfigSnapshotSchema.parse(task.run_config_snapshot).handle.gatekeepers ?? [],
+        ).toEqual([]);
       });
     });
 
