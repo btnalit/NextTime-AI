@@ -165,6 +165,7 @@ $$;
 -- Guard: created `processing` while being screened; moves along an edge only.
 --   * Never changes: which Chat, who uploaded it, its name, category, media type, size, content
 --     and when it was created.
+--   * Changed by its uploader; anyone else only removes it while it is ready.
 --   * Final once rejected, failed, removed or expired: nothing changes but `updated_at`.
 --   * While processing, the stage only moves forward (screening → parsing).
 --   * What reading it found is written once, by the move to `ready`, and kept.
@@ -196,6 +197,17 @@ begin
      or new.fingerprint is distinct from old.fingerprint
      or new.created_at is distinct from old.created_at then
     raise exception 'attachments: attachment % keeps its Chat, uploader, file and creation time',
+      old.id;
+  end if;
+  -- Only its uploader moves it (sending it, the platform's processing and the retention sweep all
+  -- run as them); anyone else — a workspace owner, as the change policy lets them — only removes a
+  -- ready one, as themselves, and changes nothing else with it. A path with no principal is the
+  -- kernel's own login outside RLS (the application role without one passes no change policy).
+  if app_principal() is not null and app_principal() <> old.uploaded_by
+     and not (old.status = 'ready' and new.status = 'removed'
+              and new.removed_by is not distinct from app_principal()
+              and new.message_id is not distinct from old.message_id) then
+    raise exception 'attachments: only its uploader changes attachment %; anyone else only removes it',
       old.id;
   end if;
   if old.status in ('rejected', 'failed', 'removed', 'expired') then

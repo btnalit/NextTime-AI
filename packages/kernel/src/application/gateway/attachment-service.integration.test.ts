@@ -188,15 +188,25 @@ describe.runIf(DATABASE_URL !== undefined)(
       return err as AttachmentUploadError;
     };
 
-    /** Reading a file and so making it ready is AT2's: here it is done as the platform will. */
-    const makeReady = (attachmentId: string) =>
-      admin((client) =>
-        client.query(
-          `update attachments set status = 'ready', stage = null, summary = $3
-            where workspace_id = $1 and id = $2`,
-          [workspaceId, attachmentId, SUMMARY],
-        ),
+    /** Reading a file and so making it ready is AT2's: here it is done as the platform will —
+     *  as its uploader, the only one who moves it out of processing. */
+    const makeReady = async (attachmentId: string) => {
+      const [row] = await rows<{ uploaded_by: string }>(
+        'select uploaded_by from attachments where workspace_id = $1 and id = $2',
+        [workspaceId, attachmentId],
       );
+      await withWorkspace(
+        pool,
+        { workspaceId, principalId: row?.uploaded_by as string },
+        (client) =>
+          client.query(
+            `update attachments set status = 'ready', stage = null, summary = $3
+              where workspace_id = $1 and id = $2`,
+            [workspaceId, attachmentId, SUMMARY],
+          ),
+        { skipRoleSwitch: true },
+      );
+    };
     async function readyAttachment(
       who: keyof typeof ids,
       chatId: string,

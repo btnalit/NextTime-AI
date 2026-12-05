@@ -345,6 +345,42 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
+    // #1731 (credentials seat, P1): the file name travels in the query, which Fastify logs before
+    // anything checks it — a name refused as a credential must not be kept by the log either
+    // (index.test.ts covers the request no one is signed in for, and the 404).
+    it('a file name refused as a credential stays out of the access log', async () => {
+      const secret = 'zqxjwvkpmbtrhd';
+      const lines: string[] = [];
+      const logged = createServer(
+        {
+          pool,
+          loadHandlePublicKey: async () => publicKey,
+          loadHandlePrivateKey: async () => privateKey,
+        },
+        { logger: { level: 'info', stream: { write: (line: string) => lines.push(line) } } },
+      );
+      try {
+        const chatId = await newChatOf(alice.apiKey);
+        const response = await logged.inject({
+          method: 'POST',
+          url: uploadUrl(chatId, `password=${secret}.txt`),
+          headers: { ...bearer(alice.apiKey), 'content-type': 'application/octet-stream' },
+          payload: 'x',
+        });
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toMatchObject({ error: { code: 'credentials_in_text' } });
+        const incoming = lines
+          .map((line) => JSON.parse(line) as { msg?: string; req?: { url?: string } })
+          .filter((entry) => entry.msg === 'incoming request');
+        expect(incoming.map((entry) => entry.req?.url)).toEqual([
+          '/api/attachments?chatId=REDACTED&filename=REDACTED',
+        ]);
+        expect(lines.join('')).not.toContain(secret);
+      } finally {
+        await logged.close();
+      }
+    });
+
     describe('GET /api/attachments/:id/content', () => {
       it('the original to its uploader, as a download the browser neither sniffs nor renders', async () => {
         const chatId = await newChatOf(alice.apiKey);

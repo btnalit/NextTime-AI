@@ -148,7 +148,7 @@ const PURGE_COUNT_LABELS = {
   // C-005 AT1 (migrations/core/0067): the files people put into their Chats — each file, the
   // bytes it holds (one row per distinct content of an uploader) and the text read from it.
   attachmentContents: { zh: '对话附件的内容', en: 'Attachment contents' },
-  attachmentSegments: { zh: '从对话附件读出的文本', en: 'Text read from attachments' },
+  attachmentSegments: { zh: '从对话附件读出的文本段', en: 'Text segments read from attachments' },
   attachments: { zh: '对话附件', en: 'Chat attachments' },
   capabilityGrants: { zh: '授权', en: 'Grants' },
   // S11 P1 (migrations/governance/0025): what each module install / upgrade changed — the names

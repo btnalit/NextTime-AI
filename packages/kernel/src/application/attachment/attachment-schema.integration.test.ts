@@ -297,6 +297,57 @@ describe.runIf(DATABASE_URL !== undefined)(
         ).rejects.toThrow(/is removed and final/);
       });
 
+      // #1731 (credentials seat): the change policy lets a workspace owner update a member's
+      // attachment — for removing it. The guard keeps it to that: a ready one, removed as
+      // themselves, nothing else changed with it; leaving processing (I-AT5) stays the uploader's.
+      it('anyone but its uploader only removes it while it is ready, as themselves, and changes nothing else', async () => {
+        const chatId = await chatOf(ids.alice);
+        const processing = await attachment(ids.alice, chatId, { status: 'processing' });
+        for (const set of [
+          `status = 'ready', stage = null, summary = '${JSON.stringify(SUMMARY)}'`,
+          "stage = 'parsing'",
+          "status = 'rejected', stage = null, error_code = 'encrypted'",
+        ]) {
+          await expect(
+            sqlAs(ids.owner, `update attachments set ${set} where workspace_id = $1 and id = $2`, [
+              workspaceId,
+              processing.id,
+            ]),
+            set,
+          ).rejects.toThrow(/only its uploader changes attachment/);
+        }
+        const ready = await attachment(ids.alice, chatId);
+        for (const set of [
+          // As someone else.
+          `status = 'removed', removed_at = now(), removed_by = '${ids.alice}'`,
+          // With a message carrying it.
+          `status = 'removed', removed_at = now(), removed_by = '${ids.owner}', message_id = '${randomUUID()}'`,
+          "status = 'expired', removed_at = now()",
+        ]) {
+          await expect(
+            sqlAs(ids.owner, `update attachments set ${set} where workspace_id = $1 and id = $2`, [
+              workspaceId,
+              ready.id,
+            ]),
+            set,
+          ).rejects.toThrow(/only its uploader changes attachment/);
+        }
+        const removed = await sqlAs(
+          ids.owner,
+          `update attachments set status = 'removed', removed_at = now(), removed_by = $3
+            where workspace_id = $1 and id = $2 returning status, removed_by`,
+          [workspaceId, ready.id, ids.owner],
+        );
+        expect(removed.rows).toEqual([{ status: 'removed', removed_by: ids.owner }]);
+        // Its uploader still moves it along every edge (the processing runs as them).
+        await sqlAs(
+          ids.alice,
+          `update attachments set status = 'ready', stage = null, summary = $3
+            where workspace_id = $1 and id = $2`,
+          [workspaceId, processing.id, SUMMARY],
+        );
+      });
+
       it('keeps its creation time to whole milliseconds', async () => {
         const chatId = await chatOf(ids.alice);
         await expect(
@@ -534,6 +585,32 @@ describe.runIf(DATABASE_URL !== undefined)(
           [workspaceId, second.id],
         );
         expect(await contentRows(ids.alice, first.fingerprint)).toBe(0);
+      });
+
+      it('a sibling still being checked holds the content too: removing the ready one keeps it for that one', async () => {
+        // The same file, ready in one chat and still being checked in another (AT2 makes the
+        // second ready later — and then it needs its bytes).
+        const readyOne = await attachment(ids.alice, await chatOf(ids.alice), { text: 'checked' });
+        const checking = await attachment(ids.alice, await chatOf(ids.alice), {
+          text: 'checked',
+          status: 'processing',
+        });
+        expect(checking.fingerprint).toBe(readyOne.fingerprint);
+        await sqlAs(
+          ids.alice,
+          `update attachments set status = 'removed', removed_at = now(), removed_by = uploaded_by
+            where workspace_id = $1 and id = $2`,
+          [workspaceId, readyOne.id],
+        );
+        expect(await contentRows(ids.alice, readyOne.fingerprint)).toBe(1);
+        // Refused once checked, it lets go of the content.
+        await sqlAs(
+          ids.alice,
+          `update attachments set status = 'rejected', stage = null, error_code = 'encrypted'
+            where workspace_id = $1 and id = $2`,
+          [workspaceId, checking.id],
+        );
+        expect(await contentRows(ids.alice, readyOne.fingerprint)).toBe(0);
       });
 
       it("one person's copy of the same content is not another's: each is released on its own", async () => {

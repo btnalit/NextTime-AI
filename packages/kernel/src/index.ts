@@ -8,7 +8,7 @@ import {
   internalAuthorizationHeader,
   resolveCorrelationId,
 } from '@nexttime/shared';
-import Fastify, { type FastifyInstance, type FastifyServerOptions, LogController } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { CryptoKey } from 'jose';
 import type { Pool } from 'pg';
 import { createPool, logIdleClientErrorToStderr, withWorkspace } from './adapters/db/pool.js';
@@ -110,6 +110,7 @@ import {
 import type { HandleKeyPair } from './governance/capability/index.js';
 import { loadHandleKeyPair } from './governance/capability/index.js';
 import { SYSTEM_ACTOR_PLACEHOLDER } from './governance/gatekeepers/index.js';
+import { AccessLogController, accessLogOptions } from './interfaces/http/access-log.js';
 import type { CapabilityRouteDeps } from './interfaces/http/index.js';
 import {
   type ExplorerRouteDeps,
@@ -203,10 +204,14 @@ export function createServer(
   // Legacy 241: no custom `application/json` parser. Fastify's default refuses a malformed body
   // with the fixed FST_ERR_CTP_INVALID_JSON_BODY message and drops V8's own, which quotes a slice
   // of the input into the 4xx reply and log line (index.test.ts pins it).
+  //
+  // The access log keeps a URL's path and its query parameters' names, never their values
+  // (interfaces/http/access-log.ts): the kernel's log is readable from inside the platform, and a
+  // query carries free text — an upload's file name among it — before anything has checked it.
   const app = Fastify({
-    logger: options.logger ?? false,
+    logger: accessLogOptions(options.logger ?? false),
     genReqId: (req) => resolveCorrelationId(req.headers[CORRELATION_ID_HEADER]),
-    logController: new LogController({ requestIdLogLabel: 'correlationId' }),
+    logController: new AccessLogController({ requestIdLogLabel: 'correlationId' }),
   });
   // Echoed on every response so a caller (console, script, operator) can quote it.
   app.addHook('onRequest', (request, reply, done) => {
