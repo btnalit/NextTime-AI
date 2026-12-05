@@ -9,6 +9,7 @@ import {
   scheduleProblemText,
   scheduleText,
   triggerOperations,
+  triggerPauseText,
   zonedWallTimeToInstant,
 } from './triggers.js';
 
@@ -202,5 +203,56 @@ describe('scheduleProblemText', () => {
     expect(isScheduleProblem('schedule: no time left to run')).toBe(true);
     expect(isScheduleProblem('action.parameters.region: x')).toBe(false);
     expect(isScheduleProblem('scheduler: x')).toBe(false);
+  });
+});
+
+describe('triggerPauseText (#1718 UX P3-3)', () => {
+  const names = (id: string) => (id === OWNER ? '王五' : id === CREATOR ? 'Alice' : null);
+  const paused = (over: Partial<Parameters<typeof triggerPauseText>[0]>) =>
+    ({
+      status: 'paused',
+      pauseReason: 'requested',
+      pausedBy: CREATOR,
+      pausedByAuthority: 'creator',
+      ...over,
+    }) as const;
+
+  it('names who paused it: the reader as 你, someone else by name, an owner’s pause of someone else’s as a hold', () => {
+    expect(triggerPauseText(paused({}), CREATOR, names, zh)).toBe('你暂停了它');
+    expect(triggerPauseText(paused({}), OWNER, names, zh)).toBe('Alice 暂停了它');
+    const held = paused({ pausedBy: OWNER, pausedByAuthority: 'owner' });
+    expect(triggerPauseText(held, OWNER, names, zh)).toBe('你锁定了它');
+    expect(triggerPauseText(held, CREATOR, names, zh)).toBe('工作区所有者 王五 锁定了它');
+    const latin = (id: string) => (id === OWNER ? 'Wang Wu' : null);
+    expect(triggerPauseText(held, CREATOR, latin, en)).toBe('Workspace owner Wang Wu holds it');
+  });
+
+  it('without the name it says what it can; a pause no person asked for keeps its reason; none is not paused', () => {
+    const unknown = () => null;
+    expect(triggerPauseText(paused({}), OWNER, unknown, zh)).toBe('有人手动暂停了它');
+    expect(
+      triggerPauseText(
+        paused({ pausedBy: OWNER, pausedByAuthority: 'owner' }),
+        CREATOR,
+        unknown,
+        zh,
+      ),
+    ).toBe('工作区所有者锁定了它');
+    expect(
+      triggerPauseText(
+        paused({ pauseReason: 'consecutive_failures', pausedBy: null }),
+        OWNER,
+        names,
+        zh,
+      ),
+    ).toBe('连续失败到了上限，平台暂停了它');
+    expect(
+      triggerPauseText(
+        paused({ status: 'active', pauseReason: null, pausedBy: null }),
+        OWNER,
+        names,
+        zh,
+      ),
+    ).toBeNull();
   });
 });

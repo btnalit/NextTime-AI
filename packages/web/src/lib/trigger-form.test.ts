@@ -7,11 +7,13 @@ import {
   parametersTemplate,
   parsedParameters,
   procedureChoices,
+  procedureNoPlanLabel,
   procedureParameterFields,
   readTriggerForm,
   sameSchedule,
   triggerChange,
   triggerFormFrom,
+  triggerFormProblem,
 } from './trigger-form.js';
 
 const zh: Translate = (text) => text;
@@ -212,6 +214,34 @@ describe('Procedures the form offers', () => {
     ]);
   });
 
+  it('says which make no goal, by the kernel’s rule: an operation or approval step, or no Worker step (#1718 UX P2)', () => {
+    const worker = {
+      kind: 'worker',
+      definitionId: '00000000-0000-4000-8000-0000000000f9',
+      version: 1,
+    } as const;
+    const choices = procedureChoices([
+      procedureRow({
+        id: 'p-a',
+        name: 'A',
+        steps: [worker, { kind: 'verify', description: '看一眼' }],
+      }),
+      procedureRow({
+        id: 'p-b',
+        name: 'B',
+        steps: [worker, { kind: 'approval', description: '批' }],
+      }),
+      procedureRow({ id: 'p-c', name: 'C', steps: [{ kind: 'verify', description: '看一眼' }] }),
+    ]);
+    expect(choices.map((choice) => [choice.id, choice.noPlan])).toEqual([
+      ['p-a', null],
+      ['p-b', 'manual_step'],
+      ['p-c', 'no_worker'],
+    ]);
+    expect(procedureNoPlanLabel('manual_step', zh)).toBe('有门操作或审批步骤，不能定时运行');
+    expect(procedureNoPlanLabel('no_worker', zh)).toBe('没有 Worker 步骤，不能定时运行');
+  });
+
   it('lists the start parameters a Procedure asks for, and a template of the required ones', () => {
     const fields = procedureParameterFields({
       type: 'object',
@@ -250,5 +280,45 @@ describe('fieldOfTriggerProblem', () => {
     expect(fieldOfTriggerProblem('name: too long')).toBe('name');
     expect(fieldOfTriggerProblem('pauseAfterFailures: above 10')).toBe('pauseAfterFailures');
     expect(fieldOfTriggerProblem('something else entirely')).toBeNull();
+  });
+});
+
+describe('triggerFormProblem (#1718 UX P2)', () => {
+  it('words what making a goal of the Procedure was refused for, and keeps the kernel’s text only where it names an id', () => {
+    expect(
+      triggerFormProblem(
+        "Procedure step 2 is an operation step — a goal's plan runs Workers and checks their work, so a Procedure with an operation step makes no plan",
+        zh,
+      ),
+    ).toEqual({
+      text: '这个流程的第 2 步是门操作步骤：这种流程只能由人照着做，建不成目标，不能定时运行',
+      raw: null,
+    });
+    expect(
+      triggerFormProblem(
+        "Procedure step 1 is an approval step — a goal's plan runs Workers and checks their work, so a Procedure with an approval step makes no plan",
+        zh,
+      ).text,
+    ).toBe('这个流程的第 1 步是审批步骤：这种流程只能由人照着做，建不成目标，不能定时运行');
+    expect(
+      triggerFormProblem(
+        "the Procedure has no worker step — a goal's plan runs at least one Worker",
+        zh,
+      ),
+    ).toEqual({
+      text: '这个流程没有 Worker 步骤：目标的计划至少要运行一个 Worker，所以它不能定时运行',
+      raw: null,
+    });
+    const missing =
+      'step "step-3": WorkerDefinition 00000000-0000-4000-8000-0000000000f9@1 does not exist';
+    expect(triggerFormProblem(missing, zh)).toEqual({
+      text: '流程的步骤 step-3 要运行的 Worker 版本在这个工作区里没有：换一个流程，或先在「能力目录」里把那个 Worker 发布出来',
+      raw: missing,
+    });
+    expect(triggerFormProblem(missing, zh).text).not.toContain('0000');
+    expect(triggerFormProblem('something new', zh)).toEqual({
+      text: '这个流程现在建不成目标',
+      raw: 'something new',
+    });
   });
 });

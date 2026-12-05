@@ -108,7 +108,8 @@ export function procedureRow(overrides: Partial<ProcedureSummaryWire> = {}): Pro
     status: 'published',
     name: '巡检',
     description: '每天看一遍主机',
-    steps: [],
+    // One Worker step: it makes a goal, so a scheduled task can run it.
+    steps: [{ kind: 'worker', definitionId: '00000000-0000-4000-8000-0000000000f9', version: 1 }],
     parameters: null,
     proposedBy: OWNER,
     ...overrides,
