@@ -110,6 +110,14 @@ export const ENTRY_TOOL_CAPABILITY_NAMES = [
   'list_goal_unresolved_actions',
   // S11 GO17: the person's own earlier goals of the same kind, read before writing a plan.
   'find_goal_precedents',
+  // C-006 TR3c: work that runs again at set times is proposed as a scheduled task, which the person
+  // confirms in the console (or on the card in this conversation); the three reads answer "how is
+  // it doing" (on a Handle, only the person's own). Confirming, pausing, resuming, running and
+  // deleting one are the person's alone — human-channel or not on the entry ceiling.
+  'propose_trigger',
+  'list_triggers',
+  'get_trigger',
+  'list_trigger_runs',
 ] as const;
 
 export interface EntryModeOptions {

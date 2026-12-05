@@ -258,6 +258,23 @@ export async function getTriggerVisibleTo(
   };
 }
 
+/** One revision as `get_trigger` lists it (`null`: no such revision) — `propose_trigger`'s answer
+ *  (TR3c). No visibility check: the caller already holds the Trigger. */
+export async function readRevisionWire(
+  client: PoolClient,
+  workspaceId: string,
+  triggerId: string,
+  revision: number,
+): Promise<TriggerRevisionWire | null> {
+  const result = await client.query<TriggerRevisionDbRow & { procedure_name: string | null }>(
+    `select ${REVISION_WITH_NAME} from trigger_revisions r ${PROCEDURE_JOIN}
+      where r.workspace_id = $1 and r.trigger_id = $2 and r.revision = $3`,
+    [workspaceId, triggerId, revision],
+  );
+  const row = result.rows[0];
+  return row ? toWireRevision(mapRevisionWithName(row)) : null;
+}
+
 // Keyset cursors — the `(date_trunc('milliseconds', <time>), id)` shape, `desc`, that `list_goals`
 // uses (application/goal/views.ts), a private copy like the others. A cursor that does not parse
 // reads as "no cursor" (the first page), never a 500 — the same convention.

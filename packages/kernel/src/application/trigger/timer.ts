@@ -10,6 +10,7 @@ import {
   publishTriggerPushes,
   settleTriggerGoal,
 } from './fire.js';
+import { claimExpiredProposals, expireTriggerProposal } from './proposals.js';
 
 /**
  * application/trigger/timer (C-006 TR3; docs/console-backend-followup-design-2026-12-03.md §5.8,
@@ -27,6 +28,8 @@ import {
  *      that attempts nothing (`FireOptions.failure`): its Trigger
  *      moves on to its next time and counts it among its failures in a row, so one that throws at
  *      every time is paused at its limit rather than first in every batch, every tick.
+ *      Before them, whether or not scheduled tasks are on, the proposals past their time expire
+ *      (TR3c, `proposals.ts`), each in its own transaction, pushed the same way.
  *   2. {@link registerTriggerGoalConsumer} — the `GoalRunUpdated` consumer: a Trigger's goal that
  *      ended is read back onto its Trigger (`settleTriggerGoal`: its failures in a row, the
  *      platform's pause at the limit) and its run pushed with the goal's end. Read from the rows,
@@ -92,11 +95,28 @@ async function fireReported(
   }
 }
 
-/** Runs the Triggers due, one after another. Returns how many were read due. */
+/** TR3c: expires the proposals past their time — up to a batch a tick; a throw is reported and
+ *  the proposal found again at the next tick. */
+async function expireProposals(deps: TriggerFireDeps, options: TriggerTickOptions): Promise<void> {
+  const expired = await claimExpiredProposals(deps.pool, {
+    limit: options.limit ?? DEFAULT_TRIGGER_FIRE_BATCH,
+  });
+  for (const target of expired) {
+    try {
+      publishTriggerPushes(await expireTriggerProposal(deps.pool, target));
+    } catch (err) {
+      options.onError?.(err, target);
+    }
+  }
+}
+
+/** Runs the Triggers due, one after another, once the proposals past their time have expired.
+ *  Returns how many were read due. */
 export async function runTriggerTick(
   deps: TriggerFireDeps,
   options: TriggerTickOptions = {},
 ): Promise<number> {
+  await expireProposals(deps, options);
   const due = await claimDueTriggers(deps.pool, options);
   const at = options.now ? { now: options.now } : {};
   for (const target of due) {

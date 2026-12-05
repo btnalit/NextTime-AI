@@ -1,4 +1,5 @@
 import {
+  type Role,
   TRIGGER_LIST_DEFAULT_LIMIT,
   TRIGGER_LIST_MAX_LIMIT,
   TRIGGER_PREVIEW_DEFAULT_COUNT,
@@ -10,13 +11,19 @@ import {
   roleSatisfiesMinRole,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import { currentPrincipalId, publishPrincipalPushEvent } from '../../application/chat/index.js';
+import {
+  currentPrincipalId,
+  publishChatPushEvent,
+  publishPrincipalPushEvent,
+} from '../../application/chat/index.js';
 import { readPlatformSettings } from '../../application/platform/index.js';
 import {
   type TriggerActor,
   type TriggerChange,
   type TriggerChangeResult,
+  TriggerError,
   type TriggerViewer,
+  confirmTrigger,
   createTrigger,
   deleteTrigger,
   getTriggerVisibleTo,
@@ -24,11 +31,14 @@ import {
   listTriggersVisibleTo,
   pauseTrigger,
   previewTriggerSchedule,
+  proposeTrigger,
+  rejectTrigger,
   releaseTriggerHold,
   resumeTrigger,
   runTriggerNow,
   updateTrigger,
 } from '../../application/trigger/index.js';
+import { callingTurnId } from './calling-turn.js';
 import type {
   CapabilityHandler,
   CapabilityHandlerContext,
@@ -52,6 +62,12 @@ import { readModelCatalogIds } from './models-catalog-handler.js';
  * nothing is not pushed. TR3: a run by hand (`run_trigger_now`) is pushed the same way
  * (`trigger.run`). The AuditRecord of each call is `dispatch.ts`'s; `application/trigger`
  * writes the change's own (`trigger.<change>`).
+ *
+ * TR3c: the one change an agent makes is a proposal (`propose_trigger`), for the Handle's person
+ * with their role now — refused on the human channel, where a person creates or revises one
+ * themselves. Its card, written when it comes from a running entry Turn, is pushed to that
+ * conversation (`chat.message`) with the Trigger (`trigger.updated`) once it has committed.
+ * Confirming and turning one down are the person's, as every other change.
  */
 
 /** The caller as a viewer of Triggers (the module comment). */
@@ -265,4 +281,94 @@ export const runTriggerNowHandler: CapabilityHandler = async (client, workspaceI
       return run;
     },
   };
+};
+
+// -------------------------------------------------------------------------------------------
+// propose_trigger / confirm_trigger / reject_trigger (C-006 TR3c)
+// -------------------------------------------------------------------------------------------
+
+/** The person a Handle's agent proposes for — its `obo`, with their role as it is now. */
+async function proposer(
+  client: PoolClient,
+  workspaceId: string,
+  ctx: CapabilityHandlerContext | undefined,
+): Promise<TriggerActor> {
+  if (ctx?.principal) {
+    throw new TriggerError(
+      'forbidden',
+      "proposing a scheduled task is an entry agent's, for its person; create or revise one yourself instead",
+    );
+  }
+  const principalId = ctx?.principalId || (await currentPrincipalId(client));
+  const result = await client.query<{ role: Role }>(
+    'select role from principals where workspace_id = $1 and id = $2',
+    [workspaceId, principalId],
+  );
+  const role = result.rows[0]?.role;
+  if (!role) throw new Error(`propose_trigger: no principal ${principalId} in this workspace`);
+  return { principalId, role };
+}
+
+export const proposeTriggerHandler: CapabilityHandler = async (
+  client,
+  workspaceId,
+  params,
+  ctx,
+) => {
+  const person = await proposer(client, workspaceId, ctx);
+  const { triggerId, ...definition } = params as { triggerId?: string } & TriggerDefinitionParams;
+  const turnId = await callingTurnId(client, workspaceId, person.principalId, ctx);
+  const { result, card } = await proposeTrigger(client, workspaceId, {
+    person,
+    definition,
+    ...(triggerId !== undefined ? { triggerId } : {}),
+    ...(turnId !== undefined ? { turnId } : {}),
+    modelCatalog,
+  });
+  return {
+    result,
+    resourceType: 'trigger',
+    resourceId: result.trigger.id,
+    afterCommit: async () => {
+      if (card) {
+        publishChatPushEvent({
+          type: 'chat.message',
+          chatId: card.chatId,
+          message: {
+            id: card.message.id,
+            role: 'system',
+            text: card.content.text,
+            createdAt: card.message.createdAt.toISOString(),
+            sequence: card.message.sequence,
+            kind: card.content.kind,
+            content: card.content as unknown as Record<string, unknown>,
+          },
+        });
+      }
+      publishPrincipalPushEvent(person.principalId, {
+        type: 'trigger.updated',
+        trigger: result.trigger,
+      });
+      return result;
+    },
+  };
+};
+
+export const confirmTriggerHandler: CapabilityHandler = async (
+  client,
+  workspaceId,
+  params,
+  ctx,
+) => {
+  const { triggerId, revision } = params as { triggerId: string; revision: number };
+  const actor = triggerActor('confirm_trigger', ctx);
+  return answered(
+    await confirmTrigger(client, workspaceId, { actor, triggerId, revision, modelCatalog }),
+  );
+};
+
+export const rejectTriggerHandler: CapabilityHandler = async (client, workspaceId, params, ctx) => {
+  const { triggerId, revision } = params as { triggerId: string; revision: number };
+  const actor = triggerActor('reject_trigger', ctx);
+  return answered(await rejectTrigger(client, workspaceId, { actor, triggerId, revision }));
 };

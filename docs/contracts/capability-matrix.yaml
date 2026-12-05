@@ -141,7 +141,7 @@ capabilities:
     e2e: "waived: 657"
     repeat: idempotent  # also once the advance completed the run on that confirmation (legacy 682)
   confirm_trigger:
-    console: "none: 待前端适配 C-006（确认或拒绝入口智能体替人提议的定时任务，随 TR3c 的提议一起接上）"
+    console: "none: 待前端适配 C-006（确认或拒绝入口智能体替人提议的定时任务，TR3c 第二段的控制台接上）"
     agents: []
     repeat: idempotent  # 已确认的再发不改
   connect_gatekeeper:
@@ -377,7 +377,7 @@ capabilities:
     agents: []
   get_trigger:
     console: required
-    agents: []  # 同 list_triggers
+    agents: [entry]  # 同 list_triggers
   get_turn_tool_calls:
     console: required
     agents: []
@@ -582,10 +582,10 @@ capabilities:
     agents: []
   list_trigger_runs:
     console: required
-    agents: []  # 同 list_triggers
+    agents: [entry]  # 同 list_triggers
   list_triggers:
     console: required
-    agents: []  # 入口 agent 是否读定时任务，TR3c 接提议时一起定
+    agents: [entry]  # 入口 agent 读它代表的人自己的定时任务（Handle 只见本人的），回答「跑得怎么样」
   list_types:
     console: required
     agents: [admin]
@@ -757,7 +757,7 @@ capabilities:
     repeat: creates  # without an id; with a published family's id: "conflict: draft_pending" (repeat-call recipe)
   propose_trigger:
     console: "none: 入口 agent 替人提议定时任务；人在控制台或对话卡片上确认或拒绝（confirm_trigger / reject_trigger）"
-    agents: []  # TR3c 给入口 agent 注册成工具
+    agents: [entry]
     repeat: creates  # 新建的提议每次另起一个；对已有 Trigger 的改动在已有待定提议时 409 trigger_proposal_pending
   propose_worker_definition:
     console: required
@@ -863,7 +863,7 @@ capabilities:
     e2e: "waived: 657"
     repeat: "conflict: admin_proposal_segment_not_open"  # rejected by the first call, so the same call again finds it decided (409)
   reject_trigger:
-    console: "none: 待前端适配 C-006（确认或拒绝入口智能体替人提议的定时任务，随 TR3c 的提议一起接上）"
+    console: "none: 待前端适配 C-006（确认或拒绝入口智能体替人提议的定时任务，TR3c 第二段的控制台接上）"
     agents: []
     repeat: idempotent  # 已拒绝的再发不改
   release_eval_seal_hold:

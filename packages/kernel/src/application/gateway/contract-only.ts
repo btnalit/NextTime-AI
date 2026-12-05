@@ -13,12 +13,7 @@ import type { CapabilityName } from '@nexttime/shared';
  * list only shrinks. The repeat-call walk (repeat-call.integration.test.ts) starts exercising a
  * capability's declared `repeat` the moment it leaves this list.
  */
-export const CONTRACT_ONLY_CAPABILITIES: Readonly<Partial<Record<CapabilityName, string>>> = {
-  // C-006 scheduled tasks (TR1 contract; docs/console-backend-followup-design-2026-12-03.md §7.2).
-  propose_trigger: 'TR3c',
-  confirm_trigger: 'TR3c',
-  reject_trigger: 'TR3c',
-};
+export const CONTRACT_ONLY_CAPABILITIES: Readonly<Partial<Record<CapabilityName, string>>> = {};
 
 export function isContractOnly(name: string): boolean {
   return Object.hasOwn(CONTRACT_ONLY_CAPABILITIES, name);

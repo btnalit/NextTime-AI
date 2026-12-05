@@ -523,6 +523,19 @@ async function scheduledTask(
   return created.id;
 }
 
+/** C-006 TR3c: a new Trigger the owner's agent session proposed (`propose_trigger`) — revision 1,
+ *  waiting for the owner. */
+async function proposedTask(ctx: RecipeContext): Promise<string> {
+  await enableTriggers(ctx);
+  const proposed = (await dispatchCapability(
+    { pool: ctx.pool },
+    await callerFor(ctx.pool, await sessionHandle(ctx)),
+    'propose_trigger',
+    triggerDefinition(await triggerProcedure(ctx)),
+  )) as { trigger: { id: string } };
+  return proposed.trigger.id;
+}
+
 /** A published Procedure of one worker step, for a Trigger to run. */
 async function triggerProcedure(ctx: RecipeContext): Promise<string> {
   const worker = await workerV1(ctx, true);
@@ -2214,6 +2227,41 @@ const RECIPES: Readonly<Record<string, Readonly<Record<string, Recipe>>>> = {
       restore: restoreSetting,
     },
   },
+  // C-006 TR3c: each proposal from the owner's agent session is another proposed Trigger; the
+  // owner's confirming or turning one down again changes nothing.
+  propose_trigger: {
+    "a nightly Trigger on a published Procedure, from the owner's agent session": {
+      first: expect.objectContaining({
+        trigger: expect.objectContaining({ status: 'proposed', revision: null }),
+        proposal: expect.objectContaining({
+          revision: 1,
+          status: 'proposed',
+          author: 'entry_agent',
+        }),
+      }),
+      by: sessionHandle,
+      entity: (result) => (result as { trigger: { id: string } }).trigger.id,
+      setUp: async (ctx) => {
+        await enableTriggers(ctx);
+        return triggerDefinition(await triggerProcedure(ctx));
+      },
+      restore: restoreSetting,
+    },
+  },
+  confirm_trigger: {
+    'a new Trigger its agent proposed': {
+      first: expect.objectContaining({ status: 'active', revision: 1 }),
+      setUp: async (ctx) => ({ triggerId: await proposedTask(ctx), revision: 1 }),
+      restore: restoreSetting,
+    },
+  },
+  reject_trigger: {
+    'a new Trigger its agent proposed': {
+      first: expect.objectContaining({ status: 'discarded', revision: null }),
+      setUp: async (ctx) => ({ triggerId: await proposedTask(ctx), revision: 1 }),
+      restore: restoreSetting,
+    },
+  },
   propose_goal: {
     // The same proposal from the same session, while it is still proposed, is the run it proposed
     // (R-54) — in the console the person is the session, so a double submit is one run.
@@ -3672,6 +3720,10 @@ const RECIPES_ONLY: ReadonlySet<string> = new Set([
   'release_trigger_hold',
   'delete_trigger',
   'run_trigger_now',
+  // C-006 TR3c: a proposal needs a published Procedure, the switch on and an agent session.
+  'propose_trigger',
+  'confirm_trigger',
+  'reject_trigger',
   'assert_fact',
   'supersede_fact',
   'invalidate_fact',

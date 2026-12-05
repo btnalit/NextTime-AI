@@ -1073,6 +1073,15 @@ describe('isReadOnlyRunCapability (C-006 I-T3, legacy 1032)', () => {
     for (const name of REPORTING) expect(WORKER_INFRASTRUCTURE_CAPABILITY_NAMES).toContain(name);
   });
 
+  it('keeps every Worker infrastructure name, since the mint adds them all after the step is narrowed', () => {
+    // step-attempt narrows a read-only run's declared names; handle-mint then unions the Worker
+    // infrastructure back in, unnarrowed. A name joining that list that this allow list would drop
+    // reaches a read-only run's Handle anyway — so each one must already be one it keeps.
+    for (const name of WORKER_INFRASTRUCTURE_CAPABILITY_NAMES) {
+      expect(isReadOnlyRunCapability(name), name).toBe(true);
+    }
+  });
+
   it('drops every proposal, every execute-class name and every other write the Worker ceiling has', () => {
     // Not vacuous: the ceiling holds each kind.
     expect(dropped.filter((name) => name.startsWith('propose_')).length).toBeGreaterThan(0);
@@ -1173,6 +1182,14 @@ describe('ADMIN_AGENT_CEILING_CAPABILITIES (S11 AA1, AA3a, AA3b, AA4c, AA5a, AA5
     // An unattended run must not set up runs of its own: a goal and a scheduled task are proposed
     // by the entry agent, for its person to confirm — never by a Worker.
     for (const name of ['propose_goal', 'propose_trigger']) {
+      expect(ENTRY_CEILING_CAPABILITIES, name).toContain(name);
+      expect(WORKER_CEILING_CAPABILITIES, name).not.toContain(name);
+    }
+  });
+
+  it('lets the entry agent read its person’s scheduled tasks before it proposes one (C-006 TR3c)', () => {
+    // On a Handle each read sees only the obo's own (application/trigger views.ts).
+    for (const name of ['list_triggers', 'get_trigger', 'list_trigger_runs']) {
       expect(ENTRY_CEILING_CAPABILITIES, name).toContain(name);
       expect(WORKER_CEILING_CAPABILITIES, name).not.toContain(name);
     }

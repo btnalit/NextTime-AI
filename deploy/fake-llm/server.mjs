@@ -1233,6 +1233,11 @@ const ENTRY_ONLY_TOOLS = [
   'propose_goal',
   // S11 GO17: precedents are for whoever writes the plan of a goal; the admin agent writes none.
   'find_goal_precedents',
+  // C-006 TR3c: scheduled tasks of the person; the admin agent proposes and reads none.
+  'propose_trigger',
+  'list_triggers',
+  'get_trigger',
+  'list_trigger_runs',
 ];
 
 function offeredToolNames(tools) {

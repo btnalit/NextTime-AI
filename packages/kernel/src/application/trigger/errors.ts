@@ -16,6 +16,8 @@
  *     for the first).
  *   - `no_read_only_worker` (409, TR3b): a `prompt` action, and the workspace has no published
  *     read-only Worker to carry it (`read-only-worker.ts`) — a workspace owner installs one.
+ *   - `trigger_proposal_pending` (409, TR3c): `propose_trigger` on a Trigger that already has a
+ *     proposal waiting for its person (`proposals.ts`).
  *
  * The Procedure checks a `procedure` action goes through are `propose_goal`'s and refuse as theirs
  * do (`GoalPlanValidationError`, `TextCarriesCredentialsError`, `RedactedTextSubmittedError`).
@@ -30,7 +32,8 @@ export type TriggerErrorCode =
   | 'active_trigger_limit'
   | 'daily_cost_cap_unset'
   | 'triggers_disabled'
-  | 'no_read_only_worker';
+  | 'no_read_only_worker'
+  | 'trigger_proposal_pending';
 
 const STATUS_OF: Readonly<Record<TriggerErrorCode, 400 | 403 | 404 | 409>> = {
   not_found: 404,
@@ -42,6 +45,7 @@ const STATUS_OF: Readonly<Record<TriggerErrorCode, 400 | 403 | 404 | 409>> = {
   daily_cost_cap_unset: 409,
   triggers_disabled: 409,
   no_read_only_worker: 409,
+  trigger_proposal_pending: 409,
 };
 
 export class TriggerError extends Error {

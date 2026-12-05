@@ -17,6 +17,8 @@ import {
   GOAL_UPDATE_FIELD_WORDS,
   PROPOSE_GOAL_REFUSAL_CODES,
   PROPOSE_GOAL_SCHEMA_WORDS,
+  PROPOSE_TRIGGER_REFUSAL_CODES,
+  PROPOSE_TRIGGER_SCHEMA_WORDS,
   candidateIdentifier,
   checkAdminToolsWithinCeiling,
   checkConditionalOpsRunner,
@@ -29,6 +31,7 @@ import {
   checkPromptFile,
   checkProposeGoalDescription,
   checkProposeGoalWords,
+  checkProposeTriggerWords,
   checkReplyLanguageDirective,
   extractBacktickSpans,
   extractCandidateIdentifiers,
@@ -455,6 +458,56 @@ test('checkProposeGoalWords', async (t) => {
     assert.match(violations[0], /"dependsOn"/);
     assert.match(violations[1], /"proposed_goal_limit"/);
     assert.ok(PROPOSE_GOAL_REFUSAL_CODES.has('proposed_goal_limit'));
+  });
+});
+
+test('checkProposeTriggerWords', async (t) => {
+  const schema = {
+    type: 'object',
+    properties: {
+      triggerId: { type: 'string' },
+      name: { type: 'string' },
+      schedule: {
+        anyOf: [
+          { properties: { kind: { const: 'cron' }, expression: {}, timezone: {} } },
+          { properties: { kind: { const: 'once' }, at: {}, timezone: {} } },
+        ],
+      },
+      action: {
+        anyOf: [
+          { properties: { kind: { const: 'procedure' }, procedureId: {}, parameters: {} } },
+          { properties: { kind: { const: 'prompt' }, text: {} } },
+        ],
+      },
+      readOnly: {},
+      budget: {},
+    },
+  };
+  const description =
+    'refused: invalid_params, credentials_in_text, trigger_proposal_pending, triggers_disabled, no_read_only_worker';
+
+  await t.test('no violations when every word and code is there', () => {
+    for (const word of PROPOSE_TRIGGER_SCHEMA_WORDS) {
+      assert.ok(jsonSchemaWords(schema).has(word), word);
+    }
+    assert.deepEqual(
+      checkProposeTriggerWords('fixture.yaml', jsonSchemaWords(schema), description),
+      [],
+    );
+  });
+
+  await t.test('catches a renamed kind and a code the description no longer names', () => {
+    const renamed = structuredClone(schema);
+    renamed.properties.action.anyOf[1].properties.kind = { const: 'sentence' };
+    const violations = checkProposeTriggerWords(
+      'fixture.yaml',
+      jsonSchemaWords(renamed),
+      description.replace(', trigger_proposal_pending', ''),
+    );
+    assert.equal(violations.length, 2);
+    assert.match(violations[0], /"prompt" is named as a propose_trigger field or kind/);
+    assert.match(violations[1], /"trigger_proposal_pending".*PROPOSE_TRIGGER_REFUSAL_CODES/);
+    assert.ok(PROPOSE_TRIGGER_REFUSAL_CODES.has('trigger_proposal_pending'));
   });
 });
 

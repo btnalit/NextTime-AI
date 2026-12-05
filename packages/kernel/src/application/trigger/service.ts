@@ -36,10 +36,12 @@ import {
   type TriggerDefinition,
   type TriggerRow,
   countActiveTriggers,
+  decideProposal,
   insertConfirmedRevision,
   lockTrigger,
   nextRevisionNumber,
   readRevision,
+  readWaitingProposal,
 } from './store.js';
 import { assertScheduleAllowed, toWireTrigger, triggerVisibleTo } from './views.js';
 
@@ -74,6 +76,9 @@ import { assertScheduleAllowed, toWireTrigger, triggerVisibleTo } from './views.
  * TR2 stores when a Trigger next fires (`next_run_at`); firing it — the timer, the runs, missed
  * times and overlap — is TR3's, as is the platform's own pausing. A `prompt` action is TR3b's: a
  * sentence handed to the workspace's read-only Worker as a one-step, read-only GoalRun (§5.4).
+ * An entry agent's proposals, and their person's confirming or turning one down, are TR3c's
+ * (`proposals.ts`, which checks with the helpers exported here); revising or deleting a Trigger
+ * expires the proposal waiting beside it first.
  */
 
 export interface TriggerActor {
@@ -109,7 +114,10 @@ export interface TriggerChange {
 // -------------------------------------------------------------------------------------------
 
 /** The text the call writes carries no credential and no `[redacted]` mark copied from a read. */
-function refuseCredentials(name: string | undefined, action: TriggerActionParams | undefined) {
+export function refuseCredentials(
+  name: string | undefined,
+  action: TriggerActionParams | undefined,
+): void {
   if (name !== undefined) {
     refuseRedactedText('name', name);
     refuseCredentialText('name', name);
@@ -123,7 +131,7 @@ function refuseCredentials(name: string | undefined, action: TriggerActionParams
 
 /** A `procedure` action needs the builder role or above; a `prompt` one, the member role the
  *  capabilities themselves ask for. */
-function assertRoleFor(actor: TriggerActor, action: { readonly kind: string }): void {
+export function assertRoleFor(actor: TriggerActor, action: { readonly kind: string }): void {
   if (action.kind === 'procedure' && !roleSatisfiesMinRole(actor.role, 'builder')) {
     throw new TriggerError(
       'forbidden',
@@ -152,7 +160,7 @@ export function assertTriggersEnabled(settings: PlatformSettings): void {
  * again, so a ceiling an administrator lowered holds the next change and the next resume; the runs
  * of a Trigger already active keep theirs.
  */
-function promptBudget(given: GoalBudget | undefined, ceiling: GoalBudget): GoalBudget {
+export function promptBudget(given: GoalBudget | undefined, ceiling: GoalBudget): GoalBudget {
   if (given === undefined) return { ...ceiling };
   const over = (Object.keys(ceiling) as (keyof GoalBudget)[]).filter(
     (field) => given[field] > ceiling[field],
@@ -168,8 +176,9 @@ function promptBudget(given: GoalBudget | undefined, ceiling: GoalBudget): GoalB
   return { ...given };
 }
 
-/** What a stored `prompt` action pins, or `null` (a proposed one: pinned when it is activated). */
-function promptPin(action: StoredTriggerAction): ReadOnlyWorkerRef | null {
+/** What a stored `prompt` action pins (`null`: none — a `procedure` one, or a `prompt` row with no
+ *  Worker, which goal/0021 allows and nothing writes). */
+export function promptPin(action: StoredTriggerAction): ReadOnlyWorkerRef | null {
   if (action.kind !== 'prompt' || action.workerDefinitionId === null) return null;
   if (action.workerVersion === null) return null;
   return { definitionId: action.workerDefinitionId, version: action.workerVersion };
@@ -180,7 +189,7 @@ function promptPin(action: StoredTriggerAction): ReadOnlyWorkerRef | null {
  * pins while it still is one, else as `pinReadOnlyWorker` picks (409 `no_read_only_worker`: none)
  * — and the one-step plan it and the sentence make held to everything a written plan is.
  */
-async function resolvePromptAction(
+export async function resolvePromptAction(
   client: PoolClient,
   workspaceId: string,
   requester: string,
@@ -205,7 +214,7 @@ async function resolvePromptAction(
  * one) expanded with its parameters, the plan that makes held to everything a written plan is —
  * `propose_goal`'s `fromProcedure` checks, with each problem placed under `action`.
  */
-async function resolveProcedureAction(
+export async function resolveProcedureAction(
   client: PoolClient,
   workspaceId: string,
   requester: string,
@@ -248,7 +257,41 @@ function pinnedActionParams(action: StoredTriggerAction): TriggerActionParams {
   };
 }
 
-async function assertDailyCostCap(client: PoolClient, workspaceId: string): Promise<void> {
+/**
+ * A stored revision's action checked again as if it were written now, the version it pinned kept
+ * (I-T4: what the person confirmed) — what resuming (`resume_trigger`) and confirming a proposal
+ * (`confirm_trigger`) check: a `procedure` one's pinned version still published and the plan it
+ * makes still one; a `prompt` one's budget within the platform's ceiling now (400) and its pinned
+ * Worker still a read-only one the requester may use (400, `remedy` saying what to do instead),
+ * the one-step plan it makes still one.
+ */
+export async function recheckStoredAction(
+  client: PoolClient,
+  workspaceId: string,
+  requester: string,
+  revision: Pick<TriggerDefinition, 'action' | 'budget'>,
+  settings: PlatformSettings,
+  options: TriggerWriteOptions,
+  remedy: string,
+): Promise<void> {
+  const pinned = pinnedActionParams(revision.action);
+  if (pinned.kind === 'procedure') {
+    await resolveProcedureAction(client, workspaceId, requester, pinned, options);
+    return;
+  }
+  promptBudget(revision.budget, settings.triggerPromptBudget);
+  const pin = promptPin(revision.action);
+  if (pin === null || !(await isReadOnlyWorkerNow(client, workspaceId, requester, pin))) {
+    throw new GoalPlanValidationError([
+      `action: the read-only Worker this scheduled task pinned${pin ? ` (${pin.definitionId}@${pin.version})` : ''} is not one this workspace has published now; ${remedy}`,
+    ]);
+  }
+  await validatePlan(client, workspaceId, promptPlan(pinned.text, pin), requester, {
+    ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
+  });
+}
+
+export async function assertDailyCostCap(client: PoolClient, workspaceId: string): Promise<void> {
   const quotas = await resolveQuotas(client, workspaceId);
   if (quotas.dailyCostBudgetUsd === null) {
     throw new TriggerError(
@@ -259,7 +302,7 @@ async function assertDailyCostCap(client: PoolClient, workspaceId: string): Prom
 }
 
 /** The person's activations, one at a time: the count and the activation it allows are one step. */
-async function assertBelowActiveLimit(
+export async function assertBelowActiveLimit(
   client: PoolClient,
   workspaceId: string,
   createdBy: string,
@@ -279,7 +322,7 @@ async function assertBelowActiveLimit(
   }
 }
 
-function firstRunAfter(schedule: TriggerSchedule, now: Date): Date {
+export function firstRunAfter(schedule: TriggerSchedule, now: Date): Date {
   const [next] = nextRunTimes(schedule, now, 1);
   // `assertScheduleAllowed` refused a schedule with no time left; this is its other side.
   if (!next) {
@@ -328,7 +371,7 @@ export function illegal(trigger: TriggerRow, doing: string): TriggerError {
   );
 }
 
-async function recordChange(
+export async function recordChange(
   client: PoolClient,
   workspaceId: string,
   actor: TriggerActor,
@@ -346,7 +389,27 @@ async function recordChange(
   });
 }
 
-async function answer(
+/**
+ * TR3c: the proposal waiting beside `triggerId`, if any, marked expired because its person
+ * changed the Trigger first (`because`) — its own audit row (`trigger.expire`), theirs.
+ */
+async function expireWaitingProposal(
+  client: PoolClient,
+  workspaceId: string,
+  actor: TriggerActor,
+  triggerId: string,
+  because: 'revised' | 'deleted',
+): Promise<void> {
+  const waiting = await readWaitingProposal(client, workspaceId, triggerId);
+  if (!waiting) return;
+  await decideProposal(client, workspaceId, triggerId, waiting.revision, 'expired');
+  await recordChange(client, workspaceId, actor, 'expire', triggerId, {
+    revision: waiting.revision,
+    reason: because,
+  });
+}
+
+export async function answer(
   client: PoolClient,
   workspaceId: string,
   triggerId: string,
@@ -534,6 +597,9 @@ export async function updateTrigger(
     budget,
     pauseAfterFailures: change.pauseAfterFailures ?? current.pauseAfterFailures,
   };
+  // TR3c: a proposal waiting beside it was written against the revision this replaces —
+  // confirming it now would undo this change (goal/0024 refuses the revision until it is decided).
+  await expireWaitingProposal(client, workspaceId, actor, trigger.id, 'revised');
   const revision = await nextRevisionNumber(client, workspaceId, trigger.id);
   await insertConfirmedRevision(client, workspaceId, trigger.id, revision, revised);
   // Failures in a row are counted under the revision in force (`fire.ts`'s `failureStreak`): the
@@ -676,23 +742,17 @@ export async function resumeTrigger(
   const settings = await platformSettings(client);
   assertTriggersEnabled(settings);
   assertScheduleAllowed(current.schedule, now, settings.triggerMinIntervalMinutes);
-  const pinned = pinnedActionParams(current.action);
-  if (pinned.kind === 'procedure') {
-    await resolveProcedureAction(client, workspaceId, actor.principalId, pinned, input);
-  } else {
-    promptBudget(current.budget, settings.triggerPromptBudget);
-    // The revision pins the Worker its runs had (I-T4): resuming does not choose another — a
-    // revision does (`update_trigger` pins the current one).
-    const pin = promptPin(current.action);
-    if (pin === null || !(await isReadOnlyWorkerNow(client, workspaceId, actor.principalId, pin))) {
-      throw new GoalPlanValidationError([
-        `action: the read-only Worker this scheduled task pinned${pin ? ` (${pin.definitionId}@${pin.version})` : ''} is not one this workspace has published now; revise the scheduled task to pin the current one`,
-      ]);
-    }
-    await validatePlan(client, workspaceId, promptPlan(pinned.text, pin), actor.principalId, {
-      ...(input.modelCatalog ? { modelCatalog: input.modelCatalog } : {}),
-    });
-  }
+  // The revision pins the Worker its runs had (I-T4): resuming does not choose another — a
+  // revision does (`update_trigger` pins the current one).
+  await recheckStoredAction(
+    client,
+    workspaceId,
+    actor.principalId,
+    current,
+    settings,
+    input,
+    'revise the scheduled task to pin the current one',
+  );
   await assertDailyCostCap(client, workspaceId);
   await assertBelowActiveLimit(client, workspaceId, actor.principalId, settings);
   await client.query(
@@ -730,6 +790,8 @@ export async function deleteTrigger(
       trigger.status === 'proposed' ? 'deleted (reject the proposal instead)' : 'deleted',
     );
   }
+  // TR3c: a deleted one takes no new revision; a proposal waiting beside it would wait for nothing.
+  await expireWaitingProposal(client, workspaceId, actor, trigger.id, 'deleted');
   await client.query(
     `update triggers
         set status = 'deleted', pause_reason = null, paused_by = null, paused_by_authority = null,
