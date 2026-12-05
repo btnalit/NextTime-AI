@@ -1023,6 +1023,42 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await recorded(id)).toEqual([]);
         await finish('alice', sent.turnId);
       });
+
+      it('a value today’s credential rule takes, stored before it: masked in every read and in the prompt, its lines kept', async () => {
+        // The screening refuses this value now; a text screened under an earlier rule can hold
+        // one (written into the stored segment here). Every value is fake.
+        const token = `${'gh'}p_abcdefghijklmnopqrstuvwxyz0123`;
+        const chatId = await chatOf('alice');
+        const small = await ready('alice', chatId, numbered(8), 'small.txt');
+        const large = await ready('alice', chatId, numbered(400, 30), 'large.txt');
+        const plant = (id: string, line: string) =>
+          rows(
+            `update attachment_segments set text = replace(text, $3, $4)
+              where workspace_id = $1 and attachment_id = $2`,
+            [workspaceId, id, line, `token ${token}\n`],
+          );
+        await plant(small, 'line 2\n');
+        await plant(large, `line 2${'.'.repeat(30)}\n`);
+        const masked = (text: string, at: string) => text.replace(at, 'token [redacted]\n');
+        const smallShown = masked(numbered(8), 'line 2\n');
+
+        expect(await readAs('alice', small)).toMatchObject({ text: smallShown, next: null });
+        expect(await readAs('alice', small, { kind: 'lines', from: 2, to: 3 })).toMatchObject({
+          locator: { kind: 'lines', from: 2, to: 3 },
+          text: 'token [redacted]\nline 3\n',
+          next: { kind: 'lines', from: 4, to: 5 },
+        });
+        const sent = await send('alice', chatId, [small, large]);
+        expect((await readAs(await agentOf('alice'), small)).text).toBe(smallShown);
+        const prompt = await promptFor('alice', sent.messageId, sent.turnId);
+        const nonce = nonceOf(prompt);
+        expect(prompt).not.toContain(token);
+        expect(prompt).toContain(`<<<file ${nonce} begin>>>\n${smallShown}<<<file ${nonce} end>>>`);
+        expect(prompt).toContain(
+          `<<<file ${nonce} begin>>>\n${masked(numbered(ATTACHMENT_EXCERPT_MAX_LINES, 30), `line 2${'.'.repeat(30)}\n`)}<<<file ${nonce} end>>>`,
+        );
+        await finish('alice', sent.turnId);
+      });
     });
   },
 );

@@ -1,4 +1,4 @@
-import type { AttachmentErrorWire } from '@nexttime/shared';
+import { type AttachmentErrorWire, SECRET_FIELD_MASK } from '@nexttime/shared';
 import { redactSuspectedSecrets } from '../../governance/redaction/index.js';
 import type { SealCheck } from '../eval-seal/index.js';
 import { lineOfOffset } from './text.js';
@@ -120,6 +120,42 @@ export async function screenAttachmentText(
     return { passed: false, error: { code: 'evaluation_content_withheld', location: null } };
   }
   return { passed: true };
+}
+
+/**
+ * A file's text as the platform hands it out — a `read_attachment` part, and the prompt's whole text
+ * or first lines (`reads.ts`) — under the credential rule in force now, as every other stored free
+ * text reads (`substrate/redaction/shown-text`). It was screened once, when it was processed: a rule
+ * added since may find a value in it. Each value the
+ * screening's own rule finds (`redactSuspectedSecrets`, a document's) reads `[redacted]`, so a text
+ * that passed reads as it is stored. A value is replaced, never a line break, so line numbers and
+ * a read's `next` stay those of the stored text; when the rule takes a value over several lines (a
+ * private key block), every line from the first change to the last reads `[redacted]` instead.
+ */
+export function shownAttachmentText(text: string): string {
+  const redacted = String(redactSuspectedSecrets(text).value);
+  if (redacted === text || lineBreaksIn(redacted) === lineBreaksIn(text)) return redacted;
+  const from = firstChange(text, redacted) ?? 0;
+  let kept = 0;
+  while (
+    kept < text.length - from &&
+    kept < redacted.length - from &&
+    text.charCodeAt(text.length - 1 - kept) === redacted.charCodeAt(redacted.length - 1 - kept)
+  ) {
+    kept++;
+  }
+  const masked = text
+    .slice(from, text.length - kept)
+    .split('\n')
+    .map((line) => (line === '' ? '' : SECRET_FIELD_MASK))
+    .join('\n');
+  return `${text.slice(0, from)}${masked}${text.slice(text.length - kept)}`;
+}
+
+function lineBreaksIn(text: string): number {
+  let count = 0;
+  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) count++;
+  return count;
 }
 
 /** Gives the event loop back: whatever else is waiting runs before the next part is read. */

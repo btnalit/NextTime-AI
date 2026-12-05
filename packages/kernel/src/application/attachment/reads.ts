@@ -12,7 +12,7 @@ import { loadSealCheck } from '../eval-seal/index.js';
 import { InvalidCapabilityParamsError } from '../gateway/invalid-params.js';
 import { readPlatformSettings } from '../platform/settings.js';
 import { AttachmentError } from './errors.js';
-import { yieldToEventLoop } from './screening.js';
+import { shownAttachmentText, yieldToEventLoop } from './screening.js';
 import { assertReady, visibleAttachment } from './service.js';
 import { type AttachmentRow, readAttachment, readSegmentsFrom } from './store.js';
 import { UnreadableLocatorError, lineStarts, readLines, requestedLines } from './text.js';
@@ -42,6 +42,16 @@ import { UnreadableLocatorError, lineStarts, readLines, requestedLines } from '.
  *
  * A read outside an agent's Turn — a person's own on the human channel, a client a member issued a
  * Handle to — is in its call's audit row (`dispatch.ts`) only: there is no Turn to record it on.
+ *
+ * Every part of a text handed out, a read's and the prompt's, reads masked under the credential
+ * rule in force now, its lines kept (`screening.ts` `shownAttachmentText`): the file was screened
+ * once, when it was processed, and every other stored free text reads under today's rule. A part
+ * is whole lines, so a value on one line is masked whole in any part. The one value the rule
+ * knows over several lines, a key block, is refused at processing whatever its length (a block
+ * with no end runs to the end of what is screened), so no stored text holds one; a rule for
+ * another value over several lines would have to mask a part together with its neighbouring
+ * lines. A masked part can be a few characters longer than the stored one (`[redacted]` for a
+ * shorter value); where it ends and `next` are the stored text's.
  */
 
 /** Who reads: the person on the human channel, or an agent for them (the Handle's `obo`). */
@@ -122,7 +132,8 @@ export async function readAttachmentPart(
     filename: shownFreeText(row.filename),
     category: row.category,
     locator: part.locator,
-    text: part.text,
+    // Masked under the credential rule in force now; its lines kept (`shownAttachmentText`).
+    text: shownAttachmentText(part.text),
     next: part.next,
   };
 }
@@ -294,7 +305,7 @@ export async function attachmentPromptFor(
     }
     if (whole) {
       inlined += chars;
-      parts.push(`${described}. Its whole text:`, fenced(nonce, shown.text));
+      parts.push(`${described}. Its whole text:`, fenced(nonce, shownAttachmentText(shown.text)));
       await recordPromptRead(client, workspaceId, sourceId, input.turnId, row.id, {
         kind: 'whole',
       });
@@ -307,7 +318,7 @@ export async function attachmentPromptFor(
     }
     parts.push(
       `${described}. Its first ${shown.lines} line${shown.lines === 1 ? '' : 's'}; ${readOn}`,
-      fenced(nonce, shown.text),
+      fenced(nonce, shownAttachmentText(shown.text)),
     );
     await recordPromptRead(client, workspaceId, sourceId, input.turnId, row.id, {
       kind: 'lines',

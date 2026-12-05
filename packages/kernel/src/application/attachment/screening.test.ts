@@ -6,6 +6,7 @@ import {
   CREDENTIAL_PART_OVERLAP_CHARS,
   credentialParts,
   screenAttachmentText,
+  shownAttachmentText,
 } from './screening.js';
 import { lineOfOffset, lineStarts } from './text.js';
 
@@ -166,5 +167,62 @@ describe('screenAttachmentText — evaluation content', () => {
       passed: true,
     });
     expect(await screen(`${holdout}\n`, null)).toEqual({ passed: true });
+  });
+});
+
+describe("shownAttachmentText: a file's text as it is handed out", () => {
+  const lines = (text: string) => text.split('\n').length;
+
+  it('hands out text with nothing that reads as a credential unchanged', () => {
+    const text = 'first line\n  the second, indented\n\nfourth\n';
+    expect(shownAttachmentText(text)).toBe(text);
+  });
+
+  it('masks a value the screening let through (a rule added since), on its own line', () => {
+    const text = `first\ntoken: ghp_${FAKE}\nthird\n`;
+    const shown = shownAttachmentText(text);
+    expect(shown).not.toContain(FAKE);
+    expect(shown).toBe('first\ntoken: [redacted]\nthird\n');
+    expect(lines(shown)).toBe(lines(text));
+  });
+
+  it('masks each of two values and keeps every other line', () => {
+    const text = `a\nkey ghp_${FAKE}\nb\npassword: hunter2-${FAKE}\nc\n`;
+    const shown = shownAttachmentText(text);
+    expect(shown).not.toContain(FAKE);
+    expect(shown.split('\n')).toEqual([
+      'a',
+      'key [redacted]',
+      'b',
+      'password: [redacted]',
+      'c',
+      '',
+    ]);
+  });
+
+  it('a value over several lines makes each of its lines read [redacted], so line numbers stay', () => {
+    const text = `before\n-----BEGIN PRIVATE KEY-----\n${FAKE}\n${FAKE}\n-----END PRIVATE KEY-----\nafter\n`;
+    const shown = shownAttachmentText(text);
+    expect(shown).not.toContain(FAKE);
+    expect(shown).not.toContain('PRIVATE KEY');
+    expect(lines(shown)).toBe(lines(text));
+    expect(shown.split('\n')).toEqual([
+      'before',
+      '[redacted]',
+      '[redacted]',
+      '[redacted]',
+      '[redacted]',
+      'after',
+      '',
+    ]);
+  });
+
+  it('keeps the lines around a multi-line value as they are, a value on the same line included', () => {
+    const text = `x ghp_${FAKE}\n-----BEGIN PRIVATE KEY-----\n${FAKE}\n-----END PRIVATE KEY-----\nlast`;
+    const shown = shownAttachmentText(text);
+    expect(shown).not.toContain(FAKE);
+    expect(lines(shown)).toBe(lines(text));
+    expect(shown.split('\n')[3]).toBe('[redacted]');
+    expect(shown.endsWith('\nlast')).toBe(true);
   });
 });
