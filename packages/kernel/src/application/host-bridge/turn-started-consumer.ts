@@ -48,7 +48,8 @@ export type IsTurnRunning = (event: TurnStartedEvent) => Promise<boolean>;
  *
  * This is the one place that adds the marker (packages/platform-extension/src/modes/entry.ts's
  * `TURN_ID_MARKER` — the real S1.5 runtime's `pi` extension strips it back off before the model
- * ever sees it; `FakeAgentRuntime` just echoes it as part of the prompt).
+ * ever sees it; `FakeAgentRuntime` just echoes it as part of the prompt, and a CI hook that acts on
+ * what the person wrote takes it off with `withoutTurnIdMarker`).
  *
  * Idempotency (docs/development-tasks.md S1.4: "consumers idempotent (dedupe on the outbox row
  * id)", design doc §13 "outbox 派发器崩溃 ... 消费者幂等"): a bounded, process-lifetime `Set` of
@@ -74,9 +75,20 @@ export type IsTurnRunning = (event: TurnStartedEvent) => Promise<boolean>;
 
 const MARKER_PREFIX = '<!--nexttime:turn_id=';
 const MARKER_SUFFIX = '-->\n';
+/** The marker as the entry extension reads it off (packages/platform-extension/src/modes/entry.ts's
+ *  `TURN_ID_MARKER`): only at the very start, its newline optional. */
+const LEADING_MARKER = /^<!--nexttime:turn_id=[A-Za-z0-9_-]+-->\n?/;
 
-function withTurnIdMarker(turnId: string, prompt: string): string {
+/** `prompt` as handed to the runtime: the Turn-id marker first, then the person's message. */
+export function withTurnIdMarker(turnId: string, prompt: string): string {
   return `${MARKER_PREFIX}${turnId}${MARKER_SUFFIX}${prompt}`;
+}
+
+/** What the person wrote, as the entry agent reads it: the prompt with its leading Turn-id marker
+ *  taken off the way the entry extension takes it off, and nothing else changed. A runtime stand-in
+ *  that acts on the message (the CI hooks) reads it through this. */
+export function withoutTurnIdMarker(prompt: string): string {
+  return prompt.replace(LEADING_MARKER, '');
 }
 
 /** Registers `runtime` to receive every `TurnStarted` domain event from `dispatcher`, resolving

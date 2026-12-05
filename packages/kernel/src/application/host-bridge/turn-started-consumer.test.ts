@@ -5,6 +5,8 @@ import {
   type ResolveTurnPrompt,
   type TurnStartedSource,
   registerTurnStartedConsumer,
+  withTurnIdMarker,
+  withoutTurnIdMarker,
 } from './turn-started-consumer.js';
 
 /**
@@ -219,5 +221,22 @@ describe('registerTurnStartedConsumer', () => {
 
     await dispatcher.emit('outbox-1', EVENT);
     expect(started).toHaveLength(1);
+  });
+});
+
+describe('withoutTurnIdMarker (C-006 TR3c, journey ⑳)', () => {
+  it('gives back what the person wrote from the prompt the runtime is handed', () => {
+    const turnId = '6f1c2a40-0d4e-4b8a-9c1e-2f3a4b5c6d7e';
+    for (const text of ['hello', '', 'line one\nline two', '<!--nexttime:turn_id=x-->\nquoted']) {
+      expect(withoutTurnIdMarker(withTurnIdMarker(turnId, text)), text).toBe(text);
+    }
+  });
+
+  it('takes off only a marker at the very start, as the entry extension does', () => {
+    expect(withoutTurnIdMarker('hello')).toBe('hello');
+    expect(withoutTurnIdMarker('<!--nexttime:turn_id=t1-->hello')).toBe('hello');
+    expect(withoutTurnIdMarker('see <!--nexttime:turn_id=t1-->\nhello')).toBe(
+      'see <!--nexttime:turn_id=t1-->\nhello',
+    );
   });
 });

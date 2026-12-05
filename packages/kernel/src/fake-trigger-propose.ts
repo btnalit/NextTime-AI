@@ -7,6 +7,7 @@ import {
   FAKE_TRIGGER_PROPOSE_MARKER,
   type FakeProposeOutcome,
   type StartTurnInput,
+  withoutTurnIdMarker,
 } from './application/host-bridge/index.js';
 import { entryScope, issueHandle } from './governance/capability/index.js';
 
@@ -29,8 +30,9 @@ import { entryScope, issueHandle } from './governance/capability/index.js';
  *      check, one waiting proposal, the audit row — and, because the Turn is running, the
  *      `system.trigger_proposal` card in this Turn's chat).
  *
- * What it proposes is fixed but for the sentence: a `prompt` Trigger handing the rest of the prompt
- * (the marker taken out) to the workspace's read-only Worker once a year (`0 3 1 1 *`, UTC — a
+ * What it proposes is fixed but for the sentence: a `prompt` Trigger handing the rest of what the
+ * person wrote (the Turn-id marker taken off as the entry extension takes it off, and the fake
+ * marker taken out) to the workspace's read-only Worker once a year (`0 3 1 1 *`, UTC — a
  * journey never reaches it), named with part of the Turn id so every run proposes something new.
  * Nothing here grants anything: what the Handle may do is the kernel's to decide on each call, and
  * a refusal ends the Turn `failed` with its message.
@@ -60,9 +62,10 @@ export interface FakeTriggerProposeHandlerDeps {
   readonly loadHandlePublicKey?: () => Promise<CryptoKey>;
 }
 
-/** The proposal the hook makes for `suffix` (a few characters of the Turn id) and the prompt. */
+/** The proposal the hook makes for `suffix` (a few characters of the Turn id) and the prompt as
+ *  the runtime is handed it (`withTurnIdMarker`). */
 export function fakeTriggerProposal(suffix: string, prompt: string): Record<string, unknown> {
-  const text = prompt.replace(FAKE_TRIGGER_PROPOSE_MARKER, '').trim();
+  const text = withoutTurnIdMarker(prompt).replace(FAKE_TRIGGER_PROPOSE_MARKER, '').trim();
   return {
     name: `CI scheduled task ${suffix}`,
     schedule: { kind: 'cron', expression: FAKE_TRIGGER_PROPOSAL_CRON, timezone: 'UTC' },

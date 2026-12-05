@@ -10,7 +10,7 @@ import { createPool, withWorkspace } from './adapters/db/pool.js';
 import { withAdminClient } from './application/gateway/auth.js';
 import { dispatchCapability } from './application/gateway/index.js';
 import type { ResolvedCaller } from './application/gateway/resolve-caller.js';
-import { FAKE_TRIGGER_PROPOSE_MARKER } from './application/host-bridge/index.js';
+import { FAKE_TRIGGER_PROPOSE_MARKER, withTurnIdMarker } from './application/host-bridge/index.js';
 import type { StartTurnInput } from './application/host-bridge/index.js';
 import { createUser } from './application/identity/index.js';
 import {
@@ -90,7 +90,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       return person;
     }
 
-    /** An entry Turn of `person`'s, running in a chat of theirs, as `sendChatMessage` records it. */
+    /** An entry Turn of `person`'s, running in a chat of theirs, as `sendChatMessage` records it,
+     *  with `prompt` handed over as the TurnStarted consumer hands it (the Turn-id marker first). */
     async function runningTurn(person: Person, prompt: string): Promise<StartTurnInput> {
       return withWorkspace(pool, person, async (client) => {
         const chat = await client.query<{ id: string }>(
@@ -104,12 +105,13 @@ describe.runIf(DATABASE_URL !== undefined)(
            values ($1, 'agent_turn', $2, 1, 'running', $3) returning id`,
           [person.workspaceId, chatId, person.principalId],
         );
+        const turnId = turn.rows[0]?.id as string;
         return {
           workspaceId: person.workspaceId,
           chatId,
-          turnId: turn.rows[0]?.id as string,
+          turnId,
           principalId: person.principalId,
-          prompt,
+          prompt: withTurnIdMarker(turnId, prompt),
         };
       });
     }
@@ -189,7 +191,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         pendingRevision: 1,
         readOnly: true,
         schedule: { kind: 'cron', expression: FAKE_TRIGGER_PROPOSAL_CRON, timezone: 'UTC' },
-        // The marker is not part of what the person asked for.
+        // Neither marker is part of what the person asked for.
         action: { kind: 'prompt', text: SENTENCE, workerDefinitionId: expect.any(String) },
       });
       expect(detail.revisions).toEqual([

@@ -47,7 +47,11 @@ export type {
 export { AgentHostRuntime } from './agent-host-runtime.js';
 export type { AgentHostLink, AgentHostRuntimeDeps } from './agent-host-runtime.js';
 
-export { registerTurnStartedConsumer } from './turn-started-consumer.js';
+export {
+  registerTurnStartedConsumer,
+  withTurnIdMarker,
+  withoutTurnIdMarker,
+} from './turn-started-consumer.js';
 export type {
   IsTurnRunning,
   ResolveTurnPrompt,
