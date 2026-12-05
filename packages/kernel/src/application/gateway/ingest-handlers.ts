@@ -1,7 +1,8 @@
 import {
-  ATTACHMENT_SOURCE_KIND,
   NAME_MAX_LENGTH,
+  PLATFORM_SOURCE_KIND_PURPOSE,
   isMetaOntologyObjectType,
+  isPlatformSourceKind,
   storableValue,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
@@ -130,11 +131,14 @@ export const registerSourceHandler: CapabilityHandler = async (
   ctx,
 ) => {
   const params = rawParams as RegisterSourceParams;
-  // C-005 AT2: a file's Source is the platform's, named by the attachment's id. A caller taking
-  // that name first would leave the file processing for good (the platform's insert conflicts), and
-  // one handed the platform's Source back could observe through it (`submit_observations` below).
-  if (params.kind === ATTACHMENT_SOURCE_KIND) {
-    const reason = `kind "${ATTACHMENT_SOURCE_KIND}" is the platform's own: a file sent in a Chat`;
+  // The platform's own Source kinds (`PLATFORM_SOURCE_KINDS`): the platform finds each again by its
+  // kind and a name or metadata it chose, so a caller's Source registered first would stand in for
+  // it. A Source of kind `gatekeeper` named by a gate's id (with `metadata.gatekeeperId` the same)
+  // would become that gate's record, and its registrant could observe through it as the gate; one
+  // named by a file's id would leave the file processing for good (C-005 AT2: the platform's
+  // insert conflicts). `submit_observations` below refuses such a Source too.
+  if (isPlatformSourceKind(params.kind)) {
+    const reason = `kind "${params.kind}" is the platform's own: ${PLATFORM_SOURCE_KIND_PURPOSE[params.kind]}`;
     throw new InvalidCapabilityParamsError(
       'register_source',
       [{ code: 'custom', path: ['kind'], message: reason }],
@@ -472,11 +476,13 @@ export const submitObservationsHandler: CapabilityHandler = async (
   );
   const source = sourceCheck.rows[0];
   if (!source) throw new SourceNotFoundError(params.sourceId);
-  // C-005 AT2: what came from a file is the platform's record, never a caller's account — an
-  // Observation here would make a caller's Facts on a Turn seem to come from the file.
-  if (source.kind === ATTACHMENT_SOURCE_KIND) {
+  // A Source of the platform's own kinds is the platform's record, never a caller's account, even
+  // when the caller owns the row (an attachment's is its uploader's; a `gatekeeper` one registered
+  // before `register_source` refused the kind would be its registrant's): an Observation here would
+  // make the caller's Facts seem to come from a gate, a Worker run or a file (C-005 AT2).
+  if (isPlatformSourceKind(source.kind)) {
     throw new ForbiddenError(
-      `submit_observations: Source ${params.sourceId} is a file's — the platform alone observes through it`,
+      `submit_observations: Source ${params.sourceId} is the platform's own (${PLATFORM_SOURCE_KIND_PURPOSE[source.kind]}) — the platform alone observes through it`,
     );
   }
   // R-02 / D-03 (`provenance-anchor-guard.ts`): only the Source's owner observes through it — for a

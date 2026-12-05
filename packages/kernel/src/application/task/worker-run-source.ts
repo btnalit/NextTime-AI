@@ -1,3 +1,4 @@
+import { WORKER_RUN_SOURCE_KIND } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { registerSource } from '../../substrate/epistemic/index.js';
 
@@ -22,8 +23,6 @@ import { registerSource } from '../../substrate/epistemic/index.js';
  * in hand) is not stored on it — nothing reads that field off this Source today (grep-verified), so
  * this is a harmless simplification, not a silent loss of anything observable.
  */
-
-const WORKER_RUN_SOURCE_KIND = 'worker_run';
 
 interface SourceIdRow {
   id: string;

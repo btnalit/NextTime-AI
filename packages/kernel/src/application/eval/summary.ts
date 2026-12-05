@@ -1,8 +1,9 @@
-import type {
-  DraftEvaluationDevVerdict,
-  DraftEvaluationReason,
-  DraftEvaluationStageName,
-  DraftEvaluationVerdict,
+import {
+  type DraftEvaluationDevVerdict,
+  type DraftEvaluationReason,
+  type DraftEvaluationStageName,
+  type DraftEvaluationVerdict,
+  EVALUATION_SOURCE_KIND,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import {
@@ -37,7 +38,6 @@ import { getOrCreateEvaluationPrincipal } from './principal.js';
  */
 
 export const EVALUATION_ACTIVITY_KIND = 'evaluation';
-export const EVALUATION_SOURCE_KIND = 'evaluation';
 
 export interface EvaluationSummary {
   readonly evaluationId: string;

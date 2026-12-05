@@ -22,9 +22,10 @@ export const ATTACHMENT_FILENAME_MAX_CHARS = 255;
 /**
  * The kind of the Source the platform keeps for a file once it is ready (AT2, design 4.14): named
  * by the attachment's id, private to its uploader, observed by the platform alone — each read the
- * entry agent makes of it in a Turn, which is that Turn's `usedAttachments`. The platform's own
- * kind: `register_source` refuses it (400) and `submit_observations` refuses such a Source (403),
- * so no caller takes a file's Source name before the platform does, nor observes through it.
+ * entry agent makes of it in a Turn, which is that Turn's `usedAttachments`. One of the platform's
+ * own kinds (`PLATFORM_SOURCE_KINDS`, source-kinds.ts): `register_source` refuses it (400) and
+ * `submit_observations` refuses such a Source (403), so no caller takes a file's Source name before
+ * the platform does, nor observes through it.
  */
 export const ATTACHMENT_SOURCE_KIND = 'attachment';
 

@@ -1,4 +1,4 @@
-import { isMetaOntologyObjectType } from '@nexttime/shared';
+import { GATEKEEPER_SOURCE_KIND, isMetaOntologyObjectType } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { getOrCreateGatekeeperServicePrincipal } from '../../governance/gatekeepers/index.js';
 import { recordSourceObservation, registerSource } from '../../substrate/epistemic/index.js';
@@ -43,8 +43,6 @@ import type { AssertFactResult, GraphObject } from '../../substrate/graph/index.
  */
 
 const graphStore = new SqlGraphStore();
-
-const GATEKEEPER_SOURCE_KIND = 'gatekeeper';
 
 export interface ObservedFactCandidateInput {
   readonly objectType: string;
