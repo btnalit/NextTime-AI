@@ -35,6 +35,8 @@ export type NavSection =
   | 'models'
   | 'audit'
   | 'graph'
+  /** 通知 — reached from the bell, not a nav item (`lib/nav`'s pages outside the nav). */
+  | 'notifications'
   | 'platformOverview'
   | 'platformUsers'
   | 'platformWorkspaces'
@@ -114,6 +116,8 @@ export type Route =
   | { readonly kind: 'login' }
   | { readonly kind: 'today' }
   | { readonly kind: 'graph' }
+  /** 通知 (C-036): every one of the reader's notifications, from the bell's 查看全部通知. */
+  | { readonly kind: 'notifications' }
   | { readonly kind: 'chats' }
   | { readonly kind: 'chat'; readonly chatId: string }
   | { readonly kind: 'approvals'; readonly actionRequestId?: string }
@@ -194,6 +198,7 @@ export function routeFromHash(fullHash: string): Route {
   // Console redesign batch 1b (D7): 今天 — what waits on the reader, and a place to start.
   if (hash === '#/work/today') return { kind: 'today' };
   if (hash === '#/work/graph') return { kind: 'graph' };
+  if (hash === '#/work/notifications') return { kind: 'notifications' };
 
   const chat = /^#\/work\/chats\/(.+)$/.exec(hash);
   if (chat?.[1]) return { kind: 'chat', chatId: decodeURIComponent(chat[1]) };
@@ -379,6 +384,7 @@ export const hrefs = {
   goals: () => '#/work/goals',
   goal: (goalRunId: string) => `#/work/goals/${encodeURIComponent(goalRunId)}`,
   tasks: () => '#/work/tasks',
+  notifications: () => '#/work/notifications',
   task: (taskId: string) => `#/work/tasks/${encodeURIComponent(taskId)}`,
   triggers: () => '#/work/triggers',
   trigger: (triggerId: string) => `#/work/triggers/${encodeURIComponent(triggerId)}`,

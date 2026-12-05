@@ -392,6 +392,12 @@ export function surfaceOf(section: NavSection): NavSurface {
   return 'workspace';
 }
 
+/** Pages reached from somewhere other than the nav, by their own name: their breadcrumb and the
+ *  narrow top bar's title (C-036: 通知 opens from the bell's 查看全部通知, UX on #1713). */
+const OFF_NAV_PAGES: Readonly<Partial<Record<NavSection, { zh: string; en: string }>>> = {
+  notifications: { zh: '通知', en: 'Notifications' },
+};
+
 /** Every kit `PageHeader`'s breadcrumb: `[{group}, {page}]`, read from `NAV_GROUPS` above. The
  *  group crumb has no `href` — no group has a landing page of its own to link to — and renders as
  *  plain text (`kit/page-header.tsx`'s own rule: no `href` = plain text). A group without a title
@@ -403,6 +409,8 @@ export function surfaceOf(section: NavSection): NavSurface {
  *  forget the language. Returns `[]` for a section with no nav entry (routes that are drawers over
  *  another page's own route — `router.ts`'s `sectionOf` already collapses those). */
 export function breadcrumbFor(section: NavSection, t: Translate): readonly BreadcrumbItem[] {
+  const offNav = OFF_NAV_PAGES[section];
+  if (offNav !== undefined) return [{ label: t(offNav.zh, offNav.en) }];
   for (const group of NAV_GROUPS) {
     const item = group.items.find((candidate) => candidate.section === section);
     if (item !== undefined) {

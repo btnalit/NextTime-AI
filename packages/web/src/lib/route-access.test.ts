@@ -9,6 +9,7 @@ describe('lib/route-access (#541 review N2)', () => {
     expect(routeRequirement(hrefs.approvals())).toEqual({ capability: 'list_pending' });
     expect(routeRequirement(hrefs.approval('ar-1'))).toEqual({ capability: 'list_pending' });
     expect(routeRequirement(hrefs.members())).toEqual({ capability: 'list_principals' });
+    expect(routeRequirement(hrefs.notifications())).toEqual({ capability: 'list_notifications' });
     expect(routeRequirement(auditHref({ nodeId: 'n-1' }))).toEqual({ capability: 'audit_query' });
     expect(routeRequirement(auditHrefForNode('n-1'))).toEqual({ capability: 'audit_query' });
     expect(routeRequirement(hrefs.platformIntegrations())).toEqual({ platformAdmin: true });

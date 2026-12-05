@@ -9,7 +9,14 @@ import {
 import { describe, expect, it } from 'vitest';
 import { ZH } from './format.js';
 import type { Translate } from './i18n.js';
-import { notificationHref, notificationLine, notificationSubjectLabel } from './notifications.js';
+import {
+  NOTIFICATION_SUBJECT_FILTERS,
+  notificationHref,
+  notificationKindsAbout,
+  notificationLine,
+  notificationSubjectFilterLabel,
+  notificationSubjectLabel,
+} from './notifications.js';
 
 const EN: Translate = (_zh, en) => en;
 
@@ -99,7 +106,7 @@ describe('notificationLine', () => {
     );
     expect(notificationLine(sample('goal_completed'), ZH)).toBe('你的目标结束了，没有达成');
     expect(notificationLine(sample('goal_paused'), ZH)).toBe('你的目标暂停了：预算用完');
-    expect(notificationLine(sample('budget_warning'), ZH)).toBe('工作区今天的日成本上限已用 80%');
+    expect(notificationLine(sample('budget_warning'), ZH)).toBe('工作区当天的日成本上限已用 80%');
     expect(notificationLine(sample('trigger_auto_paused'), ZH)).toBe(
       '定时任务连续失败，平台已暂停它',
     );
@@ -179,5 +186,34 @@ describe('notificationHref', () => {
     );
     // A name means nothing for any other subject.
     expect(notificationSubjectLabel(sample('task_failed'), ZH, '每日巡检')).toBe('任务');
+  });
+});
+
+describe('notificationKindsAbout: what each filter of the notifications page asks for (C-036)', () => {
+  it('each subject asks for the kinds about it, and every kind is under exactly one', () => {
+    for (const subject of NOTIFICATION_SUBJECT_FILTERS) {
+      expect(notificationKindsAbout(subject), subject).toEqual(
+        SAMPLES.filter((n) => n.subject.type === subject).map((n) => n.kind),
+      );
+    }
+    const all = NOTIFICATION_SUBJECT_FILTERS.flatMap((subject) => notificationKindsAbout(subject));
+    expect([...all].sort()).toEqual([...NOTIFICATION_KIND_VALUES].sort());
+  });
+
+  it('names each filter in both languages', () => {
+    expect(NOTIFICATION_SUBJECT_FILTERS.map((s) => notificationSubjectFilterLabel(s, ZH))).toEqual([
+      '任务',
+      '目标',
+      '动作请求',
+      '定时任务',
+      '工作区',
+    ]);
+    expect(NOTIFICATION_SUBJECT_FILTERS.map((s) => notificationSubjectFilterLabel(s, EN))).toEqual([
+      'Tasks',
+      'Goals',
+      'Action requests',
+      'Scheduled tasks',
+      'Workspace',
+    ]);
   });
 });

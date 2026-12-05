@@ -89,6 +89,18 @@ describe('useNotifications', () => {
     await waitFor(() => expect(reads(http)).toBe(3));
   });
 
+  it('refresh reads again (the 通知 page after it marks one read)', async () => {
+    const http = scriptedCaller({
+      list_notifications: () => ({ items: [goalFailed('n-1')], unread: 1 }),
+    });
+    const { result } = renderHook(() => useNotifications(http, SILENT_PUSH_SOURCE), {
+      wrapper: PermissionsProvider,
+    });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    act(() => result.current.refresh());
+    await waitFor(() => expect(reads(http)).toBe(2));
+  });
+
   it('marks the named unread ones read at once, asks nothing for one already read, and reads again', async () => {
     const page = {
       items: [goalFailed('n-2'), goalFailed('n-1', '2026-12-04T09:00:00Z')],

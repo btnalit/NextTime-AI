@@ -1,9 +1,12 @@
-import type {
-  NotificationWire,
-  TaskFailureCategory,
-  TriggerPauseReason,
-  TriggerRunFailure,
-  TriggerRunSkipReason,
+import {
+  NOTIFICATION_KIND_SUBJECT_TYPE,
+  NOTIFICATION_KIND_VALUES,
+  type NotificationKind,
+  type NotificationWire,
+  type TaskFailureCategory,
+  type TriggerPauseReason,
+  type TriggerRunFailure,
+  type TriggerRunSkipReason,
 } from '@nexttime/shared';
 import { goalPauseReasonLabel } from './goals.js';
 import type { Translate } from './i18n.js';
@@ -23,6 +26,43 @@ export const NOTIFICATIONS_SHOWN = 20;
 
 /** What a notification is about, for its mark in the list. */
 export type NotificationSubjectKind = NotificationWire['subject']['type'];
+
+/** 通知 page's 按对象筛选, in the order the UX seat set (#1713). */
+export const NOTIFICATION_SUBJECT_FILTERS: readonly NotificationSubjectKind[] = [
+  'task',
+  'goal_run',
+  'action_request',
+  'trigger',
+  'workspace',
+];
+
+/** The kinds about one subject, for `list_notifications`'s `kind` filter (the kernel filters by
+ *  kind; each kind has one subject type, `NOTIFICATION_KIND_SUBJECT_TYPE`). */
+export function notificationKindsAbout(subject: NotificationSubjectKind): NotificationKind[] {
+  return NOTIFICATION_KIND_VALUES.filter(
+    (kind) => NOTIFICATION_KIND_SUBJECT_TYPE[kind] === subject,
+  );
+}
+
+/** The filter's name for a subject. The workspace's are its budget warnings: the filter says
+ *  工作区, the row says where it opens (模型与配额). */
+export function notificationSubjectFilterLabel(
+  subject: NotificationSubjectKind,
+  t: Translate,
+): string {
+  switch (subject) {
+    case 'task':
+      return t('任务', 'Tasks');
+    case 'goal_run':
+      return t('目标', 'Goals');
+    case 'action_request':
+      return t('动作请求', 'Action requests');
+    case 'trigger':
+      return t('定时任务', 'Scheduled tasks');
+    case 'workspace':
+      return t('工作区', 'Workspace');
+  }
+}
 
 // Shorter than `taskFailureCategoryLabel` (a Skill's failure groups explain `platform` in full):
 // one line in a popover says which kind of failure, the Task page says the rest.
@@ -62,7 +102,7 @@ const TRIGGER_SKIPPED: Readonly<Record<TriggerRunSkipReason, readonly [string, s
   target_unpublished: ['它用的版本已下架', 'the version it uses was withdrawn'],
   overlap: ['上一次还没结束', 'its last run has not finished'],
   daily_cap_unset: ['工作区没有设日成本上限', 'the workspace has no daily cost cap'],
-  budget: ['工作区今天的花费已到日成本上限', 'the workspace reached its daily cost cap'],
+  budget: ['工作区当天的花费已到日成本上限', 'the workspace reached its daily cost cap'],
   agents_paused: ['你的智能体被评测封存暂停了', 'your agents are paused by an evaluation hold'],
   missed: ['错过了这个时间', 'that time was missed'],
 };
@@ -116,12 +156,12 @@ export function notificationLine(notification: NotificationWire, t: Translate): 
       const shown = Math.round(percent);
       return budget === 'workspace_daily_cost'
         ? t(
-            `工作区今天的日成本上限已用 ${shown}%`,
-            `The workspace has used ${shown}% of today’s cost cap`,
+            `工作区当天的日成本上限已用 ${shown}%`,
+            `The workspace has used ${shown}% of that day’s cost cap`,
           )
         : t(
-            `工作区今天的 token 预算已用 ${shown}%`,
-            `The workspace has used ${shown}% of today’s token budget`,
+            `工作区当天的 token 预算已用 ${shown}%`,
+            `The workspace has used ${shown}% of that day’s token budget`,
           );
     }
     case 'trigger_auto_paused':

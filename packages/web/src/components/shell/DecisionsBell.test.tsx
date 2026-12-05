@@ -69,6 +69,7 @@ function notifications(over: Partial<Notifications> = {}): Notifications {
     markRead: vi.fn(),
     markAllRead: vi.fn(),
     triggerNames: new Map(),
+    refresh: vi.fn(),
     ...over,
   };
 }
@@ -228,7 +229,7 @@ describe('DecisionsBell — 通知 (CB7)', () => {
         .getByRole('link')
         .getAttribute('href'),
     ).toBe('#/work/triggers/tr-1');
-    expect(only?.textContent).toMatch(/定时任务这次没有运行：工作区今天的花费已到日成本上限/);
+    expect(only?.textContent).toMatch(/定时任务这次没有运行：工作区当天的花费已到日成本上限/);
     expect(only?.textContent).not.toMatch(/「/);
     cleanup();
 
@@ -256,6 +257,20 @@ describe('DecisionsBell — 通知 (CB7)', () => {
     const popover = screen.getByTestId('decisions-popover');
     fireEvent.click(within(popover).getByTestId('bell-tab-notifications'));
     expect(within(popover).queryByTestId('notifications-mark-all')).toBeNull();
+  });
+
+  it('查看全部通知 opens the 通知 page and closes the popover; with none yet it is not there (C-036)', () => {
+    renderBell(decisions({ items: [] }), notifications({ items: [note('n-1')] }));
+    const all = within(openBell()).getByTestId('notifications-see-all');
+    expect(all.getAttribute('href')).toBe('#/work/notifications');
+    expect(all.textContent).toBe('查看全部通知');
+    fireEvent.click(all);
+    expect(screen.queryByTestId('decisions-popover')).toBeNull();
+    cleanup();
+    renderBell(decisions({ items: [] }), notifications({ items: [] }));
+    const popover = openBell();
+    fireEvent.click(within(popover).getByTestId('bell-tab-notifications'));
+    expect(within(popover).queryByTestId('notifications-see-all')).toBeNull();
   });
 
   it('says so when there are none yet', () => {

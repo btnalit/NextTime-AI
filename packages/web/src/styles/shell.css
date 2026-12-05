@@ -856,6 +856,42 @@
   background: var(--accent);
 }
 
+/* 通知 page (C-036): every row ends in a column of one width, where an unread one offers
+ * 标为已读 — so the unread marks and the chevrons line up down the list, and the row's hover reaches
+ * across it (UX on #1719). The sentence may take two lines here: on a narrow screen its reason is
+ * at the end. */
+.notification-row-with-action {
+  display: flex;
+  align-items: center;
+}
+
+.notification-row-with-action > .decision-link {
+  flex: 1;
+  min-width: 0;
+}
+
+.notification-row-with-action:has(> a.decision-link:hover) {
+  background: var(--surface-2);
+}
+
+.notification-row-with-action > a.decision-link:hover {
+  background: transparent;
+}
+
+.notification-action {
+  flex: 0 0 96px;
+  display: flex;
+  justify-content: flex-end;
+  padding-right: var(--space-3);
+}
+
+.notification-page-list .decision-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
 .decisions-popover-head {
   display: flex;
   align-items: baseline;
