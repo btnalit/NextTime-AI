@@ -98,11 +98,15 @@ async function setTriggersSwitch(page: Page, on: boolean): Promise<void> {
   expect(settings.triggersEnabled).toBe(on);
 }
 
-/** Asks the entry agent for a scheduled task and waits for its Turn to end. */
+/** Asks the entry agent for a scheduled task and waits for its Turn — the `turns`-th in this
+ *  chat — to end. The chat header has one badge, the latest Turn's, which already reads
+ *  completed from the Turn before; so the wait is for this Turn's own reply (the fake runtime's
+ *  one assistant message a Turn, written just before the Turn ends) and then for the badge. */
 async function askForProposal(page: Page, sentence: string, turns: number): Promise<void> {
   await page.getByPlaceholder('输入消息…').fill(`${FAKE_TRIGGER_PROPOSE_MARKER} ${sentence}`);
   await page.getByRole('button', { name: '发送' }).click();
-  await expect(page.locator('.turn-badge[data-status="completed"]')).toHaveCount(turns, {
+  await expect(page.locator('.message-assistant')).toHaveCount(turns, { timeout: 30_000 });
+  await expect(page.locator('.turn-badge[data-status="completed"]')).toBeVisible({
     timeout: 30_000,
   });
 }
