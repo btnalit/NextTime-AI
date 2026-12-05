@@ -73,6 +73,7 @@ function run(overrides: Record<string, unknown> = {}) {
     updatedAt: T3,
     confirmedAt: T1,
     endedAt: null,
+    readOnly: false,
     ...overrides,
   };
 }

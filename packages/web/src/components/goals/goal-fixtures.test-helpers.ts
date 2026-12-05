@@ -37,6 +37,7 @@ export function goalRun(overrides: Partial<GoalRunWire> = {}): GoalRunWire {
     updatedAt: '2026-10-20T00:10:00.000Z',
     confirmedAt: '2026-10-20T00:01:00.000Z',
     endedAt: null,
+    readOnly: false,
     ...overrides,
   };
 }

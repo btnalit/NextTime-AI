@@ -188,6 +188,38 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
       label: t('每次运行', 'Each run'),
       value: <span data-testid="trigger-action">{actionText(trigger.action, t)}</span>,
     },
+    ...(trigger.action.kind === 'prompt'
+      ? [
+          {
+            key: 'worker',
+            label: t('由谁来做', 'Carried by'),
+            value:
+              trigger.action.workerDefinitionId !== null ? (
+                <span className="row-wrap" data-testid="trigger-worker">
+                  <RefChip
+                    kind="workerDefinition"
+                    id={trigger.action.workerDefinitionId}
+                    http={http}
+                    size="s"
+                  />
+                  <span className="text-3">
+                    {t(
+                      `v${trigger.action.workerVersion ?? ''} · 工作区的只读 Worker，不是你的入口智能体：只能读和报告`,
+                      `v${trigger.action.workerVersion ?? ''} · the workspace’s read-only Worker, not your entry agent: it can only read and report`,
+                    )}
+                  </span>
+                </span>
+              ) : (
+                <span className="text-3" data-testid="trigger-worker">
+                  {t(
+                    '生效时会钉住工作区里的一个只读 Worker 来做',
+                    'A read-only Worker of the workspace is pinned when it is made active',
+                  )}
+                </span>
+              ),
+          },
+        ]
+      : []),
     {
       key: 'schedule',
       label: t('时间表', 'Schedule'),
@@ -327,7 +359,12 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
       </DashboardCard>
 
       <DashboardCard title={t('运行记录', 'Runs')} data-testid="trigger-runs">
-        <TriggerRuns runs={runs} timezone={timezone} onRetry={() => void runs.reload()} />
+        <TriggerRuns
+          runs={runs}
+          timezone={timezone}
+          actionKind={trigger.action.kind}
+          onRetry={() => void runs.reload()}
+        />
       </DashboardCard>
 
       <DashboardCard title={t('版本', 'Revisions')} data-testid="trigger-revisions">
@@ -340,10 +377,12 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
 function TriggerRuns({
   runs,
   timezone,
+  actionKind,
   onRetry,
 }: {
   readonly runs: ReturnType<typeof useCapabilityList<TriggerRunWire>>;
   readonly timezone: string;
+  readonly actionKind: TriggerDetailWire['action']['kind'];
   readonly onRetry: () => void;
 }) {
   const t = useT();
@@ -374,7 +413,7 @@ function TriggerRuns({
     <div className="stack-s">
       <ul className="stack-s" aria-label={t('运行记录', 'Runs')}>
         {items.map((run) => {
-          const note = triggerRunNote(run, t);
+          const note = triggerRunNote(run, t, actionKind);
           return (
             <li key={run.id} className="row-wrap" data-testid="trigger-run">
               <StatusChip machine="triggerRun" status={run.outcome} size="s" />

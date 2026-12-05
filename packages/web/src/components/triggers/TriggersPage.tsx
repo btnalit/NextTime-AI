@@ -88,10 +88,9 @@ export function TriggersPage({ http, pushes, onOpen }: TriggersPageProps) {
     (id) => principalNames.get(id) ?? shortId(id),
   );
   const refreshing = triggers.state.status === 'ready' && triggers.state.refreshing;
+  // TR3b: any member makes a sentence's; a Procedure's takes builder or above (the form offers it).
   const mayCreate =
-    can('create_trigger') !== false &&
-    reader.mayRunProcedures &&
-    canOpen(hrefs.newTrigger()) !== false;
+    can('create_trigger') !== false && reader.roleKnown && canOpen(hrefs.newTrigger()) !== false;
 
   return (
     <div className="page triggers-page">
@@ -101,12 +100,12 @@ export function TriggersPage({ http, pushes, onOpen }: TriggersPageProps) {
         description={
           reader.seesOnlyOwn
             ? t(
-                '按时间表从已发布的流程建目标：每次都以创建人的名义、在预算内运行，结果写回它的对话。你只能看到自己建的。',
-                'Start a goal from a published Procedure on a schedule: each run is in its creator’s name and within its budget, and reports back to its conversation. You see only the ones you made.',
+                '按时间表建目标：运行一个已发布的流程，或把一段话交给只读 Worker。每次都以创建人的名义、在预算内运行，结果写回它的对话。你只能看到自己建的。',
+                'Start a goal on a schedule: run a published Procedure, or hand a sentence to the read-only Worker. Each run is in its creator’s name and within its budget, and reports back to its conversation. You see only the ones you made.',
               )
             : t(
-                '按时间表从已发布的流程建目标：每次都以创建人的名义、在预算内运行，结果写回它的对话。',
-                'Start a goal from a published Procedure on a schedule: each run is in its creator’s name and within its budget, and reports back to its conversation.',
+                '按时间表建目标：运行一个已发布的流程，或把一段话交给只读 Worker。每次都以创建人的名义、在预算内运行，结果写回它的对话。',
+                'Start a goal on a schedule: run a published Procedure, or hand a sentence to the read-only Worker. Each run is in its creator’s name and within its budget, and reports back to its conversation.',
               )
         }
         primaryAction={
@@ -191,15 +190,20 @@ export function TriggersPage({ http, pushes, onOpen }: TriggersPageProps) {
               <>
                 {t('点右上角', 'Choose ')}
                 <span className="no-wrap">{t('「新建定时任务」', 'New scheduled task')}</span>
-                {t(
-                  '：选一个已发布的流程，写时间表和每次的预算。',
-                  ' at the top right: pick a published Procedure, and set its schedule and the budget of each run.',
-                )}
+                {reader.mayRunProcedures
+                  ? t(
+                      '：选一个已发布的流程或写一段话，再写时间表。',
+                      ' at the top right: pick a published Procedure or write a sentence, then set its schedule.',
+                    )
+                  : t(
+                      '：写一段要只读 Worker 定时去做的事，再写时间表。',
+                      ' at the top right: write what the read-only Worker is to do, then set its schedule.',
+                    )}
               </>
             ) : (
               t(
-                '定时任务按时间表从已发布的流程建目标。建一个要有构建者或工作区所有者的角色。',
-                'A scheduled task starts a goal from a published Procedure on a schedule. Making one takes the builder or workspace owner role.',
+                '建定时任务要有成员或以上的角色。',
+                'Making a scheduled task takes the member role or above.',
               )
             )
           }
@@ -274,7 +278,7 @@ function TriggerRow({
   const t = useT();
   const held = triggerHeld(trigger);
   const lastRun = trigger.lastRun;
-  const lastNote = lastRun ? triggerRunNote(lastRun, t) : null;
+  const lastNote = lastRun ? triggerRunNote(lastRun, t, trigger.action.kind) : null;
   return (
     <ListRow
       testId="trigger-row"

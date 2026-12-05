@@ -1,7 +1,10 @@
+import { TRIGGER_PROMPT_BUDGET_DEFAULT, TRIGGER_PROMPT_MAX_CHARS } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import type { Translate } from './i18n.js';
 import { PROCEDURE_ID, procedureRow, trigger } from './trigger-fixtures.test-helpers.js';
 import {
+  budgetProblemText,
+  budgetText,
   fieldOfTriggerProblem,
   newTriggerForm,
   parametersTemplate,
@@ -30,9 +33,29 @@ function filled(overrides: Partial<ReturnType<typeof newTriggerForm>> = {}) {
   };
 }
 
+/** A new 「一段话」 form, filled in. */
+function sentence(overrides: Partial<ReturnType<typeof newTriggerForm>> = {}) {
+  return {
+    ...newTriggerForm('Asia/Shanghai', 'prompt'),
+    name: '磁盘巡检',
+    promptText: '看一下各主机的磁盘使用，超过 80% 的列出来',
+    ...overrides,
+  };
+}
+
+const PROMPT_ACTION = {
+  kind: 'prompt',
+  text: '看一下各主机的磁盘使用',
+  workerDefinitionId: '00000000-0000-4000-8000-0000000000f9',
+  workerVersion: 1,
+} as const;
+
 /** The definition a form makes; the test fails here when it makes none. */
-function definitionOf(values: ReturnType<typeof newTriggerForm>) {
-  const { definition, missing } = readTriggerForm(values, zh);
+function definitionOf(
+  values: ReturnType<typeof newTriggerForm>,
+  options: Parameters<typeof readTriggerForm>[2] = {},
+) {
+  const { definition, missing } = readTriggerForm(values, zh, options);
   if (definition === null) throw new Error(`the form is incomplete: ${missing.join(', ')}`);
   return definition;
 }
@@ -120,11 +143,89 @@ describe('reading the form', () => {
     expect(read.errors.expression).toBe('cron 表达式有五段（分 时 日 月 星期），这个有 4 段');
     expect(read.errors.timezone).toMatch(/IANA/);
   });
+});
 
-  it('a 「一段话」 scheduled task is changed without a Procedure', () => {
-    const read = readTriggerForm(filled({ procedureId: '' }), zh, { procedureRequired: false });
-    expect(read.errors.procedure).toBeUndefined();
-    expect(read.definition).not.toBeNull();
+describe('a form that hands over a sentence (TR3b)', () => {
+  it('asks for the sentence, not a Procedure, and sends no budget and no read-only flag: the kernel gives the platform’s, read-only', () => {
+    const blank = readTriggerForm(sentence({ promptText: ' \n ' }), zh);
+    expect(blank.definition).toBeNull();
+    expect(blank.missing).toEqual(['写这段话']);
+    expect(Object.keys(blank.errors)).toEqual(['prompt']);
+    expect(definitionOf(sentence())).toEqual({
+      name: '磁盘巡检',
+      schedule: { kind: 'cron', expression: '0 9 * * *', timezone: 'Asia/Shanghai' },
+      action: { kind: 'prompt', text: '看一下各主机的磁盘使用，超过 80% 的列出来' },
+      pauseAfterFailures: 3,
+    });
+  });
+
+  it('a sentence longer than the kernel takes is refused on its field', () => {
+    const read = readTriggerForm(
+      sentence({ promptText: 'x'.repeat(TRIGGER_PROMPT_MAX_CHARS + 1) }),
+      zh,
+    );
+    expect(read.definition).toBeNull();
+    expect(read.errors.prompt).toBe(
+      `最多 ${TRIGGER_PROMPT_MAX_CHARS} 个字符，现在 ${TRIGGER_PROMPT_MAX_CHARS + 1} 个`,
+    );
+    expect(read.missing).toEqual(['缩短这段话']);
+  });
+
+  it('a lowered budget goes whole; one above the platform’s ceiling is refused field by field, once the ceiling is known', () => {
+    const lowered = sentence({
+      promptBudgetDefault: false,
+      maxTokens: '50000',
+      maxSteps: '2',
+      maxRevisions: '0',
+      maxWallClockMinutes: '10',
+    });
+    expect(definitionOf(lowered, { promptCeiling: TRIGGER_PROMPT_BUDGET_DEFAULT }).budget).toEqual({
+      maxTokens: 50000,
+      maxSteps: 2,
+      maxRevisions: 0,
+      maxWallClockSeconds: 600,
+    });
+    const over = { ...lowered, maxTokens: '300000', maxWallClockMinutes: '45' };
+    const read = readTriggerForm(over, zh, { promptCeiling: TRIGGER_PROMPT_BUDGET_DEFAULT });
+    expect(read.definition).toBeNull();
+    expect(read.errors.budget).toBe(
+      '不能超过平台给「一段话」定的上限：Token 最多 200000、用时最多 30 分钟',
+    );
+    expect(read.missing).toEqual(['调低每次运行的预算']);
+    // Before the kernel said the ceiling, the kernel decides.
+    expect(readTriggerForm(over, zh).definition?.budget?.maxTokens).toBe(300000);
+    expect(budgetText(TRIGGER_PROMPT_BUDGET_DEFAULT, zh)).toBe(
+      'Token 200000、步骤尝试 3、计划修订 0、用时 30 分钟',
+    );
+  });
+
+  it('a 「一段话」 scheduled task reads back as one, with its own budget to keep or lower', () => {
+    const current = trigger({
+      action: PROMPT_ACTION,
+      readOnly: true,
+      budget: { maxTokens: 50000, maxSteps: 2, maxRevisions: 0, maxWallClockSeconds: 600 },
+    });
+    const values = triggerFormFrom(current);
+    expect(values).toMatchObject({
+      actionKind: 'prompt',
+      promptText: '看一下各主机的磁盘使用',
+      promptBudgetDefault: false,
+      maxTokens: '50000',
+      maxWallClockMinutes: '10',
+    });
+    expect(triggerChange(current, definitionOf(values), false)).toEqual({});
+    // Taking the platform's again names it: a change without a budget keeps the stored one.
+    const platform = { ...values, promptBudgetDefault: true };
+    const waiting = readTriggerForm(platform, zh, { editing: true });
+    expect(waiting.definition).toBeNull();
+    expect(waiting.missing).toEqual(['等平台的预算读出来']);
+    expect(
+      triggerChange(
+        current,
+        definitionOf(platform, { editing: true, promptCeiling: TRIGGER_PROMPT_BUDGET_DEFAULT }),
+        false,
+      ),
+    ).toEqual({ budget: TRIGGER_PROMPT_BUDGET_DEFAULT });
   });
 });
 
@@ -183,6 +284,45 @@ describe('what a change sends', () => {
     });
   });
 
+  it('a sentence goes when its text changed, and always while the Worker it pinned is gone (saving re-pins)', () => {
+    const current = trigger({ action: PROMPT_ACTION, readOnly: true });
+    const values = triggerFormFrom(current);
+    expect(
+      triggerChange(current, definitionOf({ ...values, promptText: '只看根分区' }), false),
+    ).toEqual({ action: { kind: 'prompt', text: '只看根分区' } });
+    const gone = trigger({
+      action: PROMPT_ACTION,
+      readOnly: true,
+      status: 'paused',
+      pauseReason: 'procedure_unpublished',
+    });
+    expect(triggerChange(gone, definitionOf(triggerFormFrom(gone)), false)).toEqual({
+      action: { kind: 'prompt', text: '看一下各主机的磁盘使用' },
+    });
+  });
+
+  it('a Procedure’s task made a sentence takes the platform’s budget; a sentence made a Procedure names its budget in the same call', () => {
+    const procedure = trigger();
+    const toSentence = definitionOf({
+      ...triggerFormFrom(procedure),
+      actionKind: 'prompt',
+      promptText: '看一下磁盘',
+    });
+    expect(triggerChange(procedure, toSentence, false)).toEqual({
+      action: { kind: 'prompt', text: '看一下磁盘' },
+    });
+    const prompt = trigger({ action: PROMPT_ACTION, readOnly: true });
+    const toProcedure = definitionOf({
+      ...triggerFormFrom(prompt),
+      actionKind: 'procedure',
+      procedureId: PROCEDURE_ID,
+    });
+    expect(triggerChange(prompt, toProcedure, false)).toEqual({
+      action: { kind: 'procedure', procedureId: PROCEDURE_ID },
+      budget: prompt.budget,
+    });
+  });
+
   it('a schedule written with other spacing, or the same instant spelt differently, is the same', () => {
     const at = { kind: 'once' as const, at: '2026-12-05T01:00:00.000Z', timezone: 'UTC' };
     expect(sameSchedule(at, { ...at, at: '2026-12-05T01:00:00Z' })).toBe(true);
@@ -238,6 +378,8 @@ describe('Procedures the form offers', () => {
       ['p-b', 'manual_step'],
       ['p-c', 'no_worker'],
     ]);
+    // Each Worker step's plan key, to name it by its place (#1720 UX P3).
+    expect([...(choices[0]?.stepNumbers ?? [])]).toEqual([['step-1', 1]]);
     expect(procedureNoPlanLabel('manual_step', zh)).toBe('有门操作或审批步骤，不能定时运行');
     expect(procedureNoPlanLabel('no_worker', zh)).toBe('没有 Worker 步骤，不能定时运行');
   });
@@ -276,6 +418,7 @@ describe('fieldOfTriggerProblem', () => {
     );
     expect(fieldOfTriggerProblem('action.parameters.region: required')).toBe('parameters');
     expect(fieldOfTriggerProblem('action.procedureId: not published')).toBe('procedure');
+    expect(fieldOfTriggerProblem('action.text: says nothing')).toBe('prompt');
     expect(fieldOfTriggerProblem('budget: above the workspace limit')).toBe('budget');
     expect(fieldOfTriggerProblem('name: too long')).toBe('name');
     expect(fieldOfTriggerProblem('pauseAfterFailures: above 10')).toBe('pauseAfterFailures');
@@ -310,15 +453,53 @@ describe('triggerFormProblem (#1718 UX P2)', () => {
       raw: null,
     });
     const missing =
-      'step "step-3": WorkerDefinition 00000000-0000-4000-8000-0000000000f9@1 does not exist';
-    expect(triggerFormProblem(missing, zh)).toEqual({
-      text: '流程的步骤 step-3 要运行的 Worker 版本在这个工作区里没有：换一个流程，或先在「能力目录」里把那个 Worker 发布出来',
+      'step "fetch": WorkerDefinition 00000000-0000-4000-8000-0000000000f9@1 does not exist';
+    // Named by its place in the chosen Procedure, not its plan key (#1720 UX P3).
+    expect(triggerFormProblem(missing, zh, { stepNumbers: new Map([['fetch', 3]]) })).toEqual({
+      text: '这个流程的第 3 步要运行的 Worker 版本在这个工作区里没有：换一个流程，或先在「能力目录」里把那个 Worker 发布出来',
       raw: missing,
     });
+    // Without the Procedure's steps, its key is all there is.
+    expect(triggerFormProblem(missing, zh).text).toBe(
+      '流程的步骤 fetch 要运行的 Worker 版本在这个工作区里没有：换一个流程，或先在「能力目录」里把那个 Worker 发布出来',
+    );
     expect(triggerFormProblem(missing, zh).text).not.toContain('0000');
     expect(triggerFormProblem('something new', zh)).toEqual({
       text: '这个流程现在建不成目标',
       raw: 'something new',
     });
+  });
+});
+
+describe('budgetProblemText (TR3b)', () => {
+  it('words the platform’s ceiling for a sentence and its read-only rule; anything else as written', () => {
+    expect(
+      budgetProblemText(
+        "budget.maxWallClockSeconds: at most 1800 for a scheduled task that hands a sentence to the read-only Worker (the platform's ceiling)",
+        zh,
+      ),
+    ).toBe('用时最多 30 分钟：这是平台给「一段话」定的上限');
+    expect(
+      budgetProblemText(
+        "budget.maxTokens: at most 200000 for a scheduled task that hands a sentence to the read-only Worker (the platform's ceiling)",
+        zh,
+      ),
+    ).toBe('Token 最多 200000：这是平台给「一段话」定的上限');
+    expect(budgetProblemText('readOnly: a prompt trigger is always read-only', zh)).toBe(
+      '「一段话」的运行总是只读',
+    );
+    const en: Translate = (_zh, english) => english;
+    expect(
+      budgetProblemText(
+        "budget.maxWallClockSeconds: at most 1800 for a scheduled task that hands a sentence to the read-only Worker (the platform's ceiling)",
+        en,
+      ),
+    ).toBe('The platform’s ceiling for a sentence: at most 30 minutes wall clock');
+    expect(budgetProblemText('readOnly: a prompt trigger is always read-only', en)).toBe(
+      'A sentence’s run is always read-only',
+    );
+    expect(budgetProblemText('budget: above the workspace limit', zh)).toBe(
+      'budget: above the workspace limit',
+    );
   });
 });

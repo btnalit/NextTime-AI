@@ -12,6 +12,7 @@ import {
   checkErrorLabel,
   checkKindLabel,
   confirmCheckOrigin,
+  goalEndsReported,
   goalFirstAttemptAt,
   goalPlanSource,
   isStepAuthorityHint,
@@ -70,6 +71,7 @@ export function GoalAcceptanceSection({
   // Legacy 454: the requester's confirmation made from a Procedure's verify steps says which.
   const source = goalPlanSource(detail.revisions);
   const origin = (key: string) => confirmCheckOrigin(source, key, t);
+  const reported = goalEndsReported(detail);
   return (
     <DashboardCard
       title={t('验收', 'Acceptance')}
@@ -115,10 +117,16 @@ export function GoalAcceptanceSection({
           <span className="section-title">{t('计划里的检查', 'Checks in the plan')}</span>
           {planChecks.length === 0 ? (
             <span className="text-small text-3" data-testid="goal-acceptance-implicit">
-              {t(
-                '计划没有写验收检查：所有步骤完成后，由请求人确认目标是否达成。',
-                'The plan names no check: once every step is done, the requester says whether the goal was achieved.',
-              )}
+              {reported
+                ? // C-006 TR3b (UX on #1721): never "the requester confirms" — no one is asked.
+                  t(
+                    '计划没有写验收检查：这是定时任务的只读运行，所有步骤完成后记为「已汇报」，不判达成与否，也不请请求人确认。',
+                    'The plan names no check: a scheduled task’s read-only run, it is reported once every step is done — neither achieved nor not achieved, and the requester is not asked.',
+                  )
+                : t(
+                    '计划没有写验收检查：所有步骤完成后，由请求人确认目标是否达成。',
+                    'The plan names no check: once every step is done, the requester says whether the goal was achieved.',
+                  )}
             </span>
           ) : (
             <ul className="stack-s">
@@ -166,7 +174,8 @@ export function GoalAcceptanceSection({
             http={http}
             t={t}
           />
-        ) : (
+        ) : reported ? null : (
+          // A reported run never starts one; the sentence above says so.
           <span className="text-small text-3" data-testid="goal-acceptance-not-started">
             {t(
               '还没开始验收：所有步骤完成后，平台才做这些检查。',

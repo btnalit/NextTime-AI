@@ -127,6 +127,10 @@ export const GoalRunWireSchema = z
     /** C-006 (TR1 contract): the scheduled task (Trigger) run that started this goal. Absent on a
      *  goal a person or their agent proposed. Set from TR3 on. */
     fromTrigger: FromTriggerWireSchema.optional(),
+    /** C-006 TR3b: its steps run with no execute-class capability — only ever a run a scheduled
+     *  task started read-only (goal/0022); `false` for every other. Such a run whose plan declares
+     *  no acceptance check ends `reported`, not judged. */
+    readOnly: z.boolean(),
   })
   .strict();
 export type GoalRunWire = z.infer<typeof GoalRunWireSchema>;

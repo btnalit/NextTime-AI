@@ -310,6 +310,20 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
       {note ? (
         <Notice tone={note.tone} testId="goal-state-note">
           {note.text}
+          {note.chat ? (
+            <>
+              {t('', ' ')}
+              {/* C-006 TR3b (UX on #1721): only the requester, who made the scheduled task, may
+                  open its conversation (as on the task's own page). */}
+              {note.chat.chatId !== null && viewer.principalId === goal.onBehalfOf ? (
+                <a href={hrefs.chat(note.chat.chatId)} data-testid="goal-trigger-chat-link">
+                  {note.chat.text}
+                </a>
+              ) : (
+                note.chat.text
+              )}
+            </>
+          ) : null}
         </Notice>
       ) : null}
       <GoalOperationsBar

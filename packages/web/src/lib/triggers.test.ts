@@ -10,6 +10,7 @@ import {
   scheduleText,
   triggerOperations,
   triggerPauseText,
+  triggerRunNote,
   zonedWallTimeToInstant,
 } from './triggers.js';
 
@@ -254,5 +255,28 @@ describe('triggerPauseText (#1718 UX P3-3)', () => {
         zh,
       ),
     ).toBeNull();
+  });
+});
+
+describe('a sentence’s scheduled task whose pinned Worker is gone (TR3b)', () => {
+  it('its pause and skipped runs name the Worker, not a Procedure version, and saving once is the way back', () => {
+    const gone = {
+      status: 'paused',
+      pauseReason: 'procedure_unpublished',
+      pausedBy: null,
+      pausedByAuthority: null,
+    } as const;
+    expect(triggerPauseText({ ...gone, action: { kind: 'prompt' } }, OWNER, () => null, zh)).toBe(
+      '它钉住的只读 Worker 已不可用，平台暂停了它。修改并保存一次就会换成现在可用的，之后再恢复',
+    );
+    expect(
+      triggerPauseText({ ...gone, action: { kind: 'procedure' } }, OWNER, () => null, zh),
+    ).not.toContain('Worker');
+    const skipped = { skipReason: 'target_unpublished', failure: null } as const;
+    expect(triggerRunNote(skipped, zh, 'prompt')).toBe('它钉住的只读 Worker 已不可用');
+    expect(triggerRunNote(skipped, zh, 'procedure')).toBe('它用的流程版本已下架');
+    expect(triggerRunNote(skipped, en, 'prompt')).toBe(
+      'The read-only Worker it pinned is no longer available',
+    );
   });
 });

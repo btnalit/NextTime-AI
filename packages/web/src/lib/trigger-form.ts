@@ -5,6 +5,7 @@ import {
   TRIGGER_NAME_MAX_CHARS,
   TRIGGER_PAUSE_AFTER_FAILURES_DEFAULT,
   TRIGGER_PAUSE_AFTER_FAILURES_MAX,
+  TRIGGER_PROMPT_MAX_CHARS,
   TRIGGER_TIMEZONE_MAX_CHARS,
   type TriggerActionParams,
   type TriggerDefinitionParams,
@@ -17,6 +18,7 @@ import {
   parsedProcedureParameters,
   parsedProcedureSteps,
   procedureNoPlanReason,
+  procedurePlanPlaces,
 } from './procedure-template.js';
 import { instantToZonedWallTime, zonedWallTimeToInstant } from './triggers.js';
 
@@ -27,6 +29,11 @@ import { instantToZonedWallTime, zonedWallTimeToInstant } from './triggers.js';
  * read, the shortest interval, the Procedure's parameters, the plan they make
  * (`preview_trigger_schedule` says the schedule's first, the write the rest, `details.problems`);
  * this file only refuses what is plainly incomplete, so 保存 can say what is still needed.
+ *
+ * TR3b: what it does is a published Procedure (builder or above) or 「一段话」, a sentence the
+ * workspace's read-only Worker is handed each time (any member). A sentence's run is always
+ * read-only and its budget is the platform's (`preview_trigger_schedule`'s `promptBudget`) unless
+ * the person lowers it — never above it, field by field.
  */
 
 /** A field of the form, as a refusal or a problem lands on it. */
@@ -34,6 +41,7 @@ export type TriggerFormField =
   | 'name'
   | 'procedure'
   | 'parameters'
+  | 'prompt'
   | 'schedule'
   | 'expression'
   | 'timezone'
@@ -45,12 +53,20 @@ export type TriggerFormField =
 
 export type TriggerScheduleKind = TriggerSchedule['kind'];
 
+/** What it does: run a published Procedure, or hand a sentence to the read-only Worker. */
+export type TriggerActionKind = TriggerActionParams['kind'];
+
 /** What the form holds, as typed. Times are wall-clock times in `timezone` (`datetime-local`). */
 export interface TriggerFormValues {
   readonly name: string;
+  readonly actionKind: TriggerActionKind;
   readonly procedureId: string;
   /** The parameters as JSON text; empty for none. */
   readonly parameters: string;
+  /** prompt: the sentence handed to the read-only Worker each time. */
+  readonly promptText: string;
+  /** prompt: each run takes the platform's budget, so the four fields below are not sent. */
+  readonly promptBudgetDefault: boolean;
   readonly scheduleKind: TriggerScheduleKind;
   readonly expression: string;
   readonly timezone: string;
@@ -67,12 +83,18 @@ export interface TriggerFormValues {
 }
 
 /** A new scheduled task's starting values: every day at 09:00 in the reader's zone, read-only off
- *  (as the kernel's default), and a modest budget per run. */
-export function newTriggerForm(timezone: string): TriggerFormValues {
+ *  (as the kernel's default), and a modest budget per run — a sentence takes the platform's. */
+export function newTriggerForm(
+  timezone: string,
+  actionKind: TriggerActionKind = 'procedure',
+): TriggerFormValues {
   return {
     name: '',
+    actionKind,
     procedureId: '',
     parameters: '',
+    promptText: '',
+    promptBudgetDefault: true,
     scheduleKind: 'cron',
     expression: '0 9 * * *',
     timezone,
@@ -92,11 +114,16 @@ export function triggerFormFrom(trigger: TriggerWire): TriggerFormValues {
   const { schedule, action, budget } = trigger;
   return {
     name: trigger.name,
+    actionKind: action.kind,
     procedureId: action.kind === 'procedure' ? action.procedureId : '',
     parameters:
       action.kind === 'procedure' && action.parameters !== null
         ? JSON.stringify(action.parameters, null, 2)
         : '',
+    promptText: action.kind === 'prompt' ? action.text : '',
+    // A sentence's budget as it holds it now, to lower or keep; one made from a Procedure's takes
+    // the platform's unless the person names another.
+    promptBudgetDefault: action.kind !== 'prompt',
     scheduleKind: schedule.kind,
     expression: schedule.kind === 'cron' ? schedule.expression : '0 9 * * *',
     timezone: schedule.timezone,
@@ -137,6 +164,18 @@ export interface ProcedureChoice {
   /** Why it makes no goal, so no scheduled task can run it (`procedureNoPlanReason`, the kernel's
    *  own rule in `goal/from-procedure.ts`); `null` when it makes one, or when that is not known. */
   readonly noPlan: 'manual_step' | 'no_worker' | null;
+  /** The plan step key each `worker` step has (its own `key`, else `step-<n>`) → its 1-based place
+   *  among the Procedure's steps, so a refusal about a plan step names the step a person sees. */
+  readonly stepNumbers: ReadonlyMap<string, number>;
+}
+
+/** Each `worker` step's plan key → its 1-based place among the Procedure's steps. */
+function stepNumbersOf(steps: readonly unknown[]): ReadonlyMap<string, number> {
+  const numbers = new Map<string, number>();
+  for (const [index, place] of procedurePlanPlaces(parsedProcedureSteps(steps))) {
+    numbers.set(place.key, index + 1);
+  }
+  return numbers;
 }
 
 /**
@@ -158,6 +197,7 @@ export function procedureChoices(items: readonly ProcedureSummaryWire[]): Proced
       version: published.version,
       parameters: published.parameters,
       noPlan: procedureNoPlanReason(parsedProcedureSteps(published.steps)),
+      stepNumbers: stepNumbersOf(published.steps),
     });
   }
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -325,14 +365,77 @@ function readSchedule(
     : null;
 }
 
-/**
- * The form read: the definition it makes, or what is wrong. `procedureRequired` is `false` when
- * editing a scheduled task whose action the form does not change (a 「一段话」 one, TR3b).
- */
+/** The budget fields as the form labels them, for a sentence naming which are over the ceiling. */
+const BUDGET_FIELD_LABELS: Readonly<Record<keyof GoalBudget, readonly [string, string]>> = {
+  maxTokens: ['Token', 'tokens'],
+  maxSteps: ['步骤尝试', 'step attempts'],
+  maxRevisions: ['计划修订', 'plan revisions'],
+  maxWallClockSeconds: ['用时', 'wall clock'],
+};
+
+/** One budget value as the form shows it (the wall clock in minutes). */
+function budgetValueText(field: keyof GoalBudget, value: number, t: Translate): string {
+  if (field !== 'maxWallClockSeconds') return String(value);
+  const minutes = Number((value / 60).toFixed(2));
+  return t(`${minutes} 分钟`, `${minutes} minutes`);
+}
+
+/** One field's most: 「Token 最多 200000」「用时最多 30 分钟」 (a space only beside Latin). */
+function budgetAtMost(field: keyof GoalBudget, value: number, t: Translate): string {
+  const [zh, en] = BUDGET_FIELD_LABELS[field];
+  const text = budgetValueText(field, value, t);
+  return t(`${zh}${/[A-Za-z]$/.test(zh) ? ' ' : ''}最多 ${text}`, `at most ${text} ${en}`);
+}
+
+/** A budget in a line, the way the form's four fields name it: 「Token 200000、步骤尝试 3、…」. */
+export function budgetText(budget: GoalBudget, t: Translate): string {
+  return (Object.keys(BUDGET_FIELD_LABELS) as (keyof GoalBudget)[])
+    .map((field) => {
+      const [zh, en] = BUDGET_FIELD_LABELS[field];
+      return t(
+        `${zh} ${budgetValueText(field, budget[field], t)}`,
+        `${budgetValueText(field, budget[field], t)} ${en}`,
+      );
+    })
+    .join(t('、', ', '));
+}
+
+/** The four budget fields as the form holds them (the wall clock in minutes). */
+export function budgetFormValues(
+  budget: GoalBudget,
+): Pick<TriggerFormValues, 'maxTokens' | 'maxSteps' | 'maxRevisions' | 'maxWallClockMinutes'> {
+  return {
+    maxTokens: String(budget.maxTokens),
+    maxSteps: String(budget.maxSteps),
+    maxRevisions: String(budget.maxRevisions),
+    maxWallClockMinutes: String(Number((budget.maxWallClockSeconds / 60).toFixed(2))),
+  };
+}
+
+/** The fields of `budget` above `ceiling` (the platform's for a sentence), in the form's order. */
+export function budgetAboveCeiling(
+  budget: GoalBudget,
+  ceiling: GoalBudget,
+): readonly (keyof GoalBudget)[] {
+  return (Object.keys(BUDGET_FIELD_LABELS) as (keyof GoalBudget)[]).filter(
+    (field) => budget[field] > ceiling[field],
+  );
+}
+
+export interface ReadTriggerFormOptions {
+  /** The platform's budget for a sentence — its default and ceiling — once the kernel said it
+   *  (`preview_trigger_schedule`'s `promptBudget`); `null` while it is not known. */
+  readonly promptCeiling?: GoalBudget | null;
+  /** A change, not a new one. A change that names no budget keeps the stored one, so a sentence
+   *  that takes the platform's budget names it there (`promptCeiling`, once known). */
+  readonly editing?: boolean;
+}
+
+/** The form read: the definition it makes, or what is wrong. */
 export function readTriggerForm(
   values: TriggerFormValues,
   t: Translate,
-  options: { readonly procedureRequired?: boolean } = {},
+  options: ReadTriggerFormOptions = {},
 ): TriggerFormRead {
   const errors: Partial<Record<TriggerFormField, string>> = {};
   const missing: string[] = [];
@@ -349,22 +452,53 @@ export function readTriggerForm(
     missing.push(t('缩短名字', 'shorten the name'));
   }
 
-  const procedureRequired = options.procedureRequired ?? true;
-  if (procedureRequired && values.procedureId === '') {
-    errors.procedure = t('选择一个已发布的流程', 'Choose a published Procedure');
-    missing.push(t('选择流程', 'choose a Procedure'));
-  }
-  const parameters = parsedParameters(values.parameters);
-  if (parameters === null) {
-    errors.parameters = t(
-      '参数要写成一个 JSON 对象，比如 {"region": "cn"}；不需要参数就留空',
-      'Write the parameters as one JSON object, like {"region": "cn"}; leave it empty for none',
-    );
-    missing.push(t('改正参数', 'fix the parameters'));
+  const prompt = values.actionKind === 'prompt';
+  let action: TriggerActionParams | null = null;
+  if (prompt) {
+    const text = values.promptText;
+    if (!/\S/.test(text)) {
+      errors.prompt = t('写下每次要它做的事', 'Write what it is to do each time');
+      missing.push(t('写这段话', 'write the sentence'));
+    } else if (text.length > TRIGGER_PROMPT_MAX_CHARS) {
+      errors.prompt = t(
+        `最多 ${TRIGGER_PROMPT_MAX_CHARS} 个字符，现在 ${text.length} 个`,
+        `At most ${TRIGGER_PROMPT_MAX_CHARS} characters; this is ${text.length}`,
+      );
+      missing.push(t('缩短这段话', 'shorten the sentence'));
+    } else {
+      action = { kind: 'prompt', text };
+    }
+  } else {
+    if (values.procedureId === '') {
+      errors.procedure = t('选择一个已发布的流程', 'Choose a published Procedure');
+      missing.push(t('选择流程', 'choose a Procedure'));
+    }
+    const parameters = parsedParameters(values.parameters);
+    if (parameters === null) {
+      errors.parameters = t(
+        '参数要写成一个 JSON 对象，比如 {"region": "cn"}；不需要参数就留空',
+        'Write the parameters as one JSON object, like {"region": "cn"}; leave it empty for none',
+      );
+      missing.push(t('改正参数', 'fix the parameters'));
+    } else if (values.procedureId !== '') {
+      action = {
+        kind: 'procedure',
+        procedureId: values.procedureId,
+        ...(parameters ? { parameters } : {}),
+      };
+    }
   }
 
   const schedule = readSchedule(values, t, errors, missing);
 
+  // A sentence that takes the platform's budget: a new one names none (the kernel gives it the
+  // platform's); a change names the platform's, since one that names none keeps the stored budget.
+  const platformBudget = prompt && values.promptBudgetDefault;
+  const platformNamed = platformBudget && options.editing === true;
+  const platformUnknown = platformNamed && !options.promptCeiling;
+  if (platformUnknown) {
+    missing.push(t('等平台的预算读出来', 'wait for the platform’s budget'));
+  }
   const maxTokens = wholeNumber(values.maxTokens, 1);
   const maxSteps = wholeNumber(values.maxSteps, 1);
   const maxRevisions = wholeNumber(values.maxRevisions, 0);
@@ -373,17 +507,27 @@ export function readTriggerForm(
     values.maxWallClockMinutes.trim() !== '' && Number.isFinite(minutes) && minutes > 0
       ? Math.max(1, Math.round(minutes * 60))
       : null;
-  if (
-    maxTokens === null ||
-    maxSteps === null ||
-    maxRevisions === null ||
-    maxWallClockSeconds === null
-  ) {
+  const budget: GoalBudget | null =
+    maxTokens !== null && maxSteps !== null && maxRevisions !== null && maxWallClockSeconds !== null
+      ? { maxTokens, maxSteps, maxRevisions, maxWallClockSeconds }
+      : null;
+  if (!platformBudget && budget === null) {
     errors.budget = t(
       'Token 与步骤尝试是 1 以上的整数，计划修订是 0 以上的整数，用时是大于 0 的分钟数',
       'Tokens and step attempts are whole numbers from 1, plan revisions from 0, and the wall clock is minutes above 0',
     );
     missing.push(t('改正每次运行的预算', 'fix the budget of each run'));
+  } else if (!platformBudget && prompt && budget !== null && options.promptCeiling) {
+    const ceiling = options.promptCeiling;
+    const over = budgetAboveCeiling(budget, ceiling);
+    if (over.length > 0) {
+      const most = over.map((field) => budgetAtMost(field, ceiling[field], t));
+      errors.budget = t(
+        `不能超过平台给「一段话」定的上限：${most.join('、')}`,
+        `A sentence’s budget is at most the platform’s: ${most.join(', ')}`,
+      );
+      missing.push(t('调低每次运行的预算', 'lower the budget of each run'));
+    }
   }
 
   const pauseAfterFailures = wholeNumber(
@@ -399,28 +543,28 @@ export function readTriggerForm(
     missing.push(t('改正连续失败次数', 'fix the failures in a row'));
   }
 
-  const complete = Object.keys(errors).length === 0 && schedule !== null;
-  const budget: GoalBudget | null =
-    maxTokens !== null && maxSteps !== null && maxRevisions !== null && maxWallClockSeconds !== null
-      ? { maxTokens, maxSteps, maxRevisions, maxWallClockSeconds }
-      : null;
-  const action: TriggerActionParams = {
-    kind: 'procedure',
-    procedureId: values.procedureId,
-    ...(parameters ? { parameters } : {}),
-  };
   return {
     errors,
     missing,
     schedule,
     definition:
-      complete && budget !== null && pauseAfterFailures !== null
+      Object.keys(errors).length === 0 &&
+      schedule !== null &&
+      action !== null &&
+      (platformBudget || budget !== null) &&
+      !platformUnknown &&
+      pauseAfterFailures !== null
         ? {
             name,
             schedule,
             action,
-            readOnly: values.readOnly,
-            budget,
+            // A sentence's run is always read-only: the kernel makes it so, and refuses `false`.
+            ...(prompt ? {} : { readOnly: values.readOnly }),
+            ...(platformNamed && options.promptCeiling
+              ? { budget: options.promptCeiling }
+              : platformBudget || budget === null
+                ? {}
+                : { budget }),
             pauseAfterFailures,
           }
         : null,
@@ -462,6 +606,18 @@ export function sameSchedule(a: TriggerSchedule, b: TriggerSchedule): boolean {
   return false;
 }
 
+/** TR3b: a sentence's scheduled task paused because the read-only Worker it pinned no longer
+ *  qualifies — resuming keeps that pin and is refused; a change pins the current one. */
+export function promptPinGone(
+  trigger: Pick<TriggerWire, 'action' | 'status' | 'pauseReason'>,
+): boolean {
+  return (
+    trigger.action.kind === 'prompt' &&
+    trigger.status === 'paused' &&
+    trigger.pauseReason === 'procedure_unpublished'
+  );
+}
+
 /** `update_trigger`'s change fields (each given whole, I-T4), without `triggerId` and `revision`. */
 export type TriggerChange = Partial<
   Pick<
@@ -473,8 +629,12 @@ export type TriggerChange = Partial<
 /**
  * The fields of `definition` that differ from the revision in force — only those are sent, each
  * whole. The action: the same Procedure keeps the version the scheduled task pinned (the change
- * names it) unless `moveToLatest`; another Procedure takes its latest published version. A
- * 「一段话」 action (TR3b) is not changed here.
+ * names it) unless `moveToLatest`; another Procedure takes its latest published version; a
+ * sentence is sent when its text changed (the kernel keeps the read-only Worker it pinned while
+ * that one still qualifies), and always while it is paused because that Worker no longer does —
+ * saving it is how it pins the current one ({@link promptPinGone}). A change from a sentence to a
+ * Procedure names its budget in the same call (the kernel's rule: the sentence's was the
+ * platform's, not one chosen for a Procedure).
  */
 export function triggerChange(
   trigger: TriggerWire,
@@ -500,13 +660,20 @@ export function triggerChange(
         ...(wanted.parameters !== undefined ? { parameters: wanted.parameters } : {}),
       };
     }
+  } else if (current.kind === 'prompt' && wanted.kind === 'prompt') {
+    if (wanted.text !== current.text || promptPinGone(trigger)) {
+      change.action = { kind: 'prompt', text: wanted.text };
+    }
+  } else {
+    change.action = wanted;
   }
   if (definition.readOnly !== undefined && definition.readOnly !== trigger.readOnly) {
     change.readOnly = definition.readOnly;
   }
+  const toProcedure = current.kind === 'prompt' && wanted.kind === 'procedure';
   if (
     definition.budget !== undefined &&
-    canonical(definition.budget) !== canonical(trigger.budget)
+    (toProcedure || canonical(definition.budget) !== canonical(trigger.budget))
   ) {
     change.budget = definition.budget;
   }
@@ -532,6 +699,7 @@ export function fieldOfTriggerProblem(problem: string): TriggerFormField | null 
     return 'schedule';
   }
   if (head === 'action') {
+    if (path === 'action.text') return 'prompt';
     return path.startsWith('action.parameters') ? 'parameters' : 'procedure';
   }
   if (
@@ -543,6 +711,26 @@ export function fieldOfTriggerProblem(problem: string): TriggerFormField | null 
     return head;
   }
   return null;
+}
+
+/** One `budget…` or `readOnly…` problem the kernel words the same way each time, in the reader's
+ *  words; any other as the kernel wrote it. */
+export function budgetProblemText(problem: string, t: Translate): string {
+  const ceiling =
+    /^budget\.(maxTokens|maxSteps|maxRevisions|maxWallClockSeconds): at most (\d+) for a scheduled task that hands a sentence to the read-only Worker/.exec(
+      problem,
+    );
+  if (ceiling) {
+    const most = budgetAtMost(ceiling[1] as keyof GoalBudget, Number(ceiling[2]), t);
+    return t(
+      `${most}：这是平台给「一段话」定的上限`,
+      `The platform’s ceiling for a sentence: ${most}`,
+    );
+  }
+  if (problem === 'readOnly: a prompt trigger is always read-only') {
+    return t('「一段话」的运行总是只读', 'A sentence’s run is always read-only');
+  }
+  return problem;
 }
 
 /** Why a Procedure choice cannot run on a schedule, after its name in the list (#1718 UX P2). */
@@ -569,9 +757,15 @@ export interface TriggerFormProblem {
  * #1718 UX P2: a problem `create_trigger` / `update_trigger` refused for that no field of the form
  * holds — they come from making a goal of the Procedure (`goal/from-procedure.ts`, the plan's own
  * checks) — in the person's words: the ones the kernel words the same way each time, and for any
- * other a sentence that it cannot make a goal now, the kernel's text under 「技术细节」.
+ * other a sentence that it cannot make a goal now, the kernel's text under 「技术细节」. A plan
+ * step is named by its place among the chosen Procedure's steps (`procedure`'s `stepNumbers`,
+ * #1720 UX P3), its key only when the Procedure is not known.
  */
-export function triggerFormProblem(problem: string, t: Translate): TriggerFormProblem {
+export function triggerFormProblem(
+  problem: string,
+  t: Translate,
+  procedure: Pick<ProcedureChoice, 'stepNumbers'> | null = null,
+): TriggerFormProblem {
   const manual = /^Procedure step (\d+) is an? (operation|approval) step — /.exec(problem);
   if (manual) {
     const [, n, kind] = manual;
@@ -600,10 +794,16 @@ export function triggerFormProblem(problem: string, t: Translate): TriggerFormPr
   }
   const missing = /^step "([^"]+)": WorkerDefinition \S+ does not exist$/.exec(problem);
   if (missing) {
+    const key = missing[1] as string;
+    const n = procedure?.stepNumbers.get(key);
+    const step =
+      n !== undefined
+        ? t(`这个流程的第 ${n} 步`, `Step ${n} of this Procedure`)
+        : t(`流程的步骤 ${key} `, `The Procedure’s step ${key}`);
     return {
       text: t(
-        `流程的步骤 ${missing[1]} 要运行的 Worker 版本在这个工作区里没有：换一个流程，或先在「能力目录」里把那个 Worker 发布出来`,
-        `The Worker version step ${missing[1]} of the Procedure runs is not in this workspace: choose another Procedure, or publish that Worker in the Catalog first`,
+        `${step}要运行的 Worker 版本在这个工作区里没有：换一个流程，或先在「能力目录」里把那个 Worker 发布出来`,
+        `${step} runs a Worker version this workspace does not have: choose another Procedure, or publish that Worker in the Catalog first`,
       ),
       raw: problem,
     };

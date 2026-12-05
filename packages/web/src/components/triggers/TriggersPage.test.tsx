@@ -131,7 +131,7 @@ describe('TriggersPage (S11 TR2b)', () => {
     );
   });
 
-  it('a builder with none yet is told how to make one; a member is told who can', async () => {
+  it('a builder with none yet is told how to make one; so is a member, with a sentence', async () => {
     const builder = scriptedHttp({
       get_workspace: () => workspaceAs(CREATOR, 'builder'),
       list_triggers: () => ({ items: [] }),
@@ -148,6 +148,7 @@ describe('TriggersPage (S11 TR2b)', () => {
     expect(screen.getByTestId('trigger-new')).toBeTruthy();
     cleanup();
 
+    // TR3b: a member makes one too, handing a sentence to the read-only Worker.
     const member = scriptedHttp({
       get_workspace: () => workspaceAs(CREATOR, 'member'),
       list_triggers: () => ({ items: [] }),
@@ -156,9 +157,9 @@ describe('TriggersPage (S11 TR2b)', () => {
     renderPage(member);
     await waitFor(() =>
       expect(screen.getByTestId('triggers-empty').textContent).toContain(
-        '建一个要有构建者或工作区所有者的角色',
+        '：写一段要只读 Worker 定时去做的事，再写时间表。',
       ),
     );
-    expect(screen.queryByTestId('trigger-new')).toBeNull();
+    expect(screen.getByTestId('trigger-new')).toBeTruthy();
   });
 });

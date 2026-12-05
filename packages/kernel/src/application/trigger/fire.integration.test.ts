@@ -51,6 +51,7 @@ import {
   RunConfigSnapshotSchema,
   completeTaskWithResult,
   defaultWorkerCapabilities,
+  resolveStepAuthority,
 } from '../task/index.js';
 import {
   deprecateProcedure,
@@ -1517,11 +1518,22 @@ describe.runIf(DATABASE_URL !== undefined)(
         const goal = await ranOnce(made, firstTime(made));
         expect(goal).toMatchObject({ status: 'completed', outcome: null, outcomeBasis: null });
         expect(goal.endedAt).not.toBeNull();
-        expect(await as('alice', 'get_goal', { goalRunId: goal.id })).toMatchObject({
+        const read = (await as('alice', 'get_goal', { goalRunId: goal.id })) as {
+          planRevision: { hints: { code: string }[] };
+        };
+        expect(read).toMatchObject({
           status: 'completed',
           outcome: 'reported',
           outcomeBasis: null,
+          readOnly: true,
+          // Its results are in the Trigger's own conversation (UX on #1721).
+          fromTrigger: { triggerId: made.id, chatId: made.chatId },
         });
+        expect(made.chatId).not.toBeNull();
+        // Nothing is left to the requester's word either (UX on #1721).
+        expect(read.planRevision.hints.map((hint) => hint.code)).not.toContain(
+          'requester_confirm_only',
+        );
         // Nothing was checked: no round, not even the requester's implicit confirmation.
         expect(
           await rows(
@@ -1552,10 +1564,17 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       it('a run that may act, or whose plan declares a check, is verified as before', async () => {
         const acting = await create();
-        expect(await ranOnce(acting, firstTime(acting))).toMatchObject({
-          status: 'verifying',
-          outcome: null,
-        });
+        const verifying = await ranOnce(acting, firstTime(acting));
+        expect(verifying).toMatchObject({ status: 'verifying', outcome: null });
+        // The requester confirms it, and its plan says so.
+        const read = (await as('alice', 'get_goal', { goalRunId: verifying.id })) as {
+          readOnly: boolean;
+          planRevision: { hints: { code: string }[] };
+        };
+        expect(read.readOnly).toBe(false);
+        expect(read.planRevision.hints.map((hint) => hint.code)).toContain(
+          'requester_confirm_only',
+        );
         const checked = await publishedProcedure(worker, [
           { kind: 'verify', description: 'The site answers.' },
         ]);
@@ -1614,81 +1633,97 @@ describe.runIf(DATABASE_URL !== undefined)(
         ...fields,
       });
 
-      it('a member’s runs one step, the pinned Worker handed its sentence, read-only, within the platform’s budget — reported once the step is done; the step holds nothing that acts or proposes (legacy 1032)', async () => {
-        const member = await newPrincipal('member');
-        const made = await create(prompt(), { id: member, role: 'member' });
-        expect(made).toMatchObject({
-          readOnly: true,
-          budget: TRIGGER_PROMPT_BUDGET_DEFAULT,
-          action: {
-            kind: 'prompt',
-            text: SENTENCE,
-            workerDefinitionId: worker.definitionId,
-            workerVersion: worker.version,
-          },
-        });
-
-        await fire(made, firstTime(made));
-        expect(await lastRunOf(made.id)).toMatchObject({ outcome: 'started', failure: null });
-        const goal = await goalOf((await lastRunOf(made.id)).goal_run_id);
-        expect(goal).toMatchObject({
-          readOnly: true,
-          onBehalfOf: member,
-          statement: NAME,
-          budget: TRIGGER_PROMPT_BUDGET_DEFAULT,
-          fromTrigger: { triggerId: made.id },
-        });
-        const plan = (await admin((client) => getPlanRevision(client, workspaceId, goal.id, 1)))
-          ?.plan;
-        expect(plan).toMatchObject({
-          steps: [
-            {
-              key: 'report',
-              worker: { definitionId: worker.definitionId, version: worker.version },
-              input: SENTENCE,
+      // A builder's run is the one that tests legacy 1032: a member's own scope holds no proposal,
+      // so only a builder's step would carry one were the read-only rule not to drop it.
+      it.each(['member', 'builder'] as const)(
+        'a %s’s runs one step, the pinned Worker handed its sentence, read-only, within the platform’s budget — reported once the step is done; the step holds nothing that acts or proposes (legacy 1032)',
+        async (role) => {
+          const creator = await newPrincipal(role);
+          const made = await create(prompt(), { id: creator, role });
+          expect(made).toMatchObject({
+            readOnly: true,
+            budget: TRIGGER_PROMPT_BUDGET_DEFAULT,
+            action: {
+              kind: 'prompt',
+              text: SENTENCE,
+              workerDefinitionId: worker.definitionId,
+              workerVersion: worker.version,
             },
-          ],
-        });
-        expect((plan?.steps as unknown[]).length).toBe(1);
-        expect(plan).not.toHaveProperty('acceptance');
+          });
 
-        const step = await startedStep(goal);
-        const [task] = await rows<{ run_config_snapshot: unknown }>(
-          'select run_config_snapshot from tasks where workspace_id = $1 and id = $2',
-          [workspaceId, step.taskId],
-        );
-        const handle = RunConfigSnapshotSchema.parse(task?.run_config_snapshot).handle;
-        // The Worker declares none, so it would hold the platform's default — proposals among them.
-        expect(
-          defaultWorkerCapabilities(WORKER_CEILING_CAPABILITIES).some((name) =>
-            name.startsWith('propose_'),
-          ),
-        ).toBe(true);
-        expect(handle.capabilities.filter((name) => name.startsWith('propose_'))).toEqual([]);
-        expect(handle.capabilities.filter(isExecuteClassCapability)).toEqual([]);
-        expect(handle.capabilities).toContain('report_task_result');
-        expect(handle.gatekeepers ?? []).toEqual([]);
-        const [minted] = await rows<{ scope: { capabilities: string[] } }>(
-          `select h.scope from worker_runs w
+          await fire(made, firstTime(made));
+          expect(await lastRunOf(made.id)).toMatchObject({ outcome: 'started', failure: null });
+          const goal = await goalOf((await lastRunOf(made.id)).goal_run_id);
+          expect(goal).toMatchObject({
+            readOnly: true,
+            onBehalfOf: creator,
+            statement: NAME,
+            budget: TRIGGER_PROMPT_BUDGET_DEFAULT,
+            fromTrigger: { triggerId: made.id },
+          });
+          const plan = (await admin((client) => getPlanRevision(client, workspaceId, goal.id, 1)))
+            ?.plan;
+          expect(plan).toMatchObject({
+            steps: [
+              {
+                key: 'report',
+                worker: { definitionId: worker.definitionId, version: worker.version },
+                input: SENTENCE,
+              },
+            ],
+          });
+          expect((plan?.steps as unknown[]).length).toBe(1);
+          expect(plan).not.toHaveProperty('acceptance');
+
+          const step = await startedStep(goal);
+          const [task] = await rows<{ run_config_snapshot: unknown }>(
+            'select run_config_snapshot from tasks where workspace_id = $1 and id = $2',
+            [workspaceId, step.taskId],
+          );
+          const handle = RunConfigSnapshotSchema.parse(task?.run_config_snapshot).handle;
+          // The Worker declares none, so it would hold the platform's default — proposals among them —
+          // and a builder's step that is not read-only does hold them.
+          expect(
+            defaultWorkerCapabilities(WORKER_CEILING_CAPABILITIES).some((name) =>
+              name.startsWith('propose_'),
+            ),
+          ).toBe(true);
+          const acting = await admin((client) =>
+            resolveStepAuthority(client, workspaceId, creator, {
+              definitionId: worker.definitionId,
+              version: worker.version,
+            }),
+          );
+          if (acting.kind !== 'ok') throw new Error(`no step authority: ${acting.refusal.detail}`);
+          expect(acting.childScope.capabilities.some((name) => name.startsWith('propose_'))).toBe(
+            role === 'builder',
+          );
+          expect(handle.capabilities.filter((name) => name.startsWith('propose_'))).toEqual([]);
+          expect(handle.capabilities.filter(isExecuteClassCapability)).toEqual([]);
+          expect(handle.capabilities).toContain('report_task_result');
+          expect(handle.gatekeepers ?? []).toEqual([]);
+          const [minted] = await rows<{ scope: { capabilities: string[] } }>(
+            `select h.scope from worker_runs w
              join capability_handles h
                on h.workspace_id = w.workspace_id and h.session_id = w.session_id
             where w.workspace_id = $1 and w.id = $2`,
-          [workspaceId, step.workerRunId],
-        );
-        expect([...(minted?.scope.capabilities ?? [])].sort()).toEqual(
-          [...handle.capabilities].sort(),
-        );
+            [workspaceId, step.workerRunId],
+          );
+          expect([...(minted?.scope.capabilities ?? [])].sort()).toEqual(
+            [...handle.capabilities].sort(),
+          );
 
-        expect(await finishedStep(goal, step)).toMatchObject({
-          status: 'completed',
-          outcome: null,
-          outcomeBasis: null,
-        });
-        expect(await call(member, 'member', 'get_goal', { goalRunId: goal.id })).toMatchObject({
-          status: 'completed',
-          outcome: 'reported',
-        });
-      });
+          expect(await finishedStep(goal, step)).toMatchObject({
+            status: 'completed',
+            outcome: null,
+            outcomeBasis: null,
+          });
+          expect(await call(creator, role, 'get_goal', { goalRunId: goal.id })).toMatchObject({
+            status: 'completed',
+            outcome: 'reported',
+          });
+        },
+      );
 
       it('its pinned Worker no longer a read-only one its creator may use: skipped `target_unpublished`, and paused `procedure_unpublished`', async () => {
         const member = await newPrincipal('member');

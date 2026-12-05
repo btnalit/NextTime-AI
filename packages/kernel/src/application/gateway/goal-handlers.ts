@@ -191,6 +191,7 @@ function toWireGoalRun(summary: GoalRunSummary): GoalRunWire {
     endedAt: iso(goal.endedAt),
     // C-006 TR3: present only on a run a scheduled task started.
     ...(summary.fromTrigger ? { fromTrigger: { ...summary.fromTrigger } } : {}),
+    readOnly: goal.readOnly,
   };
 }
 

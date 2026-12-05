@@ -429,6 +429,62 @@ describe('PlatformSettingsPage', () => {
     });
   });
 
+  describe('TR3b: 「一段话」每次运行的预算', () => {
+    it('sends the whole budget when any of it changed, the wall clock in seconds', async () => {
+      const http = scriptedHttp({
+        get_platform_settings: () => settings(),
+        list_workspaces: () => ({ items: [] }),
+        update_platform_settings: (params) => {
+          expect(params).toEqual({
+            triggerPromptBudget: {
+              maxTokens: 200_000,
+              maxSteps: 2,
+              maxRevisions: 0,
+              maxWallClockSeconds: 1200,
+            },
+          });
+          return settings({ version: 4 });
+        },
+      });
+      renderPage(http);
+
+      await screen.findByTestId('platform-settings-form');
+      expect(
+        (screen.getByTestId('platform-settings-promptMaxWallClockMinutes') as HTMLInputElement)
+          .value,
+      ).toBe('30');
+      fireEvent.change(screen.getByTestId('platform-settings-promptMaxSteps'), {
+        target: { value: '2' },
+      });
+      fireEvent.change(screen.getByTestId('platform-settings-promptMaxWallClockMinutes'), {
+        target: { value: '20' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: '保存' }));
+      await screen.findByTestId('platform-settings-saved');
+      expect(http.calls.filter((call) => call.name === 'update_platform_settings')).toHaveLength(1);
+    });
+
+    it('a field that is not a budget is refused before it is sent', async () => {
+      const http = scriptedHttp({
+        get_platform_settings: () => settings(),
+        list_workspaces: () => ({ items: [] }),
+      });
+      renderPage(http);
+
+      await screen.findByTestId('platform-settings-form');
+      fireEvent.change(screen.getByTestId('platform-settings-promptMaxSteps'), {
+        target: { value: '0' },
+      });
+      const fieldset = screen.getByTestId('platform-settings-prompt-budget');
+      expect(within(fieldset).getByRole('alert').textContent).toContain('步骤尝试是 1 以上的整数');
+      expect(screen.getByRole('button', { name: '保存' }).hasAttribute('disabled')).toBe(true);
+      expect(screen.getByTestId('platform-settings-missing').textContent).toContain(
+        '改正「一段话」每次运行的预算',
+      );
+      expect(http.calls.some((call) => call.name === 'update_platform_settings')).toBe(false);
+    });
+  });
+
   it('the default platform role options are words, not raw enum values', async () => {
     const http = scriptedHttp({
       get_platform_settings: () => settings(),

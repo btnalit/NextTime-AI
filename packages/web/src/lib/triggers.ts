@@ -39,8 +39,23 @@ const PAUSE_REASON: Readonly<Record<TriggerPauseReason, Pair>> = {
   platform_hold: ['平台关闭了定时任务', 'The platform turned scheduled tasks off'],
 };
 
-/** Why a paused Trigger is paused (`pauseReason`). */
-export function triggerPauseReasonLabel(reason: TriggerPauseReason, t: Translate): string {
+/** TR3b: a sentence's scheduled task is paused `procedure_unpublished` when the read-only Worker it
+ *  pinned no longer qualifies; resuming keeps the pin, a change pins the current one. */
+const PROMPT_WORKER_GONE: Pair = [
+  '它钉住的只读 Worker 已不可用，平台暂停了它。修改并保存一次就会换成现在可用的，之后再恢复',
+  'The read-only Worker it pinned is no longer available, so the platform paused it. Save it once from Change to pin the current one, then resume',
+];
+
+/** Why a paused Trigger is paused (`pauseReason`); `actionKind` tells a sentence's pinned Worker
+ *  from a Procedure version when it is the one that is gone. */
+export function triggerPauseReasonLabel(
+  reason: TriggerPauseReason,
+  t: Translate,
+  actionKind?: TriggerActionWire['kind'],
+): string {
+  if (reason === 'procedure_unpublished' && actionKind === 'prompt') {
+    return pick(PROMPT_WORKER_GONE, t);
+  }
   return pick(PAUSE_REASON[reason], t);
 }
 
@@ -51,14 +66,16 @@ export function triggerPauseReasonLabel(reason: TriggerPauseReason, t: Translate
  * that is no hold is its creator's. `null` when it is not paused for a reason.
  */
 export function triggerPauseText(
-  trigger: Pick<TriggerWire, 'status' | 'pauseReason' | 'pausedBy' | 'pausedByAuthority'>,
+  trigger: Pick<TriggerWire, 'status' | 'pauseReason' | 'pausedBy' | 'pausedByAuthority'> & {
+    readonly action?: Pick<TriggerActionWire, 'kind'>;
+  },
   readerId: string | null,
   nameOf: (principalId: string) => string | null,
   t: Translate,
 ): string | null {
   if (trigger.pauseReason === null) return null;
   if (trigger.pauseReason !== 'requested' || trigger.pausedBy === null) {
-    return triggerPauseReasonLabel(trigger.pauseReason, t);
+    return triggerPauseReasonLabel(trigger.pauseReason, t, trigger.action?.kind);
   }
   const held = triggerHeld(trigger);
   if (trigger.pausedBy === readerId) {
@@ -89,8 +106,18 @@ const SKIP_REASON: Readonly<Record<TriggerRunSkipReason, Pair>> = {
   missed: ['平台停机时错过了这个时间', 'The platform was down at that time'],
 };
 
-/** Why a run was skipped (`skipReason`). */
-export function triggerSkipReasonLabel(reason: TriggerRunSkipReason, t: Translate): string {
+/** Why a run was skipped (`skipReason`); `actionKind` as for {@link triggerPauseReasonLabel}. */
+export function triggerSkipReasonLabel(
+  reason: TriggerRunSkipReason,
+  t: Translate,
+  actionKind?: TriggerActionWire['kind'],
+): string {
+  if (reason === 'target_unpublished' && actionKind === 'prompt') {
+    return t(
+      '它钉住的只读 Worker 已不可用',
+      'The read-only Worker it pinned is no longer available',
+    );
+  }
   return pick(SKIP_REASON[reason], t);
 }
 
@@ -122,8 +149,9 @@ export function triggerRunNote(
     readonly failure: TriggerRunFailure | null;
   },
   t: Translate,
+  actionKind?: TriggerActionWire['kind'],
 ): string | null {
-  if (run.skipReason !== null) return triggerSkipReasonLabel(run.skipReason, t);
+  if (run.skipReason !== null) return triggerSkipReasonLabel(run.skipReason, t, actionKind);
   if (run.failure !== null) return triggerFailureLabel(run.failure, t);
   return null;
 }
@@ -355,6 +383,11 @@ export function actionText(action: TriggerActionWire, t: Translate): string {
   );
 }
 
+/** What kind of thing it does, as a tag: 流程 or 一段话. */
+export function actionKindLabel(kind: TriggerActionWire['kind'], t: Translate): string {
+  return kind === 'procedure' ? t('流程', 'Procedure') : t('一段话', 'Sentence');
+}
+
 // -------------------------------------------------------------------------------------------
 // What the reader may do
 // -------------------------------------------------------------------------------------------
@@ -457,16 +490,12 @@ export function triggerErrors(t: Translate): ErrorOverrides {
       'You already have as many active scheduled tasks as the platform allows each person. Pause or delete one, then try again.',
     ),
     no_read_only_worker: t(
-      '工作区还没有可用的只读 Worker，不能运行「一段话」的定时任务。请工作区所有者先装好并绑定一个。',
-      'The workspace has no read-only Worker to carry a sentence. A workspace owner installs and binds one first.',
+      '工作区里还没有你能用的只读 Worker 来接这段话：要有一个已发布、不声明执行类能力、也没被你的智能体配置排除的 Worker。请工作区所有者先装一个，比如能力包 ops-base 里带的那个。',
+      'The workspace has no read-only Worker you may use to carry the sentence: one that is published, declares no execute-class capability and your agent profile does not exclude. A workspace owner installs one first; the ops-base pack brings one.',
     ),
     credentials_in_text: t(
-      '名字或参数里有像凭据的写法（token、key、密码的值，或 Bearer、名称=值 这样的写法），已拒绝，什么也没保存。运行会通过门鉴权，这里不放凭据。',
-      'The name or a parameter looks like it carries a credential (a token, key or password value, or a Bearer or name=value form), so it was refused and nothing was saved. Runs authenticate through the gates; no credential belongs here.',
-    ),
-    not_implemented: t(
-      '「给智能体一段话」的定时任务还没有开放，先用流程建。',
-      'A scheduled task that hands a sentence to an agent is not available yet; use a Procedure.',
+      '名字、参数或这段话里有像凭据的写法（token、key、密码的值，或 Bearer、名称=值 这样的写法），已拒绝，什么也没保存。运行会通过门鉴权，这里不放凭据。',
+      'The name, a parameter or the sentence looks like it carries a credential (a token, key or password value, or a Bearer or name=value form), so it was refused and nothing was saved. Runs authenticate through the gates; no credential belongs here.',
     ),
   };
 }

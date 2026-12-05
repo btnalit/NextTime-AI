@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { TriggerDetailWire } from '@nexttime/shared';
+import { TRIGGER_PROMPT_BUDGET_DEFAULT, type TriggerDetailWire } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
@@ -47,6 +47,7 @@ function handlers(
     preview_trigger_schedule: () => ({
       nextRunsAt: ['2026-12-05T01:00:00.000Z', '2026-12-06T01:00:00.000Z'],
       minIntervalMinutes: 15,
+      promptBudget: TRIGGER_PROMPT_BUDGET_DEFAULT,
     }),
     ...extra,
   };
@@ -63,6 +64,14 @@ function renderForm(http: CapabilityCaller, triggerId?: string) {
 }
 
 const asCreator = { id: CREATOR, role: 'builder' as const };
+const asMember = { id: CREATOR, role: 'member' as const };
+
+const PROMPT_ACTION = {
+  kind: 'prompt',
+  text: '看一下各主机的磁盘使用',
+  workerDefinitionId: '00000000-0000-4000-8000-0000000000f9',
+  workerVersion: 1,
+} as const;
 
 const callsOf = (http: { calls: { name: string; params: unknown }[] }, name: string) =>
   http.calls.filter((call) => call.name === name);
@@ -261,10 +270,10 @@ describe('TriggerFormPage (S11 TR2b)', () => {
     expect(screen.queryByTestId('trigger-form-problems')).toBeNull();
   });
 
-  it('a member cannot make one; no one but its creator changes one', async () => {
-    renderForm(scriptedHttp(handlers({ id: CREATOR, role: 'member' })));
+  it('an auditor cannot make one; no one but its creator changes one', async () => {
+    renderForm(scriptedHttp(handlers({ id: CREATOR, role: 'auditor' as Role })));
     expect((await screen.findByTestId('trigger-form-forbidden')).textContent).toContain(
-      '要有构建者或工作区所有者的角色',
+      '要有成员或以上的角色',
     );
     cleanup();
 
@@ -288,5 +297,170 @@ describe('TriggerFormPage (S11 TR2b)', () => {
     expect((await screen.findByTestId('trigger-form-not-editable')).textContent).toContain(
       '它已经结束、删除或还在等确认',
     );
+  });
+});
+
+describe('TriggerFormPage: a scheduled task that hands over a sentence (S11 TR3b)', () => {
+  it('a member makes one: no Procedure to pick, always read-only, the platform’s budget unless lowered', async () => {
+    const http = scriptedHttp(
+      handlers(asMember, { create_trigger: () => trigger({ action: PROMPT_ACTION }) }),
+    );
+    const onSaved = renderForm(http);
+
+    const text = await screen.findByTestId('trigger-form-prompt');
+    // A member runs no Procedure: neither the choice nor the list is offered.
+    expect(screen.queryByTestId('trigger-form-action-kind')).toBeNull();
+    expect(screen.queryByTestId('trigger-form-procedure')).toBeNull();
+    const readOnly = screen.getByTestId('trigger-form-read-only') as HTMLInputElement;
+    expect(readOnly.checked).toBe(true);
+    expect(readOnly.disabled).toBe(true);
+    expect(screen.getByTestId('trigger-form-missing').textContent).toContain('写这段话');
+
+    fireEvent.change(screen.getByTestId('trigger-form-name'), { target: { value: '磁盘巡检' } });
+    fireEvent.change(text, { target: { value: '看一下各主机的磁盘使用' } });
+    // The platform's budget comes with the schedule's preview: a member cannot read the settings.
+    await waitFor(() =>
+      expect(screen.getByTestId('trigger-form-prompt-budget').textContent).toContain(
+        'Token 200000、步骤尝试 3、计划修订 0、用时 30 分钟',
+      ),
+    );
+    expect(screen.queryByTestId('trigger-form-budget-maxTokens')).toBeNull();
+
+    const submit = screen.getByTestId('trigger-form-submit') as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(callsOf(http, 'create_trigger')[0]?.params).toEqual({
+      name: '磁盘巡检',
+      schedule: { kind: 'cron', expression: '0 9 * * *', timezone: browserTimeZone() },
+      action: { kind: 'prompt', text: '看一下各主机的磁盘使用' },
+      pauseAfterFailures: 3,
+    });
+    expect(callsOf(http, 'list_procedures')).toHaveLength(0);
+  });
+
+  it('a builder picks it instead of a Procedure, and may lower its budget, never above the platform’s', async () => {
+    const http = scriptedHttp(
+      handlers(asCreator, { create_trigger: () => trigger({ action: PROMPT_ACTION }) }),
+    );
+    const onSaved = renderForm(http);
+    fireEvent.click(await screen.findByTestId('trigger-form-action-prompt'));
+    expect(screen.queryByTestId('trigger-form-procedure')).toBeNull();
+    fireEvent.change(screen.getByTestId('trigger-form-name'), { target: { value: '磁盘巡检' } });
+    fireEvent.change(screen.getByTestId('trigger-form-prompt'), {
+      target: { value: '看一下各主机的磁盘使用' },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('trigger-form-prompt-budget').textContent).toContain(
+        'Token 200000',
+      ),
+    );
+
+    // Unticked, it starts from the platform's.
+    fireEvent.click(screen.getByTestId('trigger-form-prompt-budget-default'));
+    const tokens = screen.getByTestId('trigger-form-budget-maxTokens') as HTMLInputElement;
+    expect(tokens.value).toBe('200000');
+    fireEvent.change(tokens, { target: { value: '300000' } });
+    expect(within(screen.getByTestId('trigger-form-budget')).getByRole('alert').textContent).toBe(
+      '不能超过平台给「一段话」定的上限：Token 最多 200000',
+    );
+    expect((screen.getByTestId('trigger-form-submit') as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(tokens, { target: { value: '50000' } });
+    fireEvent.click(screen.getByTestId('trigger-form-submit'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(callsOf(http, 'create_trigger')[0]?.params).toEqual({
+      name: '磁盘巡检',
+      schedule: { kind: 'cron', expression: '0 9 * * *', timezone: browserTimeZone() },
+      action: { kind: 'prompt', text: '看一下各主机的磁盘使用' },
+      budget: { maxTokens: 50000, maxSteps: 3, maxRevisions: 0, maxWallClockSeconds: 1800 },
+      pauseAfterFailures: 3,
+    });
+  });
+
+  it('one whose pinned Worker is gone says so, and saving it as it is re-pins', async () => {
+    const http = scriptedHttp(
+      handlers(asCreator, {
+        get_trigger: () =>
+          triggerDetail({
+            action: PROMPT_ACTION,
+            budget: { maxTokens: 50000, maxSteps: 2, maxRevisions: 0, maxWallClockSeconds: 600 },
+            status: 'paused',
+            pauseReason: 'procedure_unpublished',
+            pausedByAuthority: null,
+            nextRunAt: null,
+          } as Partial<TriggerDetailWire>),
+        update_trigger: () => trigger({ action: PROMPT_ACTION, revision: 2 }),
+      }),
+    );
+    const onSaved = renderForm(http, TRIGGER_ID);
+    expect((await screen.findByTestId('trigger-form-pin-gone')).textContent).toContain(
+      '保存一次就会换成工作区现在可用的只读 Worker，之后再恢复它',
+    );
+    expect((screen.getByTestId('trigger-form-prompt') as HTMLTextAreaElement).value).toBe(
+      '看一下各主机的磁盘使用',
+    );
+    fireEvent.click(screen.getByTestId('trigger-form-submit'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(callsOf(http, 'update_trigger')[0]?.params).toEqual({
+      triggerId: TRIGGER_ID,
+      revision: 1,
+      action: { kind: 'prompt', text: '看一下各主机的磁盘使用' },
+    });
+  });
+
+  it('one whose budget is above a lowered ceiling says so; taking the platform’s sends it', async () => {
+    const http = scriptedHttp(
+      handlers(asMember, {
+        get_trigger: () => triggerDetail({ action: PROMPT_ACTION }),
+        update_trigger: () => trigger({ action: PROMPT_ACTION, revision: 2 }),
+      }),
+    );
+    const onSaved = renderForm(http, TRIGGER_ID);
+    // The fixture's 10 steps and 60 minutes are above the platform's 3 and 30.
+    await waitFor(() =>
+      expect(within(screen.getByTestId('trigger-form-budget')).getByRole('alert').textContent).toBe(
+        '不能超过平台给「一段话」定的上限：步骤尝试最多 3、用时最多 30 分钟',
+      ),
+    );
+    expect((screen.getByTestId('trigger-form-submit') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('trigger-form-prompt-budget-default'));
+    fireEvent.click(screen.getByTestId('trigger-form-submit'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(callsOf(http, 'update_trigger')[0]?.params).toEqual({
+      triggerId: TRIGGER_ID,
+      revision: 1,
+      budget: TRIGGER_PROMPT_BUDGET_DEFAULT,
+    });
+  });
+
+  it('a Procedure whose Worker is missing names the step by its place, the kernel’s words under 技术细节 (#1720 UX P3)', async () => {
+    const missing =
+      'step "step-1": WorkerDefinition 00000000-0000-4000-8000-0000000000f9@1 does not exist';
+    const http = scriptedHttp(
+      handlers(asCreator, {
+        create_trigger: () => {
+          throw new HttpError('capability_error', 'invalid', 'invalid_params', {
+            problems: [missing],
+          });
+        },
+      }),
+    );
+    renderForm(http);
+    fireEvent.change(await screen.findByTestId('trigger-form-name'), {
+      target: { value: '每日巡检' },
+    });
+    await screen.findByRole('option', { name: `${procedureRow().name} · v2` });
+    fireEvent.change(screen.getByTestId('trigger-form-procedure'), {
+      target: { value: PROCEDURE_ID },
+    });
+    const submit = screen.getByTestId('trigger-form-submit') as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    const rest = await screen.findByTestId('trigger-form-problems');
+    expect(within(rest).getByRole('listitem').firstChild?.textContent).toBe(
+      '这个流程的第 1 步要运行的 Worker 版本在这个工作区里没有：换一个流程，或先在「能力目录」里把那个 Worker 发布出来',
+    );
+    expect(within(rest).getByTestId('trigger-form-problem-detail').textContent).toBe(missing);
   });
 });

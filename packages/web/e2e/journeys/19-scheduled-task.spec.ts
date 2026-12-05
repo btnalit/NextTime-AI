@@ -1,7 +1,9 @@
 import type {
   CreateUserResultWire,
+  GoalDetailWire,
   PlatformSettingsWire,
   TriggerRunWire,
+  TriggerSchedulePreviewWire,
   TriggerWire,
   WorkerDefinitionWire,
 } from '@nexttime/shared';
@@ -23,7 +25,7 @@ import {
 
 /**
  * Journey ⑲: 定时任务的一生——平台打开开关，构建者建一个、立即运行、修改、暂停、恢复，所有者锁定与
- * 解除，删除（S11 TR2b，C-006；缺口 G5：控制台写操作走真实内核）
+ * 解除，删除；再建一个把一段话交给只读 Worker 的（S11 TR2b、TR3b，C-006；缺口 G5：控制台写操作走真实内核）
  *
  * 步骤:
  *   1. 平台管理员在「平台设置」勾上「允许定时任务」，保存（`update_platform_settings`）。
@@ -37,7 +39,11 @@ import {
  *   7. 构建者回来：「恢复」和「立即运行」不可用，页面说要等所有者解除；没有「解除锁定」。
  *   8. 所有者「解除锁定」（`release_trigger_hold`），定时任务仍暂停；再把它删除（`delete_trigger`，
  *      键入名字确认）。
- *   9. 平台管理员回到「平台设置」取消勾选，保存，开关回到关。
+ *   9. 构建者再建一个，选「把一段话交给只读 Worker」，写那段话，预算用平台的，建好并生效
+ *      （`create_trigger`）；它的页面写着由工作区的只读 Worker 来做；立即运行（TR3b）。等那次运行
+ *      的目标以「已汇报」结束，从运行记录打开它：说明里「结果见定时任务的对话」链到这个定时任务的
+ *      对话，「验收」一节说记为「已汇报」、不请请求人确认（截图，UX 在 #1721 的建议）。
+ *  10. 平台管理员回到「平台设置」取消勾选，保存，开关回到关。
  * 状态覆盖:
  *   - 空: 第 2 步之前——全新工作区的「定时任务」说还没有定时任务，并说怎么建。
  *   - 错: 跳过——时间表写错、流程未发布、版本过期（409 trigger_changed）、平台关着（409
@@ -51,13 +57,14 @@ import {
  *     「定时任务已暂停并锁定」「锁定已解除」「定时任务已删除」），并从页面外读 `get_trigger` /
  *     `list_trigger_runs` / `get_platform_settings` 确认真的变了：建好后生效中、立即运行记了一次
  *     `started` 的运行、改动后是第 2 版、暂停与恢复、锁定的是所有者、解除后仍暂停且没有锁定、删除后是
- *     已删除；开关在旅程开始时打开、结束时关上。
+ *     已删除；一段话的那个只读、预算是平台的、钉住了工作区的一个只读 Worker、立即运行记了一次 `started`，
+ *     它的目标以「已汇报」结束；开关在旅程开始时打开、结束时关上。
  *
  * 准备工作在页面外做，不算控制台操作：所有者发布一个 Worker 和一个用它做一步的流程（旅程 ⑮ 在控制台
  * 里写过流程）；平台管理员建一个不加入任何工作区的用户（`create_user`），所有者按构建者把这个用户加进
  * 工作区（`add_member`，旅程 ⑥ 在控制台里走过）。定时任务以创建人的名义发起目标，只有人能建（服务凭证
- * 建会被拒绝，`not_for_person`），要构建者或所有者的角色；别人的定时任务所有者暂停才是锁定。构建者第一次
- * 登录时改掉临时密码。立即运行建的目标由 CI 的假 Worker 执行器跑
+ * 建会被拒绝，`not_for_person`），运行流程的要构建者或所有者的角色（一段话的成员就能建）；别人的定时任务
+ * 所有者暂停才是锁定。构建者第一次登录时改掉临时密码。立即运行建的目标由 CI 的假 Worker 执行器跑
  * （`FAKE_INVOKE_WORKER=1`）。新工作区有每天 10 美元的成本上限（M2），所以定时任务能生效。
  * 只有页面发出的调用才算数（`lib/test.ts`），准备和核对都从 Node 调。平台开关是全平台的：旅程失败
  * 时也由 `withRestore` 以平台管理员关上它。
@@ -68,6 +75,8 @@ const WORKER = `journey19-worker-${RUN}`;
 const PROCEDURE = `journey19-proc-${RUN}`;
 const NAME = `旅程⑲ 每年整理一次（${RUN}）`;
 const RENAMED = `旅程⑲ 每年一月整理（${RUN}）`;
+const SENTENCE_NAME = `旅程⑲ 每年看一次磁盘（${RUN}）`;
+const SENTENCE = '看一下各主机的磁盘使用，超过 80% 的列出来';
 const BUILDER_LOGIN = `j19builder${RUN}`;
 const BUILDER_NAME = `旅程⑲ 构建者 ${RUN}`;
 const HELD_NOTE = '你不能恢复或立即运行，要等所有者解除锁定';
@@ -334,7 +343,93 @@ test.describe('Journey ⑲: 定时任务的一生', () => {
         expect(await read()).toMatchObject({ status: 'deleted' });
         await signedOut(page);
 
-        // --- 9. 平台管理员关上开关 --------------------------------------------------------------
+        // --- 9. 构建者把一段话交给只读 Worker（TR3b）--------------------------------------------
+        await loginAsOwnerWithPassword(page, BUILDER_LOGIN, builderPassword);
+        await openTriggers(page);
+        await page.getByRole('link', { name: '新建定时任务', exact: true }).click();
+        await expect(
+          page.getByRole('heading', { level: 1, name: '新建定时任务', exact: true }),
+        ).toBeVisible({ timeout: 15_000 });
+        await page.getByLabel(/^名字/).fill(SENTENCE_NAME);
+        await page.getByRole('radio', { name: '把一段话交给只读 Worker', exact: true }).check();
+        await page.getByLabel(/^每次交给只读 Worker 的一段话/).fill(SENTENCE);
+        await page.getByLabel(/^cron 表达式/).fill('0 3 1 1 *');
+        // The platform's budget comes with the preview; a builder cannot read the settings.
+        await expect(page.getByTestId('trigger-form-prompt-budget')).toContainText(
+          '每次运行：Token',
+          {
+            timeout: 15_000,
+          },
+        );
+        await expect(page.getByRole('checkbox', { name: '每次运行只能观察' })).toBeChecked();
+        await page.getByRole('button', { name: '建好并生效', exact: true }).click();
+        await expect(page.getByRole('heading', { level: 1, name: SENTENCE_NAME })).toBeVisible({
+          timeout: 15_000,
+        });
+        triggerId = decodeURIComponent(new URL(page.url()).hash.split('/').pop() ?? '');
+        const preview = await callCap<TriggerSchedulePreviewWire>(
+          page,
+          'preview_trigger_schedule',
+          { schedule: { kind: 'cron', expression: '0 3 1 1 *', timezone: 'UTC' }, count: 1 },
+        );
+        const sentence = await read();
+        expect(sentence).toMatchObject({
+          name: SENTENCE_NAME,
+          status: 'active',
+          readOnly: true,
+          action: { kind: 'prompt', text: SENTENCE },
+          budget: preview.promptBudget,
+        });
+        // Pinned to one of the workspace's read-only Workers when it was made active.
+        expect(
+          sentence.action.kind === 'prompt' && sentence.action.workerDefinitionId,
+        ).toBeTruthy();
+        await expect(page.getByTestId('trigger-worker')).toContainText('工作区的只读 Worker');
+        await operate(page, '立即运行', '立即运行一次', '立即运行', '已立即运行');
+        const sentenceRuns = await callCap<{ items: TriggerRunWire[] }>(page, 'list_trigger_runs', {
+          triggerId,
+        });
+        expect(sentenceRuns.items[0]).toMatchObject({ outcome: 'started' });
+        // The CI fake Worker reports the step done; with no check declared, the run is reported.
+        const sentenceGoalId = sentenceRuns.items[0]?.goalRunId ?? '';
+        expect(sentenceGoalId).not.toBe('');
+        await expect
+          .poll(
+            async () => {
+              const goal = await callCap<GoalDetailWire>(page, 'get_goal', {
+                goalRunId: sentenceGoalId,
+              });
+              return `${goal.status},${goal.outcome},${goal.readOnly}`;
+            },
+            { timeout: 60_000, intervals: [500, 1000, 2000] },
+          )
+          .toBe('completed,reported,true');
+        await page
+          .getByRole('list', { name: '运行记录' })
+          .getByRole('link', { name: '它建的目标', exact: true })
+          .first()
+          .click();
+        const note = page.getByTestId('goal-state-note');
+        await expect(note).toContainText('已汇报：定时任务的只读运行', { timeout: 15_000 });
+        // Its requester opens the scheduled task's own conversation from the note.
+        expect(sentence.chatId).not.toBeNull();
+        await expect(note.getByRole('link', { name: '结果见定时任务的对话。' })).toHaveAttribute(
+          'href',
+          `#/work/chats/${encodeURIComponent(sentence.chatId ?? '')}`,
+        );
+        // 验收 asks no one: never "the requester confirms" on a run that is reported.
+        const acceptance = page.getByTestId('goal-acceptance');
+        await expect(acceptance).toContainText(
+          '所有步骤完成后记为「已汇报」，不判达成与否，也不请请求人确认',
+        );
+        await expect(acceptance).not.toContainText('由请求人确认目标是否达成');
+        await expect(acceptance).not.toContainText('只凭请求人确认');
+        await acceptance.screenshot({
+          path: 'test-results/review/journey19-reported-acceptance.png',
+        });
+        await signedOut(page);
+
+        // --- 10. 平台管理员关上开关 -------------------------------------------------------------
         await loginAsAdmin(page);
         await setTriggersSwitch(page, false);
         switchedOff = true;
