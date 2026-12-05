@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { OPERATION_BINDING_KEYS } from '../action-description.js';
+import { ATTACHMENT_RETENTION_MAX_DAYS, AttachmentLimitsSchema } from '../attachment.js';
 import {
   AuditActingThroughSchema,
   BlastRadiusSchema,
@@ -162,6 +163,19 @@ export const PlatformSettingsWireSchema = z
     /** A `prompt` Trigger's budget for each run (TR3b): what one gets when it names none, and the
      *  most it may name, field by field (`TRIGGER_PROMPT_BUDGET_DEFAULT` unless configured). */
     triggerPromptBudget: GoalBudgetSchema,
+    /** C-005 (AT0; docs/console-backend-followup-design-2026-12-03.md §4.12 "平台开关"): chat
+     *  attachments on or off for the whole platform — off unless an administrator turns them on.
+     *  While off, `get_attachment_limits` reports every category `turned_off` and an upload is
+     *  refused (415 `unsupported_type`); attachments already stored stay readable, sendable and
+     *  removable. */
+    attachmentsEnabled: z.boolean(),
+    /** C-005 (AT0; docs/console-backend-followup-design-2026-12-03.md §4.6): what each upload and
+     *  each message is held to (`ATTACHMENT_LIMITS_DEFAULT` unless configured) — clients read them
+     *  through `get_attachment_limits` and never hard-code them. */
+    attachmentLimits: AttachmentLimitsSchema,
+    /** How long a ready attachment outlives the archiving of its Chat before it expires and its
+     *  content is deleted, in days (30 unless configured). */
+    attachmentRetentionDaysAfterArchive: z.number().int().min(1).max(ATTACHMENT_RETENTION_MAX_DAYS),
     envAdmins: z.array(z.string()),
     version: z.number().int().nonnegative(),
     updatedAt: z.string().nullable(),

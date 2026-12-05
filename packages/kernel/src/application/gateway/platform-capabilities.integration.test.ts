@@ -12,7 +12,12 @@ import type {
   UserMembershipWire,
   UserWire,
 } from '@nexttime/shared';
-import { capabilityHasSideEffects, getCapability } from '@nexttime/shared';
+import {
+  ATTACHMENT_LIMITS_DEFAULT,
+  ATTACHMENT_RETENTION_DEFAULT_DAYS,
+  capabilityHasSideEffects,
+  getCapability,
+} from '@nexttime/shared';
 import { generateKeyPair } from 'jose';
 import type { CryptoKey } from 'jose';
 import type { Pool } from 'pg';
@@ -2176,6 +2181,43 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         expect(audit.rows[0]?.payload.redactedValues).toBe(2);
         expect(JSON.stringify(audit.rows[0]?.payload)).not.toContain(fake);
+      });
+
+      it('the attachment limits read their defaults, and are saved whole (C-005 AT0)', async () => {
+        const before = await callAsAdmin<PlatformSettingsWire>('get_platform_settings');
+        // Off unless an administrator turns attachments on (§4.12 "平台开关").
+        expect(before.attachmentsEnabled).toBe(false);
+        expect(before.attachmentLimits).toEqual(ATTACHMENT_LIMITS_DEFAULT);
+        expect(before.attachmentRetentionDaysAfterArchive).toBe(ATTACHMENT_RETENTION_DEFAULT_DAYS);
+
+        const limits = {
+          ...ATTACHMENT_LIMITS_DEFAULT,
+          maxFileBytes: 10 * 1024 * 1024,
+          maxFilesPerMessage: 8,
+        };
+        try {
+          const after = await callAsAdmin<PlatformSettingsWire>('update_platform_settings', {
+            attachmentsEnabled: true,
+            attachmentLimits: limits,
+            attachmentRetentionDaysAfterArchive: 7,
+          });
+          expect(after.attachmentsEnabled).toBe(true);
+          expect(after.attachmentLimits).toEqual(limits);
+          expect(after.attachmentRetentionDaysAfterArchive).toBe(7);
+          // One field alone is not limits: the schema refuses it, and nothing changes.
+          await expect(
+            callAsAdmin('update_platform_settings', { attachmentLimits: { maxFileBytes: 1024 } }),
+          ).rejects.toThrow();
+          const read = await callAsAdmin<PlatformSettingsWire>('get_platform_settings');
+          expect(read.attachmentLimits).toEqual(limits);
+          expect(read.version).toBe(after.version);
+        } finally {
+          await callAsAdmin('update_platform_settings', {
+            attachmentsEnabled: false,
+            attachmentLimits: ATTACHMENT_LIMITS_DEFAULT,
+            attachmentRetentionDaysAfterArchive: ATTACHMENT_RETENTION_DEFAULT_DAYS,
+          });
+        }
       });
 
       it('an unknown defaultWorkspaceId → workspace_not_found', async () => {

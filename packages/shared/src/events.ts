@@ -11,6 +11,7 @@ import {
   WorkerRunStatusSchema,
 } from './enums.js';
 import { GOAL_RUN_CHANGE_VALUES } from './transitions.js';
+import { AttachmentWireSchema } from './wire/attachment.js';
 import { ActionRequestWireSchema } from './wire/governance.js';
 import { NotificationWireSchema } from './wire/notification.js';
 import { TaskWireSchema } from './wire/task.js';
@@ -350,6 +351,18 @@ const ChatMetadataEvent = z.object({
   metadata: z.record(z.string(), z.unknown()),
 });
 
+// C-005 (AT0 contract; docs/console-backend-followup-design-2026-12-03.md §4.4, §4.10): one of the
+// Chat's attachments changed — it moved on while being checked and read (`stage`), became ready,
+// was refused or failed (with why), was carried by a message, was removed or expired. Pushed to the
+// Chat's subscribers, the attachment whole — the same `AttachmentWire` the reads return
+// (metadata only, never its content), so a client shows a file's progress without polling. Sent
+// from AT1 on.
+const ChatAttachmentEvent = z.object({
+  type: z.literal('chat.attachment'),
+  chatId: z.string(),
+  attachment: AttachmentWireSchema,
+});
+
 const ActionPendingEvent = z.object({
   type: z.literal('action.pending'),
   actionRequestId: z.string(),
@@ -431,6 +444,7 @@ export const PlatformEventSchema = z.discriminatedUnion('type', [
   ChatMessageEvent,
   ChatStreamEvent,
   ChatMetadataEvent,
+  ChatAttachmentEvent,
   ActionPendingEvent,
   ActionUpdatedEvent,
   TaskUpdatedPushEvent,

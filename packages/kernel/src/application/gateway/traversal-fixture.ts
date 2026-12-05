@@ -213,6 +213,10 @@ function unwrap(schema: ZodType): Def {
 
 /** A value for one field: a seeded id where the name says it is one, else the simplest the type takes. */
 function valueFor(key: string, schema: ZodType, seed: Seeded, probe: string): unknown {
+  // C-005 AT0: no attachment is seeded, so a message names none — `send_chat_message` stays the
+  // call it was in every walk (one naming an attachment that is not there is refused, nothing
+  // sent: attachment-contract.integration.test.ts).
+  if (key === 'attachmentIds') return [];
   const def = unwrap(schema);
   switch (def.type) {
     case 'array':

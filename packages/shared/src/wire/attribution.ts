@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ObjectiveOutcomeSchema, TurnStatusSchema } from '../enums.js';
+import { UsedAttachmentWireSchema } from './attachment.js';
 
 /**
  * wire/attribution: S10 E1 结果归因 (docs/s10-evolution-plan-2026-10-04.md §3.1 / §5.3) — what a
@@ -59,7 +60,9 @@ export type ProcedureClaimWire = z.infer<typeof ProcedureClaimWireSchema>;
 
 /** One Turn with its attribution: execution status, the Procedure it claimed to follow, and the
  *  requester's objective outcome. `startedBy` is the requester — the only principal who may give
- *  that outcome (`mark_turn_outcome`). */
+ *  that outcome (`mark_turn_outcome`). `usedAttachments` (C-005): the attachments the Turn read and
+ *  which parts, as the platform recorded the reads — an observation, beside `procedure`, which is
+ *  the agent's own claim; `[]` for a Turn that read none (every Turn before AT2). */
 export const TurnAttributionWireSchema = z
   .object({
     id: z.string(),
@@ -70,6 +73,7 @@ export const TurnAttributionWireSchema = z
     endedAt: z.string().nullable(),
     procedure: ProcedureClaimWireSchema.nullable(),
     outcome: ObjectiveOutcomeWireSchema.nullable(),
+    usedAttachments: z.array(UsedAttachmentWireSchema),
   })
   .strict();
 export type TurnAttributionWire = z.infer<typeof TurnAttributionWireSchema>;

@@ -285,8 +285,9 @@
 | `subscribe_chat` 的推送 | 已有 | 加 `chat.attachment`：附件 id、状态、阶段、摘要或错误码 |
 | 平台设置、配额 | 已有 | 加附件一组字段和一个配额键 |
 
-错误码沿用需求表 7.1 的九个，加两个：`model_no_vision`（当前模型不能看图）、`eval_content_withheld`（内容命中评测封存，与对话消息同名同义）。
-`credential_suspected` 返回命中的位置（第几行或第几页），不返回原文，方便人改了再传。
+错误码沿用需求表 7.1 的九个，加两个：`model_no_vision`（当前模型不能看图）、`evaluation_content_withheld`（内容命中评测封存，与对话消息同名同义；
+本节初稿写作 `eval_content_withheld`，AT0 定稿用对话消息已有的那个名字）。
+`credential_suspected` 返回命中的位置（第几行或第几页），不返回原文，方便人改了再传。定稿见 4.12。
 
 ### 4.11 三条底线
 
@@ -294,6 +295,64 @@
 - **有状态动作经审批**：附件不触及外部系统。写图谱要人逐条接受，且只走人工通道。
 - **隔离与审计只增不减**：新表都有 RLS，进清除与清洗路径；上传、下载、移除、拒绝、接受候选都记审计；新增的输入通道比现有的对话文本多一道凭据检查。
   图片是已写明的例外（D1）。
+
+### 4.12 AT0 定稿的契约
+
+契约在 `packages/shared/src/attachment.ts`（上限、定位、错误码）、`wire/attachment.ts`（附件对象、读取结果、上限读数、
+`usedAttachments` 的一项）、`transitions.ts`（`Attachment` 状态机）、`events.ts`（`chat.attachment`）与 `capabilities.ts`
+（`attachment` 组）。内核在 AT0 只接契约：五个能力答 501（`contract-only.ts`：四个到 AT1，`read_attachment` 到 AT2），
+`send_chat_message` 带了 `attachmentIds` 就答 404 `not_found`（此时任何附件都不存在，与以后读不到的附件同一个回答，什么也不发），
+每一轮的 `usedAttachments` 是 `[]`。下面是相对 4.10 定下或改了的地方。
+
+**附件对象**（`AttachmentWire`）只有元数据：没有内容，也没有内容指纹。指纹让看得到元数据的工作区所有者能验证对别人文件内容的猜测，
+与 I-AT1 冲突；重复由内核自己判断，上传的结果带 `duplicate`（I-AT2 限定在同一人、同一对话）。字段之间的关系由 schema 强制，
+内核结果不合就过不了自己的测试（`KERNEL_VALIDATE_RESULTS`）：
+
+- `stage`（`screening` / `parsing`）恰在 `processing` 时有；
+- `error` 恰在 `rejected` / `failed` 时有，`parse_failed` 恰对应 `failed`；`location` 只给 `credential_suspected`，评测封存不给位置（否则成员可以逐行探出封存内容）；
+- `summary`（字数、行数、页数、工作表与行数、图片尺寸、是否识别过文字）`ready` 时必有，移除与过期后保留；
+- `messageId` 只在读过的状态出现：一个附件最多由一条消息带入（4.3），只有 `ready` 的能被带入；
+- `removedAt` 恰在 `removed` / `expired` 时有，`removedBy` 只在 `removed` 时有（过期没有人）。
+
+**状态机**：`processing → ready | rejected | failed`，`ready → removed | expired`，事件 `pass` / `reject` / `fail` / `remove` / `expire`。
+上传时就不过的（类别、大小、配额、不能看图）不建行，所以不在状态机里。
+
+**错误码**分三处，`too_large` 在上传与发送两处的状态码不同：
+
+| 哪里 | 码与状态 |
+| --- | --- |
+| 上传路由（不建行） | `unsupported_type` 415、`too_large` 413、`quota_exceeded` 409、`model_no_vision` 409 |
+| 附件自己带着（`error.code`，上传答的是附件对象） | `credential_suspected`、`evaluation_content_withheld`、`encrypted`（三者 `rejected`）、`parse_failed`（`failed`） |
+| 发送消息（什么也不发） | `too_many_files` 400、`too_large` 400（合计超了）、`attachment_not_ready` 409、`attachment_removed` 409、`attachment_already_sent` 409 |
+
+`attachment_already_sent` 是新加的：4.3 定了一个附件最多由一条消息带入，再发一次要有自己的码，不能混进 `attachment_removed`。
+看不到的附件或别的对话的附件一律 404 `not_found`，与不存在的一样。内核的拒绝走一个类（`application/attachment/errors.ts`），
+HTTP 用它的状态与码，WS 把除三个通用码之外的码放在消息开头（与定时任务的做法相同）。
+
+**定位**（`AttachmentLocator`）：`whole`、`lines {from, to}`、`pages {from, to}`、`rows {sheet, from, to}`，从 1 数，`to ≥ from`。
+`read_attachment` 一次最多回 20,000 字符，回的那段可能比要的短，`next` 说从哪里接着读；它记录读取，所以登记为有副作用的观察类能力。
+图片在文字识别（AT5）之前读作空的整份。
+
+**谁能做什么**：三个读（列表、单个、读内容）两个通道都开；人读自己能读的对话里的附件元数据（工作区所有者包括别人的），
+智能体只读它所代表的人自己的对话。内容只有上传人或他的智能体能读，别人看得到元数据的读内容答 403。移除与读上限只走人工通道；
+移除对 `processing` 与已拒绝的答 409 `illegal_transition`，已移除或已过期的再发不改。
+
+**平台设置**：`attachmentLimits` 整组保存（单个、单张图片、每条消息的个数与图片数与合计、整段内联的字符上限），
+schema 强制「图片不超过文件」「每条消息合计不少于一个文件」「图片数不超过文件数」，并各有上限（单个 50 MB、每条消息 200 MB 与 20 个、内联 32,000 字符）；
+`attachmentRetentionDaysAfterArchive` 1 到 3650 天。默认值同 4.6。`get_attachment_limits` 还回五个类别各自能不能传、
+不能的原因（`not_supported_yet`、`model_no_vision`、`turned_off`），以及工作区附件的已用与配额。
+
+**平台开关** `attachmentsEnabled`（第 6 节第 4 条）：默认关，由平台管理员打开。关着的时候 `get_attachment_limits` 的五个类别都是
+`turned_off`，上传答 415 `unsupported_type`，什么也不存；已经存下的附件照常可读、可随消息发出、可移除。开关只拦新的上传，
+因为附件只能经上传进来。图片在 AT3 另有自己的开关（D1）。
+
+**配额键**名定为 `attachment.storage_bytes`，默认 2 GB。它随 AT1 的上传核对一起进内核的配额键表：在那之前列出来，
+所有者会看到一个设了也不起作用的配额。
+
+**推送** `chat.attachment` 带整个附件对象（不只是 id 和状态），客户端不必再读一次；同样不带内容。
+
+**出处**：`TurnAttributionWire.usedAttachments` 每项是附件 id、读的时候的文件名、读过的定位（至少一个）。
+是平台的观察，不是模型的说法（4.7 第 5 点），线上词表的约定写在 `docs/wire-contract-conventions.md`。
 
 ## 5. 定时任务（C-006，遗留 10 的 Trigger）
 

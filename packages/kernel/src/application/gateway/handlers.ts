@@ -19,6 +19,7 @@ import {
   assertAdminAgentAuthority,
 } from '../../application/admin-agent/identity.js';
 import { assertAdminAgentInTrialWorkspace } from '../../application/admin-agent/trial.js';
+import { attachmentNotFound } from '../../application/attachment/index.js';
 import {
   type ChatMessageRow,
   type ChatRow,
@@ -817,11 +818,17 @@ const newChatHandler: CapabilityHandler = async (client, workspaceId, params) =>
 };
 
 const sendChatMessageHandler: CapabilityHandler = async (client, workspaceId, params) => {
-  const { chatId, text, idempotencyKey } = params as {
+  const { chatId, text, idempotencyKey, attachmentIds } = params as {
     chatId: string;
     text: string;
     idempotencyKey?: string;
+    attachmentIds?: readonly string[];
   };
+  // C-005 AT0: the contract takes the attachments a message carries before any can be uploaded
+  // (AT1). Until then none exists, so a message naming one names an unknown one — 404 not_found,
+  // as it will be for one the caller cannot read — and nothing is sent.
+  const [firstAttachmentId] = attachmentIds ?? [];
+  if (firstAttachmentId !== undefined) throw attachmentNotFound(firstAttachmentId);
   const principalId = await currentPrincipalId(client);
   const { message, turnId, changed, turnStatus } = await sendChatMessage(
     client,

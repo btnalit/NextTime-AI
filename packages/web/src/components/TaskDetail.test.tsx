@@ -303,6 +303,7 @@ describe('TaskDetail', () => {
             claimedAt: '2026-09-03T00:00:10.000Z',
           },
           outcome: null,
+          usedAttachments: [],
         },
         workerRuns: [
           {
@@ -355,6 +356,7 @@ describe('TaskDetail', () => {
             revision: 1,
             previousOutcome: null,
           },
+          usedAttachments: [],
         },
       });
       const values = screen.getAllByTestId('outcome-value');

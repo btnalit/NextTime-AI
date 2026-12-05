@@ -177,6 +177,27 @@ const SAMPLE_EVENTS: PlatformEvent[] = [
   },
   { type: 'chat.metadata', chatId: 'chat1', metadata: { pendingActionRequestIds: ['ar1'] } },
   {
+    type: 'chat.attachment',
+    chatId: 'chat1',
+    attachment: {
+      id: 'a1',
+      chatId: 'chat1',
+      messageId: null,
+      uploadedBy: 'p1',
+      filename: 'q4-budget.csv',
+      category: 'text',
+      mediaType: 'text/csv',
+      sizeBytes: 2048,
+      status: 'rejected',
+      stage: null,
+      summary: null,
+      error: { code: 'credential_suspected', location: { kind: 'lines', from: 12, to: 12 } },
+      createdAt: '2026-12-05T00:00:00.000Z',
+      removedAt: null,
+      removedBy: null,
+    },
+  },
+  {
     type: 'action.pending',
     actionRequestId: 'ar1',
     gatekeeperId: 'gk1',
@@ -262,9 +283,9 @@ describe('PlatformEventSchema', () => {
     }
   });
 
-  it('covers all twenty-four variants (15 domain + 9 chat/ws)', () => {
+  it('covers all twenty-five variants (15 domain + 10 chat/ws)', () => {
     const seenTypes = new Set(SAMPLE_EVENTS.map((e) => e.type));
-    expect(seenTypes.size).toBe(24);
+    expect(seenTypes.size).toBe(25);
   });
 
   it('rejects an event with an unknown discriminant', () => {

@@ -21662,6 +21662,492 @@
     "sideEffects": false
   },
   {
+    "channel": "handle",
+    "group": "attachment",
+    "minRole": "member",
+    "mode": "observe",
+    "name": "get_attachment",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "enum": [
+            "text",
+            "image",
+            "document",
+            "table",
+            "pdf"
+          ],
+          "type": "string"
+        },
+        "chatId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "enum": [
+                    "credential_suspected",
+                    "evaluation_content_withheld",
+                    "encrypted",
+                    "parse_failed"
+                  ],
+                  "type": "string"
+                },
+                "location": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "kind": {
+                              "const": "whole",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "from": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "const": "lines",
+                              "type": "string"
+                            },
+                            "to": {
+                              "minimum": 1,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "from",
+                            "to"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "from": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "const": "pages",
+                              "type": "string"
+                            },
+                            "to": {
+                              "minimum": 1,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "from",
+                            "to"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "from": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "const": "rows",
+                              "type": "string"
+                            },
+                            "sheet": {
+                              "maxLength": 100,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "to": {
+                              "minimum": 1,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "sheet",
+                            "from",
+                            "to"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "location"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "filename": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sizeBytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "enum": [
+                "screening",
+                "parsing"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "processing",
+            "ready",
+            "rejected",
+            "failed",
+            "removed",
+            "expired"
+          ],
+          "type": "string"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "chars": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "height": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lines": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ocr": {
+                  "type": "boolean"
+                },
+                "pages": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "rows": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sheets": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "width": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "chars",
+                "lines",
+                "pages",
+                "sheets",
+                "rows",
+                "width",
+                "height",
+                "ocr"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uploadedBy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "chatId",
+        "messageId",
+        "uploadedBy",
+        "filename",
+        "category",
+        "mediaType",
+        "sizeBytes",
+        "status",
+        "stage",
+        "summary",
+        "error",
+        "createdAt",
+        "removedAt",
+        "removedBy"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
+    "channel": "human",
+    "group": "attachment",
+    "minRole": "member",
+    "mode": "observe",
+    "name": "get_attachment_limits",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "available": {
+                "type": "boolean"
+              },
+              "category": {
+                "enum": [
+                  "text",
+                  "image",
+                  "document",
+                  "table",
+                  "pdf"
+                ],
+                "type": "string"
+              },
+              "unavailableReason": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "not_supported_yet",
+                      "model_no_vision",
+                      "turned_off"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "category",
+              "available",
+              "unavailableReason"
+            ],
+            "type": "object"
+          },
+          "maxItems": 5,
+          "minItems": 5,
+          "type": "array"
+        },
+        "limits": {
+          "additionalProperties": false,
+          "properties": {
+            "inlineMaxChars": {
+              "maximum": 32000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxBytesPerMessage": {
+              "maximum": 209715200,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFileBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFilesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImageBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImagesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxFileBytes",
+            "maxImageBytes",
+            "maxFilesPerMessage",
+            "maxImagesPerMessage",
+            "maxBytesPerMessage",
+            "inlineMaxChars"
+          ],
+          "type": "object"
+        },
+        "retentionDaysAfterArchive": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "storage": {
+          "additionalProperties": false,
+          "properties": {
+            "limitBytes": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "usedBytes": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "usedBytes",
+            "limitBytes"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "limits",
+        "retentionDaysAfterArchive",
+        "categories",
+        "storage"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
     "channel": "human",
     "group": "modules",
     "minRole": "member",
@@ -34791,6 +35277,58 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentLimits": {
+          "additionalProperties": false,
+          "properties": {
+            "inlineMaxChars": {
+              "maximum": 32000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxBytesPerMessage": {
+              "maximum": 209715200,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFileBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFilesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImageBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImagesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxFileBytes",
+            "maxImageBytes",
+            "maxFilesPerMessage",
+            "maxImagesPerMessage",
+            "maxBytesPerMessage",
+            "inlineMaxChars"
+          ],
+          "type": "object"
+        },
+        "attachmentRetentionDaysAfterArchive": {
+          "maximum": 3650,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "attachmentsEnabled": {
+          "type": "boolean"
+        },
         "defaultDailyCallLimit": {
           "anyOf": [
             {
@@ -34924,6 +35462,9 @@
         "triggerMinIntervalMinutes",
         "triggerActiveLimitPerPerson",
         "triggerPromptBudget",
+        "attachmentsEnabled",
+        "attachmentLimits",
+        "attachmentRetentionDaysAfterArchive",
         "envAdmins",
         "version",
         "updatedAt"
@@ -38307,6 +38848,122 @@
                     "failed"
                   ],
                   "type": "string"
+                },
+                "usedAttachments": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "attachmentId": {
+                        "type": "string"
+                      },
+                      "filename": {
+                        "type": "string"
+                      },
+                      "locators": {
+                        "items": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "whole",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "from": {
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "kind": {
+                                  "const": "lines",
+                                  "type": "string"
+                                },
+                                "to": {
+                                  "minimum": 1,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "from",
+                                "to"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "from": {
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "kind": {
+                                  "const": "pages",
+                                  "type": "string"
+                                },
+                                "to": {
+                                  "minimum": 1,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "from",
+                                "to"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "from": {
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "kind": {
+                                  "const": "rows",
+                                  "type": "string"
+                                },
+                                "sheet": {
+                                  "maxLength": 100,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "to": {
+                                  "minimum": 1,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "sheet",
+                                "from",
+                                "to"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "attachmentId",
+                      "filename",
+                      "locators"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -38317,7 +38974,8 @@
                 "startedAt",
                 "endedAt",
                 "procedure",
-                "outcome"
+                "outcome",
+                "usedAttachments"
               ],
               "type": "object"
             },
@@ -44555,6 +45213,381 @@
     "sideEffects": false
   },
   {
+    "channel": "handle",
+    "group": "attachment",
+    "minRole": "member",
+    "mode": "observe",
+    "name": "list_chat_attachments",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "chatId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "chatId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "category": {
+                "enum": [
+                  "text",
+                  "image",
+                  "document",
+                  "table",
+                  "pdf"
+                ],
+                "type": "string"
+              },
+              "chatId": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "error": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "enum": [
+                          "credential_suspected",
+                          "evaluation_content_withheld",
+                          "encrypted",
+                          "parse_failed"
+                        ],
+                        "type": "string"
+                      },
+                      "location": {
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "kind": {
+                                    "const": "whole",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "from": {
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  },
+                                  "kind": {
+                                    "const": "lines",
+                                    "type": "string"
+                                  },
+                                  "to": {
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "from",
+                                  "to"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "from": {
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  },
+                                  "kind": {
+                                    "const": "pages",
+                                    "type": "string"
+                                  },
+                                  "to": {
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "from",
+                                  "to"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "from": {
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  },
+                                  "kind": {
+                                    "const": "rows",
+                                    "type": "string"
+                                  },
+                                  "sheet": {
+                                    "maxLength": 100,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "to": {
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "sheet",
+                                  "from",
+                                  "to"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "location"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filename": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "mediaType": {
+                "type": "string"
+              },
+              "messageId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "removedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "removedBy": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sizeBytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "stage": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "screening",
+                      "parsing"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "processing",
+                  "ready",
+                  "rejected",
+                  "failed",
+                  "removed",
+                  "expired"
+                ],
+                "type": "string"
+              },
+              "summary": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "chars": {
+                        "anyOf": [
+                          {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "height": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "lines": {
+                        "anyOf": [
+                          {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "ocr": {
+                        "type": "boolean"
+                      },
+                      "pages": {
+                        "anyOf": [
+                          {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "rows": {
+                        "anyOf": [
+                          {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "sheets": {
+                        "anyOf": [
+                          {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "width": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "chars",
+                      "lines",
+                      "pages",
+                      "sheets",
+                      "rows",
+                      "width",
+                      "height",
+                      "ocr"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "uploadedBy": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "chatId",
+              "messageId",
+              "uploadedBy",
+              "filename",
+              "category",
+              "mediaType",
+              "sizeBytes",
+              "status",
+              "stage",
+              "summary",
+              "error",
+              "createdAt",
+              "removedAt",
+              "removedBy"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "type": "string"
+        },
+        "truncated": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
     "channel": "human",
     "group": "chat",
     "minRole": "member",
@@ -44718,6 +45751,122 @@
                   "failed"
                 ],
                 "type": "string"
+              },
+              "usedAttachments": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "attachmentId": {
+                      "type": "string"
+                    },
+                    "filename": {
+                      "type": "string"
+                    },
+                    "locators": {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "kind": {
+                                "const": "whole",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "from": {
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "kind": {
+                                "const": "lines",
+                                "type": "string"
+                              },
+                              "to": {
+                                "minimum": 1,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "from",
+                              "to"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "from": {
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "kind": {
+                                "const": "pages",
+                                "type": "string"
+                              },
+                              "to": {
+                                "minimum": 1,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "from",
+                              "to"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "from": {
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "kind": {
+                                "const": "rows",
+                                "type": "string"
+                              },
+                              "sheet": {
+                                "maxLength": 100,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "to": {
+                                "minimum": 1,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "sheet",
+                              "from",
+                              "to"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "attachmentId",
+                    "filename",
+                    "locators"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               }
             },
             "required": [
@@ -44728,7 +45877,8 @@
               "startedAt",
               "endedAt",
               "procedure",
-              "outcome"
+              "outcome",
+              "usedAttachments"
             ],
             "type": "object"
           },
@@ -54698,6 +55848,122 @@
                           "failed"
                         ],
                         "type": "string"
+                      },
+                      "usedAttachments": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "attachmentId": {
+                              "type": "string"
+                            },
+                            "filename": {
+                              "type": "string"
+                            },
+                            "locators": {
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "kind": {
+                                        "const": "whole",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "from": {
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      },
+                                      "kind": {
+                                        "const": "lines",
+                                        "type": "string"
+                                      },
+                                      "to": {
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "from",
+                                      "to"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "from": {
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      },
+                                      "kind": {
+                                        "const": "pages",
+                                        "type": "string"
+                                      },
+                                      "to": {
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "from",
+                                      "to"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "from": {
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      },
+                                      "kind": {
+                                        "const": "rows",
+                                        "type": "string"
+                                      },
+                                      "sheet": {
+                                        "maxLength": 100,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "to": {
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "sheet",
+                                      "from",
+                                      "to"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              },
+                              "minItems": 1,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "attachmentId",
+                            "filename",
+                            "locators"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
                       }
                     },
                     "required": [
@@ -54708,7 +55974,8 @@
                       "startedAt",
                       "endedAt",
                       "procedure",
-                      "outcome"
+                      "outcome",
+                      "usedAttachments"
                     ],
                     "type": "object"
                   },
@@ -56868,6 +58135,122 @@
             "failed"
           ],
           "type": "string"
+        },
+        "usedAttachments": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "attachmentId": {
+                "type": "string"
+              },
+              "filename": {
+                "type": "string"
+              },
+              "locators": {
+                "items": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "const": "whole",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "from": {
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "kind": {
+                          "const": "lines",
+                          "type": "string"
+                        },
+                        "to": {
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "from",
+                        "to"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "from": {
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "kind": {
+                          "const": "pages",
+                          "type": "string"
+                        },
+                        "to": {
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "from",
+                        "to"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "from": {
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "kind": {
+                          "const": "rows",
+                          "type": "string"
+                        },
+                        "sheet": {
+                          "maxLength": 100,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "to": {
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "sheet",
+                        "from",
+                        "to"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "attachmentId",
+              "filename",
+              "locators"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -56878,7 +58261,8 @@
         "startedAt",
         "endedAt",
         "procedure",
-        "outcome"
+        "outcome",
+        "usedAttachments"
       ],
       "type": "object"
     },
@@ -73160,6 +74544,345 @@
     "sideEffects": false
   },
   {
+    "channel": "handle",
+    "group": "attachment",
+    "minRole": "member",
+    "mode": "observe",
+    "name": "read_attachment",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "locator": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "whole",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "kind": {
+                  "const": "lines",
+                  "type": "string"
+                },
+                "to": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "kind": {
+                  "const": "pages",
+                  "type": "string"
+                },
+                "to": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "kind": {
+                  "const": "rows",
+                  "type": "string"
+                },
+                "sheet": {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "to": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "sheet",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "required": [
+        "attachmentId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "text",
+            "image",
+            "document",
+            "table",
+            "pdf"
+          ],
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "locator": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "whole",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "kind": {
+                  "const": "lines",
+                  "type": "string"
+                },
+                "to": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "kind": {
+                  "const": "pages",
+                  "type": "string"
+                },
+                "to": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "kind": {
+                  "const": "rows",
+                  "type": "string"
+                },
+                "sheet": {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "to": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "sheet",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "next": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "whole",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "from": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "const": "lines",
+                      "type": "string"
+                    },
+                    "to": {
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "from",
+                    "to"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "from": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "const": "pages",
+                      "type": "string"
+                    },
+                    "to": {
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "from",
+                    "to"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "from": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "const": "rows",
+                      "type": "string"
+                    },
+                    "sheet": {
+                      "maxLength": 100,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "to": {
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sheet",
+                    "from",
+                    "to"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "filename",
+        "category",
+        "locator",
+        "text",
+        "next"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
     "channel": "human",
     "group": "goal",
     "minRole": "member",
@@ -77087,6 +78810,355 @@
         "createdAt",
         "updatedAt",
         "endedAt"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
+    "channel": "human",
+    "group": "attachment",
+    "minRole": "member",
+    "mode": "write",
+    "name": "remove_attachment",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "enum": [
+            "text",
+            "image",
+            "document",
+            "table",
+            "pdf"
+          ],
+          "type": "string"
+        },
+        "chatId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "enum": [
+                    "credential_suspected",
+                    "evaluation_content_withheld",
+                    "encrypted",
+                    "parse_failed"
+                  ],
+                  "type": "string"
+                },
+                "location": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "kind": {
+                              "const": "whole",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "from": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "const": "lines",
+                              "type": "string"
+                            },
+                            "to": {
+                              "minimum": 1,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "from",
+                            "to"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "from": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "const": "pages",
+                              "type": "string"
+                            },
+                            "to": {
+                              "minimum": 1,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "from",
+                            "to"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "from": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "const": "rows",
+                              "type": "string"
+                            },
+                            "sheet": {
+                              "maxLength": 100,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "to": {
+                              "minimum": 1,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "sheet",
+                            "from",
+                            "to"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "location"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "filename": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sizeBytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "enum": [
+                "screening",
+                "parsing"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "processing",
+            "ready",
+            "rejected",
+            "failed",
+            "removed",
+            "expired"
+          ],
+          "type": "string"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "chars": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "height": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lines": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ocr": {
+                  "type": "boolean"
+                },
+                "pages": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "rows": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sheets": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "width": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "chars",
+                "lines",
+                "pages",
+                "sheets",
+                "rows",
+                "width",
+                "height",
+                "ocr"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uploadedBy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "chatId",
+        "messageId",
+        "uploadedBy",
+        "filename",
+        "category",
+        "mediaType",
+        "sizeBytes",
+        "status",
+        "stage",
+        "summary",
+        "error",
+        "createdAt",
+        "removedAt",
+        "removedBy"
       ],
       "type": "object"
     },
@@ -84414,6 +86486,58 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentLimits": {
+          "additionalProperties": false,
+          "properties": {
+            "inlineMaxChars": {
+              "maximum": 32000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxBytesPerMessage": {
+              "maximum": 209715200,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFileBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFilesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImageBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImagesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxFileBytes",
+            "maxImageBytes",
+            "maxFilesPerMessage",
+            "maxImagesPerMessage",
+            "maxBytesPerMessage",
+            "inlineMaxChars"
+          ],
+          "type": "object"
+        },
+        "attachmentRetentionDaysAfterArchive": {
+          "maximum": 3650,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "attachmentsEnabled": {
+          "type": "boolean"
+        },
         "defaultDailyCallLimit": {
           "anyOf": [
             {
@@ -84547,6 +86671,9 @@
         "triggerMinIntervalMinutes",
         "triggerActiveLimitPerPerson",
         "triggerPromptBudget",
+        "attachmentsEnabled",
+        "attachmentLimits",
+        "attachmentRetentionDaysAfterArchive",
         "envAdmins",
         "version",
         "updatedAt"
@@ -85133,6 +87260,14 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
+        "attachmentIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
         "chatId": {
           "minLength": 1,
           "type": "string"
@@ -85222,6 +87357,58 @@
         },
         "announcement": {
           "type": "string"
+        },
+        "attachmentLimits": {
+          "additionalProperties": false,
+          "properties": {
+            "inlineMaxChars": {
+              "maximum": 32000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxBytesPerMessage": {
+              "maximum": 209715200,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFileBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFilesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImageBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImagesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxFileBytes",
+            "maxImageBytes",
+            "maxFilesPerMessage",
+            "maxImagesPerMessage",
+            "maxBytesPerMessage",
+            "inlineMaxChars"
+          ],
+          "type": "object"
+        },
+        "attachmentRetentionDaysAfterArchive": {
+          "maximum": 3650,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "attachmentsEnabled": {
+          "type": "boolean"
         },
         "defaultDailyCallLimit": {
           "anyOf": [
@@ -85356,6 +87543,9 @@
         "triggerMinIntervalMinutes",
         "triggerActiveLimitPerPerson",
         "triggerPromptBudget",
+        "attachmentsEnabled",
+        "attachmentLimits",
+        "attachmentRetentionDaysAfterArchive",
         "envAdmins",
         "version",
         "updatedAt"
@@ -86213,6 +88403,58 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentLimits": {
+          "additionalProperties": false,
+          "properties": {
+            "inlineMaxChars": {
+              "maximum": 32000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxBytesPerMessage": {
+              "maximum": 209715200,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFileBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFilesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImageBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImagesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxFileBytes",
+            "maxImageBytes",
+            "maxFilesPerMessage",
+            "maxImagesPerMessage",
+            "maxBytesPerMessage",
+            "inlineMaxChars"
+          ],
+          "type": "object"
+        },
+        "attachmentRetentionDaysAfterArchive": {
+          "maximum": 3650,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "attachmentsEnabled": {
+          "type": "boolean"
+        },
         "defaultDailyCallLimit": {
           "anyOf": [
             {
@@ -86346,6 +88588,9 @@
         "triggerMinIntervalMinutes",
         "triggerActiveLimitPerPerson",
         "triggerPromptBudget",
+        "attachmentsEnabled",
+        "attachmentLimits",
+        "attachmentRetentionDaysAfterArchive",
         "envAdmins",
         "version",
         "updatedAt"
@@ -86487,6 +88732,58 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentLimits": {
+          "additionalProperties": false,
+          "properties": {
+            "inlineMaxChars": {
+              "maximum": 32000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxBytesPerMessage": {
+              "maximum": 209715200,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFileBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFilesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImageBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImagesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxFileBytes",
+            "maxImageBytes",
+            "maxFilesPerMessage",
+            "maxImagesPerMessage",
+            "maxBytesPerMessage",
+            "inlineMaxChars"
+          ],
+          "type": "object"
+        },
+        "attachmentRetentionDaysAfterArchive": {
+          "maximum": 3650,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "attachmentsEnabled": {
+          "type": "boolean"
+        },
         "defaultDailyCallLimit": {
           "anyOf": [
             {
@@ -86620,6 +88917,9 @@
         "triggerMinIntervalMinutes",
         "triggerActiveLimitPerPerson",
         "triggerPromptBudget",
+        "attachmentsEnabled",
+        "attachmentLimits",
+        "attachmentRetentionDaysAfterArchive",
         "envAdmins",
         "version",
         "updatedAt"
@@ -91618,6 +93918,58 @@
           "maxLength": 2000,
           "type": "string"
         },
+        "attachmentLimits": {
+          "additionalProperties": false,
+          "properties": {
+            "inlineMaxChars": {
+              "maximum": 32000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxBytesPerMessage": {
+              "maximum": 209715200,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFileBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFilesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImageBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImagesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxFileBytes",
+            "maxImageBytes",
+            "maxFilesPerMessage",
+            "maxImagesPerMessage",
+            "maxBytesPerMessage",
+            "inlineMaxChars"
+          ],
+          "type": "object"
+        },
+        "attachmentRetentionDaysAfterArchive": {
+          "maximum": 3650,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "attachmentsEnabled": {
+          "type": "boolean"
+        },
         "defaultDailyCallLimit": {
           "anyOf": [
             {
@@ -91728,6 +94080,58 @@
         },
         "announcement": {
           "type": "string"
+        },
+        "attachmentLimits": {
+          "additionalProperties": false,
+          "properties": {
+            "inlineMaxChars": {
+              "maximum": 32000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxBytesPerMessage": {
+              "maximum": 209715200,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFileBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxFilesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImageBytes": {
+              "maximum": 52428800,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxImagesPerMessage": {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxFileBytes",
+            "maxImageBytes",
+            "maxFilesPerMessage",
+            "maxImagesPerMessage",
+            "maxBytesPerMessage",
+            "inlineMaxChars"
+          ],
+          "type": "object"
+        },
+        "attachmentRetentionDaysAfterArchive": {
+          "maximum": 3650,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "attachmentsEnabled": {
+          "type": "boolean"
         },
         "defaultDailyCallLimit": {
           "anyOf": [
@@ -91862,6 +94266,9 @@
         "triggerMinIntervalMinutes",
         "triggerActiveLimitPerPerson",
         "triggerPromptBudget",
+        "attachmentsEnabled",
+        "attachmentLimits",
+        "attachmentRetentionDaysAfterArchive",
         "envAdmins",
         "version",
         "updatedAt"

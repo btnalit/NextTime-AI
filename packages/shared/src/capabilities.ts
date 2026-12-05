@@ -1,6 +1,16 @@
 import { z } from 'zod';
 import { GateAbsenceSchema } from './action-description.js';
 import {
+  ATTACHMENT_FILES_PER_MESSAGE_CEILING,
+  ATTACHMENT_LIST_DEFAULT_LIMIT,
+  ATTACHMENT_LIST_MAX_LIMIT,
+  ATTACHMENT_READ_MAX_CHARS,
+  ATTACHMENT_RETENTION_MAX_DAYS,
+  AttachmentLimitsSchema,
+  AttachmentLocatorSchema,
+  checkDistinctAttachmentIds,
+} from './attachment.js';
+import {
   AdminProposalSegmentStatusSchema,
   AdminProposalStatusSchema,
   AuditActingThroughSchema,
@@ -185,6 +195,11 @@ export const CAPABILITY_GROUP_VALUES = [
   // Trigger, its revisions and its runs (`trigger.ts`, `wire/trigger.ts`). Its own group: a Trigger
   // is neither a goal (it starts them) nor a governance record.
   'trigger',
+  // C-005 (docs/console-backend-followup-design-2026-12-03.md §4): a person's chat attachments —
+  // their metadata, what they hold and their removal (`attachment.ts`, `wire/attachment.ts`). Its
+  // own group: an attachment has a lifecycle and an owner of its own, and two of its reads are on
+  // the handle channel, which no `chat` capability is.
+  'attachment',
 ] as const;
 export type CapabilityGroup = (typeof CAPABILITY_GROUP_VALUES)[number];
 export const CapabilityGroupSchema = z.enum(CAPABILITY_GROUP_VALUES);
@@ -391,11 +406,18 @@ const chatCapabilities = [
     // second Turn, whose tool calls and approvals would act twice. `turnStatus` is that Turn's
     // status now, so a client resending learns whether it is still running. Without a key, a send
     // is a new message every time.
+    // C-005 (AT0): `attachmentIds` — the files the message carries, each a ready attachment of this
+    // Chat that its sender uploaded and no message carries yet.
     paramsSchema: z
       .object({
         chatId: id,
         text: z.string().min(1),
         idempotencyKey: z.string().min(1).max(MAX_CHAT_MESSAGE_IDEMPOTENCY_KEY_CHARS).optional(),
+        attachmentIds: z
+          .array(id)
+          .max(ATTACHMENT_FILES_PER_MESSAGE_CEILING)
+          .superRefine(checkDistinctAttachmentIds)
+          .optional(),
       })
       .strict(),
     resultSchema: z
@@ -407,7 +429,7 @@ const chatCapabilities = [
         turnStatus: TurnStatusSchema,
       })
       .strict(),
-    description: `Send a message on a Chat and start a Turn (§8.1 sendChatMessage); turnStatus is running and changed is true. Rejected if a Turn is already running (409 turn_already_running). idempotencyKey (optional, at most ${MAX_CHAT_MESSAGE_IDEMPOTENCY_KEY_CHARS} characters, one per message — send a new message with a new key): the same key on the same Chat with the same text returns the message first sent with it — its messageId, sequence and turnId, changed: false and turnStatus as that Turn is now — and starts no Turn, whatever has happened since; the same key with another text, or a key another person sent with, is refused and nothing is written (409 idempotency_key_reused with details.messageId).`,
+    description: `Send a message on a Chat and start a Turn (§8.1 sendChatMessage); turnStatus is running and changed is true. Rejected if a Turn is already running (409 turn_already_running). idempotencyKey (optional, at most ${MAX_CHAT_MESSAGE_IDEMPOTENCY_KEY_CHARS} characters, one per message — send a new message with a new key): the same key on the same Chat with the same text returns the message first sent with it — its messageId, sequence and turnId, changed: false and turnStatus as that Turn is now — and starts no Turn, whatever has happened since; the same key with another text or other attachments, or a key another person sent with, is refused and nothing is written (409 idempotency_key_reused with details.messageId). attachmentIds (optional, each at most once): the files the message carries — each a ready attachment of this Chat you uploaded that no message carries yet; the agent reads them from this Turn on, and every later Turn may too. Held to the platform's limits (get_attachment_limits): 400 too_many_files over the files or images one message carries, 400 too_large over their size together; 409 attachment_not_ready for one still processing or refused, 409 attachment_removed for one removed or expired, 409 attachment_already_sent for one an earlier message carries (details.attachmentId, details.messageId); one that is not this Chat's or not yours is 404 not_found. Nothing is sent when any is refused.`,
   },
   {
     name: 'stop_agent',
@@ -4009,11 +4031,20 @@ const platformCapabilities = [
           .optional(),
         // TR3b: a prompt Trigger's budget for each run — its default and its ceiling.
         triggerPromptBudget: GoalBudgetSchema.optional(),
+        // C-005 (AT0): attachments' limits, given whole, and their retention after archiving.
+        attachmentsEnabled: z.boolean().optional(),
+        attachmentLimits: AttachmentLimitsSchema.optional(),
+        attachmentRetentionDaysAfterArchive: z
+          .number()
+          .int()
+          .min(1)
+          .max(ATTACHMENT_RETENTION_MAX_DAYS)
+          .optional(),
       })
       .strict(),
     resultSchema: wire.PlatformSettingsWireSchema,
     description:
-      "Partial update of the platform settings — omitted fields are left unchanged. Every write is audited and bumps `version`; the previous row is kept for rollback. `defaultEntryModel` is not settable here — use `set_platform_default_model`. triggersEnabled turns scheduled tasks on or off for the whole platform (off unless turned on): while off, no Trigger is made active and none fires. A lower triggerMinIntervalMinutes or triggerActiveLimitPerPerson applies to the next Trigger made active or changed, not to those already active. triggerPromptBudget is a prompt Trigger's budget for each run: what one gets when it names none, and the most it may name, field by field (a person may lower it, never raise it); a lower one applies to the next prompt Trigger made active or changed — the runs of those already active keep theirs.",
+      "Partial update of the platform settings — omitted fields are left unchanged. Every write is audited and bumps `version`; the previous row is kept for rollback. `defaultEntryModel` is not settable here — use `set_platform_default_model`. triggersEnabled turns scheduled tasks on or off for the whole platform (off unless turned on): while off, no Trigger is made active and none fires. A lower triggerMinIntervalMinutes or triggerActiveLimitPerPerson applies to the next Trigger made active or changed, not to those already active. triggerPromptBudget is a prompt Trigger's budget for each run: what one gets when it names none, and the most it may name, field by field (a person may lower it, never raise it); a lower one applies to the next prompt Trigger made active or changed — the runs of those already active keep theirs. attachmentsEnabled turns chat attachments on or off for the whole platform (off unless turned on): while off, no file is uploaded (attachments already stored stay readable, sendable and removable). attachmentLimits (given whole) are what each upload and each message is held to — an image's size at most a file's, a message's size at least one file's, its images among its files — and apply to the next upload or message, not to attachments already stored; attachmentRetentionDaysAfterArchive is how long a ready attachment outlives the archiving of its Chat before it expires (its content deleted).",
   },
   {
     name: 'set_platform_default_model',
@@ -6393,6 +6424,93 @@ const triggerCapabilities = [
   },
 ] as const satisfies readonly Capability[];
 
+// -----------------------------------------------------------------------------------------------
+// C-005 chat attachments (docs/console-backend-followup-design-2026-12-03.md §4, the AT0 contract
+// in §4.10 and §4.12). An attachment is a file a person put into their own Chat (`attachment.ts`,
+// `wire/attachment.ts`): context for that conversation, never knowledge — uploading or reading one
+// writes no Fact (I-AT8). Its bytes go in and out through two HTTP routes, not capabilities, since
+// a capability call is JSON: `POST /api/attachments?chatId=…&filename=…` (the raw bytes; human
+// channel, the Chat's owner; answers `AttachmentUploadResultWire`) and
+// `GET /api/attachments/:id/content` (its uploader only; audited).
+//
+// Who: the content is its uploader's alone (I-AT1) — `read_attachment` answers only them, or their
+// agent as its obo. The metadata reads are on both channels: a person reads the attachments of the
+// Chats they can read (a workspace owner, others' too), an agent only those of its obo's own Chats.
+// Removing one is its uploader's or a workspace owner's, on the human channel. A Chat or an
+// attachment the caller cannot read is 404 not_found, like an unknown id.
+//
+// Contract first (docs/console/handoff.md §6.8): these rows merged before their handlers (AT1;
+// `read_attachment`, AT2), answered 501 until each landed. Each row's description is the contract
+// the implementation is held to.
+// -----------------------------------------------------------------------------------------------
+
+const attachmentId = id;
+const ATTACHMENT_REFUSALS =
+  ' An attachment, or a Chat, the caller cannot read is 404 not_found, as an unknown id.';
+
+const attachmentCapabilities = [
+  {
+    name: 'list_chat_attachments',
+    group: 'attachment',
+    mode: 'observe',
+    channel: 'handle',
+    minRole: 'member',
+    paramsSchema: z
+      .object({
+        chatId: id,
+        limit: z.number().int().positive().optional(),
+        cursor: z.string().optional(),
+      })
+      .strict(),
+    resultSchema: listEnvelope(wire.AttachmentWireSchema),
+    description: `List a Chat's attachments, oldest first, whatever their status: a refused, removed or expired one stays, saying why or when, so the message that carried it can say so. Metadata only — what a file holds is read through read_attachment. A person reads the attachments of a Chat they can read (a workspace owner, others' too); an agent only those of its person's own Chats. Keyset-paginated (limit, default ${ATTACHMENT_LIST_DEFAULT_LIMIT}, at most ${ATTACHMENT_LIST_MAX_LIMIT}; cursor → nextCursor; truncated when limit was above the ceiling).${ATTACHMENT_REFUSALS}`,
+  },
+  {
+    name: 'get_attachment',
+    group: 'attachment',
+    mode: 'observe',
+    channel: 'handle',
+    minRole: 'member',
+    paramsSchema: z.object({ attachmentId }).strict(),
+    resultSchema: wire.AttachmentWireSchema,
+    description: `One attachment's metadata: its file name, category and size, its status (processing — with its stage — ready, rejected or failed — with the refusal and, for a suspected credential, the line or page — removed or expired), what reading it found, and the message that carried it. Who may read it as list_chat_attachments.${ATTACHMENT_REFUSALS}`,
+  },
+  {
+    name: 'read_attachment',
+    group: 'attachment',
+    mode: 'observe',
+    // AT2: each read is recorded — the Turn's tool call and an Observation of the attachment's
+    // Source, and the Turn's usedAttachments — so a read is not side-effect free.
+    sideEffects: true,
+    channel: 'handle',
+    minRole: 'member',
+    paramsSchema: z.object({ attachmentId, locator: AttachmentLocatorSchema.optional() }).strict(),
+    resultSchema: wire.AttachmentReadWireSchema,
+    description: `Read part of a ready attachment's text: the lines of a text, the pages of a PDF, the rows of one worksheet of a table — locator, from the start when absent. At most ${ATTACHMENT_READ_MAX_CHARS} characters come back: the part returned (locator) may end before the one asked for, and next says where to read on (null when the file ends there). An image has no text until its text is recognized: it reads as empty and whole. Its uploader alone may read it, or their agent for them: anyone else who can see it is 403 forbidden — a workspace owner included. Each read is recorded with the Turn that made it (usedAttachments). 409 attachment_not_ready while it is processing or after it was refused; 409 attachment_removed once it was removed or expired; a locator kind its category has no such parts of is 400 invalid_params.${ATTACHMENT_REFUSALS}`,
+  },
+  {
+    name: 'remove_attachment',
+    group: 'attachment',
+    mode: 'write',
+    channel: 'human',
+    minRole: 'member',
+    paramsSchema: z.object({ attachmentId }).strict(),
+    resultSchema: wire.AttachmentWireSchema,
+    description: `Remove a ready attachment — its uploader, or a workspace owner: its content and the text read from it are deleted in the same transaction, and no Turn reads it again; the message that carried it keeps saying it was there. What a Turn already read stays in that Turn's record, and a Fact anyone derived from it stays: removing changes nothing that already happened. Audit: attachment.remove. Sent again once removed or expired, it changes nothing. 409 illegal_transition while it is processing, or once it was refused (nothing of it is stored). 403 forbidden for anyone else who can see it.${ATTACHMENT_REFUSALS}`,
+  },
+  {
+    name: 'get_attachment_limits',
+    group: 'attachment',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'member',
+    paramsSchema: noParams,
+    resultSchema: wire.AttachmentLimitsWireSchema,
+    description:
+      'What an upload and a message are held to (the platform’s settings, which only a platform administrator changes): the size of one file and of one image, how many files and images one message carries and their size together, how long a text may be to go into the prompt whole, and how long attachments outlive the archiving of their Chat; which file categories you may upload now (and why not: not supported yet, your agent’s model cannot see images, or turned off); and the workspace’s attachment quota with what its attachments hold now. A client holds its uploads and messages to these; the kernel holds them to the same again.',
+  },
+] as const satisfies readonly Capability[];
+
 /**
  * The registry's groups, each with its literal names kept (`as const`), for `CapabilityName`. The
  * annotation names each group's type rather than letting the compiler infer the whole tuple: the
@@ -6423,6 +6541,7 @@ const GROUPS: readonly [
   typeof adminProposalCapabilities,
   typeof notificationCapabilities,
   typeof triggerCapabilities,
+  typeof attachmentCapabilities,
 ] = [
   chatCapabilities,
   ontologyCapabilities,
@@ -6446,6 +6565,7 @@ const GROUPS: readonly [
   adminProposalCapabilities,
   notificationCapabilities,
   triggerCapabilities,
+  attachmentCapabilities,
 ];
 
 /** The complete capability registry (design doc §9.3). */
@@ -6565,6 +6685,10 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   'run_trigger_now',
   'confirm_trigger',
   'reject_trigger',
+  // C-005: removing an attachment is its uploader's or a workspace owner's, in the console; the
+  // limits are what the console holds an upload to.
+  'remove_attachment',
+  'get_attachment_limits',
   'list_policies',
   'list_quotas',
   'list_gatekeepers',
