@@ -23,7 +23,11 @@ import { createAdminApi, upstreamKey } from './admin-api.js';
 import { type UpstreamCallLimits, createUpstreamCallLimiter } from './admin-limits.js';
 import { ProviderCatalog } from './catalog.js';
 import type { ProviderConfig } from './config.js';
-import { buildModelsJsonFromCatalog, writeModelsJsonAtomic } from './gen-models-json.js';
+import {
+  VISION_IMAGE_RESIZE,
+  buildModelsJsonFromCatalog,
+  writeModelsJsonAtomic,
+} from './gen-models-json.js';
 import { KeyStore, KeyStoreError } from './key-store.js';
 import { buildProviderHealthFile, refreshProviderHealthFile } from './provider-health-file.js';
 import { currentProviderKey, providerCredentialFacts } from './provider-keys.js';
@@ -587,6 +591,62 @@ describe('admin API — catalog lifecycle', () => {
       providerId: 'acme',
       details: { changed: ['upstream_base_url'], overridesFile: false },
     });
+  });
+
+  it('a model marked vision round-trips, reaches models.json as pi’s image input, and a PUT without it clears it (legacy 1012)', async () => {
+    const h = await harness();
+    const admin = await h.adminHeaders();
+    const created = await request(h.port, 'POST', '/admin/providers', {
+      headers: admin,
+      body: {
+        ...NEW_PROVIDER,
+        models: [
+          { id: 'acme-large', displayName: 'Acme Large', cost: null, vision: true },
+          { id: 'acme-small', displayName: null, cost: null },
+        ],
+      },
+    });
+    expect(created.status).toBe(201);
+    expect((created.body as LlmProviderWire).models.map((m) => [m.id, m.vision])).toEqual([
+      ['acme-large', true],
+      ['acme-small', false],
+    ]);
+    const list = await request(h.port, 'GET', '/admin/providers', { headers: admin });
+    const acme = (list.body as LlmProviderListWire).items.find((p) => p.id === 'acme');
+    expect(acme?.models.map((m) => m.vision)).toEqual([true, false]);
+    let modelsJson = JSON.parse(readFileSync(h.modelsJsonFile, 'utf8'));
+    expect(modelsJson.providers.acme.models).toEqual([
+      {
+        id: 'acme-large',
+        name: 'Acme Large',
+        input: ['text', 'image'],
+        inputLimits: { images: { resize: VISION_IMAGE_RESIZE } },
+      },
+      { id: 'acme-small' },
+    ]);
+
+    // A full replace: the model sent without `vision` is text-only again, and the audit names the
+    // models as what changed.
+    const updated = await request(h.port, 'PUT', '/admin/providers/acme', {
+      headers: admin,
+      body: NEW_PROVIDER,
+    });
+    expect(updated.status).toBe(200);
+    expect((updated.body as LlmProviderWire).models).toEqual([
+      { id: 'acme-large', displayName: 'Acme Large', cost: null, vision: false },
+    ]);
+    expect(h.kernelEvents.at(-1)).toMatchObject({
+      action: 'provider_updated',
+      details: { changed: ['models'] },
+    });
+    modelsJson = JSON.parse(readFileSync(h.modelsJsonFile, 'utf8'));
+    expect(modelsJson.providers.acme.models).toEqual([{ id: 'acme-large', name: 'Acme Large' }]);
+
+    const refused = await request(h.port, 'PUT', '/admin/providers/acme', {
+      headers: admin,
+      body: { ...NEW_PROVIDER, models: [{ id: 'acme-large', cost: null, vision: 'yes' }] },
+    });
+    expect(refused.status).toBe(400);
   });
 
   it('PUT with a mismatched id is 400; unknown ids are 404', async () => {

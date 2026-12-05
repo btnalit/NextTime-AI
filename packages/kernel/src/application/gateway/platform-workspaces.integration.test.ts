@@ -100,6 +100,7 @@ interface WireModelCatalogEntry {
   readonly id: string;
   readonly provider: string;
   readonly model: string;
+  readonly vision: boolean;
   readonly health?: ProviderHealthWire;
 }
 

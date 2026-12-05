@@ -27,6 +27,9 @@
 #             output: <USD per 1,000,000 output tokens>
 #             cacheRead: <USD per 1,000,000 cache-read tokens>
 #             cacheWrite: <USD per 1,000,000 cache-write tokens>
+#           vision: true           # optional — the model takes images: models.json gives it pi's
+#                                   # input ["text", "image"], and a person may attach an image
+#                                   # to a chat whose entry agent runs on it (omit: text only)
 
 providers:
   example-openai:
@@ -58,3 +61,4 @@ providers:
           output: 15
           cacheRead: 0.3
           cacheWrite: 3.75
+        vision: true

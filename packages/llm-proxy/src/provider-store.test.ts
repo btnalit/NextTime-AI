@@ -99,6 +99,22 @@ describe('ProviderStore', () => {
     expect(reread.get('acme')?.models[0]?.display_name).toBe('Model One');
   });
 
+  it('a model’s vision flag survives a reload; a stored non-boolean fails the load (legacy 1012)', async () => {
+    const dir = tempDir();
+    const file = join(dir, 'providers.json');
+    const store = new ProviderStore(file);
+    await store.load();
+    await store.upsert('acme', { ...ENTRY, models: [{ id: 'm1', vision: true }, { id: 'm2' }] });
+    const reread = new ProviderStore(file);
+    await reread.load();
+    expect(reread.get('acme')?.models).toEqual([{ id: 'm1', vision: true }, { id: 'm2' }]);
+
+    const onDisk = JSON.parse(readFileSync(file, 'utf8'));
+    onDisk.providers.acme.models[0].vision = 'yes';
+    writeFileSync(file, JSON.stringify(onDisk));
+    await expect(new ProviderStore(file).load()).rejects.toThrow();
+  });
+
   it('storeProviderToConfig strips the lifecycle fields so the yaml-strict ProviderConfig shape holds', async () => {
     const store = new ProviderStore(join(tempDir(), 'providers.json'));
     await store.load();

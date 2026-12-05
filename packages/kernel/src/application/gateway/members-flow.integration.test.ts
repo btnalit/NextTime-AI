@@ -1694,7 +1694,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         }
       });
 
-      it('projects providers.<name>.models[].id to {id, provider, model}', async () => {
+      it('projects providers.<name>.models[] to {id, provider, model, vision}', async () => {
         modelsJsonDir = await mkdtemp(join(tmpdir(), 'models-json-'));
         const file = join(modelsJsonDir, 'models.json');
         await writeFile(
@@ -1705,7 +1705,10 @@ describe.runIf(DATABASE_URL !== undefined)(
                 baseUrl: 'http://llm-proxy:8082/anthropic',
                 apiKey: '$CAPABILITY_HANDLE',
                 api: 'anthropic-messages',
-                models: [{ id: 'claude-sonnet-5' }],
+                models: [
+                  { id: 'claude-sonnet-5', input: ['text', 'image'] },
+                  { id: 'claude-text' },
+                ],
               },
             },
           }),
@@ -1714,10 +1717,21 @@ describe.runIf(DATABASE_URL !== undefined)(
 
         const owner = humanCaller(workspaceId, ownerId, 'owner');
         const result = (await dispatchCapability({ pool }, owner, 'list_models', {})) as {
-          items: readonly { id: string; provider: string; model: string }[];
+          items: readonly { id: string; provider: string; model: string; vision: boolean }[];
         };
         expect(result.items).toEqual([
-          { id: 'anthropic/claude-sonnet-5', provider: 'anthropic', model: 'claude-sonnet-5' },
+          {
+            id: 'anthropic/claude-sonnet-5',
+            provider: 'anthropic',
+            model: 'claude-sonnet-5',
+            vision: true,
+          },
+          {
+            id: 'anthropic/claude-text',
+            provider: 'anthropic',
+            model: 'claude-text',
+            vision: false,
+          },
         ]);
       });
 

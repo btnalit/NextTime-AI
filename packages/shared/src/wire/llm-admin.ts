@@ -102,14 +102,23 @@ export const LlmProviderModelWireSchema = z
     /** Shown in the console and written to `models.json` as pi's `name`; `null` = use `id`. */
     displayName: z.string().min(1).max(120).nullable(),
     cost: LlmProviderModelCostWireSchema.nullable(),
+    /**
+     * Whether the model takes images (legacy 1012, C-005 AT3): an administrator says so, nothing
+     * discovers it. Written to `models.json` as pi's `input: ["text", "image"]` (the model is
+     * text-only otherwise, and pi gives it a placeholder for an image), and read by the kernel's
+     * catalog (`ModelCatalogEntryWire.vision`): images sent in a chat (C-005 AT3) go only to a
+     * model that takes them.
+     */
+    vision: z.boolean(),
   })
   .strict();
 export type LlmProviderModelWire = z.infer<typeof LlmProviderModelWireSchema>;
 
 /** A model as `POST /providers` and `PUT /providers/:id` take it: the response shape with the
- *  write's model id rule. */
+ *  write's model id rule; `vision` absent is `false` (a full replace, as every other field). */
 export const LlmProviderModelInputWireSchema = LlmProviderModelWireSchema.extend({
   id: LlmProviderModelIdInputWireSchema,
+  vision: z.boolean().optional(),
 }).strict();
 
 export const LlmProviderTestOutcomeWireSchema = z.enum(['ok', 'error', 'skipped']);

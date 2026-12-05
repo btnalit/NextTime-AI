@@ -94,6 +94,8 @@ interface ModelRowDraft {
   readonly key: number;
   readonly id: string;
   readonly displayName: string;
+  /** 能看图 (legacy 1012): the administrator says the model takes images; nothing detects it. */
+  readonly vision: boolean;
 }
 
 type Discovery =
@@ -204,8 +206,9 @@ export function ProviderForm({
           key: index,
           id: m.id,
           displayName: m.displayName ?? '',
+          vision: m.vision,
         }))
-      : [{ key: 0, id: '', displayName: '' }],
+      : [{ key: 0, id: '', displayName: '', vision: false }],
   );
   const nextKey = useRef(models.length);
   const [discovery, setDiscovery] = useState<Discovery>({ status: 'idle' });
@@ -339,7 +342,7 @@ export function ProviderForm({
   function addModelRow(modelId = '', name = ''): void {
     const rowKey = nextKey.current;
     nextKey.current += 1;
-    setModels((rows) => [...rows, { key: rowKey, id: modelId, displayName: name }]);
+    setModels((rows) => [...rows, { key: rowKey, id: modelId, displayName: name, vision: false }]);
   }
 
   function toggleDiscovered(modelId: string, name: string | null): void {
@@ -353,7 +356,7 @@ export function ProviderForm({
       nextKey.current += 1;
       // Fill the first empty manual row before adding a new one.
       const emptyIndex = rows.findIndex((row) => row.id.trim().length === 0);
-      const added = { key: rowKey, id: modelId, displayName: name ?? '' };
+      const added = { key: rowKey, id: modelId, displayName: name ?? '', vision: false };
       if (emptyIndex >= 0) return rows.map((row, i) => (i === emptyIndex ? added : row));
       return [...rows, added];
     });
@@ -430,7 +433,12 @@ export function ProviderForm({
           result.models.map((model) => {
             const rowKey = nextKey.current;
             nextKey.current += 1;
-            return { key: rowKey, id: model.id, displayName: model.displayName ?? '' };
+            return {
+              key: rowKey,
+              id: model.id,
+              displayName: model.displayName ?? '',
+              vision: false,
+            };
           }),
         );
         void probe(result.models.map((model) => model.id));
@@ -467,6 +475,7 @@ export function ProviderForm({
             id: m.id.trim(),
             displayName: m.displayName.trim().length > 0 ? m.displayName.trim() : null,
             cost: existing?.cost ?? null,
+            vision: m.vision,
           };
         }),
       enabled,
@@ -947,6 +956,12 @@ export function ProviderForm({
               </span>
             </div>
           ) : null}
+          <p className="field-hint" data-testid="provider-model-vision-hint">
+            {t(
+              '「能看图」：这个模型能读图片。平台不会自己探测，按供应商的说明勾；对话里的图片只会发给勾了它的模型。',
+              '“Takes images”: the model can read images. Nothing detects this — tick it as the provider documents; images in a chat only go to a model ticked here.',
+            )}
+          </p>
           {models.map((row, index) => {
             const trimmed = row.id.trim();
             const unlisted =
@@ -978,6 +993,17 @@ export function ProviderForm({
                     placeholder={t('显示名（可选）', 'Display name (optional)')}
                     data-testid="provider-model-display-name"
                   />
+                  <label className="checkbox provider-model-vision">
+                    <input
+                      type="checkbox"
+                      checked={row.vision}
+                      onChange={(event) => updateModel(row.key, { vision: event.target.checked })}
+                      disabled={submitting}
+                      aria-label={t(`模型 ${index + 1} 能看图`, `Model ${index + 1} takes images`)}
+                      data-testid="provider-model-vision"
+                    />
+                    {t('能看图', 'Takes images')}
+                  </label>
                   <Button
                     variant="ghost"
                     size="s"

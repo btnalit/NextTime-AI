@@ -44,6 +44,8 @@ const StoreModelSchema = z
     id: z.string().min(1),
     cost: ModelCostSchema.optional(),
     display_name: z.string().min(1).optional(),
+    /** Legacy 1012: as `config.ts`'s `ProviderModelSchema.vision`. */
+    vision: z.boolean().optional(),
   })
   .strict();
 

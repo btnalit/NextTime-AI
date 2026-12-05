@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { ModelCatalogEntryWireSchema } from './wire/identity.js';
 import {
   LLM_PROVIDER_MODEL_ID_MAX_CHARS,
   LlmProviderInputWireSchema,
   LlmProviderModelIdInputWireSchema,
   LlmProviderModelProbeInputWireSchema,
+  LlmProviderModelWireSchema,
   LlmProviderTestInputWireSchema,
   LlmProviderUpstreamBaseUrlWireSchema,
   LlmProviderWireSchema,
@@ -99,7 +101,7 @@ describe('LlmProviderModelIdInputWireSchema', () => {
       enabled: true,
       source: 'store',
       overridesFile: false,
-      models: [{ id: 'old\u0000id', displayName: null, cost: null }],
+      models: [{ id: 'old\u0000id', displayName: null, cost: null, vision: false }],
       lastTest: null,
       createdAt: null,
       updatedAt: null,
@@ -128,6 +130,49 @@ describe('LlmProviderUpstreamBaseUrlWireSchema characters', () => {
   it('accepts a path with non-ASCII text', () => {
     expect(
       LlmProviderUpstreamBaseUrlWireSchema.safeParse('https://acme.example.invalid/模型/😀')
+        .success,
+    ).toBe(true);
+  });
+});
+
+describe('a model’s vision flag (legacy 1012)', () => {
+  const provider = {
+    id: 'acme',
+    api: 'openai-completions',
+    upstreamBaseUrl: 'https://acme.example.invalid',
+    authHeader: 'authorization',
+  };
+
+  it('a write may leave it out (text-only) or set it; anything but a boolean is refused', () => {
+    for (const model of [
+      { id: 'm', displayName: null, cost: null },
+      { id: 'm', displayName: null, cost: null, vision: true },
+      { id: 'm', displayName: null, cost: null, vision: false },
+    ]) {
+      expect(LlmProviderInputWireSchema.safeParse({ ...provider, models: [model] }).success).toBe(
+        true,
+      );
+    }
+    for (const vision of ['yes', 1, null]) {
+      expect(
+        LlmProviderInputWireSchema.safeParse({
+          ...provider,
+          models: [{ id: 'm', displayName: null, cost: null, vision }],
+        }).success,
+        String(vision),
+      ).toBe(false);
+    }
+  });
+
+  it('a read always says it', () => {
+    const model = { id: 'm', displayName: null, cost: null };
+    expect(LlmProviderModelWireSchema.safeParse(model).success).toBe(false);
+    expect(LlmProviderModelWireSchema.safeParse({ ...model, vision: false }).success).toBe(true);
+    expect(
+      ModelCatalogEntryWireSchema.safeParse({ id: 'p/m', provider: 'p', model: 'm' }).success,
+    ).toBe(false);
+    expect(
+      ModelCatalogEntryWireSchema.safeParse({ id: 'p/m', provider: 'p', model: 'm', vision: true })
         .success,
     ).toBe(true);
   });

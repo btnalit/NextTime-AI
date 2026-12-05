@@ -16,7 +16,10 @@ import type { LlmProvidersFile, ModelCost, ProviderConfig } from './config.js';
  * against the published package's `dist/core/{model-config,resolve-config-value,provider-
  * composer}.js`: every field emitted here (`baseUrl`/`apiKey`/`api`/`models[].{id,name,cost}`) is
  * unchanged; 0.85–0.87 only added optional fields (`inputLimits`, `promptCache`, new `compat`
- * keys) and dropped `compat` keys this generator never writes. Leaving `promptCache` unset also
+ * keys) and dropped `compat` keys this generator never writes. Legacy 1012 adds `input` and
+ * `inputLimits.images.resize` for a model that takes images, read against pi 1.1.0's
+ * `docs/models.md` and `dist/core/model-config.js` (`ModelDefinitionSchema`) and
+ * `provider-composer.js` (`input: definition.input ?? ["text"]`). Leaving `promptCache` unset also
  * keeps 0.86's prompt-cache warming inert for platform models (`modelFromJson` copies it only from
  * the definition; no lifetime -> no warm requests):
  *
@@ -44,6 +47,21 @@ import type { LlmProvidersFile, ModelCost, ProviderConfig } from './config.js';
  *     `upstream_base_url` for the matching inbound-side rule this mirrors.
  */
 
+/**
+ * Legacy 1012 (C-005 AT3): how pi encodes an image for a model that takes images, before it keeps
+ * it in the conversation (pi 1.1.0 `docs/models.md` "Describe model input and caching":
+ * `inputLimits.images.resize`, `maxBytes` counting the base64 text). pi sends every earlier image of
+ * a chat again with each request, and this proxy reads a request body whole up to
+ * `MAX_REQUEST_BODY_BYTES` (10 MiB unless set), so pi's own default (4.5 MiB) would put two images
+ * past it. 1568 pixels on the long side is where the common vision APIs scale an image down to
+ * anyway.
+ */
+export const VISION_IMAGE_RESIZE = {
+  maxWidth: 1568,
+  maxHeight: 1568,
+  maxBytes: 1024 * 1024,
+} as const;
+
 export interface PiModelDefinition {
   readonly id: string;
   /** pi's own optional display name (`ModelDefinitionSchema.name`, pi 0.84.4 model-config.ts;
@@ -51,6 +69,11 @@ export interface PiModelDefinition {
    *  S6-B writes the console's per-model display name here; absent when none was set. */
   readonly name?: string;
   readonly cost?: ModelCost;
+  /** Legacy 1012: pi's `input` (pi 1.1.0 `ModelDefinitionSchema.input`, `["text"]` when absent) —
+   *  written only for a model its administrator marked as taking images (`vision`), with
+   *  {@link VISION_IMAGE_RESIZE} as its `inputLimits`. */
+  readonly input?: readonly ['text', 'image'];
+  readonly inputLimits?: { readonly images: { readonly resize: typeof VISION_IMAGE_RESIZE } };
 }
 
 export interface PiProviderConfig {
@@ -129,6 +152,12 @@ export function buildModelsJsonFromEntries(
         id: model.id,
         ...(model.display_name ? { name: model.display_name } : {}),
         ...(model.cost ? { cost: model.cost } : {}),
+        ...(model.vision === true
+          ? {
+              input: ['text', 'image'] as const,
+              inputLimits: { images: { resize: VISION_IMAGE_RESIZE } },
+            }
+          : {}),
       })),
     };
   }

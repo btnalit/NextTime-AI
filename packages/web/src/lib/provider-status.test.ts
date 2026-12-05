@@ -16,7 +16,7 @@ function provider(overrides: Partial<LlmProviderWire> = {}): LlmProviderWire {
     enabled: true,
     source: 'store',
     overridesFile: false,
-    models: [{ id: 'm', displayName: null, cost: null }],
+    models: [{ id: 'm', displayName: null, cost: null, vision: false }],
     lastTest: null,
     createdAt: '2026-10-01T00:00:00.000Z',
     updatedAt: '2026-10-01T00:00:00.000Z',

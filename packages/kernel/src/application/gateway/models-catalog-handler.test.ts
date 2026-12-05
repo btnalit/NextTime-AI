@@ -65,15 +65,17 @@ describe('readModelCatalog — provider health', () => {
         id: 'deepseek/chat',
         provider: 'deepseek',
         model: 'chat',
+        vision: false,
         health: { status: 'key_rejected', testedAt: '2026-10-09T00:00:00.000Z' },
       },
       {
         id: 'deepseek/coder',
         provider: 'deepseek',
         model: 'coder',
+        vision: false,
         health: { status: 'key_rejected', testedAt: '2026-10-09T00:00:00.000Z' },
       },
-      { id: 'anthropic/sonnet', provider: 'anthropic', model: 'sonnet' },
+      { id: 'anthropic/sonnet', provider: 'anthropic', model: 'sonnet', vision: false },
     ]);
   });
 
@@ -188,5 +190,59 @@ describe('readModelCatalog — provider health', () => {
     const health = await readProviderHealth({ ...env, PROVIDER_HEALTH_FILE: elsewhere });
     expect(health.state).toBe('ok');
     expect(health.providers.get('anthropic')?.status).toBe('ok');
+  });
+});
+
+describe('readModelCatalog — which models take images (legacy 1012)', () => {
+  it('a model whose input lists image is vision; one without input, or with text only, is not', async () => {
+    await writeFile(
+      path.join(dir, 'models.json'),
+      JSON.stringify({
+        providers: {
+          p: {
+            apiKey: '$CAPABILITY_HANDLE',
+            models: [
+              { id: 'sees', input: ['text', 'image'] },
+              { id: 'plain' },
+              { id: 'text-only', input: ['text'] },
+            ],
+          },
+        },
+      }),
+    );
+    for (const catalog of [
+      await readModelCatalog(env),
+      await readModelCatalog(env, { withHealth: false }),
+    ]) {
+      expect(catalog.map((entry) => [entry.id, entry.vision])).toEqual([
+        ['p/sees', true],
+        ['p/plain', false],
+        ['p/text-only', false],
+      ]);
+    }
+  });
+
+  it('an input that is not a list of strings reads as text-only, and the catalog still answers', async () => {
+    await writeFile(
+      path.join(dir, 'models.json'),
+      JSON.stringify({
+        providers: {
+          p: {
+            apiKey: '$CAPABILITY_HANDLE',
+            models: [
+              { id: 'odd', input: 'image' },
+              { id: 'numbers', input: [1, 2] },
+              { id: 'sees', input: ['image'] },
+            ],
+          },
+        },
+      }),
+    );
+    const catalog = await readModelCatalog(env);
+    expect(catalog.map((entry) => [entry.id, entry.vision])).toEqual([
+      ['p/odd', false],
+      ['p/numbers', false],
+      ['p/sees', true],
+    ]);
   });
 });
