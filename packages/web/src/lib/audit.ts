@@ -247,6 +247,12 @@ export const AUDIT_LIFECYCLE_ACTIONS = [
   'trigger.missed',
   'trigger.auto_pause',
   'trigger.end',
+  // C-006 TR3c: an entry agent's proposal and its person's decision (`application/trigger/
+  // proposals.ts`) — `expire` also when its person changed or deleted the Trigger first.
+  'trigger.propose',
+  'trigger.confirm',
+  'trigger.reject',
+  'trigger.expire',
   // S11 GO8b: a person approving one trial of a step's draft Skills (`trial-approvals.ts`).
   'step_trial.approve',
   // S11 GO9a: the goal planner — the requester's leave, its rounds, what it proposed

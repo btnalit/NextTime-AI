@@ -8,21 +8,25 @@ import {
   isPendingCardMessage,
 } from '../../lib/action-card.js';
 import { messageRoleLabel } from '../../lib/chat-messages.js';
-import type { CapabilityCaller } from '../../lib/clients.js';
+import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
 import { formatDateTime, formatTime } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import { type LatestGoalStatus, systemStatusLineFromMessage } from '../../lib/system-status.js';
+import { triggerProposalFromMessage } from '../../lib/triggers.js';
 import type { ChatMessage } from '../../lib/ws-client.js';
 import { ActionRequestCard, type ActionRequestCardProps } from '../ActionRequestCard.js';
 import { SystemStatusLineView } from '../SystemStatusLineView.js';
 import { GoalProposalCard } from './GoalProposalCard.js';
 import { MessageBody } from './MessageBody.js';
 import { MessageReferences } from './MessageReferences.js';
+import { TriggerProposalCard } from './TriggerProposalCard.js';
 import { type ChatGoalRead, chatGoalLabel } from './useChatGoals.js';
 
 export interface ChatMessageRowProps {
   readonly message: ChatMessage;
   readonly http: CapabilityCaller;
+  /** The chat's socket, for a card that follows what it shows (a scheduled task's proposal). */
+  readonly pushes?: PushSource;
   readonly actionStatusOverrides: Readonly<Record<string, string>>;
   readonly latestActionStatus: ReadonlyMap<string, string>;
   readonly cardErrors: Readonly<Record<string, unknown>>;
@@ -53,7 +57,9 @@ export interface ChatMessageRowProps {
  * (`system.action_pending`, on the shared `ui/ApprovalCard` via `ActionRequestCard`), a compact
  * system notice (`system.action_update` / `system.task_update`, `SystemStatusLineView`) that opens
  * the matching Approvals/Tasks drawer, a goal's proposal (`GoalProposalCard`) or one of its later
- * milestones (a status line opening the goal's page; S11 GO5e-2), or an ordinary message body. Split out of `ChatPage` itself
+ * milestones (a status line opening the goal's page; S11 GO5e-2), a scheduled task the entry agent
+ * proposed (`TriggerProposalCard`, confirmed or turned down on the card; S11 TR3c), or an ordinary
+ * message body. Split out of `ChatPage` itself
  * (console redesign P1) because, unlike the rest of that page's JSX, it imports nothing from
  * `components/ui/*` and can live in its own file under the guard `scripts/guards/
  * legacy-ui-importers.json` sets for new files.
@@ -61,6 +67,7 @@ export interface ChatMessageRowProps {
 export function ChatMessageRow({
   message,
   http,
+  pushes,
   actionStatusOverrides,
   latestActionStatus,
   cardErrors,
@@ -98,6 +105,19 @@ export function ChatMessageRow({
         />
       );
     }
+  }
+  const triggerProposal = triggerProposalFromMessage(message);
+  if (triggerProposal) {
+    return (
+      <TriggerProposalCard
+        key={message.sequence}
+        http={http}
+        pushes={pushes}
+        proposal={triggerProposal}
+        viewerId={viewerId ?? null}
+        createdAt={message.createdAt}
+      />
+    );
   }
   const statusLine = systemStatusLineFromMessage(message);
   if (statusLine?.variant === 'goal_update' && statusLine.change === 'propose') {

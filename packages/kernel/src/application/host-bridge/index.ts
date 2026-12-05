@@ -34,12 +34,14 @@ export {
   FAKE_ADMIN_PROPOSE_MARKER,
   FAKE_ADMIN_PROPOSE_PACK_MARKER,
   FAKE_DELEGATE_MARKER,
+  FAKE_TRIGGER_PROPOSE_MARKER,
   FakeAgentRuntime,
 } from './fake-runtime.js';
 export type {
   FakeAdminProposeOutcome,
   FakeAgentRuntimeOptions,
   FakeDelegateOutcome,
+  FakeProposeOutcome,
 } from './fake-runtime.js';
 
 export { AgentHostRuntime } from './agent-host-runtime.js';

@@ -412,6 +412,26 @@ export function budgetFormValues(
   };
 }
 
+/**
+ * Whether a sentence's form, as first shown, holds the platform's budget as it is now: the budget
+ * the scheduled task holds, untouched, equal to the platform's field by field. One made with the
+ * platform's budget holds the platform's values of that day (the kernel copies them), so without
+ * this its form would show them as the person's own (#1724 UX). Asked once, when the platform's
+ * budget is first read: after that an equal budget is one the person chose.
+ */
+export function holdsPlatformBudget(
+  values: TriggerFormValues,
+  held: GoalBudget,
+  platform: GoalBudget,
+): boolean {
+  if (values.actionKind !== 'prompt' || values.promptBudgetDefault) return false;
+  const shown = budgetFormValues(held);
+  const platformShown = budgetFormValues(platform);
+  return (Object.keys(shown) as (keyof typeof shown)[]).every(
+    (key) => values[key] === shown[key] && shown[key] === platformShown[key],
+  );
+}
+
 /** The fields of `budget` above `ceiling` (the platform's for a sentence), in the form's order. */
 export function budgetAboveCeiling(
   budget: GoalBudget,

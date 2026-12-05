@@ -297,6 +297,14 @@ export function TriggerOperationsBar({ trigger, viewer, http, onDone }: TriggerO
             '它已经发起的目标、它的对话和审计记录都保留；还在进行的目标会继续，要停下请到目标页取消',
             'What it did stays: the goals it started, its conversation and the audit log; a goal still running goes on — cancel it on its page to stop it',
           ),
+          ...(trigger.pendingRevision !== null
+            ? [
+                t(
+                  `入口智能体提议、还在等确认的第 ${trigger.pendingRevision} 版随之作废`,
+                  `The entry agent’s proposed revision ${trigger.pendingRevision}, still waiting to be confirmed, lapses with it`,
+                ),
+              ]
+            : []),
         ]}
         confirmLabel={t('删除', 'Delete')}
         danger

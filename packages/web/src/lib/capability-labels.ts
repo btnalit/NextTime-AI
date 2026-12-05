@@ -2417,6 +2417,35 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '最后一个时间点已运行，定时任务不再发起；运行记录和目标都保留。',
     enHint: 'Its last time has run; it will not fire again. Its runs and goals stay.',
   },
+  // C-006 TR3c: an entry agent's proposal and its person's decision (`application/trigger/proposals.ts`).
+  'trigger.propose': {
+    zh: '入口智能体提议定时任务',
+    en: 'Scheduled task proposed',
+    zhHint: '入口智能体替它代表的人提议了一个定时任务或一份改动，本人确认前不会运行。',
+    enHint:
+      'An entry agent proposed a scheduled task, or a change to one, for the person it acts for; nothing runs until they confirm it.',
+  },
+  'trigger.confirm': {
+    zh: '定时任务提议已确认',
+    en: 'Scheduled task proposal confirmed',
+    zhHint: '本人确认了入口智能体的提议：新的定时任务生效，或这份改动成为正在生效的版本。',
+    enHint:
+      'Its person confirmed the entry agent’s proposal: a new scheduled task is active, or the change is the revision in force.',
+  },
+  'trigger.reject': {
+    zh: '定时任务提议已拒绝',
+    en: 'Scheduled task proposal turned down',
+    zhHint: '本人拒绝了入口智能体的提议：新的定时任务作废，或正在生效的版本不变。',
+    enHint:
+      'Its person turned the entry agent’s proposal down: a new scheduled task is discarded, or the revision in force stays.',
+  },
+  'trigger.expire': {
+    zh: '定时任务提议已作废',
+    en: 'Scheduled task proposal lapsed',
+    zhHint: '提议过了确认期限，或本人先改了、删了这个定时任务，提议作废。',
+    enHint:
+      'The proposal was not confirmed in time, or its person changed or deleted the scheduled task first, so it lapsed.',
+  },
   'goal_run.revise': {
     zh: '目标计划已修订',
     en: 'Goal plan revised',

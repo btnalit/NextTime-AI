@@ -13,6 +13,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
@@ -35,6 +36,7 @@ import {
   budgetProblemText,
   budgetText,
   fieldOfTriggerProblem,
+  holdsPlatformBudget,
   newTriggerForm,
   parametersTemplate,
   procedureChoices,
@@ -251,6 +253,14 @@ export function TriggerFormPage({ http, triggerId, onSaved }: TriggerFormPagePro
   return (
     <div className="page trigger-form-page">
       {header}
+      {trigger.pendingRevision !== null ? (
+        <Notice tone="warn" testId="trigger-form-pending-proposal">
+          {t(
+            `入口智能体提议的第 ${trigger.pendingRevision} 版还在等你确认。你保存改动后，那份提议就作废；想用它的话，先回到定时任务页确认它。`,
+            `Revision ${trigger.pendingRevision}, proposed by the entry agent, still waits for you to confirm it. Saving your change makes that proposal lapse; to use it, confirm it on the scheduled task’s page first.`,
+          )}
+        </Notice>
+      ) : null}
       {stale ? (
         <Notice tone="warn" testId="trigger-form-stale">
           {t(
@@ -400,9 +410,21 @@ function TriggerForm({
     { enabled: settledSchedule !== null && can('preview_trigger_schedule') === true },
   );
   const previewed = preview.state.status === 'ready' ? preview.state.data.promptBudget : null;
+  // A sentence made with the platform's budget holds the platform's values as they were then: when
+  // they are the platform's still, its form shows the box ticked, not those values as the person's
+  // own (#1724 UX). Once, on the first read, while the person has not touched the budget.
+  const platformBudgetRead = useRef(false);
   useEffect(() => {
-    if (previewed) setPromptCeiling(previewed);
-  }, [previewed]);
+    if (!previewed) return;
+    setPromptCeiling(previewed);
+    if (platformBudgetRead.current) return;
+    platformBudgetRead.current = true;
+    if (trigger === null) return;
+    const held = trigger.budget;
+    setValues((prev) =>
+      holdsPlatformBudget(prev, held, previewed) ? { ...prev, promptBudgetDefault: true } : prev,
+    );
+  }, [previewed, trigger]);
 
   function set<K extends keyof TriggerFormValues>(key: K, value: TriggerFormValues[K]): void {
     setValues((prev) => ({ ...prev, [key]: value }));
@@ -1074,8 +1096,8 @@ function TriggerForm({
                     ? t('正在读平台的预算…', 'Reading the platform’s budget…')
                     : values.promptBudgetDefault
                       ? t(
-                          `每次运行：${budgetText(promptCeiling, t)}。这是平台定的，也是上限；要更少就取消勾选再调低。`,
-                          `Each run: ${budgetText(promptCeiling, t)}. The platform sets it, and it is also the most a sentence may have; untick to lower it.`,
+                          `每次运行：${budgetText(promptCeiling, t)}。这是平台定的，也是上限；要更少就取消勾选再调低。保存时按平台现在的数值记下，平台以后调整不会改它。`,
+                          `Each run: ${budgetText(promptCeiling, t)}. The platform sets it, and it is also the most a sentence may have; untick to lower it. Saving keeps the platform’s values as they are now; a later change on the platform does not change this task’s.`,
                         )
                       : t(
                           `只能调低，不能超过平台的上限：${budgetText(promptCeiling, t)}。任一项用完，那次的目标就停下。`,

@@ -6,8 +6,9 @@
 // `__nexttime_fake_delegate__` into a scripted `invoke_worker`, and one carrying
 // `__nexttime_fake_admin_propose__` in an admin agent Turn into a scripted
 // `propose_admin_proposal`, and one carrying `__nexttime_fake_admin_pack__` into a scripted
-// `propose_pack_install` (S11 AA5g) — all only when `main()` wired the hooks, which it does only under
-// `FAKE_INVOKE_WORKER=1`. Three rules keep that from ever reaching a real deployment or a real
+// `propose_pack_install` (S11 AA5g), and one carrying `__nexttime_fake_trigger_propose__` in an entry
+// Turn into a scripted `propose_trigger` (C-006 TR3c) — all only when `main()` wired the hooks, which
+// it does only under `FAKE_INVOKE_WORKER=1`. Three rules keep that from ever reaching a real deployment or a real
 // agent:
 //
 //   1. The marker literals appear only where the fake runtime defines and tests them and in the
@@ -16,7 +17,8 @@
 //      fake LLM the rehearsal drives real pi with — can react to them, because none of it names
 //      them: to real pi a marker is text it passes to the model.
 //   2. The hooks are built only by the kernel's composition root (`createFakeDelegateHandler`,
-//      `createFakeAdminProposeHandler`, `createFakeAdminProposePackHandler` called in packages/kernel/src/index.ts only), which builds
+//      `createFakeAdminProposeHandler`, `createFakeAdminProposePackHandler`,
+//      `createFakeTriggerProposeHandler` called in packages/kernel/src/index.ts only), which builds
 //      them only inside its `FAKE_INVOKE_WORKER === '1' && kind === 'fake' && handleKeyPair` block.
 //   3. `FAKE_INVOKE_WORKER` gets a value only in deploy/ci/env.ci.template: docker-compose.yml
 //      passes it through empty by default, and no other env file, compose file, workflow or script
@@ -34,12 +36,13 @@ export const MARKERS = [
   '__nexttime_fake_delegate__',
   '__nexttime_fake_admin_propose__',
   '__nexttime_fake_admin_pack__',
+  '__nexttime_fake_trigger_propose__',
 ];
 
 /** Rule 1: where a marker literal may appear. */
 export const MARKER_ALLOWED = [
   /^packages\/kernel\/src\/application\/host-bridge\/fake-runtime(\.test)?\.ts$/,
-  /^packages\/kernel\/src\/fake-(invoke-worker|admin-propose)\.integration\.test\.ts$/,
+  /^packages\/kernel\/src\/fake-(invoke-worker|admin-propose|trigger-propose)\.integration\.test\.ts$/,
   /^packages\/web\/e2e\/.+\.spec\.ts$/,
   /^scripts\/guards\/fake-markers(\.test)?\.mjs$/,
   /^docs\//,
@@ -51,10 +54,11 @@ export const HOOK_BUILDERS = [
   'createFakeDelegateHandler',
   'createFakeAdminProposeHandler',
   'createFakeAdminProposePackHandler',
+  'createFakeTriggerProposeHandler',
 ];
 export const HOOK_ALLOWED = [
   /^packages\/kernel\/src\/index\.ts$/,
-  /^packages\/kernel\/src\/fake-(invoke-worker|admin-propose)(\.integration\.test|\.test)?\.ts$/,
+  /^packages\/kernel\/src\/fake-(invoke-worker|admin-propose|trigger-propose)(\.integration\.test|\.test)?\.ts$/,
   /^scripts\/guards\/fake-markers(\.test)?\.mjs$/,
   /^docs\//,
 ];
@@ -78,7 +82,7 @@ export function markerFindings(rel, text) {
 
 /** The hooks' own modules, as an import or require names them. */
 const HOOK_MODULE_IMPORT =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)['"`][^'"`]*\bfake-(?:invoke-worker|admin-propose)(?:\.[cm]?[jt]s)?['"`]/;
+  /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)['"`][^'"`]*\bfake-(?:invoke-worker|admin-propose|trigger-propose)(?:\.[cm]?[jt]s)?['"`]/;
 
 /** Rule 2 over one file: outside the allowed files, an import of a hook's module or a call
  *  `name(`; in index.ts, a call outside the gate or a builder imported under another name (a
