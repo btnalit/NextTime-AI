@@ -663,6 +663,12 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
                       {model.displayName ? (
                         <span className="text-2"> — {model.displayName}</span>
                       ) : null}
+                      {model.vision ? (
+                        <span className="text-3" data-testid="provider-detail-model-vision">
+                          {' '}
+                          · {t('能看图', 'takes images')}
+                        </span>
+                      ) : null}
                     </li>
                   ))}
                 </ul>

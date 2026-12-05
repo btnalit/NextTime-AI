@@ -49740,12 +49740,16 @@
               },
               "provider": {
                 "type": "string"
+              },
+              "vision": {
+                "type": "boolean"
               }
             },
             "required": [
               "id",
               "provider",
-              "model"
+              "model",
+              "vision"
             ],
             "type": "object"
           },
@@ -53109,12 +53113,16 @@
               },
               "provider": {
                 "type": "string"
+              },
+              "vision": {
+                "type": "boolean"
               }
             },
             "required": [
               "id",
               "provider",
-              "model"
+              "model",
+              "vision"
             ],
             "type": "object"
           },

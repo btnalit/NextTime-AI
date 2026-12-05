@@ -169,6 +169,37 @@ providers:
     await expect(loadProvidersFile(file)).rejects.toThrow(LlmProxyConfigError);
   });
 
+  it('reads a model’s vision flag and refuses one that is not a boolean (legacy 1012)', async () => {
+    const good = writeYaml(`
+providers:
+  p:
+    api: openai-completions
+    upstream_base_url: https://api.example.invalid
+    api_key_env: X
+    auth:
+      header: authorization
+    models:
+      - id: sees
+        vision: true
+      - id: plain
+`);
+    const loaded = await loadProvidersFile(good);
+    expect(loaded.providers.p?.models).toEqual([{ id: 'sees', vision: true }, { id: 'plain' }]);
+    const bad = writeYaml(`
+providers:
+  p:
+    api: openai-completions
+    upstream_base_url: https://api.example.invalid
+    api_key_env: X
+    auth:
+      header: authorization
+    models:
+      - id: sees
+        vision: "yes"
+`);
+    await expect(loadProvidersFile(bad)).rejects.toThrow(LlmProxyConfigError);
+  });
+
   it('rejects a provider with zero models', async () => {
     const file = writeYaml(`
 providers:

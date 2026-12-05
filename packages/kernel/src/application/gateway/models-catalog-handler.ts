@@ -14,9 +14,10 @@ import type { CapabilityHandler } from './capability-handler.js';
  * (`packages/worker-supervisor/src/host-paths.ts`'s `hostModelsJsonPath` names the same
  * `${NEXTTIME_DATA}/models/models.json` path for the containers it spawns).
  *
- * Deliberately re-declares only the `providers.<name>.models[].id` shape locally rather than
- * importing `@nexttime/llm-proxy`'s own `PiModelsJson` type — the kernel does not depend on that
- * package, and this handler only ever needs one field per model. `apiKey`/`baseUrl`/`api`/`cost`
+ * Deliberately re-declares only the `providers.<name>.models[].{id, input}` shape locally rather
+ * than importing `@nexttime/llm-proxy`'s own `PiModelsJson` type — the kernel does not depend on
+ * that package, and this handler only needs a model's id and whether it takes images (pi's `input`,
+ * legacy 1012). `apiKey`/`baseUrl`/`api`/`cost`
  * never reach this schema, let alone the wire: `models.json`'s own `apiKey` field is always the
  * literal template string `$CAPABILITY_HANDLE`, never a real provider key
  * (`gen-models-json.ts`'s own doc comment), but this handler does not even parse that field, so
@@ -39,7 +40,16 @@ const ModelsJsonSchema = z.object({
       z.string(),
       z
         .object({
-          models: z.array(z.object({ id: z.string().min(1) }).passthrough()),
+          models: z.array(
+            z
+              .object({
+                id: z.string().min(1),
+                // pi's input kinds (`["text", "image"]` for a model an administrator marked as
+                // taking images). Anything else reads as text-only rather than failing the catalog.
+                input: z.array(z.string()).optional().catch(undefined),
+              })
+              .passthrough(),
+          ),
         })
         .passthrough(),
     )
@@ -64,6 +74,9 @@ export interface ModelCatalogEntry {
   readonly id: string;
   readonly provider: string;
   readonly model: string;
+  /** Whether the model takes images (legacy 1012): its `models.json` entry lists `image` in pi's
+   *  `input`. A model that does not, or a file that says nothing, is text-only. */
+  readonly vision: boolean;
   /** The provider's health as llm-proxy last wrote it (`readProviderHealth`); absent = unknown. */
   readonly health?: ProviderHealthWire;
 }
@@ -128,6 +141,17 @@ export interface ModelCatalog {
   readonly healthFile: ProviderHealthSnapshot['state'];
 }
 
+type ModelsJsonModel = z.infer<typeof ModelsJsonSchema>['providers'][string]['models'][number];
+
+function catalogEntry(provider: string, model: ModelsJsonModel): ModelCatalogEntry {
+  return {
+    id: `${provider}/${model.id}`,
+    provider,
+    model: model.id,
+    vision: model.input?.includes('image') === true,
+  };
+}
+
 async function readModelsJson(env: NodeJS.ProcessEnv): Promise<z.infer<typeof ModelsJsonSchema>> {
   const file = resolveModelsJsonFile(env);
 
@@ -162,7 +186,7 @@ async function readModelsJson(env: NodeJS.ProcessEnv): Promise<z.infer<typeof Mo
 
 /**
  * Reads `models.json` and the provider health beside it, projecting every provider's model list
- * to `{id, provider, model, health?}` — `id` is `<provider>/<model>`, the same `provider/id` shape
+ * to `{id, provider, model, vision, health?}` — `id` is `<provider>/<model>`, the same `provider/id` shape
  * a WorkerDefinition's own `model` field and `AgentProfile.model` use. A model without `health`
  * is unknown: the file is missing or invalid (`healthFile`), or it does not name the provider.
  */
@@ -176,9 +200,7 @@ export async function readModelCatalogWithHealth(
     const providerHealth = health.providers.get(provider);
     for (const model of providerConfig.models) {
       items.push({
-        id: `${provider}/${model.id}`,
-        provider,
-        model: model.id,
+        ...catalogEntry(provider, model),
         ...(providerHealth ? { health: providerHealth } : {}),
       });
     }
@@ -197,11 +219,7 @@ export async function readModelCatalog(
   if (options.withHealth === false) {
     const models = await readModelsJson(env);
     return Object.entries(models.providers).flatMap(([provider, providerConfig]) =>
-      providerConfig.models.map((model) => ({
-        id: `${provider}/${model.id}`,
-        provider,
-        model: model.id,
-      })),
+      providerConfig.models.map((model) => catalogEntry(provider, model)),
     );
   }
   return (await readModelCatalogWithHealth(env)).items;

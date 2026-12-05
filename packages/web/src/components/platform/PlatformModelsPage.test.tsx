@@ -34,7 +34,7 @@ function provider(overrides: Partial<LlmProviderWire> = {}): LlmProviderWire {
     enabled: true,
     source: 'file',
     overridesFile: false,
-    models: [{ id: 'gpt-large', displayName: 'GPT Large', cost: null }],
+    models: [{ id: 'gpt-large', displayName: 'GPT Large', cost: null, vision: false }],
     lastTest: null,
     createdAt: null,
     updatedAt: null,
@@ -271,7 +271,7 @@ describe('PlatformModelsPage', () => {
           id: string;
           displayName?: string;
           apiKeyEnv: string;
-          models: Array<{ id: string }>;
+          models: Array<{ id: string; vision?: boolean }>;
         };
         const created = provider({
           id: input.id,
@@ -282,7 +282,12 @@ describe('PlatformModelsPage', () => {
           credentialSource: 'none',
           createdAt: '2026-09-19T00:00:00.000Z',
           updatedAt: '2026-09-19T00:00:00.000Z',
-          models: input.models.map((m) => ({ id: m.id, displayName: null, cost: null })),
+          models: input.models.map((m) => ({
+            id: m.id,
+            displayName: null,
+            cost: null,
+            vision: m.vision === true,
+          })),
         });
         items = [...items, created];
         return { status: 201, body: created };
@@ -316,6 +321,11 @@ describe('PlatformModelsPage', () => {
     fireEvent.change(within(form).getAllByTestId('provider-model-display-name')[1] as HTMLElement, {
       target: { value: 'Acme Two' },
     });
+    // Legacy 1012: 能看图 is per model, off until ticked.
+    const vision = within(form).getAllByTestId('provider-model-vision') as HTMLInputElement[];
+    expect(vision.map((box) => box.checked)).toEqual([false, false]);
+    expect(within(form).getByRole('checkbox', { name: '模型 2 能看图' })).toBe(vision[1]);
+    fireEvent.click(vision[1] as HTMLInputElement);
 
     // Choosing the Anthropic kind followed its convention for the auth header.
     expect((within(form).getByTestId('provider-auth-header') as HTMLSelectElement).value).toBe(
@@ -335,13 +345,70 @@ describe('PlatformModelsPage', () => {
       authScheme: null,
       apiKeyEnv: 'ACME_KEY',
       models: [
-        { id: 'acme-1', displayName: null, cost: null },
-        { id: 'acme-2', displayName: 'Acme Two', cost: null },
+        { id: 'acme-1', displayName: null, cost: null, vision: false },
+        { id: 'acme-2', displayName: 'Acme Two', cost: null, vision: true },
       ],
       enabled: true,
     });
     expect(JSON.stringify(post?.body)).not.toMatch(/apiKey"|secret/);
     await screen.findByTestId('provider-row-acme');
+  });
+
+  it('legacy 1012: editing keeps each model’s 能看图 as saved, and unticking it sends false; the drawer says which models take images', async () => {
+    const http = scriptedHttp();
+    let items = [
+      provider({
+        id: 'acme',
+        displayName: 'Acme',
+        source: 'store',
+        models: [
+          { id: 'acme-vl', displayName: null, cost: null, vision: true },
+          { id: 'acme-text', displayName: null, cost: null, vision: false },
+        ],
+      }),
+    ];
+    const proxy = scriptedProxy({
+      'GET /providers': () => ({ status: 200, body: listWire(items) }),
+      'PUT /providers/acme': (body) => {
+        const input = body as { models: Array<{ id: string; vision?: boolean }> };
+        items = items.map((p) =>
+          p.id === 'acme'
+            ? {
+                ...p,
+                models: input.models.map((m) => ({
+                  id: m.id,
+                  displayName: null,
+                  cost: null,
+                  vision: m.vision === true,
+                })),
+              }
+            : p,
+        );
+        return { status: 200, body: items[0] };
+      },
+    });
+    renderPage(http, proxy.fetchImpl);
+    const table = await screen.findByTestId('providers-table');
+
+    fireEvent.click(within(table).getByTestId('provider-open'));
+    const details = await screen.findByTestId('provider-detail-models');
+    expect(within(details).getAllByTestId('provider-detail-model-vision')).toHaveLength(1);
+    expect(within(details).getAllByRole('listitem')[0]?.textContent).toContain('能看图');
+    expect(within(details).getAllByRole('listitem')[1]?.textContent).not.toContain('能看图');
+
+    fireEvent.click(within(table).getByTestId('provider-edit'));
+    const edit = await screen.findByTestId('provider-edit-drawer');
+    const vision = within(edit).getAllByTestId('provider-model-vision') as HTMLInputElement[];
+    expect(vision.map((box) => box.checked)).toEqual([true, false]);
+    fireEvent.click(vision[0] as HTMLInputElement);
+    fireEvent.click(within(edit).getByTestId('provider-submit'));
+
+    await waitFor(() => expect(proxy.calls.some((c) => c.method === 'PUT')).toBe(true));
+    const put = proxy.calls.find((c) => c.method === 'PUT');
+    expect((put?.body as { models: unknown }).models).toEqual([
+      { id: 'acme-vl', displayName: null, cost: null, vision: false },
+      { id: 'acme-text', displayName: null, cost: null, vision: false },
+    ]);
   });
 
   it('preset + typed key: fetches the real model list, sets the key after the row exists, then tests and shows the verdict', async () => {
@@ -365,7 +432,11 @@ describe('PlatformModelsPage', () => {
         },
       }),
       'POST /providers': (body) => {
-        const input = body as { id: string; displayName: string; models: Array<{ id: string }> };
+        const input = body as {
+          id: string;
+          displayName: string;
+          models: Array<{ id: string; vision?: boolean }>;
+        };
         created = provider({
           id: input.id,
           displayName: input.displayName,
@@ -373,7 +444,12 @@ describe('PlatformModelsPage', () => {
           source: 'store',
           credentialPresent: false,
           credentialSource: 'none',
-          models: input.models.map((m) => ({ id: m.id, displayName: null, cost: null })),
+          models: input.models.map((m) => ({
+            id: m.id,
+            displayName: null,
+            cost: null,
+            vision: m.vision === true,
+          })),
         });
         items = [...items, created];
         return { status: 201, body: created };
@@ -478,7 +554,7 @@ describe('PlatformModelsPage', () => {
       upstreamBaseUrl: 'https://api.deepseek.com',
       authHeader: 'authorization',
       authScheme: 'Bearer',
-      models: [{ id: 'deepseek-chat', displayName: null, cost: null }],
+      models: [{ id: 'deepseek-chat', displayName: null, cost: null, vision: false }],
       enabled: true,
     });
     // The key never rides on the provider row; it goes in the one secret call, after the row.

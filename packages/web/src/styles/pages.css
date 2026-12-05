@@ -1813,9 +1813,18 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 
 .provider-model-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto;
   gap: var(--space-2);
   align-items: center;
+}
+
+.provider-model-vision {
+  align-items: center;
+  white-space: nowrap;
+}
+
+.provider-model-vision input {
+  margin: 0;
 }
 
 .provider-model-unlisted {
@@ -1874,7 +1883,7 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 
 @media (max-width: 640px) {
   .provider-model-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
 
   .provider-model-row > .input:first-child {

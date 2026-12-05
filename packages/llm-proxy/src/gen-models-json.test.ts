@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadProvidersFile } from './config.js';
-import { buildModelsJson, generateModelsJson } from './gen-models-json.js';
+import { loadConfig, loadProvidersFile } from './config.js';
+import { VISION_IMAGE_RESIZE, buildModelsJson, generateModelsJson } from './gen-models-json.js';
 
 const EXAMPLE_YAML = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -36,12 +36,59 @@ describe('buildModelsJson', () => {
       cacheWrite: 3.75,
     });
     expect(openai?.models[1]?.cost).toBeUndefined();
+    // Legacy 1012: only a model marked `vision` gets pi's input kinds and the image limits.
+    expect(openai?.models.map((m) => m.input)).toEqual([undefined, undefined]);
+    expect(openai?.models.map((m) => m.inputLimits)).toEqual([undefined, undefined]);
 
     const anthropic = modelsJson.providers['example-anthropic'];
     expect(anthropic?.api).toBe('anthropic-messages');
     // anthropic-messages: baseUrl does NOT end in /v1 (@anthropic-ai/sdk appends /v1/messages
     // itself).
     expect(anthropic?.baseUrl).toBe('http://llm-proxy:8082/example-anthropic');
+    expect(anthropic?.models[0]).toMatchObject({
+      id: 'example-claude-large',
+      input: ['text', 'image'],
+      inputLimits: { images: { resize: VISION_IMAGE_RESIZE } },
+    });
+  });
+
+  it('writes the image limits pi reads: whole pixels and bytes, the encoded image well under the proxy’s body limit (legacy 1012)', () => {
+    const { input, inputLimits } =
+      buildModelsJson({
+        providers: {
+          p: {
+            api: 'anthropic-messages',
+            upstream_base_url: 'https://x.invalid',
+            api_key_env: 'X',
+            auth: { header: 'x-api-key' },
+            models: [
+              { id: 'sees', vision: true },
+              { id: 'plain', vision: false },
+            ],
+          },
+        },
+      }).providers.p?.models[0] ?? {};
+    expect(input).toEqual(['text', 'image']);
+    const resize = inputLimits?.images.resize;
+    for (const value of [resize?.maxWidth, resize?.maxHeight, resize?.maxBytes]) {
+      expect(Number.isInteger(value) && (value ?? 0) >= 1).toBe(true);
+    }
+    // pi sends a chat's earlier images again with every request: several must fit in one body.
+    expect((resize?.maxBytes ?? Number.POSITIVE_INFINITY) * 8).toBeLessThan(
+      loadConfig({}).maxRequestBodyBytes,
+    );
+    const plain = buildModelsJson({
+      providers: {
+        p: {
+          api: 'anthropic-messages',
+          upstream_base_url: 'https://x.invalid',
+          api_key_env: 'X',
+          auth: { header: 'x-api-key' },
+          models: [{ id: 'plain', vision: false }],
+        },
+      },
+    }).providers.p?.models[0];
+    expect(plain).toEqual({ id: 'plain' });
   });
 
   it('never leaks upstream_base_url, api_key_env, or auth into the output', async () => {

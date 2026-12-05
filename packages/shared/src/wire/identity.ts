@@ -170,14 +170,17 @@ export const AgentPolicyWireSchema = z
 export type AgentPolicyWire = z.infer<typeof AgentPolicyWireSchema>;
 
 /** `list_models` / `list_platform_models` item shape (models-catalog-handler.ts's
- *  `ModelCatalogEntry`). `health` is the model's provider health as llm-proxy last wrote it
- *  (`provider-health.ts`); absent when the kernel could not read that file (an llm-proxy that
- *  predates it, or a file not written yet) — unknown, not healthy. */
+ *  `ModelCatalogEntry`). `vision`: the model takes images — `models.json` gives it pi's
+ *  `input: ["text", "image"]`, which llm-proxy writes for a model its administrator marked so
+ *  (`LlmProviderModelWire.vision`, legacy 1012). `health` is the model's provider health as
+ *  llm-proxy last wrote it (`provider-health.ts`); absent when the kernel could not read that file
+ *  (an llm-proxy that predates it, or a file not written yet) — unknown, not healthy. */
 export const ModelCatalogEntryWireSchema = z
   .object({
     id: z.string(),
     provider: z.string(),
     model: z.string(),
+    vision: z.boolean(),
     health: ProviderHealthWireSchema.optional(),
   })
   .strict();

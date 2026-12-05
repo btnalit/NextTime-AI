@@ -56,6 +56,10 @@ const ProviderModelSchema = z
      *  `packages/coding-agent/src/core/model-config.ts` `ModelDefinitionSchema`, where `name` is
      *  `Type.Optional(Type.String())`). Absent = the id is the name. */
     display_name: z.string().min(1).optional(),
+    /** Legacy 1012 (C-005 AT3): the model takes images — written to `models.json` as pi's
+     *  `input: ["text", "image"]` (`gen-models-json.ts`). Absent = text only, pi's own default for a
+     *  model a `models.json` defines. Set by the administrator; nothing discovers it. */
+    vision: z.boolean().optional(),
   })
   .strict();
 export type ProviderModel = z.infer<typeof ProviderModelSchema>;
