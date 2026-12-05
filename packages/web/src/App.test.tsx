@@ -97,6 +97,12 @@ vi.mock('./lib/ws-client.js', async (importOriginal) => {
     onNotificationCreated(): () => void {
       return () => undefined;
     }
+    onTriggerUpdated(): () => void {
+      return () => undefined;
+    }
+    onTriggerRun(): () => void {
+      return () => undefined;
+    }
     getStatus(): string {
       return this.status;
     }

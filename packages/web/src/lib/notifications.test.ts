@@ -116,7 +116,13 @@ describe('notificationLine', () => {
       ...sample('goal_paused'),
       data: { pauseReason: 'requested', held: true },
     } as const;
-    expect(notificationLine(held, ZH)).toBe('所有者暂停了你的目标，要由所有者解除');
+    // Legacy 1037: the goal page's word for it, 锁定.
+    expect(notificationLine(held, ZH)).toBe('所有者锁定了你的目标，要由所有者解除锁定');
+  });
+
+  it('a goal achieved says so in one phrase (legacy 1038)', () => {
+    const achieved = { ...sample('goal_completed'), data: { outcome: 'achieved' } } as const;
+    expect(notificationLine(achieved, ZH)).toBe('你的目标已达成');
   });
 
   it('words every scheduled-task reason', () => {
@@ -162,8 +168,16 @@ describe('notificationHref', () => {
     expect(notificationHref(sample('task_failed'), notApprovals)).toBe('#/work/tasks/task-1');
   });
 
-  it('a scheduled task has no page yet, so its notifications open nothing', () => {
-    expect(notificationHref(sample('trigger_run_skipped'), opensAll)).toBeNull();
-    expect(notificationSubjectLabel(sample('trigger_run_skipped'), ZH)).toBe('定时任务');
+  it('a scheduled task opens its own page, and says which one once its name is read (1035)', () => {
+    const skipped = sample('trigger_run_skipped');
+    expect(notificationHref(skipped, opensAll)).toBe(`#/work/triggers/${skipped.subject.id}`);
+    expect(notificationHref(skipped, () => false)).toBeNull();
+    expect(notificationSubjectLabel(skipped, ZH)).toBe('定时任务');
+    expect(notificationSubjectLabel(skipped, ZH, '每日巡检')).toBe('定时任务「每日巡检」');
+    expect(notificationSubjectLabel(skipped, EN, 'Daily check')).toBe(
+      'Scheduled task “Daily check”',
+    );
+    // A name means nothing for any other subject.
+    expect(notificationSubjectLabel(sample('task_failed'), ZH, '每日巡检')).toBe('任务');
   });
 });

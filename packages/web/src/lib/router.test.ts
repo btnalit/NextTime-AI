@@ -29,6 +29,15 @@ describe('routeFromHash', () => {
     expect(routeFromHash('#/work/goals/g-1')).toEqual({ kind: 'goals', goalRunId: 'g-1' });
     expect(routeFromHash('#/work/tasks')).toEqual({ kind: 'tasks' });
     expect(routeFromHash('#/work/tasks/t-1')).toEqual({ kind: 'tasks', taskId: 't-1' });
+    // S11 TR2b: 定时任务, one of them, and the form.
+    expect(routeFromHash('#/work/triggers')).toEqual({ kind: 'triggers' });
+    expect(routeFromHash('#/work/triggers/tr-1')).toEqual({ kind: 'triggers', triggerId: 'tr-1' });
+    expect(routeFromHash('#/work/triggers/new')).toEqual({ kind: 'triggers', mode: 'new' });
+    expect(routeFromHash('#/work/triggers/tr-1/edit')).toEqual({
+      kind: 'triggers',
+      triggerId: 'tr-1',
+      mode: 'edit',
+    });
     // Console redesign batch 2 (D4): 设置, and the `#/me/*` aliases kept for good.
     expect(routeFromHash('#/settings')).toEqual({ kind: 'account' });
     expect(routeFromHash('#/settings/account')).toEqual({ kind: 'account' });
@@ -284,6 +293,9 @@ describe('sectionOf', () => {
     expect(sectionOf({ kind: 'systems', gatekeeperId: 'gk-1' })).toBe('systems');
     expect(sectionOf({ kind: 'catalog', tab: 'skills' })).toBe('catalog');
     expect(sectionOf({ kind: 'memberAgent', principalId: 'p-1' })).toBe('members');
+    // S11 TR2b: 定时任务 is a tab of 任务.
+    expect(sectionOf({ kind: 'triggers' })).toBe('tasks');
+    expect(sectionOf({ kind: 'triggers', triggerId: 'tr-1', mode: 'edit' })).toBe('tasks');
     // Batch 4b: 能力包 is its own nav item, and the admin proposals are 审批中心's.
     expect(sectionOf({ kind: 'catalog', tab: 'packs' })).toBe('packs');
     expect(sectionOf({ kind: 'catalog', tab: 'changes', itemId: 'seg-1' })).toBe('packs');
@@ -307,6 +319,10 @@ describe('hrefs', () => {
       { kind: 'goals', goalRunId: 'g-1' },
       { kind: 'tasks' },
       { kind: 'tasks', taskId: 't-1' },
+      { kind: 'triggers' },
+      { kind: 'triggers', triggerId: 'tr 1/x' },
+      { kind: 'triggers', mode: 'new' },
+      { kind: 'triggers', triggerId: 'tr 1/x', mode: 'edit' },
       { kind: 'agent' },
       { kind: 'account' },
       { kind: 'appearance' },
@@ -369,6 +385,12 @@ function hrefFor(route: Route): string {
       return route.goalRunId ? hrefs.goal(route.goalRunId) : hrefs.goals();
     case 'tasks':
       return route.taskId ? hrefs.task(route.taskId) : hrefs.tasks();
+    case 'triggers':
+      if (route.mode === 'new') return hrefs.newTrigger();
+      if (route.triggerId === undefined) return hrefs.triggers();
+      return route.mode === 'edit'
+        ? hrefs.editTrigger(route.triggerId)
+        : hrefs.trigger(route.triggerId);
     case 'agent':
       return hrefs.agent();
     case 'account':

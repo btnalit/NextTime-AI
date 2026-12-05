@@ -3,6 +3,8 @@ import type {
   ChatStreamPayload,
   NotificationWire,
   TaskStatus,
+  TriggerRunWire,
+  TriggerWire,
 } from '@nexttime/shared';
 
 /**
@@ -118,6 +120,19 @@ export interface TaskUpdatedPush {
  *  `list_notifications` returns. Principal-scoped like the three above. */
 export interface NotificationCreatedPush {
   readonly notification: NotificationWire;
+}
+
+/** S11 TR2b (C-006): `trigger.updated` (packages/shared/src/events.ts `TriggerUpdatedEvent`) — one
+ *  of this person's scheduled tasks changed, whole, the same `TriggerWire` `list_triggers`
+ *  returns. Sent to its creator only; an owner or operator watching someone else's reads again. */
+export interface TriggerUpdatedPush {
+  readonly trigger: TriggerWire;
+}
+
+/** S11 TR2b (C-006): `trigger.run` — a run of one of this person's scheduled tasks was recorded, or
+ *  the goal it started ended (`TriggerRunWire`, whole). Creator only, like the one above. */
+export interface TriggerRunPush {
+  readonly run: TriggerRunWire;
 }
 
 interface ChatHistoryResult {
@@ -418,6 +433,8 @@ export class WsClient {
   private readonly notificationCreatedListeners = new Set<
     (event: NotificationCreatedPush) => void
   >();
+  private readonly triggerUpdatedListeners = new Set<(event: TriggerUpdatedPush) => void>();
+  private readonly triggerRunListeners = new Set<(event: TriggerRunPush) => void>();
   /** R-63: told after a reconnect re-authenticated (see `onResynced`). */
   private readonly resyncedListeners = new Set<() => void>();
 
@@ -710,6 +727,18 @@ export class WsClient {
     return () => this.notificationCreatedListeners.delete(handler);
   }
 
+  /** S11 TR2b: registers a listener for this person's `trigger.updated` pushes. */
+  onTriggerUpdated(handler: (event: TriggerUpdatedPush) => void): Unsubscribe {
+    this.triggerUpdatedListeners.add(handler);
+    return () => this.triggerUpdatedListeners.delete(handler);
+  }
+
+  /** S11 TR2b: registers a listener for this person's `trigger.run` pushes. */
+  onTriggerRun(handler: (event: TriggerRunPush) => void): Unsubscribe {
+    this.triggerRunListeners.add(handler);
+    return () => this.triggerRunListeners.delete(handler);
+  }
+
   /** R-63 (review 2026-10-02, L7b-2): registers a listener for "the socket dropped and is
    *  authenticated again". The principal-scoped pushes above are delivered once, live, and never
    *  replayed: an `action.pending`, `action.updated`, `task.updated` or `notification.created` the kernel sent while the
@@ -832,6 +861,12 @@ export class WsClient {
         for (const fn of this.notificationCreatedListeners) {
           fn(frame.params as NotificationCreatedPush);
         }
+        return;
+      case 'trigger.updated':
+        for (const fn of this.triggerUpdatedListeners) fn(frame.params as TriggerUpdatedPush);
+        return;
+      case 'trigger.run':
+        for (const fn of this.triggerRunListeners) fn(frame.params as TriggerRunPush);
         return;
       default:
         break;

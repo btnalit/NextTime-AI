@@ -26,7 +26,13 @@ import type { Resource, ResourceState } from './useResource.js';
  * each did this by hand next to their own `useResource` call).
  */
 
-export type PushKind = 'actionPending' | 'actionUpdated' | 'taskUpdated';
+export type PushKind =
+  | 'actionPending'
+  | 'actionUpdated'
+  | 'taskUpdated'
+  // S11 TR2b: one of the reader's scheduled tasks changed, or one of its runs was recorded.
+  | 'triggerUpdated'
+  | 'triggerRun';
 
 /** One in-memory cache per `CapabilityCaller` instance (i.e. per signed-in session — `http`/`ws`
  *  are reconstructed on every sign-in, see App.tsx's `Session`), so "Forget key" naturally starts
@@ -181,6 +187,8 @@ export function useCapability<T = unknown>(
     if (kinds.has('actionPending')) unsubs.push(pushes.onActionPending(() => void run()));
     if (kinds.has('actionUpdated')) unsubs.push(pushes.onActionUpdated(() => void run()));
     if (kinds.has('taskUpdated')) unsubs.push(pushes.onTaskUpdated(() => void run()));
+    if (kinds.has('triggerUpdated')) unsubs.push(pushes.onTriggerUpdated(() => void run()));
+    if (kinds.has('triggerRun')) unsubs.push(pushes.onTriggerRun(() => void run()));
     // R-63: whatever kind of push this read follows, the ones sent while the socket was down are
     // lost — a reconnect reloads it too.
     unsubs.push(pushes.onResynced(() => void run()));

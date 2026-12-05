@@ -545,15 +545,15 @@ function PlatformSettingsForm({
               </label>
               <p id="ps-triggers-enabled-hint" className="field-hint">
                 {t(
-                  '默认关。关着时，定时任务不能生效，已生效的到点也不运行；关上不改变任何定时任务的状态。',
-                  'Off by default. While off, no scheduled task can be made active and none runs at its time; turning it off changes no task’s state.',
+                  '默认关。关着时，定时任务不能生效，已生效的到点也不运行；关上不改变任何定时任务的状态，已经发起的目标照常进行。',
+                  'Off by default. While off, no scheduled task can be made active and none runs at its time; turning it off changes no task’s state, and goals already started go on.',
                 )}
               </p>
               {triggersEnabled && !initial.triggersEnabled ? (
                 <Notice tone="warn" testId="platform-settings-triggers-turning-on">
                   {t(
-                    '保存后，每个生效中的定时任务到点就以创建人的名义发起目标。关着期间错过的时刻只记为错过，每个定时任务最多补跑一次。',
-                    'Once saved, every active scheduled task starts its goal, in its creator’s name, when its time comes. Times missed while it was off are recorded as missed; each task catches up at most once.',
+                    '保存后，生效中的定时任务会以各自创建人的名义发起目标：关着期间到过点的，保存后马上补跑最近的一次，更早的只记为错过；其余的到点再跑。',
+                    'Once saved, active scheduled tasks start goals in their creators’ names: one whose time came while this was off runs its latest missed time right away and records the earlier ones as missed; the rest run when their time comes.',
                   )}
                 </Notice>
               ) : null}

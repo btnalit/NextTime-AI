@@ -97,15 +97,15 @@ export function notificationLine(notification: NotificationWire, t: Translate): 
     }
     case 'goal_completed':
       return notification.data.outcome === 'achieved'
-        ? t('你的目标完成了，已达成', 'Your goal finished and was achieved')
+        ? t('你的目标已达成', 'Your goal was achieved')
         : t('你的目标结束了，没有达成', 'Your goal finished without being achieved');
     case 'goal_failed':
       return t('你的目标失败了', 'Your goal failed');
     case 'goal_paused': {
       if (notification.data.held) {
         return t(
-          '所有者暂停了你的目标，要由所有者解除',
-          'A workspace owner paused your goal; only an owner can lift it',
+          '所有者锁定了你的目标，要由所有者解除锁定',
+          'A workspace owner put a hold on your goal; only an owner can lift it',
         );
       }
       const reason = goalPauseReasonLabel(notification.data.pauseReason, t);
@@ -138,8 +138,16 @@ export function notificationLine(notification: NotificationWire, t: Translate): 
   return t('有一条新通知', 'A new notification');
 }
 
-/** What kind of thing it is about, in a word or two (the row's second line). */
-export function notificationSubjectLabel(notification: NotificationWire, t: Translate): string {
+/**
+ * What kind of thing it is about, in a word or two (the row's second line) — and, for a scheduled
+ * task, which one (legacy 1035): its name as the console reads it now (`get_trigger`, by the
+ * notification's subject id; a notification carries no text of its own, I-N3), when known.
+ */
+export function notificationSubjectLabel(
+  notification: NotificationWire,
+  t: Translate,
+  subjectName: string | null = null,
+): string {
   switch (notification.subject.type) {
     case 'action_request':
       return t('动作请求', 'Action request');
@@ -150,15 +158,16 @@ export function notificationSubjectLabel(notification: NotificationWire, t: Tran
     case 'workspace':
       return t('模型与配额', 'Models & quotas');
     case 'trigger':
-      return t('定时任务', 'Scheduled task');
+      return subjectName !== null
+        ? t(`定时任务「${subjectName}」`, `Scheduled task “${subjectName}”`)
+        : t('定时任务', 'Scheduled task');
   }
 }
 
 /**
  * Where the notification opens: the page of what it is about, when the reader may open it
  * (`canOpen`, `hooks/useCanOpen` — the route table: an action request's page is the approvals
- * queue, which a member cannot open). `null` where they may not, or where the console has no page
- * for it yet — a scheduled task's page comes with TR2b, so its notifications stay as text until then.
+ * queue, which a member cannot open). `null` where they may not.
  */
 export function notificationHref(
   notification: NotificationWire,
@@ -179,6 +188,6 @@ function subjectHref(notification: NotificationWire): string | null {
     case 'workspace':
       return hrefs.models();
     case 'trigger':
-      return null;
+      return hrefs.trigger(notification.subject.id);
   }
 }

@@ -68,6 +68,7 @@ function notifications(over: Partial<Notifications> = {}): Notifications {
     applies: true,
     markRead: vi.fn(),
     markAllRead: vi.fn(),
+    triggerNames: new Map(),
     ...over,
   };
 }
@@ -214,22 +215,29 @@ describe('DecisionsBell — 通知 (CB7)', () => {
     expect(notes.markRead).toHaveBeenCalledTimes(1);
   });
 
-  it('a scheduled task’s notification stays as text until its page exists', () => {
+  it('a scheduled task’s notification opens its page and names it once read (legacy 1035)', () => {
+    const skipped = note('n-1', {
+      kind: 'trigger_run_skipped',
+      subject: { type: 'trigger', id: 'tr-1' },
+      data: { skipReason: 'budget' },
+    } as Partial<NotificationWire>);
+    renderBell(decisions({ items: [] }), notifications({ items: [skipped] }));
+    let [only] = within(openBell()).getAllByTestId('notification-row');
+    expect(
+      within(only as HTMLElement)
+        .getByRole('link')
+        .getAttribute('href'),
+    ).toBe('#/work/triggers/tr-1');
+    expect(only?.textContent).toMatch(/定时任务这次没有运行：工作区今天的花费已到日成本上限/);
+    expect(only?.textContent).not.toMatch(/「/);
+    cleanup();
+
     renderBell(
       decisions({ items: [] }),
-      notifications({
-        items: [
-          note('n-1', {
-            kind: 'trigger_run_skipped',
-            subject: { type: 'trigger', id: 'tr-1' },
-            data: { skipReason: 'budget' },
-          } as Partial<NotificationWire>),
-        ],
-      }),
+      notifications({ items: [skipped], triggerNames: new Map([['tr-1', '每日巡检']]) }),
     );
-    const [only] = within(openBell()).getAllByTestId('notification-row');
-    expect(within(only as HTMLElement).queryByRole('link')).toBeNull();
-    expect(only?.textContent).toMatch(/定时任务这次没有运行：工作区今天的花费已到日成本上限/);
+    [only] = within(openBell()).getAllByTestId('notification-row');
+    expect(only?.textContent).toMatch(/定时任务「每日巡检」/);
   });
 
   it('全部标为已读 marks them all; it is not there when nothing is unread', () => {

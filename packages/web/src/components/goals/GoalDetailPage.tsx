@@ -444,6 +444,14 @@ function overviewItems(goal: GoalDetailWire, http: CapabilityCaller, t: Translat
       ),
     },
   ];
+  // C-006: a goal a scheduled task started says which one, and opens it.
+  if (goal.fromTrigger) {
+    items.push({
+      key: 'fromTrigger',
+      label: t('来自', 'Started by'),
+      value: <FromTriggerLink from={goal.fromTrigger} t={t} />,
+    });
+  }
   if (goal.pausedBy) {
     items.push({
       key: 'pausedBy',
@@ -525,6 +533,25 @@ function When({ iso }: { readonly iso: string }) {
       <time title={formatDateTime(iso)}>{formatRelative(iso, t)}</time>
       <span className="text-3"> · {formatDateTime(iso)}</span>
     </>
+  );
+}
+
+function FromTriggerLink({
+  from,
+  t,
+}: {
+  readonly from: NonNullable<GoalDetailWire['fromTrigger']>;
+  readonly t: Translate;
+}) {
+  const canOpen = useCanOpen();
+  const name = t(`定时任务「${from.triggerName}」`, `The scheduled task “${from.triggerName}”`);
+  if (canOpen(hrefs.trigger(from.triggerId)) === false) {
+    return <span data-testid="goal-from-trigger">{name}</span>;
+  }
+  return (
+    <a href={hrefs.trigger(from.triggerId)} data-testid="goal-from-trigger">
+      {name}
+    </a>
   );
 }
 

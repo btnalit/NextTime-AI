@@ -337,8 +337,9 @@ describe('PlatformSettingsPage', () => {
 
       fireEvent.click(box);
       const warning = within(form).getByTestId('platform-settings-triggers-turning-on');
-      expect(warning.textContent).toContain('以创建人的名义发起目标');
-      expect(warning.textContent).toContain('最多补跑一次');
+      expect(warning.textContent).toContain('以各自创建人的名义发起目标');
+      // What happens at once (UX on #1716): the ones whose time passed while off run right away.
+      expect(warning.textContent).toContain('保存后马上补跑最近的一次，更早的只记为错过');
       fireEvent.click(within(form).getByRole('button', { name: '保存' }));
 
       await screen.findByTestId('platform-settings-saved');

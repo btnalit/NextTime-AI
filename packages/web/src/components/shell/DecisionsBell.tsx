@@ -271,7 +271,7 @@ function NotificationRow({
 }) {
   const t = useT();
   const canOpen = useCanOpen();
-  const { markRead } = useNotificationsValue();
+  const { markRead, triggerNames } = useNotificationsValue();
   const unread = notification.readAt === null;
   const href = notificationHref(notification, canOpen);
   const mark = SUBJECT_MARK[notification.subject.type];
@@ -283,7 +283,13 @@ function NotificationRow({
       <span className="decision-text">
         <span className="decision-title">{notificationLine(notification, t)}</span>
         <span className="decision-meta">
-          {notificationSubjectLabel(notification, t)}
+          {notificationSubjectLabel(
+            notification,
+            t,
+            notification.subject.type === 'trigger'
+              ? (triggerNames.get(notification.subject.id) ?? null)
+              : null,
+          )}
           <span aria-hidden="true"> · </span>
           <time dateTime={notification.createdAt} title={formatDateTime(notification.createdAt)}>
             {formatRelative(notification.createdAt, t)}
