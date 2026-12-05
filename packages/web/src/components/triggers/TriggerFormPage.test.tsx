@@ -190,39 +190,45 @@ describe('TriggerFormPage (S11 TR2b)', () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 
-  it('a Procedure that makes no goal is offered greyed out, saying why; the one it runs now says so (#1718 UX P2)', async () => {
-    const manual = procedureRow({
+  // A Procedure with an approval step: it makes no goal (#1718 UX P2).
+  const manual = () =>
+    procedureRow({
       id: '00000000-0000-4000-8000-000000000093',
       name: '手动巡检',
       steps: [{ kind: 'approval', description: '找值班的人批' }],
     });
+
+  it('a Procedure that makes no goal is offered greyed out, saying why (#1718 UX P2)', async () => {
     const http = scriptedHttp(
-      handlers(asCreator, { list_procedures: () => ({ items: [procedureRow(), manual] }) }),
+      handlers(asCreator, { list_procedures: () => ({ items: [procedureRow(), manual()] }) }),
     );
     renderForm(http);
-    const option = (await screen.findByRole('option', {
+    // Options are looked for in the Procedure list only: a role query over the whole form is slow.
+    const procedures = within(await screen.findByTestId('trigger-form-procedure'));
+    const option = (await procedures.findByRole('option', {
       name: '手动巡检 · v2（有门操作或审批步骤，不能定时运行）',
     })) as HTMLOptionElement;
     expect(option.disabled).toBe(true);
     expect(
-      (screen.getByRole('option', { name: `${procedureRow().name} · v2` }) as HTMLOptionElement)
+      (procedures.getByRole('option', { name: `${procedureRow().name} · v2` }) as HTMLOptionElement)
         .disabled,
     ).toBe(false);
     expect(screen.getByTestId('trigger-form-no-plan-hint').textContent).toMatch(
       /^灰掉的流程不能定时运行/,
     );
-    cleanup();
+  });
 
-    // One it runs already (made before this was checked) stays chosen, and says why it cannot save.
+  it('one it runs already (made before this was checked) stays chosen, and says why it cannot save (#1718 UX P2)', async () => {
+    const pinned = manual();
     const pinnedToManual = scriptedHttp(
       handlers(asCreator, {
-        list_procedures: () => ({ items: [procedureRow(), manual] }),
+        list_procedures: () => ({ items: [procedureRow(), pinned] }),
         get_trigger: () =>
           triggerDetail({
             action: {
               kind: 'procedure',
-              procedureId: manual.id,
-              procedureName: manual.name,
+              procedureId: pinned.id,
+              procedureName: pinned.name,
               version: 2,
               parameters: null,
             },
@@ -233,9 +239,13 @@ describe('TriggerFormPage (S11 TR2b)', () => {
     expect((await screen.findByTestId('trigger-form-no-plan')).textContent).toMatch(
       /有门操作或审批步骤.*换一个流程才能保存/,
     );
-    expect((screen.getByRole('option', { name: /^手动巡检/ }) as HTMLOptionElement).disabled).toBe(
-      false,
-    );
+    expect(
+      (
+        within(screen.getByTestId('trigger-form-procedure')).getByRole('option', {
+          name: /^手动巡检/,
+        }) as HTMLOptionElement
+      ).disabled,
+    ).toBe(false);
   });
 
   it('a refusal that names fields lands on them; the rest is listed above the button', async () => {
