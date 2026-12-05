@@ -1,4 +1,9 @@
-import type { CapabilityChannel, HandleClaims, Role } from '@nexttime/shared';
+import {
+  type CapabilityChannel,
+  type HandleClaims,
+  type Role,
+  WORKER_DERIVATION_CAPABILITY_NAMES,
+} from '@nexttime/shared';
 import type { CryptoKey } from 'jose';
 import type { PoolClient } from 'pg';
 import {
@@ -439,7 +444,9 @@ export async function mintWorkerRunHandle(
 /**
  * Default declared capabilities for a WorkerDefinition that does not declare its own
  * `capabilities` (least privilege — `packages/shared/src/worker-definition.ts`'s own doc comment
- * on this exact default): the full worker ceiling **minus every execute-class name**. This is
+ * on this exact default): the full worker ceiling **minus every execute-class name** and minus
+ * `WORKER_DERIVATION_CAPABILITY_NAMES` (`invoke_worker`, `find_workers` — legacy 642: such a Worker
+ * starts no Worker of its own; a definition that nests declares them). The execute-class half is
  * load-bearing, not cosmetic — `computeChildHandleScope` *rejects the whole call* (never a silent
  * per-capability drop) whenever a declared execute-class capability is missing from the caller's
  * scope, and an entry Handle never holds one; defaulting to the *full* ceiling would make every
@@ -456,5 +463,8 @@ export async function mintWorkerRunHandle(
  * answers to the same question, in two different files.
  */
 export function defaultWorkerCapabilities(ceiling: readonly string[]): readonly string[] {
-  return ceiling.filter((capability) => !isExecuteClassCapability(capability));
+  return ceiling.filter(
+    (capability) =>
+      !isExecuteClassCapability(capability) && !WORKER_DERIVATION_CAPABILITY_NAMES.has(capability),
+  );
 }

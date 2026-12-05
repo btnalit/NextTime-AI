@@ -384,7 +384,7 @@ describe('opsRunnerTemplateForm (leftover 84 — capabilities prefill)', () => {
   it('preselects every non-execute-mode name plus request_action, in that order', () => {
     const form = opsRunnerTemplateForm([
       { name: 'assert_fact', mode: 'write' },
-      { name: 'find_workers', mode: 'observe' },
+      { name: 'get_object', mode: 'observe' },
       { name: 'propose_skill', mode: 'propose' },
       { name: 'request_action', mode: 'execute' },
     ]);
@@ -392,10 +392,22 @@ describe('opsRunnerTemplateForm (leftover 84 — capabilities prefill)', () => {
     expect(form.kind).toBe('worker');
     expect(splitList(form.capabilities)).toEqual([
       'assert_fact',
-      'find_workers',
+      'get_object',
       'propose_skill',
       'request_action',
     ]);
+  });
+
+  // Legacy 642: an ops-runner starts no Worker of its own — the kernel's default for a definition
+  // without `capabilities` leaves the two out, and so does the template.
+  it('leaves out the two that start Workers — finding one (observe) and invoking it (write)', () => {
+    const form = opsRunnerTemplateForm([
+      { name: 'find_workers', mode: 'observe' },
+      { name: 'get_object', mode: 'observe' },
+      { name: 'invoke_worker', mode: 'write' },
+      { name: 'request_action', mode: 'execute' },
+    ]);
+    expect(splitList(form.capabilities)).toEqual(['get_object', 'request_action']);
   });
 
   it('never submits only request_action — an empty directory still yields request_action alone, not an empty list', () => {

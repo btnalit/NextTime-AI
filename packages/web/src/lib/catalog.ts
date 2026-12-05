@@ -7,6 +7,7 @@ import {
   ProposeSkillContentSchema,
   PublishedSkillNameSchema,
   StepOutputSchemaSchema,
+  WORKER_DERIVATION_CAPABILITY_NAMES,
   type WorkerDefinitionKind,
   workerDefinitionContentSchemaFor,
 } from '@nexttime/shared';
@@ -983,8 +984,8 @@ export function workerDefinitionFormFromWire(
  *
  * S8 W3 K2 (leftover 84): the template's own YAML carries no `capabilities` either — omitted
  * meant "kernel default" (`defaultWorkerCapabilities`, `packages/kernel/src/application/task/
- * handle-mint.ts`: the worker ceiling minus every execute-class capability), which silently
- * dropped `request_action` — a Worker spawned from this template could observe everything but
+ * handle-mint.ts`: the worker ceiling minus every execute-class capability and the two that start
+ * Workers, `WORKER_DERIVATION_CAPABILITY_NAMES`), which silently dropped `request_action` — a Worker spawned from this template could observe everything but
  * never propose an execute-class action through the approval flow. `capabilities`, once present,
  * *replaces* that default rather than adding to it, so this must submit the full non-execute set
  * plus `request_action`, never `['request_action']` alone (that would drop every observe
@@ -997,7 +998,9 @@ export function workerDefinitionFormFromWire(
  * `request_action` (every other execute-mode capability in the registry belongs to a group
  * `list_capability_names` never includes — chat/ontology/connection/meta-publish/governance/
  * worker-publish, none of which are `graph`-group, `propose_*`, or in `WORKER_CEILING_EXTRA_
- * CAPABILITY_NAMES`); filtering out `mode === 'execute'` and then explicitly re-adding
+ * CAPABILITY_NAMES`); filtering out `mode === 'execute'` and `WORKER_DERIVATION_CAPABILITY_NAMES`
+ * (legacy 642: an ops-runner starts no Worker of its own, so it holds neither `invoke_worker` nor
+ * `find_workers`, as the kernel default leaves them out) and then explicitly re-adding
  * `request_action` is therefore exactly `defaultWorkerCapabilities(WORKER_CEILING_CAPABILITIES) ∪
  * {'request_action'}` — computed here from the loaded directory, not a name this function invents
  * or hardcodes. */
@@ -1010,7 +1013,10 @@ export function opsRunnerTemplateForm(
 ): WorkerDefinitionForm {
   const { kind, ...definition } = OPS_RUNNER_WORKER_TEMPLATE;
   const capabilities = capabilityNames
-    .filter((capability) => capability.mode !== 'execute')
+    .filter(
+      (capability) =>
+        capability.mode !== 'execute' && !WORKER_DERIVATION_CAPABILITY_NAMES.has(capability.name),
+    )
     .map((capability) => capability.name);
   if (!capabilities.includes('request_action')) capabilities.push('request_action');
   return {

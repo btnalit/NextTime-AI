@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { CAPABILITY_REGISTRY, type CapabilityScope, type HandleClaims } from '@nexttime/shared';
+import {
+  CAPABILITY_REGISTRY,
+  type CapabilityScope,
+  type HandleClaims,
+  WORKER_DERIVATION_CAPABILITY_NAMES,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -51,6 +56,63 @@ describe('computeChildHandleScope', () => {
       // Leftover 98: worker mode's observe-class gate tools call it.
       'observe_operation',
     ]);
+  });
+
+  // Legacy 642 (external review 2026-12-05, X2): a Worker whose definition declares no
+  // `capabilities` — the built-in packs' ops-runner and knowledge-researcher — starts no Worker of
+  // its own. Worker mode has no tool for either name, but its container can call the kernel with
+  // the run's Handle, and a Worker holding `invoke_worker` and a gate hands `request_action` to
+  // the Worker it starts (`delegatedRequestAction`). The integration test of the minted Handle
+  // and the call is application/gateway/default-worker-derivation.integration.test.ts.
+  describe('the default leaves out starting Workers (legacy 642)', () => {
+    it('both names are in the Worker ceiling and neither is execute-class — the default leaves them out by name', () => {
+      for (const name of WORKER_DERIVATION_CAPABILITY_NAMES) {
+        expect(WORKER_CEILING_CAPABILITIES).toContain(name);
+        expect(isExecuteClassCapability(name)).toBe(false);
+        expect(defaultWorkerCapabilities(WORKER_CEILING_CAPABILITIES)).not.toContain(name);
+      }
+      expect([...WORKER_DERIVATION_CAPABILITY_NAMES].sort()).toEqual([
+        'find_workers',
+        'invoke_worker',
+      ]);
+    });
+
+    it('is the ceiling less every execute-class name and those two, nothing else', () => {
+      expect([...defaultWorkerCapabilities(WORKER_CEILING_CAPABILITIES)].sort()).toEqual(
+        WORKER_CEILING_CAPABILITIES.filter(
+          (name) =>
+            !isExecuteClassCapability(name) && !WORKER_DERIVATION_CAPABILITY_NAMES.has(name),
+        ).sort(),
+      );
+    });
+
+    it('a member’s entry agent delegating with a gate: the default Worker holds the gate but neither name nor request_action; a definition that declares them still nests', () => {
+      const parentAuthority = entryScope(
+        { resources: { gatekeeper: ['gk-1'] } },
+        { role: 'member' },
+      );
+      expect(parentAuthority.capabilities).toEqual(
+        expect.arrayContaining(['invoke_worker', 'find_workers']),
+      );
+      const plain = computeChildHandleScope({
+        parentAuthority,
+        declaredCapabilities: defaultWorkerCapabilities(WORKER_CEILING_CAPABILITIES),
+        declaredGates: ['gk-1'],
+      });
+      expect(plain.capabilities).not.toContain('invoke_worker');
+      expect(plain.capabilities).not.toContain('find_workers');
+      expect(plain.capabilities).not.toContain('request_action');
+      expect(plain.resources.gatekeeper).toEqual(['gk-1']);
+
+      const nesting = computeChildHandleScope({
+        parentAuthority,
+        declaredCapabilities: ['get_object', 'find_workers', 'invoke_worker'],
+        declaredGates: ['gk-1'],
+      });
+      expect(nesting.capabilities).toEqual(
+        expect.arrayContaining(['find_workers', 'invoke_worker']),
+      );
+    });
   });
 
   // Leftover 98: worker mode routes observe-class gate tools through `observe_operation` (entry /

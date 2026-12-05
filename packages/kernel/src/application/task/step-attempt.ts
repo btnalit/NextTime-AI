@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '@nexttime/gatekeeper-base';
-import type { CapabilityScope, OutputSchema, Role, WorkerSpec } from '@nexttime/shared';
+import {
+  type CapabilityScope,
+  type OutputSchema,
+  type Role,
+  WORKER_DERIVATION_CAPABILITY_NAMES,
+  type WorkerSpec,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { withWorkspace } from '../../adapters/db/pool.js';
 import type { TaskUpstreamFilesInput } from '../../adapters/supervisor-client/index.js';
@@ -264,9 +270,6 @@ export type CreateStepAttemptResult =
 export const STEP_ATTEMPT_PAUSED_DETAIL =
   'the evaluation seal paused the agents acting for the requester, so no Worker starts for them until the workspace owner releases the pause';
 
-/** Capabilities a step's Handle never carries (legacy 981: worker mode has no tool for either). */
-const DERIVATION_CAPABILITIES: ReadonlySet<string> = new Set(['invoke_worker', 'find_workers']);
-
 /** The parent scope of a step's Handle — see the module doc comment (I-G7) — with who reads the
  *  Skill registry for the requester and the models their workspace allows (S11 GO8a). */
 interface StepParent {
@@ -312,7 +315,11 @@ async function stepParentScope(
   }
   return {
     scope: {
-      capabilities: entry.capabilities.filter((name) => !DERIVATION_CAPABILITIES.has(name)),
+      // A step's Handle never starts Workers, whatever its definition declares (legacy 981: the
+      // advancer starts every step's Worker itself, and worker mode has no tool for either).
+      capabilities: entry.capabilities.filter(
+        (name) => !WORKER_DERIVATION_CAPABILITY_NAMES.has(name),
+      ),
       resources: entry.resources,
     },
     viewer: { principalId: requesterId, role: access.role },

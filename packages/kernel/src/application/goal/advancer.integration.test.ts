@@ -826,6 +826,22 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(snapshot.definition).toEqual({ id: worker.definitionId, version: worker.version });
         expect(snapshot.handle.capabilities).not.toContain('invoke_worker');
         expect(snapshot.handle.capabilities).not.toContain('find_workers');
+        // Legacy 642: `worker` declares no `capabilities`, so its Worker holds the default, which no
+        // longer starts Workers — and the step still runs, to the end below: the advancer starts a
+        // step's Worker itself, never through a Worker's invoke_worker. The Handle the WorkerRun
+        // was minted with is the snapshot's.
+        const minted = await admin((client) =>
+          client.query<{ scope: { capabilities: string[] } }>(
+            `select h.scope from worker_runs w
+               join capability_handles h
+                 on h.workspace_id = w.workspace_id and h.session_id = w.session_id
+              where w.workspace_id = $1 and w.task_id = $2`,
+            [workspaceId, taskA?.id],
+          ),
+        );
+        expect([...(minted.rows[0]?.scope.capabilities ?? [])].sort()).toEqual(
+          [...snapshot.handle.capabilities].sort(),
+        );
         // S11 W1a: the attempt's WorkerRun records what it ran with (run-fingerprint.ts); where the
         // Task's snapshot says the same thing, the two agree.
         const runs = await admin((client) =>

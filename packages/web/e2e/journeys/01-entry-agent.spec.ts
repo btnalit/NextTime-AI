@@ -72,7 +72,8 @@ import {
  *   `ready = workers.some(w => w.delegable)`；`delegable` 是 `computeChildHandleScope` 对这个
  *   WorkerDefinition 做的一次真实 dry run 不抛 `InvokeWorkerAttenuationError`。ops-runner 模板不显式
  *   声明 `capabilities`，落到 `defaultWorkerCapabilities(WORKER_CEILING_CAPABILITIES)`——"ceiling 去掉
- *   每一个 execute-class 名字"（`handle-mint.ts` 自己的注释），`request_action` 正是那个唯一的
+ *   每一个 execute-class 名字"，以及委派 Worker 的两个名字（遗留 642，都不是 execute-class，不影响下面的
+ *   推理；`handle-mint.ts` 自己的注释），`request_action` 正是那个唯一的
  *   execute-class 名字（`EXECUTE_CLASS_CAPABILITY_NAMES`）。`computeChildHandleScope` 只在"声明了一个
  *   execute-class 能力、调用方没有"或"请求执行访问的门不在调用方范围内（且请求了 execute）"两种情况下
  *   才抛错——ops-runner 默认两者都不触发（`wantsExecute` 恒为 false），所以它勾选的门即使没被授权，
