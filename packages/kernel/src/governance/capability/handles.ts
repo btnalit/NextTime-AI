@@ -414,18 +414,28 @@ export function isExecuteClassCapability(name: string): boolean {
   return EXECUTE_CLASS_CAPABILITY_NAMES.has(name);
 }
 
+/** The only names that change state a read-only run's step keeps: the Worker reporting its own
+ *  run — authenticated by the Handle's own session, so they write that run's records and nothing
+ *  else ({@link WORKER_INFRASTRUCTURE_CAPABILITY_NAMES}). */
+const READ_ONLY_RUN_REPORTING_NAMES: ReadonlySet<string> = new Set([
+  'report_task_result',
+  'report_tool_calls',
+]);
+
 /**
  * C-006 (I-T3; legacy 1032): what a read-only run's step may hold — a scheduled task's run with
  * `readOnly`, a `prompt` one always — the one place that says so (`task/step-attempt.ts`'s
- * `resolveStepAuthority` applies it to what the step declares and to the Handle it gets). Nothing
- * execute-class ({@link isExecuteClassCapability}) and no proposal (`propose_*`): an unattended
- * run only looks and reports, so nothing it does waits on a person's decision later — an action
- * would queue for approval, a proposal (a Skill, a Procedure, a Fact) for review. Graph reads,
- * observing a gate's systems, and the Worker's infrastructure (reading its own Task, reporting its
- * result and its tool calls) stay.
+ * `resolveStepAuthority` applies it to what the step declares and to the Handle it gets). An allow
+ * list, not an exclusion: `mode: 'observe'` names (graph reads, observing a gate's systems — §11
+ * 观察免审 — reading its own Task) and the Worker reporting its own run; nothing else, so no
+ * execute-class name ({@link isExecuteClassCapability}), no proposal (`propose_*`), no graph write,
+ * and no state-changing name added later unless it is named here. An unattended run only looks
+ * and reports: nothing it does waits on a person's decision later — an action would queue for
+ * approval, a proposal (a Skill, a Procedure, a Fact) for review. An unregistered name is not
+ * held (a Handle scope never names one — `assertValidScope`).
  */
 export function isReadOnlyRunCapability(name: string): boolean {
-  return !isExecuteClassCapability(name) && !name.startsWith('propose_');
+  return READ_ONLY_RUN_REPORTING_NAMES.has(name) || getCapability(name)?.mode === 'observe';
 }
 
 /**

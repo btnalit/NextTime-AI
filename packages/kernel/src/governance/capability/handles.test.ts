@@ -35,6 +35,8 @@ import {
   createDbRevocationCheck,
   entryScope,
   holderForSessionKind,
+  isExecuteClassCapability,
+  isReadOnlyRunCapability,
   issueHandle,
   revokeEntrySessionHandles,
   revokeHandle,
@@ -1048,6 +1050,57 @@ describe('entryScope', () => {
 // -------------------------------------------------------------------------------------------
 // ADMIN_AGENT_CEILING_CAPABILITIES (S11 AA1) — the CI guard on the admin agent's ceiling
 // -------------------------------------------------------------------------------------------
+
+describe('isReadOnlyRunCapability (C-006 I-T3, legacy 1032)', () => {
+  /** The only state-changing names a read-only run's step keeps: the Worker reporting its own run. */
+  const REPORTING = ['report_task_result', 'report_tool_calls'];
+  const kept = WORKER_CEILING_CAPABILITIES.filter(isReadOnlyRunCapability);
+  const dropped = WORKER_CEILING_CAPABILITIES.filter((name) => !isReadOnlyRunCapability(name));
+
+  it('keeps, of every name a Worker could hold, the reads and the Worker reporting its own run', () => {
+    expect(kept).toEqual(
+      expect.arrayContaining([
+        'get_object',
+        'search',
+        'list_facts',
+        '<gate>.<op>',
+        'observe_operation',
+        'get_task',
+        'list_allowed_operations',
+        ...REPORTING,
+      ]),
+    );
+    for (const name of REPORTING) expect(WORKER_INFRASTRUCTURE_CAPABILITY_NAMES).toContain(name);
+  });
+
+  it('drops every proposal, every execute-class name and every other write the Worker ceiling has', () => {
+    // Not vacuous: the ceiling holds each kind.
+    expect(dropped.filter((name) => name.startsWith('propose_')).length).toBeGreaterThan(0);
+    expect(dropped).toEqual(
+      expect.arrayContaining([
+        'request_action',
+        '<gate>.<op>:execute',
+        'assert_fact',
+        'supersede_fact',
+        'invalidate_fact',
+        'invoke_worker',
+      ]),
+    );
+    expect(kept.filter((name) => name.startsWith('propose_'))).toEqual([]);
+    expect(kept.filter(isExecuteClassCapability)).toEqual([]);
+    expect(kept.filter((name) => getCapability(name)?.mode !== 'observe').sort()).toEqual(
+      [...REPORTING].sort(),
+    );
+  });
+
+  it('is an allow list: no registered name that is not a read, bar the two reports, and no unknown one', () => {
+    for (const capability of CAPABILITY_REGISTRY) {
+      if (capability.mode === 'observe' || REPORTING.includes(capability.name)) continue;
+      expect(isReadOnlyRunCapability(capability.name), capability.name).toBe(false);
+    }
+    expect(isReadOnlyRunCapability('not_a_capability')).toBe(false);
+  });
+});
 
 describe('ADMIN_AGENT_CEILING_CAPABILITIES (S11 AA1, AA3a, AA3b, AA4c, AA5a, AA5g)', () => {
   it('is exactly this set — widening it is a reviewed change to this test (I-A2)', () => {

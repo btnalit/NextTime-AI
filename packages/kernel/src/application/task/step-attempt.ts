@@ -370,10 +370,10 @@ export interface StepAuthority {
  * ceiling, the requester's scope now), so a WorkerSpec cannot reach past either.
  *
  * C-006 TR3 (I-T3): a read-only run's step (`readOnly`, the goal's `read_only`) gets a Handle that
- * only observes — no execute-class capability (`isExecuteClassCapability`: `request_action`, a
- * gate's execute projection) and, legacy 1032, no proposal (`propose_*`: nothing an unattended run
- * does waits on a person's review later) — `isReadOnlyRunCapability`, whatever its definition or
- * WorkerSpec declares — and no gate in
+ * only observes and reports its own run — `isReadOnlyRunCapability`, an allow list, whatever its
+ * definition or WorkerSpec declares: no execute-class capability (`request_action`, a gate's
+ * execute projection), legacy 1032 no proposal (`propose_*`: nothing an unattended run does waits
+ * on a person's review later), no other write — and no gate in
  * `resources.gatekeeper`, which is execute authority (`handle-mint.ts`: a child it invokes could
  * otherwise be handed `request_action` for those gates). An action it asks for is refused at the
  * Handle, never queued for approval. Observing needs neither (`observe_operation`, worker
