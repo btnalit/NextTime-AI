@@ -13,6 +13,7 @@ import {
 } from './attachment.js';
 import { getCapability } from './capabilities.js';
 import { ATTACHMENT_CATEGORY_VALUES, ATTACHMENT_STATUS_VALUES } from './enums.js';
+import { ATTACHMENT_EDGES } from './transitions.js';
 import {
   type AttachmentLimitsWire,
   AttachmentLimitsWireSchema,
@@ -240,6 +241,28 @@ describe('attachment limits', () => {
       for (const extension of ATTACHMENT_CATEGORY_EXTENSIONS[category]) {
         expect(extension).toMatch(/^\.[a-z0-9]+$/);
       }
+    }
+  });
+});
+
+describe('the attachment lifecycle (C-005, AT0 §4.12)', () => {
+  it('has exactly its five edges, and nothing leaves a status it ends in', () => {
+    expect(
+      ATTACHMENT_EDGES.map((edge) => `${edge.from} -${edge.event}-> ${edge.to}`).sort(),
+    ).toEqual([
+      'processing -fail-> failed',
+      'processing -pass-> ready',
+      'processing -reject-> rejected',
+      'ready -expire-> expired',
+      'ready -remove-> removed',
+    ]);
+    const ends = ['rejected', 'failed', 'removed', 'expired'] as const;
+    expect([...ATTACHMENT_STATUS_VALUES].sort()).toEqual(['processing', 'ready', ...ends].sort());
+    for (const status of ends) {
+      expect(
+        ATTACHMENT_EDGES.filter((edge) => edge.from === status),
+        status,
+      ).toEqual([]);
     }
   });
 });

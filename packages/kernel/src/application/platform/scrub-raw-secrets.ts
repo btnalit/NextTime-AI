@@ -160,7 +160,11 @@ import { GATE_OBSERVATION_ACTIVITY_KIND, gatePayloadKeptRaw } from '../task/gate
  * matches, since re-enabling either would let it authenticate again. The hashes reach the database
  * only as the lookup's parameter, as every API call's key does (gateway/auth.ts
  * `lookupPrincipalByApiKeyHash`). Not compared: anything outside this database — the dump
- * `BACKUP_NOW` takes, the logs.
+ * `BACKUP_NOW` takes, the logs — nor a stored file's bytes (`attachment_contents.bytes`, a `bytea`;
+ * C-005): a file is screened for credentials before anything reads it, and one that holds one is
+ * rejected and its content released (AT2 — until then the platform switch `attachmentsEnabled`
+ * stays off). What is read from a file (`attachment_segments.text`), its name and its summary are
+ * compared like any other text and JSON column.
  *
  * **How.** Per table, windows of `batchSize` rows in primary-key order, each one short transaction
  * on the login role (`skipRoleSwitch`, RLS-bypassing like compact-observations: `nexttime_app` has

@@ -78,11 +78,15 @@ export interface Seeded {
   readonly gatekeeperId: string;
   readonly operationId: string;
   readonly actionRequestId: string;
+  /** C-005 AT1: a ready attachment in the chat, its file name the marker. */
+  readonly attachmentId: string;
 }
 
 /** Seeds `workspaceId` (whose owner is `ownerId`): a chat titled with the marker, through the
  *  capabilities a person uses; a gate, a published Operation on it and a pending request for it —
- *  the shape the CI e2e seed writes (.github/workflows/e2e.yml "Prepare the always-allow seed"). */
+ *  the shape the CI e2e seed writes (.github/workflows/e2e.yml "Prepare the always-allow seed");
+ *  and a ready attachment of the owner's in the chat (C-005 AT1), written as the platform would
+ *  leave one once read — reading a file is AT2's, so no capability makes one ready yet. */
 export async function seedWorkspace(
   pool: Pool,
   workspaceId: string,
@@ -134,9 +138,42 @@ export async function seedWorkspace(
          returning id`,
         [workspaceId, gatekeeperId, marker, ownerId, { note: marker }],
       );
+      const bytes = Buffer.from(`${marker}\n`, 'utf8');
+      const fingerprint = createHash('sha256').update(bytes).digest('hex');
+      await client.query(
+        `insert into attachment_contents (workspace_id, owner_id, fingerprint, size_bytes, bytes)
+         values ($1, $2, $3, $4, $5)`,
+        [workspaceId, ownerId, fingerprint, bytes.length, bytes],
+      );
+      const attachment = await client.query<{ id: string }>(
+        `insert into attachments (workspace_id, chat_id, uploaded_by, filename, category,
+           media_type, size_bytes, fingerprint, status, stage)
+         values ($1, $2, $3, $4, 'text', 'text/plain', $5, $6, 'processing', 'screening')
+         returning id`,
+        [workspaceId, chat.id, ownerId, `${marker}.txt`, bytes.length, fingerprint],
+      );
+      await client.query(
+        `update attachments set status = 'ready', stage = null, summary = $3
+          where workspace_id = $1 and id = $2`,
+        [
+          workspaceId,
+          attachment.rows[0]?.id,
+          {
+            chars: bytes.length,
+            lines: 1,
+            pages: null,
+            sheets: null,
+            rows: null,
+            width: null,
+            height: null,
+            ocr: false,
+          },
+        ],
+      );
       return {
         operationId: operation.rows[0]?.id ?? '',
         actionRequestId: request.rows[0]?.id ?? '',
+        attachmentId: attachment.rows[0]?.id ?? '',
       };
     },
     { skipRoleSwitch: true },
@@ -172,7 +209,13 @@ export async function registerSeededGatekeeper(pool: Pool, seed: Seeded): Promis
 
 /** The seeded rows' ids. */
 export function seededIds(seed: Seeded): string[] {
-  return [seed.chatId, seed.gatekeeperId, seed.operationId, seed.actionRequestId];
+  return [
+    seed.chatId,
+    seed.gatekeeperId,
+    seed.operationId,
+    seed.actionRequestId,
+    seed.attachmentId,
+  ];
 }
 
 /** What free-text params get: never the marker, so a marker in an answer is seeded data. */
@@ -182,6 +225,7 @@ function idFor(key: string, seed: Seeded): string | undefined {
   if (key === 'chatId') return seed.chatId;
   if (key === 'gatekeeperId' || key === 'gateId') return seed.gatekeeperId;
   if (key === 'actionRequestId') return seed.actionRequestId;
+  if (key === 'attachmentId') return seed.attachmentId;
   if (/^(objectId|entityId|nodeId|fromId|toId|id|definitionId)$/.test(key)) return seed.operationId;
   return undefined;
 }
@@ -213,9 +257,8 @@ function unwrap(schema: ZodType): Def {
 
 /** A value for one field: a seeded id where the name says it is one, else the simplest the type takes. */
 function valueFor(key: string, schema: ZodType, seed: Seeded, probe: string): unknown {
-  // C-005 AT0: no attachment is seeded, so a message names none — `send_chat_message` stays the
-  // call it was in every walk (one naming an attachment that is not there is refused, nothing
-  // sent: attachment-contract.integration.test.ts).
+  // C-005: a message names no attachment — `send_chat_message` stays the call it was in every
+  // walk (the seeded attachment is the owner's, ready, and a message carrying one is AT2's).
   if (key === 'attachmentIds') return [];
   const def = unwrap(schema);
   switch (def.type) {

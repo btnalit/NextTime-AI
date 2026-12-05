@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import type { ExplorerRouteDeps } from '../explorer-contract/index.js';
 import { registerExplorerRoutes } from '../explorer-contract/index.js';
+import type { AttachmentRouteDeps } from './attachment-route.js';
+import { registerAttachmentRoutes } from './attachment-route.js';
 import type { AuthRouteDeps } from './auth-routes.js';
 import { registerAuthRoutes } from './auth-routes.js';
 import type { CapabilityRouteDeps } from './capability-route.js';
@@ -22,6 +24,7 @@ import { handleCapabilityRoute } from './capability-route.js';
 
 export type { CapabilityRouteDeps } from './capability-route.js';
 export type { AuthRouteDeps } from './auth-routes.js';
+export type { AttachmentRouteDeps } from './attachment-route.js';
 export type { ExplorerRouteDeps } from '../explorer-contract/index.js';
 
 /** Registers `POST /api/cap/:name` on `app`. `GET /api/health` stays in index.ts's `createServer`. */
@@ -42,4 +45,14 @@ export function registerExplorerHttpRoutes(app: FastifyInstance, deps: ExplorerR
  *  auth-routes.ts's own module doc comment. Same `deps` shape as the capability routes. */
 export function registerAuthHttpRoutes(app: FastifyInstance, deps: AuthRouteDeps): void {
   registerAuthRoutes(app, deps);
+}
+
+/** C-005 AT1: `POST /api/attachments` and `GET /api/attachments/:id/content` — a person's files in
+ *  their own Chat, the two routes a capability call cannot be (attachment-route.ts's own module
+ *  doc comment). Same `deps` shape as the capability routes. */
+export function registerAttachmentHttpRoutes(
+  app: FastifyInstance,
+  deps: AttachmentRouteDeps,
+): void {
+  registerAttachmentRoutes(app, deps);
 }

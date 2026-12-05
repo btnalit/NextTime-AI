@@ -1,3 +1,4 @@
+import { ATTACHMENT_STORAGE_QUOTA_DEFAULT_BYTES } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { nextUtcMidnight, sumTodayCostUsd } from '../../governance/llm-usage/index.js';
@@ -8,7 +9,7 @@ import { nextUtcMidnight, sumTodayCostUsd } from '../../governance/llm-usage/ind
  * S2.7 "quota keys ... as workspace policy data ... with compiled-in defaults and a set_quota
  * handler"; migrations/task/0002_quotas.sql).
  *
- * Five keys, one per I18 axis, and the evaluation budget:
+ * Five keys, one per I18 axis, the evaluation budget and the attachment quota:
  *
  *   - `task.max_depth`                        — invoke_worker derivation-chain depth ceiling.
  *   - `task.max_concurrent_worker_runs_per_user` — per-`on_behalf_of` concurrent WorkerRuns.
@@ -31,6 +32,12 @@ import { nextUtcMidnight, sumTodayCostUsd } from '../../governance/llm-usage/ind
  *                                                daily budget; a run is not started once it is
  *                                                spent. $10 by default (product default: small,
  *                                                the owner raises it); never unlimited.
+ *   - `attachment.storage_bytes`              — C-005 AT1 (I-AT10): the bytes a workspace's chat
+ *                                                attachments may hold together
+ *                                                (`application/attachment`, checked by each upload
+ *                                                under the workspace's attachment lock); 2 GiB by
+ *                                                default (`ATTACHMENT_STORAGE_QUOTA_KEY` in shared
+ *                                                names it); never unlimited.
  *
  * `HARD_MAX_DEPTH` (3) is I18's own invariant, not a workspace-adjustable default — a workspace
  * may only ever *tighten* `task.max_depth` below it, never loosen past it (`resolveQuotas` clamps
@@ -47,6 +54,7 @@ export const QUOTA_KEY_VALUES = [
   'task.default_duration_limit_sec',
   'task.daily_cost_budget_usd',
   'evaluation.monthly_cost_budget_usd',
+  'attachment.storage_bytes',
 ] as const;
 export type QuotaKey = (typeof QUOTA_KEY_VALUES)[number];
 
@@ -68,6 +76,7 @@ export const DEFAULT_QUOTA_VALUES: {
   'task.default_duration_limit_sec': 3600,
   'task.daily_cost_budget_usd': 10,
   'evaluation.monthly_cost_budget_usd': 10,
+  'attachment.storage_bytes': ATTACHMENT_STORAGE_QUOTA_DEFAULT_BYTES,
 };
 
 /** The quota key whose `list_quotas` entry also carries what the workspace has spent today. */
@@ -84,6 +93,7 @@ export const QUOTA_VALUE_SCHEMAS: { readonly [K in QuotaKey]: z.ZodType } = {
   'task.default_duration_limit_sec': z.number().int().min(1),
   'task.daily_cost_budget_usd': z.number().min(0).nullable(),
   'evaluation.monthly_cost_budget_usd': z.number().min(0),
+  'attachment.storage_bytes': z.number().int().min(0),
 };
 
 export class UnknownQuotaKeyError extends Error {
@@ -107,6 +117,7 @@ export interface ResolvedQuotas {
   readonly defaultDurationLimitSec: number;
   readonly dailyCostBudgetUsd: number | null;
   readonly evaluationMonthlyCostBudgetUsd: number;
+  readonly attachmentStorageBytes: number;
 }
 
 interface QuotaDbRow {
@@ -155,6 +166,8 @@ export async function resolveQuotas(
       overrides.get('evaluation.monthly_cost_budget_usd') ??
       DEFAULT_QUOTA_VALUES['evaluation.monthly_cost_budget_usd'] ??
       0,
+    attachmentStorageBytes:
+      overrides.get('attachment.storage_bytes') ?? ATTACHMENT_STORAGE_QUOTA_DEFAULT_BYTES,
   };
 }
 

@@ -176,21 +176,15 @@ describe('dispatchCapability — decided before any transaction (unit, no DB)', 
     }
   });
 
-  // C-005 (AT0): each chat-attachment capability answers 501 until its handler lands (AT1;
-  // `read_attachment`, AT2) — after the caller's authorization and its params check, before any
-  // transaction. Each is named here (the capability matrix's `kernel_test` reads test files for
-  // the name), and called with params its schema accepts, so the 501 is the missing handler and
-  // nothing earlier. The three reads are handle-channel: a person's console session reaches them
-  // too, so the same caller exercises every one.
+  // C-005: `read_attachment` answers 501 until its handler lands (AT2; AT1 wired the other four)
+  // — after the caller's authorization and its params check, before any transaction. It is
+  // named here (the capability matrix's `kernel_test` reads test files for the name), and called
+  // with params its schema accepts, so the 501 is the missing handler and nothing earlier. It is
+  // handle-channel: a person's console session reaches it too.
   it('a contract-only capability answers 501 once its caller and params pass, before any transaction', async () => {
-    const chatId = randomUUID();
     const attachmentId = randomUUID();
     const calls: readonly (readonly [string, Record<string, unknown>, Role?])[] = [
-      ['list_chat_attachments', { chatId, limit: 20 }],
-      ['get_attachment', { attachmentId }],
       ['read_attachment', { attachmentId, locator: { kind: 'lines', from: 1, to: 40 } }],
-      ['remove_attachment', { attachmentId }],
-      ['get_attachment_limits', {}],
     ];
     expect(calls.map(([name]) => name).sort()).toEqual(
       Object.keys(CONTRACT_ONLY_CAPABILITIES).sort(),
