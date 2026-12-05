@@ -20,6 +20,15 @@ const MIB = 1024 * 1024;
 export const ATTACHMENT_FILENAME_MAX_CHARS = 255;
 
 /**
+ * The kind of the Source the platform keeps for a file once it is ready (AT2, design 4.14): named
+ * by the attachment's id, private to its uploader, observed by the platform alone — each read the
+ * entry agent makes of it in a Turn, which is that Turn's `usedAttachments`. The platform's own
+ * kind: `register_source` refuses it (400) and `submit_observations` refuses such a Source (403),
+ * so no caller takes a file's Source name before the platform does, nor observes through it.
+ */
+export const ATTACHMENT_SOURCE_KIND = 'attachment';
+
+/**
  * The platform's limits on attachments (`PlatformSettingsWire.attachmentLimits`; an administrator
  * changes them with `update_platform_settings`, a client only reads them — `get_attachment_limits`):
  *   - `maxFileBytes`: one file (20 MiB unless configured);
@@ -213,7 +222,8 @@ export const AttachmentRefusalSchema = z.enum(ATTACHMENT_REFUSAL_VALUES);
  *       images (AT3).
  *   carried by the attachment (its `error.code`): {@link ATTACHMENT_REFUSAL_VALUES}.
  *   sending (`send_chat_message` with `attachmentIds`; nothing is sent):
- *     `too_many_files` 400 — more than `maxFilesPerMessage`, or `maxImagesPerMessage` images;
+ *     `too_many_files` 400 — more than `maxFilesPerMessage`, or `maxImagesPerMessage` images
+ *       (`details.maxFilesPerMessage` or `details.maxImagesPerMessage`);
  *     `too_large` 400 — more than `maxBytesPerMessage` together (`details.limitBytes`);
  *     `attachment_not_ready` 409 — one is still `processing`, or was refused (`details.attachmentId`);
  *     `attachment_removed` 409 — one was removed or expired (`details.attachmentId`);

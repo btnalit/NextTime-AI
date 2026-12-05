@@ -23,3 +23,7 @@ c09e53aa57a177781658c44d47f10ab2abfd6c05:packages/kernel/src/application/admin-a
 # #1631 (redaction stage 1b): a synthetic private-key block in the cut test of the PR's fix for
 # review #501; the next commit spelled the BEGIN / END markers from a word.
 e71fbd7e18872bd8b5b8b82346dbc3eee726a736:packages/kernel/src/substrate/redaction/secret-values.test.ts:private-key:4437
+#
+# #1732 (C-005 AT2): a synthetic private-key block in the read-time masking test of the PR's fix
+# for review #501; the next commit spelled the BEGIN / END markers from a word.
+a2be1ff045fdbcb38ca605216d05d0f7ac99d77a:packages/kernel/src/application/attachment/screening.test.ts:private-key:204

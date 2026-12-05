@@ -1,15 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ATTACHMENT_SOURCE_KIND } from '@nexttime/shared';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
-import { listSourceFreshness, resolveFactOrigin } from '../../substrate/epistemic/index.js';
+import {
+  listSourceFreshness,
+  registerPrivateSource,
+  resolveFactOrigin,
+} from '../../substrate/epistemic/index.js';
 import { publishOntologyDomainPack } from '../../substrate/ontology/index.js';
 import { ForbiddenError } from './authorize.js';
 import { dispatchCapability, isResultValidationEnabled } from './dispatch.js';
 import { SourceIdentityConflictError } from './ingest-handlers.js';
+import { InvalidCapabilityParamsError } from './invalid-params.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 
 /**
@@ -250,6 +256,55 @@ describe.runIf(DATABASE_URL !== undefined)(
             secret,
           ),
         ).rejects.toBeInstanceOf(SourceIdentityConflictError);
+      });
+    });
+
+    describe("C-005 AT2: a file's Source is the platform's", () => {
+      it('register_source refuses its kind: 400, nothing stored — no caller takes a file’s Source name first', async () => {
+        const caller = handleCaller(workspaceId, servicePrincipalId, INGEST_CAPABILITIES);
+        const name = randomUUID();
+        for (const visibility of ['private', 'workspace'] as const) {
+          await expect(
+            dispatchCapability({ pool }, caller, 'register_source', {
+              kind: ATTACHMENT_SOURCE_KIND,
+              name,
+              visibility,
+            }),
+          ).rejects.toBeInstanceOf(InvalidCapabilityParamsError);
+        }
+        const rows = await pool.query(
+          'select 1 from sources where workspace_id = $1 and kind = $2 and name = $3',
+          [workspaceId, ATTACHMENT_SOURCE_KIND, name],
+        );
+        expect(rows.rows).toHaveLength(0);
+      });
+
+      it('submit_observations refuses such a Source, even its owner’s: what a Turn read of a file is the platform’s record', async () => {
+        // The platform registers it (attachment/processing.ts) owned by the uploader — here the
+        // caller's own principal, so only the kind refuses it.
+        const source = await withWorkspace(
+          pool,
+          { workspaceId, principalId: servicePrincipalId },
+          (client) =>
+            registerPrivateSource(client, workspaceId, {
+              kind: ATTACHMENT_SOURCE_KIND,
+              ownerPrincipalId: servicePrincipalId,
+              name: randomUUID(),
+              metadata: {},
+            }),
+        );
+        const caller = handleCaller(workspaceId, servicePrincipalId, INGEST_CAPABILITIES);
+        await expect(
+          dispatchCapability({ pool }, caller, 'submit_observations', {
+            sourceId: source.id,
+            observations: [{ objectType: 'Host', identity: { hostname: 'file-read.example' } }],
+          }),
+        ).rejects.toBeInstanceOf(ForbiddenError);
+        const observed = await pool.query(
+          'select 1 from observations where workspace_id = $1 and source_id = $2',
+          [workspaceId, source.id],
+        );
+        expect(observed.rows).toHaveLength(0);
       });
     });
 

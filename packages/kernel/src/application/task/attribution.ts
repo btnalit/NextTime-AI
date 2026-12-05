@@ -1,5 +1,6 @@
-import type { ObjectiveOutcome, TurnStatus } from '@nexttime/shared';
+import type { ObjectiveOutcome, TurnStatus, UsedAttachmentWire } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
+import { usedAttachmentsOf } from '../attachment/used.js';
 import type { LoadedSkillRef } from './definition-content.js';
 import { readTaskRow } from './lifecycle.js';
 import { type RunEnvironment, readRunEnvironment } from './run-fingerprint.js';
@@ -66,6 +67,10 @@ export interface TurnAttributionRecord {
   readonly endedAt: Date | null;
   readonly procedure: ProcedureClaimRecord | null;
   readonly outcome: ObjectiveOutcomeRecord | null;
+  /** C-005 AT2: what the Turn read of its person's attachments (`application/attachment/used.ts`)
+   *  — a record of the platform's, and only the attachments' uploader sees it (their Sources are
+   *  private): `[]` for everyone else. */
+  readonly usedAttachments: readonly UsedAttachmentWire[];
 }
 
 // -------------------------------------------------------------------------------------------
@@ -173,7 +178,10 @@ const TURN_ATTRIBUTION_SELECT = `
     on p.workspace_id = c.workspace_id and p.id = c.procedure_id and p.version = c.procedure_version
   left join turn_outcomes o on o.workspace_id = a.workspace_id and o.turn_id = a.id`;
 
-function mapTurn(row: TurnDbRow): TurnAttributionRecord {
+function mapTurn(
+  row: TurnDbRow,
+  used: ReadonlyMap<string, readonly UsedAttachmentWire[]>,
+): TurnAttributionRecord {
   return {
     id: row.id,
     chatId: row.chat_id,
@@ -191,7 +199,22 @@ function mapTurn(row: TurnDbRow): TurnAttributionRecord {
           }
         : null,
     outcome: mapOutcome(row, 'requester'),
+    usedAttachments: used.get(row.id) ?? [],
   };
+}
+
+/** `rows` as records, each with what it read of its person's attachments. */
+async function mapTurns(
+  client: PoolClient,
+  workspaceId: string,
+  rows: readonly TurnDbRow[],
+): Promise<TurnAttributionRecord[]> {
+  const used = await usedAttachmentsOf(
+    client,
+    workspaceId,
+    rows.map((row) => row.id),
+  );
+  return rows.map((row) => mapTurn(row, used));
 }
 
 /** The visible Turns among `turnIds`, keyed by id — an id the caller cannot see (another person's
@@ -207,7 +230,8 @@ export async function readTurnAttributions(
      where a.workspace_id = $1 and a.kind = 'agent_turn' and a.id = any($2::uuid[])`,
     [workspaceId, [...new Set(turnIds)]],
   );
-  return new Map(result.rows.map((row) => [row.id, mapTurn(row)]));
+  const records = await mapTurns(client, workspaceId, result.rows);
+  return new Map(records.map((record) => [record.id, record]));
 }
 
 export const DEFAULT_LIST_CHAT_TURNS_LIMIT = 100;
@@ -258,7 +282,7 @@ export async function listChatTurns(
      limit $5`,
     [workspaceId, chatId, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
   );
-  const rows = result.rows.map(mapTurn);
+  const rows = await mapTurns(client, workspaceId, result.rows.slice(0, limit + 1));
   const items = rows.slice(0, limit);
   const last = items[items.length - 1];
   return rows.length > limit && last

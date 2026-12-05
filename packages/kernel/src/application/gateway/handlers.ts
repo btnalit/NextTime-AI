@@ -19,7 +19,7 @@ import {
   assertAdminAgentAuthority,
 } from '../../application/admin-agent/identity.js';
 import { assertAdminAgentInTrialWorkspace } from '../../application/admin-agent/trial.js';
-import { attachmentNotFound } from '../../application/attachment/index.js';
+import { pushAttachment } from '../../application/attachment/index.js';
 import {
   type ChatMessageRow,
   type ChatRow,
@@ -222,6 +222,7 @@ import {
   getAttachmentHandler,
   getAttachmentLimitsHandler,
   listChatAttachmentsHandler,
+  readAttachmentHandler,
   removeAttachmentHandler,
 } from './attachment-handlers.js';
 import {
@@ -830,24 +831,35 @@ const sendChatMessageHandler: CapabilityHandler = async (client, workspaceId, pa
     idempotencyKey?: string;
     attachmentIds?: readonly string[];
   };
-  // C-005 AT0: the contract takes the attachments a message carries before any can be uploaded
-  // (AT1). Until then none exists, so a message naming one names an unknown one — 404 not_found,
-  // as it will be for one the caller cannot read — and nothing is sent.
-  const [firstAttachmentId] = attachmentIds ?? [];
-  if (firstAttachmentId !== undefined) throw attachmentNotFound(firstAttachmentId);
   const principalId = await currentPrincipalId(client);
-  const { message, turnId, changed, turnStatus } = await sendChatMessage(
+  // C-005 AT2: the attachments it carries are checked and taken by `sendChatMessage`
+  // (application/attachment `claimMessageAttachments`), and pushed once the message committed.
+  const { message, turnId, changed, turnStatus, carriedAttachments } = await sendChatMessage(
     client,
     workspaceId,
     principalId,
-    { chatId, text, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) },
+    {
+      chatId,
+      text,
+      ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+      ...(attachmentIds === undefined ? {} : { attachmentIds }),
+    },
   );
+  const result = { messageId: message.id, sequence: message.sequence, turnId, changed, turnStatus };
   return {
-    result: { messageId: message.id, sequence: message.sequence, turnId, changed, turnStatus },
+    result,
     resourceType: 'chat',
     resourceId: chatId,
     // Legacy 673: a message sent again under its key starts nothing; the call's own row says so.
     ...(changed ? {} : { auditPayload: { alreadySent: true, messageId: message.id } }),
+    ...(carriedAttachments.length > 0
+      ? {
+          afterCommit: async () => {
+            for (const attachment of carriedAttachments) pushAttachment(attachment);
+            return result;
+          },
+        }
+      : {}),
   };
 };
 
@@ -3248,9 +3260,11 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['confirm_trigger', confirmTriggerHandler],
   ['reject_trigger', rejectTriggerHandler],
   // C-005 AT1: chat attachments — the metadata reads, removal and the limits
-  // (attachment-handlers.ts; the upload and the download are HTTP routes of their own).
+  // (attachment-handlers.ts; the upload and the download are HTTP routes of their own); AT2: the
+  // reading of a text.
   ['list_chat_attachments', listChatAttachmentsHandler],
   ['get_attachment', getAttachmentHandler],
+  ['read_attachment', readAttachmentHandler],
   ['remove_attachment', removeAttachmentHandler],
   ['get_attachment_limits', getAttachmentLimitsHandler],
   ['unarchive_chat', unarchiveChatHandler],

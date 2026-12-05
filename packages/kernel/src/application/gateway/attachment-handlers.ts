@@ -1,19 +1,23 @@
+import type { AttachmentLocator } from '@nexttime/shared';
 import {
+  type AttachmentReader,
   type AttachmentViewer,
   getAttachment,
   getAttachmentLimits,
   listChatAttachments,
   pushAttachment,
+  readAttachmentPart,
   removeAttachment,
 } from '../../application/attachment/index.js';
 import { currentPrincipalId } from '../../application/chat/index.js';
+import { callingTurnId } from './calling-turn.js';
 import type { CapabilityHandler, CapabilityHandlerContext } from './capability-handler.js';
 
 /**
  * application/gateway/attachment-handlers (C-005 AT1): the `attachment` group's capabilities —
  * `application/attachment` decides who may and what each does; this file resolves the caller and
  * pushes a change. The upload and the download of the original are HTTP routes of their own
- * (`interfaces/http/attachment-route.ts`), not capabilities; `read_attachment` is AT2's.
+ * (`interfaces/http/attachment-route.ts`), not capabilities.
  *
  * The metadata reads run on both channels: on the human channel the viewer is the authenticated
  * person, who reads any Chat they may read (a workspace owner every Chat's); on the handle channel
@@ -53,6 +57,36 @@ export const getAttachmentHandler: CapabilityHandler = async (client, workspaceI
   const { attachmentId } = params as { attachmentId: string };
   const viewer = await attachmentViewer(client, ctx);
   const result = await getAttachment(client, workspaceId, viewer, attachmentId);
+  return { result, resourceType: 'attachment', resourceId: attachmentId };
+};
+
+/** `read_attachment` (AT2): its uploader on the human channel, or an agent for them; a read through
+ *  an agent's own session is recorded on its running Turn (`callingTurnId`, `reads.ts`). */
+export const readAttachmentHandler: CapabilityHandler = async (
+  client,
+  workspaceId,
+  params,
+  ctx,
+) => {
+  const { attachmentId, locator } = params as {
+    attachmentId: string;
+    locator?: AttachmentLocator;
+  };
+  const reader: AttachmentReader =
+    ctx?.channel === 'human' && ctx.principal
+      ? { principalId: ctx.principal.id, channel: 'human' }
+      : { principalId: ctx?.principalId || (await currentPrincipalId(client)), channel: 'handle' };
+  const turnId =
+    reader.channel === 'handle'
+      ? await callingTurnId(client, workspaceId, reader.principalId, ctx)
+      : undefined;
+  const result = await readAttachmentPart(
+    client,
+    workspaceId,
+    reader,
+    { attachmentId, ...(locator !== undefined ? { locator } : {}) },
+    turnId,
+  );
   return { result, resourceType: 'attachment', resourceId: attachmentId };
 };
 

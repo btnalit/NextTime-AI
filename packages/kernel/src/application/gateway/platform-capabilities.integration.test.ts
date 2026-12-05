@@ -2196,21 +2196,12 @@ describe.runIf(DATABASE_URL !== undefined)(
           maxFilesPerMessage: 8,
         };
         try {
-          // AT1: the switch stays off until AT2 checks and reads what is uploaded (#1731) — the
-          // refusal changes nothing, the limits saved with it included.
-          await expect(
-            callAsAdmin('update_platform_settings', {
-              attachmentsEnabled: true,
-              attachmentLimits: limits,
-            }),
-          ).rejects.toThrow(/cannot be turned on yet/);
-          expect(await callAsAdmin<PlatformSettingsWire>('get_platform_settings')).toEqual(before);
           const after = await callAsAdmin<PlatformSettingsWire>('update_platform_settings', {
-            attachmentsEnabled: false,
+            attachmentsEnabled: true,
             attachmentLimits: limits,
             attachmentRetentionDaysAfterArchive: 7,
           });
-          expect(after.attachmentsEnabled).toBe(false);
+          expect(after.attachmentsEnabled).toBe(true);
           expect(after.attachmentLimits).toEqual(limits);
           expect(after.attachmentRetentionDaysAfterArchive).toBe(7);
           // One field alone is not limits: the schema refuses it, and nothing changes.

@@ -302,7 +302,7 @@ capabilities:
     agents: []
   get_attachment:
     console: "none: 待前端适配 C-005（对话附件：契约先行，AT1 起随后端接上，控制台车道暂停期间由后端作者做）"
-    agents: []
+    agents: [entry]  # AT2：清单里的一个附件
   get_attachment_limits:
     console: "none: 待前端适配 C-005（对话附件：契约先行，AT1 起随后端接上，控制台车道暂停期间由后端作者做）"
     agents: []  # 人在控制台选文件前读；入口 agent 不上传
@@ -478,7 +478,7 @@ capabilities:
     agents: []
   list_chat_attachments:
     console: "none: 待前端适配 C-005（对话附件：契约先行，AT1 起随后端接上，控制台车道暂停期间由后端作者做）"
-    agents: []  # 入口 agent 读附件的工具在 AT2 接上（read_attachment）时一起定
+    agents: [entry]  # AT2：入口 agent 看这个对话里人发来的文件
   list_chat_turns:
     console: required
     agents: []
@@ -819,7 +819,7 @@ capabilities:
     agents: []
   read_attachment:
     console: "none: 待前端适配 C-005（对话附件：契约先行，AT1 起随后端接上，控制台车道暂停期间由后端作者做）"
-    agents: []  # AT2 给入口 agent 接上
+    agents: [entry]  # AT2：消息带来的文件，按需读一段
     repeat: repeats  # 每次读都记进 Turn 的读取记录（usedAttachments 里同一段只列一次），返回同样的文本
   reconcile_goal_action:
     console: required

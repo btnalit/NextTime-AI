@@ -1,4 +1,9 @@
-import { NAME_MAX_LENGTH, isMetaOntologyObjectType, storableValue } from '@nexttime/shared';
+import {
+  ATTACHMENT_SOURCE_KIND,
+  NAME_MAX_LENGTH,
+  isMetaOntologyObjectType,
+  storableValue,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { writeAudit } from '../../substrate/audit/index.js';
 import {
@@ -15,6 +20,7 @@ import { getType } from '../../substrate/ontology/index.js';
 import { currentPrincipalId } from '../chat/index.js';
 import { ForbiddenError } from './authorize.js';
 import type { CapabilityHandler } from './capability-handler.js';
+import { InvalidCapabilityParamsError } from './invalid-params.js';
 import { MetaOntologyWriteForbiddenError } from './meta-ontology-guard.js';
 import { assertNameWithin } from './name-length.js';
 import { assertActivityStartedByCaller } from './provenance-anchor-guard.js';
@@ -124,6 +130,17 @@ export const registerSourceHandler: CapabilityHandler = async (
   ctx,
 ) => {
   const params = rawParams as RegisterSourceParams;
+  // C-005 AT2: a file's Source is the platform's, named by the attachment's id. A caller taking
+  // that name first would leave the file processing for good (the platform's insert conflicts), and
+  // one handed the platform's Source back could observe through it (`submit_observations` below).
+  if (params.kind === ATTACHMENT_SOURCE_KIND) {
+    const reason = `kind "${ATTACHMENT_SOURCE_KIND}" is the platform's own: a file sent in a Chat`;
+    throw new InvalidCapabilityParamsError(
+      'register_source',
+      [{ code: 'custom', path: ['kind'], message: reason }],
+      reason,
+    );
+  }
   const ownerPrincipalId = ctx?.principalId ?? (await currentPrincipalId(client));
   const metadata = { ...(params.metadata ?? {}), name: params.name };
   const identity = { kind: params.kind, name: params.name };
@@ -449,12 +466,19 @@ export const submitObservationsHandler: CapabilityHandler = async (
   // I5.6 / RLS: a Source this caller cannot see (unknown id, or a private Source owned by someone
   // else) reads back as no row — same "not visible = not found" fail-closed shape RLS already
   // gives every other visibility-scoped table in this codebase.
-  const sourceCheck = await client.query<{ id: string; owner_principal_id: string }>(
-    'select id, owner_principal_id from sources where workspace_id = $1 and id = $2',
+  const sourceCheck = await client.query<{ id: string; owner_principal_id: string; kind: string }>(
+    'select id, owner_principal_id, kind from sources where workspace_id = $1 and id = $2',
     [workspaceId, params.sourceId],
   );
   const source = sourceCheck.rows[0];
   if (!source) throw new SourceNotFoundError(params.sourceId);
+  // C-005 AT2: what came from a file is the platform's record, never a caller's account — an
+  // Observation here would make a caller's Facts on a Turn seem to come from the file.
+  if (source.kind === ATTACHMENT_SOURCE_KIND) {
+    throw new ForbiddenError(
+      `submit_observations: Source ${params.sourceId} is a file's — the platform alone observes through it`,
+    );
+  }
   // R-02 / D-03 (`provenance-anchor-guard.ts`): only the Source's owner observes through it — for a
   // Handle, the principal it acts for. Visibility is not ownership: a workspace-visible Source (a
   // collector's) is readable by every member, and its existence is no secret, hence 403 not 404.

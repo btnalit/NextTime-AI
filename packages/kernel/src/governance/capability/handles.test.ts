@@ -1195,6 +1195,16 @@ describe('ADMIN_AGENT_CEILING_CAPABILITIES (S11 AA1, AA3a, AA3b, AA4c, AA5a, AA5
     }
   });
 
+  it('lets the entry agent alone read the files its person sent (C-005 AT2)', () => {
+    // Observe-mode names, so a read-only run would keep them (`isReadOnlyRunCapability`) — kept
+    // off the Worker ceiling, no Worker or unattended run reads a person's attachment.
+    for (const name of ['list_chat_attachments', 'get_attachment', 'read_attachment']) {
+      expect(isReadOnlyRunCapability(name), name).toBe(true);
+      expect(ENTRY_CEILING_CAPABILITIES, name).toContain(name);
+      expect(WORKER_CEILING_CAPABILITIES, name).not.toContain(name);
+    }
+  });
+
   it('holds every capability only an admin agent calls, and no other ceiling holds one (S11 AA2)', () => {
     const agentOnly = CAPABILITY_REGISTRY.filter((capability) => capability.adminAgentOnly).map(
       (capability) => capability.name,

@@ -5,6 +5,7 @@ import {
   AttachmentUploadError,
   downloadAttachment,
   isAttachmentFilename,
+  kickAttachmentProcessing,
   pushAttachment,
   uploadAttachment,
 } from '../../application/attachment/index.js';
@@ -198,7 +199,15 @@ export function registerAttachmentRoutes(app: FastifyInstance, deps: AttachmentR
               bytes,
             }),
           );
-          if (outcome.created) pushAttachment(outcome.attachment);
+          if (outcome.created) {
+            pushAttachment(outcome.attachment);
+            // C-005 AT2: screened and read now, after the upload committed (`processing.ts`).
+            kickAttachmentProcessing({
+              workspaceId: caller.workspaceId,
+              attachmentId: outcome.attachment.id,
+              uploadedBy: caller.principalId,
+            });
+          }
           return reply.code(200).send({
             ok: true,
             result: { attachment: outcome.attachment, duplicate: outcome.duplicate },

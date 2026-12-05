@@ -38,5 +38,11 @@ export {
   type EvaluationWithheldRecord,
   recordEvaluationWithheld,
 } from './record.js';
-export { type SealOptions, resetEvaluationSealForTests, sealWithholds } from './seal.js';
+export {
+  type SealCheck,
+  type SealOptions,
+  loadSealCheck,
+  resetEvaluationSealForTests,
+  sealWithholds,
+} from './seal.js';
 export { SEAL_SPAN_CHARS, normalizeSealText } from './span-index.js';

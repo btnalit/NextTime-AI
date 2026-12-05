@@ -33,12 +33,20 @@ import {
 export interface AttachmentErrorDetails {
   /** The attachment the refusal is about. */
   readonly attachmentId?: string;
+  /** The message that carries it already (`attachment_already_sent`). */
+  readonly messageId?: string;
+  /** To an agent, `false`: no message carried it yet, so it is not theirs to read
+   *  (`attachment_not_ready`, AT2). */
+  readonly sent?: boolean;
   /** Its status, when that is why (`illegal_transition`). */
   readonly status?: AttachmentStatus;
   /** The limit it would pass (`too_large`, `quota_exceeded`). */
   readonly limitBytes?: number;
   /** What the workspace's attachments hold now (`quota_exceeded`). */
   readonly usedBytes?: number;
+  /** The limit on a message's files, or on its images, it would pass (`too_many_files`). */
+  readonly maxFilesPerMessage?: number;
+  readonly maxImagesPerMessage?: number;
   /** The category not taken now, and why (`unsupported_type`). */
   readonly category?: AttachmentCategory;
   readonly reason?: AttachmentUnavailableReason;

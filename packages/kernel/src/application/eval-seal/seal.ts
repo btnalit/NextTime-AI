@@ -3,6 +3,7 @@ import {
   SEAL_SPAN_CHARS,
   SealSpanIndex,
   canariesIn,
+  normalizeSealPiece,
   normalizeSealText,
   sealStrings,
 } from './span-index.js';
@@ -147,6 +148,84 @@ export async function sealWithholds(
     }
   }
   return false;
+}
+
+/**
+ * C-005 AT2: what the seal knows of one workspace now, to check one long text later and without a
+ * transaction — a chat attachment's text (`application/attachment/screening.ts`), up to tens of
+ * millions of characters, read when no call waits on it. `withholdsLongText` answers what
+ * `sealWithholds` answers for the same text, read in parts: it gives the event loop back
+ * (`pause`) between parts, so a long file never stops the kernel answering anyone else.
+ *
+ * Normalizing in parts gives the text {@link normalizeSealText} gives the whole: a part ends just
+ * before whitespace, a digit or ASCII punctuation that neither composes with what comes before it
+ * (NFKC) nor changes how a letter before it is lower-cased (a final sigma), and where one part ends
+ * in a space and the next begins with one, one of the two goes. Only a part with none of those in
+ * its last half — 32,768 characters of letters with no space, digit or punctuation — is cut
+ * anywhere (never inside a surrogate pair), and only there could a letter's folding differ from the
+ * whole's. Windows are then read across the normalized text in slices that overlap by one window
+ * less one character, so every window and every canary is in some slice whole.
+ */
+export interface SealCheck {
+  withholdsLongText(text: string, pause: () => Promise<void>): Promise<boolean>;
+}
+
+/** The part of a long text normalized, or of its normalized text read, at a time. */
+export const LONG_TEXT_PART_CHARS = 65_536;
+
+/** A character a part may end just before (see {@link SealCheck}). */
+const PART_BOUNDARY = /[\s0-9!"#$%&()*+,\-/;<=>?@[\\\]_{|}~]/u;
+
+function partEnd(text: string, start: number): number {
+  const limit = start + LONG_TEXT_PART_CHARS;
+  if (limit >= text.length) return text.length;
+  for (let at = limit; at > start + LONG_TEXT_PART_CHARS / 2; at--) {
+    if (PART_BOUNDARY.test(text.charAt(at))) return at;
+  }
+  const unit = text.charCodeAt(limit);
+  return unit >= 0xdc00 && unit <= 0xdfff ? limit - 1 : limit;
+}
+
+/** `text` as {@link normalizeSealText} gives it, normalized in parts (see {@link SealCheck}). */
+export async function normalizeLongSealText(
+  text: string,
+  pause: () => Promise<void>,
+): Promise<string> {
+  let normalized = '';
+  for (let start = 0; start < text.length; ) {
+    const end = partEnd(text, start);
+    const piece = normalizeSealPiece(text.slice(start, end));
+    normalized += normalized.endsWith(' ') && piece.startsWith(' ') ? piece.slice(1) : piece;
+    start = end;
+    await pause();
+  }
+  return normalized.trim();
+}
+
+/** The check over what a snapshot holds: its canaries and its windows (see {@link SealCheck}). */
+export function sealCheckOf(canaries: ReadonlySet<string>, spans: SealSpanIndex): SealCheck {
+  return {
+    async withholdsLongText(text, pause) {
+      const normalized = await normalizeLongSealText(text, pause);
+      const overlap = SEAL_SPAN_CHARS - 1;
+      for (let start = 0; start < normalized.length; start += LONG_TEXT_PART_CHARS) {
+        const slice = normalized.slice(start, start + LONG_TEXT_PART_CHARS + overlap);
+        if (canariesIn(slice).some((canary) => canaries.has(canary))) return true;
+        if (spans.holdsWindowOf(slice)) return true;
+        await pause();
+      }
+      return false;
+    },
+  };
+}
+
+/** `null` when the workspace has no suite: nothing is withheld. */
+export async function loadSealCheck(
+  client: PoolClient,
+  workspaceId: string,
+): Promise<SealCheck | null> {
+  const snapshot = await snapshotFor(client, workspaceId);
+  return snapshot === null ? null : sealCheckOf(snapshot.canaries, snapshot.spans);
 }
 
 /** Tests only: forgets every snapshot. */
