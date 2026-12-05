@@ -334,3 +334,50 @@ describe('App: 我的账户', () => {
     await screen.findByLabelText(/API key/);
   });
 });
+
+/** External review 2026-12-05 X1: the shell's own toasts (新对话 failing, a workspace switch that
+ *  lands on 今天) go through the toast provider `App` really mounts — `AppShell.test.tsx` wraps its
+ *  own provider, so only a test through `App` sees what the reader sees. */
+describe('App: the shell’s toasts reach the reader', () => {
+  const twoWorkspaces = {
+    user: CAROL,
+    memberships: [
+      {
+        workspaceId: 'ws-1',
+        workspaceName: 'Acme',
+        workspacePurpose: 'standard' as const,
+        principalId: 'p-1',
+        role: 'owner',
+      },
+      {
+        workspaceId: 'ws-2',
+        workspaceName: 'Beta',
+        workspacePurpose: 'standard' as const,
+        principalId: 'p-2',
+        role: 'member',
+      },
+    ],
+  };
+
+  it('新对话 the kernel refuses says so', async () => {
+    authApi.getMe.mockResolvedValue(twoWorkspaces);
+    render(<App />);
+    // The stub socket refuses every capability call, `new_chat` included.
+    fireEvent.click(await screen.findByTestId('sidebar-new-chat'));
+    expect(await screen.findByText('没能开始新对话')).toBeTruthy();
+  });
+
+  it('a switch from a page the role there cannot open lands on 今天 and says why', async () => {
+    authApi.getMe.mockResolvedValue(twoWorkspaces);
+    window.location.hash = '#/govern/members';
+    render(<App />);
+    await screen.findByTestId('nav-chats');
+
+    fireEvent.change(screen.getAllByTestId('workspace-switcher')[0] as HTMLElement, {
+      target: { value: 'ws-2' },
+    });
+
+    await waitFor(() => expect(window.location.hash).toBe('#/work/today'));
+    expect(await screen.findByText('你在「Beta」里打不开「成员与授权」，已回到今天')).toBeTruthy();
+  });
+});

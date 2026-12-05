@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Sheet, SheetContent, SheetTitle } from '../kit/sheet.js';
+import { useToast as useKitToast } from '../kit/toast.js';
 import { Drawer } from './Drawer.js';
 import { ToastProvider, useToast } from './Toast.js';
 
@@ -55,6 +56,28 @@ describe('ToastProvider', () => {
     expect(action.className).not.toContain('btn-ghost');
     fireEvent.click(action);
     expect(onClick).toHaveBeenCalledTimes(1);
+    expect(screen.queryAllByTestId('toast')).toHaveLength(0);
+  });
+
+  // External review 2026-12-05 X1: the shell toasts through `kit/toast`, whose own provider `App`
+  // does not mount; this one hands it the same API, so those toasts land here and are seen.
+  it('a kit/toast useToast under it pushes into this region', () => {
+    function PushThroughKit() {
+      const toast = useKitToast();
+      useEffect(() => {
+        toast.push({ tone: 'danger', title: '没能开始新对话' });
+      }, [toast]);
+      return null;
+    }
+    render(
+      <ToastProvider>
+        <PushThroughKit />
+      </ToastProvider>,
+    );
+    const [only] = screen.getAllByTestId('toast');
+    expect(only?.closest('.toast-region')).not.toBeNull();
+    expect(only?.textContent).toContain('没能开始新对话');
+    act(() => vi.advanceTimersByTime(5000));
     expect(screen.queryAllByTestId('toast')).toHaveLength(0);
   });
 

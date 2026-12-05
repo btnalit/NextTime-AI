@@ -34,6 +34,12 @@ export interface ToastApi {
 
 const ToastContext = createContext<ToastApi | null>(null);
 
+/** External review 2026-12-05 X1: the provider `App` mounts is still `components/ui/Toast`'s (its
+ *  region has the pause on hover and focus, `F8` and 「技术细节」 this one lacks). It hands its own
+ *  API in through this, so a kit-side `useToast` (the shell's) reaches the toasts the reader sees
+ *  instead of the no-op below. Goes once `App` mounts this file's `ToastProvider` instead. */
+export const ToastApiBridge = ToastContext.Provider;
+
 /** Only the icon is tinted by tone (matches `components/ui/Toast`'s own `.toast-<tone> .icon`
  *  rule) — title stays `text`, description stays `text-3`; the tone is not shouted across the
  *  whole card. */

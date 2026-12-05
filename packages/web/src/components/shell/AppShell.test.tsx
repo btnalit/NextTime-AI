@@ -7,6 +7,8 @@ import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js'
 import { HttpClient, HttpError } from '../../lib/http-client.js';
 import { LangProvider } from '../../lib/i18n.js';
 import { resetThemeForTests } from '../../lib/theme.js';
+// `App` mounts `components/ui/Toast`'s provider, not this one: what the reader sees of the shell's
+// toasts is pinned through `App` itself (`App.test.tsx`, external review 2026-12-05 X1).
 import { ToastProvider } from '../kit/toast.js';
 import { AppShell, type AppShellProps } from './AppShell.js';
 
