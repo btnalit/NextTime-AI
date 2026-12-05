@@ -1,18 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import type { Translate } from './i18n.js';
-import { CREATOR, OWNER, trigger } from './trigger-fixtures.test-helpers.js';
+import {
+  CREATOR,
+  OWNER,
+  TRIGGER_ID,
+  pendingChangeDetail,
+  proposedTriggerDetail,
+  trigger,
+} from './trigger-fixtures.test-helpers.js';
 import {
   cronInWords,
   formatInZone,
   instantToZonedWallTime,
   isScheduleProblem,
+  mayDecideProposal,
+  proposalChanges,
+  proposalDecidedText,
+  proposalRevision,
+  revisionInForce,
   scheduleProblemText,
   scheduleText,
   triggerOperations,
   triggerPauseText,
+  triggerProposalFromMessage,
   triggerRunNote,
   zonedWallTimeToInstant,
 } from './triggers.js';
+import type { ChatMessage } from './ws-client.js';
 
 const zh: Translate = (text) => text;
 const en: Translate = (_zh, text) => text;
@@ -277,6 +291,98 @@ describe('a sentence’s scheduled task whose pinned Worker is gone (TR3b)', () 
     expect(triggerRunNote(skipped, zh, 'procedure')).toBe('它用的流程版本已下架');
     expect(triggerRunNote(skipped, en, 'prompt')).toBe(
       'The read-only Worker it pinned is no longer available',
+    );
+  });
+});
+
+describe('an entry agent’s proposal (C-006 TR3c)', () => {
+  const message = (content: Record<string, unknown> | undefined): ChatMessage => ({
+    id: 'm1',
+    role: 'system',
+    text: 'The entry agent proposed a scheduled task.',
+    createdAt: '2026-12-04T00:00:00.000Z',
+    sequence: 1,
+    kind: 'system.trigger_proposal',
+    ...(content ? { content } : {}),
+  });
+
+  it('reads the Trigger and the revision a proposal message names, and nothing else', () => {
+    expect(
+      triggerProposalFromMessage(
+        message({
+          kind: 'system.trigger_proposal',
+          triggerId: TRIGGER_ID,
+          revision: 2,
+          status: 'proposed',
+        }),
+      ),
+    ).toEqual({ triggerId: TRIGGER_ID, revision: 2, status: 'proposed' });
+    // A status this console does not know: the card reads the Trigger for it.
+    expect(
+      triggerProposalFromMessage(
+        message({
+          kind: 'system.trigger_proposal',
+          triggerId: TRIGGER_ID,
+          revision: 1,
+          status: 'later',
+        }),
+      ),
+    ).toEqual({ triggerId: TRIGGER_ID, revision: 1, status: null });
+    expect(
+      triggerProposalFromMessage(
+        message({ kind: 'system.trigger_proposal', triggerId: TRIGGER_ID }),
+      ),
+    ).toBeUndefined();
+    expect(
+      triggerProposalFromMessage(
+        message({ kind: 'system.goal_update', triggerId: TRIGGER_ID, revision: 1 }),
+      ),
+    ).toBeUndefined();
+    expect(triggerProposalFromMessage(message(undefined))).toBeUndefined();
+  });
+
+  it('a change marks only the fields it changes, whatever order their keys came in', () => {
+    const detail = pendingChangeDetail();
+    const proposal = proposalRevision(detail, 2);
+    expect(proposal).toBeDefined();
+    if (!proposal) return;
+    expect([...proposalChanges(proposal, revisionInForce(detail))].sort()).toEqual([
+      'budget',
+      'schedule',
+    ]);
+    // A new proposal: every field is what it proposes.
+    const fresh = proposedTriggerDetail();
+    const first = proposalRevision(fresh, 1);
+    expect(revisionInForce(fresh)).toBeUndefined();
+    expect(first && proposalChanges(first, undefined).size).toBe(6);
+  });
+
+  it('only the person it was made for decides it, and only while it waits', () => {
+    const detail = proposedTriggerDetail();
+    const proposal = proposalRevision(detail, 1);
+    if (!proposal) throw new Error('fixture');
+    expect(mayDecideProposal(detail, proposal, CREATOR)).toBe(true);
+    // A workspace owner cannot decide it for them (I-T1).
+    expect(mayDecideProposal(detail, proposal, OWNER)).toBe(false);
+    expect(mayDecideProposal(detail, proposal, null)).toBe(false);
+    // Decided, or no longer the one waiting.
+    expect(mayDecideProposal(detail, { ...proposal, status: 'rejected' }, CREATOR)).toBe(false);
+    expect(mayDecideProposal({ ...detail, pendingRevision: null }, proposal, CREATOR)).toBe(false);
+  });
+
+  it('says how a decided proposal ended', () => {
+    const proposal = proposalRevision(proposedTriggerDetail(), 1);
+    if (!proposal) throw new Error('fixture');
+    expect(proposalDecidedText(proposal, zh)).toBeNull();
+    const decidedAt = '2026-12-05T00:00:00.000Z';
+    expect(proposalDecidedText({ ...proposal, status: 'confirmed', decidedAt }, en)).toMatch(
+      /^Its person confirmed it/,
+    );
+    expect(proposalDecidedText({ ...proposal, status: 'rejected', decidedAt }, zh)).toMatch(
+      /^创建人拒绝了/,
+    );
+    expect(proposalDecidedText({ ...proposal, status: 'expired', decidedAt: null }, zh)).toBe(
+      '这份提议作废了：过了期限没有确认，或创建人先改了、删了这个定时任务',
     );
   });
 });

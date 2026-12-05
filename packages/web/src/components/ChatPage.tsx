@@ -235,6 +235,7 @@ export function ChatPage({
                     <ChatMessageRow
                       message={message}
                       http={http}
+                      pushes={client}
                       actionStatusOverrides={actionCards.actionStatusOverrides}
                       latestActionStatus={actionCards.latestActionStatus}
                       cardErrors={actionCards.cardErrors}

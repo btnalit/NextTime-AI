@@ -6,6 +6,7 @@ import {
   budgetProblemText,
   budgetText,
   fieldOfTriggerProblem,
+  holdsPlatformBudget,
   newTriggerForm,
   parametersTemplate,
   parsedParameters,
@@ -226,6 +227,48 @@ describe('a form that hands over a sentence (TR3b)', () => {
         false,
       ),
     ).toEqual({ budget: TRIGGER_PROMPT_BUDGET_DEFAULT });
+  });
+
+  it('one that holds the platform’s budget as it is now reads as taking it, until the person touches it (#1724 UX)', () => {
+    const atPlatform = trigger({
+      action: PROMPT_ACTION,
+      readOnly: true,
+      budget: TRIGGER_PROMPT_BUDGET_DEFAULT,
+    });
+    const values = triggerFormFrom(atPlatform);
+    expect(values.promptBudgetDefault).toBe(false);
+    expect(holdsPlatformBudget(values, atPlatform.budget, TRIGGER_PROMPT_BUDGET_DEFAULT)).toBe(
+      true,
+    );
+    // Ticked, it changes nothing: it names the platform's, which is what it holds.
+    expect(
+      triggerChange(
+        atPlatform,
+        definitionOf(
+          { ...values, promptBudgetDefault: true },
+          { editing: true, promptCeiling: TRIGGER_PROMPT_BUDGET_DEFAULT },
+        ),
+        false,
+      ),
+    ).toEqual({});
+
+    // The platform's moved on since, a field the person changed, or a Procedure's: their own.
+    const lowered = { ...TRIGGER_PROMPT_BUDGET_DEFAULT, maxSteps: 2 };
+    expect(holdsPlatformBudget(values, atPlatform.budget, lowered)).toBe(false);
+    expect(
+      holdsPlatformBudget(
+        { ...values, maxSteps: '2' },
+        atPlatform.budget,
+        TRIGGER_PROMPT_BUDGET_DEFAULT,
+      ),
+    ).toBe(false);
+    expect(
+      holdsPlatformBudget(
+        { ...values, actionKind: 'procedure' },
+        atPlatform.budget,
+        TRIGGER_PROMPT_BUDGET_DEFAULT,
+      ),
+    ).toBe(false);
   });
 });
 

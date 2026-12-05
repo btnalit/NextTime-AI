@@ -4,9 +4,11 @@ import {
   FAKE_ADMIN_PROPOSE_MARKER,
   FAKE_ADMIN_PROPOSE_PACK_MARKER,
   FAKE_DELEGATE_MARKER,
+  FAKE_TRIGGER_PROPOSE_MARKER,
   type FakeAdminProposeOutcome,
   FakeAgentRuntime,
   type FakeDelegateOutcome,
+  type FakeProposeOutcome,
 } from './fake-runtime.js';
 
 /**
@@ -432,6 +434,117 @@ describe('FakeAgentRuntime', () => {
         });
         expect(events.find((e) => e.type === 'turnEnded')).toMatchObject({ status: 'failed' });
       });
+    });
+  });
+
+  describe('onTriggerPropose (C-006 TR3c)', () => {
+    const OUTCOME: FakeProposeOutcome = {
+      proposalId: 'trigger-1',
+      title: 'CI scheduled task 1',
+      status: 'proposed',
+    };
+    const TRIGGER_INPUT: StartTurnInput = {
+      ...INPUT,
+      prompt: `${FAKE_TRIGGER_PROPOSE_MARKER} 每年看一次磁盘`,
+    };
+
+    async function run(
+      options: Partial<ConstructorParameters<typeof FakeAgentRuntime>[0]>,
+      input: StartTurnInput,
+    ) {
+      const { sink, events } = collectingSink();
+      const runtime = new FakeAgentRuntime({ sink, ...options });
+      await runtime.startTurn(input);
+      await waitFor(events, () => events.some((e) => e.type === 'turnEnded'));
+      return events;
+    }
+
+    it('no marker contains another: a prompt carries one', () => {
+      const markers = [
+        FAKE_DELEGATE_MARKER,
+        FAKE_ADMIN_PROPOSE_MARKER,
+        FAKE_ADMIN_PROPOSE_PACK_MARKER,
+        FAKE_TRIGGER_PROPOSE_MARKER,
+      ];
+      for (const a of markers) {
+        for (const b of markers) if (a !== b) expect(a.includes(b)).toBe(false);
+      }
+    });
+
+    it('an entry Turn with the marker calls it once, emits a propose_trigger pair, and ends completed', async () => {
+      const onTriggerPropose = vi.fn(async () => OUTCOME);
+      const onDelegate = vi.fn(async (): Promise<FakeDelegateOutcome> => {
+        throw new Error('never');
+      });
+      const events = await run({ onTriggerPropose, onDelegate }, TRIGGER_INPUT);
+
+      expect(onTriggerPropose).toHaveBeenCalledTimes(1);
+      expect(onTriggerPropose).toHaveBeenCalledWith(TRIGGER_INPUT);
+      expect(onDelegate).not.toHaveBeenCalled();
+      const started = events.find((e) => e.type === 'toolCallStarted');
+      expect(started).toMatchObject({ name: 'propose_trigger' });
+      expect(events.find((e) => e.type === 'toolCallEnded')).toMatchObject({
+        toolCallId: (started as { toolCallId?: string })?.toolCallId,
+        result: OUTCOME,
+      });
+      expect(events.find((e) => e.type === 'message')).toMatchObject({
+        content: {
+          text: `propose_trigger: proposed "${OUTCOME.title}" (${OUTCOME.proposalId}), now ${OUTCOME.status}.`,
+        },
+      });
+      expect(events.map((e) => e.type)).toEqual([
+        'toolCallStarted',
+        'toolCallEnded',
+        'message',
+        'turnEnded',
+      ]);
+      expect(events.find((e) => e.type === 'turnEnded')).toMatchObject({ status: 'completed' });
+    });
+
+    it('in an admin agent Turn, or with no hook wired, the marker is echoed', async () => {
+      const onTriggerPropose = vi.fn(async () => OUTCOME);
+      const admin = await run(
+        { onTriggerPropose },
+        { ...TRIGGER_INPUT, agentKind: 'admin_agent', sessionId: 'session-1' },
+      );
+      expect(onTriggerPropose).not.toHaveBeenCalled();
+      expect(admin.find((e) => e.type === 'message')).toMatchObject({
+        content: { text: `echo: ${TRIGGER_INPUT.prompt}` },
+      });
+      const unwired = await run({}, TRIGGER_INPUT);
+      expect(unwired.some((e) => e.type === 'toolCallStarted')).toBe(false);
+      expect(unwired.find((e) => e.type === 'message')).toMatchObject({
+        content: { text: `echo: ${TRIGGER_INPUT.prompt}` },
+      });
+    });
+
+    it('the delegate marker still calls only the delegate hook', async () => {
+      const onTriggerPropose = vi.fn(async () => OUTCOME);
+      const onDelegate = vi.fn(
+        async (): Promise<FakeDelegateOutcome> => ({
+          taskId: 't1',
+          workerRunId: 'w1',
+          status: 'completed',
+        }),
+      );
+      await run(
+        { onTriggerPropose, onDelegate },
+        { ...INPUT, prompt: `${FAKE_DELEGATE_MARKER} 委派` },
+      );
+      expect(onDelegate).toHaveBeenCalledTimes(1);
+      expect(onTriggerPropose).not.toHaveBeenCalled();
+    });
+
+    it('a rejection ends the Turn failed, naming propose_trigger', async () => {
+      const onTriggerPropose = vi.fn(async (): Promise<FakeProposeOutcome> => {
+        throw new Error('scheduled tasks are turned off');
+      });
+      const events = await run({ onTriggerPropose }, TRIGGER_INPUT);
+      expect(events.find((e) => e.type === 'toolCallEnded')).toMatchObject({ isError: true });
+      expect(events.find((e) => e.type === 'message')).toMatchObject({
+        content: { text: 'propose_trigger failed: scheduled tasks are turned off' },
+      });
+      expect(events.find((e) => e.type === 'turnEnded')).toMatchObject({ status: 'failed' });
     });
   });
 });

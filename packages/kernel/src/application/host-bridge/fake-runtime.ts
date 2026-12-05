@@ -46,13 +46,28 @@ export const FAKE_ADMIN_PROPOSE_MARKER = '__nexttime_fake_admin_propose__';
  */
 export const FAKE_ADMIN_PROPOSE_PACK_MARKER = '__nexttime_fake_admin_pack__';
 
-/** What `onAdminPropose` resolves with: the proposal as the admin agent reads it back, reduced to
- *  what the scripted reply names. */
-export interface FakeAdminProposeOutcome {
+/**
+ * C-006 TR3c (CI only): a prompt containing this exact substring, in an **entry** Turn and when
+ * `FakeAgentRuntimeOptions.onTriggerPropose` is wired, makes `run()` call that hook instead of
+ * echoing — a scripted "the entry agent called propose_trigger" Turn. The same guard as the other
+ * markers: only this fake runtime reads it, an admin agent Turn carrying it is echoed, and the real
+ * runtime has no code that looks for it. Not a substring of another marker, nor another of it.
+ * Exported so the composition root (`packages/kernel/src/fake-trigger-propose.ts`, CI-only) and the
+ * e2e journey share the literal.
+ */
+export const FAKE_TRIGGER_PROPOSE_MARKER = '__nexttime_fake_trigger_propose__';
+
+/** What a scripted proposal hook resolves with: what it proposed, as the agent reads it back,
+ *  reduced to what the scripted reply names — for `onTriggerPropose`, the Trigger's id, its
+ *  proposed name and the proposal's status. */
+export interface FakeProposeOutcome {
   readonly proposalId: string;
   readonly title: string;
   readonly status: string;
 }
+
+/** `onAdminPropose`'s and `onAdminProposePack`'s outcome (the name they were written under). */
+export type FakeAdminProposeOutcome = FakeProposeOutcome;
 
 /** What `onDelegate` resolves with — structurally the shape of `application/task`'s own
  *  `InvokeWorkerResult` (`status` widened to plain `string`, `result`/`failureReason` kept
@@ -113,6 +128,15 @@ export interface FakeAgentRuntimeOptions {
    * `packages/kernel/src/fake-admin-propose.ts` under the same gate.
    */
   readonly onAdminProposePack?: (input: StartTurnInput) => Promise<FakeAdminProposeOutcome>;
+  /**
+   * C-006 TR3c: when set, an entry Turn whose prompt contains {@link FAKE_TRIGGER_PROPOSE_MARKER}
+   * calls this instead of echoing — a scripted "the entry agent called propose_trigger" Turn, with
+   * the same `toolCallStarted`/`toolCallEnded` pair, one assistant `message` and one `turnEnded` as
+   * `onAdminPropose`. Only an entry Turn reaches it. Wired only by
+   * `packages/kernel/src/fake-trigger-propose.ts` (CI-only glue) under the same
+   * `FAKE_INVOKE_WORKER=1` gate.
+   */
+  readonly onTriggerPropose?: (input: StartTurnInput) => Promise<FakeProposeOutcome>;
 }
 
 const DEFAULT_CHUNK_SIZE = 8;
@@ -139,6 +163,7 @@ export class FakeAgentRuntime implements AgentRuntime {
   private readonly onDelegate?: (input: StartTurnInput) => Promise<FakeDelegateOutcome>;
   private readonly onAdminPropose?: (input: StartTurnInput) => Promise<FakeAdminProposeOutcome>;
   private readonly onAdminProposePack?: (input: StartTurnInput) => Promise<FakeAdminProposeOutcome>;
+  private readonly onTriggerPropose?: (input: StartTurnInput) => Promise<FakeProposeOutcome>;
   /** turnId -> stop requested. Checked between emitted chunks so a `stopTurn` mid-stream ends the
    *  Turn with `status: 'interrupted'` instead of running to completion. */
   private readonly stopRequested = new Set<string>();
@@ -156,6 +181,7 @@ export class FakeAgentRuntime implements AgentRuntime {
     this.onDelegate = options.onDelegate;
     this.onAdminPropose = options.onAdminPropose;
     this.onAdminProposePack = options.onAdminProposePack;
+    this.onTriggerPropose = options.onTriggerPropose;
   }
 
   async startTurn(input: StartTurnInput): Promise<void> {
@@ -194,17 +220,20 @@ export class FakeAgentRuntime implements AgentRuntime {
     this.runningTurnIds.add(input.turnId);
 
     // Each scripted path belongs to one kind of agent: an admin agent never calls invoke_worker
-    // (it is outside its ceiling), and only an admin agent proposes an admin proposal. A marker in
-    // the other kind's Turn is just text, echoed.
+    // or propose_trigger (they are outside its ceiling), and only an admin agent proposes an admin
+    // proposal. A marker in the other kind's Turn is just text, echoed.
     if (input.agentKind === 'admin_agent') {
       if (this.onAdminPropose && input.prompt.includes(FAKE_ADMIN_PROPOSE_MARKER)) {
-        await this.runAdminPropose(input, this.onAdminPropose, 'propose_admin_proposal');
+        await this.runPropose(input, this.onAdminPropose, 'propose_admin_proposal');
         return;
       }
       if (this.onAdminProposePack && input.prompt.includes(FAKE_ADMIN_PROPOSE_PACK_MARKER)) {
-        await this.runAdminPropose(input, this.onAdminProposePack, 'propose_pack_install');
+        await this.runPropose(input, this.onAdminProposePack, 'propose_pack_install');
         return;
       }
+    } else if (this.onTriggerPropose && input.prompt.includes(FAKE_TRIGGER_PROPOSE_MARKER)) {
+      await this.runPropose(input, this.onTriggerPropose, 'propose_trigger');
+      return;
     } else if (this.onDelegate && input.prompt.includes(FAKE_DELEGATE_MARKER)) {
       await this.runDelegate(input, this.onDelegate);
       return;
@@ -284,15 +313,16 @@ export class FakeAgentRuntime implements AgentRuntime {
     await this.endTurn(input, this.shouldFail(input) ? 'failed' : 'completed');
   }
   /** S11 AA4d: the scripted "call propose_admin_proposal" path `run()` dispatches an admin agent
-   *  Turn to on a marker match (S11 AA5g: and "call propose_pack_install", `tool` naming which). `onAdminPropose` rejecting (no target chosen, the switch off, a
-   *  refusal of the proposal itself) ends the Turn `failed` with the error's message, as
-   *  {@link runDelegate} does. */
-  private async runAdminPropose(
+   *  Turn to on a marker match (S11 AA5g: and "call propose_pack_install"; C-006 TR3c: an entry
+   *  Turn's "call propose_trigger" — `tool` naming which). The hook rejecting (no target chosen,
+   *  the switch off, a refusal of the proposal itself) ends the Turn `failed` with the error's
+   *  message, as {@link runDelegate} does. */
+  private async runPropose(
     input: StartTurnInput,
-    onAdminPropose: (input: StartTurnInput) => Promise<FakeAdminProposeOutcome>,
-    tool: 'propose_admin_proposal' | 'propose_pack_install',
+    onPropose: (input: StartTurnInput) => Promise<FakeProposeOutcome>,
+    tool: 'propose_admin_proposal' | 'propose_pack_install' | 'propose_trigger',
   ): Promise<void> {
-    const toolCallId = `fake-admin-propose-${input.turnId}`;
+    const toolCallId = `fake-${tool === 'propose_trigger' ? 'trigger' : 'admin'}-propose-${input.turnId}`;
     await this.emit(input, {
       type: 'toolCallStarted',
       toolCallId,
@@ -300,9 +330,9 @@ export class FakeAgentRuntime implements AgentRuntime {
       args: {},
     });
 
-    let outcome: FakeAdminProposeOutcome;
+    let outcome: FakeProposeOutcome;
     try {
-      outcome = await onAdminPropose(input);
+      outcome = await onPropose(input);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       await this.emit(input, {

@@ -12,6 +12,8 @@ import {
   GOAL_ID,
   OWNER,
   TRIGGER_ID,
+  pendingChangeDetail,
+  proposedTriggerDetail,
   triggerDetail,
   triggerRun,
   workspaceAs,
@@ -381,5 +383,93 @@ describe('TriggerDetailPage: a scheduled task that hands over a sentence (S11 TR
     const [run] = await screen.findAllByTestId('trigger-run');
     expect(run?.textContent).toContain('它钉住的只读 Worker 已不可用');
     expect(run?.textContent).not.toContain('流程版本');
+  });
+});
+
+describe('TriggerDetailPage: a proposal its entry agent made (S11 TR3c)', () => {
+  const preview = () => ({
+    nextRunsAt: ['2027-01-01T03:00:00.000Z'],
+    minIntervalMinutes: 15,
+    promptBudget: { maxTokens: 100000, maxSteps: 10, maxRevisions: 0, maxWallClockSeconds: 3600 },
+  });
+
+  it('a new one leads with its next times and deadline; its person confirms it, naming revision 1', async () => {
+    let detail = proposedTriggerDetail();
+    const http = scriptedHttp(
+      handlers(asCreator, () => detail, {
+        preview_trigger_schedule: preview,
+        confirm_trigger: () => {
+          detail = proposedTriggerDetail({ status: 'active', revision: 1, pendingRevision: null });
+          return detail;
+        },
+      }),
+    );
+    renderPage(http);
+
+    const panel = await screen.findByTestId('trigger-proposal');
+    expect(within(panel).getByTestId('trigger-proposal-intro').textContent).toContain(
+      '下面的「概览」就是它提议的内容',
+    );
+    // Its definition is the overview's; the panel holds what the overview does not.
+    expect(within(panel).queryByTestId('trigger-proposal-summary-schedule')).toBeNull();
+    await waitFor(() =>
+      expect(within(panel).getByTestId('trigger-proposal-summary-next').textContent).toContain(
+        '2027-01-01 03:00',
+      ),
+    );
+    expect(within(panel).getByTestId('trigger-proposal-summary-expires')).toBeTruthy();
+    expect(screen.getByTestId('trigger-revision-expires')).toBeTruthy();
+    // Nothing else may be done to it while it waits: no run, pause, edit or delete.
+    expect(screen.queryByTestId('trigger-operations')).toBeNull();
+
+    fireEvent.click(within(panel).getByTestId('trigger-proposal-confirm'));
+    const confirm = await screen.findByTestId('trigger-proposal-confirm-confirm');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    await waitFor(() =>
+      expect(screen.getByTestId('trigger-op-done').textContent).toBe('定时任务已确认，开始生效'),
+    );
+    expect(http.calls.find((call) => call.name === 'confirm_trigger')?.params).toEqual({
+      triggerId: TRIGGER_ID,
+      revision: 1,
+    });
+    await waitFor(() => expect(screen.queryByTestId('trigger-proposal')).toBeNull());
+  });
+
+  it('a change shows only what it changes, beside what is in force; a workspace owner sees it wait for its creator', async () => {
+    const creator = scriptedHttp(
+      handlers(asCreator, pendingChangeDetail, { preview_trigger_schedule: preview }),
+    );
+    renderPage(creator);
+    const panel = await screen.findByTestId('trigger-proposal');
+    expect(
+      within(panel).getByTestId('trigger-proposal-summary-schedule-now').textContent,
+    ).toContain('每天 09:00');
+    expect(within(panel).getByTestId('trigger-proposal-summary-budget')).toBeTruthy();
+    expect(within(panel).queryByTestId('trigger-proposal-summary-action')).toBeNull();
+    expect(within(panel).queryByTestId('trigger-proposal-summary-name')).toBeNull();
+    expect(within(panel).getByTestId('trigger-proposal-actions')).toBeTruthy();
+    // The revision in force keeps its own operations meanwhile.
+    expect(screen.getByTestId('trigger-op-pause')).toBeTruthy();
+    cleanup();
+
+    const owner = scriptedHttp(
+      handlers(asOwner, pendingChangeDetail, { preview_trigger_schedule: preview }),
+    );
+    renderPage(owner);
+    const seen = await screen.findByTestId('trigger-proposal');
+    expect(within(seen).getByTestId('trigger-proposal-intro').textContent).toContain(
+      '它等创建人确认',
+    );
+    expect(within(seen).queryByTestId('trigger-proposal-actions')).toBeNull();
+  });
+
+  it('删除 says the proposal waiting beside it lapses with it', async () => {
+    const http = scriptedHttp(
+      handlers(asCreator, pendingChangeDetail, { preview_trigger_schedule: preview }),
+    );
+    renderPage(http);
+    fireEvent.click(await screen.findByTestId('trigger-op-delete'));
+    const confirm = await screen.findByTestId('trigger-op-delete-confirm');
+    expect(confirm.textContent).toContain('还在等确认的第 2 版随之作废');
   });
 });

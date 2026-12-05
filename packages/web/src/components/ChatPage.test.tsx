@@ -6,6 +6,11 @@ import { PermissionsProvider } from '../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { HttpError } from '../lib/http-client.js';
 import {
+  CREATOR,
+  TRIGGER_ID,
+  proposedTriggerDetail,
+} from '../lib/trigger-fixtures.test-helpers.js';
+import {
   type ChatMessage,
   type ChatSubscriptionHandlers,
   RpcError,
@@ -75,6 +80,8 @@ function fakeClient(
     onActionUpdated: vi.fn(() => () => undefined),
     onActionPending: vi.fn(() => () => undefined),
     onTaskUpdated: vi.fn(() => () => undefined),
+    onTriggerUpdated: vi.fn(() => () => undefined),
+    onResynced: vi.fn(() => () => undefined),
     getStatus: () => 'connected',
     onStatusChange: () => () => undefined,
   } as unknown as WsClient;
@@ -1642,6 +1649,62 @@ describe('live output paused by the stream scrubber (#520, legacy 162)', () => {
       fake.stream('turn-1', { streamKind: 'textDelta', delta: 'the password: [redacted] ' }),
     );
     expect(screen.queryByTestId('chat-stream-paused')).toBeNull();
+  });
+});
+
+describe('ChatPage scheduled task proposal (S11 TR3c)', () => {
+  it('a system.trigger_proposal message is a card read from get_trigger, followed live, decided by its person', async () => {
+    const fake = fakeClient();
+    const http = scriptedHttp({
+      get_workspace: () => ({ name: 'ws', caller: { id: CREATOR, role: 'member' } }),
+      list_chat_turns: () => ({ items: [] }),
+      get_trigger: () => proposedTriggerDetail(),
+      preview_trigger_schedule: () => ({
+        nextRunsAt: ['2027-01-01T03:00:00.000Z'],
+        minIntervalMinutes: 15,
+        promptBudget: {
+          maxTokens: 100000,
+          maxSteps: 10,
+          maxRevisions: 0,
+          maxWallClockSeconds: 3600,
+        },
+      }),
+      resolve_refs: () => ({ items: [] }),
+    });
+    renderChat(fake.client, http);
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver({
+        id: 'm1',
+        role: 'system',
+        text: 'The entry agent proposed a scheduled task for you to confirm.',
+        createdAt: '2026-12-04T00:00:00.000Z',
+        sequence: 1,
+        kind: 'system.trigger_proposal',
+        content: {
+          kind: 'system.trigger_proposal',
+          text: 'The entry agent proposed a scheduled task for you to confirm.',
+          triggerId: TRIGGER_ID,
+          revision: 1,
+          status: 'proposed',
+        },
+      });
+      fake.caughtUp();
+    });
+
+    const card = await screen.findByTestId('trigger-proposal-card');
+    await waitFor(() =>
+      expect(within(card).getByTestId('trigger-proposal-name').textContent).toBe(
+        'CI scheduled task',
+      ),
+    );
+    // The kernel's English line is not shown in its place.
+    expect(
+      screen.queryByText('The entry agent proposed a scheduled task for you to confirm.'),
+    ).toBeNull();
+    expect(within(card).getByTestId('trigger-proposal-card-confirm')).toBeTruthy();
+    // It follows the Trigger on the chat's own socket.
+    expect(fake.client.onTriggerUpdated).toHaveBeenCalled();
   });
 });
 

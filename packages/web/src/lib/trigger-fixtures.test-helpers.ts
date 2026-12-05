@@ -115,3 +115,74 @@ export function procedureRow(overrides: Partial<ProcedureSummaryWire> = {}): Pro
     ...overrides,
   };
 }
+
+export const WORKER_ID = '00000000-0000-4000-8000-0000000000b1';
+
+/** C-006 TR3c: a new Trigger an entry agent proposed for `CREATOR` — `proposed`, no revision in
+ *  force, revision 1 waiting, a sentence for the read-only Worker. */
+export function proposedTriggerDetail(overrides: Partial<TriggerWire> = {}): TriggerDetailWire {
+  const current = trigger({
+    status: 'proposed',
+    revision: null,
+    pendingRevision: 1,
+    name: 'CI scheduled task',
+    schedule: { kind: 'cron', expression: '0 3 1 1 *', timezone: 'UTC' },
+    action: {
+      kind: 'prompt',
+      text: '看一下各主机的磁盘使用',
+      workerDefinitionId: WORKER_ID,
+      workerVersion: 1,
+    },
+    chatId: null,
+    nextRunAt: null,
+    ...overrides,
+  });
+  return {
+    ...current,
+    revisions: [
+      {
+        revision: 1,
+        status: 'proposed',
+        name: current.name,
+        schedule: current.schedule,
+        action: current.action,
+        readOnly: current.readOnly,
+        budget: current.budget,
+        pauseAfterFailures: current.pauseAfterFailures,
+        author: 'entry_agent',
+        createdAt: current.createdAt,
+        expiresAt: '2026-12-11T00:00:00.000Z',
+        decidedAt: null,
+      },
+    ],
+  };
+}
+
+/** C-006 TR3c: `triggerDetail()` (revision 1 in force) with revision 2 an entry agent proposed —
+ *  the same but for its schedule and budget — waiting beside it. */
+export function pendingChangeDetail(overrides: Partial<TriggerWire> = {}): TriggerDetailWire {
+  const base = triggerDetail({ pendingRevision: 2, ...overrides });
+  const inForce = base.revisions[0];
+  if (inForce === undefined) throw new Error('triggerDetail has a revision');
+  return {
+    ...base,
+    revisions: [
+      inForce,
+      {
+        ...inForce,
+        revision: 2,
+        status: 'proposed',
+        schedule: { kind: 'cron', expression: '30 8 * * *', timezone: 'Asia/Shanghai' },
+        // The same action with its keys in another order: not a change.
+        action: Object.fromEntries(
+          Object.entries(inForce.action).reverse(),
+        ) as typeof inForce.action,
+        budget: { ...inForce.budget, maxTokens: 50000 },
+        author: 'entry_agent',
+        createdAt: '2026-12-04T12:00:00.000Z',
+        expiresAt: '2026-12-11T12:00:00.000Z',
+        decidedAt: null,
+      },
+    ],
+  };
+}

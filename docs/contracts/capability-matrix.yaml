@@ -141,8 +141,9 @@ capabilities:
     e2e: "waived: 657"
     repeat: idempotent  # also once the advance completed the run on that confirmation (legacy 682)
   confirm_trigger:
-    console: "none: 待前端适配 C-006（确认或拒绝入口智能体替人提议的定时任务，TR3c 第二段的控制台接上）"
+    console: required
     agents: []
+    e2e: observed
     repeat: idempotent  # 已确认的再发不改
   connect_gatekeeper:
     console: "none: 待说明（2026-11-06 盘点）"
@@ -863,8 +864,9 @@ capabilities:
     e2e: "waived: 657"
     repeat: "conflict: admin_proposal_segment_not_open"  # rejected by the first call, so the same call again finds it decided (409)
   reject_trigger:
-    console: "none: 待前端适配 C-006（确认或拒绝入口智能体替人提议的定时任务，TR3c 第二段的控制台接上）"
+    console: required
     agents: []
+    e2e: observed
     repeat: idempotent  # 已拒绝的再发不改
   release_eval_seal_hold:
     console: required

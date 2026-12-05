@@ -1,15 +1,21 @@
-import type {
-  TriggerActionWire,
-  TriggerPauseReason,
-  TriggerRunCause,
-  TriggerRunFailure,
-  TriggerRunSkipReason,
-  TriggerSchedule,
-  TriggerWire,
+import {
+  type GoalBudget,
+  TRIGGER_REVISION_STATUS_VALUES,
+  type TriggerActionWire,
+  type TriggerDetailWire,
+  type TriggerPauseReason,
+  type TriggerRevisionStatus,
+  type TriggerRevisionWire,
+  type TriggerRunCause,
+  type TriggerRunFailure,
+  type TriggerRunSkipReason,
+  type TriggerSchedule,
+  type TriggerWire,
 } from '@nexttime/shared';
 import type { ErrorOverrides } from './errors.js';
 import { formatDateTime } from './format.js';
 import type { Translate } from './i18n.js';
+import type { ChatMessage } from './ws-client.js';
 
 /**
  * lib/triggers (S11 TR2b, C-006): a scheduled task (Trigger) in the reader's words — why it is
@@ -383,6 +389,25 @@ export function actionText(action: TriggerActionWire, t: Translate): string {
   );
 }
 
+/** What each run may spend, in a line. */
+export function budgetText(budget: GoalBudget, t: Translate): string {
+  const minutes = Math.round(budget.maxWallClockSeconds / 60);
+  return t(
+    `${budget.maxTokens.toLocaleString()} token · ${budget.maxSteps} 次步骤尝试 · ${budget.maxRevisions} 次计划修订 · ${minutes} 分钟`,
+    `${budget.maxTokens.toLocaleString()} tokens · ${budget.maxSteps} step attempts · ${budget.maxRevisions} plan revisions · ${minutes} minutes`,
+  );
+}
+
+/** Whether its runs may only read and report, in a line. */
+export function readOnlyText(readOnly: boolean, t: Translate): string {
+  return readOnly
+    ? t(
+        '是：每次的步骤只能读取和汇报，执行类请求直接拒绝',
+        'Yes: each run’s steps may only read and report; an execute request is refused',
+      )
+    : t('否：执行类请求照常走审批', 'No: an execute request goes through approval as usual');
+}
+
 /** What kind of thing it does, as a tag: 流程 or 一段话. */
 export function actionKindLabel(kind: TriggerActionWire['kind'], t: Translate): string {
   return kind === 'procedure' ? t('流程', 'Procedure') : t('一段话', 'Sentence');
@@ -597,4 +622,128 @@ export function scheduleProblemText(problem: string, t: Translate): string {
 /** Where a problem belongs in the form: the schedule, or the rest (parameters, budget, name). */
 export function isScheduleProblem(problem: string): boolean {
   return /^schedule(?:[.:])/.test(problem);
+}
+
+// -------------------------------------------------------------------------------------------
+// An entry agent's proposal (C-006 TR3c)
+// -------------------------------------------------------------------------------------------
+
+/** What a `system.trigger_proposal` message names: the Trigger and the revision proposed in it. */
+export interface TriggerProposalRef {
+  readonly triggerId: string;
+  readonly revision: number;
+  /** The revision's status when the message was written; `null` for one this console cannot read.
+   *  The card reads the Trigger for what it is now. */
+  readonly status: TriggerRevisionStatus | null;
+}
+
+/** The proposal a chat message carries, or `undefined` for any other message. */
+export function triggerProposalFromMessage(message: ChatMessage): TriggerProposalRef | undefined {
+  const content = message.content;
+  if (!content || content.kind !== 'system.trigger_proposal') return undefined;
+  const { triggerId, revision, status } = content;
+  if (typeof triggerId !== 'string' || typeof revision !== 'number') return undefined;
+  return {
+    triggerId,
+    revision,
+    status:
+      typeof status === 'string' &&
+      (TRIGGER_REVISION_STATUS_VALUES as readonly string[]).includes(status)
+        ? (status as TriggerRevisionStatus)
+        : null,
+  };
+}
+
+/** The revision a proposal is about, as `get_trigger` lists it. */
+export function proposalRevision(
+  trigger: TriggerDetailWire,
+  revision: number,
+): TriggerRevisionWire | undefined {
+  return trigger.revisions.find((row) => row.revision === revision);
+}
+
+/** The revision in force a proposed change would replace — `undefined` for a new proposal. */
+export function revisionInForce(trigger: TriggerDetailWire): TriggerRevisionWire | undefined {
+  return trigger.revision === null ? undefined : proposalRevision(trigger, trigger.revision);
+}
+
+/** Whether `proposal` is the one waiting now: proposed, and the Trigger's pending revision. */
+export function proposalWaiting(trigger: TriggerWire, proposal: TriggerRevisionWire): boolean {
+  return proposal.status === 'proposed' && trigger.pendingRevision === proposal.revision;
+}
+
+/** Whether the reader may confirm or reject `proposal` now: it is waiting, and they are the person
+ *  it was made for (I-T1: the creator alone; a workspace owner cannot decide it for them). */
+export function mayDecideProposal(
+  trigger: TriggerWire,
+  proposal: TriggerRevisionWire,
+  viewerId: string | null,
+): boolean {
+  return viewerId !== null && viewerId === trigger.createdBy && proposalWaiting(trigger, proposal);
+}
+
+/** What a revision holds that a proposal may change, each as the person reads it. */
+export type ProposalField =
+  | 'name'
+  | 'action'
+  | 'schedule'
+  | 'readOnly'
+  | 'budget'
+  | 'pauseAfterFailures';
+
+const PROPOSAL_FIELDS: readonly ProposalField[] = [
+  'name',
+  'action',
+  'schedule',
+  'readOnly',
+  'budget',
+  'pauseAfterFailures',
+];
+
+/** The same JSON value, whatever order its keys were written in. */
+function sameValue(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (typeof left !== 'object' || typeof right !== 'object' || left === null || right === null) {
+    return false;
+  }
+  if (Array.isArray(left) !== Array.isArray(right)) return false;
+  const leftKeys = Object.keys(left).filter(
+    (key) => (left as Record<string, unknown>)[key] !== undefined,
+  );
+  const rightKeys = Object.keys(right).filter(
+    (key) => (right as Record<string, unknown>)[key] !== undefined,
+  );
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every((key) =>
+    sameValue((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]),
+  );
+}
+
+/** The fields `proposal` changes from `inForce`; every field for a new proposal (no `inForce`). */
+export function proposalChanges(
+  proposal: TriggerRevisionWire,
+  inForce: TriggerRevisionWire | undefined,
+): ReadonlySet<ProposalField> {
+  if (inForce === undefined) return new Set(PROPOSAL_FIELDS);
+  return new Set(PROPOSAL_FIELDS.filter((field) => !sameValue(proposal[field], inForce[field])));
+}
+
+/** A proposal's revision status, when it has been decided, in a sentence. */
+export function proposalDecidedText(proposal: TriggerRevisionWire, t: Translate): string | null {
+  const when = proposal.decidedAt !== null ? formatDateTime(proposal.decidedAt) : null;
+  const at = (zh: string, en: string) =>
+    when !== null ? t(`${zh}（${when}）`, `${en} (${when})`) : t(zh, en);
+  switch (proposal.status) {
+    case 'confirmed':
+      return at('创建人已确认，这一版生效了', 'Its person confirmed it; this revision took effect');
+    case 'rejected':
+      return at('创建人拒绝了这份提议，什么也没改', 'Its person turned it down; nothing changed');
+    case 'expired':
+      return at(
+        '这份提议作废了：过了期限没有确认，或创建人先改了、删了这个定时任务',
+        'This proposal lapsed: it was not confirmed in time, or its person changed or deleted the scheduled task first',
+      );
+    default:
+      return null;
+  }
 }
