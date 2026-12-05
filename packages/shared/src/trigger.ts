@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GoalBudgetSchema } from './goal-plan.js';
+import { type GoalBudget, GoalBudgetSchema } from './goal-plan.js';
 import { GoalFromProcedureSchema } from './procedure.js';
 
 /**
@@ -37,6 +37,21 @@ export const TRIGGER_MIN_INTERVAL_DEFAULT_MINUTES = 15;
 export const TRIGGER_MIN_INTERVAL_FLOOR_MINUTES = 1;
 export const TRIGGER_ACTIVE_LIMIT_DEFAULT = 5;
 export const TRIGGER_ACTIVE_LIMIT_CEILING = 100;
+
+/**
+ * A `prompt` Trigger's budget for each run (§5.4 "预算不用人填", TR3b): the platform's
+ * `triggerPromptBudget` (`PlatformSettingsWire`), this unless an administrator sets another. It is
+ * both what a `prompt` Trigger gets when it names none and the most it may name — field by field —
+ * so a person can lower it, never raise it. One step's attempts (`maxSteps` counts attempts, so a
+ * step that fails is tried again within it), no revisions (a `prompt` run's plan is the platform's
+ * one step, never revised), half an hour.
+ */
+export const TRIGGER_PROMPT_BUDGET_DEFAULT: GoalBudget = {
+  maxTokens: 200_000,
+  maxSteps: 3,
+  maxRevisions: 0,
+  maxWallClockSeconds: 1800,
+};
 
 /** `preview_trigger_schedule`: how many next times it computes (default 5, at most 20). */
 export const TRIGGER_PREVIEW_DEFAULT_COUNT = 5;

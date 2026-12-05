@@ -415,6 +415,20 @@ export function isExecuteClassCapability(name: string): boolean {
 }
 
 /**
+ * C-006 (I-T3; legacy 1032): what a read-only run's step may hold — a scheduled task's run with
+ * `readOnly`, a `prompt` one always — the one place that says so (`task/step-attempt.ts`'s
+ * `resolveStepAuthority` applies it to what the step declares and to the Handle it gets). Nothing
+ * execute-class ({@link isExecuteClassCapability}) and no proposal (`propose_*`): an unattended
+ * run only looks and reports, so nothing it does waits on a person's decision later — an action
+ * would queue for approval, a proposal (a Skill, a Procedure, a Fact) for review. Graph reads,
+ * observing a gate's systems, and the Worker's infrastructure (reading its own Task, reporting its
+ * result and its tool calls) stay.
+ */
+export function isReadOnlyRunCapability(name: string): boolean {
+  return !isExecuteClassCapability(name) && !name.startsWith('propose_');
+}
+
+/**
  * A WorkerDefinition's resource scoping, as far as this module needs it. No `WorkerDefinition`
  * type exists yet (design doc §9.2's `worker_definitions` table and its TS projection land in
  * S2.6) — this is deliberately the minimal local shape `entryScope` needs today (assumption, see

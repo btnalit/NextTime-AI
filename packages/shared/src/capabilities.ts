@@ -4006,11 +4006,13 @@ const platformCapabilities = [
           .min(1)
           .max(TRIGGER_ACTIVE_LIMIT_CEILING)
           .optional(),
+        // TR3b: a prompt Trigger's budget for each run — its default and its ceiling.
+        triggerPromptBudget: GoalBudgetSchema.optional(),
       })
       .strict(),
     resultSchema: wire.PlatformSettingsWireSchema,
     description:
-      'Partial update of the platform settings — omitted fields are left unchanged. Every write is audited and bumps `version`; the previous row is kept for rollback. `defaultEntryModel` is not settable here — use `set_platform_default_model`. triggersEnabled turns scheduled tasks on or off for the whole platform (off unless turned on): while off, no Trigger is made active and none fires. A lower triggerMinIntervalMinutes or triggerActiveLimitPerPerson applies to the next Trigger made active or changed, not to those already active.',
+      "Partial update of the platform settings — omitted fields are left unchanged. Every write is audited and bumps `version`; the previous row is kept for rollback. `defaultEntryModel` is not settable here — use `set_platform_default_model`. triggersEnabled turns scheduled tasks on or off for the whole platform (off unless turned on): while off, no Trigger is made active and none fires. A lower triggerMinIntervalMinutes or triggerActiveLimitPerPerson applies to the next Trigger made active or changed, not to those already active. triggerPromptBudget is a prompt Trigger's budget for each run: what one gets when it names none, and the most it may name, field by field (a person may lower it, never raise it); a lower one applies to the next prompt Trigger made active or changed — the runs of those already active keep theirs.",
   },
   {
     name: 'set_platform_default_model',
@@ -6187,7 +6189,7 @@ const notificationCapabilities = [
 // that person confirms it.
 //
 // Contract first (docs/console/handoff.md §6.8): until each capability's handler lands (TR2, TR3,
-// TR3b, TR3c) the kernel answers it 501 — `application/gateway/contract-only.ts` names each and the
+// TR3c; a prompt action, TR3b) the kernel answers it 501 — `application/gateway/contract-only.ts` names each and the
 // task it waits on. Each row's description is the contract the implementation is held to.
 // -----------------------------------------------------------------------------------------------
 
@@ -6196,7 +6198,7 @@ const TRIGGER_REFUSALS =
   ' Who cannot read the Trigger gets 404 not_found (like get_trigger); who can but may not do this, 403 forbidden.';
 const TRIGGER_DEFINITION_RULES = `What it does is action: procedure (a published Procedure — its latest published version unless version names one, which the Trigger pins — and the parameters its parameters schema asks for, checked as propose_goal's fromProcedure checks them: 400 invalid_params with details.problems) or prompt (text, at most ${TRIGGER_PROMPT_MAX_CHARS} characters, handed each time to the workspace's read-only Worker as a one-step goal that can only read and report). When is schedule: cron (a five-field expression and an IANA timezone, with an optional endsAt) or once (at, in a timezone); a schedule that fires more often than the platform's shortest interval (minIntervalMinutes, 15 unless configured) or that the kernel cannot read is 400 invalid_params with details.problems — preview_trigger_schedule says the next times first. readOnly: each run's steps may only observe and an execute request is refused, never queued for approval; a prompt Trigger is always read-only. budget: each run's goal budget — required for procedure; for prompt the platform's default when absent, and never above its ceiling. pauseAfterFailures (1 to ${TRIGGER_PAUSE_AFTER_FAILURES_MAX}, default ${TRIGGER_PAUSE_AFTER_FAILURES_DEFAULT}): failures in a row — a run that could not start, or whose goal failed — before the platform pauses it, counted under the revision in force: a change starts the count again, resuming does not. The name, the parameters and the text must not carry credentials (400 credentials_in_text with details.field: a run authenticates through the gates, never with a value stored here).`;
 const TRIGGER_ACTIVATION_REFUSALS =
-  '409 active_trigger_limit when the person already has as many active Triggers as the platform allows each person (5 unless configured; details.limit, details.active); 409 daily_cost_cap_unset while the workspace has no daily cost cap (I-T8: a workspace owner sets one first); 409 no_read_only_worker for a prompt Trigger when the workspace has no published read-only Worker to carry it (a workspace owner installs and binds one); 409 triggers_disabled while the platform has scheduled tasks turned off.';
+  '409 active_trigger_limit when the person already has as many active Triggers as the platform allows each person (5 unless configured; details.limit, details.active); 409 daily_cost_cap_unset while the workspace has no daily cost cap (I-T8: a workspace owner sets one first); 409 no_read_only_worker for a prompt Trigger when the workspace has no published read-only Worker to carry it that you may use (a Worker that declares no execute-class capability and your agent profile does not exclude; a workspace owner installs one first — the ops-base pack brings one); 409 triggers_disabled while the platform has scheduled tasks turned off.';
 
 const triggerCapabilities = [
   {
@@ -6257,7 +6259,7 @@ const triggerCapabilities = [
       })
       .strict(),
     resultSchema: wire.TriggerSchedulePreviewWireSchema,
-    description: `Compute the next times a schedule fires (count, default ${TRIGGER_PREVIEW_DEFAULT_COUNT}, at most ${TRIGGER_PREVIEW_MAX_COUNT}), as ISO 8601 UTC instants — fewer when a once or endsAt schedule has fewer left — and the platform's shortest allowed interval. The kernel is the one that reads cron expressions and time zones: a time a daylight-saving change skips moves to the next valid time, one that occurs twice counts once. A schedule it cannot read, or that fires more often than the shortest interval, is 400 invalid_params with details.problems — what create_trigger would refuse. Writes nothing.`,
+    description: `Compute the next times a schedule fires (count, default ${TRIGGER_PREVIEW_DEFAULT_COUNT}, at most ${TRIGGER_PREVIEW_MAX_COUNT}), as ISO 8601 UTC instants — fewer when a once or endsAt schedule has fewer left — and the platform's shortest allowed interval, and a prompt Trigger's budget for each run (promptBudget: the platform's default when one names none, and the most one may name, field by field). The kernel is the one that reads cron expressions and time zones: a time a daylight-saving change skips moves to the next valid time, one that occurs twice counts once. A schedule it cannot read, or that fires more often than the shortest interval, is 400 invalid_params with details.problems — what create_trigger would refuse. Writes nothing.`,
   },
   {
     name: 'create_trigger',
@@ -6313,7 +6315,7 @@ const triggerCapabilities = [
     actsForPerson: true,
     paramsSchema: z.object({ triggerId }).strict(),
     resultSchema: wire.TriggerWireSchema,
-    description: `Resume a paused scheduled task (Trigger) — its creator alone, whatever paused it (the platform never resumes one), and not while a workspace owner holds it (409 illegal_transition until release_trigger_hold): it is active again from its next scheduled time; the times it missed while paused do not run. It is checked as if it were made now — your role for its action, the pinned version still published (a deprecated one: revise it first) — ${TRIGGER_ACTIVATION_REFUSALS} Already active: changes nothing. 409 illegal_transition on one that is proposed, ended, deleted or discarded.${TRIGGER_REFUSALS}`,
+    description: `Resume a paused scheduled task (Trigger) — its creator alone, whatever paused it (the platform never resumes one), and not while a workspace owner holds it (409 illegal_transition until release_trigger_hold): it is active again from its next scheduled time; the times it missed while paused do not run. It is checked as if it were made now — your role for its action, the pinned version still published (a deprecated one: revise it first); for a prompt one, the read-only Worker it pinned still one you may use and its budget within the platform's ceiling (400 invalid_params: revise it, which pins the current Worker) — ${TRIGGER_ACTIVATION_REFUSALS} Already active: changes nothing. 409 illegal_transition on one that is proposed, ended, deleted or discarded.${TRIGGER_REFUSALS}`,
   },
   {
     name: 'release_trigger_hold',

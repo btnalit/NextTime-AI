@@ -7,6 +7,7 @@ import {
   type PrincipalKind,
   type ProcedureStep,
   type Role,
+  TRIGGER_PROMPT_BUDGET_DEFAULT,
   type TriggerRunWire,
   TriggerRunWireSchema,
   type TriggerWire,
@@ -22,8 +23,13 @@ import type {
   TaskSupervisorClientPort,
   TaskSupervisorStatus,
 } from '../../adapters/supervisor-client/index.js';
+import { setAgentProfile } from '../../governance/agent-profile/index.js';
 import { requestAction } from '../../governance/approval/index.js';
-import { generateEphemeralHandleKeyPair } from '../../governance/capability/index.js';
+import {
+  WORKER_CEILING_CAPABILITIES,
+  generateEphemeralHandleKeyPair,
+  isExecuteClassCapability,
+} from '../../governance/capability/index.js';
 import { registerGatekeeper } from '../../governance/gatekeepers/index.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
@@ -32,7 +38,7 @@ import { subscribeToPrincipalPushEvents } from '../chat/index.js';
 import { withAdminClient } from '../gateway/auth.js';
 import { dispatchCapability } from '../gateway/dispatch.js';
 import type { ResolvedCaller } from '../gateway/resolve-caller.js';
-import { advanceGoalRun, getGoalRun } from '../goal/index.js';
+import { advanceGoalRun, getGoalRun, getPlanRevision } from '../goal/index.js';
 import type { GoalRunRow } from '../goal/types.js';
 import { listNotifications, registerTriggerUpdatedConsumer } from '../linkage/index.js';
 import type { OutboxDeliveryMeta } from '../outbox/index.js';
@@ -41,7 +47,11 @@ import {
   readPlatformSettings,
   updatePlatformSettings,
 } from '../platform/index.js';
-import { RunConfigSnapshotSchema, completeTaskWithResult } from '../task/index.js';
+import {
+  RunConfigSnapshotSchema,
+  completeTaskWithResult,
+  defaultWorkerCapabilities,
+} from '../task/index.js';
 import {
   deprecateProcedure,
   deprecateWorkerDefinition,
@@ -1136,11 +1146,13 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     describe('a run that throws partway', () => {
-      /** `pool`, with the first statement `fails` picks refused before it reaches the database. */
-      const failingOnce = (
+      /** `pool`, with the first `times` statements `fails` picks refused before they reach the
+       *  database. */
+      const failing = (
         fails: (text: string, values: readonly unknown[]) => boolean,
+        times = 1,
       ): PoolLike => {
-        let armed = true;
+        let left = times;
         return {
           async connect() {
             const client = await pool.connect();
@@ -1152,11 +1164,11 @@ describe.runIf(DATABASE_URL !== undefined)(
                 }
                 return (text: unknown, values?: unknown) => {
                   if (
-                    armed &&
+                    left > 0 &&
                     typeof text === 'string' &&
                     fails(text, Array.isArray(values) ? values : [])
                   ) {
-                    armed = false;
+                    left -= 1;
                     return Promise.reject(new Error('injected: this statement failed'));
                   }
                   return (target.query as (...args: unknown[]) => unknown)(text, values);
@@ -1172,7 +1184,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         const first = firstTime(made);
         const pushes = await fireDueTrigger(
           {
-            pool: failingOnce((text) => /update plan_revisions set status = 'accepted'/.test(text)),
+            pool: failing((text) => /update plan_revisions set status = 'accepted'/.test(text)),
           },
           { workspaceId, triggerId: made.id, createdBy: made.createdBy },
           { now: first },
@@ -1191,8 +1203,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await deliver(made.id)).toEqual(['run_failed']);
       });
 
-      it('one that throws outside the attempt is recorded failed by the timer, moves on and pauses at its limit — never first in every batch', async () => {
-        const made = await create({ pauseAfterFailures: 1 });
+      /** `made` due since yesterday's time (the database's clock: the timer reads `now()`). */
+      const dueSinceYesterday = async (made: TriggerWire) => {
         const yesterday = new Date();
         yesterday.setUTCHours(3, 0, 0, 0);
         yesterday.setUTCDate(yesterday.getUTCDate() - 1);
@@ -1203,11 +1215,37 @@ describe.runIf(DATABASE_URL !== undefined)(
             yesterday,
           ]),
         );
-        // The overlap check reads this Trigger's goals before any goal is written: outside the
-        // savepoint, so the whole run rolls back.
-        const throwing = failingOnce(
-          (text, values) => /from goal_runs\s+where/.test(text) && values[1] === made.id,
+      };
+      // The overlap check reads a Trigger's goals before any goal is written: outside the
+      // savepoint, so the whole run rolls back.
+      const overlapCheckOf = (made: TriggerWire) => (text: string, values: readonly unknown[]) =>
+        /from goal_runs\s+where/.test(text) && values[1] === made.id;
+
+      it('one that throws outside the attempt is tried once more in the same tick, and started: a fault that passes costs no time', async () => {
+        const made = await create();
+        await dueSinceYesterday(made);
+        const errors: unknown[] = [];
+        await runTriggerTick(
+          { pool: failing(overlapCheckOf(made)) },
+          {
+            limit: 1000,
+            onError: (err, target) => {
+              if (target.triggerId === made.id) errors.push(err);
+            },
+          },
         );
+        expect(errors.map(String)).toEqual(['Error: injected: this statement failed']);
+        const runs = (await runsOf(made.id)).filter((row) => row.skip_reason !== 'missed');
+        expect(runs).toHaveLength(1);
+        expect(runs[0]).toMatchObject({ cause: 'catch_up', outcome: 'started', failure: null });
+        expect(await goalsOf(made.id)).toBe(1);
+        expect(await rowOf(made.id)).toMatchObject({ status: 'active', consecutive_failures: 0 });
+      });
+
+      it('one that throws outside the attempt, and again when tried once more, is recorded failed by the timer, moves on and pauses at its limit — never first in every batch', async () => {
+        const made = await create({ pauseAfterFailures: 1 });
+        await dueSinceYesterday(made);
+        const throwing = failing(overlapCheckOf(made), 2);
         const errors: unknown[] = [];
         await runTriggerTick(
           { pool: throwing },
@@ -1218,7 +1256,10 @@ describe.runIf(DATABASE_URL !== undefined)(
             },
           },
         );
-        expect(errors.map(String)).toEqual(['Error: injected: this statement failed']);
+        expect(errors.map(String)).toEqual([
+          'Error: injected: this statement failed',
+          'Error: injected: this statement failed',
+        ]);
         const run = (await runsOf(made.id)).find((row) => row.skip_reason !== 'missed');
         expect(run).toMatchObject({
           cause: 'catch_up',
@@ -1398,40 +1439,63 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
-    describe('a read-only run whose plan declares no acceptance check is reported (C-006 TR3b, goal/0023)', () => {
-      const advance = (goalRunId: string) =>
-        advanceGoalRun(
+    /** One advance of a goal a Trigger of `requesterId`'s started. */
+    const advance = (goalRunId: string, requesterId: string = ids.alice) =>
+      advanceGoalRun(
+        {
+          pool,
+          taskRuntime: { pool, privateKey, supervisorClient: supervisor },
+          options: { retryBackoffMs: () => 0 },
+        },
+        { workspaceId, goalRunId, requesterId },
+      );
+
+    /** The step attempt `goal`'s first advance starts, and the WorkerRun it spawned. */
+    async function startedStep(
+      goal: GoalRunRow,
+    ): Promise<{ readonly taskId: string; readonly workerRunId: string }> {
+      const [taskId] = (await advance(goal.id, goal.onBehalfOf)).startedTaskIds;
+      if (!taskId) throw new Error(`goal ${goal.id} started no step attempt`);
+      const [workerRun] = await rows<{ id: string }>(
+        'select id from worker_runs where workspace_id = $1 and task_id = $2',
+        [workspaceId, taskId],
+      );
+      if (!workerRun) throw new Error(`step attempt ${taskId} has no WorkerRun`);
+      return { taskId, workerRunId: workerRun.id };
+    }
+
+    /** `goal`'s step attempt ended with a result, and the goal advanced until it stops running. */
+    async function finishedStep(
+      goal: GoalRunRow,
+      step: { readonly taskId: string; readonly workerRunId: string },
+    ): Promise<GoalRunRow> {
+      await withWorkspace(pool, { workspaceId, principalId: goal.onBehalfOf }, (client) =>
+        completeTaskWithResult(
+          client,
+          workspaceId,
+          goal.onBehalfOf,
+          step.taskId,
+          step.workerRunId,
           {
-            pool,
-            taskRuntime: { pool, privateKey, supervisorClient: supervisor },
-            options: { retryBackoffMs: () => 0 },
-          },
-          { workspaceId, goalRunId, requesterId: ids.alice },
-        );
-
-      /** `made`'s run at `at`, its one worker step run to a result, advanced until it stops running. */
-      async function ranOnce(made: TriggerWire, at: Date): Promise<GoalRunRow> {
-        await fire(made, at);
-        const started = await goalOf((await lastRunOf(made.id)).goal_run_id);
-        const [taskId] = (await advance(started.id)).startedTaskIds;
-        if (!taskId) throw new Error(`goal ${started.id} started no step attempt`);
-        const [workerRun] = await rows<{ id: string }>(
-          'select id from worker_runs where workspace_id = $1 and task_id = $2',
-          [workspaceId, taskId],
-        );
-        if (!workerRun) throw new Error(`step attempt ${taskId} has no WorkerRun`);
-        await withWorkspace(pool, { workspaceId, principalId: ids.alice }, (client) =>
-          completeTaskWithResult(client, workspaceId, ids.alice, taskId, workerRun.id, {
             summary: 'the site answers',
-          }),
-        );
-        for (let round = 0; round < 4; round += 1) {
-          if ((await goalOf(started.id)).status !== 'running') break;
-          await advance(started.id);
-        }
-        return goalOf(started.id);
+          },
+        ),
+      );
+      for (let round = 0; round < 4; round += 1) {
+        if ((await goalOf(goal.id)).status !== 'running') break;
+        await advance(goal.id, goal.onBehalfOf);
       }
+      return goalOf(goal.id);
+    }
 
+    /** `made`'s run at `at`, its one worker step run to a result, advanced until it stops running. */
+    async function ranOnce(made: TriggerWire, at: Date): Promise<GoalRunRow> {
+      await fire(made, at);
+      const started = await goalOf((await lastRunOf(made.id)).goal_run_id);
+      return finishedStep(started, await startedStep(started));
+    }
+
+    describe('a read-only run whose plan declares no acceptance check is reported (C-006 TR3b, goal/0023)', () => {
       /** The goal advancer's end of a run, written as it would be — the status guard on. */
       const reportByHand = (goalRunId: string) =>
         rows(
@@ -1538,6 +1602,114 @@ describe.runIf(DATABASE_URL !== undefined)(
         await expect(reportByHand(mayAct)).rejects.toThrow(
           /only a read-only run a scheduled task started is reported/,
         );
+      });
+    });
+
+    describe('a prompt action: a sentence handed to the read-only Worker (C-006 TR3b)', () => {
+      const SENTENCE = 'Say how the main site answered overnight.';
+      /** A `prompt` Trigger's fields: no budget named, the platform's default its runs'. */
+      const prompt = (fields: Record<string, unknown> = {}) => ({
+        action: { kind: 'prompt', text: SENTENCE },
+        budget: undefined,
+        ...fields,
+      });
+
+      it('a member’s runs one step, the pinned Worker handed its sentence, read-only, within the platform’s budget — reported once the step is done; the step holds nothing that acts or proposes (legacy 1032)', async () => {
+        const member = await newPrincipal('member');
+        const made = await create(prompt(), { id: member, role: 'member' });
+        expect(made).toMatchObject({
+          readOnly: true,
+          budget: TRIGGER_PROMPT_BUDGET_DEFAULT,
+          action: {
+            kind: 'prompt',
+            text: SENTENCE,
+            workerDefinitionId: worker.definitionId,
+            workerVersion: worker.version,
+          },
+        });
+
+        await fire(made, firstTime(made));
+        expect(await lastRunOf(made.id)).toMatchObject({ outcome: 'started', failure: null });
+        const goal = await goalOf((await lastRunOf(made.id)).goal_run_id);
+        expect(goal).toMatchObject({
+          readOnly: true,
+          onBehalfOf: member,
+          statement: NAME,
+          budget: TRIGGER_PROMPT_BUDGET_DEFAULT,
+          fromTrigger: { triggerId: made.id },
+        });
+        const plan = (await admin((client) => getPlanRevision(client, workspaceId, goal.id, 1)))
+          ?.plan;
+        expect(plan).toMatchObject({
+          steps: [
+            {
+              key: 'report',
+              worker: { definitionId: worker.definitionId, version: worker.version },
+              input: SENTENCE,
+            },
+          ],
+        });
+        expect((plan?.steps as unknown[]).length).toBe(1);
+        expect(plan).not.toHaveProperty('acceptance');
+
+        const step = await startedStep(goal);
+        const [task] = await rows<{ run_config_snapshot: unknown }>(
+          'select run_config_snapshot from tasks where workspace_id = $1 and id = $2',
+          [workspaceId, step.taskId],
+        );
+        const handle = RunConfigSnapshotSchema.parse(task?.run_config_snapshot).handle;
+        // The Worker declares none, so it would hold the platform's default — proposals among them.
+        expect(
+          defaultWorkerCapabilities(WORKER_CEILING_CAPABILITIES).some((name) =>
+            name.startsWith('propose_'),
+          ),
+        ).toBe(true);
+        expect(handle.capabilities.filter((name) => name.startsWith('propose_'))).toEqual([]);
+        expect(handle.capabilities.filter(isExecuteClassCapability)).toEqual([]);
+        expect(handle.capabilities).toContain('report_task_result');
+        expect(handle.gatekeepers ?? []).toEqual([]);
+        const [minted] = await rows<{ scope: { capabilities: string[] } }>(
+          `select h.scope from worker_runs w
+             join capability_handles h
+               on h.workspace_id = w.workspace_id and h.session_id = w.session_id
+            where w.workspace_id = $1 and w.id = $2`,
+          [workspaceId, step.workerRunId],
+        );
+        expect([...(minted?.scope.capabilities ?? [])].sort()).toEqual(
+          [...handle.capabilities].sort(),
+        );
+
+        expect(await finishedStep(goal, step)).toMatchObject({
+          status: 'completed',
+          outcome: null,
+          outcomeBasis: null,
+        });
+        expect(await call(member, 'member', 'get_goal', { goalRunId: goal.id })).toMatchObject({
+          status: 'completed',
+          outcome: 'reported',
+        });
+      });
+
+      it('its pinned Worker no longer a read-only one its creator may use: skipped `target_unpublished`, and paused `procedure_unpublished`', async () => {
+        const member = await newPrincipal('member');
+        const made = await create(prompt(), { id: member, role: 'member' });
+        await admin((client) =>
+          setAgentProfile(client, workspaceId, member, ids.owner, {
+            excludedWorkerDefinitions: [worker.definitionId],
+          }),
+        );
+        await fire(made, firstTime(made));
+        expect(await lastRunOf(made.id)).toMatchObject({
+          outcome: 'skipped',
+          skip_reason: 'target_unpublished',
+          goal_run_id: null,
+        });
+        expect(await goalsOf(made.id)).toBe(0);
+        expect(await rowOf(made.id)).toMatchObject({
+          status: 'paused',
+          pause_reason: 'procedure_unpublished',
+        });
+        expect(await deliver(made.id)).toEqual(['auto_paused']);
       });
     });
 

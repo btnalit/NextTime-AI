@@ -34841,6 +34841,34 @@
           "minimum": 1,
           "type": "integer"
         },
+        "triggerPromptBudget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
         "triggersEnabled": {
           "type": "boolean"
         },
@@ -34870,6 +34898,7 @@
         "triggersEnabled",
         "triggerMinIntervalMinutes",
         "triggerActiveLimitPerPerson",
+        "triggerPromptBudget",
         "envAdmins",
         "version",
         "updatedAt"
@@ -66320,11 +66349,40 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "promptBudget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
         }
       },
       "required": [
         "nextRunsAt",
-        "minIntervalMinutes"
+        "minIntervalMinutes",
+        "promptBudget"
       ],
       "type": "object"
     },
@@ -84353,6 +84411,34 @@
           "minimum": 1,
           "type": "integer"
         },
+        "triggerPromptBudget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
         "triggersEnabled": {
           "type": "boolean"
         },
@@ -84382,6 +84468,7 @@
         "triggersEnabled",
         "triggerMinIntervalMinutes",
         "triggerActiveLimitPerPerson",
+        "triggerPromptBudget",
         "envAdmins",
         "version",
         "updatedAt"
@@ -85133,6 +85220,34 @@
           "minimum": 1,
           "type": "integer"
         },
+        "triggerPromptBudget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
         "triggersEnabled": {
           "type": "boolean"
         },
@@ -85162,6 +85277,7 @@
         "triggersEnabled",
         "triggerMinIntervalMinutes",
         "triggerActiveLimitPerPerson",
+        "triggerPromptBudget",
         "envAdmins",
         "version",
         "updatedAt"
@@ -86094,6 +86210,34 @@
           "minimum": 1,
           "type": "integer"
         },
+        "triggerPromptBudget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
         "triggersEnabled": {
           "type": "boolean"
         },
@@ -86123,6 +86267,7 @@
         "triggersEnabled",
         "triggerMinIntervalMinutes",
         "triggerActiveLimitPerPerson",
+        "triggerPromptBudget",
         "envAdmins",
         "version",
         "updatedAt"
@@ -86339,6 +86484,34 @@
           "minimum": 1,
           "type": "integer"
         },
+        "triggerPromptBudget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
         "triggersEnabled": {
           "type": "boolean"
         },
@@ -86368,6 +86541,7 @@
         "triggersEnabled",
         "triggerMinIntervalMinutes",
         "triggerActiveLimitPerPerson",
+        "triggerPromptBudget",
         "envAdmins",
         "version",
         "updatedAt"
@@ -91430,6 +91604,34 @@
           "minimum": 1,
           "type": "integer"
         },
+        "triggerPromptBudget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
         "triggersEnabled": {
           "type": "boolean"
         }
@@ -91524,6 +91726,34 @@
           "minimum": 1,
           "type": "integer"
         },
+        "triggerPromptBudget": {
+          "additionalProperties": false,
+          "properties": {
+            "maxRevisions": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSteps": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxTokens": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxWallClockSeconds": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "maxTokens",
+            "maxSteps",
+            "maxRevisions",
+            "maxWallClockSeconds"
+          ],
+          "type": "object"
+        },
         "triggersEnabled": {
           "type": "boolean"
         },
@@ -91553,6 +91783,7 @@
         "triggersEnabled",
         "triggerMinIntervalMinutes",
         "triggerActiveLimitPerPerson",
+        "triggerPromptBudget",
         "envAdmins",
         "version",
         "updatedAt"

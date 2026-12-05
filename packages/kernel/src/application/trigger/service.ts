@@ -1,4 +1,5 @@
 import {
+  type GoalBudget,
   type GoalFromProcedure,
   type Role,
   TRIGGER_PAUSE_AFTER_FAILURES_DEFAULT,
@@ -23,6 +24,12 @@ import {
 import { type PlatformSettings, readPlatformSettings } from '../platform/index.js';
 import { resolveQuotas } from '../task/index.js';
 import { TriggerError, triggerNotFound } from './errors.js';
+import {
+  type ReadOnlyWorkerRef,
+  isReadOnlyWorkerNow,
+  pinReadOnlyWorker,
+  promptPlan,
+} from './read-only-worker.js';
 import { nextRunTimes } from './schedule.js';
 import {
   type StoredTriggerAction,
@@ -44,7 +51,8 @@ import { assertScheduleAllowed, toWireTrigger, triggerVisibleTo } from './views.
  * authenticated person, role included.
  *
  * Who may (the TR1 contract): making one active or changing what it does — creating, revising,
- * resuming — is its creator's alone, a `procedure` one as builder or above (D2); stopping it —
+ * resuming — is its creator's alone, a `procedure` one as builder or above (D2), a `prompt` one as
+ * a member or above (the capabilities' own role); stopping it —
  * pausing, deleting — its creator's or a workspace owner's. An owner's pause of someone else's
  * holds it, as a goal's does (§5.6): its creator cannot resume it until an owner lifts the hold,
  * which leaves it paused. One the person may not read is not found, like an unknown id.
@@ -52,7 +60,11 @@ import { assertScheduleAllowed, toWireTrigger, triggerVisibleTo } from './views.
  * Making one active — creating it, resuming it — is checked as if it were made now, in this
  * order: the person's role for its action (403), scheduled tasks turned on for the platform (409
  * `triggers_disabled`), the schedule (400), the Procedure, its parameters and the plan they make,
- * as `propose_goal`'s `fromProcedure` checks them — the pinned version still published (400), the
+ * as `propose_goal`'s `fromProcedure` checks them — the pinned version still published (400) — or
+ * a `prompt` one's budget (the platform's `triggerPromptBudget` when it names none, never above it
+ * field by field: 400), its read-only Worker (`read-only-worker.ts`: pinned on each revision
+ * written, 409 `no_read_only_worker` when the workspace has none; on resume the pinned version
+ * still one, 400) and the one-step plan they make; then the
  * workspace's daily cost cap set (409 `daily_cost_cap_unset`, I-T8), and the person's active
  * Triggers under the platform's limit (409 `active_trigger_limit`), counted under a lock so two
  * activations at once cannot both take the last place. A revision is checked whole the same way,
@@ -60,8 +72,8 @@ import { assertScheduleAllowed, toWireTrigger, triggerVisibleTo } from './views.
  * an active Trigger only.
  *
  * TR2 stores when a Trigger next fires (`next_run_at`); firing it — the timer, the runs, missed
- * times and overlap — is TR3's, as is the platform's own pausing. A `prompt` action is TR3b's: until
- * then it is refused 501.
+ * times and overlap — is TR3's, as is the platform's own pausing. A `prompt` action is TR3b's: a
+ * sentence handed to the workspace's read-only Worker as a one-step, read-only GoalRun (§5.4).
  */
 
 export interface TriggerActor {
@@ -103,17 +115,14 @@ function refuseCredentials(name: string | undefined, action: TriggerActionParams
     refuseCredentialText('name', name);
   }
   if (action?.kind === 'procedure') refuseProcedureParameters(action.parameters, 'action');
-}
-
-function refusePromptAction(action: TriggerActionParams | undefined): void {
   if (action?.kind === 'prompt') {
-    throw new TriggerError(
-      'not_implemented',
-      'a scheduled task that hands a sentence to the read-only Worker (action prompt) is not available yet; use a procedure action',
-    );
+    refuseRedactedText('action.text', action.text);
+    refuseCredentialText('action.text', action.text);
   }
 }
 
+/** A `procedure` action needs the builder role or above; a `prompt` one, the member role the
+ *  capabilities themselves ask for. */
 function assertRoleFor(actor: TriggerActor, action: { readonly kind: string }): void {
   if (action.kind === 'procedure' && !roleSatisfiesMinRole(actor.role, 'builder')) {
     throw new TriggerError(
@@ -134,6 +143,61 @@ export function assertTriggersEnabled(settings: PlatformSettings): void {
       'scheduled tasks are turned off for this platform; a platform administrator turns them on',
     );
   }
+}
+
+/**
+ * A `prompt` revision's budget for each run (§5.4 "预算不用人填"): the one it names, else the
+ * platform's `triggerPromptBudget` — which it may lower, never raise, field by field (400
+ * `invalid_params`, each field over named). Checked whenever the revision is written or made active
+ * again, so a ceiling an administrator lowered holds the next change and the next resume; the runs
+ * of a Trigger already active keep theirs.
+ */
+function promptBudget(given: GoalBudget | undefined, ceiling: GoalBudget): GoalBudget {
+  if (given === undefined) return { ...ceiling };
+  const over = (Object.keys(ceiling) as (keyof GoalBudget)[]).filter(
+    (field) => given[field] > ceiling[field],
+  );
+  if (over.length > 0) {
+    throw new GoalPlanValidationError(
+      over.map(
+        (field) =>
+          `budget.${field}: at most ${ceiling[field]} for a scheduled task that hands a sentence to the read-only Worker (the platform's ceiling)`,
+      ),
+    );
+  }
+  return { ...given };
+}
+
+/** What a stored `prompt` action pins, or `null` (a proposed one: pinned when it is activated). */
+function promptPin(action: StoredTriggerAction): ReadOnlyWorkerRef | null {
+  if (action.kind !== 'prompt' || action.workerDefinitionId === null) return null;
+  if (action.workerVersion === null) return null;
+  return { definitionId: action.workerDefinitionId, version: action.workerVersion };
+}
+
+/**
+ * The `prompt` action as a run would start it: the read-only Worker pinned — the one `current`
+ * pins while it still is one, else as `pinReadOnlyWorker` picks (409 `no_read_only_worker`: none)
+ * — and the one-step plan it and the sentence make held to everything a written plan is.
+ */
+async function resolvePromptAction(
+  client: PoolClient,
+  workspaceId: string,
+  requester: string,
+  text: string,
+  current: ReadOnlyWorkerRef | null,
+  options: TriggerWriteOptions,
+): Promise<StoredTriggerAction> {
+  const worker = await pinReadOnlyWorker(client, workspaceId, requester, current);
+  await validatePlan(client, workspaceId, promptPlan(text, worker), requester, {
+    ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
+  });
+  return {
+    kind: 'prompt',
+    text,
+    workerDefinitionId: worker.definitionId,
+    workerVersion: worker.version,
+  };
 }
 
 /**
@@ -310,22 +374,36 @@ export async function createTrigger(
   const { actor, definition } = input;
   const now = input.now ?? new Date();
   refuseCredentials(definition.name, definition.action);
-  refusePromptAction(definition.action);
   assertRoleFor(actor, definition.action);
   const settings = await platformSettings(client);
   assertTriggersEnabled(settings);
   assertScheduleAllowed(definition.schedule, now, settings.triggerMinIntervalMinutes);
-  if (definition.action.kind !== 'procedure' || definition.budget === undefined) {
-    // The registry's schema already holds a procedure action to a budget (`checkTriggerDefinition`).
-    throw new GoalPlanValidationError(['budget: a procedure trigger needs a budget']);
+  let action: StoredTriggerAction;
+  let budget: GoalBudget;
+  if (definition.action.kind === 'procedure') {
+    if (definition.budget === undefined) {
+      // The registry's schema already holds a procedure action to a budget (`checkTriggerDefinition`).
+      throw new GoalPlanValidationError(['budget: a procedure trigger needs a budget']);
+    }
+    budget = { ...definition.budget };
+    action = await resolveProcedureAction(
+      client,
+      workspaceId,
+      actor.principalId,
+      definition.action,
+      input,
+    );
+  } else {
+    budget = promptBudget(definition.budget, settings.triggerPromptBudget);
+    action = await resolvePromptAction(
+      client,
+      workspaceId,
+      actor.principalId,
+      definition.action.text,
+      null,
+      input,
+    );
   }
-  const action = await resolveProcedureAction(
-    client,
-    workspaceId,
-    actor.principalId,
-    definition.action,
-    input,
-  );
   await assertDailyCostCap(client, workspaceId);
   await assertBelowActiveLimit(client, workspaceId, actor.principalId, settings);
 
@@ -333,8 +411,9 @@ export async function createTrigger(
     name: definition.name,
     schedule: definition.schedule,
     action,
-    readOnly: definition.readOnly ?? false,
-    budget: { ...definition.budget },
+    // A prompt one only ever observes (§5.4; `trigger_revisions_prompt_read_only`).
+    readOnly: action.kind === 'prompt' ? true : (definition.readOnly ?? false),
+    budget,
     pauseAfterFailures: definition.pauseAfterFailures ?? TRIGGER_PAUSE_AFTER_FAILURES_DEFAULT,
   };
   // §5.8 "结果去向": its runs' goal cards and reports are written in a conversation of its
@@ -379,7 +458,6 @@ export async function updateTrigger(
   const { actor, change } = input;
   const now = input.now ?? new Date();
   refuseCredentials(change.name, change.action);
-  refusePromptAction(change.action);
   const trigger = await lockVisible(client, workspaceId, actor, input.triggerId);
   assertCreator(actor, trigger, 'changes');
   if (trigger.status !== 'active' && trigger.status !== 'paused') {
@@ -413,24 +491,47 @@ export async function updateTrigger(
   if (trigger.status === 'active') assertTriggersEnabled(settings);
   const schedule = change.schedule ?? current.schedule;
   assertScheduleAllowed(schedule, now, settings.triggerMinIntervalMinutes);
-  if (actionParams.kind !== 'procedure') {
-    // Unreachable until TR3b: no prompt Trigger can be made before it.
-    refusePromptAction(actionParams);
-    throw new Error('updateTrigger: a prompt action reached the procedure path');
+  let action: StoredTriggerAction;
+  let budget: GoalBudget;
+  let readOnly: boolean;
+  if (actionParams.kind === 'procedure') {
+    budget = change.budget ? { ...change.budget } : current.budget;
+    readOnly = change.readOnly ?? current.readOnly;
+    action = await resolveProcedureAction(
+      client,
+      workspaceId,
+      actor.principalId,
+      actionParams,
+      input,
+    );
+  } else {
+    // `update_trigger`'s schema refuses `readOnly: false` given with a prompt action; this is the
+    // same rule for one given alone, on a prompt Trigger.
+    if (change.readOnly === false) {
+      throw new GoalPlanValidationError(['readOnly: a prompt trigger is always read-only']);
+    }
+    readOnly = true;
+    // A change to a prompt action from a procedure one takes the platform's budget unless it names
+    // one; the Procedure's was chosen for the Procedure.
+    budget = promptBudget(
+      change.budget ?? (current.action.kind === 'prompt' ? current.budget : undefined),
+      settings.triggerPromptBudget,
+    );
+    action = await resolvePromptAction(
+      client,
+      workspaceId,
+      actor.principalId,
+      actionParams.text,
+      promptPin(current.action),
+      input,
+    );
   }
-  const action = await resolveProcedureAction(
-    client,
-    workspaceId,
-    actor.principalId,
-    actionParams,
-    input,
-  );
   const revised: TriggerDefinition = {
     name: change.name ?? current.name,
     schedule,
     action,
-    readOnly: change.readOnly ?? current.readOnly,
-    budget: change.budget ? { ...change.budget } : current.budget,
+    readOnly,
+    budget,
     pauseAfterFailures: change.pauseAfterFailures ?? current.pauseAfterFailures,
   };
   const revision = await nextRevisionNumber(client, workspaceId, trigger.id);
@@ -576,9 +677,21 @@ export async function resumeTrigger(
   assertTriggersEnabled(settings);
   assertScheduleAllowed(current.schedule, now, settings.triggerMinIntervalMinutes);
   const pinned = pinnedActionParams(current.action);
-  refusePromptAction(pinned);
   if (pinned.kind === 'procedure') {
     await resolveProcedureAction(client, workspaceId, actor.principalId, pinned, input);
+  } else {
+    promptBudget(current.budget, settings.triggerPromptBudget);
+    // The revision pins the Worker its runs had (I-T4): resuming does not choose another — a
+    // revision does (`update_trigger` pins the current one).
+    const pin = promptPin(current.action);
+    if (pin === null || !(await isReadOnlyWorkerNow(client, workspaceId, actor.principalId, pin))) {
+      throw new GoalPlanValidationError([
+        `action: the read-only Worker this scheduled task pinned${pin ? ` (${pin.definitionId}@${pin.version})` : ''} is not one this workspace has published now; revise the scheduled task to pin the current one`,
+      ]);
+    }
+    await validatePlan(client, workspaceId, promptPlan(pinned.text, pin), actor.principalId, {
+      ...(input.modelCatalog ? { modelCatalog: input.modelCatalog } : {}),
+    });
   }
   await assertDailyCostCap(client, workspaceId);
   await assertBelowActiveLimit(client, workspaceId, actor.principalId, settings);

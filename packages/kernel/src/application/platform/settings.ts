@@ -1,7 +1,9 @@
 import {
+  type GoalBudget,
   type PlatformSettingsWire,
   TRIGGER_ACTIVE_LIMIT_DEFAULT,
   TRIGGER_MIN_INTERVAL_DEFAULT_MINUTES,
+  TRIGGER_PROMPT_BUDGET_DEFAULT,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { envAdminLogins } from '../identity/users.js';
@@ -44,6 +46,9 @@ export interface PlatformSettings {
   readonly triggersEnabled: boolean;
   readonly triggerMinIntervalMinutes: number;
   readonly triggerActiveLimitPerPerson: number;
+  /** C-006 TR3b: a `prompt` Trigger's budget for each run — what one gets when it names none, and
+   *  the most it may name, field by field (`application/trigger/service.ts`). */
+  readonly triggerPromptBudget: GoalBudget;
 }
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
@@ -61,6 +66,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   triggersEnabled: false,
   triggerMinIntervalMinutes: TRIGGER_MIN_INTERVAL_DEFAULT_MINUTES,
   triggerActiveLimitPerPerson: TRIGGER_ACTIVE_LIMIT_DEFAULT,
+  triggerPromptBudget: TRIGGER_PROMPT_BUDGET_DEFAULT,
 };
 
 export interface PlatformSettingsRow {
@@ -99,6 +105,7 @@ function project(raw: Record<string, unknown>): PlatformSettings {
     triggersEnabled: pick('triggersEnabled'),
     triggerMinIntervalMinutes: pick('triggerMinIntervalMinutes'),
     triggerActiveLimitPerPerson: pick('triggerActiveLimitPerPerson'),
+    triggerPromptBudget: pick('triggerPromptBudget'),
   };
 }
 
@@ -155,6 +162,7 @@ export function toWirePlatformSettings(
   return {
     ...row.settings,
     defaultModules: [...row.settings.defaultModules],
+    triggerPromptBudget: { ...row.settings.triggerPromptBudget },
     envAdmins: [...envAdminLogins(env)],
     version: row.version,
     updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,

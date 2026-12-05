@@ -48,6 +48,12 @@ function settings(overrides: Partial<PlatformSettingsWire> = {}): PlatformSettin
     triggersEnabled: false,
     triggerMinIntervalMinutes: 15,
     triggerActiveLimitPerPerson: 5,
+    triggerPromptBudget: {
+      maxTokens: 200_000,
+      maxSteps: 3,
+      maxRevisions: 0,
+      maxWallClockSeconds: 1800,
+    },
     envAdmins: ['root'],
     version: 3,
     updatedAt: '2026-09-09T00:00:00.000Z',

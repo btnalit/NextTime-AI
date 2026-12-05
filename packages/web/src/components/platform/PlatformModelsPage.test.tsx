@@ -71,6 +71,12 @@ function platformSettings(overrides: Partial<PlatformSettingsWire> = {}): Platfo
     triggersEnabled: false,
     triggerMinIntervalMinutes: 15,
     triggerActiveLimitPerPerson: 5,
+    triggerPromptBudget: {
+      maxTokens: 200_000,
+      maxSteps: 3,
+      maxRevisions: 0,
+      maxWallClockSeconds: 1800,
+    },
     envAdmins: [],
     version: 1,
     updatedAt: null,

@@ -176,6 +176,9 @@ export const TriggerSchedulePreviewWireSchema = z
   .object({
     nextRunsAt: z.array(z.string()),
     minIntervalMinutes: z.number().int().positive(),
+    /** TR3b: a `prompt` Trigger's budget for each run — the platform's default, and the most one may
+     *  name, field by field (`PlatformSettingsWire.triggerPromptBudget`), for the form to show. */
+    promptBudget: GoalBudgetSchema,
   })
   .strict();
 export type TriggerSchedulePreviewWire = z.infer<typeof TriggerSchedulePreviewWireSchema>;
