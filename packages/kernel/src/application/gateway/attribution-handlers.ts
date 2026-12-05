@@ -100,9 +100,9 @@ export function toWireTurnAttribution(record: TurnAttributionRecord) {
     endedAt: record.endedAt ? record.endedAt.toISOString() : null,
     procedure: record.procedure ? toWireProcedureClaim(record.procedure) : null,
     outcome: toWireObjectiveOutcome(record.outcome),
-    // C-005 AT0: what the Turn read of the Chat's attachments. None can be read before AT2 (which
-    // records each read), so every Turn reads none.
-    usedAttachments: [],
+    // C-005 AT2: what the Turn read of its person's attachments — the platform's record of each
+    // read (`application/attachment/used.ts`), its uploader's alone to see.
+    usedAttachments: record.usedAttachments,
   };
 }
 

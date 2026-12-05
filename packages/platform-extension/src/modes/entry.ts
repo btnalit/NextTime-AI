@@ -118,6 +118,11 @@ export const ENTRY_TOOL_CAPABILITY_NAMES = [
   'list_triggers',
   'get_trigger',
   'list_trigger_runs',
+  // C-005 AT2: the files the person sent in a message — the platform lists them after it; these
+  // read a conversation's files and, on demand, part of one's text (recorded on the Turn).
+  'list_chat_attachments',
+  'get_attachment',
+  'read_attachment',
 ] as const;
 
 export interface EntryModeOptions {

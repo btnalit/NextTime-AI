@@ -1,0 +1,128 @@
+import type { AttachmentErrorWire } from '@nexttime/shared';
+import { redactSuspectedSecrets } from '../../governance/redaction/index.js';
+import type { SealCheck } from '../eval-seal/index.js';
+import { lineOfOffset } from './text.js';
+
+/**
+ * application/attachment/screening (C-005 AT2, I-AT5 检查先于可读): whether a text may be read by
+ * an agent — before any of it is (`processing.ts`). Two checks, the ones every other way text
+ * reaches an agent passes:
+ *
+ *   1. **Credentials** — `findSuspectedSecrets`' rule (`redactSuspectedSecrets`, a document's: no
+ *      field-name rule), the one durable free text is refused by (`refuseCredentialText`).
+ *      Over-refusing is the accepted failure mode there and here: a line that only looks like
+ *      `name=value` or `Authorization: …` is refused, and the person edits it and uploads again.
+ *      The refusal names the line of the first value found (`location`), never the value.
+ *   2. **Evaluation content** — the evaluation seal (`application/eval-seal`'s `SealCheck`): a
+ *      suite's canary, or a verbatim run of a holdout case's text. No location (I-E4: it would let
+ *      someone find held-back text line by line).
+ *
+ * A file may be tens of millions of characters, and the kernel's event loop answers everyone, so
+ * the text is read in parts and the loop is given back between them (`pause`). The credential
+ * rule reads parts of whole lines (`credentialParts`), each with whole lines before it read again
+ * — at least {@link CREDENTIAL_PART_OVERLAP_CHARS} characters of them. Today every value pattern
+ * fires on the line that holds the value's name or a block's first line (`Authorization: Bearer`
+ * with the token on the next line, `password: |`, `-----BEGIN … KEY-----`), so a part's edge
+ * already never hides one; the overlap keeps that true for a rule that reads across lines. A text of at most {@link CREDENTIAL_PART_CHARS} characters is read in
+ * one part, exactly as `findSuspectedSecrets` reads any other text; a longer one is read the same
+ * way part by part, so the rule's reading of a whole document as JSON text applies to each part
+ * that is JSON text from its start (a part that is not is read as text, by the value patterns,
+ * which read `"password": "…"` as well).
+ */
+
+/** The most of a text the credential rule reads at a time. */
+export const CREDENTIAL_PART_CHARS = 65_536;
+/** How much of the text before a part is read again with it. */
+export const CREDENTIAL_PART_OVERLAP_CHARS = 8192;
+
+export type ScreeningVerdict =
+  | { readonly passed: true }
+  | { readonly passed: false; readonly error: AttachmentErrorWire };
+
+/** The first character `redacted` changed of `original`, or `null` when it changed none. */
+function firstChange(original: string, redacted: string): number | null {
+  const shorter = Math.min(original.length, redacted.length);
+  for (let at = 0; at < shorter; at++) {
+    if (original.charCodeAt(at) !== redacted.charCodeAt(at)) return at;
+  }
+  return original.length === redacted.length ? null : shorter;
+}
+
+/** One part the credential rule reads: `[start, end)` of the text, whole lines — the lines
+ *  `fresh` onwards read for the first time, those before it read again. */
+export interface CredentialPart {
+  readonly start: number;
+  readonly fresh: number;
+  readonly end: number;
+}
+
+/** The parts of a text with lines `starts` (`text.ts`): consecutive runs of whole lines of at
+ *  most {@link CREDENTIAL_PART_CHARS} characters read for the first time (a line is never longer),
+ *  each with the whole lines before it until at least {@link CREDENTIAL_PART_OVERLAP_CHARS}
+ *  characters, or the text's start, are read again. */
+export function* credentialParts(starts: readonly number[]): Generator<CredentialPart> {
+  const lines = starts.length - 1;
+  let first = 1;
+  while (first <= lines) {
+    const begin = starts[first - 1] as number;
+    let last = first;
+    while (last < lines && (starts[last + 1] as number) - begin <= CREDENTIAL_PART_CHARS) last += 1;
+    let readFrom = first;
+    while (
+      readFrom > 1 &&
+      begin - (starts[readFrom - 1] as number) < CREDENTIAL_PART_OVERLAP_CHARS
+    ) {
+      readFrom -= 1;
+    }
+    yield { start: starts[readFrom - 1] as number, fresh: begin, end: starts[last] as number };
+    first = last + 1;
+  }
+}
+
+/** Where the first suspected credential of `text` starts, or `null` when it holds none. */
+export async function firstSuspectedCredential(
+  text: string,
+  starts: readonly number[],
+  pause: () => Promise<void>,
+): Promise<number | null> {
+  for (const { start, end } of credentialParts(starts)) {
+    const part = text.slice(start, end);
+    const redacted = redactSuspectedSecrets(part);
+    if (redacted.count > 0) {
+      const changed = firstChange(part, String(redacted.value));
+      return start + (changed ?? 0);
+    }
+    await pause();
+  }
+  return null;
+}
+
+/**
+ * The verdict on `text` (its lines `starts`, `text.ts`): a suspected credential first — its line —
+ * then evaluation content. `seal` is the workspace's (`loadSealCheck`), `null` when it has no
+ * suite.
+ */
+export async function screenAttachmentText(
+  text: string,
+  starts: readonly number[],
+  seal: SealCheck | null,
+  pause: () => Promise<void>,
+): Promise<ScreeningVerdict> {
+  const credentialAt = await firstSuspectedCredential(text, starts, pause);
+  if (credentialAt !== null) {
+    const line = lineOfOffset(starts, credentialAt);
+    return {
+      passed: false,
+      error: { code: 'credential_suspected', location: { kind: 'lines', from: line, to: line } },
+    };
+  }
+  if (seal !== null && (await seal.withholdsLongText(text, pause))) {
+    return { passed: false, error: { code: 'evaluation_content_withheld', location: null } };
+  }
+  return { passed: true };
+}
+
+/** Gives the event loop back: whatever else is waiting runs before the next part is read. */
+export function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}

@@ -106,16 +106,20 @@ export function toAttachmentWire(row: AttachmentRow): AttachmentWire {
   };
 }
 
-/** One attachment row the caller's RLS shows, or `null`. */
+/** One attachment row the caller's RLS shows, or `null`. Locked (`forUpdate`, or `forShare` for
+ *  a read that must not see its content released halfway), it is one the caller may also update —
+ *  its uploader or a workspace owner (core 0067's UPDATE policy): a lock reads through that policy
+ *  too. */
 export async function readAttachment(
   client: PoolClient,
   workspaceId: string,
   attachmentId: string,
-  options: { readonly forUpdate?: boolean } = {},
+  options: { readonly forUpdate?: boolean; readonly forShare?: boolean } = {},
 ): Promise<AttachmentRow | null> {
+  const lock = options.forUpdate ? ' for update' : options.forShare ? ' for share' : '';
   const result = await client.query<AttachmentDbRow>(
     `select ${ATTACHMENT_COLUMNS} from attachments
-      where workspace_id = $1 and id = $2${options.forUpdate ? ' for update' : ''}`,
+      where workspace_id = $1 and id = $2${lock}`,
     [workspaceId, attachmentId],
   );
   const row = result.rows[0];
@@ -250,4 +254,83 @@ export async function readContentBytes(
     [workspaceId, row.uploadedBy, row.fingerprint],
   );
   return result.rows[0]?.bytes ?? null;
+}
+
+// -------------------------------------------------------------------------------------------
+// AT2: the text read from an attachment (`attachment_segments`) and the end of its processing
+// -------------------------------------------------------------------------------------------
+
+/** How many segments one INSERT writes (each at most `ATTACHMENT_READ_MAX_CHARS` characters). */
+const SEGMENT_INSERT_BATCH = 50;
+
+/** Writes `segments` of `row` (as its uploader: the table's RLS, I-AT1). */
+export async function insertSegments(
+  client: PoolClient,
+  workspaceId: string,
+  row: Pick<AttachmentRow, 'id' | 'uploadedBy'>,
+  segments: readonly {
+    readonly seq: number;
+    readonly from: number;
+    readonly to: number;
+    readonly text: string;
+  }[],
+): Promise<void> {
+  for (let at = 0; at < segments.length; at += SEGMENT_INSERT_BATCH) {
+    const batch = segments.slice(at, at + SEGMENT_INSERT_BATCH);
+    await client.query(
+      `insert into attachment_segments (workspace_id, attachment_id, seq, owner_id, locator, text)
+       select $1, $2, s.seq, $3, s.locator, s.text
+         from unnest($4::int[], $5::jsonb[], $6::text[]) as s (seq, locator, text)`,
+      [
+        workspaceId,
+        row.id,
+        row.uploadedBy,
+        batch.map((segment) => segment.seq),
+        batch.map((segment) =>
+          JSON.stringify({ kind: 'lines', from: segment.from, to: segment.to }),
+        ),
+        batch.map((segment) => segment.text),
+      ],
+    );
+  }
+}
+
+/** The segments of `attachmentId` from the one holding line `fromLine` on, at most `limit`, in
+ *  order — under the caller's RLS: its uploader's alone (I-AT1). */
+export async function readSegmentsFrom(
+  client: PoolClient,
+  workspaceId: string,
+  attachmentId: string,
+  fromLine: number,
+  limit: number,
+): Promise<{ readonly from: number; readonly to: number; readonly text: string }[]> {
+  const result = await client.query<{ from_line: number; to_line: number; text: string }>(
+    `select (locator->>'from')::int as from_line, (locator->>'to')::int as to_line, text
+       from attachment_segments
+      where workspace_id = $1 and attachment_id = $2 and (locator->>'to')::int >= $3
+      order by seq
+      limit $4`,
+    [workspaceId, attachmentId, fromLine, limit],
+  );
+  return result.rows.map((row) => ({ from: row.from_line, to: row.to_line, text: row.text }));
+}
+
+/** Updates one attachment row and returns it — the processing's end, a message carrying it. */
+export async function updateAttachmentRow(
+  client: PoolClient,
+  workspaceId: string,
+  attachmentId: string,
+  assignments: string,
+  values: readonly unknown[],
+): Promise<AttachmentRow> {
+  const result = await client.query<AttachmentDbRow>(
+    `update attachments set ${assignments}
+      where workspace_id = $1 and id = $2
+      returning ${ATTACHMENT_COLUMNS}`,
+    [workspaceId, attachmentId, ...values],
+  );
+  const row = result.rows[0];
+  if (row === undefined)
+    throw new Error(`updateAttachmentRow: attachment ${attachmentId} not updated`);
+  return mapAttachmentRow(row);
 }

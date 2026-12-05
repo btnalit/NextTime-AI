@@ -1,4 +1,9 @@
-import type { ChatAgentKind, ToolCallMessageContent, TurnStatus } from '@nexttime/shared';
+import type {
+  AttachmentWire,
+  ChatAgentKind,
+  ToolCallMessageContent,
+  TurnStatus,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { redactedForAudit } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
@@ -10,6 +15,12 @@ import {
   assertAdminAgentAuthority,
   openAdminAgentSession,
 } from '../admin-agent/identity.js';
+import {
+  attachmentIdsOfMessage,
+  carryAttachments,
+  claimMessageAttachments,
+} from '../attachment/service.js';
+import type { AttachmentRow } from '../attachment/store.js';
 import {
   EvaluationContentWithheldError,
   assertNoSealHold,
@@ -597,6 +608,8 @@ export interface SendChatMessageInput {
   readonly text: string;
   /** Legacy 673: the key the client chose for this message (`send_chat_message.idempotencyKey`). */
   readonly idempotencyKey?: string;
+  /** C-005 AT2: the attachments the message carries (`send_chat_message.attachmentIds`). */
+  readonly attachmentIds?: readonly string[];
 }
 
 export interface SendChatMessageResult {
@@ -606,6 +619,9 @@ export interface SendChatMessageResult {
   readonly changed: boolean;
   /** The Turn's status now: `running` for a message just sent. */
   readonly turnStatus: TurnStatus;
+  /** C-005 AT2: the attachments this message now carries, as they read once it is sent — to push
+   *  (`chat.attachment`) after the commit. Empty for a message sent again under its key. */
+  readonly carriedAttachments: readonly AttachmentWire[];
 }
 
 /** The message a key names in a Chat, with who sent it and how its Turn stands now. */
@@ -642,14 +658,21 @@ async function messageOfKey(
   };
 }
 
-/** A send of a message already sent: the same person and the same text return it, as it stands;
- *  anything else under its key is refused. */
-function resentMessage(
+/** A send of a message already sent: the same person, the same text and the same attachments
+ *  (C-005 AT2: as a set) return it, as it stands; anything else under its key is refused. */
+async function resentMessage(
+  client: PoolClient,
+  workspaceId: string,
   sent: MessageOfKey,
   principalId: string,
   input: SendChatMessageInput,
-): SendChatMessageResult {
+): Promise<SendChatMessageResult> {
   if (sent.senderId !== principalId || sent.message.content.text !== input.text) {
+    throw new IdempotencyKeyReusedError(input.chatId, sent.message.id);
+  }
+  const carried = await attachmentIdsOfMessage(client, workspaceId, sent.message.id);
+  const asked = [...(input.attachmentIds ?? [])].sort();
+  if (carried.length !== asked.length || carried.some((id, at) => id !== asked[at])) {
     throw new IdempotencyKeyReusedError(input.chatId, sent.message.id);
   }
   return {
@@ -657,6 +680,7 @@ function resentMessage(
     turnId: sent.turnId,
     changed: false,
     turnStatus: sent.turnStatus,
+    carriedAttachments: [],
   };
 }
 
@@ -688,7 +712,7 @@ export async function sendChatMessage(
     const sent = await messageOfKey(client, workspaceId, input.chatId, input.idempotencyKey);
     if (sent !== null) {
       await assertChatKindAccess(client, workspaceId, chat, principalId, 'read');
-      return resentMessage(sent, principalId, input);
+      return resentMessage(client, workspaceId, sent, principalId, input);
     }
   }
   if (chat.archivedAt !== null) throw new ChatArchivedError(input.chatId);
@@ -703,14 +727,42 @@ export async function sendChatMessage(
   if (await sealWithholds(client, workspaceId, input.text)) {
     throw new EvaluationContentWithheldError('entry_turn');
   }
+  // C-005 AT2 (I-AT3): the attachments it carries, each checked and locked before anything is
+  // written (application/attachment `claimMessageAttachments`). An admin agent's Chat takes none:
+  // a person uploads only into their own entry Chats' (the upload route), and nothing else
+  // makes one this Chat's.
+  let attachments: readonly AttachmentRow[] = [];
+  if (input.attachmentIds !== undefined && input.attachmentIds.length > 0) {
+    try {
+      attachments = await claimMessageAttachments(
+        client,
+        workspaceId,
+        principalId,
+        input.chatId,
+        input.attachmentIds,
+      );
+    } catch (err) {
+      // The same message sent twice at once under its key: the one that waited on the winner's
+      // lock sees the attachments carried, and returns the winner's message instead.
+      if (
+        input.idempotencyKey === undefined ||
+        (err as { code?: unknown }).code !== 'attachment_already_sent'
+      ) {
+        throw err;
+      }
+      const sent = await messageOfKey(client, workspaceId, input.chatId, input.idempotencyKey);
+      if (sent === null) throw err;
+      return resentMessage(client, workspaceId, sent, principalId, input);
+    }
+  }
 
   const idempotencyKey = input.idempotencyKey;
   if (idempotencyKey === undefined) {
-    return startTurn(client, workspaceId, principalId, chat, input);
+    return startTurn(client, workspaceId, principalId, chat, input, attachments);
   }
   await client.query('SAVEPOINT send_chat_message_turn');
   try {
-    const started = await startTurn(client, workspaceId, principalId, chat, input);
+    const started = await startTurn(client, workspaceId, principalId, chat, input, attachments);
     await client.query('RELEASE SAVEPOINT send_chat_message_turn');
     return started;
   } catch (err) {
@@ -729,7 +781,7 @@ export async function sendChatMessage(
     // A running Turn of another message: refused as before. The key's own index cannot conflict
     // with no message holding the key — not finding it would contradict the violation.
     if (sent === null) throw err;
-    return resentMessage(sent, principalId, input);
+    return resentMessage(client, workspaceId, sent, principalId, input);
   }
 }
 
@@ -740,6 +792,7 @@ async function startTurn(
   principalId: string,
   chat: ChatRow,
   input: SendChatMessageInput,
+  attachments: readonly AttachmentRow[],
 ): Promise<SendChatMessageResult> {
   // leftover 64 (docs/STATUS.md §4): `roll_entry_containers` (`application/platform/runtime.ts`)
   // takes the *same* session-scoped advisory lock, keyed identically
@@ -795,6 +848,8 @@ async function startTurn(
     ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
   });
 
+  const carriedAttachments = await carryAttachments(client, workspaceId, attachments, message.id);
+
   if (chat.title === null) {
     await autoTitleChat(client, workspaceId, input.chatId, input.text);
   }
@@ -813,7 +868,7 @@ async function startTurn(
       : { agentKind: 'admin_agent', sessionId: adminSessionId }),
   });
 
-  return { message, turnId, changed: true, turnStatus: 'running' };
+  return { message, turnId, changed: true, turnStatus: 'running', carriedAttachments };
 }
 
 // -------------------------------------------------------------------------------------------

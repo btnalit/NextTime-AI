@@ -3,6 +3,7 @@ import type { Role } from '@nexttime/shared';
 import type { Pool } from 'pg';
 import type { ZodType } from 'zod';
 import { withWorkspace } from '../../adapters/db/pool.js';
+import { processAttachment } from '../attachment/index.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 
@@ -78,15 +79,16 @@ export interface Seeded {
   readonly gatekeeperId: string;
   readonly operationId: string;
   readonly actionRequestId: string;
-  /** C-005 AT1: a ready attachment in the chat, its file name the marker. */
+  /** C-005: a ready attachment of the owner's in the chat, its file name and text the marker. */
   readonly attachmentId: string;
 }
 
 /** Seeds `workspaceId` (whose owner is `ownerId`): a chat titled with the marker, through the
  *  capabilities a person uses; a gate, a published Operation on it and a pending request for it —
  *  the shape the CI e2e seed writes (.github/workflows/e2e.yml "Prepare the always-allow seed");
- *  and a ready attachment of the owner's in the chat (C-005 AT1), written as the platform would
- *  leave one once read — reading a file is AT2's, so no capability makes one ready yet. */
+ *  and a ready attachment of the owner's in the chat (C-005): stored as an upload stores one, past
+ *  the platform switch, then read the way the platform reads it (`processAttachment`: its
+ *  segments and its Source). */
 export async function seedWorkspace(
   pool: Pool,
   workspaceId: string,
@@ -152,24 +154,6 @@ export async function seedWorkspace(
          returning id`,
         [workspaceId, chat.id, ownerId, `${marker}.txt`, bytes.length, fingerprint],
       );
-      await client.query(
-        `update attachments set status = 'ready', stage = null, summary = $3
-          where workspace_id = $1 and id = $2`,
-        [
-          workspaceId,
-          attachment.rows[0]?.id,
-          {
-            chars: bytes.length,
-            lines: 1,
-            pages: null,
-            sheets: null,
-            rows: null,
-            width: null,
-            height: null,
-            ocr: false,
-          },
-        ],
-      );
       return {
         operationId: operation.rows[0]?.id ?? '',
         actionRequestId: request.rows[0]?.id ?? '',
@@ -178,6 +162,12 @@ export async function seedWorkspace(
     },
     { skipRoleSwitch: true },
   );
+  const read = await processAttachment(
+    pool,
+    { workspaceId, attachmentId: rows.attachmentId, uploadedBy: ownerId },
+    { pause: async () => {} },
+  );
+  if (read?.status !== 'ready') throw new Error(`seedWorkspace: the attachment is ${read?.status}`);
   return { workspaceId, ownerId, marker, chatId: chat.id, gatekeeperId, ...rows };
 }
 

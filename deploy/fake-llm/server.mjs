@@ -783,7 +783,9 @@ function goalStepScenario(messages) {
           factsToAssert: [],
           evidence: [{ kind: 'accept_s2_worker_note', content: { nonce } }],
           artifacts: [],
-          ...(report ? { output: { report: `accept_s2 report ${report} for goal step ${nonce}` } } : {}),
+          ...(report
+            ? { output: { report: `accept_s2 report ${report} for goal step ${nonce}` } }
+            : {}),
         },
       },
     },
@@ -1238,6 +1240,10 @@ const ENTRY_ONLY_TOOLS = [
   'list_triggers',
   'get_trigger',
   'list_trigger_runs',
+  // C-005 AT2: the files the person sent; the admin agent's chats take none.
+  'list_chat_attachments',
+  'get_attachment',
+  'read_attachment',
 ];
 
 function offeredToolNames(tools) {

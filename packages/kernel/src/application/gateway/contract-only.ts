@@ -14,9 +14,7 @@ import type { CapabilityName } from '@nexttime/shared';
  * capability's declared `repeat` the moment it leaves this list.
  */
 export const CONTRACT_ONLY_CAPABILITIES: Readonly<Partial<Record<CapabilityName, string>>> = {
-  // C-005 chat attachments: reading an attachment's text with the agent's tool (AT2). The metadata
-  // reads, removal and the limits landed with the upload (AT1).
-  read_attachment: 'AT2',
+  // Empty: the last of C-005's attachment capabilities (`read_attachment`) landed with AT2.
 };
 
 export function isContractOnly(name: string): boolean {

@@ -13,7 +13,7 @@ import type {
   TurnStatus,
   WorkerDefinitionKind,
 } from '@nexttime/shared';
-import { outcomeBasisTier } from '@nexttime/shared';
+import { ATTACHMENT_SOURCE_KIND, outcomeBasisTier } from '@nexttime/shared';
 import type { AuditResourceType, PlatformAuditResourceType } from './audit.js';
 import type { Translate } from './i18n.js';
 import { dailyBudgetsResetText } from './model-refused.js';
@@ -652,9 +652,11 @@ export function activityKindLabel(kind: string, t: Translate): string {
 }
 
 /** A Source's `kind` the kernel registers itself (`observed-facts.ts` `gatekeeper`,
- *  `worker-run-source.ts` `worker_run`, `task/result.ts`'s private `worker_session` transcript);
+ *  `worker-run-source.ts` `worker_run`, `task/result.ts`'s private `worker_session` transcript,
+ *  `attachment/processing.ts`'s private `attachment` for a file sent in a Chat — C-005 AT2);
  *  an ingest client names its own kinds freely, and those keep their raw name. */
 export const SOURCE_KIND_LABELS: Readonly<Record<string, BilingualLabel>> = {
+  [ATTACHMENT_SOURCE_KIND]: { zh: '对话附件', en: 'Chat attachment' },
   gatekeeper: { zh: '门', en: 'Gatekeeper' },
   worker_run: { zh: 'Worker 运行', en: 'Worker run' },
   worker_session: { zh: 'Worker 会话', en: 'Worker session' },

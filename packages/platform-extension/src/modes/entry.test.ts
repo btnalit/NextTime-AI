@@ -132,6 +132,9 @@ describe('registerEntryMode', () => {
       'list_triggers',
       'get_trigger',
       'list_trigger_runs',
+      'list_chat_attachments',
+      'get_attachment',
+      'read_attachment',
     ]);
     const getObject = fake.tools.get('get_object');
     expect(getObject?.description).toContain('Object');
@@ -844,6 +847,9 @@ describe('registerEntryMode — per-turn gate tool projection (C3)', () => {
     'list_triggers',
     'get_trigger',
     'list_trigger_runs',
+    'list_chat_attachments',
+    'get_attachment',
+    'read_attachment',
   ];
 
   let kernel: FakeKernel;
@@ -1029,8 +1035,8 @@ describe('registerEntryMode — per-turn gate tool projection (C3)', () => {
     expect(listReads()).toBe(4);
     expect(kernel.requests.filter((r) => r.capability !== 'list_allowed_operations')).toEqual([]);
     expect(fake.api.setActiveTools).not.toHaveBeenCalled();
-    // 31 static tools + 1 gate tool, each registered once.
-    expect(fake.api.registerTool).toHaveBeenCalledTimes(32);
+    // 34 static tools + 1 gate tool, each registered once.
+    expect(fake.api.registerTool).toHaveBeenCalledTimes(35);
     // Only the first projection is a change worth logging.
     expect(logLines(logSpy).filter((line) => line.includes('check=tool_projection'))).toHaveLength(
       1,

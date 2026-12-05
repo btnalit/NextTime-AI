@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest';
+import { sealCheckOf } from '../eval-seal/seal.js';
+import { SealSpanIndex } from '../eval-seal/span-index.js';
+import {
+  CREDENTIAL_PART_CHARS,
+  CREDENTIAL_PART_OVERLAP_CHARS,
+  credentialParts,
+  screenAttachmentText,
+} from './screening.js';
+import { lineOfOffset, lineStarts } from './text.js';
+
+/**
+ * C-005 AT2 (I-AT5) — the screening of an attachment's text (`screening.ts`): a suspected
+ * credential is refused with its line and never its value; evaluation content without a location.
+ * Every value here is fake.
+ */
+
+const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
+const noPause = async () => {};
+
+/** A text of ordinary lines, about `chars` characters long. */
+function filler(chars: number): string {
+  const line = 'the quick brown fox jumps over the lazy dog\n';
+  return line.repeat(Math.ceil(chars / line.length));
+}
+
+async function screen(text: string, seal: Parameters<typeof screenAttachmentText>[2] = null) {
+  return screenAttachmentText(text, lineStarts(text), seal, noPause);
+}
+
+describe('screenAttachmentText — credentials', () => {
+  it('passes an ordinary text', async () => {
+    expect(await screen('notes\nnothing secret here\n')).toEqual({ passed: true });
+    expect(await screen('')).toEqual({ passed: true });
+  });
+
+  it('refuses one with a suspected credential, naming its line and not its value', async () => {
+    const text = `first\nsecond\ntoken: ghp_${FAKE}\nfourth\n`;
+    const verdict = await screen(text);
+    expect(verdict).toEqual({
+      passed: false,
+      error: { code: 'credential_suspected', location: { kind: 'lines', from: 3, to: 3 } },
+    });
+    expect(JSON.stringify(verdict)).not.toContain(FAKE);
+  });
+
+  it('names the first of several', async () => {
+    const text = `a\nAuthorization: Bearer ${FAKE}\nb\nghp_${FAKE}\n`;
+    expect(await screen(text)).toMatchObject({
+      error: { location: { kind: 'lines', from: 2, to: 2 } },
+    });
+  });
+
+  it('finds one far into a long text, read in parts', async () => {
+    const before = filler(CREDENTIAL_PART_CHARS * 3);
+    const linesBefore = lineStarts(before).length - 1;
+    const text = `${before}key ghp_${FAKE}\n${filler(5000)}`;
+    let pauses = 0;
+    const verdict = await screenAttachmentText(text, lineStarts(text), null, async () => {
+      pauses += 1;
+    });
+    expect(verdict).toMatchObject({
+      error: { location: { kind: 'lines', from: linesBefore + 1, to: linesBefore + 1 } },
+    });
+    // It gave the event loop back between parts.
+    expect(pauses).toBeGreaterThanOrEqual(3);
+  });
+
+  it('a value on the line after its name, or a PEM block, is refused from the line it starts on', async () => {
+    for (const [head, body] of [
+      ['Authorization: Bearer\n', `  ${FAKE}\n`],
+      ['password: |\n', `  ${FAKE}\n`],
+      ['-----BEGIN PRIVATE KEY-----\n', `${FAKE}\n-----END PRIVATE KEY-----\n`],
+    ] as const) {
+      // The first part ends after the head (exactly a part long): what follows is the next part's.
+      const lines = filler(CREDENTIAL_PART_CHARS - head.length - 200);
+      const pad = `${'y'.repeat(CREDENTIAL_PART_CHARS - head.length - lines.length - 1)}\n`;
+      const cut = lines.length + pad.length;
+      const text = `${lines}${pad}${head}${body}${filler(1000)}`;
+      const starts = lineStarts(text);
+      const [firstPart] = credentialParts(starts);
+      expect(firstPart?.end, head).toBe(CREDENTIAL_PART_CHARS);
+      expect(await screen(text), head).toMatchObject({
+        error: { location: { from: lineOfOffset(starts, cut) } },
+      });
+    }
+  });
+
+  it('a long text holding none passes, part after part', async () => {
+    expect(await screen(filler(CREDENTIAL_PART_CHARS * 4))).toEqual({ passed: true });
+  });
+});
+
+describe('credentialParts', () => {
+  it('every line read, in parts of whole lines, each reading again the lines before it', () => {
+    expect(CREDENTIAL_PART_OVERLAP_CHARS).toBeGreaterThan(0);
+    let seed = 11;
+    const next = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31;
+      return seed;
+    };
+    for (let round = 0; round < 20; round++) {
+      const lines: string[] = [];
+      const count = 1 + (next() % 2000);
+      for (let i = 0; i < count; i++) {
+        const roll = next() % 100;
+        lines.push('x'.repeat(roll < 2 ? 19_000 : roll < 20 ? next() % 3000 : next() % 80));
+      }
+      const text = lines.join('\n');
+      const starts = lineStarts(text);
+      const parts = [...credentialParts(starts)];
+      const atLineStart = new Set(starts);
+      let read = 0;
+      for (const part of parts) {
+        expect(part.fresh).toBe(read);
+        expect(part.end).toBeGreaterThan(part.fresh);
+        expect(part.end - part.fresh).toBeLessThanOrEqual(CREDENTIAL_PART_CHARS);
+        for (const edge of [part.start, part.fresh, part.end]) {
+          expect(atLineStart.has(edge), String(edge)).toBe(true);
+        }
+        // Again: at least the overlap's worth of whole lines, or everything from the start.
+        expect(part.start === 0 || part.fresh - part.start >= CREDENTIAL_PART_OVERLAP_CHARS).toBe(
+          true,
+        );
+        // And not a whole line more than it needs.
+        const lineAfterStart = starts[starts.indexOf(part.start) + 1] as number;
+        expect(
+          part.start === part.fresh || part.fresh - lineAfterStart < CREDENTIAL_PART_OVERLAP_CHARS,
+        ).toBe(true);
+        read = part.end;
+      }
+      expect(read).toBe(text.length);
+    }
+    expect([...credentialParts(lineStarts(''))]).toEqual([]);
+  });
+});
+
+describe('screenAttachmentText — evaluation content', () => {
+  const holdout = 'the held back question asks which of the three routers drops packets first';
+  const spans = new SealSpanIndex();
+  spans.add(holdout);
+  const canary = `NTEVAL-${'0123456789abcdef'.repeat(2)}`;
+  const seal = sealCheckOf(new Set([canary.toLowerCase()]), spans);
+
+  it('refuses a verbatim run of a holdout case, with no location (I-E4)', async () => {
+    expect(await screen(`intro\n${holdout.toUpperCase()}\n`, seal)).toEqual({
+      passed: false,
+      error: { code: 'evaluation_content_withheld', location: null },
+    });
+  });
+
+  it("refuses a suite's canary", async () => {
+    expect(await screen(`see ${canary} here\n`, seal)).toMatchObject({
+      error: { code: 'evaluation_content_withheld' },
+    });
+  });
+
+  it('a credential is named first, with its line', async () => {
+    expect(await screen(`${holdout}\nghp_${FAKE}\n`, seal)).toMatchObject({
+      error: { code: 'credential_suspected', location: { from: 2 } },
+    });
+  });
+
+  it('passes text that only shares words with it, and anything when the workspace has no suite', async () => {
+    expect(await screen('which of the routers drops packets? none\n', seal)).toEqual({
+      passed: true,
+    });
+    expect(await screen(`${holdout}\n`, null)).toEqual({ passed: true });
+  });
+});

@@ -176,25 +176,22 @@ describe('dispatchCapability — decided before any transaction (unit, no DB)', 
     }
   });
 
-  // C-005: `read_attachment` answers 501 until its handler lands (AT2; AT1 wired the other four)
-  // — after the caller's authorization and its params check, before any transaction. It is
-  // named here (the capability matrix's `kernel_test` reads test files for the name), and called
-  // with params its schema accepts, so the 501 is the missing handler and nothing earlier. It is
-  // handle-channel: a person's console session reaches it too.
-  it('a contract-only capability answers 501 once its caller and params pass, before any transaction', async () => {
-    const attachmentId = randomUUID();
-    const calls: readonly (readonly [string, Record<string, unknown>, Role?])[] = [
-      ['read_attachment', { attachmentId, locator: { kind: 'lines', from: 1, to: 40 } }],
-    ];
-    expect(calls.map(([name]) => name).sort()).toEqual(
-      Object.keys(CONTRACT_ONLY_CAPABILITIES).sort(),
-    );
-    for (const [name, params, role = 'member'] of calls) {
-      await expect(
-        dispatchCapability({ pool: neverConnectPool }, humanCaller({ role }), name, params),
-        name,
-      ).rejects.toThrow(CapabilityNotImplementedError);
+  // C-005: the attachment capabilities were registered ahead of their handlers (AT0) and each
+  // answered 501 until it landed — AT1's four (attachment-service.integration.test.ts) and AT2's
+  // `read_attachment` (attachment-reads.integration.test.ts). The list is empty now: the next
+  // contract-first capability puts a name back on it.
+  it('the attachment capabilities left the list: AT2 wired read_attachment', () => {
+    for (const name of [
+      'list_chat_attachments',
+      'get_attachment',
+      'remove_attachment',
+      'get_attachment_limits',
+      'read_attachment',
+    ]) {
+      expect(isContractOnly(name), name).toBe(false);
+      expect(CAPABILITY_HANDLERS.has(name), name).toBe(true);
     }
+    expect(Object.keys(CONTRACT_ONLY_CAPABILITIES)).toEqual([]);
   });
 
   // The mechanism itself (`dispatch.ts`'s `if (!handler) throw new CapabilityNotImplementedError

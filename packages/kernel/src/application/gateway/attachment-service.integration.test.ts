@@ -188,8 +188,10 @@ describe.runIf(DATABASE_URL !== undefined)(
       return err as AttachmentUploadError;
     };
 
-    /** Reading a file and so making it ready is AT2's: here it is done as the platform will —
-     *  as its uploader, the only one who moves it out of processing. */
+    /** Marked ready directly, with a fixed summary: what this file tests is what a ready file
+     *  lists, downloads and removes as. Reading one to make it ready (`processAttachment`) is
+     *  attachment-reads.integration.test.ts's. Done as its uploader, the only one who moves it
+     *  out of processing. */
     const makeReady = async (attachmentId: string) => {
       const [row] = await rows<{ uploaded_by: string }>(
         'select uploaded_by from attachments where workspace_id = $1 and id = $2',

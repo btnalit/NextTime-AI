@@ -1,4 +1,5 @@
 import {
+  ATTACHMENT_SOURCE_KIND,
   CONFLICT_TYPE_VALUES,
   DECISION_STATUS_VALUES,
   EPISTEMIC_STATUS_VALUES,
@@ -241,6 +242,8 @@ describe('lib/labels', () => {
     // A kind this table does not know keeps its raw name.
     expect(activityKindLabel('test.ingest', zhT)).toBe('test.ingest');
     expect(sourceKindLabel('ragflow', zhT)).toBe('ragflow');
+    // C-005 AT2: the Source the platform keeps for a file sent in a Chat.
+    expect(sourceKindLabel(ATTACHMENT_SOURCE_KIND, zhT)).toBe('对话附件');
     expect(sourceVisibilityLabel('private', zhT)).toBe('仅自己');
   });
 

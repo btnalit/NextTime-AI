@@ -20,7 +20,27 @@ export {
   type AttachmentUploadErrorCode,
   attachmentNotFound,
 } from './errors.js';
+export {
+  ATTACHMENT_PROCESSING_PRINCIPAL_DISPLAY_NAME,
+  type AttachmentProcessor,
+  type AttachmentProcessorOptions,
+  type ProcessingCandidate,
+  createAttachmentProcessor,
+  kickAttachmentProcessing,
+  processAttachment,
+  setAttachmentProcessor,
+  unsetAttachmentProcessor,
+} from './processing.js';
+export {
+  ATTACHMENT_EXCERPT_MAX_CHARS,
+  ATTACHMENT_EXCERPT_MAX_LINES,
+  ATTACHMENT_PROMPT_INLINE_BUDGET_CHARS,
+  type AttachmentReader,
+  attachmentPromptFor,
+  readAttachmentPart,
+} from './reads.js';
 export { type JudgedFile, extensionOf, isPlainText, judgeFile } from './sniff.js';
+export { usedAttachmentsOf } from './used.js';
 export {
   ATTACHMENT_RETENTION_PRINCIPAL_DISPLAY_NAME,
   type AttachmentActor,
@@ -30,6 +50,9 @@ export {
   type UploadAttachmentInput,
   type UploadAttachmentResult,
   attachmentCategoryAvailability,
+  attachmentIdsOfMessage,
+  carryAttachments,
+  claimMessageAttachments,
   downloadAttachment,
   expireAttachmentsOnce,
   getAttachment,

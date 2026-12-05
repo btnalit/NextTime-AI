@@ -6,6 +6,7 @@ import {
   ATTACHMENT_LIST_MAX_LIMIT,
   ATTACHMENT_READ_MAX_CHARS,
   ATTACHMENT_RETENTION_MAX_DAYS,
+  ATTACHMENT_SOURCE_KIND,
   AttachmentLimitsSchema,
   AttachmentLocatorSchema,
   checkDistinctAttachmentIds,
@@ -3354,7 +3355,7 @@ const ingestCapabilities = [
       })
       .strict(),
     resultSchema: wire.RegisterSourceResultWireSchema,
-    description: `Register a Source (document/DB/API/person/agent session). Idempotent on (kind, name): registering a name you already own with the same visibility returns the existing Source with created: false; a name held by another owner, or registered with the other visibility, is 409 source_identity_conflict. A new Source’s name is at most ${NAME_MAX_LENGTH} characters (400 invalid_params); one already registered is not checked again.`,
+    description: `Register a Source (document/DB/API/person/agent session). Idempotent on (kind, name): registering a name you already own with the same visibility returns the existing Source with created: false; a name held by another owner, or registered with the other visibility, is 409 source_identity_conflict. A new Source’s name is at most ${NAME_MAX_LENGTH} characters (400 invalid_params); one already registered is not checked again. Kind "${ATTACHMENT_SOURCE_KIND}" is the platform’s own (a file sent in a Chat): 400 invalid_params.`,
   },
   {
     // S3.3: real handler (`submitObservationsHandler`). `activityId` optional — see this file's
@@ -6486,7 +6487,7 @@ const attachmentCapabilities = [
     minRole: 'member',
     paramsSchema: z.object({ attachmentId, locator: AttachmentLocatorSchema.optional() }).strict(),
     resultSchema: wire.AttachmentReadWireSchema,
-    description: `Read part of a ready attachment's text: the lines of a text, the pages of a PDF, the rows of one worksheet of a table — locator, from the start when absent. At most ${ATTACHMENT_READ_MAX_CHARS} characters come back: the part returned (locator) may end before the one asked for, and next says where to read on (null when the file ends there). An image has no text until its text is recognized: it reads as empty and whole. Its uploader alone may read it, or their agent for them: anyone else who can see it is 403 forbidden — a workspace owner included. Each read is recorded with the Turn that made it (usedAttachments). 409 attachment_not_ready while it is processing or after it was refused; 409 attachment_removed once it was removed or expired; a locator kind its category has no such parts of is 400 invalid_params.${ATTACHMENT_REFUSALS}`,
+    description: `Read part of a ready attachment's text: the lines of a text, the pages of a PDF, the rows of one worksheet of a table — locator, from the start when absent. At most ${ATTACHMENT_READ_MAX_CHARS} characters come back: the part returned (locator) may end before the one asked for, and next says where to read on (null when the file ends there). An image has no text until its text is recognized: it reads as empty and whole. Its uploader alone may read it, or their agent for them: anyone else who can see it is 403 forbidden — a workspace owner included. An agent reads it once a message carried it — before that the person has not given it to their agent, and it is 409 attachment_not_ready with details.sent false. Each read an agent makes in its Turn is recorded with that Turn (usedAttachments); a read outside one is in its call's audit row only. 409 attachment_not_ready while it is processing, or once it was rejected or failed; 409 attachment_removed once it was removed or expired; a locator kind its category has no such parts of is 400 invalid_params.${ATTACHMENT_REFUSALS}`,
   },
   {
     name: 'remove_attachment',

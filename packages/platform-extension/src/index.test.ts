@@ -116,7 +116,7 @@ describe('platformExtension() activation', () => {
 
     expect(() => platformExtension(pi)).not.toThrow();
 
-    expect(pi.registerTool).toHaveBeenCalledTimes(31);
+    expect(pi.registerTool).toHaveBeenCalledTimes(34);
     const registeredNames = vi.mocked(pi.registerTool).mock.calls.map(([tool]) => tool.name);
     expect(registeredNames.slice(0, 5)).toEqual([
       'get_object',

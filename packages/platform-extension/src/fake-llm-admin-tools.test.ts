@@ -19,7 +19,9 @@ const FAKE_LLM_SOURCE = readFileSync(
 function stringArray(name: string): string[] {
   const body = new RegExp(`const ${name} = \\[([^\\]]*)\\];`).exec(FAKE_LLM_SOURCE)?.[1];
   if (body === undefined) throw new Error(`deploy/fake-llm/server.mjs has no array ${name}`);
-  return [...body.matchAll(/'([^']+)'/g)].map((match) => match[1] as string);
+  // A comment's apostrophe would read as a quote: names are read from the code alone.
+  const code = body.replace(/\/\/.*$/gm, '');
+  return [...code.matchAll(/'([^']+)'/g)].map((match) => match[1] as string);
 }
 
 const entry = new Set<string>(ENTRY_TOOL_CAPABILITY_NAMES);

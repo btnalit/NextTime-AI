@@ -1623,6 +1623,54 @@ async function adminTrialWithSession(ctx: RecipeContext): Promise<string> {
   return trial.workspaceId;
 }
 
+/** The entry agent's Handle for the case's owner — an `entry` session's, signed by the task runtime
+ *  as the kernel issues it — scoped to `capabilities`: what makes a call from the owner's running
+ *  Turn (`callingTurnId`). */
+async function entryAgentHandle(
+  ctx: RecipeContext,
+  capabilities: readonly string[],
+): Promise<HeldHandle> {
+  const sessionId = randomUUID();
+  const issued = await withWorkspace(
+    ctx.pool,
+    { workspaceId: ctx.seed.workspaceId, principalId: ctx.seed.ownerId },
+    async (client) => {
+      await client.query(
+        `insert into sessions (workspace_id, id, principal_id, kind, on_behalf_of, status)
+         values ($1, $2, $3, 'entry', $3, 'active')`,
+        [ctx.seed.workspaceId, sessionId, ctx.seed.ownerId],
+      );
+      return issueHandle(client, {
+        sessionId,
+        scope: { capabilities: [...capabilities], resources: {} },
+        ttlSeconds: 600,
+        privateKey: getConfiguredTaskRuntime().privateKey,
+        basis: { kind: 'role', role: 'owner', credential: null },
+      });
+    },
+  );
+  // An entry session's Handle is container-held: its agent presents it through the source binding.
+  return { handle: issued.token, presented: 'source' };
+}
+
+/** How many reads of an attachment are recorded (Observations of its Source), as its uploader
+ *  sees them. */
+async function attachmentReadsRecorded(ctx: RecipeContext, attachmentId: string): Promise<number> {
+  return withWorkspace(
+    ctx.pool,
+    { workspaceId: ctx.seed.workspaceId, principalId: ctx.seed.ownerId },
+    async (client) => {
+      const result = await client.query<{ count: number }>(
+        `select count(*)::int as count from observations o
+           join sources s on s.workspace_id = o.workspace_id and s.id = o.source_id
+          where o.workspace_id = $1 and s.kind = 'attachment' and s.name = $2`,
+        [ctx.seed.workspaceId, attachmentId],
+      );
+      return result.rows[0]?.count ?? 0;
+    },
+  );
+}
+
 /** Extra cases for a row, beyond the one with schema-built params on the bare seed. A declaration
  *  holds on every path, so a row whose answer depends on state gets a case per state (per #493 on
  *  batch D4). */
@@ -2027,6 +2075,28 @@ const RECIPES: Readonly<Record<string, Readonly<Record<string, Recipe>>>> = {
   },
   // CB7: a notification is marked read once; the second call finds it read and changes nothing —
   // its first `readAt` stays (linkage 0004's trigger refuses re-marking).
+  // C-005 AT2: a read changes nothing it reads. The row declares the entry agent's read in its
+  // Turn — the read it is for: each one is recorded with the Turn (an Observation), so the second
+  // moves the record (usedAttachments lists the part once). Its uploader reading it in the
+  // console records nothing, nor does an agent outside a Turn: only the call's own audit row.
+  read_attachment: {
+    'the entry agent, in a running Turn, the file sent': {
+      setUp: async (ctx) => {
+        await as(ctx, 'send_chat_message', {
+          chatId: ctx.seed.chatId,
+          text: 'read the file',
+          attachmentIds: [ctx.seed.attachmentId],
+        });
+        return { attachmentId: ctx.seed.attachmentId };
+      },
+      by: (ctx) => entryAgentHandle(ctx, ['read_attachment']),
+      moves: (ctx, params) => attachmentReadsRecorded(ctx, params.attachmentId as string),
+    },
+    'its uploader, in the console': {
+      setUp: async (ctx) => ({ attachmentId: ctx.seed.attachmentId }),
+      repeat: 'idempotent',
+    },
+  },
   mark_notifications_read: {
     'an unread notification, by id': {
       first: { marked: 1, unread: 0 },
@@ -3605,6 +3675,8 @@ async function ownerNotification(ctx: RecipeContext): Promise<NotificationRow> {
 const RECIPES_ONLY: ReadonlySet<string> = new Set([
   // Its result names no entity: its recipe says which (the salt the secret carries).
   'mint_connection_secret',
+  // Its two callers each have a recipe: the bare seed's call is the second of them.
+  'read_attachment',
   'reject_admin_proposal_segment',
   'apply_admin_proposal_segment',
   'withdraw_admin_proposal',

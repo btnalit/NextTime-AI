@@ -42,6 +42,7 @@ import {
   readAttachment,
   readContentBytes,
   toAttachmentWire,
+  updateAttachmentRow,
   workspaceAttachmentBytes,
 } from './store.js';
 
@@ -52,10 +53,9 @@ import {
  * what must always be true (core 0067: who reads content, the edges, the release of content on a
  * terminal status); this module decides who may ask for what and answers in the contract's codes.
  *
- * AT1 stores and serves; it reads nothing out of a file. An upload is judged by its bytes
- * (`sniff.ts`) and stored `processing` while it waits to be screened: screening and reading a
- * text, and only then `ready`, are AT2's (I-AT5: no check, no read). So in AT1 nothing becomes
- * ready on its own, and nothing is read by an agent.
+ * An upload is judged by its bytes (`sniff.ts`) and stored `processing` while it waits to be
+ * screened: screening and reading a text, and only then `ready`, are `processing.ts`'s (AT2,
+ * I-AT5: no check, no read); what an agent reads of it is `reads.ts`'s.
  *
  * Who (§4.12 "谁能做什么"):
  *   - the upload, the download and the removal are a person's (the human channel); the metadata
@@ -169,8 +169,9 @@ function refuseUpload(
  *     and for a category not taken now (`details.category`, `details.reason`);
  *   - `credentials_in_text` / `redacted_text_submitted` (400) for a file name holding a suspected
  *     credential, or the mark a read puts where one stood (`details.field` is `filename`);
- *   - `not_found` (404) for a Chat that is not the uploader's own; `chat_archived` (409) for an
- *     archived one;
+ *   - `not_found` (404) for a Chat that is not the uploader's own, and for an admin agent's
+ *     (AT2: the admin agent reads no attachments, and the platform's work needs none of a person's
+ *     files); `chat_archived` (409) for an archived one;
  *   - `too_large` (413) over the file's limit (`details.limitBytes`);
  *   - `quota_exceeded` (409) when the content would take the workspace past its quota
  *     (`details.usedBytes`, `details.limitBytes`).
@@ -204,7 +205,7 @@ export async function uploadAttachment(
 
   const chat = await client.query<{ archived_at: Date | null }>(
     `select archived_at from chats
-      where workspace_id = $1 and id = $2 and owner_principal_id = $3`,
+      where workspace_id = $1 and id = $2 and owner_principal_id = $3 and agent_kind = 'entry'`,
     [workspaceId, input.chatId, uploaderId],
   );
   const chatRow = chat.rows[0];
@@ -320,7 +321,7 @@ async function chatReadable(
 }
 
 /** One attachment `viewer` may read the metadata of; 404 otherwise. */
-async function visibleAttachment(
+export async function visibleAttachment(
   client: PoolClient,
   workspaceId: string,
   viewer: AttachmentViewer,
@@ -404,8 +405,9 @@ export async function listChatAttachments(
 // The original
 // -------------------------------------------------------------------------------------------
 
-/** A ready attachment's status refusals, shared by the download and (AT2) the reads. */
-function assertReady(row: AttachmentRow): void {
+/** A ready attachment's status refusals, shared by the download, a message carrying it and
+ *  `read_attachment`. */
+export function assertReady(row: AttachmentRow): void {
   if (row.status === 'removed' || row.status === 'expired') {
     throw new AttachmentError('attachment_removed', `attachment ${row.id} is ${row.status}`, {
       attachmentId: row.id,
@@ -458,6 +460,107 @@ export async function downloadAttachment(
     payload: { chatId: row.chatId, filename: row.filename, sizeBytes: row.sizeBytes },
   });
   return { attachment: toAttachmentWire(row), bytes };
+}
+
+// -------------------------------------------------------------------------------------------
+// A message carrying attachments (AT2)
+// -------------------------------------------------------------------------------------------
+
+/**
+ * `send_chat_message`'s `attachmentIds` (§4.3, I-AT3), checked before anything is sent, in the
+ * sender's transaction: each a `ready` attachment of this Chat that the sender uploaded and no
+ * message carries yet, together within the platform's per-message limits. Refused, in this order:
+ *   - 400 `too_many_files`: more ids than `maxFilesPerMessage`;
+ *   - per id, in the order given: 404 `not_found` for one the sender did not upload into this Chat
+ *     (or that does not exist); 409 `attachment_not_ready` while it is `processing`, or once it was
+ *     refused (`rejected`, `failed`); 409 `attachment_removed` once removed or expired; 409
+ *     `attachment_already_sent` for one an earlier message carries (`details.messageId`);
+ *   - 400 `too_many_files`: more images than `maxImagesPerMessage`;
+ *   - 400 `too_large`: their sizes together over `maxBytesPerMessage` (`details.limitBytes`).
+ * The rows are locked (`for update`) until the sender's transaction ends, so a removal, or another
+ * message naming the same one, waits for this one and then sees it carried. The platform switch is
+ * not read: it stops new uploads only (§4.12). Returns the rows, in the order given.
+ */
+export async function claimMessageAttachments(
+  client: PoolClient,
+  workspaceId: string,
+  senderId: string,
+  chatId: string,
+  attachmentIds: readonly string[],
+): Promise<AttachmentRow[]> {
+  const { settings } = await readPlatformSettings(client);
+  const limits = settings.attachmentLimits;
+  if (attachmentIds.length > limits.maxFilesPerMessage) {
+    throw new AttachmentError(
+      'too_many_files',
+      `a message carries at most ${limits.maxFilesPerMessage} files`,
+      { maxFilesPerMessage: limits.maxFilesPerMessage },
+    );
+  }
+  const rows: AttachmentRow[] = [];
+  for (const attachmentId of attachmentIds) {
+    const row = await readAttachment(client, workspaceId, attachmentId, { forUpdate: true });
+    if (row === null || row.chatId !== chatId || row.uploadedBy !== senderId) {
+      throw attachmentNotFound(attachmentId);
+    }
+    assertReady(row);
+    if (row.messageId !== null) {
+      throw new AttachmentError(
+        'attachment_already_sent',
+        `attachment ${row.id} was sent with an earlier message`,
+        { attachmentId: row.id, messageId: row.messageId },
+      );
+    }
+    rows.push(row);
+  }
+  const images = rows.filter((row) => row.category === 'image').length;
+  if (images > limits.maxImagesPerMessage) {
+    throw new AttachmentError(
+      'too_many_files',
+      `a message carries at most ${limits.maxImagesPerMessage} images`,
+      { maxImagesPerMessage: limits.maxImagesPerMessage },
+    );
+  }
+  const totalBytes = rows.reduce((sum, row) => sum + row.sizeBytes, 0);
+  if (totalBytes > limits.maxBytesPerMessage) {
+    throw new AttachmentError(
+      'too_large',
+      `the files of a message are at most ${limits.maxBytesPerMessage} bytes together`,
+      { limitBytes: limits.maxBytesPerMessage },
+    );
+  }
+  return rows;
+}
+
+/** The attachments `claimMessageAttachments` checked, now carried by `messageId` (written once,
+ *  core 0067's guard) — to push once the message committed. */
+export async function carryAttachments(
+  client: PoolClient,
+  workspaceId: string,
+  rows: readonly AttachmentRow[],
+  messageId: string,
+): Promise<AttachmentWire[]> {
+  const carried: AttachmentWire[] = [];
+  for (const row of rows) {
+    const updated = await updateAttachmentRow(client, workspaceId, row.id, 'message_id = $3', [
+      messageId,
+    ]);
+    carried.push(toAttachmentWire(updated));
+  }
+  return carried;
+}
+
+/** The ids of the attachments `messageId` carries, sorted (a resent message's check). */
+export async function attachmentIdsOfMessage(
+  client: PoolClient,
+  workspaceId: string,
+  messageId: string,
+): Promise<string[]> {
+  const result = await client.query<{ id: string }>(
+    'select id from attachments where workspace_id = $1 and message_id = $2 order by id',
+    [workspaceId, messageId],
+  );
+  return result.rows.map((row) => row.id);
 }
 
 // -------------------------------------------------------------------------------------------

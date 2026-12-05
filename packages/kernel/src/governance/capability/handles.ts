@@ -236,6 +236,11 @@ const ENTRY_CEILING_EXTRA_CAPABILITY_NAMES = [
   'list_triggers',
   'get_trigger',
   'list_trigger_runs',
+  // C-005 AT2 (§4.7): the files its person sent in a message — on a Handle only the obo's own
+  // Chats', and the content only once a message carried it (application/attachment reads.ts).
+  'list_chat_attachments',
+  'get_attachment',
+  'read_attachment',
 ] as const;
 
 /**

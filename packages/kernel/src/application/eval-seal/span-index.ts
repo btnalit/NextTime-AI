@@ -19,7 +19,14 @@ const CANARY_PATTERN = /nteval-[0-9a-f]{32}/g;
 
 /** `text` as the seal compares it. */
 export function normalizeSealText(text: string): string {
-  return text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
+  return normalizeSealPiece(text).trim();
+}
+
+/** {@link normalizeSealText} without the trim: one piece of a long text normalized on its own
+ *  (C-005 AT2, `seal.ts`'s `SealCheck.withholdsLongText`), which then joins the pieces before and
+ *  after it. */
+export function normalizeSealPiece(text: string): string {
+  return text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ');
 }
 
 /** Every string a JSON-shaped value holds — its string leaves and its object keys. */

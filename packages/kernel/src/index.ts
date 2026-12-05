@@ -21,7 +21,14 @@ import {
 import { TaskSupervisorClient } from './adapters/supervisor-client/index.js';
 import type { TaskSupervisorClientPort } from './adapters/supervisor-client/index.js';
 import { adminAgentEnabled } from './application/admin-agent/index.js';
-import { expireAttachmentsOnce } from './application/attachment/index.js';
+import {
+  type ProcessingCandidate,
+  attachmentPromptFor,
+  createAttachmentProcessor,
+  expireAttachmentsOnce,
+  setAttachmentProcessor,
+  unsetAttachmentProcessor,
+} from './application/attachment/index.js';
 import { adminProposalRejectionBreaker } from './application/change-plan/index.js';
 import {
   chatMessageText,
@@ -657,6 +664,20 @@ export interface CreateBackgroundServicesOptions {
    *  as `onDraftExpiryComplete`. */
   readonly onAttachmentExpiryComplete?: (result: { expired: number }) => void;
   /**
+   * C-005 AT2 (`application/attachment/processing.ts`): how often the attachment processor sweeps
+   * for attachments still `processing` — one a kick missed (the kernel stopped while it waited).
+   * An upload is processed as soon as it commits (its route kicks the processor), and the
+   * processor sweeps once when the background services start; this is only the backstop's cadence.
+   * Default `DEFAULT_ATTACHMENT_PROCESSING_SWEEP_INTERVAL_MS` (1 minute); `0` sweeps only at start.
+   */
+  readonly attachmentProcessingSweepIntervalMs?: number;
+  /** Called when processing one attachment throws (its transactions, never its content), or a
+   *  sweep's scan does. Defaults to a no-op; `main()` logs it. */
+  readonly onAttachmentProcessingError?: (error: unknown) => void;
+  /** Called when an attachment could not be read and is `failed` — with the kernel's reason, never
+   *  the text. Defaults to a no-op; `main()` logs it at warn. */
+  readonly onAttachmentProcessingFailure?: (candidate: ProcessingCandidate, reason: string) => void;
+  /**
    * S3.8: how often `substrate/audit`'s `runInvariantChecks` runs. Default
    * `DEFAULT_INVARIANT_CHECK_INTERVAL_MS` (10 minutes); `0` disables the scheduler entirely (no
    * timer is ever started — see that constant's own doc comment). `main()` reads this from
@@ -798,6 +819,10 @@ export const DEFAULT_DRAFT_EXPIRY_INTERVAL_MS = 6 * 60 * 60 * 1000;
  *  interval, as the draft-expiry sweep's does. */
 export const DEFAULT_ATTACHMENT_EXPIRY_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
+/** Default attachment-processing sweep interval — 1 minute (C-005 AT2): the backstop for an upload
+ *  whose kick was lost; every upload is otherwise processed as soon as it commits. */
+export const DEFAULT_ATTACHMENT_PROCESSING_SWEEP_INTERVAL_MS = 60 * 1000;
+
 /** Default S3.8 invariant-check tick interval — 10 minutes (docs/development-tasks.md S3.8
  *  deliverable 1: "`INVARIANT_CHECK_INTERVAL_MS`, default 10 min, 0 disables"). `main()` reads
  *  this from `INVARIANT_CHECK_INTERVAL_MS`; `0` disables the scheduler entirely (no timer is ever
@@ -868,8 +893,12 @@ export function createBackgroundServices(
   // one place that resolves it back to text, reading the row under the originating principal's
   // own RLS context (the same visibility the Chat itself has) rather than the outbox's
   // workspace-wide access.
+  //
+  // C-005 AT2: the message's attachments, listed after its text (`attachmentPromptFor`) — read in
+  // the same transaction, as the same person (the attachments' uploader), each read recorded on
+  // this Turn.
   const resolveTurnPrompt: ResolveTurnPrompt = async (event) => {
-    const row = await withWorkspace(
+    const resolved = await withWorkspace(
       options.pool,
       { workspaceId: event.workspaceId, principalId: event.principalId },
       async (client) => {
@@ -877,15 +906,23 @@ export function createBackgroundServices(
           'select content from chat_messages where workspace_id = $1 and id = $2',
           [event.workspaceId, event.chatMessageId],
         );
-        return result.rows[0];
+        const row = result.rows[0];
+        if (!row) return undefined;
+        const attachments = await attachmentPromptFor(client, event.workspaceId, {
+          chatMessageId: event.chatMessageId,
+          turnId: event.turnId,
+        });
+        return { text: chatMessageText(row.content), attachments };
       },
     );
-    if (!row) {
+    if (!resolved) {
       throw new Error(
         `resolveTurnPrompt: no chat_messages row for workspace ${event.workspaceId}, id ${event.chatMessageId}`,
       );
     }
-    return chatMessageText(row.content);
+    return resolved.attachments === ''
+      ? resolved.text
+      : `${resolved.text}\n\n${resolved.attachments}`;
   };
   // R-55: a TurnStarted delivered after its Turn ended (Stop before delivery, or a row replayed
   // after the startup recovery scan) starts nothing — same RLS context as the prompt read above.
@@ -975,6 +1012,18 @@ export function createBackgroundServices(
   const onAttachmentExpiryComplete = options.onAttachmentExpiryComplete ?? (() => {});
   let attachmentExpiryTimer: NodeJS.Timeout | undefined;
   let attachmentExpiryRunning = false;
+
+  // C-005 AT2: the attachment processor — installed while the background services run, so an
+  // upload's route can kick it (`kickAttachmentProcessing`); a sweep at start, then on an interval,
+  // takes what a kick missed.
+  const onAttachmentProcessingError = options.onAttachmentProcessingError ?? (() => {});
+  const attachmentProcessor = createAttachmentProcessor(options.pool, {
+    onError: (_candidate, error) => onAttachmentProcessingError(error),
+    ...(options.onAttachmentProcessingFailure
+      ? { onFailure: options.onAttachmentProcessingFailure }
+      : {}),
+  });
+  let attachmentProcessingTimer: NodeJS.Timeout | undefined;
 
   // S3.8: same "composition root holds the timer handle, start()/stop() paired" shape as every
   // reaper above — see this file's own doc comment on `DEFAULT_INVARIANT_CHECK_INTERVAL_MS`/
@@ -1308,6 +1357,24 @@ export function createBackgroundServices(
           attachmentExpiryTimer.unref?.();
         }
 
+        // C-005 AT2: the attachment processor — a sweep now (what a stopped kernel left
+        // `processing`), then on an interval unless `attachmentProcessingSweepIntervalMs === 0`.
+        setAttachmentProcessor(attachmentProcessor);
+        const attachmentProcessingSweep = (): void => {
+          attachmentProcessor.sweep().catch(onAttachmentProcessingError);
+        };
+        attachmentProcessingSweep();
+        const attachmentProcessingSweepIntervalMs =
+          options.attachmentProcessingSweepIntervalMs ??
+          DEFAULT_ATTACHMENT_PROCESSING_SWEEP_INTERVAL_MS;
+        if (attachmentProcessingSweepIntervalMs > 0) {
+          attachmentProcessingTimer = setInterval(
+            attachmentProcessingSweep,
+            attachmentProcessingSweepIntervalMs,
+          );
+          attachmentProcessingTimer.unref?.();
+        }
+
         // fix/invoke-worker-wait-and-outbox-prune: `pruneDispatched` (PR #76) had nothing calling
         // it — wire it up the same "composition root holds the timer handle, start()/stop() paired"
         // way every reaper above does. `outboxPruneDays === 0` is a deliberate opt-out (no timer
@@ -1428,6 +1495,11 @@ export function createBackgroundServices(
         clearInterval(attachmentExpiryTimer);
         attachmentExpiryTimer = undefined;
       }
+      if (attachmentProcessingTimer) {
+        clearInterval(attachmentProcessingTimer);
+        attachmentProcessingTimer = undefined;
+      }
+      unsetAttachmentProcessor(attachmentProcessor);
       if (outboxPruneInitialTimer) {
         clearTimeout(outboxPruneInitialTimer);
         outboxPruneInitialTimer = undefined;
@@ -1918,6 +1990,12 @@ export function main(): void {
       onAttachmentExpiryError: (err: unknown) => app.log.error(err),
       onAttachmentExpiryComplete: ({ expired }: { expired: number }) =>
         app.log.info({ expired }, 'attachment expiry sweep complete'),
+      onAttachmentProcessingError: (err: unknown) => app.log.error(err),
+      onAttachmentProcessingFailure: (candidate: ProcessingCandidate, reason: string) =>
+        app.log.warn(
+          { workspaceId: candidate.workspaceId, attachmentId: candidate.attachmentId, reason },
+          'attachment could not be read: failed',
+        ),
       invariantCheckIntervalMs,
       invariantMetrics,
       onInvariantCheckError: (err: unknown) => app.log.error(err),
