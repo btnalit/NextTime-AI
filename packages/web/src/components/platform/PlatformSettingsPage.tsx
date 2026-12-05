@@ -1,4 +1,5 @@
 import {
+  type GoalBudget,
   type PlatformRoleWire,
   type PlatformSettingsWire,
   type PlatformWorkspaceWire,
@@ -110,7 +111,11 @@ type EditableKey =
   | 'defaultPlatformRole'
   | 'passwordMinLength'
   | 'triggerMinIntervalMinutes'
-  | 'triggerActiveLimitPerPerson';
+  | 'triggerActiveLimitPerPerson'
+  | 'promptMaxTokens'
+  | 'promptMaxSteps'
+  | 'promptMaxRevisions'
+  | 'promptMaxWallClockMinutes';
 
 /** Every field is edited as a string; `''` means "not set" for the nullable ones. The one boolean,
  *  `triggersEnabled`, is its own state in the form. */
@@ -130,7 +135,48 @@ function toFormValues(settings: PlatformSettingsWire): FormValues {
     passwordMinLength: String(settings.passwordMinLength),
     triggerMinIntervalMinutes: String(settings.triggerMinIntervalMinutes),
     triggerActiveLimitPerPerson: String(settings.triggerActiveLimitPerPerson),
+    promptMaxTokens: String(settings.triggerPromptBudget.maxTokens),
+    promptMaxSteps: String(settings.triggerPromptBudget.maxSteps),
+    promptMaxRevisions: String(settings.triggerPromptBudget.maxRevisions),
+    promptMaxWallClockMinutes: String(
+      Number((settings.triggerPromptBudget.maxWallClockSeconds / 60).toFixed(2)),
+    ),
   };
+}
+
+/** TR3b: the platform's budget for a sentence's scheduled task as the four fields hold it — whole
+ *  numbers (tokens and step attempts from 1, revisions from 0) and minutes above 0 — or `null`. */
+function promptBudgetOf(values: FormValues): GoalBudget | null {
+  const whole = (raw: string, min: number) => {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const value = Number(trimmed);
+    return Number.isSafeInteger(value) && value >= min ? value : null;
+  };
+  const maxTokens = whole(values.promptMaxTokens, 1);
+  const maxSteps = whole(values.promptMaxSteps, 1);
+  const maxRevisions = whole(values.promptMaxRevisions, 0);
+  const minutesText = values.promptMaxWallClockMinutes.trim();
+  const minutes = Number(minutesText);
+  const maxWallClockSeconds =
+    minutesText !== '' && Number.isFinite(minutes) && minutes > 0
+      ? Math.max(1, Math.round(minutes * 60))
+      : null;
+  return maxTokens !== null &&
+    maxSteps !== null &&
+    maxRevisions !== null &&
+    maxWallClockSeconds !== null
+    ? { maxTokens, maxSteps, maxRevisions, maxWallClockSeconds }
+    : null;
+}
+
+function sameBudget(a: GoalBudget, b: GoalBudget): boolean {
+  return (
+    a.maxTokens === b.maxTokens &&
+    a.maxSteps === b.maxSteps &&
+    a.maxRevisions === b.maxRevisions &&
+    a.maxWallClockSeconds === b.maxWallClockSeconds
+  );
 }
 
 /** The two scheduled-task limits' bounds — `update_platform_settings`' own (`capabilities.ts`). */
@@ -220,6 +266,7 @@ function PlatformSettingsForm({
     TRIGGER_ACTIVE_LIMIT_FLOOR,
     TRIGGER_ACTIVE_LIMIT_CEILING,
   );
+  const promptBudget = promptBudgetOf(values);
   const intervalRange = `${TRIGGER_MIN_INTERVAL_FLOOR_MINUTES}–${TRIGGER_INTERVAL_MAX_MINUTES}`;
   const limitRange = `${TRIGGER_ACTIVE_LIMIT_FLOOR}–${TRIGGER_ACTIVE_LIMIT_CEILING}`;
   const valid =
@@ -228,7 +275,8 @@ function PlatformSettingsForm({
     dailyLimit !== undefined &&
     monthlyBudget !== undefined &&
     triggerInterval !== undefined &&
-    triggerLimit !== undefined;
+    triggerLimit !== undefined &&
+    promptBudget !== null;
   // DoD item 4: a disabled 保存 says which field still needs fixing (the field labels' own words).
   const missing = [
     siteNameValid ? null : t('填写站点名', 'enter a site name'),
@@ -246,6 +294,9 @@ function PlatformSettingsForm({
     triggerLimit !== undefined
       ? null
       : t(`每人生效的定时任务数填 ${limitRange}`, `set the per-person limit to ${limitRange}`),
+    promptBudget !== null
+      ? null
+      : t('改正「一段话」每次运行的预算', 'fix the budget of a sentence’s run'),
   ].filter((item): item is string => item !== null);
 
   /** Only the keys whose value actually differs from the loaded row — `update_platform_settings`
@@ -275,6 +326,9 @@ function PlatformSettingsForm({
     }
     if (triggerLimit !== initial.triggerActiveLimitPerPerson) {
       patch.triggerActiveLimitPerPerson = triggerLimit;
+    }
+    if (promptBudget !== null && !sameBudget(promptBudget, initial.triggerPromptBudget)) {
+      patch.triggerPromptBudget = promptBudget;
     }
     return patch;
   }
@@ -606,6 +660,50 @@ function PlatformSettingsForm({
                 mono
               />
             </Field>
+
+            <fieldset className="stack-s" data-testid="platform-settings-prompt-budget">
+              <legend className="field-label">
+                {t('「一段话」每次运行的预算', 'Budget of each run of a sentence')}
+              </legend>
+              <div className="row-wrap">
+                {(
+                  [
+                    ['promptMaxTokens', 'Token'],
+                    ['promptMaxSteps', t('步骤尝试', 'Step attempts')],
+                    ['promptMaxRevisions', t('计划修订', 'Plan revisions')],
+                    ['promptMaxWallClockMinutes', t('用时（分钟）', 'Wall clock (minutes)')],
+                  ] as const
+                ).map(([key, label]) => (
+                  <Field key={key} id={`ps-${key}`} label={label}>
+                    <Input
+                      id={`ps-${key}`}
+                      value={values[key]}
+                      onChange={(event) => set(key, event.target.value)}
+                      disabled={submitting}
+                      invalid={promptBudget === null}
+                      inputMode="numeric"
+                      mono
+                      data-testid={`platform-settings-${key}`}
+                    />
+                  </Field>
+                ))}
+              </div>
+              {promptBudget === null ? (
+                <p className="field-error" role="alert">
+                  {t(
+                    'Token 与步骤尝试是 1 以上的整数，计划修订是 0 以上的整数，用时是大于 0 的分钟数',
+                    'Tokens and step attempts are whole numbers from 1, plan revisions from 0, and the wall clock is minutes above 0',
+                  )}
+                </p>
+              ) : (
+                <p className="field-hint">
+                  {t(
+                    '把一段话交给只读 Worker 的定时任务，没写预算时每次就用这个，写了也不能超过它（逐项）。调低只约束之后生效或改动的，已生效的照旧。',
+                    'What a scheduled task that hands a sentence to the read-only Worker gets for each run when it names none, and the most it may name, field by field. Lowering it applies to tasks made active or changed afterwards, not to those already active.',
+                  )}
+                </p>
+              )}
+            </fieldset>
           </div>
         </FormCardSection>
 

@@ -31,14 +31,18 @@ export interface TriggerOperationsBarProps {
 type OpenOp = 'runNow' | 'pause' | 'hold' | 'resume' | 'release' | 'delete' | null;
 
 /** What a manual run did, in a sentence. */
-export function runNowMessage(run: TriggerRunWire, t: Translate): string {
+export function runNowMessage(
+  run: TriggerRunWire,
+  t: Translate,
+  actionKind?: TriggerWire['action']['kind'],
+): string {
   if (run.outcome === 'started') {
     return t(
       '已立即运行：目标已经建好，结果会写回它的对话',
       'Run now: its goal was started and reports back to its conversation',
     );
   }
-  const note = triggerRunNote(run, t) ?? '';
+  const note = triggerRunNote(run, t, actionKind) ?? '';
   return run.outcome === 'skipped'
     ? t(`这次没有运行：${note}`, `This run did not start: ${note}`)
     : t(`这次没能发起：${note}`, `This run could not start: ${note}`);
@@ -136,7 +140,7 @@ export function TriggerOperationsBar({ trigger, viewer, http, onDone }: TriggerO
           confirmLabel={t('立即运行', 'Run now')}
           onConfirm={() =>
             run(http.call<TriggerRunWire>('run_trigger_now', { triggerId }), (result) =>
-              runNowMessage(result, t),
+              runNowMessage(result, t, trigger.action.kind),
             )
           }
         />

@@ -327,3 +327,59 @@ describe('TriggerDetailPage (S11 TR2b)', () => {
     expect((await screen.findByTestId('trigger-runs-empty')).textContent).toContain('还没有运行过');
   });
 });
+
+describe('TriggerDetailPage: a scheduled task that hands over a sentence (S11 TR3b)', () => {
+  const PROMPT_ACTION = {
+    kind: 'prompt',
+    text: '看一下各主机的磁盘使用',
+    workerDefinitionId: '00000000-0000-4000-8000-0000000000f9',
+    workerVersion: 1,
+  } as const;
+
+  it('says what it hands over and to whom: the workspace’s read-only Worker, not the entry agent', async () => {
+    renderPage(scriptedHttp(handlers(asCreator, () => triggerDetail({ action: PROMPT_ACTION }))));
+    expect((await screen.findByTestId('trigger-action')).textContent).toBe(
+      '把一段话交给只读 Worker：看一下各主机的磁盘使用',
+    );
+    expect(screen.getByTestId('trigger-worker').textContent).toContain(
+      'v1 · 工作区的只读 Worker，不是你的入口智能体：只能读和报告',
+    );
+  });
+
+  it('when the Worker it pinned is gone, its pause and its skipped runs say so, not a Procedure version', async () => {
+    renderPage(
+      scriptedHttp(
+        handlers(
+          asCreator,
+          () =>
+            triggerDetail({
+              action: PROMPT_ACTION,
+              status: 'paused',
+              pauseReason: 'procedure_unpublished',
+              pausedBy: null,
+              pausedByAuthority: null,
+              nextRunAt: null,
+            } as Partial<TriggerDetailWire>),
+          {
+            list_trigger_runs: () => ({
+              items: [
+                triggerRun({
+                  outcome: 'skipped',
+                  skipReason: 'target_unpublished',
+                  goalRunId: null,
+                  goalStatus: null,
+                }),
+              ],
+            }),
+          },
+        ),
+      ),
+    );
+    expect((await screen.findByTestId('trigger-pause-reason')).textContent).toBe(
+      '它钉住的只读 Worker 已不可用，平台暂停了它。修改并保存一次就会换成现在可用的，之后再恢复',
+    );
+    const [run] = await screen.findAllByTestId('trigger-run');
+    expect(run?.textContent).toContain('它钉住的只读 Worker 已不可用');
+    expect(run?.textContent).not.toContain('流程版本');
+  });
+});

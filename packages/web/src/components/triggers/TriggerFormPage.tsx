@@ -1,9 +1,11 @@
-import type {
-  ProcedureSummaryWire,
-  TriggerDetailWire,
-  TriggerSchedule,
-  TriggerSchedulePreviewWire,
-  TriggerWire,
+import {
+  type GoalBudget,
+  type ProcedureSummaryWire,
+  TRIGGER_PROMPT_MAX_CHARS,
+  type TriggerDetailWire,
+  type TriggerSchedule,
+  type TriggerSchedulePreviewWire,
+  type TriggerWire,
 } from '@nexttime/shared';
 import {
   type FormEvent,
@@ -25,15 +27,20 @@ import { breadcrumbFor } from '../../lib/nav.js';
 import { hrefs } from '../../lib/router.js';
 import {
   type ProcedureChoice,
+  type TriggerActionKind,
   type TriggerFormField,
   type TriggerFormProblem,
   type TriggerFormValues,
+  budgetFormValues,
+  budgetProblemText,
+  budgetText,
   fieldOfTriggerProblem,
   newTriggerForm,
   parametersTemplate,
   procedureChoices,
   procedureNoPlanLabel,
   procedureParameterFields,
+  promptPinGone,
   readTriggerForm,
   triggerChange,
   triggerFormFrom,
@@ -86,8 +93,11 @@ const CUSTOM = '';
  * reads cron and time zones, never the browser); saving makes it active at once (`create_trigger`)
  * or makes a new revision of it (`update_trigger`, only the fields that changed, each whole).
  *
- * Offered to a builder or a workspace owner (a Procedure scheduled task needs builder or above;
- * the 「一段话」 kind, for a member, comes with TR3b). A change is its creator's alone.
+ * What it does is a published Procedure (builder or above) or 「一段话」 (TR3b, any member): a
+ * sentence the workspace's read-only Worker is handed each time — not the person's entry agent —
+ * whose run may only read and report, within the platform's budget for it unless the person lowers
+ * it (`preview_trigger_schedule`'s `promptBudget`: members cannot read the platform settings). A
+ * member is offered only the sentence. A change is its creator's alone.
  */
 export function TriggerFormPage({ http, triggerId, onSaved }: TriggerFormPageProps) {
   const t = useT();
@@ -130,8 +140,8 @@ export function TriggerFormPage({ http, triggerId, onSaved }: TriggerFormPagePro
               'Saving makes a new revision of it, confirmed by you; a run already started keeps the revision it started under.',
             )
           : t(
-              '保存后立即生效：到点以你的名义从选定的流程建目标，每次在预算内运行，结果写回它自己的对话。',
-              'It is active once saved: at its times it starts a goal from the chosen Procedure in your name, within its budget, and reports back to its own conversation.',
+              '保存后立即生效：到点以你的名义建一个目标，每次在预算内运行，结果写回它自己的对话。',
+              'It is active once saved: at its times it starts a goal in your name, within its budget, and reports back to its own conversation.',
             )
       }
     />
@@ -143,23 +153,15 @@ export function TriggerFormPage({ http, triggerId, onSaved }: TriggerFormPagePro
   );
 
   if (!editing) {
-    if (reader.principalId === null) {
-      return (
-        <div className="page trigger-form-page">
-          {header}
-          <SkeletonRows count={6} label="Loading" testId="trigger-form-loading" />
-        </div>
-      );
-    }
-    if (can('create_trigger') === false || !reader.mayRunProcedures) {
+    if (can('create_trigger') === false) {
       return (
         <div className="page trigger-form-page">
           {header}
           <EmptyState
             title={t('你还不能建定时任务', 'You cannot make a scheduled task yet')}
             body={t(
-              '定时任务按时间表从已发布的流程建目标，要有构建者或工作区所有者的角色。',
-              'A scheduled task starts a goal from a published Procedure on a schedule; it takes the builder or workspace owner role.',
+              '建定时任务要有成员或以上的角色：成员可以让只读 Worker 定时做一段话的事，构建者和工作区所有者还可以定时运行流程。',
+              'Making a scheduled task takes the member role or above: a member may have the read-only Worker do what a sentence says on a schedule, and a builder or workspace owner may also run a Procedure on one.',
             )}
             action={backTo}
             testId="trigger-form-forbidden"
@@ -167,10 +169,24 @@ export function TriggerFormPage({ http, triggerId, onSaved }: TriggerFormPagePro
         </div>
       );
     }
+    if (reader.principalId === null || !reader.roleKnown) {
+      return (
+        <div className="page trigger-form-page">
+          {header}
+          <SkeletonRows count={6} label="Loading" testId="trigger-form-loading" />
+        </div>
+      );
+    }
     return (
       <div className="page trigger-form-page">
         {header}
-        <TriggerForm http={http} trigger={null} onSaved={onSaved} onStale={() => undefined} />
+        <TriggerForm
+          http={http}
+          trigger={null}
+          mayRunProcedures={reader.mayRunProcedures}
+          onSaved={onSaved}
+          onStale={() => undefined}
+        />
       </div>
     );
   }
@@ -248,6 +264,7 @@ export function TriggerFormPage({ http, triggerId, onSaved }: TriggerFormPagePro
         key={trigger.revision}
         http={http}
         trigger={trigger}
+        mayRunProcedures={reader.mayRunProcedures}
         onSaved={onSaved}
         onStale={() => {
           setStale(true);
@@ -297,11 +314,14 @@ type Errors = Partial<Record<TriggerFormField, string>>;
 function TriggerForm({
   http,
   trigger,
+  mayRunProcedures,
   onSaved,
   onStale,
 }: {
   readonly http: CapabilityCaller;
   readonly trigger: TriggerWire | null;
+  /** Builder or above: may choose a Procedure; a member is offered only the sentence. */
+  readonly mayRunProcedures: boolean;
   readonly onSaved: (trigger: TriggerWire) => void;
   readonly onStale: () => void;
 }) {
@@ -309,7 +329,9 @@ function TriggerForm({
   const can = useRoleCan(http);
   const id = useId();
   const [values, setValues] = useState<TriggerFormValues>(() =>
-    trigger !== null ? triggerFormFrom(trigger) : newTriggerForm(browserTimeZone()),
+    trigger !== null
+      ? triggerFormFrom(trigger)
+      : newTriggerForm(browserTimeZone(), mayRunProcedures ? 'procedure' : 'prompt'),
   );
   const [moveToLatest, setMoveToLatest] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -318,15 +340,17 @@ function TriggerForm({
   const [error, setError] = useState<unknown | null>(null);
   const [nothingToSave, setNothingToSave] = useState(false);
 
-  const promptAction = trigger?.action.kind === 'prompt' ? trigger.action : null;
+  const prompt = values.actionKind === 'prompt';
   const pinned = trigger?.action.kind === 'procedure' ? trigger.action : null;
+  // Saving it is how a sentence's task paused for its gone Worker pins the current one.
+  const pinGone = trigger !== null && promptPinGone(trigger);
 
   const procedures = useCapabilityList<ProcedureSummaryWire>(
     http,
     'list_procedures',
     {},
     {
-      enabled: promptAction === null && can('list_procedures') === true,
+      enabled: mayRunProcedures && can('list_procedures') === true,
       autoLoadAll: true,
     },
   );
@@ -343,6 +367,7 @@ function TriggerForm({
           version: pinned.version,
           parameters: null,
           noPlan: null,
+          stepNumbers: new Map(),
         } satisfies ProcedureChoice,
         ...listed,
       ];
@@ -359,7 +384,11 @@ function TriggerForm({
       ? chosen.version
       : null;
 
-  const read = readTriggerForm(values, t, { procedureRequired: promptAction === null });
+  // The platform's budget for a sentence (its default and ceiling) as the last preview said it —
+  // members cannot read the platform settings — kept while a schedule being typed cannot be
+  // previewed.
+  const [promptCeiling, setPromptCeiling] = useState<GoalBudget | null>(null);
+  const read = readTriggerForm(values, t, { promptCeiling, editing: trigger !== null });
   const errors: Errors = { ...read.errors, ...serverErrors };
 
   // The schedule as the kernel reads it, once typing settles.
@@ -370,6 +399,10 @@ function TriggerForm({
     { schedule: settledSchedule, count: PREVIEW_COUNT },
     { enabled: settledSchedule !== null && can('preview_trigger_schedule') === true },
   );
+  const previewed = preview.state.status === 'ready' ? preview.state.data.promptBudget : null;
+  useEffect(() => {
+    if (previewed) setPromptCeiling(previewed);
+  }, [previewed]);
 
   function set<K extends keyof TriggerFormValues>(key: K, value: TriggerFormValues[K]): void {
     setValues((prev) => ({ ...prev, [key]: value }));
@@ -437,10 +470,15 @@ function TriggerForm({
         if (typeof problem !== 'string') continue;
         const at = fieldOfTriggerProblem(problem);
         if (at === null) {
-          rest.push(triggerFormProblem(problem, t));
+          rest.push(triggerFormProblem(problem, t, chosen));
           continue;
         }
-        const text = at !== 'procedure' ? scheduleProblemText(problem, t) : problem;
+        const text =
+          at === 'budget' || at === 'readOnly'
+            ? budgetProblemText(problem, t)
+            : at !== 'procedure' && at !== 'prompt'
+              ? scheduleProblemText(problem, t)
+              : problem;
         fields[at] = fields[at] ? `${fields[at]}；${text}` : text;
       }
       return { fields, rest };
@@ -547,26 +585,74 @@ function TriggerForm({
               />
             </Field>
 
-            {promptAction !== null ? (
-              <Field
-                id={`${id}-prompt`}
-                label={t('交给只读 Worker 的一段话', 'The sentence for the read-only Worker')}
-                hint={t(
-                  '这种定时任务的内容在这里还不能改。',
-                  'What this kind of scheduled task says cannot be changed here yet.',
-                )}
-              >
-                <Textarea
+            {mayRunProcedures ? (
+              <fieldset className="stack-s" data-testid="trigger-form-action-kind">
+                <legend className="field-label">{t('每次做什么', 'What each run does')}</legend>
+                <div className="row-wrap">
+                  {(
+                    [
+                      ['procedure', t('运行一个已发布的流程', 'Run a published Procedure')],
+                      [
+                        'prompt',
+                        t('把一段话交给只读 Worker', 'Hand a sentence to the read-only Worker'),
+                      ],
+                    ] as const satisfies readonly (readonly [TriggerActionKind, string])[]
+                  ).map(([kind, label]) => (
+                    <label key={kind} className="radio-option text-small">
+                      <input
+                        type="radio"
+                        name={`${id}-action-kind`}
+                        checked={values.actionKind === kind}
+                        onChange={() => set('actionKind', kind)}
+                        disabled={submitting}
+                        data-testid={`trigger-form-action-${kind}`}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ) : null}
+
+            {prompt ? (
+              <>
+                <Field
                   id={`${id}-prompt`}
-                  aria-label={t(
-                    '交给只读 Worker 的一段话',
-                    'The sentence for the read-only Worker',
+                  label={t('每次交给只读 Worker 的一段话', 'The sentence for the read-only Worker')}
+                  required
+                  hint={t(
+                    `到点后交给工作区的只读 Worker 去做，不是你的入口智能体：它只能读取、查看和报告，不能改动任何东西，结果写回这个定时任务的对话。这里不放凭据；最多 ${TRIGGER_PROMPT_MAX_CHARS} 个字符。`,
+                    `At its times this goes to the workspace’s read-only Worker, not your entry agent: it can only read, look and report — it changes nothing — and reports back to this scheduled task’s conversation. No credentials here; at most ${TRIGGER_PROMPT_MAX_CHARS} characters.`,
                   )}
-                  value={promptAction.text}
-                  readOnly
-                  minRows={3}
-                />
-              </Field>
+                  error={errors.prompt}
+                >
+                  <Textarea
+                    id={`${id}-prompt`}
+                    aria-label={t(
+                      '每次交给只读 Worker 的一段话',
+                      'The sentence for the read-only Worker',
+                    )}
+                    value={values.promptText}
+                    onChange={(event) => set('promptText', event.target.value)}
+                    disabled={submitting}
+                    invalid={errors.prompt !== undefined}
+                    minRows={3}
+                    placeholder={t(
+                      '比如：看一下各主机的磁盘使用，超过 80% 的列出来',
+                      'For example: look at each host’s disk use and list the ones above 80%',
+                    )}
+                    data-testid="trigger-form-prompt"
+                  />
+                </Field>
+                {pinGone ? (
+                  <Notice tone="warn" testId="trigger-form-pin-gone">
+                    {t(
+                      '它钉住的只读 Worker 已不可用，所以平台暂停了它。保存一次就会换成工作区现在可用的只读 Worker，之后再恢复它。',
+                      'The read-only Worker it pinned is no longer available, so the platform paused it. Saving pins one the workspace has now; resume it afterwards.',
+                    )}
+                  </Notice>
+                ) : null}
+              </>
             ) : (
               <>
                 <Field
@@ -902,51 +988,99 @@ function TriggerForm({
               <label className="checkbox">
                 <input
                   type="checkbox"
-                  checked={promptAction !== null || values.readOnly}
+                  checked={prompt || values.readOnly}
                   onChange={(event) => set('readOnly', event.currentTarget.checked)}
-                  disabled={submitting || promptAction !== null}
+                  disabled={submitting || prompt}
                   aria-describedby={`${id}-read-only-hint`}
                   data-testid="trigger-form-read-only"
                 />
                 <span>{t('每次运行只能观察', 'Each run may only observe')}</span>
               </label>
               <p id={`${id}-read-only-hint`} className="field-hint">
-                {promptAction !== null || values.readOnly
+                {prompt
                   ? t(
-                      '运行中的执行类请求直接被拒绝，不排队等审批。',
-                      'An execute request during a run is refused, never queued for approval.',
+                      '「一段话」的运行总是只读：只能读取和报告，执行类请求直接被拒绝。',
+                      'A sentence’s run is always read-only: it may only read and report, and an execute request is refused.',
                     )
-                  : t(
-                      '需要审批的步骤照常等人审批；无人审批时这一步就一直等着。',
-                      'A step that needs approval waits for a person’s approval, as any other does.',
-                    )}
+                  : values.readOnly
+                    ? t(
+                        '运行中的执行类请求直接被拒绝，不排队等审批。',
+                        'An execute request during a run is refused, never queued for approval.',
+                      )
+                    : t(
+                        '需要审批的步骤照常等人审批；无人审批时这一步就一直等着。',
+                        'A step that needs approval waits for a person’s approval, as any other does.',
+                      )}
               </p>
               {errors.readOnly ? <p className="field-error">{errors.readOnly}</p> : null}
             </div>
 
             <fieldset className="stack-s" data-testid="trigger-form-budget">
               <legend className="field-label">{t('每次运行的预算', 'Budget of each run')}</legend>
-              <div className="row-wrap">
-                {budgetFields.map((item) => (
-                  <Field key={item.key} id={`${id}-${item.key}`} label={item.label}>
-                    <Input
-                      id={`${id}-${item.key}`}
-                      type="number"
-                      min={item.min}
-                      step={item.step}
-                      inputMode="numeric"
-                      value={values[item.key]}
-                      onChange={(event) => set(item.key, event.target.value)}
-                      disabled={submitting}
-                      invalid={errors.budget !== undefined}
-                      data-testid={`trigger-form-budget-${item.key}`}
-                    />
-                  </Field>
-                ))}
-              </div>
+              {prompt ? (
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={values.promptBudgetDefault}
+                    onChange={(event) => {
+                      const useDefault = event.currentTarget.checked;
+                      setValues((prev) => ({
+                        ...prev,
+                        promptBudgetDefault: useDefault,
+                        // Lowering starts from the platform's.
+                        ...(!useDefault && promptCeiling !== null
+                          ? budgetFormValues(promptCeiling)
+                          : {}),
+                      }));
+                      setNothingToSave(false);
+                      setServerErrors({});
+                      setFormProblems([]);
+                    }}
+                    disabled={submitting}
+                    data-testid="trigger-form-prompt-budget-default"
+                  />
+                  <span>
+                    {t('用平台给「一段话」定的预算', 'Use the platform’s budget for a sentence')}
+                  </span>
+                </label>
+              ) : null}
+              {prompt && values.promptBudgetDefault ? null : (
+                <div className="row-wrap">
+                  {budgetFields.map((item) => (
+                    <Field key={item.key} id={`${id}-${item.key}`} label={item.label}>
+                      <Input
+                        id={`${id}-${item.key}`}
+                        type="number"
+                        min={item.min}
+                        step={item.step}
+                        inputMode="numeric"
+                        value={values[item.key]}
+                        onChange={(event) => set(item.key, event.target.value)}
+                        disabled={submitting}
+                        invalid={errors.budget !== undefined}
+                        data-testid={`trigger-form-budget-${item.key}`}
+                      />
+                    </Field>
+                  ))}
+                </div>
+              )}
               {errors.budget ? (
                 <p className="field-error" role="alert">
                   {errors.budget}
+                </p>
+              ) : prompt ? (
+                <p className="field-hint" data-testid="trigger-form-prompt-budget">
+                  {promptCeiling === null
+                    ? t('正在读平台的预算…', 'Reading the platform’s budget…')
+                    : values.promptBudgetDefault
+                      ? t(
+                          `每次运行：${budgetText(promptCeiling, t)}。这是平台定的，也是上限；要更少就取消勾选再调低。`,
+                          `Each run: ${budgetText(promptCeiling, t)}. The platform sets it, and it is also the most a sentence may have; untick to lower it.`,
+                        )
+                      : t(
+                          `只能调低，不能超过平台的上限：${budgetText(promptCeiling, t)}。任一项用完，那次的目标就停下。`,
+                          `It can only be lowered, never above the platform’s: ${budgetText(promptCeiling, t)}. When any is spent, that run’s goal stops.`,
+                        )}
                 </p>
               ) : (
                 <p className="field-hint">
