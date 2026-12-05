@@ -362,6 +362,7 @@ export function Routed({
           onOpenApproval={openApproval}
           onOpenTask={openTask}
           onOpenGoal={(id) => navigate(hrefs.goal(id))}
+          attachments={session.http}
         />
       );
       break;

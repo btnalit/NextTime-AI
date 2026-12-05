@@ -1,5 +1,6 @@
 import type {
   ActionRequestStatus,
+  AttachmentWire,
   ChatStreamPayload,
   NotificationWire,
   TaskStatus,
@@ -133,6 +134,14 @@ export interface TriggerUpdatedPush {
  *  the goal it started ended (`TriggerRunWire`, whole). Creator only, like the one above. */
 export interface TriggerRunPush {
   readonly run: TriggerRunWire;
+}
+
+/** C-005: `chat.attachment` — one of the subscribed Chat's files changed (checked, ready, refused,
+ *  carried by a message, removed, expired), whole: the `AttachmentWire` the reads return, metadata
+ *  only. Sent to the Chat's subscribers, so it arrives only for the Chat `subscribeChat` holds. */
+export interface ChatAttachmentPush {
+  readonly chatId: string;
+  readonly attachment: AttachmentWire;
 }
 
 interface ChatHistoryResult {
@@ -435,6 +444,7 @@ export class WsClient {
   >();
   private readonly triggerUpdatedListeners = new Set<(event: TriggerUpdatedPush) => void>();
   private readonly triggerRunListeners = new Set<(event: TriggerRunPush) => void>();
+  private readonly chatAttachmentListeners = new Set<(event: ChatAttachmentPush) => void>();
   /** R-63: told after a reconnect re-authenticated (see `onResynced`). */
   private readonly resyncedListeners = new Set<() => void>();
 
@@ -688,11 +698,15 @@ export class WsClient {
     chatId: string,
     text: string,
     idempotencyKey?: string,
+    attachmentIds: readonly string[] = [],
   ): Promise<SendChatMessageResult> {
-    return this.call<SendChatMessageResult>(
-      'send_chat_message',
-      idempotencyKey === undefined ? { chatId, text } : { chatId, text, idempotencyKey },
-    );
+    return this.call<SendChatMessageResult>('send_chat_message', {
+      chatId,
+      text,
+      ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+      // C-005: the files the message carries; left out when it carries none.
+      ...(attachmentIds.length === 0 ? {} : { attachmentIds }),
+    });
   }
 
   stopAgent(chatId: string): Promise<{ stopped: boolean }> {
@@ -731,6 +745,14 @@ export class WsClient {
   onTriggerUpdated(handler: (event: TriggerUpdatedPush) => void): Unsubscribe {
     this.triggerUpdatedListeners.add(handler);
     return () => this.triggerUpdatedListeners.delete(handler);
+  }
+
+  /** C-005: registers a listener for the subscribed Chat's `chat.attachment` pushes. A push for a
+   *  Chat this socket no longer subscribes to is dropped, like every chat-scoped push. Missed ones
+   *  are not replayed: read the list again on `onResynced`. */
+  onChatAttachment(handler: (event: ChatAttachmentPush) => void): Unsubscribe {
+    this.chatAttachmentListeners.add(handler);
+    return () => this.chatAttachmentListeners.delete(handler);
   }
 
   /** S11 TR2b: registers a listener for this person's `trigger.run` pushes. */
@@ -895,6 +917,11 @@ export class WsClient {
       case 'chat.metadata': {
         const { metadata } = frame.params as { metadata: Record<string, unknown> };
         subscription.handlers.onMetadata(metadata);
+        return;
+      }
+      case 'chat.attachment': {
+        const event = frame.params as unknown as ChatAttachmentPush;
+        for (const fn of this.chatAttachmentListeners) fn(event);
         return;
       }
       default:

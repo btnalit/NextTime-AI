@@ -14,6 +14,7 @@ import { loadDraft, saveDraft } from '../../lib/drafts.js';
 import { describeError } from '../../lib/errors.js';
 import {
   type PendingSend,
+  isSameSend,
   loadPendingSend,
   pendingSendFor,
   pendingSendLanded,
@@ -30,6 +31,18 @@ import {
 /** Half of a surrogate pair — a high surrogate with no low one after it, or a low one with no
  *  high one before it (the same test as `@nexttime/shared` `storable-text`, legacy 849). */
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** C-005: the files the message box holds (`useAttachmentDraft`), as the send needs them. */
+export interface ComposerFiles {
+  /** The ready files the message carries. */
+  readonly ids: readonly string[];
+  /** A file is still being uploaded or checked: the send waits for it. */
+  readonly waiting: boolean;
+  /** The message carrying `ids` went out. */
+  readonly sent: (ids: readonly string[]) => void;
+}
+
+const NO_FILES: ComposerFiles = { ids: [], waiting: false, sent: () => {} };
 
 export interface ComposerState {
   readonly composerText: string;
@@ -77,6 +90,10 @@ export interface ComposerState {
  * same text again — 「再发一次」 or the send button — reuses it, and the kernel answers with the
  * first message instead of starting a second Turn. When the message turns up in `messages` (the
  * late request ran), the draft and the note go by themselves.
+ *
+ * C-005: `files` are the box's files. The message carries the ready ones; while one is still being
+ * uploaded or checked nothing is sent (it would go without it). The same text with other files is
+ * another message, under another key.
  */
 export function useComposer(
   client: WsClient,
@@ -88,6 +105,7 @@ export function useComposer(
   setFollow: (next: boolean) => void,
   draftScope: string | null,
   messages: readonly ChatMessage[],
+  files: ComposerFiles = NO_FILES,
 ): ComposerState {
   const [composerText, setComposerText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -133,8 +151,9 @@ export function useComposer(
 
   async function send(): Promise<void> {
     const text = composerText.trim();
-    if (!text || turnStatus === 'running' || busy || archived) return;
-    const attempt = pendingSendFor(text, pending.current, messages);
+    if (!text || turnStatus === 'running' || busy || archived || files.waiting) return;
+    const ids = files.ids;
+    const attempt = pendingSendFor(text, ids, pending.current, messages);
     // The same message again after a send that got no answer: until this try is answered, what
     // the page knows is still that the first may have gone out.
     const resending = sendUncertain && attempt.idempotencyKey === pending.current?.idempotencyKey;
@@ -145,8 +164,9 @@ export function useComposer(
     }
     setBusy(true);
     try {
-      const result = await client.sendChatMessage(chatId, text, attempt.idempotencyKey);
+      const result = await client.sendChatMessage(chatId, text, attempt.idempotencyKey, ids);
       keepPending(null);
+      files.sent(ids);
       setSendError(null);
       setSendUncertain(false);
       // A second try the kernel answered with the first message: its Turn may be over already,
@@ -216,7 +236,10 @@ export function useComposer(
     removeUnstorableChars,
     busy,
     sendUncertain,
-    resendable: sendUncertain && composerText.trim() === pending.current?.text,
+    resendable:
+      sendUncertain &&
+      pending.current !== null &&
+      isSameSend(pending.current, composerText.trim(), files.ids),
     resend: () => void send(),
     textareaRef,
     composerDisabled,

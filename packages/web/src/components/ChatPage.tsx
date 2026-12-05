@@ -3,6 +3,7 @@ import { usePermissions } from '../hooks/usePermissions.js';
 import { useRoleCan } from '../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
 import { useWsStatus } from '../hooks/useWsStatus.js';
+import type { AttachmentTransport } from '../lib/attachments.js';
 import { messageRoleLabel } from '../lib/chat-messages.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { draftScope } from '../lib/drafts.js';
@@ -22,14 +23,18 @@ import { persistedToolCallIds, threadItems } from '../lib/tool-call-record.js';
 import type { WsClient } from '../lib/ws-client.js';
 import { ToolCallGroupView, ToolCallRowView } from './ToolCallRowView.js';
 import { AdminAgentTargetsHint } from './chat/AdminAgentTargetsHint.js';
+import { ChatFilesSheet, MessageFiles, TurnReadFiles } from './chat/ChatAttachmentViews.js';
 import { ChatHeader } from './chat/ChatHeader.js';
 import { ChatListPane } from './chat/ChatListPane.js';
 import { ChatMessageRow } from './chat/ChatMessageRow.js';
+import { AttachFileButton, DraftFiles } from './chat/ComposerAttachments.js';
 import { MessageBody } from './chat/MessageBody.js';
 import { ChatModelHealthNotice, type RunningModelHealth } from './chat/ModelSwitcher.js';
 import { TurnOutcomeControl } from './chat/TurnOutcomeControl.js';
 import { useActionCards } from './chat/useActionCards.js';
+import { useAttachmentDraft } from './chat/useAttachmentDraft.js';
 import { useAutoFollow } from './chat/useAutoFollow.js';
+import { useChatAttachments } from './chat/useChatAttachments.js';
 import { useChatGoals } from './chat/useChatGoals.js';
 import { useChatMessages } from './chat/useChatMessages.js';
 import { useChatSummary } from './chat/useChatSummary.js';
@@ -60,6 +65,9 @@ export interface ChatPageProps {
   readonly onOpenTask: (taskId: string) => void;
   /** S11 GO5e-2: opens a goal's page from its card or a milestone line in this chat. */
   readonly onOpenGoal: (goalRunId: string) => void;
+  /** C-005: how files go up and come down (`HttpClient`). Absent, the page offers no files and
+   *  reads none — the message box is as before. */
+  readonly attachments?: AttachmentTransport;
 }
 
 /**
@@ -96,6 +104,7 @@ export function ChatPage({
   onOpenTask,
   onOpenGoal,
   adminAgent,
+  attachments,
 }: ChatPageProps) {
   const t = useT();
   const permissions = usePermissions();
@@ -118,7 +127,19 @@ export function ChatPage({
   const goalRunIds = useMemo(() => goalRunIdsIn(messages), [messages]);
   const goals = useChatGoals(http, goalRunIds);
   // S10 E1: the per-Turn outcome line goes under each Turn's last assistant reply.
-  const { principalId: viewerId } = useWorkspaceIdentity(http);
+  const { principalId: viewerId, role } = useWorkspaceIdentity(http);
+  // C-005: the chat's files, and the ones the message being written carries.
+  const chatFiles = useChatAttachments(http, client, chatId, attachments !== undefined);
+  const fileDraft = useAttachmentDraft(
+    http,
+    attachments,
+    chatId,
+    viewerId,
+    chatFiles,
+    t,
+    (tone, text) => toast.push({ tone, title: text }),
+  );
+  const [filesOpen, setFilesOpen] = useState(false);
   const composer = useComposer(
     client,
     chatId,
@@ -129,6 +150,7 @@ export function ChatPage({
     follow.setFollow,
     viewerId === null ? null : draftScope(viewerId, chatId),
     messages,
+    { ids: fileDraft.readyIds, waiting: fileDraft.waiting, sent: fileDraft.sent },
   );
 
   // UX P3-3 on #1023: a send the dropped connection refused says so until the page is connected
@@ -166,6 +188,8 @@ export function ChatPage({
   const [runningModel, setRunningModel] = useState<RunningModelHealth | null>(null);
   const { chat, archived } = chatSummary;
   const agentKind = chat?.agentKind ?? 'entry';
+  // A person puts files only into their own entry chats (the kernel's upload route).
+  const canAttach = attachments !== undefined && agentKind !== 'admin_agent' && !archived;
 
   return (
     <div className="chat-page" data-testid="chat-page">
@@ -189,7 +213,35 @@ export function ChatPage({
             onChatChanged={chatSummary.onChatChanged}
             toolCallCount={turn.toolCalls.length}
             onRunningModel={setRunningModel}
+            files={
+              attachments !== undefined && chatFiles.list.length > 0 ? (
+                <Button
+                  variant="ghost"
+                  size="s"
+                  icon="paperclip"
+                  onClick={() => setFilesOpen(true)}
+                  data-testid="chat-files-open"
+                >
+                  {t(`附件 ${chatFiles.list.length}`, `Files ${chatFiles.list.length}`)}
+                </Button>
+              ) : undefined
+            }
           />
+          {attachments !== undefined ? (
+            <ChatFilesSheet
+              open={filesOpen}
+              onOpenChange={setFilesOpen}
+              http={http}
+              attachments={chatFiles.list}
+              viewerId={viewerId}
+              owner={role.role === 'owner'}
+              transport={attachments}
+              onChanged={(attachment) => {
+                chatFiles.upsert(attachment);
+                chatFiles.reloadLimits();
+              }}
+            />
+          ) : null}
 
           <div className="chat-scroll" ref={follow.scrollRef} onScroll={follow.onScroll}>
             <div className="chat-thread" data-testid="chat-thread" ref={follow.threadRef}>
@@ -251,6 +303,16 @@ export function ChatPage({
                       onOpenGoal={onOpenGoal}
                       agentKind={agentKind}
                     />
+                    {attachments !== undefined && message.role === 'user' ? (
+                      <MessageFiles
+                        attachments={chatFiles.byMessage.get(message.id) ?? []}
+                        viewerId={viewerId}
+                        transport={attachments}
+                      />
+                    ) : null}
+                    {turnAttribution && turnAttribution.usedAttachments.length > 0 ? (
+                      <TurnReadFiles used={turnAttribution.usedAttachments} />
+                    ) : null}
                     {turnAttribution ? (
                       <TurnOutcomeControl
                         http={http}
@@ -430,7 +492,30 @@ export function ChatPage({
                   }
                 />
               ) : null}
-              <div className="composer-box">
+              <DraftFiles draft={fileDraft} textEmpty={composer.composerText.trim() === ''} />
+              <div
+                className="composer-box"
+                onDragOver={(event) => {
+                  if (canAttach && event.dataTransfer.types.includes('Files')) {
+                    event.preventDefault();
+                  }
+                }}
+                onDrop={(event) => {
+                  if (!canAttach || event.dataTransfer.files.length === 0) return;
+                  event.preventDefault();
+                  if (!composer.composerDisabled) {
+                    fileDraft.add(Array.from(event.dataTransfer.files));
+                  }
+                }}
+              >
+                {canAttach ? (
+                  <AttachFileButton
+                    limits={chatFiles.limits}
+                    limitsFailed={chatFiles.loadError !== null && chatFiles.limits === null}
+                    disabled={composer.composerDisabled}
+                    onPick={fileDraft.add}
+                  />
+                ) : null}
                 <Textarea
                   ref={composer.textareaRef}
                   value={composer.composerText}
@@ -446,7 +531,8 @@ export function ChatPage({
                   disabled={composer.composerDisabled}
                   aria-label="Message"
                 />
-                {/* ux-lint-allow-disabled: the composer is empty, or the banner above it says why it is closed. */}
+                {/* ux-lint-allow-disabled: the composer is empty, the banner above it says why it is
+                    closed, or the line above the box says a file is still being checked. */}
                 <Button
                   type="submit"
                   variant="primary"
@@ -454,7 +540,16 @@ export function ChatPage({
                   icon="send"
                   iconOnly
                   aria-label={t('发送', 'Send')}
-                  disabled={composer.composerDisabled || composer.composerText.trim().length === 0}
+                  title={
+                    fileDraft.waiting
+                      ? t('等文件检查完再发送', 'Wait until the files are checked')
+                      : undefined
+                  }
+                  disabled={
+                    composer.composerDisabled ||
+                    composer.composerText.trim().length === 0 ||
+                    fileDraft.waiting
+                  }
                   loading={composer.busy && turn.status !== 'running'}
                 />
               </div>

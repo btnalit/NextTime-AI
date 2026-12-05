@@ -1,8 +1,13 @@
-import type { PolicyWire, QuotaListEntryWire } from '@nexttime/shared';
+import {
+  ATTACHMENT_STORAGE_QUOTA_KEY,
+  type PolicyWire,
+  type QuotaListEntryWire,
+} from '@nexttime/shared';
 import { useState } from 'react';
 import { useCapability, useCapabilityList } from '../hooks/useCapability.js';
 import { useRoleCan } from '../hooks/useRoleCan.js';
 import type { AgentPolicy } from '../lib/agent-profile.js';
+import { formatFileSize } from '../lib/attachments.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { isForbiddenError } from '../lib/errors.js';
 import { actionKindRaw, formatDateTime, formatRelative } from '../lib/format.js';
@@ -38,6 +43,8 @@ function quotaLabel(key: string, t: Translate): string {
 
 function quotaValue(row: QuotaListEntryWire, t: Translate): string {
   if (row.value === null) return t('不限', 'unlimited');
+  // C-005: a size reads as one (2.0 GB), not as a count of bytes.
+  if (row.key === ATTACHMENT_STORAGE_QUOTA_KEY) return formatFileSize(row.value);
   const unit = QUOTA_KEY_INFO[row.key as QuotaKey]?.unit ?? '';
   return unit ? `${row.value} ${unit}` : String(row.value);
 }
