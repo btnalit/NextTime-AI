@@ -202,6 +202,27 @@ export function formatFileSize(bytes: number): string {
   return `${gib < 10 ? gib.toFixed(1) : Math.round(gib)} GB`;
 }
 
+/** An image's width × height as its check read them (`summary`), when it did. */
+export function imageDimensionsText(attachment: AttachmentWire): string | null {
+  const width = attachment.summary?.width ?? null;
+  const height = attachment.summary?.height ?? null;
+  return width === null || height === null ? null : `${width}×${height}`;
+}
+
+/** The size a picture of `width` × `height` is drawn at to fit `box` (never larger than it is):
+ *  set on the `<img>` before it loads, so the thread does not jump when it does. */
+export function fitWithin(
+  width: number,
+  height: number,
+  box: { readonly width: number; readonly height: number },
+): { readonly width: number; readonly height: number } {
+  const scale = Math.min(1, box.width / width, box.height / height);
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
 /** Whether `code` is one the attachment contract answers (`ATTACHMENT_ERROR_CODE_VALUES`). */
 export function isAttachmentErrorCode(code: string): code is AttachmentErrorCode {
   return (ATTACHMENT_ERROR_CODE_VALUES as readonly string[]).includes(code);

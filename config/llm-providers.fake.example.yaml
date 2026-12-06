@@ -30,3 +30,8 @@ providers:
       # *narrowing* the picker in 我的智能体 (one model cannot). deploy/fake-llm answers any model
       # id the same way; scripts/accept_*.sh pin `fake/fake-echo` explicitly and are unaffected.
       - id: fake-echo-alt
+        # C-005 AT3: marked as taking images, so a message's images go to the Turn with its prompt
+        # (models.json gives it pi's `input: [text, image]`). The console e2e (journey 22, whose
+        # fake runtime names each image it is given) sends an image to it, and is refused one
+        # before upload on fake-echo, left unmarked (`model_no_vision`).
+        vision: true

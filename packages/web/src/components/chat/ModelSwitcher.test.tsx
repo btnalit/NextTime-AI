@@ -52,6 +52,8 @@ function policy(allowedModels: readonly string[]) {
   };
 }
 
+const OK = { status: 'ok', testedAt: null } as const;
+
 const MODELS = {
   items: [
     { id: 'openai/gpt-4o', provider: 'openai', model: 'gpt-4o' },
@@ -101,6 +103,30 @@ describe('ModelSwitcher', () => {
     await screen.findByTestId('chat-model-select');
     await waitFor(() =>
       expect(optionValues()).toEqual(['', 'openai/gpt-4o', 'anthropic/claude-sonnet']),
+    );
+  });
+
+  it('C-005 AT3: a model that takes images says so, the workspace default too', async () => {
+    renderSwitcher(
+      http({
+        get_agent_profile: () => PROFILE,
+        get_agent_policy: () => policy([]),
+        list_models: () => ({
+          items: [
+            { id: 'openai/gpt-4o', provider: 'openai', model: 'gpt-4o', vision: true, health: OK },
+            { id: 'local/text', provider: 'local', model: 'text', vision: false, health: OK },
+          ],
+        }),
+      }),
+    );
+    await screen.findByTestId('chat-model-select');
+    const select = screen.getByTestId('chat-model-select') as HTMLSelectElement;
+    await waitFor(() =>
+      expect(Array.from(select.options).map((option) => option.textContent)).toEqual([
+        '工作区默认 · openai/gpt-4o · 能看图',
+        'openai/gpt-4o · 能看图',
+        'local/text',
+      ]),
     );
   });
 

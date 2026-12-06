@@ -15,7 +15,18 @@ const EXAMPLE_YAML = path.resolve(
   'llm-providers.example.yaml',
 );
 
+const FAKE_YAML = path.resolve(path.dirname(EXAMPLE_YAML), 'llm-providers.fake.example.yaml');
+
 describe('buildModelsJson', () => {
+  it('C-005 AT3: the CI stack’s fake provider takes images on fake-echo-alt only', async () => {
+    const modelsJson = buildModelsJson(await loadProvidersFile(FAKE_YAML), { llmProxyPort: 8082 });
+    const models = modelsJson.providers.fake?.models ?? [];
+    expect(models.map((m) => [m.id, m.input])).toEqual([
+      ['fake-echo', undefined],
+      ['fake-echo-alt', ['text', 'image']],
+    ]);
+  });
+
   it('derives the pi models.json shape from config/llm-providers.example.yaml', async () => {
     const providersFile = await loadProvidersFile(EXAMPLE_YAML);
     const modelsJson = buildModelsJson(providersFile, { llmProxyPort: 8082 });

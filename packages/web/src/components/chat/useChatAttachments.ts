@@ -76,6 +76,9 @@ export function useChatAttachments(
     }
   }, [http, can]);
 
+  // Stable, so a page may read the limits again from an effect (when the model changes, AT3).
+  const reloadLimits = useCallback(() => void readLimits(), [readLimits]);
+
   const readList = useCallback(async () => {
     if (can('list_chat_attachments') !== true) return;
     const mine = ++generation.current;
@@ -155,7 +158,7 @@ export function useChatAttachments(
     limits,
     loadError,
     upsert,
-    reloadLimits: () => void readLimits(),
+    reloadLimits,
   };
 }
 

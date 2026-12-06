@@ -9,6 +9,8 @@ import { RouteLink } from './route-link.js';
 export interface HealthAwareModel {
   readonly id: string;
   readonly provider: string;
+  /** The model takes images (C-005 AT3); absent reads as not. */
+  readonly vision?: boolean;
   readonly health?: ProviderHealthWire;
 }
 
@@ -30,7 +32,8 @@ export function modelOptionDisabled(model: HealthAwareModel, selected: boolean):
  * components/kit/model-health: one `<option>` of a model picker, with its provider's health
  * (console audit P0-2; `@nexttime/shared` `providerHealth`): a working model reads as before, an
  * untested or tools-failing one carries the status after its label, and one whose every call
- * fails is disabled unless it is the current value.
+ * fails is disabled unless it is the current value. A model that takes images says so after its
+ * name (C-005 AT3): images sent in a chat go only to such a model, so whoever picks one sees which.
  */
 export function ModelOption({
   model,
@@ -44,6 +47,7 @@ export function ModelOption({
 }) {
   const t = useT();
   const health = modelHealth(model);
+  const vision = model.vision === true ? ` · ${t('能看图', 'takes images')}` : '';
   const suffix = health && health.usability !== 'ok' ? ` · ${t(health.zh, health.en)}` : '';
   return (
     <option
@@ -53,6 +57,7 @@ export function ModelOption({
       title={health ? t(health.detailZh, health.detailEn) : undefined}
     >
       {label ?? model.id}
+      {vision}
       {suffix}
     </option>
   );

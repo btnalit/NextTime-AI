@@ -44,6 +44,8 @@ export interface ChatHeaderProps {
   readonly toolCallCount?: number;
   /** Forwarded to `ModelSwitcher` (the model the next Turn runs, for the composer's notice). */
   readonly onRunningModel?: (running: RunningModelHealth | null) => void;
+  /** Forwarded to `ModelSwitcher` (C-005 AT3: a switch saved, so the attachment limits are reread). */
+  readonly onModelChosen?: () => void;
   /** C-005: the chat's 附件 button, first on the right (`ChatPage` owns it and its sheet). */
   readonly files?: ReactNode;
 }
@@ -73,6 +75,7 @@ export function ChatHeader({
   onChatChanged,
   toolCallCount,
   onRunningModel,
+  onModelChosen,
   files,
 }: ChatHeaderProps) {
   const t = useT();
@@ -160,6 +163,7 @@ export function ChatHeader({
             http={http}
             turnRunning={turnStatus === 'running'}
             {...(onRunningModel ? { onRunningModel } : {})}
+            {...(onModelChosen ? { onModelChosen } : {})}
           />
           {chat ? (
             <DropdownMenu>

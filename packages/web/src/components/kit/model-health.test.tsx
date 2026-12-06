@@ -58,6 +58,23 @@ describe('kit/model-health', () => {
     expect(rejected?.getAttribute('data-health')).toBe('key_rejected');
   });
 
+  it('a model that takes images says so after its name, before its provider status (C-005 AT3)', () => {
+    const [sees, seesUntested, textOnly, unmarked] = options(
+      [
+        { ...model('a/sees', 'ok'), vision: true },
+        { ...model('b/sees', 'untested'), vision: true },
+        { ...model('c/text', 'ok'), vision: false },
+        model('d/old', 'ok'),
+      ],
+      'a/sees',
+    );
+    expect(sees?.textContent).toBe('a/sees · 能看图');
+    expect(seesUntested?.textContent).toBe('b/sees · 能看图 · 未测试');
+    expect(textOnly?.textContent).toBe('c/text');
+    // A catalog row from before the flag reads as text only.
+    expect(unmarked?.textContent).toBe('d/old');
+  });
+
   it('keeps a blocked model enabled when it is the current value, so the select still shows it', () => {
     expect(modelOptionDisabled(model('e/bad', 'test_failed'), true)).toBe(false);
     expect(modelOptionDisabled(model('e/bad', 'test_failed'), false)).toBe(true);
