@@ -1112,6 +1112,42 @@ describe.runIf(DATABASE_URL !== undefined)(
           (await readAs('alice', id, { kind: 'lines', from: at + 300, to: at + 300 })).text,
         ).toBe(lineOf(at + 300));
       });
+
+      // Review of #1736 (kernel, credentials): a read is read with at least 8,192 characters of
+      // the lines before it, however many lines that is — not the line right before it alone, and
+      // not a round number short of it.
+      it('the name about 8,100 characters before the read, hundreds of lines up: the read withheld; a few lines further on, as stored', async () => {
+        // Every value is fake.
+        const token = 'abcdefghijklmnopqrstuvwxyz0123abcdefghijklmnopqrstuvwxyz0123';
+        const chatId = await chatOf('alice');
+        const id = await ready('alice', chatId, numbered(1200, 30), 'long.txt');
+        const lineOf = (n: number) => `line ${n}${'.'.repeat(30)}\n`;
+        const replace = (from: string, to: string) =>
+          rows(
+            `update attachment_segments set text = replace(text, $3, $4)
+              where workspace_id = $1 and attachment_id = $2`,
+            [workspaceId, id, from, to],
+          );
+        const name = 400;
+        await replace(lineOf(name), 'Authorization: Bearer\n');
+        await replace(lineOf(name + 1), `${token}\n`);
+        // The first line that starts at least 8,100 characters after the name line ends.
+        let from = name + 2;
+        let between = token.length + 1;
+        while (between < 8100) {
+          between += lineOf(from).length;
+          from += 1;
+        }
+        expect(between).toBeLessThan(8192 - 'Authorization: Bearer\n'.length);
+        expect(from - name).toBeGreaterThan(200);
+
+        const read = await readAs('alice', id, { kind: 'lines', from, to: from + 1 });
+        expect(read.text).toBe('[redacted]\n[redacted]\n');
+        // A dozen lines on — the name and the token both more than 8,192 characters before it.
+        expect(
+          (await readAs('alice', id, { kind: 'lines', from: from + 12, to: from + 12 })).text,
+        ).toBe(lineOf(from + 12));
+      });
     });
   },
 );
