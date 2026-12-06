@@ -1,4 +1,5 @@
 import {
+  ATTACHMENT_IMAGE_MAX_PIXELS,
   ATTACHMENT_SOURCE_KIND,
   type AttachmentErrorWire,
   type AttachmentSummaryWire,
@@ -11,6 +12,7 @@ import { writeAudit } from '../../substrate/audit/index.js';
 import { registerPrivateSource } from '../../substrate/epistemic/sources.js';
 import { type SealCheck, loadSealCheck } from '../eval-seal/index.js';
 import { getOrCreateKernelServicePrincipal } from '../task/planning-task.js';
+import { imageSize, imageSummary } from './image.js';
 import { screenAttachmentText, yieldToEventLoop } from './screening.js';
 import { pushAttachment } from './service.js';
 import {
@@ -45,6 +47,10 @@ import {
  *     reads of it are Observations of (`reads.ts`). Its metadata names the attachment, its Chat,
  *     its file name and category, never the content's fingerprint (I-AT2): a Source can be made
  *     workspace-visible later (§4.8), a fingerprint never should.
+ *   - **An image** (AT3) has no text to screen or read until text is recognized in it (AT5, design
+ *     D1): its size is read from its header (`image.ts`) and it is `ready` — no segments, its
+ *     Source registered as a text's is. A header that gives no size, or a picture of more than
+ *     `ATTACHMENT_IMAGE_MAX_PIXELS`, fails it. Its content stays: it is what the model is given.
  *   - **Anything else fails it**: bytes that are not UTF-8 after all, a category this platform does
  *     not read yet, an error while reading — `failed` (`parse_failed`), its content released; the
  *     person uploads it again.
@@ -99,6 +105,7 @@ async function outcomeOf(
   pause: () => Promise<void>,
 ): Promise<ProcessingOutcome> {
   if (bytes === null) return { kind: 'failed', reason: 'its content is not stored' };
+  if (row.category === 'image') return imageOutcome(row, bytes);
   if (row.category !== 'text') {
     return { kind: 'failed', reason: `${row.category} files are not read on this platform yet` };
   }
@@ -115,6 +122,21 @@ async function outcomeOf(
   if (!verdict.passed) return { kind: 'rejected', error: verdict.error };
   const segments = segmentsOf(text, starts);
   return { kind: 'ready', segments, summary: textSummary(text, starts) };
+}
+
+/** An image's outcome (AT3): its size from its header (`image.ts`) — no text to screen (design D1,
+ *  until AT5), no segments. A header that gives no size, or more than `ATTACHMENT_IMAGE_MAX_PIXELS`,
+ *  fails it. */
+function imageOutcome(row: AttachmentRow, bytes: Buffer): ProcessingOutcome {
+  const size = imageSize(bytes, row.mediaType);
+  if (size === null) return { kind: 'failed', reason: 'its header does not give its size' };
+  if (size.width * size.height > ATTACHMENT_IMAGE_MAX_PIXELS) {
+    return {
+      kind: 'failed',
+      reason: `it has more than ${ATTACHMENT_IMAGE_MAX_PIXELS} pixels (${size.width}×${size.height})`,
+    };
+  }
+  return { kind: 'ready', segments: [], summary: imageSummary(size) };
 }
 
 /**

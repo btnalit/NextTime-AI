@@ -123,6 +123,18 @@ export const removeAttachmentHandler: CapabilityHandler = async (
   };
 };
 
-export const getAttachmentLimitsHandler: CapabilityHandler = async (client, workspaceId) => ({
-  result: await getAttachmentLimits(client, workspaceId),
-});
+/** `get_attachment_limits`, for the person asking: whether they may upload an image depends on
+ *  their entry agent's model (AT3). */
+export const getAttachmentLimitsHandler: CapabilityHandler = async (
+  client,
+  workspaceId,
+  _params,
+  ctx,
+) => {
+  if (!ctx?.principal) {
+    throw new Error(
+      'get_attachment_limits: no resolved human principal in context (this capability is channel:"human"-only)',
+    );
+  }
+  return { result: await getAttachmentLimits(client, workspaceId, ctx.principal.id) };
+};

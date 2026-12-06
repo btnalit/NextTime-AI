@@ -185,6 +185,32 @@ export function resolveEnabledGatekeepers(
   return resolveList(profile?.excludedGatekeepers, grantedGatekeeperIds, policy.allowedGatekeepers);
 }
 
+/**
+ * C-005 AT3: the person's model within the workspace's policy — `resolveEffectiveAgentProfile`'s
+ * `model` alone, for a caller that needs nothing else of the profile (whether the entry agent's
+ * model takes images). `''` when neither the profile nor the policy names an allowed one.
+ */
+export function resolveProfileModel(
+  profile: Pick<AgentProfileRow, 'model'> | undefined,
+  policy: AgentPolicyRow,
+): string {
+  return resolveModel(profile?.model, policy);
+}
+
+/**
+ * The model an entry agent's Turn starts with (`AgentHostRuntime`, both the entry agent's and an
+ * admin agent's): the person's own within the policy (`effectiveModel`, `''` for none), else the
+ * published entry WorkerDefinition's; `undefined` when neither names one — the runtime's own
+ * default, which the platform does not know (C-005 AT3 counts it as a model that cannot see
+ * images).
+ */
+export function entryTurnModel(
+  effectiveModel: string,
+  definitionModel: string | undefined,
+): string | undefined {
+  return effectiveModel ? effectiveModel : definitionModel;
+}
+
 export function resolveEffectiveAgentProfile(
   profile: AgentProfileRow | undefined,
   policy: AgentPolicyRow,

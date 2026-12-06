@@ -175,57 +175,66 @@ describe('screenAttachmentText — evaluation content', () => {
 
 describe("shownAttachmentText: a file's text as it is handed out", () => {
   const lines = (text: string) => text.split('\n').length;
+  /** A read withheld: each of its lines `[redacted]`, an empty one empty. */
+  const withheld = (text: string) =>
+    text
+      .split('\n')
+      .map((line) => (line === '' ? '' : '[redacted]'))
+      .join('\n');
 
-  it('hands out text with nothing that reads as a credential unchanged', () => {
+  it('hands out text the rule finds nothing in as it is stored, with or without lines before it', () => {
     const text = 'first line\n  the second, indented\n\nfourth\n';
     expect(shownAttachmentText(text)).toBe(text);
+    expect(shownAttachmentText(text, filler(CREDENTIAL_PART_OVERLAP_CHARS))).toBe(text);
   });
 
-  it('masks a value the screening let through (a rule added since), on its own line', () => {
-    const text = `first\ntoken: ghp_${FAKE}\nthird\n`;
+  it('withholds a read the rule finds a value in (a rule added since), keeping its lines', () => {
+    const text = `first\ntoken: ghp_${FAKE}\n\nthird\n`;
     const shown = shownAttachmentText(text);
     expect(shown).not.toContain(FAKE);
-    expect(shown).toBe('first\ntoken: [redacted]\nthird\n');
+    expect(shown).toBe(withheld(text));
+    expect(shown.split('\n')).toEqual(['[redacted]', '[redacted]', '', '[redacted]', '']);
     expect(lines(shown)).toBe(lines(text));
   });
 
-  it('masks each of two values and keeps every other line', () => {
-    const text = `a\nkey ghp_${FAKE}\nb\npassword: hunter2-${FAKE}\nc\n`;
-    const shown = shownAttachmentText(text);
-    expect(shown).not.toContain(FAKE);
-    expect(shown.split('\n')).toEqual([
-      'a',
-      'key [redacted]',
-      'b',
-      'password: [redacted]',
-      'c',
-      '',
-    ]);
+  it('withholds the value on the line after its name, which the rule leaves as it is', () => {
+    // The rule fires on the name line (`Bearer` reads as the value) and leaves the token: masking
+    // value by value would hand the token out.
+    const token = `${FAKE}${FAKE}`;
+    const text = `call it with\nAuthorization: Bearer\n${token}\nthen\n`;
+    expect(shownAttachmentText(text)).not.toContain(token);
+    expect(shownAttachmentText(text)).toBe(withheld(text));
   });
 
-  it('a value over several lines makes each of its lines read [redacted], so line numbers stay', () => {
-    const text = `before\n${marker('BEGIN')}\n${FAKE}\n${FAKE}\n${marker('END')}\nafter\n`;
-    const shown = shownAttachmentText(text);
-    expect(shown).not.toContain(FAKE);
-    expect(shown).not.toContain('PRIVATE KEY');
-    expect(lines(shown)).toBe(lines(text));
-    expect(shown.split('\n')).toEqual([
-      'before',
-      '[redacted]',
-      '[redacted]',
-      '[redacted]',
-      '[redacted]',
-      'after',
-      '',
-    ]);
+  it("withholds a read whose value's name is in the lines before it", () => {
+    const token = `${FAKE}${FAKE}`;
+    // The read starts at the token: alone, the rule finds nothing in it.
+    expect(shownAttachmentText(`${token}\nnext\n`)).toBe(`${token}\nnext\n`);
+    expect(shownAttachmentText(`${token}\nnext\n`, 'Authorization: Bearer\n')).toBe(
+      '[redacted]\n[redacted]\n',
+    );
+    const value = `    hunter2-${FAKE}\n  user: x\n`;
+    expect(shownAttachmentText(value, 'db:\n  password: |\n')).toBe(withheld(value));
   });
 
-  it('keeps the lines around a multi-line value as they are, a value on the same line included', () => {
-    const text = `x ghp_${FAKE}\n${marker('BEGIN')}\n${FAKE}\n${marker('END')}\nlast`;
-    const shown = shownAttachmentText(text);
+  it('withholds a read inside a block whose first line is before it, and one of a split pair', () => {
+    const rest = `${FAKE}\n${marker('END')}\nafter\n`;
+    const shown = shownAttachmentText(rest, `a\n${marker('BEGIN')}\n${FAKE}\n`);
     expect(shown).not.toContain(FAKE);
-    expect(lines(shown)).toBe(lines(text));
-    expect(shown.split('\n')[3]).toBe('[redacted]');
-    expect(shown.endsWith('\nlast')).toBe(true);
+    expect(shown).toBe(withheld(rest));
+    const pair = ` "hunter2-${FAKE}"}\nok\n`;
+    expect(shownAttachmentText(pair, '{"password":\n')).toBe(withheld(pair));
+  });
+
+  it('withholds a read that continues a cut line whose name is in the lines before it', () => {
+    // A line longer than a read is cut into several (`text.ts`): the read starts mid-line.
+    const rest = `er2-${FAKE}\nnext\n`;
+    expect(shownAttachmentText(rest, 'x\npassword: hunt')).toBe(withheld(rest));
+  });
+
+  it('withholds a read when the value is in the lines before it alone (over-withholding)', () => {
+    // What it finds may be anywhere in the two; the read after a value is withheld with it.
+    const before = `token: ghp_${FAKE}\n${filler(CREDENTIAL_PART_OVERLAP_CHARS)}`;
+    expect(shownAttachmentText('plain\n', before)).toBe('[redacted]\n');
   });
 });

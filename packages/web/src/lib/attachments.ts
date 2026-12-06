@@ -120,17 +120,25 @@ export function preflightFile(
   const entries = limits.categories.filter((entry) => categories.includes(entry.category));
   const available = entries.filter((entry) => entry.available);
   if (available.length === 0) {
-    const reason = entries.find(
+    const unavailable = entries.find(
       (
         entry,
       ): entry is AttachmentCategoryAvailabilityWire & {
         unavailableReason: AttachmentUnavailableReason;
       } => entry.unavailableReason !== null,
-    )?.unavailableReason;
+    );
+    const reason = unavailable?.unavailableReason;
+    // The image switch alone is off while other files can be sent: say it is images, not every
+    // attachment, and what can be sent instead.
+    const imagesOnlyOff =
+      reason === 'turned_off' &&
+      unavailable?.category === 'image' &&
+      availableCategories(limits).length > 0;
     return {
       code: 'unsupported_type',
-      text:
-        reason === undefined || reason === 'not_supported_yet'
+      text: imagesOnlyOff
+        ? imagesTurnedOffText(t)
+        : reason === undefined || reason === 'not_supported_yet'
           ? unsupportedTypeText(t)
           : unavailableReasonText(reason, t),
     };
@@ -140,6 +148,15 @@ export function preflightFile(
     : limits.limits.maxFileBytes;
   if (file.size > limit) return { code: 'too_large', text: tooLargeText(limit, t) };
   return null;
+}
+
+/** Images refused because their own switch is off, while the platform's attachments are on: the
+ *  administrator has not turned on images, and what a message can carry instead. */
+function imagesTurnedOffText(t: Translate): string {
+  return t(
+    '平台管理员还没打开对话里的图片。现在能带的是文本文件（.txt、.md、.log、.json、.csv）。',
+    'A platform administrator has not turned on images in chats yet. For now a message can carry text files (.txt, .md, .log, .json, .csv).',
+  );
 }
 
 function unsupportedTypeText(t: Translate): string {
@@ -207,9 +224,14 @@ export function attachmentErrorText(
   };
   switch (code) {
     case 'unsupported_type':
-      return details?.reason === 'turned_off'
-        ? unavailableReasonText('turned_off', t)
-        : unsupportedTypeText(t);
+      // The kernel names the category only when the image switch alone is off; the platform's
+      // switch gives `reason` without one.
+      if (details?.reason === 'turned_off') {
+        return details.category === 'image'
+          ? imagesTurnedOffText(t)
+          : unavailableReasonText('turned_off', t);
+      }
+      return unsupportedTypeText(t);
     case 'too_large': {
       const limit = number('limitBytes');
       return limit === undefined

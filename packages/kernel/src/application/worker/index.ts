@@ -14,6 +14,7 @@
 export {
   deprecatePublishedWorkerDefinitionVersion,
   deprecateWorkerDefinition,
+  definitionModel,
   getPublishedEntryDefinition,
   getWorkerDefinition,
   listWorkerDefinitions,

@@ -55,6 +55,7 @@ function settings(overrides: Partial<PlatformSettingsWire> = {}): PlatformSettin
       maxWallClockSeconds: 1800,
     },
     attachmentsEnabled: false,
+    attachmentImagesEnabled: false,
     attachmentLimits: {
       maxFileBytes: 20 * 1024 * 1024,
       maxImageBytes: 5 * 1024 * 1024,

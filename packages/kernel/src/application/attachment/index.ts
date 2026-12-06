@@ -8,6 +8,8 @@
  *
  *   - `errors.ts`: why a call on one, or an upload, is refused.
  *   - `sniff.ts`: what a file is, judged from its bytes.
+ *   - `image.ts`: an image's size, read from its header (AT3).
+ *   - `model.ts`: whether the uploader's entry agent's model can see images (AT3).
  *   - `store.ts`: the rows (core 0067) and their wire projection.
  *   - `service.ts`: who may do what, and each change.
  */
@@ -39,6 +41,8 @@ export {
   attachmentPromptFor,
   readAttachmentPart,
 } from './reads.js';
+export { type ImageSize, imageSize, imageSummary } from './image.js';
+export { entryAgentModel, entryAgentSeesImages, modelSeesImages } from './model.js';
 export { type JudgedFile, extensionOf, isPlainText, judgeFile } from './sniff.js';
 export { usedAttachmentsOf } from './used.js';
 export {

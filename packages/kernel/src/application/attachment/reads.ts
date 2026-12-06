@@ -12,9 +12,18 @@ import { loadSealCheck } from '../eval-seal/index.js';
 import { InvalidCapabilityParamsError } from '../gateway/invalid-params.js';
 import { readPlatformSettings } from '../platform/settings.js';
 import { AttachmentError } from './errors.js';
-import { shownAttachmentText, yieldToEventLoop } from './screening.js';
+import {
+  CREDENTIAL_PART_OVERLAP_CHARS,
+  shownAttachmentText,
+  yieldToEventLoop,
+} from './screening.js';
 import { assertReady, visibleAttachment } from './service.js';
-import { type AttachmentRow, readAttachment, readSegmentsFrom } from './store.js';
+import {
+  type AttachmentRow,
+  readAttachment,
+  readSegmentsBefore,
+  readSegmentsFrom,
+} from './store.js';
 import { UnreadableLocatorError, lineStarts, readLines, requestedLines } from './text.js';
 
 /**
@@ -43,15 +52,18 @@ import { UnreadableLocatorError, lineStarts, readLines, requestedLines } from '.
  * A read outside an agent's Turn — a person's own on the human channel, a client a member issued a
  * Handle to — is in its call's audit row (`dispatch.ts`) only: there is no Turn to record it on.
  *
- * Every part of a text handed out, a read's and the prompt's, reads masked under the credential
- * rule in force now, its lines kept (`screening.ts` `shownAttachmentText`): the file was screened
- * once, when it was processed, and every other stored free text reads under today's rule. A part
- * is whole lines, so a value on one line is masked whole in any part. The one value the rule
- * knows over several lines, a key block, is refused at processing whatever its length (a block
- * with no end runs to the end of what is screened), so no stored text holds one; a rule for
- * another value over several lines would have to mask a part together with its neighbouring
- * lines. A masked part can be a few characters longer than the stored one (`[redacted]` for a
- * shorter value); where it ends and `next` are the stored text's.
+ * Every part of a text handed out, a read's and the prompt's, is read under the credential rule
+ * in force now (`shownAttachmentText`, `screening.ts`): the file was screened once, when it was
+ * processed, and every other stored free text reads under today's rule. A read is read together
+ * with the whole lines before it, at least as many as the screening read each of its parts with
+ * (`linesBefore`, `CREDENTIAL_PART_OVERLAP_CHARS`): the rule may find a value over several lines —
+ * its name on one line and the value on the next (`Authorization: Bearer` then the token; YAML's
+ * `password: |`), a block between two marker lines — and those can start before the read. When the
+ * rule finds anything in the two, the read is withheld: every line of it reads `[redacted]`, its
+ * lines kept, so where it ends and `next` are the stored text's. Withheld rather than masked value
+ * by value, because the rule can fire on the line that names a value and leave the value itself
+ * (the two shapes above) — the credentials seat's point on #1732. The prompt's whole text and
+ * first lines start at the first line, so there is nothing before them.
  */
 
 /** Who reads: the person on the human channel, or an agent for them (the Handle's `obo`). */
@@ -132,10 +144,56 @@ export async function readAttachmentPart(
     filename: shownFreeText(row.filename),
     category: row.category,
     locator: part.locator,
-    // Masked under the credential rule in force now; its lines kept (`shownAttachmentText`).
-    text: shownAttachmentText(part.text),
+    // Read under the credential rule in force now together with the lines before it, withheld
+    // line for line when it finds anything (`shownAttachmentText`).
+    text: shownAttachmentText(
+      part.text,
+      await linesBefore(client, workspaceId, row, firstLineOf(part.locator)),
+    ),
     next: part.next,
   };
+}
+
+/** The first line a part read is (`whole` is from the first). */
+function firstLineOf(locator: AttachmentLocator): number {
+  return locator.kind === 'lines' ? locator.from : 1;
+}
+
+/**
+ * The whole lines of `row`'s text right before line `from`: at least
+ * `CREDENTIAL_PART_OVERLAP_CHARS` characters of them, or every one from the first line — what the
+ * screening read each of its parts with (`credentialParts`), and what a read is read with
+ * (`shownAttachmentText`). `''` from the first line, and for an image. Two neighbouring segments
+ * hold more than a read (`text.ts`), so the segment holding line `from - 1` and the two before it
+ * always hold enough; the loop only guards that.
+ */
+async function linesBefore(
+  client: PoolClient,
+  workspaceId: string,
+  row: AttachmentRow,
+  from: number,
+): Promise<string> {
+  if (from <= 1 || row.category !== 'text') return '';
+  const lines: string[] = [];
+  let length = 0;
+  let line = from - 1;
+  while (line >= 1 && length < CREDENTIAL_PART_OVERLAP_CHARS) {
+    const segments = await readSegmentsBefore(client, workspaceId, row.id, line + 1, 3);
+    if (segments.length === 0) throw new Error(`linesBefore: no segment holds line ${line}`);
+    for (const segment of segments) {
+      const starts = lineStarts(segment.text);
+      for (let at = Math.min(line, segment.to); at >= segment.from; at--) {
+        const index = at - segment.from;
+        const piece = segment.text.slice(starts[index], starts[index + 1]);
+        lines.push(piece);
+        length += piece.length;
+        line = at - 1;
+        if (length >= CREDENTIAL_PART_OVERLAP_CHARS) break;
+      }
+      if (length >= CREDENTIAL_PART_OVERLAP_CHARS || line < 1) break;
+    }
+  }
+  return lines.reverse().join('');
 }
 
 async function readPart(

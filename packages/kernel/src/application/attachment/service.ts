@@ -28,6 +28,7 @@ import {
   type AttachmentUploadErrorCode,
   attachmentNotFound,
 } from './errors.js';
+import { entryAgentSeesImages } from './model.js';
 import { judgeFile } from './sniff.js';
 import {
   ATTACHMENT_COLUMNS,
@@ -89,37 +90,70 @@ export interface AttachmentActor {
 // What may be uploaded now
 // -------------------------------------------------------------------------------------------
 
-/** The categories this platform reads from AT1 on: a text. Images come with AT3, documents,
- *  tables and PDFs with AT4 (`not_supported_yet` until then). */
-const SUPPORTED_CATEGORIES: ReadonlySet<AttachmentCategory> = new Set(['text']);
+/** The categories this platform reads: a text (AT1), an image (AT3). Documents, tables and PDFs
+ *  come with AT4 (`not_supported_yet` until then). */
+const SUPPORTED_CATEGORIES: ReadonlySet<AttachmentCategory> = new Set(['text', 'image']);
 
-/** Every category, in contract order, and whether it may be uploaded now: none while the platform
- *  switch is off (`turned_off`), only those this platform reads otherwise. */
+type AttachmentSwitches = Pick<PlatformSettings, 'attachmentsEnabled' | 'attachmentImagesEnabled'>;
+
+/** Whether the platform takes images now: both switches on (design D1). */
+function imagesTurnedOn(settings: AttachmentSwitches): boolean {
+  return settings.attachmentsEnabled && settings.attachmentImagesEnabled;
+}
+
+/**
+ * Every category, in contract order, and whether it may be uploaded now: none while the platform
+ * switch is off (`turned_off`); otherwise those this platform reads — an image only while its own
+ * switch is on too (`turned_off`), and then only when the uploader's entry agent's model can see
+ * it (`modelSeesImages`, `model.ts`; `model_no_vision`). The switch is said before the model.
+ */
 export function attachmentCategoryAvailability(
-  settings: Pick<PlatformSettings, 'attachmentsEnabled'>,
+  settings: AttachmentSwitches,
+  modelSeesImages: boolean,
 ): AttachmentCategoryAvailabilityWire[] {
   return ATTACHMENT_CATEGORY_VALUES.map((category) => {
     if (!settings.attachmentsEnabled) {
       return { category, available: false, unavailableReason: 'turned_off' as const };
     }
-    return SUPPORTED_CATEGORIES.has(category)
-      ? { category, available: true, unavailableReason: null }
-      : { category, available: false, unavailableReason: 'not_supported_yet' as const };
+    if (!SUPPORTED_CATEGORIES.has(category)) {
+      return { category, available: false, unavailableReason: 'not_supported_yet' as const };
+    }
+    if (category === 'image' && !settings.attachmentImagesEnabled) {
+      return { category, available: false, unavailableReason: 'turned_off' as const };
+    }
+    if (category === 'image' && !modelSeesImages) {
+      return { category, available: false, unavailableReason: 'model_no_vision' as const };
+    }
+    return { category, available: true, unavailableReason: null };
   });
 }
 
-/** `get_attachment_limits`: the platform's limits, what may be uploaded now and the workspace's
- *  quota with what its attachments hold. */
+/** Whether `principalId`'s entry agent's model sees images — asked only while images are turned on
+ *  (otherwise nothing depends on it, and the model catalog is not read). */
+async function modelSeesImagesIfAsked(
+  client: PoolClient,
+  workspaceId: string,
+  principalId: string,
+  settings: AttachmentSwitches,
+): Promise<boolean> {
+  return imagesTurnedOn(settings) && entryAgentSeesImages(client, workspaceId, principalId);
+}
+
+/** `get_attachment_limits` for `principalId`: the platform's limits, what they may upload now
+ *  (an image depends on their entry agent's model) and the workspace's quota with what its
+ *  attachments hold. */
 export async function getAttachmentLimits(
   client: PoolClient,
   workspaceId: string,
+  principalId: string,
 ): Promise<AttachmentLimitsWire> {
   const { settings } = await readPlatformSettings(client);
+  const seesImages = await modelSeesImagesIfAsked(client, workspaceId, principalId, settings);
   const quotas = await resolveQuotas(client, workspaceId);
   return {
     limits: settings.attachmentLimits,
     retentionDaysAfterArchive: settings.attachmentRetentionDaysAfterArchive,
-    categories: attachmentCategoryAvailability(settings),
+    categories: attachmentCategoryAvailability(settings, seesImages),
     storage: {
       usedBytes: await workspaceAttachmentBytes(client, workspaceId),
       limitBytes: quotas.attachmentStorageBytes,
@@ -166,7 +200,10 @@ function refuseUpload(
  * `POST /api/attachments` for `uploaderId`, in the caller's own transaction (`withWorkspace` as
  * the uploader). Refused, storing nothing:
  *   - `unsupported_type` (415) while the platform switch is off, for what is no category at all,
- *     and for a category not taken now (`details.category`, `details.reason`);
+ *     and for a category not taken now (`details.category`, `details.reason`) — an image while the
+ *     image switch is off too;
+ *   - `model_no_vision` (409) for an image the uploader's entry agent's model could not see
+ *     (`model.ts`; `details.category`);
  *   - `credentials_in_text` / `redacted_text_submitted` (400) for a file name holding a suspected
  *     credential, or the mark a read puts where one stood (`details.field` is `filename`);
  *   - `not_found` (404) for a Chat that is not the uploader's own, and for an admin agent's
@@ -218,9 +255,17 @@ export async function uploadAttachment(
   if (file === null) {
     return refuseUpload('unsupported_type', 'the platform does not take this kind of file');
   }
-  const availability = attachmentCategoryAvailability(settings).find(
+  const seesImages =
+    file.category === 'image' &&
+    (await modelSeesImagesIfAsked(client, workspaceId, uploaderId, settings));
+  const availability = attachmentCategoryAvailability(settings, seesImages).find(
     (entry) => entry.category === file.category,
   );
+  if (availability?.unavailableReason === 'model_no_vision') {
+    refuseUpload('model_no_vision', "your agent's model cannot see images", {
+      category: file.category,
+    });
+  }
   if (!availability?.available) {
     refuseUpload('unsupported_type', `${file.category} files cannot be uploaded now`, {
       category: file.category,

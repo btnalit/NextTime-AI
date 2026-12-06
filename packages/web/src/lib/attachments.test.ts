@@ -143,6 +143,32 @@ describe('lib/attachments — the page’s own check before a byte leaves', () =
     ).toBe('入口智能体现在用的模型看不了图片。');
   });
 
+  // Review of #1736 (UX P2): with attachments on and the image switch off, a picked image is
+  // refused for images, not for every attachment, and the sentence says what can go instead. The
+  // platform's own switch keeps the old sentence, for an image too.
+  it('the image switch alone off says images are off and what can be sent; the platform switch off says attachments are', () => {
+    const imagesOff: AttachmentLimitsWire = {
+      ...limits(['text']),
+      categories: limits(['text']).categories.map((entry) =>
+        entry.category === 'image'
+          ? { category: 'image', available: false, unavailableReason: 'turned_off' }
+          : entry,
+      ),
+    };
+    expect(preflightFile({ name: 'photo.png', size: 10 }, imagesOff, zh)?.text).toBe(
+      '平台管理员还没打开对话里的图片。现在能带的是文本文件（.txt、.md、.log、.json、.csv）。',
+    );
+    expect(preflightFile({ name: 'photo.webp', size: 10 }, imagesOff, en)?.text).toBe(
+      'A platform administrator has not turned on images in chats yet. For now a message can carry text files (.txt, .md, .log, .json, .csv).',
+    );
+    // The text file picked with it still goes.
+    expect(preflightFile({ name: 'notes.txt', size: 10 }, imagesOff, zh)).toBeNull();
+    // Attachments off: every category `turned_off`, an image too.
+    expect(preflightFile({ name: 'photo.png', size: 10 }, limits([], 'turned_off'), zh)?.text).toBe(
+      '平台管理员还没打开对话附件。',
+    );
+  });
+
   it('a file over its category’s limit is refused, the limit named; at the limit it goes', () => {
     const text = limits(['text']);
     expect(
@@ -210,6 +236,19 @@ describe('lib/attachments — sizes, refusals and parts as people read them', ()
     expect(attachmentErrorText('unsupported_type', { reason: 'turned_off' }, zh)).toBe(
       '平台管理员还没打开对话附件。',
     );
+    // Review of #1736 (UX P2): the kernel names the category when the image switch alone is off.
+    expect(
+      attachmentErrorText('unsupported_type', { category: 'image', reason: 'turned_off' }, zh),
+    ).toBe(
+      '平台管理员还没打开对话里的图片。现在能带的是文本文件（.txt、.md、.log、.json、.csv）。',
+    );
+    expect(
+      attachmentErrorText(
+        'unsupported_type',
+        { category: 'image', reason: 'not_supported_yet' },
+        zh,
+      ),
+    ).toMatch(/^这种文件暂不支持。/);
   });
 
   // Review of #1733 (kernel P3): a message's `too_large` is its files together, not one file.
