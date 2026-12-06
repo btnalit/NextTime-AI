@@ -213,6 +213,9 @@ export function ChatPage({
             onChatChanged={chatSummary.onChatChanged}
             toolCallCount={turn.toolCalls.length}
             onRunningModel={setRunningModel}
+            // C-005 AT3: whether an image can be uploaded follows the model the next Turn runs
+            // (`model_no_vision`): a switch saved here reads the limits again.
+            {...(attachments !== undefined ? { onModelChosen: chatFiles.reloadLimits } : {})}
             files={
               attachments !== undefined && chatFiles.list.length > 0 ? (
                 <Button
@@ -492,7 +495,11 @@ export function ChatPage({
                   }
                 />
               ) : null}
-              <DraftFiles draft={fileDraft} textEmpty={composer.composerText.trim() === ''} />
+              <DraftFiles
+                draft={fileDraft}
+                textEmpty={composer.composerText.trim() === ''}
+                transport={attachments}
+              />
               <div
                 className="composer-box"
                 onDragOver={(event) => {

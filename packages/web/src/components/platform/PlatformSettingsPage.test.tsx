@@ -496,6 +496,82 @@ describe('PlatformSettingsPage', () => {
       await screen.findByTestId('platform-settings-saved');
     });
 
+    it('C-005 AT3: images are their own switch, greyed while chat files are off', async () => {
+      const http = scriptedHttp({
+        get_platform_settings: () => settings(),
+        list_workspaces: () => ({ items: [] }),
+        update_platform_settings: (params) => {
+          expect(params).toEqual({ attachmentsEnabled: true, attachmentImagesEnabled: true });
+          return settings({ attachmentsEnabled: true, attachmentImagesEnabled: true, version: 4 });
+        },
+      });
+      renderPage(http);
+
+      const form = await screen.findByTestId('platform-settings-form');
+      const images = within(form).getByRole('checkbox', {
+        name: '允许对话里的图片',
+      }) as HTMLInputElement;
+      expect(images.checked).toBe(false);
+      expect(images.disabled).toBe(true);
+      expect(images.getAttribute('aria-describedby')).toBe('ps-attachment-images-enabled-hint');
+      expect(form.querySelector('#ps-attachment-images-enabled-hint')?.textContent).toContain(
+        '对话附件关着时，图片也关着',
+      );
+
+      // Turning chat files on leaves images off, and lets them be turned on.
+      fireEvent.click(within(form).getByRole('checkbox', { name: '允许对话附件' }));
+      expect(images.checked).toBe(false);
+      expect(images.disabled).toBe(false);
+      expect(form.querySelector('#ps-attachment-images-enabled-hint')?.textContent).toContain(
+        '与对话附件分开打开',
+      );
+      expect(
+        within(form).queryByTestId('platform-settings-attachment-images-turning-on'),
+      ).toBeNull();
+      fireEvent.click(images);
+      const warning = within(form).getByTestId('platform-settings-attachment-images-turning-on');
+      expect(warning.textContent).toContain('不像文本文件那样查密钥和密码');
+      expect(warning.textContent).toContain('标了「能看图」');
+      expect(warning.textContent).toContain('只留画面');
+      fireEvent.click(within(form).getByRole('button', { name: '保存' }));
+
+      await screen.findByTestId('platform-settings-saved');
+      const saved = screen.getByRole('checkbox', { name: '允许对话里的图片' }) as HTMLInputElement;
+      expect(saved.checked).toBe(true);
+      expect(screen.queryByTestId('platform-settings-attachment-images-turning-on')).toBeNull();
+    });
+
+    it('turning images off alone sends only that switch; with chat files off they stay as stored', async () => {
+      const http = scriptedHttp({
+        get_platform_settings: () =>
+          settings({ attachmentsEnabled: true, attachmentImagesEnabled: true }),
+        list_workspaces: () => ({ items: [] }),
+        update_platform_settings: (params) => {
+          expect(params).toEqual({ attachmentImagesEnabled: false });
+          return settings({ attachmentsEnabled: true, attachmentImagesEnabled: false, version: 4 });
+        },
+      });
+      renderPage(http);
+
+      const form = await screen.findByTestId('platform-settings-form');
+      const files = within(form).getByRole('checkbox', { name: '允许对话附件' });
+      const images = within(form).getByRole('checkbox', {
+        name: '允许对话里的图片',
+      }) as HTMLInputElement;
+      expect(images.checked).toBe(true);
+      // Chat files off greys images out but does not change what is sent for them.
+      fireEvent.click(files);
+      expect(images.disabled).toBe(true);
+      fireEvent.click(files);
+      expect(images.disabled).toBe(false);
+      fireEvent.click(images);
+      expect(
+        within(form).queryByTestId('platform-settings-attachment-images-turning-on'),
+      ).toBeNull();
+      fireEvent.click(within(form).getByRole('button', { name: '保存' }));
+      await screen.findByTestId('platform-settings-saved');
+    });
+
     it('sends the days kept after archiving as an integer', async () => {
       const http = scriptedHttp({
         get_platform_settings: () => settings(),

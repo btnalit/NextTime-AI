@@ -35,6 +35,10 @@ export interface ModelSwitcherProps {
    *  while unknown (loading, or the catalog does not list it). `ChatPage` shows
    *  `ChatModelHealthNotice` above the composer with it (console audit #530 必修 3). */
   readonly onRunningModel?: (running: RunningModelHealth | null) => void;
+  /** C-005 AT3: called once a switch is saved (`set_agent_profile` answered) — whether an image can
+   *  be uploaded follows the model the next Turn runs (`model_no_vision`), so `ChatPage` reads the
+   *  attachment limits again. */
+  readonly onModelChosen?: () => void;
 }
 
 /** The model the next Turn runs, its provider's health and where the choice comes from. */
@@ -76,7 +80,12 @@ function modelLabel(id: string, models: readonly ModelRow[]): string {
  * into the same literal (`t('来源：', 'Source: ')`, not the old bare "来源 Source：" — V8's own
  * finding). `data-testid="chat-model-line"` stays on this pill (existing tests key off it).
  */
-export function ModelSwitcher({ http, turnRunning, onRunningModel }: ModelSwitcherProps) {
+export function ModelSwitcher({
+  http,
+  turnRunning,
+  onRunningModel,
+  onModelChosen,
+}: ModelSwitcherProps) {
   const t = useT();
   const toast = useToast();
   const permissions = usePermissions();
@@ -179,6 +188,7 @@ export function ModelSwitcher({ http, turnRunning, onRunningModel }: ModelSwitch
       const saved = await http.call<AgentProfile>('set_agent_profile', { model });
       invalidateCapability(http, 'get_agent_profile');
       profile.mutate(() => saved);
+      onModelChosen?.();
       toast.push({
         tone: 'ok',
         title: t('下一轮生效', 'Takes effect next turn'),
@@ -225,6 +235,11 @@ export function ModelSwitcher({ http, turnRunning, onRunningModel }: ModelSwitch
         <option value={WORKSPACE_DEFAULT}>
           {t('工作区默认', 'Workspace default')}
           {policyData?.defaultModel ? ` · ${modelLabel(policyData.defaultModel, models)}` : ''}
+          {/* C-005 AT3: as the models below say it, whether the default takes images. */}
+          {policyData?.defaultModel &&
+          models.find((m) => m.id === policyData.defaultModel)?.vision === true
+            ? ` · ${t('能看图', 'takes images')}`
+            : ''}
         </option>
         {allowed.map((m) => (
           <ModelOption

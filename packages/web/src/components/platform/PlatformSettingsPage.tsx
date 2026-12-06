@@ -124,8 +124,9 @@ type EditableKey =
   | 'promptMaxWallClockMinutes'
   | 'attachmentRetentionDays';
 
-/** Every field is edited as a string; `''` means "not set" for the nullable ones. The two
- *  booleans, `triggersEnabled` and `attachmentsEnabled`, are their own state in the form. */
+/** Every field is edited as a string; `''` means "not set" for the nullable ones. The booleans,
+ *  `triggersEnabled`, `attachmentsEnabled` and `attachmentImagesEnabled`, are their own state in
+ *  the form. */
 type FormValues = Readonly<Record<EditableKey, string>>;
 
 function toFormValues(settings: PlatformSettingsWire): FormValues {
@@ -233,6 +234,9 @@ function PlatformSettingsForm({
   const [values, setValues] = useState<FormValues>(() => toFormValues(initial));
   const [triggersEnabled, setTriggersEnabled] = useState(initial.triggersEnabled);
   const [attachmentsEnabled, setAttachmentsEnabled] = useState(initial.attachmentsEnabled);
+  const [attachmentImagesEnabled, setAttachmentImagesEnabled] = useState(
+    initial.attachmentImagesEnabled,
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
   const [nothingToSave, setNothingToSave] = useState(false);
@@ -355,6 +359,9 @@ function PlatformSettingsForm({
     }
     if (attachmentsEnabled !== initial.attachmentsEnabled) {
       patch.attachmentsEnabled = attachmentsEnabled;
+    }
+    if (attachmentImagesEnabled !== initial.attachmentImagesEnabled) {
+      patch.attachmentImagesEnabled = attachmentImagesEnabled;
     }
     if (retentionDays !== initial.attachmentRetentionDaysAfterArchive) {
       patch.attachmentRetentionDaysAfterArchive = retentionDays;
@@ -765,6 +772,47 @@ function PlatformSettingsForm({
                   {t(
                     '保存后，成员可以在对话里上传文本文件。文件先查有没有密钥、密码和评测用例的内容，查过才给入口智能体读；内容存在数据库里，计入各工作区的附件存储配额。',
                     'Once saved, members can upload text files in their chats. Each file is first checked for keys, passwords and evaluation content, and only then can the entry agent read it; the content is stored in the database and counts toward each workspace’s file storage quota.',
+                  )}
+                </Notice>
+              ) : null}
+            </div>
+
+            {/* C-005 AT3 (design 4.15 D1): images are a switch of their own — an image has no text
+             *  to check, so turning on chat files does not turn them on; and while chat files are
+             *  off, images are off whatever this one says (the kernel's rule), so it waits greyed
+             *  with the reason. */}
+            <div className="stack-s">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  id="ps-attachment-images-enabled"
+                  checked={attachmentImagesEnabled}
+                  onChange={(event) => {
+                    setAttachmentImagesEnabled(event.currentTarget.checked);
+                    setNothingToSave(false);
+                  }}
+                  disabled={submitting || !attachmentsEnabled}
+                  aria-describedby="ps-attachment-images-enabled-hint"
+                  data-testid="platform-settings-attachment-images-enabled"
+                />
+                <span>{t('允许对话里的图片', 'Allow images in chats')}</span>
+              </label>
+              <p id="ps-attachment-images-enabled-hint" className="field-hint">
+                {attachmentsEnabled
+                  ? t(
+                      '默认关，与对话附件分开打开。图片只交给标了「能看图」的模型；关着时不能上传新图片，已经存下的照常能读、能移除。',
+                      'Off by default, turned on apart from chat files. Images go only to a model marked as taking images; while off, no new image can be uploaded, and those already stored can still be read and removed.',
+                    )
+                  : t(
+                      '对话附件关着时，图片也关着。先打开上面的「允许对话附件」。',
+                      'While chat files are off, images are off too. Turn on Allow chat files above first.',
+                    )}
+              </p>
+              {attachmentsEnabled && attachmentImagesEnabled && !initial.attachmentImagesEnabled ? (
+                <Notice tone="warn" testId="platform-settings-attachment-images-turning-on">
+                  {t(
+                    '保存后，成员可以在对话里上传 PNG、JPEG、WebP 图片。图片里没有能查的文字，不像文本文件那样查密钥和密码；只有入口智能体那一轮用的模型标了「能看图」才交给它，交出前只留画面，去掉文件里地点、设备、作者之类的文字。图片计入各工作区的附件存储配额。',
+                    'Once saved, members can upload PNG, JPEG and WebP images in their chats. An image has no text to check, so it is not checked for keys and passwords as a text file is; it goes to the entry agent only when the model that turn runs on is marked as taking images, and only the picture goes — the text a file holds beside it, such as a place, a device or an author, is left out. Images count toward each workspace’s file storage quota.',
                   )}
                 </Notice>
               ) : null}

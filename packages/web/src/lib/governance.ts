@@ -484,6 +484,9 @@ export interface ModelRow {
   readonly id: string;
   readonly provider: string;
   readonly model: string;
+  /** The model takes images (`ModelCatalogEntryWire.vision`, legacy 1012, C-005 AT3): an
+   *  administrator marked it so; absent reads as not. */
+  readonly vision?: boolean;
   /** The provider's health as llm-proxy last wrote it (console audit P0-2); absent = unknown. */
   readonly health?: ProviderHealthWire;
 }

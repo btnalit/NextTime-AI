@@ -923,6 +923,45 @@ describe('PlatformModelsPage', () => {
     );
   });
 
+  it('C-005 AT3: disabling a provider and enabling it again keeps each model’s 能看图 as saved', async () => {
+    const http = scriptedHttp();
+    const models = [
+      { id: 'acme-vl', displayName: null, cost: null, vision: true },
+      { id: 'acme-text', displayName: null, cost: null, vision: false },
+    ];
+    let items = [provider({ id: 'acme', displayName: 'Acme', source: 'store', models })];
+    const proxy = scriptedProxy({
+      'GET /providers': () => ({ status: 200, body: listWire(items) }),
+      'PUT /providers/acme': (body) => {
+        const input = body as { enabled: boolean };
+        items = items.map((p) => (p.id === 'acme' ? { ...p, enabled: input.enabled } : p));
+        return { status: 200, body: items[0] };
+      },
+    });
+    renderPage(http, proxy.fetchImpl);
+    const table = await screen.findByTestId('providers-table');
+
+    fireEvent.click(within(table).getByTestId('provider-disable'));
+    fireEvent.click(
+      within(await screen.findByTestId('provider-disable-confirm')).getByTestId('confirm-button'),
+    );
+    await waitFor(() =>
+      expect(within(table).getByTestId('provider-enabled-chip').dataset.status).toBe('disabled'),
+    );
+    fireEvent.click(within(table).getByTestId('provider-enable'));
+    fireEvent.click(
+      within(await screen.findByTestId('provider-enable-confirm')).getByTestId('confirm-button'),
+    );
+    await waitFor(() =>
+      expect(within(table).getByTestId('provider-enabled-chip').dataset.status).not.toBe(
+        'disabled',
+      ),
+    );
+    const puts = proxy.calls.filter((c) => c.method === 'PUT');
+    expect(puts.map((c) => (c.body as { enabled: boolean }).enabled)).toEqual([false, true]);
+    for (const put of puts) expect((put.body as { models: unknown }).models).toEqual(models);
+  });
+
   it('P1-3: the workspace × model matrix reloads its catalog after a provider changes, and with no model offers to add a provider', async () => {
     const http = scriptedHttp({
       list_workspaces: () => ({ items: [] }),

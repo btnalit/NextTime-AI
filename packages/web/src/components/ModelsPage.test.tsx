@@ -71,7 +71,10 @@ describe('ModelsPage', () => {
   it('renders the models table and the structured quota / policy rows (C29) independently', async () => {
     const http = scriptedHttp({
       list_models: () => ({
-        items: [{ id: 'anthropic/claude', provider: 'anthropic', model: 'claude-sonnet' }],
+        items: [
+          { id: 'anthropic/claude', provider: 'anthropic', model: 'claude-sonnet' },
+          { id: 'local/sees', provider: 'local', model: 'sees', vision: true },
+        ],
       }),
       list_quotas: () => ({
         items: [
@@ -142,6 +145,11 @@ describe('ModelsPage', () => {
 
     const modelsTable = await screen.findByTestId('models-table');
     expect(modelsTable.textContent).toContain('claude-sonnet');
+    // C-005 AT3: whether each model takes images; a row without the flag reads as text only.
+    expect(within(modelsTable).getByTestId('model-vision-local/sees').textContent).toBe('能看图');
+    expect(within(modelsTable).getByTestId('model-vision-anthropic/claude').textContent).toBe(
+      '只读文字',
+    );
 
     const quotasTable = await screen.findByTestId('quotas-table');
     const depth = within(quotasTable).getByTestId('quota-row-task.max_depth');
