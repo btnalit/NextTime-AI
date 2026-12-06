@@ -70,17 +70,38 @@ const MIB = 1024 * 1024;
 const SEES = 'fake/eye';
 const BLIND = 'fake/text';
 
-/** A PNG's signature and `IHDR` — all the platform reads of one. */
-function png(width: number, height: number): Buffer {
-  const header = Buffer.alloc(33);
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header, 0);
-  header.writeUInt32BE(13, 8);
-  header.write('IHDR', 12, 'latin1');
-  header.writeUInt32BE(width, 16);
-  header.writeUInt32BE(height, 20);
-  header.set([8, 6, 0, 0, 0], 24);
-  return header;
+/** A PNG chunk: its length, type, data and a CRC (zero: nothing reads it). */
+function pngChunk(type: string, data: Buffer): Buffer {
+  const out = Buffer.alloc(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  out.write(type, 4, 'latin1');
+  data.copy(out, 8);
+  return out;
 }
+
+/** A PNG: its signature, `IHDR` (all the platform reads of one), the chunks in `between`, an `IDAT`
+ *  of `idatBytes` filler bytes and `IEND` — without the data and the end it is a broken file, not
+ *  given to a model (#1737 review). {@link PNG_BYTES} long with nothing between and the default
+ *  data. */
+function png(
+  width: number,
+  height: number,
+  options: { readonly between?: readonly Buffer[]; readonly idatBytes?: number } = {},
+): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', ihdr),
+    ...(options.between ?? []),
+    pngChunk('IDAT', Buffer.alloc(options.idatBytes ?? 3, 1)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+/** {@link png}'s length with nothing between and the default data: 8 + 25 + 15 + 12. */
+const PNG_BYTES = 60;
 
 function humanCaller(workspaceId: string, principalId: string, role: Role): ResolvedCaller {
   return {
@@ -526,13 +547,13 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(prompt.images).toEqual([given(first), given(second)]);
         const lines = entries(prompt);
         expect(lines[0]).toBe(
-          `1. "a.png" — attachment ${a}, image, 33 bytes, 640×480 pixels: given to you with this message, image 1.`,
+          `1. "a.png" — attachment ${a}, image, ${PNG_BYTES} bytes, 640×480 pixels: given to you with this message, image 1.`,
         );
         expect(lines[1]).toMatch(
           /^2\. "notes\.txt" — attachment [0-9a-f-]+, text, 6 bytes, 1 line/,
         );
         expect(lines.at(-1)).toBe(
-          `3. "b.png" — attachment ${b}, image, 33 bytes, 320×200 pixels: given to you with this message, image 2.`,
+          `3. "b.png" — attachment ${b}, image, ${PNG_BYTES} bytes, 320×200 pixels: given to you with this message, image 2.`,
         );
         // Made again (a TurnStarted delivered twice): the same images, each read recorded once.
         expect((await promptOf(sent)).images).toEqual(prompt.images);
@@ -559,7 +580,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         const id = await ready(chatId, bytes);
         const sent = await send(chatId, [id]);
         const line = (why: string) =>
-          `1. "photo.png" — attachment ${id}, image, 33 bytes, 640×480 pixels: not given to you — ${why}.`;
+          `1. "photo.png" — attachment ${id}, image, ${PNG_BYTES} bytes, 640×480 pixels: not given to you — ${why}.`;
 
         await setPlatform({ attachmentImagesEnabled: false });
         let prompt = await promptOf(sent);
@@ -599,27 +620,26 @@ describe.runIf(DATABASE_URL !== undefined)(
         await finish(sent.turnId);
       });
 
-      it('only the picture is given: the text its file carries beside it (comments, Exif) is not; a file whose parts cannot be told apart is not given', async () => {
+      it('only the picture is given: the text its file carries beside it (comments, Exif) is not; a file whose parts cannot be told apart, or with nothing that draws, is not given', async () => {
         const chatId = await chat();
         // Every text is fake.
         const text = 'FAKE-TEXT a place and a person';
-        const chunk = (type: string, data: Buffer) => {
-          const out = Buffer.alloc(12 + data.length);
-          out.writeUInt32BE(data.length, 0);
-          out.write(type, 4, 'latin1');
-          data.copy(out, 8);
-          return out;
-        };
         const picture = png(640, 480);
-        const withText = Buffer.concat([
-          picture,
-          chunk('tEXt', Buffer.from(`Comment\0${text}`, 'latin1')),
-          chunk('eXIf', Buffer.from(`MM\0*${text}`, 'latin1')),
-        ]);
-        const unknown = Buffer.concat([png(320, 200), chunk('ABCD', Buffer.from(text, 'latin1'))]);
+        const withText = png(640, 480, {
+          between: [
+            pngChunk('tEXt', Buffer.from(`Comment\0${text}`, 'latin1')),
+            pngChunk('eXIf', Buffer.from(`MM\0*${text}`, 'latin1')),
+          ],
+        });
+        const unknown = png(320, 200, {
+          between: [pngChunk('ABCD', Buffer.from(text, 'latin1'))],
+        });
+        // Its header only: nothing draws a picture.
+        const broken = png(320, 200).subarray(0, 33);
         const a = await ready(chatId, withText, 'a.png');
         const b = await ready(chatId, unknown, 'b.png');
-        const sent = await send(chatId, [a, b]);
+        const c = await ready(chatId, broken, 'c.png');
+        const sent = await send(chatId, [a, b, c]);
         const prompt = await promptOf(sent);
         expect(prompt.images).toEqual([given(picture)]);
         expect(
@@ -627,9 +647,11 @@ describe.runIf(DATABASE_URL !== undefined)(
         ).not.toContain(text);
         expect(entries(prompt)).toEqual([
           `1. "a.png" — attachment ${a}, image, ${withText.length} bytes, 640×480 pixels: given to you with this message, image 1.`,
-          `2. "b.png" — attachment ${b}, image, ${unknown.length} bytes, 320×200 pixels: not given to you — its file holds parts the platform cannot tell apart from the picture.`,
+          `2. "b.png" — attachment ${b}, image, ${unknown.length} bytes, 320×200 pixels: not given to you — its file holds parts the platform cannot tell apart from the picture, or nothing that draws one.`,
+          `3. "c.png" — attachment ${c}, image, 33 bytes, 320×200 pixels: not given to you — its file holds parts the platform cannot tell apart from the picture, or nothing that draws one.`,
         ]);
         expect(await recorded(b)).toEqual([]);
+        expect(await recorded(c)).toEqual([]);
         await finish(sent.turnId);
       });
 
@@ -646,13 +668,10 @@ describe.runIf(DATABASE_URL !== undefined)(
         try {
           const chatId = await chat();
           // A PNG whose IDAT makes it just over half of the budget.
-          const big = (width: number) => {
-            const length = ATTACHMENT_PROMPT_IMAGE_BUDGET_BYTES / 2 + 1024 - 33 - 12;
-            const idat = Buffer.alloc(12 + length);
-            idat.writeUInt32BE(length, 0);
-            idat.write('IDAT', 4, 'latin1');
-            return Buffer.concat([png(width, 10), idat]);
-          };
+          const big = (width: number) =>
+            png(width, 10, {
+              idatBytes: ATTACHMENT_PROMPT_IMAGE_BUDGET_BYTES / 2 + 1024 - (PNG_BYTES - 3),
+            });
           const first = big(1);
           const second = big(2);
           const small = png(3, 10);
@@ -713,7 +732,7 @@ describe.runIf(DATABASE_URL !== undefined)(
             'look at these\n\n[Attachments to this message — platform list ',
           );
           expect(input.prompt).toContain(
-            `1. "photo.png" — attachment ${id}, image, 33 bytes, 800×600 pixels: given to you with this message, image 1.`,
+            `1. "photo.png" — attachment ${id}, image, ${PNG_BYTES} bytes, 800×600 pixels: given to you with this message, image 1.`,
           );
           const base64 = bytes.toString('base64');
           expect(input.prompt).not.toContain(base64);

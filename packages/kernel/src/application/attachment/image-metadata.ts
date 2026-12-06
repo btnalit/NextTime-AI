@@ -9,17 +9,23 @@
  *
  * Kept, by kind:
  *   - PNG: `IHDR`, `PLTE`, `IDAT`, `IEND`, and the ancillary chunks that only hold numbers about the
- *     pixels — `tRNS`, `gAMA`, `cHRM`, `sRGB`, `sBIT`, `bKGD`, `pHYs`. Not `iCCP` (a profile can
- *     hold text; the picture reads as sRGB), nor an animation's chunks (its first image is drawn).
+ *     pixels — `tRNS`, `gAMA`, `cHRM`, `sRGB`, `sBIT`, `bKGD`, `pHYs` — each only at a length its
+ *     numbers can have (`pHYs` 9 bytes, …: {@link PNG_KEPT_ANCILLARY}); one longer holds more than
+ *     numbers and goes. Not `iCCP` (a profile can hold text; the picture reads as sRGB), nor an
+ *     animation's chunks (its first image is drawn).
  *   - JPEG: the frame (`SOFn`), its tables (`DQT`, `DHT`, `DAC`, `DRI`, `DNL`), each scan with its
  *     data, and an `APP14` that is Adobe's 12-byte colour transform (numbers that say how to read
  *     the colours); not `APP0`–`APP15` otherwise (JFIF, Exif, XMP, ICC), nor `COM`.
  *   - WebP: `VP8 `, `VP8L`, `ALPH`, `ANIM`, `ANMF` (its frames' own `ALPH`, `VP8 ` and `VP8L`), and
  *     `VP8X` with only its alpha and animation flags; not `ICCP`, `EXIF` or `XMP `.
  * A part that does not fit in what is left of the file ends it there, and anything after the end
- * of the image goes too. `null` when the file has a part no reader may skip and this one does not
- * know (an unknown critical PNG chunk, a JPEG marker outside the kept and left-out ones), or does
- * not begin as its kind does: such an image is not given.
+ * of the image goes too. `null` — such an image is not given — when the file has a part no reader
+ * may skip and this one does not know (an unknown critical PNG chunk, a JPEG marker outside the
+ * kept and left-out ones), does not begin as its kind does, or what is kept has nothing that draws
+ * a picture: a PNG without `IHDR` first, an `IDAT` and its `IEND`; a JPEG without a frame and a
+ * scan; a WebP without a `VP8 ` or `VP8L` image, on its own or in a frame. A file like that is
+ * broken, and a model's provider may refuse the whole call it is in — then every call after it in
+ * the conversation, which gives the model its images again (#1737 review).
  */
 
 const u16be = (bytes: Uint8Array, at: number): number =>
@@ -44,7 +50,18 @@ const fourcc = (bytes: Uint8Array, at: number): string =>
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const PNG_CRITICAL = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND']);
-const PNG_KEPT_ANCILLARY = new Set(['tRNS', 'gAMA', 'cHRM', 'sRGB', 'sBIT', 'bKGD', 'pHYs']);
+/** The ancillary chunks kept, each with the lengths its numbers can have (PNG 3rd edition §11.3):
+ *  `tRNS` one value per palette entry (at most 256) or a 2- or 6-byte colour; `gAMA` 4; `cHRM`
+ *  32; `sRGB` 1; `sBIT` 1 to 4; `bKGD` 1, 2 or 6; `pHYs` 9. */
+const PNG_KEPT_ANCILLARY: ReadonlyMap<string, (length: number) => boolean> = new Map([
+  ['tRNS', (length: number) => length >= 1 && length <= 256],
+  ['gAMA', (length: number) => length === 4],
+  ['cHRM', (length: number) => length === 32],
+  ['sRGB', (length: number) => length === 1],
+  ['sBIT', (length: number) => length >= 1 && length <= 4],
+  ['bKGD', (length: number) => length === 1 || length === 2 || length === 6],
+  ['pHYs', (length: number) => length === 9],
+]);
 
 function isChunkType(bytes: Uint8Array, at: number): boolean {
   for (let i = 0; i < 4; i += 1) {
@@ -57,6 +74,7 @@ function isChunkType(bytes: Uint8Array, at: number): boolean {
 function pngPicture(bytes: Uint8Array): Uint8Array | null {
   if (bytes.length < 8 || PNG_SIGNATURE.some((value, i) => bytes[i] !== value)) return null;
   const kept: Uint8Array[] = [bytes.subarray(0, 8)];
+  const seen = new Set<string>();
   let at = 8;
   while (at + 12 <= bytes.length) {
     const length = u32be(bytes, at);
@@ -66,11 +84,16 @@ function pngPicture(bytes: Uint8Array): Uint8Array | null {
     // Bit 5 of its first letter (lower case): a reader may skip the chunk.
     const ancillary = ((bytes[at + 4] as number) & 0x20) !== 0;
     if (!ancillary && !PNG_CRITICAL.has(type)) return null;
-    if (PNG_CRITICAL.has(type) || PNG_KEPT_ANCILLARY.has(type)) kept.push(bytes.subarray(at, end));
+    if (kept.length === 1 && type !== 'IHDR') return null;
+    const keptLength = PNG_KEPT_ANCILLARY.get(type);
+    if (PNG_CRITICAL.has(type) || keptLength?.(length) === true) {
+      kept.push(bytes.subarray(at, end));
+      seen.add(type);
+    }
     at = end;
     if (type === 'IEND') break;
   }
-  return concat(kept);
+  return seen.has('IDAT') && seen.has('IEND') ? concat(kept) : null;
 }
 
 /** Start-of-frame markers: C0–CF but C4 (DHT), C8 (JPG) and CC (DAC). */
@@ -120,6 +143,8 @@ function scanEnd(bytes: Uint8Array, from: number): number {
 function jpegPicture(bytes: Uint8Array): Uint8Array | null {
   if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
   const kept: Uint8Array[] = [bytes.subarray(0, 2)];
+  let frame = false;
+  let scan = false;
   let at = 2;
   while (at + 1 < bytes.length) {
     if (bytes[at] !== 0xff) return null;
@@ -145,9 +170,11 @@ function jpegPicture(bytes: Uint8Array): Uint8Array | null {
       // A scan: its header, then its data up to the next marker.
       const dataEnd = scanEnd(bytes, end);
       kept.push(bytes.subarray(at, dataEnd));
+      scan = true;
       at = dataEnd;
       continue;
     }
+    if (isStartOfFrame(marker)) frame = true;
     if (
       isKeptJpegSegment(marker) ||
       (marker === 0xee && isAdobeColourTransform(bytes, at, length))
@@ -158,11 +185,13 @@ function jpegPicture(bytes: Uint8Array): Uint8Array | null {
     }
     at = end;
   }
-  return concat(kept);
+  return frame && scan ? concat(kept) : null;
 }
 
 const WEBP_KEPT = new Set(['VP8 ', 'VP8L', 'VP8X', 'ALPH', 'ANIM', 'ANMF']);
 const WEBP_FRAME_KEPT = new Set(['ALPH', 'VP8 ', 'VP8L']);
+/** The chunks that hold an image's pixels: one of them, on its own or in a frame, or nothing draws. */
+const WEBP_IMAGE = new Set(['VP8 ', 'VP8L']);
 /** VP8X flags kept: alpha (0x10) and animation (0x02); not ICC (0x20), EXIF (0x08), XMP (0x04). */
 const VP8X_KEPT_FLAGS = 0x10 | 0x02;
 
@@ -190,8 +219,10 @@ function riffChunks(
 function webpPicture(bytes: Uint8Array): Uint8Array | null {
   if (!ascii(bytes, 0, 'RIFF') || !ascii(bytes, 8, 'WEBP')) return null;
   const riffEnd = Math.min(bytes.length, 8 + u32le(bytes, 4));
+  let image = false;
   const chunks = riffChunks(bytes, 12, riffEnd, (type, chunk) => {
     if (!WEBP_KEPT.has(type)) return undefined;
+    if (WEBP_IMAGE.has(type)) image = true;
     if (type === 'VP8X' && chunk.length > 8) {
       const copy = Uint8Array.from(chunk);
       copy[8] = (copy[8] as number) & VP8X_KEPT_FLAGS;
@@ -200,14 +231,16 @@ function webpPicture(bytes: Uint8Array): Uint8Array | null {
     if (type === 'ANMF' && chunk.length >= 24) {
       // Its frame header (16 bytes), then the frame's own chunks.
       const size = u32le(chunk, 4);
-      const frame = riffChunks(chunk, 24, 8 + size, (inner, part) =>
-        WEBP_FRAME_KEPT.has(inner) ? part : undefined,
-      );
+      const frame = riffChunks(chunk, 24, 8 + size, (inner, part) => {
+        if (!WEBP_FRAME_KEPT.has(inner)) return undefined;
+        if (WEBP_IMAGE.has(inner)) image = true;
+        return part;
+      });
       return withRiffSize(fourccBytes('ANMF'), chunk.subarray(8, 24), frame);
     }
     return chunk;
   });
-  return withRiffSize(fourccBytes('RIFF'), fourccBytes('WEBP'), chunks);
+  return image ? withRiffSize(fourccBytes('RIFF'), fourccBytes('WEBP'), chunks) : null;
 }
 
 function fourccBytes(type: string): Uint8Array {

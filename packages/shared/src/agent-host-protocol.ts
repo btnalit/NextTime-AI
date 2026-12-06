@@ -254,10 +254,12 @@ export const AGENT_HOST_PROMPT_IMAGE_MEDIA_TYPES = [
  * C-005 AT3: one image the person attached to the message a Turn starts from, given to the model
  * with the prompt — pi 1.1.0's RPC `prompt` `images` item (`docs/rpc-commands.md` "prompt":
  * `ImageContent`, `{"type": "image", "data": "<base64>", "mimeType": "image/png"}`), forwarded by
- * agent-host as it is. `data` is the attachment's stored bytes, base64, not re-encoded: the runtime
- * fits an image to its model itself (the model's `inputLimits.images.resize`, legacy 1012) before
- * keeping it in the conversation. Like the prompt text, it travels kernel → agent-host → the
- * container's pi and nowhere else: never logged, never in an audit row or outbox event.
+ * agent-host as it is. `data` is the parts of the attachment's stored file that draw the picture —
+ * its text (comments, Exif, XMP, a colour profile) left out by the kernel (design 4.16) — base64,
+ * not re-encoded or decoded: the runtime fits an image to its model itself (the model's
+ * `inputLimits.images.resize`, legacy 1012) before keeping it in the conversation. Like the prompt
+ * text, it travels kernel → agent-host → the container's pi and nowhere else: never logged, never
+ * in an audit row or outbox event.
  */
 export const AgentHostPromptImageSchema = z
   .object({
