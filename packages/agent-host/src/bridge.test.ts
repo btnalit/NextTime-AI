@@ -331,6 +331,26 @@ describe('buildPromptCommand / buildSwitchSessionCommand / buildAbortCommand', (
     });
   });
 
+  it("carries the images a message gives the model as pi's prompt images, in order (C-005 AT3)", () => {
+    const images = [
+      { type: 'image' as const, data: 'iVBORw0KGgo=', mimeType: 'image/png' as const },
+      { type: 'image' as const, data: '/9j/4AAQ', mimeType: 'image/jpeg' as const },
+    ];
+    expect(buildPromptCommand('turn-1', 'look', images)).toEqual({
+      type: 'prompt',
+      id: 'turn-1',
+      message: 'look',
+      images,
+    });
+    // None, or an empty list: written as before, with no `images` at all.
+    expect(buildPromptCommand('turn-1', 'look', [])).toEqual({
+      type: 'prompt',
+      id: 'turn-1',
+      message: 'look',
+    });
+    expect(buildPromptCommand('turn-1', 'look', undefined)).not.toHaveProperty('images');
+  });
+
   it('builds a switch_session command carrying the session path and its own correlation id', () => {
     expect(
       buildSwitchSessionCommand('switch:turn-1', '/workspace/.pi/sessions/chat-abc.jsonl'),

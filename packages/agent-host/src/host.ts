@@ -1,4 +1,5 @@
 import type {
+  AgentHostPromptImage,
   AgentRuntimeEventWire,
   KernelToAgentHostFrame,
   TurnModelRefusal,
@@ -144,6 +145,13 @@ interface AttachmentRecord {
   currentChatId: string | undefined;
 }
 
+/** A Turn's `prompt` held until pi confirms its session switch: the message and the images it
+ *  gives the model (C-005 AT3). */
+interface PendingPrompt {
+  readonly message: string;
+  readonly images: readonly AgentHostPromptImage[] | undefined;
+}
+
 interface ActiveTurn {
   readonly turnId: string;
   readonly workspaceId: string;
@@ -156,11 +164,12 @@ interface ActiveTurn {
   stopRequested: boolean;
   /** The `id` of the `switch_session` command written for this Turn while its response is still
    *  outstanding, `undefined` once it has been answered (or when no switch was needed at all).
-   *  While it is set, `pendingPrompt` holds the `prompt` text that `handleLine` writes as soon as
-   *  pi confirms the switch — this Turn has not been sent to pi yet, so it is still `turnRejected`
-   *  (not `turnEnded`) territory if the switch fails or a `stopTurn` overtakes it. */
+   *  While it is set, `pendingPrompt` holds the `prompt` text (and the images it gives the model,
+   *  C-005 AT3) that `handleLine` writes as soon as pi confirms the switch — this Turn has not been
+   *  sent to pi yet, so it is still `turnRejected` (not `turnEnded`) territory if the switch fails
+   *  or a `stopTurn` overtakes it. */
   pendingSwitchId: string | undefined;
-  pendingPrompt: string | undefined;
+  pendingPrompt: PendingPrompt | undefined;
   /** Legacy 168: why this Turn's last model call was refused, from the last assistant message pi
    *  ended (`modelRefusalOf`); `null` when it was not, or no model call has ended yet. Reported on
    *  `turnEnded` so the kernel can tell the chat the Turn has no answer, and why. */
@@ -337,7 +346,7 @@ export function createHost(options: HostOptions): Host {
       typeof data === 'object' &&
       data !== null &&
       (data as Record<string, unknown>).cancelled === true;
-    const prompt = turn.pendingPrompt ?? '';
+    const prompt = turn.pendingPrompt ?? { message: '', images: undefined };
     turn.pendingSwitchId = undefined;
     turn.pendingPrompt = undefined;
 
@@ -362,7 +371,7 @@ export function createHost(options: HostOptions): Host {
       return;
     }
 
-    attachment?.io.writeLine(buildPromptCommand(turn.turnId, prompt));
+    attachment?.io.writeLine(buildPromptCommand(turn.turnId, prompt.message, prompt.images));
   }
 
   /** One line of pi's stdout for `principalId`'s container `containerId`. Handles the
@@ -653,7 +662,7 @@ export function createHost(options: HostOptions): Host {
           kernelLink.sendTurnRejected(cmd.turnId, 'turn stopped before the prompt was sent');
           return;
         }
-        record.io.writeLine(buildPromptCommand(cmd.turnId, cmd.prompt));
+        record.io.writeLine(buildPromptCommand(cmd.turnId, cmd.prompt, cmd.images));
         return;
       }
 
@@ -666,7 +675,7 @@ export function createHost(options: HostOptions): Host {
       // A chat this pi process is not on: switch its session first (see the module doc comment)
       // and let handleLine write the prompt once pi confirms.
       turn.pendingSwitchId = `switch:${cmd.turnId}`;
-      turn.pendingPrompt = cmd.prompt;
+      turn.pendingPrompt = { message: cmd.prompt, images: cmd.images };
       record.io.writeLine(
         buildSwitchSessionCommand(turn.pendingSwitchId, piSessionPathForChat(cmd.chatId)),
       );

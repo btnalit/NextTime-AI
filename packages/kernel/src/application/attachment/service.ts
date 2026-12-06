@@ -96,8 +96,9 @@ const SUPPORTED_CATEGORIES: ReadonlySet<AttachmentCategory> = new Set(['text', '
 
 type AttachmentSwitches = Pick<PlatformSettings, 'attachmentsEnabled' | 'attachmentImagesEnabled'>;
 
-/** Whether the platform takes images now: both switches on (design D1). */
-function imagesTurnedOn(settings: AttachmentSwitches): boolean {
+/** Whether the platform takes images now: both switches on (design D1). Also whether it gives an
+ *  image to the model (`attachmentPromptFor`). */
+export function imagesTurnedOn(settings: AttachmentSwitches): boolean {
   return settings.attachmentsEnabled && settings.attachmentImagesEnabled;
 }
 

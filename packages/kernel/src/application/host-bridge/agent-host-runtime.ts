@@ -881,6 +881,10 @@ export class AgentHostRuntime implements AgentRuntime {
         ...(egressDeny !== undefined ? { egressDeny } : {}),
         ...(skillsInline.length > 0 ? { skillsInline } : {}),
         ...(image !== undefined ? { image } : {}),
+        // C-005 AT3: the images the message gives the model, named only when it gives one.
+        ...(input.images !== undefined && input.images.length > 0
+          ? { images: [...input.images] }
+          : {}),
       });
     } catch (err) {
       this.pendingAccepts.delete(input.turnId);

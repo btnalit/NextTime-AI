@@ -36,7 +36,9 @@ export {
 export {
   ATTACHMENT_EXCERPT_MAX_CHARS,
   ATTACHMENT_EXCERPT_MAX_LINES,
+  ATTACHMENT_PROMPT_IMAGE_BUDGET_BYTES,
   ATTACHMENT_PROMPT_INLINE_BUDGET_CHARS,
+  type AttachmentPrompt,
   type AttachmentReader,
   attachmentPromptFor,
   readAttachmentPart,

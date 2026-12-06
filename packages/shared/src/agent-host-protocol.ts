@@ -242,6 +242,32 @@ const AgentHostSkillInlineSchema = z
   })
   .strict();
 
+/** The media types an image attachment can have (the kernel's sniffing, C-005 AT1/AT3) — the ones
+ *  an image given to the model with a prompt is. */
+export const AGENT_HOST_PROMPT_IMAGE_MEDIA_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+] as const;
+
+/**
+ * C-005 AT3: one image the person attached to the message a Turn starts from, given to the model
+ * with the prompt — pi 1.1.0's RPC `prompt` `images` item (`docs/rpc-commands.md` "prompt":
+ * `ImageContent`, `{"type": "image", "data": "<base64>", "mimeType": "image/png"}`), forwarded by
+ * agent-host as it is. `data` is the attachment's stored bytes, base64, not re-encoded: the runtime
+ * fits an image to its model itself (the model's `inputLimits.images.resize`, legacy 1012) before
+ * keeping it in the conversation. Like the prompt text, it travels kernel → agent-host → the
+ * container's pi and nowhere else: never logged, never in an audit row or outbox event.
+ */
+export const AgentHostPromptImageSchema = z
+  .object({
+    type: z.literal('image'),
+    data: z.string().min(1),
+    mimeType: z.enum(AGENT_HOST_PROMPT_IMAGE_MEDIA_TYPES),
+  })
+  .strict();
+export type AgentHostPromptImage = z.infer<typeof AgentHostPromptImageSchema>;
+
 export const KernelStartTurnCommandSchema = z
   .object({
     type: z.literal('startTurn'),
@@ -298,6 +324,11 @@ export const KernelStartTurnCommandSchema = z
      *  person's entry container. Absent: the entry agent's, as before; the kernel names the field
      *  only for an admin agent's Turn, so an agent-host from before it refuses only those. */
     agentKind: z.literal('admin_agent').optional(),
+    /** C-005 AT3: the images the Turn's message gives the model, in the order its attachment list
+     *  names them (`image 1`, `image 2`, …) — forwarded by agent-host as pi's `prompt` `images`.
+     *  The kernel names the field only when there is one, so an agent-host from before it refuses
+     *  only such a Turn. */
+    images: z.array(AgentHostPromptImageSchema).min(1).optional(),
   })
   .strict();
 

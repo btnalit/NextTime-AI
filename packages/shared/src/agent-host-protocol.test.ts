@@ -270,6 +270,30 @@ describe('KernelToAgentHostFrameSchema', () => {
     expect(KernelStartTurnCommandSchema.safeParse({ ...base, image: '' }).success).toBe(false);
   });
 
+  it("images (C-005 AT3): pi's prompt images, one or more, of the three image types", () => {
+    const base = {
+      type: 'startTurn',
+      ...correlation(),
+      prompt: '<!--nexttime:turn_id=abc-->\nwhat is this?',
+      handle: 'jwt-token',
+      kernelLlmUrl: 'http://llm-proxy:8082',
+    };
+    const png = { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' };
+    const ok = (images: unknown) =>
+      KernelStartTurnCommandSchema.safeParse({ ...base, images }).success;
+    expect(ok([png])).toBe(true);
+    expect(ok([png, { ...png, mimeType: 'image/jpeg' }, { ...png, mimeType: 'image/webp' }])).toBe(
+      true,
+    );
+    // Named only when there is one; never another type, no empty data, nothing else on an item.
+    expect(ok([])).toBe(false);
+    expect(ok([{ ...png, mimeType: 'image/gif' }])).toBe(false);
+    expect(ok([{ ...png, mimeType: 'image/svg+xml' }])).toBe(false);
+    expect(ok([{ ...png, data: '' }])).toBe(false);
+    expect(ok([{ ...png, type: 'text' }])).toBe(false);
+    expect(ok([{ ...png, url: 'https://example.com/a.png' }])).toBe(false);
+  });
+
   it('rejects an agent-host->kernel frame sent on the wrong channel', () => {
     expect(
       KernelToAgentHostFrameSchema.safeParse({ type: 'hello', instanceId: randomUUID() }).success,

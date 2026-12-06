@@ -1,3 +1,4 @@
+import type { AgentHostPromptImage } from '@nexttime/shared';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
 import type { OutboxDeliveryMeta } from '../outbox/index.js';
 import type { AgentRuntime } from './agent-runtime.js';
@@ -26,7 +27,14 @@ export interface TurnStartedSource {
  * the caller (`packages/kernel/src/index.ts`) is the one that reads the row, under
  * `withWorkspace`, and projects it with `application/chat`'s own `chatMessageText`.
  */
-export type ResolveTurnPrompt = (event: TurnStartedEvent) => Promise<string>;
+export type ResolveTurnPrompt = (event: TurnStartedEvent) => Promise<TurnPrompt>;
+
+/** What a Turn's prompt is: the message's text (with its attachment list) and the images it gives
+ *  the model (C-005 AT3; empty when it gives none). */
+export interface TurnPrompt {
+  readonly text: string;
+  readonly images: readonly AgentHostPromptImage[];
+}
 
 /**
  * Whether the event's Turn is still `running` (2026-10-02 review R-55). A `TurnStarted` row can be
@@ -92,8 +100,8 @@ export function withoutTurnIdMarker(prompt: string): string {
 }
 
 /** Registers `runtime` to receive every `TurnStarted` domain event from `dispatcher`, resolving
- *  each event's `chatMessageId` to prompt text via `resolvePrompt` before handing it to the
- *  runtime. An event whose Turn is no longer running (`isTurnRunning`) is acknowledged without
+ *  each event's `chatMessageId` to its prompt via `resolvePrompt` (the text, and the images it gives
+ *  the model) before handing it to the runtime. An event whose Turn is no longer running (`isTurnRunning`) is acknowledged without
  *  starting anything. Returns an unsubscribe function (see `OutboxDispatcher.subscribe`). */
 export function registerTurnStartedConsumer(
   dispatcher: TurnStartedSource,
@@ -116,7 +124,8 @@ export function registerTurnStartedConsumer(
       chatId: event.chatId,
       turnId: event.turnId,
       principalId: event.principalId,
-      prompt: withTurnIdMarker(event.turnId, prompt),
+      prompt: withTurnIdMarker(event.turnId, prompt.text),
+      ...(prompt.images.length > 0 ? { images: prompt.images } : {}),
       ...(event.agentKind === 'admin_agent'
         ? { agentKind: event.agentKind, ...(event.sessionId ? { sessionId: event.sessionId } : {}) }
         : {}),

@@ -9,6 +9,7 @@ import { gateToolParameters, toToolParameters } from '../tool-schema.js';
 import type { EntryContextResult } from './entry-context.js';
 import { createGateToolProjector } from './gate-tool-projection.js';
 import { type AllowedOperationWire, gateToolDescription } from './gate-tools.js';
+import { installImageBudget } from './image-budget.js';
 import { resolveInvokeWorkerCallPlan } from './invoke-worker-call.js';
 import { installLiveContext } from './live-context.js';
 import { paramNames, renderToolResult } from './tool-result.js';
@@ -308,6 +309,9 @@ export function registerEntryMode(pi: ExtensionAPI, options: EntryModeOptions): 
     component: 'entry',
     read: readEntryContext,
   });
+  // C-005 AT3: after the live context, every call carries only the newest images within a budget
+  // (`image-budget.ts`) — pi sends each image a message gave again on every later call.
+  installImageBudget(pi, { component: 'entry' });
 
   // Runs after `input` (so `currentTurnId` is this prompt's Turn) and before pi builds the run's
   // first request — pi then takes the live loadout set here for the tool declarations it sends.

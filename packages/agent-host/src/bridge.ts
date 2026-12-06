@@ -1,4 +1,5 @@
 import {
+  type AgentHostPromptImage,
   type AgentRuntimeEventWire,
   type TurnModelRefusal,
   UNBOUND_SOURCE_CODE,
@@ -242,9 +243,23 @@ export function translatePiEvent(raw: unknown): BridgeResult {
  *  already carries the `<!--nexttime:turn_id=...-->` marker
  *  (`packages/kernel/src/application/host-bridge/turn-started-consumer.ts` prefixes it before
  *  `AgentHostRuntime.startTurn` is ever called — this module receives `input.prompt` already
- *  marked and forwards it verbatim). */
-export function buildPromptCommand(turnId: string, message: string): Record<string, unknown> {
-  return { type: 'prompt', id: turnId, message };
+ *  marked and forwards it verbatim).
+ *
+ *  C-005 AT3: `images` — the images the message gives the model (the `startTurn` frame's
+ *  `images`), forwarded as pi 1.1.0's own `prompt` `images` (`docs/rpc-commands.md` "prompt",
+ *  `ImageContent` items) in the same order; pi fits each to the model before keeping it in the
+ *  session. Named only when there is one, so a prompt without images is written as before. */
+export function buildPromptCommand(
+  turnId: string,
+  message: string,
+  images?: readonly AgentHostPromptImage[],
+): Record<string, unknown> {
+  return {
+    type: 'prompt',
+    id: turnId,
+    message,
+    ...(images !== undefined && images.length > 0 ? { images: [...images] } : {}),
+  };
 }
 
 /** The `switch_session` RPC command (`docs/rpc.md` "switch_session" — "Load a different session

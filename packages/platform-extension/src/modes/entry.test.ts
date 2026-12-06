@@ -51,7 +51,21 @@ function createFakePi(): FakePi {
 
   const api = {
     on: vi.fn((event: string, handler: Handler) => {
-      handlers.set(event, handler);
+      const before = handlers.get(event);
+      if (event !== 'context' || before === undefined) {
+        handlers.set(event, handler);
+        return;
+      }
+      // pi runs `context` handlers in the order they were registered, each on the messages the
+      // one before returned (`dist/core/extensions/runner.js` `emitContext`).
+      handlers.set(event, async (contextEvent: { messages: unknown[] }, ctx: unknown) => {
+        const first = await before(contextEvent, ctx);
+        const second = await handler(
+          { ...contextEvent, messages: first?.messages ?? contextEvent.messages },
+          ctx,
+        );
+        return second ?? first;
+      });
     }),
     registerTool: vi.fn((tool: ToolDefinition) => {
       const isNew = !isRegistered(tool.name);
@@ -715,6 +729,109 @@ Hi`,
     const result = await contextHandler({ messages: [] }, fakeCtx());
 
     expect(result).toBeUndefined();
+  });
+
+  // C-005 AT3: the image budget runs after the live context — the snapshot keeps its place after
+  // the prompt that gave the images (found by the message as pi keeps it) while an image that no
+  // longer fits is left out of every call.
+  it('images past the budget are left out of each call, after the live context is placed', async () => {
+    kernel.setHandler('get_entry_context', () => ({
+      ok: true,
+      result: { tasks: [{ taskId: 't-1', status: 'running' }] },
+    }));
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const mib = 1024 * 1024;
+    const image = (mark: string) => ({
+      type: 'image',
+      data: mark.repeat(mib),
+      mimeType: 'image/png',
+    });
+    const prompt = {
+      role: 'user',
+      content: [{ type: 'text', text: 'look' }, ...'abcdef'.split('').map(image)],
+      timestamp: 1,
+    };
+    const first = (await handlerFor('context')({ messages: [prompt] }, fakeCtx())) as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    expect(first.messages.map((m) => m.role)).toEqual(['user', 'custom']);
+    const shown = first.messages[0]?.content as Array<{ type: string; data?: string }>;
+    expect(shown.map((block) => block.type)).toEqual([
+      'text',
+      'image',
+      'image',
+      'image',
+      'image',
+      'image',
+      'text',
+    ]);
+    expect(shown[5]?.data).toBe('e'.repeat(mib));
+
+    // The next call of the run: the snapshot is reused after the same prompt, the image still out.
+    const reply = { role: 'assistant', content: [{ type: 'text', text: 'seen' }], timestamp: 2 };
+    const next = { role: 'user', content: [{ type: 'text', text: 'and?' }], timestamp: 3 };
+    const second = (await handlerFor('context')(
+      { messages: [prompt, reply, next] },
+      fakeCtx(),
+    )) as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    expect(second.messages.map((m) => m.role)).toEqual(['user', 'custom', 'assistant', 'user']);
+    expect(second.messages[1]).toEqual(first.messages[1]);
+    expect(second.messages[0]).toEqual(first.messages[0]);
+
+    // A tool result brings one more image: the prompt now gives up one more of its own. The
+    // snapshot still finds its place, by the prompt as pi keeps it — the budget runs after the live
+    // context, so what it leaves out never moves the place (before it, the place would be lost).
+    const tool = {
+      role: 'toolResult',
+      toolCallId: 'call-1',
+      toolName: 'read',
+      content: [image('g')],
+      isError: false,
+      timestamp: 4,
+    };
+    const third = (await handlerFor('context')(
+      { messages: [prompt, reply, next, tool] },
+      fakeCtx(),
+    )) as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    expect(third.messages.map((m) => m.role)).toEqual([
+      'user',
+      'custom',
+      'assistant',
+      'user',
+      'toolResult',
+    ]);
+    expect(third.messages[1]).toEqual(first.messages[1]);
+    const shownNow = third.messages[0]?.content as Array<{ type: string; data?: string }>;
+    expect(shownNow.map((block) => block.data?.[0] ?? block.type)).toEqual([
+      'text',
+      'a',
+      'b',
+      'c',
+      'd',
+      'text',
+      'text',
+    ]);
+    expect(third.messages[4]).toEqual(tool);
+    const lines = logSpy.mock.calls.map(([line]) => String(line));
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('check=live_context result=placed reason=first'),
+        expect.stringContaining('check=live_context result=reused'),
+        `nexttime-entry check=image_budget result=left_out kept=5 left=1 kept_chars=${5 * mib}`,
+        `nexttime-entry check=image_budget result=left_out kept=5 left=2 kept_chars=${5 * mib}`,
+      ]),
+    );
+    expect(lines.filter((line) => line.includes('check=live_context result=placed'))).toHaveLength(
+      1,
+    );
+    expect(lines.filter((line) => line.includes('check=live_context result=reused'))).toHaveLength(
+      2,
+    );
+    logSpy.mockRestore();
   });
 
   function handlerFor(event: string): Handler {
