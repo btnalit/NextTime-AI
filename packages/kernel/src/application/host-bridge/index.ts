@@ -55,6 +55,7 @@ export {
 export type {
   IsTurnRunning,
   ResolveTurnPrompt,
+  TurnPrompt,
   TurnStartedSource,
 } from './turn-started-consumer.js';
 

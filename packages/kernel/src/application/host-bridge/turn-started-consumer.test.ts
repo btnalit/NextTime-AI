@@ -51,8 +51,9 @@ function fakeRuntime(): { runtime: AgentRuntime; started: StartTurnInput[] } {
 
 const PROMPT_TEXT = 'hi there';
 
-/** A `resolvePrompt` fake that always returns `PROMPT_TEXT`, regardless of the event given. */
-const resolvePrompt: ResolveTurnPrompt = async () => PROMPT_TEXT;
+/** A `resolvePrompt` fake that always returns `PROMPT_TEXT` and no image, regardless of the event
+ *  given. */
+const resolvePrompt: ResolveTurnPrompt = async () => ({ text: PROMPT_TEXT, images: [] });
 
 /** An `isTurnRunning` fake for a Turn that is still running. */
 const running: IsTurnRunning = async () => true;
@@ -84,12 +85,38 @@ describe('registerTurnStartedConsumer', () => {
     });
   });
 
+  it('hands the images the message gives the model to startTurn beside the marked text (C-005 AT3)', async () => {
+    const dispatcher = createFakeDispatcher();
+    const { runtime, started } = fakeRuntime();
+    const images = [
+      { type: 'image' as const, data: 'iVBORw0KGgo=', mimeType: 'image/png' as const },
+    ];
+    registerTurnStartedConsumer(
+      dispatcher,
+      runtime,
+      async () => ({ text: PROMPT_TEXT, images }),
+      running,
+    );
+
+    await dispatcher.emit('outbox-1', EVENT);
+
+    expect(started[0]).toEqual({
+      workspaceId: EVENT.workspaceId,
+      chatId: EVENT.chatId,
+      turnId: EVENT.turnId,
+      principalId: EVENT.principalId,
+      prompt: `<!--nexttime:turn_id=${EVENT.turnId}-->\n${PROMPT_TEXT}`,
+      images,
+    });
+  });
+
   it('passes the event to resolvePrompt so a real resolver can look up its chatMessageId', async () => {
     const dispatcher = createFakeDispatcher();
     const { runtime, started } = fakeRuntime();
-    const resolve = vi.fn(async (event: Parameters<ResolveTurnPrompt>[0]) =>
-      event.chatMessageId === EVENT.chatMessageId ? PROMPT_TEXT : 'wrong message',
-    );
+    const resolve = vi.fn(async (event: Parameters<ResolveTurnPrompt>[0]) => ({
+      text: event.chatMessageId === EVENT.chatMessageId ? PROMPT_TEXT : 'wrong message',
+      images: [],
+    }));
     registerTurnStartedConsumer(dispatcher, runtime, resolve, running);
 
     await dispatcher.emit('outbox-1', EVENT);
@@ -173,7 +200,7 @@ describe('registerTurnStartedConsumer', () => {
         failNext = false;
         throw new Error('db down');
       }
-      return PROMPT_TEXT;
+      return { text: PROMPT_TEXT, images: [] };
     };
     registerTurnStartedConsumer(dispatcher, runtime, flakyResolve, running);
 

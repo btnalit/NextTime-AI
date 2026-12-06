@@ -16,13 +16,18 @@ import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { createBackgroundServices } from '../../index.js';
 import {
+  ATTACHMENT_PROMPT_IMAGE_BUDGET_BYTES,
+  type AttachmentPrompt,
   AttachmentUploadError,
+  attachmentPromptFor,
   entryAgentModel,
   processAttachment,
   uploadAttachment,
 } from '../attachment/index.js';
 import { newChat } from '../chat/index.js';
+import type { AgentRuntime, StartTurnInput } from '../host-bridge/index.js';
 import {
   type PlatformSettings,
   readPlatformSettings,
@@ -45,6 +50,12 @@ import type { ResolvedCaller } from './resolve-caller.js';
  *   - **Processing**: the header gives the size (`image.ts`); ready with no segments and its
  *     Source; a header that gives no size, or more than `ATTACHMENT_IMAGE_MAX_PIXELS` pixels,
  *     fails it (`parse_failed`).
+ *   - **The prompt** (design 4.15): a ready image goes to the model with the message that carries
+ *     it — its stored bytes, `image N` in the list, a `whole` read on the Turn — when images are
+ *     on and the model the Turn starts with sees them, asked again when the prompt is made; else,
+ *     and past `ATTACHMENT_PROMPT_IMAGE_BUDGET_BYTES` of one message's images, the list says it was
+ *     not given and why. Through `createBackgroundServices`, the runtime gets them beside the text,
+ *     and no row (outbox, audit, Observation, message) holds their bytes.
  * Every value is fake. The platform settings are one global row, and the model catalog is the
  * process's `MODELS_JSON_FILE`: this file sets both for its run and puts them back after.
  */
@@ -52,6 +63,8 @@ import type { ResolvedCaller } from './resolve-caller.js';
 const DATABASE_URL = process.env.DATABASE_URL;
 const KERNEL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const MIGRATIONS_DIR = path.join(KERNEL_ROOT, 'migrations');
+
+const MIB = 1024 * 1024;
 
 /** A model the catalog says sees images, and one it says takes text only. */
 const SEES = 'fake/eye';
@@ -250,6 +263,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       await setPlatform({
         attachmentsEnabled: keptSettings.attachmentsEnabled,
         attachmentImagesEnabled: keptSettings.attachmentImagesEnabled,
+        attachmentLimits: keptSettings.attachmentLimits,
       });
       if (keptCatalog === undefined) Reflect.deleteProperty(process.env, 'MODELS_JSON_FILE');
       else process.env.MODELS_JSON_FILE = keptCatalog;
@@ -457,6 +471,278 @@ describe.runIf(DATABASE_URL !== undefined)(
           status: 'ready',
           summary: { width: ATTACHMENT_IMAGE_MAX_PIXELS / 5_000, height: 5_000 },
         });
+      });
+    });
+
+    describe('given to the model with the prompt (design 4.15)', () => {
+      const send = (chatId: string, attachmentIds: readonly string[]) =>
+        call<{ messageId: string; turnId: string }>('alice', 'send_chat_message', {
+          chatId,
+          text: 'look at these',
+          attachmentIds: [...attachmentIds],
+        });
+      const finish = (turnId: string) => call('alice', 'report_turn', { turnId, summary: 'Done.' });
+      const ready = async (chatId: string, bytes: Buffer, filename = 'photo.png') => {
+        const { attachment } = await upload(chatId, bytes, filename);
+        expect((await processed(attachment.id))?.status).toBe('ready');
+        return attachment.id;
+      };
+      const promptOf = (sent: { messageId: string; turnId: string }) =>
+        withWorkspace(pool, { workspaceId, principalId: ids.alice }, (client) =>
+          attachmentPromptFor(client, workspaceId, {
+            chatMessageId: sent.messageId,
+            turnId: sent.turnId,
+            principalId: ids.alice,
+          }),
+        );
+      /** The prompt's list without its first two and last lines (the fence and the rule). */
+      const entries = (prompt: AttachmentPrompt) => prompt.text.split('\n').slice(2, -1);
+      /** The reads recorded of an attachment: (Turn, what was read), oldest first. */
+      const recorded = (attachmentId: string) =>
+        rows<{ activity_id: string; content: { attachmentId: string; locator: unknown } }>(
+          `select o.activity_id, o.content from observations o
+             join sources s on s.workspace_id = o.workspace_id and s.id = o.source_id
+            where o.workspace_id = $1 and s.kind = 'attachment' and s.name = $2
+            order by o.created_at, o.id`,
+          [workspaceId, attachmentId],
+        );
+      const given = (bytes: Buffer) => ({
+        type: 'image',
+        data: bytes.toString('base64'),
+        mimeType: 'image/png',
+      });
+
+      it('given: its stored bytes, named in the list in order, read whole once on the Turn', async () => {
+        const chatId = await chat();
+        const first = png(640, 480);
+        const second = png(320, 200);
+        const a = await ready(chatId, first, 'a.png');
+        const notes = (await upload(chatId, Buffer.from('notes\n'), 'notes.txt')).attachment.id;
+        expect((await processed(notes))?.status).toBe('ready');
+        const b = await ready(chatId, second, 'b.png');
+        const sent = await send(chatId, [a, notes, b]);
+
+        const prompt = await promptOf(sent);
+        expect(prompt.images).toEqual([given(first), given(second)]);
+        const lines = entries(prompt);
+        expect(lines[0]).toBe(
+          `1. "a.png" — attachment ${a}, image, 33 bytes, 640×480 pixels: given to you with this message, image 1.`,
+        );
+        expect(lines[1]).toMatch(
+          /^2\. "notes\.txt" — attachment [0-9a-f-]+, text, 6 bytes, 1 line/,
+        );
+        expect(lines.at(-1)).toBe(
+          `3. "b.png" — attachment ${b}, image, 33 bytes, 320×200 pixels: given to you with this message, image 2.`,
+        );
+        // Made again (a TurnStarted delivered twice): the same images, each read recorded once.
+        expect((await promptOf(sent)).images).toEqual(prompt.images);
+        for (const id of [a, b]) {
+          expect((await recorded(id)).map((r) => [r.activity_id, r.content])).toEqual([
+            [sent.turnId, { attachmentId: id, locator: { kind: 'whole' } }],
+          ]);
+        }
+        const turns = await call<{
+          items: { id: string; usedAttachments: { attachmentId: string }[] }[];
+        }>('alice', 'list_chat_turns', { chatId });
+        expect(
+          turns.items
+            .find((turn) => turn.id === sent.turnId)
+            ?.usedAttachments.map((u) => u.attachmentId)
+            .sort(),
+        ).toEqual([a, notes, b].sort());
+        await finish(sent.turnId);
+      });
+
+      it('asked again when the prompt is made: images turned off since, or a model that takes none — listed as not given and why, nothing read', async () => {
+        const chatId = await chat();
+        const bytes = png(640, 480);
+        const id = await ready(chatId, bytes);
+        const sent = await send(chatId, [id]);
+        const line = (why: string) =>
+          `1. "photo.png" — attachment ${id}, image, 33 bytes, 640×480 pixels: not given to you — ${why}.`;
+
+        await setPlatform({ attachmentImagesEnabled: false });
+        let prompt = await promptOf(sent);
+        expect([prompt.images, entries(prompt)]).toEqual([
+          [],
+          [line('images are turned off on this platform')],
+        ]);
+        await setPlatform({ attachmentsEnabled: false, attachmentImagesEnabled: true });
+        prompt = await promptOf(sent);
+        expect([prompt.images, entries(prompt)]).toEqual([
+          [],
+          [line('images are turned off on this platform')],
+        ]);
+        // Turned off is said first, whatever the model.
+        await setModels({ own: BLIND });
+        prompt = await promptOf(sent);
+        expect(entries(prompt)).toEqual([line('images are turned off on this platform')]);
+
+        await setPlatform({ attachmentsEnabled: true });
+        prompt = await promptOf(sent);
+        expect([prompt.images, entries(prompt)]).toEqual([
+          [],
+          [line('the model this Turn runs on does not take images')],
+        ]);
+        // A catalog that cannot be read counts as a model that takes none.
+        await setModels({ own: SEES });
+        await rm(path.join(catalogDir, 'models.json'));
+        prompt = await promptOf(sent);
+        expect(entries(prompt)).toEqual([line('the model this Turn runs on does not take images')]);
+        expect(await recorded(id)).toEqual([]);
+
+        // Back on, with a model that sees: given.
+        await writeCatalog({ [SEES]: ['text', 'image'], [BLIND]: ['text'] });
+        prompt = await promptOf(sent);
+        expect(prompt.images).toEqual([given(bytes)]);
+        expect(await recorded(id)).toHaveLength(1);
+        await finish(sent.turnId);
+      });
+
+      it('only the picture is given: the text its file carries beside it (comments, Exif) is not; a file whose parts cannot be told apart is not given', async () => {
+        const chatId = await chat();
+        // Every text is fake.
+        const text = 'FAKE-TEXT a place and a person';
+        const chunk = (type: string, data: Buffer) => {
+          const out = Buffer.alloc(12 + data.length);
+          out.writeUInt32BE(data.length, 0);
+          out.write(type, 4, 'latin1');
+          data.copy(out, 8);
+          return out;
+        };
+        const picture = png(640, 480);
+        const withText = Buffer.concat([
+          picture,
+          chunk('tEXt', Buffer.from(`Comment\0${text}`, 'latin1')),
+          chunk('eXIf', Buffer.from(`MM\0*${text}`, 'latin1')),
+        ]);
+        const unknown = Buffer.concat([png(320, 200), chunk('ABCD', Buffer.from(text, 'latin1'))]);
+        const a = await ready(chatId, withText, 'a.png');
+        const b = await ready(chatId, unknown, 'b.png');
+        const sent = await send(chatId, [a, b]);
+        const prompt = await promptOf(sent);
+        expect(prompt.images).toEqual([given(picture)]);
+        expect(
+          Buffer.from(prompt.images[0]?.data ?? '', 'base64').toString('latin1'),
+        ).not.toContain(text);
+        expect(entries(prompt)).toEqual([
+          `1. "a.png" — attachment ${a}, image, ${withText.length} bytes, 640×480 pixels: given to you with this message, image 1.`,
+          `2. "b.png" — attachment ${b}, image, ${unknown.length} bytes, 320×200 pixels: not given to you — its file holds parts the platform cannot tell apart from the picture.`,
+        ]);
+        expect(await recorded(b)).toEqual([]);
+        await finish(sent.turnId);
+      });
+
+      it(`past ${ATTACHMENT_PROMPT_IMAGE_BUDGET_BYTES / MIB} MiB of one message's images: the next listed as not given, a smaller one after it still given`, async () => {
+        const kept = (await withAdminClient(pool, readPlatformSettings)).settings.attachmentLimits;
+        await setPlatform({
+          attachmentLimits: {
+            ...kept,
+            maxFileBytes: 20 * MIB,
+            maxImageBytes: 17 * MIB,
+            maxBytesPerMessage: 40 * MIB,
+          },
+        });
+        try {
+          const chatId = await chat();
+          // A PNG whose IDAT makes it just over half of the budget.
+          const big = (width: number) => {
+            const length = ATTACHMENT_PROMPT_IMAGE_BUDGET_BYTES / 2 + 1024 - 33 - 12;
+            const idat = Buffer.alloc(12 + length);
+            idat.writeUInt32BE(length, 0);
+            idat.write('IDAT', 4, 'latin1');
+            return Buffer.concat([png(width, 10), idat]);
+          };
+          const first = big(1);
+          const second = big(2);
+          const small = png(3, 10);
+          const ids3 = [
+            await ready(chatId, first, 'first.png'),
+            await ready(chatId, second, 'second.png'),
+            await ready(chatId, small, 'small.png'),
+          ];
+          const sent = await send(chatId, ids3);
+          const prompt = await promptOf(sent);
+          expect(prompt.images.map((image) => image.data.length)).toEqual([
+            first.toString('base64').length,
+            small.toString('base64').length,
+          ]);
+          expect(prompt.images[0]?.data === first.toString('base64')).toBe(true);
+          const lines = entries(prompt);
+          expect(lines[0]).toMatch(/: given to you with this message, image 1\.$/);
+          expect(lines[1]).toBe(
+            `2. "second.png" — attachment ${ids3[1]}, image, ${second.length.toLocaleString('en-US')} bytes, 2×10 pixels: not given to you — this message's images already reach the 32 MiB one message gives the model.`,
+          );
+          expect(lines[2]).toMatch(
+            /^3\. "small\.png" .*: given to you with this message, image 2\.$/,
+          );
+          expect(await recorded(ids3[1] as string)).toEqual([]);
+          await finish(sent.turnId);
+        } finally {
+          await setPlatform({ attachmentLimits: kept });
+        }
+      });
+
+      it('the whole way: the runtime gets the images beside the text; the outbox, audit, Observations and the message hold none of their bytes', async () => {
+        const started: StartTurnInput[] = [];
+        const runtime: AgentRuntime = {
+          startTurn: async (input) => {
+            started.push(input);
+          },
+          stopTurn: async () => false,
+        };
+        // Rows other files left undelivered would use up `deliver`'s polls first.
+        await pool.query('update outbox set dispatched_at = now() where dispatched_at is null');
+        const background = createBackgroundServices({ pool, runtime });
+        const deliver = async (turnId: string) => {
+          for (let attempt = 0; attempt < 50; attempt += 1) {
+            await background.dispatcher.pollOnce().catch(() => 0);
+            const startedHere = started.find((input) => input.turnId === turnId);
+            if (startedHere !== undefined) return startedHere;
+          }
+          throw new Error(`TurnStarted for ${turnId} never reached the runtime`);
+        };
+        try {
+          const chatId = await chat();
+          const bytes = png(800, 600);
+          const id = await ready(chatId, bytes);
+          const sent = await send(chatId, [id]);
+          const input = await deliver(sent.turnId);
+          expect(input.images).toEqual([given(bytes)]);
+          expect(input.prompt).toContain(
+            'look at these\n\n[Attachments to this message — platform list ',
+          );
+          expect(input.prompt).toContain(
+            `1. "photo.png" — attachment ${id}, image, 33 bytes, 800×600 pixels: given to you with this message, image 1.`,
+          );
+          const base64 = bytes.toString('base64');
+          expect(input.prompt).not.toContain(base64);
+          const [found] = await rows<{
+            outbox: number;
+            audit: number;
+            observations: number;
+            messages: number;
+          }>(
+            `select (select count(*)::int from outbox where workspace_id = $1 and strpos(payload::text, $2) > 0) as outbox,
+                    (select count(*)::int from audit_records where workspace_id = $1 and strpos(payload::text, $2) > 0) as audit,
+                    (select count(*)::int from observations where workspace_id = $1 and strpos(content::text, $2) > 0) as observations,
+                    (select count(*)::int from chat_messages where workspace_id = $1 and strpos(content::text, $2) > 0) as messages`,
+            [workspaceId, base64],
+          );
+          expect(found).toEqual({ outbox: 0, audit: 0, observations: 0, messages: 0 });
+          await finish(sent.turnId);
+
+          // A message with no image: no `images` at all.
+          const plain = await call<{ turnId: string }>('alice', 'send_chat_message', {
+            chatId,
+            text: 'just words',
+          });
+          const plainInput = await deliver(plain.turnId);
+          expect(plainInput).not.toHaveProperty('images');
+          await finish(plain.turnId);
+        } finally {
+          background.stop();
+        }
       });
     });
   },

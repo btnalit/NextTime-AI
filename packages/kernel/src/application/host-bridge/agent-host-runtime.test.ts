@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentHostToKernelFrame, KernelToAgentHostFrame, Role } from '@nexttime/shared';
-import { AGENT_HOST_SPAWN_TIMEOUT_MS, AGENT_HOST_TURN_STARTUP_MS } from '@nexttime/shared';
+import {
+  AGENT_HOST_SPAWN_TIMEOUT_MS,
+  AGENT_HOST_TURN_STARTUP_MS,
+  KernelToAgentHostFrameSchema,
+} from '@nexttime/shared';
 import type { CryptoKey } from 'jose';
 import type { PoolClient } from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -760,6 +764,8 @@ describe('AgentHostRuntime — startTurn happy path', () => {
     expect(command.kernelLlmUrl).toBe('http://llm-proxy:8082');
     expect(typeof command.handle).toBe('string');
     expect(command.handle.length).toBeGreaterThan(0);
+    // C-005 AT3: a message that gives no image names no `images`.
+    expect(command).not.toHaveProperty('images');
     expect(sessionCount()).toBe(1);
     expect(handleCount.get(input.principalId)).toBe(1);
 
@@ -768,6 +774,34 @@ describe('AgentHostRuntime — startTurn happy path', () => {
 
     // Accepted, not ended — no turnEnded (or any other) event yet.
     expect(events).toEqual([]);
+  });
+
+  it('C-005 AT3: the images a message gives the model ride the startTurn frame, in order, and the frame passes the wire schema', async () => {
+    const { pool } = createFakePool();
+    const { sink } = createFakeSink();
+    const runtime = new AgentHostRuntime({
+      pool,
+      sink,
+      privateKey: await ephemeralPrivateKey(),
+      kernelLlmUrl: 'http://llm-proxy:8082',
+      log: () => {},
+    });
+    const { link, sent } = createFakeLink();
+    runtime.connect(link);
+
+    const images = [
+      { type: 'image' as const, data: 'iVBORw0KGgo=', mimeType: 'image/png' as const },
+      { type: 'image' as const, data: '/9j/4AAQ', mimeType: 'image/jpeg' as const },
+    ];
+    const input = startTurnInput({ images });
+    const startPromise = runtime.startTurn(input);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+
+    const command = sent[0] as Extract<KernelToAgentHostFrame, { type: 'startTurn' }>;
+    expect(command.images).toEqual(images);
+    expect(KernelToAgentHostFrameSchema.safeParse(command).success).toBe(true);
+    runtime.handleFrame({ type: 'turnAccepted', turnId: input.turnId });
+    await startPromise;
   });
 
   it('S2.13: a connect_gatekeeper Grant populates the freshly issued entry Handle’s resources.gatekeeper', async () => {

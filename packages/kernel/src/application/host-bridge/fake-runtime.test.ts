@@ -9,6 +9,7 @@ import {
   FakeAgentRuntime,
   type FakeDelegateOutcome,
   type FakeProposeOutcome,
+  imagesReceived,
 } from './fake-runtime.js';
 
 /**
@@ -41,6 +42,34 @@ async function waitFor(
   }
   if (!predicate()) throw new Error(`waitFor timed out; events so far: ${JSON.stringify(events)}`);
 }
+
+describe('imagesReceived (C-005 AT3)', () => {
+  it('names each image given with the prompt, its type and decoded size, in order; nothing for none', () => {
+    expect(imagesReceived({})).toBe('');
+    expect(imagesReceived({ images: [] })).toBe('');
+    expect(
+      imagesReceived({
+        images: [
+          { type: 'image', data: Buffer.alloc(33).toString('base64'), mimeType: 'image/png' },
+          { type: 'image', data: Buffer.alloc(2).toString('base64'), mimeType: 'image/webp' },
+        ],
+      }),
+    ).toBe('\n[images: image/png 33 bytes, image/webp 2 bytes]');
+  });
+
+  it('the echo carries it after the prompt', async () => {
+    const { sink, events } = collectingSink();
+    const runtime = new FakeAgentRuntime({ sink });
+    await runtime.startTurn({
+      ...INPUT,
+      images: [{ type: 'image', data: Buffer.alloc(5).toString('base64'), mimeType: 'image/jpeg' }],
+    });
+    await waitFor(events, () => events.some((e) => e.type === 'turnEnded'));
+    expect(events.find((e) => e.type === 'message')).toMatchObject({
+      content: { text: `echo: ${INPUT.prompt}\n[images: image/jpeg 5 bytes]` },
+    });
+  });
+});
 
 describe('FakeAgentRuntime', () => {
   it('echoes the prompt as textDelta chunks, then a persisted assistant message, then turnEnded completed', async () => {

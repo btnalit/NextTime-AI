@@ -10,7 +10,11 @@
  * `index.ts`'s module doc for how the two are wired together (through this file's types alone,
  * plus the outbox for the *inbound* half) without either module importing the other.
  */
-import type { EvaluationStartRefusal, TurnModelRefusal } from '@nexttime/shared';
+import type {
+  AgentHostPromptImage,
+  EvaluationStartRefusal,
+  TurnModelRefusal,
+} from '@nexttime/shared';
 
 export interface StartTurnInput {
   readonly workspaceId: string;
@@ -26,6 +30,9 @@ export interface StartTurnInput {
    *  session `sessionId`; absent for the entry agent's. */
   readonly agentKind?: 'admin_agent';
   readonly sessionId?: string;
+  /** C-005 AT3: the images the message gives the model with the prompt (its attachment list names
+   *  them `image 1`, `image 2`, … in this order); absent when it gives none. */
+  readonly images?: readonly AgentHostPromptImage[];
 }
 
 /** `status` values a Turn can end in — same three design doc §5.5 uses for Activity/Turn

@@ -896,7 +896,8 @@ export function createBackgroundServices(
   //
   // C-005 AT2: the message's attachments, listed after its text (`attachmentPromptFor`) — read in
   // the same transaction, as the same person (the attachments' uploader), each read recorded on
-  // this Turn.
+  // this Turn. AT3: and the images it gives the model, which go to the runtime beside the text —
+  // never into the outbox event, an audit row or a log.
   const resolveTurnPrompt: ResolveTurnPrompt = async (event) => {
     const resolved = await withWorkspace(
       options.pool,
@@ -911,6 +912,7 @@ export function createBackgroundServices(
         const attachments = await attachmentPromptFor(client, event.workspaceId, {
           chatMessageId: event.chatMessageId,
           turnId: event.turnId,
+          principalId: event.principalId,
         });
         return { text: chatMessageText(row.content), attachments };
       },
@@ -920,9 +922,11 @@ export function createBackgroundServices(
         `resolveTurnPrompt: no chat_messages row for workspace ${event.workspaceId}, id ${event.chatMessageId}`,
       );
     }
-    return resolved.attachments === ''
-      ? resolved.text
-      : `${resolved.text}\n\n${resolved.attachments}`;
+    const { text, attachments } = resolved;
+    return {
+      text: attachments.text === '' ? text : `${text}\n\n${attachments.text}`,
+      images: attachments.images,
+    };
   };
   // R-55: a TurnStarted delivered after its Turn ended (Stop before delivery, or a row replayed
   // after the startup recovery scan) starts nothing — same RLS context as the prompt read above.

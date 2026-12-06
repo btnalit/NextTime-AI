@@ -1152,6 +1152,51 @@ describe('createHost — extension_error', () => {
   });
 });
 
+describe('createHost — images given with the prompt (C-005 AT3)', () => {
+  const images = [
+    { type: 'image' as const, data: 'iVBORw0KGgo=', mimeType: 'image/png' as const },
+    { type: 'image' as const, data: 'UklGRg==', mimeType: 'image/webp' as const },
+  ];
+
+  it("writes them with the prompt once pi has switched to the chat's session", async () => {
+    const { host, containerIo } = setUp();
+    const cmd = { ...startTurnCommand({ prompt: 'what is in these?' }), images };
+    await host.handleStartTurn(cmd);
+    const attachment = containerIo.attachmentsByContainerId.get('c1');
+    // Held until the switch is confirmed: nothing of the prompt is written before.
+    expect(attachment?.written).toEqual([switchCommand(cmd)]);
+
+    emitSwitchOk(attachment, cmd.turnId);
+    expect(attachment?.written).toEqual([
+      switchCommand(cmd),
+      { type: 'prompt', id: cmd.turnId, message: cmd.prompt, images },
+    ]);
+  });
+
+  it('writes them with the prompt straight away on the chat pi is already on', async () => {
+    const { host, containerIo } = setUp();
+    const first = startTurnCommand();
+    const attachment = await startTurnAndAccept(host, containerIo, first);
+    attachment?.emitLine({ type: 'agent_settled' });
+
+    const second = {
+      ...startTurnCommand({
+        principalId: first.principalId,
+        workspaceId: first.workspaceId,
+        chatId: first.chatId,
+        prompt: 'and this one',
+      }),
+      images: [images[0] as (typeof images)[number]],
+    };
+    await host.handleStartTurn(second);
+    expect(attachment?.written).toEqual([
+      switchCommand(first),
+      promptCommand(first),
+      { type: 'prompt', id: second.turnId, message: second.prompt, images: second.images },
+    ]);
+  });
+});
+
 describe('createHost — one pi session per chat (leftover 33)', () => {
   it('writes no switch_session for a second turn in the same chat on the same container', async () => {
     const { host, containerIo } = setUp();

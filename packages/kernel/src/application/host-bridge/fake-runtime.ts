@@ -17,6 +17,21 @@ import type {
  */
 
 /**
+ * C-005 AT3: what the echo adds for the images a Turn was given with its prompt — a line naming
+ * each one's type and decoded size, in order (`[images: image/png 1024 bytes, image/jpeg 2048
+ * bytes]`), so a test through the whole chat path can see which images reached the runtime. Nothing
+ * when it was given none.
+ */
+export function imagesReceived(input: Pick<StartTurnInput, 'images'>): string {
+  const images = input.images ?? [];
+  if (images.length === 0) return '';
+  const each = images.map(
+    (image) => `${image.mimeType} ${Buffer.from(image.data, 'base64').length} bytes`,
+  );
+  return `\n[images: ${each.join(', ')}]`;
+}
+
+/**
  * STATUS leftover 83 (CI `invoke_worker` path): a prompt containing this exact substring, when
  * `FakeAgentRuntimeOptions.onDelegate` is wired, makes `run()` call that hook instead of echoing —
  * see `onDelegate`'s own doc comment. A plain substring check, not a regex, and deliberately ugly
@@ -239,7 +254,7 @@ export class FakeAgentRuntime implements AgentRuntime {
       return;
     }
 
-    const reply = `echo: ${input.prompt}`;
+    const reply = `echo: ${input.prompt}${imagesReceived(input)}`;
     const chunks = chunkText(reply, this.chunkSize);
 
     for (const chunk of chunks) {
