@@ -37,3 +37,11 @@ export async function enqueue(client: PoolClient, event: DomainEvent): Promise<v
     [event.workspaceId, event.type, JSON.stringify(event)],
   );
 }
+
+/**
+ * How many times the dispatcher (application/outbox/dispatcher.ts) attempts one outbox row before
+ * it stops claiming it: a row with `dispatched_at is null and attempts >= OUTBOX_MAX_ATTEMPTS` is
+ * dead-lettered — kept, never delivered again. Here rather than in the dispatcher so that
+ * `ops.outbox_stuck` (substrate/audit/invariant-checks.ts), a layer below it, can name those rows.
+ */
+export const OUTBOX_MAX_ATTEMPTS = 10;

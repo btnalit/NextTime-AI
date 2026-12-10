@@ -4,7 +4,7 @@ import type { ApprovalDrainer } from '../../governance/approval/index.js';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
 import type { WithTransactionFn } from '../gateway/action-executor.js';
 import { registerActionRequestDrainConsumer } from '../gateway/action-request-drain-consumer.js';
-import { OutboxDeliveryError, OutboxDispatcher } from './dispatcher.js';
+import { OutboxDeliveryError, OutboxDispatcher, outboxRetryDelayMs } from './dispatcher.js';
 
 /**
  * Unit tests (fake `pg` pool, no Postgres) for OutboxDispatcher — mirrors the fake-pool pattern
@@ -22,6 +22,8 @@ interface FakeOutboxRow {
   dispatched_at: string | null;
   /** Defaults to 0 when omitted — most tests don't care about this axis at all. */
   attempts?: number;
+  /** Epoch ms before which the row is not claimed (legacy 1068); null or omitted: claimable now. */
+  next_attempt_at?: number | null;
 }
 
 /**
@@ -31,10 +33,12 @@ interface FakeOutboxRow {
  * BEGIN/SELECT…FOR UPDATE SKIP LOCKED/UPDATE/COMMIT/ROLLBACK sequencing without a real database.
  */
 function createFakeOutboxPool(initialRows: readonly FakeOutboxRow[]) {
-  const rows: Array<FakeOutboxRow & { attempts: number }> = initialRows.map((r) => ({
-    ...r,
-    attempts: r.attempts ?? 0,
-  }));
+  const rows: Array<FakeOutboxRow & { attempts: number; next_attempt_at: number | null }> =
+    initialRows.map((r) => ({
+      ...r,
+      attempts: r.attempts ?? 0,
+      next_attempt_at: r.next_attempt_at ?? null,
+    }));
   const queryTexts: string[] = [];
 
   function makeClient(): PoolClient {
@@ -51,16 +55,25 @@ function createFakeOutboxPool(initialRows: readonly FakeOutboxRow[]) {
         if (t.includes('not (id = any($1::bigint[]))')) {
           const excludeIds = new Set(((values?.[0] as string[] | undefined) ?? []).map(String));
           const maxAttempts = Number(values?.[1]);
+          // `now()` is the clock vitest's fake timers move (`Date.now()`).
           const row = rows.find(
-            (r) => r.dispatched_at === null && !excludeIds.has(r.id) && r.attempts < maxAttempts,
+            (r) =>
+              r.dispatched_at === null &&
+              !excludeIds.has(r.id) &&
+              r.attempts < maxAttempts &&
+              (r.next_attempt_at === null || r.next_attempt_at <= Date.now()),
           );
           return row ? { rows: [{ ...row }], rowCount: 1 } : { rows: [], rowCount: 0 };
         }
-        // Phase 1: durable attempts increment.
+        // Phase 1: durable attempts increment, and when the row may be claimed again ($3 ms on).
         if (t.startsWith('update outbox set attempts = attempts + 1')) {
           const id = String(values?.[1]);
           const row = rows.find((r) => r.id === id);
-          if (row) row.attempts += 1;
+          if (row) {
+            row.attempts += 1;
+            // No $3 (a dispatcher that sets no wait): claimable again at once.
+            row.next_attempt_at = values?.[2] === undefined ? null : Date.now() + Number(values[2]);
+          }
           return { rows: row ? [{ attempts: row.attempts }] : [], rowCount: row ? 1 : 0 };
         }
         // Phase 2: relock by (workspace_id, id).
@@ -287,7 +300,8 @@ describe('OutboxDispatcher.pollOnce', () => {
         dispatched_at: null,
       },
     ]);
-    const dispatcher = new OutboxDispatcher(pool);
+    // No wait between attempts here: this test is about the retry, legacy 1068's tests about the wait.
+    const dispatcher = new OutboxDispatcher(pool, { retryDelayMs: () => 0 });
     let attempt = 0;
     dispatcher.subscribe('FactAsserted', () => {
       attempt += 1;
@@ -313,7 +327,7 @@ describe('OutboxDispatcher.pollOnce', () => {
         dispatched_at: null,
       },
     ]);
-    const dispatcher = new OutboxDispatcher(pool);
+    const dispatcher = new OutboxDispatcher(pool, { retryDelayMs: () => 0 });
     dispatcher.subscribe('FactAsserted', () => {
       throw new Error('boom');
     });
@@ -340,7 +354,7 @@ describe('OutboxDispatcher.pollOnce', () => {
         dispatched_at: null,
       },
     ]);
-    const dispatcher = new OutboxDispatcher(pool, { maxAttempts: 2 });
+    const dispatcher = new OutboxDispatcher(pool, { maxAttempts: 2, retryDelayMs: () => 0 });
     dispatcher.subscribe('FactAsserted', () => {
       throw new Error('boom');
     });
@@ -357,6 +371,134 @@ describe('OutboxDispatcher.pollOnce', () => {
     expect(delivered).toBe(0);
     expect(rows[0]?.attempts).toBe(2);
     expect(rows[0]?.dispatched_at).toBeNull();
+  });
+
+  describe('legacy 1068: a failed row waits before it is claimed again', () => {
+    // #1740 R5: with no wait, ten attempts at the 200 ms poll cadence dead-lettered a row about
+    // two seconds after its consumer first failed — a lock wait or a short downstream outage was
+    // enough to lose an approval's result for good.
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function failingOnce() {
+      const { pool, rows } = createFakeOutboxPool([
+        {
+          id: '1',
+          workspace_id: 'ws1',
+          event_type: 'FactAsserted',
+          payload: factAssertedEvent(),
+          dispatched_at: null,
+        },
+      ]);
+      const dispatcher = new OutboxDispatcher(pool);
+      let calls = 0;
+      dispatcher.subscribe('FactAsserted', () => {
+        calls += 1;
+        if (calls === 1) throw new Error('transient');
+      });
+      return { dispatcher, rows, calls: () => calls };
+    }
+
+    it('the next polls inside the wait claim nothing; the first poll after it delivers', async () => {
+      const t0 = Date.parse('2026-12-10T00:00:00Z');
+      vi.useFakeTimers({ now: t0, toFake: ['Date'] });
+      const { dispatcher, rows, calls } = failingOnce();
+
+      await expect(dispatcher.pollOnce()).rejects.toThrow('transient');
+      expect(rows[0]?.attempts).toBe(1);
+
+      // The very next poll (200 ms later in production) used to claim it again at once.
+      vi.setSystemTime(t0 + 200);
+      expect(await dispatcher.pollOnce()).toBe(0);
+      vi.setSystemTime(t0 + 1_999);
+      expect(await dispatcher.pollOnce()).toBe(0);
+      expect(calls()).toBe(1);
+      expect(rows[0]?.attempts).toBe(1);
+
+      vi.setSystemTime(t0 + 2_000);
+      expect(await dispatcher.pollOnce()).toBe(1);
+      expect(calls()).toBe(2);
+      expect(rows[0]?.dispatched_at).not.toBeNull();
+    });
+
+    /** A consumer that throws until `downForMs` has passed, polled every 200 ms as `start()`
+     *  does, until the row is delivered or half an hour has gone by. */
+    async function consumerDownFor(downForMs: number) {
+      const t0 = Date.parse('2026-12-10T00:00:00Z');
+      vi.useFakeTimers({ now: t0, toFake: ['Date'] });
+      const { pool, rows } = createFakeOutboxPool([
+        {
+          id: '1',
+          workspace_id: 'ws1',
+          event_type: 'FactAsserted',
+          payload: factAssertedEvent(),
+          dispatched_at: null,
+        },
+      ]);
+      const dispatcher = new OutboxDispatcher(pool);
+      dispatcher.subscribe('FactAsserted', () => {
+        if (Date.now() < t0 + downForMs) throw new Error('downstream unavailable');
+      });
+      for (let now = t0; now <= t0 + 30 * 60_000; now += 200) {
+        vi.setSystemTime(now);
+        await dispatcher.pollOnce().catch(() => {});
+        if (rows[0]?.dispatched_at !== null) break;
+      }
+      return rows[0];
+    }
+
+    it('a consumer down for fifteen minutes still gets the row once it is back', async () => {
+      const row = await consumerDownFor(15 * 60_000);
+      expect(row?.dispatched_at).not.toBeNull();
+      // Delivered on the last attempt the cap leaves (2 s + 4 s + … + 512 s ≈ 17 minutes in).
+      expect(row?.attempts).toBe(10);
+    });
+
+    it('a consumer down for twenty minutes dead-letters the row after its ten attempts, as before', async () => {
+      const row = await consumerDownFor(20 * 60_000);
+      expect(row?.dispatched_at).toBeNull();
+      expect(row?.attempts).toBe(10);
+    });
+
+    it('the waits double from 2 seconds, so the tenth attempt — the one that dead-letters — comes about 17 minutes after the first', () => {
+      expect([1, 2, 3, 4, 5, 6, 7, 8, 9].map((attempts) => outboxRetryDelayMs(attempts))).toEqual([
+        2_000, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000, 256_000, 512_000,
+      ]);
+      // Capped at ten minutes, for a dispatcher configured with a larger maxAttempts.
+      expect(outboxRetryDelayMs(10)).toBe(600_000);
+      expect(outboxRetryDelayMs(40)).toBe(600_000);
+    });
+
+    it('the wait counts from the attempt that failed: the increment hands the delay for the new attempt count to the database', async () => {
+      const { pool, rows } = createFakeOutboxPool([
+        {
+          id: '1',
+          workspace_id: 'ws1',
+          event_type: 'FactAsserted',
+          payload: factAssertedEvent(),
+          dispatched_at: null,
+          attempts: 3,
+        },
+      ]);
+      const seen: number[] = [];
+      const dispatcher = new OutboxDispatcher(pool, {
+        retryDelayMs: (attempts) => {
+          seen.push(attempts);
+          return 123_000;
+        },
+      });
+      dispatcher.subscribe('FactAsserted', () => {
+        throw new Error('boom');
+      });
+      const before = Date.now();
+
+      await expect(dispatcher.pollOnce()).rejects.toThrow('boom');
+
+      expect(seen).toEqual([4]);
+      expect(rows[0]?.attempts).toBe(4);
+      expect(rows[0]?.next_attempt_at).toBeGreaterThanOrEqual(before + 123_000);
+    });
   });
 
   it('reentrancy guard: a concurrent pollOnce call while one is in flight resolves 0 and touches nothing', async () => {

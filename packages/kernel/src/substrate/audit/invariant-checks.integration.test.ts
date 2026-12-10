@@ -486,6 +486,45 @@ describe.runIf(DATABASE_URL !== undefined)(
       }
     });
 
+    it('ops.outbox_stuck: dead-lettered rows come first in the sample, marked, apart from rows still being retried; every entry carries its attempts (legacy 1068)', async () => {
+      const baseline = await runInvariantChecks(pool);
+      const baselineStuck = baseline.find((result) => result.invariant === 'ops.outbox_stuck');
+      expect(baselineStuck).toBeDefined();
+
+      // On the login role, as the dispatcher writes them: a row being retried that is older than
+      // the threshold, a dead-lettered one created after it (so `created_at` order alone would
+      // put it second), and a fresh row with no attempt yet, which is not stuck.
+      const payload = JSON.stringify({ type: 'FactAsserted', workspaceId, factId: randomUUID() });
+      const insert = (attempts: number, minutesAgo: number) =>
+        pool
+          .query<{ id: string }>(
+            `insert into outbox (workspace_id, event_type, payload, created_at, attempts)
+             values ($1, 'FactAsserted', $2::jsonb, now() - $3::int * interval '1 minute', $4)
+             returning id`,
+            [workspaceId, payload, minutesAgo, attempts],
+          )
+          .then((result) => String(result.rows[0]?.id));
+      const retrying = await insert(3, 90);
+      const deadLettered = await insert(10, 60);
+      const fresh = await insert(0, 0);
+
+      const results = await runInvariantChecks(pool);
+      const stuck = results.find((result) => result.invariant === 'ops.outbox_stuck');
+      expect(stuck?.violations).toBe((baselineStuck?.violations ?? 0) + 2);
+      expect(stuck?.sample[0]).toBe(
+        `${workspaceId}:${deadLettered} (dead-lettered after 10 attempts)`,
+      );
+      expect(stuck?.sample).toContain(`${workspaceId}:${retrying} (3 attempts)`);
+      expect(stuck?.sample.some((entry) => entry.startsWith(`${workspaceId}:${fresh} `))).toBe(
+        false,
+      );
+
+      await pool.query('delete from outbox where workspace_id = $1 and id = any($2::bigint[])', [
+        workspaceId,
+        [retrying, deadLettered, fresh],
+      ]);
+    });
+
     it('ops.collector_silent: a service-owned Source in an active standard workspace whose newest observation is older than the threshold is counted; a fresh one, a never-observed one, a retired one (no active Handle — revoked before its session was, governance 0042), and one in an ephemeral workspace are not (S6 leftover 41; leftover 62)', async () => {
       const serviceId = randomUUID();
       const silentSourceId = randomUUID();

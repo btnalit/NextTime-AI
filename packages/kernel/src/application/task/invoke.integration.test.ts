@@ -1725,6 +1725,123 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
     expect(supervisorClient.spawnCalls).toHaveLength(1); // no requeue attempt
   });
 
+  // Legacy 1064 (#1740 R1): a retry is a fresh WorkerRun with a fresh `sid`, so the same
+  // `request_action` gets a fresh default idempotency key (R-53 / D-12) — a run that crashed after
+  // asking for an action that has run, may be running or may still run would ask for it again
+  // (another approval card, or a second execution under auto-approval). The Task fails instead and
+  // the people and the entry agent decide; nothing ran and nothing will under the other statuses,
+  // so those still retry.
+  describe('legacy 1064 — a crash retry never asks again for an action the crashed run asked for', () => {
+    let gatekeeperId: string;
+    beforeAll(async () => {
+      gatekeeperId = await inTx(ownerId, async (client) => {
+        const activity = await client.query<{ id: string }>(
+          `insert into activities (workspace_id, kind, status, started_by) values ($1, 'test.invoke-worker', 'running', $2) returning id`,
+          [workspaceId, ownerId],
+        );
+        const gate = await registerGatekeeper(client, workspaceId, {
+          name: 'retry-action-gate',
+          transportKind: 'http',
+          target: 'retry-action-system',
+          endpoint: 'https://retry-action-gate.example.invalid',
+          activityId: activity.rows[0]?.id ?? '',
+          registeredBy: { id: ownerId, kind: 'human' },
+        });
+        return gate.gatekeeperId;
+      });
+    });
+
+    async function crashWithAction(status: string, failureKind: string | null) {
+      // A principal of its own per case: a retried Task stays running, and the per-person limit
+      // on active runs would otherwise refuse a later case's spawn.
+      const principalId = await adminInsertPrincipal('member', `retry-${status}-${failureKind}`);
+      const sessionId = await insertSession('entry', principalId, principalId);
+      const issued = await issueTestHandle(sessionId, 'member', entryScope());
+      const supervisorClient = new FakeTaskSupervisorClient();
+      const runtimeDeps = deps(supervisorClient);
+      const spawnResult = await invokeWorker(
+        workspaceId,
+        { principalId, channel: 'handle', claims: claimsFromIssued(issued) },
+        { definitionId: workerDefinitionId, version: 1, input: {}, wait: false },
+        runtimeDeps,
+      );
+      // A row from another run of the workspace, in the most blocking status: only the crashed
+      // run's own requests count.
+      for (const [parent, rowStatus, kind] of [
+        [spawnResult.workerRunId, status, failureKind],
+        [null, 'executed', null],
+      ] as const) {
+        // A request is never created `withdrawn` (I-G9): it is withdrawn from `pending_approval`.
+        const createdAs = rowStatus === 'withdrawn' ? 'pending_approval' : rowStatus;
+        await withAdminClient(pool, async (client) => {
+          const inserted = await client.query<{ id: string }>(
+            `insert into action_requests (workspace_id, status, gatekeeper_id, action_kind,
+               blast_radius, policy_decision, await_decision, on_behalf_of, actor_runtime,
+               parent_worker_run_id, failure_kind)
+             values ($1, $2, $3, 'test.retry.action', 'low', $4, false, $5, 'pi', $6, $7)
+             returning id`,
+            [
+              workspaceId,
+              createdAs,
+              gatekeeperId,
+              createdAs === 'proposed' ? null : createdAs === 'denied' ? 'deny' : 'allow',
+              principalId,
+              parent,
+              kind,
+            ],
+          );
+          if (createdAs !== rowStatus) {
+            await client.query(
+              'update action_requests set status = $3 where workspace_id = $1 and id = $2',
+              [workspaceId, inserted.rows[0]?.id, rowStatus],
+            );
+          }
+        });
+      }
+      supervisorClient.setStatus(spawnResult.workerRunId, { status: 'failed', exitCode: 1 });
+      await reactToSupervisorStatus(runtimeDeps, workspaceId, principalId, spawnResult.workerRunId);
+      const task = await inTx(principalId, (client) =>
+        readTaskRow(client, workspaceId, spawnResult.taskId),
+      );
+      const run = await inTx(principalId, (client) =>
+        readWorkerRunRow(client, workspaceId, spawnResult.workerRunId),
+      );
+      return { task, run, spawns: supervisorClient.spawnCalls.length };
+    }
+
+    it.each([
+      ['proposed', null],
+      ['policy_evaluated', null],
+      ['pending_approval', null],
+      ['auto_approved', null],
+      ['executing', null],
+      ['executed', null],
+      ['verified', null],
+      ['compensated', null],
+      ['failed', 'outcome_unknown'],
+    ])('%s (%s): fails worker_failed without a retry', async (status, failureKind) => {
+      const { task, run, spawns } = await crashWithAction(status, failureKind);
+      expect(task?.status).toBe('failed');
+      expect(task?.failureReason).toBe('worker_failed');
+      expect(task?.retryCount).toBe(0);
+      expect(run?.status).toBe('terminated');
+      expect(spawns).toBe(1);
+    });
+
+    it.each([
+      ['denied', null],
+      ['expired', null],
+      ['withdrawn', null],
+      ['failed', 'refused'],
+      ['failed', 'not_delivered'],
+    ])('%s (%s): nothing ran, so the run still retries once', async (status, failureKind) => {
+      const { task, spawns } = await crashWithAction(status, failureKind);
+      expect(task?.status).toBe('running');
+      expect(task?.retryCount).toBe(1);
+      expect(spawns).toBe(2);
+    });
+  });
+
   // Legacy 290, decided: the duration limit counts the time a Task spends waiting for approval
   // (reaper.ts says why). Pinned so that pausing it is a deliberate change.
   it('a Task waiting_approval past its duration limit is timed out like a running one (legacy 290)', async () => {

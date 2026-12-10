@@ -1,6 +1,6 @@
 import type { PlatformEventName } from '@nexttime/shared';
 import type { PoolLike } from '../../adapters/db/pool.js';
-import type { DomainEvent } from '../../substrate/outbox/index.js';
+import { type DomainEvent, OUTBOX_MAX_ATTEMPTS } from '../../substrate/outbox/index.js';
 
 /**
  * application/outbox/dispatcher: the read side of the transactional outbox (design doc §7.10
@@ -42,6 +42,17 @@ import type { DomainEvent } from '../../substrate/outbox/index.js';
  * polling" note below); Postgres has no autonomous-subtransaction primitive that would let one
  * UPDATE survive its enclosing transaction's rollback, so a second, short transaction is the only
  * way to make the increment failure-proof at all.
+ *
+ * Retry wait (legacy 1068, #1740 R5): the same increment also sets `next_attempt_at`, the moment
+ * before which the claiming query leaves the row alone — `retryDelayMs(attempts)` after the
+ * attempt it counts (default {@link outboxRetryDelayMs}: 2 s, doubling, capped at ten minutes).
+ * Without it the ten attempts ran at poll cadence, and a consumer that failed for two seconds — a
+ * lock wait, a short downstream outage — dead-lettered the row: an approval's result never took
+ * its Task out of `waiting_approval`. With the default ten attempts the waits add up to about 17
+ * minutes, the window a consumer now has to come back. A database that is down costs no attempt
+ * either way (the claim itself fails). Only the wait changes: the cap, the dead-letter marker and
+ * the order rows are tried in stay as they were. The wait is set before delivery, so it also
+ * applies to a row whose delivery a crash cut short.
  *
  * Cross-workspace polling: outbox rows for every workspace must be visible to one dispatcher
  * instance (there is exactly one kernel process, not one per workspace), which RLS's per-request
@@ -92,8 +103,12 @@ export interface OutboxDispatcherOptions {
   /** Dead-letter cap (lane-1 P2 fix, this file's own module doc comment): a row is no longer
    *  claimed by `processOneRow` once its `attempts` reaches this value — it stays
    *  `dispatched_at IS NULL` forever (a durable, queryable dead-letter marker) instead of being
-   *  retried at full poll cadence indefinitely. Default 10. */
+   *  retried at full poll cadence indefinitely. Default {@link OUTBOX_MAX_ATTEMPTS} (10). */
   readonly maxAttempts?: number;
+  /** How long a row waits, in milliseconds, after its `attempts`-th attempt before it may be
+   *  claimed again (legacy 1068). Default {@link outboxRetryDelayMs}. Tests that are about the
+   *  attempt count rather than the wait pass `() => 0`. */
+  readonly retryDelayMs?: (attempts: number) => number;
 }
 
 interface OutboxRow {
@@ -105,7 +120,19 @@ interface OutboxRow {
 
 const DEFAULT_POLL_INTERVAL_MS = 200;
 const DEFAULT_BATCH_SIZE = 20;
-const DEFAULT_MAX_ATTEMPTS = 10;
+const RETRY_FIRST_DELAY_MS = 2_000;
+const RETRY_MAX_DELAY_MS = 10 * 60_000;
+
+/**
+ * The default wait after a row's `attempts`-th attempt (legacy 1068; this file's module doc
+ * comment, "Retry wait"): 2 s after the first, doubling each time, never more than ten minutes.
+ * With the default {@link OUTBOX_MAX_ATTEMPTS} the waits are 2 s … 512 s, so the tenth attempt —
+ * the one that dead-letters the row — comes about 17 minutes after the first, inside
+ * `ops.outbox_stuck`'s 30-minute threshold.
+ */
+export function outboxRetryDelayMs(attempts: number): number {
+  return Math.min(RETRY_FIRST_DELAY_MS * 2 ** (Math.max(attempts, 1) - 1), RETRY_MAX_DELAY_MS);
+}
 
 /**
  * Thrown (and routed to `onError`) when delivering one claimed outbox row fails — a consumer threw,
@@ -160,6 +187,7 @@ export class OutboxDispatcher {
   private readonly batchSize: number;
   private readonly onError: (error: unknown) => void;
   private readonly maxAttempts: number;
+  private readonly retryDelayMs: (attempts: number) => number;
   private readonly consumers = new Map<string, Set<OutboxConsumer>>();
   private timer: NodeJS.Timeout | undefined;
   /** Reentrancy guard: a slow poll must not overlap the next interval tick. */
@@ -170,7 +198,8 @@ export class OutboxDispatcher {
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
     this.onError = options.onError ?? (() => {});
-    this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+    this.maxAttempts = options.maxAttempts ?? OUTBOX_MAX_ATTEMPTS;
+    this.retryDelayMs = options.retryDelayMs ?? outboxRetryDelayMs;
   }
 
   /** Registers `consumer` for every outbox row whose `event_type` is `eventType`. Returns an
@@ -250,8 +279,8 @@ export class OutboxDispatcher {
     }
   }
 
-  /** Delivers exactly one undelivered, under-`maxAttempts` row not in `excludeIds`, or returns
-   *  `false` if none remain right now. On failure, appends the row's id to `excludeIds` before
+  /** Delivers exactly one undelivered, under-`maxAttempts` row not in `excludeIds` and past its
+   *  retry wait, or returns `false` if none remain right now. On failure, appends the row's id to `excludeIds` before
    *  rethrowing, so the caller's next attempt (within the same `pollOnce()` batch) skips it. */
   private async processOneRow(excludeIds: string[]): Promise<boolean> {
     const client = await this.pool.connect();
@@ -260,15 +289,16 @@ export class OutboxDispatcher {
       | { outboxId: string; workspaceId: string; eventType: string; attempts: number }
       | undefined;
     try {
-      // Phase 1: claim a row and durably increment its attempts counter — committed here, on its
-      // own, regardless of what phase 2 below does (see this file's own module doc comment,
-      // "Attempts + dead-letter cap").
+      // Phase 1: claim a row and durably increment its attempts counter, setting when it may be
+      // claimed again — committed here, on its own, regardless of what phase 2 below does (see
+      // this file's own module doc comment, "Attempts + dead-letter cap" and "Retry wait").
       await client.query('BEGIN');
-      const claimResult = await client.query<OutboxRow>(
-        `select id, workspace_id, event_type, payload
+      const claimResult = await client.query<OutboxRow & { attempts: number }>(
+        `select id, workspace_id, event_type, payload, attempts
          from outbox
          where dispatched_at is null
            and attempts < $2
+           and (next_attempt_at is null or next_attempt_at <= now())
            and not (id = any($1::bigint[]))
          order by id
          limit 1
@@ -282,8 +312,10 @@ export class OutboxDispatcher {
       }
       selectedId = claimed.id;
       const attemptsResult = await client.query<{ attempts: number }>(
-        'update outbox set attempts = attempts + 1 where workspace_id = $1 and id = $2 returning attempts',
-        [claimed.workspace_id, claimed.id],
+        `update outbox set attempts = attempts + 1,
+                next_attempt_at = now() + $3::bigint * interval '1 millisecond'
+         where workspace_id = $1 and id = $2 returning attempts`,
+        [claimed.workspace_id, claimed.id, this.waitAfter(claimed.attempts + 1)],
       );
       await client.query('COMMIT');
       claimedRow = {
@@ -339,6 +371,13 @@ export class OutboxDispatcher {
     } finally {
       client.release();
     }
+  }
+
+  /** `retryDelayMs(attempts)` as a whole, non-negative number of milliseconds — the only shape
+   *  the increment's `$3::bigint` takes. */
+  private waitAfter(attempts: number): number {
+    const ms = this.retryDelayMs(attempts);
+    return Number.isFinite(ms) && ms > 0 ? Math.round(ms) : 0;
   }
 
   /**
