@@ -531,7 +531,7 @@ V1 把遗留 104 拆成四个可以分开修的子问题（R-48…R-51）。V3 �
   - L7b-7：URL hash 里畸形的 `%` 转义会让整个控制台白屏（没有根错误边界）——仍为 P3（`router.ts` 七处裸 `decodeURIComponent`，`main.tsx` 仍无根错误边界）；
   - L7b-5：每个 403 都被当成角色证据，auditor / builder 可能丢失治理导航——仍为 P3（`role.ts:38` 不变；R-35 之后 auditor 碰到的 403 更多，但内核照常判权，影响只在导航显示）；
   - L7b-6：`kit/sheet` 丢掉了 `size`——仍为 P3（四处 `size="wide"` 仍按窄宽度渲染）；
-  - L7b-9：`kit/toast` 是未挂载的重复 context——仍为 P3；
+  - ~~L7b-9：`kit/toast` 是未挂载的重复 context——仍为 P3~~；2026-12-05 关闭（#1728，遗留 1045：`ui/Toast` 的 Provider 桥接给 `kit/toast`；重复实现留到 `App` 换 Provider 时）；
   - L7a-12：两个平台链接被重定向回概览——仍为 P3；
   - L8a-8：导出静默丢掉隐藏的读取行——仍为 P3（导出仍只写 `visibleRows`、不记 `showReads`；R-35 之后默认隐藏的只剩真正无副作用的读）。
 - **其他与漂移**：

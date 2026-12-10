@@ -521,7 +521,7 @@
 | E 受治理的自进化 | E1 | 结果归因：建 Task / 重入队时（内核 `resolveSkillsInline` 已解析出版本）同事务写 `worker_run_skills`；`report_turn` 可选 `procedureRef`（Turn 级，agent 自报，标 `claimed`）；目标结果 `unknown / achieved / not_achieved` 与执行状态分开——请求者标在 Turn、验证步骤标在 Task；草稿丢弃原因；同批遗留 123 的"嵌套 Worker Task 无 Turn 归属""`sources` 无上限增长"；对话里可标、任务详情页显示 | W1 |
 | | E2 | `skill_version_stats` / `procedure_version_stats` 读模型、控制台统计、`find_procedures` 带达成率；真实模型回归结果入库；Skill / Procedure 详情页显示版本时间线与统计 | W2 |
 | | E3 | 评测框架 MVP：只评 Skill；EvalSuite（冻结用例 + 夹具门 + 判定规则，钉一个 WorkerDefinition 模板版本）；评测 Task `purpose=evaluation`，观察与执行都只能碰夹具门（观察类不看 Handle 门范围，靠 `ObserveExclusions` 固定允许门集合）；`on_behalf_of` 为平台评测主体；用例 / 得分 / 转录存专用 `eval_*` 表、只由 human 通道读，图谱只落摘要 Observation；判定 `better / within_noise / worse / unmeasured`，δ 与 k 按 E1 / E2 数据校准；环境指纹含平台版本、模型、运行时镜像、WorkerDefinition 版本、`instanceInstructions` 摘要、用例集版本；**界面同波次交付**：评测总览、用例集详情、评测运行详情（逐步判定推导）、发布审阅证据卡；对人全透明、对 agent 只给判定与通过计数（I-E4） | W3 |
-| | E4 | 入口 agent 个人记忆：pi-memory-evolution 扩展试点（决定 6） | W4 |
+| | E4 | 入口 agent 个人记忆：pi-memory-evolution 扩展试点（决定 6）。维护者 2026-12-10 决定做，方案 `e4-entry-memory-plan-2026-12-10.md`（#1739），拆成 E4-1 到 E4-3；E4-1 的前提是上游 pi-memory-evolution 0.13.0 发布 | W4 |
 | | E5 / E6 | 治理调优提议（来自 `get_operation_stats`）、本体缺口提议 | 触发后 |
 | P 能力包 | P0 | 不变量 I-P1：工作区内已发布各族 ObjectType / ActionType 名唯一，`assertOntologyNamespace` 在 `publishOntologyVersion` 与 `publishOntologyDraft` 两条路径都调用，拒绝而不是覆盖（遗留 124；先主机只读预检）；同批 `list_ontology_versions` keyset 与删 R-29 例外 | W1 |
 | | P0b | 连接器接入路径统一为一条（遗留 73 的根治，含 CLI `register-gatekeeper` 补审计）+ 评测用夹具门重设计（gate-host 托管的 http / mcp 夹具实例）+ 遗留 118 残余 ①（自连门无平台切断） | W2 |
@@ -1774,7 +1774,11 @@
 
 **AT0–AT7 — 对话附件**（C-005，方案第 4 节）：AT0 契约；AT1 存储与通道；AT2 文本作为上下文；AT3 图片（遗留 1012 随它）；AT4 解析服务；AT5 文字识别；AT6 整理进图谱；AT7 映射导入。第一期 AT0–AT3。
 
-- 实现说明：（未开工）
+- AT0：#1730 合入（2026-12-05，aaab8c5，无迁移）：五个能力先答 501、`chat.attachment` 推送、`send_chat_message.attachmentIds`、`usedAttachments`、平台设置的附件开关（默认关）与上限。
+- AT1：#1731 合入（2026-12-05，42e35a8，core 0067）：存储与通道、四个能力、配额键、保留期收割；可选环境变量 `ATTACHMENT_EXPIRY_INTERVAL_MS`。登记 1057。
+- AT2：#1732 合入（2026-12-05，1b527da）：文本附件的检查、读取、发送、提示词清单、读取记录与 `usedAttachments`，`contract-only.ts` 清空。登记 1058（#1734 关）、1059、1060（#1736 关）。
+- 控制台第一步：#1733 合入（2026-12-05，1f3b4ae）：输入框上传、消息带文件、下载、「读取了」、「附件」面板与移除、平台设置的开关与保留天数、配额显示。登记 1061–1063。
+- AT3：#1735（2026-12-05，3d5a8d5，关 1012）模型能标「能看图」；#1736（2026-12-06，bf47ecb）内核收图、图片开关、`model_no_vision`；#1737（2026-12-06，281e8f3）图随提示词交给模型（一条消息 32 MiB、一次调用 5 MiB、交图前只留画面），内核与 agent-host 要同一次升级。剩控制台（#1738）与带图的真实模型场景。
 
 **TR0–TR5 — 定时任务**（C-006，遗留 10 的 Trigger，方案第 5 节）
 
@@ -1784,7 +1788,10 @@
 - TR3：#1709 合入（2026-12-04，7ba5474，core 0066、goal 0022、linkage 0005，release.md §3.247）：取舍见方案 5.14；定时器到点建 GoalRun（每个 Trigger 一个事务，GoalRun 同事务建，outbox 只发通知），错过的时刻记下、只补跑最近一次，发起前核对、只读运行、自动暂停、结果对话与通知。accept_s2 的 `trigger-*`（#1712，2026-12-04，b3f2c1c）在 staging 上证明定时器在整套服务里启动。TR3 后续（#1714，2026-12-04，055bca9，无迁移）：抛错的一次由定时器记成失败；连续失败按生效修订数（关闭 1029、1030、1031）。
 - TR3b 范围另加：遗留 1028（§3.247 回滚一条与 §6 goal 0022 那行补「回滚前先关总开关、取消进行中的只读定时任务目标」）、1032（只读时也去掉 `propose_*`）；内核席位的可选项 `transient-error-consumes-run`：同一 tick 先正常重跑一次，再抛才记失败（#1714）。
 - TR2b（控制台页面）要点：措辞随它改（`trigger.delete` 的说明统一成「到点发起」的说法，`trigger.resume` 的「时间点起到点发起」改成「照常发起」）；UX 席位六条（#1709）：错过合并成一行「错过 N 次」；新建先预览运行时间并标时区，最短间隔、每人上限、没有日成本上限提交前说清；平台总开关关着时工作区页说明、新建置灰，平台设置三个字段做页面；暂停别人的任务、解除锁定、删除要确认并写后果；操作员只读、审计员空态写准；提议卡有确认和拒绝、写 7 天过期、修订类显示差异。定时任务的通知在铃铛里链到定时任务页（#1713）；遗留 1035、1037、1038 随它。
-- TR3c（入口智能体提议）、TR4（来源贯通）、TR5（第二期）：未开工。
+- TR2b：#1716 合入（2026-12-04，908d052）平台设置三项（总开关、最短间隔、每人生效数）；#1718 合入（2026-12-05，86bcba0）定时任务控制台页（列表、详情、操作、新建与修改表单、目标页「来自定时任务」、通知可点并写名字，关 1035、1037、1038）；#1720 合入（2026-12-05，605a682）#1718 的跟进。登记 1040–1043。
+- TR3b：#1721 合入（2026-12-05，e5d1a8f，goal 0023，release.md §3.248）只读运行以「已汇报」结束，关 1028；#1723 合入（2026-12-05，1976921，release.md §3.249）「一段话」接通、钉住只读 Worker、平台预算、409 `no_read_only_worker`、`transient-error-consumes-run`，取舍见方案 5.15，登记 1044；#1724 合入（2026-12-05，27ec0ab）控制台表单，关 1032。
+- TR3c：#1725 合入（2026-12-05，2718c2f，goal 0024，release.md §3.250）`propose_trigger` / `confirm_trigger` / `reject_trigger`、过期、对话卡片；#1726 合入（2026-12-05，0d31bc9）控制台提议卡片与确认、拒绝，`CONTRACT_ONLY_CAPABILITIES` 已空。登记 1053、1054。
+- TR4（来源贯通）、TR5（第二期）：未开工；TR 线上主机实战按 12-03 决定随功能补齐后统一做。
 
 **CB1–CB12 — 其余契约项**（方案 7.3）
 
@@ -1792,6 +1799,7 @@
 - CB7：#1703 合入（2026-12-04，c5b16ae，linkage 0004，release.md §3.245）：七种与本人有关的事件写成通知（同一事务写、提交后推 `notification.created`），只带种类、对象与封闭取值，不抄自由文本；`list_notifications`、`mark_notifications_read`；关闭遗留 1009。控制台铃铛随 C-007 前端一半。
 - CB7 控制台一半：#1713 合入（2026-12-04，7e82b5f）：铃铛「通知」标签、未读点、标为已读；C-007 关闭。
 - 完整通知页（UX 已定要做，#1713）：`#/work/notifications`，入口在「通知」面板底部「查看全部通知」，不进左侧导航；按对象筛选、只看未读、游标翻页、单条标为已读，行样式与弹层相同；排在 TR2b 之后、S11 出口之前，车道暂停期间由后端作者做，`docs/console/backlog.md` 的条目随那个 PR 加。
+- 完整通知页：#1719 合入（2026-12-05，c802d9c），C-036 关闭。
 - CB1、CB3–CB6、CB8–CB12：未开工。
 
 ### W5 — 管理员 Agent 代码层（待定）
