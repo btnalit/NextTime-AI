@@ -55,6 +55,15 @@ describe('GraphPage', () => {
     expect([...select.options].map((option) => option.value)).toEqual(['', 'Container', 'Host']);
   });
 
+  it('marks every result row’s observed / updated time as volatile, so the screenshot gate masks it', async () => {
+    renderPage();
+    const rows = await screen.findAllByTestId('graph-result-row');
+    for (const row of rows) {
+      const time = within(row as HTMLElement).getByText(/^(观测|更新) /);
+      expect(time.hasAttribute('data-volatile')).toBe(true);
+    }
+  });
+
   it('follows nextCursor with 加载更多', async () => {
     const { http } = renderPage();
     await screen.findAllByTestId('graph-result-row');
