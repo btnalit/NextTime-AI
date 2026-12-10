@@ -857,12 +857,15 @@ describe('ChatPage files — images (C-005 AT3)', () => {
     expect(shown.textContent).toContain('rack.png');
   });
 
-  it('under a message: the uploader’s image is drawn above its name with its width × height; someone else’s, and a key sign-in, show the name only', async () => {
+  it('under a message: the uploader’s image is drawn above its name with its width × height; someone else’s image, and the uploader’s own text file, show the name only', async () => {
     const fake = fakeClient(chatRow({ visibility: 'workspace' }));
     const http = filesHttp({
       files: [
         image({ messageId: 'm1' }),
         image({ id: 'img-2', messageId: 'm1', filename: 'theirs.png', uploadedBy: OTHER }),
+        // Review of #1738 (credentials, a surviving mutant): the uploader's own ready text file
+        // downloads, but is not drawn as a picture.
+        ready({ id: 'txt-1', messageId: 'm1', filename: 'notes.txt' }),
       ],
     });
     renderChat(fake.client, http, fakeTransport());
@@ -872,7 +875,11 @@ describe('ChatPage files — images (C-005 AT3)', () => {
       fake.caughtUp();
     });
     const files = await screen.findAllByTestId('message-file');
-    const [mine, theirs] = files as [HTMLElement, HTMLElement];
+    expect(files).toHaveLength(3);
+    const [mine, theirs, text] = files as [HTMLElement, HTMLElement, HTMLElement];
+    expect(within(text).getByTestId('message-file-download').textContent).toBe('notes.txt');
+    expect(text.dataset.kind).toBeUndefined();
+    expect(within(text).queryByTestId('attachment-thumb')).toBeNull();
     expect(mine.dataset.kind).toBe('image');
     const thumb = within(mine).getByTestId('attachment-thumb') as HTMLImageElement;
     expect(thumb.getAttribute('src')).toBe('/api/attachments/img-1/content');
@@ -987,9 +994,11 @@ describe('ChatPage files — images (C-005 AT3)', () => {
     pick(new File(['png'], 'rack.png', { type: 'image/png' }));
     await waitFor(() => expect(chips()).toHaveLength(1));
     expect(screen.getByTestId('composer-file-status').textContent).toBe('没传上');
-    expect(screen.getByTestId('composer-file-why').textContent).toContain(
-      '入口智能体现在用的模型看不了图片。',
-    );
+    const why = screen.getByTestId('composer-file-why').textContent;
+    expect(why).toContain('入口智能体现在用的模型看不了图片。');
+    // Review of #1738 (UX P2): it says what to do next.
+    expect(why).toContain('在对话上方的模型选择里换一个标了「能看图」的模型再传');
+    expect(why).toContain('请工作区所有者在「模型与配额」里放开一个');
     expect(transport.uploadAttachment).not.toHaveBeenCalled();
   });
 });

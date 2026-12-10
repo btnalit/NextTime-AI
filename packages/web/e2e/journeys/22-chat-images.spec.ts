@@ -282,11 +282,22 @@ test.describe('Journey ㉒: 在对话里给入口智能体看图片', () => {
         await expect(sentFile).toContainText('64×48');
         await drawn(sentFile.getByRole('img', { name: `图片：${PICTURE}` }));
         await expect(sentFile.getByTestId('message-file-download')).toHaveText(PICTURE);
-        await page
-          .locator('.message-user')
-          .last()
-          .screenshot({ path: 'test-results/review/journey22-message-image.png' })
-          .catch(() => undefined);
+        // The bubble and the file row under it: the row is the bubble's sibling, so the picture is
+        // cut from the page around both (review of #1738, UX P3).
+        const bubbleBox = await page.locator('.message-user').last().boundingBox();
+        const fileBox = await sentFile.boundingBox();
+        if (bubbleBox !== null && fileBox !== null) {
+          const left = Math.max(0, Math.min(bubbleBox.x, fileBox.x) - 8);
+          const top = Math.max(0, Math.min(bubbleBox.y, fileBox.y) - 8);
+          const right = Math.max(bubbleBox.x + bubbleBox.width, fileBox.x + fileBox.width) + 8;
+          const bottom = Math.max(bubbleBox.y + bubbleBox.height, fileBox.y + fileBox.height) + 8;
+          await page
+            .screenshot({
+              path: 'test-results/review/journey22-message-image.png',
+              clip: { x: left, y: top, width: right - left, height: bottom - top },
+            })
+            .catch(() => undefined);
+        }
         const sent = (await chatFiles(page, chatId)).find((file) => file.filename === PICTURE);
         expect(sent?.messageId).not.toBeNull();
 

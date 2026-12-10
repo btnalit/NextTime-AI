@@ -94,9 +94,11 @@ export function unavailableReasonText(reason: AttachmentUnavailableReason, t: Tr
     case 'not_supported_yet':
       return t('这种文件暂不支持。', 'This kind of file is not supported yet.');
     case 'model_no_vision':
+      // Review of #1738 (UX P2): say what to do next, not only that it failed. Switching the
+      // chat's model reads the limits again (`ChatPage`), so the image can be picked again there.
       return t(
-        '入口智能体现在用的模型看不了图片。',
-        'The model the entry agent uses now cannot see images.',
+        '入口智能体现在用的模型看不了图片。在对话上方的模型选择里换一个标了「能看图」的模型再传；列表里没有的话，请工作区所有者在「模型与配额」里放开一个。',
+        'The model the entry agent uses now cannot see images. Pick a model marked “takes images” in the model picker above the chat and upload it again; if none is listed, ask a workspace owner to allow one under Models & quotas.',
       );
   }
 }
