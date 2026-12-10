@@ -1729,8 +1729,8 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
   // `request_action` gets a fresh default idempotency key (R-53 / D-12) — a run that crashed after
   // asking for an action that has run, may be running or may still run would ask for it again
   // (another approval card, or a second execution under auto-approval). The Task fails instead and
-  // the people and the entry agent decide; nothing ran and nothing will under the other statuses,
-  // so those still retry.
+  // the people and the entry agent decide. So does one a person refused (`rejected`): a retry would
+  // ask them again. Nothing ran and nothing will under the other statuses, so those still retry.
   describe('legacy 1064 — a crash retry never asks again for an action the crashed run asked for', () => {
     let gatekeeperId: string;
     beforeAll(async () => {
@@ -1799,21 +1799,45 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
       ] as const) {
         // A request is never created `withdrawn` (I-G9): it is withdrawn from `pending_approval`.
         const createdAs = rowStatus === 'withdrawn' ? 'pending_approval' : rowStatus;
+        // A person's answer (`approved`, `rejected`) carries the Decision it was recorded as.
+        const decidedByPerson = createdAs === 'approved' || createdAs === 'rejected';
         await withAdminClient(pool, async (client) => {
+          let decisionId: string | null = null;
+          if (decidedByPerson) {
+            const activity = await client.query<{ id: string }>(
+              `insert into activities (workspace_id, kind, status, started_by)
+               values ($1, 'test.invoke-worker', 'running', $2) returning id`,
+              [workspaceId, principalId],
+            );
+            const decision = await client.query<{ id: string }>(
+              `insert into decisions (workspace_id, status, activity_id, summary, rationale,
+                 decided_by, decided_at)
+               values ($1, $2, $3, 'test', '{}'::jsonb, $4, now()) returning id`,
+              [workspaceId, createdAs, activity.rows[0]?.id, ownerId],
+            );
+            decisionId = decision.rows[0]?.id ?? null;
+          }
           const inserted = await client.query<{ id: string }>(
             `insert into action_requests (workspace_id, status, gatekeeper_id, action_kind,
                blast_radius, policy_decision, await_decision, on_behalf_of, actor_runtime,
-               parent_worker_run_id, failure_kind)
-             values ($1, $2, $3, 'test.retry.action', 'low', $4, false, $5, 'pi', $6, $7)
+               parent_worker_run_id, failure_kind, approval_decision_id)
+             values ($1, $2, $3, 'test.retry.action', 'low', $4, false, $5, 'pi', $6, $7, $8)
              returning id`,
             [
               workspaceId,
               createdAs,
               gatekeeperId,
-              createdAs === 'proposed' ? null : createdAs === 'denied' ? 'deny' : 'allow',
+              createdAs === 'proposed'
+                ? null
+                : createdAs === 'denied'
+                  ? 'deny'
+                  : decidedByPerson
+                    ? 'require_approval'
+                    : 'allow',
               principalId,
               parent,
               kind,
+              decisionId,
             ],
           );
           if (createdAs !== rowStatus) {
@@ -1840,6 +1864,9 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
       ['policy_evaluated', null],
       ['pending_approval', null],
       ['auto_approved', null],
+      ['approved', null],
+      // A person said no: a retry would put the same card in front of them again.
+      ['rejected', null],
       ['executing', null],
       ['executed', null],
       ['verified', null],
