@@ -97,22 +97,65 @@ describe('PNG', () => {
   it('a file that is all picture comes back as it is', () => {
     const file = bytes(signature, ihdr, idat, iend);
     expect(imagePictureOnly(file, 'image/png')).toEqual(file);
-    // Only its header, as the platform's own checks keep one: the same.
-    expect(imagePictureOnly(bytes(signature, ihdr), 'image/png')).toEqual(bytes(signature, ihdr));
   });
 
-  it('a chunk that does not fit, or is not named in letters, ends the file there', () => {
+  it('a chunk kept for its numbers goes when it is longer than its numbers (#1737 review)', () => {
+    // pHYs is 9 bytes: one carrying text after them holds more than numbers.
+    const pHYsWithText = chunk('pHYs', [...u32be(2835), ...u32be(2835), 1, ...ascii(TEXT)]);
+    const file = bytes(signature, ihdr, pHYsWithText, idat, iend);
+    expect(holdsText(file)).toBe(true);
+    expect(imagePictureOnly(file, 'image/png')).toEqual(bytes(signature, ihdr, idat, iend));
+    // Each kept chunk at a length its numbers cannot have.
+    for (const wrong of [
+      chunk('tRNS', []),
+      chunk('tRNS', filler(257)),
+      chunk('gAMA', filler(5)),
+      chunk('cHRM', filler(31)),
+      chunk('sRGB', [0, 0]),
+      chunk('sBIT', filler(5)),
+      chunk('bKGD', filler(3)),
+      chunk('pHYs', filler(8)),
+    ]) {
+      expect(imagePictureOnly(bytes(signature, ihdr, wrong, idat, iend), 'image/png')).toEqual(
+        bytes(signature, ihdr, idat, iend),
+      );
+    }
+    // And at each length they can: kept.
+    const right = [
+      chunk('tRNS', filler(256)),
+      chunk('tRNS', filler(6)),
+      chunk('sBIT', [8]),
+      chunk('bKGD', [3]),
+      chunk('bKGD', filler(6)),
+    ];
+    expect(imagePictureOnly(bytes(signature, ihdr, ...right, idat, iend), 'image/png')).toEqual(
+      bytes(signature, ihdr, ...right, idat, iend),
+    );
+  });
+
+  it('a chunk that does not fit, or is not named in letters, ends the file there — and one ended before IEND is not given', () => {
     const cut = chunk('tEXt', ascii(`Comment\0${TEXT}`)).slice(0, 20);
-    expect(imagePictureOnly(bytes(signature, ihdr, idat, cut), 'image/png')).toEqual(
-      bytes(signature, ihdr, idat),
+    expect(imagePictureOnly(bytes(signature, ihdr, idat, cut), 'image/png')).toBeNull();
+    expect(imagePictureOnly(bytes(signature, ihdr, idat, iend, cut), 'image/png')).toEqual(
+      bytes(signature, ihdr, idat, iend),
     );
     const unnamed = [...u32be(4), 0, 0, 0, 0, ...ascii('ABCD'), 0, 0, 0, 0];
+    expect(imagePictureOnly(bytes(signature, ihdr, unnamed, idat, iend), 'image/png')).toBeNull();
+  });
+
+  it('nothing that draws a picture: not given (#1737 review)', () => {
+    // Its header only, an image ended before its data (a chunk named with a digit after IHDR),
+    // data and no end, or no header first: a broken file, which a provider may refuse with the
+    // whole call.
+    expect(imagePictureOnly(bytes(signature, ihdr), 'image/png')).toBeNull();
     expect(
-      imagePictureOnly(
-        bytes(signature, ihdr, unnamed, chunk('tEXt', ascii(TEXT)), iend),
-        'image/png',
-      ),
-    ).toEqual(bytes(signature, ihdr));
+      imagePictureOnly(bytes(signature, ihdr, chunk('t3Xt', ascii(TEXT)), idat, iend), 'image/png'),
+    ).toBeNull();
+    expect(imagePictureOnly(bytes(signature, ihdr, idat), 'image/png')).toBeNull();
+    expect(imagePictureOnly(bytes(signature, ihdr, iend), 'image/png')).toBeNull();
+    expect(
+      imagePictureOnly(bytes(signature, chunk('sRGB', [0]), ihdr, idat, iend), 'image/png'),
+    ).toBeNull();
   });
 
   it('a critical chunk it does not know, or no PNG signature: not given', () => {
@@ -180,12 +223,20 @@ describe('JPEG', () => {
 
   it('a segment that does not fit ends the file there; no EOI is no matter', () => {
     const cut = segment(0xfe, ascii(TEXT)).slice(0, 10);
-    expect(imagePictureOnly(bytes(soi, dqt, sof0, cut), 'image/jpeg')).toEqual(
-      bytes(soi, dqt, sof0),
+    expect(imagePictureOnly(bytes(soi, dqt, sof0, sos, scan, cut), 'image/jpeg')).toEqual(
+      bytes(soi, dqt, sof0, sos, scan),
     );
     expect(imagePictureOnly(bytes(soi, dqt, sof0, sos, scan), 'image/jpeg')).toEqual(
       bytes(soi, dqt, sof0, sos, scan),
     );
+  });
+
+  it('no frame or no scan — nothing that draws a picture: not given (#1737 review)', () => {
+    const cut = segment(0xfe, ascii(TEXT)).slice(0, 10);
+    expect(imagePictureOnly(bytes(soi, dqt, sof0, cut), 'image/jpeg')).toBeNull();
+    expect(imagePictureOnly(bytes(soi, dqt, sof0, eoi), 'image/jpeg')).toBeNull();
+    expect(imagePictureOnly(bytes(soi, dqt, dht, sos, scan, eoi), 'image/jpeg')).toBeNull();
+    expect(imagePictureOnly(bytes(soi, segment(0xfe, ascii(TEXT)), eoi), 'image/jpeg')).toBeNull();
   });
 
   it('a marker it does not know, bytes that are not a marker, or no SOI: not given', () => {
@@ -245,6 +296,25 @@ describe('WebP', () => {
     // A chunk that does not fit ends it there.
     const cut = riff(vp8, chunk('EXIF', ascii(TEXT))).slice(0, -4);
     expect(imagePictureOnly(cut, 'image/webp')).toEqual(riff(vp8));
+  });
+
+  it('a chunk after the size RIFF gives, even one that would draw, goes (#1737 review)', () => {
+    const file = riff(chunk('VP8L', filler(13)));
+    // A whole VP8 chunk after the RIFF: still not the picture's.
+    expect(imagePictureOnly(bytes([...file], vp8), 'image/webp')).toEqual(file);
+    expect(imagePictureOnly(bytes([...file], alph, vp8), 'image/webp')).toEqual(file);
+  });
+
+  it('no VP8 or VP8L image, on its own or in a frame — nothing that draws a picture: not given (#1737 review)', () => {
+    expect(imagePictureOnly(riff(vp8x(0x08), chunk('EXIF', ascii(TEXT))), 'image/webp')).toBeNull();
+    expect(imagePictureOnly(riff(alph), 'image/webp')).toBeNull();
+    expect(
+      imagePictureOnly(
+        riff(vp8x(0x02), chunk('ANIM', filler(6)), chunk('ANMF', [...frameHeader, ...alph])),
+        'image/webp',
+      ),
+    ).toBeNull();
+    expect(imagePictureOnly(riff(), 'image/webp')).toBeNull();
   });
 
   it('not RIFF and WEBP: not given', () => {

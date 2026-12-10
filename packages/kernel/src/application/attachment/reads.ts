@@ -401,9 +401,7 @@ export async function attachmentPromptFor(
       // XMP, …) is text no one screened or saw (`image-metadata.ts`).
       const picture = imagePictureOnly(bytes, row.mediaType);
       if (picture === null) {
-        parts.push(
-          `${described}: not given to you — its file holds parts the platform cannot tell apart from the picture.`,
-        );
+        parts.push(`${described}: not given to you — ${IMAGE_NOT_A_PICTURE_TEXT}.`);
         continue;
       }
       if (imageBytes + picture.length > ATTACHMENT_PROMPT_IMAGE_BUDGET_BYTES) {
@@ -482,6 +480,12 @@ export async function attachmentPromptFor(
   parts.push(`[End of attachments — platform list ${nonce}]`);
   return { text: parts.join('\n'), images };
 }
+
+/** Why an image whose file `imagePictureOnly` will not give is not given: a part no reader may skip
+ *  that the platform does not know, or nothing that draws a picture (a broken file, which a
+ *  provider may refuse with the whole call). */
+const IMAGE_NOT_A_PICTURE_TEXT =
+  'its file holds parts the platform cannot tell apart from the picture, or nothing that draws one';
 
 const IMAGE_WITHHELD_TEXT: Readonly<Record<ImageWithheld, string>> = {
   turned_off: 'images are turned off on this platform',
