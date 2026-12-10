@@ -66,7 +66,9 @@ interface RecordedUpload {
 
 /** The chunk types of a PNG, in order, each checked against its CRC; throws on a bad signature
  *  or CRC. */
-function pngChunks(bytes: Buffer): { type: string; data: Buffer }[] {
+type PngChunk = { type: string; data: Buffer };
+
+function pngChunks(bytes: Buffer): PngChunk[] {
   const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   if (!bytes.subarray(0, 8).equals(signature)) throw new Error('not a PNG signature');
   const crcTable = Array.from({ length: 256 }, (_, n) => {
@@ -888,7 +890,7 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
     expect(kv.get('SIZE_BYTES')).toBe(String(upload.bytes.length));
     const chunks = pngChunks(upload.bytes);
     expect(chunks.map((chunk) => chunk.type)).toEqual(['IHDR', 'IDAT', 'IEND']);
-    const [ihdr, idat, iend] = chunks as [{ data: Buffer }, { data: Buffer }, { data: Buffer }];
+    const [ihdr, idat, iend] = chunks as [PngChunk, PngChunk, PngChunk];
     // width, height, bit depth 8, colour type 2 (RGB), compression, filter, no interlace
     expect([
       ihdr.data.readUInt32BE(0),
