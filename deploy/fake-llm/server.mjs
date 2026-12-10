@@ -108,6 +108,28 @@ function lastUserMessageText(messages) {
   return '';
 }
 
+/** C-005 AT3: the images this request's newest user input gives the model — the `role: 'user'`
+ *  messages after the last message of any other role (the prompt, then the live context pi sends
+ *  as a user message right after it, `platform-extension` `live-context.ts`) — OpenAI's
+ *  `image_url` parts, whose `url` is a `data:<media type>;base64,<bytes>` URL, in order, each as
+ *  `<media type> <n> bytes` (the decoded size). The echo names them, so an acceptance run sees that
+ *  an image reached the model whole and which, without this double reading the picture. A URL
+ *  that is not such a data URL is named `url`. */
+function newestUserInputImages(messages) {
+  if (!Array.isArray(messages)) return [];
+  let from = messages.length;
+  while (from > 0 && messages[from - 1]?.role === 'user') from -= 1;
+  return messages
+    .slice(from)
+    .flatMap((message) => (Array.isArray(message.content) ? message.content : []))
+    .filter((part) => part && part.type === 'image_url')
+    .map((part) => {
+      const url = typeof part.image_url?.url === 'string' ? part.image_url.url : '';
+      const data = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+      return data ? `${data[1]} ${Buffer.from(data[2], 'base64').length} bytes` : 'url';
+    });
+}
+
 /** Rough token-count estimate (not tied to any real tokenizer — this is a test double; only the
  *  shape and presence of `usage` matters to `llm-proxy`'s own parsing). */
 function estimateTokens(text) {
@@ -2001,7 +2023,11 @@ async function handleChatCompletions(req, res) {
   }
 
   const promptText = lastUserMessageText(parsed.messages);
-  const replyText = `echo: ${promptText}`;
+  const images = newestUserInputImages(parsed.messages);
+  const replyText =
+    images.length > 0
+      ? `echo: ${promptText}\n[images: ${images.join(', ')}]`
+      : `echo: ${promptText}`;
   const wantsToolCall = promptText.toLowerCase().includes(TOOL_TRIGGER_WORD);
   const stream = parsed.stream === true;
 

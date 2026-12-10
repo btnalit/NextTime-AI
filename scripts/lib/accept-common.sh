@@ -124,7 +124,7 @@ run_driver() (
       export NT_ACCEPT_TOKEN NT_ACCEPT_PARAMS
       set -- gate-host-credential env:NT_ACCEPT_TOKEN "$3" env:NT_ACCEPT_PARAMS
       ;;
-    send-and-wait | send-only | isolation-check | get-history | wait-task | explorer | logout)
+    send-and-wait | send-only | isolation-check | get-history | wait-task | explorer | logout | new-chat | upload)
       [ "$#" -ge 2 ] || { echo "run_driver: $1 needs <token>" >&2; exit 2; }
       driver_cmd=$1
       NT_ACCEPT_TOKEN=$2

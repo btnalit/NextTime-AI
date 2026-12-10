@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { inflateSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocketServer, type WebSocket as WsWebSocket } from 'ws';
 
@@ -53,6 +54,48 @@ interface RecordedMcpRequest {
   body: unknown;
 }
 
+/** C-005 AT3: what the fake kernel saw of one `POST /api/attachments`. */
+interface RecordedUpload {
+  query: Record<string, string>;
+  contentType?: string;
+  authorization?: string;
+  cookie?: string;
+  csrf?: string;
+  bytes: Buffer;
+}
+
+/** The chunk types of a PNG, in order, each checked against its CRC; throws on a bad signature
+ *  or CRC. */
+function pngChunks(bytes: Buffer): { type: string; data: Buffer }[] {
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (!bytes.subarray(0, 8).equals(signature)) throw new Error('not a PNG signature');
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = (data: Buffer) => {
+    let c = 0xffffffff;
+    for (const byte of data) c = (crcTable[(c ^ byte) & 0xff] ?? 0) ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunks: { type: string; data: Buffer }[] = [];
+  let at = 8;
+  while (at < bytes.length) {
+    const length = bytes.readUInt32BE(at);
+    const typeAndData = bytes.subarray(at + 4, at + 8 + length);
+    if (crc32(typeAndData) !== bytes.readUInt32BE(at + 8 + length)) {
+      throw new Error(`bad CRC at ${at}`);
+    }
+    chunks.push({
+      type: typeAndData.subarray(0, 4).toString('latin1'),
+      data: typeAndData.subarray(4),
+    });
+    at += 12 + length;
+  }
+  return chunks;
+}
+
 /** Parses the driver's `KEY=value` stdout lines into a map — last occurrence wins, matching the
  *  shell side's own `parse_kv` (see the driver's header comment). */
 function parseKv(stdout: string): Map<string, string> {
@@ -99,14 +142,16 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
   const wsUpgradeCookies: (string | undefined)[] = [];
   const newChatParams: unknown[] = [];
   const authRequests: RecordedAuthRequest[] = [];
+  const uploads: RecordedUpload[] = [];
+  const sendChatParams: Record<string, unknown>[] = [];
   let listTasksCallCount = 0;
   let listTasksMode: 'progress' | 'always-running' = 'progress';
 
-  function readBody(req: IncomingMessage): Promise<string> {
+  function readBody(req: IncomingMessage): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const chunks: Buffer[] = [];
       req.on('data', (chunk) => chunks.push(chunk));
-      req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      req.on('end', () => resolve(Buffer.concat(chunks)));
       req.on('error', reject);
     });
   }
@@ -121,7 +166,47 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
     server = http.createServer((req, res) => {
       void (async () => {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-        const bodyText = await readBody(req);
+        const bodyBytes = await readBody(req);
+        const bodyText = bodyBytes.toString('utf8');
+
+        if (url.pathname === '/api/attachments' && req.method === 'POST') {
+          uploads.push({
+            query: Object.fromEntries(url.searchParams),
+            contentType: req.headers['content-type'],
+            authorization: req.headers.authorization,
+            cookie: req.headers.cookie,
+            csrf: req.headers['x-requested-with'] as string | undefined,
+            bytes: bodyBytes,
+          });
+          const filename = url.searchParams.get('filename');
+          if (filename === 'no-vision.png') {
+            sendJson(res, 409, {
+              ok: false,
+              error: {
+                code: 'model_no_vision',
+                message: "your agent's model cannot see images",
+                details: { category: 'image' },
+              },
+            });
+            return;
+          }
+          if (filename === 'turned-off.png') {
+            sendJson(res, 415, {
+              ok: false,
+              error: {
+                code: 'unsupported_type',
+                message: 'image files cannot be uploaded now',
+                details: { category: 'image', reason: 'turned_off' },
+              },
+            });
+            return;
+          }
+          sendJson(res, 200, {
+            ok: true,
+            result: { attachment: { id: 'att-1', status: 'processing' }, duplicate: false },
+          });
+          return;
+        }
 
         const capMatch = url.pathname.match(/^\/api\/cap\/(.+)$/);
         if (capMatch && req.method === 'POST') {
@@ -268,6 +353,7 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
             reply({});
             return;
           case 'send_chat_message': {
+            sendChatParams.push(params ?? {});
             const chatId = params?.chatId;
             const text = params?.text;
             reply({ turnId: 'turn-1' });
@@ -768,6 +854,140 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
     expect(refused.code).toBe(1);
     expect(refused.stdout).toContain('ERROR=logout: needs a console credential');
     expect(authRequests.length).toBe(before + 1);
+  });
+
+  it('new-chat: opens an ordinary Chat as the token from the environment and prints its id (C-005 AT3)', async () => {
+    const before = newChatParams.length;
+    const { code, kv } = await runDriver(
+      ['new-chat', 'env:NT_ACCEPT_TOKEN'],
+      env({ NT_ACCEPT_TOKEN: 'tok-env' }),
+    );
+    expect(code).toBe(0);
+    expect(kv.get('CHAT_ID')).toBe('chat-1');
+    expect(newChatParams.slice(before)).toEqual([{}]);
+    expect(wsAuthTokens.at(-1)).toBe('tok-env');
+  });
+
+  it('upload: a PNG that size, all that colour, only IHDR, IDAT and IEND, as raw bytes into the Chat (C-005 AT3)', async () => {
+    const before = uploads.length;
+    const { code, kv } = await runDriver(
+      ['upload', 'env:NT_ACCEPT_TOKEN', 'chat-1', 'accept dot.png', 'png:3x2:FF0080'],
+      env({ NT_ACCEPT_TOKEN: 'tok-env' }),
+    );
+    expect(code).toBe(0);
+    expect(kv.get('HTTP_STATUS')).toBe('200');
+    expect(kv.get('ATTACHMENT_ID')).toBe('att-1');
+    expect(kv.get('ERROR_CODE')).toBe('');
+    expect(kv.get('ERROR_REASON')).toBe('');
+    const sent = uploads.slice(before);
+    expect(sent).toHaveLength(1);
+    const [upload] = sent as [RecordedUpload];
+    expect(upload.query).toEqual({ chatId: 'chat-1', filename: 'accept dot.png' });
+    expect(upload.contentType).toBe('application/octet-stream');
+    expect(upload.authorization).toBe('Bearer tok-env');
+    expect(kv.get('SIZE_BYTES')).toBe(String(upload.bytes.length));
+    const chunks = pngChunks(upload.bytes);
+    expect(chunks.map((chunk) => chunk.type)).toEqual(['IHDR', 'IDAT', 'IEND']);
+    const [ihdr, idat, iend] = chunks as [{ data: Buffer }, { data: Buffer }, { data: Buffer }];
+    // width, height, bit depth 8, colour type 2 (RGB), compression, filter, no interlace
+    expect([
+      ihdr.data.readUInt32BE(0),
+      ihdr.data.readUInt32BE(4),
+      ...ihdr.data.subarray(8),
+    ]).toEqual([3, 2, 8, 2, 0, 0, 0]);
+    // Each row: filter type 0, then the colour once per pixel.
+    const row = [0, 0xff, 0x00, 0x80, 0xff, 0x00, 0x80, 0xff, 0x00, 0x80];
+    expect([...inflateSync(idat.data)]).toEqual([...row, ...row]);
+    expect(iend.data.length).toBe(0);
+  });
+
+  it('upload: a refusal prints its status, its code and details.reason, and no attachment id', async () => {
+    const refused = await runDriver(
+      ['upload', 'tok', 'chat-1', 'no-vision.png', 'png:1x1:000000'],
+      env(),
+    );
+    expect(refused.code).toBe(0);
+    expect(refused.kv.get('HTTP_STATUS')).toBe('409');
+    expect(refused.kv.get('ATTACHMENT_ID')).toBe('');
+    expect(refused.kv.get('ERROR_CODE')).toBe('model_no_vision');
+    expect(refused.kv.get('ERROR_REASON')).toBe('');
+    const off = await runDriver(
+      ['upload', 'tok', 'chat-1', 'turned-off.png', 'png:1x1:000000'],
+      env(),
+    );
+    expect(off.code).toBe(0);
+    expect(off.kv.get('HTTP_STATUS')).toBe('415');
+    expect(off.kv.get('ATTACHMENT_ID')).toBe('');
+    expect(off.kv.get('ERROR_CODE')).toBe('unsupported_type');
+    expect(off.kv.get('ERROR_REASON')).toBe('turned_off');
+  });
+
+  it('upload: a console credential sends the session cookie, the workspace selector and the CSRF header — no Authorization', async () => {
+    const before = uploads.length;
+    const { code } = await runDriver(
+      ['upload', 'env:NT_ACCEPT_TOKEN', 'chat-1', 'a.png', 'png:1x1:ffffff'],
+      env({ NT_ACCEPT_TOKEN: `console:ws-trial:${SESSION_PAIR}` }),
+    );
+    expect(code).toBe(0);
+    const [upload] = uploads.slice(before) as [RecordedUpload];
+    expect(upload.authorization).toBeUndefined();
+    expect(upload.cookie).toBe(`${SESSION_PAIR}; nexttime_workspace=ws-trial`);
+    expect(upload.csrf).toBe('nexttime');
+  });
+
+  it('upload: what it cannot make, or no Chat, is refused before any request', async () => {
+    const before = uploads.length;
+    for (const [chatId, content] of [
+      ['chat-1', 'png:0x1:000000'],
+      ['chat-1', 'png:4097x1:000000'],
+      ['chat-1', 'png:1x1:00000'],
+      ['chat-1', 'jpeg:1x1:000000'],
+      ['chat-1', ''],
+      ['', 'png:1x1:000000'],
+    ] as const) {
+      const { code, kv } = await runDriver(['upload', 'tok', chatId, 'x.png', content], env());
+      expect(code).toBe(1);
+      expect(kv.get('ERROR')).toMatch(/^upload: /);
+    }
+    expect(uploads.length).toBe(before);
+  });
+
+  it('send-and-wait: attach=<ids> sends the message carrying those files, beside strict or auto-approve; without it no attachmentIds (C-005 AT3)', async () => {
+    const before = sendChatParams.length;
+    const withFiles = await runDriver(
+      ['send-and-wait', 'tok', 'chat-1', 'hi', '3000', 'attach=att-1,att-2'],
+      env(),
+    );
+    expect(withFiles.code).toBe(0);
+    expect(withFiles.kv.get('TURN_STATUS')).toBe('completed');
+    const approving = await runDriver(
+      [
+        'send-and-wait',
+        'tok',
+        'chat-1',
+        'approve please',
+        '3000',
+        'auto-approve=gk-1',
+        'attach=att-3',
+      ],
+      env(),
+    );
+    expect(approving.code).toBe(0);
+    expect(approving.kv.get('APPROVED')).toBe('ar1');
+    const strictTimeout = await runDriver(
+      ['send-and-wait', 'tok', 'chat-1', 'never settles', '300', 'attach=att-4', 'strict'],
+      env(),
+    );
+    expect(strictTimeout.code).toBe(1);
+    expect(strictTimeout.kv.get('ERROR')).toContain('did not settle');
+    const plain = await runDriver(['send-and-wait', 'tok', 'chat-1', 'hi', '3000'], env());
+    expect(plain.code).toBe(0);
+    expect(sendChatParams.slice(before)).toEqual([
+      { chatId: 'chat-1', text: 'hi', attachmentIds: ['att-1', 'att-2'] },
+      { chatId: 'chat-1', text: 'approve please', attachmentIds: ['att-3'] },
+      { chatId: 'chat-1', text: 'never settles', attachmentIds: ['att-4'] },
+      { chatId: 'chat-1', text: 'hi' },
+    ]);
   });
 
   it('unknown subcommand exits 1 with an ERROR line', async () => {
