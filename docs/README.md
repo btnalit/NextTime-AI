@@ -53,6 +53,7 @@
 | 类别 | 文档 |
 |---|---|
 | 代码复审 | [`code-review-2026-09-04.md`](code-review-2026-09-04.md)、[`code-review-2026-09-10.md`](code-review-2026-09-10.md)、[`code-review-2026-10-02.md`](code-review-2026-10-02.md) |
+| 外部评审核对 | [`external-architecture-review-2026-12-05.md`](external-architecture-review-2026-12-05.md)、[`external-reports-digest-check-2026-12-10.md`](external-reports-digest-check-2026-12-10.md) |
 | 设计复盘与调研 | [`design-review-2026-09-01.md`](design-review-2026-09-01.md)、[`reference-projects-and-oss-landscape.md`](reference-projects-and-oss-landscape.md) |
 | 阶段回顾 | [`retrospective-2026-09-09.md`](retrospective-2026-09-09.md)、[`retrospective-2026-09-11.md`](retrospective-2026-09-11.md)、[`retrospective-2026-09-18.md`](retrospective-2026-09-18.md)、[`retrospective-2026-09-19.md`](retrospective-2026-09-19.md)、[`retrospective-s11-w3-admin-agent.md`](retrospective-s11-w3-admin-agent.md) |
 | 控制台审计与覆盖盘点 | [`ui-audit-2026-09-23.md`](ui-audit-2026-09-23.md)（主机 v0.16.2）、[`kernel-console-coverage-2026-09-26.md`](kernel-console-coverage-2026-09-26.md) |
