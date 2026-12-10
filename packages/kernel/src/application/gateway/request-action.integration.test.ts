@@ -38,6 +38,7 @@ import {
   rejectActionRequest,
   stepIdempotencyKey,
 } from '../../governance/approval/index.js';
+import { revokeHandle } from '../../governance/capability/handles.js';
 import {
   HandleRevoked,
   entryScope,
@@ -2136,6 +2137,85 @@ describe.runIf(DATABASE_URL !== undefined)(
           ).toBe(0);
         },
       );
+
+      // #1747 review: `revokeHandle` changes the Handle row alone and leaves the session as it is
+      // (no production caller today). Against it, the Handle row's own `for share` is the lock.
+      it('a Handle revoked on its own, the request first: the revocation waits for it to commit', async () => {
+        const { caller, workerRunId } = await runningWorker();
+        if (caller.channel !== 'handle') throw new Error('a Handle caller');
+        const gateHeld = latch();
+        const release = latch();
+        const holder = withWorkspace(
+          pool,
+          { workspaceId, principalId: ownerId },
+          async (client) => {
+            await client.query(
+              'select 1 from objects where workspace_id = $1 and id = $2 for update',
+              [workspaceId, gatekeeperId],
+            );
+            gateHeld.open();
+            await release.wait;
+          },
+        );
+        await gateHeld.wait;
+        const request = dispatchCapability({ pool }, caller, 'request_action', {
+          gatekeeperId,
+          operation: PENDING_OP.name,
+          params: { qty: 1750 },
+        }) as Promise<{ status: string }>;
+        let revocation: Promise<void> | undefined;
+        try {
+          await waitUntilBlocked('insert into action_requests');
+          revocation = withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+            revokeHandle(client, caller.claims.jti),
+          );
+          await waitUntilBlocked('update capability_handles set revoked_at = now() where jti = $1');
+        } finally {
+          release.open();
+          await holder;
+        }
+        await expect(request).resolves.toMatchObject({ status: 'pending_approval' });
+        await revocation;
+        expect(
+          await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+            requestsOf(client, workerRunId),
+          ),
+        ).toBe(1);
+      });
+
+      it('a Handle revoked on its own, the revocation first: the request waits for it and is refused', async () => {
+        const { caller, workerRunId } = await runningWorker();
+        if (caller.channel !== 'handle') throw new Error('a Handle caller');
+        const revoked = latch();
+        const release = latch();
+        const revocation = withWorkspace(
+          pool,
+          { workspaceId, principalId: ownerId },
+          async (client) => {
+            await revokeHandle(client, caller.claims.jti);
+            revoked.open();
+            await release.wait;
+          },
+        );
+        await revoked.wait;
+        const request = dispatchCapability({ pool }, caller, 'request_action', {
+          gatekeeperId,
+          operation: PENDING_OP.name,
+          params: { qty: 1751 },
+        }).catch((err: unknown) => err);
+        try {
+          await waitUntilBlocked('as revoked from capability_handles');
+        } finally {
+          release.open();
+          await revocation;
+        }
+        expect(await request).toBeInstanceOf(HandleRevoked);
+        expect(
+          await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+            requestsOf(client, workerRunId),
+          ),
+        ).toBe(0);
+      });
 
       it('a session marked revoked is refused even where its Handle row was left live', async () => {
         const { caller, workerRunId } = await runningWorker();
