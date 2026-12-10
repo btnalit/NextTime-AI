@@ -45,7 +45,9 @@ import {
 import {
   ADMIN_AGENT_SESSION_KIND,
   hasActiveGrant,
+  holdCallerHandle,
   listActiveGrantResourceScopes,
+  lockIssuingAuthority,
   roleMayUseCapability,
 } from '../../governance/capability/index.js';
 import {
@@ -845,6 +847,10 @@ interface RunGovernedRequestArgs {
    *  the execute outcome is known (`agentPrincipalId` in particular, which `parentWorkerRunId`
    *  alone does not carry). `undefined` for a human caller, same condition as `parentWorkerRunId`. */
   readonly workerRun?: WorkerRunRow;
+  /** #1746 review: the session and Handle a Handle caller made this call with (`claims.sid`,
+   *  `claims.jti`), held until the request commits ({@link runGovernedRequest}); `undefined` for a
+   *  human caller. */
+  readonly callerHandle?: { readonly sessionId: string; readonly jti: string };
   /** S3.13: `onBehalfOf`'s own resolved `effective.autoApproveLow` — threaded straight through to
    *  `requestAction`/`evaluate()`'s field of the same name (see that module's own doc comment). */
   readonly principalAutoApproveLowEnabled: boolean;
@@ -943,6 +949,15 @@ async function runGovernedRequest(
   workspaceId: string,
   args: RunGovernedRequestArgs,
 ): Promise<CapabilityHandlerResult> {
+  // #1746 review: a Handle caller's request is written only while the Handle it was made with is
+  // live, and a revocation that comes after it waits for it (`holdCallerHandle`, below). A crash
+  // retry decides whether to run the Worker again from the requests its run tree made, in the
+  // transaction that revoked that tree (`application/task/lifecycle.ts`, legacy 1064): without the
+  // hold, a request authenticated before the revocation could commit after that decision. The lock
+  // order (governance/capability/handles.ts): the shared authority locks first, before this
+  // transaction locks or writes anything; the StepRun next, as a goal cancel takes it before it
+  // revokes its Workers; then the session and the Handle.
+  if (args.callerHandle) await lockIssuingAuthority(client, workspaceId, args.onBehalfOf);
   // S11 GO1: a request from a Worker whose Task runs for a goal step records that StepRun (the
   // step's own attempt and its nested child Tasks alike), so the step's requests can be withdrawn
   // with it (I-G9) and the advancer can read them by step.
@@ -954,6 +969,9 @@ async function runGovernedRequest(
   // new row and withdraws it, or this call finds the step closed (409, nothing created).
   if (goalStep) {
     await lockGoalStepForNewWork(client, workspaceId, goalStep.stepRunId, 'request_action');
+  }
+  if (args.callerHandle) {
+    await holdCallerHandle(client, workspaceId, args.callerHandle.sessionId, args.callerHandle.jti);
   }
   const actionRequest = await requestAction(client, workspaceId, {
     gatekeeperId: args.gatekeeper.gatekeeperId,
@@ -1528,6 +1546,18 @@ export const requestActionHandler: CapabilityHandler = async (client, workspaceI
   // whole `WorkerRunRow`, not just its id, since that write needs `agentPrincipalId` too.
   const workerRun = sid ? await findWorkerRunBySessionId(client, workspaceId, sid) : null;
   const parentWorkerRunId = workerRun?.id;
+  // #1746 review: what `runGovernedRequest` holds for a Handle caller. `dispatch.ts` hands every
+  // Handle caller its verified claims; one without them is refused, never let through unheld.
+  let callerHandle: { sessionId: string; jti: string } | undefined;
+  if (channel === 'handle') {
+    const claims = ctx?.claims;
+    if (!claims) {
+      throw new Error(
+        'request_action: a Handle caller carries its claims (dispatch.ts supplies them)',
+      );
+    }
+    callerHandle = { sessionId: claims.sid, jti: claims.jti };
+  }
 
   // Leftover 97: a human caller reading a *published observe-class* Operation needs no Grant; every
   // other human call (execute-class, unclassified I17) keeps the Grant check, and keeps it *before*
@@ -1667,6 +1697,7 @@ export const requestActionHandler: CapabilityHandler = async (client, workspaceI
       idempotencyKey,
       parentWorkerRunId,
       workerRun: workerRun ?? undefined,
+      callerHandle,
       principalAutoApproveLowEnabled,
     });
   }
@@ -1699,6 +1730,7 @@ export const requestActionHandler: CapabilityHandler = async (client, workspaceI
     idempotencyKey,
     parentWorkerRunId,
     workerRun: workerRun ?? undefined,
+    callerHandle,
   });
 };
 

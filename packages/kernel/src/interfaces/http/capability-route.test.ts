@@ -99,6 +99,7 @@ import { ApprovalReasonRequiredError } from '../../governance/approval/index.js'
 import {
   HANDLE_SIGNING_ALG,
   HandleIssuanceError,
+  HandleRevoked,
   NotProposerError,
   ReviewedDraftChangedError,
   ScopeValidationError,
@@ -917,6 +918,13 @@ describe('mapCapabilityError — application/chat domain errors (unit)', () => {
       );
       expect(mapped).toEqual({ status: 401, code: 'unauthorized', message: 'unauthorized' });
     }
+  });
+
+  it('#1746 review: HandleRevoked from inside a call (its Handle revoked while it ran) → 401 unauthorized, message withheld', () => {
+    const mapped = mapCapabilityError(
+      new HandleRevoked('the Handle this call was made with was revoked while it ran'),
+    );
+    expect(mapped).toEqual({ status: 401, code: 'unauthorized', message: 'unauthorized' });
   });
 
   it('legacy 714: authority_changed (role or user changed while the call ran) → 409 conflict to call again, naming nobody', () => {

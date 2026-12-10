@@ -25,6 +25,7 @@ import {
   UnstorableTextError,
   dispatchCapability,
 } from '../../application/gateway/index.js';
+import { HandleRevoked } from '../../governance/capability/index.js';
 import { ConnectionParamsCarryCredentialsError } from '../../governance/connections/index.js';
 import {
   OperationDefinitionUnreadableError,
@@ -77,6 +78,9 @@ export function mapCapabilityErrorToToolResult(err: unknown): CallToolResult {
   else if (err instanceof CapabilityNotImplementedError)
     message = `not_implemented: ${err.message}`;
   else if (err instanceof ForbiddenError) message = `forbidden: ${err.message}`;
+  // #1746 review: the Handle this call was made with was revoked while it ran — the code `/mcp`
+  // answers a Handle revoked before the call with (401 `unauthorized`).
+  else if (err instanceof HandleRevoked) message = `unauthorized: ${err.message}`;
   // Legacy 175: an observe tool's params carrying a literal credential — the message says what to
   // do instead; the code tells it apart from a schema mistake.
   // Legacy 232: `request_action` naming nothing the gate runs — the message says what to call.

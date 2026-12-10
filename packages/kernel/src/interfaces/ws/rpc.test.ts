@@ -55,6 +55,7 @@ import {
 import { ApprovalReasonRequiredError } from '../../governance/approval/index.js';
 import {
   HandleIssuanceError,
+  HandleRevoked,
   ReviewedDraftChangedError,
   ScopeValidationError,
 } from '../../governance/capability/index.js';
@@ -387,6 +388,13 @@ describe('mapDispatchError — review fix F10: previously-unmapped error classes
       );
       expect(mapped).toEqual({ code: WS_ERROR_CODES.UNAUTHORIZED, message: 'unauthorized' });
     }
+  });
+
+  it('#1746 review: HandleRevoked from inside a call maps to UNAUTHORIZED, as on HTTP, message withheld', () => {
+    const mapped = mapDispatchError(
+      new HandleRevoked('the Handle this call was made with was revoked while it ran'),
+    );
+    expect(mapped).toEqual({ code: WS_ERROR_CODES.UNAUTHORIZED, message: 'unauthorized' });
   });
 
   it('legacy 714: authority_changed maps to HTTP’s 409 bucket (ILLEGAL_TRANSITION), naming nobody', () => {

@@ -689,7 +689,10 @@ export async function reactToSupervisorStatus(
           );
           if (!moved) return false;
           // Legacy 1064: decided in the transaction that terminated the run and revoked its Handle
-          // tree — the run is gone, and neither it nor a run it started asks for anything more.
+          // tree. A request made on a Handle of that tree holds its session and Handle until it
+          // commits (`request_action`, governance/capability's `holdCallerHandle`): the revocation
+          // above waited for a request in flight, and one that comes later is refused. So the run
+          // is gone, and neither it nor a run it started asks for anything more.
           if (await runAskedForAnAction(client, workspaceId, workerRunId)) {
             await failTaskRow(client, workspaceId, onBehalfOf, task.id, 'worker_failed');
             return false;

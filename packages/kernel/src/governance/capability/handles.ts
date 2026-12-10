@@ -92,7 +92,7 @@ export type { CapabilityScope, HandleClaims };
  *   2. session rows, by id;
  *   3. Handle rows.
  *
- * Three rules keep to it:
+ * Four rules keep to it:
  *
  *   - whoever changes an authority takes its lock first, before it reads or locks any row
  *     ({@link lockAuthoritiesForChange}; several at once in the global order) — 0043's triggers
@@ -101,6 +101,8 @@ export type { CapabilityScope, HandleClaims };
  *     Principal — a caller that inserts the session it then issues under calls
  *     {@link lockIssuingAuthority} first (the locks are re-entrant, so `issueHandle` taking them
  *     again costs nothing); then its session row, then its parent Handle row;
+ *   - whoever acts on a Handle and must not commit once it is revoked takes the shared authority
+ *     locks first, then holds its session row and then its Handle row ({@link holdCallerHandle});
  *   - whoever revokes more than one session takes all their rows in one statement, ordered by id,
  *     before it changes any of them or their Handles ({@link lockSessions}, {@link revokeSessions};
  *     `order by id for no key update` ahead of 0043's bulk UPDATEs). It takes live sessions only:
@@ -1443,6 +1445,45 @@ export function createDbRevocationCheck(client: PoolClient): (jti: string) => Pr
     if (!row) return true;
     return row.revoked_at !== null;
   };
+}
+
+/**
+ * #1746 review: holds the caller's own session row and then its Handle row `for share` until the
+ * transaction ends — lock order steps 2 and 3 (module comment), after the caller's shared authority
+ * locks ({@link lockIssuingAuthority}) — and refuses with {@link HandleRevoked} when either is gone
+ * or was revoked after the call was authenticated (`createDbRevocationCheck` reads the Handle
+ * unlocked, in a transaction of its own).
+ *
+ * For a call whose writes must not commit once its Handle is revoked: `request_action`, whose
+ * ActionRequest decides whether a crashed Worker is run again (`application/task/lifecycle.ts`,
+ * legacy 1064). Every revoker locks the session row (`for no key update`, {@link lockSessions};
+ * marking it `revoked` takes the same lock) or updates the Handle row before it changes them, and
+ * both conflict with these share locks. So a revocation either waits for the call to commit, and
+ * its next statement sees what the call wrote, or comes first, and the call reads the session or
+ * the Handle revoked here and writes nothing.
+ */
+export async function holdCallerHandle(
+  client: PoolClient,
+  workspaceId: string,
+  sessionId: string,
+  jti: string,
+): Promise<void> {
+  const session = await client.query<{ status: string }>(
+    'select status from sessions where workspace_id = $1 and id = $2 for share',
+    [workspaceId, sessionId],
+  );
+  const sessionStatus = session.rows[0]?.status;
+  if (sessionStatus === undefined || sessionStatus === 'revoked') {
+    throw new HandleRevoked('the session this call was made under was revoked while it ran');
+  }
+  const handle = await client.query<{ revoked: boolean }>(
+    `select revoked_at is not null as revoked from capability_handles
+      where workspace_id = $1 and jti = $2 and session_id = $3 for share`,
+    [workspaceId, jti, sessionId],
+  );
+  if (handle.rows[0]?.revoked !== false) {
+    throw new HandleRevoked('the Handle this call was made with was revoked while it ran');
+  }
 }
 
 // -------------------------------------------------------------------------------------------
