@@ -117,6 +117,37 @@ describe('loadConfig', () => {
     const config = loadConfig({ NEXTTIME_DATA: '/d', SUPERVISOR_PORT: 'not-a-number' });
     expect(config.port).toBe(8081);
   });
+
+  // legacy 1071: the containers this process creates itself are not compose services, so the
+  // compose `x-logging` caps never reach them; docker-compose.yml hands the same two values here.
+  it('caps the logs of the containers it creates at 50m × 3 by default', () => {
+    expect(loadConfig({ NEXTTIME_DATA: '/d' }).containerLog).toEqual({
+      maxSize: '50m',
+      maxFile: 3,
+    });
+  });
+
+  it('takes the log caps from CONTAINER_LOG_MAX_SIZE and CONTAINER_LOG_MAX_FILE', () => {
+    const config = loadConfig({
+      NEXTTIME_DATA: '/d',
+      CONTAINER_LOG_MAX_SIZE: '200k',
+      CONTAINER_LOG_MAX_FILE: '7',
+    });
+    expect(config.containerLog).toEqual({ maxSize: '200k', maxFile: 7 });
+  });
+
+  it('refuses to start on a log cap Docker would refuse at every create', () => {
+    for (const bad of ['50', '50MB', '0m', '-1m', '1.5g', 'm']) {
+      expect(() => loadConfig({ NEXTTIME_DATA: '/d', CONTAINER_LOG_MAX_SIZE: bad })).toThrow(
+        /CONTAINER_LOG_MAX_SIZE/,
+      );
+    }
+    for (const bad of ['0', '-3', 'three', '2.5']) {
+      expect(() => loadConfig({ NEXTTIME_DATA: '/d', CONTAINER_LOG_MAX_FILE: bad })).toThrow(
+        /CONTAINER_LOG_MAX_FILE/,
+      );
+    }
+  });
 });
 
 // fix/socket-proxy-and-backup-user: DOCKER_HOST parsing — docker-socket-proxy sits between this

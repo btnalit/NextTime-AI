@@ -31,8 +31,9 @@
 #
 #   1. Live restore (--target-db nexttime --i-know) only: stop kernel/agent-host/
 #      worker-supervisor/backup (all four either hold connections to `nexttime` or write into the
-#      data this replaces), wait until nothing is connected to `nexttime`, then RENAME it to
-#      nexttime_pre_restore_<ts>. Nothing is dropped: the previous database stays intact under that
+#      data this replaces), then the entry, admin and Worker containers worker-supervisor started
+#      (legacy 1070, `stop_runtime_containers` below), wait until nothing is connected to
+#      `nexttime`, then RENAME it to nexttime_pre_restore_<ts>. Nothing is dropped: the previous database stays intact under that
 #      name until an operator drops it, so every failure below leaves a known, recoverable state.
 #   2. CREATE DATABASE <target>.
 #   3. Copy the dump into the running `postgres` container's /tmp (pg_restore's custom format (-Fc)
@@ -73,6 +74,8 @@ DRY_RUN=0
 I_KNOW=0
 LIVE=0
 LIVE_SERVICES_STOPPED=0
+WORKERS_NET=""
+RUNTIME_STOPPED=0
 PRE_DB=""
 TARGET_CREATED=0
 CONTAINER_DUMP_PATH=""
@@ -125,7 +128,66 @@ restart_live_services() {
 	if [ "$LIVE_SERVICES_STOPPED" -eq 1 ]; then
 		echo "restore: restarting kernel/agent-host/worker-supervisor/backup"
 		docker compose start kernel agent-host worker-supervisor backup
+		if [ "$RUNTIME_STOPPED" -gt 0 ]; then
+			echo "restore: the $RUNTIME_STOPPED entry/admin/Worker container(s) this run stopped stay stopped:"
+			echo "         entry and admin come back with a fresh Handle on next use; worker-supervisor reaps the Workers"
+		fi
 	fi
+}
+
+# legacy 1070: the entry, admin and Worker containers worker-supervisor starts through the Docker
+# API are not compose services, so `docker compose stop` leaves them running — still holding Handles
+# minted after the restore point, still acting, against a database that will no longer know them.
+# A live restore stops them too, after worker-supervisor itself (so nothing respawns one) and
+# before the database is set aside. They are found the way worker-supervisor finds its own network
+# (NETWORK_WORKERS is unset in docker-compose.yml): this compose project's one network labelled
+# com.docker.compose.network=workers, and on it every container carrying worker-supervisor's own
+# `nexttime.role` label (entry / admin / worker). Nothing else on the host is touched. Stopped, not
+# removed: an entry or admin container is recreated, with a fresh Handle, on its next use; a stopped
+# Worker container is reaped by worker-supervisor's own reconcile when it starts again; and their
+# logs stay for the post-restore check (docs/runbooks/backup-restore.md).
+#
+# Sets WORKERS_NET (empty when the project has no workers network, so no such container can be
+# running); returns 1 when the project cannot be told apart, so the caller refuses before anything
+# is stopped.
+resolve_workers_network() {
+	_pg=$(docker compose ps -q postgres 2>/dev/null | head -n 1)
+	if [ -z "$_pg" ]; then
+		echo "restore: the postgres service has no container — is the stack up?" >&2
+		return 1
+	fi
+	_project=$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$_pg" 2>/dev/null)
+	if [ -z "$_project" ]; then
+		echo "restore: could not read the compose project of the postgres container" >&2
+		return 1
+	fi
+	_nets=$(docker network ls -q --filter "label=com.docker.compose.project=$_project" --filter label=com.docker.compose.network=workers) || return 1
+	case $(printf '%s\n' "$_nets" | grep -c .) in
+		0) WORKERS_NET="" ;;
+		1) WORKERS_NET=$_nets ;;
+		*)
+			echo "restore: more than one network of project '$_project' is labelled workers: $(printf '%s' "$_nets" | tr '\n' ' ')" >&2
+			return 1
+			;;
+	esac
+	return 0
+}
+
+runtime_containers() {
+	[ -n "$WORKERS_NET" ] || return 0
+	docker ps -q --filter "network=$WORKERS_NET" --filter label=nexttime.role
+}
+
+stop_runtime_containers() {
+	_ids=$(runtime_containers) || return 1
+	if [ -z "$_ids" ]; then
+		echo "restore: no entry, admin or Worker container is running"
+		return 0
+	fi
+	RUNTIME_STOPPED=$(printf '%s\n' "$_ids" | grep -c .)
+	echo "restore: stopping the $RUNTIME_STOPPED entry/admin/Worker container(s) worker-supervisor started"
+	# shellcheck disable=SC2086 # one id per word
+	docker stop $_ids >/dev/null
 }
 
 on_signal() {
@@ -244,8 +306,15 @@ if [ "$DRY_RUN" -eq 1 ]; then
 	fi
 
 	echo ""
+	if [ "$LIVE" -eq 1 ]; then
+		if ! resolve_workers_network; then
+			echo "restore: [dry-run] FAILED — the real run would refuse here, before stopping anything" >&2
+			exit 1
+		fi
+		running_runtime=$(runtime_containers | grep -c . || true)
+	fi
 	echo "restore: [dry-run] would restore into a freshly created database '$TARGET_DB' with:"
-	[ "$LIVE" -eq 1 ] && echo "  (live: stop kernel/agent-host/worker-supervisor/backup, rename 'nexttime' to nexttime_pre_restore_<ts>)"
+	[ "$LIVE" -eq 1 ] && echo "  (live: stop kernel/agent-host/worker-supervisor/backup and the ${running_runtime:-0} entry/admin/Worker container(s) now running, rename 'nexttime' to nexttime_pre_restore_<ts>)"
 	echo "  docker compose exec -T postgres pg_restore --exit-on-error --single-transaction -U nexttime -d $TARGET_DB <copied dump>"
 	[ -n "$FILES_TGZ" ] && echo "  extract '$FILES_TGZ' into \$NEXTTIME_DATA/restore/$ts/ (staging, not the live dirs)"
 	echo "restore: [dry-run] no database or filesystem changes made."
@@ -256,12 +325,15 @@ trap on_signal INT TERM HUP PIPE
 
 # --- real restore, step 1 (live only): set the live database aside -------------------------
 if [ "$LIVE" -eq 1 ]; then
+	resolve_workers_network || die "could not find this stack's workers network — nothing was stopped or changed"
 	echo "restore: live restore — stopping kernel, agent-host, worker-supervisor, backup first" >&2
 	echo "         (they hold connections to, or write into, the data this replaces; restarted" >&2
-	echo "         automatically when this script exits, success or failure)." >&2
+	echo "         automatically when this script exits, success or failure), then the entry," >&2
+	echo "         admin and Worker containers worker-supervisor started (these stay stopped)." >&2
 	docker compose stop kernel agent-host worker-supervisor backup
 	LIVE_SERVICES_STOPPED=1
 	trap restart_live_services EXIT
+	stop_runtime_containers || die "could not stop the entry/admin/Worker containers — nothing was changed"
 
 	# The postgres healthcheck's pg_isready and any connection the stopped services left behind
 	# can briefly hold `nexttime`; ALTER DATABASE … RENAME refuses while anything is connected.
@@ -332,7 +404,9 @@ if [ -n "$FILES_TGZ" ]; then
 		STAGE_DIR="$NEXTTIME_DATA/restore/$ts"
 		echo "restore: extracting '$FILES_TGZ' into staging dir $STAGE_DIR (not the live dirs)"
 		mkdir -p "$STAGE_DIR"
-		tar -xzf "$FILES_TGZ" -C "$STAGE_DIR"
+		# -p: keep each file's mode exactly as archived (keys.json's 0600 among them) even when this
+		# runs as a non-root operator, whose umask would otherwise apply (legacy 1070 drill check).
+		tar -xpzf "$FILES_TGZ" -C "$STAGE_DIR"
 		echo "restore: files staged at $STAGE_DIR — review and copy into place manually; nothing live was touched"
 	fi
 fi
@@ -343,6 +417,8 @@ echo "  dump:       $DB_DUMP_ABS"
 echo "  target db:  $TARGET_DB ($table_count tables, matches the dump)"
 [ -n "$FILES_TGZ" ] && [ -n "${NEXTTIME_DATA:-}" ] && echo "  files:      staged at \$NEXTTIME_DATA/restore/$ts/"
 if [ "$LIVE" -eq 1 ]; then
+	echo "  runtime:    $RUNTIME_STOPPED entry/admin/Worker container(s) stopped and left stopped"
+	echo "  next:       check what the gates ran after this dump was taken (docs/runbooks/backup-restore.md)"
 	echo "  previous:   kept as '$PRE_DB' — drop it once the restored stack is verified:"
 	echo "              docker compose exec -T postgres psql -U nexttime -d postgres -c 'DROP DATABASE \"$PRE_DB\";'"
 	PRE_DB=""

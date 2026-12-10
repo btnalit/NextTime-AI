@@ -3,8 +3,24 @@
 # real values live in docs/private/ (not tracked). Do not hardcode real hosts/paths/credentials
 # here.
 
+# legacy 1071: Docker's default json-file log driver never rotates unless the host daemon's own
+# config says so, and that is outside this repository (no change here ever touches the host's
+# daemon.json). Every service below takes this one anchor: at most LOG_MAX_FILE files of at most
+# LOG_MAX_SIZE each per container (default 50m × 3). The driver is named, not left to the daemon's
+# default, because max-size / max-file are json-file options; `docker compose logs` reads it as
+# before. worker-supervisor hands the same two values to the containers it creates itself
+# (CONTAINER_LOG_MAX_SIZE / _FILE in its environment below). scripts/validate-compose.mjs fails
+# on a service without it. Takes effect only when a container is recreated (the upgrade notes of
+# the release that carries this say so).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "${LOG_MAX_SIZE:-50m}"
+    max-file: "${LOG_MAX_FILE:-3}"
+
 services:
   postgres:
+    logging: *logging
     image: ghcr.io/btnalit/nexttime-mirror-pgvector@sha256:ac08538c6f8b9904c33c8224c5e5706dbe760aca29db1d096972b4052c22a75d
     # user: postgres (uid/gid 999) — 遗留20/S5.5 加固. pgvector/pgvector:pg17 is `FROM
     # postgres:17-bookworm` plus only the pgvector extension build — its own Dockerfile does no
@@ -48,6 +64,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   kernel:
+    logging: *logging
     # KERNEL_VERSION (docs/console-completion-plan.md §5.8 "版本号", B1): a *build* arg, baked into
     # the image as ENV by packages/kernel/Dockerfile — deliberately not a runtime `environment:`
     # entry any more (a compose `environment:` value overrides the image's own ENV at `up` time,
@@ -259,6 +276,7 @@ services:
   #   PLUGINS, SECRETS, SERVICES, SESSION, SWARM, SYSTEM, TASKS, VOLUMES): 0, unused by either
   #   consumer.
   docker-socket-proxy:
+    logging: *logging
     # Exact tag verified via `gh api repos/Tecnativa/docker-socket-proxy/releases` (2026-09-08):
     # v0.5.0 is the current stable release (published 2026-07-27). Docker Hub publishes the tag
     # WITH the `v` prefix (`v0.5.0`; the un-prefixed `0.5.0` does not exist — the first host apply
@@ -338,6 +356,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   agent-host:
+    logging: *logging
     build: { context: ., dockerfile: packages/agent-host/Dockerfile }
     environment:
       {
@@ -380,6 +399,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   worker-supervisor:
+    logging: *logging
     build: { context: ., dockerfile: packages/worker-supervisor/Dockerfile }
     # fix/runtime-hardening, lane-6 review P1-3：除 GET /healthz 外的每条路由现在都要求
     # 调用方凭证（packages/worker-supervisor/src/internal-auth.ts）——这个服务只在 control 网络
@@ -465,6 +485,10 @@ services:
         # 来源绑定：入口 / Worker 容器的 Handle 不进容器 env，写进这个文件（地址 → Handle，0600，
         # 改名替换；handle-bindings 卷，本服务唯一可写方），kernel 与 llm-proxy 只读（handle-bindings.ts）。
         HANDLE_BINDINGS_FILE: /run/handle-bindings/bindings.json,
+        # 遗留 1071：它经 Docker API 建的入口、管理与 Worker 容器不是 compose 服务，x-logging 管不到；
+        # 同一组上限从这里给它（config.ts 的 containerLog，validate-compose.mjs 核对两处一致）。
+        CONTAINER_LOG_MAX_SIZE: "${LOG_MAX_SIZE:-50m}",
+        CONTAINER_LOG_MAX_FILE: "${LOG_MAX_FILE:-3}",
       }
     networks: [control, dockerapi, dockerapi-images]
     restart: unless-stopped
@@ -497,6 +521,7 @@ services:
   # exact export lines to run before this build — same shape `kernel`'s own `KERNEL_VERSION`
   # above already uses). Unset → "dev".
   worker-runtime:
+    logging: *logging
     build:
       {
         context: .,
@@ -547,6 +572,7 @@ services:
   # v0.5.0 haproxy.cfg — see `docker-socket-proxy`'s own comment). Every other section explicitly
   # 0, mirroring the same explicit list the other three instances use.
   docker-socket-proxy-images:
+    logging: *logging
     image: ghcr.io/btnalit/nexttime-mirror-docker-socket-proxy@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
     environment:
       {
@@ -649,6 +675,7 @@ services:
   #   Everything else (AUTH, BUILD, COMMIT, CONFIGS, DISTRIBUTION, EXEC, GRPC, INFO, NODES,
   #   PLUGINS, SECRETS, SERVICES, SESSION, SWARM, SYSTEM, TASKS, VOLUMES): 0, unused.
   docker-socket-proxy-gate:
+    logging: *logging
     # Same tag/digest as `docker-socket-proxy` above — see that service's own comment for how it
     # was verified (`gh api repos/Tecnativa/docker-socket-proxy/releases`; digest pinned from a
     # `docker pull` on the target host). Re-pin the same way when bumping the tag.
@@ -722,6 +749,7 @@ services:
   # matches GATE_KERNEL_TOKEN_FILE's own default; this gate refuses to start without it
   # (gate-auth.ts).
   gatekeeper-docker:
+    logging: *logging
     build: { context: ., dockerfile: gatekeepers/docker/Dockerfile }
     # internal_gate_to_kernel (P-B1; R-03): lets the gate announce itself to the kernel (`POST
     # /internal/gates/announce`, GATE_ID / GATE_CONNECTOR / KERNEL_URL below) — endpoints and
@@ -770,6 +798,7 @@ services:
   # env_file with a deprecation warning (docs/runbooks/release.md §3.6).
   # gate_token：见 gatekeeper-docker 服务块自己的注释。
   gatekeeper-ragflow:
+    logging: *logging
     build: { context: ., dockerfile: gatekeepers/ragflow/Dockerfile }
     env_file: ${NEXTTIME_DATA}/secrets/gatekeeper-ragflow.env
     # internal_gate_to_kernel / GATE_* (P-B1; R-03): see gatekeeper-docker — here too
@@ -823,6 +852,7 @@ services:
   # which the kernel admits on the instance pull and on announce for hosted instances only, never
   # the root), gate_host_store_key (this container's own data at rest).
   gate-host:
+    logging: *logging
     build: { context: ., dockerfile: packages/gatekeeper-base/Dockerfile }
     secrets:
       - gate_token
@@ -893,6 +923,7 @@ services:
   #   Everything else (AUTH, BUILD, COMMIT, CONFIGS, DISTRIBUTION, EVENTS, EXEC, GRPC, NODES,
   #   PLUGINS, SECRETS, SERVICES, SESSION, SWARM, SYSTEM, TASKS, ALLOW_*): 0, unused.
   docker-socket-proxy-collector:
+    logging: *logging
     image: ghcr.io/btnalit/nexttime-mirror-docker-socket-proxy@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
     environment:
       {
@@ -976,6 +1007,7 @@ services:
   # collector's own KnowledgeBase/Document observation phase entirely — collectors/host-inventory/
   # src/ragflow.ts's own doc comment.
   collector-host-inventory:
+    logging: *logging
     build: { context: ., dockerfile: collectors/host-inventory/Dockerfile }
     secrets: [collector_host_inventory_token]
     environment:
@@ -1002,6 +1034,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   caddy:
+    logging: *logging
     # EXPLORER_BUILD/SEMANTICA_REF (W4 closeout; deploy/caddy/Dockerfile's own "Explorer bundle
     # selection" comment): both default inside the Dockerfile itself (0 / v0.6.7), so leaving
     # either unset in `.env` reproduces the exact pre-W4 behavior (the committed placeholder page,
@@ -1067,6 +1100,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   llm-proxy:
+    logging: *logging
     build: { context: ., dockerfile: packages/llm-proxy/Dockerfile }
     # R-24（复审 2026-10-02）：provider key 改为文件——${NEXTTIME_DATA}/secrets/llm-provider-keys/ 下每个
     # `api_key_env` 名一个文件（0640 root:10001，本服务以 uid 10001 运行），只读挂到
@@ -1139,6 +1173,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   egress-proxy:
+    logging: *logging
     build: { context: ., dockerfile: packages/egress-proxy/Dockerfile }
     volumes: ["${NEXTTIME_DATA:?}/config/egress-sources.json:/data/config/egress-sources.json:ro"]
     # EGRESS_DENY_UNKNOWN_SOURCE（fix/runtime-hardening，lane-6 review P2-7）：默认 fail-closed
@@ -1165,6 +1200,7 @@ services:
   # 默认 `docker compose up` 不会拉起它；换真实 provider只需编辑
   # ${NEXTTIME_DATA}/config/llm-providers.yaml + secrets/llm-proxy.env，不改这个 compose 文件。
   fake-llm:
+    logging: *logging
     build: { context: ., dockerfile: deploy/fake-llm/Dockerfile }
     profiles: ["test"]
     networks: [control]
@@ -1188,6 +1224,7 @@ services:
   # half of the keypair is generated at accept_s2.sh runtime into ${NEXTTIME_DATA}/accept-s2/ssh/
   # and never committed to the repo; see deploy/accept-s2/sshd/Dockerfile's own header comment.
   accept-s2-sshd:
+    logging: *logging
     build: { context: ., dockerfile: deploy/accept-s2/sshd/Dockerfile }
     profiles: ["accept-s2"]
     volumes: ["${NEXTTIME_DATA}/accept-s2/ssh/id_ed25519.pub:/etc/accept-s2/authorized_keys:ro"]
@@ -1212,6 +1249,7 @@ services:
   # second credential that journey gives the production workspace's connection, so a ticket says
   # which connection opened it; empty means only ACCEPT_S2_API_TOKEN is accepted.
   accept-s2-openapi:
+    logging: *logging
     build: { context: ., dockerfile: deploy/accept-s2/openapi-fixture/Dockerfile }
     profiles: ["accept-s2"]
     environment:
@@ -1231,6 +1269,7 @@ services:
   # a ConnectedAccount credential anywhere (the only thing a fronting gate would be for). See
   # deploy/accept-s2/mcp/server.mjs's own header comment.
   accept-s2-mcp:
+    logging: *logging
     build: { context: ., dockerfile: deploy/accept-s2/mcp/Dockerfile }
     profiles: ["accept-s2"]
     networks: [control]
@@ -1250,6 +1289,7 @@ services:
   # `operation_not_auto_approvable` branch runs unconditionally, before any workspace-policy check);
   # see docs/runbooks/host-accept-s2.md "已知偏离" for the full reasoning.
   accept-s2-ssh-gate:
+    logging: *logging
     build: { context: ., dockerfile: packages/gatekeeper-base/Dockerfile }
     profiles: ["accept-s2"]
     # R-01 (maintainer decision D-01): this is a *self-connected* gate (accept_s2.sh connects it with
@@ -1293,6 +1333,7 @@ services:
   # accept-s2-openapi's own openapi.json — see that manifest file's own header comment for why both
   # copies must agree.
   accept-s2-http-gate:
+    logging: *logging
     build: { context: ., dockerfile: packages/gatekeeper-base/Dockerfile }
     profiles: ["accept-s2"]
     # 连接密钥（R-01）：见 accept-s2-ssh-gate 服务块自己的注释——自连门，不持 gate_token。
@@ -1324,6 +1365,7 @@ services:
   # credential, apart from the S2 workspace's http gate (a gate answers only the connection secret
   # it was started with). 连接密钥（R-01）：同 accept-s2-ssh-gate——自连门，不持 gate_token。
   accept-s2-tickets-gate:
+    logging: *logging
     build: { context: ., dockerfile: packages/gatekeeper-base/Dockerfile }
     profiles: ["accept-s2"]
     environment:
@@ -1349,6 +1391,7 @@ services:
   # restarts this container via `container.restart`, never a real business container (host-
   # gatekeepers.md's own "不做": "不对现有业务容器 execute").
   accept-s2-restart-target:
+    logging: *logging
     image: ghcr.io/btnalit/nexttime-mirror-alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     command: ["sleep", "infinity"]
     profiles: ["accept-s2"]
@@ -1361,6 +1404,7 @@ services:
   # Fact must be retired `not_reobserved` (migrations/core/0026, STATUS leftover 28) while its
   # Container Object stays. `rm`, not `stop`: the collector lists stopped containers too.
   accept-s3-ephemeral:
+    logging: *logging
     image: ghcr.io/btnalit/nexttime-mirror-alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     command: ["sleep", "infinity"]
     profiles: ["accept-s3"]
@@ -1368,12 +1412,14 @@ services:
     restart: "no"
 
   backup:
+    logging: *logging
     image: ghcr.io/btnalit/nexttime-mirror-postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24 # 与 postgres 同大版本
-    entrypoint: ["/bin/sh", "/backup.sh"] # 每日 pg_dump + workspaces/config/gatekeepers/caddy/llm-proxy/models tar.gz，保留 N 份（S1.12；leftover 58 补 llm-proxy/models）
+    entrypoint: ["/bin/sh", "/backup.sh"] # 每日 pg_dump + backup.sh 的 BACKUP_SOURCES（workspaces/config/gatekeepers/gate-host/caddy/llm-proxy/models）tar.gz，保留 N 份（S1.12；leftover 58 补 llm-proxy/models；遗留 1070 补 gate-host）
     # Mounts narrowed (lane-7 P2 fix) from one blanket rw `${NEXTTIME_DATA}:/data` (which handed
     # this container write access to pgdata/, secrets/, and every other host-data subtree it never
-    # touches) to exactly what deploy/backup/backup.sh reads (ro) and writes (rw): workspaces/
-    # config/ gatekeepers/ caddy/ llm-proxy/ models/ are backup *sources*, never destinations —
+    # touches) to exactly what deploy/backup/backup.sh reads (ro) and writes (rw): its
+    # BACKUP_SOURCES (scripts/validate-compose.mjs keeps the two lists equal, legacy 1070) are
+    # backup *sources*, never destinations —
     # secrets/ is deliberately absent (never backed up, see backup.sh's own header comment);
     # backups/ is the one directory this container actually writes to.
     #
@@ -1384,13 +1430,14 @@ services:
     # above; the `cap_add: [DAC_READ_SEARCH]` below already lets this root container read into
     # llm-proxy/ despite it being uid-10001-owned 0750 (host-llm-proxy-init.sh /
     # host-env-init.sh) — the same mechanism that already lets it read gatekeepers/'s per-gate
-    # uid-owned state.
+    # uid-owned state, and gate-host/ (legacy 1070; uid 10001, 0750, host-env-init.sh).
     volumes:
       [
         "./deploy/backup/backup.sh:/backup.sh:ro",
         "${NEXTTIME_DATA:?}/workspaces:/data/workspaces:ro",
         "${NEXTTIME_DATA:?}/config:/data/config:ro",
         "${NEXTTIME_DATA:?}/gatekeepers:/data/gatekeepers:ro",
+        "${NEXTTIME_DATA:?}/gate-host:/data/gate-host:ro",
         "${NEXTTIME_DATA:?}/caddy:/data/caddy:ro",
         "${NEXTTIME_DATA:?}/llm-proxy:/data/llm-proxy:ro",
         "${NEXTTIME_DATA:?}/models:/data/models:ro",
@@ -1456,6 +1503,7 @@ services:
   # own network, not through egress-proxy (that proxy only serves registered worker sources and
   # answers 403 to anything else). scripts/validate-compose.mjs pins all of this.
   update-feed:
+    logging: *logging
     image: ghcr.io/btnalit/nexttime-mirror-curl@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
     entrypoint: ["/bin/sh", "/update-feed.sh"]
     user: "10002:10002"

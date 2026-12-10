@@ -220,6 +220,45 @@ export interface SupervisorConfig {
    *  extras from `WORKER_IMAGE_ALLOWLIST`. Additive (not a replacement) so setting the override
    *  can never accidentally lock out the default image resident mode already trusts. */
   readonly taskImageAllowlist: readonly string[];
+  /** legacy 1071: the size and count caps on the json-file logs of every container this process
+   *  creates (entry, admin and Worker alike — `docker-client.ts` sets them on each create). These
+   *  containers are made through the Docker API, not compose, so the compose file's own
+   *  `x-logging` caps never reach them; docker-compose.yml hands the same two values in as
+   *  `CONTAINER_LOG_MAX_SIZE` / `CONTAINER_LOG_MAX_FILE` (and `scripts/validate-compose.mjs`
+   *  checks they stay the same). Without a cap Docker's default json-file driver never rotates
+   *  unless the host's own daemon config says so, which is outside this repository. */
+  readonly containerLog: ContainerLogCaps;
+}
+
+/** Docker's json-file `max-size` / `max-file` options (legacy 1071). */
+export interface ContainerLogCaps {
+  /** A positive whole number with a `k`, `m` or `g` unit: the one spelling accepted here, which
+   *  Docker reads the same way (Docker itself also takes others). */
+  readonly maxSize: string;
+  readonly maxFile: number;
+}
+
+const DEFAULT_CONTAINER_LOG: ContainerLogCaps = { maxSize: '50m', maxFile: 3 };
+
+/** A bad cap is refused at startup: Docker would refuse it on every create instead, which no
+ *  spawn caller could do anything about. Unset or empty falls back to the default. */
+function parseContainerLogCaps(env: NodeJS.ProcessEnv): ContainerLogCaps {
+  const size = env.CONTAINER_LOG_MAX_SIZE?.trim();
+  const files = env.CONTAINER_LOG_MAX_FILE?.trim();
+  if (size && !/^[1-9][0-9]*[kmg]$/.test(size)) {
+    throw new Error(
+      `@nexttime/worker-supervisor: CONTAINER_LOG_MAX_SIZE must be a positive whole number with a k, m or g unit (e.g. 50m), got ${JSON.stringify(size)}`,
+    );
+  }
+  if (files && !/^[1-9][0-9]*$/.test(files)) {
+    throw new Error(
+      `@nexttime/worker-supervisor: CONTAINER_LOG_MAX_FILE must be a positive whole number, got ${JSON.stringify(files)}`,
+    );
+  }
+  return {
+    maxSize: size || DEFAULT_CONTAINER_LOG.maxSize,
+    maxFile: files ? Number.parseInt(files, 10) : DEFAULT_CONTAINER_LOG.maxFile,
+  };
 }
 
 export const SUPERVISOR_ENV_PREFIX = 'nexttime';
@@ -277,6 +316,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SupervisorConf
     taskWorkdirRetentionHours,
     taskReapIntervalMs: parseIntEnv(env.TASK_REAP_INTERVAL_MS, 10_000),
     taskImageAllowlist: buildTaskImageAllowlist(env.WORKER_IMAGE_ALLOWLIST, workerImage),
+    containerLog: parseContainerLogCaps(env),
   };
 }
 

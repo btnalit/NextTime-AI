@@ -380,3 +380,110 @@ if (!feed) {
     );
   }
 }
+
+// legacy 1070 (leftover 58 before it): a directory an always-on service writes under NEXTTIME_DATA
+// holds state that exists nowhere else, so it is either in backup.sh's BACKUP_SOURCES — and then
+// mounted read-only into `backup`, which reads nothing else — or one of the three kept out of the
+// files archive on purpose. gate-host/ (every hosted gate's encrypted credentials and idempotency
+// store) was missing from both for as long as the gate host existed, as llm-proxy/ and models/
+// were before leftover 58; a check, not a reviewer's memory, now catches the next one.
+{
+  const NOT_ARCHIVED = new Map([
+    ['pgdata', 'the database itself: pg_dump covers it'],
+    ['secrets', 'credentials: never archived, kept apart (docs/runbooks/backup-restore.md)'],
+    ['backups', 'the backups themselves'],
+  ]);
+  const problems = [];
+  const backupSh = readFileSync(new URL('../deploy/backup/backup.sh', import.meta.url), 'utf8');
+  const sources = (/^BACKUP_SOURCES="([^"]*)"$/m.exec(backupSh)?.[1] ?? '')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (sources.length === 0)
+    problems.push('deploy/backup/backup.sh has no BACKUP_SOURCES="..." line');
+  const dataMount = (entry) => {
+    const text = typeof entry === 'string' ? entry : '';
+    const m = /^\$\{NEXTTIME_DATA(?::\?)?\}\/([^/:]+)(\/[^:]*)?:([^:]+)(?::(ro|rw))?$/.exec(text);
+    return m ? { top: m[1], rest: m[2] ?? '', target: m[3], readOnly: m[4] === 'ro' } : undefined;
+  };
+  const backup = doc.services?.backup;
+  const backupReads = [];
+  for (const entry of backup?.volumes ?? []) {
+    const mount = dataMount(entry);
+    if (!mount) continue;
+    if (mount.top === 'backups') {
+      if (mount.rest || mount.readOnly)
+        problems.push('backup must mount backups/ whole and writable');
+      continue;
+    }
+    if (!mount.readOnly)
+      problems.push(`backup mounts ${mount.top}/ writable; a source is read-only`);
+    if (mount.rest || mount.target !== `/data/${mount.top}`)
+      problems.push(`backup mounts ${entry}; a source is the whole directory at /data/<dir>`);
+    backupReads.push(mount.top);
+  }
+  const missingMounts = sources.filter((d) => !backupReads.includes(d));
+  const unlisted = backupReads.filter((d) => !sources.includes(d));
+  if (missingMounts.length > 0)
+    problems.push(`BACKUP_SOURCES names ${missingMounts.join(', ')} but backup does not mount it`);
+  if (unlisted.length > 0)
+    problems.push(`backup mounts ${unlisted.join(', ')} that BACKUP_SOURCES does not archive`);
+  for (const [name, service] of Object.entries(doc.services ?? {})) {
+    if ((service.profiles ?? []).length > 0 || name === 'backup') continue;
+    for (const entry of service.volumes ?? []) {
+      const mount = dataMount(entry);
+      if (!mount || mount.readOnly) continue;
+      if (!sources.includes(mount.top) && !NOT_ARCHIVED.has(mount.top))
+        problems.push(
+          `${name} writes \${NEXTTIME_DATA}/${mount.top}${mount.rest}, which no backup archives (add ${mount.top} to BACKUP_SOURCES and to backup's mounts)`,
+        );
+    }
+  }
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`backup coverage (legacy 1070): ${problem}`);
+    process.exitCode = 1;
+  } else {
+    console.log(
+      `backup coverage (legacy 1070): every written data directory is archived (${sources.join(' ')}) or kept apart on purpose (${[...NOT_ARCHIVED.keys()].join(' ')})`,
+    );
+  }
+}
+
+// legacy 1071: Docker's default json-file driver never rotates unless the host's daemon config says
+// so, and that is outside this repository. Every service takes the one `x-logging` anchor (a size
+// and a file-count cap), and worker-supervisor sets the same two caps on the entry, admin and
+// Worker containers it creates itself through the Docker API (CONTAINER_LOG_MAX_SIZE / _FILE).
+{
+  const problems = [];
+  const anchor = doc['x-logging'];
+  const capsOf = (logging) =>
+    logging?.driver === 'json-file' &&
+    logging.options?.['max-size'] &&
+    logging.options?.['max-file']
+      ? `${logging.options['max-size']}|${logging.options['max-file']}`
+      : undefined;
+  const anchorCaps = capsOf(anchor);
+  if (!anchorCaps) problems.push('x-logging must be a json-file driver with max-size and max-file');
+  for (const [name, service] of Object.entries(doc.services ?? {})) {
+    if (capsOf(service.logging) !== anchorCaps) problems.push(`${name} does not take x-logging`);
+  }
+  const supervisorEnv = doc.services?.['worker-supervisor']?.environment ?? {};
+  const envOf = (key) =>
+    Array.isArray(supervisorEnv)
+      ? supervisorEnv.find((line) => String(line).startsWith(`${key}=`))?.slice(key.length + 1)
+      : supervisorEnv[key];
+  if (
+    anchorCaps &&
+    `${envOf('CONTAINER_LOG_MAX_SIZE')}|${envOf('CONTAINER_LOG_MAX_FILE')}` !== anchorCaps
+  )
+    problems.push(
+      'worker-supervisor must pass x-logging max-size / max-file as CONTAINER_LOG_MAX_SIZE / CONTAINER_LOG_MAX_FILE',
+    );
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`log rotation (legacy 1071): ${problem}`);
+    process.exitCode = 1;
+  } else {
+    console.log(
+      `log rotation (legacy 1071): every service and every worker-supervisor container capped at ${anchorCaps.replace('|', ' × ')}`,
+    );
+  }
+}

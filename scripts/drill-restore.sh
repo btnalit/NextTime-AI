@@ -12,15 +12,27 @@
 # (table count > 0 — proof the dump was not empty/corrupt and pg_restore actually populated
 # something, not just that the command exited 0), then drops the temp database.
 #
+# legacy 1070: the files archive is drilled too, in the same restore.sh run (`--files`, which only
+# ever extracts into a staging directory, $NEXTTIME_DATA/restore/<ts>/). The archive taken with the
+# dump (files-<ts>.tgz, same <ts> as nexttime-<ts>.dump; else the newest) is compared with what came
+# back: every top-level directory it holds is there, and a sample of its regular files (--sample,
+# default 12, spread over the whole archive) is byte-identical (sha256 against the archive itself)
+# with its mode kept. The staging copy holds key material (llm-proxy keys, caddy's CA key, gate
+# stores' ciphertext), so it is removed at the end, failure included, unless --keep. It needs free
+# space for one unpacked archive; --no-files skips this part.
+#
 # Usage:
-#   sh scripts/drill-restore.sh [--db <dump-file>] [--keep]
+#   sh scripts/drill-restore.sh [--db <dump-file>] [--keep] [--no-files] [--sample <n>]
 #   ssh <TARGET_HOST> 'cd <CODE_DIR> && sh scripts/drill-restore.sh' </dev/null
 #
 #   --db <dump-file>   restore this specific dump instead of the newest one under
 #                       ${NEXTTIME_DATA}/backups/db/. Same shape scripts/restore.sh itself expects
 #                       (a nexttime-<ts>.dump produced by deploy/backup/backup.sh's pg_dump -Fc).
 #   --keep              skip dropping the temp database afterward — leaves it for manual
-#                       inspection (`docker compose exec -T postgres psql -U nexttime -d <name>`).
+#                       inspection (`docker compose exec -T postgres psql -U nexttime -d <name>`),
+#                       and the staged files too (key material: remove them when done).
+#   --no-files          drill the database only (e.g. too little free space to unpack the archive).
+#   --sample <n>        how many archived files to compare byte for byte (default 12).
 #
 # Without --db: looks for the newest ${NEXTTIME_DATA}/backups/db/nexttime-<ts>.dump (filenames are
 # UTC-timestamped so lexical sort == chronological order, same convention backup.sh's own retention
@@ -37,6 +49,10 @@ set -u
 
 DB_DUMP=""
 KEEP=0
+FILES=1
+SAMPLE=12
+FILES_TGZ=""
+STAGE_DIR=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --db)
@@ -46,6 +62,20 @@ while [ $# -gt 0 ]; do
     --keep)
       KEEP=1
       shift
+      ;;
+    --no-files)
+      FILES=0
+      shift
+      ;;
+    --sample)
+      SAMPLE="${2:-}"
+      shift 2
+      case "$SAMPLE" in
+        '' | *[!0-9]* | 0)
+          echo "drill-restore: --sample takes a positive number" >&2
+          exit 1
+          ;;
+      esac
       ;;
     *)
       echo "drill-restore: unknown argument: $1" >&2
@@ -89,12 +119,32 @@ fail() {
   exit 1
 }
 
-RESTORE_LOG=$(mktemp /tmp/nt-drill-restore-log.XXXXXX) || {
+WORK=$(mktemp -d /tmp/nt-drill-restore.XXXXXX) || {
   echo "drill-restore: mktemp failed" >&2
   exit 1
 }
+RESTORE_LOG="$WORK/restore.log"
+# The staged files are key material: removed on every exit, failure included, unless --keep. Only
+# a directory restore.sh itself reported, of its own shape $NEXTTIME_DATA/restore/<UTC ts>, is ever
+# removed.
+remove_stage() {
+  [ -n "$STAGE_DIR" ] || return 0
+  if [ "$KEEP" -eq 1 ]; then
+    echo "cleanup: --keep set, staged files left at $STAGE_DIR — key material, remove it when done: rm -rf '$STAGE_DIR'"
+    return 0
+  fi
+  case "$STAGE_DIR" in
+    "$NEXTTIME_DATA"/restore/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
+    *)
+      echo "drill-restore: not removing unexpected staging path $STAGE_DIR" >&2
+      return 1
+      ;;
+  esac
+  rm -rf "$STAGE_DIR" && STAGE_DIR=""
+}
 cleanup_tmp() {
-  rm -f "$RESTORE_LOG"
+  rm -rf "$WORK"
+  remove_stage || true
 }
 trap cleanup_tmp EXIT INT TERM
 
@@ -184,9 +234,33 @@ drop_failed_target() {
   fi
 }
 
+# Resolves $FILES_TGZ: the archive taken with the dump (same <ts>), else the newest one.
+resolve_files_step() {
+  [ "$FILES" -eq 1 ] || return 0
+  FILES_DIR="${NEXTTIME_DATA}/backups/files"
+  dump_ts=$(basename "$DB_DUMP" | sed -n 's/^nexttime-\([0-9][0-9]*T[0-9][0-9]*Z\)\.dump$/\1/p')
+  if [ -n "$dump_ts" ] && [ -s "$FILES_DIR/files-$dump_ts.tgz" ]; then
+    FILES_TGZ="$FILES_DIR/files-$dump_ts.tgz"
+    pass "resolve-files" "using the archive taken with the dump: $FILES_TGZ"
+    return
+  fi
+  for f in "$FILES_DIR"/files-[0-9]*.tgz; do
+    [ -e "$f" ] && FILES_TGZ="$f"
+  done
+  if [ -z "$FILES_TGZ" ]; then
+    fail "resolve-files" "no files-<ts>.tgz under $FILES_DIR (every backup writes one next to its dump; --no-files drills the database only)"
+  fi
+  pass "resolve-files" "no archive with the dump's timestamp, using the newest: $FILES_TGZ"
+}
+
 restore_step() {
-  sh scripts/restore.sh --db "$DB_DUMP" </dev/null >"$RESTORE_LOG" 2>&1
+  if [ -n "$FILES_TGZ" ]; then
+    sh scripts/restore.sh --db "$DB_DUMP" --files "$FILES_TGZ" </dev/null >"$RESTORE_LOG" 2>&1
+  else
+    sh scripts/restore.sh --db "$DB_DUMP" </dev/null >"$RESTORE_LOG" 2>&1
+  fi
   restore_rc=$?
+  STAGE_DIR=$(sed -n 's/^restore: files staged at \(.*\) — review .*/\1/p' "$RESTORE_LOG" | tail -1)
   if [ "$restore_rc" -ne 0 ]; then
     drop_failed_target
     fail "restore" "scripts/restore.sh exited $restore_rc: $(tail -30 "$RESTORE_LOG")"
@@ -208,6 +282,58 @@ restore_step() {
     fail "restore-table-count" "$TARGET_DB has $TABLE_COUNT table(s) in schema public — expected > 0 (empty/corrupt restore)"
   fi
   pass "restore-table-count" "$TARGET_DB has $TABLE_COUNT table(s) in schema public"
+}
+
+# legacy 1070: what restore.sh staged matches the archive. Regular files only (directories,
+# links and the like carry no bytes to compare); names tar prints with escapes (non-ASCII, control
+# characters) are left out of the sample, since the listing does not give their real spelling.
+# Three passes over the archive in all, whatever its size: restore.sh's own extraction, one listing
+# and one sha256 pass over the sampled members (GNU tar's --to-command, nothing written to disk).
+files_step() {
+  [ -n "$FILES_TGZ" ] || return 0
+  if [ -z "$STAGE_DIR" ] || [ ! -d "$STAGE_DIR" ]; then
+    fail "files-staged" "restore.sh did not report a staging directory: $(tail -15 "$RESTORE_LOG")"
+  fi
+  pass "files-staged" "restore.sh staged $FILES_TGZ at $STAGE_DIR"
+
+  # perm owner size date time name: the name is everything from the sixth field on.
+  tar -tvzf "$FILES_TGZ" >"$WORK/listing" || fail "files-dirs" "could not list $FILES_TGZ"
+  awk '{ name = $0; for (i = 1; i <= 5; i++) sub(/^[^ ]+ +/, "", name); sub(/\/.*/, "", name); print name }' \
+    "$WORK/listing" | sort -u >"$WORK/dirs"
+  missing_dirs=""
+  while read -r d; do
+    [ -d "$STAGE_DIR/$d" ] || missing_dirs="$missing_dirs $d"
+  done <"$WORK/dirs"
+  [ -z "$missing_dirs" ] || fail "files-dirs" "in the archive but not staged:$missing_dirs"
+  pass "files-dirs" "every top-level directory came back: $(tr '\n' ' ' <"$WORK/dirs")"
+
+  awk '/^-/ { name = $0; for (i = 1; i <= 5; i++) sub(/^[^ ]+ +/, "", name); print $1 "\t" name }' \
+    "$WORK/listing" | grep -v '\\' >"$WORK/files"
+  total=$(grep -c . "$WORK/files")
+  [ "$total" -gt 0 ] || fail "files-sample" "$FILES_TGZ holds no regular file to compare"
+  step=$(((total + SAMPLE - 1) / SAMPLE))
+  awk -v step="$step" '(NR - 1) % step == 0' "$WORK/files" >"$WORK/sample"
+  cut -f2- "$WORK/sample" >"$WORK/names"
+  # shellcheck disable=SC2016 # $TAR_FILENAME is for the shell tar starts, not this one
+  if ! tar -xzf "$FILES_TGZ" -T "$WORK/names" \
+    --to-command='printf "%s\t" "$TAR_FILENAME"; sha256sum' >"$WORK/sums"; then
+    fail "files-sample" "could not read the sampled files back out of $FILES_TGZ"
+  fi
+
+  checked=0
+  tab=$(printf '\t')
+  while IFS="$tab" read -r perm name; do
+    staged="$STAGE_DIR/$name"
+    [ -f "$staged" ] || fail "files-sample" "$name is in the archive but was not staged"
+    staged_perm=$(stat -c %A "$staged")
+    [ "$staged_perm" = "$perm" ] || fail "files-sample" "$name came back $staged_perm, archived $perm"
+    want=$(awk -F "$tab" -v n="$name" '$1 == n { h = $2 } END { sub(/ .*/, "", h); print h }' "$WORK/sums")
+    got=$(sha256sum <"$staged" | cut -d' ' -f1)
+    [ -n "$want" ] || fail "files-sample" "$name: no checksum from the archive"
+    [ "$want" = "$got" ] || fail "files-sample" "$name differs from the archive (sha256 $got, archived $want)"
+    checked=$((checked + 1))
+  done <"$WORK/sample"
+  pass "files-sample" "$checked of $total archived files byte-identical with their modes kept"
 }
 
 drop_step() {
@@ -239,8 +365,12 @@ drop_step() {
 
 preflight_step
 resolve_dump_step
+resolve_files_step
 restore_step
+files_step
 drop_step
+remove_stage || fail "files-cleanup" "could not remove $STAGE_DIR — key material, remove it by hand"
+[ "$KEEP" -eq 1 ] || [ -z "$FILES_TGZ" ] || pass "files-cleanup" "staged files removed"
 
 echo "DRILL-RESTORE OK"
 exit 0

@@ -104,13 +104,20 @@ export async function main(): Promise<void> {
   // agent-host's — internal-auth.ts's own doc comment).
   const internalToken = loadInternalToken();
   const agentHostToken = loadAgentHostToken();
-  const docker = createDockerClient({ connection: config.dockerConnection });
+  const docker = createDockerClient({
+    connection: config.dockerConnection,
+    containerLog: config.containerLog,
+  });
   // v0.16.2 (fix/supervisor-images-proxy): a second, read-only client for GET /images
   // (listImages/inspectImage) and the runtime contract check before every spawn
   // (runtime-contract.ts) — see `config.ts`'s `dockerImagesConnection` doc comment for why
   // this is a genuinely different Docker Engine API target, not just a second handle onto the
   // same one.
-  const imagesDocker = createDockerClient({ connection: config.dockerImagesConnection });
+  // Never creates a container; the caps are passed only because every client takes them.
+  const imagesDocker = createDockerClient({
+    connection: config.dockerImagesConnection,
+    containerLog: config.containerLog,
+  });
   const egressMap = createEgressMapStore(config.egressSourceMapFile);
   // Agent containers' Handles (handle-bindings.ts): loaded from the file, which outlives a restart
   // of this process, then pruned to the containers still running below.

@@ -21,8 +21,8 @@
 #   DATA_DIR=/data         — bind mount of ${NEXTTIME_DATA} (compose: "${NEXTTIME_DATA}:/data").
 #
 # One backup = one pg_dump custom-format dump of the whole `nexttime` DB, plus one tar.gz of
-# workspaces/ config/ gatekeepers/ caddy/ llm-proxy/ models/ (never secrets/ — it holds
-# credentials, not backup content). caddy/ (lane-7 P2 fix) holds the internal CA's private key
+# BACKUP_SOURCES below — workspaces/ config/ gatekeepers/ gate-host/ caddy/ llm-proxy/ models/
+# (never secrets/ — it holds credentials, not backup content). caddy/ (lane-7 P2 fix) holds the internal CA's private key
 # (deploy/caddy/Dockerfile's persisted /data) — without it, losing the host means every client
 # that trusted the old CA must re-import a freshly-generated one; it is included precisely because
 # it is as security-sensitive as anything else backed up here, not despite that. gatekeepers/ is
@@ -33,7 +33,16 @@
 # credential store's *key* at gatekeepers/<name>/store.key — the ciphertext without that key is
 # safe to archive, but the key itself must never land in an unencrypted backup tarball (lane-7 P2
 # fix), so every `*/store.key` path is excluded from the tar regardless of which directory it is
-# under. Both land under $DATA_DIR/backups/{db,files}/, named with a UTC timestamp so lexical sort
+# under.
+#
+# legacy 1070: gate-host/ (the generic gate host, P-B2a) holds every hosted gate instance's
+# ConnectedAccount store — credentials encrypted at rest — and its idempotency store, under
+# gate-host/<gateId>/. It was missing from this list and from the backup service's mounts for as
+# long as the gate host existed: losing the host meant re-entering every hosted credential and
+# losing the record of which applies a gate had already run. Its store's key is the
+# gate_host_store_key secret (secrets/gate-host-store.key), so the ciphertext is archived here and
+# the key is not, by the same rule as `*/store.key` above: without secrets/, kept apart (docs/
+# runbooks/backup-restore.md), the archived stores cannot be read. Both land under $DATA_DIR/backups/{db,files}/, named with a UTC timestamp so lexical sort
 # == chronological order (used by the retention step below).
 #
 # leftover 58 (S8 W5): llm-proxy/ and models/ were missing from both this tar list AND the
@@ -58,6 +67,10 @@ PGUSER="${PGUSER:-nexttime}"
 PGDATABASE="${PGDATABASE:-nexttime}"
 PG_PASSWORD_FILE="${PG_PASSWORD_FILE:-/run/secrets/pg_password}"
 DATA_DIR="${DATA_DIR:-/data}"
+# The directories under $DATA_DIR the files archive holds. scripts/validate-compose.mjs reads this
+# exact line: every directory here must be mounted read-only into the backup service, and every
+# directory an always-on service writes must be here (or be pgdata/ secrets/ backups/).
+BACKUP_SOURCES="workspaces config gatekeepers gate-host caddy llm-proxy models"
 
 DB_DIR="$DATA_DIR/backups/db"
 FILES_DIR="$DATA_DIR/backups/files"
@@ -133,19 +146,18 @@ run_backup() {
 	dump_size=$(wc -c <"$dump_file" | tr -d ' ')
 	log "ok: $dump_file ($dump_size bytes)"
 
-	# workspaces/ config/ gatekeepers/ caddy/ llm-proxy/ models/ — never secrets/ (credentials, not
-	# backup content). `*/store.key` is excluded regardless of which of these directories it turns
+	# BACKUP_SOURCES — never secrets/ (credentials, not backup content). `*/store.key` is excluded regardless of which of these directories it turns
 	# up under (see this file's own header comment) — a connected_account-mode gate's encrypted
 	# credential store's *key* must never land in an unencrypted backup tarball. llm-proxy/'s own
 	# keys.json is NOT excluded (leftover 58) — see this file's header comment: the tarball itself
 	# must now be handled as key material.
-	log "starting: tar workspaces config gatekeepers caddy llm-proxy models -> $tar_file"
+	log "starting: tar $BACKUP_SOURCES -> $tar_file"
 	tar_sources=""
-	for d in workspaces config gatekeepers caddy llm-proxy models; do
+	for d in $BACKUP_SOURCES; do
 		[ -d "$DATA_DIR/$d" ] && tar_sources="$tar_sources $d"
 	done
 	if [ -z "$tar_sources" ]; then
-		log "ERROR: none of workspaces/ config/ gatekeepers/ caddy/ llm-proxy/ models/ exist under $DATA_DIR"
+		log "ERROR: none of $BACKUP_SOURCES exist under $DATA_DIR"
 		return 1
 	fi
 	# shellcheck disable=SC2086
