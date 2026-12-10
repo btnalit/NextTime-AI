@@ -647,17 +647,12 @@ describe('createHost — translated pi events reach the kernel with correlation 
       principalId: cmd.principalId,
     });
 
-    // Another error (an upstream 500) is not a refusal either.
+    // The next Turn starts clear: a call that answered reports nothing.
     const next = startTurnCommand({ principalId: cmd.principalId, workspaceId: cmd.workspaceId });
     await startTurnAndAccept(host, containerIo, next);
     attachment?.emitLine({
       type: 'message_end',
-      message: {
-        role: 'assistant',
-        content: [],
-        stopReason: 'error',
-        errorMessage: '500: {"error":{"message":"upstream failed"}}',
-      },
+      message: { role: 'assistant', content: [{ type: 'text', text: 'Hi' }], stopReason: 'stop' },
     });
     attachment?.emitLine({ type: 'agent_settled' });
     expect(kernelLink.runtimeEvents.at(-1)).toEqual({
@@ -668,6 +663,51 @@ describe('createHost — translated pi events reach the kernel with correlation 
       turnId: next.turnId,
       principalId: next.principalId,
     });
+  });
+
+  it('legacy 1066: a Turn whose last model call ended in another error reports which kind, logged by its code only', async () => {
+    const lines: string[] = [];
+    const { host, containerIo, kernelLink } = setUp({ log: (line) => lines.push(line) });
+    const cases = [
+      ['403: {"code":"model_not_allowed","message":"model not allowed"}', 'refused'],
+      ['429 status code (no body)', 'rate_limited'],
+      ['500: {"error":{"message":"upstream failed"}}', 'upstream_error'],
+      ['Connection error.', 'upstream_error'],
+    ] as const;
+    // One principal, one resident container: each case is that container's next Turn.
+    const first = startTurnCommand();
+    const principal = { principalId: first.principalId, workspaceId: first.workspaceId };
+    for (const [index, [errorMessage, expected]] of cases.entries()) {
+      const cmd = index === 0 ? first : startTurnCommand(principal);
+      const attachment = await startTurnAndAccept(host, containerIo, cmd);
+      attachment?.emitLine({
+        type: 'message_end',
+        message: { role: 'assistant', content: [], stopReason: 'error', errorMessage },
+      });
+      attachment?.emitLine({ type: 'agent_settled' });
+      expect(kernelLink.runtimeEvents.at(-1), errorMessage).toEqual({
+        type: 'turnEnded',
+        status: 'completed',
+        modelRefusal: expected,
+        workspaceId: cmd.workspaceId,
+        chatId: cmd.chatId,
+        turnId: cmd.turnId,
+        principalId: cmd.principalId,
+      });
+    }
+    const logged = lines.join('\n');
+    for (const value of ['refused', 'rate_limited', 'upstream_error']) {
+      expect(logged).toContain(`"modelRefusal":"${value}"`);
+    }
+    // pi's error text never reaches the log.
+    for (const text of [
+      'model not allowed',
+      'status code',
+      'upstream failed',
+      'Connection error',
+    ]) {
+      expect(logged).not.toContain(text);
+    }
   });
 
   it('legacy 168: a stopped Turn still reports the refusal; the kernel decides that the stop comes first', async () => {

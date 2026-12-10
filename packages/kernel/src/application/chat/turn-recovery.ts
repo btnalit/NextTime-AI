@@ -1,6 +1,7 @@
 import {
   type EvaluationStartRefusal,
   type LlmRefusalScope,
+  type ModelCallFailure,
   type SystemMessageContent,
   TURN_TRANSITIONS,
   type TurnModelRefusal,
@@ -71,6 +72,20 @@ import { insertChatMessage } from './service.js';
  * intent and a budget refusal (above) come first: a stopped Turn says nothing more, and a Turn the
  * budget refused says that.
  *
+ * A Turn whose last model call ended in any other error (legacy 1066): refused for another reason
+ * (a model the agent may not use, a request llm-proxy would not take), rate-limited, or with no
+ * answer from the model at all (a 5xx, a dropped connection). It too used to end `completed` with
+ * nothing in it. agent-host says which of those kinds (`turnEnded.modelRefusal`, a closed set,
+ * never pi's text or the provider's body), and `endTurn` ends it the same way — `failed`,
+ * `metadata.modelRefusal` — and writes a `system.model_call_failed` message naming the kind.
+ * The same precedence holds: a budget refusal is answered 402 and so also reaches agent-host as a
+ * refused call, but llm-proxy's own record of it wins and the Chat is told which budget.
+ *
+ * Where `metadata.modelRefusal` comes from (legacy 901): pi's record of the call, made in the agent
+ * container and read by agent-host from pi's error text — not checked against llm-proxy's records
+ * of its own refusals (only the budget refusal above is). Read it as what the agent saw, not as a verified
+ * fact about the platform: a container that misreports it can only end its own Turn failed.
+ *
  * Push after commit: `endTurn` only writes; the caller pushes the returned `EndedTurn` with
  * `publishTurnEnded` once its transaction has committed (the event sink after `withWorkspace`, a
  * capability handler from `afterCommit`). A push from inside the transaction told a connected client
@@ -93,8 +108,8 @@ export interface EndedTurn {
   readonly status: TurnEndStatus;
   readonly chatId: string | null;
   /** The system message written into the Chat with the end, to push with it: why the Turn has no
-   *  reply — `system.model_refused` (legacy 589), `system.turn_not_started` (legacy 515) or
-   *  `system.agent_reconnecting` (legacy 168). */
+   *  reply — `system.model_refused` (legacy 589), `system.turn_not_started` (legacy 515),
+   *  `system.agent_reconnecting` (legacy 168) or `system.model_call_failed` (legacy 1066). */
   readonly systemMessage?: {
     readonly id: string;
     readonly createdAt: Date;
@@ -102,7 +117,8 @@ export interface EndedTurn {
     readonly content:
       | SystemModelRefusedMessage
       | SystemTurnNotStartedMessage
-      | SystemAgentReconnectingMessage;
+      | SystemAgentReconnectingMessage
+      | SystemModelCallFailedMessage;
   };
 }
 
@@ -115,12 +131,18 @@ type SystemAgentReconnectingMessage = Extract<
   SystemMessageContent,
   { kind: 'system.agent_reconnecting' }
 >;
+type SystemModelCallFailedMessage = Extract<
+  SystemMessageContent,
+  { kind: 'system.model_call_failed' }
+>;
 
 /** Why a Turn ended, as its runtime said (`turnEnded`): what `endTurn` records beyond the status. */
 export interface TurnEndReason {
   /** Legacy 515: the evaluation seal kept the Turn from starting. Read on a `failed` end only. */
   readonly notStarted?: EvaluationStartRefusal;
-  /** Legacy 168: the Turn's last model call was refused. Read on a `completed` or `failed` end. */
+  /** Legacy 168 / 1066: the Turn's last model call was refused or ended in another error, as pi in
+   *  the agent container recorded it (module doc comment: not checked against llm-proxy). Read on a
+   *  `completed` or `failed` end. */
   readonly modelRefusal?: TurnModelRefusal;
 }
 
@@ -173,6 +195,26 @@ export function agentReconnectingContent(turnId: string): SystemAgentReconnectin
   };
 }
 
+/** The fallback text of `system.model_call_failed`, per kind (legacy 1066). */
+const MODEL_CALL_FAILED_TEXT: Readonly<Record<ModelCallFailure, string>> = {
+  refused:
+    'The agent could not finish this message: its model call was refused. Sending it again will likely be refused too; an administrator can check which models the agent may use and the workspace’s model budgets.',
+  rate_limited:
+    'The agent could not finish this message: the model service is limiting how often it can be called. Send the message again in a little while.',
+  upstream_error:
+    'The agent could not finish this message: its model call failed before the model answered. Send the message again; if it keeps failing, an administrator can check the platform’s model service.',
+};
+
+/** The `system.model_call_failed` content for a Turn whose last model call ended in an error other
+ *  than an unbound address (legacy 1066): which kind, never pi's text or the provider's body. The
+ *  `text` is the fallback a client without the kind's own rendering shows. */
+export function modelCallFailedContent(
+  turnId: string,
+  reason: ModelCallFailure,
+): SystemModelCallFailedMessage {
+  return { kind: 'system.model_call_failed', text: MODEL_CALL_FAILED_TEXT[reason], turnId, reason };
+}
+
 /** The states `TURN_TRANSITIONS` lets a Turn reach `status` from. */
 function sourceStatesFor(status: TurnEndStatus): string[] {
   return TURN_TRANSITIONS.edges.filter((edge) => edge.to === status).map((edge) => edge.from);
@@ -192,9 +234,10 @@ function sourceStatesFor(status: TurnEndStatus): string[] {
  * end is recorded on the Turn (`metadata.notStarted`) and told to its Chat
  * (`system.turn_not_started`).
  *
- * Legacy 168: `reason.modelRefusal` on a `completed` or `failed` end of a Turn nobody asked to
- * stop and the budget did not refuse ends it `failed`, is recorded on the Turn
- * (`metadata.modelRefusal`) and told to its Chat (`system.agent_reconnecting`).
+ * Legacy 168 / 1066: `reason.modelRefusal` on a `completed` or `failed` end of a Turn nobody asked
+ * to stop and the budget did not refuse ends it `failed`, is recorded on the Turn
+ * (`metadata.modelRefusal`) and told to its Chat — `system.agent_reconnecting` for an unbound
+ * address, `system.model_call_failed` naming the kind for any other error.
  */
 export async function endTurn(
   client: PoolClient,
@@ -217,7 +260,7 @@ export async function endTurn(
     status: TurnEndStatus;
     model_refused: boolean;
     not_started: boolean;
-    reconnecting: boolean;
+    model_call_ended_in_error: boolean;
   }>(
     `update activities
      set status = case when $3::text = 'completed' and metadata ? 'stopRequestedAt'
@@ -242,7 +285,7 @@ export async function endTurn(
      where workspace_id = $1 and id = $2 and kind = 'agent_turn' and status = any($4::text[])
      returning chat_id, status, metadata ? 'modelRefused' as model_refused,
                metadata ? 'notStarted' as not_started,
-               metadata ? 'modelRefusal' as reconnecting`,
+               metadata ? 'modelRefusal' as model_call_ended_in_error`,
     [
       workspaceId,
       turnId,
@@ -271,8 +314,10 @@ export async function endTurn(
       ? modelRefusedContent(turnId, refusal)
       : seal !== null && row.not_started
         ? turnNotStartedContent(turnId, seal)
-        : modelRefusal !== null && row.reconnecting
-          ? agentReconnectingContent(turnId)
+        : modelRefusal !== null && row.model_call_ended_in_error
+          ? modelRefusal === 'unbound_source'
+            ? agentReconnectingContent(turnId)
+            : modelCallFailedContent(turnId, modelRefusal)
           : null;
   if (content !== null && row.chat_id !== null) {
     // Like every system message (application/linkage), not one of the Turn's own messages: the

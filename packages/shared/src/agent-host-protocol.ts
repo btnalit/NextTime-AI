@@ -95,12 +95,32 @@ const AgentRuntimeEventMessageSchema = z
   .strict();
 
 /**
- * Legacy 168: why the entry agent's last model call in a Turn was refused, when agent-host could
- * tell from pi's own record of it — a closed set, never the provider's error text. Only
- * `unbound_source` today: llm-proxy refused it because no Handle is bound to the container's
- * address (`UNBOUND_SOURCE_CODE`, handle-binding.ts) while the platform reconnects the agent.
+ * Legacy 1066 (#1740 R3): how the entry agent's last model call in a Turn ended when it ended in an
+ * error, other than llm-proxy's `unbound_source` (`TURN_MODEL_REFUSAL_VALUES`):
+ *   - `refused`: answered with a 4xx other than 429 — llm-proxy refused the request (the model is
+ *     not allowed, the workspace budget is spent, the body is too large or malformed) or the
+ *     provider did;
+ *   - `rate_limited`: answered 429;
+ *   - `upstream_error`: anything else — a 5xx from llm-proxy or the provider, a connection that
+ *     failed or was lost, or the provider ending the answer with an error of its own.
+ * The kernel tells the chat with one message for all three (`system.model_call_failed`).
  */
-export const TURN_MODEL_REFUSAL_VALUES = ['unbound_source'] as const;
+export const MODEL_CALL_FAILURE_VALUES = ['refused', 'rate_limited', 'upstream_error'] as const;
+export type ModelCallFailure = (typeof MODEL_CALL_FAILURE_VALUES)[number];
+
+/**
+ * Legacy 168, widened by legacy 1066: why the entry agent's last model call in a Turn did not
+ * answer, when agent-host could tell from pi's own record of it — a closed set, never the
+ * provider's error text. `unbound_source`: llm-proxy refused it because no Handle is bound to the
+ * container's address (`UNBOUND_SOURCE_CODE`, handle-binding.ts) while the platform reconnects the
+ * agent; the rest are `MODEL_CALL_FAILURE_VALUES`. The name predates the widening: `upstream_error`
+ * is not a refusal.
+ *
+ * Legacy 901: what the agent's own runtime recorded about its call, as agent-host read it from
+ * pi's error text in the container — not checked against llm-proxy's records of the call (its
+ * usage rows, its refusals), which stay the authority on what llm-proxy did.
+ */
+export const TURN_MODEL_REFUSAL_VALUES = ['unbound_source', ...MODEL_CALL_FAILURE_VALUES] as const;
 export const TurnModelRefusalSchema = z.enum(TURN_MODEL_REFUSAL_VALUES);
 export type TurnModelRefusal = z.infer<typeof TurnModelRefusalSchema>;
 
@@ -108,8 +128,8 @@ const AgentRuntimeEventTurnEndedSchema = z
   .object({
     type: z.literal('turnEnded'),
     status: z.enum(['completed', 'interrupted', 'failed']),
-    // Legacy 168: set when the Turn's last model call was refused (`TurnModelRefusal`) — the
-    // kernel then ends a `completed` Turn as `failed` and tells its chat. Optional and additive:
+    // Legacy 168 / 1066: set when the Turn's last model call did not answer (`TurnModelRefusal`) —
+    // the kernel then ends a `completed` Turn as `failed` and tells its chat. Optional and additive:
     // an older agent-host never sends it. A value this side does not know reads as absent rather
     // than refusing the frame (`.catch`): the frame carries the Turn's end, which must not be lost
     // to a newer agent-host's new refusal.

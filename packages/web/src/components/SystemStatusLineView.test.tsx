@@ -110,6 +110,40 @@ describe('SystemStatusLineView', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('legacy 1066: a Turn whose model call ended in another error names the kind — red for a refusal, amber for a limit or a failed call — says what to do, and opens nothing', () => {
+    const onOpen = vi.fn();
+    const cases = [
+      ['refused', '模型调用被拒绝', 'text-danger', '再发一次多半还会被拒绝'],
+      ['rate_limited', '模型服务在限流', 'text-warn', '请过一会儿再发一次。'],
+      ['upstream_error', '模型调用失败', 'text-warn', '请再发一次'],
+    ] as const;
+    for (const [reason, label, tone, text] of cases) {
+      const { unmount } = render(
+        <SystemStatusLineView
+          line={{
+            variant: 'model_call_failed',
+            text: 'The agent could not finish this message',
+            turnId: 'turn-1',
+            reason,
+          }}
+          onOpen={onOpen}
+        />,
+      );
+      const row = screen.getByTestId('system-status-line');
+      expect(row.getAttribute('data-variant')).toBe('model_call_failed');
+      expect(row.getAttribute('data-reason')).toBe(reason);
+      const failure = screen.getByTestId('system-status-failure');
+      expect(failure.textContent).toBe(label);
+      expect(failure.className).toContain(tone);
+      expect(row.textContent).toContain(text);
+      // The reader's language, not the kernel's English fallback.
+      expect(row.textContent).not.toContain('could not finish');
+      expect(document.querySelector('.chip')).toBeNull();
+      expect(screen.queryByRole('button')).toBeNull();
+      unmount();
+    }
+  });
+
   it('renders status badge and text for an action_update line', () => {
     render(
       <SystemStatusLineView

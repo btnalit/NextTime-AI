@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { KernelToAgentHostFrame, LlmUsageRefusalScope } from '@nexttime/shared';
+import {
+  type KernelToAgentHostFrame,
+  type LlmUsageRefusalScope,
+  MODEL_CALL_FAILURE_VALUES,
+} from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
@@ -1102,6 +1106,108 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((await systemMessages(sealed.chatId)).map((message) => message.kind)).toEqual([
         'system.turn_not_started',
       ]);
+    });
+
+    // ---------------------------------------------------------------------------------------------
+    // Legacy 1066: the Turn's last model call ended in another error — refused, rate-limited, or
+    // with no answer from the model at all (agent-host's `turnEnded.modelRefusal`, the closed set
+    // beyond `unbound_source`). Before, such a Turn ended `completed` with nothing in it.
+    // ---------------------------------------------------------------------------------------------
+
+    const MODEL_CALL_FAILED_TEXT = {
+      refused:
+        'The agent could not finish this message: its model call was refused. Sending it again will likely be refused too; an administrator can check which models the agent may use and the workspace’s model budgets.',
+      rate_limited:
+        'The agent could not finish this message: the model service is limiting how often it can be called. Send the message again in a little while.',
+      upstream_error:
+        'The agent could not finish this message: its model call failed before the model answered. Send the message again; if it keeps failing, an administrator can check the platform’s model service.',
+    } as const;
+
+    it('legacy 1066: a completed or failed Turn whose last model call ended in another error ends failed with that kind on it and one system.model_call_failed message, pushed before the end; a replayed end writes no second one', async () => {
+      for (const reason of MODEL_CALL_FAILURE_VALUES) {
+        for (const reported of ['completed', 'failed'] as const) {
+          const { chatId, turnId } = await startTurn();
+          const pushes: ChatPushEvent[] = [];
+          const unsubscribe = subscribeToChatPushEvents(chatId, (event) => pushes.push(event));
+          try {
+            await sink.handle({ ...turnEnded(chatId, turnId, reported), modelRefusal: reason });
+            await vi.waitFor(() =>
+              expect(pushes.map((event) => event.type)).toContain('chat.metadata'),
+            );
+          } finally {
+            unsubscribe();
+          }
+
+          const row = await turnRow(turnId);
+          expect(row?.status).toBe('failed');
+          expect(row?.metadata.modelRefusal).toBe(reason);
+          expect(await turnCompletedStatuses(turnId)).toEqual(['failed']);
+          const text = MODEL_CALL_FAILED_TEXT[reason];
+          const content = { kind: 'system.model_call_failed', text, turnId, reason };
+          expect(await systemMessages(chatId)).toEqual([
+            expect.objectContaining({ kind: 'system.model_call_failed', text, content }),
+          ]);
+          expect(pushes.filter((event) => event.type !== 'chat.stream')).toEqual([
+            {
+              type: 'chat.message',
+              chatId,
+              message: expect.objectContaining({
+                role: 'system',
+                kind: 'system.model_call_failed',
+                text,
+                content,
+              }),
+            },
+            { type: 'chat.metadata', chatId, metadata: { turnId, turnStatus: 'failed' } },
+          ]);
+
+          await sink.handle({ ...turnEnded(chatId, turnId, reported), modelRefusal: reason });
+          expect(await systemMessages(chatId)).toHaveLength(1);
+          expect(await turnCompletedStatuses(turnId)).toEqual(['failed']);
+        }
+      }
+    });
+
+    it('legacy 1066: Stop and a budget refusal still come first, and an interrupted end says nothing of the error', async () => {
+      setAgentRuntimeForHandlers({ startTurn: async () => {}, stopTurn: async () => true });
+      const stopped = await startTurn();
+      await dispatchCapability({ pool }, human(), 'stop_agent', { chatId: stopped.chatId });
+      await sink.handle({
+        ...turnEnded(stopped.chatId, stopped.turnId, 'completed'),
+        modelRefusal: 'upstream_error',
+      });
+      expect((await turnRow(stopped.turnId))?.status).toBe('interrupted');
+      expect((await turnRow(stopped.turnId))?.metadata).not.toHaveProperty('modelRefusal');
+      expect(await systemMessages(stopped.chatId)).toEqual([]);
+
+      // llm-proxy answers a spent budget 402, which pi reports as a refused call: the budget's own
+      // record says which budget and when it resets, so the Chat is told that and nothing else.
+      const budget = await startTurn();
+      const entry = await meteredSession('entry');
+      await meter(entry, budget.turnId, 'workspace_daily_cost');
+      await sink.handle({
+        ...turnEnded(budget.chatId, budget.turnId, 'completed'),
+        modelRefusal: 'refused',
+      });
+      const row = await turnRow(budget.turnId);
+      expect(row?.status).toBe('failed');
+      expect(row?.metadata.modelRefused).toEqual({
+        scope: 'workspace_daily_cost',
+        refusedCalls: 1,
+      });
+      expect(row?.metadata).not.toHaveProperty('modelRefusal');
+      expect((await systemMessages(budget.chatId)).map((message) => message.kind)).toEqual([
+        'system.model_refused',
+      ]);
+
+      const interrupted = await startTurn();
+      await sink.handle({
+        ...turnEnded(interrupted.chatId, interrupted.turnId, 'interrupted'),
+        modelRefusal: 'rate_limited',
+      });
+      expect((await turnRow(interrupted.turnId))?.status).toBe('interrupted');
+      expect((await turnRow(interrupted.turnId))?.metadata).not.toHaveProperty('modelRefusal');
+      expect(await systemMessages(interrupted.chatId)).toEqual([]);
     });
   },
 );

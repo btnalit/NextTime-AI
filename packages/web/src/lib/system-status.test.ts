@@ -6,6 +6,7 @@ import {
   type ModelRefusedStatusLine,
   goalRunIdsIn,
   latestGoalStatuses,
+  modelCallFailedReading,
   modelRefusedText,
   systemStatusLineFromMessage,
   turnNotStartedText,
@@ -294,6 +295,85 @@ describe('system.agent_reconnecting (legacy 168)', () => {
     expect(
       systemStatusLineFromMessage(chatMessage({ kind: 'system.agent_reconnecting', text: 'x' })),
     ).toBeUndefined();
+  });
+});
+
+describe('system.model_call_failed (legacy 1066)', () => {
+  const zh: Translate = (text) => text;
+  const en: Translate = (_zh, text) => text;
+  const KERNEL_TEXT = 'The agent could not finish this message: its model call was refused.';
+
+  it('parses the Turn and the kind; a kind this console does not know is kept as null; without the Turn it is nothing', () => {
+    for (const reason of ['refused', 'rate_limited', 'upstream_error'] as const) {
+      expect(
+        systemStatusLineFromMessage(
+          chatMessage({
+            kind: 'system.model_call_failed',
+            text: KERNEL_TEXT,
+            turnId: 'turn-1',
+            reason,
+          }),
+        ),
+      ).toEqual({ variant: 'model_call_failed', text: KERNEL_TEXT, turnId: 'turn-1', reason });
+    }
+    expect(
+      systemStatusLineFromMessage(
+        chatMessage(
+          { kind: 'system.model_call_failed', turnId: 'turn-1', reason: 'out_of_coffee' },
+          'kept',
+        ),
+      ),
+    ).toEqual({ variant: 'model_call_failed', text: 'kept', turnId: 'turn-1', reason: null });
+    expect(
+      systemStatusLineFromMessage(
+        chatMessage({ kind: 'system.model_call_failed', text: 'x', reason: 'refused' }),
+      ),
+    ).toBeUndefined();
+  });
+
+  it('says what happened and what to do, in the reader’s language: a refusal is someone’s to fix, a limit or a failed call is to send again', () => {
+    const line = (reason: 'refused' | 'rate_limited' | 'upstream_error' | null) => ({
+      variant: 'model_call_failed' as const,
+      text: KERNEL_TEXT,
+      turnId: 'turn-1',
+      reason,
+    });
+    expect(modelCallFailedReading(line('refused'), zh)).toEqual({
+      label: '模型调用被拒绝',
+      tone: 'danger',
+      text: '这条消息没有处理完：智能体的模型调用被拒绝了，再发一次多半还会被拒绝。管理员可以检查智能体能用哪些模型，以及工作区的模型预算。',
+    });
+    expect(modelCallFailedReading(line('refused'), en)).toEqual({
+      label: 'Model call refused',
+      tone: 'danger',
+      text: 'This message was not finished: the agent’s model call was refused, and sending it again will likely be refused too. An administrator can check which models the agent may use and the workspace’s model budgets.',
+    });
+    expect(modelCallFailedReading(line('rate_limited'), zh)).toEqual({
+      label: '模型服务在限流',
+      tone: 'warn',
+      text: '这条消息没有处理完：模型服务限制了调用的频率。请过一会儿再发一次。',
+    });
+    expect(modelCallFailedReading(line('rate_limited'), en)).toEqual({
+      label: 'Model service is rate-limiting',
+      tone: 'warn',
+      text: 'This message was not finished: the model service is limiting how often it can be called. Send it again in a little while.',
+    });
+    expect(modelCallFailedReading(line('upstream_error'), zh)).toEqual({
+      label: '模型调用失败',
+      tone: 'warn',
+      text: '这条消息没有处理完：模型还没回答，调用就失败了。请再发一次；一直失败的话，请管理员检查平台的模型服务。',
+    });
+    expect(modelCallFailedReading(line('upstream_error'), en)).toEqual({
+      label: 'Model call failed',
+      tone: 'warn',
+      text: 'This message was not finished: the model call failed before the model answered. Send it again; if it keeps failing, an administrator can check the platform’s model service.',
+    });
+    // A kind this console does not know: the kernel's own text, under the plainest label.
+    expect(modelCallFailedReading(line(null), zh)).toEqual({
+      label: '模型调用失败',
+      tone: 'warn',
+      text: KERNEL_TEXT,
+    });
   });
 });
 

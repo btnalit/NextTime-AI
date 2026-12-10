@@ -5,6 +5,7 @@ import { useT } from '../lib/i18n.js';
 import { taskFailureReasonText } from '../lib/labels.js';
 import {
   type SystemStatusLineData,
+  modelCallFailedReading,
   modelRefusedText,
   turnNotStartedText,
 } from '../lib/system-status.js';
@@ -31,6 +32,7 @@ const OPEN_TITLE = {
   model_refused: ['', ''],
   turn_not_started: ['', ''],
   agent_reconnecting: ['', ''],
+  model_call_failed: ['', ''],
 } as const;
 
 /** components/SystemStatusLineView: the compact inline notice for `system.action_update`/
@@ -98,6 +100,27 @@ export function SystemStatusLineView({
             'This message was not finished. Send it again in a moment.',
           )}
         </span>
+      </div>
+    );
+  }
+  // Legacy 1066: the same shape — red for a refusal someone must fix, amber for a limit or a call
+  // that failed before the model answered (`modelCallFailedReading`).
+  if (line.variant === 'model_call_failed') {
+    const reading = modelCallFailedReading(line, t);
+    return (
+      <div
+        className="system-status-line"
+        data-testid="system-status-line"
+        data-variant={line.variant}
+        data-reason={line.reason ?? undefined}
+      >
+        <span
+          className={`system-status-failure ${reading.tone === 'danger' ? 'text-danger' : 'text-warn'}`}
+          data-testid="system-status-failure"
+        >
+          {reading.label}
+        </span>
+        <span className="system-status-text">{reading.text}</span>
       </div>
     );
   }

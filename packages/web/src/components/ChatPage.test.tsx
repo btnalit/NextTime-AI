@@ -1980,6 +1980,31 @@ describe('ChatPage in an admin agent chat (S11 AA4c-3, UX P2-1 on #943)', () => 
     expect(line.textContent).toContain('请稍后再发一次');
   });
 
+  it('legacy 1066: a Turn whose last model call was rate-limited shows a line naming that and saying to send it again later', async () => {
+    const fake = fakeClient({});
+    renderChat(fake.client, scriptedHttp({}));
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => fake.caughtUp());
+    act(() => {
+      fake.deliver(persisted(1, 'user', '查一下库存'));
+      fake.deliver({
+        ...persisted(2, 'user', ''),
+        role: 'system',
+        kind: 'system.model_call_failed',
+        content: {
+          kind: 'system.model_call_failed',
+          text: 'The agent could not finish this message: the model service is limiting how often it can be called. Send the message again in a little while.',
+          turnId: 'turn-1',
+          reason: 'rate_limited',
+        },
+      });
+    });
+    const line = await screen.findByTestId('system-status-line');
+    expect(line.getAttribute('data-variant')).toBe('model_call_failed');
+    expect(line.textContent).toContain('模型服务在限流');
+    expect(line.textContent).toContain('请过一会儿再发一次');
+  });
+
   it('S11 AA4e: says above the composer when no target is chosen yet, and links to choosing them', async () => {
     const trialStatus = (targets: readonly unknown[]) => ({
       enabled: true,
