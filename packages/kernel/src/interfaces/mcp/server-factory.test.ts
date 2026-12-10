@@ -12,6 +12,7 @@ import {
   platformGateTarget,
 } from '../../adapters/gatekeeper-client/index.js';
 import { DecisionReferenceError, UnknownOperationError } from '../../application/gateway/index.js';
+import { HandleRevoked } from '../../governance/capability/index.js';
 import { ConnectionParamsCarryCredentialsError } from '../../governance/connections/index.js';
 import {
   OperationDefinitionUnreadableError,
@@ -148,6 +149,19 @@ describe('mapCapabilityErrorToToolResult', () => {
       /^operation_definition_unavailable: Operation "list_items" on gatekeeper gk-1: /,
     );
     expect(text).toMatch(/Publish a corrected revision/);
+  });
+
+  it('prefixes a call whose Handle was revoked while it ran with the code /mcp answers a revoked Handle with (#1746 review)', () => {
+    const result = mapCapabilityErrorToToolResult(
+      new HandleRevoked('the Handle this call was made with was revoked while it ran'),
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      {
+        type: 'text',
+        text: 'unauthorized: the Handle this call was made with was revoked while it ran',
+      },
+    ]);
   });
 
   it('prefixes a request_action naming nothing the gate runs with its code (legacy 232)', () => {

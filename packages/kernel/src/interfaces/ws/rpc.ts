@@ -193,6 +193,7 @@ import {
 import {
   GrantNotFoundError,
   HandleIssuanceError,
+  HandleRevoked,
   NotProposerError,
   ReviewedDraftChangedError,
   ReviewedVersionChangedError,
@@ -504,6 +505,10 @@ export function mapDispatchError(err: unknown): { code: number; message: string 
   }
   if (err instanceof ScopeValidationError) {
     return { code: WS_ERROR_CODES.INVALID_PARAMS, message: err.message };
+  }
+  // #1746 review: mirrors HTTP — the caller's Handle revoked while the call ran is a 401.
+  if (err instanceof HandleRevoked) {
+    return { code: WS_ERROR_CODES.UNAUTHORIZED, message: 'unauthorized' };
   }
   // Review fix 2026-09 (code-review finding F10) — WS equivalents of capability-route.ts's own
   // new mappings (see that file's comment on these same two classes).

@@ -233,6 +233,7 @@ import {
 import {
   GrantNotFoundError,
   HandleIssuanceError,
+  HandleRevoked,
   NotProposerError,
   ReviewedDraftChangedError,
   ReviewedVersionChangedError,
@@ -1151,6 +1152,12 @@ export function mapCapabilityError(err: unknown, capability = 'create_connection
   // the caller's own malformed request, not a server fault.
   if (err instanceof ScopeValidationError) {
     return { status: 400, code: 'invalid_scope', message: err.message };
+  }
+  // #1746 review: the Handle this call was made with was revoked while it ran (`request_action`
+  // holds it until it commits, `holdCallerHandle`) — the same generic 401 as a Handle revoked
+  // before the call was authenticated.
+  if (err instanceof HandleRevoked) {
+    return { status: 401, code: 'unauthorized', message: 'unauthorized' };
   }
   // Review fix 2026-09 (code-review finding F10 "unmapped kernel error classes drift between
   // HTTP and WS"): `invoke_worker`'s Handle-mint path (governance/capability/handles.ts's

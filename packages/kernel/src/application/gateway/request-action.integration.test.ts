@@ -39,6 +39,7 @@ import {
   stepIdempotencyKey,
 } from '../../governance/approval/index.js';
 import {
+  HandleRevoked,
   entryScope,
   grantCapability,
   revokeCapabilityGrant,
@@ -54,7 +55,7 @@ import { ObserveParamsCarryCredentialsError } from '../../governance/redaction/i
 import { queryAudit } from '../../substrate/audit/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { SqlGraphStore } from '../../substrate/graph/index.js';
-import { GoalStepClosedError } from '../task/index.js';
+import { GoalStepClosedError, terminateWorkerRunRow } from '../task/index.js';
 import {
   createAdminWithTransaction,
   createGatekeeperActionExecutor,
@@ -440,6 +441,29 @@ describe.runIf(DATABASE_URL !== undefined)(
       await fakeGateApp.close();
       await pool.end();
     });
+
+    /** #1746 review: `request_action` holds the session and the Handle a Handle caller made its
+     *  call with until the request commits, and refuses one the workspace holds no live row for
+     *  (`holdCallerHandle`). Writes `caller`'s session — unless its claims name one already there —
+     *  and its Handle row, live, and returns the caller. */
+    async function liveHandle(caller: ResolvedCaller): Promise<ResolvedCaller> {
+      if (caller.channel !== 'handle') return caller;
+      const { sid, jti, obo, scope, exp } = caller.claims;
+      await withWorkspace(pool, { workspaceId, principalId: ownerId }, async (client) => {
+        await client.query(
+          `insert into sessions (id, workspace_id, principal_id, kind, on_behalf_of, status)
+           values ($1, $2, $3, 'worker_run', $3, 'active') on conflict do nothing`,
+          [sid, workspaceId, obo],
+        );
+        await client.query(
+          `insert into capability_handles
+             (workspace_id, jti, session_id, on_behalf_of, scope, expires_at)
+           values ($1, $2, $3, $4, $5::jsonb, to_timestamp($6))`,
+          [workspaceId, jti, sid, obo, JSON.stringify(scope), exp],
+        );
+      });
+      return caller;
+    }
 
     /** A row left `executing` an hour ago (the reaper tests' staleness window is 30 min). */
     async function seedStaleExecutingRow(params: Record<string, unknown>): Promise<string> {
@@ -1365,11 +1389,14 @@ describe.runIf(DATABASE_URL !== undefined)(
         let qty = 100;
         const execute = (obo: string) => {
           qty += 1;
-          return dispatchCapability({ pool }, workerFor(obo), 'request_action', {
-            gatekeeperId,
-            operation: AUTO_OP.name,
-            params: { qty },
-          }) as Promise<{ status: string }>;
+          return liveHandle(workerFor(obo)).then(
+            (caller) =>
+              dispatchCapability({ pool }, caller, 'request_action', {
+                gatekeeperId,
+                operation: AUTO_OP.name,
+                params: { qty },
+              }) as Promise<{ status: string }>,
+          );
         };
         const deniedCount = () =>
           withWorkspace(pool, { workspaceId, principalId: ownerId }, async (client) => {
@@ -1641,7 +1668,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       };
 
       await expect(
-        dispatchCapability({ pool }, uncoveredCaller, 'request_action', {
+        dispatchCapability({ pool }, await liveHandle(uncoveredCaller), 'request_action', {
           gatekeeperId,
           operation: AUTO_OP.name,
           params: { qty: 9001 },
@@ -1901,11 +1928,12 @@ describe.runIf(DATABASE_URL !== undefined)(
         },
       };
 
-      const result = (await dispatchCapability({ pool }, workerCaller, 'request_action', {
-        gatekeeperId,
-        operation: PENDING_OP.name,
-        params: { qty: 777 },
-      })) as { status: string; id: string };
+      const result = (await dispatchCapability(
+        { pool },
+        await liveHandle(workerCaller),
+        'request_action',
+        { gatekeeperId, operation: PENDING_OP.name, params: { qty: 777 } },
+      )) as { status: string; id: string };
       expect(result.status).toBe('pending_approval');
 
       const row = await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
@@ -1913,6 +1941,253 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
       expect(row?.parentWorkerRunId).toBe(workerRunId);
       expect(row?.stepRunId).toBeNull();
+    });
+
+    // #1746 review (credentials seat): a crash retry revokes the crashed run's Handle tree and then,
+    // in the same transaction, decides from the requests that tree made whether to run the Worker
+    // again (`application/task/lifecycle.ts`, legacy 1064). A request authenticated before the
+    // revocation must not commit after that decision: it holds its session and Handle until it
+    // commits (`holdCallerHandle`), so the two take turns, whichever comes first.
+    describe('#1746 review: a Worker request in flight while its run is revoked', () => {
+      /** Polls until a backend of this database waits on a lock while running a statement that
+       *  contains `fragment`. */
+      async function waitUntilBlocked(fragment: string): Promise<void> {
+        for (let attempt = 0; attempt < 200; attempt += 1) {
+          const { rows } = await pool.query<{ waiting: number }>(
+            `select count(*)::int as waiting from pg_stat_activity
+              where datname = current_database() and wait_event_type = 'Lock'
+                and position($1 in query) > 0`,
+            [fragment],
+          );
+          if ((rows[0]?.waiting ?? 0) > 0) return;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        throw new Error(`no statement containing "${fragment}" ever waited on a lock`);
+      }
+
+      /** A gate the test opens by hand. */
+      function latch(): { readonly wait: Promise<void>; readonly open: () => void } {
+        let open!: () => void;
+        const wait = new Promise<void>((resolve) => {
+          open = resolve;
+        });
+        return { wait, open };
+      }
+
+      /** A running Worker of a running Task — its session, its run and its live Handle; given
+       *  `parent`, a run that `parent` started (`invoke_worker`), one level down. */
+      async function runningWorker(
+        parent?: string,
+      ): Promise<{ caller: ResolvedCaller; workerRunId: string }> {
+        const ids = await withWorkspace(
+          pool,
+          { workspaceId, principalId: ownerId },
+          async (client) => {
+            const task = await client.query<{ id: string }>(
+              `insert into tasks (workspace_id, status, on_behalf_of, worker_definition_id,
+                 worker_definition_version)
+               values ($1, 'running', $2, $3, 1) returning id`,
+              [workspaceId, ownerId, randomUUID()],
+            );
+            const session = await client.query<{ id: string }>(
+              `insert into sessions (workspace_id, principal_id, kind, on_behalf_of, status)
+               values ($1, $2, 'worker_run', $2, 'active') returning id`,
+              [workspaceId, ownerId],
+            );
+            const run = await client.query<{ id: string }>(
+              `insert into worker_runs (workspace_id, status, task_id, session_id,
+                 parent_worker_run_id, depth, attempt)
+               values ($1, 'running', $2, $3, $4, $5, 1) returning id`,
+              [
+                workspaceId,
+                task.rows[0]?.id,
+                session.rows[0]?.id,
+                parent ?? null,
+                parent === undefined ? 0 : 1,
+              ],
+            );
+            return {
+              sessionId: session.rows[0]?.id as string,
+              workerRunId: run.rows[0]?.id as string,
+            };
+          },
+        );
+        const now = Math.floor(Date.now() / 1000);
+        const caller = await liveHandle({
+          channel: 'handle',
+          claims: {
+            ws: workspaceId,
+            sid: ids.sessionId,
+            obo: ownerId,
+            scope: { capabilities: ['request_action'], resources: { gatekeeper: [gatekeeperId] } },
+            jti: randomUUID(),
+            iat: now,
+            exp: now + 600,
+          },
+        });
+        return { caller, workerRunId: ids.workerRunId };
+      }
+
+      /** Whose request is in flight when the run that ends is revoked: the run itself, or a run it
+       *  started and that is still running (its Handle goes with its parent's tree). */
+      const inFlight = {
+        'the run that crashed': async () => {
+          const worker = await runningWorker();
+          return { ...worker, crashed: worker.workerRunId };
+        },
+        'a live run the crashed run started': async () => {
+          const parent = await runningWorker();
+          const child = await runningWorker(parent.workerRunId);
+          return { ...child, crashed: parent.workerRunId };
+        },
+      };
+      const requesters = Object.keys(inFlight) as (keyof typeof inFlight)[];
+
+      const requestsOf = async (client: PoolClient, workerRunId: string): Promise<number> => {
+        const result = await client.query<{ n: number }>(
+          `select count(*)::int as n from action_requests
+            where workspace_id = $1 and parent_worker_run_id = $2`,
+          [workspaceId, workerRunId],
+        );
+        return result.rows[0]?.n ?? 0;
+      };
+
+      it.each(requesters)(
+        'the request first (%s): the revocation waits for it to commit, and the decision after it sees the request',
+        async (requester) => {
+          const { caller, workerRunId, crashed } = await inFlight[requester]();
+          // The gate's row, held `for update`, stops the request at its INSERT (the foreign key takes
+          // that row `for key share`) — after it took its session and Handle.
+          const gateHeld = latch();
+          const release = latch();
+          const holder = withWorkspace(
+            pool,
+            { workspaceId, principalId: ownerId },
+            async (client) => {
+              await client.query(
+                'select 1 from objects where workspace_id = $1 and id = $2 for update',
+                [workspaceId, gatekeeperId],
+              );
+              gateHeld.open();
+              await release.wait;
+            },
+          );
+          await gateHeld.wait;
+          const request = dispatchCapability({ pool }, caller, 'request_action', {
+            gatekeeperId,
+            operation: PENDING_OP.name,
+            params: { qty: 1746 },
+          }) as Promise<{ status: string }>;
+          let seenAfterRevocation: number | undefined;
+          let revocation: Promise<void> | undefined;
+          try {
+            await waitUntilBlocked('insert into action_requests');
+            revocation = withWorkspace(
+              pool,
+              { workspaceId, principalId: ownerId },
+              async (client) => {
+                await terminateWorkerRunRow(client, workspaceId, ownerId, crashed, 'crashed');
+                seenAfterRevocation = await requestsOf(client, workerRunId);
+              },
+            );
+            await waitUntilBlocked('order by id for no key update');
+          } finally {
+            release.open();
+            await holder;
+          }
+          await expect(request).resolves.toMatchObject({ status: 'pending_approval' });
+          await revocation;
+          expect(seenAfterRevocation).toBe(1);
+        },
+      );
+
+      it.each(requesters)(
+        'the revocation first (%s): the request waits for it, is refused as unauthorized, and writes nothing',
+        async (requester) => {
+          const { caller, workerRunId, crashed } = await inFlight[requester]();
+          const revoked = latch();
+          const release = latch();
+          const revocation = withWorkspace(
+            pool,
+            { workspaceId, principalId: ownerId },
+            async (client) => {
+              await terminateWorkerRunRow(client, workspaceId, ownerId, crashed, 'crashed');
+              revoked.open();
+              await release.wait;
+            },
+          );
+          await revoked.wait;
+          const request = dispatchCapability({ pool }, caller, 'request_action', {
+            gatekeeperId,
+            operation: PENDING_OP.name,
+            params: { qty: 1747 },
+          }).catch((err: unknown) => err);
+          try {
+            await waitUntilBlocked('from sessions where workspace_id = $1 and id = $2 for share');
+          } finally {
+            release.open();
+            await revocation;
+          }
+          expect(await request).toBeInstanceOf(HandleRevoked);
+          expect(
+            await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+              requestsOf(client, workerRunId),
+            ),
+          ).toBe(0);
+        },
+      );
+
+      it('a session marked revoked is refused even where its Handle row was left live', async () => {
+        const { caller, workerRunId } = await runningWorker();
+        if (caller.channel !== 'handle') throw new Error('a Handle caller');
+        // governance 0042's trigger revokes a revoked session's Handles; with triggers off (as a
+        // replica applies rows) the session's own status still refuses the call.
+        await withWorkspace(
+          pool,
+          { workspaceId, principalId: ownerId },
+          async (client) => {
+            await client.query('set local session_replication_role = replica');
+            await client.query(
+              `update sessions set status = 'revoked' where workspace_id = $1 and id = $2`,
+              [workspaceId, caller.claims.sid],
+            );
+          },
+          { skipRoleSwitch: true },
+        );
+        await expect(
+          dispatchCapability({ pool }, caller, 'request_action', {
+            gatekeeperId,
+            operation: PENDING_OP.name,
+            params: { qty: 1749 },
+          }),
+        ).rejects.toBeInstanceOf(HandleRevoked);
+        expect(
+          await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+            requestsOf(client, workerRunId),
+          ),
+        ).toBe(0);
+      });
+
+      it('fails closed: a Handle the workspace holds no row for is refused, and writes nothing', async () => {
+        const { caller, workerRunId } = await runningWorker();
+        if (caller.channel !== 'handle') throw new Error('a Handle caller');
+        const unknown: ResolvedCaller = {
+          ...caller,
+          claims: { ...caller.claims, jti: randomUUID() },
+        };
+        await expect(
+          dispatchCapability({ pool }, unknown, 'request_action', {
+            gatekeeperId,
+            operation: PENDING_OP.name,
+            params: { qty: 1748 },
+          }),
+        ).rejects.toBeInstanceOf(HandleRevoked);
+        expect(
+          await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+            requestsOf(client, workerRunId),
+          ),
+        ).toBe(0);
+      });
     });
 
     /** A running GoalRun, one StepRun in `stepStatus` and its attempt's running Worker — written
@@ -1978,7 +2253,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       const now = Math.floor(Date.now() / 1000);
       const result = (await dispatchCapability(
         { pool },
-        {
+        await liveHandle({
           channel: 'handle',
           claims: {
             ws: workspaceId,
@@ -1989,7 +2264,7 @@ describe.runIf(DATABASE_URL !== undefined)(
             iat: now,
             exp: now + 600,
           },
-        },
+        }),
         'request_action',
         { gatekeeperId, operation: PENDING_OP.name, params: { qty: 778 } },
       )) as { status: string; id: string };
@@ -2094,8 +2369,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         failureKind?: string;
         reconciliation?: unknown;
       };
-      const call = (params: Record<string, unknown>, idempotencyKey?: string) =>
-        dispatchCapability({ pool }, workerCaller(), 'request_action', {
+      const call = async (params: Record<string, unknown>, idempotencyKey?: string) =>
+        dispatchCapability({ pool }, await liveHandle(workerCaller()), 'request_action', {
           gatekeeperId,
           operation: AUTO_OP.name,
           params,
@@ -2419,19 +2694,21 @@ describe.runIf(DATABASE_URL !== undefined)(
         const overRetired = await refusalOf(memberHandle(), OTHERS_ON_RETIRED.name);
         expect(overRetired.details.operationStatus).toBe('deprecated');
 
-        const own = (await dispatchCapability({ pool }, memberHandle(), 'request_action', {
-          gatekeeperId,
-          operation: OWN.name,
-          params: {},
-        })) as { status: string };
+        const own = (await dispatchCapability(
+          { pool },
+          await liveHandle(memberHandle()),
+          'request_action',
+          { gatekeeperId, operation: OWN.name, params: {} },
+        )) as { status: string };
         expect(own.status).toBe('pending_approval');
 
         // The owner's agent sees every draft (D-26): the owner's re-draft goes to approval.
-        const ownerSees = (await dispatchCapability({ pool }, inScopeHandle(), 'request_action', {
-          gatekeeperId,
-          operation: OTHERS_ON_RETIRED.name,
-          params: {},
-        })) as { status: string };
+        const ownerSees = (await dispatchCapability(
+          { pool },
+          await liveHandle(inScopeHandle()),
+          'request_action',
+          { gatekeeperId, operation: OTHERS_ON_RETIRED.name, params: {} },
+        )) as { status: string };
         expect(ownerSees.status).toBe('pending_approval');
       });
 
@@ -2450,7 +2727,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           },
         };
         await expect(
-          dispatchCapability({ pool }, uncovered, 'request_action', {
+          dispatchCapability({ pool }, await liveHandle(uncovered), 'request_action', {
             gatekeeperId,
             operation: 'never.heard.of.it',
             params: {},
