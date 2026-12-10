@@ -511,20 +511,30 @@ const ACTION_STATUSES_THAT_STOP_A_RETRY = [
   'compensated',
 ] as const satisfies readonly ActionRequestStatus[];
 
-/** Whether the WorkerRun asked for an action that has run, may be running or may still run — the
+/** Whether the WorkerRun, or a run it started (`invoke_worker`, down the `parent_worker_run_id`
+ *  tree, depth ≤ 3 by I18), asked for an action that has run, may be running or may still run — the
  *  statuses above, or `failed` with its outcome unknown (governance 0021: every `failed` row has a
- *  kind). Such a run's Task is not retried: the people and the entry agent decide. */
+ *  kind). The retry would start the same children again, and their fresh `sid`s ask again just as
+ *  the run's own would. Such a run's Task is not retried: the people and the entry agent decide. */
 async function runAskedForAnAction(
   client: PoolClient,
   workspaceId: string,
   workerRunId: string,
 ): Promise<boolean> {
   const result = await client.query<{ asked: boolean }>(
-    `select exists (
-       select 1 from action_requests
-        where workspace_id = $1 and parent_worker_run_id = $2
-          and (status = any($3::text[])
-               or (status = 'failed' and failure_kind = 'outcome_unknown'))
+    `with recursive tree as (
+       select $2::uuid as id
+       union
+       select wr.id from worker_runs wr
+         join tree on wr.parent_worker_run_id = tree.id
+        where wr.workspace_id = $1
+     )
+     select exists (
+       select 1 from action_requests ar
+         join tree on ar.parent_worker_run_id = tree.id
+        where ar.workspace_id = $1
+          and (ar.status = any($3::text[])
+               or (ar.status = 'failed' and ar.failure_kind = 'outcome_unknown'))
      ) as asked`,
     [workspaceId, workerRunId, [...ACTION_STATUSES_THAT_STOP_A_RETRY]],
   );
@@ -646,8 +656,8 @@ export async function reactToSupervisorStatus(
             'failed',
           );
           if (!moved) return false;
-          // Legacy 1064: decided in the transaction that terminated the run — the run is gone, so
-          // it asks for nothing more.
+          // Legacy 1064: decided in the transaction that terminated the run and revoked its Handle
+          // tree — the run is gone, and neither it nor a run it started asks for anything more.
           if (await runAskedForAnAction(client, workspaceId, workerRunId)) {
             await failTaskRow(client, workspaceId, onBehalfOf, task.id, 'worker_failed');
             return false;

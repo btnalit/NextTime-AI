@@ -1751,10 +1751,16 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
       });
     });
 
-    async function crashWithAction(status: string, failureKind: string | null) {
+    // `generations`: how far below the crashed run the asking run is — 0 is the crashed run
+    // itself, 1 a run it started with `invoke_worker`, 2 a run that one started. The retry would
+    // start those children again, and they would ask again under fresh `sid`s.
+    async function crashWithAction(status: string, failureKind: string | null, generations = 0) {
       // A principal of its own per case: a retried Task stays running, and the per-person limit
       // on active runs would otherwise refuse a later case's spawn.
-      const principalId = await adminInsertPrincipal('member', `retry-${status}-${failureKind}`);
+      const principalId = await adminInsertPrincipal(
+        'member',
+        `retry-${status}-${failureKind}-${generations}`,
+      );
       const sessionId = await insertSession('entry', principalId, principalId);
       const issued = await issueTestHandle(sessionId, 'member', entryScope());
       const supervisorClient = new FakeTaskSupervisorClient();
@@ -1765,10 +1771,30 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
         { definitionId: workerDefinitionId, version: 1, input: {}, wait: false },
         runtimeDeps,
       );
-      // A row from another run of the workspace, in the most blocking status: only the crashed
-      // run's own requests count.
+      // The finished children (and grandchild) the crashed run started, each under the last.
+      let askingRunId = spawnResult.workerRunId;
+      for (let depth = 1; depth <= generations; depth += 1) {
+        const parentRunId = askingRunId;
+        askingRunId = await withAdminClient(pool, async (client) => {
+          const child = await client.query<{ id: string }>(
+            `insert into tasks (workspace_id, status, on_behalf_of, worker_definition_id,
+               worker_definition_version, completed_at)
+             values ($1, 'completed', $2, $3, 1, now()) returning id`,
+            [workspaceId, principalId, workerDefinitionId],
+          );
+          const run = await client.query<{ id: string }>(
+            `insert into worker_runs (workspace_id, status, task_id, parent_worker_run_id, depth,
+               attempt, terminated_at)
+             values ($1, 'terminated', $2, $3, $4, 1, now()) returning id`,
+            [workspaceId, child.rows[0]?.id, parentRunId, depth],
+          );
+          return run.rows[0]?.id as string;
+        });
+      }
+      // A row from another run of the workspace, in the most blocking status: only the requests
+      // of the crashed run and of the runs it started count.
       for (const [parent, rowStatus, kind] of [
-        [spawnResult.workerRunId, status, failureKind],
+        [askingRunId, status, failureKind],
         [null, 'executed', null],
       ] as const) {
         // A request is never created `withdrawn` (I-G9): it is withdrawn from `pending_approval`.
@@ -1840,6 +1866,37 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
       expect(task?.retryCount).toBe(1);
       expect(spawns).toBe(2);
     });
+
+    // #1746 review (kernel seat): the retry starts the crashed run's children again.
+    it.each([
+      [1, 'executed', null],
+      [2, 'executed', null],
+      [1, 'pending_approval', null],
+      [2, 'failed', 'outcome_unknown'],
+    ])(
+      'a run %i generation(s) below asked (%s, %s): fails worker_failed without a retry',
+      async (generations, status, failureKind) => {
+        const { task, run, spawns } = await crashWithAction(status, failureKind, generations);
+        expect(task?.status).toBe('failed');
+        expect(task?.failureReason).toBe('worker_failed');
+        expect(task?.retryCount).toBe(0);
+        expect(run?.status).toBe('terminated');
+        expect(spawns).toBe(1);
+      },
+    );
+
+    it.each([
+      [1, 'denied', null],
+      [2, 'failed', 'refused'],
+    ])(
+      'a run %i generation(s) below asked (%s, %s) and nothing ran: still retries once',
+      async (generations, status, failureKind) => {
+        const { task, spawns } = await crashWithAction(status, failureKind, generations);
+        expect(task?.status).toBe('running');
+        expect(task?.retryCount).toBe(1);
+        expect(spawns).toBe(2);
+      },
+    );
   });
 
   // Legacy 290, decided: the duration limit counts the time a Task spends waiting for approval
