@@ -23,7 +23,7 @@
 //   cap <token> <capabilityName> <paramsJson> [extractExpr]
 //     POST /api/cap/<capabilityName> with `Authorization: Bearer <token>` (omitted when token is
 //     empty). Prints HTTP_STATUS= then BODY=<raw json, one line>, then the optional extraction.
-//   send-and-wait <token> <chatId|""> <text> <timeoutMs> [strict]
+//   send-and-wait <token> <chatId|""> <text> <timeoutMs> [strict | auto-approve=<ids>] [attach=<ids>]
 //     Chat WS (design doc §9.4): authenticate -> new_chat if chatId is empty -> subscribe_chat ->
 //     send_chat_message(text) -> wait for that Turn's chat.metadata turnStatus or timeoutMs ->
 //     get_chat_history. Prints CHAT_ID/TURN_ID/TURN_STATUS/ECHO_SEEN/HISTORY_COUNT plus (W7) the
@@ -39,7 +39,20 @@
 //     in flight — driven by the caller's own `action.pending` push, with a `list_pending` sweep
 //     every 3s as the fallback — and print APPROVED=<csv of ActionRequest ids>. A real entry
 //     agent may call invoke_worker with wait:true, in which case the Turn itself blocks on the
-//     approval the shell could not give while it is blocked on this command.
+//     approval the shell could not give while it is blocked on this command. `attach=<attachmentId>
+//     [,<attachmentId>...]` (C-005 AT3) sends the message carrying those files (`attachmentIds`),
+//     each one the caller uploaded into this Chat (`upload`) and that is ready.
+//   new-chat <token>
+//     (C-005 AT3) authenticate -> new_chat (an ordinary Chat). Prints CHAT_ID=. A file goes into a
+//     Chat before the message that carries it is sent (`upload`, then `send-and-wait ... attach=`).
+//   upload <token> <chatId> <filename> <content>
+//     (C-005 AT3) POST /api/attachments?chatId=&filename= with the file's raw bytes, as the
+//     console's attach button sends them. <content> says what the bytes are; the one kind there is
+//     a picture made here, `png:<width>x<height>:<rrggbb>` — a PNG that size, all that one colour,
+//     whose only chunks are IHDR, IDAT and IEND (so what a model is given of it is these very
+//     bytes: the kernel keeps only the parts that draw a picture, design 4.16). Prints
+//     HTTP_STATUS=, SIZE_BYTES= (what was sent), ATTACHMENT_ID= (empty unless 200), ERROR_CODE=
+//     and ERROR_REASON= (a refusal's code and its details.reason; empty otherwise).
 //   wait-task <token> <taskId> <timeoutMs>
 //     (W7) Poll list_tasks until the Task reaches a terminal status (completed / failed /
 //     cancelled) or timeoutMs. Prints TASK_STATUS= (empty on timeout, exit 0) and WORKER_RUN_ID=.
@@ -106,6 +119,7 @@
 // GATE_TOKEN_FILE (default /run/secrets/gate_token) is read only by gate-health.
 
 import { readFileSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
 
 const KERNEL_HTTP = process.env.KERNEL_HTTP || 'http://kernel:8080';
 const WS_URL = process.env.WS_URL || 'ws://kernel:8080/ws';
@@ -273,17 +287,11 @@ async function cmdCap(args) {
 const NEW_ADMIN_AGENT_CHAT = 'new:admin_agent';
 
 async function cmdSendAndWait(args) {
-  const [token, chatIdArg, text, timeoutMsArg, mode] = args;
+  const [token, chatIdArg, text, timeoutMsArg, ...options] = args;
   const timeoutMs = Number(timeoutMsArg || 120000);
-  const strict = mode === 'strict';
-  const autoApproveGates = new Set(
-    typeof mode === 'string' && mode.startsWith('auto-approve=')
-      ? mode
-          .slice('auto-approve='.length)
-          .split(',')
-          .filter((id) => id.length > 0)
-      : [],
-  );
+  const strict = options.includes('strict');
+  const autoApproveGates = new Set(optionList(options, 'auto-approve'));
+  const attachmentIds = optionList(options, 'attach');
   const approved = [];
   const approving = new Set();
   const approveIfMatching = async (actionRequestId, gatekeeperId) => {
@@ -351,7 +359,11 @@ async function cmdSendAndWait(args) {
     });
   });
 
-  const sendResult = await call(ws, nextId(), 'send_chat_message', { chatId, text });
+  const sendResult = await call(ws, nextId(), 'send_chat_message', {
+    chatId,
+    text,
+    ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+  });
   turnId = sendResult.turnId;
 
   let timer;
@@ -393,6 +405,98 @@ async function cmdSendAndWait(args) {
     ...(autoApproveGates.size > 0 ? { APPROVED: approved.join(',') } : {}),
   });
   ws.close();
+}
+
+/** The comma-separated values of option `<name>=a,b` among send-and-wait's trailing arguments;
+ *  `[]` when it is not given. */
+function optionList(options, name) {
+  const option = options.find((o) => typeof o === 'string' && o.startsWith(`${name}=`));
+  return option === undefined
+    ? []
+    : option
+        .slice(name.length + 1)
+        .split(',')
+        .filter((value) => value.length > 0);
+}
+
+async function cmdNewChat(args) {
+  const [token] = args;
+  const { ws, nextId } = await openChatSocket(token);
+  const chat = await call(ws, nextId(), 'new_chat', {});
+  print({ CHAT_ID: chat.id });
+  ws.close();
+}
+
+/** CRC-32 (ISO-HDLC, the one PNG uses) of `bytes`. */
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const byte of bytes) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, 'latin1');
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+  return Buffer.concat([head, data, crc]);
+}
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const MAX_PNG_SIDE = 4096;
+
+/** `png:<width>x<height>:<rrggbb>` → that PNG (8-bit RGB, no interlace); throws on anything else. */
+function uploadBytes(content) {
+  const png = /^png:(\d{1,4})x(\d{1,4}):([0-9a-f]{6})$/i.exec(content ?? '');
+  if (!png) throw new Error('upload: <content> must be png:<width>x<height>:<rrggbb>');
+  const width = Number(png[1]);
+  const height = Number(png[2]);
+  if (width < 1 || height < 1 || width > MAX_PNG_SIDE || height > MAX_PNG_SIDE) {
+    throw new Error(`upload: a picture's sides are 1 to ${MAX_PNG_SIDE} pixels`);
+  }
+  const rgb = Buffer.from(png[3], 'hex');
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bit depth
+  header[9] = 2; // colour type: RGB
+  // Each row: filter type 0, then width × the colour.
+  const row = Buffer.concat([Buffer.from([0]), ...Array.from({ length: width }, () => rgb)]);
+  const pixels = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    pngChunk('IHDR', header),
+    pngChunk('IDAT', deflateSync(pixels)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+async function cmdUpload(args) {
+  const [token, chatId, filename, content] = args;
+  if (!chatId || !filename) throw new Error('upload: needs <token> <chatId> <filename> <content>');
+  const bytes = uploadBytes(content);
+  const query = new URLSearchParams({ chatId, filename });
+  const res = await fetch(`${KERNEL_HTTP}/api/attachments?${query}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream', ...authHeaders(token) },
+    body: bytes,
+  });
+  const body = parseJsonOrUndefined(await res.text());
+  const id = res.status === 200 ? body?.result?.attachment?.id : undefined;
+  const reason = body?.error?.details?.reason;
+  print({
+    HTTP_STATUS: res.status,
+    SIZE_BYTES: bytes.length,
+    ATTACHMENT_ID: typeof id === 'string' ? id : '',
+    ERROR_CODE: typeof body?.error?.code === 'string' ? body.error.code : '',
+    ERROR_REASON: typeof reason === 'string' ? reason : '',
+  });
 }
 
 /** One capability call over HTTP (the same envelope `cap` prints) — used internally by the
@@ -685,6 +789,8 @@ const COMMANDS = {
   cap: cmdCap,
   'send-and-wait': cmdSendAndWait,
   'send-only': cmdSendOnly,
+  'new-chat': cmdNewChat,
+  upload: cmdUpload,
   'isolation-check': cmdIsolationCheck,
   'get-history': cmdGetHistory,
   explorer: cmdExplorer,

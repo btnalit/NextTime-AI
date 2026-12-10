@@ -116,6 +116,11 @@ export ACCEPT_REQUIRE_ADMIN_AGENT="${ACCEPT_REQUIRE_ADMIN_AGENT:-1}"
 # this host is disposable, so the scenario runs here. A target release without that scenario
 # ignores it.
 export ACCEPT_TRIGGERS="${ACCEPT_TRIGGERS:-1}"
+# S11 C-005 AT3: likewise the image scenario, while the platform has attachments and images on, or
+# with this set — it then turns them on and puts them back once its last upload is answered
+# (scripts/lib/accept-s2-images.sh). A fresh platform has them off; this host is disposable. A
+# target release without that scenario ignores it.
+export ACCEPT_ATTACHMENTS="${ACCEPT_ATTACHMENTS:-1}"
 [ -n "$FROM" ] && [ -n "$TO" ] && [ -n "$WORK" ] || die "--from, --to and --work are required"
 [ "$(id -u)" -eq 0 ] || die "run as root (the host-init scripts chown the data root to the container uid)"
 [ -f docker-compose.yml ] && [ -f scripts/apply-release.sh ] || die "run from the repository root"
@@ -519,7 +524,9 @@ if [ -n "$REAL_MODEL" ]; then
   # The real provider goes in the way an administrator adds one in the console (victor
   # 2026-10-09): each provider is created and its key set at `/api/llm-admin/*`, and llm-proxy
   # itself rewrites models.json. No llm-providers.yaml, no key file, no gen-models — the yaml
-  # secret is only the input format, validated by llm-proxy's own schema.
+  # secret is only the input format, validated by llm-proxy's own schema. A model the yaml marks
+  # `vision: true` is marked so here too (C-005 AT3: accept_s2's real image scenario runs only on
+  # a model marked as taking images; the shape line below says whether the one under test is).
   provider_lines=$(docker compose run --rm --no-deps -T llm-proxy node --input-type=module -e '
     const { readFileSync } = await import("node:fs");
     const { createRequire } = await import("node:module");
@@ -531,7 +538,7 @@ if [ -n "$REAL_MODEL" ]; then
         id, api: c.api, upstreamBaseUrl: c.upstream_base_url, authHeader: c.auth.header,
         authScheme: c.auth.scheme ?? null, enabled: true,
         ...(c.display_name ? { displayName: c.display_name } : {}),
-        models: c.models.map((m) => ({ id: m.id, displayName: m.display_name ?? null, cost: m.cost ?? null })),
+        models: c.models.map((m) => ({ id: m.id, displayName: m.display_name ?? null, cost: m.cost ?? null, ...(m.vision === true ? { vision: true } : {}) })),
       };
       console.log([id, c.api_key_env ?? "-", JSON.stringify(wire)].join("\t"));
     }
@@ -576,8 +583,10 @@ EOF
     const m = JSON.parse(require("fs").readFileSync(0, "utf8"));
     const want = process.env.REAL_MODEL, p = want.slice(0, want.indexOf("/")), id = want.slice(want.indexOf("/") + 1);
     const prov = (m.providers || {})[p];
-    const has = !!prov && (prov.models || []).some((x) => x.id === id);
-    console.log(`providers=${Object.keys(m.providers || {}).length} provider_present=${!!prov} model_present=${has}`);
+    const model = prov ? (prov.models || []).find((x) => x.id === id) : undefined;
+    const has = !!model;
+    const images = !!model && Array.isArray(model.input) && model.input.includes("image");
+    console.log(`providers=${Object.keys(m.providers || {}).length} provider_present=${!!prov} model_present=${has} model_takes_images=${images}`);
     process.exit(has ? 0 : 1);
   ' <"$D/models/models.json" 2>>"$LOGS/stack.log")
   real_model_rc=$?

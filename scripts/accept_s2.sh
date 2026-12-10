@@ -44,6 +44,14 @@
 # NOTE line. scripts/staging-rehearsal.sh sets it; on the production host only once the maintainer
 # has agreed on the spot (docs/runbooks/host-accept-s2.md).
 #
+# The image scenario (S11 C-005 AT3, scripts/lib/accept-s2-images.sh) runs first on the fake path,
+# and with --real while the model under test is marked as taking images, each while the platform
+# has attachments and images on. With them off it runs only with ACCEPT_ATTACHMENTS=1, turning them
+# on through this run's platform administrator and back as they were once its last upload is
+# answered (cleanup puts them back if it stops before); otherwise one NOTE line.
+# scripts/staging-rehearsal.sh sets it; on the production host only once the maintainer has agreed
+# on the spot (docs/runbooks/host-accept-s2.md).
+#
 # --keep skips removing the accept-s2 fixture containers (leaves the fixtures/gates/workspace up
 # for inspection). --keep does not skip the fake-provider restore below — the EXIT trap always
 # runs.
@@ -169,6 +177,11 @@ fi
 # on, or with ACCEPT_TRIGGERS=1) and its cleanup (trigger_cleanup) — see that file's own header
 # comment.
 . "$(dirname "$0")/lib/accept-s2-triggers.sh"
+# S11 C-005 AT3: a picture in a chat message reaches the model beside its prompt, and one for a model
+# that cannot see it is refused at the upload (image_scenario_step, first on the fake path;
+# real_image_step with --real; only while the platform has attachments and images on, or with
+# ACCEPT_ATTACHMENTS=1) and its cleanup (image_cleanup) — see that file's own header comment.
+. "$(dirname "$0")/lib/accept-s2-images.sh"
 # --real only: a goal proposed from chat (#829), evaluation trials (#822) and one draft evaluation
 # (#833) under the real model — see that file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-real-goal-eval.sh"
@@ -1493,7 +1506,10 @@ cleanup_step() {
   # ticket journey's Task if one is still running (admin_agent_tickets_cleanup), and before that the
   # pack it exported (admin_agent_pack_cleanup: every workspace reads config/packs/). Before all
   # three, the scheduled task scenario's Trigger if its time never came, and the platform's switch
-  # for scheduled tasks if that scenario turned it on — the administrator's call (trigger_cleanup).
+  # for scheduled tasks if that scenario turned it on — the administrator's call (trigger_cleanup);
+  # and alice's model and the platform's attachment switches as they were, if the image scenario
+  # stopped before putting them back (image_cleanup).
+  image_cleanup
   trigger_cleanup
   admin_agent_pack_cleanup
   admin_agent_tickets_cleanup
@@ -2109,6 +2125,15 @@ real_summary_step() {
   # The admin agent ticket journey: measured, never judged (accept-s2-real-admin-agent.sh header) —
   # n=0 when the kernel has the switch off (its NOTE line above).
   printf 'REAL scenario=admin_tickets ok=%s/%s turn_tool_calls=%s turn_tool_errors=%s worker_tool_calls=0 worker_tool_errors=0 (not counted for the zero rule)\n' "${REAL_OK_admin_tickets:-0}" "${REAL_N_admin_tickets:-0}" "${REAL_TC_admin_tickets:-0}" "${REAL_TE_admin_tickets:-0}"
+  # The image scenario (accept-s2-images.sh): judged like the others when it ran; n=0 when the model
+  # under test is not marked as taking images or the platform's switches stayed off (its NOTE line
+  # above), and then not counted.
+  if [ "${REAL_N_image:-0}" -gt 0 ]; then
+    printf 'REAL scenario=image ok=%s/%s turn_tool_calls=%s turn_tool_errors=%s worker_tool_calls=0 worker_tool_errors=0\n' "${REAL_OK_image:-0}" "${REAL_N_image:-0}" "${REAL_TC_image:-0}" "${REAL_TE_image:-0}"
+    [ "${REAL_OK_image:-0}" -gt 0 ] || zero=1
+  else
+    echo "REAL scenario=image ok=0/0 turn_tool_calls=0 turn_tool_errors=0 worker_tool_calls=0 worker_tool_errors=0 (not run: not counted for the zero rule)"
+  fi
   # Before judging the counts: a refusal for the workspace budget voids them (legacy 586).
   real_budget_check "real-budget"
   [ "$zero" -eq 0 ] || fail "real-summary" "at least one scenario had zero successful runs (see REAL lines)"
@@ -2131,6 +2156,7 @@ if [ "$REAL" -eq 1 ]; then
   real_smoke_step
   real_scenarios_step
   real_admin_tickets_step
+  real_image_step
   step6_env_and_egress
   real_evidence_step
   step8_mcp_connect
@@ -2138,6 +2164,7 @@ if [ "$REAL" -eq 1 ]; then
   cleanup_step
   real_summary_step
 else
+  image_scenario_step
   step2_docker_restart
   step3_observe_no_worker
   step4_step5_ssh_always_allow

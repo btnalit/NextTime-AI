@@ -273,6 +273,47 @@ async function main() {
       );
     }
 
+    // 1b. C-005 AT3: the echo names each image of the newest user input — the prompt and the live
+    //     context pi sends right after it as a user message — by type and decoded size, in order;
+    //     an image of an earlier turn (before an assistant message) is not named; no image, no line.
+    {
+      const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+      const jpeg = Buffer.from('ffd8ffe000104a464946', 'hex');
+      const image = (mediaType, bytes) => ({
+        type: 'image_url',
+        image_url: { url: `data:${mediaType};base64,${bytes.toString('base64')}` },
+      });
+      const { json } = await post([
+        { role: 'user', content: [{ type: 'text', text: 'old' }, image('image/jpeg', jpeg)] },
+        { role: 'assistant', content: 'seen' },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'what colour is this' },
+            image('image/png', png),
+            image('image/jpeg', jpeg),
+          ],
+        },
+        { role: 'user', content: [{ type: 'text', text: '## NextTime entry context' }] },
+      ]);
+      check(
+        'echo-names-newest-images',
+        json.choices[0].message.content ===
+          'echo: ## NextTime entry context\n[images: image/png 16 bytes, image/jpeg 10 bytes]',
+        JSON.stringify(json.choices[0]),
+      );
+      const { json: older } = await post([
+        { role: 'user', content: [{ type: 'text', text: 'old' }, image('image/png', png)] },
+        { role: 'assistant', content: 'seen' },
+        { role: 'user', content: 'and now?' },
+      ]);
+      check(
+        'echo-no-earlier-images',
+        older.choices[0].message.content === 'echo: and now?',
+        JSON.stringify(older.choices[0]),
+      );
+    }
+
     // 2. Pre-existing behavior untouched: "search" trigger.
     {
       const { json } = await post([{ role: 'user', content: 'please search for X' }]);

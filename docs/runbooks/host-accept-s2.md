@@ -200,6 +200,38 @@ D-W5 的证据（AA5 方案 §4 第 3 份清单）：「授权门（试验）」
 - **关着、没设**：什么也不建，日志里只有一行 `NOTE triggers the scheduled task scenario not run: the platform has scheduled tasks off and ACCEPT_TRIGGERS is not 1 …`，
   最后照样是 `S2 OK`。生产主机上只有维护者当场同意才设 `ACCEPT_TRIGGERS=1`：开着的那一分钟里，主机上每个到点的 `active` 定时任务也会跑。
 
+**图片场景（S11 C-005 AT3，`scripts/lib/accept-s2-images.sh`，设计 `docs/console-backend-followup-design-2026-12-03.md`
+4.7 第 4 条、4.16）在 ops-runner 发布之后、第 2 步之前跑，是 fake 路径的第一个场景。** 内核的集成测试在真库上、用脚本化的运行时
+钉住了上传、检查、交给模型和拒绝；这里证明的是一张图从上传的字节到模型的请求，整条路经过真实的 agent-host 和 pi：
+
+1. alice 的模型设成 `fake/fake-echo-alt`（fake 供应商里唯一标了「能看图」的模型，`config/llm-providers.fake.example.yaml`；
+   工作区的入口模型 `fake/fake-echo` 没标），`get_attachment_limits` 说图片能传；
+2. 她新建一个对话，传一张 64×48 的单色 PNG（驱动的 `upload`；只有 IHDR、IDAT、IEND 三块，交给模型前去掉的部分为空）：先是
+   `processing`，很快 `ready`，读作 64×48；
+3. 带着它发一句话（驱动的 `send-and-wait … attach=<附件>`）：这一轮 `completed`，附件随后指向这条消息；fake-llm 的回显把最新一条
+   用户输入里的每张图写成 `[images: image/png <字节数>]`，字节数就是上传的大小：模型的请求里有这张图，原样、没有重新编码，
+   和提示词在一起；
+4. alice 的模型设回原样（跟工作区走，`fake/fake-echo`）：图片不能传（`model_no_vision`），再传一张答 409 `model_no_vision`，
+   什么也没存。
+
+它排在最前面：fake-llm 只要在请求里任何地方看到某个剧本的标记就按剧本答，后面的场景会把标记放进 alice 的实时上下文
+（还在跑的 Task 的输入、目标），这一场要读的回显就不会来了。
+
+`--real` 的图片场景（`real_image_step`，在管理员智能体工单旅程之后）只在被测模型在它的供应商设置里标了「能看图」时跑
+（`get_attachment_limits` 说能传；否则一行 `NOTE images the real image scenario not run: … not marked as taking images (vision) …`）：
+跑 `--runs` 次，每次一张 96×96 的单色图（红、绿、蓝轮流），问它整体是什么颜色，回复说对颜色算 ok。判定与 RUN 行见
+`docs/runbooks/host-accept-real-model.md` 的 `image`。staging 预演建供应商时带上 `STAGING_LLM_PROVIDERS_YAML` 里模型的
+`vision`，日志的 models.json 形状一行写 `model_takes_images=true|false`；是 `false` 时只有上面那一行 NOTE。
+
+开关是平台设置里的 `attachmentsEnabled` 和与它分开的 `attachmentImagesEnabled`（对整个平台默认都关）：
+
+- **都已经开着**：场景照跑，不动它们；
+- **有一个关着且 `ACCEPT_ATTACHMENTS=1`**：本次的平台管理员（与管理员智能体、定时任务场景同一个；还没有时按同样做法在这里建）
+  把两个都打开，最后一次上传答复后马上设回原样：fake 路径上是几秒、一轮 fake 模型，`--real` 是 `--runs` 轮真实模型。场景在那之前
+  失败时由清理设回（§6）。`scripts/staging-rehearsal.sh` 设了这一项，所以每次预演都跑；
+- **有一个关着、没设**：什么也不建，日志里只有一行 `NOTE images the image scenario not run: the platform has attachments or images off … and ACCEPT_ATTACHMENTS is not 1 …`，
+  最后照样是 `S2 OK`。生产主机上只有维护者当场同意才设 `ACCEPT_ATTACHMENTS=1`：开着的那段时间里，主机上每个工作区的成员都能上传文件。
+
 不要在别人正用这台主机上的栈时跑 fake 路径（`ACCEPT_DISRUPTIVE=1` 时尤其如此）。`--real` 不跑这些场景，并且在发布 http 门的清单之前把夹具测试账本的
 两个草稿（`ledger.get` / `ledger.add`）丢弃，发布后用 `real-ledger-withheld` 证明门上已发布的只有
 `stock.get`：真实模型的工具列表和加账本之前一样，`api_observe` 不会多一个 GET 可选。
@@ -263,6 +295,11 @@ PASS ontology-propose accept-s2 ontology drafted: <uuid> v1
 PASS ontology-publish accept-s2 ontology published (AcceptS2Container, AcceptS2Observation, accept_s2_restarted)
 PASS ops-runner-propose definitionId=<uuid> version=1
 PASS ops-runner-publish ops-runner@1 published
+PASS image-switch administrator <uuid> turned attachments and images on for this run (ACCEPT_ATTACHMENTS=1; they were false,false); back as they were once its last upload is answered
+PASS image-model alice's model set to fake/fake-echo-alt (marked as taking images); get_attachment_limits: images available
+PASS image-upload a 64x48 PNG (<n> bytes) uploaded into alice's Chat <uuid>, attachment <uuid> ready, read as 64x48
+PASS image-to-model the message <uuid> carrying it: Turn completed; the model's request held the picture whole beside its prompt ([images: image/png <n> bytes])
+PASS image-no-vision alice's model back to null: images unavailable (model_no_vision), the next image refused 409 model_no_vision; attachments and images back to false,false (this run turned them on)
 PASS step2-chat-reply entry agent replied: Started a Worker to restart the container — task <task-uuid> is now running, I will follow up once it reports back.
 PASS step2-chat-task-created Task <task-uuid> created via chat, worker_definition_id=ops-runner (<uuid>)
 PASS step2-list-pending actionRequestId=<uuid>
@@ -462,6 +499,9 @@ S2 OK
 `NOTE admin-agent-tickets … not run: the admin agent scenario did not run …`，其余不变。`trigger-*` 这 10 行是 staging 预演
 （`ACCEPT_TRIGGERS=1`，开关原本关着）的输出；开关原本开着时 `trigger-switch` 那一行说 `the platform has scheduled tasks on already …`，`trigger-fired` 那一行没有最后一句（开关不动）；
 关着又没设 `ACCEPT_TRIGGERS=1` 时 10 行换成一行 `NOTE triggers the scheduled task scenario not run: …`（见 §2），其余不变。
+`image-*` 这 5 行是 staging 预演（`ACCEPT_ATTACHMENTS=1`，两个开关原本关着）的输出；开关原本都开着时 `image-switch` 那一行说
+`the platform has attachments and images on already …`，`image-no-vision` 那一行没有最后一句（开关不动）；有一个关着又没设
+`ACCEPT_ATTACHMENTS=1` 时 5 行换成一行 `NOTE images the image scenario not run: …`（见 §2），其余不变。
 
 **在 `packages/platform-extension` 的 entry-mode 工具注册修复落地之前**，对着当前 `main` 跑这个脚本，
 预期在 `ops-runner-publish` 之后很快看到：
@@ -483,6 +523,7 @@ FAIL step2-chat-entry-tools kernel/platform-extension entry tools not deployed �
 | `landing-origins` / `landing-duplicate-refused` / `landing-suspend-*` / `landing-resume-restores` | P0b 唯一落地路径与自接门的平台切断（`docs/global-roadmap-2026-10-16.md` W3，STATUS 遗留 118 残余 ①） | `origins`：本次接入的门各有且只有一条来源记录——ssh / http 是工作区自接（`workspace_self_connections`），docker 是目录关联（`workspace_gate_links`），没有无来源的门；`duplicate-refused`：对已接入的地址（带尾斜杠）再 `create_connection` 必须 409 `endpoint_already_connected`，不碰门、不写门；`suspend-*`：alice 经 http 门观察 `stock.get` 先通，平台暂停这条自接连接后被拒（403，`operation_disabled`，说明连接被暂停），恢复后再通。脚本没有管理员登录，暂停 / 恢复由脚本代管理员 SQL 改 `workspace_self_connections`（同 `connect-docker-platform-enable` 的做法）；能力本身（平台审计行、入口凭证重签）由内核集成测试覆盖。`suspend-refuses` 失败时脚本已先把连接恢复；恢复也失败会明说，到「平台 · 集成 → 自己接入的门」手动恢复 |
 | `ontology-propose` / `ontology-publish` | S5.1 本体守卫的前置——docker-restart Worker 的结果契约写 `AcceptS2Container --accept_s2_restarted--> AcceptS2Observation`，没有任何领域包声明这些类型，而内核对未在已发布本体里声明的 LinkType 拒绝写入（400 `ontology_violation`） | `propose_ontology_change` 起草两个 ObjectType（`identityKey` 与场景提交的身份一致）与一个 LinkType，`publish_ontology_version` 发布；两步各断言 HTTP 200。守卫本身（故意违规 → 400）由 `accept_s3.sh` 的 `ontology-guard-*` 断言，这里不重复 |
 | `ops-runner-*` | (2)/(4) 的前置——`ops-runner` WorkerDefinition 存在且发布 | 读取真实 `ontology/ops-runner.yaml`（经 kernel 镜像里已有的 `yaml` 包解析，不是脚本自己编的提示词），补上 `capabilities:['request_action']` 与三个门的 `gates` |
+| `image-*` | S11 C-005 AT3（`docs/console-backend-followup-design-2026-12-03.md` 4.7 第 4 条、4.16）：对话里的一张图随提示词交给能看图的模型，给不能看图的模型的图在上传时就被拒；平台开关关着又没设 `ACCEPT_ATTACHMENTS=1` 时不跑（见 §2） | `switch`：开关由本次的平台管理员 `update_platform_settings` 打开，读回两个都是 `true`。`model`：alice `set_agent_profile` 换成 `fake/fake-echo-alt`，`get_attachment_limits` 里图片 `available`。`upload`：新对话里 `POST /api/attachments` 一张 64×48 的 PNG，`get_attachment` 等到 `ready`、`image`、`image/png`、64×48。`to-model`：带着它 `send_chat_message`（`attachmentIds`），这一轮 `completed`，附件的 `messageId` 指向这条消息，fake-llm 的回复里有 `[images: image/png <上传的字节数>]`（它只看最新一条用户输入里的图）。`no-vision`：模型设回原样后图片 `model_no_vision`，再传一张答 409 `model_no_vision`、不回附件 id；随后开关设回原样（场景在那之前失败时由清理设回）。`--real` 的 `real-image` 见 `docs/runbooks/host-accept-real-model.md` |
 | `step2-chat-reply` / `step2-chat-task-created` / `step2-list-pending` / `step2-approval-card` / `step2-approve` / `step2-executed` / `step2-explain` | (2) A 对话「重启测试容器」→ find_\* → invoke_worker → 卡片 → A 批准 → 执行 → explain 全链 | 真实 chat 驱动链路：`entryRestartChatScenario`（fake-llm）驱动入口 agent 依次调 `find_workers`/`invoke_worker`（真实工具结果链式传递，非硬编码 id），`step2-chat-task-created` 核对新 Task 的 `worker_definition_id` 确实是 ops-runner；`step2-chat-entry-tools`（未列在正常路径里，只在链路未解析时触发）FAIL 而非 SKIP——见 §5 "已知偏离" |
 | `step2-request-target` | (2) 的排队范围（S11 GO12） | 重启请求按**已发布**的 `container.restart` 记下目标：已发布版本声明了 `Container` / `id` 时，请求的 `target` 是 `Container` 和它自己参数里的 `id`；已发布版本还没有目标（刚从 GO12 之前的版本升级、owner 还没确认 docker 门的治理刷新）时，请求作用于整个门，和升级前一样，也是 PASS——这时 `list_operations` 必须读到已发布版本确实没有目标，否则 FAIL（目标声明了却没记下是插入路径坏了）。不用 SKIP：任何 SKIP 都让 S2 非零退出，`apply-release.sh` 记作验收失败 |
 | `step3-chat-reply` / `step3-observe-operation-audited` / `step3-chat-no-task` / `step3-no-action-request` | (3) A 问「测试 API 的 GET 返回什么」→ 入口 agent 直接观察，不拉 Worker（task 数不变） | 真实 chat 驱动链路：`entryObserveChatScenario` 驱动入口 agent 调 `accept_s2_api_stock_get`（观察类 gate 投影工具，内部调 `observe_operation`——一个专门的、observe-only 的 capability，不是 `request_action`），回复文本回显该工具的**真实**返回数据（断言含 `NXT`）；`step3-observe-operation-audited` 核对 `audit_records` 确实记了一条 `observe_operation`；`step3-chat-no-task`/`step3-no-action-request` 核对 `tasks`/`action_requests` 表行数在消息前后都不变 |
@@ -684,6 +725,23 @@ drv logout env:NT_ACCEPT_TOKEN; unset NT_ACCEPT_TOKEN NT_ACCEPT_PARAMS s
 ```
 
 `cap` 那一步应打出 `HTTP_STATUS=200` 和 `EXTRACTED=false`。
+
+图片场景的收尾（`image_cleanup`）在定时任务场景的收尾之前跑，也不看 `--keep`（开关和 alice 的模型都不是夹具），只打日志、不判失败：
+场景中途失败、alice 的模型还没设回时设回原样（`cleanup: alice's AgentProfile model back to null — set_agent_profile HTTP 200, now null`）；
+开关是本场景打开的、又还没设回，就由本次的管理员设回（`cleanup: update_platform_settings(attachmentsEnabled,attachmentImagesEnabled back to false,false) HTTP 200, now 'false,false'`）。
+它建的对话和附件留在本次的工作区里，和那里别的行一样。
+
+管理员会话已经没有、或者这一调用失败时，日志里是一行 `cleanup: attachments and images are still on — this run turned them on (they were <a>,<b>) …`，
+开关要手工设回 `they were` 后面的两个值（第一个是「允许对话附件」，第二个是「允许对话里的图片」）：一个平台管理员在控制台「设置与审计」下的
+「平台设置」里，「对话附件」一节把值是 `false` 的那一项取消勾选并保存，保存后它显示未勾选即可。控制台进不去时，用上面那段驱动命令，
+只换两行（值按 `they were` 写，这里是 `false,false`）：
+
+```sh
+export NT_ACCEPT_TOKEN="console:-:$s" NT_ACCEPT_PARAMS='{"attachmentsEnabled":false,"attachmentImagesEnabled":false}'
+drv cap env:NT_ACCEPT_TOKEN update_platform_settings env:NT_ACCEPT_PARAMS "[d.result.attachmentsEnabled, d.result.attachmentImagesEnabled].join(',')"
+```
+
+`cap` 那一步应打出 `HTTP_STATUS=200` 和 `EXTRACTED=` 后面与 `they were` 相同的两个值。
 
 管理员智能体场景的收尾（`admin_agent_cleanup`）也不看 `--keep`：会话和管理员账号不是排障用的夹具。只打日志、不判失败：
 撤回智能体的提案（`withdraw_admin_proposal`，从未应用）、停止管理员智能体（`stop_admin_agent`：会话和 Handle 吊销）、
