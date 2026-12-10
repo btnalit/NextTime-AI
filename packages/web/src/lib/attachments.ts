@@ -94,9 +94,11 @@ export function unavailableReasonText(reason: AttachmentUnavailableReason, t: Tr
     case 'not_supported_yet':
       return t('这种文件暂不支持。', 'This kind of file is not supported yet.');
     case 'model_no_vision':
+      // Review of #1738 (UX P2): say what to do next, not only that it failed. Switching the
+      // chat's model reads the limits again (`ChatPage`), so the image can be picked again there.
       return t(
-        '入口智能体现在用的模型看不了图片。',
-        'The model the entry agent uses now cannot see images.',
+        '入口智能体现在用的模型看不了图片。在对话上方的模型选择里换一个标了「能看图」的模型再传；列表里没有的话，请工作区所有者在「模型与配额」里放开一个。',
+        'The model the entry agent uses now cannot see images. Pick a model marked “takes images” in the model picker above the chat and upload it again; if none is listed, ask a workspace owner to allow one under Models & quotas.',
       );
   }
 }
@@ -200,6 +202,27 @@ export function formatFileSize(bytes: number): string {
   if (mib < 1024) return `${mib < 10 ? mib.toFixed(1) : Math.round(mib)} MB`;
   const gib = mib / 1024;
   return `${gib < 10 ? gib.toFixed(1) : Math.round(gib)} GB`;
+}
+
+/** An image's width × height as its check read them (`summary`), when it did. */
+export function imageDimensionsText(attachment: AttachmentWire): string | null {
+  const width = attachment.summary?.width ?? null;
+  const height = attachment.summary?.height ?? null;
+  return width === null || height === null ? null : `${width}×${height}`;
+}
+
+/** The size a picture of `width` × `height` is drawn at to fit `box` (never larger than it is):
+ *  set on the `<img>` before it loads, so the thread does not jump when it does. */
+export function fitWithin(
+  width: number,
+  height: number,
+  box: { readonly width: number; readonly height: number },
+): { readonly width: number; readonly height: number } {
+  const scale = Math.min(1, box.width / width, box.height / height);
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
 }
 
 /** Whether `code` is one the attachment contract answers (`ATTACHMENT_ERROR_CODE_VALUES`). */

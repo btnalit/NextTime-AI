@@ -1,6 +1,7 @@
 import type { AttachmentLimitsWire, AttachmentWire } from '@nexttime/shared';
 import { type ChangeEvent, useId, useRef } from 'react';
 import {
+  type AttachmentTransport,
   acceptedExtensions,
   attachmentErrorText,
   attachmentStatusText,
@@ -13,6 +14,7 @@ import {
 import { type Translate, useT } from '../../lib/i18n.js';
 import { Button } from '../kit/button.js';
 import { Icon } from '../kit/icon.js';
+import { AttachmentThumbnail } from './AttachmentThumbnail.js';
 import type { AttachmentDraft, DraftFile } from './useAttachmentDraft.js';
 
 export interface AttachFileButtonProps {
@@ -107,13 +109,17 @@ export interface DraftFilesProps {
   readonly draft: AttachmentDraft;
   /** The message box holds no text: a message carries files only with a sentence. */
   readonly textEmpty: boolean;
+  /** Where a ready image is drawn from (its download, AT3); absent draws none. */
+  readonly transport?: AttachmentTransport;
 }
 
 /**
  * components/chat/ComposerAttachments `DraftFiles` (C-005): the files the message being written
- * carries, above the box — each with its state and 「不带上」 — and what still holds the send.
+ * carries, above the box — each with its state and 「不带上」 — and what still holds the send. A
+ * ready image (AT3) is drawn small in place of the clip, so the person sees which picture goes;
+ * the box holds only the reader's own files, so it is drawn wherever its download is a link.
  */
-export function DraftFiles({ draft, textEmpty }: DraftFilesProps) {
+export function DraftFiles({ draft, textEmpty, transport }: DraftFilesProps) {
   const t = useT();
   if (draft.files.length === 0) return null;
   const hint = draft.waiting
@@ -131,7 +137,12 @@ export function DraftFiles({ draft, textEmpty }: DraftFilesProps) {
     <div className="composer-files" data-testid="composer-files">
       <ul className="composer-file-list">
         {draft.files.map((file) => (
-          <DraftFileChip key={file.key} file={file} onLeaveOut={() => draft.leaveOut(file)} />
+          <DraftFileChip
+            key={file.key}
+            file={file}
+            thumbnail={draftThumbnail(file, transport)}
+            onLeaveOut={() => draft.leaveOut(file)}
+          />
         ))}
       </ul>
       {hint !== null ? (
@@ -143,12 +154,33 @@ export function DraftFiles({ draft, textEmpty }: DraftFilesProps) {
   );
 }
 
-function DraftFileChip({ file, onLeaveOut }: { file: DraftFile; onLeaveOut: () => void }) {
+/** Where a draft file is drawn from: a ready image of the chat, at its download. */
+function draftThumbnail(file: DraftFile, transport: AttachmentTransport | undefined) {
+  if (transport === undefined || file.kind !== 'attachment') return null;
+  const { attachment } = file;
+  if (attachment.category !== 'image' || attachment.status !== 'ready') return null;
+  const url = transport.attachmentContentUrl(attachment.id);
+  return url === null ? null : { attachment, url };
+}
+
+function DraftFileChip({
+  file,
+  thumbnail,
+  onLeaveOut,
+}: {
+  file: DraftFile;
+  thumbnail: { readonly attachment: AttachmentWire; readonly url: string } | null;
+  onLeaveOut: () => void;
+}) {
   const t = useT();
   const view = draftFileView(file, t);
   return (
     <li className="composer-file" data-status={view.status} data-testid="composer-file">
-      <Icon name="paperclip" size="s" />
+      {thumbnail !== null ? (
+        <AttachmentThumbnail attachment={thumbnail.attachment} url={thumbnail.url} size="draft" />
+      ) : (
+        <Icon name="paperclip" size="s" />
+      )}
       <span className="composer-file-name" title={view.filename}>
         {view.filename}
       </span>

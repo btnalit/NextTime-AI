@@ -140,7 +140,9 @@ describe('lib/attachments — the page’s own check before a byte leaves', () =
     );
     expect(
       preflightFile({ name: 'photo.png', size: 10 }, limits(['text'], 'model_no_vision'), zh)?.text,
-    ).toBe('入口智能体现在用的模型看不了图片。');
+    ).toBe(
+      '入口智能体现在用的模型看不了图片。在对话上方的模型选择里换一个标了「能看图」的模型再传；列表里没有的话，请工作区所有者在「模型与配额」里放开一个。',
+    );
   });
 
   // Review of #1736 (UX P2): with attachments on and the image switch off, a picked image is

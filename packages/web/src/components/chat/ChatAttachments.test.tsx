@@ -809,3 +809,196 @@ describe('ChatPage files — in the conversation (C-005)', () => {
     ).toEqual([]);
   });
 });
+
+describe('ChatPage files — images (C-005 AT3)', () => {
+  const IMAGE_SUMMARY = { ...SUMMARY, chars: null, lines: null, width: 640, height: 480 };
+  const image = (overrides: Partial<AttachmentWire> = {}) =>
+    ready({
+      id: 'img-1',
+      filename: 'rack.png',
+      category: 'image',
+      mediaType: 'image/png',
+      sizeBytes: 2048,
+      summary: IMAGE_SUMMARY,
+      ...overrides,
+    });
+  const userMessage: ChatMessage = {
+    id: 'm1',
+    role: 'user',
+    text: 'what is in this rack',
+    createdAt: NOW,
+    sequence: 1,
+    turnId: 'turn-1',
+  };
+
+  it('a ready image is drawn in the box from its download, small, in place of the clip; one being checked is not', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({
+      files: [
+        image(),
+        image({ id: 'img-2', status: 'processing', stage: 'parsing', summary: null }),
+      ],
+    });
+    renderChat(fake.client, http, fakeTransport());
+    await opened(fake, http);
+    await waitFor(() => expect(chips()).toHaveLength(2));
+    const [shown, checking] = chips() as [HTMLElement, HTMLElement];
+    const thumb = within(shown).getByTestId('attachment-thumb') as HTMLImageElement;
+    expect(thumb.getAttribute('src')).toBe('/api/attachments/img-1/content');
+    // Named for what it is and which file: "图片：<file name>".
+    expect(thumb.alt.startsWith('图片：')).toBe(true);
+    expect(thumb.alt.endsWith('rack.png')).toBe(true);
+    // 640 × 480 fitted into 48 × 48, keeping its shape.
+    expect([thumb.width, thumb.height]).toEqual([48, 36]);
+    expect(within(checking).queryByTestId('attachment-thumb')).toBeNull();
+    // A picture that does not load is not drawn; its name still says which file it is.
+    fireEvent.error(thumb);
+    expect(within(shown).queryByTestId('attachment-thumb')).toBeNull();
+    expect(shown.textContent).toContain('rack.png');
+  });
+
+  it('under a message: the uploader’s image is drawn above its name with its width × height; someone else’s image, and the uploader’s own text file, show the name only', async () => {
+    const fake = fakeClient(chatRow({ visibility: 'workspace' }));
+    const http = filesHttp({
+      files: [
+        image({ messageId: 'm1' }),
+        image({ id: 'img-2', messageId: 'm1', filename: 'theirs.png', uploadedBy: OTHER }),
+        // Review of #1738 (credentials, a surviving mutant): the uploader's own ready text file
+        // downloads, but is not drawn as a picture.
+        ready({ id: 'txt-1', messageId: 'm1', filename: 'notes.txt' }),
+      ],
+    });
+    renderChat(fake.client, http, fakeTransport());
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver(userMessage);
+      fake.caughtUp();
+    });
+    const files = await screen.findAllByTestId('message-file');
+    expect(files).toHaveLength(3);
+    const [mine, theirs, text] = files as [HTMLElement, HTMLElement, HTMLElement];
+    expect(within(text).getByTestId('message-file-download').textContent).toBe('notes.txt');
+    expect(text.dataset.kind).toBeUndefined();
+    expect(within(text).queryByTestId('attachment-thumb')).toBeNull();
+    expect(mine.dataset.kind).toBe('image');
+    const thumb = within(mine).getByTestId('attachment-thumb') as HTMLImageElement;
+    expect(thumb.getAttribute('src')).toBe('/api/attachments/img-1/content');
+    expect([thumb.width, thumb.height]).toEqual([200, 150]);
+    // The picture is not a second link: the name is the download.
+    expect(thumb.closest('a')).toBeNull();
+    expect(within(mine).getByTestId('message-file-download').textContent).toBe('rack.png');
+    expect(mine.textContent).toContain('2.0 KB · 640×480');
+    expect(theirs.dataset.kind).toBeUndefined();
+    expect(within(theirs).queryByTestId('attachment-thumb')).toBeNull();
+    expect(theirs.textContent).toContain('640×480');
+  });
+
+  it('signed in with an API key, no image is drawn', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({ files: [image({ messageId: 'm1' }), image({ id: 'img-2' })] });
+    renderChat(fake.client, http, { ...fakeTransport(), attachmentContentUrl: () => null });
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver(userMessage);
+      fake.caughtUp();
+    });
+    await screen.findByTestId('message-file');
+    await waitFor(() => expect(chips()).toHaveLength(1));
+    expect(screen.queryAllByTestId('attachment-thumb')).toHaveLength(0);
+  });
+
+  it('switching to a model that cannot see images reads the limits again: a picked image is refused before a byte', async () => {
+    const OK = { status: 'ok', testedAt: null } as const;
+    let model = 'fake/sees';
+    const profile = () => ({
+      principalId: ME,
+      model,
+      excludedSkills: [],
+      excludedGatekeepers: [],
+      excludedWorkerDefinitions: [],
+      promptAddendum: null,
+      autoApproveLow: null,
+      updatedAt: null,
+      updatedBy: null,
+      effective: {
+        model,
+        enabledSkills: [],
+        enabledGatekeepers: [],
+        enabledWorkerDefinitions: [],
+        promptAddendum: '',
+        autoApproveLow: false,
+      },
+    });
+    // The kernel answers for the model the next Turn runs (`model_no_vision`).
+    const limitsFor = (): AttachmentLimitsWire => {
+      const base = limits();
+      return {
+        ...base,
+        categories: base.categories.map((entry) =>
+          entry.category !== 'image'
+            ? entry
+            : model === 'fake/sees'
+              ? { category: 'image', available: true, unavailableReason: null }
+              : { category: 'image', available: false, unavailableReason: 'model_no_vision' },
+        ),
+      };
+    };
+    const fake = fakeClient();
+    const http = filesHttp({
+      extra: {
+        get_attachment_limits: limitsFor,
+        get_agent_profile: profile,
+        get_agent_policy: () => ({
+          workspaceId: 'ws',
+          allowedModels: [],
+          defaultModel: 'fake/sees',
+          memberCanEditProfile: true,
+          maxPromptAddendumChars: 2000,
+          allowedSkills: [],
+          allowedGatekeepers: [],
+          allowMemberAutoApproveLow: false,
+          updatedAt: null,
+          updatedBy: null,
+        }),
+        list_models: () => ({
+          items: [
+            { id: 'fake/sees', provider: 'fake', model: 'sees', vision: true, health: OK },
+            { id: 'fake/text', provider: 'fake', model: 'text', vision: false, health: OK },
+          ],
+        }),
+        set_agent_profile: (params) => {
+          model = (params as { model: string }).model;
+          return profile();
+        },
+      },
+    });
+    const transport = fakeTransport();
+    renderChat(fake.client, http, transport);
+    await opened(fake, http);
+    const select = (await screen.findByTestId('chat-model-select')) as HTMLSelectElement;
+    await waitFor(() => expect(select.options.length).toBe(3));
+    await waitFor(() =>
+      expect(http.calls.some((call) => call.name === 'get_attachment_limits')).toBe(true),
+    );
+    fireEvent.change(select, { target: { value: 'fake/text' } });
+    const switched = () => http.calls.findIndex((call) => call.name === 'set_agent_profile');
+    await waitFor(() => expect(switched()).toBeGreaterThan(-1));
+    await waitFor(() =>
+      expect(
+        http.calls.slice(switched()).some((call) => call.name === 'get_attachment_limits'),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect((screen.getByTestId('composer-attach') as HTMLButtonElement).disabled).toBe(false),
+    );
+    pick(new File(['png'], 'rack.png', { type: 'image/png' }));
+    await waitFor(() => expect(chips()).toHaveLength(1));
+    expect(screen.getByTestId('composer-file-status').textContent).toBe('没传上');
+    const why = screen.getByTestId('composer-file-why').textContent;
+    expect(why).toContain('入口智能体现在用的模型看不了图片。');
+    // Review of #1738 (UX P2): it says what to do next.
+    expect(why).toContain('在对话上方的模型选择里换一个标了「能看图」的模型再传');
+    expect(why).toContain('请工作区所有者在「模型与配额」里放开一个');
+    expect(transport.uploadAttachment).not.toHaveBeenCalled();
+  });
+});

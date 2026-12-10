@@ -48,7 +48,9 @@ export function ObjectRow({
       meta={
         <>
           <FreshnessChip input={{ lastObservedAt: object.lastObservedAt }} asOf={asOf} size="s" />
-          <span className="meta-sep" title={formatDateTime(object.lastObservedAt)}>
+          {/* `data-volatile`: a server time, so the screenshot gate masks it (e2e/lib/
+              determinism.ts) — unmasked, the graph baselines drifted a digit a day. */}
+          <span className="meta-sep" title={formatDateTime(object.lastObservedAt)} data-volatile="">
             {object.lastObservedAt
               ? t(`观测 ${observedRelative}`, `Observed ${observedRelative}`)
               : t(`更新 ${updatedRelative}`, `Updated ${updatedRelative}`)}

@@ -6,6 +6,7 @@ import {
   attachmentStatusText,
   attachmentStatusTone,
   formatFileSize,
+  imageDimensionsText,
   usedAttachmentText,
 } from '../../lib/attachments.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -22,6 +23,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '../kit/sheet.js';
+import { AttachmentThumbnail } from './AttachmentThumbnail.js';
 import { refusedWhy } from './ComposerAttachments.js';
 
 /**
@@ -34,6 +36,8 @@ import { refusedWhy } from './ComposerAttachments.js';
  * then do they get the link — and only signed in with an account: a download is a plain navigation,
  * which an API-key sign-in has no credential for. A removed or expired file keeps its place under
  * the message it went with, as 「已移除」/「已过期」: the message still says it carried a file.
+ * An image (AT3) is also drawn small above its name where its name is a download link, and its
+ * width × height follow its size.
  */
 
 export interface MessageFilesProps {
@@ -50,13 +54,22 @@ export function MessageFiles({ attachments, viewerId, transport }: MessageFilesP
     <ul className="message-files" data-testid="message-files" aria-label={t('附件', 'Files')}>
       {attachments.map((attachment) => {
         const gone = attachment.status === 'removed' || attachment.status === 'expired';
+        const thumbnail = gone ? null : thumbnailUrl(attachment, viewerId, transport);
+        const dimensions = attachment.category === 'image' ? imageDimensionsText(attachment) : null;
         return (
           <li
             key={attachment.id}
             className="message-file"
             data-status={attachment.status}
+            data-kind={thumbnail !== null ? 'image' : undefined}
             data-testid="message-file"
           >
+            {/* The picture only shows which image it is; its name beside it is the download. */}
+            {thumbnail !== null ? (
+              <span className="message-file-thumb" data-testid="message-file-thumb">
+                <AttachmentThumbnail attachment={attachment} url={thumbnail} size="message" />
+              </span>
+            ) : null}
             <Icon name="paperclip" size="s" />
             {gone ? (
               <span className="message-file-gone">
@@ -67,7 +80,10 @@ export function MessageFiles({ attachments, viewerId, transport }: MessageFilesP
             ) : (
               <>
                 <FileName attachment={attachment} viewerId={viewerId} transport={transport} t={t} />
-                <span className="message-file-size">{formatFileSize(attachment.sizeBytes)}</span>
+                <span className="message-file-size">
+                  {formatFileSize(attachment.sizeBytes)}
+                  {dimensions !== null ? ` · ${dimensions}` : ''}
+                </span>
               </>
             )}
           </li>
@@ -75,6 +91,18 @@ export function MessageFiles({ attachments, viewerId, transport }: MessageFilesP
       })}
     </ul>
   );
+}
+
+/** Where an image is drawn from: the address its original downloads at, for the viewer who may
+ *  download it now (`FileName`'s own rule); `null` for any other file. */
+export function thumbnailUrl(
+  attachment: AttachmentWire,
+  viewerId: string | null,
+  transport: AttachmentTransport,
+): string | null {
+  if (attachment.category !== 'image' || attachment.status !== 'ready') return null;
+  if (attachment.uploadedBy !== viewerId) return null;
+  return transport.attachmentContentUrl(attachment.id);
 }
 
 function FileName({

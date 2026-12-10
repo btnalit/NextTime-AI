@@ -915,6 +915,38 @@
   font-style: italic;
 }
 
+/* C-005 AT3: an image a message carried, drawn small above its name (where it downloads for the
+ * viewer); in the box, beside its name in place of the clip. */
+.message-file[data-kind="image"] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.message-file-thumb {
+  display: flex;
+  flex-basis: 100%;
+  justify-content: flex-end;
+}
+
+.attachment-thumb {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+}
+
+.attachment-thumb-message {
+  max-height: 150px;
+}
+
+.attachment-thumb-draft {
+  width: auto;
+  max-height: 48px;
+}
+
 .turn-read-files {
   align-self: flex-start;
   display: inline-flex;

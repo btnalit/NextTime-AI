@@ -9,7 +9,8 @@ export interface ModelsTableProps {
 
 /** components/ModelsTable: the llm-proxy allow-list `list_models` (S3.11) projects — read-only
  *  everywhere it appears (`/govern/models`'s own table and `/me/agent`'s placeholder preview,
- *  S3.13 not being built yet). No provider keys, no pricing — just what a caller may pick. */
+ *  S3.13 not being built yet). No provider keys, no pricing — just what a caller may pick, and
+ *  whether it takes images (C-005 AT3). */
 export function ModelsTable({ models }: ModelsTableProps) {
   const t = useT();
   if (models.length === 0) {
@@ -33,6 +34,7 @@ export function ModelsTable({ models }: ModelsTableProps) {
             <th>{t('模型', 'Model')}</th>
             <th>{t('供应商', 'Provider')}</th>
             <th>{t('模型 ID', 'Model ID')}</th>
+            <th>{t('图片', 'Images')}</th>
             <th>{t('状态', 'Status')}</th>
           </tr>
         </thead>
@@ -45,6 +47,14 @@ export function ModelsTable({ models }: ModelsTableProps) {
               </td>
               <td className="mono text-3" data-label={t('模型 ID', 'Model ID')}>
                 {row.id}
+              </td>
+              <td data-label={t('图片', 'Images')} data-testid={`model-vision-${row.id}`}>
+                {/* C-005 AT3: images sent in a chat go only to a model marked as taking them. */}
+                {row.vision === true ? (
+                  <span className="tag">{t('能看图', 'Takes images')}</span>
+                ) : (
+                  <span className="text-3">{t('只读文字', 'Text only')}</span>
+                )}
               </td>
               <td data-label={t('状态', 'Status')}>
                 {/* No health from the kernel reads 状态未知 (review M1), never a blank. */}
