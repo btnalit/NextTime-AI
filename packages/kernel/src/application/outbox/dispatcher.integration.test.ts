@@ -155,7 +155,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
       });
 
-      const dispatcher = new OutboxDispatcher(pool, { maxAttempts: 2 });
+      // No wait between attempts: this test is about the count (legacy 1068's test below is
+      // about the wait).
+      const dispatcher = new OutboxDispatcher(pool, { maxAttempts: 2, retryDelayMs: () => 0 });
       dispatcher.subscribe('FactAsserted', (event) => {
         if (event.factId === factId) throw new Error('boom');
       });
@@ -191,6 +193,73 @@ describe.runIf(DATABASE_URL !== undefined)(
       const stillDeadLettered = await findRow();
       expect(stillDeadLettered.rows[0]?.attempts).toBe(2);
       expect(stillDeadLettered.rows[0]?.dispatched_at).toBeNull();
+    });
+
+    it('legacy 1068: a failed attempt sets when the row may be tried again, and the claim leaves it alone until then', async () => {
+      const factId = randomUUID();
+
+      await skipEarlierRows();
+      await withWorkspace(pool, { workspaceId, principalId }, async (client) => {
+        await enqueue(client, {
+          type: 'FactAsserted',
+          workspaceId,
+          factId,
+          epistemicStatus: 'asserted',
+        });
+      });
+
+      const findRow = () =>
+        pool.query<{ attempts: number; dispatched_at: Date | null; wait_ms: number | null }>(
+          `select attempts, dispatched_at,
+                  (extract(epoch from (next_attempt_at - now())) * 1000)::float8 as wait_ms
+           from outbox
+           where workspace_id = $1 and event_type = 'FactAsserted' and payload ->> 'factId' = $2`,
+          [workspaceId, factId],
+        );
+
+      let failing = true;
+      const deliveries: string[] = [];
+      const dispatcher = new OutboxDispatcher(pool);
+      dispatcher.subscribe('FactAsserted', (event, meta) => {
+        if (event.factId !== factId) return;
+        if (failing) throw new Error('downstream unavailable');
+        deliveries.push(meta.outboxId);
+      });
+
+      // Never attempted: no wait yet.
+      expect((await findRow()).rows[0]?.wait_ms).toBeNull();
+
+      for (let i = 0; i < 200; i += 1) {
+        if (((await findRow()).rows[0]?.attempts ?? 0) >= 1) break;
+        await dispatcher.pollOnce().catch(() => {});
+      }
+      const afterFailure = (await findRow()).rows[0];
+      expect(afterFailure?.attempts).toBe(1);
+      // Two seconds from the attempt, less the little time since.
+      expect(afterFailure?.wait_ms).toBeGreaterThan(1_000);
+      expect(afterFailure?.wait_ms).toBeLessThanOrEqual(2_000);
+
+      // Inside the wait the consumer is back, but the claim does not reach the row.
+      failing = false;
+      for (let i = 0; i < 5; i += 1) {
+        await dispatcher.pollOnce();
+      }
+      expect(deliveries).toHaveLength(0);
+      expect((await findRow()).rows[0]?.attempts).toBe(1);
+
+      // Once its moment has come (backdated here, instead of sleeping), the next poll delivers it.
+      await pool.query(
+        `update outbox set next_attempt_at = now() - interval '1 millisecond'
+         where workspace_id = $1 and payload ->> 'factId' = $2`,
+        [workspaceId, factId],
+      );
+      for (let i = 0; i < 200 && deliveries.length === 0; i += 1) {
+        if ((await dispatcher.pollOnce()) === 0) break;
+      }
+      expect(deliveries).toHaveLength(1);
+      const delivered = (await findRow()).rows[0];
+      expect(delivered?.attempts).toBe(2);
+      expect(delivered?.dispatched_at).not.toBeNull();
     });
 
     it('pruneDispatched deletes only dispatched rows past the cutoff, never an undelivered/dead-lettered one', async () => {

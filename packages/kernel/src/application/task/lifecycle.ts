@@ -1,4 +1,6 @@
 import {
+  type ActionRequestFailureKind,
+  type ActionRequestStatus,
   type CapabilityScope,
   IllegalTransition,
   TASK_TRANSITIONS,
@@ -491,6 +493,87 @@ export async function completeTaskWithResult(
 }
 
 /**
+ * Legacy 1064 (#1740 R1): whether a crashed run's ActionRequest in each status lets its Task retry.
+ * A crash retry is a fresh WorkerRun with a fresh `sid`, so the same `request_action` call gets a
+ * fresh default idempotency key (`gateway/request-action-handler.ts`, R-53 / D-12) and asks again:
+ * a second approval card, or a second execution under auto-approval.
+ *
+ *   - `retries`: nothing ran, nothing will, and no person said no — `denied` (policy), `expired`,
+ *     `withdrawn`.
+ *   - `stops`: the action has run, may be running or may still run; or a person refused it
+ *     (`rejected`), and a retry would put the same card in front of them again.
+ *   - `failed` goes by its kind ({@link RETRY_AFTER_FAILURE_KIND}): the gate refused it or never got
+ *     it, or its outcome is unknown.
+ *
+ * Every status is listed, so a new one does not compile until it is placed; the query in
+ * `runAskedForAnAction` stops on anything not listed as `retries` (fail closed).
+ */
+const RETRY_AFTER_ACTION_STATUS = {
+  proposed: 'stops',
+  policy_evaluated: 'stops',
+  auto_approved: 'stops',
+  pending_approval: 'stops',
+  approved: 'stops',
+  rejected: 'stops',
+  expired: 'retries',
+  denied: 'retries',
+  executing: 'stops',
+  executed: 'stops',
+  failed: 'by_failure_kind',
+  verified: 'stops',
+  compensated: 'stops',
+  withdrawn: 'retries',
+} as const satisfies Record<ActionRequestStatus, 'stops' | 'retries' | 'by_failure_kind'>;
+
+/** A `failed` ActionRequest by its kind (governance 0021: every `failed` row has one): the gate
+ *  refused it or never got it — nothing ran — or its outcome is unknown. */
+const RETRY_AFTER_FAILURE_KIND = {
+  not_delivered: 'retries',
+  refused: 'retries',
+  outcome_unknown: 'stops',
+} as const satisfies Record<ActionRequestFailureKind, 'stops' | 'retries'>;
+
+const STATUSES_THAT_RETRY = Object.entries(RETRY_AFTER_ACTION_STATUS)
+  .filter(([, verdict]) => verdict === 'retries')
+  .map(([status]) => status);
+const FAILURE_KINDS_THAT_RETRY = Object.entries(RETRY_AFTER_FAILURE_KIND)
+  .filter(([, verdict]) => verdict === 'retries')
+  .map(([kind]) => kind);
+
+/** Whether the WorkerRun, or a run it started (`invoke_worker`, down the `parent_worker_run_id`
+ *  tree, depth ≤ 3 by I18), has an ActionRequest that stops a retry
+ *  ({@link RETRY_AFTER_ACTION_STATUS}). The retry would start the same children again, and their
+ *  fresh `sid`s ask again just as the run's own would. Fail closed: a row whose status (or
+ *  `failed` kind) is not one that retries — a null kind included — stops it. Such a run's Task is
+ *  not retried: the people and the entry agent decide. */
+async function runAskedForAnAction(
+  client: PoolClient,
+  workspaceId: string,
+  workerRunId: string,
+): Promise<boolean> {
+  const result = await client.query<{ asked: boolean }>(
+    `with recursive tree as (
+       select $2::uuid as id
+       union
+       select wr.id from worker_runs wr
+         join tree on wr.parent_worker_run_id = tree.id
+        where wr.workspace_id = $1
+     )
+     select exists (
+       select 1 from action_requests ar
+         join tree on ar.parent_worker_run_id = tree.id
+        where ar.workspace_id = $1
+          and not coalesce(
+                ar.status = any($3::text[])
+                or (ar.status = 'failed' and ar.failure_kind = any($4::text[])),
+                false)
+     ) as asked`,
+    [workspaceId, workerRunId, STATUSES_THAT_RETRY, FAILURE_KINDS_THAT_RETRY],
+  );
+  return result.rows[0]?.asked === true;
+}
+
+/**
  * Fetches `workerRunId`'s current supervisor status and reacts — the single reaction rule shared
  * by `invoke.ts`'s `wait=true` poll and `reaper.ts`'s interval scan:
  *
@@ -505,8 +588,10 @@ export async function completeTaskWithResult(
  *     see `spawnWorkerRunForRetry` below), unless the Task is `waiting_approval` (P1-6 fix: a
  *     fresh WorkerRun is not the one the outstanding ActionRequest's `parent_worker_run_id` points
  *     back to, so requeuing cannot help it), or the Task is a goal step's attempt (`stepAttempt`
- *     set: S11 GO2 — the step retries with a new Task, never inside this one) — either way, a
- *     second failure, a blocked Task or an attempt Task marks it `failed: worker_failed`.
+ *     set: S11 GO2 — the step retries with a new Task, never inside this one), or the crashed run
+ *     asked for an action that has run, may be running or may still run (legacy 1064,
+ *     `runAskedForAnAction` below) — either way, a second failure, a blocked Task, an attempt Task
+ *     or such a run marks it `failed: worker_failed`.
  *   - `terminated` — marks the Task `failed: timeout` when `reason === 'timeout'` (the supervisor's
  *     own duration enforcement), for a Task `running` or `waiting_approval`; a `reason ===
  *     'requested'` termination is assumed already handled by whoever called `terminateTask` (this
@@ -603,6 +688,12 @@ export async function reactToSupervisorStatus(
             'failed',
           );
           if (!moved) return false;
+          // Legacy 1064: decided in the transaction that terminated the run and revoked its Handle
+          // tree — the run is gone, and neither it nor a run it started asks for anything more.
+          if (await runAskedForAnAction(client, workspaceId, workerRunId)) {
+            await failTaskRow(client, workspaceId, onBehalfOf, task.id, 'worker_failed');
+            return false;
+          }
           const bumped = await client.query(
             `update tasks set retry_count = retry_count + 1
              where workspace_id = $1 and id = $2 and retry_count = $3 and status = 'running'`,

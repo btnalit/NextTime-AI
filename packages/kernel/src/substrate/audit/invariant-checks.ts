@@ -1,5 +1,6 @@
 import { ACTION_REQUEST_EDGES } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
+import { OUTBOX_MAX_ATTEMPTS } from '../outbox/index.js';
 import {
   DEFAULT_GOAL_BUDGET_GRACE_MS,
   checkIG1,
@@ -77,7 +78,10 @@ import {
  *   `activities_one_running_turn_per_chat_uidx` partial unique index).
  * - `ops.outbox_stuck` — an `outbox` row with `dispatched_at is null` older than a configurable
  *   threshold (default 30 minutes) — §13 "outbox 派发器崩溃 ... 消费者幂等" assumes the dispatcher
- *   eventually catches up; a row stuck well past that is a live symptom worth alerting on.
+ *   eventually catches up; a row stuck well past that is a live symptom worth alerting on. Each
+ *   sample entry carries the row's attempt count, and dead-lettered rows (attempts at the
+ *   dispatcher's cap, `OUTBOX_MAX_ATTEMPTS`: never tried again) come first, marked as such — the
+ *   ones an operator has to replay by hand, apart from rows still being retried (legacy 1068).
  * - `ops.collector_silent` (S6, docs/STATUS.md leftover 41 後半; docs/console-completion-plan.md
  *   §8 "采集器与外部运行时的连续 401 / 非零错误进 /internal/metrics") — a Source owned by a `service`
  *   Principal (a collector, an external runtime) in an active `standard` workspace that has
@@ -829,16 +833,22 @@ async function checkOutboxStuck(
   thresholdMs: number,
 ): Promise<InvariantCheckResult> {
   const cutoff = new Date(Date.now() - thresholdMs).toISOString();
-  const result = await client.query<{ workspace_id: string; id: string }>(
-    `select workspace_id, id from outbox
+  const result = await client.query<{ workspace_id: string; id: string; attempts: number }>(
+    `select workspace_id, id, attempts from outbox
      where dispatched_at is null and created_at < $1::timestamptz
-     order by created_at, id`,
-    [cutoff],
+     order by attempts >= $2 desc, created_at, id`,
+    [cutoff, OUTBOX_MAX_ATTEMPTS],
   );
   return {
     invariant: 'ops.outbox_stuck',
     violations: result.rows.length,
-    sample: result.rows.slice(0, SAMPLE_LIMIT).map((row) => `${row.workspace_id}:${row.id}`),
+    sample: result.rows
+      .slice(0, SAMPLE_LIMIT)
+      .map((row) =>
+        row.attempts >= OUTBOX_MAX_ATTEMPTS
+          ? `${row.workspace_id}:${row.id} (dead-lettered after ${row.attempts} attempts)`
+          : `${row.workspace_id}:${row.id} (${row.attempts} attempts)`,
+      ),
   };
 }
 
