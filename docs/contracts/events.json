@@ -452,7 +452,8 @@
             "hold",
             "release_hold",
             "revise",
-            "cleanup_finished"
+            "cleanup_finished",
+            "ask_confirmation"
           ],
           "type": "string"
         },
@@ -1906,6 +1907,58 @@
                 "data"
               ],
               "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "createdAt": {
+                  "type": "string"
+                },
+                "data": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "goal_awaiting_confirmation",
+                  "type": "string"
+                },
+                "readAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subject": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "const": "goal_run",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "id",
+                "createdAt",
+                "readAt",
+                "kind",
+                "subject",
+                "data"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -1917,6 +1970,26 @@
       "required": [
         "type",
         "notification"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "type": {
+          "const": "notification.read",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "ids"
       ],
       "type": "object"
     },

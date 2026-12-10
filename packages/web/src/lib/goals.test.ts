@@ -612,6 +612,27 @@ describe('lib/goals', () => {
     );
   });
 
+  it('legacy 1065: a verifying goal that waits for its requester alone says so, as a wait on them', () => {
+    const budget = goalBudgetRows(goalRun(), zh);
+    const verifying = (awaitingConfirmation: boolean): GoalDetailWire => ({
+      ...goalDetail(),
+      status: 'verifying',
+      awaitingConfirmation,
+    });
+    expect(goalStateNote(verifying(true), undefined, budget, zh)).toEqual({
+      tone: 'warn',
+      text: '平台能做的验收检查都已通过（或没有），只等请求人确认是否达成：用「确认达成」，或用「结束目标…」按未达成结束。',
+    });
+    expect(goalStateNote(verifying(true), undefined, budget, en)?.text).toBe(
+      'Every check the platform makes passed (or there is none); only the requester’s word is left: Confirm achieved, or End goal… as not achieved.',
+    );
+    // Still checking: the platform's own note, as before.
+    expect(goalStateNote(verifying(false), undefined, budget, zh)).toEqual({
+      tone: 'info',
+      text: '所有步骤都已完成，平台正在做目标的验收检查。',
+    });
+  });
+
   it('UX P2 on #1486: while the evaluation seal pauses the requester’s agents, the goal says nothing starts until it is released', () => {
     const budget = goalBudgetRows(goalRun(), zh);
     const held = (extra: Partial<GoalDetailWire> = {}): GoalDetailWire => ({
@@ -1783,6 +1804,17 @@ describe('goalMilestoneText (S11 GO5e-2)', () => {
       expect(new Set(texts).size).toBe(GOAL_RUN_CHANGE_VALUES.length);
       expect(texts).not.toContain(goalMilestoneText(base, translate));
     }
+  });
+
+  it('legacy 1065: the ask to confirm tells the requester where to give their word', () => {
+    expect(
+      goalMilestoneText({ ...base, change: 'ask_confirmation', status: 'verifying' }, zh),
+    ).toBe('验收只等你确认：到目标页确认达成，或按未达成结束它');
+    expect(
+      goalMilestoneText({ ...base, change: 'ask_confirmation', status: 'verifying' }, en),
+    ).toBe(
+      'The checks wait for your word alone: confirm it achieved on the goal’s page, or end it as not achieved',
+    );
   });
 
   it('a lifted hold says the goal is still paused, and why, when the pause it took over stays (#737 UX P3-1)', () => {

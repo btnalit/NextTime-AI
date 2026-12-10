@@ -141,6 +141,12 @@ export function notificationLine(notification: NotificationWire, t: Translate): 
         : t('你的目标结束了，没有达成', 'Your goal finished without being achieved');
     case 'goal_failed':
       return t('你的目标失败了', 'Your goal failed');
+    case 'goal_awaiting_confirmation':
+      // Legacy 1065: the platform's checks passed (or there are none); the requester's word is left.
+      return t(
+        '你的目标等你确认是否达成',
+        'Your goal waits for you to say whether it was achieved',
+      );
     case 'goal_paused': {
       if (notification.data.held) {
         return t(

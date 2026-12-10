@@ -4,7 +4,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type CapabilityCaller, type PushSource, SILENT_PUSH_SOURCE } from '../lib/clients.js';
 import { HttpError } from '../lib/http-client.js';
-import type { NotificationCreatedPush } from '../lib/ws-client.js';
+import type { NotificationCreatedPush, NotificationReadPush } from '../lib/ws-client.js';
 import { useNotifications } from './useNotifications.js';
 import { PermissionsProvider } from './usePermissions.js';
 
@@ -30,14 +30,26 @@ function scriptedCaller(answers: Answers): CapabilityCaller & {
   };
 }
 
-function pushes(): PushSource & { created: (n: NotificationWire) => void; resync: () => void } {
+function pushes(): PushSource & {
+  created: (n: NotificationWire) => void;
+  read: (ids: readonly string[]) => void;
+  resync: () => void;
+} {
   const created = new Set<(event: NotificationCreatedPush) => void>();
+  const read = new Set<(event: NotificationReadPush) => void>();
   const resynced = new Set<() => void>();
   return {
     ...SILENT_PUSH_SOURCE,
     onNotificationCreated: (handler) => {
       created.add(handler);
       return () => created.delete(handler);
+    },
+    onNotificationRead: (handler) => {
+      read.add(handler);
+      return () => read.delete(handler);
+    },
+    read: (ids) => {
+      for (const fn of read) fn({ ids });
     },
     onResynced: (handler) => {
       resynced.add(handler);
@@ -87,6 +99,22 @@ describe('useNotifications', () => {
 
     act(() => source.resync());
     await waitFor(() => expect(reads(http)).toBe(3));
+  });
+
+  it('legacy 1036: the platform marking some read shows them read at once and reads again', async () => {
+    let page = { items: [goalFailed('n-2'), goalFailed('n-1')], unread: 2 };
+    const http = scriptedCaller({ list_notifications: () => page });
+    const source = pushes();
+    const { result } = renderHook(() => useNotifications(http, source), {
+      wrapper: PermissionsProvider,
+    });
+    await waitFor(() => expect(result.current.unread).toBe(2));
+
+    page = { items: [goalFailed('n-2'), goalFailed('n-1', '2026-12-04T09:00:00.000Z')], unread: 1 };
+    act(() => source.read(['n-1']));
+    expect(result.current.items.find((n) => n.id === 'n-1')?.readAt).not.toBeNull();
+    expect(result.current.unread).toBe(1);
+    await waitFor(() => expect(reads(http)).toBe(2));
   });
 
   it('refresh reads again (the 通知 page after it marks one read)', async () => {

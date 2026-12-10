@@ -254,6 +254,11 @@ export function buildGoalUpdateContent(input: GoalUpdateContentInput): SystemGoa
     case 'verify':
       text = `${goal}: every step is done; the platform is checking whether it was achieved`;
       break;
+    case 'ask_confirmation':
+      // Legacy 1065: every check the platform makes passed (or there is none); the requester's
+      // word is what is left.
+      text = `${goal} waits for the requester's word on whether it was achieved: confirm it on the Goals page, or end it as not achieved`;
+      break;
     case 'complete':
       text =
         outcome === 'achieved' || outcome === 'not_achieved'

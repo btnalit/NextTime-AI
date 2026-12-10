@@ -30,6 +30,7 @@ import {
   workerSpecDigest,
 } from '../task/index.js';
 import { getProcedure } from '../worker/index.js';
+import { readGoalRunsAwaitingConfirmation } from './acceptance-checks.js';
 import {
   type GoalAcceptanceCheckView,
   type GoalAcceptanceView,
@@ -150,10 +151,13 @@ export interface GoalRunSummary {
     readonly triggerRunId: string;
     readonly chatId: string | null;
   } | null;
+  /** Legacy 1065: it waits for its requester's word alone (`acceptance-checks.ts`
+   *  `awaitsRequesterConfirmation` on its current round); `false` unless `verifying`. */
+  readonly awaitingConfirmation: boolean;
 }
 
 /** {@link GoalRunSummary} of each of `goals`, in their order — three queries, whatever their
- *  number (four when a Trigger started one of them). */
+ *  number (one more when a Trigger started one of them, and one more when one is verifying). */
 export async function summarizeGoalRuns(
   client: PoolClient,
   workspaceId: string,
@@ -188,6 +192,7 @@ export async function summarizeGoalRuns(
     workspaceId,
     goals.flatMap((goal) => (goal.fromTrigger ? [goal.fromTrigger.triggerId] : [])),
   );
+  const awaiting = await readGoalRunsAwaitingConfirmation(client, workspaceId, goals);
   return goals.map((goal) => ({
     goal,
     usage: {
@@ -209,6 +214,7 @@ export async function summarizeGoalRuns(
           chatId: triggers.get(goal.fromTrigger.triggerId)?.chatId ?? null,
         }
       : null,
+    awaitingConfirmation: awaiting.has(goal.id),
   }));
 }
 

@@ -74,6 +74,7 @@ function run(overrides: Record<string, unknown> = {}) {
     confirmedAt: T1,
     endedAt: null,
     readOnly: false,
+    awaitingConfirmation: false,
     ...overrides,
   };
 }
@@ -1362,6 +1363,109 @@ test.describe('S11 GO18b: an independent review on a goal (stand-in reads)', () 
             },
           ],
         },
+      });
+    });
+  }
+});
+
+/**
+ * Legacy 1065: a goal whose every check the platform makes passed, so it waits for its requester's
+ * word alone. The requester — the signed-in owner here — finds it under 等你决定 in the bell, and on
+ * its page the note says the wait is theirs, beside 确认达成. The goal reads are stand-ins as above.
+ */
+test.describe('legacy 1065: a goal that waits for its requester’s word (stand-in reads)', () => {
+  test.skip(!OWNER_API_KEY, 'set WEB_E2E_BASE_URL and WEB_E2E_API_KEY to run this suite');
+
+  const pendingCheck = (checkKey: string, kind: string, status: string, prompt: string | null) => ({
+    checkKey,
+    kind,
+    status,
+    check:
+      kind === 'observe_predicate' && PLAN_V2.acceptance[0]?.kind === 'observe_predicate'
+        ? PLAN_V2.acceptance[0].check
+        : null,
+    fact: null,
+    prompt,
+    review: null,
+    attempts: status === 'passed' ? 1 : 0,
+    lastError: null,
+    observationId: null,
+    factId: null,
+    decisionId: null,
+    nextAttemptAt: null,
+    settledAt: status === 'passed' ? T3 : null,
+    overridden: false,
+  });
+  const ROUND = {
+    round: 1,
+    planRevision: 2,
+    openedAt: T3,
+    checks: [
+      pendingCheck('certs', 'observe_predicate', 'passed', null),
+      pendingCheck('looks-right', 'requester_confirm', 'pending', '证书看起来对'),
+    ],
+  };
+
+  for (const width of [1440, 390] as const) {
+    test(`the bell and the goal’s page say it waits for its requester at ${width}`, async ({
+      page,
+    }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await answerGoalReads(page);
+      const owner = (await signedInOwner(page)).id;
+      const waiting = async () => {
+        const ownerId = await owner;
+        NAMES[ownerId] = { kind: 'principal', name: 'owner' };
+        return run({
+          status: 'verifying',
+          pauseReason: null,
+          onBehalfOf: ownerId,
+          awaitingConfirmation: true,
+          stepCounts: { ...run().stepCounts, pending: 0, waiting: 0, succeeded: 3 },
+        });
+      };
+      await page.route('**/api/cap/list_goals', async (route) =>
+        route.fulfill(answer('list_goals', { items: [await waiting()] })),
+      );
+      await page.route('**/api/cap/get_goal', async (route) =>
+        route.fulfill(
+          answer('get_goal', {
+            ...DETAIL,
+            ...(await waiting()),
+            planRevision: revision(2),
+            acceptance: { ...DETAIL.acceptance, rounds: [ROUND] },
+          }),
+        ),
+      );
+      await page.route('**/api/cap/list_goal_unresolved_actions', (route) =>
+        route.fulfill(answer('list_goal_unresolved_actions', { items: [] })),
+      );
+      await loginAsOwner(page);
+
+      // Something waits on the reader, so the bell opens on 等你决定.
+      await expect(page.getByTestId('decisions-bell')).toHaveAttribute('data-count', /^[1-9]\d*$/, {
+        timeout: 15_000,
+      });
+      await page.getByRole('button', { name: /^等你决定：\d+ 件/ }).click();
+      const popover = page.getByTestId('decisions-popover');
+      const row = popover.locator('[data-testid="decision-row"][data-kind="goal"]');
+      await expect(row).toHaveCount(1, { timeout: 15_000 });
+      await expect(row).toContainText('目标 · 等你确认是否达成');
+      await page.screenshot({
+        path: testInfo.outputPath(`goal-awaiting-confirmation-bell-${width}.png`),
+        fullPage: true,
+      });
+
+      await row.getByRole('link').click();
+      await expect(page).toHaveURL(new RegExp(`#/work/goals/${GOAL}$`));
+      const note = page.getByTestId('goal-state-note');
+      await expect(note).toContainText(
+        '平台能做的验收检查都已通过（或没有），只等请求人确认是否达成：用「确认达成」，或用「结束目标…」按未达成结束。',
+      );
+      await expect(page.getByRole('button', { name: '确认达成' })).toBeEnabled();
+      await page.screenshot({
+        path: testInfo.outputPath(`goal-awaiting-confirmation-${width}.png`),
+        fullPage: true,
       });
     });
   }

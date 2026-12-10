@@ -1712,7 +1712,8 @@ export function isMetaOntologyObjectType(objectType: string): objectType is Meta
  * ({@link NOTIFICATION_KIND_SUBJECT_TYPE}) and its own small `data` (wire/notification.ts), and is
  * written by one outbox consumer of `application/linkage`:
  *   - `action_request_pending`: an ActionRequest waits for the recipient's decision — they hold a
- *     grant that can decide it (I14). From `ActionRequestPending`.
+ *     grant that can decide it (I14). From `ActionRequestPending`. Legacy 1036: marked read by the
+ *     platform once the request no longer waits — someone decided it, it expired or was withdrawn.
  *   - `action_request_decided`: the recipient's own ActionRequest was approved or rejected by
  *     someone else, or expired undecided. Not for a goal step's request (the goal pauses and says
  *     so). From `ActionRequestUpdated`.
@@ -1723,6 +1724,10 @@ export function isMetaOntologyObjectType(objectType: string): objectType is Meta
  *   - `goal_failed`: the recipient's GoalRun failed. From `GoalRunUpdated`.
  *   - `goal_paused`: the recipient's GoalRun paused for a reason of the platform's, or a workspace
  *     owner holds it — never the recipient's own pause. From `GoalRunUpdated`.
+ *   - `goal_awaiting_confirmation` (legacy 1065): the recipient's GoalRun waits for their word on
+ *     whether it was achieved — its verification round's checks the platform makes and its reviews
+ *     all passed, or it has none, and its `requester_confirm` is pending. From `GoalRunUpdated`
+ *     (`ask_confirmation`). Marked read by the platform once the run no longer waits for it.
  *   - `budget_warning`: the workspace crossed 80% of a daily budget; every active owner hears of
  *     it. From `BudgetWarning` (`scope: workspace_daily`).
  *   - `trigger_auto_paused` (C-006 TR3): the platform paused the recipient's scheduled task — its
@@ -1746,6 +1751,7 @@ export const NOTIFICATION_KIND_VALUES = [
   'trigger_auto_paused',
   'trigger_run_skipped',
   'trigger_run_failed',
+  'goal_awaiting_confirmation',
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KIND_VALUES)[number];
 export const NotificationKindSchema = asEnum(NOTIFICATION_KIND_VALUES);
@@ -1778,6 +1784,7 @@ export const NOTIFICATION_KIND_SUBJECT_TYPE: Readonly<
   trigger_auto_paused: 'trigger',
   trigger_run_skipped: 'trigger',
   trigger_run_failed: 'trigger',
+  goal_awaiting_confirmation: 'goal_run',
 };
 
 /** The ActionRequest statuses an `action_request_decided` notification reports: a person's

@@ -259,6 +259,64 @@ export async function readCurrentAcceptanceRound(
   return result.rows.map(mapRow);
 }
 
+/**
+ * Legacy 1065: whether `round` — a run's current round ({@link readCurrentAcceptanceRound}) — waits
+ * for its requester's word alone: its `requester_confirm` is pending and every other check of it,
+ * the platform's and the reviews, passed (or it has none). Exactly what `confirm_goal_acceptance`
+ * accepts (`acceptance.ts`). The advance asks the requester once per stay (`ask_confirmation`,
+ * `advance.ts` phase V); the run's read says so (`awaitingConfirmation`), which 「等你决定」 counts.
+ */
+export function awaitsRequesterConfirmation(
+  round: readonly Pick<AcceptanceCheckRow, 'kind' | 'status'>[],
+): boolean {
+  return (
+    round.some((check) => check.kind === 'requester_confirm' && check.status === 'pending') &&
+    round.every((check) => check.kind === 'requester_confirm' || check.status === 'passed')
+  );
+}
+
+/** Legacy 1065: of `goals`, the ids of the `verifying` ones whose current round
+ *  {@link awaitsRequesterConfirmation} — one query, whatever their number (none when none is
+ *  verifying). `updatedAt` is the time each entered `verifying`, as for
+ *  {@link readCurrentAcceptanceRound}. */
+export async function readGoalRunsAwaitingConfirmation(
+  client: PoolClient,
+  workspaceId: string,
+  goals: readonly {
+    readonly id: string;
+    readonly status: string;
+    readonly updatedAt: Date;
+  }[],
+): Promise<ReadonlySet<string>> {
+  const verifying = goals.filter((goal) => goal.status === 'verifying');
+  if (verifying.length === 0) return new Set();
+  const result = await client.query<{
+    goal_run_id: string;
+    kind: GoalAcceptanceCheckKind;
+    status: GoalAcceptanceCheckStatus;
+  }>(
+    `select c.goal_run_id, c.kind, c.status
+       from unnest($2::uuid[], $3::timestamptz[]) as g(id, since)
+       join goal_acceptance_checks c
+         on c.workspace_id = $1 and c.goal_run_id = g.id and c.created_at >= g.since
+      where c.round = (select max(m.round) from goal_acceptance_checks m
+                        where m.workspace_id = $1 and m.goal_run_id = g.id)`,
+    [workspaceId, verifying.map((goal) => goal.id), verifying.map((goal) => goal.updatedAt)],
+  );
+  const rounds = new Map<
+    string,
+    { kind: GoalAcceptanceCheckKind; status: GoalAcceptanceCheckStatus }[]
+  >();
+  for (const row of result.rows) {
+    const round = rounds.get(row.goal_run_id) ?? [];
+    round.push({ kind: row.kind, status: row.status });
+    rounds.set(row.goal_run_id, round);
+  }
+  return new Set(
+    [...rounds].filter(([, round]) => awaitsRequesterConfirmation(round)).map(([id]) => id),
+  );
+}
+
 async function auditCheck(
   client: PoolClient,
   workspaceId: string,

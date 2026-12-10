@@ -43,7 +43,9 @@ export interface Decisions {
  * `list_connection_requests` (owner), the goals they asked for (`list_goals{onBehalfOf}`) — and
  * takes the admin-proposal count `AppShell` already reads. Asked again on approval pushes, after a
  * WS reconnect (pushes sent while it was down are lost), when the reader moves in the console and
- * when they come back to the tab: goals and connection requests have no push of their own.
+ * when they come back to the tab: goals and connection requests have no push of their own — but a
+ * goal that comes to wait on its requester tells them (a goal notification, legacy 1065), and one
+ * that stops marks that read (`notification.read`, legacy 1036), so goals are read again on both.
  *
  * `AppShell` calls it once and provides the result ({@link DecisionsProvider}); the bell, 今天 and
  * the nav badge read the same object, so a decision taken anywhere moves all three together.
@@ -85,7 +87,8 @@ export function useDecisions(
     () =>
       http.call<ListPage<GoalRunWire>>('list_goals', {
         onBehalfOf: principalId,
-        status: ['proposed', 'paused'],
+        // Legacy 1065: a verifying one may wait for its requester's word (`goalWait`).
+        status: ['proposed', 'paused', 'verifying'],
         limit: 50,
       }),
     [http, principalId],
@@ -113,12 +116,18 @@ export function useDecisions(
     };
     const unsubPending = pushes.onActionPending(() => refreshers.current.refreshPending());
     const unsubUpdated = pushes.onActionUpdated(() => refreshers.current.refreshPending());
+    const unsubCreated = pushes.onNotificationCreated(({ notification }) => {
+      if (notification.subject.type === 'goal_run') refreshers.current.refreshGoals();
+    });
+    const unsubRead = pushes.onNotificationRead(() => refreshers.current.refreshGoals());
     const unsubResynced = pushes.onResynced(all);
     window.addEventListener('hashchange', all);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       unsubPending();
       unsubUpdated();
+      unsubCreated();
+      unsubRead();
       unsubResynced();
       window.removeEventListener('hashchange', all);
       document.removeEventListener('visibilitychange', onVisible);

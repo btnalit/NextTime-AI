@@ -2497,6 +2497,13 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '所有步骤做完，平台开始跑目标的验收检查。',
     enHint: 'Every step is done; the platform runs the goal’s acceptance checks.',
   },
+  'goal_run.ask_confirmation': {
+    zh: '等请求人确认',
+    en: 'Asked the requester',
+    zhHint: '平台能做的验收都已通过（或没有），只等请求人确认是否达成；每次进入验收只问一次。',
+    enHint:
+      'Every check the platform makes passed (or there is none); the goal waits for its requester’s word alone. Asked once each time it verifies.',
+  },
   'goal_run.complete': {
     zh: '目标已结束',
     en: 'Goal ended',

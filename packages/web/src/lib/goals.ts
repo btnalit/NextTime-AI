@@ -562,6 +562,13 @@ export function goalMilestoneText(milestone: GoalMilestone, t: Translate): strin
         : t('目标计划已修订，继续之前仍是暂停', 'Goal plan revised; it stays paused until resumed');
     case 'verify':
       return t('所有步骤都已完成，平台正在验收', 'Every step is done; the platform is checking it');
+    case 'ask_confirmation':
+      // Legacy 1065: every check the platform makes passed (or there is none) — the run waits for
+      // this reader's word alone, which the goal's page asks for.
+      return t(
+        '验收只等你确认：到目标页确认达成，或按未达成结束它',
+        'The checks wait for your word alone: confirm it achieved on the goal’s page, or end it as not achieved',
+      );
     case 'complete': {
       // Worded as the goal's page words it (`goalStateNote`): an end "not achieved" is never
       // "completed" (#737 UX P2-1); the line's outcome chip carries the colour.
@@ -1921,13 +1928,23 @@ export function goalStateNote(
         ? { tone: 'warn', text: t(AGENTS_PAUSED_AHEAD[0], AGENTS_PAUSED_AHEAD[1]) }
         : null;
     case 'verifying':
-      return {
-        tone: 'info',
-        text: t(
-          '所有步骤都已完成，平台正在做目标的验收检查。',
-          'Every step is done; the platform is making the goal’s acceptance checks.',
-        ),
-      };
+      // Legacy 1065: once every check the platform makes passed, nothing moves until the requester
+      // says whether it was achieved — said as a wait on them, not as the platform still checking.
+      return goal.awaitingConfirmation
+        ? {
+            tone: 'warn',
+            text: t(
+              '平台能做的验收检查都已通过（或没有），只等请求人确认是否达成：用「确认达成」，或用「结束目标…」按未达成结束。',
+              'Every check the platform makes passed (or there is none); only the requester’s word is left: Confirm achieved, or End goal… as not achieved.',
+            ),
+          }
+        : {
+            tone: 'info',
+            text: t(
+              '所有步骤都已完成，平台正在做目标的验收检查。',
+              'Every step is done; the platform is making the goal’s acceptance checks.',
+            ),
+          };
     case 'paused':
       return pausedNote(goal, unresolved, budget, t);
     case 'cancelling':

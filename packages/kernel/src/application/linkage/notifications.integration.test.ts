@@ -17,7 +17,9 @@ import {
   decodeNotificationCursor,
   insertNotification,
   listNotifications,
+  markDecisionNotificationsRead,
   markNotificationsRead,
+  publishNotificationsRead,
   toWireNotification,
 } from './notifications.js';
 
@@ -282,6 +284,72 @@ describe.runIf(DATABASE_URL !== undefined)(
         attempt('goal_failed', 'goal_run', '{}', '2026-12-04T00:00:00.000123Z'),
       ).rejects.toThrow(/notifications_created_ms/);
       await expect(attempt('budget_warning', 'workspace')).resolves.toBeDefined();
+      // Legacy 1065 (linkage 0006): a goal waiting for its requester's word is about the goal.
+      await expect(attempt('goal_awaiting_confirmation', 'goal_run')).resolves.toBeDefined();
+      await expect(attempt('goal_awaiting_confirmation', 'action_request')).rejects.toThrow(
+        /notifications_kind_subject/,
+      );
+    });
+
+    // Legacy 1036: a notification asking its recipient to decide something is marked read by the
+    // platform once its subject no longer waits for them — as that recipient (I-N1), only that kind
+    // about that subject, once (I-N4), and the recipient's sessions are told which.
+    it('legacy 1036: marks one recipient’s decision notifications about a subject read, as them, once', async () => {
+      const alice = await newPrincipal();
+      const bob = await newPrincipal();
+      const request = randomUUID();
+      const pending = (recipientId: string, subjectId = request): NotificationInput => ({
+        recipientId,
+        kind: 'action_request_pending',
+        subjectId,
+        data: {},
+        sourceOutboxId: outboxId(),
+      });
+      const mine = await insert(alice, pending(alice));
+      const another = await insert(alice, pending(alice, randomUUID()));
+      const decided = await insert(alice, {
+        recipientId: alice,
+        kind: 'action_request_decided',
+        subjectId: request,
+        data: { status: 'approved' },
+        sourceOutboxId: outboxId(),
+      });
+      const bobs = await insert(bob, pending(bob));
+      if (!mine || !another || !decided || !bobs) throw new Error('expected rows');
+
+      const mark = (principalId: string, recipientId: string) =>
+        inTx(principalId, (client) =>
+          markDecisionNotificationsRead(
+            client,
+            workspaceId,
+            recipientId,
+            'action_request_pending',
+            request,
+          ),
+        );
+      // Another person's transaction marks nothing of alice's: RLS keeps it to the recipient.
+      expect(await mark(bob, alice)).toEqual([]);
+      expect(await mark(alice, alice)).toEqual([mine.id]);
+      // Once: a second call (a redelivered event) marks nothing, and the first time stays.
+      const first = (await list(alice)).items.find((row) => row.id === mine.id)?.readAt;
+      expect(first).not.toBeNull();
+      expect(await mark(alice, alice)).toEqual([]);
+      const items = (await list(alice)).items;
+      expect(items.find((row) => row.id === mine.id)?.readAt).toEqual(first);
+      // Only that kind about that subject: another request's, and the decision, stay unread.
+      expect(items.find((row) => row.id === another.id)?.readAt).toBeNull();
+      expect(items.find((row) => row.id === decided.id)?.readAt).toBeNull();
+      expect((await list(bob)).items.find((row) => row.id === bobs.id)?.readAt).toBeNull();
+
+      const pushed: PrincipalPushEvent[] = [];
+      const unsubscribe = subscribeToPrincipalPushEvents(alice, (event) => pushed.push(event));
+      try {
+        publishNotificationsRead(alice, []);
+        publishNotificationsRead(alice, [mine.id]);
+      } finally {
+        unsubscribe();
+      }
+      expect(pushed).toEqual([{ type: 'notification.read', ids: [mine.id] }]);
     });
 
     it('a notification is only ever marked read, once (I-N4)', async () => {

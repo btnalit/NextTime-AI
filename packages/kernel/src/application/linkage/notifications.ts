@@ -17,7 +17,9 @@ import { publishPrincipalPushEvent } from '../chat/index.js';
  * (`insertNotification`, in the transaction that writes the event's chat message), push it once
  * the transaction commits (`publishNotifications`), and `list_notifications` /
  * `mark_notifications_read` read and mark the caller's own (`application/gateway/
- * notification-handlers.ts`).
+ * notification-handlers.ts`). Legacy 1036: a notification asking its recipient to decide something
+ * is marked read by the consumer that sees its subject no longer waits for them
+ * (`markDecisionNotificationsRead`, pushed as `notification.read`).
  *
  * Every function runs in a transaction scoped to the recipient (`withWorkspace` with their
  * principal): RLS is what keeps a call to the caller's own rows, the explicit `recipient_id` in
@@ -155,6 +157,49 @@ export function publishNotifications(rows: readonly (NotificationRow | null)[]):
       notification: toWireNotification(row),
     });
   }
+}
+
+/** The kinds that ask their recipient to decide something (legacy 1036): each stays unread only
+ *  while its subject still waits for them — 「等你决定」 counts the same thing, and a person should
+ *  not find it unread there once nothing waits. */
+export type DecisionNotificationKind = Extract<
+  NotificationKind,
+  'action_request_pending' | 'goal_awaiting_confirmation'
+>;
+
+/**
+ * Legacy 1036: marks `recipientId`'s unread notifications of `kind` about `subjectId` read, now —
+ * the producer's call once the subject no longer waits for them (an action request decided or
+ * expired, a goal no longer waiting for its requester's word). Idempotent: one already read keeps
+ * its first `read_at` (only unread rows are taken; linkage 0004's trigger refuses re-marking), so a
+ * redelivered event marks nothing. Returns the ids it marked, for {@link publishNotificationsRead}.
+ *
+ * Like every write here, the caller's transaction must be scoped to `recipientId` (linkage 0004's
+ * mark-read policy, I-N1): the platform marks a person's row only as that person, never another's.
+ */
+export async function markDecisionNotificationsRead(
+  client: PoolClient,
+  workspaceId: string,
+  recipientId: string,
+  kind: DecisionNotificationKind,
+  subjectId: string,
+): Promise<readonly string[]> {
+  const result = await client.query<{ id: string }>(
+    `update notifications set read_at = now()
+      where workspace_id = $1 and recipient_id = $2 and kind = $3 and subject_type = $4
+        and subject_id = $5 and read_at is null
+      returning id`,
+    [workspaceId, recipientId, kind, NOTIFICATION_KIND_SUBJECT_TYPE[kind], subjectId],
+  );
+  return result.rows.map((row) => row.id);
+}
+
+/** Tells `recipientId`'s connected sessions which of their notifications the platform marked read
+ *  (`notification.read`), so a bell's unread count follows without waiting for a re-read. Call it
+ *  after the transaction that marked them has committed; nothing is sent for none. */
+export function publishNotificationsRead(recipientId: string, ids: readonly string[]): void {
+  if (ids.length === 0) return;
+  publishPrincipalPushEvent(recipientId, { type: 'notification.read', ids: [...ids] });
 }
 
 /** The workspace's active human owners — who hears of a workspace-wide event (`budget_warning`):

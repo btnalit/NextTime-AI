@@ -111,6 +111,7 @@ import {
   createGoalRun,
 } from './service.js';
 import type { GoalRunBudget, GoalRunRow, StepRunRow } from './types.js';
+import { summarizeGoalRuns } from './views.js';
 
 /**
  * application/goal/advancer.integration (S11 GO2, GO3a): the deterministic advancer against real
@@ -895,7 +896,9 @@ describe.runIf(DATABASE_URL !== undefined)(
           expect(row.payload.by).toBe('advancer');
         }
         expect(await outboxCount('StepRunUpdated', goalRunId)).toBe(audit.length);
-        expect(await outboxCount('GoalRunUpdated', goalRunId)).toBe(3); // propose, confirm, verify
+        // propose, confirm, verify — and (legacy 1065) its round, with no check the platform makes,
+        // asks the requester.
+        expect(await outboxCount('GoalRunUpdated', goalRunId)).toBe(4);
       });
     });
 
@@ -5623,6 +5626,104 @@ describe.runIf(DATABASE_URL !== undefined)(
           changed: false,
           decisionId: confirmed.decisionId,
         });
+      });
+
+      /** Legacy 1065: the run's `goal_run.ask_confirmation` rows and its `GoalRunUpdated` events
+       *  with that change. */
+      const asksOf = async (goalRunId: string) => ({
+        audit: (await goalAudit(goalRunId))
+          .filter((row) => row.action === 'goal_run.ask_confirmation')
+          .map((row) => row.payload),
+        events: (
+          await raw<{ payload: Record<string, unknown> }>(
+            `select payload from outbox
+              where workspace_id = $1 and event_type = 'GoalRunUpdated'
+                and payload ->> 'goalRunId' = $2 and payload ->> 'change' = 'ask_confirmation'
+              order by id`,
+            [workspaceId, goalRunId],
+          )
+        ).map((row) => row.payload),
+      });
+      /** Legacy 1065: whether a read of the run says it waits for its requester's word alone. */
+      const awaitingOf = async (goalRunId: string) => {
+        const goal = await goalOf(goalRunId);
+        const [summary] = await admin((client) => summarizeGoalRuns(client, workspaceId, [goal]));
+        return summary?.awaitingConfirmation;
+      };
+
+      it('legacy 1065: a round that waits for the requester alone tells them once, on entering — not on each advance after — and a read says it waits for them', async () => {
+        const requester = await newPrincipal();
+        const { goalRunId } = await verifyingGoal(requester);
+        const ask = {
+          resultingStatus: 'verifying',
+          by: 'advancer',
+          round: 1,
+          checkKey: 'requester_confirm',
+        };
+        const event = {
+          type: 'GoalRunUpdated',
+          workspaceId,
+          goalRunId,
+          status: 'verifying',
+          change: 'ask_confirmation',
+        };
+        expect(await asksOf(goalRunId)).toEqual({ audit: [ask], events: [event] });
+        expect(await awaitingOf(goalRunId)).toBe(true);
+        for (let i = 0; i < 2; i += 1) {
+          expect(await advance(goalRunId, requester)).toMatchObject({ status: 'verifying' });
+        }
+        expect(await asksOf(goalRunId)).toEqual({ audit: [ask], events: [event] });
+        // Not a status change: the run stays as it was.
+        expect((await goalOf(goalRunId)).status).toBe('verifying');
+
+        await confirmAs(goalRunId, requester);
+        expect(await awaitingOf(goalRunId)).toBe(false);
+        await advance(goalRunId, requester);
+        expect(await goalOf(goalRunId)).toMatchObject({ status: 'completed' });
+        expect(await awaitingOf(goalRunId)).toBe(false);
+        expect((await asksOf(goalRunId)).events).toHaveLength(1);
+      });
+
+      it('legacy 1065: with a check the platform makes, the requester is asked only once it passed — not while it is pending, nor when it settled unmet', async () => {
+        const requester = await newPrincipal();
+        const { goalRunId } = await verifyingGoal(requester, [observe(), CONFIRM]);
+        expect(await asksOf(goalRunId)).toEqual({ audit: [], events: [] });
+        expect(await awaitingOf(goalRunId)).toBe(false);
+        expect(await advance(goalRunId, requester)).toMatchObject({ status: 'verifying' });
+        expect((await asksOf(goalRunId)).events).toEqual([]);
+
+        observeClient.answer = RUNNING;
+        expect(await observeNow(goalRunId)).toBe('passed');
+        expect(await awaitingOf(goalRunId)).toBe(true);
+        await advance(goalRunId, requester);
+        await advance(goalRunId, requester);
+        expect((await asksOf(goalRunId)).audit).toEqual([
+          { resultingStatus: 'verifying', by: 'advancer', round: 1, checkKey: 'report' },
+        ]);
+
+        const unmet = await verifyingGoal(requester, [observe(), CONFIRM]);
+        observeClient.answer = async () => ({ data: { name: 'web', state: 'exited' } });
+        expect(await observeNow(unmet.goalRunId, 'up', { maxAttempts: 1 })).toBe('failed');
+        await advance(unmet.goalRunId, requester);
+        expect((await goalOf(unmet.goalRunId)).status).toBe('paused');
+        expect(await asksOf(unmet.goalRunId)).toEqual({ audit: [], events: [] });
+        expect(await awaitingOf(unmet.goalRunId)).toBe(false);
+      });
+
+      it('legacy 1065: each stay in verifying asks once — paused and resumed, its new round asks again; a paused run is not waiting for the requester', async () => {
+        const requester = await newPrincipal();
+        const { goalRunId } = await verifyingGoal(requester);
+        await asRequester(requester, (client) =>
+          pauseGoalRun(client, workspaceId, { goalRunId, actor: by(requester) }),
+        );
+        expect(await awaitingOf(goalRunId)).toBe(false);
+        await asRequester(requester, (client) =>
+          resumeGoalRun(client, workspaceId, { goalRunId, actor: by(requester) }),
+        );
+        expect(await advance(goalRunId, requester)).toMatchObject({ status: 'verifying' });
+        await advance(goalRunId, requester);
+        expect((await asksOf(goalRunId)).audit.map((row) => row.round)).toEqual([1, 2]);
+        expect(await awaitingOf(goalRunId)).toBe(true);
       });
 
       it('legacy 682: a confirmation the run no longer ended on is not given again — the requester paused it and declared the outcome', async () => {

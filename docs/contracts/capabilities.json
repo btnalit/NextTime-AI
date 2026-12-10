@@ -30179,6 +30179,9 @@
           ],
           "type": "object"
         },
+        "awaitingConfirmation": {
+          "type": "boolean"
+        },
         "budget": {
           "additionalProperties": false,
           "properties": {
@@ -33096,6 +33099,7 @@
         "confirmedAt",
         "endedAt",
         "readOnly",
+        "awaitingConfirmation",
         "planRevision",
         "revisions",
         "steps",
@@ -49127,6 +49131,9 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "awaitingConfirmation": {
+                "type": "boolean"
+              },
               "budget": {
                 "additionalProperties": false,
                 "properties": {
@@ -49428,7 +49435,8 @@
               "updatedAt",
               "confirmedAt",
               "endedAt",
-              "readOnly"
+              "readOnly",
+              "awaitingConfirmation"
             ],
             "type": "object"
           },
@@ -49884,7 +49892,8 @@
                 "budget_warning",
                 "trigger_auto_paused",
                 "trigger_run_skipped",
-                "trigger_run_failed"
+                "trigger_run_failed",
+                "goal_awaiting_confirmation"
               ],
               "type": "string"
             },
@@ -49900,7 +49909,8 @@
                   "budget_warning",
                   "trigger_auto_paused",
                   "trigger_run_skipped",
-                  "trigger_run_failed"
+                  "trigger_run_failed",
+                  "goal_awaiting_confirmation"
                 ],
                 "type": "string"
               },
@@ -50542,6 +50552,58 @@
                       },
                       "type": {
                         "const": "trigger",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "id"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "id",
+                  "createdAt",
+                  "readAt",
+                  "kind",
+                  "subject",
+                  "data"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "data": {
+                    "additionalProperties": false,
+                    "properties": {},
+                    "type": "object"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "goal_awaiting_confirmation",
+                    "type": "string"
+                  },
+                  "readAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "subject": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "const": "goal_run",
                         "type": "string"
                       }
                     },

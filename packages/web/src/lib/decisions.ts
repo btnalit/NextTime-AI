@@ -50,21 +50,27 @@ export interface DecisionItem {
 /** Why a goal waits on the person who asked for it — `null` when it does not. A pause the
  *  requester asked for, or an owner's hold, waits on no one's decision; a pause for a decision, a
  *  hand check of a target system, a spent budget, no progress, lost authority or refused model
- *  calls each needs the requester to choose what happens next. */
+ *  calls each needs the requester to choose what happens next; and (legacy 1065) a verifying one
+ *  whose round waits for their word alone needs them to say whether it was achieved. */
 export function goalWait(
-  goal: Pick<GoalRunWire, 'status' | 'pauseReason' | 'pausedByAuthority'>,
-): 'confirm' | GoalRunPauseReason | null {
+  goal: Pick<GoalRunWire, 'status' | 'pauseReason' | 'pausedByAuthority'> &
+    Partial<Pick<GoalRunWire, 'awaitingConfirmation'>>,
+): 'confirm' | 'acceptance' | GoalRunPauseReason | null {
   if (goal.status === 'proposed') return 'confirm';
+  // An older kernel's row says nothing of it: not a decision.
+  if (goal.status === 'verifying') return goal.awaitingConfirmation === true ? 'acceptance' : null;
   if (goal.status !== 'paused' || goal.pauseReason === null) return null;
   if (goal.pausedByAuthority === 'owner') return null;
   if (goal.pauseReason === 'requested') return null;
   return goal.pauseReason;
 }
 
-function goalWaitText(wait: 'confirm' | GoalRunPauseReason, t: Translate): string {
+function goalWaitText(wait: 'confirm' | 'acceptance' | GoalRunPauseReason, t: Translate): string {
   switch (wait) {
     case 'confirm':
       return t('目标 · 等你确认后开始', 'Goal · starts once you confirm it');
+    case 'acceptance':
+      return t('目标 · 等你确认是否达成', 'Goal · say whether it was achieved');
     case 'needs_decision':
       return t('目标 · 需要你决定下一步', 'Goal · needs your decision');
     case 'awaiting_reconcile':

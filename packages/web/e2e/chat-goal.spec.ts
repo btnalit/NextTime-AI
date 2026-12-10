@@ -87,6 +87,7 @@ function proposedGoal(requester: string) {
     confirmedAt: null,
     endedAt: null,
     readOnly: false,
+    awaitingConfirmation: false,
     planRevision: {
       id: 'rev-1',
       goalRunId: GOAL,

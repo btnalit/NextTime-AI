@@ -79,6 +79,12 @@ const SAMPLES: readonly NotificationWire[] = [
     subject: { type: 'trigger', id: 'tr-1' },
     data: { failure: 'plan_refused' },
   },
+  {
+    ...base,
+    kind: 'goal_awaiting_confirmation',
+    subject: { type: 'goal_run', id: 'goal-4' },
+    data: {},
+  },
 ].map((sample) => NotificationWireSchema.parse(sample));
 
 function sample<K extends NotificationWire['kind']>(
@@ -125,6 +131,15 @@ describe('notificationLine', () => {
     } as const;
     // Legacy 1037: the goal page's word for it, 锁定.
     expect(notificationLine(held, ZH)).toBe('所有者锁定了你的目标，要由所有者解除锁定');
+  });
+
+  it('a goal that waits for its requester’s word asks them, and opens on the goal (legacy 1065)', () => {
+    expect(notificationLine(sample('goal_awaiting_confirmation'), ZH)).toBe(
+      '你的目标等你确认是否达成',
+    );
+    expect(notificationLine(sample('goal_awaiting_confirmation'), EN)).toBe(
+      'Your goal waits for you to say whether it was achieved',
+    );
   });
 
   it('a goal achieved says so in one phrase (legacy 1038)', () => {

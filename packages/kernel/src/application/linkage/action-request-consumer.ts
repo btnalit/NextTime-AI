@@ -31,7 +31,9 @@ import {
   type NotificationInput,
   type NotificationRow,
   insertNotification,
+  markDecisionNotificationsRead,
   publishNotifications,
+  publishNotificationsRead,
 } from './notifications.js';
 import { insertPendingContextItem } from './store.js';
 
@@ -85,6 +87,14 @@ import { insertPendingContextItem } from './store.js';
  * a goal step raised (`stepRunId`): the goal acts on the decision itself, and the person hears of
  * the goal (`goal-consumer.ts`). The other statuses are the platform's (`auto_approved`, `denied`,
  * the execution's own) and stay chat messages only.
+ *
+ * Legacy 1036: an `action_request_pending` says the request waits for a decision. Once it no longer
+ * does — any update delivered here (decided, expired, withdrawn, or what came after) — each
+ * target's is marked read in the transaction of their update message, as them (I-N1), and their
+ * tabs are told (`notification.read`) once it commits. Who is a holder is computed again at the
+ * update; a person who held it when it was raised and holds it no longer keeps theirs unread until
+ * they read it. A Pending delivered after the request was decided (its delivery retried, the
+ * update's did not) writes its card but no notification: the request no longer waits.
  */
 
 type ActionRequestEventType = 'ActionRequestPending' | 'ActionRequestUpdated';
@@ -153,7 +163,10 @@ async function writeActionMessage(
   /** CB7: the notification `principalId` gets for this event, if any — written in the same
    *  transaction; the caller pushes the returned row once this resolves (committed). */
   notification: NotificationInput | null,
-): Promise<NotificationRow | null> {
+  /** Legacy 1036: whether the request no longer waits — `principalId`'s `action_request_pending`
+   *  about it is marked read in the same transaction; the caller pushes the ids once committed. */
+  noLongerWaits: boolean,
+): Promise<{ readonly notification: NotificationRow | null; readonly readIds: readonly string[] }> {
   return withWorkspace(deps.pool, { workspaceId, principalId }, async (client) => {
     const chat = await resolveChat(client, workspaceId, principalId);
     const message = await insertChatMessage(client, workspaceId, {
@@ -186,7 +199,21 @@ async function writeActionMessage(
         sourceOutboxId: outboxId,
       });
     }
-    return notification ? insertNotification(client, workspaceId, notification) : null;
+    const readIds = noLongerWaits
+      ? await markDecisionNotificationsRead(
+          client,
+          workspaceId,
+          principalId,
+          'action_request_pending',
+          subjectId,
+        )
+      : [];
+    return {
+      notification: notification
+        ? await insertNotification(client, workspaceId, notification)
+        : null,
+      readIds,
+    };
   });
 }
 
@@ -269,7 +296,7 @@ export function registerActionRequestConsumers(
         isHolder,
         suspectedSecretValues: countSuspectedSecrets(actionRequest.params, { secretFields: true }),
       });
-      const notification = await writeActionMessage(
+      const { notification } = await writeActionMessage(
         deps,
         event.workspaceId,
         principalId,
@@ -281,7 +308,8 @@ export function registerActionRequestConsumers(
           ? (client, ws, pid) =>
               resolveRequesterChat(client, ws, pid, actionRequest.parentWorkerRunId)
           : resolveDefaultChat,
-        isHolder
+        // Legacy 1036: decided before this delivery, it no longer waits.
+        isHolder && actionRequest.status === 'pending_approval'
           ? {
               recipientId: principalId,
               kind: 'action_request_pending',
@@ -290,6 +318,7 @@ export function registerActionRequestConsumers(
               sourceOutboxId: meta.outboxId,
             }
           : null,
+        false,
       );
       publishNotifications([notification]);
     }
@@ -339,7 +368,7 @@ export function registerActionRequestConsumers(
         isHolder,
         failureKind: actionRequest.failureKind,
       });
-      const notification = await writeActionMessage(
+      const { notification, readIds } = await writeActionMessage(
         deps,
         event.workspaceId,
         principalId,
@@ -364,8 +393,10 @@ export function registerActionRequestConsumers(
               sourceOutboxId: meta.outboxId,
             }
           : null,
+        true,
       );
       publishNotifications([notification]);
+      publishNotificationsRead(principalId, readIds);
     }
 
     seenUpdatedOutboxIds.add(meta.outboxId);

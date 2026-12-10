@@ -219,6 +219,8 @@ const SAMPLE_EVENTS: PlatformEvent[] = [
       readAt: null,
     },
   },
+  // Legacy 1036: the platform marked a recipient's decision notifications read.
+  { type: 'notification.read', ids: ['n1', 'n2'] },
   {
     type: 'trigger.updated',
     trigger: {
@@ -283,9 +285,9 @@ describe('PlatformEventSchema', () => {
     }
   });
 
-  it('covers all twenty-five variants (15 domain + 10 chat/ws)', () => {
+  it('covers all twenty-six variants (15 domain + 11 chat/ws)', () => {
     const seenTypes = new Set(SAMPLE_EVENTS.map((e) => e.type));
-    expect(seenTypes.size).toBe(25);
+    expect(seenTypes.size).toBe(26);
   });
 
   it('rejects an event with an unknown discriminant', () => {

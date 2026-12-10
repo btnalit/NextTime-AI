@@ -3,7 +3,11 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type CapabilityCaller, type PushSource, SILENT_PUSH_SOURCE } from '../lib/clients.js';
 import { HttpError } from '../lib/http-client.js';
-import type { ActionPendingPush } from '../lib/ws-client.js';
+import type {
+  ActionPendingPush,
+  NotificationCreatedPush,
+  NotificationReadPush,
+} from '../lib/ws-client.js';
 import { useDecisions } from './useDecisions.js';
 import { PermissionsProvider } from './usePermissions.js';
 
@@ -29,16 +33,36 @@ function scriptedCaller(answers: Answers): CapabilityCaller & {
   };
 }
 
-function pushes(): PushSource & { pending: () => void } {
+function pushes(): PushSource & {
+  pending: () => void;
+  created: (event: NotificationCreatedPush) => void;
+  read: (event: NotificationReadPush) => void;
+} {
   const listeners = new Set<(event: ActionPendingPush) => void>();
+  const createdListeners = new Set<(event: NotificationCreatedPush) => void>();
+  const readListeners = new Set<(event: NotificationReadPush) => void>();
   return {
     ...SILENT_PUSH_SOURCE,
     onActionPending: (handler) => {
       listeners.add(handler);
       return () => listeners.delete(handler);
     },
+    onNotificationCreated: (handler) => {
+      createdListeners.add(handler);
+      return () => createdListeners.delete(handler);
+    },
+    onNotificationRead: (handler) => {
+      readListeners.add(handler);
+      return () => readListeners.delete(handler);
+    },
     pending: () => {
       for (const fn of listeners) fn({} as ActionPendingPush);
+    },
+    created: (event) => {
+      for (const fn of createdListeners) fn(event);
+    },
+    read: (event) => {
+      for (const fn of readListeners) fn(event);
     },
   };
 }
@@ -86,7 +110,8 @@ describe('useDecisions', () => {
     const goalsCall = http.calls.find((c) => c.name === 'list_goals');
     expect(goalsCall?.params).toMatchObject({
       onBehalfOf: 'p-1',
-      status: ['proposed', 'paused'],
+      // Legacy 1065: a verifying goal may wait for its requester's word.
+      status: ['proposed', 'paused', 'verifying'],
     });
     expect(http.calls.find((c) => c.name === 'list_connection_requests')?.params).toEqual({
       status: 'requested',
@@ -215,5 +240,53 @@ describe('useDecisions', () => {
     goals = GOALS;
     act(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
     await waitFor(() => expect(result.current.counts.goals).toBe(1));
+  });
+
+  it('legacy 1065 + 1036: a goal notification re-reads goals — the ask adds the row, its read takes it away', async () => {
+    const asking = {
+      items: [
+        {
+          id: 'g-2',
+          status: 'verifying',
+          awaitingConfirmation: true,
+          pauseReason: null,
+          pausedByAuthority: null,
+          statement: '确认周报已发',
+          updatedAt: '2026-12-01T08:00:00Z',
+        },
+      ],
+    };
+    let goals: typeof asking = { items: [] };
+    const http = scriptedCaller({
+      list_pending: () => ({ items: [] }),
+      list_connection_requests: () => ({ items: [] }),
+      list_goals: () => goals,
+    });
+    const source = pushes();
+    const { result } = renderHook(() => useDecisions(http, source, 'p-1', null), {
+      wrapper: PermissionsProvider,
+    });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(result.current.counts.goals).toBe(0);
+
+    goals = asking;
+    act(() =>
+      source.created({
+        notification: {
+          id: 'n-1',
+          kind: 'goal_awaiting_confirmation',
+          subject: { type: 'goal_run', id: 'g-2' },
+          data: {},
+          createdAt: '2026-12-01T08:00:00Z',
+          readAt: null,
+        },
+      }),
+    );
+    await waitFor(() => expect(result.current.counts.goals).toBe(1));
+    expect(result.current.items[0]?.detail).toBe('目标 · 等你确认是否达成');
+
+    goals = { items: [] };
+    act(() => source.read({ ids: ['n-1'] }));
+    await waitFor(() => expect(result.current.counts.goals).toBe(0));
   });
 });

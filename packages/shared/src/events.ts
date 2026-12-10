@@ -402,10 +402,19 @@ const TaskUpdatedPushEvent = z.object({
 // CB7 (C-007): a notification was written for the person this connection is (`application/linkage`,
 // after its transaction commits). Like `chat.message`, the resource rides whole under its own key —
 // the same `NotificationWire` `list_notifications` returns, never a second shape. Nothing is pushed
-// when one is marked read: the caller already has `mark_notifications_read`'s answer.
+// when a person marks theirs read: the caller already has `mark_notifications_read`'s answer.
 const NotificationCreatedEvent = z.object({
   type: z.literal('notification.created'),
   notification: NotificationWireSchema,
+});
+
+// Legacy 1036: the platform marked some of this person's notifications read — ones that asked them
+// to decide something that no longer waits for them (an action request someone decided, or that
+// expired; a goal that no longer waits for their confirmation). By id only: a reader refreshes with
+// `list_notifications`.
+const NotificationReadEvent = z.object({
+  type: z.literal('notification.read'),
+  ids: z.array(z.string()),
 });
 
 // C-006 (TR1 contract; docs/console-backend-followup-design-2026-12-03.md §5.9): a scheduled task
@@ -449,6 +458,7 @@ export const PlatformEventSchema = z.discriminatedUnion('type', [
   ActionUpdatedEvent,
   TaskUpdatedPushEvent,
   NotificationCreatedEvent,
+  NotificationReadEvent,
   TriggerUpdatedEvent,
   TriggerRunEvent,
 ]);

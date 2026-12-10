@@ -2,7 +2,7 @@ import type { GoalRunChange } from '@nexttime/shared';
 import { withWorkspace } from '../../adapters/db/pool.js';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
 import { insertChatMessage, publishChatPushEvent } from '../chat/index.js';
-import { type GoalRunRow, getGoalRun } from '../goal/index.js';
+import { type GoalRunRow, getGoalRun, readGoalRunsAwaitingConfirmation } from '../goal/index.js';
 import type { OutboxDeliveryMeta } from '../outbox/index.js';
 import { resolveGoalChat } from './chat-targets.js';
 import { buildGoalUpdateContent } from './content.js';
@@ -11,7 +11,9 @@ import {
   type NotificationInput,
   type NotificationRow,
   insertNotification,
+  markDecisionNotificationsRead,
   publishNotifications,
+  publishNotificationsRead,
 } from './notifications.js';
 import { insertPendingContextItem } from './store.js';
 
@@ -41,6 +43,14 @@ import { insertPendingContextItem } from './store.js';
  * pause or hold, or a completion on their own word (`outcomeBasis: requester`, a paused run they
  * ended). The other changes are the requester's own (confirm, reject, resume, cancel, revise) or
  * the platform's steps on the way (verify, cleanup).
+ *
+ * Legacy 1065 + 1036: a fourth is a decision only the requester makes — `ask_confirmation`, the
+ * advancer telling them, once per stay in `verifying`, that the run waits for their word alone
+ * (`goal_awaiting_confirmation`, while it still does). Once the run no longer waits — whatever the
+ * change delivered: the completion on their confirmation, a pause, an end, a cancel — that
+ * notification is marked read for them in the same transaction, and their tabs are told
+ * (`notification.read`) once it commits. Their confirmation itself writes no event; the advance it
+ * makes due completes the run, and that change marks it.
  */
 
 type GoalRunUpdatedEvent = Extract<DomainEvent, { type: 'GoalRunUpdated' }>;
@@ -63,10 +73,15 @@ const NOT_FOR_THE_AGENT: ReadonlySet<GoalRunChange> = new Set(['propose']);
 function goalNotification(
   event: GoalRunUpdatedEvent,
   goal: GoalRunRow,
+  awaitingConfirmation: boolean,
   sourceOutboxId: string,
 ): NotificationInput | null {
   const base = { recipientId: goal.onBehalfOf, subjectId: goal.id, sourceOutboxId } as const;
   const change = event.change;
+  // Legacy 1065: delivered late, after the run stopped waiting, it asks for nothing.
+  if (change === 'ask_confirmation') {
+    return awaitingConfirmation ? { ...base, kind: 'goal_awaiting_confirmation', data: {} } : null;
+  }
   // C-006 TR3b: a reported run is no notification — its report is in its scheduled task's chat
   // (design §5.8 「结果去向」), and `goal_completed` carries a verdict it does not have.
   if (change === 'report') return null;
@@ -103,15 +118,22 @@ export function registerGoalRunUpdatedConsumer(
   return dispatcher.subscribe('GoalRunUpdated', async (event, meta) => {
     if (seenOutboxIds.has(meta.outboxId)) return;
 
-    const goal = await withWorkspace(
+    const read = await withWorkspace(
       deps.pool,
       { workspaceId: event.workspaceId, principalId: event.goalRunId },
-      (client) => getGoalRun(client, event.workspaceId, event.goalRunId),
+      async (client) => {
+        const run = await getGoalRun(client, event.workspaceId, event.goalRunId);
+        if (!run) return null;
+        const awaiting = await readGoalRunsAwaitingConfirmation(client, event.workspaceId, [run]);
+        return { goal: run, awaitingConfirmation: awaiting.has(run.id) };
+      },
     );
-    if (!goal) return;
+    if (!read) return;
+    const { goal, awaitingConfirmation } = read;
 
-    const notificationInput = goalNotification(event, goal, meta.outboxId);
+    const notificationInput = goalNotification(event, goal, awaitingConfirmation, meta.outboxId);
     let notification: NotificationRow | null = null;
+    let readIds: readonly string[] = [];
     await withWorkspace(
       deps.pool,
       { workspaceId: event.workspaceId, principalId: goal.onBehalfOf },
@@ -147,6 +169,16 @@ export function registerGoalRunUpdatedConsumer(
         if (notificationInput) {
           notification = await insertNotification(client, event.workspaceId, notificationInput);
         }
+        // Legacy 1036: no longer waiting for the requester's word — the ask is read.
+        if (!awaitingConfirmation) {
+          readIds = await markDecisionNotificationsRead(
+            client,
+            event.workspaceId,
+            goal.onBehalfOf,
+            'goal_awaiting_confirmation',
+            goal.id,
+          );
+        }
 
         if (event.change !== undefined && NOT_FOR_THE_AGENT.has(event.change)) return;
         await insertPendingContextItem(client, event.workspaceId, {
@@ -161,6 +193,7 @@ export function registerGoalRunUpdatedConsumer(
     );
 
     publishNotifications([notification]);
+    publishNotificationsRead(goal.onBehalfOf, readIds);
     seenOutboxIds.add(meta.outboxId);
   });
 }

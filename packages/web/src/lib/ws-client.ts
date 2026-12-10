@@ -123,6 +123,13 @@ export interface NotificationCreatedPush {
   readonly notification: NotificationWire;
 }
 
+/** Legacy 1036: `notification.read` (packages/shared/src/events.ts `NotificationReadEvent`) — the
+ *  platform marked these of this person's notifications read: what they said waited for a decision
+ *  waits no more. Every id was unread. A person's own marks are not pushed. */
+export interface NotificationReadPush {
+  readonly ids: readonly string[];
+}
+
 /** S11 TR2b (C-006): `trigger.updated` (packages/shared/src/events.ts `TriggerUpdatedEvent`) — one
  *  of this person's scheduled tasks changed, whole, the same `TriggerWire` `list_triggers`
  *  returns. Sent to its creator only; an owner or operator watching someone else's reads again. */
@@ -442,6 +449,7 @@ export class WsClient {
   private readonly notificationCreatedListeners = new Set<
     (event: NotificationCreatedPush) => void
   >();
+  private readonly notificationReadListeners = new Set<(event: NotificationReadPush) => void>();
   private readonly triggerUpdatedListeners = new Set<(event: TriggerUpdatedPush) => void>();
   private readonly triggerRunListeners = new Set<(event: TriggerRunPush) => void>();
   private readonly chatAttachmentListeners = new Set<(event: ChatAttachmentPush) => void>();
@@ -741,6 +749,12 @@ export class WsClient {
     return () => this.notificationCreatedListeners.delete(handler);
   }
 
+  /** Legacy 1036: registers a listener for this person's `notification.read` pushes. */
+  onNotificationRead(handler: (event: NotificationReadPush) => void): Unsubscribe {
+    this.notificationReadListeners.add(handler);
+    return () => this.notificationReadListeners.delete(handler);
+  }
+
   /** S11 TR2b: registers a listener for this person's `trigger.updated` pushes. */
   onTriggerUpdated(handler: (event: TriggerUpdatedPush) => void): Unsubscribe {
     this.triggerUpdatedListeners.add(handler);
@@ -883,6 +897,9 @@ export class WsClient {
         for (const fn of this.notificationCreatedListeners) {
           fn(frame.params as NotificationCreatedPush);
         }
+        return;
+      case 'notification.read':
+        for (const fn of this.notificationReadListeners) fn(frame.params as NotificationReadPush);
         return;
       case 'trigger.updated':
         for (const fn of this.triggerUpdatedListeners) fn(frame.params as TriggerUpdatedPush);
