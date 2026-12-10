@@ -698,10 +698,12 @@
    the rows under its label, and the line reads as a box rather than a pill. Legacy 515 (UX
    acceptance of #1498): so is the sentence of a Turn the evaluation seal kept from starting —
    why there is no reply and who can change it. Legacy 168 (UX acceptance of #1545): and of a
-   Turn ended while the platform reconnects the agent — what to do (send it again). */
+   Turn ended while the platform reconnects the agent — what to do (send it again). Legacy 1066:
+   and of a Turn whose model call was refused, limited or failed — what to do, and who can fix it. */
 .system-status-line[data-variant="model_refused"],
 .system-status-line[data-variant="turn_not_started"],
-.system-status-line[data-variant="agent_reconnecting"] {
+.system-status-line[data-variant="agent_reconnecting"],
+.system-status-line[data-variant="model_call_failed"] {
   flex-wrap: wrap;
   align-items: baseline;
   row-gap: 2px;
@@ -712,7 +714,8 @@
 
 .system-status-line[data-variant="model_refused"] .system-status-text,
 .system-status-line[data-variant="turn_not_started"] .system-status-text,
-.system-status-line[data-variant="agent_reconnecting"] .system-status-text {
+.system-status-line[data-variant="agent_reconnecting"] .system-status-text,
+.system-status-line[data-variant="model_call_failed"] .system-status-text {
   white-space: normal;
 }
 
