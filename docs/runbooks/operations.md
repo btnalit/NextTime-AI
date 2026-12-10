@@ -378,6 +378,8 @@ docker compose run --rm --no-deps -T kernel node dist/cli/compact-observations.j
 | 想看待审批数 / Conflict 数 / token 成本这类业务指标的面板，发现没有 | 见 §7——`/internal/metrics` 只覆盖不变量违反计数与各运行时服务自己的小计数，设计文档 §12 的业务指标体系尚未实现，这是代码现状 | 用 §7 表格里的 SQL/capability 近似替代；不变量与各服务计数读 `/internal/metrics`（`host-chaos.md` §5、`observability.md`）；若确实需要业务指标端点，那是一项新的实现任务 |
 | 目标主机上跑 `make migrate` 报 `corepack`/`pnpm` 不存在 | 目标主机通常没有 Node/corepack（`docs/runbooks/accept-s1.md` §1） | 用容器化命令 `docker compose run --rm --no-deps -T kernel node dist/cli/migrate.js`（见 §4.1）；`make migrate` 只在装了 Node/corepack 的机器（如开发机、CI）上直接可用 |
 | `docker compose run --rm --no-deps -T kernel node dist/cli/migrate.js` 报找不到该文件 | `kernel` 镜像还没构建，或构建的是旧代码 | `docker compose build kernel` 后重试 |
+| `kernel` 日志里有 `adapters/db/pool: checked-out client error`，错误码 `25P03`（`terminating connection due to idle-in-transaction timeout`） | 内核的一个事务开着、5 分钟没有发出语句，Postgres 结束了这个会话并放掉它持有的锁（遗留 1069）。这次请求或后台循环失败、事务回滚，内核照常运行 | 内核在事务里等别的服务最长 30 秒（worker-supervisor 的调用），等满 5 分钟说明卡住了：按日志时间找前后是哪个请求或循环，记下来报问题。同一条日志带 `57P01` 是 Postgres 重启了或连接被结束 |
+| 请求或后台循环报 `timeout exceeded when trying to connect` | 内核等一条数据库连接等满 30 秒（遗留 1069）：连接都被占着没还，或数据库连不上 | `docker compose ps postgres`、`docker compose logs --tail 50 postgres` 看数据库；数据库正常时看内核的会话在做什么：`docker compose exec -T postgres psql -U nexttime -d nexttime -c "select pid, state, now() - xact_start as xact_age, wait_event_type, left(query, 80) as query from pg_stat_activity where datname = 'nexttime' order by xact_start nulls last;"` |
 
 ## 12. 供应商管理（S6-B / S7-A）
 

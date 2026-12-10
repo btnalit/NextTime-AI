@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   DatabaseConfigError,
   InvalidWorkspaceContextError,
+  KERNEL_POOL_LIMITS,
   type PoolLike,
+  createKernelPool,
   createPool,
   withWorkspace,
 } from './pool.js';
@@ -100,6 +106,94 @@ describe('createPool', () => {
     } finally {
       stderr.mockRestore();
       void pool.end();
+    }
+  });
+});
+
+describe('createPool — a checked-out client that fails (legacy 1069)', () => {
+  it('routes the error to onCheckedOutClientError instead of an uncaught exception, and stops listening once the client is back', () => {
+    const onCheckedOutClientError = vi.fn();
+    const pool = createPool({
+      connectionString: 'postgres://explicit/example',
+      onCheckedOutClientError,
+    });
+    try {
+      // `pg-pool` takes its own idle listener off a client while it is checked out, so a backend
+      // that ends the connection between two statements (FATAL 25P03 from
+      // idle_in_transaction_session_timeout, 57P01 from a Postgres restart) is an 'error' on the
+      // client with no listener: an uncaught exception that ends the kernel.
+      const client = new EventEmitter();
+      pool.emit('acquire', client);
+      const err = new Error('terminating connection due to idle-in-transaction timeout');
+      expect(() => client.emit('error', err)).not.toThrow();
+      expect(onCheckedOutClientError).toHaveBeenCalledTimes(1);
+      expect(onCheckedOutClientError).toHaveBeenCalledWith(err);
+
+      pool.emit('release', undefined, client);
+      expect(client.listenerCount('error')).toBe(0);
+    } finally {
+      void pool.end();
+    }
+  });
+
+  it('writes one stderr line by default', () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const pool = createPool({ connectionString: 'postgres://explicit/example' });
+    try {
+      const client = new EventEmitter();
+      pool.emit('acquire', client);
+      expect(() => client.emit('error', new Error('boom'))).not.toThrow();
+      expect(stderr).toHaveBeenCalledTimes(1);
+      expect(String(stderr.mock.calls[0]?.[0])).toContain('checked-out client error: boom');
+    } finally {
+      stderr.mockRestore();
+      void pool.end();
+    }
+  });
+});
+
+describe('createKernelPool — the limits of the kernel pool (legacy 1069)', () => {
+  it('bounds the wait for a connection and ends a transaction left idle, nothing more', () => {
+    expect(KERNEL_POOL_LIMITS).toEqual({
+      connectionTimeoutMillis: 30_000,
+      idle_in_transaction_session_timeout: 300_000,
+    });
+    const pool = createKernelPool({ connectionString: 'postgres://explicit/example' });
+    try {
+      expect(pool.options.connectionTimeoutMillis).toBe(30_000);
+      expect(pool.options.idle_in_transaction_session_timeout).toBe(300_000);
+      // No statement timeout yet: it waits for real slow-query samples (RS1).
+      expect(pool.options.statement_timeout).toBeUndefined();
+      expect(pool.options.query_timeout).toBeUndefined();
+    } finally {
+      void pool.end();
+    }
+  });
+
+  it('leaves a plain createPool(), which every CLI uses, without either limit', () => {
+    const pool = createPool({ connectionString: 'postgres://explicit/example' });
+    try {
+      expect(pool.options.connectionTimeoutMillis).toBeUndefined();
+      expect(pool.options.idle_in_transaction_session_timeout).toBeUndefined();
+    } finally {
+      void pool.end();
+    }
+  });
+
+  it('is used by no CLI: migrate, purge, scrub and compact keep their own unlimited pools', () => {
+    const cliDir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'cli');
+    const sources = readdirSync(cliDir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'));
+    expect(sources).toEqual(
+      expect.arrayContaining([
+        'bootstrap.ts',
+        'compact-observations.ts',
+        'migrate.ts',
+        'scrub-raw-secrets.ts',
+      ]),
+    );
+    for (const file of sources) {
+      const text = readFileSync(join(cliDir, file), 'utf8');
+      expect(text, file).not.toMatch(/createKernelPool|KERNEL_POOL_LIMITS/);
     }
   });
 });
@@ -324,3 +418,63 @@ describe.runIf(DATABASE_URL !== undefined)('withWorkspace — integration (real 
     ).rejects.toThrow();
   });
 });
+
+describe.runIf(DATABASE_URL !== undefined)(
+  'the kernel pool against real Postgres (legacy 1069)',
+  () => {
+    const context = { workspaceId: randomUUID(), principalId: randomUUID() };
+
+    it('a transaction left idle past idle_in_transaction_session_timeout fails its caller, not the process, and the pool goes on', async () => {
+      const onCheckedOutClientError = vi.fn();
+      const pool = createPool({
+        poolConfig: { max: 1, idle_in_transaction_session_timeout: 200 },
+        onCheckedOutClientError,
+      });
+      try {
+        await expect(
+          withWorkspace(
+            pool,
+            context,
+            async (client) => {
+              await new Promise((resolve) => setTimeout(resolve, 1_000));
+              await client.query('select 1');
+            },
+            { skipRoleSwitch: true },
+          ),
+        ).rejects.toThrow();
+        expect(onCheckedOutClientError).toHaveBeenCalled();
+        expect(onCheckedOutClientError.mock.calls[0]?.[0]).toMatchObject({ code: '25P03' });
+        // The ended client was dropped, not handed out again.
+        expect(pool.totalCount).toBe(0);
+
+        const one = await withWorkspace(
+          pool,
+          context,
+          async (client) => (await client.query<{ one: number }>('select 1 as one')).rows[0]?.one,
+          { skipRoleSwitch: true },
+        );
+        expect(one).toBe(1);
+      } finally {
+        await pool.end();
+      }
+    });
+
+    it('the kernel pool sets idle_in_transaction_session_timeout on its own sessions; a plain createPool() does not', async () => {
+      const read = async (pool: Pool) =>
+        (
+          await pool.query<{ setting: string; source: string }>(
+            "select setting, source from pg_settings where name = 'idle_in_transaction_session_timeout'",
+          )
+        ).rows[0];
+      const kernel = createKernelPool();
+      const cli = createPool();
+      try {
+        expect(await read(kernel)).toEqual({ setting: '300000', source: 'client' });
+        expect((await read(cli))?.source).not.toBe('client');
+      } finally {
+        await kernel.end();
+        await cli.end();
+      }
+    });
+  },
+);

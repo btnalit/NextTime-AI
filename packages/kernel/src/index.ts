@@ -11,7 +11,12 @@ import {
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { CryptoKey } from 'jose';
 import type { Pool } from 'pg';
-import { createPool, logIdleClientErrorToStderr, withWorkspace } from './adapters/db/pool.js';
+import {
+  createKernelPool,
+  logCheckedOutClientErrorToStderr,
+  logIdleClientErrorToStderr,
+  withWorkspace,
+} from './adapters/db/pool.js';
 import type { PoolLike } from './adapters/db/pool.js';
 import {
   HttpGatekeeperClient,
@@ -188,7 +193,7 @@ function buildGatekeeperExecutionDeps(pool: PoolLike): GatekeeperExecutionDeps {
 /**
  * Builds the kernel's Fastify instance. This is the composition root (design doc §7.1, §7.10):
  * it is the one place allowed to import across every layer (substrate/governance/application/
- * adapters/interfaces) — `createPool()` (adapters) is built here and injected into
+ * adapters/interfaces) — `createKernelPool()` (adapters) is built here and injected into
  * `interfaces/http`/`interfaces/ws` as `CapabilityRouteDeps`/`WsRouteDeps`, so neither
  * `interfaces` module itself ever imports adapters or substrate directly.
  *
@@ -1642,12 +1647,18 @@ export function main(): void {
     : undefined;
 
   // adapters/db/pool: `pg` raises idle-client failures (a Postgres restart / failover, a network
-  // partition) on the Pool's 'error' event; `createPool` installs the listener so they can never
-  // become an uncaught exception. The sink starts as the default stderr line and is redirected to
-  // the Fastify logger as soon as `app` exists below — the pool has to be built first because
-  // `createServer` takes it as a dependency.
+  // partition) on the Pool's 'error' event, and a checked-out client's (its transaction ended by
+  // idle_in_transaction_session_timeout, a restart) on the client; `createPool` installs both
+  // listeners so neither can become an uncaught exception. The sinks start as the default stderr
+  // lines and are redirected to the Fastify logger as soon as `app` exists below — the pool has to
+  // be built first because `createServer` takes it as a dependency. The kernel's pool carries
+  // KERNEL_POOL_LIMITS (legacy 1069); the CLIs build their own pools without them.
   let onPoolIdleClientError: (err: Error) => void = logIdleClientErrorToStderr;
-  const pool = createPool({ onIdleClientError: (err) => onPoolIdleClientError(err) });
+  let onPoolCheckedOutClientError: (err: Error) => void = logCheckedOutClientErrorToStderr;
+  const pool = createKernelPool({
+    onIdleClientError: (err) => onPoolIdleClientError(err),
+    onCheckedOutClientError: (err) => onPoolCheckedOutClientError(err),
+  });
   const requestActionAwaitDecisionTimeoutMs = parsePositiveIntEnvVar(
     'REQUEST_ACTION_AWAIT_DECISION_TIMEOUT_MS',
     process.env.REQUEST_ACTION_AWAIT_DECISION_TIMEOUT_MS,
@@ -1678,6 +1689,8 @@ export function main(): void {
     },
   );
   onPoolIdleClientError = (err) => app.log.error({ err }, 'adapters/db/pool: idle client error');
+  onPoolCheckedOutClientError = (err) =>
+    app.log.error({ err }, 'adapters/db/pool: checked-out client error');
   logHandleBindingsError = (err) =>
     app.log.error({ reason: err.reason, code: err.code }, 'source binding: bindings file refused');
   if (sourceBinding && !handleBindingsFile) {

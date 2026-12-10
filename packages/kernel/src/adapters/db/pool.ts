@@ -37,6 +37,17 @@ export interface CreatePoolOptions {
    * logger once that exists.
    */
   onIdleClientError?: (err: Error) => void;
+  /**
+   * Receives the errors `pg` raises on a client that is *checked out* — handed to a caller and
+   * not yet released — when its backend ends the connection between two statements: FATAL
+   * `25P03` from `idle_in_transaction_session_timeout`, `57P01` from a Postgres restart, a
+   * dropped socket. `pg-pool` takes its own idle listener off a client while it is checked out,
+   * so without this the client's 'error' has no listener and ends the process (legacy 1069). The
+   * caller learns all the same: its next statement on that client rejects, the transaction is
+   * gone, and the pool drops the client when it is released. Defaults to
+   * `logCheckedOutClientErrorToStderr`; `main()` (index.ts) redirects it to the kernel logger.
+   */
+  onCheckedOutClientError?: (err: Error) => void;
 }
 
 /** The default `onIdleClientError`: one stderr line, deliberately not a silent no-op — an idle
@@ -45,11 +56,41 @@ export function logIdleClientErrorToStderr(err: Error): void {
   process.stderr.write(`adapters/db/pool: idle client error: ${err.message}\n`);
 }
 
+/** The default `onCheckedOutClientError`: one stderr line. A checked-out client ended by its
+ *  backend is a transaction that was cut — worth seeing, never worth a crash. */
+export function logCheckedOutClientErrorToStderr(err: Error): void {
+  process.stderr.write(`adapters/db/pool: checked-out client error: ${err.message}\n`);
+}
+
+/**
+ * The limits of the kernel's own pool (legacy 1069; `createKernelPool`). Each ends only a wait
+ * that is already stuck:
+ *
+ * - `connectionTimeoutMillis`: a caller waits at most 30 s for a connection — a free one when all
+ *   are in use, or a new one being opened — and then gets an error instead of waiting forever.
+ * - `idle_in_transaction_session_timeout` (sent when the session opens): Postgres ends a session
+ *   that sits inside a transaction without running a statement for 5 minutes, which releases the
+ *   locks it holds. The longest wait the kernel makes on something else while a transaction is
+ *   open is a worker-supervisor call, bounded at 30 s (`DEFAULT_SUPERVISOR_CLIENT_TIMEOUT_MS`); a
+ *   transaction idle for ten times that is stuck, not slow. A statement that is running (waiting
+ *   on a lock included) is not idle and is not affected.
+ *
+ * No `statement_timeout` yet: its value waits for real slow-query samples (RS1). The CLIs —
+ * migrate, purge, scrub, compact — keep a plain `createPool()` with none of these. The console's
+ * `purge_workspace` does run on this pool, but only runs statements inside its transaction, so the
+ * idle limit never reaches it; a statement timeout would, and has to leave room for it.
+ */
+export const KERNEL_POOL_LIMITS = {
+  connectionTimeoutMillis: 30_000,
+  idle_in_transaction_session_timeout: 300_000,
+} as const satisfies Omit<PoolConfig, 'connectionString'>;
+
 /**
  * Builds a `pg` Pool from `DATABASE_URL` (or `options.connectionString`). Throws
  * `DatabaseConfigError` synchronously instead of letting `pg` fall back to its own
  * PG*-env-var defaults, so a missing configuration fails fast and loudly. Always attaches an
- * 'error' listener (see `CreatePoolOptions.onIdleClientError`).
+ * 'error' listener to the pool (see `CreatePoolOptions.onIdleClientError`) and one to every client
+ * while it is checked out (see `CreatePoolOptions.onCheckedOutClientError`).
  */
 export function createPool(options: CreatePoolOptions = {}): Pool {
   const connectionString = options.connectionString ?? process.env.DATABASE_URL;
@@ -60,7 +101,21 @@ export function createPool(options: CreatePoolOptions = {}): Pool {
   }
   const pool = new Pool({ ...options.poolConfig, connectionString });
   pool.on('error', options.onIdleClientError ?? logIdleClientErrorToStderr);
+  const onCheckedOutClientError =
+    options.onCheckedOutClientError ?? logCheckedOutClientErrorToStderr;
+  const checkedOutListener = (err: Error) => onCheckedOutClientError(err);
+  pool.on('acquire', (client) => client.on('error', checkedOutListener));
+  pool.on('release', (_err, client) => client.removeListener('error', checkedOutListener));
   return pool;
+}
+
+/**
+ * The kernel's own pool: `createPool` with `KERNEL_POOL_LIMITS`. Only `main()` (index.ts) builds
+ * one; every CLI builds a plain `createPool()`, so a migration, a purge or a scrub that holds a
+ * transaction open for long is not cut by the kernel's limits.
+ */
+export function createKernelPool(options: Omit<CreatePoolOptions, 'poolConfig'> = {}): Pool {
+  return createPool({ ...options, poolConfig: KERNEL_POOL_LIMITS });
 }
 
 export interface WorkspaceContext {
