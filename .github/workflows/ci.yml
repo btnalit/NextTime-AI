@@ -140,6 +140,15 @@ jobs:
       - name: Caddy log redaction check verdict tests (scripts/check-caddy-log-redaction.sh — no vacuous pass)
         run: node --test scripts/check-caddy-log-redaction.test.mjs
 
+      - name: Live restore stops the containers worker-supervisor started; a failed or interrupted extraction removes what it staged (scripts/restore.sh, legacy 1070)
+        run: node --test scripts/restore-runtime.test.mjs
+
+      - name: Post-restore gate check reads the live gate stores and asks read-only (scripts/restore-gate-check.sh, legacy 1070)
+        run: node --test scripts/restore-gate-check.test.mjs
+
+      - name: Restore drill compares a sample of the files archive with what came back, and cleans up when it fails or is interrupted (scripts/drill-restore.sh, legacy 1070)
+        run: node --test scripts/drill-restore.test.mjs
+
       - name: Staging trigger paths guard unit tests
         run: node --test scripts/guards/staging-paths.test.mjs
 

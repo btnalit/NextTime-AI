@@ -18,7 +18,7 @@
  */
 
 import Docker from 'dockerode';
-import type { DockerConnection } from './config.js';
+import type { ContainerLogCaps, DockerConnection } from './config.js';
 
 /** S7-E (P-C §6.5): the platform labels `deploy/worker-runtime/Dockerfile` stamps on every
  *  runtime image build — `listImages` filters to images carrying `IMAGE_PI_VERSION_LABEL` (the
@@ -178,6 +178,10 @@ function toRuntimeImageInfo(image: Docker.ImageInfo): RuntimeImageInfo {
  *  `/var/run/docker.sock`) that never sets `DOCKER_HOST`. */
 export interface CreateDockerClientOptions {
   readonly connection: DockerConnection;
+  /** legacy 1071: set as `HostConfig.LogConfig` on every container `createAndStart` makes — see
+   *  `SupervisorConfig.containerLog`. Required, so a client that creates containers cannot be
+   *  wired without it. */
+  readonly containerLog: ContainerLogCaps;
 }
 
 export function createDockerClient(options: CreateDockerClientOptions): DockerClient {
@@ -222,6 +226,16 @@ export function createDockerClient(options: CreateDockerClientOptions): DockerCl
           RestartPolicy: { Name: 'no' },
           Runtime: spec.runtime,
           Dns: spec.dns && spec.dns.length > 0 ? [...spec.dns] : undefined,
+          // legacy 1071: rotated json-file logs. The driver is named, not left to the daemon's
+          // default, because max-size / max-file are json-file options; the same caps as every
+          // compose service's `x-logging` (docker-compose.yml).
+          LogConfig: {
+            Type: 'json-file',
+            Config: {
+              'max-size': options.containerLog.maxSize,
+              'max-file': String(options.containerLog.maxFile),
+            },
+          },
         },
       });
       await container.start();

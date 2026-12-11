@@ -204,6 +204,12 @@ docker compose ps --format 'table {{.Name}}\t{{.Status}}\t{{.Health}}'
   没有集中式日志收集（无 ELK/Loki 之类的 sidecar）——每个服务的日志只存在于该容器自己的日志驱动
   （Docker 默认 `json-file`）里，容器被 `docker rm` 后日志随之消失，除非在那之前已经 `docs compose
   logs` 导出。
+- **日志有上限（遗留 1071）**：`docker-compose.yml` 的 `x-logging` 锚点给每个服务定了 `json-file`、每份最多
+  `LOG_MAX_SIZE`（默认 `50m`）、最多 `LOG_MAX_FILE`（默认 3）份，worker-supervisor 拉起的入口、管理与 Worker
+  容器用同一组值（它的 `CONTAINER_LOG_MAX_SIZE` / `_FILE`）。超出的旧日志被 Docker 轮转删掉，所以
+  `docker compose logs` 只看得到最近这一段；要留得更久就先导出。改这两个值、或从没有上限的版本升上来，
+  只对重建后的容器生效：`docker compose up -d` 会重建配置变了的服务，常驻的入口与管理容器要等它们下次被
+  worker-supervisor 重建（或手动停掉，下次用到时重建）。主机 Docker 自己的默认配置不动。
 - **`update-feed`**（S10 U1，见 §16）：`docker compose logs --tail 20 update-feed`——每次成功写
   `downloaded channel.json (<n> bytes)`，失败写原因并保留上一份文件。它停了或 GitHub 不通，控制台运行状态页「版本信息」
   在 48 小时后变成"陈旧"；记录格式不对则是"异常"。它只影响升级提醒，不影响任何其它功能。

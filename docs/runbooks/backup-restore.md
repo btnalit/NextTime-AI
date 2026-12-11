@@ -18,10 +18,10 @@ caddy 目录改成组可读——是为了让容器"看起来"非 root 而削弱
 
 **这个 root 被什么约束住。** 除读/目录搜索权限绕过外无任何 capability（没有 `DAC_OVERRIDE`、
 `CHOWN`、`SETUID`…），根文件系统只读，`no-new-privileges`，挂载只有 `workspaces/ config/
-gatekeepers/ caddy/ llm-proxy/ models/`（只读）与 `backups/`（读写）——它写不到任何原本写不到的
+gatekeepers/ gate-host/ caddy/ llm-proxy/ models/`（只读）与 `backups/`（读写）——它写不到任何原本写不到的
 地方，也碰不到 Docker socket 或其他服务。`llm-proxy/` 归 uid 10001、0750（`host-llm-proxy-init.sh`
 / `host-env-init.sh`）——同一个 `DAC_READ_SEARCH` 也是它能读进这个目录的原因，和读
-`gatekeepers/`、`caddy/` 走的是同一条路。
+`gatekeepers/`、`gate-host/`、`caddy/` 走的是同一条路。
 
 **为什么需要 `DAC_READ_SEARCH`（而不是 chmod/chown）。** `caddy` 以 root 跑，`caddyserver/certmagic`
 的 `FileStorage` 把每次证书/密钥写入都硬编码成 `0600`/`0700`、root 属主、原子 rename 替换 inode
@@ -61,11 +61,11 @@ docker compose run --rm --no-deps --entrypoint sh backup -c 'id -u; grep -E "^Ca
 
 `backup` 容器（`postgres:17-alpine`）每日 `BACKUP_TIME`（容器 `TZ`，默认 UTC 03:30）跑一次：
 - `pg_dump -Fc` 整个 `nexttime` 库 → `${NEXTTIME_DATA}/backups/db/nexttime-<UTC时间戳>.dump`
-- `tar -czf` 打包 `workspaces/ config/ gatekeepers/ caddy/ llm-proxy/ models/`（**不含**
+- `tar -czf` 打包 `workspaces/ config/ gatekeepers/ gate-host/ caddy/ llm-proxy/ models/`（**不含**
   `secrets/`，`caddy/` 下的内部 CA 私钥本身就是要备份的内容；`gatekeepers/*/store.key`——某个
   `connected_account` 模式门的加密凭证存储密钥——按文件名排除，其余 `gatekeepers/` 内容照常打包）→
   `${NEXTTIME_DATA}/backups/files/files-<ts>.tgz`。容器挂载已收窄为按目录只读（`workspaces/
-  config/ gatekeepers/ caddy/ llm-proxy/ models/`）+ `backups/` 读写，不再是整个 `${NEXTTIME_DATA}`
+  config/ gatekeepers/ gate-host/ caddy/ llm-proxy/ models/`）+ `backups/` 读写，不再是整个 `${NEXTTIME_DATA}`
   读写。
 
 **归档现在含真实密钥（S8 leftover 58）。** `llm-proxy/` 里的 `keys.json`（S7-A 控制台写入的供应商
@@ -79,6 +79,17 @@ API key）与 `providers.json` 一并进了 `files-<ts>.tgz`；`tar` 默认保�
 密钥本身留在 `secrets/`、不进档，但它的摘要进档。随机生成的厂商密钥无法从摘要反推；人设的短口令
 （比如自建网关的）拿到归档的人可以离线逐个猜，scrypt 让每猜一次都要几十毫秒。`models/` 只含 `models.json`（可用 `make gen-models`
 重建，非敏感，一并备份只是图省事）。
+
+**门宿主的数据进档，它的密钥不进（遗留 1070）。** `gate-host/<实例>/` 里是门宿主实例录入的连接账户凭证
+（`connected-accounts.json`，用 `gate_host_store_key` 做 AES-256-GCM 加密）和它的幂等存储
+（`idempotency-store.json`）。带上这一条的版本之前，这个目录从没进过档：主机或磁盘丢了，门宿主上录入的
+凭证只能全部重录；升级后第一次备份起的 `files-<ts>.tgz` 才有它。密钥本身是
+`secrets/gate-host-store.key`，和 `secrets/` 里的其他东西一样不进档，**所以 `secrets/` 要另存一份，
+不和 `files-*.tgz` 放在一起**：只有归档没有这把密钥，恢复出来的 `connected-accounts.json` 是解不开的密文，
+凭证照样要重录（另存到哪里、怎么加密是遗留 102，还没定）。备份哪些目录只写在 `deploy/backup/backup.sh`
+的 `BACKUP_SOURCES` 一行；`scripts/validate-compose.mjs` 核对 compose 给 backup 服务的只读挂载与这一行
+一致，并要求每个常驻服务可写挂载的 `${NEXTTIME_DATA}` 目录要么在这一行里，要么是有意分开的
+`pgdata/ secrets/ backups/`：以后加一个写数据的服务而忘了备份，CI 会红。
 
 每类各保留最新 `BACKUP_RETENTION`（默认 7）份，旧的自动删除；成功后写
 `${NEXTTIME_DATA}/backups/last-success`（时间戳 + 两个产物大小）。失败不中断循环，下次
@@ -168,14 +179,17 @@ docker compose exec -T postgres psql -U nexttime -d postgres -c 'DROP DATABASE "
 要恢复到活库 `nexttime`（危险，仅故障恢复时用）：加 `--target-db nexttime --i-know`。这条路径的步骤：
 
 1. `restore.sh` 先 `docker compose stop kernel agent-host worker-supervisor backup`（它们持有到
-   `nexttime` 的连接，或写入即将被替换的数据），等 `nexttime` 上的连接清零。
+   `nexttime` 的连接，或写入即将被替换的数据），再停掉 worker-supervisor 拉起的入口、管理与 Worker 容器
+   （本栈 workers 网络上带 `nexttime.role` 标签的容器。它们拿着恢复点之后签发的 Handle，worker-supervisor
+   停下时不会停它们；遗留 1070），等 `nexttime` 上的连接清零。找不到、或找到不止一个本栈的 workers 网络时，
+   脚本在停任何容器、动任何数据之前就退出。
 2. 把现库**改名**为 `nexttime_pre_restore_<ts>` 留作回退，不删任何东西。
 3. 新建空的 `nexttime`，用 `pg_restore --exit-on-error --single-transaction` 整体恢复：要么全部成功，要么全部回滚。
 4. 核对 public 下的表数是否等于 dump 自己 TOC 里列出的表数。
 
 任何一步失败都会自动把半成品删掉、把 `nexttime_pre_restore_<ts>` 改回 `nexttime`。如果连改名回退也失败了，脚本会打印手工收尾的两条命令。
 
-脚本退出时（无论成功、失败还是被 Ctrl-C / ssh 断开打断）都会通过 trap 自动 `docker compose start` 把四个服务拉回来；`postgres` 本身不停，恢复过程中始终可达。成功后旧库仍以 `nexttime_pre_restore_<ts>` 保留，核对恢复后的栈正常再按 summary 里的命令删掉，它会占用一份库的磁盘空间。
+脚本退出时（无论成功、失败还是被 Ctrl-C / ssh 断开打断）都会通过 trap 自动 `docker compose start` 把四个服务拉回来；`postgres` 本身不停，恢复过程中始终可达。停掉的入口、管理与 Worker 容器不拉回来：常驻的入口与管理容器下次用到时由 worker-supervisor 重建，换一枚新的 Handle；停掉的 Worker 容器由它启动时的对账回收。恢复成功后接着做下面「恢复后核对」一节。成功后旧库仍以 `nexttime_pre_restore_<ts>` 保留，核对恢复后的栈正常再按 summary 里的命令删掉，它会占用一份库的磁盘空间。
 
 2026-10-02 复审 R-11 之前，这条路径用的是 `pg_restore --clean --if-exists` 直接盖在活库上。这样做有两个问题：
 
@@ -183,11 +197,42 @@ docker compose exec -T postgres psql -U nexttime -d postgres -c 'DROP DATABASE "
 - `pg_restore` 的失败只会让它退出 1，而脚本把退出 1 当成警告，照样报告成功。
 
 只有临时库路径（`drill-restore.sh`）能在主机上实测；活库路径除改名一步外与它完全相同。`--files` 恢复到暂存目录 `${NEXTTIME_DATA}/restore/<ts>/`，从不覆盖 `workspaces/
-config/ gatekeepers/ caddy/ llm-proxy/ models/` 任何一个活目录——把 `llm-proxy/keys.json` 之类
+config/ gatekeepers/ gate-host/ caddy/ llm-proxy/ models/` 任何一个活目录——把 `llm-proxy/keys.json` 之类
 的供应商 key 挪回 `${NEXTTIME_DATA}/llm-proxy/` 前先核对是不是真要覆盖当前值，覆盖前建议先把
-当前 `keys.json` 另存一份；`gatekeepers/` 下门的幂等文件不要在还有 `executing` 请求时挪回——旧文件
-缺了备份之后执行过的条目，内核会把它们误记成「没执行」（见 `host-gatekeepers.md` §8.1）；暂存目录本身继承了归档里 `keys.json` 的 `0600`，但目录本身按当前
+当前 `keys.json` 另存一份；`gatekeepers/` 与 `gate-host/` 下门的幂等文件不要挪回，活目录里的版本一律保留——旧文件
+缺了备份之后执行过的条目，内核会把它们误记成「没执行」（见 `host-gatekeepers.md` §8.1）；暂存目录里的文件与子目录按归档里的权限位还原（`tar -p`，`keys.json` 的 `0600` 在内），暂存根目录本身按当前
 umask 创建，操作完成后记得清理 `${NEXTTIME_DATA}/restore/<ts>/`（同一份密钥材料，不要留在暂存区）。
+解包失败（归档损坏、磁盘写满）或解到一半被中断（含 ssh 断开）时，`restore.sh` 自己删掉这次建的暂存目录，退出非 0，
+并说明库那一步已经完成、恢复好的库留着不回滚（活库恢复时原库仍以 `nexttime_pre_restore_<ts>` 保留）；
+暂存目录用不带 `-p` 的 `mkdir` 建，同名目录已经存在时不解包也不删它。
+
+## 恢复后核对：门上执行过什么（`scripts/restore-gate-check.sh`）
+
+按时间点恢复回到的是 dump 那一刻（T0）。T0 到故障之间门已经对外部系统做过的动作，恢复出的库里要么没有这条
+ActionRequest，要么它还停在执行完之前；门自己的幂等存储（`gatekeepers/<门>/idempotency-store.json`、
+`gate-host/<实例>/idempotency-store.json`）在活目录里，记得这些动作（遗留 1070）。在线恢复完成、服务拉起来之后，
+在检出目录跑：
+```
+sudo sh scripts/restore-gate-check.sh                              # 默认对活库 nexttime
+sudo sh scripts/restore-gate-check.sh --db nexttime_restore_<ts>   # 对一个临时库，例如演练 --keep 留下的
+```
+门的数据目录归门自己的 uid、`0750`，所以要 `sudo`。脚本只读：读门的幂等文件，对库只跑一条只读事务里的查询。
+输出每行一条：
+
+- `CHECK unknown <门目录> <请求 id> gate=<状态> platform=none`：门执行过（`done` / `failed` / `pending`，
+  `pending` 是门重启前没做完的），库里没有这条请求——它是 T0 之后提出的，平台里已经没有它的任何记录。
+  到对应的目标系统上人工核对它做了什么、结果还在不在；**不要**照着重新提一次，重新提出的是新请求，门不会挡。
+- `CHECK unfinished <门目录> <请求 id> gate=<状态> platform=<状态>`：库里有这条请求，停在执行完之前
+  （如 `approved`、`executing`），门却已经处理过。栈跑起来后内核会向门要结果并记下来（同一个请求 id 再派一次，
+  门按幂等记录直接回放结果，不会再执行一遍）；过一阵再跑一次脚本，这些行应当消失，没消失的按 unknown 处理。
+- `CHECK contradicted <门目录> <请求 id> gate=<状态> platform=<rejected|expired|denied|withdrawn>`：库里这条请求
+  以没执行告终，门却执行过——批准发生在 T0 之后、平台已经丢了，恢复出来的那份又被过期回收或被人关掉了。按 unknown 处理。
+- 最后一行 `SUMMARY unknown=<n> unfinished=<m> contradicted=<k> (of <总数> apply records the gates hold)`；
+  三个都是 0 就没有要核对的。恢复后服务马上就拉起来，跑脚本之前过期回收可能已经关掉了几条停在待批准的请求：
+  这类请求出现在 contradicted 里，不会漏。
+
+门没收到过的请求（`not_received`）和两边一致的请求不列。脚本假定门的幂等文件是活目录里的版本：从暂存目录挪回
+归档里的旧版本，这一节就查不出 T0 之后的动作（`host-gatekeepers.md` §8.1）。
 
 ## 验证（自动化演练：`scripts/drill-restore.sh`）
 
@@ -208,15 +253,29 @@ sh scripts/drill-restore.sh
 table_schema='public'` 大于 0（证明 dump 不是空的/损坏的，而不只是命令退出码为 0），随后
 `DROP DATABASE` 清理并复查确认已删除。
 
+文件包也一起演练（遗留 1070）：同一次 `restore.sh` 带上 `--files`，用和 dump 同一时间戳的
+`files-<ts>.tgz`（没有就用最新的一份），解到暂存目录 `${NEXTTIME_DATA}/restore/<ts>/`，然后核对归档里的每个顶层
+目录都回来了，再从归档里均匀抽 `--sample` 个普通文件（默认 12）逐个比 sha256 与权限位。比对只多读归档一遍
+（GNU tar 的 `--to-command` 直接把抽中的文件喂给 `sha256sum`，不落盘）；暂存目录是密钥材料，跑完（失败也一样）
+就删，`--keep` 时留下并提示手动删。演练从 `restore.sh` 开始解包前打印的那一行拿暂存目录，所以解包中途失败也删得掉；
+演练被 Ctrl-C、`kill` 或断开的终端中断时（INT / TERM / HUP / PIPE），等正在跑的 `restore.sh` 返回后删掉这次的临时库和暂存目录再退出（退出码 130）。
+要有一份解开的归档那么大的空闲空间；空间不够时加 `--no-files` 只演练库。
+
 期望输出（末尾）：
 ```
 PASS preflight-services postgres running
 PASS resolve-dump using newest existing dump: ...
+PASS resolve-files using the archive taken with the dump: ...
 PASS restore restored into nexttime_restore_<ts> from ...
 PASS restore-table-count nexttime_restore_<ts> has <N> table(s) in schema public
+PASS files-staged restore.sh staged ... at ${NEXTTIME_DATA}/restore/<ts>
+PASS files-dirs every top-level directory came back: caddy config gate-host gatekeepers llm-proxy models workspaces
+PASS files-sample <n> of <总数> archived files byte-identical with their modes kept
 PASS drop-temp-db nexttime_restore_<ts> dropped
+PASS files-cleanup staged files removed
 DRILL-RESTORE OK
 ```
+`files-dirs` 列的是归档里实际有的目录：升级后第一次备份之前的归档没有 `gate-host`。
 任何一步失败都打印 `FAIL <step> <detail>` 到 stderr 并以非零退出——不会把半失败状态误报成成功；
 失败时顺手删掉本次建的 `nexttime_restore_<ts>`（只认这个名字形状，不会碰活库）。
 
@@ -229,7 +288,7 @@ DRILL-RESTORE OK
 
 指定某一份具体 dump（例如复现某次故障时的状态）：`sh scripts/drill-restore.sh --db
 ${NEXTTIME_DATA}/backups/db/nexttime-<ts>.dump`；想跑完之后手动检查恢复出的库再自己清理，加
-`--keep`（脚本会打印手动 `\dt`/`DROP DATABASE` 的命令）。
+`--keep`（脚本会打印手动 `\dt`/`DROP DATABASE` 的命令，暂存的文件也留下，用完 `rm -rf` 掉）。
 
 ## LVM 提醒
 
