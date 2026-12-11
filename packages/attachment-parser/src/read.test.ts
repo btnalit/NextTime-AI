@@ -85,7 +85,7 @@ describe('one file’s answer (design §6.2, §8)', () => {
   });
 
   it('is encrypted for a PDF that needs a password to open', async () => {
-    const encrypted = pdf([{ lines: ['x'] }], { encrypt: { user: 'u', owner: 'o' } });
+    const encrypted = pdf([{ lines: ['x'] }], { encrypt: 'user-password' });
     expect(await readAttachment(encrypted, 'pdf')).toEqual(ENCRYPTED);
   });
 

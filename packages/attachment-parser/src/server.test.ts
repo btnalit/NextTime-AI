@@ -473,12 +473,9 @@ describe('the parent process’s imports (design §6.4)', () => {
 describe('the command that starts a child (design §6.4 step 3)', () => {
   it('runs Node as the child user, reading only the application, with no code from strings', () => {
     const { file, args, options } = readerCommand('pdf');
-    expect(file).toBe('/bin/sh');
-    expect(args.slice(0, 3)).toEqual([
-      '-c',
-      'echo 1000 > /proc/self/oom_score_adj && exec "$@"',
-      'sh',
-    ]);
+    // No shell: util-linux's choom writes the child's own oom_score_adj, then execs Node.
+    expect(file).toBe('/usr/bin/choom');
+    expect(args.slice(0, 3)).toEqual(['-n', '1000', '--']);
     const node = args.slice(3);
     const appDir = join(import.meta.dirname, '..');
     expect(node).toEqual([

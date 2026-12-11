@@ -235,12 +235,12 @@ const CHILD_ENTRY = join(APP_DIR, 'dist', 'child.js');
 
 /**
  * The command that starts the child for one file (design §6.4 step 3): as user and group
- * {@link CHILD_UID}, through one line of shell that first makes it the process the system kills
- * first when memory runs out (its own `oom_score_adj`: the parent may not write another user's)
- * and then `exec`s Node with the permission model — read only the application directory, nothing
- * else — no code generation from strings, a heap of `ATTACHMENT_PARSER_LIMITS.childHeapMib`, and
- * one thread for V8's and for libuv's pools; no other environment, and its stderr discarded. The
- * arguments reach the command as `"$@"`, never as shell text.
+ * {@link CHILD_UID}, through util-linux's `choom`, which first makes it the process the system
+ * kills first when memory runs out (its own `oom_score_adj`: the parent may not write another
+ * user's) and then `exec`s Node with the permission model — read only the application directory,
+ * nothing else — no code generation from strings, a heap of `ATTACHMENT_PARSER_LIMITS.childHeapMib`,
+ * and one thread for V8's and for libuv's pools; no other environment, and its stderr discarded.
+ * No shell is involved.
  */
 export function readerCommand(category: AttachmentParserCategory): {
   file: string;
@@ -248,11 +248,11 @@ export function readerCommand(category: AttachmentParserCategory): {
   options: SpawnOptions;
 } {
   return {
-    file: '/bin/sh',
+    file: '/usr/bin/choom',
     args: [
-      '-c',
-      'echo 1000 > /proc/self/oom_score_adj && exec "$@"',
-      'sh',
+      '-n',
+      '1000',
+      '--',
       process.execPath,
       '--permission',
       `--allow-fs-read=${APP_DIR}`,

@@ -16,8 +16,9 @@ export interface PdfPage {
 export interface PdfOptions {
   /** The page count the page tree claims (default: the real one). */
   claimedCount?: number;
-  /** Encrypt the file: `user` is the password to open it ('' opens without one). */
-  encrypt?: { user: string; owner: string };
+  /** Encrypt the file: with a user password it asks for one to open; with only an owner
+   *  password it opens without one. */
+  encrypt?: 'user-password' | 'owner-password';
 }
 
 interface PdfObject {
@@ -30,13 +31,25 @@ const escapeText = (text: string): string => text.replace(/[\\()]/g, (c) => `\\$
 const ucs2Hex = (text: string): string =>
   [...text].map((c) => c.charCodeAt(0).toString(16).padStart(4, '0').toUpperCase()).join('');
 
-/** The 32 bytes a password is padded with (ISO 32000-1 §7.6.3.3). */
-const PASSWORD_PAD = Buffer.from(
-  '28BF4E5E4E758A4164004E56FFFA01082E2E00B6D0683E802F0CA9FE6453697A',
-  'hex',
-);
-const padded = (password: string): Buffer =>
-  Buffer.concat([Buffer.from(password, 'latin1'), PASSWORD_PAD]).subarray(0, 32);
+/**
+ * The standard security handler's `/O`, `/U` and 40-bit file encryption key (revision 2, `/P -44`,
+ * this writer's `/ID`), worked out once with ISO 32000-1 §7.6.3.3 algorithms 2–4: from user
+ * password `open-me` and owner password `own`, and from an empty user password and owner password
+ * `own`. Constants, so the tests hash no passwords; pdf.test.ts opening the owner-password file
+ * checks the second set, and the first was checked to open with `open-me` when it was worked out.
+ */
+const SECURITY = {
+  'user-password': {
+    o: '1e61973b4195edc80654ed636f5a922581bc399e349015e448b3ba40bb41694f',
+    u: '1f25b362aa2413bf3a79fc0ca7c4027f29fe4a6c6cbac5cb4a42bd45b39bbae9',
+    encryptionKey: '1ab7e38d77',
+  },
+  'owner-password': {
+    o: '59aebc0b228d02a1dd1afd7be52ad249afdc6fd71ef9234a49bfa56eb72c801a',
+    u: 'e9196a5a5338f12903c1b9eac0a3e2ce029f47bf39b7ccf121caae1950a0d35c',
+    encryptionKey: '3b7d6dd56a',
+  },
+} as const;
 const md5 = (...parts: Buffer[]): Buffer => {
   const hash = createHash('md5');
   for (const part of parts) hash.update(part);
@@ -112,21 +125,17 @@ export function pdf(pages: readonly PdfPage[], options: PdfOptions = {}): Buffer
   };
 
   // Revision 2 of the standard security handler: a 40-bit key, every string and stream RC4'd with
-  // a key of its own object's number (ISO 32000-1 §7.6.2, algorithms 1–4).
+  // a key of its own object's number (ISO 32000-1 §7.6.2, algorithm 1). `SECURITY` was worked out
+  // for this `/ID`.
   const id = md5(Buffer.from('nexttime-attachment-parser-test'));
   let trailerExtra = '';
   if (options.encrypt !== undefined) {
-    const { user, owner } = options.encrypt;
-    const permissions = -44;
-    const ownerValue = rc4(md5(padded(owner || user)).subarray(0, 5), padded(user));
-    const p = Buffer.alloc(4);
-    p.writeInt32LE(permissions);
-    const key = md5(padded(user), ownerValue, p, id).subarray(0, 5);
-    const userValue = rc4(key, PASSWORD_PAD);
+    const security = SECURITY[options.encrypt];
+    const encryptionKey = Buffer.from(security.encryptionKey, 'hex');
     const objectKey = (number: number): Buffer => {
       const suffix = Buffer.alloc(5);
       suffix.writeUIntLE(number, 0, 3);
-      return md5(key, suffix).subarray(0, 10);
+      return md5(encryptionKey, suffix).subarray(0, 10);
     };
     for (const [index, object] of objects.entries()) {
       const own = objectKey(index + 1);
@@ -138,9 +147,7 @@ export function pdf(pages: readonly PdfPage[], options: PdfOptions = {}): Buffer
     }
     // The encryption dictionary itself is never encrypted.
     const encryptDict = add(
-      `<< /Filter /Standard /V 1 /R 2 /O <${ownerValue.toString('hex')}> /U <${userValue.toString(
-        'hex',
-      )}> /P ${permissions} >>`,
+      `<< /Filter /Standard /V 1 /R 2 /O <${security.o}> /U <${security.u}> /P -44 >>`,
     );
     trailerExtra = ` /Encrypt ${encryptDict} 0 R`;
   }

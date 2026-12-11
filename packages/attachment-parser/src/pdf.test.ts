@@ -53,13 +53,11 @@ describe('a PDF’s text layer, page by page (design §5, §7.3, §8)', () => {
   });
 
   it('is encrypted when it needs a password to open, and read when only its owner has one', async () => {
+    expect(await outcomeOf(pdf([{ lines: ['secret'] }], { encrypt: 'user-password' }))).toBe(
+      'encrypted',
+    );
     expect(
-      await outcomeOf(pdf([{ lines: ['secret'] }], { encrypt: { user: 'open-me', owner: 'own' } })),
-    ).toBe('encrypted');
-    expect(
-      await outcomeOf(
-        pdf([{ lines: ['readable'], cjk: '中文' }], { encrypt: { user: '', owner: 'own' } }),
-      ),
+      await outcomeOf(pdf([{ lines: ['readable'], cjk: '中文' }], { encrypt: 'owner-password' })),
     ).toEqual([{ kind: 'page', number: 1, text: 'readable\n中文' }]);
   });
 
