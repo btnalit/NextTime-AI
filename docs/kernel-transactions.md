@@ -75,7 +75,7 @@ dispatch 的「一个能力调用一个事务」不为 B 档拆，因为审计�
 
 全套内核测试在 `throw` 模式下跑出来的，加上读代码补的（测试没走到、生产会警告的路径）。表里每一行是一类调用点，
 「登记数」是这一行在代码里有几处 `externalCallInTransaction`（基线数的就是它）。草案编号沿用草案：1–9 是草案列的，
-10 起是守卫跑出来的。A 档 2 个登记点、B 档 13 个，与基线一致。
+10 起是守卫跑出来的。A 档 1 个登记点、B 档 13 个，与基线一致。
 
 | 草案编号 | 调用点 | 登记数 | 等什么（上限） | 事务里持有 | 档 | 改法 | 何时 |
 |---|---|---|---|---|---|---|---|
@@ -93,7 +93,7 @@ dispatch 的「一个能力调用一个事务」不为 B 档拆，因为审计�
 | 11 | `handlers.ts` `invoke_worker` | 0 | supervisor `spawn`，失败时回收的 `terminate`（写） | dispatch 事务不持锁，Task 自己的行在各自的短事务里先提交 | — | 已改：事务里只做 `prepareWorkerInvocation`（定义、配额、插入排队的 Task），起 WorkerRun 在 `afterCommit` 里。起失败时 Task 记 `spawn_failed`、调用报错，调用的审计行已提交、指向这个 Task；提交后、起之前内核停了，Task 停在 `queued`，由回收器的 `spawn_lost` 收 | #1764 |
 | 12 | `handlers.ts` `cancel_task` | 0 | supervisor `terminate`（写） | 同上 | — | 已改：取消 Task（`cancelTaskRow`）在 dispatch 事务里、和审计行一起提交，停 WorkerRun（`reapLiveWorkerRunsWith`）在 `afterCommit` 里；先定 Task、后收 run 的顺序不变。收 run 时先在一个短事务里把所有活着的 run 转成 terminated、吊销 Handle 树，再逐个停容器（同遗留 1046 的预算停止；#1765 随 #1764 评审的可选项改），停容器再久 Worker 也调不了能力 | 同上 |
 | 13 | `platform/runtime.ts` 运行时镜像的六处读（`tryListImages`、`tryListResidents`、`list_runtime_images`、`set_active_runtime_image`、`rollback_runtime_image`、`roll_entry_containers` 的列表） | 6 | supervisor 镜像、常驻容器列表（30 s） | 无，或在锁设置行之前 | B | 登记保留 | — |
-| 14 | `platform/runtime.ts` `roll_entry_containers` 的 `stopResident` | 1 | supervisor 停常驻容器（30 s，写） | 每个 principal 的会话 advisory lock，新 Turn 在等它 | A | 设计稿交内核席位：锁本身当「正在换」的标记。dispatch 事务里只算要换谁；停容器挪到 afterCommit，不开事务拿锁、短事务查进行中的 Turn、事务外停；发消息不再拿这把锁；入口 Turn 投递前 `pg_try_advisory_xact_lock` 探一下，拿不到就推迟、走 outbox 重试 | 阶段出口前 |
+| 14 | `platform/runtime.ts` `roll_entry_containers` 的 `stopResident` | 0 | supervisor 停常驻容器（30 s，写） | 每个 principal 的会话 advisory lock，新 Turn 在等它 | — | 已改：锁本身当「正在换」的标记（`platform/entry-container-rolling.ts`）。dispatch 事务里只算要换谁，提交后逐人做：不开事务拿锁、短事务查进行中的 Turn、事务外停、放锁（放锁失败或没持有就销毁连接，锁随会话走）；发消息不再拿这把锁；入口 Turn 投递前 `pg_try_advisory_xact_lock` 探一下，拿不到就抛 `EntryContainerRollingError`、走 outbox 重试（按 info 记）。最坏情况停完后还要等约 32 s，发出后约 1 分钟才开始 | #1768 |
 | 15 | `gate-address-change-handlers.ts` 预览、提议的 `describeNewHost` | 1 | 新地址的 `describe_operations`（15 s） | 无，提议消费密钥之前只读 | B | 登记保留（批准路径本来就在 `afterCommit` 里问） | — |
 | 16 | 凭据在位询问（`credentialPresence`，遗留 513）：`list_pending`、`get_action`、目标读 | 2 | 门（3 s，答案缓存） | 无，只读 | B | 登记保留 | — |
 | 16 | 同上：`propose_goal`（新提议、重放） | 0 | 同上 | 每个请求人的提议 advisory lock | — | 已改：事务里只读库（门的地址与连接盐、内存里还没过期的答案，`checkPlanAuthority`），要问门的那一步作为 `accountHints` 交回调用方；`propose_goal` 在 `afterCommit` 里问、补在结果的提示最后。只有对人的调用（`servesPerson`）有这一步，Handle 调用方的结果和封存时机不变。账户提示不进目标行、修订、outbox、审计，也不进重放：重放提交后再问一次 | #1765 |

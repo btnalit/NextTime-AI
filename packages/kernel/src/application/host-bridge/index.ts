@@ -48,11 +48,14 @@ export { AgentHostRuntime } from './agent-host-runtime.js';
 export type { AgentHostLink, AgentHostRuntimeDeps } from './agent-host-runtime.js';
 
 export {
+  EntryContainerRollingError,
+  logOutboxError,
   registerTurnStartedConsumer,
   withTurnIdMarker,
   withoutTurnIdMarker,
 } from './turn-started-consumer.js';
 export type {
+  IsEntryContainerRolling,
   IsTurnRunning,
   ResolveTurnPrompt,
   TurnPrompt,

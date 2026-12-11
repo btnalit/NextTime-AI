@@ -794,32 +794,20 @@ async function startTurn(
   input: SendChatMessageInput,
   attachments: readonly AttachmentRow[],
 ): Promise<SendChatMessageResult> {
-  // leftover 64 (docs/STATUS.md §4): `roll_entry_containers` (`application/platform/runtime.ts`)
-  // takes the *same* session-scoped advisory lock, keyed identically
-  // (`roll_entry_containers:<principalId>`), around its own "no in-flight Turn? then stop the
-  // resident" check for this principal — held for the duration of that check plus the
-  // `stopResident` call. Taking the transaction-scoped form of the same lock here, before starting
-  // a new Turn, means a Turn that would otherwise be dispatched to a container
-  // `roll_entry_containers` is mid-stopping instead waits (briefly — the other side's own check +
-  // one HTTP call) for that to finish, closing the race rather than merely narrowing it. A no-op
-  // in the overwhelmingly common case (no roll in progress): Postgres resolves an uncontended
-  // advisory lock without blocking. The key string is duplicated (not imported) in
-  // `application/platform/runtime.ts` — see this comment there for why: two call sites, no shared
-  // type, cheaper than a new cross-module import for one string literal.
-  //
   // S11 AA4c: an admin agent's Turn runs in the administrator's admin container, never the entry
-  // one, so it takes no part in that race. It runs under the person's `admin_agent` session in this
-  // trial workspace (the one every admin Chat of theirs here shares, opened if none is live), and
-  // the Turn records it when it starts (core 0052: `sessionKind` / `sessionId` are written once):
-  // what the session does — model calls, egress — is attributed to the Turn of that session only
+  // one. It runs under the person's `admin_agent` session in this trial workspace (the one every
+  // admin Chat of theirs here shares, opened if none is live), and the Turn records it when it
+  // starts (core 0052: `sessionKind` / `sessionId` are written once): what the session does — model
+  // calls, egress — is attributed to the Turn of that session only
   // (application/host-bridge/turn-attribution.ts), never to an entry Turn running beside it.
+  //
+  // leftover 64 / legacy 1074 site 14: sending takes no part in `roll_entry_containers`. An entry
+  // Turn started while the person's container is being stopped is kept from it at delivery
+  // (host-bridge/turn-started-consumer.ts tries the rolling lock first), not here: nothing waits
+  // on the stop with this transaction open.
   let adminSessionId: string | undefined;
   if (chat.agentKind === 'admin_agent') {
     adminSessionId = await openAdminAgentSession(client, workspaceId, principalId);
-  } else {
-    await client.query('select pg_advisory_xact_lock(hashtext($1::text))', [
-      `roll_entry_containers:${principalId}`,
-    ]);
   }
 
   let turnId: string;
