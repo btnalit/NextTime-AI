@@ -1779,6 +1779,8 @@
 - AT2：#1732 合入（2026-12-05，1b527da）：文本附件的检查、读取、发送、提示词清单、读取记录与 `usedAttachments`，`contract-only.ts` 清空。登记 1058（#1734 关）、1059、1060（#1736 关）。
 - 控制台第一步：#1733 合入（2026-12-05，1f3b4ae）：输入框上传、消息带文件、下载、「读取了」、「附件」面板与移除、平台设置的开关与保留天数、配额显示。登记 1061–1063。
 - AT3：#1735（2026-12-05，3d5a8d5，关 1012）模型能标「能看图」；#1736（2026-12-06，bf47ecb）内核收图、图片开关、`model_no_vision`；#1737（2026-12-06，281e8f3）图随提示词交给模型（一条消息 32 MiB、一次调用 5 MiB、交图前只留画面），内核与 agent-host 要同一次升级。控制台：#1738（2026-12-10，17c08ab）平台设置的图片开关、模型选择与模型表的「能看图」、换模型后重读限额、图片小图与宽×高（journey ㉒ 进 web-e2e，CI 假目录 `fake-echo-alt` 标 `vision: true`），登记 1076。跟进：#1744（2026-12-10，cdc2ebf）给模型的图片必须画得出（PNG 有 IHDR/IDAT/IEND，JPEG 有帧和扫描段，WebP 有 VP8/VP8L），否则列为没有给出；PNG 保留的附属块只在规范长度内保留，登记 1077。验收：#1745（2026-12-10，8351d2d）`accept_s2` fake 路径加 `image-*` 五行（staging 预演会跑），`--real` 在被测模型能看图时跑 `image`。AT3 关闭条件：main 上真实模型预演跑过一次（结果只记 `docs/private/`），默认并进阶段收尾那轮付费回归，提前跑由协调线程或维护者发起。（release.md §3.251）
+- AT4（第二期，解析服务：文档、表格与 PDF）：默认方案 `attachment-parser-design-2026-12-11.md`（#1760，2026-12-11，dc1aac5），拆成 AT4a 契约、AT4b 解析服务与镜像、AT4c 内核、AT4d 控制台、AT4e 运维与验收（方案第 12 节）。
+  - AT4a：#1761 合入（2026-12-11，ceaaf01，无迁移，设计第 9 节）。本 PR 定下、设计没写死的六处：① 三类在开关打开时仍答 `not_supported_yet`，沿用「先看这一类支不支持、再看开关」，**AT4c 起按 7.1 的顺序改成先开关、再看解析服务能不能用**；② `reason` 必有、可空，AT4a 里总是 `null`；③ 处理读数取处理器上一次扫的结果、存在内存，`platform_status` 不多开查询，扫时用内核登录数全平台，读数最旧晚一个扫描周期，`observedAt` 写明；④ `parsed` 至少一个单元，一个工作表都看不到的工作簿、0 页 PDF 应答 `unreadable` / `damaged`（有页无文字层的 PDF 仍是 `parsed`，设计 7.5）；⑤ `#` 加数字永远当序号，非规范写法得 `ordinal: null`、不退回按名字找；⑥ `platform_status` 的能力说明重写（备份新鲜度来自标记文件，`attachmentProcessing` 各字段的意思）。可选三条（答案单元上限、`\r` 分行、重名工作表）随 AT4c。
 
 **外部报告核实的 P2 与跟进**（#1740 R1–R8，`external-reports-digest-check-2026-12-10.md`；下次发版前必须关的 1064、1065、1066、1068、1070、1071 已全部关闭）
 
@@ -1787,6 +1789,7 @@
 - 1065 + 1036：#1749 合入（2026-12-11，cedb81f，linkage 0006，release.md §3.254）：推进器只等请求人确认时记一次 `ask_confirmation`，目标读带 `awaitingConfirmation`，`goal_awaiting_confirmation` 通知，「等你决定」读时算；请求被决定或过期时把各审批人的 `action_request_pending` 标已读并推 `notification.read`。控制台文案 #1752（2026-12-11，1c75e67，关 1081、1082）。
 - 1070 + 1071：#1750 合入（2026-12-11，0c48050，release.md §3.255）：备份带 `gate-host/`（`validate-compose` 守覆盖），在线恢复先停 worker-supervisor 拉起的容器，演练抽样比对文件包并在失败或中断时清掉暂存的密钥材料与临时库，只读 `restore-gate-check.sh`；compose 的 `x-logging` 锚点给所有服务与 worker-supervisor 建的容器定 json-file 50m × 3。
 - 1069：#1751 合入（2026-12-11，286da52，release.md §3.256）：主池用 `createKernelPool`（`KERNEL_POOL_LIMITS`：取连接 30 秒、事务空闲 5 分钟）；`createPool` 给每条借出的连接挂错误监听（`onCheckedOutClientError`），修掉 Postgres 重启时正好借出的连接让内核崩掉的问题；CLI 的池不受影响并有测试钉住。语句超时拆成 1083，等 RS1 慢查询样本。
+- 1074（类：事务里等外部调用）：#1762 合入（2026-12-11，492e169）规则正文 `docs/kernel-transactions.md`，运行时守卫 `substrate/tx-external-call` 与计数 `scripts/guards/tx-external-calls.mjs`（基线 A 12、B 13，只降不升），第 1 处 `recordWorkerRunUsage` 的停容器挪到提交后（关 1046），`platform_status` 健康探测前移。其余 A 档按遗留 1074 的顺序各一个 PR。
 
 **TR0–TR5 — 定时任务**（C-006，遗留 10 的 Trigger，方案第 5 节）
 
@@ -1799,7 +1802,8 @@
 - TR2b：#1716 合入（2026-12-04，908d052）平台设置三项（总开关、最短间隔、每人生效数）；#1718 合入（2026-12-05，86bcba0）定时任务控制台页（列表、详情、操作、新建与修改表单、目标页「来自定时任务」、通知可点并写名字，关 1035、1037、1038）；#1720 合入（2026-12-05，605a682）#1718 的跟进。登记 1040–1043。
 - TR3b：#1721 合入（2026-12-05，e5d1a8f，goal 0023，release.md §3.248）只读运行以「已汇报」结束，关 1028；#1723 合入（2026-12-05，1976921，release.md §3.249）「一段话」接通、钉住只读 Worker、平台预算、409 `no_read_only_worker`、`transient-error-consumes-run`，取舍见方案 5.15，登记 1044；#1724 合入（2026-12-05，27ec0ab）控制台表单，关 1032。
 - TR3c：#1725 合入（2026-12-05，2718c2f，goal 0024，release.md §3.250）`propose_trigger` / `confirm_trigger` / `reject_trigger`、过期、对话卡片；#1726 合入（2026-12-05，0d31bc9）控制台提议卡片与确认、拒绝，`CONTRACT_ONLY_CAPABILITIES` 已空。登记 1053、1054。
-- TR4（来源贯通）、TR5（第二期）：未开工；TR 线上主机实战按 12-03 决定随功能补齐后统一做。
+- TR4：#1754 合入（2026-12-11，cf1a3a5，TR4a）定时任务跑出的 Task 与 ActionRequest 读带 `fromTrigger`：`goal/views` 的 `readFromTriggerOfTasks` / `readFromTriggerOfStepRuns`，`get_task` / `list_tasks` 与 `withApprovalDecision` 的所有读带上，`request_action` 自己的返回不带。#1755 合入（2026-12-11，a4687c5，TR4b-1）`ActionRequestWire.fromGoalStep`：`goal/views` 的 `readGoalStepsOf` / `statementLine`（先遮后截，第一行，200 码点），由 `withApprovalDecision` 加到每条步骤发出的请求上；#1756 合入（2026-12-11，6b1563e，TR4b-2）审批卡写明目标、步骤与定时任务，关 1052，登记 1084。#1759 合入（2026-12-11，88a7e83，TR4c）所有者的按天用量可按定时任务拆，C-029、C-006 关闭，1085、1086 登记即关闭；内核席位可选「定时任务拆分的未测路径」随作者下一个内核 PR。
+- TR5（第二期）：未开工；TR 线上主机实战按 12-03 决定随功能补齐后统一做。
 
 **CB1–CB12 — 其余契约项**（方案 7.3）
 
@@ -1808,7 +1812,8 @@
 - CB7 控制台一半：#1713 合入（2026-12-04，7e82b5f）：铃铛「通知」标签、未读点、标为已读；C-007 关闭。
 - 完整通知页（UX 已定要做，#1713）：`#/work/notifications`，入口在「通知」面板底部「查看全部通知」，不进左侧导航；按对象筛选、只看未读、游标翻页、单条标为已读，行样式与弹层相同；排在 TR2b 之后、S11 出口之前，车道暂停期间由后端作者做，`docs/console/backlog.md` 的条目随那个 PR 加。
 - 完整通知页：#1719 合入（2026-12-05，c802d9c），C-036 关闭。
-- CB1、CB3–CB6、CB8–CB12：未开工。
+- CB8：#1757 合入（2026-12-11，922c6c8）两条按天用量读（工作区所有者与平台管理员，UTC 天，按人、模型或工作区拆）；#1758 合入（2026-12-11，b6044cc）模型与配额页的用量趋势、平台概览的费用趋势、日成本行写今天已用与重新算的时间，C-031、C-032 关闭（并发 Worker 的当前值没做，backlog 有备注）；按定时任务拆随 TR4c（#1759）。
+- CB1、CB3–CB6、CB9–CB12：未开工。
 
 ### W5 — 管理员 Agent 代码层（待定）
 
