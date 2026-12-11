@@ -455,11 +455,12 @@ if (!feed) {
 {
   const problems = [];
   const anchor = doc['x-logging'];
+  // [max-size, max-file] as a JSON string, so two caps compare equal only when both match.
   const capsOf = (logging) =>
     logging?.driver === 'json-file' &&
     logging.options?.['max-size'] &&
     logging.options?.['max-file']
-      ? `${logging.options['max-size']}|${logging.options['max-file']}`
+      ? JSON.stringify([String(logging.options['max-size']), String(logging.options['max-file'])])
       : undefined;
   const anchorCaps = capsOf(anchor);
   if (!anchorCaps) problems.push('x-logging must be a json-file driver with max-size and max-file');
@@ -473,7 +474,10 @@ if (!feed) {
       : supervisorEnv[key];
   if (
     anchorCaps &&
-    `${envOf('CONTAINER_LOG_MAX_SIZE')}|${envOf('CONTAINER_LOG_MAX_FILE')}` !== anchorCaps
+    JSON.stringify([
+      String(envOf('CONTAINER_LOG_MAX_SIZE')),
+      String(envOf('CONTAINER_LOG_MAX_FILE')),
+    ]) !== anchorCaps
   )
     problems.push(
       'worker-supervisor must pass x-logging max-size / max-file as CONTAINER_LOG_MAX_SIZE / CONTAINER_LOG_MAX_FILE',
@@ -482,8 +486,9 @@ if (!feed) {
     for (const problem of problems) console.error(`log rotation (legacy 1071): ${problem}`);
     process.exitCode = 1;
   } else {
+    const [maxSize, maxFile] = JSON.parse(anchorCaps);
     console.log(
-      `log rotation (legacy 1071): every service and every worker-supervisor container capped at ${anchorCaps.replace('|', ' × ')}`,
+      `log rotation (legacy 1071): every service and every worker-supervisor container capped at ${maxSize} × ${maxFile}`,
     );
   }
 }
