@@ -662,7 +662,21 @@ describe.runIf(DATABASE_URL !== undefined)(
                   : { category, available: false, unavailableReason: 'not_supported_yet' },
             ),
           );
-          await setPlatform({ attachmentsEnabled: false });
+          // Documents, tables and PDFs have a switch of their own (AT4a, design D-P5), but this
+          // kernel does not read them yet: that is said whichever way the switch is, until the
+          // parser is wired in (AT4c).
+          await setPlatform({ attachmentDocumentsEnabled: true });
+          try {
+            const documents = AttachmentLimitsWireSchema.parse(
+              await call('bob', 'get_attachment_limits', {}),
+            );
+            expect(documents.categories).toEqual(limits.categories);
+          } finally {
+            await setPlatform({
+              attachmentDocumentsEnabled: keptSettings.attachmentDocumentsEnabled,
+            });
+          }
+          await setPlatform({ attachmentsEnabled: false, attachmentDocumentsEnabled: true });
           try {
             const off = AttachmentLimitsWireSchema.parse(
               await call('bob', 'get_attachment_limits', {}),
@@ -671,7 +685,10 @@ describe.runIf(DATABASE_URL !== undefined)(
               ATTACHMENT_CATEGORY_VALUES.map(() => 'turned_off'),
             );
           } finally {
-            await setPlatform({ attachmentsEnabled: true });
+            await setPlatform({
+              attachmentsEnabled: true,
+              attachmentDocumentsEnabled: keptSettings.attachmentDocumentsEnabled,
+            });
           }
         } finally {
           await setQuota(null);

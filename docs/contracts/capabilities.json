@@ -21861,11 +21861,28 @@
                       "type": "null"
                     }
                   ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "damaged",
+                        "over_limit",
+                        "timed_out",
+                        "unavailable"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "code",
-                "location"
+                "location",
+                "reason"
               ],
               "type": "object"
             },
@@ -35758,6 +35775,9 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentDocumentsEnabled": {
+          "type": "boolean"
+        },
         "attachmentImagesEnabled": {
           "type": "boolean"
         },
@@ -35948,6 +35968,7 @@
         "triggerPromptBudget",
         "attachmentsEnabled",
         "attachmentImagesEnabled",
+        "attachmentDocumentsEnabled",
         "attachmentLimits",
         "attachmentRetentionDaysAfterArchive",
         "envAdmins",
@@ -45884,11 +45905,28 @@
                             "type": "null"
                           }
                         ]
+                      },
+                      "reason": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "damaged",
+                              "over_limit",
+                              "timed_out",
+                              "unavailable"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
                       "code",
-                      "location"
+                      "location",
+                      "reason"
                     ],
                     "type": "object"
                   },
@@ -61784,6 +61822,37 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
+        "attachmentProcessing": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "observedAt": {
+                  "type": "string"
+                },
+                "oldestCreatedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "processing": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "processing",
+                "oldestCreatedAt",
+                "observedAt"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "backup": {
           "additionalProperties": false,
           "properties": {
@@ -61980,6 +62049,7 @@
         "backup",
         "llmUsage30d",
         "recentAudit",
+        "attachmentProcessing",
         "checkedAt"
       ],
       "type": "object"
@@ -79906,11 +79976,28 @@
                       "type": "null"
                     }
                   ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "damaged",
+                        "over_limit",
+                        "timed_out",
+                        "unavailable"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "code",
-                "location"
+                "location",
+                "reason"
               ],
               "type": "object"
             },
@@ -87449,6 +87536,9 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentDocumentsEnabled": {
+          "type": "boolean"
+        },
         "attachmentImagesEnabled": {
           "type": "boolean"
         },
@@ -87639,6 +87729,7 @@
         "triggerPromptBudget",
         "attachmentsEnabled",
         "attachmentImagesEnabled",
+        "attachmentDocumentsEnabled",
         "attachmentLimits",
         "attachmentRetentionDaysAfterArchive",
         "envAdmins",
@@ -88325,6 +88416,9 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentDocumentsEnabled": {
+          "type": "boolean"
+        },
         "attachmentImagesEnabled": {
           "type": "boolean"
         },
@@ -88515,6 +88609,7 @@
         "triggerPromptBudget",
         "attachmentsEnabled",
         "attachmentImagesEnabled",
+        "attachmentDocumentsEnabled",
         "attachmentLimits",
         "attachmentRetentionDaysAfterArchive",
         "envAdmins",
@@ -89374,6 +89469,9 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentDocumentsEnabled": {
+          "type": "boolean"
+        },
         "attachmentImagesEnabled": {
           "type": "boolean"
         },
@@ -89564,6 +89662,7 @@
         "triggerPromptBudget",
         "attachmentsEnabled",
         "attachmentImagesEnabled",
+        "attachmentDocumentsEnabled",
         "attachmentLimits",
         "attachmentRetentionDaysAfterArchive",
         "envAdmins",
@@ -89707,6 +89806,9 @@
         "announcement": {
           "type": "string"
         },
+        "attachmentDocumentsEnabled": {
+          "type": "boolean"
+        },
         "attachmentImagesEnabled": {
           "type": "boolean"
         },
@@ -89897,6 +89999,7 @@
         "triggerPromptBudget",
         "attachmentsEnabled",
         "attachmentImagesEnabled",
+        "attachmentDocumentsEnabled",
         "attachmentLimits",
         "attachmentRetentionDaysAfterArchive",
         "envAdmins",
@@ -94897,6 +95000,9 @@
           "maxLength": 2000,
           "type": "string"
         },
+        "attachmentDocumentsEnabled": {
+          "type": "boolean"
+        },
         "attachmentImagesEnabled": {
           "type": "boolean"
         },
@@ -95062,6 +95168,9 @@
         },
         "announcement": {
           "type": "string"
+        },
+        "attachmentDocumentsEnabled": {
+          "type": "boolean"
         },
         "attachmentImagesEnabled": {
           "type": "boolean"
@@ -95253,6 +95362,7 @@
         "triggerPromptBudget",
         "attachmentsEnabled",
         "attachmentImagesEnabled",
+        "attachmentDocumentsEnabled",
         "attachmentLimits",
         "attachmentRetentionDaysAfterArchive",
         "envAdmins",

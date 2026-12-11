@@ -753,7 +753,11 @@ describe('ChatPage files — in the conversation (C-005)', () => {
           id: 'att-refused',
           status: 'rejected',
           stage: null,
-          error: { code: 'credential_suspected', location: { kind: 'lines', from: 3, to: 3 } },
+          error: {
+            code: 'credential_suspected',
+            location: { kind: 'lines', from: 3, to: 3 },
+            reason: null,
+          },
         }),
       ],
     });

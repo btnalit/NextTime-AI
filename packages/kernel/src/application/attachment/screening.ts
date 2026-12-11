@@ -113,11 +113,18 @@ export async function screenAttachmentText(
     const line = lineOfOffset(starts, credentialAt);
     return {
       passed: false,
-      error: { code: 'credential_suspected', location: { kind: 'lines', from: line, to: line } },
+      error: {
+        code: 'credential_suspected',
+        location: { kind: 'lines', from: line, to: line },
+        reason: null,
+      },
     };
   }
   if (seal !== null && (await seal.withholdsLongText(text, pause))) {
-    return { passed: false, error: { code: 'evaluation_content_withheld', location: null } };
+    return {
+      passed: false,
+      error: { code: 'evaluation_content_withheld', location: null, reason: null },
+    };
   }
   return { passed: true };
 }

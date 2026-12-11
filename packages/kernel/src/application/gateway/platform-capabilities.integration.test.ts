@@ -2187,8 +2187,10 @@ describe.runIf(DATABASE_URL !== undefined)(
         const before = await callAsAdmin<PlatformSettingsWire>('get_platform_settings');
         // Off unless an administrator turns attachments on (§4.12 "平台开关").
         expect(before.attachmentsEnabled).toBe(false);
-        // Images have a switch of their own (AT3, design D1), off too.
+        // Images have a switch of their own (AT3, design D1), off too; and documents, tables
+        // and PDFs one more (AT4a, design D-P5).
         expect(before.attachmentImagesEnabled).toBe(false);
+        expect(before.attachmentDocumentsEnabled).toBe(false);
         expect(before.attachmentLimits).toEqual(ATTACHMENT_LIMITS_DEFAULT);
         expect(before.attachmentRetentionDaysAfterArchive).toBe(ATTACHMENT_RETENTION_DEFAULT_DAYS);
 
@@ -2204,12 +2206,20 @@ describe.runIf(DATABASE_URL !== undefined)(
             attachmentRetentionDaysAfterArchive: 7,
           });
           expect(after.attachmentsEnabled).toBe(true);
-          // The image switch is its own: turning attachments on leaves it off.
+          // The image switch is its own: turning attachments on leaves it off. So is the
+          // documents' switch, and each leaves the other as it was.
           expect(after.attachmentImagesEnabled).toBe(false);
+          expect(after.attachmentDocumentsEnabled).toBe(false);
+          const documents = await callAsAdmin<PlatformSettingsWire>('update_platform_settings', {
+            attachmentDocumentsEnabled: true,
+          });
+          expect(documents.attachmentDocumentsEnabled).toBe(true);
+          expect(documents.attachmentImagesEnabled).toBe(false);
           const images = await callAsAdmin<PlatformSettingsWire>('update_platform_settings', {
             attachmentImagesEnabled: true,
           });
           expect(images.attachmentImagesEnabled).toBe(true);
+          expect(images.attachmentDocumentsEnabled).toBe(true);
           expect(images.attachmentsEnabled).toBe(true);
           expect(after.attachmentLimits).toEqual(limits);
           expect(after.attachmentRetentionDaysAfterArchive).toBe(7);
@@ -2224,6 +2234,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           await callAsAdmin('update_platform_settings', {
             attachmentsEnabled: false,
             attachmentImagesEnabled: false,
+            attachmentDocumentsEnabled: false,
             attachmentLimits: ATTACHMENT_LIMITS_DEFAULT,
             attachmentRetentionDaysAfterArchive: ATTACHMENT_RETENTION_DEFAULT_DAYS,
           });

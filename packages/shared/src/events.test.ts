@@ -191,7 +191,11 @@ const SAMPLE_EVENTS: PlatformEvent[] = [
       status: 'rejected',
       stage: null,
       summary: null,
-      error: { code: 'credential_suspected', location: { kind: 'lines', from: 12, to: 12 } },
+      error: {
+        code: 'credential_suspected',
+        location: { kind: 'lines', from: 12, to: 12 },
+        reason: null,
+      },
       createdAt: '2026-12-05T00:00:00.000Z',
       removedAt: null,
       removedBy: null,

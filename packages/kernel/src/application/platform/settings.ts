@@ -58,6 +58,11 @@ export interface PlatformSettings {
   /** C-005 (AT3, design D1): images on or off apart from the other attachments (off unless turned
    *  on, and off while `attachmentsEnabled` is): an image has no text to screen until AT5. */
   readonly attachmentImagesEnabled: boolean;
+  /** C-005 (AT4a, docs/attachment-parser-design-2026-12-11.md D-P5): documents, tables and PDFs on
+   *  or off together, apart from the other attachments (off unless turned on, and off while
+   *  `attachmentsEnabled` is). Kept and shown now; the platform reads the three from AT4c, and
+   *  only then does it decide anything. */
+  readonly attachmentDocumentsEnabled: boolean;
   /** C-005 (AT0): what an upload and a message are held to (`AttachmentLimits`), and how many days
    *  a Chat's attachments outlive its archiving before they expire. Saved whole — a client reads
    *  them with `get_attachment_limits`. */
@@ -83,6 +88,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   triggerPromptBudget: TRIGGER_PROMPT_BUDGET_DEFAULT,
   attachmentsEnabled: false,
   attachmentImagesEnabled: false,
+  attachmentDocumentsEnabled: false,
   attachmentLimits: ATTACHMENT_LIMITS_DEFAULT,
   attachmentRetentionDaysAfterArchive: ATTACHMENT_RETENTION_DEFAULT_DAYS,
 };
@@ -126,6 +132,7 @@ function project(raw: Record<string, unknown>): PlatformSettings {
     triggerPromptBudget: pick('triggerPromptBudget'),
     attachmentsEnabled: pick('attachmentsEnabled'),
     attachmentImagesEnabled: pick('attachmentImagesEnabled'),
+    attachmentDocumentsEnabled: pick('attachmentDocumentsEnabled'),
     attachmentLimits: pick('attachmentLimits'),
     attachmentRetentionDaysAfterArchive: pick('attachmentRetentionDaysAfterArchive'),
   };

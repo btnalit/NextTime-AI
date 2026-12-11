@@ -79,6 +79,7 @@ function platformSettings(overrides: Partial<PlatformSettingsWire> = {}): Platfo
     },
     attachmentsEnabled: false,
     attachmentImagesEnabled: false,
+    attachmentDocumentsEnabled: false,
     attachmentLimits: {
       maxFileBytes: 20 * 1024 * 1024,
       maxImageBytes: 5 * 1024 * 1024,
