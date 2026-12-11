@@ -100,11 +100,13 @@ const WORKSPACE_GROUPS: readonly GroupKey[] = [
   { kind: 'others', groupCount: 3 },
 ];
 
-/** TR4c: the calls no scheduled task made lead, as they usually do. */
+/** TR4c: the calls no scheduled task made lead, as they usually do. One name is long, as a task
+ * named by what it does is: it wraps on a narrow card rather than being cut (#1758 UX P3). */
+const LONG_TRIGGER_NAME = '每天早上检查主站与备用站的证书、磁盘与备份是否正常并汇报';
 const TRIGGER_GROUPS: readonly GroupKey[] = [
   { kind: 'no_trigger' },
   { kind: 'trigger', triggerId: 'c8b20000-0000-4000-8000-0000000000c1', name: '每日巡检' },
-  { kind: 'trigger', triggerId: 'c8b20000-0000-4000-8000-0000000000c2', name: '周报汇总' },
+  { kind: 'trigger', triggerId: 'c8b20000-0000-4000-8000-0000000000c2', name: LONG_TRIGGER_NAME },
 ];
 
 const MODEL_GROUPS: readonly GroupKey[] = [
@@ -146,6 +148,41 @@ async function noSidewaysScroll(page: Page): Promise<void> {
       () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
     ),
   ).toBe(true);
+}
+
+/**
+ * Every ranked name is read in full (#1758 UX P3): no box that clips cuts it, and the share bar is
+ * never drawn over it. On a narrow card the name wraps on its own line, the figures under it.
+ */
+async function namesReadInFull(page: Page): Promise<void> {
+  const problems = await page.getByTestId('usage-group-row').evaluateAll((rows) =>
+    rows.flatMap((row) => {
+      const name = row.querySelector('[data-testid="usage-group-name"]');
+      if (!name) return [];
+      const box = name.getBoundingClientRect();
+      const found: string[] = [];
+      for (let up = name.parentElement; up && up !== row.parentElement; up = up.parentElement) {
+        const edge = up.getBoundingClientRect();
+        const clips = getComputedStyle(up).overflowX !== 'visible';
+        if (clips && (box.left < edge.left - 0.5 || box.right > edge.right + 0.5)) {
+          found.push(`${name.textContent}: cut by its row`);
+          break;
+        }
+      }
+      const share = row.querySelector('[data-testid="usage-group-share"]');
+      if (share) {
+        const bar = share.getBoundingClientRect();
+        const overlaps =
+          box.left < bar.right &&
+          bar.left < box.right &&
+          box.top < bar.bottom &&
+          bar.top < box.bottom;
+        if (overlaps) found.push(`${name.textContent}: under the share bar`);
+      }
+      return found;
+    }),
+  );
+  expect(problems).toEqual([]);
 }
 
 /** The card answered the real kernel: its figures, no error banner. */
@@ -231,6 +268,7 @@ test.describe('CB8-2: model usage per day, and today’s spend against the daily
       await expect(rows.nth(0).getByTestId('usage-group-name')).toHaveText('王小明');
       await expect(rows.nth(1).getByTestId('usage-group-internal')).toHaveText('平台内部');
       await expect(rows.nth(2).getByTestId('usage-group-name')).toHaveText('其他 2 组');
+      await namesReadInFull(page);
 
       await noSidewaysScroll(page);
       await card.scrollIntoViewIfNeeded();
@@ -248,6 +286,8 @@ test.describe('CB8-2: model usage per day, and today’s spend against the daily
         '#/work/triggers/c8b20000-0000-4000-8000-0000000000c1',
       );
       await expect(page.getByTestId('usage-trend-groups-note')).toBeVisible();
+      await expect(card.getByRole('link', { name: LONG_TRIGGER_NAME })).toBeVisible();
+      await namesReadInFull(page);
       await noSidewaysScroll(page);
       await page.screenshot({
         path: testInfo.outputPath(`usage-trend-models-trigger-${width}.png`),

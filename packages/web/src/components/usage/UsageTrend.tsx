@@ -359,8 +359,10 @@ function Ranking({
               ? t('定时任务', 'Scheduled task')
               : t('模型', 'Model'),
       priority: 'primary',
+      // Its own line on a narrow card, wrapping rather than clipped (#1758 UX P3): the share and
+      // the cost are `low`, so they sit under it as labelled figures, never beside a long name.
       cell: (group) => (
-        <span className="row-wrap gap-1">
+        <span className="usage-group-label">
           <GroupName group={group} canOpen={canOpen} t={t} />
           {group.kind === 'member' && group.internal ? (
             <span className="tag" data-testid="usage-group-internal">
@@ -373,7 +375,6 @@ function Ranking({
     {
       id: 'share',
       header: metric === 'cost' ? t('费用占比', 'Share of cost') : t('调用占比', 'Share of calls'),
-      priority: 'high',
       cell: (group) => {
         const share = total > 0 ? metricValue(group, metric) / total : 0;
         return (
@@ -392,7 +393,6 @@ function Ranking({
     {
       id: 'cost',
       header: t('费用', 'Cost'),
-      priority: 'high',
       cellClassName: 'tabular-nums',
       cell: (group) => <span data-testid="usage-group-cost">{formatCost(group.costUsd)}</span>,
     },
