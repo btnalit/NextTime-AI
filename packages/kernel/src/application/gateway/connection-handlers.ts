@@ -7,7 +7,7 @@ import {
   redirectRefusalMessage,
 } from '@nexttime/gatekeeper-base';
 import type { McpToolsListResult, OpenApiDocumentLike } from '@nexttime/gatekeeper-base';
-import type { GateCredentialMode, Operation, Role } from '@nexttime/shared';
+import type { CredentialLeftOnGate, GateCredentialMode, Operation, Role } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { type PoolLike, withWorkspace } from '../../adapters/db/pool.js';
 import { trySessionAdvisoryLock } from '../../adapters/db/session-lock.js';
@@ -729,6 +729,22 @@ const CREDENTIAL_LEFT_ON_GATE =
 const CREDENTIAL_MAY_BE_LEFT_ON_GATE =
   ' — the gate may have stored the credential, and it could not be withdrawn; connecting again with the same secret overwrites it, or clear it on the gate';
 
+/** The refusals whose credential may still be on the gate (UX review of #1769), and which way —
+ *  said in the refusal's structure as well as its message, for a client that shows its own text by
+ *  code ({@link credentialLeftOnGateOf}; `mapCapabilityError` puts it in `details`). */
+const credentialsLeftOnGate = new WeakMap<Error, CredentialLeftOnGate>();
+
+/** Marks `err` as a refusal whose credential may still be on the gate. */
+export function markCredentialLeftOnGate(err: Error, left: CredentialLeftOnGate): void {
+  credentialsLeftOnGate.set(err, left);
+}
+
+/** Whether `err` is a `create_connection` refusal whose credential may still be on the gate, and
+ *  which way: `stored`, or `possibly_stored` (the gate's answer to the store was lost). */
+export function credentialLeftOnGateOf(err: unknown): CredentialLeftOnGate | undefined {
+  return err instanceof Error ? credentialsLeftOnGate.get(err) : undefined;
+}
+
 /** The session lock a connection holds from its first call to the gate to its landing or
  *  withdrawal — one per secret (legacy 711: one call at a time sends a secret out; only a repeat of
  *  this call wants it, so it is no lock another session waits on, docs/kernel-transactions.md §1). */
@@ -865,8 +881,10 @@ async function completeConnection(
     // whether it worked; a row that cannot be written never replaces the refusal.
     await recordConnectionNotCreated(pool, current, attempt, progress, err);
     if (progress.credentialRemoved === false && err instanceof Error) {
+      const left = progress.stored === 'unknown' ? 'possibly_stored' : 'stored';
       err.message +=
-        progress.stored === 'unknown' ? CREDENTIAL_MAY_BE_LEFT_ON_GATE : CREDENTIAL_LEFT_ON_GATE;
+        left === 'possibly_stored' ? CREDENTIAL_MAY_BE_LEFT_ON_GATE : CREDENTIAL_LEFT_ON_GATE;
+      markCredentialLeftOnGate(err, left);
     }
     throw err;
   }

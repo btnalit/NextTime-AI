@@ -1110,3 +1110,80 @@ describe('CompleteConnectionForm: S11 AA5b — a refused connector in a trial wo
     expect(text).not.toContain('试验工作区');
   });
 });
+
+// P2 (UX review of #1769): a refusal after the credential reached the gate, whose withdrawal
+// failed, says so in `details.credentialLeftOnGate`; the form adds a danger line under the error —
+// the refusal's own copy can say nothing was saved.
+describe('CompleteConnectionForm: a credential left on the gate', () => {
+  async function submitRefused(error: HttpError): Promise<void> {
+    const http = httpWith(async () => {
+      throw error;
+    });
+    render(
+      <CompleteConnectionForm http={http} request={request} onDone={vi.fn()} onCancel={vi.fn()} />,
+    );
+    await secretShown();
+    fireEvent.change(screen.getByLabelText(/门端点/), {
+      target: { value: 'https://gate.example' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '注册门' }));
+  }
+
+  it('under the banner: the credential was stored and is still on the gate', async () => {
+    await submitRefused(
+      new HttpError(
+        'capability_error',
+        'create_connection: connector http is not self-serve — the credential was stored on the gate and could not be withdrawn; connecting again with the same secret overwrites it, or clear it on the gate',
+        'connector_not_self_serve',
+        { credentialLeftOnGate: 'stored' },
+      ),
+    );
+    await screen.findByText('平台没有接受这次连接');
+    const note = await screen.findByTestId('cc-credential-left-on-gate');
+    expect(note.textContent).toBe(
+      '凭据已经存到门上，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
+    );
+    expect(note.getAttribute('role')).toBe('alert');
+    expect(note.className).toContain('field-error');
+  });
+
+  it('under the field: the gate may have stored it', async () => {
+    await submitRefused(
+      new HttpError(
+        'capability_error',
+        'this workspace already has Gatekeeper "grafana" (gk-1) at endpoint "https://gate.example"',
+        'endpoint_already_connected',
+        { gatekeeperId: 'gk-1', credentialLeftOnGate: 'possibly_stored' },
+      ),
+    );
+    const details = await screen.findByTestId('cc-endpoint-error-detail');
+    const fieldError = document.getElementById('cc-endpoint-error');
+    expect(fieldError?.textContent).toContain('已经接入了这个地址上的门');
+    const note = screen.getByTestId('cc-credential-left-on-gate');
+    expect(note.textContent).toBe(
+      '门可能已经存下了凭据，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
+    );
+    // Under the field's own error, before its 「技术细节」.
+    const position = fieldError?.compareDocumentPosition(note) ?? 0;
+    expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(note.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
+  it('says nothing without the field, or with a value it does not know', async () => {
+    for (const details of [undefined, { credentialLeftOnGate: 'something_new' }]) {
+      await submitRefused(
+        new HttpError(
+          'capability_error',
+          'create_connection: connector http is not self-serve',
+          'connector_not_self_serve',
+          details,
+        ),
+      );
+      await screen.findByText('平台没有接受这次连接');
+      expect(screen.queryByTestId('cc-credential-left-on-gate')).toBeNull();
+      cleanup();
+    }
+  });
+});

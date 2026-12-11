@@ -1,4 +1,8 @@
-import type { GateCredentialMode, MintConnectionSecretResultWire } from '@nexttime/shared';
+import type {
+  CredentialLeftOnGate,
+  GateCredentialMode,
+  MintConnectionSecretResultWire,
+} from '@nexttime/shared';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useCapabilityList } from '../hooks/useCapability.js';
 import { useFocusWhenLost } from '../hooks/useFocusWhenLost.js';
@@ -23,7 +27,11 @@ import type { PrincipalRow } from '../lib/governance.js';
 import { HttpError } from '../lib/http-client.js';
 import { type Translate, sentenceGap, useT } from '../lib/i18n.js';
 import { roleLabel } from '../lib/labels.js';
-import { endpointAlreadyConnectedMessage } from '../lib/platform-errors.js';
+import {
+  credentialLeftOnGateMessage,
+  credentialLeftOnGateOf,
+  endpointAlreadyConnectedMessage,
+} from '../lib/platform-errors.js';
 import { sameNameIds, withSameNameId } from '../lib/same-name.js';
 import {
   trialConnectorRefusal,
@@ -294,6 +302,8 @@ function targetRefusalField(err: unknown, message: string): keyof FieldErrors | 
 /** A kernel 400 shown on a field: which one, and what goes in its 「技术细节」. */
 interface ServerFieldError {
   readonly field: keyof FieldErrors;
+  /** UX review of #1769: the refusal's `details.credentialLeftOnGate`, said under the field. */
+  readonly leftOnGate: CredentialLeftOnGate | null;
   readonly code: string;
   readonly raw: string | null;
 }
@@ -555,7 +565,12 @@ export function CompleteConnectionForm({
                   targetRefusalOf(err),
                 ),
         });
-        setServerFieldError({ field, code: shown.code, raw: shown.raw ?? described.message });
+        setServerFieldError({
+          field,
+          code: shown.code,
+          raw: shown.raw ?? described.message,
+          leftOnGate: credentialLeftOnGateOf(err),
+        });
         focusField(field);
       } else {
         setSubmitError(err);
@@ -568,11 +583,14 @@ export function CompleteConnectionForm({
   /** The 「技术细节」 under `field` while a kernel 400 is shown on it. */
   function serverDetails(field: keyof FieldErrors) {
     return serverFieldError?.field === field ? (
-      <ErrorDetails
-        code={serverFieldError.code}
-        raw={serverFieldError.raw}
-        testId={`cc-${field === 'manifestSource' ? 'manifest' : field}-error`}
-      />
+      <>
+        <CredentialLeftOnGateNote left={serverFieldError.leftOnGate} />
+        <ErrorDetails
+          code={serverFieldError.code}
+          raw={serverFieldError.raw}
+          testId={`cc-${field === 'manifestSource' ? 'manifest' : field}-error`}
+        />
+      </>
     ) : null;
   }
 
@@ -907,6 +925,7 @@ export function CompleteConnectionForm({
               ) : undefined
             }
           />
+          <CredentialLeftOnGateNote left={credentialLeftOnGateOf(submitError)} />
         </div>
       ) : null}
 
@@ -1052,5 +1071,17 @@ function OnBehalfOfField({
         </Select>
       )}
     </Field>
+  );
+}
+
+/** UX review of #1769: under a refusal whose credential may still be on the gate, a danger line
+ *  saying so — the refusal's own copy can say nothing was saved. */
+function CredentialLeftOnGateNote({ left }: { readonly left: CredentialLeftOnGate | null }) {
+  const t = useT();
+  if (left === null) return null;
+  return (
+    <p className="field-error" role="alert" data-testid="cc-credential-left-on-gate">
+      {credentialLeftOnGateMessage(left, t)}
+    </p>
   );
 }

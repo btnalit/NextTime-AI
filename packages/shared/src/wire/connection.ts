@@ -32,6 +32,16 @@ import {
 
 const ConnectionKindSchema = z.enum(['http', 'mcp', 'cli', 'ssh']);
 
+/**
+ * `create_connection` (UX review of #1769): what a refusal says in `details.credentialLeftOnGate`
+ * when the credential it sent may still be on the gate — the gate kept it (`stored`) or its answer
+ * to the store was lost (`possibly_stored`), and taking it back off failed. Any of the call's
+ * refusals can carry it, beside its own details; one that does not left nothing on the gate it knows
+ * of. A client shows it under the refusal: the refusal's own copy can say nothing was saved.
+ */
+export const CREDENTIAL_LEFT_ON_GATE_VALUES = ['stored', 'possibly_stored'] as const;
+export type CredentialLeftOnGate = (typeof CREDENTIAL_LEFT_ON_GATE_VALUES)[number];
+
 /** Legacy 254 (governance 0047): why a request ended `cancelled` — its requester withdrew it
  *  (`withdrawn`), the workspace owner turned down someone else's (`declined`), or the platform
  *  deleted or disabled the gate instance it asked for, or took that instance's connector out of

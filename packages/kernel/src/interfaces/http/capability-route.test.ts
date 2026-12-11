@@ -67,6 +67,7 @@ import {
   WorkerResultValidationError,
   generateApiKey,
   hashApiKey,
+  markCredentialLeftOnGate,
 } from '../../application/gateway/index.js';
 import {
   OperationDisabledError,
@@ -157,6 +158,47 @@ describe('mapCapabilityError — legacy 906: a key minted before the ntk_ prefix
         new UnauthorizedError('invalid credentials', { cause: new Error('bad jwt') }),
       ),
     ).toEqual({ status: 401, code: 'unauthorized', message: 'unauthorized' });
+  });
+});
+
+describe('mapCapabilityError — a credential left on the gate (P2, UX review of #1769) (unit)', () => {
+  it('a create_connection refusal whose credential stayed on the gate says so in details, beside its own; any other says nothing', () => {
+    const landing = new GatekeeperLandingRefusedError(
+      'endpoint_already_connected',
+      '00000000-0000-4000-8000-000000000001',
+      'synthetic: already connected',
+      'Synthetic gate',
+    );
+    expect(mapCapabilityError(landing).details).toEqual({
+      gatekeeperId: '00000000-0000-4000-8000-000000000001',
+      gatekeeperName: 'Synthetic gate',
+    });
+    markCredentialLeftOnGate(landing, 'stored');
+    expect(mapCapabilityError(landing)).toEqual({
+      status: 409,
+      code: 'endpoint_already_connected',
+      message: 'synthetic: already connected',
+      details: {
+        gatekeeperId: '00000000-0000-4000-8000-000000000001',
+        gatekeeperName: 'Synthetic gate',
+        credentialLeftOnGate: 'stored',
+      },
+    });
+    // A refusal with no details of its own, and one the caller is told nothing about (500).
+    const notSelfServe = new ConnectorNotSelfServeError('http', 'disabled');
+    markCredentialLeftOnGate(notSelfServe, 'possibly_stored');
+    expect(mapCapabilityError(notSelfServe).details).toEqual({
+      credentialLeftOnGate: 'possibly_stored',
+    });
+    const unexpected = new Error('synthetic: connection lost');
+    markCredentialLeftOnGate(unexpected, 'stored');
+    expect(mapCapabilityError(unexpected)).toMatchObject({
+      status: 500,
+      code: 'internal_error',
+      details: { credentialLeftOnGate: 'stored' },
+    });
+    expect(mapCapabilityError(unexpected).message).not.toContain('synthetic');
+    expect(mapCapabilityError(new Error('synthetic: other')).details).toBeUndefined();
   });
 });
 

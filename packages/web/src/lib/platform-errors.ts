@@ -1,3 +1,4 @@
+import { CREDENTIAL_LEFT_ON_GATE_VALUES, type CredentialLeftOnGate } from '@nexttime/shared';
 import { HttpError } from './http-client.js';
 import type { Translate } from './i18n.js';
 import { ownEntry } from './own.js';
@@ -427,6 +428,27 @@ export function endpointAlreadyConnectedMessage(name: string | null, t: Translat
     `这个地址已经接入为「${name}」，没有再接一次，什么也没保存——这里生成的连接密钥也没有保存，「${name}」用的仍是它原来的密钥。在「系统与授权」里找到「${name}」：要更新清单点「重新读取门的清单」；如果已经把这次的新密钥配到了门上，门会连不上，在 ⋯ 里「重新签发连接密钥」，把签发的密钥换到门上`,
     `This address is already connected as “${name}”, so nothing was saved — not the connection secret generated here either; “${name}” still uses its own. Find “${name}” in Systems & access: “Re-read the gate’s manifest” updates its manifest; if you already put this new secret on the gate, it will not connect — use ⋯ → “Issue a new connection secret” and put that one on the gate instead`,
   );
+}
+
+/** UX review of #1769: a `create_connection` refusal whose credential may still be on the gate
+ *  (`details.credentialLeftOnGate`), and which way; `null` for any other error, and for a value
+ *  this console does not know. */
+export function credentialLeftOnGateOf(err: unknown): CredentialLeftOnGate | null {
+  const left = err instanceof HttpError ? err.details?.credentialLeftOnGate : undefined;
+  return CREDENTIAL_LEFT_ON_GATE_VALUES.find((value) => value === left) ?? null;
+}
+
+/** The line shown under such a refusal: its own copy can say nothing was saved. */
+export function credentialLeftOnGateMessage(left: CredentialLeftOnGate, t: Translate): string {
+  return left === 'stored'
+    ? t(
+        '凭据已经存到门上，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
+        'The credential was stored on the gate and could not be withdrawn: clear it on the gate, or connect again with the same connection secret — the new one overwrites it.',
+      )
+    : t(
+        '门可能已经存下了凭据，没能撤回：到门上清掉它，或者用同一个连接密钥再接一次，新存的会覆盖它。',
+        'The gate may have stored the credential, and it could not be withdrawn: clear it on the gate, or connect again with the same connection secret — the new one overwrites it.',
+      );
 }
 
 /** #1198 UX P2: the membership acted on is not the one on screen any more — removed meanwhile
