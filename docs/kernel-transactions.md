@@ -75,15 +75,15 @@ dispatch 的「一个能力调用一个事务」不为 B 档拆，因为审计�
 
 全套内核测试在 `throw` 模式下跑出来的，加上读代码补的（测试没走到、生产会警告的路径）。表里每一行是一类调用点，
 「登记数」是这一行在代码里有几处 `externalCallInTransaction`（基线数的就是它）。草案编号沿用草案：1–9 是草案列的，
-10 起是守卫跑出来的。A 档 4 个登记点、B 档 13 个，与基线一致。
+10 起是守卫跑出来的。A 档 2 个登记点、B 档 13 个，与基线一致。
 
 | 草案编号 | 调用点 | 登记数 | 等什么（上限） | 事务里持有 | 档 | 改法 | 何时 |
 |---|---|---|---|---|---|---|---|
 | 1 | `task/service.ts` `recordWorkerRunUsage`（遗留 1046） | 0 | supervisor 停容器 | `tasks`、`worker_runs` 行 | — | 已改：事务里只记下结束的 WorkerRun，llm-usage 路由提交后再停（`stopTerminatedWorkerRunContainers`）。停失败时 Handle 已吊销，容器到 worker-supervisor 自己的时限结束 | #1762 |
 | 2 | `change-plan/verify.ts` `verifyChangeSegment` | 0 | 门健康探测（3 s，所有门并行） | 分段行 `for update` | — | 已改（(b)，一轮三步）：短事务里做核验前的检查（找不到、已撤销、被取代、冷却），读出要探测什么（各系统的状态、每个门的地址和凭据、依赖的包，合成一个 `basis`，凭据只进哈希）；不占连接探测；再开事务锁分段行，重做检查、重读要探测什么，`basis` 相同才写，不同就什么都不写、整轮重来，连续 3 轮都变了报 409 `change_plan_changed`。两轮同时跑，后写的在锁下看到冷却、不写。手动核验（`verify_change_segment`）的 dispatch 事务里只做检查，整轮在 `afterCommit` 里；安装后、应用管理员提议后的那次本来就在提交后 | #1766 |
-| 3 | `goal/step-files.ts` `checkStepFiles` | 1 | supervisor `keepTaskDirs`（30 s） | 目标行 + 步骤行 | A | 推进返回「要查步骤文件」和来源集合；提交后问 supervisor，带回答再推进一次，来源集合相同才用 | 阶段出口前，和第 5 处一个 PR |
+| 3 | `goal/step-files.ts` `checkStepFiles`（拆成 `judgeStepFiles`、`askStepFiles`） | 0 | supervisor `keepTaskDirs`（30 s） | 目标行 + 步骤行 | — | 已改：推进的事务里只记下要问哪些 Task 的目录（`judgeStepFiles` 返回 `ask`，那一步这轮不起），提交后不占连接一次问完（`askStepFiles`），再开事务推进一轮、读回答。回答按 Task 记：再推进时来源变了（上游换了 Task）就问新的，连续 3 轮都还有要问的就报错、下一轮重来。留着问题的那轮不写下次 tick（领取的租约会把运行带回来），也不清失败计数（遗留 356）：问不到时推进照旧报错、由 advancer 计数，问之前那轮做的已经提交 | #1767 |
 | 4 | `connection-handlers.ts` `create_connection` 的 `resolveManifestOperations` | 1 | OpenAPI、MCP `tools/list` 或门的 `describe_operations`（15 s） | 消费掉的连接密钥那一行（一次性行，第 1 节） | B | 登记保留 | — |
-| 5 | `goal/review.ts` `runReviews` 的 `keepTaskDirs` | 1 | 同第 3 处 | 目标行 + `lockSteps` | A | 同第 3 处 | 同第 3 处 |
+| 5 | `goal/review.ts` `runReviews` 的 `keepTaskDirs` | 0 | 同第 3 处 | 目标行 + `lockSteps` | — | 已改：同第 3 处，同一个问题列表。评审者这轮不起，记下被评审步骤的 Task，提交后和第 3 处的一起问，下一轮按回答挂载；`running` 再等、没答的不挂载，同原来 | 同第 3 处 |
 | 6 | `request-action-handler.ts` `runObserve` | 1 | 门 `observe`（15 s） | 只插了自己的 Activity；调用前只读 | B | 登记保留 | — |
 | 7 | 同文件，待批路径的 `simulate` | 0 | 门 `simulate`（15 s） | 门的 self_connection 共享 advisory lock（`gateEndpointBinding`；暂停、恢复、地址变更要排它锁）；Handle 调用方还有授权人的共享锁、StepRun 与会话、Handle 的 `for share`（吊销、目标取消要等它）；自己插的 ActionRequest 和幂等键 | — | 已改：事务里只建请求，`simulate` 在 `afterCommit` 里问（`simulateForApprovalCard`），补到结果上，脱敏（遗留 185）跟着挪、答案和失败原因都过。问之前在自己的短事务里照执行器复核：门还在、地址没变、平台没停用这个 Operation 或暂停这条连接，否则卡片上写不可用和原因、不问门。Handle 调用方的结果封存改在提交后查：命中时请求照样立着、调用报 withheld（同 `invoke_worker` 的等待结果） | #1764 |
 | 8 | `gate-instance-handlers.ts` 自接入门的清单（预览重新同步、刷新治理） | 0 | 门 `describe_operations`（15 s） | 门的 self_connection 共享 advisory lock（`assertSelfConnectionNotSuspended`；平台暂停要排它锁） | — | 已改（(b)）：dispatch 事务里做检查（门在、没接到平台实例、没被暂停、有声明过的清单）并读出门的地址和凭据（`prepareSelfConnectedManifest`），提交后不占连接问 `describe_operations`、比摘要（`describeSelfConnectedGate`），再开事务重做这些检查（重新拿共享锁），地址和凭据相同才往下比对、写（`confirmSelfConnectedManifest`），不同报 409 `manifest_changed`「再预览一次」，什么都不写；中途被暂停的报 `self_connection_suspended`。接到平台实例的门不问门，照旧在事务里做完 | #1766 |

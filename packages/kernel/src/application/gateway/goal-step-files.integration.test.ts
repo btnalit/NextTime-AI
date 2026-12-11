@@ -51,6 +51,8 @@ class FakeTaskSupervisorClient implements TaskSupervisorClientPort {
   readonly asked: (readonly TaskDirsKeepInput[])[] = [];
   /** What `keepTaskDirs` answers for a Task (default `kept`). */
   readonly states = new Map<string, StepFilesState>();
+  /** Runs as `keepTaskDirs` is asked, before it answers (legacy 1074: what is locked meanwhile). */
+  onKeep: (() => Promise<void>) | undefined;
 
   async spawn(input: TaskSpawnInput): Promise<TaskSpawnOutcome> {
     this.spawned.push(input);
@@ -78,6 +80,7 @@ class FakeTaskSupervisorClient implements TaskSupervisorClientPort {
 
   async keepTaskDirs(tasks: readonly TaskDirsKeepInput[]): Promise<readonly TaskDirsKeepResult[]> {
     this.asked.push(tasks);
+    await this.onKeep?.();
     return tasks.map((task) => ({
       taskId: task.taskId,
       state: this.states.get(task.taskId) ?? 'kept',
@@ -549,6 +552,87 @@ describe.runIf(DATABASE_URL !== undefined)(
       await advanceOnce(goalRunId, requester);
       expect(await stepRun(goalRunId, 'a')).toMatchObject({ status: 'succeeded' });
       expect(await stepRun(goalRunId, 'b')).toMatchObject({ status: 'running', attempt_count: 1 });
+    });
+
+    // Legacy 1074 (site 3, docs/kernel-transactions.md §3): the supervisor's answer (up to 30 s) is
+    // waited for with nothing of the run locked — the advance that needs it asks after it commits,
+    // and one more advance uses the answer.
+    it('legacy 1074 (site 3): a step’s files are asked about with the run’s rows free; a supervisor that cannot answer keeps what the advance did, and its failure streak', async () => {
+      const requester = await newPrincipal('member');
+      const goalRunId = await startGoal(requester, STEPS);
+      /** Whether the run's row and its steps' are free, asked from another connection. */
+      const rowsFree = (id: string) =>
+        admin(async (client) => {
+          const run = await client.query(
+            'select 1 from goal_runs where workspace_id = $1 and id = $2 for no key update skip locked',
+            [workspaceId, id],
+          );
+          const all = await client.query(
+            'select 1 from step_runs where workspace_id = $1 and goal_run_id = $2',
+            [workspaceId, id],
+          );
+          const steps = await client.query(
+            `select 1 from step_runs where workspace_id = $1 and goal_run_id = $2
+               for no key update skip locked`,
+            [workspaceId, id],
+          );
+          return run.rowCount === 1 && steps.rowCount === all.rowCount;
+        });
+      const free: boolean[] = [];
+      supervisor.onKeep = async () => {
+        free.push(await rowsFree(goalRunId));
+      };
+      try {
+        const aTaskId = await finishStep(goalRunId, requester, 'a');
+        if ((await stepRun(goalRunId, 'b')).status === 'ready')
+          await advanceOnce(goalRunId, requester);
+        expect(await stepRun(goalRunId, 'b')).toMatchObject({
+          status: 'running',
+          attempt_count: 1,
+        });
+        expect(free).toEqual([true]);
+        const bSpawn = supervisor.spawnOf((await latestTask(goalRunId, 'b')).id);
+        expect(bSpawn.upstream).toEqual([{ stepKey: 'a', taskId: aTaskId }]);
+
+        // The supervisor cannot answer: the advance fails, as before, but what it did before the
+        // question stays (a succeeded), b waits unspent, and the run's failure streak is not
+        // cleared — the advancer counts this failure on it (legacy 356). It is not set due either:
+        // the claim's lease brings it back.
+        const second = await startGoal(requester, STEPS);
+        await raw('update goal_runs set advance_failures = 2 where workspace_id = $1 and id = $2', [
+          workspaceId,
+          second,
+        ]);
+        supervisor.onKeep = async () => {
+          throw new Error('the worker-supervisor is unreachable');
+        };
+        const aTask = await latestTask(second, 'a');
+        await dispatchCapability({ pool }, await workerOf(aTask.id), 'report_task_result', {
+          summary: 'step a done',
+        });
+        await expect(advanceOnce(second, requester)).rejects.toThrow(
+          'the worker-supervisor is unreachable',
+        );
+        expect(await stepRun(second, 'a')).toMatchObject({ status: 'succeeded' });
+        expect(await stepRun(second, 'b')).toMatchObject({ status: 'ready', attempt_count: 0 });
+        const [failing] = await raw<{ advance_failures: number; next_tick_at: Date | null }>(
+          'select advance_failures, next_tick_at from goal_runs where workspace_id = $1 and id = $2',
+          [workspaceId, second],
+        );
+        expect(failing).toEqual({ advance_failures: 2, next_tick_at: null });
+
+        // Back: the next advance asks again and starts b, and the streak ends.
+        supervisor.onKeep = undefined;
+        await advanceOnce(second, requester);
+        expect(await stepRun(second, 'b')).toMatchObject({ status: 'running', attempt_count: 1 });
+        const [cleared] = await raw<{ advance_failures: number }>(
+          'select advance_failures from goal_runs where workspace_id = $1 and id = $2',
+          [workspaceId, second],
+        );
+        expect(cleared?.advance_failures).toBe(0);
+      } finally {
+        supervisor.onKeep = undefined;
+      }
     });
 
     it('the lease renews in batches and reports what it found; a run that ended is no longer listed', async () => {

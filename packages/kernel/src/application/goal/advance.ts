@@ -83,7 +83,13 @@ import { getPlanRevision, lockStepRuns } from './reads.js';
 import { endsReported } from './reported.js';
 import { readRunReviews, reviewTasksToStop, reviewUnmetDetail, runReviews } from './review.js';
 import { lockGoalRun } from './service.js';
-import { type StepFilesPort, checkStepFiles, resolveStepFilesSources } from './step-files.js';
+import {
+  type StepFilesAnswers,
+  type StepFilesPort,
+  askStepFiles,
+  judgeStepFiles,
+  resolveStepFilesSources,
+} from './step-files.js';
 import { recordGoalRunTransition } from './transition-log.js';
 import { nameTrialStepRun, trialApprovalCandidates } from './trial-approvals.js';
 import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
@@ -186,10 +192,11 @@ import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
  *      (`bindings.ts`, S11 GO5d-1: a value not there, or one the credential review counts, pauses
  *      `needs_decision` naming the binding) and the files its `filesFrom` names mounted
  *      (`step-files.ts`, S11 GO14: the accepted attempts' handoff directories of this run, checked
- *      with the worker-supervisor first; one not there pauses `needs_decision` naming the step and
- *      why, without spending an attempt, and an upstream container still exiting is looked at again
- *      after {@link DEFAULT_STEP_FILES_RECHECK_MS} while other steps start) — and the step moves
- *      `ready → running` with
+ *      with the worker-supervisor first — asked after this advance commits, and started by the
+ *      advance after it (legacy 1074, {@link advanceGoalRun}); one not there pauses
+ *      `needs_decision` naming the step and why, without spending an attempt, and an upstream
+ *      container still exiting is looked at again after {@link DEFAULT_STEP_FILES_RECHECK_MS}
+ *      while other steps start) — and the step moves `ready → running` with
  *      `attempt_count + 1` (I-G1). No attempt starts while a request of any superseded step —
  *      whatever key the revision gave its work — has an unknown outcome: the run pauses
  *      `awaiting_reconcile` (review #493 on #633). A step whose key a revision redefined does not
@@ -391,7 +398,15 @@ export interface GoalAdvanceOutcome {
 interface AdvanceResult {
   readonly outcome: GoalAdvanceOutcome;
   readonly attempts: readonly PreparedStepAttempt[];
+  /** Legacy 1074 (sites 3, 5): the Tasks whose directories the worker-supervisor is to be asked
+   *  about after the commit, for the advance after it (`step-files.ts`). */
+  readonly stepFilesAsks: readonly string[];
 }
+
+/** Legacy 1074 (sites 3, 5): the advances {@link advanceGoalRun} runs in a row at most — one that
+ *  notes what to ask the worker-supervisor, one that reads the answers, and one more for Tasks
+ *  that changed in between. */
+export const STEP_FILES_ADVANCES = 3;
 
 const FINISHED_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set([
   'completed',
@@ -511,12 +526,73 @@ export function refusalPause(refusal: StepAttemptRefusal): GoalRunPauseReason | 
   }
 }
 
-/** One advance — see the module doc comment. */
+/**
+ * One advance — see the module doc comment. Legacy 1074 (sites 3, 5; docs/kernel-transactions.md
+ * §3): an advance that needs the worker-supervisor's word on steps' files notes the question and
+ * commits; it is asked here, with nothing locked, and the advance runs again with the answers
+ * ({@link STEP_FILES_ADVANCES} at most). An answer that cannot be had throws, as the question
+ * inside the advance did — but what the advance did before it stays.
+ */
 export async function advanceGoalRun(
   deps: GoalAdvanceDeps,
   target: GoalAdvanceTarget,
 ): Promise<GoalAdvanceOutcome> {
-  const { outcome, attempts } = await withWorkspace<AdvanceResult>(
+  let answers: StepFilesAnswers = new Map();
+  let merged: GoalAdvanceOutcome | null = null;
+  for (let advances = 1; ; advances += 1) {
+    const { outcome, attempts, stepFilesAsks } = await advanceInTransaction(deps, target, answers);
+    for (const attempt of attempts) {
+      try {
+        await startStepAttemptTask(deps.taskRuntime, target.workspaceId, attempt);
+      } catch (err) {
+        deps.onStartError?.(err);
+      }
+    }
+    for (const taskId of outcome.terminatedTaskIds) {
+      try {
+        await terminateTaskWith(deps.taskRuntime, target.workspaceId, target.requesterId, taskId);
+      } catch (err) {
+        deps.onStartError?.(err);
+      }
+    }
+    merged = merged === null ? outcome : mergedOutcome(merged, outcome);
+    if (stepFilesAsks.length === 0) return merged;
+    if (advances >= STEP_FILES_ADVANCES) {
+      throw new Error(
+        `the steps' files changed each time the worker-supervisor was asked about them (${advances} advances in a row); the next advance asks again`,
+      );
+    }
+    const asked = await askStepFiles(
+      guardExternalPort(deps.taskRuntime.supervisorClient, 'worker-supervisor'),
+      target.workspaceId,
+      target.goalRunId,
+      stepFilesAsks,
+    );
+    answers = new Map([...answers, ...asked]);
+  }
+}
+
+/** Two advances in a row as one: what both started and stopped, and where the last left the run. */
+function mergedOutcome(first: GoalAdvanceOutcome, then: GoalAdvanceOutcome): GoalAdvanceOutcome {
+  const planningTaskId = then.planningTaskId ?? first.planningTaskId;
+  const reviewTaskIds = [...(first.reviewTaskIds ?? []), ...(then.reviewTaskIds ?? [])];
+  return {
+    status: then.status,
+    startedTaskIds: [...first.startedTaskIds, ...then.startedTaskIds],
+    terminatedTaskIds: [...new Set([...first.terminatedTaskIds, ...then.terminatedTaskIds])],
+    ...(planningTaskId !== undefined ? { planningTaskId } : {}),
+    ...(reviewTaskIds.length > 0 ? { reviewTaskIds } : {}),
+    nextTickAt: then.nextTickAt,
+  };
+}
+
+/** One advance's transaction: the run locked, its phases, what to do after the commit. */
+async function advanceInTransaction(
+  deps: GoalAdvanceDeps,
+  target: GoalAdvanceTarget,
+  stepFilesAnswers: StepFilesAnswers,
+): Promise<AdvanceResult> {
+  return withWorkspace<AdvanceResult>(
     deps.pool,
     { workspaceId: target.workspaceId, principalId: target.requesterId },
     async (client) => {
@@ -525,23 +601,18 @@ export async function advanceGoalRun(
         return {
           outcome: { status: null, startedTaskIds: [], terminatedTaskIds: [], nextTickAt: null },
           attempts: [],
+          stepFilesAsks: [],
         };
       }
       const now = await databaseNow(client);
-      if (
-        goal.status === 'running' ||
-        goal.status === 'paused' ||
-        goal.status === 'verifying' ||
-        goal.status === 'cancelling'
-      ) {
-        await clearAdvanceFailures(client, goal);
-      }
       if (goal.status === 'cancelling') {
+        await clearAdvanceFailures(client, goal);
         const cancelling = await advanceCancellingGoalRun(client, goal, now, deps.options ?? {});
         await writeNextTick(client, goal, cancelling.nextTickAt);
         return {
           outcome: { ...cancelling, startedTaskIds: [] },
           attempts: [],
+          stepFilesAsks: [],
         };
       }
       if (goal.status !== 'running' && goal.status !== 'paused' && goal.status !== 'verifying') {
@@ -554,33 +625,25 @@ export async function advanceGoalRun(
             nextTickAt: null,
           },
           attempts: [],
+          stepFilesAsks: [],
         };
       }
       const advance = new Advance(client, goal, now, deps.options ?? {}, {
         // GO14: the worker-supervisor the attempts spawn on is the one asked about their files.
         stepFiles: deps.taskRuntime.supervisorClient,
+        stepFilesAnswers,
         ...(deps.modelCatalog ? { modelCatalog: deps.modelCatalog } : {}),
         ...(deps.plannerTemplate ? { plannerTemplate: deps.plannerTemplate } : {}),
         ...(deps.reviewerTemplate ? { reviewerTemplate: deps.reviewerTemplate } : {}),
       });
-      return advance.run();
+      const result = await advance.run();
+      // Legacy 356: an advance that commits ends the run's failure streak — one that leaves a
+      // question for the worker-supervisor (legacy 1074) only once the advance after the answer
+      // commits, so a supervisor that cannot answer is counted as before.
+      if (result.stepFilesAsks.length === 0) await clearAdvanceFailures(client, goal);
+      return result;
     },
   );
-  for (const attempt of attempts) {
-    try {
-      await startStepAttemptTask(deps.taskRuntime, target.workspaceId, attempt);
-    } catch (err) {
-      deps.onStartError?.(err);
-    }
-  }
-  for (const taskId of outcome.terminatedTaskIds) {
-    try {
-      await terminateTaskWith(deps.taskRuntime, target.workspaceId, target.requesterId, taskId);
-    } catch (err) {
-      deps.onStartError?.(err);
-    }
-  }
-  return outcome;
 }
 
 async function databaseNow(client: PoolClient): Promise<Date> {
@@ -629,6 +692,10 @@ class Advance {
   private readonly reviewerTemplate: (() => Promise<PlannerTemplate>) | undefined;
   private readonly stepFiles: StepFilesPort | undefined;
   private readonly stepFilesRecheckMs: number;
+  /** Legacy 1074 (sites 3, 5): what the worker-supervisor answered before this advance, and what
+   *  it is to be asked once this one commits. */
+  private readonly stepFilesAnswers: StepFilesAnswers;
+  private readonly stepFilesAsks = new Set<string>();
   /** S11 GO18: the reviewer Tasks phase V created, started after the commit. */
   private readonly reviews: PreparedStepAttempt[] = [];
   /** S11 GO18: when a review phase V held back is tried again (epoch ms), or `null`. */
@@ -650,6 +717,7 @@ class Advance {
       readonly plannerTemplate?: () => Promise<PlannerTemplate>;
       readonly reviewerTemplate?: () => Promise<PlannerTemplate>;
       readonly stepFiles?: StepFilesPort;
+      readonly stepFilesAnswers?: StepFilesAnswers;
     } = {},
   ) {
     this.client = client;
@@ -659,6 +727,7 @@ class Advance {
     // Legacy 1074: checked where it enters (substrate/tx-external-call), fakes included.
     this.stepFiles = sources.stepFiles && guardExternalPort(sources.stepFiles, 'worker-supervisor');
     this.stepFilesRecheckMs = options.stepFilesRecheckMs ?? DEFAULT_STEP_FILES_RECHECK_MS;
+    this.stepFilesAnswers = sources.stepFilesAnswers ?? new Map();
     this.goal = goal;
     this.now = now;
     this.retryBackoffMs = options.retryBackoffMs ?? defaultRetryBackoffMs;
@@ -730,7 +799,13 @@ class Advance {
         : waits.length > 0
           ? new Date(Math.min(...waits))
           : null;
-    await writeNextTick(this.client, this.goal, nextTickAt);
+    // Legacy 1074 (sites 3, 5): questions for the worker-supervisor matter while the run still
+    // starts steps or reviewers. An advance that leaves some does not write the run's next tick:
+    // the advance after the answers does, and if they never come the claim's lease (`advancer.ts`)
+    // brings the run back, as when the question failed inside the advance.
+    const stepFilesAsks =
+      this.status === 'running' || this.status === 'verifying' ? [...this.stepFilesAsks] : [];
+    if (stepFilesAsks.length === 0) await writeNextTick(this.client, this.goal, nextTickAt);
     return {
       outcome: {
         status: this.status,
@@ -743,6 +818,7 @@ class Advance {
         nextTickAt,
       },
       attempts: [...this.started, ...this.reviews, ...(this.planning ? [this.planning] : [])],
+      stepFilesAsks,
     };
   }
 
@@ -1469,13 +1545,17 @@ class Advance {
       return 'stop';
     }
     if (files.kind === 'sources') {
-      const check = await checkStepFiles(
+      const check = judgeStepFiles(
         this.stepFiles,
-        this.ws,
-        this.goal.id,
         step.stepKey,
         files.sources,
+        this.stepFilesAnswers,
       );
+      if (check.kind === 'ask') {
+        // Legacy 1074 (site 3): asked once this advance commits; the advance after it looks again.
+        for (const taskId of check.taskIds) this.stepFilesAsks.add(taskId);
+        return 'later';
+      }
       if (check.kind === 'wait') {
         this.timers.push(this.now.getTime() + this.stepFilesRecheckMs);
         return 'later';
@@ -1627,6 +1707,8 @@ class Advance {
         stepFilesRecheckMs: this.stepFilesRecheckMs,
         ...(this.reviewerTemplate ? { reviewerTemplate: this.reviewerTemplate } : {}),
         ...(this.stepFiles ? { stepFiles: this.stepFiles } : {}),
+        stepFilesAnswers: this.stepFilesAnswers,
+        stepFilesAsks: this.stepFilesAsks,
         ...(this.modelCatalog ? { modelCatalog: this.modelCatalog } : {}),
       });
       this.reviews.push(...reviews.start);
