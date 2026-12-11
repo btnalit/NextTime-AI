@@ -644,3 +644,70 @@ describe('ApprovalDetail (S6-A B2 / B3 / C25)', () => {
     expect(screen.queryByTestId('approval-decision-error')).toBeNull();
   });
 });
+
+describe('where a request came from (legacy 1052, C-006 TR4)', () => {
+  const fromGoalStep = {
+    goalRunId: 'goal-1',
+    statement: '巡检主站并汇报',
+    statementTruncated: false,
+    stepKey: 'check-site',
+  };
+  const fromTrigger = {
+    triggerId: 'trigger-1',
+    triggerName: '每日巡检',
+    triggerRunId: 'trigger-run-1',
+    chatId: 'chat-1',
+  };
+
+  it('names the goal step that made it and the scheduled task that started the goal; the requester opens both', () => {
+    renderDetail({ fromGoalStep, fromTrigger }, { callerPrincipalId: 'principal-a' });
+    const origin = screen.getByTestId('approval-origin');
+    expect(origin.textContent).toContain('来自目标「巡检主站并汇报」的步骤');
+    expect(within(origin).getByTestId('approval-from-step').textContent).toBe('check-site');
+    const goal = within(origin).getByTestId('approval-from-goal');
+    expect(goal.tagName).toBe('A');
+    expect(goal.getAttribute('href')).toBe(hrefs.goal('goal-1'));
+    const trigger = within(origin).getByTestId('approval-from-trigger');
+    expect(trigger.textContent).toBe('定时任务「每日巡检」');
+    expect(trigger.getAttribute('href')).toBe(hrefs.trigger('trigger-1'));
+  });
+
+  it('an approver who is neither the requester nor the owner reads the goal as text — never a link to a goal they cannot open (D-21)', () => {
+    renderDetail({ fromGoalStep, fromTrigger }, { callerPrincipalId: 'principal-b' });
+    const goal = screen.getByTestId('approval-from-goal');
+    expect(goal.tagName).toBe('SPAN');
+    expect(goal.textContent).toBe('「巡检主站并汇报」');
+    expect(
+      screen.getByTestId('approval-detail').querySelector(`a[href="${hrefs.goal('goal-1')}"]`),
+    ).toBeNull();
+    // The scheduled task is every approver's to open (operators see every one).
+    expect(screen.getByTestId('approval-from-trigger').tagName).toBe('A');
+  });
+
+  it('the owner opens the goal of anyone’s step', () => {
+    renderDetail({ fromGoalStep }, { callerPrincipalId: 'principal-b', callerIsOwner: true });
+    expect(screen.getByTestId('approval-from-goal').getAttribute('href')).toBe(
+      hrefs.goal('goal-1'),
+    );
+    expect(screen.queryByTestId('approval-from-trigger')).toBeNull();
+  });
+
+  it('a statement the kernel cut says so once: `…` where it was cut short, added where only its first line was kept', () => {
+    renderDetail(
+      { fromGoalStep: { ...fromGoalStep, statement: '巡检主站…', statementTruncated: true } },
+      { callerPrincipalId: 'principal-b' },
+    );
+    expect(screen.getByTestId('approval-from-goal').textContent).toBe('「巡检主站…」');
+    cleanup();
+    renderDetail(
+      { fromGoalStep: { ...fromGoalStep, statement: '巡检主站', statementTruncated: true } },
+      { callerPrincipalId: 'principal-b' },
+    );
+    expect(screen.getByTestId('approval-from-goal').textContent).toBe('「巡检主站…」');
+  });
+
+  it('a request no goal step made has no origin line', () => {
+    renderDetail({}, { callerPrincipalId: 'principal-a' });
+    expect(screen.queryByTestId('approval-origin')).toBeNull();
+  });
+});
