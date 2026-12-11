@@ -25,6 +25,7 @@ import {
 } from '../../lib/goals.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { infoTip } from '../../lib/info-tips.js';
+import { deriveGoalCheckStatus } from '../../lib/status-tone.js';
 import { CopyButton } from '../kit/copy-button.js';
 import { Notice } from '../kit/notice.js';
 import { RouteLink } from '../kit/route-link.js';
@@ -167,6 +168,7 @@ export function GoalAcceptanceSection({
         {latest ? (
           <Round
             round={latest}
+            awaitsRequester={detail.awaitingConfirmation}
             gateNames={gateNames}
             objectNames={objectNames}
             origin={origin}
@@ -193,6 +195,7 @@ export function GoalAcceptanceSection({
                 <Round
                   key={round.round}
                   round={round}
+                  awaitsRequester={false}
                   gateNames={gateNames}
                   objectNames={objectNames}
                   origin={origin}
@@ -227,6 +230,7 @@ function overriddenStatusText(
 
 function Round({
   round,
+  awaitsRequester,
   gateNames,
   objectNames,
   origin,
@@ -235,6 +239,9 @@ function Round({
   t,
 }: {
   readonly round: GoalAcceptanceRoundWire;
+  /** Legacy 1065 (UX P3 on #1749): the run waits for its requester's word alone — given for the
+   *  latest round only, whose pending `requester_confirm` then reads as that wait. */
+  readonly awaitsRequester: boolean;
   readonly gateNames: ReadonlyMap<string, string>;
   readonly objectNames: ReadonlyMap<string, string> | undefined;
   readonly origin: (checkKey: string) => string | null;
@@ -259,6 +266,7 @@ function Round({
           <CheckRow
             key={check.checkKey}
             check={check}
+            awaitsRequester={awaitsRequester}
             gateNames={gateNames}
             objectNames={objectNames}
             origin={origin(check.checkKey)}
@@ -274,6 +282,7 @@ function Round({
 
 function CheckRow({
   check,
+  awaitsRequester,
   gateNames,
   objectNames,
   origin,
@@ -282,6 +291,7 @@ function CheckRow({
   t,
 }: {
   readonly check: GoalAcceptanceCheckWire;
+  readonly awaitsRequester: boolean;
   readonly gateNames: ReadonlyMap<string, string>;
   readonly objectNames: ReadonlyMap<string, string> | undefined;
   readonly origin: string | null;
@@ -292,7 +302,11 @@ function CheckRow({
   return (
     <li className="stack-s" data-testid="goal-acceptance-check" data-check-key={check.checkKey}>
       <span className="row-wrap">
-        <StatusChip machine="goalCheck" status={check.status} size="s" />
+        <StatusChip
+          machine="goalCheck"
+          status={deriveGoalCheckStatus(check, awaitsRequester)}
+          size="s"
+        />
         <span className="mono">{check.checkKey}</span>
         <span className="text-3 text-small">{checkKindLabel(check.kind, t)}</span>
         <CheckOrigin text={origin} />

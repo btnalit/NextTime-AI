@@ -297,6 +297,95 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     expect(impact).toMatch(/要你亲自确认「证书看起来对」（验收检查 looks-right），来自流程第 2 步/);
   });
 
+  it('legacy 1065 (UX P3 on #1749): a goal that waits for its requester alone says so on its chip and its check, and tells the requester it is them', async () => {
+    const base = goalDetail();
+    const check = (
+      checkKey: string,
+      kind: 'observe_predicate' | 'requester_confirm',
+      status: 'passed' | 'pending',
+    ) => ({
+      checkKey,
+      kind,
+      status,
+      check: null,
+      fact: null,
+      prompt: kind === 'requester_confirm' ? '证书看起来对' : null,
+      review: null,
+      attempts: status === 'passed' ? 1 : 0,
+      lastError: null,
+      observationId: null,
+      factId: null,
+      decisionId: null,
+      nextAttemptAt: null,
+      settledAt: status === 'passed' ? '2026-10-20T00:20:00.000Z' : null,
+      overridden: false,
+    });
+    const waiting = (awaitingConfirmation: boolean) =>
+      goalDetail({
+        status: 'verifying',
+        awaitingConfirmation,
+        planRevision: {
+          ...base.planRevision,
+          plan: {
+            ...base.planRevision.plan,
+            acceptance: [
+              ...(base.planRevision.plan.acceptance ?? []),
+              { kind: 'requester_confirm', key: 'looks-right', prompt: '证书看起来对' },
+            ],
+          },
+        },
+        acceptance: {
+          ...base.acceptance,
+          rounds: [
+            {
+              round: 1,
+              planRevision: 1,
+              openedAt: '2026-10-20T00:15:00.000Z',
+              checks: [
+                check('certs', 'observe_predicate', awaitingConfirmation ? 'passed' : 'pending'),
+                check('looks-right', 'requester_confirm', 'pending'),
+              ],
+            },
+          ],
+        },
+      });
+    const chipOf = (scope: HTMLElement) => scope.querySelector('.chip');
+    const checkChip = (key: string) =>
+      chipOf(
+        screen
+          .getAllByTestId('goal-acceptance-check')
+          .find((row) => row.getAttribute('data-check-key') === key) as HTMLElement,
+      );
+
+    renderPage(scriptedHttp(handlers(waiting(true), workspace('p-alice', 'member'))));
+    await screen.findByTestId('goal-op-confirmAcceptance');
+    const header = chipOf(screen.getByTestId('goal-status'));
+    expect(header?.textContent).toBe('等请求人确认');
+    expect(header?.getAttribute('data-status')).toBe('awaiting_requester');
+    expect(checkChip('looks-right')?.textContent).toBe('等请求人确认');
+    expect(checkChip('certs')?.textContent).toBe('通过');
+    expect(screen.getByTestId('goal-state-note').textContent).toBe(
+      '平台能做的验收检查都已通过（或没有），只等你确认是否达成：用「确认达成」，或用「结束目标…」按未达成结束。',
+    );
+    cleanup();
+
+    // An owner who is not the requester: the same chips, and no button they do not have.
+    renderPage(scriptedHttp(handlers(waiting(true), workspace('p-owner', 'owner'))));
+    await screen.findByTestId('goal-op-pause');
+    expect(chipOf(screen.getByTestId('goal-status'))?.textContent).toBe('等请求人确认');
+    expect(screen.getByTestId('goal-state-note').textContent).toBe(
+      '平台能做的验收检查都已通过（或没有），只等请求人确认是否达成。',
+    );
+    expect(screen.queryByTestId('goal-op-confirmAcceptance')).toBeNull();
+    cleanup();
+
+    // Not yet (the kernel has not said it waits on them alone): the platform's own state.
+    renderPage(scriptedHttp(handlers(waiting(false), workspace('p-alice', 'member'))));
+    await screen.findByTestId('goal-state-note');
+    expect(chipOf(screen.getByTestId('goal-status'))?.textContent).toBe('验收中');
+    expect(checkChip('looks-right')?.textContent).toBe('验收中');
+  });
+
   it('someone else’s running goal: an owner’s pause is a hold, and says so', async () => {
     const http = scriptedHttp(
       handlers(goalDetail(), workspace('p-owner', 'owner'), {

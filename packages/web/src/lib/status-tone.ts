@@ -12,6 +12,7 @@ import type {
   DraftOrigin,
   GateInstanceStatusWire,
   GateTrustWire,
+  GoalAcceptanceCheckKind,
   GoalAcceptanceCheckStatus,
   GoalOutcome,
   GoalRunStatus,
@@ -462,9 +463,52 @@ export const PACK_INSTALL_TONES: Readonly<Record<PackInstallStatus, ChipStyle>> 
   customized: { tone: 'warn', label: { zh: '已定制', en: 'Customized' } },
 };
 
+/** Legacy 1065 (UX P3 on #1749): `awaiting_requester` is derived — a `verifying` run that waits
+ *  for its requester's word alone (`GoalRunWire.awaitingConfirmation`, the kernel's rule), and the
+ *  pending `requester_confirm` check of such a run. Said as a wait on them, not as the platform
+ *  still checking; the same label for both, so the chip atop the page and the check under
+ *  Acceptance agree. */
+const AWAITING_REQUESTER: ChipStyle = {
+  tone: 'warn',
+  label: { zh: '等请求人确认', en: 'Waiting for the requester' },
+  live: true,
+};
+
+export type GoalRunDisplayStatus = GoalRunStatus | 'awaiting_requester';
+export const GOAL_RUN_DISPLAY_VALUES: readonly GoalRunDisplayStatus[] = [
+  ...GOAL_RUN_STATUS_VALUES,
+  'awaiting_requester',
+];
+
+/** A reader without the field (a scheduled task's runs, a chat card) keeps the wire state. */
+export function deriveGoalRunStatus(goal: {
+  readonly status: GoalRunStatus;
+  readonly awaitingConfirmation?: boolean;
+}): GoalRunDisplayStatus {
+  return goal.status === 'verifying' && goal.awaitingConfirmation === true
+    ? 'awaiting_requester'
+    : goal.status;
+}
+
+export type GoalCheckDisplayStatus = GoalAcceptanceCheckStatus | 'awaiting_requester';
+export const GOAL_CHECK_DISPLAY_VALUES: readonly GoalCheckDisplayStatus[] = [
+  ...GOAL_ACCEPTANCE_CHECK_STATUS_VALUES,
+  'awaiting_requester',
+];
+
+/** `runAwaitsRequester`: the run's `awaitingConfirmation`, given only for its latest round. */
+export function deriveGoalCheckStatus(
+  check: { readonly kind: GoalAcceptanceCheckKind; readonly status: GoalAcceptanceCheckStatus },
+  runAwaitsRequester: boolean,
+): GoalCheckDisplayStatus {
+  return runAwaitsRequester && check.kind === 'requester_confirm' && check.status === 'pending'
+    ? 'awaiting_requester'
+    : check.status;
+}
+
 /** S11 GO6: a goal's execution status (`GoalRunWire.status`) — how far it ran, never whether it
  *  was achieved (that is its `outcome`, the `objectiveOutcome` machine). */
-export const GOAL_RUN_TONES: Readonly<Record<GoalRunStatus, ChipStyle>> = {
+export const GOAL_RUN_TONES: Readonly<Record<GoalRunDisplayStatus, ChipStyle>> = {
   proposed: { tone: 'warn', label: { zh: '待确认', en: 'Awaiting confirmation' }, live: true },
   running: { tone: 'info', label: { zh: '进行中', en: 'Running' }, live: true },
   paused: { tone: 'warn', label: { zh: '已暂停', en: 'Paused' } },
@@ -473,6 +517,7 @@ export const GOAL_RUN_TONES: Readonly<Record<GoalRunStatus, ChipStyle>> = {
   cancelling: { tone: 'warn', label: { zh: '取消中', en: 'Cancelling' }, live: true },
   cancelled: { tone: 'neutral', label: { zh: '已取消', en: 'Cancelled' } },
   failed: { tone: 'danger', label: { zh: '已失败', en: 'Failed' } },
+  awaiting_requester: AWAITING_REQUESTER,
 };
 
 /** S11 TR2b: a scheduled task (`TriggerWire.status`). Why it is paused, and whether an owner holds
@@ -515,12 +560,13 @@ export const STEP_RUN_TONES: Readonly<Record<StepRunStatus, ChipStyle>> = {
 };
 
 /** S11 GO6: one acceptance check of a goal or a step (`GoalAcceptanceCheckWire.status`). */
-export const GOAL_CHECK_TONES: Readonly<Record<GoalAcceptanceCheckStatus, ChipStyle>> = {
+export const GOAL_CHECK_TONES: Readonly<Record<GoalCheckDisplayStatus, ChipStyle>> = {
   pending: { tone: 'warn', label: { zh: '验收中', en: 'Pending' }, live: true },
   passed: { tone: 'ok', label: { zh: '通过', en: 'Passed' } },
   failed: { tone: 'danger', label: { zh: '未通过', en: 'Failed' } },
   unavailable: { tone: 'warn', label: { zh: '无法验收', en: 'Could not check' } },
   superseded: { tone: 'neutral', label: { zh: '已作废', en: 'Superseded' } },
+  awaiting_requester: AWAITING_REQUESTER,
 };
 
 /** S11 GO6: a revision of a goal's plan (`PlanRevisionWire.status`). Which accepted revision is in
@@ -696,9 +742,9 @@ const MACHINES: Readonly<
   },
   changeItemState: { values: CHANGE_ITEM_STATE_VALUES, tones: CHANGE_ITEM_STATE_TONES },
   packInstall: { values: PACK_INSTALL_STATUS_VALUES, tones: PACK_INSTALL_TONES },
-  goalRun: { values: GOAL_RUN_STATUS_VALUES, tones: GOAL_RUN_TONES },
+  goalRun: { values: GOAL_RUN_DISPLAY_VALUES, tones: GOAL_RUN_TONES },
   stepRun: { values: STEP_RUN_STATUS_VALUES, tones: STEP_RUN_TONES },
-  goalCheck: { values: GOAL_ACCEPTANCE_CHECK_STATUS_VALUES, tones: GOAL_CHECK_TONES },
+  goalCheck: { values: GOAL_CHECK_DISPLAY_VALUES, tones: GOAL_CHECK_TONES },
   planRevision: { values: PLAN_REVISION_STATUS_VALUES, tones: PLAN_REVISION_TONES },
   planningRound: { values: PLANNING_ROUND_STATUS_VALUES, tones: PLANNING_ROUND_TONES },
   packRequirement: { values: PACK_REQUIREMENT_STATE_VALUES, tones: PACK_REQUIREMENT_TONES },

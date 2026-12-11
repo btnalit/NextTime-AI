@@ -619,18 +619,175 @@ describe('lib/goals', () => {
       status: 'verifying',
       awaitingConfirmation,
     });
+    // UX P3 on #1749: the requester reads it as theirs to do, with the two buttons they have.
+    const asRequester = { readerIsRequester: true };
+    expect(goalStateNote(verifying(true), undefined, budget, zh, asRequester)).toEqual({
+      tone: 'warn',
+      text: '平台能做的验收检查都已通过（或没有），只等你确认是否达成：用「确认达成」，或用「结束目标…」按未达成结束。',
+    });
+    expect(goalStateNote(verifying(true), undefined, budget, en, asRequester)?.text).toBe(
+      'Every check the platform makes passed (or there is none); only your word is left: Confirm achieved, or End goal… as not achieved.',
+    );
+    // Anyone else is told whose word it waits for, and no button they do not have.
     expect(goalStateNote(verifying(true), undefined, budget, zh)).toEqual({
       tone: 'warn',
-      text: '平台能做的验收检查都已通过（或没有），只等请求人确认是否达成：用「确认达成」，或用「结束目标…」按未达成结束。',
+      text: '平台能做的验收检查都已通过（或没有），只等请求人确认是否达成。',
     });
-    expect(goalStateNote(verifying(true), undefined, budget, en)?.text).toBe(
-      'Every check the platform makes passed (or there is none); only the requester’s word is left: Confirm achieved, or End goal… as not achieved.',
+    expect(
+      goalStateNote(verifying(true), undefined, budget, en, { readerIsRequester: false })?.text,
+    ).toBe(
+      'Every check the platform makes passed (or there is none); only the requester’s word is left.',
     );
     // Still checking: the platform's own note, as before.
     expect(goalStateNote(verifying(false), undefined, budget, zh)).toEqual({
       tone: 'info',
       text: '所有步骤都已完成，平台正在做目标的验收检查。',
     });
+  });
+
+  it('UX P3 on #1749: every note atop the page that names the requester says 你 to them; anyone else reads it as before', () => {
+    const budget = goalBudgetRows(goalRun(), zh);
+    const you = { readerIsRequester: true };
+    const both = (goal: Parameters<typeof goalStateNote>[0]) => ({
+      zh: goalStateNote(goal, undefined, budget, zh, you)?.text ?? '',
+      en: goalStateNote(goal, undefined, budget, en, you)?.text ?? '',
+      // The same goal read by someone else.
+      other: goalStateNote(goal, undefined, budget, zh)?.text ?? '',
+    });
+    const paused = (
+      pauseReason: NonNullable<GoalDetailWire['pauseReason']>,
+      extra: Partial<GoalDetailWire> = {},
+    ): GoalDetailWire => ({ ...goalDetail(), status: 'paused', pauseReason, ...extra });
+    const ready = [
+      stepRun({ id: 'sr-a', stepKey: 'a', status: 'ready', attemptCount: 0, attempts: [] }),
+    ];
+    const withHints = (hints: GoalDetailWire['planRevision']['hints']) => ({
+      steps: ready,
+      planRevision: { ...goalDetail().planRevision, hints },
+    });
+    const sealRefused = (reason: string) => [
+      stepRun({
+        status: 'failed',
+        failureCategory: 'transient',
+        attempts: [
+          {
+            attempt: 1,
+            taskId: 'task-fetch-1',
+            status: 'failed',
+            createdAt: '2026-10-20T00:01:00.000Z',
+            failureReason: reason,
+            rework: false,
+            outputProblems: null,
+            outputProblemCount: 0,
+          },
+        ],
+      }),
+    ];
+    const cases: [string, GoalDetailWire, string][] = [
+      [
+        'proposed',
+        { ...goalDetail(), status: 'proposed', requesterAgentsPaused: true },
+        '等你确认计划、验收检查和预算；确认之后才开始。另外，评测防泄漏暂停了代你行动的智能体：确认之后步骤也不会启动，要等工作区所有者在「治理 → 评测」解除暂停。',
+      ],
+      [
+        'running, the seal ahead',
+        { ...goalDetail(), status: 'running', requesterAgentsPaused: true },
+        '评测防泄漏暂停了代你行动的智能体：暂停解除之前，这个目标的步骤都不会启动，目标会停下等人决定。工作区所有者在「治理 → 评测」查看并解除暂停。',
+      ],
+      [
+        'paused by the requester',
+        paused('requested', { pausedBy: 'p-alice', pausedByAuthority: 'requester' }),
+        '你暂停了这个目标，继续之前不会开始新的步骤。',
+      ],
+      [
+        'held by an owner',
+        paused('requested', { pausedBy: 'p-owner', pausedByAuthority: 'owner' }),
+        '这个目标已被工作区所有者锁定（谁锁定的见概览里的「暂停人」）：你要等所有者解除锁定才能继续，在此之前仍可以改计划、结束或取消它。',
+      ],
+      [
+        'cannot start Workers',
+        paused(
+          'authority_lost',
+          withHints([{ code: 'requester_cannot_start_workers', message: 'm' }]),
+        ),
+        '你现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以请工作区所有者在「成员与授权」查看你的角色和状态；恢复之后才能继续。',
+      ],
+      [
+        'lost a step’s authority',
+        paused(
+          'authority_lost',
+          withHints([
+            {
+              code: 'step_gate_not_held',
+              message: 'm',
+              stepKey: 'a',
+              gatekeeperIds: ['11111111-2222-4333-8444-555555555555'],
+            },
+          ]),
+        ),
+        '你已经没有步骤「a」需要的授权，这一步没有开始，目标暂停了。授权恢复或改计划之后才能继续，见下面「步骤」里的说明。',
+      ],
+      [
+        'lost authority, no hint',
+        paused('authority_lost'),
+        '你已经没有下一步需要的授权，目标暂停了。授权恢复或改计划之后才能继续。',
+      ],
+      [
+        'agent settings exclude the step',
+        paused(
+          'needs_decision',
+          withHints([{ code: 'step_definition_excluded', message: 'm', stepKey: 'a' }]),
+        ),
+        '需要人决定：你的智能体设置排除了步骤「a」的 Worker，这一步没有开始。见下面「步骤」里的说明。',
+      ],
+      [
+        'the seal paused the agents',
+        paused('needs_decision', { steps: ready, requesterAgentsPaused: true }),
+        '需要人决定：评测防泄漏暂停了代你行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「治理 → 评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。',
+      ],
+      [
+        // Read without the pause's state (another caller of the note).
+        'the seal refused a start, pause not read',
+        (({ requesterAgentsPaused: _notRead, ...rest }) => rest as GoalDetailWire)(
+          paused('needs_decision', { steps: sealRefused('evaluation_paused') }),
+        ),
+        '需要人决定：步骤「fetch」第 1 次尝试没有启动，因为评测防泄漏暂停了代你行动的智能体。工作区所有者在「治理 → 评测」查看并解除暂停后，可以重试这一步；在此之前重试也会被拒。也可以取消目标。',
+      ],
+      [
+        'the seal refused a start, released since',
+        paused('needs_decision', {
+          steps: sealRefused('evaluation_paused'),
+          requesterAgentsPaused: false,
+        }),
+        '需要人决定：步骤「fetch」第 1 次尝试没有启动，因为当时评测防泄漏暂停了代你行动的智能体。这个暂停已经解除，可以重试这一步，也可以修订计划或取消目标。',
+      ],
+    ];
+    for (const [name, goal, zhText] of cases) {
+      const note = both(goal);
+      expect(note.zh, name).toBe(zhText);
+      expect(note.en, name).not.toMatch(/requester/i);
+      expect(note.en, name).toMatch(/\byou(r)?\b/i);
+      // Someone else reads the third person, as before.
+      expect(note.other, name).toContain('请求人');
+      expect(note.other, name).toBe(note.zh.replaceAll('你', '请求人'));
+    }
+    // The English, where its grammar changes with the person.
+    expect(both(paused('requested', { pausedByAuthority: 'requester' })).en).toBe(
+      'You paused this goal; no step starts until you resume it.',
+    );
+    expect(
+      both(
+        paused(
+          'authority_lost',
+          withHints([{ code: 'requester_cannot_start_workers', message: 'm' }]),
+        ),
+      ).en,
+    ).toBe(
+      'You cannot start Workers now (your role, or your account is disabled), so the goal is paused. A workspace owner can check your role and status in Members; it goes on once that is back.',
+    );
+    expect(both(paused('authority_lost')).en).toBe(
+      'You no longer hold what the next step needs; the goal is paused until that authority is back or the plan changes.',
+    );
   });
 
   it('UX P2 on #1486: while the evaluation seal pauses the requester’s agents, the goal says nothing starts until it is released', () => {

@@ -1466,9 +1466,18 @@ test.describe('legacy 1065: a goal that waits for its requester’s word (stand-
       await row.getByRole('link').click();
       await expect(page).toHaveURL(new RegExp(`#/work/goals/${GOAL}$`));
       const note = page.getByTestId('goal-state-note');
+      // UX P3 on #1749: the reader is the requester, so the wait is said to them; the chip atop
+      // the page and the check that waits read as that wait, not as the platform still checking.
       await expect(note).toContainText(
-        '平台能做的验收检查都已通过（或没有），只等请求人确认是否达成：用「确认达成」，或用「结束目标…」按未达成结束。',
+        '平台能做的验收检查都已通过（或没有），只等你确认是否达成：用「确认达成」，或用「结束目标…」按未达成结束。',
       );
+      await expect(page.getByTestId('goal-status').locator('.chip').first()).toHaveText(
+        '等请求人确认',
+      );
+      const checkChip = (key: string) =>
+        page.locator(`[data-testid="goal-acceptance-check"][data-check-key="${key}"] .chip`);
+      await expect(checkChip('looks-right')).toHaveText('等请求人确认');
+      await expect(checkChip('certs')).toHaveText('通过');
       await expect(page.getByRole('button', { name: '确认达成' })).toBeEnabled();
       await expect(page.getByRole('button', { name: '结束目标…' })).toBeEnabled();
       await page.screenshot({

@@ -75,6 +75,25 @@ describe('GoalsPage (S11 GO6)', () => {
     expect(onOpen).toHaveBeenCalledWith('goal-2');
   });
 
+  it('legacy 1065 (UX P3 on #1749): a goal that waits for its requester alone reads 等请求人确认 in the list', async () => {
+    renderPage(
+      scriptedHttp({
+        list_goals: () => ({
+          items: [
+            goalRun({ id: 'goal-wait', status: 'verifying', awaitingConfirmation: true }),
+            goalRun({ id: 'goal-check', status: 'verifying', awaitingConfirmation: false }),
+          ],
+        }),
+        list_principals: () => PRINCIPALS,
+      }),
+    );
+    const rows = await screen.findAllByTestId('goal-row');
+    const chip = (row: HTMLElement | undefined) => row?.querySelector('.chip');
+    expect(chip(rows[0])?.textContent).toBe('等请求人确认');
+    expect(chip(rows[0])?.getAttribute('data-status')).toBe('awaiting_requester');
+    expect(chip(rows[1])?.textContent).toBe('验收中');
+  });
+
   it('offers the requester filter only when the goals have more than one requester, picked from them', async () => {
     const http = scriptedHttp({
       list_goals: () => ({
