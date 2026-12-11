@@ -1353,7 +1353,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   1. `docker inspect --format '{{json .HostConfig.LogConfig}}'` 看一个 compose 服务和一个 worker-supervisor 拉起的容器，都应是 json-file 50m / 3；
   2. `docker compose run --rm -e BACKUP_NOW=1 backup`，`tar -tzf` 新的 `files-<ts>.tgz` 应有 `gate-host/`；
   3. `sh scripts/drill-restore.sh`，期望多出 `PASS resolve-files`、`files-staged`、`files-dirs`、`files-sample`、`files-cleanup`，跑完数据目录下的 `restore/` 不留东西；
-  4. `sudo sh scripts/restore-gate-check.sh --db <演练 --keep 留下的临时库>` 能跑出 `SUMMARY`。
+  4. 先跑 `sh scripts/drill-restore.sh --keep --no-files`（只留临时库、不暂存文件，主机上不多出未加密的密钥副本），再跑 `sudo sh scripts/restore-gate-check.sh --db <临时库>`，应能跑出 `SUMMARY`（在临时库上它反映的是 dump 之后门做过的事），最后按演练打印的那条命令 drop 掉临时库。
 - 在线恢复（停运行时容器那一步）只在真正故障恢复时走，主机上不演练。
 - **回滚**：只需回退代码；回退后日志选项随下一次重建恢复成主机默认。
 
@@ -1456,7 +1456,7 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | goal `0024_trigger_proposals`（C-006 TR3c）：唯一索引 `trigger_revisions_one_waiting`，替换 `trigger_revisions_guard`、`trigger_revisions_adopted`，新约束触发器 `trigger_revisions_turned_down`（延迟） | 可逆 | 上一版不写提议，它写的修订照旧满足 | 先决定或过期等待中的提议，再回退代码 |
 | 0.70.1 之后的下一版 | core `0067_attachments`（C-005 AT1）：新表 `attachments`、`attachment_contents`、`attachment_segments`，三张都强制 RLS，七条策略、三个索引，函数 `attachment_transition_allowed`、`attachments_guard`、`attachments_release_content`、`attachment_chat_readable`、`attachment_workspace_bytes`，以及两个触发器 | 可逆 | 纯新增：上一版代码不读不写这三张表；上一版的 `purge_workspace` 按 `workspace_id` 列找到它们、按外键排好顺序，删工作区时一并删除。CI 可逆性探针在本 PR 上对上一版实测 | 只需回退代码，表留着。要撤 schema：`drop table attachment_segments, attachment_contents, attachments;`，再删上面五个函数，最后删 `schema_migrations` 里 core 67 那一行。撤掉会丢掉所有已存的附件，要找回只能从升级前的备份恢复 |
 | 0.70.1 之后的下一版 | core `0068_outbox_next_attempt`（遗留 1068）：`outbox` 加可空列 `next_attempt_at timestamptz` | 可逆 | 纯新增：上一版的认领与计数都列出自己的列名，不读不写这一列；回退代码后派发器忽略它，回到按轮询间隔重试 | 只需回退代码。要撤 schema：`alter table outbox drop column next_attempt_at;`，再删 `schema_migrations` 里 core 68 那一行 |
-| 0.70.1 之后的下一版 | linkage `0006_goal_awaiting_confirmation_notifications`（遗留 1065）：约束 `notifications_kind_subject` 多一种 kind `goal_awaiting_confirmation`（对象类型 `goal_run`） | 可逆 | 上一版只列、只数它 `KNOWN_KINDS` 里的种类，这种行不进它的任何读，下次升级又出现；更早的版本不读这张表 | 只需回退代码。要撤 schema：先删这种 kind 的行，再按 linkage 0005 重建约束 |
+| 0.70.1 之后的下一版 | linkage `0006_goal_awaiting_confirmation_notifications`（遗留 1065）：约束 `notifications_kind_subject` 多一种 kind `goal_awaiting_confirmation`（对象类型 `goal_run`） | 可逆 | 上一版（0.70.1）没有这张表，linkage 0004–0006 同在这一版；带 0004 的版本只列、只数它 `KNOWN_KINDS` 里的种类，这种行不进它的任何读，下次升级又出现 | 只需回退代码。要撤 schema：先删这种 kind 的行，再按 linkage 0005 重建约束 |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：
