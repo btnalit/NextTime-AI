@@ -1305,6 +1305,67 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **升级影响**：已有工作区采用新入口模板才有这四个能力。
 - **回滚**（§6 一行）：先决定或让等待中的提议过期，再回退代码。
 
+### 3.251 对话附件：文本文件与图片（C-005 AT0–AT3，core 0067，0.70.1 之后的下一版）
+
+> 主机步骤：无；维护者本人：否
+
+- **现在**：对话里可以带文本文件和图片给入口智能体（上传、下载、「读取了」、「附件」面板与移除）。平台设置有附件开关与图片开关，默认都关，由平台管理员在「平台设置 › 对话附件」打开；附件有配额与保留期，到期由内核收割。图片只交给标了「能看图」的模型，给不能看图的模型发带图的消息会被拒（`model_no_vision`）；交给模型的图必须画得出，否则列为没有给出。
+- **升级影响**：core 0067 纯新增三张表（§6 一行）。内核与 agent-host 同一次升级（启动帧有新字段）。可选环境变量 `ATTACHMENT_EXPIRY_INTERVAL_MS`（保留期收割的间隔），不设用默认值。能看图的模型要由平台管理员在「模型与供应商」里勾上「能看图」（或在 yaml 的模型下写 `vision: true`），平台不会自己探测。开了附件之后备份体积会随附件增长，预留余量。
+- **回滚**（§6 一行）：先关附件开关，再回退代码；表留着无害。
+
+### 3.252 Outbox 投递失败后等一会再试；崩溃重试不重复请求动作（遗留 1064、1068、1078，core 0068，0.70.1 之后的下一版）
+
+> 主机步骤：无；维护者本人：否
+
+- **以前**：Worker 崩溃后 Task 自动重排，哪怕失败的运行已经请求过动作，同一个写动作可能被请求两次、同一张审批卡再找人一次；Outbox 投递失败后立刻重试，约 2 秒就进死信。
+- **现在**：Worker 崩溃时，若它或它拉起的子 Worker 已请求过动作（已执行、执行中、待批、被人拒绝或结果未知），Task 直接记失败（`worker_failed`）、不自动重来，由入口智能体或人决定；判断本身失败时也停下不重排。Worker 被吊销的同时发起的动作请求会被拒（401），不会在判断之后落到被吊销的运行名下（#1747）。Outbox 投递失败后 2 秒起翻倍等待、上限 10 分钟，第 10 次约在 17 分钟后才进死信；`ops.outbox_stuck` 的样本把死信行单列。
+- **升级影响**：core 0068 纯新增一列（§6 一行），没有手工步骤。
+- **回滚**（§6 一行）：只需回退代码；派发器回到按轮询间隔重试。
+
+### 3.253 入口智能体的模型调用出错时，对话里说明是哪一种（遗留 1066，无迁移，0.70.1 之后的下一版）
+
+> 主机步骤：无；维护者本人：否
+
+- **以前**：入口 Turn 的最后一次模型调用被拒、被限流或失败时，这一轮无声地记成成功，看起来结束了但没有回答。
+- **现在**：这一轮记为失败，对话里写一行 `system.model_call_failed`，按未绑定 / 被拒 / 限流 / 上游出错说明原因和该做什么，控制台按种类提示。agent-host 日志里对应的 warn 文字改了。
+- **升级影响**：没有手工步骤。
+- **回滚**：只需回退代码。
+
+### 3.254 只等你确认的目标进「等你决定」；决定之后通知自动已读（遗留 1065、1036，linkage 0006，0.70.1 之后的下一版）
+
+> 主机步骤：无；维护者本人：否
+
+- **现在**：目标的验收只差请求人确认时，请求人收到一条 `goal_awaiting_confirmation` 通知，目标进「等你决定」，对话里一行写明去哪确认，页头写「等请求人确认」。升级时已经停在这一步的目标要等下一次推进（继续、重新验收）才发通知，但「等你决定」读时就算，升级后马上能看到。动作请求被批准、驳回或过期后，审批人那条「有一个动作请求等你审批」自动变成已读；目标不再等时它的通知同样标已读。
+- **升级影响**：linkage 0006 只改通知种类的 CHECK（§6 一行），没有手工步骤。升级前已经决定的请求，旧通知不补标，仍要手点或「全部标为已读」。
+- **回滚**（§6 一行）：只需回退代码。
+
+### 3.255 备份带上门宿主数据；在线恢复先停运行时容器；容器日志有上限（遗留 1070、1071，无迁移，0.70.1 之后的下一版）
+
+> 主机步骤：窗口前、应用后；维护者本人：否；主机配置依赖：LOG_MAX_SIZE、LOG_MAX_FILE
+
+- **现在**：每日备份包含门宿主（`gate-host/`）的数据，它的密钥仍只在 `secrets/`，要另存；在线恢复先停掉 worker-supervisor 拉起的运行时容器；恢复演练抽样比对文件包，解包失败或被中断时删掉暂存的密钥材料；新增只读的 `restore-gate-check.sh` 与运维手册「恢复后核对」一节。compose 给所有服务定 json-file 日志、50 MB × 3 份轮转，worker-supervisor 建的容器同样带上，可用可选的 `LOG_MAX_SIZE` / `LOG_MAX_FILE` 调整。
+- **升级影响**：
+  - 每个服务的 `logging` 都变了，`docker compose up -d` 会重建全部服务；已经在跑的常驻入口与管理容器要等它们下次被重建才带上上限。
+  - 日志 driver 显式写成 json-file：主机默认 driver 若不是它，项目容器的日志去向会变（例如 `journalctl` 里看不到了）。
+  - 从这一版起的备份才有 `gate-host/`；`secrets/` 仍要另存。
+- **窗口前**：`docker info --format '{{.LoggingDriver}}'` 记下主机默认的日志 driver，报告里写明默认是什么、项目容器的日志现在在哪。
+- **应用后**（报告进 `docs/host-upgrades/`）：
+  1. `docker inspect --format '{{json .HostConfig.LogConfig}}'` 看一个 compose 服务和一个 worker-supervisor 拉起的容器，都应是 json-file 50m / 3；
+  2. `docker compose run --rm -e BACKUP_NOW=1 backup`，`tar -tzf` 新的 `files-<ts>.tgz` 应有 `gate-host/`；
+  3. `sh scripts/drill-restore.sh`，期望多出 `PASS resolve-files`、`files-staged`、`files-dirs`、`files-sample`、`files-cleanup`，跑完数据目录下的 `restore/` 不留东西；
+  4. 先跑 `sh scripts/drill-restore.sh --keep --no-files`（只留临时库、不暂存文件，主机上不多出未加密的密钥副本），再跑 `sudo sh scripts/restore-gate-check.sh --db <临时库>`，应能跑出 `SUMMARY`（在临时库上它反映的是 dump 之后门做过的事），最后按演练打印的那条命令 drop 掉临时库。
+- 在线恢复（停运行时容器那一步）只在真正故障恢复时走，主机上不演练。
+- **回滚**：只需回退代码；回退后日志选项随下一次重建恢复成主机默认。
+
+### 3.256 内核连接池：取连接与事务空闲有上限（遗留 1069，无迁移，0.70.1 之后的下一版）
+
+> 主机步骤：窗口前；维护者本人：否
+
+- **现在**：内核主池取连接最多等 30 秒，事务中闲置超过 5 分钟的会话由 Postgres 结束；借出的连接出错（如 Postgres 重启时）不再让内核崩。CLI 的池不受影响。
+- **升级影响**：无需操作。升级后日志可能出现 `adapters/db/pool: checked-out client error`（25P03，闲置事务被结束）或 `timeout exceeded when trying to connect`（等满 30 秒），平时不应出现，出现时按 `operations.md` §11 查。
+- **窗口前**（只读基线，不阻断升级）：`docker compose exec -T postgres psql -U nexttime -d nexttime -c "select count(*), max(now() - state_change) from pg_stat_activity where datname = 'nexttime' and state = 'idle in transaction';"`。现在就有闲置超过 5 分钟的事务时，升级后它们会开始被结束，先查清是哪一类再升。
+- **回滚**：只需回退代码。
+
 ## 4. Hotfix 流程
 
 线上 tag 之后发现一个必须马上修的问题，不等下一次常规 release：
@@ -1394,6 +1455,8 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | goal `0023_reported_outcome`（C-006 TR3b）：重建检查约束 `goal_runs_outcome`（已完成的目标可以没有结果），新加检查约束 `goal_runs_reported`，函数 `goal_run_transition_allowed` 多一条 `running → completed`，替换函数 `goal_runs_status_guard`（goal 0019 的加两条核对）与 `plan_revisions_cited_precedents_guard`（goal 0018 的只认有结果的目标） | 可逆 | 上一版不写没有结果的已完成目标，也不走 `running → completed`，它写的行照旧满足放宽后的约束和守卫；守卫拒绝时的提示保留上一版测试匹配的原文。已汇报的行，上一版的每个读者都按「没有结果」跳过（统计、先例、通知本来就只取有结果的）。CI 可逆性探针在本 PR 上对上一版实测 | 先照 §3.247 关总开关、取消没结束的只读定时任务目标，再回退代码，约束和函数留着。要撤 schema（内核停着，且 `select count(*) from goal_runs where status = 'completed' and outcome is null` 为 0，否则保留 schema）：恢复 goal 0019 的 `goal_runs_status_guard`、goal 0018 的 `plan_revisions_cited_precedents_guard`、goal 0001 的 `goal_run_transition_allowed` 与 `goal_runs_outcome`，删 `goal_runs_reported`，再删 `schema_migrations` 里 goal 23 那一行 |
 | 0.70.1 之后的下一版 | goal `0024_trigger_proposals`（C-006 TR3c）：唯一索引 `trigger_revisions_one_waiting`，替换 `trigger_revisions_guard`、`trigger_revisions_adopted`，新约束触发器 `trigger_revisions_turned_down`（延迟） | 可逆 | 上一版不写提议，它写的修订照旧满足 | 先决定或过期等待中的提议，再回退代码 |
 | 0.70.1 之后的下一版 | core `0067_attachments`（C-005 AT1）：新表 `attachments`、`attachment_contents`、`attachment_segments`，三张都强制 RLS，七条策略、三个索引，函数 `attachment_transition_allowed`、`attachments_guard`、`attachments_release_content`、`attachment_chat_readable`、`attachment_workspace_bytes`，以及两个触发器 | 可逆 | 纯新增：上一版代码不读不写这三张表；上一版的 `purge_workspace` 按 `workspace_id` 列找到它们、按外键排好顺序，删工作区时一并删除。CI 可逆性探针在本 PR 上对上一版实测 | 只需回退代码，表留着。要撤 schema：`drop table attachment_segments, attachment_contents, attachments;`，再删上面五个函数，最后删 `schema_migrations` 里 core 67 那一行。撤掉会丢掉所有已存的附件，要找回只能从升级前的备份恢复 |
+| 0.70.1 之后的下一版 | core `0068_outbox_next_attempt`（遗留 1068）：`outbox` 加可空列 `next_attempt_at timestamptz` | 可逆 | 纯新增：上一版的认领与计数都列出自己的列名，不读不写这一列；回退代码后派发器忽略它，回到按轮询间隔重试 | 只需回退代码。要撤 schema：`alter table outbox drop column next_attempt_at;`，再删 `schema_migrations` 里 core 68 那一行 |
+| 0.70.1 之后的下一版 | linkage `0006_goal_awaiting_confirmation_notifications`（遗留 1065）：约束 `notifications_kind_subject` 多一种 kind `goal_awaiting_confirmation`（对象类型 `goal_run`） | 可逆 | 上一版（0.70.1）没有这张表，linkage 0004–0006 同在这一版；带 0004 的版本只列、只数它 `KNOWN_KINDS` 里的种类，这种行不进它的任何读，下次升级又出现 | 只需回退代码。要撤 schema：先删这种 kind 的行，再按 linkage 0005 重建约束 |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：
