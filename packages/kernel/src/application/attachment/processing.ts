@@ -4,6 +4,7 @@ import {
   type AttachmentErrorWire,
   type AttachmentSummaryWire,
   type AttachmentWire,
+  type PlatformStatusAttachmentProcessingWire,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import type { PoolLike } from '../../adapters/db/pool.js';
@@ -210,7 +211,9 @@ async function settle(
   }
 
   const error: AttachmentErrorWire =
-    outcome.kind === 'rejected' ? outcome.error : { code: 'parse_failed', location: null };
+    outcome.kind === 'rejected'
+      ? outcome.error
+      : { code: 'parse_failed', location: null, reason: null };
   const ended = await updateAttachmentRow(
     client,
     workspaceId,
@@ -253,6 +256,9 @@ export interface AttachmentProcessor {
   sweep(): Promise<number>;
   /** Resolves once everything queued so far has been processed. */
   idle(): Promise<void>;
+  /** What its last sweep found waiting — how many, since when the oldest, when it looked
+   *  (`platform_status` `attachmentProcessing`, AT4a design 7.6); `null` before its first. */
+  lastSweep(): PlatformStatusAttachmentProcessingWire | null;
 }
 
 export interface AttachmentProcessorOptions extends ProcessAttachmentOptions {
@@ -270,6 +276,7 @@ export function createAttachmentProcessor(
 ): AttachmentProcessor {
   const queued = new Set<string>();
   let tail: Promise<void> = Promise.resolve();
+  let lastSweep: PlatformStatusAttachmentProcessingWire | null = null;
   const keyOf = (candidate: ProcessingCandidate) =>
     `${candidate.workspaceId}:${candidate.attachmentId}`;
 
@@ -292,14 +299,16 @@ export function createAttachmentProcessor(
     kick,
     async sweep() {
       const scanClient = await pool.connect();
-      let rows: { workspace_id: string; id: string; uploaded_by: string }[];
+      let rows: { workspace_id: string; id: string; uploaded_by: string; created_at: Date }[];
+      const observedAt = new Date().toISOString();
       try {
         const result = await scanClient.query<{
           workspace_id: string;
           id: string;
           uploaded_by: string;
+          created_at: Date;
         }>(
-          `select workspace_id, id, uploaded_by from attachments
+          `select workspace_id, id, uploaded_by, created_at from attachments
             where status = 'processing'
             order by created_at, id`,
         );
@@ -307,6 +316,13 @@ export function createAttachmentProcessor(
       } finally {
         scanClient.release();
       }
+      // A count and a time, nothing about any one file: the readout is a platform's, across
+      // every workspace.
+      lastSweep = {
+        processing: rows.length,
+        oldestCreatedAt: rows[0]?.created_at.toISOString() ?? null,
+        observedAt,
+      };
       for (const row of rows) {
         kick({ workspaceId: row.workspace_id, attachmentId: row.id, uploadedBy: row.uploaded_by });
       }
@@ -314,6 +330,9 @@ export function createAttachmentProcessor(
     },
     idle() {
       return tail;
+    },
+    lastSweep() {
+      return lastSweep;
     },
   };
 }
@@ -331,6 +350,14 @@ export function setAttachmentProcessor(processor: AttachmentProcessor): void {
  *  another's). */
 export function unsetAttachmentProcessor(processor: AttachmentProcessor): void {
   if (installedProcessor === processor) installedProcessor = undefined;
+}
+
+/** What the installed processor's last sweep found waiting (`platform_status`, AT4a); `null`
+ *  with none installed or before its first sweep. Read from memory: `platform_status` takes no
+ *  connection of its own for it, and the sweep already reads every workspace on the kernel's own
+ *  login, which a platform transaction (under RLS, as no uploader) could not. */
+export function attachmentProcessingReadout(): PlatformStatusAttachmentProcessingWire | null {
+  return installedProcessor?.lastSweep() ?? null;
 }
 
 /** After an upload committed: queue it with the installed processor, if any. */

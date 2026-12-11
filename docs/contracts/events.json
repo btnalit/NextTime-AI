@@ -939,11 +939,28 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "damaged",
+                            "over_limit",
+                            "timed_out",
+                            "unavailable"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
                     "code",
-                    "location"
+                    "location",
+                    "reason"
                   ],
                   "type": "object"
                 },

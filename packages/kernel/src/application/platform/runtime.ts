@@ -22,6 +22,7 @@ import type {
   RuntimeImageInventory,
   TaskSupervisorClientPort,
 } from '../../adapters/supervisor-client/index.js';
+import { attachmentProcessingReadout } from '../attachment/processing.js';
 import { listGateInstances } from '../gates/store.js';
 import type { CapabilityHandler, CapabilityHandlerContext } from '../gateway/capability-handler.js';
 import { readModelCatalog } from '../gateway/models-catalog-handler.js';
@@ -905,6 +906,8 @@ export const platformStatusHandler: CapabilityHandler = async (client) => {
     backup,
     llmUsage30d,
     recentAudit,
+    // AT4a (design 7.6): the processor's last sweep, read from memory — no query of its own.
+    attachmentProcessing: attachmentProcessingReadout(),
     checkedAt: new Date().toISOString(),
   };
   return { result };

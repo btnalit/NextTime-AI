@@ -18,6 +18,7 @@ import {
   ATTACHMENT_EXCERPT_MAX_LINES,
   ATTACHMENT_PROCESSING_PRINCIPAL_DISPLAY_NAME,
   AttachmentUploadError,
+  attachmentProcessingReadout,
   attachmentPromptFor,
   createAttachmentProcessor,
   kickAttachmentProcessing,
@@ -452,7 +453,24 @@ describe.runIf(DATABASE_URL !== undefined)(
           pause: noPause,
           onError: (_candidate, err) => errors.push(err),
         });
+        // What it found waiting (platform_status, AT4a): nothing before it first looked.
+        expect(processor.lastSweep()).toBeNull();
+        const createdOf = async (id: string) =>
+          (
+            await rows<{ created_at: Date }>(
+              'select created_at from attachments where workspace_id = $1 and id = $2',
+              [workspaceId, id],
+            )
+          )[0]?.created_at as Date;
+        const lookedFrom = Date.now();
         expect(await processor.sweep()).toBeGreaterThanOrEqual(2);
+        const looked = processor.lastSweep();
+        expect(looked?.processing).toBeGreaterThanOrEqual(2);
+        // The oldest it found is no younger than the two it was given (other files' may be older).
+        expect(Date.parse(looked?.oldestCreatedAt ?? '')).toBeLessThanOrEqual(
+          (await createdOf(swept[0] as string)).getTime(),
+        );
+        expect(Date.parse(looked?.observedAt ?? '')).toBeGreaterThanOrEqual(lookedFrom - 1000);
         await processor.idle();
         const statusOf = async (id: string) =>
           (
@@ -464,8 +482,11 @@ describe.runIf(DATABASE_URL !== undefined)(
         for (const id of swept) expect(await statusOf(id)).toBe('ready');
 
         const kicked = await uploaded('bob', chatId, 'c\n');
+        // The installed one's look is the one platform_status reports; none installed, none.
+        expect(attachmentProcessingReadout()).toBeNull();
         setAttachmentProcessor(processor);
         try {
+          expect(attachmentProcessingReadout()).toEqual(looked);
           kickAttachmentProcessing({ workspaceId, attachmentId: kicked, uploadedBy: ids.bob });
           kickAttachmentProcessing({ workspaceId, attachmentId: kicked, uploadedBy: ids.bob });
           await processor.idle();
@@ -479,6 +500,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         } finally {
           unsetAttachmentProcessor(processor);
         }
+        expect(attachmentProcessingReadout()).toBeNull();
         const left = await uploaded('bob', chatId, 'e\n');
         kickAttachmentProcessing({ workspaceId, attachmentId: left, uploadedBy: ids.bob });
         await processor.idle();

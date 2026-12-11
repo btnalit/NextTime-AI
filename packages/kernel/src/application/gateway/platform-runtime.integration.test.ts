@@ -30,6 +30,11 @@ import {
   issueHandle,
 } from '../../governance/capability/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
+import {
+  type AttachmentProcessor,
+  setAttachmentProcessor,
+  unsetAttachmentProcessor,
+} from '../attachment/index.js';
 import { newChat, sendChatMessage } from '../chat/index.js';
 import { createPlatformAdmin } from '../identity/index.js';
 import type { UserRow } from '../identity/index.js';
@@ -1187,6 +1192,34 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(after.callCount).toBe(before.callCount + 1);
         expect(after.totalInputTokens).toBe(before.totalInputTokens + 100);
         expect(after.totalOutputTokens).toBe(before.totalOutputTokens + 20);
+      }, 15_000);
+
+      it('attachmentProcessing (AT4a, design 7.6): what the installed processor last found waiting, and nothing with none', async () => {
+        // No background services in this file: no processor, so nothing was looked at.
+        expect(
+          (await callAsAdmin<PlatformStatusWire>('platform_status')).attachmentProcessing,
+        ).toBe(null);
+        const found = {
+          processing: 2,
+          oldestCreatedAt: '2026-12-11T00:00:00.000Z',
+          observedAt: '2026-12-11T00:30:00.000Z',
+        };
+        // Only its last look is read: no sweep, no queue, no connection of the platform's own.
+        const processor: AttachmentProcessor = {
+          kick: () => {
+            throw new Error('platform_status queued an attachment');
+          },
+          sweep: () => Promise.reject(new Error('platform_status swept')),
+          idle: () => Promise.resolve(),
+          lastSweep: () => found,
+        };
+        setAttachmentProcessor(processor);
+        try {
+          const status = await callAsAdmin<PlatformStatusWire>('platform_status');
+          expect(status.attachmentProcessing).toEqual(found);
+        } finally {
+          unsetAttachmentProcessor(processor);
+        }
       }, 15_000);
 
       it('a missing marker is an explicit unknown, and the call still succeeds', async () => {

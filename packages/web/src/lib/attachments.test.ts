@@ -90,7 +90,8 @@ describe('lib/attachments — where a file goes and what may be picked (C-005)',
 
   it("a name's extension picks its categories, case aside; no extension, or only a leading dot, picks none", () => {
     expect(categoriesOfFilename('notes.TXT')).toEqual(['text']);
-    expect(categoriesOfFilename('sheet.csv')).toEqual(['text', 'table']);
+    expect(categoriesOfFilename('sheet.csv')).toEqual(['text']);
+    expect(categoriesOfFilename('book.XLSX')).toEqual(['table']);
     expect(categoriesOfFilename('photo.jpeg')).toEqual(['image']);
     expect(categoriesOfFilename('archive.tar.gz')).toEqual([]);
     expect(categoriesOfFilename('README')).toEqual([]);
@@ -301,7 +302,11 @@ describe('lib/attachments — sizes, refusals and parts as people read them', ()
   });
 
   it('a refusal’s place is said only when it has one', () => {
-    const error: AttachmentErrorWire = { code: 'credential_suspected', location: null };
+    const error: AttachmentErrorWire = {
+      code: 'credential_suspected',
+      location: null,
+      reason: null,
+    };
     expect(refusalLocationText(error, zh)).toBeNull();
     expect(refusalLocationText({ ...error, location: { kind: 'lines', from: 4, to: 4 } }, zh)).toBe(
       '第 4 行',
@@ -321,14 +326,22 @@ describe('lib/attachments — a file’s state on a chip', () => {
         {
           status: 'rejected',
           stage: null,
-          error: { code: 'credential_suspected', location: { kind: 'lines', from: 2, to: 2 } },
+          error: {
+            code: 'credential_suspected',
+            location: { kind: 'lines', from: 2, to: 2 },
+            reason: null,
+          },
         },
         '被拒',
         'danger',
         false,
       ],
       [
-        { status: 'failed', stage: null, error: { code: 'parse_failed', location: null } },
+        {
+          status: 'failed',
+          stage: null,
+          error: { code: 'parse_failed', location: null, reason: null },
+        },
         '打不开',
         'danger',
         false,

@@ -74,7 +74,8 @@ export function mapAttachmentRow(row: AttachmentDbRow): AttachmentRow {
     error:
       row.error_code === null
         ? null
-        : { code: row.error_code, location: row.error_location ?? null },
+        : // No reason is kept yet: `attachments.error_reason` comes with the parser (AT4c).
+          { code: row.error_code, location: row.error_location ?? null, reason: null },
     summary: row.summary,
     messageId: row.message_id,
     createdAt: row.created_at,

@@ -43,7 +43,11 @@ describe('screenAttachmentText — credentials', () => {
     const verdict = await screen(text);
     expect(verdict).toEqual({
       passed: false,
-      error: { code: 'credential_suspected', location: { kind: 'lines', from: 3, to: 3 } },
+      error: {
+        code: 'credential_suspected',
+        location: { kind: 'lines', from: 3, to: 3 },
+        reason: null,
+      },
     });
     expect(JSON.stringify(verdict)).not.toContain(FAKE);
   });
@@ -149,7 +153,7 @@ describe('screenAttachmentText — evaluation content', () => {
   it('refuses a verbatim run of a holdout case, with no location (I-E4)', async () => {
     expect(await screen(`intro\n${holdout.toUpperCase()}\n`, seal)).toEqual({
       passed: false,
-      error: { code: 'evaluation_content_withheld', location: null },
+      error: { code: 'evaluation_content_withheld', location: null, reason: null },
     });
   });
 

@@ -27,6 +27,7 @@ export {
   type AttachmentProcessor,
   type AttachmentProcessorOptions,
   type ProcessingCandidate,
+  attachmentProcessingReadout,
   createAttachmentProcessor,
   kickAttachmentProcessing,
   processAttachment,

@@ -47,7 +47,7 @@ export function attachmentContentPath(attachmentId: string): string {
   return `/api/attachments/${encodeURIComponent(attachmentId)}/content`;
 }
 
-/** The categories a name's extension may be (`.csv` is text now and a table from AT4). The kernel
+/** The categories a name's extension may be (`.csv` stays text; a table is `.xlsx`, AT4 D-P4). The kernel
  *  decides by the bytes; this only picks which limit and which refusal to say early. */
 export function categoriesOfFilename(filename: string): readonly AttachmentCategory[] {
   const dot = filename.lastIndexOf('.');

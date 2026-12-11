@@ -56,6 +56,7 @@ function status(overrides: Partial<PlatformStatusWire> = {}): PlatformStatusWire
       callCount: 42,
     },
     recentAudit: [],
+    attachmentProcessing: null,
     checkedAt: '2026-09-22T00:00:00.000Z',
     ...overrides,
   };

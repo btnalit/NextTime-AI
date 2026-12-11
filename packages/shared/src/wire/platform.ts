@@ -176,6 +176,16 @@ export const PlatformSettingsWireSchema = z
      *  image upload is refused (415 `unsupported_type`); images already stored stay readable,
      *  sendable and removable. */
     attachmentImagesEnabled: z.boolean(),
+    /** C-005 (AT4a; docs/attachment-parser-design-2026-12-11.md §9, D-P5): documents, tables and
+     *  PDFs on or off together, apart from the other attachments — off unless an administrator
+     *  turns them on, and off whatever it says while `attachmentsEnabled` is. They are read by a
+     *  parser of their own (a service with no network), so an operator can stop them alone when
+     *  a flaw in a format is announced, without touching the host. Once the platform reads them
+     *  (AT4c): while off, `get_attachment_limits` reports the three `turned_off`, an upload of one
+     *  is refused (415 `unsupported_type`), and one already taken but not yet read waits unread;
+     *  ones already read stay readable, sendable and removable. Until then the three are
+     *  `not_supported_yet` whichever way it is. */
+    attachmentDocumentsEnabled: z.boolean(),
     /** C-005 (AT0; docs/console-backend-followup-design-2026-12-03.md §4.6): what each upload and
      *  each message is held to (`ATTACHMENT_LIMITS_DEFAULT` unless configured) — clients read them
      *  through `get_attachment_limits` and never hard-code them. */
@@ -1531,6 +1541,35 @@ export const PlatformStatusLlmUsageWireSchema = z
   .strict();
 export type PlatformStatusLlmUsageWire = z.infer<typeof PlatformStatusLlmUsageWireSchema>;
 
+/**
+ * C-005 (AT4a; docs/attachment-parser-design-2026-12-11.md §7.6): attachments still being read
+ * (`processing`) in every workspace, as the attachment processor's last look found them — it looks
+ * when the kernel starts and every minute after, to take up any that wait. A
+ * count and a time, nothing about any one file: `processing` how many, `oldestCreatedAt` when the
+ * one waiting longest was uploaded (`null` exactly when none waits), `observedAt` when it looked.
+ * One that stays, or a count that does not fall, says reading is stuck (its parser down, or a
+ * kind of file that keeps bringing it down).
+ */
+export const PlatformStatusAttachmentProcessingWireSchema = z
+  .object({
+    processing: z.number().int().nonnegative(),
+    oldestCreatedAt: z.string().nullable(),
+    observedAt: z.string(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if ((value.oldestCreatedAt === null) !== (value.processing === 0)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['oldestCreatedAt'],
+        message: 'an oldest exactly when one waits',
+      });
+    }
+  });
+export type PlatformStatusAttachmentProcessingWire = z.infer<
+  typeof PlatformStatusAttachmentProcessingWireSchema
+>;
+
 export const PlatformStatusWireSchema = z
   .object({
     health: z.array(ServiceHealthWireSchema),
@@ -1538,6 +1577,8 @@ export const PlatformStatusWireSchema = z
     llmUsage30d: PlatformStatusLlmUsageWireSchema,
     /** Same meaning as `PlatformOverviewWire.recentAudit`: changes only, no reads. */
     recentAudit: z.array(PlatformAuditRecordWireSchema),
+    /** `null` before the processor first looked, or in a kernel that runs none. */
+    attachmentProcessing: PlatformStatusAttachmentProcessingWireSchema.nullable(),
     checkedAt: z.string(),
   })
   .strict();

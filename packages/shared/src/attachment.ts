@@ -87,12 +87,52 @@ export const ATTACHMENT_LIST_MAX_LIMIT = 200;
 /** A worksheet's name in a locator (a spreadsheet's own bound is 31; room for other formats). */
 export const ATTACHMENT_SHEET_NAME_MAX_CHARS = 100;
 
+/** `#` and digits: a worksheet's place in its file, never a name (AT4, design 7.4). */
+const SHEET_ORDINAL_REF = /^#[0-9]+$/;
+/** The one way the kernel writes a place: no leading zero. */
+const SHEET_ORDINAL_CANONICAL = /^#[1-9][0-9]*$/;
+
+/**
+ * How a locator's `rows.sheet` names a worksheet (AT4, docs/attachment-parser-design-2026-12-11.md
+ * 7.4): `#` and a number always names the worksheet in that place, counted from 1 among the ones
+ * read; anything else is a worksheet's name, matched exactly. A worksheet named like a place
+ * (`#3`) is found by its place alone. A place written another way (`#0`, `#03`, past the safest
+ * integer) names no worksheet: `ordinal` is `null`.
+ *
+ * The platform writes a worksheet by its place wherever someone other than its uploader may read
+ * it — an error's location, the audit, the kernel's logs — because a name is content the uploader
+ * wrote (design D-P7).
+ */
+export type AttachmentSheetRef =
+  | { readonly kind: 'ordinal'; readonly ordinal: number | null }
+  | { readonly kind: 'name'; readonly name: string };
+
+/** Reads `rows.sheet` (see {@link AttachmentSheetRef}). */
+export function readAttachmentSheetRef(sheet: string): AttachmentSheetRef {
+  if (!SHEET_ORDINAL_REF.test(sheet)) return { kind: 'name', name: sheet };
+  const ordinal = Number(sheet.slice(1));
+  return {
+    kind: 'ordinal',
+    ordinal: SHEET_ORDINAL_CANONICAL.test(sheet) && Number.isSafeInteger(ordinal) ? ordinal : null,
+  };
+}
+
+/** The worksheet in place `ordinal` (from 1), as `rows.sheet` writes it: `#<ordinal>`. */
+export function attachmentSheetOrdinalRef(ordinal: number): string {
+  if (!Number.isSafeInteger(ordinal) || ordinal < 1) {
+    throw new RangeError('a worksheet place is a whole number from 1');
+  }
+  return `#${ordinal}`;
+}
+
 /**
  * The file name extensions a client offers in its picker for each category, lower case (§4.2;
  * console request C-005). Only a hint: the kernel judges the category from the content and refuses
  * what it does not support (`unsupported_type`) — `.doc`, `.xls`, macro-enabled Office files, SVG,
- * archives, audio, video and executables among them. `.csv` is read as text until tables are read
- * (AT4), then as a table.
+ * archives, audio, video and executables among them. Each extension is under one category. `.csv`
+ * is read as text, also once tables are read (AT4, docs/attachment-parser-design-2026-12-11.md
+ * D-P4): reading it as a table would mean guessing its separator and encoding, for no gain as
+ * context for a Chat.
  */
 export const ATTACHMENT_CATEGORY_EXTENSIONS: Readonly<
   Record<AttachmentCategory, readonly string[]>
@@ -100,7 +140,7 @@ export const ATTACHMENT_CATEGORY_EXTENSIONS: Readonly<
   text: ['.txt', '.md', '.log', '.json', '.csv'],
   image: ['.png', '.jpg', '.jpeg', '.webp'],
   document: ['.docx'],
-  table: ['.xlsx', '.csv'],
+  table: ['.xlsx'],
   pdf: ['.pdf'],
 };
 
@@ -205,7 +245,8 @@ export type AttachmentLocator = z.infer<typeof AttachmentLocatorSchema>;
  *     code a chat message refused for it names (I-E4). No location: it would let a member find
  *     held-back content line by line;
  *   - `encrypted` (rejected): a password-protected PDF or Office file; never opened;
- *   - `parse_failed` (failed): a damaged file, or reading it failed or timed out.
+ *   - `parse_failed` (failed): a damaged file, or reading it failed or timed out — why, when the
+ *     platform knows, is the error's `reason` ({@link ATTACHMENT_FAILURE_REASON_VALUES}).
  */
 export const ATTACHMENT_REFUSAL_VALUES = [
   'credential_suspected',
@@ -215,6 +256,26 @@ export const ATTACHMENT_REFUSAL_VALUES = [
 ] as const;
 export type AttachmentRefusal = (typeof ATTACHMENT_REFUSAL_VALUES)[number];
 export const AttachmentRefusalSchema = z.enum(ATTACHMENT_REFUSAL_VALUES);
+
+/**
+ * Why a file could not be read (`AttachmentErrorWire.reason`, with `parse_failed` only — AT4,
+ * docs/attachment-parser-design-2026-12-11.md §9), so a person is told what to do next:
+ *   - `damaged`: the file is damaged, or not what its type says — save it again and upload it;
+ *   - `over_limit`: it holds more than the platform reads (pages, worksheets, text, or what
+ *     unpacking it takes) — split it and upload the parts;
+ *   - `timed_out`: reading it took too long — upload it again later, or split it;
+ *   - `unavailable`: the platform could not read it for a long while (its parser was not there) —
+ *     upload it again later.
+ * A failure from before reasons were kept, or one with none of these, has none (`null`).
+ */
+export const ATTACHMENT_FAILURE_REASON_VALUES = [
+  'damaged',
+  'over_limit',
+  'timed_out',
+  'unavailable',
+] as const;
+export type AttachmentFailureReason = (typeof ATTACHMENT_FAILURE_REASON_VALUES)[number];
+export const AttachmentFailureReasonSchema = z.enum(ATTACHMENT_FAILURE_REASON_VALUES);
 
 /**
  * Every error code the attachment contract answers (console request C-005's nine, plus

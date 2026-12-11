@@ -36,6 +36,7 @@ function defaultStatus(): PlatformStatusWire {
       callCount: 0,
     },
     recentAudit: [],
+    attachmentProcessing: null,
     checkedAt: '2026-09-10T00:00:00.000Z',
   };
 }
