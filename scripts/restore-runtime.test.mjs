@@ -3,8 +3,19 @@
 // records each one, so a test reads the order of what a real run would have done. Like the real
 // CLI, the stub exits 0 with no output when a list is empty.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -58,6 +69,7 @@ function restore(args, env = {}) {
       ...env,
     },
     encoding: 'utf8',
+    timeout: 30_000,
   });
   const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
   return { status: res.status, out: `${res.stdout}${res.stderr}`, calls };
@@ -146,3 +158,149 @@ test('a live dry run counts the running runtime containers and stops nothing', (
   assert.match(r.out, /and the 2 entry\/admin\/Worker container\(s\) now running/);
   assert.ok(!r.calls.some((line) => /^(compose stop|stop) /.test(line)), r.calls.join('\n'));
 });
+
+// Credentials review on #1750: the staging directory holds key material from the moment tar starts
+// writing into it. A restore.sh run that does not finish staging removes it again, and leaves the
+// database it has already restored and verified alone.
+let dataSeq = 0;
+function dataDir() {
+  dataSeq += 1;
+  const data = path.join(dir, `data-${dataSeq}`);
+  mkdirSync(data);
+  return data;
+}
+
+// A real archive with a key file and an incompressible blob, cut short: gzip/tar fail part way,
+// after keys.json is already on disk.
+const archiveSrc = path.join(dir, 'archive-src');
+mkdirSync(path.join(archiveSrc, 'llm-proxy'), { recursive: true });
+writeFileSync(path.join(archiveSrc, 'llm-proxy', 'keys.json'), '{"fake":"not-a-key"}\n');
+mkdirSync(path.join(archiveSrc, 'workspaces'));
+writeFileSync(path.join(archiveSrc, 'workspaces', 'blob.bin'), randomBytes(512 * 1024));
+const truncatedTgz = path.join(dir, 'files-truncated.tgz');
+assert.equal(
+  spawnSync('tar', ['-czf', truncatedTgz, '-C', archiveSrc, 'llm-proxy', 'workspaces']).status,
+  0,
+);
+truncateSync(truncatedTgz, 300 * 1024);
+
+for (const [kind, args] of [
+  ['throwaway', []],
+  ['live', LIVE],
+]) {
+  test(`a ${kind} restore whose files archive fails to extract removes what it staged and keeps the restored database`, () => {
+    const data = dataDir();
+    const r = restore([...args, '--files', truncatedTgz], { NEXTTIME_DATA: data });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /removed the partly staged files at /);
+    assert.match(r.out, /FAILED — could not extract .*no files were restored/);
+    assert.match(r.out, /the database part had completed: '.*' is restored and verified/);
+    assert.doesNotMatch(r.out, /files staged at /);
+    assert.deepEqual(readdirSync(path.join(data, 'restore')), []);
+    // Not rolled back: nothing dropped, the kept database not renamed back over the restored one.
+    assert.ok(
+      !r.calls.some((line) => /DROP DATABASE|RENAME TO nexttime;/.test(line)),
+      r.calls.join('\n'),
+    );
+    if (kind === 'live') {
+      assert.match(r.out, /previous database is kept as 'nexttime_pre_restore_/);
+      assert.ok(r.calls.includes('compose start kernel agent-host worker-supervisor backup'));
+    }
+  });
+}
+
+// Stand-ins for the next tests only: `date` pins restore.sh's timestamp, `tar` stages a key file
+// and then, given FAKE_WAIT_FOR, waits until the test lets it finish.
+const bin2 = path.join(dir, 'bin2');
+mkdirSync(bin2);
+writeFileSync(path.join(bin2, 'date'), '#!/bin/sh\necho "$FAKE_TS"\n');
+writeFileSync(
+  path.join(bin2, 'tar'),
+  `#!/bin/sh
+echo "tar $*" >>"$FAKE_LOG"
+dir=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -C) dir="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+mkdir -p "$dir/llm-proxy" && echo '{"fake":"not-a-key"}' >"$dir/llm-proxy/keys.json"
+if [ -n "\${FAKE_WAIT_FOR:-}" ]; then
+  : >"$FAKE_WAIT_FOR.started"
+  while [ ! -e "$FAKE_WAIT_FOR" ]; do sleep 0.05; done
+fi
+`,
+);
+chmodSync(path.join(bin2, 'date'), 0o755);
+chmodSync(path.join(bin2, 'tar'), 0o755);
+const PINNED_TS = '20261211T040000Z';
+
+test('a staging directory that is already there is neither extracted into nor removed', () => {
+  const data = dataDir();
+  const theirs = path.join(data, 'restore', PINNED_TS);
+  mkdirSync(theirs, { recursive: true });
+  writeFileSync(path.join(theirs, 'not-this-run'), 'x');
+  const r = restore(['--files', truncatedTgz], {
+    NEXTTIME_DATA: data,
+    FAKE_TS: PINNED_TS,
+    PATH: `${bin2}:${bin}:${process.env.PATH}`,
+  });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /could not create the staging dir .*already there\?/);
+  assert.deepEqual(readdirSync(theirs), ['not-this-run']);
+  assert.ok(!r.calls.some((line) => line.startsWith('tar ')), r.calls.join('\n'));
+});
+
+for (const [kind, args] of [
+  ['throwaway', []],
+  ['live', LIVE],
+]) {
+  test(`a ${kind} restore interrupted while extracting removes what it staged and does not roll the restored database back`, async () => {
+    const data = dataDir();
+    const log = path.join(dir, `log-${Math.random().toString(36).slice(2)}`);
+    writeFileSync(log, '');
+    const release = path.join(data, 'release');
+    const child = spawn('sh', [SCRIPT, '--db', dump, ...args, '--files', truncatedTgz], {
+      cwd: dir,
+      env: {
+        PATH: `${bin2}:${bin}:${process.env.PATH}`,
+        FAKE_LOG: log,
+        FAKE_PG: 'pg0',
+        FAKE_PROJECT: 'nexttime-ai',
+        FAKE_NETS: 'net1',
+        FAKE_RUNTIME: '',
+        FAKE_TS: PINNED_TS,
+        FAKE_WAIT_FOR: release,
+        NEXTTIME_DATA: data,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    child.stdout.on('data', (chunk) => {
+      out += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      out += chunk;
+    });
+    const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+    for (let i = 0; i < 200 && !existsSync(`${release}.started`); i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.ok(existsSync(`${release}.started`), out);
+    assert.ok(existsSync(path.join(data, 'restore', PINNED_TS, 'llm-proxy', 'keys.json')));
+    child.kill('SIGTERM');
+    writeFileSync(release, '');
+    assert.equal(await exited, 130, out);
+    assert.match(out, /restore: interrupted/);
+    assert.match(out, /removed the partly staged files at /);
+    assert.match(out, /the database part had completed/);
+    assert.ok(!existsSync(path.join(data, 'restore', PINNED_TS)), out);
+    const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    assert.ok(
+      !calls.some((line) => /DROP DATABASE|RENAME TO nexttime;/.test(line)),
+      calls.join('\n'),
+    );
+    if (kind === 'live')
+      assert.ok(calls.includes('compose start kernel agent-host worker-supervisor backup'));
+  });
+}

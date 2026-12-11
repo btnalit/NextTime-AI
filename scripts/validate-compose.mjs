@@ -400,6 +400,11 @@ if (!feed) {
     .filter(Boolean);
   if (sources.length === 0)
     problems.push('deploy/backup/backup.sh has no BACKUP_SOURCES="..." line');
+  // The three kept out stay out: secrets/ listed (and mounted) would otherwise pass as "archived".
+  for (const d of sources.filter((d) => NOT_ARCHIVED.has(d)))
+    problems.push(
+      `BACKUP_SOURCES names ${d}, which is kept out on purpose (${NOT_ARCHIVED.get(d)})`,
+    );
   const dataMount = (entry) => {
     const text = typeof entry === 'string' ? entry : '';
     const m = /^\$\{NEXTTIME_DATA(?::\?)?\}\/([^/:]+)(\/[^:]*)?:([^:]+)(?::(ro|rw))?$/.exec(text);

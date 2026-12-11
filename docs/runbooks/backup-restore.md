@@ -202,6 +202,9 @@ config/ gatekeepers/ gate-host/ caddy/ llm-proxy/ models/` 任何一个活目录
 当前 `keys.json` 另存一份；`gatekeepers/` 与 `gate-host/` 下门的幂等文件不要挪回，活目录里的版本一律保留——旧文件
 缺了备份之后执行过的条目，内核会把它们误记成「没执行」（见 `host-gatekeepers.md` §8.1）；暂存目录里的文件与子目录按归档里的权限位还原（`tar -p`，`keys.json` 的 `0600` 在内），暂存根目录本身按当前
 umask 创建，操作完成后记得清理 `${NEXTTIME_DATA}/restore/<ts>/`（同一份密钥材料，不要留在暂存区）。
+解包失败（归档损坏、磁盘写满）或解到一半被中断时，`restore.sh` 自己删掉这次建的暂存目录，退出非 0，
+并说明库那一步已经完成、恢复好的库留着不回滚（活库恢复时原库仍以 `nexttime_pre_restore_<ts>` 保留）；
+暂存目录用不带 `-p` 的 `mkdir` 建，同名目录已经存在时不解包也不删它。
 
 ## 恢复后核对：门上执行过什么（`scripts/restore-gate-check.sh`）
 
@@ -254,7 +257,9 @@ table_schema='public'` 大于 0（证明 dump 不是空的/损坏的，而不只
 `files-<ts>.tgz`（没有就用最新的一份），解到暂存目录 `${NEXTTIME_DATA}/restore/<ts>/`，然后核对归档里的每个顶层
 目录都回来了，再从归档里均匀抽 `--sample` 个普通文件（默认 12）逐个比 sha256 与权限位。比对只多读归档一遍
 （GNU tar 的 `--to-command` 直接把抽中的文件喂给 `sha256sum`，不落盘）；暂存目录是密钥材料，跑完（失败也一样）
-就删，`--keep` 时留下并提示手动删。要有一份解开的归档那么大的空闲空间；空间不够时加 `--no-files` 只演练库。
+就删，`--keep` 时留下并提示手动删。演练从 `restore.sh` 开始解包前打印的那一行拿暂存目录，所以解包中途失败也删得掉；
+演练被 Ctrl-C、`kill` 或断开的终端中断时（INT / TERM / HUP / PIPE），等正在跑的 `restore.sh` 返回后删掉这次的临时库和暂存目录再退出（退出码 130）。
+要有一份解开的归档那么大的空闲空间；空间不够时加 `--no-files` 只演练库。
 
 期望输出（末尾）：
 ```

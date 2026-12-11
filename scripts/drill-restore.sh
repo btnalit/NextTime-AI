@@ -21,6 +21,9 @@
 # stores' ciphertext), so it is removed at the end, failure included, unless --keep. It needs free
 # space for one unpacked archive; --no-files skips this part.
 #
+# Interrupted (INT / TERM / HUP / PIPE), the drill exits once restore.sh has returned, after
+# dropping this run's throwaway database and removing the staging copy, whatever step it had reached.
+#
 # Usage:
 #   sh scripts/drill-restore.sh [--db <dump-file>] [--keep] [--no-files] [--sample <n>]
 #   ssh <TARGET_HOST> 'cd <CODE_DIR> && sh scripts/drill-restore.sh' </dev/null
@@ -53,6 +56,7 @@ FILES=1
 SAMPLE=12
 FILES_TGZ=""
 STAGE_DIR=""
+DB_DROPPED=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --db)
@@ -124,11 +128,25 @@ WORK=$(mktemp -d /tmp/nt-drill-restore.XXXXXX) || {
   exit 1
 }
 RESTORE_LOG="$WORK/restore.log"
+# The staging directory restore.sh names in its "extracting … into staging dir" line. That line is
+# printed once restore.sh has created the directory and before tar writes anything into it, so a
+# run that fails or is cut off mid-extraction still names it (credentials review on #1750: reading
+# only the "files staged at" line, printed after a successful extraction, left a half-staged copy,
+# keys.json included, behind).
+read_stage_dir() {
+  [ -z "$STAGE_DIR" ] && [ -f "$RESTORE_LOG" ] || return 0
+  STAGE_DIR=$(sed -n "s/^restore: extracting '.*' into staging dir \(.*\) (not the live dirs)\$/\1/p" "$RESTORE_LOG" | tail -1)
+}
 # The staged files are key material: removed on every exit, failure included, unless --keep. Only
 # a directory restore.sh itself reported, of its own shape $NEXTTIME_DATA/restore/<UTC ts>, is ever
 # removed.
 remove_stage() {
   [ -n "$STAGE_DIR" ] || return 0
+  # Already gone: restore.sh removes what it staged when it fails or is interrupted mid-extraction.
+  if [ ! -e "$STAGE_DIR" ]; then
+    STAGE_DIR=""
+    return 0
+  fi
   if [ "$KEEP" -eq 1 ]; then
     echo "cleanup: --keep set, staged files left at $STAGE_DIR — key material, remove it when done: rm -rf '$STAGE_DIR'"
     return 0
@@ -143,10 +161,20 @@ remove_stage() {
   rm -rf "$STAGE_DIR" && STAGE_DIR=""
 }
 cleanup_tmp() {
-  rm -rf "$WORK"
+  read_stage_dir
   remove_stage || true
+  rm -rf "$WORK"
 }
-trap cleanup_tmp EXIT INT TERM
+# A signal must end the run: trapped to cleanup alone, the drill went on after $WORK was gone, and
+# drop_failed_target could no longer read the throwaway database's name (credentials review on
+# #1750). dash defers the trap until the running restore.sh returns, so the log is complete here.
+on_signal() {
+  echo "drill-restore: interrupted" >&2
+  drop_failed_target
+  exit 130
+}
+trap cleanup_tmp EXIT
+trap on_signal INT TERM HUP PIPE
 
 # --------------------------------------------------------------------------------------------
 # Steps
@@ -224,6 +252,7 @@ resolve_dump_step() {
 # name is not this run's. Best effort: the caller still reports the original FAIL.
 drop_failed_target() {
   [ "$KEEP" -eq 1 ] && return 0
+  [ "$DB_DROPPED" -eq 0 ] && [ -f "$RESTORE_LOG" ] || return 0
   failed_db=$(sed -n 's/^restore: target db *= \(nexttime_restore_[0-9A-Z]*\)$/\1/p' "$RESTORE_LOG" | tail -1)
   [ -n "$failed_db" ] || return 0
   if docker compose exec -T postgres psql -U nexttime -d postgres -v ON_ERROR_STOP=1 \
@@ -260,7 +289,7 @@ restore_step() {
     sh scripts/restore.sh --db "$DB_DUMP" </dev/null >"$RESTORE_LOG" 2>&1
   fi
   restore_rc=$?
-  STAGE_DIR=$(sed -n 's/^restore: files staged at \(.*\) — review .*/\1/p' "$RESTORE_LOG" | tail -1)
+  read_stage_dir
   if [ "$restore_rc" -ne 0 ]; then
     drop_failed_target
     fail "restore" "scripts/restore.sh exited $restore_rc: $(tail -30 "$RESTORE_LOG")"
@@ -291,7 +320,8 @@ restore_step() {
 # and one sha256 pass over the sampled members (GNU tar's --to-command, nothing written to disk).
 files_step() {
   [ -n "$FILES_TGZ" ] || return 0
-  if [ -z "$STAGE_DIR" ] || [ ! -d "$STAGE_DIR" ]; then
+  if [ -z "$STAGE_DIR" ] || [ ! -d "$STAGE_DIR" ] ||
+    ! grep -qxF "restore: files staged at $STAGE_DIR — review and copy into place manually; nothing live was touched" "$RESTORE_LOG"; then
     fail "files-staged" "restore.sh did not report a staging directory: $(tail -15 "$RESTORE_LOG")"
   fi
   pass "files-staged" "restore.sh staged $FILES_TGZ at $STAGE_DIR"
@@ -356,6 +386,7 @@ drop_step() {
   if [ -n "$still_there" ]; then
     fail "drop-temp-db" "$TARGET_DB still present in pg_database after DROP DATABASE"
   fi
+  DB_DROPPED=1
   pass "drop-temp-db" "$TARGET_DB dropped"
 }
 

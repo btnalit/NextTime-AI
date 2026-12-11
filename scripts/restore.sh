@@ -17,7 +17,9 @@
 #   --files <tgz>         also restore a $NEXTTIME_DATA/backups/files/files-<ts>.tgz — extracted
 #                         into a staging dir ($NEXTTIME_DATA/restore/<ts>/), never over the live
 #                         workspaces/ config/ directories. Requires NEXTTIME_DATA set
-#                         in the environment.
+#                         in the environment. A run that fails or is interrupted while extracting
+#                         removes what it staged (key material); the database part, done by then,
+#                         stays.
 #   --dry-run              validate only: `pg_restore -l` the dump's TOC (via a throwaway
 #                         postgres:17-alpine container — the live postgres service is never
 #                         touched) and, if --files given, `tar -tzf` the tarball's listing. No
@@ -78,7 +80,10 @@ WORKERS_NET=""
 RUNTIME_STOPPED=0
 PRE_DB=""
 TARGET_CREATED=0
+DB_RESTORED=0
 CONTAINER_DUMP_PATH=""
+STAGE_DIR=""
+STAGING=0
 # postgres:17-alpine by digest, from its GHCR copy (deploy/image-mirrors.json): the backup service's
 # own image (docker-compose.yml), already on the host, so the dry run pulls nothing.
 PG_TOOLS_IMAGE=ghcr.io/btnalit/nexttime-mirror-postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
@@ -190,9 +195,39 @@ stop_runtime_containers() {
 	docker stop $_ids >/dev/null
 }
 
+# legacy 1070 (credentials review on #1750): the staging directory holds key material (llm-proxy
+# keys, caddy's CA key, gate stores' ciphertext) from the moment tar starts writing into it. A run
+# that does not finish staging — tar fails (a truncated archive, a full disk) or the run is
+# interrupted — removes it again, so only a run that printed "files staged at" leaves one behind.
+# Only the directory this run created itself is ever removed: it is made with a plain `mkdir`, which
+# refuses one that is already there.
+remove_partial_stage() {
+	[ "$STAGING" -eq 1 ] || return 0
+	STAGING=0
+	if rm -rf "$STAGE_DIR"; then
+		echo "restore: removed the partly staged files at $STAGE_DIR" >&2
+	else
+		echo "restore: could not remove the partly staged files at $STAGE_DIR — key material, remove it by hand" >&2
+	fi
+}
+
+# Once the database part is verified a later failure (the files part) leaves it in place: says so,
+# instead of rolling back.
+note_database_restored() {
+	echo "restore: the database part had completed: '$TARGET_DB' is restored and verified" >&2
+	if [ -n "$PRE_DB" ]; then
+		echo "         the previous database is kept as '$PRE_DB' — drop it once the restored stack is verified" >&2
+	fi
+}
+
 on_signal() {
 	echo "restore: interrupted" >&2
-	roll_back_databases
+	remove_partial_stage
+	if [ "$DB_RESTORED" -eq 1 ]; then
+		note_database_restored
+	else
+		roll_back_databases
+	fi
 	exit 130
 }
 
@@ -395,6 +430,7 @@ if [ "$table_count" != "$expected_tables" ]; then
 fi
 # The restore is complete and verified; from here on a failure no longer rolls the database back.
 TARGET_CREATED=0
+DB_RESTORED=1
 
 # --- real restore: files (optional) ---------------------------------------------------------
 if [ -n "$FILES_TGZ" ]; then
@@ -402,11 +438,25 @@ if [ -n "$FILES_TGZ" ]; then
 		echo "restore: --files given but NEXTTIME_DATA is not set in the environment; skipping files restore" >&2
 	else
 		STAGE_DIR="$NEXTTIME_DATA/restore/$ts"
+		# Not `mkdir -p` for the run's own directory: one already there is not this run's, so this
+		# run neither extracts into it nor removes it (remove_partial_stage).
+		if ! mkdir -p "$NEXTTIME_DATA/restore" || ! mkdir "$STAGE_DIR"; then
+			echo "restore: FAILED — could not create the staging dir $STAGE_DIR (already there?); no files were restored" >&2
+			note_database_restored
+			exit 1
+		fi
+		STAGING=1
+		# drill-restore.sh reads the staging dir from this line, printed before tar writes anything.
 		echo "restore: extracting '$FILES_TGZ' into staging dir $STAGE_DIR (not the live dirs)"
-		mkdir -p "$STAGE_DIR"
 		# -p: keep each file's mode exactly as archived (keys.json's 0600 among them) even when this
 		# runs as a non-root operator, whose umask would otherwise apply (legacy 1070 drill check).
-		tar -xpzf "$FILES_TGZ" -C "$STAGE_DIR"
+		if ! tar -xpzf "$FILES_TGZ" -C "$STAGE_DIR"; then
+			remove_partial_stage
+			echo "restore: FAILED — could not extract '$FILES_TGZ' (a damaged archive, or the disk is full); no files were restored" >&2
+			note_database_restored
+			exit 1
+		fi
+		STAGING=0
 		echo "restore: files staged at $STAGE_DIR — review and copy into place manually; nothing live was touched"
 	fi
 fi

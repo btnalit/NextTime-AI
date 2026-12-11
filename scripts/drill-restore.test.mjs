@@ -3,8 +3,9 @@
 // stages the archive exactly as the real one does (`tar -xpzf` into $NEXTTIME_DATA/restore/<ts>/)
 // and prints the real one's lines, and a stub `docker` that answers the drill's own preflight and
 // drop calls. The archive itself is real, so the drill's listing, sample and checksums are too.
+// The stand-in never removes what it staged, so whatever is gone afterwards the drill removed.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -52,7 +53,13 @@ echo "restore: target db  = nexttime_restore_${RESTORE_TS}"
 if [ -n "$files" ]; then
   stage="$NEXTTIME_DATA/restore/${RESTORE_TS}"
   mkdir -p "$stage"
+  echo "restore: extracting '$files' into staging dir $stage (not the live dirs)"
   tar -xpzf "$files" -C "$stage"
+  if [ -n "\${FAKE_FAIL_AFTER_EXTRACT:-}" ]; then echo "restore: FAILED — stand-in" >&2; exit 3; fi
+  if [ -n "\${FAKE_WAIT_FOR:-}" ]; then
+    : >"$FAKE_WAIT_FOR.started"
+    while [ ! -e "$FAKE_WAIT_FOR" ]; do sleep 0.05; done
+  fi
   if [ -n "\${FAKE_TAMPER:-}" ]; then printf 'x' >>"$stage/$FAKE_TAMPER"; fi
   if [ -n "\${FAKE_CHMOD:-}" ]; then chmod 0644 "$stage/$FAKE_CHMOD"; fi
   if [ -n "\${FAKE_DROP_DIR:-}" ]; then rm -rf "\${stage:?}/$FAKE_DROP_DIR"; fi
@@ -108,6 +115,8 @@ function checkout({ archives = [DUMP_TS] } = {}) {
   return { dir, data };
 }
 
+const DROP_THROWAWAY = `-c DROP DATABASE IF EXISTS "nexttime_restore_${RESTORE_TS}";`;
+
 function drill({ dir }, args = [], env = {}) {
   const log = path.join(dir, 'calls.log');
   writeFileSync(log, '');
@@ -115,6 +124,7 @@ function drill({ dir }, args = [], env = {}) {
     cwd: dir,
     env: { PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, ...env },
     encoding: 'utf8',
+    timeout: 30_000,
   });
   const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
   return { status: res.status, out: `${res.stdout}${res.stderr}`, calls };
@@ -254,4 +264,76 @@ test('a staging path restore.sh did not report in its own shape is never removed
     'llm-proxy',
     'workspaces',
   ]);
+});
+
+// Credentials review on #1750: the drill used to learn the staging directory only from the line
+// restore.sh prints after a successful extraction, so a restore.sh that failed (or was cut off)
+// mid-extraction left a half-staged copy, keys.json included, behind.
+test('a restore.sh that fails after it began staging: the staging copy is removed and the throwaway database dropped', () => {
+  const co = checkout();
+  const r = drill(co, [], { FAKE_FAIL_AFTER_EXTRACT: '1' });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /FAIL restore scripts\/restore.sh exited 3/);
+  assert.ok(!existsSync(staged(co)), 'staging copy removed');
+  assert.deepEqual(readdirSync(restoreDir(co)), []);
+  assert.ok(
+    r.calls.some((line) => line.endsWith(DROP_THROWAWAY)),
+    r.calls.join('\n'),
+  );
+});
+
+test('with --keep a failed run still leaves the staging copy, and says it is key material', () => {
+  const co = checkout();
+  const r = drill(co, ['--keep'], { FAKE_FAIL_AFTER_EXTRACT: '1' });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /staged files left at .* key material, remove it when done/);
+  assert.ok(existsSync(path.join(staged(co), 'llm-proxy', 'keys.json')));
+  assert.ok(!r.calls.some((line) => line.endsWith(DROP_THROWAWAY)), r.calls.join('\n'));
+});
+
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGPIPE']) {
+  test(`${signal} while restore.sh runs: the drill exits once it returns, after dropping the throwaway database and removing the staging copy`, async () => {
+    const co = checkout();
+    const log = path.join(co.dir, 'calls.log');
+    writeFileSync(log, '');
+    const release = path.join(co.dir, 'release');
+    const child = spawn('sh', [SCRIPT], {
+      cwd: co.dir,
+      env: { PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_WAIT_FOR: release },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    child.stdout.on('data', (chunk) => {
+      out += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      out += chunk;
+    });
+    const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+    for (let i = 0; i < 200 && !existsSync(`${release}.started`); i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.ok(existsSync(`${release}.started`), out);
+    // Only the drill gets the signal, as `kill <pid>` would do; the stand-in restore.sh finishes.
+    child.kill(signal);
+    writeFileSync(release, '');
+    const code = await exited;
+    assert.equal(code, 130, out);
+    assert.match(out, /drill-restore: interrupted/);
+    assert.doesNotMatch(out, /PASS restore |DRILL-RESTORE OK/);
+    assert.ok(!existsSync(staged(co)), 'staging copy removed');
+    const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    assert.ok(
+      calls.some((line) => line.endsWith(DROP_THROWAWAY)),
+      calls.join('\n'),
+    );
+  });
+}
+
+test('a run that completes drops the throwaway database once, by name', () => {
+  const co = checkout();
+  const r = drill(co);
+  assert.equal(r.status, 0, r.out);
+  const drops = r.calls.filter((line) => /DROP DATABASE/.test(line));
+  assert.deepEqual(drops.length, 1, r.calls.join('\n'));
+  assert.ok(drops[0].endsWith(`-c DROP DATABASE "nexttime_restore_${RESTORE_TS}";`), drops[0]);
 });
