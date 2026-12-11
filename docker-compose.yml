@@ -158,6 +158,10 @@ services:
         # 这里只读），内核对来自 NEXTTIME_SUBNET_WORKERS 的请求只认绑定在对端地址上的 Handle，并且只放行
         # POST /api/cap/:name 与 GET /api/health（interfaces/source-binding）。
         HANDLE_BINDINGS_FILE: /run/handle-bindings/bindings.json,
+        # 附件解析服务（C-005 AT4，设计 §10.1）：socket 的路径，与解析服务的时限（两边同一个值，
+        # 内核的读超时由它算出，设计 6.3）。socket 在下面只读挂载的 attachment-parser-socket 卷里。
+        ATTACHMENT_PARSER_SOCKET: /run/attachment-parser/parser.sock,
+        ATTACHMENT_PARSE_TIMEOUT_MS: "${ATTACHMENT_PARSE_TIMEOUT_MS:-60000}",
       }
     # sessions/ 顶层挂载已在 main 移除（PR #29：worker-supervisor 侧从未用到它，S1.5a 已记录这个
     # 偏离——见 docs/development-tasks.md S1.5a 实现说明"sessions/ 顶层目录本次未使用"）；
@@ -183,6 +187,7 @@ services:
         "${NEXTTIME_DATA:?}/secrets/setup:/run/setup",
         "${NEXTTIME_DATA:?}/backups/last-success:/data/backups/last-success:ro",
         "handle-bindings:/run/handle-bindings:ro",
+        "attachment-parser-socket:/run/attachment-parser:ro",
       ]
     # healthcheck (lane-7 P2 fix): GET /api/health via node's own http client — no curl/wget in
     # the node:24-bookworm-slim runtime image (packages/kernel/Dockerfile). Backs caddy's and
@@ -1195,6 +1200,36 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
+  # 附件解析服务（C-005 AT4，docs/attachment-parser-design-2026-12-11.md §6、§10.1）：读对话附件里
+  # 文档、表格、PDF 的文字。每个文件起一个子进程（uid 10002、Node 权限模型只许读 /app），答完把容器里
+  # 除父进程外的一切杀掉。没有网络（network_mode: none）、没有凭据、根文件系统只读；内核经
+  # attachment-parser-socket 卷上的 Unix socket 找它（卷属 root:10001、2750，内核以组 10001 进得去，
+  # 子进程进不去）。父进程以 root 运行，只有 SETUID、SETGID（把子进程换成另一个用户）与 KILL（清理）
+  # 三项能力。没有 healthcheck：docker exec 进来的进程活不过下一个请求，进来的那一下就会让服务重启
+  # （设计 6.4），健康由内核从外面探测；排查看日志，不要 exec 进去。内核不 depends_on 它。
+  # 这个块的键与值由 scripts/validate-compose.mjs 按白名单核对：加任何一个键（networks、secrets、
+  # env_file、tmpfs、init、healthcheck……）都会让检查失败。pids_limit 的实测见设计 §15。
+  attachment-parser:
+    logging: *logging
+    build: { context: ., dockerfile: packages/attachment-parser/Dockerfile }
+    network_mode: none
+    volumes: ["attachment-parser-socket:/run/attachment-parser"]
+    environment:
+      {
+        ATTACHMENT_PARSER_SOCKET: /run/attachment-parser/parser.sock,
+        ATTACHMENT_PARSE_TIMEOUT_MS: "${ATTACHMENT_PARSE_TIMEOUT_MS:-60000}",
+      }
+    user: "0:0"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, KILL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    memswap_limit: 1g
+    pids_limit: 64
+    cpus: 1
+
   # 仅测试/验收用（S1.10 accept_s1.sh 与本任务的主机验收）：确定性的 OpenAI 兼容假上游，见
   # deploy/fake-llm/server.mjs 与 config/llm-providers.fake.example.yaml。`profiles: ["test"]`——
   # 默认 `docker compose up` 不会拉起它；换真实 provider只需编辑
@@ -1531,6 +1566,12 @@ volumes:
   handle-bindings:
     driver: local
     driver_opts: { type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0700,size=4m" }
+  # 附件解析服务的 socket（设计 §10.1）：attachment-parser 写，内核只读挂载（连 socket 不需要写）。
+  # 目录 root:10001、2750（setgid：socket 文件跟着归组 10001），解析服务的子进程（10002）进不去。
+  # tmpfs，主机上不用准备任何东西。
+  attachment-parser-socket:
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "uid=0,gid=10001,mode=2750,size=1m" }
 networks:
   control: { ipam: { config: [{ subnet: "${NEXTTIME_SUBNET_CONTROL:?}" }] } }
   workers: { internal: true, ipam: { config: [{ subnet: "${NEXTTIME_SUBNET_WORKERS:?}" }] } }

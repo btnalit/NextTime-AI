@@ -33,6 +33,7 @@ const expectedServices = [
   'llm-proxy',
   'egress-proxy',
   'backup',
+  'attachment-parser',
 ];
 
 // fix/gate-protocol-hardening: every credential/token file compose hands a container as a secret
@@ -335,6 +336,117 @@ if (!feed) {
   }
   if (problems.length === 0) {
     console.log('source binding (I19): tmpfs bindings, one writer, two read-only verifiers');
+  }
+}
+
+// C-005 AT4 (docs/attachment-parser-design-2026-12-11.md §10.1, I-P1): the attachment parser reads
+// untrusted files, so what it can reach is held here, not in a reviewer's memory. Its service block
+// has exactly these keys — a new one (networks, secrets, env_file, ports, tmpfs, init, healthcheck,
+// privileged, devices, pid, ipc, sysctls, extra_hosts, volumes_from …) fails this check — and each
+// value is the one the design's security argument rests on: no network; one volume, the socket's
+// tmpfs (root:10001, 2750 — the kernel's group gets in, the reader child's 10002 does not); root
+// with SETUID, SETGID and KILL only (to start each reader as 10002 and to kill what is left after
+// it); a read-only root filesystem; no new privileges; bounded memory (no swap), threads and CPU;
+// no init and no healthcheck (its process 1 kills every other process after each request, §6.4).
+// The kernel mounts the same volume read-only, takes the same two variables, and does not
+// depends_on it (the kernel must start without it). Nothing else mounts that volume.
+{
+  const problems = [];
+  const service = doc.services?.['attachment-parser'];
+  const expectedKeys = [
+    'build',
+    'cap_add',
+    'cap_drop',
+    'cpus',
+    'environment',
+    'logging',
+    'mem_limit',
+    'memswap_limit',
+    'network_mode',
+    'pids_limit',
+    'read_only',
+    'restart',
+    'security_opt',
+    'user',
+    'volumes',
+  ];
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const sorted = (list) => [...(list ?? [])].map(String).sort();
+  // A volume entry in either form: "source:target[:ro]" or { source, target, read_only }.
+  const mountOf = (entry) =>
+    typeof entry === 'string'
+      ? entry
+      : `${entry?.source}:${entry?.target}${entry?.read_only ? ':ro' : ''}`;
+  const SOCKET_MOUNT = 'attachment-parser-socket:/run/attachment-parser';
+  const SOCKET_ENV = {
+    ATTACHMENT_PARSER_SOCKET: '/run/attachment-parser/parser.sock',
+    ATTACHMENT_PARSE_TIMEOUT_MS: '${ATTACHMENT_PARSE_TIMEOUT_MS:-60000}',
+  };
+  if (!service) {
+    problems.push('no attachment-parser service');
+  } else {
+    if (!same(Object.keys(service).sort(), expectedKeys))
+      problems.push(
+        `its keys are ${JSON.stringify(Object.keys(service).sort())}, not exactly ${JSON.stringify(expectedKeys)}`,
+      );
+    if (service.build?.dockerfile !== 'packages/attachment-parser/Dockerfile')
+      problems.push('it is not built from packages/attachment-parser/Dockerfile');
+    if (service.network_mode !== 'none') problems.push('network_mode is not none');
+    if (!same(sorted((service.volumes ?? []).map(mountOf)), [SOCKET_MOUNT]))
+      problems.push(`its volumes are not exactly ["${SOCKET_MOUNT}"]`);
+    if (!same(service.environment, SOCKET_ENV))
+      problems.push(`its environment is not exactly ${JSON.stringify(SOCKET_ENV)}`);
+    if (service.user !== '0:0') problems.push('user is not "0:0"');
+    if (service.restart !== 'unless-stopped') problems.push('restart is not unless-stopped');
+    if (service.read_only !== true) problems.push('read_only is not true');
+    if (!same(sorted(service.cap_drop), ['ALL'])) problems.push('cap_drop is not [ALL]');
+    if (!same(sorted(service.cap_add), ['KILL', 'SETGID', 'SETUID']))
+      problems.push('cap_add is not exactly SETUID, SETGID, KILL');
+    if (!same(sorted(service.security_opt), ['no-new-privileges:true']))
+      problems.push('security_opt is not exactly no-new-privileges:true');
+    if (String(service.mem_limit) !== '1g' || String(service.memswap_limit) !== '1g')
+      problems.push('mem_limit and memswap_limit are not both 1g (no swap)');
+    if (!(Number.isInteger(service.pids_limit) && service.pids_limit > 0))
+      problems.push('pids_limit is not a positive integer');
+    if (Number(service.cpus) !== 1) problems.push('cpus is not 1');
+  }
+  const volume = doc.volumes?.['attachment-parser-socket'];
+  if (
+    volume?.driver !== 'local' ||
+    volume?.driver_opts?.type !== 'tmpfs' ||
+    volume?.driver_opts?.device !== 'tmpfs' ||
+    !/^uid=0,gid=10001,mode=2750(,size=[0-9]+[km])?$/.test(String(volume?.driver_opts?.o ?? ''))
+  )
+    problems.push(
+      'volume attachment-parser-socket is not a local tmpfs with uid=0,gid=10001,mode=2750',
+    );
+  const kernel = doc.services?.kernel;
+  for (const [name, value] of Object.entries(SOCKET_ENV)) {
+    if (kernel?.environment?.[name] !== value) problems.push(`kernel's ${name} is not ${value}`);
+  }
+  const dependsOn = kernel?.depends_on ?? {};
+  if ((Array.isArray(dependsOn) ? dependsOn : Object.keys(dependsOn)).includes('attachment-parser'))
+    problems.push('kernel depends_on attachment-parser (it must start without it)');
+  for (const [name, other] of Object.entries(doc.services ?? {})) {
+    const mounts = (other.volumes ?? [])
+      .map(mountOf)
+      .filter((entry) => entry.split(':')[0] === 'attachment-parser-socket');
+    const wanted =
+      name === 'attachment-parser'
+        ? [SOCKET_MOUNT]
+        : name === 'kernel'
+          ? [`${SOCKET_MOUNT}:ro`]
+          : [];
+    if (!same(mounts, wanted))
+      problems.push(`${name} mounts attachment-parser-socket as ${JSON.stringify(mounts)}`);
+  }
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`attachment parser (AT4, I-P1): ${problem}`);
+    process.exitCode = 1;
+  } else {
+    console.log(
+      'attachment parser (AT4, I-P1): no network, one socket volume, root with SETUID/SETGID/KILL only, read-only, bounded; the kernel mounts the socket read-only',
+    );
   }
 }
 

@@ -50,6 +50,7 @@ jobs:
           - gatekeeper-ragflow
           - gate-host
           - collector-host-inventory
+          - attachment-parser
     steps:
       # Only so the SARIF upload attributes the results to the tag's commit, as before the split.
       - name: Checkout ${{ inputs.tag }}

@@ -130,8 +130,8 @@ Node 的文档写明权限模型不防恶意代码，所以它在这里只是一
 - 如果语料测试（第 11 节）显示自己读的 `.docx` 保真度不行，退路是换成 `mammoth`：子进程里「字节进、单元文本出」的那个函数是唯一要换的地方。
 - `pdfjs-dist` 按内容流的顺序给文字，不做版面分析：多栏可能串行，表格没有行列。这是已知的限制，AT4 不解决。
 
-钉版本的办法：三个库在 `packages/attachment-parser/package.json` 里写死版本号（不带 `^`）；根 `package.json` 的
-`pnpm.ignoredOptionalDependencies` 加 `@napi-rs/canvas`；CI 里断言镜像里没有任何 `.node` 文件。
+钉版本的办法：三个库在 `packages/attachment-parser/package.json` 里写死版本号（不带 `^`）；`pnpm-workspace.yaml` 的
+`ignoredOptionalDependencies` 加 `@napi-rs/canvas`（这个仓库的 pnpm 设置都在 workspace 文件里）；CI 里断言镜像里没有任何 `.node` 文件。
 
 ## 6. 解析服务
 
@@ -195,7 +195,7 @@ GET /healthz  → 200          内核探测用（7.6）；父进程自己答，�
 | 内核等回答的时限 | 解析时限加 15 秒，不单独配置 | 按「交出去了没拿到回答」记一次（7.2 第 7 条） |
 | 子进程的堆 | 512 MiB（`--max-old-space-size`） | 堆用尽退出，`over_limit` |
 | 容器的内存 | `mem_limit: 1g`（不给交换）。堆的上限管不到堆外的缓冲区，PDF 里解压出来的流就在堆外，所以真正的上限是这一条 | 操作系统杀进程；子进程的 `oom_score_adj` 是 1000，先杀的是它，`over_limit`。万一杀到父进程，容器重启，这个文件按 7.2 第 7 条记一次 |
-| 容器的线程数 | `pids_limit` 数的是线程。子进程带 `UV_THREADPOOL_SIZE=1` 与 `--v8-pool-size=1`；限值由 AT4b 在 compose 栈里解析大文件时读 `pids.current` 实测，留一倍余量（方案里先写 64） | 起不了新线程，子进程失败，`damaged` |
+| 容器的线程数 | `pids_limit` 数的是线程。子进程带 `UV_THREADPOOL_SIZE=1` 与 `--v8-pool-size=1`；限值由 AT4b 在 compose 栈里解析大文件时读 `pids.current` 实测，留一倍余量：实测峰值 11，64 不改（第 15 节） | 起不了新线程，子进程失败，`damaged` |
 | 容器的 CPU | `cpus: 1` | 变慢，最后是时限 |
 | ZIP 条目数 | 5,000 | `over_limit` |
 | 要读的单个部件，解压后 | 128 MiB（先看声明的大小，`yauzl` 再核对实际解出的不超过声明） | `over_limit` |
@@ -248,8 +248,9 @@ ZIP 里只打开要读的那几个部件，图片、嵌入对象、宏从不解�
 - 单测用代码现造的文件：手写的最小 PDF、用几十行的 ZIP 写入器拼的 `.docx` 与 `.xlsx`。这些能精确地造出每一种畸形。
 - 再放一小批自己用办公软件做的真实样例（每个不超过 50 KB，放 `test/fixtures/`，README 写明都是自制、不含第三方内容），
   每种格式覆盖：中文、表格、合并单元格、多行单元格、修订、批注、隐藏工作表、日期、公式、多页。期望的文本作为快照入库。
-- 畸形输入一组：截断的文件、条目声明与实际不符的 ZIP、条目数超限、带 DTD 实体的 XML、嵌套 300 层的 XML、声称 100 万页的 PDF、
-  随机字节加正确的签名。每一个都要在限制之内以 `unreadable` 结束，父进程不退出。
+- 畸形输入一组：截断的文件、条目声明与实际不符的 ZIP、条目数超限、带 DTD 实体的 XML、嵌套 300 层的 XML、真有 2,001 页的 PDF、
+  随机字节加正确的签名。每一个都要在限制之内以 `unreadable` 结束，父进程不退出。只在页树里「声称」100 万页的 PDF 不在其中：
+  pdf.js 打开时重数页树，按实际页数读（AT4b-1 实现时发现）。
 
 ## 7. 内核侧：与 AT1–AT3 的接口
 
@@ -464,7 +465,7 @@ volumes:
 | `docs/runbooks/automation.md`、`docs/runbooks/release.md` | 写着「十一个」「11 个」镜像的几处（`release.md` 由合并线程改） |
 | 各 Dockerfile 开头按包复制 `package.json` 的那一段 | 加新包一行（只影响缓存层，不加也能构建，加上是为了与现有做法一致） |
 | `docs/state/review-map.json` | `packages/attachment-parser/**` 归到凭据席位与主机 / CI 席位的规则里 |
-| 根 `package.json` | `pnpm.ignoredOptionalDependencies` |
+| `pnpm-workspace.yaml` | `ignoredOptionalDependencies` 加 `@napi-rs/canvas` |
 
 不用改的：`deploy/image-mirrors.json`（基础镜像不变，镜像副本守卫会自己扫到新的 Dockerfile）、`host-bootstrap.sh` 与 `host-env-init.sh`（没有新目录）。
 
@@ -475,12 +476,13 @@ volumes:
 > 主机步骤：应用后；维护者本人：否
 
 - **现在**：对话里可以带 `.docx`、`.xlsx`、PDF。平台设置多一个开关「文档、表格与 PDF」，默认关，由平台管理员打开。
-- **升级影响**：多一个镜像（预取与验签各多一个；它与其他服务共用基础层，只多应用层，实测大小由 AT4b 填进这里）和一个常驻容器（上限 1 GiB 内存、1 个核，空闲时只有一个 Node 进程）；一个纯新增的迁移；
+- **升级影响**：多一个镜像（预取与验签各多一个；它与其他服务共用基础层，只多应用层，本地按同样的内容构建约 55 MB）和一个常驻容器（上限 1 GiB 内存、1 个核，空闲时只有一个 Node 进程）；一个纯新增的迁移；
   内核多一个只读挂载。没有新的 `.env` 变量、目录或密钥。可选环境变量 `ATTACHMENT_PARSE_TIMEOUT_MS`。
   分段文本存在数据库里，不计入附件配额：打开之后备份体积的增长会比原件的字节数多，预留余量。
 - **应用后核对**（只读）：`docker compose ps attachment-parser` 是 `running`；
   `docker inspect -f '{{.HostConfig.NetworkMode}} {{.HostConfig.Runtime}}' <容器>` 是 `none` 与守护进程的默认运行时；
-  控制台「平台状态」里解析服务是正常。不要 `docker exec` 进这个容器（6.4）。
+  控制台「平台状态」里解析服务是正常；`docker inspect -f '{{.RestartCount}}' <容器>` 隔几分钟读两次不变（解析服务发现容器被动过就退出重启，
+  次数一直在涨说明有东西反复动它，看日志里的 `container_tainted`）。不要 `docker exec` 进这个容器（6.4）。
 - **回滚**：先关开关，再回退代码。旧版本的 compose 不认识这个服务，回退后它会作为孤儿容器留着（没有网络、没有数据，无害）；
   回退前在新版本的检出里 `docker compose rm -sf attachment-parser` 把它去掉。命名卷 `attachment-parser-socket` 也会留下，同样无害，
   要删就 `docker volume rm`。迁移留着无害。
@@ -594,17 +596,21 @@ AT6 只依赖 AT2 的说法在技术上成立（文本文件就能抽取），�
 | 公告 | 把候选库装进一个空项目，`npm audit --json` | `xlsx`：GHSA-4r6h-8v6p-xvw6、GHSA-5pgg-2g8v-p4x9（都是 high，修复版不在 npm）；`exceljs`：经 `unzipper` 的 GHSA-2756-j7rr-9464（high）等；`pdfjs-dist`、`yauzl`、`saxes`、`mammoth`、`saxen` 没有 |
 | `pdfjs-dist` 历史上的代码执行 | 公告库 | CVE-2024-4367（经 `eval`），4.2.67 修复；`isEvalSupported: false` 是当时的缓解。pdf.js 6 删了这个选项，本方案改由子进程的 `--disallow-code-generation-from-strings` 兜住（AT4b-1 实现时发现） |
 | `pdfjs-dist` 不带原生依赖能不能抽字 | `npm install --omit=optional`，手写一个两页的 PDF，子进程从 stdin 读、交回每页文本 | 能；stderr 有「Cannot polyfill DOMMatrix / Path2D」两行警告；`find -name '*.node'` 为空；常驻内存 73 MB；随机字节加 `%PDF-` 签名抛 `InvalidPDFException` |
-| 权限模型下能不能跑 | `node --permission --allow-fs-read=<目录> child.mjs` | 能（本地是 Node 22；镜像是 Node 24，开工时在镜像里再跑一次） |
+| 权限模型下能不能跑 | `node --permission --allow-fs-read=<目录> child.mjs` | 能（本地是 Node 22）。镜像里（Node 24.22）由 AT4b-2 的隔离探测再跑：权限模型下读父进程的东西、写文件、起进程、`new Function` 都被拒，真实样例经父子进程读完 |
 | Node 24 的权限模型管不管网络 | Node 24 的文档 | 稳定，但不管网络；文档写明不防恶意代码。所以网络只靠 `network_mode: none` |
 | `saxes` 展不展开 DTD 实体 | 喂带内部实体与外部实体声明的 XML | 都报 `undefined entity`，不展开 |
 | `yauzl` 核不核对条目大小 | 手拼一个声明 1,000 字节、实际 50 MB 的条目，`validateEntrySizes: true` | 在解出约 16 KB 时报错 |
 | 1 号进程能不能清掉其余进程 | 在新的 PID 命名空间里跑一个 Node 作 1 号进程，子进程用 `setsid` 留下一个后台进程后退出，再 `process.kill(-1, 'SIGKILL')` | 自己不受影响；留下的进程从运行变成僵尸；正常退出的子进程不留条目 |
 | 同一个用户的子进程够不够得着父进程 | 新的 PID 命名空间里，父子都是 10001、没有任何能力，主机没有 Yama | 子进程读得到父进程的 `maps`，能以读写方式打开它的 `mem`，能给它发信号，能写 socket 的目录 |
 | 换用户之后 | 父进程是 root、有效能力只有 `SETUID`、`SETGID`、`KILL`（`CapEff` 是 `0xe0`），带 `no-new-privileges`，子进程 `spawn` 成 10002 | 子进程没有任何能力；父进程的 `maps` 与 `mem` 都是 `EACCES`，发信号是 `EPERM`，属 root、组 10001、模式 2750 的目录写不进去；父进程的 `kill(-1)` 照样杀掉它留下的后台进程 |
-| 子进程的 `oom_score_adj` 谁来写 | 同上的父进程，分别试父进程写、子进程经一行 shell 自己写后再 `exec` 带 `--permission` 的 Node | 父进程写是 `EACCES`；自己写之后读回 1000。实现改用 util-linux 的 `choom`（Debian 基础镜像自带），不经 shell，结果相同：镜像里父进程以上面的能力把它 `spawn` 成 10002，读回 1000 |
+| 子进程的 `oom_score_adj` 谁来写 | 同上的父进程，分别试父进程写、子进程经一行 shell 自己写后再 `exec` 带 `--permission` 的 Node | 父进程写是 `EACCES`；自己写之后读回 1000。实现改用 util-linux 的 `choom`（Debian 基础镜像自带），不经 shell，结果相同。AT4b-2 的隔离探测在镜像里按 compose 的条件（守护进程的默认运行时、上面的能力、只读根、无网络）用解析服务自己的启动命令起子进程：读回 1000，uid 与 gid 是 10002，没有附加组，没有任何能力 |
 | 只读挂载上的 socket 能不能连 | tmpfs 上建 socket 后重新挂成只读，写文件与连接各试一次 | 写报 `EROFS`，连接成功 |
 | 依赖的个数 | 各种组合 `npm install --package-lock-only` 后数锁文件 | 本方案的三个库共 5 个包；`pdfjs-dist` 加 `mammoth` 36 个；再加 `exceljs` 215 个 |
+| 线程数（AT4b-2） | 容器探测（`probe/run.mjs`）对 compose 栈里的服务连续送 50 MiB、500 页的 PDF，950 万字符的表格，解压出 2 GiB 的 PDF，再连续 100 个文件；每 50 毫秒读一次容器 cgroup 的 `pids.current` | 峰值 11，`pids_limit` 64 不改 |
+| 大文件（AT4b-2） | 同上，`mem_limit: 1g`，子进程的堆上限 512 MiB | 50 MiB 的 PDF 1.6 秒读完；表格 1.2 秒；解压炸弹约 6 秒 `over_limit`；父进程没有被杀，容器没有重启；`docker stop` 在 0.1 秒内以 0 退出 |
+| socket 的卷（AT4b-2） | 同上，加隔离探测 | 目录属 root、组 10001、模式 2750；内核（组 10001）经只读挂载连得上；子进程（10002）列不出、写不进这个目录 |
+| 只有权限密码的 PDF（AT4b-1） | 单测里的样例（预先算好的 `/O`、`/U`） | 不传密码直接读出 |
 
-没有核实、留给实现时确认的：`pdfjs-dist` 对只有权限密码的 PDF 不传密码能直接打开（按它的文档与惯常行为推断）；50 MiB 的 PDF 在 512 MiB 堆里的表现；
-Docker 的 tmpfs 卷接受 `mode=2750` 且新建的 socket 继承目录的组；线程数的实测值；gVisor 下共享卷上的 Unix socket 需要的运行参数
-（本方案的服务不在 gVisor 里跑，这一条只关系到以后要不要把它放进去）。
+第一版留给实现时确认的几项（只有权限密码的 PDF、50 MiB 的 PDF 在 512 MiB 堆里、tmpfs 卷的 `mode=2750` 与 socket 的组、线程数）已在 AT4b
+核实，见上面标了任务的几行。仍没有核实的：gVisor 下共享卷上的 Unix socket 需要的运行参数（本方案的服务不在 gVisor 里跑，这一条只关系到以后
+要不要把它放进去）。

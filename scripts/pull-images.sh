@@ -63,7 +63,7 @@ set -eu
 PULL_ATTEMPT_TIMEOUT=${PULL_ATTEMPT_TIMEOUT:-7200}
 VERIFY_ATTEMPT_TIMEOUT=${VERIFY_ATTEMPT_TIMEOUT:-600}
 COSIGN_IMAGE=${COSIGN_IMAGE:-ghcr.io/sigstore/cosign/cosign:v3.1.3@sha256:9e5c2f2edc34351160407ca3416c61855bdf9403c3c5936e0f0be7fc261611b8}
-ALL_SERVICES="kernel agent-host worker-supervisor llm-proxy egress-proxy caddy worker-runtime gatekeeper-docker gatekeeper-ragflow gate-host collector-host-inventory"
+ALL_SERVICES="kernel agent-host worker-supervisor llm-proxy egress-proxy caddy worker-runtime gatekeeper-docker gatekeeper-ragflow gate-host collector-host-inventory attachment-parser"
 
 die() { echo "pull-images: $*" >&2; exit 1; }
 
