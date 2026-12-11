@@ -138,6 +138,24 @@ function toWire<G>(
   };
 }
 
+/** `get_llm_usage_daily`'s answer from the rows it read: each row placed in its group by `split`,
+ *  a scheduled task's group named from `triggerNames` (the names in force, read for the rows'
+ *  Triggers). Separate from the reads so the layout is tested without a database. */
+export function workspaceLlmUsageDaily(
+  window: { readonly from: string; readonly to: string },
+  rows: readonly DailyUsageRow[],
+  split: WorkspaceLlmUsageGroupBy | null,
+  triggerNames: ReadonlyMap<string, { readonly name: string }>,
+): WorkspaceLlmUsageDailyWire {
+  const assembled = assembleDailyUsage(
+    window,
+    rows.map((row) => workspaceCell(row, split, triggerNames)),
+    undefined,
+    split === 'trigger' ? NO_TRIGGER_KEY : undefined,
+  );
+  return { ...toWire(window, assembled), groupBy: split } as WorkspaceLlmUsageDailyWire;
+}
+
 export const getLlmUsageDailyHandler: CapabilityHandler = async (client, workspaceId, params) => {
   const { days, groupBy } = params as { days?: number; groupBy?: WorkspaceLlmUsageGroupBy };
   const split = groupBy ?? null;
@@ -151,17 +169,7 @@ export const getLlmUsageDailyHandler: CapabilityHandler = async (client, workspa
           rows.flatMap((row) => (row.triggerId === null ? [] : [row.triggerId])),
         )
       : new Map<string, { readonly name: string }>();
-  const assembled = assembleDailyUsage(
-    window,
-    rows.map((row) => workspaceCell(row, split, triggerNames)),
-    undefined,
-    split === 'trigger' ? NO_TRIGGER_KEY : undefined,
-  );
-  const result: WorkspaceLlmUsageDailyWire = {
-    ...toWire(window, assembled),
-    groupBy: split,
-  } as WorkspaceLlmUsageDailyWire;
-  return { result };
+  return { result: workspaceLlmUsageDaily(window, rows, split, triggerNames) };
 };
 
 export const platformLlmUsageDailyHandler: CapabilityHandler = async (

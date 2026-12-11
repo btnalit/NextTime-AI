@@ -6,13 +6,16 @@ import type { Pool, PoolClient } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import type { GatekeeperClient } from '../../adapters/gatekeeper-client/index.js';
 import type {
   TaskSpawnInput,
   TaskSpawnOutcome,
   TaskSupervisorClientPort,
   TaskSupervisorStatus,
 } from '../../adapters/supervisor-client/index.js';
+import { ApprovalDrainer } from '../../governance/approval/index.js';
 import {
+  type CapabilityScope,
   entryScope,
   generateEphemeralHandleKeyPair,
   issueHandle,
@@ -34,9 +37,11 @@ import { AgentHostRuntime } from '../host-bridge/index.js';
 import { completeTaskWithResult } from '../task/lifecycle.js';
 import { configureTaskRuntime, resetTaskRuntimeForTests } from '../task/runtime.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
+import { createAdminWithTransaction, createGatekeeperActionExecutor } from './action-executor.js';
 import type { CapabilityHandler } from './capability-handler.js';
 import { UNCHECKED_ERROR_MESSAGE, dispatchCapability } from './dispatch.js';
 import { CAPABILITY_HANDLERS } from './handlers.js';
+import { setRequestActionDeps } from './request-action-handler.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 
 /**
@@ -111,6 +116,21 @@ function operation(name: string): Operation {
   };
 }
 
+/** An Operation a person approves: `request_action` leaves it pending and the gate previews it. */
+const DRAIN_OP: Operation = {
+  name: 'hosts.drain',
+  description: 'drains a host',
+  binding: { kind: 'http', method: 'POST', path: '/drain' },
+  params_schema: { type: 'object', properties: { host: { type: 'string' } } },
+  mode: 'execute',
+  blast_radius: 'medium',
+  reversibility: false,
+  auto_approvable: false,
+  await_decision: false,
+  reads: [],
+  writes: [],
+};
+
 describe.runIf(DATABASE_URL !== undefined)(
   'evaluation seal (S10 E3-1c, integration, real Postgres)',
   () => {
@@ -143,20 +163,21 @@ describe.runIf(DATABASE_URL !== undefined)(
       };
     }
 
-    /** The owner's entry agent, on a real session and Handle. */
-    async function ownerAgent(): Promise<ResolvedCaller> {
+    /** The owner's entry agent, on a real session and Handle — or, given a scope, a Worker acting
+     *  for the owner on a session of its own. */
+    async function ownerAgent(scope?: CapabilityScope): Promise<ResolvedCaller> {
       const sessionId = await asApp(async (client) => {
         const result = await client.query<{ id: string }>(
           `insert into sessions (workspace_id, principal_id, kind, on_behalf_of, status)
-           values ($1, $2, 'entry', $2, 'active') returning id`,
-          [workspaceId, ownerId],
+           values ($1, $2, $3, $2, 'active') returning id`,
+          [workspaceId, ownerId, scope === undefined ? 'entry' : 'worker_run'],
         );
         return result.rows[0]?.id as string;
       });
       const issued = await asApp((client) =>
         issueHandle(client, {
           sessionId,
-          scope: entryScope(),
+          scope: scope ?? entryScope(),
           ttlSeconds: 600,
           privateKey,
           basis: { kind: 'role', role: 'owner', credential: null },
@@ -231,17 +252,26 @@ describe.runIf(DATABASE_URL !== undefined)(
     let logged: string[];
     beforeEach(async () => {
       // These tests are about each refusal; the pause their count opens (S10 E3-2c) has its own
-      // tests (eval-seal-holds.integration.test.ts), so each test here starts with none.
+      // tests (eval-seal-holds.integration.test.ts), so each test here starts with none — and
+      // with nothing counted towards one: a pause counts from the Principal's last release, so one
+      // opened and released here marks where the count starts again, and no test's refusals carry
+      // into the next test's.
       if (pool !== undefined && workspaceId !== undefined) {
-        await asApp((client) =>
-          client.query(
+        await asApp(async (client) => {
+          await client.query(
+            `insert into eval_seal_holds (workspace_id, principal_id, hits, places)
+             values ($1, $2, 1, '{}')
+             on conflict (workspace_id, principal_id) where status = 'active' do nothing`,
+            [workspaceId, ownerId],
+          );
+          await client.query(
             `update eval_seal_holds
                 set status = 'released', released_at = now(), released_by = $2,
                     release_reason = 'released between seal tests'
               where workspace_id = $1 and status = 'active'`,
             [workspaceId, ownerId],
-          ),
-        );
+          );
+        });
       }
       logged = [];
       for (const method of ['log', 'info', 'warn', 'error', 'debug'] as const) {
@@ -309,15 +339,16 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         await importManifest(client, workspaceId, {
           gatekeeperId: registered.gatekeeperId,
-          operations: [operation('hosts.list')],
+          operations: [operation('hosts.list'), DRAIN_OP],
           proposedBy: { id: ownerId, kind: 'human' },
           activityId: activity.id,
         });
-        await publishOperation(client, workspaceId, {
-          gatekeeperId: registered.gatekeeperId,
-          name: 'hosts.list',
-          actor: { principalId: ownerId, role: 'owner' },
-        });
+        for (const name of ['hosts.list', DRAIN_OP.name])
+          await publishOperation(client, workspaceId, {
+            gatekeeperId: registered.gatekeeperId,
+            name,
+            actor: { principalId: ownerId, role: 'owner' },
+          });
         return registered.gatekeeperId;
       });
 
@@ -618,6 +649,81 @@ describe.runIf(DATABASE_URL !== undefined)(
         ),
       );
       expect(task.rows[0]?.status).toBe('completed');
+    });
+
+    it("the gate's preview of a request quoting a holdout run is withheld from the agent, though the request stands for a person (legacy 1074 site 7)", async () => {
+      // The gate previews the request after the request committed (dispatch's `afterCommit`), so
+      // the request waits for a person whatever the preview says; only the agent's answer, which
+      // carries the preview, is withheld.
+      const asked: string[] = [];
+      const unused = async (): Promise<never> => {
+        throw new Error('not used by this test');
+      };
+      const previewing: GatekeeperClient = {
+        describeOperations: unused,
+        observe: unused,
+        simulate: async (_target, input) => {
+          asked.push(input.operation);
+          return { description: `would drain it — ${DISGUISED_RUN}` };
+        },
+        apply: unused,
+        lookupApply: unused,
+        revert: unused,
+        health: unused,
+        storeConnectedAccount: unused,
+        deleteConnectedAccount: unused,
+      };
+      const adminWithTransaction = createAdminWithTransaction(pool);
+      setRequestActionDeps({
+        gatekeeperClient: previewing,
+        drainer: new ApprovalDrainer({
+          executor: createGatekeeperActionExecutor({
+            gatekeeperClient: previewing,
+            withTransaction: adminWithTransaction,
+          }),
+          withTransaction: adminWithTransaction,
+        }),
+      });
+      const host = `web-${randomUUID().slice(0, 8)}`;
+      const before = (await sealRows()).length;
+
+      const agent = await ownerAgent({
+        capabilities: ['request_action'],
+        resources: { gatekeeper: [gate] },
+      });
+      const err = await refusal(
+        call(agent, 'request_action', {
+          gatekeeperId: gate,
+          operation: DRAIN_OP.name,
+          params: { host },
+        }),
+      );
+      expect(asked).toEqual([DRAIN_OP.name]);
+      expect(err.where).toBe('capability_result');
+      expect(err.rolledBack).toBe(false);
+      expectNothingOf(err.message);
+      expectNothingOf(JSON.stringify(err));
+
+      const rows = (await sealRows()).slice(before);
+      expect(rows.map((row) => row.payload)).toEqual([
+        {
+          channel: 'handle',
+          onBehalfOf: ownerId,
+          where: 'capability_result',
+          capability: 'request_action',
+          rolledBack: false,
+          outcome: 'withheld',
+        },
+      ]);
+      for (const row of rows) expectNothingOf(row.whole);
+      const requests = await asApp((client) =>
+        client.query<{ status: string }>(
+          `select status from action_requests
+            where workspace_id = $1 and gatekeeper_id = $2 and params ->> 'host' = $3`,
+          [workspaceId, gate, host],
+        ),
+      );
+      expect(requests.rows.map((row) => row.status)).toEqual(['pending_approval']);
     });
 
     it("the error an agent's call fails with is withheld when it carries a holdout run, in the call and after commit", async () => {

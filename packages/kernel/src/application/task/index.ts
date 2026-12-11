@@ -22,6 +22,8 @@ export {
   type InvokeWorkerTaskOptions,
   invokeWorker,
   invokeWorkerCreate,
+  type PreparedWorkerInvocation,
+  prepareWorkerInvocation,
   readTask,
   resolveWaitTimeoutMs,
   waitForOutcome,
@@ -168,6 +170,8 @@ export {
   stopTerminatedWorkerRunContainers,
   taskForWorkerRun,
   taskVisibleTo,
+  cancelTaskRow,
+  reapLiveWorkerRunsWith,
   terminateTask,
   terminateTaskWith,
 } from './service.js';

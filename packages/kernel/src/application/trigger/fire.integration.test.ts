@@ -1697,6 +1697,52 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
         if (!worked) throw new Error(`goal ${run.goal_run_id} has no Worker holding a Handle`);
         started.push(worked.task_id);
+        // A Task of the goal that is no step attempt — a child the step attempt's Worker invoked —
+        // runs its own Worker under a session of its own: its calls are the scheduled task's too.
+        const child = await admin(async (client) => {
+          const task = await client.query<{ id: string }>(
+            `insert into tasks (workspace_id, status, on_behalf_of, worker_definition_id,
+               worker_definition_version, goal_run_id, step_run_id, plan_revision)
+             select workspace_id, 'running', on_behalf_of, worker_definition_id,
+                    worker_definition_version, goal_run_id, step_run_id, plan_revision
+               from tasks where workspace_id = $1 and id = $2
+             returning id`,
+            [workspaceId, worked.task_id],
+          );
+          const taskId = task.rows[0]?.id as string;
+          const session = await client.query<{ id: string }>(
+            `insert into sessions (workspace_id, principal_id, kind, on_behalf_of, status)
+             select workspace_id, principal_id, kind, on_behalf_of, 'active'
+               from sessions where workspace_id = $1 and id = $2
+             returning id`,
+            [workspaceId, worked.session_id],
+          );
+          const sessionId = session.rows[0]?.id as string;
+          await client.query(
+            `insert into worker_runs (workspace_id, status, task_id, parent_worker_run_id, session_id)
+             select workspace_id, 'running', $3, id, $4
+               from worker_runs where workspace_id = $1 and session_id = $2`,
+            [workspaceId, worked.session_id, taskId, sessionId],
+          );
+          const parent = await client.query<{ scope: Parameters<typeof issueHandle>[1]['scope'] }>(
+            'select scope from capability_handles where workspace_id = $1 and jti = $2',
+            [workspaceId, worked.jti],
+          );
+          const issued = await issueHandle(client, {
+            sessionId,
+            scope: parent.rows[0]?.scope ?? entryScope(),
+            ttlSeconds: 3600,
+            privateKey,
+            basis: { kind: 'role', role: 'builder', credential: null },
+          });
+          return { task_id: taskId, session_id: sessionId, jti: issued.jti };
+        });
+        started.push(child.task_id);
+        const [childTask] = await rows<{ step_attempt: number | null; goal_run_id: string }>(
+          'select step_attempt, goal_run_id from tasks where workspace_id = $1 and id = $2',
+          [workspaceId, child.task_id],
+        );
+        expect(childTask).toEqual({ step_attempt: null, goal_run_id: run.goal_run_id });
         // A call no Trigger made: the owner's own conversation.
         const outside = await admin(async (client) => {
           const session = await client.query<{ id: string }>(
@@ -1729,6 +1775,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           );
         await meter(worked, 1, 0.25);
         await meter(worked, 2, 0.125);
+        await meter(child, 4, 0.0625);
         await meter(outside, 3, 1);
 
         const daily = async () =>
@@ -1740,8 +1787,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         const mine = out.groups.find(
           (group) => group.kind === 'trigger' && group.triggerId === made.id,
         );
-        expect(mine).toMatchObject({ kind: 'trigger', name: made.name, calls: 2, refusedCalls: 0 });
-        expect(mine?.costUsd).toBeCloseTo(0.375, 9);
+        expect(mine).toMatchObject({ kind: 'trigger', name: made.name, calls: 3, refusedCalls: 0 });
+        expect(mine?.costUsd).toBeCloseTo(0.4375, 9);
         const rest = out.groups.filter((group) => group.kind === 'no_trigger');
         expect(rest).toHaveLength(1);
         expect(rest[0]?.calls).toBeGreaterThanOrEqual(1);
@@ -1761,7 +1808,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         const renamed = (await daily()).groups.find(
           (group) => group.kind === 'trigger' && group.triggerId === made.id,
         );
-        expect(renamed).toMatchObject({ name: 'tr4c renamed', calls: 2 });
+        expect(renamed).toMatchObject({ name: 'tr4c renamed', calls: 3 });
       });
 
       it('the request a goal step made names that goal and step on every read — the statement as every read shows it, its first line, cut; a request no step made names none (legacy 1052, TR4b)', async () => {

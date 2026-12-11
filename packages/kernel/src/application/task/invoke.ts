@@ -80,12 +80,13 @@ import {
  * — that outer transaction (and the pool connection under it) stayed open, idle, for the entire
  * wait regardless of what `invokeWorkerCreate` committed underneath it. Under load this can
  * exhaust the pool and block unrelated callers (e.g. a Worker's own `report_task_result`).
- * `invokeWorkerHandler` now calls `invokeWorkerCreate` (fast, no network wait) for its phase-1
- * result and defers any `wait:true` polling (`waitForOutcome`, exported below) to `afterCommit` —
- * run only *after* the phase-1 transaction has committed, holding no transaction of its own across
- * the wait. `invokeWorker` (also below) remains a thin single-call convenience wrapper — create,
- * then optionally wait — used directly by every existing test and any caller that already manages
- * its own transaction lifetime.
+ * `invokeWorkerHandler` now calls `prepareWorkerInvocation` (no wait on another process) for its
+ * phase-1 result and defers the WorkerRun's spawn (legacy 1074, site 11: worker-supervisor, up to
+ * 30 s) and any `wait:true` polling (`waitForOutcome`, exported below) to `afterCommit` — run only
+ * *after* the phase-1 transaction has committed, holding no transaction of its own across either.
+ * `invokeWorkerCreate` (prepare, then start) and `invokeWorker` (also below) remain thin
+ * single-call convenience wrappers — create, then optionally wait — used directly by every existing
+ * test and any caller that already manages its own transaction lifetime.
  *
  * **Quota checks (I18) run before anything is created**, in the same transaction as the
  * Task/WorkerRun/Handle creation itself — a violation rolls the whole thing back, so a rejected
@@ -530,12 +531,9 @@ async function insertQueuedTaskWithQuotaCheck(
  * checks, mints the child Handle, and spawns the WorkerRun — never waits for the Task to reach a
  * terminal (or `waiting_approval`) status. Split out from `invokeWorker` below (P1-4 fix, review
  * job 652a4abc: "dispatch keeps the withWorkspace txn/pool connection open through the wait (≤90s)
- * → pool exhaustion blocks report_task_result") so `application/gateway/handlers.ts`'s
- * `invokeWorkerHandler` can run *this* inside `dispatch.ts`'s phase-1 transaction (fast — no
- * network wait) and defer any `wait:true` polling to `afterCommit`, the same two-phase shape
- * `request_action` already established — never holding the capability call's own transaction open
- * across the wait. `invokeWorker` below (still the direct entry point every existing caller/test
- * uses) is now a thin wrapper: create, then optionally wait.
+ * → pool exhaustion blocks report_task_result"). It is {@link prepareWorkerInvocation} and then
+ * the prepared start, for a caller that holds no transaction open across it; `invoke_worker`'s
+ * capability handler calls the two halves itself, on either side of its transaction's commit.
  */
 export async function invokeWorkerCreate(
   workspaceId: string,
@@ -544,6 +542,38 @@ export async function invokeWorkerCreate(
   deps: TaskRuntimeDeps,
   options: InvokeWorkerTaskOptions = {},
 ): Promise<InvokeWorkerResult> {
+  const prepared = await prepareWorkerInvocation(workspaceId, caller, input, deps, options);
+  return prepared.start();
+}
+
+/** An `invoke_worker` call whose Task exists — created queued, or an earlier identical call's —
+ *  and whose WorkerRun is started (or, for a replay, read back) by `start`. */
+export interface PreparedWorkerInvocation {
+  readonly taskId: string;
+  /** Spawns the WorkerRun through worker-supervisor and moves the Task to `running`; a replay
+   *  reads the earlier call's WorkerRun instead. Waits on worker-supervisor (spawn up to 30 s, and
+   *  the reap's terminate when the spawn fails), so it is called with no transaction open (legacy
+   *  1074, docs/kernel-transactions.md §1). */
+  readonly start: () => Promise<InvokeWorkerResult>;
+}
+
+/**
+ * `invoke_worker`'s first half: everything before the WorkerRun's spawn — the WorkerDefinition,
+ * the caller's authority, the I18 quota checks and the queued Task's INSERT, each in its own short
+ * transaction (this module's doc comment). Nothing here waits on another process.
+ *
+ * Legacy 1074 (site 11): `invoke_worker`'s handler runs this inside the dispatch transaction and
+ * `start` in `afterCommit`, so the spawn never waits on worker-supervisor while that transaction is
+ * open. A kernel that stops between the two leaves the Task `queued` with no WorkerRun; the reaper's
+ * `spawn_lost` sweep fails it, as for a crash between the INSERT and the spawn before.
+ */
+export async function prepareWorkerInvocation(
+  workspaceId: string,
+  caller: InvokeWorkerCallerCtx,
+  input: InvokeWorkerInput,
+  deps: TaskRuntimeDeps,
+  options: InvokeWorkerTaskOptions = {},
+): Promise<PreparedWorkerInvocation> {
   const definition = await withWorkspace(
     deps.pool,
     { workspaceId, principalId: caller.principalId },
@@ -675,7 +705,11 @@ export async function invokeWorkerCreate(
   // second Worker.
   const inserted = await insertQueuedTaskWithQuotaCheck(workspaceId, caller, input, options, deps);
   if (inserted.kind === 'replay') {
-    return replayExistingTask(deps, workspaceId, caller.principalId, inserted.task.id);
+    const replayed = inserted.task.id;
+    return {
+      taskId: replayed,
+      start: () => replayExistingTask(deps, workspaceId, caller.principalId, replayed),
+    };
   }
   const { newDepth, parentWorkerRun, task } = inserted;
 
@@ -683,73 +717,76 @@ export async function invokeWorkerCreate(
     ? { jti: caller.claims.jti, exp: caller.claims.exp }
     : undefined;
 
-  let workerRun: WorkerRunRow;
-  try {
-    workerRun = await spawnWorkerRun(deps, workspaceId, {
-      task,
-      parentWorkerRunId: parentWorkerRun?.id ?? null,
-      depth: newDepth,
-      attempt: 1,
-      onBehalfOf: caller.principalId,
-      parentAuthority,
-      parentClaimsForLineage,
-      issuanceBasis,
-      declaredCapabilities,
-      declaredGates,
-      requestedGates: resolvedRequestedGates,
-      // S3.13: falls back to the requesting principal's own effective.model only when the
-      // WorkerDefinition declares none — never overrides an explicit WorkerDefinition.model.
-      model: content.model ?? effectiveModel ?? undefined,
-      definitionName,
-      skillsInline: resolvedSkills.skillsInline,
-      loadedSkills: resolvedSkills.loadedSkills,
-      egressDeny: content.egressDeny,
-      systemPrompt,
-      image,
-    });
-  } catch (err) {
-    // R-09: fail the Task *and* reap its WorkerRun — `lifecycle.ts`'s `failTaskAndReapWorkerRuns`,
-    // the same path the `spawn_lost` sweep takes: the run's Handle tree is revoked, and the
-    // container a supervisor that answered too late (client timeout) may still have started is
-    // best-effort stopped. The Task write stays status-guarded (leftover 67, `failTaskRow`): the
-    // Task this function just inserted is `queued` here, but a concurrent `cancelTask` may have
-    // moved it on — that status is left as is, with no `task.fail` audit row.
-    await failTaskAndReapWorkerRuns(
-      deps,
-      workspaceId,
-      caller.principalId,
-      task.id,
-      failedStartReason(err, 'spawn_failed'),
-    );
-    throw err;
-  }
-
-  await withWorkspace(
-    deps.pool,
-    { workspaceId, principalId: caller.principalId },
-    async (client) => {
-      // Status-guarded UPDATE + rowCount (leftover 67): guard on `queued` — the only status this
-      // freshly created Task can legitimately be in here — rather than an unconditional overwrite.
-      // If a concurrent `cancelTask` already moved it off `queued` while `spawnWorkerRun` was in
-      // flight, skip the transition + audit; the WorkerRun that was just spawned becomes an orphan
-      // under the now-cancelled Task until `runTaskReaper`'s duration-limit scan reaps it — the
-      // same bounded, self-healing cleanup every other duration-limited WorkerRun already relies on
-      // (see `reaper.ts`'s own doc comment), not a new failure mode this guard introduces.
-      const updateResult = await client.query(
-        "update tasks set status = 'running' where workspace_id = $1 and id = $2 and status = 'queued'",
-        [workspaceId, task.id],
-      );
-      if ((updateResult.rowCount ?? 0) === 0) return;
-      await recordTaskTransition(client, workspaceId, {
-        actorPrincipalId: caller.principalId,
-        action: 'task.start',
-        taskId: task.id,
-        resultingStatus: 'running',
+  const start = async (): Promise<InvokeWorkerResult> => {
+    let workerRun: WorkerRunRow;
+    try {
+      workerRun = await spawnWorkerRun(deps, workspaceId, {
+        task,
+        parentWorkerRunId: parentWorkerRun?.id ?? null,
+        depth: newDepth,
+        attempt: 1,
+        onBehalfOf: caller.principalId,
+        parentAuthority,
+        parentClaimsForLineage,
+        issuanceBasis,
+        declaredCapabilities,
+        declaredGates,
+        requestedGates: resolvedRequestedGates,
+        // S3.13: falls back to the requesting principal's own effective.model only when the
+        // WorkerDefinition declares none — never overrides an explicit WorkerDefinition.model.
+        model: content.model ?? effectiveModel ?? undefined,
+        definitionName,
+        skillsInline: resolvedSkills.skillsInline,
+        loadedSkills: resolvedSkills.loadedSkills,
+        egressDeny: content.egressDeny,
+        systemPrompt,
+        image,
       });
-    },
-  );
+    } catch (err) {
+      // R-09: fail the Task *and* reap its WorkerRun — `lifecycle.ts`'s `failTaskAndReapWorkerRuns`,
+      // the same path the `spawn_lost` sweep takes: the run's Handle tree is revoked, and the
+      // container a supervisor that answered too late (client timeout) may still have started is
+      // best-effort stopped. The Task write stays status-guarded (leftover 67, `failTaskRow`): the
+      // Task this function just inserted is `queued` here, but a concurrent `cancelTask` may have
+      // moved it on — that status is left as is, with no `task.fail` audit row.
+      await failTaskAndReapWorkerRuns(
+        deps,
+        workspaceId,
+        caller.principalId,
+        task.id,
+        failedStartReason(err, 'spawn_failed'),
+      );
+      throw err;
+    }
 
-  return { taskId: task.id, workerRunId: workerRun.id, status: 'running' };
+    await withWorkspace(
+      deps.pool,
+      { workspaceId, principalId: caller.principalId },
+      async (client) => {
+        // Status-guarded UPDATE + rowCount (leftover 67): guard on `queued` — the only status this
+        // freshly created Task can legitimately be in here — rather than an unconditional overwrite.
+        // If a concurrent `cancelTask` already moved it off `queued` while `spawnWorkerRun` was in
+        // flight, skip the transition + audit; the WorkerRun that was just spawned becomes an orphan
+        // under the now-cancelled Task until `runTaskReaper`'s duration-limit scan reaps it — the
+        // same bounded, self-healing cleanup every other duration-limited WorkerRun already relies on
+        // (see `reaper.ts`'s own doc comment), not a new failure mode this guard introduces.
+        const updateResult = await client.query(
+          "update tasks set status = 'running' where workspace_id = $1 and id = $2 and status = 'queued'",
+          [workspaceId, task.id],
+        );
+        if ((updateResult.rowCount ?? 0) === 0) return;
+        await recordTaskTransition(client, workspaceId, {
+          actorPrincipalId: caller.principalId,
+          action: 'task.start',
+          taskId: task.id,
+          resultingStatus: 'running',
+        });
+      },
+    );
+
+    return { taskId: task.id, workerRunId: workerRun.id, status: 'running' };
+  };
+  return { taskId: task.id, start };
 }
 
 /**
