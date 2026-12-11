@@ -125,8 +125,7 @@ import { writeObservedFacts } from './observed-facts.js';
  *
  * The fix: phase 1 (this handler function, still inside dispatch.ts's transaction) only ever
  * *resolves* the ActionRequest — creates it via `requestAction` (I6/I11: this call already writes
- * its own row + audit + outbox atomically), throws for `denied`, calls the gate's cheap read-only
- * `simulate` for the `pending_approval && !awaitDecision` row, and otherwise returns
+ * its own row + audit + outbox atomically), throws for `denied`, and otherwise returns
  * `{id, status, ...}` (§2 identity — `toWireActionRequest`) plus an `afterCommit` continuation. Phase 2 (`afterCommit`, run by
  * dispatch.ts only once the phase-1 transaction has committed) does everything that either waits
  * for another connection's write to become visible or performs a real external effect — and it
@@ -154,9 +153,11 @@ import { writeObservedFacts } from './observed-facts.js';
  *     them back along with dispatch.ts's own transaction.
  *   - `mode: 'execute'`, resolves `auto_approved`   → R returns `{id, status, ...}` +
  *     `afterCommit`; A: `tryExecuteInline` (see below) runs immediately.
- *   - `mode: 'execute'`, resolves `pending_approval`, `awaitDecision: false` → R: calls the gate's
- *     `simulate` (read-only, no `afterCommit` needed) and returns
- *     `{...toWireActionRequest(actionRequest), status:'pending_approval', simulate}`.
+ *   - `mode: 'execute'`, resolves `pending_approval`, `awaitDecision: false` → R returns
+ *     `{id, status, ...}` + `afterCommit`; A: `simulateForApprovalCard` asks the gate's read-only
+ *     `simulate` and returns `{...toWireActionRequest(actionRequest), status:'pending_approval',
+ *     simulate}` (legacy 1074: never inside the request's transaction, which holds locks a
+ *     suspension, an address change or a revocation waits on).
  *   - `mode: 'execute'`, resolves `pending_approval`, `awaitDecision: true` → R returns
  *     `{id, status, ...}` + `afterCommit`; A: `pollAndExecute` polls (short transactions)
  *     until the row leaves `pending_approval`/`approved` decisively or `awaitDecisionTimeoutMs`
@@ -828,8 +829,8 @@ async function pollAndExecute(
 
 // -------------------------------------------------------------------------------------------
 // phase-1 orchestration (declared execute Operation, or the I17 unclassified fallback) — creates
-// the ActionRequest, resolves the immediately-knowable outcomes (denied, simulate), and defers
-// everything else to `afterCommit`.
+// the ActionRequest, resolves the immediately-knowable outcome (denied), and defers everything
+// else — the approval card's simulation included — to `afterCommit`.
 // -------------------------------------------------------------------------------------------
 
 interface RunGovernedRequestArgs {
@@ -867,7 +868,7 @@ interface RunGovernedRequestArgs {
   /** Legacy K: the digest of the definition this request is made against — the published
    *  Operation's, or for an unpublished one (I17) its current draft's; `undefined` when the
    *  workspace holds no definition of it at all. Stored on the ActionRequest
-   *  (`operation_digest`) for the executor, and sent with the simulate call below. */
+   *  (`operation_digest`) for the executor; the simulation sends the row's copy. */
   readonly operationDigest: string | undefined;
   /** S11 GO12: the one instance the call acts on, from the published Operation's declaration and
    *  the call's params (`actionTargetOf`); `null` — the whole Gatekeeper — for an unpublished
@@ -927,6 +928,111 @@ async function recordGateExecuteObservationSafely(
         `${err instanceof Error ? err.message : String(err)}`,
     );
   }
+}
+
+/** What a request is: enough to ask its gate to simulate it ({@link simulateForApprovalCard}). */
+export interface ApprovalCardRequest {
+  readonly gatekeeperId: string;
+  readonly operationName: string;
+  readonly operationParams: Record<string, unknown>;
+  readonly onBehalfOf: string;
+}
+
+/**
+ * The approval card's simulation of a `pending_approval` request its caller does not wait on —
+ * phase 2. Legacy 1074 (site 7): until then it ran inside the request's transaction, which held the
+ * gate's self_connection share lock and, for a Handle caller, the authority, StepRun, session and
+ * Handle share locks, so a suspension, an address change, a revocation or a goal cancel waited on
+ * the gate's answer.
+ *
+ * Decoration on the card, not a precondition of the request: the request has committed and stands
+ * whatever this returns. A gate that cannot simulate (S2.12 host run) gets `{unavailable, reason}`
+ * on the card instead, and so does a gate the executor would not send this request to now — what
+ * it reads before `apply` (action-executor.ts) is read here too, in a short transaction of its own
+ * that commits before the gate is asked: the Gatekeeper is gone, it moved from the address the
+ * request was made for (legacy 701, I-A3), or the platform disabled the Operation or suspended the
+ * connection since. Re-running this on a replay is harmless: read-only, and only decoration.
+ *
+ * The gate renders the params into a URL, a command or a request body; a secret param's value would
+ * be repeated there as plain text, where no key rule can find it — hidden as a literal (legacy
+ * 185), as the call's own audit copy hides it, in the answer and in a failure's reason alike.
+ * Exported for its test.
+ */
+export async function simulateForApprovalCard(
+  pool: PoolLike,
+  workspaceId: string,
+  request: ApprovalCardRequest,
+  actionRequest: Pick<ActionRequestRow, 'operationDigest' | 'gateEndpointKey'>,
+): Promise<unknown> {
+  let simulate: unknown;
+  try {
+    simulate = await askGateToSimulate(pool, workspaceId, request, actionRequest);
+  } catch (err) {
+    simulate = unavailableSimulation(err instanceof Error ? err.message : String(err));
+  }
+  return scrubSecretLiteralsIn(
+    simulate,
+    secretFieldLiterals(request.operationParams, namesASecretField),
+  ).value;
+}
+
+function unavailableSimulation(reason: string): { unavailable: true; reason: string } {
+  return { unavailable: true, reason };
+}
+
+async function askGateToSimulate(
+  pool: PoolLike,
+  workspaceId: string,
+  request: ApprovalCardRequest,
+  actionRequest: Pick<ActionRequestRow, 'operationDigest' | 'gateEndpointKey'>,
+): Promise<unknown> {
+  // Legacy K: simulated against the definition the request was made against — the row's own
+  // digest, also on a replay. A row with none (I17 with no draft, or a row from before digests
+  // were recorded) has nothing to simulate against.
+  const operationDigest = actionRequest.operationDigest;
+  if (operationDigest === null || operationDigest === NO_OPERATION_DEFINITION) {
+    return unavailableSimulation(
+      `this request names no definition of ${quotedName(request.operationName)} (it is not published and has no draft) — nothing to simulate against`,
+    );
+  }
+  const { gate, disabled } = await createAdminWithTransaction(pool)(
+    workspaceId,
+    request.onBehalfOf,
+    async (client) => {
+      const record = await getGatekeeper(client, workspaceId, request.gatekeeperId);
+      if (!record) return { gate: null, disabled: false };
+      const policy = await readGatekeeperPlatformPolicy(client, workspaceId, record.gatekeeperId);
+      return {
+        // R-01 / D-01: which credential this gate gets (gate-target.ts).
+        gate: await resolveGateTarget(client, workspaceId, record),
+        disabled: operationPlatformStatus(policy, request.operationName).disabled,
+      };
+    },
+  );
+  if (!gate) {
+    return unavailableSimulation(
+      `gatekeeper "${request.gatekeeperId}" is not registered — nothing was simulated`,
+    );
+  }
+  if (
+    actionRequest.gateEndpointKey !== null &&
+    actionRequest.gateEndpointKey !== gate.endpointKey
+  ) {
+    return unavailableSimulation(
+      `gate_address_changed: gatekeeper "${request.gatekeeperId}" moved to another address after this request was made — the request runs only where it was made for, so the gate was not asked to simulate it`,
+    );
+  }
+  if (disabled) {
+    return unavailableSimulation(
+      `operation_disabled: ${quotedName(request.operationName)} was disabled by the platform after this request was made — the gate was not asked to simulate it`,
+    );
+  }
+  return requireDeps().gatekeeperClient.simulate(gate, {
+    operation: request.operationName,
+    params: request.operationParams,
+    onBehalfOf: request.onBehalfOf,
+    operationDigest,
+  });
 }
 
 /** The phase-1 `{result, resourceType, resourceId}` shape every branch of `runGovernedRequest`'s
@@ -1161,53 +1267,26 @@ async function runGovernedRequest(
 
     case 'pending_approval':
       if (!args.awaitDecision) {
-        // The simulation is decoration on the approval card, not a precondition of the request: a
-        // gate that cannot simulate (S2.12 host run — the ssh gate's simulate call failed and the
-        // whole request rolled back, so the Worker's action never reached a human) must still
-        // produce a pending ActionRequest. The failure is reported on the card instead. Re-running
-        // this on a replay is harmless — read-only, and its result is decoration only.
-        let simulate: unknown;
-        try {
-          // Legacy K: simulated against the definition the request was made against — the row's
-          // own digest, also on a replay. A row with none (I17 with no draft, or a row from before
-          // digests were recorded) has nothing to simulate against.
-          const operationDigest = actionRequest.operationDigest;
-          if (operationDigest === null || operationDigest === NO_OPERATION_DEFINITION) {
-            simulate = {
-              unavailable: true,
-              reason: `this request names no definition of ${quotedName(args.operationName)} (it is not published and has no draft) — nothing to simulate against`,
-            };
-          } else {
-            const gate = await resolveGateTarget(client, workspaceId, args.gatekeeper);
-            simulate = await externalCallInTransaction(
-              'A',
-              "the gate's simulate (15 s) for the approval card, while the transaction holds the gate's self_connection share lock and, for a Handle caller, the authority, StepRun, session and Handle share locks; it moves into afterCommit (docs/kernel-transactions.md §3, site 7)",
-              () =>
-                requireDeps().gatekeeperClient.simulate(gate, {
-                  operation: args.operationName,
-                  params: args.operationParams,
-                  onBehalfOf: args.onBehalfOf,
-                  operationDigest,
-                }),
-            );
-          }
-        } catch (err) {
-          simulate = {
-            unavailable: true,
-            reason: err instanceof Error ? err.message : String(err),
-          };
-        }
-        // The gate renders the params into a URL, a command or a request body; a secret param's
-        // value would be repeated there as plain text, where no key rule can find it — hidden as a
-        // literal (legacy 185), as the call's own audit copy hides it.
-        simulate = scrubSecretLiteralsIn(
-          simulate,
-          secretFieldLiterals(args.operationParams, namesASecretField),
-        ).value;
+        // Legacy 1074 (site 7): the approval card's simulation is asked for once the request has
+        // committed — not while this transaction holds the gate's self_connection lock and, for a
+        // Handle caller, the authority, StepRun, session and Handle locks
+        // (docs/kernel-transactions.md §3).
         return {
-          result: { ...toWireActionRequest(actionRequest), simulate },
-          resourceType: 'action_request',
-          resourceId: actionRequest.id,
+          ...phase1Result(actionRequest),
+          afterCommit: async (pool: PoolLike) => ({
+            ...toWireActionRequest(actionRequest),
+            simulate: await simulateForApprovalCard(
+              pool,
+              workspaceId,
+              {
+                gatekeeperId: args.gatekeeper.gatekeeperId,
+                operationName: args.operationName,
+                operationParams: args.operationParams,
+                onBehalfOf: args.onBehalfOf,
+              },
+              actionRequest,
+            ),
+          }),
         };
       }
 

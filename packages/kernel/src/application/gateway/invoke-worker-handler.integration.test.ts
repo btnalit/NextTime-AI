@@ -101,6 +101,65 @@ class NeverFinishingSupervisorClient implements TaskSupervisorClientPort {
   }
 }
 
+/**
+ * Legacy 1074 (sites 11 and 12, docs/kernel-transactions.md §3): `invoke_worker`'s spawn and
+ * `cancel_task`'s terminate wait on worker-supervisor only after the call's own transaction has
+ * committed. Each supervisor call checks, on a separate connection, whether the call's audit row —
+ * written in that transaction — is already visible: it is only once the transaction committed.
+ */
+class CommitCheckingSupervisorClient implements TaskSupervisorClientPort {
+  readonly seenAtSpawn: boolean[] = [];
+  readonly seenAtTerminate: boolean[] = [];
+  spawnError: Error | undefined;
+  private readonly pool: Pool;
+  private readonly workspaceId: string;
+  private readonly actorPrincipalId: string;
+
+  constructor(pool: Pool, workspaceId: string, actorPrincipalId: string) {
+    this.pool = pool;
+    this.workspaceId = workspaceId;
+    this.actorPrincipalId = actorPrincipalId;
+  }
+
+  private async auditVisible(action: string): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      const result = await client.query<{ n: number }>(
+        `select count(*)::int as n from audit_records
+         where workspace_id = $1 and action = $2 and actor_principal_id = $3`,
+        [this.workspaceId, action, this.actorPrincipalId],
+      );
+      return (result.rows[0]?.n ?? 0) >= 1;
+    } finally {
+      client.release();
+    }
+  }
+
+  async spawn(input: TaskSpawnInput): Promise<TaskSpawnOutcome> {
+    this.seenAtSpawn.push(await this.auditVisible('invoke_worker'));
+    if (this.spawnError) throw this.spawnError;
+    return { containerId: `container-${input.workerRunId}`, ip: '198.51.100.21' };
+  }
+
+  async terminate(): Promise<boolean> {
+    this.seenAtTerminate.push(await this.auditVisible('cancel_task'));
+    return true;
+  }
+
+  async status(workerRunId: string): Promise<TaskSupervisorStatus | undefined> {
+    return {
+      workerRunId,
+      status: 'running',
+      exitCode: undefined,
+      containerId: `container-${workerRunId}`,
+      ip: '198.51.100.21',
+      startedAt: new Date().toISOString(),
+      finishedAt: undefined,
+      reason: undefined,
+    };
+  }
+}
+
 describe.runIf(DATABASE_URL !== undefined)(
   'invoke_worker handler — two-phase wait (integration, real Postgres)',
   () => {
@@ -545,6 +604,109 @@ describe.runIf(DATABASE_URL !== undefined)(
         { skipRoleSwitch: true },
       );
       await expect(call()).resolves.toMatchObject({ status: 'running' });
+    });
+
+    describe('legacy 1074 — supervisor calls wait until the call has committed', () => {
+      it('invoke_worker spawns the WorkerRun after its transaction committed (site 11)', async () => {
+        const principalId = await adminInsertPrincipal('owner', 'legacy-1074-invoke-owner');
+        const supervisorClient = new CommitCheckingSupervisorClient(pool, workspaceId, principalId);
+        configureTaskRuntime({ pool, privateKey, supervisorClient });
+        const caller = await entryHandleCallerFor(principalId, 'owner');
+
+        const result = (await dispatchCapability({ pool }, caller, 'invoke_worker', {
+          definitionId: workerDefinitionId,
+          version: 1,
+          input: { job: 'after-commit' },
+        })) as { id: string; workerRunId: string; status: string };
+
+        expect(supervisorClient.seenAtSpawn).toEqual([true]);
+        expect(result).toMatchObject({ status: 'running' });
+        expect(result.workerRunId).toEqual(expect.any(String));
+        // A repeated call with the same intent returns the same Task and spawns nothing.
+        const retry = (await dispatchCapability({ pool }, caller, 'invoke_worker', {
+          definitionId: workerDefinitionId,
+          version: 1,
+          input: { job: 'after-commit' },
+        })) as { id: string; workerRunId: string };
+        expect(retry).toMatchObject({ id: result.id, workerRunId: result.workerRunId });
+        expect(supervisorClient.seenAtSpawn).toEqual([true]);
+      });
+
+      it('a spawn that fails after the commit fails the Task, and the call stays audited', async () => {
+        const principalId = await adminInsertPrincipal('owner', 'legacy-1074-spawn-fails');
+        const supervisorClient = new CommitCheckingSupervisorClient(pool, workspaceId, principalId);
+        supervisorClient.spawnError = new Error('supervisor unavailable');
+        configureTaskRuntime({ pool, privateKey, supervisorClient });
+        const caller = await entryHandleCallerFor(principalId, 'owner');
+
+        await expect(
+          dispatchCapability({ pool }, caller, 'invoke_worker', {
+            definitionId: workerDefinitionId,
+            version: 1,
+            input: { job: 'spawn-fails' },
+          }),
+        ).rejects.toThrow();
+
+        expect(supervisorClient.seenAtSpawn).toEqual([true]);
+        const rows = await inTx(principalId, async (client) => {
+          const { rows: tasks } = await client.query<{
+            id: string;
+            status: string;
+            failure_reason: string | null;
+          }>(
+            'select id, status, failure_reason from tasks where workspace_id = $1 and on_behalf_of = $2',
+            [workspaceId, principalId],
+          );
+          const { rows: audits } = await client.query<{ resource_id: string }>(
+            `select resource_id from audit_records
+             where workspace_id = $1 and action = 'invoke_worker' and actor_principal_id = $2`,
+            [workspaceId, principalId],
+          );
+          return { tasks, audits };
+        });
+        expect(rows.tasks).toEqual([
+          { id: expect.any(String), status: 'failed', failure_reason: 'spawn_failed' },
+        ]);
+        expect(rows.audits.map((row) => row.resource_id)).toEqual([rows.tasks[0]?.id]);
+      });
+
+      it('cancel_task stops the Task’s WorkerRuns after its transaction committed (site 12)', async () => {
+        const principalId = await adminInsertPrincipal('owner', 'legacy-1074-cancel-owner');
+        const supervisorClient = new CommitCheckingSupervisorClient(pool, workspaceId, principalId);
+        configureTaskRuntime({ pool, privateKey, supervisorClient });
+        const started = (await dispatchCapability(
+          { pool },
+          await entryHandleCallerFor(principalId, 'owner'),
+          'invoke_worker',
+          { definitionId: workerDefinitionId, version: 1, input: { job: 'to-cancel' } },
+        )) as { id: string; workerRunId: string };
+
+        const cancelled = await dispatchCapability(
+          { pool },
+          humanCaller(principalId, 'owner'),
+          'cancel_task',
+          { taskId: started.id },
+        );
+
+        expect(cancelled).toEqual({ id: started.id, status: 'cancelled' });
+        expect(supervisorClient.seenAtTerminate).toEqual([true]);
+        const run = await inTx(principalId, async (client) => {
+          const { rows } = await client.query<{ status: string }>(
+            'select status from worker_runs where workspace_id = $1 and id = $2',
+            [workspaceId, started.workerRunId],
+          );
+          return rows[0];
+        });
+        expect(run).toEqual({ status: 'terminated' });
+
+        // Cancelling again is not an error; nothing is left to stop.
+        await expect(
+          dispatchCapability({ pool }, humanCaller(principalId, 'owner'), 'cancel_task', {
+            taskId: started.id,
+          }),
+        ).resolves.toEqual({ id: started.id, status: 'cancelled' });
+        expect(supervisorClient.seenAtTerminate).toEqual([true]);
+      });
     });
   },
 );

@@ -16,8 +16,8 @@
 两种改法：
 
 - **(a) 收集后做。** 事务里只记下要做的外部动作，提交后再做。外部动作失败不回滚已提交的状态，靠已有的回收器、对账或吊销兜底，
-  并在代码里写明靠哪一个。先例：`terminateTaskWith` 自己的事务提交后再停容器（从 `cancel_task` 进来时外层的 dispatch
-  事务还开着，见第 3 节）、`advanceGoalRun` 收集 `attempts` 后再起、dispatch 的 `afterCommit`、`action-executor`
+  并在代码里写明靠哪一个。先例：`terminateTaskWith` 自己的事务提交后再停容器，`cancel_task` 在 dispatch 事务里取消、
+  `afterCommit` 里停（第 12 处）、`advanceGoalRun` 收集 `attempts` 后再起、dispatch 的 `afterCommit`、`action-executor`
   先在事务里读，再在事务外 `apply`。
 - **(b) 先问后锁。** 必须先问外部才知道写什么时：先问（不开事务，或只开只读短事务读输入），再开事务、加锁，
   复核回答所依据的输入没变（状态、版本、来源集合），再写。复核不过就不写：返回「已变化，再来一次」或排到下一拍，不在锁里重问。
@@ -29,8 +29,9 @@
 - 登记数只降不升。
 
 **两档都不是的，按 A 档算。** 事务里没有锁，但等的调用会改外部状态（不是只读），或者没有上限，不满足 B 档条件，
-就按 A 档登记、阶段出口前改掉。例：`invoke_worker` 起 WorkerRun、`cancel_task` 停容器，都在 dispatch 事务开着时调
-worker-supervisor；这两个能力自己的行在各自的短事务里先提交了，dispatch 事务不持锁，但它占着一条池连接等一个会改状态的调用。
+就按 A 档登记、阶段出口前改掉。例：`invoke_worker` 起 WorkerRun、`cancel_task` 停容器，原先都在 dispatch 事务开着时调
+worker-supervisor；这两个能力自己的行在各自的短事务里先提交了，dispatch 事务不持锁，但它占着一条池连接等一个会改状态的调用
+（第 11、12 处，已改到 `afterCommit`）。
 
 dispatch 的「一个能力调用一个事务」不为 B 档拆，因为审计、RLS 上下文、Handle 结果的封存（`sealWithholds`）都依赖同一个事务。
 
@@ -49,7 +50,7 @@ dispatch 的「一个能力调用一个事务」不为 B 档拆，因为审计�
 | 事务开着时调了外部 | 事务的主体在作用域里跑（AsyncLocalStorage）：`withWorkspace`、`withPlatform`，以及手开事务的三处：outbox 投递、待批请求过期、启动时的 Turn 恢复。端口在进入应用对象的地方包一层检查：gateway 的四个 `set…Deps`、`configureTaskRuntime`、目标推进器的 `stepFiles`、组合根建的门客户端和 worker-supervisor 客户端。Node 自带的 `fetch` 由 `undici:request:create` 诊断通道看着 | `substrate/tx-external-call` |
 | 测试里出现没登记的调用 | `KERNEL_TX_EXTERNAL_CALL=throw`（内核的 vitest 配置设了）：端口调用直接抛 `ExternalCallInTransactionError`；直接 `fetch` 由 `vitest.setup.ts` 在这条测试结束时报错 | 内核测试 |
 | 生产里出现没登记的调用 | 不拦，每个调用点只打一行警告（内核日志），用来发现测试没走到的路径。警告写端口和方法名、直接 `fetch` 只写 HTTP 方法，加上调用位置；不写参数、地址和路径（所有者地址的路径里可能有密钥，内核日志 agent 读得到） | 内核进程 |
-| 登记写明档，两档的数和基线一致 | `scripts/guards/tx-external-calls.mjs` 对照 `scripts/guards/tx-external-calls-baseline.json` | CI `guards`、`pnpm ci:guards` |
+| 登记写明档，两档的数和基线一致 | `scripts/guards/tx-external-calls.mjs` 对照 `scripts/guards/tx-external-calls-baseline.json`；`externalCallInTransaction` 只按自己的名字调用，裸名只许出现在 `import`、`export` 的花括号列表里（不改名，不当值传、赋值或写进对象），每处登记都数得到 | CI `guards`、`pnpm ci:guards` |
 | 登记数只降不升 | `scripts/guards/ratchet-shrinks.mjs` 拿基线和 base 分支比；要升，评审在 PR 上加 `ratchet-raise` 标签并说明理由 | CI `guards`（PR） |
 | 新事务都走助手 | 写着 `BEGIN` 的字符串只许出现在 `adapters/db/` 和上面三个手开事务的文件里 | `scripts/guards/tx-external-calls.mjs` |
 
@@ -67,12 +68,14 @@ dispatch 的「一个能力调用一个事务」不为 B 档拆，因为审计�
 **查不到的。** 守卫分不出 A、B 档：Postgres 的行锁记在元组上，不在 `pg_locks` 里（只有发生等待时才出现）。
 所以档由作者在调用点写明，内核席位审。按「持有 `PoolClient` 的函数里出现了哪些客户端调用」做静态检查，会把 `afterCommit`
 闭包误报（闭包写在同一个函数里，但在提交后才跑），所以不做。
+内层事务的主体里起的工作，内层提交后才调外部、外层还在等它的，也查不到：调用时的作用域是已经关了的内层，
+逐层往外查到它就停，外层不算。
 
 ## 3. 现在登记的调用点
 
 全套内核测试在 `throw` 模式下跑出来的，加上读代码补的（测试没走到、生产会警告的路径）。表里每一行是一类调用点，
 「登记数」是这一行在代码里有几处 `externalCallInTransaction`（基线数的就是它）。草案编号沿用草案：1–9 是草案列的，
-10 起是守卫跑出来的。A 档 12 个登记点、B 档 13 个，与基线一致。
+10 起是守卫跑出来的。A 档 9 个登记点、B 档 13 个，与基线一致。
 
 | 草案编号 | 调用点 | 登记数 | 等什么（上限） | 事务里持有 | 档 | 改法 | 何时 |
 |---|---|---|---|---|---|---|---|
@@ -82,13 +85,13 @@ dispatch 的「一个能力调用一个事务」不为 B 档拆，因为审计�
 | 4 | `connection-handlers.ts` `create_connection` 的 `resolveManifestOperations` | 1 | OpenAPI、MCP `tools/list` 或门的 `describe_operations`（15 s） | 消费掉的连接密钥那一行（一次性行，第 1 节） | B | 登记保留 | — |
 | 5 | `goal/review.ts` `runReviews` 的 `keepTaskDirs` | 1 | 同第 3 处 | 目标行 + `lockSteps` | A | 同第 3 处 | 同第 3 处 |
 | 6 | `request-action-handler.ts` `runObserve` | 1 | 门 `observe`（15 s） | 只插了自己的 Activity；调用前只读 | B | 登记保留 | — |
-| 7 | 同文件，待批路径的 `simulate` | 1 | 门 `simulate`（15 s） | 门的 self_connection 共享 advisory lock（`gateEndpointBinding`；暂停、恢复、地址变更要排它锁）；Handle 调用方还有授权人的共享锁、StepRun 与会话、Handle 的 `for share`（吊销、目标取消要等它）；自己插的 ActionRequest 和幂等键 | A | `simulate` 挪进 `afterCommit` 补到结果上（审批卡片上的预演，请求本身不依赖它） | 阶段出口前，和第 11、12 处一个 PR |
+| 7 | 同文件，待批路径的 `simulate` | 0 | 门 `simulate`（15 s） | 门的 self_connection 共享 advisory lock（`gateEndpointBinding`；暂停、恢复、地址变更要排它锁）；Handle 调用方还有授权人的共享锁、StepRun 与会话、Handle 的 `for share`（吊销、目标取消要等它）；自己插的 ActionRequest 和幂等键 | — | 已改：事务里只建请求，`simulate` 在 `afterCommit` 里问（`simulateForApprovalCard`），补到结果上，脱敏（遗留 185）跟着挪、答案和失败原因都过。问之前在自己的短事务里照执行器复核：门还在、地址没变、平台没停用这个 Operation 或暂停这条连接，否则卡片上写不可用和原因、不问门。Handle 调用方的结果封存改在提交后查：命中时请求照样立着、调用报 withheld（同 `invoke_worker` 的等待结果） | #1764 |
 | 8 | `gate-instance-handlers.ts` `readSelfConnectedManifest`（预览重新同步、刷新治理） | 1 | 门 `describe_operations`（15 s） | 门的 self_connection 共享 advisory lock（`assertSelfConnectionNotSuspended`；平台暂停要排它锁） | A | (b)：先在事务外读门、问 `describe_operations`，再开事务加锁，复核没被暂停、没接到平台实例、地址没变，再比摘要 | 阶段出口前，和第 2 处一个 PR |
 | 9 | 健康探测：`platform_status` 的 healthz | 0 | HTTP healthz（2 s） | 无 | — | 已改：读库在事务里，探测和备份状态在 `afterCommit` 里 | #1762 |
 | 9 | 同上：`get_gatekeeper`、`test_gate_instance` | 2 | 门 health（3 s）；`test_gate_instance` 再加 `describe_operations`（15 s） | 无，调用前只读 | B | 登记保留 | — |
 | 10 | `connection-handlers.ts` `create_connection` 的 `storeConnectedAccount` | 1 | 门上存成员凭据（15 s，写） | 消费掉的连接密钥行、落地的新行 | A | 待设计：先落库提交、再存凭据，存失败时连接要有可见的「凭据未存」状态；或门侧能撤回、先存后落库 | 阶段出口前 |
-| 11 | `handlers.ts` `invoke_worker` | 1 | supervisor `spawn`，失败时回收的 `terminate`（写） | dispatch 事务不持锁，Task 自己的行在各自的短事务里先提交 | A（两档都不是） | 起 WorkerRun 挪进 dispatch 的 `afterCommit` | 阶段出口前 |
-| 12 | `handlers.ts` `cancel_task` | 1 | supervisor `terminate`（写） | 同上 | A（两档都不是） | 停容器挪进 `afterCommit` | 阶段出口前，和第 11 处一个 PR |
+| 11 | `handlers.ts` `invoke_worker` | 0 | supervisor `spawn`，失败时回收的 `terminate`（写） | dispatch 事务不持锁，Task 自己的行在各自的短事务里先提交 | — | 已改：事务里只做 `prepareWorkerInvocation`（定义、配额、插入排队的 Task），起 WorkerRun 在 `afterCommit` 里。起失败时 Task 记 `spawn_failed`、调用报错，调用的审计行已提交、指向这个 Task；提交后、起之前内核停了，Task 停在 `queued`，由回收器的 `spawn_lost` 收 | #1764 |
+| 12 | `handlers.ts` `cancel_task` | 0 | supervisor `terminate`（写） | 同上 | — | 已改：取消 Task（`cancelTaskRow`）在 dispatch 事务里、和审计行一起提交，停 WorkerRun（`reapLiveWorkerRunsWith`）在 `afterCommit` 里；先定 Task、后收 run 的顺序不变 | 同上 |
 | 13 | `platform/runtime.ts` 运行时镜像的六处读（`tryListImages`、`tryListResidents`、`list_runtime_images`、`set_active_runtime_image`、`rollback_runtime_image`、`roll_entry_containers` 的列表） | 6 | supervisor 镜像、常驻容器列表（30 s） | 无，或在锁设置行之前 | B | 登记保留 | — |
 | 14 | `platform/runtime.ts` `roll_entry_containers` 的 `stopResident` | 1 | supervisor 停常驻容器（30 s，写） | 每个 principal 的会话 advisory lock，新 Turn 在等它 | A | 待设计：锁的用意是换容器时不让新 Turn 用旧容器；可改成锁里只标记「要换」，提交后停，Turn 起之前看标记 | 阶段出口前 |
 | 15 | `gate-address-change-handlers.ts` 预览、提议的 `describeNewHost` | 1 | 新地址的 `describe_operations`（15 s） | 无，提议消费密钥之前只读 | B | 登记保留（批准路径本来就在 `afterCommit` 里问） | — |
@@ -100,6 +103,6 @@ dispatch 的「一个能力调用一个事务」不为 B 档拆，因为审计�
 
 - `outboundTargetGuard` 在事务里解析 DNS（门地址变更预览、`create_connection`）。它不是对门、supervisor 这些进程的调用，守卫不看；
   解析器自己的超时是上限。
-- 嵌套连接：`invoke_worker`、`cancel_task` 都是外层 dispatch 事务占着一条池连接，里面再从同一个池取连接开短事务。
-  池满时外层等内层的连接，要等到 1069 的取连接上限（30 s）报错。这不是外部调用，记在这里，第 11、12 处挪进 `afterCommit` 后
-  `invoke_worker`、`cancel_task` 的这种嵌套也随之消失。
+- 嵌套连接：`invoke_worker` 的前半（`prepareWorkerInvocation`）在外层 dispatch 事务占着一条池连接时，再从同一个池取连接开短事务。
+  池满时外层等内层的连接，要等到 1069 的取连接上限（30 s）报错。这不是外部调用，记在这里；起 WorkerRun 挪到提交后，前半已经
+  不必自己提交，可以改在 dispatch 事务里做。`cancel_task` 的这种嵌套随第 12 处去掉了。

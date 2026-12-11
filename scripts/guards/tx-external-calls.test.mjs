@@ -33,7 +33,7 @@ test('registrations are counted by their literal tier; a computed tier is refuse
   ]);
 });
 
-test('the registration function is only called by its own name: an alias, or the function passed or assigned, is refused', () => {
+test('the registration function is only called by its own name: an alias, or the function passed, assigned or put in an object, is refused', () => {
   const text = [
     "import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';",
     'import {',
@@ -47,12 +47,17 @@ test('the registration function is only called by its own name: an alias, or the
     "await tx.externalCallInTransaction('B', 'through a namespace import', () => gate.health());",
     'foo(); // see externalCallInTransaction in the module doc',
     "export { externalCallInTransaction } from './index.js';",
+    'const ports = { externalCallInTransaction };',
+    'const more = {',
+    '  externalCallInTransaction,',
+    '};',
+    'export type { ExternalCallTier } from "./index.js";',
   ].join('\n');
   const { counts, findings } = registrations(`${K}x.ts`, text);
   assert.deepEqual(counts, { A: 0, B: 1 });
   assert.deepEqual(
     findings.map((finding) => finding.split(':')[1]),
-    ['7', '8', '9'],
+    ['7', '8', '9', '13', '15'],
   );
   assert.match(findings[0], /only called by its own name/);
 });

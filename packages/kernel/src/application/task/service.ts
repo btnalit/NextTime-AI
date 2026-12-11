@@ -363,53 +363,78 @@ export async function terminateTaskWith(
   const decided = await withWorkspace(
     deps.pool,
     { workspaceId, principalId: actorPrincipalId },
-    async (client) => {
-      const current = await readTaskRow(client, workspaceId, taskId);
-      if (!current) throw new TaskNotFoundError(workspaceId, taskId);
-      if (
-        current.status === 'completed' ||
-        current.status === 'failed' ||
-        current.status === 'cancelled'
-      ) {
-        return current;
-      }
-      let cursor: TaskStatus = current.status;
-      for (const event of pathToRunning(current.status)) {
-        cursor = transition(TASK_TRANSITIONS, cursor, event);
-      }
-      transition(TASK_TRANSITIONS, cursor, 'cancel');
+    (client) => cancelTaskRow(client, workspaceId, actorPrincipalId, taskId),
+  );
+  await reapLiveWorkerRunsWith(deps, workspaceId, actorPrincipalId, taskId);
+  return decided;
+}
 
-      // Status-guarded UPDATE + rowCount (leftover 67, docs/STATUS.md §4 — same race class
-      // `lifecycle.ts`'s `completeTaskWithResult`/`failTaskRow` guard against): condition on
-      // `current.status` — the exact status just read and validated above — not a bare UPDATE. A
-      // concurrent writer (e.g. the WorkerRun completing/failing between the read above and this
-      // UPDATE) may already have moved the row off `current.status`.
-      const result = await client.query(
-        `update tasks set status = 'cancelled', cancelled_at = now()
+/** {@link terminateTask}'s first half, on the caller's transaction: moves the Task to `cancelled`
+ *  (status-guarded, audited `task.cancel`), or returns it as it is when it already ended. Waits on
+ *  nothing outside the database. `cancel_task` runs it in its dispatch transaction and
+ *  {@link reapLiveWorkerRunsWith} after that transaction commits (legacy 1074, site 12) — the same
+ *  "decide the Task first, then reap its runs" order as {@link terminateTask}. */
+export async function cancelTaskRow(
+  client: PoolClient,
+  workspaceId: string,
+  actorPrincipalId: string,
+  taskId: string,
+): Promise<TaskRow> {
+  const current = await readTaskRow(client, workspaceId, taskId);
+  if (!current) throw new TaskNotFoundError(workspaceId, taskId);
+  if (
+    current.status === 'completed' ||
+    current.status === 'failed' ||
+    current.status === 'cancelled'
+  ) {
+    return current;
+  }
+  let cursor: TaskStatus = current.status;
+  for (const event of pathToRunning(current.status)) {
+    cursor = transition(TASK_TRANSITIONS, cursor, event);
+  }
+  transition(TASK_TRANSITIONS, cursor, 'cancel');
+
+  // Status-guarded UPDATE + rowCount (leftover 67, docs/STATUS.md §4 — same race class
+  // `lifecycle.ts`'s `completeTaskWithResult`/`failTaskRow` guard against): condition on
+  // `current.status` — the exact status just read and validated above — not a bare UPDATE. A
+  // concurrent writer (e.g. the WorkerRun completing/failing between the read above and this
+  // UPDATE) may already have moved the row off `current.status`.
+  const result = await client.query(
+    `update tasks set status = 'cancelled', cancelled_at = now()
        where workspace_id = $1 and id = $2 and status = $3
        returning ${TASK_ROW_COLUMNS}`,
-        [workspaceId, taskId, current.status],
-      );
-      const row = result.rows[0];
-      if (!row) {
-        // Lost the race — re-read and return whatever the row became instead of either throwing a
-        // spurious `TaskNotFoundError` (the Task plainly still exists) or overwriting a status some
-        // other writer just produced (e.g. it just completed).
-        const reread = await readTaskRow(client, workspaceId, taskId);
-        if (!reread) throw new TaskNotFoundError(workspaceId, taskId);
-        return reread;
-      }
-      const mapped = mapTaskRow(row);
-      await recordTaskTransition(client, workspaceId, {
-        actorPrincipalId,
-        action: 'task.cancel',
-        taskId,
-        resultingStatus: 'cancelled',
-      });
-      return mapped;
-    },
+    [workspaceId, taskId, current.status],
   );
+  const row = result.rows[0];
+  if (!row) {
+    // Lost the race — re-read and return whatever the row became instead of either throwing a
+    // spurious `TaskNotFoundError` (the Task plainly still exists) or overwriting a status some
+    // other writer just produced (e.g. it just completed).
+    const reread = await readTaskRow(client, workspaceId, taskId);
+    if (!reread) throw new TaskNotFoundError(workspaceId, taskId);
+    return reread;
+  }
+  const mapped = mapTaskRow(row);
+  await recordTaskTransition(client, workspaceId, {
+    actorPrincipalId,
+    action: 'task.cancel',
+    taskId,
+    resultingStatus: 'cancelled',
+  });
+  return mapped;
+}
 
+/** {@link terminateTask}'s second half: terminates every WorkerRun under the Task that has not
+ *  ended — worker-supervisor's stop (best-effort, up to 30 s each), then the run's row and Handle
+ *  tree in its own short transaction. Called with no transaction open (legacy 1074,
+ *  docs/kernel-transactions.md §1), after the Task's cancel has committed. */
+export async function reapLiveWorkerRunsWith(
+  deps: TaskRuntimeDeps,
+  workspaceId: string,
+  actorPrincipalId: string,
+  taskId: string,
+): Promise<void> {
   const workerRuns = await withWorkspace(
     deps.pool,
     { workspaceId, principalId: actorPrincipalId },
@@ -432,8 +457,6 @@ export async function terminateTaskWith(
       terminateWorkerRunRow(client, workspaceId, actorPrincipalId, workerRunId, 'requested'),
     );
   }
-
-  return decided;
 }
 
 // -------------------------------------------------------------------------------------------

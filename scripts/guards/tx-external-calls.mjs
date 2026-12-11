@@ -7,8 +7,9 @@
 //
 //   1. Every registration names its tier as a literal: `externalCallInTransaction('A', …)` or
 //      `externalCallInTransaction('B', …)`, so it can be counted. The function is only called by
-//      its own name: imported without an alias, never passed or assigned, so no registration
-//      escapes the count.
+//      its own name: the bare name appears only in an `import { … }` or `export { … }` list,
+//      without an alias — never passed, assigned or put in an object — so no registration escapes
+//      the count.
 //   2. The count of each tier matches scripts/guards/tx-external-calls-baseline.json. The baseline
 //      changes in the same PR as the code; ratchet-shrinks.mjs holds it to the base branch, so a
 //      count only goes down unless a reviewer puts the `ratchet-raise` label on the PR.
@@ -38,7 +39,9 @@ export const BEGIN_ALLOWED = [
 const REGISTRATION = /\bexternalCallInTransaction\s*\(/g;
 const LITERAL_TIER = /^\bexternalCallInTransaction\s*\(\s*'([AB])'\s*,/;
 const BARE_REFERENCE = /\bexternalCallInTransaction\b(?!\s*\()/g;
-/** What may follow the bare name: the rest of an import or export list. */
+/** An import or export list (`type` allowed), the one place the bare name may stand. */
+const IMPORT_EXPORT_LIST = /^[ \t]*(?:import|export)[ \t]+(?:type[ \t]+)?\{[^}]*\}/gm;
+/** What may follow the bare name there: the rest of the list (an alias is refused). */
 const IN_A_LIST = /^[ \t]*(,|\}|\r?\n|$)/;
 const BEGIN = /(['"`])\s*(BEGIN|START\s+TRANSACTION)\b/i;
 
@@ -67,10 +70,15 @@ export function registrations(rel, text) {
         `${rel}:${line}: externalCallInTransaction must name its tier as a literal 'A' or 'B'`,
       );
   }
+  const lists = [...text.matchAll(IMPORT_EXPORT_LIST)].map((list) => [
+    list.index,
+    list.index + list[0].length,
+  ]);
   for (const match of text.matchAll(BARE_REFERENCE)) {
     const before = text.slice(text.lastIndexOf('\n', match.index) + 1, match.index);
     if (/^\s*(\/\/|\*|\/\*)/.test(before) || before.includes('//')) continue; // a comment
-    if (IN_A_LIST.test(text.slice(match.index + match[0].length))) continue;
+    const listed = lists.some(([start, end]) => match.index > start && match.index < end);
+    if (listed && IN_A_LIST.test(text.slice(match.index + match[0].length))) continue;
     const line = text.slice(0, match.index).split('\n').length;
     findings.push(
       `${rel}:${line}: externalCallInTransaction is only called by its own name (not aliased, passed or assigned), so every registration is counted`,

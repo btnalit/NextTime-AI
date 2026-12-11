@@ -61,6 +61,7 @@ import {
   type TaskRow,
   type TaskViewer,
   type WorkerRunRow,
+  cancelTaskRow,
   findGoalPlannerFamily,
   findGoalReviewerFamily,
   findOperations,
@@ -70,21 +71,21 @@ import {
   getConfiguredTaskRuntime,
   getTaskVisibleTo,
   getTaskWithWorkerRuns,
-  invokeWorkerCreate,
   listQuotas,
   listTaskToolCalls,
   listTasksForPrincipal,
+  prepareWorkerInvocation,
   proposeDefinitionFromCombination,
   readCombinationCandidates,
   readHandleObserveExclusions,
   readProcedureOutcomeHints,
   readTaskAttributions,
   readWorkerDefinitionStats,
+  reapLiveWorkerRunsWith,
   resolveParentAuthority,
   resolveWaitTimeoutMs,
   setQuotaValue,
   taskVisibleTo,
-  terminateTask,
   waitForOutcome,
 } from '../../application/task/index.js';
 import {
@@ -2544,14 +2545,15 @@ const listQuotasHandler: CapabilityHandler = async (client, workspaceId) => {
  * question), but "generated" here means *during*, not *shortly after*: a Task invoked well after
  * its nearest Turn ended did not come from that Turn.
  *
- * **Two-phase (P1-4 fix, review job 652a4abc)**: phase 1 (still inside dispatch.ts's transaction)
- * only runs `invokeWorkerCreate` — the fast, no-network-wait half (resolve/validate the
- * WorkerDefinition, I18 quota checks, mint the child Handle, spawn the WorkerRun) — and returns
- * immediately. `input.wait:true`'s poll (`waitForOutcome`, up to `input.timeout ?? 90` seconds) is
- * deferred to `afterCommit`, run only once phase 1 has committed, holding no transaction of its
- * own across the wait — see `application/task/invoke.ts`'s own module doc comment for the full
- * "why holding dispatch.ts's transaction open across this wait was a real pool-exhaustion defect,
- * not just a missed optimization" rationale.
+ * **Two-phase (P1-4 fix, review job 652a4abc; legacy 1074 site 11)**: phase 1 (still inside
+ * dispatch.ts's transaction) only runs `prepareWorkerInvocation` — the half that waits on no other
+ * process (resolve/validate the WorkerDefinition, I18 quota checks, insert the queued Task) — and
+ * returns immediately. The WorkerRun's spawn (worker-supervisor, up to 30 s) and `input.wait:true`'s
+ * poll (`waitForOutcome`, up to `input.timeout ?? 90` seconds) are deferred to `afterCommit`, run
+ * only once phase 1 has committed, holding no transaction of its own across either — see
+ * `application/task/invoke.ts`'s own module doc comment for the full "why holding dispatch.ts's
+ * transaction open across this wait was a real pool-exhaustion defect, not just a missed
+ * optimization" rationale, and docs/kernel-transactions.md for the rule.
  */
 /** `invoke_worker`'s wire shape: docs/wire-contract-conventions.md §2 (2026-09-08 decision) — a
  *  create-style capability's result is the created resource (the spawned Task) keyed `id`, never a
@@ -2634,61 +2636,55 @@ const invokeWorkerHandler: CapabilityHandler = async (_client, workspaceId, para
         gates: input.gates,
       });
 
-  // Legacy 1074: the WorkerRun's spawn (and, when it fails, the reap's terminate) changes
-  // worker-supervisor while this dispatch transaction is open. `invokeWorkerCreate` commits its own
-  // rows first, so the transaction holds no lock another session waits on, but the call is not
-  // read-only: tier A until the spawn moves after this transaction's commit.
-  const created = await externalCallInTransaction(
-    'A',
-    "worker-supervisor's spawn (and the reap's terminate on failure) while the dispatch transaction is open; the Task's own rows commit in their own transactions",
-    () =>
-      invokeWorkerCreate(
-        workspaceId,
-        {
-          principalId,
-          channel: ctx?.channel ?? 'handle',
-          claims: ctx?.claims,
-          turnId,
-          ...(adminAgentSessionId !== undefined ? { adminAgentSessionId } : {}),
-          // Legacy 712: a person's own call (the human channel) names the cookie or API key it came
-          // with; the Worker's Handle is issued only while that is still live. A Handle caller's
-          // Worker is issued on its parent Handle instead.
-          ...(ctx?.channel === 'human'
-            ? { credential: requirePresentedCredential('invoke_worker', ctx) }
-            : {}),
-        },
-        { ...input, idempotencyKey },
-        getConfiguredTaskRuntime(),
-      ),
+  // Legacy 1074 (site 11): the Task is created here, in its own short transactions; its WorkerRun
+  // is spawned in `afterCommit`, so worker-supervisor's spawn (up to 30 s, and the reap's terminate
+  // when it fails) never waits while this dispatch transaction is open. A spawn that fails there
+  // fails the Task and the call; the call's audit row, already committed, names the Task.
+  const runtime = getConfiguredTaskRuntime();
+  const prepared = await prepareWorkerInvocation(
+    workspaceId,
+    {
+      principalId,
+      channel: ctx?.channel ?? 'handle',
+      claims: ctx?.claims,
+      turnId,
+      ...(adminAgentSessionId !== undefined ? { adminAgentSessionId } : {}),
+      // Legacy 712: a person's own call (the human channel) names the cookie or API key it came
+      // with; the Worker's Handle is issued only while that is still live. A Handle caller's
+      // Worker is issued on its parent Handle instead.
+      ...(ctx?.channel === 'human'
+        ? { credential: requirePresentedCredential('invoke_worker', ctx) }
+        : {}),
+    },
+    { ...input, idempotencyKey },
+    runtime,
   );
   // Legacy 184: `input` is stored as given — it is what the Worker runs on — so the audit row
   // records how many suspected credentials it carries, and where (paths within `input`); every
   // reader but the Worker gets it masked (`toWireTask`).
   const auditPayload = inputCredentialReview(input.input);
 
-  if (!input.wait) {
-    return {
-      result: toWireInvokeWorkerResult(created),
-      resourceType: 'task',
-      resourceId: created.taskId,
-      auditPayload,
-    };
-  }
-
   return {
-    result: toWireInvokeWorkerResult(created),
+    // What this transaction did: the Task, queued (or an identical earlier call's). The caller
+    // gets `afterCommit`'s answer instead.
+    result: { id: prepared.taskId, status: 'queued' },
     resourceType: 'task',
-    resourceId: created.taskId,
+    resourceId: prepared.taskId,
     auditPayload,
-    afterCommit: () =>
-      waitForOutcome(
-        getConfiguredTaskRuntime(),
-        workspaceId,
-        principalId,
-        created.taskId,
-        created.workerRunId,
-        { timeoutMs: resolveWaitTimeoutMs(input.timeout) },
-      ).then(toWireInvokeWorkerResult),
+    afterCommit: async () => {
+      const created = await prepared.start();
+      if (!input.wait) return toWireInvokeWorkerResult(created);
+      return toWireInvokeWorkerResult(
+        await waitForOutcome(
+          runtime,
+          workspaceId,
+          principalId,
+          created.taskId,
+          created.workerRunId,
+          { timeoutMs: resolveWaitTimeoutMs(input.timeout) },
+        ),
+      );
+    },
   };
 };
 
@@ -3106,10 +3102,11 @@ const findProceduresHandler: CapabilityHandler = async (client, workspaceId, par
 };
 
 /** `cancel_task` — not in S2.7's own explicit "handlers wired" list, but wired anyway: it is a
- *  thin, self-contained pass-through to `terminateTask` (already required internally, e.g. by the
- *  budget-exhaustion path), the capability's `paramsSchema` (`{taskId}`) needs nothing this
- *  handler cannot already provide, and leaving a registered-but-unwired capability whose service
- *  function already exists would be a stranger inconsistency than wiring it.
+ *  thin pass-through to `terminateTask`'s two halves (`cancelTaskRow` in this call's transaction,
+ *  `reapLiveWorkerRunsWith` after it commits — legacy 1074, site 12), the capability's
+ *  `paramsSchema` (`{taskId}`) needs nothing this handler cannot already provide, and leaving a
+ *  registered-but-unwired capability whose service function already exists would be a stranger
+ *  inconsistency than wiring it.
  *
  *  Item 5 fix (review job 652a4abc lane3 P2-5: "cancel_task (member) has no ownership check"):
  *  `terminateTask` itself performs no ownership check (it trusts its caller) — `minRole:'member'`
@@ -3136,18 +3133,20 @@ const cancelTaskHandler: CapabilityHandler = async (client, workspaceId, params,
       );
     }
   }
-  // Legacy 1074: `terminateTask` commits the Task's end in its own transaction, then stops its
-  // containers through worker-supervisor while this dispatch transaction is open — not read-only,
-  // so tier A until the stop moves after this transaction's commit.
-  const result = await externalCallInTransaction(
-    'A',
-    "worker-supervisor's terminate while the dispatch transaction is open; the Task's end commits in its own transaction",
-    () => terminateTask(workspaceId, principalId, taskId),
-  );
+  // Legacy 1074 (site 12): the Task is cancelled in this transaction, with the call's audit row;
+  // its WorkerRuns are stopped in `afterCommit`, so worker-supervisor's terminate (up to 30 s each)
+  // never waits while the transaction is open — the order `terminateTask` keeps: the Task decided
+  // first, its runs reaped after.
+  const decided = await cancelTaskRow(client, workspaceId, principalId, taskId);
+  const result = { id: decided.id, status: decided.status };
   return {
-    result: { id: result.id, status: result.status },
+    result,
     resourceType: 'task',
-    resourceId: result.id,
+    resourceId: decided.id,
+    afterCommit: async () => {
+      await reapLiveWorkerRunsWith(getConfiguredTaskRuntime(), workspaceId, principalId, taskId);
+      return result;
+    },
   };
 };
 
