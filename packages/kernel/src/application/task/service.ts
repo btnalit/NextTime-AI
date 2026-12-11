@@ -426,36 +426,42 @@ export async function cancelTaskRow(
 }
 
 /** {@link terminateTask}'s second half: terminates every WorkerRun under the Task that has not
- *  ended — worker-supervisor's stop (best-effort, up to 30 s each), then the run's row and Handle
- *  tree in its own short transaction. Called with no transaction open (legacy 1074,
- *  docs/kernel-transactions.md §1), after the Task's cancel has committed. */
+ *  ended. Called with no transaction open (legacy 1074, docs/kernel-transactions.md §1), after the
+ *  Task's cancel has committed.
+ *
+ *  The runs' rows and Handle trees are ended first, all in one short transaction, and only then are
+ *  their containers stopped through worker-supervisor (best-effort, up to 30 s each) — the order
+ *  legacy 1046 keeps for the budget stop (`stopTerminatedWorkerRunContainers`; #1764 review,
+ *  cancel-reap-revoke-order). Once that transaction commits a Worker can call nothing, however long
+ *  the stops take; a stop that fails leaves a container whose Handle is already revoked, which ends
+ *  at worker-supervisor's own time limit for the run. The runs are ended in id order, so two
+ *  sweeps of the same Task take their rows in the same order. */
 export async function reapLiveWorkerRunsWith(
   deps: TaskRuntimeDeps,
   workspaceId: string,
   actorPrincipalId: string,
   taskId: string,
 ): Promise<void> {
-  const workerRuns = await withWorkspace(
+  const ended = await withWorkspace(
     deps.pool,
     { workspaceId, principalId: actorPrincipalId },
     async (client) => {
       const result = await client.query<{ id: string }>(
         `select id from worker_runs
-         where workspace_id = $1 and task_id = $2 and status <> 'terminated'`,
+         where workspace_id = $1 and task_id = $2 and status <> 'terminated'
+         order by id`,
         [workspaceId, taskId],
       );
+      for (const row of result.rows) {
+        await terminateWorkerRunRow(client, workspaceId, actorPrincipalId, row.id, 'requested');
+      }
       return result.rows.map((row) => row.id);
     },
   );
-
-  for (const workerRunId of workerRuns) {
-    // Best-effort: a supervisor that is unreachable must not prevent the platform side (Handle
-    // revocation, row transitions) from proceeding — the reaper's own status polling will notice
-    // and finish tidying up the container side once the supervisor is reachable again.
+  for (const workerRunId of ended) {
+    // Best-effort: an unreachable supervisor stops nothing here; the run's Handle is already
+    // revoked and its row terminated.
     await deps.supervisorClient.terminate(workerRunId).catch(() => {});
-    await withWorkspace(deps.pool, { workspaceId, principalId: actorPrincipalId }, (client) =>
-      terminateWorkerRunRow(client, workspaceId, actorPrincipalId, workerRunId, 'requested'),
-    );
   }
 }
 

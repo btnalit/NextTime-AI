@@ -12,7 +12,6 @@ import {
 } from '../../governance/approval/index.js';
 import { refuseCredentialText, refuseRedactedText } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
-import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { planContractHints } from './contract-hints.js';
 import { moveStepRun } from './moves.js';
 import {
@@ -26,7 +25,7 @@ import {
   validatePlan,
 } from './plan.js';
 import { closePlanning } from './planning-rounds.js';
-import { planAuthorityHints } from './precheck.js';
+import { type PlanAccountHints, checkPlanAuthority } from './precheck.js';
 import { getPlanRevision, listStepRuns, lockStepRuns } from './reads.js';
 import { runPlanHints } from './reported.js';
 import {
@@ -112,6 +111,11 @@ export interface RevisedGoalRun {
   /** What the requester should know about the revised plan ({@link planHints}), and what their
    *  authority would stop now (`planAuthorityHints`, S11 GO5c). */
   readonly hints: readonly PlanHint[];
+  /** Legacy 1074 (site 16): with `checkAccounts` — the hints on the requester's own accounts,
+   *  which ask the gates: the caller calls it once its transaction (the run's row and its steps
+   *  locked) has committed and puts what it answers after {@link hints}. Nothing stores it.
+   *  `null`: nothing to ask. */
+  readonly accountHints: PlanAccountHints | null;
 }
 
 /** The longest reason a revision records — a sentence or two for the revision timeline
@@ -519,6 +523,23 @@ export async function adoptRevision(
       ...autonomy,
     },
   });
+  // S11 GO5c: and what the requester's authority would stop now — a step still to start that
+  // would not pauses the run when it gets there (`precheck.ts`); a kept step that ended never
+  // starts again.
+  const toStart = {
+    ...plan,
+    steps: plan.steps.filter((entry) => !candidate.endedKeys.has(entry.key)),
+  };
+  // C-006 TR3b: a run that is reported leaves nothing to the requester's word.
+  const reported = await runPlanHints(client, workspaceId, goal, plan);
+  // S11 GO13: and what its steps still to start leave out of, or do not meet in, their Workers'
+  // contracts (`contract-hints.ts`) — advice; they start as the plan says.
+  const contract = await planContractHints(client, workspaceId, toStart);
+  // Legacy 1074 (site 16): the gates are asked by the caller, once the run's row and its steps
+  // are released with the commit (`accountHints`).
+  const authority = await checkPlanAuthority(client, workspaceId, goal.onBehalfOf, toStart, {
+    checkAccounts: options.checkAccounts,
+  });
   return {
     revision,
     planRevisionId,
@@ -526,32 +547,8 @@ export async function adoptRevision(
     createdStepRunIds: created,
     withdrawnActionRequestIds: withdrawn,
     releasedActionRequestIds: released,
-    // S11 GO5c: and what the requester's authority would stop now — a step still to start that
-    // would not pauses the run when it gets there (`precheck.ts`); a kept step that ended never
-    // starts again.
-    hints: [
-      // C-006 TR3b: a run that is reported leaves nothing to the requester's word.
-      ...(await runPlanHints(client, workspaceId, goal, plan)),
-      // S11 GO13: and what its steps still to start leave out of, or do not meet in, their
-      // Workers' contracts (`contract-hints.ts`) — advice; they start as the plan says.
-      ...(await planContractHints(client, workspaceId, {
-        ...plan,
-        steps: plan.steps.filter((entry) => !candidate.endedKeys.has(entry.key)),
-      })),
-      // Legacy 1074: tier A — asks the gates while the goal run's row is locked.
-      ...(await externalCallInTransaction(
-        'A',
-        "the requester's gates asked whether their account is connected (credential presence, 3 s) while the goal run's row and its steps are locked",
-        () =>
-          planAuthorityHints(
-            client,
-            workspaceId,
-            goal.onBehalfOf,
-            { ...plan, steps: plan.steps.filter((entry) => !candidate.endedKeys.has(entry.key)) },
-            { checkAccounts: options.checkAccounts },
-          ),
-      )),
-    ],
+    hints: [...reported, ...contract, ...authority.hints],
+    accountHints: authority.accountHints,
   };
 }
 

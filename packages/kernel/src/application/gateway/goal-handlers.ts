@@ -713,8 +713,32 @@ export const proposeGoalHandler: CapabilityHandler = async (client, workspaceId,
     planRevisionId: proposed.planRevisionId,
     hints: proposed.hints.map(toWirePlanHint),
   };
-  return { result, ...onRun(proposed.goalRunId) };
+  return {
+    result,
+    ...onRun(proposed.goalRunId),
+    ...withAccountHints(result, proposed.accountHints),
+  };
 };
+
+/**
+ * Legacy 1074 (site 16): a person's result with the hints on the requester's own accounts
+ * (legacy 513) — the gates asked once the call has committed (`afterCommit`, dispatch.ts), so
+ * neither the requester's proposal lock nor the run's row is held while they answer. The call's
+ * own result, which its audit row records, has none of them, and a call the Handle channel serves
+ * is never given any (`servesPerson`): only a person's result is completed here.
+ */
+function withAccountHints<R extends { readonly hints: readonly PlanHint[] }>(
+  result: R,
+  accountHints: (() => Promise<readonly PlanHint[]>) | null,
+): { readonly afterCommit?: () => Promise<R> } {
+  if (!accountHints) return {};
+  return {
+    afterCommit: async () => ({
+      ...result,
+      hints: [...result.hints, ...(await accountHints()).map(toWirePlanHint)],
+    }),
+  };
+}
 
 /** S11 GO8a: the models a step's WorkerSpec may set — the llm-proxy catalog, read the way legacy
  *  302's publish check reads it (unreadable: 503, never stored unchecked). */
@@ -850,7 +874,11 @@ export const reviseGoalHandler: CapabilityHandler = async (client, workspaceId, 
     releasedActionRequestIds: [...revised.releasedActionRequestIds],
     hints: revised.hints.map(toWirePlanHint),
   };
-  return { result, ...onRun(input.goalRunId) };
+  return {
+    result,
+    ...onRun(input.goalRunId),
+    ...withAccountHints(result, revised.accountHints),
+  };
 };
 
 /** S11 GO9a: the requester's decision about the goal planner's proposal (`decide.ts`). */
@@ -896,7 +924,11 @@ export const decidePlanRevisionHandler: CapabilityHandler = async (
     decision: decided.decision,
     resumed: decided.resumed,
   };
-  return { result, ...onRun(input.goalRunId) };
+  return {
+    result,
+    ...onRun(input.goalRunId),
+    ...withAccountHints(result, decided.accountHints),
+  };
 };
 
 export const confirmGoalAcceptanceHandler: CapabilityHandler = async (

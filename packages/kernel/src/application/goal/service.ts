@@ -8,7 +8,6 @@ import {
 import type { PoolClient } from 'pg';
 import { refuseCredentialText, refuseRedactedText } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
-import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { citedPrecedentProblems } from './cited-precedents.js';
 import { planContractHints } from './contract-hints.js';
 import { type PlanSource, planFromProcedure, refuseProcedureParameters } from './from-procedure.js';
@@ -24,7 +23,7 @@ import {
   validatePlan,
 } from './plan.js';
 import { grantGoalPlanner } from './planning-rounds.js';
-import { planAuthorityHints } from './precheck.js';
+import { type PlanAccountHints, checkPlanAuthority } from './precheck.js';
 import { getGoalRun } from './reads.js';
 import { recordGoalRunTransition, recordStepRunTransition } from './transition-log.js';
 import type { GoalControlActor, GoalRunBudget, GoalRunRow } from './types.js';
@@ -142,7 +141,8 @@ export interface CreateGoalRunInput {
    *  {@link maxProposedGoalsPerRequester}; none for a direct caller, which has no cap. */
   readonly maxProposed?: number;
   /** Legacy 513: the result is served to a person — its hints also say on which gates the
-   *  requester has not connected their own account (`planAuthorityHints`' `checkAccounts`). */
+   *  requester has not connected their own account (`planAuthorityHints`' `checkAccounts`), in
+   *  {@link CreatedGoalRun.accountHints}, asked once the caller's transaction has committed. */
   readonly checkAccounts?: boolean;
   /** S11 GO8a: the model catalog a step's WorkerSpec model is checked against (`validatePlan`'s
    *  sources); none: not checked. */
@@ -164,6 +164,12 @@ export interface CreatedGoalRun {
   /** What the person confirming the plan should know ({@link planHints}), and what the
    *  requester's authority would stop now (`planAuthorityHints`) while the run is proposed. */
   readonly hints: readonly PlanHint[];
+  /** Legacy 1074 (site 16): with `checkAccounts`, while the run is proposed — the hints on the
+   *  requester's own accounts, which ask the gates: the caller calls it once its transaction has
+   *  committed and puts what it answers after {@link hints} in the result it serves. Nothing stores
+   *  it — not the run, its revision, the outbox or a replay, which asks again. `null`: nothing to
+   *  ask. */
+  readonly accountHints: PlanAccountHints | null;
   /** `proposed`, or — for a call that matched a run its idempotency key proposed before — that
    *  run's status now. */
   readonly status: GoalRunStatus;
@@ -271,27 +277,22 @@ async function replayProposal(
   if (!parsed.success) {
     throw new Error(`createGoalRun: goal run ${run.goalRunId}'s proposal no longer parses`);
   }
+  const contract =
+    run.status === 'proposed' ? await planContractHints(client, workspaceId, parsed.data) : [];
+  // Legacy 1074 (site 16): the gates are asked by the caller, once the per-requester proposal
+  // lock is released with the commit (`accountHints`).
+  const authority =
+    run.status === 'proposed'
+      ? await checkPlanAuthority(client, workspaceId, run.requesterId, parsed.data, {
+          checkAccounts,
+        })
+      : null;
   return {
     goalRunId: run.goalRunId,
     planRevisionId: stored.id,
     plan: parsed.data,
-    hints: [
-      ...planHints(parsed.data),
-      ...(run.status === 'proposed'
-        ? [
-            ...(await planContractHints(client, workspaceId, parsed.data)),
-            // Legacy 1074: tier A — asks the gates under the per-requester proposal lock.
-            ...(await externalCallInTransaction(
-              'A',
-              "the requester's gates asked whether their account is connected (credential presence, 3 s) while the per-requester proposal lock is held",
-              () =>
-                planAuthorityHints(client, workspaceId, run.requesterId, parsed.data, {
-                  checkAccounts,
-                }),
-            )),
-          ]
-        : []),
-    ],
+    hints: [...planHints(parsed.data), ...contract, ...(authority?.hints ?? [])],
+    accountHints: authority?.accountHints ?? null,
     status: run.status,
     changed: false,
   };
@@ -459,23 +460,18 @@ async function insertGoalRun(
         : {}),
     },
   });
+  const contract = await planContractHints(client, workspaceId, plan);
+  // Legacy 1074 (site 16): the gates are asked by the caller, once the per-requester proposal
+  // lock is released with the commit (`accountHints`).
+  const authority = await checkPlanAuthority(client, workspaceId, input.requesterId, plan, {
+    checkAccounts: input.checkAccounts === true,
+  });
   return {
     goalRunId,
     planRevisionId,
     plan,
-    hints: [
-      ...hints,
-      ...(await planContractHints(client, workspaceId, plan)),
-      // Legacy 1074: tier A — asks the gates under the per-requester proposal lock.
-      ...(await externalCallInTransaction(
-        'A',
-        "the requester's gates asked whether their account is connected (credential presence, 3 s) while the per-requester proposal lock is held",
-        () =>
-          planAuthorityHints(client, workspaceId, input.requesterId, plan, {
-            checkAccounts: input.checkAccounts === true,
-          }),
-      )),
-    ],
+    hints: [...hints, ...contract, ...authority.hints],
+    accountHints: authority.accountHints,
     status: 'proposed',
     changed: true,
   };

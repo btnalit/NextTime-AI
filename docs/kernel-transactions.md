@@ -75,7 +75,7 @@ dispatch 的「一个能力调用一个事务」不为 B 档拆，因为审计�
 
 全套内核测试在 `throw` 模式下跑出来的，加上读代码补的（测试没走到、生产会警告的路径）。表里每一行是一类调用点，
 「登记数」是这一行在代码里有几处 `externalCallInTransaction`（基线数的就是它）。草案编号沿用草案：1–9 是草案列的，
-10 起是守卫跑出来的。A 档 9 个登记点、B 档 13 个，与基线一致。
+10 起是守卫跑出来的。A 档 6 个登记点、B 档 13 个，与基线一致。
 
 | 草案编号 | 调用点 | 登记数 | 等什么（上限） | 事务里持有 | 档 | 改法 | 何时 |
 |---|---|---|---|---|---|---|---|
@@ -91,13 +91,13 @@ dispatch 的「一个能力调用一个事务」不为 B 档拆，因为审计�
 | 9 | 同上：`get_gatekeeper`、`test_gate_instance` | 2 | 门 health（3 s）；`test_gate_instance` 再加 `describe_operations`（15 s） | 无，调用前只读 | B | 登记保留 | — |
 | 10 | `connection-handlers.ts` `create_connection` 的 `storeConnectedAccount` | 1 | 门上存成员凭据（15 s，写） | 消费掉的连接密钥行、落地的新行 | A | 待设计：先落库提交、再存凭据，存失败时连接要有可见的「凭据未存」状态；或门侧能撤回、先存后落库 | 阶段出口前 |
 | 11 | `handlers.ts` `invoke_worker` | 0 | supervisor `spawn`，失败时回收的 `terminate`（写） | dispatch 事务不持锁，Task 自己的行在各自的短事务里先提交 | — | 已改：事务里只做 `prepareWorkerInvocation`（定义、配额、插入排队的 Task），起 WorkerRun 在 `afterCommit` 里。起失败时 Task 记 `spawn_failed`、调用报错，调用的审计行已提交、指向这个 Task；提交后、起之前内核停了，Task 停在 `queued`，由回收器的 `spawn_lost` 收 | #1764 |
-| 12 | `handlers.ts` `cancel_task` | 0 | supervisor `terminate`（写） | 同上 | — | 已改：取消 Task（`cancelTaskRow`）在 dispatch 事务里、和审计行一起提交，停 WorkerRun（`reapLiveWorkerRunsWith`）在 `afterCommit` 里；先定 Task、后收 run 的顺序不变 | 同上 |
+| 12 | `handlers.ts` `cancel_task` | 0 | supervisor `terminate`（写） | 同上 | — | 已改：取消 Task（`cancelTaskRow`）在 dispatch 事务里、和审计行一起提交，停 WorkerRun（`reapLiveWorkerRunsWith`）在 `afterCommit` 里；先定 Task、后收 run 的顺序不变。收 run 时先在一个短事务里把所有活着的 run 转成 terminated、吊销 Handle 树，再逐个停容器（同遗留 1046 的预算停止；第 16 处的 PR 随 #1764 评审的可选项改），停容器再久 Worker 也调不了能力 | 同上 |
 | 13 | `platform/runtime.ts` 运行时镜像的六处读（`tryListImages`、`tryListResidents`、`list_runtime_images`、`set_active_runtime_image`、`rollback_runtime_image`、`roll_entry_containers` 的列表） | 6 | supervisor 镜像、常驻容器列表（30 s） | 无，或在锁设置行之前 | B | 登记保留 | — |
 | 14 | `platform/runtime.ts` `roll_entry_containers` 的 `stopResident` | 1 | supervisor 停常驻容器（30 s，写） | 每个 principal 的会话 advisory lock，新 Turn 在等它 | A | 待设计：锁的用意是换容器时不让新 Turn 用旧容器；可改成锁里只标记「要换」，提交后停，Turn 起之前看标记 | 阶段出口前 |
 | 15 | `gate-address-change-handlers.ts` 预览、提议的 `describeNewHost` | 1 | 新地址的 `describe_operations`（15 s） | 无，提议消费密钥之前只读 | B | 登记保留（批准路径本来就在 `afterCommit` 里问） | — |
 | 16 | 凭据在位询问（`credentialPresence`，遗留 513）：`list_pending`、`get_action`、目标读 | 2 | 门（3 s，答案缓存） | 无，只读 | B | 登记保留 | — |
-| 16 | 同上：`propose_goal`（新提议、重放） | 2 | 同上 | 每个请求人的提议 advisory lock | A | 账户提示挪进 `afterCommit` 补到结果上 | 阶段出口前 |
-| 16 | 同上：`revise_goal_run`、采纳规划器的修订（`adoptRevision`） | 1 | 同上 | 目标行 + 步骤行 | A | 同上 | 阶段出口前，和 `propose_goal` 一个 PR |
+| 16 | 同上：`propose_goal`（新提议、重放） | 0 | 同上 | 每个请求人的提议 advisory lock | — | 已改：事务里只读库（门的地址与连接盐、内存里还没过期的答案，`checkPlanAuthority`），要问门的那一步作为 `accountHints` 交回调用方；`propose_goal` 在 `afterCommit` 里问、补在结果的提示最后。只有对人的调用（`servesPerson`）有这一步，Handle 调用方的结果和封存时机不变。账户提示不进目标行、修订、outbox、审计，也不进重放：重放提交后再问一次 | 第 16 处的 PR |
+| 16 | 同上：`revise_goal_run`、采纳规划器的修订（`adoptRevision`） | 0 | 同上 | 目标行 + 步骤行 | — | 已改：同上，`revise_goal`、`decide_plan_revision` 在 `afterCommit` 里问 | 同上 |
 
 **查到但不算的。**
 
@@ -105,4 +105,6 @@ dispatch 的「一个能力调用一个事务」不为 B 档拆，因为审计�
   解析器自己的超时是上限。
 - 嵌套连接：`invoke_worker` 的前半（`prepareWorkerInvocation`）在外层 dispatch 事务占着一条池连接时，再从同一个池取连接开短事务。
   池满时外层等内层的连接，要等到 1069 的取连接上限（30 s）报错。这不是外部调用，记在这里；起 WorkerRun 挪到提交后，前半已经
-  不必自己提交，可以改在 dispatch 事务里做。`cancel_task` 的这种嵌套随第 12 处去掉了。
+  不必自己提交，可以改在 dispatch 事务里做。改了以后排队 Task 的插入和 dispatch 一起提交、一起回滚：现在 dispatch 回滚（比如
+  审计写入失败）会留下一个没有 WorkerRun 的排队 Task，60 s 后由 `spawn_lost` 失败掉。这是下一步，不在清 A 档的范围里。
+  `cancel_task` 的这种嵌套随第 12 处去掉了。
