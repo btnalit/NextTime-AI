@@ -5,7 +5,6 @@ import type {
   TaskDirsKeepResult,
   TaskUpstreamFilesInput,
 } from '../../adapters/supervisor-client/index.js';
-import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { readStepAttemptTask } from '../task/index.js';
 import type { StepRunRow } from './types.js';
 
@@ -22,8 +21,12 @@ import type { StepRunRow } from './types.js';
  * accepted files, and the attempt does not start (I-F6).
  *
  * Whether they are there: the kernel never touches a file (I-F4), so it asks the worker-supervisor
- * (`POST /task-dirs/keep`, the same call the retention lease makes), inside the advance — the
- * `modelCatalog` precedent: an answer it cannot get throws, and the advance with it. The
+ * (`POST /task-dirs/keep`, the same call the retention lease makes). Legacy 1074 (site 3,
+ * docs/kernel-transactions.md §3): not inside the advance, which holds the run's and its steps'
+ * rows — the advance notes what it would ask ({@link judgeStepFiles} `ask`), commits, the
+ * questions go out with nothing locked ({@link askStepFiles}), and one more advance reads the
+ * answers, of the Tasks it resolves then: a step whose sources changed meanwhile asks about the
+ * new ones. An answer it cannot get throws, and the advance with it (`advance.ts`). The
  * supervisor checks each directory against the reading Task's own workspace and goal run (its
  * `owner.json`) and the bind-source rules, and checks them again when it spawns (409
  * `upstream_unavailable`, a backstop: `spawn_failed`, transient). The advancer then (§2.3):
@@ -103,6 +106,10 @@ export type StepFilesCheck =
   | { readonly kind: 'wait' }
   | { readonly kind: 'blocked'; readonly detail: string; readonly state: StepFilesState };
 
+/** What the worker-supervisor answered about Tasks' directories, by Task id, as
+ *  {@link askStepFiles} got it: `null` for one it was asked about and left out. */
+export type StepFilesAnswers = ReadonlyMap<string, StepFilesState | null>;
+
 /** Why a directory in `state` cannot be read, as a pause names it. */
 function unavailableDetail(
   readerKey: string,
@@ -121,40 +128,28 @@ function unavailableDetail(
 }
 
 /**
- * Asks the worker-supervisor whether `sources`' directories can be mounted for an attempt of
- * `readerKey` in `goalRunId` (renewing them against the retention sweep). Throws when it cannot be
- * asked (no port, an unreachable supervisor, an answer that leaves one out): the advance fails and
- * is tried again, as when the model catalog cannot be read.
+ * Whether `sources`' directories can be mounted for an attempt of `readerKey`, from `answers`:
+ * `ask` with the Tasks not asked about yet (the advance asks after it commits, then looks again).
+ * Throws when the supervisor cannot be asked (no port) or left one out: the advance fails and is
+ * tried again, as when the model catalog cannot be read.
  */
-export async function checkStepFiles(
+export function judgeStepFiles(
   port: StepFilesPort | undefined,
-  workspaceId: string,
-  goalRunId: string,
   readerKey: string,
   sources: readonly StepFilesSource[],
-): Promise<StepFilesCheck> {
+  answers: StepFilesAnswers,
+): StepFilesCheck | { readonly kind: 'ask'; readonly taskIds: readonly string[] } {
   if (!port?.keepTaskDirs) {
     throw new Error(
       `step ${readerKey} reads the files of earlier steps, and the worker-supervisor cannot be asked whether they are there`,
     );
   }
-  const keepTaskDirs = port.keepTaskDirs;
-  // Legacy 1074, tier A (docs/kernel-transactions.md §3): asked while the advance holds the goal
-  // run's and its steps' rows; to be asked after the commit instead, before S11's exit.
-  const answers = await externalCallInTransaction(
-    'A',
-    "worker-supervisor keepTaskDirs (30 s) while the advance holds the goal run's and its steps' rows",
-    () =>
-      keepTaskDirs.call(
-        port,
-        sources.map((source) => ({ taskId: source.taskId, workspaceId, goalRunId })),
-      ),
-  );
-  const states = new Map(answers.map((answer) => [answer.taskId, answer.state]));
+  const unasked = sources.filter((source) => !answers.has(source.taskId));
+  if (unasked.length > 0) return { kind: 'ask', taskIds: unasked.map((source) => source.taskId) };
   let wait = false;
   for (const source of sources) {
-    const state = states.get(source.taskId);
-    if (state === undefined) {
+    const state = answers.get(source.taskId);
+    if (state === undefined || state === null) {
       throw new Error(
         `the worker-supervisor did not answer for the files of step ${source.stepKey} (task ${source.taskId})`,
       );
@@ -171,4 +166,26 @@ export async function checkStepFiles(
     kind: 'ready',
     upstream: sources.map((source) => ({ stepKey: source.stepKey, taskId: source.taskId })),
   };
+}
+
+/**
+ * Asks the worker-supervisor about `taskIds`' directories in `goalRunId` (renewing them against
+ * the retention sweep), with no transaction open (legacy 1074): what an advance noted to ask
+ * ({@link judgeStepFiles}, `review.ts`). Throws when it cannot be asked; a Task it leaves out is
+ * `null`.
+ */
+export async function askStepFiles(
+  port: StepFilesPort,
+  workspaceId: string,
+  goalRunId: string,
+  taskIds: readonly string[],
+): Promise<StepFilesAnswers> {
+  if (!port.keepTaskDirs) {
+    throw new Error('the worker-supervisor cannot be asked whether the steps’ files are there');
+  }
+  const answered = await port.keepTaskDirs(
+    taskIds.map((taskId) => ({ taskId, workspaceId, goalRunId })),
+  );
+  const states = new Map(answered.map((answer) => [answer.taskId, answer.state]));
+  return new Map(taskIds.map((taskId) => [taskId, states.get(taskId) ?? null]));
 }

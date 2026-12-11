@@ -16,7 +16,6 @@ import {
 import type { PoolClient } from 'pg';
 import type { TaskUpstreamFilesInput } from '../../adapters/supervisor-client/index.js';
 import { redactSecrets } from '../../governance/redaction/index.js';
-import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { hasActiveSealHold, writeProbeHoldRefusal } from '../eval-seal/index.js';
 import {
   type PlannerTemplate,
@@ -36,7 +35,7 @@ import {
   settleAcceptanceCheck,
 } from './acceptance-checks.js';
 import { type GoalPlan, planAsRead } from './plan.js';
-import type { StepFilesPort } from './step-files.js';
+import type { StepFilesAnswers, StepFilesPort } from './step-files.js';
 import type { GoalRunRow, StepRunRow } from './types.js';
 
 /**
@@ -251,6 +250,11 @@ export interface ReviewPhaseContext {
   readonly stepFilesRecheckMs: number;
   readonly reviewerTemplate?: () => Promise<PlannerTemplate>;
   readonly stepFiles?: StepFilesPort;
+  /** Legacy 1074 (site 5): what the worker-supervisor answered before this advance about the
+   *  reviewed steps' directories, and where a review notes what it is to be asked once the advance
+   *  commits (`step-files.ts`). */
+  readonly stepFilesAnswers: StepFilesAnswers;
+  readonly stepFilesAsks: Set<string>;
   readonly modelCatalog?: () => Promise<ReadonlySet<string>>;
 }
 
@@ -329,6 +333,9 @@ export async function runReviews(ctx: ReviewPhaseContext): Promise<ReviewPhaseRe
 type StartOutcome =
   | { readonly kind: 'started'; readonly prepared: PreparedStepAttempt }
   | { readonly kind: 'retry'; readonly at: number }
+  /** Legacy 1074 (site 5): waits for the worker-supervisor's word, asked once the advance commits
+   *  (`ReviewPhaseContext.stepFilesAsks`); the advance after it starts the reviewer. */
+  | { readonly kind: 'ask' }
   | { readonly kind: 'settled' };
 
 /** A review check's status once {@link settleReview} looked at it. */
@@ -481,24 +488,15 @@ async function startReview(
   const mounted = new Set<string>();
   const upstream: TaskUpstreamFilesInput[] = [];
   if (withFiles.length > 0 && ctx.stepFiles?.keepTaskDirs) {
-    const stepFiles = ctx.stepFiles;
-    const keepTaskDirs = ctx.stepFiles.keepTaskDirs;
-    // Legacy 1074, tier A (docs/kernel-transactions.md §3): as `checkStepFiles`, under the goal
-    // run's row and the steps `lockSteps` holds; to move after the commit before S11's exit.
-    const answers = await externalCallInTransaction(
-      'A',
-      "worker-supervisor keepTaskDirs (30 s) while the review holds the goal run's row and its locked steps",
-      () =>
-        keepTaskDirs.call(
-          stepFiles,
-          withFiles.map((subject) => ({
-            taskId: subject.taskId,
-            workspaceId: ws,
-            goalRunId: goal.id,
-          })),
-        ),
-    );
-    const states = new Map(answers.map((answer) => [answer.taskId, answer.state]));
+    // Legacy 1074 (site 5, docs/kernel-transactions.md §3): not asked under the goal run's row and
+    // the steps `lockSteps` holds — noted, asked once the advance commits, and read by the advance
+    // after it (`step-files.ts`). A Task the supervisor left out is not mounted.
+    const unasked = withFiles.filter((subject) => !ctx.stepFilesAnswers.has(subject.taskId));
+    if (unasked.length > 0) {
+      for (const subject of unasked) ctx.stepFilesAsks.add(subject.taskId);
+      return { kind: 'ask' };
+    }
+    const states = ctx.stepFilesAnswers;
     // A reviewed step's container that has not exited yet (seconds after its result): look again.
     if (withFiles.some((subject) => states.get(subject.taskId) === 'running')) {
       return { kind: 'retry', at: ctx.now.getTime() + ctx.stepFilesRecheckMs };

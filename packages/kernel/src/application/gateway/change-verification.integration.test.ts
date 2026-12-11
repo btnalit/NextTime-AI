@@ -587,10 +587,27 @@ describe.runIf(DATABASE_URL !== undefined)(
           return all.rowCount !== 0 && free.rowCount === all.rowCount;
         });
       const free: boolean[] = [];
+      /** Moves the gate to another address while it is being probed, once (review #501 on #1766). */
+      let moveWhileProbed = false;
       setGatekeeperReadHandlerDeps({
         gatekeeperClient: {
           health: async (target: GateTarget) => {
             free.push(await segmentsFree());
+            if (moveWhileProbed) {
+              moveWhileProbed = false;
+              await withWorkspace(
+                pool,
+                { workspaceId: ws.workspaceId, principalId: ws.ownerId },
+                (client) =>
+                  client.query(
+                    `update objects
+                        set properties = jsonb_set(properties, '{endpoint}', to_jsonb($3::text))
+                      where workspace_id = $1 and id = $2`,
+                    [ws.workspaceId, gate.gatekeeperId, `https://moved-${suffix}.example.invalid`],
+                  ),
+                { skipRoleSwitch: true },
+              );
+            }
             if (target.endpoint === gate.endpoint) return { status: 'ok' };
             throw new Error('connection refused');
           },
@@ -654,6 +671,33 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(again.segment.status).toBe('verified');
       expect(again.verification).toMatchObject({ trigger: 'manual', passed: true });
       expect(free).toEqual([true, true]);
+
+      // The gate moves while it is probed: that answer (the old address's, ok) is not written; the
+      // run probes the new address and records what it answered.
+      await withWorkspace(
+        pool,
+        { workspaceId: ws.workspaceId, principalId: ws.ownerId },
+        async (client) => {
+          await client.query('set local session_replication_role = replica');
+          await client.query(
+            `update change_segments set verified_at = verified_at - make_interval(secs => $3)
+              where workspace_id = $1 and id = $2`,
+            [ws.workspaceId, segmentId, CHANGE_VERIFICATION_COOLDOWN_SECONDS + 1],
+          );
+        },
+        { skipRoleSwitch: true },
+      );
+      moveWhileProbed = true;
+      const moved = await call<ChangeVerificationResultWire>('verify_change_segment', {
+        segmentId,
+      });
+      expect(free).toEqual([true, true, true, true]);
+      expect(moved.verification).toMatchObject({
+        trigger: 'manual',
+        passed: false,
+        requirements: [{ connector: connector('site2'), met: false }],
+      });
+      expect(moved.verification.requirements[0]?.gates[0]?.health).not.toBe('ok');
     });
   },
 );

@@ -28,6 +28,7 @@ import {
 } from '../../adapters/gatekeeper-client/index.js';
 import { createOutboundTargetGuard } from '../../adapters/outbound-target/index.js';
 import {
+  getGatekeeper,
   getOperation,
   getPublishedOperation,
   operationRecordDigest,
@@ -477,7 +478,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(current?.version).toBe(1);
     });
 
-    it('legacy 1074 (site 8): the gate is asked with no lock held, and a suspension or a reconnection landing between its answer and the write refuses the write', async () => {
+    it('legacy 1074 (site 8): the gate is asked with no lock held, and a suspension, a reconnection or a move landing between its answer and the write refuses the write', async () => {
       const name = `stock.site8.${randomUUID().slice(0, 8)}`;
       await startNewGate([stockOperation(name, '/stocks')]);
       const gatekeeperId = await connect();
@@ -489,6 +490,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       const seen: boolean[] = [];
       let suspendWhileAsked = false;
       let reconnectWhileAsked = false;
+      let moveWhileAsked = false;
       const suspendIfFree = () =>
         withWorkspace(
           pool,
@@ -515,6 +517,16 @@ describe.runIf(DATABASE_URL !== undefined)(
                     set properties = jsonb_set(properties, '{connectionSecretSalt}', to_jsonb($3::text))
                   where workspace_id = $1 and id = $2`,
                 [workspaceId, gatekeeperId, newConnectionSecretSalt()],
+              );
+            }
+            // Another address, the same connection (review #501 on #1766): the answer was the old
+            // address's.
+            if (free && moveWhileAsked) {
+              await c.query(
+                `update objects
+                    set properties = jsonb_set(properties, '{endpoint}', to_jsonb($3::text))
+                  where workspace_id = $1 and id = $2`,
+                [workspaceId, gatekeeperId, `https://moved-${gatekeeperId}.example.invalid`],
               );
             }
             return free;
@@ -575,6 +587,30 @@ describe.runIf(DATABASE_URL !== undefined)(
             ),
           { skipRoleSwitch: true },
         );
+        // Moved to another address while the gate answers, the connection unchanged (review #501
+        // on #1766): refused, preview again. Moved back after.
+        const at = (await inTx((c) => getGatekeeper(c, workspaceId, gatekeeperId)))?.endpoint;
+        if (!at) throw new Error('the gate has no address');
+        moveWhileAsked = true;
+        const elsewhere = await call('refresh_operation_governance', {
+          gatekeeperId,
+          manifestDigest: preview.manifestDigest,
+        }).then(
+          () => null,
+          (err: unknown) => err,
+        );
+        expect(seen).toEqual([true, true, true]);
+        expect(elsewhere).toBeInstanceOf(GateInstanceNotAvailableError);
+        expect((elsewhere as GateInstanceNotAvailableError).code).toBe('manifest_changed');
+        moveWhileAsked = false;
+        await inTx((c) =>
+          c.query(
+            `update objects set properties = jsonb_set(properties, '{endpoint}', to_jsonb($3::text))
+              where workspace_id = $1 and id = $2`,
+            [workspaceId, gatekeeperId, at],
+          ),
+        );
+
         reconnectWhileAsked = true;
         const moved = await call('refresh_operation_governance', {
           gatekeeperId,
@@ -583,7 +619,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           () => null,
           (err: unknown) => err,
         );
-        expect(seen).toEqual([true, true, true]);
+        expect(seen).toEqual([true, true, true, true]);
         expect(moved).toBeInstanceOf(GateInstanceNotAvailableError);
         expect((moved as GateInstanceNotAvailableError).code).toBe('manifest_changed');
         const current = await inTx((c) => getOperation(c, workspaceId, gatekeeperId, name));

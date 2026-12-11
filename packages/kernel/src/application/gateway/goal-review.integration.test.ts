@@ -15,6 +15,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import type {
+  TaskDirsKeepInput,
+  TaskDirsKeepResult,
   TaskSpawnInput,
   TaskSpawnOutcome,
   TaskSupervisorClientPort,
@@ -95,6 +97,8 @@ function humanCaller(workspaceId: string, principalId: string, role: Role): Reso
 class FakeTaskSupervisorClient implements TaskSupervisorClientPort {
   readonly spawnCalls: TaskSpawnInput[] = [];
   readonly statuses = new Map<string, TaskSupervisorStatus>();
+  /** Set by a test that has the reviewed steps' files asked about (none otherwise: no files). */
+  keepTaskDirs?: (tasks: readonly TaskDirsKeepInput[]) => Promise<readonly TaskDirsKeepResult[]>;
 
   async spawn(input: TaskSpawnInput): Promise<TaskSpawnOutcome> {
     this.spawnCalls.push(input);
@@ -1214,6 +1218,50 @@ describe.runIf(DATABASE_URL !== undefined)(
         await notFlaggedByIG5([goalRunId]);
       } finally {
         await setConcurrency(null);
+      }
+    });
+
+    // Legacy 1074 (site 5, docs/kernel-transactions.md §3): the reviewed steps' files are asked
+    // about with nothing of the run locked — the advance that opens the review asks after it
+    // commits, and one more advance starts the reviewer with what the supervisor answered.
+    it('legacy 1074 (site 5): a reviewed step’s files are asked about with the run’s rows free, and mounted for the reviewer', async () => {
+      const requester = await newPrincipal('member');
+      const goalRunId = await startGoal(requester, planOf([REVIEW]));
+      const free: boolean[] = [];
+      supervisor.keepTaskDirs = async (tasks) => {
+        free.push(
+          await admin(async (client) => {
+            const run = await client.query(
+              'select 1 from goal_runs where workspace_id = $1 and id = $2 for no key update skip locked',
+              [workspaceId, goalRunId],
+            );
+            const all = await client.query(
+              'select 1 from step_runs where workspace_id = $1 and goal_run_id = $2',
+              [workspaceId, goalRunId],
+            );
+            const steps = await client.query(
+              `select 1 from step_runs where workspace_id = $1 and goal_run_id = $2
+                 for no key update skip locked`,
+              [workspaceId, goalRunId],
+            );
+            return run.rowCount === 1 && steps.rowCount === all.rowCount;
+          }),
+        );
+        return tasks.map((task) => ({ taskId: task.taskId, state: 'kept' as const }));
+      };
+      try {
+        const stepTask = await succeed(goalRunId, requester);
+        expect((await goalRow(goalRunId)).status).toBe('verifying');
+        const task = await reviewTask(goalRunId);
+        expect(free).toEqual([true]);
+        expect(task.input).toMatchObject({
+          subjects: [{ key: 'draft', status: 'succeeded', attempt: 1, files: '/upstream/draft' }],
+        });
+        const spawned = supervisor.spawnCalls.find((input) => input.taskId === task.id);
+        expect(spawned?.upstream).toEqual([{ stepKey: 'draft', taskId: stepTask }]);
+        expect(await checkRow(goalRunId)).toMatchObject({ status: 'pending', attempts: 1 });
+      } finally {
+        supervisor.keepTaskDirs = undefined;
       }
     });
 

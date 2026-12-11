@@ -335,7 +335,9 @@ export {
   type StepFilesPort,
   type StepFilesSource,
   type StepFilesSources,
-  checkStepFiles,
+  type StepFilesAnswers,
+  askStepFiles,
+  judgeStepFiles,
   resolveStepFilesSources,
 } from './step-files.js';
 
