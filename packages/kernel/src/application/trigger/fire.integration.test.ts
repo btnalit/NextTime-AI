@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import {
   type ActionRequestWire,
   ActionRequestWireSchema,
+  GOAL_STEP_STATEMENT_MAX_CHARS,
   type OutputSchema,
   type PlatformEvent,
   type PrincipalKind,
@@ -17,7 +18,7 @@ import {
   TriggerWireSchema,
 } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { type PoolLike, createPool, withWorkspace } from '../../adapters/db/pool.js';
 import type {
@@ -55,6 +56,7 @@ import {
   completeTaskWithResult,
   defaultWorkerCapabilities,
   resolveStepAuthority,
+  terminateTaskWith,
 } from '../task/index.js';
 import {
   deprecateProcedure,
@@ -1500,8 +1502,23 @@ describe.runIf(DATABASE_URL !== undefined)(
     }
 
     describe('the work a run started names it (C-006 TR4)', () => {
-      it('its step’s Task and the request it waits on read `fromTrigger` as its goal does — every read of them; a Task and a request no Trigger started read none', async () => {
-        // An approver who is not the owner: an operator holding a grant on the gate (I14).
+      /** The step attempts this block's tests started, ended after each: a live one counts against
+       *  alice's concurrent Tasks (`task.max_concurrent_worker_runs_per_user`), which later runs in
+       *  this file need for their own steps. */
+      const started: string[] = [];
+      afterEach(async () => {
+        for (const taskId of started.splice(0))
+          await terminateTaskWith(
+            { pool, privateKey, supervisorClient: supervisor },
+            workspaceId,
+            ids.alice,
+            taskId,
+          );
+      });
+      /** A run of a Trigger whose step's Worker may act: its goal advanced to the step's attempt,
+       *  which asks for one write (`asked`), next to one no step asked for (`outside`). `carol` is
+       *  an approver who is not the owner: an operator holding a grant on the gate (I14). */
+      const stepRequests = async () => {
         const carol = await newPrincipal('operator');
         const gate = await admin(async (client) => {
           const activity = await startActivity(client, workspaceId, {
@@ -1553,6 +1570,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           [workspaceId, run.goal_run_id],
         );
         if (!task) throw new Error(`goal ${run.goal_run_id} started no step attempt`);
+        started.push(task.id);
         const [workerRun] = await rows<{ id: string }>(
           'select id from worker_runs where workspace_id = $1 and task_id = $2',
           [workspaceId, task.id],
@@ -1580,6 +1598,16 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(asked.status).toBe('pending_approval');
         const outside = await ask(undefined);
         expect(outside.status).toBe('pending_approval');
+        return { carol, acting, made, run, goalRunId: run.goal_run_id, task, asked, outside };
+      };
+      const approvers = (carol: string) =>
+        [
+          { id: ids.owner, role: 'owner' },
+          { id: carol, role: 'operator' },
+        ] as const;
+
+      it('its step’s Task and the request it waits on read `fromTrigger` as its goal does — every read of them; a Task and a request no Trigger started read none', async () => {
+        const { carol, acting, made, run, goalRunId, task, asked, outside } = await stepRequests();
 
         // The Trigger as it reads now, the run that started the goal, the Trigger's conversation —
         // the same four on the goal, its Task and the request its Task made.
@@ -1590,7 +1618,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           chatId: made.chatId,
         };
         expect(made.chatId).not.toBeNull();
-        const goal = (await as('alice', 'get_goal', { goalRunId: run.goal_run_id })) as {
+        const goal = (await as('alice', 'get_goal', { goalRunId })) as {
           fromTrigger?: unknown;
         };
         expect(goal.fromTrigger).toEqual(named);
@@ -1603,12 +1631,8 @@ describe.runIf(DATABASE_URL !== undefined)(
           .find((item) => item.id === task.id);
         expect(listedTask?.fromTrigger).toEqual(named);
 
-        const readers = [
-          { id: ids.owner, role: 'owner' },
-          { id: carol, role: 'operator' },
-        ] as const;
         let listed: ActionRequestWire[] = [];
-        for (const reader of readers) {
+        for (const reader of approvers(carol)) {
           const got = ActionRequestWireSchema.parse(
             await call(reader.id, reader.role, 'get_action', { actionRequestId: asked.id }),
           );
@@ -1644,6 +1668,73 @@ describe.runIf(DATABASE_URL !== undefined)(
         if (!looseId) throw new Error('no loose Task');
         const looseRead = TaskWireSchema.parse(await as('alice', 'get_task', { taskId: looseId }));
         expect(looseRead).not.toHaveProperty('fromTrigger');
+      });
+
+      it('the request a goal step made names that goal and step on every read — the statement as every read shows it, its first line, cut; a request no step made names none (legacy 1052, TR4b)', async () => {
+        const { carol, goalRunId, task, asked, outside } = await stepRequests();
+        const [step] = await rows<{ step_key: string }>(
+          'select step_key from step_runs where workspace_id = $1 and id = $2',
+          [workspaceId, task.step_run_id],
+        );
+        if (!step) throw new Error(`no step ${task.step_run_id}`);
+        /** The request as each approver reads it: `get_action`, its `list_pending` row and its
+         *  `list_action_requests` row. */
+        const everyRead = async (actionRequestId: string) => {
+          const reads: ActionRequestWire[] = [];
+          for (const reader of approvers(carol)) {
+            reads.push(
+              ActionRequestWireSchema.parse(
+                await call(reader.id, reader.role, 'get_action', { actionRequestId }),
+              ),
+            );
+            for (const list of ['list_pending', 'list_action_requests']) {
+              const page = (await call(reader.id, reader.role, list, {})) as { items: unknown[] };
+              const row = page.items
+                .map((item) => ActionRequestWireSchema.parse(item))
+                .find((item) => item.id === actionRequestId);
+              if (!row) throw new Error(`${list} for ${reader.role} lists no ${actionRequestId}`);
+              reads.push(row);
+            }
+          }
+          return reads;
+        };
+        const named = async (statement: string, statementTruncated: boolean) => {
+          for (const read of await everyRead(asked.id))
+            expect(read.fromGoalStep).toEqual({
+              goalRunId,
+              statement,
+              statementTruncated,
+              stepKey: step.step_key,
+            });
+        };
+
+        const goal = (await as('alice', 'get_goal', { goalRunId })) as { statement: string };
+        expect(goal.statement).not.toContain('\n');
+        await named(goal.statement, false);
+        for (const read of await everyRead(outside.id))
+          expect(read).not.toHaveProperty('fromGoalStep');
+
+        // A statement stored with a credential in it (one written before proposals refused them)
+        // and a second line: masked first, then only its first line. A statement never changes
+        // (the `goal_runs` update guard), so the fixture writes it with the guards off.
+        const restate = (statement: string) =>
+          admin(async (client) => {
+            await client.query('set local session_replication_role = replica');
+            await client.query(
+              'update goal_runs set statement = $3 where workspace_id = $1 and id = $2',
+              [workspaceId, goalRunId, statement],
+            );
+          });
+        await restate(
+          `rotate the key, the old one is API_KEY=${'abcdefghijklmnopqrstuvwxyz0123'}\nthen tell the team`,
+        );
+        await named('rotate the key, the old one is API_KEY=[redacted]', true);
+        // One long line is cut at the limit, in characters, not UTF-16 units.
+        const long = `${'目'.repeat(GOAL_STEP_STATEMENT_MAX_CHARS - 1)}🎯${'标'.repeat(10)}`;
+        await restate(long);
+        await named(`${'目'.repeat(GOAL_STEP_STATEMENT_MAX_CHARS - 1)}🎯…`, true);
+        await restate('目'.repeat(GOAL_STEP_STATEMENT_MAX_CHARS));
+        await named('目'.repeat(GOAL_STEP_STATEMENT_MAX_CHARS), false);
       });
     });
 
