@@ -11,10 +11,12 @@ import {
   ChangeSegmentNotFoundError,
   ChangeSegmentRolledBackError,
   ChangeSegmentSupersededError,
+  ChangeVerificationChangedError,
   ChangeVerificationCooldownError,
   type CheckSourceRequirements,
   type SkillItemContent,
   type SourceRequirements,
+  VERIFY_ATTEMPTS,
   type WorkspaceSegmentInput,
   applyWorkspaceSegment,
   contentDigest,
@@ -32,7 +34,9 @@ import { loadChangeSegment } from './segments.js';
  * one `change_segment.verify` audit row names who ran it and how (`manual` / `system`). Only the
  * latest segment of a source that is not rolled back is verified, and a segment is not verified
  * again within the cooldown — refused before anything is probed. The systems a source needs are
- * the caller's (`CheckSourceRequirements`), injected here.
+ * the caller's (`CheckSourceRequirements`), injected here. Legacy 1074 (site 2): what a run probes
+ * is read, probed with the segment's row free, and read again under its lock; the run is recorded
+ * only when it is still the same.
  *
  * Gated on `DATABASE_URL`.
  */
@@ -65,11 +69,19 @@ const CONNECTED_OK: SourceRequirements = {
   dependencies: [{ name: 'ops-assets', minVersion: 2, status: 'up_to_date', installedVersion: 2 }],
 };
 
-/** A checker answering `answer`, counting its calls. */
-function checker(answer: SourceRequirements): CheckSourceRequirements & { calls: number } {
-  const check = async () => {
-    check.calls += 1;
-    return answer;
+type Checker = ((client: PoolClient) => CheckSourceRequirements) & { calls: number };
+
+/** A checker answering `answer`, counting its probes; what it probes reads as `basis()` each time
+ *  it is read (the same unless a test moves it). */
+function checker(answer: SourceRequirements, basis: () => string = () => 'the same'): Checker {
+  const check = (_client: PoolClient): CheckSourceRequirements => {
+    return async () => ({
+      basis: basis(),
+      ask: async () => {
+        check.calls += 1;
+        return answer;
+      },
+    });
   };
   check.calls = 0;
   return check;
@@ -127,17 +139,15 @@ describe.runIf(DATABASE_URL !== undefined)(
     const verify = (
       ws: Ws,
       segmentId: string,
-      check: CheckSourceRequirements,
+      check: Checker,
       trigger: 'manual' | 'system' = 'manual',
     ) =>
-      inWorkspace(ws, (client) =>
-        verifyChangeSegment(client, ws.workspaceId, {
-          segmentId,
-          verifiedBy: ws.ownerId,
-          trigger,
-          checkRequirements: check,
-        }),
-      );
+      verifyChangeSegment((fn) => inWorkspace(ws, fn), ws.workspaceId, {
+        segmentId,
+        verifiedBy: ws.ownerId,
+        trigger,
+        checkRequirements: check,
+      });
 
     /** Moves the segment's last run back past the cooldown: `verified_at` only moves with a new
      *  result (migration 0025's trigger), so the trigger is off for this one statement. */
@@ -239,6 +249,79 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(retryAfter).toBeLessThanOrEqual(CHANGE_VERIFICATION_COOLDOWN_SECONDS);
       expect(again.calls).toBe(0);
       expect(await verifyAudits(ws, segmentId)).toHaveLength(1);
+    });
+
+    it('legacy 1074 (site 2): probes with the segment row free; what it probes moved before the write records nothing and runs again, and moved every time refuses', async () => {
+      const ws = await newWorkspace();
+      const segmentId = await apply(ws, segment(randomUUID(), skill('# Fix it')));
+      /** Whether the segment's row is free, asked from another connection. */
+      const rowFree = () =>
+        withWorkspace(
+          pool,
+          { workspaceId: ws.workspaceId, principalId: ws.ownerId },
+          async (client) =>
+            (
+              await client.query(
+                `select id from change_segments where workspace_id = $1 and id = $2
+                  for update skip locked`,
+                [ws.workspaceId, segmentId],
+              )
+            ).rowCount === 1,
+          { skipRoleSwitch: true },
+        );
+
+      // Moves once, between the first run's probes and its write: that run writes nothing, the
+      // next one records.
+      let reads = 0;
+      const free: boolean[] = [];
+      const movesOnce = checker(CONNECTED_OK, () => (++reads <= 1 ? 'before' : 'after'));
+      const watched: Checker = Object.assign(
+        (client: PoolClient): CheckSourceRequirements =>
+          async (source, gates) => {
+            const prepared = await movesOnce(client)(source, gates);
+            return {
+              basis: prepared.basis,
+              ask: async () => {
+                free.push(await rowFree());
+                return prepared.ask();
+              },
+            };
+          },
+        {
+          get calls() {
+            return movesOnce.calls;
+          },
+        },
+      );
+      const run = await verify(ws, segmentId, watched);
+      expect(run.segment.status).toBe('verified');
+      expect(movesOnce.calls).toBe(2);
+      expect(free).toEqual([true, true]);
+      expect(await verifyAudits(ws, segmentId)).toHaveLength(1);
+
+      // Moves every time it is read: VERIFY_ATTEMPTS runs, then refused, nothing more recorded.
+      await ageLastRun(ws, segmentId);
+      let n = 0;
+      const alwaysMoves = checker(CONNECTED_OK, () => String(++n));
+      const refused = await verify(ws, segmentId, alwaysMoves).catch((err: unknown) => err);
+      expect(refused).toBeInstanceOf(ChangeVerificationChangedError);
+      expect((refused as ChangeVerificationChangedError).code).toBe('change_plan_changed');
+      expect(alwaysMoves.calls).toBe(VERIFY_ATTEMPTS);
+      expect(await verifyAudits(ws, segmentId)).toHaveLength(1);
+
+      // Two runs at once: one records; the other finds its time — under the lock when both had
+      // probed — and is refused, writing nothing.
+      await ageLastRun(ws, segmentId);
+      const both = await Promise.allSettled([
+        verify(ws, segmentId, checker(CONNECTED_OK)),
+        verify(ws, segmentId, checker(CONNECTED_OK)),
+      ]);
+      expect(both.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const lost = both.find((r) => r.status === 'rejected');
+      expect((lost as PromiseRejectedResult | undefined)?.reason).toBeInstanceOf(
+        ChangeVerificationCooldownError,
+      );
+      expect(await verifyAudits(ws, segmentId)).toHaveLength(2);
     });
 
     it('fails when a system is not connected, no gate is up, the source is unknown, or an item was replaced', async () => {

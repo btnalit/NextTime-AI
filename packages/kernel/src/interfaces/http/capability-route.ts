@@ -45,6 +45,7 @@ import {
   ChangeSegmentNotFoundError,
   ChangeSegmentRolledBackError,
   ChangeSegmentSupersededError,
+  ChangeVerificationChangedError,
   ChangeVerificationCooldownError,
   DependentSegmentsAppliedError,
   PlatformChangeDriftedError,
@@ -390,7 +391,9 @@ export function mapCapabilityError(err: unknown, capability = 'create_connection
   }
   // S11 P1 (I-A8): the segment recomputed in the applying transaction is not the one reviewed.
   // Nothing was applied; review it again.
-  if (err instanceof ChangePlanChangedError) {
+  // Legacy 1074 (site 2): what a verification probes moved between the probes and the write, run
+  // after run. Nothing was recorded; verify it again.
+  if (err instanceof ChangePlanChangedError || err instanceof ChangeVerificationChangedError) {
     return { status: 409, code: err.code, message: err.message };
   }
   // S11 AA3b-1: an admin proposal, refused with nothing written — a target that

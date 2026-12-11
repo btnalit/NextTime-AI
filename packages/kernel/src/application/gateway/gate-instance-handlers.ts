@@ -1,6 +1,8 @@
-import type { GateInstanceWire, Operation } from '@nexttime/shared';
+import type { GateInstanceWire, Operation, PrincipalKind } from '@nexttime/shared';
 import { mintGateHostToken } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
+import { withWorkspace } from '../../adapters/db/pool.js';
+import type { GateTarget } from '../../adapters/gatekeeper-client/index.js';
 import {
   assertConnectionParamsCarryNoCredentials,
   completeGateInstanceEnableRequests,
@@ -19,7 +21,6 @@ import {
 } from '../../governance/gatekeepers/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
 import { endActivity, startActivity } from '../../substrate/epistemic/index.js';
-import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import {
   assertSelfConnectionNotSuspended,
   definitionRefusal,
@@ -37,7 +38,7 @@ import {
 } from '../gates/index.js';
 import { getConfiguredTaskRuntime } from '../task/runtime.js';
 import { compareAnnouncedOperations } from './announced-operations.js';
-import type { CapabilityHandler } from './capability-handler.js';
+import type { CapabilityHandler, CapabilityHandlerResult } from './capability-handler.js';
 import { connectionGatekeeperClient } from './connection-handlers.js';
 import { platformGateIdForEndpoint, resolveGateTarget } from './gate-target.js';
 import { gateHostCredentialUrl } from './platform-gates-handlers.js';
@@ -672,54 +673,92 @@ export const refreshOperationGovernanceHandler: CapabilityHandler = async (
     manifestDigest: string;
   };
 
+  const principal = { id: ctx.principal.id, kind: ctx.principal.kind };
   const link = await findGateLinkByGatekeeper(client, workspaceId, gatekeeperId);
-  let announcedOperations: Operation[];
-  let droppedByGate: ReadonlySet<string>;
-  if (link) {
-    // R-18 (D-18): apply exactly the reviewed manifest — the digest the owner's preview showed
-    // must still be the manifest in effect, and the operations applied come from that same read.
-    ({ operations: announcedOperations } = await readManifestInEffect(
-      client,
-      link.gateId,
-      expectedDigest,
-    ));
-    // UX acceptance of #583 (P3-2): what the gate itself no longer runs gets no draft — adopting
-    // its held manifest removes it, so publishing one would bring no call back (the preview's
-    // `awaitingPlatformAdoption.dropped` and `pendingDraft.rewritable` say the same).
-    const definitions = await readGateDefinitions(client, link.gateId);
-    droppedByGate = new Set(
-      definitions === null
-        ? []
-        : announcedOperations
-            .map((operation) => operation.name)
-            .filter((name) => droppedUntilAdopted(definitions, name)),
-    );
-  } else {
+  if (!link) {
     // Legacy 214: a gate the workspace connected itself has no platform manifest — what it runs
     // is what it describes now. The same digest binding: the gate re-described between the
     // owner's `preview_gatekeeper_resync` and this confirm refuses `manifest_changed`.
-    ({ operations: announcedOperations } = await readSelfConnectedManifest(
-      client,
-      workspaceId,
-      gatekeeperId,
-      expectedDigest,
-    ));
-    droppedByGate = new Set();
+    // Legacy 1074 (site 8): checked here, asked once this call has committed, and written in a
+    // transaction of its own after the same checks again (`confirmSelfConnectedManifest`).
+    const gate = await prepareSelfConnectedManifest(client, workspaceId, gatekeeperId);
+    return {
+      result: { gatekeeperId, refreshed: [], revisionDrafts: [], unchanged: [] },
+      resourceType: 'gatekeeper',
+      resourceId: gatekeeperId,
+      afterCommit: async (pool) => {
+        const read = await describeSelfConnectedGate(gate, expectedDigest);
+        return withWorkspace(pool, { workspaceId, principalId: principal.id }, async (inner) => {
+          const { operations } = await confirmSelfConnectedManifest(inner, workspaceId, gate, read);
+          return (
+            await applyAnnouncedOperations(inner, workspaceId, principal, {
+              gatekeeperId,
+              operationNames,
+              announcedOperations: operations,
+              droppedByGate: new Set(),
+              link: null,
+            })
+          ).result;
+        });
+      },
+    };
   }
+  // R-18 (D-18): apply exactly the reviewed manifest — the digest the owner's preview showed
+  // must still be the manifest in effect, and the operations applied come from that same read.
+  const { operations: announcedOperations } = await readManifestInEffect(
+    client,
+    link.gateId,
+    expectedDigest,
+  );
+  // UX acceptance of #583 (P3-2): what the gate itself no longer runs gets no draft — adopting
+  // its held manifest removes it, so publishing one would bring no call back (the preview's
+  // `awaitingPlatformAdoption.dropped` and `pendingDraft.rewritable` say the same).
+  const definitions = await readGateDefinitions(client, link.gateId);
+  const droppedByGate = new Set(
+    definitions === null
+      ? []
+      : announcedOperations
+          .map((operation) => operation.name)
+          .filter((name) => droppedUntilAdopted(definitions, name)),
+  );
+  return applyAnnouncedOperations(client, workspaceId, principal, {
+    gatekeeperId,
+    operationNames,
+    announcedOperations,
+    droppedByGate,
+    link,
+  });
+};
+
+/** `refresh_operation_governance`'s write, from the manifest either source announced (see
+ *  `refreshOperationGovernanceHandler`). */
+async function applyAnnouncedOperations(
+  client: PoolClient,
+  workspaceId: string,
+  principal: { readonly id: string; readonly kind: PrincipalKind },
+  input: {
+    readonly gatekeeperId: string;
+    readonly operationNames: readonly string[] | undefined;
+    readonly announcedOperations: Operation[];
+    readonly droppedByGate: ReadonlySet<string>;
+    readonly link: { readonly gateId: string } | null;
+  },
+): Promise<CapabilityHandlerResult> {
+  const { gatekeeperId, operationNames, announcedOperations, droppedByGate, link } = input;
   // Legacy K: the revision drafts a changed definition gets are written under this Activity.
   // Legacy 689: undone when the call refreshed nothing and opened no draft — it would trace
   // nothing, and the call is already in the audit.
   await client.query('savepoint refresh_operation_governance_activity');
   const activity = await startActivity(client, workspaceId, {
     kind: 'governance.refresh_operation_governance',
-    principalId: ctx.principal.id,
+    principalId: principal.id,
     metadata: link ? { gatekeeperId, gateId: link.gateId } : { gatekeeperId, source: 'gate' },
   });
   const outcome = await refreshOperationGovernance(client, workspaceId, {
     gatekeeperId,
     announcedOperations,
     ...(operationNames !== undefined ? { operationNames } : {}),
-    proposedBy: { id: ctx.principal.id, kind: ctx.principal.kind },
+    proposedBy: principal,
     activityId: activity.id,
     droppedByGate,
     // Either source imports what the manifest now carries and the workspace never had, as drafts
@@ -737,7 +776,7 @@ export const refreshOperationGovernanceHandler: CapabilityHandler = async (
   for (const draft of outcome.revisionDrafts) {
     await writeAudit(client, {
       workspaceId,
-      actorPrincipalId: ctx.principal.id,
+      actorPrincipalId: principal.id,
       action: 'operation.revision_drafted',
       resourceType: 'operation',
       resourceId: draft.id,
@@ -776,7 +815,7 @@ export const refreshOperationGovernanceHandler: CapabilityHandler = async (
     resourceType: 'gatekeeper',
     resourceId: gatekeeperId,
   };
-};
+}
 
 // -------------------------------------------------------------------------------------------
 // Legacy 214: a gate the workspace connected itself — re-describe → preview the diff → open the
@@ -803,13 +842,33 @@ export const refreshOperationGovernanceHandler: CapabilityHandler = async (
  * `readManifestInEffect` does for a platform gate.
  * Entries that do not parse as an Operation are left out, as `operationsOf` does for a stored
  * manifest.
+ *
+ * Legacy 1074 (site 8; docs/kernel-transactions.md §1 (b)): three steps, so the gate is never asked
+ * while a transaction holds the self connection's shared lock a suspension waits on —
+ * `prepareSelfConnectedManifest` checks in the call's transaction, `describeSelfConnectedGate` asks
+ * once it has committed (no connection), and `confirmSelfConnectedManifest` checks again in the
+ * transaction that uses the answer, under that lock: still not linked, not suspended, not at a
+ * catalog instance's address, and the same address and credential as the gate asked — otherwise
+ * `manifest_changed` (preview it again), and nothing is written.
  */
-export async function readSelfConnectedManifest(
+export interface SelfConnectedGate {
+  readonly gatekeeperId: string;
+  readonly target: GateTarget;
+}
+
+/** What the gate described, with its digest. */
+export interface SelfConnectedManifest {
+  readonly operations: Operation[];
+  readonly digest: string;
+}
+
+/** The checks before asking (see `SelfConnectedGate`); the suspension's shared lock is held to the
+ *  end of the caller's transaction. */
+export async function prepareSelfConnectedManifest(
   client: PoolClient,
   workspaceId: string,
   gatekeeperId: string,
-  expectedDigest: string | undefined,
-): Promise<{ operations: Operation[]; digest: string }> {
+): Promise<SelfConnectedGate> {
   const record = await getGatekeeper(client, workspaceId, gatekeeperId);
   if (!record) throw new GatekeeperNotFoundError(gatekeeperId);
   const link = await findGateLinkByGatekeeper(client, workspaceId, gatekeeperId);
@@ -829,22 +888,46 @@ export async function readSelfConnectedManifest(
       `gatekeeper "${gatekeeperId}" is at the address of platform gate instance "${platformGateId}" but was not enabled from the catalog — enable that instance (enable_gate_instance) to align with its announcement`,
     );
   }
-  const target = await resolveGateTarget(client, workspaceId, record);
-  const gatekeeperClient = connectionGatekeeperClient();
-  const described = await externalCallInTransaction(
-    'A',
-    "the gate's describe_operations (15 s), while the transaction holds the self_connection share lock a suspension waits on (assertSelfConnectionNotSuspended); it moves before the transaction, rechecked under the lock (docs/kernel-transactions.md §3, site 8)",
-    () => gatekeeperClient.describeOperations(target),
-  );
+  return { gatekeeperId, target: await resolveGateTarget(client, workspaceId, record) };
+}
+
+/** Asks the gate, on no connection (see `SelfConnectedGate`). `expectedDigest`, when given, must be
+ *  the digest of what it describes (`manifest_changed`). */
+export async function describeSelfConnectedGate(
+  gate: SelfConnectedGate,
+  expectedDigest: string | undefined,
+): Promise<SelfConnectedManifest> {
+  const described = await connectionGatekeeperClient().describeOperations(gate.target);
   const operations = operationsOf(described.operations);
   const digest = manifestDigest(operations);
   if (expectedDigest !== undefined && expectedDigest !== digest) {
     throw new GateInstanceNotAvailableError(
       'manifest_changed',
-      `the gate behind gatekeeper "${gatekeeperId}" describes another manifest than the one previewed — preview it again`,
+      `the gate behind gatekeeper "${gate.gatekeeperId}" describes another manifest than the one previewed — preview it again`,
     );
   }
   return { operations, digest };
+}
+
+/** The checks again, in the transaction that uses `read` (see `SelfConnectedGate`). */
+export async function confirmSelfConnectedManifest(
+  client: PoolClient,
+  workspaceId: string,
+  asked: SelfConnectedGate,
+  read: SelfConnectedManifest,
+): Promise<SelfConnectedManifest> {
+  const now = await prepareSelfConnectedManifest(client, workspaceId, asked.gatekeeperId);
+  if (!sameGateTarget(now.target, asked.target)) {
+    throw new GateInstanceNotAvailableError(
+      'manifest_changed',
+      `the gate behind gatekeeper "${asked.gatekeeperId}" moved or was reconnected while it was being read — preview it again`,
+    );
+  }
+  return read;
+}
+
+function sameGateTarget(a: GateTarget, b: GateTarget): boolean {
+  return a.endpoint === b.endpoint && JSON.stringify(a.credential) === JSON.stringify(b.credential);
 }
 
 /**
@@ -853,44 +936,56 @@ export async function readSelfConnectedManifest(
  * `preview_gate_instance_enable` uses. `operationsToImport` without `pendingDraft` are names the
  * workspace never had (the resync imports them as drafts); `notDescribed` are published names the
  * gate no longer describes (it refuses calls to them; nothing here deprecates them). Writes nothing.
+ * Legacy 1074 (site 8): checked in the call's transaction, asked once it has committed, compared in
+ * a read of its own after the same checks again (`SelfConnectedGate`).
  */
 export const previewGatekeeperResyncHandler: CapabilityHandler = async (
   client,
   workspaceId,
   params,
+  ctx,
 ) => {
   const { gatekeeperId } = params as { gatekeeperId: string };
-  const { operations, digest } = await readSelfConnectedManifest(
-    client,
-    workspaceId,
-    gatekeeperId,
-    undefined,
-  );
-  const { operationsToImport, operationsAlreadyPresent } = await compareAnnouncedOperations(
-    client,
-    workspaceId,
-    gatekeeperId,
-    operations,
-    () => false,
-    'gate',
-  );
-  const described = new Set(operations.map((operation) => operation.name));
-  const published = await listPublishedOperationsForGatekeepers(client, workspaceId, [
-    gatekeeperId,
-  ]);
-  const notDescribed = [
-    ...new Set(published.map((row) => row.name).filter((name) => !described.has(name))),
-  ].sort();
+  const gate = await prepareSelfConnectedManifest(client, workspaceId, gatekeeperId);
+  const principalId = ctx?.principalId;
+  if (!principalId) throw new Error('preview_gatekeeper_resync: no calling principal in context');
   return {
-    result: {
-      gatekeeperId,
-      manifestDigest: digest,
-      operationsToImport,
-      operationsAlreadyPresent,
-      notDescribed,
-    },
+    result: { gatekeeperId },
     resourceType: 'gatekeeper',
     resourceId: gatekeeperId,
+    afterCommit: async (pool) => {
+      const read = await describeSelfConnectedGate(gate, undefined);
+      return withWorkspace(pool, { workspaceId, principalId }, async (inner) => {
+        const { operations, digest } = await confirmSelfConnectedManifest(
+          inner,
+          workspaceId,
+          gate,
+          read,
+        );
+        const { operationsToImport, operationsAlreadyPresent } = await compareAnnouncedOperations(
+          inner,
+          workspaceId,
+          gatekeeperId,
+          operations,
+          () => false,
+          'gate',
+        );
+        const described = new Set(operations.map((operation) => operation.name));
+        const published = await listPublishedOperationsForGatekeepers(inner, workspaceId, [
+          gatekeeperId,
+        ]);
+        const notDescribed = [
+          ...new Set(published.map((row) => row.name).filter((name) => !described.has(name))),
+        ].sort();
+        return {
+          gatekeeperId,
+          manifestDigest: digest,
+          operationsToImport,
+          operationsAlreadyPresent,
+          notDescribed,
+        };
+      });
+    },
   };
 };
 

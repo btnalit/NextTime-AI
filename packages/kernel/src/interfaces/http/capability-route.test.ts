@@ -20,6 +20,7 @@ import {
   ChangeRollbackConflictError,
   ChangeSegmentNotFoundError,
   ChangeSegmentRolledBackError,
+  ChangeVerificationChangedError,
 } from '../../application/change-plan/index.js';
 import {
   ChatNotFoundError,
@@ -258,6 +259,12 @@ describe('mapCapabilityError — S11 P1-B change segment rollback (unit)', () =>
       details: { items: [item] },
     });
     expect(mapped.message).toContain('seg-2');
+  });
+
+  it('ChangeVerificationChangedError (legacy 1074) → 409 change_plan_changed', () => {
+    const mapped = mapCapabilityError(new ChangeVerificationChangedError('seg-1'));
+    expect(mapped).toMatchObject({ status: 409, code: 'change_plan_changed' });
+    expect(mapped.message).toContain('verify it again');
   });
 });
 

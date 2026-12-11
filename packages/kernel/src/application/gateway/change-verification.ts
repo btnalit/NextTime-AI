@@ -1,11 +1,15 @@
+import { createHash } from 'node:crypto';
+import type { PackInstallStatus, PackRequirementState } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
+import type { GateTarget } from '../../adapters/gatekeeper-client/index.js';
 import { getGatekeeper } from '../../governance/gatekeepers/index.js';
 import type {
   ChangeGateRef,
   ChangeSource,
   CheckSourceRequirements,
+  PreparedSourceRequirements,
   RequirementCheck,
-  RequirementGateCheck,
+  SourceRequirements,
 } from '../change-plan/index.js';
 import {
   type GatekeeperPlatformPolicy,
@@ -41,32 +45,85 @@ import { probeGatekeeperHealth } from './gatekeeper-read-handlers.js';
  * the gates each Worker item's version names), so its requirements are those gates, one per
  * system they belong to (`gateRequirements`), each probed the same way. The verification then
  * needs every one of them to answer (`verify.ts`).
+ *
+ * Legacy 1074 (site 2): everything is read on the caller's connection first — the systems, each
+ * gate's address and credential (`resolveGateTarget`), the packs — and the probes run later, on no
+ * connection (`PreparedSourceRequirements.ask`), so no gate is asked while the segment's row is
+ * locked. `basis` is what the answers depend on, for the verification to compare under the lock.
  */
 
-async function probeGates(
+/** A gate to probe: read now, probed by `ask`. */
+interface PlannedGate {
+  readonly id: string;
+  readonly name: string;
+  readonly target: GateTarget;
+}
+
+/** A requirement as read, its gates not yet probed. */
+interface PlannedRequirement {
+  readonly connector: string;
+  readonly state: PackRequirementState;
+  readonly gates: readonly PlannedGate[];
+}
+
+interface PlannedDependency {
+  readonly name: string;
+  readonly minVersion: number;
+  readonly status: PackInstallStatus;
+  readonly installedVersion: number | null;
+}
+
+async function planGates(
   client: PoolClient,
   workspaceId: string,
   gatekeeperIds: readonly string[],
-): Promise<RequirementGateCheck[]> {
-  const targets = [];
+): Promise<PlannedGate[]> {
+  const gates: PlannedGate[] = [];
   for (const id of gatekeeperIds) {
     const gatekeeper = await getGatekeeper(client, workspaceId, id);
     if (!gatekeeper) continue;
-    targets.push({
+    gates.push({
       id,
       name: gatekeeper.name,
       target: await resolveGateTarget(client, workspaceId, gatekeeper),
     });
   }
-  // Each probe has its own short timeout and never throws; in parallel, so a run takes as long as
-  // its slowest gate.
-  return Promise.all(
-    targets.map(async ({ id, name, target }) => ({
-      id,
-      name,
-      health: await probeGatekeeperHealth(target),
-    })),
-  );
+  return gates;
+}
+
+/** What was read, with the probes still to run (see this module's comment). */
+function prepared(
+  sourceFound: boolean,
+  requirements: readonly PlannedRequirement[],
+  dependencies: readonly PlannedDependency[],
+): PreparedSourceRequirements {
+  // Hashed: the credentials the gates are probed with are part of what the answers depend on, and
+  // need not sit in a string.
+  const basis = createHash('sha256')
+    .update(JSON.stringify({ sourceFound, requirements, dependencies }))
+    .digest('hex');
+  return {
+    basis,
+    // Each probe has its own short timeout and never throws; all at once, so a run takes as long
+    // as its slowest gate.
+    ask: async (): Promise<SourceRequirements> => ({
+      sourceFound,
+      requirements: await Promise.all(
+        requirements.map(async (requirement) => ({
+          connector: requirement.connector,
+          state: requirement.state,
+          gates: await Promise.all(
+            requirement.gates.map(async ({ id, name, target }) => ({
+              id,
+              name,
+              health: await probeGatekeeperHealth(target),
+            })),
+          ),
+        })),
+      ),
+      dependencies: dependencies.map((dependency) => ({ ...dependency })),
+    }),
+  };
 }
 
 /** Whether a workspace Gatekeeper can be acted through now, by the platform's cut-offs — the one
@@ -86,7 +143,7 @@ async function gateRequirements(
   client: PoolClient,
   workspaceId: string,
   segmentGates: readonly ChangeGateRef[],
-): Promise<RequirementCheck[]> {
+): Promise<PlannedRequirement[]> {
   if (segmentGates.length === 0) return [];
   const policies = await readGatekeeperPlatformPolicies(client, workspaceId);
   const systems = new Map<string, { usable: string[]; cutOff: boolean }>();
@@ -99,14 +156,14 @@ async function gateRequirements(
     if (gatekeeper !== null && gateUsable(policy)) system.usable.push(gate.id);
     else system.cutOff = true;
   }
-  const requirements: RequirementCheck[] = [];
+  const requirements: PlannedRequirement[] = [];
   for (const connector of [...systems.keys()].sort()) {
     const system = systems.get(connector);
     if (!system) continue;
     requirements.push({
       connector,
       state: system.cutOff ? 'needs_platform' : 'connected',
-      gates: await probeGates(client, workspaceId, system.usable),
+      gates: await planGates(client, workspaceId, system.usable),
     });
   }
   return requirements;
@@ -123,11 +180,7 @@ export function sourceRequirementsChecker(
     // S11 AA3b-2: an admin proposal's segment is its own source (the record keeps its digest), so
     // it is found; it builds on no pack, and needs the gates what it wrote runs through (legacy 630).
     if (source.kind === 'admin_proposal') {
-      return {
-        sourceFound: true,
-        requirements: await gateRequirements(client, workspaceId, segmentGates),
-        dependencies: [],
-      };
+      return prepared(true, await gateRequirements(client, workspaceId, segmentGates), []);
     }
     const packs = await loadPackRegistry(registry);
     const version = packs
@@ -136,14 +189,14 @@ export function sourceRequirementsChecker(
         (candidate) =>
           String(candidate.version) === source.version && candidate.digest === source.digest,
       );
-    if (!version) return { sourceFound: false, requirements: [], dependencies: [] };
+    if (!version) return prepared(false, [], []);
     const statuses = await readPackRequirements(client, workspaceId, version.requiredConnectors);
-    const requirements: RequirementCheck[] = [];
+    const requirements: PlannedRequirement[] = [];
     for (const status of statuses) {
       requirements.push({
         connector: status.connector,
         state: status.state,
-        gates: await probeGates(
+        gates: await planGates(
           client,
           workspaceId,
           status.gatekeepers.map((gate) => gate.id),
@@ -158,6 +211,6 @@ export function sourceRequirementsChecker(
       status,
       installedVersion,
     }));
-    return { sourceFound: true, requirements, dependencies };
+    return prepared(true, requirements, dependencies);
   };
 }

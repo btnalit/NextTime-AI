@@ -20,6 +20,7 @@ import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { newConnectionSecretSalt } from '../../adapters/gatekeeper-client/connection-secret.js';
 import {
   GatekeeperClientError,
   HttpGatekeeperClient,
@@ -474,6 +475,137 @@ describe.runIf(DATABASE_URL !== undefined)(
       const current = await inTx((c) => getOperation(c, workspaceId, gatekeeperId, name));
       expect(current?.status).toBe('published');
       expect(current?.version).toBe(1);
+    });
+
+    it('legacy 1074 (site 8): the gate is asked with no lock held, and a suspension or a reconnection landing between its answer and the write refuses the write', async () => {
+      const name = `stock.site8.${randomUUID().slice(0, 8)}`;
+      await startNewGate([stockOperation(name, '/stocks')]);
+      const gatekeeperId = await connect();
+      await startGate([stockOperation(name, '/v2/stocks')]);
+
+      // The lock a platform suspension takes (exclusive) against the re-sync's check (shared):
+      // free while the gate is asked means the check is not held across the call.
+      const lockKey = `self_connection:${workspaceId}:${gatekeeperId}`;
+      const seen: boolean[] = [];
+      let suspendWhileAsked = false;
+      let reconnectWhileAsked = false;
+      const suspendIfFree = () =>
+        withWorkspace(
+          pool,
+          { workspaceId, principalId: ownerId },
+          async (c) => {
+            const taken = await c.query<{ taken: boolean }>(
+              'select pg_try_advisory_xact_lock(hashtext($1::text)) as taken',
+              [lockKey],
+            );
+            const free = taken.rows[0]?.taken === true;
+            if (free && suspendWhileAsked) {
+              await c.query(
+                `update workspace_self_connections
+                    set suspended_at = now(), suspended_by_user_id = gen_random_uuid()
+                  where workspace_id = $1 and gatekeeper_object_id = $2`,
+                [workspaceId, gatekeeperId],
+              );
+            }
+            // A new connection secret (what reconnecting the gate gives it): the answer was the
+            // old connection's.
+            if (free && reconnectWhileAsked) {
+              await c.query(
+                `update objects
+                    set properties = jsonb_set(properties, '{connectionSecretSalt}', to_jsonb($3::text))
+                  where workspace_id = $1 and id = $2`,
+                [workspaceId, gatekeeperId, newConnectionSecretSalt()],
+              );
+            }
+            return free;
+          },
+          { skipRoleSwitch: true },
+        );
+      const watching = new Proxy(client, {
+        get(target, prop) {
+          if (prop === 'describeOperations') {
+            return async (
+              gateTarget: Parameters<HttpGatekeeperClient['describeOperations']>[0],
+            ) => {
+              seen.push(await suspendIfFree());
+              return target.describeOperations(gateTarget);
+            };
+          }
+          const value = Reflect.get(target, prop, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      setConnectionHandlerDeps({
+        gatekeeperClient: watching,
+        connectionSecrets: CONNECTION_SECRETS,
+        outboundTargetGuard: createOutboundTargetGuard({
+          policy: { platformSubnets: [], allowHosts: ['127.0.0.1'] },
+        }),
+      });
+      try {
+        const preview = await call<PreviewGatekeeperResyncResultWire>('preview_gatekeeper_resync', {
+          gatekeeperId,
+        });
+        expect(preview.operationsAlreadyPresent).toEqual([
+          expect.objectContaining({ name, definitionDiffers: true }),
+        ]);
+        expect(seen).toEqual([true]);
+
+        suspendWhileAsked = true;
+        const thrown = await call('refresh_operation_governance', {
+          gatekeeperId,
+          manifestDigest: preview.manifestDigest,
+        }).then(
+          () => null,
+          (err: unknown) => err,
+        );
+        expect(seen).toEqual([true, true]);
+        expect((thrown as { code?: unknown } | null)?.code).toBe('self_connection_suspended');
+
+        // Resumed, then reconnected while the gate answers: refused, preview again.
+        suspendWhileAsked = false;
+        await withWorkspace(
+          pool,
+          { workspaceId, principalId: ownerId },
+          (c) =>
+            c.query(
+              `update workspace_self_connections set suspended_at = null, suspended_by_user_id = null
+                where workspace_id = $1 and gatekeeper_object_id = $2`,
+              [workspaceId, gatekeeperId],
+            ),
+          { skipRoleSwitch: true },
+        );
+        reconnectWhileAsked = true;
+        const moved = await call('refresh_operation_governance', {
+          gatekeeperId,
+          manifestDigest: preview.manifestDigest,
+        }).then(
+          () => null,
+          (err: unknown) => err,
+        );
+        expect(seen).toEqual([true, true, true]);
+        expect(moved).toBeInstanceOf(GateInstanceNotAvailableError);
+        expect((moved as GateInstanceNotAvailableError).code).toBe('manifest_changed');
+        const current = await inTx((c) => getOperation(c, workspaceId, gatekeeperId, name));
+        expect(current?.status).toBe('published');
+        expect(current?.version).toBe(1);
+        const drafts = await inTx((c) =>
+          queryAudit(c, workspaceId, { action: 'operation.revision_drafted' }),
+        );
+        expect(
+          drafts.filter(
+            (row) => (row.payload as { gatekeeperId?: string }).gatekeeperId === gatekeeperId,
+          ),
+        ).toEqual([]);
+      } finally {
+        setConnectionHandlerDeps({
+          gatekeeperClient: client,
+          connectionSecrets: CONNECTION_SECRETS,
+          outboundTargetGuard: createOutboundTargetGuard({
+            policy: { platformSubnets: [], allowHosts: ['127.0.0.1'] },
+          }),
+        });
+      }
     });
 
     it('a Gatekeeper enabled from a platform gate instance is refused gatekeeper_linked — it aligns to the adopted manifest', async () => {
