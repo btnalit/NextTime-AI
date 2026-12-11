@@ -379,6 +379,10 @@ import { issueHandleHandler } from './issue-handle-handler.js';
 import { listDraftRejectionsHandler } from './list-draft-rejections-handler.js';
 import { issueLlmAdminTokenHandler } from './llm-admin-handlers.js';
 import {
+  getLlmUsageDailyHandler,
+  platformLlmUsageDailyHandler,
+} from './llm-usage-daily-handlers.js';
+import {
   addMemberHandler,
   createPrincipalHandler,
   disablePrincipalHandler,
@@ -3354,6 +3358,7 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['list_grants', listGrantsHandler],
   ['list_policies', listPoliciesHandler],
   ['list_quotas', listQuotasHandler],
+  ['get_llm_usage_daily', getLlmUsageDailyHandler],
   // S8 W1-C (F6) — the selector/capability-picker and execution-readiness read models.
   ['list_capability_names', listCapabilityNamesHandler],
   ['execution_readiness', executionReadinessHandler],
@@ -3459,6 +3464,7 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['pi_drift', piDriftHandler],
   ['platform_updates', platformUpdatesHandler],
   ['platform_status', platformStatusHandler],
+  ['platform_llm_usage_daily', platformLlmUsageDailyHandler],
   // S7-E (P-D 剩余 E5, docs/development-tasks.md §5d) — application/platform/runtime.ts.
   ['set_platform_default_model', setPlatformDefaultModelHandler],
   // S11 AA2 — what an admin agent reads of the platform (platform-state-handlers.ts).

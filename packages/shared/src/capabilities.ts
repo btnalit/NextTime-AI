@@ -22,11 +22,13 @@ import {
   GoalPlannerModeSchema,
   NotificationKindSchema,
   PlatformChangeSegmentStatusSchema,
+  PlatformLlmUsageGroupBySchema,
   RejectableDraftKindSchema,
   RoleSchema,
   TriggerRunOutcomeSchema,
   TriggerStatusSchema,
   WorkerDefinitionKindSchema,
+  WorkspaceLlmUsageGroupBySchema,
 } from './enums.js';
 import {
   ActionRequestFailureKindSchema,
@@ -2593,6 +2595,25 @@ const governanceCapabilities = [
       'List the workspace’s I18 quota values (overrides merged over compiled-in defaults).',
   },
   {
+    // CB8 (C-029; docs/console-backend-followup-design-2026-12-03.md §3.1): the workspace's model
+    // calls by UTC day, split by person or by model. The owner's alone — it lists what each person
+    // spent — and a person's read (HUMAN_ONLY_CAPABILITY_NAMES): no Handle carries it.
+    name: 'get_llm_usage_daily',
+    group: 'governance',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'owner',
+    paramsSchema: z
+      .object({
+        days: z.number().int().min(1).max(wire.LLM_USAGE_DAILY_MAX_DAYS).optional(),
+        groupBy: WorkspaceLlmUsageGroupBySchema.optional(),
+      })
+      .strict(),
+    resultSchema: wire.WorkspaceLlmUsageDailyWireSchema,
+    description:
+      'The workspace’s model calls added up per UTC day (the day the daily cost budget resets on) over the last `days` days (30 unless given, at most 90), today included and a day without calls as 0: calls, refused calls, input and output tokens, the cost of the priced calls and how many had no price. `groupBy: "member"` splits each day by the person each call was made for (its Handle’s on_behalf_of; an evaluation’s runs are made for the platform’s own evaluation account, `internal`), `"model"` by provider and model; the 20 groups that cost most over the window are named and the rest added up as `others`, so a day’s groups always add up to the day. Owner only.',
+  },
+  {
     // S8 W1-C (F6 item 3, "选择器数据源...能力名"): the grantable capability-name picker for the
     // Worker editor (J7) — derived from the registry itself (`WORKER_CEILING_CAPABILITIES`, the
     // same ceiling `application/task/handle-mint.ts`'s `computeChildHandleScope` narrows a
@@ -4630,6 +4651,25 @@ const platformCapabilities = [
     resultSchema: wire.PlatformStatusWireSchema,
     description:
       'Read-only service health (kernel, postgres, llm-proxy, worker-supervisor, egress-proxy [unknown — its healthz is loopback-only by design], every gate instance’s last-known health), a 30-day cross-workspace llm_usage rollup, the most recent 50 platform audit rows, and backup posture (reports "未配置 not configured" until 遗留 6 lands — no backup timer exists).',
+  },
+  {
+    // CB8 (C-031; design §3.1): `get_llm_usage_daily` over every workspace, read workspace by
+    // workspace under its own RLS context and added up. Apart from `platform_status`, which the
+    // status page polls and whose `llmUsage30d` stays as it is.
+    name: 'platform_llm_usage_daily',
+    group: 'platform',
+    mode: 'observe',
+    channel: 'human',
+    scope: 'platform',
+    paramsSchema: z
+      .object({
+        days: z.number().int().min(1).max(wire.LLM_USAGE_DAILY_MAX_DAYS).optional(),
+        groupBy: PlatformLlmUsageGroupBySchema.optional(),
+      })
+      .strict(),
+    resultSchema: wire.PlatformLlmUsageDailyWireSchema,
+    description:
+      'Every workspace’s model calls added up per UTC day over the last `days` days (30 unless given, at most 90), with the same figures as `get_llm_usage_daily`; `groupBy: "workspace"` splits each day by workspace, `"model"` by provider and model, the 20 groups that cost most named and the rest added up as `others`.',
   },
   // P-B2b (docs/platform-admin-design.md §6.4 模块; docs/development-tasks.md §5d S7-D 决定 D1–D4):
   // the platform plane's own view of modules — every module this deployment ships
@@ -6693,6 +6733,8 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   'get_attachment_limits',
   'list_policies',
   'list_quotas',
+  // CB8: what each person spent, the owner's read.
+  'get_llm_usage_daily',
   'list_gatekeepers',
   'get_gatekeeper',
   'list_operations',
@@ -6751,6 +6793,7 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   // Handle-scope member.
   ...([
     'platform_overview',
+    'platform_llm_usage_daily',
     'list_users',
     'create_user',
     'update_user',
