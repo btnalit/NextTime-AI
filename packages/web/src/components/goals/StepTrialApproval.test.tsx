@@ -138,7 +138,7 @@ function renderPage(http: CapabilityCaller) {
 }
 
 describe('approving a trial of a step’s draft Skills (S11 GO8b)', () => {
-  it('the draft’s proposer approves what the read showed; the page then says the requester resumes', async () => {
+  it('the draft’s proposer approves what the read showed; the page then says who resumes', async () => {
     let approved = false;
     const http = scriptedHttp(
       handlers(
@@ -157,8 +157,9 @@ describe('approving a trial of a step’s draft Skills (S11 GO8b)', () => {
     expect(hint?.textContent).toMatch(
       /可以在「步骤」里这一步的提示下批准试用，只让这一步用草稿试一次/,
     );
+    // The reader is the requester too (UX P3 on #1749): resuming is theirs, said to them.
     expect((await screen.findByTestId('goal-state-note')).textContent).toMatch(
-      /能发布它的人可以在下面「步骤」里这一步的提示下批准试用，之后请求人按「继续」/,
+      /能发布它的人可以在下面「步骤」里这一步的提示下批准试用，之后你按「继续」/,
     );
     fireEvent.click(await screen.findByTestId('goal-step-trial-approve'));
     const confirm = await screen.findByTestId('goal-step-trial-confirm');
@@ -190,10 +191,21 @@ describe('approving a trial of a step’s draft Skills (S11 GO8b)', () => {
     expect(screen.getByTestId('goal-step-trial-chip').textContent).toBe('已批准试用');
     await waitFor(() =>
       expect(screen.getByTestId('goal-state-note').textContent).toMatch(
-        /步骤「fetch」的 Skill 草稿已批准试用。目标不会自己继续：请求人按「继续」后/,
+        /步骤「fetch」的 Skill 草稿已批准试用。目标不会自己继续：你按「继续」后/,
       ),
     );
     expect(screen.queryByTestId('goal-step-trial-approve')).toBeNull();
+    cleanup();
+
+    // Another builder reads who resumes in the third person.
+    renderPage(
+      scriptedHttp(handlers(() => pausedAtDraft([], [approval()]), workspace('p-bob', 'builder'))),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('goal-state-note').textContent).toMatch(
+        /步骤「fetch」的 Skill 草稿已批准试用。目标不会自己继续：请求人按「继续」后/,
+      ),
+    );
   });
 
   it('a draft carrying suspected credentials asks for the approver’s confirmation, then sends it', async () => {

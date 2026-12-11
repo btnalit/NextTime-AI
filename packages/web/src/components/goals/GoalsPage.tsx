@@ -14,6 +14,7 @@ import {
 import { useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import { sameNameIds, withSameNameId } from '../../lib/same-name.js';
+import { deriveGoalRunStatus } from '../../lib/status-tone.js';
 import { usePrincipalNames } from '../approvals/useDirectoryNames.js';
 import { Button } from '../kit/button.js';
 import { EmptyState } from '../kit/empty-state.js';
@@ -225,7 +226,7 @@ function GoalsList({ state, rows, total, principalNames, onRetry, onOpen, chats 
             >
               <span className="row-wrap" style={{ justifyContent: 'space-between' }}>
                 <span className="row-wrap">
-                  <StatusChip machine="goalRun" status={goal.status} size="s" />
+                  <StatusChip machine="goalRun" status={deriveGoalRunStatus(goal)} size="s" />
                   {goal.pauseReason ? (
                     <span className="text-small text-warn" data-testid="goal-row-pause-reason">
                       {goalPauseReasonLabel(goal.pauseReason, t)}

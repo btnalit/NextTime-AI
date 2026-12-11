@@ -279,20 +279,22 @@ function sealRefusedPauseText(
   steps: readonly StepRunWire[] | undefined,
   agentsPaused: boolean | undefined,
   t: Translate,
+  toRequester = false,
 ): string | null {
   const refused = sealRefusedStep(steps, t);
   if (refused === null) return null;
   const { reason, attempt } = refused;
+  const [whoZh, whoEn] = requesterNamed(toRequester);
   if (reason === 'evaluation_paused' && agentsPaused === false) {
     return t(
-      `需要人决定：${attempt}没有启动，因为当时评测防泄漏暂停了代请求人行动的智能体。这个暂停已经解除，可以重试这一步，也可以修订计划或取消目标。`,
-      `A person must decide: ${attempt} did not start, because the evaluation seal had paused the agents acting for the requester. That pause has been released: the step can be retried now, or revise the plan or cancel the goal.`,
+      `需要人决定：${attempt}没有启动，因为当时评测防泄漏暂停了代${whoZh}行动的智能体。这个暂停已经解除，可以重试这一步，也可以修订计划或取消目标。`,
+      `A person must decide: ${attempt} did not start, because the evaluation seal had paused the agents acting for ${whoEn}. That pause has been released: the step can be retried now, or revise the plan or cancel the goal.`,
     );
   }
   return reason === 'evaluation_paused'
     ? t(
-        `需要人决定：${attempt}没有启动，因为评测防泄漏暂停了代请求人行动的智能体。工作区所有者在「治理 → 评测」查看并解除暂停后，可以重试这一步；在此之前重试也会被拒。也可以取消目标。`,
-        `A person must decide: ${attempt} did not start, because the evaluation seal has paused the agents acting for the requester. Once a workspace owner reviews and releases the pause under Govern → Evaluation, the step can be retried; until then a retry is refused too. You can also cancel the goal.`,
+        `需要人决定：${attempt}没有启动，因为评测防泄漏暂停了代${whoZh}行动的智能体。工作区所有者在「治理 → 评测」查看并解除暂停后，可以重试这一步；在此之前重试也会被拒。也可以取消目标。`,
+        `A person must decide: ${attempt} did not start, because the evaluation seal has paused the agents acting for ${whoEn}. Once a workspace owner reviews and releases the pause under Govern → Evaluation, the step can be retried; until then a retry is refused too. You can also cancel the goal.`,
       )
     : t(
         `需要人决定：${attempt}没有启动，因为 Worker 要读的内容（这一步的输入、Worker 的系统提示词、平台的附加指令或挂载的 Skill）里有评测用例集留作测试的部分。重试会被同样拦下，因为重试沿用这次的 Worker 版本和 Skill。请修订计划，去掉这一步输入里的那段，或让这一步改用不含它的 Worker 版本（由工作区所有者或构建者发布）；在平台的附加指令里的话，平台管理员可以在「平台设置」里修改，之后再重试这一步；也可以取消目标。`,
@@ -304,8 +306,13 @@ function sealRefusedPauseText(
  *  agents (get_goal's `requesterAgentsPaused`) — no step starts, and a resumed run stops again,
  *  until the workspace owner releases it. Names the step whose start it refused when one of the
  *  plan in force did; a step refused for content reserved for evaluation needs a revision too. */
-function agentsPausedPauseText(steps: readonly StepRunWire[] | undefined, t: Translate): string {
+function agentsPausedPauseText(
+  steps: readonly StepRunWire[] | undefined,
+  t: Translate,
+  toRequester = false,
+): string {
   const refused = sealRefusedStep(steps, t);
+  const [whoZh, whoEn] = requesterNamed(toRequester);
   const where = refused
     ? t(`${refused.attempt}没有启动。`, `${refused.attempt} did not start. `)
     : '';
@@ -317,16 +324,26 @@ function agentsPausedPauseText(steps: readonly StepRunWire[] | undefined, t: Tra
         )
       : '';
   return t(
-    `需要人决定：${where}评测防泄漏暂停了代请求人行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「治理 → 评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。${withheld}`,
-    `A person must decide: ${where}The evaluation seal has paused the agents acting for the requester: until the pause is released no step of this goal starts, and resuming it only stops it again. It can go on once a workspace owner reviews and releases the pause under Govern → Evaluation; you can also revise the plan or end the goal.${withheld}`,
+    `需要人决定：${where}评测防泄漏暂停了代${whoZh}行动的智能体，暂停解除之前这个目标的步骤都不会启动，按「继续」也会再停下。工作区所有者在「治理 → 评测」查看并解除暂停后才能继续；也可以修订计划或结束目标。${withheld}`,
+    `A person must decide: ${where}The evaluation seal has paused the agents acting for ${whoEn}: until the pause is released no step of this goal starts, and resuming it only stops it again. It can go on once a workspace owner reviews and releases the pause under Govern → Evaluation; you can also revise the plan or end the goal.${withheld}`,
   );
 }
 
 /** UX P2 on #1486: the same pause, said of a run that has not stopped for it yet. */
-const AGENTS_PAUSED_AHEAD: readonly [string, string] = [
-  '评测防泄漏暂停了代请求人行动的智能体：暂停解除之前，这个目标的步骤都不会启动，目标会停下等人决定。工作区所有者在「治理 → 评测」查看并解除暂停。',
-  'The evaluation seal has paused the agents acting for the requester: until the pause is released no step of this goal starts, and the goal stops for a person to decide. A workspace owner reviews and releases it under Govern → Evaluation.',
-];
+function agentsPausedAhead(t: Translate, toRequester: boolean): string {
+  const [whoZh, whoEn] = requesterNamed(toRequester);
+  return t(
+    `评测防泄漏暂停了代${whoZh}行动的智能体：暂停解除之前，这个目标的步骤都不会启动，目标会停下等人决定。工作区所有者在「治理 → 评测」查看并解除暂停。`,
+    `The evaluation seal has paused the agents acting for ${whoEn}: until the pause is released no step of this goal starts, and the goal stops for a person to decide. A workspace owner reviews and releases it under Govern → Evaluation.`,
+  );
+}
+
+/** UX P3 on #1749: the person a goal acts for, as a note names them after a verb or 代 — 「你」 /
+ *  "you" when the reader is that person. A sentence that starts with them, or whose verb agrees
+ *  with them, is written out for each reader instead. */
+function requesterNamed(toRequester: boolean): readonly [string, string] {
+  return toRequester ? ['你', 'you'] : ['请求人', 'the requester'];
+}
 
 // ---------------------------------------------------------------------------------------------
 // A step's output contract, and the inputs it takes from earlier steps (S11 GO5d-1)
@@ -1886,7 +1903,8 @@ function acceptanceRoundOf(round: PlanningRoundWire | undefined): number | null 
  * `acceptance` (get_goal), a goal paused because the platform's look before its work did not see
  * what an absence check removes says so (S11 「门确认不存在」 B-c). With its `planRevision`, a goal
  * paused at a step that would not start says which step and why (S11 GO8a: a paused run's read
- * carries the hints of its steps that have not started).
+ * carries the hints of its steps that have not started). `readerIsRequester`: the reader is the
+ * person the goal acts for, who alone confirms or ends it — a wait on them is said to them.
  */
 export function goalStateNote(
   goal: GoalRunWire &
@@ -1905,19 +1923,21 @@ export function goalStateNote(
   unresolved: readonly UnresolvedGoalActionWire[] | undefined,
   budget: readonly BudgetRow[],
   t: Translate,
+  { readerIsRequester = false }: { readonly readerIsRequester?: boolean } = {},
 ): GoalStateNote | null {
+  const [whoZh, whoEn] = requesterNamed(readerIsRequester);
   switch (goal.status) {
     case 'proposed':
       return {
         tone: 'warn',
         text: `${t(
-          '等请求人确认计划、验收检查和预算；确认之后才开始。',
-          'Waiting for the requester to confirm the plan, its checks and budget; nothing starts before that.',
+          `等${whoZh}确认计划、验收检查和预算；确认之后才开始。`,
+          `Waiting for ${whoEn} to confirm the plan, its checks and budget; nothing starts before that.`,
         )}${
           goal.requesterAgentsPaused === true
             ? t(
-                '另外，评测防泄漏暂停了代请求人行动的智能体：确认之后步骤也不会启动，要等工作区所有者在「治理 → 评测」解除暂停。',
-                ' Besides, the evaluation seal has paused the agents acting for the requester: even once confirmed, no step starts until a workspace owner releases the pause under Govern → Evaluation.',
+                `另外，评测防泄漏暂停了代${whoZh}行动的智能体：确认之后步骤也不会启动，要等工作区所有者在「治理 → 评测」解除暂停。`,
+                ` Besides, the evaluation seal has paused the agents acting for ${whoEn}: even once confirmed, no step starts until a workspace owner releases the pause under Govern → Evaluation.`,
               )
             : ''
         }`,
@@ -1925,18 +1945,25 @@ export function goalStateNote(
     case 'running':
       // UX P2 on #1486: the next step's start will be refused, and the run stop for it.
       return goal.requesterAgentsPaused === true
-        ? { tone: 'warn', text: t(AGENTS_PAUSED_AHEAD[0], AGENTS_PAUSED_AHEAD[1]) }
+        ? { tone: 'warn', text: agentsPausedAhead(t, readerIsRequester) }
         : null;
     case 'verifying':
       // Legacy 1065: once every check the platform makes passed, nothing moves until the requester
       // says whether it was achieved — said as a wait on them, not as the platform still checking.
+      // UX P3 on #1749: to the requester it is theirs, with the two buttons only they have; anyone
+      // else is told whose word it waits for.
       return goal.awaitingConfirmation
         ? {
             tone: 'warn',
-            text: t(
-              '平台能做的验收检查都已通过（或没有），只等请求人确认是否达成：用「确认达成」，或用「结束目标…」按未达成结束。',
-              'Every check the platform makes passed (or there is none); only the requester’s word is left: Confirm achieved, or End goal… as not achieved.',
-            ),
+            text: readerIsRequester
+              ? t(
+                  '平台能做的验收检查都已通过（或没有），只等你确认是否达成：用「确认达成」，或用「结束目标…」按未达成结束。',
+                  'Every check the platform makes passed (or there is none); only your word is left: Confirm achieved, or End goal… as not achieved.',
+                )
+              : t(
+                  '平台能做的验收检查都已通过（或没有），只等请求人确认是否达成。',
+                  'Every check the platform makes passed (or there is none); only the requester’s word is left.',
+                ),
           }
         : {
             tone: 'info',
@@ -1946,7 +1973,7 @@ export function goalStateNote(
             ),
           };
     case 'paused':
-      return pausedNote(goal, unresolved, budget, t);
+      return pausedNote(goal, unresolved, budget, t, readerIsRequester);
     case 'cancelling':
       return {
         tone: 'warn',
@@ -1995,23 +2022,30 @@ function pausedNote(
   unresolved: readonly UnresolvedGoalActionWire[] | undefined,
   budget: readonly BudgetRow[],
   t: Translate,
+  toRequester: boolean,
 ): GoalStateNote {
+  const [whoZh] = requesterNamed(toRequester);
   switch (goal.pauseReason) {
     case 'requested':
       return goal.pausedByAuthority === 'owner'
         ? {
             tone: 'warn',
             text: t(
-              '这个目标已被工作区所有者锁定（谁锁定的见概览里的「暂停人」）：请求人要等所有者解除锁定才能继续，在此之前仍可以改计划、结束或取消它。',
-              'A workspace owner holds this goal (who, under Paused by in the overview): its requester can resume it once an owner lifts the hold, and can still revise, end or cancel it meanwhile.',
+              `这个目标已被工作区所有者锁定（谁锁定的见概览里的「暂停人」）：${whoZh}要等所有者解除锁定才能继续，在此之前仍可以改计划、结束或取消它。`,
+              `A workspace owner holds this goal (who, under Paused by in the overview): ${toRequester ? 'you' : 'its requester'} can resume it once an owner lifts the hold, and can still revise, end or cancel it meanwhile.`,
             ),
           }
         : {
             tone: 'info',
-            text: t(
-              '请求人暂停了这个目标，继续之前不会开始新的步骤。',
-              'The requester paused this goal; no step starts until it resumes.',
-            ),
+            text: toRequester
+              ? t(
+                  '你暂停了这个目标，继续之前不会开始新的步骤。',
+                  'You paused this goal; no step starts until you resume it.',
+                )
+              : t(
+                  '请求人暂停了这个目标，继续之前不会开始新的步骤。',
+                  'The requester paused this goal; no step starts until it resumes.',
+                ),
           };
     case 'budget_exhausted': {
       const spent = exhaustedBudget(budget)
@@ -2071,10 +2105,15 @@ function pausedNote(
       if (hints.some((hint) => hint.code === 'requester_cannot_start_workers')) {
         return {
           tone: 'warn',
-          text: t(
-            '请求人现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以请工作区所有者在「成员与授权」查看请求人的角色和状态；恢复之后才能继续。',
-            'The requester cannot start Workers now (their role, or they are disabled), so the goal is paused. A workspace owner can check their role and status in Members; it goes on once that is back.',
-          ),
+          text: toRequester
+            ? t(
+                '你现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以请工作区所有者在「成员与授权」查看你的角色和状态；恢复之后才能继续。',
+                'You cannot start Workers now (your role, or your account is disabled), so the goal is paused. A workspace owner can check your role and status in Members; it goes on once that is back.',
+              )
+            : t(
+                '请求人现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以请工作区所有者在「成员与授权」查看请求人的角色和状态；恢复之后才能继续。',
+                'The requester cannot start Workers now (their role, or they are disabled), so the goal is paused. A workspace owner can check their role and status in Members; it goes on once that is back.',
+              ),
         };
       }
       const steps = stepKeysOf(hints);
@@ -2085,16 +2124,16 @@ function pausedNote(
         return {
           tone: 'warn',
           text: t(
-            `请求人已经没有步骤${zh}需要的授权，${one ? '这一步' : '这些步骤'}${held.zh}，目标暂停了。授权恢复或改计划之后才能继续，见下面「步骤」里的说明。`,
-            `The requester no longer holds what ${one ? 'step' : 'steps'} ${en} ${one ? 'needs, so it' : 'need, so they'} ${held.en(!one)} and the goal is paused until that authority is back or the plan changes. See the notes under Steps.`,
+            `${whoZh}已经没有步骤${zh}需要的授权，${one ? '这一步' : '这些步骤'}${held.zh}，目标暂停了。授权恢复或改计划之后才能继续，见下面「步骤」里的说明。`,
+            `${toRequester ? 'You no longer hold' : 'The requester no longer holds'} what ${one ? 'step' : 'steps'} ${en} ${one ? 'needs, so it' : 'need, so they'} ${held.en(!one)} and the goal is paused until that authority is back or the plan changes. See the notes under Steps.`,
           ),
         };
       }
       return {
         tone: 'warn',
         text: t(
-          '请求人已经没有下一步需要的授权，目标暂停了。授权恢复或改计划之后才能继续。',
-          'The requester no longer holds what the next step needs; the goal is paused until that authority is back or the plan changes.',
+          `${whoZh}已经没有下一步需要的授权，目标暂停了。授权恢复或改计划之后才能继续。`,
+          `${toRequester ? 'You no longer hold' : 'The requester no longer holds'} what the next step needs; the goal is paused until that authority is back or the plan changes.`,
         ),
       };
     }
@@ -2102,7 +2141,7 @@ function pausedNote(
       // UX P2 on #1486: while the evaluation seal pauses the requester's agents, nothing goes on
       // whatever else is decided here — no step, no planner round starts — so that comes first.
       if (goal.requesterAgentsPaused === true) {
-        return { tone: 'warn', text: agentsPausedPauseText(goal.steps, t) };
+        return { tone: 'warn', text: agentsPausedPauseText(goal.steps, t, toRequester) };
       }
       // UX P2-1 on #864: the planner's work on this pause is where the decision is made.
       const proposal = goal.revisions?.find(
@@ -2132,7 +2171,12 @@ function pausedNote(
       }
       // Legacy 515 (UX acceptance of #1486): the evaluation seal refused a step's start — say so,
       // rather than the planner's round (which the seal may refuse too) or the general sentence.
-      const sealRefused = sealRefusedPauseText(goal.steps, goal.requesterAgentsPaused, t);
+      const sealRefused = sealRefusedPauseText(
+        goal.steps,
+        goal.requesterAgentsPaused,
+        t,
+        toRequester,
+      );
       if (sealRefused) return { tone: 'warn', text: sealRefused };
       const running = goal.planningRounds?.find((round) => round.status === 'running');
       if (running) {
@@ -2262,7 +2306,12 @@ function pausedNote(
       // S11 GO8a: a step that would not start as the plan has it — what its WorkerSpec names cannot
       // be used, or the requester's agent settings exclude its Worker — while no step failed.
       if (!goal.steps?.some((step) => step.status === 'failed')) {
-        const admission = admissionPauseText(goal, pauseHints(goal, ADMISSION_PAUSE_HINTS), t);
+        const admission = admissionPauseText(
+          goal,
+          pauseHints(goal, ADMISSION_PAUSE_HINTS),
+          t,
+          toRequester,
+        );
         if (admission) return { tone: 'warn', text: admission };
         // S11 GO8b: nothing stops the step any more but the pause — approving never resumes.
         const approved = pendingTrialStepKeys(goal);
@@ -2271,8 +2320,8 @@ function pausedNote(
           return {
             tone: 'info',
             text: t(
-              `步骤${zh}的 Skill 草稿已批准试用。目标不会自己继续：请求人按「继续」后，${approved.length === 1 ? '这一步' : '这些步骤'}用批准的草稿开始。`,
-              `The trial of step ${en}’s draft Skills is approved. The goal does not go on by itself: once the requester resumes it, ${approved.length === 1 ? 'the step starts' : 'the steps start'} with the drafts approved.`,
+              `步骤${zh}的 Skill 草稿已批准试用。目标不会自己继续：${whoZh}按「继续」后，${approved.length === 1 ? '这一步' : '这些步骤'}用批准的草稿开始。`,
+              `The trial of step ${en}’s draft Skills is approved. The goal does not go on by itself: once ${toRequester ? 'you resume' : 'the requester resumes'} it, ${approved.length === 1 ? 'the step starts' : 'the steps start'} with the drafts approved.`,
             ),
           };
         }
@@ -2547,7 +2596,9 @@ function admissionPauseText(
   goal: Partial<Pick<GoalDetailWire, 'steps'>>,
   hints: readonly PlanHint[],
   t: Translate,
+  toRequester: boolean,
 ): string | null {
+  const [whoZh] = requesterNamed(toRequester);
   const steps = stepKeysOf(hints);
   if (steps.length === 0) return null;
   const [hint] = hints;
@@ -2576,8 +2627,8 @@ function admissionPauseText(
     case 'step_skill_draft':
       return hint.trial !== undefined
         ? t(
-            `需要人决定：步骤「${step}」的 Worker 要用的 Skill${skillsZh}还只是草稿，这一步${held.zh}。能发布它的人可以在下面「步骤」里这一步的提示下批准试用，之后请求人按「继续」；也可以在「能力目录」发布之后按「继续」，或者在「修订计划…」里改这一步对 Worker 的调整把它换掉。`,
-            `A person must decide: the Worker of step “${step}” uses Skill ${skillsEn}, still a draft, so the step ${heldEn}. Someone who may publish it can approve a trial from the step’s note under Steps, and the requester then resumes; or publish it in Catalog and resume, or change the step’s adjustments to its Worker under “Revise plan…” to replace it.`,
+            `需要人决定：步骤「${step}」的 Worker 要用的 Skill${skillsZh}还只是草稿，这一步${held.zh}。能发布它的人可以在下面「步骤」里这一步的提示下批准试用，之后${whoZh}按「继续」；也可以在「能力目录」发布之后按「继续」，或者在「修订计划…」里改这一步对 Worker 的调整把它换掉。`,
+            `A person must decide: the Worker of step “${step}” uses Skill ${skillsEn}, still a draft, so the step ${heldEn}. Someone who may publish it can approve a trial from the step’s note under Steps, and ${toRequester ? 'you then resume' : 'the requester then resumes'}; or publish it in Catalog and resume, or change the step’s adjustments to its Worker under “Revise plan…” to replace it.`,
           )
         : t(
             `需要人决定：步骤「${step}」的 Worker 要用的 Skill${skillsZh}还只是草稿，这一步${held.zh}。在「能力目录」发布之后按「继续」，或者在「修订计划…」里改这一步对 Worker 的调整把它换掉，见下面「步骤」里的说明。`,
@@ -2610,8 +2661,8 @@ function admissionPauseText(
       );
     default:
       return t(
-        `需要人决定：请求人的智能体设置排除了步骤「${step}」的 Worker，这一步${held.zh}。见下面「步骤」里的说明。`,
-        `A person must decide: the requester’s agent settings exclude the Worker of step “${step}”, so the step ${heldEn}. See the note under Steps.`,
+        `需要人决定：${whoZh}的智能体设置排除了步骤「${step}」的 Worker，这一步${held.zh}。见下面「步骤」里的说明。`,
+        `A person must decide: ${toRequester ? 'your' : 'the requester’s'} agent settings exclude the Worker of step “${step}”, so the step ${heldEn}. See the note under Steps.`,
       );
   }
 }

@@ -32,11 +32,15 @@ import {
   AUTO_APPROVABLE_VALUES,
   type ChipStyle,
   GATE_INSTANCE_STATUS_VALUES,
+  GOAL_CHECK_DISPLAY_VALUES,
+  GOAL_RUN_DISPLAY_VALUES,
   OPERATION_ORIGIN_VALUES,
   SELF_CONNECTION_STATUS_VALUES,
   type StatusMachine,
   USER_STATUS_VALUES,
   deriveGateInstanceStatus,
+  deriveGoalCheckStatus,
+  deriveGoalRunStatus,
   deriveUserStatus,
   statusChipStyle,
   statusValues,
@@ -98,6 +102,10 @@ const MACHINES: readonly { readonly machine: StatusMachine; readonly values: rea
     { machine: 'trigger', values: TRIGGER_STATUS_VALUES },
     { machine: 'triggerRun', values: TRIGGER_RUN_OUTCOME_VALUES },
     { machine: 'triggerRevision', values: TRIGGER_REVISION_STATUS_VALUES },
+    // Legacy 1065 (UX P3 on #1749): a goal and its check, each with the derived wait on the
+    // requester beside the wire states.
+    { machine: 'goalRun', values: GOAL_RUN_DISPLAY_VALUES },
+    { machine: 'goalCheck', values: GOAL_CHECK_DISPLAY_VALUES },
   ];
 
 describe('StatusChip', () => {
@@ -168,6 +176,38 @@ describe('StatusChip', () => {
     expect(deriveGateInstanceStatus({ status: 'lost', hosted: false, lastSeenAt: null })).toBe(
       'lost',
     );
+  });
+
+  it('legacy 1065 (UX P3 on #1749): a goal that waits for its requester alone, and that check, read as a wait on them', () => {
+    expect(deriveGoalRunStatus({ status: 'verifying', awaitingConfirmation: true })).toBe(
+      'awaiting_requester',
+    );
+    // Still checking: the platform's own state.
+    expect(deriveGoalRunStatus({ status: 'verifying', awaitingConfirmation: false })).toBe(
+      'verifying',
+    );
+    expect(deriveGoalRunStatus({ status: 'running', awaitingConfirmation: false })).toBe('running');
+    // A reader the field is not given to (a scheduled task's run) keeps the wire state.
+    expect(deriveGoalRunStatus({ status: 'verifying' })).toBe('verifying');
+
+    const confirm = { kind: 'requester_confirm', status: 'pending' } as const;
+    expect(deriveGoalCheckStatus(confirm, true)).toBe('awaiting_requester');
+    expect(deriveGoalCheckStatus(confirm, false)).toBe('pending');
+    expect(deriveGoalCheckStatus({ kind: 'observe_predicate', status: 'pending' }, true)).toBe(
+      'pending',
+    );
+    expect(deriveGoalCheckStatus({ kind: 'requester_confirm', status: 'passed' }, true)).toBe(
+      'passed',
+    );
+
+    for (const machine of ['goalRun', 'goalCheck'] as const) {
+      const style = statusChipStyle(machine, 'awaiting_requester');
+      expect(style.tone).toBe('warn');
+      expect(style.label).toEqual({ zh: '等请求人确认', en: 'Waiting for the requester' });
+    }
+    // The wire states read as before.
+    expect(resolveLabel(statusChipStyle('goalRun', 'verifying').label)).toBe('验收中');
+    expect(resolveLabel(statusChipStyle('goalCheck', 'pending').label)).toBe('验收中');
   });
 
   it('forwards testId as data-testid', () => {

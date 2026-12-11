@@ -13,7 +13,7 @@ import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
 import { draftScope, forgetDraft, loadDraftValue } from '../../lib/drafts.js';
 import { describeError } from '../../lib/errors.js';
 import { actionKindTagText, excerpt, formatDateTime, formatRelative } from '../../lib/format.js';
-import { goalOperations } from '../../lib/goal-actions.js';
+import { goalOperations, isRequester } from '../../lib/goal-actions.js';
 import { plannerNeedsAttention } from '../../lib/goal-planner.js';
 import {
   goalBudgetRows,
@@ -29,7 +29,7 @@ import {
 import { type Translate, useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import { hrefs } from '../../lib/router.js';
-import { labelText, statusChipStyle } from '../../lib/status-tone.js';
+import { deriveGoalRunStatus, labelText, statusChipStyle } from '../../lib/status-tone.js';
 import { ProxyOutcomeNote } from '../ProxyOutcomeNote.js';
 import { useGatekeeperNames } from '../approvals/useDirectoryNames.js';
 import { useObjectLabels } from '../graph/useObjectLabels.js';
@@ -251,7 +251,9 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
   const goal = detail.state.data;
   const unresolvedItems = unresolved.state.status === 'ready' ? unresolved.state.data : undefined;
   const budget = goalBudgetRows(goal, t);
-  const note = goalStateNote(goal, unresolvedItems, budget, t);
+  const note = goalStateNote(goal, unresolvedItems, budget, t, {
+    readerIsRequester: isRequester(goal, viewer),
+  });
   // S11 GO10 (coordinator on #870): the planner rounds, right after the plan revisions they share
   // a limit with — a count of their own on the card, not a budget dimension.
   const plannerRounds = plannerRoundsRow(goal, t);
@@ -294,7 +296,7 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
       ) : null}
 
       <div className="row-wrap" data-testid="goal-status">
-        <StatusChip machine="goalRun" status={goal.status} />
+        <StatusChip machine="goalRun" status={deriveGoalRunStatus(goal)} />
         {goal.pauseReason ? (
           <span className="text-warn">
             {goalPauseReasonLabel(goal.pauseReason, t)}
