@@ -2053,6 +2053,185 @@ a.dp-strip-link:hover {
   background: var(--surface-2);
 }
 
+/* CB8-2: the column chart (`components/kit/daily-bars.tsx`) — one column a day on one baseline.
+ * Columns ≤ 24px with a 4px rounded top, 2px of surface between neighbours, hairline gridlines
+ * whose numbers sit in the left gutter in the text ink. The gutter is as wide as the longest number
+ * the caller formats (`$1,500`), so the plot never slides under it. */
+.dp-bars {
+  margin: 0;
+  --dp-bars-gutter: 52px;
+  --dp-bars-height: 160px;
+}
+
+.dp-bars-plot {
+  position: relative;
+  height: var(--dp-bars-height);
+  padding-left: var(--dp-bars-gutter);
+}
+
+.dp-bars-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.dp-bars-gridline {
+  position: absolute;
+  left: var(--dp-bars-gutter);
+  right: 0;
+  height: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* The number sits in the gutter, right-aligned, its middle on the line. */
+.dp-bars-tick {
+  position: absolute;
+  right: 100%;
+  top: 0;
+  padding-right: 6px;
+  transform: translateY(-50%);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--text-3);
+}
+
+.dp-bars-cols {
+  position: relative;
+  display: grid;
+  column-gap: 2px;
+  height: 100%;
+  align-items: end;
+}
+
+.dp-bar {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.dp-bar-fill {
+  display: block;
+  width: 100%;
+  max-width: 24px;
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: var(--chart-1);
+}
+
+/* The day the readout shows: the other columns step back, so it reads without a second colour. */
+.dp-bars-cols:has(.dp-bar[data-active="true"]) .dp-bar:not([data-active="true"]) .dp-bar-fill {
+  opacity: 0.45;
+}
+
+.dp-bar[data-active="true"] {
+  background: var(--surface-2);
+}
+
+.dp-bar:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.dp-bars-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--space-1);
+  padding-left: var(--dp-bars-gutter);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+
+/* The usage readout (`components/usage/UsageTrend`): four figures in a row that wraps, the label
+ * small and grey above a 20px tabular value. */
+.usage-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin: var(--space-1) 0 0;
+}
+
+.usage-figures > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.usage-figures dt {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.usage-figures dd {
+  margin: 0;
+  font-size: var(--fs-19);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.usage-figures-note {
+  margin: var(--space-1) 0 0;
+}
+
+/* A group's share in the ranking: a thin track, the share filled in the series colour, the
+ * percentage beside it in the text ink. */
+.usage-share {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-share-track {
+  display: block;
+  width: 80px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--chart-track);
+  overflow: hidden;
+}
+
+.usage-share-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--chart-1);
+}
+
+/* The daily cost row's bar (C-032) carries severity, its line says it in words: from the 80%
+ * warning on, the warning tone; at the limit, the danger tone. */
+.usage-share-fill.is-warn {
+  background: var(--warn);
+}
+
+.usage-share-fill.is-danger {
+  background: var(--danger);
+}
+
+/* While a new window or split loads, the last one stays in place, stepped back — no jump. */
+.dp-refetching {
+  opacity: 0.6;
+  transition: opacity 120ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dp-refetching {
+    transition: none;
+  }
+}
+
 /* Console redesign batch 1b: 「等你决定」 rows (`components/decisions/DecisionList`) — in the bell's
  * popover and on 今天. A kind's icon tile (decorative hue), the decision, its kind and how long it
  * has waited, a chevron when it opens somewhere. Rows divided by a hairline; 44px+ targets. */

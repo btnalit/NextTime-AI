@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type {
+  PlatformLlmUsageDailyWire,
   PlatformOverviewWire,
   PlatformStatusWire,
   PlatformWorkspaceWire,
@@ -39,12 +40,26 @@ function defaultStatus(): PlatformStatusWire {
   };
 }
 
+/** CB8-2: the 费用趋势 card reads `platform_llm_usage_daily` on its own; every scripted client
+ *  answers it with an empty 30-day window unless a test overrides it. */
+function emptyPlatformUsage(): PlatformLlmUsageDailyWire {
+  return {
+    from: '2026-11-12',
+    to: '2026-12-11',
+    checkedAt: '2026-12-11T09:00:00.000Z',
+    groupBy: null,
+    groups: [],
+    days: [],
+  };
+}
+
 function scriptedHttp(
   handlers: Record<string, (params: unknown) => unknown | Promise<unknown>>,
 ): CapabilityCaller & { readonly calls: { readonly name: string; readonly params: unknown }[] } {
   const calls: { name: string; params: unknown }[] = [];
   const merged: Record<string, (params: unknown) => unknown | Promise<unknown>> = {
     platform_status: () => defaultStatus(),
+    platform_llm_usage_daily: () => emptyPlatformUsage(),
     ...handlers,
   };
   return {
@@ -878,6 +893,47 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     renderPage(http);
     await screen.findByTestId('platform-cost-error');
     expect(screen.getByTestId('platform-checklist')).toBeTruthy();
+  });
+
+  it('CB8-2 (C-031): 费用趋势 reads platform_llm_usage_daily for 30 days and draws a bar per day', async () => {
+    const day = (date: string, costUsd: number, calls: number) => ({
+      date,
+      calls,
+      refusedCalls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd,
+      unpricedCalls: 0,
+      groups: [],
+    });
+    const http = scriptedHttp({
+      platform_overview: () => overview(),
+      list_workspaces: () => ({ items: [] }),
+      platform_llm_usage_daily: () => ({
+        ...emptyPlatformUsage(),
+        from: '2026-12-10',
+        days: [day('2026-12-10', 0.5, 2), day('2026-12-11', 1.5, 3)],
+      }),
+    });
+    renderPage(http);
+    const chart = await screen.findByTestId('platform-usage-trend-chart');
+    expect(chart.querySelectorAll('.dp-bar')).toHaveLength(2);
+    expect(screen.getByTestId('platform-usage-trend-figures-cost').textContent).toContain('$2.00');
+    expect(http.calls.filter((c) => c.name === 'platform_llm_usage_daily')).toEqual([
+      { name: 'platform_llm_usage_daily', params: { days: 30 } },
+    ]);
+  });
+
+  it('CB8-2 (C-031): a platform_llm_usage_daily failure stays inside 费用趋势; the 30-day cost card still shows', async () => {
+    const http = scriptedHttp({
+      platform_overview: () => overview(),
+      list_workspaces: () => ({ items: [] }),
+      platform_llm_usage_daily: () => Promise.reject(new HttpError('network', 'boom')),
+    });
+    renderPage(http);
+    await screen.findByTestId('platform-usage-trend-error');
+    expect(screen.getByTestId('platform-cost-value').textContent).toBe('无费用记录');
+    expect(screen.queryByTestId('platform-cost-error')).toBeNull();
   });
 
   it('S8 W4-C: 待审批 / 运行中 render the kernel’s cross-workspace counts', async () => {

@@ -1,0 +1,470 @@
+import type { LlmUsageFiguresWire } from '@nexttime/shared';
+import { useEffect, useRef, useState } from 'react';
+import { useCapability } from '../../hooks/useCapability.js';
+import type { CapabilityCaller } from '../../lib/clients.js';
+import { type Lang, type Translate, useLang, useT } from '../../lib/i18n.js';
+import {
+  type UsageDailyWire,
+  type UsageGroupWire,
+  type UsageMetric,
+  callsTick,
+  costTick,
+  formatCost,
+  formatCount,
+  formatTokens,
+  metricValue,
+  usageGroupKey,
+  usageGroupName,
+  utcDayLabel,
+  utcDayTick,
+  windowIsEmpty,
+  windowTotals,
+} from '../../lib/usage-daily.js';
+import { DailyBars, niceCeiling } from '../kit/daily-bars.js';
+import { DataTable, type DataTableColumn } from '../kit/data-table.js';
+import { EmptyState } from '../kit/empty-state.js';
+import { ErrorBanner } from '../kit/error-banner.js';
+import { Icon } from '../kit/icon.js';
+import { SkeletonRows } from '../kit/skeleton.js';
+import { Tabs } from '../kit/tabs.js';
+
+/** Which read: the workspace's (`get_llm_usage_daily`, its owner's) or every workspace's
+ *  (`platform_llm_usage_daily`, a platform administrator's). Only how a read may be split differs. */
+export type UsageScope = 'workspace' | 'platform';
+
+type Days = '7' | '30' | '90';
+type Split = 'none' | 'member' | 'model' | 'workspace';
+
+export interface UsageTrendProps {
+  readonly http: CapabilityCaller;
+  readonly scope: UsageScope;
+  /** The block's; its parts take `<testId>-…`. */
+  readonly testId: string;
+}
+
+/**
+ * components/usage/UsageTrend (CB8-2, C-029 on 模型与配额, C-031 on 平台概览): model usage per UTC
+ * day over the last 7, 30 or 90 days — the cost of the priced calls or the number of calls, one
+ * column a day — and, split by person, model or workspace, which of them it went to.
+ *
+ * The controls sit in one row above everything they scope (window, what the columns measure, how
+ * to split), and the readout, the chart, the ranking and the table of days all read the same
+ * response, so their numbers always agree. The readout shows the window's totals, or the day the
+ * pointer or the keyboard is on; it is a live region, so a screen reader hears the day too. Every
+ * figure is also in the table of days (a disclosure under the chart), so nothing is only in the
+ * chart. While a new window or split loads, the previous one stays in place, stepped back, with no
+ * skeleton and no jump.
+ */
+export function UsageTrend({ http, scope, testId }: UsageTrendProps) {
+  const t = useT();
+  const { lang } = useLang();
+  const [days, setDays] = useState<Days>('30');
+  const [metric, setMetric] = useState<UsageMetric>('cost');
+  const [split, setSplit] = useState<Split>('none');
+  const [active, setActive] = useState<string | null>(null);
+
+  const params = { days: Number(days), ...(split !== 'none' ? { groupBy: split } : {}) };
+  // Each read by its own name (the capability matrix guard looks for the literal call); only the
+  // one for this scope is ever sent.
+  const workspaceRead = useCapability<UsageDailyWire>(http, 'get_llm_usage_daily', params, {
+    enabled: scope === 'workspace',
+  });
+  const platformRead = useCapability<UsageDailyWire>(http, 'platform_llm_usage_daily', params, {
+    enabled: scope === 'platform',
+  });
+  const read = scope === 'workspace' ? workspaceRead : platformRead;
+
+  // The last read that arrived, kept on screen while the next one loads.
+  const shown = useRef<UsageDailyWire | null>(null);
+  if (read.state.status === 'ready') shown.current = read.state.data;
+  const data = shown.current;
+  const refetching = read.state.status === 'loading' && data !== null;
+
+  // A day from the previous window is not a day of this one.
+  const windowKey = data ? `${data.from}:${data.to}` : '';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on a new window only.
+  useEffect(() => setActive(null), [windowKey]);
+
+  const splitOptions =
+    scope === 'workspace'
+      ? [
+          { value: 'none' as const, label: t('不拆分', 'Total') },
+          { value: 'member' as const, label: t('按人', 'By person') },
+          { value: 'model' as const, label: t('按模型', 'By model') },
+        ]
+      : [
+          { value: 'none' as const, label: t('不拆分', 'Total') },
+          { value: 'workspace' as const, label: t('按工作区', 'By workspace') },
+          { value: 'model' as const, label: t('按模型', 'By model') },
+        ];
+
+  return (
+    <div className="stack" data-testid={testId}>
+      <div className="row-wrap" data-testid={`${testId}-controls`}>
+        <Tabs<Days>
+          ariaLabel={t('时间范围', 'Window')}
+          value={days}
+          onChange={setDays}
+          options={(['7', '30', '90'] as const).map((value) => ({
+            value,
+            label: t(`近 ${value} 天`, `${value} days`),
+            testId: `${testId}-days-${value}`,
+          }))}
+        />
+        <Tabs<UsageMetric>
+          ariaLabel={t('柱子表示', 'Columns show')}
+          value={metric}
+          onChange={setMetric}
+          options={[
+            { value: 'cost', label: t('费用', 'Cost'), testId: `${testId}-metric-cost` },
+            { value: 'calls', label: t('调用次数', 'Calls'), testId: `${testId}-metric-calls` },
+          ]}
+        />
+        <Tabs<Split>
+          ariaLabel={t('拆分', 'Split')}
+          value={split}
+          onChange={setSplit}
+          options={splitOptions.map((option) => ({
+            ...option,
+            testId: `${testId}-split-${option.value}`,
+          }))}
+        />
+      </div>
+
+      {data === null ? (
+        read.state.status === 'error' ? (
+          <ErrorBanner
+            error={read.state.error}
+            title={t('无法加载用量', 'Could not load usage')}
+            onRetry={() => void read.reload()}
+            testId={`${testId}-error`}
+          />
+        ) : (
+          <SkeletonRows
+            count={3}
+            label={t('正在加载用量…', 'Loading usage')}
+            testId={`${testId}-loading`}
+          />
+        )
+      ) : (
+        <div
+          className={refetching ? 'stack dp-refetching' : 'stack'}
+          aria-busy={refetching || undefined}
+          data-testid={`${testId}-body`}
+        >
+          {read.state.status === 'error' ? (
+            <ErrorBanner
+              error={read.state.error}
+              title={t('无法加载用量', 'Could not load usage')}
+              onRetry={() => void read.reload()}
+              testId={`${testId}-error`}
+            />
+          ) : null}
+          <UsageBody
+            data={data}
+            metric={metric}
+            active={active}
+            onActiveChange={setActive}
+            testId={testId}
+            t={t}
+            lang={lang}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function UsageBody({
+  data,
+  metric,
+  active,
+  onActiveChange,
+  testId,
+  t,
+  lang,
+}: {
+  readonly data: UsageDailyWire;
+  readonly metric: UsageMetric;
+  readonly active: string | null;
+  readonly onActiveChange: (key: string | null) => void;
+  readonly testId: string;
+  readonly t: Translate;
+  readonly lang: Lang;
+}) {
+  const totals = windowTotals(data);
+  const activeDay = active !== null ? data.days.find((day) => day.date === active) : undefined;
+  const top = niceCeiling(Math.max(0, ...data.days.map((day) => metricValue(day, metric))));
+
+  return (
+    <>
+      <div aria-live="polite" data-testid={`${testId}-readout`}>
+        <div className="text-3 text-small" data-testid={`${testId}-readout-when`}>
+          {activeDay ? (
+            <>
+              <DayTime date={activeDay.date} lang={lang} />
+              {t('（UTC）', ' (UTC)')}
+            </>
+          ) : (
+            <>
+              {t(`近 ${data.days.length} 天合计（`, `Last ${data.days.length} days (`)}
+              <DayTime date={data.from} lang={lang} />
+              {t(' 到 ', ' to ')}
+              <DayTime date={data.to} lang={lang} />
+              {t('，UTC）', ', UTC)')}
+            </>
+          )}
+        </div>
+        <Figures figures={activeDay ?? totals} testId={`${testId}-figures`} t={t} lang={lang} />
+      </div>
+
+      {windowIsEmpty(data) ? (
+        <EmptyState
+          icon={<Icon name="cpu" size="s" />}
+          title={t(
+            `近 ${data.days.length} 天没有模型调用`,
+            `No model calls in the last ${data.days.length} days`,
+          )}
+          variant="inline"
+          testId={`${testId}-empty`}
+        />
+      ) : (
+        <DailyBars
+          testId={`${testId}-chart`}
+          label={
+            metric === 'cost'
+              ? t('每天的费用', 'Cost per day')
+              : t('每天的调用次数', 'Calls per day')
+          }
+          formatTick={(value) =>
+            metric === 'cost' ? costTick(value, top) : callsTick(value, lang)
+          }
+          active={active}
+          onActiveChange={onActiveChange}
+          bars={data.days.map((day) => ({
+            key: day.date,
+            value: metricValue(day, metric),
+            tick: utcDayTick(day.date),
+            description: t(
+              `${utcDayLabel(day.date, lang)}：费用 ${formatCost(day.costUsd)}，调用 ${formatCount(day.calls, lang)} 次`,
+              `${utcDayLabel(day.date, lang)}: cost ${formatCost(day.costUsd)}, ${formatCount(day.calls, lang)} calls`,
+            ),
+          }))}
+        />
+      )}
+
+      {data.groups.length > 0 ? (
+        <Ranking data={data} metric={metric} testId={`${testId}-groups`} t={t} lang={lang} />
+      ) : null}
+
+      {windowIsEmpty(data) ? null : (
+        <details className="text-small" data-testid={`${testId}-table`}>
+          <summary>{t('每天的数字', 'Figures per day')}</summary>
+          <DataTable
+            ariaLabel={t('每天的模型用量', 'Model usage per day')}
+            data={[...data.days].reverse()}
+            getRowId={(day) => day.date}
+            rowTestId={(day) => `${testId}-day-${day.date}`}
+            columns={dayColumns(t, lang)}
+          />
+        </details>
+      )}
+    </>
+  );
+}
+
+/** The readout's figures: cost first (with how many calls had no price), then calls, refused
+ *  calls and tokens. Values lead, in the text ink. */
+/** A UTC day as the readout and the table write it (「12月3日」), in a `<time>` — the days move with
+ *  the real clock, which the screenshot gate masks (e2e/lib/determinism.ts MASK_SELECTORS). */
+function DayTime({ date, lang }: { readonly date: string; readonly lang: Lang }) {
+  return <time dateTime={date}>{utcDayLabel(date, lang)}</time>;
+}
+
+function Figures({
+  figures,
+  testId,
+  t,
+  lang,
+}: {
+  readonly figures: LlmUsageFiguresWire;
+  readonly testId: string;
+  readonly t: Translate;
+  readonly lang: Lang;
+}) {
+  return (
+    <>
+      <dl className="usage-figures" data-testid={testId}>
+        <div>
+          <dt>{t('费用', 'Cost')}</dt>
+          <dd data-testid={`${testId}-cost`}>{formatCost(figures.costUsd)}</dd>
+        </div>
+        <div>
+          <dt>{t('调用', 'Calls')}</dt>
+          <dd data-testid={`${testId}-calls`}>{formatCount(figures.calls, lang)}</dd>
+        </div>
+        <div>
+          <dt>{t('被拒', 'Refused')}</dt>
+          <dd data-testid={`${testId}-refused`}>{formatCount(figures.refusedCalls, lang)}</dd>
+        </div>
+        <div>
+          <dt>{t('输入 / 输出 tokens', 'Input / output tokens')}</dt>
+          <dd data-testid={`${testId}-tokens`}>
+            {formatTokens(figures.inputTokens, lang)} / {formatTokens(figures.outputTokens, lang)}
+          </dd>
+        </div>
+      </dl>
+      {figures.unpricedCalls > 0 ? (
+        <p className="usage-figures-note text-3 text-small" data-testid={`${testId}-unpriced`}>
+          {t(
+            `其中 ${formatCount(figures.unpricedCalls, lang)} 次调用的模型没有配置价格，费用只算了有价格的部分。`,
+            `${formatCount(figures.unpricedCalls, lang)} of the calls were to a model with no price set; the cost counts only the priced ones.`,
+          )}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** Who or what the window's usage went to, most first as the kernel orders them (by cost, then by
+ *  calls); the share follows what the columns show. */
+function Ranking({
+  data,
+  metric,
+  testId,
+  t,
+  lang,
+}: {
+  readonly data: UsageDailyWire;
+  readonly metric: UsageMetric;
+  readonly testId: string;
+  readonly t: Translate;
+  readonly lang: Lang;
+}) {
+  const total = data.groups.reduce((sum, group) => sum + metricValue(group, metric), 0);
+  const columns: DataTableColumn<UsageGroupWire>[] = [
+    {
+      id: 'name',
+      header:
+        data.groupBy === 'member'
+          ? t('人', 'Person')
+          : data.groupBy === 'workspace'
+            ? t('工作区', 'Workspace')
+            : t('模型', 'Model'),
+      priority: 'primary',
+      cell: (group) => (
+        <span className="row-wrap gap-1">
+          <span
+            className={group.kind === 'model' ? 'mono' : undefined}
+            data-testid="usage-group-name"
+          >
+            {usageGroupName(group, t)}
+          </span>
+          {group.kind === 'member' && group.internal ? (
+            <span className="tag" data-testid="usage-group-internal">
+              {t('平台内部', 'Platform internal')}
+            </span>
+          ) : null}
+        </span>
+      ),
+    },
+    {
+      id: 'share',
+      header: metric === 'cost' ? t('费用占比', 'Share of cost') : t('调用占比', 'Share of calls'),
+      priority: 'high',
+      cell: (group) => {
+        const share = total > 0 ? metricValue(group, metric) / total : 0;
+        return (
+          <span className="usage-share" data-testid="usage-group-share">
+            <span className="usage-share-track" aria-hidden="true">
+              <span
+                className="usage-share-fill"
+                style={{ width: `${(share * 100).toFixed(2)}%` }}
+              />
+            </span>
+            <span>{Math.round(share * 100)}%</span>
+          </span>
+        );
+      },
+    },
+    {
+      id: 'cost',
+      header: t('费用', 'Cost'),
+      priority: 'high',
+      cellClassName: 'tabular-nums',
+      cell: (group) => <span data-testid="usage-group-cost">{formatCost(group.costUsd)}</span>,
+    },
+    {
+      id: 'calls',
+      header: t('调用', 'Calls'),
+      cellClassName: 'tabular-nums',
+      cell: (group) => formatCount(group.calls, lang),
+    },
+    {
+      id: 'tokens',
+      header: t('输入 / 输出 tokens', 'Input / output tokens'),
+      priority: 'low',
+      cellClassName: 'tabular-nums',
+      cell: (group) =>
+        `${formatTokens(group.inputTokens, lang)} / ${formatTokens(group.outputTokens, lang)}`,
+    },
+  ];
+  return (
+    <DataTable
+      ariaLabel={t('用量去向', 'Where the usage went')}
+      data={data.groups}
+      getRowId={usageGroupKey}
+      rowTestId={() => 'usage-group-row'}
+      columns={columns}
+      testId={testId}
+    />
+  );
+}
+
+function dayColumns(
+  t: Translate,
+  lang: Lang,
+): readonly DataTableColumn<UsageDailyWire['days'][number]>[] {
+  return [
+    {
+      id: 'date',
+      header: t('日期（UTC）', 'Day (UTC)'),
+      priority: 'primary',
+      cell: (day) => <DayTime date={day.date} lang={lang} />,
+    },
+    {
+      id: 'cost',
+      header: t('费用', 'Cost'),
+      priority: 'high',
+      cellClassName: 'tabular-nums',
+      cell: (day) => formatCost(day.costUsd),
+    },
+    {
+      id: 'calls',
+      header: t('调用', 'Calls'),
+      priority: 'high',
+      cellClassName: 'tabular-nums',
+      cell: (day) => formatCount(day.calls, lang),
+    },
+    {
+      id: 'refused',
+      header: t('被拒', 'Refused'),
+      cellClassName: 'tabular-nums',
+      cell: (day) => formatCount(day.refusedCalls, lang),
+    },
+    {
+      id: 'tokens',
+      header: t('输入 / 输出 tokens', 'Input / output tokens'),
+      cellClassName: 'tabular-nums',
+      cell: (day) =>
+        `${formatTokens(day.inputTokens, lang)} / ${formatTokens(day.outputTokens, lang)}`,
+    },
+    {
+      id: 'unpriced',
+      header: t('没价格的调用', 'Unpriced calls'),
+      priority: 'low',
+      cellClassName: 'tabular-nums',
+      cell: (day) => formatCount(day.unpricedCalls, lang),
+    },
+  ];
+}

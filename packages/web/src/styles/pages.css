@@ -1741,6 +1741,12 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   overflow-wrap: anywhere;
 }
 
+/* #1756 UX P3: the goal statement in an approval's origin line (approvals/RequestOrigin) reads in
+ * body colour inside the secondary line; opening the goal is the short link after the step. */
+.approval-origin-goal {
+  color: var(--text);
+}
+
 /* §5.9 principle 6: a select sizes to its content, never the full card width. */
 .select.approvals-status-select {
   width: auto;

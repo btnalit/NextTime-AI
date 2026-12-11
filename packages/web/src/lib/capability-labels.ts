@@ -833,8 +833,8 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint: "Lists the workspace's quotas in effect.",
   },
   get_llm_usage_daily: {
-    zh: '查看每天的模型用量',
-    en: 'Daily model usage',
+    zh: '查看工作区每天的模型用量',
+    en: 'View daily model usage',
     zhHint: '按天查看工作区的模型调用与费用，可按成员或模型拆分。',
     enHint: "Shows the workspace's model calls and cost by day, split by member or model.",
   },
@@ -2036,7 +2036,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   },
   platform_llm_usage_daily: {
     zh: '查看平台每天的模型用量',
-    en: 'Platform daily model usage',
+    en: 'View platform daily model usage',
     zhHint: '按天查看所有工作区的模型调用与费用，可按工作区或模型拆分。',
     enHint: 'Shows model calls and cost across workspaces by day, split by workspace or model.',
   },

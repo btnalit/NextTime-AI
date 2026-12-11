@@ -419,4 +419,138 @@ describe('ModelsPage', () => {
     fireEvent.click(within(form).getByRole('button', { name: /保存策略/ }));
     await waitFor(() => expect(http.calls.some((c) => c.name === 'set_agent_policy')).toBe(true));
   });
+
+  describe('C-032: today’s spend on the daily cost row', () => {
+    const RESET = '2026-12-12T00:00:00.000Z';
+    function dailyCost(value: number | null, used: number) {
+      return {
+        key: 'task.daily_cost_budget_usd',
+        value,
+        isDefault: value === 10,
+        updatedBy: null,
+        updatedAt: null,
+        used,
+        resetsAt: RESET,
+      };
+    }
+    function page(role: string, row: ReturnType<typeof dailyCost>) {
+      return scriptedHttp({
+        get_workspace: () => workspace(role),
+        list_models: () => ({ items: [] }),
+        list_quotas: () => ({ items: [row] }),
+        list_policies: () => ({ items: [] }),
+        get_llm_usage_daily: () => ({
+          from: '2026-12-11',
+          to: '2026-12-11',
+          checkedAt: '2026-12-11T09:00:00.000Z',
+          groupBy: null,
+          groups: [],
+          days: [
+            {
+              date: '2026-12-11',
+              groups: [],
+              calls: 2,
+              refusedCalls: 0,
+              inputTokens: 10,
+              outputTokens: 5,
+              costUsd: 3.2,
+              unpricedCalls: 0,
+            },
+          ],
+        }),
+      });
+    }
+
+    it('shows what was spent against the limit, and when it resets', async () => {
+      renderPage(page('operator', dailyCost(10, 3.2)));
+      const used = await screen.findByTestId('quota-used');
+      expect(used.dataset.level).toBe('ok');
+      expect(used.textContent).toContain('今天已用 $3.20（32%）');
+      expect(used.textContent).toContain('重新算');
+      // The reset moves with the real clock: a `<time>`, which the screenshot gate masks.
+      expect(used.querySelector('time')?.getAttribute('datetime')).toBe(RESET);
+    });
+
+    it('turns to a warning from 80%, and says the day is stopped at the limit', async () => {
+      renderPage(page('operator', dailyCost(10, 8)));
+      expect((await screen.findByTestId('quota-used')).dataset.level).toBe('warn');
+      cleanup();
+      renderPage(page('operator', dailyCost(10, 10.5)));
+      const used = await screen.findByTestId('quota-used');
+      expect(used.dataset.level).toBe('danger');
+      expect(used.textContent).toContain('今天已到上限：委派和模型调用都被拒');
+    });
+
+    it('an unlimited row shows the spend alone, and asks its owner to set a limit', async () => {
+      renderPage(page('owner', dailyCost(null, 3.2)));
+      const used = await screen.findByTestId('quota-used');
+      expect(used.textContent).toContain('今天已用 $3.20');
+      expect(used.dataset.level).toBeUndefined();
+      const notice = screen.getByTestId('quota-daily-cost-unlimited');
+      expect(notice.textContent).toContain('每工作区日成本现在不限');
+      fireEvent.click(within(notice).getByTestId('quota-daily-cost-set'));
+      expect(await screen.findByTestId('quota-edit-sheet')).toBeTruthy();
+    });
+
+    it('an operator, who cannot set it, is not asked to', async () => {
+      renderPage(page('operator', dailyCost(null, 3.2)));
+      await screen.findByTestId('quota-used');
+      expect(screen.queryByTestId('quota-daily-cost-unlimited')).toBeNull();
+    });
+  });
+
+  describe('C-029: the usage trend is the owner’s', () => {
+    it('an owner gets the daily usage of the last 30 days', async () => {
+      const http = scriptedHttp({
+        get_workspace: () => workspace('owner'),
+        list_models: () => ({ items: [] }),
+        list_quotas: () => ({ items: [] }),
+        list_policies: () => ({ items: [] }),
+        get_llm_usage_daily: () => ({
+          from: '2026-12-10',
+          to: '2026-12-11',
+          checkedAt: '2026-12-11T09:00:00.000Z',
+          groupBy: null,
+          groups: [],
+          days: [
+            {
+              date: '2026-12-10',
+              groups: [],
+              calls: 0,
+              refusedCalls: 0,
+              inputTokens: 0,
+              outputTokens: 0,
+              costUsd: 0,
+              unpricedCalls: 0,
+            },
+            {
+              date: '2026-12-11',
+              groups: [],
+              calls: 3,
+              refusedCalls: 0,
+              inputTokens: 30,
+              outputTokens: 9,
+              costUsd: 0.5,
+              unpricedCalls: 0,
+            },
+          ],
+        }),
+      });
+      renderPage(http);
+      expect(await screen.findByTestId('usage-trend-chart')).toBeTruthy();
+      expect(http.calls).toContainEqual({ name: 'get_llm_usage_daily', params: { days: 30 } });
+    });
+
+    it('an operator is neither shown it nor asks for it', async () => {
+      const http = scriptedHttp({
+        list_models: () => ({ items: [] }),
+        list_quotas: () => ({ items: [] }),
+        list_policies: () => ({ items: [] }),
+      });
+      renderPage(http);
+      await screen.findByTestId('quotas-empty');
+      expect(screen.queryByTestId('usage-trend')).toBeNull();
+      expect(http.calls.map((call) => call.name)).not.toContain('get_llm_usage_daily');
+    });
+  });
 });
