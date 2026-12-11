@@ -367,7 +367,35 @@ export async function claimConnectionRequest(
      for update`,
     [workspaceId, connectionRequestId],
   );
-  const existing = locked.rows[0] ? mapConnectionRequestRow(locked.rows[0]) : null;
+  return assertConnectionRequestCompletable(
+    locked.rows[0] ? mapConnectionRequestRow(locked.rows[0]) : null,
+    workspaceId,
+    connectionRequestId,
+  );
+}
+
+/**
+ * Legacy 1074 site 10: the checks `claimConnectionRequest` makes, on the card as read without its
+ * lock — `create_connection` makes them in the call's own transaction, before it sends anything to
+ * the gate, and the landing claims the card again, under its lock, after.
+ */
+export async function checkConnectionRequestCompletable(
+  client: PoolClient,
+  workspaceId: string,
+  connectionRequestId: string,
+): Promise<ConnectionRequestRow> {
+  return assertConnectionRequestCompletable(
+    await getConnectionRequest(client, workspaceId, connectionRequestId),
+    workspaceId,
+    connectionRequestId,
+  );
+}
+
+function assertConnectionRequestCompletable(
+  existing: ConnectionRequestRow | null,
+  workspaceId: string,
+  connectionRequestId: string,
+): ConnectionRequestRow {
   if (!existing) {
     throw new ConnectionRequestNotFoundError(workspaceId, connectionRequestId);
   }

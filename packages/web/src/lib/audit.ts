@@ -192,6 +192,10 @@ export const AUDIT_LIFECYCLE_ACTIONS = [
   // S11 AA5a-1 (the AA5 plan's F1): one use of the trial-workspace exception to a platform-preset
   // connector, beside the `request_connection` / `create_connection` row it let through.
   'connection.trial_self_connect',
+  // Legacy 1074 site 10: a `create_connection` that got past its checks and did not connect (the
+  // stage, the code, whether a stored credential was withdrawn), and the one that landed.
+  'connection.not_created',
+  'gatekeeper.self_connected',
   'facts_not_reobserved',
   'ontology_violation',
   'change_item.apply',

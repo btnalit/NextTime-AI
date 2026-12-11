@@ -2326,6 +2326,22 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint:
       'The platform provides this kind of system as a preset, so a workspace cannot normally connect it itself; here a platform administrator requested or completed the connection in a trial workspace, which the trial-workspace exception allows.',
   },
+  // Legacy 1074 site 10 (`application/gateway/connection-handlers.ts`).
+  'connection.not_created': {
+    zh: '连接没有建成',
+    en: 'Connection not created',
+    zhHint:
+      '连接通过了检查，但在读清单、存凭据或落库时停下，没有建成；记录停在哪一步和原因代码。凭据已存到门上的，还记录是否已从门上撤回。',
+    enHint:
+      'The connection passed its checks but stopped while reading the manifest, storing the credential or landing, and was not created; records the stage and the reason code, and, if the credential had reached the gate, whether it was withdrawn.',
+  },
+  'gatekeeper.self_connected': {
+    zh: '自接入的门已建成',
+    en: 'Self-connected gate created',
+    zhHint: '工作区自己接入的系统建成了门；记录凭据存在谁名下，以及它完成的连接申请。',
+    enHint:
+      'A system the workspace connected itself now has its gate; records whose account holds the credential and the connection request it completed.',
+  },
   facts_not_reobserved: {
     zh: '未再观测的事实已作废',
     en: 'Unobserved facts retired',
