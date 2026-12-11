@@ -146,6 +146,7 @@ import {
   UnstorableTextError,
   WorkerResultValidationError,
   WorkspaceRequiredError,
+  credentialLeftOnGateOf,
   dispatchCapability,
   resolvePlatformCaller,
   resolveRequestCaller,
@@ -323,6 +324,17 @@ const AUTHORITY_CHANGED_CONFLICT: ErrorMapping = {
 };
 
 export function mapCapabilityError(err: unknown, capability = 'create_connection'): ErrorMapping {
+  const mapped = mapCapabilityErrorByClass(err, capability);
+  // UX review of #1769: a `create_connection` refusal whose credential may still be on the gate
+  // says so beside its own details, whatever its code — the console shows it under the refusal,
+  // whose own copy can say nothing was saved (`CREDENTIAL_LEFT_ON_GATE_VALUES`).
+  const left = credentialLeftOnGateOf(err);
+  return left === undefined
+    ? mapped
+    : { ...mapped, details: { ...mapped.details, credentialLeftOnGate: left } };
+}
+
+function mapCapabilityErrorByClass(err: unknown, capability: string): ErrorMapping {
   if (err instanceof UnauthorizedError) {
     // Legacy 168: an agent container whose address has no Handle bound — the platform is
     // reconnecting it — is told that, so its tool error says to try again rather than reading as

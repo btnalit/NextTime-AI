@@ -37,6 +37,7 @@ import {
   ConnectorNotSelfServeError,
   consumeIssuedConnectionSecret,
   createConnectionHandler,
+  credentialLeftOnGateOf,
   requestConnectionHandler,
   setConnectionHandlerDeps,
 } from './connection-handlers.js';
@@ -546,6 +547,9 @@ describe('create_connection before any fetch (R-27 predicate, R-01 secret) — n
     expect((thrown as Error).message).toContain(
       'the gate may have stored the credential, and it could not be withdrawn',
     );
+    // P2 (UX review of #1769): said in the error's structure too, for the console to show.
+    expect(credentialLeftOnGateOf(thrown)).toBe('possibly_stored');
+    expect(mapCapabilityError(thrown).details).toEqual({ credentialLeftOnGate: 'possibly_stored' });
   });
 
   it('legacy 1074 site 10: a connection.not_created row that cannot be written changes nothing else — the credential is still withdrawn and the caller still gets the refusal', async () => {
@@ -1450,6 +1454,9 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(mapCapabilityError(refused).code).toBe('connector_not_self_serve');
       expect((refused as Error).message).toContain('could not be withdrawn');
       expect((refused as Error).message).not.toContain(gateWords);
+      // P2 (UX review of #1769): and in the error's structure, which the console reads.
+      expect(credentialLeftOnGateOf(refused)).toBe('stored');
+      expect(mapCapabilityError(refused).details).toEqual({ credentialLeftOnGate: 'stored' });
       expect(await gatekeeperIdsAt(endpoint)).toEqual([]);
 
       const rows = await notCreatedSince(before);
@@ -1614,6 +1621,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(refused).toBeInstanceOf(failureClass);
         // Withdrawn, so nothing to say about it.
         expect((refused as Error).message).not.toContain('could not be withdrawn');
+        expect(credentialLeftOnGateOf(refused)).toBeUndefined();
+        expect(mapCapabilityError(refused).details).toBeUndefined();
         // From the slot it went to: the card's requester's, not the caller's.
         expect(fake.storeConnectedAccountCalls.map((entry) => entry.input.onBehalfOf)).toEqual([
           memberId,
@@ -1641,8 +1650,12 @@ describe.runIf(DATABASE_URL !== undefined)(
     );
 
     /** `pool`, except that the first transaction to consume a connection secret has its `COMMIT`
-     *  go through and then fail, as a connection lost at that moment does. */
-    function commitLostAfterConsuming(real: Pool): { pool: PoolLike; lost: () => number } {
+     *  fail, as a connection lost at that moment does — after the commit went through, or (with
+     *  `committed: false`) before it did, the transaction rolled back. */
+    function commitLostAfterConsuming(
+      real: Pool,
+      { committed = true }: { committed?: boolean } = {},
+    ): { pool: PoolLike; lost: () => number } {
       let lost = 0;
       const wrap = (client: PoolClient): PoolClient => {
         let consumed = false;
@@ -1651,7 +1664,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           if (text === 'BEGIN') consumed = false;
           if (/update connection_secret_issuances set consumed_at/.test(text)) consumed = true;
           if (text === 'COMMIT' && consumed && lost === 0) {
-            await client.query('COMMIT');
+            await client.query(committed ? 'COMMIT' : 'ROLLBACK');
             lost += 1;
             throw new Error('Connection terminated unexpectedly');
           }
@@ -1696,6 +1709,43 @@ describe.runIf(DATABASE_URL !== undefined)(
           (row) => row.resourceId === result.gatekeeperId,
         ),
       ).toHaveLength(1);
+    });
+
+    it('legacy 1074 site 10 (review #493): a landing whose COMMIT failed before it went through is no connection — the credential is withdrawn, the call is recorded as not created and fails with what failed', async () => {
+      const owner = humanCaller(workspaceId, ownerId, 'owner');
+      const endpoint = unusedEndpoint();
+      const withdrawn: string[] = [];
+      wire({
+        deleteConnectedAccount: async (_target, onBehalfOf) => {
+          withdrawn.push(onBehalfOf);
+        },
+      });
+      const secret = await newSecret();
+      const lossy = commitLostAfterConsuming(pool, { committed: false });
+      const before = await auditIdsOf('connection.not_created');
+      const failed = await dispatchCapability({ pool: lossy.pool }, owner, 'create_connection', {
+        kind: 'http',
+        target: 'commit-lost-rolled-back',
+        endpoint,
+        connectionSecret: secret,
+        credentials: { token: 'commit-lost-rolled-back-credential' },
+      }).catch((err: unknown) => err);
+      expect(lossy.lost()).toBe(1);
+      expect(failed).toBeInstanceOf(Error);
+      expect((failed as Error).message).toBe('Connection terminated unexpectedly');
+      expect(credentialLeftOnGateOf(failed)).toBeUndefined();
+      expect(await gatekeeperIdsAt(endpoint)).toEqual([]);
+      expect(withdrawn).toEqual([ownerId]);
+      const rows = await notCreatedSince(before);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.payload).toMatchObject({
+        stage: 'landing',
+        code: 'internal_error',
+        accountOf: ownerId,
+        credentialStored: true,
+        credentialRemoved: true,
+      });
+      expect(JSON.stringify(rows[0]?.payload)).not.toContain('commit-lost-rolled-back-credential');
     });
 
     it('legacy 1074 site 10 (review #493, #501): the owner’s addresses are checked again after the call commits — refused then, neither the endpoint nor the manifest source is called', async () => {
