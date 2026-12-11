@@ -18,6 +18,8 @@ import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { newConnectionSecretSalt } from '../../adapters/gatekeeper-client/connection-secret.js';
+import type { GatekeeperClient } from '../../adapters/gatekeeper-client/index.js';
 import type {
   TaskSpawnInput,
   TaskSpawnOutcome,
@@ -43,6 +45,7 @@ import { failTaskAndReapWorkerRuns } from '../task/lifecycle.js';
 import { findGoalPlannerFamily } from '../task/planning-task.js';
 import { ensureReviewerDefinition, loadReviewerTemplate } from '../task/review-task.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
+import { PRESENCE_TTL_MS, setCredentialPresenceDeps } from './credential-presence.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 
@@ -2195,7 +2198,10 @@ describe.runIf(DATABASE_URL !== undefined)(
 
     // ----- review #493 on #866 P2-2: what a step's Worker could do, read for real --------------
 
-    async function newGate(grantTo: readonly string[] = []): Promise<string> {
+    async function newGate(
+      grantTo: readonly string[] = [],
+      connectionSecretSalt = 'go9b-salt',
+    ): Promise<string> {
       const gatekeeperId = await admin(async (client) => {
         const activity = await startActivity(client, workspaceId, {
           kind: 'test.connection',
@@ -2206,7 +2212,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           transportKind: 'http',
           target: 'example-system',
           endpoint: 'http://127.0.0.1:9',
-          connectionSecretSalt: 'go9b-salt',
+          connectionSecretSalt,
           activityId: activity.id,
           registeredBy: { id: ownerId, kind: 'human' },
         });
@@ -3437,6 +3443,90 @@ describe.runIf(DATABASE_URL !== undefined)(
               and definition->>'systemPrompt' like 'You report widely%'`,
           [workspaceId],
         );
+      }
+    });
+
+    it("legacy 1074 (site 16): accepting the planner's revision asks the requester's gate once the call has committed; the answer is in the result and nowhere else", async () => {
+      const requester = await newPrincipal('member');
+      const gate = await newGate([requester], newConnectionSecretSalt());
+      // What the gate saw of the decision that asked it, from another connection.
+      const seen: { currentRevision: number | null; rowFree: boolean }[] = [];
+      let watching = false;
+      let clock = 1_000_000;
+      let goalRunId = '';
+      setCredentialPresenceDeps({
+        gatekeeperClient: {
+          credentialPresence: async () => {
+            if (watching) {
+              const rowFree = await admin(
+                async (client) =>
+                  (
+                    await client.query(
+                      'select id from goal_runs where workspace_id = $1 and id = $2 for no key update skip locked',
+                      [workspaceId, goalRunId],
+                    )
+                  ).rowCount === 1,
+              );
+              seen.push({ currentRevision: (await goalRow(goalRunId)).current_revision, rowFree });
+            }
+            return { credentialMode: 'connected_account', present: false };
+          },
+        } as Pick<GatekeeperClient, 'credentialPresence'> as GatekeeperClient,
+        now: () => clock,
+      });
+      try {
+        goalRunId = (await failedForPerson(requester)).goalRunId;
+        const round = await onlyRound(goalRunId);
+        await report((await plannerTask(round.id)).id, {
+          decision: 'revise',
+          plan: changeStep(await getGoal(goalRunId, requester), 'renew', (entry) => ({
+            ...entry,
+            input: { step: 'again' },
+            spec: { gates: [gate] },
+          })),
+          reason: 'The same Worker, on the gate it needs.',
+        });
+        await advanceOnce(goalRunId, requester);
+        expect(await onlyRound(goalRunId)).toMatchObject({ status: 'proposed', revision: 2 });
+
+        clock += PRESENCE_TTL_MS + 1;
+        watching = true;
+        const decided = DecidePlanRevisionResultWireSchema.parse(
+          await call(human(requester), 'decide_plan_revision', {
+            goalRunId,
+            revision: 2,
+            decision: 'accept',
+          }),
+        );
+        watching = false;
+        expect(decided).toMatchObject({ revision: 2, decision: 'accept', changed: true });
+        expect(
+          decided.hints.filter((hint) => hint.code === 'step_account_not_connected'),
+        ).toMatchObject([{ stepKey: 'renew', gatekeeperIds: [gate] }]);
+        expect(seen).toEqual([{ currentRevision: 2, rowFree: true }]);
+
+        // Never kept: not on the run, its revisions or rounds, the outbox or the audit trail.
+        const stored = await raw<{ row: string }>(
+          `select to_jsonb(g)::text as row from goal_runs g where g.workspace_id = $1 and g.id = $2
+           union all
+           select to_jsonb(p)::text from plan_revisions p
+            where p.workspace_id = $1 and p.goal_run_id = $2
+           union all
+           select to_jsonb(r)::text from goal_planning_rounds r
+            where r.workspace_id = $1 and r.goal_run_id = $2
+           union all
+           select to_jsonb(o)::text from outbox o where o.workspace_id = $1
+           union all
+           select to_jsonb(a)::text from audit_records a where a.workspace_id = $1`,
+          [workspaceId, goalRunId],
+        );
+        expect(stored.length).toBeGreaterThan(3);
+        for (const { row } of stored) {
+          expect(row).not.toContain('step_account_not_connected');
+          expect(row).not.toContain('has not connected');
+        }
+      } finally {
+        setCredentialPresenceDeps({});
       }
     });
   },

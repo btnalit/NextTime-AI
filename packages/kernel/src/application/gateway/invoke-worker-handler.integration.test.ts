@@ -110,6 +110,8 @@ class NeverFinishingSupervisorClient implements TaskSupervisorClientPort {
 class CommitCheckingSupervisorClient implements TaskSupervisorClientPort {
   readonly seenAtSpawn: boolean[] = [];
   readonly seenAtTerminate: boolean[] = [];
+  /** Whether the run's Handle was already revoked when its container was asked to stop. */
+  readonly revokedAtTerminate: boolean[] = [];
   spawnError: Error | undefined;
   private readonly pool: Pool;
   private readonly workspaceId: string;
@@ -141,9 +143,27 @@ class CommitCheckingSupervisorClient implements TaskSupervisorClientPort {
     return { containerId: `container-${input.workerRunId}`, ip: '198.51.100.21' };
   }
 
-  async terminate(): Promise<boolean> {
+  async terminate(workerRunId: string): Promise<boolean> {
     this.seenAtTerminate.push(await this.auditVisible('cancel_task'));
+    this.revokedAtTerminate.push(await this.handleRevoked(workerRunId));
     return true;
+  }
+
+  private async handleRevoked(workerRunId: string): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      const result = await client.query<{ revoked: boolean }>(
+        `select bool_and(h.revoked_at is not null) as revoked
+           from worker_runs wr
+           join capability_handles h
+             on h.workspace_id = wr.workspace_id and h.session_id = wr.session_id
+          where wr.workspace_id = $1 and wr.id = $2`,
+        [this.workspaceId, workerRunId],
+      );
+      return result.rows[0]?.revoked === true;
+    } finally {
+      client.release();
+    }
   }
 
   async status(workerRunId: string): Promise<TaskSupervisorStatus | undefined> {
@@ -690,6 +710,9 @@ describe.runIf(DATABASE_URL !== undefined)(
 
         expect(cancelled).toEqual({ id: started.id, status: 'cancelled' });
         expect(supervisorClient.seenAtTerminate).toEqual([true]);
+        // #1764 review (cancel-reap-revoke-order): the run's Handle is revoked before its container
+        // is asked to stop, so the Worker can call nothing however long the stop takes.
+        expect(supervisorClient.revokedAtTerminate).toEqual([true]);
         const run = await inTx(principalId, async (client) => {
           const { rows } = await client.query<{ status: string }>(
             'select status from worker_runs where workspace_id = $1 and id = $2',

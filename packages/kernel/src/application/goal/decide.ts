@@ -87,6 +87,7 @@ export async function decidePlanRevision(
     withdrawnActionRequestIds: [],
     releasedActionRequestIds: [],
     hints: [],
+    accountHints: null,
   });
   const decided = input.decision === 'accept' ? 'accepted' : 'rejected';
   if (proposal.status === decided) return unchanged();

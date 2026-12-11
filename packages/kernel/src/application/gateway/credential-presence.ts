@@ -132,6 +132,13 @@ export function registerGatekeeperAddressChangedConsumer(
   });
 }
 
+/** The gates still to be asked, once {@link prepareConnectedAccountPresenceOf} has read what it
+ *  needs: calling it asks them, on no database connection, and answers as
+ *  {@link connectedAccountPresenceOf} does. */
+export type AskConnectedAccountPresence = () => Promise<
+  ReadonlyMap<string, ConnectedAccountPresence>
+>;
+
 /**
  * Each member's account on each gate that runs in `connected_account` mode (see the module
  * comment), keyed by {@link accountOnGateKey}. The database reads run first, one after the other
@@ -144,6 +151,20 @@ export async function connectedAccountPresenceOf(
   workspaceId: string,
   accounts: readonly AccountOnGate[],
 ): Promise<ReadonlyMap<string, ConnectedAccountPresence>> {
+  return (await prepareConnectedAccountPresenceOf(client, workspaceId, accounts))();
+}
+
+/**
+ * Legacy 1074: {@link connectedAccountPresenceOf} in its two parts — the database reads on
+ * `client` now (with the answers still in memory), the gates asked when the returned function is
+ * called, on no connection. A caller whose transaction holds a lock another session may want calls
+ * it once that transaction has committed (docs/kernel-transactions.md §2 (a)).
+ */
+export async function prepareConnectedAccountPresenceOf(
+  client: PoolClient,
+  workspaceId: string,
+  accounts: readonly AccountOnGate[],
+): Promise<AskConnectedAccountPresence> {
   const answers = new Map<string, CachedAnswer>();
   const gateClient = resolveClient();
   const targets = new Map<string, GateTarget | null>();
@@ -172,33 +193,35 @@ export async function connectedAccountPresenceOf(
     }
     if (target) asks.push({ account, key, target });
   }
-  const ask = gateClient.credentialPresence;
-  if (ask) {
-    await Promise.all(
-      asks.map(async ({ account, key, target }) => {
-        let answer: CachedAnswer;
-        try {
-          const response = await ask.call(gateClient, target, account.principalId);
-          answer =
-            response.credentialMode === 'shared'
-              ? 'shared'
-              : response.present
-                ? 'connected'
-                : 'not_connected';
-        } catch {
-          // Not known: shown as nothing, and not asked again until the answer would have expired.
-          answer = 'unknown';
-        }
-        remember(key, answer);
-        answers.set(accountOnGateKey(account.principalId, account.gatekeeperId), answer);
-      }),
-    );
-  }
-  const presence = new Map<string, ConnectedAccountPresence>();
-  for (const [key, answer] of answers) {
-    if (answer === 'connected' || answer === 'not_connected') presence.set(key, answer);
-  }
-  return presence;
+  return async () => {
+    const ask = gateClient.credentialPresence;
+    if (ask) {
+      await Promise.all(
+        asks.map(async ({ account, key, target }) => {
+          let answer: CachedAnswer;
+          try {
+            const response = await ask.call(gateClient, target, account.principalId);
+            answer =
+              response.credentialMode === 'shared'
+                ? 'shared'
+                : response.present
+                  ? 'connected'
+                  : 'not_connected';
+          } catch {
+            // Not known: shown as nothing, and not asked again until the answer would have expired.
+            answer = 'unknown';
+          }
+          remember(key, answer);
+          answers.set(accountOnGateKey(account.principalId, account.gatekeeperId), answer);
+        }),
+      );
+    }
+    const presence = new Map<string, ConnectedAccountPresence>();
+    for (const [key, answer] of answers) {
+      if (answer === 'connected' || answer === 'not_connected') presence.set(key, answer);
+    }
+    return presence;
+  };
 }
 
 /** {@link connectedAccountPresenceOf} for one member, keyed by gatekeeper id. */
@@ -208,15 +231,28 @@ export async function connectedAccountPresence(
   principalId: string,
   gatekeeperIds: readonly string[],
 ): Promise<ReadonlyMap<string, ConnectedAccountPresence>> {
-  const presence = await connectedAccountPresenceOf(
+  return (await prepareConnectedAccountPresence(client, workspaceId, principalId, gatekeeperIds))();
+}
+
+/** {@link prepareConnectedAccountPresenceOf} for one member: the answer keyed by gatekeeper id. */
+export async function prepareConnectedAccountPresence(
+  client: PoolClient,
+  workspaceId: string,
+  principalId: string,
+  gatekeeperIds: readonly string[],
+): Promise<() => Promise<ReadonlyMap<string, ConnectedAccountPresence>>> {
+  const ask = await prepareConnectedAccountPresenceOf(
     client,
     workspaceId,
     gatekeeperIds.map((gatekeeperId) => ({ principalId, gatekeeperId })),
   );
-  const byGate = new Map<string, ConnectedAccountPresence>();
-  for (const gatekeeperId of gatekeeperIds) {
-    const answer = presence.get(accountOnGateKey(principalId, gatekeeperId));
-    if (answer !== undefined) byGate.set(gatekeeperId, answer);
-  }
-  return byGate;
+  return async () => {
+    const presence = await ask();
+    const byGate = new Map<string, ConnectedAccountPresence>();
+    for (const gatekeeperId of gatekeeperIds) {
+      const answer = presence.get(accountOnGateKey(principalId, gatekeeperId));
+      if (answer !== undefined) byGate.set(gatekeeperId, answer);
+    }
+    return byGate;
+  };
 }

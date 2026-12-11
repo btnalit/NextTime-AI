@@ -1,7 +1,10 @@
 import { canonicalJson } from '@nexttime/gatekeeper-base';
 import type { GoalPlan, PlanHint, PlanStep } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import { connectedAccountPresence } from '../gateway/credential-presence.js';
+import {
+  type ConnectedAccountPresence,
+  prepareConnectedAccountPresence,
+} from '../gateway/credential-presence.js';
 import {
   type RunConfigSnapshot,
   type StepAttemptRefusal,
@@ -57,7 +60,10 @@ import {
  * start declares whether the requester has connected their own account there
  * (`application/gateway/credential-presence.ts`): on a `connected_account` gate without one, the
  * step would start and the gate would refuse its calls (`credential_unavailable`), which no
- * approval can change. Never in a result an agent or a Handle receives.
+ * approval can change. Never in a result an agent or a Handle receives. Legacy 1074: a write that
+ * holds a lock (proposing, revising, accepting the planner's revision) takes
+ * {@link checkPlanAuthority}'s `accountHints` and asks the gates once its transaction has
+ * committed; only a read asks them in its transaction ({@link planAuthorityHints}).
  */
 
 const consequence = 'the step would not start, and the goal would pause there for a person';
@@ -212,6 +218,19 @@ export interface PlanAuthorityHintOptions {
   readonly knownSkillNames?: ReadonlyMap<string, string>;
 }
 
+/** The hints on the requester's own accounts, still to be worked out by asking the gates: call it
+ *  once the transaction that checked the plan has committed (legacy 1074). Never stored. */
+export type PlanAccountHints = () => Promise<readonly PlanHint[]>;
+
+export interface PlanAuthorityCheck {
+  /** What the requester's authority would stop now ({@link planAuthorityHints} without the
+   *  accounts). */
+  readonly hints: readonly PlanHint[];
+  /** With `checkAccounts` and a step that would start on a gate: what asking the gates adds,
+   *  after {@link hints}. `null` when there is nothing to ask. */
+  readonly accountHints: PlanAccountHints | null;
+}
+
 /**
  * What the requester's authority would stop now, step by step (the module comment): at most one
  * `requester_cannot_start_workers` hint when they cannot start Workers at all, else one hint per
@@ -219,7 +238,8 @@ export interface PlanAuthorityHintOptions {
  * `checkAccounts`, one per step that would start on a gate where the requester has not connected
  * their account. Steps pinned to the same Worker version with the same WorkerSpec are checked
  * once. `plan`'s steps are the ones checked (`views.ts` passes a paused run's steps that have not
- * started, or wait to be tried again).
+ * started, or wait to be tried again). Asks the gates in the caller's transaction: for a read
+ * (`views.ts`, registered tier B); a write uses {@link checkPlanAuthority}.
  */
 export async function planAuthorityHints(
   client: PoolClient,
@@ -228,6 +248,24 @@ export async function planAuthorityHints(
   plan: GoalPlan,
   options: PlanAuthorityHintOptions = {},
 ): Promise<readonly PlanHint[]> {
+  const checked = await checkPlanAuthority(client, workspaceId, requesterId, plan, options);
+  return checked.accountHints
+    ? [...checked.hints, ...(await checked.accountHints())]
+    : checked.hints;
+}
+
+/**
+ * {@link planAuthorityHints} with the gates not asked yet (legacy 1074): the database reads run on
+ * `client`, and `accountHints` asks the gates on no connection — so a write whose transaction
+ * holds a lock calls it once that transaction has committed (docs/kernel-transactions.md §2 (a)).
+ */
+export async function checkPlanAuthority(
+  client: PoolClient,
+  workspaceId: string,
+  requesterId: string,
+  plan: GoalPlan,
+  options: PlanAuthorityHintOptions = {},
+): Promise<PlanAuthorityCheck> {
   const hints: PlanHint[] = [];
   const startingGates: { readonly stepKey: string; readonly gatekeeperIds: readonly string[] }[] =
     [];
@@ -269,34 +307,46 @@ export async function planAuthorityHints(
     }
     for (const refusal of refusals) {
       if (refusal.kind === 'authority_lost' && refusal.reason === 'requester') {
-        return [
-          {
-            code: 'requester_cannot_start_workers',
-            message: `${refusal.detail}: no step of this plan can start`,
-          },
-        ];
+        return {
+          hints: [
+            {
+              code: 'requester_cannot_start_workers',
+              message: `${refusal.detail}: no step of this plan can start`,
+            },
+          ],
+          accountHints: null,
+        };
       }
       const hint = stepHint(step, refusal);
       if (hint) hints.push(hint);
     }
   }
-  if (options.checkAccounts && startingGates.length > 0) {
-    const presence = await connectedAccountPresence(
-      client,
-      workspaceId,
-      requesterId,
-      startingGates.flatMap((entry) => entry.gatekeeperIds),
-    );
-    for (const entry of startingGates) {
-      const missing = entry.gatekeeperIds.filter((id) => presence.get(id) === 'not_connected');
-      if (missing.length === 0) continue;
-      hints.push({
-        code: 'step_account_not_connected',
-        message: `step "${entry.stepKey}": the requester has not connected their own account on gate(s) ${missing.join(', ')} — the gate would refuse any call the step makes there (credential_unavailable)`,
-        stepKey: entry.stepKey,
-        gatekeeperIds: missing,
-      });
-    }
+  if (!options.checkAccounts || startingGates.length === 0) return { hints, accountHints: null };
+  const ask = await prepareConnectedAccountPresence(
+    client,
+    workspaceId,
+    requesterId,
+    startingGates.flatMap((entry) => entry.gatekeeperIds),
+  );
+  return { hints, accountHints: async () => accountHintsOf(startingGates, await ask()) };
+}
+
+/** One hint per step that would start on a gate where the requester has not connected their own
+ *  account (legacy 513). */
+function accountHintsOf(
+  startingGates: readonly { readonly stepKey: string; readonly gatekeeperIds: readonly string[] }[],
+  presence: ReadonlyMap<string, ConnectedAccountPresence>,
+): readonly PlanHint[] {
+  const hints: PlanHint[] = [];
+  for (const entry of startingGates) {
+    const missing = entry.gatekeeperIds.filter((id) => presence.get(id) === 'not_connected');
+    if (missing.length === 0) continue;
+    hints.push({
+      code: 'step_account_not_connected',
+      message: `step "${entry.stepKey}": the requester has not connected their own account on gate(s) ${missing.join(', ')} — the gate would refuse any call the step makes there (credential_unavailable)`,
+      stepKey: entry.stepKey,
+      gatekeeperIds: missing,
+    });
   }
   return hints;
 }

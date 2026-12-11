@@ -1174,6 +1174,139 @@ describe.runIf(DATABASE_URL !== undefined)(
         }
       });
 
+      it("legacy 1074 (site 16): a person's proposal, its replay and their revision ask the gate once the call has committed; the answer is in the result and nowhere else", async () => {
+        const member = await newPrincipal('member');
+        const gatekeeperId = await admin(async (client) => {
+          const activity = await startActivity(client, workspaceId, {
+            kind: 'test.connection',
+            principalId: ownerId,
+          });
+          const registered = await registerGatekeeper(client, workspaceId, {
+            name: `l1074-gate-${randomUUID().slice(0, 8)}`,
+            transportKind: 'http',
+            target: 'example-system',
+            endpoint: 'http://127.0.0.1:9',
+            connectionSecretSalt: newConnectionSecretSalt(),
+            activityId: activity.id,
+            registeredBy: { id: ownerId, kind: 'human' },
+          });
+          await client.query(
+            `insert into capability_grants (workspace_id, principal_id, resource_type, resource_id, granted_by)
+             values ($1, $2, 'gatekeeper', $3::uuid, $4)`,
+            [workspaceId, member, registered.gatekeeperId, ownerId],
+          );
+          return registered.gatekeeperId;
+        });
+        const gated = await publish({
+          systemPrompt: 'You act on a gate.',
+          capabilities: ['request_action'],
+          gates: [gatekeeperId],
+        });
+        const plan = {
+          steps: [
+            { key: 'look', worker },
+            { key: 'act', worker: gated, dependsOn: ['look'] },
+          ],
+        };
+        const statement = `act on my account ${randomUUID().slice(0, 8)}`;
+        let goalRunId: string | undefined;
+        // What the gate saw of the call that asked it, from another connection: whether the run
+        // was committed, the requester's proposal lock free, and the run's row not locked.
+        const seen: { committed: boolean; proposalLockFree: boolean; rowFree: boolean }[] = [];
+        let clock = 1_000_000;
+        setCredentialPresenceDeps({
+          gatekeeperClient: {
+            credentialPresence: async () => {
+              const [run] = await raw<{ id: string }>(
+                'select id from goal_runs where workspace_id = $1 and on_behalf_of = $2 and statement = $3',
+                [workspaceId, member, statement],
+              );
+              const proposalLockFree = await admin(async (client) => {
+                const free = await client.query<{ free: boolean }>(
+                  'select pg_try_advisory_xact_lock(hashtext($1::text)) as free',
+                  [`goal-proposals:${workspaceId}:${member}`],
+                );
+                return free.rows[0]?.free === true;
+              });
+              const rowFree = run
+                ? await admin(
+                    async (client) =>
+                      (
+                        await client.query(
+                          'select id from goal_runs where workspace_id = $1 and id = $2 for no key update skip locked',
+                          [workspaceId, run.id],
+                        )
+                      ).rowCount === 1,
+                  )
+                : false;
+              seen.push({ committed: run !== undefined, proposalLockFree, rowFree });
+              return { credentialMode: 'connected_account', present: false };
+            },
+          } as Pick<GatekeeperClient, 'credentialPresence'> as GatekeeperClient,
+          now: () => clock,
+        });
+        const accountHint = (hints: readonly { code: string; stepKey?: string }[]) =>
+          hints.filter((hint) => hint.code === 'step_account_not_connected');
+        try {
+          const requester = human(member, 'member');
+          const proposed = await propose(requester, proposalOf(statement, plan));
+          goalRunId = proposed.goalRunId;
+          expect(proposed.changed).toBe(true);
+          expect(accountHint(proposed.hints)).toMatchObject([
+            { stepKey: 'act', gatekeeperIds: [gatekeeperId] },
+          ]);
+          expect(hintCodes(proposed.hints).at(-1)).toBe('step_account_not_connected');
+          expect(seen).toEqual([{ committed: true, proposalLockFree: true, rowFree: true }]);
+
+          // The same call again replays the run, and asks again once the cached answer ran out.
+          clock += PRESENCE_TTL_MS + 1;
+          const replayed = await propose(requester, proposalOf(statement, plan));
+          expect(replayed).toMatchObject({ goalRunId, changed: false });
+          expect(replayed.hints).toEqual(proposed.hints);
+          expect(seen).toHaveLength(2);
+          expect(seen[1]).toEqual({ committed: true, proposalLockFree: true, rowFree: true });
+
+          // Revised while paused: asked once the new revision is in force and the row is free.
+          await call(requester, 'confirm_goal', { goalRunId, revision: 1 });
+          await call(requester, 'pause_goal', { goalRunId });
+          const read = (await readProposal(requester, goalRunId)).plan;
+          clock += PRESENCE_TTL_MS + 1;
+          const asked = seen.length;
+          const revised = (await call(requester, 'revise_goal', {
+            goalRunId,
+            basedOnRevision: 1,
+            plan: { ...read, steps: [...read.steps, { key: 'more', worker, dependsOn: ['act'] }] },
+          })) as { revision: number; hints: { code: string; stepKey?: string }[] };
+          expect(revised.revision).toBe(2);
+          expect(accountHint(revised.hints)).toMatchObject([
+            { stepKey: 'act', gatekeeperIds: [gatekeeperId] },
+          ]);
+          expect(seen.slice(asked)).toEqual([
+            { committed: true, proposalLockFree: true, rowFree: true },
+          ]);
+
+          // Never kept: not on the run, its revisions, the outbox or the audit trail.
+          const stored = await raw<{ row: string }>(
+            `select to_jsonb(g)::text as row from goal_runs g where g.workspace_id = $1 and g.id = $2
+             union all
+             select to_jsonb(p)::text from plan_revisions p
+              where p.workspace_id = $1 and p.goal_run_id = $2
+             union all
+             select to_jsonb(o)::text from outbox o where o.workspace_id = $1
+             union all
+             select to_jsonb(a)::text from audit_records a where a.workspace_id = $1`,
+            [workspaceId, goalRunId],
+          );
+          expect(stored.length).toBeGreaterThan(3);
+          for (const { row } of stored) {
+            expect(row).not.toContain('step_account_not_connected');
+            expect(row).not.toContain('has not connected');
+          }
+        } finally {
+          setCredentialPresenceDeps({});
+        }
+      });
+
       it('a step whose Worker needs a capability the requester does not hold; confirming is not refused for it', async () => {
         const member = await newPrincipal('member');
         const acting = await publish({
