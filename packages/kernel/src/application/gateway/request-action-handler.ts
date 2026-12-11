@@ -1180,8 +1180,8 @@ async function runGovernedRequest(
           } else {
             const gate = await resolveGateTarget(client, workspaceId, args.gatekeeper);
             simulate = await externalCallInTransaction(
-              'B',
-              'a read-only gate simulate (15 s) for the approval card; the transaction holds only the request it inserted, which a concurrent replay of the same idempotency key waits on',
+              'A',
+              "the gate's simulate (15 s) for the approval card, while the transaction holds the gate's self_connection share lock and, for a Handle caller, the authority, StepRun, session and Handle share locks; it moves into afterCommit (docs/kernel-transactions.md §3, site 7)",
               () =>
                 requireDeps().gatekeeperClient.simulate(gate, {
                   operation: args.operationName,

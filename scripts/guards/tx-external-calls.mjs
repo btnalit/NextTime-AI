@@ -6,7 +6,9 @@
 // a kernel test and is warned about in production. What it cannot see, this checks:
 //
 //   1. Every registration names its tier as a literal: `externalCallInTransaction('A', …)` or
-//      `externalCallInTransaction('B', …)`, so it can be counted.
+//      `externalCallInTransaction('B', …)`, so it can be counted. The function is only called by
+//      its own name: imported without an alias, never passed or assigned, so no registration
+//      escapes the count.
 //   2. The count of each tier matches scripts/guards/tx-external-calls-baseline.json. The baseline
 //      changes in the same PR as the code; ratchet-shrinks.mjs holds it to the base branch, so a
 //      count only goes down unless a reviewer puts the `ratchet-raise` label on the PR.
@@ -35,6 +37,9 @@ export const BEGIN_ALLOWED = [
 
 const REGISTRATION = /\bexternalCallInTransaction\s*\(/g;
 const LITERAL_TIER = /^\bexternalCallInTransaction\s*\(\s*'([AB])'\s*,/;
+const BARE_REFERENCE = /\bexternalCallInTransaction\b(?!\s*\()/g;
+/** What may follow the bare name: the rest of an import or export list. */
+const IN_A_LIST = /^[ \t]*(,|\}|\r?\n|$)/;
 const BEGIN = /(['"`])\s*(BEGIN|START\s+TRANSACTION)\b/i;
 
 /** The kernel source files the rules read: TypeScript, not tests, not the guard module itself. */
@@ -62,6 +67,16 @@ export function registrations(rel, text) {
         `${rel}:${line}: externalCallInTransaction must name its tier as a literal 'A' or 'B'`,
       );
   }
+  for (const match of text.matchAll(BARE_REFERENCE)) {
+    const before = text.slice(text.lastIndexOf('\n', match.index) + 1, match.index);
+    if (/^\s*(\/\/|\*|\/\*)/.test(before) || before.includes('//')) continue; // a comment
+    if (IN_A_LIST.test(text.slice(match.index + match[0].length))) continue;
+    const line = text.slice(0, match.index).split('\n').length;
+    findings.push(
+      `${rel}:${line}: externalCallInTransaction is only called by its own name (not aliased, passed or assigned), so every registration is counted`,
+    );
+  }
+  findings.sort((a, b) => Number(a.split(':')[1]) - Number(b.split(':')[1]));
   return { counts, findings };
 }
 

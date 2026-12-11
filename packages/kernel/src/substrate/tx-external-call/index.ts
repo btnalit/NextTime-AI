@@ -16,6 +16,9 @@ import { fileURLToPath } from 'node:url';
  *   test's fake client is checked exactly as the real one is. Node's own `fetch` is watched too
  *   (the `undici:request:create` channel), for direct calls such as a health probe.
  * - A call made in an open scope must sit inside `externalCallInTransaction(tier, reason, fn)`.
+ *   A registration answers for the transaction it was made in. A transaction that encloses it —
+ *   one whose body waits on a nested transaction on another connection — waits on the same call
+ *   and needs a registration of its own, made at its own level.
  *   Tier `A` is a wait while the transaction holds a lock another session may want: forbidden by
  *   the rule, registered only until it is rewritten, and the stage-exit condition is that none
  *   is left. Tier `B` is a bounded (≤ 30 s), read-only wait with no such lock: allowed once
@@ -34,12 +37,18 @@ export type TxExternalCallTier = 'A' | 'B';
 
 interface TransactionState {
   readonly label: string;
+  /** The transaction whose body opened this one (on another connection), if any. */
+  readonly parent: TransactionState | undefined;
   open: boolean;
 }
 
 interface Registration {
   readonly tier: TxExternalCallTier;
   readonly reason: string;
+  /** The innermost transaction open where the call was registered: the one it answers for. */
+  readonly scope: TransactionState | undefined;
+  /** The registration this one was made inside, if any. */
+  readonly outer: Registration | undefined;
 }
 
 const transactions = new AsyncLocalStorage<TransactionState>();
@@ -48,13 +57,13 @@ const registrations = new AsyncLocalStorage<Registration>();
 export const TX_EXTERNAL_CALL_MODE_ENV = 'KERNEL_TX_EXTERNAL_CALL';
 
 /** Runs a transaction's body in its scope. The scope is closed once the body settles, whatever
- *  is still running that it started. A registration made outside does not carry into the body: a
- *  transaction opened inside a registered call (its own connection, its own locks) answers for its
- *  own waits. */
+ *  is still running that it started. A transaction opened inside another one's body (its own
+ *  connection, its own locks) answers for its own waits: a registration made outside it does not
+ *  cover it, and one made inside it does not cover the transaction around it. */
 export async function inTransactionScope<T>(label: string, body: () => Promise<T>): Promise<T> {
-  const state: TransactionState = { label, open: true };
+  const state: TransactionState = { label, parent: transactions.getStore(), open: true };
   try {
-    return await registrations.exit(() => transactions.run(state, body));
+    return await transactions.run(state, body);
   } finally {
     state.open = false;
   }
@@ -67,13 +76,17 @@ export function outsideTransaction<T>(start: () => T): T {
 }
 
 /** A registered wait on another process while a transaction is open. `reason` says why the call
- *  cannot move out of the transaction; the tier is the rule's (module doc). */
+ *  cannot move out of the transaction; the tier is the rule's (module doc). It answers for the
+ *  innermost transaction open here, and keeps the registrations already made around it. */
 export function externalCallInTransaction<T>(
   tier: TxExternalCallTier,
   reason: string,
   call: () => Promise<T>,
 ): Promise<T> {
-  return registrations.run({ tier, reason }, call);
+  return registrations.run(
+    { tier, reason, scope: transactions.getStore(), outer: registrations.getStore() },
+    call,
+  );
 }
 
 export class ExternalCallInTransactionError extends Error {
@@ -95,12 +108,23 @@ function throwing(): boolean {
   return process.env[TX_EXTERNAL_CALL_MODE_ENV] === 'throw';
 }
 
-/** The open transaction this call would wait in, unless it is registered. */
+/** The first open transaction, from the innermost outwards, that this call would wait in with no
+ *  registration of its own. An enclosing transaction waits on its nested one, so the walk goes on
+ *  through every one still open; a closed one ends it (the work its body started and did not wait
+ *  for is not counted against it, nor against what encloses it). */
 function unregisteredOpenTransaction(): TransactionState | undefined {
-  const state = transactions.getStore();
-  if (!state?.open) return undefined;
-  if (registrations.getStore()) return undefined;
-  return state;
+  const registered = new Set<TransactionState>();
+  for (
+    let registration = registrations.getStore();
+    registration;
+    registration = registration.outer
+  ) {
+    if (registration.scope) registered.add(registration.scope);
+  }
+  for (let state = transactions.getStore(); state?.open; state = state.parent) {
+    if (!registered.has(state)) return state;
+  }
+  return undefined;
 }
 
 let warn: (line: string) => void = (line) => {
@@ -117,12 +141,21 @@ export function setExternalCallWarningSink(sink: (line: string) => void): void {
 
 const THIS_FILE = fileURLToPath(import.meta.url);
 
+/** Stack frames read to find the call site: a direct fetch is seen from inside undici, many frames
+ *  below the caller. */
+const CALL_SITE_FRAMES = 60;
+
 /** The first stack frame outside this module and the proxies it builds: where the call was made. */
 function callSite(): string {
-  const frames = (new Error().stack ?? '').split('\n').slice(1);
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = CALL_SITE_FRAMES;
+  const stack = new Error().stack ?? '';
+  Error.stackTraceLimit = limit;
+  const frames = stack.split('\n').slice(1);
   for (const frame of frames) {
     if (frame.includes(THIS_FILE)) continue;
     if (frame.includes('node:') || frame.includes('node_modules')) continue;
+    if (frame.includes('<anonymous>')) continue; // a built-in such as `new Promise`
     return frame.trim().replace(/^at /, '');
   }
   return 'unknown';
@@ -196,14 +229,15 @@ export function takeExternalCallViolations(): string[] {
 }
 
 // Node's own fetch, for calls that go through no port (a health probe). A channel subscriber
-// cannot fail the request, so under `throw` the violation is only kept.
+// cannot fail the request, so under `throw` the violation is only kept. Only the method is named:
+// an owner-supplied address's path or query can carry a secret, and the warning goes to the
+// kernel's log, which an agent can read; the call site says where it was made.
 
 diagnosticsChannel.subscribe('undici:request:create', (message) => {
   const state = unregisteredOpenTransaction();
   if (!state) return;
-  const request = (message as { request?: { method?: string; origin?: string; path?: string } })
-    .request;
-  const target = `fetch ${request?.method ?? 'GET'} ${(request?.path ?? '').split('?')[0]}`;
+  const request = (message as { request?: { method?: string } }).request;
+  const target = `fetch ${request?.method ?? 'GET'}`;
   if (throwing()) {
     violations.push(`${violationMessage(target, state.label)} — at ${callSite()}`);
     return;

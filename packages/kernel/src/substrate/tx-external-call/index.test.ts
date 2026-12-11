@@ -135,6 +135,58 @@ describe('substrate/tx-external-call — waits on another process while a transa
     expect(port.calls()).toEqual(['drain']);
   });
 
+  it('a registration answers only for the transaction it was made in: an enclosing one that waits on it needs its own', async () => {
+    const port = guardExternalPort(new FakeSupervisor(), 'worker-supervisor');
+    const error = await inTransactionScope('dispatch', () =>
+      inTransactionScope('workspace', () =>
+        externalCallInTransaction('B', 'the nested transaction only', () => port.terminate('a')),
+      ),
+    ).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(ExternalCallInTransactionError);
+    expect((error as ExternalCallInTransactionError).transaction).toBe('dispatch');
+    expect(takeExternalCallViolations()).toHaveLength(1);
+    expect(port.calls()).toEqual([]);
+
+    await inTransactionScope('dispatch', () =>
+      externalCallInTransaction('B', 'the enclosing transaction waits on the nested one', () =>
+        inTransactionScope('workspace', () =>
+          externalCallInTransaction('B', 'the nested transaction', () => port.terminate('b')),
+        ),
+      ),
+    );
+    expect(port.calls()).toEqual(['b']);
+  });
+
+  it('work the body started and did not wait for is not counted once the body has returned, nor against what encloses it', async () => {
+    const port = guardExternalPort(new FakeSupervisor(), 'worker-supervisor');
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let deferred: Promise<void> | undefined;
+    await inTransactionScope('workspace', async () => {
+      deferred = gate.then(() => port.terminate('deferred'));
+    });
+    release();
+    await deferred;
+    expect(port.calls()).toEqual(['deferred']);
+
+    let releaseNested: () => void = () => {};
+    const nestedGate = new Promise<void>((resolve) => {
+      releaseNested = resolve;
+    });
+    let nestedDeferred: Promise<void> | undefined;
+    await inTransactionScope('dispatch', async () => {
+      await inTransactionScope('workspace', async () => {
+        nestedDeferred = nestedGate.then(() => port.terminate('nested deferred'));
+      });
+      releaseNested();
+      await nestedDeferred;
+    });
+    expect(port.calls()).toEqual(['deferred', 'nested deferred']);
+    expect(takeExternalCallViolations()).toEqual([]);
+  });
+
   it('a nested transaction closes on its own; the outer one stays open', async () => {
     const port = guardExternalPort(new FakeSupervisor(), 'worker-supervisor');
     await expect(
@@ -195,11 +247,27 @@ describe('substrate/tx-external-call — waits on another process while a transa
         externalCallInTransaction('B', 'registered probe', () => fetch(url).then((r) => r.text())),
       );
       expect(takeExternalCallViolations()).toEqual([]);
-      await inTransactionScope('platform', () => fetch(url).then((res) => res.text()));
+      await inTransactionScope('platform', () =>
+        fetch(`${url}/owner-path-secret?key=query-secret`).then((res) => res.text()),
+      );
       const violations = takeExternalCallViolations();
       expect(violations).toHaveLength(1);
-      expect(violations[0]).toContain('fetch GET /healthz');
-      expect(violations[0]).toContain('a platform transaction');
+      expect(violations[0]).toContain('fetch GET was called while a platform transaction is open');
+      expect(violations[0]).toContain('index.test.ts');
+      // The address's path and query can carry a secret, and the warning goes to a log an agent
+      // can read: only the method is named.
+      expect(violations[0]).not.toContain('healthz');
+      expect(violations[0]).not.toContain('secret');
+      expect(violations[0]).not.toContain('127.0.0.1');
+
+      process.env[TX_EXTERNAL_CALL_MODE_ENV] = '';
+      await inTransactionScope('platform', () =>
+        fetch(`${url}/owner-path-secret?key=query-secret`).then((res) => res.text()),
+      );
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('fetch GET was called');
+      expect(warnings[0]).toContain('index.test.ts');
+      expect(warnings[0]).not.toContain('secret');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

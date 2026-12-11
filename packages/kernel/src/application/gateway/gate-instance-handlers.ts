@@ -832,8 +832,8 @@ export async function readSelfConnectedManifest(
   const target = await resolveGateTarget(client, workspaceId, record);
   const gatekeeperClient = connectionGatekeeperClient();
   const described = await externalCallInTransaction(
-    'B',
-    "the gate's describe_operations (15 s); the transaction has only read before it",
+    'A',
+    "the gate's describe_operations (15 s), while the transaction holds the self_connection share lock a suspension waits on (assertSelfConnectionNotSuspended); it moves before the transaction, rechecked under the lock (docs/kernel-transactions.md §3, site 8)",
     () => gatekeeperClient.describeOperations(target),
   );
   const operations = operationsOf(described.operations);
