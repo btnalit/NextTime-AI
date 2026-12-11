@@ -31,6 +31,7 @@
 | [`howto-connect-claude-code.md`](howto-connect-claude-code.md)、[`howto-connect-pi.md`](howto-connect-pi.md) | 接入 Claude Code / pi |
 | [`console/README.md`](console/README.md)、[`console/inventory.md`](console/inventory.md)、[`console/handoff.md`](console/handoff.md)、[`console/backlog.md`](console/backlog.md)、[`console/refactor-plan-2026-11-28.md`](console/refactor-plan-2026-11-28.md)、[`console/lane.md`](console/lane.md) | 控制台前后端同步的基准：现状清单、前端交接约定、核心侧请求登记表、重构方案、控制台车道的会话清单（前端自 2026-11-28 起由前端侧维护） |
 | [`console-backend-followup-design-2026-12-03.md`](console-backend-followup-design-2026-12-03.md) | 控制台重构的后端跟进：需求差、对话附件（AT）、定时任务（TR）、其余契约项（CB）与协作规范；任务表在第 7 节（#1685） |
+| [`attachment-parser-design-2026-12-11.md`](attachment-parser-design-2026-12-11.md) | 对话附件第二期（AT4）的默认方案：没有网络的解析服务（第 12 个镜像）、解析库的选择、文档、表格与 PDF 的定位与检查；第 14 节是 AT5、AT6 需要什么 |
 | [`redaction-boundary-design-2026-11-27.md`](redaction-boundary-design-2026-11-27.md) | 脱敏换边界的设计决定（类遗留 962 及其队列） |
 | [`tool-result-and-budget-design-2026-11-27.md`](tool-result-and-budget-design-2026-11-27.md) | 门工具结果与 Task 预算的设计（遗留 967） |
 
