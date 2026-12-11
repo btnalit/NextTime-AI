@@ -218,6 +218,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 开工前有没有开放 PR 认领了同一个遗留号或 C-号 | `scripts/claims.mjs` | 作者开工前 |
 | 控制台车道转 ready 的 PR 在等哪些主线车道的席位；车道暂停时只列协作者账户还开着的 PR | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 控制台车道近 `cadence.laneMergeAuditDays` 天合入的 PR，主线车道的席位是否都对合入的 head 给了 pass | 同上 | 同上 |
+| 内核事务开着时不等没登记的外部调用；登记写明 A、B 档，两档的数与基线一致、只降不升；只在允许的文件里手开事务（规则见 `docs/kernel-transactions.md`） | `packages/kernel/src/substrate/tx-external-call`（测试里抛错、生产里警告）、`scripts/guards/tx-external-calls.mjs`、`ratchet-shrinks.mjs` | 内核测试、CI `guards`、`pnpm ci:guards` |
 | 带过 `ratchet-raise` 标签的 PR 另要 `labelSeats` 列的席位 | `scripts/pr-gate.mjs merge`、`review-route.mjs --pr` | 合并前 |
 | 发版前：检查全绿、不落后、手写说明在、没有发版阻塞遗留、`pnpm audit` 干净 | `scripts/pr-gate.mjs release` | 合并线程，合 release PR 前 |
 | 主机升级的起点、迁移数、要读的小节、演练是这条路径且是绿的 | `scripts/host-upgrade-brief.mjs` | 合并线程，出简报时 |

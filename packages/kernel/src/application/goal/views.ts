@@ -21,6 +21,7 @@ import {
   readActionRequestFailureReasons,
 } from '../../governance/approval/index.js';
 import { shownFreeText } from '../../governance/redaction/index.js';
+import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { hasActiveSealHold } from '../eval-seal/index.js';
 import {
   type GoalStepAttempt,
@@ -683,26 +684,31 @@ async function planRevisionView(
         ? await planContractHints(client, workspaceId, { ...plan, steps: checked })
         : []),
       ...(checked.length > 0
-        ? await planAuthorityHints(
-            client,
-            workspaceId,
-            goal.onBehalfOf,
-            { ...plan, steps: checked },
-            {
-              checkAccounts: options.checkAccounts === true,
-              retried,
-              trialApprovals,
-              previousAttempts,
-              knownSkillNames: new Map(
-                approvals.flatMap((approval) =>
-                  approval.drafts.map((draft) => [draft.skillId, draft.name] as const),
-                ),
+        ? await externalCallInTransaction(
+            'B',
+            "the requester's gates asked whether their account is connected (credential presence, 3 s, answers cached) for a read",
+            () =>
+              planAuthorityHints(
+                client,
+                workspaceId,
+                goal.onBehalfOf,
+                { ...plan, steps: checked },
+                {
+                  checkAccounts: options.checkAccounts === true,
+                  retried,
+                  trialApprovals,
+                  previousAttempts,
+                  knownSkillNames: new Map(
+                    approvals.flatMap((approval) =>
+                      approval.drafts.map((draft) => [draft.skillId, draft.name] as const),
+                    ),
+                  ),
+                  // A plan is validated against the catalog when proposed, confirmed or revised: a
+                  // read says what changed since — confirming would be refused (UX on #853), or the
+                  // next attempt would be.
+                  ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
+                },
               ),
-              // A plan is validated against the catalog when proposed, confirmed or revised: a
-              // read says what changed since — confirming would be refused (UX on #853), or the
-              // next attempt would be.
-              ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
-            },
           )
         : []),
     ],

@@ -165,6 +165,7 @@ export {
   getTaskWithWorkerRuns,
   listTasksForPrincipal,
   recordWorkerRunUsage,
+  stopTerminatedWorkerRunContainers,
   taskForWorkerRun,
   taskVisibleTo,
   terminateTask,

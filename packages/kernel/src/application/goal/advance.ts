@@ -19,6 +19,7 @@ import {
   stepIdempotencyKey,
 } from '../../governance/approval/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
+import { guardExternalPort } from '../../substrate/tx-external-call/index.js';
 import { writeProbeHoldRefusal } from '../eval-seal/index.js';
 import {
   type LiveGoalTask,
@@ -655,7 +656,8 @@ class Advance {
     this.modelCatalog = sources.modelCatalog;
     this.plannerTemplate = sources.plannerTemplate;
     this.reviewerTemplate = sources.reviewerTemplate;
-    this.stepFiles = sources.stepFiles;
+    // Legacy 1074: checked where it enters (substrate/tx-external-call), fakes included.
+    this.stepFiles = sources.stepFiles && guardExternalPort(sources.stepFiles, 'worker-supervisor');
     this.stepFilesRecheckMs = options.stepFilesRecheckMs ?? DEFAULT_STEP_FILES_RECHECK_MS;
     this.goal = goal;
     this.now = now;

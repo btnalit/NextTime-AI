@@ -1,3 +1,6 @@
+import { afterEach } from 'vitest';
+import { takeExternalCallViolations } from './src/substrate/tx-external-call/index.js';
+
 /**
  * S5.5 leftover 34 (docs/STATUS.md row 34): `pg` warns — once per process, through
  * `util.deprecate` — when `client.query()` is called while that client is still executing a
@@ -13,5 +16,18 @@ process.on('warning', (warning) => {
     throw new Error(
       `pg: a query was issued on a client that was still executing another one — serialize it (leftover 34): ${warning.message}`,
     );
+  }
+});
+
+/**
+ * Legacy 1074 (substrate/tx-external-call): an unregistered wait on another process while a
+ * transaction is open fails the test that made it, here — also when the code swallowed the error
+ * (a best-effort stop in a try/catch), and for a direct `fetch`, which the guard sees on Node's
+ * diagnostics channel and cannot fail.
+ */
+afterEach(() => {
+  const violations = takeExternalCallViolations();
+  if (violations.length > 0) {
+    throw new Error(violations.join('\n'));
   }
 });

@@ -1,6 +1,7 @@
 import type { PlatformEventName } from '@nexttime/shared';
 import type { PoolLike } from '../../adapters/db/pool.js';
 import { type DomainEvent, OUTBOX_MAX_ATTEMPTS } from '../../substrate/outbox/index.js';
+import { inTransactionScope } from '../../substrate/tx-external-call/index.js';
 
 /**
  * application/outbox/dispatcher: the read side of the transactional outbox (design doc §7.10
@@ -355,9 +356,14 @@ export class OutboxDispatcher {
           outboxId: String(row.id),
           workspaceId: row.workspace_id,
         };
-        for (const consumer of consumers) {
-          await consumer(event, meta);
-        }
+        // Legacy 1074: the consumers run while this row is locked; none may wait on another
+        // process (substrate/tx-external-call). One that starts work it does not wait for starts
+        // it with `outsideTransaction`.
+        await inTransactionScope('outbox delivery', async () => {
+          for (const consumer of consumers) {
+            await consumer(event, meta);
+          }
+        });
       }
 
       await client.query(

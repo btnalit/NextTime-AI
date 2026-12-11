@@ -41,6 +41,11 @@ import {
 import { scrubSecretValues } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
 import {
+  externalCallInTransaction,
+  guardExternalFunction,
+  guardExternalPort,
+} from '../../substrate/tx-external-call/index.js';
+import {
   TRIAL_SELF_CONNECT_AUDIT_ACTION,
   TRIAL_SELF_CONNECT_KINDS,
   TRIAL_SELF_CONNECT_PASSES_MODE,
@@ -172,7 +177,14 @@ let deps: ConnectionHandlerDeps | undefined;
 let defaultGuard: OutboundTargetGuard | undefined;
 
 export function setConnectionHandlerDeps(next: ConnectionHandlerDeps): void {
-  deps = next;
+  // Legacy 1074: checked where they enter (substrate/tx-external-call), fakes included.
+  deps = {
+    ...next,
+    gatekeeperClient: guardExternalPort(next.gatekeeperClient, 'gatekeeper'),
+    ...(next.fetchImpl
+      ? { fetchImpl: guardExternalFunction(next.fetchImpl, 'owner-address fetch') }
+      : {}),
+  };
 }
 
 function requireDeps(): ConnectionHandlerDeps {
@@ -709,11 +721,12 @@ export const createConnectionHandler: CapabilityHandler = async (
     endpoint: params.endpoint,
     credential: { kind: 'connection', workspaceId, salt },
   };
-  const operations = await resolveManifestOperations(
-    params,
-    gate,
-    gatekeeperClient,
-    fetchImpl ?? fetch,
+  // Legacy 1074, tier B (docs/kernel-transactions.md §3): read-only, and the one row it holds is
+  // the connection secret just consumed, which only this connection flow touches.
+  const operations = await externalCallInTransaction(
+    'B',
+    "the manifest read (15 s: the owner's OpenAPI document, MCP tools/list or the gate's describe_operations); the transaction holds only the connection secret it consumed",
+    () => resolveManifestOperations(params, gate, gatekeeperClient, fetchImpl ?? fetch),
   );
 
   // P0b: the one landing path — registers the Gatekeeper, imports the manifest as drafts (I17),
@@ -752,10 +765,17 @@ export const createConnectionHandler: CapabilityHandler = async (
   if (effectiveCredentialKind === 'connected_account') {
     const onBehalfOf =
       params.onBehalfOf ?? completion.connectionRequest?.requestedBy ?? principalId;
-    await gatekeeperClient.storeConnectedAccount(gate, {
-      onBehalfOf,
-      credential: params.credentials as Record<string, unknown>,
-    });
+    // Legacy 1074, tier A (docs/kernel-transactions.md §3): a write on the gate while the landing's
+    // rows are held, so that a refused credential rolls the connection back.
+    await externalCallInTransaction(
+      'A',
+      "the gate's credential POST (15 s) while the landing's new Gatekeeper and connection rows are held, so a refusal rolls them back",
+      () =>
+        gatekeeperClient.storeConnectedAccount(gate, {
+          onBehalfOf,
+          credential: params.credentials as Record<string, unknown>,
+        }),
+    );
   }
 
   return {

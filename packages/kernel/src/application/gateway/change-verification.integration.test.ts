@@ -20,6 +20,7 @@ import {
   GatekeeperClientError,
 } from '../../adapters/gatekeeper-client/index.js';
 import { normalizeGateEndpoint, registerGatekeeper } from '../../governance/gatekeepers/index.js';
+import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { type ChangeSource, ChangeVerificationCooldownError } from '../change-plan/index.js';
 import { type PackFixtureDirs, skillFile, writePackFixture } from '../packs/fixture.js';
 import {
@@ -353,8 +354,11 @@ describe.runIf(DATABASE_URL !== undefined)(
         digest: version.digest,
       };
 
+      // The gates are probed in the transaction, as `verify_change_segment` does (legacy 1074, A).
       const found = await inWorkspace(ws, (client) =>
-        sourceRequirementsChecker(client, ws.workspaceId, fixture)(source, []),
+        externalCallInTransaction('A', 'as verify_change_segment checks', () =>
+          sourceRequirementsChecker(client, ws.workspaceId, fixture)(source, []),
+        ),
       );
       expect(found.sourceFound).toBe(true);
       expect(found.requirements).toHaveLength(2);
@@ -426,7 +430,9 @@ describe.runIf(DATABASE_URL !== undefined)(
       const gone = randomUUID();
       const check = (gates: readonly { id: string; name: string }[]) =>
         inWorkspace(ws, (client) =>
-          sourceRequirementsChecker(client, ws.workspaceId)(source, gates),
+          externalCallInTransaction('A', 'as verify_change_segment checks', () =>
+            sourceRequirementsChecker(client, ws.workspaceId)(source, gates),
+          ),
         );
 
       // Nothing it wrote runs through a gate (Skills only, a Worker with none): nothing to probe.

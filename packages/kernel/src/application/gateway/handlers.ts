@@ -174,6 +174,7 @@ import {
   typesTouchedBy,
   workerVocabulary,
 } from '../../substrate/ontology/index.js';
+import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import {
   type FromTriggerView,
   goalVisibleTo,
@@ -2077,12 +2078,17 @@ async function withRequesterAccounts(
   ctx: CapabilityHandlerContext | undefined,
 ): Promise<ReturnType<typeof toWireActionRequest>[]> {
   if (!servesPerson(ctx)) return [...wires];
-  const presence = await connectedAccountPresenceOf(
-    client,
-    workspaceId,
-    wires
-      .filter((wire) => wire.status === 'pending_approval')
-      .map((wire) => ({ principalId: wire.onBehalfOf, gatekeeperId: wire.gatekeeperId })),
+  const presence = await externalCallInTransaction(
+    'B',
+    "each requester's gate asked whether their account is connected (credential presence, 3 s, answers cached); list_pending and get_action only read",
+    () =>
+      connectedAccountPresenceOf(
+        client,
+        workspaceId,
+        wires
+          .filter((wire) => wire.status === 'pending_approval')
+          .map((wire) => ({ principalId: wire.onBehalfOf, gatekeeperId: wire.gatekeeperId })),
+      ),
   );
   return wires.map((wire) => {
     const answer =
@@ -2628,23 +2634,32 @@ const invokeWorkerHandler: CapabilityHandler = async (_client, workspaceId, para
         gates: input.gates,
       });
 
-  const created = await invokeWorkerCreate(
-    workspaceId,
-    {
-      principalId,
-      channel: ctx?.channel ?? 'handle',
-      claims: ctx?.claims,
-      turnId,
-      ...(adminAgentSessionId !== undefined ? { adminAgentSessionId } : {}),
-      // Legacy 712: a person's own call (the human channel) names the cookie or API key it came
-      // with; the Worker's Handle is issued only while that is still live. A Handle caller's
-      // Worker is issued on its parent Handle instead.
-      ...(ctx?.channel === 'human'
-        ? { credential: requirePresentedCredential('invoke_worker', ctx) }
-        : {}),
-    },
-    { ...input, idempotencyKey },
-    getConfiguredTaskRuntime(),
+  // Legacy 1074: the WorkerRun's spawn (and, when it fails, the reap's terminate) changes
+  // worker-supervisor while this dispatch transaction is open. `invokeWorkerCreate` commits its own
+  // rows first, so the transaction holds no lock another session waits on, but the call is not
+  // read-only: tier A until the spawn moves after this transaction's commit.
+  const created = await externalCallInTransaction(
+    'A',
+    "worker-supervisor's spawn (and the reap's terminate on failure) while the dispatch transaction is open; the Task's own rows commit in their own transactions",
+    () =>
+      invokeWorkerCreate(
+        workspaceId,
+        {
+          principalId,
+          channel: ctx?.channel ?? 'handle',
+          claims: ctx?.claims,
+          turnId,
+          ...(adminAgentSessionId !== undefined ? { adminAgentSessionId } : {}),
+          // Legacy 712: a person's own call (the human channel) names the cookie or API key it came
+          // with; the Worker's Handle is issued only while that is still live. A Handle caller's
+          // Worker is issued on its parent Handle instead.
+          ...(ctx?.channel === 'human'
+            ? { credential: requirePresentedCredential('invoke_worker', ctx) }
+            : {}),
+        },
+        { ...input, idempotencyKey },
+        getConfiguredTaskRuntime(),
+      ),
   );
   // Legacy 184: `input` is stored as given — it is what the Worker runs on — so the audit row
   // records how many suspected credentials it carries, and where (paths within `input`); every
@@ -3121,7 +3136,14 @@ const cancelTaskHandler: CapabilityHandler = async (client, workspaceId, params,
       );
     }
   }
-  const result = await terminateTask(workspaceId, principalId, taskId);
+  // Legacy 1074: `terminateTask` commits the Task's end in its own transaction, then stops its
+  // containers through worker-supervisor while this dispatch transaction is open — not read-only,
+  // so tier A until the stop moves after this transaction's commit.
+  const result = await externalCallInTransaction(
+    'A',
+    "worker-supervisor's terminate while the dispatch transaction is open; the Task's end commits in its own transaction",
+    () => terminateTask(workspaceId, principalId, taskId),
+  );
   return {
     result: { id: result.id, status: result.status },
     resourceType: 'task',

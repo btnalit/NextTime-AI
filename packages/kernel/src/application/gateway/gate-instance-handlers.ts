@@ -19,6 +19,7 @@ import {
 } from '../../governance/gatekeepers/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
 import { endActivity, startActivity } from '../../substrate/epistemic/index.js';
+import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import {
   assertSelfConnectionNotSuspended,
   definitionRefusal,
@@ -829,7 +830,12 @@ export async function readSelfConnectedManifest(
     );
   }
   const target = await resolveGateTarget(client, workspaceId, record);
-  const described = await connectionGatekeeperClient().describeOperations(target);
+  const gatekeeperClient = connectionGatekeeperClient();
+  const described = await externalCallInTransaction(
+    'B',
+    "the gate's describe_operations (15 s); the transaction has only read before it",
+    () => gatekeeperClient.describeOperations(target),
+  );
   const operations = operationsOf(described.operations);
   const digest = manifestDigest(operations);
   if (expectedDigest !== undefined && expectedDigest !== digest) {

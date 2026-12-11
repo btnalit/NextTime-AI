@@ -210,6 +210,12 @@ jobs:
           scripts/host-upgrade-brief.test.mjs
           scripts/stack-advance.test.mjs
 
+      - name: Transaction-wait guard unit tests
+        run: node --test scripts/guards/tx-external-calls.test.mjs
+
+      - name: The kernel's waits on another process inside a transaction are registered and counted, and transactions are opened through the helpers (scripts/guards/tx-external-calls.mjs, legacy 1074)
+        run: node scripts/guards/tx-external-calls.mjs
+
       - name: Ratchet guard unit tests
         run: node --test scripts/guards/ratchet-shrinks.test.mjs
 

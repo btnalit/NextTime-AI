@@ -1,6 +1,7 @@
 import type { CryptoKey } from 'jose';
 import type { PoolLike } from '../../adapters/db/pool.js';
 import type { TaskSupervisorClientPort } from '../../adapters/supervisor-client/index.js';
+import { guardExternalPort } from '../../substrate/tx-external-call/index.js';
 
 /**
  * application/task/runtime: the process-level dependencies `invoke.ts`/`reaper.ts`/`service.ts`
@@ -53,7 +54,11 @@ let configuredDeps: TaskRuntimeDeps | undefined;
 
 /** Called once by the composition root. */
 export function configureTaskRuntime(deps: TaskRuntimeDeps): void {
-  configuredDeps = deps;
+  // Legacy 1074: checked where it enters (substrate/tx-external-call), fakes included.
+  configuredDeps = {
+    ...deps,
+    supervisorClient: guardExternalPort(deps.supervisorClient, 'worker-supervisor'),
+  };
 }
 
 /** Read by the capability handlers and the reaper's interval loop. Throws

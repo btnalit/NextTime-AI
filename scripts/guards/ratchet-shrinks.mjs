@@ -1,8 +1,9 @@
-// ratchet-shrinks.mjs — the two test-debt ratchets only go down across a pull request
-// (docs/test-coverage-gaps-2026-11-06.md §5; review follow-up on #1006 and #1012).
+// ratchet-shrinks.mjs — the ratchets only go down across a pull request: the two test-debt ones
+// (docs/test-coverage-gaps-2026-11-06.md §5; review follow-up on #1006 and #1012) and the kernel's
+// registered waits inside a transaction (legacy 1074, docs/kernel-transactions.md).
 //
-// capability-matrix.mjs and e2e-locators.mjs each check that their ratchet file matches the code
-// *of the same commit*. Neither can see the commit before, so a PR that adds an untested capability
+// capability-matrix.mjs, e2e-locators.mjs and tx-external-calls.mjs each check that their ratchet
+// file matches the code *of the same commit*. Neither can see the commit before, so a PR that adds an untested capability
 // and raises `ratchet:`, or adds a test-id click and re-runs `--update-baseline`, passes both. This
 // compares the PR's files with the base branch's:
 //
@@ -10,6 +11,8 @@
 //   locators  scripts/guards/e2e-locators-baseline.json: each call text's count, summed over all
 //             files (so renaming a spec file is not a raise), and the total, must not exceed the
 //             base's
+//   tx calls  scripts/guards/tx-external-calls-baseline.json: the count of each tier (`A`, `B`)
+//             must not exceed the base's
 //
 // A raise is sometimes right — a reviewed `kernel_test: missing` waiver (#1006 M5) is one. It
 // is then a reviewer's explicit decision, not a side effect of a diff: the PR carries the
@@ -24,6 +27,7 @@ import { parse } from 'yaml';
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const MATRIX = 'docs/contracts/capability-matrix.yaml';
 const LOCATORS = 'scripts/guards/e2e-locators-baseline.json';
+const TX_CALLS = 'scripts/guards/tx-external-calls-baseline.json';
 
 /** `ratchet.<key>` raises: `[{ key, base, head }]`. A key the base did not have counts from 0. */
 export function matrixRaises(baseMatrix, headMatrix) {
@@ -55,6 +59,14 @@ export function locatorRaises(baseBaseline, headBaseline) {
   if (total(head) > total(base))
     raises.push({ key: '(total)', base: total(base), head: total(head) });
   return raises;
+}
+
+/** Registered transaction waits: a tier whose count went up. A tier the base did not have counts
+ *  from 0. */
+export function txCallRaises(baseCounts, headCounts) {
+  return ['A', 'B']
+    .filter((tier) => (headCounts?.[tier] ?? 0) > (baseCounts?.[tier] ?? 0))
+    .map((tier) => ({ key: tier, base: baseCounts?.[tier] ?? 0, head: headCounts?.[tier] ?? 0 }));
 }
 
 function atRef(ref, file) {
@@ -89,6 +101,12 @@ function main() {
     for (const r of locatorRaises(JSON.parse(baseLocators), head))
       found.push({ file: LOCATORS, ...r });
   }
+  const baseTxCalls = atRef(ref, TX_CALLS);
+  if (baseTxCalls !== undefined) {
+    const head = JSON.parse(readFileSync(path.join(REPO_ROOT, TX_CALLS), 'utf8'));
+    for (const r of txCallRaises(JSON.parse(baseTxCalls), head))
+      found.push({ file: TX_CALLS, ...r });
+  }
   for (const r of found) {
     console[allow ? 'log' : 'error'](
       `ratchet-shrinks: ${r.file}: "${r.key}" goes up ${r.base} -> ${r.head}${allow ? ' (allowed: ratchet-raise label)' : ''}`,
@@ -96,7 +114,7 @@ function main() {
   }
   if (found.length > 0 && !allow) {
     console.error(
-      'ratchet-shrinks: test debt only goes down. Fix the new case (a kernel test, a role / label locator). If a raise is right (a reviewed waiver), a reviewer puts the `ratchet-raise` label on the PR and says why in it.',
+      'ratchet-shrinks: these only go down. Fix the new case (a kernel test, a role / label locator, a wait moved out of the transaction). If a raise is right (a reviewed waiver), a reviewer puts the `ratchet-raise` label on the PR and says why in it.',
     );
     process.exit(1);
   }

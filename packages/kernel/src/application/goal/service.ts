@@ -8,6 +8,7 @@ import {
 import type { PoolClient } from 'pg';
 import { refuseCredentialText, refuseRedactedText } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
+import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { citedPrecedentProblems } from './cited-precedents.js';
 import { planContractHints } from './contract-hints.js';
 import { type PlanSource, planFromProcedure, refuseProcedureParameters } from './from-procedure.js';
@@ -279,9 +280,15 @@ async function replayProposal(
       ...(run.status === 'proposed'
         ? [
             ...(await planContractHints(client, workspaceId, parsed.data)),
-            ...(await planAuthorityHints(client, workspaceId, run.requesterId, parsed.data, {
-              checkAccounts,
-            })),
+            // Legacy 1074: tier A — asks the gates under the per-requester proposal lock.
+            ...(await externalCallInTransaction(
+              'A',
+              "the requester's gates asked whether their account is connected (credential presence, 3 s) while the per-requester proposal lock is held",
+              () =>
+                planAuthorityHints(client, workspaceId, run.requesterId, parsed.data, {
+                  checkAccounts,
+                }),
+            )),
           ]
         : []),
     ],
@@ -459,9 +466,15 @@ async function insertGoalRun(
     hints: [
       ...hints,
       ...(await planContractHints(client, workspaceId, plan)),
-      ...(await planAuthorityHints(client, workspaceId, input.requesterId, plan, {
-        checkAccounts: input.checkAccounts === true,
-      })),
+      // Legacy 1074: tier A — asks the gates under the per-requester proposal lock.
+      ...(await externalCallInTransaction(
+        'A',
+        "the requester's gates asked whether their account is connected (credential presence, 3 s) while the per-requester proposal lock is held",
+        () =>
+          planAuthorityHints(client, workspaceId, input.requesterId, plan, {
+            checkAccounts: input.checkAccounts === true,
+          }),
+      )),
     ],
     status: 'proposed',
     changed: true,

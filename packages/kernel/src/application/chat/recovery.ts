@@ -1,4 +1,5 @@
 import type { PoolLike } from '../../adapters/db/pool.js';
+import { inTransactionScope } from '../../substrate/tx-external-call/index.js';
 import { publishChatPushEvent } from './push.js';
 
 /**
@@ -75,11 +76,14 @@ export async function interruptStaleRunningTurns(
   const client = await options.pool.connect();
   try {
     await client.query('BEGIN');
-    const result = await client.query<InterruptedTurnRow>(
-      `update activities
-       set status = 'interrupted', ended_at = now()
-       where kind = 'agent_turn' and status = 'running'
-       returning id, workspace_id, chat_id`,
+    // Legacy 1074: a transaction opened by hand is scoped like `withWorkspace`'s.
+    const result = await inTransactionScope('turn recovery', () =>
+      client.query<InterruptedTurnRow>(
+        `update activities
+         set status = 'interrupted', ended_at = now()
+         where kind = 'agent_turn' and status = 'running'
+         returning id, workspace_id, chat_id`,
+      ),
     );
     await client.query('COMMIT');
 

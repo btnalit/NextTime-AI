@@ -3,6 +3,7 @@ import { HttpGatekeeperClient } from '../../adapters/gatekeeper-client/index.js'
 import type { GateTarget, GatekeeperClient } from '../../adapters/gatekeeper-client/index.js';
 import { getGatekeeper } from '../../governance/gatekeepers/index.js';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
+import { guardExternalPort } from '../../substrate/tx-external-call/index.js';
 import type { CapabilityHandlerContext } from './capability-handler.js';
 import { resolveGateTarget } from './gate-target.js';
 
@@ -54,7 +55,8 @@ let now: () => number = Date.now;
 
 /** Test seam — also empties the cache. Omit a field for the production default. */
 export function setCredentialPresenceDeps(deps: CredentialPresenceDeps): void {
-  overrideClient = deps.gatekeeperClient;
+  // Legacy 1074: checked where it enters (substrate/tx-external-call), fakes included.
+  overrideClient = deps.gatekeeperClient && guardExternalPort(deps.gatekeeperClient, 'gatekeeper');
   now = deps.now ?? Date.now;
   cache.clear();
 }
@@ -62,7 +64,10 @@ export function setCredentialPresenceDeps(deps: CredentialPresenceDeps): void {
 function resolveClient(): GatekeeperClient {
   if (overrideClient) return overrideClient;
   if (!lazyDefaultClient) {
-    lazyDefaultClient = new HttpGatekeeperClient({ timeoutMs: PRESENCE_TIMEOUT_MS });
+    lazyDefaultClient = guardExternalPort(
+      new HttpGatekeeperClient({ timeoutMs: PRESENCE_TIMEOUT_MS }),
+      'gatekeeper',
+    );
   }
   return lazyDefaultClient;
 }

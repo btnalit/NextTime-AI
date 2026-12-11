@@ -467,19 +467,24 @@ export interface WorkerRunUsageTokens {
  *  their own transactions. The 80% warning is for Tasks that have not ended. Must be called on the same `client`/transaction the llm-usage
  *  INSERT itself ran on (`interfaces/http/internal/llm-usage.ts`'s own doc comment) — this
  *  function opens no transaction of its own.
+ *
+ *  Returns the WorkerRuns it terminated. Their containers are stopped by the caller once this
+ *  transaction has committed (`stopTerminatedWorkerRunContainers`), never in it: the transaction
+ *  holds the Task's and the runs' rows, and a stop waits on worker-supervisor for up to 30 s
+ *  (legacy 1046, the rule in docs/kernel-transactions.md §1 (a)).
  */
 export async function recordWorkerRunUsage(
   client: PoolClient,
   workspaceId: string,
   sessionId: string,
   tokens: WorkerRunUsageTokens,
-): Promise<void> {
+): Promise<readonly string[]> {
   const workerRunResult = await client.query<{ task_id: string }>(
     'select task_id from worker_runs where workspace_id = $1 and session_id = $2',
     [workspaceId, sessionId],
   );
   const workerRunRow = workerRunResult.rows[0];
-  if (!workerRunRow) return;
+  if (!workerRunRow) return [];
 
   const delta =
     tokens.inputTokens +
@@ -494,10 +499,10 @@ export async function recordWorkerRunUsage(
     [workspaceId, workerRunRow.task_id, delta],
   );
   const taskRow = taskResult.rows[0];
-  if (!taskRow) return;
+  if (!taskRow) return [];
   const task = mapTaskRow(taskRow);
 
-  if (task.tokenBudget === null) return;
+  if (task.tokenBudget === null) return [];
   const ended =
     task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled';
   const percent = task.tokenBudget > 0 ? (task.tokensUsed / task.tokenBudget) * 100 : 100;
@@ -513,15 +518,8 @@ export async function recordWorkerRunUsage(
     );
     for (const run of runningRuns.rows) {
       await terminateWorkerRunRow(client, workspaceId, task.onBehalfOf, run.id, 'budget_exhausted');
-      try {
-        const deps = getConfiguredTaskRuntime();
-        await deps.supervisorClient.terminate(run.id);
-      } catch {
-        // Best-effort container-side cleanup — the Handle is already revoked either way, so the
-        // Worker's own subsequent API calls fail closed regardless of whether this succeeds.
-      }
     }
-    return;
+    return runningRuns.rows.map((run) => run.id);
   }
 
   if (!ended && percent >= 80 && task.budgetWarnedAt === null) {
@@ -536,6 +534,26 @@ export async function recordWorkerRunUsage(
       taskId: task.id,
       percent,
     });
+  }
+  return [];
+}
+
+/** The container half of `recordWorkerRunUsage`'s budget stop, after its transaction committed
+ *  (legacy 1046). Best-effort, as the stop always was: the runs' Handles were revoked in that
+ *  transaction, so a Worker whose container outlives a failed stop can call nothing, and the
+ *  container ends at worker-supervisor's own time limit for the run. */
+export async function stopTerminatedWorkerRunContainers(
+  workerRunIds: readonly string[],
+): Promise<void> {
+  if (workerRunIds.length === 0) return;
+  let supervisorClient: TaskRuntimeDeps['supervisorClient'];
+  try {
+    supervisorClient = getConfiguredTaskRuntime().supervisorClient;
+  } catch {
+    return;
+  }
+  for (const workerRunId of workerRunIds) {
+    await supervisorClient.terminate(workerRunId).catch(() => {});
   }
 }
 

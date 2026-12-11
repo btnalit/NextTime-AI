@@ -4,7 +4,11 @@ import { z } from 'zod';
 import type { PoolLike } from '../../../adapters/db/pool.js';
 import { withWorkspace } from '../../../adapters/db/pool.js';
 import { findAttributableTurnForSession } from '../../../application/host-bridge/index.js';
-import { recordWorkerRunUsage, resolveQuotas } from '../../../application/task/index.js';
+import {
+  recordWorkerRunUsage,
+  resolveQuotas,
+  stopTerminatedWorkerRunContainers,
+} from '../../../application/task/index.js';
 import {
   type LlmUsageRecord,
   LlmUsageRecordSchema,
@@ -104,7 +108,9 @@ import {
  * transaction as the `llm_usage` insert it is reacting to (I18: a 100%-budget Task failure and the
  * usage row that pushed it there commit or roll back together). `recordWorkerRunUsage` itself is a
  * no-op for any session that is not a `worker_run` (an entry/other session's usage has no Task to
- * accumulate onto) — this route does not need to know which sessions those are.
+ * accumulate onto) — this route does not need to know which sessions those are. The WorkerRuns a
+ * budget stop terminated have their containers stopped only after that transaction commits
+ * (legacy 1046): it holds the Task's and the runs' rows, and a stop waits on worker-supervisor.
  *
  * Daily cost warning (M2): `recordUsage` warns at 80% of the workspace's daily cost quota, which
  * `application/task` owns (`resolveQuotas`, compiled-in default included) and governance may not
@@ -306,6 +312,9 @@ export async function registerLlmUsageRoutes(
         continue;
       }
       try {
+        // The WorkerRuns this group's budget stops terminated — their containers are stopped once
+        // the transaction below has committed, not in it (module doc, legacy 1046).
+        const terminatedWorkerRunIds: string[] = [];
         // Idempotent inserts — a group that fails partway through rolls back and is safe to
         // retry as a whole on the caller's next flush; a sibling group's committed work is
         // never touched, and a sibling group's failure never stops this one (R-68).
@@ -337,18 +346,25 @@ export async function registerLlmUsageRoutes(
             // A refused call (legacy 589) metered nothing: it does not touch the Task's count.
             const onRecordInserted = async (usageRecord: LlmUsageRecord): Promise<void> => {
               if (usageRecord.status === REFUSED_USAGE_STATUS) return;
-              await recordWorkerRunUsage(client, workspaceId, usageRecord.sessionId, {
-                inputTokens: usageRecord.inputTokens,
-                outputTokens: usageRecord.outputTokens,
-                cacheReadTokens: usageRecord.cacheReadTokens,
-                cacheWriteTokens: usageRecord.cacheWriteTokens,
-              });
+              const terminated = await recordWorkerRunUsage(
+                client,
+                workspaceId,
+                usageRecord.sessionId,
+                {
+                  inputTokens: usageRecord.inputTokens,
+                  outputTokens: usageRecord.outputTokens,
+                  cacheReadTokens: usageRecord.cacheReadTokens,
+                  cacheWriteTokens: usageRecord.cacheWriteTokens,
+                },
+              );
+              terminatedWorkerRunIds.push(...terminated);
             };
             // See module doc "Daily cost warning (M2)".
             const { dailyCostBudgetUsd } = await resolveQuotas(client, workspaceId);
             return record(client, records, { resolveTurnId, onRecordInserted, dailyCostBudgetUsd });
           },
         );
+        await stopTerminatedWorkerRunContainers(terminatedWorkerRunIds);
         if (result.rejected > 0) {
           app.log?.warn?.(
             { workspaceId, rejected: result.rejected },

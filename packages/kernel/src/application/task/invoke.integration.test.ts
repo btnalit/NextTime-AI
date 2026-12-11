@@ -39,7 +39,11 @@ import {
 } from './lifecycle.js';
 import { TaskReaperCandidateErrors, runTaskReaper } from './reaper.js';
 import type { TaskRuntimeDeps } from './runtime.js';
-import { recordWorkerRunUsage, terminateTask } from './service.js';
+import {
+  recordWorkerRunUsage,
+  stopTerminatedWorkerRunContainers,
+  terminateTask,
+} from './service.js';
 import { spawnWorkerRun } from './spawn.js';
 import {
   GoalStepClosedError,
@@ -2503,7 +2507,7 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
     });
   });
 
-  it('budget 100% marks the Task failed: budget_exhausted and terminates the WorkerRun', async () => {
+  it('budget 100% marks the Task failed: budget_exhausted and terminates the WorkerRun; its container is stopped after the commit (legacy 1046)', async () => {
     const sessionId = await insertSession('entry', ownerId, ownerId);
     const issued = await issueTestHandle(sessionId, 'owner', entryScope());
     const supervisorClient = new FakeTaskSupervisorClient();
@@ -2532,12 +2536,24 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
     const { configureTaskRuntime, resetTaskRuntimeForTests } = await import('./runtime.js');
     configureTaskRuntime(runtimeDeps);
     try {
-      await inTx(ownerId, (client) =>
-        recordWorkerRunUsage(client, workspaceId, childSessionId, {
+      // Nothing is stopped while the transaction holding the Task's and the run's rows is open
+      // (the guard fails the test otherwise); the run comes back to be stopped after the commit.
+      const terminated = await inTx(ownerId, async (client) => {
+        const ids = await recordWorkerRunUsage(client, workspaceId, childSessionId, {
           inputTokens: 60,
           outputTokens: 60,
-        }),
-      );
+        });
+        expect(supervisorClient.terminated).toEqual([]);
+        return ids;
+      });
+      expect(terminated).toEqual([spawnResult.workerRunId]);
+      await stopTerminatedWorkerRunContainers(terminated);
+      expect(supervisorClient.terminated).toEqual([spawnResult.workerRunId]);
+      // Best-effort, as before: an unreachable worker-supervisor does not fail the report.
+      supervisorClient.terminate = async () => {
+        throw new Error('worker-supervisor unreachable (simulated)');
+      };
+      await expect(stopTerminatedWorkerRunContainers(terminated)).resolves.toBeUndefined();
     } finally {
       resetTaskRuntimeForTests();
     }

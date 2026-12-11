@@ -28,6 +28,10 @@ import {
   suspectedCredentialValuesOf,
 } from '../../governance/gatekeepers/index.js';
 import { shownFreeText } from '../../governance/redaction/index.js';
+import {
+  externalCallInTransaction,
+  guardExternalPort,
+} from '../../substrate/tx-external-call/index.js';
 import type { GatekeeperPlatformPolicy } from '../gates/index.js';
 import {
   findSelfConnection,
@@ -99,13 +103,17 @@ let lazyDefaultClient: GatekeeperClient | undefined;
  *  every other production gatekeeper client in this codebase does); production wiring needs no
  *  call to this function at all. */
 export function setGatekeeperReadHandlerDeps(deps: GatekeeperReadHandlerDeps): void {
-  overrideClient = deps.gatekeeperClient;
+  // Legacy 1074: checked where it enters (substrate/tx-external-call), fakes included.
+  overrideClient = deps.gatekeeperClient && guardExternalPort(deps.gatekeeperClient, 'gatekeeper');
 }
 
 function resolveClient(): GatekeeperClient {
   if (overrideClient) return overrideClient;
   if (!lazyDefaultClient) {
-    lazyDefaultClient = new HttpGatekeeperClient({ timeoutMs: HEALTH_PROBE_TIMEOUT_MS });
+    lazyDefaultClient = guardExternalPort(
+      new HttpGatekeeperClient({ timeoutMs: HEALTH_PROBE_TIMEOUT_MS }),
+      'gatekeeper',
+    );
   }
   return lazyDefaultClient;
 }
@@ -380,9 +388,15 @@ export const getGatekeeperHandler: CapabilityHandler = async (client, workspaceI
   // and run one after the other (S5.5 leftover 34). Legacy 872: never for a gate the platform
   // suspended — the kernel does not contact it on the workspace's behalf, and its health is left
   // out (`platformSuspension` below says why no call gets through).
-  const healthProbe = suspended
-    ? null
-    : probeGatekeeper(await resolveGateTarget(client, workspaceId, record));
+  const target = suspended ? null : await resolveGateTarget(client, workspaceId, record);
+  const healthProbe =
+    target === null
+      ? null
+      : externalCallInTransaction(
+          'B',
+          "the gate's health probe (3 s) beside get_gatekeeper's reads; nothing is written",
+          () => probeGatekeeper(target),
+        );
   const allOperations = await listOperations(client, workspaceId, { gatekeeperId });
   const revisionChanges = revisionChangesForDrafts(allOperations);
   // Legacy 674: a suspension is the whole connection's, not a deny list on some Operations — they

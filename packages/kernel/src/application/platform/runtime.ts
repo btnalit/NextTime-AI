@@ -22,6 +22,7 @@ import type {
   RuntimeImageInventory,
   TaskSupervisorClientPort,
 } from '../../adapters/supervisor-client/index.js';
+import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { attachmentProcessingReadout } from '../attachment/processing.js';
 import { listGateInstances } from '../gates/store.js';
 import type { CapabilityHandler, CapabilityHandlerContext } from '../gateway/capability-handler.js';
@@ -120,8 +121,13 @@ async function tryListImages(): Promise<{
   };
   try {
     const client = getConfiguredTaskRuntime().supervisorClient;
-    if (!client.listImages) return nothing;
-    const inventory = await client.listImages();
+    const listImages = client.listImages;
+    if (!listImages) return nothing;
+    const inventory = await externalCallInTransaction(
+      'B',
+      'worker-supervisor image list (30 s) for a read-only platform view; no row is locked',
+      () => listImages.call(client),
+    );
     return {
       defaultImage: inventory.defaultImage,
       images: inventory.images,
@@ -166,7 +172,15 @@ export function entryResidentsOnly(
 async function tryListResidents(): Promise<ResidentInventoryEntry[]> {
   try {
     const client = getConfiguredTaskRuntime().supervisorClient;
-    return client.listResidents ? entryResidentsOnly(await client.listResidents()) : [];
+    const listResidents = client.listResidents;
+    if (!listResidents) return [];
+    return entryResidentsOnly(
+      await externalCallInTransaction(
+        'B',
+        'worker-supervisor resident list (30 s) for a read-only platform view; no row is locked',
+        () => listResidents.call(client),
+      ),
+    );
   } catch {
     return [];
   }
@@ -343,7 +357,12 @@ export const listRuntimeImagesHandler: CapabilityHandler = async () => {
       'application/platform/runtime: the configured supervisor client does not implement listImages (S7-E)',
     );
   }
-  const { images, allowedImages, runtimeContract } = await supervisor.listImages();
+  const listImages = supervisor.listImages;
+  const { images, allowedImages, runtimeContract } = await externalCallInTransaction(
+    'B',
+    'worker-supervisor image list (30 s); the read-only list_runtime_images locks no row',
+    () => listImages.call(supervisor),
+  );
   const allowedSet = new Set(allowedImages.map(normalizeImageRef));
   return {
     result: {
@@ -372,8 +391,13 @@ export const setActiveRuntimeImageHandler: CapabilityHandler = async (
   let images: RuntimeImageInfo[];
   let allowedImages: readonly string[];
   let runtimeContract: string | undefined;
+  const listImages = supervisor.listImages;
   try {
-    ({ images, allowedImages, runtimeContract } = await supervisor.listImages());
+    ({ images, allowedImages, runtimeContract } = await externalCallInTransaction(
+      'B',
+      'worker-supervisor image list (30 s) to validate the image, before the settings row is locked',
+      () => listImages.call(supervisor),
+    ));
   } catch (err) {
     throw new PlatformAdminError(
       'runtime_unreachable',
@@ -495,8 +519,13 @@ export const rollbackRuntimeImageHandler: CapabilityHandler = async (
     let images: RuntimeImageInfo[];
     let allowedImages: readonly string[];
     let runtimeContract: string | undefined;
+    const listImages = supervisor.listImages;
     try {
-      ({ images, allowedImages, runtimeContract } = await supervisor.listImages());
+      ({ images, allowedImages, runtimeContract } = await externalCallInTransaction(
+        'B',
+        'worker-supervisor image list (30 s) to validate the rollback target, before the settings row is locked',
+        () => listImages.call(supervisor),
+      ));
     } catch (err) {
       throw new PlatformAdminError(
         'runtime_unreachable',
@@ -580,6 +609,7 @@ export const rollEntryContainersHandler: CapabilityHandler = async (
       'application/platform/runtime: the configured supervisor client does not implement listImages/listResidents/stopResident (S7-E roll_entry_containers)',
     );
   }
+  const stopResident = supervisor.stopResident;
 
   const { settings } = await readPlatformSettings(client);
   // P3 hotfix (post-v0.16.0 review): wrapped like `setActiveRuntimeImageHandler`'s own
@@ -589,11 +619,17 @@ export const rollEntryContainersHandler: CapabilityHandler = async (
   // capability's own clean `runtime_unreachable` (409).
   let imagesResult: RuntimeImageInventory;
   let residents: ResidentInventoryEntry[];
+  const { listImages, listResidents } = supervisor;
   try {
-    [imagesResult, residents] = await Promise.all([
-      supervisor.listImages(),
-      supervisor.listResidents().then(entryResidentsOnly),
-    ]);
+    [imagesResult, residents] = await externalCallInTransaction(
+      'B',
+      'worker-supervisor image and resident lists (30 s), before any lock is taken',
+      () =>
+        Promise.all([
+          listImages.call(supervisor),
+          listResidents.call(supervisor).then(entryResidentsOnly),
+        ]),
+    );
   } catch (err) {
     throw new PlatformAdminError(
       'runtime_unreachable',
@@ -666,7 +702,14 @@ export const rollEntryContainersHandler: CapabilityHandler = async (
         });
         continue;
       }
-      await supervisor.stopResident(principalId);
+      // Legacy 1074, tier A (docs/kernel-transactions.md §3): the stop waits on worker-supervisor
+      // while this principal's rolling lock is held, which is what keeps a new Turn off the
+      // resident being stopped (leftover 64 above); a way to keep that without the wait is open.
+      await externalCallInTransaction(
+        'A',
+        "worker-supervisor stopResident (30 s) under the principal's rolling advisory lock, which a new Turn for the principal waits on",
+        () => stopResident.call(supervisor, principalId),
+      );
       outcomes.push({ principalId, workspaceId: resident.workspaceId, action: 'stopped' });
       stoppedCount += 1;
     } finally {
@@ -852,10 +895,11 @@ async function sumLlmUsage30Days(client: PoolClient): Promise<PlatformStatusLlmU
 
 /** The platform's own services as `platform_status` reports them (its gates aside) — also what an
  *  admin agent's `platform_state_runtime` projects. `postgres` reads `ok` because neither caller
- *  returns anything without a platform transaction: `platform_status` probes inside its own (same
- *  convention `platformOverviewHandler` already uses); `platform_state_runtime` probes just before
- *  its read-only one opens (legacy 592), and returns nothing if that fails. The two HTTP healthz
- *  probes touch no DB connection. */
+ *  returns anything without a platform transaction: `platform_status` probes once its own has
+ *  committed (`afterCommit`), `platform_state_runtime` just before its read-only one opens
+ *  (legacy 592), and neither returns anything if that transaction fails. Never inside one: the two
+ *  HTTP healthz probes wait up to 2 s each on another process (legacy 1074,
+ *  docs/kernel-transactions.md). */
 export async function probePlatformServiceHealth(): Promise<ServiceHealthWire[]> {
   const llmProxyUrl = process.env.KERNEL_LLM_URL ?? 'http://llm-proxy:8082';
   const supervisorUrl = process.env.SUPERVISOR_URL ?? 'http://worker-supervisor:8081';
@@ -878,39 +922,38 @@ export async function probePlatformServiceHealth(): Promise<ServiceHealthWire[]>
 }
 
 export const platformStatusHandler: CapabilityHandler = async (client) => {
-  // The HTTP probes run first; the three DB reads below all share this handler's single `client`
-  // (one Postgres connection/transaction) — a `PoolClient` can only run one query at a time, so
-  // those three must be awaited in sequence, never combined into the same `Promise.all` (a real
-  // bug this handler shipped with once, caught by vitest.setup.ts's pg-concurrent-query guard
-  // under a real database — see the PR's own history for this fix).
-  const services = await probePlatformServiceHealth();
+  // The three DB reads all share this handler's single `client` (one Postgres
+  // connection/transaction) — a `PoolClient` can only run one query at a time, so they must be
+  // awaited in sequence, never combined into the same `Promise.all` (a real bug this handler
+  // shipped with once, caught by vitest.setup.ts's pg-concurrent-query guard under a real
+  // database — see the PR's own history for this fix).
   const gateInstances = await listGateInstances(client);
   const llmUsage30d = await sumLlmUsage30Days(client);
   const recentAudit = await queryRecentPlatformWrites(client, 50);
-  // D-28: the backup service's mounted `last-success` marker — never throws (backup-status.ts).
-  const backup = await readBackupStatus(resolveBackupLastSuccessFile(process.env));
+  const gateHealth = gateInstances.map(
+    (instance): ServiceHealthWire => ({
+      service: `gate:${instance.displayName || instance.gateId}`,
+      status: mapGateHealth(instance.health),
+      detail: `trust=${instance.trust}; lastCheckedAt=${instance.lastCheckedAt ?? 'never'}`,
+    }),
+  );
 
-  const health: ServiceHealthWire[] = [
-    ...services,
-    ...gateInstances.map(
-      (instance): ServiceHealthWire => ({
-        service: `gate:${instance.displayName || instance.gateId}`,
-        status: mapGateHealth(instance.health),
-        detail: `trust=${instance.trust}; lastCheckedAt=${instance.lastCheckedAt ?? 'never'}`,
-      }),
-    ),
-  ];
-
-  const result: PlatformStatusWire = {
-    health,
-    backup,
-    llmUsage30d,
-    recentAudit,
-    // AT4a (design 7.6): the processor's last sweep, read from memory — no query of its own.
-    attachmentProcessing: attachmentProcessingReadout(),
-    checkedAt: new Date().toISOString(),
+  // Legacy 1074: the services' HTTP probes once the transaction above has committed, not in it.
+  const afterCommit = async (): Promise<PlatformStatusWire> => {
+    const services = await probePlatformServiceHealth();
+    // D-28: the backup service's mounted `last-success` marker — never throws (backup-status.ts).
+    const backup = await readBackupStatus(resolveBackupLastSuccessFile(process.env));
+    return {
+      health: [...services, ...gateHealth],
+      backup,
+      llmUsage30d,
+      recentAudit,
+      // AT4a (design 7.6): the processor's last sweep, read from memory — no query of its own.
+      attachmentProcessing: attachmentProcessingReadout(),
+      checkedAt: new Date().toISOString(),
+    };
   };
-  return { result };
+  return { result: null, afterCommit };
 };
 
 // -------------------------------------------------------------------------------------------

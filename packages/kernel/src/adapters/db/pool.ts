@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import type { PoolClient, PoolConfig } from 'pg';
+import { inTransactionScope } from '../../substrate/tx-external-call/index.js';
 
 /**
  * adapters/db/pool: Postgres connection pool and the `withWorkspace` transaction helper that
@@ -187,7 +188,9 @@ export async function withWorkspace<T>(
       await client.query('set local role nexttime_app');
     }
 
-    const result = await fn(client);
+    // Legacy 1074: the body runs in the transaction's scope, so a wait on another process
+    // inside it is checked (substrate/tx-external-call).
+    const result = await inTransactionScope('workspace', () => fn(client));
 
     await client.query('COMMIT');
     return result;

@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { inTransactionScope } from '../../substrate/tx-external-call/index.js';
 import type { PoolLike } from './pool.js';
 
 /**
@@ -46,7 +47,8 @@ export async function withPlatform<T>(
     await client.query("select set_config('app.workspace_id', '', true)");
     await client.query("select set_config('app.principal_id', '', true)");
     await client.query('set local role nexttime_app');
-    const result = await fn(client);
+    // Legacy 1074: as `withWorkspace` (substrate/tx-external-call).
+    const result = await inTransactionScope('platform', () => fn(client));
     await client.query('COMMIT');
     return result;
   } catch (err) {

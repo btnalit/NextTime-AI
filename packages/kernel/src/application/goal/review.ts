@@ -16,6 +16,7 @@ import {
 import type { PoolClient } from 'pg';
 import type { TaskUpstreamFilesInput } from '../../adapters/supervisor-client/index.js';
 import { redactSecrets } from '../../governance/redaction/index.js';
+import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { hasActiveSealHold, writeProbeHoldRefusal } from '../eval-seal/index.js';
 import {
   type PlannerTemplate,
@@ -480,8 +481,22 @@ async function startReview(
   const mounted = new Set<string>();
   const upstream: TaskUpstreamFilesInput[] = [];
   if (withFiles.length > 0 && ctx.stepFiles?.keepTaskDirs) {
-    const answers = await ctx.stepFiles.keepTaskDirs(
-      withFiles.map((subject) => ({ taskId: subject.taskId, workspaceId: ws, goalRunId: goal.id })),
+    const stepFiles = ctx.stepFiles;
+    const keepTaskDirs = ctx.stepFiles.keepTaskDirs;
+    // Legacy 1074, tier A (docs/kernel-transactions.md §3): as `checkStepFiles`, under the goal
+    // run's row and the steps `lockSteps` holds; to move after the commit before S11's exit.
+    const answers = await externalCallInTransaction(
+      'A',
+      "worker-supervisor keepTaskDirs (30 s) while the review holds the goal run's row and its locked steps",
+      () =>
+        keepTaskDirs.call(
+          stepFiles,
+          withFiles.map((subject) => ({
+            taskId: subject.taskId,
+            workspaceId: ws,
+            goalRunId: goal.id,
+          })),
+        ),
     );
     const states = new Map(answers.map((answer) => [answer.taskId, answer.state]));
     // A reviewed step's container that has not exited yet (seconds after its result): look again.

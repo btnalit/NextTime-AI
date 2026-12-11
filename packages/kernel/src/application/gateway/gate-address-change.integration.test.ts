@@ -34,6 +34,7 @@ import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { runInvariantChecks } from '../../substrate/audit/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { REDACTED } from '../../substrate/redaction/index.js';
+import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { type UserRow, createPlatformAdmin } from '../identity/index.js';
 import { createAdminWithTransaction, createGatekeeperActionExecutor } from './action-executor.js';
 import { setConnectionHandlerDeps } from './connection-handlers.js';
@@ -450,7 +451,9 @@ describe.runIf(DATABASE_URL !== undefined)(
       // The owner's account, as the old host answers: remembered for a while.
       const askPresence = () =>
         withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
-          connectedAccountPresence(client, workspaceId, ownerId, [gatekeeperId]),
+          externalCallInTransaction('B', 'a read, as a goal read asks', () =>
+            connectedAccountPresence(client, workspaceId, ownerId, [gatekeeperId]),
+          ),
         );
       expect((await askPresence()).get(gatekeeperId)).toBe('connected');
 

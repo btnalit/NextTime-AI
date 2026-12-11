@@ -12,6 +12,7 @@ import {
 } from '../../governance/approval/index.js';
 import { refuseCredentialText, refuseRedactedText } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
+import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { planContractHints } from './contract-hints.js';
 import { moveStepRun } from './moves.js';
 import {
@@ -537,12 +538,18 @@ export async function adoptRevision(
         ...plan,
         steps: plan.steps.filter((entry) => !candidate.endedKeys.has(entry.key)),
       })),
-      ...(await planAuthorityHints(
-        client,
-        workspaceId,
-        goal.onBehalfOf,
-        { ...plan, steps: plan.steps.filter((entry) => !candidate.endedKeys.has(entry.key)) },
-        { checkAccounts: options.checkAccounts },
+      // Legacy 1074: tier A — asks the gates while the goal run's row is locked.
+      ...(await externalCallInTransaction(
+        'A',
+        "the requester's gates asked whether their account is connected (credential presence, 3 s) while the goal run's row and its steps are locked",
+        () =>
+          planAuthorityHints(
+            client,
+            workspaceId,
+            goal.onBehalfOf,
+            { ...plan, steps: plan.steps.filter((entry) => !candidate.endedKeys.has(entry.key)) },
+            { checkAccounts: options.checkAccounts },
+          ),
       )),
     ],
   };
