@@ -469,9 +469,12 @@ export type GoalRunEvent = (typeof GOAL_RUN_EVENT_VALUES)[number];
  * What happened to a GoalRun (S11 GO5e-2): an event of the transition table below, or a change
  * that is not a transition — its proposal (`propose`: the row is created `proposed`), a workspace
  * owner taking over a person's pause or lifting that hold (`hold` / `release_hold`, GO3b), a
- * revision accepted while it is paused (`revise`), or the leftovers of a cancel gone
- * (`cleanup_finished`). `GoalRunUpdated` carries it and the audit action names it
- * (`goal_run.<change>`), so a consumer knows which change it reads without comparing rows.
+ * revision accepted while it is paused (`revise`), the leftovers of a cancel gone
+ * (`cleanup_finished`), or — legacy 1065 — a verifying run's round left waiting on the requester's
+ * word alone (`ask_confirmation`: every check the platform makes and every review of the round
+ * passed, or it has none, and its `requester_confirm` is pending; once per stay in `verifying`).
+ * `GoalRunUpdated` carries it and the audit action names it (`goal_run.<change>`), so a consumer
+ * knows which change it reads without comparing rows.
  */
 export const GOAL_RUN_CHANGE_VALUES = [
   ...GOAL_RUN_EVENT_VALUES,
@@ -480,6 +483,7 @@ export const GOAL_RUN_CHANGE_VALUES = [
   'release_hold',
   'revise',
   'cleanup_finished',
+  'ask_confirmation',
 ] as const;
 export type GoalRunChange = (typeof GOAL_RUN_CHANGE_VALUES)[number];
 

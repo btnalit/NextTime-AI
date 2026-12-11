@@ -43,8 +43,9 @@ const NO_NAMES: ReadonlyMap<string, string> = new Map();
 /**
  * hooks/useNotifications (CB7, C-007): the reader's own notifications in this workspace — the
  * newest few and the unread count (`list_notifications`), read again when one is pushed
- * (`notification.created`), after a WS reconnect (pushes sent while it was down are lost) and when
- * the reader comes back to the tab (one marked read elsewhere has no push). Marking read
+ * (`notification.created`), when the platform marked some read (`notification.read`, legacy 1036:
+ * shown read at once), after a WS reconnect (pushes sent while it was down are lost) and when the
+ * reader comes back to the tab (one they marked read elsewhere has no push). Marking read
  * (`mark_notifications_read`) changes the rows it named at once and reads again.
  *
  * `AppShell` calls it once and provides the result ({@link NotificationsProvider}); the bell reads
@@ -65,6 +66,8 @@ export function useNotifications(http: CapabilityCaller, pushes: PushSource): No
   const [page, refresh, change] = useRefreshingRead(reads, read, 'list_notifications');
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
+  const changeRef = useRef(change);
+  changeRef.current = change;
 
   useEffect(() => {
     const again = () => refreshRef.current();
@@ -72,10 +75,22 @@ export function useNotifications(http: CapabilityCaller, pushes: PushSource): No
       if (document.visibilityState === 'visible') again();
     };
     const unsubCreated = pushes.onNotificationCreated(again);
+    // Legacy 1036: every id was unread; the read after it says where the rest stand.
+    const unsubRead = pushes.onNotificationRead(({ ids }) => {
+      const named = new Set(ids);
+      const readAt = new Date().toISOString();
+      changeRef.current((held) => ({
+        ...held,
+        unread: Math.max(0, held.unread - named.size),
+        items: held.items.map((n) => (n.readAt === null && named.has(n.id) ? { ...n, readAt } : n)),
+      }));
+      again();
+    });
     const unsubResynced = pushes.onResynced(again);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       unsubCreated();
+      unsubRead();
       unsubResynced();
       document.removeEventListener('visibilitychange', onVisible);
     };

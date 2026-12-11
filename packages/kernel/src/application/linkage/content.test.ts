@@ -273,6 +273,23 @@ describe('buildGoalUpdateContent (S11 GO5e-2)', () => {
     expect(confirm).not.toHaveProperty('pauseReason');
   });
 
+  it('legacy 1065: a run whose round waits for the requester alone asks them — what to do, on the Goals page', () => {
+    expect(
+      buildGoalUpdateContent({
+        goalRunId: 'g',
+        change: 'ask_confirmation',
+        status: 'verifying',
+        run: { ...RUN, status: 'verifying' },
+      }),
+    ).toEqual({
+      kind: 'system.goal_update',
+      text: "Goal g waits for the requester's word on whether it was achieved: confirm it on the Goals page, or end it as not achieved",
+      goalRunId: 'g',
+      change: 'ask_confirmation',
+      status: 'verifying',
+    });
+  });
+
   it('completion carries its outcome and basis; a cancel its pending cleanup; a revision its number', () => {
     const done = buildGoalUpdateContent({
       goalRunId: 'g',

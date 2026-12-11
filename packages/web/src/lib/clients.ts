@@ -3,6 +3,7 @@ import type {
   ActionPendingPush,
   ActionUpdatedPush,
   NotificationCreatedPush,
+  NotificationReadPush,
   TaskUpdatedPush,
   TriggerRunPush,
   TriggerUpdatedPush,
@@ -26,6 +27,9 @@ export interface PushSource {
   onTaskUpdated(handler: (event: TaskUpdatedPush) => void): Unsubscribe;
   /** CB7: one of the reader's notifications was written (`WsClient.onNotificationCreated`). */
   onNotificationCreated(handler: (event: NotificationCreatedPush) => void): Unsubscribe;
+  /** Legacy 1036: the platform marked some of the reader's notifications read
+   *  (`WsClient.onNotificationRead`). */
+  onNotificationRead(handler: (event: NotificationReadPush) => void): Unsubscribe;
   /** S11 TR2b: one of the reader's scheduled tasks changed (`WsClient.onTriggerUpdated`). */
   onTriggerUpdated(handler: (event: TriggerUpdatedPush) => void): Unsubscribe;
   /** S11 TR2b: a run of one of the reader's scheduled tasks was recorded (`WsClient.onTriggerRun`). */
@@ -43,6 +47,7 @@ export const SILENT_PUSH_SOURCE: PushSource = {
   onActionUpdated: () => () => undefined,
   onTaskUpdated: () => () => undefined,
   onNotificationCreated: () => () => undefined,
+  onNotificationRead: () => () => undefined,
   onTriggerUpdated: () => () => undefined,
   onTriggerRun: () => () => undefined,
   getStatus: () => 'closed',

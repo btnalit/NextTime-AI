@@ -16,6 +16,7 @@ const SAMPLES = {
   trigger_auto_paused: { data: { pauseReason: 'consecutive_failures' } },
   trigger_run_skipped: { data: { skipReason: 'overlap' } },
   trigger_run_failed: { data: { failure: 'plan_refused' } },
+  goal_awaiting_confirmation: { data: {} },
 } as const;
 
 function sample(kind: keyof typeof SAMPLES) {

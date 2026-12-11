@@ -209,6 +209,7 @@ export const AUDIT_LIFECYCLE_ACTIONS = [
   'goal_run.resume',
   'goal_run.revise',
   'goal_run.verify',
+  'goal_run.ask_confirmation',
   'goal_run.complete',
   'goal_run.report',
   'goal_run.fail',

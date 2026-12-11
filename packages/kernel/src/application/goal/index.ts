@@ -261,11 +261,13 @@ export {
 
 export {
   type AcceptanceCheckRow,
+  awaitsRequesterConfirmation,
   FACT_NOT_OBSERVED,
   listAcceptanceChecks,
   listStepAcceptanceChecks,
   readCurrentAcceptanceRound,
   readCurrentStepAcceptanceRound,
+  readGoalRunsAwaitingConfirmation,
 } from './acceptance-checks.js';
 
 export {

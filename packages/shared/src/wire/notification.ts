@@ -26,7 +26,10 @@ import {
 const notificationBase = {
   id: z.string(),
   createdAt: z.string(),
-  /** `null` while unread; when the recipient marked it read (`mark_notifications_read`). */
+  /** `null` while unread; when the recipient marked it read (`mark_notifications_read`) — or,
+   *  for one asking them to decide something (`action_request_pending`,
+   *  `goal_awaiting_confirmation`), when the platform found it no longer waits for them (legacy
+   *  1036). */
   readAt: z.string().nullable(),
 };
 
@@ -92,6 +95,18 @@ export const GoalPausedNotificationWireSchema = z
   })
   .strict();
 
+/** Legacy 1065: the recipient's run waits for their word on whether it was achieved
+ *  (`confirm_goal_acceptance`, or `end_goal` as not achieved). Nothing to carry: the run's own read
+ *  (`get_goal`, `awaitingConfirmation`) says what is asked. */
+export const GoalAwaitingConfirmationNotificationWireSchema = z
+  .object({
+    ...notificationBase,
+    kind: z.literal('goal_awaiting_confirmation'),
+    subject: subject('goal_run'),
+    data: z.object({}).strict(),
+  })
+  .strict();
+
 export const BudgetWarningNotificationWireSchema = z
   .object({
     ...notificationBase,
@@ -145,6 +160,7 @@ export const NotificationWireSchema = z.discriminatedUnion('kind', [
   TriggerAutoPausedNotificationWireSchema,
   TriggerRunSkippedNotificationWireSchema,
   TriggerRunFailedNotificationWireSchema,
+  GoalAwaitingConfirmationNotificationWireSchema,
 ]);
 export type NotificationWire = z.infer<typeof NotificationWireSchema>;
 
@@ -165,6 +181,7 @@ export const NOTIFICATION_DATA_SCHEMAS = {
   trigger_auto_paused: TriggerAutoPausedNotificationWireSchema.shape.data,
   trigger_run_skipped: TriggerRunSkippedNotificationWireSchema.shape.data,
   trigger_run_failed: TriggerRunFailedNotificationWireSchema.shape.data,
+  goal_awaiting_confirmation: GoalAwaitingConfirmationNotificationWireSchema.shape.data,
 } as const satisfies Record<NotificationKind, z.ZodObject>;
 
 /** The `data` of each kind, for the producers (`application/linkage`) to type what they write. */

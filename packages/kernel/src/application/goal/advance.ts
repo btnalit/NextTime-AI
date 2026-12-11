@@ -53,6 +53,7 @@ import {
   type AcceptanceCheckRow,
   FACT_NOT_OBSERVED,
   TARGET_STILL_PRESENT,
+  awaitsRequesterConfirmation,
   openAcceptanceRound,
   openStepAcceptanceRound,
   readCurrentAcceptanceRound,
@@ -82,6 +83,7 @@ import { endsReported } from './reported.js';
 import { readRunReviews, reviewTasksToStop, reviewUnmetDetail, runReviews } from './review.js';
 import { lockGoalRun } from './service.js';
 import { type StepFilesPort, checkStepFiles, resolveStepFilesSources } from './step-files.js';
+import { recordGoalRunTransition } from './transition-log.js';
 import { nameTrialStepRun, trialApprovalCandidates } from './trial-approvals.js';
 import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
 
@@ -1642,7 +1644,11 @@ class Advance {
     }
     // Every check the platform makes and every review passed: what is left is the requester's
     // confirmation, if the round asks.
-    if (round.some((check) => check.status === 'pending')) return;
+    if (round.some((check) => check.status === 'pending')) {
+      // Legacy 1065: the round waits for the requester alone — they are told so, once.
+      if (awaitsRequesterConfirmation(round)) await this.askConfirmation(round);
+      return;
+    }
     const confirmation = round.find((check) => check.kind === 'requester_confirm');
     // F7: a review is a proxy indicator — a round with one ends on it, or on the requester's word
     // when they confirmed after it; never on `verified_by_check`.
@@ -1663,6 +1669,35 @@ class Advance {
           : {}),
       },
       audit: { round: round[0]?.round, checks: round.map((check) => check.checkKey) },
+    });
+  }
+
+  /** Legacy 1065: tells the requester, once per stay in `verifying`, that the run waits for their
+   *  word alone — a `GoalRunUpdated` with change `ask_confirmation` (audited
+   *  `goal_run.ask_confirmation`; the status does not change). Once: an ask already recorded since
+   *  the run last changed status (`updated_at`, as {@link pauseCauseRecorded} reads it) is not
+   *  written again, so the advances after it, each wake's, add nothing; a run paused and resumed
+   *  verifies in a new stay, and is asked again. */
+  private async askConfirmation(round: readonly AcceptanceCheckRow[]): Promise<void> {
+    const asked = await this.client.query(
+      `select 1 from audit_records
+        where workspace_id = $1 and resource_id = $2 and created_at >= $3
+          and action = 'goal_run.ask_confirmation'
+        limit 1`,
+      [this.ws, this.goal.id, this.goal.updatedAt],
+    );
+    if ((asked.rowCount ?? 0) > 0) return;
+    const confirmation = round.find((check) => check.kind === 'requester_confirm');
+    await recordGoalRunTransition(this.client, this.ws, {
+      actorPrincipalId: this.requester,
+      goalRunId: this.goal.id,
+      change: 'ask_confirmation',
+      resultingStatus: 'verifying',
+      extraAuditPayload: {
+        by: 'advancer',
+        round: confirmation?.round,
+        checkKey: confirmation?.checkKey,
+      },
     });
   }
 

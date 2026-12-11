@@ -131,6 +131,11 @@ export const GoalRunWireSchema = z
      *  task started read-only (goal/0022); `false` for every other. Such a run whose plan declares
      *  no acceptance check ends `reported`, not judged. */
     readOnly: z.boolean(),
+    /** Legacy 1065: the run waits for its requester's word alone — it is `verifying`, every check
+     *  of its round the platform makes and every review passed (or it has none), and the round's
+     *  `requester_confirm` is pending. What `confirm_goal_acceptance` accepts now; `false` for
+     *  every other run. */
+    awaitingConfirmation: z.boolean(),
   })
   .strict();
 export type GoalRunWire = z.infer<typeof GoalRunWireSchema>;

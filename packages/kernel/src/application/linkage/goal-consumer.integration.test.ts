@@ -15,8 +15,10 @@ import { generateEphemeralHandleKeyPair } from '../../governance/capability/inde
 import { endActivity, startActivity } from '../../substrate/epistemic/index.js';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
 import { listChats, newChat } from '../chat/index.js';
+import { type PrincipalPushEvent, subscribeToPrincipalPushEvents } from '../chat/push.js';
 import {
   advanceGoalRun,
+  confirmGoalAcceptance,
   confirmGoalRun,
   createGoalRun,
   pauseGoalRun,
@@ -688,6 +690,108 @@ describe.runIf(DATABASE_URL !== undefined)(
       const resumed = await running();
       await settle(resumed, "status = 'running'", { change: 'pause', status: 'paused' });
       expect(await notes(requester, resumed)).toEqual([]);
+    });
+
+    // Legacy 1065 + 1036: a run whose round waits for the requester alone asks them, once, as a
+    // notification; once it no longer waits — confirmed and completed, paused, ended — the platform
+    // marks that notification read, as them, and tells their open tabs.
+    it('legacy 1065: asks the requester to confirm a goal that waits for their word; marks it read, and says so, once it no longer waits', async () => {
+      const requester = await newPrincipal();
+      const origin = await inTx(requester, (client) => newChat(client, workspaceId, requester, {}));
+      const runtime = { pool, taskRuntime: { pool, privateKey, supervisorClient } };
+      const advance = (goalRunId: string) =>
+        advanceGoalRun(runtime, { workspaceId, goalRunId, requesterId: requester });
+      /** A run of one step and no check the platform makes, run until its round asks. */
+      const awaiting = async () => {
+        const goalRunId = await propose(requester, await turnIn(requester, origin.id));
+        await confirm(requester, goalRunId);
+        const [taskId] = (await advance(goalRunId)).startedTaskIds;
+        if (!taskId) throw new Error('the step started no Task');
+        const workerRunId = await admin(async (client) => {
+          const result = await client.query<{ id: string }>(
+            'select id from worker_runs where workspace_id = $1 and task_id = $2',
+            [workspaceId, taskId],
+          );
+          return result.rows[0]?.id as string;
+        });
+        await inTx(requester, (client) =>
+          completeTaskWithResult(client, workspaceId, requester, taskId, workerRunId, {
+            summary: 'collected',
+          }),
+        );
+        expect(await advance(goalRunId)).toMatchObject({ status: 'verifying' });
+        return goalRunId;
+      };
+      const notes = async (goalRunId: string) =>
+        (
+          await inTx(requester, (client) => listNotifications(client, workspaceId, requester, {}))
+        ).items
+          .filter((row) => row.subjectId === goalRunId)
+          .map((row) => ({ kind: row.kind, read: row.readAt !== null, id: row.id }));
+      const pushed: PrincipalPushEvent[] = [];
+      const unsubscribe = subscribeToPrincipalPushEvents(requester, (event) => {
+        if (event.type === 'notification.read' || event.type === 'notification.created') {
+          pushed.push(event);
+        }
+      });
+      try {
+        const confirmed = await awaiting();
+        await deliverGoalChange(confirmed, 'ask_confirmation');
+        const [asked] = await notes(confirmed);
+        expect(asked).toEqual({ kind: 'goal_awaiting_confirmation', read: false, id: asked?.id });
+        const updates = await goalUpdates(requester, confirmed);
+        expect(updates.at(-1)?.content).toMatchObject({
+          change: 'ask_confirmation',
+          status: 'verifying',
+        });
+        // The entry agent hears of it too: the requester may ask it what is left to do.
+        expect((await contextKinds(requester, confirmed)).map((row) => row.kind)).toEqual([
+          'goal_update',
+        ]);
+
+        // The requester confirms; the advance completes the run on their word: no goal_completed
+        // (I-N5), and the ask is read.
+        await inTx(requester, (client) =>
+          confirmGoalAcceptance(client, workspaceId, {
+            goalRunId: confirmed,
+            actor: { principalId: requester, role: 'member' },
+          }),
+        );
+        await advance(confirmed);
+        pushed.length = 0;
+        await deliverGoalChange(confirmed, 'complete');
+        expect(await notes(confirmed)).toEqual([
+          { kind: 'goal_awaiting_confirmation', read: true, id: asked?.id },
+        ]);
+        expect(pushed).toEqual([{ type: 'notification.read', ids: [asked?.id] }]);
+        // Delivered again, or the ask delivered late: nothing new, nothing pushed.
+        pushed.length = 0;
+        await goals.emit(String(9_000_000_000 + Math.floor(Math.random() * 1_000_000)), {
+          type: 'GoalRunUpdated',
+          workspaceId,
+          goalRunId: confirmed,
+          status: 'verifying',
+          change: 'ask_confirmation',
+        });
+        expect(await notes(confirmed)).toHaveLength(1);
+        expect(pushed).toEqual([]);
+
+        // Paused while it waits: the ask is read as the pause is delivered.
+        const paused = await awaiting();
+        await deliverGoalChange(paused, 'ask_confirmation');
+        await inTx(requester, (client) =>
+          pauseGoalRun(client, workspaceId, {
+            goalRunId: paused,
+            actor: { principalId: requester, role: 'member' },
+          }),
+        );
+        await deliverGoalChange(paused, 'pause');
+        expect((await notes(paused)).map((row) => [row.kind, row.read])).toEqual([
+          ['goal_awaiting_confirmation', true],
+        ]);
+      } finally {
+        unsubscribe();
+      }
     });
   },
 );

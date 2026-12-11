@@ -46,6 +46,24 @@ describe('lib/decisions', () => {
     ).toBeNull();
   });
 
+  it('legacy 1065: a verifying goal waits on its requester only when its round waits for their word alone', () => {
+    expect(goalWait(goal({ status: 'verifying', awaitingConfirmation: true }))).toBe('acceptance');
+    expect(goalWait(goal({ status: 'verifying', awaitingConfirmation: false }))).toBeNull();
+    // A row from an older kernel says nothing of it: not a decision.
+    expect(goalWait(goal({ status: 'verifying' }))).toBeNull();
+    const [row] = goalDecisions(
+      [goal({ id: 'v', status: 'verifying', awaitingConfirmation: true })],
+      t,
+      open,
+    );
+    expect(row).toMatchObject({
+      key: 'goal:v',
+      kind: 'goal',
+      href: '#/work/goals/v',
+      detail: '目标 · 等你确认是否达成',
+    });
+  });
+
   it('goal rows open the goal and say why it waits', () => {
     const rows = goalDecisions(
       [

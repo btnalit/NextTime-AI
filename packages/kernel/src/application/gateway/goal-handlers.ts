@@ -192,6 +192,8 @@ function toWireGoalRun(summary: GoalRunSummary): GoalRunWire {
     // C-006 TR3: present only on a run a scheduled task started.
     ...(summary.fromTrigger ? { fromTrigger: { ...summary.fromTrigger } } : {}),
     readOnly: goal.readOnly,
+    // Legacy 1065: the run waits for its requester's word alone.
+    awaitingConfirmation: summary.awaitingConfirmation,
   };
 }
 

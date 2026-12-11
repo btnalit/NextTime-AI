@@ -15,6 +15,7 @@ import {
 import { grantCapability } from '../../governance/capability/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { newChat } from '../chat/index.js';
+import { type PrincipalPushEvent, subscribeToPrincipalPushEvents } from '../chat/push.js';
 import {
   type ActionRequestEventSource,
   registerActionRequestConsumers,
@@ -775,50 +776,136 @@ describe.runIf(DATABASE_URL !== undefined)(
             return { kind: wire.kind, data: wire.data };
           });
 
-      // Raised for a member: both holders hear it waits; the requester hears nothing yet.
-      const rejected = await request(requesterId);
-      for (const holder of [ownerId, holderId]) {
-        expect(await about(holder, rejected)).toEqual([
-          { kind: 'action_request_pending', data: {} },
+      /** Legacy 1036: `principalId`'s notifications about `actionRequestId`, unread or not. */
+      const readOf = async (principalId: string, actionRequestId: string) =>
+        (
+          await withWorkspace(pool, { workspaceId, principalId }, (client) =>
+            listNotifications(client, workspaceId, principalId, {}),
+          )
+        ).items
+          .filter((row) => row.subjectId === actionRequestId)
+          .map((row) => ({ kind: row.kind, read: row.readAt !== null, id: row.id }));
+      const pushed = new Map<string, PrincipalPushEvent[]>();
+      const unsubscribes = [ownerId, holderId, requesterId].map((principalId) => {
+        pushed.set(principalId, []);
+        return subscribeToPrincipalPushEvents(principalId, (event) => {
+          if (event.type === 'notification.read') pushed.get(principalId)?.push(event);
+        });
+      });
+      const readPushes = (principalId: string) => pushed.get(principalId)?.splice(0) ?? [];
+
+      try {
+        // Raised for a member: both holders hear it waits; the requester hears nothing yet.
+        const rejected = await request(requesterId);
+        for (const holder of [ownerId, holderId]) {
+          expect(await about(holder, rejected)).toEqual([
+            { kind: 'action_request_pending', data: {} },
+          ]);
+        }
+        expect(await about(requesterId, rejected)).toEqual([]);
+        const waiting = new Map<string, string | undefined>();
+        for (const holder of [ownerId, holderId]) {
+          const [row] = await readOf(holder, rejected);
+          expect(row?.read).toBe(false);
+          waiting.set(holder, row?.id);
+        }
+        // A holder rejects it: the requester hears; the holders hear nothing more, and (legacy
+        // 1036) what told each that it waited is read — theirs, the other holder's too — and their
+        // tabs are told.
+        await withWorkspace(pool, { workspaceId, principalId: holderId }, (client) =>
+          rejectActionRequest(client, workspaceId, {
+            actionRequestId: rejected,
+            approverPrincipalId: holderId,
+            approverRole: 'operator',
+          }),
+        );
+        await deliver(rejected, 'ActionRequestUpdated');
+        expect(await about(requesterId, rejected)).toEqual([
+          { kind: 'action_request_decided', data: { status: 'rejected' } },
         ]);
+        expect((await readOf(requesterId, rejected)).map((row) => row.read)).toEqual([false]);
+        for (const holder of [ownerId, holderId]) {
+          expect(await readOf(holder, rejected)).toEqual([
+            { kind: 'action_request_pending', read: true, id: waiting.get(holder) },
+          ]);
+          expect(readPushes(holder)).toEqual([
+            { type: 'notification.read', ids: [waiting.get(holder)] },
+          ]);
+        }
+        expect(readPushes(requesterId)).toEqual([]);
+        // Delivered again: nothing is read twice, nothing pushed.
+        await dispatcher.emit(
+          'ActionRequestUpdated',
+          String(9_000_000_000 + Math.floor(Math.random() * 1_000_000)),
+          {
+            type: 'ActionRequestUpdated',
+            workspaceId,
+            actionRequestId: rejected,
+            status: 'rejected',
+          },
+        );
+        expect(readPushes(holderId)).toEqual([]);
+
+        // Expired undecided: no one decided, so the requester hears; it waits no more either.
+        const expired = await request(requesterId);
+        await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+          expireActionRequest(client, workspaceId, expired),
+        );
+        await deliver(expired, 'ActionRequestUpdated');
+        expect(await about(requesterId, expired)).toEqual([
+          { kind: 'action_request_decided', data: { status: 'expired' } },
+        ]);
+        for (const holder of [ownerId, holderId]) {
+          expect((await readOf(holder, expired)).map((row) => row.read)).toEqual([true]);
+        }
+
+        // The owner's own request: they hold it, so they hear it waits; they approve it
+        // themselves, so they hear nothing of the decision (I-N5) — and what waited is read.
+        const own = await request(ownerId);
+        await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+          approveActionRequest(client, workspaceId, {
+            actionRequestId: own,
+            approverPrincipalId: ownerId,
+            approverRole: 'owner',
+          }),
+        );
+        await deliver(own, 'ActionRequestUpdated');
+        expect(await about(ownerId, own)).toEqual([{ kind: 'action_request_pending', data: {} }]);
+        expect((await readOf(ownerId, own)).map((row) => row.read)).toEqual([true]);
+
+        // Legacy 1036: decided before its ActionRequestPending was delivered (that delivery
+        // retried, the update's did not): its card still lands, but it no longer waits, so no
+        // holder is told it does.
+        const late = await withWorkspace(
+          pool,
+          { workspaceId, principalId: requesterId },
+          (client) =>
+            requestAction(client, workspaceId, {
+              gatekeeperId,
+              actionKind: 'linkage.test.action',
+              blastRadius: 'medium',
+              operationAutoApprovable: true,
+              awaitDecision: false,
+              onBehalfOf: requesterId,
+              actorRuntime: 'pi',
+              requesterScope: scopeCovering(gatekeeperId),
+            }),
+        );
+        await withWorkspace(pool, { workspaceId, principalId: holderId }, (client) =>
+          rejectActionRequest(client, workspaceId, {
+            actionRequestId: late.id,
+            approverPrincipalId: holderId,
+            approverRole: 'operator',
+          }),
+        );
+        await deliver(late.id, 'ActionRequestUpdated');
+        await deliver(late.id, 'ActionRequestPending');
+        for (const holder of [ownerId, holderId]) {
+          expect(await readOf(holder, late.id)).toEqual([]);
+        }
+      } finally {
+        for (const unsubscribe of unsubscribes) unsubscribe();
       }
-      expect(await about(requesterId, rejected)).toEqual([]);
-      // A holder rejects it: the requester hears; the holders hear nothing more.
-      await withWorkspace(pool, { workspaceId, principalId: holderId }, (client) =>
-        rejectActionRequest(client, workspaceId, {
-          actionRequestId: rejected,
-          approverPrincipalId: holderId,
-          approverRole: 'operator',
-        }),
-      );
-      await deliver(rejected, 'ActionRequestUpdated');
-      expect(await about(requesterId, rejected)).toEqual([
-        { kind: 'action_request_decided', data: { status: 'rejected' } },
-      ]);
-      expect(await about(holderId, rejected)).toHaveLength(1);
-
-      // Expired undecided: no one decided, so the requester hears.
-      const expired = await request(requesterId);
-      await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
-        expireActionRequest(client, workspaceId, expired),
-      );
-      await deliver(expired, 'ActionRequestUpdated');
-      expect(await about(requesterId, expired)).toEqual([
-        { kind: 'action_request_decided', data: { status: 'expired' } },
-      ]);
-
-      // The owner's own request: they hold it, so they hear it waits; they approve it themselves,
-      // so they hear nothing of the decision (I-N5).
-      const own = await request(ownerId);
-      await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
-        approveActionRequest(client, workspaceId, {
-          actionRequestId: own,
-          approverPrincipalId: ownerId,
-          approverRole: 'owner',
-        }),
-      );
-      await deliver(own, 'ActionRequestUpdated');
-      expect(await about(ownerId, own)).toEqual([{ kind: 'action_request_pending', data: {} }]);
 
       // A goal step's request (#493 on CB7): its holders hear it waits, as for any other, but its
       // requester hears nothing of the decision — the goal acts on it and says so in its own chat.
