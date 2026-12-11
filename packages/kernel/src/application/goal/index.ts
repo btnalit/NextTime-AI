@@ -364,6 +364,7 @@ export {
   readGoalStepsOf,
   readGoalRunDetail,
   readPlanRevisionVisibleTo,
+  readTriggerRefs,
   summarizeGoalRuns,
 } from './views.js';
 

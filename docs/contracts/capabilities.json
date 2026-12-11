@@ -34886,7 +34886,8 @@
         "groupBy": {
           "enum": [
             "member",
-            "model"
+            "model",
+            "trigger"
           ],
           "type": "string"
         }
@@ -35002,7 +35003,8 @@
             {
               "enum": [
                 "member",
-                "model"
+                "model",
+                "trigger"
               ],
               "type": "string"
             },
@@ -35129,6 +35131,100 @@
                   "kind",
                   "provider",
                   "model"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "calls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "costUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "inputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "const": "trigger",
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "outputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "refusedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "triggerId": {
+                    "type": "string"
+                  },
+                  "unpricedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "calls",
+                  "refusedCalls",
+                  "inputTokens",
+                  "outputTokens",
+                  "costUsd",
+                  "unpricedCalls",
+                  "kind",
+                  "triggerId",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "calls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "costUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "inputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "const": "no_trigger",
+                    "type": "string"
+                  },
+                  "outputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "refusedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "unpricedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "calls",
+                  "refusedCalls",
+                  "inputTokens",
+                  "outputTokens",
+                  "costUsd",
+                  "unpricedCalls",
+                  "kind"
                 ],
                 "type": "object"
               },

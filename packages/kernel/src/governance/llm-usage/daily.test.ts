@@ -70,8 +70,8 @@ describe('assembleDailyUsage', () => {
   it('names the groups that cost most, then made most calls, then by key; the rest are one group', () => {
     const cells = [
       cell('2026-02-27', 'c', 300),
-      cell('2026-02-28', 'a', 100, 3),
-      cell('2026-02-28', 'b', 100, 1),
+      cell('2026-02-28', 'a', 100, 1),
+      cell('2026-02-28', 'b', 100, 3),
       cell('2026-03-01', 'd', 100, 1),
       cell('2026-03-02', 'e', 0, 9),
       cell('2026-03-02', 'c', 50),
@@ -79,11 +79,44 @@ describe('assembleDailyUsage', () => {
     const out = assembleDailyUsage(WINDOW, cells, 3);
     expect(
       out.groups.map((g) => (g.kind === 'named' ? g.group.name : `others:${g.groupCount}`)),
-    ).toEqual(['c', 'a', 'b', 'others:2']);
+    ).toEqual(['c', 'b', 'a', 'others:2']);
     // The window totals of a named group and of the rest.
     expect(out.groups[0]?.totals).toEqual(sum([counts(300), counts(50)]));
     expect(out.groups[3]?.totals).toEqual(sum([counts(100, 1), counts(0, 9)]));
-    // Ties on cost are broken by calls (a before b), and on both by key (b before d).
+    // Ties on cost are broken by calls (b before a, though a comes first by key), and on both by
+    // key (a before d).
+  });
+
+  it('names the group it is told to keep whatever its rank, in its place, in one of the slots (C-006 TR4c)', () => {
+    const cells = [
+      cell('2026-02-27', 'a', 300),
+      cell('2026-02-28', 'b', 200),
+      cell('2026-02-28', 'c', 100),
+      cell('2026-03-01', 'kept', 50),
+      cell('2026-03-02', 'd', 10),
+    ];
+    const names = (out: ReturnType<typeof assembleDailyUsage<{ name: string }>>) =>
+      out.groups.map((g) => (g.kind === 'named' ? g.group.name : `others:${g.groupCount}`));
+    // Ranked a, b, c, kept, d: three slots hold a, b and the kept one; c and d are added up.
+    const out = assembleDailyUsage(WINDOW, cells, 3, 'kept');
+    expect(names(out)).toEqual(['a', 'b', 'kept', 'others:2']);
+    expect(out.groups[3]?.totals).toEqual(sum([counts(100), counts(10)]));
+    for (const day of out.days)
+      expect(sum(day.groups.map((entry) => entry.counts))).toEqual(day.totals);
+    // Ranked within the slots anyway, it changes nothing; absent, the slots are the others'.
+    expect(names(assembleDailyUsage(WINDOW, cells, 5, 'kept'))).toEqual([
+      'a',
+      'b',
+      'c',
+      'kept',
+      'd',
+    ]);
+    expect(names(assembleDailyUsage(WINDOW, cells, 3, 'absent'))).toEqual([
+      'a',
+      'b',
+      'c',
+      'others:2',
+    ]);
   });
 
   it('adds up each day’s group entries to the day, the folded groups included', () => {

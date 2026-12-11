@@ -2184,6 +2184,18 @@ a.dp-strip-link:hover {
   margin: var(--space-1) 0 0;
 }
 
+/* A group's name in the ranking, with its tag: on a narrow card the title line clips what does
+ * not fit, so the name wraps instead and is read in full (#1758 UX P3). */
+.usage-group-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* A group's share in the ranking: a thin track, the share filled in the series colour, the
  * percentage beside it in the text ink. */
 .usage-share {

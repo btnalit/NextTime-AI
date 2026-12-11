@@ -368,8 +368,8 @@ export function statementLine(statement: string): { text: string; truncated: boo
 
 /** Each Trigger's name as it reads now — its revision in force's (goal/0021), shown as the
  *  Trigger's own read shows it (`shownFreeText`, `application/trigger/views.ts`) — and its
- *  conversation. */
-async function readTriggerRefs(
+ *  conversation. Also how the owner's daily usage split by Trigger names one (C-006 TR4c). */
+export async function readTriggerRefs(
   client: PoolClient,
   workspaceId: string,
   triggerIds: readonly string[],

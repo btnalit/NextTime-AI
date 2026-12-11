@@ -89,6 +89,10 @@ describe('UsageTrend', () => {
     expect(screen.getByTestId('usage-figures-cost').textContent).toBe('$3.75');
     expect(screen.getByTestId('usage-figures-calls').textContent).toBe('10');
     expect(screen.getByTestId('usage-figures-refused').textContent).toBe('2');
+    // Calls the platform stopped before any model saw them, told apart from a model refusing a
+    // request (#1758 UX P3).
+    const refused = screen.getByTestId('usage-figures-refused').previousElementSibling;
+    expect(refused?.textContent).toBe('平台拦下');
     expect(screen.getByTestId('usage-figures-tokens').textContent).toBe('4,000 / 800');
     // One call had no price: the cost is a lower bound, and says so.
     expect(screen.getByTestId('usage-figures-unpriced').textContent).toContain('1 次调用');
@@ -180,6 +184,85 @@ describe('UsageTrend', () => {
       '27%',
       '7%',
     ]);
+  });
+
+  it('ranks by the figure the chart shows: by calls when calls are drawn, the rest still last (#1758 UX P3)', async () => {
+    const http = scripted(() =>
+      workspaceRead({
+        groupBy: 'model',
+        // The kernel's order: by cost.
+        groups: [
+          { kind: 'model', provider: 'p', model: 'large', ...figures({ calls: 2, costUsd: 3 }) },
+          { kind: 'model', provider: 'p', model: 'small', ...figures({ calls: 9, costUsd: 1 }) },
+          { kind: 'model', provider: 'p', model: 'tiny', ...figures({ calls: 9, costUsd: 0.5 }) },
+          { kind: 'others', groupCount: 3, ...figures({ calls: 40, costUsd: 0.25 }) },
+        ],
+      }),
+    );
+    render(<UsageTrend http={http} scope="workspace" testId="usage" />);
+    const names = async () =>
+      within(await screen.findByTestId('usage-groups'))
+        .getAllByTestId('usage-group-row')
+        .map((row) => within(row).getByTestId('usage-group-name').textContent);
+
+    expect(await names()).toEqual(['p/large', 'p/small', 'p/tiny', '其他 3 组']);
+    fireEvent.click(screen.getByTestId('usage-metric-calls'));
+    // Most calls first, a tie kept in the kernel's order; the groups folded together stay last.
+    expect(await names()).toEqual(['p/small', 'p/tiny', 'p/large', '其他 3 组']);
+    fireEvent.click(screen.getByTestId('usage-metric-cost'));
+    expect(await names()).toEqual(['p/large', 'p/small', 'p/tiny', '其他 3 组']);
+  });
+
+  it('splits the owner’s usage by scheduled task, every other call in one row (TR4c)', async () => {
+    const http = scripted((_name, params) => {
+      const { groupBy } = params as { groupBy?: string };
+      if (groupBy !== 'trigger') return workspaceRead();
+      return workspaceRead({
+        groupBy: 'trigger',
+        groups: [
+          { kind: 'no_trigger', ...figures({ calls: 6, costUsd: 2.5 }) },
+          {
+            kind: 'trigger',
+            triggerId: 't-daily',
+            name: '每日巡检',
+            ...figures({ calls: 3, costUsd: 1 }),
+          },
+          { kind: 'trigger', triggerId: 't-blank', name: '', ...figures({ costUsd: 0.25 }) },
+        ],
+      });
+    });
+    render(<UsageTrend http={http} scope="workspace" testId="usage" />);
+    await screen.findByTestId('usage-chart');
+
+    fireEvent.click(screen.getByTestId('usage-split-trigger'));
+    const ranking = await screen.findByTestId('usage-groups');
+    expect(http.calls.at(-1)).toEqual({
+      name: 'get_llm_usage_daily',
+      params: { days: 30, groupBy: 'trigger' },
+    });
+    expect(within(ranking).getByRole('columnheader', { name: '定时任务' })).toBeTruthy();
+    const rows = within(ranking).getAllByTestId('usage-group-row');
+    expect(rows.map((row) => within(row).getByTestId('usage-group-name').textContent)).toEqual([
+      '不是定时任务发起的',
+      '每日巡检',
+      '未命名的定时任务',
+    ]);
+    // A scheduled task opens on its own page; the rest of the calls are no one place to go.
+    expect(
+      within(rows[1] as HTMLElement)
+        .getByRole('link', { name: '每日巡检' })
+        .getAttribute('href'),
+    ).toBe('#/work/triggers/t-daily');
+    expect(within(rows[0] as HTMLElement).queryByRole('link')).toBeNull();
+    // What the two kinds of row count, under the ranking.
+    expect(screen.getByTestId('usage-groups-note').textContent).toContain('不是定时任务发起的');
+  });
+
+  it('offers the split by scheduled task to the workspace owner only', async () => {
+    const http = scripted(() => workspaceRead());
+    render(<UsageTrend http={http} scope="platform" testId="usage" />);
+    await screen.findByTestId('usage-chart');
+    expect(screen.queryByTestId('usage-split-trigger')).toBeNull();
   });
 
   it('keeps the last window on screen, stepped back, while the next one loads', async () => {
