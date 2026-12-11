@@ -109,7 +109,8 @@ export function windowIsEmpty(read: UsageDailyWire): boolean {
 }
 
 /** A group's name in the ranking: the person (an internal service by what it is, 「评测服务」),
- *  the model as `provider/model`, the workspace's name, or 「其他 N 组」. */
+ *  the model as `provider/model`, the workspace's name, the scheduled task's name (TR4c), 「不是
+ *  定时任务发起的」 for every other call, or 「其他 N 组」. */
 export function usageGroupName(group: UsageGroupWire, t: Translate): string {
   switch (group.kind) {
     case 'member':
@@ -118,6 +119,11 @@ export function usageGroupName(group: UsageGroupWire, t: Translate): string {
       return `${group.provider}/${group.model}`;
     case 'workspace':
       return group.name;
+    case 'trigger':
+      // The kernel names every one (each has a revision in force); never a blank row.
+      return group.name !== '' ? group.name : t('未命名的定时任务', 'Unnamed scheduled task');
+    case 'no_trigger':
+      return t('不是定时任务发起的', 'Not from a scheduled task');
     case 'others':
       return t(`其他 ${group.groupCount} 组`, `${group.groupCount} more`);
   }
@@ -132,6 +138,10 @@ export function usageGroupKey(group: UsageGroupWire): string {
       return `model:${group.provider}/${group.model}`;
     case 'workspace':
       return `workspace:${group.workspaceId}`;
+    case 'trigger':
+      return `trigger:${group.triggerId}`;
+    case 'no_trigger':
+      return 'no_trigger';
     case 'others':
       return 'others';
   }

@@ -1,8 +1,10 @@
 import type { LlmUsageFiguresWire } from '@nexttime/shared';
 import { useEffect, useRef, useState } from 'react';
+import { useCanOpen } from '../../hooks/useCanOpen.js';
 import { useCapability } from '../../hooks/useCapability.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { type Lang, type Translate, useLang, useT } from '../../lib/i18n.js';
+import { hrefs } from '../../lib/router.js';
 import {
   type UsageDailyWire,
   type UsageGroupWire,
@@ -33,7 +35,7 @@ import { Tabs } from '../kit/tabs.js';
 export type UsageScope = 'workspace' | 'platform';
 
 type Days = '7' | '30' | '90';
-type Split = 'none' | 'member' | 'model' | 'workspace';
+type Split = 'none' | 'member' | 'model' | 'trigger' | 'workspace';
 
 export interface UsageTrendProps {
   readonly http: CapabilityCaller;
@@ -45,7 +47,8 @@ export interface UsageTrendProps {
 /**
  * components/usage/UsageTrend (CB8-2, C-029 on 模型与配额, C-031 on 平台概览): model usage per UTC
  * day over the last 7, 30 or 90 days — the cost of the priced calls or the number of calls, one
- * column a day — and, split by person, model or workspace, which of them it went to.
+ * column a day — and, split by person, model, scheduled task (TR4c, the owner's only) or workspace,
+ * which of them it went to.
  *
  * The controls sit in one row above everything they scope (window, what the columns measure, how
  * to split), and the readout, the chart, the ranking and the table of days all read the same
@@ -91,6 +94,7 @@ export function UsageTrend({ http, scope, testId }: UsageTrendProps) {
           { value: 'none' as const, label: t('不拆分', 'Total') },
           { value: 'member' as const, label: t('按人', 'By person') },
           { value: 'model' as const, label: t('按模型', 'By model') },
+          { value: 'trigger' as const, label: t('按定时任务', 'By scheduled task') },
         ]
       : [
           { value: 'none' as const, label: t('不拆分', 'Total') },
@@ -341,6 +345,7 @@ function Ranking({
   readonly t: Translate;
   readonly lang: Lang;
 }) {
+  const canOpen = useCanOpen();
   const total = data.groups.reduce((sum, group) => sum + metricValue(group, metric), 0);
   const columns: DataTableColumn<UsageGroupWire>[] = [
     {
@@ -350,16 +355,13 @@ function Ranking({
           ? t('人', 'Person')
           : data.groupBy === 'workspace'
             ? t('工作区', 'Workspace')
-            : t('模型', 'Model'),
+            : data.groupBy === 'trigger'
+              ? t('定时任务', 'Scheduled task')
+              : t('模型', 'Model'),
       priority: 'primary',
       cell: (group) => (
         <span className="row-wrap gap-1">
-          <span
-            className={group.kind === 'model' ? 'mono' : undefined}
-            data-testid="usage-group-name"
-          >
-            {usageGroupName(group, t)}
-          </span>
+          <GroupName group={group} canOpen={canOpen} t={t} />
           {group.kind === 'member' && group.internal ? (
             <span className="tag" data-testid="usage-group-internal">
               {t('平台内部', 'Platform internal')}
@@ -410,14 +412,53 @@ function Ranking({
     },
   ];
   return (
-    <DataTable
-      ariaLabel={t('用量去向', 'Where the usage went')}
-      data={data.groups}
-      getRowId={usageGroupKey}
-      rowTestId={() => 'usage-group-row'}
-      columns={columns}
-      testId={testId}
-    />
+    <>
+      <DataTable
+        ariaLabel={t('用量去向', 'Where the usage went')}
+        data={data.groups}
+        getRowId={usageGroupKey}
+        rowTestId={() => 'usage-group-row'}
+        columns={columns}
+        testId={testId}
+      />
+      {data.groupBy === 'trigger' ? (
+        <p className="text-3 text-small" data-testid={`${testId}-note`}>
+          {t(
+            '定时任务一行算的是它发起的目标里的模型调用；其余的调用（对话、手动发起的目标、评测等）都在「不是定时任务发起的」里。',
+            'A scheduled task’s row counts the model calls made in the goals it started; every other call (chats, goals started by hand, evaluations…) is under “Not from a scheduled task”.',
+          )}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** A group's name; a scheduled task's opens its page (the owner, who alone reads this split, sees
+ *  every one, deleted ones too), asked of the route like every in-app link. */
+function GroupName({
+  group,
+  canOpen,
+  t,
+}: {
+  readonly group: UsageGroupWire;
+  readonly canOpen: (href: string) => boolean | null;
+  readonly t: Translate;
+}) {
+  const name = usageGroupName(group, t);
+  if (group.kind === 'trigger') {
+    const href = hrefs.trigger(group.triggerId);
+    if (canOpen(href) !== false) {
+      return (
+        <a href={href} data-testid="usage-group-name">
+          {name}
+        </a>
+      );
+    }
+  }
+  return (
+    <span className={group.kind === 'model' ? 'mono' : undefined} data-testid="usage-group-name">
+      {name}
+    </span>
   );
 }
 

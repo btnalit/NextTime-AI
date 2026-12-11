@@ -182,6 +182,58 @@ describe('UsageTrend', () => {
     ]);
   });
 
+  it('splits the owner’s usage by scheduled task, every other call in one row (TR4c)', async () => {
+    const http = scripted((_name, params) => {
+      const { groupBy } = params as { groupBy?: string };
+      if (groupBy !== 'trigger') return workspaceRead();
+      return workspaceRead({
+        groupBy: 'trigger',
+        groups: [
+          { kind: 'no_trigger', ...figures({ calls: 6, costUsd: 2.5 }) },
+          {
+            kind: 'trigger',
+            triggerId: 't-daily',
+            name: '每日巡检',
+            ...figures({ calls: 3, costUsd: 1 }),
+          },
+          { kind: 'trigger', triggerId: 't-blank', name: '', ...figures({ costUsd: 0.25 }) },
+        ],
+      });
+    });
+    render(<UsageTrend http={http} scope="workspace" testId="usage" />);
+    await screen.findByTestId('usage-chart');
+
+    fireEvent.click(screen.getByTestId('usage-split-trigger'));
+    const ranking = await screen.findByTestId('usage-groups');
+    expect(http.calls.at(-1)).toEqual({
+      name: 'get_llm_usage_daily',
+      params: { days: 30, groupBy: 'trigger' },
+    });
+    expect(within(ranking).getByRole('columnheader', { name: '定时任务' })).toBeTruthy();
+    const rows = within(ranking).getAllByTestId('usage-group-row');
+    expect(rows.map((row) => within(row).getByTestId('usage-group-name').textContent)).toEqual([
+      '不是定时任务发起的',
+      '每日巡检',
+      '未命名的定时任务',
+    ]);
+    // A scheduled task opens on its own page; the rest of the calls are no one place to go.
+    expect(
+      within(rows[1] as HTMLElement)
+        .getByRole('link', { name: '每日巡检' })
+        .getAttribute('href'),
+    ).toBe('#/work/triggers/t-daily');
+    expect(within(rows[0] as HTMLElement).queryByRole('link')).toBeNull();
+    // What the two kinds of row count, under the ranking.
+    expect(screen.getByTestId('usage-groups-note').textContent).toContain('不是定时任务发起的');
+  });
+
+  it('offers the split by scheduled task to the workspace owner only', async () => {
+    const http = scripted(() => workspaceRead());
+    render(<UsageTrend http={http} scope="platform" testId="usage" />);
+    await screen.findByTestId('usage-chart');
+    expect(screen.queryByTestId('usage-split-trigger')).toBeNull();
+  });
+
   it('keeps the last window on screen, stepped back, while the next one loads', async () => {
     let release: (value: unknown) => void = () => undefined;
     let first = true;

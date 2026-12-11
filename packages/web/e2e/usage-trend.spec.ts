@@ -6,13 +6,14 @@ import { type Page, expect, test } from './lib/test.js';
  * e2e/usage-trend.spec.ts — CB8-2 (C-029, C-031, C-032): the model usage per UTC day on 治理 · 模型与配额
  * (the workspace owner, `get_llm_usage_daily`) and on 平台 · 概览 (the platform administrator,
  * `platform_llm_usage_daily`), and today's spend on the daily cost row (`list_quotas`' `used` and
- * `resetsAt`), at the widths UX checks (1440, 390).
+ * `resetsAt`), at the widths UX checks (1440, 390). TR4c: the owner's split by scheduled task.
  *
  * Each card first reads the real kernel: the CI workspace has made no priced model calls when this
  * runs, so the card answers with its window and no error. Then the read is stood in
  * (`00-gates/stand-ins.ts`, parsed with the capability's own result contract) with 30 days that
  * have a shape — idle days, a spread of costs, a split by member / workspace with an internal
- * member and 「其他」 — and the daily cost row is made 86% used, so the captures show the states a
+ * member and 「其他」, a split by scheduled task with the calls no scheduled task made — and the
+ * daily cost row is made 86% used, so the captures show the states a
  * reader meets. Hovering a day moves the readout to it. Full-page captures land in
  * `test-results/` for the UX acceptance to read; they are not a screenshot gate.
  */
@@ -97,6 +98,13 @@ const WORKSPACE_GROUPS: readonly GroupKey[] = [
   },
   { kind: 'workspace', workspaceId: 'c8b20000-0000-4000-8000-0000000000b2', name: '数据平台' },
   { kind: 'others', groupCount: 3 },
+];
+
+/** TR4c: the calls no scheduled task made lead, as they usually do. */
+const TRIGGER_GROUPS: readonly GroupKey[] = [
+  { kind: 'no_trigger' },
+  { kind: 'trigger', triggerId: 'c8b20000-0000-4000-8000-0000000000c1', name: '每日巡检' },
+  { kind: 'trigger', triggerId: 'c8b20000-0000-4000-8000-0000000000c2', name: '周报汇总' },
 ];
 
 const MODEL_GROUPS: readonly GroupKey[] = [
@@ -190,14 +198,27 @@ test.describe('CB8-2: model usage per day, and today’s spend against the daily
       await expect(used).toContainText('今天已用 $8.60（86%）');
       await expect(used).toContainText('重新算');
 
+      // TR4c: the real kernel takes the split by scheduled task and answers it.
+      const card = page.getByTestId('usage-trend');
+      const triggerRead = page.waitForResponse('**/api/cap/get_llm_usage_daily');
+      await card.getByRole('tab', { name: '按定时任务' }).click();
+      expect(((await (await triggerRead).json()) as { ok: boolean }).ok).toBe(true);
+      await expect(page.getByTestId('usage-trend-error')).toHaveCount(0);
+      await card.getByRole('tab', { name: '不拆分' }).click();
+
       await standInFor(page, 'get_llm_usage_daily', (params) => {
         const days = typeof params.days === 'number' ? params.days : 30;
         const groupBy = typeof params.groupBy === 'string' ? params.groupBy : null;
         const keys =
-          groupBy === 'member' ? MEMBER_GROUPS : groupBy === 'model' ? MODEL_GROUPS : null;
+          groupBy === 'member'
+            ? MEMBER_GROUPS
+            : groupBy === 'model'
+              ? MODEL_GROUPS
+              : groupBy === 'trigger'
+                ? TRIGGER_GROUPS
+                : null;
         return usageRead(days, groupBy, keys);
       });
-      const card = page.getByTestId('usage-trend');
       await card.getByRole('tab', { name: '近 7 天' }).click();
       await expect(page.getByTestId('usage-trend-chart').locator('.dp-bar')).toHaveCount(7);
       await card.getByRole('tab', { name: '近 30 天' }).click();
@@ -215,6 +236,21 @@ test.describe('CB8-2: model usage per day, and today’s spend against the daily
       await card.scrollIntoViewIfNeeded();
       await page.screenshot({
         path: testInfo.outputPath(`usage-trend-models-${width}.png`),
+        fullPage: true,
+      });
+
+      // TR4c: by scheduled task, each opening its own page; every other call in one row.
+      await card.getByRole('tab', { name: '按定时任务' }).click();
+      await expect(rows.nth(0).getByTestId('usage-group-name')).toHaveText('不是定时任务发起的');
+      const daily = card.getByRole('link', { name: '每日巡检' });
+      await expect(daily).toHaveAttribute(
+        'href',
+        '#/work/triggers/c8b20000-0000-4000-8000-0000000000c1',
+      );
+      await expect(page.getByTestId('usage-trend-groups-note')).toBeVisible();
+      await noSidewaysScroll(page);
+      await page.screenshot({
+        path: testInfo.outputPath(`usage-trend-models-trigger-${width}.png`),
         fullPage: true,
       });
     });
