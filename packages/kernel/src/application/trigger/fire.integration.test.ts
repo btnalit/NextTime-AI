@@ -2,12 +2,15 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  type ActionRequestWire,
+  ActionRequestWireSchema,
   type OutputSchema,
   type PlatformEvent,
   type PrincipalKind,
   type ProcedureStep,
   type Role,
   TRIGGER_PROMPT_BUDGET_DEFAULT,
+  TaskWireSchema,
   type TriggerRunWire,
   TriggerRunWireSchema,
   type TriggerWire,
@@ -1495,6 +1498,154 @@ describe.runIf(DATABASE_URL !== undefined)(
       const started = await goalOf((await lastRunOf(made.id)).goal_run_id);
       return finishedStep(started, await startedStep(started));
     }
+
+    describe('the work a run started names it (C-006 TR4)', () => {
+      it('its step’s Task and the request it waits on read `fromTrigger` as its goal does — every read of them; a Task and a request no Trigger started read none', async () => {
+        // An approver who is not the owner: an operator holding a grant on the gate (I14).
+        const carol = await newPrincipal('operator');
+        const gate = await admin(async (client) => {
+          const activity = await startActivity(client, workspaceId, {
+            kind: 'test.connection',
+            principalId: ids.owner,
+          });
+          const registered = await registerGatekeeper(client, workspaceId, {
+            name: `tr4-gate-${randomUUID().slice(0, 8)}`,
+            transportKind: 'http',
+            target: 'example-system',
+            endpoint: 'http://127.0.0.1:9',
+            connectionSecretSalt: 'tr4-salt',
+            activityId: activity.id,
+            registeredBy: { id: ids.owner, kind: 'human' },
+          });
+          for (const holder of [ids.alice, carol])
+            await client.query(
+              `insert into capability_grants (workspace_id, principal_id, resource_type, resource_id, granted_by)
+               values ($1, $2, 'gatekeeper', $3::uuid, $4)`,
+              [workspaceId, holder, registered.gatekeeperId, ids.owner],
+            );
+          return registered.gatekeeperId;
+        });
+        const acting = await publishWorker({
+          systemPrompt: 'You check a site.',
+          capabilities: ['request_action'],
+          gates: [gate],
+        });
+        const own = await publishedProcedure(acting);
+        const made = await create({
+          action: { kind: 'procedure', ...own, parameters: { site: 'main' } },
+          readOnly: false,
+        });
+        await fire(made, firstTime(made));
+        const run = await lastRunOf(made.id);
+        if (run.goal_run_id === null) throw new Error(`run ${run.id} started no goal`);
+        await advanceGoalRun(
+          {
+            pool,
+            taskRuntime: { pool, privateKey, supervisorClient: supervisor },
+            options: { retryBackoffMs: () => 0 },
+          },
+          { workspaceId, goalRunId: run.goal_run_id, requesterId: ids.alice },
+        );
+        const [task] = await rows<{ id: string; step_run_id: string }>(
+          `select t.id, t.step_run_id from tasks t
+             join step_runs s on s.workspace_id = t.workspace_id and s.id = t.step_run_id
+            where t.workspace_id = $1 and s.goal_run_id = $2 and t.step_attempt is not null`,
+          [workspaceId, run.goal_run_id],
+        );
+        if (!task) throw new Error(`goal ${run.goal_run_id} started no step attempt`);
+        const [workerRun] = await rows<{ id: string }>(
+          'select id from worker_runs where workspace_id = $1 and task_id = $2',
+          [workspaceId, task.id],
+        );
+        if (!workerRun) throw new Error(`step attempt ${task.id} has no WorkerRun`);
+        const ask = (stepRunId: string | undefined) =>
+          admin((client) =>
+            requestAction(client, workspaceId, {
+              gatekeeperId: gate,
+              actionKind: 'test.tr4.write',
+              resourceScope: gate,
+              blastRadius: 'medium',
+              operationAutoApprovable: true,
+              awaitDecision: false,
+              onBehalfOf: ids.alice,
+              actorRuntime: 'pi',
+              ...(stepRunId !== undefined ? { stepRunId, parentWorkerRunId: workerRun.id } : {}),
+              requesterScope: {
+                capabilities: ['request_action'],
+                resources: { gatekeeper: [gate] },
+              },
+            }),
+          );
+        const asked = await ask(task.step_run_id);
+        expect(asked.status).toBe('pending_approval');
+        const outside = await ask(undefined);
+        expect(outside.status).toBe('pending_approval');
+
+        // The Trigger as it reads now, the run that started the goal, the Trigger's conversation —
+        // the same four on the goal, its Task and the request its Task made.
+        const named = {
+          triggerId: made.id,
+          triggerName: made.name,
+          triggerRunId: run.id,
+          chatId: made.chatId,
+        };
+        expect(made.chatId).not.toBeNull();
+        const goal = (await as('alice', 'get_goal', { goalRunId: run.goal_run_id })) as {
+          fromTrigger?: unknown;
+        };
+        expect(goal.fromTrigger).toEqual(named);
+
+        const read = TaskWireSchema.parse(await as('alice', 'get_task', { taskId: task.id }));
+        expect(read.fromTrigger).toEqual(named);
+        const tasks = (await as('alice', 'list_tasks', {})) as { items: unknown[] };
+        const listedTask = tasks.items
+          .map((item) => TaskWireSchema.parse(item))
+          .find((item) => item.id === task.id);
+        expect(listedTask?.fromTrigger).toEqual(named);
+
+        const readers = [
+          { id: ids.owner, role: 'owner' },
+          { id: carol, role: 'operator' },
+        ] as const;
+        let listed: ActionRequestWire[] = [];
+        for (const reader of readers) {
+          const got = ActionRequestWireSchema.parse(
+            await call(reader.id, reader.role, 'get_action', { actionRequestId: asked.id }),
+          );
+          expect(got.fromTrigger).toEqual(named);
+          const pending = (await call(reader.id, reader.role, 'list_pending', {})) as {
+            items: unknown[];
+          };
+          listed = pending.items.map((item) => ActionRequestWireSchema.parse(item));
+          expect(listed.find((row) => row.id === asked.id)?.fromTrigger).toEqual(named);
+          const history = (await call(reader.id, reader.role, 'list_action_requests', {})) as {
+            items: unknown[];
+          };
+          const historyRow = history.items
+            .map((item) => ActionRequestWireSchema.parse(item))
+            .find((row) => row.id === asked.id);
+          expect(historyRow?.fromTrigger).toEqual(named);
+        }
+
+        // A request no goal made reads none, nor does a Task outside any goal.
+        const plain = ActionRequestWireSchema.parse(
+          await as('owner', 'get_action', { actionRequestId: outside.id }),
+        );
+        expect(plain).not.toHaveProperty('fromTrigger');
+        expect(listed.find((row) => row.id === outside.id)).not.toHaveProperty('fromTrigger');
+        const loose = await admin((client) =>
+          client.query<{ id: string }>(
+            `insert into tasks (workspace_id, status, on_behalf_of, worker_definition_id, worker_definition_version)
+             values ($1, 'completed', $2, $3, $4) returning id`,
+            [workspaceId, ids.alice, acting.definitionId, acting.version],
+          ),
+        );
+        const looseId = loose.rows[0]?.id;
+        if (!looseId) throw new Error('no loose Task');
+        const looseRead = TaskWireSchema.parse(await as('alice', 'get_task', { taskId: looseId }));
+        expect(looseRead).not.toHaveProperty('fromTrigger');
+      });
+    });
 
     describe('a read-only run whose plan declares no acceptance check is reported (C-006 TR3b, goal/0023)', () => {
       /** The goal advancer's end of a run, written as it would be — the status guard on. */
