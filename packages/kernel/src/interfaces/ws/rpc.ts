@@ -39,6 +39,7 @@ import {
   ChangeSegmentNotFoundError,
   ChangeSegmentRolledBackError,
   ChangeSegmentSupersededError,
+  ChangeVerificationChangedError,
   ChangeVerificationCooldownError,
   DependentSegmentsAppliedError,
   PlatformChangeDriftedError,
@@ -739,7 +740,7 @@ export function mapDispatchError(err: unknown): { code: number; message: string 
   if (err instanceof ChangeConfirmationRequiredError) {
     return { code: WS_ERROR_CODES.INVALID_PARAMS, message: err.message };
   }
-  if (err instanceof ChangePlanChangedError) {
+  if (err instanceof ChangePlanChangedError || err instanceof ChangeVerificationChangedError) {
     return { code: WS_ERROR_CODES.ILLEGAL_TRANSITION, message: err.message };
   }
   // S11 AA3b-1: mirrors HTTP 400 `admin_proposal_target_unavailable` / `admin_proposal_credential` /

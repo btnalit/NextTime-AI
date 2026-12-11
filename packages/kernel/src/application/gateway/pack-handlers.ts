@@ -13,6 +13,7 @@ import { type PoolLike, withWorkspace } from '../../adapters/db/pool.js';
 import {
   AdminProposalSegmentUnchangedError,
   type ChangeProvenance,
+  type InChangeTransaction,
   type PlannedChangeItem,
   loadFamilyProvenance,
   loadOntologyProvenance,
@@ -475,23 +476,25 @@ async function verifyAfterInstall(
   entry: PackEntry,
 ): Promise<Pick<PackInstallResultWire, 'pack' | 'verification'> | Record<string, never>> {
   try {
-    return await withWorkspace(pool, { workspaceId, principalId }, async (client) => {
-      const { verification } = await verifyChangeSegment(client, workspaceId, {
-        segmentId,
-        verifiedBy: principalId,
-        trigger: 'system',
-        checkRequirements: sourceRequirementsChecker(client, workspaceId),
-      });
-      return {
-        pack: await toPackWire(
-          client,
-          workspaceId,
-          registry,
-          await loadPackState(client, workspaceId, entry),
-        ),
-        verification: toChangeVerificationWire(verification),
-      };
+    const inTransaction: InChangeTransaction = (fn) =>
+      withWorkspace(pool, { workspaceId, principalId }, fn);
+    // Legacy 1074 (site 2): the gates are probed between the run's transactions, never under the
+    // segment's lock (`verifyChangeSegment`).
+    const { verification } = await verifyChangeSegment(inTransaction, workspaceId, {
+      segmentId,
+      verifiedBy: principalId,
+      trigger: 'system',
+      checkRequirements: (client) => sourceRequirementsChecker(client, workspaceId),
     });
+    return await inTransaction(async (client) => ({
+      pack: await toPackWire(
+        client,
+        workspaceId,
+        registry,
+        await loadPackState(client, workspaceId, entry),
+      ),
+      verification: toChangeVerificationWire(verification),
+    }));
   } catch (err) {
     console.error(
       `[kernel] install_pack: verifying segment ${segmentId} after the install failed: ${

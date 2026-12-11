@@ -9,6 +9,7 @@ import {
   ChangeRollbackConflictError,
   ChangeSegmentNotFoundError,
   ChangeSegmentRolledBackError,
+  ChangeVerificationChangedError,
 } from '../../application/change-plan/index.js';
 import { IdempotencyKeyReusedError } from '../../application/chat/index.js';
 import {
@@ -171,6 +172,12 @@ describe('mapDispatchError — S11 P1-B change segment rollback', () => {
     );
     expect(blocked.code).toBe(WS_ERROR_CODES.ILLEGAL_TRANSITION);
     expect(blocked.message).toContain('seg-2');
+  });
+
+  it('what a verification probes kept moving (legacy 1074) → ILLEGAL_TRANSITION', () => {
+    expect(mapDispatchError(new ChangeVerificationChangedError('seg-1')).code).toBe(
+      WS_ERROR_CODES.ILLEGAL_TRANSITION,
+    );
   });
 });
 

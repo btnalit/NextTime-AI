@@ -10,6 +10,7 @@ import type {
   PackWire,
   Role,
 } from '@nexttime/shared';
+import { CHANGE_VERIFICATION_COOLDOWN_SECONDS } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
@@ -20,7 +21,6 @@ import {
   GatekeeperClientError,
 } from '../../adapters/gatekeeper-client/index.js';
 import { normalizeGateEndpoint, registerGatekeeper } from '../../governance/gatekeepers/index.js';
-import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { type ChangeSource, ChangeVerificationCooldownError } from '../change-plan/index.js';
 import { type PackFixtureDirs, skillFile, writePackFixture } from '../packs/fixture.js';
 import {
@@ -217,6 +217,7 @@ describe.runIf(DATABASE_URL !== undefined)(
 
     afterEach(async () => {
       setGatekeeperReadHandlerDeps({});
+      Reflect.deleteProperty(process.env, 'EXTRA_PACKS_DIR');
       if (fixture) await rm(fixture.root, { recursive: true, force: true });
       fixture = undefined;
     });
@@ -354,12 +355,14 @@ describe.runIf(DATABASE_URL !== undefined)(
         digest: version.digest,
       };
 
-      // The gates are probed in the transaction, as `verify_change_segment` does (legacy 1074, A).
-      const found = await inWorkspace(ws, (client) =>
-        externalCallInTransaction('A', 'as verify_change_segment checks', () =>
+      // What to probe is read in a transaction; the gates are probed after it, on no connection
+      // (legacy 1074, site 2).
+      const read = () =>
+        inWorkspace(ws, (client) =>
           sourceRequirementsChecker(client, ws.workspaceId, fixture)(source, []),
-        ),
-      );
+        );
+      const prepared = await read();
+      const found = await prepared.ask();
       expect(found.sourceFound).toBe(true);
       expect(found.requirements).toHaveLength(2);
       expect(found.requirements[0]).toMatchObject({
@@ -382,6 +385,11 @@ describe.runIf(DATABASE_URL !== undefined)(
       // S11 P1-F: a version that builds on no pack has no dependencies to check.
       expect(found.dependencies).toEqual([]);
 
+      // What it probes is the same read again, and moves when a gate is added to a system.
+      expect((await read()).basis).toBe(prepared.basis);
+      await connectSelf(ws, connector('probed'));
+      expect((await read()).basis).not.toBe(prepared.basis);
+
       // Another digest for the same name and version is not a version this deployment has.
       const unknown = await inWorkspace(ws, (client) =>
         sourceRequirementsChecker(
@@ -396,7 +404,11 @@ describe.runIf(DATABASE_URL !== undefined)(
           [],
         ),
       );
-      expect(unknown).toEqual({ sourceFound: false, requirements: [], dependencies: [] });
+      expect(await unknown.ask()).toEqual({
+        sourceFound: false,
+        requirements: [],
+        dependencies: [],
+      });
     });
 
     it('sourceRequirementsChecker, admin proposal (legacy 630): the gates what the segment wrote runs through, by system, each probed; a gate the platform cut off is not', async () => {
@@ -428,12 +440,12 @@ describe.runIf(DATABASE_URL !== undefined)(
         digest: `sha256:${'1'.repeat(64)}`,
       };
       const gone = randomUUID();
-      const check = (gates: readonly { id: string; name: string }[]) =>
-        inWorkspace(ws, (client) =>
-          externalCallInTransaction('A', 'as verify_change_segment checks', () =>
+      const check = async (gates: readonly { id: string; name: string }[]) =>
+        (
+          await inWorkspace(ws, (client) =>
             sourceRequirementsChecker(client, ws.workspaceId)(source, gates),
-          ),
-        );
+          )
+        ).ask();
 
       // Nothing it wrote runs through a gate (Skills only, a Worker with none): nothing to probe.
       expect(await check([])).toEqual({ sourceFound: true, requirements: [], dependencies: [] });
@@ -552,6 +564,96 @@ describe.runIf(DATABASE_URL !== undefined)(
         segmentId,
       }).catch((err: unknown) => err);
       expect(cooldown).toBeInstanceOf(ChangeVerificationCooldownError);
+    });
+
+    it('legacy 1074 (site 2): install_pack and verify_change_segment probe the gates with no segment row locked', async () => {
+      const ws = await newWorkspace();
+      const owner = humanCaller(ws.workspaceId, ws.ownerId, 'owner');
+      const call = <T>(name: string, params: unknown) =>
+        dispatchCapability({ pool }, owner, name, params) as Promise<T>;
+      await addConnector(connector('site2'), 'self_serve');
+      const gate = await connectSelf(ws, connector('site2'));
+
+      /** Whether every segment of the workspace is free, asked from another connection. */
+      const segmentsFree = () =>
+        inWorkspace(ws, async (client) => {
+          const all = await client.query('select id from change_segments where workspace_id = $1', [
+            ws.workspaceId,
+          ]);
+          const free = await client.query(
+            'select id from change_segments where workspace_id = $1 for update skip locked',
+            [ws.workspaceId],
+          );
+          return all.rowCount !== 0 && free.rowCount === all.rowCount;
+        });
+      const free: boolean[] = [];
+      setGatekeeperReadHandlerDeps({
+        gatekeeperClient: {
+          health: async (target: GateTarget) => {
+            free.push(await segmentsFree());
+            if (target.endpoint === gate.endpoint) return { status: 'ok' };
+            throw new Error('connection refused');
+          },
+        } as unknown as GatekeeperClient,
+      });
+      const pack = `p1074-${suffix}`;
+      fixture = await writePackFixture(
+        {
+          [pack]: [
+            {
+              requires: [connector('site2')],
+              skills: [skillFile('fix-it-1074', 'Fix the thing.', '# Fix it')],
+            },
+          ],
+        },
+        { extra: true },
+      );
+      process.env.EXTRA_PACKS_DIR = fixture.packsDir;
+
+      const preview = await call<PackInstallPreviewWire>('preview_pack_install', { name: pack });
+      const installed = await call<PackInstallResultWire>('install_pack', {
+        name: pack,
+        version: preview.targetVersion,
+        reviewedDigest: preview.digest,
+        confirmedOrdinals: preview.items
+          .filter((item) => item.classification === 'authority_widening')
+          .map((item) => item.ordinal),
+      });
+      expect(installed.verification).toMatchObject({
+        trigger: 'system',
+        passed: true,
+        requirements: [
+          {
+            connector: connector('site2'),
+            met: true,
+            gates: [{ id: gate.gatekeeperId, health: 'ok' }],
+          },
+        ],
+      });
+      expect(free).toEqual([true]);
+      const segmentId = installed.segmentId;
+      if (!segmentId) throw new Error('install recorded no segment');
+
+      // Past the cooldown, the owner verifies it again.
+      await withWorkspace(
+        pool,
+        { workspaceId: ws.workspaceId, principalId: ws.ownerId },
+        async (client) => {
+          await client.query('set local session_replication_role = replica');
+          await client.query(
+            `update change_segments set verified_at = verified_at - make_interval(secs => $3)
+              where workspace_id = $1 and id = $2`,
+            [ws.workspaceId, segmentId, CHANGE_VERIFICATION_COOLDOWN_SECONDS + 1],
+          );
+        },
+        { skipRoleSwitch: true },
+      );
+      const again = await call<ChangeVerificationResultWire>('verify_change_segment', {
+        segmentId,
+      });
+      expect(again.segment.status).toBe('verified');
+      expect(again.verification).toMatchObject({ trigger: 'manual', passed: true });
+      expect(free).toEqual([true, true]);
     });
   },
 );

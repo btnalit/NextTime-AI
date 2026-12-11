@@ -16,7 +16,6 @@ import {
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { writeAudit } from '../../substrate/audit/index.js';
-import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import type { ChangeSource } from './engine.js';
 import { ChangeSegmentRolledBackError } from './errors.js';
 import type { ChangeGateRef } from './family-item.js';
@@ -65,7 +64,17 @@ import {
  * proposal is a source of its own (S11 AA3b-2), so it is never superseded —, a rolled back one is final
  * (409 `change_segment_rolled_back`). A run probes gates, so a segment is not verified again within
  * `CHANGE_VERIFICATION_COOLDOWN_SECONDS` of its last run (429 `change_verification_cooldown`) —
- * checked before anything is probed, under the segment's row lock, so two clicks cannot both probe.
+ * checked before anything is probed, and again under the segment's row lock before the run is
+ * written, so two runs at once never both record (the second has probed, and writes nothing).
+ *
+ * Legacy 1074 (site 2; docs/kernel-transactions.md §1 (b)): no gate is probed while the segment's
+ * row is locked. A run is three steps (`verifyChangeSegment`): read in a transaction of its own
+ * (`prepareChangeVerification` — the checks above, and what to probe: `CheckSourceRequirements`
+ * reads which gates at which addresses), probe on no connection, then lock the segment
+ * (`recordChangeVerification`), check again, read what to probe again and record only when it is
+ * the same as what was probed (`PreparedSourceRequirements.basis`). When it moved, nothing is
+ * written and the run starts over; `VERIFY_ATTEMPTS` runs in a row that each find it moved refuse
+ * 409 `change_plan_changed` (`ChangeVerificationChangedError`).
  */
 
 export interface RequirementGateCheck {
@@ -105,13 +114,23 @@ function dependencyMet(dependency: DependencyCheck): boolean {
   );
 }
 
-/** Says which systems `source` needs and how each stands now — probing gates as it goes.
+/** What a run will probe, read in a transaction (see this module's comment, legacy 1074). */
+export interface PreparedSourceRequirements {
+  /** Everything the probes' answers depend on — which systems, how each stands, the gates of each
+   *  and the address and credential each is probed through, the packs it builds on and how each
+   *  stands — as one opaque value; compared under the segment's lock. */
+  readonly basis: string;
+  /** Probes the gates, on no connection; each probe has its own short timeout and never throws. */
+  readonly ask: () => Promise<SourceRequirements>;
+}
+
+/** Reads which systems `source` needs and how each stands now, and what to probe — probing nothing.
  *  `segmentGates`: the gates what the segment wrote runs through (`gatesWrittenThrough`) — what an
  *  admin proposal's segment needs; a pack's needs are its version's own. */
 export type CheckSourceRequirements = (
   source: ChangeSource,
   segmentGates: readonly ChangeGateRef[],
-) => Promise<SourceRequirements>;
+) => Promise<PreparedSourceRequirements>;
 
 /** The gates the segment's items run through, each once, in item order: an `operation_version`
  *  item's gate (the Operation it revised lives there), and the gates the version a
@@ -240,6 +259,22 @@ export class ChangeVerificationCooldownError extends Error {
   }
 }
 
+/** 409 `change_plan_changed`: what the run probes (the gates the segment's source needs, their
+ *  addresses, the packs it builds on) moved between the probes and the write, `VERIFY_ATTEMPTS`
+ *  times in a row (legacy 1074). Nothing was written; verify it again. */
+export class ChangeVerificationChangedError extends Error {
+  readonly code = 'change_plan_changed' as const;
+  constructor(segmentId: string) {
+    super(
+      `what change segment ${segmentId} needs changed while it was being checked — nothing was recorded; verify it again`,
+    );
+    this.name = 'ChangeVerificationChangedError';
+  }
+}
+
+/** Runs in a row before `ChangeVerificationChangedError`. */
+export const VERIFY_ATTEMPTS = 3;
+
 /** The latest segment of `source` that is not rolled back and was applied after `segment`, or
  *  `null`. */
 async function findSupersedingSegment(
@@ -284,7 +319,8 @@ export interface VerifyChangeSegmentInput {
   /** Who the run is: the person asking, or (`system`) the person who just installed. */
   readonly verifiedBy: string;
   readonly trigger: ChangeVerificationTrigger;
-  readonly checkRequirements: CheckSourceRequirements;
+  /** The checker on a transaction's connection (the gateway's `sourceRequirementsChecker`). */
+  readonly checkRequirements: (client: PoolClient) => CheckSourceRequirements;
 }
 
 export interface VerifiedChangeSegment {
@@ -292,37 +328,80 @@ export interface VerifiedChangeSegment {
   readonly verification: ChangeVerification;
 }
 
-/** Runs and records one verification of a segment, in the caller's transaction (see this module's
- *  comment). `ChangeSegmentNotFoundError` when `workspaceId` has no such segment. */
-export async function verifyChangeSegment(
+/** Opens a transaction for one step of a run (the gateway's `withWorkspace` on the pool). */
+export type InChangeTransaction = <T>(fn: (client: PoolClient) => Promise<T>) => Promise<T>;
+
+/** The refusals a run makes before anything is probed, and again before it is written:
+ *  `ChangeSegmentNotFoundError`, rolled back, superseded, the cooldown. `forUpdate` locks the
+ *  segment's row to the end of the transaction. */
+export async function checkChangeSegmentVerifiable(
   client: PoolClient,
   workspaceId: string,
-  input: VerifyChangeSegmentInput,
-): Promise<VerifiedChangeSegment> {
-  // Locked first: two runs of one segment take turns, and the second sees the first's time.
-  const segment = await loadChangeSegment(client, workspaceId, input.segmentId, {
-    forUpdate: true,
+  segmentId: string,
+  options: { readonly forUpdate: boolean },
+): Promise<ChangeSegmentRecord> {
+  const segment = await loadChangeSegment(client, workspaceId, segmentId, {
+    forUpdate: options.forUpdate,
   });
-  if (!segment) throw new ChangeSegmentNotFoundError(input.segmentId);
+  if (!segment) throw new ChangeSegmentNotFoundError(segmentId);
   if (segment.status === 'rolled_back') throw new ChangeSegmentRolledBackError(segment.id);
   const supersededBy = await findSupersedingSegment(client, workspaceId, segment);
   if (supersededBy) throw new ChangeSegmentSupersededError(segment.id, supersededBy);
   const left = await cooldownLeft(client, workspaceId, segment.id);
   if (left > 0) throw new ChangeVerificationCooldownError(segment.id, left);
+  return segment;
+}
 
+/** What each item is now and what the source needs, read under the caller's transaction. */
+async function readVerificationInputs(
+  client: PoolClient,
+  workspaceId: string,
+  segment: ChangeSegmentRecord,
+  input: VerifyChangeSegmentInput,
+) {
   const inspected = await inspectChangeSegment(client, workspaceId, segment.id);
   const items = inspected.items.map((item) => ({
     ordinal: item.record.ordinal,
     kind: item.record.kind,
     state: item.state,
   }));
-  // Legacy 1074 (site 2): the gates' health probes run under the segment's row lock — tier A until
-  // they move before the lock (ask first, then lock and check the answer still applies).
-  const found = await externalCallInTransaction(
-    'A',
-    "each gate's health probe (3 s) under the change segment's row lock",
-    () => input.checkRequirements(segment.source, gatesWrittenThrough(inspected.items)),
+  const requirements = await input.checkRequirements(client)(
+    segment.source,
+    gatesWrittenThrough(inspected.items),
   );
+  return { items, requirements };
+}
+
+/** A run's first step (see this module's comment): the refusals, and what to probe. */
+export async function prepareChangeVerification(
+  client: PoolClient,
+  workspaceId: string,
+  input: VerifyChangeSegmentInput,
+): Promise<PreparedSourceRequirements> {
+  const segment = await checkChangeSegmentVerifiable(client, workspaceId, input.segmentId, {
+    forUpdate: false,
+  });
+  return (await readVerificationInputs(client, workspaceId, segment, input)).requirements;
+}
+
+/** A run's last step (see this module's comment): under the segment's row lock, the refusals
+ *  again, and the run recorded from `found` — the answers to `prepared` — when what to probe is
+ *  still `prepared.basis`; `null`, writing nothing, when it moved. What each item is now is read
+ *  here, under the lock. */
+export async function recordChangeVerification(
+  client: PoolClient,
+  workspaceId: string,
+  input: VerifyChangeSegmentInput,
+  prepared: PreparedSourceRequirements,
+  found: SourceRequirements,
+): Promise<VerifiedChangeSegment | null> {
+  // Locked first: two runs of one segment take turns, and the second sees the first's time.
+  const segment = await checkChangeSegmentVerifiable(client, workspaceId, input.segmentId, {
+    forUpdate: true,
+  });
+  const now = await readVerificationInputs(client, workspaceId, segment, input);
+  if (now.requirements.basis !== prepared.basis) return null;
+  const { items } = now;
   const requirements = found.requirements.map((requirement) => ({
     connector: requirement.connector,
     state: requirement.state,
@@ -379,6 +458,27 @@ export async function verifyChangeSegment(
   const verification = await loadChangeVerification(client, workspaceId, segment.id);
   if (!after || !verification) throw new Error('change-plan: the verified segment is gone');
   return { segment: after, verification };
+}
+
+/** Runs and records one verification of a segment (see this module's comment): each step in a
+ *  transaction `inTransaction` opens, the probes between them on no connection.
+ *  `ChangeSegmentNotFoundError` when `workspaceId` has no such segment. */
+export async function verifyChangeSegment(
+  inTransaction: InChangeTransaction,
+  workspaceId: string,
+  input: VerifyChangeSegmentInput,
+): Promise<VerifiedChangeSegment> {
+  for (let attempt = 0; attempt < VERIFY_ATTEMPTS; attempt += 1) {
+    const prepared = await inTransaction((client) =>
+      prepareChangeVerification(client, workspaceId, input),
+    );
+    const found = await prepared.ask();
+    const recorded = await inTransaction((client) =>
+      recordChangeVerification(client, workspaceId, input, prepared, found),
+    );
+    if (recorded) return recorded;
+  }
+  throw new ChangeVerificationChangedError(input.segmentId);
 }
 
 /** A segment's latest run, or `null` when it was never verified. */

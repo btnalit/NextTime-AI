@@ -145,14 +145,21 @@ export { countRemovedTypeUsage } from './usage.js';
 export {
   type ChangeVerification,
   ChangeSegmentSupersededError,
+  ChangeVerificationChangedError,
   ChangeVerificationCooldownError,
   type CheckSourceRequirements,
+  type InChangeTransaction,
+  type PreparedSourceRequirements,
   type RequirementCheck,
   type RequirementGateCheck,
   type SourceRequirements,
+  VERIFY_ATTEMPTS,
   type VerifiedChangeSegment,
   type VerifyChangeSegmentInput,
+  checkChangeSegmentVerifiable,
   loadChangeVerification,
+  prepareChangeVerification,
+  recordChangeVerification,
   verifyChangeSegment,
 } from './verify.js';
 export {

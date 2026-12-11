@@ -8,7 +8,7 @@ import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import { newConnectionSecretSalt } from '../../adapters/gatekeeper-client/connection-secret.js';
 import type { GatekeeperClient } from '../../adapters/gatekeeper-client/index.js';
-import { registerGatekeeper } from '../../governance/gatekeepers/index.js';
+import { normalizeGateEndpoint, registerGatekeeper } from '../../governance/gatekeepers/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { PRESENCE_TTL_MS, setCredentialPresenceDeps } from './credential-presence.js';
 import { dispatchCapability } from './dispatch.js';
@@ -294,6 +294,69 @@ describe.runIf(DATABASE_URL !== undefined)(
         new Set([memberId, ...others]),
       );
       expect(asked).toHaveLength(3);
+    });
+
+    it('a self connection the platform suspended is not asked — its connection secret and the requester are not sent — until it is resumed', async () => {
+      asked = [];
+      present = false;
+      clock = 6_000_000;
+      useFakeGate();
+      const endpoint = 'http://127.0.0.1:19';
+      const suspendedGate = await admin(async (client) => {
+        const activity = await startActivity(client, workspaceId, {
+          kind: 'test.register_gatekeeper',
+          principalId: ownerId,
+        });
+        const { gatekeeperId: id } = await registerGatekeeper(client, workspaceId, {
+          name: 'l513-suspended-gate',
+          transportKind: 'http',
+          target: 'l513-system',
+          endpoint,
+          connectionSecretSalt: newConnectionSecretSalt(),
+          activityId: activity.id,
+          registeredBy: { id: ownerId, kind: 'human' },
+        });
+        // The catalog is platform-wide: a connector of this test's own.
+        const connector = `l513-suspended-${randomUUID().slice(0, 8)}`;
+        await client.query(
+          "insert into connectors (name, kind, mode) values ($1, 'http', 'self_serve')",
+          [connector],
+        );
+        await client.query(
+          `insert into workspace_self_connections
+             (workspace_id, gatekeeper_object_id, connector, target, endpoint, endpoint_key,
+              connected_by, suspended_at, suspended_by_user_id)
+           values ($1, $2, $3, 'l513-system', $4, $5, $6, now(), gen_random_uuid())`,
+          [workspaceId, id, connector, endpoint, normalizeGateEndpoint(endpoint), ownerId],
+        );
+        return id;
+      });
+      const id = randomUUID();
+      await admin((client) =>
+        client.query(
+          `insert into action_requests
+             (workspace_id, id, status, gatekeeper_id, action_kind, resource_scope, blast_radius,
+              policy_decision, await_decision, on_behalf_of, actor_runtime, requester_can_approve,
+              params)
+           values ($1, $2, 'pending_approval', $3::uuid, 'l513.test.action', $3::text, 'medium',
+                   'require_approval', false, $4, 'pi', true, '{}'::jsonb)`,
+          [workspaceId, id, suspendedGate, memberId],
+        ),
+      );
+
+      expect(await getAction(owner(), id)).not.toHaveProperty('onBehalfOfAccount');
+      expect(asked).toEqual([]);
+
+      // Resumed: asked at once (nothing was remembered while it was suspended).
+      await admin((client) =>
+        client.query(
+          `update workspace_self_connections set suspended_at = null, suspended_by_user_id = null
+            where workspace_id = $1 and gatekeeper_object_id = $2`,
+          [workspaceId, suspendedGate],
+        ),
+      );
+      expect((await getAction(owner(), id)).onBehalfOfAccount).toBe('not_connected');
+      expect(asked).toEqual([{ endpoint, onBehalfOf: memberId }]);
     });
   },
 );

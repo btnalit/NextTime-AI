@@ -11,6 +11,7 @@ import type {
   OperationFieldValueWire,
   OperationItemField,
 } from '@nexttime/shared';
+import { withWorkspace } from '../../adapters/db/pool.js';
 import { shownFreeText } from '../../governance/redaction/index.js';
 import {
   type ChangeGateRef,
@@ -20,6 +21,7 @@ import {
   type ChangeVerification,
   type InspectedChangeItem,
   type PlannedItemRollback,
+  checkChangeSegmentVerifiable,
   inspectChangeSegment,
   listChangeSegments,
   loadChangeVerification,
@@ -292,20 +294,38 @@ export const verifyChangeSegmentHandler: CapabilityHandler = async (
   context,
 ) => {
   const { segmentId } = params as { segmentId: string };
-  if (!context?.principalId) {
+  const principalId = context?.principalId;
+  if (!principalId) {
     throw new Error('verify_change_segment: no calling principal in context');
   }
-  const verified = await verifyChangeSegment(client, workspaceId, {
-    segmentId,
-    verifiedBy: context.principalId,
-    trigger: 'manual',
-    checkRequirements: sourceRequirementsChecker(client, workspaceId),
+  // Refused here, before anything is probed (404, 409 rolled back or superseded, 429 cooldown);
+  // the run itself once this call has committed, its gates probed between its own transactions
+  // (legacy 1074, site 2: `verifyChangeSegment`), its result the call's.
+  const segment = await checkChangeSegmentVerifiable(client, workspaceId, segmentId, {
+    forUpdate: false,
   });
-  const result: ChangeVerificationResultWire = {
-    segment: toChangeSegmentWire(verified.segment),
-    verification: toChangeVerificationWire(verified.verification),
+  return {
+    result: { segment: toChangeSegmentWire(segment) },
+    resourceType: 'change_segment',
+    resourceId: segment.id,
+    afterCommit: async (pool) => {
+      const verified = await verifyChangeSegment(
+        (fn) => withWorkspace(pool, { workspaceId, principalId }, fn),
+        workspaceId,
+        {
+          segmentId: segment.id,
+          verifiedBy: principalId,
+          trigger: 'manual',
+          checkRequirements: (inner) => sourceRequirementsChecker(inner, workspaceId),
+        },
+      );
+      const result: ChangeVerificationResultWire = {
+        segment: toChangeSegmentWire(verified.segment),
+        verification: toChangeVerificationWire(verified.verification),
+      };
+      return result;
+    },
   };
-  return { result, resourceType: 'change_segment', resourceId: verified.segment.id };
 };
 
 export const previewRollBackChangeSegmentHandler: CapabilityHandler = async (

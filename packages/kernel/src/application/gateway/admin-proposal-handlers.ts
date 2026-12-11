@@ -480,15 +480,19 @@ async function verifyAfterApply(
   changeSegmentId: string,
 ): Promise<AdminProposalSegmentApplyResultWire['verification']> {
   try {
-    return await withWorkspace(pool, { workspaceId, principalId }, async (client) => {
-      const { verification } = await verifyChangeSegment(client, workspaceId, {
+    // Legacy 1074 (site 2): the gates are probed between the run's transactions, never under the
+    // segment's lock (`verifyChangeSegment`).
+    const { verification } = await verifyChangeSegment(
+      (fn) => withWorkspace(pool, { workspaceId, principalId }, fn),
+      workspaceId,
+      {
         segmentId: changeSegmentId,
         verifiedBy: principalId,
         trigger: 'system',
-        checkRequirements: sourceRequirementsChecker(client, workspaceId),
-      });
-      return toChangeVerificationWire(verification);
-    });
+        checkRequirements: (client) => sourceRequirementsChecker(client, workspaceId),
+      },
+    );
+    return toChangeVerificationWire(verification);
   } catch (err) {
     console.error(
       `[kernel] apply_admin_proposal_segment: verifying change segment ${changeSegmentId} after the apply failed: ${
