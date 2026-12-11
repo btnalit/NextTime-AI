@@ -6,7 +6,9 @@
  * .dependency-cruiser.cjs.
  */
 export {
+  createKernelPool,
   createPool,
+  KERNEL_POOL_LIMITS,
   withWorkspace,
   DatabaseConfigError,
   InvalidWorkspaceContextError,
