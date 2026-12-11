@@ -1778,7 +1778,15 @@
 - AT1：#1731 合入（2026-12-05，42e35a8，core 0067）：存储与通道、四个能力、配额键、保留期收割；可选环境变量 `ATTACHMENT_EXPIRY_INTERVAL_MS`。登记 1057。
 - AT2：#1732 合入（2026-12-05，1b527da）：文本附件的检查、读取、发送、提示词清单、读取记录与 `usedAttachments`，`contract-only.ts` 清空。登记 1058（#1734 关）、1059、1060（#1736 关）。
 - 控制台第一步：#1733 合入（2026-12-05，1f3b4ae）：输入框上传、消息带文件、下载、「读取了」、「附件」面板与移除、平台设置的开关与保留天数、配额显示。登记 1061–1063。
-- AT3：#1735（2026-12-05，3d5a8d5，关 1012）模型能标「能看图」；#1736（2026-12-06，bf47ecb）内核收图、图片开关、`model_no_vision`；#1737（2026-12-06，281e8f3）图随提示词交给模型（一条消息 32 MiB、一次调用 5 MiB、交图前只留画面），内核与 agent-host 要同一次升级。剩控制台（#1738）与带图的真实模型场景。
+- AT3：#1735（2026-12-05，3d5a8d5，关 1012）模型能标「能看图」；#1736（2026-12-06，bf47ecb）内核收图、图片开关、`model_no_vision`；#1737（2026-12-06，281e8f3）图随提示词交给模型（一条消息 32 MiB、一次调用 5 MiB、交图前只留画面），内核与 agent-host 要同一次升级。控制台：#1738（2026-12-10，17c08ab）平台设置的图片开关、模型选择与模型表的「能看图」、换模型后重读限额、图片小图与宽×高（journey ㉒ 进 web-e2e，CI 假目录 `fake-echo-alt` 标 `vision: true`），登记 1076。跟进：#1744（2026-12-10，cdc2ebf）给模型的图片必须画得出（PNG 有 IHDR/IDAT/IEND，JPEG 有帧和扫描段，WebP 有 VP8/VP8L），否则列为没有给出；PNG 保留的附属块只在规范长度内保留，登记 1077。验收：#1745（2026-12-10，8351d2d）`accept_s2` fake 路径加 `image-*` 五行（staging 预演会跑），`--real` 在被测模型能看图时跑 `image`。AT3 关闭条件：main 上真实模型预演跑过一次（结果只记 `docs/private/`），默认并进阶段收尾那轮付费回归，提前跑由协调线程或维护者发起。（release.md §3.251）
+
+**外部报告核实的 P2 与跟进**（#1740 R1–R8，`external-reports-digest-check-2026-12-10.md`；下次发版前必须关的 1064、1065、1066、1068、1070、1071 已全部关闭）
+
+- 1064 + 1068：#1746 合入（2026-12-10，61d916d，core 0068，release.md §3.252）：崩溃重试前查失败运行及其子孙运行名下的 ActionRequest（已执行、执行中、待批、被人拒绝或结果未知），有就不重排、Task 记 `worker_failed`，判断失败即停；Outbox 失败后 2 秒起翻倍、上限 10 分钟（列 `next_attempt_at`），`ops.outbox_stuck` 样本单列死信行。跟进 #1747（2026-12-10，209f494，关 1078）：Handle 调用方的 `request_action` 在写请求的事务里按锁顺序持会话行与 Handle 行（`for share`）到提交，撤销了回 401；锁顺序规则补一条。
+- 1066（并 900、901）：#1748 合入（2026-12-11，448a0ed，release.md §3.253）：`turnEnded.modelRefusal` 扩成未绑定 / 被拒 / 限流 / 上游出错四个值，入口 Turn 记 `failed`、对话写 `system.model_call_failed`；`modelRefusalOf` 从 pi-ai 写在 `message_end` 的 `errorMessage` 里读状态码（三种 api 各一种文字形状），`model-refusal.sdk.test.ts` 用本地假 llm-proxy 和锁定的真实 pi-ai 钉住；pi-upgrade.md 列入。登记 1079、1080。
+- 1065 + 1036：#1749 合入（2026-12-11，cedb81f，linkage 0006，release.md §3.254）：推进器只等请求人确认时记一次 `ask_confirmation`，目标读带 `awaitingConfirmation`，`goal_awaiting_confirmation` 通知，「等你决定」读时算；请求被决定或过期时把各审批人的 `action_request_pending` 标已读并推 `notification.read`。控制台文案 #1752（2026-12-11，1c75e67，关 1081、1082）。
+- 1070 + 1071：#1750 合入（2026-12-11，0c48050，release.md §3.255）：备份带 `gate-host/`（`validate-compose` 守覆盖），在线恢复先停 worker-supervisor 拉起的容器，演练抽样比对文件包并在失败或中断时清掉暂存的密钥材料与临时库，只读 `restore-gate-check.sh`；compose 的 `x-logging` 锚点给所有服务与 worker-supervisor 建的容器定 json-file 50m × 3。
+- 1069：#1751 合入（2026-12-11，286da52，release.md §3.256）：主池用 `createKernelPool`（`KERNEL_POOL_LIMITS`：取连接 30 秒、事务空闲 5 分钟）；`createPool` 给每条借出的连接挂错误监听（`onCheckedOutClientError`），修掉 Postgres 重启时正好借出的连接让内核崩掉的问题；CLI 的池不受影响并有测试钉住。语句超时拆成 1083，等 RS1 慢查询样本。
 
 **TR0–TR5 — 定时任务**（C-006，遗留 10 的 Trigger，方案第 5 节）
 
