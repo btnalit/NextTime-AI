@@ -82,6 +82,8 @@ export const ATTACHMENT_PARSER_UNIT_KIND = {
  *   - `zipEntries`, `partBytes`, `partsTotalBytes`, `xmlDepth`: an Office file's ZIP entries, one
  *     part it reads unpacked, the parts it reads unpacked together, XML nesting (past it: `damaged`);
  *   - `pdfPages`, `sheets` (visible ones): units;
+ *   - `sheetNameChars`: a worksheet's name (Excel's own bound is 31; other programs write longer
+ *     ones) — past it, as with a name holding a control character or two names alike, `damaged`;
  *   - `textChars`, `lines`: the text extracted, all units together;
  *   - `responseBytes`: the most of an answer the kernel reads (past it: `damaged`, and an error
  *     log line of a fixed kind).
@@ -95,6 +97,7 @@ export const ATTACHMENT_PARSER_LIMITS = {
   xmlDepth: 256,
   pdfPages: 2_000,
   sheets: 200,
+  sheetNameChars: 255,
   textChars: 10_000_000,
   lines: 2_000_000,
   responseBytes: 64 * MIB,

@@ -221,9 +221,9 @@ ZIP 里只打开要读的那几个部件，图片、嵌入对象、宏从不解�
    `KILL`（杀别的用户的进程）；别的能力一概没有，没有网络，根文件系统只读（第 13 节 D-P10）。
 2. 启动时删掉 socket 路径上的旧文件，监听，把 socket 文件的模式设成 0660，记下它的设备号与 inode。socket 的目录属 root、
    组是内核的组、模式 2750：内核（组里的成员）进得去、连得上，子进程的用户进不去。
-3. 每个请求：`spawn` 一个子进程，用户与组都是 10002（`spawn` 的 `uid`、`gid`；换用户之后它没有任何能力）。它经一行 shell 启动：
-   先把自己的 `/proc/self/oom_score_adj` 写成 1000，再 `exec`
-   `node --permission --allow-fs-read=<应用目录> --max-old-space-size=512 --v8-pool-size=1 dist/child.js`。
+3. 每个请求：`spawn` 一个子进程，用户与组都是 10002（`spawn` 的 `uid`、`gid`；换用户之后它没有任何能力）。它经 util-linux 的
+   `choom` 启动（`choom -n 1000 -- node …`，不经 shell）：先把自己的 `/proc/self/oom_score_adj` 写成 1000，再 `exec`
+   `node --permission --allow-fs-read=<应用目录> --disallow-code-generation-from-strings --max-old-space-size=512 --v8-pool-size=1 dist/child.js`。
    由它自己写，是因为父进程没有越过文件属主的能力，写不了另一个用户的进程的这个文件（实测 `EACCES`）；调高不需要特权，
    `exec` 之后权限模型才生效。请求体边收边写进它的 stdin（父进程不攒整个文件），从 stdout 读一个 JSON。
    子进程的 stderr 丢弃（库的警告和错误消息可能带文件内容，I-P6）。到时限发 `SIGKILL`。
@@ -239,8 +239,9 @@ ZIP 里只打开要读的那几个部件，图片、嵌入对象、宏从不解�
 `healthcheck`（它是用 `docker exec` 在同一个 PID 命名空间里起进程，每 10 秒一次，迟早撞上某个请求的结尾），健康由内核从外面探测（7.6）。
 运维的人 `docker exec` 进去排查也会触发一次重启，手册里写明看日志、不进容器。
 
-`pdfjs-dist` 的调用参数固定为：`isEvalSupported: false`、`disableFontFace: true`、`useSystemFonts: false`、`enableXfa: false`、
-`stopAtErrors: true`，不传 `password`。
+`pdfjs-dist` 的调用参数固定为：`disableFontFace: true`、`useSystemFonts: false`、`enableXfa: false`、
+`stopAtErrors: true`，不传 `password`。pdf.js 6 删了 `isEvalSupported` 这个选项；不执行文件里的代码改由子进程的
+`--disallow-code-generation-from-strings` 保证，测试钉住构建产物里没有 `eval` 与 `new Function`、带这个参数时 `new Function` 抛错。
 
 ### 6.5 测试与语料
 
@@ -591,7 +592,7 @@ AT6 只依赖 AT2 的说法在技术上成立（文本文件就能抽取），�
 | --- | --- | --- |
 | 各库的最新版、许可、发布节奏 | `npm view <包> --json name version license time` | `pdfjs-dist` 6.5.438（2026-11-01，Apache-2.0）；`yauzl` 3.4.0（2026-06-07，MIT）；`saxes` 6.0.0（2021-11-07，ISC）；`mammoth` 1.13.1（2026-12-05）；`xlsx` 0.18.5（2022-03-24）；`exceljs` 4.4.0（2023-10-19）；`saxen` 12.1.0（2026-12-09） |
 | 公告 | 把候选库装进一个空项目，`npm audit --json` | `xlsx`：GHSA-4r6h-8v6p-xvw6、GHSA-5pgg-2g8v-p4x9（都是 high，修复版不在 npm）；`exceljs`：经 `unzipper` 的 GHSA-2756-j7rr-9464（high）等；`pdfjs-dist`、`yauzl`、`saxes`、`mammoth`、`saxen` 没有 |
-| `pdfjs-dist` 历史上的代码执行 | 公告库 | CVE-2024-4367（经 `eval`），4.2.67 修复；`isEvalSupported: false` 是当时的缓解，本方案照设 |
+| `pdfjs-dist` 历史上的代码执行 | 公告库 | CVE-2024-4367（经 `eval`），4.2.67 修复；`isEvalSupported: false` 是当时的缓解。pdf.js 6 删了这个选项，本方案改由子进程的 `--disallow-code-generation-from-strings` 兜住（AT4b-1 实现时发现） |
 | `pdfjs-dist` 不带原生依赖能不能抽字 | `npm install --omit=optional`，手写一个两页的 PDF，子进程从 stdin 读、交回每页文本 | 能；stderr 有「Cannot polyfill DOMMatrix / Path2D」两行警告；`find -name '*.node'` 为空；常驻内存 73 MB；随机字节加 `%PDF-` 签名抛 `InvalidPDFException` |
 | 权限模型下能不能跑 | `node --permission --allow-fs-read=<目录> child.mjs` | 能（本地是 Node 22；镜像是 Node 24，开工时在镜像里再跑一次） |
 | Node 24 的权限模型管不管网络 | Node 24 的文档 | 稳定，但不管网络；文档写明不防恶意代码。所以网络只靠 `network_mode: none` |
@@ -600,7 +601,7 @@ AT6 只依赖 AT2 的说法在技术上成立（文本文件就能抽取），�
 | 1 号进程能不能清掉其余进程 | 在新的 PID 命名空间里跑一个 Node 作 1 号进程，子进程用 `setsid` 留下一个后台进程后退出，再 `process.kill(-1, 'SIGKILL')` | 自己不受影响；留下的进程从运行变成僵尸；正常退出的子进程不留条目 |
 | 同一个用户的子进程够不够得着父进程 | 新的 PID 命名空间里，父子都是 10001、没有任何能力，主机没有 Yama | 子进程读得到父进程的 `maps`，能以读写方式打开它的 `mem`，能给它发信号，能写 socket 的目录 |
 | 换用户之后 | 父进程是 root、有效能力只有 `SETUID`、`SETGID`、`KILL`（`CapEff` 是 `0xe0`），带 `no-new-privileges`，子进程 `spawn` 成 10002 | 子进程没有任何能力；父进程的 `maps` 与 `mem` 都是 `EACCES`，发信号是 `EPERM`，属 root、组 10001、模式 2750 的目录写不进去；父进程的 `kill(-1)` 照样杀掉它留下的后台进程 |
-| 子进程的 `oom_score_adj` 谁来写 | 同上的父进程，分别试父进程写、子进程经一行 shell 自己写后再 `exec` 带 `--permission` 的 Node | 父进程写是 `EACCES`；自己写之后读回 1000 |
+| 子进程的 `oom_score_adj` 谁来写 | 同上的父进程，分别试父进程写、子进程经一行 shell 自己写后再 `exec` 带 `--permission` 的 Node | 父进程写是 `EACCES`；自己写之后读回 1000。实现改用 util-linux 的 `choom`（Debian 基础镜像自带），不经 shell，结果相同：镜像里父进程以上面的能力把它 `spawn` 成 10002，读回 1000 |
 | 只读挂载上的 socket 能不能连 | tmpfs 上建 socket 后重新挂成只读，写文件与连接各试一次 | 写报 `EROFS`，连接成功 |
 | 依赖的个数 | 各种组合 `npm install --package-lock-only` 后数锁文件 | 本方案的三个库共 5 个包；`pdfjs-dist` 加 `mammoth` 36 个；再加 `exceljs` 215 个 |
 

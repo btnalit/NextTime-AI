@@ -195,6 +195,7 @@
       "paths": [
         "docker-compose.yml",
         "packages/worker-supervisor/**",
+        "packages/attachment-parser/**",
         "deploy/worker-runtime/**",
         "deploy/caddy/**"
       ]
