@@ -252,8 +252,10 @@ export function systemStatusLineFromMessage(
 }
 
 /** Legacy 1066: how a Turn whose last model call ended in an error reads — a short label that is
- *  never cut, its tone, and what happened and what to do. A refusal is someone's to fix (an
- *  administrator's: which models the agent may use, the workspace's budgets), so it reads red; a
+ *  never cut, its tone, and what happened and what to do. A refusal does not pass if the same
+ *  message is sent again: the request itself is not one the model takes (a conversation too long
+ *  for it, which a new chat fixes), or it is an administrator's to fix (which models the agent may
+ *  use, the workspace's budgets), so it reads red; a
  *  rate limit or a call that failed before the model answered is first of all to send again, so it
  *  reads amber, as a reconnecting agent does. A kind this console does not know shows the kernel's
  *  text. */
@@ -266,8 +268,8 @@ export function modelCallFailedReading(
       label: t('模型调用被拒绝', 'Model call refused'),
       tone: 'danger',
       text: t(
-        '这条消息没有处理完：智能体的模型调用被拒绝了，再发一次多半还会被拒绝。管理员可以检查智能体能用哪些模型，以及工作区的模型预算。',
-        'This message was not finished: the agent’s model call was refused, and sending it again will likely be refused too. An administrator can check which models the agent may use and the workspace’s model budgets.',
+        '这条消息没有处理完：智能体的模型调用被拒绝了，原样再发一次多半还会被拒绝。可能是模型不接受这次请求，比如对话太长了，可以开一个新对话再问；也可能是智能体不能用这个模型，或者模型预算用完了，这两种请管理员检查。',
+        'This message was not finished: the agent’s model call was refused, and sending the same message again will likely be refused too. The model may not accept this request (the conversation may be too long; a new chat can help), or the agent may not be allowed this model or its model budget may be used up, which an administrator can check.',
       ),
     };
   }

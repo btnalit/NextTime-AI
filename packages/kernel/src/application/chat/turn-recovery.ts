@@ -198,7 +198,7 @@ export function agentReconnectingContent(turnId: string): SystemAgentReconnectin
 /** The fallback text of `system.model_call_failed`, per kind (legacy 1066). */
 const MODEL_CALL_FAILED_TEXT: Readonly<Record<ModelCallFailure, string>> = {
   refused:
-    'The agent could not finish this message: its model call was refused. Sending it again will likely be refused too; an administrator can check which models the agent may use and the workspace’s model budgets.',
+    'The agent could not finish this message: its model call was refused. Sending the same message again will likely be refused too. The model may not accept this request (the conversation may be too long; a new chat can help), or the agent may not be allowed this model or its model budget may be used up, which an administrator can check.',
   rate_limited:
     'The agent could not finish this message: the model service is limiting how often it can be called. Send the message again in a little while.',
   upstream_error:

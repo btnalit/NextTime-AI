@@ -113,7 +113,7 @@ describe('SystemStatusLineView', () => {
   it('legacy 1066: a Turn whose model call ended in another error names the kind — red for a refusal, amber for a limit or a failed call — says what to do, and opens nothing', () => {
     const onOpen = vi.fn();
     const cases = [
-      ['refused', '模型调用被拒绝', 'text-danger', '再发一次多半还会被拒绝'],
+      ['refused', '模型调用被拒绝', 'text-danger', '比如对话太长了，可以开一个新对话再问'],
       ['rate_limited', '模型服务在限流', 'text-warn', '请过一会儿再发一次。'],
       ['upstream_error', '模型调用失败', 'text-warn', '请再发一次'],
     ] as const;

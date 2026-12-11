@@ -341,12 +341,12 @@ describe('system.model_call_failed (legacy 1066)', () => {
     expect(modelCallFailedReading(line('refused'), zh)).toEqual({
       label: '模型调用被拒绝',
       tone: 'danger',
-      text: '这条消息没有处理完：智能体的模型调用被拒绝了，再发一次多半还会被拒绝。管理员可以检查智能体能用哪些模型，以及工作区的模型预算。',
+      text: '这条消息没有处理完：智能体的模型调用被拒绝了，原样再发一次多半还会被拒绝。可能是模型不接受这次请求，比如对话太长了，可以开一个新对话再问；也可能是智能体不能用这个模型，或者模型预算用完了，这两种请管理员检查。',
     });
     expect(modelCallFailedReading(line('refused'), en)).toEqual({
       label: 'Model call refused',
       tone: 'danger',
-      text: 'This message was not finished: the agent’s model call was refused, and sending it again will likely be refused too. An administrator can check which models the agent may use and the workspace’s model budgets.',
+      text: 'This message was not finished: the agent’s model call was refused, and sending the same message again will likely be refused too. The model may not accept this request (the conversation may be too long; a new chat can help), or the agent may not be allowed this model or its model budget may be used up, which an administrator can check.',
     });
     expect(modelCallFailedReading(line('rate_limited'), zh)).toEqual({
       label: '模型服务在限流',

@@ -26,10 +26,10 @@ const CASES = [
     turnId: '66000000-0000-4000-8000-000000001066',
     asked: '帮我看看三台主机这周的磁盘用量，快满的列出来',
     kernelText:
-      'The agent could not finish this message: its model call was refused. Sending it again will likely be refused too; an administrator can check which models the agent may use and the workspace’s model budgets.',
+      'The agent could not finish this message: its model call was refused. Sending the same message again will likely be refused too. The model may not accept this request (the conversation may be too long; a new chat can help), or the agent may not be allowed this model or its model budget may be used up, which an administrator can check.',
     label: '模型调用被拒绝',
     tone: 'text-danger',
-    says: '这条消息没有处理完：智能体的模型调用被拒绝了，再发一次多半还会被拒绝。管理员可以检查智能体能用哪些模型，以及工作区的模型预算。',
+    says: '这条消息没有处理完：智能体的模型调用被拒绝了，原样再发一次多半还会被拒绝。可能是模型不接受这次请求，比如对话太长了，可以开一个新对话再问；也可能是智能体不能用这个模型，或者模型预算用完了，这两种请管理员检查。',
   },
   {
     reason: 'rate_limited',
