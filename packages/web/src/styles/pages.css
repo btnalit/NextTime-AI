@@ -719,6 +719,17 @@
   white-space: normal;
 }
 
+/* Legacy 1066 (UX acceptance of #1748): the three kinds of a failed model call read as one
+   family whether the sentence is long or short (a limit's is one clause): the label on a row of
+   its own, the sentence under it, and the box the column's width rather than a pill. */
+.system-status-line[data-variant="model_call_failed"] {
+  align-self: stretch;
+}
+
+.system-status-line[data-variant="model_call_failed"] .system-status-failure {
+  flex-basis: 100%;
+}
+
 /* #737 UX P2-3: what happened (the step, the sentence, why a step failed — wrapping after one
    another), and under it which goal, on a row with the line's whole width to itself. */
 .system-status-main {

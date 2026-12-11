@@ -94,7 +94,17 @@ test.describe('legacy 1066: messages whose model call ended in an error (stand-i
         const text = line.locator('.system-status-text');
         expect(await text.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
         expect(await text.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe('normal');
+        // UX acceptance of #1748: the label on a row of its own, the sentence under it — a short
+        // sentence (a limit's) included.
+        const labelBox = await label.boundingBox();
+        const textBox = await text.boundingBox();
+        expect(labelBox && textBox && textBox.y >= labelBox.y + labelBox.height).toBe(true);
       }
+      // …and the three boxes one width, the column's, not a pill the length of its sentence.
+      const widths = await lines.evaluateAll((els) =>
+        els.map((el) => Math.round(el.getBoundingClientRect().width)),
+      );
+      expect(new Set(widths).size).toBe(1);
       await expectNoSidewaysScroll(page);
       await page.screenshot({
         path: testInfo.outputPath(`chat-model-call-failed-${width}.png`),
