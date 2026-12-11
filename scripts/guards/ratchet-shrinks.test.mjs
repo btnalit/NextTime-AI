@@ -2,7 +2,7 @@
 // the pull request's base branch.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { locatorRaises, matrixRaises } from './ratchet-shrinks.mjs';
+import { locatorRaises, matrixRaises, txCallRaises } from './ratchet-shrinks.mjs';
 
 test('matrix: a ratchet that stays or goes down passes; one that goes up is reported', () => {
   const base = { ratchet: { console_unexplained: 10, kernel_test_missing: 6 } };
@@ -35,4 +35,11 @@ test('locators: fewer violations pass; a new call text or a higher count is repo
 test('locators: moving a spec file to a new name is not a raise', () => {
   const base = { 'old.spec.ts': { 'row.click()': 2 } };
   assert.deepEqual(locatorRaises(base, { 'journeys/new.spec.ts': { 'row.click()': 2 } }), []);
+});
+
+test('transaction waits: a tier that stays or goes down passes; one that goes up is reported', () => {
+  const base = { A: 3, B: 9 };
+  assert.deepEqual(txCallRaises(base, { A: 2, B: 9 }), []);
+  assert.deepEqual(txCallRaises(base, { A: 3, B: 10 }), [{ key: 'B', base: 9, head: 10 }]);
+  assert.deepEqual(txCallRaises({}, { A: 1, B: 0 }), [{ key: 'A', base: 0, head: 1 }]);
 });

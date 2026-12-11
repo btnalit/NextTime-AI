@@ -159,6 +159,10 @@ import {
   runInvariantChecks,
   runWithStandingActingContext,
 } from './substrate/audit/index.js';
+import {
+  guardExternalPort,
+  setExternalCallWarningSink,
+} from './substrate/tx-external-call/index.js';
 
 /**
  * The one canonical construction of "a `GatekeeperClient` + the admin-mode `ActionExecutor` over
@@ -184,7 +188,8 @@ interface GatekeeperExecutionDeps extends GatekeeperActionExecutorDeps {
 }
 
 function buildGatekeeperExecutionDeps(pool: PoolLike): GatekeeperExecutionDeps {
-  const gatekeeperClient = new HttpGatekeeperClient();
+  // Legacy 1074: every use of the composition root's clients is checked (substrate/tx-external-call).
+  const gatekeeperClient = guardExternalPort(new HttpGatekeeperClient(), 'gatekeeper');
   const withTransaction = createAdminWithTransaction(pool);
   const actionExecutor = createGatekeeperActionExecutor({ gatekeeperClient, withTransaction });
   return { gatekeeperClient, withTransaction, actionExecutor };
@@ -1085,12 +1090,14 @@ export function createBackgroundServices(
     | undefined;
 
   if (options.handleKeyPair) {
-    const taskSupervisorClient: TaskSupervisorClientPort =
+    const taskSupervisorClient: TaskSupervisorClientPort = guardExternalPort(
       options.taskSupervisorClient ??
-      new TaskSupervisorClient({
-        supervisorUrl: options.supervisorUrl ?? DEFAULT_TASK_SUPERVISOR_URL,
-        authorizationHeader: options.supervisorAuthorizationHeader,
-      });
+        new TaskSupervisorClient({
+          supervisorUrl: options.supervisorUrl ?? DEFAULT_TASK_SUPERVISOR_URL,
+          authorizationHeader: options.supervisorAuthorizationHeader,
+        }),
+      'worker-supervisor',
+    );
     taskDeps = {
       pool: options.pool,
       privateKey: options.handleKeyPair.privateKey,
@@ -1693,6 +1700,8 @@ export function main(): void {
     app.log.error({ err }, 'adapters/db/pool: checked-out client error');
   logHandleBindingsError = (err) =>
     app.log.error({ reason: err.reason, code: err.code }, 'source binding: bindings file refused');
+  // Legacy 1074: an unregistered wait on another process inside a transaction, once per call site.
+  setExternalCallWarningSink((line) => app.log.warn(line));
   if (sourceBinding && !handleBindingsFile) {
     app.log.error(
       `${HANDLE_BINDINGS_FILE_ENV} is not set: every request from the workers network is refused, so agent containers cannot call the kernel`,

@@ -74,6 +74,10 @@ import {
 } from '../../governance/redaction/index.js';
 import { queryAudit } from '../../substrate/audit/index.js';
 import { endActivity, startActivity } from '../../substrate/epistemic/index.js';
+import {
+  externalCallInTransaction,
+  guardExternalPort,
+} from '../../substrate/tx-external-call/index.js';
 import type { GatekeeperPlatformPolicy, ObserveRefusal } from '../gates/index.js';
 import {
   NO_OBSERVE_EXCLUSIONS,
@@ -292,7 +296,8 @@ const PHASE2_POLL_INTERVAL_MS = 200;
 let deps: RequestActionHandlerDeps | undefined;
 
 export function setRequestActionDeps(next: RequestActionHandlerDeps): void {
-  deps = next;
+  // Legacy 1074: checked where it enters (substrate/tx-external-call), fakes included.
+  deps = { ...next, gatekeeperClient: guardExternalPort(next.gatekeeperClient, 'gatekeeper') };
 }
 
 function requireDeps(): RequestActionHandlerDeps {
@@ -407,12 +412,17 @@ async function runObserve(
   });
   try {
     const gate = await resolveGateTarget(client, workspaceId, gatekeeper);
-    const observeResult = await requireDeps().gatekeeperClient.observe(gate, {
-      operation: operationName,
-      params: operationParams,
-      onBehalfOf,
-      operationDigest,
-    });
+    const observeResult = await externalCallInTransaction(
+      'B',
+      'a read-only gate observe (15 s); the transaction holds only the Activity it inserted',
+      () =>
+        requireDeps().gatekeeperClient.observe(gate, {
+          operation: operationName,
+          params: operationParams,
+          onBehalfOf,
+          operationDigest,
+        }),
+    );
     const absent = gateAbsenceOf(published.operation, observeResult);
     if (absent) {
       await endActivity(client, workspaceId, activity.id, 'completed');
@@ -1169,12 +1179,17 @@ async function runGovernedRequest(
             };
           } else {
             const gate = await resolveGateTarget(client, workspaceId, args.gatekeeper);
-            simulate = await requireDeps().gatekeeperClient.simulate(gate, {
-              operation: args.operationName,
-              params: args.operationParams,
-              onBehalfOf: args.onBehalfOf,
-              operationDigest,
-            });
+            simulate = await externalCallInTransaction(
+              'A',
+              "the gate's simulate (15 s) for the approval card, while the transaction holds the gate's self_connection share lock and, for a Handle caller, the authority, StepRun, session and Handle share locks; it moves into afterCommit (docs/kernel-transactions.md §3, site 7)",
+              () =>
+                requireDeps().gatekeeperClient.simulate(gate, {
+                  operation: args.operationName,
+                  params: args.operationParams,
+                  onBehalfOf: args.onBehalfOf,
+                  operationDigest,
+                }),
+            );
           }
         } catch (err) {
           simulate = {

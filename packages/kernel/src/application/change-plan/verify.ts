@@ -16,6 +16,7 @@ import {
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { writeAudit } from '../../substrate/audit/index.js';
+import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import type { ChangeSource } from './engine.js';
 import { ChangeSegmentRolledBackError } from './errors.js';
 import type { ChangeGateRef } from './family-item.js';
@@ -315,7 +316,13 @@ export async function verifyChangeSegment(
     kind: item.record.kind,
     state: item.state,
   }));
-  const found = await input.checkRequirements(segment.source, gatesWrittenThrough(inspected.items));
+  // Legacy 1074 (site 2): the gates' health probes run under the segment's row lock — tier A until
+  // they move before the lock (ask first, then lock and check the answer still applies).
+  const found = await externalCallInTransaction(
+    'A',
+    "each gate's health probe (3 s) under the change segment's row lock",
+    () => input.checkRequirements(segment.source, gatesWrittenThrough(inspected.items)),
+  );
   const requirements = found.requirements.map((requirement) => ({
     connector: requirement.connector,
     state: requirement.state,

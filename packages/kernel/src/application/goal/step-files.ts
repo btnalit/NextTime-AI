@@ -5,6 +5,7 @@ import type {
   TaskDirsKeepResult,
   TaskUpstreamFilesInput,
 } from '../../adapters/supervisor-client/index.js';
+import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { readStepAttemptTask } from '../task/index.js';
 import type { StepRunRow } from './types.js';
 
@@ -137,8 +138,17 @@ export async function checkStepFiles(
       `step ${readerKey} reads the files of earlier steps, and the worker-supervisor cannot be asked whether they are there`,
     );
   }
-  const answers = await port.keepTaskDirs(
-    sources.map((source) => ({ taskId: source.taskId, workspaceId, goalRunId })),
+  const keepTaskDirs = port.keepTaskDirs;
+  // Legacy 1074, tier A (docs/kernel-transactions.md §3): asked while the advance holds the goal
+  // run's and its steps' rows; to be asked after the commit instead, before S11's exit.
+  const answers = await externalCallInTransaction(
+    'A',
+    "worker-supervisor keepTaskDirs (30 s) while the advance holds the goal run's and its steps' rows",
+    () =>
+      keepTaskDirs.call(
+        port,
+        sources.map((source) => ({ taskId: source.taskId, workspaceId, goalRunId })),
+      ),
   );
   const states = new Map(answers.map((answer) => [answer.taskId, answer.state]));
   let wait = false;

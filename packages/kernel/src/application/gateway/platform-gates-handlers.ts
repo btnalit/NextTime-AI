@@ -15,6 +15,7 @@ import {
 } from '../../governance/connections/index.js';
 import { gateAddressOrigin } from '../../governance/gatekeepers/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
+import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import {
   type HostedGateRequest,
   type SelfConnectionListRow,
@@ -336,16 +337,20 @@ export const testGateInstanceHandler: CapabilityHandler = async (client, _worksp
       resourceId: instance.gateId,
     };
   }
-  const health = await probeGatekeeperHealth(platformGateTarget(instance.endpoint));
-  let describedOperationCount: number | null = null;
-  if (health === 'ok') {
-    try {
-      const described = await describeGateOperations(platformGateTarget(instance.endpoint));
-      describedOperationCount = operationsOf(described.operations).length;
-    } catch {
-      describedOperationCount = null;
-    }
-  }
+  const { health, describedOperationCount } = await externalCallInTransaction(
+    'B',
+    "the gate's health probe (3 s) and, when it answers, its describe_operations (15 s); the transaction has only read before them",
+    async () => {
+      const health = await probeGatekeeperHealth(platformGateTarget(instance.endpoint));
+      if (health !== 'ok') return { health, describedOperationCount: null };
+      try {
+        const described = await describeGateOperations(platformGateTarget(instance.endpoint));
+        return { health, describedOperationCount: operationsOf(described.operations).length };
+      } catch {
+        return { health, describedOperationCount: null };
+      }
+    },
+  );
   await recordGateInstanceCheck(client, instance.gateId, health);
   return {
     result: {

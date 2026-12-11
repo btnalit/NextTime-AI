@@ -21,7 +21,9 @@ export default mergeConfig(
       // integration test exercises every capability it dispatches against its own registered
       // contract "for free" — CI's `quality` job sets the same var for the same reason
       // (docs/development-tasks.md S3.7).
-      env: { KERNEL_VALIDATE_RESULTS: '1' },
+      // Legacy 1074 (substrate/tx-external-call): an unregistered wait on another process while a
+      // transaction is open fails the test; production only warns.
+      env: { KERNEL_VALIDATE_RESULTS: '1', KERNEL_TX_EXTERNAL_CALL: 'throw' },
       // S5.5 leftover 34: pg's concurrent-query DeprecationWarning fails the run (vitest.setup.ts).
       setupFiles: ['./vitest.setup.ts'],
     },

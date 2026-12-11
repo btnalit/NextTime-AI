@@ -25,6 +25,7 @@
 | [`s10-evolution-plan-2026-10-04.md`](s10-evolution-plan-2026-10-04.md) | S10 方案与 11 项决定（可升级运行时、受治理的自进化、能力包 / Pack Contract v1）；剩余工作由全局推进计划排序 |
 | [`admin-agent-packs-design-2026-11-06.md`](admin-agent-packs-design-2026-11-06.md) | S11 AA5g：管理员智能体看见并提议安装能力包 |
 | [`wire-contract-conventions.md`](wire-contract-conventions.md)、[`contracts/`](contracts/) | 线上契约与语义约定，`pnpm contract:check` 校验快照 |
+| [`kernel-transactions.md`](kernel-transactions.md) | 内核事务里等外部调用的规则（遗留 1074）：A、B 两档与改法、守卫怎么查、登记的调用点 |
 | [`console-usability-dod.md`](console-usability-dod.md) | 控制台可用性完成标准（11 条） |
 | [`testing.md`](testing.md) | 测试分层与命令 |
 | [`test-coverage-gaps-2026-11-06.md`](test-coverage-gaps-2026-11-06.md) | 测试覆盖缺口清单与"功能—测试同步"机制（按批次实施，进度见 STATUS） |

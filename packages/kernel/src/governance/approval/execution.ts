@@ -6,6 +6,7 @@ import {
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { writeAudit } from '../../substrate/audit/index.js';
+import { inTransactionScope } from '../../substrate/tx-external-call/index.js';
 import {
   redactSuspectedSecrets,
   redactedForAudit,
@@ -132,7 +133,10 @@ export async function expireOverduePendingApprovals(
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const result = await expireActionRequest(client, candidate.workspace_id, candidate.id);
+      // Legacy 1074: a transaction opened by hand is scoped like `withWorkspace`'s.
+      const result = await inTransactionScope('approval expiry', () =>
+        expireActionRequest(client, candidate.workspace_id, candidate.id),
+      );
       await client.query('COMMIT');
       if (result) expiredCount += 1;
     } catch (err) {

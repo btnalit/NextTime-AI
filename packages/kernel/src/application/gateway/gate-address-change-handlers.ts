@@ -34,6 +34,7 @@ import {
 import { shownFreeText } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
 import { enqueue } from '../../substrate/outbox/index.js';
+import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { currentPrincipalId } from '../chat/index.js';
 import {
   GATE_ADDRESS_CHANGE_ONE_OPEN_CONSTRAINT,
@@ -512,12 +513,11 @@ async function previewChange(
   await assertConnectionSecretIssuable(client, workspaceId, newSalt, capability);
 
   await outboundTargetGuard(params.endpoint, 'endpoint');
-  const operations = await describeNewHost(
-    capability,
-    workspaceId,
-    params.endpoint,
-    newSalt,
-    'workspace',
+  // Legacy 1074: before the proposal consumes the secret, this transaction has only read.
+  const operations = await externalCallInTransaction(
+    'B',
+    "the new host's describe_operations (15 s) for the preview; the transaction has only read before it",
+    () => describeNewHost(capability, workspaceId, params.endpoint, newSalt, 'workspace'),
   );
   const manifest = await compareManifest(client, workspaceId, params.gatekeeperId, operations);
   const impact = await impactOf(client, workspaceId, params.gatekeeperId);
