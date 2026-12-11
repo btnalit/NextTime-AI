@@ -5,7 +5,8 @@
 > 与任务 AT4，并在第 14 节说明 AT5、AT6 需要什么。上位设计定了的不重开；本文改动它的地方集中列在第 13 节，维护者可以撤回。
 > 库的版本、许可与公告是 2026-12-11 查的（第 15 节有命令与结果），开工时要再查一次。
 > #1760 上按内核席位的意见补了三条 P2（交出后没回答的文件按次数失败、内核的读超时从解析时限算出、单元格里的换行与制表符）
-> 与三条可选建议，见 I-P7、6.3、7.2、7.3、第 8、9、11 节。
+> 与三条可选建议，见 I-P7、6.3、7.2、7.3、第 8、9、11 节；按主机与 CI 席位的意见去掉了 compose 的健康检查（它与请求后的清理互相冲突，
+> 改由内核探测），补了内存与线程数的处理、`validate-compose` 的键白名单、漏登记的三处与回滚的两句，见 6.3、6.4、第 9、10、11 节。
 
 ## 1. 结论
 
@@ -142,7 +143,6 @@ packages/attachment-parser/
   src/ooxml/docx.ts   文档
   src/ooxml/xlsx.ts   表格
   src/ooxml/cfb.ts    只认「这是不是加密的 Office 文件」
-  src/healthcheck.ts  compose 的健康检查
   test/               单测与语料（6.5）
 ```
 
@@ -168,12 +168,13 @@ POST /v1/parse
                [ { "kind": "body",  "text": "…" } ]                             document
   }
 
-GET /healthz  → 200
+GET /healthz  → 200          内核探测用（7.6）；父进程自己答，不起子进程
 ```
 
 - `units` 只在 `parsed` 时非空。页码与序号从 1 起连续；内核校验这一点。
 - 其余状态都是「不是这个文件的问题」：400（内核发错了，是缺陷）、413（超过请求体上限）、503（正忙或正在起）。内核把非 200 当作没接上（7.2 第 6 条）。
 - 一次只处理一个请求，第二个并发的请求答 503。内核本来就一次只发一个。
+- `content-length` 超过请求体上限的，父进程看到请求头就答 413，不读请求体。
 - `text` 是 `\n` 分行的字符串。解析服务不数行、不折行、不切段（I-P4）。
 
 ### 6.3 限制
@@ -187,7 +188,9 @@ GET /healthz  → 200
 | 单个文件的时限 | 60 秒（`ATTACHMENT_PARSE_TIMEOUT_MS`，可选） | 杀子进程，`timed_out` |
 | 内核等回答的时限 | 解析时限加 15 秒，不单独配置 | 按「交出去了没拿到回答」记一次（7.2 第 7 条） |
 | 子进程的堆 | 512 MiB（`--max-old-space-size`） | 堆用尽退出，`over_limit` |
-| 容器 | `mem_limit: 1g`、`pids_limit: 32`、`cpus: 1` | 内核杀进程；父进程被杀则容器重启，内核下一轮重试 |
+| 容器的内存 | `mem_limit: 1g`（不给交换）。堆的上限管不到堆外的缓冲区，PDF 里解压出来的流就在堆外，所以真正的上限是这一条 | 操作系统杀进程；子进程的 `oom_score_adj` 是 1000，先杀的是它，`over_limit`。万一杀到父进程，容器重启，这个文件按 7.2 第 7 条记一次 |
+| 容器的线程数 | `pids_limit` 数的是线程。子进程带 `UV_THREADPOOL_SIZE=1` 与 `--v8-pool-size=1`；限值由 AT4b 在 compose 栈里解析大文件时读 `pids.current` 实测，留一倍余量（方案里先写 64） | 起不了新线程，子进程失败，`damaged` |
+| 容器的 CPU | `cpus: 1` | 变慢，最后是时限 |
 | ZIP 条目数 | 5,000 | `over_limit` |
 | 要读的单个部件，解压后 | 128 MiB（先看声明的大小，`yauzl` 再核对实际解出的不超过声明） | `over_limit` |
 | 要读的部件解压后合计 | 256 MiB | `over_limit` |
@@ -210,14 +213,21 @@ ZIP 里只打开要读的那几个部件，图片、嵌入对象、宏从不解�
 1. 父进程是容器的 1 号进程（服务块不设 `init: true`，否则 1 号进程是 init，下面第 4 步的「杀掉其余所有进程」就不成立）。
    它只用 Node 自带的模块，不 `import` 任何解析库。
 2. 启动时删掉 socket 路径上的旧文件，监听，记下 socket 的设备号与 inode。
-3. 每个请求：收齐字节，`spawn` 一个子进程
-   `node --permission --allow-fs-read=<应用目录> --max-old-space-size=512 dist/child.js`，字节写进它的 stdin，从 stdout 读一个 JSON。
+3. 每个请求：`spawn` 一个子进程
+   `node --permission --allow-fs-read=<应用目录> --max-old-space-size=512 --v8-pool-size=1 dist/child.js`，把它的
+   `/proc/<pid>/oom_score_adj` 写成 1000（调高不需要特权），请求体边收边写进它的 stdin（父进程不攒整个文件），从 stdout 读一个 JSON。
    子进程的 stderr 丢弃（库的警告和错误消息可能带文件内容，I-P6）。到时限发 `SIGKILL`。
 4. 请求结束（无论成败）：`kill(-1, SIGKILL)` 杀掉容器里除自己以外的所有进程。然后看两样，任何一样不对就以非零码退出，
    由 `restart: unless-stopped` 重启出一个干净的容器：`/proc` 里除了自己还有别的进程条目（正常的子进程退出后已被收走，
    留下条目的只能是不该有的后代，被杀之后是僵尸）；socket 路径的设备号或 inode 与记下的不同。
 5. 子进程正常交回 JSON 之外的任何结局（非零退出、被信号杀、输出不是合法的 JSON、超过输出上限）由父进程映射：
-   时限到是 `timed_out`；堆用尽（Node 以 `SIGABRT` 退出）是 `over_limit`；其余是 `damaged`。
+   时限到是 `timed_out`；堆用尽（Node 以 `SIGABRT` 退出）或不是父进程发的 `SIGKILL`（操作系统因内存杀的）是 `over_limit`；其余是 `damaged`。
+6. 父进程处理 `SIGTERM`：停止接新请求，杀掉在跑的子进程，关 socket，退出。1 号进程没有默认的信号处理，不写这一条的话
+   `docker compose stop` 与升级时的重建都要等满 10 秒。
+
+第 4 步有一个后果：**任何进到这个容器里的进程都活不过下一个请求**，而且会让父进程退出、容器重启。所以这个服务不能有 compose 的
+`healthcheck`（它是用 `docker exec` 在同一个 PID 命名空间里起进程，每 10 秒一次，迟早撞上某个请求的结尾），健康由内核从外面探测（7.6）。
+运维的人 `docker exec` 进去排查也会触发一次重启，手册里写明看日志、不进容器。
 
 `pdfjs-dist` 的调用参数固定为：`isEvalSupported: false`、`disableFontFace: true`、`useSystemFonts: false`、`enableXfa: false`、
 `stopAtErrors: true`，不传 `password`。
@@ -322,6 +332,12 @@ ZIP 里只打开要读的那几个部件，图片、嵌入对象、宏从不解�
   正文仍然是检查过的那个字符串的一段。
 - 抽不出任何文字的 PDF 仍是 `ready`（它确实读完了），清单写明「这个文件没有文字层，平台还不读扫描件」。
 
+### 7.6 探测与读数
+
+内核每 30 秒经 socket 请求一次 `GET /healthz`（不在解析队列里排队，父进程自己答），结果作为一项服务进 `platform_status` 的 `health`，
+与其他服务一样显示；没配 `ATTACHMENT_PARSER_SOCKET` 时不列这一项。同一个回答里加一小块附件处理的读数：停在处理中的个数、最早那个等了多久。
+解析服务一直重启（比如某类文件总让它退出）在这里看得出来：探测时好时坏，处理中的个数不降。
+
 ## 8. 各格式读什么，不读什么
 
 原则与 AT3 对图片的做法相同：给模型的是人打开文件时看得到的内容。人看不到、也没有检查过的东西不跟着出去。
@@ -352,7 +368,7 @@ ZIP 里只打开要读的那几个部件，图片、嵌入对象、宏从不解�
 | --- | --- |
 | `AttachmentErrorWire.reason` | 新字段，可空枚举：`damaged`、`over_limit`、`timed_out`、`unavailable`。恰在 `parse_failed` 时可以非空；AT2、AT3 已有的失败（不是 UTF-8、图片读不出尺寸）写 `damaged` 或留空。控制台据此给下一步：另存后重传、拆小再传、稍后重传 |
 | `PlatformSettingsWire.attachmentDocumentsEnabled` | 新平台开关，默认关；`attachmentsEnabled` 关时它也算关。管文档、表格、PDF 三类 |
-| `platform_overview` | 加一小块附件处理的读数：停在处理中的个数、最早那个等了多久、解析服务是未配置、够得着还是够不着（内核上一次调用或探测的结果） |
+| `platform_status` | `health` 多一项解析服务（内核探测的结果，7.6）；加一小块附件处理的读数：停在处理中的个数、最早那个等了多久 |
 | `ATTACHMENT_CATEGORY_EXTENSIONS.table` | 去掉 `.csv`；注释里「AT4 之后当表读」改掉 |
 | `shared/attachment-parser.ts` | 6.2 的协议 schema 与 6.3 的常量。不进线上契约快照（它不是能力），但内核与解析服务都从这里取 |
 | `docs/wire-contract-conventions.md` | 写明 `rows.sheet` 的两种写法与「对外位置只用序号」 |
@@ -382,14 +398,14 @@ ZIP 里只打开要读的那几个部件，图片、嵌入对象、宏从不解�
     environment:
       ATTACHMENT_PARSER_SOCKET: /run/attachment-parser/parser.sock
       ATTACHMENT_PARSE_TIMEOUT_MS: "${ATTACHMENT_PARSE_TIMEOUT_MS:-60000}"
-    healthcheck: { test: ["CMD", "node", "dist/healthcheck.js"], interval: 10s, retries: 5 }
+    user: "10001:10001"
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 1g
     memswap_limit: 1g
-    pids_limit: 32
+    pids_limit: 64
     cpus: 1
 
 volumes:
@@ -400,15 +416,19 @@ volumes:
 
 内核服务块加只读挂载 `attachment-parser-socket:/run/attachment-parser:ro` 与同样的两个环境变量（只读挂载不妨碍连 socket；
 时限两边同一个值，见 6.3）。
-内核不 `depends_on` 它：解析服务起不来不应拦住内核。
+内核不 `depends_on` 它：解析服务起不来不应拦住内核。没有 `healthcheck`（6.4）。`user` 写在 compose 里而不只靠 Dockerfile 的 `USER`：
+卷是 `uid=10001,mode=0700`，内核连得上 socket 靠的就是两边都是 10001，这要机器查得到。服务用 Docker 守护进程的默认运行时（与其余 compose
+服务相同），不指定 `runtime`。
 
 为什么是 socket 而不是一个内部网络：放在网络上，解析服务就有一条路通到内核的 8080 端口和同网络上的任何服务，要靠内核按来源地址去拒，
 还要给 `.env` 加一个子网变量（一条主机步骤）。`network_mode: none` 之后它连网卡都没有。tmpfs 命名卷有先例（`handle-bindings`），
 内核与解析服务都以 uid 10001 运行，卷由 Docker 自己建，主机上不用准备任何东西。
 
-`validate-compose.mjs` 对这个服务逐条断言（I-P1）：`network_mode` 是 `none`；没有 `networks`、`secrets`、`env_file`、`ports`、`tmpfs`、
-`init`、`privileged`、`cap_add`；`volumes` 恰好是那一个卷；`read_only`、`cap_drop: [ALL]`、`no-new-privileges`、`mem_limit`、`pids_limit`
-都在；`environment` 里只有白名单上的两个名字。这些断言是这个方案的安全论证里能被机器查的那一半。
+`validate-compose.mjs` 对这个服务按白名单断言（I-P1）：服务块的键必须**恰好**是上面这一组，多一个少一个都不过。
+这样 `networks`、`secrets`、`env_file`、`ports`、`tmpfs`、`init`、`healthcheck`、`privileged`、`cap_add`，以及以后才有人想加的
+`devices`、`pid`、`ipc`、`sysctls`、`extra_hosts`、`volumes_from` 都被同一条挡住。值也核对：`network_mode` 是 `none`；`volumes` 恰好是那一个卷；
+`user` 是 `10001:10001`；`read_only` 为真；`cap_drop` 是 `[ALL]`；`security_opt` 是 `no-new-privileges`；`environment` 里只有那两个名字。
+这些断言是这个方案的安全论证里能被机器查的那一半。
 
 ### 10.2 第 12 个镜像要登记的地方
 
@@ -418,10 +438,14 @@ volumes:
 | `.github/workflows/publish-images.yml`、`scan-images.yml`、`image-scan.yml` | 矩阵里加 `attachment-parser` |
 | `scripts/pull-images.sh` | `ALL_SERVICES` 加一项（`staging-rehearsal.sh` 从它读名单，只探测新旧版本都发布的服务，不用改） |
 | `scripts/validate-compose.mjs` | `expectedServices` 与 10.1 的断言 |
+| `.github/workflows/e2e.yml` | 它按名字 `up -d --wait` 起服务：加上 `attachment-parser`（它没有健康检查，`--wait` 等到它在跑），第 11 节的端到端要用真的解析服务 |
 | `scripts/apply-release.sh`、`prune-images.sh` | 注释里的「eleven images」；`prune-images.sh` 按 `nexttime-ai-` 前缀认，逻辑不用改 |
+| `docs/runbooks/automation.md`、`docs/runbooks/release.md` | 写着「十一个」「11 个」镜像的几处（`release.md` 由合并线程改） |
 | 各 Dockerfile 开头按包复制 `package.json` 的那一段 | 加新包一行（只影响缓存层，不加也能构建，加上是为了与现有做法一致） |
 | `docs/state/review-map.json` | `packages/attachment-parser/**` 归到凭据席位与主机 / CI 席位的规则里 |
 | 根 `package.json` | `pnpm.ignoredOptionalDependencies` |
+
+不用改的：`deploy/image-mirrors.json`（基础镜像不变，镜像副本守卫会自己扫到新的 Dockerfile）、`host-bootstrap.sh` 与 `host-env-init.sh`（没有新目录）。
 
 ### 10.3 升级须知与主机步骤
 
@@ -430,13 +454,15 @@ volumes:
 > 主机步骤：应用后；维护者本人：否
 
 - **现在**：对话里可以带 `.docx`、`.xlsx`、PDF。平台设置多一个开关「文档、表格与 PDF」，默认关，由平台管理员打开。
-- **升级影响**：多一个镜像（预取与验签各多一个）和一个常驻容器（上限 1 GiB 内存、1 个核，空闲时只有一个 Node 进程）；一个纯新增的迁移；
+- **升级影响**：多一个镜像（预取与验签各多一个；它与其他服务共用基础层，只多应用层，实测大小由 AT4b 填进这里）和一个常驻容器（上限 1 GiB 内存、1 个核，空闲时只有一个 Node 进程）；一个纯新增的迁移；
   内核多一个只读挂载。没有新的 `.env` 变量、目录或密钥。可选环境变量 `ATTACHMENT_PARSE_TIMEOUT_MS`。
   分段文本存在数据库里，不计入附件配额：打开之后备份体积的增长会比原件的字节数多，预留余量。
-- **应用后核对**（只读）：`docker compose ps attachment-parser` 是 `healthy`；
-  `docker inspect -f '{{.HostConfig.NetworkMode}}' <容器>` 是 `none`。
+- **应用后核对**（只读）：`docker compose ps attachment-parser` 是 `running`；
+  `docker inspect -f '{{.HostConfig.NetworkMode}} {{.HostConfig.Runtime}}' <容器>` 是 `none` 与守护进程的默认运行时；
+  控制台「平台状态」里解析服务是正常。不要 `docker exec` 进这个容器（6.4）。
 - **回滚**：先关开关，再回退代码。旧版本的 compose 不认识这个服务，回退后它会作为孤儿容器留着（没有网络、没有数据，无害）；
-  回退前在新版本的检出里 `docker compose rm -sf attachment-parser` 把它去掉。迁移留着无害。
+  回退前在新版本的检出里 `docker compose rm -sf attachment-parser` 把它去掉。命名卷 `attachment-parser-socket` 也会留下，同样无害，
+  要删就 `docker volume rm`。迁移留着无害。
 
 这些都不需要维护者本人在场，也没有破坏性的步骤。主机上的实际执行仍只在维护者的本地会话里做。
 
@@ -452,7 +478,9 @@ volumes:
 | --- | --- |
 | 解析服务够不着任何东西（I-P1） | `validate-compose` 的断言；CI 的 compose 栈里从容器内连内核的地址与一个公网地址都失败；镜像里没有 `.node` 文件 |
 | 文件之间不串（I-P2） | 测试用的子进程故意留下一个后台进程：请求结束后它不在了。故意换掉 socket：父进程退出。连续解析两个文件，第二个的回答里没有第一个的任何内容 |
-| 限制都生效 | 6.5 的畸形输入一组，每个都在时限与内存之内以 `unreadable` 结束；平台设置放到 50 MiB 时，一个 50 MiB 的 PDF 不会让父进程被杀 |
+| 限制都生效 | 6.5 的畸形输入一组，每个都在时限与内存之内以 `unreadable` 结束 |
+| 大文件与内存 | 在 compose 栈里对真的容器跑（只有那里才有 `mem_limit` 与 `pids_limit`），文件在测试里现造、不入库：一个 50 MiB 的多页 PDF、一个接近上限的 `.xlsx`、一个内容流解压后有几个 GiB 的 PDF。三个都不让父进程被杀（容器的启动时间不变）；最后一个是 `over_limit`。50 MiB 加 1 字节的请求答 413，且父进程没有读它的请求体 |
+| 清理不误伤 | 连续解析 100 个文件，容器没有重启过；`docker stop` 在 2 秒内结束（`SIGTERM`）；内核经只读挂载连得上 socket |
 | 回答不被信任（I-P3） | 假的解析服务交回：超长、页码不连续、带控制字符、多出字段、不是 JSON。内核每一种都落定为 `failed`，不抛错、不卡队列 |
 | 检查先于可读（I-AT5） | `.docx` 的表格里、`.xlsx` 的单元格里、PDF 的第二页上各放一个假密钥：`rejected`，位置分别是行、`#序号` 加行、页；跨页的（名字在第 3 页末，值在第 4 页首）也命中；命中评测封存的不给位置 |
 | 工作表名（I-P5） | 名字里放假密钥：`rejected`，位置里没有名字；名字正常的被拒文件，工作区所有者读到的错误位置与审计里只有 `#序号`；规则之后才认得的名字，读出时显示成序号 |
@@ -467,7 +495,7 @@ volumes:
 | 单元覆盖全文 | 落定时单元首尾相接、覆盖全部行、分段不跨单元；造一个对不上的结果，落定为 `failed`，分段表与单元表都没有写入 |
 | 移除后读不到（I-AT7） | 移除之后分段表与单元表都没有这份附件的行 |
 | 端到端 | 控制台 e2e 在 compose 栈里用真的解析服务上传三种文件各一个，问一个只有文件里有的问题，「读取了」里的定位正确 |
-| 升级路径 | 从主机当前版本到带这个镜像的版本跑一次 staging 演练（不带真实模型，不花钱），确认新服务起来、健康检查通过 |
+| 升级路径 | 从主机当前版本到带这个镜像的版本跑一次 staging 演练（不带真实模型，不花钱；演练环境的运行时登记与主机相同），确认新服务起来、内核的探测通过、解析一个文件成功，并读一次 `pids.current` 核对线程数的限值 |
 
 ## 12. 任务拆分
 
@@ -551,4 +579,5 @@ AT6 只依赖 AT2 的说法在技术上成立（文本文件就能抽取），�
 | 依赖的个数 | 各种组合 `npm install --package-lock-only` 后数锁文件 | 本方案的三个库共 5 个包；`pdfjs-dist` 加 `mammoth` 36 个；再加 `exceljs` 215 个 |
 
 没有核实、留给实现时确认的：`pdfjs-dist` 对只有权限密码的 PDF 不传密码能直接打开（按它的文档与惯常行为推断）；50 MiB 的 PDF 在 512 MiB 堆里的表现；
-gVisor 下共享卷上的 Unix socket 需要的运行参数。
+容器里父进程写得了子进程的 `oom_score_adj`；线程数的实测值；gVisor 下共享卷上的 Unix socket 需要的运行参数
+（本方案的服务不在 gVisor 里跑，这一条只关系到以后要不要把它放进去）。
