@@ -13,6 +13,7 @@ import {
   HttpGatekeeperClient,
   deriveConnectionSecret,
   gateAbsenceOf,
+  gateCallChangedNothing,
   gateFailureRetry,
   gateRefusalOf,
   platformGateTarget,
@@ -910,6 +911,92 @@ describe('gateFailureRetry — whether a failed call is worth making again (S11 
         jsonResponse({ ok: false, error: { code: 'invalid_params', message: 'no' } }, 400),
       ),
     ).toBe('deterministic');
+  });
+});
+
+describe('gateCallChangedNothing — whether a failed call certainly left the gate as it was (legacy 1074 site 10, review #501)', () => {
+  const failed = (code: string, status: number) =>
+    new GatekeeperClientError(code, { code, status });
+
+  it('nothing sent, a redirect never followed, or the gate’s own 4xx refusal', () => {
+    for (const [code, status] of [
+      ['gate_unreachable', 0],
+      ['gate_token_unavailable', 0],
+      ['target_refused', 0],
+      ['connection_secret_missing', 401],
+      ['redirect_refused', 307],
+      ['credential_refused', 400],
+      ['unauthorized', 401],
+      ['operation_refused', 403],
+      ['not_found', 404],
+      ['rate_limited', 429],
+    ] as const) {
+      expect(gateCallChangedNothing(failed(code, status)), `${code} ${status}`).toBe(true);
+    }
+  });
+
+  it('anything else may have been acted on: no answer, a lost connection, a 5xx, an answer the client could not read', () => {
+    for (const [code, status] of [
+      ['gate_connection_lost', 0],
+      // A code the client raises only before sending, from a gate's answer instead.
+      ['target_refused', 502],
+      ['redirect_refused', 500],
+      ['internal_error', 500],
+      ['upstream_unavailable', 503],
+      ['invalid_response', 200],
+      ['invalid_response', 400],
+      ['response_too_large', 200],
+      ['response_too_large', 413],
+      ['odd', 200],
+    ] as const) {
+      expect(gateCallChangedNothing(failed(code, status)), `${code} ${status}`).toBe(false);
+    }
+    expect(
+      gateCallChangedNothing(new GatekeeperTimeoutError('timed out', 'gate/connected-accounts')),
+    ).toBe(false);
+    expect(gateCallChangedNothing(new Error('boom'))).toBe(false);
+  });
+
+  it('classes the errors the client actually throws for a store', async () => {
+    const store = async (fetchImpl: typeof fetch) => {
+      const client = new HttpGatekeeperClient({ token: 't'.repeat(32), fetchImpl });
+      try {
+        await client.storeConnectedAccount(GATE, {
+          onBehalfOf: 'member',
+          credential: { token: 'synthetic' },
+        });
+      } catch (err) {
+        return gateCallChangedNothing(err);
+      }
+      throw new Error('expected the store to fail');
+    };
+    const refusedConnect = Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+    });
+    const reset = Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }),
+    });
+    expect(
+      await store(async () => {
+        throw refusedConnect;
+      }),
+    ).toBe(true);
+    expect(
+      await store(async () => {
+        throw reset;
+      }),
+    ).toBe(false);
+    expect(
+      await store(async () =>
+        jsonResponse({ ok: false, error: { code: 'invalid_params', message: 'no' } }, 400),
+      ),
+    ).toBe(true);
+    expect(
+      await store(async () =>
+        jsonResponse({ ok: false, error: { code: 'busy', message: 'later' } }, 503),
+      ),
+    ).toBe(false);
+    expect(await store(async () => new Response('not json', { status: 400 }))).toBe(false);
   });
 });
 

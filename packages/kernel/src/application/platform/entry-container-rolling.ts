@@ -1,4 +1,8 @@
 import type { PoolLike } from '../../adapters/db/pool.js';
+import {
+  isSessionAdvisoryLockTaken,
+  withSessionAdvisoryLock,
+} from '../../adapters/db/session-lock.js';
 
 /**
  * application/platform/entry-container-rolling: the per-person advisory lock that says "this
@@ -13,7 +17,8 @@ import type { PoolLike } from '../../adapters/db/pool.js';
  * So no new entry Turn reaches a container that is being stopped, and nothing waits on the stop
  * with a transaction open: sending a message no longer takes the lock at all.
  *
- * The lock stores nothing. If the connection holding it dies, Postgres drops the lock with it.
+ * The lock stores nothing. If the connection holding it dies, Postgres drops the lock with it
+ * (adapters/db/session-lock.ts).
  */
 
 /** The advisory-lock key, per person (the principal whose entry container it is). */
@@ -22,22 +27,9 @@ export function entryContainerRollingLockKey(principalId: string): string {
 }
 
 /** Whether a roll is stopping `principalId`'s entry container right now: the lock cannot be had.
- *  One autocommit statement, so the transaction-level lock it takes when free goes with it at
- *  once — this only looks, it never waits and never holds. */
-export async function isEntryContainerRolling(
-  pool: PoolLike,
-  principalId: string,
-): Promise<boolean> {
-  const client = await pool.connect();
-  try {
-    const { rows } = await client.query<{ free: boolean }>(
-      'select pg_try_advisory_xact_lock(hashtext($1::text)) as free',
-      [entryContainerRollingLockKey(principalId)],
-    );
-    return rows[0]?.free !== true;
-  } finally {
-    client.release();
-  }
+ *  It only looks, it never waits and never holds (`isSessionAdvisoryLockTaken`). */
+export function isEntryContainerRolling(pool: PoolLike, principalId: string): Promise<boolean> {
+  return isSessionAdvisoryLockTaken(pool, entryContainerRollingLockKey(principalId));
 }
 
 /**
@@ -46,53 +38,13 @@ export async function isEntryContainerRolling(
  * `fn` opens what transactions it needs on other connections.
  *
  * The lock must never go back to the pool held: every later delivery of this person's entry Turns
- * would then be deferred until the row dead-letters. So when releasing it fails, or Postgres says
- * this session did not hold it, the connection is destroyed instead of returned — the lock goes
- * with the session.
+ * would then be deferred until the row dead-letters. `withSessionAdvisoryLock` destroys the
+ * connection instead whenever the lock did not come back released (adapters/db/session-lock.ts).
  */
-export async function withEntryContainerRollingLock<T>(
+export function withEntryContainerRollingLock<T>(
   pool: PoolLike,
   principalId: string,
   fn: () => Promise<T>,
 ): Promise<T> {
-  const key = entryContainerRollingLockKey(principalId);
-  const client = await pool.connect();
-  let broken: Error | undefined;
-  try {
-    try {
-      await client.query('select pg_advisory_lock(hashtext($1::text))', [key]);
-    } catch (err) {
-      broken = asError(err);
-      throw err;
-    }
-    try {
-      return await fn();
-    } finally {
-      broken = await unlock(client, key);
-    }
-  } finally {
-    client.release(broken);
-  }
-}
-
-/** Releases `key`; what went wrong, if it did not come back released. */
-async function unlock(
-  client: Awaited<ReturnType<PoolLike['connect']>>,
-  key: string,
-): Promise<Error | undefined> {
-  try {
-    const { rows } = await client.query<{ unlocked: boolean }>(
-      'select pg_advisory_unlock(hashtext($1::text)) as unlocked',
-      [key],
-    );
-    return rows[0]?.unlocked === true
-      ? undefined
-      : new Error('application/platform: the entry-container rolling lock was not held at unlock');
-  } catch (err) {
-    return asError(err);
-  }
-}
-
-function asError(err: unknown): Error {
-  return err instanceof Error ? err : new Error(String(err));
+  return withSessionAdvisoryLock(pool, entryContainerRollingLockKey(principalId), fn);
 }

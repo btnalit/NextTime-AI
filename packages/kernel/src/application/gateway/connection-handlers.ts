@@ -9,10 +9,14 @@ import {
 import type { McpToolsListResult, OpenApiDocumentLike } from '@nexttime/gatekeeper-base';
 import type { GateCredentialMode, Operation, Role } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import type {
-  GateConnectionSecrets,
-  GateTarget,
-  GatekeeperClient,
+import { type PoolLike, withWorkspace } from '../../adapters/db/pool.js';
+import { trySessionAdvisoryLock } from '../../adapters/db/session-lock.js';
+import {
+  type GateConnectionSecrets,
+  type GateTarget,
+  type GatekeeperClient,
+  GatekeeperClientError,
+  gateCallChangedNothing,
 } from '../../adapters/gatekeeper-client/index.js';
 import {
   type OutboundTargetGuard,
@@ -27,6 +31,7 @@ import {
   ConnectionRequestNotFoundError,
   assertConnectionParamsCarryNoCredentials,
   cancelConnectionRequest,
+  checkConnectionRequestCompletable,
   connectGatekeeper,
   getConnectionRequest,
   listConnectionRequests,
@@ -40,8 +45,8 @@ import {
 } from '../../governance/gatekeepers/index.js';
 import { scrubSecretValues } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
+import { currentCorrelationId } from '../../substrate/correlation/index.js';
 import {
-  externalCallInTransaction,
   guardExternalFunction,
   guardExternalPort,
 } from '../../substrate/tx-external-call/index.js';
@@ -89,16 +94,23 @@ import { grantAuditPayload, toWireConnectionRequest, toWireGrant } from './resou
  * here is set once by the composition root (`packages/kernel/src/index.ts`), reusing the *same*
  * `GatekeeperClient` instance.
  *
- * **Credential ordering (redaction + rollback)**: `createConnectionHandler` lands the Gatekeeper
- * (every DB write: register it, import the manifest, record the self connection, transition the
- * ConnectionRequest, emit `ConnectionCreated`) *before* posting the credential to the gate: if the
- * POST then fails, the whole transaction rolls back — no Gatekeeper is left registered with no
- * working credential, and no ConnectionRequest is left `completed` with nothing behind it.
- * Reversing the order would instead risk an orphaned credential in a gate the kernel has no record
- * of, with no transactional way to undo an already-sent HTTP call. The `credentials` and
- * `connectionSecret` params never reach `audit_records` (`packages/shared/src/capabilities.ts`'s
- * `create_connection.redactedParamKeys`, applied generically by `dispatch.ts`) and this handler's
- * own returned `result` never echoes either back.
+ * **Credential ordering (legacy 1074 site 10, docs/kernel-transactions.md §1 (b))**: no transaction
+ * waits on the gate. The call's own transaction only checks (the secret read, not consumed) and
+ * commits the call's audit row; once it has, `completeConnection` holds a session lock on the
+ * secret, reads the manifest and stores the member's credential on the gate with no transaction
+ * open, and only then lands the Gatekeeper (every DB write: consume the secret, register it, import
+ * the manifest, record the self connection, complete the ConnectionRequest, emit
+ * `ConnectionCreated`) in one transaction that makes the checks that may have changed again. A gate
+ * that refuses the credential, or that it never reached, leaves nothing behind — no Gatekeeper, the
+ * card still open, the secret still usable. A landing refused after the credential was stored, or a
+ * store whose answer was lost (it may have stored it: `gateCallChangedNothing`), withdraws it from
+ * the gate (`deleteConnectedAccount`), still holding the lock, and says if it could not. A landing
+ * whose commit failed after the transaction went through is a connection made: nothing is
+ * withdrawn. Either way `connection.not_created` records the attempt; a landing records
+ * `gatekeeper.self_connected`. The credential lives only in this call's memory: the `credentials`
+ * and `connectionSecret` params never reach `audit_records` (`packages/shared/src/capabilities.ts`'s
+ * `create_connection.redactedParamKeys`, applied generically by `dispatch.ts`), and neither the
+ * result, an audit row nor a log line repeats it.
  *
  * **One Gatekeeper per address (P0b)**: an address this workspace already has a Gatekeeper at is
  * refused (409 `endpoint_already_connected`, before any network I/O and again under the landing's
@@ -154,10 +166,10 @@ import { grantAuditPayload, toWireConnectionRequest, toWireGrant } from './resou
  * redirect.
  */
 
-/** Upper bound on the `manifestSource` OpenAPI-document fetch — it runs inside the dispatch
- *  transaction (see `resolveManifestOperations`). Same order of magnitude as
- *  `HttpGatekeeperClient`'s own per-call timeout, which already bounds the other network calls in
- *  this handler. */
+/** Upper bound on the `manifestSource` OpenAPI-document fetch. It runs with no transaction open,
+ *  but while the call holds its secret's lock (`completeConnection`), so an unresponsive manifest
+ *  URL must not hold it indefinitely. Same order of magnitude as `HttpGatekeeperClient`'s own
+ *  per-call timeout, which already bounds the other network calls in this handler. */
 const MANIFEST_FETCH_TIMEOUT_MS = 15_000;
 
 export interface ConnectionHandlerDeps {
@@ -171,6 +183,10 @@ export interface ConnectionHandlerDeps {
   /** R-27: the owner-supplied-URL predicate — defaults to `createOutboundTargetGuard()` over
    *  `process.env`. Injectable for tests. */
   readonly outboundTargetGuard?: OutboundTargetGuard;
+  /** Legacy 1074 site 10: the wire code the caller gets for an error (`interfaces/http`'s
+   *  `mapCapabilityError`, which application code may not import) — what `connection.not_created`
+   *  and its log line record, never an error's message. Without it, `internal_error`. */
+  readonly refusalCodeOf?: (err: unknown) => string;
 }
 
 let deps: ConnectionHandlerDeps | undefined;
@@ -501,8 +517,10 @@ export const requestConnectionHandler: CapabilityHandler = async (
 };
 
 // -------------------------------------------------------------------------------------------
-// create_connection ("complete_connection") — manifest resolution (network) + the landing (DB) +
-// credential POST (network, last — see this file's own module doc comment).
+// create_connection ("complete_connection") — the checks (the call's transaction), then, once it
+// has committed and holding the secret's lock: manifest resolution (network), credential POST
+// (network), the landing (DB), and the withdrawal if the landing is refused (this file's module
+// doc comment, "Credential ordering").
 // -------------------------------------------------------------------------------------------
 
 interface CreateConnectionParams {
@@ -542,8 +560,8 @@ async function resolveManifestOperations(
   if (manifestSource && kind === 'http') {
     let document: OpenApiDocumentLike;
     try {
-      // Bounded: this runs inside dispatch.ts's open DB transaction (see the module doc comment on
-      // ordering), so an unresponsive manifest URL must not pin a pool connection indefinitely.
+      // Bounded: this runs while the call holds its secret's lock (see the module doc comment on
+      // ordering), so an unresponsive manifest URL must not hold it indefinitely.
       const response = await ownerFetch(manifestSource, {
         signal: AbortSignal.timeout(MANIFEST_FETCH_TIMEOUT_MS),
       });
@@ -661,6 +679,90 @@ export function connectionSecretServedAProposal(capability: string): ConnectionS
   );
 }
 
+/** Legacy 1074 site 10: the audit row of a landed self connection — whose credential slot it uses
+ *  (`accountOf`, a `connected_account` connection's only) and the card it completed. The call's
+ *  own row commits before the Gatekeeper exists, so this is the row that names it. */
+export const GATEKEEPER_SELF_CONNECTED_AUDIT_ACTION = 'gatekeeper.self_connected';
+
+/** Legacy 1074 site 10: the audit row of a `create_connection` that got past its checks and then did
+ *  not connect — at which stage, with which code, and, once the credential was (`credentialStored:
+ *  true`) or may have been (`'unknown'`: the gate's answer to the store was lost) stored on the
+ *  gate, whether it was withdrawn again (`credentialRemoved`). */
+export const CONNECTION_NOT_CREATED_AUDIT_ACTION = 'connection.not_created';
+
+/** Where a connection that did not land stopped — `connection.not_created`'s `stage`. */
+type ConnectionStage = 'secret' | 'manifest' | 'credential' | 'landing';
+
+/** What `create_connection` checked in the call's transaction and carries past its commit. The
+ *  credential is only ever here, in memory. */
+interface ConnectionAttempt {
+  readonly workspaceId: string;
+  readonly principalId: string;
+  readonly params: CreateConnectionParams;
+  readonly credentialKind: GateCredentialMode;
+  readonly salt: string;
+  /** Whose credential slot on the gate — `connected_account` only. */
+  readonly accountOf: string | undefined;
+}
+
+/** How far a connection got — read by the withdrawal and the `connection.not_created` row. */
+interface ConnectionProgress {
+  stage: ConnectionStage;
+  /** Whether the credential is on the gate: `'unknown'` when the store failed in a way that may
+   *  have stored it (`gateCallChangedNothing`) — withdrawn as a stored one is. */
+  stored: boolean | 'unknown';
+  credentialRemoved?: boolean;
+}
+
+/** What a landing returns — the call's result. */
+interface LandedConnection {
+  readonly gatekeeperId: string;
+  readonly importedOperationNames: string[];
+  readonly skippedOperationNames: string[];
+  readonly connectionRequestId: string | null;
+}
+
+/** What the owner is told, after the original refusal, when the credential stays on the gate. */
+const CREDENTIAL_LEFT_ON_GATE =
+  ' — the credential was stored on the gate and could not be withdrawn; connecting again with the same secret overwrites it, or clear it on the gate';
+/** The same, when the gate's answer to the store was lost. */
+const CREDENTIAL_MAY_BE_LEFT_ON_GATE =
+  ' — the gate may have stored the credential, and it could not be withdrawn; connecting again with the same secret overwrites it, or clear it on the gate';
+
+/** The session lock a connection holds from its first call to the gate to its landing or
+ *  withdrawal — one per secret (legacy 711: one call at a time sends a secret out; only a repeat of
+ *  this call wants it, so it is no lock another session waits on, docs/kernel-transactions.md §1). */
+function connectionSecretLockKey(workspaceId: string, salt: string): string {
+  return `create_connection:${workspaceId}:${salt}`;
+}
+
+/** The closed-set code a failure is recorded under — a gate's own `code` (already held to
+ *  `GATE_ERROR_CODE`), else the wire code the caller gets; never an error's message, which can
+ *  carry a gate's text or an address. */
+function failureCodeOf(current: ConnectionHandlerDeps, err: unknown): string {
+  if (err instanceof GatekeeperClientError) return err.code;
+  try {
+    return current.refusalCodeOf?.(err) ?? 'internal_error';
+  } catch {
+    return 'internal_error';
+  }
+}
+
+/** R-27: both owner-supplied URLs, before any fetch of either. */
+async function guardOwnerAddresses(
+  current: ConnectionHandlerDeps,
+  params: CreateConnectionParams,
+): Promise<void> {
+  const guard = outboundTargetGuard(current);
+  await guard(params.endpoint, 'endpoint');
+  if (usesManifestSource(params)) await guard(params.manifestSource, 'manifestSource');
+}
+
+/**
+ * `create_connection` — owner, human channel. Checks only, in the call's own transaction; the
+ * connection itself is made once that has committed (`completeConnection`, this file's module doc
+ * comment, "Credential ordering").
+ */
 export const createConnectionHandler: CapabilityHandler = async (
   client,
   workspaceId,
@@ -669,16 +771,11 @@ export const createConnectionHandler: CapabilityHandler = async (
 ) => {
   const params = rawParams as CreateConnectionParams;
   const current = requireDeps();
-  const { gatekeeperClient, connectionSecrets, fetchImpl } = current;
   const principalId = ctx?.principalId ?? (await currentPrincipalId(client));
   // R-40 (D-19): first — whether this workspace may self-connect this kind at all (S11 AA5a-1: or
-  // the trial workspace exception, for a platform administrator completing it now).
-  const allowance = await assertConnectorAllowsSelfConnection(
-    client,
-    workspaceId,
-    params.kind,
-    principalId,
-  );
+  // the trial workspace exception, for a platform administrator completing it now). Checked again
+  // at the landing.
+  await assertConnectorAllowsSelfConnection(client, workspaceId, params.kind, principalId);
   // Legacy 186: before the endpoint or the manifest source is checked, fetched, echoed in an error
   // or stored.
   assertConnectionParamsCarryNoCredentials('create_connection', {
@@ -687,14 +784,14 @@ export const createConnectionHandler: CapabilityHandler = async (
     manifestSource: params.manifestSource,
   });
 
-  const effectiveCredentialKind: GateCredentialMode =
+  const credentialKind: GateCredentialMode =
     params.credentialKind ?? (params.credentials !== undefined ? 'connected_account' : 'shared');
-  if (effectiveCredentialKind === 'connected_account' && params.credentials === undefined) {
+  if (credentialKind === 'connected_account' && params.credentials === undefined) {
     throw new ConnectionCredentialRequiredError();
   }
 
-  // Before the manifest resolution below: that is the first call the kernel would make *to* the
-  // endpoint (`describeOperations`), and the whole point is never to make it.
+  // Before the manifest resolution: that is the first call the kernel would make *to* the endpoint
+  // (`describeOperations`), and the whole point is never to make it.
   await assertEndpointIsNotAPlatformGate(client, params.endpoint);
   // P0b: one Gatekeeper per address — an address this workspace already connected re-syncs or
   // rotates its secret instead (the landing decides again, under its lock).
@@ -704,34 +801,176 @@ export const createConnectionHandler: CapabilityHandler = async (
   if (params.connectionSecret === undefined || params.connectionSecret.trim() === '') {
     throw new ConnectionSecretInvalidError(true);
   }
-  const salt = connectionSecrets.saltOf(workspaceId, params.connectionSecret);
+  const salt = current.connectionSecrets.saltOf(workspaceId, params.connectionSecret);
   if (salt === null) throw new ConnectionSecretInvalidError(false);
   await assertConnectionSecretUnused(client, workspaceId, salt);
   await assertConnectionSecretNeverProposed(client, workspaceId, salt);
-  // Legacy 711: and fresh — issued by mint_connection_secret, unused, within 24 hours. Consumed here,
-  // before the endpoint is first called with it; the rest of this call rolling back gives it back.
-  await consumeIssuedConnectionSecret(client, workspaceId, salt, 'create_connection');
+  // Legacy 711: and fresh — issued by mint_connection_secret, unused, within 24 hours. Only read
+  // here: the landing consumes it, so a connection that does not land leaves it usable.
+  await assertConnectionSecretIssuable(client, workspaceId, salt, 'create_connection');
 
-  // R-27: both owner-supplied URLs, before any fetch of either.
-  const guard = outboundTargetGuard(current);
-  await guard(params.endpoint, 'endpoint');
-  if (usesManifestSource(params)) await guard(params.manifestSource, 'manifestSource');
+  // The card, as it stands: whether it can still be completed, and whose it is — the credential's
+  // slot when the call names none. The landing claims it again, under its lock.
+  const card =
+    params.connectionRequestId !== undefined
+      ? await checkConnectionRequestCompletable(client, workspaceId, params.connectionRequestId)
+      : null;
 
+  // R-27: refused before the call commits; checked again next to the fetches.
+  await guardOwnerAddresses(current, params);
+
+  const attempt: ConnectionAttempt = {
+    workspaceId,
+    principalId,
+    params,
+    credentialKind,
+    salt,
+    accountOf:
+      credentialKind === 'connected_account'
+        ? (params.onBehalfOf ?? card?.requestedBy ?? principalId)
+        : undefined,
+  };
+  return {
+    result: null,
+    afterCommit: (pool) => completeConnection(pool, current, attempt),
+  };
+};
+
+/**
+ * Makes the connection `createConnectionHandler` checked, holding its secret's session lock: a
+ * second call presenting the same secret meanwhile is refused at once (409
+ * `connection_secret_in_use`), and the lock is held until the landing or the withdrawal is done.
+ * Anything that stops it is recorded (`connection.not_created`) and thrown as it was.
+ */
+async function completeConnection(
+  pool: PoolLike,
+  current: ConnectionHandlerDeps,
+  attempt: ConnectionAttempt,
+): Promise<unknown> {
+  const progress: ConnectionProgress = { stage: 'secret', stored: false };
+  try {
+    const locked = await trySessionAdvisoryLock(
+      pool,
+      connectionSecretLockKey(attempt.workspaceId, attempt.salt),
+      () => connectHoldingSecret(pool, current, attempt, progress),
+    );
+    if (!locked.held) {
+      throw new ConnectionSecretInUseError(
+        'create_connection: another connection is using this connectionSecret right now — wait for it to finish; if it does not connect, try again with the same secret',
+      );
+    }
+    return locked.value;
+  } catch (err) {
+    // After the withdrawal (still under the lock, in `connectHoldingSecret`), so the row says
+    // whether it worked; a row that cannot be written never replaces the refusal.
+    await recordConnectionNotCreated(pool, current, attempt, progress, err);
+    if (progress.credentialRemoved === false && err instanceof Error) {
+      err.message +=
+        progress.stored === 'unknown' ? CREDENTIAL_MAY_BE_LEFT_ON_GATE : CREDENTIAL_LEFT_ON_GATE;
+    }
+    throw err;
+  }
+}
+
+async function connectHoldingSecret(
+  pool: PoolLike,
+  current: ConnectionHandlerDeps,
+  attempt: ConnectionAttempt,
+  progress: ConnectionProgress,
+): Promise<unknown> {
+  const { workspaceId, principalId, params, salt } = attempt;
   const gate: GateTarget = {
     endpoint: params.endpoint,
     credential: { kind: 'connection', workspaceId, salt },
   };
-  // Legacy 1074, tier B (docs/kernel-transactions.md §3): read-only, and the one row it holds is
-  // the connection secret just consumed, which only this connection flow touches.
-  const operations = await externalCallInTransaction(
-    'B',
-    "the manifest read (15 s: the owner's OpenAPI document, MCP tools/list or the gate's describe_operations); the transaction holds only the connection secret it consumed",
-    () => resolveManifestOperations(params, gate, gatekeeperClient, fetchImpl ?? fetch),
-  );
+  const scope = { workspaceId, principalId };
+  try {
+    // Legacy 711: still unused and fresh now that this call alone holds the secret — a rotation or
+    // a proposal may have bound it since the call's transaction read it.
+    await withWorkspace(pool, scope, (client) =>
+      assertConnectionSecretIssuable(client, workspaceId, salt, 'create_connection'),
+    );
 
-  // P0b: the one landing path — registers the Gatekeeper, imports the manifest as drafts (I17),
-  // records the self connection (the origin row the platform's cut-off reads), resolves the card
-  // and emits `ConnectionCreated`.
+    progress.stage = 'manifest';
+    await guardOwnerAddresses(current, params);
+    const operations = await resolveManifestOperations(
+      params,
+      gate,
+      current.gatekeeperClient,
+      current.fetchImpl ?? fetch,
+    );
+
+    if (attempt.accountOf !== undefined) {
+      progress.stage = 'credential';
+      try {
+        await current.gatekeeperClient.storeConnectedAccount(gate, {
+          onBehalfOf: attempt.accountOf,
+          credential: params.credentials as Record<string, unknown>,
+        });
+      } catch (err) {
+        // A refusal, or a store that never reached the gate, leaves nothing: nothing has landed and
+        // the secret is still usable. Any other failure (a timeout, a connection lost once the
+        // request may have been written, an answer the client could not read) may have stored it,
+        // so it is withdrawn as a stored one is — a gate's delete of an empty slot changes nothing.
+        if (!gateCallChangedNothing(err)) progress.stored = 'unknown';
+        throw err;
+      }
+      progress.stored = true;
+    }
+
+    progress.stage = 'landing';
+    const landing: { result?: LandedConnection } = {};
+    try {
+      return await withWorkspace(pool, scope, async (client) => {
+        landing.result = await landSelfConnection(client, attempt, operations);
+        return landing.result;
+      });
+    } catch (err) {
+      // The landing ran to its end and then failed — at `COMMIT`, which may have gone through all
+      // the same (a connection lost at that moment). If its Gatekeeper is there, the connection
+      // was made: it keeps its credential, and nothing is recorded as not created.
+      if (
+        landing.result !== undefined &&
+        (await landedAfterAll(pool, attempt, landing.result.gatekeeperId))
+      ) {
+        return landing.result;
+      }
+      throw err;
+    }
+  } catch (err) {
+    if (progress.stored !== false) {
+      // Withdrawn before the lock goes, so a retry with this secret cannot store first and then
+      // lose its credential to this withdrawal. The gate keeps one credential per person
+      // (`onBehalfOf`), so this removes the slot, whoever filled it — safe because a self-connected
+      // gate accepts one secret: another connection landing at this address in the meantime used
+      // this same salt, and this lock keeps every such connection out.
+      progress.credentialRemoved = await withdrawCredential(current, gate, attempt, progress, err);
+    }
+    throw err;
+  }
+}
+
+/** The landing, in one transaction: what may have changed since the call's checks is checked
+ *  again, the secret is consumed (legacy 711: of two connections presenting it, one gets past
+ *  this), and the Gatekeeper lands (P0b — registers it, imports the manifest as drafts (I17),
+ *  records the self connection, completes the card, emits `ConnectionCreated`). */
+async function landSelfConnection(
+  client: PoolClient,
+  attempt: ConnectionAttempt,
+  operations: readonly Operation[],
+): Promise<LandedConnection> {
+  const { workspaceId, principalId, params, salt } = attempt;
+  const allowance = await assertConnectorAllowsSelfConnection(
+    client,
+    workspaceId,
+    params.kind,
+    principalId,
+  );
+  await assertEndpointIsNotAPlatformGate(client, params.endpoint);
+  await assertConnectionSecretUnused(client, workspaceId, salt);
+  await assertConnectionSecretNeverProposed(client, workspaceId, salt);
+  await consumeIssuedConnectionSecret(client, workspaceId, salt, 'create_connection');
+
   const completion = await landGatekeeper(
     client,
     workspaceId,
@@ -748,10 +987,6 @@ export const createConnectionHandler: CapabilityHandler = async (
         : {}),
     },
   );
-
-  // Credential POST — deliberately last (this file's module doc comment): a failure here throws out
-  // of this handler, and dispatch.ts's withWorkspace transaction rolls back every DB write the
-  // landing just made.
   if (allowance.trialException) {
     await auditTrialSelfConnect(client, workspaceId, principalId, {
       capability: 'create_connection',
@@ -761,34 +996,127 @@ export const createConnectionHandler: CapabilityHandler = async (
       resourceId: completion.gatekeeperId,
     });
   }
-
-  if (effectiveCredentialKind === 'connected_account') {
-    const onBehalfOf =
-      params.onBehalfOf ?? completion.connectionRequest?.requestedBy ?? principalId;
-    // Legacy 1074, tier A (docs/kernel-transactions.md §3): a write on the gate while the landing's
-    // rows are held, so that a refused credential rolls the connection back.
-    await externalCallInTransaction(
-      'A',
-      "the gate's credential POST (15 s) while the landing's new Gatekeeper and connection rows are held, so a refusal rolls them back",
-      () =>
-        gatekeeperClient.storeConnectedAccount(gate, {
-          onBehalfOf,
-          credential: params.credentials as Record<string, unknown>,
-        }),
-    );
-  }
-
-  return {
-    result: {
-      gatekeeperId: completion.gatekeeperId,
-      importedOperationNames: [...completion.importedOperationNames],
-      skippedOperationNames: [...completion.skippedOperationNames],
-      connectionRequestId: completion.connectionRequest?.id ?? null,
-    },
+  const connectionRequestId = completion.connectionRequest?.id ?? null;
+  await writeAudit(client, {
+    workspaceId,
+    actorPrincipalId: principalId,
+    action: GATEKEEPER_SELF_CONNECTED_AUDIT_ACTION,
     resourceType: 'gatekeeper',
     resourceId: completion.gatekeeperId,
+    payload: {
+      connector: params.kind,
+      credentialKind: attempt.credentialKind,
+      ...(attempt.accountOf !== undefined ? { accountOf: attempt.accountOf } : {}),
+      connectionRequestId,
+    },
+  });
+
+  return {
+    gatekeeperId: completion.gatekeeperId,
+    importedOperationNames: [...completion.importedOperationNames],
+    skippedOperationNames: [...completion.skippedOperationNames],
+    connectionRequestId,
   };
-};
+}
+
+/** Whether the Gatekeeper a landing created is there after all, read on another connection: the
+ *  secret's salt names the one Gatekeeper that holds it (legacy 711). A read that fails cannot
+ *  tell, and the connection is taken as not made. */
+async function landedAfterAll(
+  pool: PoolLike,
+  attempt: ConnectionAttempt,
+  gatekeeperId: string,
+): Promise<boolean> {
+  const { workspaceId, principalId, salt } = attempt;
+  try {
+    const holder = await withWorkspace(pool, { workspaceId, principalId }, (client) =>
+      findGatekeeperIdByConnectionSecretSalt(client, workspaceId, salt),
+    );
+    return holder === gatekeeperId;
+  } catch {
+    return false;
+  }
+}
+
+/** Takes the credential just stored back off the gate; whether that worked. Best effort: a failure
+ *  is logged — the workspace, the stage, the closed-set codes; never the error, the address or the
+ *  gate's words (a gate can echo a credential back) — and the caller says so. */
+async function withdrawCredential(
+  current: ConnectionHandlerDeps,
+  gate: GateTarget,
+  attempt: ConnectionAttempt,
+  progress: ConnectionProgress,
+  cause: unknown,
+): Promise<boolean> {
+  try {
+    await current.gatekeeperClient.deleteConnectedAccount(gate, attempt.accountOf as string);
+    return true;
+  } catch (err) {
+    const correlationId = currentCorrelationId();
+    console.warn(
+      JSON.stringify({
+        event: 'create_connection.credential_not_withdrawn',
+        workspaceId: attempt.workspaceId,
+        ...(correlationId !== undefined ? { correlationId } : {}),
+        stage: progress.stage,
+        code: failureCodeOf(current, cause),
+        withdrawCode: failureCodeOf(current, err),
+      }),
+    );
+    return false;
+  }
+}
+
+/** `connection.not_created`, in its own transaction. Its resource is the card, when there is one;
+ *  the call's own row carries the redacted params. A row that cannot be written is logged, never
+ *  thrown. */
+async function recordConnectionNotCreated(
+  pool: PoolLike,
+  current: ConnectionHandlerDeps,
+  attempt: ConnectionAttempt,
+  progress: ConnectionProgress,
+  err: unknown,
+): Promise<void> {
+  const { workspaceId, principalId, params } = attempt;
+  const code = failureCodeOf(current, err);
+  try {
+    await withWorkspace(pool, { workspaceId, principalId }, (client) =>
+      writeAudit(client, {
+        workspaceId,
+        actorPrincipalId: principalId,
+        action: CONNECTION_NOT_CREATED_AUDIT_ACTION,
+        ...(params.connectionRequestId !== undefined
+          ? { resourceType: 'connection_request', resourceId: params.connectionRequestId }
+          : {}),
+        payload: {
+          connector: params.kind,
+          credentialKind: attempt.credentialKind,
+          stage: progress.stage,
+          code,
+          ...(attempt.accountOf !== undefined ? { accountOf: attempt.accountOf } : {}),
+          ...(progress.stored !== false
+            ? {
+                credentialStored: progress.stored,
+                credentialRemoved: progress.credentialRemoved === true,
+              }
+            : {}),
+        },
+      }),
+    );
+  } catch (auditErr) {
+    const correlationId = currentCorrelationId();
+    console.warn(
+      JSON.stringify({
+        event: 'create_connection.not_created_unrecorded',
+        workspaceId,
+        ...(correlationId !== undefined ? { correlationId } : {}),
+        stage: progress.stage,
+        code,
+        auditCode: failureCodeOf(current, auditErr),
+      }),
+    );
+  }
+}
 
 // -------------------------------------------------------------------------------------------
 // mint_connection_secret / rotate_connection_secret (R-01, D-01) — the only two places a

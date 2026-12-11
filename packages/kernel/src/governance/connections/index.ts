@@ -20,6 +20,7 @@ export {
   getConnectionRequest,
   listConnectionRequests,
   claimConnectionRequest,
+  checkConnectionRequestCompletable,
   markConnectionRequestCompleted,
   cancelConnectionRequest,
   requestGateInstanceEnable,

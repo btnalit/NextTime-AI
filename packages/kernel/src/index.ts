@@ -125,6 +125,7 @@ import type { HandleKeyPair } from './governance/capability/index.js';
 import { loadHandleKeyPair } from './governance/capability/index.js';
 import { SYSTEM_ACTOR_PLACEHOLDER } from './governance/gatekeepers/index.js';
 import { AccessLogController, accessLogOptions } from './interfaces/http/access-log.js';
+import { mapCapabilityError } from './interfaces/http/capability-route.js';
 import type { CapabilityRouteDeps } from './interfaces/http/index.js';
 import {
   type ExplorerRouteDeps,
@@ -272,6 +273,8 @@ export function createServer(
   setConnectionHandlerDeps({
     gatekeeperClient,
     connectionSecrets: createGateConnectionSecrets(loadGateToken(process.env)),
+    // Legacy 1074 site 10: what a connection that did not land is recorded under — the caller's code.
+    refusalCodeOf: (err) => mapCapabilityError(err).code,
   });
 
   app.get('/api/health', async (_request, reply) => {
