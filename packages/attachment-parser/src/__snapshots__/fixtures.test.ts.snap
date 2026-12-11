@@ -1,0 +1,108 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`files made with an office suite (design §6.5; test/fixtures/README.md) > encrypted.pdf reads as its snapshot 1`] = `
+{
+  "outcome": "encrypted",
+  "protocol": 1,
+  "reason": null,
+  "units": [],
+}
+`;
+
+exports[`files made with an office suite (design §6.5; test/fixtures/README.md) > owner-password.pdf reads as its snapshot 1`] = `
+{
+  "outcome": "parsed",
+  "protocol": 1,
+  "reason": null,
+  "units": [
+    {
+      "kind": "page",
+      "number": 1,
+      "text": "Protected sample, page one.",
+    },
+  ],
+}
+`;
+
+exports[`files made with an office suite (design §6.5; test/fixtures/README.md) > sample.docx reads as its snapshot 1`] = `
+{
+  "outcome": "parsed",
+  "protocol": 1,
+  "reason": null,
+  "units": [
+    {
+      "kind": "body",
+      "text": "附件解析样例：第一段，中文与 English mixed.
+第二段第一行
+第二段第二行
+修订：新增的文字，保留的文字。
+带批注的句子。
+可见文字，脚注在此。
+名称	数量	备注
+合并的两格		多行 单元格
+苹果	3
+第二页的段落。
+页码 2 结束。
+	脚注正文",
+    },
+  ],
+}
+`;
+
+exports[`files made with an office suite (design §6.5; test/fixtures/README.md) > sample.pdf reads as its snapshot 1`] = `
+{
+  "outcome": "parsed",
+  "protocol": 1,
+  "reason": null,
+  "units": [
+    {
+      "kind": "page",
+      "number": 1,
+      "text": "附件解析样例：第一段，中文与 English mixed.
+第二段第一行
+第二段第二行
+修订：新增的文字，删掉的文字保留的文字。
+带批注的句子。
+可见文字，脚注在此1。
+名称 数量 备注
+合并的两格 多行
+单元格
+苹果 3
+1 脚注正文",
+    },
+    {
+      "kind": "page",
+      "number": 2,
+      "text": "第二页的段落。
+页码 2 结束。",
+    },
+  ],
+}
+`;
+
+exports[`files made with an office suite (design §6.5; test/fixtures/README.md) > sample.xlsx reads as its snapshot 1`] = `
+{
+  "outcome": "parsed",
+  "protocol": 1,
+  "reason": null,
+  "units": [
+    {
+      "kind": "sheet",
+      "name": "数据",
+      "ordinal": 1,
+      "text": "名称	日期	数量	两倍
+苹果	2024-03-05	3	6
+多行 单元格	1999-12-31T13:45:00	-1.5	-3
+合并的两格		TRUE	1.5
+
+空行之后	08:30:00",
+    },
+    {
+      "kind": "sheet",
+      "name": "Second",
+      "ordinal": 2,
+      "text": "第二张表	tab inside",
+    },
+  ],
+}
+`;

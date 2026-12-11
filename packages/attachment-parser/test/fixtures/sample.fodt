@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+ <office:meta><dc:title>Sample</dc:title></office:meta>
+ <office:font-face-decls>
+  <style:font-face style:name="WenQuanYi Zen Hei" svg:font-family="'WenQuanYi Zen Hei'" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"/>
+ </office:font-face-decls>
+ <office:styles>
+  <style:default-style style:family="paragraph"><style:text-properties style:font-name="WenQuanYi Zen Hei" style:font-name-asian="WenQuanYi Zen Hei" fo:font-size="11pt"/></style:default-style>
+ </office:styles>
+ <office:automatic-styles>
+  <style:style style:name="Break" style:family="paragraph"><style:paragraph-properties fo:break-before="page"/></style:style>
+  <style:style style:name="Hidden" style:family="text"><style:text-properties text:display="none"/></style:style>
+ </office:automatic-styles>
+ <office:body>
+  <office:text>
+   <text:tracked-changes>
+    <text:changed-region text:id="ct1"><text:insertion><office:change-info><dc:creator>tester</dc:creator><dc:date>2026-12-11T00:00:00</dc:date></office:change-info></text:insertion></text:changed-region>
+    <text:changed-region text:id="ct2"><text:deletion><office:change-info><dc:creator>tester</dc:creator><dc:date>2026-12-11T00:00:00</dc:date></office:change-info><text:p>删掉的文字</text:p></text:deletion></text:changed-region>
+   </text:tracked-changes>
+   <text:p>附件解析样例：第一段，中文与 English mixed.</text:p>
+   <text:p>第二段第一行<text:line-break/>第二段第二行</text:p>
+   <text:p>修订：<text:change-start text:change-id="ct1"/>新增的文字<text:change-end text:change-id="ct1"/>，<text:change text:change-id="ct2"/>保留的文字。</text:p>
+   <text:p>带批注的句子<office:annotation><dc:creator>tester</dc:creator><dc:date>2026-12-11T00:00:00</dc:date><text:p>批注内容不读</text:p></office:annotation>。</text:p>
+   <text:p>可见<text:span text:style-name="Hidden">隐藏文字</text:span>文字，脚注在此<text:note text:id="n1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>脚注正文</text:p></text:note-body></text:note>。</text:p>
+   <table:table table:name="表一">
+    <table:table-column table:number-columns-repeated="3"/>
+    <table:table-row>
+     <table:table-cell office:value-type="string"><text:p>名称</text:p></table:table-cell>
+     <table:table-cell office:value-type="string"><text:p>数量</text:p></table:table-cell>
+     <table:table-cell office:value-type="string"><text:p>备注</text:p></table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string" table:number-columns-spanned="2"><text:p>合并的两格</text:p></table:table-cell>
+     <table:covered-table-cell/>
+     <table:table-cell office:value-type="string"><text:p>多行</text:p><text:p>单元格</text:p></table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string"><text:p>苹果</text:p></table:table-cell>
+     <table:table-cell office:value-type="string"><text:p>3</text:p></table:table-cell>
+     <table:table-cell office:value-type="string"><text:p/></table:table-cell>
+    </table:table-row>
+   </table:table>
+   <text:p text:style-name="Break">第二页的段落。</text:p>
+   <text:p>页码 <text:page-number text:select-page="current">2</text:page-number> 结束。</text:p>
+  </office:text>
+ </office:body>
+</office:document>

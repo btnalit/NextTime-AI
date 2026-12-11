@@ -23,6 +23,13 @@ allowBuilds:
   esbuild: true
   protobufjs: false
   ssh2: false
+# pdfjs-dist (attachment-parser, C-005 AT4) lists @napi-rs/canvas as optional: a native addon it
+# only uses to render pages to images. The parser reads text layers alone, under Node's permission
+# model, which refuses native addons; without it pdf.js still extracts text (two warnings on
+# stderr, which the parser discards). Never installed, so no `.node` file reaches the parser's
+# image (docs/attachment-parser-design-2026-12-11.md §5).
+ignoredOptionalDependencies:
+  - '@napi-rs/canvas'
 # Security floors for transitive dependencies (v0.50.0 pre-release audit, 2026-10-30). Each key
 # only matches the vulnerable range, so the override stops applying once the upstream range moves
 # past it and can then be deleted. undici 8 is pinned exactly by @earendil-works/pi-coding-agent

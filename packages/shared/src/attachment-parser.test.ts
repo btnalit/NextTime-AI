@@ -251,6 +251,7 @@ describe('the parser limits (§6.3)', () => {
       xmlDepth: 256,
       pdfPages: 2_000,
       sheets: 200,
+      sheetNameChars: 255,
       textChars: 10_000_000,
       lines: 2_000_000,
       responseBytes: 64 * MIB,

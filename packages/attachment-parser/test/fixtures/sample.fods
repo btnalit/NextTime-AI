@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet">
+ <office:automatic-styles>
+  <number:date-style style:name="IsoDate"><number:year number:style="long"/><number:text>-</number:text><number:month number:style="long"/><number:text>-</number:text><number:day number:style="long"/></number:date-style>
+  <number:date-style style:name="IsoDateTime"><number:year number:style="long"/><number:text>-</number:text><number:month number:style="long"/><number:text>-</number:text><number:day number:style="long"/><number:text> </number:text><number:hours number:style="long"/><number:text>:</number:text><number:minutes number:style="long"/></number:date-style>
+  <number:time-style style:name="Clock"><number:hours number:style="long"/><number:text>:</number:text><number:minutes number:style="long"/><number:text>:</number:text><number:seconds number:style="long"/></number:time-style>
+  <style:style style:name="ce1" style:family="table-cell" style:data-style-name="IsoDate"/>
+  <style:style style:name="ce2" style:family="table-cell" style:data-style-name="IsoDateTime"/>
+  <style:style style:name="ce3" style:family="table-cell" style:data-style-name="Clock"/>
+  <style:style style:name="ta1" style:family="table"><style:table-properties table:display="true"/></style:style>
+  <style:style style:name="ta2" style:family="table"><style:table-properties table:display="false"/></style:style>
+ </office:automatic-styles>
+ <office:body>
+  <office:spreadsheet>
+   <table:table table:name="数据" table:style-name="ta1">
+    <table:table-column table:number-columns-repeated="4"/>
+    <table:table-row>
+     <table:table-cell office:value-type="string"><text:p>名称</text:p></table:table-cell>
+     <table:table-cell office:value-type="string"><text:p>日期</text:p></table:table-cell>
+     <table:table-cell office:value-type="string"><text:p>数量</text:p></table:table-cell>
+     <table:table-cell office:value-type="string"><text:p>两倍</text:p></table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string"><text:p>苹果</text:p></table:table-cell>
+     <table:table-cell table:style-name="ce1" office:value-type="date" office:date-value="2024-03-05"><text:p>2024-03-05</text:p></table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3"><text:p>3</text:p></table:table-cell>
+     <table:table-cell table:formula="of:=[.C2]*2" office:value-type="float" office:value="6"><text:p>6</text:p></table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string"><text:p>多行</text:p><text:p>单元格</text:p></table:table-cell>
+     <table:table-cell table:style-name="ce2" office:value-type="date" office:date-value="1999-12-31T13:45:00"><text:p>1999-12-31 13:45</text:p></table:table-cell>
+     <table:table-cell office:value-type="float" office:value="-1.5"><text:p>-1.5</text:p></table:table-cell>
+     <table:table-cell table:formula="of:=[.C3]*2" office:value-type="float" office:value="-3"><text:p>-3</text:p></table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string" table:number-columns-spanned="2"><text:p>合并的两格</text:p></table:table-cell>
+     <table:covered-table-cell/>
+     <table:table-cell office:value-type="boolean" office:boolean-value="true"><text:p>TRUE</text:p></table:table-cell>
+     <table:table-cell table:formula="of:=SUM([.C2:.C3])" office:value-type="float" office:value="1.5"><text:p>1.5</text:p></table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell table:number-columns-repeated="4"/>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string"><text:p>空行之后</text:p></table:table-cell>
+     <table:table-cell table:style-name="ce3" office:value-type="time" office:time-value="PT08H30M00S"><text:p>08:30:00</text:p></table:table-cell>
+    </table:table-row>
+   </table:table>
+   <table:table table:name="隐藏" table:style-name="ta2">
+    <table:table-row><table:table-cell office:value-type="string"><text:p>不应读到</text:p></table:table-cell></table:table-row>
+   </table:table>
+   <table:table table:name="Second" table:style-name="ta1">
+    <table:table-row><table:table-cell office:value-type="string"><text:p>第二张表</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>tab	inside</text:p></table:table-cell></table:table-row>
+   </table:table>
+  </office:spreadsheet>
+ </office:body>
+</office:document>
