@@ -17,8 +17,9 @@ import { REFUSED_USAGE_STATUS } from './service.js';
  */
 
 /** What one read splits a workspace's days by: the person each call was made for (its Handle's
- *  `on_behalf_of`, which governance 0001 keeps from changing), provider and model, or nothing. */
-export type DailyUsageSplit = 'member' | 'model' | null;
+ *  `on_behalf_of`, which governance 0001 keeps from changing), provider and model, the scheduled
+ *  task whose run started the goal the call worked for (C-006 TR4c), or nothing. */
+export type DailyUsageSplit = 'member' | 'model' | 'trigger' | null;
 
 /** One day's figures, costs in millionths of a dollar. */
 export interface DailyUsageCounts {
@@ -31,7 +32,8 @@ export interface DailyUsageCounts {
 }
 
 /** One `(day, group)` cell as `readDailyUsageRows` reads it. The identity columns are those of
- *  the split it was read with (`null` otherwise). */
+ *  the split it was read with (`null` otherwise); split by `trigger`, `triggerId` is `null` for the
+ *  calls no scheduled task's run made. */
 export interface DailyUsageRow extends DailyUsageCounts {
   readonly day: string;
   readonly principalId: string | null;
@@ -39,6 +41,7 @@ export interface DailyUsageRow extends DailyUsageCounts {
   readonly principalName: string | null;
   readonly provider: string | null;
   readonly model: string | null;
+  readonly triggerId: string | null;
 }
 
 interface DailyUsageSqlRow {
@@ -48,6 +51,7 @@ interface DailyUsageSqlRow {
   principal_name: string | null;
   provider: string | null;
   model: string | null;
+  trigger_id: string | null;
   calls: string;
   refused_calls: string;
   input_tokens: string;
@@ -72,20 +76,50 @@ export async function readDailyUsageWindow(
   return { from: row.from_day, to: row.to_day };
 }
 
-const SPLIT_COLUMNS: Record<'member' | 'model' | 'none', { select: string; group: string }> = {
+const SPLIT_COLUMNS: Record<
+  'member' | 'model' | 'trigger' | 'none',
+  { select: string; joins: string; group: string }
+> = {
   member: {
     select: `h.on_behalf_of::text as principal_id, p.kind as principal_kind,
-             p.display_name as principal_name, null::text as provider, null::text as model`,
+             p.display_name as principal_name, null::text as provider, null::text as model,
+             null::text as trigger_id`,
+    // Every `llm_usage` row names a Handle (a foreign key), so the join loses none; the Handle
+    // names its Principal (another).
+    joins: `join capability_handles h on h.workspace_id = u.workspace_id and h.jti = u.jti
+            join principals p on p.workspace_id = h.workspace_id and p.id = h.on_behalf_of`,
     group: ', h.on_behalf_of, p.kind, p.display_name',
   },
   model: {
     select: `null::text as principal_id, null::text as principal_kind, null::text as principal_name,
-             u.provider, u.model`,
+             u.provider, u.model, null::text as trigger_id`,
+    joins: '',
     group: ', u.provider, u.model',
+  },
+  // C-006 TR4c: a call is a scheduled task's when the session it was metered under is a WorkerRun's
+  // (the Handle a Worker holds is issued for its run's session) whose Task works for a goal that
+  // Trigger's run started — any Task of the goal: its step attempts, the child Tasks they invoked,
+  // the planner's and the reviewers' (all carry `goal_run_id`, task/0007). The WorkerRun is found
+  // as `recordWorkerRunUsage` finds it for the Task's token count, by session; `limit 1` keeps one
+  // call one row even if two runs ever shared a session. Every other call — a conversation, a goal
+  // a person started, a Worker outside any goal — has no Trigger.
+  trigger: {
+    select: `null::text as principal_id, null::text as principal_kind, null::text as principal_name,
+             null::text as provider, null::text as model, src.trigger_id::text as trigger_id`,
+    joins: `left join lateral (
+              select g.trigger_id
+                from worker_runs w
+                join tasks t on t.workspace_id = w.workspace_id and t.id = w.task_id
+                join goal_runs g on g.workspace_id = t.workspace_id and g.id = t.goal_run_id
+               where w.workspace_id = u.workspace_id and w.session_id = u.session_id
+               limit 1
+            ) src on true`,
+    group: ', src.trigger_id',
   },
   none: {
     select: `null::text as principal_id, null::text as principal_kind, null::text as principal_name,
-             null::text as provider, null::text as model`,
+             null::text as provider, null::text as model, null::text as trigger_id`,
+    joins: '',
     group: '',
   },
 };
@@ -104,13 +138,6 @@ export async function readDailyUsageRows(
   split: DailyUsageSplit,
 ): Promise<DailyUsageRow[]> {
   const columns = SPLIT_COLUMNS[split ?? 'none'];
-  // Every `llm_usage` row names a Handle (a foreign key), so the join loses none; the Handle names
-  // its Principal (another).
-  const joins =
-    split === 'member'
-      ? `join capability_handles h on h.workspace_id = u.workspace_id and h.jti = u.jti
-         join principals p on p.workspace_id = h.workspace_id and p.id = h.on_behalf_of`
-      : '';
   const result = await client.query<DailyUsageSqlRow>(
     `select to_char((u.started_at at time zone 'utc')::date, 'YYYY-MM-DD') as day,
             ${columns.select},
@@ -121,7 +148,7 @@ export async function readDailyUsageRows(
             coalesce(sum(round(u.cost_usd * 1000000)), 0)::bigint::text as cost_micro_usd,
             count(*) filter (where u.status <> $4 and u.cost_usd is null)::text as unpriced_calls
        from llm_usage u
-       ${joins}
+       ${columns.joins}
       where u.workspace_id = $1
         and u.started_at >= ($2::date)::timestamp at time zone 'utc'
         and u.started_at < ($3::date + 1)::timestamp at time zone 'utc'
@@ -135,6 +162,7 @@ export async function readDailyUsageRows(
     principalName: row.principal_name,
     provider: row.provider,
     model: row.model,
+    triggerId: row.trigger_id,
     calls: Number(row.calls),
     refusedCalls: Number(row.refused_calls),
     inputTokens: Number(row.input_tokens),
@@ -217,11 +245,16 @@ export interface AssembledDailyUsage<G> {
  * when the cells carry groups, the groups that cost most over the window — then made the most
  * calls, then by key, so the order never depends on how the rows came back — at most
  * `maxGroups`, the rest added up as one. A day's group entries add up to the day's totals.
+ *
+ * `alwaysNamed` (C-006 TR4c: the calls no scheduled task made) is a key never added up into the
+ * rest: when it has calls it takes one of the `maxGroups` slots whatever its rank, and sits in its
+ * place by rank among the named.
  */
 export function assembleDailyUsage<G>(
   window: { readonly from: string; readonly to: string },
   cells: readonly DailyUsageCell<G>[],
   maxGroups: number = LLM_USAGE_DAILY_MAX_GROUPS,
+  alwaysNamed?: string,
 ): AssembledDailyUsage<G> {
   const windowTotals = new Map<string, { group: G; totals: DailyUsageCounts }>();
   for (const cell of cells) {
@@ -238,8 +271,18 @@ export function assembleDailyUsage<G>(
       b.totals.calls - a.totals.calls ||
       (keyA < keyB ? -1 : keyA > keyB ? 1 : 0),
   );
-  const named = ranked.slice(0, maxGroups);
-  const rest = ranked.slice(maxGroups);
+  const kept = alwaysNamed !== undefined && windowTotals.has(alwaysNamed) ? alwaysNamed : undefined;
+  const room = kept === undefined ? maxGroups : maxGroups - 1;
+  const named: typeof ranked = [];
+  const rest: typeof ranked = [];
+  let taken = 0;
+  for (const entry of ranked) {
+    if (entry[0] === kept) named.push(entry);
+    else if (taken < room) {
+      named.push(entry);
+      taken += 1;
+    } else rest.push(entry);
+  }
   const indexOf = new Map<string, number>(named.map(([key], index) => [key, index]));
   const othersIndex = rest.length > 0 ? named.length : undefined;
 

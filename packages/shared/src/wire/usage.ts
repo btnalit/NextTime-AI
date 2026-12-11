@@ -72,6 +72,21 @@ export const LlmUsageModelGroupWireSchema = LlmUsageFiguresWireSchema.extend({
   model: z.string(),
 }).strict();
 
+/** C-006 TR4c: calls made for a goal a scheduled task's run started — any of its Tasks, the
+ *  planner's and the reviewers' included — the Trigger named as it reads now. */
+export const LlmUsageTriggerGroupWireSchema = LlmUsageFiguresWireSchema.extend({
+  kind: z.literal('trigger'),
+  triggerId: z.string(),
+  name: z.string(),
+}).strict();
+
+/** C-006 TR4c: every call no scheduled task's run made — a conversation, a goal a person started,
+ *  an evaluation. Named whatever its rank, never added into `others`, so the split always says
+ *  what the scheduled tasks did not spend. */
+export const LlmUsageNoTriggerGroupWireSchema = LlmUsageFiguresWireSchema.extend({
+  kind: z.literal('no_trigger'),
+}).strict();
+
 /** Calls in one workspace (platform reads only). */
 export const LlmUsageWorkspaceGroupWireSchema = LlmUsageFiguresWireSchema.extend({
   kind: z.literal('workspace'),
@@ -98,7 +113,8 @@ const dailyBase = {
 /**
  * `get_llm_usage_daily`: one workspace. `groups` is empty unless `groupBy` was given; then it is
  * every group over the window, by `costUsd` and then `calls`, most first — at most
- * `LLM_USAGE_DAILY_MAX_GROUPS` of them and an `others` group last.
+ * `LLM_USAGE_DAILY_MAX_GROUPS` of them and an `others` group last. Split by `trigger`, the
+ * `no_trigger` group is always one of them, in its place by cost.
  */
 export const WorkspaceLlmUsageDailyWireSchema = z
   .object({
@@ -108,6 +124,8 @@ export const WorkspaceLlmUsageDailyWireSchema = z
       z.discriminatedUnion('kind', [
         LlmUsageMemberGroupWireSchema,
         LlmUsageModelGroupWireSchema,
+        LlmUsageTriggerGroupWireSchema,
+        LlmUsageNoTriggerGroupWireSchema,
         LlmUsageOthersGroupWireSchema,
       ]),
     ),

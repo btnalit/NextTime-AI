@@ -16,6 +16,7 @@ import {
   readDailyUsageWindow,
   toFigures,
 } from '../../governance/llm-usage/index.js';
+import { readTriggerRefs } from '../goal/index.js';
 import type { CapabilityHandler } from './capability-handler.js';
 import { isInternalPrincipalDisplayName } from './members-handlers.js';
 
@@ -25,7 +26,8 @@ import { isInternalPrincipalDisplayName } from './members-handlers.js';
  * differ in whose cells and what a group is.
  *
  * - `get_llm_usage_daily`: the caller's workspace (owner only — the registry's `minRole`), split by
- *   the person each call was made for or by model.
+ *   the person each call was made for, by model, or (C-006 TR4c) by the scheduled task whose run
+ *   started the goal it worked for, every other call in one `no_trigger` group.
  * - `platform_llm_usage_daily`: every workspace, each read under its own RLS context (as
  *   `platform_status`'s `llmUsage30d`), split by workspace or by model.
  */
@@ -43,6 +45,15 @@ interface MemberGroup {
   readonly name: string | null;
   readonly internal: boolean;
 }
+interface TriggerGroup {
+  readonly kind: 'trigger';
+  readonly triggerId: string;
+  readonly name: string;
+}
+interface NoTriggerGroup {
+  readonly kind: 'no_trigger';
+}
+type WorkspaceSplitGroup = MemberGroup | ModelGroup | TriggerGroup | NoTriggerGroup;
 interface WorkspaceGroup {
   readonly kind: 'workspace';
   readonly workspaceId: string;
@@ -64,11 +75,29 @@ function modelCell(row: DailyUsageRow): DailyUsageCell<ModelGroup> {
   };
 }
 
+/** The key of the `no_trigger` group: never a Trigger's (a uuid). */
+const NO_TRIGGER_KEY = 'no_trigger';
+
 function workspaceCell(
   row: DailyUsageRow,
   groupBy: WorkspaceLlmUsageGroupBy | null,
-): DailyUsageCell<MemberGroup | ModelGroup> {
+  triggerNames: ReadonlyMap<string, { readonly name: string }>,
+): DailyUsageCell<WorkspaceSplitGroup> {
   if (groupBy === 'model') return modelCell(row);
+  if (groupBy === 'trigger')
+    return row.triggerId === null
+      ? { day: row.day, key: NO_TRIGGER_KEY, group: { kind: 'no_trigger' }, counts: row }
+      : {
+          day: row.day,
+          key: row.triggerId,
+          group: {
+            kind: 'trigger',
+            triggerId: row.triggerId,
+            // Every Trigger that started a run has a revision in force (goal/0021), so a name.
+            name: triggerNames.get(row.triggerId)?.name ?? '',
+          },
+          counts: row,
+        };
   if (groupBy === 'member' && row.principalId !== null) {
     const principalKind = row.principalKind as PrincipalKind;
     return {
@@ -114,9 +143,19 @@ export const getLlmUsageDailyHandler: CapabilityHandler = async (client, workspa
   const split = groupBy ?? null;
   const window = await readDailyUsageWindow(client, days ?? LLM_USAGE_DAILY_DEFAULT_DAYS);
   const rows = await readDailyUsageRows(client, workspaceId, window, split);
+  const triggerNames =
+    split === 'trigger'
+      ? await readTriggerRefs(
+          client,
+          workspaceId,
+          rows.flatMap((row) => (row.triggerId === null ? [] : [row.triggerId])),
+        )
+      : new Map<string, { readonly name: string }>();
   const assembled = assembleDailyUsage(
     window,
-    rows.map((row) => workspaceCell(row, split)),
+    rows.map((row) => workspaceCell(row, split, triggerNames)),
+    undefined,
+    split === 'trigger' ? NO_TRIGGER_KEY : undefined,
   );
   const result: WorkspaceLlmUsageDailyWire = {
     ...toWire(window, assembled),

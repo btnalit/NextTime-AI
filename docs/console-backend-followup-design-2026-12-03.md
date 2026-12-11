@@ -148,6 +148,7 @@
 | `member` | 调用记在谁名下 | `principalId`、`principalKind`、`name`（显示名，可空）、`internal`（平台自建的服务账号，例如评测） |
 | `model` | 供应商加模型 | `provider`、`model` |
 | `workspace` | 工作区 | `workspaceId`、`name` |
+| `trigger`（TR4c，只工作区那个） | 起这个目标的定时任务：调用所在会话是某个 WorkerRun 的，它的 Task 属于一个由定时任务的运行发起的目标（步骤、子 Task、规划、复核都算） | `triggerId`、`name`（读的时候的名字）。不是定时任务起的调用并成一组 `no_trigger`，这一组总在前 20 组里，不并进 `others` |
 
 **记在谁名下**。调用所用 Handle 的 `on_behalf_of`，即「为谁做的」，不是哪个智能体做的。入口对话、Worker 运行、目标的规划与复核（代请求人）、定时任务起的运行（请求人就是创建人）、管理员智能体都这样记；评测的试跑记在平台的评测账号下（`internal: true`）。用 Handle 而不用会话：`capability_handles.on_behalf_of` 有库守卫，写下后改不了（governance 0001），`llm_usage.jti` 指向它，所以每一行都恰好记在一个人名下，事后改不了。
 

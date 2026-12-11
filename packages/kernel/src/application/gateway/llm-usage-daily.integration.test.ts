@@ -397,6 +397,27 @@ describe.runIf(DATABASE_URL !== undefined)('daily LLM usage reads (integration)'
     expect(out.groups[0]).toMatchObject({ calls: 2, unpricedCalls: 1, costUsd: 1.5 });
   });
 
+  it('splits by scheduled task: with none here, every call is in the one no_trigger group (C-006 TR4c)', async () => {
+    const out = await read({ groupBy: 'trigger', days: 3 });
+    expect(out.groupBy).toBe('trigger');
+    const total = (key: 'calls' | 'refusedCalls' | 'unpricedCalls' | 'costUsd') =>
+      out.days.reduce((sum, day) => sum + day[key], 0);
+    expect(out.groups).toHaveLength(1);
+    expect(out.groups[0]).toMatchObject({
+      kind: 'no_trigger',
+      calls: total('calls'),
+      refusedCalls: total('refusedCalls'),
+      unpricedCalls: total('unpricedCalls'),
+    });
+    expect(out.groups[0]?.costUsd).toBeCloseTo(total('costUsd'), 9);
+    for (const day of out.days)
+      expect(day.groups).toEqual(
+        day.calls + day.refusedCalls > 0
+          ? [expect.objectContaining({ group: 0, calls: day.calls })]
+          : [],
+      );
+  });
+
   it('is the owner’s alone', async () => {
     for (const role of ['builder', 'operator', 'member', 'auditor'] as const) {
       await expect(read({}, role)).rejects.toThrow(ForbiddenError);

@@ -16,6 +16,7 @@ import {
   TriggerRunWireSchema,
   type TriggerWire,
   TriggerWireSchema,
+  WorkspaceLlmUsageDailyWireSchema,
 } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -31,8 +32,10 @@ import { setAgentProfile } from '../../governance/agent-profile/index.js';
 import { requestAction } from '../../governance/approval/index.js';
 import {
   WORKER_CEILING_CAPABILITIES,
+  entryScope,
   generateEphemeralHandleKeyPair,
   isExecuteClassCapability,
+  issueHandle,
 } from '../../governance/capability/index.js';
 import { registerGatekeeper } from '../../governance/gatekeepers/index.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
@@ -1668,6 +1671,97 @@ describe.runIf(DATABASE_URL !== undefined)(
         if (!looseId) throw new Error('no loose Task');
         const looseRead = TaskWireSchema.parse(await as('alice', 'get_task', { taskId: looseId }));
         expect(looseRead).not.toHaveProperty('fromTrigger');
+      });
+
+      it('its goal’s model calls are its own in the owner’s daily usage split by scheduled task, named as it reads now; every other call is no_trigger’s (TR4c)', async () => {
+        const made = await create();
+        await fire(made, firstTime(made));
+        const run = await lastRunOf(made.id);
+        if (run.goal_run_id === null) throw new Error(`run ${run.id} started no goal`);
+        await advanceGoalRun(
+          {
+            pool,
+            taskRuntime: { pool, privateKey, supervisorClient: supervisor },
+            options: { retryBackoffMs: () => 0 },
+          },
+          { workspaceId, goalRunId: run.goal_run_id, requesterId: ids.alice },
+        );
+        // The Handle the step attempt's Worker holds: what llm-proxy meters its calls under.
+        const [worked] = await rows<{ task_id: string; session_id: string; jti: string }>(
+          `select t.id as task_id, w.session_id, h.jti
+             from tasks t
+             join worker_runs w on w.workspace_id = t.workspace_id and w.task_id = t.id
+             join capability_handles h on h.workspace_id = w.workspace_id and h.session_id = w.session_id
+            where t.workspace_id = $1 and t.goal_run_id = $2 and t.step_attempt is not null`,
+          [workspaceId, run.goal_run_id],
+        );
+        if (!worked) throw new Error(`goal ${run.goal_run_id} has no Worker holding a Handle`);
+        started.push(worked.task_id);
+        // A call no Trigger made: the owner's own conversation.
+        const outside = await admin(async (client) => {
+          const session = await client.query<{ id: string }>(
+            `insert into sessions (workspace_id, principal_id, kind, on_behalf_of, status)
+             values ($1, $2, 'entry', $2, 'active') returning id`,
+            [workspaceId, ids.owner],
+          );
+          const sessionId = session.rows[0]?.id as string;
+          const issued = await issueHandle(client, {
+            sessionId,
+            scope: entryScope(),
+            ttlSeconds: 3600,
+            privateKey,
+            basis: { kind: 'role', role: 'owner', credential: null },
+          });
+          return { session_id: sessionId, jti: issued.jti };
+        });
+        const meter = (handle: { session_id: string; jti: string }, second: number, cost: number) =>
+          admin((client) =>
+            client.query(
+              `insert into llm_usage (
+                 workspace_id, session_id, jti, provider, model, input_tokens, output_tokens,
+                 cost_usd, started_at, finished_at, status, request_id
+               ) values ($1, $2, $3, 'example-provider', 'model-a', 100, 10, $4,
+                         date_trunc('day', now() at time zone 'utc') at time zone 'utc'
+                           + make_interval(secs => $5),
+                         now(), 'completed', $6)`,
+              [workspaceId, handle.session_id, handle.jti, cost, second, randomUUID()],
+            ),
+          );
+        await meter(worked, 1, 0.25);
+        await meter(worked, 2, 0.125);
+        await meter(outside, 3, 1);
+
+        const daily = async () =>
+          WorkspaceLlmUsageDailyWireSchema.parse(
+            await as('owner', 'get_llm_usage_daily', { days: 1, groupBy: 'trigger' }),
+          );
+        const out = await daily();
+        expect(out.groupBy).toBe('trigger');
+        const mine = out.groups.find(
+          (group) => group.kind === 'trigger' && group.triggerId === made.id,
+        );
+        expect(mine).toMatchObject({ kind: 'trigger', name: made.name, calls: 2, refusedCalls: 0 });
+        expect(mine?.costUsd).toBeCloseTo(0.375, 9);
+        const rest = out.groups.filter((group) => group.kind === 'no_trigger');
+        expect(rest).toHaveLength(1);
+        expect(rest[0]?.calls).toBeGreaterThanOrEqual(1);
+        // Every call is in exactly one group: the day's groups add up to the day.
+        const [today] = out.days;
+        expect(today?.groups.reduce((sum, entry) => sum + entry.calls, 0)).toBe(today?.calls);
+        expect(
+          today?.groups.reduce((sum, entry) => sum + entry.costUsd, 0) ?? Number.NaN,
+        ).toBeCloseTo(today?.costUsd ?? 0, 9);
+
+        // Renamed, it reads by its new name.
+        await as('alice', 'update_trigger', {
+          triggerId: made.id,
+          revision: made.revision,
+          name: 'tr4c renamed',
+        });
+        const renamed = (await daily()).groups.find(
+          (group) => group.kind === 'trigger' && group.triggerId === made.id,
+        );
+        expect(renamed).toMatchObject({ name: 'tr4c renamed', calls: 2 });
       });
 
       it('the request a goal step made names that goal and step on every read — the statement as every read shows it, its first line, cut; a request no step made names none (legacy 1052, TR4b)', async () => {

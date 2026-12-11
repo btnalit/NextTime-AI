@@ -527,9 +527,10 @@ export const LlmUsageRefusalScopeSchema = asEnum(LLM_USAGE_REFUSAL_SCOPE_VALUES)
 
 /**
  * CB8 (C-029): how `get_llm_usage_daily` splits a workspace's model calls by day — by the person
- * each call was made for (`member`: its Handle's `on_behalf_of`), or by provider and model.
+ * each call was made for (`member`: its Handle's `on_behalf_of`), by provider and model, or (C-006
+ * TR4c) by the scheduled task (Trigger) whose run started the goal the call worked for.
  */
-export const WORKSPACE_LLM_USAGE_GROUP_BY_VALUES = ['member', 'model'] as const;
+export const WORKSPACE_LLM_USAGE_GROUP_BY_VALUES = ['member', 'model', 'trigger'] as const;
 export type WorkspaceLlmUsageGroupBy = (typeof WORKSPACE_LLM_USAGE_GROUP_BY_VALUES)[number];
 export const WorkspaceLlmUsageGroupBySchema = asEnum(WORKSPACE_LLM_USAGE_GROUP_BY_VALUES);
 

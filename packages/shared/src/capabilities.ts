@@ -2596,7 +2596,7 @@ const governanceCapabilities = [
   },
   {
     // CB8 (C-029; docs/console-backend-followup-design-2026-12-03.md §3.1): the workspace's model
-    // calls by UTC day, split by person or by model. The owner's alone — it lists what each person
+    // calls by UTC day, split by person, by model or (TR4c) by scheduled task. The owner's alone — it lists what each person
     // spent — and a person's read (HUMAN_ONLY_CAPABILITY_NAMES): no Handle carries it.
     name: 'get_llm_usage_daily',
     group: 'governance',
@@ -2611,7 +2611,7 @@ const governanceCapabilities = [
       .strict(),
     resultSchema: wire.WorkspaceLlmUsageDailyWireSchema,
     description:
-      'The workspace’s model calls added up per UTC day (the day the daily cost budget resets on) over the last `days` days (30 unless given, at most 90), today included and a day without calls as 0: calls, refused calls, input and output tokens, the cost of the priced calls and how many had no price. `groupBy: "member"` splits each day by the person each call was made for (its Handle’s on_behalf_of; an evaluation’s runs are made for the platform’s own evaluation account, `internal`), `"model"` by provider and model; the 20 groups that cost most over the window are named and the rest added up as `others`, so a day’s groups always add up to the day. Owner only.',
+      'The workspace’s model calls added up per UTC day (the day the daily cost budget resets on) over the last `days` days (30 unless given, at most 90), today included and a day without calls as 0: calls, refused calls, input and output tokens, the cost of the priced calls and how many had no price. `groupBy: "member"` splits each day by the person each call was made for (its Handle’s on_behalf_of; an evaluation’s runs are made for the platform’s own evaluation account, `internal`), `"model"` by provider and model, `"trigger"` by the scheduled task whose run started the goal a call worked for (any Task of that goal, the planner’s and reviewers’ included; the Trigger named as it reads now), every other call in one `no_trigger` group; the 20 groups that cost most over the window are named and the rest added up as `others` — `no_trigger` always named — so a day’s groups always add up to the day. Owner only.',
   },
   {
     // S8 W1-C (F6 item 3, "选择器数据源...能力名"): the grantable capability-name picker for the
