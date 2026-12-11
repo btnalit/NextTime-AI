@@ -15,6 +15,7 @@ import {
   formatCount,
   formatTokens,
   metricValue,
+  rankedGroups,
   usageGroupKey,
   usageGroupName,
   utcDayLabel,
@@ -277,14 +278,16 @@ function UsageBody({
   );
 }
 
-/** The readout's figures: cost first (with how many calls had no price), then calls, refused
- *  calls and tokens. Values lead, in the text ink. */
 /** A UTC day as the readout and the table write it (「12月3日」), in a `<time>` — the days move with
  *  the real clock, which the screenshot gate masks (e2e/lib/determinism.ts MASK_SELECTORS). */
 function DayTime({ date, lang }: { readonly date: string; readonly lang: Lang }) {
   return <time dateTime={date}>{utcDayLabel(date, lang)}</time>;
 }
 
+/** The readout's figures: cost first (with how many calls had no price), then calls, the calls the
+ *  platform stopped before any model saw them (a spent daily budget, a model the workspace does not
+ *  allow: 「平台拦下」, not a model refusing a request, #1758 UX P3) and tokens. Values lead, in the
+ *  text ink. */
 function Figures({
   figures,
   testId,
@@ -308,7 +311,7 @@ function Figures({
           <dd data-testid={`${testId}-calls`}>{formatCount(figures.calls, lang)}</dd>
         </div>
         <div>
-          <dt>{t('被拒', 'Refused')}</dt>
+          <dt>{t('平台拦下', 'Stopped by the platform')}</dt>
           <dd data-testid={`${testId}-refused`}>{formatCount(figures.refusedCalls, lang)}</dd>
         </div>
         <div>
@@ -330,8 +333,8 @@ function Figures({
   );
 }
 
-/** Who or what the window's usage went to, most first as the kernel orders them (by cost, then by
- *  calls); the share follows what the columns show. */
+/** Who or what the window's usage went to, most first by the figure the chart shows (the kernel
+ *  orders by cost; `rankedGroups` re-sorts by calls); the share follows the same figure. */
 function Ranking({
   data,
   metric,
@@ -415,7 +418,7 @@ function Ranking({
     <>
       <DataTable
         ariaLabel={t('用量去向', 'Where the usage went')}
-        data={data.groups}
+        data={rankedGroups(data.groups, metric)}
         getRowId={usageGroupKey}
         rowTestId={() => 'usage-group-row'}
         columns={columns}
@@ -489,7 +492,7 @@ function dayColumns(
     },
     {
       id: 'refused',
-      header: t('被拒', 'Refused'),
+      header: t('平台拦下', 'Stopped by the platform'),
       cellClassName: 'tabular-nums',
       cell: (day) => formatCount(day.refusedCalls, lang),
     },

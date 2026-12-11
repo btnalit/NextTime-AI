@@ -79,6 +79,23 @@ export function metricValue(figures: LlmUsageFiguresWire, metric: UsageMetric): 
   return metric === 'cost' ? figures.costUsd : figures.calls;
 }
 
+/**
+ * The ranking in the order of the figure the chart shows (#1758 UX P3). The kernel orders the named
+ * groups by cost, then by calls; by calls they are re-sorted most first, a tie kept in the kernel's
+ * order. The groups folded into 「其他」 stay last either way: which ones were folded is the kernel's
+ * choice by cost, so a group of many cheap calls can still sit inside it.
+ */
+export function rankedGroups(
+  groups: readonly UsageGroupWire[],
+  metric: UsageMetric,
+): readonly UsageGroupWire[] {
+  if (metric === 'cost') return groups;
+  const named = groups.filter((group) => group.kind !== 'others');
+  const others = groups.filter((group) => group.kind === 'others');
+  // Array.prototype.sort is stable, so equal calls keep the kernel's order.
+  return [...named.sort((a, b) => b.calls - a.calls), ...others];
+}
+
 /** The window's totals: the days added up (each day is already the sum of its groups). */
 export function windowTotals(read: UsageDailyWire): LlmUsageFiguresWire {
   const totals: LlmUsageFiguresWire = {
