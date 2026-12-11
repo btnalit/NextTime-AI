@@ -142,7 +142,7 @@ export function ApprovalQueuePage({
   const decisions = useDecisionsValue();
   const permissions = usePermissions();
   const can = useRoleCan(http);
-  const { principalId } = useWorkspaceIdentity(http);
+  const { principalId, role } = useWorkspaceIdentity(http);
   const ask = useAskForAccess(http);
   const toast = useToast();
   const principals = usePrincipalDirectory(http);
@@ -220,6 +220,7 @@ export function ApprovalQueuePage({
       gatekeeperNames={gatekeeperNames}
       canAlwaysAllow={can('set_auto_approved_action_kind') !== false}
       callerPrincipalId={principalId}
+      callerIsOwner={role.kind === 'known' && role.role === 'owner'}
       onApprove={queue.handleApprove}
       onReject={queue.handleReject}
       decisionError={selectedRow ? (queue.decision[selectedRow.id]?.error ?? null) : null}
@@ -352,6 +353,7 @@ interface ApprovalDetailContentProps {
   readonly principalNames: ReadonlyMap<string, string>;
   readonly gatekeeperNames: ReadonlyMap<string, string>;
   readonly callerPrincipalId: string | null;
+  readonly callerIsOwner: boolean;
   readonly canAlwaysAllow: boolean;
   readonly onApprove: Parameters<typeof ApprovalDetail>[0]['onApprove'];
   readonly onReject: Parameters<typeof ApprovalDetail>[0]['onReject'];
@@ -373,6 +375,7 @@ function ApprovalDetailContent({
   gatekeeperNames,
   canAlwaysAllow,
   callerPrincipalId,
+  callerIsOwner,
   onApprove,
   onReject,
   decisionError,
@@ -388,6 +391,7 @@ function ApprovalDetailContent({
         gatekeeperNames={gatekeeperNames}
         canAlwaysAllow={canAlwaysAllow}
         callerPrincipalId={callerPrincipalId}
+        callerIsOwner={callerIsOwner}
         onApprove={onApprove}
         onReject={onReject}
         error={decisionError}

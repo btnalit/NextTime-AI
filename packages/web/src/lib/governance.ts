@@ -1,4 +1,5 @@
 import {
+  type ActionRequestWire,
   type DraftOrigin,
   type GateOwnedParamWire,
   type GatekeeperDetailWire,
@@ -561,6 +562,15 @@ export interface ActionRequestDecisionFields {
   readonly approvalDecisionId?: string | null;
 }
 
+/** Where a request came from, on every person's read of one (C-006 TR4): the goal step that made
+ *  it (legacy 1052, `fromGoalStep` — one line of the goal's statement, masked by the kernel, and
+ *  the step's key) and the scheduled task whose run started that goal (`fromTrigger`). Both absent
+ *  on a request no goal step made. */
+export interface ActionRequestOriginFields {
+  readonly fromGoalStep?: ActionRequestWire['fromGoalStep'];
+  readonly fromTrigger?: ActionRequestWire['fromTrigger'];
+}
+
 /** `ActionRequestRowLike` (lib/action-card.ts, unchanged) plus the decision fields above and why
  *  an unfinished row waits (`lib/action-outcome`, legacy 287) — what `ApprovalQueuePage` /
  *  `TaskDetail`'s linked approvals render. Named `Row` rather than `Wire` because the older
@@ -568,4 +578,5 @@ export interface ActionRequestDecisionFields {
  *  set optional, so an older row shape still renders). */
 export type ActionRequestRow = ActionRequestRowLike &
   ActionRequestDecisionFields &
-  ActionWaitingFields;
+  ActionWaitingFields &
+  ActionRequestOriginFields;

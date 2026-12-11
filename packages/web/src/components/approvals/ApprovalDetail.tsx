@@ -43,6 +43,7 @@ import { Textarea } from '../kit/textarea.js';
 import { ActionFailureNotice, FailureReasonWhere } from './ActionFailure.js';
 import { ActionWaitingNotice } from './ActionWaiting.js';
 import { NudgeButton } from './NudgeButton.js';
+import { RequestOrigin } from './RequestOrigin.js';
 import { RequesterAccountNotice } from './RequesterAccountNotice.js';
 import { nameOf, resourceScopeLabel } from './useDirectoryNames.js';
 
@@ -67,6 +68,9 @@ export interface ApprovalDetailProps {
    *  their behalf that may not be self-approved gets no decision controls (kernel decide.ts
    *  `SelfApprovalNotAllowedError`, which refuses reject as well as approve). */
   readonly callerPrincipalId?: string | null;
+  /** The reader is the workspace owner (`hooks/useWorkspaceIdentity`): with the requester, the one
+   *  who may open the goal a step's request came from (`RequestOrigin`, D-21). */
+  readonly callerIsOwner?: boolean;
   /** The confirmed decision — throws so the confirm stays open with the kernel's error (awaited
    *  so the direct low/medium Approve's own button shows busy while it is in flight). */
   readonly onApprove: (input: ApprovalDecisionInput) => Promise<void>;
@@ -115,6 +119,7 @@ export function ApprovalDetail({
   gatekeeperNames,
   canAlwaysAllow,
   callerPrincipalId,
+  callerIsOwner = false,
   onApprove,
   onReject,
   error,
@@ -441,6 +446,18 @@ export function ApprovalDetail({
             </>
           ) : null}
         </div>
+        {/* Legacy 1052: the goal step (and scheduled task) behind it, for an approver who cannot
+         *  open the goal or its Task. */}
+        <RequestOrigin
+          {...(row.fromGoalStep ? { fromGoalStep: row.fromGoalStep } : {})}
+          {...(row.fromTrigger ? { fromTrigger: row.fromTrigger } : {})}
+          opensGoal={
+            callerIsOwner ||
+            (callerPrincipalId != null &&
+              row.onBehalfOf !== undefined &&
+              row.onBehalfOf === callerPrincipalId)
+          }
+        />
       </header>
 
       <ActionWaitingNotice row={row} testId="approval-waiting" />
