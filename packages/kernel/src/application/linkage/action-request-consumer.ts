@@ -94,7 +94,10 @@ import { insertPendingContextItem } from './store.js';
  * tabs are told (`notification.read`) once it commits. Who is a holder is computed again at the
  * update; a person who held it when it was raised and holds it no longer keeps theirs unread until
  * they read it. A Pending delivered after the request was decided (its delivery retried, the
- * update's did not) writes its card but no notification: the request no longer waits.
+ * update's did not) writes its card but no notification: the request no longer waits. A decision
+ * made while the Pending is being delivered leaves no notification unread either: its update is a
+ * later outbox row, delivered only once the Pending's writes have committed (the dispatcher's one
+ * row at a time, in id order; see `goal-consumer.ts`).
  */
 
 type ActionRequestEventType = 'ActionRequestPending' | 'ActionRequestUpdated';

@@ -13,9 +13,10 @@
 -- policy, under the recipient's principal (I-N1), and its trigger (I-N4: `read_at` from null to a
 -- time, once).
 --
--- Rolling back (docs/runbooks/release.md §6): code only. The previous release writes none of these
--- rows. Its `KNOWN_KINDS` (application/linkage/notifications.ts) lists and counts only the kinds it
--- knows, so a row of this kind stays out of its every read and is there again on the next upgrade.
+-- Rolling back (docs/runbooks/release.md §6): code only. No earlier release writes these rows. One
+-- with linkage 0004 lists and counts only the kinds its `KNOWN_KINDS`
+-- (application/linkage/notifications.ts) knows, so a row of this kind stays out of its every read
+-- and is there again on the next upgrade; one before 0004 never reads the table.
 -- Undoing the schema change: delete the rows of this kind, then re-add linkage 0005's constraint.
 --
 -- Cross-process bootstrap lock: same `linkage`-module key as 0001–0005.

@@ -54,6 +54,11 @@ import { type DomainEvent, OUTBOX_MAX_ATTEMPTS } from '../../substrate/outbox/in
  * the order rows are tried in stay as they were. The wait is set before delivery, so it also
  * applies to a row whose delivery a crash cut short.
  *
+ * Order: one row at a time, in id order, each only after every consumer of the row before it has
+ * resolved (a failed row is retried after the rows behind it). `application/linkage`'s
+ * `goal-consumer.ts` and `action-request-consumer.ts` rely on it (legacy 1065, 1036): the event
+ * that ends a wait is delivered after the one that announced it, so it can mark that read.
+ *
  * Cross-workspace polling: outbox rows for every workspace must be visible to one dispatcher
  * instance (there is exactly one kernel process, not one per workspace), which RLS's per-request
  * `app.workspace_id` session variable cannot express — so, deliberately, this module never calls

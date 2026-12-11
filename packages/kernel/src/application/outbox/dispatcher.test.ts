@@ -196,6 +196,49 @@ describe('OutboxDispatcher.pollOnce', () => {
     expect(order).toEqual(['first', 'second']);
   });
 
+  // Legacy 1065 + 1036: `goal-consumer.ts` and `action-request-consumer.ts` read state in one
+  // transaction and write the notification in another; they rely on the event that ends the wait
+  // (a later row) being delivered only once this row's consumers have finished.
+  it('delivers a row only once every consumer of the row before it has resolved', async () => {
+    const { pool } = createFakeOutboxPool([
+      {
+        id: '1',
+        workspace_id: 'ws1',
+        event_type: 'FactAsserted',
+        payload: factAssertedEvent(),
+        dispatched_at: null,
+      },
+      {
+        id: '2',
+        workspace_id: 'ws1',
+        event_type: 'FactAsserted',
+        payload: factAssertedEvent(),
+        dispatched_at: null,
+      },
+    ]);
+    const dispatcher = new OutboxDispatcher(pool);
+    const seen: string[] = [];
+    let finishFirst: () => void = () => {};
+    dispatcher.subscribe('FactAsserted', async (_event, meta) => {
+      seen.push(`start ${meta.outboxId}`);
+      if (meta.outboxId === '1') {
+        await new Promise<void>((resolve) => {
+          finishFirst = resolve;
+        });
+      }
+      seen.push(`end ${meta.outboxId}`);
+    });
+
+    const polled = dispatcher.pollOnce();
+    await vi.waitFor(() => expect(seen).toEqual(['start 1']));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(seen).toEqual(['start 1']);
+
+    finishFirst();
+    await expect(polled).resolves.toBe(2);
+    expect(seen).toEqual(['start 1', 'end 1', 'start 2', 'end 2']);
+  });
+
   it('unsubscribe stops further delivery', async () => {
     const { pool, rows } = createFakeOutboxPool([
       {

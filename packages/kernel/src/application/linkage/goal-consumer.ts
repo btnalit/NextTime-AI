@@ -51,6 +51,13 @@ import { insertPendingContextItem } from './store.js';
  * notification is marked read for them in the same transaction, and their tabs are told
  * (`notification.read`) once it commits. Their confirmation itself writes no event; the advance it
  * makes due completes the run, and that change marks it.
+ *
+ * Why the two transactions leave no ask unread when the requester confirms between them: the
+ * dispatcher delivers one outbox row at a time, in id order (`application/outbox/dispatcher.ts`,
+ * one kernel process), so the change that ends the wait — written after the ask — is delivered
+ * only once the ask's writes have committed, and it marks the ask read. An ask whose delivery
+ * fails is retried after the rows behind it and reads the run as it is by then. A second
+ * dispatcher would void that order, here and in `action-request-consumer.ts` alike.
  */
 
 type GoalRunUpdatedEvent = Extract<DomainEvent, { type: 'GoalRunUpdated' }>;
