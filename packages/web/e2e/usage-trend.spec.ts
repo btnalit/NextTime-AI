@@ -221,8 +221,10 @@ test.describe('CB8-2: model usage per day, and today’s spend against the daily
 
     test(`平台 · 概览 at ${width}`, async ({ page }, testInfo) => {
       test.skip(!ADMIN_LOGIN, 'set WEB_E2E_ADMIN_LOGIN / WEB_E2E_ADMIN_INITIAL_PASSWORD to run');
-      await page.setViewportSize({ width, height: 900 });
+      // Signed in at the default width: `loginAsAdmin` waits for the account menu, which at 390 is
+      // in the closed drawer. The page is then read at the width under test.
       await loginAsAdmin(page);
+      await page.setViewportSize({ width, height: 900 });
       await page.goto('/#/platform/overview');
       await realReadAnswered(page, 'platform-usage-trend');
       // The 30-day cost card above reads `platform_status` on its own and still shows.

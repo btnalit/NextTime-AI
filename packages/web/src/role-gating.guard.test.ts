@@ -993,6 +993,10 @@ const READ_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
     names: ['get_action'],
     why: "AuditPage mounts it only when can('get_action') (an auditor gets a sentence instead)",
   },
+  'components/usage/UsageTrend.tsx': {
+    names: ['get_llm_usage_daily'],
+    why: "ModelsPage mounts its workspace scope only when can('get_llm_usage_daily') (CB8-2)",
+  },
   'components/CompleteConnectionForm.tsx': {
     names: ['list_principals'],
     why: "SystemsPage's complete / register and OnboardingWizard, both behind canCreate",
