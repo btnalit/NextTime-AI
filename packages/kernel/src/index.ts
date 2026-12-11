@@ -90,11 +90,13 @@ import type {
 import {
   AgentHostRuntime,
   FakeAgentRuntime,
+  logOutboxError,
   registerTurnStartedConsumer,
 } from './application/host-bridge/index.js';
 import { ensureInitialAdmin } from './application/identity/index.js';
 import { registerLinkageConsumers } from './application/linkage/index.js';
 import { OutboxDispatcher } from './application/outbox/index.js';
+import { isEntryContainerRolling } from './application/platform/entry-container-rolling.js';
 import { ensureDefaultWorkspace } from './application/platform/index.js';
 import { checkDefaultModules } from './application/platform/modules.js';
 import {
@@ -481,7 +483,8 @@ export interface CreateBackgroundServicesOptions {
   /** Passed straight through as the `OutboxDispatcher`'s `onError`: called whenever delivering an
    *  outbox row fails in the unattended poll loop (an `OutboxDeliveryError` naming the row, event
    *  type and attempt count, with the consumer's own error as `cause`). Defaults to a no-op;
-   *  `main()` passes `app.log.error`. Until STATUS leftover 27 this option did not exist and the
+   *  `main()` passes `logOutboxError` over `app.log` (`error`, but `info` for a `TurnStarted`
+   *  deferred while the person's entry container is being stopped — legacy 1074 site 14). Until STATUS leftover 27 this option did not exist and the
    *  production dispatcher ran with the silent default, which is why the non-uuid grant scope bug
    *  (#152) killed the ActionRequestUpdated linkage consumer for weeks without a single log line. */
   readonly onOutboxError?: (error: unknown) => void;
@@ -953,11 +956,14 @@ export function createBackgroundServices(
         return result.rows[0]?.status === 'running';
       },
     );
+  // Legacy 1074 site 14 (leftover 64): an entry Turn is not handed over while a roll is stopping
+  // the person's entry container; its row waits for the outbox's next retry.
   const unsubscribeTurnStarted = registerTurnStartedConsumer(
     dispatcher,
     runtime,
     resolveTurnPrompt,
     isTurnRunning,
+    (event) => isEntryContainerRolling(options.pool, event.principalId),
   );
 
   // S2.11: application/linkage's TaskUpdated/ActionRequestPending/ActionRequestUpdated/
@@ -1979,7 +1985,7 @@ export function main(): void {
       approvalTimeoutMs,
       approvalReaperIntervalMs,
       onApprovalReaperError: (err: unknown) => app.log.error(err),
-      onOutboxError: (err: unknown) => app.log.error(err),
+      onOutboxError: (err: unknown) => logOutboxError(app.log, err),
       gatekeeperDrainIntervalMs,
       onGatekeeperDrainError: (err: unknown) => app.log.error(err),
       actionRequestReaperIntervalMs,

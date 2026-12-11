@@ -16,6 +16,7 @@ import type {
 import { normalizeImageRef } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { setWorkspaceContext } from '../../adapters/db/platform-context.js';
+import { type PoolLike, withWorkspace } from '../../adapters/db/pool.js';
 import type {
   ResidentInventoryEntry,
   RuntimeImageInfo,
@@ -30,6 +31,7 @@ import { readModelCatalog } from '../gateway/models-catalog-handler.js';
 import { PlatformAdminError, queryRecentPlatformWrites } from '../gateway/platform-handlers.js';
 import { getConfiguredTaskRuntime } from '../task/runtime.js';
 import { readBackupStatus, resolveBackupLastSuccessFile } from './backup-status.js';
+import { withEntryContainerRollingLock } from './entry-container-rolling.js';
 import {
   readPlatformSettings,
   toWirePlatformSettings,
@@ -78,7 +80,7 @@ const IMAGE_RUNTIME_CONTRACT_LABEL = 'ai.nexttime.runtime-contract';
  *  statement about to run. Only valid for a table whose RLS policy is `workspace_id =
  *  app_workspace()` alone (`llm_usage`, `sumLlmUsage30Days`). `activities` is not one: its policy
  *  (core 0003) also hides a Turn in a private Chat from everyone but the Chat's owner, so
- *  `hasInFlightTurn` sets the resident's own principal instead (2026-10-02 review R-59). */
+ *  `hasInFlightTurn` reads as the resident's own principal instead (2026-10-02 review R-59). */
 const NIL_PRINCIPAL = '00000000-0000-0000-0000-000000000000';
 
 /** S7-E 决定 E1: resolved once per `startTurn`/`task/spawn` by the callers
@@ -567,9 +569,9 @@ export const rollbackRuntimeImageHandler: CapabilityHandler = async (
  *  bookkeeping (`activities` — `kind='agent_turn' and status='running' and started_by=
  *  <principalId>`, set by `application/chat/service.ts`'s `sendChatMessage`/`substrate/epistemic`'s
  *  `startActivity`), not agent-host's in-memory state — this is exactly the DB-backed signal E2's
- *  "kernel's own turn bookkeeping" asks for: reliable, survives a kernel restart, and (via
- *  `setWorkspaceContext`) reachable across every workspace from inside the one open platform
- *  transaction without a second, RLS-bypassing connection.
+ *  "kernel's own turn bookkeeping" asks for: reliable, and survives a kernel restart. Run in its
+ *  own short `withWorkspace` transaction (the resident's workspace, as the resident), never an
+ *  RLS-bypassing connection.
  *
  *  2026-10-02 review R-59: the context's principal is the resident itself, not `NIL_PRINCIPAL`.
  *  `activities_visibility` (core 0003) shows a Turn whose `chat_id` is a private Chat only to that
@@ -579,14 +581,10 @@ export const rollbackRuntimeImageHandler: CapabilityHandler = async (
  *  its own private Chats and any workspace-visible one.
  *
  *  S11 AA4c-2: an admin agent's Turn (`metadata.sessionKind = 'admin_agent'`, written when it
- *  starts) runs in the person's admin container, which a roll never stops, and takes no part in
- *  the roll lock (`application/chat/service.ts`) — so it does not hold the entry container back. */
-async function hasInFlightTurn(
-  client: PoolClient,
-  workspaceId: string,
-  principalId: string,
-): Promise<boolean> {
-  await setWorkspaceContext(client, workspaceId, principalId);
+ *  starts) runs in the person's admin container, which a roll never stops, and its delivery never
+ *  looks at the rolling lock (host-bridge/turn-started-consumer.ts) — so it does not hold the
+ *  entry container back. */
+async function hasInFlightTurn(client: PoolClient, principalId: string): Promise<boolean> {
   const result = await client.query(
     `select 1 from activities
       where kind = 'agent_turn' and status = 'running' and started_by = $1
@@ -656,69 +654,55 @@ export const rollEntryContainersHandler: CapabilityHandler = async (
   }
   const byPrincipal = new Map(residents.map((resident) => [resident.principalId, resident]));
 
-  const targetIds = principalIds ?? residents.map((resident) => resident.principalId);
-  const outcomes: RollEntryContainerOutcomeWire[] = [];
-  let stoppedCount = 0;
+  // What to do with each person, decided here; only the stops are left for after the commit.
+  const planned = (principalIds ?? residents.map((resident) => resident.principalId)).map(
+    (principalId): RollEntryContainerOutcomeWire | ResidentInventoryEntry => {
+      const resident = byPrincipal.get(principalId);
+      if (!resident) return { principalId, workspaceId: '', action: 'skipped_not_found' };
+      const needsRebuild = Boolean(
+        activeImageInfo && resident.imageId && resident.imageId !== activeImageInfo.id,
+      );
+      if (!needsRebuild) {
+        return { principalId, workspaceId: resident.workspaceId, action: 'skipped_up_to_date' };
+      }
+      return resident;
+    },
+  );
 
-  for (const principalId of targetIds) {
-    const resident = byPrincipal.get(principalId);
-    if (!resident) {
-      outcomes.push({ principalId, workspaceId: '', action: 'skipped_not_found' });
-      continue;
-    }
-    const needsRebuild = Boolean(
-      activeImageInfo && resident.imageId && resident.imageId !== activeImageInfo.id,
-    );
-    if (!needsRebuild) {
-      outcomes.push({
-        principalId,
-        workspaceId: resident.workspaceId,
-        action: 'skipped_up_to_date',
-      });
-      continue;
-    }
-    // leftover 64 (docs/STATUS.md §4): closes the window between the Turn check below and
-    // `stopResident` settling — during which a *new* Turn could start and be routed to the
-    // resident this call is about to stop (agent-host then reports it `interrupted`; an existing,
-    // already-graceful degradation path, but one worth actually closing rather than only
-    // narrowing). `application/chat/service.ts`'s `sendChatMessage` takes the transaction-scoped
-    // form of this *same* advisory lock, keyed identically, before starting a new Turn for this
-    // principal — so a concurrent `sendChatMessage` call blocks here until this lock releases,
-    // landing its own Turn-start strictly after this handler has already decided (and, if
-    // `stopped`, already told worker-supervisor) what to do with this principal's resident. The
-    // session-scoped form is used here (not `_xact`) because this handler's whole loop runs inside
-    // one long-lived transaction (`client`) — an `_xact` lock would not release until the entire
-    // `roll_entry_containers` call finishes, holding every earlier principal's lock long after this
-    // handler has moved on to the next one. Explicitly unlocked in `finally` instead.
-    const rollingLockKey = `roll_entry_containers:${principalId}`;
-    await client.query('select pg_advisory_lock(hashtext($1::text))', [rollingLockKey]);
-    try {
-      const inFlight = await hasInFlightTurn(client, resident.workspaceId, principalId);
-      if (inFlight) {
-        outcomes.push({
-          principalId,
-          workspaceId: resident.workspaceId,
-          action: 'skipped_in_flight',
-        });
+  // Legacy 1074 site 14 (docs/kernel-transactions.md §3): each stop once this call has committed,
+  // with no transaction open; the result is the call's (as `verify_change_segment`'s).
+  //
+  // leftover 64 (docs/STATUS.md §4): no new entry Turn may be handed to a resident while it is being
+  // stopped (agent-host would report it `interrupted`). Per person, in order: take their rolling lock
+  // (entry-container-rolling.ts — session-scoped, on a connection with no transaction open), check
+  // in a short transaction that they have no Turn in flight, stop the resident, release the lock.
+  // A Turn's delivery to agent-host tries the same lock first and, while a stop holds it, waits for
+  // the outbox's next retry (host-bridge/turn-started-consumer.ts). So a Turn whose row committed
+  // before the check is seen here and keeps the container; one committed after is delivered only
+  // once the stop is over, to a container started afresh. Sending a message takes no part in it.
+  const afterCommit = async (pool: PoolLike): Promise<RollEntryContainersResultWire> => {
+    const outcomes: RollEntryContainerOutcomeWire[] = [];
+    let stoppedCount = 0;
+    for (const step of planned) {
+      if ('action' in step) {
+        outcomes.push(step);
         continue;
       }
-      // Legacy 1074, tier A (docs/kernel-transactions.md §3): the stop waits on worker-supervisor
-      // while this principal's rolling lock is held, which is what keeps a new Turn off the
-      // resident being stopped (leftover 64 above); a way to keep that without the wait is open.
-      await externalCallInTransaction(
-        'A',
-        "worker-supervisor stopResident (30 s) under the principal's rolling advisory lock, which a new Turn for the principal waits on",
-        () => stopResident.call(supervisor, principalId),
-      );
-      outcomes.push({ principalId, workspaceId: resident.workspaceId, action: 'stopped' });
-      stoppedCount += 1;
-    } finally {
-      await client.query('select pg_advisory_unlock(hashtext($1::text))', [rollingLockKey]);
+      const { principalId, workspaceId } = step;
+      const action = await withEntryContainerRollingLock(pool, principalId, async () => {
+        const inFlight = await withWorkspace(pool, { workspaceId, principalId }, (client) =>
+          hasInFlightTurn(client, principalId),
+        );
+        if (inFlight) return 'skipped_in_flight' as const;
+        await stopResident.call(supervisor, principalId);
+        return 'stopped' as const;
+      });
+      outcomes.push({ principalId, workspaceId, action });
+      if (action === 'stopped') stoppedCount += 1;
     }
-  }
-
-  const result: RollEntryContainersResultWire = { outcomes, stoppedCount };
-  return { result };
+    return { outcomes, stoppedCount };
+  };
+  return { result: null, afterCommit };
 };
 
 // -------------------------------------------------------------------------------------------

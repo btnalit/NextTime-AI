@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+import { OutboxDeliveryError } from '../outbox/index.js';
 import type { AgentRuntime, StartTurnInput } from './agent-runtime.js';
 import {
+  EntryContainerRollingError,
+  type IsEntryContainerRolling,
   type IsTurnRunning,
   type ResolveTurnPrompt,
   type TurnStartedSource,
+  logOutboxError,
   registerTurnStartedConsumer,
   withTurnIdMarker,
   withoutTurnIdMarker,
@@ -58,6 +62,9 @@ const resolvePrompt: ResolveTurnPrompt = async () => ({ text: PROMPT_TEXT, image
 /** An `isTurnRunning` fake for a Turn that is still running. */
 const running: IsTurnRunning = async () => true;
 
+/** An `isEntryContainerRolling` fake for a person whose entry container no roll is stopping. */
+const notRolling: IsEntryContainerRolling = async () => false;
+
 const EVENT = {
   type: 'TurnStarted' as const,
   workspaceId: 'ws1',
@@ -71,7 +78,7 @@ describe('registerTurnStartedConsumer', () => {
   it('calls startTurn with the resolved prompt prefixed by the turn_id marker', async () => {
     const dispatcher = createFakeDispatcher();
     const { runtime, started } = fakeRuntime();
-    registerTurnStartedConsumer(dispatcher, runtime, resolvePrompt, running);
+    registerTurnStartedConsumer(dispatcher, runtime, resolvePrompt, running, notRolling);
 
     await dispatcher.emit('outbox-1', EVENT);
 
@@ -96,6 +103,7 @@ describe('registerTurnStartedConsumer', () => {
       runtime,
       async () => ({ text: PROMPT_TEXT, images }),
       running,
+      notRolling,
     );
 
     await dispatcher.emit('outbox-1', EVENT);
@@ -117,7 +125,7 @@ describe('registerTurnStartedConsumer', () => {
       text: event.chatMessageId === EVENT.chatMessageId ? PROMPT_TEXT : 'wrong message',
       images: [],
     }));
-    registerTurnStartedConsumer(dispatcher, runtime, resolve, running);
+    registerTurnStartedConsumer(dispatcher, runtime, resolve, running, notRolling);
 
     await dispatcher.emit('outbox-1', EVENT);
 
@@ -128,7 +136,7 @@ describe('registerTurnStartedConsumer', () => {
   it('dedupes redelivery of the same outbox row id — startTurn is called exactly once', async () => {
     const dispatcher = createFakeDispatcher();
     const { runtime, started } = fakeRuntime();
-    registerTurnStartedConsumer(dispatcher, runtime, resolvePrompt, running);
+    registerTurnStartedConsumer(dispatcher, runtime, resolvePrompt, running, notRolling);
 
     await dispatcher.emit('outbox-1', EVENT);
     await dispatcher.emit('outbox-1', EVENT); // simulated redelivery of the identical row
@@ -139,7 +147,7 @@ describe('registerTurnStartedConsumer', () => {
   it('a different outbox row id for a different Turn is not deduped', async () => {
     const dispatcher = createFakeDispatcher();
     const { runtime, started } = fakeRuntime();
-    registerTurnStartedConsumer(dispatcher, runtime, resolvePrompt, running);
+    registerTurnStartedConsumer(dispatcher, runtime, resolvePrompt, running, notRolling);
 
     await dispatcher.emit('outbox-1', EVENT);
     await dispatcher.emit('outbox-2', { ...EVENT, turnId: 'turn2' });
@@ -150,7 +158,13 @@ describe('registerTurnStartedConsumer', () => {
   it('unsubscribing stops further delivery to the runtime', async () => {
     const dispatcher = createFakeDispatcher();
     const { runtime, started } = fakeRuntime();
-    const unsubscribe = registerTurnStartedConsumer(dispatcher, runtime, resolvePrompt, running);
+    const unsubscribe = registerTurnStartedConsumer(
+      dispatcher,
+      runtime,
+      resolvePrompt,
+      running,
+      notRolling,
+    );
     unsubscribe();
 
     await dispatcher.emit('outbox-1', EVENT);
@@ -172,7 +186,7 @@ describe('registerTurnStartedConsumer', () => {
       }),
       stopTurn: vi.fn(async () => true),
     };
-    registerTurnStartedConsumer(dispatcher, runtime, resolvePrompt, running);
+    registerTurnStartedConsumer(dispatcher, runtime, resolvePrompt, running, notRolling);
 
     // First delivery throws — the outboxId must not have been marked "seen" as a result (the
     // previous shape of this function added it *before* calling startTurn, which would have
@@ -202,7 +216,7 @@ describe('registerTurnStartedConsumer', () => {
       }
       return { text: PROMPT_TEXT, images: [] };
     };
-    registerTurnStartedConsumer(dispatcher, runtime, flakyResolve, running);
+    registerTurnStartedConsumer(dispatcher, runtime, flakyResolve, running, notRolling);
 
     await expect(dispatcher.emit('outbox-1', EVENT)).rejects.toThrow('db down');
     expect(started).toHaveLength(0);
@@ -216,7 +230,7 @@ describe('registerTurnStartedConsumer', () => {
     const { runtime, started } = fakeRuntime();
     const isTurnRunning = vi.fn<IsTurnRunning>(async () => false);
     const resolve = vi.fn(resolvePrompt);
-    registerTurnStartedConsumer(dispatcher, runtime, resolve, isTurnRunning);
+    registerTurnStartedConsumer(dispatcher, runtime, resolve, isTurnRunning, notRolling);
 
     await dispatcher.emit('outbox-1', EVENT);
 
@@ -241,13 +255,115 @@ describe('registerTurnStartedConsumer', () => {
       }
       return true;
     };
-    registerTurnStartedConsumer(dispatcher, runtime, resolvePrompt, flakyCheck);
+    registerTurnStartedConsumer(dispatcher, runtime, resolvePrompt, flakyCheck, notRolling);
 
     await expect(dispatcher.emit('outbox-1', EVENT)).rejects.toThrow('db down');
     expect(started).toHaveLength(0);
 
     await dispatcher.emit('outbox-1', EVENT);
     expect(started).toHaveLength(1);
+  });
+});
+
+describe('legacy 1074 site 14: an entry Turn waits while its container is being stopped', () => {
+  it('defers a running entry Turn while a roll holds the lock: throws, starts nothing, not deduped', async () => {
+    const dispatcher = createFakeDispatcher();
+    const { runtime, started } = fakeRuntime();
+    let rolling = true;
+    const isEntryContainerRolling = vi.fn<IsEntryContainerRolling>(async () => rolling);
+    const resolve = vi.fn(resolvePrompt);
+    registerTurnStartedConsumer(dispatcher, runtime, resolve, running, isEntryContainerRolling);
+
+    await expect(dispatcher.emit('outbox-1', EVENT)).rejects.toBeInstanceOf(
+      EntryContainerRollingError,
+    );
+    expect(isEntryContainerRolling).toHaveBeenCalledWith(EVENT);
+    expect(resolve).not.toHaveBeenCalled();
+    expect(started).toHaveLength(0);
+
+    // The outbox retries the row; once the stop is over it starts.
+    rolling = false;
+    await dispatcher.emit('outbox-1', EVENT);
+    expect(started).toHaveLength(1);
+  });
+
+  it('drops a Turn that ended while it was deferred without asking about the lock (R-55 first)', async () => {
+    const dispatcher = createFakeDispatcher();
+    const { runtime, started } = fakeRuntime();
+    const isEntryContainerRolling = vi.fn<IsEntryContainerRolling>(async () => true);
+    registerTurnStartedConsumer(
+      dispatcher,
+      runtime,
+      resolvePrompt,
+      async () => false,
+      isEntryContainerRolling,
+    );
+
+    await dispatcher.emit('outbox-1', EVENT);
+    expect(isEntryContainerRolling).not.toHaveBeenCalled();
+    expect(started).toHaveLength(0);
+  });
+
+  it('never asks about the lock for an admin agent Turn, which runs in the admin container', async () => {
+    const dispatcher = createFakeDispatcher();
+    const { runtime, started } = fakeRuntime();
+    const isEntryContainerRolling = vi.fn<IsEntryContainerRolling>(async () => true);
+    registerTurnStartedConsumer(
+      dispatcher,
+      runtime,
+      resolvePrompt,
+      running,
+      isEntryContainerRolling,
+    );
+
+    await dispatcher.emit('outbox-1', { ...EVENT, agentKind: 'admin_agent', sessionId: 's1' });
+    expect(isEntryContainerRolling).not.toHaveBeenCalled();
+    expect(started).toHaveLength(1);
+  });
+});
+
+describe('logOutboxError (legacy 1074 site 14)', () => {
+  const row = { outboxId: '7', workspaceId: 'ws1', eventType: 'TurnStarted' };
+
+  function fakeLog() {
+    return { info: vi.fn<(error: unknown) => void>(), error: vi.fn<(error: unknown) => void>() };
+  }
+
+  it('logs a TurnStarted deferred for a roll at info', () => {
+    const log = fakeLog();
+    const error = new OutboxDeliveryError(
+      { ...row, attempts: 3 },
+      10,
+      new EntryContainerRollingError(EVENT),
+    );
+    logOutboxError(log, error);
+    expect(log.info).toHaveBeenCalledWith(error);
+    expect(log.error).not.toHaveBeenCalled();
+  });
+
+  it('logs the deferral that dead-letters the row at error', () => {
+    const log = fakeLog();
+    const error = new OutboxDeliveryError(
+      { ...row, attempts: 10 },
+      10,
+      new EntryContainerRollingError(EVENT),
+    );
+    logOutboxError(log, error);
+    expect(log.error).toHaveBeenCalledWith(error);
+    expect(log.info).not.toHaveBeenCalled();
+  });
+
+  it('logs every other delivery failure at error', () => {
+    for (const error of [
+      new OutboxDeliveryError({ ...row, attempts: 1 }, 10, new Error('db down')),
+      new Error('poll failed'),
+      new EntryContainerRollingError(EVENT),
+    ]) {
+      const log = fakeLog();
+      logOutboxError(log, error);
+      expect(log.error).toHaveBeenCalledWith(error);
+      expect(log.info).not.toHaveBeenCalled();
+    }
   });
 });
 

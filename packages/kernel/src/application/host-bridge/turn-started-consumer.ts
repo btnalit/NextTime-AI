@@ -1,6 +1,6 @@
 import type { AgentHostPromptImage } from '@nexttime/shared';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
-import type { OutboxDeliveryMeta } from '../outbox/index.js';
+import { OutboxDeliveryError, type OutboxDeliveryMeta } from '../outbox/index.js';
 import type { AgentRuntime } from './agent-runtime.js';
 
 type TurnStartedEvent = Extract<DomainEvent, { type: 'TurnStarted' }>;
@@ -46,6 +46,55 @@ export interface TurnPrompt {
  * Activity row under the originating principal's own RLS context.
  */
 export type IsTurnRunning = (event: TurnStartedEvent) => Promise<boolean>;
+
+/**
+ * Whether `roll_entry_containers` is stopping the event's person's entry container right now
+ * (leftover 64; legacy 1074 site 14, docs/kernel-transactions.md §3): the person's rolling lock
+ * is taken (application/platform/entry-container-rolling.ts). It only looks and never waits.
+ * Injected like the two above: the caller (`packages/kernel/src/index.ts`) owns the pool.
+ */
+export type IsEntryContainerRolling = (event: TurnStartedEvent) => Promise<boolean>;
+
+/**
+ * An entry Turn's delivery while its person's entry container is being stopped: thrown so the
+ * outbox keeps the row and tries it again after its retry wait (2 s, then doubling), by when the
+ * stop is usually over and agent-host starts the container afresh. Never handed to a container
+ * that is on its way out (leftover 64), and nobody waits for the stop with a transaction open.
+ */
+export class EntryContainerRollingError extends Error {
+  readonly turnId: string;
+  readonly principalId: string;
+
+  constructor(event: Pick<TurnStartedEvent, 'turnId' | 'principalId'>) {
+    super(
+      `TurnStarted for turn ${event.turnId} deferred: principal ${event.principalId}'s entry container is being stopped`,
+    );
+    this.name = 'EntryContainerRollingError';
+    this.turnId = event.turnId;
+    this.principalId = event.principalId;
+  }
+}
+
+/**
+ * The kernel's log of outbox delivery failures (`createBackgroundServices`'s `onOutboxError`): a
+ * `TurnStarted` deferred for a roll (`EntryContainerRollingError`) is expected and goes to `info`,
+ * a handful of times per person per roll; everything else — and a deferral that dead-letters its
+ * row, which no stop of at most 30 s should ever cause — goes to `error`.
+ */
+export function logOutboxError(
+  log: { info(error: unknown): void; error(error: unknown): void },
+  error: unknown,
+): void {
+  if (
+    error instanceof OutboxDeliveryError &&
+    !error.deadLettered &&
+    error.cause instanceof EntryContainerRollingError
+  ) {
+    log.info(error);
+    return;
+  }
+  log.error(error);
+}
 
 /**
  * application/host-bridge/turn-started-consumer: subscribes an `AgentRuntime` to the outbox's
@@ -101,13 +150,18 @@ export function withoutTurnIdMarker(prompt: string): string {
 
 /** Registers `runtime` to receive every `TurnStarted` domain event from `dispatcher`, resolving
  *  each event's `chatMessageId` to its prompt via `resolvePrompt` (the text, and the images it gives
- *  the model) before handing it to the runtime. An event whose Turn is no longer running (`isTurnRunning`) is acknowledged without
- *  starting anything. Returns an unsubscribe function (see `OutboxDispatcher.subscribe`). */
+ *  the model) before handing it to the runtime. An event whose Turn is no longer running
+ *  (`isTurnRunning`) is acknowledged without starting anything — checked first, so a Turn stopped
+ *  while its delivery was deferred is dropped. An entry Turn whose person's container is being
+ *  stopped (`isEntryContainerRolling`) is deferred with `EntryContainerRollingError`; an admin
+ *  agent's Turn runs in the admin container, which a roll never stops, and is never deferred.
+ *  Returns an unsubscribe function (see `OutboxDispatcher.subscribe`). */
 export function registerTurnStartedConsumer(
   dispatcher: TurnStartedSource,
   runtime: AgentRuntime,
   resolvePrompt: ResolveTurnPrompt,
   isTurnRunning: IsTurnRunning,
+  isEntryContainerRolling: IsEntryContainerRolling,
 ): () => void {
   const seenOutboxIds = new Set<string>();
 
@@ -116,6 +170,9 @@ export function registerTurnStartedConsumer(
     if (!(await isTurnRunning(event))) {
       seenOutboxIds.add(meta.outboxId);
       return;
+    }
+    if (event.agentKind !== 'admin_agent' && (await isEntryContainerRolling(event))) {
+      throw new EntryContainerRollingError(event);
     }
 
     const prompt = await resolvePrompt(event);

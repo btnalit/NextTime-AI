@@ -35,9 +35,16 @@ import {
   setAttachmentProcessor,
   unsetAttachmentProcessor,
 } from '../attachment/index.js';
-import { newChat, sendChatMessage } from '../chat/index.js';
+import { endUnknownRuntimeTurn, newChat, requestTurnStop, sendChatMessage } from '../chat/index.js';
+import {
+  type AgentRuntime,
+  EntryContainerRollingError,
+  registerTurnStartedConsumer,
+} from '../host-bridge/index.js';
 import { createPlatformAdmin } from '../identity/index.js';
 import type { UserRow } from '../identity/index.js';
+import { OutboxDeliveryError, OutboxDispatcher } from '../outbox/index.js';
+import { isEntryContainerRolling } from '../platform/entry-container-rolling.js';
 import { configureTaskRuntime, resetTaskRuntimeForTests } from '../task/runtime.js';
 import { dispatchCapability } from './dispatch.js';
 import { PlatformAdminError } from './platform-handlers.js';
@@ -855,65 +862,207 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
       });
 
-      // leftover 64 (docs/STATUS.md §4): the check-then-stop race — a new Turn starting for the
-      // same principal exactly between `hasInFlightTurn`'s read and `stopResident` settling. The
-      // fix closes it with a per-principal advisory lock shared with `sendChatMessage`
-      // (application/chat/service.ts) — this test proves the *ordering* it produces: a
-      // `sendChatMessage` call for the same principal, started concurrently from inside the fake
-      // supervisor's own `stopResident` (the exact moment the real race would land), only resolves
-      // *after* `roll_entry_containers`'s own check+stop critical section has fully finished, never
-      // interleaved with it.
-      it('a concurrent sendChatMessage for the same principal waits for the check+stop critical section to finish (advisory lock, leftover 64)', async () => {
+      /** The kernel's TurnStarted delivery as `index.ts` wires it, over this file's database: a
+       *  dispatcher with no retry wait, a runtime that records which Turns it was handed, R-55's
+       *  running check, and the rolling-lock probe (legacy 1074 site 14). */
+      function turnStartedDelivery(): {
+        dispatcher: OutboxDispatcher;
+        startedTurnIds: string[];
+        unsubscribe: () => void;
+      } {
+        const dispatcher = new OutboxDispatcher(pool, { retryDelayMs: () => 0 });
+        const startedTurnIds: string[] = [];
+        const runtime: AgentRuntime = {
+          startTurn: async (input) => {
+            startedTurnIds.push(input.turnId);
+          },
+          stopTurn: async () => {},
+        };
+        const unsubscribe = registerTurnStartedConsumer(
+          dispatcher,
+          runtime,
+          async () => ({ text: 'prompt', images: [] }),
+          (event) =>
+            withWorkspace(
+              pool,
+              { workspaceId: event.workspaceId, principalId: event.principalId },
+              async (client) => {
+                const { rows } = await client.query<{ status: string }>(
+                  `select status from activities
+                    where workspace_id = $1 and id = $2 and kind = 'agent_turn'`,
+                  [event.workspaceId, event.turnId],
+                );
+                return rows[0]?.status === 'running';
+              },
+            ),
+          (event) => isEntryContainerRolling(pool, event.principalId),
+        );
+        return { dispatcher, startedTurnIds, unsubscribe };
+      }
+
+      /** Delivers every outbox row there is (earlier tests' rows included). */
+      async function deliverAll(dispatcher: OutboxDispatcher): Promise<void> {
+        while ((await dispatcher.pollOnce()) > 0) {
+          // keep going until a poll delivers nothing
+        }
+      }
+
+      /** One poll while a stop is running: what it threw. */
+      async function pollDuringStop(dispatcher: OutboxDispatcher): Promise<unknown> {
+        return dispatcher.pollOnce().then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+      }
+
+      /** Sends a message as `principalId`, or says it is still waiting after a second — under the
+       *  old shape (leftover 64's lock in `sendChatMessage`) it waited for the stop it runs in. */
+      async function sendWithin(
+        principalId: string,
+        chatId: string,
+        text: string,
+      ): Promise<{ turnId: string } | 'still waiting'> {
+        const send = withWorkspace(pool, { workspaceId, principalId }, (client) =>
+          sendChatMessage(client, workspaceId, principalId, { chatId, text }),
+        );
+        return Promise.race([
+          send,
+          new Promise<'still waiting'>((resolve) =>
+            setTimeout(() => resolve('still waiting'), 1000),
+          ),
+        ]);
+      }
+
+      async function staleResidentWithChat(
+        displayName: string,
+      ): Promise<{ principalId: string; chatId: string; resident: ResidentInventoryEntry }> {
+        const principalId = await insertHumanPrincipal(workspaceId, displayName);
+        const chat = await withWorkspace(pool, { workspaceId, principalId }, (client) =>
+          newChat(client, workspaceId, principalId, {}),
+        );
+        const resident = residentEntry({ workspaceId, principalId, imageId: IMAGE_V1.id });
+        return { principalId, chatId: chat.id, resident };
+      }
+
+      // leftover 64 (docs/STATUS.md §4) kept without legacy 1074's wait (site 14,
+      // docs/kernel-transactions.md §3): the stop runs once the call has committed, with no
+      // transaction open (the guard, in throw mode here, would report a supervisor call inside one).
+      // A message sent while it runs is not held back: it returns at once. What waits is its Turn's
+      // delivery to agent-host, which finds the person's rolling lock taken and goes back to the
+      // outbox until the stop is over — so the Turn never reaches the container being stopped.
+      it('a message sent while the entry container is being stopped returns at once; its Turn reaches agent-host only after the stop (leftover 64, legacy 1074 site 14)', async () => {
         supervisor.images = [IMAGE_V1, IMAGE_V2];
         await callAsAdmin('set_active_runtime_image', { image: 'nexttime-ai-worker-runtime:v2' });
-
-        const racingPrincipalId = await insertHumanPrincipal(workspaceId, 'Racing Principal');
-        const stale = residentEntry({
-          workspaceId,
-          principalId: racingPrincipalId,
-          imageId: IMAGE_V1.id,
-        });
-        supervisor.residents = [stale];
-
-        const chat = await withWorkspace(
-          pool,
-          { workspaceId, principalId: racingPrincipalId },
-          (client) => newChat(client, workspaceId, racingPrincipalId, {}),
-        );
+        const racing = await staleResidentWithChat('Racing Principal');
+        supervisor.residents = [racing.resident];
+        const { dispatcher, startedTurnIds, unsubscribe } = turnStartedDelivery();
+        await deliverAll(dispatcher);
 
         const events: string[] = [];
-        let racingSendPromise: Promise<unknown> | undefined;
-
-        supervisor.stopResident = async (principalId: string) => {
+        let turnId: string | undefined;
+        let deferral: unknown;
+        let startedDuringStop: string[] = [];
+        supervisor.stopResident = async () => {
           events.push('stopResident:start');
-          // Simulates a user sending a message for `racingPrincipalId` exactly while
-          // `roll_entry_containers` is mid-stop — its own connection (a fresh `withWorkspace` call),
-          // same as a real concurrent request would use.
-          racingSendPromise = withWorkspace(pool, { workspaceId, principalId }, (client) =>
-            sendChatMessage(client, workspaceId, principalId, {
-              chatId: chat.id,
-              text: 'hello during the roll',
-            }),
-          ).then((result) => {
-            events.push('sendChatMessage:resolved');
-            return result;
-          });
-          // Give the concurrent call a moment to actually reach (and block on) the advisory lock
-          // before this method returns — without this, the assertion below could pass by accident
-          // if `sendChatMessage` simply had not gotten far enough yet, not because it was blocked.
-          await new Promise((resolve) => setTimeout(resolve, 50));
+          const sent = await sendWithin(racing.principalId, racing.chatId, 'hello during the roll');
+          events.push(sent === 'still waiting' ? 'send:still waiting' : 'send:returned');
+          if (sent !== 'still waiting') turnId = sent.turnId;
+          deferral = await pollDuringStop(dispatcher);
+          startedDuringStop = [...startedTurnIds];
           events.push('stopResident:end');
           return true;
         };
 
-        await callAsAdmin('roll_entry_containers');
-        await racingSendPromise;
+        try {
+          const result = await callAsAdmin<RollEntryContainersResultWire>('roll_entry_containers');
+          expect(result.outcomes).toEqual([
+            { principalId: racing.principalId, workspaceId, action: 'stopped' },
+          ]);
+          expect(events).toEqual(['stopResident:start', 'send:returned', 'stopResident:end']);
+          expect(deferral).toBeInstanceOf(OutboxDeliveryError);
+          expect((deferral as OutboxDeliveryError).cause).toBeInstanceOf(
+            EntryContainerRollingError,
+          );
+          expect(startedDuringStop).not.toContain(turnId);
 
-        expect(events).toEqual([
-          'stopResident:start',
-          'stopResident:end',
-          'sendChatMessage:resolved',
+          await deliverAll(dispatcher);
+          expect(startedTurnIds).toContain(turnId);
+        } finally {
+          unsubscribe();
+        }
+      });
+
+      it('Stop pressed while a Turn waits on the stop: the delivery after it starts nothing (R-55, legacy 1074 site 14)', async () => {
+        supervisor.images = [IMAGE_V1, IMAGE_V2];
+        await callAsAdmin('set_active_runtime_image', { image: 'nexttime-ai-worker-runtime:v2' });
+        const racing = await staleResidentWithChat('Stopping Principal');
+        supervisor.residents = [racing.resident];
+        const { dispatcher, startedTurnIds, unsubscribe } = turnStartedDelivery();
+        await deliverAll(dispatcher);
+
+        let turnId: string | undefined;
+        let deferral: unknown;
+        supervisor.stopResident = async () => {
+          const sent = await sendWithin(racing.principalId, racing.chatId, 'never mind');
+          if (sent === 'still waiting') return true;
+          turnId = sent.turnId;
+          deferral = await pollDuringStop(dispatcher);
+          // What `stop_agent` does for a Turn the runtime has never heard of.
+          await withWorkspace(
+            pool,
+            { workspaceId, principalId: racing.principalId },
+            async (client) => {
+              await requestTurnStop(client, workspaceId, sent.turnId);
+              await endUnknownRuntimeTurn(client, workspaceId, racing.chatId, sent.turnId);
+            },
+          );
+          return true;
+        };
+
+        try {
+          await callAsAdmin('roll_entry_containers');
+          expect(turnId).toBeDefined();
+          expect((deferral as OutboxDeliveryError | undefined)?.cause).toBeInstanceOf(
+            EntryContainerRollingError,
+          );
+
+          await deliverAll(dispatcher);
+          expect(startedTurnIds).not.toContain(turnId);
+          const { rows } = await pool.query<{ undelivered: string }>(
+            `select count(*)::text as undelivered from outbox
+              where event_type = 'TurnStarted' and dispatched_at is null
+                and payload ->> 'turnId' = $1`,
+            [turnId],
+          );
+          expect(rows[0]?.undelivered).toBe('0');
+        } finally {
+          unsubscribe();
+        }
+      });
+
+      it("checks each person's in-flight Turns when it comes to them, after the call committed: a Turn sent meanwhile keeps that person's container (legacy 1074 site 14)", async () => {
+        supervisor.images = [IMAGE_V1, IMAGE_V2];
+        await callAsAdmin('set_active_runtime_image', { image: 'nexttime-ai-worker-runtime:v2' });
+        const first = await staleResidentWithChat('First Principal');
+        const second = await staleResidentWithChat('Second Principal');
+        supervisor.residents = [first.resident, second.resident];
+
+        supervisor.stopResident = async (principalId: string) => {
+          supervisor.stoppedPrincipalIds.push(principalId);
+          if (principalId === first.principalId) {
+            const sent = await sendWithin(second.principalId, second.chatId, 'just in time');
+            expect(sent).not.toBe('still waiting');
+          }
+          return true;
+        };
+
+        const result = await callAsAdmin<RollEntryContainersResultWire>('roll_entry_containers');
+        expect(result.outcomes).toEqual([
+          { principalId: first.principalId, workspaceId, action: 'stopped' },
+          { principalId: second.principalId, workspaceId, action: 'skipped_in_flight' },
         ]);
+        expect(result.stoppedCount).toBe(1);
+        expect(supervisor.stoppedPrincipalIds).toEqual([first.principalId]);
       });
     });
 
