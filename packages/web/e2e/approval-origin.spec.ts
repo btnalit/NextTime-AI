@@ -78,11 +78,12 @@ test.describe('legacy 1052: a step’s request names its goal, step and schedule
       await expect(origin).toBeVisible({ timeout: 15_000 });
       await expect(origin).toContainText('来自目标「每天早上检查主站');
       await expect(page.getByTestId('approval-from-step')).toHaveText('check-certificates');
-      // The owner may open the goal and the scheduled task.
-      await expect(page.getByTestId('approval-from-goal')).toHaveAttribute(
-        'href',
-        `#/work/goals/${GOAL}`,
-      );
+      // The owner may open the goal and the scheduled task. The statement stays text (#1756 UX
+      // P3); opening the goal is the short link after the step.
+      expect(await page.getByTestId('approval-from-goal').getAttribute('href')).toBeNull();
+      const openGoal = page.getByTestId('approval-from-goal-link');
+      await expect(openGoal).toHaveText('打开目标');
+      await expect(openGoal).toHaveAttribute('href', `#/work/goals/${GOAL}`);
       await expect(page.getByTestId('approval-from-trigger')).toHaveAttribute(
         'href',
         `#/work/triggers/${TRIGGER}`,

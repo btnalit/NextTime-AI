@@ -30,6 +30,7 @@ import { ErrorBanner } from '../ui/ErrorBanner.js';
 import { Icon, type IconName } from '../ui/Icon.js';
 import { Notice } from '../ui/Notice.js';
 import { SkeletonRows } from '../ui/Skeleton.js';
+import { UsageTrend } from '../usage/UsageTrend.js';
 import { awaitingWorkspaceCount, awaitingWorkspacesTitle } from './AwaitingWorkspaces.js';
 import { UpdateReminder } from './UpdateReminder.js';
 import {
@@ -301,6 +302,7 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
         />
       ) : (
         <PlatformOverviewBody
+          http={http}
           data={overview.state.data}
           status={status}
           defaultWorkspaceRow={defaultWorkspaceRow}
@@ -325,6 +327,7 @@ const RECENT_AUDIT_LIMIT = 5;
 const ALL_GATE_INSTANCES: Readonly<Record<string, unknown>> = {};
 
 function PlatformOverviewBody({
+  http,
   data,
   status,
   defaultWorkspaceRow,
@@ -337,6 +340,8 @@ function PlatformOverviewBody({
   nonResidueWorkspaceCount,
   onKeyBound,
 }: {
+  /** CB8-2: the cost-trend card makes its own read (`platform_llm_usage_daily`). */
+  readonly http: CapabilityCaller;
   readonly data: PlatformOverviewWire;
   readonly status: Resource<PlatformStatusWire>;
   readonly defaultWorkspaceRow: PlatformWorkspaceWire | undefined;
@@ -513,6 +518,13 @@ function PlatformOverviewBody({
       </DashboardCard>
 
       <CostCard status={status} />
+
+      {/* CB8-2 (C-031): the cost per UTC day across every workspace, and which workspaces and
+       *  models it went to — `platform_llm_usage_daily`, its own read beside `platform_status`'s
+       *  30-day total, so a failure here leaves the card above as it is. */}
+      <DashboardCard title={t('费用趋势', 'Cost trend')}>
+        <UsageTrend http={http} scope="platform" testId="platform-usage-trend" />
+      </DashboardCard>
 
       <div className="divider" data-testid="platform-overview-secondary-divider" />
 

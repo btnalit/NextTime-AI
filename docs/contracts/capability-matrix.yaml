@@ -350,7 +350,7 @@ capabilities:
     console: required
     agents: [entry, admin]
   get_llm_usage_daily:
-    console: "none: 控制台视图随紧接的 CB8-2（配额页的用量趋势，C-029）"
+    console: required
     agents: []  # 按人列出的花费是所有者的读数，智能体不读
   get_object:
     console: required
@@ -669,7 +669,7 @@ capabilities:
     console: required
     agents: []
   platform_llm_usage_daily:
-    console: "none: 控制台视图随紧接的 CB8-2（平台概览的费用趋势，C-031）"
+    console: required
     agents: []
   platform_overview:
     console: required

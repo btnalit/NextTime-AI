@@ -5,8 +5,8 @@ import { hrefs } from '../../lib/router.js';
 
 export interface RequestOriginProps extends ActionRequestOriginFields {
   /** The reader may open the goal: its requester or the workspace owner (the kernel's
-   *  `goalVisibleTo`, D-21). Anyone else reads its statement as text — never a link to a page that
-   *  would answer "not found". */
+   *  `goalVisibleTo`, D-21). Only they get the 「打开目标」 link — anyone else reads the statement
+   *  alone, never a link to a page that would answer "not found". */
   readonly opensGoal: boolean;
 }
 
@@ -20,6 +20,12 @@ export interface RequestOriginProps extends ActionRequestOriginFields {
  * ends in `…` once either way (the kernel adds it only where it cut a line short, not where it kept
  * the first of several). The scheduled task opens for every approver: approving is operator+, and
  * operators see every scheduled task.
+ *
+ * The statement is always text, in body colour so it stands out of the secondary line it sits in
+ * (#1756 UX P3): a quoted sentence that is also a link reads as neither. A reader who may open the
+ * goal gets a short 「打开目标」 link right after the step instead — after the step rather than at
+ * the very end of the line, so with a scheduled task after it the link cannot be read as that
+ * task's.
  */
 export function RequestOrigin({ fromGoalStep, fromTrigger, opensGoal }: RequestOriginProps) {
   const t = useT();
@@ -32,14 +38,11 @@ export function RequestOrigin({ fromGoalStep, fromTrigger, opensGoal }: RequestO
     const shown = statementTruncated && !statement.endsWith('…') ? `${statement}…` : statement;
     const quoted = t(`「${shown}」`, `“${shown}”`);
     const href = hrefs.goal(goalRunId);
-    const goal =
-      opensGoal && canOpen(href) !== false ? (
-        <a href={href} data-testid="approval-from-goal">
-          {quoted}
-        </a>
-      ) : (
-        <span data-testid="approval-from-goal">{quoted}</span>
-      );
+    const goal = (
+      <span className="approval-origin-goal" data-testid="approval-from-goal">
+        {quoted}
+      </span>
+    );
     const key = (
       <span className="mono" data-testid="approval-from-step">
         {stepKey}
@@ -59,6 +62,16 @@ export function RequestOrigin({ fromGoalStep, fromTrigger, opensGoal }: RequestO
         {goal}
       </span>,
     );
+    if (opensGoal && canOpen(href) !== false) {
+      step = (
+        <>
+          {step}
+          <a href={href} data-testid="approval-from-goal-link">
+            {t('打开目标', 'Open goal')}
+          </a>
+        </>
+      );
+    }
   }
 
   let trigger = null;

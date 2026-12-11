@@ -10,6 +10,7 @@ import type { AgentPolicy } from '../lib/agent-profile.js';
 import { formatFileSize } from '../lib/attachments.js';
 import type { CapabilityCaller } from '../lib/clients.js';
 import { isForbiddenError } from '../lib/errors.js';
+import { formatUsd } from '../lib/eval-runs.js';
 import { actionKindRaw, formatDateTime, formatRelative } from '../lib/format.js';
 import type { ModelRow, SkillRow } from '../lib/governance.js';
 import { type Translate, useT } from '../lib/i18n.js';
@@ -33,12 +34,94 @@ import { Notice } from './ui/Notice.js';
 import { SkeletonRows } from './ui/Skeleton.js';
 import { StatusChip } from './ui/StatusChip.js';
 import { useToast } from './ui/Toast.js';
+import { UsageTrend } from './usage/UsageTrend.js';
 
 /** An unknown key (a future I18 axis this console build predates) falls back to the raw key so
  *  nothing is hidden. */
 function quotaLabel(key: string, t: Translate): string {
   const info = QUOTA_KEY_INFO[key as QuotaKey];
   return info ? t(info.zh, info.en) : key;
+}
+
+/** The workspace's daily cost row (M2, C-032): the one quota that carries today's spend. */
+const DAILY_COST_QUOTA_KEY: QuotaKey = 'task.daily_cost_budget_usd';
+
+/** Share of the daily cost limit at which the row turns to a warning: the kernel's own 80% line
+ *  (`BudgetWarning`, `budget: workspace_daily_cost`). */
+const DAILY_COST_WARN_SHARE = 0.8;
+
+/**
+ * C-032 (M2, #1698): today's spend on the daily cost row — `used` (USD since 00:00 UTC, the number
+ * the limit is checked against) and `resetsAt` (the next 00:00 UTC, shown in the reader's zone).
+ * Against a limit it is a share and a short bar: from 80% a warning (the kernel writes its
+ * `BudgetWarning` there), from 100% the day's delegations and model calls are refused until the
+ * reset, and the line says so. Unlimited, it is the spend alone.
+ */
+function DailyCostUsed({ row, t }: { readonly row: QuotaListEntryWire; readonly t: Translate }) {
+  if (row.used === undefined) return null;
+  // A `<time>`: the next UTC midnight moves with the real clock (the screenshot gate masks it).
+  const reset = <time dateTime={row.resetsAt}>{formatDateTime(row.resetsAt)}</time>;
+  if (row.value === null) {
+    return (
+      <div className="text-small text-3" data-testid="quota-used">
+        {t(
+          <>
+            {`今天已用 ${formatUsd(row.used)}，`}
+            {reset}
+            {' 重新算'}
+          </>,
+          <>
+            {`${formatUsd(row.used)} spent today; resets `}
+            {reset}
+          </>,
+        )}
+      </div>
+    );
+  }
+  const share = row.value > 0 ? row.used / row.value : row.used > 0 ? 1 : 0;
+  const level = share >= 1 ? 'danger' : share >= DAILY_COST_WARN_SHARE ? 'warn' : 'ok';
+  return (
+    <div className="stack-s" data-testid="quota-used" data-level={level}>
+      <span className="usage-share">
+        <span className="usage-share-track" aria-hidden="true">
+          <span
+            className={`usage-share-fill${level === 'ok' ? '' : ` is-${level}`}`}
+            style={{ width: `${Math.min(100, share * 100).toFixed(2)}%` }}
+          />
+        </span>
+        <span className={`text-small${level === 'ok' ? ' text-3' : ` text-${level}`}`}>
+          {t(
+            `今天已用 ${formatUsd(row.used)}（${Math.round(share * 100)}%）`,
+            `${formatUsd(row.used)} spent today (${Math.round(share * 100)}%)`,
+          )}
+        </span>
+      </span>
+      <span className={`text-small${level === 'danger' ? ' text-danger' : ' text-3'}`}>
+        {level === 'danger'
+          ? t(
+              <>
+                {'今天已到上限：委派和模型调用都被拒，'}
+                {reset}
+                {' 恢复'}
+              </>,
+              <>
+                {'Today’s limit is reached: delegations and model calls are refused until '}
+                {reset}
+              </>,
+            )
+          : t(
+              <>
+                {reset}
+                {' 重新算'}
+              </>,
+              <>
+                {'Resets '}
+                {reset}
+              </>,
+            )}
+      </span>
+    </div>
+  );
 }
 
 function quotaValue(row: QuotaListEntryWire, t: Translate): string {
@@ -79,7 +162,12 @@ function quotaColumns(
       header: t('生效值', 'Effective value'),
       priority: 'high',
       cellClassName: 'mono',
-      cell: (row) => <span data-testid="quota-value">{quotaValue(row, t)}</span>,
+      cell: (row) => (
+        <>
+          <span data-testid="quota-value">{quotaValue(row, t)}</span>
+          {row.key === DAILY_COST_QUOTA_KEY ? <DailyCostUsed row={row} t={t} /> : null}
+        </>
+      ),
     },
     {
       id: 'source',
@@ -282,6 +370,48 @@ function policyColumns(
 }
 
 /** Legacy 218: an "always allow" given for another definition (or none on record). */
+/**
+ * C-032 (M2): an unlimited daily cost row gets one line for whoever may set it — the workspace has
+ * no ceiling on what its model calls cost a day. Both the owner's own 「不限」 and the one the M2
+ * migration wrote for a workspace that predates the default (`isDefault: false`, `updatedBy:
+ * null`) read the same; nobody else is shown it, since they could not act on it.
+ */
+function UnlimitedDailyCostNotice({
+  rows,
+  canSet,
+  onSet,
+}: {
+  readonly rows: readonly QuotaListEntryWire[];
+  readonly canSet: boolean;
+  readonly onSet: (row: QuotaListEntryWire) => void;
+}) {
+  const t = useT();
+  const row = rows.find((r) => r.key === DAILY_COST_QUOTA_KEY);
+  if (!canSet || row === undefined || row.value !== null) return null;
+  return (
+    <div className="mb-3">
+      <Notice tone="warn" testId="quota-daily-cost-unlimited">
+        <span className="row-wrap">
+          <span>
+            {t(
+              '每工作区日成本现在不限：模型调用一天花多少都不会停。建议设一个上限，到 80% 时会提醒，到线后当天的委派和模型调用会被拒，00:00 UTC 恢复。',
+              'The daily cost budget is unlimited: model calls never stop, whatever they cost in a day. Set a limit — at 80% you are warned, and once it is reached the day’s delegations and model calls are refused until 00:00 UTC.',
+            )}
+          </span>
+          <Button
+            variant="secondary"
+            size="s"
+            onClick={() => onSet(row)}
+            data-testid="quota-daily-cost-set"
+          >
+            {t('设上限', 'Set a limit')}
+          </Button>
+        </span>
+      </Notice>
+    </div>
+  );
+}
+
 function isSuspended(policy: PolicyWire): boolean {
   return policy.autoApprove && policy.autoApproveConsent !== 'current';
 }
@@ -543,15 +673,39 @@ export function ModelsPage({ http }: ModelsPageProps) {
               testId="quotas-empty"
             />
           ) : (
-            <DataTable
-              columns={quotaColumns(t, { canManage: canSetQuota, onEdit: setQuotaEditor, http })}
-              data={quotas.state.data.items}
-              getRowId={(row) => row.key}
-              ariaLabel="Quotas"
-              testId="quotas-table"
-              rowTestId={(row) => `quota-row-${row.key}`}
-            />
+            <>
+              <UnlimitedDailyCostNotice
+                rows={quotas.state.data.items}
+                canSet={canSetQuota}
+                onSet={setQuotaEditor}
+              />
+              <DataTable
+                columns={quotaColumns(t, { canManage: canSetQuota, onEdit: setQuotaEditor, http })}
+                data={quotas.state.data.items}
+                getRowId={(row) => row.key}
+                ariaLabel="Quotas"
+                testId="quotas-table"
+                rowTestId={(row) => `quota-row-${row.key}`}
+              />
+            </>
           )}
+        </DashboardCard>
+      ) : null}
+
+      {/* CB8-2 (C-029): model usage per UTC day — the owner's read, since it lists what each
+       *  person spent (`get_llm_usage_daily`, owner only); no one else is asked or shown it. */}
+      {can('get_llm_usage_daily') === true ? (
+        <DashboardCard
+          title={t('用量趋势', 'Usage trend')}
+          titleInfo={{
+            topic: t('用量趋势', 'Usage trend'),
+            text: t(
+              '每个 UTC 日的模型调用与费用，和每工作区日成本上限用同一个日界。按人拆分时，调用记在「为谁做的」那个人名下，评测的试跑记在平台的评测服务下。',
+              'Model calls and cost per UTC day, the same day the daily cost limit resets on. Split by person, a call counts for whoever it was made for; evaluation runs count for the platform’s evaluation service.',
+            ),
+          }}
+        >
+          <UsageTrend http={http} scope="workspace" testId="usage-trend" />
         </DashboardCard>
       ) : null}
 

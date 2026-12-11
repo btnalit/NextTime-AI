@@ -664,9 +664,15 @@ describe('where a request came from (legacy 1052, C-006 TR4)', () => {
     const origin = screen.getByTestId('approval-origin');
     expect(origin.textContent).toContain('来自目标「巡检主站并汇报」的步骤');
     expect(within(origin).getByTestId('approval-from-step').textContent).toBe('check-site');
+    // #1756 UX P3: the statement is read as text in body colour; opening the goal is a short
+    // link of its own right after the step, so the quoted statement never reads as a link.
     const goal = within(origin).getByTestId('approval-from-goal');
-    expect(goal.tagName).toBe('A');
-    expect(goal.getAttribute('href')).toBe(hrefs.goal('goal-1'));
+    expect(goal.tagName).toBe('SPAN');
+    expect(goal.className).toContain('approval-origin-goal');
+    const open = within(origin).getByTestId('approval-from-goal-link');
+    expect(open.tagName).toBe('A');
+    expect(open.textContent).toBe('打开目标');
+    expect(open.getAttribute('href')).toBe(hrefs.goal('goal-1'));
     const trigger = within(origin).getByTestId('approval-from-trigger');
     expect(trigger.textContent).toBe('定时任务「每日巡检」');
     expect(trigger.getAttribute('href')).toBe(hrefs.trigger('trigger-1'));
@@ -677,6 +683,7 @@ describe('where a request came from (legacy 1052, C-006 TR4)', () => {
     const goal = screen.getByTestId('approval-from-goal');
     expect(goal.tagName).toBe('SPAN');
     expect(goal.textContent).toBe('「巡检主站并汇报」');
+    expect(screen.queryByTestId('approval-from-goal-link')).toBeNull();
     expect(
       screen.getByTestId('approval-detail').querySelector(`a[href="${hrefs.goal('goal-1')}"]`),
     ).toBeNull();
@@ -686,7 +693,7 @@ describe('where a request came from (legacy 1052, C-006 TR4)', () => {
 
   it('the owner opens the goal of anyone’s step', () => {
     renderDetail({ fromGoalStep }, { callerPrincipalId: 'principal-b', callerIsOwner: true });
-    expect(screen.getByTestId('approval-from-goal').getAttribute('href')).toBe(
+    expect(screen.getByTestId('approval-from-goal-link').getAttribute('href')).toBe(
       hrefs.goal('goal-1'),
     );
     expect(screen.queryByTestId('approval-from-trigger')).toBeNull();
