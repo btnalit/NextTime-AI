@@ -1200,6 +1200,24 @@ describe.runIf(DATABASE_URL !== undefined)(
         'system.model_refused',
       ]);
 
+      // The budget's record comes first only for a Turn its model never answered (legacy 589): one
+      // the model answered before the budget ran out is a refused call like any other, and the
+      // runbook sends whoever reads it to the Turn's last `llm_usage` row for which budget.
+      const answeredFirst = await startTurn();
+      await meter(entry, answeredFirst.turnId, 'completed');
+      await meter(entry, answeredFirst.turnId, 'workspace_daily_cost');
+      await sink.handle({
+        ...turnEnded(answeredFirst.chatId, answeredFirst.turnId, 'completed'),
+        modelRefusal: 'refused',
+      });
+      const answeredRow = await turnRow(answeredFirst.turnId);
+      expect(answeredRow?.status).toBe('failed');
+      expect(answeredRow?.metadata.modelRefusal).toBe('refused');
+      expect(answeredRow?.metadata).not.toHaveProperty('modelRefused');
+      expect((await systemMessages(answeredFirst.chatId)).map((message) => message.kind)).toEqual([
+        'system.model_call_failed',
+      ]);
+
       const interrupted = await startTurn();
       await sink.handle({
         ...turnEnded(interrupted.chatId, interrupted.turnId, 'interrupted'),

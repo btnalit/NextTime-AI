@@ -79,7 +79,10 @@ import { insertChatMessage } from './service.js';
  * never pi's text or the provider's body), and `endTurn` ends it the same way — `failed`,
  * `metadata.modelRefusal` — and writes a `system.model_call_failed` message naming the kind.
  * The same precedence holds: a budget refusal is answered 402 and so also reaches agent-host as a
- * refused call, but llm-proxy's own record of it wins and the Chat is told which budget.
+ * refused call, but llm-proxy's own record of it wins and the Chat is told which budget. That record
+ * wins only for a Turn whose model never answered (`entryTurnRefusedOnly`, legacy 589): a Turn the
+ * model answered before the budget ran out ends `refused` here, and its last `llm_usage` row names
+ * the budget.
  *
  * Where `metadata.modelRefusal` comes from (legacy 901): pi's record of the call, made in the agent
  * container and read by agent-host from pi's error text — not checked against llm-proxy's records
