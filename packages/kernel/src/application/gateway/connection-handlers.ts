@@ -16,6 +16,7 @@ import {
   type GateTarget,
   type GatekeeperClient,
   GatekeeperClientError,
+  gateCallChangedNothing,
 } from '../../adapters/gatekeeper-client/index.js';
 import {
   type OutboundTargetGuard,
@@ -100,12 +101,14 @@ import { grantAuditPayload, toWireConnectionRequest, toWireGrant } from './resou
  * open, and only then lands the Gatekeeper (every DB write: consume the secret, register it, import
  * the manifest, record the self connection, complete the ConnectionRequest, emit
  * `ConnectionCreated`) in one transaction that makes the checks that may have changed again. A gate
- * that refuses the credential leaves nothing behind — no Gatekeeper, the card still open, the
- * secret still usable. A landing refused after the credential was stored withdraws it from the gate
- * (`deleteConnectedAccount`), still holding the lock, and says if it could not. Either way
- * `connection.not_created` records the attempt; a landing records `gatekeeper.self_connected`. The
- * credential lives only in this call's memory: the `credentials` and `connectionSecret` params
- * never reach `audit_records` (`packages/shared/src/capabilities.ts`'s
+ * that refuses the credential, or that it never reached, leaves nothing behind — no Gatekeeper, the
+ * card still open, the secret still usable. A landing refused after the credential was stored, or a
+ * store whose answer was lost (it may have stored it: `gateCallChangedNothing`), withdraws it from
+ * the gate (`deleteConnectedAccount`), still holding the lock, and says if it could not. A landing
+ * whose commit failed after the transaction went through is a connection made: nothing is
+ * withdrawn. Either way `connection.not_created` records the attempt; a landing records
+ * `gatekeeper.self_connected`. The credential lives only in this call's memory: the `credentials`
+ * and `connectionSecret` params never reach `audit_records` (`packages/shared/src/capabilities.ts`'s
  * `create_connection.redactedParamKeys`, applied generically by `dispatch.ts`), and neither the
  * result, an audit row nor a log line repeats it.
  *
@@ -682,8 +685,9 @@ export function connectionSecretServedAProposal(capability: string): ConnectionS
 export const GATEKEEPER_SELF_CONNECTED_AUDIT_ACTION = 'gatekeeper.self_connected';
 
 /** Legacy 1074 site 10: the audit row of a `create_connection` that got past its checks and then did
- *  not connect — at which stage, with which code, and (once the credential was stored on the gate)
- *  whether it was withdrawn again. */
+ *  not connect — at which stage, with which code, and, once the credential was (`credentialStored:
+ *  true`) or may have been (`'unknown'`: the gate's answer to the store was lost) stored on the
+ *  gate, whether it was withdrawn again (`credentialRemoved`). */
 export const CONNECTION_NOT_CREATED_AUDIT_ACTION = 'connection.not_created';
 
 /** Where a connection that did not land stopped — `connection.not_created`'s `stage`. */
@@ -704,13 +708,26 @@ interface ConnectionAttempt {
 /** How far a connection got — read by the withdrawal and the `connection.not_created` row. */
 interface ConnectionProgress {
   stage: ConnectionStage;
-  stored: boolean;
+  /** Whether the credential is on the gate: `'unknown'` when the store failed in a way that may
+   *  have stored it (`gateCallChangedNothing`) — withdrawn as a stored one is. */
+  stored: boolean | 'unknown';
   credentialRemoved?: boolean;
+}
+
+/** What a landing returns — the call's result. */
+interface LandedConnection {
+  readonly gatekeeperId: string;
+  readonly importedOperationNames: string[];
+  readonly skippedOperationNames: string[];
+  readonly connectionRequestId: string | null;
 }
 
 /** What the owner is told, after the original refusal, when the credential stays on the gate. */
 const CREDENTIAL_LEFT_ON_GATE =
   ' — the credential was stored on the gate and could not be withdrawn; connecting again with the same secret overwrites it, or clear it on the gate';
+/** The same, when the gate's answer to the store was lost. */
+const CREDENTIAL_MAY_BE_LEFT_ON_GATE =
+  ' — the gate may have stored the credential, and it could not be withdrawn; connecting again with the same secret overwrites it, or clear it on the gate';
 
 /** The session lock a connection holds from its first call to the gate to its landing or
  *  withdrawal — one per secret (legacy 711: one call at a time sends a secret out; only a repeat of
@@ -848,7 +865,8 @@ async function completeConnection(
     // whether it worked; a row that cannot be written never replaces the refusal.
     await recordConnectionNotCreated(pool, current, attempt, progress, err);
     if (progress.credentialRemoved === false && err instanceof Error) {
-      err.message += CREDENTIAL_LEFT_ON_GATE;
+      err.message +=
+        progress.stored === 'unknown' ? CREDENTIAL_MAY_BE_LEFT_ON_GATE : CREDENTIAL_LEFT_ON_GATE;
     }
     throw err;
   }
@@ -884,20 +902,43 @@ async function connectHoldingSecret(
 
     if (attempt.accountOf !== undefined) {
       progress.stage = 'credential';
-      // A refusal here leaves nothing: nothing has landed and the secret is still usable.
-      await current.gatekeeperClient.storeConnectedAccount(gate, {
-        onBehalfOf: attempt.accountOf,
-        credential: params.credentials as Record<string, unknown>,
-      });
+      try {
+        await current.gatekeeperClient.storeConnectedAccount(gate, {
+          onBehalfOf: attempt.accountOf,
+          credential: params.credentials as Record<string, unknown>,
+        });
+      } catch (err) {
+        // A refusal, or a store that never reached the gate, leaves nothing: nothing has landed and
+        // the secret is still usable. Any other failure (a timeout, a connection lost once the
+        // request may have been written, an answer the client could not read) may have stored it,
+        // so it is withdrawn as a stored one is — a gate's delete of an empty slot changes nothing.
+        if (!gateCallChangedNothing(err)) progress.stored = 'unknown';
+        throw err;
+      }
       progress.stored = true;
     }
 
     progress.stage = 'landing';
-    return await withWorkspace(pool, scope, (client) =>
-      landSelfConnection(client, attempt, operations),
-    );
+    const landing: { result?: LandedConnection } = {};
+    try {
+      return await withWorkspace(pool, scope, async (client) => {
+        landing.result = await landSelfConnection(client, attempt, operations);
+        return landing.result;
+      });
+    } catch (err) {
+      // The landing ran to its end and then failed — at `COMMIT`, which may have gone through all
+      // the same (a connection lost at that moment). If its Gatekeeper is there, the connection
+      // was made: it keeps its credential, and nothing is recorded as not created.
+      if (
+        landing.result !== undefined &&
+        (await landedAfterAll(pool, attempt, landing.result.gatekeeperId))
+      ) {
+        return landing.result;
+      }
+      throw err;
+    }
   } catch (err) {
-    if (progress.stored) {
+    if (progress.stored !== false) {
       // Withdrawn before the lock goes, so a retry with this secret cannot store first and then
       // lose its credential to this withdrawal. The gate keeps one credential per person
       // (`onBehalfOf`), so this removes the slot, whoever filled it — safe because a self-connected
@@ -917,7 +958,7 @@ async function landSelfConnection(
   client: PoolClient,
   attempt: ConnectionAttempt,
   operations: readonly Operation[],
-): Promise<unknown> {
+): Promise<LandedConnection> {
   const { workspaceId, principalId, params, salt } = attempt;
   const allowance = await assertConnectorAllowsSelfConnection(
     client,
@@ -978,6 +1019,25 @@ async function landSelfConnection(
   };
 }
 
+/** Whether the Gatekeeper a landing created is there after all, read on another connection: the
+ *  secret's salt names the one Gatekeeper that holds it (legacy 711). A read that fails cannot
+ *  tell, and the connection is taken as not made. */
+async function landedAfterAll(
+  pool: PoolLike,
+  attempt: ConnectionAttempt,
+  gatekeeperId: string,
+): Promise<boolean> {
+  const { workspaceId, principalId, salt } = attempt;
+  try {
+    const holder = await withWorkspace(pool, { workspaceId, principalId }, (client) =>
+      findGatekeeperIdByConnectionSecretSalt(client, workspaceId, salt),
+    );
+    return holder === gatekeeperId;
+  } catch {
+    return false;
+  }
+}
+
 /** Takes the credential just stored back off the gate; whether that worked. Best effort: a failure
  *  is logged — the workspace, the stage, the closed-set codes; never the error, the address or the
  *  gate's words (a gate can echo a credential back) — and the caller says so. */
@@ -1034,7 +1094,12 @@ async function recordConnectionNotCreated(
           stage: progress.stage,
           code,
           ...(attempt.accountOf !== undefined ? { accountOf: attempt.accountOf } : {}),
-          ...(progress.stored ? { credentialRemoved: progress.credentialRemoved === true } : {}),
+          ...(progress.stored !== false
+            ? {
+                credentialStored: progress.stored,
+                credentialRemoved: progress.credentialRemoved === true,
+              }
+            : {}),
         },
       }),
     );

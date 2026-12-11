@@ -245,6 +245,32 @@ export function gateFailureRetry(err: unknown): GateFailureRetry {
   return status >= 400 && status < 500 ? 'deterministic' : 'transient';
 }
 
+/** What the client raises before anything leaves the kernel (status 0): no connection, no token
+ *  to authenticate with, an address the platform does not call. */
+const CLIENT_NOT_SENT: ReadonlySet<string> = new Set([
+  'gate_unreachable',
+  'gate_token_unavailable',
+  'target_refused',
+]);
+
+/**
+ * Legacy 1074 site 10 (review #501): whether a failed gate call certainly left the gate as it was —
+ * nothing was sent ({@link CLIENT_NOT_SENT}), or the gate answered with a redirect (never
+ * followed) or with a refusal of its own (an error envelope with a 4xx status, `connection_secret_
+ * missing` among them). Anything else may have been acted on: a timeout, a connection lost after the
+ * request may have been written (`gate_connection_lost`), a 5xx, an answer the client could not
+ * read (`invalid_response`, `response_too_large`) — and anything that is not a
+ * {@link GatekeeperClientError}. A code the client raises only before sending counts only with the
+ * status it raises it with: a gate's answer carries the status it came with.
+ */
+export function gateCallChangedNothing(err: unknown): boolean {
+  if (!(err instanceof GatekeeperClientError)) return false;
+  const { code, status } = err;
+  if (status === 0) return CLIENT_NOT_SENT.has(code);
+  if (code === 'invalid_response' || code === 'response_too_large') return false;
+  return (status >= 300 && status < 400) || (status >= 400 && status < 500);
+}
+
 /**
  * Legacy 287: a gate call that failed on the network, as the kernel repeats it — two codes, because
  * the two mean opposite things for an `apply`:

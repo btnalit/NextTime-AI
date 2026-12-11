@@ -2331,9 +2331,9 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zh: '连接没有建成',
     en: 'Connection not created',
     zhHint:
-      '连接通过了检查，但在读清单、存凭据或落库时停下，没有建成；记录停在哪一步和原因代码。凭据已存到门上的，还记录是否已从门上撤回。',
+      '连接通过了检查，但在读清单、存凭据或落库时停下，没有建成；记录停在哪一步和原因代码。凭据已存到门上或可能已存（门没回话）的，还记录是否已从门上撤回。',
     enHint:
-      'The connection passed its checks but stopped while reading the manifest, storing the credential or landing, and was not created; records the stage and the reason code, and, if the credential had reached the gate, whether it was withdrawn.',
+      'The connection passed its checks but stopped while reading the manifest, storing the credential or landing, and was not created; records the stage and the reason code, and, if the credential had or may have reached the gate (the gate did not answer), whether it was withdrawn.',
   },
   'gatekeeper.self_connected': {
     zh: '自接入的门已建成',

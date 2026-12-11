@@ -13,6 +13,7 @@ import type {
 } from '../../adapters/gatekeeper-client/index.js';
 import {
   GatekeeperClientError,
+  GatekeeperTimeoutError,
   createGateConnectionSecrets,
 } from '../../adapters/gatekeeper-client/index.js';
 import {
@@ -26,6 +27,7 @@ import { queryAudit } from '../../substrate/audit/index.js';
 import { GatekeeperLandingRefusedError, findSelfConnection } from '../gates/index.js';
 import {
   ConnectionCredentialRequiredError,
+  ConnectionEndpointIsPlatformGateError,
   type ConnectionHandlerDeps,
   ConnectionManifestFetchError,
   ConnectionSecretConflictError,
@@ -33,6 +35,7 @@ import {
   ConnectionSecretInUseError,
   ConnectionSecretInvalidError,
   ConnectorNotSelfServeError,
+  consumeIssuedConnectionSecret,
   createConnectionHandler,
   requestConnectionHandler,
   setConnectionHandlerDeps,
@@ -504,6 +507,47 @@ describe('create_connection before any fetch (R-27 predicate, R-01 secret) — n
     },
   );
 
+  it('legacy 1074 site 10 (review #501): a store whose answer was lost and that cannot be withdrawn — the caller is told the gate may have kept the credential', async () => {
+    const fake = createFakeGatekeeperClient();
+    const withdrawn: string[] = [];
+    setConnectionHandlerDeps({
+      gatekeeperClient: {
+        ...fake.client,
+        storeConnectedAccount: async () => {
+          throw new GatekeeperTimeoutError(
+            'gatekeeper client: gate/connected-accounts timed out after 1ms',
+            'gate/connected-accounts',
+          );
+        },
+        deleteConnectedAccount: async (_target, onBehalfOf) => {
+          withdrawn.push(onBehalfOf);
+          throw new Error('synthetic delete failure');
+        },
+      },
+      connectionSecrets: secrets,
+      outboundTargetGuard: async () => {},
+      refusalCodeOf: (err) => mapCapabilityError(err).code,
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let thrown: unknown;
+    try {
+      thrown = await call({
+        kind: 'http',
+        target: 'x',
+        endpoint: 'https://gate.owner.example',
+        connectionSecret: secrets.mint(WORKSPACE).secret,
+        credentials: { token: 'synthetic-token-answer-lost' },
+      }).catch((err: unknown) => err);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(thrown).toBeInstanceOf(GatekeeperTimeoutError);
+    expect(withdrawn).toEqual([OWNER]);
+    expect((thrown as Error).message).toContain(
+      'the gate may have stored the credential, and it could not be withdrawn',
+    );
+  });
+
   it('legacy 1074 site 10: a connection.not_created row that cannot be written changes nothing else — the credential is still withdrawn and the caller still gets the refusal', async () => {
     const fake = createFakeGatekeeperClient();
     const withdrawn: string[] = [];
@@ -642,7 +686,10 @@ describe.runIf(DATABASE_URL !== undefined)(
     /** `fake.client` with some of its calls replaced, wired as the composition root wires the
      *  handler: these cases are about the handler, not the predicate, so the loopback test endpoint
      *  is allowed explicitly (the predicate's own cases run in the suite above). */
-    function wire(overrides: Partial<GatekeeperClient> = {}): void {
+    function wire(
+      overrides: Partial<GatekeeperClient> = {},
+      depOverrides: Partial<ConnectionHandlerDeps> = {},
+    ): void {
       const deps: ConnectionHandlerDeps = {
         gatekeeperClient: { ...fake.client, ...overrides },
         connectionSecrets: secrets,
@@ -650,6 +697,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           policy: { platformSubnets: [], allowHosts: ['127.0.0.1'] },
         }),
         refusalCodeOf: (err) => mapCapabilityError(err).code,
+        ...depOverrides,
       };
       setConnectionHandlerDeps(deps);
     }
@@ -1505,6 +1553,278 @@ describe.runIf(DATABASE_URL !== undefined)(
           cliConnection('withdrawal-holds-the-secret-c', secret),
         ),
       ).resolves.toMatchObject({ gatekeeperId: expect.any(String) });
+    });
+
+    it.each([
+      [
+        'a timeout',
+        () =>
+          new GatekeeperTimeoutError(
+            'gatekeeper client: gate/connected-accounts timed out after 1ms',
+            'gate/connected-accounts',
+          ),
+        GatekeeperTimeoutError,
+        'gatekeeper_timeout',
+      ],
+      [
+        'a connection lost after the request was sent',
+        () =>
+          new GatekeeperClientError(
+            'gatekeeper client: gate/connected-accounts: the connection to the gate failed after the request may have been sent — the gate may have received it',
+            { code: 'gate_connection_lost', status: 0 },
+          ),
+        GatekeeperClientError,
+        'gate_connection_lost',
+      ],
+    ] as const)(
+      'legacy 1074 site 10 (review #501): a store whose answer is lost (%s) may have stored the credential — it is withdrawn from the slot it went to, and the row says the store is unknown',
+      async (_label, failure, failureClass, code) => {
+        const owner = humanCaller(workspaceId, ownerId, 'owner');
+        const memberId = await adminInsertPrincipal('member', `member-${randomUUID()}`);
+        const card = await withWorkspace(pool, { workspaceId, principalId: memberId }, (client) =>
+          requestConnection(client, workspaceId, {
+            kind: 'http',
+            target: 'answer-lost',
+            requestedBy: { id: memberId, kind: 'human' },
+          }),
+        );
+        const secret = await newSecret();
+        const salt = secrets.saltOf(workspaceId, secret) as string;
+        const endpoint = unusedEndpoint();
+        const withdrawn: Array<{ endpoint: string; onBehalfOf: string }> = [];
+        wire({
+          // The gate keeps it, and its answer never arrives.
+          storeConnectedAccount: async (target, input) => {
+            fake.storeConnectedAccountCalls.push({ endpoint: target.endpoint, input });
+            throw failure();
+          },
+          deleteConnectedAccount: async (target, onBehalfOf) => {
+            withdrawn.push({ endpoint: target.endpoint, onBehalfOf });
+          },
+        });
+        const before = await auditIdsOf('connection.not_created');
+        const refused = await dispatchCapability({ pool }, owner, 'create_connection', {
+          connectionRequestId: card.id,
+          kind: 'http',
+          target: 'answer-lost',
+          endpoint,
+          connectionSecret: secret,
+          credentials: { token: 'answer-lost-credential' },
+        }).catch((err: unknown) => err);
+        expect(refused).toBeInstanceOf(failureClass);
+        // Withdrawn, so nothing to say about it.
+        expect((refused as Error).message).not.toContain('could not be withdrawn');
+        // From the slot it went to: the card's requester's, not the caller's.
+        expect(fake.storeConnectedAccountCalls.map((entry) => entry.input.onBehalfOf)).toEqual([
+          memberId,
+        ]);
+        expect(withdrawn).toEqual([{ endpoint, onBehalfOf: memberId }]);
+        expect(await gatekeeperIdsAt(endpoint)).toEqual([]);
+        expect(await issuance(salt)).toEqual([
+          { issued_via: 'mint_connection_secret', consumed_by: null },
+        ]);
+        const rows = await notCreatedSince(before);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+          resourceType: 'connection_request',
+          resourceId: card.id,
+          payload: {
+            stage: 'credential',
+            code,
+            accountOf: memberId,
+            credentialStored: 'unknown',
+            credentialRemoved: true,
+          },
+        });
+        expect(JSON.stringify(rows[0]?.payload)).not.toContain('answer-lost-credential');
+      },
+    );
+
+    /** `pool`, except that the first transaction to consume a connection secret has its `COMMIT`
+     *  go through and then fail, as a connection lost at that moment does. */
+    function commitLostAfterConsuming(real: Pool): { pool: PoolLike; lost: () => number } {
+      let lost = 0;
+      const wrap = (client: PoolClient): PoolClient => {
+        let consumed = false;
+        const query = async (...args: unknown[]) => {
+          const text = typeof args[0] === 'string' ? args[0] : '';
+          if (text === 'BEGIN') consumed = false;
+          if (/update connection_secret_issuances set consumed_at/.test(text)) consumed = true;
+          if (text === 'COMMIT' && consumed && lost === 0) {
+            await client.query('COMMIT');
+            lost += 1;
+            throw new Error('Connection terminated unexpectedly');
+          }
+          return (client.query as (...a: unknown[]) => Promise<unknown>)(...args);
+        };
+        return new Proxy(client, {
+          get(target, prop) {
+            if (prop === 'query') return query;
+            const value = Reflect.get(target, prop, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      };
+      return { pool: { connect: async () => wrap(await real.connect()) }, lost: () => lost };
+    }
+
+    it('legacy 1074 site 10 (review #493): a landing whose COMMIT failed after it went through is a connection made — its credential stays on the gate, nothing is recorded as not created', async () => {
+      const owner = humanCaller(workspaceId, ownerId, 'owner');
+      const endpoint = unusedEndpoint();
+      const withdrawn: string[] = [];
+      wire({
+        deleteConnectedAccount: async (_target, onBehalfOf) => {
+          withdrawn.push(onBehalfOf);
+        },
+      });
+      const secret = await newSecret();
+      const lossy = commitLostAfterConsuming(pool);
+      const before = await auditIdsOf('connection.not_created');
+      const result = (await dispatchCapability({ pool: lossy.pool }, owner, 'create_connection', {
+        kind: 'http',
+        target: 'commit-answer-lost',
+        endpoint,
+        connectionSecret: secret,
+        credentials: { token: 'commit-answer-lost-credential' },
+      })) as { gatekeeperId: string };
+      expect(lossy.lost()).toBe(1);
+      expect(await gatekeeperIdsAt(endpoint)).toEqual([result.gatekeeperId]);
+      expect(withdrawn).toEqual([]);
+      expect(await notCreatedSince(before)).toEqual([]);
+      expect(
+        (await auditRowsOf('gatekeeper.self_connected')).filter(
+          (row) => row.resourceId === result.gatekeeperId,
+        ),
+      ).toHaveLength(1);
+    });
+
+    it('legacy 1074 site 10 (review #493, #501): the owner’s addresses are checked again after the call commits — refused then, neither the endpoint nor the manifest source is called', async () => {
+      const owner = humanCaller(workspaceId, ownerId, 'owner');
+      const allowed = createOutboundTargetGuard({
+        policy: { platformSubnets: [], allowHosts: ['127.0.0.1'] },
+      });
+      const refusing = createOutboundTargetGuard({ policy: { platformSubnets: [] } });
+      let checks = 0;
+      const fetchImpl = vi.fn<typeof fetch>(async () => new Response('{}'));
+      wire(
+        {},
+        {
+          fetchImpl,
+          // Allowed while the call is checked (the endpoint, then the manifest source); refused
+          // from then on, as a changed allow list or a re-resolved name would be.
+          outboundTargetGuard: async (url, subject) => {
+            checks += 1;
+            await (checks <= 2 ? allowed : refusing)(url, subject);
+          },
+        },
+      );
+      const endpoint = unusedEndpoint();
+      const before = await auditIdsOf('connection.not_created');
+      const refused = await dispatchCapability({ pool }, owner, 'create_connection', {
+        kind: 'http',
+        target: 'addresses-checked-again',
+        endpoint,
+        manifestSource: `${endpoint}/openapi.json`,
+        credentialKind: 'shared',
+        connectionSecret: await newSecret(),
+      }).catch((err: unknown) => err);
+      expect(refused).toBeInstanceOf(OutboundTargetRefusedError);
+      expect(checks).toBe(3);
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(fake.targets).toEqual([]);
+      expect(await gatekeeperIdsAt(endpoint)).toEqual([]);
+      const rows = await notCreatedSince(before);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.payload).toMatchObject({
+        stage: 'manifest',
+        code: mapCapabilityError(refused).code,
+      });
+    });
+
+    it('legacy 1074 site 10 (review #501): a secret a proposal took after the call committed is refused under the lock, before anything is sent to the endpoint', async () => {
+      const secret = await newSecret();
+      const salt = secrets.saltOf(workspaceId, secret) as string;
+      const checked = await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+        createConnectionHandler(
+          client,
+          workspaceId,
+          {
+            kind: 'http',
+            target: 'proposal-took-the-secret',
+            endpoint: unusedEndpoint(),
+            connectionSecret: secret,
+            credentials: { token: 'proposal-took-the-secret-credential' },
+          },
+          { channel: 'human', principalId: ownerId },
+        ),
+      );
+      // Between the call's commit and its lock, a move of another gate is proposed with the same
+      // secret, which binds it (legacy 711).
+      await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+        consumeIssuedConnectionSecret(client, workspaceId, salt, 'propose_gate_address_change'),
+      );
+      const before = await auditIdsOf('connection.not_created');
+      const refused = await checked.afterCommit?.(pool).catch((err: unknown) => err);
+      expect(refused).toBeInstanceOf(ConnectionSecretInUseError);
+      expect(fake.targets).toEqual([]);
+      expect(fake.storeConnectedAccountCalls).toEqual([]);
+      const rows = await notCreatedSince(before);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.payload).toMatchObject({
+        stage: 'secret',
+        code: mapCapabilityError(refused).code,
+      });
+      expect(rows[0]?.payload).not.toHaveProperty('credentialRemoved');
+    });
+
+    it('legacy 1074 site 10 (review #501): an address the platform catalogued after the call committed is refused at the landing, and the credential stored there is withdrawn', async () => {
+      const owner = humanCaller(workspaceId, ownerId, 'owner');
+      // A host of its own: a catalogue entry matches every connection on its host.
+      const name = `catalogued-meanwhile-${randomUUID().slice(0, 8)}`;
+      const host = `${name}.example.invalid`;
+      const gateId = `${name}-gate`;
+      const endpoint = `http://${host}:9/self`;
+      const withdrawn: Array<{ endpoint: string; onBehalfOf: string }> = [];
+      wire(
+        {
+          storeConnectedAccount: async (target, input) => {
+            fake.storeConnectedAccountCalls.push({ endpoint: target.endpoint, input });
+            await pool.query(
+              `insert into gate_instances (gate_id, connector, display_name, transport_kind, endpoint, status)
+               values ($1, 'http', $1, 'http', $2, 'enabled')`,
+              [gateId, `http://${host}:9`],
+            );
+          },
+          deleteConnectedAccount: async (target, onBehalfOf) => {
+            withdrawn.push({ endpoint: target.endpoint, onBehalfOf });
+          },
+        },
+        { outboundTargetGuard: async () => {} },
+      );
+      const before = await auditIdsOf('connection.not_created');
+      let refused: unknown;
+      try {
+        refused = await dispatchCapability({ pool }, owner, 'create_connection', {
+          kind: 'http',
+          target: 'catalogued-meanwhile',
+          endpoint,
+          connectionSecret: await newSecret(),
+          credentials: { token: 'catalogued-meanwhile-credential' },
+        }).catch((err: unknown) => err);
+      } finally {
+        await pool.query('delete from gate_instances where gate_id = $1', [gateId]);
+      }
+      expect(refused).toBeInstanceOf(ConnectionEndpointIsPlatformGateError);
+      expect(withdrawn).toEqual([{ endpoint, onBehalfOf: ownerId }]);
+      expect(await gatekeeperIdsAt(endpoint)).toEqual([]);
+      const rows = await notCreatedSince(before);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.payload).toMatchObject({
+        stage: 'landing',
+        code: mapCapabilityError(refused).code,
+        credentialStored: true,
+        credentialRemoved: true,
+      });
     });
 
     it('legacy 1074 site 10: a landing records gatekeeper.self_connected — the Gatekeeper, whose account the credential went to, the card — and no credential', async () => {
