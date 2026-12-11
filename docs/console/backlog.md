@@ -45,9 +45,9 @@
 | C-026 | 前端 → 后端 | 系统的环境标签，审批规则可按环境写 | — | 待后端 | | 给「审批策略」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P2 |
 | C-027 | 前端 → 后端 | `set_agent_profile` 按单个动作排除 | — | 待后端 | | 给「我的智能体」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P3 |
 | C-028 | 前端 → 后端 | 成员分组与按组授权 | — | 待后端 | | 给「成员」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P3 |
-| C-029 | 前端 → 后端 | 用量与费用趋势（按天、成员、定时任务） | — | 待后端 | | 给「模型与配额」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P2 |
+| C-029 | 前端 → 后端 | 用量与费用趋势（按天、成员、定时任务） | CB8 | 待适配 | | 给「模型与配额」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P2。CB8 接上 `get_llm_usage_daily`（所有者）：最近 1 到 90 个 UTC 日每天的调用、被拒、tokens、费用与没价格的调用数，可按人（`member`，评测账号标 `internal`）或按模型拆，前 20 组之外并成「其他」，见[设计](../console-backend-followup-design-2026-12-03.md) 3.1。按定时任务拆随 TR4c。控制台由后端作者在 CB8-2 做 |
 | C-030 | 前端 → 后端 | 邀请链接与批量导入用户 | — | 待后端 | | 给「平台 · 用户」页。需求见 [backend-requests.md](backend-requests.md) 7.19。P2 |
-| C-031 | 前端 → 后端 | 平台用量按天，可按工作区、按模型拆分 | — | 待后端 | | 给「平台概览」的费用趋势。需求见 [backend-requests.md](backend-requests.md) 7.20。P2 |
+| C-031 | 前端 → 后端 | 平台用量按天，可按工作区、按模型拆分 | CB8 | 待适配 | | 给「平台概览」的费用趋势。需求见 [backend-requests.md](backend-requests.md) 7.20。P2。CB8 另开 `platform_llm_usage_daily`（不放进 `platform_status`，理由见[设计](../console-backend-followup-design-2026-12-03.md) 3.1），按工作区或按模型拆，数的含义同 C-029。控制台由后端作者在 CB8-2 做 |
 | C-032 | 前端 → 后端 | 「模型与配额」的每工作区日成本一行显示今天已花多少、几点重新算（`list_quotas` 新字段 `used`、`resetsAt`），这一行不限时给所有者一条设上限的提示 | #1698 | 待适配 | | M2：新工作区出厂 $10/天，升级前的工作区由迁移写成不限。编号沿用控制台需求 C-032（配额的已用值与重置时间），后端一半即后端跟进方案的 CB2。需求里并发 Worker 数的当前值这次没做，要的话另起一行。契约见来源 PR 正文「控制台契约」 |
 | C-033 | 前端 → 后端 | 平台计数的 7 天前基数 | — | 待后端 | | 给「平台概览」指标块的对比行。需求见 [backend-requests.md](backend-requests.md) 7.20。P3 |
 | C-034 | 前端 → 后端 | 能力包版本的预览标识与风险说明 | — | 待后端 | | 给「能力包」的列表和详情（评审 P3-5）。需求见 [backend-requests.md](backend-requests.md) 7.21。P3 |

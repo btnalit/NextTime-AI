@@ -38,3 +38,4 @@ export * from './admin-agent.js';
 export * from './notification.js';
 export * from './trigger.js';
 export * from './attachment.js';
+export * from './usage.js';

@@ -34869,6 +34869,339 @@
     "sideEffects": false
   },
   {
+    "channel": "human",
+    "group": "governance",
+    "minRole": "owner",
+    "mode": "observe",
+    "name": "get_llm_usage_daily",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "days": {
+          "maximum": 90,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "groupBy": {
+          "enum": [
+            "member",
+            "model"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "checkedAt": {
+          "type": "string"
+        },
+        "days": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "calls": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "costUsd": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "date": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              "groups": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "calls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "costUsd": {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "group": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "inputTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "outputTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "refusedCalls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "unpricedCalls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "calls",
+                    "refusedCalls",
+                    "inputTokens",
+                    "outputTokens",
+                    "costUsd",
+                    "unpricedCalls",
+                    "group"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "inputTokens": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "outputTokens": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "refusedCalls": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "unpricedCalls": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "calls",
+              "refusedCalls",
+              "inputTokens",
+              "outputTokens",
+              "costUsd",
+              "unpricedCalls",
+              "date",
+              "groups"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "from": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "groupBy": {
+          "anyOf": [
+            {
+              "enum": [
+                "member",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "groups": {
+          "items": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "calls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "costUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "inputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "internal": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "const": "member",
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "outputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "principalId": {
+                    "type": "string"
+                  },
+                  "principalKind": {
+                    "enum": [
+                      "human",
+                      "agent",
+                      "service"
+                    ],
+                    "type": "string"
+                  },
+                  "refusedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "unpricedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "calls",
+                  "refusedCalls",
+                  "inputTokens",
+                  "outputTokens",
+                  "costUsd",
+                  "unpricedCalls",
+                  "kind",
+                  "principalId",
+                  "principalKind",
+                  "name",
+                  "internal"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "calls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "costUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "inputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "const": "model",
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "outputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "refusedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "unpricedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "calls",
+                  "refusedCalls",
+                  "inputTokens",
+                  "outputTokens",
+                  "costUsd",
+                  "unpricedCalls",
+                  "kind",
+                  "provider",
+                  "model"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "calls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "costUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "groupCount": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "inputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "const": "others",
+                    "type": "string"
+                  },
+                  "outputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "refusedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "unpricedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "calls",
+                  "refusedCalls",
+                  "inputTokens",
+                  "outputTokens",
+                  "costUsd",
+                  "unpricedCalls",
+                  "kind",
+                  "groupCount"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "to": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "days",
+        "checkedAt",
+        "groupBy",
+        "groups"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
     "channel": "handle",
     "group": "graph",
     "minRole": "member",
@@ -59510,6 +59843,322 @@
         "total",
         "expiryThresholdDays",
         "checkedAt"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
+    "channel": "human",
+    "group": "platform",
+    "mode": "observe",
+    "name": "platform_llm_usage_daily",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "days": {
+          "maximum": 90,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "groupBy": {
+          "enum": [
+            "workspace",
+            "model"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "checkedAt": {
+          "type": "string"
+        },
+        "days": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "calls": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "costUsd": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "date": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              "groups": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "calls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "costUsd": {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "group": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "inputTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "outputTokens": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "refusedCalls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "unpricedCalls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "calls",
+                    "refusedCalls",
+                    "inputTokens",
+                    "outputTokens",
+                    "costUsd",
+                    "unpricedCalls",
+                    "group"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "inputTokens": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "outputTokens": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "refusedCalls": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "unpricedCalls": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "calls",
+              "refusedCalls",
+              "inputTokens",
+              "outputTokens",
+              "costUsd",
+              "unpricedCalls",
+              "date",
+              "groups"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "from": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "groupBy": {
+          "anyOf": [
+            {
+              "enum": [
+                "workspace",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "groups": {
+          "items": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "calls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "costUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "inputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "const": "workspace",
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "outputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "refusedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "unpricedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "workspaceId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "calls",
+                  "refusedCalls",
+                  "inputTokens",
+                  "outputTokens",
+                  "costUsd",
+                  "unpricedCalls",
+                  "kind",
+                  "workspaceId",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "calls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "costUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "inputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "const": "model",
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "outputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "refusedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "unpricedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "calls",
+                  "refusedCalls",
+                  "inputTokens",
+                  "outputTokens",
+                  "costUsd",
+                  "unpricedCalls",
+                  "kind",
+                  "provider",
+                  "model"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "calls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "costUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "groupCount": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "inputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "const": "others",
+                    "type": "string"
+                  },
+                  "outputTokens": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "refusedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "unpricedCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "calls",
+                  "refusedCalls",
+                  "inputTokens",
+                  "outputTokens",
+                  "costUsd",
+                  "unpricedCalls",
+                  "kind",
+                  "groupCount"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "to": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "days",
+        "checkedAt",
+        "groupBy",
+        "groups"
       ],
       "type": "object"
     },

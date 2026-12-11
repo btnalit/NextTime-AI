@@ -832,6 +832,12 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '列出工作区当前生效的配额。',
     enHint: "Lists the workspace's quotas in effect.",
   },
+  get_llm_usage_daily: {
+    zh: '查看每天的模型用量',
+    en: 'Daily model usage',
+    zhHint: '按天查看工作区的模型调用与费用，可按成员或模型拆分。',
+    enHint: "Shows the workspace's model calls and cost by day, split by member or model.",
+  },
   list_capability_names: {
     zh: '查看能力名称',
     en: 'List capability names',
@@ -2027,6 +2033,12 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     en: 'Service status',
     zhHint: '查看各服务健康，以及近30天模型用量。',
     enHint: 'Shows service health and 30-day model usage.',
+  },
+  platform_llm_usage_daily: {
+    zh: '查看平台每天的模型用量',
+    en: 'Platform daily model usage',
+    zhHint: '按天查看所有工作区的模型调用与费用，可按工作区或模型拆分。',
+    enHint: 'Shows model calls and cost across workspaces by day, split by workspace or model.',
   },
   list_modules: {
     zh: '查看模块',

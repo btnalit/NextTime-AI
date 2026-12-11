@@ -8,3 +8,4 @@
  * coordination happens through domain events (see packages/shared).
  */
 export * from './service.js';
+export * from './daily.js';

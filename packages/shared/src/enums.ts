@@ -526,6 +526,19 @@ export type LlmUsageRefusalScope = (typeof LLM_USAGE_REFUSAL_SCOPE_VALUES)[numbe
 export const LlmUsageRefusalScopeSchema = asEnum(LLM_USAGE_REFUSAL_SCOPE_VALUES);
 
 /**
+ * CB8 (C-029): how `get_llm_usage_daily` splits a workspace's model calls by day — by the person
+ * each call was made for (`member`: its Handle's `on_behalf_of`), or by provider and model.
+ */
+export const WORKSPACE_LLM_USAGE_GROUP_BY_VALUES = ['member', 'model'] as const;
+export type WorkspaceLlmUsageGroupBy = (typeof WORKSPACE_LLM_USAGE_GROUP_BY_VALUES)[number];
+export const WorkspaceLlmUsageGroupBySchema = asEnum(WORKSPACE_LLM_USAGE_GROUP_BY_VALUES);
+
+/** CB8 (C-031): how `platform_llm_usage_daily` splits every workspace's model calls by day. */
+export const PLATFORM_LLM_USAGE_GROUP_BY_VALUES = ['workspace', 'model'] as const;
+export type PlatformLlmUsageGroupBy = (typeof PLATFORM_LLM_USAGE_GROUP_BY_VALUES)[number];
+export const PlatformLlmUsageGroupBySchema = asEnum(PLATFORM_LLM_USAGE_GROUP_BY_VALUES);
+
+/**
  * S11 W1a E2 (S10 §5.4 "确定性失败分组"; victor 2026-10-23): the kind of failure a failed Task's
  * reason names, for a Skill's failure grouping (`get_skill_stats`). Closed: the free-text
  * `tasks.failure_reason` column never reaches a statistic — `taskFailureCategory` (`skill-stats.ts`)
