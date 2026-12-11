@@ -1,5 +1,6 @@
 import {
   type ActionFailureCode,
+  GOAL_STEP_STATEMENT_MAX_CHARS,
   type GoalPlan,
   GoalPlanSchema,
   type GoalPlannerMode,
@@ -9,6 +10,7 @@ import {
   type PlanRevisionProposer,
   STEP_RUN_STATUS_VALUES,
   type StepRunStatus,
+  clipCodePoints,
   failureCodeOfReason,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
@@ -306,6 +308,62 @@ export async function readFromTriggerOfStepRuns(
       triggerRunId: row.trigger_run_id,
     })),
   );
+}
+
+/** Legacy 1052 (C-006 TR4b): the goal step a request was made in, as the request's reads name it
+ *  (`ActionRequestWire.fromGoalStep`): the goal, a line of its statement, the step's key. */
+export interface GoalStepView {
+  readonly goalRunId: string;
+  readonly statement: string;
+  readonly statementTruncated: boolean;
+  readonly stepKey: string;
+}
+
+/** {@link GoalStepView} of each of `stepRunIds`, by step — one query, whatever their number. A step
+ *  of another workspace, or none, is not in the map. */
+export async function readGoalStepsOf(
+  client: PoolClient,
+  workspaceId: string,
+  stepRunIds: readonly string[],
+): Promise<ReadonlyMap<string, GoalStepView>> {
+  if (stepRunIds.length === 0) return new Map();
+  const result = await client.query<{
+    step_run_id: string;
+    step_key: string;
+    goal_run_id: string;
+    statement: string;
+  }>(
+    `select s.id as step_run_id, s.step_key, g.id as goal_run_id, g.statement
+       from step_runs s
+       join goal_runs g on g.workspace_id = s.workspace_id and g.id = s.goal_run_id
+      where s.workspace_id = $1 and s.id = any($2::uuid[])`,
+    [workspaceId, [...new Set(stepRunIds)]],
+  );
+  return new Map(
+    result.rows.map((row) => {
+      const line = statementLine(row.statement);
+      return [
+        row.step_run_id,
+        {
+          goalRunId: row.goal_run_id,
+          statement: line.text,
+          statementTruncated: line.truncated,
+          stepKey: row.step_key,
+        },
+      ];
+    }),
+  );
+}
+
+/** A goal's statement as one line on a card: shown as every read shows it (`shownFreeText` — the
+ *  credentials masked before anything is cut, so a cut never leaves part of one unmasked), then its
+ *  first line with text on it, at most {@link GOAL_STEP_STATEMENT_MAX_CHARS} characters (code
+ *  points, `…` where cut). `truncated` when any text was left out. */
+export function statementLine(statement: string): { text: string; truncated: boolean } {
+  const shown = shownFreeText(statement).trim();
+  const first = (shown.split('\n')[0] ?? '').trim();
+  const text = clipCodePoints(first, GOAL_STEP_STATEMENT_MAX_CHARS);
+  return { text, truncated: text !== first || first !== shown };
 }
 
 /** Each Trigger's name as it reads now — its revision in force's (goal/0021), shown as the

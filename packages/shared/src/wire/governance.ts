@@ -180,6 +180,21 @@ export const ActionRequestWireSchema = z
     // C-006 (TR1 contract): the scheduled task (Trigger) run whose goal made this request. Absent
     // on every other request. Set from TR4 on.
     fromTrigger: FromTriggerWireSchema.optional(),
+    // Legacy 1052 (C-006 TR4b): the goal step that made this request, so an approver who may not
+    // open the goal (D-21) still reads what it is for — on every read of a request a step made
+    // (`stepRunId`), absent on every other. `statement` is the goal's statement as every read shows
+    // it (credentials masked), its first line, at most GOAL_STEP_STATEMENT_MAX_CHARS characters
+    // with `…` where it was cut; `statementTruncated` when anything was left out. `stepKey` is the
+    // step's key in the plan.
+    fromGoalStep: z
+      .object({
+        goalRunId: z.string(),
+        statement: z.string(),
+        statementTruncated: z.boolean(),
+        stepKey: z.string(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type ActionRequestWire = z.infer<typeof ActionRequestWireSchema>;

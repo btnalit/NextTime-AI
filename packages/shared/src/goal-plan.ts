@@ -42,6 +42,9 @@ export const MAX_GOAL_NOTE_CHARS = 2000;
 /** S11 GO5c: the longest statement a goal is proposed with — what the requester wants, in a few
  *  sentences; the plan carries the detail. */
 export const MAX_GOAL_STATEMENT_CHARS = 2000;
+/** Legacy 1052 (C-006 TR4b): how much of a goal's statement a request its step made carries
+ *  (`ActionRequestWire.fromGoalStep`) — its first line, at most this many characters (code points). */
+export const GOAL_STEP_STATEMENT_MAX_CHARS = 200;
 /** S11 GO5c: the longest idempotency key `propose_goal` takes. */
 export const MAX_GOAL_IDEMPOTENCY_KEY_CHARS = 200;
 /** S11 GO10: the autonomous planning rounds a GoalRun opens with no step succeeding and no person

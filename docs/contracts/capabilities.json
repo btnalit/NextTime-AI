@@ -6084,6 +6084,30 @@
         "failureReasonTruncated": {
           "type": "boolean"
         },
+        "fromGoalStep": {
+          "additionalProperties": false,
+          "properties": {
+            "goalRunId": {
+              "type": "string"
+            },
+            "statement": {
+              "type": "string"
+            },
+            "statementTruncated": {
+              "type": "boolean"
+            },
+            "stepKey": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "goalRunId",
+            "statement",
+            "statementTruncated",
+            "stepKey"
+          ],
+          "type": "object"
+        },
         "fromTrigger": {
           "additionalProperties": false,
           "properties": {
@@ -20311,6 +20335,30 @@
         },
         "failureReasonTruncated": {
           "type": "boolean"
+        },
+        "fromGoalStep": {
+          "additionalProperties": false,
+          "properties": {
+            "goalRunId": {
+              "type": "string"
+            },
+            "statement": {
+              "type": "string"
+            },
+            "statementTruncated": {
+              "type": "boolean"
+            },
+            "stepKey": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "goalRunId",
+            "statement",
+            "statementTruncated",
+            "stepKey"
+          ],
+          "type": "object"
         },
         "fromTrigger": {
           "additionalProperties": false,
@@ -43568,6 +43616,30 @@
               "failureReasonTruncated": {
                 "type": "boolean"
               },
+              "fromGoalStep": {
+                "additionalProperties": false,
+                "properties": {
+                  "goalRunId": {
+                    "type": "string"
+                  },
+                  "statement": {
+                    "type": "string"
+                  },
+                  "statementTruncated": {
+                    "type": "boolean"
+                  },
+                  "stepKey": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "goalRunId",
+                  "statement",
+                  "statementTruncated",
+                  "stepKey"
+                ],
+                "type": "object"
+              },
               "fromTrigger": {
                 "additionalProperties": false,
                 "properties": {
@@ -52531,6 +52603,30 @@
               },
               "failureReasonTruncated": {
                 "type": "boolean"
+              },
+              "fromGoalStep": {
+                "additionalProperties": false,
+                "properties": {
+                  "goalRunId": {
+                    "type": "string"
+                  },
+                  "statement": {
+                    "type": "string"
+                  },
+                  "statementTruncated": {
+                    "type": "boolean"
+                  },
+                  "stepKey": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "goalRunId",
+                  "statement",
+                  "statementTruncated",
+                  "stepKey"
+                ],
+                "type": "object"
               },
               "fromTrigger": {
                 "additionalProperties": false,
@@ -76017,6 +76113,30 @@
         "failureReasonTruncated": {
           "type": "boolean"
         },
+        "fromGoalStep": {
+          "additionalProperties": false,
+          "properties": {
+            "goalRunId": {
+              "type": "string"
+            },
+            "statement": {
+              "type": "string"
+            },
+            "statementTruncated": {
+              "type": "boolean"
+            },
+            "stepKey": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "goalRunId",
+            "statement",
+            "statementTruncated",
+            "stepKey"
+          ],
+          "type": "object"
+        },
         "fromTrigger": {
           "additionalProperties": false,
           "properties": {
@@ -81910,6 +82030,30 @@
             },
             "failureReasonTruncated": {
               "type": "boolean"
+            },
+            "fromGoalStep": {
+              "additionalProperties": false,
+              "properties": {
+                "goalRunId": {
+                  "type": "string"
+                },
+                "statement": {
+                  "type": "string"
+                },
+                "statementTruncated": {
+                  "type": "boolean"
+                },
+                "stepKey": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "goalRunId",
+                "statement",
+                "statementTruncated",
+                "stepKey"
+              ],
+              "type": "object"
             },
             "fromTrigger": {
               "additionalProperties": false,

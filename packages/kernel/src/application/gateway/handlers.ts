@@ -179,6 +179,7 @@ import {
   goalVisibleTo,
   readFromTriggerOfStepRuns,
   readFromTriggerOfTasks,
+  readGoalStepsOf,
   readRecentGoalPrecedents,
 } from '../goal/index.js';
 import {
@@ -1874,7 +1875,10 @@ async function currentPrincipalRole(
  * Legacy 329: a failed row also says why (`failureReason`, from its `action_request.fail` audit
  * row, redacted and made safe to show).
  * C-006 TR4: a row a goal step made, of a goal a scheduled task (Trigger) started, names that run
- * (`fromTrigger`, as the GoalRun reads it); absent on every other row.
+ * (`fromTrigger`, as the GoalRun reads it); absent on every other row. Legacy 1052 (TR4b): every
+ * row a goal step made names the goal and the step (`fromGoalStep`: a line of the goal's statement,
+ * masked as every read masks it, and the step's key), so an approver who may not open the goal
+ * (D-21) reads what the request is for; absent on every other row.
  */
 async function withApprovalDecision(
   client: PoolClient,
@@ -1890,15 +1894,14 @@ async function withApprovalDecision(
   const failureReasons = await readActionRequestFailureReasons(client, workspaceId, rows);
   const published = await publishedDefinitions(client, workspaceId, rows);
   const requestVersions = await requestDefinitionVersions(client, workspaceId, rows, published);
-  const origins = await readFromTriggerOfStepRuns(
-    client,
-    workspaceId,
-    rows.flatMap((row) => (row.stepRunId ? [row.stepRunId] : [])),
-  );
+  const stepRunIds = rows.flatMap((row) => (row.stepRunId ? [row.stepRunId] : []));
+  const origins = await readFromTriggerOfStepRuns(client, workspaceId, stepRunIds);
+  const goalSteps = await readGoalStepsOf(client, workspaceId, stepRunIds);
   return rows.map((row) => {
     const decision = row.approvalDecisionId ? decisions.get(row.approvalDecisionId) : undefined;
     const waits = waiting.get(row.id);
     const fromTrigger = row.stepRunId ? origins.get(row.stepRunId) : undefined;
+    const fromGoalStep = row.stepRunId ? goalSteps.get(row.stepRunId) : undefined;
     const inForce = published.get(definitionKey(row));
     const requestDigest = requestDigestOf(row);
     return {
@@ -1927,6 +1930,7 @@ async function withApprovalDecision(
           }
         : {}),
       ...(fromTrigger ? { fromTrigger: { ...fromTrigger } } : {}),
+      ...(fromGoalStep ? { fromGoalStep: { ...fromGoalStep } } : {}),
     };
   });
 }
