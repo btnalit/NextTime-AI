@@ -291,43 +291,79 @@ test('with --keep a failed run still leaves the staging copy, and says it is key
   assert.ok(!r.calls.some((line) => line.endsWith(DROP_THROWAWAY)), r.calls.join('\n'));
 });
 
+// Runs the drill with the stand-in restore.sh held mid-run, after it has staged the archive.
+async function drillCaughtRestoring() {
+  const co = checkout();
+  const log = path.join(co.dir, 'calls.log');
+  writeFileSync(log, '');
+  const release = path.join(co.dir, 'release');
+  const child = spawn('sh', [SCRIPT], {
+    cwd: co.dir,
+    env: { PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_WAIT_FOR: release },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const run = { child, co, out: '' };
+  child.stdout.on('data', (chunk) => {
+    run.out += chunk;
+  });
+  child.stderr.on('data', (chunk) => {
+    run.out += chunk;
+  });
+  run.exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+  run.release = () => writeFileSync(release, '');
+  run.calls = () => readFileSync(log, 'utf8').split('\n').filter(Boolean);
+  run.dropTerminal = () => {
+    child.stdout.destroy();
+    child.stderr.destroy();
+  };
+  for (let i = 0; i < 200 && !existsSync(`${release}.started`); i += 1)
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.ok(existsSync(`${release}.started`), run.out);
+  return run;
+}
+
+function assertDrillCleanedUp(run) {
+  assert.ok(!existsSync(staged(run.co)), 'staging copy removed');
+  const calls = run.calls();
+  assert.ok(
+    calls.some((line) => line.endsWith(DROP_THROWAWAY)),
+    calls.join('\n'),
+  );
+}
+
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGPIPE']) {
   test(`${signal} while restore.sh runs: the drill exits once it returns, after dropping the throwaway database and removing the staging copy`, async () => {
-    const co = checkout();
-    const log = path.join(co.dir, 'calls.log');
-    writeFileSync(log, '');
-    const release = path.join(co.dir, 'release');
-    const child = spawn('sh', [SCRIPT], {
-      cwd: co.dir,
-      env: { PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_WAIT_FOR: release },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let out = '';
-    child.stdout.on('data', (chunk) => {
-      out += chunk;
-    });
-    child.stderr.on('data', (chunk) => {
-      out += chunk;
-    });
-    const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
-    for (let i = 0; i < 200 && !existsSync(`${release}.started`); i += 1)
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.ok(existsSync(`${release}.started`), out);
+    const run = await drillCaughtRestoring();
     // Only the drill gets the signal, as `kill <pid>` would do; the stand-in restore.sh finishes.
-    child.kill(signal);
-    writeFileSync(release, '');
-    const code = await exited;
-    assert.equal(code, 130, out);
-    assert.match(out, /drill-restore: interrupted/);
-    assert.doesNotMatch(out, /PASS restore |DRILL-RESTORE OK/);
-    assert.ok(!existsSync(staged(co)), 'staging copy removed');
-    const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
-    assert.ok(
-      calls.some((line) => line.endsWith(DROP_THROWAWAY)),
-      calls.join('\n'),
-    );
+    run.child.kill(signal);
+    run.release();
+    assert.equal(await run.exited, 130, run.out);
+    assert.match(run.out, /drill-restore: interrupted/);
+    assert.doesNotMatch(run.out, /PASS restore |DRILL-RESTORE OK/);
+    assertDrillCleanedUp(run);
   });
 }
+
+// Credentials review on #1750 (restore-signal-handler-dead-terminal): with the terminal gone the
+// handler's first write failed and dash ended the drill there, before it dropped or removed
+// anything.
+test('the terminal hangs up while restore.sh runs: the drill still drops the throwaway database and removes the staging copy', async () => {
+  const run = await drillCaughtRestoring();
+  run.dropTerminal();
+  run.child.kill('SIGHUP');
+  run.release();
+  assert.equal(await run.exited, 130);
+  assertDrillCleanedUp(run);
+});
+
+test("the drill's output pipe closes while restore.sh runs: its next write ends it, cleaned up", async () => {
+  // A dropped `ssh <host> '…'` without a tty: no signal, the next PASS line gets SIGPIPE.
+  const run = await drillCaughtRestoring();
+  run.dropTerminal();
+  run.release();
+  assert.equal(await run.exited, 130);
+  assertDrillCleanedUp(run);
+});
 
 test('a run that completes drops the throwaway database once, by name', () => {
   const co = checkout();

@@ -65,7 +65,10 @@
 # The stopped services are restarted from an EXIT trap (`restart_live_services`), and INT / TERM /
 # HUP / PIPE are trapped to `exit`, because dash does not run the EXIT trap on an untrapped signal —
 # a Ctrl-C or a dropped ssh session mid-restore would otherwise leave the core services down
-# (review L9-8; same pattern as scripts/accept_s1.sh).
+# (review L9-8; same pattern as scripts/accept_s1.sh). Both handlers first ignore those signals and
+# turn `set -e` off (`handler_mode`): with the terminal gone, their first `echo` fails (EIO, or
+# EPIPE plus another SIGPIPE), and that alone used to end the run before it cleaned up or restarted
+# anything (credentials review on #1750).
 
 set -eu
 
@@ -129,7 +132,15 @@ die() {
 # a live restore — registered as an EXIT trap right after that stop, so it fires whether the
 # script succeeds, dies through `die`, or is interrupted (the signal traps turn INT/TERM/HUP/PIPE
 # into an `exit`). A no-op for a dry-run or a throwaway-target restore.
+# The first thing each handler does: a failed write (the operator's terminal is gone) or a second
+# signal must not cut its cleanup short.
+handler_mode() {
+	trap '' INT TERM HUP PIPE
+	set +e
+}
+
 restart_live_services() {
+	handler_mode
 	if [ "$LIVE_SERVICES_STOPPED" -eq 1 ]; then
 		echo "restore: restarting kernel/agent-host/worker-supervisor/backup"
 		docker compose start kernel agent-host worker-supervisor backup
@@ -221,6 +232,7 @@ note_database_restored() {
 }
 
 on_signal() {
+	handler_mode
 	echo "restore: interrupted" >&2
 	remove_partial_stage
 	if [ "$DB_RESTORED" -eq 1 ]; then
@@ -456,8 +468,9 @@ if [ -n "$FILES_TGZ" ]; then
 			note_database_restored
 			exit 1
 		fi
-		STAGING=0
 		echo "restore: files staged at $STAGE_DIR — review and copy into place manually; nothing live was touched"
+		# Only now: a run whose terminal went away before this line got out removes what it staged.
+		STAGING=0
 	fi
 fi
 

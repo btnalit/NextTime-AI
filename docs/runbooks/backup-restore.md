@@ -202,7 +202,7 @@ config/ gatekeepers/ gate-host/ caddy/ llm-proxy/ models/` 任何一个活目录
 当前 `keys.json` 另存一份；`gatekeepers/` 与 `gate-host/` 下门的幂等文件不要挪回，活目录里的版本一律保留——旧文件
 缺了备份之后执行过的条目，内核会把它们误记成「没执行」（见 `host-gatekeepers.md` §8.1）；暂存目录里的文件与子目录按归档里的权限位还原（`tar -p`，`keys.json` 的 `0600` 在内），暂存根目录本身按当前
 umask 创建，操作完成后记得清理 `${NEXTTIME_DATA}/restore/<ts>/`（同一份密钥材料，不要留在暂存区）。
-解包失败（归档损坏、磁盘写满）或解到一半被中断时，`restore.sh` 自己删掉这次建的暂存目录，退出非 0，
+解包失败（归档损坏、磁盘写满）或解到一半被中断（含 ssh 断开）时，`restore.sh` 自己删掉这次建的暂存目录，退出非 0，
 并说明库那一步已经完成、恢复好的库留着不回滚（活库恢复时原库仍以 `nexttime_pre_restore_<ts>` 保留）；
 暂存目录用不带 `-p` 的 `mkdir` 建，同名目录已经存在时不解包也不删它。
 

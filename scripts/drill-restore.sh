@@ -160,7 +160,14 @@ remove_stage() {
   esac
   rm -rf "$STAGE_DIR" && STAGE_DIR=""
 }
+# The first thing each handler does: with the terminal gone its first write fails, and a SIGPIPE (or
+# a second signal) arriving inside the handler ended the drill there, before it dropped or removed
+# anything (credentials review on #1750).
+handler_mode() {
+  trap '' INT TERM HUP PIPE
+}
 cleanup_tmp() {
+  handler_mode
   read_stage_dir
   remove_stage || true
   rm -rf "$WORK"
@@ -169,6 +176,7 @@ cleanup_tmp() {
 # drop_failed_target could no longer read the throwaway database's name (credentials review on
 # #1750). dash defers the trap until the running restore.sh returns, so the log is complete here.
 on_signal() {
+  handler_mode
   echo "drill-restore: interrupted" >&2
   drop_failed_target
   exit 130

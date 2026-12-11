@@ -252,55 +252,96 @@ test('a staging directory that is already there is neither extracted into nor re
   assert.ok(!r.calls.some((line) => line.startsWith('tar ')), r.calls.join('\n'));
 });
 
+// Runs restore.sh --files with the waiting `tar` stand-in; resolves once tar has staged keys.json.
+async function restoreCaughtExtracting(args) {
+  const data = dataDir();
+  const log = path.join(dir, `log-${Math.random().toString(36).slice(2)}`);
+  writeFileSync(log, '');
+  const release = path.join(data, 'release');
+  const child = spawn('sh', [SCRIPT, '--db', dump, ...args, '--files', truncatedTgz], {
+    cwd: dir,
+    env: {
+      PATH: `${bin2}:${bin}:${process.env.PATH}`,
+      FAKE_LOG: log,
+      FAKE_PG: 'pg0',
+      FAKE_PROJECT: 'nexttime-ai',
+      FAKE_NETS: 'net1',
+      FAKE_RUNTIME: '',
+      FAKE_TS: PINNED_TS,
+      FAKE_WAIT_FOR: release,
+      NEXTTIME_DATA: data,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const run = { child, data, out: '', staged: path.join(data, 'restore', PINNED_TS) };
+  child.stdout.on('data', (chunk) => {
+    run.out += chunk;
+  });
+  child.stderr.on('data', (chunk) => {
+    run.out += chunk;
+  });
+  run.exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+  run.release = () => writeFileSync(release, '');
+  run.calls = () => readFileSync(log, 'utf8').split('\n').filter(Boolean);
+  // The operator's terminal goes away: whatever restore.sh writes next fails.
+  run.dropTerminal = () => {
+    child.stdout.destroy();
+    child.stderr.destroy();
+  };
+  for (let i = 0; i < 200 && !existsSync(`${release}.started`); i += 1)
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.ok(existsSync(`${release}.started`), run.out);
+  assert.ok(existsSync(path.join(run.staged, 'llm-proxy', 'keys.json')));
+  return run;
+}
+
+function assertCleanedUpWithoutRollback(run, kind) {
+  assert.ok(!existsSync(run.staged), run.out);
+  const calls = run.calls();
+  assert.ok(
+    !calls.some((line) => /DROP DATABASE|RENAME TO nexttime;/.test(line)),
+    calls.join('\n'),
+  );
+  if (kind === 'live')
+    assert.ok(
+      calls.includes('compose start kernel agent-host worker-supervisor backup'),
+      calls.join('\n'),
+    );
+}
+
 for (const [kind, args] of [
   ['throwaway', []],
   ['live', LIVE],
 ]) {
   test(`a ${kind} restore interrupted while extracting removes what it staged and does not roll the restored database back`, async () => {
-    const data = dataDir();
-    const log = path.join(dir, `log-${Math.random().toString(36).slice(2)}`);
-    writeFileSync(log, '');
-    const release = path.join(data, 'release');
-    const child = spawn('sh', [SCRIPT, '--db', dump, ...args, '--files', truncatedTgz], {
-      cwd: dir,
-      env: {
-        PATH: `${bin2}:${bin}:${process.env.PATH}`,
-        FAKE_LOG: log,
-        FAKE_PG: 'pg0',
-        FAKE_PROJECT: 'nexttime-ai',
-        FAKE_NETS: 'net1',
-        FAKE_RUNTIME: '',
-        FAKE_TS: PINNED_TS,
-        FAKE_WAIT_FOR: release,
-        NEXTTIME_DATA: data,
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let out = '';
-    child.stdout.on('data', (chunk) => {
-      out += chunk;
-    });
-    child.stderr.on('data', (chunk) => {
-      out += chunk;
-    });
-    const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
-    for (let i = 0; i < 200 && !existsSync(`${release}.started`); i += 1)
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.ok(existsSync(`${release}.started`), out);
-    assert.ok(existsSync(path.join(data, 'restore', PINNED_TS, 'llm-proxy', 'keys.json')));
-    child.kill('SIGTERM');
-    writeFileSync(release, '');
-    assert.equal(await exited, 130, out);
-    assert.match(out, /restore: interrupted/);
-    assert.match(out, /removed the partly staged files at /);
-    assert.match(out, /the database part had completed/);
-    assert.ok(!existsSync(path.join(data, 'restore', PINNED_TS)), out);
-    const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
-    assert.ok(
-      !calls.some((line) => /DROP DATABASE|RENAME TO nexttime;/.test(line)),
-      calls.join('\n'),
-    );
-    if (kind === 'live')
-      assert.ok(calls.includes('compose start kernel agent-host worker-supervisor backup'));
+    const run = await restoreCaughtExtracting(args);
+    run.child.kill('SIGTERM');
+    run.release();
+    assert.equal(await run.exited, 130, run.out);
+    assert.match(run.out, /restore: interrupted/);
+    assert.match(run.out, /removed the partly staged files at /);
+    assert.match(run.out, /the database part had completed/);
+    assertCleanedUpWithoutRollback(run, kind);
+  });
+
+  // Credentials review on #1750 (restore-signal-handler-dead-terminal): with the terminal gone the
+  // handlers' first `echo` failed, and under `set -eu` that ended the run before any cleanup: the
+  // staged copy stayed and, on a live restore, the stopped services were never started again.
+  test(`a ${kind} restore whose terminal hangs up while extracting still cleans up`, async () => {
+    const run = await restoreCaughtExtracting(args);
+    run.dropTerminal();
+    run.child.kill('SIGHUP');
+    run.release();
+    assert.equal(await run.exited, 130);
+    assertCleanedUpWithoutRollback(run, kind);
+  });
+
+  test(`a ${kind} restore whose output pipe closes while extracting still cleans up`, async () => {
+    // A dropped `ssh <host> '…'` without a tty: no signal, the next write gets SIGPIPE.
+    const run = await restoreCaughtExtracting(args);
+    run.dropTerminal();
+    run.release();
+    assert.equal(await run.exited, 130);
+    assertCleanedUpWithoutRollback(run, kind);
   });
 }
