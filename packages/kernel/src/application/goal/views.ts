@@ -145,12 +145,7 @@ export interface GoalRunSummary {
   readonly stepCounts: Readonly<Record<StepRunStatus, number>>;
   /** C-006 TR3: the scheduled task that started it, named as it is now, with its conversation —
    *  `null` for a run no Trigger started. */
-  readonly fromTrigger: {
-    readonly triggerId: string;
-    readonly triggerName: string;
-    readonly triggerRunId: string;
-    readonly chatId: string | null;
-  } | null;
+  readonly fromTrigger: FromTriggerView | null;
   /** Legacy 1065: it waits for its requester's word alone (`acceptance-checks.ts`
    *  `awaitsRequesterConfirmation` on its current round); `false` unless `verifying`. */
   readonly awaitingConfirmation: boolean;
@@ -187,10 +182,10 @@ export async function summarizeGoalRuns(
     own[row.status] = row.count;
     counts.set(row.goal_run_id, own);
   }
-  const triggers = await readTriggerRefs(
+  const origins = await fromTriggerViews(
     client,
     workspaceId,
-    goals.flatMap((goal) => (goal.fromTrigger ? [goal.fromTrigger.triggerId] : [])),
+    goals.flatMap((goal) => (goal.fromTrigger ? [{ key: goal.id, ...goal.fromTrigger }] : [])),
   );
   const awaiting = await readGoalRunsAwaitingConfirmation(client, workspaceId, goals);
   return goals.map((goal) => ({
@@ -204,18 +199,113 @@ export async function summarizeGoalRuns(
       plannerRounds: usage.get(goal.id)?.plannerRounds ?? 0,
     },
     stepCounts: counts.get(goal.id) ?? emptyStepCounts(),
-    fromTrigger: goal.fromTrigger
-      ? {
-          triggerId: goal.fromTrigger.triggerId,
-          // Every Trigger that ever started a run has a revision in force, and so a conversation
-          // (goal/0021).
-          triggerName: triggers.get(goal.fromTrigger.triggerId)?.name ?? '',
-          triggerRunId: goal.fromTrigger.triggerRunId,
-          chatId: triggers.get(goal.fromTrigger.triggerId)?.chatId ?? null,
-        }
-      : null,
+    fromTrigger: origins.get(goal.id) ?? null,
     awaitingConfirmation: awaiting.has(goal.id),
   }));
+}
+
+/** C-006: the scheduled task (Trigger) run a goal came from, as every read names it — on the
+ *  GoalRun (TR3), and on the Tasks and ActionRequests its steps made (TR4): the Trigger as it is
+ *  named now, the run that started the goal, the Trigger's conversation. */
+export interface FromTriggerView {
+  readonly triggerId: string;
+  readonly triggerName: string;
+  readonly triggerRunId: string;
+  readonly chatId: string | null;
+}
+
+/** {@link FromTriggerView} of each origin, by its `key` — one query, whatever their number. */
+async function fromTriggerViews(
+  client: PoolClient,
+  workspaceId: string,
+  origins: readonly {
+    readonly key: string;
+    readonly triggerId: string;
+    readonly triggerRunId: string;
+  }[],
+): Promise<ReadonlyMap<string, FromTriggerView>> {
+  const triggers = await readTriggerRefs(
+    client,
+    workspaceId,
+    origins.map((origin) => origin.triggerId),
+  );
+  return new Map(
+    origins.map((origin) => [
+      origin.key,
+      {
+        triggerId: origin.triggerId,
+        // Every Trigger that ever started a run has a revision in force, and so a conversation
+        // (goal/0021).
+        triggerName: triggers.get(origin.triggerId)?.name ?? '',
+        triggerRunId: origin.triggerRunId,
+        chatId: triggers.get(origin.triggerId)?.chatId ?? null,
+      },
+    ]),
+  );
+}
+
+/** C-006 TR4: where each of `taskIds` came from when its goal was started by a Trigger — a step's
+ *  attempt and the child Tasks it invoked alike, since both carry the goal (task/0007). A Task of
+ *  no goal, or of a goal no Trigger started, is not in the map. Two queries, whatever their
+ *  number. */
+export async function readFromTriggerOfTasks(
+  client: PoolClient,
+  workspaceId: string,
+  taskIds: readonly string[],
+): Promise<ReadonlyMap<string, FromTriggerView>> {
+  if (taskIds.length === 0) return new Map();
+  const result = await client.query<{
+    task_id: string;
+    trigger_id: string;
+    trigger_run_id: string;
+  }>(
+    `select t.id as task_id, g.trigger_id, g.trigger_run_id
+       from tasks t
+       join goal_runs g on g.workspace_id = t.workspace_id and g.id = t.goal_run_id
+      where t.workspace_id = $1 and t.id = any($2::uuid[])
+        and g.trigger_id is not null and g.trigger_run_id is not null`,
+    [workspaceId, [...new Set(taskIds)]],
+  );
+  return fromTriggerViews(
+    client,
+    workspaceId,
+    result.rows.map((row) => ({
+      key: row.task_id,
+      triggerId: row.trigger_id,
+      triggerRunId: row.trigger_run_id,
+    })),
+  );
+}
+
+/** C-006 TR4: the same for the goal steps of `stepRunIds` — what an ActionRequest a step made
+ *  (`action_requests.step_run_id`, governance/0022) reads as its origin. */
+export async function readFromTriggerOfStepRuns(
+  client: PoolClient,
+  workspaceId: string,
+  stepRunIds: readonly string[],
+): Promise<ReadonlyMap<string, FromTriggerView>> {
+  if (stepRunIds.length === 0) return new Map();
+  const result = await client.query<{
+    step_run_id: string;
+    trigger_id: string;
+    trigger_run_id: string;
+  }>(
+    `select s.id as step_run_id, g.trigger_id, g.trigger_run_id
+       from step_runs s
+       join goal_runs g on g.workspace_id = s.workspace_id and g.id = s.goal_run_id
+      where s.workspace_id = $1 and s.id = any($2::uuid[])
+        and g.trigger_id is not null and g.trigger_run_id is not null`,
+    [workspaceId, [...new Set(stepRunIds)]],
+  );
+  return fromTriggerViews(
+    client,
+    workspaceId,
+    result.rows.map((row) => ({
+      key: row.step_run_id,
+      triggerId: row.trigger_id,
+      triggerRunId: row.trigger_run_id,
+    })),
+  );
 }
 
 /** Each Trigger's name as it reads now — its revision in force's (goal/0021), shown as the

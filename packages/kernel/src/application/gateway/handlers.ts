@@ -174,7 +174,13 @@ import {
   typesTouchedBy,
   workerVocabulary,
 } from '../../substrate/ontology/index.js';
-import { goalVisibleTo, readRecentGoalPrecedents } from '../goal/index.js';
+import {
+  type FromTriggerView,
+  goalVisibleTo,
+  readFromTriggerOfStepRuns,
+  readFromTriggerOfTasks,
+  readRecentGoalPrecedents,
+} from '../goal/index.js';
 import {
   listRuntimeImagesHandler,
   piDriftHandler,
@@ -1867,6 +1873,8 @@ async function currentPrincipalRole(
  * row whose `apply` got no answer, `queuedBehind` on an approved row an earlier one holds back.
  * Legacy 329: a failed row also says why (`failureReason`, from its `action_request.fail` audit
  * row, redacted and made safe to show).
+ * C-006 TR4: a row a goal step made, of a goal a scheduled task (Trigger) started, names that run
+ * (`fromTrigger`, as the GoalRun reads it); absent on every other row.
  */
 async function withApprovalDecision(
   client: PoolClient,
@@ -1882,9 +1890,15 @@ async function withApprovalDecision(
   const failureReasons = await readActionRequestFailureReasons(client, workspaceId, rows);
   const published = await publishedDefinitions(client, workspaceId, rows);
   const requestVersions = await requestDefinitionVersions(client, workspaceId, rows, published);
+  const origins = await readFromTriggerOfStepRuns(
+    client,
+    workspaceId,
+    rows.flatMap((row) => (row.stepRunId ? [row.stepRunId] : [])),
+  );
   return rows.map((row) => {
     const decision = row.approvalDecisionId ? decisions.get(row.approvalDecisionId) : undefined;
     const waits = waiting.get(row.id);
+    const fromTrigger = row.stepRunId ? origins.get(row.stepRunId) : undefined;
     const inForce = published.get(definitionKey(row));
     const requestDigest = requestDigestOf(row);
     return {
@@ -1912,6 +1926,7 @@ async function withApprovalDecision(
             },
           }
         : {}),
+      ...(fromTrigger ? { fromTrigger: { ...fromTrigger } } : {}),
     };
   });
 }
@@ -2692,7 +2707,11 @@ function toWireWorkerRun(
  *  worker mode reads its task input this way); every other reader — the console, the requester's
  *  entry agent — gets it with every suspected credential replaced by `[redacted]`
  *  (`redactSuspectedSecrets`, call-argument rule: the same copy `invoke_worker`'s audit row keeps,
- *  and what the console's `maskSecretFields` hides). */
+ *  and what the console's `maskSecretFields` hides).
+ *
+ *  C-006 TR4: a Task of a goal a scheduled task (Trigger) started — a step's attempt and the child
+ *  Tasks it invoked alike — names that run (`fromTrigger`, `readFromTriggerOfTasks`, batched per
+ *  page like the attribution); absent on every other Task. */
 function toWireTask(
   task: TaskRow,
   workerRuns: readonly WorkerRunRow[],
@@ -2703,6 +2722,8 @@ function toWireTask(
     readonly callerCapabilities?: readonly string[];
     /** Legacy 968: the vocabulary its Facts are written with, likewise only for its own Worker. */
     readonly ontologyVocabulary?: WorkerVocabulary | null;
+    /** C-006 TR4: the scheduled task run its goal came from, for every reader. */
+    readonly fromTrigger?: FromTriggerView;
   } = {},
 ) {
   const turn = task.createdByActivityId
@@ -2759,6 +2780,7 @@ function toWireTask(
     ...(options.ontologyVocabulary !== undefined
       ? { ontologyVocabulary: toWireVocabulary(options.ontologyVocabulary) }
       : {}),
+    ...(options.fromTrigger !== undefined ? { fromTrigger: { ...options.fromTrigger } } : {}),
   };
 }
 
@@ -2845,6 +2867,7 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
     [task],
     workerRuns.map((run) => run.id),
   );
+  const fromTrigger = (await readFromTriggerOfTasks(client, workspaceId, [task.id])).get(task.id);
   // The Task's own Worker reads the input it runs on as stored (`toWireTask`'s doc comment).
   const sessionId = ctx?.claims?.sid;
   const ownWorker =
@@ -2852,6 +2875,7 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
   return {
     result: toWireTask(task, workerRuns, attributions, {
       inputAsStored: ownWorker,
+      ...(fromTrigger ? { fromTrigger } : {}),
       // Legacy 761: and learns which capabilities its Handle holds — the verified claims
       // `authorizeCapabilityCall` checks every call against — so it does not call one that is
       // refused as `not_in_scope` (worker mode's `search` for context).
@@ -2912,9 +2936,17 @@ const listTasksHandler: CapabilityHandler = async (client, workspaceId, params) 
     page.items.map(({ task }) => task),
     page.items.flatMap(({ workerRuns }) => workerRuns.map((run) => run.id)),
   );
+  const origins = await readFromTriggerOfTasks(
+    client,
+    workspaceId,
+    page.items.map(({ task }) => task.id),
+  );
   return {
     result: {
-      items: page.items.map(({ task, workerRuns }) => toWireTask(task, workerRuns, attributions)),
+      items: page.items.map(({ task, workerRuns }) => {
+        const fromTrigger = origins.get(task.id);
+        return toWireTask(task, workerRuns, attributions, fromTrigger ? { fromTrigger } : {});
+      }),
       ...(page.nextCursor !== undefined ? { nextCursor: page.nextCursor } : {}),
       ...(page.truncated !== undefined ? { truncated: page.truncated } : {}),
     },
