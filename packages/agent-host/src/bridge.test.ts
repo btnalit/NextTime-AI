@@ -366,45 +366,94 @@ describe('buildPromptCommand / buildSwitchSessionCommand / buildAbortCommand', (
   });
 });
 
-describe('modelRefusalOf (legacy 168)', () => {
+describe('modelRefusalOf (legacy 168, legacy 1066)', () => {
   const ended = (message: Record<string, unknown>) => ({ type: 'message_end', message });
   const errorEnd = (errorMessage: string) =>
     ended({ role: 'assistant', content: [], stopReason: 'error', errorMessage });
+  const UNBOUND_BODY =
+    '{"code":"unbound_source","message":"unbound_source: no Handle is bound to this agent container address; the platform is reconnecting the agent"}';
 
   it("reads llm-proxy's unbound refusal from pi's error text, for each provider API's shape", () => {
     // openai-completions: pi-ai's formatProviderError — "<status>: <body>".
-    expect(
-      modelRefusalOf(
-        errorEnd(
-          '401: {"code":"unbound_source","message":"unbound_source: no Handle is bound to this agent container address; the platform is reconnecting the agent"}',
-        ),
-      ),
-    ).toBe('unbound_source');
+    expect(modelRefusalOf(errorEnd(`401: ${UNBOUND_BODY}`))).toBe('unbound_source');
     // anthropic-messages: the SDK folds the body into its message — "<status> <body>".
-    expect(
-      modelRefusalOf(
-        errorEnd(
-          '401 {"error":{"code":"unbound_source","message":"unbound_source: no Handle is bound to this agent container address; the platform is reconnecting the agent"}}',
-        ),
-      ),
-    ).toBe('unbound_source');
+    expect(modelRefusalOf(errorEnd(`401 {"error":${UNBOUND_BODY}}`))).toBe('unbound_source');
+    // openai-responses: formatProviderError with the provider's prefix — "<prefix> (<status>): <body>".
+    expect(modelRefusalOf(errorEnd(`main API error (401): ${UNBOUND_BODY}`))).toBe(
+      'unbound_source',
+    );
   });
 
-  it('is null for any other end of an assistant message, a refusal of another kind included', () => {
+  it('legacy 1066: any other 4xx but 429 is refused, for each shape', () => {
+    for (const text of [
+      '401: {"code":"unauthorized","message":"unauthorized"}',
+      '401 {"error":{"code":"unauthorized","message":"unauthorized"}}',
+      '401 Unauthorized',
+      '403: {"code":"model_not_allowed","message":"model not allowed"}',
+      '403 {"error":{"code":"model_not_allowed","message":"model not allowed"}}',
+      'main API error (403): {"code":"model_not_allowed","message":"model not allowed"}',
+      '402: {"code":"budget_exhausted","message":"x","scope":"workspace_daily_tokens"}',
+      '400 {"error":{"code":"invalid_request_body","message":"x"}}',
+      '404: {"code":"unknown_provider","message":"unknown provider"}',
+      '413 status code (no body)',
+      // A 401 whose body only contains the code inside a longer word is not the unbound refusal.
+      '401: not_unbound_source_really',
+    ]) {
+      expect(modelRefusalOf(errorEnd(text)), text).toBe('refused');
+    }
+  });
+
+  it('legacy 1066: 429 is rate_limited, for each shape', () => {
+    for (const text of [
+      '429: {"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"}',
+      '429 {"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}',
+      '429 status code (no body)',
+      'main API error (429): 429 status code (no body)',
+    ]) {
+      expect(modelRefusalOf(errorEnd(text)), text).toBe('rate_limited');
+    }
+  });
+
+  it('legacy 1066: a 5xx, or an error with no HTTP status at its head, is upstream_error', () => {
+    for (const text of [
+      '500: {"code":"internal_error","message":"internal error"}',
+      '502 {"error":{"code":"bad_gateway","message":"upstream request failed"}}',
+      'main API error (502): {"code":"upstream_not_configured","message":"upstream not configured"}',
+      '503 status code (no body)',
+      '529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+      // The word without a 401 (an upstream answer quoting it).
+      '500: upstream said unbound_source',
+      'Connection error.',
+      'Request timed out.',
+      'Provider finish_reason: content_filter',
+      '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+      // A status anywhere but the head is not the call's status.
+      'Provider finish_reason: 429',
+      'the call to model-429 failed',
+      // Not an error status.
+      '200 {"ok":true}',
+      '',
+    ]) {
+      expect(modelRefusalOf(errorEnd(text)), text).toBe('upstream_error');
+    }
+    // An error end pi gave no text for at all.
+    expect(modelRefusalOf(ended({ role: 'assistant', content: [], stopReason: 'error' }))).toBe(
+      'upstream_error',
+    );
+  });
+
+  it('is null for an assistant message that did not end in an error', () => {
     expect(
       modelRefusalOf(ended({ role: 'assistant', content: [{ type: 'text', text: 'ok' }] })),
     ).toBeNull();
-    expect(
-      modelRefusalOf(errorEnd('401: {"error":{"code":"unauthorized","message":"unauthorized"}}')),
-    ).toBeNull();
-    // The word without a 401 (an upstream answer quoting it), and a 401 without the word.
-    expect(modelRefusalOf(errorEnd('500: upstream said unbound_source'))).toBeNull();
-    expect(modelRefusalOf(errorEnd('401 Unauthorized'))).toBeNull();
-    // Part of a longer word is not the code.
-    expect(modelRefusalOf(errorEnd('401: not_unbound_source_really'))).toBeNull();
-    expect(
-      modelRefusalOf(ended({ role: 'assistant', content: [], stopReason: 'error' })),
-    ).toBeNull();
+    for (const stopReason of ['stop', 'toolUse', 'length', 'aborted']) {
+      expect(
+        modelRefusalOf(
+          ended({ role: 'assistant', content: [], stopReason, errorMessage: '429 x' }),
+        ),
+        stopReason,
+      ).toBeNull();
+    }
   });
 
   it('says nothing (undefined) about any other event', () => {

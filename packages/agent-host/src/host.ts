@@ -170,9 +170,9 @@ interface ActiveTurn {
    *  or a `stopTurn` overtakes it. */
   pendingSwitchId: string | undefined;
   pendingPrompt: PendingPrompt | undefined;
-  /** Legacy 168: why this Turn's last model call was refused, from the last assistant message pi
-   *  ended (`modelRefusalOf`); `null` when it was not, or no model call has ended yet. Reported on
-   *  `turnEnded` so the kernel can tell the chat the Turn has no answer, and why. */
+  /** Legacy 168 / 1066: why this Turn's last model call did not answer, from the last assistant
+   *  message pi ended (`modelRefusalOf`); `null` when it did, or no model call has ended yet.
+   *  Reported on `turnEnded` so the kernel can tell the chat the Turn has no answer, and why. */
   modelRefusal: TurnModelRefusal | null;
 }
 
@@ -445,8 +445,8 @@ export function createHost(options: HostOptions): Host {
       return;
     }
 
-    // Legacy 168: the last assistant message decides — a refused call pi later got past (another
-    // call answered after it) no longer explains anything.
+    // Legacy 168 / 1066: the last assistant message decides — a failed call pi later got past
+    // (another call answered after it, pi's own retry included) no longer explains anything.
     const refusal = modelRefusalOf(parsed);
     if (turn && refusal !== undefined) turn.modelRefusal = refusal;
 
@@ -460,7 +460,7 @@ export function createHost(options: HostOptions): Host {
         log(
           JSON.stringify({
             level: 'warn',
-            msg: "agent-host: the Turn's last model call was refused",
+            msg: "agent-host: the Turn's last model call ended in an error",
             principalId,
             agentKind: ref.agentKind,
             turnId: turn.turnId,

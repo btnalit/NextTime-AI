@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MODEL_CALL_FAILURE_VALUES } from './agent-host-protocol.js';
 import {
   ActionRequestFailureKindSchema,
   ActionRequestStatusSchema,
@@ -21,7 +22,8 @@ import { GOAL_RUN_CHANGE_VALUES } from './transitions.js';
  * kinds: system.task_update, system.action_pending, system.action_update; extend the chat message
  * schema/enum in the existing style"; S11 GO5e-2 adds `system.goal_update`; legacy 589 adds
  * `system.model_refused`, which `application/chat` writes when it ends a Turn; legacy 515
- * `system.turn_not_started`, and legacy 168 `system.agent_reconnecting`, written the same way).
+ * `system.turn_not_started`, legacy 168 `system.agent_reconnecting` and legacy 1066
+ * `system.model_call_failed`, written the same way).
  *
  * `chat_messages.role` (migrations/core/0008_chat_messages.sql) already reserves `'system'` for
  * exactly this future case (that migration's own comment says so) — this file is the "existing
@@ -47,6 +49,7 @@ export const SYSTEM_MESSAGE_KIND_VALUES = [
   'system.turn_not_started',
   'system.agent_reconnecting',
   'system.trigger_proposal',
+  'system.model_call_failed',
 ] as const;
 export type SystemMessageKind = (typeof SYSTEM_MESSAGE_KIND_VALUES)[number];
 
@@ -165,6 +168,23 @@ const SystemAgentReconnectingContent = z.object({
 });
 
 /**
+ * Legacy 1066 (#1740 R3): the entry agent's last model call in a Turn ended in an error — refused
+ * with a 4xx (`refused`), rate limited (`rate_limited`), or any other error (`upstream_error`;
+ * `ModelCallFailure`) — so the Turn ended `failed` without a complete answer. Written into that
+ * Turn's chat (`turnId`) by the kernel when it ends the Turn, from agent-host's report
+ * (`turnEnded.modelRefusal`), which reads pi's record of the call and is not checked against
+ * llm-proxy's records (legacy 901). A refusal of the platform's own budget is
+ * `system.model_refused`, from llm-proxy's records, and a call refused while the platform
+ * reconnects the agent `system.agent_reconnecting`; neither is written as this.
+ */
+const SystemModelCallFailedContent = z.object({
+  kind: z.literal('system.model_call_failed'),
+  text: z.string(),
+  turnId: z.string(),
+  reason: z.enum(MODEL_CALL_FAILURE_VALUES),
+});
+
+/**
  * C-006 (TR1 contract; docs/console-backend-followup-design-2026-12-03.md §5.5): the entry agent
  * proposed a scheduled task for its person, or a change to one (`propose_trigger`) — the card the
  * person confirms or rejects it from (`confirm_trigger` / `reject_trigger`, in the console only).
@@ -190,6 +210,7 @@ export const SystemMessageContentSchema = z.discriminatedUnion('kind', [
   SystemTurnNotStartedContent,
   SystemAgentReconnectingContent,
   SystemTriggerProposalContent,
+  SystemModelCallFailedContent,
 ]);
 export type SystemMessageContent = z.infer<typeof SystemMessageContentSchema>;
 

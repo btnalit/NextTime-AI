@@ -264,6 +264,17 @@ describe('endTurn: a Turn whose last model call was refused while the agent reco
   });
 });
 
+describe('endTurn: a Turn whose last model call ended in another error (legacy 1066)', () => {
+  it('hands each kind to the guarded UPDATE as it came, the same way as an unbound address', async () => {
+    for (const reason of ['refused', 'rate_limited', 'upstream_error'] as const) {
+      const { client, queries } = createFakeClient({ chat_id: null, status: 'failed' });
+      await endTurn(client, WORKSPACE_ID, TURN_ID, 'completed', { modelRefusal: reason });
+      const update = queries.find((q) => q.text.startsWith('update activities'));
+      expect(update?.values?.slice(4)).toEqual([false, null, null, reason]);
+    }
+  });
+});
+
 describe('requestTurnStop', () => {
   it('marks stopRequestedAt on the Turn, only while it is running and only once', async () => {
     const { client, queries } = createFakeClient(undefined);

@@ -89,9 +89,11 @@ export type AgentRuntimeEventFields =
        *  (`system.turn_not_started`). Absent for any other end, a seal check that could not run
        *  included (nothing was found to say). */
       readonly notStarted?: EvaluationStartRefusal;
-      /** Legacy 168: the Turn's last model call was refused, and why (agent-host reads it from pi's
-       *  record of the call) — a `completed` Turn then ends `failed`, and the chat is told
-       *  (`system.agent_reconnecting`). Absent for any other end. */
+      /** Legacy 168 / 1066: the Turn's last model call was refused or ended in another error, and
+       *  which kind (agent-host reads it from pi's record of the call; legacy 901: not checked
+       *  against llm-proxy's records) — a `completed` Turn then ends `failed`, and the chat is told
+       *  (`system.agent_reconnecting` for `unbound_source`, `system.model_call_failed` for the
+       *  rest). Absent for any other end. */
       readonly modelRefusal?: TurnModelRefusal;
     };
 

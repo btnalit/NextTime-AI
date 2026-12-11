@@ -7,6 +7,8 @@ import {
   KernelStartTurnCommandSchema,
   KernelStopTurnCommandSchema,
   KernelToAgentHostFrameSchema,
+  MODEL_CALL_FAILURE_VALUES,
+  TURN_MODEL_REFUSAL_VALUES,
 } from './agent-host-protocol.js';
 
 /** agent-host-protocol.test: pure schema tests, no I/O — mirrors handle-token.test.ts's own
@@ -113,6 +115,28 @@ describe('AgentRuntimeEventWireSchema', () => {
     expect(without.success).toBe(true);
     if (without.success) {
       expect('modelRefusal' in without.data && without.data.modelRefusal !== undefined).toBe(false);
+    }
+  });
+
+  it('turnEnded.modelRefusal (legacy 1066): the closed set is unbound, refused, rate limited and upstream error, and each parses', () => {
+    expect(TURN_MODEL_REFUSAL_VALUES).toEqual([
+      'unbound_source',
+      'refused',
+      'rate_limited',
+      'upstream_error',
+    ]);
+    expect(MODEL_CALL_FAILURE_VALUES).toEqual(['refused', 'rate_limited', 'upstream_error']);
+    for (const value of TURN_MODEL_REFUSAL_VALUES) {
+      const parsed = AgentRuntimeEventWireSchema.safeParse({
+        type: 'turnEnded',
+        status: 'completed',
+        modelRefusal: value,
+        ...correlation(),
+      });
+      expect(parsed.success).toBe(true);
+      if (parsed.success) {
+        expect((parsed.data as { modelRefusal?: string }).modelRefusal).toBe(value);
+      }
     }
   });
 

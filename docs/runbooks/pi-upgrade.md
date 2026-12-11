@@ -39,6 +39,7 @@ schema、Agent Skills 校验规则等一整套*未版本化的行为契约*，�
 | `deploy/worker-runtime/Dockerfile` + `deploy/worker-runtime/pi/` | 安装：`deploy/worker-runtime/pi/{package.json,package-lock.json}` 经 `npm ci --omit=dev --ignore-scripts` 装进 `/opt/pi`，`/usr/local/bin/pi` 软链（1.1.0 起；此前是 `npm install -g`，靠 pi 自带的 shrinkwrap 钉传递依赖，1.0.1 去掉了 shrinkwrap，见 2.5）；CLI flags `--mode rpc`/`--session-dir <dir>`/`-e <path>`/`--system-prompt <path-or-text>`（**没有** `--system-prompt-file`，靠 `resolvePromptInput` 在路径存在时按文件内容读取）；`getAgentDir()`/`PI_CODING_AGENT_DIR`/`getModelsPath()` = `<agentDir>/models.json`；白名单启动用的 `--no-context-files`/`--no-extensions`/`--no-skills`/`--no-prompt-templates`/`--no-themes`/`--no-mcp`/`--no-approve`/`--append-system-prompt ""` 与 `--skill <dir>`（2.6）；内置工具集 bash/edit/find/grep/ls/powershell/read/write，没传任何 `--tools`/`--no-tools`/`--no-builtin-tools`/`--exclude-tools` 时 pi 的默认*激活*集是 `read`/`bash`/`edit`/`write`（`core/sdk.js` `defaultActiveToolNames`，0.84.4 与 0.87.1 相同；0.99.2 移到 `core/settings-manager.js` `DEFAULT_TOOL_NAMES`，值不变；find/grep/ls 经 bash 使用——本表此前写"全开"不准确，0.87.1 核对时更正）；0.99 起 CLI 默认加载内置扩展 `codemode`/`tool-search`/`mcp`，它们注册的 `codemode`/`tool_search` 工具 `defaultActive: false`，不写进 `defaultTools` 就不激活（见 2.4） | pi 改任一 flag 名、去掉 `--system-prompt` 的"路径存在则读文件"回退、改 agent-dir 解析、改默认工具集——容器启动失败或工具集意外变化；新增一种自动发现的资源而 entrypoint 没有关掉它——平台之外的指令、扩展或工具混进智能体 | **人工**：`docs/runbooks/host-worker-runtime.md`（`docker run --rm nexttime-ai-worker-runtime pi --version`、容器内工具可用性）；镜像构建时自检 pi 的 `find` / `grep` 能离线跑（`deploy/worker-runtime/selfcheck-search-tools.mjs`，见 2.2），其余镜像内行为无自动化测试（需要真实 Docker，仅主机验收覆盖）。flag 与资源发现由 `runtime-whitelist.test.ts` 覆盖（真实 `entrypoint.sh` + 锁定版本的真实 pi CLI，2.6；`pi-drift.yml` 每晚也对 `@latest` 跑） |
 | `deploy/worker-runtime/entrypoint.sh` | 同上 CLI flags；每次启动在 `/tmp/pi-agent` 重建 pi 的配置目录（`settings.json` 整份拷自镜像 `pi-settings.json`，`models.json` 软链到只读挂载），平台扩展在每次 `session_shutdown` 把它恢复原样（`src/pi-agent-dir.ts`，2.6）；额外假设 pi 在 RPC 模式下把事件写到 stdout、别的诊断信息不混进同一个流（否则 `container-io.ts` 的 JSONL 逐行解析会读到非 JSON 行） | flag 改名同上；stdout 混入非 JSONL 内容会让 `agent-host` 的行解析静默丢弃（`JSON.parse` 失败即 `return`，不报错） | **人工**：同上；`runtime-whitelist.test.ts` 真实跑这个脚本（`NEXTTIME_RUNTIME_ROOT` 测试前缀，入口 / Worker 模式设了它就拒绝启动），覆盖 flag、配置目录重建与换会话时的恢复：已知资源类型与开关由种资源的用例兜住，新类型靠文件访问用例与第 4 节第 5 步，核对后在测试里种一份；`scripts/*.sh` 的 shell 语法/权限由 `pnpm ci:guards` 校验 |
 | `packages/agent-host/src/bridge.ts` | 对照 pi 0.84.4 源码验证、0.87.1 用真实 RPC 进程复核过的 RPC 事件词表：`message_update`（`assistantMessageEvent.type==='text_delta'`）、`tool_execution_start`/`tool_execution_end`（`toolCallId`/`toolName`/`args`/`result`）、`message_end`（`message.role==='assistant'`，`content` 数组的 `text` 段）、`agent_settled`；RPC 命令 `{"type":"prompt","id":<turnId>,"message":...}` 及响应 `{"type":"response","command":"prompt","id":...,"success":bool,"error"?}`；`{"type":"abort"}` | pi 改事件名/字段——`translatePiEvent` 把无法识别的类型**静默**降级为 `{kind:'none'}`（不抛错），后果是对话在平台侧看起来"卡住不动"而不是报错，属于最隐蔽的一类耦合失效 | `bridge.test.ts`（针对字面量 JSON fixture 的单元测试，fixture 是手写的、按 pi 0.84.4 文档/源码构造的，**不是**跑真实 pi 进程产出的——升级时这些 fixture 本身也需要对照新版本复核，见下节步骤 4；0.87.1 已对照真实 `pi --mode rpc` 捕获复核，见 2.1；0.99.2 同样复核，见 2.4；1.1.0 在开发机与镜像内复核，见 2.5） |
+| `packages/agent-host/src/bridge.ts` 的 `modelRefusalOf`（遗留 168、1066） | pi-ai 把一次出错的模型调用记成 `message_end` 里 `stopReason: 'error'` 的助手消息，原因写在 `errorMessage`，三种 api 各一种文字形状（1.1.0 实测）：anthropic-messages `<状态码> <正文>`（无正文时 `<状态码> status code (no body)`）、openai-completions `<状态码>: <正文>`、openai-responses `<provider> API error (<状态码>): <正文>`；连接失败三者都是 `Connection error.`。`modelRefusalOf` 从这里读出状态码，分成未绑定 / 被拒 / 限流 / 上游出错，不带原文 | pi-ai 改了任一形状，被拒和限流会被读成上游出错，或认不出 llm-proxy 的 401 `unbound_source`：对话里说错原因（Turn 仍记 `failed`） | `model-refusal.sdk.test.ts`（遗留 900）：本地起一个按 llm-proxy 回错的假服务（401 两种、403、402、413、429 有无正文、500、502、503、断连），锁定版本的真实 pi-ai 三种 api 各调一遍，把 pi-ai 写出的消息交给 `modelRefusalOf`。它用 `packages/agent-host` 的 devDependency `@earendil-works/pi-ai`，版本由 `check-pi-version-consistency.sh` 校验（第 3 节） |
 | `packages/agent-host/src/host.ts` | 同一份 prompt/response 关联契约（`record.type==='response' && record.command==='prompt' && record.id===turn.turnId`）；`extension_error` 事件形状（`extensionPath`/`event`/`error`） | 同上，关联失败会导致 `turnAccepted`/`turnRejected` 永远等不到，Turn 挂起直到超时 | `host.test.ts`（同样基于手写 fixture，非真实 pi 进程） |
 | `packages/agent-host/src/container-io.ts` | 假设 pi 的 RPC stdout 是严格 JSONL：LF 分隔、每行一个 JSON 对象、不会因为遇到 U+2028/U+2029 而拆行（`docs/rpc.md` framing 契约，本模块特意不用 `node:readline` 就是因为它不满足这条） | pi 若改变 framing（比如 stdout 混入非 JSONL 诊断行），手写的 buffer+`indexOf('\n')` 分帧逻辑可能拆出坏行，静默被 `JSON.parse` 失败吞掉 | 无专门针对 pi framing 变化的测试；仅有通用的分行单元覆盖 |
 | `packages/worker-supervisor/src/{spawn-spec,task-spawn-spec}.ts` | 入口/Worker 容器 env 契约：`KERNEL_URL`/`KERNEL_LLM_URL`/`CAPABILITY_HANDLE`（固定标记 `source-bound`，Handle 按容器地址绑定）/`WORKSPACE_ID`/`NEXTTIME_MODE`/`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`（+小写镜像）；常驻模式额外要 `HOME`；目标评审 Task 和目标规划 Task 额外带 `NEXTTIME_BUILTIN_TOOLS=read_only`（2.2）；挂载 `/workspace`（读写）、平台目录 `/opt/nexttime/platform`（只读：系统提示与已发布 Skill）、`/opt/nexttime/models.json`（只读）；`PI_CODING_AGENT_DIR` 不由 spawn spec 给，由 `entrypoint.sh` 指向 `/tmp/pi-agent`（2.6）；这套布局与镜像 label `ai.nexttime.runtime-contract` 绑定（`runtime-contract.ts`） | pi 改 env var 名字（比如 `PI_CODING_AGENT_DIR`）或 `getAgentDir()`/`getModelsPath()` 解析逻辑，会让容器读不到 `models.json`，模型路由整体失效 | `spawn-spec.test.ts`/`task-spawn-spec.test.ts`（纯 builder 单元测试，断言 env 与挂载，不跑真实 pi 进程）；`resident-service.test.ts`/`task-service.test.ts`（契约 label 不符时拒绝）；`runtime-whitelist.test.ts`（真实 pi 从软链的 `models.json` 选中模型） |
@@ -404,6 +405,8 @@ S10 方案写的目标是 1.0.2；开工时 npm `latest` 已是 **1.1.0**（1.0.
   `scripts/check-pi-version-consistency.sh` 保证几处（`pi.version`、两个 package.json 字段、
   `deploy/worker-runtime/pi/` 的依赖与锁文件、Dockerfile 是否还在读 `pi.version`）永远一致——`pnpm ci:guards` 与 CI 的 `guards` job
   都跑它，任何一处漏改都会直接挂红，不会静默漂移。
+- `packages/agent-host/package.json` 的 `devDependencies["@earendil-works/pi-ai"]`（遗留 900，2026-12-10）：只给
+  `model-refusal.sdk.test.ts` 用，agent-host 运行时不装 pi-ai。同样是字面量，同一个脚本校验它等于 `pi.version`。
 
 依赖安全下限（2026-10-30，v0.50.0 发版前审计）：pi 1.1.0 到 1.4.0 都把 `undici` 钉死在 8.10.2，这个版本有 4 条
 high 通告。`deploy/worker-runtime/pi/package.json` 的 `overrides` 与根目录 `pnpm-workspace.yaml` 的 `overrides` 把它抬到
@@ -436,7 +439,8 @@ override；在 bundle 里 `grep -l 'maxPendingAutoPongs' dist/bundle/chunks/*` �
    CHANGELOG，优先对照 CHANGELOG；没有的话，去 pi 的参考项目源码里核对本清单"用到的 pi API"一列
    列出的具体文件路径（Dockerfile/`bridge.ts` 头部注释里的路径就是上一次这么做时用的坐标）。
 2. 改 `pi.version` 一个文件（唯一手改点），跟着改
-   `packages/platform-extension/package.json` 的两个版本号字段与 `deploy/worker-runtime/pi/package.json`，再
+   `packages/platform-extension/package.json` 的两个版本号字段、`packages/agent-host/package.json` 的 pi-ai 与
+   `deploy/worker-runtime/pi/package.json`，再
    `cd deploy/worker-runtime/pi && npm install --package-lock-only --ignore-scripts` 重新生成锁文件
    （`check-pi-version-consistency.sh` 会在下一步提醒你，如果忘了）。
 3. `pnpm install`（更新 lockfile）→ `pnpm ci:guards`（含新版本一致性校验）→
@@ -477,6 +481,9 @@ override；在 bundle 里 `grep -l 'maxPendingAutoPongs' dist/bundle/chunks/*` �
 - `packages/platform-extension/src/entry.sdk.test.ts`、`worker.sdk.test.ts` —— **真实 pi SDK**，本清单里权重最高的两个文件，也是 `.github/workflows/pi-drift.yml` 每晚对 `@latest` 跑的对象（`entry.sdk.test.ts` 含逐轮工具投射用例，见 2.3）
 - `packages/platform-extension/src/runtime-whitelist.test.ts`、`pi-agent-dir.test.ts` —— 白名单启动（2.6）：真实 `entrypoint.sh` + 真实 pi CLI，只加载平台给的资源，在 `/workspace`、`/tmp` 下只看已知路径
 - `packages/agent-host/src/bridge.test.ts`、`host.test.ts` —— RPC 事件/命令映射的 fixture 测试（见第 4 节第 4 条的已知缺口说明）
+- `packages/agent-host/src/model-refusal.sdk.test.ts` —— **真实 pi-ai**：模型调用出错时它写进 `errorMessage` 的文字，
+  `modelRefusalOf` 还认得出状态码（第 2 节 `modelRefusalOf` 一行）。失败时先看新版 pi-ai 的 `api/*.js` 怎么拼错误消息，
+  再改 `bridge.ts` 的识别，不放宽用例
 - `packages/worker-supervisor/src/spawn-spec.test.ts`、`task-spawn-spec.test.ts` —— 容器 env/挂载契约
 - `packages/llm-proxy/src/gen-models-json.test.ts` —— `models.json` schema 形状
 - `packages/shared/src/skill.test.ts` —— Skill 名称/描述校验规则
@@ -494,7 +501,7 @@ runner 自己的工作目录里改，从不 `git commit`/`git push`——`pi.ver
 只改类型的破坏它看不见）与完整测试套件（含上面两个 `*.sdk.test.ts`），任一失败即算漂移，打印 pinned/latest 版本 diff 到 job summary。失败时开/更新**同一个**带
 `pi-drift` label 的 issue（标题 `pi drift: <latest 版本号> breaks <n> tests`；用 `gh issue
 list --label pi-drift` 查是否已有未关闭的，有就编辑标题/正文+追加评论，没有才新建）；转绿时自动
-关闭该 issue。这个 workflow **没有** `pull_request`/`push` 触发器，永远不会出现在任何 PR 的
+关闭该 issue。agent-host 的 `model-refusal.sdk.test.ts` 不在这里跑：它在升级 PR 里随新版本号跑（第 5 节）。这个 workflow **没有** `pull_request`/`push` 触发器，永远不会出现在任何 PR 的
 required checks 里，`ci.yml` 完全不受影响。
 
 **成功路径（S10 U1）**：上游 `@latest` ≠ `pi.version` 且全部通过时，开 / 更新**同一个**带 `pi-upgrade-available`

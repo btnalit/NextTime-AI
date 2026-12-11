@@ -9,12 +9,12 @@ import {
  * chat-message-content.test: round-trip/rejection coverage for the `SystemMessageContent`
  * variants `application/linkage` (kernel) writes into `chat_messages.content` — docs/development-
  * tasks.md S2.11 deliverable 1, S11 GO5e-2's `system.goal_update`, legacy 589's
- * `system.model_refused`, legacy 515's `system.turn_not_started` and legacy 168's
- * `system.agent_reconnecting`.
+ * `system.model_refused`, legacy 515's `system.turn_not_started`, legacy 168's
+ * `system.agent_reconnecting` and legacy 1066's `system.model_call_failed`.
  */
 
 describe('SYSTEM_MESSAGE_KIND_VALUES', () => {
-  it('lists the three S2.11 chat message kinds, S11 GO5e-2 system.goal_update, legacy 589 system.model_refused, legacy 515 system.turn_not_started, legacy 168 system.agent_reconnecting and C-006 system.trigger_proposal', () => {
+  it('lists the three S2.11 chat message kinds, S11 GO5e-2 system.goal_update, legacy 589 system.model_refused, legacy 515 system.turn_not_started, legacy 168 system.agent_reconnecting, C-006 system.trigger_proposal and legacy 1066 system.model_call_failed', () => {
     expect(SYSTEM_MESSAGE_KIND_VALUES).toEqual([
       'system.task_update',
       'system.action_pending',
@@ -24,6 +24,7 @@ describe('SYSTEM_MESSAGE_KIND_VALUES', () => {
       'system.turn_not_started',
       'system.agent_reconnecting',
       'system.trigger_proposal',
+      'system.model_call_failed',
     ]);
   });
 });
@@ -129,6 +130,25 @@ const SAMPLE_CONTENTS: SystemMessageContent[] = [
     text: 'The agent is reconnecting to the platform: send the message again shortly',
     turnId: 'turn4',
   },
+  // Legacy 1066: an entry Turn whose last model call ended in an error, for each reason.
+  {
+    kind: 'system.model_call_failed',
+    text: 'The model service refused the call',
+    turnId: 'turn5',
+    reason: 'refused',
+  },
+  {
+    kind: 'system.model_call_failed',
+    text: 'The model service is limiting requests',
+    turnId: 'turn6',
+    reason: 'rate_limited',
+  },
+  {
+    kind: 'system.model_call_failed',
+    text: 'The model service returned an error',
+    turnId: 'turn7',
+    reason: 'upstream_error',
+  },
   // C-006: the entry agent proposed a scheduled task for its person, who confirms it on the card.
   {
     kind: 'system.trigger_proposal',
@@ -197,6 +217,26 @@ describe('SystemMessageContentSchema', () => {
         reason: 'spawn_failed',
       }),
     ).toThrow();
+  });
+
+  it('rejects system.model_call_failed without its Turn, or with unbound_source (system.agent_reconnecting says that) or an unknown reason', () => {
+    expect(() =>
+      SystemMessageContentSchema.parse({
+        kind: 'system.model_call_failed',
+        text: 'x',
+        reason: 'refused',
+      }),
+    ).toThrow();
+    for (const reason of ['unbound_source', 'budget_exhausted', undefined]) {
+      expect(() =>
+        SystemMessageContentSchema.parse({
+          kind: 'system.model_call_failed',
+          text: 'x',
+          turnId: 'turn1',
+          reason,
+        }),
+      ).toThrow();
+    }
   });
 
   it('rejects system.agent_reconnecting without the Turn it ended (turnId)', () => {

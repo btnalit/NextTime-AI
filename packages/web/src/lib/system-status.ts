@@ -14,6 +14,8 @@ import {
   type GoalRunStatus,
   LLM_REFUSAL_SCOPE_VALUES,
   type LlmRefusalScope,
+  MODEL_CALL_FAILURE_VALUES,
+  type ModelCallFailure,
 } from '@nexttime/shared';
 import { formatDateTime } from './format.js';
 import type { Translate } from './i18n.js';
@@ -110,13 +112,26 @@ export interface AgentReconnectingStatusLine {
   readonly turnId: string;
 }
 
+/** Legacy 1066: the agent's last model call for a message ended in another error — refused,
+ *  rate-limited, or failed before the model answered — so the Turn ended without a complete
+ *  answer. Worded in the reader's language from `reason` (`modelCallFailedReading`); the kernel's
+ *  English `text` is kept for a kind this console cannot read. */
+export interface ModelCallFailedStatusLine {
+  readonly variant: 'model_call_failed';
+  readonly text: string;
+  readonly turnId: string;
+  /** Which kind; `null` for a value this console does not know. */
+  readonly reason: ModelCallFailure | null;
+}
+
 export type SystemStatusLineData =
   | ActionUpdateStatusLine
   | TaskUpdateStatusLine
   | GoalUpdateStatusLine
   | ModelRefusedStatusLine
   | TurnNotStartedStatusLine
-  | AgentReconnectingStatusLine;
+  | AgentReconnectingStatusLine
+  | ModelCallFailedStatusLine;
 
 function oneOf<T extends string>(values: readonly T[], value: unknown): T | null {
   return typeof value === 'string' && (values as readonly string[]).includes(value)
@@ -222,7 +237,64 @@ export function systemStatusLineFromMessage(
     };
   }
 
+  if (content.kind === 'system.model_call_failed') {
+    const turnId = content.turnId;
+    if (typeof turnId !== 'string') return undefined;
+    return {
+      variant: 'model_call_failed',
+      text: typeof content.text === 'string' ? content.text : message.text,
+      turnId,
+      reason: oneOf(MODEL_CALL_FAILURE_VALUES, content.reason),
+    };
+  }
+
   return undefined;
+}
+
+/** Legacy 1066: how a Turn whose last model call ended in an error reads — a short label that is
+ *  never cut, its tone, and what happened and what to do. A refusal does not pass if the same
+ *  message is sent again: the request itself is not one the model takes (a conversation too long
+ *  for it, which a new chat fixes), or it is an administrator's to fix (which models the agent may
+ *  use, the workspace's budgets), so it reads red; a
+ *  rate limit or a call that failed before the model answered is first of all to send again, so it
+ *  reads amber, as a reconnecting agent does. A kind this console does not know shows the kernel's
+ *  text. */
+export function modelCallFailedReading(
+  line: ModelCallFailedStatusLine,
+  t: Translate,
+): { readonly label: string; readonly tone: 'danger' | 'warn'; readonly text: string } {
+  if (line.reason === 'refused') {
+    return {
+      label: t('模型调用被拒绝', 'Model call refused'),
+      tone: 'danger',
+      text: t(
+        '这条消息没有处理完：智能体的模型调用被拒绝了，原样再发一次多半还会被拒绝。可能是模型不接受这次请求，比如对话太长了，可以开一个新对话再问；也可能是智能体不能用这个模型，或者模型预算用完了，这两种请管理员检查。',
+        'This message was not finished: the agent’s model call was refused, and sending the same message again will likely be refused too. The model may not accept this request (the conversation may be too long; a new chat can help), or the agent may not be allowed this model or its model budget may be used up, which an administrator can check.',
+      ),
+    };
+  }
+  if (line.reason === 'rate_limited') {
+    return {
+      label: t('模型服务在限流', 'Model service is rate-limiting'),
+      tone: 'warn',
+      text: t(
+        '这条消息没有处理完：模型服务限制了调用的频率。请过一会儿再发一次。',
+        'This message was not finished: the model service is limiting how often it can be called. Send it again in a little while.',
+      ),
+    };
+  }
+  const label = t('模型调用失败', 'Model call failed');
+  if (line.reason === 'upstream_error') {
+    return {
+      label,
+      tone: 'warn',
+      text: t(
+        '这条消息没有处理完：模型还没回答，调用就失败了。请再发一次；一直失败的话，请管理员检查平台的模型服务。',
+        'This message was not finished: the model call failed before the model answered. Send it again; if it keeps failing, an administrator can check the platform’s model service.',
+      ),
+    };
+  }
+  return { label, tone: 'warn', text: line.text };
 }
 
 /** Legacy 515: why a message got no reply because the evaluation seal kept the agent from

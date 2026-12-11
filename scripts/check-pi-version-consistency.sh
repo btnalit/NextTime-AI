@@ -6,8 +6,11 @@
 # `dependencies["@earendil-works/pi-coding-agent"]` and `devDependencies["@earendil-works/pi-ai"]`
 # — no syntax exists for a package.json field to read its version from another file — so those
 # two pins are physically separate copies of the same string, kept honest by this guard rather
-# than by construction. A hit here means an upgrade PR bumped pi.version without also bumping
-# both package.json pins (or vice versa) — see docs/runbooks/pi-upgrade.md for the full procedure.
+# than by construction. Legacy 900: packages/agent-host/package.json's
+# `devDependencies["@earendil-works/pi-ai"]` is a third copy — the pi-ai its probe test
+# (model-refusal.sdk.test.ts) runs, so a pi upgrade re-checks how agent-host reads pi's errors.
+# A hit here means an upgrade PR bumped pi.version without also bumping every package.json pin
+# (or vice versa) — see docs/runbooks/pi-upgrade.md for the full procedure.
 #
 # Run directly, via `pnpm ci:guards` (root package.json), `make ci`, or the CI `guards` job
 # (.github/workflows/ci.yml).
@@ -37,6 +40,13 @@ fi
 AI_DEP=$(grep -m1 '"@earendil-works/pi-ai"' "$EXT_PKG" | sed -E 's/.*"@earendil-works\/pi-ai" *: *"([^"]*)".*/\1/')
 if [ "$AI_DEP" != "$VERSION" ]; then
   echo "check-pi-version-consistency: $EXT_PKG devDependencies['@earendil-works/pi-ai']=$AI_DEP does not match pi.version=$VERSION" >&2
+  fail=1
+fi
+
+HOST_PKG=packages/agent-host/package.json
+HOST_AI_DEP=$(grep -m1 '"@earendil-works/pi-ai"' "$HOST_PKG" | sed -E 's/.*"@earendil-works\/pi-ai" *: *"([^"]*)".*/\1/')
+if [ "$HOST_AI_DEP" != "$VERSION" ]; then
+  echo "check-pi-version-consistency: $HOST_PKG devDependencies['@earendil-works/pi-ai']=$HOST_AI_DEP does not match pi.version=$VERSION" >&2
   fail=1
 fi
 

@@ -186,29 +186,59 @@ function translateMessageEnd(event: Record<string, unknown>): BridgeResult {
   return { kind: 'event', fields: { type: 'message', role: 'assistant', content: { text } } };
 }
 
-/** Legacy 168: llm-proxy's refusal of a model call from a container nothing is bound to, as it
- *  reaches pi's `errorMessage`. Every provider API llm-proxy serves composes that text from the
- *  401 and its body or message (pi-ai's `formatProviderError`; the Anthropic SDK folds the body
- *  into its message), and llm-proxy's message itself starts with the code. Both are required, so
- *  an upstream error that merely mentions the word is not read as one. */
-const HTTP_401 = /\b401\b/;
+/**
+ * Legacy 1066 (#1740 R3): the HTTP status of the answer that ended a model call, as it reaches
+ * pi's `errorMessage` — pi keeps the provider SDK's error text, and every provider API llm-proxy
+ * serves puts the status at its head, in one of three forms (pi-ai 1.1.0; pinned by
+ * `model-refusal.sdk.test.ts` against a local server answering as llm-proxy does):
+ *   - `"<status> <body or message>"` — the SDKs' own message (anthropic-messages; any API's answer
+ *     with no body, `"429 status code (no body)"`);
+ *   - `"<status>: <body>"` — pi-ai's `formatProviderError` (openai-completions);
+ *   - `"<provider> API error (<status>): <body>"` — the same with its prefix (openai-responses).
+ * Only 4xx and 5xx count; a number anywhere else in the text is not the call's status. `null`
+ * when there is none: the call failed before an answer (a connection refused or lost, a timeout)
+ * or the provider ended the answer with an error of its own.
+ */
+const LEADING_STATUS = /^([45]\d\d)[: ]/;
+const PREFIXED_STATUS = /^[^\n]*? API error \(([45]\d\d)\): /;
+
+function httpStatusOf(text: string): number | null {
+  const match = LEADING_STATUS.exec(text) ?? PREFIXED_STATUS.exec(text);
+  return match?.[1] !== undefined ? Number(match[1]) : null;
+}
+
+/** Legacy 168: llm-proxy's refusal of a model call from a container nothing is bound to — a 401
+ *  whose body carries the code (`UNBOUND_SOURCE_CODE`; llm-proxy's message starts with it too).
+ *  Both are required, so an upstream error that merely mentions the word is not read as one. */
 const UNBOUND_SOURCE_WORD = new RegExp(`\\b${UNBOUND_SOURCE_CODE}\\b`);
 
 /**
- * Legacy 168: what one pi event says about the Turn's last model call — `undefined` when it is not
- * the end of an assistant message (it says nothing), `null` for an assistant message that ended
- * any other way, `'unbound_source'` for one that ended because llm-proxy refused the call: nothing
- * is bound to the container's address while the platform reconnects it. `host.ts` keeps the last
- * one per Turn and reports it on `turnEnded` (`modelRefusal`). Never carries pi's error text.
+ * Legacy 168, widened by legacy 1066: what one pi event says about the Turn's last model call —
+ * `undefined` when it is not the end of an assistant message (it says nothing), `null` for an
+ * assistant message that did not end in an error (an answer, a tool call, the length limit, or the
+ * person's stop), and otherwise why it did not answer (`TurnModelRefusal`):
+ *   - `'unbound_source'`: llm-proxy refused it because nothing is bound to the container's address
+ *     while the platform reconnects it;
+ *   - `'rate_limited'`: answered 429;
+ *   - `'refused'`: answered any other 4xx (llm-proxy's or the provider's refusal);
+ *   - `'upstream_error'`: answered a 5xx, or ended in an error with no status at the head of pi's
+ *     text (`httpStatusOf`) — including an error end pi gave no text for.
+ * `host.ts` keeps the last one per Turn and reports it on `turnEnded` (`modelRefusal`). Never
+ * carries pi's error text. It is what pi recorded, not checked against llm-proxy's records of the
+ * call (legacy 901).
  */
 export function modelRefusalOf(raw: unknown): TurnModelRefusal | null | undefined {
   const event = asRecord(raw);
   if (!event || event.type !== 'message_end') return undefined;
   const message = asRecord(event.message);
   if (!message || message.role !== 'assistant') return undefined;
-  if (message.stopReason !== 'error' || typeof message.errorMessage !== 'string') return null;
-  const text = message.errorMessage;
-  return HTTP_401.test(text) && UNBOUND_SOURCE_WORD.test(text) ? 'unbound_source' : null;
+  if (message.stopReason !== 'error') return null;
+  const text = typeof message.errorMessage === 'string' ? message.errorMessage : '';
+  const status = httpStatusOf(text);
+  if (status === 401 && UNBOUND_SOURCE_WORD.test(text)) return 'unbound_source';
+  if (status === 429) return 'rate_limited';
+  if (status !== null && status < 500) return 'refused';
+  return 'upstream_error';
 }
 
 /** Translates one already-JSON-parsed line of pi's RPC stdout. `raw` is untyped — every field is
