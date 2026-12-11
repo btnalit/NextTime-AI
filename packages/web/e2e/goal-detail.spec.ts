@@ -1433,6 +1433,13 @@ test.describe('legacy 1065: a goal that waits for its requester’s word (stand-
             ...DETAIL,
             ...(await waiting()),
             planRevision: revision(2),
+            // Every step is done (UX P3 on #1749): nothing runs, so 结束目标… is open beside
+            // 确认达成, as the note says.
+            steps: DETAIL.steps.map((step) =>
+              step.status === 'superseded'
+                ? step
+                : { ...step, status: 'succeeded', waitingReason: null, endedAt: T3, actions: [] },
+            ),
             acceptance: { ...DETAIL.acceptance, rounds: [ROUND] },
           }),
         ),
@@ -1463,6 +1470,7 @@ test.describe('legacy 1065: a goal that waits for its requester’s word (stand-
         '平台能做的验收检查都已通过（或没有），只等请求人确认是否达成：用「确认达成」，或用「结束目标…」按未达成结束。',
       );
       await expect(page.getByRole('button', { name: '确认达成' })).toBeEnabled();
+      await expect(page.getByRole('button', { name: '结束目标…' })).toBeEnabled();
       await page.screenshot({
         path: testInfo.outputPath(`goal-awaiting-confirmation-${width}.png`),
         fullPage: true,

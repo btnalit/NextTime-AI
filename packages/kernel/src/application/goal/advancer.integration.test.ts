@@ -5726,6 +5726,23 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await awaitingOf(goalRunId)).toBe(true);
       });
 
+      it('legacy 1065 (review #501 on #1749): a round opened before the run’s current stay in verifying is not that stay’s — the read does not count it, as confirm_goal_acceptance refuses it', async () => {
+        const requester = await newPrincipal();
+        const { goalRunId } = await verifyingGoal(requester);
+        expect(await awaitingOf(goalRunId)).toBe(true);
+        // The advance that enters verifying opens the round in the same transaction, so no run
+        // reaches this by itself: the round is moved back to before the stay began.
+        await raw(
+          `update goal_acceptance_checks set created_at = created_at - interval '1 minute'
+            where workspace_id = $1 and goal_run_id = $2`,
+          [workspaceId, goalRunId],
+        );
+        expect(await awaitingOf(goalRunId)).toBe(false);
+        await expect(confirmAs(goalRunId, requester)).rejects.toThrow(
+          /the current round asks no confirmation/,
+        );
+      });
+
       it('legacy 682: a confirmation the run no longer ended on is not given again — the requester paused it and declared the outcome', async () => {
         const requester = await newPrincipal();
         const { goalRunId } = await verifyingGoal(requester);
