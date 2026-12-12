@@ -9,6 +9,11 @@ import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import {
+  createAttachmentProcessor,
+  setAttachmentProcessor,
+  unsetAttachmentProcessor,
+} from '../../application/attachment/index.js';
 import { subscribeToChatPushEvents } from '../../application/chat/index.js';
 import { withAdminClient } from '../../application/gateway/auth.js';
 import {
@@ -151,7 +156,10 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     afterAll(async () => {
-      await setPlatform({ attachmentsEnabled: keptSettings.attachmentsEnabled });
+      await setPlatform({
+        attachmentsEnabled: keptSettings.attachmentsEnabled,
+        attachmentDocumentsEnabled: keptSettings.attachmentDocumentsEnabled,
+      });
       await app?.close();
       await pool.end();
     });
@@ -341,6 +349,45 @@ describe.runIf(DATABASE_URL !== undefined)(
           });
         } finally {
           await setPlatform({ attachmentsEnabled: true });
+        }
+      });
+      // C-005 AT4c (docs/attachment-parser-design-2026-12-11.md §7.1): a document, table or PDF is
+      // taken only by a kernel that hands them to a parser — the one its background services run.
+      it('a PDF: refused not_supported_yet by a kernel with no parser, taken by one with a parser', async () => {
+        const chatId = await newChatOf(alice.apiKey);
+        const pdf = Buffer.from(`%PDF-1.7 fake ${randomUUID()}\n`);
+        await setPlatform({ attachmentDocumentsEnabled: true });
+        try {
+          const none = await upload(bearer(alice.apiKey), chatId, 'paper.pdf', pdf);
+          expect(none.statusCode).toBe(415);
+          expect(none.json()).toMatchObject({
+            error: {
+              code: 'unsupported_type',
+              details: { category: 'pdf', reason: 'not_supported_yet' },
+            },
+          });
+          const processor = createAttachmentProcessor(pool, {
+            parser: {
+              parse: async () => ({ kind: 'not_reached', why: 'not_connected' }),
+              healthy: async () => true,
+            },
+          });
+          setAttachmentProcessor(processor);
+          try {
+            const taken = await upload(bearer(alice.apiKey), chatId, 'paper.pdf', pdf);
+            expect(taken.statusCode).toBe(200);
+            expect(AttachmentUploadResultWireSchema.parse(taken.json().result)).toMatchObject({
+              duplicate: false,
+              attachment: { category: 'pdf', status: 'processing' },
+            });
+            await processor.idle();
+          } finally {
+            unsetAttachmentProcessor(processor);
+          }
+        } finally {
+          await setPlatform({
+            attachmentDocumentsEnabled: keptSettings.attachmentDocumentsEnabled,
+          });
         }
       });
     });

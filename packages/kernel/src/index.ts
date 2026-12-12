@@ -709,6 +709,13 @@ export interface CreateBackgroundServicesOptions {
    * is set (`createAttachmentParserClient`).
    */
   readonly attachmentParser?: AttachmentParserPort | null;
+  /**
+   * C-005 AT4c (design 7.6): how often the background services ask the attachment parser's
+   * `/healthz` (once at start, then on this interval), for `platform_status`' `health`. Default
+   * `DEFAULT_ATTACHMENT_PARSER_PROBE_INTERVAL_MS` (30 seconds); `0` probes only at start. Nothing
+   * without `attachmentParser`.
+   */
+  readonly attachmentParserProbeIntervalMs?: number;
   /** Called when the parser's answer is too large, not JSON or not the protocol — with that kind
    *  alone, never a word of the answer (I-P6). Defaults to a no-op; `main()` logs it at error. */
   readonly onAttachmentParserBadAnswer?: (
@@ -860,6 +867,10 @@ export const DEFAULT_ATTACHMENT_EXPIRY_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** Default attachment-processing sweep interval — 1 minute (C-005 AT2): the backstop for an upload
  *  whose kick was lost; every upload is otherwise processed as soon as it commits. */
 export const DEFAULT_ATTACHMENT_PROCESSING_SWEEP_INTERVAL_MS = 60 * 1000;
+
+/** C-005 AT4c (design 7.6): the attachment parser's health probe, every 30 seconds — answered by
+ *  its parent process, outside its one-file queue, so a probe never waits on a parse. */
+export const DEFAULT_ATTACHMENT_PARSER_PROBE_INTERVAL_MS = 30 * 1000;
 
 /** Default S3.8 invariant-check tick interval — 10 minutes (docs/development-tasks.md S3.8
  *  deliverable 1: "`INVARIANT_CHECK_INTERVAL_MS`, default 10 min, 0 disables"). `main()` reads
@@ -1073,6 +1084,7 @@ export function createBackgroundServices(
       : {}),
   });
   let attachmentProcessingTimer: NodeJS.Timeout | undefined;
+  let attachmentParserProbeTimer: NodeJS.Timeout | undefined;
 
   // S3.8: same "composition root holds the timer handle, start()/stop() paired" shape as every
   // reaper above — see this file's own doc comment on `DEFAULT_INVARIANT_CHECK_INTERVAL_MS`/
@@ -1425,6 +1437,23 @@ export function createBackgroundServices(
           );
           attachmentProcessingTimer.unref?.();
         }
+        // C-005 AT4c (design 7.6): the parser's health for `platform_status`, now and every 30
+        // seconds — only where there is a parser (`probeParser` never throws).
+        if (attachmentProcessor.parserConfigured()) {
+          const attachmentParserProbe = (): void => {
+            void attachmentProcessor.probeParser();
+          };
+          attachmentParserProbe();
+          const attachmentParserProbeIntervalMs =
+            options.attachmentParserProbeIntervalMs ?? DEFAULT_ATTACHMENT_PARSER_PROBE_INTERVAL_MS;
+          if (attachmentParserProbeIntervalMs > 0) {
+            attachmentParserProbeTimer = setInterval(
+              attachmentParserProbe,
+              attachmentParserProbeIntervalMs,
+            );
+            attachmentParserProbeTimer.unref?.();
+          }
+        }
 
         // fix/invoke-worker-wait-and-outbox-prune: `pruneDispatched` (PR #76) had nothing calling
         // it — wire it up the same "composition root holds the timer handle, start()/stop() paired"
@@ -1549,6 +1578,10 @@ export function createBackgroundServices(
       if (attachmentProcessingTimer) {
         clearInterval(attachmentProcessingTimer);
         attachmentProcessingTimer = undefined;
+      }
+      if (attachmentParserProbeTimer) {
+        clearInterval(attachmentParserProbeTimer);
+        attachmentParserProbeTimer = undefined;
       }
       unsetAttachmentProcessor(attachmentProcessor);
       if (outboxPruneInitialTimer) {

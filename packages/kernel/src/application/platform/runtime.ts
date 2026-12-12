@@ -24,7 +24,7 @@ import type {
   TaskSupervisorClientPort,
 } from '../../adapters/supervisor-client/index.js';
 import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
-import { attachmentProcessingReadout } from '../attachment/processing.js';
+import { attachmentParserHealth, attachmentProcessingReadout } from '../attachment/processing.js';
 import { listGateInstances } from '../gates/store.js';
 import type { CapabilityHandler, CapabilityHandlerContext } from '../gateway/capability-handler.js';
 import { readModelCatalog } from '../gateway/models-catalog-handler.js';
@@ -891,6 +891,9 @@ export async function probePlatformServiceHealth(): Promise<ServiceHealthWire[]>
     probeHttpHealthz('llm-proxy', llmProxyUrl),
     probeHttpHealthz('worker-supervisor', supervisorUrl),
   ]);
+  // C-005 AT4c (design 7.6): the attachment parser as the background services last probed it —
+  // from memory, no request of this call's own; not listed in a kernel with no parser.
+  const attachmentParser = attachmentParserHealth();
   return [
     { service: 'kernel', status: 'ok' },
     { service: 'postgres', status: 'ok' },
@@ -902,6 +905,7 @@ export async function probePlatformServiceHealth(): Promise<ServiceHealthWire[]>
       detail:
         'healthz is loopback-only by design (packages/egress-proxy/src/index.ts — an isolation boundary this capability does not weaken) — not probed',
     },
+    ...(attachmentParser === null ? [] : [attachmentParser]),
   ];
 }
 

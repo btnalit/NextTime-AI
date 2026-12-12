@@ -180,11 +180,11 @@ export const PlatformSettingsWireSchema = z
      *  PDFs on or off together, apart from the other attachments — off unless an administrator
      *  turns them on, and off whatever it says while `attachmentsEnabled` is. They are read by a
      *  parser of their own (a service with no network), so an operator can stop them alone when
-     *  a flaw in a format is announced, without touching the host. Once the platform reads them
-     *  (AT4c): while off, `get_attachment_limits` reports the three `turned_off`, an upload of one
-     *  is refused (415 `unsupported_type`), and one already taken but not yet read waits unread;
-     *  ones already read stay readable, sendable and removable. Until then the three are
-     *  `not_supported_yet` whichever way it is. */
+     *  a flaw in a format is announced, without touching the host. While off,
+     *  `get_attachment_limits` reports the three `turned_off`, an upload of one is refused (415
+     *  `unsupported_type`), and one already taken but not yet read waits unread; ones already
+     *  read stay readable, sendable and removable. While on with no parser configured, the three
+     *  are `not_supported_yet` (AT4c, docs/attachment-parser-design-2026-12-11.md §7.1). */
     attachmentDocumentsEnabled: z.boolean(),
     /** C-005 (AT0; docs/console-backend-followup-design-2026-12-03.md §4.6): what each upload and
      *  each message is held to (`ATTACHMENT_LIMITS_DEFAULT` unless configured) — clients read them
@@ -1572,6 +1572,10 @@ export type PlatformStatusAttachmentProcessingWire = z.infer<
 
 export const PlatformStatusWireSchema = z
   .object({
+    /** Each service the kernel probes. `attachment-parser` (AT4c, design 7.6) is listed only when
+     *  a parser is configured, as the kernel's last probe of it (every 30 seconds; `unknown`
+     *  before the first): `down` means documents, tables and PDFs are still taken and wait
+     *  unread. */
     health: z.array(ServiceHealthWireSchema),
     backup: PlatformStatusBackupWireSchema,
     llmUsage30d: PlatformStatusLlmUsageWireSchema,

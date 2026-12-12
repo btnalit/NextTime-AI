@@ -55,7 +55,7 @@ export type AttachmentSummaryWire = z.infer<typeof AttachmentSummaryWireSchema>;
  *  where a suspected credential is — a line or a page, never its text, a worksheet by its place
  *  (`#<n>`), never its name — and is `null` for every other refusal. `reason`: why it could not
  *  be read, so a person knows what to do next — only with `parse_failed`, and `null` when the
- *  platform kept none (AT4a keeps none yet; AT4c starts to). */
+ *  platform kept none (kept since AT4c). */
 export const AttachmentErrorWireSchema = z
   .object({
     code: AttachmentRefusalSchema,
@@ -167,15 +167,17 @@ export type AttachmentReadWire = z.infer<typeof AttachmentReadWireSchema>;
 
 /**
  * Why a category is not taken now (`AttachmentLimitsWire.categories`):
- *   - `not_supported_yet`: this platform does not read it yet — documents, tables and PDFs until
- *     their parser is wired in (AT4c), said whichever way their switch is;
+ *   - `not_supported_yet`: this platform does not read it — documents, tables and PDFs while no
+ *     attachment parser is configured (docs/attachment-parser-design-2026-12-11.md §7.1), said
+ *     only once their switch is on. A configured parser that does not answer for now is not this:
+ *     they are still taken and wait unread (its state is `PlatformStatusWire.health`);
  *   - `model_no_vision`: an image, and the model the caller's entry agent uses cannot see images
  *     (`list_models`' `vision`; no model set counts as one that cannot);
  *   - `turned_off`: an administrator turned it off for the platform — every category while
  *     `PlatformSettingsWire.attachmentsEnabled` is off, images alone while
- *     `attachmentImagesEnabled` is off (AT3). Turned off is said before the model. Documents,
- *     tables and PDFs alone while `attachmentDocumentsEnabled` is off, once the platform reads
- *     them (AT4c).
+ *     `attachmentImagesEnabled` is off (AT3), documents, tables and PDFs alone while
+ *     `attachmentDocumentsEnabled` is off (AT4c). Turned off is said before the model and before
+ *     the parser.
  */
 export const ATTACHMENT_UNAVAILABLE_REASON_VALUES = [
   'not_supported_yet',

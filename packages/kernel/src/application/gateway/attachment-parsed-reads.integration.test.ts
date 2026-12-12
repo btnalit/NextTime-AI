@@ -46,9 +46,8 @@ import type { ResolvedCaller } from './resolve-caller.js';
  *   - **The prompt's list**: pages and how many have no text, worksheets with their rows, each
  *     page or worksheet of a whole text opened by a line of the list's own.
  *
- * Uploads of these categories are refused until AT4c-2b turns them on, so each file is stored and
- * processed here through a fake parser, as attachment-parsed.integration.test.ts does. Every value
- * is fake.
+ * Each file is stored and processed here through a fake parser, as
+ * attachment-parsed.integration.test.ts does, so the test owns its bytes. Every value is fake.
  */
 
 const DATABASE_URL = process.env.DATABASE_URL;
