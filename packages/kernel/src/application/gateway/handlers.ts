@@ -2524,11 +2524,11 @@ const listQuotasHandler: CapabilityHandler = async (client, workspaceId) => {
 };
 
 // -------------------------------------------------------------------------------------------
-// S2.7 task/find_* handlers (docs/development-tasks.md S2.7). `invoke_worker` deliberately never
-// touches the `client` dispatch.ts hands it — see `application/task/invoke.ts`'s own module doc
-// comment for why (it manages its own independently-committed transactions via the configured
-// `TaskRuntimeDeps.pool`, so a freshly-minted WorkerRun Handle is usable the moment the Worker
-// container can reach the kernel). `create_task` ("create only, never spawn") was retired in W5
+// S2.7 task/find_* handlers (docs/development-tasks.md S2.7). `invoke_worker` creates its queued
+// Task on the `client` dispatch.ts hands it (legacy 1087) and everything after — the WorkerRun,
+// its freshly-minted Handle, the wait — in `afterCommit`, on transactions of its own (see
+// `application/task/invoke.ts`'s own module doc comment: the Handle must be usable the moment the
+// Worker container can reach the kernel). `create_task` ("create only, never spawn") was retired in W5
 // (docs/code-review-2026-09-10.md §3.2): unreachable on the only real path — it sat in the Worker
 // ceiling but not the entry ceiling, and `computeChildHandleScope` silently drops what the parent
 // lacks — while its `queued` Tasks still counted toward the per-principal concurrency ceiling with
@@ -2538,7 +2538,7 @@ const listQuotasHandler: CapabilityHandler = async (client, workspaceId) => {
 /**
  * §5.2 `Turn --generated--> Task` (docs/development-tasks.md S2.11 deliverable 4): resolves the
  * caller's currently-*running* Turn, if any — only through the agent's own session (legacy 443,
- * `calling-turn.ts`) — using `_client` — the one transaction
+ * `calling-turn.ts`) — using `client` — the one transaction
  * `dispatchCapability` (dispatch.ts) already has open for this whole handler call. Only
  * `wasRunning === true` counts — `findAttributableTurn`'s 5-minute recency fallback exists for
  * egress/llm-usage attribution (where "which Turn was this probably part of" is the right
@@ -2606,11 +2606,11 @@ function inputCredentialReview(input: unknown): Record<string, unknown> {
     : {};
 }
 
-const invokeWorkerHandler: CapabilityHandler = async (_client, workspaceId, params, ctx) => {
+const invokeWorkerHandler: CapabilityHandler = async (client, workspaceId, params, ctx) => {
   const principalId = ctx?.principalId ?? '';
   // S11 AA5a-1 (I-A6, the AA5 plan's F2): an admin agent starts a Worker only in its trial
   // workspace — checked here as well as at dispatch — and the Task records its session (I-A7).
-  const adminAgentSessionId = await assertAdminAgentInTrialWorkspace(_client, workspaceId, {
+  const adminAgentSessionId = await assertAdminAgentInTrialWorkspace(client, workspaceId, {
     ...ctx,
     principalId,
   });
@@ -2619,7 +2619,7 @@ const invokeWorkerHandler: CapabilityHandler = async (_client, workspaceId, para
   // the agent's own session comes from a Turn at all (legacy 443 — not the person's own call, nor
   // a client they issued a Handle to). So the Task's progress, and the approvals its Worker raises,
   // land in the Chat they were asked from (application/linkage/chat-targets.ts `resolveTaskChat`).
-  const turnId = await callingTurnId(_client, workspaceId, principalId, ctx, adminAgentSessionId);
+  const turnId = await callingTurnId(client, workspaceId, principalId, ctx, adminAgentSessionId);
   const input = params as InvokeWorkerInput;
 
   // R-54 (D-12): the stored key — an explicit `idempotencyKey` scoped to (on_behalf_of, sid) the
@@ -2636,12 +2636,15 @@ const invokeWorkerHandler: CapabilityHandler = async (_client, workspaceId, para
         gates: input.gates,
       });
 
-  // Legacy 1074 (site 11): the Task is created here, in its own short transactions; its WorkerRun
-  // is spawned in `afterCommit`, so worker-supervisor's spawn (up to 30 s, and the reap's terminate
-  // when it fails) never waits while this dispatch transaction is open. A spawn that fails there
-  // fails the Task and the call; the call's audit row, already committed, names the Task.
+  // Legacy 1074 (site 11): the Task is created here; its WorkerRun is spawned in `afterCommit`, so
+  // worker-supervisor's spawn (up to 30 s, and the reap's terminate when it fails) never waits
+  // while this dispatch transaction is open. A spawn that fails there fails the Task and the call;
+  // the call's audit row, already committed, names the Task. Legacy 1087: the queued Task is
+  // written in this transaction, with the call's audit row — a call that does not commit leaves
+  // no Task behind for the reaper's `spawn_lost` sweep.
   const runtime = getConfiguredTaskRuntime();
   const prepared = await prepareWorkerInvocation(
+    client,
     workspaceId,
     {
       principalId,
