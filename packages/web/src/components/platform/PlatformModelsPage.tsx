@@ -406,8 +406,8 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
               <span
                 className="chip chip-s chip-warn"
                 title={t(
-                  `${unpriced.join('、')} 没有价格：调用它们的花费记为空，工作区的日成本上限不计它们。`,
-                  `${unpriced.join(', ')} ${unpriced.length === 1 ? 'has' : 'have'} no price: their calls are recorded with no cost, so no workspace’s daily cost budget counts them.`,
+                  `${unpriced.join('、')} 没有价格：调用它们算不出花费，工作区的日成本上限管不到它们。`,
+                  `${unpriced.join(', ')} ${unpriced.length === 1 ? 'has' : 'have'} no price: the cost of their calls cannot be worked out, so no workspace’s daily cost budget covers them.`,
                 )}
                 data-testid="provider-models-unpriced"
               >

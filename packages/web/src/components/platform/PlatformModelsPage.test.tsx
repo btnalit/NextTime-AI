@@ -300,7 +300,7 @@ describe('PlatformModelsPage', () => {
     const unpriced = within(acme).getByTestId('provider-models-unpriced');
     expect(unpriced.textContent).toBe('2 个没有价格');
     expect(unpriced.getAttribute('title')).toBe(
-      'acme-2、acme-3 没有价格：调用它们的花费记为空，工作区的日成本上限不计它们。',
+      'acme-2、acme-3 没有价格：调用它们算不出花费，工作区的日成本上限管不到它们。',
     );
   });
 

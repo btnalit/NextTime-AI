@@ -67,8 +67,8 @@ export function ModelsTable({ models }: ModelsTableProps) {
                   <span
                     className="chip chip-s chip-warn"
                     title={t(
-                      '调用它的花费记为空，工作区的日成本上限不计它',
-                      'Its calls are recorded with no cost, so the workspace’s daily cost budget does not count them',
+                      '调用它算不出花费，工作区的日成本上限管不到它',
+                      'The cost of its calls cannot be worked out, so the workspace’s daily cost budget does not cover it',
                     )}
                   >
                     {t('没有价格', 'No price')}

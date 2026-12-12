@@ -438,8 +438,8 @@ function UnpricedModelsNotice({
     <div className="mb-3">
       <Notice testId="quota-daily-cost-unpriced">
         {t(
-          `有 ${unpriced.length} 个模型没有价格（${named.join('、')}${more > 0 ? ' 等' : ''}）：调用它们的花费记为空，日成本上限不计它们，用它们时起作用的只有 token 预算。模型的价格由平台管理员配置。`,
-          `${unpriced.length} model(s) have no price (${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}): their calls are recorded with no cost, so the daily cost budget does not count them, and only token budgets bound them. A platform administrator sets model prices.`,
+          `有 ${unpriced.length} 个模型没有价格（${named.join('、')}${more > 0 ? ' 等' : ''}）：调用它们算不出花费，日成本上限管不到它们，用它们时起作用的只有 token 预算。模型的价格由平台管理员配置。`,
+          `${unpriced.length} model(s) have no price (${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}): the cost of their calls cannot be worked out, so the daily cost budget does not cover them, and only token budgets bound them. A platform administrator sets model prices.`,
         )}
       </Notice>
     </div>

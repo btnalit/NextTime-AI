@@ -542,11 +542,13 @@ describe('ModelsPage', () => {
       expect(within(table).getByTestId('model-priced-anthropic/claude').textContent).toBe('已设');
       const unpriced = within(table).getByTestId('model-priced-local/a');
       expect(unpriced.textContent).toBe('没有价格');
-      expect(unpriced.querySelector('.chip')?.getAttribute('title')).toContain('日成本上限不计它');
+      expect(unpriced.querySelector('.chip')?.getAttribute('title')).toBe(
+        '调用它算不出花费，工作区的日成本上限管不到它',
+      );
 
       const notice = await screen.findByTestId('quota-daily-cost-unpriced');
       expect(notice.textContent).toBe(
-        '有 2 个模型没有价格（local/a、local/b）：调用它们的花费记为空，日成本上限不计它们，用它们时起作用的只有 token 预算。模型的价格由平台管理员配置。',
+        '有 2 个模型没有价格（local/a、local/b）：调用它们算不出花费，日成本上限管不到它们，用它们时起作用的只有 token 预算。模型的价格由平台管理员配置。',
       );
     });
 
