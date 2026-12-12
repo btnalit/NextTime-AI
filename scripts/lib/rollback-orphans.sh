@@ -2,7 +2,7 @@
 # shellcheck shell=sh
 # scripts/lib/rollback-orphans.sh — sourced by scripts/staging-rehearsal.sh (legacy 1098).
 #
-# rollback_orphans <ref> prints, space-separated and sorted, the services the compose project in
+# rollback_orphans <ref> [log] prints, space-separated and sorted, the services the compose project in
 # the current directory defines (in any profile) that <ref>'s docker-compose.yml does not. Rolled
 # back to <ref>, their containers are orphans of its project: compose warns about them on stderr
 # on every command, and a step of <ref>'s acceptance that reads stderr then fails on that instead
@@ -16,12 +16,15 @@
 # like `${NEXTTIME_DATA:?}/config:/data/config:ro` without interpolating it, so `--no-interpolate`
 # listed nothing in the first rehearsal. Prints nothing when there is no such service; returns 1,
 # printing nothing, when either list cannot be read (no <ref>, no compose file, a variable <ref>
-# asks for that the .env does not set, no docker compose CLI).
+# asks for that the .env does not set, no docker compose CLI). What git and compose say on stderr
+# is appended to [log] when given (the rehearsal's stack.log, so a WARNING there shows why), else
+# dropped.
 rollback_orphans() {
-  _ro_old=$(git show "$1:docker-compose.yml" 2>/dev/null |
-    docker compose -f - --profile '*' config --services 2>/dev/null) || return 1
+  _ro_log=${2:-/dev/null}
+  _ro_old=$(git show "$1:docker-compose.yml" 2>>"$_ro_log" |
+    docker compose -f - --profile '*' config --services 2>>"$_ro_log") || return 1
   [ -n "$_ro_old" ] || return 1
-  _ro_new=$(docker compose --profile '*' config --services </dev/null 2>/dev/null) || return 1
+  _ro_new=$(docker compose --profile '*' config --services </dev/null 2>>"$_ro_log") || return 1
   [ -n "$_ro_new" ] || return 1
   printf '%s\n' "$_ro_new" | grep -vxF "$_ro_old" | sort | tr '\n' ' ' | sed 's/ $//'
 }

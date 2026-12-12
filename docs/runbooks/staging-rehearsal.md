@@ -167,7 +167,9 @@ secret 缺任何一个时，真实模型部分在 job 摘要里标 **SKIPPED** �
 与 `apply-release.sh` 同格式：每步一行 `STEP …`，停止时 `FAIL <step>`，最后一行
 `RESULT ok` / `RESULT failed-at=<step>` / `RESULT acceptance-failures=<n>` /
 `RESULT degraded=<step>[,…]` / `RESULT real-model-failures=<n>` / `RESULT rollback-restore-failed`，只有 `RESULT ok` 退出 0。
-回滚演练的行以 `STEP rollback-` 开头；`STEP rollback-code NOTE` 说明这一版只回代码不够，要恢复数据库，这时 `release.md` §6 表里这一版应写成不可逆。
+回滚演练的行以 `STEP rollback-` 开头。`STEP rollback-code NOTE acceptance-failures=…` 只说明 `--from` 的代码回来后验收没过，不等于这一版只回代码不够：
+先看 `STEP rollback-code orphans …` 那一行（目标版本新加的服务删掉没有；WARNING 的原因在 `stack.log`），再读 `STEP rollback-code | …` 里失败的那一行，
+确认是 `--from` 的代码读不了新 schema，才在 `release.md` §6 表里把这一版写成不可逆、回滚要恢复数据库（#1778 曾因孤儿服务的 compose 警告写错，遗留 1098）。
 `degraded` 是 `apply-release.sh` 的结果原样转出：版本已应用并在运行，但某个不致命的步骤没做完（如
 BACKUP_NOW 失败导致 raw-secret-scrub 跳过、scrub 中途失败），该步骤的 `STEP` 行写了要重跑的命令；预演里出现
 它同样算失败。`STEP apply | …` 是 `apply-release.sh` 自己日志里的行。完整日志在 artifact `staging-logs`（保留 7 天）：

@@ -7,7 +7,7 @@
 // fail in CI.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -85,18 +85,22 @@ function repo(oldCompose, newCompose, env = ENV) {
   return dir;
 }
 
-function orphans(dir, ref = 'old') {
-  const r = spawnSync('sh', ['-c', '. "$1" && rollback_orphans "$2"', 'sh', LIB, ref], {
-    cwd: dir,
-    encoding: 'utf8',
-    // Only the .env sets what the files ask for; COMPOSE_* from the caller's environment stays out.
-    // DOCKER_CONFIG passes through so a run can pick the compose plugin (the CI runner's version).
-    env: {
-      PATH: process.env.PATH,
-      HOME: process.env.HOME,
-      ...(process.env.DOCKER_CONFIG ? { DOCKER_CONFIG: process.env.DOCKER_CONFIG } : {}),
+function orphans(dir, ref = 'old', ...log) {
+  const r = spawnSync(
+    'sh',
+    ['-c', '. "$1" && shift && rollback_orphans "$@"', 'sh', LIB, ref, ...log],
+    {
+      cwd: dir,
+      encoding: 'utf8',
+      // Only the .env sets what the files ask for; COMPOSE_* from the caller's environment stays out.
+      // DOCKER_CONFIG passes through so a run can pick the compose plugin (the CI runner's version).
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        ...(process.env.DOCKER_CONFIG ? { DOCKER_CONFIG: process.env.DOCKER_CONFIG } : {}),
+      },
     },
-  });
+  );
   return { status: r.status, out: r.stdout, err: r.stderr };
 }
 
@@ -144,6 +148,25 @@ test('returns 1 when the older release needs a variable the .env lacks', { skip 
   assert.equal(r.status, 1);
   assert.equal(r.out, '');
 });
+
+test(
+  'appends the reasons compose gives to the log it is given, when it is given one',
+  { skip },
+  () => {
+    // #1781 host-ci seat: a WARNING in the rehearsal then shows why in the run's stack.log.
+    const dir = repo(OLD.replace('image: kernel', 'image: kernel:${KERNEL_TAG:?set it}'), NEW);
+    const log = path.join(dir, 'stack.log');
+    writeFileSync(log, 'earlier line\n');
+    const r = orphans(dir, 'old', log);
+    assert.equal(r.status, 1);
+    assert.equal(r.out, '');
+    const written = readFileSync(log, 'utf8');
+    assert.match(written, /^earlier line\n/);
+    assert.match(written, /KERNEL_TAG/);
+    // Without one, nothing of compose's reaches the caller's stderr either.
+    assert.doesNotMatch(orphans(dir).err, /KERNEL_TAG/);
+  },
+);
 
 test('returns 1 and prints nothing when the older release cannot be read', { skip }, () => {
   const r = orphans(repo(OLD, NEW), 'no-such-tag');

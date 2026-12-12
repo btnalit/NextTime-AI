@@ -711,7 +711,7 @@ if [ "$rollback_drill" -eq 1 ]; then
   # on that, which the NOTE below would then report as --from's code failing on the new schema
   # (legacy 1098: v0.70.1's ops-runner-yaml after attachment-parser). Removed first, as release.md
   # tells the operator to do before rolling back such a release (§3.257). Volumes stay.
-  if rb_orphans=$(rollback_orphans "$FROM"); then
+  if rb_orphans=$(rollback_orphans "$FROM" "$LOGS/stack.log"); then
     if [ -z "$rb_orphans" ]; then
       step "rollback-code orphans none — $FROM defines every service $TO_TAG does"
     # shellcheck disable=SC2086 # a list of service names on purpose
@@ -721,7 +721,7 @@ if [ "$rollback_drill" -eq 1 ]; then
       step "rollback-code orphans WARNING could not remove $rb_orphans ($TO_TAG's services $FROM does not define); --from's compose will warn about them — see $LOGS/stack.log"
     fi
   else
-    step "rollback-code orphans WARNING could not list the services $TO_TAG and $FROM define; any $TO_TAG adds stay behind as orphans of $FROM's project"
+    step "rollback-code orphans WARNING could not list the services $TO_TAG and $FROM define; any $TO_TAG adds stay behind as orphans of $FROM's project — why is in $LOGS/stack.log"
   fi
   # The rollback apply runs --from's full acceptance, without the service-interrupting goal
   # scenarios: they answer nothing about reversibility and cost about a third of the time.
@@ -735,7 +735,7 @@ if [ "$rollback_drill" -eq 1 ]; then
   case "$rb_result" in
     ok) rb_note="rollback-code ok — $FROM's acceptance passes on $TO_TAG's schema (code-only rollback works on this data)" ;;
     acceptance-failures=*)
-      rb_note="rollback-code NOTE $rb_result — $FROM's code does not pass on $TO_TAG's schema; a rollback of this release needs the database restored, and release.md §6 must say so" ;;
+      rb_note="rollback-code NOTE $rb_result — $FROM's acceptance fails after its code is back on $TO_TAG's schema; read the orphans line and the failing step above before writing release.md §6 for this release as irreversible" ;;
     degraded=*)
       rb_note="rollback-code NOTE $rb_result — $FROM is back and its acceptance passed, but a non-fatal step of its apply was left undone (see $rb_log); not a reversibility finding" ;;
     *)
