@@ -1,4 +1,4 @@
-import { BUDGET_HINT_CALLS } from '@nexttime/shared';
+import { BUDGET_HINT_CALLS, countedTokens } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import {
   BUDGET_HINT_TEXT,
@@ -234,7 +234,8 @@ describe('BudgetTracker', () => {
     }
   });
 
-  it('counts a cache-warming refresh as a read of the last request’s prompt plus one output token, in full', () => {
+  it('counts a cache-warming refresh as the kernel counts the replay on a warm cache: the cached prompt re-read at get_task’s weight, the uncached input in full, one output token', () => {
+    // A kernel before stage 2 counts everything in full, so the replay is the whole prompt.
     const tracker = new BudgetTracker();
     tracker.start({ tokenBudget: 100_000, tokensUsed: 0 });
     tracker.warmingRefresh();
@@ -242,9 +243,9 @@ describe('BudgetTracker', () => {
     tracker.recordCall(usage(100, 50, 3000, 200));
     tracker.warmingRefresh();
     expect(tracker.charged).toBe(1 + 3350 + 3301);
-    // At the kernel's weight the call counts 650, but the refresh is still counted in full: pi
-    // records its usage in the session but sends the extension no event for it, and a cache
-    // evicted early is written anew.
+    // At the kernel's weight the call counts 650, and so does its replay as llm-proxy reports it:
+    // what the call read from the cache and what it wrote there are both read back (3200 at a
+    // tenth), the input after the cache mark is sent again (100), and one token comes out.
     const counted = new BudgetTracker();
     counted.start({
       tokenBudget: 100_000,
@@ -254,7 +255,55 @@ describe('BudgetTracker', () => {
     });
     counted.recordCall(usage(100, 50, 3000, 200));
     counted.warmingRefresh();
-    expect(counted.charged).toBe(650 + 3301);
+    expect(counted.charged).toBe(
+      650 +
+        countedTokens(
+          { inputTokens: 100, outputTokens: 1, cacheReadTokens: 3200, cacheWriteTokens: 0 },
+          100,
+        ),
+    );
+    expect(counted.charged).toBe(650 + 421);
+  });
+
+  it('gives its notice on what the kernel counts, refreshes included: a run with refreshes is not told to wrap up early (pi seat on #1789)', () => {
+    // A 400k budget, a conversation that grows by 6k a call, a refresh after every fourth call
+    // (a long tool call): the kernel counts each call and each replay from llm-proxy's usage.
+    const tracker = new BudgetTracker();
+    tracker.start({
+      tokenBudget: 400_000,
+      tokensUsed: 0,
+      tokensCounted: 0,
+      cacheReadPermille: 100,
+    });
+    let kernelCount = 0;
+    let context = 4_000;
+    let notice: { readonly left: number; readonly last: number } | undefined;
+    let lastCharge = 0;
+    for (let call = 1; call <= 400 && notice === undefined; call += 1) {
+      if (tracker.shouldHint()) {
+        notice = { left: 400_000 - kernelCount, last: lastCharge };
+        break;
+      }
+      const used = usage(500, 800, context, 6_000);
+      tracker.recordCall(used);
+      lastCharge = countedTokens(
+        { inputTokens: 500, outputTokens: 800, cacheReadTokens: context, cacheWriteTokens: 6_000 },
+        100,
+      );
+      kernelCount += lastCharge;
+      context += 6_000;
+      if (call % 4 === 0) {
+        tracker.warmingRefresh();
+        kernelCount += countedTokens(
+          { inputTokens: 500, outputTokens: 1, cacheReadTokens: context, cacheWriteTokens: 0 },
+          100,
+        );
+      }
+      expect(tracker.charged, `after call ${call}`).toBe(kernelCount);
+    }
+    // The notice came, and on the kernel's own numbers: less than three of the last call left.
+    expect(notice).toBeDefined();
+    expect(notice?.left).toBeLessThan(BUDGET_HINT_CALLS * (notice?.last ?? 0));
   });
 
   it('the notice is one fixed text that names report_result and unfinished and carries no number', () => {

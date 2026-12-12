@@ -25,8 +25,13 @@ export const CACHE_READ_PERMILLE = 100;
 /** Legacy 967 stage 1 (design §4.2): the platform extension tells a Worker to wrap up once the
  *  budget left is less than this many times its last call's charge. Here, not in the extension
  *  alone, because the kernel's near-line judgment (stage 3, §4.6) is set against it: a report made
- *  after the notice must always be judged near the line, which holds while the kernel's multiple
- *  of its recent calls is at least twice this (`application/task/handoff.ts`). */
+ *  after the notice is judged near the line on numbers both sides agree on, and the kernel's
+ *  multiple of its recent calls, at least twice this (`application/task/handoff.ts`), leaves room
+ *  for the extension counting up to three of its latest calls more than the kernel. So the
+ *  extension counts what the kernel will count, a cache-warming refresh included, and estimates
+ *  above it only where pi gives it no usage (a compaction: by its output cap). Where it counts
+ *  low (a refresh whose cache was evicted), its notice comes later, and the run may reach the hard
+ *  stop instead, as before stage 1 — never a report the kernel judges not near. */
 export const BUDGET_HINT_CALLS = 3;
 
 /** One model call's four counts (the kernel's `llm_usage` names; a missing cache count is 0). */
