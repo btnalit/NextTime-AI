@@ -1,5 +1,5 @@
 import type { AttachmentWire, UsedAttachmentWire } from '@nexttime/shared';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import {
   type AttachmentTransport,
@@ -24,6 +24,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '../kit/sheet.js';
+import { AttachmentPreview } from './AttachmentPreview.js';
 import { AttachmentThumbnail } from './AttachmentThumbnail.js';
 import { refusedWhy } from './ComposerAttachments.js';
 
@@ -256,12 +257,21 @@ function ChatFileRow({
 }) {
   const t = useT();
   const [confirming, setConfirming] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const previewId = useId();
   const can = useRoleCan(http);
   const mine = attachment.uploadedBy === viewerId;
   const gone = attachment.status === 'removed' || attachment.status === 'expired';
   // Only a ready file is removed (`remove_attachment`): one being checked or refused answers 409
   // (a refused one holds no content already).
   const removable = (mine || owner) && attachment.status === 'ready';
+  // Its text reads for its uploader alone, once ready (`read_attachment`; anyone else is 403, an
+  // owner included). An image has no text until text recognition (AT5), so it offers none.
+  const previewable =
+    mine &&
+    attachment.status === 'ready' &&
+    attachment.category !== 'image' &&
+    can('read_attachment') !== false;
   const why = refusedWhy(attachment, t);
   const contents = attachmentContentsText(attachment, t);
   return (
@@ -286,6 +296,21 @@ function ChatFileRow({
         · <span data-volatile="">{formatDateTime(attachment.createdAt)}</span>
       </p>
       {why !== null ? <p className="chat-file-why">{why}</p> : null}
+      {previewable ? (
+        <Button
+          variant="ghost"
+          size="s"
+          aria-expanded={previewing}
+          aria-controls={previewing ? previewId : undefined}
+          onClick={() => setPreviewing((open) => !open)}
+          data-testid="chat-file-preview"
+        >
+          {previewing ? t('收起', 'Hide') : t('预览', 'Preview')}
+        </Button>
+      ) : null}
+      {previewable && previewing ? (
+        <AttachmentPreview http={http} attachment={attachment} id={previewId} />
+      ) : null}
       {removable && can('remove_attachment') !== false ? (
         <Confirm
           tier="medium"

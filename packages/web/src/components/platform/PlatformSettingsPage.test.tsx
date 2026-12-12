@@ -590,7 +590,7 @@ describe('PlatformSettingsPage', () => {
 
       const form = await screen.findByTestId('platform-settings-form');
       const documents = within(form).getByRole('checkbox', {
-        name: '允许对话里的文档、表格和 PDF',
+        name: '允许对话里的文档、表格和 PDF 文件',
       }) as HTMLInputElement;
       expect(documents.checked).toBe(false);
       expect(documents.disabled).toBe(true);
@@ -608,7 +608,7 @@ describe('PlatformSettingsPage', () => {
       const hint = form.querySelector('#ps-attachment-documents-enabled-hint')?.textContent ?? '';
       expect(hint).toContain('与对话附件分开打开');
       expect(hint).toContain('没配解析服务');
-      expect(hint).toContain('还没读的停着');
+      expect(hint).toContain('还没读的不再去读、上传半小时后记为没读成');
       expect(
         within(form).queryByTestId('platform-settings-attachment-documents-turning-on'),
       ).toBeNull();
@@ -630,7 +630,7 @@ describe('PlatformSettingsPage', () => {
 
       await screen.findByTestId('platform-settings-saved');
       const saved = screen.getByRole('checkbox', {
-        name: '允许对话里的文档、表格和 PDF',
+        name: '允许对话里的文档、表格和 PDF 文件',
       }) as HTMLInputElement;
       expect(saved.checked).toBe(true);
       expect(screen.queryByTestId('platform-settings-attachment-documents-turning-on')).toBeNull();
@@ -655,7 +655,7 @@ describe('PlatformSettingsPage', () => {
       const form = await screen.findByTestId('platform-settings-form');
       const files = within(form).getByRole('checkbox', { name: '允许对话附件' });
       const documents = within(form).getByRole('checkbox', {
-        name: '允许对话里的文档、表格和 PDF',
+        name: '允许对话里的文档、表格和 PDF 文件',
       }) as HTMLInputElement;
       expect(documents.checked).toBe(true);
       // Chat files off greys documents out but does not change what is sent for them.

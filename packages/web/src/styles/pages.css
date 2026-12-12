@@ -1018,6 +1018,37 @@
   color: var(--danger);
 }
 
+/* C-005 AT4d: a file's text, as the agent reads it (AttachmentPreview) — plain characters, a part
+ * at a time, each scrolled within its own box so a long one does not push the list away. */
+.attachment-preview {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.attachment-preview-part {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.attachment-preview-note,
+.attachment-preview-where {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.attachment-preview-text {
+  max-height: 320px;
+  overflow: auto;
+}
+
 /* "停止本轮" (console redesign P3-2, V3 "对话") — pinned to the row's far end regardless of how
  * many hint segments wrap before it, same as the mono chat-id it displaces from that spot only
  * while a Turn is running. */

@@ -17,14 +17,16 @@ import {
  * Journey ㉓: 在对话里带文档、表格和 PDF 给入口智能体（S11 AT4d，C-005；docs/attachment-parser-design-2026-12-11.md）
  *
  * 步骤:
- *   1. 平台管理员在「平台设置」勾上「允许对话附件」，再勾上「允许对话里的文档、表格和 PDF」（附件关着时它是灰的），
+ *   1. 平台管理员在「平台设置」勾上「允许对话附件」，再勾上「允许对话里的文档、表格和 PDF 文件」（附件关着时它是灰的），
  *      看到打开前的提醒，保存（`update_platform_settings`）。
  *   2. 所有者开一个新对话，用「附加文件」一次选四个文件：一个 .docx、一个 .xlsx、一个两页的 PDF、一个要密码才能
  *      打开的 PDF（都是解析服务自己的样例文件）。前三个由解析服务读完写「可以发送」，大小旁边写着读出了什么
  *      （几行、几个工作表共几行、几页）；要密码的写「被拒」，原因是有密码保护（截图，宽屏与 768 宽）。
  *   3. 被拒的那个「不带上」。写一句话，发送：消息下面列着三个文件和它们的页数、工作表数；入口智能体这一轮的回答里有
  *      文档、表格的正文（CI 的假运行时回显提示词），这一轮下面写着「读取了」三个文件。
- *   4. 打开对话头上的「附件」：四个文件都在，PDF 写着 2 页、表格写着 2 个工作表，要密码的「被拒」并写着原因。
+ *   4. 打开对话头上的「附件」：四个文件都在，PDF 写着 2 页、表格写着 2 个工作表，要密码的「被拒」并写着原因、没有
+ *      「预览」。「预览」PDF 与表格：读出的文字按纯文本显示在各自那一行下面（PDF 第二页的段落、表格第二个工作表的
+ *      格子），文件不长，没有「读下去」；「收起」后文字不见。
  *   5. 平台管理员在「运行状态」看到 attachment-parser 健康，「附件处理」写着读数。
  *   6. 平台管理员回到「平台设置」取消文档开关（看到关掉前的提醒：还没读的不再交给解析服务），再取消对话附件，保存，
  *      两个开关回到关。
@@ -41,6 +43,7 @@ import {
  *   - 开关、上传、发送都由页面发出、真实内核与真实解析服务答复，并从页面外读 `get_platform_settings`、
  *     `list_chat_attachments` 确认：三个文件就绪，类别 `document`、`table`、`pdf`，PDF 2 页、表格 2 个工作表，
  *     随这条消息发出；要密码的 `rejected`，码 `encrypted`。
+ *   - 预览的文字由页面以上传人的身份调 `read_attachment` 读出，是解析服务从样例文件读出的文字。
  *
  * 只有页面发出的调用才算数（`lib/test.ts`），核对从 Node 调。平台开关是全平台的：旅程失败时也由
  * `withRestore` 以平台管理员关上它们。
@@ -58,6 +61,7 @@ const SENTENCE = `帮我把这三份材料对一下（${RUN}）`;
 // Lines the parser reads out of the sample files (packages/attachment-parser's fixture snapshots).
 const DOCUMENT_LINE = '附件解析样例：第一段';
 const SECOND_SHEET_LINE = '第二张表';
+const PDF_SECOND_PAGE_LINE = '第二页的段落。';
 
 interface CapResult {
   readonly ok: boolean;
@@ -88,7 +92,7 @@ async function setDocumentSwitches(page: Page, on: boolean): Promise<void> {
   await goToByLabel(page, '平台设置');
   const attachments = page.getByRole('checkbox', { name: '允许对话附件', exact: true });
   const documents = page.getByRole('checkbox', {
-    name: '允许对话里的文档、表格和 PDF',
+    name: '允许对话里的文档、表格和 PDF 文件',
     exact: true,
   });
   await expect(attachments).toBeVisible({ timeout: 15_000 });
@@ -256,7 +260,21 @@ test.describe('Journey ㉓: 在对话里带文档、表格和 PDF 给入口智�
         const lockedRow = rows.filter({ hasText: LOCKED });
         await expect(lockedRow).toContainText('被拒');
         await expect(lockedRow).toContainText('有密码保护');
+        // 预览: the text as the agent reads it, for its uploader — a refused file has none.
+        await expect(lockedRow.getByRole('button', { name: '预览' })).toHaveCount(0);
+        const pdfRow = rows.filter({ hasText: PDF });
+        await pdfRow.getByRole('button', { name: '预览' }).click();
+        const pdfPreview = pdfRow.getByRole('region', { name: `${PDF} 的文字` });
+        await expect(pdfPreview).toContainText(PDF_SECOND_PAGE_LINE);
+        await expect(pdfPreview.getByRole('button', { name: /读下去/ })).toHaveCount(0);
+        const tableRow = rows.filter({ hasText: TABLE });
+        await tableRow.getByRole('button', { name: '预览' }).click();
+        await expect(tableRow.getByRole('region', { name: `${TABLE} 的文字` })).toContainText(
+          SECOND_SHEET_LINE,
+        );
         await sheet.screenshot({ path: 'test-results/review/journey23-files-sheet.png' });
+        await pdfRow.getByRole('button', { name: '收起' }).click();
+        await expect(pdfPreview).toBeHidden();
         await sheet.getByRole('button', { name: '关闭' }).click();
         await expect(sheet).toBeHidden();
         await signedOut(page);

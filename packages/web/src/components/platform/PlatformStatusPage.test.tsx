@@ -327,6 +327,7 @@ describe('PlatformStatusPage', () => {
       expect(row?.textContent).toContain('不可用');
       const note = within(row as HTMLElement).getByTestId('status-attachment-parser-note');
       expect(note.textContent).toContain('照常收下');
+      expect(note.textContent).toContain('上传半小时后还没读的记为没读成');
       expect(note.textContent).toContain('等它恢复');
     });
 

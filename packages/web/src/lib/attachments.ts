@@ -616,8 +616,8 @@ export function attachmentParserHealthNote(
     case 'down':
     case 'degraded':
       return t(
-        '（文档、表格和 PDF 照常收下，等它恢复后再读）',
-        '(documents, workbooks and PDFs are still taken, and wait until it is back)',
+        '（文档、表格和 PDF 照常收下，等它恢复；上传半小时后还没读的记为没读成，可以重传）',
+        '(documents, workbooks and PDFs are still taken and wait for it; one not read half an hour after its upload fails and can be uploaded again)',
       );
     case 'unknown':
       return t(

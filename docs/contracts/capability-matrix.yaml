@@ -824,7 +824,7 @@ capabilities:
     console: required
     agents: []
   read_attachment:
-    console: "none: 控制台取原件走下载路由（只给上传人）；按段读是入口 agent 的事"
+    console: required  # AT4d：上传人在附件里「预览」读到的文字（取原件仍走下载路由）
     agents: [entry]  # AT2：消息带来的文件，按需读一段
     repeat: repeats  # 每次读都记进 Turn 的读取记录（usedAttachments 里同一段只列一次），返回同样的文本
   reconcile_goal_action:

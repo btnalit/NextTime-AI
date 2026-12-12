@@ -846,7 +846,7 @@ function PlatformSettingsForm({
                 />
                 <span>
                   {t(
-                    '允许对话里的文档、表格和 PDF',
+                    '允许对话里的文档、表格和 PDF 文件',
                     'Allow documents, workbooks and PDFs in chats',
                   )}
                 </span>
@@ -854,8 +854,8 @@ function PlatformSettingsForm({
               <p id="ps-attachment-documents-enabled-hint" className="field-hint">
                 {attachmentsEnabled
                   ? t(
-                      '默认关，与对话附件分开打开。三类由单独的解析服务读成文字；平台没配解析服务时，打开了也不收。关着时不能上传，已经收下还没读的停着不读，已经读好的照常能读、能移除。',
-                      'Off by default, turned on apart from chat files. All three are read into text by a parser of their own; on a platform with no parser configured, none is taken even while this is on. While off, none can be uploaded, those taken but not yet read wait unread, and those already read can still be read and removed.',
+                      '默认关，与对话附件分开打开。三类由单独的解析服务读成文字；平台没配解析服务时，打开了也不收。关着时不能上传，已经收下还没读的不再去读、上传半小时后记为没读成，已经读好的照常能读、能移除。',
+                      'Off by default, turned on apart from chat files. All three are read into text by a parser of their own; on a platform with no parser configured, none is taken even while this is on. While off, none can be uploaded, those taken but not yet read are not read and fail half an hour after their upload, and those already read can still be read and removed.',
                     )
                   : t(
                       '对话附件关着时，文档、表格和 PDF 也关着。先打开上面的「允许对话附件」。',
