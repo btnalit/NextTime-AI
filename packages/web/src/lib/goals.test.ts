@@ -1323,7 +1323,7 @@ describe('lib/goals', () => {
     ).toBe('9,000 (planner 4,000)');
   });
 
-  it('the token row is what the goal counted against its budget, the full amount named beside it when they differ (legacy 967 stage 2)', () => {
+  it('the token row is what the goal counted against its budget, the full amount and the weight in a note under it when they differ (legacy 967 stage 2)', () => {
     const row = (lang: typeof zh, plannerTokens: number) =>
       goalBudgetRows(
         goalRun({
@@ -1338,15 +1338,37 @@ describe('lib/goals', () => {
         }),
         lang,
       ).find((item) => item.key === 'tokens');
+    // #1785 UX P3: the amount beside the limit is the counted one alone, as on a Task.
     expect(row(zh, 0)).toMatchObject({
       used: 12_000,
-      usedText: '12,000（缓存重读折算后；实际 90,000）',
+      usedText: '12,000',
+      note: '实际用量 90,000；缓存重读按 10% 计入预算',
     });
     // The planner's share is of the full amount, so it is named there.
-    expect(row(zh, 4000)?.usedText).toBe('12,000（缓存重读折算后；实际 90,000，其中规划器 4,000）');
-    expect(row(en, 4000)?.usedText).toBe(
-      '12,000 (cache re-reads discounted; 90,000 in full, planner 4,000)',
-    );
+    expect(row(zh, 4000)).toMatchObject({
+      usedText: '12,000',
+      note: '实际用量 90,000（其中规划器 4,000）；缓存重读按 10% 计入预算',
+    });
+    expect(row(en, 4000)).toMatchObject({
+      usedText: '12,000',
+      note: '90,000 used in full (planner 4,000); cache re-reads count 10% against the budget',
+    });
+    // Counted in full (no re-read, or a run before stage 2): no note, the planner beside the amount.
+    const same = goalBudgetRows(
+      goalRun({
+        usage: {
+          tokens: 50_000,
+          tokensCounted: 50_000,
+          steps: 2,
+          revisions: 0,
+          plannerTokens: 4000,
+          plannerRounds: 1,
+        },
+      }),
+      zh,
+    ).find((item) => item.key === 'tokens');
+    expect(same?.usedText).toBe('50,000（其中规划器 4,000）');
+    expect(same?.note).toBeUndefined();
   });
 
   it('S11 GO10 (coordinator on #870): the planner rounds are a row of their own, against the revision limit', () => {

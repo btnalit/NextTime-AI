@@ -39,6 +39,7 @@ import type {
   WorkerSpec,
 } from '@nexttime/shared';
 import {
+  CACHE_READ_PERMILLE,
   EVALUATION_START_REFUSAL_VALUES,
   type EvaluationStartRefusal,
   GOAL_PLANNER_NO_PROGRESS_LIMIT,
@@ -1276,6 +1277,10 @@ export interface BudgetRow {
   readonly max: number;
   readonly usedText: string;
   readonly maxText: string;
+  /** A line under the bar, when the amount beside the limit is not all that was used: the token
+   *  row of a goal that counted cache re-reads at a fraction names the full amount and the weight
+   *  there (legacy 967 stage 2). */
+  readonly note?: string;
 }
 
 function durationText(seconds: number, t: Translate): string {
@@ -1290,27 +1295,38 @@ function durationText(seconds: number, t: Translate): string {
   return t(`${Math.floor(h / 24)} 天`, `${Math.floor(h / 24)} d`);
 }
 
-/** The token row's amount: what the goal counted against its budget; when that is less than the
- *  full amount, the full amount beside it. S11 GO10: the goal planner's share is part of the full
- *  amount (it is not counted apart), named only when it spent any. */
-function goalTokensText(usage: GoalRunWire['usage'], t: Translate): string {
-  const counted = usage.tokensCounted.toLocaleString();
+/** The token row's amount: what the goal counted against its budget. S11 GO10: the goal planner's
+ *  share is part of the full amount (it is not counted apart), named only when it spent any.
+ *  Legacy 967 stage 2 (#1785 UX P3): when the goal counted less than it used, the amount beside
+ *  the limit is the counted one alone, as on a Task, and the note under the bar names the full
+ *  amount, the planner's share of it and the weight. The goal's wire carries no weight of its own:
+ *  the console ships with the kernel, so the shared constant is the one the kernel counted at. */
+function goalTokensAmount(
+  usage: GoalRunWire['usage'],
+  t: Translate,
+): Pick<BudgetRow, 'usedText' | 'note'> {
   const full = usage.tokens.toLocaleString();
   const planner = usage.plannerTokens.toLocaleString();
   if (usage.tokensCounted === usage.tokens) {
-    return usage.plannerTokens > 0
-      ? t(`${full}（其中规划器 ${planner}）`, `${full} (planner ${planner})`)
-      : full;
+    return {
+      usedText:
+        usage.plannerTokens > 0
+          ? t(`${full}（其中规划器 ${planner}）`, `${full} (planner ${planner})`)
+          : full,
+    };
   }
-  return usage.plannerTokens > 0
-    ? t(
-        `${counted}（缓存重读折算后；实际 ${full}，其中规划器 ${planner}）`,
-        `${counted} (cache re-reads discounted; ${full} in full, planner ${planner})`,
-      )
-    : t(
-        `${counted}（缓存重读折算后；实际 ${full}）`,
-        `${counted} (cache re-reads discounted; ${full} in full)`,
-      );
+  const used =
+    usage.plannerTokens > 0
+      ? t(`实际用量 ${full}（其中规划器 ${planner}）`, `${full} used in full (planner ${planner})`)
+      : t(`实际用量 ${full}`, `${full} used in full`);
+  const percent = CACHE_READ_PERMILLE / 10;
+  return {
+    usedText: usage.tokensCounted.toLocaleString(),
+    note: t(
+      `${used}；缓存重读按 ${percent}% 计入预算`,
+      `${used}; cache re-reads count ${percent}% against the budget`,
+    ),
+  };
 }
 
 /** What the goal has spent of each budget dimension. Wall clock runs from confirmation to the end
@@ -1329,10 +1345,10 @@ export function goalBudgetRows(
       key: 'tokens',
       label: 'Token',
       // Legacy 967 stage 2: the budget is judged on what the goal counted (a cache re-read at a
-      // fraction), so that is the row's amount; the full amount is named beside it.
+      // fraction), so that is the row's amount; the full amount is in the note when it differs.
       used: usage.tokensCounted,
       max: budget.maxTokens,
-      usedText: goalTokensText(usage, t),
+      ...goalTokensAmount(usage, t),
       maxText: budget.maxTokens.toLocaleString(),
     },
     {

@@ -14,8 +14,10 @@
  *   on `session_compact`, and not always: without it, the call is counted as the whole context
  *   before compaction plus the summary's output cap, per summarizing call;
  * - a cache-warming refresh (pi replays the last request while a long tool call runs) is counted
- *   as the last request's whole prompt in full plus one output token: pi gives no usage for it,
- *   and a cache evicted early is written anew, which counts in full.
+ *   as the last request's whole prompt in full plus one output token: pi 1.1.0 records the
+ *   refresh's usage in the session (a `cache_warm` usage entry) but sends the extension no event
+ *   for it, and a cache evicted early is written anew, which counts in full. Reading that entry
+ *   before the next call waits until a real Worker run shows a refresh.
  * Over-counting only moves the notice earlier; under-counting is what this avoids.
  *
  * The notice goes in once the budget left is less than `HINT_CALLS` times the last call's charge
