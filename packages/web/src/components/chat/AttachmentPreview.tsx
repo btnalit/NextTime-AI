@@ -1,7 +1,12 @@
 import type { AttachmentLocator, AttachmentReadWire, AttachmentWire } from '@nexttime/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
-import { attachmentErrorText, isAttachmentErrorCode, locatorText } from '../../lib/attachments.js';
+import {
+  attachmentErrorText,
+  isAttachmentErrorCode,
+  locatorStartText,
+  locatorText,
+} from '../../lib/attachments.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { errorToastText } from '../../lib/errors.js';
 import { HttpError } from '../../lib/http-client.js';
@@ -75,6 +80,19 @@ export function AttachmentPreview({ http, attachment, id }: AttachmentPreviewPro
     void readPart(undefined);
   }, [readPart]);
 
+  // Reading on hides its button while it reads, so focus would fall to the sheet: once the part
+  // is in, it moves to where that part begins (or to why it was refused). Opening the preview
+  // leaves focus on its toggle.
+  const readingOn = useRef(false);
+  const lastWhere = useRef<HTMLParagraphElement>(null);
+  const why = useRef<HTMLParagraphElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: parts.length marks a part come in
+  useEffect(() => {
+    if (reading || !readingOn.current) return;
+    readingOn.current = false;
+    (error !== null ? why.current : lastWhere.current)?.focus();
+  }, [reading, error, parts.length]);
+
   const next = parts.length === 0 ? null : (parts[parts.length - 1]?.next ?? null);
   return (
     <section
@@ -97,7 +115,13 @@ export function AttachmentPreview({ http, attachment, id }: AttachmentPreviewPro
           className="attachment-preview-part"
           data-testid="attachment-preview-part"
         >
-          <p className="attachment-preview-where">{locatorText(part.locator, t)}</p>
+          <p
+            className="attachment-preview-where"
+            tabIndex={-1}
+            ref={index === parts.length - 1 ? lastWhere : undefined}
+          >
+            {locatorText(part.locator, t)}
+          </p>
           {part.text === '' ? (
             <p className="attachment-preview-note">
               {t('这一段没有读出文字。', 'No text was read from this part.')}
@@ -118,7 +142,7 @@ export function AttachmentPreview({ http, attachment, id }: AttachmentPreviewPro
         </p>
       ) : null}
       {error !== null ? (
-        <p className="chat-file-why" role="alert">
+        <p className="chat-file-why" role="alert" tabIndex={-1} ref={why}>
           {error}
         </p>
       ) : null}
@@ -126,10 +150,13 @@ export function AttachmentPreview({ http, attachment, id }: AttachmentPreviewPro
         <Button
           variant="ghost"
           size="s"
-          onClick={() => void readPart(next)}
+          onClick={() => {
+            readingOn.current = true;
+            void readPart(next);
+          }}
           data-testid="attachment-preview-next"
         >
-          {t(`读下去（${locatorText(next, t)}）`, `Read on (${locatorText(next, t)})`)}
+          {t(`从${locatorStartText(next, t)}读下去`, `Read on from ${locatorStartText(next, t)}`)}
         </Button>
       ) : null}
     </section>

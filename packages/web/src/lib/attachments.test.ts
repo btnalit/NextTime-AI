@@ -22,6 +22,7 @@ import {
   formatFileSize,
   isAttachmentErrorCode,
   isLiveAttachment,
+  locatorStartText,
   locatorText,
   messageTooLargeText,
   preflightFile,
@@ -356,6 +357,21 @@ describe('lib/attachments — sizes, refusals and parts as people read them', ()
       'The files of this message are too large together. Leave some out, then send.',
     );
     expect(messageTooLargeText(40 * MIB, zh)).not.toContain('单个文件');
+  });
+
+  // UX review of #1776: a read is capped by characters, so it may stop short of the `next` it was
+  // offered; reading on names only where it begins.
+  it('where a part begins: its first line, page or row', () => {
+    expect(locatorStartText({ kind: 'lines', from: 589, to: 1599 }, zh)).toBe('第 589 行');
+    expect(locatorStartText({ kind: 'lines', from: 589, to: 1599 }, en)).toBe('line 589');
+    expect(locatorStartText({ kind: 'pages', from: 3, to: 9 }, en)).toBe('page 3');
+    expect(locatorStartText({ kind: 'rows', sheet: '预算', from: 41, to: 80 }, zh)).toBe(
+      '工作表「预算」第 41 行',
+    );
+    expect(locatorStartText({ kind: 'rows', sheet: '#2', from: 41, to: 80 }, zh)).toBe(
+      '第 2 个工作表第 41 行',
+    );
+    expect(locatorStartText({ kind: 'whole' }, zh)).toBe('开头');
   });
 
   it('parts of a file: a line or a span, a page, a sheet’s rows', () => {

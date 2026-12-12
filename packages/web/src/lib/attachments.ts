@@ -550,6 +550,14 @@ export function locatorText(locator: AttachmentLocator, t: Translate): string {
   }
 }
 
+/** Where a part begins — its first line, page or sheet row — for reading on. A read is capped by
+ *  characters, so it may stop short of the `next` it was offered: the label names only its start
+ *  (UX review of #1776). */
+export function locatorStartText(locator: AttachmentLocator, t: Translate): string {
+  if (locator.kind === 'whole') return t('开头', 'the start');
+  return locatorText({ ...locator, to: locator.from }, t);
+}
+
 /** One file of a Turn's `usedAttachments`: its name, and the parts read when not the whole. */
 export function usedAttachmentText(used: UsedAttachmentWire, t: Translate): string {
   if (used.locators.every((locator) => locator.kind === 'whole')) return used.filename;

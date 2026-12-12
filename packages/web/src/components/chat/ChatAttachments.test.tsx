@@ -1345,7 +1345,9 @@ describe('ChatPage files — the text preview (C-005 AT4d)', () => {
     expect(preview.querySelector('img')).toBeNull();
     expect(preview.textContent).toContain('智能体读到的就是这些文字');
 
-    fireEvent.click(within(preview).getByRole('button', { name: '读下去（第 3–4 行）' }));
+    // The button names only where the next part begins: a read is capped by characters, so it may
+    // stop short of the span it was offered (UX review of #1776).
+    fireEvent.click(within(preview).getByRole('button', { name: '从第 3 行读下去' }));
     await waitFor(() =>
       expect(within(preview).getAllByTestId('attachment-preview-part')).toHaveLength(2),
     );
@@ -1353,9 +1355,11 @@ describe('ChatPage files — the text preview (C-005 AT4d)', () => {
       { attachmentId: 'doc-1' },
       { attachmentId: 'doc-1', locator: { kind: 'lines', from: 3, to: 4 } },
     ]);
-    expect(within(preview).getAllByTestId('attachment-preview-part')[1]?.textContent).toContain(
-      '第三段',
-    );
+    const second = within(preview).getAllByTestId('attachment-preview-part')[1] as HTMLElement;
+    expect(second.textContent).toContain('第三段');
+    // The button is gone while it reads; focus lands where the new part begins, not on the sheet.
+    expect(document.activeElement?.textContent).toBe('第 3–4 行');
+    expect(second.contains(document.activeElement)).toBe(true);
     // The file ends there: nothing more to read on.
     expect(within(preview).queryByRole('button', { name: /读下去/ })).toBeNull();
 
@@ -1413,5 +1417,38 @@ describe('ChatPage files — the text preview (C-005 AT4d)', () => {
     fireEvent.click(within(gone).getByRole('button', { name: '预览' }));
     expect((await within(gone).findByRole('alert')).textContent).toBe('这个文件已经移除。');
     expect(within(gone).queryByTestId('attachment-preview-part')).toBeNull();
+  });
+
+  it('reading on that is refused puts focus on why', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({
+      files: [doc()],
+      extra: {
+        read_attachment: (params) => {
+          const { locator } = params as { locator?: unknown };
+          if (locator !== undefined) {
+            throw new HttpError(
+              'capability_error',
+              'the attachment was removed',
+              'attachment_removed',
+            );
+          }
+          return read('doc-1', {
+            locator: { kind: 'pages', from: 1, to: 2 },
+            text: '第一页\n',
+            next: { kind: 'pages', from: 3, to: 9 },
+          });
+        },
+      },
+    });
+    renderChat(fake.client, http, fakeTransport());
+    const sheet = await openSheet(fake, http);
+    const row = rowNamed(sheet, 'plan.docx');
+    fireEvent.click(within(row).getByRole('button', { name: '预览' }));
+    const preview = await within(row).findByRole('region', { name: 'plan.docx 的文字' });
+    fireEvent.click(await within(preview).findByRole('button', { name: '从第 3 页读下去' }));
+    const why = await within(preview).findByRole('alert');
+    expect(why.textContent).toBe('这个文件已经移除。');
+    expect(document.activeElement).toBe(why);
   });
 });
