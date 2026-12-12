@@ -56,7 +56,7 @@ import {
   TaskOutputRejectedError,
   recordRejectedOutput,
 } from '../task/index.js';
-import { auditedHandlerPayload } from './audit-copy.js';
+import { auditedHandlerPayload, ownAuditParams } from './audit-copy.js';
 import {
   CapabilityCallRefusedError,
   ForbiddenError,
@@ -375,10 +375,11 @@ function auditParams(
   readonly redactedTailChars?: number;
   readonly unstorableEscaped?: number;
 } {
-  // Unbounded walks: the params already passed their schema, and the copy keeps their shape. Gate
-  // addresses first (S11 AA3c-1, `redactConnectionAddressesIn`): the connection rule cuts query
-  // parameters the value patterns do not know as credentials (`sig=`, `X-Amz-Signature=`).
-  const addresses = redactConnectionAddressesIn(params);
+  // Unbounded walks: the params already passed their schema, and the copy keeps their shape. What
+  // a param holds that no audit may (C-005 AT4c-2: a worksheet's name, `ownAuditParams`) first;
+  // then gate addresses (S11 AA3c-1, `redactConnectionAddressesIn`): the connection rule cuts
+  // query parameters the value patterns do not know as credentials (`sig=`, `X-Amz-Signature=`).
+  const addresses = redactConnectionAddressesIn(ownAuditParams(capability.name, params));
   const redacted = redactSuspectedSecrets(addresses.value, { secretFields: true });
   const replaced = redacted.count + addresses.count;
   let audited = redacted.value as Record<string, unknown>;
@@ -1212,7 +1213,10 @@ async function dispatchInActingContext(
             ...auditedHandlerPayload(result.auditPayload),
             channel: 'platform',
             actorLogin: platformUser.login,
-            ...auditParams(capability, parsed.data as Record<string, unknown>),
+            ...auditParams(
+              capability,
+              result.auditedParams ?? (parsed.data as Record<string, unknown>),
+            ),
             ...(resourceRef.resourceRef !== undefined
               ? { resourceRef: resourceRef.resourceRef }
               : {}),
@@ -1404,7 +1408,10 @@ async function dispatchInActingContext(
           channel: caller.channel,
           onBehalfOf,
           ...actingSessionFields(actingSession),
-          ...auditParams(capability, parsed.data as Record<string, unknown>),
+          ...auditParams(
+            capability,
+            result.auditedParams ?? (parsed.data as Record<string, unknown>),
+          ),
           ...(resourceRef.resourceRef !== undefined
             ? { resourceRef: resourceRef.resourceRef }
             : {}),

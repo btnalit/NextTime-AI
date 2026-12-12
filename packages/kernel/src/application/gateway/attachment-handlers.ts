@@ -1,4 +1,4 @@
-import type { AttachmentLocator } from '@nexttime/shared';
+import { type AttachmentLocator, attachmentSheetOrdinalRef } from '@nexttime/shared';
 import {
   type AttachmentReader,
   type AttachmentViewer,
@@ -80,14 +80,27 @@ export const readAttachmentHandler: CapabilityHandler = async (
     reader.channel === 'handle'
       ? await callingTurnId(client, workspaceId, reader.principalId, ctx)
       : undefined;
-  const result = await readAttachmentPart(
+  const { answer, sheetOrdinal } = await readAttachmentPart(
     client,
     workspaceId,
     reader,
     { attachmentId, ...(locator !== undefined ? { locator } : {}) },
     turnId,
   );
-  return { result, resourceType: 'attachment', resourceId: attachmentId };
+  return {
+    result: answer,
+    resourceType: 'attachment',
+    resourceId: attachmentId,
+    // The worksheet it found, by place: the audit copy holds no name (design 7.4 item 5).
+    ...(locator?.kind === 'rows' && sheetOrdinal !== null
+      ? {
+          auditedParams: {
+            ...(params as Record<string, unknown>),
+            locator: { ...locator, sheet: attachmentSheetOrdinalRef(sheetOrdinal) },
+          },
+        }
+      : {}),
+  };
 };
 
 export const removeAttachmentHandler: CapabilityHandler = async (

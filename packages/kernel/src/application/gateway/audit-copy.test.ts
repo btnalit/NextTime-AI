@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { credentialReviewAudit } from '../../governance/redaction/index.js';
-import { auditedHandlerPayload } from './audit-copy.js';
+import { AUDIT_UNKNOWN_SHEET, auditedHandlerPayload, ownAuditParams } from './audit-copy.js';
 
 /** Synthetic — `.gitleaks.toml` allows fixtures spelled out from the alphabet. */
 const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
@@ -44,5 +44,39 @@ describe('auditedHandlerPayload (S11 AA3c-1: a handler’s audit additions, both
     });
     expect(JSON.stringify(shown)).not.toContain(FAKE);
     expect(shown.credentialReview).toEqual({ suspectedSecretValues: 1, confirmed: true });
+  });
+});
+
+describe('ownAuditParams (C-005 AT4c-2: a worksheet in read_attachment’s audit copy, design 7.4 item 5)', () => {
+  const id = '6f2c1d1e-0000-4000-8000-000000000001';
+  const rows = (sheet: unknown) => ({
+    attachmentId: id,
+    locator: { kind: 'rows', sheet, from: 2, to: 9 },
+  });
+
+  it('keeps a worksheet by place, written as the kernel writes one; anything else is #?, never echoed', () => {
+    expect(AUDIT_UNKNOWN_SHEET).toBe('#?');
+    expect(ownAuditParams('read_attachment', rows('#3'))).toEqual(rows('#3'));
+    for (const sheet of ['Q4 layoffs', '#03', '#0', '#', '#3 ', '#99999999999999999999', 7]) {
+      const copied = ownAuditParams('read_attachment', rows(sheet));
+      expect(copied).toEqual(rows('#?'));
+      if (typeof sheet === 'string' && sheet.length > 2) {
+        expect(JSON.stringify(copied)).not.toContain(sheet);
+      }
+    }
+  });
+
+  it('leaves every other locator, and every other capability, as given', () => {
+    for (const locator of [
+      undefined,
+      { kind: 'whole' },
+      { kind: 'lines', from: 1, to: 3 },
+      { kind: 'pages', from: 2, to: 2 },
+    ]) {
+      const params = { attachmentId: id, ...(locator === undefined ? {} : { locator }) };
+      expect(ownAuditParams('read_attachment', params)).toBe(params);
+    }
+    const other = { name: 'x', locator: { kind: 'rows', sheet: 'Q4 layoffs', from: 1, to: 1 } };
+    expect(ownAuditParams('get_attachment', other)).toBe(other);
   });
 });

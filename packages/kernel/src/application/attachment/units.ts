@@ -1,10 +1,13 @@
 import {
+  ATTACHMENT_SHEET_NAME_MAX_CHARS,
   type AttachmentLocator,
   type AttachmentParseUnit,
   type AttachmentParserCategory,
   type AttachmentSummaryWire,
   attachmentSheetOrdinalRef,
+  readAttachmentSheetRef,
 } from '@nexttime/shared';
+import { shownFreeText } from '../../governance/redaction/index.js';
 import type { ScreeningPlaces } from './screening.js';
 import { type AttachmentSegment, lineStarts } from './text.js';
 
@@ -166,6 +169,23 @@ export function locationOfLine(
 /** Where a worksheet's name is, as a location others may read: the worksheet by its place. */
 export function locationOfSheetName(ordinal: number): AttachmentLocator {
   return { kind: 'rows', sheet: attachmentSheetOrdinalRef(ordinal), from: 1, to: 1 };
+}
+
+/**
+ * How a worksheet is named to its uploader and their agent — the prompt's list, a read's answer and
+ * `next`, a Turn's `usedAttachments` (design 7.4 items 3, 4): by its name when that reads back as
+ * itself — nothing in it the credential rule in force now finds or a reader cannot see
+ * (`shownFreeText` leaves it as it is), no longer than a locator holds, not written like a place —
+ * else by its place, `#<ordinal>`, which a read takes as well. A name the rule finds is never shown.
+ */
+export function shownSheetRef(unit: Pick<AttachmentUnit, 'ordinal' | 'name'>): string {
+  const name = unit.name;
+  return name !== null &&
+    name.length <= ATTACHMENT_SHEET_NAME_MAX_CHARS &&
+    readAttachmentSheetRef(name).kind === 'name' &&
+    shownFreeText(name) === name
+    ? name
+    : attachmentSheetOrdinalRef(unit.ordinal);
 }
 
 /** What screening a parsed `category` file takes beside its text (`screenAttachmentText`): where
