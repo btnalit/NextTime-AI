@@ -604,9 +604,18 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       it.each([
         ['plan_revision_transition_allowed', PLAN_REVISION_STATUS_VALUES, PLAN_REVISION_EDGES],
-        ['step_run_transition_allowed', STEP_RUN_STATUS_VALUES, STEP_RUN_EDGES],
       ] as const)('%s, every (from, to) pair', async (fn, statuses, edges) => {
         await edgesMatch(fn, statuses, edges);
+      });
+
+      // goal/0025 adds `running -> ready` and `waiting -> ready` (a step continues its attempt,
+      // legacy 967 stage 3); the previous release's copy of this test asserts the edge set without
+      // them (reversibility-deltas.json).
+      it('step_run_transition_allowed, every (from, to) pair, running -> ready and waiting -> ready among them (goal/0025)', async () => {
+        for (const from of ['running', 'waiting']) {
+          expect(STEP_RUN_EDGES).toContainEqual(expect.objectContaining({ from, to: 'ready' }));
+        }
+        await edgesMatch('step_run_transition_allowed', STEP_RUN_STATUS_VALUES, STEP_RUN_EDGES);
       });
     });
 
@@ -646,6 +655,37 @@ describe.runIf(DATABASE_URL !== undefined)(
             ending,
             "goal_status in ('cancelling', 'completed', 'cancelled', 'failed') then",
           ),
+        );
+      });
+    });
+
+    describe('goal/0025 lets a step continue its attempt (legacy 967 stage 3, W3-2)', () => {
+      const bodyOf = (file: string, fn: string) => {
+        const text = readFileSync(path.join(MIGRATIONS_DIR, 'goal', file), 'utf8');
+        const start = text.indexOf(`create or replace function ${fn}(`);
+        expect(start, file).toBeGreaterThanOrEqual(0);
+        const end = text.indexOf('\n$$;', start);
+        expect(end, file).toBeGreaterThan(start);
+        return text.slice(start, end).replace(/\s+/g, ' ');
+      };
+
+      it('is goal/0003’s step_runs_status_guard with continues_task_id among the changeable columns, and nothing else changed', () => {
+        const before = bodyOf('0003_goal_cancelling.sql', 'step_runs_status_guard');
+        const after = bodyOf('0025_step_continuation.sql', 'step_runs_status_guard');
+        const columns = "'updated_at', 'ended_at'])";
+        expect(before.split(columns)).toHaveLength(2);
+        expect(after).toBe(
+          before.replace(columns, "'updated_at', 'ended_at', 'continues_task_id'])"),
+        );
+      });
+
+      it('is goal/0001’s step_run_transition_allowed with running -> ready and waiting -> ready, and nothing else changed', () => {
+        const before = bodyOf('0001_goal_runs.sql', 'step_run_transition_allowed');
+        const after = bodyOf('0025_step_continuation.sql', 'step_run_transition_allowed');
+        const retry = "('failed', 'ready'),";
+        expect(before.split(retry)).toHaveLength(2);
+        expect(after).toBe(
+          before.replace(retry, `('running', 'ready'), ('waiting', 'ready'), ${retry}`),
         );
       });
     });

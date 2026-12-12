@@ -315,7 +315,12 @@ describe.runIf(DATABASE_URL !== undefined)(
       const { taskId, claims } = await spawnWorkerRun();
       await setBudget(taskId, 100_000);
       await ingest([usage(claims, { inputTokens: 10_000 })]);
-      await report(claims, taskId, ['Check the second host', 'Write the summary table']);
+      // A made-up credential in one item: the list is a free-text field of the report.
+      await report(claims, taskId, [
+        'Check the second host',
+        'Log in again with password=not-a-real-one-7f3a',
+        'Write the summary table',
+      ]);
 
       expect(await readHandoff(taskId)).toMatchObject({ state: 'pending' });
       const events = await handoffEvents(taskId);
@@ -323,7 +328,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(events[0]?.payload).toEqual({ type: 'TaskHandoffReported', workspaceId, taskId });
       // `next_attempt_at` is the insert's `now()` plus the delay, `created_at` the same `now()`.
       expect(events[0]?.wait_ms).toBe(HANDOFF_JUDGMENT_DELAY_MS);
-      // The list is kept with the result, as reported.
+      // The list is kept with the result, scrubbed as the report's other free text is
+      // (`worker-result-handler.ts`'s `scrubReport`) before it is written.
       const stored = await asAdmin((client) =>
         client.query<{ result: Record<string, unknown> }>(
           'select result from tasks where workspace_id = $1 and id = $2',
@@ -332,6 +338,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
       expect(stored.rows[0]?.result.unfinished).toEqual([
         'Check the second host',
+        'Log in again with password=[redacted]',
         'Write the summary table',
       ]);
     });
@@ -396,6 +403,76 @@ describe.runIf(DATABASE_URL !== undefined)(
         nearLine: false,
         reason: 'no_budget',
       });
+    });
+
+    it('reads what the kernel counted, not what the calls used: a re-read of the cache counts at its weight', async () => {
+      const { taskId, claims } = await spawnWorkerRun();
+      await setBudget(taskId, 1_000_000);
+      // Each call: 5,000 new input and 400,000 read back from the cache, counted at the
+      // workspace's default re-read weight (10%): 45,000 counted, 405,000 used.
+      await ingest([
+        usage(claims, { inputTokens: 5_000, cacheReadTokens: 400_000 }),
+        usage(claims, { inputTokens: 5_000, cacheReadTokens: 400_000 }),
+      ]);
+      await report(claims, taskId, ['The rest']);
+      const used = await asAdmin((client) =>
+        client.query<{ tokens_used: string }>(
+          'select tokens_used from tasks where workspace_id = $1 and id = $2',
+          [workspaceId, taskId],
+        ),
+      );
+      // On what was used, 190,000 would be left: less than 30%, near the line.
+      expect(Number(used.rows[0]?.tokens_used)).toBe(810_000);
+      expect(await judge(taskId)).toMatchObject({
+        tokenBudget: 1_000_000,
+        tokensCounted: 90_000,
+        recentCounted: [45_000, 45_000],
+        nearLine: false,
+        reason: 'not_near',
+      });
+    });
+
+    it('judges on the budget left with the Task after what it lent a child still running: the line its usage stops at', async () => {
+      const { taskId, workerRunId, claims } = await spawnWorkerRun();
+      await setBudget(taskId, 100_000);
+      // 50,000 counted in small calls: none of them large enough for the second condition.
+      await ingest(Array.from({ length: 25 }, () => usage(claims, { inputTokens: 2_000 })));
+      // The Worker starts a child, which borrows half of what it has not spent (child-budget.ts)
+      // and is still running when the Worker reports.
+      const child = await invokeWorker(
+        workspaceId,
+        { principalId: ownerId, channel: 'handle', claims },
+        { definitionId: workerDefinitionId, version: 1, input: {}, wait: false },
+        runtime,
+      );
+      const lent = await asAdmin((client) =>
+        client.query<{ budget_lent: string; status: string }>(
+          'select budget_lent, status from tasks where workspace_id = $1 and id = $2',
+          [workspaceId, child.taskId],
+        ),
+      );
+      expect(lent.rows[0]).toEqual({ budget_lent: '25000', status: 'running' });
+      await report(claims, taskId, ['Use the child’s findings']);
+
+      // 25,000 left of 75,000 is a third: not near. Counted against the budget before the loan it
+      // would be a quarter, and near; but what the child was lent never comes back to a caller
+      // that has ended (child-budget.ts), so it was never this segment's to spend.
+      expect(await judge(taskId)).toMatchObject({
+        workerRunId,
+        tokenBudget: 75_000,
+        tokensCounted: 50_000,
+        recentCounted: [2_000, 2_000, 2_000],
+        nearLine: false,
+        reason: 'not_near',
+      });
+      // The running child counts against the owner's concurrent Tasks: ended here, past its
+      // lifecycle (what goes back to an ended caller is invoke.integration.test.ts's).
+      await asAdmin((client) =>
+        client.query("update tasks set status = 'cancelled' where workspace_id = $1 and id = $2", [
+          workspaceId,
+          child.taskId,
+        ]),
+      );
     });
 
     it('a call llm-proxy refused is no call of the run’s, and only the reporting run’s calls are read', async () => {

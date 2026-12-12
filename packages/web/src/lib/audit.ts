@@ -235,6 +235,8 @@ export const AUDIT_LIFECYCLE_ACTIONS = [
   'step_run.succeed',
   'step_run.fail',
   'step_run.retry',
+  // Legacy 967 stage 3 (W3-2): an attempt that handed off near its budget is continued.
+  'step_run.continue',
   'step_run.supersede',
   'step_run.cancel',
   'step_run.skip',

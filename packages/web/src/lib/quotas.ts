@@ -2,7 +2,8 @@
  * lib/quotas: the quota keys (`application/task/quotas.ts` `QUOTA_KEY_VALUES` in the kernel —
  * not re-exported through `@nexttime/shared`, so mirrored here by hand): the five I18 axes and,
  * S10 E3-2a, the monthly evaluation budget; C-005 AT1, the bytes a workspace's chat attachments may
- * hold — each with a human label, unit, and the value bounds
+ * hold; legacy 967 stage 3 (W3-2), how many times a goal step's attempt is continued — each with a
+ * human label, unit, and the value bounds
  * `set_quota` enforces server-side (`QUOTA_VALUE_SCHEMAS`/`HARD_MAX_DEPTH`, same file). Kept in
  * one place so `ModelsPage`'s read-only table and `governance/QuotaEditSheet`'s editor never drift
  * from each other — extend this file (not either component) when the kernel adds a key.
@@ -16,6 +17,7 @@ export const QUOTA_KEY_VALUES = [
   'task.daily_cost_budget_usd',
   'evaluation.monthly_cost_budget_usd',
   'attachment.storage_bytes',
+  'task.max_continuations',
 ] as const;
 export type QuotaKey = (typeof QUOTA_KEY_VALUES)[number];
 
@@ -120,5 +122,20 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     tipZh: '所有对话附件合计能占的空间（字节）；满了拒绝新上传，调低不删文件。',
     tipEn:
       'How much space the workspace’s chat attachments may take together, in bytes; new uploads are refused once it is full, and lowering it removes nothing.',
+  },
+  // Legacy 967 stage 3 (W3-2): how many fresh attempts may continue a goal step's attempt that
+  // stopped near its token budget with work left (3 unless set; 0 turns it off; at most 10,
+  // `MAX_CONTINUATIONS_CEILING`).
+  'task.max_continuations': {
+    zh: '步骤续作次数上限',
+    en: 'Max step continuations',
+    unit: '',
+    min: 0,
+    max: 10,
+    integer: true,
+    nullable: false,
+    tipZh: '步骤的尝试快用完预算、还有事没做完时，最多续作几次；0 为关闭。',
+    tipEn:
+      'How many times a goal step’s attempt that ran low on budget with work left is continued by a fresh one; 0 turns it off.',
   },
 };

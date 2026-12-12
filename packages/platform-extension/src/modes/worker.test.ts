@@ -953,10 +953,12 @@ describe('registerWorkerMode', () => {
     const result = await contextHandler({ messages: [] }, fakeCtx());
     const content = String(result.messages[0]?.content);
     expect(content).not.toContain('### Output contract');
+    // Legacy 967 stage 3 (W3-2): also an attempt that handed off without the step's output, so
+    // the wording names no cause.
     expect(content).toContain(
-      'Attempt 2 of this step ended without a result the platform accepted',
+      'Attempt 2 of this step ended without a result the platform accepted: no report with an accepted output reached it.',
     );
-    expect(content).toContain('never reported one that reached the platform');
+    expect(content).not.toContain('### Continuing earlier work');
 
     const plain = createFakePi();
     registerWorkerMode(plain.api, { kernelClient, workspaceId: 'ws-1', taskId: 'task-1' });
@@ -970,6 +972,77 @@ describe('registerWorkerMode', () => {
     const plainContent = String(plainResult.messages[0]?.content);
     expect(plainContent).not.toContain('### Output contract');
     expect(plainContent).not.toContain('### Previous attempt');
+  });
+
+  it('legacy 967 stage 3 (W3-2): a continuation gets "Continuing earlier work" with the handoff it continues, after the output contract', async () => {
+    kernel.setHandler('get_task', () => ({
+      ok: true,
+      result: {
+        input: { zone: 'lab' },
+        outputSchema: { type: 'object' },
+        reworkOf: null,
+        continuationOf: {
+          taskId: 'task-0',
+          summary: 'scanned the first rack',
+          findings: ['h1 and h2 answer'],
+          unfinished: ['scan rack 2', 'scan rack 3'],
+        },
+      },
+    }));
+    kernel.setHandler('search', () => ({ ok: true, result: { items: [] } }));
+    const contextHandler = fake.handlers.get('context');
+    if (!contextHandler) throw new Error('context handler not registered');
+    const content = String(
+      (await contextHandler({ messages: [] }, fakeCtx())).messages[0]?.content,
+    );
+    const section = content
+      .slice(content.indexOf('### Continuing earlier work'))
+      .split('\n### ')[0];
+    expect(section).toBe(
+      [
+        '### Continuing earlier work',
+        'This Task continues the earlier one of this step (task-0), which stopped near its token budget with work left. What it handed off:',
+        'Summary: scanned the first rack',
+        'Findings:',
+        '- h1 and h2 answer',
+        'Still to do:',
+        '- scan rack 2',
+        '- scan rack 3',
+        'Pick up from there: do what is still to do without redoing what is done, and report the whole result once you are done. If you stop before the end, list what is left in `unfinished` again.',
+      ].join('\n'),
+    );
+    expect(content.indexOf('### Output contract')).toBeLessThan(
+      content.indexOf('### Continuing earlier work'),
+    );
+    expect(content).not.toContain('### Previous attempt');
+  });
+
+  it('legacy 967 stage 3 (W3-2): a handoff with no findings, or one that does not read as a handoff, is shown without them, or not at all', async () => {
+    kernel.setHandler('get_task', () => ({
+      ok: true,
+      result: { input: 'x', continuationOf: { taskId: 't', summary: 's', unfinished: ['u'] } },
+    }));
+    kernel.setHandler('search', () => ({ ok: true, result: { items: [] } }));
+    const contextHandler = fake.handlers.get('context');
+    if (!contextHandler) throw new Error('context handler not registered');
+    const content = String(
+      (await contextHandler({ messages: [] }, fakeCtx())).messages[0]?.content,
+    );
+    expect(content).toContain('Summary: s\nStill to do:\n- u');
+    expect(content).not.toContain('Findings:');
+
+    const broken = createFakePi();
+    registerWorkerMode(broken.api, { kernelClient, workspaceId: 'ws-1', taskId: 'task-1' });
+    kernel.setHandler('get_task', () => ({
+      ok: true,
+      result: { input: 'x', continuationOf: { taskId: 't', summary: 7, unfinished: 'u' } },
+    }));
+    const brokenHandler = broken.handlers.get('context');
+    if (!brokenHandler) throw new Error('context handler not registered');
+    const brokenContent = String(
+      (await brokenHandler({ messages: [] }, fakeCtx())).messages[0]?.content,
+    );
+    expect(brokenContent).not.toContain('### Continuing earlier work');
   });
 
   it('the search query drops secret-named fields of the Task input before it is cut to 200 characters (review of #549, B3)', async () => {

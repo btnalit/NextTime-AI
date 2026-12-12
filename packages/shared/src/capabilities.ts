@@ -2447,7 +2447,7 @@ const governanceCapabilities = [
     paramsSchema: z.object({ key: z.string(), value: z.unknown().optional() }).strict(),
     resultSchema: wire.QuotaWireSchema,
     description:
-      'Set an I18 quota (invoke_worker depth, concurrency, token/time, daily cost), the monthly evaluation budget (evaluation.monthly_cost_budget_usd, a number of USD, never null) or the attachment quota (attachment.storage_bytes, the bytes the workspace’s chat attachments may hold together, a whole number, never null; a lower one refuses the next upload past it and removes nothing).',
+      'Set an I18 quota (invoke_worker depth, concurrency, token/time, daily cost, how many times a goal step’s attempt that stopped near its token budget with work left is continued by a fresh one — task.max_continuations, a whole number from 0 to 10, 0 turning continuation off), the monthly evaluation budget (evaluation.monthly_cost_budget_usd, a number of USD, never null) or the attachment quota (attachment.storage_bytes, the bytes the workspace’s chat attachments may hold together, a whole number, never null; a lower one refuses the next upload past it and removes nothing).',
   },
   {
     // S3.6 registry-entry fix (docs/development-tasks.md W2-B): previously `{sessionId,
@@ -2887,8 +2887,10 @@ const taskCapabilities = [
       'owner reads only the owner’s own Tasks); for anyone else it is not found, exactly like an ' +
       'unknown id. An attempt of a goal step also carries the output schema its result is held ' +
       'to (outputSchema), the last report that schema refused (rejectedOutput: the output and ' +
-      'each problem’s place) and, when it redoes an attempt that ended without an accepted ' +
-      'result, that attempt (reworkOf). Read by the Task’s own WorkerRun Handle, it also lists ' +
+      'each problem’s place), when it redoes an attempt that ended without an accepted ' +
+      'result, that attempt (reworkOf) and, when it continues an attempt that stopped near its ' +
+      'token budget with work left, that attempt’s handoff (continuationOf: its summary, findings ' +
+      'and unfinished items). Read by the Task’s own WorkerRun Handle, it also lists ' +
       'the capabilities that Handle holds (callerCapabilities) and the vocabulary its ' +
       'factsToAssert may use (ontologyVocabulary: the published ObjectTypes with their identity ' +
       'keys and LinkType signatures it may write, those its Operations read or write first).',
@@ -2949,7 +2951,9 @@ const taskCapabilities = [
       'accepts only a result whose output — a JSON object — meets it: otherwise 400 ' +
       'invalid_params naming each place (details.problems with path and message, ' +
       'details.problemCount), nothing written but the refused report on the Task ' +
-      '(rejectedOutput) — fix the output and report again. An accepted report answers with the ' +
+      '(rejectedOutput) — fix the output and report again. A result that lists work left ' +
+      '(unfinished) may leave the output out: the step may continue that work in a fresh attempt, ' +
+      'and otherwise counts it as ending without an accepted result. An accepted report answers with the ' +
       'entries refused one by one (factsRejected, proposedOperationsRejected, evidenceDropped): ' +
       'recorded on the Task, never written, and the Task still completes.',
   },
