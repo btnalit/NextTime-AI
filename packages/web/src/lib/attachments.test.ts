@@ -13,13 +13,16 @@ import { describe, expect, it } from 'vitest';
 import {
   acceptedExtensions,
   attachmentContentPath,
+  attachmentContentsText,
   attachmentErrorText,
+  attachmentRefusalText,
   attachmentStatusText,
   attachmentStatusTone,
   categoriesOfFilename,
   formatFileSize,
   isAttachmentErrorCode,
   isLiveAttachment,
+  locatorStartText,
   locatorText,
   messageTooLargeText,
   preflightFile,
@@ -58,6 +61,22 @@ function limits(
         : { category, available: false, unavailableReason: others },
     ),
     storage: { usedBytes: 0, limitBytes: 2 * 1024 ** 3 },
+  };
+}
+
+/** `base` with `categories` unavailable for `reason`. */
+function withReason(
+  base: AttachmentLimitsWire,
+  categories: readonly AttachmentCategory[],
+  reason: AttachmentUnavailableReason,
+): AttachmentLimitsWire {
+  return {
+    ...base,
+    categories: base.categories.map((entry) =>
+      categories.includes(entry.category)
+        ? { category: entry.category, available: false, unavailableReason: reason }
+        : entry,
+    ),
   };
 }
 
@@ -195,6 +214,58 @@ describe('lib/attachments — the page’s own check before a byte leaves', () =
   it('a file that is not an image is held to the file limit, not the image one', () => {
     const textOnly = limits(['text']);
     expect(preflightFile({ name: 'rows.csv', size: 6 * MIB }, textOnly, zh)).toBeNull();
+    // A document, a table and a PDF are held to the file limit too (AT4d).
+    const parsed = limits(['text', 'document', 'table', 'pdf']);
+    expect(preflightFile({ name: 'report.pdf', size: 6 * MIB }, parsed, zh)).toBeNull();
+    expect(
+      preflightFile(
+        { name: 'book.xlsx', size: ATTACHMENT_LIMITS_DEFAULT.maxFileBytes + 1 },
+        parsed,
+        zh,
+      )?.code,
+    ).toBe('too_large');
+  });
+
+  // AT4d (design 7.1): documents, tables and PDFs have a switch of their own, and a platform with
+  // no parser does not read them. Each refusal says which, and what a message can carry instead —
+  // the categories available now, not a fixed list.
+  it('the documents switch alone off says documents are off, and lists what can go now', () => {
+    const docsOff = withReason(
+      limits(['text', 'image']),
+      ['document', 'table', 'pdf'],
+      'turned_off',
+    );
+    expect(preflightFile({ name: 'plan.docx', size: 10 }, docsOff, zh)?.text).toBe(
+      '平台管理员还没打开对话里的文档、表格和 PDF。现在能带的是文本文件（.txt、.md、.log、.json、.csv）、图片（.png、.jpg、.jpeg、.webp）。',
+    );
+    expect(preflightFile({ name: 'scan.pdf', size: 10 }, docsOff, en)?.text).toBe(
+      'A platform administrator has not turned on documents, workbooks and PDFs in chats yet. For now a message can carry text files (.txt, .md, .log, .json, .csv) and images (.png, .jpg, .jpeg, .webp).',
+    );
+    // Attachments off: every category `turned_off`, a document too — the platform's sentence.
+    expect(preflightFile({ name: 'plan.docx', size: 10 }, limits([], 'turned_off'), zh)?.text).toBe(
+      '平台管理员还没打开对话附件。',
+    );
+  });
+
+  it('a platform that does not read documents says so, and what can go now', () => {
+    const noParser = limits(['text']);
+    expect(preflightFile({ name: 'book.xlsx', size: 10 }, noParser, zh)?.text).toBe(
+      '这个平台还读不了文档、表格和 PDF。现在能带的是文本文件（.txt、.md、.log、.json、.csv）。',
+    );
+    // Something no category takes still reads as not supported, with the list.
+    expect(preflightFile({ name: 'old.doc', size: 10 }, noParser, zh)?.text).toBe(
+      '这种文件暂不支持。现在能带的是文本文件（.txt、.md、.log、.json、.csv）。',
+    );
+  });
+
+  it('every category available is listed, in the contract’s order, once', () => {
+    const all = limits(['pdf', 'text', 'table', 'document']);
+    expect(preflightFile({ name: 'setup.exe', size: 10 }, all, zh)?.text).toBe(
+      '这种文件暂不支持。现在能带的是文本文件（.txt、.md、.log、.json、.csv）、文档（.docx）、表格（.xlsx）、PDF（.pdf）。',
+    );
+    expect(preflightFile({ name: 'setup.exe', size: 10 }, all, en)?.text).toBe(
+      'This kind of file is not supported yet. For now a message can carry text files (.txt, .md, .log, .json, .csv), documents (.docx), workbooks (.xlsx) and PDFs (.pdf).',
+    );
   });
 });
 
@@ -240,18 +311,41 @@ describe('lib/attachments — sizes, refusals and parts as people read them', ()
       '平台管理员还没打开对话附件。',
     );
     // Review of #1736 (UX P2): the kernel names the category when the image switch alone is off.
+    // What can go instead is listed from the categories the caller passes (the page's limits);
+    // without them, nothing is listed rather than a guess (AT4d).
     expect(
-      attachmentErrorText('unsupported_type', { category: 'image', reason: 'turned_off' }, zh),
+      attachmentErrorText('unsupported_type', { category: 'image', reason: 'turned_off' }, zh, [
+        'text',
+      ]),
     ).toBe(
       '平台管理员还没打开对话里的图片。现在能带的是文本文件（.txt、.md、.log、.json、.csv）。',
     );
+    expect(
+      attachmentErrorText('unsupported_type', { category: 'image', reason: 'turned_off' }, zh),
+    ).toBe('平台管理员还没打开对话里的图片。');
     expect(
       attachmentErrorText(
         'unsupported_type',
         { category: 'image', reason: 'not_supported_yet' },
         zh,
       ),
-    ).toMatch(/^这种文件暂不支持。/);
+    ).toBe('这种文件暂不支持。');
+    // AT4c (design 7.1): a document, table or PDF refused for its own switch, or for no parser.
+    for (const category of ['document', 'table', 'pdf']) {
+      expect(
+        attachmentErrorText('unsupported_type', { category, reason: 'turned_off' }, zh, [
+          'text',
+          'image',
+        ]),
+        category,
+      ).toBe(
+        '平台管理员还没打开对话里的文档、表格和 PDF。现在能带的是文本文件（.txt、.md、.log、.json、.csv）、图片（.png、.jpg、.jpeg、.webp）。',
+      );
+      expect(
+        attachmentErrorText('unsupported_type', { category, reason: 'not_supported_yet' }, en),
+        category,
+      ).toBe('This platform does not read documents, workbooks and PDFs yet.');
+    }
   });
 
   // Review of #1733 (kernel P3): a message's `too_large` is its files together, not one file.
@@ -265,6 +359,21 @@ describe('lib/attachments — sizes, refusals and parts as people read them', ()
     expect(messageTooLargeText(40 * MIB, zh)).not.toContain('单个文件');
   });
 
+  // UX review of #1776: a read is capped by characters, so it may stop short of the `next` it was
+  // offered; reading on names only where it begins.
+  it('where a part begins: its first line, page or row', () => {
+    expect(locatorStartText({ kind: 'lines', from: 589, to: 1599 }, zh)).toBe('第 589 行');
+    expect(locatorStartText({ kind: 'lines', from: 589, to: 1599 }, en)).toBe('line 589');
+    expect(locatorStartText({ kind: 'pages', from: 3, to: 9 }, en)).toBe('page 3');
+    expect(locatorStartText({ kind: 'rows', sheet: '预算', from: 41, to: 80 }, zh)).toBe(
+      '工作表「预算」第 41 行',
+    );
+    expect(locatorStartText({ kind: 'rows', sheet: '#2', from: 41, to: 80 }, zh)).toBe(
+      '第 2 个工作表第 41 行',
+    );
+    expect(locatorStartText({ kind: 'whole' }, zh)).toBe('开头');
+  });
+
   it('parts of a file: a line or a span, a page, a sheet’s rows', () => {
     expect(locatorText({ kind: 'whole' }, zh)).toBe('全文');
     expect(locatorText({ kind: 'lines', from: 3, to: 3 }, zh)).toBe('第 3 行');
@@ -275,6 +384,14 @@ describe('lib/attachments — sizes, refusals and parts as people read them', ()
     );
     expect(locatorText({ kind: 'rows', sheet: 'Q1', from: 7, to: 7 }, en)).toBe(
       'sheet “Q1”, row 7',
+    );
+    // A worksheet named by its place (`#<n>`: a refusal's location, or a name not shown) reads as
+    // its place, never as a name in quotes (AT4c, design 7.4).
+    expect(locatorText({ kind: 'rows', sheet: '#2', from: 3, to: 3 }, zh)).toBe(
+      '第 2 个工作表第 3 行',
+    );
+    expect(locatorText({ kind: 'rows', sheet: '#12', from: 1, to: 40 }, en)).toBe(
+      'sheet no. 12, rows 1–40',
     );
   });
 
@@ -299,6 +416,88 @@ describe('lib/attachments — sizes, refusals and parts as people read them', ()
         zh,
       ),
     ).toBe('app.log（第 1–20 行、第 90 行）');
+  });
+
+  // AT4c (design §9, D-P8): a file that could not be read says why, and what to do next; one
+  // kept before reasons were has the old sentence.
+  it('a file that could not be read says why and what to do next', () => {
+    const failed = (reason: AttachmentErrorWire['reason']): AttachmentErrorWire => ({
+      code: 'parse_failed',
+      location: null,
+      reason,
+    });
+    const texts = new Set<string>();
+    for (const reason of ['damaged', 'over_limit', 'timed_out', 'unavailable'] as const) {
+      const zhText = attachmentRefusalText(failed(reason), zh);
+      const enText = attachmentRefusalText(failed(reason), en);
+      expect(zhText, reason).not.toBe(enText);
+      texts.add(zhText);
+    }
+    expect(texts.size).toBe(4);
+    expect(attachmentRefusalText(failed('damaged'), zh)).toBe(
+      '文件损坏了，或者不是扩展名说的那种文件（比如改了扩展名的 .doc、带宏的工作簿）。用做它的程序另存一份再传。',
+    );
+    expect(attachmentRefusalText(failed('over_limit'), en)).toBe(
+      'The file holds more than the platform reads (pages, worksheets or text). Split it and upload the parts.',
+    );
+    expect(attachmentRefusalText(failed('timed_out'), zh)).toBe(
+      '读这个文件用的时间太长了。过一会儿再传一次，或者拆小一些。',
+    );
+    expect(attachmentRefusalText(failed('unavailable'), zh)).toBe(
+      '平台很长时间都没能读这个文件（读文件的服务不在）。过一会儿再传一次。',
+    );
+    expect(attachmentRefusalText(failed(null), zh)).toBe(
+      attachmentErrorText('parse_failed', undefined, zh),
+    );
+    // A refusal with a place says it after the sentence; a worksheet by its place.
+    expect(
+      attachmentRefusalText(
+        {
+          code: 'credential_suspected',
+          location: { kind: 'rows', sheet: '#3', from: 5, to: 5 },
+          reason: null,
+        },
+        zh,
+      ),
+    ).toBe(
+      '这个文件里像是有密钥或密码，已经拦下，智能体读不到它。去掉后再传一次。（第 3 个工作表第 5 行）',
+    );
+    expect(attachmentRefusalText({ code: 'encrypted', location: null, reason: null }, zh)).toBe(
+      '文件有密码保护，打不开。请去掉密码后再传。',
+    );
+  });
+
+  // AT4d: what reading a document, a table or a PDF found, beside its size.
+  it('what a read document, table or PDF holds, in a few words', () => {
+    const read = (
+      category: AttachmentWire['category'],
+      summary: Partial<AttachmentWire['summary'] & object>,
+    ) =>
+      attachment({
+        category,
+        status: 'ready',
+        stage: null,
+        summary: { ...SUMMARY, ...summary },
+      });
+    expect(attachmentContentsText(read('pdf', { pages: 12, chars: 3000 }), zh)).toBe('12 页');
+    expect(attachmentContentsText(read('pdf', { pages: 1, chars: 30 }), en)).toBe('1 page');
+    expect(attachmentContentsText(read('pdf', { pages: 3, chars: 0 }), zh)).toBe(
+      '3 页，没有能读的文字（扫描件还不读）',
+    );
+    expect(attachmentContentsText(read('pdf', { pages: 3, chars: 0 }), en)).toBe(
+      '3 pages, no text to read (scans are not read yet)',
+    );
+    expect(attachmentContentsText(read('table', { sheets: 3, rows: 240 }), zh)).toBe(
+      '3 个工作表，共 240 行',
+    );
+    expect(attachmentContentsText(read('table', { sheets: 1, rows: 1 }), en)).toBe(
+      '1 worksheet, 1 row',
+    );
+    expect(attachmentContentsText(read('document', { lines: 120, chars: 900 }), zh)).toBe('120 行');
+    expect(attachmentContentsText(read('document', { lines: 2, chars: 9 }), en)).toBe('2 lines');
+    // Text and images say nothing here (an image has its size in pixels); nor does a file not read.
+    expect(attachmentContentsText(read('text', { lines: 9 }), zh)).toBeNull();
+    expect(attachmentContentsText(attachment({ category: 'pdf' }), zh)).toBeNull();
   });
 
   it('a refusal’s place is said only when it has one', () => {

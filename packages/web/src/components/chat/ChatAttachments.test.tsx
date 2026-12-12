@@ -3,6 +3,7 @@ import {
   ATTACHMENT_CATEGORY_VALUES,
   ATTACHMENT_LIMITS_DEFAULT,
   type AttachmentLimitsWire,
+  type AttachmentReadWire,
   type AttachmentUploadResultWire,
   type AttachmentWire,
   AttachmentWireSchema,
@@ -1004,5 +1005,450 @@ describe('ChatPage files — images (C-005 AT3)', () => {
     expect(why).toContain('在对话上方的模型选择里换一个标了「能看图」的模型再传');
     expect(why).toContain('请工作区所有者在「模型与配额」里放开一个');
     expect(transport.uploadAttachment).not.toHaveBeenCalled();
+  });
+});
+
+describe('ChatPage files — documents, tables and PDFs (C-005 AT4d)', () => {
+  const userMessage: ChatMessage = {
+    id: 'm1',
+    role: 'user',
+    text: 'summarize these',
+    createdAt: NOW,
+    sequence: 1,
+    turnId: 'turn-1',
+  };
+  const pdf = (overrides: Partial<AttachmentWire> = {}) =>
+    ready({
+      id: 'pdf-1',
+      filename: 'report.pdf',
+      category: 'pdf',
+      mediaType: 'application/pdf',
+      sizeBytes: 4096,
+      summary: { ...SUMMARY, chars: 3000, lines: 80, pages: 12 },
+      ...overrides,
+    });
+  const book = (overrides: Partial<AttachmentWire> = {}) =>
+    ready({
+      id: 'xlsx-1',
+      filename: 'budget.xlsx',
+      category: 'table',
+      mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      sizeBytes: 8192,
+      summary: { ...SUMMARY, chars: 900, lines: 240, sheets: 3, rows: 240 },
+      ...overrides,
+    });
+  /** The limits with documents, tables and PDFs as `parsed` says, text and images available. */
+  function documentLimits(parsed: 'available' | 'turned_off' | 'not_supported_yet') {
+    const base = limits();
+    return {
+      ...base,
+      categories: base.categories.map((entry) =>
+        entry.category === 'text' || entry.category === 'image'
+          ? { category: entry.category, available: true, unavailableReason: null }
+          : parsed === 'available'
+            ? { category: entry.category, available: true, unavailableReason: null }
+            : { category: entry.category, available: false, unavailableReason: parsed },
+      ),
+    } satisfies AttachmentLimitsWire;
+  }
+
+  it('under a message and in 附件: a PDF says its pages, a scan that it has no text to read, a table its worksheets and rows', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({
+      files: [
+        pdf({ messageId: 'm1' }),
+        pdf({
+          id: 'pdf-2',
+          messageId: 'm1',
+          filename: 'scan.pdf',
+          summary: { ...SUMMARY, chars: 0, lines: 0, pages: 3 },
+        }),
+        book({ messageId: 'm1' }),
+      ],
+    });
+    renderChat(fake.client, http, fakeTransport());
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver(userMessage);
+      fake.caughtUp();
+    });
+    const files = await screen.findAllByTestId('message-file');
+    const [report, scan, budget] = files as [HTMLElement, HTMLElement, HTMLElement];
+    expect(report.textContent).toContain('4.0 KB · 12 页');
+    expect(scan.textContent).toContain('3 页，没有能读的文字（扫描件还不读）');
+    expect(budget.textContent).toContain('8.0 KB · 3 个工作表，共 240 行');
+    fireEvent.click(await screen.findByTestId('chat-files-open'));
+    const sheet = await screen.findByTestId('chat-files-sheet');
+    const rows = within(sheet).getAllByTestId('chat-file');
+    // Newest first: the table, the scan, the report.
+    expect(rows[0]?.textContent).toContain('3 个工作表，共 240 行');
+    expect(rows[2]?.textContent).toContain('12 页');
+  });
+
+  it('in the box: a ready PDF says its pages; one that could not be read says why and what to do; a refused table names the worksheet by its place', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({
+      limits: documentLimits('available'),
+      files: [
+        pdf(),
+        pdf({
+          id: 'pdf-2',
+          filename: 'huge.pdf',
+          status: 'failed',
+          summary: null,
+          error: { code: 'parse_failed', location: null, reason: 'over_limit' },
+        }),
+        book({
+          status: 'rejected',
+          summary: null,
+          error: {
+            code: 'credential_suspected',
+            location: { kind: 'rows', sheet: '#2', from: 4, to: 4 },
+            reason: null,
+          },
+        }),
+      ],
+    });
+    renderChat(fake.client, http, fakeTransport());
+    await opened(fake, http);
+    // A refused or failed file the page did not upload this time stays out of the box; the sheet
+    // lists every one.
+    fireEvent.click(await screen.findByTestId('chat-files-open'));
+    const sheet = await screen.findByTestId('chat-files-sheet');
+    const [table, huge, report] = within(sheet).getAllByTestId('chat-file') as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
+    expect(report.textContent).toContain('12 页');
+    expect(huge.textContent).toContain('打不开');
+    expect(huge.textContent).toContain('文件比平台能读的多（页数、工作表或文字）。拆成几份再传。');
+    expect(table.textContent).toContain('（第 2 个工作表第 4 行）');
+    expect(table.textContent).not.toContain('「#2」');
+    // The draft chip of the ready one says its pages too.
+    await waitFor(() => expect(chips().length).toBeGreaterThan(0));
+    expect(chips()[0]?.textContent).toContain('12 页');
+  });
+
+  it('the picker offers .docx, .xlsx and .pdf once they are taken, and not before', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({ limits: documentLimits('available') });
+    renderChat(fake.client, http, fakeTransport());
+    await opened(fake, http);
+    await waitFor(() =>
+      expect(screen.getByTestId('composer-file-input').getAttribute('accept')).toBe(
+        '.txt,.md,.log,.json,.csv,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.pdf',
+      ),
+    );
+    cleanup();
+    const fake2 = fakeClient();
+    const http2 = filesHttp({ limits: documentLimits('turned_off') });
+    renderChat(fake2.client, http2, fakeTransport());
+    await opened(fake2, http2);
+    await waitFor(() =>
+      expect(screen.getByTestId('composer-file-input').getAttribute('accept')).toBe(
+        '.txt,.md,.log,.json,.csv,.png,.jpg,.jpeg,.webp',
+      ),
+    );
+  });
+
+  it('a document picked while their switch is off is refused before a byte, saying so and what can go', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({ limits: documentLimits('turned_off') });
+    const transport = fakeTransport();
+    renderChat(fake.client, http, transport);
+    await opened(fake, http);
+    await waitFor(() =>
+      expect((screen.getByTestId('composer-attach') as HTMLButtonElement).disabled).toBe(false),
+    );
+    pick(new File(['PK'], 'plan.docx'));
+    await waitFor(() => expect(chips()).toHaveLength(1));
+    expect(screen.getByTestId('composer-file-why').textContent).toBe(
+      '平台管理员还没打开对话里的文档、表格和 PDF。现在能带的是文本文件（.txt、.md、.log、.json、.csv）、图片（.png、.jpg、.jpeg、.webp）。',
+    );
+    expect(transport.uploadAttachment).not.toHaveBeenCalled();
+  });
+
+  // The page's limits can be older than the switch: the kernel's refusal says the same, with what
+  // the page's limits say can go.
+  it('the kernel’s refusal for a document says the same, with what the page can send', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({ limits: documentLimits('available') });
+    const transport = fakeTransport(
+      vi.fn(async () => {
+        throw new HttpError('capability_error', 'refused', 'unsupported_type', {
+          category: 'pdf',
+          reason: 'not_supported_yet',
+        });
+      }),
+    );
+    renderChat(fake.client, http, transport);
+    await opened(fake, http);
+    await waitFor(() =>
+      expect((screen.getByTestId('composer-attach') as HTMLButtonElement).disabled).toBe(false),
+    );
+    pick(new File(['%PDF'], 'report.pdf'));
+    await waitFor(() =>
+      expect(screen.getByTestId('composer-file-status').textContent).toBe('没传上'),
+    );
+    expect(screen.getByTestId('composer-file-why').textContent).toBe(
+      '这个平台还读不了文档、表格和 PDF。现在能带的是文本文件（.txt、.md、.log、.json、.csv）、图片（.png、.jpg、.jpeg、.webp）、文档（.docx）、表格（.xlsx）、PDF（.pdf）。',
+    );
+  });
+
+  it('under a Turn: 读取了 names the pages and the worksheet rows its agent read', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({
+      turns: [
+        {
+          id: 'turn-1',
+          usedAttachments: [
+            {
+              attachmentId: 'pdf-1',
+              filename: 'report.pdf',
+              locators: [{ kind: 'pages', from: 2, to: 3 }],
+            },
+            {
+              attachmentId: 'xlsx-1',
+              filename: 'budget.xlsx',
+              locators: [
+                { kind: 'rows', sheet: '预算', from: 1, to: 40 },
+                { kind: 'rows', sheet: '#3', from: 1, to: 1 },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    renderChat(fake.client, http, fakeTransport());
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver(userMessage);
+      fake.deliver({ ...userMessage, id: 'm2', role: 'assistant', text: 'done', sequence: 2 });
+      fake.caughtUp();
+    });
+    const line = await screen.findByTestId('turn-read-files');
+    expect(line.textContent).toBe(
+      '读取了 report.pdf（第 2–3 页）、budget.xlsx（工作表「预算」第 1–40 行、第 3 个工作表第 1 行）',
+    );
+  });
+});
+
+describe('ChatPage files — the text preview (C-005 AT4d)', () => {
+  const doc = (overrides: Partial<AttachmentWire> = {}) =>
+    ready({
+      id: 'doc-1',
+      messageId: 'm1',
+      filename: 'plan.docx',
+      category: 'document',
+      mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      sizeBytes: 4096,
+      summary: { ...SUMMARY, chars: 60, lines: 4 },
+      ...overrides,
+    });
+  const read = (
+    attachmentId: string,
+    part: Pick<AttachmentReadWire, 'locator' | 'text' | 'next'>,
+  ): AttachmentReadWire => ({
+    attachmentId,
+    filename: 'plan.docx',
+    category: 'document',
+    ...part,
+  });
+
+  async function openSheet(fake: FakeClient, http: ScriptedHttp): Promise<HTMLElement> {
+    await opened(fake, http);
+    fireEvent.click(await screen.findByTestId('chat-files-open'));
+    return screen.findByTestId('chat-files-sheet');
+  }
+
+  const rowNamed = (sheet: HTMLElement, filename: string): HTMLElement => {
+    const row = within(sheet)
+      .getAllByTestId('chat-file')
+      .find((candidate) => candidate.textContent?.includes(filename));
+    if (row === undefined) throw new Error(`no row for ${filename}`);
+    return row;
+  };
+
+  it('预览 reads the uploader’s own ready file as plain text, a part at a time — never as HTML', async () => {
+    const fake = fakeClient(chatRow({ visibility: 'workspace' }));
+    const reads: unknown[] = [];
+    const http = filesHttp({
+      files: [
+        doc(),
+        ready({ id: 'txt-1', messageId: 'm1', filename: 'notes.txt' }),
+        ready({
+          id: 'img-1',
+          messageId: 'm1',
+          filename: 'photo.png',
+          category: 'image',
+          mediaType: 'image/png',
+          summary: { ...SUMMARY, chars: 0, lines: 0, width: 640, height: 480 },
+        }),
+        ready({ id: 'theirs-1', messageId: 'm1', filename: 'theirs.txt', uploadedBy: OTHER }),
+        attachment({ id: 'checking-1', filename: 'checking.txt' }),
+      ],
+      extra: {
+        read_attachment: (params) => {
+          reads.push(params);
+          const { locator } = params as { locator?: unknown };
+          return locator === undefined
+            ? read('doc-1', {
+                locator: { kind: 'lines', from: 1, to: 2 },
+                text: '第一段\n<img src=x onerror="alert(1)">\n',
+                next: { kind: 'lines', from: 3, to: 4 },
+              })
+            : read('doc-1', {
+                locator: { kind: 'lines', from: 3, to: 4 },
+                text: '第三段\n第四段\n',
+                next: null,
+              });
+        },
+      },
+    });
+    renderChat(fake.client, http, fakeTransport());
+    const sheet = await openSheet(fake, http);
+    await waitFor(() => expect(within(sheet).getAllByTestId('chat-file')).toHaveLength(5));
+    // Only the uploader's own ready text-bearing files: not an image (it has no text yet), not
+    // someone else's (only its uploader may read it), not one being checked.
+    const previewRows = within(sheet)
+      .getAllByRole('button', { name: '预览' })
+      .map((button) => button.closest('[data-testid="chat-file"]')?.textContent ?? '');
+    expect(previewRows).toHaveLength(2);
+    expect(previewRows[0]).toContain('notes.txt');
+    expect(previewRows[1]).toContain('plan.docx');
+    for (const name of ['photo.png', 'theirs.txt', 'checking.txt']) {
+      expect(
+        within(rowNamed(sheet, name)).queryByRole('button', { name: '预览' }),
+        name,
+      ).toBeNull();
+    }
+    expect(reads).toEqual([]);
+
+    const row = rowNamed(sheet, 'plan.docx');
+    const toggle = within(row).getByRole('button', { name: '预览' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
+    const preview = await within(row).findByRole('region', { name: 'plan.docx 的文字' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.textContent).toBe('收起');
+    await waitFor(() =>
+      expect(within(preview).getAllByTestId('attachment-preview-part')).toHaveLength(1),
+    );
+    expect(reads).toEqual([{ attachmentId: 'doc-1' }]);
+    const [first] = within(preview).getAllByTestId('attachment-preview-part') as [HTMLElement];
+    expect(first.textContent).toContain('第 1–2 行');
+    // Shown as the characters it holds: no element is made of it.
+    expect(within(first).getByTestId('attachment-preview-text').textContent).toBe(
+      '第一段\n<img src=x onerror="alert(1)">\n',
+    );
+    expect(preview.querySelector('img')).toBeNull();
+    expect(preview.textContent).toContain('智能体读到的就是这些文字');
+
+    // The button names only where the next part begins: a read is capped by characters, so it may
+    // stop short of the span it was offered (UX review of #1776).
+    fireEvent.click(within(preview).getByRole('button', { name: '从第 3 行读下去' }));
+    await waitFor(() =>
+      expect(within(preview).getAllByTestId('attachment-preview-part')).toHaveLength(2),
+    );
+    expect(reads).toEqual([
+      { attachmentId: 'doc-1' },
+      { attachmentId: 'doc-1', locator: { kind: 'lines', from: 3, to: 4 } },
+    ]);
+    const second = within(preview).getAllByTestId('attachment-preview-part')[1] as HTMLElement;
+    expect(second.textContent).toContain('第三段');
+    // The button is gone while it reads; focus lands where the new part begins, not on the sheet.
+    expect(document.activeElement?.textContent).toBe('第 3–4 行');
+    expect(second.contains(document.activeElement)).toBe(true);
+    // The file ends there: nothing more to read on.
+    expect(within(preview).queryByRole('button', { name: /读下去/ })).toBeNull();
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(within(row).queryByRole('region')).toBeNull());
+    expect(toggle.textContent).toBe('预览');
+  });
+
+  it('a part with no text says so; a read refused says why', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({
+      files: [
+        doc({
+          id: 'pdf-1',
+          filename: 'scan.pdf',
+          category: 'pdf',
+          mediaType: 'application/pdf',
+          summary: { ...SUMMARY, chars: 0, lines: 0, pages: 1 },
+        }),
+        doc({ id: 'doc-2', filename: 'gone.docx' }),
+      ],
+      extra: {
+        read_attachment: (params) => {
+          const { attachmentId } = params as { attachmentId: string };
+          if (attachmentId === 'doc-2') {
+            throw new HttpError(
+              'capability_error',
+              'the attachment was removed',
+              'attachment_removed',
+            );
+          }
+          return {
+            attachmentId,
+            filename: 'scan.pdf',
+            category: 'pdf',
+            locator: { kind: 'pages', from: 1, to: 1 },
+            text: '',
+            next: null,
+          } satisfies AttachmentReadWire;
+        },
+      },
+    });
+    renderChat(fake.client, http, fakeTransport());
+    const sheet = await openSheet(fake, http);
+    await waitFor(() => expect(within(sheet).getAllByTestId('chat-file')).toHaveLength(2));
+
+    const scan = rowNamed(sheet, 'scan.pdf');
+    fireEvent.click(within(scan).getByRole('button', { name: '预览' }));
+    const empty = await within(scan).findByTestId('attachment-preview-part');
+    expect(empty.textContent).toContain('第 1 页');
+    expect(empty.textContent).toContain('这一段没有读出文字');
+    expect(within(empty).queryByTestId('attachment-preview-text')).toBeNull();
+
+    const gone = rowNamed(sheet, 'gone.docx');
+    fireEvent.click(within(gone).getByRole('button', { name: '预览' }));
+    expect((await within(gone).findByRole('alert')).textContent).toBe('这个文件已经移除。');
+    expect(within(gone).queryByTestId('attachment-preview-part')).toBeNull();
+  });
+
+  it('reading on that is refused puts focus on why', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({
+      files: [doc()],
+      extra: {
+        read_attachment: (params) => {
+          const { locator } = params as { locator?: unknown };
+          if (locator !== undefined) {
+            throw new HttpError(
+              'capability_error',
+              'the attachment was removed',
+              'attachment_removed',
+            );
+          }
+          return read('doc-1', {
+            locator: { kind: 'pages', from: 1, to: 2 },
+            text: '第一页\n',
+            next: { kind: 'pages', from: 3, to: 9 },
+          });
+        },
+      },
+    });
+    renderChat(fake.client, http, fakeTransport());
+    const sheet = await openSheet(fake, http);
+    const row = rowNamed(sheet, 'plan.docx');
+    fireEvent.click(within(row).getByRole('button', { name: '预览' }));
+    const preview = await within(row).findByRole('region', { name: 'plan.docx 的文字' });
+    fireEvent.click(await within(preview).findByRole('button', { name: '从第 3 页读下去' }));
+    const why = await within(preview).findByRole('alert');
+    expect(why.textContent).toBe('这个文件已经移除。');
+    expect(document.activeElement).toBe(why);
   });
 });

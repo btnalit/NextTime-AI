@@ -1,17 +1,23 @@
 import {
   ATTACHMENT_CATEGORY_EXTENSIONS,
+  ATTACHMENT_CATEGORY_VALUES,
   ATTACHMENT_ERROR_CODE_VALUES,
   type AttachmentCategory,
   type AttachmentCategoryAvailabilityWire,
   type AttachmentErrorCode,
   type AttachmentErrorWire,
+  type AttachmentFailureReason,
   type AttachmentLimitsWire,
   type AttachmentLocator,
   type AttachmentUnavailableReason,
   type AttachmentUploadResultWire,
   type AttachmentWire,
+  type PlatformStatusAttachmentProcessingWire,
+  type ServiceHealthWire,
   type UsedAttachmentWire,
+  readAttachmentSheetRef,
 } from '@nexttime/shared';
+import { formatDuration } from './format.js';
 import type { Translate } from './i18n.js';
 
 /**
@@ -129,20 +135,14 @@ export function preflightFile(
         unavailableReason: AttachmentUnavailableReason;
       } => entry.unavailableReason !== null,
     );
-    const reason = unavailable?.unavailableReason;
-    // The image switch alone is off while other files can be sent: say it is images, not every
-    // attachment, and what can be sent instead.
-    const imagesOnlyOff =
-      reason === 'turned_off' &&
-      unavailable?.category === 'image' &&
-      availableCategories(limits).length > 0;
     return {
       code: 'unsupported_type',
-      text: imagesOnlyOff
-        ? imagesTurnedOffText(t)
-        : reason === undefined || reason === 'not_supported_yet'
-          ? unsupportedTypeText(t)
-          : unavailableReasonText(reason, t),
+      text: unavailableKindText(
+        unavailable?.category,
+        unavailable?.unavailableReason,
+        availableCategories(limits),
+        t,
+      ),
     };
   }
   const limit = available.every((entry) => entry.category === 'image')
@@ -152,19 +152,128 @@ export function preflightFile(
   return null;
 }
 
+/** The categories a parser reads (AT4): documents, tables and PDFs, behind one switch of their own
+ *  (`attachmentDocumentsEnabled`) and only where the platform has a parser. */
+const PARSED_CATEGORIES: ReadonlySet<string> = new Set<AttachmentCategory>([
+  'document',
+  'table',
+  'pdf',
+]);
+
+function isParsedCategory(category: string | undefined): boolean {
+  return category !== undefined && PARSED_CATEGORIES.has(category);
+}
+
+/** A category as a person names it, with the extensions the picker offers for it. */
+function categoryWithExtensions(category: AttachmentCategory, t: Translate): string {
+  const extensions = ATTACHMENT_CATEGORY_EXTENSIONS[category];
+  const name = (() => {
+    switch (category) {
+      case 'text':
+        return t('文本文件', 'text files');
+      case 'image':
+        return t('图片', 'images');
+      case 'document':
+        return t('文档', 'documents');
+      case 'table':
+        return t('表格', 'workbooks');
+      case 'pdf':
+        return t('PDF', 'PDFs');
+    }
+  })();
+  return t(`${name}（${extensions.join('、')}）`, `${name} (${extensions.join(', ')})`);
+}
+
+/** What a message can carry now, as a sentence to follow a refusal: the categories available, in
+ *  the contract's order. Empty when the caller does not know them (a refusal said without the
+ *  page's limits) or none is: never a fixed list that may not be true here. */
+function carriedNowText(
+  available: readonly AttachmentCategory[] | undefined,
+  t: Translate,
+): string {
+  if (available === undefined) return '';
+  const names = ATTACHMENT_CATEGORY_VALUES.filter((category) => available.includes(category)).map(
+    (category) => categoryWithExtensions(category, t),
+  );
+  if (names.length === 0) return '';
+  const english =
+    names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return t(`现在能带的是${names.join('、')}。`, ` For now a message can carry ${english}.`);
+}
+
+/** Why a picked kind of file is not taken now: `category` is its category, `reason` why that one
+ *  is unavailable (`undefined` when its name names no category at all), `carried` what can go. */
+function unavailableKindText(
+  category: AttachmentCategory | undefined,
+  reason: AttachmentUnavailableReason | undefined,
+  carried: readonly AttachmentCategory[],
+  t: Translate,
+): string {
+  if (reason === 'turned_off') {
+    // A category's own switch is off while other files can be sent (images; or documents, tables
+    // and PDFs): say it is that kind, not every attachment, and what can be sent instead. With
+    // nothing available it is the platform's switch, said as such.
+    if (carried.length > 0 && category === 'image') return imagesTurnedOffText(carried, t);
+    if (carried.length > 0 && isParsedCategory(category)) return documentsTurnedOffText(carried, t);
+    return unavailableReasonText('turned_off', t);
+  }
+  if (reason === 'not_supported_yet' && isParsedCategory(category)) {
+    return documentsNotReadText(carried, t);
+  }
+  if (reason === undefined || reason === 'not_supported_yet')
+    return unsupportedTypeText(carried, t);
+  return unavailableReasonText(reason, t);
+}
+
 /** Images refused because their own switch is off, while the platform's attachments are on: the
  *  administrator has not turned on images, and what a message can carry instead. */
-function imagesTurnedOffText(t: Translate): string {
-  return t(
-    '平台管理员还没打开对话里的图片。现在能带的是文本文件（.txt、.md、.log、.json、.csv）。',
-    'A platform administrator has not turned on images in chats yet. For now a message can carry text files (.txt, .md, .log, .json, .csv).',
+function imagesTurnedOffText(
+  available: readonly AttachmentCategory[] | undefined,
+  t: Translate,
+): string {
+  return (
+    t(
+      '平台管理员还没打开对话里的图片。',
+      'A platform administrator has not turned on images in chats yet.',
+    ) + carriedNowText(available, t)
   );
 }
 
-function unsupportedTypeText(t: Translate): string {
-  return t(
-    '这种文件暂不支持。现在能带的是文本文件（.txt、.md、.log、.json、.csv）。',
-    'This kind of file is not supported yet. For now a message can carry text files (.txt, .md, .log, .json, .csv).',
+/** Documents, tables and PDFs refused because their own switch is off (AT4c, design 7.1). */
+function documentsTurnedOffText(
+  available: readonly AttachmentCategory[] | undefined,
+  t: Translate,
+): string {
+  return (
+    t(
+      '平台管理员还没打开对话里的文档、表格和 PDF。',
+      'A platform administrator has not turned on documents, workbooks and PDFs in chats yet.',
+    ) + carriedNowText(available, t)
+  );
+}
+
+/** Documents, tables and PDFs on a platform with no parser (`not_supported_yet`, design 7.1). */
+function documentsNotReadText(
+  available: readonly AttachmentCategory[] | undefined,
+  t: Translate,
+): string {
+  return (
+    t(
+      '这个平台还读不了文档、表格和 PDF。',
+      'This platform does not read documents, workbooks and PDFs yet.',
+    ) + carriedNowText(available, t)
+  );
+}
+
+function unsupportedTypeText(
+  available: readonly AttachmentCategory[] | undefined,
+  t: Translate,
+): string {
+  return (
+    t('这种文件暂不支持。', 'This kind of file is not supported yet.') +
+    carriedNowText(available, t)
   );
 }
 
@@ -204,6 +313,39 @@ export function formatFileSize(bytes: number): string {
   return `${gib < 10 ? gib.toFixed(1) : Math.round(gib)} GB`;
 }
 
+/** What reading a document, a table or a PDF found (`summary`, AT4), in a few words beside its
+ *  size: a PDF's pages — and that it has no text to read, a scan (AT5 reads those) — a table's
+ *  worksheets and rows, a document's lines. `null` for text and images, and before it was read. */
+export function attachmentContentsText(attachment: AttachmentWire, t: Translate): string | null {
+  const summary = attachment.summary;
+  if (summary === null) return null;
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  switch (attachment.category) {
+    case 'pdf': {
+      if (summary.pages === null) return null;
+      const pages = t(`${summary.pages} 页`, count(summary.pages, 'page', 'pages'));
+      return summary.chars === 0
+        ? t(
+            `${pages}，没有能读的文字（扫描件还不读）`,
+            `${pages}, no text to read (scans are not read yet)`,
+          )
+        : pages;
+    }
+    case 'table':
+      if (summary.sheets === null || summary.rows === null) return null;
+      return t(
+        `${summary.sheets} 个工作表，共 ${summary.rows} 行`,
+        `${count(summary.sheets, 'worksheet', 'worksheets')}, ${count(summary.rows, 'row', 'rows')}`,
+      );
+    case 'document':
+      if (summary.lines === null) return null;
+      return t(`${summary.lines} 行`, count(summary.lines, 'line', 'lines'));
+    case 'text':
+    case 'image':
+      return null;
+  }
+}
+
 /** An image's width × height as its check read them (`summary`), when it did. */
 export function imageDimensionsText(attachment: AttachmentWire): string | null {
   const width = attachment.summary?.width ?? null;
@@ -240,21 +382,32 @@ export function attachmentErrorText(
   code: AttachmentErrorCode,
   details: Readonly<Record<string, unknown>> | undefined,
   t: Translate,
+  /** The categories the caller may upload now (`availableCategories` of the page's limits): a
+   *  refused kind says what a message can carry instead. Left out, it says nothing of that. */
+  available?: readonly AttachmentCategory[],
 ): string {
   const number = (key: string): number | undefined => {
     const value = details?.[key];
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
   };
   switch (code) {
-    case 'unsupported_type':
-      // The kernel names the category only when the image switch alone is off; the platform's
-      // switch gives `reason` without one.
+    case 'unsupported_type': {
+      // The kernel names the category when a category's own switch is off (images; documents,
+      // tables and PDFs) or the platform does not read it; the platform's switch gives `reason`
+      // without one.
+      const category = typeof details?.category === 'string' ? details.category : undefined;
       if (details?.reason === 'turned_off') {
-        return details.category === 'image'
-          ? imagesTurnedOffText(t)
-          : unavailableReasonText('turned_off', t);
+        return category === 'image'
+          ? imagesTurnedOffText(available, t)
+          : isParsedCategory(category)
+            ? documentsTurnedOffText(available, t)
+            : unavailableReasonText('turned_off', t);
       }
-      return unsupportedTypeText(t);
+      if (details?.reason === 'not_supported_yet' && isParsedCategory(category)) {
+        return documentsNotReadText(available, t);
+      }
+      return unsupportedTypeText(available, t);
+    }
     case 'too_large': {
       const limit = number('limitBytes');
       return limit === undefined
@@ -325,6 +478,44 @@ export function refusalLocationText(error: AttachmentErrorWire, t: Translate): s
   return error.location === null ? null : locatorText(error.location, t);
 }
 
+/** Why a file could not be read (`parse_failed`'s `reason`, AT4c, design §9 D-P8), and what to do
+ *  next. */
+export function failureReasonText(reason: AttachmentFailureReason, t: Translate): string {
+  switch (reason) {
+    case 'damaged':
+      return t(
+        '文件损坏了，或者不是扩展名说的那种文件（比如改了扩展名的 .doc、带宏的工作簿）。用做它的程序另存一份再传。',
+        'The file is damaged, or not the kind its extension says (a renamed .doc, or a workbook with macros, say). Save it again from the program that made it and upload that.',
+      );
+    case 'over_limit':
+      return t(
+        '文件比平台能读的多（页数、工作表或文字）。拆成几份再传。',
+        'The file holds more than the platform reads (pages, worksheets or text). Split it and upload the parts.',
+      );
+    case 'timed_out':
+      return t(
+        '读这个文件用的时间太长了。过一会儿再传一次，或者拆小一些。',
+        'Reading this file took too long. Upload it again later, or split it.',
+      );
+    case 'unavailable':
+      return t(
+        '平台很长时间都没能读这个文件（读文件的服务不在）。过一会儿再传一次。',
+        'The platform could not read this file for a long while (the service that reads files was not there). Upload it again later.',
+      );
+  }
+}
+
+/** Why a checked file was refused or could not be read — the reason when the platform kept one —
+ *  with where in it when the check says. */
+export function attachmentRefusalText(error: AttachmentErrorWire, t: Translate): string {
+  const text =
+    error.code === 'parse_failed' && error.reason !== null
+      ? failureReasonText(error.reason, t)
+      : attachmentErrorText(error.code, undefined, t);
+  const where = refusalLocationText(error, t);
+  return where === null ? text : t(`${text}（${where}）`, `${text} (${where})`);
+}
+
 /** A part of a file, as a person reads it. */
 export function locatorText(locator: AttachmentLocator, t: Translate): string {
   const span = (from: number, to: number) => (from === to ? `${from}` : `${from}–${to}`);
@@ -345,12 +536,26 @@ export function locatorText(locator: AttachmentLocator, t: Translate): string {
           ? `page ${locator.from}`
           : `pages ${span(locator.from, locator.to)}`,
       );
-    case 'rows':
-      return t(
-        `工作表「${locator.sheet}」第 ${span(locator.from, locator.to)} 行`,
-        `sheet “${locator.sheet}”, ${locator.from === locator.to ? 'row' : 'rows'} ${span(locator.from, locator.to)}`,
-      );
+    case 'rows': {
+      // A worksheet named by its place (`#<n>`) — a refusal's location always, a read's when its
+      // name is not shown (design 7.4) — reads as its place, never as a name in quotes.
+      const ref = readAttachmentSheetRef(locator.sheet);
+      const rows = span(locator.from, locator.to);
+      const rowsEn = `${locator.from === locator.to ? 'row' : 'rows'} ${rows}`;
+      if (ref.kind === 'ordinal' && ref.ordinal !== null) {
+        return t(`第 ${ref.ordinal} 个工作表第 ${rows} 行`, `sheet no. ${ref.ordinal}, ${rowsEn}`);
+      }
+      return t(`工作表「${locator.sheet}」第 ${rows} 行`, `sheet “${locator.sheet}”, ${rowsEn}`);
+    }
   }
+}
+
+/** Where a part begins — its first line, page or sheet row — for reading on. A read is capped by
+ *  characters, so it may stop short of the `next` it was offered: the label names only its start
+ *  (UX review of #1776). */
+export function locatorStartText(locator: AttachmentLocator, t: Translate): string {
+  if (locator.kind === 'whole') return t('开头', 'the start');
+  return locatorText({ ...locator, to: locator.from }, t);
 }
 
 /** One file of a Turn's `usedAttachments`: its name, and the parts read when not the whole. */
@@ -401,4 +606,56 @@ export function attachmentStatusTone(
 /** Whether a file still holds anything the person can act on: being checked or ready to send. */
 export function isLiveAttachment(attachment: AttachmentWire): boolean {
   return attachment.status === 'processing' || attachment.status === 'ready';
+}
+
+/** The parser's name in `platform_status`' `health` (its compose service): the kernel lists it only
+ *  where one is configured (docs/attachment-parser-design-2026-12-11.md 7.6). */
+export const ATTACHMENT_PARSER_SERVICE = 'attachment-parser';
+
+/** The one line beside the parser's health chip that says what its state means for files (the
+ *  kernel's `detail` is a hover only): down is not a refusal — documents, workbooks and PDFs are
+ *  still taken and wait for it (design 7.1) — and unknown is the time before the kernel's first
+ *  probe. `null` when it is healthy. */
+export function attachmentParserHealthNote(
+  status: ServiceHealthWire['status'],
+  t: Translate,
+): string | null {
+  switch (status) {
+    case 'down':
+    case 'degraded':
+      return t(
+        '（文档、表格和 PDF 照常收下，等它恢复；上传半小时后还没读的记为没读成，可以重传）',
+        '(documents, workbooks and PDFs are still taken and wait for it; one not read half an hour after its upload fails and can be uploaded again)',
+      );
+    case 'unknown':
+      return t(
+        '（内核每 30 秒问它一次，还没问过）',
+        '(the kernel asks it every 30 seconds and has not asked yet)',
+      );
+    default:
+      return null;
+  }
+}
+
+/** One sentence for `platform_status.attachmentProcessing` (design 7.6): how many attachments the
+ *  processor's last look found still being read, and how long the oldest had waited by then. A
+ *  count and a time, nothing about any one file. */
+export function attachmentProcessingText(
+  processing: PlatformStatusAttachmentProcessingWire | null,
+  t: Translate,
+): string {
+  if (processing === null) {
+    return t(
+      '内核还没看过：它启动时看一次，之后每分钟一次。',
+      'The kernel has not looked yet: it looks when it starts and every minute after.',
+    );
+  }
+  if (processing.processing === 0) {
+    return t('没有在等着读的附件。', 'No attachment is waiting to be read.');
+  }
+  const waited = formatDuration(processing.oldestCreatedAt, processing.observedAt, t);
+  return t(
+    `${processing.processing} 个附件在等着读，最早的一个已经等了 ${waited}。`,
+    `${processing.processing} attachment(s) waiting to be read; the oldest had waited ${waited}.`,
+  );
 }

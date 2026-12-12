@@ -1,9 +1,10 @@
-import type { AttachmentWire } from '@nexttime/shared';
+import type { AttachmentCategory, AttachmentWire } from '@nexttime/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import {
   type AttachmentTransport,
   attachmentErrorText,
+  availableCategories,
   isAttachmentErrorCode,
   messageTooLargeText,
   preflightFile,
@@ -147,13 +148,21 @@ export function useAttachmentDraft(
         setLocal((current) =>
           current.map((entry) =>
             entry.key === key
-              ? { ...entry, controller: null, refusal: uploadRefusalText(err, t) }
+              ? {
+                  ...entry,
+                  controller: null,
+                  refusal: uploadRefusalText(
+                    err,
+                    t,
+                    limits === null ? undefined : availableCategories(limits),
+                  ),
+                }
               : entry,
           ),
         );
       }
     },
-    [transport, chatId, upsert, reloadLimits, notify, t],
+    [transport, chatId, upsert, reloadLimits, notify, t, limits],
   );
 
   const draftAttachments = useMemo(() => {
@@ -321,10 +330,17 @@ function without(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
 }
 
 /** Why an upload was refused, in the person's words: the contract's own sentence for an
- *  attachment code, the file name's for a name that cannot be kept, else the generic line. */
-export function uploadRefusalText(err: unknown, t: Translate): string {
+ *  attachment code, the file name's for a name that cannot be kept, else the generic line.
+ *  `available`: the categories the page may upload now, so a refused kind says what can go. */
+export function uploadRefusalText(
+  err: unknown,
+  t: Translate,
+  available?: readonly AttachmentCategory[],
+): string {
   if (err instanceof HttpError && err.kind === 'capability_error' && err.code !== undefined) {
-    if (isAttachmentErrorCode(err.code)) return attachmentErrorText(err.code, err.details, t);
+    if (isAttachmentErrorCode(err.code)) {
+      return attachmentErrorText(err.code, err.details, t, available);
+    }
     switch (err.code) {
       case 'credentials_in_text':
         return t(

@@ -182,7 +182,8 @@
         "ux"
       ],
       "paths": [
-        "packages/web/src/components/kit/markdown*"
+        "packages/web/src/components/kit/markdown*",
+        "packages/web/src/components/chat/AttachmentPreview*"
       ]
     },
     {

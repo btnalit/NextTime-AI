@@ -6,6 +6,7 @@ import type {
 } from '@nexttime/shared';
 import { useCapability, useCapabilityList } from '../../hooks/useCapability.js';
 import type { Resource } from '../../hooks/useResource.js';
+import { ATTACHMENT_PARSER_SERVICE, attachmentProcessingText } from '../../lib/attachments.js';
 import type { MeResult } from '../../lib/auth-api.js';
 import { actionLabel } from '../../lib/capability-labels.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -363,8 +364,17 @@ function PlatformOverviewBody({
   readonly onKeyBound: (result: MeResult) => void;
 }) {
   const t = useT();
+  // C-005 AT4d (docs/attachment-parser-design-2026-12-11.md 7.6): the attachment parser is probed
+  // by the kernel and listed in `platform_status`' health only, where one is configured — never in
+  // `platform_overview`'s — and the attachments still being read are counted there too. Both come
+  // from the status read this page already makes; while it loads or fails, neither is shown.
+  const statusData = status.state.status === 'ready' ? status.state.data : null;
+  const parserHealth =
+    statusData?.health.filter((entry) => entry.service === ATTACHMENT_PARSER_SERVICE) ?? [];
+  const health = [...data.health, ...parserHealth];
   const attentionItems = buildAttentionItems(
     data,
+    health,
     discoveredGates,
     lostGates,
     pendingManifestGates,
@@ -498,7 +508,7 @@ function PlatformOverviewBody({
 
       <DashboardCard title={t('服务健康', 'Health')}>
         <div className="row-wrap" data-testid="platform-health">
-          {data.health.map((entry) => {
+          {health.map((entry) => {
             // Legacy sweep (console batch, 2026-10-16): the status reads as the `serviceHealth`
             // machine's label; the service's own `detail` stays as the tooltip.
             const statusLabel = labelText(statusChipStyle('serviceHealth', entry.status), t);
@@ -515,6 +525,12 @@ function PlatformOverviewBody({
             );
           })}
         </div>
+        {statusData?.attachmentProcessing ? (
+          <p className="text-3 text-small" data-testid="platform-attachment-processing">
+            {t('附件处理：', 'Attachment processing: ')}
+            {attachmentProcessingText(statusData.attachmentProcessing, t)}
+          </p>
+        ) : null}
       </DashboardCard>
 
       <CostCard status={status} />
@@ -647,13 +663,15 @@ interface AttentionItem {
   readonly href: string;
 }
 
-/** O1's "需要人处理" list — composed client-side from `platform_overview`'s own `health`,
- *  `modelProviders` and `counts`, never a separate read (see this file's own module doc comment for why). A degraded
+/** O1's "需要人处理" list — composed client-side from `platform_overview`'s own `health` (with the
+ *  attachment parser's row from the page's `platform_status` read added, AT4d), `modelProviders`
+ *  and `counts`, never a separate read (see this file's own module doc comment for why). A degraded
  *  or down service and a pending-activation user count are both already surfaced elsewhere on
  *  this page (the health chips, the checklist's `users` row) — this list exists to pull the ones
  *  that need a *decision*, not just a status, into one place. */
 function buildAttentionItems(
   data: PlatformOverviewWire,
+  health: readonly ServiceHealth[],
   discoveredGates: readonly GateInstanceWire[],
   lostGates: readonly GateInstanceWire[],
   pendingManifestGates: readonly GateInstanceWire[],
@@ -720,7 +738,7 @@ function buildAttentionItems(
   // unknown. One item says so; the llm-proxy health row it degrades is the same fact.
   const healthUnreadable = data.providerHealthFile !== 'ok' && data.counts.modelsConfigured > 0;
   const catalogUnreadable = data.modelsCatalog === 'unreadable';
-  for (const entry of data.health) {
+  for (const entry of health) {
     if (entry.status !== 'degraded' && entry.status !== 'down') continue;
     // The llm-proxy row degrades for exactly these two facts; their own items below say which.
     if (
