@@ -552,7 +552,7 @@ export function attachmentParserServiceHealth(
     : {
         service: ATTACHMENT_PARSER_SERVICE,
         status: 'down',
-        detail: `did not answer its health check at ${probe.observedAt}: documents, tables and PDFs are taken and wait unread until it does`,
+        detail: `did not answer its health check at ${probe.observedAt}: documents, tables and PDFs are still taken, and one it has not read half an hour after its upload fails`,
       };
 }
 

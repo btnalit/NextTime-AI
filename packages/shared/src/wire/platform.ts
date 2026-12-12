@@ -182,8 +182,9 @@ export const PlatformSettingsWireSchema = z
      *  parser of their own (a service with no network), so an operator can stop them alone when
      *  a flaw in a format is announced, without touching the host. While off,
      *  `get_attachment_limits` reports the three `turned_off`, an upload of one is refused (415
-     *  `unsupported_type`), and one already taken but not yet read waits unread; ones already
-     *  read stay readable, sendable and removable. While on with no parser configured, the three
+     *  `unsupported_type`), and one already taken but not yet read is not handed to the parser:
+     *  half an hour after its upload it fails (`parse_failed`, `unavailable`) and its uploader
+     *  may upload it again; ones already read stay readable, sendable and removable. While on with no parser configured, the three
      *  are `not_supported_yet` (AT4c, docs/attachment-parser-design-2026-12-11.md §7.1). */
     attachmentDocumentsEnabled: z.boolean(),
     /** C-005 (AT0; docs/console-backend-followup-design-2026-12-03.md §4.6): what each upload and

@@ -170,7 +170,8 @@ export type AttachmentReadWire = z.infer<typeof AttachmentReadWireSchema>;
  *   - `not_supported_yet`: this platform does not read it — documents, tables and PDFs while no
  *     attachment parser is configured (docs/attachment-parser-design-2026-12-11.md §7.1), said
  *     only once their switch is on. A configured parser that does not answer for now is not this:
- *     they are still taken and wait unread (its state is `PlatformStatusWire.health`);
+ *     they are still taken and wait unread — half an hour after its upload at most, then one
+ *     fails (`parse_failed`, `unavailable`) — and its state is `PlatformStatusWire.health`;
  *   - `model_no_vision`: an image, and the model the caller's entry agent uses cannot see images
  *     (`list_models`' `vision`; no model set counts as one that cannot);
  *   - `turned_off`: an administrator turned it off for the platform — every category while

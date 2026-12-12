@@ -864,7 +864,7 @@ describe('createBackgroundServices: the attachment parser probe', () => {
       parser.state.answer = new Error('gone');
       await vi.waitFor(() => expect(attachmentParserHealth()?.status).toBe('down'));
       expect(attachmentParserHealth()?.detail).toMatch(
-        /^did not answer its health check at .*: documents, tables and PDFs are taken and wait unread until it does$/,
+        /^did not answer its health check at .*: documents, tables and PDFs are still taken, and one it has not read half an hour after its upload fails$/,
       );
     } finally {
       background.stop();
