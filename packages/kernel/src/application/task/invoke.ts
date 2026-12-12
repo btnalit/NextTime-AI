@@ -18,13 +18,9 @@ import {
 } from '../platform/instance-instructions.js';
 import { resolveActiveRuntimeImage } from '../platform/runtime.js';
 import { requirePublishedWorkerDefinition } from '../worker/index.js';
+import { allotChildTokenBudget, takeChildBudgetFromCaller } from './child-budget.js';
 import { readDefinitionContent, resolveSkillsInline } from './definition-content.js';
-import {
-  allotChildTokenBudget,
-  lockGoalStepForNewWork,
-  readTaskGoalStep,
-  takeChildBudgetFromCaller,
-} from './goal-step.js';
+import { lockGoalStepForNewWork, readTaskGoalStep } from './goal-step.js';
 import {
   computeChildHandleScope,
   defaultWorkerCapabilities,
@@ -441,23 +437,29 @@ async function insertQueuedTaskWithQuotaCheck(
     input.definitionId,
     depth,
   );
-  // S11 GO3a (I-G6, #619 deviation 6; review #493 P2-1 on #626): a child Task of a goal step
-  // spends the goal's tokens: its budget comes out of the goal's free headroom, then out of its
-  // caller's unspent budget (`allotChildTokenBudget`) — read under the quota lock, which the
-  // advancer's attempts take too.
+  // A Worker's child Task spends its caller's tokens (`child-budget.ts`): inside a goal step its
+  // budget comes out of the goal's free headroom, then out of its caller's unspent budget (S11
+  // GO3a, I-G6, #619 deviation 6; review #493 P2-1 on #626); outside a goal out of its caller's
+  // unspent budget alone (legacy 971) — read under the quota lock, which the advancer's attempts
+  // take too. A Task the entry agent starts takes the workspace default.
   let tokenBudget = resolvedQuotas.defaultTokenBudget;
   let fromCaller = 0;
-  if (goalStep && callerWorkerRun) {
+  if (callerWorkerRun) {
     const allotted = await allotChildTokenBudget(client, workspaceId, {
-      goalRunId: goalStep.goalRunId,
+      goalRunId: goalStep?.goalRunId ?? null,
       callerTaskId: callerWorkerRun.taskId,
       defaultTokenBudget: tokenBudget,
     });
     if (!allotted) {
-      throw new QuotaExceededError(
-        'goal_budget_exhausted',
-        `${input.definitionId}: goal run ${goalStep.goalRunId} has no token budget left`,
-      );
+      throw goalStep
+        ? new QuotaExceededError(
+            'goal_budget_exhausted',
+            `${input.definitionId}: goal run ${goalStep.goalRunId} has no token budget left`,
+          )
+        : new QuotaExceededError(
+            'task_budget_exhausted',
+            `${input.definitionId}: task ${callerWorkerRun.taskId} has no token budget left to give a child Task`,
+          );
     }
     tokenBudget = allotted.tokenBudget;
     fromCaller = allotted.fromCaller;
@@ -476,8 +478,10 @@ async function insertQueuedTaskWithQuotaCheck(
     `insert into tasks (
        workspace_id, status, on_behalf_of, created_by_activity_id, worker_definition_id,
        worker_definition_version, input, token_budget, duration_limit_sec, idempotency_key,
-       goal_run_id, step_run_id, plan_revision, observe_scope, admin_agent_session_id
-     ) values ($1, 'queued', $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12, $13::uuid[], $14)
+       goal_run_id, step_run_id, plan_revision, observe_scope, admin_agent_session_id,
+       budget_lent_by, budget_lent
+     ) values ($1, 'queued', $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12, $13::uuid[], $14,
+       $15, $16)
      returning ${TASK_ROW_COLUMNS}`,
     [
       workspaceId,
@@ -494,6 +498,8 @@ async function insertQueuedTaskWithQuotaCheck(
       goalStep?.planRevision ?? null,
       observeScope,
       callerWorkerRun ? null : (caller.adminAgentSessionId ?? null),
+      callerWorkerRun && fromCaller > 0 ? callerWorkerRun.taskId : null,
+      fromCaller,
     ],
   );
   const row = taskResult.rows[0];

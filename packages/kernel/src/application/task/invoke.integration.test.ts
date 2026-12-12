@@ -33,6 +33,7 @@ import { invokeWorker } from './invoke.js';
 import {
   completeTaskWithResult,
   failTaskAndReapWorkerRuns,
+  failTaskRow,
   reactToSupervisorStatus,
   readTaskRow,
   readWorkerRunRow,
@@ -40,6 +41,7 @@ import {
 import { TaskReaperCandidateErrors, runTaskReaper } from './reaper.js';
 import type { TaskRuntimeDeps } from './runtime.js';
 import {
+  cancelTaskRow,
   recordWorkerRunUsage,
   stopTerminatedWorkerRunContainers,
   terminateTask,
@@ -583,7 +585,7 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
     expect(closed.supervisor.spawnCalls).toHaveLength(0);
   });
 
-  it('S11 GO3a (review #493 P2-1): a lone nested step of a 150000-token goal starts a child that runs to its end, and the goal spends no more than its budget', async () => {
+  it('S11 GO3a (review #493 P2-1): a lone nested step of a 150000-token goal starts a child that runs to its end, what the child did not spend goes back to the attempt (legacy 365), and the goal spends no more than its budget', async () => {
     const stepOwnerId = await adminInsertPrincipal('member', 'goal-step-nested');
     const sessionId = await insertSession('worker_run', stepOwnerId, stepOwnerId);
     const handle = await issueTestHandle(sessionId, 'member', {
@@ -648,15 +650,17 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
           summary: 'done',
         }),
       );
-      // The attempt goes on within the budget it kept …
+      // The 5000 the child did not spend go back to the attempt that lent them (legacy 365) …
+      expect((await goalTasks()).get(seeded.attemptTaskId)).toMatchObject({ tokenBudget: 80_000 });
+      // … the attempt goes on within the budget it has now …
       await inTx(stepOwnerId, (client) =>
         recordWorkerRunUsage(client, workspaceId, sessionId, {
-          usedTokens: 74_999,
-          countedTokens: 74_999,
+          usedTokens: 79_999,
+          countedTokens: 79_999,
         }),
       );
       expect((await goalTasks()).get(seeded.attemptTaskId)).toMatchObject({ status: 'running' });
-      // … and the call that reaches it ends the attempt: its budget is 75000 now, not 150000.
+      // … and the call that reaches it ends the attempt: its budget is 80000, not 150000.
       await inTx(stepOwnerId, (client) =>
         recordWorkerRunUsage(client, workspaceId, sessionId, { usedTokens: 1, countedTokens: 1 }),
       );
@@ -668,11 +672,304 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
     expect(tasks.get(child.taskId)).toMatchObject({ status: 'completed', tokensUsed: 70_000 });
     expect(tasks.get(seeded.attemptTaskId)).toMatchObject({
       status: 'failed',
-      tokensUsed: 75_000,
+      tokensUsed: 80_000,
     });
     const spent = [...tasks.values()].reduce((sum, task) => sum + task.tokensUsed, 0);
-    expect(spent).toBe(145_000);
+    expect(spent).toBe(150_000);
     expect(spent).toBeLessThanOrEqual(150_000);
+  });
+
+  describe('legacy 971 — a Worker’s child Task outside a goal draws on its caller’s budget, and gives back what it did not spend', () => {
+    /** A running Task outside any goal, with its Worker's run on a session whose Handle may
+     *  invoke_worker — a principal per case: each leaves Tasks running, which count against the
+     *  per-user concurrency limit (5). */
+    const seedWorker = async (options: {
+      readonly tokenBudget: number | null;
+      readonly tokensCounted?: number;
+    }) => {
+      const principalId = await adminInsertPrincipal('member', 'child-budget');
+      const sessionId = await insertSession('worker_run', principalId, principalId);
+      const handle = await issueTestHandle(sessionId, 'member', {
+        capabilities: ['get_object', 'invoke_worker'],
+        resources: {},
+      });
+      const callerTaskId = await inTx(principalId, async (client) => {
+        const task = await client.query<{ id: string }>(
+          `insert into tasks (workspace_id, status, on_behalf_of, worker_definition_id,
+             worker_definition_version, token_budget, tokens_used, tokens_counted)
+           values ($1, 'running', $2, $3, 1, $4, $5, $5) returning id`,
+          [
+            workspaceId,
+            principalId,
+            workerDefinitionId,
+            options.tokenBudget,
+            options.tokensCounted ?? 0,
+          ],
+        );
+        const id = task.rows[0]?.id as string;
+        await client.query(
+          `insert into worker_runs (workspace_id, status, task_id, session_id, depth, attempt)
+           values ($1, 'running', $2, $3, 1, 1)`,
+          [workspaceId, id, sessionId],
+        );
+        return id;
+      });
+      return { principalId, sessionId, handle, callerTaskId };
+    };
+    type Worker = Awaited<ReturnType<typeof seedWorker>>;
+    const invokeFrom = (worker: Worker, supervisor = new FakeTaskSupervisorClient()) =>
+      invokeWorker(
+        workspaceId,
+        {
+          principalId: worker.principalId,
+          channel: 'handle',
+          claims: claimsFromIssued(worker.handle),
+        },
+        { definitionId: workerDefinitionId, version: 1, input: {}, wait: false },
+        deps(supervisor),
+      );
+    /** The caller's budget, its children (what they hold, were lent and gave back) and the
+     *  caller's hand-down / hand-back audit, oldest first. */
+    const budgetsOf = (worker: Worker) =>
+      inTx(worker.principalId, async (client) => {
+        const caller = await client.query<{ token_budget: string | null }>(
+          'select token_budget from tasks where workspace_id = $1 and id = $2',
+          [workspaceId, worker.callerTaskId],
+        );
+        const children = await client.query<{
+          id: string;
+          token_budget: string | null;
+          budget_lent_by: string | null;
+          budget_lent: string;
+          budget_returned: string | null;
+        }>(
+          `select id, token_budget, budget_lent_by, budget_lent, budget_returned from tasks
+            where workspace_id = $1 and on_behalf_of = $2 and id <> $3
+            order by created_at, id`,
+          [workspaceId, worker.principalId, worker.callerTaskId],
+        );
+        const audit = await client.query<{ action: string; payload: Record<string, unknown> }>(
+          `select action, payload from audit_records
+            where workspace_id = $1 and resource_type = 'task' and resource_id = $2
+              and action in ('task.budget_handed_down', 'task.budget_handed_back')
+            order by created_at, id`,
+          [workspaceId, worker.callerTaskId],
+        );
+        const numberOrNull = (value: string | null) => (value === null ? null : Number(value));
+        return {
+          caller: numberOrNull(caller.rows[0]?.token_budget ?? null),
+          children: children.rows.map((row) => ({
+            id: row.id,
+            tokenBudget: numberOrNull(row.token_budget),
+            lentBy: row.budget_lent_by,
+            lent: Number(row.budget_lent),
+            returned: numberOrNull(row.budget_returned),
+          })),
+          audit: audit.rows.map((row) => ({ action: row.action, ...row.payload })),
+        };
+      });
+
+    it('the child takes at most half of what its caller has not spent, the workspace default still caps it, a caller with no budget gives nothing, and one with nothing to give starts no child', async () => {
+      // 180000 unspent: the child gets half, and the caller's budget drops by as much, audited on
+      // the caller.
+      const half = await seedWorker({ tokenBudget: 200_000, tokensCounted: 20_000 });
+      await invokeFrom(half);
+      const halfBudgets = await budgetsOf(half);
+      expect(halfBudgets).toMatchObject({
+        caller: 110_000,
+        children: [
+          { tokenBudget: 90_000, lentBy: half.callerTaskId, lent: 90_000, returned: null },
+        ],
+      });
+      expect(halfBudgets.audit).toEqual([
+        {
+          action: 'task.budget_handed_down',
+          childTaskId: halfBudgets.children[0]?.id,
+          tokens: 90_000,
+          tokenBudget: 110_000,
+        },
+      ]);
+
+      // Half of 1000000 is more than the workspace default (200000): the child gets the default.
+      const capped = await seedWorker({ tokenBudget: 1_000_000 });
+      await invokeFrom(capped);
+      expect(await budgetsOf(capped)).toMatchObject({
+        caller: 800_000,
+        children: [{ tokenBudget: 200_000, lent: 200_000 }],
+      });
+
+      // A caller with no budget of its own has none to lend: its child takes the default, as a
+      // Task the entry agent starts does, and the caller stays unlimited.
+      const unlimited = await seedWorker({ tokenBudget: null });
+      await invokeFrom(unlimited);
+      expect(await budgetsOf(unlimited)).toEqual({
+        caller: null,
+        children: [
+          {
+            id: expect.any(String),
+            tokenBudget: 200_000,
+            lentBy: null,
+            lent: 0,
+            returned: null,
+          },
+        ],
+        audit: [],
+      });
+
+      // One unspent token, which the caller keeps: no child Task, and the refusal says why.
+      const spent = await seedWorker({ tokenBudget: 100_000, tokensCounted: 99_999 });
+      const supervisor = new FakeTaskSupervisorClient();
+      const err = await invokeFrom(spent, supervisor).catch((caught: unknown) => caught);
+      expect(err).toBeInstanceOf(QuotaExceededError);
+      expect((err as InstanceType<typeof QuotaExceededError>).code).toBe('task_budget_exhausted');
+      expect(await budgetsOf(spent)).toEqual({ caller: 100_000, children: [], audit: [] });
+      expect(supervisor.spawnCalls).toHaveLength(0);
+    });
+
+    it('a child that ends — completed, failed or cancelled — gives back what it did not spend of what it was lent; an ended caller takes nothing back, and a child that spent it all has nothing to give', async () => {
+      const runtimeDeps = deps(new FakeTaskSupervisorClient());
+      const { configureTaskRuntime, resetTaskRuntimeForTests } = await import('./runtime.js');
+      configureTaskRuntime(runtimeDeps);
+      try {
+        // Completed: lent 100000, spent 30000 — 70000 comes back.
+        const completed = await seedWorker({ tokenBudget: 200_000 });
+        const child = await invokeFrom(completed);
+        const childRun = await inTx(completed.principalId, (client) =>
+          readWorkerRunRow(client, workspaceId, child.workerRunId),
+        );
+        await inTx(completed.principalId, (client) =>
+          recordWorkerRunUsage(client, workspaceId, childRun?.sessionId as string, {
+            usedTokens: 30_000,
+            countedTokens: 30_000,
+          }),
+        );
+        await inTx(completed.principalId, (client) =>
+          completeTaskWithResult(
+            client,
+            workspaceId,
+            completed.principalId,
+            child.taskId,
+            child.workerRunId,
+            { summary: 'done' },
+          ),
+        );
+        const completedBudgets = await budgetsOf(completed);
+        expect(completedBudgets).toMatchObject({
+          caller: 170_000,
+          children: [{ tokenBudget: 100_000, lent: 100_000, returned: 70_000 }],
+        });
+        expect(completedBudgets.audit).toEqual([
+          {
+            action: 'task.budget_handed_down',
+            childTaskId: child.taskId,
+            tokens: 100_000,
+            tokenBudget: 100_000,
+          },
+          {
+            action: 'task.budget_handed_back',
+            childTaskId: child.taskId,
+            tokens: 70_000,
+            tokenBudget: 170_000,
+          },
+        ]);
+
+        // Failed with nothing spent: all of it comes back.
+        const failed = await seedWorker({ tokenBudget: 200_000 });
+        const failedChild = await invokeFrom(failed);
+        await inTx(failed.principalId, (client) =>
+          failTaskRow(client, workspaceId, failed.principalId, failedChild.taskId, 'worker_failed'),
+        );
+        expect(await budgetsOf(failed)).toMatchObject({
+          caller: 200_000,
+          children: [{ returned: 100_000 }],
+        });
+
+        // Cancelled: the same.
+        const cancelled = await seedWorker({ tokenBudget: 200_000 });
+        const cancelledChild = await invokeFrom(cancelled);
+        await inTx(cancelled.principalId, (client) =>
+          cancelTaskRow(client, workspaceId, cancelled.principalId, cancelledChild.taskId),
+        );
+        expect(await budgetsOf(cancelled)).toMatchObject({
+          caller: 200_000,
+          children: [{ returned: 100_000 }],
+        });
+
+        // The caller ended first: what it lent stays where it is, and the child records that it
+        // gave back nothing.
+        const orphaned = await seedWorker({ tokenBudget: 200_000 });
+        const orphanedChild = await invokeFrom(orphaned);
+        await inTx(orphaned.principalId, (client) =>
+          failTaskRow(
+            client,
+            workspaceId,
+            orphaned.principalId,
+            orphaned.callerTaskId,
+            'worker_failed',
+          ),
+        );
+        await inTx(orphaned.principalId, (client) =>
+          failTaskRow(
+            client,
+            workspaceId,
+            orphaned.principalId,
+            orphanedChild.taskId,
+            'worker_failed',
+          ),
+        );
+        const orphanedBudgets = await budgetsOf(orphaned);
+        expect(orphanedBudgets).toMatchObject({ caller: 100_000, children: [{ returned: 0 }] });
+        expect(orphanedBudgets.audit.map((entry) => entry.action)).toEqual([
+          'task.budget_handed_down',
+        ]);
+
+        // The child spent all it held: the budget stop ends it, and nothing comes back.
+        const exhausted = await seedWorker({ tokenBudget: 200_000 });
+        const exhaustedChild = await invokeFrom(exhausted);
+        const exhaustedRun = await inTx(exhausted.principalId, (client) =>
+          readWorkerRunRow(client, workspaceId, exhaustedChild.workerRunId),
+        );
+        await inTx(exhausted.principalId, (client) =>
+          recordWorkerRunUsage(client, workspaceId, exhaustedRun?.sessionId as string, {
+            usedTokens: 100_000,
+            countedTokens: 100_000,
+          }),
+        );
+        expect(await budgetsOf(exhausted)).toMatchObject({
+          caller: 100_000,
+          children: [{ returned: 0 }],
+        });
+        expect(
+          await inTx(exhausted.principalId, (client) =>
+            readTaskRow(client, workspaceId, exhaustedChild.taskId),
+          ),
+        ).toMatchObject({ status: 'failed', failureReason: 'budget_exhausted' });
+      } finally {
+        resetTaskRuntimeForTests();
+      }
+    });
+
+    it('what a Task was lent never changes, and it gives back once, after it ended (task 0019)', async () => {
+      const worker = await seedWorker({ tokenBudget: 200_000 });
+      const child = await invokeFrom(worker);
+      const attempt = (sql: string) =>
+        withWorkspace(pool, { workspaceId, principalId: worker.principalId }, (client) =>
+          client.query(sql, [workspaceId, child.taskId]),
+        ).catch((caught: unknown) => caught);
+      expect(
+        await attempt('update tasks set budget_lent = 1 where workspace_id = $1 and id = $2'),
+      ).toMatchObject({ message: expect.stringMatching(/lent/) });
+      expect(
+        await attempt('update tasks set budget_returned = 0 where workspace_id = $1 and id = $2'),
+      ).toMatchObject({ message: expect.stringMatching(/ended/) });
+      await inTx(worker.principalId, (client) =>
+        failTaskRow(client, workspaceId, worker.principalId, child.taskId, 'worker_failed'),
+      );
+      expect(
+        await attempt('update tasks set budget_returned = 0 where workspace_id = $1 and id = $2'),
+      ).toMatchObject({ message: expect.stringMatching(/once/) });
+      expect((await budgetsOf(worker)).children).toMatchObject([{ returned: 100_000 }]);
+    });
   });
 
   // P2-6 fix (review job 652a4abc: "quota checks in separate txns, no lock → concurrent invokes
