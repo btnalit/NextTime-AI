@@ -119,7 +119,10 @@ export ACCEPT_TRIGGERS="${ACCEPT_TRIGGERS:-1}"
 # S11 C-005 AT3: likewise the image scenario, while the platform has attachments and images on, or
 # with this set — it then turns them on and puts them back once its last upload is answered
 # (scripts/lib/accept-s2-images.sh). A fresh platform has them off; this host is disposable. A
-# target release without that scenario ignores it.
+# target release without that scenario ignores it. C-005 AT4e: the document scenario takes the
+# same flag for attachments and documents, after a read-only check of the attachment-parser
+# container (scripts/lib/accept-s2-documents.sh) — what the parser design's upgrade rehearsal asks
+# of a staging run (docs/attachment-parser-design-2026-12-11.md §11).
 export ACCEPT_ATTACHMENTS="${ACCEPT_ATTACHMENTS:-1}"
 [ -n "$FROM" ] && [ -n "$TO" ] && [ -n "$WORK" ] || die "--from, --to and --work are required"
 [ "$(id -u)" -eq 0 ] || die "run as root (the host-init scripts chown the data root to the container uid)"

@@ -937,6 +937,45 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
     expect(upload.csrf).toBe('nexttime');
   });
 
+  it('upload: pdf:<page>|<page> is a PDF with one page per part, each holding its text in Helvetica, every object where the xref says (C-005 AT4e)', async () => {
+    const before = uploads.length;
+    const { code, kv } = await runDriver(
+      [
+        'upload',
+        'tok',
+        'chat-1',
+        'accept doc.pdf',
+        'pdf:first page n-1a2b|second (page) \\ n-3c4d',
+      ],
+      env(),
+    );
+    expect(code).toBe(0);
+    expect(kv.get('HTTP_STATUS')).toBe('200');
+    const [upload] = uploads.slice(before) as [RecordedUpload];
+    expect(upload.query).toEqual({ chatId: 'chat-1', filename: 'accept doc.pdf' });
+    expect(kv.get('SIZE_BYTES')).toBe(String(upload.bytes.length));
+    const text = upload.bytes.toString('latin1');
+    expect(text.startsWith('%PDF-1.7\n')).toBe(true);
+    expect(text.endsWith('%%EOF\n')).toBe(true);
+    // startxref points at the xref table, and each in-use entry at its own "N 0 obj".
+    const startxref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)?.[1]);
+    expect(text.slice(startxref).startsWith('xref\n0 ')).toBe(true);
+    const entries = [...text.slice(startxref).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) =>
+      Number(m[1]),
+    );
+    expect(entries.length).toBeGreaterThan(0);
+    for (const [index, offset] of entries.entries()) {
+      expect(text.slice(offset).startsWith(`${index + 1} 0 obj\n`)).toBe(true);
+    }
+    expect(text).toMatch(/\/Type \/Pages \/Kids \[\d+ 0 R \d+ 0 R\] \/Count 2 >>/);
+    // Each page's text is one Tj, in order, with ( ) and \ escaped.
+    expect([...text.matchAll(/\((.*)\) Tj/g)].map((m) => m[1])).toEqual([
+      'first page n-1a2b',
+      'second \\(page\\) \\\\ n-3c4d',
+    ]);
+    expect(text).toContain('/BaseFont /Helvetica /Encoding /WinAnsiEncoding');
+  });
+
   it('upload: what it cannot make, or no Chat, is refused before any request', async () => {
     const before = uploads.length;
     for (const [chatId, content] of [
@@ -946,6 +985,12 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
       ['chat-1', 'jpeg:1x1:000000'],
       ['chat-1', ''],
       ['', 'png:1x1:000000'],
+      ['chat-1', 'pdf:'],
+      ['chat-1', 'pdf:a||b'],
+      ['chat-1', 'pdf:ünicode'],
+      ['chat-1', 'pdf:tab\there'],
+      ['chat-1', `pdf:${'x'.repeat(201)}`],
+      ['chat-1', `pdf:${Array.from({ length: 11 }, () => 'p').join('|')}`],
     ] as const) {
       const { code, kv } = await runDriver(['upload', 'tok', chatId, 'x.png', content], env());
       expect(code).toBe(1);

@@ -185,6 +185,7 @@ docker compose up -d         # 见 §4.1，若数据库不是全新的可跳过�
 | `caddy` | `curl -sk -o /dev/null -w '%{http_code}\n' "https://${KERNEL_BIND_ADDR}:8443/"` | `200` |
 | `llm-proxy` | 无 compose healthcheck；有 `/healthz`（`proxy.ts`），未发布到主机——从同网络的另一个容器打：`docker compose exec -T kernel node -e "fetch('http://llm-proxy:8082/healthz').then(r=>r.text()).then(console.log)"` | `{"status":"ok"}` |
 | `egress-proxy` | 无 compose healthcheck；有 `/healthz`（`admin.ts`），但只绑定 `127.0.0.1`（design §7.9 任务原文），从容器自己内部打：`docker compose exec -T egress-proxy node -e "fetch('http://127.0.0.1:3129/healthz').then(r=>r.text()).then(console.log)"`；功能性验证（代理真的放行/拒绝）见 `docs/runbooks/host-worker-runtime.md` §6 | `{"status":"ok"}`（`ADMIN_PORT` 默认 `3129`，`.env`/compose 有覆盖时以实际值为准） |
+| `attachment-parser` | 无 compose healthcheck，也**不要 `docker exec` 进去**（§17）：内核每 30 秒探测它的 `/healthz`，看控制台「运行状态」的「服务健康」里 `attachment-parser` 一项；从主机 `docker compose ps attachment-parser`，再隔几分钟读两次 `docker inspect -f '{{.RestartCount}}' $(docker compose ps -q attachment-parser)` | `ok`；`running`；两次读数相同 |
 | `backup` | `cat "${NEXTTIME_DATA}/backups/last-success"` | 有内容且时间戳是最近一次 `BACKUP_TIME` 之后 |
 
 一次性看全部服务的粗粒度状态：
@@ -1195,3 +1196,69 @@ compose 把同一个值也交给内核，内核只认链接指向这个仓库（
 
 **回滚**：`docker compose stop update-feed`（或回退到上一版，compose 里不再有它，`docker compose up -d --remove-orphans`）；
 目录与文件留着无害。无 schema 变化。
+
+## 17. 附件解析服务（C-005 AT4，`attachment-parser`）
+
+把对话里的 `.docx`、`.xlsx`、PDF 读成文字的服务（设计 `docs/attachment-parser-design-2026-12-11.md`）。它没有网络
+（`network_mode: none`）、没有凭据、根文件系统只读，内核经一个 Unix socket 找它；每个文件起一个子进程，答完把容器里除父进程以外的
+一切杀掉。只有平台设置里「对话附件」与「允许对话里的文档、表格和 PDF 文件」两项都开着时，这三类文件才收（默认都关）。
+
+**不要 `docker exec` 进这个容器。** 进去的那个进程活不过下一个请求的清理，父进程发现容器里多了别的东西就打一行
+`{"service":"attachment-parser","event":"container_tainted"}` 退出、由 Docker 重启（设计 6.4）。排查只用日志、`docker inspect`、`docker stats`。
+
+### 17.1 平时看哪里
+
+- 控制台「运行状态」：「服务健康」里 `attachment-parser` 一项是内核最近一次探测（`ok` / `down`；内核刚起、还没探测时是 `unknown`）；
+  「附件处理」一栏是还在等着读的附件个数与最早那个的上传时间（所有工作区合计，不含任何文件的信息）。
+- 主机上（只读）：
+  ```bash
+  docker compose ps attachment-parser                     # running
+  id=$(docker compose ps -q attachment-parser)
+  docker inspect -f '{{.HostConfig.NetworkMode}} {{.HostConfig.Runtime}} {{.RestartCount}}' "$id"   # none、守护进程的默认运行时、重启次数
+  docker stats --no-stream --format '{{.PIDs}}' "$id"     # 线程数，限值 64（pids_limit）
+  docker compose logs --tail 50 attachment-parser         # 只有 listening / container_tainted 这类事件名，没有文件内容
+  ```
+- 重启次数隔几分钟读两次不变是正常的。一直在涨说明有东西反复让它退出：日志里是 `container_tainted` 时，是有进程进了容器
+  （有人 exec、或某类文件让子进程逃过了清理）；没有这一行、容器却一再重启时，多半是内存（`mem_limit 1g`）被打满。
+
+### 17.2 它够不着时（`down`，或容器不在跑）
+
+用户这边会看到什么：文档、表格和 PDF **照常收下**，留在「读取中」等它恢复；内核每分钟扫一次，恢复后自己接着读。上传后半小时还没读到的
+记为没读成（`parse_failed`，原因 `unavailable`），用户可以重传。已经读好的附件照常能读、能移除——它们的文字早已在数据库里，读它们不经过解析服务。
+图片和纯文本不经过它，不受影响。
+
+处置：
+
+1. `docker compose ps attachment-parser` 与 `docker compose logs --tail 50 attachment-parser`。没在跑就 `docker compose up -d attachment-parser`；
+   内核不 `depends_on` 它，它起不来不影响内核。
+2. 在跑、控制台却是 `down`：看日志最后有没有 `listening`。socket 在一个 tmpfs 命名卷上（`attachment-parser-socket`），
+   `docker compose up -d --force-recreate attachment-parser` 会重建它；内核下一次探测（至多 30 秒）就会恢复 `ok`。
+3. 一再重启、「附件处理」的个数不降：多半是某一类文件反复把它弄倒。先按 17.3 关掉文档开关止血（已收下还没读的不再交给它），
+   再把现象（重启次数、日志里的事件名、`docker stats` 的内存与线程数）报给维护者。一个文件最多交出 2 次，第三次直接记为没读成（`damaged`），
+   所以同一个文件不会无限地弄倒它。
+
+### 17.3 解析库出安全公告时
+
+涉及的是它用的库（`pdfjs-dist`、`yauzl`、`saxes`，版本钉死，进 `pnpm audit`）或它的基础镜像。处置不用上主机改任何东西：
+
+1. 平台管理员在控制台「平台设置」→「对话附件」取消勾选「允许对话里的文档、表格和 PDF 文件」并保存。
+   新的上传立刻被拒（415，原因 `turned_off`）；已收下还没读的不再交给解析服务（上传半小时后以 `unavailable` 失败，可以重传）；
+   已经就绪的附件照常可读（它们的文本早已在库里，读它们不经过解析服务）。
+2. 升级库、发版，按 `docs/runbooks/release.md` §3 应用到主机。
+3. 再勾选打开。
+
+关着期间解析服务照常在跑、没有文件可读，不需要停它。
+
+### 17.4 回滚
+
+先关开关（17.3 第 1 步），再回退代码。旧版本的 compose 不认识这个服务：回退**之前**，在新版本的检出里
+`docker compose rm -sf attachment-parser` 把它去掉（否则它作为孤儿容器留着，没有网络、没有数据，无害）。命名卷
+`attachment-parser-socket` 也会留下，同样无害，要删就 `docker volume rm`（卷名带 compose 项目名前缀，用 `docker volume ls` 查）。
+它的迁移（`attachment_units` 表）留着无害。
+
+### 17.5 验证
+
+`scripts/accept_s2.sh` 的 fake 路径每次都只读地核对这个容器（`doc-parser`：在跑、没有网络、默认运行时、限值、只读根），
+平台开着文档、或设了 `ACCEPT_ATTACHMENTS=1` 时再传一个两页的 PDF，核对解析、按页读、随消息交出、关开关后拒收而已读的照常可读
+（`doc-*`，见 `docs/runbooks/host-accept-s2.md`）。staging 预演设了 `ACCEPT_ATTACHMENTS=1`，从主机当前版本升到新版本后跑一遍，
+就是设计第 11 节要的升级演练（新服务起来、内核的探测通过、解析一个文件成功、读一次线程数）。

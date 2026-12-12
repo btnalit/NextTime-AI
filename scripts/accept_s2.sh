@@ -52,6 +52,13 @@
 # scripts/staging-rehearsal.sh sets it; on the production host only once the maintainer has agreed
 # on the spot (docs/runbooks/host-accept-s2.md).
 #
+# The document scenario (S11 C-005 AT4e, scripts/lib/accept-s2-documents.sh) runs right after it on
+# the fake path: first, always and read-only, the attachment-parser container as compose made it
+# (running, no network, its limits; never `docker exec`); then, while the platform has attachments
+# and documents on — or with ACCEPT_ATTACHMENTS=1, turning them on the same way and back once its
+# Turn is answered — a two-page PDF read by the parser, its pages read back, sent in a message, and
+# with documents off again refused while the ready one still reads; otherwise one NOTE line.
+#
 # --keep skips removing the accept-s2 fixture containers (leaves the fixtures/gates/workspace up
 # for inspection). --keep does not skip the fake-provider restore below — the EXIT trap always
 # runs.
@@ -182,6 +189,11 @@ fi
 # real_image_step with --real; only while the platform has attachments and images on, or with
 # ACCEPT_ATTACHMENTS=1) and its cleanup (image_cleanup) — see that file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-images.sh"
+# S11 C-005 AT4e: the attachment parser as deployed reads a PDF sent in a chat message
+# (doc_scenario_step, right after the image scenario on the fake path; past its read-only container
+# check only while the platform has attachments and documents on, or with ACCEPT_ATTACHMENTS=1) and
+# its cleanup (doc_cleanup) — see that file's own header comment.
+. "$(dirname "$0")/lib/accept-s2-documents.sh"
 # --real only: a goal proposed from chat (#829), evaluation trials (#822) and one draft evaluation
 # (#833) under the real model — see that file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-real-goal-eval.sh"
@@ -1508,8 +1520,9 @@ cleanup_step() {
   # three, the scheduled task scenario's Trigger if its time never came, and the platform's switch
   # for scheduled tasks if that scenario turned it on — the administrator's call (trigger_cleanup);
   # and alice's model and the platform's attachment switches as they were, if the image scenario
-  # stopped before putting them back (image_cleanup).
+  # stopped before putting them back (image_cleanup), and the document scenario's (doc_cleanup).
   image_cleanup
+  doc_cleanup
   trigger_cleanup
   admin_agent_pack_cleanup
   admin_agent_tickets_cleanup
@@ -2165,6 +2178,7 @@ if [ "$REAL" -eq 1 ]; then
   real_summary_step
 else
   image_scenario_step
+  doc_scenario_step
   step2_docker_restart
   step3_observe_no_worker
   step4_step5_ssh_always_allow

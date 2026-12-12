@@ -451,10 +451,75 @@ function pngChunk(type, data) {
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MAX_PNG_SIDE = 4096;
 
-/** `png:<width>x<height>:<rrggbb>` → that PNG (8-bit RGB, no interlace); throws on anything else. */
+const MAX_PDF_PAGES = 10;
+const MAX_PDF_PAGE_TEXT = 200;
+
+/** One line of printable ASCII per page, in Helvetica (WinAnsi), objects listed in an xref table —
+ *  the smallest PDF the attachment parser reads as text (its test writer,
+ *  packages/attachment-parser/src/testing/pdf.ts, minus the CJK font and encryption). */
+function pdfBytes(pages) {
+  const objects = [];
+  const add = (dict, stream) => objects.push({ dict, stream }) && objects.length;
+  const catalog = add('');
+  const tree = add('');
+  const font = add(
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+  );
+  const kids = pages.map((line) => {
+    const escaped = line.replace(/[\\()]/g, (c) => `\\${c}`);
+    const content = add('', Buffer.from(`BT\n/F1 12 Tf\n72 720 Td\n(${escaped}) Tj\nET`, 'latin1'));
+    return add(
+      `<< /Type /Page /Parent ${tree} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${content} 0 R >>`,
+    );
+  });
+  objects[catalog - 1] = { dict: `<< /Type /Catalog /Pages ${tree} 0 R >>` };
+  objects[tree - 1] = {
+    dict: `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`,
+  };
+  const parts = [Buffer.from('%PDF-1.7\n', 'latin1')];
+  let length = parts[0].length;
+  const offsets = objects.map((object, index) => {
+    const at = length;
+    const part =
+      object.stream === undefined
+        ? Buffer.from(`${index + 1} 0 obj\n${object.dict}\nendobj\n`, 'latin1')
+        : Buffer.concat([
+            Buffer.from(`${index + 1} 0 obj\n<< /Length ${object.stream.length} >>\nstream\n`),
+            object.stream,
+            Buffer.from('\nendstream\nendobj\n', 'latin1'),
+          ]);
+    parts.push(part);
+    length += part.length;
+    return at;
+  });
+  let tail = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) tail += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  tail += `trailer\n<< /Size ${objects.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${length}\n%%EOF\n`;
+  parts.push(Buffer.from(tail, 'latin1'));
+  return Buffer.concat(parts);
+}
+
+/** `png:<width>x<height>:<rrggbb>` → that PNG (8-bit RGB, no interlace); `pdf:<page>|<page>…` →
+ *  a PDF of those pages, one line of printable ASCII (no `|`) each; throws on anything else. */
 function uploadBytes(content) {
+  if ((content ?? '').startsWith('pdf:')) {
+    const pages = content.slice('pdf:'.length).split('|');
+    if (
+      pages.length > MAX_PDF_PAGES ||
+      pages.some((page) => !/^[\x20-\x7e]+$/.test(page) || page.length > MAX_PDF_PAGE_TEXT)
+    ) {
+      throw new Error(
+        `upload: pdf: takes 1 to ${MAX_PDF_PAGES} pages split by |, each 1 to ${MAX_PDF_PAGE_TEXT} printable ASCII characters`,
+      );
+    }
+    return pdfBytes(pages);
+  }
   const png = /^png:(\d{1,4})x(\d{1,4}):([0-9a-f]{6})$/i.exec(content ?? '');
-  if (!png) throw new Error('upload: <content> must be png:<width>x<height>:<rrggbb>');
+  if (!png) {
+    throw new Error(
+      'upload: <content> must be png:<width>x<height>:<rrggbb> or pdf:<page>|<page>…',
+    );
+  }
   const width = Number(png[1]);
   const height = Number(png[2]);
   if (width < 1 || height < 1 || width > MAX_PNG_SIDE || height > MAX_PNG_SIDE) {
