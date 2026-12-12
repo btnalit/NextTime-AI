@@ -14,10 +14,12 @@ import type { CapabilityHandler } from './capability-handler.js';
  * (`packages/worker-supervisor/src/host-paths.ts`'s `hostModelsJsonPath` names the same
  * `${NEXTTIME_DATA}/models/models.json` path for the containers it spawns).
  *
- * Deliberately re-declares only the `providers.<name>.models[].{id, input}` shape locally rather
- * than importing `@nexttime/llm-proxy`'s own `PiModelsJson` type — the kernel does not depend on
- * that package, and this handler only needs a model's id and whether it takes images (pi's `input`,
- * legacy 1012). `apiKey`/`baseUrl`/`api`/`cost`
+ * Deliberately re-declares only the `providers.<name>.models[].{id, input, cost}` shape locally
+ * rather than importing `@nexttime/llm-proxy`'s own `PiModelsJson` type — the kernel does not
+ * depend on that package, and this handler only needs a model's id, whether it takes images (pi's
+ * `input`, legacy 1012) and whether it has a rate (pi's `cost`, legacy 967 stage 5: a model
+ * without one is outside the daily cost cap). The rate itself is read only to that yes or no and
+ * never reaches the wire. `apiKey`/`baseUrl`/`api`
  * never reach this schema, let alone the wire: `models.json`'s own `apiKey` field is always the
  * literal template string `$CAPABILITY_HANDLE`, never a real provider key
  * (`gen-models-json.ts`'s own doc comment), but this handler does not even parse that field, so
@@ -30,6 +32,17 @@ function resolveModelsJsonFile(env: NodeJS.ProcessEnv): string {
   const configured = env.MODELS_JSON_FILE;
   return configured && configured.length > 0 ? configured : DEFAULT_MODELS_JSON_FILE;
 }
+
+/** The four per-million-token rates pi's `ModelCost` requires (llm-proxy `config.ts`
+ *  `ModelCostSchema`; `tiers` and anything else pass through unread). */
+const ModelRateSchema = z
+  .object({
+    input: z.number(),
+    output: z.number(),
+    cacheRead: z.number(),
+    cacheWrite: z.number(),
+  })
+  .passthrough();
 
 /** `providers` defaults to empty: `scripts/host-env-init.sh` seeds the file as `{}` before any
  *  provider is configured, and that is an empty catalog ("no model yet"), not a broken file
@@ -47,6 +60,11 @@ const ModelsJsonSchema = z.object({
                 // pi's input kinds (`["text", "image"]` for a model an administrator marked as
                 // taking images). Anything else reads as text-only rather than failing the catalog.
                 input: z.array(z.string()).optional().catch(undefined),
+                // pi's `ModelCost`, copied from the provider's model by llm-proxy, which prices
+                // each call with it (`computeCostUsd`). Four rates or none: anything else reads
+                // as no rate rather than failing the catalog — llm-proxy's own schema would not
+                // have written it, and a call it cannot price is recorded with no cost.
+                cost: ModelRateSchema.optional().catch(undefined),
               })
               .passthrough(),
           ),
@@ -77,6 +95,10 @@ export interface ModelCatalogEntry {
   /** Whether the model takes images (legacy 1012): its `models.json` entry lists `image` in pi's
    *  `input`. A model that does not, or a file that says nothing, is text-only. */
   readonly vision: boolean;
+  /** Whether the model has a rate (legacy 967 stage 5): its `models.json` entry carries pi's
+   *  `cost`. Without one its calls are recorded with no cost and the daily cost cap does not count
+   *  them. A rate of zero is a rate: those calls are recorded at $0. */
+  readonly priced: boolean;
   /** The provider's health as llm-proxy last wrote it (`readProviderHealth`); absent = unknown. */
   readonly health?: ProviderHealthWire;
 }
@@ -149,6 +171,7 @@ function catalogEntry(provider: string, model: ModelsJsonModel): ModelCatalogEnt
     provider,
     model: model.id,
     vision: model.input?.includes('image') === true,
+    priced: model.cost !== undefined,
   };
 }
 
@@ -186,7 +209,7 @@ async function readModelsJson(env: NodeJS.ProcessEnv): Promise<z.infer<typeof Mo
 
 /**
  * Reads `models.json` and the provider health beside it, projecting every provider's model list
- * to `{id, provider, model, vision, health?}` — `id` is `<provider>/<model>`, the same `provider/id` shape
+ * to `{id, provider, model, vision, priced, health?}` — `id` is `<provider>/<model>`, the same `provider/id` shape
  * a WorkerDefinition's own `model` field and `AgentProfile.model` use. A model without `health`
  * is unknown: the file is missing or invalid (`healthFile`), or it does not name the provider.
  */

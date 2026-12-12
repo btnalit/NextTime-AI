@@ -66,6 +66,7 @@ describe('readModelCatalog — provider health', () => {
         provider: 'deepseek',
         model: 'chat',
         vision: false,
+        priced: false,
         health: { status: 'key_rejected', testedAt: '2026-10-09T00:00:00.000Z' },
       },
       {
@@ -73,9 +74,16 @@ describe('readModelCatalog — provider health', () => {
         provider: 'deepseek',
         model: 'coder',
         vision: false,
+        priced: false,
         health: { status: 'key_rejected', testedAt: '2026-10-09T00:00:00.000Z' },
       },
-      { id: 'anthropic/sonnet', provider: 'anthropic', model: 'sonnet', vision: false },
+      {
+        id: 'anthropic/sonnet',
+        provider: 'anthropic',
+        model: 'sonnet',
+        vision: false,
+        priced: false,
+      },
     ]);
   });
 
@@ -243,6 +251,62 @@ describe('readModelCatalog — which models take images (legacy 1012)', () => {
       ['p/odd', false],
       ['p/numbers', false],
       ['p/sees', true],
+    ]);
+  });
+});
+
+/** A rate as llm-proxy writes it into `models.json` (pi's `ModelCost`, copied from the provider's
+ *  model): four per-million-token rates. Synthetic numbers. */
+const RATE = { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25 };
+
+describe('readModelCatalog — which models have a price (legacy 967 stage 5)', () => {
+  it('a model whose entry carries a rate is priced; one without, or with a rate that is not one, is not', async () => {
+    await writeFile(
+      path.join(dir, 'models.json'),
+      JSON.stringify({
+        providers: {
+          p: {
+            apiKey: '$CAPABILITY_HANDLE',
+            models: [
+              { id: 'rated', cost: RATE },
+              { id: 'tiered', cost: { ...RATE, tiers: [{ inputTokensAbove: 200_000, ...RATE }] } },
+              { id: 'free', cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+              { id: 'plain' },
+              { id: 'null-cost', cost: null },
+              { id: 'half-rate', cost: { input: 1, output: 2 } },
+              { id: 'text-rate', cost: '1 per million' },
+            ],
+          },
+        },
+      }),
+    );
+    for (const catalog of [
+      await readModelCatalog(env),
+      await readModelCatalog(env, { withHealth: false }),
+    ]) {
+      expect(catalog.map((entry) => [entry.id, entry.priced])).toEqual([
+        ['p/rated', true],
+        ['p/tiered', true],
+        // A rate of zero is the administrator saying the model costs nothing: its calls are
+        // recorded at $0, so the daily cost cap does count them.
+        ['p/free', true],
+        ['p/plain', false],
+        ['p/null-cost', false],
+        ['p/half-rate', false],
+        ['p/text-rate', false],
+      ]);
+    }
+  });
+
+  it('the rate itself never leaves the catalog: an entry carries only whether there is one', async () => {
+    await writeFile(
+      path.join(dir, 'models.json'),
+      JSON.stringify({
+        providers: { p: { apiKey: '$CAPABILITY_HANDLE', models: [{ id: 'rated', cost: RATE }] } },
+      }),
+    );
+    expect(await readModelCatalog(env)).toEqual([
+      { id: 'p/rated', provider: 'p', model: 'rated', vision: false, priced: true },
     ]);
   });
 });

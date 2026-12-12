@@ -12,7 +12,7 @@ import type { CapabilityCaller } from '../lib/clients.js';
 import { isForbiddenError } from '../lib/errors.js';
 import { formatUsd } from '../lib/eval-runs.js';
 import { actionKindRaw, formatDateTime, formatRelative } from '../lib/format.js';
-import type { ModelRow, SkillRow } from '../lib/governance.js';
+import { type ModelRow, type SkillRow, unpricedModelIds } from '../lib/governance.js';
 import { type Translate, useT } from '../lib/i18n.js';
 import { breadcrumbFor } from '../lib/nav.js';
 import { QUOTA_KEY_INFO, type QuotaKey } from '../lib/quotas.js';
@@ -412,6 +412,40 @@ function UnlimitedDailyCostNotice({
   );
 }
 
+/** How many unpriced models the notice names before it says 「等」 / "and N more". */
+const UNPRICED_NAMED = 3;
+
+/**
+ * Legacy 967 stage 5 (design `docs/tool-result-and-budget-design-2026-11-27.md` §4.8
+ * 「管不到的要说出来」): the daily cost budget sums each call's cost, and a model without a price
+ * has its calls recorded with none — so it is outside that budget, and only token budgets bound
+ * it. Under the quota table, beside the row it qualifies, for everyone shown that table. Nothing
+ * when every model has a price, or when the catalog does not say (an entry without `priced`).
+ */
+function UnpricedModelsNotice({
+  rows,
+  models,
+}: {
+  readonly rows: readonly QuotaListEntryWire[];
+  readonly models: readonly ModelRow[];
+}) {
+  const t = useT();
+  const unpriced = unpricedModelIds(models);
+  if (unpriced.length === 0 || !rows.some((row) => row.key === DAILY_COST_QUOTA_KEY)) return null;
+  const named = unpriced.slice(0, UNPRICED_NAMED);
+  const more = unpriced.length - named.length;
+  return (
+    <div className="mb-3">
+      <Notice testId="quota-daily-cost-unpriced">
+        {t(
+          `有 ${unpriced.length} 个模型没有价格（${named.join('、')}${more > 0 ? ' 等' : ''}）：调用它们的花费记为空，日成本上限不计它们，用它们时起作用的只有 token 预算。模型的价格由平台管理员配置。`,
+          `${unpriced.length} model(s) have no price (${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}): their calls are recorded with no cost, so the daily cost budget does not count them, and only token budgets bound them. A platform administrator sets model prices.`,
+        )}
+      </Notice>
+    </div>
+  );
+}
+
 function isSuspended(policy: PolicyWire): boolean {
   return policy.autoApprove && policy.autoApproveConsent !== 'current';
 }
@@ -678,6 +712,10 @@ export function ModelsPage({ http }: ModelsPageProps) {
                 rows={quotas.state.data.items}
                 canSet={canSetQuota}
                 onSet={setQuotaEditor}
+              />
+              <UnpricedModelsNotice
+                rows={quotas.state.data.items}
+                models={models.state.status === 'ready' ? models.state.data.items : []}
               />
               <DataTable
                 columns={quotaColumns(t, { canManage: canSetQuota, onEdit: setQuotaEditor, http })}

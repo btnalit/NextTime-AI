@@ -50309,6 +50309,9 @@
               "model": {
                 "type": "string"
               },
+              "priced": {
+                "type": "boolean"
+              },
               "provider": {
                 "type": "string"
               },
@@ -50320,7 +50323,8 @@
               "id",
               "provider",
               "model",
-              "vision"
+              "vision",
+              "priced"
             ],
             "type": "object"
           },
@@ -53760,6 +53764,9 @@
               "model": {
                 "type": "string"
               },
+              "priced": {
+                "type": "boolean"
+              },
               "provider": {
                 "type": "string"
               },
@@ -53771,7 +53778,8 @@
               "id",
               "provider",
               "model",
-              "vision"
+              "vision",
+              "priced"
             ],
             "type": "object"
           },

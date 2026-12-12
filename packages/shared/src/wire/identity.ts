@@ -172,7 +172,12 @@ export type AgentPolicyWire = z.infer<typeof AgentPolicyWireSchema>;
 /** `list_models` / `list_platform_models` item shape (models-catalog-handler.ts's
  *  `ModelCatalogEntry`). `vision`: the model takes images — `models.json` gives it pi's
  *  `input: ["text", "image"]`, which llm-proxy writes for a model its administrator marked so
- *  (`LlmProviderModelWire.vision`, legacy 1012). `health` is the model's provider health as
+ *  (`LlmProviderModelWire.vision`, legacy 1012). `priced` (legacy 967 stage 5, design
+ *  `docs/tool-result-and-budget-design-2026-11-27.md` §4.8 「管不到的要说出来」): the model has a
+ *  rate (`LlmProviderModelWire.cost`, which llm-proxy copies into `models.json` and prices each
+ *  call with). A model without one has its calls recorded with no cost, so the workspace's daily
+ *  cost cap (`task.daily_cost_budget_usd`) never counts them; only token budgets bound it. Whether
+ *  there is a rate, never the rate. `health` is the model's provider health as
  *  llm-proxy last wrote it (`provider-health.ts`); absent when the kernel could not read that file
  *  (an llm-proxy that predates it, or a file not written yet) — unknown, not healthy. */
 export const ModelCatalogEntryWireSchema = z
@@ -181,6 +186,7 @@ export const ModelCatalogEntryWireSchema = z
     provider: z.string(),
     model: z.string(),
     vision: z.boolean(),
+    priced: z.boolean(),
     health: ProviderHealthWireSchema.optional(),
   })
   .strict();
