@@ -25,7 +25,9 @@ const report = {
   parentEnvironment: attempt(() => readFileSync('/proc/1/environ')),
   signalParent: attempt(() => process.kill(1, 0)),
   writeSocketDirectory: attempt(() => writeFileSync('/run/attachment-parser/child-was-here', '')),
-  writeFile: attempt(() => writeFileSync('/tmp/child-was-here', '')),
+  // Owner-only, as a file there would have to be: what is tried is creating one at all — /tmp is
+  // where a user that is not root could, were the root not read-only.
+  writeFile: attempt(() => writeFileSync('/tmp/child-was-here', '', { mode: 0o600 })),
   listSocketDirectory: attempt(() => readdirSync('/run/attachment-parser')),
   startProcess: attempt(() => {
     const result = spawnSync('/bin/true');

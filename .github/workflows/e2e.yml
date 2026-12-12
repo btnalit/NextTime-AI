@@ -361,8 +361,8 @@ jobs:
       - name: Attachment parser container probe
         timeout-minutes: 6
         run: |
-          node packages/attachment-parser/probe/run.mjs \
-            --compose 'sudo docker compose -f docker-compose.yml -f deploy/ci/docker-compose.ci.yml'
+          node packages/attachment-parser/probe/run.mjs --sudo \
+            --compose-file docker-compose.yml --compose-file deploy/ci/docker-compose.ci.yml
 
       # P-A1 (docs/platform-admin-design.md §4): with no platform administrator yet, the kernel
       # pre-creates the user `admin` and writes its random temporary password to

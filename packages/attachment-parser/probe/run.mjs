@@ -5,7 +5,10 @@
 // dist/testing helpers make the inputs):
 //
 //   pnpm --filter @nexttime/attachment-parser... build
-//   node packages/attachment-parser/probe/run.mjs --compose 'docker compose -f docker-compose.yml …'
+//   node packages/attachment-parser/probe/run.mjs [--sudo] --compose-file docker-compose.yml …
+//
+// It runs `docker compose` itself (`sudo docker compose` with `--sudo`) with each `--compose-file`
+// as a `-f`: it is given file names, never a command line to run.
 //
 // It prints one line per check and exits 1 if any failed. The last checks stop and start the
 // service. The inputs are made here, never stored: a 50 MiB PDF of 500 pages, a table near the
@@ -27,7 +30,16 @@ const option = (name, fallback) => {
   const at = process.argv.indexOf(`--${name}`);
   return at > 0 ? process.argv[at + 1] : fallback;
 };
-const [composeFile, ...composeArgs] = option('compose', 'docker compose').split(/\s+/);
+const composeFiles = process.argv.flatMap((arg, at, all) =>
+  arg === '--compose-file' && at + 1 < all.length ? [all[at + 1]] : [],
+);
+const SUDO = process.argv.includes('--sudo');
+const COMPOSE_COMMAND = SUDO ? 'sudo' : 'docker';
+const COMPOSE_PREFIX = [
+  ...(SUDO ? ['docker'] : []),
+  'compose',
+  ...composeFiles.flatMap((file) => ['-f', file]),
+];
 const CLIENT = option('client', 'kernel');
 const SERVICE = 'attachment-parser';
 const SEND = readFileSync(new URL('./send.mjs', import.meta.url), 'utf8');
@@ -47,15 +59,15 @@ const run = (file, args, input) => {
     stderr: result.stderr.toString('utf8'),
   };
 };
-const compose = (...args) => run(composeFile, [...composeArgs, ...args]);
+const compose = (...args) => run(COMPOSE_COMMAND, [...COMPOSE_PREFIX, ...args]);
 const docker = (...args) => run('docker', args);
 
 /** Runs the client in the kernel's container; one parsed JSON line per answer. */
 function send(mode, args = [], input = Buffer.alloc(0)) {
   const result = run(
-    composeFile,
+    COMPOSE_COMMAND,
     [
-      ...composeArgs,
+      ...COMPOSE_PREFIX,
       'exec',
       '-T',
       CLIENT,
