@@ -1,4 +1,8 @@
-import { ATTACHMENT_PARSER_LIMITS, type AttachmentParseUnit } from '@nexttime/shared';
+import {
+  ATTACHMENT_PARSER_LIMITS,
+  type AttachmentParseUnit,
+  isAttachmentSheetName,
+} from '@nexttime/shared';
 import { TextBudget, cellLine, damaged, newlinesAsLf, overLimit } from '../failure.js';
 import { type Relationship, mainPart, readXmlPart, relationshipsOf } from './package.js';
 import type { XmlElement } from './xml.js';
@@ -21,20 +25,6 @@ import type { OfficeZip } from './zip.js';
 /** Excel's limits on a sheet: past them a cell reference is not one Excel wrote. */
 const MAX_ROW = 1_048_576;
 const MAX_COLUMN = 16_384;
-
-/** Whether a worksheet's name holds a character it may not carry into an answer (the name is shown
- *  to the uploader and their agent, and matched exactly): a C0 or C1 control or a Unicode line
- *  separator. A char-code loop, not a regex (biome's `noControlCharactersInRegex`, as in
- *  `shared/wire/llm-admin.ts`). */
-function hasControlCharacter(name: string): boolean {
-  for (let at = 0; at < name.length; at += 1) {
-    const code = name.charCodeAt(at);
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
-      return true;
-    }
-  }
-  return false;
-}
 
 /** `_xHHHH_`: how OOXML writes a character XML cannot carry (a control) in a cell's text; `_x005F_`
  *  is a literal `_`. Excel shows the character. */
@@ -84,13 +74,9 @@ async function readWorkbook(
       if (name === undefined || relationship === undefined) throw damaged();
       // A chart sheet (or an old dialog or macro sheet) is visible but holds no cells.
       if (relationship.kind !== 'worksheet') return;
-      if (
-        name === '' ||
-        name.length > ATTACHMENT_PARSER_LIMITS.sheetNameChars ||
-        hasControlCharacter(name)
-      ) {
-        throw damaged();
-      }
+      // A name the answer may not carry (`isAttachmentSheetName`, the protocol's own rule): empty,
+      // too long, or holding a character that would break a line.
+      if (!isAttachmentSheetName(name)) throw damaged();
       // Excel refuses two sheets whose names differ only in case; which one a name means would be
       // ambiguous.
       const key = name.toLowerCase();

@@ -6,7 +6,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import { gateObservationContent } from '../task/gate-observation.js';
-import { RAW_SECRET_SCRUB_AUDIT_ACTION, scrubRawSecrets } from './scrub-raw-secrets.js';
+import {
+  RAW_SECRET_SCRUB_AUDIT_ACTION,
+  comparedTables,
+  scrubRawSecrets,
+} from './scrub-raw-secrets.js';
 
 /**
  * application/platform/scrub-raw-secrets.integration.test: DB-gated (real Postgres; auto-skip
@@ -549,6 +553,17 @@ describe.runIf(DATABASE_URL !== undefined)(
         ]),
       );
       await pool.end();
+    });
+
+    it("reads the columns it compares from the catalog: a file's text and a worksheet's name among them (C-005 AT4c)", async () => {
+      const compared = new Map(
+        (await admin(comparedTables)).map((table) => [table.name, table.columns]),
+      );
+      expect(compared.get('attachment_segments')).toContain('text');
+      expect(compared.get('attachment_units')).toEqual(['kind', 'name']);
+      expect(compared.get('attachments')).toEqual(
+        expect.arrayContaining(['filename', 'summary', 'error_reason']),
+      );
     });
 
     it('a dry run reports the seeded rows and writes nothing', async () => {

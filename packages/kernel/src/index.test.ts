@@ -725,6 +725,89 @@ describe('createBackgroundServices: what the scheduled loops act through', () =>
   });
 });
 
+// Kernel review of #1774 (at4c-processing-error-log-ids): when one attachment's processing throws,
+// `onAttachmentProcessingError` is told which one — `main()` logs its ids beside the error's kind
+// (`processingErrorLogEntry`); a sweep's own scan failing has no attachment to name.
+describe('createBackgroundServices: an attachment processing error names its attachment', () => {
+  const row = {
+    workspace_id: '11111111-1111-4111-8111-111111111111',
+    id: '22222222-2222-4222-8222-222222222222',
+    uploaded_by: '33333333-3333-4333-8333-333333333333',
+    category: 'text',
+    created_at: new Date('2026-12-01T00:00:00.000Z'),
+  };
+
+  function poolWith(onQuery: (text: string) => { rows: unknown[] }): Pool {
+    const client = {
+      query: vi.fn(async (text: string) => ({ rowCount: 0, ...onQuery(text.trim()) })),
+      release: vi.fn(),
+    };
+    return { connect: vi.fn(async () => client as unknown as PoolClient) } as unknown as Pool;
+  }
+  const quiet = { approvalReaperIntervalMs: 0, outboxPruneDays: 0, invariantCheckIntervalMs: 0 };
+
+  it('passes the attachment that threw, as its uploader read it', async () => {
+    const boom = new Error('boom');
+    const pool = poolWith((text) => {
+      if (
+        text.startsWith(
+          'select workspace_id, id, uploaded_by, category, created_at from attachments',
+        )
+      )
+        return { rows: [row] };
+      if (text.includes("set_config('app.workspace_id'")) throw boom;
+      return { rows: [] };
+    });
+    const onAttachmentProcessingError = vi.fn();
+    const background = createBackgroundServices({
+      pool,
+      kind: 'fake',
+      ...quiet,
+      attachmentProcessingSweepIntervalMs: 0,
+      onAttachmentProcessingError,
+    });
+    try {
+      await background.start();
+      await vi.waitFor(() => expect(onAttachmentProcessingError).toHaveBeenCalled());
+    } finally {
+      background.stop();
+    }
+    expect(onAttachmentProcessingError).toHaveBeenCalledWith(boom, {
+      workspaceId: row.workspace_id,
+      attachmentId: row.id,
+      uploadedBy: row.uploaded_by,
+    });
+  });
+
+  it('passes no attachment when the sweep’s own scan throws', async () => {
+    const boom = new Error('scan');
+    const pool = poolWith((text) => {
+      if (
+        text.startsWith(
+          'select workspace_id, id, uploaded_by, category, created_at from attachments',
+        )
+      )
+        throw boom;
+      return { rows: [] };
+    });
+    const onAttachmentProcessingError = vi.fn();
+    const background = createBackgroundServices({
+      pool,
+      kind: 'fake',
+      ...quiet,
+      attachmentProcessingSweepIntervalMs: 0,
+      onAttachmentProcessingError,
+    });
+    try {
+      await background.start();
+      await vi.waitFor(() => expect(onAttachmentProcessingError).toHaveBeenCalled());
+    } finally {
+      background.stop();
+    }
+    expect(onAttachmentProcessingError.mock.calls).toEqual([[boom]]);
+  });
+});
+
 // S11 AA2b: an admin agent's `platform_state_invariants` reads the scheduler tick's snapshot
 // through the store `createBackgroundServices` hands the handlers — unwired, it would answer
 // `not_run` for good and nothing else would notice.

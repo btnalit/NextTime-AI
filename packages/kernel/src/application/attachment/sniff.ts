@@ -8,7 +8,10 @@ import { ATTACHMENT_CATEGORY_EXTENSIONS, type AttachmentCategory } from '@nextti
  *
  *   - PDF (`%PDF-`), PNG, JPEG and WebP by their signatures;
  *   - an Office Open XML file (`.docx` / `.xlsx`, a ZIP) by the ZIP signature plus its extension —
- *     which of the two it really is, and whether it carries macros, is AT4's to read;
+ *     which of the two it really is, and whether it carries macros, is the parser's to read (AT4);
+ *   - an OLE compound file named `.docx` / `.xlsx` likewise (AT4c, docs/attachment-parser-design-
+ *     2026-12-11.md 7.1): a password-protected Office file is one, holding the encrypted package.
+ *     The parser tells it from an old binary file renamed (`encrypted`, or `damaged`);
  *   - a text: valid UTF-8 (a byte-order mark allowed) with no NUL and no control character but tab,
  *     line feed, form feed and carriage return, named `.txt`, `.md`, `.log`, `.json`, `.csv` or
  *     with no extension at all. A text named anything else (`.html`, `.svg`, `.js`) is refused: a
@@ -36,6 +39,24 @@ const JPEG = [0xff, 0xd8, 0xff];
 const RIFF = [0x52, 0x49, 0x46, 0x46]; // RIFF....WEBP
 const WEBP = [0x57, 0x45, 0x42, 0x50];
 const ZIP = [0x50, 0x4b, 0x03, 0x04];
+const OLE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+
+/** An Office Open XML file by its extension, or `null` for any other. */
+function officeFileOf(extension: string): JudgedFile | null {
+  if (extension === '.docx') {
+    return {
+      category: 'document',
+      mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    };
+  }
+  if (extension === '.xlsx') {
+    return {
+      category: 'table',
+      mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
+  }
+  return null;
+}
 
 /** The extension of `filename`, lower case with its dot (`.md`), or `''` when it has none. */
 export function extensionOf(filename: string): string {
@@ -70,21 +91,7 @@ export function judgeFile(bytes: Uint8Array, filename: string): JudgedFile | nul
   if (startsWith(bytes, RIFF) && startsWith(bytes, WEBP, 8)) {
     return { category: 'image', mediaType: 'image/webp' };
   }
-  if (startsWith(bytes, ZIP)) {
-    if (extension === '.docx') {
-      return {
-        category: 'document',
-        mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      };
-    }
-    if (extension === '.xlsx') {
-      return {
-        category: 'table',
-        mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      };
-    }
-    return null;
-  }
+  if (startsWith(bytes, ZIP) || startsWith(bytes, OLE)) return officeFileOf(extension);
   if (extension !== '' && !ATTACHMENT_CATEGORY_EXTENSIONS.text.includes(extension)) return null;
   if (!isPlainText(bytes)) return null;
   return { category: 'text', mediaType: TEXT_MEDIA_TYPE };

@@ -1,4 +1,8 @@
-import { type AttachmentErrorWire, SECRET_FIELD_MASK } from '@nexttime/shared';
+import {
+  type AttachmentErrorWire,
+  type AttachmentLocator,
+  SECRET_FIELD_MASK,
+} from '@nexttime/shared';
 import { redactSuspectedSecrets } from '../../governance/redaction/index.js';
 import type { SealCheck } from '../eval-seal/index.js';
 import { lineOfOffset } from './text.js';
@@ -38,6 +42,67 @@ export const CREDENTIAL_PART_OVERLAP_CHARS = 8192;
 export type ScreeningVerdict =
   | { readonly passed: true }
   | { readonly passed: false; readonly error: AttachmentErrorWire };
+
+/** A worksheet whose name is screened with the text (AT4c): its place, its name, and the run of
+ *  global lines its rows are. */
+export interface ScreenedSheet {
+  readonly ordinal: number;
+  readonly name: string;
+  readonly firstLine: number;
+  readonly lineCount: number;
+}
+
+/**
+ * What screening a parsed file takes beside its text (C-005 AT4c, docs/attachment-parser-design-
+ * 2026-12-11.md 7.3, 7.4): where a line is, as a location others may read (a page; a worksheet by
+ * its place, never its name), and a table's worksheets, whose names are content but not in the
+ * text. Where a worksheet's name is, is that worksheet by its place.
+ */
+export interface ScreeningPlaces {
+  readonly locationOfLine: (line: number) => AttachmentLocator;
+  readonly sheets: readonly ScreenedSheet[];
+  readonly locationOfSheetName: (ordinal: number) => AttachmentLocator;
+}
+
+/**
+ * A worksheet's name as the credential rule reads it (design 7.4 item 1): the name as a line, then
+ * its worksheet's opening whole lines — at least {@link CREDENTIAL_PART_OVERLAP_CHARS} characters
+ * of them, or all of them — so a name that is a value's name with the value in A1 is read as one.
+ * The name only takes part in the check: it is never in the text handed out.
+ */
+export function sheetNameScreenedText(
+  sheet: ScreenedSheet,
+  text: string,
+  starts: readonly number[],
+): string {
+  const begin = starts[sheet.firstLine - 1] ?? text.length;
+  const lastLine = sheet.firstLine + sheet.lineCount - 1;
+  let through = sheet.firstLine - 1;
+  while (
+    through < lastLine &&
+    (starts[through] as number) - begin < CREDENTIAL_PART_OVERLAP_CHARS
+  ) {
+    through += 1;
+  }
+  return `${sheet.name}\n${text.slice(begin, starts[through] ?? text.length)}`;
+}
+
+/** The place of the first worksheet whose name the credential rule finds something in, read as
+ *  {@link sheetNameScreenedText}, or `null`. */
+async function firstSheetNameWithCredential(
+  sheets: readonly ScreenedSheet[],
+  text: string,
+  starts: readonly number[],
+  pause: () => Promise<void>,
+): Promise<number | null> {
+  for (const sheet of sheets) {
+    if (redactSuspectedSecrets(sheetNameScreenedText(sheet, text, starts)).count > 0) {
+      return sheet.ordinal;
+    }
+    await pause();
+  }
+  return null;
+}
 
 /** The first character `redacted` changed of `original`, or `null` when it changed none. */
 function firstChange(original: string, redacted: string): number | null {
@@ -100,33 +165,46 @@ export async function firstSuspectedCredential(
 /**
  * The verdict on `text` (its lines `starts`, `text.ts`): a suspected credential first — its line —
  * then evaluation content. `seal` is the workspace's (`loadSealCheck`), `null` when it has no
- * suite.
+ * suite. A parsed file's `places` (AT4c) say where a line is, and give its worksheets' names to
+ * screen: credentials in the text, then in the names; then evaluation content in the text, then in
+ * the names.
  */
 export async function screenAttachmentText(
   text: string,
   starts: readonly number[],
   seal: SealCheck | null,
   pause: () => Promise<void>,
+  places?: ScreeningPlaces,
 ): Promise<ScreeningVerdict> {
   const credentialAt = await firstSuspectedCredential(text, starts, pause);
   if (credentialAt !== null) {
     const line = lineOfOffset(starts, credentialAt);
-    return {
-      passed: false,
-      error: {
-        code: 'credential_suspected',
-        location: { kind: 'lines', from: line, to: line },
-        reason: null,
-      },
-    };
+    return credentialSuspected(
+      places?.locationOfLine(line) ?? { kind: 'lines', from: line, to: line },
+    );
   }
-  if (seal !== null && (await seal.withholdsLongText(text, pause))) {
-    return {
-      passed: false,
-      error: { code: 'evaluation_content_withheld', location: null, reason: null },
-    };
+  const sheets = places?.sheets ?? [];
+  const sheetAt = await firstSheetNameWithCredential(sheets, text, starts, pause);
+  if (sheetAt !== null && places !== undefined) {
+    return credentialSuspected(places.locationOfSheetName(sheetAt));
+  }
+  if (seal !== null) {
+    const withheld =
+      (await seal.withholdsLongText(text, pause)) ||
+      (sheets.length > 0 &&
+        (await seal.withholdsLongText(sheets.map((sheet) => sheet.name).join('\n'), pause)));
+    if (withheld) {
+      return {
+        passed: false,
+        error: { code: 'evaluation_content_withheld', location: null, reason: null },
+      };
+    }
   }
   return { passed: true };
+}
+
+function credentialSuspected(location: AttachmentLocator): ScreeningVerdict {
+  return { passed: false, error: { code: 'credential_suspected', location, reason: null } };
 }
 
 /**

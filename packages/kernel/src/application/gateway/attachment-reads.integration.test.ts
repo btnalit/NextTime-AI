@@ -436,7 +436,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
         expect(wire).toMatchObject({
           status: 'failed',
-          error: { code: 'parse_failed', location: null },
+          error: { code: 'parse_failed', location: null, reason: 'damaged' },
         });
         expect(reasons).toEqual(['its bytes are not UTF-8']);
         expect((await attachmentAudit(id)).map((row) => row.action)).toEqual([
@@ -487,14 +487,29 @@ describe.runIf(DATABASE_URL !== undefined)(
         setAttachmentProcessor(processor);
         try {
           expect(attachmentProcessingReadout()).toEqual(looked);
-          kickAttachmentProcessing({ workspaceId, attachmentId: kicked, uploadedBy: ids.bob });
-          kickAttachmentProcessing({ workspaceId, attachmentId: kicked, uploadedBy: ids.bob });
+          kickAttachmentProcessing({
+            workspaceId,
+            attachmentId: kicked,
+            uploadedBy: ids.bob,
+            category: 'text',
+          });
+          kickAttachmentProcessing({
+            workspaceId,
+            attachmentId: kicked,
+            uploadedBy: ids.bob,
+            category: 'text',
+          });
           await processor.idle();
           expect(await statusOf(kicked)).toBe('ready');
           // Another processor's services stopping leave this one installed.
           unsetAttachmentProcessor(createAttachmentProcessor(pool));
           const second = await uploaded('bob', chatId, 'd\n');
-          kickAttachmentProcessing({ workspaceId, attachmentId: second, uploadedBy: ids.bob });
+          kickAttachmentProcessing({
+            workspaceId,
+            attachmentId: second,
+            uploadedBy: ids.bob,
+            category: 'text',
+          });
           await processor.idle();
           expect(await statusOf(second)).toBe('ready');
         } finally {
@@ -502,7 +517,12 @@ describe.runIf(DATABASE_URL !== undefined)(
         }
         expect(attachmentProcessingReadout()).toBeNull();
         const left = await uploaded('bob', chatId, 'e\n');
-        kickAttachmentProcessing({ workspaceId, attachmentId: left, uploadedBy: ids.bob });
+        kickAttachmentProcessing({
+          workspaceId,
+          attachmentId: left,
+          uploadedBy: ids.bob,
+          category: 'text',
+        });
         await processor.idle();
         expect(await statusOf(left)).toBe('processing');
         await processed('bob', left);

@@ -206,6 +206,7 @@ export function registerAttachmentRoutes(app: FastifyInstance, deps: AttachmentR
               workspaceId: caller.workspaceId,
               attachmentId: outcome.attachment.id,
               uploadedBy: caller.principalId,
+              category: outcome.attachment.category,
             });
           }
           return reply.code(200).send({

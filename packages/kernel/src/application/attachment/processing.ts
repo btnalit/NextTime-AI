@@ -1,17 +1,27 @@
 import {
   ATTACHMENT_IMAGE_MAX_PIXELS,
+  ATTACHMENT_PARSER_CATEGORY_VALUES,
   ATTACHMENT_SOURCE_KIND,
+  type AttachmentCategory,
   type AttachmentErrorWire,
+  type AttachmentFailureReason,
+  type AttachmentParseResult,
+  type AttachmentParserCategory,
   type AttachmentSummaryWire,
   type AttachmentWire,
   type PlatformStatusAttachmentProcessingWire,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
+import type {
+  AttachmentParseAttempt,
+  AttachmentParserPort,
+} from '../../adapters/attachment-parser/index.js';
 import type { PoolLike } from '../../adapters/db/pool.js';
 import { withWorkspace } from '../../adapters/db/pool.js';
 import { writeAudit } from '../../substrate/audit/index.js';
 import { registerPrivateSource } from '../../substrate/epistemic/sources.js';
 import { type SealCheck, loadSealCheck } from '../eval-seal/index.js';
+import { readPlatformSettings } from '../platform/settings.js';
 import { getOrCreateKernelServicePrincipal } from '../task/planning-task.js';
 import { imageSize, imageSummary } from './image.js';
 import { screenAttachmentText, yieldToEventLoop } from './screening.js';
@@ -19,6 +29,7 @@ import { pushAttachment } from './service.js';
 import {
   type AttachmentRow,
   insertSegments,
+  insertUnits,
   readAttachment,
   readContentBytes,
   toAttachmentWire,
@@ -31,11 +42,20 @@ import {
   segmentsOf,
   textSummary,
 } from './text.js';
+import {
+  type AttachmentUnit,
+  parsedSummary,
+  parsedTextOf,
+  screeningPlacesOf,
+  unitBreaks,
+  unitsCover,
+} from './units.js';
 
 /**
- * application/attachment/processing (C-005 AT2; docs/console-backend-followup-design-2026-12-03.md
- * §4.4, §4.14): an uploaded attachment leaves `processing` — screened, then read — once, by the
- * platform, after its upload committed.
+ * application/attachment/processing (C-005 AT2, AT4c;
+ * docs/console-backend-followup-design-2026-12-03.md §4.4, §4.14;
+ * docs/attachment-parser-design-2026-12-11.md §7.2): an uploaded attachment leaves `processing` —
+ * screened, then read — once, by the platform, after its upload committed.
  *
  *   - **Screened first** (I-AT5): the text an agent would read (`text.ts`) is screened for
  *     suspected credentials and evaluation content (`screening.ts`). Either refuses it:
@@ -52,28 +72,51 @@ import {
  *     D1): its size is read from its header (`image.ts`) and it is `ready` — no segments, its
  *     Source registered as a text's is. A header that gives no size, or a picture of more than
  *     `ATTACHMENT_IMAGE_MAX_PIXELS`, fails it. Its content stays: it is what the model is given.
- *   - **Anything else fails it**: bytes that are not UTF-8 after all, a category this platform does
- *     not read yet, an error while reading — `failed` (`parse_failed`), its content released; the
- *     person uploads it again.
+ *   - **A document, a table or a PDF** (AT4c) is read by the attachment parser, a service of its
+ *     own (`adapters/attachment-parser`): handed over — counted first (`parse_attempts`), its stage
+ *     `parsing` — and its answer taken as untrusted (I-P3). `parsed`: its units (a PDF's pages, a
+ *     table's worksheets, a document's body) are joined into one text (`units.ts`) and screened as
+ *     a text is, a worksheet's name with its rows — a suspected credential's location a page, or a
+ *     worksheet by place (`#2`) and a row, never its name (I-P5) — then cut into segments that
+ *     never hold two units, and the units written with them. `encrypted` is refused; `unreadable`
+ *     fails with the parser's reason. Not reached (no parser, documents turned off, no
+ *     connection, a status other than 200): the count is given back and it stays processing,
+ *     until it waited `ATTACHMENT_PARSER_UNREACHED_FAILS_AFTER_MS` since its upload
+ *     (`unavailable`). No answer (the connection lost, or past the read time): the count stays —
+ *     the file may be what brought the parser down — and at `ATTACHMENT_PARSE_MAX_ATTEMPTS` it
+ *     fails `damaged`, as an answer that is too large, not JSON or not the protocol does at once.
+ *   - **Anything else fails it**: bytes that are not UTF-8 after all, an image header that gives no
+ *     size, an error while reading — `failed` (`parse_failed`, with why when there is one:
+ *     `AttachmentErrorWire.reason`), its content released; the person uploads it again.
  *
  * Who: the reads and writes run as its uploader (`withWorkspace`), so the content's RLS (I-AT1)
  * needs no opening for the platform; the audit row of a refusal names the workspace's kernel
  * Principal `__attachment_processing__` (`attachment.reject`, `attachment.fail`: its Chat, file
- * name, uploader, code and location — never a fragment of the text, I-AT6 / §4.3 rule 6). Reaching
- * `ready` writes no audit row: the Source it registers is its record.
+ * name, uploader, code, location and why — never a fragment of the text, I-AT6 / §4.3 rule 6).
+ * Reaching `ready` writes no audit row: the Source it registers is its record.
  *
  * When: no call waits on it. The upload's route asks the installed processor
  * (`kickAttachmentProcessing`); the processor also sweeps every attachment still `processing` when
- * it starts and on an interval (`processPendingAttachments`), so one the kernel stopped in the middle
- * of is processed after a restart. Processing is serial within the process — one attachment at a
- * time, each read in parts that give the event loop back (`screening.ts`) — and an attachment
- * already being processed is not taken again. Reading happens with no transaction open: the first
- * transaction reads the row and its content, the last one settles it under `for update`, after
- * checking it is still `processing` (two processes reading it at once both compute, one settles).
+ * it starts and on an interval (`sweep`), so one the kernel stopped in the middle of — or one the
+ * parser could not be reached for — is processed again. Processing is serial on each of two queues
+ * within the process: what the kernel reads itself, and what it hands to the parser, so a file the
+ * parser takes a minute over never holds up a text. One attachment at a time on each, read in parts
+ * that give the event loop back (`screening.ts`); one queued or in hand is not queued again.
+ * Reading happens with no transaction open: the first transaction reads the row and its content,
+ * the last one settles it under `for update`, after checking it is still `processing` (two
+ * processes reading it at once both compute, one settles).
  */
 
 /** The workspace's kernel Principal a processing refusal's audit row names. */
 export const ATTACHMENT_PROCESSING_PRINCIPAL_DISPLAY_NAME = '__attachment_processing__';
+
+/** How often a file is handed to the parser with no answer before it fails (`damaged`, design 7.2
+ *  item 7): a file that brings the parser down takes the queue twice, not every minute. */
+export const ATTACHMENT_PARSE_MAX_ATTEMPTS = 2;
+
+/** How long a file waits for a parser it cannot reach before it fails (`unavailable`, design 7.2
+ *  item 6), counted from its upload. */
+export const ATTACHMENT_PARSER_UNREACHED_FAILS_AFTER_MS = 30 * 60_000;
 
 /** One attachment to process: where it is and who uploaded it (the identity it is read as). */
 export interface ProcessingCandidate {
@@ -82,20 +125,64 @@ export interface ProcessingCandidate {
   readonly uploadedBy: string;
 }
 
+/** One attachment queued with the processor: its category says which of its two queues. */
+export interface QueuedAttachment extends ProcessingCandidate {
+  readonly category: AttachmentCategory;
+}
+
 type ProcessingOutcome =
   | {
       readonly kind: 'ready';
       readonly segments: readonly AttachmentSegment[];
+      readonly units: readonly AttachmentUnit[];
       readonly summary: AttachmentSummaryWire;
     }
   | { readonly kind: 'rejected'; readonly error: AttachmentErrorWire }
-  | { readonly kind: 'failed'; readonly reason: string };
+  | {
+      readonly kind: 'failed';
+      /** What the kernel says in its log — its own words, never the file's or the parser's. */
+      readonly reason: string;
+      /** What the person is told to do next (`AttachmentErrorWire.reason`). */
+      readonly failureReason: AttachmentFailureReason | null;
+    }
+  /** Not settled: it stays `processing`, for the next sweep (the parser not reached yet, or no
+   *  answer the first time) — or it was no longer processing. */
+  | { readonly kind: 'left' };
+
+const failed = (
+  reason: string,
+  failureReason: AttachmentFailureReason | null = null,
+): ProcessingOutcome => ({ kind: 'failed', reason, failureReason });
+
+const LEFT: ProcessingOutcome = { kind: 'left' };
 
 export interface ProcessAttachmentOptions {
   /** Gives the event loop back between parts (tests may pass a no-op). */
   readonly pause?: () => Promise<void>;
   /** Called with a failure's cause — its class and a message the kernel wrote, never the text. */
   readonly onFailure?: (candidate: ProcessingCandidate, reason: string) => void;
+  /** The parser (AT4c); without one a document, table or PDF is not reached: it stays processing,
+   *  and fails `unavailable` once it waited too long. */
+  readonly parser?: AttachmentParserPort | null;
+  /** Called when the parser's answer is too large, not JSON or not the protocol — with that kind
+   *  alone, never a word of the answer (I-P6): an error log line. */
+  readonly onBadAnswer?: (
+    candidate: ProcessingCandidate,
+    why: Extract<AttachmentParseAttempt, { kind: 'bad_answer' }>['why'],
+  ) => void;
+  /** The clock the wait for the parser is measured with (tests move it). */
+  readonly now?: () => Date;
+}
+
+const PARSER_CATEGORIES: ReadonlySet<AttachmentCategory> = new Set(
+  ATTACHMENT_PARSER_CATEGORY_VALUES,
+);
+
+/** Whether `category` is read by the parser (a document, a table, a PDF) — not by the kernel. */
+export function isParsedCategory(
+  category: AttachmentCategory,
+): category is AttachmentParserCategory {
+  return PARSER_CATEGORIES.has(category);
 }
 
 /** What one attachment's text is found to be. Throws for nothing: a failure is an outcome. */
@@ -105,16 +192,16 @@ async function outcomeOf(
   seal: SealCheck | null,
   pause: () => Promise<void>,
 ): Promise<ProcessingOutcome> {
-  if (bytes === null) return { kind: 'failed', reason: 'its content is not stored' };
+  if (bytes === null) return failed('its content is not stored');
   if (row.category === 'image') return imageOutcome(row, bytes);
   if (row.category !== 'text') {
-    return { kind: 'failed', reason: `${row.category} files are not read on this platform yet` };
+    return failed(`${row.category} files are not read in the kernel`);
   }
   let text: string;
   try {
     text = decodeAttachmentText(bytes);
   } catch {
-    return { kind: 'failed', reason: 'its bytes are not UTF-8' };
+    return failed('its bytes are not UTF-8', 'damaged');
   }
   await pause();
   const starts = lineStarts(text);
@@ -122,7 +209,7 @@ async function outcomeOf(
   const verdict = await screenAttachmentText(text, starts, seal, pause);
   if (!verdict.passed) return { kind: 'rejected', error: verdict.error };
   const segments = segmentsOf(text, starts);
-  return { kind: 'ready', segments, summary: textSummary(text, starts) };
+  return { kind: 'ready', segments, units: [], summary: textSummary(text, starts) };
 }
 
 /** An image's outcome (AT3): its size from its header (`image.ts`) — no text to screen (design D1,
@@ -130,19 +217,159 @@ async function outcomeOf(
  *  fails it. */
 function imageOutcome(row: AttachmentRow, bytes: Buffer): ProcessingOutcome {
   const size = imageSize(bytes, row.mediaType);
-  if (size === null) return { kind: 'failed', reason: 'its header does not give its size' };
+  if (size === null) return failed('its header does not give its size', 'damaged');
   if (size.width * size.height > ATTACHMENT_IMAGE_MAX_PIXELS) {
-    return {
-      kind: 'failed',
-      reason: `it has more than ${ATTACHMENT_IMAGE_MAX_PIXELS} pixels (${size.width}×${size.height})`,
-    };
+    return failed(
+      `it has more than ${ATTACHMENT_IMAGE_MAX_PIXELS} pixels (${size.width}×${size.height})`,
+      'over_limit',
+    );
   }
-  return { kind: 'ready', segments: [], summary: imageSummary(size) };
+  return { kind: 'ready', segments: [], units: [], summary: imageSummary(size) };
+}
+
+/** What one attachment read, before anything is decided: its row, its content, the workspace's
+ *  seal, and whether documents are turned on. */
+interface ProcessingRead {
+  readonly row: AttachmentRow;
+  readonly bytes: Buffer | null;
+  readonly seal: SealCheck | null;
+  readonly documentsTurnedOn: boolean;
+}
+
+/**
+ * A document's, table's or PDF's outcome (AT4c, design 7.2): handed to the parser — counted first,
+ * its stage `parsing` — unless it was handed over twice already with no answer (`damaged`), or the
+ * parser cannot be reached now (documents turned off, no parser configured, not reached): then it
+ * stays processing, until it waited {@link ATTACHMENT_PARSER_UNREACHED_FAILS_AFTER_MS} (then
+ * `unavailable`). Not reached gives the count back; no answer keeps it.
+ */
+async function parsedOutcome(
+  pool: PoolLike,
+  candidate: ProcessingCandidate,
+  read: ProcessingRead,
+  options: ProcessAttachmentOptions,
+  pause: () => Promise<void>,
+): Promise<ProcessingOutcome> {
+  const { row, bytes } = read;
+  const category = row.category as AttachmentParserCategory;
+  if (bytes === null) return failed('its content is not stored');
+  if (row.parseAttempts >= ATTACHMENT_PARSE_MAX_ATTEMPTS) {
+    return failed(
+      `the parser gave no answer the ${row.parseAttempts} times it was handed over`,
+      'damaged',
+    );
+  }
+  const now = options.now ?? (() => new Date());
+  const unreached = (why: string): ProcessingOutcome =>
+    now().getTime() - row.createdAt.getTime() >= ATTACHMENT_PARSER_UNREACHED_FAILS_AFTER_MS
+      ? failed(`the parser could not be reached for 30 minutes (${why})`, 'unavailable')
+      : LEFT;
+  const parser = options.parser ?? null;
+  if (!read.documentsTurnedOn) return unreached('documents are turned off');
+  if (parser === null) return unreached('no parser is configured');
+
+  const identity = { workspaceId: candidate.workspaceId, principalId: candidate.uploadedBy };
+  const handedOver = await withWorkspace(pool, identity, (client) =>
+    countHandOver(client, candidate.workspaceId, row.id, +1),
+  );
+  if (handedOver === null) return LEFT;
+  if (handedOver.stageMoved) pushAttachment(toAttachmentWire(handedOver.row));
+
+  const attempt = await parser.parse(category, bytes);
+  switch (attempt.kind) {
+    case 'not_reached': {
+      await withWorkspace(pool, identity, (client) =>
+        countHandOver(client, candidate.workspaceId, row.id, -1),
+      );
+      return unreached(
+        attempt.why === 'status' ? `it answered ${attempt.status}` : 'not connected',
+      );
+    }
+    case 'no_answer':
+      return handedOver.row.parseAttempts >= ATTACHMENT_PARSE_MAX_ATTEMPTS
+        ? failed(
+            `the parser gave no answer the ${handedOver.row.parseAttempts} times it was handed over (${attempt.why})`,
+            'damaged',
+          )
+        : LEFT;
+    case 'bad_answer':
+      options.onBadAnswer?.(candidate, attempt.why);
+      return failed(`the parser's answer was ${attempt.why}`, 'damaged');
+    case 'answered':
+      return answeredOutcome(category, attempt.result, read.seal, pause);
+  }
+}
+
+/**
+ * Counts one hand-over to the parser (`step` +1, its stage moved from `screening` to `parsing`
+ * the first time), or gives one back (`step` -1) — while it is still processing, under `for
+ * update`. `null` when it no longer is.
+ */
+async function countHandOver(
+  client: PoolClient,
+  workspaceId: string,
+  attachmentId: string,
+  step: 1 | -1,
+): Promise<{ readonly row: AttachmentRow; readonly stageMoved: boolean } | null> {
+  const row = await readAttachment(client, workspaceId, attachmentId, { forUpdate: true });
+  if (row === null || row.status !== 'processing') return null;
+  if (step === -1 && row.parseAttempts === 0) return { row, stageMoved: false };
+  const stageMoved = step === 1 && row.stage === 'screening';
+  const counted = await updateAttachmentRow(
+    client,
+    workspaceId,
+    attachmentId,
+    `parse_attempts = parse_attempts + $3${stageMoved ? `, stage = 'parsing'` : ''}`,
+    [step],
+  );
+  return { row: counted, stageMoved };
+}
+
+/**
+ * The parser's answer, as the kernel takes it (design 7.2 items 3–5): `encrypted` is refused;
+ * `unreadable` fails with its reason; `parsed` is joined into one text (`units.ts`), screened as a
+ * text file is — its worksheets' names with it, a suspected credential's location a page, or a
+ * worksheet by place and a row — and cut into segments that never hold two units. Units that do
+ * not cover the text are the kernel's own defect: it fails, and nothing is written.
+ */
+async function answeredOutcome(
+  category: AttachmentParserCategory,
+  result: AttachmentParseResult,
+  seal: SealCheck | null,
+  pause: () => Promise<void>,
+): Promise<ProcessingOutcome> {
+  if (result.outcome === 'encrypted') {
+    return { kind: 'rejected', error: { code: 'encrypted', location: null, reason: null } };
+  }
+  if (result.outcome === 'unreadable') {
+    return failed(`the parser could not read it (${result.reason})`, result.reason);
+  }
+  const parsed = parsedTextOf(result.units);
+  await pause();
+  const verdict = await screenAttachmentText(
+    parsed.text,
+    parsed.starts,
+    seal,
+    pause,
+    screeningPlacesOf(category, parsed),
+  );
+  if (!verdict.passed) return { kind: 'rejected', error: verdict.error };
+  const segments = segmentsOf(parsed.text, parsed.starts, unitBreaks(parsed.units));
+  if (!unitsCover(parsed.units, parsed.starts.length - 1, segments)) {
+    return failed('its units do not cover its text (a kernel defect)');
+  }
+  return {
+    kind: 'ready',
+    segments,
+    units: parsed.units,
+    summary: parsedSummary(category, parsed),
+  };
 }
 
 /**
  * Processes one attachment (see the module comment): `null` when it was no longer `processing` —
- * settled meanwhile, or never there — otherwise the attachment as it ended, pushed to its Chat.
+ * settled meanwhile, or never there — or when it stays processing for now (the parser not reached
+ * yet, or no answer the first time); otherwise the attachment as it ended, pushed to its Chat.
  */
 export async function processAttachment(
   pool: PoolLike,
@@ -151,24 +378,34 @@ export async function processAttachment(
 ): Promise<AttachmentWire | null> {
   const pause = options.pause ?? yieldToEventLoop;
   const identity = { workspaceId: candidate.workspaceId, principalId: candidate.uploadedBy };
-  const read = await withWorkspace(pool, identity, async (client) => {
-    const row = await readAttachment(client, candidate.workspaceId, candidate.attachmentId);
-    if (row === null || row.status !== 'processing') return null;
-    const bytes = await readContentBytes(client, candidate.workspaceId, row);
-    const seal = await loadSealCheck(client, candidate.workspaceId);
-    return { row, bytes, seal };
-  });
+  const read = await withWorkspace(
+    pool,
+    identity,
+    async (client): Promise<ProcessingRead | null> => {
+      const row = await readAttachment(client, candidate.workspaceId, candidate.attachmentId);
+      if (row === null || row.status !== 'processing') return null;
+      const bytes = await readContentBytes(client, candidate.workspaceId, row);
+      const seal = await loadSealCheck(client, candidate.workspaceId);
+      const { settings } = await readPlatformSettings(client);
+      return {
+        row,
+        bytes,
+        seal,
+        documentsTurnedOn: settings.attachmentsEnabled && settings.attachmentDocumentsEnabled,
+      };
+    },
+  );
   if (read === null) return null;
 
   let outcome: ProcessingOutcome;
   try {
-    outcome = await outcomeOf(read.row, read.bytes, read.seal, pause);
+    outcome = isParsedCategory(read.row.category)
+      ? await parsedOutcome(pool, candidate, read, options, pause)
+      : await outcomeOf(read.row, read.bytes, read.seal, pause);
   } catch (err) {
-    outcome = {
-      kind: 'failed',
-      reason: `reading it failed (${err instanceof Error ? err.name : typeof err})`,
-    };
+    outcome = failed(`reading it failed (${err instanceof Error ? err.name : typeof err})`);
   }
+  if (outcome.kind === 'left') return null;
   if (outcome.kind === 'failed') options.onFailure?.(candidate, outcome.reason);
 
   const settled = await withWorkspace(pool, identity, (client) =>
@@ -182,12 +419,13 @@ async function settle(
   client: PoolClient,
   workspaceId: string,
   attachmentId: string,
-  outcome: ProcessingOutcome,
+  outcome: Exclude<ProcessingOutcome, { kind: 'left' }>,
 ): Promise<AttachmentWire | null> {
   const row = await readAttachment(client, workspaceId, attachmentId, { forUpdate: true });
   if (row === null || row.status !== 'processing') return null;
 
   if (outcome.kind === 'ready') {
+    await insertUnits(client, workspaceId, row, outcome.units);
     await insertSegments(client, workspaceId, row, outcome.segments);
     const ready = await updateAttachmentRow(
       client,
@@ -213,13 +451,18 @@ async function settle(
   const error: AttachmentErrorWire =
     outcome.kind === 'rejected'
       ? outcome.error
-      : { code: 'parse_failed', location: null, reason: null };
+      : { code: 'parse_failed', location: null, reason: outcome.failureReason };
   const ended = await updateAttachmentRow(
     client,
     workspaceId,
     row.id,
-    'status = $3, stage = null, error_code = $4, error_location = $5::jsonb',
-    [outcome.kind, error.code, error.location === null ? null : JSON.stringify(error.location)],
+    'status = $3, stage = null, error_code = $4, error_location = $5::jsonb, error_reason = $6',
+    [
+      outcome.kind,
+      error.code,
+      error.location === null ? null : JSON.stringify(error.location),
+      error.reason,
+    ],
   );
   const processingPrincipalId = await getOrCreateKernelServicePrincipal(
     client,
@@ -238,6 +481,7 @@ async function settle(
       uploadedBy: ended.uploadedBy,
       code: error.code,
       ...(error.location !== null ? { location: error.location } : {}),
+      ...(error.reason !== null ? { reason: error.reason } : {}),
     },
   });
   return toAttachmentWire(ended);
@@ -248,17 +492,84 @@ async function settle(
 // -------------------------------------------------------------------------------------------
 
 export interface AttachmentProcessor {
-  /** Queues one attachment (after its upload committed); one queued or in hand already is not
-   *  queued again. */
-  kick(candidate: ProcessingCandidate): void;
+  /** Queues one attachment (after its upload committed) on its category's queue; one queued or
+   *  in hand already, on either queue, is not queued again. */
+  kick(candidate: QueuedAttachment): void;
   /** Queues every attachment still `processing`, in every workspace; resolves with how many it
    *  queued. */
   sweep(): Promise<number>;
-  /** Resolves once everything queued so far has been processed. */
+  /** Resolves once everything queued so far, on both queues, has been processed. */
   idle(): Promise<void>;
   /** What its last sweep found waiting — how many, since when the oldest, when it looked
    *  (`platform_status` `attachmentProcessing`, AT4a design 7.6); `null` before its first. */
   lastSweep(): PlatformStatusAttachmentProcessingWire | null;
+}
+
+/** What a processing error leaves in the log: its kind and where in the code, never a word of the
+ *  row or the message. */
+export interface ProcessingErrorLogFields {
+  /** The error's class (`error` for a database error), or what was thrown when not an Error. */
+  readonly name: string;
+  /** A SQLSTATE (`23514`) or a Node error code (`ECONNRESET`, `ERR_…`). */
+  readonly code?: string;
+  /** The database's own names for where a constraint failed: identifiers, not values. */
+  readonly table?: string;
+  readonly column?: string;
+  readonly constraint?: string;
+  /** The stack's `at` lines, after its message's lines. */
+  readonly frames?: string;
+}
+
+const LOGGED_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_$]{0,62}$/;
+const LOGGED_CODE = /^(?:[0-9A-Z]{5}|E[A-Z0-9_]{2,40}|ERR_[A-Z0-9_]{1,60})$/;
+
+/**
+ * What `main()` logs of an error thrown while processing an attachment (credentials review of
+ * #1774). A constraint that fails while a parsed file is settled carries the row in the database
+ * error's `detail` ("Failing row contains (…)") — a worksheet's name or a segment's text among it —
+ * and `where`, `hint` and the message can quote SQL with its values; the kernel's stdout log is
+ * readable from inside the platform (`container.logs_tail`). So it keeps the error's class, its
+ * code, the table, column and constraint names when they are identifiers, and the stack's frames:
+ * enough to find the failing statement in the code, nothing of what was in the file.
+ */
+export function processingErrorLogFields(error: unknown): ProcessingErrorLogFields {
+  if (!(error instanceof Error)) return { name: error === null ? 'null' : typeof error };
+  const own = error as unknown as Readonly<Record<string, unknown>>;
+  const fields: { -readonly [K in keyof ProcessingErrorLogFields]: ProcessingErrorLogFields[K] } = {
+    name: LOGGED_IDENTIFIER.test(error.name) ? error.name : 'Error',
+  };
+  if (typeof own.code === 'string' && LOGGED_CODE.test(own.code)) fields.code = own.code;
+  for (const key of ['table', 'column', 'constraint'] as const) {
+    const value = own[key];
+    if (typeof value === 'string' && LOGGED_IDENTIFIER.test(value)) fields[key] = value;
+  }
+  const headLines = `${error.name}: ${error.message}`.split('\n').length;
+  const frames = (error.stack ?? '')
+    .split('\n')
+    .slice(headLines)
+    .filter((line) => /^\s+at /.test(line))
+    .join('\n');
+  if (frames !== '') fields.frames = frames;
+  return fields;
+}
+
+/** What `main()` logs when processing one attachment throws: which file, in which workspace —
+ *  ids, never its uploader or its content — and the error's kind ({@link processingErrorLogFields}).
+ *  A sweep's own scan has no attachment: the kind alone. */
+export interface ProcessingErrorLogEntry {
+  readonly workspaceId?: string;
+  readonly attachmentId?: string;
+  readonly error: ProcessingErrorLogFields;
+}
+
+export function processingErrorLogEntry(
+  error: unknown,
+  candidate?: ProcessingCandidate,
+): ProcessingErrorLogEntry {
+  const fields = processingErrorLogFields(error);
+  return candidate === undefined
+    ? { error: fields }
+    : { workspaceId: candidate.workspaceId, attachmentId: candidate.attachmentId, error: fields };
 }
 
 export interface AttachmentProcessorOptions extends ProcessAttachmentOptions {
@@ -267,28 +578,38 @@ export interface AttachmentProcessorOptions extends ProcessAttachmentOptions {
 }
 
 /**
- * A processor over `pool` (see the module comment). The sweep scans on the kernel's own login, as
- * the retention sweep does, and each attachment is then read as its uploader.
+ * A processor over `pool` (see the module comment). Two queues, each serial (design 7.2 item 1):
+ * what the kernel reads itself (a text, an image), and what it hands to the parser (a document, a
+ * table, a PDF) — a file the parser takes a minute over never holds up a text, and the parser gets
+ * one file at a time (I-P2). One set of what is queued or in hand spans both. The sweep scans on
+ * the kernel's own login, as the retention sweep does, and each attachment is then read as its
+ * uploader.
  */
 export function createAttachmentProcessor(
   pool: PoolLike,
   options: AttachmentProcessorOptions = {},
 ): AttachmentProcessor {
   const queued = new Set<string>();
-  let tail: Promise<void> = Promise.resolve();
+  const tails = { kernel: Promise.resolve(), parser: Promise.resolve() };
   let lastSweep: PlatformStatusAttachmentProcessingWire | null = null;
   const keyOf = (candidate: ProcessingCandidate) =>
     `${candidate.workspaceId}:${candidate.attachmentId}`;
 
-  const kick = (candidate: ProcessingCandidate): void => {
+  const kick = (candidate: QueuedAttachment): void => {
     const key = keyOf(candidate);
     if (queued.has(key)) return;
     queued.add(key);
-    tail = tail.then(async () => {
+    const queue = isParsedCategory(candidate.category) ? 'parser' : 'kernel';
+    const processing: ProcessingCandidate = {
+      workspaceId: candidate.workspaceId,
+      attachmentId: candidate.attachmentId,
+      uploadedBy: candidate.uploadedBy,
+    };
+    tails[queue] = tails[queue].then(async () => {
       try {
-        await processAttachment(pool, candidate, options);
+        await processAttachment(pool, processing, options);
       } catch (err) {
-        options.onError?.(candidate, err);
+        options.onError?.(processing, err);
       } finally {
         queued.delete(key);
       }
@@ -299,16 +620,17 @@ export function createAttachmentProcessor(
     kick,
     async sweep() {
       const scanClient = await pool.connect();
-      let rows: { workspace_id: string; id: string; uploaded_by: string; created_at: Date }[];
+      let rows: {
+        workspace_id: string;
+        id: string;
+        uploaded_by: string;
+        category: AttachmentCategory;
+        created_at: Date;
+      }[];
       const observedAt = new Date().toISOString();
       try {
-        const result = await scanClient.query<{
-          workspace_id: string;
-          id: string;
-          uploaded_by: string;
-          created_at: Date;
-        }>(
-          `select workspace_id, id, uploaded_by, created_at from attachments
+        const result = await scanClient.query<(typeof rows)[number]>(
+          `select workspace_id, id, uploaded_by, category, created_at from attachments
             where status = 'processing'
             order by created_at, id`,
         );
@@ -324,12 +646,17 @@ export function createAttachmentProcessor(
         observedAt,
       };
       for (const row of rows) {
-        kick({ workspaceId: row.workspace_id, attachmentId: row.id, uploadedBy: row.uploaded_by });
+        kick({
+          workspaceId: row.workspace_id,
+          attachmentId: row.id,
+          uploadedBy: row.uploaded_by,
+          category: row.category,
+        });
       }
       return rows.length;
     },
-    idle() {
-      return tail;
+    async idle() {
+      await Promise.all([tails.kernel, tails.parser]);
     },
     lastSweep() {
       return lastSweep;
@@ -361,6 +688,6 @@ export function attachmentProcessingReadout(): PlatformStatusAttachmentProcessin
 }
 
 /** After an upload committed: queue it with the installed processor, if any. */
-export function kickAttachmentProcessing(candidate: ProcessingCandidate): void {
+export function kickAttachmentProcessing(candidate: QueuedAttachment): void {
   installedProcessor?.kick(candidate);
 }

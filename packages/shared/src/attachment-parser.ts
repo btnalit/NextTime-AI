@@ -140,6 +140,26 @@ export function attachmentParseReadTimeoutMs(parseTimeoutMs: number): number {
 
 const unitText = z.string();
 
+/**
+ * Whether `name` may name a worksheet in an answer: 1 to `ATTACHMENT_PARSER_LIMITS.sheetNameChars`
+ * characters, none of them a C0 or C1 control or a Unicode line or paragraph separator. A name is
+ * shown to its uploader and their agent (one line of a list) and matched exactly by `rows.sheet`,
+ * so it may not break a line. A character nobody sees (a bidi control, a zero-width joiner) is
+ * not refused here: a name is shown under the rule every free text is, which spells such a
+ * character out, and a joiner is part of many an emoji. A char-code loop, not a regex (biome's
+ * `noControlCharactersInRegex`).
+ */
+export function isAttachmentSheetName(name: string): boolean {
+  if (name.length < 1 || name.length > ATTACHMENT_PARSER_LIMITS.sheetNameChars) return false;
+  for (let at = 0; at < name.length; at += 1) {
+    const code = name.charCodeAt(at);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** One unit of a parsed file, its text `\n`-separated. The parser counts no lines and splits
  *  nothing (I-P4); the kernel normalizes the text before it screens it. */
 export const AttachmentParseUnitSchema = z.discriminatedUnion('kind', [
@@ -148,7 +168,9 @@ export const AttachmentParseUnitSchema = z.discriminatedUnion('kind', [
     .object({
       kind: z.literal('sheet'),
       ordinal: z.number().int().min(1),
-      name: z.string(),
+      name: z.string().refine(isAttachmentSheetName, {
+        message: `a worksheet name of 1 to ${ATTACHMENT_PARSER_LIMITS.sheetNameChars} characters, no control character`,
+      }),
       text: unitText,
     })
     .strict(),
@@ -156,16 +178,21 @@ export const AttachmentParseUnitSchema = z.discriminatedUnion('kind', [
 ]);
 export type AttachmentParseUnit = z.infer<typeof AttachmentParseUnitSchema>;
 
-/** Lines of `text` as the parser's limit counts them: each `\n` ends one, and text after the last
- *  is one more. */
+/** Lines of `text` as the parser's limit counts them, which is how the kernel reads them (it
+ *  writes every `\r\n` and lone `\r` as `\n`, design 7.2 item 3): each `\n`, `\r\n` or lone `\r`
+ *  ends one, and text after the last is one more. */
 function linesOf(text: string): number {
   let lines = 0;
-  let at = text.indexOf('\n');
-  while (at !== -1) {
-    lines += 1;
-    at = text.indexOf('\n', at + 1);
+  for (let at = 0; at < text.length; at += 1) {
+    const code = text.charCodeAt(at);
+    if (code === 0x0a) lines += 1;
+    else if (code === 0x0d) {
+      lines += 1;
+      if (text.charCodeAt(at + 1) === 0x0a) at += 1;
+    }
   }
-  return text.length > 0 && !text.endsWith('\n') ? lines + 1 : lines;
+  const last = text.charCodeAt(text.length - 1);
+  return text.length > 0 && last !== 0x0a && last !== 0x0d ? lines + 1 : lines;
 }
 
 type ParseResultShape = {
@@ -193,6 +220,7 @@ function checkParseResult(value: ParseResultShape, ctx: z.RefinementCtx): boolea
   if (first === undefined) return kept;
   let chars = 0;
   let lines = 0;
+  const names = new Set<string>();
   for (const [index, unit] of value.units.entries()) {
     chars += unit.text.length;
     lines += linesOf(unit.text);
@@ -204,10 +232,25 @@ function checkParseResult(value: ParseResultShape, ctx: z.RefinementCtx): boolea
       issue(['units', index], 'a document is one body');
     } else if (unit.kind === 'page' && unit.number !== index + 1) {
       issue(['units', index, 'number'], 'pages numbered from 1, one after another');
-    } else if (unit.kind === 'sheet' && unit.ordinal !== index + 1) {
-      issue(['units', index, 'ordinal'], 'worksheets numbered from 1, one after another');
+    } else if (unit.kind === 'sheet') {
+      if (unit.ordinal !== index + 1) {
+        issue(['units', index, 'ordinal'], 'worksheets numbered from 1, one after another');
+      }
+      // Two names that differ only in case: which worksheet a name means would be unclear (a
+      // spreadsheet program refuses them too).
+      const key = unit.name.toLowerCase();
+      if (names.has(key)) issue(['units', index, 'name'], 'two worksheets of one name');
+      names.add(key);
     }
   }
+  // A document's one body is held above, unit by unit.
+  const unitLimit =
+    first.kind === 'page'
+      ? ATTACHMENT_PARSER_LIMITS.pdfPages
+      : first.kind === 'sheet'
+        ? ATTACHMENT_PARSER_LIMITS.sheets
+        : Number.POSITIVE_INFINITY;
+  if (value.units.length > unitLimit) issue(['units'], 'more units than the parser reads');
   if (chars > ATTACHMENT_PARSER_LIMITS.textChars || lines > ATTACHMENT_PARSER_LIMITS.lines) {
     issue(['units'], 'more text than the parser reads');
   }

@@ -4,6 +4,8 @@ import {
   HANDLE_BINDINGS_FILE_ENV,
   type HandleBindingFileError,
   IllegalTransition,
+  attachmentParseReadTimeoutMs,
+  attachmentParseTimeoutMs,
   createHandleBindingReader,
   internalAuthorizationHeader,
   resolveCorrelationId,
@@ -11,6 +13,11 @@ import {
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { CryptoKey } from 'jose';
 import type { Pool } from 'pg';
+import {
+  type AttachmentParseAttempt,
+  type AttachmentParserPort,
+  createAttachmentParserClient,
+} from './adapters/attachment-parser/index.js';
 import {
   createKernelPool,
   logCheckedOutClientErrorToStderr,
@@ -31,6 +38,7 @@ import {
   attachmentPromptFor,
   createAttachmentProcessor,
   expireAttachmentsOnce,
+  processingErrorLogEntry,
   setAttachmentProcessor,
   unsetAttachmentProcessor,
 } from './application/attachment/index.js';
@@ -687,12 +695,26 @@ export interface CreateBackgroundServicesOptions {
    * Default `DEFAULT_ATTACHMENT_PROCESSING_SWEEP_INTERVAL_MS` (1 minute); `0` sweeps only at start.
    */
   readonly attachmentProcessingSweepIntervalMs?: number;
-  /** Called when processing one attachment throws (its transactions, never its content), or a
-   *  sweep's scan does. Defaults to a no-op; `main()` logs it. */
-  readonly onAttachmentProcessingError?: (error: unknown) => void;
+  /** Called when processing one attachment throws (its transactions, never its content) — with
+   *  that attachment — or a sweep's scan does (no attachment). Defaults to a no-op; `main()` logs
+   *  it (`processingErrorLogEntry`). */
+  readonly onAttachmentProcessingError?: (error: unknown, candidate?: ProcessingCandidate) => void;
   /** Called when an attachment could not be read and is `failed` — with the kernel's reason, never
    *  the text. Defaults to a no-op; `main()` logs it at warn. */
   readonly onAttachmentProcessingFailure?: (candidate: ProcessingCandidate, reason: string) => void;
+  /**
+   * C-005 AT4c (docs/attachment-parser-design-2026-12-11.md §7.2): the attachment parser a
+   * document, table or PDF is handed to. Without one such a file stays processing until it waited
+   * 30 minutes, then fails `unavailable`. `main()` makes the client when `ATTACHMENT_PARSER_SOCKET`
+   * is set (`createAttachmentParserClient`).
+   */
+  readonly attachmentParser?: AttachmentParserPort | null;
+  /** Called when the parser's answer is too large, not JSON or not the protocol — with that kind
+   *  alone, never a word of the answer (I-P6). Defaults to a no-op; `main()` logs it at error. */
+  readonly onAttachmentParserBadAnswer?: (
+    candidate: ProcessingCandidate,
+    why: Extract<AttachmentParseAttempt, { kind: 'bad_answer' }>['why'],
+  ) => void;
   /**
    * S3.8: how often `substrate/audit`'s `runInvariantChecks` runs. Default
    * `DEFAULT_INVARIANT_CHECK_INTERVAL_MS` (10 minutes); `0` disables the scheduler entirely (no
@@ -1041,9 +1063,13 @@ export function createBackgroundServices(
   // takes what a kick missed.
   const onAttachmentProcessingError = options.onAttachmentProcessingError ?? (() => {});
   const attachmentProcessor = createAttachmentProcessor(options.pool, {
-    onError: (_candidate, error) => onAttachmentProcessingError(error),
+    onError: (candidate, error) => onAttachmentProcessingError(error, candidate),
     ...(options.onAttachmentProcessingFailure
       ? { onFailure: options.onAttachmentProcessingFailure }
+      : {}),
+    parser: options.attachmentParser ?? null,
+    ...(options.onAttachmentParserBadAnswer
+      ? { onBadAnswer: options.onAttachmentParserBadAnswer }
       : {}),
   });
   let attachmentProcessingTimer: NodeJS.Timeout | undefined;
@@ -1386,7 +1412,7 @@ export function createBackgroundServices(
         // `processing`), then on an interval unless `attachmentProcessingSweepIntervalMs === 0`.
         setAttachmentProcessor(attachmentProcessor);
         const attachmentProcessingSweep = (): void => {
-          attachmentProcessor.sweep().catch(onAttachmentProcessingError);
+          attachmentProcessor.sweep().catch((err: unknown) => onAttachmentProcessingError(err));
         };
         attachmentProcessingSweep();
         const attachmentProcessingSweepIntervalMs =
@@ -1890,6 +1916,19 @@ export function main(): void {
       'ATTACHMENT_EXPIRY_INTERVAL_MS',
       process.env.ATTACHMENT_EXPIRY_INTERVAL_MS,
     );
+    // C-005 AT4c: the attachment parser, on the socket compose mounts read-only into the kernel —
+    // none when unset. The parse time is the parser's own (`ATTACHMENT_PARSE_TIMEOUT_MS`, the same
+    // value compose gives both); the kernel waits a margin longer, so a slow file is the parser's
+    // `timed_out`. A bad value stops the kernel at start.
+    const attachmentParserSocket = process.env.ATTACHMENT_PARSER_SOCKET?.trim();
+    const attachmentParser = attachmentParserSocket
+      ? createAttachmentParserClient({
+          socketPath: attachmentParserSocket,
+          readTimeoutMs: attachmentParseReadTimeoutMs(
+            attachmentParseTimeoutMs(process.env.ATTACHMENT_PARSE_TIMEOUT_MS),
+          ),
+        })
+      : null;
     // `0` is a deliberate opt-out (same convention as OUTBOX_PRUNE_DAYS), not a misconfiguration —
     // parseNonNegativeIntEnvVar, not parsePositiveIntEnvVar.
     const invariantCheckIntervalMs = parseNonNegativeIntEnvVar(
@@ -2025,11 +2064,24 @@ export function main(): void {
       onAttachmentExpiryError: (err: unknown) => app.log.error(err),
       onAttachmentExpiryComplete: ({ expired }: { expired: number }) =>
         app.log.info({ expired }, 'attachment expiry sweep complete'),
-      onAttachmentProcessingError: (err: unknown) => app.log.error(err),
+      // Which file and the error's kind alone: a constraint's `detail` carries the row, a
+      // worksheet's name among it.
+      onAttachmentProcessingError: (err: unknown, candidate?: ProcessingCandidate) =>
+        app.log.error(processingErrorLogEntry(err, candidate), 'attachment processing failed'),
       onAttachmentProcessingFailure: (candidate: ProcessingCandidate, reason: string) =>
         app.log.warn(
           { workspaceId: candidate.workspaceId, attachmentId: candidate.attachmentId, reason },
           'attachment could not be read: failed',
+        ),
+      attachmentParser,
+      // I-P6: the kind alone — never a word of the answer, which may echo the file.
+      onAttachmentParserBadAnswer: (
+        candidate: ProcessingCandidate,
+        kind: Extract<AttachmentParseAttempt, { kind: 'bad_answer' }>['why'],
+      ) =>
+        app.log.error(
+          { workspaceId: candidate.workspaceId, attachmentId: candidate.attachmentId, kind },
+          'attachment parser answer unusable: failed',
         ),
       invariantCheckIntervalMs,
       invariantMetrics,

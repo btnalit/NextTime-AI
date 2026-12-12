@@ -464,7 +464,12 @@ describe.runIf(DATABASE_URL !== undefined)(
         // Exactly the cap is taken.
         const atCap = await upload(chatId, png(ATTACHMENT_IMAGE_MAX_PIXELS / 5_000, 5_000));
         const reasons: string[] = [];
-        for (const id of [cut.attachment.id, huge.attachment.id]) {
+        // What the person is told (AT4c): a broken file is `damaged`, a picture too large
+        // `over_limit`.
+        for (const [id, said] of [
+          [cut.attachment.id, 'damaged'],
+          [huge.attachment.id, 'over_limit'],
+        ] as const) {
           const wire = await processAttachment(
             pool,
             { workspaceId, attachmentId: id, uploadedBy: ids.alice },
@@ -473,7 +478,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           expect(wire).toMatchObject({
             id,
             status: 'failed',
-            error: { code: 'parse_failed', location: null },
+            error: { code: 'parse_failed', location: null, reason: said },
             summary: null,
           });
           const audit = await rows<{ action: string; payload: Record<string, unknown> }>(
@@ -482,7 +487,7 @@ describe.runIf(DATABASE_URL !== undefined)(
             [workspaceId, id],
           );
           expect(audit.map((row) => row.action)).toEqual(['attachment.upload', 'attachment.fail']);
-          expect(audit[1]?.payload).toMatchObject({ code: 'parse_failed' });
+          expect(audit[1]?.payload).toMatchObject({ code: 'parse_failed', reason: said });
         }
         expect(reasons).toEqual([
           'its header does not give its size',

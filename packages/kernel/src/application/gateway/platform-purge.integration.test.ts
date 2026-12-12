@@ -236,8 +236,9 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
 
   /** The §4 cascade's row kinds: a session + live Handle for the owner, a chat with two messages,
    *  a task with a worker run and the owner's notification of it (CB7), the owner's scheduled task
-   *  with its revision and one skipped run (C-006 TR2), the owner's ready attachment in the chat
-   *  with its content and one segment (C-005 AT1), a workspace audit row, and a `service`
+   *  with its revision and one skipped run (C-006 TR2), the owner's ready table attachment in the
+   *  chat with its content, its one worksheet and one segment (C-005 AT1, AT4c), a workspace audit
+   *  row, and a `service`
    *  Principal (a collector) with its own session and live Handle — edge (a)'s trigger. */
   async function seedRows(ws: SeededWorkspace): Promise<SeededRows> {
     const ctx = { workspaceId: ws.workspaceId, principalId: ws.ownerPrincipalId };
@@ -315,8 +316,9 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
            values ($1, $2, 1, 'schedule', now(), 'skipped', 'overlap')`,
           [ws.workspaceId, scheduled.rows[0]?.id],
         );
-        // A ready attachment of the owner's in the chat (C-005 AT1), with its stored content and
-        // one segment of text — written as the platform would leave one once read.
+        // A ready table attachment of the owner's in the chat (C-005 AT1, AT4c), with its stored
+        // content, its one worksheet (a unit, named) and one segment of text — written as the
+        // platform would leave one once read.
         const bytes = Buffer.from('purge test file\n', 'utf8');
         const fingerprint = createHash('sha256').update(bytes).digest('hex');
         await client.query(
@@ -327,10 +329,17 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
         const attachment = await client.query<{ id: string }>(
           `insert into attachments (workspace_id, chat_id, uploaded_by, filename, category,
              media_type, size_bytes, fingerprint, status, stage)
-           values ($1, $2, $3, 'purge-test.txt', 'text', 'text/plain', $4, $5, 'processing',
-                   'screening')
+           values ($1, $2, $3, 'purge-test.xlsx', 'table',
+                   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', $4, $5,
+                   'processing', 'screening')
            returning id`,
           [ws.workspaceId, chat.rows[0]?.id, ws.ownerPrincipalId, bytes.length, fingerprint],
+        );
+        await client.query(
+          `insert into attachment_units
+             (workspace_id, attachment_id, ordinal, owner_id, kind, name, first_line, line_count)
+           values ($1, $2, 1, $3, 'sheet', 'Purge sheet', 1, 1)`,
+          [ws.workspaceId, attachment.rows[0]?.id, ws.ownerPrincipalId],
         );
         await client.query(
           `update attachments set status = 'ready', stage = null, summary = $3
@@ -340,10 +349,10 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
             attachment.rows[0]?.id,
             {
               chars: bytes.length,
-              lines: 1,
+              lines: null,
               pages: null,
-              sheets: null,
-              rows: null,
+              sheets: 1,
+              rows: 1,
               width: null,
               height: null,
               ocr: false,
@@ -633,6 +642,7 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
       expect(await countRows(ws.workspaceId, 'attachments')).toBe(1);
       expect(await countRows(ws.workspaceId, 'attachment_contents')).toBe(1);
       expect(await countRows(ws.workspaceId, 'attachment_segments')).toBe(1);
+      expect(await countRows(ws.workspaceId, 'attachment_units')).toBe(1);
       expect(await countRows(ws.workspaceId, 'capability_handles')).toBe(2);
       expect(await countRows(ws.workspaceId, 'principals')).toBe(5);
       expect(await userExists(ws.ownerUserId)).toBe(true);
@@ -670,6 +680,7 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
 
       // Every workspace-scoped table is empty for the purged workspace — discovered the same way
       // the cascade discovers them, so a table a future migration adds cannot be missed.
+      expect(schemaTables).toContain('attachment_units');
       for (const table of schemaTables) {
         expect(await countRows(ws.workspaceId, table)).toBe(0);
       }
@@ -1136,7 +1147,7 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
            from pg_constraint c
           where c.contype = 'f' and c.confrelid = 'users'::regclass
             and c.conrelid::regclass::text in
-                ('attachments', 'attachment_contents', 'attachment_segments')`,
+                ('attachments', 'attachment_contents', 'attachment_segments', 'attachment_units')`,
       );
       expect(userFks).toEqual([]);
 

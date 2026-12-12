@@ -57,8 +57,20 @@ test('the checkout passes', () => {
   assert.ok(lines[0].startsWith(PASSED));
 });
 
+/** `text` with one more top-level volume, `alias`, declared as `body`. */
+function withVolume(text, body) {
+  const at = text.indexOf('\nvolumes:\n');
+  assert.notEqual(at, -1, 'no top-level volumes');
+  return `${text.slice(0, at)}\nvolumes:\n  alias: ${body}\n${text.slice(at + '\nvolumes:\n'.length)}`;
+}
+
 test('controls: a service that does not name the parser, and its variables in another order', () => {
-  const sidecar = checked(withSidecar(original, '    image: busybox\n    pid: host\n'));
+  const sidecar = checked(
+    withSidecar(
+      original,
+      '    image: busybox\n    pid: host\n    extends: { service: fake-llm }\n    volumes: ["./deploy/caddy/Caddyfile:/x:ro", "${NEXTTIME_DATA:?}/sidecar:/y", "alias:/z"]\n',
+    ).replace('\nvolumes:\n', '\nvolumes:\n  alias: { driver: local }\n'),
+  );
   assert.equal(sidecar.length, 1);
   assert.ok(sidecar[0].startsWith(PASSED));
   const swapped = inService(
@@ -176,7 +188,135 @@ const otherServices = [
   ],
 ];
 
-for (const [what, change] of [...ownBlock, ...otherServices]) {
+// What else could stand for its volume or Docker's data root (credentials review of #1773,
+// compose-guard-volume-alias-and-merge-pin).
+const aliases = [
+  [
+    'an external volume named as its volume',
+    (t) =>
+      withSidecar(
+        withVolume(t, '{ external: true, name: nexttime_attachment-parser-socket }'),
+        '    image: busybox\n    volumes: ["alias:/x"]\n',
+      ),
+  ],
+  [
+    "a local volume whose device is its volume's directory",
+    (t) =>
+      withSidecar(
+        withVolume(
+          t,
+          '{ driver: local, driver_opts: { type: none, o: bind, device: /var/lib/docker/volumes/nexttime_attachment-parser-socket/_data } }',
+        ),
+        '    image: busybox\n    volumes: ["alias:/x"]\n',
+      ),
+  ],
+  [
+    "a local volume whose device is Docker's data root",
+    (t) =>
+      withSidecar(
+        withVolume(
+          t,
+          '{ driver: local, driver_opts: { type: none, o: bind, device: /var/lib/docker } }',
+        ),
+        '    image: busybox\n    volumes: ["alias:/x"]\n',
+      ),
+  ],
+  [
+    'a volume name spelled through a default value',
+    (t) =>
+      withSidecar(
+        withVolume(t, '{ external: true, name: "nexttime_attachment-${X:-parser}-socket" }'),
+        '    image: busybox\n    volumes: ["alias:/x"]\n',
+      ),
+  ],
+  [
+    'its own volume carrying a name',
+    (t) =>
+      t.replace(
+        '\n  attachment-parser-socket:\n',
+        '\n  attachment-parser-socket:\n    name: nexttime_handle-bindings\n',
+      ),
+  ],
+  [
+    "a relative bind of Docker's data root",
+    (t) => withSidecar(t, '    image: busybox\n    volumes: ["../../../../var/lib/docker:/x"]\n'),
+  ],
+  [
+    'a bind that climbs out of the checkout',
+    (t) => withSidecar(t, '    image: busybox\n    volumes: ["./deploy/../..:/x:ro"]\n'),
+  ],
+  [
+    'a bind that climbs out of the data directory',
+    (t) => withSidecar(t, '    image: busybox\n    volumes: ["${NEXTTIME_DATA}/../../..:/x"]\n'),
+  ],
+  [
+    'a bind of the root through a variable that may be empty',
+    (t) => withSidecar(t, '    image: busybox\n    volumes: ["${NEXTTIME_DATA}/:/host:ro"]\n'),
+  ],
+  [
+    "a bind with Docker's data root inside the data directory",
+    (t) =>
+      withSidecar(t, '    image: busybox\n    volumes: ["${NEXTTIME_DATA:?}/var/lib/docker:/x"]\n'),
+  ],
+  [
+    "a bind whose default value is Docker's data root",
+    (t) => withSidecar(t, '    image: busybox\n    volumes: ["${X:-/var/lib/docker}:/x"]\n'),
+  ],
+  [
+    "a volume source spelling its volume's name through a default value",
+    (t) =>
+      withSidecar(t, '    image: busybox\n    volumes: ["attachment-${X:-parser}-socket:/x"]\n'),
+  ],
+  [
+    'its process namespace spelled through a default value',
+    (t) => withSidecar(t, '    image: busybox\n    pid: "service:attachment-${X:-parser}"\n'),
+  ],
+  [
+    'its network namespace spelled through a default value',
+    (t) =>
+      withSidecar(t, '    image: busybox\n    network_mode: "service:attachment-${X:-parser}"\n'),
+  ],
+  [
+    'volumes_from spelled through a default value',
+    (t) => withSidecar(t, '    image: busybox\n    volumes_from: ["attachment-${X:-parser}"]\n'),
+  ],
+  // A top-level secret's or config's `file:` is a bind too (credentials review of #1774,
+  // compose-guard-secret-config-file).
+  [
+    "a secret whose file is its volume's socket, under a relocated Docker data root",
+    (t) =>
+      t.replace(
+        '\nsecrets:\n',
+        '\nsecrets:\n  alias: { file: /example/docker-root/volumes/nexttime_attachment-parser-socket/_data/parser.sock }\n',
+      ),
+  ],
+  [
+    "a config whose file is under Docker's data root",
+    (t) => `${t}\nconfigs:\n  alias: { file: /var/lib/docker/volumes }\n`,
+  ],
+  [
+    'a secret whose file climbs out of the data directory',
+    (t) =>
+      t.replace(
+        '\nsecrets:\n',
+        '\nsecrets:\n  alias: { file: "${NEXTTIME_DATA}/../../etc/shadow" }\n',
+      ),
+  ],
+  // Another compose file is not read by this check, so nothing may bring its services in
+  // (credentials review of #1774, compose-guard-include-extends-file).
+  ['a top-level include of another compose file', (t) => `${t}\ninclude:\n  - side.yml\n`],
+  [
+    'a service extending a service from another file',
+    (t) => withSidecar(t, '    extends: { file: side.yml, service: side }\n'),
+  ],
+  // Only a check that reads merge keys sees this bind (yaml's merge: true).
+  [
+    "a merge key bringing in a bind of Docker's data root",
+    (t) => withSidecar(t, '    image: busybox\n    <<: { volumes: ["/var/lib/docker:/x"] }\n'),
+  ],
+];
+
+for (const [what, change] of [...ownBlock, ...otherServices, ...aliases]) {
   test(`refused: ${what}`, () => {
     const lines = checked(change(original));
     assert.ok(lines.length > 0, 'the check said nothing');
