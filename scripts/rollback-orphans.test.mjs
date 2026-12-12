@@ -137,12 +137,10 @@ test('returns 1 when the older release defines no service at all', { skip }, () 
   assert.equal(r.out, '');
 });
 
-test('returns 1 when the older release asks for a variable the stack does not set', { skip }, () => {
+test('returns 1 when the older release needs a variable the .env lacks', { skip }, () => {
   // Read with the stack's own variables, a file that needs one it lacks cannot be listed; nothing
   // is removed rather than every service of the checkout.
-  const r = orphans(
-    repo(OLD.replace('image: kernel', 'image: kernel:\${KERNEL_TAG:?set it}'), NEW),
-  );
+  const r = orphans(repo(OLD.replace('image: kernel', 'image: kernel:${KERNEL_TAG:?set it}'), NEW));
   assert.equal(r.status, 1);
   assert.equal(r.out, '');
 });
