@@ -553,6 +553,25 @@ export function processingErrorLogFields(error: unknown): ProcessingErrorLogFiel
   return fields;
 }
 
+/** What `main()` logs when processing one attachment throws: which file, in which workspace —
+ *  ids, never its uploader or its content — and the error's kind ({@link processingErrorLogFields}).
+ *  A sweep's own scan has no attachment: the kind alone. */
+export interface ProcessingErrorLogEntry {
+  readonly workspaceId?: string;
+  readonly attachmentId?: string;
+  readonly error: ProcessingErrorLogFields;
+}
+
+export function processingErrorLogEntry(
+  error: unknown,
+  candidate?: ProcessingCandidate,
+): ProcessingErrorLogEntry {
+  const fields = processingErrorLogFields(error);
+  return candidate === undefined
+    ? { error: fields }
+    : { workspaceId: candidate.workspaceId, attachmentId: candidate.attachmentId, error: fields };
+}
+
 export interface AttachmentProcessorOptions extends ProcessAttachmentOptions {
   /** Called when processing one attachment throws (its transactions, not its content). */
   readonly onError?: (candidate: ProcessingCandidate, error: unknown) => void;

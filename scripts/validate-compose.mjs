@@ -368,7 +368,8 @@ if (!feed) {
 // empty, and `${` in `pid`, `ipc`, `network_mode`, `volumes_from` or `extends`. A top-level
 // secret's or config's `file:` is a bind too and takes the same rules (credentials review of
 // #1774). The socket's own volume has no key beyond its driver and options (a `name:` would make it
-// another volume).
+// another volume). Nothing brings in another compose file's services — a top-level `include`, an
+// `extends` naming a `file` — since this check reads one file.
 {
   const problems = [];
   const service = doc.services?.['attachment-parser'];
@@ -477,6 +478,14 @@ if (!feed) {
     problems.push(
       'volume attachment-parser-socket has keys other than driver and driver_opts (type, device, o)',
     );
+  // Another compose file is invisible to this check (credentials review of #1774): `include`
+  // brings in its services, and an `extends` that names a `file` brings in a service block from it.
+  if (doc.include !== undefined) problems.push('the file includes another compose file');
+  for (const [name, other] of Object.entries(doc.services ?? {})) {
+    const extended = other?.extends;
+    if (extended !== null && typeof extended === 'object' && 'file' in extended)
+      problems.push(`${name} extends a service from another file`);
+  }
   // A top-level secret's or config's `file:` is bind-mounted into every service that takes it
   // (credentials review of #1774): the same name and host-path rules as a mount.
   for (const kind of ['secrets', 'configs']) {

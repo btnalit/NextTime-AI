@@ -68,7 +68,7 @@ test('controls: a service that does not name the parser, and its variables in an
   const sidecar = checked(
     withSidecar(
       original,
-      '    image: busybox\n    pid: host\n    volumes: ["./deploy/caddy/Caddyfile:/x:ro", "${NEXTTIME_DATA:?}/sidecar:/y", "alias:/z"]\n',
+      '    image: busybox\n    pid: host\n    extends: { service: fake-llm }\n    volumes: ["./deploy/caddy/Caddyfile:/x:ro", "${NEXTTIME_DATA:?}/sidecar:/y", "alias:/z"]\n',
     ).replace('\nvolumes:\n', '\nvolumes:\n  alias: { driver: local }\n'),
   );
   assert.equal(sidecar.length, 1);
@@ -301,6 +301,13 @@ const aliases = [
         '\nsecrets:\n',
         '\nsecrets:\n  alias: { file: "${NEXTTIME_DATA}/../../etc/shadow" }\n',
       ),
+  ],
+  // Another compose file is not read by this check, so nothing may bring its services in
+  // (credentials review of #1774, compose-guard-include-extends-file).
+  ['a top-level include of another compose file', (t) => `${t}\ninclude:\n  - side.yml\n`],
+  [
+    'a service extending a service from another file',
+    (t) => withSidecar(t, '    extends: { file: side.yml, service: side }\n'),
   ],
   // Only a check that reads merge keys sees this bind (yaml's merge: true).
   [

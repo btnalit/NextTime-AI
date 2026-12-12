@@ -38,7 +38,7 @@ import {
   attachmentPromptFor,
   createAttachmentProcessor,
   expireAttachmentsOnce,
-  processingErrorLogFields,
+  processingErrorLogEntry,
   setAttachmentProcessor,
   unsetAttachmentProcessor,
 } from './application/attachment/index.js';
@@ -695,9 +695,10 @@ export interface CreateBackgroundServicesOptions {
    * Default `DEFAULT_ATTACHMENT_PROCESSING_SWEEP_INTERVAL_MS` (1 minute); `0` sweeps only at start.
    */
   readonly attachmentProcessingSweepIntervalMs?: number;
-  /** Called when processing one attachment throws (its transactions, never its content), or a
-   *  sweep's scan does. Defaults to a no-op; `main()` logs it. */
-  readonly onAttachmentProcessingError?: (error: unknown) => void;
+  /** Called when processing one attachment throws (its transactions, never its content) — with
+   *  that attachment — or a sweep's scan does (no attachment). Defaults to a no-op; `main()` logs
+   *  it (`processingErrorLogEntry`). */
+  readonly onAttachmentProcessingError?: (error: unknown, candidate?: ProcessingCandidate) => void;
   /** Called when an attachment could not be read and is `failed` — with the kernel's reason, never
    *  the text. Defaults to a no-op; `main()` logs it at warn. */
   readonly onAttachmentProcessingFailure?: (candidate: ProcessingCandidate, reason: string) => void;
@@ -1062,7 +1063,7 @@ export function createBackgroundServices(
   // takes what a kick missed.
   const onAttachmentProcessingError = options.onAttachmentProcessingError ?? (() => {});
   const attachmentProcessor = createAttachmentProcessor(options.pool, {
-    onError: (_candidate, error) => onAttachmentProcessingError(error),
+    onError: (candidate, error) => onAttachmentProcessingError(error, candidate),
     ...(options.onAttachmentProcessingFailure
       ? { onFailure: options.onAttachmentProcessingFailure }
       : {}),
@@ -1411,7 +1412,7 @@ export function createBackgroundServices(
         // `processing`), then on an interval unless `attachmentProcessingSweepIntervalMs === 0`.
         setAttachmentProcessor(attachmentProcessor);
         const attachmentProcessingSweep = (): void => {
-          attachmentProcessor.sweep().catch(onAttachmentProcessingError);
+          attachmentProcessor.sweep().catch((err: unknown) => onAttachmentProcessingError(err));
         };
         attachmentProcessingSweep();
         const attachmentProcessingSweepIntervalMs =
@@ -2063,9 +2064,10 @@ export function main(): void {
       onAttachmentExpiryError: (err: unknown) => app.log.error(err),
       onAttachmentExpiryComplete: ({ expired }: { expired: number }) =>
         app.log.info({ expired }, 'attachment expiry sweep complete'),
-      // Its kind alone: a constraint's `detail` carries the row, a worksheet's name among it.
-      onAttachmentProcessingError: (err: unknown) =>
-        app.log.error({ error: processingErrorLogFields(err) }, 'attachment processing failed'),
+      // Which file and the error's kind alone: a constraint's `detail` carries the row, a
+      // worksheet's name among it.
+      onAttachmentProcessingError: (err: unknown, candidate?: ProcessingCandidate) =>
+        app.log.error(processingErrorLogEntry(err, candidate), 'attachment processing failed'),
       onAttachmentProcessingFailure: (candidate: ProcessingCandidate, reason: string) =>
         app.log.warn(
           { workspaceId: candidate.workspaceId, attachmentId: candidate.attachmentId, reason },
