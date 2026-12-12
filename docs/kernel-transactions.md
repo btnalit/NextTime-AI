@@ -92,7 +92,7 @@ dispatch 的「一个能力调用一个事务」不为 B 档拆，因为审计�
 | 9 | 健康探测：`platform_status` 的 healthz | 0 | HTTP healthz（2 s） | 无 | — | 已改：读库在事务里，探测和备份状态在 `afterCommit` 里 | #1762 |
 | 9 | 同上：`get_gatekeeper`、`test_gate_instance` | 2 | 门 health（3 s）；`test_gate_instance` 再加 `describe_operations`（15 s） | 无，调用前只读 | B | 登记保留 | — |
 | 10 | `connection-handlers.ts` `create_connection` 的 `storeConnectedAccount` | 0 | 门上存成员凭据（15 s，写） | 消费掉的连接密钥行、落地的新行 | — | 已改（先存后落库，门侧撤回）：dispatch 事务里只做检查（秘密只读、不消费；卡片只读，取凭据格的主人），提交的只有调用的审计行。提交后在不开事务的连接上试拿以秘密盐为键的会话锁（`adapters/db/session-lock.ts`；拿不到立刻 409 `connection_secret_in_use`，「正被另一次连接使用」），短事务复核秘密，事务外再跑一次出站检查、读清单、存凭据，再开事务重做会变的检查（连接器三态、平台实例、秘密没被占、没用于提议）、消费秘密、落库，写 `gatekeeper.self_connected`。落库被拒，或存凭据的结果不明（超时、请求可能已发出后断连、读不懂的回答；只有「没发出去」和门的 3xx/4xx 拒绝算没存，`gateCallChangedNothing`）时，先从门上撤回凭据（`deleteConnectedAccount`，尽力；撤回失败打一行只带工作区、阶段和封闭集错误码的 warn，并在原错误末尾说凭据留在了或可能留在了门上，HTTP 报错的 `details.credentialLeftOnGate` 同时带 `stored` 或 `possibly_stored`），再在自己的短事务里写 `connection.not_created`（阶段、错误码、格主、`credentialStored`（`true` 或 `'unknown'`）、`credentialRemoved`），最后抛原错误；锁握到撤回做完。落库事务跑完、`COMMIT` 报错时，换一条连接按盐查 Gatekeeper：查到的正是这次落下的，就当连接已建成，照常返回、不撤回、不记 `not_created`。秘密没消费、可再用。撤回删的是 `(门, 格主)` 那一格：自接入的门只认一个秘密，同一地址上别的成功落库用的必然是同一个盐，已被这把锁排除。同一个秘密同一时刻只有一次 `create_connection` 往外发（预览、提议先发后消费，不在这把锁的范围里） | #1769 |
-| 11 | `handlers.ts` `invoke_worker` | 0 | supervisor `spawn`，失败时回收的 `terminate`（写） | dispatch 事务不持锁，Task 自己的行在各自的短事务里先提交 | — | 已改：事务里只做 `prepareWorkerInvocation`（定义、配额、插入排队的 Task），起 WorkerRun 在 `afterCommit` 里。起失败时 Task 记 `spawn_failed`、调用报错，调用的审计行已提交、指向这个 Task；提交后、起之前内核停了，Task 停在 `queued`，由回收器的 `spawn_lost` 收 | #1764 |
+| 11 | `handlers.ts` `invoke_worker` | 0 | supervisor `spawn`，失败时回收的 `terminate`（写） | dispatch 事务不持锁，Task 自己的行在各自的短事务里先提交 | — | 已改：事务里只做 `prepareWorkerInvocation`（定义、配额、插入排队的 Task；遗留 1087 起它在 dispatch 事务里，和审计行一起提交），起 WorkerRun 在 `afterCommit` 里。起失败时 Task 记 `spawn_failed`、调用报错，调用的审计行已提交、指向这个 Task；提交后、起之前内核停了，Task 停在 `queued`，由回收器的 `spawn_lost` 收 | #1764 |
 | 12 | `handlers.ts` `cancel_task` | 0 | supervisor `terminate`（写） | 同上 | — | 已改：取消 Task（`cancelTaskRow`）在 dispatch 事务里、和审计行一起提交，停 WorkerRun（`reapLiveWorkerRunsWith`）在 `afterCommit` 里；先定 Task、后收 run 的顺序不变。收 run 时先在一个短事务里把所有活着的 run 转成 terminated、吊销 Handle 树，再逐个停容器（同遗留 1046 的预算停止；#1765 随 #1764 评审的可选项改），停容器再久 Worker 也调不了能力 | 同上 |
 | 13 | `platform/runtime.ts` 运行时镜像的六处读（`tryListImages`、`tryListResidents`、`list_runtime_images`、`set_active_runtime_image`、`rollback_runtime_image`、`roll_entry_containers` 的列表） | 6 | supervisor 镜像、常驻容器列表（30 s） | 无，或在锁设置行之前 | B | 登记保留 | — |
 | 14 | `platform/runtime.ts` `roll_entry_containers` 的 `stopResident` | 0 | supervisor 停常驻容器（30 s，写） | 每个 principal 的会话 advisory lock，新 Turn 在等它 | — | 已改：锁本身当「正在换」的标记（`platform/entry-container-rolling.ts`）。dispatch 事务里只算要换谁，提交后逐人做：不开事务拿锁、短事务查进行中的 Turn、事务外停、放锁（放锁失败或没持有就销毁连接，锁随会话走）；发消息不再拿这把锁；入口 Turn 投递前 `pg_try_advisory_xact_lock` 探一下，拿不到就抛 `EntryContainerRollingError`、走 outbox 重试（按 info 记）。最坏情况停完后还要等约 32 s，发出后约 1 分钟才开始 | #1768 |
@@ -105,8 +105,7 @@ dispatch 的「一个能力调用一个事务」不为 B 档拆，因为审计�
 
 - `outboundTargetGuard` 在事务里解析 DNS（门地址变更预览、`create_connection` 的 dispatch 事务；`create_connection` 提交后紧挨着读清单再查一次）。它不是对门、supervisor 这些进程的调用，守卫不看；
   解析器自己的超时是上限。
-- 嵌套连接：`invoke_worker` 的前半（`prepareWorkerInvocation`）在外层 dispatch 事务占着一条池连接时，再从同一个池取连接开短事务。
-  池满时外层等内层的连接，要等到 1069 的取连接上限（30 s）报错。这不是外部调用，记在这里；起 WorkerRun 挪到提交后，前半已经
-  不必自己提交，可以改在 dispatch 事务里做。改了以后排队 Task 的插入和 dispatch 一起提交、一起回滚：现在 dispatch 回滚（比如
-  审计写入失败）会留下一个没有 WorkerRun 的排队 Task，60 s 后由 `spawn_lost` 失败掉。这是下一步，不在清 A 档的范围里。
-  `cancel_task` 的这种嵌套随第 12 处去掉了。
+- 嵌套连接：`invoke_worker` 的前半（`prepareWorkerInvocation`）原先在外层 dispatch 事务占着一条池连接时，再从同一个池取连接开
+  短事务，池满时外层等内层的连接。它不是外部调用，没算进登记表；遗留 1087 把前半改在 dispatch 事务里做，排队 Task 的插入和
+  调用的审计行一起提交、一起回滚，dispatch 回滚（比如审计写入失败）不再留下等 `spawn_lost` 收的排队 Task。`cancel_task` 的
+  这种嵌套随第 12 处去掉了。

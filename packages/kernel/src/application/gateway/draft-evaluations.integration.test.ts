@@ -1762,6 +1762,38 @@ describe.runIf(DATABASE_URL !== undefined)(
           reasons[1],
         ],
       });
+      // Legacy 1089: a call that fails after it committed leaves a second row under the same
+      // action, newer than the call's own, with the same params copy and none of what the call
+      // added (`acknowledgedFailures`, `evaluation`). The version was still published on the
+      // call's evidence, so that row is not the publish record (review #493 on #1782).
+      // `publish_skill` has no `afterCommit` today; the row is written here as dispatch would.
+      const publishRow = await asOwnerRole((client) =>
+        client.query<{ actor: string; payload: Record<string, unknown> }>(
+          `select actor_principal_id as actor, payload from audit_records
+            where workspace_id = $1 and action = 'publish_skill' and resource_id = $2
+            order by created_at desc limit 1`,
+          [workspaceId, notesId],
+        ),
+      );
+      const publishedOn = (await readSkill(person('member'), 2)).publishEvidence;
+      await asApp((client) =>
+        writeAudit(client, {
+          workspaceId,
+          actorPrincipalId: publishRow.rows[0]?.actor ?? people.owner,
+          action: 'publish_skill',
+          resourceType: 'skill',
+          resourceId: notesId,
+          payload: {
+            channel: publishRow.rows[0]?.payload.channel,
+            onBehalfOf: publishRow.rows[0]?.payload.onBehalfOf,
+            params: publishRow.rows[0]?.payload.params,
+            afterCommit: true,
+            outcome: 'failed',
+            failure: { code: 'internal_error', status: 500 },
+          },
+        }),
+      );
+      expect((await readSkill(person('member'), 2)).publishEvidence).toEqual(publishedOn);
       // Version 1 was published with no evaluation of its content: evidence, none of it.
       expect((await readSkill(person('member'), 1)).publishEvidence).toEqual({
         evaluation: null,

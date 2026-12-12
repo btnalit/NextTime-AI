@@ -400,7 +400,9 @@ function text(value: unknown): string | null {
  * acknowledgements of the call's params copy (`SkillPublishRecordWire`). `null` when there is no
  * such record, or it holds no evidence: a version published before S10 E3-3 kept it, or not
  * through `publish_skill`. A version is published once, so one record answers; the newest is read
- * should there be more. The acknowledgement reasons are a person's words, shown as `shownFreeText`
+ * should there be more. A row dispatch writes when a call fails after it committed (`afterCommit`,
+ * legacy 1089) copies the call's params but not what it added, so it is never the record. The
+ * acknowledgement reasons are a person's words, shown as `shownFreeText`
  * shows them; a verdict or reason the vocabulary no longer has reads as `null`.
  */
 export async function readSkillPublishRecord(
@@ -413,6 +415,7 @@ export async function readSkillPublishRecord(
     `select payload from audit_records
      where workspace_id = $1 and resource_id = $2::uuid and resource_type = 'skill'
        and action = $3 and payload -> 'params' -> 'version' = to_jsonb($4::int)
+       and not payload ? 'afterCommit'
      order by created_at desc, id desc
      limit 1`,
     [workspaceId, skillId, PUBLISH_SKILL_AUDIT_ACTION, version],

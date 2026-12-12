@@ -21,6 +21,7 @@ import {
 import { InvokeWorkerDefinitionNotEnabledError, terminateTask } from '../task/index.js';
 import { configureTaskRuntime, resetTaskRuntimeForTests } from '../task/runtime.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
+import { withAdminClient } from './auth.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 import { fixtureApiKeyHash } from './traversal-fixture.js';
@@ -696,6 +697,69 @@ describe.runIf(DATABASE_URL !== undefined)(
           { resource_id: rows.tasks[0]?.id, outcome: null },
           { resource_id: rows.tasks[0]?.id, outcome: 'failed' },
         ]);
+      });
+
+      // Legacy 1087 (#1764 review `tx1074-invoke-prepare-orphan`): the queued Task is written in
+      // the call's own transaction, so a call whose transaction does not commit leaves no Task —
+      // before, the Task committed on its own connection and waited for the reaper's `spawn_lost`.
+      it('a call whose transaction rolls back leaves no Task and starts nothing (legacy 1087)', async () => {
+        const principalId = await adminInsertPrincipal('owner', 'legacy-1087-rolls-back');
+        const supervisorClient = new CommitCheckingSupervisorClient(pool, workspaceId, principalId);
+        configureTaskRuntime({ pool, privateKey, supervisorClient });
+        const caller = await entryHandleCallerFor(principalId, 'owner');
+        // The call's audit row, written in its transaction after the handler, is refused for this
+        // one Principal: the transaction rolls back after the handler created the Task.
+        const guard = `invoke_rolls_back_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+        await withAdminClient(pool, async (client) => {
+          await client.query(
+            `create function ${guard}() returns trigger language plpgsql as $$
+             begin
+               raise exception 'refused for this test' using errcode = '23514';
+             end;
+             $$`,
+          );
+          await client.query(
+            `create trigger ${guard} before insert on audit_records for each row
+               when (new.action = 'invoke_worker' and new.actor_principal_id = '${principalId}')
+               execute function ${guard}()`,
+          );
+        });
+        let thrown: unknown;
+        try {
+          await dispatchCapability({ pool }, caller, 'invoke_worker', {
+            definitionId: workerDefinitionId,
+            version: 1,
+            input: { job: 'rolls-back' },
+          });
+        } catch (err) {
+          thrown = err;
+        } finally {
+          await withAdminClient(pool, async (client) => {
+            await client.query(`drop trigger if exists ${guard} on audit_records`);
+            await client.query(`drop function if exists ${guard}()`);
+          });
+        }
+
+        expect((thrown as { code?: unknown } | undefined)?.code).toBe('23514');
+        expect(supervisorClient.seenAtSpawn).toEqual([]);
+        const tasks = await inTx(principalId, async (client) => {
+          const { rows } = await client.query<{ id: string }>(
+            'select id from tasks where workspace_id = $1 and on_behalf_of = $2',
+            [workspaceId, principalId],
+          );
+          return rows;
+        });
+        expect(tasks).toEqual([]);
+
+        // The same call once the refusal is gone starts its Worker: the rolled-back attempt left
+        // no Task for the call's idempotency key to land on.
+        const started = (await dispatchCapability({ pool }, caller, 'invoke_worker', {
+          definitionId: workerDefinitionId,
+          version: 1,
+          input: { job: 'rolls-back' },
+        })) as { id: string; status: string };
+        expect(started).toMatchObject({ status: 'running' });
+        expect(supervisorClient.seenAtSpawn).toEqual([true]);
       });
 
       it('cancel_task stops the Task’s WorkerRuns after its transaction committed (site 12)', async () => {
