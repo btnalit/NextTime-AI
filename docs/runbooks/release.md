@@ -56,7 +56,7 @@ workflow**（防止递归触发）。后果：release-please 开的这个 releas
 
 release PR 落后 0 而又需要 CI 时，没有正当的办法，告诉协调线程等下一个 main 提交。
 
-**镜像签名碰上 Rekor 409 时（v0.65.0 遇到过）**：发布 run 的 `build-sign` 在 `cosign sign` 这一步报 `createLogEntryConflict`（409，透明日志里已有同样的条目），这是 Sigstore 那边的问题，与代码无关，镜像已经推上去了，只是没签上。先「Re-run failed jobs」一次；还失败的话，不要再重跑整个 release run，在 Actions 手动 dispatch `publish-images`（`tag` = 这个版本），它会重新构建、签名并扫描全部 11 个镜像；成功后再手动 dispatch 一次 `release-channel`，写出 `channel.json`。tag 和 GitHub Release 不受影响，不用重做。
+**镜像签名碰上 Rekor 409 时（v0.65.0 遇到过）**：发布 run 的 `build-sign` 在 `cosign sign` 这一步报 `createLogEntryConflict`（409，透明日志里已有同样的条目），这是 Sigstore 那边的问题，与代码无关，镜像已经推上去了，只是没签上。先「Re-run failed jobs」一次；还失败的话，不要再重跑整个 release run，在 Actions 手动 dispatch `publish-images`（`tag` = 这个版本），它会重新构建、签名并扫描全部 12 个镜像；成功后再手动 dispatch 一次 `release-channel`，写出 `channel.json`。tag 和 GitHub Release 不受影响，不用重做。
 
 ## 3. 主机怎么跟随一个 release tag
 
@@ -78,7 +78,7 @@ sh /tmp/apply-release-vX.Y.Z.sh vX.Y.Z             # 仅显式需要时：源码
     git show vX.Y.Z:scripts/apply-release.sh > /tmp/apply-release-vX.Y.Z.sh
     sh /tmp/apply-release-vX.Y.Z.sh --prefetch vX.Y.Z    # 日志 drills/prefetch-vX.Y.Z-<ts>.log，最后一行必须是 RESULT ok
 
-`--prefetch` 只跑目标 tag 自己的 `pull-images.sh --prefetch`：拉取 + 验签 11 个平台镜像（每个的
+`--prefetch` 只跑目标 tag 自己的 `pull-images.sh --prefetch`：拉取 + 验签 12 个平台镜像（每个的
 `org.opencontainers.image.revision` 必须等于 tag 的 commit），再补拉目标 compose 文件里钉 digest 的
 第三方镜像、`docker/dockerfile:1.7` 和验收 fixture 的基础镜像（只补缺失的）。**不重打 tag、不切检出、
 不碰在跑的栈和数据库**，随时可跑、可重跑（已在的跳过）。每次拉取限时（`PULL_ATTEMPT_TIMEOUT`，默认
@@ -164,7 +164,7 @@ Worker 跑的 pi + platform-extension 会悄悄停在旧构建上），并从检
 的重启顺序（`docker compose up -d`）；运行层页的「pi 运行时」卡片随后显示还有几个常驻智能体在旧镜像上，
 一键升级即可。
 
-**拉取发布镜像（S9 D1，代替上面的构建）**：发版时 `release-please.yml` 的 `publish-images` job 把十一个
+**拉取发布镜像（S9 D1，代替上面的构建）**：发版时 `release-please.yml` 的 `publish-images` job 把十二个
 平台镜像推到 GHCR（`ghcr.io/<owner>/nexttime-ai-<service>:vX.Y.Z`，带 SBOM / provenance 与 cosign keyless
 签名；历史版本可在 Actions 手动跑 `publish-images` 补发）。检出切到同一个 tag 后：
 
@@ -928,6 +928,15 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **窗口前**（只读基线，不阻断升级）：`docker compose exec -T postgres psql -U nexttime -d nexttime -c "select count(*), max(now() - state_change) from pg_stat_activity where datname = 'nexttime' and state = 'idle in transaction';"`。现在就有闲置超过 5 分钟的事务时，升级后它们会开始被结束，先查清是哪一类再升。
 - **回滚**：只需回退代码。
 
+### 3.257 对话附件第二期：文档、表格与 PDF 经解析服务读（C-005 AT4，core 0069，0.70.1 之后的下一版）
+
+> 主机步骤：应用后；维护者本人：否
+
+- **现在**：多一个服务 `attachment-parser`（第 12 个镜像，无网络、无凭据、只读文件系统，一文件一子进程）。平台设置的「允许对话里的文档、表格和 PDF 文件」**默认关**，打开且解析服务在跑时，对话里才能上传这三类，内容按页、按行给到智能体。core 0069 纯新增（§6 一行）。日常怎么看、够不着时、解析库出安全公告时怎么办见 `operations.md` §17。
+- **升级影响**：`pull-images.sh --prefetch` 多拉、多验签一个镜像；多一个常驻容器；内核多一个只读挂载和两个变量，都在 compose 里写好，不需要改 `.env`。升级后内核还不会把任何文件交给它，直到平台管理员打开文档开关。
+- **应用后**（只读）：`docker compose ps attachment-parser` 为 running；`docker inspect -f '{{.HostConfig.NetworkMode}} {{.HostConfig.Runtime}}' <解析服务容器>` 为 `none` 与守护进程的默认运行时；`docker inspect -f '{{.RestartCount}}' <解析服务容器>` 隔几分钟读两次不变；控制台「运行状态」的服务健康里有解析服务一行。`accept_s2` 的文档场景默认只跑只读的 `doc-parser`；写入那半段要设 `ACCEPT_ATTACHMENTS=1`，会临时打开两个平台开关、跑完设回，主机上要维护者当场同意（`host-accept-s2.md` §2）。
+- **回滚**：回退前先 `docker compose rm -sf attachment-parser`，卷可留可删。core 0069 本身对上一版是纯新增；但从 v0.70.1 起的 staging 升级演练（AT4e）里 `rollback-code` 打了 NOTE：v0.70.1 的代码在这一版的库上跑不通（这一版的附件迁移从 core 0067 起都是 v0.70.1 没有的），**回到 v0.70.1 要按 §5 恢复数据库**，不能只回退代码。
+
 ## 4. Hotfix 流程
 
 线上 tag 之后发现一个必须马上修的问题，不等下一次常规 release：
@@ -1019,6 +1028,7 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | core `0067_attachments`（C-005 AT1）：新表 `attachments`、`attachment_contents`、`attachment_segments`，三张都强制 RLS，七条策略、三个索引，函数 `attachment_transition_allowed`、`attachments_guard`、`attachments_release_content`、`attachment_chat_readable`、`attachment_workspace_bytes`，以及两个触发器 | 可逆 | 纯新增：上一版代码不读不写这三张表；上一版的 `purge_workspace` 按 `workspace_id` 列找到它们、按外键排好顺序，删工作区时一并删除。CI 可逆性探针在本 PR 上对上一版实测 | 只需回退代码，表留着。要撤 schema：`drop table attachment_segments, attachment_contents, attachments;`，再删上面五个函数，最后删 `schema_migrations` 里 core 67 那一行。撤掉会丢掉所有已存的附件，要找回只能从升级前的备份恢复 |
 | 0.70.1 之后的下一版 | core `0068_outbox_next_attempt`（遗留 1068）：`outbox` 加可空列 `next_attempt_at timestamptz` | 可逆 | 纯新增：上一版的认领与计数都列出自己的列名，不读不写这一列；回退代码后派发器忽略它，回到按轮询间隔重试 | 只需回退代码。要撤 schema：`alter table outbox drop column next_attempt_at;`，再删 `schema_migrations` 里 core 68 那一行 |
 | 0.70.1 之后的下一版 | linkage `0006_goal_awaiting_confirmation_notifications`（遗留 1065）：约束 `notifications_kind_subject` 多一种 kind `goal_awaiting_confirmation`（对象类型 `goal_run`） | 可逆 | 上一版（0.70.1）没有这张表，linkage 0004–0006 同在这一版；带 0004 的版本只列、只数它 `KNOWN_KINDS` 里的种类，这种行不进它的任何读，下次升级又出现 | 只需回退代码。要撤 schema：先删这种 kind 的行，再按 linkage 0005 重建约束 |
+| 0.70.1 之后的下一版 | core `0069_attachment_units`（C-005 AT4c）：新表 `attachment_units`（强制 RLS，同 `attachment_segments`），`attachments` 加 `error_reason`、`parse_attempts` 两列，重定义 0067 的 `attachments_guard`、`attachments_release_content` | 可逆 | 纯新增：上一版代码不读不写新表与新列，它写的行（`parse_attempts` 取默认 0，`parse_failed` 可以没有原因）照旧过重定义后的守卫；工作区清除按 `workspace_id` 找到新表 | 只需回退代码（回到 v0.70.1 另见 §3.257：那一版没有附件表，要恢复数据库）。要撤 schema：`drop table attachment_units`，`alter table attachments drop column parse_attempts, drop column error_reason`，按 0067 原文重建那两个函数，再删 `schema_migrations` 里 core 69 那一行；丢的是就绪文档的页与工作表、失败原因、处理中文件的交接计数 |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：
