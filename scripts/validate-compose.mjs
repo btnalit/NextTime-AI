@@ -360,7 +360,13 @@ if (!feed) {
 // `pid`/`ipc`/`network_mode: service:attachment-parser`, a merge key that brings its volume in, a
 // bind of that volume's directory each reach its socket or its processes without touching its own
 // block. The kernel is read without the two variables and the one read-only mount it may have. No
-// service binds Docker's data root (/var/lib/docker), where every volume's directory is.
+// service binds Docker's data root (/var/lib/docker), where every volume's directory is, or what
+// holds it. What could stand for them is refused too (credentials review of #1773, second round):
+// another top-level volume that names the parser (an external `name:` that is its volume) or whose
+// device is Docker's data root, a name or a mount source spelled through an interpolation's default
+// value, a path that climbs with `..`, one that is the root once a variable that may be empty is
+// empty, and `${` in `pid`, `ipc`, `network_mode`, `volumes_from` or `extends`. The socket's own
+// volume has no key beyond its driver and options (a `name:` would make it another volume).
 {
   const problems = [];
   const service = doc.services?.['attachment-parser'];
@@ -394,6 +400,40 @@ if (!feed) {
     typeof entry === 'string'
       ? entry
       : `${entry?.source}:${entry?.target}${entry?.read_only ? ':ro' : ''}`;
+  // The source of a volume entry; a string's colons inside `${…}` are not separators.
+  const mountSourceOf = (entry) => {
+    if (typeof entry !== 'string') return String(entry?.source ?? '');
+    let depth = 0;
+    for (let at = 0; at < entry.length; at += 1) {
+      if (entry.startsWith('${', at)) {
+        depth += 1;
+        at += 1;
+      } else if (entry[at] === '}' && depth > 0) depth -= 1;
+      else if (entry[at] === ':' && depth === 0) return entry.slice(0, at);
+    }
+    return entry;
+  };
+  // What is wrong with a host path a service binds or a volume's device names, if anything:
+  // an interpolation with a default or alternative value (the file could spell any path through
+  // it), a path that climbs with `..`, and Docker's data root or what holds it, however spelled —
+  // read as written and with every variable that may be empty left empty (an unset `${X}` is "";
+  // only `${X:?}` cannot be), and a `var/lib/docker` run anywhere in it.
+  const hostPathProblem = (text) => {
+    const raw = String(text);
+    if (/\$\{[A-Za-z_][A-Za-z0-9_]*:?[-+]/.test(raw))
+      return 'interpolates a default or alternative value';
+    if (raw.split('/').includes('..')) return 'climbs with ..';
+    const unset = raw.replace(
+      /\$\{[A-Za-z_][A-Za-z0-9_]*(\?[^}]*)?\}|\$[A-Za-z_][A-Za-z0-9_]*/g,
+      '',
+    );
+    for (const spelling of [raw, unset]) {
+      const normal = path.posix.normalize(spelling).replace(/\/$/, '') || '/';
+      if (['/', '/var', '/var/lib'].includes(normal) || /(^|\/)var\/lib\/docker(\/|$)/.test(normal))
+        return "is or holds Docker's data root";
+    }
+    return null;
+  };
   const SOCKET_MOUNT = 'attachment-parser-socket:/run/attachment-parser';
   const SOCKET_ENV = {
     ATTACHMENT_PARSER_SOCKET: '/run/attachment-parser/parser.sock',
@@ -429,6 +469,23 @@ if (!feed) {
   }
   const volume = doc.volumes?.['attachment-parser-socket'];
   if (
+    !same(Object.keys(volume ?? {}).sort(), ['driver', 'driver_opts']) ||
+    !same(Object.keys(volume?.driver_opts ?? {}).sort(), ['device', 'o', 'type'])
+  )
+    problems.push(
+      'volume attachment-parser-socket has keys other than driver and driver_opts (type, device, o)',
+    );
+  for (const [key, declared] of Object.entries(doc.volumes ?? {})) {
+    if (key === 'attachment-parser-socket') continue;
+    if (JSON.stringify(declared ?? {}).includes('attachment-parser'))
+      problems.push(`volume ${key} names attachment-parser`);
+    if (JSON.stringify([declared?.name ?? null, declared?.external ?? null]).includes('${'))
+      problems.push(`volume ${key} interpolates its name`);
+    const device = declared?.driver_opts?.device;
+    const problem = device === undefined ? null : hostPathProblem(device);
+    if (problem) problems.push(`volume ${key}'s device ${device} ${problem}`);
+  }
+  if (
     volume?.driver !== 'local' ||
     volume?.driver_opts?.type !== 'tmpfs' ||
     volume?.driver_opts?.device !== 'tmpfs' ||
@@ -456,12 +513,14 @@ if (!feed) {
           : [];
     if (!same(mounts, wanted))
       problems.push(`${name} mounts attachment-parser-socket as ${JSON.stringify(mounts)}`);
-    for (const entry of (other.volumes ?? []).map(mountOf)) {
-      const source = path.posix.normalize(entry.split(':')[0]);
-      if (['/', '/var', '/var/lib', '/var/lib/docker'].includes(source.replace(/\/$/, '') || '/'))
-        problems.push(`${name} binds ${source}, which holds Docker's volumes`);
-      else if (source.startsWith('/var/lib/docker/'))
-        problems.push(`${name} binds ${source}, under Docker's volumes`);
+    for (const entry of other.volumes ?? []) {
+      const source = mountSourceOf(entry);
+      const problem = hostPathProblem(source);
+      if (problem) problems.push(`${name} mounts ${source}, which ${problem}`);
+    }
+    for (const key of ['pid', 'ipc', 'network_mode', 'volumes_from', 'extends']) {
+      if (other[key] !== undefined && JSON.stringify(other[key]).includes('${'))
+        problems.push(`${name}'s ${key} interpolates (${JSON.stringify(other[key])})`);
     }
     if (name === 'attachment-parser') continue;
     const block = { ...other };
