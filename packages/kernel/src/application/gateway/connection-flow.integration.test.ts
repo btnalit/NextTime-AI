@@ -120,14 +120,40 @@ async function listPublicTables(pool: Pool): Promise<readonly string[]> {
   }
 }
 
-/** Whole-row-to-text ILIKE over one table — catches the needle regardless of which column or
- *  jsonb path it might be hiding in. */
-async function tableContainsSubstring(pool: Pool, table: string, needle: string): Promise<boolean> {
+/** Whether `needle` is anywhere in one table — in any column, whichever jsonb path it might be
+ *  hiding in. Text of every column but `bytea` is searched as one row, case-insensitively;
+ *  a `bytea` column by its bytes (`position`), since as row text it is hex (`\x…`), where no
+ *  plaintext needle ever matches. Searching an attachment's bytes that way is also what keeps this
+ *  scan quick: casting them to hex made it most of this test's time, near its timeout. */
+async function tableContainsSubstring(
+  pool: Pool,
+  table: string,
+  needle: string,
+  schema = 'public',
+): Promise<boolean> {
   const client = await pool.connect();
   try {
+    const columns = await client.query<{ column_name: string; data_type: string }>(
+      `select column_name, data_type from information_schema.columns
+        where table_schema = $1 and table_name = $2 order by ordinal_position`,
+      [schema, table],
+    );
+    const quoted = (column: string) => `t."${column.replaceAll('"', '""')}"`;
+    const asText = columns.rows
+      .filter((c) => c.data_type !== 'bytea')
+      .map((c) => quoted(c.column_name));
+    const conditions = [
+      ...(asText.length > 0
+        ? [`strpos(lower(row(${asText.join(', ')})::text), lower($1::text)) > 0`]
+        : []),
+      ...columns.rows
+        .filter((c) => c.data_type === 'bytea')
+        .map((c) => `position(convert_to($1::text, 'UTF8') in ${quoted(c.column_name)}) > 0`),
+    ];
+    expect(conditions.length).toBeGreaterThan(0);
     const result = await client.query(
-      `select 1 from "${table}" where "${table}"::text ilike $1 limit 1`,
-      [`%${needle}%`],
+      `select 1 from "${schema}"."${table}" t where ${conditions.join(' or ')} limit 1`,
+      [needle],
     );
     return (result.rowCount ?? 0) > 0;
   } finally {
@@ -229,6 +255,29 @@ describe.runIf(DATABASE_URL !== undefined)(
       await targetSystemApp.close();
       await rm(connectedAccountDir, { recursive: true, force: true });
       await pool.end();
+    });
+
+    it('the scan below finds its needle in any column of a table, a bytea column too', async () => {
+      const schema = `connection_flow_probe_${randomUUID().replace(/-/g, '')}`;
+      const admin = await pool.connect();
+      try {
+        await admin.query(`create schema "${schema}"`);
+        await admin.query(`create table "${schema}".probe (id int, note text, blob bytea)`);
+        await admin.query(
+          `insert into "${schema}".probe values (1, 'nothing here', null), (2, null, convert_to($1, 'UTF8'))`,
+          [`before-${CREDENTIAL_SECRET}-after`],
+        );
+        expect(await tableContainsSubstring(pool, 'probe', CREDENTIAL_SECRET, schema)).toBe(true);
+        await admin.query(`update "${schema}".probe set blob = null`);
+        expect(await tableContainsSubstring(pool, 'probe', CREDENTIAL_SECRET, schema)).toBe(false);
+        await admin.query(`update "${schema}".probe set note = upper($1) where id = 2`, [
+          CREDENTIAL_SECRET,
+        ]);
+        expect(await tableContainsSubstring(pool, 'probe', CREDENTIAL_SECRET, schema)).toBe(true);
+      } finally {
+        await admin.query(`drop schema if exists "${schema}" cascade`);
+        admin.release();
+      }
     });
 
     it('runs the full request_connection → create_connection → publish → connect_gatekeeper flow with no credential ever persisted in the kernel', async () => {
@@ -382,6 +431,6 @@ describe.runIf(DATABASE_URL !== undefined)(
         headers: { authorization: `Bearer ${connectionSecret}` },
       });
       expect(withConnectionSecret.status).toBe(200);
-    });
+    }, 30_000); // steps 8 and 9 read every table, so this test's time grows with the database's.
   },
 );
