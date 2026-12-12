@@ -28,13 +28,47 @@ import type { PoolClient } from 'pg';
  */
 export type DomainEvent = Extract<PlatformEvent, { type: PlatformEventName }>;
 
+/** The longest {@link EnqueueOptions.delayMs} `enqueue()` accepts: a day. */
+export const OUTBOX_MAX_DELAY_MS = 86_400_000;
+
+export interface EnqueueOptions {
+  /**
+   * Deliver the event no sooner than this many milliseconds after the enqueuing transaction
+   * writes it (legacy 967 stage 3, W3-1: a Task's handoff is judged once the usage of its last
+   * calls has had time to arrive). The row's `next_attempt_at` (core 0068) is set to that moment,
+   * and the dispatcher's claim already skips a row whose moment has not come. A delayed row is
+   * therefore delivered after rows enqueued behind it: only an event whose consumers do not rely
+   * on the dispatcher's id order (application/outbox/dispatcher.ts, "Order") may be delayed.
+   * A whole number from 0 to {@link OUTBOX_MAX_DELAY_MS}; 0 or absent writes the row as before.
+   */
+  readonly delayMs?: number;
+}
+
 /** Validates `event` against `PlatformEventSchema` (throws on shape mismatch) and appends it to
- *  `outbox` for `event.workspaceId`. */
-export async function enqueue(client: PoolClient, event: DomainEvent): Promise<void> {
+ *  `outbox` for `event.workspaceId`, claimable at once or after `options.delayMs`. */
+export async function enqueue(
+  client: PoolClient,
+  event: DomainEvent,
+  options: EnqueueOptions = {},
+): Promise<void> {
   PlatformEventSchema.parse(event);
+  const delayMs = options.delayMs ?? 0;
+  if (!Number.isSafeInteger(delayMs) || delayMs < 0 || delayMs > OUTBOX_MAX_DELAY_MS) {
+    throw new RangeError(
+      `enqueue: the delay must be a whole number of milliseconds from 0 to ${OUTBOX_MAX_DELAY_MS}`,
+    );
+  }
+  if (delayMs === 0) {
+    await client.query(
+      'insert into outbox (workspace_id, event_type, payload) values ($1, $2, $3::jsonb)',
+      [event.workspaceId, event.type, JSON.stringify(event)],
+    );
+    return;
+  }
   await client.query(
-    'insert into outbox (workspace_id, event_type, payload) values ($1, $2, $3::jsonb)',
-    [event.workspaceId, event.type, JSON.stringify(event)],
+    `insert into outbox (workspace_id, event_type, payload, next_attempt_at)
+     values ($1, $2, $3::jsonb, now() + $4::bigint * interval '1 millisecond')`,
+    [event.workspaceId, event.type, JSON.stringify(event), delayMs],
   );
 }
 

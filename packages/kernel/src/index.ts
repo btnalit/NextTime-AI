@@ -111,6 +111,7 @@ import { checkDefaultModules } from './application/platform/modules.js';
 import {
   configureTaskRuntime,
   registerActionRequestRoutingConsumer,
+  registerTaskHandoffConsumer,
   runTaskReaper,
 } from './application/task/index.js';
 import {
@@ -1015,6 +1016,8 @@ export function createBackgroundServices(
   // touches Handle signing or the supervisor, only reads governance/approval's and
   // application/task's public surfaces.
   const unsubscribeLinkage = registerLinkageConsumers(dispatcher, { pool: options.pool });
+  // Legacy 967 stage 3 (W3-1): a reported handoff is judged once its delayed event comes due.
+  const unsubscribeTaskHandoff = registerTaskHandoffConsumer(dispatcher, { pool: options.pool });
 
   // S2.4: the ApprovalDrainer's async trigger paths — an outbox consumer on
   // ActionRequestUpdated{approved|auto_approved}, and a periodic tick as the crash-resilient
@@ -1520,6 +1523,7 @@ export function createBackgroundServices(
       dispatcher.stop();
       unsubscribeTurnStarted();
       unsubscribeLinkage();
+      unsubscribeTaskHandoff();
       unsubscribeActionRequestDrain();
       unsubscribeGatekeeperAddressChanged();
       unsubscribeActionRequestRouting?.();

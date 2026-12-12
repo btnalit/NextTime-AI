@@ -55,6 +55,7 @@ export const PLATFORM_EVENT_NAMES = [
   'GoalRunUpdated',
   'StepRunUpdated',
   'TriggerUpdated',
+  'TaskHandoffReported',
 ] as const;
 
 export type PlatformEventName = (typeof PLATFORM_EVENT_NAMES)[number];
@@ -204,6 +205,17 @@ const BudgetWarningEvent = z.object({
   taskId: z.string().optional(),
   turnId: z.string().optional(),
   percent: z.number().min(0).max(100),
+});
+
+/** Legacy 967 stage 3 (W3-1, design §4.6): a Task completed with a handoff (its result lists what
+ *  is still to do) and waits for the kernel to judge whether it stopped near its budget. Written in
+ *  the transaction that accepts the result, to be delivered no sooner than a short delay later, by
+ *  which time the run's last model calls have been counted (`application/task/handoff.ts`). The
+ *  Task id only: the judgment reads everything else from the rows. */
+const TaskHandoffReportedEvent = z.object({
+  type: z.literal('TaskHandoffReported'),
+  workspaceId: z.string(),
+  taskId: z.string(),
 });
 
 /** S11 GO2 (plan §4.2 item 5): every GoalRun transition — written by `application/goal` in the
@@ -447,6 +459,7 @@ export const PlatformEventSchema = z.discriminatedUnion('type', [
   FactAssertedEvent,
   EgressObservedEvent,
   BudgetWarningEvent,
+  TaskHandoffReportedEvent,
   GoalRunUpdatedEvent,
   StepRunUpdatedEvent,
   TriggerUpdatedDomainEvent,

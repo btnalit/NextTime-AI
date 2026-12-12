@@ -58,7 +58,10 @@ import { inTransactionScope } from '../../substrate/tx-external-call/index.js';
  * Order: one row at a time, in id order, each only after every consumer of the row before it has
  * resolved (a failed row is retried after the rows behind it). `application/linkage`'s
  * `goal-consumer.ts` and `action-request-consumer.ts` rely on it (legacy 1065, 1036): the event
- * that ends a wait is delivered after the one that announced it, so it can mark that read.
+ * that ends a wait is delivered after the one that announced it, so it can mark that read. A row
+ * enqueued with a delay (`enqueue`'s `delayMs`, legacy 967 stage 3: `TaskHandoffReported`) is first
+ * claimable at its `next_attempt_at`, so it too is delivered after rows behind it; only an event no
+ * consumer orders against may be delayed.
  *
  * Cross-workspace polling: outbox rows for every workspace must be visible to one dispatcher
  * instance (there is exactly one kernel process, not one per workspace), which RLS's per-request

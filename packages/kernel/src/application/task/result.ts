@@ -23,6 +23,7 @@ import {
 import type { Fact, OntologyViolationDetails } from '../../substrate/graph/index.js';
 import { OntologyViolationError, SqlGraphStore } from '../../substrate/graph/index.js';
 import { proposeSkill } from '../worker/index.js';
+import { recordTaskHandoff } from './handoff.js';
 import { completeTaskWithResult } from './lifecycle.js';
 import type { TaskRow } from './types.js';
 import { getOrCreateWorkerRunSource } from './worker-run-source.js';
@@ -568,6 +569,10 @@ export async function postWorkerResult(
       // S11 GO5d-1: the structured output, as reported (a goal step's attempt passed its output
       // contract in the gateway handler) — what the steps bound to it read.
       ...(contract.output !== undefined ? { output: contract.output } : {}),
+      // Legacy 967 stage 3 (W3-1): what the Worker listed as still to do, as reported (scrubbed).
+      ...(contract.unfinished !== undefined && contract.unfinished.length > 0
+        ? { unfinished: contract.unfinished }
+        : {}),
     };
 
     const task = await completeTaskWithResult(
@@ -578,6 +583,13 @@ export async function postWorkerResult(
       input.workerRunId,
       storedResult,
     );
+    // Legacy 967 stage 3 (W3-1): a handoff on a Task the platform would continue is recorded
+    // pending here, with the Task's completion, and judged once its last calls' usage has landed.
+    await recordTaskHandoff(client, workspaceId, {
+      taskId: input.taskId,
+      workerRunId: input.workerRunId,
+      unfinished: contract.unfinished,
+    });
 
     return {
       task,

@@ -22,6 +22,13 @@
 /** V1 (design §9): a cache re-read counts one tenth, in thousandths. */
 export const CACHE_READ_PERMILLE = 100;
 
+/** Legacy 967 stage 1 (design §4.2): the platform extension tells a Worker to wrap up once the
+ *  budget left is less than this many times its last call's charge. Here, not in the extension
+ *  alone, because the kernel's near-line judgment (stage 3, §4.6) is set against it: a report made
+ *  after the notice must always be judged near the line, which holds while the kernel's multiple
+ *  of its recent calls is at least twice this (`application/task/handoff.ts`). */
+export const BUDGET_HINT_CALLS = 3;
+
 /** One model call's four counts (the kernel's `llm_usage` names; a missing cache count is 0). */
 export interface TokenUsage {
   readonly inputTokens: number;

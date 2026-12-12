@@ -26,17 +26,20 @@
  * request up to it repeats byte for byte and stays cached.
  */
 
-import { LLM_USAGE_TOKENS_MAX, countedTokens } from '@nexttime/shared';
+import { BUDGET_HINT_CALLS, LLM_USAGE_TOKENS_MAX, countedTokens } from '@nexttime/shared';
 
-/** The notice goes in when the budget left is less than this many times the last call's charge. */
-export const HINT_CALLS = 3;
+/** The notice goes in when the budget left is less than this many times the last call's charge.
+ *  Shared with the kernel, whose near-line judgment of a report (legacy 967 stage 3) is set
+ *  against it. */
+export const HINT_CALLS = BUDGET_HINT_CALLS;
 
 /** One fixed text: anything that changed from call to call (a number left) would change the
- *  prompt the next call has to repeat. */
+ *  prompt the next call has to repeat. What is still to do goes in `unfinished` (legacy 967 stage
+ *  3), the handoff the platform can continue the work from. */
 export const BUDGET_HINT_TEXT =
   '## NextTime budget notice\n' +
   'This Task’s token budget is nearly used up. Call report_result now with the conclusions you ' +
-  'already have, and put what you did not get to check in findings.';
+  'already have, and list what is still to do in unfinished.';
 
 /** pi's default compaction `reserveTokens` (`DEFAULT_COMPACTION_SETTINGS`, pi 1.1.0); the summary
  *  call's output is capped at 80% of it. */

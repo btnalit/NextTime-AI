@@ -1,3 +1,4 @@
+import { BUDGET_HINT_CALLS } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import {
   BUDGET_HINT_TEXT,
@@ -256,9 +257,14 @@ describe('BudgetTracker', () => {
     expect(counted.charged).toBe(650 + 3301);
   });
 
-  it('the notice is one fixed text that names report_result and findings and carries no number', () => {
+  it('the notice is one fixed text that names report_result and unfinished and carries no number', () => {
     expect(BUDGET_HINT_TEXT).toContain('report_result');
-    expect(BUDGET_HINT_TEXT).toContain('findings');
+    // Legacy 967 stage 3 (W3-1): what is still to do goes in the handoff field, not findings.
+    expect(BUDGET_HINT_TEXT).toContain('unfinished');
     expect(BUDGET_HINT_TEXT).not.toMatch(/\d/);
+  });
+
+  it('gives the notice at the multiple the kernel’s near-line judgment is set against', () => {
+    expect(HINT_CALLS).toBe(BUDGET_HINT_CALLS);
   });
 });

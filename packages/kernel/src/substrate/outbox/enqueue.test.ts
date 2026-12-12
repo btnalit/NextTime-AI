@@ -60,6 +60,55 @@ describe('enqueue', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('with a delay, writes the moment before which the dispatcher leaves the row alone', async () => {
+    const { client, calls } = createFakeClient();
+
+    await enqueue(
+      client,
+      { type: 'TaskHandoffReported', workspaceId: 'ws1', taskId: 'task1' },
+      { delayMs: 10_000 },
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.text).toContain('next_attempt_at');
+    expect(calls[0]?.text).toContain("now() + $4::bigint * interval '1 millisecond'");
+    expect(calls[0]?.values).toEqual([
+      'ws1',
+      'TaskHandoffReported',
+      JSON.stringify({ type: 'TaskHandoffReported', workspaceId: 'ws1', taskId: 'task1' }),
+      10_000,
+    ]);
+  });
+
+  it('without a delay, or with none, writes the row as before: claimable at once', async () => {
+    const { client, calls } = createFakeClient();
+    const event = {
+      type: 'TaskUpdated',
+      workspaceId: 'ws1',
+      taskId: 'task1',
+      status: 'running',
+    } as const;
+
+    await enqueue(client, event);
+    await enqueue(client, event, {});
+    await enqueue(client, event, { delayMs: 0 });
+
+    for (const call of calls) {
+      expect(call.text).not.toContain('next_attempt_at');
+      expect(call.values).toHaveLength(3);
+    }
+  });
+
+  it('refuses a delay that is not a whole number of milliseconds from 0 to a day', async () => {
+    const { client, calls } = createFakeClient();
+    const event = { type: 'TaskHandoffReported', workspaceId: 'ws1', taskId: 'task1' } as const;
+
+    for (const delayMs of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 86_400_001]) {
+      await expect(enqueue(client, event, { delayMs })).rejects.toThrow(/delay/);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
   it('works for every domain event shape (TaskUpdated, a non-Fact example)', async () => {
     const { client, calls } = createFakeClient();
 
