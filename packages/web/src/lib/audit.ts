@@ -351,6 +351,35 @@ export function auditRefusal(
   };
 }
 
+/** Legacy 1089: the second row of a call that failed after its commit — kernel `dispatch.ts`'s
+ *  `auditAfterCommitFailure` writes `afterCommit: true`, `outcome: 'failed'` and `failure: {code,
+ *  status}`, what the caller was told. Not a refusal: the call's commit stands (its own row is the
+ *  one before), only what came after it did not finish. Non-null iff the row says so; `code` and
+ *  `status` are null when the row does not carry a readable one. */
+export function auditFailedAfterCommit(
+  payload: Readonly<Record<string, unknown>> | null | undefined,
+): { readonly code: string | null; readonly status: number | null } | null {
+  if (
+    typeof payload !== 'object' ||
+    payload === null ||
+    payload.afterCommit !== true ||
+    payload.outcome !== 'failed'
+  ) {
+    return null;
+  }
+  const failure = payload.failure;
+  const fields =
+    typeof failure === 'object' && failure !== null && !Array.isArray(failure)
+      ? (failure as Readonly<Record<string, unknown>>)
+      : undefined;
+  const code = fields?.code;
+  const status = fields?.status;
+  return {
+    code: typeof code === 'string' && code !== '' ? code : null,
+    status: typeof status === 'number' && Number.isInteger(status) ? status : null,
+  };
+}
+
 /** Legacy 731: the call went through but changed nothing — the target was already what was asked
  *  (a role set to the role it has, a membership removed again, a member disabled again; legacy
  *  696 / 729). Its writer records `payload.unchanged: true` and writes nothing else. A refused row

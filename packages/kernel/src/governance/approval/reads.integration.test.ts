@@ -92,12 +92,18 @@ describe.runIf(DATABASE_URL !== undefined)(
        *  `auditAdminAgentRefusal` for an admin agent's call outside its ceiling) — the same params,
        *  plus `outcome: 'refused'` and the `refusal`. */
       refusal?: { code: string; status: number; reason?: string };
+      /** Legacy 1089: the second row a call leaves when it fails after its commit
+       *  (`dispatch.ts`'s `auditAfterCommitFailure`). */
+      failedAfterCommit?: { code: string; status: number };
     }): Promise<void> {
       const payload = JSON.stringify({
         channel: 'handle',
         onBehalfOf: ownerId,
         params: { gatekeeperId: params.gatekeeperId, operation: params.operation, params: {} },
         ...(params.refusal !== undefined ? { outcome: 'refused', refusal: params.refusal } : {}),
+        ...(params.failedAfterCommit !== undefined
+          ? { afterCommit: true, outcome: 'failed', failure: params.failedAfterCommit }
+          : {}),
       });
       await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
         params.at
@@ -178,6 +184,25 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
       expect(scoped.some((r) => r.gatekeeperId === gateA)).toBe(true);
       expect(scoped.some((r) => r.gatekeeperId === gateB)).toBe(false);
+    });
+
+    it('legacy 1089: a call that failed after its commit counts once, when it ran', async () => {
+      const gatekeeperId = randomUUID();
+      const ranAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      await seedObserveCall({ gatekeeperId, operation: 'opFailedAfter', at: ranAt });
+      await seedObserveCall({
+        gatekeeperId,
+        operation: 'opFailedAfter',
+        at: new Date(ranAt.getTime() + 1000),
+        failedAfterCommit: { code: 'internal_error', status: 500 },
+      });
+
+      const stats = await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+        getOperationStats(client, workspaceId, { days: 30, gatekeeperId }),
+      );
+      expect(stats).toHaveLength(1);
+      expect(stats[0]).toMatchObject({ operationName: 'opFailedAfter', calls: 1, observeCalls: 1 });
+      expect(stats[0]?.lastCalledAt.getTime()).toBe(ranAt.getTime());
     });
 
     it('legacy 222: a refused observe call is not a call — it adds nothing to calls/observeCalls and does not move lastCalledAt', async () => {

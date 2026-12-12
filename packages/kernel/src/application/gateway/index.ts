@@ -151,8 +151,9 @@ export {
   InvalidCapabilityParamsError,
   CapabilityNotImplementedError,
   UnstorableTextError,
+  setAfterCommitErrorOf,
 } from './dispatch.js';
-export type { DispatchDeps } from './dispatch.js';
+export type { AfterCommitErrorOf, DispatchDeps } from './dispatch.js';
 
 // S3.5 (docs/development-tasks.md §S3.5) — export-prov-handler.ts's own input-validation error;
 // `interfaces/http/capability-route.ts` maps it to 400 like every other caller-input error here.

@@ -3,21 +3,27 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CAPABILITY_REGISTRY, type Role } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
+import { withPlatform } from '../../adapters/db/platform-context.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import type { PoolLike } from '../../adapters/db/pool.js';
+import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { queryAudit, writeAudit } from '../../substrate/audit/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { SqlGraphStore } from '../../substrate/graph/index.js';
+import { createPlatformAdmin } from '../identity/index.js';
 import { ForbiddenError } from './authorize.js';
+import type { CapabilityHandler } from './capability-handler.js';
 import { CONTRACT_ONLY_CAPABILITIES, isContractOnly } from './contract-only.js';
 import {
   CapabilityNotFoundError,
   CapabilityNotImplementedError,
   dispatchCapability,
   isResultValidationEnabled,
+  setAfterCommitErrorOf,
 } from './dispatch.js';
+import { GateInstanceNotAvailableError } from './gate-instance-handlers.js';
 import { CAPABILITY_HANDLERS } from './handlers.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 
@@ -364,6 +370,219 @@ describe.runIf(DATABASE_URL !== undefined)(
         },
       );
       expect(survived).toHaveLength(0);
+    });
+
+    // Legacy 1089: a call whose continuation after its commit (`afterCommit`) refuses or fails has
+    // stood — its row is written and kept — so a second row says how it ended: what the caller was
+    // told, by code and status only.
+    describe('a call refused or failed after it committed (legacy 1089)', () => {
+      const handlers = CAPABILITY_HANDLERS as Map<string, CapabilityHandler>;
+      const realGetObject = handlers.get('get_object');
+
+      afterEach(() => {
+        if (realGetObject) handlers.set('get_object', realGetObject);
+        setAfterCommitErrorOf(undefined);
+        vi.restoreAllMocks();
+      });
+
+      const wireCodes = (err: unknown, capability: string) => {
+        const mapped = mapCapabilityError(err, capability);
+        return { code: mapped.code, status: mapped.status };
+      };
+
+      async function rowsFor(objectId: string) {
+        return withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+          queryAudit(client, workspaceId, { action: 'get_object', resourceId: objectId }),
+        );
+      }
+
+      function continuingWith(objectId: string, afterCommit: () => Promise<unknown>): void {
+        handlers.set('get_object', async () => ({
+          result: null,
+          resourceType: 'object',
+          resourceId: objectId,
+          // What a handler says its params are in the audit (C-005 AT4c-2) is what both rows carry.
+          auditedParams: { objectId: '#1' },
+          afterCommit,
+        }));
+      }
+
+      const owner = () => humanCaller({ workspaceId, principalId: ownerId, role: 'owner' });
+
+      it('a refusal leaves a second row, failed by code and status, and is thrown as it was', async () => {
+        setAfterCommitErrorOf(wireCodes);
+        const objectId = randomUUID();
+        const refusal = new GateInstanceNotAvailableError(
+          'manifest_changed',
+          'the gate behind gatekeeper "named-in-the-message" describes another manifest',
+        );
+        continuingWith(objectId, async () => {
+          throw refusal;
+        });
+
+        await expect(
+          dispatchCapability({ pool }, owner(), 'get_object', { objectId }),
+        ).rejects.toBe(refusal);
+
+        const rows = await rowsFor(objectId);
+        expect(rows).toHaveLength(2);
+        const call = rows.find((row) => row.payload.outcome === undefined);
+        const after = rows.find((row) => row.payload.outcome !== undefined);
+        expect(after?.resourceType).toBe('object');
+        expect(after?.actorPrincipalId).toBe(ownerId);
+        expect(after?.payload).toMatchObject({
+          channel: 'human',
+          onBehalfOf: ownerId,
+          params: { objectId: '#1' },
+          // Never `refused`: that says a call took no effect, and this one's commit stands.
+          outcome: 'failed',
+          afterCommit: true,
+          failure: { code: 'manifest_changed', status: 409 },
+        });
+        expect(after?.payload.refusal).toBeUndefined();
+        expect(after?.payload.params).toEqual(call?.payload.params);
+        expect(JSON.stringify(after?.payload)).not.toContain('named-in-the-message');
+      });
+
+      it('a failure leaves a second row as failed, without its message', async () => {
+        setAfterCommitErrorOf(wireCodes);
+        const objectId = randomUUID();
+        const failure = new Error('upstream said: pg detail Key (name)=(kept-out-of-audit)');
+        continuingWith(objectId, async () => {
+          throw failure;
+        });
+
+        await expect(
+          dispatchCapability({ pool }, owner(), 'get_object', { objectId }),
+        ).rejects.toBe(failure);
+
+        const after = (await rowsFor(objectId)).find((row) => row.payload.outcome !== undefined);
+        expect(after?.payload).toMatchObject({
+          outcome: 'failed',
+          afterCommit: true,
+          failure: { code: 'internal_error', status: 500 },
+        });
+        expect(after?.payload.refusal).toBeUndefined();
+        expect(JSON.stringify(after?.payload)).not.toContain('kept-out-of-audit');
+      });
+
+      it('a continuation that answers leaves the call its one row', async () => {
+        setAfterCommitErrorOf(wireCodes);
+        const objectId = randomUUID();
+        continuingWith(objectId, async () => null);
+
+        await expect(
+          dispatchCapability({ pool }, owner(), 'get_object', { objectId }),
+        ).resolves.toBeNull();
+
+        expect(await rowsFor(objectId)).toHaveLength(1);
+      });
+
+      it('with no codes wired, a refusal is recorded as an internal error, not left out', async () => {
+        const objectId = randomUUID();
+        continuingWith(objectId, async () => {
+          throw new GateInstanceNotAvailableError('manifest_changed', 'changed');
+        });
+
+        await expect(
+          dispatchCapability({ pool }, owner(), 'get_object', { objectId }),
+        ).rejects.toBeInstanceOf(GateInstanceNotAvailableError);
+
+        const after = (await rowsFor(objectId)).find((row) => row.payload.outcome !== undefined);
+        expect(after?.payload).toMatchObject({
+          outcome: 'failed',
+          failure: { code: 'internal_error', status: 500 },
+        });
+      });
+
+      it('a platform call refused after it committed leaves a row in the platform shape', async () => {
+        setAfterCommitErrorOf(wireCodes);
+        const admin = await createPlatformAdmin(pool, {
+          login: `after-commit-${randomUUID().slice(0, 8)}`,
+          displayName: 'After commit admin',
+          password: 'correct horse battery staple',
+        });
+        const realStatus = handlers.get('platform_status');
+        const refusal = new GateInstanceNotAvailableError('manifest_changed', 'changed');
+        handlers.set('platform_status', async () => ({
+          result: {},
+          resourceType: 'platform',
+          auditedParams: { probe: 'audit-copy' },
+          afterCommit: async () => {
+            throw refusal;
+          },
+        }));
+        try {
+          const caller: ResolvedCaller = {
+            channel: 'platform',
+            user: {
+              id: admin.id,
+              login: admin.login,
+              displayName: admin.displayName,
+              platformRole: 'admin',
+              mustChangePassword: false,
+              consoleSessionId: randomUUID(),
+            },
+          };
+          await expect(dispatchCapability({ pool }, caller, 'platform_status', {})).rejects.toBe(
+            refusal,
+          );
+        } finally {
+          if (realStatus) handlers.set('platform_status', realStatus);
+        }
+
+        const rows = await withPlatform(pool, { userId: admin.id }, async (client) => {
+          const result = await client.query<{
+            workspace_id: string | null;
+            action: string;
+            resource_type: string | null;
+            payload: Record<string, unknown>;
+          }>(
+            `select workspace_id, action, resource_type, payload from audit_records
+              where workspace_id is null and actor_user_id = $1 and action = 'platform_status'`,
+            [admin.id],
+          );
+          return result.rows;
+        });
+        expect(rows).toHaveLength(2);
+        // Both rows carry the handler's audit copy of the params, never the raw ones.
+        expect(rows.map((row) => row.payload.params)).toEqual([
+          { probe: 'audit-copy' },
+          { probe: 'audit-copy' },
+        ]);
+        const after = rows.find((row) => row.payload.outcome !== undefined);
+        expect(after?.resource_type).toBe('platform');
+        expect(after?.payload).toMatchObject({
+          channel: 'platform',
+          actorLogin: admin.login,
+          afterCommit: true,
+          outcome: 'failed',
+          failure: { code: 'manifest_changed', status: 409 },
+        });
+      });
+
+      it('a row that cannot be written is logged and never replaces the error', async () => {
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        setAfterCommitErrorOf(() => {
+          throw new Error('mapping broke: secret-looking-text');
+        });
+        const objectId = randomUUID();
+        const refusal = new GateInstanceNotAvailableError('manifest_changed', 'changed');
+        continuingWith(objectId, async () => {
+          throw refusal;
+        });
+
+        await expect(
+          dispatchCapability({ pool }, owner(), 'get_object', { objectId }),
+        ).rejects.toBe(refusal);
+
+        expect(await rowsFor(objectId)).toHaveLength(1);
+        const lines = logged.mock.calls.map((args) => String(args[0]));
+        expect(
+          lines.some((line) => line.includes('after it committed') && line.includes('get_object')),
+        ).toBe(true);
+        expect(lines.join('\n')).not.toContain('secret-looking-text');
+      });
     });
   },
 );

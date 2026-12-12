@@ -59,6 +59,7 @@ import {
   registerGatekeeperAddressChangedConsumer,
   renderCallRefusalMetrics,
   runWithCorrelationId,
+  setAfterCommitErrorOf,
   setConnectionHandlerDeps,
   setRequestActionDeps,
 } from './application/gateway/index.js';
@@ -283,6 +284,11 @@ export function createServer(
     connectionSecrets: createGateConnectionSecrets(loadGateToken(process.env)),
     // Legacy 1074 site 10: what a connection that did not land is recorded under — the caller's code.
     refusalCodeOf: (err) => mapCapabilityError(err).code,
+  });
+  // Legacy 1089: a call that fails after it committed is audited under what its caller is told.
+  setAfterCommitErrorOf((err, capability) => {
+    const mapped = mapCapabilityError(err, capability);
+    return { code: mapped.code, status: mapped.status };
   });
 
   app.get('/api/health', async (_request, reply) => {
