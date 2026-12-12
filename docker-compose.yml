@@ -1,7 +1,10 @@
 # Deployment skeleton per docs/graph-ai-middle-platform-design.md §10.2.
 # All ${...} placeholders are resolved from .env on the target host (see .env.example);
 # real values live in docs/private/ (not tracked). Do not hardcode real hosts/paths/credentials
-# here.
+# here. A mount's source and a volume's device take a variable with no default (`${X}`, or
+# `${X:?}` where an empty value would bind `/`), never `${X:-…}`, `${X-…}`, `${X:+…}` or `${X+…}`,
+# and no `..`: scripts/validate-compose.mjs refuses those, since the file could spell any host path
+# through them (C-005 AT4, the attachment parser's volume and Docker's data root).
 
 # legacy 1071: Docker's default json-file log driver never rotates unless the host daemon's own
 # config says so, and that is outside this repository (no change here ever touches the host's

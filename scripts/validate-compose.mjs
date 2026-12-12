@@ -365,8 +365,10 @@ if (!feed) {
 // another top-level volume that names the parser (an external `name:` that is its volume) or whose
 // device is Docker's data root, a name or a mount source spelled through an interpolation's default
 // value, a path that climbs with `..`, one that is the root once a variable that may be empty is
-// empty, and `${` in `pid`, `ipc`, `network_mode`, `volumes_from` or `extends`. The socket's own
-// volume has no key beyond its driver and options (a `name:` would make it another volume).
+// empty, and `${` in `pid`, `ipc`, `network_mode`, `volumes_from` or `extends`. A top-level
+// secret's or config's `file:` is a bind too and takes the same rules (credentials review of
+// #1774). The socket's own volume has no key beyond its driver and options (a `name:` would make it
+// another volume).
 {
   const problems = [];
   const service = doc.services?.['attachment-parser'];
@@ -475,6 +477,17 @@ if (!feed) {
     problems.push(
       'volume attachment-parser-socket has keys other than driver and driver_opts (type, device, o)',
     );
+  // A top-level secret's or config's `file:` is bind-mounted into every service that takes it
+  // (credentials review of #1774): the same name and host-path rules as a mount.
+  for (const kind of ['secrets', 'configs']) {
+    for (const [key, declared] of Object.entries(doc[kind] ?? {})) {
+      if (declared?.file === undefined) continue;
+      if (String(declared.file).includes('attachment-parser'))
+        problems.push(`${kind} ${key}'s file names attachment-parser`);
+      const problem = hostPathProblem(declared.file);
+      if (problem) problems.push(`${kind} ${key}'s file ${declared.file} ${problem}`);
+    }
+  }
   for (const [key, declared] of Object.entries(doc.volumes ?? {})) {
     if (key === 'attachment-parser-socket') continue;
     if (JSON.stringify(declared ?? {}).includes('attachment-parser'))

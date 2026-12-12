@@ -40,9 +40,12 @@
 -- purge finds `attachment_units` by its `workspace_id` column (`discoverWorkspaceScopedSchema`); its
 -- foreign keys carry `workspace_id`; nothing references `users`. The stored-text scrub reads every
 -- text column by the catalog, a worksheet's name among them.
--- Rolling back (docs/runbooks/release.md §6): `drop table attachment_units`, `alter table attachments
--- drop column parse_attempts, drop column error_reason`, then 0067's two functions as 0067 wrote
--- them. What that loses: the worksheets and pages of ready documents (the previous release does not
+-- Rolling back (docs/runbooks/release.md §6). The previous release never names the new table or
+-- columns, and what it writes passes the redefined guard (a new row's `parse_attempts` is its
+-- default 0; `parse_failed` without a reason is allowed), so code alone may roll back. To remove
+-- the migration as well: `drop table attachment_units`, `alter table attachments drop column
+-- parse_attempts, drop column error_reason`, then 0067's two functions as 0067 wrote them, then
+-- `delete from schema_migrations where module = 'core' and version = 69`. What that loses: the worksheets and pages of ready documents (the previous release does not
 -- read them: it has no parser), why failed files failed, and the hand-off counts of files still
 -- processing (counted again from 0).
 --

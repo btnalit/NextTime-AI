@@ -505,6 +505,54 @@ export interface AttachmentProcessor {
   lastSweep(): PlatformStatusAttachmentProcessingWire | null;
 }
 
+/** What a processing error leaves in the log: its kind and where in the code, never a word of the
+ *  row or the message. */
+export interface ProcessingErrorLogFields {
+  /** The error's class (`error` for a database error), or what was thrown when not an Error. */
+  readonly name: string;
+  /** A SQLSTATE (`23514`) or a Node error code (`ECONNRESET`, `ERR_…`). */
+  readonly code?: string;
+  /** The database's own names for where a constraint failed: identifiers, not values. */
+  readonly table?: string;
+  readonly column?: string;
+  readonly constraint?: string;
+  /** The stack's `at` lines, after its message's lines. */
+  readonly frames?: string;
+}
+
+const LOGGED_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_$]{0,62}$/;
+const LOGGED_CODE = /^(?:[0-9A-Z]{5}|E[A-Z0-9_]{2,40}|ERR_[A-Z0-9_]{1,60})$/;
+
+/**
+ * What `main()` logs of an error thrown while processing an attachment (credentials review of
+ * #1774). A constraint that fails while a parsed file is settled carries the row in the database
+ * error's `detail` ("Failing row contains (…)") — a worksheet's name or a segment's text among it —
+ * and `where`, `hint` and the message can quote SQL with its values; the kernel's stdout log is
+ * readable from inside the platform (`container.logs_tail`). So it keeps the error's class, its
+ * code, the table, column and constraint names when they are identifiers, and the stack's frames:
+ * enough to find the failing statement in the code, nothing of what was in the file.
+ */
+export function processingErrorLogFields(error: unknown): ProcessingErrorLogFields {
+  if (!(error instanceof Error)) return { name: error === null ? 'null' : typeof error };
+  const own = error as unknown as Readonly<Record<string, unknown>>;
+  const fields: { -readonly [K in keyof ProcessingErrorLogFields]: ProcessingErrorLogFields[K] } = {
+    name: LOGGED_IDENTIFIER.test(error.name) ? error.name : 'Error',
+  };
+  if (typeof own.code === 'string' && LOGGED_CODE.test(own.code)) fields.code = own.code;
+  for (const key of ['table', 'column', 'constraint'] as const) {
+    const value = own[key];
+    if (typeof value === 'string' && LOGGED_IDENTIFIER.test(value)) fields[key] = value;
+  }
+  const headLines = `${error.name}: ${error.message}`.split('\n').length;
+  const frames = (error.stack ?? '')
+    .split('\n')
+    .slice(headLines)
+    .filter((line) => /^\s+at /.test(line))
+    .join('\n');
+  if (frames !== '') fields.frames = frames;
+  return fields;
+}
+
 export interface AttachmentProcessorOptions extends ProcessAttachmentOptions {
   /** Called when processing one attachment throws (its transactions, not its content). */
   readonly onError?: (candidate: ProcessingCandidate, error: unknown) => void;

@@ -38,6 +38,7 @@ import {
   attachmentPromptFor,
   createAttachmentProcessor,
   expireAttachmentsOnce,
+  processingErrorLogFields,
   setAttachmentProcessor,
   unsetAttachmentProcessor,
 } from './application/attachment/index.js';
@@ -2062,7 +2063,9 @@ export function main(): void {
       onAttachmentExpiryError: (err: unknown) => app.log.error(err),
       onAttachmentExpiryComplete: ({ expired }: { expired: number }) =>
         app.log.info({ expired }, 'attachment expiry sweep complete'),
-      onAttachmentProcessingError: (err: unknown) => app.log.error(err),
+      // Its kind alone: a constraint's `detail` carries the row, a worksheet's name among it.
+      onAttachmentProcessingError: (err: unknown) =>
+        app.log.error({ error: processingErrorLogFields(err) }, 'attachment processing failed'),
       onAttachmentProcessingFailure: (candidate: ProcessingCandidate, reason: string) =>
         app.log.warn(
           { workspaceId: candidate.workspaceId, attachmentId: candidate.attachmentId, reason },

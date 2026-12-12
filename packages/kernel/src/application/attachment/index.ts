@@ -27,10 +27,12 @@ export {
   type AttachmentProcessor,
   type AttachmentProcessorOptions,
   type ProcessingCandidate,
+  type ProcessingErrorLogFields,
   attachmentProcessingReadout,
   createAttachmentProcessor,
   kickAttachmentProcessing,
   processAttachment,
+  processingErrorLogFields,
   setAttachmentProcessor,
   unsetAttachmentProcessor,
 } from './processing.js';

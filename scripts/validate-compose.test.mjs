@@ -280,6 +280,28 @@ const aliases = [
     'volumes_from spelled through a default value',
     (t) => withSidecar(t, '    image: busybox\n    volumes_from: ["attachment-${X:-parser}"]\n'),
   ],
+  // A top-level secret's or config's `file:` is a bind too (credentials review of #1774,
+  // compose-guard-secret-config-file).
+  [
+    "a secret whose file is its volume's socket, under a relocated Docker data root",
+    (t) =>
+      t.replace(
+        '\nsecrets:\n',
+        '\nsecrets:\n  alias: { file: /srv/docker/volumes/nexttime_attachment-parser-socket/_data/parser.sock }\n',
+      ),
+  ],
+  [
+    "a config whose file is under Docker's data root",
+    (t) => `${t}\nconfigs:\n  alias: { file: /var/lib/docker/volumes }\n`,
+  ],
+  [
+    'a secret whose file climbs out of the data directory',
+    (t) =>
+      t.replace(
+        '\nsecrets:\n',
+        '\nsecrets:\n  alias: { file: "${NEXTTIME_DATA}/../../etc/shadow" }\n',
+      ),
+  ],
   // Only a check that reads merge keys sees this bind (yaml's merge: true).
   [
     "a merge key bringing in a bind of Docker's data root",
