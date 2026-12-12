@@ -66,6 +66,26 @@ describe('judgeFile', () => {
     }
   });
 
+  it('an OLE compound file is a document or a table by its extension only (AT4c, design 7.1)', () => {
+    // An encrypted .docx or .xlsx is a compound file holding the encrypted package: the parser
+    // tells it apart from an old binary .doc renamed (encrypted, or damaged); the kernel only
+    // takes the two extensions.
+    const OLE = bytes(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0);
+    expect(judgeFile(OLE, 'Locked.DOCX')).toEqual({
+      category: 'document',
+      mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    });
+    expect(judgeFile(OLE, 'locked.xlsx')).toEqual({
+      category: 'table',
+      mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    for (const name of ['old.doc', 'old.xls', 'deck.ppt', 'mail.msg', 'noext', 'a.txt']) {
+      expect(judgeFile(OLE, name), name).toBe(null);
+    }
+    // Half a signature is no signature.
+    expect(judgeFile(bytes(0xd0, 0xcf, 0x11, 0xe0), 'cut.docx')).toBe(null);
+  });
+
   it('a text with a text extension or none is a text', () => {
     for (const name of ['a.txt', 'a.md', 'a.log', 'a.json', 'a.csv', 'Makefile', 'A.MD']) {
       expect(judgeFile(utf8('hello\n'), name), name).toEqual({

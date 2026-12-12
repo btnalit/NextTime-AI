@@ -14,6 +14,7 @@ import {
   attachmentParseReadTimeoutMs,
   attachmentParseResultSchemaFor,
   attachmentParseTimeoutMs,
+  isAttachmentSheetName,
 } from './attachment-parser.js';
 import { ATTACHMENT_FILE_BYTES_CEILING } from './attachment.js';
 import { ATTACHMENT_CATEGORY_VALUES } from './enums.js';
@@ -236,6 +237,101 @@ describe('the parser protocol (§6.2)', () => {
         units: [{ kind: 'body', text: `${lines(atLimit)}x` }],
       }),
     ).toEqual(['units']);
+  });
+});
+
+describe('what an answer may carry, as the kernel reads it (AT4c)', () => {
+  it('counts a line ended by \r or \r\n against the lines limit, as the kernel reads the text', () => {
+    // The kernel writes every \r\n and lone \r as \n before it counts lines (design 7.2 item 3),
+    // so an answer split by \r is held to the same limit as one split by \n.
+    const atLimit = ATTACHMENT_PARSER_LIMITS.lines;
+    for (const end of ['\n', '\r', '\r\n']) {
+      expect(
+        issuePaths({ ...document, units: [{ kind: 'body', text: end.repeat(atLimit) }] }),
+        JSON.stringify(end),
+      ).toEqual([]);
+      expect(
+        issuePaths({ ...document, units: [{ kind: 'body', text: `${end.repeat(atLimit)}x` }] }),
+        JSON.stringify(end),
+      ).toEqual(['units']);
+    }
+    // A \r\n is one line end, not two.
+    expect(
+      issuePaths({
+        ...document,
+        units: [{ kind: 'body', text: '\r\n'.repeat(atLimit / 2) + '\n'.repeat(atLimit / 2) }],
+      }),
+    ).toEqual([]);
+  });
+
+  it('holds a PDF to its pages and a workbook to its worksheets', () => {
+    const pages = (n: number) =>
+      Array.from({ length: n }, (_, index) => ({ kind: 'page', number: index + 1, text: '' }));
+    const sheets = (n: number) =>
+      Array.from({ length: n }, (_, index) => ({
+        kind: 'sheet',
+        ordinal: index + 1,
+        name: `s${index + 1}`,
+        text: '',
+      }));
+    expect(issuePaths({ ...pdf, units: pages(ATTACHMENT_PARSER_LIMITS.pdfPages) })).toEqual([]);
+    expect(issuePaths({ ...pdf, units: pages(ATTACHMENT_PARSER_LIMITS.pdfPages + 1) })).toEqual([
+      'units',
+    ]);
+    expect(issuePaths({ ...table, units: sheets(ATTACHMENT_PARSER_LIMITS.sheets) })).toEqual([]);
+    expect(issuePaths({ ...table, units: sheets(ATTACHMENT_PARSER_LIMITS.sheets + 1) })).toEqual([
+      'units',
+    ]);
+  });
+
+  it('takes a worksheet name of 1 to sheetNameChars characters with no control character', () => {
+    const named = (name: string) => ({
+      ...table,
+      units: [{ kind: 'sheet', ordinal: 1, name, text: '' }],
+    });
+    for (const name of [
+      'Q4',
+      '#3',
+      '预算 2026',
+      'x'.repeat(ATTACHMENT_PARSER_LIMITS.sheetNameChars),
+      // Characters nobody sees are not refused: a name is shown under the rule every free text
+      // is (`shownFreeText` spells them out), and a joiner is part of many an emoji.
+      'a‍b',
+      'a‮b',
+      'tab name',
+    ]) {
+      expect(isAttachmentSheetName(name), JSON.stringify(name)).toBe(true);
+      expect(issuePaths(named(name)), JSON.stringify(name)).toEqual([]);
+    }
+    for (const name of [
+      '',
+      'x'.repeat(ATTACHMENT_PARSER_LIMITS.sheetNameChars + 1),
+      'a\u0000b',
+      'a\nb',
+      'a\rb',
+      'a\tb',
+      'a\u007fb',
+      'a\u0085b',
+      'a\u009fb',
+      'a b',
+      'a b',
+    ]) {
+      expect(isAttachmentSheetName(name), JSON.stringify(name)).toBe(false);
+      expect(issuePaths(named(name)), JSON.stringify(name)).toEqual(['units.0.name']);
+    }
+  });
+
+  it('refuses two worksheets whose names differ only in case: which one a name means is unclear', () => {
+    expect(
+      issuePaths({
+        ...table,
+        units: [
+          { kind: 'sheet', ordinal: 1, name: 'Data', text: '' },
+          { kind: 'sheet', ordinal: 2, name: 'Other', text: '' },
+          { kind: 'sheet', ordinal: 3, name: 'DATA', text: '' },
+        ],
+      }),
+    ).toEqual(['units.2.name']);
   });
 });
 

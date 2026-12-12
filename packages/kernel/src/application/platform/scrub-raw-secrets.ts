@@ -165,7 +165,8 @@ import { GATE_OBSERVATION_ACTIVITY_KIND, gatePayloadKeptRaw } from '../task/gate
  * rejected and its content released (AT2 — until then the platform switch `attachmentsEnabled`
  * stays off); an image has no text to screen and is a picture, not text, to compare (AT3, design
  * D1: images have a switch of their own). What is read from a file (`attachment_segments.text`),
- * its name and its summary are compared like any other text and JSON column.
+ * its name, its summary and a worksheet's name (`attachment_units.name`, AT4c) are compared like any
+ * other text and JSON column.
  *
  * **How.** Per table, windows of `batchSize` rows in primary-key order, each one short transaction
  * on the login role (`skipRoleSwitch`, RLS-bypassing like compact-observations: `nexttime_app` has
@@ -495,7 +496,7 @@ const NOT_COMPARED_COLUMNS: ReadonlySet<string> = new Set([
   'users.password_hash',
 ]);
 
-interface ComparedTable {
+export interface ComparedTable {
   readonly name: string;
   /** The primary key's columns and types, in key order; `ctid` for a table without one. */
   readonly key: readonly { readonly name: string; readonly type: string }[];
@@ -509,8 +510,9 @@ function quoteIdent(name: string): string {
 
 /** Every table of the `public` schema (a partitioned one once, not per partition) with a column a
  *  key could be copied into: a string type (`text`, `varchar`, …), `json`, `jsonb`, or an array of
- *  one. Read from the catalog, so a table a later migration adds is compared without a change here. */
-async function comparedTables(client: PoolClient): Promise<ComparedTable[]> {
+ *  one. Read from the catalog, so a table a later migration adds is compared without a change here
+ *  (exported for the test that pins it). */
+export async function comparedTables(client: PoolClient): Promise<ComparedTable[]> {
   const { rows } = await client.query<{
     name: string;
     key: { name: string; type: string }[];

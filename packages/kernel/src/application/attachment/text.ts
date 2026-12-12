@@ -92,15 +92,26 @@ export interface AttachmentSegment {
   readonly text: string;
 }
 
-/** The text's segments, in order (see the module comment); none for an empty text. */
-export function segmentsOf(text: string, starts: readonly number[]): AttachmentSegment[] {
+/** The text's segments, in order (see the module comment); none for an empty text. A segment
+ *  ends before each line of `breaks` — where a parsed file's units start (`units.ts`, AT4c), so no
+ *  segment holds lines of two pages or worksheets. */
+export function segmentsOf(
+  text: string,
+  starts: readonly number[],
+  breaks: readonly number[] = [],
+): AttachmentSegment[] {
   const segments: AttachmentSegment[] = [];
   const lines = starts.length - 1;
+  const breakLines = new Set(breaks);
   let first = 1;
   while (first <= lines) {
     const begin = starts[first - 1] as number;
     let last = first;
-    while (last < lines && (starts[last + 1] as number) - begin <= ATTACHMENT_READ_MAX_CHARS) {
+    while (
+      last < lines &&
+      !breakLines.has(last + 1) &&
+      (starts[last + 1] as number) - begin <= ATTACHMENT_READ_MAX_CHARS
+    ) {
       last += 1;
     }
     segments.push({

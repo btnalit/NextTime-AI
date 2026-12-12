@@ -1,6 +1,7 @@
 import type {
   AttachmentCategory,
   AttachmentErrorWire,
+  AttachmentFailureReason,
   AttachmentStage,
   AttachmentStatus,
   AttachmentSummaryWire,
@@ -8,6 +9,7 @@ import type {
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { shownFreeText } from '../../governance/redaction/index.js';
+import type { AttachmentUnit } from './units.js';
 
 /**
  * application/attachment/store (C-005 AT1): the rows of core 0067 — `attachments` (metadata),
@@ -17,8 +19,8 @@ import { shownFreeText } from '../../governance/redaction/index.js';
  */
 
 export const ATTACHMENT_COLUMNS = `id, chat_id, uploaded_by, filename, category, media_type,
-  size_bytes, fingerprint, status, stage, error_code, error_location, summary, message_id,
-  created_at, removed_at, removed_by`;
+  size_bytes, fingerprint, status, stage, error_code, error_location, error_reason, summary,
+  message_id, created_at, removed_at, removed_by, parse_attempts`;
 
 export interface AttachmentDbRow {
   id: string;
@@ -33,11 +35,13 @@ export interface AttachmentDbRow {
   stage: AttachmentStage | null;
   error_code: AttachmentErrorWire['code'] | null;
   error_location: AttachmentErrorWire['location'];
+  error_reason: AttachmentFailureReason | null;
   summary: AttachmentSummaryWire | null;
   message_id: string | null;
   created_at: Date;
   removed_at: Date | null;
   removed_by: string | null;
+  parse_attempts: number;
 }
 
 export interface AttachmentRow {
@@ -57,6 +61,9 @@ export interface AttachmentRow {
   readonly createdAt: Date;
   readonly removedAt: Date | null;
   readonly removedBy: string | null;
+  /** How often it was handed to the parser (AT4c, design 7.2 items 2, 6, 7): the processor's own
+   *  count, never on the wire. */
+  readonly parseAttempts: number;
 }
 
 export function mapAttachmentRow(row: AttachmentDbRow): AttachmentRow {
@@ -74,13 +81,17 @@ export function mapAttachmentRow(row: AttachmentDbRow): AttachmentRow {
     error:
       row.error_code === null
         ? null
-        : // No reason is kept yet: `attachments.error_reason` comes with the parser (AT4c).
-          { code: row.error_code, location: row.error_location ?? null, reason: null },
+        : {
+            code: row.error_code,
+            location: row.error_location ?? null,
+            reason: row.error_reason ?? null,
+          },
     summary: row.summary,
     messageId: row.message_id,
     createdAt: row.created_at,
     removedAt: row.removed_at,
     removedBy: row.removed_by,
+    parseAttempts: row.parse_attempts,
   };
 }
 
@@ -294,6 +305,34 @@ export async function insertSegments(
       ],
     );
   }
+}
+
+/** Writes the `units` of `row` — a PDF's pages, a table's worksheets (AT4c, `units.ts`) — as its
+ *  uploader (the table's RLS, I-AT1 and I-P5: a worksheet's name is content). */
+export async function insertUnits(
+  client: PoolClient,
+  workspaceId: string,
+  row: Pick<AttachmentRow, 'id' | 'uploadedBy'>,
+  units: readonly AttachmentUnit[],
+): Promise<void> {
+  if (units.length === 0) return;
+  await client.query(
+    `insert into attachment_units
+       (workspace_id, attachment_id, ordinal, owner_id, kind, name, first_line, line_count)
+     select $1, $2, u.ordinal, $3, u.kind, u.name, u.first_line, u.line_count
+       from unnest($4::int[], $5::text[], $6::text[], $7::int[], $8::int[])
+         as u (ordinal, kind, name, first_line, line_count)`,
+    [
+      workspaceId,
+      row.id,
+      row.uploadedBy,
+      units.map((unit) => unit.ordinal),
+      units.map((unit) => unit.kind),
+      units.map((unit) => unit.name),
+      units.map((unit) => unit.firstLine),
+      units.map((unit) => unit.lineCount),
+    ],
+  );
 }
 
 /** The segments of `attachmentId` from the one holding line `fromLine` on, at most `limit`, in
