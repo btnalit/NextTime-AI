@@ -1706,7 +1706,11 @@ describe.runIf(DATABASE_URL !== undefined)(
                 apiKey: '$CAPABILITY_HANDLE',
                 api: 'anthropic-messages',
                 models: [
-                  { id: 'claude-sonnet-5', input: ['text', 'image'] },
+                  {
+                    id: 'claude-sonnet-5',
+                    input: ['text', 'image'],
+                    cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25 },
+                  },
                   { id: 'claude-text' },
                 ],
               },
@@ -1717,20 +1721,29 @@ describe.runIf(DATABASE_URL !== undefined)(
 
         const owner = humanCaller(workspaceId, ownerId, 'owner');
         const result = (await dispatchCapability({ pool }, owner, 'list_models', {})) as {
-          items: readonly { id: string; provider: string; model: string; vision: boolean }[];
+          items: readonly {
+            id: string;
+            provider: string;
+            model: string;
+            vision: boolean;
+            priced: boolean;
+          }[];
         };
+        // Legacy 967 stage 5: whether a model has a rate, never the rate.
         expect(result.items).toEqual([
           {
             id: 'anthropic/claude-sonnet-5',
             provider: 'anthropic',
             model: 'claude-sonnet-5',
             vision: true,
+            priced: true,
           },
           {
             id: 'anthropic/claude-text',
             provider: 'anthropic',
             model: 'claude-text',
             vision: false,
+            priced: false,
           },
         ]);
       });

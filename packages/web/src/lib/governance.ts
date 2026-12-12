@@ -488,8 +488,17 @@ export interface ModelRow {
   /** The model takes images (`ModelCatalogEntryWire.vision`, legacy 1012, C-005 AT3): an
    *  administrator marked it so; absent reads as not. */
   readonly vision?: boolean;
+  /** The model has a price (`ModelCatalogEntryWire.priced`, legacy 967 stage 5): without one its
+   *  calls are recorded with no cost and the daily cost budget does not count them. Absent =
+   *  unknown, never read as unpriced. */
+  readonly priced?: boolean;
   /** The provider's health as llm-proxy last wrote it (console audit P0-2); absent = unknown. */
   readonly health?: ProviderHealthWire;
+}
+
+/** Legacy 967 stage 5: the models the catalog says have no price, in its order. */
+export function unpricedModelIds(models: readonly ModelRow[]): readonly string[] {
+  return models.filter((model) => model.priced === false).map((model) => model.id);
 }
 
 /** `list_capability_names` (S8 W1-C, F6 item 3 — `packages/shared/src/capabilities.ts`'s own

@@ -499,6 +499,90 @@ describe('ModelsPage', () => {
     });
   });
 
+  describe('legacy 967 stage 5: a model without a price is outside the daily cost budget', () => {
+    const RATE_SET = { provider: 'anthropic', vision: false, priced: true };
+    function page(role: string, models: readonly Record<string, unknown>[]) {
+      return scriptedHttp({
+        get_workspace: () => workspace(role),
+        list_models: () => ({ items: models }),
+        list_quotas: () => ({
+          items: [
+            {
+              key: 'task.daily_cost_budget_usd',
+              value: 10,
+              isDefault: true,
+              updatedBy: null,
+              updatedAt: null,
+              used: 1,
+              resetsAt: '2026-12-12T00:00:00.000Z',
+            },
+          ],
+        }),
+        list_policies: () => ({ items: [] }),
+        get_llm_usage_daily: () => ({
+          from: '2026-12-11',
+          to: '2026-12-11',
+          checkedAt: '2026-12-11T09:00:00.000Z',
+          groupBy: null,
+          groups: [],
+          days: [],
+        }),
+      });
+    }
+
+    it('the table marks each model with or without a price, and the daily cost row names the ones without', async () => {
+      renderPage(
+        page('owner', [
+          { id: 'anthropic/claude', model: 'claude', ...RATE_SET },
+          { id: 'local/a', provider: 'local', model: 'a', vision: false, priced: false },
+          { id: 'local/b', provider: 'local', model: 'b', vision: true, priced: false },
+        ]),
+      );
+      const table = await screen.findByTestId('models-table');
+      expect(within(table).getByTestId('model-priced-anthropic/claude').textContent).toBe('已设');
+      const unpriced = within(table).getByTestId('model-priced-local/a');
+      expect(unpriced.textContent).toBe('没有价格');
+      expect(unpriced.querySelector('.chip')?.getAttribute('title')).toBe(
+        '调用它算不出花费，工作区的日成本上限管不到它',
+      );
+
+      const notice = await screen.findByTestId('quota-daily-cost-unpriced');
+      expect(notice.textContent).toBe(
+        '有 2 个模型没有价格（local/a、local/b）：调用它们算不出花费，日成本上限管不到它们，用它们时起作用的只有 token 预算。模型的价格由平台管理员配置。',
+      );
+    });
+
+    it('names at most three of them', async () => {
+      renderPage(
+        page(
+          'operator',
+          ['a', 'b', 'c', 'd', 'e'].map((model) => ({
+            id: `local/${model}`,
+            provider: 'local',
+            model,
+            vision: false,
+            priced: false,
+          })),
+        ),
+      );
+      const notice = await screen.findByTestId('quota-daily-cost-unpriced');
+      expect(notice.textContent).toContain('有 5 个模型没有价格（local/a、local/b、local/c 等）');
+    });
+
+    it('says nothing when every model has a price, nor when a model’s price is unknown', async () => {
+      renderPage(
+        page('owner', [
+          { id: 'anthropic/claude', model: 'claude', ...RATE_SET },
+          // An entry without `priced` (not from this kernel) is unknown, not unpriced.
+          { id: 'local/old', provider: 'local', model: 'old', vision: false },
+        ]),
+      );
+      await screen.findByTestId('quota-used');
+      expect(screen.queryByTestId('quota-daily-cost-unpriced')).toBeNull();
+      expect(screen.getByTestId('model-priced-local/old').textContent).toBe('—');
+    });
+  });
+
   describe('C-029: the usage trend is the owner’s', () => {
     it('an owner gets the daily usage of the last 30 days', async () => {
       const http = scriptedHttp({

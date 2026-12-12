@@ -174,6 +174,26 @@ describe('a model’s vision flag (legacy 1012)', () => {
     expect(
       ModelCatalogEntryWireSchema.safeParse({ id: 'p/m', provider: 'p', model: 'm', vision: true })
         .success,
+    ).toBe(false);
+    expect(
+      ModelCatalogEntryWireSchema.safeParse({
+        id: 'p/m',
+        provider: 'p',
+        model: 'm',
+        vision: true,
+        priced: false,
+      }).success,
     ).toBe(true);
+  });
+
+  it('a catalog entry says whether the model has a price, and never the price (legacy 967 stage 5)', () => {
+    const entry = { id: 'p/m', provider: 'p', model: 'm', vision: false, priced: true };
+    expect(ModelCatalogEntryWireSchema.safeParse(entry).success).toBe(true);
+    expect(
+      ModelCatalogEntryWireSchema.safeParse({
+        ...entry,
+        cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25 },
+      }).success,
+    ).toBe(false);
   });
 });

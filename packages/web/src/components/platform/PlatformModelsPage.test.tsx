@@ -263,6 +263,47 @@ describe('PlatformModelsPage', () => {
     expect(screen.queryByTestId('providers-models-json-written')).toBeNull();
   });
 
+  it('legacy 967 stage 5: a provider’s models without a price are counted beside its models', async () => {
+    const rate = { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25 };
+    const http = scriptedHttp();
+    const proxy = scriptedProxy({
+      'GET /providers': () => ({
+        status: 200,
+        body: listWire([
+          provider({
+            models: [
+              { id: 'gpt-large', displayName: null, cost: rate, vision: false },
+              { id: 'gpt-small', displayName: null, cost: rate, vision: false },
+            ],
+          }),
+          provider({
+            id: 'acme',
+            displayName: 'Acme',
+            models: [
+              { id: 'acme-1', displayName: null, cost: rate, vision: false },
+              { id: 'acme-2', displayName: null, cost: null, vision: false },
+              { id: 'acme-3', displayName: null, cost: null, vision: false },
+            ],
+          }),
+        ]),
+      }),
+    });
+    renderPage(http, proxy.fetchImpl);
+
+    const table = await screen.findByTestId('providers-table');
+    const openai = within(table).getByTestId('provider-row-openai');
+    expect(within(openai).getByTestId('provider-models').textContent).toBe('2');
+    expect(within(openai).queryByTestId('provider-models-unpriced')).toBeNull();
+
+    const acme = within(table).getByTestId('provider-row-acme');
+    expect(within(acme).getByTestId('provider-models').textContent).toBe('3');
+    const unpriced = within(acme).getByTestId('provider-models-unpriced');
+    expect(unpriced.textContent).toBe('2 个没有价格');
+    expect(unpriced.getAttribute('title')).toBe(
+      'acme-2、acme-3 没有价格：调用它们算不出花费，工作区的日成本上限管不到它们。',
+    );
+  });
+
   it('creates a provider from the drawer with exactly the wire input (no key), then shows it', async () => {
     const http = scriptedHttp();
     let items = [provider()];

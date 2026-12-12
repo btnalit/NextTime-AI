@@ -389,11 +389,34 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
     {
       id: 'models',
       header: t('模型', 'Models'),
-      cell: (provider) => (
-        <span className="tag" title={provider.models.map((m) => m.id).join(', ')}>
-          {provider.models.length}
-        </span>
-      ),
+      cell: (provider) => {
+        // Legacy 967 stage 5: a model without a price has its calls recorded with no cost, so no
+        // workspace's daily cost budget counts them — said where the administrator looks.
+        const unpriced = provider.models.filter((m) => m.cost === null).map((m) => m.id);
+        return (
+          <span className="row-wrap">
+            <span
+              className="tag"
+              title={provider.models.map((m) => m.id).join(', ')}
+              data-testid="provider-models"
+            >
+              {provider.models.length}
+            </span>
+            {unpriced.length > 0 ? (
+              <span
+                className="chip chip-s chip-warn"
+                title={t(
+                  `${unpriced.join('、')} 没有价格：调用它们算不出花费，工作区的日成本上限管不到它们。`,
+                  `${unpriced.join(', ')} ${unpriced.length === 1 ? 'has' : 'have'} no price: the cost of their calls cannot be worked out, so no workspace’s daily cost budget covers them.`,
+                )}
+                data-testid="provider-models-unpriced"
+              >
+                {t(`${unpriced.length} 个没有价格`, `${unpriced.length} without a price`)}
+              </span>
+            ) : null}
+          </span>
+        );
+      },
     },
     {
       id: 'credential',
