@@ -1,18 +1,18 @@
 name: image-scan
 
 # Weekly (+ manual) Trivy scan of every platform image this repo builds — kernel, agent-host,
-# worker-supervisor, llm-proxy, egress-proxy, caddy, worker-runtime, both gatekeepers, and the
-# host-inventory collector (docker-compose.yml `build:` entries). Not a required check: this is
-# a visibility workflow (results land in the Security tab), not a merge gate — no image build
-# ever blocks a PR here. One matrix job per image so a Trivy/build problem in one image never
-# hides the other nine: `fail-fast: false` keeps every leg running regardless of a sibling's
-# outcome, and `continue-on-error: true` keeps that one leg's failure from painting the whole
-# workflow run red.
+# worker-supervisor, llm-proxy, egress-proxy, caddy, worker-runtime, both gatekeepers, the
+# host-inventory collector and the attachment parser (docker-compose.yml `build:` entries). Not
+# a required check: this is a visibility workflow (results land in the Security tab), not a
+# merge gate — no image build ever blocks a PR here. One matrix job per image so a Trivy/build
+# problem in one image never hides the other ten: `fail-fast: false` keeps every leg running
+# regardless of a sibling's outcome, and `continue-on-error: true` keeps that one leg's failure
+# from painting the whole workflow run red.
 #
 # Each leg builds straight from docker-compose.yml's own `context: ., dockerfile: <path>` (no
 # build args needed — verified none of these Dockerfiles declare any) and scans the local image
 # with Trivy for OS + npm ("library") vulnerabilities, HIGH/CRITICAL only, uploading SARIF to
-# code scanning under a per-image category so the ten results don't overwrite each other.
+# code scanning under a per-image category so the eleven results don't overwrite each other.
 
 on:
   schedule:
@@ -59,6 +59,8 @@ jobs:
             dockerfile: gatekeepers/ragflow/Dockerfile
           - image: collector-host-inventory
             dockerfile: collectors/host-inventory/Dockerfile
+          - image: attachment-parser
+            dockerfile: packages/attachment-parser/Dockerfile
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

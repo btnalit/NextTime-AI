@@ -251,7 +251,7 @@ jobs:
       - name: Build kernel/caddy/llm-proxy images
         run: |
           sudo docker compose -f docker-compose.yml -f deploy/ci/docker-compose.ci.yml \
-            build kernel caddy llm-proxy gate-host fixture-mcp
+            build kernel caddy llm-proxy gate-host fixture-mcp attachment-parser
 
       # One-off `docker compose run` (never `up`) — llm-proxy is otherwise unused by this suite
       # (see this file's header comment); this is the only thing it is built for. S7-A
@@ -299,10 +299,13 @@ jobs:
           sudo docker compose -f docker-compose.yml -f deploy/ci/docker-compose.ci.yml \
             run --rm --no-deps -T kernel node dist/cli/migrate.js </dev/null
 
+      # The attachment parser (C-005 AT4) has no healthcheck (docs/attachment-parser-design-
+      # 2026-12-11.md §6.4), so `--wait` waits for it to be running; the probes below check that
+      # it answers.
       - name: Start kernel/caddy
         run: |
           sudo docker compose -f docker-compose.yml -f deploy/ci/docker-compose.ci.yml \
-            up -d --wait kernel caddy
+            up -d --wait kernel caddy attachment-parser
 
       # P-B2a: the generic gate host and the fixture MCP server the hosted-instance e2e targets
       # (deploy/ci/docker-compose.ci.yml). gate-host depends on a healthy kernel (it pulls its
@@ -335,6 +338,31 @@ jobs:
           echo "caddy /api/health never returned 200 (last: $code)" >&2
           sudo docker compose -f docker-compose.yml -f deploy/ci/docker-compose.ci.yml logs --no-color
           exit 1
+
+      # The attachment parser's container probes (docs/attachment-parser-design-2026-12-11.md §11),
+      # against this stack — the only place with the service's user, capabilities, read-only root,
+      # no network, mem_limit and pids_limit. The isolation probe runs as process 1 of a one-off
+      # container of the service (I-P1, I-P2); the driver talks to the running service through the
+      # kernel's read-only mount of the socket, with inputs it makes on the spot (a 50 MiB PDF, a
+      # table near the text limit, a PDF that inflates to 2 GiB), and ends by stopping and starting
+      # the service. The package is built on the runner only for the driver's inputs and the
+      # in-process answers it compares with.
+      - name: Build @nexttime/attachment-parser (the probes' inputs)
+        run: pnpm --filter @nexttime/attachment-parser build
+
+      - name: Attachment parser isolation probe
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          sudo docker compose -f docker-compose.yml -f deploy/ci/docker-compose.ci.yml \
+            run --rm --no-deps -T -v "$PWD/packages/attachment-parser/probe:/app/probe:ro" \
+            attachment-parser node /app/probe/isolation.mjs </dev/null
+
+      - name: Attachment parser container probe
+        timeout-minutes: 6
+        run: |
+          node packages/attachment-parser/probe/run.mjs --sudo \
+            --compose-file docker-compose.yml --compose-file deploy/ci/docker-compose.ci.yml
 
       # P-A1 (docs/platform-admin-design.md §4): with no platform administrator yet, the kernel
       # pre-creates the user `admin` and writes its random temporary password to

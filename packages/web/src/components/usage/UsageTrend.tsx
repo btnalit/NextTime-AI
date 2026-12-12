@@ -1,5 +1,5 @@
 import type { LlmUsageFiguresWire } from '@nexttime/shared';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
 import { useCapability } from '../../hooks/useCapability.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -65,7 +65,8 @@ export function UsageTrend({ http, scope, testId }: UsageTrendProps) {
   const [days, setDays] = useState<Days>('30');
   const [metric, setMetric] = useState<UsageMetric>('cost');
   const [split, setSplit] = useState<Split>('none');
-  const [active, setActive] = useState<string | null>(null);
+  // The day the pointer is on, with the window it was picked in.
+  const [pointed, setPointed] = useState<{ window: string; day: string } | null>(null);
 
   const params = { days: Number(days), ...(split !== 'none' ? { groupBy: split } : {}) };
   // Each read by its own name (the capability matrix guard looks for the literal call); only the
@@ -84,10 +85,13 @@ export function UsageTrend({ http, scope, testId }: UsageTrendProps) {
   const data = shown.current;
   const refetching = read.state.status === 'loading' && data !== null;
 
-  // A day from the previous window is not a day of this one.
+  // A day from the previous window is not a day of this one. Worked out on each render, not reset
+  // by an effect: an effect still pending from the render that brought the window would undo a
+  // pointer that arrived just after it.
   const windowKey = data ? `${data.from}:${data.to}` : '';
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on a new window only.
-  useEffect(() => setActive(null), [windowKey]);
+  const active = pointed?.window === windowKey ? pointed.day : null;
+  const setActive = (day: string | null) =>
+    setPointed(day === null ? null : { window: windowKey, day });
 
   const splitOptions =
     scope === 'workspace'

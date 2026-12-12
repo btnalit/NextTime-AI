@@ -1,0 +1,188 @@
+// Tests for scripts/validate-compose.mjs's attachment-parser check (C-005 AT4,
+// docs/attachment-parser-design-2026-12-11.md §10.1, I-P1): each change below is one the check
+// exists to refuse, made to a copy of the checkout's docker-compose.yml; the controls are changes
+// it must let through.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const script = fileURLToPath(new URL('./validate-compose.mjs', import.meta.url));
+const original = readFileSync(new URL('../docker-compose.yml', import.meta.url), 'utf8');
+const dir = mkdtempSync(path.join(tmpdir(), 'validate-compose-'));
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+const PREFIX = 'attachment parser (AT4, I-P1): ';
+const PASSED = `${PREFIX}no network`;
+
+let copies = 0;
+/** The check's own lines for a compose file with this text. */
+function checked(text) {
+  copies += 1;
+  const file = path.join(dir, `compose-${copies}.yml`);
+  writeFileSync(file, text);
+  const run = spawnSync(process.execPath, [script, file], { encoding: 'utf8' });
+  return `${run.stdout}\n${run.stderr}`.split('\n').filter((line) => line.startsWith(PREFIX));
+}
+
+/** `text` with `from` replaced by `to` inside one service's block (from its line to the next). */
+function inService(text, name, from, to) {
+  const begin = text.indexOf(`\n  ${name}:\n`);
+  assert.notEqual(begin, -1, `no service ${name}`);
+  const next = text.slice(begin + 1).search(/\n {2}[a-z][a-z0-9-]*:\n/);
+  const end = next === -1 ? text.length : begin + 1 + next;
+  const block = text.slice(begin, end);
+  assert.equal(block.split(from).length, 2, `${from} is not once in ${name}`);
+  return text.slice(0, begin) + block.replace(from, to) + text.slice(end);
+}
+
+/** `text` with `lines` added at the top of a service's block. */
+function addTo(text, name, lines) {
+  return inService(text, name, `\n  ${name}:\n`, `\n  ${name}:\n${lines}`);
+}
+
+/** `text` with one more service, `sidecar`, holding `lines`. */
+function withSidecar(text, lines) {
+  const at = text.indexOf('\n  fake-llm:\n');
+  assert.notEqual(at, -1);
+  return `${text.slice(0, at)}\n  sidecar:\n    logging: *logging\n${lines}${text.slice(at)}`;
+}
+
+test('the checkout passes', () => {
+  const lines = checked(original);
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].startsWith(PASSED));
+});
+
+test('controls: a service that does not name the parser, and its variables in another order', () => {
+  const sidecar = checked(withSidecar(original, '    image: busybox\n    pid: host\n'));
+  assert.equal(sidecar.length, 1);
+  assert.ok(sidecar[0].startsWith(PASSED));
+  const swapped = inService(
+    original,
+    'attachment-parser',
+    `        ATTACHMENT_PARSER_SOCKET: /run/attachment-parser/parser.sock,
+        ATTACHMENT_PARSE_TIMEOUT_MS: "\${ATTACHMENT_PARSE_TIMEOUT_MS:-60000}",`,
+    `        ATTACHMENT_PARSE_TIMEOUT_MS: "\${ATTACHMENT_PARSE_TIMEOUT_MS:-60000}",
+        ATTACHMENT_PARSER_SOCKET: /run/attachment-parser/parser.sock,`,
+  );
+  assert.ok(checked(swapped)[0].startsWith(PASSED));
+});
+
+// Its own block (#1773's first round, run by hand then).
+const ownBlock = [
+  ['a healthcheck', (t) => addTo(t, 'attachment-parser', '    healthcheck: { disable: true }\n')],
+  [
+    'a network',
+    (t) => inService(t, 'attachment-parser', 'network_mode: none', 'network_mode: bridge'),
+  ],
+  [
+    'one more capability',
+    (t) =>
+      inService(t, 'attachment-parser', '[SETUID, SETGID, KILL]', '[SETUID, SETGID, KILL, CHOWN]'),
+  ],
+  [
+    'the kernel mounting the socket writable',
+    (t) =>
+      inService(
+        t,
+        'kernel',
+        '"attachment-parser-socket:/run/attachment-parser:ro"',
+        '"attachment-parser-socket:/run/attachment-parser"',
+      ),
+  ],
+  [
+    'the volume open to its group',
+    (t) => t.replace('uid=0,gid=10001,mode=2750', 'uid=0,gid=10001,mode=2770'),
+  ],
+  [
+    'one more variable',
+    (t) =>
+      inService(
+        t,
+        'attachment-parser',
+        'ATTACHMENT_PARSER_SOCKET: /run/attachment-parser/parser.sock,',
+        'ATTACHMENT_PARSER_SOCKET: /run/attachment-parser/parser.sock,\n        NODE_OPTIONS: "",',
+      ),
+  ],
+  [
+    'a writable root',
+    (t) => inService(t, 'attachment-parser', 'read_only: true', 'read_only: false'),
+  ],
+  ['swap', (t) => inService(t, 'attachment-parser', 'memswap_limit: 1g', 'memswap_limit: 2g')],
+  [
+    'the kernel waiting for it',
+    (t) =>
+      inService(
+        t,
+        'kernel',
+        'depends_on: { postgres: { condition: service_healthy } }',
+        'depends_on: { postgres: { condition: service_healthy }, attachment-parser: { condition: service_started } }',
+      ),
+  ],
+];
+
+// Another service reaching it (credentials review of #1773).
+const otherServices = [
+  ['volumes_from', (t) => addTo(t, 'backup', '    volumes_from: [attachment-parser]\n')],
+  [
+    'a merge key bringing its volume in',
+    (t) =>
+      addTo(
+        t,
+        'agent-host',
+        '    <<: { volumes: ["attachment-parser-socket:/run/attachment-parser"] }\n',
+      ),
+  ],
+  ['extends', (t) => withSidecar(t, '    extends: attachment-parser\n')],
+  [
+    'its process namespace',
+    (t) => withSidecar(t, '    image: busybox\n    pid: service:attachment-parser\n'),
+  ],
+  [
+    'its IPC namespace',
+    (t) => withSidecar(t, '    image: busybox\n    ipc: service:attachment-parser\n'),
+  ],
+  [
+    'its network namespace',
+    (t) => withSidecar(t, '    image: busybox\n    network_mode: service:attachment-parser\n'),
+  ],
+  [
+    "a bind of its volume's directory",
+    (t) =>
+      withSidecar(
+        t,
+        '    image: busybox\n    volumes: ["/var/lib/docker/volumes/nexttime_attachment-parser-socket/_data:/x"]\n',
+      ),
+  ],
+  [
+    "a bind of Docker's volumes",
+    (t) => withSidecar(t, '    image: busybox\n    volumes: ["/var/lib/docker/volumes:/x:ro"]\n'),
+  ],
+  [
+    "a bind of Docker's data root, spelled loosely",
+    (t) => withSidecar(t, '    image: busybox\n    volumes: ["//var/lib/./docker/:/x"]\n'),
+  ],
+  [
+    'a bind of the root',
+    (t) =>
+      withSidecar(
+        t,
+        '    image: busybox\n    volumes: [{ type: bind, source: /, target: /host, read_only: true }]\n',
+      ),
+  ],
+];
+
+for (const [what, change] of [...ownBlock, ...otherServices]) {
+  test(`refused: ${what}`, () => {
+    const lines = checked(change(original));
+    assert.ok(lines.length > 0, 'the check said nothing');
+    assert.ok(
+      lines.every((line) => !line.startsWith(PASSED)),
+      `it passed: ${lines.join(' | ')}`,
+    );
+  });
+}

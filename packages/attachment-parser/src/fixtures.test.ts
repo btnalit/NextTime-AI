@@ -1,13 +1,9 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { ATTACHMENT_PARSER_LIMITS, type AttachmentParserCategory } from '@nexttime/shared';
+import { readdirSync, statSync } from 'node:fs';
+import type { AttachmentParserCategory } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import { readAttachment } from './read.js';
-import { docx, wordDocument, xlsx } from './testing/office.js';
+import { FIXTURES, fixture, malformedCorpus } from './testing/corpus.js';
 import { pdf } from './testing/pdf.js';
-import { zip } from './testing/zip.js';
-
-const FIXTURES = new URL('../test/fixtures/', import.meta.url);
-const fixture = (name: string): Buffer => readFileSync(new URL(name, FIXTURES));
 
 /** The text of every unit, for checks that must hold whatever the snapshot says. */
 const allText = async (name: string, category: AttachmentParserCategory): Promise<string> => {
@@ -57,61 +53,7 @@ describe('files made with an office suite (design §6.5; test/fixtures/README.md
 });
 
 describe('malformed files (design §6.5): each ends unreadable within the limits', () => {
-  const valid = docx({ document: wordDocument('<w:p><w:r><w:t>x</w:t></w:r></w:p>') });
-  const document = (body: string) =>
-    docx({
-      document: `<?xml version="1.0"?>${body}`,
-    });
-  const cases: [string, Buffer, AttachmentParserCategory, string][] = [
-    ['a .docx cut short', valid.subarray(0, valid.length - 30), 'document', 'damaged'],
-    [
-      'a .xlsx cut short',
-      xlsx({ sheets: [{ name: 'S', rows: '' }] }).subarray(0, 200),
-      'table',
-      'damaged',
-    ],
-    ['a PDF cut short', fixture('sample.pdf').subarray(0, 4000), 'pdf', 'damaged'],
-    [
-      'a ZIP entry larger than it declares',
-      zip([{ name: '[Content_Types].xml', data: '<Types/>'.repeat(1000), declaredSize: 10 }]),
-      'document',
-      'damaged',
-    ],
-    [
-      'a ZIP past zipEntries',
-      zip(
-        Array.from({ length: ATTACHMENT_PARSER_LIMITS.zipEntries + 1 }, (_, n) => ({
-          name: `p${n}`,
-          data: '',
-          deflate: false,
-        })),
-      ),
-      'document',
-      'over_limit',
-    ],
-    [
-      'XML with DTD entities',
-      document('<!DOCTYPE d [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;">]><d>&b;</d>'),
-      'document',
-      'damaged',
-    ],
-    [
-      'XML nested 300 deep',
-      document(`${'<w:p>'.repeat(300)}${'</w:p>'.repeat(300)}`),
-      'document',
-      'damaged',
-    ],
-    ['random bytes after a ZIP signature', withSignature('PK\u0003\u0004'), 'document', 'damaged'],
-    ['random bytes after a PDF signature', withSignature('%PDF-1.7\n'), 'pdf', 'damaged'],
-    [
-      'random bytes after a compound file signature',
-      withSignature('ÐÏ\u0011à¡±\u001aá'),
-      'table',
-      'damaged',
-    ],
-  ];
-
-  it.each(cases)('%s', async (_, bytes, category, reason) => {
+  it.each(malformedCorpus())('$name', async ({ bytes, category, reason }) => {
     expect(await readAttachment(bytes, category)).toEqual({
       protocol: 1,
       outcome: 'unreadable',
@@ -131,16 +73,3 @@ describe('malformed files (design §6.5): each ends unreadable within the limits
     });
   });
 });
-
-/** 64 KiB of fixed pseudo-random bytes (the same on every run) after `signature`. */
-function withSignature(signature: string): Buffer {
-  const bytes = Buffer.alloc(64 * 1024);
-  let state = 0x2545f491;
-  for (let at = 0; at < bytes.length; at += 1) {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    bytes[at] = state & 0xff;
-  }
-  return Buffer.concat([Buffer.from(signature, 'latin1'), bytes]);
-}

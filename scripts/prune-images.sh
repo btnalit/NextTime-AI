@@ -3,7 +3,7 @@
 # HOST from the checkout root (same conventions as scripts/sweep-accept-entry-containers.sh: dry run
 # by default, every candidate listed before anything is removed, `--yes` required to remove).
 #
-# Every release pulls (or builds) eleven images and keeps the previous ones: by v0.41.0 the host
+# Every release pulls (or builds) twelve images and keeps the previous ones: by v0.41.0 the host
 # held eight releases of each (~2.8 GB per release, worker-runtime alone 1.2 GB) plus old
 # worker-runtime rollback tags. scripts/apply-release.sh runs this with `--yes` after acceptance,
 # so the host keeps a bounded set; it can also be run by hand.

@@ -97,6 +97,8 @@ jobs:
             dockerfile: packages/gatekeeper-base/Dockerfile
           - service: collector-host-inventory
             dockerfile: collectors/host-inventory/Dockerfile
+          - service: attachment-parser
+            dockerfile: packages/attachment-parser/Dockerfile
     env:
       TAG: ${{ inputs.tag }}
     steps:

@@ -26,6 +26,7 @@ WORKDIR /workspace
 # fetch speed for not tripping it.
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY packages/agent-host/package.json packages/agent-host/package.json
+COPY packages/attachment-parser/package.json packages/attachment-parser/package.json
 COPY packages/egress-proxy/package.json packages/egress-proxy/package.json
 COPY packages/gatekeeper-base/package.json packages/gatekeeper-base/package.json
 COPY packages/kernel/package.json packages/kernel/package.json
