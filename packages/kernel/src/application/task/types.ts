@@ -32,6 +32,9 @@ export interface TaskRow {
   readonly tokenBudget: number | null;
   readonly durationLimitSec: number | null;
   readonly tokensUsed: number;
+  /** What the Task's calls counted against budgets (legacy 967 stage 2, task 0018): a cache
+   *  re-read at one tenth. Every budget judgment reads this; `tokensUsed` is the full amount. */
+  readonly tokensCounted: number;
   readonly budgetWarnedAt: Date | null;
   readonly failureReason: string | null;
   readonly retryCount: number;
@@ -73,6 +76,7 @@ interface TaskDbRow {
   token_budget: string | number | null;
   duration_limit_sec: number | null;
   tokens_used: string | number;
+  tokens_counted: string | number;
   budget_warned_at: Date | null;
   failure_reason: string | null;
   retry_count: number;
@@ -104,6 +108,7 @@ export function mapTaskRow(row: TaskDbRow): TaskRow {
     tokenBudget: row.token_budget === null ? null : Number(row.token_budget),
     durationLimitSec: row.duration_limit_sec,
     tokensUsed: Number(row.tokens_used),
+    tokensCounted: Number(row.tokens_counted),
     budgetWarnedAt: row.budget_warned_at,
     failureReason: row.failure_reason,
     retryCount: row.retry_count,
@@ -127,9 +132,9 @@ export function mapTaskRow(row: TaskDbRow): TaskRow {
 
 export const TASK_ROW_COLUMNS = `workspace_id, id, status, on_behalf_of, created_by_activity_id,
   worker_definition_id, worker_definition_version, input, result, token_budget,
-  duration_limit_sec, tokens_used, budget_warned_at, failure_reason, retry_count, step_attempt,
-  output_schema, rejected_output, rework_of, observe_scope, purpose, admin_agent_session_id,
-  created_at, updated_at, completed_at, failed_at, cancelled_at`;
+  duration_limit_sec, tokens_used, tokens_counted, budget_warned_at, failure_reason, retry_count,
+  step_attempt, output_schema, rejected_output, rework_of, observe_scope, purpose,
+  admin_agent_session_id, created_at, updated_at, completed_at, failed_at, cancelled_at`;
 
 export interface WorkerRunRow {
   readonly workspaceId: string;

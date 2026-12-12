@@ -35,8 +35,10 @@ export const WorkerHintsWireSchema = z
     windowDays: z.number().int().positive(),
     /** {@link WORKER_HINT_MIN_SAMPLE}: the Task count below which a hint is not sufficient. */
     minSample: z.number().int().positive(),
-    /** Tokens a Task of this version used (`tasks.tokens_used`, all its runs), over its Tasks
-     *  that completed or failed in the window: the median, `null` when not `sufficient`. */
+    /** Tokens a Task of this version counted against its budget (`tasks.tokens_counted`, all its
+     *  runs; a cache re-read at one tenth, legacy 967 stage 2 — the amount a `tokenBudget` is set
+     *  in), over its Tasks that completed or failed in the window: the median, `null` when not
+     *  `sufficient`. */
     cost: z
       .object({
         medianTokens: z.number().nonnegative().nullable(),

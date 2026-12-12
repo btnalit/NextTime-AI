@@ -8,6 +8,7 @@ import type {
   WorkerDefinitionKind,
 } from '@nexttime/shared';
 import {
+  CACHE_READ_PERMILLE,
   GOAL_PRECEDENT_CONTEXT_LIMIT,
   WORKER_DEFINITION_NAME_MAX_LENGTH,
   getCapability,
@@ -2766,6 +2767,8 @@ function toWireTask(
     result: shownFreeTextIn(task.result),
     tokenBudget: task.tokenBudget,
     tokensUsed: task.tokensUsed,
+    tokensCounted: task.tokensCounted,
+    cacheReadPermille: CACHE_READ_PERMILLE,
     durationLimitSec: task.durationLimitSec,
     failureReason: task.failureReason,
     createdAt: task.createdAt.toISOString(),

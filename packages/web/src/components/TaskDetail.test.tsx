@@ -20,6 +20,8 @@ function task(overrides: Partial<TaskSummary> = {}): TaskSummary {
     result: null,
     tokenBudget: 1000,
     tokensUsed: 900,
+    tokensCounted: 900,
+    cacheReadPermille: 100,
     durationLimitSec: 60,
     failureReason: null,
     createdAt: '2026-09-03T00:00:00.000Z',
@@ -103,6 +105,28 @@ describe('TaskDetail', () => {
     expect(screen.getByText('restart web')).toBeTruthy();
     // #1411 UX P3: the limit reads in the console's language like the elapsed time beside it.
     expect(screen.getByText('/ 上限 60 秒')).toBeTruthy();
+  });
+
+  it('judges the budget on what the Task counted against it and names the full amount beside it when they differ (legacy 967 stage 2)', () => {
+    renderDetail({ tokensUsed: 9000, tokensCounted: 900 });
+    const row = screen.getByTestId('task-tokens');
+    expect(row.textContent).toContain('900 / 1,000');
+    expect(screen.getByTestId('task-tokens-in-full').textContent).toBe(
+      '实际用量 9,000；缓存重读按 10% 计入预算',
+    );
+    // 90% of the budget counted: the bar warns, though 9,000 is far past the budget in full.
+    const bar = row.querySelector('.quota-bar-warn > span') as HTMLElement | null;
+    expect(bar?.style.width).toBe('90%');
+    cleanup();
+    // The same amount both ways: one number.
+    renderDetail();
+    expect(screen.getByTestId('task-tokens').textContent).toContain('900 / 1,000');
+    expect(screen.queryByTestId('task-tokens-in-full')).toBeNull();
+    cleanup();
+    // Without a budget nothing is judged: what the Task used, in full.
+    renderDetail({ tokenBudget: null, tokensUsed: 9000, tokensCounted: 900 });
+    expect(screen.getByTestId('task-tokens').textContent).toContain('9,000 已用');
+    expect(screen.queryByTestId('task-tokens-in-full')).toBeNull();
   });
 
   it('offers Cancel only while the transition table allows it; Cancel opens a confirm anchored to itself (S8 W1-A7), which calls onCancel with the task', async () => {

@@ -470,16 +470,20 @@ export async function reapLiveWorkerRunsWith(
 // (interfaces/http/internal/llm-usage.ts -> here; see that route's own doc comment).
 // -------------------------------------------------------------------------------------------
 
+/** One llm-usage record's two amounts (legacy 967 stage 2): `usedTokens`, all four figures
+ *  (packages/shared `usedTokens`), and `countedTokens`, what it counts against budgets, a cache
+ *  re-read at one tenth (`countedTokens`, the value stored in `llm_usage.counted_tokens`). The
+ *  caller works out both once, from the record it inserted. */
 export interface WorkerRunUsageTokens {
-  readonly inputTokens: number;
-  readonly outputTokens: number;
-  readonly cacheReadTokens?: number;
-  readonly cacheWriteTokens?: number;
+  readonly usedTokens: number;
+  readonly countedTokens: number;
 }
 
-/** Accumulates one llm-usage record's token count onto its Task (only when `sessionId` belongs to
+/** Accumulates one llm-usage record's two amounts onto its Task, `tokens_used` and
+ *  `tokens_counted` (only when `sessionId` belongs to
  *  a `worker_run` session — an entry/other session's usage has no per-Task budget to accumulate
- *  onto, and is silently a no-op here); at ≥80% of `token_budget` emits one `BudgetWarning` (edge-
+ *  onto, and is silently a no-op here). The budget is judged on `tokens_counted` (legacy 967
+ *  stage 2): at ≥80% of `token_budget` emits one `BudgetWarning` (edge-
  *  triggered via `budget_warned_at`, mirroring `governance/llm-usage/service.ts`'s own workspace-
  *  level crossing check); at ≥100% marks the Task `failed: budget_exhausted` and best-effort
  *  terminates every still-running WorkerRun under it (design doc I18: "到 100% 时 ... Task 进入
@@ -515,17 +519,11 @@ export async function recordWorkerRunUsage(
   const workerRunRow = workerRunResult.rows[0];
   if (!workerRunRow) return [];
 
-  const delta =
-    tokens.inputTokens +
-    tokens.outputTokens +
-    (tokens.cacheReadTokens ?? 0) +
-    (tokens.cacheWriteTokens ?? 0);
-
   const taskResult = await client.query(
-    `update tasks set tokens_used = tokens_used + $3
+    `update tasks set tokens_used = tokens_used + $3, tokens_counted = tokens_counted + $4
      where workspace_id = $1 and id = $2
      returning ${TASK_ROW_COLUMNS}`,
-    [workspaceId, workerRunRow.task_id, delta],
+    [workspaceId, workerRunRow.task_id, tokens.usedTokens, tokens.countedTokens],
   );
   const taskRow = taskResult.rows[0];
   if (!taskRow) return [];
@@ -534,7 +532,7 @@ export async function recordWorkerRunUsage(
   if (task.tokenBudget === null) return [];
   const ended =
     task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled';
-  const percent = task.tokenBudget > 0 ? (task.tokensUsed / task.tokenBudget) * 100 : 100;
+  const percent = task.tokenBudget > 0 ? (task.tokensCounted / task.tokenBudget) * 100 : 100;
 
   if (percent >= 100) {
     if (!ended) {

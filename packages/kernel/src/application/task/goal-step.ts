@@ -215,13 +215,16 @@ export async function listTaskWorkerRunTree(
   return result.rows.map((row) => row.id);
 }
 
-/** A GoalRun's usage as I-G6 counts it: tokens are the sum of its Tasks' `tokens_used` (nested
- *  child Tasks included), steps the attempts the advancer started (Tasks with a `step_attempt`).
+/** A GoalRun's usage: tokens are the sum of its Tasks' `tokens_used` (nested child Tasks
+ *  included), what they used in full and what is shown; `tokensCounted` the sum of their
+ *  `tokens_counted`, what I-G6 and every budget judgment count (legacy 967 stage 2: a cache
+ *  re-read at one tenth); steps the attempts the advancer started (Tasks with a `step_attempt`).
  *  S11 GO10: `plannerTokens`, the part of `tokens` its goal planner's Tasks used (`purpose =
  *  'planning'`); `plannerRounds`, its planner rounds — the planning rounds that started a planning
  *  Task, whatever they came to: the count `maxRevisions` caps, apart from its revisions. */
 export interface GoalRunUsage {
   readonly tokens: number;
+  readonly tokensCounted: number;
   readonly steps: number;
   readonly plannerTokens: number;
   readonly plannerRounds: number;
@@ -235,6 +238,7 @@ export async function readGoalRunUsage(
   return (
     (await readGoalRunsUsage(client, workspaceId, [goalRunId])).get(goalRunId) ?? {
       tokens: 0,
+      tokensCounted: 0,
       steps: 0,
       plannerTokens: 0,
       plannerRounds: 0,
@@ -253,12 +257,14 @@ export async function readGoalRunsUsage(
   const result = await client.query<{
     goal_run_id: string;
     tokens: string;
+    tokens_counted: string;
     steps: string;
     planner_tokens: string;
     planner_rounds: string;
   }>(
     `select goal_run_id,
             coalesce(sum(tokens_used), 0)::bigint as tokens,
+            coalesce(sum(tokens_counted), 0)::bigint as tokens_counted,
             count(*) filter (where step_attempt is not null)::bigint as steps,
             coalesce(sum(tokens_used) filter (where purpose = 'planning'), 0)::bigint as planner_tokens,
             count(distinct planning_round_id) filter (where purpose = 'planning')::bigint as planner_rounds
@@ -272,6 +278,7 @@ export async function readGoalRunsUsage(
       row.goal_run_id,
       {
         tokens: Number(row.tokens),
+        tokensCounted: Number(row.tokens_counted),
         steps: Number(row.steps),
         plannerTokens: Number(row.planner_tokens),
         plannerRounds: Number(row.planner_rounds),
@@ -346,9 +353,10 @@ export async function listGoalRunStepAttempts(
 
 /**
  * S11 GO3a (I-G6, #619 deviation 6): how many tokens of its budget a GoalRun can still hand to a
- * new Task. Every Task of the run holds what it may spend: a finished Task what it used, a live one
- * the larger of its budget and what it used (a live Task with no budget, only what it used). The
- * headroom is the budget less all of that, never below zero.
+ * new Task. Every Task of the run holds what it may spend: a finished Task what it counted, a live
+ * one the larger of its budget and what it counted (a live Task with no budget, only what it
+ * counted) — counted as every budget counts (`tokens_counted`, legacy 967 stage 2). The headroom
+ * is the budget less all of that, never below zero.
  *
  * New Tasks of the run take their budget out of it — the attempts one advance starts split it, and
  * a nested child Task of a step draws on it before its caller's unspent budget
@@ -362,8 +370,8 @@ export async function readGoalRunTokenHeadroom(
 ): Promise<number> {
   const result = await client.query<{ headroom: string }>(
     `select greatest(0, g.budget_max_tokens - coalesce((
-              select sum(case when t.status in ('completed', 'failed', 'cancelled') then t.tokens_used
-                              else greatest(t.tokens_used, coalesce(t.token_budget, 0)) end)
+              select sum(case when t.status in ('completed', 'failed', 'cancelled') then t.tokens_counted
+                              else greatest(t.tokens_counted, coalesce(t.token_budget, 0)) end)
                 from tasks t
                where t.workspace_id = g.workspace_id and t.goal_run_id = g.id), 0))::bigint as headroom
        from goal_runs g
@@ -409,9 +417,9 @@ export async function allotChildTokenBudget(
   const caller = await client.query<{
     status: TaskStatus;
     token_budget: string | null;
-    tokens_used: string;
+    tokens_counted: string;
   }>(
-    `select status, token_budget, tokens_used from tasks
+    `select status, token_budget, tokens_counted from tasks
       where workspace_id = $1 and id = $2
       for no key update`,
     [workspaceId, input.callerTaskId],
@@ -419,7 +427,7 @@ export async function allotChildTokenBudget(
   const row = caller.rows[0];
   const unspent =
     row && row.token_budget !== null && !ENDED_TASK_STATUSES.has(row.status)
-      ? Math.max(0, Number(row.token_budget) - Number(row.tokens_used))
+      ? Math.max(0, Number(row.token_budget) - Number(row.tokens_counted))
       : 0;
   const free = await readGoalRunTokenHeadroom(client, workspaceId, input.goalRunId);
   const cap = free + Math.floor(unspent / 2);

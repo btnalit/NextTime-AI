@@ -19,17 +19,24 @@ function usage(input: number, output: number, cacheRead = 0, cacheWrite = 0) {
   };
 }
 
-describe('chargedTokens (what the kernel charges a Task today)', () => {
-  it('is the four counts in full, as recordWorkerRunUsage sums them', () => {
-    expect(chargedTokens(usage(100, 20, 3000, 400))).toBe(3520);
+describe('chargedTokens (what the kernel counts against a Task’s budget for one call)', () => {
+  it('counts a cache re-read at the weight get_task gives, new tokens in full, as the kernel stores it (legacy 967 stage 2)', () => {
+    // 100 + 20 + 400 new, 3000 re-read at one tenth.
+    expect(chargedTokens(usage(100, 20, 3000, 400), 100)).toBe(820);
+    // The weight of a kernel that counts in full: the four counts.
+    expect(chargedTokens(usage(100, 20, 3000, 400), 1000)).toBe(3520);
+    // A re-read rounds up per call, as countedTokens does.
+    expect(chargedTokens(usage(0, 0, 1), 100)).toBe(1);
   });
 
-  it('reads a missing, negative or non-numeric count as 0, and anything not an object as no usage', () => {
-    expect(chargedTokens({ input: 10, output: -5, cacheRead: Number.NaN, cacheWrite: '9' })).toBe(
-      10,
-    );
-    expect(chargedTokens(undefined)).toBe(0);
-    expect(chargedTokens([1, 2])).toBe(0);
+  it('reads a missing, negative or non-numeric count as 0, a fraction rounded up, and anything not an object as no usage', () => {
+    expect(
+      chargedTokens({ input: 10, output: -5, cacheRead: Number.NaN, cacheWrite: '9' }, 100),
+    ).toBe(10);
+    expect(chargedTokens({ input: 10.2, output: 0 }, 100)).toBe(11);
+    expect(chargedTokens({ input: Number.MAX_VALUE, output: 1 }, 100)).toBe(1e12 + 1);
+    expect(chargedTokens(undefined, 100)).toBe(0);
+    expect(chargedTokens([1, 2], 100)).toBe(0);
   });
 });
 
@@ -175,7 +182,44 @@ describe('BudgetTracker', () => {
     expect(tracker.shouldHint()).toBe(false);
   });
 
-  it('counts a cache-warming refresh as a read of the last request’s prompt plus one output token', () => {
+  it('starts from what the kernel counted and counts this run’s calls at the weight get_task gives (legacy 967 stage 2)', () => {
+    const tracker = new BudgetTracker();
+    // The Task used 9000, of which it counted 4000 against its budget.
+    tracker.start({
+      tokenBudget: 10_000,
+      tokensUsed: 9000,
+      tokensCounted: 4000,
+      cacheReadPermille: 100,
+    });
+    expect(tracker.charged).toBe(4000);
+    // 100 + 50 new, 6000 re-read at one tenth: 750.
+    tracker.recordCall(usage(100, 50, 6000));
+    expect(tracker.charged).toBe(4750);
+    expect(tracker.shouldHint()).toBe(false);
+    // 5250 left is less than three calls of 1750: the notice.
+    tracker.recordCall(usage(1000, 150, 6000));
+    expect(tracker.charged).toBe(6500);
+    expect(tracker.shouldHint()).toBe(true);
+  });
+
+  it('counts in full, from tokensUsed, when get_task gives no counted amount or weight it can read (a kernel before stage 2)', () => {
+    for (const task of [
+      { tokenBudget: 10_000, tokensUsed: 4000 },
+      { tokenBudget: 10_000, tokensUsed: 4000, tokensCounted: 1000 },
+      { tokenBudget: 10_000, tokensUsed: 4000, cacheReadPermille: 100 },
+      { tokenBudget: 10_000, tokensUsed: 4000, tokensCounted: 1000, cacheReadPermille: 1001 },
+      { tokenBudget: 10_000, tokensUsed: 4000, tokensCounted: -1, cacheReadPermille: 100 },
+      { tokenBudget: 10_000, tokensUsed: 4000, tokensCounted: 1000, cacheReadPermille: '100' },
+    ]) {
+      const tracker = new BudgetTracker();
+      tracker.start(task);
+      tracker.recordCall(usage(100, 50, 6000));
+      expect(tracker.charged).toBe(4000 + 6150);
+      expect(tracker.shouldHint()).toBe(true);
+    }
+  });
+
+  it('counts a cache-warming refresh as a read of the last request’s prompt plus one output token, in full', () => {
     const tracker = new BudgetTracker();
     tracker.start({ tokenBudget: 100_000, tokensUsed: 0 });
     tracker.warmingRefresh();
@@ -183,6 +227,18 @@ describe('BudgetTracker', () => {
     tracker.recordCall(usage(100, 50, 3000, 200));
     tracker.warmingRefresh();
     expect(tracker.charged).toBe(1 + 3350 + 3301);
+    // At the kernel's weight the call counts 650, but the refresh is still counted in full: pi
+    // gives no usage for it, and a cache evicted early is written anew.
+    const counted = new BudgetTracker();
+    counted.start({
+      tokenBudget: 100_000,
+      tokensUsed: 0,
+      tokensCounted: 0,
+      cacheReadPermille: 100,
+    });
+    counted.recordCall(usage(100, 50, 3000, 200));
+    counted.warmingRefresh();
+    expect(counted.charged).toBe(650 + 3301);
   });
 
   it('the notice is one fixed text that names report_result and findings and carries no number', () => {

@@ -1290,6 +1290,29 @@ function durationText(seconds: number, t: Translate): string {
   return t(`${Math.floor(h / 24)} 天`, `${Math.floor(h / 24)} d`);
 }
 
+/** The token row's amount: what the goal counted against its budget; when that is less than the
+ *  full amount, the full amount beside it. S11 GO10: the goal planner's share is part of the full
+ *  amount (it is not counted apart), named only when it spent any. */
+function goalTokensText(usage: GoalRunWire['usage'], t: Translate): string {
+  const counted = usage.tokensCounted.toLocaleString();
+  const full = usage.tokens.toLocaleString();
+  const planner = usage.plannerTokens.toLocaleString();
+  if (usage.tokensCounted === usage.tokens) {
+    return usage.plannerTokens > 0
+      ? t(`${full}（其中规划器 ${planner}）`, `${full} (planner ${planner})`)
+      : full;
+  }
+  return usage.plannerTokens > 0
+    ? t(
+        `${counted}（缓存重读折算后；实际 ${full}，其中规划器 ${planner}）`,
+        `${counted} (cache re-reads discounted; ${full} in full, planner ${planner})`,
+      )
+    : t(
+        `${counted}（缓存重读折算后；实际 ${full}）`,
+        `${counted} (cache re-reads discounted; ${full} in full)`,
+      );
+}
+
 /** What the goal has spent of each budget dimension. Wall clock runs from confirmation to the end
  *  (or now); before confirmation it is 0. */
 export function goalBudgetRows(
@@ -1305,16 +1328,11 @@ export function goalBudgetRows(
     {
       key: 'tokens',
       label: 'Token',
-      used: usage.tokens,
+      // Legacy 967 stage 2: the budget is judged on what the goal counted (a cache re-read at a
+      // fraction), so that is the row's amount; the full amount is named beside it.
+      used: usage.tokensCounted,
       max: budget.maxTokens,
-      // S11 GO10: the goal planner's share is already in `tokens`; named only when it spent any.
-      usedText:
-        usage.plannerTokens > 0
-          ? t(
-              `${usage.tokens.toLocaleString()}（其中规划器 ${usage.plannerTokens.toLocaleString()}）`,
-              `${usage.tokens.toLocaleString()} (planner ${usage.plannerTokens.toLocaleString()})`,
-            )
-          : usage.tokens.toLocaleString(),
+      usedText: goalTokensText(usage, t),
       maxText: budget.maxTokens.toLocaleString(),
     },
     {

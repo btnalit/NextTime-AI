@@ -955,11 +955,19 @@ export function draftProblems(
   const used = new Map(
     (toStart ? goalBudgetRows(detail, t) : []).map((row) => [row.key, row] as const),
   );
-  const spent = (key: 'tokens' | 'steps' | 'wallClock') =>
-    t(
-      `已用 ${used.get(key)?.usedText ?? '—'}，上限要比它大，否则一按「继续」目标就因预算用尽停下。`,
-      `${used.get(key)?.usedText ?? '—'} used already; the limit must be above it, or the goal stops for its budget as soon as it resumes.`,
-    );
+  const spent = (key: 'tokens' | 'steps' | 'wallClock') => {
+    const text = used.get(key)?.usedText ?? '—';
+    // Legacy 967 stage 2: the token row is what the goal counted against its budget.
+    return key === 'tokens'
+      ? t(
+          `已计入预算 ${text}，上限要比它大，否则一按「继续」目标就因预算用尽停下。`,
+          `${text} counted against the budget already; the limit must be above it, or the goal stops for its budget as soon as it resumes.`,
+        )
+      : t(
+          `已用 ${text}，上限要比它大，否则一按「继续」目标就因预算用尽停下。`,
+          `${text} used already; the limit must be above it, or the goal stops for its budget as soon as it resumes.`,
+        );
+  };
   if (!positiveInt(budget.maxTokens)) problems.set('budget:maxTokens', notPositive);
   else if (toStart && Number(budget.maxTokens) <= (used.get('tokens')?.used ?? 0)) {
     problems.set('budget:maxTokens', spent('tokens'));

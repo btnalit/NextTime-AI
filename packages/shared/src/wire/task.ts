@@ -145,7 +145,15 @@ export const TaskWireSchema = z
     input: z.unknown().optional(),
     result: z.unknown().optional(),
     tokenBudget: z.number().nullable(),
+    /** What the Task's calls used, in full: input, output, cache read and cache write. */
     tokensUsed: z.number(),
+    /** Legacy 967 stage 2: what they counted against `tokenBudget` — a cache re-read at
+     *  `cacheReadPermille` thousandths, rounded up per call (`countedTokens`). The budget's 80%
+     *  warning and its stop read this amount, never more than `tokensUsed`. */
+    tokensCounted: z.number(),
+    /** The weight a cache re-read counts at, in thousandths (`CACHE_READ_PERMILLE`), so a Worker
+     *  counts its own calls as the kernel does. */
+    cacheReadPermille: z.number().int().min(0).max(1000),
     durationLimitSec: z.number().nullable(),
     failureReason: z.string().nullable(),
     createdAt: z.string(),

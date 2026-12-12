@@ -917,9 +917,10 @@ const graphCapabilities = [
       'each gate it declares and what it could do there for you now (act, observe, or none with ' +
       'the reason), and hints {windowDays, minSample, cost {medianTokens, tasks, sufficient}, ' +
       'outcomes {achieved, total, sufficient}}: platform statistics over that version’s Tasks of ' +
-      'the last windowDays days. Hints are not what results are ordered by; with sufficient false ' +
-      'they say little. An empty result carries emptyReason: no_match (no published Worker ' +
-      'matches) or all_filtered with how many matched and you could not delegate to ' +
+      'the last windowDays days (medianTokens counts tokens as a token budget does). Hints are ' +
+      'not what results are ordered by; with sufficient false they say little. An empty result ' +
+      'carries emptyReason: no_match (no published Worker matches) or all_filtered with how many ' +
+      'matched and you could not delegate to ' +
       '(notDelegable: needs an execute-class capability you do not hold; excludedByProfile: left ' +
       'out by your agent settings).',
   },

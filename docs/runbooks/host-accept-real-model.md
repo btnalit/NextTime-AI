@@ -234,7 +234,8 @@ cost/turn。**核对边界**：每个区块的行数应等于该场景自己 `RE
 `turn_tool_calls=<sum>` 除以 `<n>`。
 
 **用量与配额（实测，遗留 586）**——每个验收脚本用自己的一次性工作区，内核按工作区每日
-`LLM_DAILY_TOKEN_BUDGET` 限额（cache read 也计入）。配额中途耗尽，之后该工作区的每个 Turn 和
+`LLM_DAILY_TOKEN_BUDGET` 限额（遗留 967 阶段 2 起 cache read 按十分之一计入，即每条 `llm_usage` 的
+`counted_tokens`；此前全额计入）。配额中途耗尽，之后该工作区的每个 Turn 和
 Worker 都在第一次模型调用时被 llm-proxy 拒绝，这一轮的 REAL 行量的是配额而不是模型：脚本读
 llm-proxy 自己的拒绝日志（`refused, workspace budget exhausted`），有一条就让 `real-budget` 失败，
 这一轮作废，调大配额重跑。2026-11-01 staging 上 `--runs 10`（不带 `--extended`）的实测量级：
@@ -245,6 +246,8 @@ llm-proxy 自己的拒绝日志（`refused, workspace budget exhausted`），有
 | accept-s3 | 20 | 约 0.6M | dependency_chat 10 次 |
 
 所以 `--runs 10` 时 accept-s2 的配额至少要 6M，staging 默认 8M（`staging-rehearsal.md`「成本上限」）。
+上表是全额（`tokens_used` 的口径）；按十分之一计 cache read 后，同样一轮计入配额的约为它的六分之一。
+6M 这条线先不降，等升级后实测一轮计入量再改。
 主机上 `LLM_DAILY_TOKEN_BUDGET` 低于这个量级时，回归前要临时调大、跑完改回；同一工作区当天已有的用量
 也算在内。带 `--extended` 时约三倍。调配额是主机变更，不是验收脚本的日常步骤：须维护者现场同意，再改
 `${NEXTTIME_DATA}/secrets/kernel.env` 里的这一项并重建 kernel（`docker compose up -d --force-recreate kernel`），

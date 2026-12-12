@@ -1373,10 +1373,10 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(taskA.token_budget).not.toBeNull();
         expect(Number(taskA.token_budget)).toBeLessThanOrEqual(1000);
         await admin((client) =>
-          client.query('update tasks set tokens_used = 1500 where workspace_id = $1 and id = $2', [
-            workspaceId,
-            taskA.id,
-          ]),
+          client.query(
+            'update tasks set tokens_used = 1500, tokens_counted = 1500 where workspace_id = $1 and id = $2',
+            [workspaceId, taskA.id],
+          ),
         );
         await completeStep(stepA.id, requester);
         await advance(goalRunId, requester);
@@ -1388,6 +1388,31 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(steps.a?.status).toBe('succeeded');
         expect(steps.b?.status).toBe('ready');
         expect(await attemptTasks(steps.b?.id as string)).toEqual([]);
+      });
+
+      it('legacy 967 stage 2: what the attempts counted is held to the budget, not what they used; the next attempt gets what is left of it', async () => {
+        const requester = await newPrincipal();
+        const goalRunId = await startGoal(
+          requester,
+          [{ key: 'a' }, { key: 'b', dependsOn: ['a'] }],
+          { ...BUDGET, maxTokens: 1000 },
+        );
+        await advance(goalRunId, requester);
+        const stepA = (await stepsOf(goalRunId)).a as StepRunRow;
+        const taskA = await latestAttempt(stepA.id);
+        // Five times the budget used, mostly cache re-reads: 300 of it counted.
+        await admin((client) =>
+          client.query(
+            'update tasks set tokens_used = 5000, tokens_counted = 300 where workspace_id = $1 and id = $2',
+            [workspaceId, taskA.id],
+          ),
+        );
+        await completeStep(stepA.id, requester);
+        await advance(goalRunId, requester);
+        expect(await goalOf(goalRunId)).toMatchObject({ status: 'running' });
+        const steps = await stepsOf(goalRunId);
+        expect(steps.b?.status).toBe('running');
+        expect(Number((await latestAttempt(steps.b?.id as string)).token_budget)).toBe(700);
       });
 
       it('the step budget stops the next attempt', async () => {
@@ -1489,6 +1514,11 @@ describe.runIf(DATABASE_URL !== undefined)(
           maxTokens: 100,
         });
         await advance(overRun, requester);
+        const rereadRun = await startGoal(requester, [{ key: 'only' }], {
+          ...BUDGET,
+          maxTokens: 100,
+        });
+        await advance(rereadRun, requester);
         const quietRun = await startGoal(requester, [{ key: 'only' }]);
         await advance(quietRun, requester);
 
@@ -1503,12 +1533,27 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
         const overStep = (await stepsOf(overRun)).only as StepRunRow;
         await admin(async (client) =>
-          client.query('update tasks set tokens_used = 500 where workspace_id = $1 and id = $2', [
-            workspaceId,
-            (await latestAttempt(overStep.id)).id,
-          ]),
+          client.query(
+            'update tasks set tokens_used = 500, tokens_counted = 500 where workspace_id = $1 and id = $2',
+            [workspaceId, (await latestAttempt(overStep.id)).id],
+          ),
         );
-        for (const goalRunId of [finishedRun, waitingRun, unscheduledRun, overRun, quietRun]) {
+        // Legacy 967 stage 2: used past the same budget, counted below it — not over its tokens.
+        const rereadStep = (await stepsOf(rereadRun)).only as StepRunRow;
+        await admin(async (client) =>
+          client.query(
+            'update tasks set tokens_used = 500, tokens_counted = 50 where workspace_id = $1 and id = $2',
+            [workspaceId, (await latestAttempt(rereadStep.id)).id],
+          ),
+        );
+        for (const goalRunId of [
+          finishedRun,
+          waitingRun,
+          unscheduledRun,
+          overRun,
+          rereadRun,
+          quietRun,
+        ]) {
           expect(await isDue(goalRunId)).toBe(false);
         }
 
@@ -1517,6 +1562,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await isDue(waitingRun)).toBe(true);
         expect(await isDue(unscheduledRun)).toBe(true);
         expect(await isDue(overRun)).toBe(true);
+        expect(await isDue(rereadRun)).toBe(false);
         expect(await isDue(quietRun)).toBe(false);
 
         const claimed = (await claimDueGoalRuns(pool, { limit: 10_000 })).map(
@@ -2719,10 +2765,10 @@ describe.runIf(DATABASE_URL !== undefined)(
 
         // a ends having used 300: its unspent budget comes back, and b's retry gets it.
         await admin((client) =>
-          client.query('update tasks set tokens_used = 300 where workspace_id = $1 and id = $2', [
-            workspaceId,
-            taskA.id,
-          ]),
+          client.query(
+            'update tasks set tokens_used = 300, tokens_counted = 300 where workspace_id = $1 and id = $2',
+            [workspaceId, taskA.id],
+          ),
         );
         await completeStep(steps.a?.id as string, requester);
         await advance(goalRunId, requester);

@@ -1,3 +1,4 @@
+import { usedTokens } from '@nexttime/shared';
 import type { FastifyInstance } from 'fastify';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -344,18 +345,17 @@ export async function registerLlmUsageRoutes(
             // insert(s) it is reacting to; only ever called for a record `recordUsage` actually
             // inserted (not a replayed duplicate — see that function's own doc comment).
             // A refused call (legacy 589) metered nothing: it does not touch the Task's count.
-            const onRecordInserted = async (usageRecord: LlmUsageRecord): Promise<void> => {
+            const onRecordInserted = async (
+              usageRecord: LlmUsageRecord,
+              counted: number,
+            ): Promise<void> => {
               if (usageRecord.status === REFUSED_USAGE_STATUS) return;
               const terminated = await recordWorkerRunUsage(
                 client,
                 workspaceId,
                 usageRecord.sessionId,
-                {
-                  inputTokens: usageRecord.inputTokens,
-                  outputTokens: usageRecord.outputTokens,
-                  cacheReadTokens: usageRecord.cacheReadTokens,
-                  cacheWriteTokens: usageRecord.cacheWriteTokens,
-                },
+                // The record's full amount, and the amount `recordUsage` stored as counted.
+                { usedTokens: usedTokens(usageRecord), countedTokens: counted },
               );
               terminatedWorkerRunIds.push(...terminated);
             };

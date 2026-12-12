@@ -3,27 +3,28 @@
  * to wrap up before its Task's token budget runs out, so a run that would have hit the kernel's
  * hard stop (`failed: budget_exhausted`, no result) reports what it has instead.
  *
- * The extension keeps its own running count of what the kernel will charge this Task, so it never
- * asks the kernel again before a model call:
- * - the starting point is `get_task`'s `tokensUsed` (a Task re-run carries the earlier runs' count);
+ * The extension keeps its own running count of what the kernel will count against this Task's
+ * budget, so it never asks the kernel again before a model call:
+ * - the starting point is `get_task`'s `tokensCounted` (a Task re-run carries the earlier runs'
+ *   count), and every call is counted at `get_task`'s `cacheReadPermille`, through the same
+ *   `countedTokens` the kernel stores (`packages/shared`, legacy 967 stage 2). A kernel before
+ *   stage 2 gives neither and counts in full: the start is then `tokensUsed`, every count in full;
  * - every model call adds its usage, read from the assistant message pi finishes;
  * - a compaction call goes through `llm-proxy` and is charged too, but pi only reports its usage
  *   on `session_compact`, and not always: without it, the call is counted as the whole context
  *   before compaction plus the summary's output cap, per summarizing call;
- * - a cache-warming refresh (pi replays the last request while a long tool call runs) is charged
- *   as a read of the last request's prompt plus one output token.
+ * - a cache-warming refresh (pi replays the last request while a long tool call runs) is counted
+ *   as the last request's whole prompt in full plus one output token: pi gives no usage for it,
+ *   and a cache evicted early is written anew, which counts in full.
  * Over-counting only moves the notice earlier; under-counting is what this avoids.
- *
- * What the kernel charges for one call is, today, the four counts in full
- * (`recordWorkerRunUsage`, `application/task/service.ts`; `llm-proxy` reports input net of the
- * cached part, as pi does). Stage 2 moves that sum into `packages/shared` with the weight for
- * cache reads, and this count calls it.
  *
  * The notice goes in once the budget left is less than `HINT_CALLS` times the last call's charge
  * (each call re-reads the whole conversation, so later calls cost more; a fixed percentage left
  * too little room on a long run), and stays on every later call with the same text, so the
  * request up to it repeats byte for byte and stays cached.
  */
+
+import { LLM_USAGE_TOKENS_MAX, countedTokens } from '@nexttime/shared';
 
 /** The notice goes in when the budget left is less than this many times the last call's charge. */
 export const HINT_CALLS = 3;
@@ -39,8 +40,23 @@ export const BUDGET_HINT_TEXT =
  *  call's output is capped at 80% of it. */
 const DEFAULT_RESERVE_TOKENS = 16_384;
 
+/** The weight that counts a cache re-read in full: a kernel before legacy 967 stage 2. */
+const FULL_WEIGHT = 1000;
+
+/** One of pi's counts as a whole number from 0 to `LLM_USAGE_TOKENS_MAX` (the most the kernel
+ *  records): anything not a positive number is 0, a fraction rounds up. */
 function count(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.min(Math.ceil(value), LLM_USAGE_TOKENS_MAX)
+    : 0;
+}
+
+function isPermille(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1000;
+}
+
+function isStartingCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
 function recordOf(value: unknown): Record<string, unknown> | undefined {
@@ -49,12 +65,19 @@ function recordOf(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-/** What the kernel charges a Task for one model call's usage (pi's `Usage` shape). */
-export function chargedTokens(usage: unknown): number {
+/** What the kernel counts against a Task's budget for one model call's usage (pi's `Usage`
+ *  shape), a cache re-read at `cacheReadPermille` thousandths (a whole number from 0 to 1000). */
+export function chargedTokens(usage: unknown, cacheReadPermille: number): number {
   const fields = recordOf(usage);
   if (!fields) return 0;
-  return (
-    count(fields.input) + count(fields.output) + count(fields.cacheRead) + count(fields.cacheWrite)
+  return countedTokens(
+    {
+      inputTokens: count(fields.input),
+      outputTokens: count(fields.output),
+      cacheReadTokens: count(fields.cacheRead),
+      cacheWriteTokens: count(fields.cacheWrite),
+    },
+    cacheReadPermille,
   );
 }
 
@@ -85,8 +108,10 @@ export function compactionEstimate(preparation: unknown): number {
 export class BudgetTracker {
   /** The Task's budget, once `get_task` gave one; `undefined` means no notice is ever given. */
   private budget: number | undefined;
-  /** What the kernel had charged when `get_task` was read. */
+  /** What the kernel had counted when `get_task` was read. */
   private startingCharge = 0;
+  /** The weight of a cache re-read, from `get_task`; in full until then and for an older kernel. */
+  private cacheReadPermille = FULL_WEIGHT;
   /** What this run's own calls are charged, counted here. */
   private runCharge = 0;
   private lastCall: unknown;
@@ -94,22 +119,35 @@ export class BudgetTracker {
   private pendingCompaction: number | undefined;
   private hinting = false;
 
-  /** Reads `get_task`'s `tokenBudget` and `tokensUsed`; a budget of `null`, or either number
-   *  unreadable, leaves the notice off for the run. Calls this run made before the read are kept
-   *  on top of the kernel's count, which may hold some of them already: an earlier notice, never
-   *  a later one. */
-  start(task: { readonly tokenBudget?: unknown; readonly tokensUsed?: unknown }): void {
-    const { tokenBudget, tokensUsed } = task;
+  /** Reads `get_task`'s `tokenBudget` and what the kernel has counted: `tokensCounted` with its
+   *  `cacheReadPermille` when it gives both readable, else `tokensUsed` with every count in full
+   *  (a kernel before stage 2). A budget of `null`, or no count it can read, leaves the notice off
+   *  for the run. Calls this run made before the read are kept on top of the kernel's count, which
+   *  may hold some of them already, and stay counted in full: an earlier notice, never a later
+   *  one. */
+  start(task: {
+    readonly tokenBudget?: unknown;
+    readonly tokensUsed?: unknown;
+    readonly tokensCounted?: unknown;
+    readonly cacheReadPermille?: unknown;
+  }): void {
+    const { tokenBudget, tokensUsed, tokensCounted, cacheReadPermille } = task;
     if (typeof tokenBudget !== 'number' || !Number.isFinite(tokenBudget) || tokenBudget <= 0)
       return;
-    if (typeof tokensUsed !== 'number' || !Number.isFinite(tokensUsed) || tokensUsed < 0) return;
+    if (isStartingCount(tokensCounted) && isPermille(cacheReadPermille)) {
+      this.budget = tokenBudget;
+      this.startingCharge = tokensCounted;
+      this.cacheReadPermille = cacheReadPermille;
+      return;
+    }
+    if (!isStartingCount(tokensUsed)) return;
     this.budget = tokenBudget;
     this.startingCharge = tokensUsed;
   }
 
   /** A finished model call (`message_end` of an assistant message). */
   recordCall(usage: unknown): void {
-    const charge = chargedTokens(usage);
+    const charge = chargedTokens(usage, this.cacheReadPermille);
     this.runCharge += charge;
     if (charge > 0) {
       this.lastCall = usage;
@@ -124,7 +162,7 @@ export class BudgetTracker {
 
   /** `session_compact`, with the compaction entry's `usage` when pi had one. */
   compactionEnded(usage: unknown): void {
-    const charge = chargedTokens(usage);
+    const charge = chargedTokens(usage, this.cacheReadPermille);
     this.runCharge += charge > 0 ? charge : (this.pendingCompaction ?? 0);
     this.pendingCompaction = undefined;
   }

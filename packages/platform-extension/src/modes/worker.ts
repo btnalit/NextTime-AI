@@ -631,6 +631,8 @@ export function registerWorkerMode(pi: ExtensionAPI, options: WorkerModeOptions)
           ontologyVocabulary?: unknown;
           tokenBudget?: unknown;
           tokensUsed?: unknown;
+          tokensCounted?: unknown;
+          cacheReadPermille?: unknown;
         }>('get_task', {
           taskId: options.taskId,
         });
@@ -653,7 +655,7 @@ export function registerWorkerMode(pi: ExtensionAPI, options: WorkerModeOptions)
         }
         // Legacy 155: and whether its Handle may report the run's tool calls.
         toolCalls.setCallerCapabilities(task.callerCapabilities);
-        // Legacy 967: the budget and what the kernel has charged so far, read once.
+        // Legacy 967: the budget, what the kernel has counted so far and its weight, read once.
         budget.start(task);
         taskContext = {
           taskInput: task.input,

@@ -116,10 +116,11 @@ export function TaskDetail({
   const goal = need ? undefined : taskGoalStatement(task);
   const budgetPct =
     task.tokenBudget && task.tokenBudget > 0
-      ? Math.min(100, Math.round((task.tokensUsed / task.tokenBudget) * 100))
+      ? Math.min(100, Math.round((task.tokensCounted / task.tokenBudget) * 100))
       : null;
   const runningRuns = task.workerRuns.filter((run) => run.terminatedAt === null).length;
   const tokensUsedText = task.tokensUsed.toLocaleString();
+  const cacheReadPercent = task.cacheReadPermille / 10;
   const provenance = auditHref({ resourceType: 'task', resourceId: task.id });
   const canOpen = useCanOpen();
   const attributionItems = attributionRows(task, principalNames, t);
@@ -249,14 +250,25 @@ export function TaskDetail({
       key: 'tokens',
       label: 'Token',
       value: (
-        <div className="stack-s">
+        <div className="stack-s" data-testid="task-tokens">
+          {/* Legacy 967 stage 2: the budget is judged on what the Task counted (a cache re-read
+              at a fraction); without a budget nothing is judged, and the full amount is shown. */}
           <span className="tabular">
-            {task.tokensUsed.toLocaleString()}
-            {task.tokenBudget ? ` / ${task.tokenBudget.toLocaleString()}` : ` ${t('已用', 'used')}`}
+            {task.tokenBudget
+              ? `${task.tokensCounted.toLocaleString()} / ${task.tokenBudget.toLocaleString()}`
+              : `${tokensUsedText} ${t('已用', 'used')}`}
           </span>
           {budgetPct !== null ? (
             <span className={`quota-bar${budgetPct >= 80 ? ' quota-bar-warn' : ''}`}>
               <span style={{ width: `${budgetPct}%` }} />
+            </span>
+          ) : null}
+          {task.tokenBudget && task.tokensUsed !== task.tokensCounted ? (
+            <span className="text-2 text-small" data-testid="task-tokens-in-full">
+              {t(
+                `实际用量 ${tokensUsedText}；缓存重读按 ${cacheReadPercent}% 计入预算`,
+                `${tokensUsedText} used in full; cache re-reads count ${cacheReadPercent}% against the budget`,
+              )}
             </span>
           ) : null}
         </div>

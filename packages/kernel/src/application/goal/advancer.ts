@@ -318,7 +318,7 @@ export async function markReconcileDue(
                                  where sc.workspace_id = s.workspace_id and sc.step_run_id = s.id
                                    and sc.status = 'pending' and sc.created_at >= s.updated_at)))
                      or (c.status = 'running'
-                         and (select coalesce(sum(t.tokens_used), 0) from tasks t
+                         and (select coalesce(sum(t.tokens_counted), 0) from tasks t
                                where t.workspace_id = c.workspace_id and t.goal_run_id = c.id)
                              >= c.budget_max_tokens)
                      or exists (

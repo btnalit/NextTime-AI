@@ -11,6 +11,7 @@ import {
   LlmUsageValidationError,
   type RecordUsageOptions,
   recordUsage,
+  sumTodayTokensByWorkspace,
 } from './service.js';
 
 /**
@@ -325,6 +326,60 @@ describe.runIf(DATABASE_URL !== undefined)('recordUsage — integration (real Po
       scope: 'workspace_daily',
       budget: 'workspace_daily_tokens',
     });
+  });
+
+  it('a cache re-read counts at one tenth against the daily token budget; the full amount is still stored (legacy 967 stage 2)', async () => {
+    const freshWorkspaceId = await adminInsertWorkspace('llm-usage-counted-test-workspace');
+    const freshOwnerId = await adminInsertPrincipal(freshWorkspaceId, 'owner');
+    const freshSessionId = await insertSession(freshWorkspaceId, freshOwnerId);
+    const scope = { workspaceId: freshWorkspaceId, principalId: freshSessionId };
+
+    async function record(inputTokens: number, cacheReadTokens?: number) {
+      const jti = await issueTestHandle(freshWorkspaceId, freshOwnerId, freshSessionId);
+      return {
+        workspaceId: freshWorkspaceId,
+        sessionId: freshSessionId,
+        jti,
+        provider: 'example-provider',
+        model: 'example-model',
+        inputTokens,
+        outputTokens: 0,
+        ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+        startedAt: new Date().toISOString(),
+        status: 'completed',
+      } satisfies LlmUsageRecord;
+    }
+
+    // 100 new + 6000 re-read counts 100 + 600 = 700 of 1000: no warning, though the full
+    // amount (6100) is past the whole budget.
+    const reread = await withWorkspace(pool, scope, async (client) =>
+      recordUsage(client, [await record(100, 6000)], { dailyTokenBudgetTokens: 1000 }),
+    );
+    expect(reread.budgetWarnings).toBeUndefined();
+    // +150 counts 850: the warning names 85%.
+    const crossing = await withWorkspace(pool, scope, async (client) =>
+      recordUsage(client, [await record(150)], { dailyTokenBudgetTokens: 1000 }),
+    );
+    expect(crossing.budgetWarnings).toHaveLength(1);
+    expect(crossing.budgetWarnings?.[0]?.percent).toBeCloseTo(85, 5);
+
+    const rows = await withWorkspace(pool, scope, async (client) => {
+      const stored = await client.query<{ reread: string | null; counted: string }>(
+        `select cache_read_tokens::text as reread, counted_tokens::text as counted from llm_usage
+          where workspace_id = $1 order by input_tokens`,
+        [freshWorkspaceId],
+      );
+      return stored.rows;
+    });
+    expect(rows).toEqual([
+      { reread: '6000', counted: '700' },
+      { reread: null, counted: '150' },
+    ]);
+    // The pre-call budget route reads the same counted sum.
+    const totals = await withWorkspace(pool, scope, (client) => sumTodayTokensByWorkspace(client), {
+      skipRoleSwitch: true,
+    });
+    expect(totals.find((row) => row.workspaceId === freshWorkspaceId)?.total).toBe(850);
   });
 
   // M2: the daily cost quota warns at 80% the same way — once, on the batch that crosses it.
