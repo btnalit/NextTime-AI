@@ -54,23 +54,27 @@ import {
  * application/task/invoke: `invoke_worker` (design doc §5.1.4 "invoke_worker(definition@version,
  * input, wait, timeout) → result | task_id", §8.1/§8.2, §5.4 I18; docs/development-tasks.md S2.7).
  *
- * **Why this module never uses the `client`/transaction `application/gateway/dispatch.ts`'s
- * `dispatchCapability` opens for the capability call:** every other capability handler in this
- * codebase does its work inside that one transaction, which commits only after the handler
- * returns. `invoke_worker` cannot: it mints a CapabilityHandle the spawned Worker container must
+ * **Why only the queued Task is written in the `client`/transaction `application/gateway/
+ * dispatch.ts`'s `dispatchCapability` opens for the capability call:** every other capability
+ * handler in this codebase does its work inside that one transaction, which commits only after the
+ * handler returns. `invoke_worker` cannot do all of it there: it mints a CapabilityHandle the spawned Worker container must
  * be able to *use immediately* (its very first API call back to the kernel verifies that Handle
  * against `capability_handles`, which is invisible to any other connection until the inserting
  * transaction commits — `governance/capability/handles.ts`'s `createDbRevocationCheck` fails
  * *closed* on an unknown `jti`, so an uncommitted Handle looks exactly like a revoked one). Holding
  * `dispatchCapability`'s single transaction open across a `wait=true` poll (up to 90s by default)
  * would therefore make the very Worker it just spawned unable to authenticate for the entire wait
- * window — a self-inflicted deadlock, not merely a missed optimization. `invokeWorkerCreate`
- * (below) manages its own short, independently-committed `withWorkspace(deps.pool, ...)`
- * transactions (`TaskRuntimeDeps.pool` — see `runtime.ts`'s own doc comment) so the CREATE phase
- * commits and the Handle becomes usable *before* any waiting begins; `application/gateway/
- * handlers.ts`'s `invokeWorkerHandler` therefore ignores the `client` dispatch.ts hands it
- * entirely (dispatch.ts's own generic audit row for "invoke_worker was called" still commits
- * normally in its own transaction — a documented, deliberate exception, see this task's PR body).
+ * window — a self-inflicted deadlock, not merely a missed optimization. The WorkerRun and its
+ * Handle are therefore created by `start` (`PreparedWorkerInvocation`), in its own short
+ * `withWorkspace(deps.pool, ...)` transactions (`TaskRuntimeDeps.pool` — see `runtime.ts`'s own doc
+ * comment), after the queued Task has committed and before any waiting begins.
+ *
+ * Legacy 1087 (#1764 review `tx1074-invoke-prepare-orphan`): the queued Task itself, and the reads
+ * and quota checks before it (`prepareWorkerInvocation`), run on the caller's transaction —
+ * dispatch.ts's for `invokeWorkerHandler`, with the call's audit row. Until then they ran in
+ * transactions of their own beside it, so a call whose transaction then failed left a committed
+ * `queued` Task with no WorkerRun for the reaper's `spawn_lost` sweep, and the nested connection
+ * waited on the quota lock while the dispatch transaction held its own.
  *
  * **P1-4 fix (review job 652a4abc): the `wait:true` poll itself is two-phase, same shape
  * `request_action` established.** Handle-usability was never the only problem here — even with
@@ -88,9 +92,9 @@ import {
  * single-call convenience wrappers — create, then optionally wait — used directly by every existing
  * test and any caller that already manages its own transaction lifetime.
  *
- * **Quota checks (I18) run before anything is created**, in the same transaction as the
- * Task/WorkerRun/Handle creation itself — a violation rolls the whole thing back, so a rejected
- * `invoke_worker` call never leaves a half-created Task behind.
+ * **Quota checks (I18) run before anything is created**, in the same transaction as the Task's
+ * INSERT — a violation rolls the whole thing back, so a rejected `invoke_worker` call never leaves
+ * a half-created Task behind.
  */
 
 // fix/invoke-worker-wait-and-outbox-prune: sourced from the shared ceiling (`@nexttime/shared`'s
@@ -353,6 +357,7 @@ async function replayExistingTask(
  * new is created), no insert, no audit row.
  */
 async function insertQueuedTaskWithQuotaCheck(
+  client: PoolClient,
   workspaceId: string,
   caller: InvokeWorkerCallerCtx,
   input: {
@@ -362,7 +367,6 @@ async function insertQueuedTaskWithQuotaCheck(
     readonly idempotencyKey?: string;
   },
   options: InvokeWorkerTaskOptions,
-  deps: TaskRuntimeDeps,
 ): Promise<
   | { readonly kind: 'replay'; readonly task: TaskRow }
   | {
@@ -375,11 +379,12 @@ async function insertQueuedTaskWithQuotaCheck(
   // P2-6 fix (review job 652a4abc: "quota checks in separate txns, no lock → concurrent invokes
   // exceed maxConcurrentWorkerRunsPerUser"): the I18 quota checks and the Task INSERT that makes
   // the *next* caller's own concurrency count accurate now share one transaction, serialized per
-  // (workspace, principal) by a session-scoped advisory lock (`pg_advisory_xact_lock`, the same
+  // (workspace, principal) by a transaction-scoped advisory lock (`pg_advisory_xact_lock`, the same
   // "auto-released at COMMIT/ROLLBACK" convention `application/chat/service.ts`'s own
   // `insertChatMessage` already uses for its own sequence-allocation race) — a second concurrent
-  // `invoke_worker` call for the same principal blocks here until the first commits
-  // (or rolls back on a quota violation), then re-reads the *already-committed* count.
+  // `invoke_worker` call for the same principal blocks here until the first call's transaction
+  // (`client`'s: dispatch.ts's, legacy 1087) commits or rolls back, then re-reads the
+  // *already-committed* count.
   //
   // **Deviation from the S2.7 dispatch text's own "每用户并发 WorkerRun" wording**: the concurrency
   // count below is `tasks.status in ('queued','running','waiting_approval')`, not a `worker_runs`
@@ -394,136 +399,128 @@ async function insertQueuedTaskWithQuotaCheck(
   // active WorkerRun underneath it (a crash-requeue terminates the old one before spawning a new
   // one — `lifecycle.ts`'s `spawnWorkerRunForRetry`), so this is a faithful proxy for "concurrent
   // WorkerRuns per user", not a different quota.
-  return withWorkspace(
-    deps.pool,
-    { workspaceId, principalId: caller.principalId },
-    async (client) => {
-      const callerWorkerRun = caller.claims
-        ? await resolveCallerWorkerRun(client, workspaceId, caller.claims.sid)
-        : null;
-      // S11 GO1: a nested child Task runs for the same goal step as its caller's Task — I-G4's
-      // per-step dedupe and I-G9's checks judge it by that step. It takes no attempt number:
-      // attempts are the advancer's alone (I-G1).
-      const goalStep = callerWorkerRun
-        ? await readTaskGoalStep(client, workspaceId, callerWorkerRun.taskId)
-        : null;
-      // S11 GO3a (I-G9): only a running or waiting step takes a new child Task. The StepRun's share
-      // lock is taken before the quota lock below — the advancer takes its StepRun locks before
-      // the same quota lock, so both lock in one order.
-      if (goalStep) {
-        await lockGoalStepForNewWork(client, workspaceId, goalStep.stepRunId, 'invoke_worker');
-      }
+  const callerWorkerRun = caller.claims
+    ? await resolveCallerWorkerRun(client, workspaceId, caller.claims.sid)
+    : null;
+  // S11 GO1: a nested child Task runs for the same goal step as its caller's Task — I-G4's
+  // per-step dedupe and I-G9's checks judge it by that step. It takes no attempt number:
+  // attempts are the advancer's alone (I-G1).
+  const goalStep = callerWorkerRun
+    ? await readTaskGoalStep(client, workspaceId, callerWorkerRun.taskId)
+    : null;
+  // S11 GO3a (I-G9): only a running or waiting step takes a new child Task. The StepRun's share
+  // lock is taken before the quota lock below — the advancer takes its StepRun locks before
+  // the same quota lock, so both lock in one order.
+  if (goalStep) {
+    await lockGoalStepForNewWork(client, workspaceId, goalStep.stepRunId, 'invoke_worker');
+  }
 
-      await lockTaskQuotas(client, workspaceId, caller.principalId);
+  await lockTaskQuotas(client, workspaceId, caller.principalId);
 
-      if (input.idempotencyKey) {
-        const existing = await replayableTaskByIdempotencyKey(
-          client,
-          workspaceId,
-          input.idempotencyKey,
-        );
-        if (existing) return { kind: 'replay' as const, task: existing };
-      }
+  if (input.idempotencyKey) {
+    const existing = await replayableTaskByIdempotencyKey(
+      client,
+      workspaceId,
+      input.idempotencyKey,
+    );
+    if (existing) return { kind: 'replay' as const, task: existing };
+  }
 
-      const depth = (callerWorkerRun?.depth ?? 0) + 1;
-      // S10 E1 (leftover 123 "嵌套 Worker 的 Task 没有 Turn 归属"): a Worker's own `invoke_worker`
-      // belongs to the Turn that generated its root Task — read off the caller's own Task, never
-      // `caller.turnId`, which the handler resolves from the *human* principal's running Turn
-      // (whatever chat they are in now, or none). Lineage stays in `parent_worker_run_id`.
-      const generatingTurnId = callerWorkerRun
-        ? await readTaskGeneratingTurnId(client, workspaceId, callerWorkerRun.taskId)
-        : (caller.turnId ?? null);
-      const resolvedQuotas = await assertTaskQuotas(
-        client,
-        workspaceId,
-        caller.principalId,
-        input.definitionId,
-        depth,
-      );
-      // S11 GO3a (I-G6, #619 deviation 6; review #493 P2-1 on #626): a child Task of a goal step
-      // spends the goal's tokens: its budget comes out of the goal's free headroom, then out of its
-      // caller's unspent budget (`allotChildTokenBudget`) — read under the quota lock, which the
-      // advancer's attempts take too.
-      let tokenBudget = resolvedQuotas.defaultTokenBudget;
-      let fromCaller = 0;
-      if (goalStep && callerWorkerRun) {
-        const allotted = await allotChildTokenBudget(client, workspaceId, {
-          goalRunId: goalStep.goalRunId,
-          callerTaskId: callerWorkerRun.taskId,
-          defaultTokenBudget: tokenBudget,
-        });
-        if (!allotted) {
-          throw new QuotaExceededError(
-            'goal_budget_exhausted',
-            `${input.definitionId}: goal run ${goalStep.goalRunId} has no token budget left`,
-          );
-        }
-        tokenBudget = allotted.tokenBudget;
-        fromCaller = allotted.fromCaller;
-      }
-
-      // S11 GO11: a Worker of a scoped Task gives the Task it invokes that scope (narrowed by any
-      // asked for) — task 0010's `worker_runs` trigger refuses the spawn otherwise.
-      const observeScope = narrowObserveScope(
-        callerWorkerRun
-          ? await readTaskObserveScope(client, workspaceId, callerWorkerRun.taskId)
-          : null,
-        options.observeScope ?? null,
-      );
-
-      const taskResult = await client.query(
-        `insert into tasks (
-           workspace_id, status, on_behalf_of, created_by_activity_id, worker_definition_id,
-           worker_definition_version, input, token_budget, duration_limit_sec, idempotency_key,
-           goal_run_id, step_run_id, plan_revision, observe_scope, admin_agent_session_id
-         ) values ($1, 'queued', $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12, $13::uuid[], $14)
-         returning ${TASK_ROW_COLUMNS}`,
-        [
-          workspaceId,
-          caller.principalId,
-          generatingTurnId,
-          input.definitionId,
-          input.version,
-          JSON.stringify(input.input ?? null),
-          tokenBudget,
-          resolvedQuotas.defaultDurationLimitSec,
-          input.idempotencyKey ?? null,
-          goalStep?.goalRunId ?? null,
-          goalStep?.stepRunId ?? null,
-          goalStep?.planRevision ?? null,
-          observeScope,
-          callerWorkerRun ? null : (caller.adminAgentSessionId ?? null),
-        ],
-      );
-      const row = taskResult.rows[0];
-      if (!row)
-        throw new Error(
-          'insertQueuedTaskWithQuotaCheck: tasks INSERT ... RETURNING produced no row',
-        );
-      const mappedTask = mapTaskRow(row);
-      await recordTaskTransition(client, workspaceId, {
-        actorPrincipalId: caller.principalId,
-        action: 'task.queue',
-        taskId: mappedTask.id,
-        resultingStatus: 'queued',
-      });
-      if (callerWorkerRun && fromCaller > 0) {
-        await takeChildBudgetFromCaller(client, workspaceId, {
-          callerTaskId: callerWorkerRun.taskId,
-          childTaskId: mappedTask.id,
-          tokens: fromCaller,
-          actorPrincipalId: caller.principalId,
-        });
-      }
-
-      return {
-        kind: 'created' as const,
-        newDepth: depth,
-        parentWorkerRun: callerWorkerRun,
-        task: mappedTask,
-      };
-    },
+  const depth = (callerWorkerRun?.depth ?? 0) + 1;
+  // S10 E1 (leftover 123 "嵌套 Worker 的 Task 没有 Turn 归属"): a Worker's own `invoke_worker`
+  // belongs to the Turn that generated its root Task — read off the caller's own Task, never
+  // `caller.turnId`, which the handler resolves from the *human* principal's running Turn
+  // (whatever chat they are in now, or none). Lineage stays in `parent_worker_run_id`.
+  const generatingTurnId = callerWorkerRun
+    ? await readTaskGeneratingTurnId(client, workspaceId, callerWorkerRun.taskId)
+    : (caller.turnId ?? null);
+  const resolvedQuotas = await assertTaskQuotas(
+    client,
+    workspaceId,
+    caller.principalId,
+    input.definitionId,
+    depth,
   );
+  // S11 GO3a (I-G6, #619 deviation 6; review #493 P2-1 on #626): a child Task of a goal step
+  // spends the goal's tokens: its budget comes out of the goal's free headroom, then out of its
+  // caller's unspent budget (`allotChildTokenBudget`) — read under the quota lock, which the
+  // advancer's attempts take too.
+  let tokenBudget = resolvedQuotas.defaultTokenBudget;
+  let fromCaller = 0;
+  if (goalStep && callerWorkerRun) {
+    const allotted = await allotChildTokenBudget(client, workspaceId, {
+      goalRunId: goalStep.goalRunId,
+      callerTaskId: callerWorkerRun.taskId,
+      defaultTokenBudget: tokenBudget,
+    });
+    if (!allotted) {
+      throw new QuotaExceededError(
+        'goal_budget_exhausted',
+        `${input.definitionId}: goal run ${goalStep.goalRunId} has no token budget left`,
+      );
+    }
+    tokenBudget = allotted.tokenBudget;
+    fromCaller = allotted.fromCaller;
+  }
+
+  // S11 GO11: a Worker of a scoped Task gives the Task it invokes that scope (narrowed by any
+  // asked for) — task 0010's `worker_runs` trigger refuses the spawn otherwise.
+  const observeScope = narrowObserveScope(
+    callerWorkerRun
+      ? await readTaskObserveScope(client, workspaceId, callerWorkerRun.taskId)
+      : null,
+    options.observeScope ?? null,
+  );
+
+  const taskResult = await client.query(
+    `insert into tasks (
+       workspace_id, status, on_behalf_of, created_by_activity_id, worker_definition_id,
+       worker_definition_version, input, token_budget, duration_limit_sec, idempotency_key,
+       goal_run_id, step_run_id, plan_revision, observe_scope, admin_agent_session_id
+     ) values ($1, 'queued', $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12, $13::uuid[], $14)
+     returning ${TASK_ROW_COLUMNS}`,
+    [
+      workspaceId,
+      caller.principalId,
+      generatingTurnId,
+      input.definitionId,
+      input.version,
+      JSON.stringify(input.input ?? null),
+      tokenBudget,
+      resolvedQuotas.defaultDurationLimitSec,
+      input.idempotencyKey ?? null,
+      goalStep?.goalRunId ?? null,
+      goalStep?.stepRunId ?? null,
+      goalStep?.planRevision ?? null,
+      observeScope,
+      callerWorkerRun ? null : (caller.adminAgentSessionId ?? null),
+    ],
+  );
+  const row = taskResult.rows[0];
+  if (!row)
+    throw new Error('insertQueuedTaskWithQuotaCheck: tasks INSERT ... RETURNING produced no row');
+  const mappedTask = mapTaskRow(row);
+  await recordTaskTransition(client, workspaceId, {
+    actorPrincipalId: caller.principalId,
+    action: 'task.queue',
+    taskId: mappedTask.id,
+    resultingStatus: 'queued',
+  });
+  if (callerWorkerRun && fromCaller > 0) {
+    await takeChildBudgetFromCaller(client, workspaceId, {
+      callerTaskId: callerWorkerRun.taskId,
+      childTaskId: mappedTask.id,
+      tokens: fromCaller,
+      actorPrincipalId: caller.principalId,
+    });
+  }
+
+  return {
+    kind: 'created' as const,
+    newDepth: depth,
+    parentWorkerRun: callerWorkerRun,
+    task: mappedTask,
+  };
 }
 
 /**
@@ -542,7 +539,11 @@ export async function invokeWorkerCreate(
   deps: TaskRuntimeDeps,
   options: InvokeWorkerTaskOptions = {},
 ): Promise<InvokeWorkerResult> {
-  const prepared = await prepareWorkerInvocation(workspaceId, caller, input, deps, options);
+  const prepared = await withWorkspace(
+    deps.pool,
+    { workspaceId, principalId: caller.principalId },
+    (client) => prepareWorkerInvocation(client, workspaceId, caller, input, deps, options),
+  );
   return prepared.start();
 }
 
@@ -557,10 +558,26 @@ export interface PreparedWorkerInvocation {
   readonly start: () => Promise<InvokeWorkerResult>;
 }
 
+/** The WorkerDefinition's declared Gatekeepers with each one's current name, for
+ *  `resolveRequestedGateIds` (a gate the workspace no longer has keeps its id as its name). */
+async function declaredGateRecords(
+  client: PoolClient,
+  workspaceId: string,
+  declaredGates: readonly string[],
+): Promise<DeclaredGateRecord[]> {
+  const records: DeclaredGateRecord[] = [];
+  for (const gateId of declaredGates) {
+    const gatekeeper = await getGatekeeper(client, workspaceId, gateId);
+    records.push({ id: gateId, name: gatekeeper?.name ?? gateId });
+  }
+  return records;
+}
+
 /**
  * `invoke_worker`'s first half: everything before the WorkerRun's spawn — the WorkerDefinition,
- * the caller's authority, the I18 quota checks and the queued Task's INSERT, each in its own short
- * transaction (this module's doc comment). Nothing here waits on another process.
+ * the caller's authority, the I18 quota checks and the queued Task's INSERT, all on `client`, the
+ * caller's transaction (legacy 1087, this module's doc comment): the Task commits or rolls back
+ * with it. Nothing here waits on another process.
  *
  * Legacy 1074 (site 11): `invoke_worker`'s handler runs this inside the dispatch transaction and
  * `start` in `afterCommit`, so the spawn never waits on worker-supervisor while that transaction is
@@ -568,22 +585,18 @@ export interface PreparedWorkerInvocation {
  * `spawn_lost` sweep fails it, as for a crash between the INSERT and the spawn before.
  */
 export async function prepareWorkerInvocation(
+  client: PoolClient,
   workspaceId: string,
   caller: InvokeWorkerCallerCtx,
   input: InvokeWorkerInput,
   deps: TaskRuntimeDeps,
   options: InvokeWorkerTaskOptions = {},
 ): Promise<PreparedWorkerInvocation> {
-  const definition = await withWorkspace(
-    deps.pool,
-    { workspaceId, principalId: caller.principalId },
-    (client) =>
-      requirePublishedWorkerDefinition(
-        client,
-        workspaceId,
-        { definitionId: input.definitionId, version: input.version },
-        caller.principalId,
-      ),
+  const definition = await requirePublishedWorkerDefinition(
+    client,
+    workspaceId,
+    { definitionId: input.definitionId, version: input.version },
+    caller.principalId,
   );
 
   if (definition.kind !== 'worker') {
@@ -610,40 +623,36 @@ export async function prepareWorkerInvocation(
     agentProfile,
     systemPrompt,
     image,
-  } = await withWorkspace(
-    deps.pool,
-    { workspaceId, principalId: caller.principalId },
-    async (client) => ({
-      parentAuthority: await resolveParentAuthorityWithBasis(client, workspaceId, caller),
-      resolvedSkills: await resolveSkillsInline(client, workspaceId, content.skills ?? []),
-      // P-A2: the Worker's system prompt = its WorkerDefinition's own `systemPrompt` + the
-      // platform's `instanceInstructions` (docs/platform-admin-design.md §6.6), read fresh here.
-      systemPrompt: composeSystemPrompt({
-        base: content.systemPrompt,
-        instanceInstructions: await readInstanceInstructions(client),
-      }),
-      // S7-E (P-C §6.5 决定 E1): the platform's active runtime image, read fresh alongside
-      // `systemPrompt` above — `undefined` (setting unset) leaves worker-supervisor's own
-      // `WORKER_IMAGE` env default in effect, unchanged from before this field existed.
-      image: await resolveActiveRuntimeImage(client),
-      // S3.13: only read when the WorkerDefinition itself declares no model — the requesting
-      // principal's own effective.model is the fallback, never a widening of what the
-      // WorkerDefinition author already pinned. `EffectiveAgentProfile.model` is always a
-      // concrete `string` (`''` = "nothing configured anywhere",
-      // `governance/agent-profile/resolve.ts`'s own doc comment) — normalized to `undefined`
-      // here so an unconfigured model never becomes a literal empty-string CMD arg.
-      effectiveModel:
-        content.model === undefined
-          ? (await readEffectiveAgentProfile(client, workspaceId, caller.principalId)).model ||
-            undefined
-          : undefined,
-      // S3.13 runtime consumer (this task): the raw row, not `readEffectiveAgentProfile` — this
-      // field carries no AgentPolicy cap (`resolve.ts`'s own doc comment), so `null`/no-row already
-      // *is* "no restriction" without needing the "available" resolution machinery; see
-      // `InvokeWorkerDefinitionNotEnabledError`'s own doc comment (types.ts) for the full reasoning.
-      agentProfile: await readAgentProfile(client, workspaceId, caller.principalId),
+  } = {
+    parentAuthority: await resolveParentAuthorityWithBasis(client, workspaceId, caller),
+    resolvedSkills: await resolveSkillsInline(client, workspaceId, content.skills ?? []),
+    // P-A2: the Worker's system prompt = its WorkerDefinition's own `systemPrompt` + the
+    // platform's `instanceInstructions` (docs/platform-admin-design.md §6.6), read fresh here.
+    systemPrompt: composeSystemPrompt({
+      base: content.systemPrompt,
+      instanceInstructions: await readInstanceInstructions(client),
     }),
-  );
+    // S7-E (P-C §6.5 决定 E1): the platform's active runtime image, read fresh alongside
+    // `systemPrompt` above — `undefined` (setting unset) leaves worker-supervisor's own
+    // `WORKER_IMAGE` env default in effect, unchanged from before this field existed.
+    image: await resolveActiveRuntimeImage(client),
+    // S3.13: only read when the WorkerDefinition itself declares no model — the requesting
+    // principal's own effective.model is the fallback, never a widening of what the
+    // WorkerDefinition author already pinned. `EffectiveAgentProfile.model` is always a
+    // concrete `string` (`''` = "nothing configured anywhere",
+    // `governance/agent-profile/resolve.ts`'s own doc comment) — normalized to `undefined`
+    // here so an unconfigured model never becomes a literal empty-string CMD arg.
+    effectiveModel:
+      content.model === undefined
+        ? (await readEffectiveAgentProfile(client, workspaceId, caller.principalId)).model ||
+          undefined
+        : undefined,
+    // S3.13 runtime consumer (this task): the raw row, not `readEffectiveAgentProfile` — this
+    // field carries no AgentPolicy cap (`resolve.ts`'s own doc comment), so `null`/no-row already
+    // *is* "no restriction" without needing the "available" resolution machinery; see
+    // `InvokeWorkerDefinitionNotEnabledError`'s own doc comment (types.ts) for the full reasoning.
+    agentProfile: await readAgentProfile(client, workspaceId, caller.principalId),
+  };
 
   // S3.13 runtime consumer: narrowing only, checked before anything is created (same "before any
   // Task row exists" placement the quota checks below and the attenuation pre-check just after this
@@ -665,18 +674,7 @@ export async function prepareWorkerInvocation(
     input.gates && input.gates.length > 0
       ? resolveRequestedGateIds(
           input.gates,
-          await withWorkspace(
-            deps.pool,
-            { workspaceId, principalId: caller.principalId },
-            async (client) => {
-              const records: DeclaredGateRecord[] = [];
-              for (const gateId of declaredGates) {
-                const gatekeeper = await getGatekeeper(client, workspaceId, gateId);
-                records.push({ id: gateId, name: gatekeeper?.name ?? gateId });
-              }
-              return records;
-            },
-          ),
+          await declaredGateRecords(client, workspaceId, declaredGates),
         )
       : input.gates;
 
@@ -703,7 +701,13 @@ export async function prepareWorkerInvocation(
   // review job 652a4abc) for the full "why one shared locked transaction, not per-call" rationale.
   // R-54: a call whose idempotency key matches an existing Task gets that Task back, never a
   // second Worker.
-  const inserted = await insertQueuedTaskWithQuotaCheck(workspaceId, caller, input, options, deps);
+  const inserted = await insertQueuedTaskWithQuotaCheck(
+    client,
+    workspaceId,
+    caller,
+    input,
+    options,
+  );
   if (inserted.kind === 'replay') {
     const replayed = inserted.task.id;
     return {
