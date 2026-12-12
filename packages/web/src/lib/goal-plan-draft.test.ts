@@ -533,7 +533,7 @@ describe('lib/goal-plan-draft', () => {
     const limits = (maxTokens: string) =>
       draftProblems({ ...draft, budget: { ...draft.budget, maxTokens } }, detail, zh);
     expect(limits('12000').get('budget:maxTokens')).toBe(
-      '已计入预算 12,000（缓存重读折算后；实际 90,000），上限要比它大，否则一按「继续」目标就因预算用尽停下。',
+      '已计入预算 12,000，上限要比它大，否则一按「继续」目标就因预算用尽停下。',
     );
     // Above what it counted, though under the full amount: the goal can go on.
     expect(limits('12001').size).toBe(0);

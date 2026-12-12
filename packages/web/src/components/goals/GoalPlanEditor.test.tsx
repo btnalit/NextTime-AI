@@ -243,6 +243,36 @@ describe('the plan editor on the goal page (S11 GO6, revise_goal)', () => {
     expect(screen.queryByTestId('goal-op-revise')).toBeNull();
   });
 
+  it('#1785 UX P3 (legacy 967 stage 2): the budget card puts the counted tokens against the limit, the full amount and the weight under the bar; the editor names what is counted', async () => {
+    const detail = paused({
+      usage: {
+        tokens: 90_000,
+        tokensCounted: 12_000,
+        steps: 0,
+        revisions: 0,
+        plannerTokens: 4000,
+        plannerRounds: 1,
+      },
+    });
+    renderPage(scriptedHttp(handlers(detail, workspace('p-alice', 'member'))));
+    const tokens = await screen.findByTestId('goal-budget-tokens');
+    expect(within(tokens).getByTestId('goal-budget-tokens-amount').textContent).toBe(
+      '12,000 / 100,000',
+    );
+    expect(within(tokens).getByTestId('goal-budget-tokens-note').textContent).toBe(
+      '实际用量 90,000（其中规划器 4,000）；缓存重读按 10% 计入预算',
+    );
+    // A dimension counted as it is used has no note.
+    expect(
+      within(screen.getByTestId('goal-budget-steps')).queryByTestId('goal-budget-steps-note'),
+    ).toBeNull();
+    await openEditor();
+    const hintOf = (testId: string) =>
+      screen.getByTestId(testId).closest('.field')?.querySelector('.field-hint')?.textContent;
+    expect(hintOf('goal-plan-budget-maxTokens')).toBe('已计入预算 12,000');
+    expect(hintOf('goal-plan-budget-maxSteps')).toBe('已用 0');
+  });
+
   it('legacy 582: a ready step the pause held back reads as the pause says, not 「可以开始」', async () => {
     const detail = paused({
       pauseReason: 'needs_decision',

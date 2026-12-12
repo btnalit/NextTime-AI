@@ -172,6 +172,20 @@ describe('BudgetTracker', () => {
     expect(failed.charged).toBe(5800);
   });
 
+  it('counts a compaction’s usage at the weight get_task gives, as it does a model call (legacy 967 stage 2)', () => {
+    const tracker = new BudgetTracker();
+    tracker.start({
+      tokenBudget: 1_000_000,
+      tokensUsed: 0,
+      tokensCounted: 0,
+      cacheReadPermille: 100,
+    });
+    tracker.compactionStarting({ tokensBefore: 50_000, settings: { reserveTokens: 1000 } });
+    // The summarizing call re-reads the whole context: 400 + 300 new, 40,000 re-read at one tenth.
+    tracker.compactionEnded(usage(400, 300, 40_000));
+    expect(tracker.charged).toBe(4700);
+  });
+
   it('a compaction is not the size of the next call: the notice still goes by the last model call', () => {
     const tracker = new BudgetTracker();
     tracker.start({ tokenBudget: 100_000, tokensUsed: 0 });
@@ -228,7 +242,8 @@ describe('BudgetTracker', () => {
     tracker.warmingRefresh();
     expect(tracker.charged).toBe(1 + 3350 + 3301);
     // At the kernel's weight the call counts 650, but the refresh is still counted in full: pi
-    // gives no usage for it, and a cache evicted early is written anew.
+    // records its usage in the session but sends the extension no event for it, and a cache
+    // evicted early is written anew.
     const counted = new BudgetTracker();
     counted.start({
       tokenBudget: 100_000,

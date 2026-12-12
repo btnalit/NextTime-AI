@@ -379,7 +379,7 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
               label: row.label,
               value: (
                 <div className="stack-s" data-testid={`goal-budget-${row.key}`}>
-                  <span className="tabular">
+                  <span className="tabular" data-testid={`goal-budget-${row.key}-amount`}>
                     {row.usedText} / {row.maxText}
                   </span>
                   {row.max > 0 ? (
@@ -387,6 +387,11 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
                       <span style={{ width: `${pct}%` }} />
                     </span>
                   ) : null}
+                  {row.note === undefined ? null : (
+                    <span className="text-2 text-small" data-testid={`goal-budget-${row.key}-note`}>
+                      {row.note}
+                    </span>
+                  )}
                 </div>
               ),
             };

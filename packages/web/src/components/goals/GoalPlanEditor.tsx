@@ -1576,7 +1576,15 @@ function BudgetEditor({
               key={item.key}
               id={`${id}-${item.key}`}
               label={item.label}
-              hint={t(`已用 ${item.used ?? '—'}`, `Used ${item.used ?? '—'}`)}
+              hint={
+                // Legacy 967 stage 2: the token limit is held against what the goal counted.
+                item.key === 'maxTokens'
+                  ? t(
+                      `已计入预算 ${item.used ?? '—'}`,
+                      `${item.used ?? '—'} counted against the budget`,
+                    )
+                  : t(`已用 ${item.used ?? '—'}`, `Used ${item.used ?? '—'}`)
+              }
               error={error}
             >
               <input
