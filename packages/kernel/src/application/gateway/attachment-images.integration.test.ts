@@ -209,7 +209,13 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     const upload = (chatId: string, bytes: Buffer, filename = 'photo.png') =>
       withWorkspace(pool, { workspaceId, principalId: ids.alice }, (client) =>
-        uploadAttachment(client, workspaceId, ids.alice, { chatId, filename, bytes }),
+        uploadAttachment(
+          client,
+          workspaceId,
+          ids.alice,
+          { chatId, filename, bytes },
+          { parserConfigured: false },
+        ),
       );
     const uploadRefusal = async (chatId: string, bytes: Buffer) => {
       const err = await refusalOf(upload(chatId, bytes));
@@ -275,7 +281,12 @@ describe.runIf(DATABASE_URL !== undefined)(
 
     beforeEach(async () => {
       await writeCatalog({ [SEES]: ['text', 'image'], [BLIND]: ['text'] });
-      await setPlatform({ attachmentsEnabled: true, attachmentImagesEnabled: true });
+      // Documents, tables and PDFs off: what this file lists of them is their own switch (AT4c).
+      await setPlatform({
+        attachmentsEnabled: true,
+        attachmentImagesEnabled: true,
+        attachmentDocumentsEnabled: false,
+      });
       await setModels({ own: SEES });
     });
 
@@ -284,6 +295,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       await setPlatform({
         attachmentsEnabled: keptSettings.attachmentsEnabled,
         attachmentImagesEnabled: keptSettings.attachmentImagesEnabled,
+        attachmentDocumentsEnabled: keptSettings.attachmentDocumentsEnabled,
         attachmentLimits: keptSettings.attachmentLimits,
       });
       if (keptCatalog === undefined) Reflect.deleteProperty(process.env, 'MODELS_JSON_FILE');
@@ -309,9 +321,8 @@ describe.runIf(DATABASE_URL !== undefined)(
           ATTACHMENT_CATEGORY_VALUES.map((category) =>
             category === 'text'
               ? { category, available: true, unavailableReason: null }
-              : category === 'image'
-                ? { category, available: false, unavailableReason: 'turned_off' }
-                : { category, available: false, unavailableReason: 'not_supported_yet' },
+              : // An image by its own switch; a document, table or PDF by theirs (beforeEach).
+                { category, available: false, unavailableReason: 'turned_off' },
           ),
         );
         const text = await upload(chatId, Buffer.from('notes\n'), 'notes.txt');

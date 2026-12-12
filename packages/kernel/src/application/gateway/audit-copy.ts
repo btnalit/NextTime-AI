@@ -1,3 +1,4 @@
+import { attachmentSheetOrdinalRef, readAttachmentSheetRef } from '@nexttime/shared';
 import { redactConnectionAddressesIn } from '../../governance/connections/index.js';
 import { redactSuspectedSecrets, shownAuditPayload } from '../../governance/redaction/index.js';
 
@@ -36,4 +37,39 @@ export function auditedHandlerPayload(
  */
 export function shownAuditRecordPayload(payload: Record<string, unknown>): Record<string, unknown> {
   return shownAuditPayload(redactConnectionAddressesIn(payload).value as Record<string, unknown>);
+}
+
+/** What the audit copy writes for a worksheet it does not know by place (design 7.4 item 5). */
+export const AUDIT_UNKNOWN_SHEET = '#?';
+
+/**
+ * C-005 AT4c-2 (docs/attachment-parser-design-2026-12-11.md 7.4 item 5): a call's params as its
+ * audit copy starts from (`auditParams`, dispatch.ts), on every path that writes one — the call's
+ * own row and every refusal's. `read_attachment`'s `locator.sheet` names a worksheet, and the name
+ * is content its uploader wrote, which auditors and the workspace's owners would read: it is kept
+ * only as a place, written as the kernel writes one (`#<ordinal>`), and anything else is
+ * {@link AUDIT_UNKNOWN_SHEET}, never echoed. A read that found the worksheet a name meant hands its
+ * place back itself (`CapabilityHandlerResult.auditedParams`), which reads here as a place and
+ * stays. Every other capability's params are as given.
+ */
+export function ownAuditParams(
+  capabilityName: string,
+  params: Record<string, unknown>,
+): Record<string, unknown> {
+  if (capabilityName !== 'read_attachment') return params;
+  const locator = params.locator;
+  if (locator === null || typeof locator !== 'object' || Array.isArray(locator)) return params;
+  if (!('sheet' in locator)) return params;
+  const sheet = (locator as { readonly sheet: unknown }).sheet;
+  const ref = typeof sheet === 'string' ? readAttachmentSheetRef(sheet) : null;
+  return {
+    ...params,
+    locator: {
+      ...locator,
+      sheet:
+        ref?.kind === 'ordinal' && ref.ordinal !== null
+          ? attachmentSheetOrdinalRef(ref.ordinal)
+          : AUDIT_UNKNOWN_SHEET,
+    },
+  };
 }

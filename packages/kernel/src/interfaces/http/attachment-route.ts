@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { withWorkspace } from '../../adapters/db/pool.js';
 import {
   AttachmentUploadError,
+  attachmentParserConfigured,
   downloadAttachment,
   isAttachmentFilename,
   kickAttachmentProcessing,
@@ -193,11 +194,13 @@ export function registerAttachmentRoutes(app: FastifyInstance, deps: AttachmentR
         const bytes = Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0);
         try {
           const outcome = await withWorkspace(deps.pool, caller, (client) =>
-            uploadAttachment(client, caller.workspaceId, caller.principalId, {
-              chatId,
-              filename,
-              bytes,
-            }),
+            uploadAttachment(
+              client,
+              caller.workspaceId,
+              caller.principalId,
+              { chatId, filename, bytes },
+              { parserConfigured: attachmentParserConfigured() },
+            ),
           );
           if (outcome.created) {
             pushAttachment(outcome.attachment);

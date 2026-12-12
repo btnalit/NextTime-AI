@@ -1,7 +1,8 @@
-import type { AttachmentLocator } from '@nexttime/shared';
+import { type AttachmentLocator, attachmentSheetOrdinalRef } from '@nexttime/shared';
 import {
   type AttachmentReader,
   type AttachmentViewer,
+  attachmentParserConfigured,
   getAttachment,
   getAttachmentLimits,
   listChatAttachments,
@@ -80,14 +81,27 @@ export const readAttachmentHandler: CapabilityHandler = async (
     reader.channel === 'handle'
       ? await callingTurnId(client, workspaceId, reader.principalId, ctx)
       : undefined;
-  const result = await readAttachmentPart(
+  const { answer, sheetOrdinal } = await readAttachmentPart(
     client,
     workspaceId,
     reader,
     { attachmentId, ...(locator !== undefined ? { locator } : {}) },
     turnId,
   );
-  return { result, resourceType: 'attachment', resourceId: attachmentId };
+  return {
+    result: answer,
+    resourceType: 'attachment',
+    resourceId: attachmentId,
+    // The worksheet it found, by place: the audit copy holds no name (design 7.4 item 5).
+    ...(locator?.kind === 'rows' && sheetOrdinal !== null
+      ? {
+          auditedParams: {
+            ...(params as Record<string, unknown>),
+            locator: { ...locator, sheet: attachmentSheetOrdinalRef(sheetOrdinal) },
+          },
+        }
+      : {}),
+  };
 };
 
 export const removeAttachmentHandler: CapabilityHandler = async (
@@ -124,7 +138,7 @@ export const removeAttachmentHandler: CapabilityHandler = async (
 };
 
 /** `get_attachment_limits`, for the person asking: whether they may upload an image depends on
- *  their entry agent's model (AT3). */
+ *  their entry agent's model (AT3); a document, table or PDF on this kernel's parser (AT4c). */
 export const getAttachmentLimitsHandler: CapabilityHandler = async (
   client,
   workspaceId,
@@ -136,5 +150,12 @@ export const getAttachmentLimitsHandler: CapabilityHandler = async (
       'get_attachment_limits: no resolved human principal in context (this capability is channel:"human"-only)',
     );
   }
-  return { result: await getAttachmentLimits(client, workspaceId, ctx.principal.id) };
+  return {
+    result: await getAttachmentLimits(
+      client,
+      workspaceId,
+      ctx.principal.id,
+      attachmentParserConfigured(),
+    ),
+  };
 };

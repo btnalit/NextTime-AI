@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type {
-  AttachmentCategory,
-  AttachmentParseResult,
-  AttachmentParserCategory,
-  Role,
+import {
+  ATTACHMENT_CATEGORY_VALUES,
+  type AttachmentCategory,
+  AttachmentLimitsWireSchema,
+  type AttachmentParseResult,
+  type AttachmentParserCategory,
+  type Role,
 } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -14,13 +16,17 @@ import type {
   AttachmentParserPort,
 } from '../../adapters/attachment-parser/index.js';
 import { runMigrations } from '../../adapters/db/migrate.js';
-import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { type PoolLike, createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { AttachmentUploadError } from '../attachment/errors.js';
 import {
   ATTACHMENT_PARSER_UNREACHED_FAILS_AFTER_MS,
   type ProcessAttachmentOptions,
   createAttachmentProcessor,
   processAttachment,
+  setAttachmentProcessor,
+  unsetAttachmentProcessor,
 } from '../attachment/processing.js';
+import { uploadAttachment } from '../attachment/service.js';
 import { insertAttachment, insertContent } from '../attachment/store.js';
 import { newChat } from '../chat/index.js';
 import {
@@ -29,6 +35,8 @@ import {
   updatePlatformSettings,
 } from '../platform/index.js';
 import { withAdminClient } from './auth.js';
+import { dispatchCapability } from './dispatch.js';
+import type { ResolvedCaller } from './resolve-caller.js';
 
 /**
  * Integration tests (real Postgres; auto-skip without DATABASE_URL) for C-005 AT4c: a document, a
@@ -50,8 +58,12 @@ import { withAdminClient } from './auth.js';
  *   - **the processor**: two queues — a text is read while a PDF waits on the parser; one file
  *     queued twice is handed over once.
  *
- * Uploads of these categories are refused until AT4c-2 turns them on, so each file is stored here
- * as an upload stores one (`insertContent`, `insertAttachment`). Every value is fake.
+ *   - **turned on (§7.1)**: taken, and offered as available, only while attachments and documents
+ *     are both turned on and this kernel has a parser; refused 415 in that same order otherwise —
+ *     and a file that will not be handed over now is not read from storage at all.
+ *
+ * Most files here are stored as an upload stores one (`insertContent`, `insertAttachment`), so
+ * the test owns its bytes; the upload itself is the last describe's. Every value is fake.
  */
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -199,6 +211,55 @@ describe.runIf(DATABASE_URL !== undefined)(
       )[0]?.held;
     /** A clock `ms` after the upload. */
     const clockAt = (createdAt: Date, ms: number) => () => new Date(createdAt.getTime() + ms);
+    const aliceCaller = (): ResolvedCaller => ({
+      channel: 'human',
+      principal: { workspaceId, id: ids.alice, kind: 'human', role: 'member', displayName: null },
+      session: {
+        workspaceId,
+        id: randomUUID(),
+        principalId: ids.alice,
+        kind: 'web',
+        onBehalfOf: ids.alice,
+        status: 'active',
+        createdAt: new Date(),
+        expiresAt: null,
+      },
+    });
+    /** What `get_attachment_limits` says of each category, as Alice asks it. */
+    const offered = async () =>
+      Object.fromEntries(
+        AttachmentLimitsWireSchema.parse(
+          await dispatchCapability({ pool }, aliceCaller(), 'get_attachment_limits', {}),
+        ).categories.map((entry) => [entry.category, entry.unavailableReason ?? 'available']),
+      );
+    /** `pool`, recording the text of every query run through it. */
+    const watchedPool = () => {
+      const queries: string[] = [];
+      const watched: PoolLike = {
+        async connect() {
+          const client = await pool.connect();
+          const query = client.query;
+          const release = client.release;
+          Object.assign(client, {
+            query: (...args: unknown[]) => {
+              const [first] = args;
+              queries.push(
+                typeof first === 'string' ? first : String((first as { text?: unknown }).text),
+              );
+              return (query as (...a: unknown[]) => unknown).apply(client, args);
+            },
+            release: (err?: Error | boolean) => {
+              Object.assign(client, { query, release });
+              return release.call(client, err);
+            },
+          });
+          return client;
+        },
+      };
+      return { watched, queries };
+    };
+    const readsContent = (queries: readonly string[]) =>
+      queries.some((text) => /from attachment_contents/.test(text));
 
     beforeAll(async () => {
       pool = createPool();
@@ -430,6 +491,140 @@ describe.runIf(DATABASE_URL !== undefined)(
             now: clockAt(none.createdAt, ATTACHMENT_PARSER_UNREACHED_FAILS_AFTER_MS),
           }),
         ).toMatchObject({ status: 'failed', error: { reason: 'unavailable' } });
+      });
+    });
+
+    describe('turned on (design 7.1)', () => {
+      const PARSED: readonly AttachmentParserCategory[] = ['document', 'table', 'pdf'];
+      const reasons = (all: Record<string, string>) =>
+        Object.fromEntries(PARSED.map((category) => [category, all[category]]));
+      const each = (reason: string) =>
+        Object.fromEntries(PARSED.map((category) => [category, reason]));
+
+      it('get_attachment_limits: available only with attachments and documents turned on and a parser; otherwise in that order', async () => {
+        // No processor at all (no background services): no parser here.
+        expect(reasons(await offered())).toEqual(each('not_supported_yet'));
+        const withParser = createAttachmentProcessor(pool, {
+          parser: fakeParser([parsed([body('x')])]),
+        });
+        setAttachmentProcessor(withParser);
+        try {
+          const all = await offered();
+          expect(reasons(all)).toEqual(each('available'));
+          // The categories the kernel reads itself are untouched by the parser.
+          expect(Object.keys(all)).toEqual([...ATTACHMENT_CATEGORY_VALUES]);
+          expect(all.text).toBe('available');
+
+          await setPlatform({ attachmentDocumentsEnabled: false });
+          expect(reasons(await offered())).toEqual(each('turned_off'));
+          await setPlatform({ attachmentsEnabled: false, attachmentDocumentsEnabled: true });
+          expect(await offered()).toEqual(
+            Object.fromEntries(ATTACHMENT_CATEGORY_VALUES.map((c) => [c, 'turned_off'])),
+          );
+        } finally {
+          unsetAttachmentProcessor(withParser);
+        }
+        // A processor with no parser configured: not supported, never "unavailable".
+        await setPlatform({ attachmentsEnabled: true, attachmentDocumentsEnabled: true });
+        const withoutParser = createAttachmentProcessor(pool);
+        setAttachmentProcessor(withoutParser);
+        try {
+          expect(reasons(await offered())).toEqual(each('not_supported_yet'));
+          // Documents off says that first, whether or not there is a parser.
+          await setPlatform({ attachmentDocumentsEnabled: false });
+          expect(reasons(await offered())).toEqual(each('turned_off'));
+        } finally {
+          unsetAttachmentProcessor(withoutParser);
+        }
+      });
+
+      it('an upload: taken with a parser, processing until it is read; refused 415 in the same order otherwise, storing nothing', async () => {
+        const files = {
+          document: ['report.docx', Buffer.from([0x50, 0x4b, 0x03, 0x04, 1, 2, 3, nextFile++])],
+          table: ['sheet.xlsx', Buffer.from([0x50, 0x4b, 0x03, 0x04, 4, 5, 6, nextFile++])],
+          pdf: ['paper.pdf', Buffer.from(`%PDF-1.7 fake ${randomUUID()}\n`)],
+        } as const;
+        const upload = (category: AttachmentParserCategory, parserConfigured: boolean) =>
+          asAlice((client) =>
+            uploadAttachment(
+              client,
+              workspaceId,
+              ids.alice,
+              { chatId, filename: files[category][0], bytes: files[category][1] },
+              { parserConfigured },
+            ),
+          );
+        const refusalOf = async (category: AttachmentParserCategory, parserConfigured: boolean) => {
+          const err = await upload(category, parserConfigured).then(
+            () => null,
+            (e: unknown) => e,
+          );
+          expect(err, category).toBeInstanceOf(AttachmentUploadError);
+          return err as AttachmentUploadError;
+        };
+
+        for (const category of PARSED) {
+          expect(await refusalOf(category, false), category).toMatchObject({
+            code: 'unsupported_type',
+            status: 415,
+            details: { category, reason: 'not_supported_yet' },
+          });
+          await setPlatform({ attachmentDocumentsEnabled: false });
+          expect(await refusalOf(category, true), category).toMatchObject({
+            code: 'unsupported_type',
+            status: 415,
+            details: { category, reason: 'turned_off' },
+          });
+          await setPlatform({ attachmentDocumentsEnabled: true });
+          expect(await contentHeld(files[category][1]), category).toBe(0);
+        }
+        for (const category of PARSED) {
+          const { attachment: created } = await upload(category, true);
+          expect(created, category).toMatchObject({
+            category,
+            status: 'processing',
+            stage: 'screening',
+            filename: files[category][0],
+          });
+          expect(await contentHeld(files[category][1]), category).toBe(1);
+        }
+      });
+
+      it('a file that will not be handed over now is not read from storage; one handed over is', async () => {
+        const { watched, queries } = watchedPool();
+        const parser = fakeParser([parsed([page(1, 'read\n')])]);
+        const run = (id: string, options: ProcessAttachmentOptions = {}) =>
+          processAttachment(
+            watched,
+            { workspaceId, attachmentId: id, uploadedBy: ids.alice },
+            { pause: noPause, ...options },
+          );
+
+        await setPlatform({ attachmentDocumentsEnabled: false });
+        const off = await stored('pdf');
+        expect(await run(off.id, { parser })).toBeNull();
+        expect(readsContent(queries)).toBe(false);
+        // …nor when it fails for that, 30 minutes on.
+        expect(
+          await run(off.id, {
+            parser,
+            now: clockAt(off.createdAt, ATTACHMENT_PARSER_UNREACHED_FAILS_AFTER_MS),
+          }),
+        ).toMatchObject({ status: 'failed', error: { reason: 'unavailable' } });
+        expect(readsContent(queries)).toBe(false);
+
+        await setPlatform({ attachmentDocumentsEnabled: true });
+        const none = await stored('table');
+        expect(await run(none.id)).toBeNull();
+        expect(await run(none.id, { parser: null })).toBeNull();
+        expect(readsContent(queries)).toBe(false);
+        expect(parser.handed).toEqual([]);
+
+        // The watch sees a read: the same file, handed over, is read once and parsed.
+        const handed = await stored('pdf');
+        expect(await run(handed.id, { parser })).toMatchObject({ status: 'ready' });
+        expect(queries.filter((text) => /from attachment_contents/.test(text))).toHaveLength(1);
+        expect(parser.handed).toEqual([{ category: 'pdf', bytes: handed.bytes }]);
       });
     });
 

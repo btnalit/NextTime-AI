@@ -162,7 +162,13 @@ describe.runIf(DATABASE_URL !== undefined)(
     ): Promise<string> => {
       const bytes = typeof text === 'string' ? Buffer.from(text, 'utf8') : text;
       const outcome = await withWorkspace(pool, { workspaceId, principalId: ids[who] }, (client) =>
-        uploadAttachment(client, workspaceId, ids[who], { chatId, filename, bytes }),
+        uploadAttachment(
+          client,
+          workspaceId,
+          ids[who],
+          { chatId, filename, bytes },
+          { parserConfigured: false },
+        ),
       );
       return outcome.attachment.id;
     };
@@ -680,11 +686,13 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
         const err = await refusalOf(
           withWorkspace(pool, { workspaceId: trial, principalId: ids.owner }, (client) =>
-            uploadAttachment(client, trial, ids.owner, {
-              chatId,
-              filename: 'a.txt',
-              bytes: Buffer.from('a\n'),
-            }),
+            uploadAttachment(
+              client,
+              trial,
+              ids.owner,
+              { chatId, filename: 'a.txt', bytes: Buffer.from('a\n') },
+              { parserConfigured: false },
+            ),
           ),
         );
         expect(err).toBeInstanceOf(AttachmentUploadError);

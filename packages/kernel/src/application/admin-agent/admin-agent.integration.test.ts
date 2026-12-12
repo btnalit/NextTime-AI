@@ -370,6 +370,38 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(decisions.rowCount).toBe(0);
     });
 
+    // C-005 AT4c-2 (design 7.4 item 5; credentials review of #1775): a refusal at dispatch writes
+    // its row before any handler runs, so the worksheet named in `read_attachment`'s locator is cut
+    // to a place by dispatch's own audit copy (`ownAuditParams`), never by the handler.
+    it('a refused read_attachment names its worksheet by place in the refusal row, never by name', async () => {
+      const issued = await issue(adminPrincipalId);
+      const real = (await agentCaller(issued.token)) as { claims: HandleClaims };
+      const forged: ResolvedCaller = {
+        channel: 'handle',
+        claims: {
+          ...real.claims,
+          scope: { capabilities: ['read_attachment', 'list_skills'], resources: {} },
+        },
+      };
+      const sheetName = `aa1-sheet-${randomUUID()}`;
+      const thrown = await dispatchCapability({ pool }, forged, 'read_attachment', {
+        attachmentId: randomUUID(),
+        locator: { kind: 'rows', sheet: sheetName, from: 1, to: 2 },
+      }).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      expect(thrown).toBeInstanceOf(AdminAgentCallRefusedError);
+      expect((thrown as AdminAgentCallRefusedError).refusal).toBe('outside_ceiling');
+      const row = await lastAudit('read_attachment');
+      expect(row).toMatchObject({
+        outcome: 'refused',
+        refusal: { code: 'admin_agent_refused', status: 403, reason: 'outside_ceiling' },
+        params: { locator: { kind: 'rows', sheet: '#?', from: 1, to: 2 } },
+      });
+      expect(JSON.stringify(row)).not.toContain(sheetName);
+    });
+
     it('checks the platform role on every call, not at issuance (I-A3)', async () => {
       const issued = await issue(adminPrincipalId);
       const caller = await agentCaller(issued.token);

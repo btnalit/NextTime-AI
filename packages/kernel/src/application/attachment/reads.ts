@@ -5,10 +5,12 @@ import {
   ATTACHMENT_SOURCE_KIND,
   type AgentHostPromptImage,
   type AttachmentLocator,
+  type AttachmentParserCategory,
   type AttachmentReadWire,
+  attachmentSheetOrdinalRef,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import { shownFreeText } from '../../governance/redaction/index.js';
+import { scrubSecretValues, shownFreeText } from '../../governance/redaction/index.js';
 import { findSourceByName, recordSourceObservation } from '../../substrate/epistemic/index.js';
 import { loadSealCheck } from '../eval-seal/index.js';
 import { InvalidCapabilityParamsError } from '../gateway/invalid-params.js';
@@ -18,7 +20,9 @@ import { imagePictureOnly } from './image-metadata.js';
 import { entryAgentSeesImages } from './model.js';
 import {
   CREDENTIAL_PART_OVERLAP_CHARS,
+  attachmentTextWithheld,
   shownAttachmentText,
+  withheldAttachmentText,
   yieldToEventLoop,
 } from './screening.js';
 import { assertReady, imagesTurnedOn, visibleAttachment } from './service.js';
@@ -28,8 +32,18 @@ import {
   readContentBytes,
   readSegmentsBefore,
   readSegmentsFrom,
+  readUnits,
 } from './store.js';
-import { UnreadableLocatorError, lineStarts, readLines, requestedLines } from './text.js';
+import {
+  type LinesRead,
+  type RequestedLines,
+  UnreadableLocatorError,
+  lineStarts,
+  readLines,
+  requestedLines,
+} from './text.js';
+import { answeredUnitPart, requestedUnitPart } from './unit-reads.js';
+import { type AttachmentUnit, shownSheetRef, unitOfLine } from './units.js';
 
 /**
  * application/attachment/reads (C-005 AT2; docs/console-backend-followup-design-2026-12-03.md §4.7,
@@ -77,9 +91,12 @@ export interface AttachmentReader {
   readonly channel: 'human' | 'handle';
 }
 
-/** Reads at most this many segments: a read of at most `ATTACHMENT_READ_MAX_CHARS` characters
- *  touches at most two (`text.ts`), one more covers a request starting at a segment's last line. */
+/** Segments a read fetches first: a read of at most `ATTACHMENT_READ_MAX_CHARS` characters touches
+ *  at most two of a text's (`text.ts`), one more covers a request starting at a segment's last
+ *  line. A parsed file's segments also end where its units start, so a read of many short pages
+ *  touches more: {@link segmentsForRead} fetches on, {@link SEGMENTS_PER_FURTHER_FETCH} at a time. */
 const SEGMENTS_PER_READ = 3;
+const SEGMENTS_PER_FURTHER_FETCH = 64;
 
 /** The attachment's Source (registered when it became ready, `processing.ts`). */
 async function attachmentSourceId(
@@ -97,14 +114,23 @@ async function attachmentSourceId(
   return source.id;
 }
 
+/** What `read_attachment` read (see {@link readAttachmentPart}). */
+export interface AttachmentPartRead {
+  readonly answer: AttachmentReadWire;
+  /** The place of the worksheet a `rows` read was of, else `null`: what the call's audit copy
+   *  writes for the worksheet in place of the name it may have been given (design 7.4 item 5). */
+  readonly sheetOrdinal: number | null;
+}
+
 /**
  * `read_attachment` (see the module comment): the part `locator` asks for — every line from the
  * start when absent — of a ready attachment `reader` uploaded; recorded on `turnId` when the read is
  * a Turn's (`callingTurnId`). Refused: 404 for one `reader` cannot see (an agent: outside its
  * person's own Chats); 403 for anyone but its uploader; 409 `attachment_not_ready` while it is
  * processing, once refused, or — to an agent — before a message carried it (`details.sent: false`);
- * 409 `attachment_removed`; 400 `invalid_params` for a locator its text has no such part of. The
- * row is locked (`for share`) so a removal waits for the read rather than releasing its text halfway.
+ * 409 `attachment_removed`; 400 `invalid_params` for a locator its text has no such part of, or its
+ * category no such kind of (`unit-reads.ts`), never naming a worksheet. The row is locked
+ * (`for share`) so a removal waits for the read rather than releasing its text halfway.
  */
 export async function readAttachmentPart(
   client: PoolClient,
@@ -112,7 +138,7 @@ export async function readAttachmentPart(
   reader: AttachmentReader,
   input: { readonly attachmentId: string; readonly locator?: AttachmentLocator },
   turnId: string | undefined,
-): Promise<AttachmentReadWire> {
+): Promise<AttachmentPartRead> {
   const visible = await visibleAttachment(
     client,
     workspaceId,
@@ -136,49 +162,88 @@ export async function readAttachmentPart(
     );
   }
 
-  const part = await readPart(client, workspaceId, row, input.locator);
+  const { part, firstLine, units, sheet } = await readPart(client, workspaceId, row, input.locator);
   if (turnId !== undefined) {
     await recordSourceObservation(client, workspaceId, {
       sourceId: await attachmentSourceId(client, workspaceId, row.id),
       activityId: turnId,
-      content: { attachmentId: row.id, locator: part.locator },
+      content: { attachmentId: row.id, locator: recordedLocator(part.locator, sheet) },
     });
   }
+  const before = await linesBefore(client, workspaceId, row, firstLine);
   return {
-    attachmentId: row.id,
-    filename: shownFreeText(row.filename),
-    category: row.category,
-    locator: part.locator,
-    // Read under the credential rule in force now together with the lines before it, withheld
-    // line for line when it finds anything (`shownAttachmentText`).
-    text: shownAttachmentText(
-      part.text,
-      await linesBefore(client, workspaceId, row, firstLineOf(part.locator)),
-    ),
-    next: part.next,
+    answer: {
+      attachmentId: row.id,
+      filename: shownFreeText(row.filename),
+      category: row.category,
+      locator: part.locator,
+      // Read under the credential rule in force now together with the lines before it — a table's
+      // with each worksheet's name before its first row — withheld line for line when it finds
+      // anything (`shownAttachmentText`).
+      text: shownAttachmentText(
+        part.text,
+        before.text,
+        row.category === 'table'
+          ? withSheetNames(before.text + part.text, before.firstLine, units)
+          : undefined,
+      ),
+      next: part.next,
+    },
+    sheetOrdinal: sheet?.ordinal ?? null,
   };
 }
 
-/** The first line a part read is (`whole` is from the first). */
-function firstLineOf(locator: AttachmentLocator): number {
-  return locator.kind === 'lines' ? locator.from : 1;
+/** What a read's record (an Observation, `used.ts`) holds of `locator`: a worksheet by its place.
+ *  The record outlives the file's units (I-AT7: released with its text), and a name is content;
+ *  `used.ts` shows the name again while the units are there. */
+function recordedLocator(
+  locator: AttachmentLocator,
+  sheet: AttachmentUnit | null,
+): AttachmentLocator {
+  return locator.kind === 'rows' && sheet !== null
+    ? { ...locator, sheet: attachmentSheetOrdinalRef(sheet.ordinal) }
+    : locator;
 }
 
 /**
- * The whole lines of `row`'s text right before line `from`: at least
- * `CREDENTIAL_PART_OVERLAP_CHARS` characters of them, or every one from the first line — what the
- * screening read each of its parts with (`credentialParts`), and what a read is read with
- * (`shownAttachmentText`). `''` from the first line, and for an image. Two neighbouring segments
- * hold more than a read (`text.ts`), so the segment holding line `from - 1` and the two before it
- * always hold enough; the loop only guards that.
+ * `text` — whole lines of a table's text from global line `firstLine` — with each worksheet's name
+ * as a line right before its first row: what the credential rule reads a part of a table with, as
+ * its processing read each name (design 7.4 item 1: a name that is a key and the first row its
+ * value). A name only takes part in the check: it is never in what is handed out.
+ */
+function withSheetNames(text: string, firstLine: number, units: readonly AttachmentUnit[]): string {
+  const starts = lineStarts(text);
+  const lines = starts.length - 1;
+  const parts: string[] = [];
+  let at = 0;
+  for (const unit of units) {
+    const index = unit.firstLine - firstLine;
+    if (unit.name === null || index < 0 || index >= lines) continue;
+    const offset = starts[index] as number;
+    parts.push(text.slice(at, offset), `${unit.name}\n`);
+    at = offset;
+  }
+  parts.push(text.slice(at));
+  return parts.join('');
+}
+
+/**
+ * The whole lines of `row`'s text right before line `from` — at least
+ * `CREDENTIAL_PART_OVERLAP_CHARS` characters of them, or every one from the first line — and the
+ * line they start on: what the screening read each of its parts with (`credentialParts`), and what
+ * a read is read with (`shownAttachmentText`). Lines are global, so for a PDF or a table they
+ * reach back over the page or worksheet before (design 7.3 读出时再查), stricter than reading
+ * each on its own. None from the first line, and for an image. A segment never holds more than a
+ * read, so the segment holding line `from - 1` and the two before it hold enough unless units
+ * ended them early; the loop fetches on until they do.
  */
 async function linesBefore(
   client: PoolClient,
   workspaceId: string,
   row: AttachmentRow,
   from: number,
-): Promise<string> {
-  if (from <= 1 || row.category !== 'text') return '';
+): Promise<{ readonly text: string; readonly firstLine: number }> {
+  if (from <= 1 || row.category === 'image') return { text: '', firstLine: from };
   const lines: string[] = [];
   let length = 0;
   let line = from - 1;
@@ -198,7 +263,29 @@ async function linesBefore(
       if (length >= CREDENTIAL_PART_OVERLAP_CHARS || line < 1) break;
     }
   }
-  return lines.reverse().join('');
+  return { text: lines.reverse().join(''), firstLine: line + 1 };
+}
+
+/** What `readPart` read: the part, the global line it starts on (the first for the whole), a
+ *  parsed file's units (none for a text, an image or a document), the worksheet a `rows` read is
+ *  of. */
+interface PartRead {
+  readonly part: LinesRead;
+  readonly firstLine: number;
+  readonly units: readonly AttachmentUnit[];
+  readonly sheet: AttachmentUnit | null;
+}
+
+/** `read()`, with a locator that cannot be read refused as the call's params (400). */
+function unreadableAsInvalidParams<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (err) {
+    if (err instanceof UnreadableLocatorError) {
+      throw new InvalidCapabilityParamsError('read_attachment', [], err.message);
+    }
+    throw err;
+  }
 }
 
 async function readPart(
@@ -206,33 +293,96 @@ async function readPart(
   workspaceId: string,
   row: AttachmentRow,
   locator: AttachmentLocator | undefined,
-): Promise<{ locator: AttachmentLocator; text: string; next: AttachmentLocator | null }> {
+): Promise<PartRead> {
   if (row.category === 'image') {
     // No text until it is recognized (AT5): it reads as empty and whole, whatever was asked.
-    return { locator: { kind: 'whole' }, text: '', next: null };
+    return {
+      part: { locator: { kind: 'whole' }, text: '', next: null },
+      firstLine: 1,
+      units: [],
+      sheet: null,
+    };
   }
-  if (row.category !== 'text') {
-    throw new Error(`readAttachmentPart: a ready ${row.category} attachment (not read before AT4)`);
+  if (row.category === 'text') {
+    const lineCount = row.summary?.lines ?? 0;
+    const requested = unreadableAsInvalidParams(() => requestedLines(locator, lineCount));
+    return {
+      part: await readRequested(client, workspaceId, row, requested, lineCount),
+      firstLine: requested.from,
+      units: [],
+      sheet: null,
+    };
   }
-  const lineCount = row.summary?.lines ?? 0;
-  let requested: ReturnType<typeof requestedLines>;
-  try {
-    requested = requestedLines(locator, lineCount);
-  } catch (err) {
-    if (err instanceof UnreadableLocatorError) {
-      throw new InvalidCapabilityParamsError('read_attachment', [], err.message);
-    }
-    throw err;
-  }
-  if (lineCount === 0) return readLines([], requested, 0);
-  const segments = await readSegmentsFrom(
-    client,
-    workspaceId,
-    row.id,
-    requested.from,
-    SEGMENTS_PER_READ,
+  const category: AttachmentParserCategory = row.category;
+  // A table's lines are its rows: its summary counts `rows`, not `lines` (`parsedSummary`).
+  const lineCount = row.summary?.lines ?? row.summary?.rows ?? 0;
+  const units = category === 'document' ? [] : await readUnits(client, workspaceId, row.id);
+  const request = unreadableAsInvalidParams(() =>
+    requestedUnitPart(category, locator, units, lineCount, row.summary?.chars ?? 0),
   );
-  return readLines(segments, requested, lineCount);
+  const { requested } = request;
+  const read =
+    requested.from > requested.to
+      ? null
+      : await readRequested(client, workspaceId, row, requested, lineCount);
+  return {
+    part: answeredUnitPart(request, read, units, lineCount, shownSheetRef),
+    firstLine: requested.from,
+    units,
+    sheet: request.kind === 'rows' ? request.sheet : null,
+  };
+}
+
+/** The lines `requested` asks for of a text of `lineCount` lines (`readLines`). */
+async function readRequested(
+  client: PoolClient,
+  workspaceId: string,
+  row: AttachmentRow,
+  requested: RequestedLines,
+  lineCount: number,
+): Promise<LinesRead> {
+  if (lineCount === 0) return readLines([], requested, 0);
+  return readLines(
+    await segmentsForRead(client, workspaceId, row.id, requested),
+    requested,
+    lineCount,
+  );
+}
+
+/** The segments a read of `requested` takes, in order, the first holding its first line: fetched
+ *  on until they hold a read's worth of characters from that line, its last line or the text's. */
+async function segmentsForRead(
+  client: PoolClient,
+  workspaceId: string,
+  attachmentId: string,
+  requested: RequestedLines,
+): Promise<{ readonly from: number; readonly to: number; readonly text: string }[]> {
+  const segments: { readonly from: number; readonly to: number; readonly text: string }[] = [];
+  let from = requested.from;
+  let limit = SEGMENTS_PER_READ;
+  let chars = 0;
+  for (;;) {
+    const fetched = await readSegmentsFrom(client, workspaceId, attachmentId, from, limit);
+    for (const segment of fetched) {
+      segments.push(segment);
+      chars +=
+        segment.from >= requested.from
+          ? segment.text.length
+          : segment.text.length -
+            (lineStarts(segment.text)[requested.from - segment.from] ?? segment.text.length);
+    }
+    const last = fetched.at(-1);
+    if (
+      last === undefined ||
+      fetched.length < limit ||
+      last.to >= requested.to ||
+      chars >= ATTACHMENT_READ_MAX_CHARS
+    ) {
+      return segments;
+    }
+    from = last.to + 1;
+    limit = SEGMENTS_PER_FURTHER_FETCH;
+  }
 }
 
 // -------------------------------------------------------------------------------------------
@@ -427,19 +577,25 @@ export async function attachmentPromptFor(
       );
       continue;
     }
-    if (row.category !== 'text') {
-      parts.push(`${name}, ${sizeOf(row.sizeBytes)}: not read on this platform yet.`);
+    // A text, or a document, PDF or table the parser read (AT4c-2, design 7.5).
+    const units =
+      row.category === 'pdf' || row.category === 'table'
+        ? await readUnits(client, workspaceId, row.id)
+        : [];
+    // A table's lines are its rows: its summary counts `rows`, not `lines` (`parsedSummary`).
+    const lineCount = row.summary?.lines ?? row.summary?.rows ?? 0;
+    const chars = row.summary?.chars ?? 0;
+    const described = `${name}, ${sizeOf(row.sizeBytes)}, ${contentsOf(row.category, units, lineCount)}`;
+    if (row.category === 'pdf' && chars === 0) {
+      parts.push(`${described}. ${PDF_NO_TEXT_LAYER}`);
       continue;
     }
-    const lineCount = row.summary?.lines ?? 0;
-    const chars = row.summary?.chars ?? 0;
-    const described = `${name}, ${sizeOf(row.sizeBytes)}, ${lineCount.toLocaleString('en-US')} line${lineCount === 1 ? '' : 's'}`;
     const sourceId = await attachmentSourceId(client, workspaceId, row.id);
     const whole =
       chars <= inlineMaxChars && inlined + chars <= ATTACHMENT_PROMPT_INLINE_BUDGET_CHARS;
     // Two neighbouring segments hold more than a read (`text.ts`), so a text of `chars`
-    // characters has at most this many.
-    const wholeSegments = 2 * Math.ceil(chars / ATTACHMENT_READ_MAX_CHARS) + 1;
+    // characters has at most this many; a parsed file's also end where each unit starts.
+    const wholeSegments = 2 * Math.ceil(chars / ATTACHMENT_READ_MAX_CHARS) + 1 + units.length;
     const segments = await readSegmentsFrom(
       client,
       workspaceId,
@@ -450,32 +606,66 @@ export async function attachmentPromptFor(
     const shown = whole
       ? { text: segments.map((segment) => segment.text).join(''), lines: lineCount }
       : excerptOf(segments[0]?.text ?? '');
-    if (seal !== null && (await seal.withholdsLongText(shown.text, yieldToEventLoop))) {
-      parts.push(`${described}. Its text is not shown: it holds content reserved for evaluation.`);
+    // What is shown of a table includes its worksheets' names (the list's, a whole text's lines
+    // that open each worksheet, the one its first lines are of): sealed with its text, every one.
+    const names = row.category === 'table' ? sheetNames(units) : '';
+    if (seal !== null && (await seal.withholdsLongText(names + shown.text, yieldToEventLoop))) {
+      // Said without the worksheets' names, which were sealed with the text.
+      const counts =
+        row.category === 'table'
+          ? counted(units.length, 'worksheet')
+          : contentsOf(row.category, units, lineCount);
+      parts.push(
+        `${name}, ${sizeOf(row.sizeBytes)}, ${counts}. Its text is not shown: it holds content reserved for evaluation.`,
+      );
       continue;
     }
+    // Read under the credential rule in force now — a table's with each worksheet's name as a line
+    // before its first row — and withheld line for line when it finds anything.
+    const withheld = attachmentTextWithheld(
+      row.category === 'table' ? withSheetNames(shown.text, 1, units) : shown.text,
+    );
+    const shownText = (text: string) => (withheld ? withheldAttachmentText(text) : text);
     if (whole) {
       inlined += chars;
-      parts.push(`${described}. Its whole text:`, fenced(nonce, shownAttachmentText(shown.text)));
+      parts.push(
+        `${described}. Its whole text:`,
+        units.length === 0
+          ? fenced(nonce, shownText(shown.text))
+          : fencedUnits(nonce, shown.text, units, shownText),
+      );
       await recordPromptRead(client, workspaceId, sourceId, input.turnId, row.id, {
         kind: 'whole',
       });
       continue;
     }
-    const readOn = `read on with read_attachment (attachmentId "${row.id}", locator {"kind": "lines", "from": ${shown.lines + 1}, "to": ${lineCount}}): a read returns at most ${ATTACHMENT_READ_MAX_CHARS.toLocaleString('en-US')} characters and says where to read next.`;
+    const firstUnit = unitOfLine(units, 1);
+    const readOn = readOnText(row.id, row.category, units, firstUnit, shown.lines, lineCount);
     if (shown.lines === 0) {
       parts.push(`${described}. Its first line is long; ${readOn}`);
       continue;
     }
     parts.push(
-      `${described}. Its first ${shown.lines} line${shown.lines === 1 ? '' : 's'}; ${readOn}`,
-      fenced(nonce, shownAttachmentText(shown.text)),
+      `${described}. Its first ${shown.lines} line${shown.lines === 1 ? '' : 's'}${unitOfExcerpt(firstUnit)}; ${readOn}`,
+      fenced(nonce, shownText(shown.text)),
     );
-    await recordPromptRead(client, workspaceId, sourceId, input.turnId, row.id, {
-      kind: 'lines',
-      from: 1,
-      to: shown.lines,
-    });
+    // Recorded in the file's own terms: a table's rows of its worksheet (by place, as every
+    // record names one), a PDF's or a text's lines.
+    await recordPromptRead(
+      client,
+      workspaceId,
+      sourceId,
+      input.turnId,
+      row.id,
+      firstUnit?.kind === 'sheet'
+        ? {
+            kind: 'rows',
+            sheet: attachmentSheetOrdinalRef(firstUnit.ordinal),
+            from: 1,
+            to: shown.lines,
+          }
+        : { kind: 'lines', from: 1, to: shown.lines },
+    );
   }
   parts.push(`[End of attachments — platform list ${nonce}]`);
   return { text: parts.join('\n'), images };
@@ -499,4 +689,117 @@ function imageDimensions(row: AttachmentRow): string {
   return typeof width === 'number' && typeof height === 'number'
     ? `, ${width}×${height} pixels`
     : '';
+}
+
+/** What a PDF with no text says in the list (design 7.5): it was read, there was nothing in it. */
+const PDF_NO_TEXT_LAYER =
+  'It has no text layer: the platform does not read scanned files yet (it reads as empty).';
+
+/** How many worksheets the list names, each with its rows (design 7.5). */
+export const ATTACHMENT_PROMPT_LISTED_SHEETS = 20;
+
+const counted = (count: number, one: string) =>
+  `${count.toLocaleString('en-US')} ${one}${count === 1 ? '' : 's'}`;
+
+/** A worksheet as the list names it: its place, and its name unless the credential rule in force
+ *  now finds anything in it (design 7.4 item 3), shown as free text is. */
+function listedSheet(unit: AttachmentUnit): string {
+  const place = attachmentSheetOrdinalRef(unit.ordinal);
+  if (unit.name === null || scrubSecretValues(unit.name).redactedValues > 0) return place;
+  return `${place} ${JSON.stringify(shownFreeText(unit.name))}`;
+}
+
+/** Every worksheet's name, one per line: sealed with what is shown of a table, which can name any
+ *  of them (a whole text opens each worksheet with a line naming it). */
+function sheetNames(units: readonly AttachmentUnit[]): string {
+  return units.map((unit) => `${unit.name ?? ''}\n`).join('');
+}
+
+/** What a file holds, as its line in the list says it (design 7.5): a text's or a document's
+ *  lines; a PDF's pages and how many have no text (scanned, not read before AT5); a table's
+ *  worksheets with their rows, the first {@link ATTACHMENT_PROMPT_LISTED_SHEETS}. */
+function contentsOf(
+  category: AttachmentRow['category'],
+  units: readonly AttachmentUnit[],
+  lineCount: number,
+): string {
+  if (category === 'pdf') {
+    const empty = units.filter((unit) => unit.lineCount === 0).length;
+    return `${counted(units.length, 'page')}${
+      empty > 0 && empty < units.length
+        ? ` (${counted(empty, 'page')} with no text: scanned pages are not read yet)`
+        : ''
+    }`;
+  }
+  if (category === 'table') {
+    const listed = units
+      .slice(0, ATTACHMENT_PROMPT_LISTED_SHEETS)
+      .map((unit) => `${listedSheet(unit)} (${counted(unit.lineCount, 'row')})`);
+    const more = units.length - listed.length;
+    return `${counted(units.length, 'worksheet')}: ${listed.join(', ')}${
+      more > 0 ? `, and ${more.toLocaleString('en-US')} more` : ''
+    }`;
+  }
+  return counted(lineCount, 'line');
+}
+
+/** ` (page 1)` / ` (worksheet #1 "Plan")`: the unit a file's first lines are of. */
+function unitOfExcerpt(unit: AttachmentUnit | null): string {
+  if (unit === null) return '';
+  return unit.kind === 'page' ? ` (page ${unit.ordinal})` : ` (worksheet ${listedSheet(unit)})`;
+}
+
+/** How to read on past a file's first lines (design 7.5): a text or a document by lines; a PDF by
+ *  pages, each read joining its pages with nothing between them; a table by rows of a worksheet. */
+function readOnText(
+  attachmentId: string,
+  category: AttachmentRow['category'],
+  units: readonly AttachmentUnit[],
+  firstUnit: AttachmentUnit | null,
+  shownLines: number,
+  lineCount: number,
+): string {
+  const limit = `a read returns at most ${ATTACHMENT_READ_MAX_CHARS.toLocaleString('en-US')} characters and says where to read next`;
+  if (category === 'pdf') {
+    return `read on with read_attachment (attachmentId "${attachmentId}", locator {"kind": "pages", "from": 1, "to": ${units.length}}): ${limit}, as whole pages; the pages of one read are joined with nothing marking where one ends, so read one page at a time to tell them apart.`;
+  }
+  if (category === 'table' && firstUnit !== null) {
+    const rest =
+      shownLines < firstUnit.lineCount
+        ? { sheet: firstUnit, from: shownLines + 1 }
+        : {
+            sheet:
+              units.find((unit) => unit.ordinal > firstUnit.ordinal && unit.lineCount > 0) ??
+              firstUnit,
+            from: 1,
+          };
+    return `read on with read_attachment (attachmentId "${attachmentId}", locator {"kind": "rows", "sheet": ${JSON.stringify(shownSheetRef(rest.sheet))}, "from": ${rest.from}, "to": ${rest.sheet.lineCount}}): name a worksheet exactly as listed, or by "#" and its place; ${limit}.`;
+  }
+  return `read on with read_attachment (attachmentId "${attachmentId}", locator {"kind": "lines", "from": ${shownLines + 1}, "to": ${lineCount}}): ${limit}.`;
+}
+
+/** A PDF's or a table's whole text, fenced as one file, each page or worksheet opened by a line of
+ *  the list's own (its nonce in it, design 7.5): nothing is written into the text itself, which
+ *  stays the screened string, each unit's lines as they are (`shownText` withholds them). */
+function fencedUnits(
+  nonce: string,
+  text: string,
+  units: readonly AttachmentUnit[],
+  shownText: (text: string) => string,
+): string {
+  const starts = lineStarts(text);
+  let fenced = `<<<file ${nonce} begin>>>\n`;
+  for (const unit of units) {
+    const piece = text.slice(
+      starts[unit.firstLine - 1] ?? text.length,
+      starts[unit.firstLine - 1 + unit.lineCount] ?? text.length,
+    );
+    const label =
+      unit.kind === 'page'
+        ? `page ${unit.ordinal}`
+        : `worksheet ${listedSheet(unit)}, ${unit.lineCount === 0 ? 'no rows' : `rows 1–${unit.lineCount}`}`;
+    const shown = shownText(piece);
+    fenced += `<<<file ${nonce} ${label}>>>\n${shown}${shown === '' || shown.endsWith('\n') ? '' : '\n'}`;
+  }
+  return `${fenced}<<<file ${nonce} end>>>`;
 }

@@ -10,6 +10,7 @@ import {
   type AttachmentSummaryWire,
   type AttachmentWire,
   type PlatformStatusAttachmentProcessingWire,
+  type ServiceHealthWire,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import type {
@@ -252,7 +253,6 @@ async function parsedOutcome(
 ): Promise<ProcessingOutcome> {
   const { row, bytes } = read;
   const category = row.category as AttachmentParserCategory;
-  if (bytes === null) return failed('its content is not stored');
   if (row.parseAttempts >= ATTACHMENT_PARSE_MAX_ATTEMPTS) {
     return failed(
       `the parser gave no answer the ${row.parseAttempts} times it was handed over`,
@@ -265,8 +265,10 @@ async function parsedOutcome(
       ? failed(`the parser could not be reached for 30 minutes (${why})`, 'unavailable')
       : LEFT;
   const parser = options.parser ?? null;
+  // Before its content is looked at: it was not read for these two (`processAttachment`).
   if (!read.documentsTurnedOn) return unreached('documents are turned off');
   if (parser === null) return unreached('no parser is configured');
+  if (bytes === null) return failed('its content is not stored');
 
   const identity = { workspaceId: candidate.workspaceId, principalId: candidate.uploadedBy };
   const handedOver = await withWorkspace(pool, identity, (client) =>
@@ -384,15 +386,16 @@ export async function processAttachment(
     async (client): Promise<ProcessingRead | null> => {
       const row = await readAttachment(client, candidate.workspaceId, candidate.attachmentId);
       if (row === null || row.status !== 'processing') return null;
+      const { settings } = await readPlatformSettings(client);
+      const documentsTurnedOn = settings.attachmentsEnabled && settings.attachmentDocumentsEnabled;
+      // A document, table or PDF that will not be handed over now (documents turned off, no
+      // parser) is not read: its content is up to 50 MiB, and each minute's sweep comes back to it.
+      if (isParsedCategory(row.category) && !(documentsTurnedOn && (options.parser ?? null))) {
+        return { row, bytes: null, seal: null, documentsTurnedOn };
+      }
       const bytes = await readContentBytes(client, candidate.workspaceId, row);
       const seal = await loadSealCheck(client, candidate.workspaceId);
-      const { settings } = await readPlatformSettings(client);
-      return {
-        row,
-        bytes,
-        seal,
-        documentsTurnedOn: settings.attachmentsEnabled && settings.attachmentDocumentsEnabled,
-      };
+      return { row, bytes, seal, documentsTurnedOn };
     },
   );
   if (read === null) return null;
@@ -503,6 +506,54 @@ export interface AttachmentProcessor {
   /** What its last sweep found waiting — how many, since when the oldest, when it looked
    *  (`platform_status` `attachmentProcessing`, AT4a design 7.6); `null` before its first. */
   lastSweep(): PlatformStatusAttachmentProcessingWire | null;
+  /** Whether it hands documents, tables and PDFs to a parser (`ATTACHMENT_PARSER_SOCKET`): what
+   *  says whether they may be uploaded at all (design 7.1, `attachmentCategoryAvailability`). */
+  parserConfigured(): boolean;
+  /** Asks its parser's `/healthz` once (design 7.6: every 30 seconds, from the background
+   *  services) and keeps the answer; never throws. Nothing without a parser. */
+  probeParser(): Promise<void>;
+  /** Its parser as a service of `platform_status`' `health`, from its last probe; `null` without a
+   *  parser (not listed). */
+  parserHealth(): ServiceHealthWire | null;
+}
+
+/** The parser's name in `platform_status`' `health` (its compose service). */
+export const ATTACHMENT_PARSER_SERVICE = 'attachment-parser';
+
+/** The parser's last probe (`AttachmentProcessor.probeParser`). */
+export interface AttachmentParserProbe {
+  readonly healthy: boolean;
+  readonly observedAt: string;
+}
+
+/**
+ * The parser as `platform_status` lists it (design 7.6): `unknown` before the first probe, `ok`
+ * when its `/healthz` answered 200, `down` when it did not (refused, gone, timed out, any other
+ * status). Down is not a refusal of uploads: a file is taken and waits for it (design 7.1). One
+ * that keeps restarting shows as probes going up and down while the count waiting
+ * (`attachmentProcessing`) does not fall.
+ */
+export function attachmentParserServiceHealth(
+  probe: AttachmentParserProbe | null,
+): ServiceHealthWire {
+  if (probe === null) {
+    return {
+      service: ATTACHMENT_PARSER_SERVICE,
+      status: 'unknown',
+      detail: 'not probed yet: the kernel asks its health check every 30 seconds',
+    };
+  }
+  return probe.healthy
+    ? {
+        service: ATTACHMENT_PARSER_SERVICE,
+        status: 'ok',
+        detail: `answered its health check at ${probe.observedAt}`,
+      }
+    : {
+        service: ATTACHMENT_PARSER_SERVICE,
+        status: 'down',
+        detail: `did not answer its health check at ${probe.observedAt}: documents, tables and PDFs are still taken, and one it has not read half an hour after its upload fails`,
+      };
 }
 
 /** What a processing error leaves in the log: its kind and where in the code, never a word of the
@@ -592,6 +643,8 @@ export function createAttachmentProcessor(
   const queued = new Set<string>();
   const tails = { kernel: Promise.resolve(), parser: Promise.resolve() };
   let lastSweep: PlatformStatusAttachmentProcessingWire | null = null;
+  const parser = options.parser ?? null;
+  let parserProbe: AttachmentParserProbe | null = null;
   const keyOf = (candidate: ProcessingCandidate) =>
     `${candidate.workspaceId}:${candidate.attachmentId}`;
 
@@ -661,6 +714,17 @@ export function createAttachmentProcessor(
     lastSweep() {
       return lastSweep;
     },
+    parserConfigured() {
+      return parser !== null;
+    },
+    async probeParser() {
+      if (parser === null) return;
+      const healthy = await parser.healthy().catch(() => false);
+      parserProbe = { healthy, observedAt: new Date().toISOString() };
+    },
+    parserHealth() {
+      return parser === null ? null : attachmentParserServiceHealth(parserProbe);
+    },
   };
 }
 
@@ -685,6 +749,18 @@ export function unsetAttachmentProcessor(processor: AttachmentProcessor): void {
  *  login, which a platform transaction (under RLS, as no uploader) could not. */
 export function attachmentProcessingReadout(): PlatformStatusAttachmentProcessingWire | null {
   return installedProcessor?.lastSweep() ?? null;
+}
+
+/** Whether the installed processor hands documents, tables and PDFs to a parser; `false` with none
+ *  installed (a kernel that processes nothing takes none of them, design 7.1). */
+export function attachmentParserConfigured(): boolean {
+  return installedProcessor?.parserConfigured() ?? false;
+}
+
+/** The installed processor's parser as `platform_status` lists it, from memory (its last probe);
+ *  `null` with none installed or no parser — then it is not listed (design 7.6). */
+export function attachmentParserHealth(): ServiceHealthWire | null {
+  return installedProcessor?.parserHealth() ?? null;
 }
 
 /** After an upload committed: queue it with the installed processor, if any. */

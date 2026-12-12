@@ -90,11 +90,14 @@ export interface AttachmentActor {
 // What may be uploaded now
 // -------------------------------------------------------------------------------------------
 
-/** The categories this platform reads: a text (AT1), an image (AT3). Documents, tables and PDFs
- *  come with AT4 (`not_supported_yet` until then). */
-const SUPPORTED_CATEGORIES: ReadonlySet<AttachmentCategory> = new Set(['text', 'image']);
+/** The categories the kernel reads itself: a text (AT1), an image (AT3). A document, a table and a
+ *  PDF are read by the attachment parser (AT4c): taken only where one is configured. */
+const KERNEL_READ_CATEGORIES: ReadonlySet<AttachmentCategory> = new Set(['text', 'image']);
 
-type AttachmentSwitches = Pick<PlatformSettings, 'attachmentsEnabled' | 'attachmentImagesEnabled'>;
+type AttachmentSwitches = Pick<
+  PlatformSettings,
+  'attachmentsEnabled' | 'attachmentImagesEnabled' | 'attachmentDocumentsEnabled'
+>;
 
 /** Whether the platform takes images now: both switches on (design D1). Also whether it gives an
  *  image to the model (`attachmentPromptFor`). */
@@ -104,20 +107,31 @@ export function imagesTurnedOn(settings: AttachmentSwitches): boolean {
 
 /**
  * Every category, in contract order, and whether it may be uploaded now: none while the platform
- * switch is off (`turned_off`); otherwise those this platform reads — an image only while its own
- * switch is on too (`turned_off`), and then only when the uploader's entry agent's model can see
- * it (`modelSeesImages`, `model.ts`; `model_no_vision`). The switch is said before the model.
+ * switch is off (`turned_off`). A text always; an image only while its own switch is on too
+ * (`turned_off`), and then only when the uploader's entry agent's model can see it
+ * (`modelSeesImages`, `model.ts`; `model_no_vision`) — the switch is said before the model. A
+ * document, a table and a PDF (design 7.1, in this order): only while their own switch is on
+ * (`turned_off`), and only in a kernel with a parser configured (`parserConfigured`,
+ * `ATTACHMENT_PARSER_SOCKET`; `not_supported_yet`). A parser that cannot be reached for now does
+ * not make them unavailable: a file is taken and waits for it (design 7.2 item 6).
  */
 export function attachmentCategoryAvailability(
   settings: AttachmentSwitches,
   modelSeesImages: boolean,
+  parserConfigured: boolean,
 ): AttachmentCategoryAvailabilityWire[] {
   return ATTACHMENT_CATEGORY_VALUES.map((category) => {
     if (!settings.attachmentsEnabled) {
       return { category, available: false, unavailableReason: 'turned_off' as const };
     }
-    if (!SUPPORTED_CATEGORIES.has(category)) {
-      return { category, available: false, unavailableReason: 'not_supported_yet' as const };
+    if (!KERNEL_READ_CATEGORIES.has(category)) {
+      if (!settings.attachmentDocumentsEnabled) {
+        return { category, available: false, unavailableReason: 'turned_off' as const };
+      }
+      if (!parserConfigured) {
+        return { category, available: false, unavailableReason: 'not_supported_yet' as const };
+      }
+      return { category, available: true, unavailableReason: null };
     }
     if (category === 'image' && !settings.attachmentImagesEnabled) {
       return { category, available: false, unavailableReason: 'turned_off' as const };
@@ -141,12 +155,13 @@ async function modelSeesImagesIfAsked(
 }
 
 /** `get_attachment_limits` for `principalId`: the platform's limits, what they may upload now
- *  (an image depends on their entry agent's model) and the workspace's quota with what its
- *  attachments hold. */
+ *  (an image depends on their entry agent's model; a document, table or PDF on whether this kernel
+ *  has a parser, `parserConfigured`) and the workspace's quota with what its attachments hold. */
 export async function getAttachmentLimits(
   client: PoolClient,
   workspaceId: string,
   principalId: string,
+  parserConfigured: boolean,
 ): Promise<AttachmentLimitsWire> {
   const { settings } = await readPlatformSettings(client);
   const seesImages = await modelSeesImagesIfAsked(client, workspaceId, principalId, settings);
@@ -154,7 +169,7 @@ export async function getAttachmentLimits(
   return {
     limits: settings.attachmentLimits,
     retentionDaysAfterArchive: settings.attachmentRetentionDaysAfterArchive,
-    categories: attachmentCategoryAvailability(settings, seesImages),
+    categories: attachmentCategoryAvailability(settings, seesImages, parserConfigured),
     storage: {
       usedBytes: await workspaceAttachmentBytes(client, workspaceId),
       limitBytes: quotas.attachmentStorageBytes,
@@ -184,6 +199,12 @@ export interface UploadAttachmentInput {
   readonly bytes: Buffer;
 }
 
+/** What the kernel taking an upload can read (not the uploader's to say): whether it has a parser
+ *  for documents, tables and PDFs (`attachmentParserConfigured`, design 7.1). */
+export interface UploadKernel {
+  readonly parserConfigured: boolean;
+}
+
 export interface UploadAttachmentResult extends AttachmentUploadResultWire {
   /** Whether this upload added a row — the one to push and audit. A duplicate added nothing. */
   readonly created: boolean;
@@ -202,7 +223,8 @@ function refuseUpload(
  * the uploader). Refused, storing nothing:
  *   - `unsupported_type` (415) while the platform switch is off, for what is no category at all,
  *     and for a category not taken now (`details.category`, `details.reason`) — an image while the
- *     image switch is off too;
+ *     image switch is off too; a document, table or PDF while theirs is, or in a kernel with no
+ *     parser (`kernel.parserConfigured`, `not_supported_yet`);
  *   - `model_no_vision` (409) for an image the uploader's entry agent's model could not see
  *     (`model.ts`; `details.category`);
  *   - `credentials_in_text` / `redacted_text_submitted` (400) for a file name holding a suspected
@@ -224,6 +246,7 @@ export async function uploadAttachment(
   workspaceId: string,
   uploaderId: string,
   input: UploadAttachmentInput,
+  kernel: UploadKernel,
 ): Promise<UploadAttachmentResult> {
   const { settings } = await readPlatformSettings(client);
   if (!settings.attachmentsEnabled) {
@@ -259,9 +282,11 @@ export async function uploadAttachment(
   const seesImages =
     file.category === 'image' &&
     (await modelSeesImagesIfAsked(client, workspaceId, uploaderId, settings));
-  const availability = attachmentCategoryAvailability(settings, seesImages).find(
-    (entry) => entry.category === file.category,
-  );
+  const availability = attachmentCategoryAvailability(
+    settings,
+    seesImages,
+    kernel.parserConfigured,
+  ).find((entry) => entry.category === file.category);
   if (availability?.unavailableReason === 'model_no_vision') {
     refuseUpload('model_no_vision', "your agent's model cannot see images", {
       category: file.category,

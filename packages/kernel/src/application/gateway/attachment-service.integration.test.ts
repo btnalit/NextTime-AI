@@ -175,7 +175,13 @@ describe.runIf(DATABASE_URL !== undefined)(
 
     const upload = (who: keyof typeof ids, chatId: string, filename: string, bytes: Buffer) =>
       withWorkspace(pool, { workspaceId, principalId: ids[who] }, (client) =>
-        uploadAttachment(client, workspaceId, ids[who], { chatId, filename, bytes }),
+        uploadAttachment(
+          client,
+          workspaceId,
+          ids[who],
+          { chatId, filename, bytes },
+          { parserConfigured: false },
+        ),
       );
     const uploadRefusal = async (
       who: keyof typeof ids,
@@ -287,6 +293,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       // One global row on the shared test database: never leave it changed for the next file.
       await setPlatform({
         attachmentsEnabled: keptSettings.attachmentsEnabled,
+        attachmentImagesEnabled: keptSettings.attachmentImagesEnabled,
+        attachmentDocumentsEnabled: keptSettings.attachmentDocumentsEnabled,
         attachmentLimits: keptSettings.attachmentLimits,
         attachmentRetentionDaysAfterArchive: keptSettings.attachmentRetentionDaysAfterArchive,
       });
@@ -643,6 +651,7 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       it("get_attachment_limits: the platform's limits, what may be uploaded now, and the workspace's quota with what it holds", async () => {
         await setQuota(123_456_789);
+        await setPlatform({ attachmentImagesEnabled: false, attachmentDocumentsEnabled: false });
         try {
           const limits = AttachmentLimitsWireSchema.parse(
             await call('bob', 'get_attachment_limits', {}),
@@ -653,28 +662,34 @@ describe.runIf(DATABASE_URL !== undefined)(
           expect(limits.retentionDaysAfterArchive).toBe(
             keptSettings.attachmentRetentionDaysAfterArchive,
           );
+          // Images off, and documents, tables and PDFs off (their own switch, AT4a design D-P5;
+          // the order is design §7.1's, AT4c): each says it is turned off.
           expect(limits.categories).toEqual(
             ATTACHMENT_CATEGORY_VALUES.map((category) =>
               category === 'text'
                 ? { category, available: true, unavailableReason: null }
-                : category === 'image'
-                  ? { category, available: false, unavailableReason: 'turned_off' }
-                  : { category, available: false, unavailableReason: 'not_supported_yet' },
+                : { category, available: false, unavailableReason: 'turned_off' },
             ),
           );
-          // Documents, tables and PDFs have a switch of their own (AT4a, design D-P5), but this
-          // kernel does not read them yet: that is said whichever way the switch is, until the
-          // parser is wired in (AT4c).
+          // Documents turned on: this file starts no background services, so this kernel has no
+          // parser to hand them to — not supported, said only once the switch is on (an
+          // available parser is attachment-parsed.integration.test.ts's).
           await setPlatform({ attachmentDocumentsEnabled: true });
           try {
             const documents = AttachmentLimitsWireSchema.parse(
               await call('bob', 'get_attachment_limits', {}),
             );
-            expect(documents.categories).toEqual(limits.categories);
+            expect(documents.categories).toEqual(
+              ATTACHMENT_CATEGORY_VALUES.map((category) =>
+                category === 'text'
+                  ? { category, available: true, unavailableReason: null }
+                  : category === 'image'
+                    ? { category, available: false, unavailableReason: 'turned_off' }
+                    : { category, available: false, unavailableReason: 'not_supported_yet' },
+              ),
+            );
           } finally {
-            await setPlatform({
-              attachmentDocumentsEnabled: keptSettings.attachmentDocumentsEnabled,
-            });
+            await setPlatform({ attachmentDocumentsEnabled: false });
           }
           await setPlatform({ attachmentsEnabled: false, attachmentDocumentsEnabled: true });
           try {
@@ -685,10 +700,7 @@ describe.runIf(DATABASE_URL !== undefined)(
               ATTACHMENT_CATEGORY_VALUES.map(() => 'turned_off'),
             );
           } finally {
-            await setPlatform({
-              attachmentsEnabled: true,
-              attachmentDocumentsEnabled: keptSettings.attachmentDocumentsEnabled,
-            });
+            await setPlatform({ attachmentsEnabled: true, attachmentDocumentsEnabled: false });
           }
         } finally {
           await setQuota(null);

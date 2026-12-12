@@ -11,6 +11,7 @@ import type {
   RollEntryContainersResultWire,
   RuntimeImageWire,
   RuntimeInventoryWire,
+  ServiceHealthWire,
 } from '@nexttime/shared';
 import type { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -31,6 +32,7 @@ import {
 } from '../../governance/capability/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import {
+  ATTACHMENT_PARSER_SERVICE,
   type AttachmentProcessor,
   setAttachmentProcessor,
   unsetAttachmentProcessor,
@@ -1361,11 +1363,52 @@ describe.runIf(DATABASE_URL !== undefined)(
           sweep: () => Promise.reject(new Error('platform_status swept')),
           idle: () => Promise.resolve(),
           lastSweep: () => found,
+          parserConfigured: () => false,
+          probeParser: () => Promise.reject(new Error('platform_status probed the parser')),
+          parserHealth: () => null,
         };
         setAttachmentProcessor(processor);
         try {
           const status = await callAsAdmin<PlatformStatusWire>('platform_status');
           expect(status.attachmentProcessing).toEqual(found);
+        } finally {
+          unsetAttachmentProcessor(processor);
+        }
+      }, 15_000);
+
+      it('health (AT4c, design 7.6): the attachment parser as last probed, read from memory, and absent with no parser', async () => {
+        const before = await callAsAdmin<PlatformStatusWire>('platform_status');
+        expect(before.health.map((h) => h.service)).not.toContain(ATTACHMENT_PARSER_SERVICE);
+        let health: ServiceHealthWire | null = {
+          service: ATTACHMENT_PARSER_SERVICE,
+          status: 'down',
+          detail: 'did not answer its health check at 2026-12-11T00:30:00.000Z: synthetic',
+        };
+        const processor: AttachmentProcessor = {
+          kick: () => {
+            throw new Error('platform_status queued an attachment');
+          },
+          sweep: () => Promise.reject(new Error('platform_status swept')),
+          idle: () => Promise.resolve(),
+          lastSweep: () => null,
+          parserConfigured: () => health !== null,
+          // platform_status reads the last probe; it never asks the parser itself.
+          probeParser: () => {
+            throw new Error('platform_status probed the parser');
+          },
+          parserHealth: () => health,
+        };
+        setAttachmentProcessor(processor);
+        try {
+          const listed = (await callAsAdmin<PlatformStatusWire>('platform_status')).health.filter(
+            (h) => h.service === ATTACHMENT_PARSER_SERVICE,
+          );
+          expect(listed).toEqual([health]);
+          // A kernel with no parser configured lists none: not "down", not "unknown".
+          health = null;
+          expect(
+            (await callAsAdmin<PlatformStatusWire>('platform_status')).health.map((h) => h.service),
+          ).not.toContain(ATTACHMENT_PARSER_SERVICE);
         } finally {
           unsetAttachmentProcessor(processor);
         }

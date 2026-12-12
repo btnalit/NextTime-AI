@@ -335,6 +335,35 @@ export async function insertUnits(
   );
 }
 
+/** The units of `attachmentId` — a PDF's pages, a table's worksheets, in place order (AT4c-2,
+ *  `unit-reads.ts`) — under the caller's RLS: its uploader's alone (I-AT1, I-P5); none for a
+ *  document, and none for anyone else. At most `ATTACHMENT_PARSER_LIMITS.pdfPages` rows. */
+export async function readUnits(
+  client: PoolClient,
+  workspaceId: string,
+  attachmentId: string,
+): Promise<AttachmentUnit[]> {
+  const result = await client.query<{
+    ordinal: number;
+    kind: 'page' | 'sheet';
+    name: string | null;
+    first_line: number;
+    line_count: number;
+  }>(
+    `select ordinal, kind, name, first_line, line_count from attachment_units
+      where workspace_id = $1 and attachment_id = $2
+      order by ordinal`,
+    [workspaceId, attachmentId],
+  );
+  return result.rows.map((row) => ({
+    ordinal: row.ordinal,
+    kind: row.kind,
+    name: row.name,
+    firstLine: row.first_line,
+    lineCount: row.line_count,
+  }));
+}
+
 /** The segments of `attachmentId` from the one holding line `fromLine` on, at most `limit`, in
  *  order — under the caller's RLS: its uploader's alone (I-AT1). */
 export async function readSegmentsFrom(

@@ -225,9 +225,23 @@ function credentialSuspected(location: AttachmentLocator): ScreeningVerdict {
  * the value wherever it is from what the rule found. Over-withholding is the accepted failure mode
  * here, as over-refusing is at processing; and a file processed under today's rule passed it, so
  * every read of it is as stored.
+ *
+ * `screened`, when given, is what the rule reads in place of `before + text`: a table's, with each
+ * worksheet's name as a line before its first row (AT4c-2, design 7.4 item 1, `reads.ts`).
  */
-export function shownAttachmentText(text: string, before = ''): string {
-  if (redactSuspectedSecrets(before + text).count === 0) return text;
+export function shownAttachmentText(text: string, before = '', screened?: string): string {
+  return attachmentTextWithheld(screened ?? before + text) ? withheldAttachmentText(text) : text;
+}
+
+/** Whether the credential rule in force now finds anything in `screened` — a part of a file's
+ *  text and what it is read with ({@link shownAttachmentText}). */
+export function attachmentTextWithheld(screened: string): boolean {
+  return redactSuspectedSecrets(screened).count > 0;
+}
+
+/** `text` withheld ({@link shownAttachmentText}): every line `[redacted]`, an empty one empty,
+ *  its line breaks kept. */
+export function withheldAttachmentText(text: string): string {
   return text
     .split('\n')
     .map((line) => (line === '' ? '' : SECRET_FIELD_MASK))

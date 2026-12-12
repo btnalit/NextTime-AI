@@ -808,6 +808,140 @@ describe('createBackgroundServices: an attachment processing error names its att
   });
 });
 
+// C-005 AT4c (docs/attachment-parser-design-2026-12-11.md §7.6): the parser's health, probed by the
+// background services every 30 seconds for `platform_status` — and nothing where there is none.
+describe('createBackgroundServices: the attachment parser probe', () => {
+  const emptyPool = {
+    connect: vi.fn(async () => ({
+      query: vi.fn(async () => ({ rowCount: 0, rows: [] })),
+      release: vi.fn(),
+    })),
+  } as unknown as Pool;
+  const quiet = {
+    approvalReaperIntervalMs: 0,
+    outboxPruneDays: 0,
+    invariantCheckIntervalMs: 0,
+    attachmentProcessingSweepIntervalMs: 0,
+  };
+  /** A parser whose `/healthz` gives `answer` (changed by the test) and counts its calls. */
+  const parserAnswering = (first: boolean | Error) => {
+    const state = { answer: first, calls: 0 };
+    return {
+      state,
+      port: {
+        parse: () => Promise.reject(new Error('the probe handed a file over')),
+        healthy: async () => {
+          state.calls += 1;
+          if (state.answer instanceof Error) throw state.answer;
+          return state.answer;
+        },
+      },
+    };
+  };
+
+  it('probes at start and on its interval; the last answer is what platform_status lists, until stopped', async () => {
+    const { attachmentParserHealth } = await import('./application/attachment/index.js');
+    const parser = parserAnswering(true);
+    const background = createBackgroundServices({
+      pool: emptyPool,
+      kind: 'fake',
+      ...quiet,
+      attachmentParser: parser.port,
+      attachmentParserProbeIntervalMs: 20,
+    });
+    try {
+      await background.start();
+      await vi.waitFor(() => expect(attachmentParserHealth()?.status).toBe('ok'));
+      expect(attachmentParserHealth()).toMatchObject({
+        service: 'attachment-parser',
+        detail: expect.stringMatching(/^answered its health check at /),
+      });
+      parser.state.answer = false;
+      await vi.waitFor(() => expect(attachmentParserHealth()?.status).toBe('down'));
+      parser.state.answer = true;
+      await vi.waitFor(() => expect(attachmentParserHealth()?.status).toBe('ok'));
+      // A probe that throws is a parser down, never an error of the services.
+      parser.state.answer = new Error('gone');
+      await vi.waitFor(() => expect(attachmentParserHealth()?.status).toBe('down'));
+      expect(attachmentParserHealth()?.detail).toMatch(
+        /^did not answer its health check at .*: documents, tables and PDFs are still taken, and one it has not read half an hour after its upload fails$/,
+      );
+    } finally {
+      background.stop();
+    }
+    // Stopped: no processor installed, nothing listed, no more probes.
+    expect(attachmentParserHealth()).toBeNull();
+    const after = parser.state.calls;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(parser.state.calls).toBe(after);
+  });
+
+  it('listed as unknown until its first answer', async () => {
+    const { attachmentParserHealth } = await import('./application/attachment/index.js');
+    let answer: (healthy: boolean) => void = () => {};
+    const background = createBackgroundServices({
+      pool: emptyPool,
+      kind: 'fake',
+      ...quiet,
+      attachmentParser: {
+        parse: () => Promise.reject(new Error('the probe handed a file over')),
+        healthy: () =>
+          new Promise<boolean>((resolve) => {
+            answer = resolve;
+          }),
+      },
+      attachmentParserProbeIntervalMs: 0,
+    });
+    try {
+      await background.start();
+      expect(attachmentParserHealth()).toEqual({
+        service: 'attachment-parser',
+        status: 'unknown',
+        detail: 'not probed yet: the kernel asks its health check every 30 seconds',
+      });
+      answer(true);
+      await vi.waitFor(() => expect(attachmentParserHealth()?.status).toBe('ok'));
+    } finally {
+      background.stop();
+    }
+  });
+
+  it('with no parser: never listed, and documents, tables and PDFs are not taken', async () => {
+    const { attachmentParserConfigured, attachmentParserHealth } = await import(
+      './application/attachment/index.js'
+    );
+    const background = createBackgroundServices({ pool: emptyPool, kind: 'fake', ...quiet });
+    try {
+      await background.start();
+      expect(attachmentParserHealth()).toBeNull();
+      expect(attachmentParserConfigured()).toBe(false);
+    } finally {
+      background.stop();
+    }
+  });
+
+  it('0 probes once, at start', async () => {
+    const { attachmentParserConfigured } = await import('./application/attachment/index.js');
+    const parser = parserAnswering(true);
+    const background = createBackgroundServices({
+      pool: emptyPool,
+      kind: 'fake',
+      ...quiet,
+      attachmentParser: parser.port,
+      attachmentParserProbeIntervalMs: 0,
+    });
+    try {
+      await background.start();
+      expect(attachmentParserConfigured()).toBe(true);
+      await vi.waitFor(() => expect(parser.state.calls).toBe(1));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(parser.state.calls).toBe(1);
+    } finally {
+      background.stop();
+    }
+  });
+});
+
 // S11 AA2b: an admin agent's `platform_state_invariants` reads the scheduler tick's snapshot
 // through the store `createBackgroundServices` hands the handlers — unwired, it would answer
 // `not_run` for good and nothing else would notice.

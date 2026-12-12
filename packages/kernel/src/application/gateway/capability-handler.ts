@@ -39,6 +39,11 @@ export interface CapabilityHandlerResult {
    *  confirmed). Never a credential. Workspace and platform calls alike (S11 AA3c-1: what a
    *  platform segment's apply or rollback did beyond its params). */
   readonly auditPayload?: Record<string, unknown>;
+  /** The params this call's audit copy starts from in place of the call's own (`dispatch.ts`,
+   *  still through the same copy), when the handler found what a param named in a form the audit
+   *  must not hold: `read_attachment`'s worksheet, named by its uploader's own name, written by
+   *  its place (C-005 AT4c-2, design 7.4 item 5; `ownAuditParams`, audit-copy.ts). */
+  readonly auditedParams?: Record<string, unknown>;
 }
 
 /**
