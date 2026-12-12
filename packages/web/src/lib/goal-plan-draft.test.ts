@@ -215,7 +215,14 @@ describe('lib/goal-plan-draft', () => {
 
   it('flags on its field what the kernel would refuse, a masked text among them', () => {
     const detail = paused({
-      usage: { tokens: 0, steps: 0, revisions: 3, plannerTokens: 0, plannerRounds: 0 },
+      usage: {
+        tokens: 0,
+        tokensCounted: 0,
+        steps: 0,
+        revisions: 3,
+        plannerTokens: 0,
+        plannerRounds: 0,
+      },
       planRevision: {
         ...goalDetail().planRevision,
         plan: {
@@ -489,13 +496,20 @@ describe('lib/goal-plan-draft', () => {
 
   it('a budget limit at or under what is used already is held on its field', () => {
     const detail = paused({
-      usage: { tokens: 48200, steps: 3, revisions: 0, plannerTokens: 0, plannerRounds: 0 },
+      usage: {
+        tokens: 48200,
+        tokensCounted: 48200,
+        steps: 3,
+        revisions: 0,
+        plannerTokens: 0,
+        plannerRounds: 0,
+      },
     });
     const draft = draftFromDetail(detail);
     const limits = (budget: Partial<PlanDraft['budget']>) =>
       draftProblems({ ...draft, budget: { ...draft.budget, ...budget } }, detail, zh);
     expect(limits({ maxTokens: '1000' }).get('budget:maxTokens')).toMatch(
-      /已用 48,200，上限要比它大/,
+      /已计入预算 48,200，上限要比它大/,
     );
     expect(limits({ maxSteps: '3' }).get('budget:maxSteps')).toMatch(/已用 3，上限要比它大/);
     expect(limits({ maxWallClockMinutes: '2' }).get('budget:maxWallClockSeconds')).toMatch(
@@ -504,9 +518,37 @@ describe('lib/goal-plan-draft', () => {
     expect(limits({ maxTokens: '48201', maxSteps: '4', maxWallClockMinutes: '30' }).size).toBe(0);
   });
 
+  it('a token limit is held against what the goal counted, not the full amount (legacy 967 stage 2)', () => {
+    const detail = paused({
+      usage: {
+        tokens: 90_000,
+        tokensCounted: 12_000,
+        steps: 3,
+        revisions: 0,
+        plannerTokens: 0,
+        plannerRounds: 0,
+      },
+    });
+    const draft = draftFromDetail(detail);
+    const limits = (maxTokens: string) =>
+      draftProblems({ ...draft, budget: { ...draft.budget, maxTokens } }, detail, zh);
+    expect(limits('12000').get('budget:maxTokens')).toBe(
+      '已计入预算 12,000（缓存重读折算后；实际 90,000），上限要比它大，否则一按「继续」目标就因预算用尽停下。',
+    );
+    // Above what it counted, though under the full amount: the goal can go on.
+    expect(limits('12001').size).toBe(0);
+  });
+
   it('a goal out of budget may still have what is left of it removed, to go to its checks', () => {
     const detail = paused({
-      usage: { tokens: 100000, steps: 3, revisions: 0, plannerTokens: 0, plannerRounds: 0 },
+      usage: {
+        tokens: 100000,
+        tokensCounted: 100000,
+        steps: 3,
+        revisions: 0,
+        plannerTokens: 0,
+        plannerRounds: 0,
+      },
       steps: [
         stepRun({ status: 'succeeded' }),
         stepRun({ id: 'sr-apply', stepKey: 'apply', status: 'pending', attempts: [] }),

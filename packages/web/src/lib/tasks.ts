@@ -44,7 +44,12 @@ export interface TaskSummary {
   readonly input: unknown;
   readonly result: unknown;
   readonly tokenBudget: number | null;
+  /** What the Task's calls used, in full (legacy 967 stage 2). */
   readonly tokensUsed: number;
+  /** What the Task counted against `tokenBudget`: a cache re-read at `cacheReadPermille`
+   *  thousandths. The budget is judged on this. */
+  readonly tokensCounted: number;
+  readonly cacheReadPermille: number;
   readonly durationLimitSec: number | null;
   readonly failureReason: string | null;
   readonly createdAt: string;

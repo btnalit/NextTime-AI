@@ -244,7 +244,7 @@ exporter/collector 接入（`packages/kernel/src` 下没有 `prom-client`/`opent
 | 待审批数 | `list_pending`（human 通道，`minRole: operator`）——web 控制台侧栏徽标就是这个；或 `select count(*) from action_requests where status = 'pending_approval' and workspace_id = '<ws>';` |
 | ActionRequest 终态分布 | `select status, count(*) from action_requests where workspace_id = '<ws>' group by status;`（`get_operation_stats{gatekeeperId?, days?}` 是一个更窄的、只覆盖 execute 类 Operation 的聚合读能力，见 `docs/runbooks/web-console.md` 已知缺口第 12 条） |
 | open Conflict 数 | `select count(*) from conflicts where status = 'open' and workspace_id = '<ws>';`（也可用 `list_conflicts` capability，`status:'open'`；handler 自 S3.2 起已挂，S3.7 "无 handler"清单已过时；这里直接查表只是不依赖内核在线） |
-| 每 Task 的 token 成本 | `select id, tokens_used from tasks where workspace_id = '<ws>' order by created_at desc;`；更细的 `llm_usage` 表按 provider/model 记录每次调用的 token 与估算成本 |
+| 每 Task 的 token 成本 | `select id, tokens_used, tokens_counted, token_budget from tasks where workspace_id = '<ws>' order by created_at desc;`（`tokens_used` 是全额，`tokens_counted` 是计入预算的量，cache read 按十分之一，遗留 967 阶段 2）；更细的 `llm_usage` 表按 provider/model 记录每次调用的 token、`counted_tokens` 与估算成本 |
 | 入口 agent 重启次数 | `docker compose exec -T worker-supervisor node -e "fetch('http://localhost:8081/resident/<principalId>', {headers:{authorization:'Bearer '+require('fs').readFileSync('/run/secrets/internal_token','utf8').trim()}}).then(r=>r.json()).then(b=>console.log(b.restarts))"`（见 `docs/runbooks/host-worker-runtime.md` §9） |
 | Worker 失败率 | `select failure_reason, count(*) from tasks where workspace_id = '<ws>' and status = 'failed' group by failure_reason;`（`failure_reason` 取值见 `docs/runbooks/troubleshoot-task.md`） |
 

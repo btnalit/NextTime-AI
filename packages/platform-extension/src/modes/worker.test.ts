@@ -1142,6 +1142,41 @@ describe('registerWorkerMode', () => {
       logSpy.mockRestore();
     });
 
+    it('starts from what get_task says the kernel counted and counts a re-read at its weight (legacy 967 stage 2)', async () => {
+      kernel.setHandler('get_task', () => ({
+        ok: true,
+        result: {
+          input: 'x',
+          tokenBudget: 10_000,
+          tokensUsed: 9000,
+          tokensCounted: 4000,
+          cacheReadPermille: 100,
+        },
+      }));
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      const context = handler('context');
+      const messageEnd = handler('message_end');
+      await context({ messages: [] }, fakeCtx());
+      // 900 + 100 new and 20,000 re-read at one tenth: 3000. Counted in full it would be 21,000,
+      // past the budget already.
+      messageEnd(
+        {
+          message: {
+            role: 'assistant',
+            content: [],
+            usage: { input: 900, output: 100, cacheRead: 20_000, cacheWrite: 0 },
+          },
+        },
+        fakeCtx(),
+      );
+      // 3000 left, 3 × 3000 = 9000: the notice, at what the kernel will count.
+      expect((await context({ messages: [] }, fakeCtx())).messages).toHaveLength(2);
+      expect(
+        logSpy.mock.calls.filter(([line]) => String(line).includes('check=budget_notice')),
+      ).toEqual([['nexttime-worker check=budget_notice result=shown charged=7000 budget=10000']]);
+      logSpy.mockRestore();
+    });
+
     it('is never given for a Task without a budget, and the breakpoint is left where pi-ai put it', async () => {
       kernel.setHandler('get_task', () => ({
         ok: true,

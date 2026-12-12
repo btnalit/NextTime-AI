@@ -6,6 +6,7 @@ import {
   type LlmUsageRefusalScope,
   LlmUsageRefusalScopeSchema,
   type LlmUsageStatus,
+  countedTokens,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -173,7 +174,7 @@ export interface RecordUsageOptions {
    * supplies the real hook, bound to the same `client`/transaction this call runs in. Defaults to
    * a no-op.
    */
-  readonly onRecordInserted?: (record: LlmUsageRecord) => Promise<void> | void;
+  readonly onRecordInserted?: (record: LlmUsageRecord, counted: number) => Promise<void> | void;
 }
 
 export interface RecordUsageResult {
@@ -227,16 +228,15 @@ function readDailyTokenBudgetFromEnv(env: NodeJS.ProcessEnv = process.env): numb
 
 /**
  * Sums today's (UTC calendar day, explicit `at time zone 'utc'` — never the session's/server's
- * local `current_date`) total token usage (input + output + cache read + cache write) for one
- * workspace. Used both before and after a batch's insert to detect an 80%-budget crossing —
+ * local `current_date`) counted tokens (`counted_tokens`: a cache re-read at one tenth, legacy
+ * 967 stage 2; llm-usage 0005) for one workspace — the amount the daily token budget is judged
+ * on. Used both before and after a batch's insert to detect an 80%-budget crossing —
  * two separate sums, not "before + this batch's raw token count", because a replayed batch that
  * `on conflict do nothing` skips must not be double-counted (see `recordUsage`).
  */
 async function sumTodayTokens(client: PoolClient, workspaceId: string): Promise<number> {
   const result = await client.query<{ total: string }>(
-    `select coalesce(sum(
-       input_tokens + output_tokens + coalesce(cache_read_tokens, 0) + coalesce(cache_write_tokens, 0)
-     ), 0) as total
+    `select coalesce(sum(counted_tokens), 0) as total
      from llm_usage
      where workspace_id = $1
        and started_at >= (date_trunc('day', now() at time zone 'utc') at time zone 'utc')`,
@@ -282,12 +282,12 @@ const INSERT_USAGE_SQL = `
   insert into llm_usage (
     workspace_id, session_id, jti, turn_id, provider, model,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
-    started_at, finished_at, status, request_id, refusal_scope
+    started_at, finished_at, status, request_id, refusal_scope, counted_tokens
   )
   select $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::text, $6::text,
          $7::bigint, $8::bigint, $9::bigint, $10::bigint, $11::numeric,
          $12::timestamptz + $16::int * interval '1 microsecond', $13::timestamptz, $14::text,
-         $15::uuid, $17::text
+         $15::uuid, $17::text, $18::bigint
    where exists (select 1 from sessions s where s.workspace_id = $1::uuid and s.id = $2::uuid)
      and exists (
        select 1 from capability_handles h where h.workspace_id = $1::uuid and h.jti = $3::uuid
@@ -323,6 +323,7 @@ async function insertUsageRecord(
   client: PoolClient,
   record: LlmUsageRecord,
   turnId: string | null,
+  counted: number,
 ): Promise<RecordOutcome> {
   let offsetMicros = 0;
   for (let attempt = 0; attempt < MAX_SLOT_ATTEMPTS; attempt += 1) {
@@ -344,6 +345,7 @@ async function insertUsageRecord(
       record.requestId ?? null,
       offsetMicros,
       record.refusalScope ?? null,
+      counted,
     ]);
     if ((insert.rowCount ?? 0) > 0) return 'inserted';
 
@@ -422,14 +424,17 @@ export async function recordUsage(
   let inserted = 0;
   let rejected = 0;
   for (const record of records) {
+    // What the call counts against every token budget (legacy 967 stage 2), worked out once here
+    // and stored with it: the daily sums below and the Task's count read this stored amount.
+    const counted = countedTokens(record);
     const turnId = await resolveTurnId(record.sessionId);
-    const outcome = await insertUsageRecord(client, record, turnId ?? null);
+    const outcome = await insertUsageRecord(client, record, turnId ?? null, counted);
     if (outcome === 'rejected') rejected += 1;
     if (outcome === 'inserted') {
       inserted += 1;
       // Only for a genuinely new row — a replayed record the `on conflict` skips must never be
       // double-counted against a Task's token budget (see this option's own doc comment).
-      await onRecordInserted(record);
+      await onRecordInserted(record, counted);
     }
   }
 
@@ -488,15 +493,13 @@ export async function sumTodayCostUsdByWorkspace(
   return result.rows.map((row) => ({ workspaceId: row.workspace_id, total: Number(row.total) }));
 }
 
-/** Today's total token sum (input + output + cache read + cache write — `sumTodayTokens`'s own
- *  definition) per workspace, for the `LLM_DAILY_TOKEN_BUDGET` axis of the same route. */
+/** Today's counted token sum (`counted_tokens` — `sumTodayTokens`'s own definition) per
+ *  workspace, for the `LLM_DAILY_TOKEN_BUDGET` axis of the same route. */
 export async function sumTodayTokensByWorkspace(
   client: PoolClient,
 ): Promise<readonly WorkspaceDailyTotal[]> {
   const result = await client.query<{ workspace_id: string; total: string }>(
-    `select workspace_id, coalesce(sum(
-       input_tokens + output_tokens + coalesce(cache_read_tokens, 0) + coalesce(cache_write_tokens, 0)
-     ), 0) as total
+    `select workspace_id, coalesce(sum(counted_tokens), 0) as total
      from llm_usage
      where started_at >= (date_trunc('day', now() at time zone 'utc') at time zone 'utc')
      group by workspace_id`,

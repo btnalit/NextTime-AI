@@ -241,6 +241,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       readonly attempt?: number | null;
       readonly status?: string;
       readonly tokens?: number;
+      /** Legacy 967 stage 2: what it counted toward the budget; defaults to `tokens`. */
+      readonly counted?: number;
       readonly endedAgo?: number;
     }
 
@@ -257,8 +259,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       const rows = await raw<{ id: string }>(
         `insert into tasks (workspace_id, status, on_behalf_of, worker_definition_id,
            worker_definition_version, goal_run_id, step_run_id, plan_revision, step_attempt,
-           run_config_snapshot, tokens_used, completed_at, failed_at, cancelled_at)
-         values ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13) returning id`,
+           run_config_snapshot, tokens_used, tokens_counted, completed_at, failed_at, cancelled_at)
+         values ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14) returning id`,
         [
           workspaceId,
           status,
@@ -270,6 +272,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           attempt,
           attempt === null ? null : JSON.stringify({ definition: { version: 1 } }),
           fields.tokens ?? 0,
+          fields.counted ?? fields.tokens ?? 0,
           status === 'completed' ? endedAt : null,
           status === 'failed' ? endedAt : null,
           status === 'cancelled' ? endedAt : null,
@@ -1704,6 +1707,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         ]);
         const justEnded = await withTasks({ maxTokens: 100 }, [{ tokens: 500, endedAgo: 60 }]);
         const underBudget = await withTasks({ maxTokens: 1000 }, [{ tokens: 500 }]);
+        // Legacy 967 stage 2: used past the budget in cache re-reads, counted within it.
+        const rereads = await withTasks({ maxTokens: 100 }, [{ tokens: 500, counted: 60 }]);
 
         const result = await check((client) => checkIG6(client, ALL, grace));
         expect(flagged(result, 'usage', tokens)).toBe(true);
@@ -1712,6 +1717,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(mentioned(result, stillRunning)).toBe(false);
         expect(mentioned(result, justEnded)).toBe(false);
         expect(mentioned(result, underBudget)).toBe(false);
+        expect(mentioned(result, rereads)).toBe(false);
       });
     });
 

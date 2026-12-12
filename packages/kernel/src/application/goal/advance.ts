@@ -1358,10 +1358,11 @@ class Advance {
       return;
     }
     const usage = await readGoalRunUsage(this.client, this.ws, this.goal.id);
-    if (usage.tokens >= this.goal.budget.maxTokens) {
+    // Judged on what the run's calls counted (legacy 967 stage 2), as every token budget is.
+    if (usage.tokensCounted >= this.goal.budget.maxTokens) {
       await this.pause(
         'budget_exhausted',
-        `tokens: ${usage.tokens} of ${this.goal.budget.maxTokens}`,
+        `tokens: ${usage.tokensCounted} of ${this.goal.budget.maxTokens}`,
       );
       return;
     }

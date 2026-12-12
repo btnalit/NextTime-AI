@@ -33,6 +33,7 @@ function createFakeClient(options: { taskStatus: TaskStatus; updateRowCount: num
     token_budget: null,
     duration_limit_sec: null,
     tokens_used: 0,
+    tokens_counted: 0,
     budget_warned_at: null,
     failure_reason: null,
     retry_count: 0,

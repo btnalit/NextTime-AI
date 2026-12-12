@@ -75,6 +75,9 @@ import { FromTriggerWireSchema } from './trigger.js';
 export const GoalUsageWireSchema = z
   .object({
     tokens: z.number().int().nonnegative(),
+    /** Legacy 967 stage 2: what those Tasks counted against `budget.maxTokens` — a cache re-read
+     *  at one tenth — the amount the budget is judged on. `tokens` is what they used, in full. */
+    tokensCounted: z.number().int().nonnegative(),
     steps: z.number().int().nonnegative(),
     revisions: z.number().int().nonnegative(),
     plannerTokens: z.number().int().nonnegative(),

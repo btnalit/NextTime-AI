@@ -33130,10 +33130,15 @@
             "tokens": {
               "minimum": 0,
               "type": "integer"
+            },
+            "tokensCounted": {
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
             "tokens",
+            "tokensCounted",
             "steps",
             "revisions",
             "plannerTokens",
@@ -38802,6 +38807,11 @@
         "adminAgentSessionId": {
           "type": "string"
         },
+        "cacheReadPermille": {
+          "maximum": 1000,
+          "minimum": 0,
+          "type": "integer"
+        },
         "callerCapabilities": {
           "items": {
             "type": "string"
@@ -39216,6 +39226,9 @@
             "number",
             "null"
           ]
+        },
+        "tokensCounted": {
+          "type": "number"
         },
         "tokensUsed": {
           "type": "number"
@@ -39715,6 +39728,8 @@
         "workerDefinitionVersion",
         "tokenBudget",
         "tokensUsed",
+        "tokensCounted",
+        "cacheReadPermille",
         "durationLimitSec",
         "failureReason",
         "createdAt",
@@ -49941,10 +49956,15 @@
                   "tokens": {
                     "minimum": 0,
                     "type": "integer"
+                  },
+                  "tokensCounted": {
+                    "minimum": 0,
+                    "type": "integer"
                   }
                 },
                 "required": [
                   "tokens",
+                  "tokensCounted",
                   "steps",
                   "revisions",
                   "plannerTokens",
@@ -55933,6 +55953,11 @@
               "adminAgentSessionId": {
                 "type": "string"
               },
+              "cacheReadPermille": {
+                "maximum": 1000,
+                "minimum": 0,
+                "type": "integer"
+              },
               "callerCapabilities": {
                 "items": {
                   "type": "string"
@@ -56347,6 +56372,9 @@
                   "number",
                   "null"
                 ]
+              },
+              "tokensCounted": {
+                "type": "number"
               },
               "tokensUsed": {
                 "type": "number"
@@ -56846,6 +56874,8 @@
               "workerDefinitionVersion",
               "tokenBudget",
               "tokensUsed",
+              "tokensCounted",
+              "cacheReadPermille",
               "durationLimitSec",
               "failureReason",
               "createdAt",

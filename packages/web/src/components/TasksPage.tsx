@@ -428,7 +428,7 @@ function TasksList({
                   <>
                     <span className="meta-sep" />
                     <span className="tabular">
-                      {task.tokensUsed.toLocaleString()} / {task.tokenBudget.toLocaleString()}{' '}
+                      {task.tokensCounted.toLocaleString()} / {task.tokenBudget.toLocaleString()}{' '}
                       tokens
                     </span>
                   </>

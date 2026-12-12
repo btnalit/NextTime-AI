@@ -428,7 +428,13 @@ describe('goal planner on the goal page (S11 GO9a)', () => {
     const base = proposedDetail();
     const detail: GoalDetailWire = {
       ...base,
-      usage: { ...base.usage, tokens: 52000, plannerTokens: 31000, plannerRounds: 1 },
+      usage: {
+        ...base.usage,
+        tokens: 52000,
+        tokensCounted: 52000,
+        plannerTokens: 31000,
+        plannerRounds: 1,
+      },
       planningRounds: [
         round({ id: 'round-0', status: 'failed', revision: null, taskId: null }),
         ...base.planningRounds,

@@ -131,7 +131,11 @@ export async function getGoalRunVisibleTo(
 }
 
 export interface GoalRunUsageView {
+  /** What the run's Tasks used, in full (`tokens_used`). */
   readonly tokens: number;
+  /** What they counted against the goal's `maxTokens` (legacy 967 stage 2: a cache re-read at one
+   *  tenth): the amount the budget is judged on. */
+  readonly tokensCounted: number;
   readonly steps: number;
   readonly revisions: number;
   /** S11 GO10: the part of `tokens` the goal planner used. */
@@ -195,6 +199,7 @@ export async function summarizeGoalRuns(
     goal,
     usage: {
       tokens: usage.get(goal.id)?.tokens ?? 0,
+      tokensCounted: usage.get(goal.id)?.tokensCounted ?? 0,
       steps: usage.get(goal.id)?.steps ?? 0,
       // Revision 1 is the confirmed plan; each accepted one after it counts (`revise.ts`).
       revisions: Math.max((accepted.get(goal.id) ?? 0) - 1, 0),

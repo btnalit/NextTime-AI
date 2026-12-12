@@ -1290,7 +1290,14 @@ describe('lib/goals', () => {
     const rows = (plannerTokens: number) =>
       goalBudgetRows(
         goalRun({
-          usage: { tokens: 9000, steps: 2, revisions: 0, plannerTokens, plannerRounds: 0 },
+          usage: {
+            tokens: 9000,
+            tokensCounted: 9000,
+            steps: 2,
+            revisions: 0,
+            plannerTokens,
+            plannerRounds: 0,
+          },
         }),
         zh,
       );
@@ -1302,15 +1309,55 @@ describe('lib/goals', () => {
     expect(
       goalBudgetRows(
         goalRun({
-          usage: { tokens: 9000, steps: 2, revisions: 0, plannerTokens: 4000, plannerRounds: 2 },
+          usage: {
+            tokens: 9000,
+            tokensCounted: 9000,
+            steps: 2,
+            revisions: 0,
+            plannerTokens: 4000,
+            plannerRounds: 2,
+          },
         }),
         en,
       ).find((item) => item.key === 'tokens')?.usedText,
     ).toBe('9,000 (planner 4,000)');
   });
 
+  it('the token row is what the goal counted against its budget, the full amount named beside it when they differ (legacy 967 stage 2)', () => {
+    const row = (lang: typeof zh, plannerTokens: number) =>
+      goalBudgetRows(
+        goalRun({
+          usage: {
+            tokens: 90_000,
+            tokensCounted: 12_000,
+            steps: 2,
+            revisions: 0,
+            plannerTokens,
+            plannerRounds: 0,
+          },
+        }),
+        lang,
+      ).find((item) => item.key === 'tokens');
+    expect(row(zh, 0)).toMatchObject({
+      used: 12_000,
+      usedText: '12,000（缓存重读折算后；实际 90,000）',
+    });
+    // The planner's share is of the full amount, so it is named there.
+    expect(row(zh, 4000)?.usedText).toBe('12,000（缓存重读折算后；实际 90,000，其中规划器 4,000）');
+    expect(row(en, 4000)?.usedText).toBe(
+      '12,000 (cache re-reads discounted; 90,000 in full, planner 4,000)',
+    );
+  });
+
   it('S11 GO10 (coordinator on #870): the planner rounds are a row of their own, against the revision limit', () => {
-    const usage = { tokens: 0, steps: 0, revisions: 1, plannerTokens: 0, plannerRounds: 2 };
+    const usage = {
+      tokens: 0,
+      tokensCounted: 0,
+      steps: 0,
+      revisions: 1,
+      plannerTokens: 0,
+      plannerRounds: 2,
+    };
     expect(plannerRoundsRow(goalDetail({ planner: 'apply_minor', usage }), zh)).toMatchObject({
       key: 'plannerRounds',
       label: '规划器轮数',
@@ -1648,7 +1695,14 @@ describe('lib/goals', () => {
     const goal = goalRun({
       status: 'paused',
       pauseReason: 'budget_exhausted',
-      usage: { tokens: 100000, steps: 2, revisions: 0, plannerTokens: 0, plannerRounds: 0 },
+      usage: {
+        tokens: 100000,
+        tokensCounted: 100000,
+        steps: 2,
+        revisions: 0,
+        plannerTokens: 0,
+        plannerRounds: 0,
+      },
     });
     // Half an hour after confirmation: the two hours of wall clock are not used up.
     const budget = goalBudgetRows(goal, zh, Date.parse('2026-10-20T00:31:00.000Z'));

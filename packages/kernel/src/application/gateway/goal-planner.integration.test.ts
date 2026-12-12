@@ -2177,17 +2177,21 @@ describe.runIf(DATABASE_URL !== undefined)(
       if (!round) throw new Error('no round');
       const before = (await getGoal(goalRunId, requester)).usage;
       expect(before).toMatchObject({ plannerTokens: 0, plannerRounds: 1, revisions: 0 });
-      const spend = (taskId: string, tokens: number) =>
-        raw('update tasks set tokens_used = $3 where workspace_id = $1 and id = $2', [
-          workspaceId,
-          taskId,
-          tokens,
-        ]);
-      await spend((await plannerTask(round.id)).id, 2500);
+      // Legacy 967 stage 2: what each Task used, and the part of it counted toward the budget.
+      const spend = (taskId: string, tokens: number, counted: number) =>
+        raw(
+          'update tasks set tokens_used = $3, tokens_counted = $4 where workspace_id = $1 and id = $2',
+          [workspaceId, taskId, tokens, counted],
+        );
+      await spend((await plannerTask(round.id)).id, 2500, 400);
       // The step's own Task spends too: only the planner's count as the planner's.
-      await spend((await lastAttempt(step.id)).id, 700);
+      await spend((await lastAttempt(step.id)).id, 700, 700);
       const after = (await getGoal(goalRunId, requester)).usage;
-      expect(after).toMatchObject({ tokens: before.tokens + 3200, plannerTokens: 2500 });
+      expect(after).toMatchObject({
+        tokens: before.tokens + 3200,
+        tokensCounted: before.tokensCounted + 1100,
+        plannerTokens: 2500,
+      });
       const listed = (
         (await call(human(requester), 'list_goals', {})) as {
           items: { id: string; usage: { plannerTokens: number } }[];

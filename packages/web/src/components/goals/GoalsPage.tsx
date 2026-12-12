@@ -280,8 +280,8 @@ function GoalsList({ state, rows, total, principalNames, onRetry, onOpen, chats 
                 ) : null}
                 <span className="meta-sep" />
                 <span className="tabular">
-                  {goal.usage.tokens.toLocaleString()} / {goal.budget.maxTokens.toLocaleString()}{' '}
-                  tokens
+                  {goal.usage.tokensCounted.toLocaleString()} /{' '}
+                  {goal.budget.maxTokens.toLocaleString()} tokens
                 </span>
               </span>
             </ListRow>

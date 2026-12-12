@@ -853,7 +853,8 @@ export async function checkIG6(
         sql: `with usage as (
                 select g.workspace_id, g.id, g.updated_at, g.budget_max_tokens,
                        g.budget_max_steps, g.budget_max_revisions,
-                       coalesce(sum(t.tokens_used), 0) as tokens,
+                       -- What the run's calls counted, as the budget is judged (legacy 967 stage 2).
+                       coalesce(sum(t.tokens_counted), 0) as tokens,
                        count(t.id) filter (where t.step_attempt is not null) as steps,
                        count(t.id) filter (
                          where t.status in ('created', 'queued', 'running', 'waiting_approval')

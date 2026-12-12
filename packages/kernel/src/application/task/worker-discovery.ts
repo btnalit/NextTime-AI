@@ -122,7 +122,7 @@ interface HintTaskRow {
   readonly id: string;
   readonly worker_definition_id: string;
   readonly worker_definition_version: number;
-  readonly tokens_used: string | number;
+  readonly tokens_counted: string | number;
   readonly created_by_activity_id: string | null;
   readonly goal_run_id: string | null;
   readonly step_run_id: string | null;
@@ -152,7 +152,8 @@ export function emptyWorkerHints(): WorkerHintsWire {
 /**
  * Each of `refs`' hints, keyed {@link workerRefKey} (the shared module comment): over the version's
  * own Tasks of ordinary work (`purpose` null) that completed or failed within the last
- * {@link WORKER_HINT_WINDOW_DAYS} days, the median of `tokens_used` and the primary outcomes given
+ * {@link WORKER_HINT_WINDOW_DAYS} days, the median of `tokens_counted` (what a Task counts against
+ * its budget, legacy 967 stage 2 — the amount a caller sets a budget in) and the primary outcomes given
  * on their work, each outcome subject once (`readSubjectOutcomes`, the rule `get_skill_stats`
  * counts by). Two queries for the Tasks and their outcomes whatever the number of refs. Every table
  * read is workspace-isolated only: numbers over the whole workspace's work, no id or text.
@@ -167,7 +168,7 @@ export async function readWorkerHints(
   if (refs.length === 0) return hints;
   const since = new Date(now.getTime() - WORKER_HINT_WINDOW_DAYS * 24 * 60 * 60 * 1000);
   const tasks = await client.query<HintTaskRow>(
-    `select t.id, t.worker_definition_id, t.worker_definition_version, t.tokens_used,
+    `select t.id, t.worker_definition_id, t.worker_definition_version, t.tokens_counted,
             t.created_by_activity_id, t.goal_run_id, t.step_run_id, t.objective_outcome,
             t.outcome_given_at
        from tasks t
@@ -199,7 +200,9 @@ export async function readWorkerHints(
       windowDays: WORKER_HINT_WINDOW_DAYS,
       minSample: WORKER_HINT_MIN_SAMPLE,
       cost: {
-        medianTokens: costSufficient ? median(own.map((task) => Number(task.tokens_used))) : null,
+        medianTokens: costSufficient
+          ? median(own.map((task) => Number(task.tokens_counted)))
+          : null,
         tasks: own.length,
         sufficient: costSufficient,
       },

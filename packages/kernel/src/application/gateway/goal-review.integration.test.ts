@@ -970,7 +970,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       const spent = await startGoal(requester, planOf([REVIEW]));
       await succeed(spent, requester, (taskId) =>
         raw(
-          `update tasks set tokens_used = $2, token_budget = greatest(token_budget, $2)
+          `update tasks set tokens_used = $2, tokens_counted = $2, token_budget = greatest(token_budget, $2)
             where workspace_id = $1 and id = $3`,
           [workspaceId, BUDGET.maxTokens - 5_000, taskId],
         ),
@@ -1115,7 +1115,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         await succeed(spent, requester, async (taskId) => {
           await setConcurrency(0);
           await raw(
-            `update tasks set tokens_used = $2, token_budget = greatest(token_budget, $2)
+            `update tasks set tokens_used = $2, tokens_counted = $2, token_budget = greatest(token_budget, $2)
               where workspace_id = $1 and id = $3`,
             [workspaceId, BUDGET.maxTokens - 5_000, taskId],
           );

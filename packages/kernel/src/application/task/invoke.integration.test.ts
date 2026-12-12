@@ -404,8 +404,8 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
         const task = await client.query<{ id: string }>(
           `insert into tasks (workspace_id, status, on_behalf_of, worker_definition_id,
              worker_definition_version, goal_run_id, step_run_id, plan_revision, step_attempt,
-             run_config_snapshot, token_budget, tokens_used)
-           values ($1, 'running', $2, $3, 1, $4, $5, 2, 1, '{"definition":{"version":1}}', $6, $7)
+             run_config_snapshot, token_budget, tokens_used, tokens_counted)
+           values ($1, 'running', $2, $3, 1, $4, $5, 2, 1, '{"definition":{"version":1}}', $6, $7, $7)
            returning id`,
           [
             workspaceId,
@@ -639,8 +639,8 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
       // The child spends 70000 of its 75000 and reports its result.
       await inTx(stepOwnerId, (client) =>
         recordWorkerRunUsage(client, workspaceId, childRun?.sessionId as string, {
-          inputTokens: 50_000,
-          outputTokens: 20_000,
+          usedTokens: 70_000,
+          countedTokens: 70_000,
         }),
       );
       await inTx(stepOwnerId, (client) =>
@@ -651,14 +651,14 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
       // The attempt goes on within the budget it kept …
       await inTx(stepOwnerId, (client) =>
         recordWorkerRunUsage(client, workspaceId, sessionId, {
-          inputTokens: 74_999,
-          outputTokens: 0,
+          usedTokens: 74_999,
+          countedTokens: 74_999,
         }),
       );
       expect((await goalTasks()).get(seeded.attemptTaskId)).toMatchObject({ status: 'running' });
       // … and the call that reaches it ends the attempt: its budget is 75000 now, not 150000.
       await inTx(stepOwnerId, (client) =>
-        recordWorkerRunUsage(client, workspaceId, sessionId, { inputTokens: 1, outputTokens: 0 }),
+        recordWorkerRunUsage(client, workspaceId, sessionId, { usedTokens: 1, countedTokens: 1 }),
       );
     } finally {
       resetTaskRuntimeForTests();
@@ -2524,7 +2524,7 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
     // can push it to/over 100%.
     await inTx(ownerId, (client) =>
       client.query(
-        'update tasks set token_budget = 100, tokens_used = 0 where workspace_id = $1 and id = $2',
+        'update tasks set token_budget = 100, tokens_used = 0, tokens_counted = 0 where workspace_id = $1 and id = $2',
         [workspaceId, spawnResult.taskId],
       ),
     );
@@ -2540,8 +2540,8 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
       // (the guard fails the test otherwise); the run comes back to be stopped after the commit.
       const terminated = await inTx(ownerId, async (client) => {
         const ids = await recordWorkerRunUsage(client, workspaceId, childSessionId, {
-          inputTokens: 60,
-          outputTokens: 60,
+          usedTokens: 120,
+          countedTokens: 120,
         });
         expect(supervisorClient.terminated).toEqual([]);
         return ids;
@@ -2610,8 +2610,8 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
     try {
       await inTx(ownerId, (client) =>
         recordWorkerRunUsage(client, workspaceId, childSessionId, {
-          inputTokens: 30,
-          outputTokens: 12,
+          usedTokens: 42,
+          countedTokens: 42,
         }),
       );
     } finally {
@@ -2670,7 +2670,7 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
     );
     await inTx(ownerId, (client) =>
       client.query(
-        'update tasks set token_budget = 100, tokens_used = 0 where workspace_id = $1 and id = $2',
+        'update tasks set token_budget = 100, tokens_used = 0, tokens_counted = 0 where workspace_id = $1 and id = $2',
         [workspaceId, spawnResult.taskId],
       ),
     );
@@ -2681,8 +2681,8 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
 
     await inTx(ownerId, (client) =>
       recordWorkerRunUsage(client, workspaceId, childSessionId, {
-        inputTokens: 40,
-        outputTokens: 40,
+        usedTokens: 80,
+        countedTokens: 80,
       }),
     );
 

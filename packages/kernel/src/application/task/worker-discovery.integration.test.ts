@@ -154,6 +154,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       readonly definitionId: string;
       readonly status: 'completed' | 'failed' | 'running';
       readonly tokens: number;
+      /** What the Task counted against its budget (legacy 967 stage 2); `tokens` when not given. */
+      readonly counted?: number;
       readonly endedDaysAgo?: number;
       readonly purpose?: 'evaluation';
       readonly turnOutcome?: 'achieved' | 'not_achieved';
@@ -176,8 +178,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         `insert into tasks (workspace_id, id, status, on_behalf_of, worker_definition_id,
            worker_definition_version, tokens_used, completed_at, failed_at, created_by_activity_id,
            objective_outcome, outcome_given_by, outcome_given_at, outcome_revision, purpose,
-           observe_scope)
-         values ($1, $2, $3, $4, $5, 1, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::uuid[])`,
+           observe_scope, tokens_counted)
+         values ($1, $2, $3, $4, $5, 1, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::uuid[], $16)`,
         [
           workspaceId,
           id,
@@ -194,6 +196,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           fixture.agentOutcome ? 1 : null,
           fixture.purpose ?? null,
           fixture.purpose ? [] : null,
+          fixture.counted ?? fixture.tokens,
         ],
       );
     }
@@ -397,6 +400,27 @@ describe.runIf(DATABASE_URL !== undefined)(
             total: WORKER_HINT_MIN_SAMPLE - 1,
             sufficient: false,
           },
+        });
+      });
+
+      it('the median is of what the Tasks counted against their budgets, not the full amount (legacy 967 stage 2)', async () => {
+        const worker = await publishedWorker(uniqueNeed('reread'));
+        // Each Task re-read a large cached prefix: its full amount is ten times what it counted.
+        for (const counted of [10, 20, 30, 40, 50]) {
+          await task({
+            definitionId: worker,
+            status: 'completed',
+            tokens: counted * 10,
+            counted,
+          });
+        }
+        const hints = await inTx((client) =>
+          readWorkerHints(client, workspaceId, [{ definitionId: worker, version: 1 }]),
+        );
+        expect(hints.get(`${worker}@1`)?.cost).toEqual({
+          medianTokens: 30,
+          tasks: 5,
+          sufficient: true,
         });
       });
 

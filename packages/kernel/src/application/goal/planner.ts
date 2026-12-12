@@ -1082,7 +1082,7 @@ async function plannerInput(
           }),
       outputs,
       budget: {
-        tokensLeft: Math.max(0, goal.budget.maxTokens - usage.tokens),
+        tokensLeft: Math.max(0, goal.budget.maxTokens - usage.tokensCounted),
         stepAttemptsLeft: Math.max(0, goal.budget.maxSteps - usage.steps),
         revisionsLeft: Math.max(
           0,

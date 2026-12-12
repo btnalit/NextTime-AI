@@ -23,6 +23,8 @@ function task(overrides: Partial<TaskSummary> = {}): TaskSummary {
     result: null,
     tokenBudget: null,
     tokensUsed: 0,
+    tokensCounted: 0,
+    cacheReadPermille: 100,
     durationLimitSec: null,
     failureReason: null,
     createdAt: '2026-09-03T00:00:00.000Z',
