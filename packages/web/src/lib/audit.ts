@@ -267,6 +267,7 @@ export const AUDIT_LIFECYCLE_ACTIONS = [
   'goal_planning_round.settle',
   'plan_revision.propose',
   'task.budget_handed_down',
+  'task.budget_handed_back',
   'action_request.release',
   'action_request.reconcile',
   'action_request.reexecute',

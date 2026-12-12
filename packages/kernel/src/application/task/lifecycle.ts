@@ -23,6 +23,7 @@ import {
 import { resolveActiveRuntimeImage } from '../platform/runtime.js';
 import { getWorkerDefinition } from '../worker/index.js';
 import { RetryAuthorityLostError, principalDisabled, retryScopeNow } from './acting-authority.js';
+import { returnChildBudgetToCaller } from './child-budget.js';
 import { readDefinitionContent, resolveSkillsInline } from './definition-content.js';
 import type { TaskRuntimeDeps } from './runtime.js';
 import { failedStartReason, spawnWorkerRun } from './spawn.js';
@@ -321,6 +322,8 @@ export async function failTaskRow(
     resultingStatus: 'failed',
     extraAuditPayload: { failureReason: reason },
   });
+  // Legacy 971 / 365: what its caller lent it and it did not spend goes back.
+  await returnChildBudgetToCaller(client, workspaceId, { childTaskId: taskId, actorPrincipalId });
 }
 
 /**
@@ -486,6 +489,8 @@ export async function completeTaskWithResult(
     taskId,
     resultingStatus: 'completed',
   });
+  // Legacy 971 / 365: what its caller lent it and it did not spend goes back.
+  await returnChildBudgetToCaller(client, workspaceId, { childTaskId: taskId, actorPrincipalId });
 
   await terminateWorkerRunRow(client, workspaceId, actorPrincipalId, workerRunId, 'completed');
 

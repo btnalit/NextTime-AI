@@ -221,7 +221,11 @@ export type QuotaViolationCode =
   | 'daily_cost_exceeded'
   /** S11 GO3a: a nested child Task of a goal step, when the goal's live Tasks hold all of what is
    *  left of its token budget (`readGoalRunTokenHeadroom`). */
-  | 'goal_budget_exhausted';
+  | 'goal_budget_exhausted'
+  /** Legacy 971: a Worker's child Task outside a goal, when its caller's Task has less than two
+   *  tokens left unspent — half of it, the most a caller lends, rounds to none
+   *  (`child-budget.ts`). */
+  | 'task_budget_exhausted';
 
 export class QuotaExceededError extends Error {
   readonly code: QuotaViolationCode;

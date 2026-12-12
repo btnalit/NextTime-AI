@@ -31,6 +31,7 @@ import {
   readGatekeeperPlatformPolicy,
 } from '../gates/index.js';
 import { getProcedure, getWorkerDefinition } from '../worker/index.js';
+import { returnChildBudgetToCaller } from './child-budget.js';
 import {
   type ParentAuthority,
   computeChildHandleScope,
@@ -422,6 +423,8 @@ export async function cancelTaskRow(
     taskId,
     resultingStatus: 'cancelled',
   });
+  // Legacy 971 / 365: what its caller lent it and it did not spend goes back.
+  await returnChildBudgetToCaller(client, workspaceId, { childTaskId: taskId, actorPrincipalId });
   return mapped;
 }
 

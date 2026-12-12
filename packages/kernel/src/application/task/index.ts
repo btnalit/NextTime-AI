@@ -31,6 +31,12 @@ export {
 
 export {
   type ChildTokenBudget,
+  allotChildTokenBudget,
+  returnChildBudgetToCaller,
+  takeChildBudgetFromCaller,
+} from './child-budget.js';
+
+export {
   type GoalRunUsage,
   type GoalStepAttempt,
   type LiveGoalTask,
@@ -38,7 +44,6 @@ export {
   type StepAttemptTask,
   type TaskGoalStep,
   RunConfigSnapshotSchema,
-  allotChildTokenBudget,
   listGoalRunLiveTaskSteps,
   listGoalRunLiveTasks,
   listGoalRunStepAttempts,
@@ -50,7 +55,6 @@ export {
   readGoalRunsUsage,
   readStepAttemptTask,
   readTaskGoalStep,
-  takeChildBudgetFromCaller,
 } from './goal-step.js';
 
 export { lockTaskQuotas } from './quota-check.js';
