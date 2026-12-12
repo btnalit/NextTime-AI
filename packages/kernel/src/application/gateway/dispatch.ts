@@ -115,7 +115,8 @@ import type { ResolvedCaller } from './resolve-caller.js';
  * request's own transaction open" constraint) is expected to need the identical shape. An error
  * thrown by `afterCommit` propagates and is mapped exactly like any other handler error — the
  * phase-1 work has already committed by then regardless (it is not, and cannot be, rolled back by
- * a phase-2 failure).
+ * a phase-2 failure). Legacy 1089: so the audit says how such a call ended, a second row in a
+ * transaction of its own (`auditAfterCommitFailure`) — the call's own row stays as it was.
  */
 
 export class CapabilityNotFoundError extends Error {
@@ -1085,6 +1086,69 @@ async function auditAdminAgentRefusal(
   }
 }
 
+/** What the caller of a capability is told when its call fails: the code and status the wire
+ *  carries (`mapCapabilityError`, interfaces/http — a layer this one cannot import). */
+export type AfterCommitErrorOf = (
+  err: unknown,
+  capability: string,
+) => { readonly code: string; readonly status: number };
+
+let afterCommitErrorOf: AfterCommitErrorOf | undefined;
+
+/** Legacy 1089: set once by the composition root (index.ts); `undefined` clears it (tests). Unset,
+ *  a call that fails after it committed is still recorded, as `internal_error`. */
+export function setAfterCommitErrorOf(errorOf: AfterCommitErrorOf | undefined): void {
+  afterCommitErrorOf = errorOf;
+}
+
+const UNMAPPED_AFTER_COMMIT = { code: 'internal_error', status: 500 } as const;
+
+/** What the second row adds to the call's own fields (`auditAfterCommitFailure`). */
+interface AfterCommitOutcome {
+  readonly afterCommit: true;
+  readonly outcome: 'failed';
+  readonly failure: { readonly code: string; readonly status: number };
+}
+
+/**
+ * Legacy 1089: a call whose continuation after its commit (`afterCommit`) refused or failed has
+ * stood — its own row says what it was asked and is kept — but that row cannot say how it ended:
+ * `refresh_operation_governance` refusing `manifest_changed` read the same as one with nothing to
+ * refresh. So a second row, in a transaction of its own like the refusals' above, written by
+ * `write`: the same action, resource and audit copy of the params as the call's own row, and
+ * {@link AfterCommitOutcome}: `outcome: 'failed'` with `failure: {code, status}`, what the caller
+ * was told — a 409 as much as a 500. Never `refused`: a refused row is a call that took no effect
+ * (the console says so, `auditRefusal`; operation stats leave it out), and this call's commit
+ * stands. `afterCommit: true` tells the row from the call's own, and a reader that counts calls
+ * leaves it out (`platform_state_audit`). By code and status only: never the error's message or
+ * details, which can quote what the call read (a gate's answer, a database's).
+ *
+ * An admin agent's refusal is left to `auditAdminAgentRefusal`, which writes this row's kind
+ * already. A handler's own row for its failure (`create_connection`'s `connection.not_created`,
+ * #1769) is the domain's record of it, beside this one — the "two rows, not duplicates" split
+ * `refresh_operation_governance` documents. Failing to write it is logged by the error's name only
+ * and never replaces the error the caller gets.
+ */
+async function auditAfterCommitFailure(
+  name: string,
+  err: unknown,
+  write: (outcome: AfterCommitOutcome) => Promise<unknown>,
+): Promise<void> {
+  if (err instanceof AdminAgentCallRefusedError || err instanceof AdminAgentOnlyError) return;
+  try {
+    const { code, status } = afterCommitErrorOf?.(err, name) ?? UNMAPPED_AFTER_COMMIT;
+    await write({ afterCommit: true, outcome: 'failed', failure: { code, status } });
+  } catch (auditErr) {
+    const why = auditErr instanceof Error ? auditErr.name : typeof auditErr;
+    console.error(
+      `[kernel] audit of a call that failed after it committed failed (capability=${name}): ${why}`.replace(
+        /\n|\r/g,
+        '',
+      ),
+    );
+  }
+}
+
 /**
  * Dispatches one capability call. Throws `CapabilityNotFoundError` (404), `ForbiddenError` (403,
  * authorize.ts), `InvalidCapabilityParamsError` (400), `UnstorableTextError` (400, legacy 320),
@@ -1226,7 +1290,35 @@ async function dispatchInActingContext(
       },
     );
     const platformFinal = platformResult.afterCommit
-      ? await platformResult.afterCommit(deps.pool)
+      ? await platformResult.afterCommit(deps.pool).catch(async (err: unknown) => {
+          // Legacy 1089: as on the workspace path below, in the platform shape of the call's row.
+          await auditAfterCommitFailure(name, err, (outcome) => {
+            const resourceRef = auditResourceRef(platformResult.resourceId);
+            return withPlatform(deps.pool, { userId: platformUser.id }, (client) =>
+              writeAudit(client, {
+                workspaceId: null,
+                actorPrincipalId: null,
+                actorUserId: platformUser.id,
+                action: name,
+                resourceType: platformResult.resourceType,
+                resourceId: resourceRef.resourceId,
+                payload: {
+                  channel: 'platform',
+                  actorLogin: platformUser.login,
+                  ...auditParams(
+                    capability,
+                    platformResult.auditedParams ?? (parsed.data as Record<string, unknown>),
+                  ),
+                  ...(resourceRef.resourceRef !== undefined
+                    ? { resourceRef: resourceRef.resourceRef }
+                    : {}),
+                  ...outcome,
+                },
+              }),
+            );
+          });
+          throw err;
+        })
       : platformResult.result;
     validateResultAgainstSchema(capability, name, platformFinal);
     return platformFinal;
@@ -1474,6 +1566,31 @@ async function dispatchInActingContext(
           capability,
           params: parsed.data as Record<string, unknown>,
           err: refused,
+        });
+        await auditAfterCommitFailure(name, refused, (outcome) => {
+          const resourceRef = auditResourceRef(handlerResult.resourceId);
+          return withWorkspace(deps.pool, { workspaceId, principalId }, (client) =>
+            writeAudit(client, {
+              workspaceId,
+              actorPrincipalId: principalId,
+              action: evaluation ? evaluationAuditAction(name) : name,
+              resourceType: handlerResult.resourceType,
+              resourceId: resourceRef.resourceId,
+              payload: {
+                channel: caller.channel,
+                onBehalfOf,
+                ...actingSessionFields(actingSession),
+                ...auditParams(
+                  capability,
+                  handlerResult.auditedParams ?? (parsed.data as Record<string, unknown>),
+                ),
+                ...(resourceRef.resourceRef !== undefined
+                  ? { resourceRef: resourceRef.resourceRef }
+                  : {}),
+                ...outcome,
+              },
+            }),
+          );
         });
         throw await sealedError(deps, sealed, refused, sealOptions);
       })

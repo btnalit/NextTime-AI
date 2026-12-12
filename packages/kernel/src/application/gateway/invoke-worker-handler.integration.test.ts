@@ -678,9 +678,13 @@ describe.runIf(DATABASE_URL !== undefined)(
             'select id, status, failure_reason from tasks where workspace_id = $1 and on_behalf_of = $2',
             [workspaceId, principalId],
           );
-          const { rows: audits } = await client.query<{ resource_id: string }>(
-            `select resource_id from audit_records
-             where workspace_id = $1 and action = 'invoke_worker' and actor_principal_id = $2`,
+          const { rows: audits } = await client.query<{
+            resource_id: string;
+            outcome: string | null;
+          }>(
+            `select resource_id, payload->>'outcome' as outcome from audit_records
+             where workspace_id = $1 and action = 'invoke_worker' and actor_principal_id = $2
+             order by created_at, (payload ? 'afterCommit')`,
             [workspaceId, principalId],
           );
           return { tasks, audits };
@@ -688,7 +692,11 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(rows.tasks).toEqual([
           { id: expect.any(String), status: 'failed', failure_reason: 'spawn_failed' },
         ]);
-        expect(rows.audits.map((row) => row.resource_id)).toEqual([rows.tasks[0]?.id]);
+        // The call's row, and (legacy 1089) a second one saying it failed after its commit.
+        expect(rows.audits).toEqual([
+          { resource_id: rows.tasks[0]?.id, outcome: null },
+          { resource_id: rows.tasks[0]?.id, outcome: 'failed' },
+        ]);
       });
 
       // Legacy 1087 (#1764 review `tx1074-invoke-prepare-orphan`): the queued Task is written in

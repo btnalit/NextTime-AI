@@ -18,7 +18,9 @@
 - **(a) 收集后做。** 事务里只记下要做的外部动作，提交后再做。外部动作失败不回滚已提交的状态，靠已有的回收器、对账或吊销兜底，
   并在代码里写明靠哪一个。先例：`terminateTaskWith` 自己的事务提交后再停容器，`cancel_task` 在 dispatch 事务里取消、
   `afterCommit` 里停（第 12 处）、`advanceGoalRun` 收集 `attempts` 后再起、dispatch 的 `afterCommit`、`action-executor`
-  先在事务里读，再在事务外 `apply`。
+  先在事务里读，再在事务外 `apply`。dispatch 的 `afterCommit` 失败时，调用的那行审计照留，另记一行 `afterCommit: true`、
+  `outcome: 'failed'`，只记调用方收到的码和状态；409 也记 `failed` 不记 `refused`（`refused` 表示调用没生效），
+  数调用次数的读取不算这一行（遗留 1089）。
 - **(b) 先问后锁。** 必须先问外部才知道写什么时：先问（不开事务，或只开只读短事务读输入），再开事务、加锁，
   复核回答所依据的输入没变（状态、版本、来源集合），再写。复核不过就不写：返回「已变化，再来一次」或排到下一拍，不在锁里重问。
 

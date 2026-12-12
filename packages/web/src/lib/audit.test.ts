@@ -7,6 +7,7 @@ import {
   AUDIT_RESOURCE_TYPES,
   auditActionSuggestions,
   auditEntryFromHash,
+  auditFailedAfterCommit,
   auditFilterFromEntry,
   auditHref,
   auditRefusal,
@@ -32,6 +33,41 @@ describe('isReadAuditAction (D-08)', () => {
     expect(isReadAuditAction('assert_fact')).toBe(false);
     // Not a capability (a lifecycle transition): never treated as a read.
     expect(isReadAuditAction('action_request.approve')).toBe(false);
+  });
+});
+
+describe('auditFailedAfterCommit (legacy 1089)', () => {
+  it('reads the second row of a call that failed after its commit, by what its caller was told', () => {
+    expect(
+      auditFailedAfterCommit({
+        afterCommit: true,
+        outcome: 'failed',
+        failure: { code: 'manifest_changed', status: 409 },
+      }),
+    ).toEqual({ code: 'manifest_changed', status: 409 });
+  });
+
+  it('is null for the call’s own row, a refused row and a failed row of another kind', () => {
+    expect(auditFailedAfterCommit({ channel: 'human' })).toBeNull();
+    expect(
+      auditFailedAfterCommit({ outcome: 'refused', refusal: { code: 'forbidden', status: 403 } }),
+    ).toBeNull();
+    expect(auditFailedAfterCommit({ outcome: 'failed', failureReason: 'spawn_failed' })).toBeNull();
+    expect(auditFailedAfterCommit(null)).toBeNull();
+  });
+
+  it('a row without a readable failure still says it failed after its commit', () => {
+    expect(auditFailedAfterCommit({ afterCommit: true, outcome: 'failed' })).toEqual({
+      code: null,
+      status: null,
+    });
+    expect(
+      auditFailedAfterCommit({
+        afterCommit: true,
+        outcome: 'failed',
+        failure: { code: '', status: 'x' },
+      }),
+    ).toEqual({ code: null, status: null });
   });
 });
 

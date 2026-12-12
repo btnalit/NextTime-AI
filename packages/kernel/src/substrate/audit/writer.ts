@@ -380,7 +380,10 @@ function resolveSinceDays(days: number): number {
  *  `payload.outcome = 'refused'` so the audit log keeps it, and that row is not a call here: it
  *  adds nothing to `calls` nor moves `lastCalledAt`. The audit log (`queryAudit`) still shows
  *  every refusal. `get_operation_stats` counts its execute side differently, on purpose — see
- *  `governance/approval/reads.ts`'s `OperationStatsRow`. */
+ *  `governance/approval/reads.ts`'s `OperationStatsRow`.
+ *
+ *  Legacy 1089: nor is the second row of a call that failed after its commit (`afterCommit: true`,
+ *  `dispatch.ts`'s `auditAfterCommitFailure`) — its own row counted it already. */
 export async function queryAuditActionOperationStats(
   client: PoolClient,
   workspaceId: string,
@@ -401,6 +404,7 @@ export async function queryAuditActionOperationStats(
        and payload->'params'->>'gatekeeperId' is not null
        and payload->'params'->>'operation' is not null
        and payload->>'outcome' is distinct from 'refused'
+       and not payload ? 'afterCommit'
        and ($4::uuid is null or payload->'params'->>'gatekeeperId' = $4::text)
      group by action, gatekeeper_id, operation_name
      order by action, gatekeeper_id, operation_name`,

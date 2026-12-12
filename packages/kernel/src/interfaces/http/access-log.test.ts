@@ -91,6 +91,8 @@ const CONSTRAINT_FAILURE = {
   detail: `Failing row contains (00000000-0000-4000-8000-000000000001, sheet ${SECRET}, 1).`,
   where: `SQL statement "INSERT INTO attachment_units VALUES ('${SECRET}')" PL/pgSQL function f() line 3`,
   internalQuery: `INSERT INTO attachment_units VALUES ('${SECRET}')`,
+  // A function's own `RAISE … USING HINT = …` can put any value in it (#1779 kernel review).
+  hint: `the sheet named ${SECRET} is too long`,
   schema: 'core',
   table: 'attachment_units',
   constraint: 'attachment_units_name_check',
@@ -104,7 +106,7 @@ const CONSTRAINT_FAILURE = {
  *  `internalQuery` quote the row or the statement with its values — the kernel's stdout log is
  *  readable from inside the platform (`container.logs_tail`). */
 describe('loggedError', () => {
-  it("keeps pino's own shape and the database's names for where it failed, and drops detail, where and internalQuery", () => {
+  it("keeps pino's own shape and the database's names for where it failed, and drops detail, where, internalQuery and hint", () => {
     const logged = loggedError(databaseError(CONSTRAINT_FAILURE)) as Record<string, unknown>;
     expect(logged).toMatchObject({
       type: 'DatabaseError',
@@ -121,6 +123,7 @@ describe('loggedError', () => {
     expect(logged).not.toHaveProperty('detail');
     expect(logged).not.toHaveProperty('where');
     expect(logged).not.toHaveProperty('internalQuery');
+    expect(logged).not.toHaveProperty('hint');
     expect(JSON.stringify(logged)).not.toContain(SECRET);
   });
 
