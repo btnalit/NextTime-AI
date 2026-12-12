@@ -10,18 +10,18 @@
 # added, AT4e's rehearsal). release.md tells the operator to remove them before rolling back
 # (§3.257: `docker compose rm -sf attachment-parser`); the rehearsal does the same.
 #
-# Both lists span every profile, so a service <ref> keeps behind a profile is never listed (the
-# compose CLI this was written against lists every profile once interpolation is off; `--profile
-# '*'` says so for one that does not), and neither is read with interpolation, so neither needs
-# the other version's variables. Prints
-# nothing when there is no such service; returns 1, printing nothing, when either list cannot be
-# read (no <ref>, no compose file, no docker compose CLI).
+# Both lists span every profile (`--profile '*'`), so a service <ref> keeps behind a profile is
+# never listed. Both are read with the variables of the current directory's .env, the stack's own,
+# as compose reads them on every command there: compose 2.38 (the CI runner's) cannot read a volume
+# like `${NEXTTIME_DATA:?}/config:/data/config:ro` without interpolating it, so `--no-interpolate`
+# listed nothing in the first rehearsal. Prints nothing when there is no such service; returns 1,
+# printing nothing, when either list cannot be read (no <ref>, no compose file, a variable <ref>
+# asks for that the .env does not set, no docker compose CLI).
 rollback_orphans() {
   _ro_old=$(git show "$1:docker-compose.yml" 2>/dev/null |
-    docker compose -f - --profile '*' config --services --no-interpolate 2>/dev/null) || return 1
+    docker compose -f - --profile '*' config --services 2>/dev/null) || return 1
   [ -n "$_ro_old" ] || return 1
-  _ro_new=$(docker compose --profile '*' config --services --no-interpolate </dev/null 2>/dev/null) ||
-    return 1
+  _ro_new=$(docker compose --profile '*' config --services </dev/null 2>/dev/null) || return 1
   [ -n "$_ro_new" ] || return 1
   printf '%s\n' "$_ro_new" | grep -vxF "$_ro_old" | sort | tr '\n' ' ' | sed 's/ $//'
 }

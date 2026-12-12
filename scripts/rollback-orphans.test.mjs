@@ -1,9 +1,10 @@
 // Tests for scripts/lib/rollback-orphans.sh (legacy 1098): which services the checked-out compose
 // project defines that an older release's docker-compose.yml does not — the containers a rollback to
 // that release leaves as orphans. Each case is a scratch git repository with two commits of a
-// docker-compose.yml; the listing runs the real `docker compose config` (no daemon needed), since
-// what it reads across profiles and without the other version's variables is the point. Without a
-// docker CLI the cases are skipped outside CI and fail in CI.
+// docker-compose.yml and, untracked beside them, the `.env` a deployed stack has; the listing runs
+// the real `docker compose config` (no daemon needed), since what it reads across profiles and with
+// the stack's own variables is the point. Without a docker CLI the cases are skipped outside CI and
+// fail in CI.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,13 +20,16 @@ after(() => rmSync(root, { recursive: true, force: true }));
 const hasCompose = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' }).status === 0;
 const skip = !hasCompose && !process.env.CI ? 'no docker compose CLI on this machine' : false;
 
-// Neither file sets a variable: both carry a required one, so a listing that interpolates fails.
+// Both carry required variables, which only the checkout's .env sets (`ENV` below). The kernel's
+// volume is the shape of the real file's: compose 2.38 (the CI runner's) cannot read it without
+// interpolating, which is how the first rehearsal of legacy 1098 listed nothing.
 const OLD = `services:
   postgres:
     image: postgres:16
     ports: ["\${KERNEL_BIND_ADDR:?set it}:5432:5432"]
   kernel:
     image: kernel
+    volumes: ["\${NEXTTIME_DATA:?set it}/config:/data/config:ro"]
   backup:
     image: backup
     profiles: ["ops"]
@@ -41,6 +45,7 @@ const NEW = `services:
     ports: ["\${KERNEL_BIND_ADDR:?set it}:5432:5432"]
   kernel:
     image: kernel
+    volumes: ["\${NEXTTIME_DATA:?set it}/config:/data/config:ro"]
   backup:
     image: backup
   fake-llm:
@@ -55,9 +60,13 @@ const NEW = `services:
     profiles: ["accept-s2"]
 `;
 
+/** The deployed stack's variables: synthetic, documentation addresses only. */
+const ENV = 'KERNEL_BIND_ADDR=192.0.2.1\nNEXTTIME_DATA=/nonexistent/data\nPARSER_TIMEOUT=30\n';
+
 let n = 0;
-/** A repository whose tag `old` holds `oldCompose` and whose checkout holds `newCompose`. */
-function repo(oldCompose, newCompose) {
+/** A repository whose tag `old` holds `oldCompose`, whose checkout holds `newCompose`, and whose
+ *  untracked `.env` holds `env`. */
+function repo(oldCompose, newCompose, env = ENV) {
   const dir = path.join(root, `r${n++}`);
   const git = (...args) => {
     const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
@@ -72,6 +81,7 @@ function repo(oldCompose, newCompose) {
   git('tag', 'old');
   writeFileSync(path.join(dir, 'docker-compose.yml'), newCompose);
   git('commit', '-qam', 'new');
+  writeFileSync(path.join(dir, '.env'), env);
   return dir;
 }
 
@@ -79,8 +89,13 @@ function orphans(dir, ref = 'old') {
   const r = spawnSync('sh', ['-c', '. "$1" && rollback_orphans "$2"', 'sh', LIB, ref], {
     cwd: dir,
     encoding: 'utf8',
-    // No variable the files ask for is set; COMPOSE_* from the caller's environment stays out.
-    env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    // Only the .env sets what the files ask for; COMPOSE_* from the caller's environment stays out.
+    // DOCKER_CONFIG passes through so a run can pick the compose plugin (the CI runner's version).
+    env: {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      ...(process.env.DOCKER_CONFIG ? { DOCKER_CONFIG: process.env.DOCKER_CONFIG } : {}),
+    },
   });
   return { status: r.status, out: r.stdout, err: r.stderr };
 }
@@ -118,6 +133,16 @@ test('nothing printed when the checkout adds no service', { skip }, () => {
 test('returns 1 when the older release defines no service at all', { skip }, () => {
   // An empty list would otherwise make every service of the checkout an orphan.
   const r = orphans(repo('services: {}\n', NEW));
+  assert.equal(r.status, 1);
+  assert.equal(r.out, '');
+});
+
+test('returns 1 when the older release asks for a variable the stack does not set', { skip }, () => {
+  // Read with the stack's own variables, a file that needs one it lacks cannot be listed; nothing
+  // is removed rather than every service of the checkout.
+  const r = orphans(
+    repo(OLD.replace('image: kernel', 'image: kernel:\${KERNEL_TAG:?set it}'), NEW),
+  );
   assert.equal(r.status, 1);
   assert.equal(r.out, '');
 });
