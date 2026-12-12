@@ -3,11 +3,11 @@ import { type ChangeEvent, useId, useRef } from 'react';
 import {
   type AttachmentTransport,
   acceptedExtensions,
-  attachmentErrorText,
+  attachmentContentsText,
+  attachmentRefusalText,
   attachmentStatusText,
   attachmentStatusTone,
   formatFileSize,
-  refusalLocationText,
   unavailableReasonText,
   uploadsUnavailableReason,
 } from '../../lib/attachments.js';
@@ -184,7 +184,10 @@ function DraftFileChip({
       <span className="composer-file-name" title={view.filename}>
         {view.filename}
       </span>
-      <span className="composer-file-size">{formatFileSize(view.sizeBytes)}</span>
+      <span className="composer-file-size">
+        {formatFileSize(view.sizeBytes)}
+        {view.contents !== null ? ` · ${view.contents}` : ''}
+      </span>
       <span className={`chip chip-s chip-${view.tone}`} data-testid="composer-file-status">
         {view.statusText}
       </span>
@@ -209,6 +212,8 @@ function DraftFileChip({
 interface DraftFileView {
   readonly filename: string;
   readonly sizeBytes: number;
+  /** What a read document, table or PDF holds (AT4d), beside its size. */
+  readonly contents: string | null;
   readonly status: string;
   readonly statusText: string;
   readonly tone: 'neutral' | 'ok' | 'warn' | 'danger';
@@ -221,6 +226,7 @@ function draftFileView(file: DraftFile, t: Translate): DraftFileView {
       return {
         filename: file.filename,
         sizeBytes: file.sizeBytes,
+        contents: null,
         status: 'uploading',
         statusText: t('上传中', 'Uploading'),
         tone: 'neutral',
@@ -230,6 +236,7 @@ function draftFileView(file: DraftFile, t: Translate): DraftFileView {
       return {
         filename: file.filename,
         sizeBytes: file.sizeBytes,
+        contents: null,
         status: 'not_uploaded',
         statusText: t('没传上', 'Not uploaded'),
         tone: 'danger',
@@ -239,6 +246,7 @@ function draftFileView(file: DraftFile, t: Translate): DraftFileView {
       return {
         filename: file.attachment.filename,
         sizeBytes: file.attachment.sizeBytes,
+        contents: attachmentContentsText(file.attachment, t),
         status: file.attachment.status,
         statusText: attachmentStatusText(file.attachment, t),
         tone: attachmentStatusTone(file.attachment),
@@ -247,10 +255,8 @@ function draftFileView(file: DraftFile, t: Translate): DraftFileView {
   }
 }
 
-/** Why a checked file was refused, with where in it when the check says. */
+/** Why a checked file was refused or could not be read (the reason, when the platform kept one),
+ *  with where in it when the check says. */
 export function refusedWhy(attachment: AttachmentWire, t: Translate): string | null {
-  if (attachment.error === null) return null;
-  const text = attachmentErrorText(attachment.error.code, undefined, t);
-  const where = refusalLocationText(attachment.error, t);
-  return where === null ? text : t(`${text}（${where}）`, `${text} (${where})`);
+  return attachment.error === null ? null : attachmentRefusalText(attachment.error, t);
 }

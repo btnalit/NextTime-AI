@@ -896,6 +896,47 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     expect(screen.getByTestId('platform-checklist')).toBeTruthy();
   });
 
+  it('C-005 AT4d: the parser and the attachments waiting come from platform_status; a down parser needs attention', async () => {
+    const http = scriptedHttp({
+      platform_overview: () => overview(),
+      list_workspaces: () => ({ items: [] }),
+      platform_status: () => ({
+        ...defaultStatus(),
+        health: [
+          { service: 'kernel', status: 'ok' },
+          { service: 'attachment-parser', status: 'down', detail: 'did not answer' },
+        ],
+        attachmentProcessing: {
+          processing: 2,
+          oldestCreatedAt: '2026-12-12T10:00:00.000Z',
+          observedAt: '2026-12-12T10:03:00.000Z',
+        },
+      }),
+    });
+    renderPage(http);
+
+    const processing = await screen.findByTestId('platform-attachment-processing');
+    expect(processing.textContent).toContain('2 个附件在等着读');
+    expect(processing.textContent).toContain('3 分 00 秒');
+    const health = screen.getByTestId('platform-health');
+    expect(health.textContent).toContain('attachment-parser: 不可用');
+    // The kernel row comes from platform_overview alone: platform_status adds only the parser.
+    expect(health.textContent?.match(/kernel:/g)?.length).toBe(1);
+    const items = screen.getAllByTestId('platform-attention-item').map((item) => item.textContent);
+    expect(items.some((text) => text?.includes('attachment-parser 服务离线'))).toBe(true);
+  });
+
+  it('C-005 AT4d: with no parser configured and nothing looked at yet, the overview adds neither', async () => {
+    const http = scriptedHttp({
+      platform_overview: () => overview(),
+      list_workspaces: () => ({ items: [] }),
+    });
+    renderPage(http);
+    await screen.findByTestId('platform-cost');
+    expect(screen.getByTestId('platform-health').textContent).not.toContain('attachment-parser');
+    expect(screen.queryByTestId('platform-attachment-processing')).toBeNull();
+  });
+
   it('CB8-2 (C-031): 费用趋势 reads platform_llm_usage_daily for 30 days and draws a bar per day', async () => {
     const day = (date: string, costUsd: number, calls: number) => ({
       date,

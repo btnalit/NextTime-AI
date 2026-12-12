@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import {
   type AttachmentTransport,
+  attachmentContentsText,
   attachmentStatusText,
   attachmentStatusTone,
   formatFileSize,
@@ -55,7 +56,11 @@ export function MessageFiles({ attachments, viewerId, transport }: MessageFilesP
       {attachments.map((attachment) => {
         const gone = attachment.status === 'removed' || attachment.status === 'expired';
         const thumbnail = gone ? null : thumbnailUrl(attachment, viewerId, transport);
-        const dimensions = attachment.category === 'image' ? imageDimensionsText(attachment) : null;
+        // Beside its size: an image's width × height; what a document, table or PDF holds (AT4d).
+        const dimensions =
+          attachment.category === 'image'
+            ? imageDimensionsText(attachment)
+            : attachmentContentsText(attachment, t);
         return (
           <li
             key={attachment.id}
@@ -258,6 +263,7 @@ function ChatFileRow({
   // (a refused one holds no content already).
   const removable = (mine || owner) && attachment.status === 'ready';
   const why = refusedWhy(attachment, t);
+  const contents = attachmentContentsText(attachment, t);
   return (
     <li className="chat-file" data-status={attachment.status} data-testid="chat-file">
       <div className="chat-file-head">
@@ -272,7 +278,8 @@ function ChatFileRow({
         </span>
       </div>
       <p className="chat-file-meta">
-        {formatFileSize(attachment.sizeBytes)} ·{' '}
+        {formatFileSize(attachment.sizeBytes)}
+        {contents !== null ? ` · ${contents}` : ''} ·{' '}
         {mine
           ? t('你上传的', 'Uploaded by you')
           : t('其他成员上传的', 'Uploaded by another member')}{' '}

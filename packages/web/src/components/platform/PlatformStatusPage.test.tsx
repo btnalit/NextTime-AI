@@ -300,6 +300,121 @@ describe('PlatformStatusPage', () => {
     );
   });
 
+  describe('C-005 AT4d: the attachment parser and attachment processing', () => {
+    const base = Date.now();
+    const minutesAgo = (minutes: number) => new Date(base - minutes * 60_000).toISOString();
+    const withParser = (parser: PlatformStatusWire['health'][number]) =>
+      status({ health: [...status().health, parser] });
+    const parserRow = () =>
+      screen
+        .getAllByTestId('status-health-entry')
+        .find((entry) => entry.textContent?.includes('attachment-parser'));
+
+    it('a parser that is down says documents still come in and wait', async () => {
+      renderPage(
+        scriptedHttp({
+          platform_status: () =>
+            withParser({
+              service: 'attachment-parser',
+              status: 'down',
+              detail: 'did not answer its health check',
+            }),
+          platform_updates: () => platformUpdates(),
+        }),
+      );
+      await screen.findByTestId('status-health');
+      const row = parserRow();
+      expect(row?.textContent).toContain('不可用');
+      const note = within(row as HTMLElement).getByTestId('status-attachment-parser-note');
+      expect(note.textContent).toContain('照常收下');
+      expect(note.textContent).toContain('等它恢复');
+    });
+
+    it('a parser not asked yet says when it will be; a healthy one adds nothing', async () => {
+      renderPage(
+        scriptedHttp({
+          platform_status: () =>
+            withParser({
+              service: 'attachment-parser',
+              status: 'unknown',
+              detail: 'not probed yet',
+            }),
+          platform_updates: () => platformUpdates(),
+        }),
+      );
+      await screen.findByTestId('status-health');
+      expect(
+        within(parserRow() as HTMLElement).getByTestId('status-attachment-parser-note').textContent,
+      ).toContain('每 30 秒');
+      cleanup();
+
+      renderPage(
+        scriptedHttp({
+          platform_status: () => withParser({ service: 'attachment-parser', status: 'ok' }),
+          platform_updates: () => platformUpdates(),
+        }),
+      );
+      await screen.findByTestId('status-health');
+      expect(parserRow()).toBeTruthy();
+      expect(screen.queryByTestId('status-attachment-parser-note')).toBeNull();
+    });
+
+    it('attachment processing: before the first look, none waiting, and some waiting since when', async () => {
+      renderPage(
+        scriptedHttp({
+          platform_status: () => status(),
+          platform_updates: () => platformUpdates(),
+        }),
+      );
+      const card = await screen.findByTestId('status-attachment-processing');
+      expect(card.textContent).toContain('内核还没看过');
+      expect(screen.queryByTestId('status-attachment-processing-facts')).toBeNull();
+      cleanup();
+
+      renderPage(
+        scriptedHttp({
+          platform_status: () =>
+            status({
+              attachmentProcessing: {
+                processing: 0,
+                oldestCreatedAt: null,
+                observedAt: minutesAgo(0),
+              },
+            }),
+          platform_updates: () => platformUpdates(),
+        }),
+      );
+      expect((await screen.findByTestId('status-attachment-processing')).textContent).toContain(
+        '没有在等着读的附件',
+      );
+      expect(screen.queryByTestId('status-attachment-processing-stuck-hint')).toBeNull();
+      cleanup();
+
+      renderPage(
+        scriptedHttp({
+          platform_status: () =>
+            status({
+              attachmentProcessing: {
+                processing: 3,
+                oldestCreatedAt: minutesAgo(5),
+                observedAt: minutesAgo(0),
+              },
+            }),
+          platform_updates: () => platformUpdates(),
+        }),
+      );
+      const waiting = await screen.findByTestId('status-attachment-processing');
+      expect(waiting.textContent).toContain('3 个附件在等着读');
+      expect(waiting.textContent).toContain('最早的一个已经等了 5 分 00 秒');
+      const facts = screen.getByTestId('status-attachment-processing-facts');
+      expect(facts.textContent).toContain('上次查看');
+      expect(facts.textContent).toContain('刚刚');
+      expect(screen.getByTestId('status-attachment-processing-stuck-hint').textContent).toContain(
+        '个数一直不降',
+      );
+    });
+  });
+
   describe('S10 U1: the update feed block', () => {
     it('fresh: a green chip, the times and the limit', async () => {
       const http = scriptedHttp({

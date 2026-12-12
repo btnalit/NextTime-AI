@@ -1006,3 +1006,229 @@ describe('ChatPage files — images (C-005 AT3)', () => {
     expect(transport.uploadAttachment).not.toHaveBeenCalled();
   });
 });
+
+describe('ChatPage files — documents, tables and PDFs (C-005 AT4d)', () => {
+  const userMessage: ChatMessage = {
+    id: 'm1',
+    role: 'user',
+    text: 'summarize these',
+    createdAt: NOW,
+    sequence: 1,
+    turnId: 'turn-1',
+  };
+  const pdf = (overrides: Partial<AttachmentWire> = {}) =>
+    ready({
+      id: 'pdf-1',
+      filename: 'report.pdf',
+      category: 'pdf',
+      mediaType: 'application/pdf',
+      sizeBytes: 4096,
+      summary: { ...SUMMARY, chars: 3000, lines: 80, pages: 12 },
+      ...overrides,
+    });
+  const book = (overrides: Partial<AttachmentWire> = {}) =>
+    ready({
+      id: 'xlsx-1',
+      filename: 'budget.xlsx',
+      category: 'table',
+      mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      sizeBytes: 8192,
+      summary: { ...SUMMARY, chars: 900, lines: 240, sheets: 3, rows: 240 },
+      ...overrides,
+    });
+  /** The limits with documents, tables and PDFs as `parsed` says, text and images available. */
+  function documentLimits(parsed: 'available' | 'turned_off' | 'not_supported_yet') {
+    const base = limits();
+    return {
+      ...base,
+      categories: base.categories.map((entry) =>
+        entry.category === 'text' || entry.category === 'image'
+          ? { category: entry.category, available: true, unavailableReason: null }
+          : parsed === 'available'
+            ? { category: entry.category, available: true, unavailableReason: null }
+            : { category: entry.category, available: false, unavailableReason: parsed },
+      ),
+    } satisfies AttachmentLimitsWire;
+  }
+
+  it('under a message and in 附件: a PDF says its pages, a scan that it has no text to read, a table its worksheets and rows', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({
+      files: [
+        pdf({ messageId: 'm1' }),
+        pdf({
+          id: 'pdf-2',
+          messageId: 'm1',
+          filename: 'scan.pdf',
+          summary: { ...SUMMARY, chars: 0, lines: 0, pages: 3 },
+        }),
+        book({ messageId: 'm1' }),
+      ],
+    });
+    renderChat(fake.client, http, fakeTransport());
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver(userMessage);
+      fake.caughtUp();
+    });
+    const files = await screen.findAllByTestId('message-file');
+    const [report, scan, budget] = files as [HTMLElement, HTMLElement, HTMLElement];
+    expect(report.textContent).toContain('4.0 KB · 12 页');
+    expect(scan.textContent).toContain('3 页，没有能读的文字（扫描件还不读）');
+    expect(budget.textContent).toContain('8.0 KB · 3 个工作表，共 240 行');
+    fireEvent.click(await screen.findByTestId('chat-files-open'));
+    const sheet = await screen.findByTestId('chat-files-sheet');
+    const rows = within(sheet).getAllByTestId('chat-file');
+    // Newest first: the table, the scan, the report.
+    expect(rows[0]?.textContent).toContain('3 个工作表，共 240 行');
+    expect(rows[2]?.textContent).toContain('12 页');
+  });
+
+  it('in the box: a ready PDF says its pages; one that could not be read says why and what to do; a refused table names the worksheet by its place', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({
+      limits: documentLimits('available'),
+      files: [
+        pdf(),
+        pdf({
+          id: 'pdf-2',
+          filename: 'huge.pdf',
+          status: 'failed',
+          summary: null,
+          error: { code: 'parse_failed', location: null, reason: 'over_limit' },
+        }),
+        book({
+          status: 'rejected',
+          summary: null,
+          error: {
+            code: 'credential_suspected',
+            location: { kind: 'rows', sheet: '#2', from: 4, to: 4 },
+            reason: null,
+          },
+        }),
+      ],
+    });
+    renderChat(fake.client, http, fakeTransport());
+    await opened(fake, http);
+    // A refused or failed file the page did not upload this time stays out of the box; the sheet
+    // lists every one.
+    fireEvent.click(await screen.findByTestId('chat-files-open'));
+    const sheet = await screen.findByTestId('chat-files-sheet');
+    const [table, huge, report] = within(sheet).getAllByTestId('chat-file') as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
+    expect(report.textContent).toContain('12 页');
+    expect(huge.textContent).toContain('打不开');
+    expect(huge.textContent).toContain('文件比平台能读的多（页数、工作表或文字）。拆成几份再传。');
+    expect(table.textContent).toContain('（第 2 个工作表第 4 行）');
+    expect(table.textContent).not.toContain('「#2」');
+    // The draft chip of the ready one says its pages too.
+    await waitFor(() => expect(chips().length).toBeGreaterThan(0));
+    expect(chips()[0]?.textContent).toContain('12 页');
+  });
+
+  it('the picker offers .docx, .xlsx and .pdf once they are taken, and not before', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({ limits: documentLimits('available') });
+    renderChat(fake.client, http, fakeTransport());
+    await opened(fake, http);
+    await waitFor(() =>
+      expect(screen.getByTestId('composer-file-input').getAttribute('accept')).toBe(
+        '.txt,.md,.log,.json,.csv,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.pdf',
+      ),
+    );
+    cleanup();
+    const fake2 = fakeClient();
+    const http2 = filesHttp({ limits: documentLimits('turned_off') });
+    renderChat(fake2.client, http2, fakeTransport());
+    await opened(fake2, http2);
+    await waitFor(() =>
+      expect(screen.getByTestId('composer-file-input').getAttribute('accept')).toBe(
+        '.txt,.md,.log,.json,.csv,.png,.jpg,.jpeg,.webp',
+      ),
+    );
+  });
+
+  it('a document picked while their switch is off is refused before a byte, saying so and what can go', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({ limits: documentLimits('turned_off') });
+    const transport = fakeTransport();
+    renderChat(fake.client, http, transport);
+    await opened(fake, http);
+    await waitFor(() =>
+      expect((screen.getByTestId('composer-attach') as HTMLButtonElement).disabled).toBe(false),
+    );
+    pick(new File(['PK'], 'plan.docx'));
+    await waitFor(() => expect(chips()).toHaveLength(1));
+    expect(screen.getByTestId('composer-file-why').textContent).toBe(
+      '平台管理员还没打开对话里的文档、表格和 PDF。现在能带的是文本文件（.txt、.md、.log、.json、.csv）、图片（.png、.jpg、.jpeg、.webp）。',
+    );
+    expect(transport.uploadAttachment).not.toHaveBeenCalled();
+  });
+
+  // The page's limits can be older than the switch: the kernel's refusal says the same, with what
+  // the page's limits say can go.
+  it('the kernel’s refusal for a document says the same, with what the page can send', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({ limits: documentLimits('available') });
+    const transport = fakeTransport(
+      vi.fn(async () => {
+        throw new HttpError('capability_error', 'refused', 'unsupported_type', {
+          category: 'pdf',
+          reason: 'not_supported_yet',
+        });
+      }),
+    );
+    renderChat(fake.client, http, transport);
+    await opened(fake, http);
+    await waitFor(() =>
+      expect((screen.getByTestId('composer-attach') as HTMLButtonElement).disabled).toBe(false),
+    );
+    pick(new File(['%PDF'], 'report.pdf'));
+    await waitFor(() =>
+      expect(screen.getByTestId('composer-file-status').textContent).toBe('没传上'),
+    );
+    expect(screen.getByTestId('composer-file-why').textContent).toBe(
+      '这个平台还读不了文档、表格和 PDF。现在能带的是文本文件（.txt、.md、.log、.json、.csv）、图片（.png、.jpg、.jpeg、.webp）、文档（.docx）、表格（.xlsx）、PDF（.pdf）。',
+    );
+  });
+
+  it('under a Turn: 读取了 names the pages and the worksheet rows its agent read', async () => {
+    const fake = fakeClient();
+    const http = filesHttp({
+      turns: [
+        {
+          id: 'turn-1',
+          usedAttachments: [
+            {
+              attachmentId: 'pdf-1',
+              filename: 'report.pdf',
+              locators: [{ kind: 'pages', from: 2, to: 3 }],
+            },
+            {
+              attachmentId: 'xlsx-1',
+              filename: 'budget.xlsx',
+              locators: [
+                { kind: 'rows', sheet: '预算', from: 1, to: 40 },
+                { kind: 'rows', sheet: '#3', from: 1, to: 1 },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    renderChat(fake.client, http, fakeTransport());
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver(userMessage);
+      fake.deliver({ ...userMessage, id: 'm2', role: 'assistant', text: 'done', sequence: 2 });
+      fake.caughtUp();
+    });
+    const line = await screen.findByTestId('turn-read-files');
+    expect(line.textContent).toBe(
+      '读取了 report.pdf（第 2–3 页）、budget.xlsx（工作表「预算」第 1–40 行、第 3 个工作表第 1 行）',
+    );
+  });
+});

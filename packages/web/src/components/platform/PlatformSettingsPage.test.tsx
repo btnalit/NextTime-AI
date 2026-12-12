@@ -573,6 +573,110 @@ describe('PlatformSettingsPage', () => {
       await screen.findByTestId('platform-settings-saved');
     });
 
+    it('C-005 AT4d: documents, workbooks and PDFs are one switch of their own, greyed while chat files are off', async () => {
+      const http = scriptedHttp({
+        get_platform_settings: () => settings(),
+        list_workspaces: () => ({ items: [] }),
+        update_platform_settings: (params) => {
+          expect(params).toEqual({ attachmentsEnabled: true, attachmentDocumentsEnabled: true });
+          return settings({
+            attachmentsEnabled: true,
+            attachmentDocumentsEnabled: true,
+            version: 4,
+          });
+        },
+      });
+      renderPage(http);
+
+      const form = await screen.findByTestId('platform-settings-form');
+      const documents = within(form).getByRole('checkbox', {
+        name: '允许对话里的文档、表格和 PDF',
+      }) as HTMLInputElement;
+      expect(documents.checked).toBe(false);
+      expect(documents.disabled).toBe(true);
+      expect(documents.getAttribute('aria-describedby')).toBe(
+        'ps-attachment-documents-enabled-hint',
+      );
+      expect(form.querySelector('#ps-attachment-documents-enabled-hint')?.textContent).toContain(
+        '对话附件关着时，文档、表格和 PDF 也关着',
+      );
+
+      // Turning chat files on leaves them off, and lets them be turned on; images stay as they were.
+      fireEvent.click(within(form).getByRole('checkbox', { name: '允许对话附件' }));
+      expect(documents.checked).toBe(false);
+      expect(documents.disabled).toBe(false);
+      const hint = form.querySelector('#ps-attachment-documents-enabled-hint')?.textContent ?? '';
+      expect(hint).toContain('与对话附件分开打开');
+      expect(hint).toContain('没配解析服务');
+      expect(hint).toContain('还没读的停着');
+      expect(
+        within(form).queryByTestId('platform-settings-attachment-documents-turning-on'),
+      ).toBeNull();
+      fireEvent.click(documents);
+      const warning = within(form).getByTestId('platform-settings-attachment-documents-turning-on');
+      expect(warning.textContent).toContain('.docx');
+      expect(warning.textContent).toContain('.xlsx');
+      expect(warning.textContent).toContain('解析服务');
+      expect(warning.textContent).toContain('查密钥、密码和评测用例的内容');
+      expect(warning.textContent).toContain('扫描件');
+      expect(
+        (
+          within(form).getByRole('checkbox', {
+            name: '允许对话里的图片',
+          }) as HTMLInputElement
+        ).checked,
+      ).toBe(false);
+      fireEvent.click(within(form).getByRole('button', { name: '保存' }));
+
+      await screen.findByTestId('platform-settings-saved');
+      const saved = screen.getByRole('checkbox', {
+        name: '允许对话里的文档、表格和 PDF',
+      }) as HTMLInputElement;
+      expect(saved.checked).toBe(true);
+      expect(screen.queryByTestId('platform-settings-attachment-documents-turning-on')).toBeNull();
+    });
+
+    it('turning documents off alone sends only that switch and says what happens to files not yet read', async () => {
+      const http = scriptedHttp({
+        get_platform_settings: () =>
+          settings({ attachmentsEnabled: true, attachmentDocumentsEnabled: true }),
+        list_workspaces: () => ({ items: [] }),
+        update_platform_settings: (params) => {
+          expect(params).toEqual({ attachmentDocumentsEnabled: false });
+          return settings({
+            attachmentsEnabled: true,
+            attachmentDocumentsEnabled: false,
+            version: 4,
+          });
+        },
+      });
+      renderPage(http);
+
+      const form = await screen.findByTestId('platform-settings-form');
+      const files = within(form).getByRole('checkbox', { name: '允许对话附件' });
+      const documents = within(form).getByRole('checkbox', {
+        name: '允许对话里的文档、表格和 PDF',
+      }) as HTMLInputElement;
+      expect(documents.checked).toBe(true);
+      // Chat files off greys documents out but does not change what is sent for them.
+      fireEvent.click(files);
+      expect(documents.disabled).toBe(true);
+      fireEvent.click(files);
+      expect(documents.disabled).toBe(false);
+      expect(
+        within(form).queryByTestId('platform-settings-attachment-documents-turning-off'),
+      ).toBeNull();
+      fireEvent.click(documents);
+      expect(
+        within(form).queryByTestId('platform-settings-attachment-documents-turning-on'),
+      ).toBeNull();
+      const off = within(form).getByTestId('platform-settings-attachment-documents-turning-off');
+      expect(off.textContent).toContain('不再交给解析服务');
+      expect(off.textContent).toContain('已经读好的照常能读');
+      fireEvent.click(within(form).getByRole('button', { name: '保存' }));
+      await screen.findByTestId('platform-settings-saved');
+    });
+
     it('sends the days kept after archiving as an integer', async () => {
       const http = scriptedHttp({
         get_platform_settings: () => settings(),

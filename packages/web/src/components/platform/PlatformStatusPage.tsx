@@ -2,6 +2,11 @@ import type { PlatformStatusWire, PlatformUpdatesWire } from '@nexttime/shared';
 import { useEffect } from 'react';
 import { useCapability } from '../../hooks/useCapability.js';
 import type { Resource } from '../../hooks/useResource.js';
+import {
+  ATTACHMENT_PARSER_SERVICE,
+  attachmentParserHealthNote,
+  attachmentProcessingText,
+} from '../../lib/attachments.js';
 import { actionLabel } from '../../lib/capability-labels.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatAuditActor, formatDateTime, formatRelative } from '../../lib/format.js';
@@ -166,10 +171,15 @@ function StatusBody({
               {entry.service === 'egress-proxy' && entry.status === 'unknown' ? (
                 <EgressProxyUnknownNote />
               ) : null}
+              {entry.service === ATTACHMENT_PARSER_SERVICE ? (
+                <AttachmentParserNote status={entry.status} />
+              ) : null}
             </span>
           ))}
         </div>
       </Card>
+
+      <AttachmentProcessingCard processing={data.attachmentProcessing} />
 
       <BackupCard backup={data.backup} />
 
@@ -396,5 +406,64 @@ function EgressProxyUnknownNote() {
     <span className="text-3 text-small" data-testid="status-egress-proxy-unknown-note">
       {t('（仅回环探测，按设计不对外暴露，不代表异常）', '(loopback-only by design, not a fault)')}
     </span>
+  );
+}
+
+/** C-005 AT4d (docs/attachment-parser-design-2026-12-11.md 7.6): what the parser's state means for
+ *  files, beside its chip — the same always-visible line as `EgressProxyUnknownNote`, since the
+ *  kernel's `detail` is a hover only. Nothing when it is healthy. */
+function AttachmentParserNote({
+  status,
+}: { readonly status: PlatformStatusWire['health'][number]['status'] }) {
+  const t = useT();
+  const note = attachmentParserHealthNote(status, t);
+  if (note === null) return null;
+  return (
+    <span className="text-3 text-small" data-testid="status-attachment-parser-note">
+      {note}
+    </span>
+  );
+}
+
+/**
+ * C-005 AT4d (design 7.6): attachments still being read across every workspace, as the attachment
+ * processor's last look found them — a count and how long the oldest had waited, never anything
+ * about a file. A count that does not fall while the parser's chip goes up and down says some kind
+ * of file keeps bringing it down; that reading is said here only while something waits.
+ */
+function AttachmentProcessingCard({
+  processing,
+}: {
+  readonly processing: PlatformStatusWire['attachmentProcessing'];
+}) {
+  const t = useT();
+  return (
+    <Card title={t('附件处理', 'Attachment processing')}>
+      <p className="text-2" data-testid="status-attachment-processing">
+        {attachmentProcessingText(processing, t)}
+      </p>
+      {processing === null ? null : (
+        <dl className="definition-list" data-testid="status-attachment-processing-facts">
+          <dt>{t('在等着读', 'Waiting')}</dt>
+          <dd className="tabular">{processing.processing.toLocaleString()}</dd>
+          <dt>{t('最早上传', 'Oldest uploaded')}</dt>
+          <dd className="tabular" title={processing.oldestCreatedAt ?? undefined}>
+            {processing.oldestCreatedAt ? formatDateTime(processing.oldestCreatedAt) : '—'}
+          </dd>
+          <dt>{t('上次查看', 'Last looked')}</dt>
+          <dd className="tabular" title={processing.observedAt}>
+            {`${formatDateTime(processing.observedAt)} · ${formatRelative(processing.observedAt, t)}`}
+          </dd>
+        </dl>
+      )}
+      {processing !== null && processing.processing > 0 ? (
+        <p className="field-hint" data-testid="status-attachment-processing-stuck-hint">
+          {t(
+            '个数一直不降时，读卡住了。文档、表格和 PDF 先看上面 attachment-parser 的健康：时好时坏，多半是某类文件让它一再退出。',
+            'A count that does not fall means reading is stuck. For documents, workbooks and PDFs, look at attachment-parser’s health above first: up and down by turns usually means some kind of file keeps bringing it down.',
+          )}
+        </p>
+      ) : null}
+    </Card>
   );
 }

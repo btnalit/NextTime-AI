@@ -125,8 +125,8 @@ type EditableKey =
   | 'attachmentRetentionDays';
 
 /** Every field is edited as a string; `''` means "not set" for the nullable ones. The booleans,
- *  `triggersEnabled`, `attachmentsEnabled` and `attachmentImagesEnabled`, are their own state in
- *  the form. */
+ *  `triggersEnabled`, `attachmentsEnabled`, `attachmentImagesEnabled` and
+ *  `attachmentDocumentsEnabled`, are their own state in the form. */
 type FormValues = Readonly<Record<EditableKey, string>>;
 
 function toFormValues(settings: PlatformSettingsWire): FormValues {
@@ -236,6 +236,9 @@ function PlatformSettingsForm({
   const [attachmentsEnabled, setAttachmentsEnabled] = useState(initial.attachmentsEnabled);
   const [attachmentImagesEnabled, setAttachmentImagesEnabled] = useState(
     initial.attachmentImagesEnabled,
+  );
+  const [attachmentDocumentsEnabled, setAttachmentDocumentsEnabled] = useState(
+    initial.attachmentDocumentsEnabled,
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
@@ -362,6 +365,9 @@ function PlatformSettingsForm({
     }
     if (attachmentImagesEnabled !== initial.attachmentImagesEnabled) {
       patch.attachmentImagesEnabled = attachmentImagesEnabled;
+    }
+    if (attachmentDocumentsEnabled !== initial.attachmentDocumentsEnabled) {
+      patch.attachmentDocumentsEnabled = attachmentDocumentsEnabled;
     }
     if (retentionDays !== initial.attachmentRetentionDaysAfterArchive) {
       patch.attachmentRetentionDaysAfterArchive = retentionDays;
@@ -813,6 +819,66 @@ function PlatformSettingsForm({
                   {t(
                     '保存后，成员可以在对话里上传 PNG、JPEG、WebP 图片。图片里没有能查的文字，不像文本文件那样查密钥和密码；只有入口智能体那一轮用的模型标了「能看图」才交给它，交出前只留画面，去掉文件里地点、设备、作者之类的文字。图片计入各工作区的附件存储配额。',
                     'Once saved, members can upload PNG, JPEG and WebP images in their chats. An image has no text to check, so it is not checked for keys and passwords as a text file is; it goes to the entry agent only when the model that turn runs on is marked as taking images, and only the picture goes — the text a file holds beside it, such as a place, a device or an author, is left out. Images count toward each workspace’s file storage quota.',
+                  )}
+                </Notice>
+              ) : null}
+            </div>
+
+            {/* C-005 AT4d (docs/attachment-parser-design-2026-12-11.md 7.1, 10): documents,
+             *  workbooks and PDFs are one switch of their own — they are read by a parser apart
+             *  from the kernel, so an operator can stop them alone (a security notice on the
+             *  parser) without stopping text files or images. Like images, it is off while chat
+             *  files are off, so it waits greyed with the reason. Turning it off also stops the
+             *  files taken but not yet read from going to the parser, which is said before saving. */}
+            <div className="stack-s">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  id="ps-attachment-documents-enabled"
+                  checked={attachmentDocumentsEnabled}
+                  onChange={(event) => {
+                    setAttachmentDocumentsEnabled(event.currentTarget.checked);
+                    setNothingToSave(false);
+                  }}
+                  disabled={submitting || !attachmentsEnabled}
+                  aria-describedby="ps-attachment-documents-enabled-hint"
+                  data-testid="platform-settings-attachment-documents-enabled"
+                />
+                <span>
+                  {t(
+                    '允许对话里的文档、表格和 PDF',
+                    'Allow documents, workbooks and PDFs in chats',
+                  )}
+                </span>
+              </label>
+              <p id="ps-attachment-documents-enabled-hint" className="field-hint">
+                {attachmentsEnabled
+                  ? t(
+                      '默认关，与对话附件分开打开。三类由单独的解析服务读成文字；平台没配解析服务时，打开了也不收。关着时不能上传，已经收下还没读的停着不读，已经读好的照常能读、能移除。',
+                      'Off by default, turned on apart from chat files. All three are read into text by a parser of their own; on a platform with no parser configured, none is taken even while this is on. While off, none can be uploaded, those taken but not yet read wait unread, and those already read can still be read and removed.',
+                    )
+                  : t(
+                      '对话附件关着时，文档、表格和 PDF 也关着。先打开上面的「允许对话附件」。',
+                      'While chat files are off, documents, workbooks and PDFs are off too. Turn on Allow chat files above first.',
+                    )}
+              </p>
+              {attachmentsEnabled &&
+              attachmentDocumentsEnabled &&
+              !initial.attachmentDocumentsEnabled ? (
+                <Notice tone="warn" testId="platform-settings-attachment-documents-turning-on">
+                  {t(
+                    '保存后，成员可以在对话里上传 .docx 文档、.xlsx 表格和 PDF。它们交给单独的解析服务读成文字，扫描件里的字不读；读出的文字与文本文件一样，先查密钥、密码和评测用例的内容，查过才给入口智能体读。计入各工作区的附件存储配额。',
+                    'Once saved, members can upload .docx documents, .xlsx workbooks and PDFs in their chats. A parser of their own reads them into text, and the words in a scan are not read; the text is then checked for keys, passwords and evaluation content as a text file is, and only then can the entry agent read it. They count toward each workspace’s file storage quota.',
+                  )}
+                </Notice>
+              ) : null}
+              {attachmentsEnabled &&
+              !attachmentDocumentsEnabled &&
+              initial.attachmentDocumentsEnabled ? (
+                <Notice tone="warn" testId="platform-settings-attachment-documents-turning-off">
+                  {t(
+                    '保存后，新的文档、表格和 PDF 立刻不收；已经收下还没读的不再交给解析服务，半小时后记为没读成，成员可以重传。已经读好的照常能读，读它们不经过解析服务。',
+                    'Once saved, no new document, workbook or PDF is taken; those taken but not yet read no longer go to the parser and are marked as not read after half an hour, and members can upload them again. Those already read can still be read, without going through the parser.',
                   )}
                 </Notice>
               ) : null}
