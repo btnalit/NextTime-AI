@@ -410,6 +410,8 @@ describe('PlatformStatusPage', () => {
       const facts = screen.getByTestId('status-attachment-processing-facts');
       expect(facts.textContent).toContain('上次查看');
       expect(facts.textContent).toContain('刚刚');
+      // Both times come from the kernel, not the page's clock: the screenshot gate masks them.
+      expect(facts.querySelectorAll('[data-volatile]')).toHaveLength(2);
       expect(screen.getByTestId('status-attachment-processing-stuck-hint').textContent).toContain(
         '个数一直不降',
       );

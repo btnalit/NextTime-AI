@@ -448,11 +448,17 @@ function AttachmentProcessingCard({
           <dd className="tabular">{processing.processing.toLocaleString()}</dd>
           <dt>{t('最早上传', 'Oldest uploaded')}</dt>
           <dd className="tabular" title={processing.oldestCreatedAt ?? undefined}>
-            {processing.oldestCreatedAt ? formatDateTime(processing.oldestCreatedAt) : '—'}
+            {processing.oldestCreatedAt ? (
+              <span data-volatile="">{formatDateTime(processing.oldestCreatedAt)}</span>
+            ) : (
+              '—'
+            )}
           </dd>
           <dt>{t('上次查看', 'Last looked')}</dt>
           <dd className="tabular" title={processing.observedAt}>
-            {`${formatDateTime(processing.observedAt)} · ${formatRelative(processing.observedAt, t)}`}
+            <span data-volatile="">
+              {`${formatDateTime(processing.observedAt)} · ${formatRelative(processing.observedAt, t)}`}
+            </span>
           </dd>
         </dl>
       )}
