@@ -1,4 +1,5 @@
 import { type FastifyRequest, type FastifyServerOptions, LogController } from 'fastify';
+import { type SerializedError, stdSerializers } from 'pino';
 
 /**
  * interfaces/http/access-log: what Fastify's own access log keeps of a request's URL.
@@ -12,6 +13,10 @@ import { type FastifyRequest, type FastifyServerOptions, LogController } from 'f
  * line. So the log keeps the path and each query parameter's name, and every value becomes
  * `REDACTED` — the Caddy access log's rule (deploy/caddy/Caddyfile, legacy 236), applied for every
  * route at once, so a query parameter added later is covered without anyone remembering it.
+ *
+ * The same holds for an error the log is handed (`log.error(err)`, `{ err }`, the 5xx line of
+ * Fastify's default error handler): pino's own `err` serializer copies every field of it, and a
+ * database error carries the failing row or statement with its values (`loggedError`).
  */
 
 const REDACTED = 'REDACTED';
@@ -67,15 +72,69 @@ export function loggedRequest(req: LoggedRequestSource): {
   };
 }
 
-/** Fastify's `logger` option with the `req` serializer above in place of its own: every line that
- *  logs `{ req }` (`incoming request`, a 5xx from the default error handler) keeps the URL as
- *  `loggedUrl` does. `false` stays off. */
+/**
+ * The fields of a database error that quote values (node-postgres's `DatabaseError`, one field per
+ * field of the server's ErrorResponse): `detail` holds the failing row (`Failing row contains (…)`,
+ * `Key (…)=(…) already exists`), `where` the context — a PL/pgSQL line, the SQL statement with its
+ * literals, a COPY line's value —, `internalQuery` the text of a statement a function ran. The
+ * rest names where it failed (`code`, `schema`, `table`, `column`, `constraint`, `routine`, …):
+ * identifiers, which is what finding the failing statement needs.
+ */
+const VALUE_FIELDS = ['detail', 'where', 'internalQuery'] as const;
+
+type Serialized = Record<string, unknown>;
+
+/** What pino's serializer makes of an error is an object of its own prototype (`pinoErrProto`):
+ *  an aggregate error's members and an error held in a field are serialized the same way. */
+const serializedErrorPrototype: unknown = Object.getPrototypeOf(stdSerializers.err(new Error()));
+
+function isSerializedError(value: unknown): value is Serialized {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    Object.getPrototypeOf(value) === serializedErrorPrototype
+  );
+}
+
+function withoutValueFields(serialized: Serialized): Serialized {
+  for (const field of VALUE_FIELDS) delete serialized[field];
+  for (const value of Object.values(serialized)) {
+    if (isSerializedError(value)) withoutValueFields(value);
+    else if (Array.isArray(value)) {
+      for (const member of value) if (isSerializedError(member)) withoutValueFields(member);
+    }
+  }
+  return serialized;
+}
+
+/**
+ * An error as a log line keeps it: pino's own serializer (its class as `type`, its message and
+ * stack with every cause's, its own fields, an aggregate error's members), without the fields of a
+ * database error that quote values ({@link VALUE_FIELDS}), wherever in it they are. A constraint
+ * that fails while an attachment is settled or expired would otherwise put its file name, its
+ * summary or a worksheet's text into the log (#1774's credentials review; the attachment
+ * processor's own line keeps less still, `processingErrorLogEntry`). Anything that is not an error
+ * comes back as it is, as pino's does.
+ */
+export function loggedError(err: Error): SerializedError {
+  const serialized = stdSerializers.err(err);
+  if (isSerializedError(serialized)) withoutValueFields(serialized);
+  return serialized;
+}
+
+/** Fastify's `logger` option with the `req` and `err` serializers above in place of its own: every
+ *  line that logs `{ req }` (`incoming request`, a 5xx from the default error handler) keeps the
+ *  URL as `loggedUrl` does, and every line that logs an error keeps it as `loggedError` does —
+ *  over any the caller passes, as the floor for every line. `false` stays off. */
 export function accessLogOptions(
   logger: FastifyServerOptions['logger'],
 ): FastifyServerOptions['logger'] {
   if (logger === false || logger === undefined) return false;
   const options = logger === true ? {} : logger;
-  return { ...options, serializers: { ...options.serializers, req: loggedRequest } };
+  return {
+    ...options,
+    serializers: { ...options.serializers, req: loggedRequest, err: loggedError },
+  };
 }
 
 /** Fastify's log lines, but `Route … not found` names the URL as `loggedUrl` does — its default

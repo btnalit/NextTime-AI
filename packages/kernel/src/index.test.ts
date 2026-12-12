@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { Pool, PoolClient } from 'pg';
+import pg, { type Pool, type PoolClient } from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PoolLike } from './adapters/db/pool.js';
 import {
@@ -142,6 +142,49 @@ describe('createServer — a malformed JSON body stays out of the log (legacy 24
       });
     }
   }
+});
+
+// Legacy P3 (#1774 credentials review): a database error's `detail`, `where` and `internalQuery`
+// quote the failing row or statement with its values, and pino's own `err` serializer copies them
+// into the line; the kernel's log is readable through the docker gate's `container.logs_tail`.
+// access-log.test.ts covers `loggedError` itself; this pins that the kernel's own logger uses it.
+describe('createServer — a database error logged by the kernel keeps no value of its row (#1774 P3)', () => {
+  const SECRET = 'zqxjwvkpmbtr';
+
+  it("app.log.error(err) keeps the error's code and table and none of its detail, where or internalQuery", async () => {
+    const lines: string[] = [];
+    const app = createServer(
+      { pool: unusedPool },
+      { logger: { level: 'info', stream: { write: (line: string) => lines.push(line) } } },
+    );
+    const error = Object.assign(
+      new pg.DatabaseError(
+        'duplicate key value violates unique constraint "attachments_pkey"',
+        0,
+        'error',
+      ),
+      {
+        code: '23505',
+        table: 'attachments',
+        constraint: 'attachments_pkey',
+        detail: `Key (filename)=(${SECRET}.txt) already exists.`,
+        where: `SQL statement "UPDATE attachments SET filename = '${SECRET}.txt'"`,
+        internalQuery: `UPDATE attachments SET filename = '${SECRET}.txt'`,
+      },
+    );
+    app.log.error(error);
+    await app.close();
+    const logged = lines
+      .map((line) => JSON.parse(line) as { err?: Record<string, unknown> })
+      .filter((entry) => entry.err !== undefined);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]?.err).toMatchObject({
+      code: '23505',
+      table: 'attachments',
+      constraint: 'attachments_pkey',
+    });
+    expect(lines.join('')).not.toContain(SECRET);
+  });
 });
 
 // #1731 (credentials seat, P1): Fastify logs `req.url` whole — the `incoming request` line comes
