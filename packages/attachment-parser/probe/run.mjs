@@ -110,10 +110,23 @@ check(
   isDeepStrictEqual(caps(host.CapAdd), ['KILL', 'SETGID', 'SETUID']),
   caps(host.CapAdd).join(','),
 );
+// Exactly the one option: one more beside it (`seccomp=unconfined`, `apparmor=unconfined`) would
+// still have no new privileges and pass a check that looks for it alone.
 check(
-  'no new privileges',
-  (host.SecurityOpt ?? []).some((opt) => /^no-new-privileges(:true)?$/.test(opt)),
+  'no new privileges, and no other security option',
+  (host.SecurityOpt ?? []).length === 1 && /^no-new-privileges(:true)?$/.test(host.SecurityOpt[0]),
+  JSON.stringify(host.SecurityOpt),
 );
+check('not privileged', host.Privileged === false);
+check(
+  'no devices',
+  (host.Devices ?? []).length === 0 && (host.DeviceCgroupRules ?? []).length === 0,
+);
+// Its own namespaces: none shared with the host or another container.
+const shared = (mode) => /^(host|container:|service:)/.test(mode ?? '');
+check('its own process namespace', !shared(host.PidMode), host.PidMode);
+check('its own IPC namespace', !shared(host.IpcMode), host.IpcMode);
+check('its own UTS and user namespaces', !shared(host.UTSMode) && !shared(host.UsernsMode));
 check('memory 1 GiB, no swap', host.Memory === 1024 * MIB && host.MemorySwap === 1024 * MIB);
 check('one CPU', host.NanoCpus === 1e9);
 check('a pids limit', host.PidsLimit > 0, String(host.PidsLimit));

@@ -128,6 +128,9 @@ jobs:
       - name: Claim board unit tests (dev-loop §2.1 lanes)
         run: node --test scripts/claims.test.mjs
 
+      - name: Compose check unit tests for the attachment parser (scripts/validate-compose.mjs, C-005 AT4)
+        run: node --test scripts/validate-compose.test.mjs
+
       - name: CSS token guard (S6-A0, docs/console-completion-plan.md §5.9 — no colour / px font-size literals outside tokens.css)
         run: node scripts/guards/css-tokens.mjs
 

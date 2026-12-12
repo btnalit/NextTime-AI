@@ -7,16 +7,22 @@
 // `docker compose config` run remain unverified until the target-host checkout (E3) — see
 // docs/development-tasks.md milestone E.
 //
-// Usage: node scripts/validate-compose.mjs
+// Usage: node scripts/validate-compose.mjs [compose file]
+// (the file defaults to the checkout's docker-compose.yml; scripts/validate-compose.test.mjs passes
+// changed copies of it)
 
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
-const composePath = fileURLToPath(new URL('../docker-compose.yml', import.meta.url));
+const composePath = process.argv[2]
+  ? path.resolve(process.argv[2])
+  : fileURLToPath(new URL('../docker-compose.yml', import.meta.url));
 const raw = readFileSync(composePath, 'utf8');
-const doc = parse(raw);
+// `merge: true`: a `<<` merge key is read as compose reads it, its keys in the service. Without it
+// a service could take a key from an anchor that no check below sees (credentials review of #1773).
+const doc = parse(raw, { merge: true });
 
 const services = Object.keys(doc.services ?? {});
 const networks = Object.keys(doc.networks ?? {});
@@ -349,7 +355,12 @@ if (!feed) {
 // it); a read-only root filesystem; no new privileges; bounded memory (no swap), threads and CPU;
 // no init and no healthcheck (its process 1 kills every other process after each request, §6.4).
 // The kernel mounts the same volume read-only, takes the same two variables, and does not
-// depends_on it (the kernel must start without it). Nothing else mounts that volume.
+// depends_on it (the kernel must start without it). Nothing else mounts that volume — and no other
+// service names the parser at all (credentials review of #1773): `volumes_from`, `extends`,
+// `pid`/`ipc`/`network_mode: service:attachment-parser`, a merge key that brings its volume in, a
+// bind of that volume's directory each reach its socket or its processes without touching its own
+// block. The kernel is read without the two variables and the one read-only mount it may have. No
+// service binds Docker's data root (/var/lib/docker), where every volume's directory is.
 {
   const problems = [];
   const service = doc.services?.['attachment-parser'];
@@ -372,6 +383,12 @@ if (!feed) {
   ];
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const sorted = (list) => [...(list ?? [])].map(String).sort();
+  // A map compared whatever the order of its keys.
+  const sameMap = (a, b) =>
+    a !== null &&
+    typeof a === 'object' &&
+    !Array.isArray(a) &&
+    same(Object.entries(a).sort(), Object.entries(b).sort());
   // A volume entry in either form: "source:target[:ro]" or { source, target, read_only }.
   const mountOf = (entry) =>
     typeof entry === 'string'
@@ -394,7 +411,7 @@ if (!feed) {
     if (service.network_mode !== 'none') problems.push('network_mode is not none');
     if (!same(sorted((service.volumes ?? []).map(mountOf)), [SOCKET_MOUNT]))
       problems.push(`its volumes are not exactly ["${SOCKET_MOUNT}"]`);
-    if (!same(service.environment, SOCKET_ENV))
+    if (!sameMap(service.environment, SOCKET_ENV))
       problems.push(`its environment is not exactly ${JSON.stringify(SOCKET_ENV)}`);
     if (service.user !== '0:0') problems.push('user is not "0:0"');
     if (service.restart !== 'unless-stopped') problems.push('restart is not unless-stopped');
@@ -439,6 +456,30 @@ if (!feed) {
           : [];
     if (!same(mounts, wanted))
       problems.push(`${name} mounts attachment-parser-socket as ${JSON.stringify(mounts)}`);
+    for (const entry of (other.volumes ?? []).map(mountOf)) {
+      const source = path.posix.normalize(entry.split(':')[0]);
+      if (['/', '/var', '/var/lib', '/var/lib/docker'].includes(source.replace(/\/$/, '') || '/'))
+        problems.push(`${name} binds ${source}, which holds Docker's volumes`);
+      else if (source.startsWith('/var/lib/docker/'))
+        problems.push(`${name} binds ${source}, under Docker's volumes`);
+    }
+    if (name === 'attachment-parser') continue;
+    const block = { ...other };
+    if (name === 'kernel') {
+      const environment = { ...(other.environment ?? {}) };
+      for (const [key, value] of Object.entries(SOCKET_ENV)) {
+        if (environment[key] === value) delete environment[key];
+      }
+      block.environment = environment;
+      const volumes = [...(other.volumes ?? [])];
+      const at = volumes.findIndex((entry) => mountOf(entry) === `${SOCKET_MOUNT}:ro`);
+      if (at !== -1) volumes.splice(at, 1);
+      block.volumes = volumes;
+    }
+    if (JSON.stringify(block).includes('attachment-parser'))
+      problems.push(
+        `${name} names attachment-parser (only the kernel's socket mount and variables may)`,
+      );
   }
   if (problems.length > 0) {
     for (const problem of problems) console.error(`attachment parser (AT4, I-P1): ${problem}`);
