@@ -402,12 +402,16 @@ describe.runIf(DATABASE_URL !== undefined)(
           resourceType: 'object',
           resourceId: objectId,
           // What a handler says its params are in the audit (C-005 AT4c-2) is what both rows carry.
-          auditedParams: { objectId: '#1' },
+          auditedParams: { objectId: '#1', note: `password=${PLANTED}` },
           afterCommit,
         }));
       }
 
       const owner = () => humanCaller({ workspaceId, principalId: ownerId, role: 'owner' });
+
+      // Credentials review of #1782 (optional): a value the audit copy is redacted of, so a second
+      // row that skipped `auditParams` would show it.
+      const PLANTED = 'synthetic-after-commit-planted';
 
       it('a refusal leaves a second row, failed by code and status, and is thrown as it was', async () => {
         setAfterCommitErrorOf(wireCodes);
@@ -441,6 +445,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         expect(after?.payload.refusal).toBeUndefined();
         expect(after?.payload.params).toEqual(call?.payload.params);
+        expect(JSON.stringify(rows)).not.toContain(PLANTED);
         expect(JSON.stringify(after?.payload)).not.toContain('named-in-the-message');
       });
 
@@ -507,7 +512,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         handlers.set('platform_status', async () => ({
           result: {},
           resourceType: 'platform',
-          auditedParams: { probe: 'audit-copy' },
+          auditedParams: { probe: 'audit-copy', note: `password=${PLANTED}` },
           afterCommit: async () => {
             throw refusal;
           },
@@ -546,10 +551,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         expect(rows).toHaveLength(2);
         // Both rows carry the handler's audit copy of the params, never the raw ones.
-        expect(rows.map((row) => row.payload.params)).toEqual([
-          { probe: 'audit-copy' },
-          { probe: 'audit-copy' },
-        ]);
+        expect(rows[0]?.payload.params).toMatchObject({ probe: 'audit-copy' });
+        expect(rows[1]?.payload.params).toEqual(rows[0]?.payload.params);
+        expect(JSON.stringify(rows)).not.toContain(PLANTED);
         const after = rows.find((row) => row.payload.outcome !== undefined);
         expect(after?.resource_type).toBe('platform');
         expect(after?.payload).toMatchObject({
