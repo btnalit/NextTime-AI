@@ -287,7 +287,7 @@ const aliases = [
     (t) =>
       t.replace(
         '\nsecrets:\n',
-        '\nsecrets:\n  alias: { file: /srv/docker/volumes/nexttime_attachment-parser-socket/_data/parser.sock }\n',
+        '\nsecrets:\n  alias: { file: /example/docker-root/volumes/nexttime_attachment-parser-socket/_data/parser.sock }\n',
       ),
   ],
   [
