@@ -146,6 +146,8 @@ if [ -n "$REAL_MODEL$REAL_PROVIDERS$REAL_ENV" ]; then
   esac
 fi
 REPO=$(pwd -P)
+# shellcheck source=scripts/lib/rollback-orphans.sh
+. "$REPO/scripts/lib/rollback-orphans.sh" || die "cannot read scripts/lib/rollback-orphans.sh"
 git rev-parse -q --verify "refs/tags/$FROM" >/dev/null || die "tag $FROM not found in this clone (fetch tags first)"
 if [ -d "$WORK" ] && [ -n "$(ls -A "$WORK" 2>/dev/null)" ]; then
   die "--work $WORK is not empty"
@@ -703,6 +705,23 @@ if [ "$rollback_drill" -eq 1 ]; then
   else
     rb_pull=--pull
     step "rollback-code prefetch ${rb_prefetch:-not run} — $FROM's apply checks for its images itself"
+  fi
+  # Services the target added are orphans of --from's project once its code is back: compose warns
+  # about them on stderr on every command, and a step of --from's acceptance that reads stderr fails
+  # on that, which the NOTE below would then report as --from's code failing on the new schema
+  # (legacy 1098: v0.70.1's ops-runner-yaml after attachment-parser). Removed first, as release.md
+  # tells the operator to do before rolling back such a release (§3.257). Volumes stay.
+  if rb_orphans=$(rollback_orphans "$FROM"); then
+    if [ -z "$rb_orphans" ]; then
+      step "rollback-code orphans none — $FROM defines every service $TO_TAG does"
+    # shellcheck disable=SC2086 # a list of service names on purpose
+    elif docker compose --profile '*' rm -sf $rb_orphans </dev/null >>"$LOGS/stack.log" 2>&1; then
+      step "rollback-code orphans removed $rb_orphans — $TO_TAG's services $FROM does not define"
+    else
+      step "rollback-code orphans WARNING could not remove $rb_orphans ($TO_TAG's services $FROM does not define); --from's compose will warn about them — see $LOGS/stack.log"
+    fi
+  else
+    step "rollback-code orphans WARNING could not list the services $TO_TAG and $FROM define; any $TO_TAG adds stay behind as orphans of $FROM's project"
   fi
   # The rollback apply runs --from's full acceptance, without the service-interrupting goal
   # scenarios: they answer nothing about reversibility and cost about a third of the time.
