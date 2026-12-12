@@ -38859,6 +38859,9 @@
           ],
           "type": "object"
         },
+        "continuedBy": {
+          "type": "string"
+        },
         "createdAt": {
           "type": "string"
         },
@@ -56041,6 +56044,9 @@
                   "unfinished"
                 ],
                 "type": "object"
+              },
+              "continuedBy": {
+                "type": "string"
               },
               "createdAt": {
                 "type": "string"

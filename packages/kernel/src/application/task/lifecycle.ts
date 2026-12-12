@@ -13,18 +13,11 @@ import {
 import type { PoolClient } from 'pg';
 import { withWorkspace } from '../../adapters/db/pool.js';
 import type { TaskSupervisorStatus } from '../../adapters/supervisor-client/index.js';
-import { readEffectiveAgentProfile } from '../../governance/agent-profile/index.js';
 import { revokeSessions } from '../../governance/capability/index.js';
 import { readExecuteAccess } from '../gates/execute-access.js';
-import {
-  composeSystemPrompt,
-  readInstanceInstructions,
-} from '../platform/instance-instructions.js';
-import { resolveActiveRuntimeImage } from '../platform/runtime.js';
-import { getWorkerDefinition } from '../worker/index.js';
 import { RetryAuthorityLostError, principalDisabled, retryScopeNow } from './acting-authority.js';
 import { returnChildBudgetToCaller } from './child-budget.js';
-import { readDefinitionContent, resolveSkillsInline } from './definition-content.js';
+import { resolvePinnedRunSettings } from './pinned-run.js';
 import type { TaskRuntimeDeps } from './runtime.js';
 import { failedStartReason, spawnWorkerRun } from './spawn.js';
 import { recordTaskTransition, recordWorkerRunTransition } from './transition-log.js';
@@ -771,16 +764,9 @@ export async function reactToSupervisorStatus(
  * (and, since feat/egress-definition-lists, `egressDeny` too — same rationale, same treatment)
  * are re-resolved from the Task's own *pinned* WorkerDefinition (`task.workerDefinitionId`/
  * `.workerDefinitionVersion` — §5.5 "Task 固定引用启动时版本", never re-derived from anything that
- * could have changed since `invoke_worker` first ran) via `getWorkerDefinition` — deliberately
- * **not** `requirePublishedWorkerDefinition`: the pinned version may have been deprecated in the
- * time between the original spawn and this retry, and a since-deprecated definition must not turn
- * a legitimate crash-retry into an immediate `worker_failed` (the retry is re-running a Task that
- * was already validly invoked; it is not a fresh `invoke_worker` call subject to that same I17-style
- * "only published" gate). A missing definition row (should not happen — the Task's own FK-less
- * reference already resolved once) degrades to no `model`/`skillsInline`/`egressDeny`, same "best
- * effort, never blocks the caller" convention `resolveSkillsInline` itself already uses for an
- * individual skill
- * ref that fails to resolve.
+ * could have changed since `invoke_worker` first ran) — `pinned-run.ts`'s `resolvePinnedRunSettings`,
+ * which a continuation shares: a since-deprecated pinned version still runs, and a missing
+ * definition row degrades to no `model`/`skillsInline`/`egressDeny` (that file's doc comment).
  */
 async function spawnWorkerRunForRetry(
   deps: TaskRuntimeDeps,
@@ -829,62 +815,12 @@ async function spawnWorkerRunForRetry(
       throw new RetryAuthorityLostError('the principal the Task acts for no longer exists');
     }
 
+    // P2-10 / S3.13 / S10 E1 / P-A2 / S7-E: the run settings re-resolved from the Task's own pinned
+    // definition — shared with a continuation (pinned-run.ts).
     const { model, skillsInline, loadedSkills, definitionName, egressDeny, systemPrompt, image } =
-      await withWorkspace(deps.pool, { workspaceId, principalId: onBehalfOf }, async (client) => {
-        const definition = await getWorkerDefinition(client, workspaceId, {
-          definitionId: task.workerDefinitionId,
-          version: task.workerDefinitionVersion,
-        });
-        if (!definition) {
-          // No definition row (should not happen — see this function's own doc comment): fall back
-          // to the Task's own pinned id so `ensureWorkerAgentPrincipal` still gets a usable
-          // `display_name`, same "best effort, never blocks the caller" convention `model`/
-          // `skillsInline`/`egressDeny` already use one line above.
-          return {
-            model: undefined,
-            skillsInline: [],
-            loadedSkills: [],
-            definitionName: task.workerDefinitionId,
-            egressDeny: undefined,
-            systemPrompt: undefined,
-            // S7-E: still resolved even on this fallback path — the retry container must still
-            // pick up the platform's current active runtime image.
-            image: await resolveActiveRuntimeImage(client),
-          };
-        }
-        const content = readDefinitionContent(definition.definition);
-        // S3.13: same fallback `invoke.ts`'s initial spawn applies — only consulted when the
-        // WorkerDefinition itself declares no model, never a widening of what it pinned.
-        // `EffectiveAgentProfile.model` is always a concrete `string` (`''` = "nothing configured
-        // anywhere", `governance/agent-profile/resolve.ts`'s own doc comment) — normalized to
-        // `undefined` here, same as `invoke.ts`'s own identical fallback.
-        const effectiveModel =
-          content.model === undefined
-            ? (await readEffectiveAgentProfile(client, workspaceId, onBehalfOf)).model || undefined
-            : undefined;
-        // S10 E1: re-resolved for the retry — a Skill may have been deprecated or superseded since
-        // the first attempt, and the new WorkerRun records what *it* loads (worker_run_skills).
-        const resolvedSkills = await resolveSkillsInline(client, workspaceId, content.skills ?? []);
-        return {
-          model: content.model ?? effectiveModel ?? undefined,
-          skillsInline: resolvedSkills.skillsInline,
-          loadedSkills: resolvedSkills.loadedSkills,
-          definitionName:
-            typeof definition.definition.name === 'string'
-              ? definition.definition.name
-              : definition.id,
-          egressDeny: content.egressDeny,
-          // P-A2: same composition as `invoke.ts`'s initial spawn — the retry container must carry
-          // the same prompt the first attempt did.
-          systemPrompt: composeSystemPrompt({
-            base: content.systemPrompt,
-            instanceInstructions: await readInstanceInstructions(client),
-          }),
-          // S7-E: read fresh alongside systemPrompt above — the retry container must pick up the
-          // platform's current active runtime image, same as the initial spawn (invoke.ts).
-          image: await resolveActiveRuntimeImage(client),
-        };
-      });
+      await withWorkspace(deps.pool, { workspaceId, principalId: onBehalfOf }, (client) =>
+        resolvePinnedRunSettings(client, workspaceId, onBehalfOf, task),
+      );
 
     await spawnWorkerRun(deps, workspaceId, {
       task,

@@ -49,10 +49,17 @@ export {
   type ReadTaskHandoffResult,
   readTaskHandoff,
   recordTaskHandoff,
-  registerTaskHandoffConsumer,
-  type TaskHandoffEventSource,
   type TaskHandoffJudgment,
 } from './handoff.js';
+export {
+  CONTINUATION_CONCURRENCY_WAIT_MS,
+  ContinuationDeferredError,
+  registerTaskHandoffConsumer,
+  startTaskContinuation,
+  type TaskContinuationOutcome,
+  type TaskHandoffEventSource,
+  type TaskNotContinuedReason,
+} from './continuation.js';
 
 export {
   type GoalRunUsage,

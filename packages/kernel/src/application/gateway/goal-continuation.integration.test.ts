@@ -451,6 +451,32 @@ describe.runIf(DATABASE_URL !== undefined)(
       })) as Record<string, unknown>;
       expect(earlier).not.toHaveProperty('continuationOf');
 
+      // The handoff is redacted when it is written (`scrubReport`); a read masks it again, for a
+      // row written before a rule knew its pattern. Stored as it came here, it is still shown
+      // masked to the continuing Worker and to the requester.
+      await raw(
+        `update tasks set result = result || jsonb_build_object(
+                'summary', $3::text, 'unfinished', jsonb_build_array($4::text))
+          where workspace_id = $1 and id = $2`,
+        [
+          workspaceId,
+          first.id,
+          'scanned the first rack token=synthetic-continuation-1',
+          'scan racks 2 and 3 password=synthetic-continuation-2',
+        ],
+      );
+      for (const caller of [await workerOf(second.id), human(requester)]) {
+        const read = (await dispatchCapability({ pool }, caller, 'get_task', {
+          taskId: second.id,
+        })) as { continuationOf: Record<string, unknown> };
+        expect(read.continuationOf).toEqual({
+          taskId: first.id,
+          summary: 'scanned the first rack token=[redacted]',
+          findings: HANDOFF.findings,
+          unfinished: ['scan racks 2 and 3 password=[redacted]'],
+        });
+      }
+
       await report(second.id, { summary: 'scanned every rack', output: { hosts: ['h1', 'h2'] } });
       await advanceOnce(goalRunId, requester);
       expect(await stepRun(goalRunId, 'scan')).toMatchObject({ status: 'succeeded' });
