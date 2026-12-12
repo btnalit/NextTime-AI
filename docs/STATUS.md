@@ -5,7 +5,7 @@
 > 拆解与实现说明在 `development-tasks.md`，评估在 `retrospective-*.md` / `code-review-*.md`，
 > 本文只链接不复制。与代码冲突时以代码为准，并修正本文。
 
-最后更新：2026-12-12 第一批（成批记录 #1771–#1777：**对话附件第二期 AT4 完成**（解析服务成第 12 个镜像，文档、表格、PDF 按页按行读，控制台与验收场景都接上，文档开关默认关；core 0069）；关 1092（P2）、1093；登记 1096–1098；release.md 加 §3.257 与 core 0069 一行）。
+最后更新：2026-12-12 第二批（成批记录 #1779：关 1096；巡检 12-12：development-tasks 的 S10 实现说明移到 archive、上限降到 440000，登记 1099（topic=doc-claim-inexact））。
 
 ## 1. 入口指引
 
@@ -485,9 +485,10 @@ P3 分两档（维护者 2026-11-17）：「一律登记」不变，2026-11-17 �
 | 1093 | 第 10 处落库 COMMIT 没提交成的那一支缺反向测试，把 `landedAfterAll` 改成恒真测试照样过（#1769 内核、凭据席位 `site10-commit-readback-negative-unpinned`） | P3 | 内核 + 凭据 | 关闭（#1771，a0e2a75：反向测试带上，`landedAfterAll` 恒真的变异能抓到） |
 | 1094 | `host-upgrade-brief --force` 从早于 v0.70.1 的版本试跑时，§3.133–§3.220 不再列出，也不提示去 archive 找（#1763 主机/CI 席位） | P3 | 主机/CI | 开放（挂起：本周新 P3 默认挂起） |
 | 1095 | `drill-upgrade.sh`、`operations.md` 里有几处「release.md §3.2」之类的文字引用，标题已删、正文在 archive（#1763 主机/CI 席位） | P3 | 文档 | 开放（挂起：本周新 P3 默认挂起） |
-| 1096 | 内核 pino 的 `err` 序列化照抄 pg 错误的 `detail`、`where`，约束失败时会把行内容写进日志（片段正文写入早就如此；#1774 只收了附件处理一处；`onAttachmentExpiryError` 仍是 `app.log.error(err)`，`attachments` 行里有文件名和摘要）。整类做法：`accessLogOptions` 加一个丢掉这两个字段的 `err` 序列化（#1774 凭据席位） | P3 | 内核 + 凭据 | 开放（挂起：单开 PR） |
+| 1096 | 内核 pino 的 `err` 序列化照抄 pg 错误的 `detail`、`where`，约束失败时会把行内容写进日志（片段正文写入早就如此；#1774 只收了附件处理一处；`onAttachmentExpiryError` 仍是 `app.log.error(err)`，`attachments` 行里有文件名和摘要）。整类做法：`accessLogOptions` 加一个丢掉这两个字段的 `err` 序列化（#1774 凭据席位） | P3 | 内核 + 凭据 | 关闭（#1779，0122766：内核日志里的数据库错误不再带行的值，`detail`、`where` 不进日志，含 `onAttachmentExpiryError`） |
 | 1097 | 平台设置的文档开关没说这个平台配没配解析服务，打开前看不出开了能不能用（运行状态页能看到解析服务的状态；#1776 UX 席位） | P3 | 控制台 | 开放（挂起：本周新 P3 默认挂起） |
-| 1098 | staging 演练的 `rollback-code` 回退前不删目标版本有、`--from` 版本没有的服务（`docker compose rm -sf`），孤儿容器的 compose 警告让 v0.70.1 的 `ops-runner-yaml` 失败，打出「代码在新 schema 上不通过」的通用 NOTE，误导写回滚说明的人（#1778 主机/CI 席位） | P3 | 主机/CI | 开放（阶段内处理：AT4 作者或主机/CI 席位） |
+| 1098 | staging 演练的 `rollback-code` 回退前不删目标版本有、`--from` 版本没有的服务（`docker compose rm -sf`），孤儿容器的 compose 警告让 v0.70.1 的 `ops-runner-yaml` 失败，打出「代码在新 schema 上不通过」的通用 NOTE，误导写回滚说明的人（#1778 主机/CI 席位） | P3 | 主机/CI | 开放（阶段内处理：AT4 作者或主机/CI 席位；一并改 `staging-rehearsal.md` 里「rollback-code NOTE 说明要恢复数据库」那句，#1778 主机/CI 复判） |
+| 1099 | 文档里的说法比代码或实测说得更满、或位置不准（topic=doc-claim-inexact，可选建议在两个 PR 出现：#1670 `web-console.md` 写「自己那一行事先就有一句说明」，实际在抽屉角色选择框下面；#1772 设计 §15 写「镜像里…读回 1000」，那时还没有镜像、只在本地按镜像条件试过）。第三次出现时归并成类、开设计决定（dev-loop §4） | P3 | 文档 | 开放（挂起：巡检 12-12 登记，本周新 P3 默认挂起） |
 
 ## 5. 更新规则
 
