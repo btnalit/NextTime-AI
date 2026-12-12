@@ -44,6 +44,7 @@ import { RefChip } from '../ui/RefChip.js';
 import { SkeletonRows } from '../ui/Skeleton.js';
 import { useToast } from '../ui/Toast.js';
 import { ActingThroughChip } from './ActingThroughChip.js';
+import { AuditFailedAfterCommitChip } from './AuditFailedAfterCommitChip.js';
 import { AuditMigrationActor } from './AuditMigrationActor.js';
 import { AuditPayloadNotes, adminProposalBreakerTarget } from './AuditPayloadNotes.js';
 import { AuditRefusedChip } from './AuditRefusedChip.js';
@@ -432,6 +433,7 @@ export function AuditLogSection({
                      *  text an auditor filters by. */}
                     <span>{actionLabel(row.action, t)}</span>
                     <AuditRefusedChip payload={row.payload} />
+                    <AuditFailedAfterCommitChip payload={row.payload} />
                     <AuditUnchangedChip payload={row.payload} />
                     <span className="mono text-3 text-small">{row.action}</span>
                     <time className="text-3 text-small" title={formatDateTime(row.createdAt)}>

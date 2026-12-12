@@ -260,20 +260,31 @@ describe.runIf(DATABASE_URL !== undefined)(
     }
 
     /** Legacy 735: the platform audit rows of one `create_workspace` call, found by the name it
-     *  asked for — its own row, the hand-written `workspace.created`, and any
-     *  `workspace.create_failed` — in that order, with each row's `details`. */
+     *  asked for — its own row, the hand-written `workspace.created`, any
+     *  `workspace.create_failed`, and (legacy 1089) the call's second row when it failed after its
+     *  commit, read as `create_workspace (after commit)` — in that order, with each row's
+     *  `details`. */
     async function attemptRows(
       name: string,
     ): Promise<{ action: string; details: Record<string, unknown> | null }[]> {
-      const order = ['create_workspace', 'workspace.created', 'workspace.create_failed'];
+      const order = [
+        'create_workspace',
+        'workspace.created',
+        'workspace.create_failed',
+        'create_workspace (after commit)',
+      ];
       const { rows } = await withAdminClient(pool, (client) =>
         client.query<{ action: string; details: Record<string, unknown> | null }>(
-          `select a.action, a.payload->'details' as details from audit_records a
+          `select a.action || case when a.payload ? 'afterCommit' then ' (after commit)' else '' end
+                    as action,
+                  a.payload->'details' as details
+             from audit_records a
             where a.workspace_id is null and a.action = any($2::text[])
               and a.resource_id = (
                 select c.resource_id from audit_records c
-                 where c.action = 'create_workspace' and c.payload->'params'->>'name' = $1)`,
-          [name, order],
+                 where c.action = 'create_workspace' and c.payload->'params'->>'name' = $1
+                   and not c.payload ? 'afterCommit')`,
+          [name, order.slice(0, 3)],
         ),
       );
       return rows.sort((a, b) => order.indexOf(a.action) - order.indexOf(b.action));
@@ -889,6 +900,8 @@ describe.runIf(DATABASE_URL !== undefined)(
                 sqlState: null,
               },
             },
+            // Legacy 1089: and the call's own second row, as every call that fails after its commit.
+            { action: 'create_workspace (after commit)', details: null },
           ]);
         }
       });
@@ -923,6 +936,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           'create_workspace',
           'workspace.created',
           'workspace.create_failed',
+          'create_workspace (after commit)',
         ]);
         expect(rows[2]?.details).toEqual({
           code: null,
@@ -968,6 +982,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           'create_workspace',
           'workspace.created',
           'workspace.create_failed',
+          'create_workspace (after commit)',
         ]);
         expect(rows[2]?.details).toEqual({
           code: null,

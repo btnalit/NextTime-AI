@@ -76,11 +76,12 @@ export function loggedRequest(req: LoggedRequestSource): {
  * The fields of a database error that quote values (node-postgres's `DatabaseError`, one field per
  * field of the server's ErrorResponse): `detail` holds the failing row (`Failing row contains (…)`,
  * `Key (…)=(…) already exists`), `where` the context — a PL/pgSQL line, the SQL statement with its
- * literals, a COPY line's value —, `internalQuery` the text of a statement a function ran. The
- * rest names where it failed (`code`, `schema`, `table`, `column`, `constraint`, `routine`, …):
- * identifiers, which is what finding the failing statement needs.
+ * literals, a COPY line's value —, `internalQuery` the text of a statement a function ran, `hint`
+ * whatever a function's `RAISE … USING HINT` put in it (#1779 kernel review). The rest names where
+ * it failed (`code`, `schema`, `table`, `column`, `constraint`, `routine`, …): identifiers, which is
+ * what finding the failing statement needs.
  */
-const VALUE_FIELDS = ['detail', 'where', 'internalQuery'] as const;
+const VALUE_FIELDS = ['detail', 'where', 'internalQuery', 'hint'] as const;
 
 type Serialized = Record<string, unknown>;
 

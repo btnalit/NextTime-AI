@@ -607,6 +607,27 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(JSON.stringify(summary)).not.toContain(admin.login);
     });
 
+    it('platform_state_audit: a call that failed after its commit counts once (legacy 1089)', async () => {
+      const { caller } = await agent();
+      // The call's own row, and the second one dispatch writes when its continuation fails.
+      await withAdminClient(pool, (client) =>
+        client.query(
+          `insert into audit_records (workspace_id, actor_user_id, action, payload)
+           values (null, $1, 'purge_workspace', '{}'::jsonb),
+                  (null, $1, 'purge_workspace',
+                   '{"afterCommit": true, "outcome": "failed",
+                     "failure": {"code": "internal_error", "status": 500}}'::jsonb)`,
+          [admin.id],
+        ),
+      );
+      const { outcome } = await call(caller, 'platform_state_audit');
+      const summary = outcome as PlatformStateAuditWire;
+      expect(summary.writesByAction).toEqual(
+        expect.arrayContaining([{ action: 'purge_workspace', count: 1 }]),
+      );
+      expect(summary.recent.filter((write) => write.action === 'purge_workspace')).toHaveLength(1);
+    });
+
     it('platform_state_audit: reads go before the scan limit, so a flood of them pushes no write out', async () => {
       const { caller } = await agent();
       await withAdminClient(pool, (client) =>
