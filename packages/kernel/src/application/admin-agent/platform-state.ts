@@ -455,6 +455,8 @@ export async function readAuditState(
         -- reads go before the limit: each platform_state_* call writes a platform audit row of
         -- its own, and an agent reading often would otherwise push the writes out of the scan
         and a.action <> all($3::text[])
+        -- legacy 1089: a call that failed after its commit has a second row; the call counts once
+        and not (a.payload ? 'afterCommit')
       order by a.created_at desc, a.id desc
       limit $2`,
     [PLATFORM_STATE_AUDIT_WINDOW_HOURS, PLATFORM_STATE_AUDIT_SCAN_ROWS + 1, [...READ_ACTIONS]],

@@ -18,6 +18,7 @@ import { type ProviderStatusKind, describeProviderHealth } from '../../lib/provi
 import { hrefs } from '../../lib/router.js';
 import { labelText, statusChipStyle } from '../../lib/status-tone.js';
 import { BindApiKeyForm } from '../BindApiKeyForm.js';
+import { AuditFailedAfterCommitChip } from '../audit/AuditFailedAfterCommitChip.js';
 import { AuditRefusedChip } from '../audit/AuditRefusedChip.js';
 import { AuditUnchangedChip } from '../audit/AuditUnchangedChip.js';
 import { Meter, StatTile, type StatTileDeco } from '../kit/data-panel.js';
@@ -613,6 +614,7 @@ function PlatformOverviewBody({
                   <>
                     {actionLabel(row.action, t)}
                     <AuditRefusedChip payload={row.payload} detailsBelow={false} />
+                    <AuditFailedAfterCommitChip payload={row.payload} detailsBelow={false} />
                     <AuditUnchangedChip payload={row.payload} />
                   </>
                 }

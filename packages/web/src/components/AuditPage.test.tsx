@@ -592,6 +592,49 @@ describe('AuditPage entry points', () => {
     expect(within(refused).queryByTestId('audit-unchanged')).toBeNull();
   });
 
+  it('legacy 1089: the second row of a call that failed after its commit says 提交后失败 and its code, never 被拦下', async () => {
+    const http = scriptedHttp({
+      audit_query: () => ({
+        items: [
+          auditRow({
+            id: 'audit-after',
+            action: 'refresh_operation_governance',
+            payload: {
+              afterCommit: true,
+              outcome: 'failed',
+              failure: { code: 'manifest_changed', status: 409 },
+            },
+          }),
+          auditRow({ id: 'audit-call', action: 'disable_principal', payload: {} }),
+        ],
+      }),
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+    });
+    renderPage(http);
+
+    const list = await screen.findByTestId('audit-list');
+    const rows = within(list).getAllByTestId('audit-row');
+    const rowOf = (action: string) => {
+      const found = rows.find((row) =>
+        Array.from(row.querySelectorAll('.mono')).some((el) => el.textContent === action),
+      );
+      if (!found) throw new Error(`no row for ${action}`);
+      return found;
+    };
+    const after = rowOf('refresh_operation_governance');
+    const chip = within(after).getByTestId('audit-failed-after-commit');
+    expect(chip.textContent).toBe('提交后失败');
+    expect(chip.getAttribute('title')).toContain('已经提交的改动保留');
+    expect(within(after).getByTestId('audit-failed-after-commit-code').textContent).toBe(
+      'manifest_changed',
+    );
+    expect(within(after).queryByTestId('audit-refused')).toBeNull();
+    expect(
+      within(rowOf('disable_principal')).queryByTestId('audit-failed-after-commit'),
+    ).toBeNull();
+  });
+
   it('legacy 740: a row a migration wrote says 升级时写入 and names the migration, not the member it recorded', async () => {
     const http = scriptedHttp({
       audit_query: () => ({
