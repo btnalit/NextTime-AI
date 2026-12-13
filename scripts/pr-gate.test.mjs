@@ -1,7 +1,7 @@
 // Unit tests for scripts/pr-gate.mjs's checks, on fixtures (the command itself reads GitHub).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { baseMergeTester, bringsOnly, checkProblems, compareCommits, countsFor, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
+import { baseMergeTester, bringsOnly, checkProblems, compareCommits, countsFor, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
@@ -229,6 +229,42 @@ test('releaseChecks: each gate fails on its own', () => {
   // A skipped audit is a failed gate, never RESULT ok.
   const skipped = release({ audit: { ok: false, detail: 'skipped (--skip-audit)' } });
   assert.match(render(skipped), /FAIL audit — skipped[\s\S]*RESULT failed=audit$/);
+});
+
+test('releaseChecks: the freeze for this version needs every task merged and every listed row closed', () => {
+  const freeze = {
+    version: '0.70.1',
+    since: '2026-12-13',
+    tasks: [
+      { id: 'W3-3b', what: 'no-progress judgment', mergedIn: 1795 },
+      { id: 'W3-3c', what: 'chain-end notice', mergedIn: null },
+    ],
+    legacy: [681],
+  };
+  const pending = release({ freeze, merged: new Map([[1795, true]]) });
+  assert.deepEqual(failed(pending), ['freeze']);
+  const detail = pending.find((c) => c.name === 'freeze').detail;
+  assert.match(detail, /W3-3c is not merged yet/);
+  assert.match(detail, /legacy 681 is listed in the freeze and still open/);
+  const done = { ...freeze, tasks: freeze.tasks.map((t) => ({ ...t, mergedIn: t.mergedIn ?? 1796 })) };
+  const both = new Map([[1795, true], [1796, true]]);
+  const closed = STATUS_MD('已关闭（#1）');
+  assert.deepEqual(failed(release({ freeze: done, merged: both, statusMd: closed })), []);
+  // A number that is not a merged pull request does not count.
+  const notMerged = release({ freeze: done, merged: new Map([[1795, true], [1796, false]]), statusMd: closed });
+  assert.match(notMerged.find((c) => c.name === 'freeze').detail, /W3-3c: #1796 is not a merged pull request/);
+  // No freeze, or one for a later version, does not apply.
+  assert.deepEqual(failed(release()), []);
+  assert.deepEqual(failed(release({ freeze: { ...freeze, version: '0.71.0' } })), []);
+  // One for an earlier version nobody cleared stops the release.
+  const stale = release({ freeze: { ...done, version: '0.70.0' }, merged: both });
+  assert.deepEqual(failed(stale), ['freeze']);
+  assert.match(stale.find((c) => c.name === 'freeze').detail, /still freezes 0\.70\.0 .*clear release\.freeze/);
+});
+
+test('freezeProblems: nothing to judge without a freeze or a release version', () => {
+  assert.equal(freezeProblems({}).detail, 'no release freeze');
+  assert.deepEqual(freezeProblems({ freeze: { version: '0.71.0', tasks: [], legacy: [] } }).problems, []);
 });
 
 test('gateSourceCheck: the gate run from a PR branch is the PR\'s own gate, not a pass', () => {

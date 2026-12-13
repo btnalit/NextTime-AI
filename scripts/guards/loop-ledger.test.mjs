@@ -12,6 +12,7 @@ import {
   lintBudgets,
   lintConfig,
   lintConfigDeps,
+  lintFreeze,
   lintHostVersion,
   lintLegacy,
   lintReleaseSections,
@@ -175,6 +176,47 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   // The stall alarm's line (dev-loop §7) is optional; given, a positive whole number of hours.
   assert.deepEqual(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 24 } }), []);
   assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 0 } })[0], /stallAlarmIdleHours/);
+});
+
+const FREEZE = {
+  version: '0.71.0',
+  since: '2026-12-13',
+  tasks: [
+    { id: 'W3-3b', what: 'no-progress judgment', mergedIn: null },
+    { id: 'W3-3c', what: 'chain-end notice', mergedIn: 1795 },
+  ],
+  legacy: [],
+};
+
+test('lintConfig: a release freeze names a version, a date, tasks with unique ids and a legacy list', () => {
+  const withFreeze = (freeze) => lintConfig({ ...CONFIG, release: { ...CONFIG.release, freeze } });
+  assert.deepEqual(withFreeze(FREEZE), []);
+  assert.deepEqual(withFreeze({ ...FREEZE, legacy: [967] }), []);
+  assert.match(withFreeze({ ...FREEZE, version: 'v0.71.0' })[0], /release\.freeze\.version/);
+  assert.match(withFreeze({ ...FREEZE, since: '12-13' })[0], /release\.freeze\.since/);
+  assert.match(withFreeze({ ...FREEZE, tasks: [] })[0], /release\.freeze\.tasks/);
+  assert.match(withFreeze({ ...FREEZE, tasks: [FREEZE.tasks[0], FREEZE.tasks[0]] })[0], /unique ids/);
+  assert.match(withFreeze({ ...FREEZE, tasks: [{ ...FREEZE.tasks[0], mergedIn: '#1795' }] })[0], /mergedIn/);
+  assert.match(withFreeze({ ...FREEZE, tasks: [{ id: 'W3-3b', mergedIn: null }] })[0], /release\.freeze\.tasks/);
+  assert.match(withFreeze({ ...FREEZE, legacy: undefined })[0], /release\.freeze\.legacy/);
+  assert.match(withFreeze({ ...FREEZE, legacy: [967, 967] })[0], /release\.freeze\.legacy/);
+});
+
+test('lintFreeze: while frozen only a P1 or a listed row may carry the release-blocker mark', () => {
+  const rows = parseLegacyTable(
+    table(
+      row(900, '开放（发版前必须关闭）', 'P1'),
+      row(901, '开放（阶段内处理；发版前必须关闭）', 'P2'),
+      row(902, '开放（挂起：x）'),
+      row(903, '已关闭（#1；原标发版前必须关闭）', 'P2'),
+    ),
+  );
+  assert.deepEqual(lintFreeze(rows, undefined), []); // no freeze, no rule
+  const problems = lintFreeze(rows, FREEZE);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^legacy 901 .*0\.71\.0 prerequisites/);
+  assert.deepEqual(lintFreeze(rows, { ...FREEZE, legacy: [901] }), []);
+  assert.match(lintFreeze(rows, { ...FREEZE, legacy: [901, 4242] })[0], /lists 4242, which is not a row/);
 });
 
 test('lintConfig: the console lane is active or paused since a date; no other lane can be paused', () => {

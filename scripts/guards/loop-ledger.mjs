@@ -23,6 +23,10 @@
 //                  must be such a variable.
 //   loop state     docs/state/loop.json is well-formed, and the host version it names is a
 //                  release tag no newer than this checkout's version.
+//   release freeze while `release.freeze` names a version (dev-loop §6), the prerequisites of that
+//                  release are fixed: an open row marked 「发版前必须关闭」 is a P1 or is listed in
+//                  `release.freeze.legacy`, and every listed id is a row of the table.
+//                  `scripts/pr-gate.mjs release` checks the other half: every listed task merged.
 //
 // Rows that broke a rule before the guard existed are listed in `legacy.grandfathered`
 // (id -> rule). The list only shrinks: an entry whose row no longer breaks its rule, or is no
@@ -367,6 +371,46 @@ export function lintConfig(cfg) {
       `"legacy.grandfathered.${id}" must map a row id to cells / level / state / tier`,
     );
   }
+  const freeze = cfg?.release?.freeze;
+  if (freeze !== undefined) {
+    const tasks = Array.isArray(freeze?.tasks) ? freeze.tasks : [];
+    const named = (v) => typeof v === 'string' && v.trim() !== '';
+    need(/^\d+\.\d+\.\d+$/.test(freeze?.version ?? ''), '"release.freeze.version" must look like X.Y.Z');
+    need(
+      /^\d{4}-\d{2}-\d{2}$/.test(freeze?.since ?? '') && !Number.isNaN(Date.parse(freeze.since)),
+      '"release.freeze.since" must be a YYYY-MM-DD date',
+    );
+    need(
+      tasks.length > 0 &&
+        tasks.every((t) => named(t?.id) && named(t.what) && (t.mergedIn === null || (isCount(t.mergedIn) && t.mergedIn > 0))) &&
+        new Set(tasks.map((t) => t.id)).size === tasks.length,
+      '"release.freeze.tasks" must list tasks { id, what, mergedIn: null or the merged PR number } with unique ids',
+    );
+    need(
+      Array.isArray(freeze?.legacy) && freeze.legacy.every((id) => isCount(id) && id > 0) && new Set(freeze.legacy).size === freeze.legacy.length,
+      '"release.freeze.legacy" must be a list of distinct legacy row ids (empty when none)',
+    );
+  }
+  return problems;
+}
+
+/**
+ * While `release.freeze` is set, what may block that release is fixed (dev-loop §6): an open row
+ * marked 「发版前必须关闭」 is a P1 or is listed in `freeze.legacy`; every listed id is in the table.
+ */
+export function lintFreeze(rows, freeze) {
+  if (!freeze) return [];
+  const listed = new Set(freeze.legacy);
+  const problems = rows
+    .filter((r) => isReleaseBlocker(r) && r.level !== 'P1' && !listed.has(r.id))
+    .map(
+      (r) =>
+        `legacy ${r.id} (line ${r.line}): marked 「发版前必须关闭」 while ${LOOP_STATE} freezes the ${freeze.version} prerequisites — only a P1 or a row the coordinator lists in release.freeze.legacy blocks this release; otherwise drop the mark (dev-loop §6)`,
+    );
+  const ids = new Set(rows.map((r) => r.id));
+  for (const id of freeze.legacy.filter((id) => !ids.has(id))) {
+    problems.push(`${LOOP_STATE}: release.freeze.legacy lists ${id}, which is not a row of the legacy table`);
+  }
   return problems;
 }
 
@@ -436,6 +480,7 @@ function main() {
   if (problems.length === 0) {
     const rows = parseLegacyTable(readRepoFile(STATUS));
     problems.push(...lintLegacy(rows, cfg.legacy));
+    problems.push(...lintFreeze(rows, cfg.release.freeze));
     problems.push(...lintBudgets(cfg.docBudgets, fileSize));
     const releaseMd = readRepoFile(RELEASE_MD);
     problems.push(...lintReleaseSections(releaseMd, cfg.release.hostStepTagFromSection));

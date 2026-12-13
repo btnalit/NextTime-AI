@@ -220,7 +220,8 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 控制台车道近 `cadence.laneMergeAuditDays` 天合入的 PR，主线车道的席位是否都对合入的 head 给了 pass | 同上 | 同上 |
 | 内核事务开着时不等没登记的外部调用；登记写明 A、B 档，两档的数与基线一致、只降不升；只在允许的文件里手开事务（规则见 `docs/kernel-transactions.md`） | `packages/kernel/src/substrate/tx-external-call`（测试里抛错、生产里警告）、`scripts/guards/tx-external-calls.mjs`、`ratchet-shrinks.mjs` | 内核测试、CI `guards`、`pnpm ci:guards` |
 | 带过 `ratchet-raise` 标签的 PR 另要 `labelSeats` 列的席位 | `scripts/pr-gate.mjs merge`、`review-route.mjs --pr` | 合并前 |
-| 发版前：检查全绿、不落后、手写说明在、没有发版阻塞遗留、`pnpm audit` 干净 | `scripts/pr-gate.mjs release` | 合并线程，合 release PR 前 |
+| 发版前：检查全绿、不落后、手写说明在、没有发版阻塞遗留、`pnpm audit` 干净；有发版前提冻结时，冻结的任务都已合入、列出的遗留都已关闭，冻结不是给已发的版本留下的（§6） | `scripts/pr-gate.mjs release` | 合并线程，合 release PR 前 |
+| 发版前提冻结期间，标「发版前必须关闭」的开放遗留只能是 P1 或列在 `release.freeze.legacy` 里的行（§6） | `scripts/guards/loop-ledger.mjs` | CI `guards`、`pnpm ci:guards` |
 | 主机升级的起点、迁移数、要读的小节、演练是这条路径且是绿的 | `scripts/host-upgrade-brief.mjs` | 合并线程，出简报时 |
 | 主机落后、遗留净流入、记录提交占比、文档体积、沉寂的 PR、该归档的稿子 | `scripts/loop-health.mjs` | 协调线程的定时巡检 |
 | 可选建议的主题词在第二个 PR 出现而没有登记 | `scripts/loop-health.mjs --github` | 同上 |
@@ -243,6 +244,11 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
   `release.md` 只有主机升级之后才能瘦，所以它的上限留得宽；主机没升而它到了上限，是主机落后的信号：
   告诉协调线程，再用带 `ratchet-raise` 标签、经评审的 PR 抬上限，不让云端的工作停在等主机上；这个标签让 PR 另要
   host-ci 席位（`labelSeats`，§2.1）。
+- **发版前提冻结**（2026-12-13）。下一个版本必须带上哪些东西，由协调线程定，写进 `docs/state/loop.json` 的 `release.freeze`：
+  版本、起始日、任务（`id`、`what`、`mergedIn`）和遗留号；之后要加进去也由协调线程定。冻结期间，标「发版前必须关闭」的开放遗留
+  只能是 P1 或列在 `release.freeze.legacy` 里的（守卫拦），别的发现照常登记、分档，不再拦这一版。任务的 PR 合入后，合并线程在
+  下一次记录里把 `mergedIn` 填成它的 PR 号；`pr-gate release` 要每个任务都填了、那个 PR 确实已合入、列出的遗留都已关闭。
+  发版后的那次记录删掉 `release.freeze`：tag 出来后它还在，`loop-health` 报「该处理」，下一个 release PR 的 `pr-gate release` 也不过。
 - **共享文件夹**按它自己 README 的归档规则；`loop-health --project-files <目录>` 列出已发版而没归档的验收稿
   和给旧 tag 写的升级提示词。
 - **项目记忆索引**不超过 12 KB；`loop-health --memory-index <文件>` 在 85% 时提醒。
