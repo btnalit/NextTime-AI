@@ -1906,6 +1906,19 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await rounds(goalRunId)).toMatchObject([
         { status: 'abandoned', outcome_reason: 'run_left_pause' },
       ]);
+      // Legacy 967 stage 3 (W3-2): only a goal step's attempt may hand off unfinished work without
+      // its output. A planner's report is never continued, so one listing `unfinished` and no
+      // output is still refused by the planner's output contract — the only check left here, with
+      // no running round to hold the report to a plan.
+      const handedOff = await refusal(
+        dispatchCapability({ pool }, await workerOf(task.id), 'report_task_result', {
+          summary: 'planned half of it',
+          unfinished: ['plan the renewal steps'],
+        }),
+      );
+      expect(handedOff).toMatchObject({ status: 400, code: 'invalid_params' });
+      expect(handedOff.message).toContain("what the goal planner's report must be");
+      expect((await plannerTask(round.id)).status).toBe('running');
       // A plan that would not pass (an unknown Worker) is no longer the planner's to fix.
       await report(task.id, {
         decision: 'revise',

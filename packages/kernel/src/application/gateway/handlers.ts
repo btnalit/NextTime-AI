@@ -2751,6 +2751,8 @@ function toWireTask(
     readonly fromTrigger?: FromTriggerView;
     /** Legacy 967 stage 3 (W3-2): the Task it continues and its handoff, for `get_task`. */
     readonly continuationOf?: ContinuationOf;
+    /** Legacy 967 stage 3 (W3-3): the Task that continues it, for `get_task`. */
+    readonly continuedBy?: string;
   } = {},
 ) {
   const turn = task.createdByActivityId
@@ -2815,6 +2817,7 @@ function toWireTask(
     ...(options.continuationOf !== undefined
       ? { continuationOf: shownFreeTextIn(options.continuationOf) as ContinuationOf }
       : {}),
+    ...(options.continuedBy !== undefined ? { continuedBy: options.continuedBy } : {}),
   };
 }
 
@@ -2908,6 +2911,14 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
     task.continuedFrom !== null
       ? await readContinuationOf(client, workspaceId, task.continuedFrom)
       : null;
+  // W3-3: and the Task that continues it, if any (one at most, task/0021) — it acts for the same
+  // person (the 0021 guard), so whoever may read this Task may read that one.
+  const continuedBy = (
+    await client.query<{ id: string }>(
+      'select id from tasks where workspace_id = $1 and continued_from = $2',
+      [workspaceId, task.id],
+    )
+  ).rows[0]?.id;
   // The Task's own Worker reads the input it runs on as stored (`toWireTask`'s doc comment).
   const sessionId = ctx?.claims?.sid;
   const ownWorker =
@@ -2917,6 +2928,7 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
       inputAsStored: ownWorker,
       ...(fromTrigger ? { fromTrigger } : {}),
       ...(continuationOf ? { continuationOf } : {}),
+      ...(continuedBy !== undefined ? { continuedBy } : {}),
       // Legacy 761: and learns which capabilities its Handle holds — the verified claims
       // `authorizeCapabilityCall` checks every call against — so it does not call one that is
       // refused as `not_in_scope` (worker mode's `search` for context).

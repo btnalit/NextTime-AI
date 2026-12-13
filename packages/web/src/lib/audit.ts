@@ -270,6 +270,10 @@ export const AUDIT_LIFECYCLE_ACTIONS = [
   'plan_revision.propose',
   'task.budget_handed_down',
   'task.budget_handed_back',
+  // Legacy 967 stage 3 (W3-3): a delegation that stopped near its budget with work left, continued
+  // as a next Task or not (`application/task/continuation.ts`).
+  'task.continue',
+  'task.not_continued',
   'action_request.release',
   'action_request.reconcile',
   'action_request.reexecute',
