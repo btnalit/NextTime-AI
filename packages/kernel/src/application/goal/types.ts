@@ -122,6 +122,9 @@ export interface StepRunRow {
   readonly waitingReason: StepRunWaitingReason | null;
   readonly failureCategory: StepRunFailureCategory | null;
   readonly attemptCount: number;
+  /** Legacy 967 stage 3 (W3-2, goal/0025): while the step is `ready` after a `continue`, the
+   *  attempt Task its next attempt continues; `null` otherwise. */
+  readonly continuesTaskId: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly endedAt: Date | null;
@@ -272,7 +275,8 @@ export function mapPlanRevisionRow(row: PlanRevisionDbRow): PlanRevisionRow {
 
 export const STEP_RUN_ROW_COLUMNS =
   'workspace_id, id, goal_run_id, step_key, introduced_in_revision, superseded_in_revision, ' +
-  'status, waiting_reason, failure_category, attempt_count, created_at, updated_at, ended_at';
+  'status, waiting_reason, failure_category, attempt_count, continues_task_id, created_at, ' +
+  'updated_at, ended_at';
 
 export interface StepRunDbRow {
   workspace_id: string;
@@ -285,6 +289,7 @@ export interface StepRunDbRow {
   waiting_reason: StepRunWaitingReason | null;
   failure_category: StepRunFailureCategory | null;
   attempt_count: number;
+  continues_task_id: string | null;
   created_at: Date;
   updated_at: Date;
   ended_at: Date | null;
@@ -302,6 +307,7 @@ export function mapStepRunRow(row: StepRunDbRow): StepRunRow {
     waitingReason: row.waiting_reason,
     failureCategory: row.failure_category,
     attemptCount: row.attempt_count,
+    continuesTaskId: row.continues_task_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     endedAt: row.ended_at,

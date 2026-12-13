@@ -2663,6 +2663,13 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '失败的步骤被送回去重试。',
     enHint: 'A failed step was sent back to try again.',
   },
+  'step_run.continue': {
+    zh: '目标步骤续作',
+    en: 'Goal step continued',
+    zhHint: '这次尝试快用完预算、还有没做完的事，步骤带着它的交接开始下一次尝试。',
+    enHint:
+      'The attempt ran low on budget with work left; the step starts its next attempt from the handoff.',
+  },
   'step_run.supersede': {
     zh: '目标步骤被修订替换',
     en: 'Goal step superseded',

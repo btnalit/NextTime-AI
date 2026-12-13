@@ -53,6 +53,7 @@ import {
 } from '../../application/linkage/index.js';
 import {
   type CanReadGoal,
+  type ContinuationOf,
   DERIVED_TASK_IDEMPOTENCY_KEY_PREFIX,
   type InvokeWorkerInput,
   type InvokeWorkerResult,
@@ -78,6 +79,7 @@ import {
   prepareWorkerInvocation,
   proposeDefinitionFromCombination,
   readCombinationCandidates,
+  readContinuationOf,
   readHandleObserveExclusions,
   readProcedureOutcomeHints,
   readTaskAttributions,
@@ -2747,6 +2749,8 @@ function toWireTask(
     readonly ontologyVocabulary?: WorkerVocabulary | null;
     /** C-006 TR4: the scheduled task run its goal came from, for every reader. */
     readonly fromTrigger?: FromTriggerView;
+    /** Legacy 967 stage 3 (W3-2): the Task it continues and its handoff, for `get_task`. */
+    readonly continuationOf?: ContinuationOf;
   } = {},
 ) {
   const turn = task.createdByActivityId
@@ -2806,6 +2810,11 @@ function toWireTask(
       ? { ontologyVocabulary: toWireVocabulary(options.ontologyVocabulary) }
       : {}),
     ...(options.fromTrigger !== undefined ? { fromTrigger: { ...options.fromTrigger } } : {}),
+    // Legacy 420: the handoff is the earlier Worker's text, scrubbed at write; one stored before
+    // that reads masked here, as the result does.
+    ...(options.continuationOf !== undefined
+      ? { continuationOf: shownFreeTextIn(options.continuationOf) as ContinuationOf }
+      : {}),
   };
 }
 
@@ -2893,6 +2902,12 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
     workerRuns.map((run) => run.id),
   );
   const fromTrigger = (await readFromTriggerOfTasks(client, workspaceId, [task.id])).get(task.id);
+  // Legacy 967 stage 3 (W3-2): a continuation carries what the Task it continues handed off — part
+  // of this Task's own input, so whoever may read this Task reads it.
+  const continuationOf =
+    task.continuedFrom !== null
+      ? await readContinuationOf(client, workspaceId, task.continuedFrom)
+      : null;
   // The Task's own Worker reads the input it runs on as stored (`toWireTask`'s doc comment).
   const sessionId = ctx?.claims?.sid;
   const ownWorker =
@@ -2901,6 +2916,7 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
     result: toWireTask(task, workerRuns, attributions, {
       inputAsStored: ownWorker,
       ...(fromTrigger ? { fromTrigger } : {}),
+      ...(continuationOf ? { continuationOf } : {}),
       // Legacy 761: and learns which capabilities its Handle holds — the verified claims
       // `authorizeCapabilityCall` checks every call against — so it does not call one that is
       // refused as `not_in_scope` (worker mode's `search` for context).

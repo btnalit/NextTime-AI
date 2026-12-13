@@ -225,6 +225,10 @@ export interface CreateStepAttemptInput {
   /** S11 GO5d-1: the previous attempt this one redoes, when that one ended without an accepted
    *  result (`output-contract.ts`); `null` otherwise. */
   readonly reworkOf: ReworkOf | null;
+  /** Legacy 967 stage 3 (W3-2): the previous attempt this one continues, when that one completed
+   *  with work left and was judged near its token budget (`tasks.continued_from`, task/0021);
+   *  `null` otherwise. Never together with `reworkOf`. */
+  readonly continuedFrom?: string | null;
   /** The previous attempt's snapshot; `null` for the first attempt. */
   readonly previous: RunConfigSnapshot | null;
   /** What is left of the goal's token budget — `null` when nothing caps it. */
@@ -915,9 +919,9 @@ export async function createStepAttemptTask(
        workspace_id, status, on_behalf_of, created_by_activity_id, worker_definition_id,
        worker_definition_version, input, token_budget, duration_limit_sec,
        goal_run_id, step_run_id, plan_revision, step_attempt, run_config_snapshot,
-       output_schema, rework_of, observe_scope
+       output_schema, rework_of, observe_scope, continued_from
      ) values ($1, 'queued', $2, null, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12::jsonb,
-       $13::jsonb, $14::jsonb, $15::uuid[])
+       $13::jsonb, $14::jsonb, $15::uuid[], $16)
      returning ${TASK_ROW_COLUMNS}`,
     [
       workspaceId,
@@ -935,6 +939,7 @@ export async function createStepAttemptTask(
       input.outputSchema === null ? null : JSON.stringify(input.outputSchema),
       input.reworkOf === null ? null : JSON.stringify(input.reworkOf),
       observeScope,
+      input.continuedFrom ?? null,
     ],
   );
   const row = inserted.rows[0];
@@ -950,6 +955,7 @@ export async function createStepAttemptTask(
       stepRunId: input.stepRunId,
       stepAttempt: input.stepAttempt,
       ...(input.reworkOf !== null ? { reworkOfTaskId: input.reworkOf.taskId } : {}),
+      ...(input.continuedFrom ? { continuedFrom: input.continuedFrom } : {}),
       // GO8a: which WorkerSpec the attempt was admitted with, and what of it was set.
       ...(input.spec !== null
         ? { workerSpec: { digest: specDigest, fields: Object.keys(input.spec).sort() } }

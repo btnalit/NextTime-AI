@@ -135,6 +135,20 @@ export const ReworkOfWireSchema = z
   .strict();
 export type ReworkOfWire = z.infer<typeof ReworkOfWireSchema>;
 
+/** Legacy 967 stage 3 (W3-2, `docs/tool-result-and-budget-design-2026-11-27.md` §4.6): the Task
+ *  this one continues and what it handed off — its report's `summary`, `findings` and the
+ *  `unfinished` items it listed — as its result stores them (scrubbed at write). A continuation
+ *  is a fresh run on the same input; this is where it picks up. */
+export const ContinuationOfWireSchema = z
+  .object({
+    taskId: z.string(),
+    summary: z.string(),
+    findings: z.array(z.string()).optional(),
+    unfinished: z.array(z.string()),
+  })
+  .strict();
+export type ContinuationOfWire = z.infer<typeof ContinuationOfWireSchema>;
+
 export const TaskWireSchema = z
   .object({
     id: z.string(),
@@ -180,6 +194,10 @@ export const TaskWireSchema = z
     rejectedOutput: RejectedOutputWireSchema.nullable(),
     /** S11 GO5d-1: the earlier attempt of the step this one redoes, if it is a rework. */
     reworkOf: ReworkOfWireSchema.nullable(),
+    /** Legacy 967 stage 3 (W3-2): only in `get_task`'s answer — the Task this one continues and its
+     *  handoff (`tasks.continued_from`, task/0021). Absent for a Task that continues nothing, and
+     *  from `list_tasks`. */
+    continuationOf: ContinuationOfWireSchema.optional(),
     /** S11 GO11: the only Gatekeepers this Task's Workers may observe through, fixed when the Task
      *  was created — `[]` = none at all. `null` = the Task sets no scope: its Workers observe what
      *  the member's agent may. */

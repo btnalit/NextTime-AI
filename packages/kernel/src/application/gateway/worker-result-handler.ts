@@ -381,7 +381,18 @@ export const reportTaskResultHandler: CapabilityHandler = async (
     outputContract.status !== 'failed' &&
     outputContract.status !== 'cancelled'
   ) {
-    const check = outputContractProblems(outputContract.outputSchema, contract.output);
+    // Legacy 967 stage 3 (W3-2): a goal step's attempt that hands off unfinished work may leave
+    // `output` out — the step's next attempt may continue it, and one that is not continued is
+    // counted as ending without an accepted result (`application/goal/continuation.ts`). An
+    // `output` it does give is held to the schema as always. A planner's or reviewer's report is
+    // never continued, so it still needs its output.
+    const handsOffWithoutOutput =
+      outputContract.purpose === null &&
+      contract.output === undefined &&
+      (contract.unfinished?.length ?? 0) > 0;
+    const check = handsOffWithoutOutput
+      ? { problems: [], problemCount: 0 }
+      : outputContractProblems(outputContract.outputSchema, contract.output);
     if (check.problemCount > 0) {
       throw new TaskOutputRejectedError({
         taskId: workerRun.taskId,

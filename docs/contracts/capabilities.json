@@ -38830,6 +38830,35 @@
             "null"
           ]
         },
+        "continuationOf": {
+          "additionalProperties": false,
+          "properties": {
+            "findings": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "taskId": {
+              "type": "string"
+            },
+            "unfinished": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "taskId",
+            "summary",
+            "unfinished"
+          ],
+          "type": "object"
+        },
         "createdAt": {
           "type": "string"
         },
@@ -55983,6 +56012,35 @@
                   "string",
                   "null"
                 ]
+              },
+              "continuationOf": {
+                "additionalProperties": false,
+                "properties": {
+                  "findings": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "summary": {
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "type": "string"
+                  },
+                  "unfinished": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "taskId",
+                  "summary",
+                  "unfinished"
+                ],
+                "type": "object"
               },
               "createdAt": {
                 "type": "string"
