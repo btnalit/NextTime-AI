@@ -10,6 +10,7 @@ import {
   legacyCounts,
   legacyFlow,
   ownerSeatsWaiting,
+  parkedAges,
   registeredTopics,
   releasesAhead,
   render,
@@ -26,14 +27,14 @@ const cfg = {
   host: { version: 'v0.63.0', appliedOn: '2026-11-06' },
   cadence: { hostLagRemindReleases: 3, hostLagRemindDays: 14, recordCommitShareMax: 0.25, stalePrDays: 3, reviewNoteWindowDays: 30 },
   docBudgets: { 'docs/STATUS.md': { ceiling: 1000, target: 500 } },
-  legacy: { tierRequiredFromId: 821, inStageWipCap: 2, weeklyNewP3Soft: 2, grandfathered: {} },
+  legacy: { tierRequiredFromId: 821, inStageWipCap: 2, weeklyNewP3Soft: 2, parkedExpiryDays: 30, grandfathered: {} },
 };
 const NOW = Date.parse('2026-11-27T06:00:00Z');
 const tag = (name, date = '2026-11-20') => ({ name, date });
 
 /** A quiet week: host on the latest tag, documents under target, nothing new registered. */
 function quiet(overrides = {}) {
-  const legacy = rows(row(900, '开放（挂起：只是排版）'));
+  const legacy = rows(row(900, '开放（挂起 2026-11-20：只是排版）'));
   return {
     cfg,
     now: NOW,
@@ -71,6 +72,42 @@ test('assess: a row waiting for its tier is the coordinator\'s to settle', () =>
   assert.equal(f.owner, '协调线程');
   assert.match(f.message, /1 条.*900/);
   assert.equal(find(assess(quiet()), 'legacy-untriaged'), undefined);
+});
+
+test('parkedAges: parked by a decision, split into run out and undated; 待分档 and other levels are not', () => {
+  const legacy = rows(
+    row(900, '开放（挂起 2026-10-28：满 30 天）'),
+    row(901, '开放（挂起 2026-10-29：差一天）'),
+    row(902, '开放（挂起 2026-10-01：更早）'),
+    row(903, '开放（挂起：没写日期）'),
+    row(904, '开放（挂起：待分档）'),
+    row(905, '开放（挂起 2026-10-01：P2 不按这条到期）', 'P2'),
+    row(906, '关闭（不做：挂起到期，复现再开）'),
+    row(907, '开放（阶段内处理）'),
+  );
+  assert.deepEqual(parkedAges(legacy, NOW, 30), {
+    expired: [
+      { id: 902, since: '2026-10-01' },
+      { id: 900, since: '2026-10-28' },
+    ],
+    undated: [903],
+  });
+});
+
+test('assess: parked rows that ran out are the coordinator\'s to check; undated ones the merge thread\'s to date', () => {
+  const legacy = rows(row(900, '开放（挂起 2026-10-01：只是排版）'), row(901, '开放（挂起：没写日期）'), row(902, '开放（挂起 2026-11-20：还没到）'));
+  const findings = assess(quiet({ legacy, legacyWeekAgo: legacy }));
+  const expired = find(findings, 'legacy-parked-expired');
+  assert.equal(expired.level, 'act');
+  assert.equal(expired.owner, '协调线程');
+  assert.match(expired.message, /1 条 P3 挂起满 30 天：900（2026-10-01）/);
+  assert.match(expired.action, /关闭（不做：挂起到期，复现再开）/);
+  const undated = find(findings, 'legacy-parked-undated');
+  assert.equal(undated.level, 'watch');
+  assert.equal(undated.owner, '合并线程');
+  assert.match(undated.message, /1 条挂起的 P3 没写挂起日期/);
+  assert.equal(find(assess(quiet()), 'legacy-parked-expired'), undefined);
+  assert.equal(find(assess(quiet()), 'legacy-parked-undated'), undefined);
 });
 
 test('legacyFlow: closed, registered and net between two readings', () => {
@@ -189,6 +226,9 @@ test('registeredTopics / repeatedTopics: a second pull request counts until a le
   assert.deepEqual([...registered], ['dup-check']);
   assert.deepEqual(repeatedTopics(topics, registered), [{ topic: 'error-context', pulls: [10, 12] }]);
   assert.deepEqual(repeatedTopics(topics, registeredTopics('topic=error-context，topic=dup-check。')), []);
+  // A row closed because its parked days ran out no longer holds the word: it may come back.
+  const history = '| 991 | 校验写了两遍（`topic=dup-check`） | P3 | 内核 | 关闭（不做：挂起到期，复现再开） |\n| 992 | x（`topic=naming`） | P3 | 内核 | 关闭（#5） |';
+  assert.deepEqual([...registeredTopics('', history)], ['naming']);
 });
 
 test('assess: a topic on a second pull request needs action; without the GitHub reading there is no line', () => {

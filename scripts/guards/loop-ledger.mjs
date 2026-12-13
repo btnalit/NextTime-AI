@@ -6,7 +6,10 @@
 //                  splits it), ids are integers in ascending order, the level is one of the known
 //                  ones, the status starts with a known state, and a P3 registered from
 //                  `legacy.tierRequiredFromId` on that is still open says which tier it is in:
-//                  「开放（阶段内处理…）」 or 「开放（挂起：<理由>）」.
+//                  「开放（阶段内处理…）」 or 「开放（挂起 YYYY-MM-DD：<理由>）」. Against a base
+//                  (`--base <ref>`) a row that becomes parked in the change, or was parked with a
+//                  date on the base, carries that date: the day it went into the parked tier, from
+//                  which `legacy.parkedExpiryDays` count (docs/runbooks/dev-loop.md §4 item 7).
 //   doc budgets    each file in `docBudgets` is no larger than its ceiling. Against a base
 //                  (`--base <ref>`) a ceiling only goes down; a reviewed raise carries the
 //                  `ratchet-raise` label (`--allow-raise`), as scripts/guards/ratchet-shrinks.mjs.
@@ -108,13 +111,34 @@ export function rowState(status) {
   return undefined;
 }
 
-/** `in_stage`, `parked` or undefined, from 「开放（阶段内处理…」 / 「开放（挂起：<理由>」. */
+// 「开放（挂起：<理由>」 or, with the day the row went into the parked tier,
+// 「开放（挂起 YYYY-MM-DD：<理由>」 (docs/runbooks/dev-loop.md §4 item 7).
+const PARKED = /^开放（挂起(?: (\d{4}-\d{2}-\d{2}))?：[^）\s]/;
+
+/** Whether `YYYY-MM-DD` names a day of the calendar (no 02-30). */
+const isDay = (d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+
+/** `in_stage`, `parked` or undefined, from 「开放（阶段内处理…」 / 「开放（挂起[ YYYY-MM-DD]：<理由>」. */
 export function rowTier(status) {
   const s = status.replace(/^\*+/, '');
   if (/^开放（阶段内处理/.test(s)) return 'in_stage';
-  if (/^开放（挂起：[^）\s]/.test(s)) return 'parked';
+  const m = PARKED.exec(s);
+  if (m && (m[1] === undefined || isDay(m[1]))) return 'parked';
   return undefined;
 }
+
+/** The day a parked row went into the parked tier (`YYYY-MM-DD`), or undefined when it says none. */
+export function parkedSince(status) {
+  if (rowTier(status) !== 'parked') return undefined;
+  return PARKED.exec(status.replace(/^\*+/, ''))[1];
+}
+
+/**
+ * A finding registered before anyone could tell its tier (dev-loop.md §4 item 2): written as a
+ * parked row so that this guard accepts it, but no decision has parked it, so it has no date to
+ * show and does not expire; loop-health reports it until it has a tier.
+ */
+export const isUntriaged = (status) => /^开放（挂起(?: \d{4}-\d{2}-\d{2})?：待分档/.test(status.replace(/^\*+/, ''));
 
 /** Still open work. A status with no known state (a grandfathered row) counts as open. */
 export const isOpenRow = (row) => OPEN_STATES.includes(rowState(row.status) ?? 'open');
@@ -142,7 +166,7 @@ function rowViolations(row, legacy) {
     row.id >= legacy.tierRequiredFromId &&
     !rowTier(row.status)
   ) {
-    add('tier', 'an open P3 says its tier: 「开放（阶段内处理…）」 or 「开放（挂起：<理由>）」');
+    add('tier', 'an open P3 says its tier: 「开放（阶段内处理…）」 or 「开放（挂起 YYYY-MM-DD：<理由>）」');
   }
   return out;
 }
@@ -170,6 +194,28 @@ export function lintLegacy(rows, legacy) {
         `legacy.grandfathered["${id}"] = "${rule}": the row no longer breaks that rule or has left the table — remove the entry (the list only shrinks)`,
       );
     }
+  }
+  return problems;
+}
+
+/**
+ * Parked rows that should say since when, read against the base's table: a row that is parked in
+ * the head without a date although it is new, was not parked on the base (registered parked,
+ * moved there from 阶段内处理, triaged from 待分档 or from no tier), or was parked with a date
+ * there. Rows that were parked without a date before the rule are the merge thread's to fill in
+ * (loop-health lists them); the guard only sees to it that no change adds one more.
+ */
+export function lintParkedDates(baseRows, headRows) {
+  const base = new Map(baseRows.map((r) => [r.id, r]));
+  const problems = [];
+  for (const row of headRows) {
+    if (rowTier(row.status) !== 'parked' || isUntriaged(row.status) || parkedSince(row.status)) continue;
+    const before = base.get(row.id);
+    const wasParked = before !== undefined && rowTier(before.status) === 'parked' && !isUntriaged(before.status);
+    if (wasParked && !parkedSince(before.status)) continue;
+    problems.push(
+      `legacy ${row.id} (line ${row.line}): ${wasParked ? 'keeps' : 'becomes parked in this change, so it says'} the day it went into the parked tier: 「开放（挂起 YYYY-MM-DD：<理由>）」 (dev-loop.md §4 item 7)`,
+    );
   }
   return problems;
 }
@@ -338,6 +384,7 @@ export function lintConfig(cfg) {
   for (const key of ['tierRequiredFromId', 'inStageWipCap', 'weeklyNewP3Soft']) {
     need(isCount(legacy[key]), `"legacy.${key}" must be a non-negative integer`);
   }
+  need(isCount(legacy.parkedExpiryDays) && legacy.parkedExpiryDays > 0, '"legacy.parkedExpiryDays" must be a positive integer');
   for (const key of ['hostStepTagFromSection', 'hostConfigDepFromSection']) {
     need(isCount(cfg?.release?.[key]) && cfg.release[key] > 0, `"release.${key}" must be a positive integer`);
   }
@@ -447,6 +494,15 @@ function main() {
       ...lintHostVersion(cfg.host.version, packageVersion, releaseTags(), args.includes('--require-tags')),
     );
     if (base) {
+      // Not on the base, or not readable there: no row can have changed tier against it.
+      const baseStatus = git(['show', `${base}:${STATUS}`]);
+      let baseRows;
+      try {
+        baseRows = baseStatus === undefined ? undefined : parseLegacyTable(baseStatus);
+      } catch {
+        baseRows = undefined;
+      }
+      if (baseRows) problems.push(...lintParkedDates(baseRows, rows));
       const baseText = git(['show', `${base}:${LOOP_STATE}`]);
       // Not on the base yet (the PR that adds the file): nothing to compare with.
       const raises = baseText === undefined ? [] : budgetRaises(JSON.parse(baseText).docBudgets, cfg.docBudgets);
