@@ -31,6 +31,7 @@
     "tierRequiredFromId": 821,
     "inStageWipCap": 20,
     "weeklyNewP3Soft": 10,
+    "parkedExpiryDays": 30,
     "grandfathered": {}
   }
 }

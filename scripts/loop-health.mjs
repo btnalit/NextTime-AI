@@ -38,6 +38,8 @@ import {
   git,
   isOpenRow,
   isReleaseBlocker,
+  isUntriaged,
+  parkedSince,
   parseLegacyTable,
   readLoopState,
   readRepoFile,
@@ -53,9 +55,10 @@ const DEEPEN = 'git fetch --shallow-since=<8 天前的日期> origin main';
 const daysBetween = (from, to) => Math.floor((to - from) / DAY);
 const kb = (bytes) => `${Math.round(bytes / 1024)} KB`;
 
-// A finding registered before anyone could tell its tier (docs/runbooks/dev-loop.md §4): it is
-// written as a parked row so the ledger guard accepts it, and reported here until it has a tier.
-const UNTRIAGED = /^开放（挂起：待分档/;
+// A parked row that ran out its days without the same kind of problem coming back leaves the
+// table closed as not to be done (docs/runbooks/dev-loop.md §4 item 7). Its topic word no longer
+// holds back the second-occurrence check: if the topic comes up again, it is registered anew.
+const EXPIRED_CLOSE = '关闭（不做：挂起到期';
 
 // An optional review suggestion stays in the PR comment that made it, with a line that names its
 // topic (docs/runbooks/dev-loop.md §4):
@@ -91,10 +94,18 @@ export function reviewNoteTopics(comments) {
     .sort((a, b) => b.pulls.length - a.pulls.length || a.topic.localeCompare(b.topic));
 }
 
-/** Topic words that a ledger row already carries, read from the text of the ledger documents. */
+/**
+ * Topic words that a ledger row already carries, read from the text of the ledger documents. A row
+ * closed because its parked days ran out does not count: its topic may be registered again.
+ */
 export function registeredTopics(...texts) {
   const out = new Set();
-  for (const text of texts) for (const m of (text ?? '').matchAll(ROW_TOPIC)) out.add(topicKey(m[1]));
+  for (const text of texts) {
+    for (const line of (text ?? '').split('\n')) {
+      if (line.includes(EXPIRED_CLOSE)) continue;
+      for (const m of line.matchAll(ROW_TOPIC)) out.add(topicKey(m[1]));
+    }
+  }
   return out;
 }
 
@@ -115,10 +126,28 @@ export function legacyCounts(rows) {
     p3: p3.length,
     inStage: p3.filter((r) => rowTier(r.status) === 'in_stage').length,
     parked: p3.filter((r) => rowTier(r.status) === 'parked').length,
-    untriaged: p3.filter((r) => UNTRIAGED.test(r.status)).map((r) => r.id),
+    untriaged: p3.filter((r) => isUntriaged(r.status)).map((r) => r.id),
     closedInTable: rows.filter((r) => rowState(r.status) === 'closed').length,
     blockers: rows.filter(isReleaseBlocker).map((r) => r.id),
   };
+}
+
+/**
+ * Open P3 rows parked by a decision (not 「待分档」), split by their date: `expired` are those
+ * parked `days` or more days before `now` (`[{ id, since }]`, oldest first), `undated` the ids of
+ * those that do not say since when (dev-loop.md §4 item 7).
+ */
+export function parkedAges(rows, now, days) {
+  const parked = rows.filter((r) => isOpenRow(r) && r.level === 'P3' && rowTier(r.status) === 'parked' && !isUntriaged(r.status));
+  const expired = [];
+  const undated = [];
+  for (const r of parked) {
+    const since = parkedSince(r.status);
+    if (since === undefined) undated.push(r.id);
+    else if (daysBetween(Date.parse(`${since}T00:00:00Z`), now) >= days) expired.push({ id: r.id, since });
+  }
+  expired.sort((a, b) => a.since.localeCompare(b.since) || a.id - b.id);
+  return { expired, undated };
 }
 
 /**
@@ -240,7 +269,27 @@ export function assess(input) {
       );
     }
     if (c.untriaged.length > 0) {
-      add('legacy-untriaged', 'act', '协调线程', `${c.untriaged.length} 条遗留写着「待分档」：${c.untriaged.join('、')}`, '定成「阶段内处理」或「挂起：理由」（dev-loop.md §4）');
+      add('legacy-untriaged', 'act', '协调线程', `${c.untriaged.length} 条遗留写着「待分档」：${c.untriaged.join('、')}`, '定成「阶段内处理」或「挂起 YYYY-MM-DD：理由」，日期写定档那天（dev-loop.md §4）');
+    }
+    const days = cfg.legacy.parkedExpiryDays;
+    const ages = parkedAges(input.legacy, now, days);
+    if (ages.expired.length > 0) {
+      add(
+        'legacy-parked-expired',
+        'act',
+        '协调线程',
+        `${ages.expired.length} 条 P3 挂起满 ${days} 天：${ages.expired.map((e) => `${e.id}（${e.since}）`).join('、')}`,
+        '看挂起以来有没有同类问题再出现：没有的，交合并线程在下一次成批记录里整行移到 status-history.md，状态写「关闭（不做：挂起到期，复现再开）」；再出现过的，改阶段内处理，或写新的日期重新挂起（dev-loop.md §4 第 7 条）',
+      );
+    }
+    if (ages.undated.length > 0) {
+      add(
+        'legacy-parked-undated',
+        'watch',
+        '合并线程',
+        `${ages.undated.length} 条挂起的 P3 没写挂起日期，查不出哪天到期`,
+        '下一次成批记录里改成「开放（挂起 YYYY-MM-DD：理由）」：写进挂起档那天，查不到就写登记那天（dev-loop.md §4 第 7 条）',
+      );
     }
     if (c.blockers.length > 0) {
       add('release-blockers', 'watch', '合并线程', `标着「发版前必须关闭」的开放遗留：${c.blockers.join('、')}`, '关闭之前不合 release PR');

@@ -9,12 +9,15 @@ import {
   hostConfigNames,
   hostStepTag,
   isReleaseBlocker,
+  isUntriaged,
   lintBudgets,
   lintConfig,
   lintConfigDeps,
   lintHostVersion,
   lintLegacy,
+  lintParkedDates,
   lintReleaseSections,
+  parkedSince,
   parseLegacyTable,
   releaseSections,
   rowState,
@@ -22,7 +25,7 @@ import {
   splitRow,
 } from './loop-ledger.mjs';
 
-const LEGACY = { tierRequiredFromId: 821, inStageWipCap: 20, weeklyNewP3Soft: 10, grandfathered: {} };
+const LEGACY = { tierRequiredFromId: 821, inStageWipCap: 20, weeklyNewP3Soft: 10, parkedExpiryDays: 30, grandfathered: {} };
 
 const table = (...rows) =>
   ['## 3. 当前波次', '| 1 | not in the table | P3 | x | 开放 |', '## 4. 遗留清单', '', '| # | 项 | 级别 | 归属 | 状态 |', '|---|---|---|---|---|', ...rows, '', '## 5. 更新规则', '| 9 | after the table | P3 | x | 开放 |'].join('\n');
@@ -63,6 +66,57 @@ test('rowTier: the two tiers, and a parked row needs its reason', () => {
   assert.equal(rowTier('开放（挂起：只多遮）'), 'parked');
   assert.equal(rowTier('开放（挂起：）'), undefined);
   assert.equal(rowTier('开放（#493 审查记录）'), undefined);
+  // The day it went into the parked tier may stand between 挂起 and the reason.
+  assert.equal(rowTier('开放（挂起 2026-12-13：只多遮）'), 'parked');
+  assert.equal(rowTier('**开放（挂起 2026-12-13：只多遮）**'), 'parked');
+  assert.equal(rowTier('开放（挂起 2026-12-13：）'), undefined); // still needs its reason
+  assert.equal(rowTier('开放（挂起 2026-02-30：只多遮）'), undefined); // no such day
+  assert.equal(rowTier('开放（挂起 12-13：只多遮）'), undefined); // the year is part of the date
+});
+
+test('parkedSince / isUntriaged: the date of a parked row; 待分档 is parked for the guard but no decision', () => {
+  assert.equal(parkedSince('开放（挂起 2026-12-13：只多遮）'), '2026-12-13');
+  assert.equal(parkedSince('开放（挂起：只多遮）'), undefined);
+  assert.equal(parkedSince('开放（阶段内处理 2026-12-13）'), undefined);
+  assert.equal(parkedSince('关闭（不做：挂起到期，复现再开）'), undefined);
+  assert.equal(isUntriaged('开放（挂起：待分档）'), true);
+  assert.equal(isUntriaged('开放（挂起 2026-12-13：待分档）'), true);
+  assert.equal(isUntriaged('开放（挂起 2026-12-13：只多遮）'), false);
+  assert.equal(isUntriaged('开放（阶段内处理）'), false);
+});
+
+test('lintParkedDates: a row that becomes parked, or was parked with a date, says since when', () => {
+  const base = parseLegacyTable(
+    table(
+      row(821, '开放（挂起：旧写法，没有日期）'),
+      row(822, '开放（阶段内处理）'),
+      row(823, '开放（挂起：待分档）'),
+      row(824, '开放（挂起 2026-12-01：有日期）'),
+      row(825, '开放（挂起 2026-12-01：有日期）'),
+      row(826, '开放'),
+    ),
+  );
+  const head = parseLegacyTable(
+    table(
+      row(821, '开放（挂起：旧写法，没有日期）'), // undated before the rule: loop-health's to report
+      row(822, '开放（挂起：从阶段内处理改来）'), // becomes parked
+      row(823, '开放（挂起：定了档）'), // triaged from 待分档
+      row(824, '开放（挂起：日期丢了）'), // a date only goes in, never out
+      row(825, '开放（挂起 2026-12-13：复现后重新挂起）'), // a new date is fine
+      row(826, '开放（挂起 2026-12-13：旧档分档）'),
+      row(827, '开放（挂起：新登记）'), // new row
+      row(828, '开放（挂起：待分档）'), // no decision yet, no date to show
+      row(829, '开放（挂起 2026-12-13：新登记）'),
+    ),
+  );
+  const problems = lintParkedDates(base, head);
+  assert.deepEqual(
+    problems.map((p) => Number(/^legacy (\d+)/.exec(p)[1])),
+    [822, 823, 824, 827],
+  );
+  assert.match(problems[0], /becomes parked in this change.*挂起 YYYY-MM-DD/);
+  assert.match(problems[2], /legacy 824 .*keeps the day/);
+  assert.deepEqual(lintParkedDates(head, head.filter((r) => r.id !== 824 && r.id !== 827)), []);
 });
 
 test('lintLegacy: a clean table passes; an empty one does not', () => {
@@ -172,6 +226,9 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   assert.ok(lintConfig({}).length > 0);
   assert.deepEqual(lintConfig({ ...CONFIG, release: { ...CONFIG.release, hostConfigNames: ['LLM_DAILY_TOKEN_BUDGET'] } }), []);
   assert.match(lintConfig({ ...CONFIG, release: { ...CONFIG.release, hostConfigNames: ['port'] } })[0], /hostConfigNames/);
+  for (const parkedExpiryDays of [undefined, 0, 7.5]) {
+    assert.match(lintConfig({ ...CONFIG, legacy: { ...LEGACY, parkedExpiryDays } })[0], /parkedExpiryDays/);
+  }
   // The stall alarm's line (dev-loop §7) is optional; given, a positive whole number of hours.
   assert.deepEqual(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 24 } }), []);
   assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 0 } })[0], /stallAlarmIdleHours/);
