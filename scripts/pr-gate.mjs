@@ -8,7 +8,9 @@
 //       are only touched by the steward (--steward) · the body says what to record
 //   node scripts/pr-gate.mjs release <PR> [--skip-audit]
 //       a release-please PR · required checks green · not behind main · the hand-written notes
-//       are in the body · no open legacy row marked 「发版前必须关闭」 · `pnpm audit` clean
+//       are in the body · no open legacy row marked 「发版前必须关闭」 · `pnpm audit` clean ·
+//       when docs/state/loop.json freezes this version's prerequisites (`release.freeze`,
+//       dev-loop §6), every listed task merged in the PR it names and every listed row closed
 //
 // A review seat passes a head by a comment or review on the pull request carrying one line:
 //   <!-- review-verdict seat=<seat> head=<commit sha, 7+ hex> verdict=pass|block -->
@@ -26,7 +28,7 @@
 // (--skip-audit) is a failure: a skipped step is never `RESULT ok`.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { REPO_ROOT, STATUS, isReleaseBlocker, parseLegacyTable, readRepoFile } from './guards/loop-ledger.mjs';
+import { LOOP_STATE, REPO_ROOT, STATUS, compareVersions, isOpenRow, isReleaseBlocker, parseLegacyTable, readRepoFile } from './guards/loop-ledger.mjs';
 import { REVIEW_MAP, prLabels, pullFiles, repoSlug, route } from './review-route.mjs';
 
 // `redaction`: the redaction acceptance against the last release (ci.yml, redaction-boundary
@@ -250,8 +252,36 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, c
   return checks;
 }
 
-/** Release checks. `input`: { pr, runs, behindBy, statusMd, audit }. */
-export function releaseChecks({ pr, runs, behindBy, statusMd, audit }) {
+/**
+ * The release freeze (`release.freeze` in the base's docs/state/loop.json, dev-loop §6) against the
+ * version a release PR ships: `{ problems, detail }`. `merged` maps a PR number to whether it is
+ * merged. A freeze for a later version does not apply; one for an earlier version is a freeze
+ * nobody cleared after that release, or a version that moved, and stops the release either way.
+ */
+export function freezeProblems({ freeze, version, merged = new Map(), rows = [] }) {
+  if (!freeze) return { problems: [], detail: 'no release freeze' };
+  if (!version) return { problems: [], detail: 'not a release version (see release-pr)' };
+  const order = compareVersions(freeze.version, version);
+  if (order > 0) return { problems: [], detail: `the freeze is for ${freeze.version}, not ${version}` };
+  if (order < 0) {
+    return {
+      problems: [`${LOOP_STATE} still freezes ${freeze.version} (since ${freeze.since}), but this release is ${version}: clear release.freeze after its release, or move it to this version (dev-loop §6)`],
+      detail: '',
+    };
+  }
+  const problems = [];
+  for (const t of freeze.tasks) {
+    if (t.mergedIn === null) problems.push(`${t.id} is not merged yet (release.freeze.tasks[].mergedIn): ${t.what}`);
+    else if (merged.get(t.mergedIn) !== true) problems.push(`${t.id}: #${t.mergedIn} is not a merged pull request`);
+  }
+  const open = new Set(rows.filter(isOpenRow).map((r) => r.id));
+  for (const id of freeze.legacy.filter((id) => open.has(id))) problems.push(`legacy ${id} is listed in the freeze and still open`);
+  const legacy = freeze.legacy.length > 0 ? `; legacy ${freeze.legacy.join(', ')} closed` : '';
+  return { problems, detail: `${freeze.version} prerequisites: ${freeze.tasks.map((t) => `${t.id} #${t.mergedIn}`).join(', ')}${legacy}` };
+}
+
+/** Release checks. `input`: { pr, runs, behindBy, statusMd, audit, freeze?, merged? }. */
+export function releaseChecks({ pr, runs, behindBy, statusMd, audit, freeze, merged }) {
   const isRelease = /^chore\(main\): release \d+\.\d+\.\d+$/.test(pr.title) && pr.head.ref.startsWith('release-please--');
   const checks = [
     check('release-pr', isRelease ? [] : [`"${pr.title}" on ${pr.head.ref} is not a release-please PR`], pr.title),
@@ -259,8 +289,12 @@ export function releaseChecks({ pr, runs, behindBy, statusMd, audit }) {
   ];
   const absent = NOTES.filter((n) => !(pr.body ?? '').includes(n));
   checks.push(check('notes', absent.map((n) => `no 「${n}」 in the body`), 'hand-written notes are in the body'));
-  const blockers = parseLegacyTable(statusMd).filter(isReleaseBlocker).map((r) => r.id);
+  const rows = parseLegacyTable(statusMd);
+  const blockers = rows.filter(isReleaseBlocker).map((r) => r.id);
   checks.push(check('blockers', blockers.length > 0 ? [`open legacy marked 「发版前必须关闭」: ${blockers.join(', ')}`] : [], 'no open release blocker'));
+  const version = isRelease ? /release (\d+\.\d+\.\d+)$/.exec(pr.title)[1] : undefined;
+  const frozen = freezeProblems({ freeze, version, merged, rows });
+  checks.push(check('freeze', frozen.problems, frozen.detail));
   checks.push(check('audit', audit.ok ? [] : [audit.detail], 'pnpm audit: no high or critical advisory'));
   return checks;
 }
@@ -328,12 +362,21 @@ function main() {
       const run = spawnSync('pnpm', ['audit', '--audit-level', 'high'], { cwd: REPO_ROOT, encoding: 'utf8' });
       audit = { ok: run.status === 0, detail: `pnpm audit --audit-level high exited ${run.status ?? run.error?.message}` };
     }
+    // The base's freeze, like the base's legacy table: what main says this release needs.
+    const freeze = JSON.parse(gh(`repos/${slug}/contents/${LOOP_STATE}?ref=${pr.base.ref}`, 'application/vnd.github.raw')).release?.freeze;
+    const merged = new Map(
+      (freeze?.tasks ?? [])
+        .filter((t) => Number.isInteger(t.mergedIn))
+        .map((t) => [t.mergedIn, JSON.parse(gh(`repos/${slug}/pulls/${t.mergedIn}`)).merged === true]),
+    );
     checks = releaseChecks({
       pr,
       runs,
       behindBy,
       statusMd: gh(`repos/${slug}/contents/${STATUS}?ref=${pr.base.ref}`, 'application/vnd.github.raw'),
       audit,
+      freeze,
+      merged,
     });
   }
   const drift = GATE_SOURCES.filter((f) => readRepoFile(f) !== gh(`repos/${slug}/contents/${f}?ref=${pr.base.ref}`, 'application/vnd.github.raw'));

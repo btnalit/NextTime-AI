@@ -294,6 +294,21 @@ export function assess(input) {
     if (c.blockers.length > 0) {
       add('release-blockers', 'watch', '合并线程', `标着「发版前必须关闭」的开放遗留：${c.blockers.join('、')}`, '关闭之前不合 release PR');
     }
+    // The release freeze (dev-loop §6): what the frozen release still waits for, and a freeze
+    // left behind once its version is tagged.
+    const freeze = cfg.release?.freeze;
+    if (freeze) {
+      const shipped = (input.tags ?? []).some((t) => compareVersions(t.name, freeze.version) >= 0);
+      const pending = freeze.tasks.filter((t) => t.mergedIn === null).map((t) => t.id);
+      const legacy = freeze.legacy.length > 0 ? `；另要关遗留 ${freeze.legacy.join('、')}` : '';
+      if (shipped) {
+        add('release-freeze', 'act', '合并线程', `${freeze.version} 已发版，release.freeze 还在`, '下一次记录里删掉 docs/state/loop.json 的 release.freeze（dev-loop §6）');
+      } else {
+        const what = pending.length > 0 ? `还没合 ${pending.join('、')}` : '任务都已合入';
+        const next = pending.length > 0 ? '前提 PR 合入后的记录里填 mergedIn；都合入之前不合 release PR' : '';
+        add('release-freeze', 'watch', '合并线程', `${freeze.version} 的发版前提冻结（${freeze.since} 起）：${what}${legacy}`, next);
+      }
+    }
     if (c.closedInTable > 0) {
       add('legacy-closed-rows', 'watch', '合并线程', `遗留表里有 ${c.closedInTable} 条已关闭的行`, '下次发版后的记录里整行移到 status-history.md');
     }

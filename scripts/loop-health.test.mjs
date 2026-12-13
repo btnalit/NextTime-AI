@@ -183,6 +183,29 @@ test('assess: legacy inflow, tier cap, open P1 and blockers', () => {
   assert.match(flow.message, /新登记且仍开放 4 条（P3 3），关闭 0 条，净 \+4/);
 });
 
+test('assess: a release freeze lists what it waits for, and is to clear once its version is tagged', () => {
+  const freeze = {
+    version: '0.64.0',
+    since: '2026-12-13',
+    tasks: [
+      { id: 'W3-3b', what: 'x', mergedIn: 1795 },
+      { id: 'W3-3c', what: 'y', mergedIn: null },
+    ],
+    legacy: [967],
+  };
+  const frozen = (over) => {
+    const q = quiet(over);
+    return assess({ ...q, cfg: { ...q.cfg, release: { ...q.cfg.release, freeze } } });
+  };
+  assert.equal(find(assess(quiet()), 'release-freeze'), undefined);
+  const waiting = find(frozen(), 'release-freeze');
+  assert.equal(waiting.level, 'watch');
+  assert.match(waiting.message, /0\.64\.0 的发版前提冻结（2026-12-13 起）：还没合 W3-3c；另要关遗留 967/);
+  const shipped = find(frozen({ tags: [tag('v0.63.0'), tag('v0.64.0')] }), 'release-freeze');
+  assert.equal(shipped.level, 'act');
+  assert.match(shipped.action, /删掉 docs\/state\/loop\.json 的 release\.freeze/);
+});
+
 test('assess: record-only commits over the share are watched', () => {
   const findings = assess(quiet({ subjects: ['docs(status): a', 'docs(status): b', 'fix: c'] }));
   assert.equal(find(findings, 'commit-mix').level, 'watch');
