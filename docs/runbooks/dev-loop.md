@@ -224,6 +224,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 主机升级的起点、迁移数、要读的小节、演练是这条路径且是绿的 | `scripts/host-upgrade-brief.mjs` | 合并线程，出简报时 |
 | 主机落后、遗留净流入、记录提交占比、文档体积、沉寂的 PR、该归档的稿子 | `scripts/loop-health.mjs` | 协调线程的定时巡检 |
 | 可选建议的主题词在第二个 PR 出现而没有登记 | `scripts/loop-health.mjs --github` | 同上 |
+| main 超过 `cadence.stallAlarmIdleHours` 小时没有新提交、又有本仓库分支开的 PR 在等（release-please 与 fork 的除外；停转告知，§7） | `scripts/stall-alarm.mjs` | GitHub Actions 每 6 小时（`.github/workflows/stall-alarm.yml`），不依赖会话 |
 
 没被机器检查的规则（合并顺序、发版时机、设计取舍）写在这份手册、`CLAUDE.md` 或 `release.md` 里。
 项目记忆只放三类：指向仓库文档的指针、席位与线程的对应、当期状态。一条规则写进仓库后，从记忆里删掉。
@@ -272,6 +273,12 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 | 可选建议的主题词在第二个 PR 出现而没有登记 | 协调线程 | 让合并线程登记一条并定档，行里写 `topic=<主题词>`（§4） |
 | 记忆索引接近上限 | 协调线程 | 删流水和已入库的规则 |
 | 有已发版而没归档的稿子 | 协调线程 | 按共享文件夹 README 归档 |
+
+**停转告知**（2026-12-13）。巡检跑在会话里，会话全停时它也停，没有人会说。`.github/workflows/stall-alarm.yml` 在 GitHub 上
+每 6 小时跑一次 `scripts/stall-alarm.mjs`，不依赖任何会话：main 超过 `cadence.stallAlarmIdleHours` 小时没有新提交、又有
+本仓库分支开的 PR 在等（含 draft；release-please 的和 fork 来的不算）时，开一个 `stall-alarm` 标签、指派给仓库所有者的 issue，只写 PR 号、状态和时长；
+停着的期间只改标题和时长、不发评论，所以只提醒一次；main 一动，或者已经没有在等的 PR，下一次检查留一句说明是哪一种并关掉它。最常见的原因是会话的
+每周使用额度用完，维护者说这种暂停以后还会有（2026-12-13），所以它是告知，不要求处理；额度没用完却停着，才去查会话卡在哪。
 
 提醒线和上限都在 `docs/state/loop.json`，改它们走 PR。
 

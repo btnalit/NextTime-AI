@@ -40,6 +40,7 @@ Dependabot 的 npm 版本更新在这个 pnpm workspace 里会 `ERR_PNPM_OUTDATE
 | **ci.yml**（已有，未改动） | `guards`/`quality`/`test` 三个必过检查 | 每个 PR + push main | 红了就修；这是唯一真正门禁合并的地方 |
 | **e2e.yml**（已有，未改动） | web 控制台 Playwright e2e | 每个 PR + push main | 红了排查，但**目前不是必过检查**（见文件末尾注释）——稳定几轮之后手动加进分支保护 |
 | **pi-drift.yml**（已有，未改动） | 探测 pi@latest 是否会破坏 `@nexttime/platform-extension` | 每晚 + 手动 | 开/更新 `pi-drift` 标签的 issue，见 `docs/runbooks/pi-upgrade.md` §6 |
+| **stall-alarm.yml** | 停转告知：main 超过 `cadence.stallAlarmIdleHours`（`docs/state/loop.json`）小时没有新提交、又有本仓库分支开的 PR 在等（含 draft；release-please 的和 fork 来的不算） | 每 6 小时 + 手动 | 开一个 `stall-alarm` 标签、指派给仓库所有者的 issue，只写 PR 号、状态与时长，之后只改时长、不发评论；main 一动或没有在等的 PR 了就自动关，留一句是哪一种。是告知、不要求处理，常见原因是会话的使用额度暂停，见 `docs/runbooks/dev-loop.md` §7 |
 | **codeql.yml** | CodeQL 代码扫描（javascript-typescript，默认规则集 + security-and-quality） | push main / 每个 PR / 每周一 | Security → Code scanning alerts 里看；非必过检查 |
 | **scorecard.yml** | OpenSSF Scorecard 供应链健康度评分，结果发布到 api.scorecard.dev 并上传到 code scanning | push main / 每周六 | Security → Code scanning alerts；README 的 Scorecard 徽章会显示当前分数 |
 | **image-scan.yml** | Trivy 扫描本仓库构建的全部 11 个平台镜像（OS + npm 漏洞，HIGH/CRITICAL） | 每周一 + 手动（`gh workflow run image-scan.yml --ref <分支>`） | Security → Code scanning alerts，按 `image-scan-<镜像名>` 分类查看每个镜像各自的结果；非必过检查，一个镜像扫描失败不影响其它十个（`continue-on-error` + `fail-fast: false`） |
