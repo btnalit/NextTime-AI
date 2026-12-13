@@ -82434,6 +82434,15 @@
         },
         "summary": {
           "type": "string"
+        },
+        "unfinished": {
+          "items": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
         }
       },
       "required": [

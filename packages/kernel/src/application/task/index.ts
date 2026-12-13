@@ -35,6 +35,21 @@ export {
   returnChildBudgetToCaller,
   takeChildBudgetFromCaller,
 } from './child-budget.js';
+export {
+  HANDOFF_JUDGMENT_DELAY_MS,
+  type HandoffJudgmentReason,
+  judgeNearLine,
+  judgeTaskHandoff,
+  NEAR_LINE_RECENT_CALLS,
+  NEAR_LINE_RECENT_MULTIPLE,
+  NEAR_LINE_SHARE_PERMILLE,
+  type ReadTaskHandoffResult,
+  readTaskHandoff,
+  recordTaskHandoff,
+  registerTaskHandoffConsumer,
+  type TaskHandoffEventSource,
+  type TaskHandoffJudgment,
+} from './handoff.js';
 
 export {
   type GoalRunUsage,

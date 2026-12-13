@@ -492,7 +492,9 @@ export function registerWorkerMode(pi: ExtensionAPI, options: WorkerModeOptions)
     description:
       'Report this Task’s final result contract back to the platform ' +
       '({summary, output?, findings?, factsToAssert?, evidence?, artifacts?, proposedSkill?, ' +
-      'proposedOperations?}). When the worker context has an "Output contract", put the ' +
+      'proposedOperations?, unfinished?}). When you stop before the task is done, list what is ' +
+      'still to do in `unfinished`, one item each; leave it out when the task is done. When the ' +
+      'worker context has an "Output contract", put the ' +
       'structured result in `output` — it must meet that schema. When it has an "Ontology ' +
       'vocabulary", every factsToAssert entry uses a LinkType listed there between Objects of its ' +
       'types; a conclusion it cannot express goes in findings. Call this once, when you are ' +

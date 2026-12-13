@@ -3,7 +3,7 @@ import { PLATFORM_EVENT_NAMES, PlatformEventNameSchema, PlatformEventSchema } fr
 import type { PlatformEvent } from './events.js';
 
 describe('PLATFORM_EVENT_NAMES', () => {
-  it('lists the canonical domain events from design doc §7.10 (S2.7 adds WorkerRunUpdated, S2.13 adds ConnectionRequested, S11 GO2 adds GoalRunUpdated and StepRunUpdated, legacy 701 adds GatekeeperAddressChanged, C-006 TR3 adds TriggerUpdated)', () => {
+  it('lists the canonical domain events from design doc §7.10 (S2.7 adds WorkerRunUpdated, S2.13 adds ConnectionRequested, S11 GO2 adds GoalRunUpdated and StepRunUpdated, legacy 701 adds GatekeeperAddressChanged, C-006 TR3 adds TriggerUpdated, legacy 967 stage 3 adds TaskHandoffReported)', () => {
     expect(PLATFORM_EVENT_NAMES).toEqual([
       'TurnStarted',
       'TurnCompleted',
@@ -20,6 +20,7 @@ describe('PLATFORM_EVENT_NAMES', () => {
       'GoalRunUpdated',
       'StepRunUpdated',
       'TriggerUpdated',
+      'TaskHandoffReported',
     ]);
   });
 
@@ -91,6 +92,7 @@ const SAMPLE_EVENTS: PlatformEvent[] = [
   { type: 'FactAsserted', workspaceId: 'ws1', factId: 'fact1', epistemicStatus: 'observed' },
   { type: 'EgressObserved', workspaceId: 'ws1', activityId: 'act1', domain: 'example.com' },
   { type: 'BudgetWarning', workspaceId: 'ws1', scope: 'task', taskId: 'task1', percent: 80 },
+  { type: 'TaskHandoffReported', workspaceId: 'ws1', taskId: 'task1' },
   { type: 'GoalRunUpdated', workspaceId: 'ws1', goalRunId: 'g1', status: 'running' },
   {
     type: 'StepRunUpdated',
@@ -289,9 +291,9 @@ describe('PlatformEventSchema', () => {
     }
   });
 
-  it('covers all twenty-six variants (15 domain + 11 chat/ws)', () => {
+  it('covers all twenty-seven variants (16 domain + 11 chat/ws)', () => {
     const seenTypes = new Set(SAMPLE_EVENTS.map((e) => e.type));
-    expect(seenTypes.size).toBe(26);
+    expect(seenTypes.size).toBe(27);
   });
 
   it('rejects an event with an unknown discriminant', () => {

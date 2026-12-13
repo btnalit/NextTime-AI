@@ -14,11 +14,16 @@
  *   on `session_compact`, and not always: without it, the call is counted as the whole context
  *   before compaction plus the summary's output cap, per summarizing call;
  * - a cache-warming refresh (pi replays the last request while a long tool call runs) is counted
- *   as the last request's whole prompt in full plus one output token: pi 1.1.0 records the
- *   refresh's usage in the session (a `cache_warm` usage entry) but sends the extension no event
- *   for it, and a cache evicted early is written anew, which counts in full. Reading that entry
- *   before the next call waits until a real Worker run shows a refresh.
- * Over-counting only moves the notice earlier; under-counting is what this avoids.
+ *   as the kernel counts the replay on a warm cache: what the last request read from the cache and
+ *   what it wrote there, both re-read at `cacheReadPermille`, its input past the cache mark in
+ *   full, and one output token. pi 1.1.0 records the refresh's usage in the session (a
+ *   `cache_warm` usage entry) but sends the extension no event for it; reading that entry before
+ *   the next call waits until a real Worker run shows a refresh. A cache evicted before the
+ *   refresh is written anew and counts in full there, so this counts that refresh low.
+ * Each estimate aims at what the kernel will count, not above it (legacy 967 stage 3, pi seat on
+ * #1789): a notice given early ends the run with a handoff the kernel judges not near its line
+ * (`packages/shared` `BUDGET_HINT_CALLS`), and the work is not continued. A compaction pi gives no
+ * usage for is the one estimate that stays above: its output cap, not the summary's length.
  *
  * The notice goes in once the budget left is less than `HINT_CALLS` times the last call's charge
  * (each call re-reads the whole conversation, so later calls cost more; a fixed percentage left
@@ -26,17 +31,20 @@
  * request up to it repeats byte for byte and stays cached.
  */
 
-import { LLM_USAGE_TOKENS_MAX, countedTokens } from '@nexttime/shared';
+import { BUDGET_HINT_CALLS, LLM_USAGE_TOKENS_MAX, countedTokens } from '@nexttime/shared';
 
-/** The notice goes in when the budget left is less than this many times the last call's charge. */
-export const HINT_CALLS = 3;
+/** The notice goes in when the budget left is less than this many times the last call's charge.
+ *  Shared with the kernel, whose near-line judgment of a report (legacy 967 stage 3) is set
+ *  against it. */
+export const HINT_CALLS = BUDGET_HINT_CALLS;
 
 /** One fixed text: anything that changed from call to call (a number left) would change the
- *  prompt the next call has to repeat. */
+ *  prompt the next call has to repeat. What is still to do goes in `unfinished` (legacy 967 stage
+ *  3), the handoff the platform can continue the work from. */
 export const BUDGET_HINT_TEXT =
   '## NextTime budget notice\n' +
   'This Task’s token budget is nearly used up. Call report_result now with the conclusions you ' +
-  'already have, and put what you did not get to check in findings.';
+  'already have, and list what is still to do in unfinished.';
 
 /** pi's default compaction `reserveTokens` (`DEFAULT_COMPACTION_SETTINGS`, pi 1.1.0); the summary
  *  call's output is capped at 80% of it. */
@@ -83,11 +91,20 @@ export function chargedTokens(usage: unknown, cacheReadPermille: number): number
   );
 }
 
-/** The prompt part of one call's usage: what replaying that request reads again. */
-function promptTokens(usage: unknown): number {
+/** What replaying one call's request is charged when its cache is still warm: what it read from
+ *  the cache and what it wrote there are both read back, its input past the cache mark is sent
+ *  again, and one token comes out. */
+export function refreshTokens(usage: unknown, cacheReadPermille: number): number {
   const fields = recordOf(usage);
-  if (!fields) return 0;
-  return count(fields.input) + count(fields.cacheRead) + count(fields.cacheWrite);
+  return countedTokens(
+    {
+      inputTokens: fields ? count(fields.input) : 0,
+      outputTokens: 1,
+      cacheReadTokens: fields ? count(fields.cacheRead) + count(fields.cacheWrite) : 0,
+      cacheWriteTokens: 0,
+    },
+    cacheReadPermille,
+  );
 }
 
 /** The charge assumed for a compaction pi gives no usage for (`CompactionPreparation`). */
@@ -177,7 +194,7 @@ export class BudgetTracker {
 
   /** `cache_warming_decision` with `action: "warm"`: pi is about to replay the last request. */
   warmingRefresh(): void {
-    this.runCharge += promptTokens(this.lastCall) + 1;
+    this.runCharge += refreshTokens(this.lastCall, this.cacheReadPermille);
   }
 
   get charged(): number {

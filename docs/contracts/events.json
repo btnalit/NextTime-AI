@@ -436,6 +436,27 @@
     {
       "additionalProperties": false,
       "properties": {
+        "taskId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "TaskHandoffReported",
+          "type": "string"
+        },
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "workspaceId",
+        "taskId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
         "change": {
           "enum": [
             "confirm",

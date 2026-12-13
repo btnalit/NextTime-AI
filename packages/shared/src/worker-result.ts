@@ -166,6 +166,15 @@ const WorkerResultProposedSkillSchema = ProposeSkillContentSchema.extend({
   name: z.string().min(1).max(SKILL_NAME_MAX_LENGTH),
 });
 
+/** Legacy 967 stage 3 (W3-1, `docs/tool-result-and-budget-design-2026-11-27.md` §4.6 「交接」): a
+ *  Worker that stops before the work is done lists what is still to do, one item each. The list is
+ *  the next segment's input when the platform continues the work, never the reason it does: the
+ *  kernel decides that from its own counts (`application/task/handoff.ts`). At most
+ *  {@link UNFINISHED_MAX_ITEMS} items of 1 to {@link UNFINISHED_ITEM_MAX_CHARS} characters; an empty
+ *  list is the same as none. */
+export const UNFINISHED_MAX_ITEMS = 20;
+export const UNFINISHED_ITEM_MAX_CHARS = 1000;
+
 export const WorkerResultContractSchema = z
   .object({
     summary: z.string(),
@@ -176,6 +185,10 @@ export const WorkerResultContractSchema = z
     proposedSkill: WorkerResultProposedSkillSchema.optional(),
     proposedOperations: z.array(WorkerResultProposedOperationSchema).optional(),
     output: WorkerResultOutputSchema.optional(),
+    unfinished: z
+      .array(z.string().min(1).max(UNFINISHED_ITEM_MAX_CHARS))
+      .max(UNFINISHED_MAX_ITEMS)
+      .optional(),
   })
   .strict();
 export type WorkerResultContract = z.infer<typeof WorkerResultContractSchema>;

@@ -4,6 +4,8 @@ import { SKILL_NAME_MAX_LENGTH } from './skill.js';
 import {
   ARTIFACT_CONTENT_MAX_CHARS,
   MAX_ARTIFACTS_PER_CONTRACT,
+  UNFINISHED_ITEM_MAX_CHARS,
+  UNFINISHED_MAX_ITEMS,
   WorkerResultArtifactSchema,
   WorkerResultContractSchema,
   WorkerResultEvidenceSchema,
@@ -111,5 +113,41 @@ describe('WorkerResultEvidenceSchema — reserved human_attestation kind', () =>
     expect(single.error?.issues[0]?.message).toMatch(/reserved/);
     const contract = WorkerResultContractSchema.safeParse({ summary: 'ok', evidence: [entry] });
     expect(contract.success).toBe(false);
+  });
+});
+
+describe('WorkerResultContractSchema — unfinished (legacy 967 stage 3, W3-1)', () => {
+  it('takes what is still to do as a list of items, and leaves it out when there is none', () => {
+    const items = ['check the second region', 'compare with last month'];
+    const parsed = WorkerResultContractSchema.safeParse({
+      summary: 'half done',
+      unfinished: items,
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.unfinished).toEqual(items);
+    expect(WorkerResultContractSchema.safeParse({ summary: 'done' }).data?.unfinished).toBe(
+      undefined,
+    );
+  });
+
+  it('takes up to UNFINISHED_MAX_ITEMS items of up to UNFINISHED_ITEM_MAX_CHARS characters', () => {
+    const full = Array.from({ length: UNFINISHED_MAX_ITEMS }, () =>
+      'x'.repeat(UNFINISHED_ITEM_MAX_CHARS),
+    );
+    expect(WorkerResultContractSchema.safeParse({ summary: 's', unfinished: full }).success).toBe(
+      true,
+    );
+  });
+
+  it('refuses one item more, one character more, or an empty item, at unfinished', () => {
+    for (const unfinished of [
+      Array.from({ length: UNFINISHED_MAX_ITEMS + 1 }, () => 'item'),
+      ['x'.repeat(UNFINISHED_ITEM_MAX_CHARS + 1)],
+      [''],
+    ]) {
+      const parsed = WorkerResultContractSchema.safeParse({ summary: 's', unfinished });
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues[0]?.path[0]).toBe('unfinished');
+    }
   });
 });

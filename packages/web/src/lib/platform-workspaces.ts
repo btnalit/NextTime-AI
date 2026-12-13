@@ -196,6 +196,9 @@ const PURGE_COUNT_LABELS = {
   procedures: { zh: '流程', en: 'Procedures' },
   quotas: { zh: '配额', en: 'Quotas' },
   skills: { zh: 'Skill', en: 'Skills' },
+  // Legacy 967 stage 3, W3-1 (migrations/task/0020): whether a Task that handed off unfinished
+  // work stopped near its token budget, judged once.
+  taskHandoffJudgments: { zh: '任务交接时的预算判定', en: 'Task handoff budget checks' },
   // C-006 TR2 (migrations/goal/0021): scheduled tasks, their revisions and runs.
   triggerRevisions: { zh: '定时任务的修订', en: 'Scheduled task revisions' },
   triggerRuns: { zh: '定时任务的运行记录', en: 'Scheduled task runs' },
