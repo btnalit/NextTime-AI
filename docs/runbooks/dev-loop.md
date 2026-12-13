@@ -246,9 +246,11 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
   host-ci 席位（`labelSeats`，§2.1）。
 - **发版前提冻结**（2026-12-13）。下一个版本必须带上哪些东西，由协调线程定，写进 `docs/state/loop.json` 的 `release.freeze`：
   版本、起始日、任务（`id`、`what`、`mergedIn`）和遗留号；之后要加进去也由协调线程定。冻结期间，标「发版前必须关闭」的开放遗留
-  只能是 P1 或列在 `release.freeze.legacy` 里的（守卫拦），别的发现照常登记、分档，不再拦这一版。任务的 PR 合入后，合并线程在
+  只能是 P1 或列在 `release.freeze.legacy` 里的（守卫拦），别的发现照常登记、分档，不再拦这一版。§4 里本来就拦发版的发现
+  （例如脱敏比上一发布版多露）不在此列：席位告诉协调线程，协调线程把它加进 `release.freeze.legacy`。任务的 PR 合入后，合并线程在
   下一次记录里把 `mergedIn` 填成它的 PR 号；`pr-gate release` 要每个任务都填了、那个 PR 确实已合入、列出的遗留都已关闭。
   发版后的那次记录删掉 `release.freeze`：tag 出来后它还在，`loop-health` 报「该处理」，下一个 release PR 的 `pr-gate release` 也不过。
+  守卫要求 `release.freeze.legacy` 列的号都在遗留表里，所以把列出的行移到 `status-history.md` 的那个 PR 同时删掉这个号或整个冻结。
 - **共享文件夹**按它自己 README 的归档规则；`loop-health --project-files <目录>` 列出已发版而没归档的验收稿
   和给旧 tag 写的升级提示词。
 - **项目记忆索引**不超过 12 KB；`loop-health --memory-index <文件>` 在 85% 时提醒。
