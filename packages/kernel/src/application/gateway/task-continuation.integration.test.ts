@@ -20,9 +20,11 @@ import {
 } from '../../governance/capability/index.js';
 import type { LlmUsageRecord } from '../../governance/llm-usage/index.js';
 import { registerLlmUsageRoutes } from '../../interfaces/http/internal/llm-usage.js';
+import { guardExternalPort, inTransactionScope } from '../../substrate/tx-external-call/index.js';
 import {
   CONTINUATION_CONCURRENCY_WAIT_MS,
   ContinuationDeferredError,
+  type TaskContinuationOutcome,
   type TaskHandoffEventSource,
   invokeWorker,
   readTaskHandoff,
@@ -158,7 +160,13 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
       workerDefinitionId = proposed.id;
       supervisor = new FakeTaskSupervisorClient();
-      runtime = { pool, privateKey, supervisorClient: supervisor };
+      // Guarded as `index.ts` guards the real one (legacy 1074): a spawn while the outbox
+      // delivery's transaction is open fails the test (`vitest.setup.ts`).
+      runtime = {
+        pool,
+        privateKey,
+        supervisorClient: guardExternalPort(supervisor, 'worker-supervisor'),
+      };
       configureTaskRuntime(runtime);
       app = Fastify();
       await registerLlmUsageRoutes(app, { pool });
@@ -212,18 +220,19 @@ describe.runIf(DATABASE_URL !== undefined)(
       };
     }
 
-    /** `person`'s entry session invokes the plain worker, through an entry Handle of `scope`
-     *  (their whole entry scope unless narrowed). */
+    /** `person`'s entry session (or another session of theirs, `sessionKind`) invokes the plain
+     *  worker, through a Handle of `scope` (their whole entry scope unless narrowed). */
     async function delegate(
       person: string,
       role: Role,
       scope: CapabilityScope = entryScope({}, { role }),
-    ): Promise<{ taskId: string; workerRunId: string; claims: HandleClaims }> {
+      sessionKind: 'entry' | 'mcp_session' | 'service' = 'entry',
+    ): Promise<{ taskId: string; workerRunId: string; claims: HandleClaims; sessionId: string }> {
       const entrySessionId = await inTx(person, async (client) => {
         const result = await client.query<{ id: string }>(
           `insert into sessions (workspace_id, principal_id, kind, on_behalf_of, status)
-           values ($1, $2, 'entry', $2, 'active') returning id`,
-          [workspaceId, person],
+           values ($1, $2, $3, $2, 'active') returning id`,
+          [workspaceId, person, sessionKind],
         );
         return result.rows[0]?.id as string;
       });
@@ -263,7 +272,23 @@ describe.runIf(DATABASE_URL !== undefined)(
         taskId: invoked.taskId,
         workerRunId: invoked.workerRunId,
         claims: await claimsOf(invoked.workerRunId),
+        sessionId: entrySessionId,
       };
+    }
+
+    /** Ends a session as `revoke_handle` does: the session revoked, its Handles with it. */
+    async function revokeSession(sessionId: string): Promise<void> {
+      await asAdmin(async (client) => {
+        await client.query(
+          "update sessions set status = 'revoked' where workspace_id = $1 and id = $2",
+          [workspaceId, sessionId],
+        );
+        await client.query(
+          `update capability_handles set revoked_at = now()
+            where workspace_id = $1 and session_id = $2 and revoked_at is null`,
+          [workspaceId, sessionId],
+        );
+      });
     }
 
     let clock = Date.now();
@@ -374,9 +399,12 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((await taskRow(segment.taskId)).status).toBe('completed');
     }
 
-    /** Delivers the Task's `TaskHandoffReported` event to the real consumer, as the outbox would. */
+    /** Delivers the Task's `TaskHandoffReported` event to the real consumer, as the outbox does:
+     *  in the delivery's transaction scope (`OutboxDispatcher`). Then waits for the start the
+     *  consumer began outside it, if any. */
     async function deliver(taskId: string, continuation: TaskRuntimeDeps = runtime) {
       const consumers: Parameters<TaskHandoffEventSource['subscribe']>[1][] = [];
+      const starts: Promise<TaskContinuationOutcome>[] = [];
       const unsubscribe = registerTaskHandoffConsumer(
         {
           subscribe(_eventType, consumer) {
@@ -384,13 +412,16 @@ describe.runIf(DATABASE_URL !== undefined)(
             return () => consumers.splice(consumers.indexOf(consumer), 1);
           },
         },
-        { pool, continuation },
+        { pool, continuation, onContinuationStart: (start) => starts.push(start) },
       );
       try {
-        await consumers[0]?.(
-          { type: 'TaskHandoffReported', workspaceId, taskId },
-          { outboxId: randomUUID(), workspaceId },
-        );
+        await inTransactionScope('outbox delivery', async () => {
+          await consumers[0]?.(
+            { type: 'TaskHandoffReported', workspaceId, taskId },
+            { outboxId: randomUUID(), workspaceId },
+          );
+        });
+        await Promise.all(starts);
       } finally {
         unsubscribe();
       }
@@ -623,6 +654,74 @@ describe.runIf(DATABASE_URL !== undefined)(
       } finally {
         await setQuota('task.max_concurrent_worker_runs_per_user', 5);
       }
+    });
+
+    it('a chain a client started ends once the person revoked that client’s session; the entry agent’s own sessions are not asked', async () => {
+      // A member's MCP client delegates, then the member ends that client's session.
+      const person = await newMember();
+      const viaClient = await delegate(person, 'member', undefined, 'mcp_session');
+      await handOff(viaClient, ['More']);
+      await revokeSession(viaClient.sessionId);
+      await deliver(viaClient.taskId);
+      expect(await successorOf(viaClient.taskId)).toBeNull();
+      expect(await auditOf(viaClient.taskId, 'task.not_continued')).toEqual([
+        expect.objectContaining({
+          payload: expect.objectContaining({ reason: 'authority', detail: 'caller_revoked' }),
+        }),
+      ]);
+
+      // Revoked after its second segment started: the chain ends at the second.
+      const service = await delegate(person, 'member', undefined, 'service');
+      await handOff(service, ['Part two', 'Part three']);
+      await deliver(service.taskId);
+      const second = await segmentOf((await successorOf(service.taskId)) as string);
+      await revokeSession(service.sessionId);
+      await handOff(second, ['Part three']);
+      await deliver(second.taskId);
+      expect(await successorOf(second.taskId)).toBeNull();
+      expect(await auditOf(second.taskId, 'task.not_continued')).toEqual([
+        expect.objectContaining({
+          payload: expect.objectContaining({ reason: 'authority', detail: 'caller_revoked' }),
+        }),
+      ]);
+
+      // An entry session is the container's and turns over; the chain does not wait on it.
+      const viaEntry = await delegate(person, 'member');
+      await handOff(viaEntry, ['More']);
+      await revokeSession(viaEntry.sessionId);
+      await deliver(viaEntry.taskId);
+      expect(await successorOf(viaEntry.taskId)).not.toBeNull();
+    });
+
+    it('an admin agent’s trial run is not continued, and nothing is recorded beyond its judgment', async () => {
+      const person = await newMember('owner');
+      const trial = await delegate(person, 'owner');
+      const adminSession = await inTx(person, async (client) => {
+        const result = await client.query<{ id: string }>(
+          `insert into sessions (workspace_id, principal_id, kind, on_behalf_of, status)
+           values ($1, $2, 'admin_agent', $2, 'active') returning id`,
+          [workspaceId, person],
+        );
+        return result.rows[0]?.id as string;
+      });
+      // An admin agent starts a Task only in a trial workspace, and task/0013's guard writes the
+      // session only when the Task is created. Written here afterwards, with triggers off in this
+      // one transaction, so the Task is otherwise the plain delegation the rest of the file uses.
+      await asAdmin(async (client) => {
+        await client.query('set local session_replication_role = replica');
+        await client.query(
+          'update tasks set admin_agent_session_id = $3 where workspace_id = $1 and id = $2',
+          [workspaceId, trial.taskId, adminSession],
+        );
+      });
+      await handOff(trial, ['More']);
+      await deliver(trial.taskId);
+      expect(await readHandoff(trial.taskId)).toMatchObject({
+        state: 'judged',
+        judgment: { nearLine: true },
+      });
+      expect(await successorOf(trial.taskId)).toBeNull();
+      expect(await auditOf(trial.taskId, 'task.not_continued')).toEqual([]);
     });
 
     it('a continuation the supervisor cannot start fails as a start that failed', async () => {

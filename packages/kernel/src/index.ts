@@ -1167,6 +1167,9 @@ export function createBackgroundServices(
   const unsubscribeTaskHandoff = registerTaskHandoffConsumer(dispatcher, {
     pool: options.pool,
     ...(taskDeps ? { continuation: taskDeps } : {}),
+    // A continuation's start runs outside the delivery (legacy 1074); one that throws past its own
+    // handling is logged as a task runtime failure is.
+    onContinuationError: onTaskReaperError,
   });
 
   return {

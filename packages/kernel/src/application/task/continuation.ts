@@ -4,6 +4,7 @@ import { type PoolLike, withWorkspace } from '../../adapters/db/pool.js';
 import { readAgentProfile } from '../../governance/agent-profile/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
+import { outsideTransaction } from '../../substrate/tx-external-call/index.js';
 import { readExecuteAccess } from '../gates/execute-access.js';
 import type { OutboxDeliveryMeta } from '../outbox/index.js';
 import { RetryAuthorityLostError, principalDisabled, retryScopeNow } from './acting-authority.js';
@@ -50,14 +51,20 @@ import { QuotaExceededError, TASK_ROW_COLUMNS, type TaskRow, mapTaskRow } from '
  * the person has since excluded end the chain (`authority`); so do `task.max_continuations` along
  * the chain (`continuations`) and a Task quota (`quota`). A full concurrency quota is waited out on
  * the outbox's own retries for {@link CONTINUATION_CONCURRENCY_WAIT_MS} after the judgment, then ends
- * the chain (`concurrency`). Each ending is audited once on the Task not continued
- * (`task.not_continued`); its result stands as delivered, with what is left listed.
+ * the chain (`concurrency`). A chain a client started — the first segment's Handle a child of an
+ * MCP client's or a service's session — ends once the person revoked that session (`authority`,
+ * `caller_revoked`): revoking it is how they take back what they gave that client (N7 「授权被收回链
+ * 就停」). The entry agent's own sessions are not asked: the container holds them and they turn
+ * over, and the design lets a chain go on without the entry agent. Each ending is audited once on
+ * the Task not continued (`task.not_continued`); its result stands as delivered, with what is left
+ * listed.
  *
  * At most one successor: the check and the insert hold the person's quota lock, and the database
  * holds it too (`tasks_continued_from_uidx`, task/0021, whose guard also holds the person, the
- * completion and the judgment). The spawn runs after the admission commits, outside any
- * transaction (legacy 1074); a kernel that stops between the two leaves the Task `queued` with no
- * WorkerRun, which the reaper's `spawn_lost` sweep fails, as for `invoke_worker`.
+ * completion and the judgment). The start waits on worker-supervisor, so it runs after the
+ * admission commits and outside the outbox delivery's transaction (legacy 1074,
+ * {@link registerTaskHandoffConsumer}); a kernel that stops between the two leaves the Task
+ * `queued` with no WorkerRun, which the reaper's `spawn_lost` sweep fails, as for `invoke_worker`.
  */
 
 /** How long after the judgment a continuation waits for the person's concurrency quota, on the
@@ -95,6 +102,19 @@ export type TaskContinuationOutcome =
   | { readonly kind: 'not_continued'; readonly reason: TaskNotContinuedReason }
   /** The next segment was created; `started` is false when its start failed (the Task failed). */
   | { readonly kind: 'continued'; readonly taskId: string; readonly started: boolean };
+
+/** What a delivery of the judgment decides, before anything is started. */
+export type TaskContinuationAdmission =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'not_continued'; readonly reason: TaskNotContinuedReason }
+  /** The next segment is queued; {@link startAdmittedContinuation} starts it. */
+  | {
+      readonly kind: 'admitted';
+      readonly person: string;
+      readonly next: TaskRow;
+      readonly scope: CapabilityScope;
+      readonly role: Role;
+    };
 
 interface Candidate {
   readonly task: TaskRow;
@@ -211,6 +231,9 @@ async function admit(
   );
   const previousScope = previous.rows[0]?.scope;
   if (previousScope === undefined) return refuse('authority', { detail: 'no_previous_scope' });
+  if (await callerRevoked(client, workspaceId, task.id)) {
+    return refuse('authority', { detail: 'caller_revoked' });
+  }
   if (await principalDisabled(client, workspaceId, person)) {
     return refuse('authority', { detail: 'disabled' });
   }
@@ -295,16 +318,54 @@ async function admit(
 }
 
 /**
- * Continues `taskId` when it is a top-level delegation whose handoff was judged near the line, or
- * records why not (this module's doc comment). Safe to call again for the same Task: a Task
- * continued or recorded not continued is left as it is. Throws {@link ContinuationDeferredError}
- * while the person's concurrency quota is full and the wait is not over.
+ * Whether the chain `taskId` ends was started by a client whose session the person has since
+ * revoked: its first segment's own Handle is the child of a Handle of an MCP client's or a
+ * service's session, and that session is `revoked`. A first segment with no parent Handle (a crash
+ * retry's, or one started without a bearer Handle) is not asked.
  */
-export async function startTaskContinuation(
-  deps: TaskRuntimeDeps,
+async function callerRevoked(
+  client: PoolClient,
   workspaceId: string,
   taskId: string,
-): Promise<TaskContinuationOutcome> {
+): Promise<boolean> {
+  const result = await client.query(
+    `with recursive chain(id, continued_from, depth) as (
+       select id, continued_from, 0 from tasks where workspace_id = $1 and id = $2
+       union all
+       select t.id, t.continued_from, c.depth + 1
+         from tasks t join chain c on t.id = c.continued_from
+        where t.workspace_id = $1 and c.depth < $3
+     )
+     select 1
+       from chain c
+       join worker_runs w
+         on w.workspace_id = $1 and w.task_id = c.id and w.parent_worker_run_id is null
+       join capability_handles h on h.workspace_id = $1 and h.session_id = w.session_id
+       join capability_handles p on p.workspace_id = $1 and p.jti = h.parent_jti
+       join sessions s on s.workspace_id = $1 and s.id = p.session_id
+      where c.continued_from is null
+        and s.kind in ('mcp_session', 'service') and s.status = 'revoked'
+      limit 1`,
+    [workspaceId, taskId, TASK_CHAIN_DEPTH_READ],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+/** How far back {@link callerRevoked} walks a chain — past `task.max_continuations`' own limit. */
+const TASK_CHAIN_DEPTH_READ = 20;
+
+/**
+ * Decides whether `taskId`, a top-level delegation whose handoff was judged near the line, is
+ * continued, and records it (this module's doc comment): the next segment queued, or why not. A
+ * database step only. Safe to call again for the same Task: a Task continued or recorded not
+ * continued is left as it is. Throws {@link ContinuationDeferredError} while the person's
+ * concurrency quota is full and the wait is not over.
+ */
+export async function admitTaskContinuation(
+  deps: Pick<TaskRuntimeDeps, 'pool' | 'now'>,
+  workspaceId: string,
+  taskId: string,
+): Promise<TaskContinuationAdmission> {
   // `tasks` and `task_handoff_judgments` are isolated by workspace only: the Task stands in as the
   // principal, as the judgment does.
   const candidate = await withWorkspace(deps.pool, { workspaceId, principalId: taskId }, (client) =>
@@ -319,8 +380,20 @@ export async function startTaskContinuation(
   );
   if (admission.kind === 'none') return { kind: 'none' };
   if (admission.kind === 'refused') return { kind: 'not_continued', reason: admission.reason };
+  return { ...admission, person };
+}
 
-  const { next, scope, role } = admission;
+/**
+ * Starts the segment {@link admitTaskContinuation} queued: its WorkerRun, then `running`. Waits on
+ * worker-supervisor, so it is called with no transaction open (legacy 1074). A start that fails
+ * fails the Task and reaps its WorkerRun, as `invoke_worker`'s does.
+ */
+export async function startAdmittedContinuation(
+  deps: TaskRuntimeDeps,
+  workspaceId: string,
+  admitted: Extract<TaskContinuationAdmission, { kind: 'admitted' }>,
+): Promise<TaskContinuationOutcome> {
+  const { person, next, scope, role } = admitted;
   try {
     const settings = await withWorkspace(
       deps.pool,
@@ -371,6 +444,18 @@ export async function startTaskContinuation(
   return { kind: 'continued', taskId: next.id, started: true };
 }
 
+/** {@link admitTaskContinuation}, then {@link startAdmittedContinuation} — for a caller with no
+ *  transaction open. */
+export async function startTaskContinuation(
+  deps: TaskRuntimeDeps,
+  workspaceId: string,
+  taskId: string,
+): Promise<TaskContinuationOutcome> {
+  const admission = await admitTaskContinuation(deps, workspaceId, taskId);
+  if (admission.kind !== 'admitted') return admission;
+  return startAdmittedContinuation(deps, workspaceId, admission);
+}
+
 type TaskHandoffReportedEvent = Extract<DomainEvent, { type: 'TaskHandoffReported' }>;
 
 export interface TaskHandoffEventSource {
@@ -382,13 +467,24 @@ export interface TaskHandoffEventSource {
 
 /** Registers the `TaskHandoffReported` consumer: judges the Task's handoff in a transaction of its
  *  own (the Task's id stands in as the principal, as other kernel consumers do), then — with
- *  `continuation`, the task runtime, which a kernel without Handle signing has not — continues it
- *  when it is a top-level delegation judged near ({@link startTaskContinuation}). The two steps
- *  read what is committed, so a delivery again after either one does only what is left. Returns an
+ *  `continuation`, the task runtime, which a kernel without Handle signing has not — decides
+ *  whether a top-level delegation judged near is continued ({@link admitTaskContinuation}). Both
+ *  steps read what is committed, so a delivery again after either one does only what is left.
+ *
+ *  The start of an admitted segment waits on worker-supervisor, and the delivery's transaction
+ *  holds the outbox row while the consumers run (`OutboxDispatcher`, legacy 1074): the start runs
+ *  outside it ({@link startAdmittedContinuation} under `outsideTransaction`), and the delivery is
+ *  marked done without waiting for it. `onContinuationStart` is handed each start (a test waits
+ *  on it); `onContinuationError` hears a start that threw past its own handling. Returns an
  *  unsubscribe. */
 export function registerTaskHandoffConsumer(
   dispatcher: TaskHandoffEventSource,
-  deps: { readonly pool: PoolLike; readonly continuation?: TaskRuntimeDeps },
+  deps: {
+    readonly pool: PoolLike;
+    readonly continuation?: TaskRuntimeDeps;
+    readonly onContinuationStart?: (start: Promise<TaskContinuationOutcome>) => void;
+    readonly onContinuationError?: (error: unknown) => void;
+  },
 ): () => void {
   return dispatcher.subscribe('TaskHandoffReported', async (event) => {
     await withWorkspace(
@@ -396,8 +492,14 @@ export function registerTaskHandoffConsumer(
       { workspaceId: event.workspaceId, principalId: event.taskId },
       (client) => judgeTaskHandoff(client, event.workspaceId, event.taskId),
     );
-    if (deps.continuation) {
-      await startTaskContinuation(deps.continuation, event.workspaceId, event.taskId);
-    }
+    const runtime = deps.continuation;
+    if (!runtime) return;
+    const admission = await admitTaskContinuation(runtime, event.workspaceId, event.taskId);
+    if (admission.kind !== 'admitted') return;
+    const start = outsideTransaction(() =>
+      startAdmittedContinuation(runtime, event.workspaceId, admission),
+    );
+    start.catch(deps.onContinuationError ?? (() => {}));
+    deps.onContinuationStart?.(start);
   });
 }
