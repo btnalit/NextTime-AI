@@ -2666,9 +2666,9 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   'step_run.continue': {
     zh: '目标步骤续作',
     en: 'Goal step continued',
-    zhHint: '这次尝试快用完预算、还有没做完的事，步骤带着它的交接开始下一次尝试。',
+    zhHint: '这次尝试快用完 Token 预算、还有没做完的事，步骤带着它的交接开始下一次尝试。',
     enHint:
-      'The attempt ran low on budget with work left; the step starts its next attempt from the handoff.',
+      'The attempt neared its token budget with work left; the step starts its next attempt from the handoff.',
   },
   'step_run.supersede': {
     zh: '目标步骤被修订替换',
@@ -2815,17 +2815,17 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zh: '任务已续作',
     en: 'Task continued',
     zhHint:
-      '上一个任务快用完 Token 预算时还有没做完的事，平台以同一个人的身份起了这个任务接着做：同样的定义和输入，新的预算，权限不超过上一段。',
+      '上一个任务快用完 Token 预算时还有没做完的事，平台以同一个人的身份起了这个任务接着做：同一个 Worker、同样的输入，新的预算，权限不超过上一个任务。',
     enHint:
-      'The task before this one neared its token budget with work left, so the platform started this one for the same person to carry on: the same definition and input, a fresh budget, and no wider scope than the segment before.',
+      'The task before this one neared its token budget with work left, so the platform started this one for the same person to carry on: the same Worker and input, a fresh budget, and no wider scope than the task before.',
   },
   'task.not_continued': {
     zh: '任务未续作',
     en: 'Task not continued',
     zhHint:
-      '这个任务快用完 Token 预算时还有没做完的事，但没有接着做：续作次数到了上限、交回的未完成清单和上一段一样、这个人已不能起这个 Worker，或配额、并发已满。',
+      '这个任务快用完 Token 预算时还有没做完的事，但没有接着做：续作次数到了上限、交回的未完成清单和上一个任务的一样、和它接着做的那几个任务相比没有新的门调用也没有新观察到的事实、这个人已没有起这个 Worker 的权限，或配额、并发已满。',
     enHint:
-      'This task neared its token budget with work left but was not carried on: the continuations ran out, it handed back the same unfinished list as the segment before, its person may no longer start this Worker, or a quota or concurrency limit was full.',
+      'This task neared its token budget with work left but was not carried on: the continuations ran out, it handed back the same unfinished list as the task before it, it made no gate call and observed no fact the tasks it carried on from had not, its person may no longer start this Worker, or a quota or concurrency limit was full.',
   },
   'action_request.release': {
     zh: '动作已放行',

@@ -1,25 +1,35 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { HandleClaims, Role } from '@nexttime/shared';
+import type { HandleClaims, Operation, Role } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import type { GatekeeperClient } from '../../adapters/gatekeeper-client/index.js';
 import type {
   TaskSpawnInput,
   TaskSpawnOutcome,
   TaskSupervisorClientPort,
   TaskSupervisorStatus,
 } from '../../adapters/supervisor-client/index.js';
+import { ApprovalDrainer } from '../../governance/approval/index.js';
 import { generateEphemeralHandleKeyPair } from '../../governance/capability/index.js';
+import {
+  importManifest,
+  publishOperation,
+  registerGatekeeper,
+} from '../../governance/gatekeepers/index.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
+import { startActivity } from '../../substrate/epistemic/index.js';
 import { advanceGoalRun } from '../goal/advance.js';
 import { HANDOFF_JUDGMENT_OVERDUE_MS } from '../goal/continuation.js';
 import { createGoalRun } from '../goal/index.js';
 import { HANDOFF_JUDGMENT_DELAY_MS, judgeTaskHandoff, readTaskHandoff } from '../task/index.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
+import { createAdminWithTransaction, createGatekeeperActionExecutor } from './action-executor.js';
 import { dispatchCapability } from './dispatch.js';
+import { setRequestActionDeps } from './request-action-handler.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 
 /**
@@ -33,6 +43,10 @@ import type { ResolvedCaller } from './resolve-caller.js';
  * or — without the output the step asks for — an attempt that ended without an accepted result
  * (reworked once, as legacy 358's are). The advancer waits for a pending judgment, and stops
  * waiting when it is overdue. The goal/0025 and task/0021 guards close the file.
+ *
+ * W3-3b (§4.6 「「没有进展」怎么判」): an attempt that continues another goes on only when it made a
+ * gate call or wrote an observed Fact its chain had not; one that did not — or that handed off the
+ * list the attempt before it did — is the step's result as it is, and the goal waits for a person.
  *
  * Every run this file moves is left with no `next_tick_at`, so no advancer of another file claims
  * it.
@@ -55,6 +69,37 @@ const HANDOFF = {
   summary: 'scanned the first rack',
   findings: ['h1 and h2 answer'],
   unfinished: ['scan racks 2 and 3'],
+};
+
+/** An observe-class Operation a gated step's Worker reads hosts through. */
+const READ_HOSTS: Operation = {
+  name: 'w33b.read_hosts',
+  description: 'Reads the hosts of a rack.',
+  binding: { kind: 'http', method: 'GET', path: '/hosts' },
+  params_schema: {},
+  mode: 'observe',
+  blast_radius: 'low',
+  reversibility: false,
+  auto_approvable: true,
+  await_decision: false,
+  reads: [],
+  writes: [],
+};
+
+const notInThisFile = async (): Promise<never> => {
+  throw new Error('the step continuation tests call no other gate method');
+};
+/** A gate client that answers every observe in-process, reporting nothing observed. */
+const STEP_GATE: GatekeeperClient = {
+  describeOperations: notInThisFile,
+  observe: async () => ({ data: { ok: true }, observedFacts: [] }),
+  simulate: notInThisFile,
+  apply: notInThisFile,
+  lookupApply: notInThisFile,
+  revert: notInThisFile,
+  health: notInThisFile,
+  storeConnectedAccount: notInThisFile,
+  deleteConnectedAccount: notInThisFile,
 };
 
 class FakeTaskSupervisorClient implements TaskSupervisorClientPort {
@@ -106,6 +151,9 @@ describe.runIf(DATABASE_URL !== undefined)(
     let workspaceId: string;
     let ownerId: string;
     let worker: { definitionId: string; version: number };
+    /** W3-3b: a step Worker that reads through the file's gate. */
+    let gatedWorker: { definitionId: string; version: number };
+    let gateId: string;
     const supervisor = new FakeTaskSupervisorClient();
 
     const admin = <T>(fn: (client: PoolClient) => Promise<T>) =>
@@ -316,6 +364,54 @@ describe.runIf(DATABASE_URL !== undefined)(
         }),
       );
       worker = { definitionId: proposed.id, version: proposed.version };
+
+      gateId = await as(ownerId, async (client) => {
+        const activity = await startActivity(client, workspaceId, {
+          kind: 'test.connection',
+          principalId: ownerId,
+        });
+        const { gatekeeperId } = await registerGatekeeper(client, workspaceId, {
+          name: 'w33b-gate',
+          transportKind: 'http',
+          target: 'w33b-gate',
+          endpoint: 'http://w33b-gate.invalid:8080',
+          activityId: activity.id,
+          registeredBy: { id: ownerId, kind: 'human' },
+        });
+        await importManifest(client, workspaceId, {
+          gatekeeperId,
+          operations: [READ_HOSTS],
+          proposedBy: { id: ownerId, kind: 'human' },
+          activityId: activity.id,
+        });
+        await publishOperation(client, workspaceId, { gatekeeperId, name: READ_HOSTS.name });
+        return gatekeeperId;
+      });
+      const gated = await as(ownerId, (client) =>
+        proposeWorkerDefinition(client, workspaceId, ownerId, {
+          origin: 'human',
+          kind: 'worker',
+          definition: { systemPrompt: 'You read hosts through a gate.', gates: [gateId] },
+        }),
+      );
+      await as(ownerId, (client) =>
+        publishWorkerDefinition(client, workspaceId, ownerId, {
+          definitionId: gated.id,
+          version: gated.version,
+        }),
+      );
+      gatedWorker = { definitionId: gated.id, version: gated.version };
+      const adminWithTransaction = createAdminWithTransaction(pool);
+      setRequestActionDeps({
+        gatekeeperClient: STEP_GATE,
+        drainer: new ApprovalDrainer({
+          executor: createGatekeeperActionExecutor({
+            gatekeeperClient: STEP_GATE,
+            withTransaction: adminWithTransaction,
+          }),
+          withTransaction: adminWithTransaction,
+        }),
+      });
     });
 
     afterAll(async () => {
@@ -338,10 +434,15 @@ describe.runIf(DATABASE_URL !== undefined)(
     const setMaxContinuations = (value: number) =>
       dispatchCapability({ pool }, owner(), 'set_quota', { key: 'task.max_continuations', value });
 
-    /** The attempt hands off — no output — and the kernel judges it: near its budget when `near`
+    /** The attempt hands off — no output, `HANDOFF` unless `contract` is another — and the kernel
+     *  judges it: near its budget when `near`
      *  (four fifths used and counted), not near otherwise (nothing counted). */
-    async function handOff(taskId: string, near: boolean) {
-      await report(taskId, HANDOFF);
+    async function handOff(
+      taskId: string,
+      near: boolean,
+      contract: Record<string, unknown> = HANDOFF,
+    ) {
+      await report(taskId, contract);
       if (near) {
         await raw(
           `update tasks set tokens_used = (token_budget * 4) / 5, tokens_counted = (token_budget * 4) / 5
@@ -620,6 +721,171 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(
         (await stepAudits(step.id)).find((row) => row.action === 'step_run.succeed')?.payload,
       ).toMatchObject({ handoffNotContinued: 'judgment_overdue' });
+    });
+
+    describe('W3-3b: an attempt that continues another goes on only with progress over its chain', () => {
+      /** The second attempt's handoff: another list than the first's. */
+      const LATER = { ...HANDOFF, unfinished: ['scan rack 3'] };
+
+      /** A goal of a new member's — granted the file's gate — with `step`, its first attempt
+       *  continued by its second. */
+      async function continuedOnce(step: Record<string, unknown>) {
+        const requester = await newPrincipal('member');
+        await dispatchCapability({ pool }, owner(), 'grant_capability', {
+          principalId: requester,
+          resourceType: 'gatekeeper',
+          resourceId: gateId,
+        });
+        const goalRunId = await startGoal(requester, [step]);
+        const key = step.key as string;
+        const first = await latest(goalRunId, key);
+        await handOff(first.id, true);
+        await advanceOnce(goalRunId, requester);
+        const second = await latest(goalRunId, key);
+        expect(second).toMatchObject({ step_attempt: 2, continued_from: first.id });
+        return { requester, goalRunId, first, second };
+      }
+
+      const lastOf = async (stepRunId: string, action: string) =>
+        (await stepAudits(stepRunId)).filter((row) => row.action === action).at(-1)?.payload;
+
+      it('a step that asks for no output takes the result of an attempt that made no gate call, and the goal waits for a person', async () => {
+        const { requester, goalRunId, second } = await continuedOnce({ key: 'notes' });
+        await handOff(second.id, true, LATER);
+        await advanceOnce(goalRunId, requester);
+        const step = await stepRun(goalRunId, 'notes');
+        expect(step).toMatchObject({ status: 'succeeded', attempt_count: 2 });
+        expect(await lastOf(step.id, 'step_run.succeed')).toMatchObject({
+          handoffNotContinued: 'no_progress',
+          handoffProgress: { gateCalls: 0, newGateCalls: 0, facts: 0, newFacts: 0 },
+        });
+        expect(await goalRow(goalRunId)).toEqual({
+          status: 'paused',
+          pause_reason: 'needs_decision',
+        });
+        expect(await lastPause(goalRunId)).toMatchObject({
+          detail: expect.stringMatching(
+            /^step notes: attempt 2 made no progress over the attempts of the step before it .* so it was not continued; its result was taken as the step’s/,
+          ),
+        });
+      });
+
+      it('one without the output its step asks for fails and waits for a person, not reworked', async () => {
+        const { requester, goalRunId, second } = await continuedOnce({
+          key: 'scan',
+          outputSchema: SCAN_SCHEMA,
+        });
+        await handOff(second.id, true, LATER);
+        await advanceOnce(goalRunId, requester);
+        const step = await stepRun(goalRunId, 'scan');
+        expect(step).toMatchObject({
+          status: 'failed',
+          failure_category: 'contract_violation',
+          attempt_count: 2,
+        });
+        expect(await lastOf(step.id, 'step_run.fail')).toMatchObject({
+          rework: false,
+          withoutOutput: true,
+          handoffNotContinued: 'no_progress',
+        });
+        expect(await goalRow(goalRunId)).toEqual({
+          status: 'paused',
+          pause_reason: 'needs_decision',
+        });
+        expect(await lastPause(goalRunId)).toMatchObject({
+          detail: expect.stringContaining('it left out the output its step asks for'),
+        });
+      });
+
+      it('an attempt that hands off the list the one before it did ends the chain alike, its progress not read', async () => {
+        const { requester, goalRunId, second } = await continuedOnce({ key: 'notes' });
+        await handOff(second.id, true, {
+          ...HANDOFF,
+          unfinished: [...HANDOFF.unfinished].reverse(),
+        });
+        await advanceOnce(goalRunId, requester);
+        const step = await stepRun(goalRunId, 'notes');
+        expect(step).toMatchObject({ status: 'succeeded', attempt_count: 2 });
+        const succeeded = await lastOf(step.id, 'step_run.succeed');
+        expect(succeeded).toMatchObject({ handoffNotContinued: 'same_unfinished' });
+        expect(succeeded).not.toHaveProperty('handoffProgress');
+        expect(await goalRow(goalRunId)).toMatchObject({ status: 'paused' });
+        expect(await lastPause(goalRunId)).toMatchObject({
+          detail: expect.stringContaining('handed off the same unfinished items'),
+        });
+      });
+
+      it('a step that checks its result holds it for acceptance, and the goal waits for a person before the round opens', async () => {
+        const { requester, goalRunId, second } = await continuedOnce({
+          key: 'checked',
+          worker: gatedWorker,
+          acceptance: [
+            {
+              kind: 'observe_predicate',
+              key: 'ok',
+              check: {
+                gatekeeperId: gateId,
+                operation: READ_HOSTS.name,
+                params: { rack: 'r1' },
+                expect: { path: 'ok', op: 'eq', value: true },
+              },
+            },
+          ],
+        });
+        await handOff(second.id, true, LATER);
+        await advanceOnce(goalRunId, requester);
+        const step = await stepRun(goalRunId, 'checked');
+        expect(step).toMatchObject({ status: 'waiting', attempt_count: 2 });
+        expect(await goalRow(goalRunId)).toEqual({
+          status: 'paused',
+          pause_reason: 'needs_decision',
+        });
+        expect(await lastPause(goalRunId)).toMatchObject({
+          detail: expect.stringContaining('its result waits on the step’s acceptance'),
+        });
+        const rounds = await raw(
+          'select 1 from step_acceptance_checks where workspace_id = $1 and step_run_id = $2',
+          [workspaceId, step.id],
+        );
+        expect(rounds).toEqual([]);
+      });
+
+      it('an attempt that made a gate call its chain had not is continued, what it did on the step’s audit', async () => {
+        const { requester, goalRunId, first, second } = await continuedOnce({
+          key: 'read',
+          worker: gatedWorker,
+        });
+        expect(
+          await dispatchCapability({ pool }, await workerOf(second.id), 'observe_operation', {
+            gatekeeperId: gateId,
+            operation: READ_HOSTS.name,
+            params: { rack: 'r2' },
+          }),
+        ).toMatchObject({ status: 'ok' });
+        await handOff(second.id, true, LATER);
+        await advanceOnce(goalRunId, requester);
+        const third = await latest(goalRunId, 'read');
+        expect(third).toMatchObject({ step_attempt: 3, continued_from: second.id });
+        const step = await stepRun(goalRunId, 'read');
+        const continues = (await stepAudits(step.id)).filter(
+          (row) => row.action === 'step_run.continue',
+        );
+        expect(continues).toEqual([
+          {
+            action: 'step_run.continue',
+            payload: expect.objectContaining({ continuesTaskId: first.id }),
+          },
+          {
+            action: 'step_run.continue',
+            payload: expect.objectContaining({
+              continuesTaskId: second.id,
+              handoffProgress: { gateCalls: 1, newGateCalls: 1, facts: 0, newFacts: 0 },
+            }),
+          },
+        ]);
+        expect(continues[0]?.payload).not.toHaveProperty('handoffProgress');
+        expect(await goalRow(goalRunId)).toMatchObject({ status: 'running' });
+      });
     });
 
     describe('the guards (goal/0025, task/0021)', () => {

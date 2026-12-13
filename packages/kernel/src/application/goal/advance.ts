@@ -28,15 +28,19 @@ import {
   type ReworkOf,
   type RunConfigSnapshot,
   STEP_ATTEMPT_PAUSED_DETAIL,
+  type SegmentProgress,
   type StepAttemptRefusal,
   type StepAttemptTask,
   type TaskRuntimeDeps,
   countContinuationsBefore,
   countStepAttemptsWithoutResult,
   createStepAttemptTask,
+  handsOffSameUnfinished,
+  judgeSegmentProgress,
   listGoalRunLiveTaskSteps,
   listTaskWorkerRunTree,
   lockTaskQuotas,
+  madeProgress,
   readGoalRunTokenHeadroom,
   readGoalRunUsage,
   readStepAttemptTask,
@@ -69,6 +73,7 @@ import { type CancellingOptions, advanceCancellingGoalRun } from './cancelling.j
 import {
   type NotContinuedReason,
   type StepContinuationDecision,
+  chainStalled,
   decideStepContinuation,
 } from './continuation.js';
 import { type StepActionEffect, actionDisposition, stepActionEffect } from './disposition.js';
@@ -515,6 +520,27 @@ function sealRefusedStartDetail(
   return reason === 'evaluation_paused'
     ? `step ${stepKey}: attempt ${attempt} did not start: ${STEP_ATTEMPT_PAUSED_DETAIL} (evaluation_paused)`
     : `step ${stepKey}: attempt ${attempt} did not start: what its Worker would start with (the step's input, the Worker's system prompt, the platform's appended instructions or a Skill it mounts) carries content reserved for evaluation (evaluation_withheld), and a retry is refused the same way, since it keeps this attempt's Worker version and Skills — revise the plan so the step's input leaves it out or the step uses a Worker version without it (a workspace owner or builder publishes one); if it is in the platform's appended instructions, a platform administrator changes them in Platform settings, then retry the step; or cancel`;
+}
+
+/** Legacy 967 stage 3 (W3-3b): the pause's detail when an attempt that continues another is not
+ *  continued because its chain went round (`chainStalled`) — what was seen, what became of the
+ *  attempt's result, and what a person can do. */
+function stalledChainDetail(
+  step: StepRunRow,
+  reason: NotContinuedReason | null,
+  result: 'delivered' | 'acceptance' | 'no_output',
+): string {
+  const seen =
+    reason === 'same_unfinished'
+      ? 'handed off the same unfinished items as the attempt it continues'
+      : 'made no progress over the attempts of the step before it — no gate call and no observed fact they had not made';
+  const taken =
+    result === 'delivered'
+      ? 'its result was taken as the step’s — resume to go on from it, or revise the plan to redo what is left'
+      : result === 'acceptance'
+        ? 'its result waits on the step’s acceptance, which runs when the goal resumes — resume, or revise the plan to redo what is left'
+        : 'it left out the output its step asks for — retry the step (it starts over), revise the plan or cancel';
+  return `step ${step.stepKey}: attempt ${step.attemptCount} ${seen}, so it was not continued; ${taken}`;
 }
 
 /** The pause a refused attempt start causes, or `null` for a quota that clears by itself. */
@@ -1022,30 +1048,48 @@ class Advance {
       }
       // Legacy 967 stage 3 (W3-2): an attempt that handed off unfinished work near its budget is
       // continued by the step's next attempt; one that is not is the step's result as it is.
-      const continuation = await this.continuation(step, task, entry);
+      const { decision: continuation, progress } = await this.continuation(step, task, entry);
       if (continuation.kind === 'wait') {
         this.timers.push(continuation.until);
         return;
       }
+      // W3-3b: what an attempt that continues another did beside its chain, when it was read.
+      const judged = progress !== null ? { ...audit, handoffProgress: progress } : audit;
       if (continuation.kind === 'continue') {
-        await this.moveStep(step, 'continue', { continuesTaskId: task.id, audit });
+        await this.moveStep(step, 'continue', { continuesTaskId: task.id, audit: judged });
         return;
       }
       if (continuation.kind === 'no_output') {
-        await this.failWithoutOutput(step, audit, continuation.notContinued);
+        await this.failWithoutOutput(step, judged, continuation.notContinued);
         return;
       }
       const delivered =
         continuation.notContinued !== null
-          ? { ...audit, handoffNotContinued: continuation.notContinued }
-          : audit;
+          ? { ...judged, handoffNotContinued: continuation.notContinued }
+          : judged;
+      // W3-3b: a chain that went round is the step's result as it is, and the goal waits for a
+      // person before it builds on it.
+      const stalled = chainStalled(continuation.notContinued);
       if ((entry.acceptance ?? []).length > 0) {
         await this.holdStep(step, 'acceptance', delivered);
+        if (stalled) {
+          await this.pause(
+            'needs_decision',
+            stalledChainDetail(step, continuation.notContinued, 'acceptance'),
+          );
+          return;
+        }
         // A paused run observes nothing: its resume opens the round (`verifyStep`).
         if (this.status === 'running') await this.openStepRound(step, entry);
         return;
       }
       await this.moveStep(step, 'succeed', { audit: delivered });
+      if (stalled) {
+        await this.pause(
+          'needs_decision',
+          stalledChainDetail(step, continuation.notContinued, 'delivered'),
+        );
+      }
       return;
     }
     const failed = await this.moveStep(step, 'fail', {
@@ -1082,15 +1126,28 @@ class Advance {
 
   /** Legacy 967 stage 3 (W3-2): what becomes of a completed attempt with a clear effect, given its
    *  handoff (`continuation.ts`). Reads the judgment, the step's attempt limit, the chain so far and
-   *  `task.max_continuations` only when there is a handoff. */
+   *  `task.max_continuations` only when there is a handoff. W3-3b: for an attempt judged near that
+   *  continues another, also whether it handed off the same list, and else what it did beside its
+   *  chain (application/task/progress.ts) — returned for the step's audit. */
   private async continuation(
     step: StepRunRow,
     task: StepAttemptTask,
     entry: PlanStep,
-  ): Promise<StepContinuationDecision> {
+  ): Promise<{
+    readonly decision: StepContinuationDecision;
+    readonly progress: SegmentProgress | null;
+  }> {
     const handoff = await readTaskHandoff(this.client, this.ws, task.id);
     const judgedNear = handoff.state === 'judged' && handoff.judgment.nearLine;
-    return decideStepContinuation({
+    const continues = judgedNear ? task.continuedFrom : null;
+    const sameUnfinished =
+      continues !== null &&
+      (await handsOffSameUnfinished(this.client, this.ws, task.id, continues));
+    const progress =
+      continues !== null && !sameUnfinished
+        ? await judgeSegmentProgress(this.client, this.ws, task.id)
+        : null;
+    const decision = decideStepContinuation({
       handoff,
       hasOutputSchema: task.hasOutputSchema,
       hasOutput: task.hasOutput,
@@ -1102,8 +1159,11 @@ class Advance {
       maxContinuations: judgedNear
         ? (await resolveQuotas(this.client, this.ws)).maxContinuations
         : 0,
+      sameUnfinished,
+      noProgress: progress !== null && !madeProgress(progress),
       now: this.now.getTime(),
     });
+    return { decision, progress };
   }
 
   /** Legacy 967 stage 3 (W3-2): an attempt that handed off unfinished work without the `output`
@@ -1117,7 +1177,7 @@ class Advance {
     notContinued: NotContinuedReason | null,
   ): Promise<void> {
     const earlier = (await countStepAttemptsWithoutResult(this.client, this.ws, step.id)) - 1;
-    const pause = earlier > 0 || notContinued === 'continuations';
+    const pause = earlier > 0 || notContinued === 'continuations' || chainStalled(notContinued);
     const failed = await this.moveStep(step, 'fail', {
       failureCategory: 'contract_violation',
       audit: {
@@ -1131,9 +1191,11 @@ class Advance {
     if (await this.deferToPlanner(failed)) return;
     await this.pause(
       'needs_decision',
-      notContinued === 'continuations'
-        ? `step ${step.stepKey}: attempt ${step.attemptCount} handed off unfinished work without the output its step asks for, and the work was already continued as many times as task.max_continuations allows — retry it (it starts over), raise the limit, revise the plan or cancel`
-        : `step ${step.stepKey}: attempt ${step.attemptCount} ended without an accepted result again (contract_violation), after the step was reworked once — retry it (the Worker is told what was refused), revise the plan or cancel`,
+      chainStalled(notContinued)
+        ? stalledChainDetail(step, notContinued, 'no_output')
+        : notContinued === 'continuations'
+          ? `step ${step.stepKey}: attempt ${step.attemptCount} handed off unfinished work without the output its step asks for, and the work was already continued as many times as task.max_continuations allows — retry it (it starts over), raise the limit, revise the plan or cancel`
+          : `step ${step.stepKey}: attempt ${step.attemptCount} ended without an accepted result again (contract_violation), after the step was reworked once — retry it (the Worker is told what was refused), revise the plan or cancel`,
     );
   }
 

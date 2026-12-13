@@ -338,3 +338,22 @@ export async function readContinuationOf(
     unfinished: unfinishedItems,
   };
 }
+
+/** Legacy 967 stage 3 (W3-3b): whether Task `taskId` handed off the same `unfinished` items as
+ *  `continuedFrom`, the Task it continues — in any order, a list reordered is no new list. What the
+ *  container reports only ever stops a chain early (N9): the same list twice is no new segment's
+ *  worth, whatever the kernel's own records say. */
+export async function handsOffSameUnfinished(
+  client: PoolClient,
+  workspaceId: string,
+  taskId: string,
+  continuedFrom: string,
+): Promise<boolean> {
+  const own = await readContinuationOf(client, workspaceId, taskId);
+  const before = await readContinuationOf(client, workspaceId, continuedFrom);
+  if (own === null || before === null) return false;
+  if (own.unfinished.length !== before.unfinished.length) return false;
+  const left = [...own.unfinished].sort();
+  const right = [...before.unfinished].sort();
+  return left.every((item, index) => item === right[index]);
+}

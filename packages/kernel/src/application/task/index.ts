@@ -43,6 +43,7 @@ export {
   countContinuationsBefore,
   type ContinuationOf,
   readContinuationOf,
+  handsOffSameUnfinished,
   NEAR_LINE_RECENT_CALLS,
   NEAR_LINE_RECENT_MULTIPLE,
   NEAR_LINE_SHARE_PERMILLE,
@@ -63,6 +64,7 @@ export {
   type TaskHandoffEventSource,
   type TaskNotContinuedReason,
 } from './continuation.js';
+export { judgeSegmentProgress, madeProgress, type SegmentProgress } from './progress.js';
 
 export {
   type GoalRunUsage,

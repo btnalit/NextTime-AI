@@ -123,19 +123,20 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     tipEn:
       'How much space the workspace’s chat attachments may take together, in bytes; new uploads are refused once it is full, and lowering it removes nothing.',
   },
-  // Legacy 967 stage 3 (W3-2): how many fresh attempts may continue a goal step's attempt that
-  // stopped near its token budget with work left (3 unless set; 0 turns it off; at most 10,
-  // `MAX_CONTINUATIONS_CEILING`).
+  // Legacy 967 stage 3: how many times the platform carries on a Task that stopped near its token
+  // budget with work left — a goal step's attempt with the step's next attempt (W3-2), a top-level
+  // delegation with a new Task for the same person (W3-3a). 3 unless set; 0 turns it off; at most
+  // 10 (`MAX_CONTINUATIONS_CEILING`).
   'task.max_continuations': {
-    zh: '步骤续作次数上限',
-    en: 'Max step continuations',
+    zh: '续作次数上限',
+    en: 'Max continuations',
     unit: '',
     min: 0,
     max: 10,
     integer: true,
     nullable: false,
-    tipZh: '步骤的尝试快用完预算、还有事没做完时，最多续作几次；0 为关闭。',
+    tipZh: '快用完预算时最多续作几次；步骤续作占一次尝试、花目标预算。默认 3，0 关闭。',
     tipEn:
-      'How many times a goal step’s attempt that ran low on budget with work left is continued by a fresh one; 0 turns it off.',
+      'When a task nears its token budget with work left, how many times the platform carries it on. In a goal step each continuation counts as one of the step’s attempts and spends the goal’s budget; a delegated task is carried on by a new task with its own budget, counted in the workspace’s usage. 3 unless set; 0 turns it off.',
   },
 };
