@@ -10,7 +10,8 @@
     "recordCommitShareMax": 0.25,
     "stalePrDays": 3,
     "reviewNoteWindowDays": 30,
-    "laneMergeAuditDays": 7
+    "laneMergeAuditDays": 7,
+    "stallAlarmIdleHours": 24
   },
   "lanes": {
     "console": { "state": "paused", "since": "2026-12-04" }
@@ -30,6 +31,7 @@
     "tierRequiredFromId": 821,
     "inStageWipCap": 20,
     "weeklyNewP3Soft": 10,
+    "parkedExpiryDays": 30,
     "grandfathered": {}
   }
 }
