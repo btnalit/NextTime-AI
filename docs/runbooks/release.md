@@ -27,7 +27,7 @@
    ——单包 manifest，tag 不带包名前缀），并创建一个同名 GitHub Release，Release 说明取自
    `CHANGELOG.md` 对应那一节。
 4. 平时不用管这个 PR——它会自己维护到最新状态。什么时候合并不是自动的，要有人决定"现在要不要切一个
-   版本发出去"。**维护者 2026-11-07 定**：一个阶段做完整之后的大版本由协调者把控发版，不用等维护者批准。合并线程合入前跑 `node scripts/pr-gate.mjs release <PR>`，最后一行是 `RESULT ok` 才合。它检查的是：手写发版说明（升级须知、已知问题、回滚）在正文里，release PR 落后 main 为 0、CI 全绿，`pnpm audit` 干净（开放的 Dependabot 告警接口对线程返回 403，以它代查），STATUS 遗留表里没有标着「发版前必须关闭」的开放遗留（例如遗留 681，见 §3.150）。主机升级仍由维护者决定（第 6 条）。
+   版本发出去"。**维护者 2026-11-07 定**：一个阶段做完整之后的大版本由协调者把控发版，不用等维护者批准。合并线程合入前跑 `node scripts/pr-gate.mjs release <PR>`，最后一行是 `RESULT ok` 才合。它检查的是：手写发版说明（升级须知、已知问题、回滚）在正文里，release PR 落后 main 为 0、CI 全绿，`pnpm audit` 干净（开放的 Dependabot 告警接口对线程返回 403，以它代查），STATUS 遗留表里没有标着「发版前必须关闭」的开放遗留（例如遗留 681，见 §3.150），以及 `docs/state/loop.json` 有 `release.freeze` 时，这一版冻结的前提任务都已合入、列出的遗留都已关闭（`docs/runbooks/dev-loop.md` §6；发版后的那次记录删掉它）。主机升级仍由维护者决定（第 6 条）。
 5. **生产 apply 之前先预演（#488，v0.43.0 起）**：tag 出来后在 Actions → `staging` 手动 dispatch，`to` = 待应用的
    tag（走 `--pull`，验签发布镜像），在一次性 runner 上从上一个发布版升上去并跑 S3→S1→S2→S4；需要真实模型回归时勾
    `real_model`（`staging-real-model` environment，仅 main 触发，不设人工审批，见 `staging-rehearsal.md` §4）。步骤、成本上限与它复现不了的东西见
