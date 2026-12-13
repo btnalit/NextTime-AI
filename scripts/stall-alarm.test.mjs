@@ -7,7 +7,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { assessStall, closeNote, isReleasePull, issueBody, issueTitle } from './stall-alarm.mjs';
+import {
+  assessStall,
+  closeNote,
+  isOwnBranchPull,
+  isReleasePull,
+  issueBody,
+  issueTitle,
+} from './stall-alarm.mjs';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'stall-alarm.mjs');
 const LOOP = JSON.parse(
@@ -20,13 +27,15 @@ const dir = mkdtempSync(path.join(tmpdir(), 'stall-alarm-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const NOW = Date.parse('2026-12-10T15:00:00Z');
+const REPO = { full_name: 'owner/repo' };
 const pull = (
   number,
-  { draft = false, ref = `topic-${number}`, updated = '2026-12-06T02:00:00Z' } = {},
+  { draft = false, ref = `topic-${number}`, updated = '2026-12-06T02:00:00Z', repo = REPO } = {},
 ) => ({
   number,
   draft,
-  head: { ref },
+  head: { ref, repo },
+  base: { ref: 'main', repo: REPO },
   updated_at: updated,
   title: `a title that must never reach the issue ${number}`,
 });
@@ -94,6 +103,31 @@ test("release-please's pull request alone does not count as waiting work", () =>
   });
   assert.deepEqual(
     both.waiting.map((p) => p.number),
+    [9],
+  );
+});
+
+test("a fork's pull request is not this project's waiting work", () => {
+  const fork = pull(4242, { ref: 'main', repo: { full_name: 'someone/repo' } });
+  const gone = pull(4243, { repo: null }); // its fork was deleted
+  assert.equal(isOwnBranchPull(pull(9)), true);
+  assert.equal(isOwnBranchPull(fork), false);
+  assert.equal(isOwnBranchPull(gone), false);
+  const v = assessStall({
+    now: NOW,
+    lastCommitAt: '2026-12-01T00:00:00Z',
+    pulls: [fork, gone],
+    idleHours: 24,
+  });
+  assert.equal(v.stalled, false);
+  const mixed = assessStall({
+    now: NOW,
+    lastCommitAt: '2026-12-01T00:00:00Z',
+    pulls: [fork, pull(9)],
+    idleHours: 24,
+  });
+  assert.deepEqual(
+    mixed.waiting.map((p) => p.number),
     [9],
   );
 });

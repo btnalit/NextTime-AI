@@ -6,10 +6,11 @@ name: stall alarm
 # commit and no pull request moved for four and a half days. The usual cause is the sessions'
 # weekly usage allowance running out, an expected pause, so this is a notice and asks for nothing.
 # It runs on GitHub's own schedule, outside any session: when main's latest commit is older than
-# `cadence.stallAlarmIdleHours` (docs/state/loop.json) while a pull request other than
-# release-please's is open (drafts too), it opens one `stall-alarm` issue assigned to the
-# repository owner (GitHub mails that once); while the stop lasts it only edits the issue's title
-# and body, which sends no mail; once main moves again it closes the issue with one comment.
+# `cadence.stallAlarmIdleHours` (docs/state/loop.json) while a pull request from one of this
+# repository's branches is open (drafts too; release-please's and forks' do not count), it opens
+# one `stall-alarm` issue assigned to the repository owner (GitHub mails that once); while the stop
+# lasts it only edits the issue's title and body, which sends no mail; once main moves again, or
+# nothing waits any more, it closes the issue with one comment saying which.
 #
 # The issue carries pull request numbers, states and durations only (public repository).
 # No pull_request/push trigger: it never becomes, or is mistaken for, a check on a pull request,

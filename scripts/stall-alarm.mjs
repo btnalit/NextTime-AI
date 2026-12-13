@@ -12,8 +12,10 @@
 // main moves again.
 //
 // Stopped means: main's latest commit is at least `cadence.stallAlarmIdleHours` (docs/state/loop.json)
-// old, and some pull request other than release-please's is open, drafts included — work is waiting
-// and nothing lands. An empty queue with a quiet main is not reported.
+// old, and a pull request from one of this repository's own branches is open, drafts included —
+// work is waiting and nothing lands. release-please's pull request waits for a release decision, and
+// one from a fork is anyone's on a public repository, so neither counts. An empty queue with a quiet
+// main is not reported.
 //
 //   node scripts/stall-alarm.mjs --commit <file> --pulls <file> [--body-file <file>] [--now <ISO time>]
 //
@@ -38,6 +40,12 @@ export function isReleasePull(pull) {
   return typeof pull?.head?.ref === 'string' && pull.head.ref.startsWith('release-please--');
 }
 
+/** A pull request from a branch of this repository; one from a fork (or a deleted fork) is not. */
+export function isOwnBranchPull(pull) {
+  const head = pull?.head?.repo?.full_name;
+  return typeof head === 'string' && head === pull?.base?.repo?.full_name;
+}
+
 /**
  * The verdict. `lastCommitAt` is main's latest commit time; `pulls` the open pull requests as the
  * REST API lists them; `idleHours` the threshold. Durations are whole hours, rounded down.
@@ -50,7 +58,7 @@ export function assessStall({ now, lastCommitAt, pulls, idleHours }) {
     throw new TypeError(`main's latest commit time is not a time: ${String(lastCommitAt)}`);
   const hours = (from) => Math.max(0, Math.floor((now - from) / HOUR));
   const waiting = (Array.isArray(pulls) ? pulls : [])
-    .filter((p) => Number.isInteger(p?.number) && !isReleasePull(p))
+    .filter((p) => Number.isInteger(p?.number) && isOwnBranchPull(p) && !isReleasePull(p))
     .map((p) => ({
       number: p.number,
       draft: p.draft === true,
@@ -148,7 +156,7 @@ export function main(argv, env = process.env) {
       : '';
   if (v.stalled && a['body-file']) writeFileSync(a['body-file'], issueBody(v, runUrl));
   process.stderr.write(
-    `stall-alarm: main idle ${v.idleHours} h (threshold ${v.threshold} h), ${v.waiting.length} open PR(s) besides release-please — ${v.stalled ? 'STOPPED' : 'ok'}\n`,
+    `stall-alarm: main idle ${v.idleHours} h (threshold ${v.threshold} h), ${v.waiting.length} waiting PR(s) from own branches besides release-please — ${v.stalled ? 'STOPPED' : 'ok'}\n`,
   );
   return [
     `stalled=${v.stalled}`,
