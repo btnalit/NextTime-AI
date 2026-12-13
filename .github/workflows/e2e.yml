@@ -82,18 +82,20 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    # A healthy run takes about fifteen minutes (three to bring the stack up, eleven of tests on
-    # 2026-11-12). The test steps carry their own, tighter limits below and playwright.config.ts
-    # stops after a handful of failures, so a suite-wide break costs a few minutes, not the whole
-    # budget.
-    timeout-minutes: 28
+    # A healthy run takes about twenty minutes: about six to bring the stack up and finish, and
+    # 12.5 to 17 of tests on 2026-12-12/13 (the same suite on different runners). The test steps
+    # carry their own, tighter limits below and playwright.config.ts stops after a handful of
+    # failures, so a suite-wide break costs a few minutes, not the whole budget.
+    timeout-minutes: 32
     env:
       # Legacy 684: the whole Playwright run's ceiling (playwright.config.ts globalTimeout). The
       # "Run web e2e" step warns when a run used more than 70% of it, so the next journey that
       # eats the margin shows up as an annotation on its own PR, not as a red run on someone
       # else's. Raise it only with the durations that step reports; the step timeouts below are
-      # this plus one minute.
-      E2E_SUITE_MINUTES: '17'
+      # this plus one and two minutes. 17 -> 20 on 2026-12-13: twelve main runs took 747-1022s and
+      # two of them hit the 1020s ceiling with every test passing; splitting the suite into two
+      # shards is the next step when the margin is eaten again (legacy 694).
+      E2E_SUITE_MINUTES: '20'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -900,7 +902,7 @@ jobs:
       # shortcut.
       - name: Run web e2e
         if: ${{ github.event.inputs.update_baselines != 'true' }}
-        timeout-minutes: 18
+        timeout-minutes: 21
         run: |
           start=$(date +%s)
           status=0
@@ -923,7 +925,7 @@ jobs:
       # the tolerance.
       - name: Run web e2e (regenerate gate baselines)
         if: ${{ github.event.inputs.update_baselines == 'true' }}
-        timeout-minutes: 19
+        timeout-minutes: 22
         env:
           E2E_GATE_UPDATE_BASELINE: '1'
           # Design system v2: 00-gates/review-capture.spec.ts writes dark-theme and 390px review
