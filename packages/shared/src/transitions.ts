@@ -564,6 +564,7 @@ export const STEP_RUN_EVENT_VALUES = [
   'succeed',
   'fail',
   'retry',
+  'continue',
   'supersede',
   'cancel',
   'skip',
@@ -583,6 +584,11 @@ export const STEP_RUN_EDGES: readonly StateTransition<StepRunStatus, StepRunEven
   { from: 'waiting', event: 'fail', to: 'failed' },
   // A new attempt: retryable category under the attempt limit, or a person's decision.
   { from: 'failed', event: 'retry', to: 'ready' },
+  // Legacy 967 stage 3 (W3-2): an attempt that ended with a clear effect but handed off unfinished
+  // work near its token budget goes on in a new attempt, from where it would otherwise have
+  // succeeded; the step keeps the Task it continues (`step_runs.continues_task_id`) until `start`.
+  { from: 'running', event: 'continue', to: 'ready' },
+  { from: 'waiting', event: 'continue', to: 'ready' },
   // A revision dropped or redefined it. A step that already succeeded keeps its history instead.
   { from: 'pending', event: 'supersede', to: 'superseded' },
   { from: 'ready', event: 'supersede', to: 'superseded' },

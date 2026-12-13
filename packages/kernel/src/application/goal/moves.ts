@@ -61,6 +61,10 @@ export interface StepMove {
   /** Required by `supersede`: the revision that removes the step — the GoalRun's current one
    *  once the revision took effect (the step_runs guard checks it). */
   readonly supersededInRevision?: number;
+  /** Required by `continue` (legacy 967 stage 3, W3-2): the attempt Task the step's next attempt
+   *  continues — its current attempt (`step_runs_continuation_guard`, goal/0025). Every other move
+   *  clears it. */
+  readonly continuesTaskId?: string;
   readonly audit?: Record<string, unknown>;
 }
 
@@ -78,12 +82,18 @@ export async function moveStepRun(
   if (to === 'superseded' && move.supersededInRevision === undefined) {
     throw new Error(`superseding step run ${step.id} needs the revision that removes it`);
   }
+  if ((event === 'continue') !== (move.continuesTaskId !== undefined)) {
+    throw new Error(
+      `step run ${step.id}: a continue, and only a continue, names the Task it continues`,
+    );
+  }
   const result = await client.query<StepRunDbRow>(
     `update step_runs
         set status = $3, waiting_reason = $4, failure_category = $5,
             attempt_count = attempt_count + $6, updated_at = now(),
             ended_at = case when $7 then now() else null end,
-            superseded_in_revision = coalesce($9, superseded_in_revision)
+            superseded_in_revision = coalesce($9, superseded_in_revision),
+            continues_task_id = $10
       where workspace_id = $1 and id = $2 and status = $8
       returning ${STEP_RUN_ROW_COLUMNS}`,
     [
@@ -96,6 +106,7 @@ export async function moveStepRun(
       FINAL_STEP_STATUSES.has(to),
       step.status,
       to === 'superseded' ? move.supersededInRevision : null,
+      move.continuesTaskId ?? null,
     ],
   );
   const row = result.rows[0];
@@ -121,6 +132,7 @@ export async function moveStepRun(
       ...(to === 'waiting' ? { waitingReason: move.waitingReason } : {}),
       ...(to === 'failed' ? { failureCategory: move.failureCategory } : {}),
       ...(to === 'superseded' ? { supersededInRevision: move.supersededInRevision } : {}),
+      ...(event === 'continue' ? { continuesTaskId: move.continuesTaskId } : {}),
       ...(supersededChecks > 0 ? { supersededAcceptanceChecks: supersededChecks } : {}),
       ...move.audit,
     },

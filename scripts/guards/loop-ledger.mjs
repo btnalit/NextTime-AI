@@ -367,6 +367,10 @@ export function lintConfig(cfg) {
     '"cadence.laneMergeAuditDays" must be a positive integer when given',
   );
   need(
+    cadence.stallAlarmIdleHours === undefined || (isCount(cadence.stallAlarmIdleHours) && cadence.stallAlarmIdleHours > 0),
+    '"cadence.stallAlarmIdleHours" must be a positive integer when given',
+  );
+  need(
     typeof cadence.recordCommitShareMax === 'number' &&
       cadence.recordCommitShareMax > 0 &&
       cadence.recordCommitShareMax <= 1,

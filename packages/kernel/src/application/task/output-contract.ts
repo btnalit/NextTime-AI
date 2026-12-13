@@ -176,8 +176,11 @@ export async function recordRejectedOutput(
   return (result.rowCount ?? 0) > 0;
 }
 
-/** How many attempts of `stepRunId` ended without an accepted result (`failed / no_result`) — the
- *  advancer reworks a step once, after the first. */
+/** How many attempts of `stepRunId` ended without an accepted result — the advancer reworks a step
+ *  once, after the first: one that failed `no_result`, and (legacy 967 stage 3, W3-2) one that
+ *  completed handing off unfinished work with no `output` for a step that asks for one and was not
+ *  continued (no Task continues it). An attempt the advancer continued is not counted: it is not
+ *  the step's result, its continuation is. */
 export async function countStepAttemptsWithoutResult(
   client: PoolClient,
   workspaceId: string,
@@ -186,7 +189,14 @@ export async function countStepAttemptsWithoutResult(
   const result = await client.query<{ count: string }>(
     `select count(*) as count from tasks
       where workspace_id = $1 and step_run_id = $2 and step_attempt is not null
-        and status = 'failed' and failure_reason = 'no_result'`,
+        and (
+          (status = 'failed' and failure_reason = 'no_result')
+          or (status = 'completed' and output_schema is not null
+              and not coalesce(jsonb_typeof(result) = 'object' and result ? 'output', false)
+              and not exists (
+                select 1 from tasks n
+                 where n.workspace_id = tasks.workspace_id and n.continued_from = tasks.id))
+        )`,
     [workspaceId, stepRunId],
   );
   return Number(result.rows[0]?.count ?? 0);

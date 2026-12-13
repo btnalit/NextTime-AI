@@ -229,6 +229,9 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   for (const parkedExpiryDays of [undefined, 0, 7.5]) {
     assert.match(lintConfig({ ...CONFIG, legacy: { ...LEGACY, parkedExpiryDays } })[0], /parkedExpiryDays/);
   }
+  // The stall alarm's line (dev-loop §7) is optional; given, a positive whole number of hours.
+  assert.deepEqual(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 24 } }), []);
+  assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 0 } })[0], /stallAlarmIdleHours/);
 });
 
 test('lintConfig: the console lane is active or paused since a date; no other lane can be paused', () => {

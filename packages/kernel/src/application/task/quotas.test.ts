@@ -35,7 +35,17 @@ describe('resolveQuotas', () => {
       dailyCostBudgetUsd: DEFAULT_QUOTA_VALUES['task.daily_cost_budget_usd'],
       evaluationMonthlyCostBudgetUsd: DEFAULT_QUOTA_VALUES['evaluation.monthly_cost_budget_usd'],
       attachmentStorageBytes: DEFAULT_QUOTA_VALUES['attachment.storage_bytes'],
+      maxContinuations: DEFAULT_QUOTA_VALUES['task.max_continuations'],
     });
+  });
+
+  it('continues a Task at most three times by default; 0 turns continuation off (legacy 967 stage 3, W3-2)', async () => {
+    expect(DEFAULT_QUOTA_VALUES['task.max_continuations']).toBe(3);
+    expect((await resolveQuotas(fakeClient([]), 'ws1')).maxContinuations).toBe(3);
+    expect(
+      (await resolveQuotas(fakeClient([{ key: 'task.max_continuations', value: 0 }]), 'ws1'))
+        .maxContinuations,
+    ).toBe(0);
   });
 
   it('applies a workspace override for one key, leaving the rest at defaults', async () => {
@@ -223,6 +233,23 @@ describe('setQuotaValue', () => {
     expect(calls).toHaveLength(1);
     const [, values] = calls[0] as [string, unknown[]];
     expect(values[1]).toBe('task.max_depth');
+  });
+
+  it('takes task.max_continuations as a whole number from 0 to 10, never null (legacy 967 stage 3, W3-2)', async () => {
+    const { client } = capturingClient();
+    for (const value of [null, -1, 11, 1.5, '2']) {
+      await expect(
+        setQuotaValue(client, 'ws1', { key: 'task.max_continuations', value, updatedBy: 'p1' }),
+      ).rejects.toThrow(InvalidQuotaValueError);
+    }
+    for (const value of [0, 10]) {
+      const result = await setQuotaValue(client, 'ws1', {
+        key: 'task.max_continuations',
+        value,
+        updatedBy: 'p1',
+      });
+      expect(result.value).toBe(value);
+    }
   });
 
   it('accepts an explicit null for a nullable key', async () => {
