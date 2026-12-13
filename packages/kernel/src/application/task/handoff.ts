@@ -1,8 +1,5 @@
 import type { PoolClient } from 'pg';
-import { withWorkspace } from '../../adapters/db/pool.js';
-import type { PoolLike } from '../../adapters/db/pool.js';
-import { type DomainEvent, enqueue } from '../../substrate/outbox/index.js';
-import type { OutboxDeliveryMeta } from '../outbox/index.js';
+import { enqueue } from '../../substrate/outbox/index.js';
 
 /**
  * application/task/handoff: whether a Task that reported unfinished work stopped near its token
@@ -14,8 +11,9 @@ import type { OutboxDeliveryMeta } from '../outbox/index.js';
  * `unfinished` for a Task the platform would continue is recorded pending in the transaction that
  * accepts it ({@link recordTaskHandoff}); the judgment waits {@link HANDOFF_JUDGMENT_DELAY_MS} for
  * the usage of the run's last calls, then locks the Task row and is written once with the numbers
- * it used ({@link judgeTaskHandoff}). This wave records the judgment only; nothing reads it to
- * start a next segment yet (W3-2, W3-3).
+ * it used ({@link judgeTaskHandoff}). A goal step's attempt judged near is continued by the
+ * advancer (application/goal/continuation.ts, W3-2), a top-level delegation by the same event's
+ * consumer (continuation.ts, W3-3).
  *
  * Usage that arrives after the Task ended still adds to `tokens_counted`, so a later judgment only
  * sees less left: a judgment that errs, errs toward not near, the side whose cost is bounded (an
@@ -339,29 +337,4 @@ export async function readContinuationOf(
     ...(findingItems !== undefined ? { findings: findingItems } : {}),
     unfinished: unfinishedItems,
   };
-}
-
-type TaskHandoffReportedEvent = Extract<DomainEvent, { type: 'TaskHandoffReported' }>;
-
-export interface TaskHandoffEventSource {
-  subscribe(
-    eventType: 'TaskHandoffReported',
-    consumer: (event: TaskHandoffReportedEvent, meta: OutboxDeliveryMeta) => Promise<void> | void,
-  ): () => void;
-}
-
-/** Registers the `TaskHandoffReported` consumer: judges the Task's handoff in a transaction of its
- *  own. `tasks` and `task_handoff_judgments` are isolated by workspace only, so the Task's id
- *  stands in as the principal, as other kernel consumers do. Returns an unsubscribe. */
-export function registerTaskHandoffConsumer(
-  dispatcher: TaskHandoffEventSource,
-  deps: { readonly pool: PoolLike },
-): () => void {
-  return dispatcher.subscribe('TaskHandoffReported', async (event) => {
-    await withWorkspace(
-      deps.pool,
-      { workspaceId: event.workspaceId, principalId: event.taskId },
-      (client) => judgeTaskHandoff(client, event.workspaceId, event.taskId),
-    );
-  });
 }

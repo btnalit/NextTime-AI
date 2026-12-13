@@ -2888,9 +2888,10 @@ const taskCapabilities = [
       'unknown id. An attempt of a goal step also carries the output schema its result is held ' +
       'to (outputSchema), the last report that schema refused (rejectedOutput: the output and ' +
       'each problem’s place), when it redoes an attempt that ended without an accepted ' +
-      'result, that attempt (reworkOf) and, when it continues an attempt that stopped near its ' +
-      'token budget with work left, that attempt’s handoff (continuationOf: its summary, findings ' +
-      'and unfinished items). Read by the Task’s own WorkerRun Handle, it also lists ' +
+      'result, that attempt (reworkOf). A Task that continues one that stopped near its token ' +
+      'budget with work left (a goal step’s attempt or a delegation) carries that Task’s handoff ' +
+      '(continuationOf: its summary, findings and unfinished items), and the Task it continues ' +
+      'names it (continuedBy). Read by the Task’s own WorkerRun Handle, it also lists ' +
       'the capabilities that Handle holds (callerCapabilities) and the vocabulary its ' +
       'factsToAssert may use (ontologyVocabulary: the published ObjectTypes with their identity ' +
       'keys and LinkType signatures it may write, those its Operations read or write first).',

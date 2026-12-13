@@ -909,7 +909,8 @@ export class HandleIssuanceError extends Error {
  * locks were taken for (`authority_changed`).
  *
  *   - `role`: the scope was computed from the Principal's role (`entryScope`, `adminAgentScope`,
- *     a goal step's parent scope, a crash retry's `retryScopeNow`, `issue_handle`, a service
+ *     a goal step's parent scope, a crash retry's or a continuation's `retryScopeNow` (a
+ *     continuation's narrowed further to the previous segment's Handle), `issue_handle`, a service
  *     Handle's role narrowing, a planner's, reviewer's or evaluation Task's fixed set on behalf of
  *     its requester). Issued only while the role is still `role`; in the middle of a role change
  *     the issue is refused (`authority_changed`) and the caller's next attempt is computed from the
@@ -919,7 +920,8 @@ export class HandleIssuanceError extends Error {
  *     ({@link PresentedCredential}), issued only while it is still live (`credential_revoked`) —
  *     `issue_handle`, `issue_service_handle`, `invoke_worker` from the human channel; `null` when
  *     the platform issues on the person's standing authority with no request of theirs in hand
- *     (a Turn, a goal step, a planner, reviewer or evaluation Task, a crash retry, an admin agent).
+ *     (a Turn, a goal step, a planner, reviewer or evaluation Task, a crash retry, a delegation's
+ *     continuation, an admin agent).
  *   - `parent`: the scope was narrowed from a caller's Handle (`attenuate`, `invoke_worker` from a
  *     Handle). Issued only while that Handle is not revoked (`parent_revoked`).
  *

@@ -1016,8 +1016,6 @@ export function createBackgroundServices(
   // touches Handle signing or the supervisor, only reads governance/approval's and
   // application/task's public surfaces.
   const unsubscribeLinkage = registerLinkageConsumers(dispatcher, { pool: options.pool });
-  // Legacy 967 stage 3 (W3-1): a reported handoff is judged once its delayed event comes due.
-  const unsubscribeTaskHandoff = registerTaskHandoffConsumer(dispatcher, { pool: options.pool });
 
   // S2.4: the ApprovalDrainer's async trigger paths — an outbox consumer on
   // ActionRequestUpdated{approved|auto_approved}, and a periodic tick as the crash-resilient
@@ -1164,6 +1162,15 @@ export function createBackgroundServices(
     unsubscribeGoalWake = registerGoalWakeConsumer(dispatcher, options.pool, onGoalAdvancerError);
     unsubscribeTriggerGoal = registerTriggerGoalConsumer(dispatcher, options.pool);
   }
+  // Legacy 967 stage 3: a reported handoff is judged once its delayed event comes due (W3-1), and a
+  // top-level delegation judged near is continued (W3-3) — with Handle signing only.
+  const unsubscribeTaskHandoff = registerTaskHandoffConsumer(dispatcher, {
+    pool: options.pool,
+    ...(taskDeps ? { continuation: taskDeps } : {}),
+    // A continuation's start runs outside the delivery (legacy 1074); one that throws past its own
+    // handling is logged as a task runtime failure is.
+    onContinuationError: onTaskReaperError,
+  });
 
   return {
     dispatcher,

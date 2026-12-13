@@ -198,6 +198,10 @@ export const TaskWireSchema = z
      *  handoff (`tasks.continued_from`, task/0021). Absent for a Task that continues nothing, and
      *  from `list_tasks`. */
     continuationOf: ContinuationOfWireSchema.optional(),
+    /** Legacy 967 stage 3 (W3-3): only in `get_task`'s answer — the Task that continues this one
+     *  (its `continuationOf` names this one back). Absent while nothing continues it, and from
+     *  `list_tasks`. */
+    continuedBy: z.string().optional(),
     /** S11 GO11: the only Gatekeepers this Task's Workers may observe through, fixed when the Task
      *  was created — `[]` = none at all. `null` = the Task sets no scope: its Workers observe what
      *  the member's agent may. */
