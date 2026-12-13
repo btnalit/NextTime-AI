@@ -1,0 +1,90 @@
+name: stall alarm
+
+# docs/runbooks/dev-loop.md §7 「停转告知」: has the whole project stopped? The daily patrol
+# (scripts/loop-health.mjs) runs inside a Claude session, so when every session stops it stops
+# too and nothing says so — 2026-12-05 evening to 12-10 morning (US Pacific) the project made no
+# commit and no pull request moved for four and a half days. The usual cause is the sessions'
+# weekly usage allowance running out, an expected pause, so this is a notice and asks for nothing.
+# It runs on GitHub's own schedule, outside any session: when main's latest commit is older than
+# `cadence.stallAlarmIdleHours` (docs/state/loop.json) while a pull request other than
+# release-please's is open (drafts too), it opens one `stall-alarm` issue assigned to the
+# repository owner (GitHub mails that once); while the stop lasts it only edits the issue's title
+# and body, which sends no mail; once main moves again it closes the issue with one comment.
+#
+# The issue carries pull request numbers, states and durations only (public repository).
+# No pull_request/push trigger: it never becomes, or is mistaken for, a check on a pull request,
+# and the up-to-6-hour delay before it closes costs nothing for a notice.
+# GitHub turns scheduled workflows off after 60 days without repository activity; a stop that
+# long is far past this notice, and the patrol's report says when it last ran.
+
+on:
+  schedule:
+    - cron: '41 */6 * * *' # every 6 hours, off the hour to avoid GitHub's documented cron pile-up
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # the single `stall-alarm` issue
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read main's latest commit and the open pull requests
+        run: |
+          set -eu
+          gh api "repos/${GH_REPO}/commits/main" >"$RUNNER_TEMP/main.json"
+          gh api --paginate "repos/${GH_REPO}/pulls?state=open&per_page=100" | jq -s 'add // []' >"$RUNNER_TEMP/pulls.json"
+
+      - name: Judge
+        id: judge
+        run: |
+          set -eu
+          node scripts/stall-alarm.mjs --commit "$RUNNER_TEMP/main.json" --pulls "$RUNNER_TEMP/pulls.json" \
+            --body-file "$RUNNER_TEMP/body.md" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Open or update the stall-alarm issue
+        if: steps.judge.outputs.stalled == 'true'
+        env:
+          TITLE: ${{ steps.judge.outputs.title }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -eu
+          gh label create stall-alarm --color C5DEF5 \
+            --description "Notice: main has not moved while pull requests wait; see docs/runbooks/dev-loop.md §7" \
+            2>/dev/null || true
+          EXISTING=$(gh issue list --state open --label stall-alarm --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue edit "$EXISTING" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --title "$TITLE" --label stall-alarm --assignee "$OWNER" --body-file "$RUNNER_TEMP/body.md"
+          fi
+
+      - name: Close the stall-alarm issue once main moves again
+        if: steps.judge.outputs.stalled == 'false'
+        env:
+          NOTE: ${{ steps.judge.outputs.close_note }}
+        run: |
+          set -eu
+          EXISTING=$(gh issue list --state open --label stall-alarm --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "$NOTE"
+            gh issue close "$EXISTING"
+          fi
