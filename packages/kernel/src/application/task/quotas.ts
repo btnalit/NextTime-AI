@@ -9,7 +9,7 @@ import { nextUtcMidnight, sumTodayCostUsd } from '../../governance/llm-usage/ind
  * S2.7 "quota keys ... as workspace policy data ... with compiled-in defaults and a set_quota
  * handler"; migrations/task/0002_quotas.sql).
  *
- * Five keys, one per I18 axis, the evaluation budget and the attachment quota:
+ * One key per I18 axis, the evaluation budget, the attachment quota and the continuation limit:
  *
  *   - `task.max_depth`                        — invoke_worker derivation-chain depth ceiling.
  *   - `task.max_concurrent_worker_runs_per_user` — per-`on_behalf_of` concurrent WorkerRuns.
@@ -38,6 +38,16 @@ import { nextUtcMidnight, sumTodayCostUsd } from '../../governance/llm-usage/ind
  *                                                under the workspace's attachment lock); 2 GiB by
  *                                                default (`ATTACHMENT_STORAGE_QUOTA_KEY` in shared
  *                                                names it); never unlimited.
+ *   - `task.max_continuations`                — legacy 967 stage 3 (W3-2,
+ *                                                docs/tool-result-and-budget-design-2026-11-27.md
+ *                                                §4.6): how many times work that stopped near its
+ *                                                token budget with something left is continued in
+ *                                                a fresh run, along one chain
+ *                                                (`tasks.continued_from`). 3 by default, so the
+ *                                                work runs in at most four segments; 0 turns
+ *                                                continuation off; at most 10, never unlimited. A
+ *                                                goal step's continuations also count against its
+ *                                                `maxAttempts`.
  *
  * `HARD_MAX_DEPTH` (3) is I18's own invariant, not a workspace-adjustable default — a workspace
  * may only ever *tighten* `task.max_depth` below it, never loosen past it (`resolveQuotas` clamps
@@ -47,6 +57,9 @@ import { nextUtcMidnight, sumTodayCostUsd } from '../../governance/llm-usage/ind
 
 export const HARD_MAX_DEPTH = 3;
 
+/** The most `task.max_continuations` may be set to. */
+export const MAX_CONTINUATIONS_CEILING = 10;
+
 export const QUOTA_KEY_VALUES = [
   'task.max_depth',
   'task.max_concurrent_worker_runs_per_user',
@@ -55,6 +68,7 @@ export const QUOTA_KEY_VALUES = [
   'task.daily_cost_budget_usd',
   'evaluation.monthly_cost_budget_usd',
   'attachment.storage_bytes',
+  'task.max_continuations',
 ] as const;
 export type QuotaKey = (typeof QUOTA_KEY_VALUES)[number];
 
@@ -77,6 +91,7 @@ export const DEFAULT_QUOTA_VALUES: {
   'task.daily_cost_budget_usd': 10,
   'evaluation.monthly_cost_budget_usd': 10,
   'attachment.storage_bytes': ATTACHMENT_STORAGE_QUOTA_DEFAULT_BYTES,
+  'task.max_continuations': 3,
 };
 
 /** The quota key whose `list_quotas` entry also carries what the workspace has spent today. */
@@ -94,6 +109,7 @@ export const QUOTA_VALUE_SCHEMAS: { readonly [K in QuotaKey]: z.ZodType } = {
   'task.daily_cost_budget_usd': z.number().min(0).nullable(),
   'evaluation.monthly_cost_budget_usd': z.number().min(0),
   'attachment.storage_bytes': z.number().int().min(0),
+  'task.max_continuations': z.number().int().min(0).max(MAX_CONTINUATIONS_CEILING),
 };
 
 export class UnknownQuotaKeyError extends Error {
@@ -118,6 +134,7 @@ export interface ResolvedQuotas {
   readonly dailyCostBudgetUsd: number | null;
   readonly evaluationMonthlyCostBudgetUsd: number;
   readonly attachmentStorageBytes: number;
+  readonly maxContinuations: number;
 }
 
 interface QuotaDbRow {
@@ -168,6 +185,12 @@ export async function resolveQuotas(
       0,
     attachmentStorageBytes:
       overrides.get('attachment.storage_bytes') ?? ATTACHMENT_STORAGE_QUOTA_DEFAULT_BYTES,
+    maxContinuations: Math.min(
+      overrides.get('task.max_continuations') ??
+        DEFAULT_QUOTA_VALUES['task.max_continuations'] ??
+        0,
+      MAX_CONTINUATIONS_CEILING,
+    ),
   };
 }
 

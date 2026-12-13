@@ -29,7 +29,9 @@ import {
   type RunConfigSnapshot,
   STEP_ATTEMPT_PAUSED_DETAIL,
   type StepAttemptRefusal,
+  type StepAttemptTask,
   type TaskRuntimeDeps,
+  countContinuationsBefore,
   countStepAttemptsWithoutResult,
   createStepAttemptTask,
   listGoalRunLiveTaskSteps,
@@ -38,6 +40,8 @@ import {
   readGoalRunTokenHeadroom,
   readGoalRunUsage,
   readStepAttemptTask,
+  readTaskHandoff,
+  resolveQuotas,
   startStepAttemptTask,
   terminateTaskWith,
   workerSpecDigest,
@@ -62,6 +66,11 @@ import {
 } from './acceptance-checks.js';
 import { assembleStepInput } from './bindings.js';
 import { type CancellingOptions, advanceCancellingGoalRun } from './cancelling.js';
+import {
+  type NotContinuedReason,
+  type StepContinuationDecision,
+  decideStepContinuation,
+} from './continuation.js';
 import { type StepActionEffect, actionDisposition, stepActionEffect } from './disposition.js';
 import { type GoalMoveActor, moveGoalRun, moveStepRun } from './moves.js';
 import {
@@ -1011,13 +1020,32 @@ class Advance {
         await this.pause('needs_decision', `step ${step.stepKey}: its plan entry is unreadable`);
         return;
       }
+      // Legacy 967 stage 3 (W3-2): an attempt that handed off unfinished work near its budget is
+      // continued by the step's next attempt; one that is not is the step's result as it is.
+      const continuation = await this.continuation(step, task, entry);
+      if (continuation.kind === 'wait') {
+        this.timers.push(continuation.until);
+        return;
+      }
+      if (continuation.kind === 'continue') {
+        await this.moveStep(step, 'continue', { continuesTaskId: task.id, audit });
+        return;
+      }
+      if (continuation.kind === 'no_output') {
+        await this.failWithoutOutput(step, audit, continuation.notContinued);
+        return;
+      }
+      const delivered =
+        continuation.notContinued !== null
+          ? { ...audit, handoffNotContinued: continuation.notContinued }
+          : audit;
       if ((entry.acceptance ?? []).length > 0) {
-        await this.holdStep(step, 'acceptance', audit);
+        await this.holdStep(step, 'acceptance', delivered);
         // A paused run observes nothing: its resume opens the round (`verifyStep`).
         if (this.status === 'running') await this.openStepRound(step, entry);
         return;
       }
-      await this.moveStep(step, 'succeed', { audit });
+      await this.moveStep(step, 'succeed', { audit: delivered });
       return;
     }
     const failed = await this.moveStep(step, 'fail', {
@@ -1050,6 +1078,63 @@ class Advance {
             : `step ${step.stepKey}: attempt ${step.attemptCount} failed (${verdict.category})`,
       );
     }
+  }
+
+  /** Legacy 967 stage 3 (W3-2): what becomes of a completed attempt with a clear effect, given its
+   *  handoff (`continuation.ts`). Reads the judgment, the step's attempt limit, the chain so far and
+   *  `task.max_continuations` only when there is a handoff. */
+  private async continuation(
+    step: StepRunRow,
+    task: StepAttemptTask,
+    entry: PlanStep,
+  ): Promise<StepContinuationDecision> {
+    const handoff = await readTaskHandoff(this.client, this.ws, task.id);
+    const judgedNear = handoff.state === 'judged' && handoff.judgment.nearLine;
+    return decideStepContinuation({
+      handoff,
+      hasOutputSchema: task.hasOutputSchema,
+      hasOutput: task.hasOutput,
+      attemptCount: step.attemptCount,
+      maxAttempts: entry.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
+      continuationsSoFar: judgedNear
+        ? await countContinuationsBefore(this.client, this.ws, task.id)
+        : 0,
+      maxContinuations: judgedNear
+        ? (await resolveQuotas(this.client, this.ws)).maxContinuations
+        : 0,
+      now: this.now.getTime(),
+    });
+  }
+
+  /** Legacy 967 stage 3 (W3-2): an attempt that handed off unfinished work without the `output`
+   *  its step asks for, and is not continued, ended without an accepted result — counted with the
+   *  attempts that never reported (`countStepAttemptsWithoutResult`): the step's first such
+   *  attempt is reworked once, as `no_result` is. One stopped by `task.max_continuations` waits for
+   *  a person instead: a rework would start the work over, and stop at the same place. */
+  private async failWithoutOutput(
+    step: StepRunRow,
+    audit: Record<string, unknown>,
+    notContinued: NotContinuedReason | null,
+  ): Promise<void> {
+    const earlier = (await countStepAttemptsWithoutResult(this.client, this.ws, step.id)) - 1;
+    const pause = earlier > 0 || notContinued === 'continuations';
+    const failed = await this.moveStep(step, 'fail', {
+      failureCategory: 'contract_violation',
+      audit: {
+        ...audit,
+        rework: !pause,
+        withoutOutput: true,
+        ...(notContinued !== null ? { handoffNotContinued: notContinued } : {}),
+      },
+    });
+    if (!pause) return;
+    if (await this.deferToPlanner(failed)) return;
+    await this.pause(
+      'needs_decision',
+      notContinued === 'continuations'
+        ? `step ${step.stepKey}: attempt ${step.attemptCount} handed off unfinished work without the output its step asks for, and the work was already continued as many times as task.max_continuations allows — retry it (it starts over), raise the limit, revise the plan or cancel`
+        : `step ${step.stepKey}: attempt ${step.attemptCount} ended without an accepted result again (contract_violation), after the step was reworked once — retry it (the Worker is told what was refused), revise the plan or cancel`,
+    );
   }
 
   /**
@@ -1514,6 +1599,8 @@ class Advance {
     // GO5d-1: an attempt after one that ended without an accepted result redoes it — the Worker
     // reads what was refused (`get_task`), whoever started the attempt (a rework, a person's retry).
     let reworkOf: ReworkOf | null = null;
+    // Legacy 967 stage 3 (W3-2): or continues the one that handed off near its budget.
+    const continuedFrom = step.continuesTaskId;
     if (step.attemptCount > 0) {
       const last = await readStepAttemptTask(this.client, this.ws, step.id, step.attemptCount);
       if (!last?.runConfig) {
@@ -1524,7 +1611,14 @@ class Advance {
         return 'stop';
       }
       previous = last.runConfig;
-      if (last.status === 'failed' && last.failureReason === 'no_result') {
+      const withoutResult =
+        (last.status === 'failed' && last.failureReason === 'no_result') ||
+        // W3-2: one that handed off with no `output` for a step that asks for one, not continued.
+        (continuedFrom === null &&
+          last.status === 'completed' &&
+          last.hasOutputSchema &&
+          !last.hasOutput);
+      if (withoutResult) {
         reworkOf = {
           taskId: last.id,
           attempt: step.attemptCount,
@@ -1593,6 +1687,7 @@ class Advance {
       input: input.input,
       outputSchema: entry.outputSchema ?? null,
       reworkOf,
+      continuedFrom,
       previous,
       tokenCap,
       durationCapSec: Math.max(1, Math.floor((this.deadline - this.now.getTime()) / 1000)),
@@ -1628,6 +1723,7 @@ class Advance {
         taskId: result.attempt.task.id,
         attempt,
         ...(reworkOf ? { reworkOf: reworkOf.taskId } : {}),
+        ...(continuedFrom !== null ? { continuedFrom } : {}),
         ...(result.trialApprovalId ? { trialApproval: result.trialApprovalId } : {}),
         ...((entry.bindings ?? []).length > 0 ? { bound: (entry.bindings ?? []).length } : {}),
         ...(upstreamFiles.length > 0
@@ -1843,6 +1939,7 @@ class Advance {
     params: {
       readonly waitingReason?: StepRunWaitingReason;
       readonly failureCategory?: StepRunFailureCategory;
+      readonly continuesTaskId?: string;
       readonly audit?: Record<string, unknown>;
     },
   ): Promise<StepRunRow> {

@@ -563,6 +563,22 @@
         }
       ],
       "rationale": "docs/runbooks/release.md §6, goal 0023 row: 0023 adds the edge running -> completed to goal_run_transition_allowed on purpose (a read-only Trigger run that reports). The previous release's suite asserts the function equals its own GOAL_RUN_EDGES, which lacks that edge; its code never takes the edge, so its runs are unaffected."
+    },
+    {
+      "migration": "goal/0025_step_continuation.sql",
+      "baseTests": [
+        {
+          "file": "src/application/goal/goal-schema.integration.test.ts",
+          "fullName": "application/goal — goal_runs, plan_revisions, step_runs (S11 GO1, integration, real Postgres) the database edge sets equal the shared transition tables step_run_transition_allowed, every (from, to) pair"
+        }
+      ],
+      "replacedBy": [
+        {
+          "file": "src/application/goal/goal-schema.integration.test.ts",
+          "fullName": "application/goal — goal_runs, plan_revisions, step_runs (S11 GO1, integration, real Postgres) the database edge sets equal the shared transition tables step_run_transition_allowed, every (from, to) pair, running -> ready and waiting -> ready among them (goal/0025)"
+        }
+      ],
+      "rationale": "docs/runbooks/release.md §6, goal 0025 row: 0025 adds the edges running -> ready and waiting -> ready to step_run_transition_allowed on purpose (a step continues an attempt that handed off near its budget, legacy 967 stage 3). The previous release's suite asserts the function equals its own STEP_RUN_EDGES, which lacks them; its code never takes them (it has no continue event), so its runs are unaffected."
     }
   ]
 }

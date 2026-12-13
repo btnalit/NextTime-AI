@@ -20,6 +20,11 @@ import type { OutboxDeliveryMeta } from '../outbox/index.js';
  * Usage that arrives after the Task ended still adds to `tokens_counted`, so a later judgment only
  * sees less left: a judgment that errs, errs toward not near, the side whose cost is bounded (an
  * honest wrap-up is delivered as it is, with what is left listed).
+ *
+ * The budget judged against is the Task row's `token_budget` at the judgment: after what it lent
+ * children still running (child-budget.ts), the line the usage hook stops it at. What such a child
+ * was lent never comes back to a caller that has ended, so it was never this segment's to spend
+ * (W3-1 review, kernel seat).
  */
 
 /** How long after the report the judgment is made: longer than llm-proxy's 2-second usage batch
@@ -274,6 +279,66 @@ export async function judgeTaskHandoff(
   );
   const row = judged.rows[0];
   return row ? toJudgment(row) : null;
+}
+
+/** Legacy 967 stage 3 (W3-2): how many continuations led to `taskId` — the Tasks before it along
+ *  `continued_from` (task/0021). 0 for a Task that continues nothing. The chain is acyclic: a Task
+ *  only ever continues one that existed before it, and the column never changes. */
+export async function countContinuationsBefore(
+  client: PoolClient,
+  workspaceId: string,
+  taskId: string,
+): Promise<number> {
+  const result = await client.query<{ count: string }>(
+    `with recursive chain (id, continued_from, depth) as (
+       select id, continued_from, 0 from tasks where workspace_id = $1 and id = $2
+       union all
+       select t.id, t.continued_from, c.depth + 1
+         from chain c
+         join tasks t on t.workspace_id = $1 and t.id = c.continued_from
+     )
+     select coalesce(max(depth), 0) as count from chain`,
+    [workspaceId, taskId],
+  );
+  return Number(result.rows[0]?.count ?? 0);
+}
+
+/** Legacy 967 stage 3 (W3-2): what a continued Task handed off — its id and its stored result's
+ *  `summary`, `findings` and `unfinished` (scrubbed at write) — for the Task that continues it
+ *  (`get_task`'s `continuationOf`). `null` when there is no such Task or its result does not read
+ *  as a handoff. */
+export interface ContinuationOf {
+  readonly taskId: string;
+  readonly summary: string;
+  readonly findings?: readonly string[];
+  readonly unfinished: readonly string[];
+}
+
+export async function readContinuationOf(
+  client: PoolClient,
+  workspaceId: string,
+  continuedFrom: string,
+): Promise<ContinuationOf | null> {
+  const result = await client.query<{ result: unknown }>(
+    'select result from tasks where workspace_id = $1 and id = $2',
+    [workspaceId, continuedFrom],
+  );
+  const stored = result.rows[0]?.result;
+  if (stored === null || typeof stored !== 'object' || Array.isArray(stored)) return null;
+  const { summary, findings, unfinished } = stored as Record<string, unknown>;
+  const strings = (value: unknown): string[] | undefined =>
+    Array.isArray(value) && value.every((item) => typeof item === 'string')
+      ? (value as string[])
+      : undefined;
+  const unfinishedItems = strings(unfinished);
+  if (typeof summary !== 'string' || unfinishedItems === undefined) return null;
+  const findingItems = strings(findings);
+  return {
+    taskId: continuedFrom,
+    summary,
+    ...(findingItems !== undefined ? { findings: findingItems } : {}),
+    unfinished: unfinishedItems,
+  };
 }
 
 type TaskHandoffReportedEvent = Extract<DomainEvent, { type: 'TaskHandoffReported' }>;

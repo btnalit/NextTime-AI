@@ -159,6 +159,11 @@ export interface StepAttemptTask {
   readonly runConfig: RunConfigSnapshot | null;
   /** S11 GO5d-1: the last report its output contract refused (`output-contract.ts`). */
   readonly rejectedOutput: RejectedOutput | null;
+  /** Legacy 967 stage 3 (W3-2): whether the step holds its attempts to an output schema, and
+   *  whether this attempt's stored result has an `output` — a report that hands off unfinished work
+   *  may leave it out (`worker-result-handler.ts`). */
+  readonly hasOutputSchema: boolean;
+  readonly hasOutput: boolean;
 }
 
 /** The Task of attempt `attempt` of `stepRunId`, or `null` (I-G1: at most one). */
@@ -174,9 +179,14 @@ export async function readStepAttemptTask(
     failure_reason: string | null;
     run_config_snapshot: unknown;
     rejected_output: unknown;
+    has_output_schema: boolean;
+    has_output: boolean;
   }>(
-    `select id, status, failure_reason, run_config_snapshot, rejected_output from tasks
-     where workspace_id = $1 and step_run_id = $2 and step_attempt = $3`,
+    `select id, status, failure_reason, run_config_snapshot, rejected_output,
+            output_schema is not null as has_output_schema,
+            coalesce(jsonb_typeof(result) = 'object' and result ? 'output', false) as has_output
+       from tasks
+      where workspace_id = $1 and step_run_id = $2 and step_attempt = $3`,
     [workspaceId, stepRunId, attempt],
   );
   const row = result.rows[0];
@@ -188,6 +198,8 @@ export async function readStepAttemptTask(
     failureReason: row.failure_reason,
     runConfig: parsed.success ? parsed.data : null,
     rejectedOutput: parseRejectedOutput(row.rejected_output),
+    hasOutputSchema: row.has_output_schema,
+    hasOutput: row.has_output,
   };
 }
 

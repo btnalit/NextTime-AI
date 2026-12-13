@@ -131,6 +131,9 @@ interface WorkerTaskContext {
   readonly outputSchema?: unknown;
   /** S11 GO5d-1: the attempt this one redoes (`get_task`'s `reworkOf`), when it is a rework. */
   readonly reworkOf?: unknown;
+  /** Legacy 967 stage 3 (W3-2): the Task this one continues and its handoff (`get_task`'s
+   *  `continuationOf`), when it is a continuation. */
+  readonly continuationOf?: unknown;
   /** Legacy 968: what its `factsToAssert` may use (`get_task`'s `ontologyVocabulary`). */
   readonly ontologyVocabulary?: unknown;
 }
@@ -152,7 +155,9 @@ function renderOutputContract(outputSchema: unknown): string | undefined {
     'This Task is a step of a goal, and later steps take values from its result. Put your ' +
       'structured result in report_result’s `output` field (a JSON object); it must meet this JSON ' +
       'Schema. The platform refuses a result whose `output` is missing or does not meet it, and ' +
-      'names each place to fix — correct `output` and call report_result again.',
+      'names each place to fix — correct `output` and call report_result again. Only a result ' +
+      'that lists work left in `unfinished` may leave `output` out: the platform may continue ' +
+      'that work in a fresh attempt, and otherwise the step counts it as ending without a result.',
     `\`\`\`json\n${JSON.stringify(outputSchema, null, 2)}\n\`\`\``,
   ].join('\n');
 }
@@ -165,9 +170,11 @@ function renderPreviousAttempt(reworkOf: unknown): string | undefined {
   const label = attempt === undefined ? 'The previous attempt' : `Attempt ${attempt}`;
   const rejected = recordOf(rework.rejectedOutput);
   if (!rejected) {
+    // It never reported, or (legacy 967 stage 3, W3-2) it handed off without the output the step
+    // asks for and was not continued.
     return [
       '### Previous attempt',
-      `${label} of this step ended without a result the platform accepted (it never reported one that reached the platform).`,
+      `${label} of this step ended without a result the platform accepted: no report with an accepted output reached it.`,
       'Do the work again, and call report_result once you are done.',
     ].join('\n');
   }
@@ -192,6 +199,28 @@ function renderPreviousAttempt(reworkOf: unknown): string | undefined {
         ]
       : []),
     'Do the work again, and make sure the `output` you report meets the contract.',
+  ].join('\n');
+}
+
+/** Legacy 967 stage 3 (W3-2): what the Task this one continues handed off (`continuationOf`) —
+ *  its summary, findings and what it left to do. Nothing when it does not read as a handoff. */
+function renderContinuation(continuationOf: unknown): string | undefined {
+  const handoff = recordOf(continuationOf);
+  if (!handoff || typeof handoff.summary !== 'string') return undefined;
+  const strings = (value: unknown): string[] | undefined =>
+    Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : undefined;
+  const unfinished = strings(handoff.unfinished);
+  if (!unfinished || unfinished.length === 0) return undefined;
+  const findings = strings(handoff.findings) ?? [];
+  const from = typeof handoff.taskId === 'string' ? ` (${handoff.taskId})` : '';
+  return [
+    '### Continuing earlier work',
+    `This Task continues the earlier one of this step${from}, which stopped near its token budget with work left. What it handed off:`,
+    `Summary: ${handoff.summary}`,
+    ...(findings.length > 0 ? ['Findings:', ...findings.map((item) => `- ${item}`)] : []),
+    'Still to do:',
+    ...unfinished.map((item) => `- ${item}`),
+    'Pick up from there: do what is still to do without redoing what is done, and report the whole result once you are done. If you stop before the end, list what is left in `unfinished` again.',
   ].join('\n');
 }
 
@@ -241,6 +270,7 @@ function renderWorkerContext(ctx: WorkerTaskContext): string {
   const sections = [
     `### Task input\n${renderTaskInput(ctx.taskInput)}`,
     renderOutputContract(ctx.outputSchema),
+    renderContinuation(ctx.continuationOf),
     renderPreviousAttempt(ctx.reworkOf),
     // Legacy 968: each at most 4,000 characters (vocabulary.ts).
     renderVocabulary(ctx.ontologyVocabulary),
@@ -629,6 +659,7 @@ export function registerWorkerMode(pi: ExtensionAPI, options: WorkerModeOptions)
           input?: unknown;
           outputSchema?: unknown;
           reworkOf?: unknown;
+          continuationOf?: unknown;
           callerCapabilities?: unknown;
           ontologyVocabulary?: unknown;
           tokenBudget?: unknown;
@@ -664,6 +695,7 @@ export function registerWorkerMode(pi: ExtensionAPI, options: WorkerModeOptions)
           facts,
           outputSchema: task.outputSchema,
           reworkOf: task.reworkOf,
+          continuationOf: task.continuationOf,
           ontologyVocabulary: task.ontologyVocabulary,
         };
       } catch (error) {

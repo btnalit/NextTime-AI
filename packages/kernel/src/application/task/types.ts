@@ -47,6 +47,9 @@ export interface TaskRow {
   readonly outputSchema: OutputSchema | null;
   readonly rejectedOutput: RejectedOutput | null;
   readonly reworkOf: ReworkOf | null;
+  /** Legacy 967 stage 3 (W3-2, migrations/task/0021): the Task this one continues — a segment
+   *  that stopped near its token budget with work left — or `null`. Fixed at creation. */
+  readonly continuedFrom: string | null;
   /** S11 GO11 (migrations/task/0010, `observe-scope.ts`): the only Gatekeepers this Task's Workers
    *  may observe through, sorted; `null` = the Task sets no scope. Written once, at creation. */
   readonly observeScope: readonly string[] | null;
@@ -84,6 +87,7 @@ interface TaskDbRow {
   output_schema: unknown;
   rejected_output: unknown;
   rework_of: unknown;
+  continued_from: string | null;
   observe_scope: string[] | null;
   purpose: TaskPurpose | null;
   admin_agent_session_id: string | null;
@@ -119,6 +123,7 @@ export function mapTaskRow(row: TaskDbRow): TaskRow {
         : null,
     rejectedOutput: parseRejectedOutput(row.rejected_output),
     reworkOf: parseReworkOf(row.rework_of),
+    continuedFrom: row.continued_from,
     observeScope: row.observe_scope,
     purpose: row.purpose,
     adminAgentSessionId: row.admin_agent_session_id,
@@ -133,7 +138,7 @@ export function mapTaskRow(row: TaskDbRow): TaskRow {
 export const TASK_ROW_COLUMNS = `workspace_id, id, status, on_behalf_of, created_by_activity_id,
   worker_definition_id, worker_definition_version, input, result, token_budget,
   duration_limit_sec, tokens_used, tokens_counted, budget_warned_at, failure_reason, retry_count,
-  step_attempt, output_schema, rejected_output, rework_of, observe_scope, purpose,
+  step_attempt, output_schema, rejected_output, rework_of, continued_from, observe_scope, purpose,
   admin_agent_session_id, created_at, updated_at, completed_at, failed_at, cancelled_at`;
 
 export interface WorkerRunRow {
