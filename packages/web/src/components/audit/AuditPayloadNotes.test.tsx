@@ -432,6 +432,9 @@ describe('AuditPayloadNotes (legacy 159, 178)', () => {
     expect(shown({ reason: 'authority', detail: 'caller_revoked' })).toBe(
       '没有续作：起这件事的客户端（MCP 客户端或服务）的会话已被撤销，可能是本人撤销的，也可能是改角色、改密码时平台撤销的。',
     );
+    expect(shown({ reason: 'authority', detail: 'api_key_revoked' })).toBe(
+      '没有续作：起这件事时用的 API key 已被收回：被换掉了，或在停用、重置、改密码时被清掉了。',
+    );
     expect(shown({ reason: 'authority', detail: 'no_previous_scope' })).toBe(
       '没有续作：读不到这个任务运行时的权限范围，定不了新任务能拿多少权限。',
     );
@@ -448,6 +451,45 @@ describe('AuditPayloadNotes (legacy 159, 178)', () => {
     // A reason this console does not know, and the same payload on another action: nothing.
     expect(shown({ reason: 'later' })).toBeNull();
     expect(shown({ reason: 'same_unfinished' }, 'task.continue')).toBeNull();
+  });
+
+  it('legacy 1118: a task.fail row whose crash retry was withheld says why in a line', () => {
+    const shown = (payload: Record<string, unknown>, action = 'task.fail') => {
+      render(<AuditPayloadNotes action={action} payload={payload} />);
+      const text = screen.queryByTestId('audit-retry-withheld')?.textContent ?? null;
+      cleanup();
+      return text;
+    };
+    expect(shown({ failureReason: 'worker_failed', retryWithheld: 'caller_revoked' })).toBe(
+      'Worker 中途退出后没有重试：起这件事的客户端（MCP 客户端或服务）的会话已被撤销。',
+    );
+    expect(shown({ failureReason: 'worker_failed', retryWithheld: 'api_key_revoked' })).toBe(
+      'Worker 中途退出后没有重试：起这件事时用的 API key 已被收回。',
+    );
+    // A value this console does not know still says why, in general.
+    expect(shown({ failureReason: 'worker_failed', retryWithheld: 'later' })).toBe(
+      'Worker 中途退出后没有重试：起这件事时的授权已被收回。',
+    );
+    // A failure with no withheld retry, and the same payload on another action: nothing.
+    expect(shown({ failureReason: 'worker_failed' })).toBeNull();
+    expect(shown({ retryWithheld: 'caller_revoked' }, 'task.cancel')).toBeNull();
+
+    localStorage.setItem('nexttime.lang', 'en');
+    try {
+      render(
+        <LangProvider>
+          <AuditPayloadNotes
+            action="task.fail"
+            payload={{ failureReason: 'worker_failed', retryWithheld: 'api_key_revoked' }}
+          />
+        </LangProvider>,
+      );
+      expect(screen.getByTestId('audit-retry-withheld').textContent).toBe(
+        'Its Worker stopped and it was not retried: the API key this work was started with was taken back.',
+      );
+    } finally {
+      localStorage.removeItem('nexttime.lang');
+    }
   });
 
   it('legacy 967 stage 3: says it in English too', () => {

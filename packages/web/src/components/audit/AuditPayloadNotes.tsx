@@ -122,6 +122,10 @@ const NOT_CONTINUED_AUTHORITY: Readonly<
     zh: '起这件事的客户端（MCP 客户端或服务）的会话已被撤销，可能是本人撤销的，也可能是改角色、改密码时平台撤销的',
     en: 'the session of the client (an MCP client or a service) that started this work was revoked, by its person or by the platform on a role or password change',
   },
+  api_key_revoked: {
+    zh: '起这件事时用的 API key 已被收回：被换掉了，或在停用、重置、改密码时被清掉了',
+    en: 'the API key this work was started with was taken back: replaced, or cleared by a disable, a reset or a password change',
+  },
   no_previous_scope: {
     zh: '读不到这个任务运行时的权限范围，定不了新任务能拿多少权限',
     en: 'the scope this task ran with could not be read, so no scope for a new one could be set',
@@ -192,6 +196,35 @@ function notContinuedNote(
   return why === undefined
     ? undefined
     : { zh: `没有续作：${why.zh}。`, en: `Not carried on: ${why.en}.` };
+}
+
+/** Legacy 1118: why a `task.fail` row's Task had no crash retry, by its `retryWithheld` — the grant
+ *  the work was started under was taken back (kernel application/task/delegation-origin.ts). A
+ *  value this console does not know says it in general. */
+function retryWithheldNote(
+  record: Readonly<Record<string, unknown>>,
+  action: string | undefined,
+): { readonly zh: string; readonly en: string } | undefined {
+  if (action !== 'task.fail' || typeof record.retryWithheld !== 'string') return undefined;
+  const why =
+    record.retryWithheld === 'caller_revoked'
+      ? {
+          zh: '起这件事的客户端（MCP 客户端或服务）的会话已被撤销',
+          en: 'the session of the client (an MCP client or a service) that started this work was revoked',
+        }
+      : record.retryWithheld === 'api_key_revoked'
+        ? {
+            zh: '起这件事时用的 API key 已被收回',
+            en: 'the API key this work was started with was taken back',
+          }
+        : {
+            zh: '起这件事时的授权已被收回',
+            en: 'the grant this work was started under was taken back',
+          };
+  return {
+    zh: `Worker 中途退出后没有重试：${why.zh}。`,
+    en: `Its Worker stopped and it was not retried: ${why.en}.`,
+  };
 }
 
 /** Legacy 719 (`merge_user`, `platform.membership_restored`): the merge deletes the source user
@@ -465,6 +498,7 @@ export function AuditPayloadNotes({
   const readded = action !== undefined && READDED_ACTIONS.has(action) ? detachedAt(record) : [];
   const createFailed = createFailedNote(record, action);
   const notContinued = notContinuedNote(record, action);
+  const retryWithheld = retryWithheldNote(record, action);
   // Looked for in what the page shows below.
   const { params, ...rest } = auditPayloadShown(record) as Record<string, unknown>;
   const masked = showsRedaction(rest) || (redacted === undefined && showsRedaction(params));
@@ -479,6 +513,7 @@ export function AuditPayloadNotes({
     readded.length === 0 &&
     createFailed === undefined &&
     notContinued === undefined &&
+    retryWithheld === undefined &&
     !masked
   ) {
     return null;
@@ -542,6 +577,9 @@ export function AuditPayloadNotes({
       ) : null}
       {notContinued !== undefined ? (
         <li data-testid="audit-not-continued">{t(notContinued.zh, notContinued.en)}</li>
+      ) : null}
+      {retryWithheld !== undefined ? (
+        <li data-testid="audit-retry-withheld">{t(retryWithheld.zh, retryWithheld.en)}</li>
       ) : null}
       {readded.length > 0 ? (
         <li data-testid="audit-readded">
