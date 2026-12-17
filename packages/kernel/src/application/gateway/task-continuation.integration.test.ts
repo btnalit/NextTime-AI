@@ -91,6 +91,27 @@ const READ_HOSTS: Operation = {
   writes: [],
 };
 
+/** An execute-class Operation no one approves here: a request for it waits for approval. It
+ *  names the host it acts on (its target). */
+const RESTART_HOST: Operation = {
+  name: 'progress.restart_host',
+  description: 'Restarts a host.',
+  binding: { kind: 'http', method: 'POST', path: '/restart' },
+  params_schema: {
+    type: 'object',
+    properties: { host: { type: 'string' } },
+    required: ['host'],
+  },
+  mode: 'execute',
+  blast_radius: 'low',
+  reversibility: false,
+  auto_approvable: false,
+  await_decision: false,
+  reads: [],
+  writes: ['ProgressHost'],
+  target: { object_type: 'ProgressHost', params: ['host'] },
+};
+
 /** What the gate reports as observed on its next observe: each an Object of type `ProgressHost`
  *  by its name — set by the test before a call. */
 let nextObservedHosts: readonly string[] = [];
@@ -118,7 +139,8 @@ const PROGRESS_GATE: GatekeeperClient = {
       })),
     };
   },
-  simulate: notInThisFile,
+  // A request for `RESTART_HOST` waits for approval; its card asks what it would do.
+  simulate: async () => ({ description: 'restarts the host (test fake)' }),
   apply: notInThisFile,
   lookupApply: notInThisFile,
   revert: notInThisFile,
@@ -250,11 +272,12 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         await importManifest(client, workspaceId, {
           gatekeeperId,
-          operations: [READ_HOSTS],
+          operations: [READ_HOSTS, RESTART_HOST],
           proposedBy: { id: ownerId, kind: 'human' },
           activityId: activity.id,
         });
         await publishOperation(client, workspaceId, { gatekeeperId, name: READ_HOSTS.name });
+        await publishOperation(client, workspaceId, { gatekeeperId, name: RESTART_HOST.name });
         return gatekeeperId;
       });
       const gated = await inTx(ownerId, (client) =>
@@ -1043,73 +1066,73 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
+    /** A delegation `person` — an owner, who reads through every gate — starts from the console
+     *  (a root Handle, so its Worker may also call `request_action`) to the gated Worker. */
+    async function delegateGated(person: string) {
+      const invoked = await invokeWorker(
+        workspaceId,
+        { principalId: person, channel: 'human' },
+        {
+          definitionId: gatedDefinitionId,
+          version: 1,
+          input: { question: 'Survey the racks' },
+          wait: false,
+        },
+        runtime,
+      );
+      return {
+        taskId: invoked.taskId,
+        workerRunId: invoked.workerRunId,
+        claims: await claimsOf(invoked.workerRunId),
+      };
+    }
+
+    /** Each test's own host names: an Object another test's gate observation wrote is one the gate
+     *  reported already, and observing it writes no Fact. */
+    let hostPrefix = '';
+    beforeEach(() => {
+      hostPrefix = randomUUID().slice(0, 8);
+    });
+    const hostsNamed = (hosts: readonly string[]) => hosts.map((name) => `${hostPrefix}-${name}`);
+
+    /** The segment's Worker reads hosts through the gate with `params`, the gate reporting
+     *  `hosts` observed — through `observe_operation` unless `via` says otherwise. */
+    async function readHosts(
+      segment: { claims: HandleClaims },
+      params: Record<string, unknown>,
+      hosts: readonly string[] = [],
+      via: 'observe_operation' | 'request_action' = 'observe_operation',
+    ): Promise<void> {
+      nextObservedHosts = hostsNamed(hosts);
+      const result = await dispatchCapability(
+        { pool },
+        { channel: 'handle', claims: segment.claims },
+        via,
+        { gatekeeperId: gateId, operation: READ_HOSTS.name, params },
+      );
+      expect(result).toMatchObject({ status: 'ok' });
+    }
+
+    /** The segment the kernel continued `segment` with. */
+    async function continued(segment: { taskId: string }) {
+      const nextId = await successorOf(segment.taskId);
+      if (nextId === null) throw new Error(`Task ${segment.taskId} was not continued`);
+      return segmentOf(nextId);
+    }
+
+    /** `segment` hands off `unfinished` near its budget, and its event is delivered. */
+    async function handOffAndDeliver(
+      segment: { taskId: string; claims: HandleClaims },
+      unfinished: readonly string[],
+    ): Promise<void> {
+      await handOff(segment, unfinished);
+      await deliver(segment.taskId);
+    }
+
+    const progressOf = async (taskId: string, action: 'task.continue' | 'task.not_continued') =>
+      (await auditOf(taskId, action))[0]?.payload;
+
     describe('W3-3b: a segment that continues another goes on only with progress over its chain', () => {
-      /** A delegation `person` — an owner, who reads through every gate — starts from the console
-       *  (a root Handle, so its Worker may also call `request_action`) to the gated Worker. */
-      async function delegateGated(person: string) {
-        const invoked = await invokeWorker(
-          workspaceId,
-          { principalId: person, channel: 'human' },
-          {
-            definitionId: gatedDefinitionId,
-            version: 1,
-            input: { question: 'Survey the racks' },
-            wait: false,
-          },
-          runtime,
-        );
-        return {
-          taskId: invoked.taskId,
-          workerRunId: invoked.workerRunId,
-          claims: await claimsOf(invoked.workerRunId),
-        };
-      }
-
-      /** Each test's own host names: an Object another test's gate observation wrote is one the gate
-       *  reported already, and observing it writes no Fact. */
-      let hostPrefix = '';
-      beforeEach(() => {
-        hostPrefix = randomUUID().slice(0, 8);
-      });
-      const hostsNamed = (hosts: readonly string[]) => hosts.map((name) => `${hostPrefix}-${name}`);
-
-      /** The segment's Worker reads hosts through the gate with `params`, the gate reporting
-       *  `hosts` observed — through `observe_operation` unless `via` says otherwise. */
-      async function readHosts(
-        segment: { claims: HandleClaims },
-        params: Record<string, unknown>,
-        hosts: readonly string[] = [],
-        via: 'observe_operation' | 'request_action' = 'observe_operation',
-      ): Promise<void> {
-        nextObservedHosts = hostsNamed(hosts);
-        const result = await dispatchCapability(
-          { pool },
-          { channel: 'handle', claims: segment.claims },
-          via,
-          { gatekeeperId: gateId, operation: READ_HOSTS.name, params },
-        );
-        expect(result).toMatchObject({ status: 'ok' });
-      }
-
-      /** The segment the kernel continued `segment` with. */
-      async function continued(segment: { taskId: string }) {
-        const nextId = await successorOf(segment.taskId);
-        if (nextId === null) throw new Error(`Task ${segment.taskId} was not continued`);
-        return segmentOf(nextId);
-      }
-
-      /** `segment` hands off `unfinished` near its budget, and its event is delivered. */
-      async function handOffAndDeliver(
-        segment: { taskId: string; claims: HandleClaims },
-        unfinished: readonly string[],
-      ): Promise<void> {
-        await handOff(segment, unfinished);
-        await deliver(segment.taskId);
-      }
-
-      const progressOf = async (taskId: string, action: 'task.continue' | 'task.not_continued') =>
-        (await auditOf(taskId, action))[0]?.payload;
-
       it('a segment that made no gate call ends the chain, what it did audited; the first segment is not judged', async () => {
         const person = await newMember('owner');
         const first = await delegateGated(person);
@@ -1506,6 +1529,171 @@ describe.runIf(DATABASE_URL !== undefined)(
         await handOff(notNear, ['More'], false);
         await deliver(notNear.taskId);
         expect(await endsOf(notNear.taskId)).toEqual([]);
+      });
+    });
+
+    // W3-3d (design §4.6, 「执行类请求」; #1790 pi P2): a segment is shown the execute requests its
+    // chain made and where each stands, and the output a handoff gave, so it neither asks again for
+    // what already ran nor rebuilds what the segment before had.
+    describe('W3-3d: what a segment is shown of its chain', () => {
+      type Shown = {
+        continuationOf?: {
+          output?: Record<string, unknown>;
+          actionRequests: Record<string, unknown>[];
+          moreActionRequests?: number;
+        };
+      };
+      /** `get_task` of `segment`, as its own Worker reads it and as its person does; the two
+       *  `continuationOf` are the same. */
+      async function shownTo(segment: { taskId: string; claims: HandleClaims }, person: string) {
+        const byWorker = (await dispatchCapability(
+          { pool },
+          { channel: 'handle', claims: segment.claims },
+          'get_task',
+          { taskId: segment.taskId },
+        )) as Shown;
+        const byPerson = (await dispatchCapability({ pool }, human(person, 'owner'), 'get_task', {
+          taskId: segment.taskId,
+        })) as Shown;
+        expect(byPerson.continuationOf).toEqual(byWorker.continuationOf);
+        return byWorker.continuationOf;
+      }
+
+      /** `segment` asks to restart `host`; the request waits for approval. */
+      async function restart(segment: { claims: HandleClaims }, host: string) {
+        expect(
+          await dispatchCapability(
+            { pool },
+            { channel: 'handle', claims: segment.claims },
+            'request_action',
+            { gatekeeperId: gateId, operation: RESTART_HOST.name, params: { host } },
+          ),
+        ).toMatchObject({ status: 'pending_approval' });
+      }
+
+      /** The requests `workerRunId` raised, oldest first, as a segment is shown them. */
+      async function requestsOf(taskId: string, workerRunId: string) {
+        const result = await asAdmin((client) =>
+          client.query<{
+            id: string;
+            status: string;
+            failure_kind: string | null;
+            host: string;
+          }>(
+            `select id, status, failure_kind, params->>'host' as host from action_requests
+              where workspace_id = $1 and parent_worker_run_id = $2
+              order by requested_at, id`,
+            [workspaceId, workerRunId],
+          ),
+        );
+        return result.rows.map((row) => ({
+          id: row.id,
+          taskId,
+          gatekeeperId: gateId,
+          operation: RESTART_HOST.name,
+          status: row.status,
+          failureKind: row.failure_kind,
+          target: { objectType: 'ProgressHost', identity: [row.host] },
+        }));
+      }
+
+      it('the execute requests its chain made, oldest first, with where each stands — not another delegation’s, nor one its person made', async () => {
+        const person = await newMember('owner');
+        const first = await delegateGated(person);
+        await restart(first, 'h1');
+        await restart(first, 'h2');
+        const madeFirst = await requestsOf(first.taskId, first.workerRunId);
+        expect(madeFirst).toHaveLength(2);
+        // Not the chain's: another delegation of the same person, and the person's own request.
+        const other = await delegateGated(person);
+        await restart(other, 'h9');
+        expect(
+          await dispatchCapability({ pool }, human(person, 'owner'), 'request_action', {
+            gatekeeperId: gateId,
+            operation: RESTART_HOST.name,
+            params: { host: 'h8' },
+          }),
+        ).toMatchObject({ status: 'pending_approval' });
+
+        await handOffAndDeliver(first, ['Read rack r3']);
+        const second = await continued(first);
+        expect((await shownTo(second, person))?.actionRequests).toEqual(madeFirst);
+
+        // The third segment is shown both segments' requests, in the order they were made.
+        await restart(second, 'h3');
+        const madeSecond = await requestsOf(second.taskId, second.workerRunId);
+        expect(madeSecond).toHaveLength(1);
+        await handOffAndDeliver(second, ['Read rack r4']);
+        const third = await continued(second);
+        const shown = await shownTo(third, person);
+        expect(shown?.actionRequests).toEqual([...madeFirst, ...madeSecond]);
+        expect(shown).not.toHaveProperty('moreActionRequests');
+        expect(shown).not.toHaveProperty('output');
+      });
+
+      it('at most the newest 50, oldest first, and how many more there were', async () => {
+        const person = await newMember('owner');
+        const first = await delegateGated(person);
+        await asAdmin((client) =>
+          client.query(
+            `insert into action_requests (workspace_id, gatekeeper_id, action_kind, blast_radius,
+                                          on_behalf_of, actor_runtime, parent_worker_run_id,
+                                          requested_at)
+             select $1, $2, 'fixture.act-' || n, 'low', $3, 'worker', $4,
+                    now() - make_interval(secs => 100 - n)
+               from generate_series(1, 52) n`,
+            [workspaceId, gateId, person, first.workerRunId],
+          ),
+        );
+        await handOffAndDeliver(first, ['The rest']);
+        const second = await continued(first);
+        const shown = await shownTo(second, person);
+        expect(shown?.actionRequests).toHaveLength(50);
+        expect(shown?.actionRequests.map((request) => request.operation)).toEqual(
+          Array.from({ length: 50 }, (_, index) => `fixture.act-${index + 3}`),
+        );
+        expect(shown?.moreActionRequests).toBe(2);
+      });
+
+      it('the output a handoff gave goes on with it, masked on read like the rest of the handoff', async () => {
+        const person = await newMember('owner');
+        const first = await delegateGated(person);
+        await asAdmin((client) =>
+          client.query(
+            'update tasks set token_budget = 100000 where workspace_id = $1 and id = $2',
+            [workspaceId, first.taskId],
+          ),
+        );
+        await ingest([usage(first.claims, 80_000)]);
+        await dispatchCapability(
+          { pool },
+          { channel: 'handle', claims: first.claims },
+          'report_task_result',
+          {
+            summary: 'Racks r1 and r2 read.',
+            output: { hosts: ['h1', 'h2'], racksRead: 2 },
+            unfinished: ['Read rack r3'],
+          },
+        );
+        await deliver(first.taskId);
+        const second = await continued(first);
+        expect((await shownTo(second, person))?.output).toEqual({
+          hosts: ['h1', 'h2'],
+          racksRead: 2,
+        });
+        // Stored as it came (a row written before a rule knew its pattern), it reads masked.
+        await asAdmin((client) =>
+          client.query(
+            `update tasks set result = jsonb_set(result, '{output,note}', to_jsonb($3::text))
+              where workspace_id = $1 and id = $2`,
+            [workspaceId, first.taskId, 'login password=synthetic-continuation-3'],
+          ),
+        );
+        expect((await shownTo(second, person))?.output).toEqual({
+          hosts: ['h1', 'h2'],
+          racksRead: 2,
+          note: 'login password=[redacted]',
+        });
       });
     });
   },

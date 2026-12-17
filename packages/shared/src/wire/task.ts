@@ -1,12 +1,22 @@
 import { z } from 'zod';
 import { ToolCallMessageContentSchema } from '../chat-message-content.js';
-import { TaskPurposeSchema, TaskStatusSchema, WorkerRunStatusSchema } from '../enums.js';
+import {
+  ActionRequestFailureKindSchema,
+  ActionRequestStatusSchema,
+  TaskPurposeSchema,
+  TaskStatusSchema,
+  WorkerRunStatusSchema,
+} from '../enums.js';
 import { OutputProblemSchema } from '../output-schema.js';
 import {
   ObjectiveOutcomeWireSchema,
   SkillLoadWireSchema,
   TurnAttributionWireSchema,
 } from './attribution.js';
+import {
+  ActionRequestReconciliationWireSchema,
+  ActionRequestTargetWireSchema,
+} from './governance.js';
 import { FromTriggerWireSchema } from './trigger.js';
 
 /**
@@ -135,16 +145,45 @@ export const ReworkOfWireSchema = z
   .strict();
 export type ReworkOfWire = z.infer<typeof ReworkOfWireSchema>;
 
+/** Legacy 967 stage 3 (W3-3d): how many of its chain's execute requests a continuation is shown,
+ *  the newest. */
+export const CHAIN_ACTION_REQUESTS_SHOWN = 50;
+
+/** Legacy 967 stage 3 (W3-3d, design §4.6 「执行类请求」): an execute request a Task of the chain
+ *  raised from its own WorkerRuns (`request_action`), and where it stands — `taskId` is that Task.
+ *  The target as the request records it (`ActionRequestTargetWireSchema`); never its params. */
+export const ChainActionRequestWireSchema = z
+  .object({
+    id: z.string(),
+    taskId: z.string(),
+    gatekeeperId: z.string(),
+    operation: z.string(),
+    status: ActionRequestStatusSchema,
+    failureKind: ActionRequestFailureKindSchema.nullable(),
+    target: ActionRequestTargetWireSchema.nullable(),
+    /** Present once a `failed` + `outcome_unknown` request was reconciled. */
+    reconciliation: ActionRequestReconciliationWireSchema.optional(),
+  })
+  .strict();
+export type ChainActionRequestWire = z.infer<typeof ChainActionRequestWireSchema>;
+
 /** Legacy 967 stage 3 (W3-2, `docs/tool-result-and-budget-design-2026-11-27.md` §4.6): the Task
  *  this one continues and what it handed off — its report's `summary`, `findings` and the
  *  `unfinished` items it listed — as its result stores them (scrubbed at write). A continuation
- *  is a fresh run on the same input; this is where it picks up. */
+ *  is a fresh run on the same input; this is where it picks up. W3-3d: and the `output` that report
+ *  gave, if any, and the execute requests the chain's Tasks raised (`actionRequests`: the newest
+ *  {@link CHAIN_ACTION_REQUESTS_SHOWN}, oldest first; `moreActionRequests`, how many older ones are
+ *  left out, only when some are) — so the continuation does not ask again for what already ran,
+ *  waits on or was refused. */
 export const ContinuationOfWireSchema = z
   .object({
     taskId: z.string(),
     summary: z.string(),
     findings: z.array(z.string()).optional(),
     unfinished: z.array(z.string()),
+    output: z.record(z.string(), z.unknown()).optional(),
+    actionRequests: z.array(ChainActionRequestWireSchema),
+    moreActionRequests: z.number().int().positive().optional(),
   })
   .strict();
 export type ContinuationOfWire = z.infer<typeof ContinuationOfWireSchema>;

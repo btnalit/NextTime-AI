@@ -925,6 +925,10 @@ describe('registerWorkerMode', () => {
     const result = await contextHandler({ messages: [] }, fakeCtx());
     const content = String(result.messages[0]?.content);
     expect(content).toContain('### Output contract');
+    // W3-3d (W3-2 review, pi seat): a handoff is all the fresh attempt reads of this one.
+    expect(content).toContain(
+      'The fresh attempt reads only the summary, findings and output of that result, so put there the values the rest of the work needs.',
+    );
     expect(content).toContain('"required": [');
     expect(content).toContain('### Previous attempt');
     expect(content).toContain('Attempt 1 of this step');
@@ -986,6 +990,7 @@ describe('registerWorkerMode', () => {
           summary: 'scanned the first rack',
           findings: ['h1 and h2 answer'],
           unfinished: ['scan rack 2', 'scan rack 3'],
+          actionRequests: [],
         },
       },
     }));
@@ -1001,7 +1006,7 @@ describe('registerWorkerMode', () => {
     expect(section).toBe(
       [
         '### Continuing earlier work',
-        'This Task continues the earlier one of this step (task-0), which stopped near its token budget with work left. What it handed off:',
+        'This Task continues earlier work (task-0), which stopped near its token budget with work left. What it handed off:',
         'Summary: scanned the first rack',
         'Findings:',
         '- h1 and h2 answer',
@@ -1017,7 +1022,7 @@ describe('registerWorkerMode', () => {
     expect(content).not.toContain('### Previous attempt');
   });
 
-  it('legacy 967 stage 3 (W3-2): a handoff with no findings, or one that does not read as a handoff, is shown without them, or not at all', async () => {
+  it('legacy 967 stage 3 (W3-2): a handoff with no findings is shown without them', async () => {
     kernel.setHandler('get_task', () => ({
       ok: true,
       result: { input: 'x', continuationOf: { taskId: 't', summary: 's', unfinished: ['u'] } },
@@ -1030,19 +1035,98 @@ describe('registerWorkerMode', () => {
     );
     expect(content).toContain('Summary: s\nStill to do:\n- u');
     expect(content).not.toContain('Findings:');
+  });
 
-    const broken = createFakePi();
-    registerWorkerMode(broken.api, { kernelClient, workspaceId: 'ws-1', taskId: 'task-1' });
+  // W3-2 review (pi seat): each way a handoff fails to read as one, on its own.
+  it.each([
+    ['a summary that is not text', { taskId: 't', summary: 7, unfinished: ['u'] }],
+    ['nothing left to do', { taskId: 't', summary: 's', unfinished: [] }],
+    ['an item still to do that is not text', { taskId: 't', summary: 's', unfinished: ['u', 3] }],
+  ])('legacy 967 stage 3 (W3-2): a handoff with %s is not shown', async (_case, continuationOf) => {
+    kernel.setHandler('get_task', () => ({ ok: true, result: { input: 'x', continuationOf } }));
+    kernel.setHandler('search', () => ({ ok: true, result: { items: [] } }));
+    const contextHandler = fake.handlers.get('context');
+    if (!contextHandler) throw new Error('context handler not registered');
+    const content = String(
+      (await contextHandler({ messages: [] }, fakeCtx())).messages[0]?.content,
+    );
+    expect(content).toContain('### Task input');
+    expect(content).not.toContain('### Continuing earlier work');
+  });
+
+  it('legacy 967 stage 3 (W3-3d): a continuation is shown the output so far and the execute requests its chain made, with what not to ask again', async () => {
     kernel.setHandler('get_task', () => ({
       ok: true,
-      result: { input: 'x', continuationOf: { taskId: 't', summary: 7, unfinished: 'u' } },
+      result: {
+        input: 'x',
+        continuationOf: {
+          taskId: 'task-1',
+          summary: 'restarted two hosts',
+          findings: ['h3 needs a person'],
+          unfinished: ['restart h4'],
+          output: { restarted: ['h1', 'h2'] },
+          actionRequests: [
+            {
+              id: 'r-1',
+              taskId: 'task-0',
+              gatekeeperId: 'gate-1',
+              operation: 'hosts.restart',
+              status: 'executed',
+              failureKind: null,
+              target: { objectType: 'Host', identity: ['h1'] },
+            },
+            {
+              id: 'r-2',
+              taskId: 'task-1',
+              gatekeeperId: 'gate-1',
+              operation: 'hosts.restart',
+              status: 'failed',
+              failureKind: 'outcome_unknown',
+              target: { objectType: 'Host', identity: ['h3'] },
+              reconciliation: { verdict: 'effect_absent', reexecute: false },
+            },
+            {
+              id: 'r-3',
+              taskId: 'task-1',
+              gatekeeperId: 'gate-1',
+              operation: 'hosts.drain',
+              status: 'pending_approval',
+              failureKind: null,
+              target: null,
+            },
+          ],
+          moreActionRequests: 2,
+        },
+      },
     }));
-    const brokenHandler = broken.handlers.get('context');
-    if (!brokenHandler) throw new Error('context handler not registered');
-    const brokenContent = String(
-      (await brokenHandler({ messages: [] }, fakeCtx())).messages[0]?.content,
+    kernel.setHandler('search', () => ({ ok: true, result: { items: [] } }));
+    const contextHandler = fake.handlers.get('context');
+    if (!contextHandler) throw new Error('context handler not registered');
+    const content = String(
+      (await contextHandler({ messages: [] }, fakeCtx())).messages[0]?.content,
     );
-    expect(brokenContent).not.toContain('### Continuing earlier work');
+    const section = content
+      .slice(content.indexOf('### Continuing earlier work'))
+      .split('\n### ')[0];
+    expect(section).toBe(
+      [
+        '### Continuing earlier work',
+        'This Task continues earlier work (task-1), which stopped near its token budget with work left. What it handed off:',
+        'Summary: restarted two hosts',
+        'Findings:',
+        '- h3 needs a person',
+        'Its `output` so far:',
+        '```json\n{\n  "restarted": [\n    "h1",\n    "h2"\n  ]\n}\n```',
+        'Execute requests made so far, oldest first (2 older ones not shown):',
+        '- hosts.restart on Host h1 (gate gate-1): executed',
+        '- hosts.restart on Host h3 (gate gate-1): failed, outcome unknown; checked: effect_absent',
+        '- hosts.drain (gate gate-1): pending_approval',
+        'Do not request again an action that ran or still waits for its decision. One rejected, refused, expired or withdrawn may be requested again if it is still needed: it is decided again. One whose outcome is unknown is not requested again unless a person decided to run it again.',
+        'Still to do:',
+        '- restart h4',
+        'Pick up from there: do what is still to do without redoing what is done, and report the whole result once you are done. If you stop before the end, list what is left in `unfinished` again.',
+      ].join('\n'),
+    );
   });
 
   it('the search query drops secret-named fields of the Task input before it is cut to 200 characters (review of #549, B3)', async () => {

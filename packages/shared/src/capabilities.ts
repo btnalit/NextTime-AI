@@ -2890,8 +2890,10 @@ const taskCapabilities = [
       'each problem’s place), when it redoes an attempt that ended without an accepted ' +
       'result, that attempt (reworkOf). A Task that continues one that stopped near its token ' +
       'budget with work left (a goal step’s attempt or a delegation) carries that Task’s handoff ' +
-      '(continuationOf: its summary, findings and unfinished items), and the Task it continues ' +
-      'names it (continuedBy). Read by the Task’s own WorkerRun Handle, it also lists ' +
+      '(continuationOf: its summary, findings, unfinished items and the output it gave, and the ' +
+      'execute requests the Tasks of the chain raised — the newest 50, oldest first, each with its ' +
+      'operation, target and status — with how many older ones are left out), and the Task it ' +
+      'continues names it (continuedBy). Read by the Task’s own WorkerRun Handle, it also lists ' +
       'the capabilities that Handle holds (callerCapabilities) and the vocabulary its ' +
       'factsToAssert may use (ontologyVocabulary: the published ObjectTypes with their identity ' +
       'keys and LinkType signatures it may write, those its Operations read or write first).',

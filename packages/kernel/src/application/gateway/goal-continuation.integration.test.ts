@@ -13,6 +13,7 @@ import type {
   TaskSupervisorClientPort,
   TaskSupervisorStatus,
 } from '../../adapters/supervisor-client/index.js';
+import { withdrawActionRequest } from '../../governance/approval/execution.js';
 import { ApprovalDrainer } from '../../governance/approval/index.js';
 import { generateEphemeralHandleKeyPair } from '../../governance/capability/index.js';
 import {
@@ -86,6 +87,21 @@ const READ_HOSTS: Operation = {
   writes: [],
 };
 
+/** An execute-class Operation no one approves here: a request for it waits for approval. */
+const RESTART_HOST: Operation = {
+  name: 'w33d.restart_host',
+  description: 'Restarts a host.',
+  binding: { kind: 'http', method: 'POST', path: '/restart' },
+  params_schema: {},
+  mode: 'execute',
+  blast_radius: 'low',
+  reversibility: false,
+  auto_approvable: false,
+  await_decision: false,
+  reads: [],
+  writes: [],
+};
+
 const notInThisFile = async (): Promise<never> => {
   throw new Error('the step continuation tests call no other gate method');
 };
@@ -93,7 +109,8 @@ const notInThisFile = async (): Promise<never> => {
 const STEP_GATE: GatekeeperClient = {
   describeOperations: notInThisFile,
   observe: async () => ({ data: { ok: true }, observedFacts: [] }),
-  simulate: notInThisFile,
+  // A request for `RESTART_HOST` waits for approval; its card asks what it would do.
+  simulate: async () => ({ description: 'restarts the host (test fake)' }),
   apply: notInThisFile,
   lookupApply: notInThisFile,
   revert: notInThisFile,
@@ -380,18 +397,23 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         await importManifest(client, workspaceId, {
           gatekeeperId,
-          operations: [READ_HOSTS],
+          operations: [READ_HOSTS, RESTART_HOST],
           proposedBy: { id: ownerId, kind: 'human' },
           activityId: activity.id,
         });
         await publishOperation(client, workspaceId, { gatekeeperId, name: READ_HOSTS.name });
+        await publishOperation(client, workspaceId, { gatekeeperId, name: RESTART_HOST.name });
         return gatekeeperId;
       });
       const gated = await as(ownerId, (client) =>
         proposeWorkerDefinition(client, workspaceId, ownerId, {
           origin: 'human',
           kind: 'worker',
-          definition: { systemPrompt: 'You read hosts through a gate.', gates: [gateId] },
+          definition: {
+            systemPrompt: 'You read hosts through a gate.',
+            gates: [gateId],
+            capabilities: ['request_action'],
+          },
         }),
       );
       await as(ownerId, (client) =>
@@ -538,7 +560,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
 
       // What the continuing Worker reads, and what a person reads of it.
-      const continuationOf = { taskId: first.id, ...HANDOFF };
+      const continuationOf = { taskId: first.id, ...HANDOFF, actionRequests: [] };
       const shown = (await dispatchCapability({ pool }, await workerOf(second.id), 'get_task', {
         taskId: second.id,
       })) as Record<string, unknown>;
@@ -575,6 +597,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           summary: 'scanned the first rack token=[redacted]',
           findings: HANDOFF.findings,
           unfinished: ['scan racks 2 and 3 password=[redacted]'],
+          actionRequests: [],
         });
       }
 
@@ -1002,6 +1025,68 @@ describe.runIf(DATABASE_URL !== undefined)(
             ),
           ),
         ).rejects.toThrow(/the Task a Task continues never changes/);
+      });
+    });
+
+    describe('W3-3d: what an attempt that continues another is shown of its chain', () => {
+      it('the output the attempt before it gave, and the execute requests its chain made', async () => {
+        const requester = await newPrincipal('member');
+        await dispatchCapability({ pool }, owner(), 'grant_capability', {
+          principalId: requester,
+          resourceType: 'gatekeeper',
+          resourceId: gateId,
+        });
+        const goalRunId = await startGoal(requester, [
+          { key: 'read', worker: gatedWorker, outputSchema: SCAN_SCHEMA },
+        ]);
+        const first = await latest(goalRunId, 'read');
+        expect(
+          await dispatchCapability({ pool }, await workerOf(first.id), 'request_action', {
+            gatekeeperId: gateId,
+            operation: RESTART_HOST.name,
+            params: { host: 'h1' },
+          }),
+        ).toMatchObject({ status: 'pending_approval' });
+        const raised = await raw<{ id: string }>(
+          `select r.id
+             from action_requests r
+             join worker_runs w on w.workspace_id = r.workspace_id and w.id = r.parent_worker_run_id
+            where r.workspace_id = $1 and w.task_id = $2`,
+          [workspaceId, first.id],
+        );
+        expect(raised).toHaveLength(1);
+        // A request still waiting holds the step (scenario S5); taken back, it no longer does.
+        const [withdrawn] = raised;
+        if (!withdrawn) throw new Error('unreachable');
+        await admin((client) => withdrawActionRequest(client, workspaceId, withdrawn.id));
+
+        // A handoff near the budget with the output so far is continued like one without it.
+        await handOff(first.id, true, { ...HANDOFF, output: { hosts: ['h1'] } });
+        await advanceOnce(goalRunId, requester);
+        const second = await latest(goalRunId, 'read');
+        expect(second).toMatchObject({ step_attempt: 2, continued_from: first.id });
+        const continuationOf = {
+          taskId: first.id,
+          ...HANDOFF,
+          output: { hosts: ['h1'] },
+          actionRequests: [
+            {
+              id: withdrawn.id,
+              taskId: first.id,
+              gatekeeperId: gateId,
+              operation: RESTART_HOST.name,
+              status: 'withdrawn',
+              failureKind: null,
+              target: null,
+            },
+          ],
+        };
+        for (const caller of [await workerOf(second.id), human(requester)]) {
+          const read = (await dispatchCapability({ pool }, caller, 'get_task', {
+            taskId: second.id,
+          })) as { continuationOf: Record<string, unknown> };
+          expect(read.continuationOf).toEqual(continuationOf);
+        }
       });
     });
   },

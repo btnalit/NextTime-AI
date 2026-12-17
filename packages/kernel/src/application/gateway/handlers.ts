@@ -53,7 +53,7 @@ import {
 } from '../../application/linkage/index.js';
 import {
   type CanReadGoal,
-  type ContinuationOf,
+  type ContinuationContext,
   DERIVED_TASK_IDEMPOTENCY_KEY_PREFIX,
   type InvokeWorkerInput,
   type InvokeWorkerResult,
@@ -79,7 +79,7 @@ import {
   prepareWorkerInvocation,
   proposeDefinitionFromCombination,
   readCombinationCandidates,
-  readContinuationOf,
+  readContinuationContext,
   readHandleObserveExclusions,
   readProcedureOutcomeHints,
   readTaskAttributions,
@@ -2750,7 +2750,7 @@ function toWireTask(
     /** C-006 TR4: the scheduled task run its goal came from, for every reader. */
     readonly fromTrigger?: FromTriggerView;
     /** Legacy 967 stage 3 (W3-2): the Task it continues and its handoff, for `get_task`. */
-    readonly continuationOf?: ContinuationOf;
+    readonly continuationOf?: ContinuationContext;
     /** Legacy 967 stage 3 (W3-3): the Task that continues it, for `get_task`. */
     readonly continuedBy?: string;
   } = {},
@@ -2815,7 +2815,7 @@ function toWireTask(
     // Legacy 420: the handoff is the earlier Worker's text, scrubbed at write; one stored before
     // that reads masked here, as the result does.
     ...(options.continuationOf !== undefined
-      ? { continuationOf: shownFreeTextIn(options.continuationOf) as ContinuationOf }
+      ? { continuationOf: shownFreeTextIn(options.continuationOf) as ContinuationContext }
       : {}),
     ...(options.continuedBy !== undefined ? { continuedBy: options.continuedBy } : {}),
   };
@@ -2906,10 +2906,11 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
   );
   const fromTrigger = (await readFromTriggerOfTasks(client, workspaceId, [task.id])).get(task.id);
   // Legacy 967 stage 3 (W3-2): a continuation carries what the Task it continues handed off — part
-  // of this Task's own input, so whoever may read this Task reads it.
+  // of this Task's own input, so whoever may read this Task reads it. W3-3d: with the execute
+  // requests its chain raised — the chain is one person's (task/0021), this Task's.
   const continuationOf =
     task.continuedFrom !== null
-      ? await readContinuationOf(client, workspaceId, task.continuedFrom)
+      ? await readContinuationContext(client, workspaceId, task.continuedFrom)
       : null;
   // W3-3: and the Task that continues it, if any (one at most, task/0021) — it acts for the same
   // person (the 0021 guard), so whoever may read this Task may read that one.
