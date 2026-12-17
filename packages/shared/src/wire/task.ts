@@ -225,7 +225,13 @@ export const TaskChainSegmentWireSchema = z
       .discriminatedUnion('kind', [
         z.object({ kind: z.literal('continued'), taskId: z.string() }).strict(),
         z
-          .object({ kind: z.literal('not_continued'), reason: TaskNotContinuedReasonSchema })
+          .object({
+            kind: z.literal('not_continued'),
+            reason: TaskNotContinuedReasonSchema,
+            /** For `continuations`: the limit it ran into, as the `task.not_continued` audit
+             *  recorded it — 0 is continuations turned off for the workspace. */
+            maxContinuations: z.number().int().nonnegative().optional(),
+          })
           .strict(),
       ])
       .optional(),

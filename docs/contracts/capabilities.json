@@ -38904,6 +38904,10 @@
                             "const": "not_continued",
                             "type": "string"
                           },
+                          "maxContinuations": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
                           "reason": {
                             "enum": [
                               "continuations",
@@ -56434,6 +56438,10 @@
                                 "kind": {
                                   "const": "not_continued",
                                   "type": "string"
+                                },
+                                "maxContinuations": {
+                                  "minimum": 0,
+                                  "type": "integer"
                                 },
                                 "reason": {
                                   "enum": [

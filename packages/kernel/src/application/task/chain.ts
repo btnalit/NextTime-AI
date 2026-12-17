@@ -34,7 +34,12 @@ export type ChainSegmentHandoff =
 
 export type ChainSegmentNext =
   | { readonly kind: 'continued'; readonly taskId: string }
-  | { readonly kind: 'not_continued'; readonly reason: TaskNotContinuedReason };
+  | {
+      readonly kind: 'not_continued';
+      readonly reason: TaskNotContinuedReason;
+      /** For `continuations`: the limit it ran into, as audited — 0 is continuations turned off. */
+      readonly maxContinuations?: number;
+    };
 
 export interface ChainSegment {
   readonly taskId: string;
@@ -61,6 +66,7 @@ interface SegmentRow {
   judgment_reason: HandoffJudgmentReason | null;
   continued_by: string | null;
   not_continued: TaskNotContinuedReason | null;
+  max_continuations: number | null;
 }
 
 /**
@@ -98,14 +104,20 @@ export async function readTaskChain(
      select t.id, t.status, t.token_budget, t.tokens_used, t.tokens_counted, t.created_at,
             j.task_id is not null as reported, j.near_line, j.reason as judgment_reason,
             s.id as continued_by,
-            (select a.payload->>'reason' from audit_records a
-              where a.workspace_id = $1 and a.resource_id = t.id
-                and a.action = 'task.not_continued' and a.resource_type = 'task'
-              order by a.created_at limit 1) as not_continued
+            n.reason as not_continued, n.max_continuations
        from chain c
        join tasks t on t.workspace_id = $1 and t.id = c.id
        left join task_handoff_judgments j on j.workspace_id = $1 and j.task_id = t.id
        left join tasks s on s.workspace_id = $1 and s.continued_from = t.id
+       left join lateral (
+         select a.payload->>'reason' as reason,
+                case when jsonb_typeof(a.payload->'maxContinuations') = 'number'
+                     then (a.payload->>'maxContinuations')::int end as max_continuations
+           from audit_records a
+          where a.workspace_id = $1 and a.resource_id = t.id
+            and a.action = 'task.not_continued' and a.resource_type = 'task'
+          order by a.created_at limit 1
+       ) n on true
       order by c.position`,
     [workspaceId, taskId, TASK_CHAIN_SEGMENTS_READ],
   );
@@ -125,7 +137,13 @@ function toSegment(row: SegmentRow): ChainSegment {
     row.continued_by !== null
       ? { kind: 'continued', taskId: row.continued_by }
       : row.not_continued !== null
-        ? { kind: 'not_continued', reason: row.not_continued }
+        ? {
+            kind: 'not_continued',
+            reason: row.not_continued,
+            ...(row.not_continued === 'continuations' && row.max_continuations !== null
+              ? { maxContinuations: row.max_continuations }
+              : {}),
+          }
         : undefined;
   return {
     taskId: row.id,

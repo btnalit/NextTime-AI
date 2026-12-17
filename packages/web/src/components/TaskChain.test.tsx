@@ -164,50 +164,81 @@ describe('TaskDetail: a chain of segments (legacy 967 stage 3, W3-4)', () => {
     expect(screen.queryByTestId('task-chain-lead')).toBeNull();
   });
 
-  it('one Task whose handoff is not judged yet, or was judged not near its line, shows the one segment and no next', async () => {
+  it('one Task that handed back work left says what happened to it, with no segments, no table and no continuation heading (UX on W3-4)', async () => {
+    const alone = (overrides: Partial<TaskChainWire['segments'][number]>): TaskChainWire => ({
+      segments: [
+        {
+          taskId: 'seg-2',
+          status: 'completed',
+          tokenBudget: 50000,
+          tokensUsed: 9000,
+          tokensCounted: 9000,
+          createdAt: '2026-12-01T01:00:00.000Z',
+          handoff: { state: 'pending' },
+          ...overrides,
+        },
+      ],
+    });
+    renderDetail({}, scriptedHttp(alone({})));
+    let section = await screen.findByTestId('task-chain');
+    expect(within(section).getByText('没做完的事')).toBeTruthy();
+    expect(within(section).getByTestId('task-chain-single').textContent).toBe(
+      '这个任务交回了没做完的事，平台还在判定要不要接着做。',
+    );
+    expect(section.textContent).not.toContain('段');
+    expect(section.textContent).not.toContain('续作');
+    expect(within(section).queryByTestId('task-chain-table')).toBeNull();
+    expect(screen.queryByTestId('task-chain-totals')).toBeNull();
+    expect(screen.queryByTestId('task-chain-lead')).toBeNull();
+    cleanup();
+
+    // Judged far from its line (9,000 of 50,000): not near, not carried on, and nothing to find.
     renderDetail(
       {},
+      scriptedHttp(alone({ handoff: { state: 'judged', nearLine: false, reason: 'not_near' } })),
+    );
+    expect((await screen.findByTestId('task-chain-single')).textContent).toBe(
+      '这个任务交回了没做完的事，但离预算线还远，按收尾交付，平台不接着做。',
+    );
+    cleanup();
+
+    // Near its line, and the workspace turned continuations off: why, as the audit page says it.
+    renderDetail(
+      {},
+      scriptedHttp(
+        alone({
+          tokensUsed: 45000,
+          tokensCounted: 45000,
+          handoff: { state: 'judged', nearLine: true, reason: 'budget_share' },
+          next: { kind: 'not_continued', reason: 'continuations', maxContinuations: 0 },
+        }),
+      ),
+    );
+    section = await screen.findByTestId('task-chain');
+    expect(within(section).getByTestId('task-chain-single').textContent).toBe(
+      '这个任务快用完 Token 预算时交回了没做完的事，平台没有接着做：这个工作区关掉了续作（「模型与配额」里的续作次数上限是 0）。',
+    );
+    expect(within(section).queryByTestId('task-chain-table')).toBeNull();
+  });
+
+  it('a chain whose continuations ran out says the limit it ran into in its segments table (UX on W3-4)', async () => {
+    const [first, second] = CHAIN.segments;
+    if (!first || !second) throw new Error('fixture');
+    renderDetail(
+      { id: 'seg-2', continuedFrom: 'seg-1' },
       scriptedHttp({
         segments: [
+          first,
           {
-            taskId: 'seg-2',
-            status: 'completed',
-            tokenBudget: 100000,
-            tokensUsed: 90000,
-            tokensCounted: 85000,
-            createdAt: '2026-12-01T01:00:00.000Z',
-            handoff: { state: 'pending' },
+            ...second,
+            next: { kind: 'not_continued', reason: 'continuations', maxContinuations: 1 },
           },
         ],
       }),
     );
     const section = await screen.findByTestId('task-chain');
-    expect(section.textContent).toContain('续作');
-    expect(section.textContent).not.toContain('分段（共');
-    expect(within(section).getByTestId('task-chain-handoff').textContent).toBe('交接待判定');
-    expect(within(section).getByTestId('task-chain-next').textContent).toBe('—');
-    expect(screen.queryByTestId('task-chain-totals')).toBeNull();
-    expect(screen.queryByTestId('task-chain-lead')).toBeNull();
-    cleanup();
-
-    renderDetail(
-      {},
-      scriptedHttp({
-        segments: [
-          {
-            taskId: 'seg-2',
-            status: 'completed',
-            tokenBudget: 100000,
-            tokensUsed: 10000,
-            tokensCounted: 10000,
-            createdAt: '2026-12-01T01:00:00.000Z',
-            handoff: { state: 'judged', nearLine: false, reason: 'not_near' },
-          },
-        ],
-      }),
-    );
-    expect((await screen.findByTestId('task-chain-handoff')).textContent).toBe(
-      '离预算线还远：按收尾交付，不续作',
+    expect(within(section).getAllByTestId('task-chain-next')[0]?.textContent).toBe(
+      '没有续作：续作次数已到上限（1 次）',
     );
   });
 

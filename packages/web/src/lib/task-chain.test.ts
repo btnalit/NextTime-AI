@@ -7,6 +7,7 @@ import {
   mayHaveChain,
   notContinuedText,
   segmentNumber,
+  singleSegmentText,
 } from './task-chain.js';
 import type { TaskSummary } from './tasks.js';
 
@@ -111,15 +112,82 @@ describe('task-chain', () => {
     }
     expect(handoffText({ state: 'pending' }, zh)).toBe('交接待判定');
     const notContinued = TASK_NOT_CONTINUED_REASON_VALUES.map((reason) =>
-      notContinuedText(reason, zh),
+      notContinuedText({ reason }, zh),
     );
     expect(new Set(notContinued).size).toBe(TASK_NOT_CONTINUED_REASON_VALUES.length);
     for (const [index, reason] of TASK_NOT_CONTINUED_REASON_VALUES.entries()) {
       expect(notContinued[index]).not.toBe(reason);
-      expect(notContinuedText(reason, en)).not.toBe(reason);
+      expect(notContinuedText({ reason }, en)).not.toBe(reason);
     }
-    expect(notContinuedText('no_progress', zh)).toBe(
+    expect(notContinuedText({ reason: 'no_progress' }, zh)).toBe(
       '和之前几段相比没有新的门调用，也没有新观察到的事实',
+    );
+  });
+
+  it('says a limit of 0 as continuations turned off, as the audit page does, and any other limit with its number (UX on W3-4)', () => {
+    expect(notContinuedText({ reason: 'continuations', maxContinuations: 0 }, zh)).toBe(
+      '这个工作区关掉了续作（「模型与配额」里的续作次数上限是 0）',
+    );
+    expect(notContinuedText({ reason: 'continuations', maxContinuations: 0 }, en)).toBe(
+      'this workspace turned continuations off (Max continuations is 0 under Models & Quotas)',
+    );
+    expect(notContinuedText({ reason: 'continuations', maxContinuations: 2 }, zh)).toBe(
+      '续作次数已到上限（2 次）',
+    );
+    expect(notContinuedText({ reason: 'continuations', maxContinuations: 2 }, en)).toBe(
+      'its continuations ran out (limit 2)',
+    );
+    expect(notContinuedText({ reason: 'continuations' }, zh)).toBe('续作次数已到上限');
+  });
+
+  it('says a Task that handed back work left and was not carried on as what happened to it, without segments (UX on W3-4)', () => {
+    const segment = {
+      taskId: 'a',
+      status: 'completed' as const,
+      tokenBudget: 50000,
+      tokensUsed: 9000,
+      tokensCounted: 9000,
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+    expect(singleSegmentText(segment, zh)).toBeUndefined();
+    expect(singleSegmentText({ ...segment, handoff: { state: 'pending' } }, zh)).toBe(
+      '这个任务交回了没做完的事，平台还在判定要不要接着做。',
+    );
+    const far = {
+      ...segment,
+      handoff: { state: 'judged', nearLine: false, reason: 'not_near' },
+    } as const;
+    expect(singleSegmentText(far, zh)).toBe(
+      '这个任务交回了没做完的事，但离预算线还远，按收尾交付，平台不接着做。',
+    );
+    expect(singleSegmentText(far, en)).toBe(
+      'This task handed back work left but was far from its budget’s line, so it is delivered as a wrap-up and the platform does not carry it on.',
+    );
+    expect(
+      singleSegmentText(
+        { ...segment, handoff: { state: 'judged', nearLine: false, reason: 'no_budget' } },
+        zh,
+      ),
+    ).toBe('这个任务交回了没做完的事，但它没有 Token 预算，按收尾交付，平台不接着做。');
+    const near = {
+      ...segment,
+      handoff: { state: 'judged', nearLine: true, reason: 'budget_share' },
+    } as const;
+    expect(singleSegmentText(near, zh)).toBe(
+      '这个任务快用完 Token 预算时交回了没做完的事，平台还没决定是否接着做。',
+    );
+    expect(
+      singleSegmentText(
+        { ...near, next: { kind: 'not_continued', reason: 'continuations', maxContinuations: 0 } },
+        zh,
+      ),
+    ).toBe(
+      '这个任务快用完 Token 预算时交回了没做完的事，平台没有接着做：这个工作区关掉了续作（「模型与配额」里的续作次数上限是 0）。',
+    );
+    expect(
+      singleSegmentText({ ...near, next: { kind: 'not_continued', reason: 'quota' } }, en),
+    ).toBe(
+      'This task handed back work left as it neared its token budget, and the platform did not carry it on: a quota refused it (such as the daily cost budget).',
     );
   });
 });

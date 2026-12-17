@@ -69,20 +69,21 @@ const JUDGMENT: Readonly<Record<HandoffJudgmentReason, readonly [string, string]
   no_budget: ['没有 Token 预算：不续作', 'No token budget: not carried on'],
 };
 
-// The same reasons the task's audit (任务未续作) and the no-progress notification name.
+// The same reasons the task's audit (任务未续作) and the no-progress notification name. Each reads
+// after a colon, so the English starts in lower case, as the audit page's does.
 const NOT_CONTINUED: Readonly<Record<TaskNotContinuedReason, readonly [string, string]>> = {
-  continuations: ['续作次数已到上限', 'Its continuations ran out'],
+  continuations: ['续作次数已到上限', 'its continuations ran out'],
   same_unfinished: [
     '交回的未完成事项和上一段一样',
-    'It handed back the same unfinished items as the segment before',
+    'it handed back the same unfinished items as the segment before',
   ],
   no_progress: [
     '和之前几段相比没有新的门调用，也没有新观察到的事实',
-    'No gate call and no observed fact its earlier segments had not made',
+    'no gate call and no observed fact its earlier segments had not made',
   ],
-  authority: ['请求人已没有起这个 Worker 的权限', 'Its requester may no longer start this Worker'],
-  quota: ['配额不允许（如日成本上限）', 'A quota refused it (such as the daily cost budget)'],
-  concurrency: ['请求人的并发一直是满的', 'Its requester’s concurrency stayed full'],
+  authority: ['请求人已没有起这个 Worker 的权限', 'its requester may no longer start this Worker'],
+  quota: ['配额不允许（如日成本上限）', 'a quota refused it (such as the daily cost budget)'],
+  concurrency: ['请求人的并发一直是满的', 'its requester’s concurrency stayed full'],
 };
 
 /** How the kernel judged a segment's handoff, in a line. */
@@ -95,8 +96,59 @@ export function handoffText(
   return t(zh, en);
 }
 
-/** Why the platform did not carry a segment on, in a line. */
-export function notContinuedText(reason: TaskNotContinuedReason, t: Translate): string {
-  const [zh, en] = NOT_CONTINUED[reason] ?? [reason, reason];
+/** Why the platform did not carry a segment on, in a line — for `continuations`, with the limit it
+ *  ran into, so a limit of 0 reads as continuations turned off, as the audit page says it. */
+export function notContinuedText(
+  next: { readonly reason: TaskNotContinuedReason; readonly maxContinuations?: number },
+  t: Translate,
+): string {
+  if (next.reason === 'continuations' && next.maxContinuations !== undefined) {
+    return next.maxContinuations === 0
+      ? t(
+          '这个工作区关掉了续作（「模型与配额」里的续作次数上限是 0）',
+          'this workspace turned continuations off (Max continuations is 0 under Models & Quotas)',
+        )
+      : t(
+          `续作次数已到上限（${next.maxContinuations} 次）`,
+          `its continuations ran out (limit ${next.maxContinuations})`,
+        );
+  }
+  const [zh, en] = NOT_CONTINUED[next.reason] ?? [next.reason, next.reason];
   return t(zh, en);
+}
+
+/** A Task that handed back work left and is the only segment of its chain (UX on W3-4): what
+ *  happened to that work, in a sentence — no segments to speak of. Nothing when it handed none
+ *  back. */
+export function singleSegmentText(segment: TaskChainSegmentWire, t: Translate): string | undefined {
+  const handoff = segment.handoff;
+  if (!handoff) return undefined;
+  if (handoff.state === 'pending') {
+    return t(
+      '这个任务交回了没做完的事，平台还在判定要不要接着做。',
+      'This task handed back work left; the platform is still judging whether to carry it on.',
+    );
+  }
+  if (!handoff.nearLine) {
+    return handoff.reason === 'no_budget'
+      ? t(
+          '这个任务交回了没做完的事，但它没有 Token 预算，按收尾交付，平台不接着做。',
+          'This task handed back work left but had no token budget, so it is delivered as a wrap-up and the platform does not carry it on.',
+        )
+      : t(
+          '这个任务交回了没做完的事，但离预算线还远，按收尾交付，平台不接着做。',
+          'This task handed back work left but was far from its budget’s line, so it is delivered as a wrap-up and the platform does not carry it on.',
+        );
+  }
+  if (segment.next?.kind === 'not_continued') {
+    const why = notContinuedText(segment.next, t);
+    return t(
+      `这个任务快用完 Token 预算时交回了没做完的事，平台没有接着做：${why}。`,
+      `This task handed back work left as it neared its token budget, and the platform did not carry it on: ${why}.`,
+    );
+  }
+  return t(
+    '这个任务快用完 Token 预算时交回了没做完的事，平台还没决定是否接着做。',
+    'This task handed back work left as it neared its token budget; the platform has not yet decided whether to carry it on.',
+  );
 }

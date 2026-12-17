@@ -2179,7 +2179,25 @@ describe.runIf(DATABASE_URL !== undefined)(
             expect.objectContaining({
               taskId: off.taskId,
               handoff: expect.objectContaining({ state: 'judged', nearLine: true }),
-              next: { kind: 'not_continued', reason: 'continuations' },
+              // The limit it ran into, as audited: 0 reads as continuations turned off.
+              next: { kind: 'not_continued', reason: 'continuations', maxContinuations: 0 },
+            }),
+          ]);
+
+          // A limit above 0 that ran out reads with that limit; the segment it continued, without.
+          await setQuota('task.max_continuations', 1);
+          const once = await delegate(person, 'owner');
+          await handOffAndDeliver(once, ['More']);
+          const again = await continued(once);
+          await handOffAndDeliver(again, ['Still more']);
+          expect((await read(person, again.taskId)).chain?.segments).toEqual([
+            expect.objectContaining({
+              taskId: once.taskId,
+              next: { kind: 'continued', taskId: again.taskId },
+            }),
+            expect.objectContaining({
+              taskId: again.taskId,
+              next: { kind: 'not_continued', reason: 'continuations', maxContinuations: 1 },
             }),
           ]);
         } finally {
