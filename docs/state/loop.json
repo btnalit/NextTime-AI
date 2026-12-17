@@ -33,7 +33,7 @@
         {
           "id": "W3-3b",
           "what": "遗留 967 阶段 3：续作链的「没有进展」判定（docs/tool-result-and-budget-design-2026-11-27.md §4.6）",
-          "mergedIn": null
+          "mergedIn": 1796
         },
         {
           "id": "W3-3c",
@@ -46,7 +46,7 @@
           "mergedIn": null
         }
       ],
-      "legacy": []
+      "legacy": [1118]
     }
   },
   "legacy": {

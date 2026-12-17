@@ -937,6 +937,25 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **应用后**（只读）：`docker compose ps attachment-parser` 为 running；`docker inspect -f '{{.HostConfig.NetworkMode}} {{.HostConfig.Runtime}}' <解析服务容器>` 为 `none` 与守护进程的默认运行时；`docker inspect -f '{{.RestartCount}}' <解析服务容器>` 隔几分钟读两次不变；控制台「运行状态」的服务健康里有解析服务一行。`accept_s2` 的文档场景默认只跑只读的 `doc-parser`；写入那半段要设 `ACCEPT_ATTACHMENTS=1`，会临时打开两个平台开关、跑完设回，主机上要维护者当场同意（`host-accept-s2.md` §2）。
 - **回滚**：回退前先 `docker compose rm -sf attachment-parser`（旧版本的 compose 没有这个服务；不删的话，它作为孤儿容器留着，compose 每条命令都会在 stderr 打一行警告，v0.70.1 的 S2 有一步把 stderr 并进输出读，会因此失败）。卷可留可删。之后**只需回退代码**：core 0069 对上一版是纯新增，0067、0068 也是（§6）。AT4e 的 staging 演练（从 v0.70.1 升）里，`rollback-code` 的迁移、`up` 和验收只有一处失败，原因就是没删这个孤儿容器（`ops-runner-yaml` 读到了警告行），与 schema 无关。
 
+### 3.258 预算按计入量判、子 Task 向调用方借预算、目标步骤与顶层委派的续作（遗留 967 阶段 2、5 与阶段 3 的 W3-0–W3-3b，遗留 971、365；llm-usage 0005，task 0018–0021，goal 0025，0.70.1 之后的下一版）
+
+> 主机步骤：窗口前；维护者本人：否
+
+- **现在**：
+  - 用量与计入预算的量分开：缓存重读按十分之一计入，Task、目标与工作区每日 token 预算都按计入量判；用量、按天用量与评测照旧全额，两数不同时控制台并列显示（#1785、#1786）。
+  - 模型目录标出没有价格的模型，控制台写明日成本上限管不到它们；模型价格仍由平台管理员在供应商配置里设，控制台还没有价格输入（遗留 1104）（#1787）。
+  - Worker 起的子 Task 一律向调用方借预算，最多借调用方没用完部分的一半，结束时没用完的还给调用方（#1788）。
+  - 结果契约多了可选的 `unfinished`；顶层 Task 带它上报时，内核按自己记的用量判一次是否停在预算线附近（#1789）。目标步骤的尝试判为到线、还有事没做完时，推进器起下一次尝试接着做，默认最多续 3 次，续作占用步骤的尝试次数；配额 `task.max_continuations`（默认 3，0 关闭，上限 10）（#1790）。
+  - 目标之外的顶层委派也一样：判为到线时平台以同一个人的身份起下一段，同一个定义与输入、新的预算，权限不超过上一段；和目标步骤共用 `task.max_continuations`，交回的未完成清单和上一段相同、这个人已不能起这个 Worker、链头的会话已撤销或配额已满时不续。审计 `task.continue`、`task.not_continued`（带原因）（#1793）。
+  - 续作链从第二段起，和此前各段比没有新的门调用、也没有新观察到的事实，就不再续（`task.not_continued` 的 `no_progress`）；只算内核自己记的。目标里的步骤遇到这种情况（或交回的清单和上一次相同）不再续，这次尝试的结果就是这一步的结果，目标暂停等人看（#1796）。
+- **升级影响**：
+  - 已确认、还在跑的目标，预算是按旧计法确认的，升级后同样的数大约能花到原来的三倍；墙钟与日成本上限照旧管着。工作区每日 token 预算同样按计入量判，同样的配额能跑的调用更多。
+  - 目标外 Worker 起的子 Task 不再各拿一份默认预算：调用方没用完的不到 2 个 token 时，`invoke_worker` 返回 429 `task_budget_exhausted`。依赖「每个子 Task 都有满额默认预算」的 Worker 定义，升级后子 Task 会更早停下。
+  - 内核与运行时镜像同版本升级（结果契约的 `unfinished`、`get_task` 的 `continuationOf`）。不想要续作的工作区把 `task.max_continuations` 设为 0；已经开始的段照常跑完。链结束的说明与通知、执行类请求去重（W3-3c、W3-3d）和修遗留 1118（被收回的授权不再被续作与崩溃重试带下去）都和这一版一起发（`loop.json` 的 `release.freeze`）。只在容器的 shell 里干活、不经过门的 Worker 永远看不出进展：它的链第一次续作照常，第二次就停（偏严，设计 §4.6）。
+  - 应用 llm-usage 0005 期间 `llm_usage` 表被锁，旧栈对它的写入排队，迁移提交后才继续；回填把每一行改写一遍，表在迁移期间暂时接近翻倍，之后由 autovacuum 回收。
+- **窗口前**（只读，不阻断升级）：记下 `llm_usage` 的行数和表大小，估迁移时长与磁盘余量：`docker compose exec -T postgres psql -U nexttime -d nexttime -c "select count(*), pg_size_pretty(pg_total_relation_size('llm_usage')) from llm_usage;"`。表很大时把窗口留长一些，并确认数据盘的余量放得下翻倍。
+- **回滚**：六个迁移都可逆（§6）。goal 0025 要先停内核、清掉等续作的步骤记的 `continues_task_id`，再切回上一版；只回退代码时上一版按全额判预算，见 §6 task 0018 那一行。
+
 ## 4. Hotfix 流程
 
 线上 tag 之后发现一个必须马上修的问题，不等下一次常规 release：
@@ -1029,6 +1048,12 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | core `0068_outbox_next_attempt`（遗留 1068）：`outbox` 加可空列 `next_attempt_at timestamptz` | 可逆 | 纯新增：上一版的认领与计数都列出自己的列名，不读不写这一列；回退代码后派发器忽略它，回到按轮询间隔重试 | 只需回退代码。要撤 schema：`alter table outbox drop column next_attempt_at;`，再删 `schema_migrations` 里 core 68 那一行 |
 | 0.70.1 之后的下一版 | linkage `0006_goal_awaiting_confirmation_notifications`（遗留 1065）：约束 `notifications_kind_subject` 多一种 kind `goal_awaiting_confirmation`（对象类型 `goal_run`） | 可逆 | 上一版（0.70.1）没有这张表，linkage 0004–0006 同在这一版；带 0004 的版本只列、只数它 `KNOWN_KINDS` 里的种类，这种行不进它的任何读，下次升级又出现 | 只需回退代码。要撤 schema：先删这种 kind 的行，再按 linkage 0005 重建约束 |
 | 0.70.1 之后的下一版 | core `0069_attachment_units`（C-005 AT4c）：新表 `attachment_units`（强制 RLS，同 `attachment_segments`），`attachments` 加 `error_reason`、`parse_attempts` 两列，重定义 0067 的 `attachments_guard`、`attachments_release_content` | 可逆 | 纯新增：上一版代码不读不写新表与新列，它写的行（`parse_attempts` 取默认 0，`parse_failed` 可以没有原因）照旧过重定义后的守卫；工作区清除按 `workspace_id` 找到新表 | 只需回退代码（回退前先删解析服务容器，见 §3.257）。要撤 schema：`drop table attachment_units`，`alter table attachments drop column parse_attempts, drop column error_reason`，按 0067 原文重建那两个函数，再删 `schema_migrations` 里 core 69 那一行；丢的是就绪文档的页与工作表、失败原因、处理中文件的交接计数 |
+| 0.70.1 之后的下一版 | llm-usage `0005_counted_tokens`（遗留 967 阶段 2）：`llm_usage` 加列 `counted_tokens`（回填成四项全额之和），约束 `llm_usage_counted_tokens`（不低于新 token、不高于用量），插入触发器 `llm_usage_counted_tokens_default`（没写这一列的按全额补） | 可逆 | 上一版插入时不写这一列，由触发器按全额补上；上一版不读它。本版按新权重记下的行留着；撤 schema 后再应用，所有行都按全额回填 | 只需回退代码（只回退代码时的预算判定见下面 task 0018 那一行）。要撤 schema：先删约束 `llm_usage_counted_tokens`、触发器 `llm_usage_counted_tokens_default` 及其函数，再删列和 `schema_migrations` 里 llm-usage 5 那一行 |
+| 0.70.1 之后的下一版 | task `0018_tokens_counted`（遗留 967 阶段 2）：`tasks` 加列 `tokens_counted`（`not null default 0`，回填成 `tokens_used`），约束 `tasks_tokens_counted`（0 ≤ 计入量 ≤ 用量），更新触发器 `tasks_tokens_counted_default`（只动 `tokens_used` 的更新按全额计入） | 可逆 | 上一版插入 Task 时这一列取默认 0；它只动 `tokens_used` 的更新由触发器按全额计入；上一版不读它。只回退代码时，上一版按 `tokens_used` 全额判：全额已超预算、计入量还没超的 Task，下一次模型调用就 `budget_exhausted`，所在目标会暂停，子 Task 也分不到预算。方向安全（只会提前停），回退前可先给仍在跑的目标调高上限或暂停 | 只需回退代码。要撤 schema：先删约束 `tasks_tokens_counted`、触发器 `tasks_tokens_counted_default` 及其函数，再删列和 `schema_migrations` 里 task 18 那一行 |
+| 0.70.1 之后的下一版 | task `0019_task_budget_lent`（遗留 971、365）：`tasks` 加列 `budget_lent_by`（外键 `tasks_budget_lent_by_fkey`）、`budget_lent`、`budget_returned`，约束 `tasks_budget_lent`，触发器 `tasks_budget_lent_guard`（借出方与借出量不变，还回量只在结束后写一次） | 可逆 | 加列不重写表，都可空或有默认值；上一版不认这几列，只在目标里借、不还。本版建的子 Task 在上一版下结束时不还，之前借出的预算不再还给调用方，调用方只会偏少、不会偏多 | 只需回退代码，列留着。要撤 schema：内核停着时按迁移头的语句删触发器 `tasks_budget_lent_guard` 及其函数、约束 `tasks_budget_lent` 与 `tasks_budget_lent_by_fkey`、三列，再删 `schema_migrations` 里 task 19 那一行 |
+| 0.70.1 之后的下一版 | task `0020_task_handoff_judgments`（遗留 967 阶段 3 W3-1）：新表 `task_handoff_judgments` 与守卫函数 `task_handoff_judgments_guard` | 可逆 | 纯新增，上一版不认这张表；出站队列里的 `TaskHandoffReported` 在上一版没有消费者，被直接标为已派发。上一版的结果契约不认 `unfinished`，带这个字段的上报被拒并写明字段名；只有回退前启动的 Worker 会给模型这个字段，去掉它再报一次即可 | 只需回退代码，表留着。要撤 schema：内核停着时 `drop table task_handoff_judgments; drop function task_handoff_judgments_guard();`，再删 `schema_migrations` 里 task 20 那一行 |
+| 0.70.1 之后的下一版 | task `0021_task_continued_from`（遗留 967 阶段 3 W3-2）：`tasks` 加列 `continued_from`（外键 `tasks_continued_from_fkey`），唯一索引 `tasks_continued_from_uidx`（一个 Task 最多被续一次），触发器 `tasks_continued_from_guard` | 可逆 | 上一版的内核不认这一列，也不续作 | 只需回退代码，列留着。要撤 schema：内核停着时 `drop trigger tasks_continued_from_guard on tasks; drop function tasks_continued_from_guard(); drop index tasks_continued_from_uidx; alter table tasks drop constraint tasks_continued_from_fkey, drop column continued_from;`，再删 `schema_migrations` 里 task 21 那一行 |
+| 0.70.1 之后的下一版 | goal `0025_step_continuation`（遗留 967 阶段 3 W3-2）：`step_runs` 加列 `continues_task_id`，约束 `step_runs_continues_task`，触发器 `step_runs_continuation_guard`；`step_run_transition_allowed` 多两条边 running → ready、waiting → ready，重述 goal 0003 的 `step_runs_status_guard` | 可逆 | 上一版的推进器不续作，它的步骤转移不写这一列。本版留在 ready 等续作的步骤，上一版会当普通尝试启动、拿不到交接；这一列还记着 Task 时那次启动会被约束拒绝（上一版的 UPDATE 不动这一列），所以回滚前要清掉。上一版的测试断言转移表等于它自己的边集，`reversibility-deltas.json` 记了这一处 | 回滚前先 `docker compose stop kernel`，再执行迁移头部那条 `update step_runs set continues_task_id = null where continues_task_id is not null`（步骤仍是 ready），再按 §5 切回上一版；新内核还在跑时清，推进器可能马上又写进一条续作。要撤 schema：内核停着时按迁移头恢复 goal 0001 的 `step_run_transition_allowed` 与 goal 0003 的 `step_runs_status_guard`，删触发器 `step_runs_continuation_guard` 及其函数、约束 `step_runs_continues_task` 与列，再删 `schema_migrations` 里 goal 25 那一行 |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：
