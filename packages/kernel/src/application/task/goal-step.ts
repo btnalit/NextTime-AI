@@ -164,6 +164,8 @@ export interface StepAttemptTask {
    *  may leave it out (`worker-result-handler.ts`). */
   readonly hasOutputSchema: boolean;
   readonly hasOutput: boolean;
+  /** W3-3b: the attempt this one continues (`tasks.continued_from`), or `null`. */
+  readonly continuedFrom: string | null;
 }
 
 /** The Task of attempt `attempt` of `stepRunId`, or `null` (I-G1: at most one). */
@@ -181,10 +183,12 @@ export async function readStepAttemptTask(
     rejected_output: unknown;
     has_output_schema: boolean;
     has_output: boolean;
+    continued_from: string | null;
   }>(
     `select id, status, failure_reason, run_config_snapshot, rejected_output,
             output_schema is not null as has_output_schema,
-            coalesce(jsonb_typeof(result) = 'object' and result ? 'output', false) as has_output
+            coalesce(jsonb_typeof(result) = 'object' and result ? 'output', false) as has_output,
+            continued_from
        from tasks
       where workspace_id = $1 and step_run_id = $2 and step_attempt = $3`,
     [workspaceId, stepRunId, attempt],
@@ -200,6 +204,7 @@ export async function readStepAttemptTask(
     rejectedOutput: parseRejectedOutput(row.rejected_output),
     hasOutputSchema: row.has_output_schema,
     hasOutput: row.has_output,
+    continuedFrom: row.continued_from,
   };
 }
 

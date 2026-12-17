@@ -4,6 +4,7 @@ import {
   HANDOFF_JUDGMENT_OVERDUE_MS,
   HANDOFF_PENDING_RECHECK_MS,
   type StepContinuationInput,
+  chainStalled,
   decideStepContinuation,
 } from './continuation.js';
 
@@ -41,6 +42,8 @@ const base: StepContinuationInput = {
   maxAttempts: 3,
   continuationsSoFar: 0,
   maxContinuations: 3,
+  sameUnfinished: false,
+  noProgress: false,
   now: reportedAt.getTime() + 20_000,
 };
 
@@ -105,6 +108,50 @@ describe('decideStepContinuation', () => {
     expect(decideStepContinuation({ ...base, continuationsSoFar: 1, maxContinuations: 2 })).toEqual(
       { kind: 'continue' },
     );
+  });
+
+  it('W3-3b: ends a chain that goes round — the same unfinished list as the attempt before, or no progress over the chain — after the step’s limits', () => {
+    const spinning = { ...base, attemptCount: 2, continuationsSoFar: 1 };
+    expect(decideStepContinuation({ ...spinning, sameUnfinished: true })).toEqual({
+      kind: 'deliver',
+      notContinued: 'same_unfinished',
+    });
+    expect(decideStepContinuation({ ...spinning, noProgress: true })).toEqual({
+      kind: 'deliver',
+      notContinued: 'no_progress',
+    });
+    // The report's list is read first: it can only stop a chain early.
+    expect(decideStepContinuation({ ...spinning, sameUnfinished: true, noProgress: true })).toEqual(
+      { kind: 'deliver', notContinued: 'same_unfinished' },
+    );
+    // The step's limits before either.
+    expect(decideStepContinuation({ ...spinning, noProgress: true, maxAttempts: 2 })).toEqual({
+      kind: 'deliver',
+      notContinued: 'attempts',
+    });
+    expect(decideStepContinuation({ ...spinning, noProgress: true, maxContinuations: 1 })).toEqual({
+      kind: 'deliver',
+      notContinued: 'continuations',
+    });
+    // A handoff judged not near is delivered whatever the chain did.
+    expect(
+      decideStepContinuation({ ...spinning, handoff: judged(false), noProgress: true }),
+    ).toEqual({ kind: 'deliver', notContinued: 'not_near' });
+    // Without the output its step asks for.
+    expect(
+      decideStepContinuation({ ...spinning, hasOutputSchema: true, noProgress: true }),
+    ).toEqual({ kind: 'no_output', notContinued: 'no_progress' });
+    expect(chainStalled('no_progress')).toBe(true);
+    expect(chainStalled('same_unfinished')).toBe(true);
+    for (const reason of [
+      'not_near',
+      'attempts',
+      'continuations',
+      'judgment_overdue',
+      null,
+    ] as const) {
+      expect(chainStalled(reason)).toBe(false);
+    }
   });
 
   it('counts an attempt that handed off without the output its step asks for, and was not continued, as without a result', () => {

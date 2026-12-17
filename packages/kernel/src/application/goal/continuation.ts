@@ -16,6 +16,13 @@ import { HANDOFF_JUDGMENT_DELAY_MS, type ReadTaskHandoffResult } from '../task/i
  * with what is left listed), or — when its step asks for an `output` and the handoff left it out —
  * counted as an attempt without an accepted result (`contract_violation`), like one that never
  * reported.
+ *
+ * W3-3b: an attempt that continues another is judged on what it did beside the attempts of its
+ * chain before it, as a top-level segment is (application/task/progress.ts): the same `unfinished`
+ * list as the attempt it continues (`same_unfinished`), or no gate call and no observed Fact the
+ * chain had not made before (`no_progress`), ends the chain — after the step's limits, which are
+ * read first. Either says the Worker is going round, so the advancer does not take it as an honest
+ * wrap-up: whatever becomes of the step, the goal waits for a person ({@link chainStalled}).
  */
 
 /** How long the advancer waits for a handoff's judgment before it gives up on it and does not
@@ -27,7 +34,19 @@ export const HANDOFF_JUDGMENT_OVERDUE_MS = 5 * 60_000;
 export const HANDOFF_PENDING_RECHECK_MS = 2_000;
 
 /** Why an attempt that handed off is not continued. */
-export type NotContinuedReason = 'not_near' | 'attempts' | 'continuations' | 'judgment_overdue';
+export type NotContinuedReason =
+  | 'not_near'
+  | 'attempts'
+  | 'continuations'
+  | 'judgment_overdue'
+  | 'same_unfinished'
+  | 'no_progress';
+
+/** W3-3b: the reasons that say the chain went round rather than ran out — the goal waits for a
+ *  person on them, whether or not the attempt's result is taken as the step's. */
+export function chainStalled(reason: NotContinuedReason | null): boolean {
+  return reason === 'same_unfinished' || reason === 'no_progress';
+}
 
 export type StepContinuationDecision =
   /** The attempt's result is the step's, as before (its acceptance, if any, follows). */
@@ -50,6 +69,11 @@ export interface StepContinuationInput {
   readonly continuationsSoFar: number;
   /** `task.max_continuations`. */
   readonly maxContinuations: number;
+  /** W3-3b, for an attempt that continues another (false otherwise): it handed off the same
+   *  `unfinished` items as that attempt, and it made no progress over its chain
+   *  (application/task/progress.ts). */
+  readonly sameUnfinished: boolean;
+  readonly noProgress: boolean;
   readonly now: number;
 }
 
@@ -72,5 +96,7 @@ export function decideStepContinuation(input: StepContinuationInput): StepContin
   if (!handoff.judgment.nearLine) return asItIs('not_near');
   if (input.attemptCount >= input.maxAttempts) return asItIs('attempts');
   if (input.continuationsSoFar >= input.maxContinuations) return asItIs('continuations');
+  if (input.sameUnfinished) return asItIs('same_unfinished');
+  if (input.noProgress) return asItIs('no_progress');
   return { kind: 'continue' };
 }

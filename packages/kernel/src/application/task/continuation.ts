@@ -11,12 +11,13 @@ import { RetryAuthorityLostError, principalDisabled, retryScopeNow } from './act
 import {
   type TaskHandoffJudgment,
   countContinuationsBefore,
+  handsOffSameUnfinished,
   judgeTaskHandoff,
-  readContinuationOf,
   readTaskHandoff,
 } from './handoff.js';
 import { failTaskAndReapWorkerRuns } from './lifecycle.js';
 import { resolvePinnedRunSettings } from './pinned-run.js';
+import { type SegmentProgress, judgeSegmentProgress, madeProgress } from './progress.js';
 import { assertTaskQuotas, lockTaskQuotas } from './quota-check.js';
 import { resolveQuotas } from './quotas.js';
 import type { TaskRuntimeDeps } from './runtime.js';
@@ -38,7 +39,10 @@ import { QuotaExceededError, TASK_ROW_COLUMNS, type TaskRow, mapTaskRow } from '
  *
  * When: once the handoff is judged near the line (`judgeTaskHandoff`, the same event), never on
  * anything the container said. The judgment decides; the report's `unfinished` list only stops a
- * chain early, when it is the list the segment before handed off (N9).
+ * chain early, when it is the list the segment before handed off (N9). From the second segment on,
+ * one that made no gate call and wrote no observed Fact its chain had not made before ends the
+ * chain too (`no_progress`, wave W3-3b, `progress.ts`); a segment that goes on has what it did
+ * recorded on its successor's `task.continue` row.
  *
  * With what authority (N7): the new segment's Handle is narrowed from the previous run's own Handle
  * scope as its person may hold it now (`retryScopeNow`, as a crash retry's), never from the person's
@@ -52,9 +56,11 @@ import { QuotaExceededError, TASK_ROW_COLUMNS, type TaskRow, mapTaskRow } from '
  * the chain (`continuations`) and a Task quota (`quota`). A full concurrency quota is waited out on
  * the outbox's own retries for {@link CONTINUATION_CONCURRENCY_WAIT_MS} after the judgment, then ends
  * the chain (`concurrency`). A chain a client started — the first segment's Handle a child of an
- * MCP client's or a service's session — ends once the person revoked that session (`authority`,
- * `caller_revoked`): revoking it is how they take back what they gave that client (N7 「授权被收回链
- * 就停」). The entry agent's own sessions are not asked: the container holds them and they turn
+ * MCP client's or a service's session — ends once that session is revoked (`authority`,
+ * `caller_revoked`): by the person, which is how they take back what they gave that client (N7
+ * 「授权被收回链就停」), or by the platform, which revokes the person's client sessions on a role
+ * change (an upgrade too) and on a password change, so the client is asked again before the chain
+ * goes on. The entry agent's own sessions are not asked: the container holds them and they turn
  * over, and the design lets a chain go on without the entry agent. Each ending is audited once on
  * the Task not continued (`task.not_continued`); its result stands as delivered, with what is left
  * listed.
@@ -78,6 +84,9 @@ export type TaskNotContinuedReason =
   | 'continuations'
   /** The handoff lists the same items as the segment before it — no new list, no new segment. */
   | 'same_unfinished'
+  /** The segment made no gate call and wrote no observed Fact its chain had not made before
+   *  (`progress.ts`, W3-3b). */
+  | 'no_progress'
   /** The person is disabled, no longer starts Workers, or no longer has the definition enabled. */
   | 'authority'
   /** A Task quota other than concurrency refuses (the daily cost budget). */
@@ -147,14 +156,6 @@ async function readCandidate(
   return { task, judgment: handoff.judgment };
 }
 
-/** The same items, in any order: a list reordered is no new list. */
-function sameItems(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  const left = [...a].sort();
-  const right = [...b].sort();
-  return left.every((item, index) => item === right[index]);
-}
-
 type Admission =
   | { readonly kind: 'none' }
   | { readonly kind: 'refused'; readonly reason: TaskNotContinuedReason }
@@ -211,11 +212,17 @@ async function admit(
     });
   }
 
+  // W3-3b: a segment that continues another is judged on what it did beside the chain before it
+  // (`progress.ts`) — the report's list first, since it can only stop a chain early, then the
+  // kernel's own records. A first segment has nothing to compare: it is not judged.
+  let progress: SegmentProgress | null = null;
   if (task.continuedFrom !== null) {
-    const own = await readContinuationOf(client, workspaceId, task.id);
-    const before = await readContinuationOf(client, workspaceId, task.continuedFrom);
-    if (own && before && sameItems(own.unfinished, before.unfinished)) {
+    if (await handsOffSameUnfinished(client, workspaceId, task.id, task.continuedFrom)) {
       return refuse('same_unfinished', { continuedFrom: task.continuedFrom });
+    }
+    progress = await judgeSegmentProgress(client, workspaceId, task.id);
+    if (progress !== null && !madeProgress(progress)) {
+      return refuse('no_progress', { continuedFrom: task.continuedFrom, progress });
     }
   }
 
@@ -312,15 +319,18 @@ async function admit(
       judgmentReason: judgment.reason,
       continuation: continuationsBefore + 1,
       maxContinuations: quotas.maxContinuations,
+      // W3-3b: what the segment did beside the chain before it — absent for a first segment.
+      ...(progress !== null ? { progress } : {}),
     },
   });
   return { kind: 'admitted', next, scope, role };
 }
 
 /**
- * Whether the chain `taskId` ends was started by a client whose session the person has since
- * revoked: its first segment's own Handle is the child of a Handle of an MCP client's or a
- * service's session, and that session is `revoked`. A first segment with no parent Handle (a crash
+ * Whether the chain `taskId` ends was started by a client whose session has since been revoked —
+ * by the person, or by the platform on a role or password change: its first segment's own Handle
+ * is the child of a Handle of an MCP client's or a service's session, and that session is
+ * `revoked`. A first segment with no parent Handle (a crash
  * retry's, or one started without a bearer Handle) is not asked.
  */
 async function callerRevoked(
