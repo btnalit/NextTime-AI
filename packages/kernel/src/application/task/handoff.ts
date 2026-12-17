@@ -1,3 +1,10 @@
+import {
+  type ActionRequestFailureKind,
+  type ActionRequestReconciliation,
+  type ActionRequestStatus,
+  type ActionTarget,
+  CHAIN_ACTION_REQUESTS_SHOWN,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { enqueue } from '../../substrate/outbox/index.js';
 
@@ -304,24 +311,43 @@ export async function countContinuationsBefore(
 /** Legacy 967 stage 3 (W3-2): what a continued Task handed off — its id and its stored result's
  *  `summary`, `findings` and `unfinished` (scrubbed at write) — for the Task that continues it
  *  (`get_task`'s `continuationOf`). `null` when there is no such Task or its result does not read
- *  as a handoff. */
+ *  as a handoff. W3-3d: and the result's `output`, when it gave one. */
 export interface ContinuationOf {
   readonly taskId: string;
   readonly summary: string;
   readonly findings?: readonly string[];
   readonly unfinished: readonly string[];
+  readonly output?: Readonly<Record<string, unknown>>;
 }
 
-export async function readContinuationOf(
-  client: PoolClient,
-  workspaceId: string,
-  continuedFrom: string,
-): Promise<ContinuationOf | null> {
-  const result = await client.query<{ result: unknown }>(
-    'select result from tasks where workspace_id = $1 and id = $2',
-    [workspaceId, continuedFrom],
-  );
-  const stored = result.rows[0]?.result;
+/** {@link ContinuationOf} as `get_task` shows it (W3-3d): with the execute requests of the chain
+ *  that led to it ({@link readChainActionRequests}). */
+export interface ContinuationContext extends ContinuationOf {
+  readonly actionRequests: readonly ChainActionRequest[];
+  readonly moreActionRequests?: number;
+}
+
+/** Legacy 967 stage 3 (W3-3d, design §4.6 「执行类请求」): an execute request a segment of a
+ *  continuation chain raised — its Task's Worker or a Worker of a Task it delegated to (`taskId`
+ *  names the Task that raised it) — and where it stands. Its target as the request records it (the
+ *  instance it acts on); never its params, which the person decides on in the approval card and
+ *  the continuation does not need to tell one request from another. */
+export interface ChainActionRequest {
+  readonly id: string;
+  readonly taskId: string;
+  readonly gatekeeperId: string;
+  readonly operation: string;
+  readonly status: ActionRequestStatus;
+  readonly failureKind: ActionRequestFailureKind | null;
+  readonly target: { readonly objectType: string; readonly identity: (string | number)[] } | null;
+  readonly reconciliation?: {
+    readonly verdict: ActionRequestReconciliation;
+    readonly reexecute: boolean;
+  };
+}
+
+/** The handoff stored in a Task's result, or `null` when it does not read as one. */
+function handoffIn(stored: unknown, taskId: string): ContinuationOf | null {
   if (stored === null || typeof stored !== 'object' || Array.isArray(stored)) return null;
   const { summary, findings, unfinished } = stored as Record<string, unknown>;
   const strings = (value: unknown): string[] | undefined =>
@@ -332,10 +358,182 @@ export async function readContinuationOf(
   if (typeof summary !== 'string' || unfinishedItems === undefined) return null;
   const findingItems = strings(findings);
   return {
-    taskId: continuedFrom,
+    taskId,
     summary,
     ...(findingItems !== undefined ? { findings: findingItems } : {}),
     unfinished: unfinishedItems,
+  };
+}
+
+async function readStoredResult(
+  client: PoolClient,
+  workspaceId: string,
+  taskId: string,
+): Promise<unknown> {
+  const result = await client.query<{ result: unknown }>(
+    'select result from tasks where workspace_id = $1 and id = $2',
+    [workspaceId, taskId],
+  );
+  return result.rows[0]?.result;
+}
+
+export async function readContinuationOf(
+  client: PoolClient,
+  workspaceId: string,
+  continuedFrom: string,
+): Promise<ContinuationOf | null> {
+  const stored = await readStoredResult(client, workspaceId, continuedFrom);
+  const handoff = handoffIn(stored, continuedFrom);
+  if (handoff === null) return null;
+  // W3-3d: what the work so far gave, carried on — `report_task_result` accepts only a JSON object
+  // here (`WorkerResultOutputSchema`).
+  const output = (stored as Record<string, unknown>).output;
+  return output !== null && typeof output === 'object' && !Array.isArray(output)
+    ? { ...handoff, output: output as Record<string, unknown> }
+    : handoff;
+}
+
+/**
+ * Legacy 967 stage 3 (W3-3d): the WorkerRuns of a chain's segments, from a `chain (id)` of its
+ * Tasks — each Task's runs and, along `worker_runs.parent_worker_run_id`, those of the Tasks they
+ * delegated to, with the Task each run is of (`runs (id, task_id)`). A segment is its Task and the
+ * Tasks its Workers started, as W3-3b's progress (`progress.ts`) counts it; a chain's Tasks are
+ * top-level (`recordTaskHandoff` records a handoff only for a run with no parent), so no run is in
+ * two segments.
+ */
+const SEGMENT_RUNS_SQL = `runs (id, task_id) as (
+       select w.id, w.task_id
+         from chain c
+         join worker_runs w on w.workspace_id = $1 and w.task_id = c.id
+       union all
+       select w.id, w.task_id
+         from runs
+         join worker_runs w on w.workspace_id = $1 and w.parent_worker_run_id = runs.id
+     )`;
+
+/**
+ * Legacy 967 stage 3 (W3-3d): the execute requests the chain ending at `continuedFrom` raised —
+ * that Task and every one it continues, along `continued_from` (task/0021: one person's, acyclic,
+ * never changed) — from the WorkerRuns of each segment ({@link SEGMENT_RUNS_SQL}: its Task's, and
+ * those of the Tasks they delegated to, as W3-3b's progress counts a segment). The newest
+ * {@link CHAIN_ACTION_REQUESTS_SHOWN}, oldest first, and how many older ones are left out.
+ */
+export async function readChainActionRequests(
+  client: PoolClient,
+  workspaceId: string,
+  continuedFrom: string,
+): Promise<{ readonly requests: readonly ChainActionRequest[]; readonly more: number }> {
+  const result = await client.query<{
+    id: string;
+    task_id: string;
+    gatekeeper_id: string;
+    action_kind: string;
+    status: ActionRequestStatus;
+    failure_kind: ActionRequestFailureKind | null;
+    target: ActionTarget | null;
+    reconciliation: ActionRequestReconciliation | null;
+    reexecute_decision_id: string | null;
+    total: string;
+  }>(
+    `with recursive chain (id) as (
+       select id from tasks where workspace_id = $1 and id = $2
+       union all
+       select t.continued_from
+         from chain c
+         join tasks t on t.workspace_id = $1 and t.id = c.id
+        where t.continued_from is not null
+     ),
+     ${SEGMENT_RUNS_SQL}
+     select r.id, runs.task_id, r.gatekeeper_id, r.action_kind, r.status, r.failure_kind, r.target,
+            r.reconciliation, r.reexecute_decision_id, count(*) over () as total
+       from runs
+       join action_requests r on r.workspace_id = $1 and r.parent_worker_run_id = runs.id
+      order by r.requested_at desc, r.id desc
+      limit $3`,
+    [workspaceId, continuedFrom, CHAIN_ACTION_REQUESTS_SHOWN],
+  );
+  const requests = result.rows
+    .map(
+      (row): ChainActionRequest => ({
+        id: row.id,
+        taskId: row.task_id,
+        gatekeeperId: row.gatekeeper_id,
+        operation: row.action_kind,
+        status: row.status,
+        failureKind: row.failure_kind,
+        target: row.target
+          ? { objectType: row.target.type, identity: [...row.target.identity] }
+          : null,
+        ...(row.reconciliation !== null
+          ? {
+              reconciliation: {
+                verdict: row.reconciliation,
+                reexecute: row.reexecute_decision_id !== null,
+              },
+            }
+          : {}),
+      }),
+    )
+    .reverse();
+  const total = Number(result.rows[0]?.total ?? 0);
+  return { requests, more: total - requests.length };
+}
+
+/**
+ * Legacy 967 stage 3 (W3-3d): the WorkerRuns of the segments before the one WorkerRun
+ * `workerRunId` is part of — that run's segment is the Task at the top of its delegation tree
+ * (along `parent_worker_run_id`) and the Tasks it started; the segments before it are every Task
+ * that Task continues, along `continued_from` (task/0021), each with the Tasks it started
+ * ({@link SEGMENT_RUNS_SQL}). A request of that run is given back what they asked
+ * (`governance/approval`'s `requestAction`, `continuation`); the same runs
+ * {@link readChainActionRequests} lists. Empty when that segment continues nothing.
+ */
+export async function readEarlierSegmentWorkerRuns(
+  client: PoolClient,
+  workspaceId: string,
+  workerRunId: string,
+): Promise<string[]> {
+  const result = await client.query<{ id: string }>(
+    `with recursive up (id, task_id, parent) as (
+       select w.id, w.task_id, w.parent_worker_run_id from worker_runs w
+        where w.workspace_id = $1 and w.id = $2
+       union all
+       select w.id, w.task_id, w.parent_worker_run_id
+         from up
+         join worker_runs w on w.workspace_id = $1 and w.id = up.parent
+     ),
+     chain (id) as (
+       select t.continued_from
+         from up
+         join tasks t on t.workspace_id = $1 and t.id = up.task_id
+        where up.parent is null and t.continued_from is not null
+       union all
+       select t.continued_from
+         from chain c
+         join tasks t on t.workspace_id = $1 and t.id = c.id
+        where t.continued_from is not null
+     ),
+     ${SEGMENT_RUNS_SQL}
+     select id from runs`,
+    [workspaceId, workerRunId],
+  );
+  return result.rows.map((row) => row.id);
+}
+
+/** What `get_task` shows a continuation of the Task it continues (W3-2), with the chain's execute
+ *  requests (W3-3d). `null` as {@link readContinuationOf}. */
+export async function readContinuationContext(
+  client: PoolClient,
+  workspaceId: string,
+  continuedFrom: string,
+): Promise<ContinuationContext | null> {
+  const handoff = await readContinuationOf(client, workspaceId, continuedFrom);
+  if (handoff === null) return null;
+  const { requests, more } = await readChainActionRequests(client, workspaceId, continuedFrom);
+  return {
+    ...handoff,
+    actionRequests: requests,
+    ...(more > 0 ? { moreActionRequests: more } : {}),
   };
 }
 

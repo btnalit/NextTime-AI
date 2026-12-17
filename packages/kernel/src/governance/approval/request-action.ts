@@ -12,7 +12,12 @@ import {
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { lockSelfConnectionState, normalizeGateEndpoint } from '../gatekeepers/index.js';
-import { evaluate, readEffectivePolicy, toPolicyEvaluationInput } from '../policy/index.js';
+import {
+  evaluate,
+  hasGatekeeperScope,
+  readEffectivePolicy,
+  toPolicyEvaluationInput,
+} from '../policy/index.js';
 import { countSuspectedSecrets } from '../redaction/index.js';
 import { findActionRequestByIdempotencyKey } from './reads.js';
 import { recordTransition } from './transition-log.js';
@@ -82,6 +87,24 @@ import {
  * one Operation with different params are independent. The `auto:` prefix keeps the in-flight
  * unique index as the guard against two concurrent requests of one identity; a re-executed identity
  * therefore can have more than one row, the newest deciding.
+ *
+ * The same rule for work that continues earlier work outside a goal (legacy 967 stage 3, W3-3d,
+ * design §4.6 「执行类请求」, `continuation`): a top-level delegation that stopped near its token budget
+ * with work left is continued by a new Task (`tasks.continued_from`), and what the segments before
+ * it asked stands in for the step's earlier attempts — a segment being its Task and the Tasks its
+ * Workers started, as in a goal a step's attempts and the Tasks they start share its identity
+ * (`application/task`'s `readEarlierSegmentWorkerRuns`). The newest of those requests with the
+ * same Gatekeeper, Operation and params (jsonb equality: the same canonical JSON) is given back
+ * under the same conditions — in flight, executed (or verified), or outcome-unknown nobody decided
+ * to run again — whatever key the caller derived or supplied; and one of them of the same Operation
+ * whose outcome is unknown and not reconciled refuses the call (`ActionInDoubtError`, `scope.kind
+ * 'chain'`). It reaches across segments only: within one the request is keyed as before (D-12), so
+ * a Worker that asks again after its own request ran makes a new request, as it always did, and its
+ * own key is looked up first — a retry of its own request in flight gets that request back even
+ * when an earlier segment's request has since turned out unknown. And only while the caller's scope
+ * still covers the gate: a person who can no longer act on it gets the refusal any new request gets
+ * (the policy's `deny`), not what the chain asked before (N7: a continuation holds no more than its
+ * person does now).
  */
 
 export interface RequestActionInput {
@@ -105,6 +128,14 @@ export interface RequestActionInput {
    *  the request's identity is the step's ({@link stepIdempotencyKey}) and `idempotencyKey` is not
    *  used (this module's doc comment). */
   readonly stepRunId?: string;
+  /** Legacy 967 stage 3 (W3-3d): outside a goal, when the requesting Worker's segment continues
+   *  earlier work — its Task's id (the refusal is audited against it), and the WorkerRuns of the
+   *  segments before (never empty). Ignored with `stepRunId`, whose identity already spans the
+   *  step's attempts. See this module's doc comment. */
+  readonly continuation?: {
+    readonly taskId: string;
+    readonly earlierWorkerRunIds: readonly string[];
+  };
   /** Legacy K: the digest of the Operation definition this request is made against
    *  (`ActionRequestRow.operationDigest`); omitted when there is none to name. */
   readonly operationDigest?: string;
@@ -228,15 +259,47 @@ async function findStepReplay(
     [workspaceId, stepRunId, key],
   );
   const newest = result.rows[0] ? mapActionRequestRow(result.rows[0]) : null;
-  if (!newest) return null;
-  const replayed =
+  return newest && replaysIdentity(newest) ? newest : null;
+}
+
+/** S11 GO3c: whether the newest request of a business-action identity is given back to a request
+ *  of the same identity — in flight, executed (or verified), or `failed` with an unknown outcome
+ *  nobody decided to run again. Otherwise a new request is made. W3-3d: the same for a chain. */
+function replaysIdentity(newest: ActionRequestRow): boolean {
+  return (
     IN_FLIGHT_ACTION_REQUEST_STATUSES.includes(newest.status) ||
     newest.status === 'executed' ||
     newest.status === 'verified' ||
     (newest.status === 'failed' &&
       newest.failureKind === 'outcome_unknown' &&
-      newest.reexecuteDecisionId === null);
-  return replayed ? newest : null;
+      newest.reexecuteDecisionId === null)
+  );
+}
+
+/** Legacy 967 W3-3d: the request a continuation's request is given back — the newest its chain's
+ *  earlier Tasks made with the same Gatekeeper, Operation and params, when {@link replaysIdentity}. */
+async function findContinuationReplay(
+  client: PoolClient,
+  workspaceId: string,
+  earlierWorkerRunIds: readonly string[],
+  input: RequestActionInput,
+): Promise<ActionRequestRow | null> {
+  const result = await client.query<ActionRequestDbRow>(
+    `select ${ACTION_REQUEST_ROW_COLUMNS} from action_requests
+     where workspace_id = $1 and parent_worker_run_id = any($2::uuid[])
+       and gatekeeper_id = $3 and action_kind = $4 and params = $5::jsonb
+     order by requested_at desc, id desc
+     limit 1`,
+    [
+      workspaceId,
+      earlierWorkerRunIds,
+      input.gatekeeperId,
+      input.actionKind,
+      JSON.stringify(input.params ?? {}),
+    ],
+  );
+  const newest = result.rows[0] ? mapActionRequestRow(result.rows[0]) : null;
+  return newest && replaysIdentity(newest) ? newest : null;
 }
 
 /** S11 GO3c (I-G4): refuses a request of an Operation the step already has an unreconciled
@@ -256,7 +319,30 @@ async function assertNoActionInDoubt(
     [workspaceId, stepRunId, input.gatekeeperId, input.actionKind],
   );
   const inDoubt = result.rows[0];
-  if (inDoubt) throw new ActionInDoubtError(stepRunId, inDoubt.id);
+  if (inDoubt) throw new ActionInDoubtError({ kind: 'step', stepRunId }, inDoubt.id);
+}
+
+/** Legacy 967 W3-3d: {@link assertNoActionInDoubt} for a continuation — over the requests its
+ *  chain's earlier Tasks made. */
+async function assertNoContinuationActionInDoubt(
+  client: PoolClient,
+  workspaceId: string,
+  continuation: NonNullable<RequestActionInput['continuation']>,
+  input: RequestActionInput,
+): Promise<void> {
+  const result = await client.query<{ id: string }>(
+    `select id from action_requests
+     where workspace_id = $1 and parent_worker_run_id = any($2::uuid[])
+       and gatekeeper_id = $3 and action_kind = $4
+       and status = 'failed' and failure_kind = 'outcome_unknown' and reconciliation is null
+     order by requested_at, id
+     limit 1`,
+    [workspaceId, continuation.earlierWorkerRunIds, input.gatekeeperId, input.actionKind],
+  );
+  const inDoubt = result.rows[0];
+  if (inDoubt) {
+    throw new ActionInDoubtError({ kind: 'chain', taskId: continuation.taskId }, inDoubt.id);
+  }
 }
 
 /**
@@ -361,11 +447,32 @@ export async function requestAction(
     const replay = await findStepReplay(client, workspaceId, input.stepRunId, input.idempotencyKey);
     if (replay) return replay;
     await assertNoActionInDoubt(client, workspaceId, input.stepRunId, input);
-  } else if (input.idempotencyKey) {
-    const existing = await findReplayableActionRequest(client, workspaceId, input.idempotencyKey, {
-      afterConflict: false,
-    });
-    if (existing) return existing;
+  } else {
+    // D-12 first: the caller's own key (scoped to its session) never reaches another segment.
+    if (input.idempotencyKey) {
+      const existing = await findReplayableActionRequest(
+        client,
+        workspaceId,
+        input.idempotencyKey,
+        { afterConflict: false },
+      );
+      if (existing) return existing;
+    }
+    const continuation = input.continuation;
+    if (
+      continuation &&
+      continuation.earlierWorkerRunIds.length > 0 &&
+      hasGatekeeperScope(input.requesterScope, input.gatekeeperId)
+    ) {
+      const replay = await findContinuationReplay(
+        client,
+        workspaceId,
+        continuation.earlierWorkerRunIds,
+        input,
+      );
+      if (replay) return replay;
+      await assertNoContinuationActionInDoubt(client, workspaceId, continuation, input);
+    }
   }
 
   // R-20 / D-15: the rule for this gate's action kind, else the workspace-wide one.

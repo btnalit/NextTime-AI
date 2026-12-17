@@ -38833,11 +38833,136 @@
         "continuationOf": {
           "additionalProperties": false,
           "properties": {
+            "actionRequests": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "failureKind": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "not_delivered",
+                          "refused",
+                          "outcome_unknown"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "gatekeeperId": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string"
+                  },
+                  "reconciliation": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "reexecute": {
+                        "type": "boolean"
+                      },
+                      "verdict": {
+                        "enum": [
+                          "effect_seen",
+                          "effect_absent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "verdict",
+                      "reexecute"
+                    ],
+                    "type": "object"
+                  },
+                  "status": {
+                    "enum": [
+                      "proposed",
+                      "policy_evaluated",
+                      "auto_approved",
+                      "pending_approval",
+                      "approved",
+                      "rejected",
+                      "expired",
+                      "denied",
+                      "executing",
+                      "executed",
+                      "failed",
+                      "verified",
+                      "compensated",
+                      "withdrawn"
+                    ],
+                    "type": "string"
+                  },
+                  "target": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "identity": {
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "integer"
+                                }
+                              ]
+                            },
+                            "type": "array"
+                          },
+                          "objectType": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "objectType",
+                          "identity"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "taskId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "taskId",
+                  "gatekeeperId",
+                  "operation",
+                  "status",
+                  "failureKind",
+                  "target"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "findings": {
               "items": {
                 "type": "string"
               },
               "type": "array"
+            },
+            "moreActionRequests": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "output": {
+              "additionalProperties": {},
+              "type": "object"
             },
             "summary": {
               "type": "string"
@@ -38855,7 +38980,8 @@
           "required": [
             "taskId",
             "summary",
-            "unfinished"
+            "unfinished",
+            "actionRequests"
           ],
           "type": "object"
         },
@@ -56088,11 +56214,136 @@
               "continuationOf": {
                 "additionalProperties": false,
                 "properties": {
+                  "actionRequests": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "failureKind": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "not_delivered",
+                                "refused",
+                                "outcome_unknown"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "gatekeeperId": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "operation": {
+                          "type": "string"
+                        },
+                        "reconciliation": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reexecute": {
+                              "type": "boolean"
+                            },
+                            "verdict": {
+                              "enum": [
+                                "effect_seen",
+                                "effect_absent"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "verdict",
+                            "reexecute"
+                          ],
+                          "type": "object"
+                        },
+                        "status": {
+                          "enum": [
+                            "proposed",
+                            "policy_evaluated",
+                            "auto_approved",
+                            "pending_approval",
+                            "approved",
+                            "rejected",
+                            "expired",
+                            "denied",
+                            "executing",
+                            "executed",
+                            "failed",
+                            "verified",
+                            "compensated",
+                            "withdrawn"
+                          ],
+                          "type": "string"
+                        },
+                        "target": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "identity": {
+                                  "items": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer"
+                                      }
+                                    ]
+                                  },
+                                  "type": "array"
+                                },
+                                "objectType": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "objectType",
+                                "identity"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "taskId",
+                        "gatekeeperId",
+                        "operation",
+                        "status",
+                        "failureKind",
+                        "target"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
                   "findings": {
                     "items": {
                       "type": "string"
                     },
                     "type": "array"
+                  },
+                  "moreActionRequests": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  },
+                  "output": {
+                    "additionalProperties": {},
+                    "type": "object"
                   },
                   "summary": {
                     "type": "string"
@@ -56110,7 +56361,8 @@
                 "required": [
                   "taskId",
                   "summary",
-                  "unfinished"
+                  "unfinished",
+                  "actionRequests"
                 ],
                 "type": "object"
               },

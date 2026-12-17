@@ -339,7 +339,10 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         const refused = request(stepRunId, { n: 2 });
         await expect(refused).rejects.toBeInstanceOf(ActionInDoubtError);
-        await expect(refused).rejects.toMatchObject({ stepRunId, inDoubtActionRequestId: lost.id });
+        await expect(refused).rejects.toMatchObject({
+          scope: { kind: 'step', stepRunId },
+          inDoubtActionRequestId: lost.id,
+        });
         // Another Operation is not held back.
         await expect(
           request(stepRunId, { n: 2 }, { actionKind: 'test.go3c.other' }),

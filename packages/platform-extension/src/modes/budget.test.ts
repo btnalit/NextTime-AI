@@ -310,6 +310,8 @@ describe('BudgetTracker', () => {
     expect(BUDGET_HINT_TEXT).toContain('report_result');
     // Legacy 967 stage 3 (W3-1): what is still to do goes in the handoff field, not findings.
     expect(BUDGET_HINT_TEXT).toContain('unfinished');
+    // W3-3d (W3-2 review, pi seat): whoever continues the work reads only the report.
+    expect(BUDGET_HINT_TEXT).toContain('findings');
     expect(BUDGET_HINT_TEXT).not.toMatch(/\d/);
   });
 

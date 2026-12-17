@@ -163,8 +163,9 @@ export type PolicyEvaluationReason =
   | 'principal_auto_approve_low_disabled';
 
 /** The exact coverage rule this module implements (see `GATEKEEPER_RESOURCE_SCOPE_KEY`'s doc
- *  comment for the resource-key convention it reads). */
-function hasGatekeeperScope(scope: CapabilityScope, gatekeeperId: string): boolean {
+ *  comment for the resource-key convention it reads). Legacy 967 W3-3d: `request-action.ts` asks
+ *  it too, before it gives a continuation back what its chain asked. */
+export function hasGatekeeperScope(scope: CapabilityScope, gatekeeperId: string): boolean {
   return (scope.resources[GATEKEEPER_RESOURCE_SCOPE_KEY] ?? []).includes(gatekeeperId);
 }
 
