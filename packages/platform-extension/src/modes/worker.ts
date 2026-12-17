@@ -212,11 +212,7 @@ function renderChainRequest(request: Record<string, unknown>): string {
   const on =
     target && typeof target.objectType === 'string' ? ` on ${target.objectType} ${identity}` : '';
   const failure =
-    request.failureKind === 'outcome_unknown'
-      ? ', outcome unknown'
-      : typeof request.failureKind === 'string'
-        ? `, ${request.failureKind.replaceAll('_', ' ')}`
-        : '';
+    typeof request.failureKind === 'string' ? `, ${request.failureKind.replaceAll('_', ' ')}` : '';
   const reconciliation = recordOf(request.reconciliation);
   const checked =
     reconciliation && typeof reconciliation.verdict === 'string'
