@@ -155,11 +155,11 @@ export function notificationLine(notification: NotificationWire, t: Translate): 
       const reason = pick(TASK_NO_PROGRESS[notification.data.reason], t);
       return notification.data.requester
         ? t(
-            `你委派的任务没有进展，平台没有再续作：${reason}`,
+            `你委派的任务接着做了几次都没有进展，平台不再自动接着做：${reason}`,
             `Your delegated task made no progress, so the platform did not carry it on: ${reason}`,
           )
         : t(
-            `一个委派任务没有进展，平台没有再续作：${reason}`,
+            `一个委派任务接着做了几次都没有进展，平台不再自动接着做：${reason}`,
             `A delegated task made no progress, so the platform did not carry it on: ${reason}`,
           );
     }
