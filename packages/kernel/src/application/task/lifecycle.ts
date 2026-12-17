@@ -17,6 +17,7 @@ import { revokeSessions } from '../../governance/capability/index.js';
 import { readExecuteAccess } from '../gates/execute-access.js';
 import { RetryAuthorityLostError, principalDisabled, retryScopeNow } from './acting-authority.js';
 import { returnChildBudgetToCaller } from './child-budget.js';
+import { type DelegationOriginTakenBack, delegationOriginTakenBack } from './delegation-origin.js';
 import { resolvePinnedRunSettings } from './pinned-run.js';
 import type { TaskRuntimeDeps } from './runtime.js';
 import { failedStartReason, spawnWorkerRun } from './spawn.js';
@@ -274,13 +275,15 @@ function pathToRunningForComplete(status: TaskStatus): readonly TaskEvent[] {
 
 /** Transitions a Task to `failed` with `failure_reason = reason`, unless it is already in a
  *  terminal status (`completed`/`failed`/`cancelled`) — idempotent for the same reasons
- *  `terminateWorkerRunRow` is. */
+ *  `terminateWorkerRunRow` is. `retryWithheld` (legacy 1118): why the crash retry the Task would
+ *  have had was not made, on its `task.fail` audit row. */
 export async function failTaskRow(
   client: PoolClient,
   workspaceId: string,
   actorPrincipalId: string,
   taskId: string,
   reason: TaskFailureReason,
+  retryWithheld?: DelegationOriginTakenBack,
 ): Promise<void> {
   const row = await readTaskRow(client, workspaceId, taskId);
   if (!row || row.status === 'completed' || row.status === 'failed' || row.status === 'cancelled') {
@@ -313,7 +316,10 @@ export async function failTaskRow(
     action: 'task.fail',
     taskId,
     resultingStatus: 'failed',
-    extraAuditPayload: { failureReason: reason },
+    extraAuditPayload: {
+      failureReason: reason,
+      ...(retryWithheld !== undefined ? { retryWithheld } : {}),
+    },
   });
   // Legacy 971 / 365: what its caller lent it and it did not spend goes back.
   await returnChildBudgetToCaller(client, workspaceId, { childTaskId: taskId, actorPrincipalId });
@@ -693,6 +699,16 @@ export async function reactToSupervisorStatus(
           // is gone, and neither it nor a run it started asks for anything more.
           if (await runAskedForAnAction(client, workspaceId, workerRunId)) {
             await failTaskRow(client, workspaceId, onBehalfOf, task.id, 'worker_failed');
+            return false;
+          }
+          // Legacy 1118: the retry is issued on the person's role with no request of theirs in
+          // hand, so it is not made once they took back the grant the work was started under — an
+          // MCP client's or a service's session revoked, or the API key their call came with no
+          // longer theirs (delegation-origin.ts; a Task a Worker started answers to its tree's
+          // head). The Task fails as when the retry cannot start, its audit saying why.
+          const takenBack = await delegationOriginTakenBack(client, workspaceId, task.id);
+          if (takenBack !== null) {
+            await failTaskRow(client, workspaceId, onBehalfOf, task.id, 'worker_failed', takenBack);
             return false;
           }
           const bumped = await client.query(

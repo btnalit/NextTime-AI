@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CapabilityScope, HandleClaims, Operation, Role } from '@nexttime/shared';
@@ -52,6 +53,7 @@ import { createAdminWithTransaction, createGatekeeperActionExecutor } from './ac
 import { dispatchCapability } from './dispatch.js';
 import { setRequestActionDeps } from './request-action-handler.js';
 import type { ResolvedCaller } from './resolve-caller.js';
+import { fixtureApiKeyHash } from './traversal-fixture.js';
 
 /**
  * Legacy 967 stage 3, W3-3a (`docs/tool-result-and-budget-design-2026-11-27.md` §4.6 「目标之外的
@@ -480,6 +482,50 @@ describe.runIf(DATABASE_URL !== undefined)(
       return result.rows[0]?.id ?? null;
     }
 
+    /**
+     * task/0022's backfill, run again on a rolled-back transaction over `taskIds` stripped of the
+     * origin this release recorded: what the upgrade reads back for Tasks started before it.
+     */
+    async function backfilledOrigins(taskIds: readonly string[]): Promise<(string | null)[]> {
+      const backfill = /(with recursive origin[\s\S]*?and t\.origin_session_id is null;)/.exec(
+        readFileSync(path.join(MIGRATIONS_DIR, 'task', '0022_task_delegation_origin.sql'), 'utf8'),
+      )?.[1];
+      if (backfill === undefined) throw new Error('task/0022 has no backfill');
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('alter table tasks disable trigger tasks_delegation_origin_guard');
+        await client.query(
+          `update tasks set origin_session_id = null, origin_api_key_id = null
+            where workspace_id = $1 and id = any($2::uuid[])`,
+          [workspaceId, taskIds],
+        );
+        await client.query(backfill);
+        const result = await client.query<{ id: string; origin_session_id: string | null }>(
+          'select id, origin_session_id from tasks where workspace_id = $1 and id = any($2::uuid[])',
+          [workspaceId, taskIds],
+        );
+        return taskIds.map(
+          (id) => result.rows.find((row) => row.id === id)?.origin_session_id ?? null,
+        );
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+    }
+
+    /** The grant a Task was started under, when it can be taken back (task/0022). */
+    async function originOf(taskId: string) {
+      const result = await asAdmin((client) =>
+        client.query<{ session: string | null; key: string | null }>(
+          `select origin_session_id as session, origin_api_key_id as key
+             from tasks where workspace_id = $1 and id = $2`,
+          [workspaceId, taskId],
+        ),
+      );
+      return result.rows[0];
+    }
+
     async function runOf(taskId: string): Promise<string> {
       const result = await asAdmin((client) =>
         client.query<{ id: string }>(
@@ -818,6 +864,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       await handOff(service, ['Part two', 'Part three']);
       await deliver(service.taskId);
       const second = await segmentOf((await successorOf(service.taskId)) as string);
+      // Legacy 1118: the next segment carries the grant its chain was started under.
+      expect(await originOf(second.taskId)).toEqual({ session: service.sessionId, key: null });
       // A gate call its chain had not made: progress (W3-3b).
       nextObservedHosts = [];
       expect(
@@ -848,6 +896,105 @@ describe.runIf(DATABASE_URL !== undefined)(
       await revokeSession(viaEntry.sessionId);
       await deliver(viaEntry.taskId);
       expect(await successorOf(viaEntry.taskId)).not.toBeNull();
+    });
+
+    it('a chain a person’s own call started with their API key goes on under that key, and ends once the key is no longer theirs (legacy 1118)', async () => {
+      const person = await newMember('owner');
+      const key = fixtureApiKeyHash(person);
+      const setKey = (hash: string | null) =>
+        asAdmin((client) =>
+          client.query(
+            'update principals set api_key_hash = $3 where workspace_id = $1 and id = $2',
+            [workspaceId, person, hash],
+          ),
+        );
+      await setKey(key);
+      const viaKey = async (apiKeyHash = key) => {
+        const invoked = await invokeWorker(
+          workspaceId,
+          {
+            principalId: person,
+            channel: 'human',
+            credential: { kind: 'api_key', principalId: person, apiKeyHash },
+          },
+          {
+            definitionId: workerDefinitionId,
+            version: 1,
+            input: { question: 'Survey the hosts' },
+            wait: false,
+          },
+          runtime,
+        );
+        return { taskId: invoked.taskId, claims: await claimsOf(invoked.workerRunId) };
+      };
+
+      // While the key is theirs, the chain goes on, the next segment under the same key — by
+      // the key's id (core 0070), never its hash.
+      const keyId = (
+        await asAdmin((client) =>
+          client.query<{ api_key_id: string }>(
+            'select api_key_id from principals where workspace_id = $1 and id = $2',
+            [workspaceId, person],
+          ),
+        )
+      ).rows[0]?.api_key_id;
+      expect(keyId).toBeDefined();
+      const kept = await viaKey();
+      expect(await originOf(kept.taskId)).toEqual({ session: null, key: keyId });
+      await handOff(kept, ['More']);
+      await deliver(kept.taskId);
+      const next = await successorOf(kept.taskId);
+      expect(next).not.toBeNull();
+      expect(await originOf(next as string)).toEqual({ session: null, key: keyId });
+
+      // A continuation under another grant, or none, is refused by the database.
+      await expect(
+        asAdmin((client) =>
+          client.query(
+            `insert into tasks (workspace_id, status, on_behalf_of, worker_definition_id,
+               worker_definition_version, continued_from)
+             values ($1, 'queued', $2, $3, 1, $4)`,
+            [workspaceId, person, workerDefinitionId, kept.taskId],
+          ),
+        ),
+      ).rejects.toThrow(/a continuation carries the grant the Task it continues was started under/);
+
+      const elsewhere = await viaKey();
+      await handOff(elsewhere, ['More']);
+
+      // Replaced (`rotate_api_key`): the chain started under the old key ends.
+      const rotated = fixtureApiKeyHash(`${person}-rotated`);
+      await setKey(rotated);
+      await deliver(elsewhere.taskId);
+      // Cleared (a password change, a reset, a disable): one started under the new key ends too.
+      const underRotated = await viaKey(rotated);
+      await handOff(underRotated, ['More']);
+      await setKey(null);
+      await deliver(underRotated.taskId);
+      for (const taskId of [elsewhere.taskId, underRotated.taskId]) {
+        expect(await successorOf(taskId)).toBeNull();
+        expect(await auditOf(taskId, 'task.not_continued')).toEqual([
+          expect.objectContaining({
+            payload: expect.objectContaining({ reason: 'authority', detail: 'api_key_revoked' }),
+          }),
+        ]);
+      }
+    });
+
+    it('the upgrade reads back the client session a chain was started from before task/0022, along the chain; not an entry agent’s (legacy 1118)', async () => {
+      const person = await newMember();
+      const viaClient = await delegate(person, 'member', undefined, 'mcp_session');
+      await handOff(viaClient, ['More']);
+      await deliver(viaClient.taskId);
+      const next = await successorOf(viaClient.taskId);
+      if (next === null) throw new Error('not continued');
+      const viaEntry = await delegate(person, 'member');
+
+      expect(await backfilledOrigins([viaClient.taskId, next, viaEntry.taskId])).toEqual([
+        viaClient.sessionId,
+        viaClient.sessionId,
+        null,
+      ]);
     });
 
     it('an admin agent’s trial run is not continued, and nothing is recorded beyond its judgment', async () => {
