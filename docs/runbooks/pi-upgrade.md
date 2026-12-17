@@ -432,7 +432,7 @@ ReDoS）。#1802 只抬了根目录 `pnpm-workspace.yaml` 那份；这个锁文�
 `overrides` 都是 `^7.8.6`，`scripts/pr-gate.mjs release` 也对 `deploy/worker-runtime/pi` 的锁文件跑 `npm audit`。bundle 里内联的那份
 仍是 7.8.5：要能控制传给它的范围字符串才能触发，最坏是单个 Worker 容器内的 CPU。每次升级 pi：看新版 `package.json` 的
 `semver` 是否已经不低于 7.8.6，是的话删掉这两处 override；在 bundle 里 `grep -l 'SEMVER_SPEC_VERSION' dist/bundle/chunks/*`
-确认它是否仍内联 semver。
+确认它是否仍内联 semver。遗留 558 一并记着它。
 
 这也是为什么没有用派发文字建议的"Dockerfile ARG"方案：ARG 的默认值仍然是硬编码字面量（除非
 再改 `docker-compose.yml` 的 build args，把版本号从 shell 传进去），并没有真正减少一份拷贝，
