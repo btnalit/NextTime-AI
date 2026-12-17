@@ -97,6 +97,103 @@ function createFailedNote(
   };
 }
 
+/** A whole number of 0 or more at `record[key]`, else `undefined` (`countAt` takes 1 or more). */
+function wholeAt(record: Readonly<Record<string, unknown>>, key: string): number | undefined {
+  const value = record[key];
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** Why the person can no longer have a Task carried on, by an `authority` row's `detail`
+ *  (kernel application/task/continuation.ts); a detail this console does not know says it in
+ *  general. */
+const NOT_CONTINUED_AUTHORITY: Readonly<
+  Record<string, { readonly zh: string; readonly en: string }>
+> = {
+  disabled: { zh: '这个人已被停用', en: 'its person is disabled' },
+  role: {
+    zh: '这个人的角色已没有起 Worker 的权限',
+    en: 'its person’s role no longer starts Workers',
+  },
+  definition_not_enabled: {
+    zh: '这个 Worker 已不在这个人启用的列表里',
+    en: 'its person no longer has this Worker enabled',
+  },
+  caller_revoked: {
+    zh: '起这件事的客户端（MCP 客户端或服务）的会话已被撤销，可能是本人撤销的，也可能是改角色、改密码时平台撤销的',
+    en: 'the session of the client (an MCP client or a service) that started this work was revoked, by its person or by the platform on a role or password change',
+  },
+  no_previous_scope: {
+    zh: '读不到这个任务运行时的权限范围，定不了新任务能拿多少权限',
+    en: 'the scope this task ran with could not be read, so no scope for a new one could be set',
+  },
+};
+
+/** Legacy 967 stage 3 (UX on #1793): why a `task.not_continued` row's Task was not carried on, in a
+ *  line, by its `reason` — and, for `continuations`, the count and the limit; for `authority`, its
+ *  `detail`. A reason this console does not know says nothing. */
+function notContinuedNote(
+  record: Readonly<Record<string, unknown>>,
+  action: string | undefined,
+): { readonly zh: string; readonly en: string } | undefined {
+  if (action !== 'task.not_continued') return undefined;
+  const why = ((): { readonly zh: string; readonly en: string } | undefined => {
+    switch (record.reason) {
+      case 'continuations': {
+        const before = wholeAt(record, 'continuationsBefore');
+        const max = wholeAt(record, 'maxContinuations');
+        if (max === 0) {
+          return {
+            zh: '这个工作区关掉了续作（「模型与配额」里的续作次数上限是 0）',
+            en: 'this workspace turned continuations off (Max continuations is 0 under Models & Quotas)',
+          };
+        }
+        const counted =
+          before !== undefined && max !== undefined
+            ? { zh: `已续作 ${before} 次，上限 ${max}；`, en: `${before} so far, limit ${max}; ` }
+            : { zh: '', en: '' };
+        return {
+          zh: `续作次数到了上限（${counted.zh}上限在「模型与配额」里调）`,
+          en: `its continuations ran out (${counted.en}the limit is under Models & Quotas)`,
+        };
+      }
+      case 'same_unfinished':
+        return {
+          zh: '交回的未完成清单和上一个任务的一样，再续也没有进展',
+          en: 'it handed back the same unfinished list as the task before it, so carrying on would make no progress',
+        };
+      case 'no_progress':
+        return {
+          zh: '和它接着做的那几个任务相比，没有新的门调用，也没有新观察到的事实',
+          en: 'it made no gate call and observed no fact the tasks it carried on from had not',
+        };
+      case 'authority': {
+        const detail = typeof record.detail === 'string' ? record.detail : undefined;
+        return detail !== undefined && Object.hasOwn(NOT_CONTINUED_AUTHORITY, detail)
+          ? NOT_CONTINUED_AUTHORITY[detail]
+          : {
+              zh: '这个人已没有起这个 Worker 的权限',
+              en: 'its person may no longer start this Worker',
+            };
+      }
+      case 'quota':
+        return {
+          zh: '工作区的配额（如日成本上限）已满',
+          en: 'a workspace quota (such as the daily cost budget) was full',
+        };
+      case 'concurrency':
+        return {
+          zh: '这个人的并发任务数一直满着',
+          en: 'its person’s concurrent tasks stayed at the limit',
+        };
+      default:
+        return undefined;
+    }
+  })();
+  return why === undefined
+    ? undefined
+    : { zh: `没有续作：${why.zh}。`, en: `Not carried on: ${why.en}.` };
+}
+
 /** Legacy 719 (`merge_user`, `platform.membership_restored`): the merge deletes the source user
  *  row, so the two logins are what still say whose memberships these were; the workspace's name,
  *  when the row is about one; the removed memberships that no longer belong to any account —
@@ -338,7 +435,8 @@ function ReaddedNote({ entry }: { readonly entry: DetachedMembership }) {
  * opens again and the rejected proposals. Legacy 719 / 725: and, on a `merge_user` row, the two
  * accounts and the removed memberships it let go of; on a row that gave a person a membership where
  * a removed one of theirs was (`action`), that the removed one stays behind with its drafts and
- * goals. Legacy 735: and, on a `workspace.create_failed` row, why no workspace was made.
+ * goals. Legacy 735: and, on a `workspace.create_failed` row, why no workspace was made. Legacy 967
+ * stage 3: and, on a `task.not_continued` row, why its Task was not carried on.
  * Renders nothing when the payload has none of them.
  */
 export function AuditPayloadNotes({
@@ -366,6 +464,7 @@ export function AuditPayloadNotes({
   const merge = mergeNote(record);
   const readded = action !== undefined && READDED_ACTIONS.has(action) ? detachedAt(record) : [];
   const createFailed = createFailedNote(record, action);
+  const notContinued = notContinuedNote(record, action);
   // Looked for in what the page shows below.
   const { params, ...rest } = auditPayloadShown(record) as Record<string, unknown>;
   const masked = showsRedaction(rest) || (redacted === undefined && showsRedaction(params));
@@ -379,6 +478,7 @@ export function AuditPayloadNotes({
     merge === undefined &&
     readded.length === 0 &&
     createFailed === undefined &&
+    notContinued === undefined &&
     !masked
   ) {
     return null;
@@ -439,6 +539,9 @@ export function AuditPayloadNotes({
       ) : null}
       {createFailed !== undefined ? (
         <li data-testid="audit-create-failed">{t(createFailed.zh, createFailed.en)}</li>
+      ) : null}
+      {notContinued !== undefined ? (
+        <li data-testid="audit-not-continued">{t(notContinued.zh, notContinued.en)}</li>
       ) : null}
       {readded.length > 0 ? (
         <li data-testid="audit-readded">

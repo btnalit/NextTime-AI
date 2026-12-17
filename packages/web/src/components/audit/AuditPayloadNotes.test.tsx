@@ -391,6 +391,84 @@ describe('AuditPayloadNotes (legacy 159, 178)', () => {
     }
   });
 
+  it('legacy 967 stage 3 (UX on #1793): a task.not_continued row says, in a line, why this Task was not carried on', () => {
+    const shown = (payload: Record<string, unknown>, action = 'task.not_continued') => {
+      render(<AuditPayloadNotes action={action} payload={payload} />);
+      const text = screen.queryByTestId('audit-not-continued')?.textContent ?? null;
+      cleanup();
+      return text;
+    };
+    expect(
+      shown({
+        reason: 'continuations',
+        judgmentReason: 'budget_share',
+        continuationsBefore: 3,
+        maxContinuations: 3,
+      }),
+    ).toBe('没有续作：续作次数到了上限（已续作 3 次，上限 3；上限在「模型与配额」里调）。');
+    expect(
+      shown({
+        reason: 'continuations',
+        judgmentReason: 'budget_share',
+        continuationsBefore: 0,
+        maxContinuations: 0,
+      }),
+    ).toBe('没有续作：这个工作区关掉了续作（「模型与配额」里的续作次数上限是 0）。');
+    expect(shown({ reason: 'same_unfinished', judgmentReason: 'budget_share' })).toBe(
+      '没有续作：交回的未完成清单和上一个任务的一样，再续也没有进展。',
+    );
+    expect(shown({ reason: 'no_progress', judgmentReason: 'recent_calls' })).toBe(
+      '没有续作：和它接着做的那几个任务相比，没有新的门调用，也没有新观察到的事实。',
+    );
+    expect(shown({ reason: 'authority', judgmentReason: 'budget_share', detail: 'disabled' })).toBe(
+      '没有续作：这个人已被停用。',
+    );
+    expect(shown({ reason: 'authority', detail: 'role' })).toBe(
+      '没有续作：这个人的角色已没有起 Worker 的权限。',
+    );
+    expect(shown({ reason: 'authority', detail: 'definition_not_enabled' })).toBe(
+      '没有续作：这个 Worker 已不在这个人启用的列表里。',
+    );
+    expect(shown({ reason: 'authority', detail: 'caller_revoked' })).toBe(
+      '没有续作：起这件事的客户端（MCP 客户端或服务）的会话已被撤销，可能是本人撤销的，也可能是改角色、改密码时平台撤销的。',
+    );
+    expect(shown({ reason: 'authority', detail: 'no_previous_scope' })).toBe(
+      '没有续作：读不到这个任务运行时的权限范围，定不了新任务能拿多少权限。',
+    );
+    // A detail this console does not know still says why, in general.
+    expect(shown({ reason: 'authority', detail: 'later' })).toBe(
+      '没有续作：这个人已没有起这个 Worker 的权限。',
+    );
+    expect(shown({ reason: 'quota', code: 'quota_exceeded' })).toBe(
+      '没有续作：工作区的配额（如日成本上限）已满。',
+    );
+    expect(shown({ reason: 'concurrency', code: 'quota_exceeded' })).toBe(
+      '没有续作：这个人的并发任务数一直满着。',
+    );
+    // A reason this console does not know, and the same payload on another action: nothing.
+    expect(shown({ reason: 'later' })).toBeNull();
+    expect(shown({ reason: 'same_unfinished' }, 'task.continue')).toBeNull();
+  });
+
+  it('legacy 967 stage 3: says it in English too', () => {
+    localStorage.setItem('nexttime.lang', 'en');
+    try {
+      render(
+        <LangProvider>
+          <AuditPayloadNotes
+            action="task.not_continued"
+            payload={{ reason: 'continuations', continuationsBefore: 2, maxContinuations: 2 }}
+          />
+        </LangProvider>,
+      );
+      expect(screen.getByTestId('audit-not-continued').textContent).toBe(
+        'Not carried on: its continuations ran out (2 so far, limit 2; the limit is under Models & Quotas).',
+      );
+    } finally {
+      localStorage.removeItem('nexttime.lang');
+    }
+  });
+
   it('legacy 735: a workspace.create_failed row says no workspace was made and why, by the code the caller got', () => {
     const failed = (details: Record<string, unknown>) =>
       render(
