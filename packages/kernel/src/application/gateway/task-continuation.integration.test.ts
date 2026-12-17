@@ -887,6 +887,13 @@ describe.runIf(DATABASE_URL !== undefined)(
           payload: expect.objectContaining({ reason: 'authority', detail: 'caller_revoked' }),
         }),
       ]);
+      // W3-4: and the chain the person reads ends there, on the audit row's reason — not its detail.
+      const read = (await dispatchCapability({ pool }, human(person, 'member'), 'get_task', {
+        taskId: viaClient.taskId,
+      })) as { chain?: { segments: { next?: unknown }[] } };
+      expect(read.chain?.segments).toEqual([
+        expect.objectContaining({ next: { kind: 'not_continued', reason: 'authority' } }),
+      ]);
 
       // Revoked after its second segment started: the chain ends at the second, though that
       // segment made progress (W3-3b would have let it go on).
