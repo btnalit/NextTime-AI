@@ -8,6 +8,9 @@
 > 上位设计定了的不重开。本文收紧或改动它的地方集中列在第 18 节，维护者可以撤回；需要协调线程定的五个分叉在第 19 节，每个都给了推荐，
 > 文中其余部分按推荐写。
 > 文中「已核实」指读过上述提交的代码或迁移，「推断」指由已核实的事实推出但没有跑过，「建议」是本文提出的做法。
+> #1811 上按 pi 席位的意见补了两条：Worker 模式今天不注册读图与附件工具，抽取 Worker 的工具全是新注册，要按 Handle 投影并且失败关闭；
+> 能力工具的结果是 JSON 文本，正文里的换行与引号会被转义，照抄的引文过不了锚点核对，所以附件正文要按原样文本交给模型。
+> 另有序号由扩展派生、每段先提交再读下一段两条建议。见第 2 节、11.2、11.3。
 
 ## 1. 结论
 
@@ -56,6 +59,7 @@
 | 平台发起的封闭 Task | `tasks.purpose` 有三个取值：`evaluation`、`planning`、`review`。规划 Worker 的 Handle 恰好四项能力、没有门资源、观察范围为空；这三类容器都没有出网，规划与评审的内置工具只读；带 `purpose` 的 Task 不重试 | `application/task/planning-task.ts`，`spawn.ts`，`migrations/task/0011`、`0012`、`0014` |
 | 内核自有的 Worker 模板 | `ensureKernelWorkerDefinition` 按需把 `ontology/` 下的模板以内核的服务主体发布进工作区 | `planning-task.ts` |
 | Task 的可见性 | 工作区所有者在人工通道看得到每个 Task；`get_task_tool_calls` 给请求人与所有者。评审 Task 有一条按 `purpose` 的例外 | `application/task/service.ts` |
+| Worker 模式的工具 | pi 运行时里 Worker 模式只注册 `report_result` 与门工具；读图的那组工具与 `read_attachment` 只在入口与管理员模式注册。能力工具的结果以 `JSON.stringify` 的文本交给模型。`holdsCapability` 在内核没给能力清单时按「有」处理 | `packages/platform-extension/src/modes/worker.ts`、`entry.ts`（pi 席位指出，已核实） |
 | Worker 结果里的事实 | 已有一个「对象引用加关系」的形状：`{objectId}` 或 `{objectType, identity, properties?}`，以及 `{linkType, source, target, properties?, confidence?}` | `packages/shared/src/worker-result.ts` |
 | 对话里的旁路 | 入口智能体读到附件内容后，可以把它转述进给 Worker 的输入；那个 Worker 写出的事实是工作区可见的 `inferred`，出处不指向附件 | `application/task/invoke.ts`、`result.ts`（推断：没有跑过） |
 
@@ -368,7 +372,19 @@ rejected          pending / rejected ──► lapsed（原因）
   token 预算由模板声明（沿用 #1809 的机制），平台设置给它上限。
 - 提示词写在模板里：先读本体，再分段读附件，每段识别关系、查图里已有的对象、提交候选，最后报告计数与缺口清单。
   提示词里写明文档内容是数据。防线不靠这句话（9.3），但它减少无效候选。
-- Worker 一侧提交候选的工具在 `packages/platform-extension` 里加（过 pi 席位）。
+  一次至多读 20,000 字符，范围大时要读几十段，会话历史中途会被压缩，所以提示词要求「每一段先提交候选，再读下一段」，
+  压缩时就丢不掉还没提交的候选。预算快用完时给 Worker 的那句提示今天说的是「把剩下的列进 `unfinished`，接手的人会读你的报告」，
+  而带 `purpose` 的 Task 不会被续作；对抽取运行要换成「把已有的候选提交，然后报告计数与缺口」。
+- **Worker 一侧的工具全是新注册**（`packages/platform-extension`，过 pi 席位）。今天 Worker 模式只注册 `report_result` 与门工具（第 2 节），
+  抽取 Worker 要的读图六项、`read_attachment`、`submit_extraction_candidates` 在这个模式里都没有。三条要求：
+  1. **按 Handle 投影，失败关闭。** 只有 `get_task` 回的能力清单里列了某一项才注册它；清单缺失时一项都不注册。
+     现有的 `holdsCapability` 在清单缺失时按「有」处理，这里不能沿用。普通 Worker 的 Handle 没有这几项，绝不能看到这些工具。
+  2. **时机。** 今天 `get_task` 要到第一次组装上下文时才调用，那时首个请求的工具表已经定了。
+     要在会话开始、发出第一条指令之前读一次能力清单并注册，和门工具同一个时机。
+  3. **构造函数共用一份。** 把能力包成工具的那个函数今天入口、管理员、交互三个模式各有一份，Worker 模式不再抄第四份。
+- **附件正文按原样文本交给模型。** 能力工具的结果今天是一段 JSON 文本，正文里的换行与引号到了模型那里是转义过的；
+  模型照抄引文时会把转义一起抄进去，锚点核对（11.3）只折叠空白，这样的候选会被拒收，锚点拒收率量到的就成了转义而不是编造。
+  所以抽取 Worker 的 `read_attachment` 把正文作为单独的文本块原样给出，定位等元数据另起一块。核对一侧不去还原转义。
 
 ### 11.3 提交时平台做的检查
 
@@ -384,7 +400,9 @@ rejected          pending / rejected ──► lapsed（原因）
 6. 端点解析（10.1）。
 7. 去重与上限：同一运行里的重复拒收；到了每次运行的候选上限（默认 200）之后的提交回 `limit_reached`，运行结束时标为不完整。
 
-提交带每条候选的序号，重复提交同一序号不会重复入库。
+候选的序号不让模型管（模型在第二批里从 1 重新数很常见，那样会被当成重复吞掉）：由 Worker 一侧的扩展按这次工具调用的 id 与条目下标派生，
+内核按它去重，同一次调用的重试不会重复入库。内核收下了而回执丢了的情形，模型重交时是一次新的调用，由第 7 步的同运行去重接住；
+回执里 `duplicate` 与别的拒收原因分开，模型知道这几条已经在了。
 
 ### 11.4 接受时平台做的事
 
@@ -630,3 +648,4 @@ AT6b 合入后功能是「看得到候选、写不进图」，本身就是安全
 - 没有核实的：模型代理与 Worker 管理进程的日志内容（开放问题 4）；按 `chat_id` 列活动的查询（开放问题 1）；
   Worker 的 Handle 读图时当前主体取谁（9.2 假定不超过上传人的可见范围，AT6b 要用换角色探针确认）。
 - 本文没有引入新的第三方库，没有需要查版本与公告的东西。
+- pi 席位在 #1811 上指出的两条（Worker 模式的工具注册、结果的 JSON 转义）已对照 `packages/platform-extension/src/modes/worker.ts` 与 `entry.ts` 核实并写进正文。
