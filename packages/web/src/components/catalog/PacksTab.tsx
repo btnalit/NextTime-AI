@@ -1701,6 +1701,16 @@ function ContentItemChanges({
                   .map((capability) => capabilityLabel(capability, t))
                   .join(t('、', ', '))}
           </span>
+          {/* Legacy 967 stage 4: the budget the pack's Worker declares for its Tasks. */}
+          <span className="text-3 text-small" data-testid={`${prefix}-token-budget`}>
+            {t('Token 预算：', 'Token budget: ')}
+            {item.worker.tokenBudget === null
+              ? t(
+                  '没有声明，按工作区的每 Task 预算',
+                  'not declared: the workspace’s per-Task budget',
+                )
+              : `${item.worker.tokenBudget.toLocaleString('en-US')} tokens`}
+          </span>
           {item.worker.egressDeny.length > 0 ? (
             <span className="text-3 text-small">
               {t('禁止访问的地址：', 'Denied hosts: ')}

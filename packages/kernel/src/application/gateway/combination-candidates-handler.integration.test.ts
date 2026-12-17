@@ -339,6 +339,8 @@ describe.runIf(DATABASE_URL !== undefined)(
     const mergedGood = {
       systemPrompt: 'You fix services.\n\nCheck the logs first.',
       capabilities: ['get_object', 'traverse'],
+      // Legacy 967 stage 4: a WorkerSpec's budget carries over, as its model would.
+      tokenBudget: 5000,
     };
 
     it.each(['owner', 'alice'] as const)(
@@ -538,7 +540,6 @@ describe.runIf(DATABASE_URL !== undefined)(
       // step-only fields the definition does not carry.
       expect(draft.derivedFrom).not.toHaveProperty('specDigest');
       expect(draft.id).not.toBe(familyId);
-      expect(draft.definition).not.toHaveProperty('tokenBudget');
       expect(Date.parse(draft.derivedFrom?.derivedAt ?? '')).not.toBeNaN();
 
       // The content came from a goal Alice can read — hers, never the owner's.

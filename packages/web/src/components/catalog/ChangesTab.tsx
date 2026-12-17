@@ -125,6 +125,8 @@ export function contentFieldText(field: string, t: Translate): string {
       return t('可操作的系统', 'systems it may act on');
     case 'egressDeny':
       return t('禁止访问的地址', 'denied hosts');
+    case 'tokenBudget':
+      return t('Token 预算', 'token budget');
     default:
       return field;
   }

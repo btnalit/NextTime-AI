@@ -9,12 +9,22 @@ import { nextUtcMidnight, sumTodayCostUsd } from '../../governance/llm-usage/ind
  * S2.7 "quota keys ... as workspace policy data ... with compiled-in defaults and a set_quota
  * handler"; migrations/task/0002_quotas.sql).
  *
- * One key per I18 axis, the evaluation budget, the attachment quota and the continuation limit:
+ * One key per I18 axis, the evaluation budget, the attachment quota, the continuation limit and
+ * the cap on a declared Task budget:
  *
  *   - `task.max_depth`                        — invoke_worker derivation-chain depth ceiling.
  *   - `task.max_concurrent_worker_runs_per_user` — per-`on_behalf_of` concurrent WorkerRuns.
  *   - `task.default_token_budget`             — per-Task token budget (recorded on the Task at
- *                                                invoke time; `null` = unlimited).
+ *                                                invoke time; `null` = unlimited) for a Task
+ *                                                whose definition, or goal step, declares none.
+ *   - `task.max_token_budget`                 — legacy 967 stage 4 (§4.5 of the design below):
+ *                                                the most a WorkerDefinition's `tokenBudget`, or a
+ *                                                goal step's WorkerSpec `tokenBudget`, gives one
+ *                                                Task (`taskTokenBudget`). 2,000,000 by default
+ *                                                (the console's highest preset); `null` = no cap.
+ *                                                It holds declarations only: a Task with none
+ *                                                declared takes the workspace default as before,
+ *                                                so an owner's unlimited default stays unlimited.
  *   - `task.default_duration_limit_sec`       — per-Task wall-clock duration limit (also becomes
  *                                                the supervisor spawn's `timeoutSec` and the
  *                                                child Handle's ttl).
@@ -69,6 +79,7 @@ export const QUOTA_KEY_VALUES = [
   'evaluation.monthly_cost_budget_usd',
   'attachment.storage_bytes',
   'task.max_continuations',
+  'task.max_token_budget',
 ] as const;
 export type QuotaKey = (typeof QUOTA_KEY_VALUES)[number];
 
@@ -92,13 +103,14 @@ export const DEFAULT_QUOTA_VALUES: {
   'evaluation.monthly_cost_budget_usd': 10,
   'attachment.storage_bytes': ATTACHMENT_STORAGE_QUOTA_DEFAULT_BYTES,
   'task.max_continuations': 3,
+  'task.max_token_budget': 2_000_000,
 };
 
 /** The quota key whose `list_quotas` entry also carries what the workspace has spent today. */
 export const DAILY_COST_QUOTA_KEY = 'task.daily_cost_budget_usd' satisfies QuotaKey;
 
 /** Per-key value validation for `set_quota` (`application/task/service.ts`'s `setQuotaValue`) —
- *  every key here is a single number (or `null` for the two "unlimited" axes), never an object,
+ *  every key here is a single number (or `null` for an "unlimited" axis), never an object,
  *  so one shared numeric-or-null shape per key is enough; kept as a map (rather than one schema)
  *  so a future non-numeric quota key does not have to fit the same shape. */
 export const QUOTA_VALUE_SCHEMAS: { readonly [K in QuotaKey]: z.ZodType } = {
@@ -110,6 +122,7 @@ export const QUOTA_VALUE_SCHEMAS: { readonly [K in QuotaKey]: z.ZodType } = {
   'evaluation.monthly_cost_budget_usd': z.number().min(0),
   'attachment.storage_bytes': z.number().int().min(0),
   'task.max_continuations': z.number().int().min(0).max(MAX_CONTINUATIONS_CEILING),
+  'task.max_token_budget': z.number().int().min(1).nullable(),
 };
 
 export class UnknownQuotaKeyError extends Error {
@@ -135,6 +148,23 @@ export interface ResolvedQuotas {
   readonly evaluationMonthlyCostBudgetUsd: number;
   readonly attachmentStorageBytes: number;
   readonly maxContinuations: number;
+  readonly maxTokenBudget: number | null;
+}
+
+/**
+ * Legacy 967 stage 4 (docs/tool-result-and-budget-design-2026-11-27.md §4.5): the tokens one Task
+ * — a delegation, a segment that continues one, an attempt at a goal step, an evaluation run —
+ * starts with. What its definition, or its goal step's WorkerSpec, declares takes the place of
+ * the workspace's `task.default_token_budget`, above it or below it, held to
+ * `task.max_token_budget`; nothing declared, the default. A goal step's is then held to what is
+ * left of the goal's, and a child's to what its caller lends it; those are the callers' part.
+ */
+export function taskTokenBudget(
+  quotas: Pick<ResolvedQuotas, 'defaultTokenBudget' | 'maxTokenBudget'>,
+  declared: number | undefined,
+): number | null {
+  if (declared === undefined) return quotas.defaultTokenBudget;
+  return quotas.maxTokenBudget === null ? declared : Math.min(declared, quotas.maxTokenBudget);
 }
 
 interface QuotaDbRow {
@@ -191,6 +221,9 @@ export async function resolveQuotas(
         0,
       MAX_CONTINUATIONS_CEILING,
     ),
+    maxTokenBudget: overrides.has('task.max_token_budget')
+      ? (overrides.get('task.max_token_budget') ?? null)
+      : DEFAULT_QUOTA_VALUES['task.max_token_budget'],
   };
 }
 

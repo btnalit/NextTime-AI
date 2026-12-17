@@ -1038,6 +1038,8 @@ describe('typeNamesText', () => {
             { path: 'skill.markdown', reason: 'changed' as const },
             { path: 'worker.skills', reason: 'loosened' as const },
             { path: 'worker.egressDeny', reason: 'loosened' as const },
+            { path: 'worker.tokenBudget', reason: 'loosened' as const },
+            { path: 'worker.tokenBudget', reason: 'changed' as const },
             { path: 'worker.extra', reason: 'unrecognized' as const },
             { path: 'operation', reason: 'added' as const },
             { path: 'operation.await_decision', reason: 'loosened' as const },
@@ -1051,7 +1053,7 @@ describe('typeNamesText', () => {
     }
     render(<Probe />);
     expect(screen.getByTestId('probe').textContent).toBe(
-      '新增这个 Skill：挂载它的 Worker 会读到它的全文 | Skill 正文有改动 | Worker 挂载的 Skill 增加 | Worker 禁止访问的地址减少 | Worker 字段 extra：无法识别 | 新增这个 Operation：助手可以请求调用它 | Operation 不再等审批结果 | Operation 说明有改动 | Operation 模式放宽',
+      '新增这个 Skill：挂载它的 Worker 会读到它的全文 | Skill 正文有改动 | Worker 挂载的 Skill 增加 | Worker 禁止访问的地址减少 | Worker Token 预算增加 | Worker Token 预算有改动 | Worker 字段 extra：无法识别 | 新增这个 Operation：助手可以请求调用它 | Operation 不再等审批结果 | Operation 说明有改动 | Operation 模式放宽',
     );
   });
 });

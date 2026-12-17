@@ -49,6 +49,7 @@ import { failTaskAndReapWorkerRuns } from './lifecycle.js';
 import { normalizeObserveScope } from './observe-scope.js';
 import type { ReworkOf } from './output-contract.js';
 import { assertTaskQuotas, lockTaskQuotas } from './quota-check.js';
+import { taskTokenBudget } from './quotas.js';
 import type { TaskRuntimeDeps } from './runtime.js';
 import { type SpawnWorkerRunInput, failedStartReason, spawnWorkerRun } from './spawn.js';
 import { recordTaskTransition } from './transition-log.js';
@@ -98,8 +99,10 @@ import {
  * instructions are read fresh for every attempt (platform policy, not the step's configuration);
  * the snapshot keeps the composed prompt's digest so a reviewer can tell attempts apart.
  *
- * The attempt's Task budget is the workspace default capped by what is left of the goal's
- * (`tokenCap`, `durationCapSec`), so one attempt cannot spend far past the GoalRun's I-G6 budget.
+ * The attempt's Task budget is its own — what the step's WorkerSpec declares, else what its
+ * definition declares, held to the workspace's `task.max_token_budget`, else the workspace default
+ * (legacy 967 stage 4, `taskTokenBudget`) — capped by what is left of the goal's (`tokenCap`,
+ * `durationCapSec`), so one attempt cannot spend far past the GoalRun's I-G6 budget.
  *
  * S11 GO8a (plan §3.1, I-G8): a plan entry may carry a WorkerSpec (`spec`) — the definition as a
  * base with what the step sets differently. Its `capabilities` and `gates` replace the
@@ -111,8 +114,9 @@ import {
  * every Skill it names published (a draft one waits for a person — `needs_approval`, approved by
  * S11 GO8b; a deprecated one is refused), its model one the llm-proxy catalog offers and the
  * workspace allows (legacy 302's rule for a WorkerDefinition's model, and `allowedModels`); then its
- * `instructions` follow the definition's prompt (`composeSystemPrompt`), its `tokenBudget` caps the
- * attempt's, and its `observeScope` is the Task's observation scope (S11 GO11). The snapshot keeps
+ * `instructions` follow the definition's prompt (`composeSystemPrompt`), its `tokenBudget` is the
+ * attempt's in place of the definition's (above the workspace default or below it, legacy 967
+ * stage 4), and its `observeScope` is the Task's observation scope (S11 GO11). The snapshot keeps
  * the WorkerSpec's digest (version 2): a later attempt starts only for the same WorkerSpec — a
  * revision that changes it is a new StepRun, admitted afresh — and reuses the Skills the first one
  * resolved without admitting them again; its authority and its model ({@link
@@ -870,10 +874,10 @@ export async function createStepAttemptTask(
     throw err;
   }
 
-  // The least of the workspace default, what is left of the goal's and the WorkerSpec's own cap.
-  const caps = [quotas.defaultTokenBudget, input.tokenCap, input.spec?.tokenBudget ?? null].filter(
-    (cap): cap is number => cap !== null,
-  );
+  // The attempt's own budget (legacy 967 stage 4: the WorkerSpec's, else the definition's, held to
+  // the workspace's cap, else the workspace default), no more than what is left of the goal's.
+  const ownBudget = taskTokenBudget(quotas, input.spec?.tokenBudget ?? content.tokenBudget);
+  const caps = [ownBudget, input.tokenCap].filter((cap): cap is number => cap !== null);
   const tokenBudget = caps.length === 0 ? null : Math.min(...caps);
   // GO11: the gates the step's Task may observe — only narrowing what the requester's agent may.
   const observeScope = input.spec?.observeScope

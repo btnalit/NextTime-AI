@@ -39,6 +39,14 @@ describe('a WorkerSpec against its definition (S11 GO15a)', () => {
       }),
     ).toEqual({ name: 'renewer', model: 'model-a', skills: ['triage'], capabilities: [] });
     expect(workerSpecBaseOf({ systemPrompt: 'x', name: '', model: '' })).toEqual({ name: null });
+    // Legacy 967 stage 4: the budget it declares, a whole number above 0 or nothing.
+    expect(workerSpecBaseOf({ systemPrompt: 'x', tokenBudget: 600_000 })).toEqual({
+      name: null,
+      tokenBudget: 600_000,
+    });
+    for (const tokenBudget of [0, 1.5, '600000']) {
+      expect(workerSpecBaseOf({ systemPrompt: 'x', tokenBudget })).toEqual({ name: null });
+    }
   });
 
   it('says what a list keeps, drops and adds, each in its own list’s order', () => {
@@ -54,6 +62,9 @@ describe('a WorkerSpec against its definition (S11 GO15a)', () => {
     const base = workerSpecBaseOf({ systemPrompt: 'x', model: 'model-a', skills: ['triage'] });
     expect(inheritedBaseFields({ skills: ['renew'] }, base)).toEqual(['model']);
     expect(inheritedBaseFields({ model: 'model-b', skills: [] }, base)).toEqual([]);
+    const budgeted = workerSpecBaseOf({ systemPrompt: 'x', tokenBudget: 600_000 });
+    expect(inheritedBaseFields({ skills: ['renew'] }, budgeted)).toEqual(['tokenBudget']);
+    expect(inheritedBaseFields({ tokenBudget: 5000 }, budgeted)).toEqual([]);
   });
 });
 

@@ -1,9 +1,10 @@
-import { PredicateSchema } from '@nexttime/shared';
+import { MAX_DECLARED_TOKEN_BUDGET, PredicateSchema } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import {
   EMPTY_STEP,
   EMPTY_WORKER_DEFINITION_FORM,
   type ProcedureStepForm,
+  WORKER_TOKEN_BUDGET_PRESETS,
   fieldErrorsFromIssues,
   issueMessage,
   opsRunnerTemplateForm,
@@ -197,6 +198,7 @@ describe('worker definition form → propose_worker_definition{definition}', () 
         gates: 'gk-1',
         skills: 's',
         egressDeny: '',
+        tokenBudget: '600000',
         inputSchema: null,
         outputSchema: null,
       }),
@@ -212,6 +214,7 @@ describe('worker definition form → propose_worker_definition{definition}', () 
         gates: 'gk-1',
         skills: '',
         egressDeny: '.internal',
+        tokenBudget: '',
         inputSchema: null,
         outputSchema: null,
       }),
@@ -309,6 +312,61 @@ describe('worker definition form → propose_worker_definition{definition}', () 
     if (!refused.ok) {
       expect(Object.keys(refused.errors).some((key) => key.startsWith('inputSchema'))).toBe(true);
     }
+  });
+
+  it('legacy 967 stage 4: a worker’s declared token budget round-trips wire → form → wire; blank declares none', () => {
+    expect(WORKER_TOKEN_BUDGET_PRESETS).toEqual([200_000, 600_000, 2_000_000]);
+    const form = workerDefinitionFormFromWire('worker', { systemPrompt: 'p', tokenBudget: 600000 });
+    expect(form.tokenBudget).toBe('600000');
+    expect(workerDefinitionContentFromForm(form)).toEqual({
+      systemPrompt: 'p',
+      tokenBudget: 600000,
+    });
+    expect(validateWorkerDefinition(form, zhT)).toEqual({
+      ok: true,
+      value: { systemPrompt: 'p', tokenBudget: 600000 },
+    });
+    // Grouping a person types is read past; a blank declares none.
+    expect(
+      workerDefinitionContentFromForm({ ...form, tokenBudget: ' 1,500_000 ' }).tokenBudget,
+    ).toBe(1_500_000);
+    expect(workerDefinitionContentFromForm({ ...form, tokenBudget: '  ' })).not.toHaveProperty(
+      'tokenBudget',
+    );
+    // What is not a whole number on the wire is left out of the form, never shown as one.
+    expect(
+      workerDefinitionFormFromWire('worker', { systemPrompt: 'p', tokenBudget: '600000' })
+        .tokenBudget,
+    ).toBe('');
+    expect(
+      workerDefinitionFormFromWire('worker', { systemPrompt: 'p', tokenBudget: 1.5 }).tokenBudget,
+    ).toBe('');
+    // An entry definition declares no budget: the form neither reads nor sends one.
+    const entry = workerDefinitionFormFromWire('entry', { systemPrompt: 'p', tokenBudget: 600000 });
+    expect(entry.tokenBudget).toBe('');
+    expect(workerDefinitionContentFromForm({ ...entry, tokenBudget: '600000' })).not.toHaveProperty(
+      'tokenBudget',
+    );
+  });
+
+  it('legacy 967 stage 4: a budget the platform would refuse is marked on the field', () => {
+    const base = workerDefinitionFormFromWire('worker', { systemPrompt: 'p' });
+    for (const text of ['abc', '0', '1.5', '-5', '600k']) {
+      const result = validateWorkerDefinition({ ...base, tokenBudget: text }, zhT);
+      expect(result.ok, text).toBe(false);
+      if (!result.ok) {
+        expect(result.errors).toEqual({ tokenBudget: '填一个大于 0 的整数，或者选「不声明」' });
+      }
+    }
+    const tooMuch = validateWorkerDefinition(
+      { ...base, tokenBudget: String(MAX_DECLARED_TOKEN_BUDGET + 1) },
+      zhT,
+    );
+    expect(tooMuch.ok).toBe(false);
+    if (!tooMuch.ok) expect(tooMuch.errors).toEqual({ tokenBudget: '最多 10,000,000' });
+    expect(
+      validateWorkerDefinition({ ...base, tokenBudget: String(MAX_DECLARED_TOKEN_BUDGET) }, zhT).ok,
+    ).toBe(true);
   });
 
   it('S11 GO13: workerContractOf reads only a contract that parses as one', () => {

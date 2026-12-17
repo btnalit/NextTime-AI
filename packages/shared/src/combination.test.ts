@@ -91,6 +91,8 @@ describe('mergeCombinationDefinition (S11 GO16b, F4 = A)', () => {
       gates: ['00000000-0000-4000-8000-0000000000b2'],
       egressDeny: ['internal.example'],
       outputSchema: { type: 'object', properties: { ok: { type: 'boolean' } } },
+      // Legacy 967 stage 4: a definition's `tokenBudget` means what a WorkerSpec's does.
+      tokenBudget: 5000,
     });
     // The step-only fields have no place in a definition: the content schema refuses them.
     expect(WorkerWorkerDefinitionContentSchema.safeParse(merged).success).toBe(true);
@@ -98,10 +100,19 @@ describe('mergeCombinationDefinition (S11 GO16b, F4 = A)', () => {
   });
 
   it('keeps what the WorkerSpec does not set', () => {
-    expect(mergeCombinationDefinition(base, { tokenBudget: 1000 }, 'Reviewer · small')).toEqual({
+    const scope = ['00000000-0000-4000-8000-0000000000a1'];
+    expect(mergeCombinationDefinition(base, { observeScope: scope }, 'Reviewer · small')).toEqual({
       ...base,
       name: 'Reviewer · small',
     });
+    const budgeted = { ...base, tokenBudget: 600_000 };
+    expect(mergeCombinationDefinition(budgeted, {}, 'Reviewer · as is')).toEqual({
+      ...budgeted,
+      name: 'Reviewer · as is',
+    });
+    expect(
+      mergeCombinationDefinition(budgeted, { tokenBudget: 1000 }, 'Reviewer · small').tokenBudget,
+    ).toBe(1000);
   });
 
   it('the step-only fields are WorkerSpec fields', () => {

@@ -519,8 +519,8 @@ function SpecFields({
         id={`${id}-spec-token-budget`}
         label={workerSpecFieldLabel('tokenBudget', t)}
         hint={t(
-          '空着就不另设：每次尝试只受目标剩余的 Token 预算限制。',
-          'Blank sets none: each attempt is held only to what is left of the goal’s token budget.',
+          '空着就按 Worker 定义声明的预算，没声明按工作区默认；都不超过目标剩下的。',
+          'Blank takes the budget the Worker’s definition declares, else the workspace default; never more than what is left of the goal’s.',
         )}
         error={tokenError}
       >

@@ -237,20 +237,33 @@ export function WorkerSpecFields({ spec, worker, http, gateNames, t }: WorkerSpe
             <span className="tabular" data-testid="goal-step-spec-token-budget">
               {(spec.tokenBudget ?? 0).toLocaleString()}
             </span>
-            {against(
-              t(
-                'Worker 定义不设上限，只受目标剩下的预算限制',
-                'A Worker definition sets no cap; only what is left of the goal’s budget caps it',
-              ),
-              'tokenBudget',
-            )}
+            {base
+              ? against(
+                  base.tokenBudget === undefined
+                    ? t(
+                        '定义没有声明预算：不调整时按工作区默认',
+                        'The definition declares no budget: without this, the workspace default applies',
+                      )
+                    : base.tokenBudget === spec.tokenBudget
+                      ? t('和定义的一样', 'The same as the definition’s')
+                      : t(
+                          `定义：${base.tokenBudget.toLocaleString()} → 这一步：${(spec.tokenBudget ?? 0).toLocaleString()}`,
+                          `Definition: ${base.tokenBudget.toLocaleString()} → this step: ${(spec.tokenBudget ?? 0).toLocaleString()}`,
+                        ),
+                  'tokenBudget',
+                )
+              : null}
           </span>
         );
     }
   };
   const inherited = base ? inheritedBaseFields(spec, base) : [];
   const inheritedValue = (field: (typeof inherited)[number]) =>
-    field === 'model' ? (base?.model ?? '') : joined(field, base?.[field] ?? []) || t('无', 'none');
+    field === 'model'
+      ? (base?.model ?? '')
+      : field === 'tokenBudget'
+        ? (base?.tokenBudget ?? 0).toLocaleString()
+        : joined(field, base?.[field] ?? []) || t('无', 'none');
   return (
     <div className="stack-s" data-testid="goal-step-spec">
       <span className="text-small">{workerSpecSummary(spec, t)}</span>

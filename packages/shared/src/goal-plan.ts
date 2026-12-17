@@ -10,6 +10,7 @@ import {
   ObservationCheckSchema,
   PREDICATE_PATH_MAX,
 } from './predicate.js';
+import { MAX_DECLARED_TOKEN_BUDGET } from './worker-definition.js';
 
 /**
  * goal-plan (S11 GO5a; plan §4.3, §4.5–§4.7): the shape of a GoalRun's plan, its budget and what a
@@ -180,8 +181,9 @@ export const MAX_WORKER_SPEC_INSTRUCTIONS_CHARS = 8000;
 /** S11 GO8a: entries one WorkerSpec list (Skills, gates, capabilities, observation scope) holds at
  *  most. */
 export const MAX_WORKER_SPEC_LIST = 64;
-/** S11 GO8a: the most tokens a WorkerSpec may cap one attempt of its step at. */
-export const MAX_WORKER_SPEC_TOKEN_BUDGET = 10_000_000;
+/** S11 GO8a: the most tokens a WorkerSpec may declare for one attempt of its step — legacy 967
+ *  stage 4: the same bound as a WorkerDefinition's `tokenBudget`. */
+export const MAX_WORKER_SPEC_TOKEN_BUDGET = MAX_DECLARED_TOKEN_BUDGET;
 
 const WorkerSpecRefSchema = z.string().trim().min(1).max(200);
 
@@ -191,8 +193,10 @@ const WorkerSpecRefSchema = z.string().trim().min(1).max(200);
  * field present replaces the base's: `instructions` is added after the base's system prompt (it
  * never replaces it); `skills` (published names or ids, as a WorkerDefinition names them),
  * `gates`, `capabilities` and `model` replace the base's lists and model; `observeScope` is the
- * gates the step's Task may observe (S11 GO11, `tasks.observe_scope`); `tokenBudget` caps each
- * attempt of the step below what is left of the goal's budget.
+ * gates the step's Task may observe (S11 GO11, `tasks.observe_scope`); `tokenBudget` is each
+ * attempt's budget in place of the definition's or the workspace default — legacy 967 stage 4:
+ * it may be more than the default, never more than the workspace's `task.max_token_budget` nor
+ * what is left of the goal's.
  *
  * A WorkerSpec is never published and never reused: GO16 proposes a combination that kept working
  * as a WorkerDefinition. Whether a step with one may start is the kernel's admission

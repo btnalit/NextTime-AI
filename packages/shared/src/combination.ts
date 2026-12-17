@@ -39,10 +39,11 @@ export const COMBINATION_MIN_GOALS = 2;
 /** F1: achieved over achieved and not achieved (primary), at least. */
 export const COMBINATION_MIN_RATE = 0.8;
 
-/** F4: what a WorkerSpec sets for one step only — no WorkerDefinition field holds it. */
+/** F4: what a WorkerSpec sets for one step only — no WorkerDefinition field holds it. Legacy 967
+ *  stage 4 gave a WorkerDefinition a `tokenBudget` of the same meaning, so a WorkerSpec's carries
+ *  over like its model does. */
 export const COMBINATION_STEP_ONLY_FIELDS = [
   'observeScope',
-  'tokenBudget',
 ] as const satisfies readonly WorkerSpecField[];
 
 /** What a combination that qualifies has behind it, counted as {@link COMBINATION_WINDOW_DAYS}
@@ -84,8 +85,8 @@ export function combinationShortfalls(
 /**
  * F4: the definition a combination becomes — the base version's content with what the WorkerSpec
  * sets, as the step ran it: `instructions` follows the base's `systemPrompt` after a blank line
- * (it adds to the prompt, never replaces it); `skills`, `gates`, `capabilities` and `model`
- * replace the base's; everything else (`description`, `egressDeny`, `inputSchema`,
+ * (it adds to the prompt, never replaces it); `skills`, `gates`, `capabilities`, `model` and
+ * `tokenBudget` (legacy 967 stage 4) replace the base's; everything else (`description`, `egressDeny`, `inputSchema`,
  * `outputSchema`) is the base's; `name` is the one given. {@link COMBINATION_STEP_ONLY_FIELDS}
  * are not carried.
  */
@@ -105,6 +106,7 @@ export function mergeCombinationDefinition(
     ...(spec.gates !== undefined ? { gates: [...spec.gates] } : {}),
     ...(spec.capabilities !== undefined ? { capabilities: [...spec.capabilities] } : {}),
     ...(spec.model !== undefined ? { model: spec.model } : {}),
+    ...(spec.tokenBudget !== undefined ? { tokenBudget: spec.tokenBudget } : {}),
     name,
   };
 }

@@ -9,7 +9,7 @@ import {
 
 /**
  * application/task/definition-content: reads a WorkerDefinition's own content fields
- * (`capabilities`/`gates`/`model`/`skills`) and resolves `skills` to mountable content — shared by
+ * (`capabilities`/`gates`/`model`/`skills`/`tokenBudget`…) and resolves `skills` to mountable content — shared by
  * `invoke.ts`'s initial spawn and `lifecycle.ts`'s requeue path (P2-10 fix, review job 652a4abc:
  * "requeue omits skillsInline and model"). A standalone file, not exported from either of those
  * two, so `lifecycle.ts` can use it without creating an `invoke.ts` ⇄ `lifecycle.ts` import cycle
@@ -42,6 +42,9 @@ export interface WorkerDefinitionContentShape {
    *  which narrows the spawned WorkerRun container's own egress on top of the platform's fixed
    *  deny list. */
   readonly egressDeny?: readonly string[];
+  /** Legacy 967 stage 4: the WorkerDefinition's declared `tokenBudget` — what one Task of it starts
+   *  with in place of the workspace default (`quotas.ts`' `taskTokenBudget`). */
+  readonly tokenBudget?: number;
 }
 
 export function readDefinitionContent(definition: unknown): WorkerDefinitionContentShape {
@@ -65,6 +68,12 @@ export function readDefinitionContent(definition: unknown): WorkerDefinitionCont
     egressDeny: Array.isArray(record.egressDeny)
       ? record.egressDeny.filter((d): d is string => typeof d === 'string')
       : undefined,
+    tokenBudget:
+      typeof record.tokenBudget === 'number' &&
+      Number.isInteger(record.tokenBudget) &&
+      record.tokenBudget > 0
+        ? record.tokenBudget
+        : undefined,
   };
 }
 

@@ -2,8 +2,9 @@
  * lib/quotas: the quota keys (`application/task/quotas.ts` `QUOTA_KEY_VALUES` in the kernel —
  * not re-exported through `@nexttime/shared`, so mirrored here by hand): the five I18 axes and,
  * S10 E3-2a, the monthly evaluation budget; C-005 AT1, the bytes a workspace's chat attachments may
- * hold; legacy 967 stage 3 (W3-2), how many times a goal step's attempt is continued — each with a
- * human label, unit, and the value bounds
+ * hold; legacy 967 stage 3 (W3-2), how many times a goal step's attempt is continued; legacy 967
+ * stage 4, the most a definition or a goal step may declare for one Task — each with a human label,
+ * unit, and the value bounds
  * `set_quota` enforces server-side (`QUOTA_VALUE_SCHEMAS`/`HARD_MAX_DEPTH`, same file). Kept in
  * one place so `ModelsPage`'s read-only table and `governance/QuotaEditSheet`'s editor never drift
  * from each other — extend this file (not either component) when the kernel adds a key.
@@ -18,6 +19,7 @@ export const QUOTA_KEY_VALUES = [
   'evaluation.monthly_cost_budget_usd',
   'attachment.storage_bytes',
   'task.max_continuations',
+  'task.max_token_budget',
 ] as const;
 export type QuotaKey = (typeof QUOTA_KEY_VALUES)[number];
 
@@ -29,7 +31,8 @@ export interface QuotaKeyInfo {
   /** `undefined` — no upper bound enforced client-side (the kernel still enforces its own). */
   readonly max?: number;
   readonly integer: boolean;
-  /** Can this axis be set to "unlimited" (`value: null`)? Only the token and daily cost budgets —
+  /** Can this axis be set to "unlimited" (`value: null`)? Only the token budgets and the daily
+   *  cost budget —
    *  depth, concurrency, duration and the evaluation budget always resolve to a concrete number
    *  (`resolveQuotas`'s own defaults). */
   readonly nullable: boolean;
@@ -71,8 +74,10 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     min: 0,
     integer: true,
     nullable: true,
-    tipZh: '单个任务最多能用的模型用量（tokens）。',
-    tipEn: 'The most model usage (tokens) a single task may spend.',
+    // Legacy 967 stage 4: the budget of a Task whose definition (or goal step) declares none.
+    tipZh: '单个任务最多能用的模型用量（tokens）；定义或步骤声明了预算的按声明。',
+    tipEn:
+      'The most model usage (tokens) a single task may spend, unless its Worker definition or goal step declares a budget of its own.',
   },
   'task.default_duration_limit_sec': {
     zh: '每 Task 时长上限',
@@ -138,5 +143,19 @@ export const QUOTA_KEY_INFO: Readonly<Record<QuotaKey, QuotaKeyInfo>> = {
     tipZh: '快用完预算时最多续作几次；步骤续作占一次尝试、花目标预算。默认 3，0 关闭。',
     tipEn:
       'When a task nears its token budget with work left, how many times the platform carries it on. In a goal step each continuation counts as one of the step’s attempts and spends the goal’s budget; a delegated task is carried on by a new task with its own budget, counted in the workspace’s usage. 3 unless set; 0 turns it off.',
+  }, // Legacy 967 stage 4 (docs/tool-result-and-budget-design-2026-11-27.md §4.5): the most tokens
+  // a Worker definition's or a goal step's declared budget gives one Task. 2,000,000 unless set (the
+  // highest preset the definition editor offers); empty is no cap. A Task with none declared takes
+  // `task.default_token_budget`, which this does not cap.
+  'task.max_token_budget': {
+    zh: '声明预算上限',
+    en: 'Max declared token budget',
+    unit: 'tokens',
+    min: 1,
+    integer: true,
+    nullable: true,
+    tipZh: '定义或目标步骤给一个任务声明的预算最多到这里；没声明的任务不受它限制。',
+    tipEn:
+      'The most a Worker definition or a goal step may give one task as its declared token budget; a task with none declared takes the per-Task budget, which this does not cap.',
   },
 };

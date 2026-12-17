@@ -341,8 +341,10 @@ export const PackSkillContentWireSchema = z
 export type PackSkillContentWire = z.infer<typeof PackSkillContentWireSchema>;
 
 /** What a Worker item installs, for the person reviewing it. `capabilities` null: not declared, so
- *  a Worker of it gets the platform's default — observe and propose, never execute. A pack's Worker
- *  declares no gates and no model: those are the workspace's own (`PackWorkerBindingWire`). */
+ *  a Worker of it gets the platform's default — observe and propose, never execute. `tokenBudget`
+ *  null: not declared, so a Task of it starts with the workspace default; a number is held to the
+ *  workspace's `task.max_token_budget` (legacy 967 stage 4). A pack's Worker declares no gates and
+ *  no model: those are the workspace's own (`PackWorkerBindingWire`). */
 export const PackWorkerContentWireSchema = z
   .object({
     name: z.string(),
@@ -351,6 +353,7 @@ export const PackWorkerContentWireSchema = z
     skills: z.array(z.string()),
     capabilities: z.array(z.string()).nullable(),
     egressDeny: z.array(z.string()),
+    tokenBudget: z.number().int().positive().nullable(),
   })
   .strict();
 export type PackWorkerContentWire = z.infer<typeof PackWorkerContentWireSchema>;

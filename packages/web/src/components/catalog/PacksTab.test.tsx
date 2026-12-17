@@ -1040,6 +1040,7 @@ describe('PacksTab (能力包 · 可安装, S11 P1-C)', () => {
                 skills: ['docker-triage'],
                 capabilities: null,
                 egressDeny: [],
+                tokenBudget: 600000,
               },
               binding: { systems: [], source: 'none', gates: [], candidates: [], model: null },
               changedFields: ['description', 'name', 'skills', 'systemPrompt'],
@@ -1089,6 +1090,10 @@ describe('PacksTab (能力包 · 可安装, S11 P1-C)', () => {
     );
     expect(within(workerItem).getByTestId('catalog-pack-item-2-capabilities').textContent).toMatch(
       /平台默认.*不能执行需要审批的操作/,
+    );
+    // Legacy 967 stage 4: the budget the pack's Worker declares is shown before installing.
+    expect(within(workerItem).getByTestId('catalog-pack-item-2-token-budget').textContent).toBe(
+      'Token 预算：600,000 tokens',
     );
     expect(screen.getByTestId('catalog-pack-confirm-item-2').closest('label')?.textContent).toMatch(
       /新增这个 Worker：能委派任务的助手都可以调用它/,
@@ -1192,6 +1197,7 @@ describe('PacksTab (能力包 · 可安装, S11 P1-C)', () => {
           skills: [],
           capabilities: null,
           egressDeny: [],
+          tokenBudget: null,
         },
         binding: {
           systems: ['docker'],
@@ -1244,6 +1250,9 @@ describe('PacksTab (能力包 · 可安装, S11 P1-C)', () => {
       fireEvent.click(within(pane).getByTestId('catalog-pack-install-trigger'));
       const choice = await screen.findByTestId('catalog-pack-item-1-binding-choice');
       expect(choice.textContent).toMatch(/默认全部接上，可以取消勾选/);
+      expect(screen.getByTestId('catalog-pack-item-1-token-budget').textContent).toBe(
+        'Token 预算：没有声明，按工作区的每 Task 预算',
+      );
       const north = within(choice).getByTestId(
         'catalog-pack-item-1-binding-gate-gk-north',
       ) as HTMLInputElement;

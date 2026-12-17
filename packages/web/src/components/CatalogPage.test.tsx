@@ -1829,6 +1829,53 @@ describe('CatalogPage', () => {
     expect(entry.textContent).not.toContain('输出约定');
   });
 
+  it('legacy 967 stage 4: a Worker’s detail says the token budget it declares, or that its Tasks take the workspace’s', async () => {
+    const http = scriptedHttp({
+      list_worker_definitions: () => ({
+        items: [
+          {
+            id: 'wd-long',
+            version: 1,
+            kind: 'worker',
+            status: 'published',
+            definition: { name: 'Long runner', systemPrompt: 'Run.', tokenBudget: 600000 },
+          },
+          {
+            id: 'wd-plain',
+            version: 1,
+            kind: 'worker',
+            status: 'published',
+            definition: { name: 'Plain', systemPrompt: 'Run.' },
+          },
+          {
+            id: 'wd-entry',
+            version: 1,
+            kind: 'entry',
+            status: 'published',
+            definition: { systemPrompt: 'Entry.', capabilities: [] },
+          },
+        ],
+      }),
+    });
+    renderPage(http, 'workers');
+    const rows = await screen.findAllByTestId('catalog-row');
+    const rowOf = (text: string) =>
+      rows.find((row) => row.textContent?.includes(text)) as HTMLElement;
+    const long = await selectRow(rowOf('Long runner'));
+    expect(within(long).getByTestId('worker-detail-token-budget').textContent).toBe(
+      '600,000 tokens',
+    );
+    const plain = await selectRow(rowOf('Plain'));
+    expect(within(plain).getByTestId('worker-detail-token-budget-default').textContent).toBe(
+      '没有声明，按工作区的每 Task 预算',
+    );
+    // An entry definition declares no budget.
+    const entry = await selectRow(
+      rows.find((row) => row !== rowOf('Long runner') && row !== rowOf('Plain')) as HTMLElement,
+    );
+    expect(entry.textContent).not.toContain('Token 预算');
+  });
+
   it("Workers tab: the entry version in use and a Worker's newest version read apart (legacy 481)", async () => {
     const entry = (version: number, publishedAt: string) => ({
       id: 'wd-entry',
