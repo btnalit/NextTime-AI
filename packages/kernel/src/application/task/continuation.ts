@@ -8,6 +8,7 @@ import { outsideTransaction } from '../../substrate/tx-external-call/index.js';
 import { readExecuteAccess } from '../gates/execute-access.js';
 import type { OutboxDeliveryMeta } from '../outbox/index.js';
 import { RetryAuthorityLostError, principalDisabled, retryScopeNow } from './acting-authority.js';
+import { delegationOriginTakenBack } from './delegation-origin.js';
 import {
   type TaskHandoffJudgment,
   countContinuationsBefore,
@@ -55,15 +56,16 @@ import { QuotaExceededError, TASK_ROW_COLUMNS, type TaskRow, mapTaskRow } from '
  * the person has since excluded end the chain (`authority`); so do `task.max_continuations` along
  * the chain (`continuations`) and a Task quota (`quota`). A full concurrency quota is waited out on
  * the outbox's own retries for {@link CONTINUATION_CONCURRENCY_WAIT_MS} after the judgment, then ends
- * the chain (`concurrency`). A chain a client started — the first segment's Handle a child of an
- * MCP client's or a service's session — ends once that session is revoked (`authority`,
- * `caller_revoked`): by the person, which is how they take back what they gave that client (N7
- * 「授权被收回链就停」), or by the platform, which revokes the person's client sessions on a role
- * change (an upgrade too) and on a password change, so the client is asked again before the chain
- * goes on. The entry agent's own sessions are not asked: the container holds them and they turn
- * over, and the design lets a chain go on without the entry agent. Each ending is audited once on
- * the Task not continued (`task.not_continued`); its result stands as delivered, with what is left
- * listed.
+ * the chain (`concurrency`). A chain ends once the person took back the grant its head was
+ * started under (N7 「授权被收回链就停」; legacy 1118, `delegation-origin.ts`, which every segment
+ * carries): an MCP client's or a service's session revoked (`authority`, `caller_revoked`) — by
+ * the person, which is how they take back what they gave that client, or by the platform, which
+ * revokes the person's client sessions on a role change (an upgrade too) and on a password change,
+ * so the client is asked again before the chain goes on — or the API key a person's own call came
+ * with no longer theirs (`authority`, `api_key_revoked`). The entry agent's own sessions are not
+ * asked: the container holds them and they turn over, and the design lets a chain go on without
+ * the entry agent. Each ending is audited once on the Task not continued (`task.not_continued`);
+ * its result stands as delivered, with what is left listed.
  *
  * At most one successor: the check and the insert hold the person's quota lock, and the database
  * holds it too (`tasks_continued_from_uidx`, task/0021, whose guard also holds the person, the
@@ -238,9 +240,8 @@ async function admit(
   );
   const previousScope = previous.rows[0]?.scope;
   if (previousScope === undefined) return refuse('authority', { detail: 'no_previous_scope' });
-  if (await callerRevoked(client, workspaceId, task.id)) {
-    return refuse('authority', { detail: 'caller_revoked' });
-  }
+  const takenBack = await delegationOriginTakenBack(client, workspaceId, task.id);
+  if (takenBack !== null) return refuse('authority', { detail: takenBack });
   if (await principalDisabled(client, workspaceId, person)) {
     return refuse('authority', { detail: 'disabled' });
   }
@@ -275,14 +276,18 @@ async function admit(
 
   // The next segment: the same person, definition, input, observe scope and chat (the Turn that
   // generated the first), a fresh budget and duration — the workspace defaults, as for a Task the
-  // entry agent starts — and the Task it continues. Its Worker reads the handoff through
-  // `get_task`'s `continuationOf`.
+  // entry agent starts — the Task it continues, and the grant that Task was started under (legacy
+  // 1118, task/0022). Its Worker reads the handoff through `get_task`'s `continuationOf`.
   const inserted = await client.query(
     `insert into tasks (
        workspace_id, status, on_behalf_of, created_by_activity_id, worker_definition_id,
        worker_definition_version, input, token_budget, duration_limit_sec, observe_scope,
-       continued_from
-     ) values ($1, 'queued', $2, $3, $4, $5, $6::jsonb, $7, $8, $9::uuid[], $10)
+       continued_from, origin_session_id, origin_api_key_id
+     )
+     select $1, 'queued', $2, $3, $4, $5, $6::jsonb, $7, $8, $9::uuid[], $10,
+            previous.origin_session_id, previous.origin_api_key_id
+       from tasks previous
+      where previous.workspace_id = $1 and previous.id = $10
      returning ${TASK_ROW_COLUMNS}`,
     [
       workspaceId,
@@ -325,44 +330,6 @@ async function admit(
   });
   return { kind: 'admitted', next, scope, role };
 }
-
-/**
- * Whether the chain `taskId` ends was started by a client whose session has since been revoked —
- * by the person, or by the platform on a role or password change: its first segment's own Handle
- * is the child of a Handle of an MCP client's or a service's session, and that session is
- * `revoked`. A first segment with no parent Handle (a crash
- * retry's, or one started without a bearer Handle) is not asked.
- */
-async function callerRevoked(
-  client: PoolClient,
-  workspaceId: string,
-  taskId: string,
-): Promise<boolean> {
-  const result = await client.query(
-    `with recursive chain(id, continued_from, depth) as (
-       select id, continued_from, 0 from tasks where workspace_id = $1 and id = $2
-       union all
-       select t.id, t.continued_from, c.depth + 1
-         from tasks t join chain c on t.id = c.continued_from
-        where t.workspace_id = $1 and c.depth < $3
-     )
-     select 1
-       from chain c
-       join worker_runs w
-         on w.workspace_id = $1 and w.task_id = c.id and w.parent_worker_run_id is null
-       join capability_handles h on h.workspace_id = $1 and h.session_id = w.session_id
-       join capability_handles p on p.workspace_id = $1 and p.jti = h.parent_jti
-       join sessions s on s.workspace_id = $1 and s.id = p.session_id
-      where c.continued_from is null
-        and s.kind in ('mcp_session', 'service') and s.status = 'revoked'
-      limit 1`,
-    [workspaceId, taskId, TASK_CHAIN_DEPTH_READ],
-  );
-  return (result.rowCount ?? 0) > 0;
-}
-
-/** How far back {@link callerRevoked} walks a chain — past `task.max_continuations`' own limit. */
-const TASK_CHAIN_DEPTH_READ = 20;
 
 /**
  * Decides whether `taskId`, a top-level delegation whose handoff was judged near the line, is
