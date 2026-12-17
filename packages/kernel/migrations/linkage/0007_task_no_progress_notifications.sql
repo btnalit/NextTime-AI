@@ -15,7 +15,10 @@
 -- and is there again on the next upgrade; one before 0004 never reads the table. A
 -- `TaskNotContinued` outbox row an earlier kernel finds has no consumer there and is marked
 -- dispatched; its `task.not_continued` audit stands.
--- Undoing the schema change: delete the rows of this kind, then re-add linkage 0006's constraint.
+-- Undoing the schema change, with the kernel stopped: `delete from notifications where kind =
+-- 'task_no_progress';`, re-add linkage 0006's constraint, then `delete from schema_migrations
+-- where module = 'linkage' and version = 7` — without that last step the next upgrade skips this
+-- file, the old constraint refuses the kind, and its outbox rows end dead-lettered.
 --
 -- Cross-process bootstrap lock: same `linkage`-module key as 0001–0006.
 select pg_advisory_xact_lock(7241000601);
