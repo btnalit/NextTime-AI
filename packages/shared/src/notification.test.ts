@@ -17,6 +17,7 @@ const SAMPLES = {
   trigger_run_skipped: { data: { skipReason: 'overlap' } },
   trigger_run_failed: { data: { failure: 'plan_refused' } },
   goal_awaiting_confirmation: { data: {} },
+  task_no_progress: { data: { reason: 'no_progress', requester: true } },
 } as const;
 
 function sample(kind: keyof typeof SAMPLES) {
@@ -105,6 +106,17 @@ describe('NOTIFICATION_DATA_SCHEMAS', () => {
     expect(closed(z.record(z.string(), z.boolean()))).toBe(false);
     expect(closed(z.array(z.enum(['a'])))).toBe(false);
     expect(closed(z.enum(['a', 'b']).optional())).toBe(true);
+  });
+});
+
+describe('task_no_progress (legacy 967 stage 3, W3-3c)', () => {
+  it('names only the reasons that say a chain went round, and whether the reader asked for it', () => {
+    const data = NOTIFICATION_DATA_SCHEMAS.task_no_progress;
+    expect(data.safeParse({ reason: 'same_unfinished', requester: false }).success).toBe(true);
+    for (const reason of ['continuations', 'authority', 'quota', 'concurrency']) {
+      expect(data.safeParse({ reason, requester: true }).success, reason).toBe(false);
+    }
+    expect(data.safeParse({ reason: 'no_progress' }).success).toBe(false);
   });
 });
 

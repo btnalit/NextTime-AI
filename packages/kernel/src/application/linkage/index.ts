@@ -60,6 +60,9 @@ export type { GoalRunUpdatedSource } from './goal-consumer.js';
 export { registerTriggerUpdatedConsumer } from './trigger-consumer.js';
 export type { TriggerUpdatedSource } from './trigger-consumer.js';
 
+export { registerTaskNotContinuedConsumer } from './task-chain-consumer.js';
+export type { TaskNotContinuedSource } from './task-chain-consumer.js';
+
 export {
   PEEK_CONTEXT_ITEM_LIMIT,
   acknowledgeTurnContextItems,
@@ -101,6 +104,7 @@ import { registerActionRequestConsumers } from './action-request-consumer.js';
 import { registerBudgetWarningConsumer } from './budget-consumer.js';
 import type { LinkageDeps } from './deps.js';
 import { registerGoalRunUpdatedConsumer } from './goal-consumer.js';
+import { registerTaskNotContinuedConsumer } from './task-chain-consumer.js';
 import { registerTaskUpdatedConsumer } from './task-consumer.js';
 import { registerTriggerUpdatedConsumer } from './trigger-consumer.js';
 
@@ -111,7 +115,8 @@ type LinkageEventType =
   | 'ActionRequestUpdated'
   | 'BudgetWarning'
   | 'GoalRunUpdated'
-  | 'TriggerUpdated';
+  | 'TriggerUpdated'
+  | 'TaskNotContinued';
 
 /**
  * A single *generic* `subscribe<T>` method (not four separate non-generic overloads merged via
@@ -153,11 +158,13 @@ export function registerLinkageConsumers(
   const unsubscribeBudget = registerBudgetWarningConsumer(dispatcher, deps);
   const unsubscribeGoal = registerGoalRunUpdatedConsumer(dispatcher, deps);
   const unsubscribeTrigger = registerTriggerUpdatedConsumer(dispatcher, deps);
+  const unsubscribeTaskChain = registerTaskNotContinuedConsumer(dispatcher, deps);
   return () => {
     unsubscribeTask();
     unsubscribeActionRequests();
     unsubscribeBudget();
     unsubscribeGoal();
     unsubscribeTrigger();
+    unsubscribeTaskChain();
   };
 }

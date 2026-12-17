@@ -1716,6 +1716,43 @@ export function isMetaOntologyObjectType(objectType: string): objectType is Meta
 }
 
 // ---------------------------------------------------------------------------------------------
+// Legacy 967 stage 3 (docs/tool-result-and-budget-design-2026-11-27.md §4.6): a top-level
+// delegation that handed off near its budget is continued by the platform, or not.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Why the platform did not continue a top-level delegation that handed off near its budget
+ * (`application/task/continuation.ts`; the `task.not_continued` audit and the `TaskNotContinued`
+ * domain event carry it):
+ *   - `continuations`: its chain has had `task.max_continuations` continuations;
+ *   - `same_unfinished`: it handed off the same unfinished items as the segment it continues;
+ *   - `no_progress`: it made no gate call and observed no Fact its chain had not before (W3-3b);
+ *   - `authority`: its person is disabled, no longer starts Workers, or no longer has the
+ *     definition enabled;
+ *   - `quota`: a Task quota other than concurrency refused (the daily cost budget);
+ *   - `concurrency`: its person's concurrency quota stayed full past the wait.
+ */
+export const TASK_NOT_CONTINUED_REASON_VALUES = [
+  'continuations',
+  'same_unfinished',
+  'no_progress',
+  'authority',
+  'quota',
+  'concurrency',
+] as const;
+export type TaskNotContinuedReason = (typeof TASK_NOT_CONTINUED_REASON_VALUES)[number];
+export const TaskNotContinuedReasonSchema = asEnum(TASK_NOT_CONTINUED_REASON_VALUES);
+
+/** The reasons that say a chain went round rather than ran out (design §4.6 「没有进展」: the
+ *  same list is its early form) — the chain ends, and its people are told (`task_no_progress`). */
+export const TASK_NO_PROGRESS_REASON_VALUES = [
+  'same_unfinished',
+  'no_progress',
+] as const satisfies readonly TaskNotContinuedReason[];
+export type TaskNoProgressReason = (typeof TASK_NO_PROGRESS_REASON_VALUES)[number];
+export const TaskNoProgressReasonSchema = asEnum(TASK_NO_PROGRESS_REASON_VALUES);
+
+// ---------------------------------------------------------------------------------------------
 // CB7 in-app notifications (docs/console-backend-followup-design-2026-12-03.md §3 C-007;
 // migrations/linkage/0004_notifications.sql). A Notification is one person's pointer to a domain
 // event that concerns them — never the source of truth (the subject is), never free text.
@@ -1753,6 +1790,10 @@ export function isMetaOntologyObjectType(objectType: string): objectType is Meta
  *     `TriggerUpdated`.
  *   - `trigger_run_failed` (TR3): starting a scheduled run's goal was refused. From
  *     `TriggerUpdated`.
+ *   - `task_no_progress` (legacy 967 stage 3, W3-3c): the platform did not continue a top-level
+ *     delegation because its chain went round ({@link TASK_NO_PROGRESS_REASON_VALUES}); its result
+ *     stands as delivered. Its requester and every active owner hear of it — a Worker going round
+ *     spends the workspace's budget. From `TaskNotContinued`.
  */
 export const NOTIFICATION_KIND_VALUES = [
   'action_request_pending',
@@ -1766,6 +1807,7 @@ export const NOTIFICATION_KIND_VALUES = [
   'trigger_run_skipped',
   'trigger_run_failed',
   'goal_awaiting_confirmation',
+  'task_no_progress',
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KIND_VALUES)[number];
 export const NotificationKindSchema = asEnum(NOTIFICATION_KIND_VALUES);
@@ -1799,6 +1841,7 @@ export const NOTIFICATION_KIND_SUBJECT_TYPE: Readonly<
   trigger_run_skipped: 'trigger',
   trigger_run_failed: 'trigger',
   goal_awaiting_confirmation: 'goal_run',
+  task_no_progress: 'task',
 };
 
 /** The ActionRequest statuses an `action_request_decided` notification reports: a person's
