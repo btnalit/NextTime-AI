@@ -951,10 +951,26 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **升级影响**：
   - 已确认、还在跑的目标，预算是按旧计法确认的，升级后同样的数大约能花到原来的三倍；墙钟与日成本上限照旧管着。工作区每日 token 预算同样按计入量判，同样的配额能跑的调用更多。
   - 目标外 Worker 起的子 Task 不再各拿一份默认预算：调用方没用完的不到 2 个 token 时，`invoke_worker` 返回 429 `task_budget_exhausted`。依赖「每个子 Task 都有满额默认预算」的 Worker 定义，升级后子 Task 会更早停下。
-  - 内核与运行时镜像同版本升级（结果契约的 `unfinished`、`get_task` 的 `continuationOf`）。不想要续作的工作区把 `task.max_continuations` 设为 0；已经开始的段照常跑完。链结束的说明与通知、执行类请求去重（W3-3c、W3-3d）和修遗留 1118（被收回的授权不再被续作与崩溃重试带下去）都和这一版一起发（`loop.json` 的 `release.freeze`）。只在容器的 shell 里干活、不经过门的 Worker 永远看不出进展：它的链第一次续作照常，第二次就停（偏严，设计 §4.6）。
+  - 内核与运行时镜像同版本升级（结果契约的 `unfinished`、`get_task` 的 `continuationOf`）。不想要续作的工作区把 `task.max_continuations` 设为 0；已经开始的段照常跑完。链结束的说明与通知、执行类请求去重（W3-3c、W3-3d）和修遗留 1118（被收回的授权不再被续作与崩溃重试带下去）都和这一版一起发（`loop.json` 的 `release.freeze`，§3.259）。只在容器的 shell 里干活、不经过门的 Worker 永远看不出进展：它的链第一次续作照常，第二次就停（偏严，设计 §4.6）。
   - 应用 llm-usage 0005 期间 `llm_usage` 表被锁，旧栈对它的写入排队，迁移提交后才继续；回填把每一行改写一遍，表在迁移期间暂时接近翻倍，之后由 autovacuum 回收。
 - **窗口前**（只读，不阻断升级）：记下 `llm_usage` 的行数和表大小，估迁移时长与磁盘余量：`docker compose exec -T postgres psql -U nexttime -d nexttime -c "select count(*), pg_size_pretty(pg_total_relation_size('llm_usage')) from llm_usage;"`。表很大时把窗口留长一些，并确认数据盘的余量放得下翻倍。
 - **回滚**：六个迁移都可逆（§6）。goal 0025 要先停内核、清掉等续作的步骤记的 `continues_task_id`，再切回上一版；只回退代码时上一版按全额判预算，见 §6 task 0018 那一行。
+
+### 3.259 授权被收回链就停；没有进展的链通知人；续作复用链上的执行类请求（遗留 1118，遗留 967 阶段 3 的 W3-3c、W3-3d；core 0070，task 0022，linkage 0007，0.70.1 之后的下一版）
+
+> 主机步骤：无；维护者本人：否
+
+- **以前**：续作与崩溃重试按请求人的角色重新签 Handle，起作的客户端会话被撤销、或起作用的 API key 被清掉或换掉之后，链照样续、Worker 照样重试。续作链因为没有进展停下时只在审计里记一条，请求人看到的是这一段「已完成」，所有者什么都看不到。目标外续作的下一段看不到链上发过哪些执行类请求，换个幂等键再发就是一条新请求：已经执行的要人再批一次，结果未知的同一个 Operation 可能再做一次。
+- **现在**：
+  - Task 记下起作时凭的授权：MCP 客户端或服务的会话，或人工通道那把 API key 的 id（core 0070 给 API key 一个随 key 变的 id，task 0022 记来源）。会话被撤销、或此人当前的 key 已不是那一把（被清掉或被 `rotate_api_key` 换掉），续作不再起（`task.not_continued` 的 `authority`：`caller_revoked` / `api_key_revoked`），崩溃重试不再做，Task 按 `worker_failed` 失败（`task.fail` 带 `retryWithheld`）。Worker 起的子 Task 和续作的后继沿用链头的来源（#1801）。
+  - 续作链因为交回的清单和上一段一样、或没有进展停下时，请求人和工作区每个在用的所有者各收到一条通知（`task_no_progress`，点开是那个 Task）；段数到上限、准入不过结束的照常交付，不通知（#1804）。
+  - 续作的一段在 `get_task` 和 Worker 的上下文里看得到上一段的 `output` 和这条链发过的执行类请求（最新 50 条，带状态，不带参数）。目标外的续作再发上一段发过的同一个执行类请求时，拿回原来那条，不再要人重批；同一个 Operation 有结果未知、还没核对的请求时，新的请求被拒（409 `action_in_doubt`），等人核对（#1805）。
+- **升级影响**：
+  - 改密码会让用 API key 和客户端会话起的链停下，控制台和入口智能体起的链不停（要停用 `cancel_task`）；`rotate_api_key` 不撤销用旧 key 签出的客户端会话，从那种会话起的链换 key 不停，撤销会话才停。收回时正在跑的那一段照常跑完，靠它自己 Handle 的期限与预算兜底（遗留 1119）。
+  - 升级前已经在跑、用 API key 起的 Task 记不出来源（key 从来没记过），跨过升级之后重试和续作不做这项检查；客户端会话的来源由 task 0022 补上。
+  - core 0070 应用期间 `principals` 整表被锁（每把已签的 key 写一次），旧栈在这期间的认证排队，迁移提交后继续。
+  - 控制台的审计页还说不出 `api_key_revoked` 与 `retryWithheld`，W3-4 补。没有手工步骤。
+- **回滚**（§6 三行）：可以只回退代码。本版起的带来源的 Task，在上一版下它的 Worker 不能再起子 Worker（task 0022 的触发器拒绝，按失败处理）；`task_no_progress` 通知在上一版不显示，下次升级又出现。要连 schema 一起撤，语句在三个迁移的头注释里；linkage 0007 要先删这种通知的行，并删 `schema_migrations` 里 linkage 7 那一行。
 
 ## 4. Hotfix 流程
 
@@ -1054,6 +1070,9 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | task `0020_task_handoff_judgments`（遗留 967 阶段 3 W3-1）：新表 `task_handoff_judgments` 与守卫函数 `task_handoff_judgments_guard` | 可逆 | 纯新增，上一版不认这张表；出站队列里的 `TaskHandoffReported` 在上一版没有消费者，被直接标为已派发。上一版的结果契约不认 `unfinished`，带这个字段的上报被拒并写明字段名；只有回退前启动的 Worker 会给模型这个字段，去掉它再报一次即可 | 只需回退代码，表留着。要撤 schema：内核停着时 `drop table task_handoff_judgments; drop function task_handoff_judgments_guard();`，再删 `schema_migrations` 里 task 20 那一行 |
 | 0.70.1 之后的下一版 | task `0021_task_continued_from`（遗留 967 阶段 3 W3-2）：`tasks` 加列 `continued_from`（外键 `tasks_continued_from_fkey`），唯一索引 `tasks_continued_from_uidx`（一个 Task 最多被续一次），触发器 `tasks_continued_from_guard` | 可逆 | 上一版的内核不认这一列，也不续作 | 只需回退代码，列留着。要撤 schema：内核停着时 `drop trigger tasks_continued_from_guard on tasks; drop function tasks_continued_from_guard(); drop index tasks_continued_from_uidx; alter table tasks drop constraint tasks_continued_from_fkey, drop column continued_from;`，再删 `schema_migrations` 里 task 21 那一行 |
 | 0.70.1 之后的下一版 | goal `0025_step_continuation`（遗留 967 阶段 3 W3-2）：`step_runs` 加列 `continues_task_id`，约束 `step_runs_continues_task`，触发器 `step_runs_continuation_guard`；`step_run_transition_allowed` 多两条边 running → ready、waiting → ready，重述 goal 0003 的 `step_runs_status_guard` | 可逆 | 上一版的推进器不续作，它的步骤转移不写这一列。本版留在 ready 等续作的步骤，上一版会当普通尝试启动、拿不到交接；这一列还记着 Task 时那次启动会被约束拒绝（上一版的 UPDATE 不动这一列），所以回滚前要清掉。上一版的测试断言转移表等于它自己的边集，`reversibility-deltas.json` 记了这一处 | 回滚前先 `docker compose stop kernel`，再执行迁移头部那条 `update step_runs set continues_task_id = null where continues_task_id is not null`（步骤仍是 ready），再按 §5 切回上一版；新内核还在跑时清，推进器可能马上又写进一条续作。要撤 schema：内核停着时按迁移头恢复 goal 0001 的 `step_run_transition_allowed` 与 goal 0003 的 `step_runs_status_guard`，删触发器 `step_runs_continuation_guard` 及其函数、约束 `step_runs_continues_task` 与列，再删 `schema_migrations` 里 goal 25 那一行 |
+| 0.70.1 之后的下一版 | core `0070_principal_api_key_id`（遗留 1118）：`principals` 加列 `api_key_id`（给每把已签的 key 回填一个），约束 `principals_api_key_id_with_hash`，触发器 `principals_rekey_api_key_id` | 可逆 | 上一版的代码不提这一列；触发器让 id 跟着它写的 key 走（签、换、清都一样），约束不会拒绝它的写入 | 只需回退代码。要撤 schema：内核停着时执行迁移头注释那条语句（删触发器与函数，删列连带约束），再删 `schema_migrations` 里 core 70 那一行 |
+| 0.70.1 之后的下一版 | task `0022_task_delegation_origin`（遗留 1118）：`tasks` 加列 `origin_session_id`（外键 `tasks_origin_session_fk`）、`origin_api_key_id`，约束 `tasks_delegation_origin_one_kind`，触发器 `tasks_delegation_origin_guard`、`worker_runs_delegation_origin_inherited`；回填客户端会话来源 | 可逆 | 上一版写和读 `tasks` 都点名列，从不写这两列，它起的 Task 没有来源，不会因此被拒。一个条件：本版起的带来源的 Task，在上一版下它的 Worker 不能再起子 Worker（`worker_runs_delegation_origin_inherited` 拒绝，按失败处理） | 只需回退代码；回退后那些带来源的 Task 再委派会失败，要继续就重新起。要撤 schema：内核停着时执行迁移头注释那条语句（两个触发器及函数，两列连带约束），再删 `schema_migrations` 里 task 22 那一行 |
+| 0.70.1 之后的下一版 | linkage `0007_task_no_progress_notifications`（遗留 967 阶段 3 W3-3c）：约束 `notifications_kind_subject` 多一种 kind `task_no_progress`（对象类型 `task`） | 可逆 | 上一版（0.70.1）没有这张表，linkage 0004–0007 同在这一版；带 0004 的版本只列、只数它 `KNOWN_KINDS` 里的种类，这种行不进它的任何读，下次升级又出现；它没有 `TaskNotContinued` 的消费者，出站行直接标为已派发 | 只需回退代码。要撤 schema（内核停着）：先删这种 kind 的行，再按 linkage 0006 重建约束，再删 `schema_migrations` 里 linkage 7 那一行（不删的话下次升级跳过 0007，旧约束拒绝这种 kind，出站行进死信） |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：
