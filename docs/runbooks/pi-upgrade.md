@@ -427,6 +427,13 @@ override；在 bundle 里 `grep -l 'GLOBSTAR' dist/bundle/chunks/*` 确认它是
 每次升级 pi：看新版 `package.json` 的 `ws` 是否已经不低于 8.23.0、`cross-spawn` 是否不低于 7.1.0，是的话删掉对应的两处
 override；在 bundle 里 `grep -l 'maxPendingAutoPongs' dist/bundle/chunks/*` 找得到，说明内联的 ws 已是修复版。遗留 558 记着这三个包。
 
+`semver` 同样（2026-12-17，0.71.0 发版前审计）：pi 1.1.0 把它钉死在 7.8.5，有一条 moderate 通告 GHSA-rfgr-cjwv-66j6（版本范围解析的
+ReDoS）。#1802 只抬了根目录 `pnpm-workspace.yaml` 那份；这个锁文件 `pnpm audit` 读不到，是 Dependabot 告警报出来的。现在两处
+`overrides` 都是 `^7.8.6`，`scripts/pr-gate.mjs release` 也对 `deploy/worker-runtime/pi` 的锁文件跑 `npm audit`。bundle 里内联的那份
+仍是 7.8.5：要能控制传给它的范围字符串才能触发，最坏是单个 Worker 容器内的 CPU。每次升级 pi：看新版 `package.json` 的
+`semver` 是否已经不低于 7.8.6，是的话删掉这两处 override；在 bundle 里 `grep -l 'SEMVER_SPEC_VERSION' dist/bundle/chunks/*`
+确认它是否仍内联 semver。
+
 这也是为什么没有用派发文字建议的"Dockerfile ARG"方案：ARG 的默认值仍然是硬编码字面量（除非
 再改 `docker-compose.yml` 的 build args，把版本号从 shell 传进去），并没有真正减少一份拷贝，
 反而多了一条"构建调用方式必须同步改"的隐性契约，且 Dockerfile 头部注释已经明确"本机无 Docker，
