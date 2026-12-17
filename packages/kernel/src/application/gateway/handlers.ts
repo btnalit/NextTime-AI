@@ -53,6 +53,7 @@ import {
 } from '../../application/linkage/index.js';
 import {
   type CanReadGoal,
+  type ChainSegment,
   type ContinuationContext,
   DERIVED_TASK_IDEMPOTENCY_KEY_PREFIX,
   type InvokeWorkerInput,
@@ -80,9 +81,11 @@ import {
   proposeDefinitionFromCombination,
   readCombinationCandidates,
   readContinuationContext,
+  readContinuedByOfTasks,
   readHandleObserveExclusions,
   readProcedureOutcomeHints,
   readTaskAttributions,
+  readTaskChain,
   readWorkerDefinitionStats,
   reapLiveWorkerRunsWith,
   resolveParentAuthority,
@@ -2751,8 +2754,10 @@ function toWireTask(
     readonly fromTrigger?: FromTriggerView;
     /** Legacy 967 stage 3 (W3-2): the Task it continues and its handoff, for `get_task`. */
     readonly continuationOf?: ContinuationContext;
-    /** Legacy 967 stage 3 (W3-3): the Task that continues it, for `get_task`. */
+    /** Legacy 967 stage 3 (W3-3): the Task that continues it — W3-4: for `list_tasks` too. */
     readonly continuedBy?: string;
+    /** Legacy 967 stage 3 (W3-4): the chain it belongs to, for `get_task`. */
+    readonly chain?: { readonly segments: readonly ChainSegment[] };
   } = {},
 ) {
   const turn = task.createdByActivityId
@@ -2817,7 +2822,19 @@ function toWireTask(
     ...(options.continuationOf !== undefined
       ? { continuationOf: shownFreeTextIn(options.continuationOf) as ContinuationContext }
       : {}),
+    // W3-4: the Task it continues, on every read of it.
+    ...(task.continuedFrom !== null ? { continuedFrom: task.continuedFrom } : {}),
     ...(options.continuedBy !== undefined ? { continuedBy: options.continuedBy } : {}),
+    ...(options.chain !== undefined
+      ? {
+          chain: {
+            segments: options.chain.segments.map((segment) => ({
+              ...segment,
+              createdAt: segment.createdAt.toISOString(),
+            })),
+          },
+        }
+      : {}),
   };
 }
 
@@ -2914,12 +2931,9 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
       : null;
   // W3-3: and the Task that continues it, if any (one at most, task/0021) — it acts for the same
   // person (the 0021 guard), so whoever may read this Task may read that one.
-  const continuedBy = (
-    await client.query<{ id: string }>(
-      'select id from tasks where workspace_id = $1 and continued_from = $2',
-      [workspaceId, task.id],
-    )
-  ).rows[0]?.id;
+  const continuedBy = (await readContinuedByOfTasks(client, workspaceId, [task.id])).get(task.id);
+  // W3-4: and the whole chain, first segment to last — one person's work, likewise.
+  const chain = await readTaskChain(client, workspaceId, task.id);
   // The Task's own Worker reads the input it runs on as stored (`toWireTask`'s doc comment).
   const sessionId = ctx?.claims?.sid;
   const ownWorker =
@@ -2930,6 +2944,7 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
       ...(fromTrigger ? { fromTrigger } : {}),
       ...(continuationOf ? { continuationOf } : {}),
       ...(continuedBy !== undefined ? { continuedBy } : {}),
+      ...(chain !== null ? { chain } : {}),
       // Legacy 761: and learns which capabilities its Handle holds — the verified claims
       // `authorizeCapabilityCall` checks every call against — so it does not call one that is
       // refused as `not_in_scope` (worker mode's `search` for context).
@@ -2995,11 +3010,22 @@ const listTasksHandler: CapabilityHandler = async (client, workspaceId, params) 
     workspaceId,
     page.items.map(({ task }) => task.id),
   );
+  // Legacy 967 stage 3 (W3-4): the Task that continues each one, so a reader shows a chain as one
+  // piece of work. The same person's (task/0021), so on this caller's page whenever the Task is.
+  const successors = await readContinuedByOfTasks(
+    client,
+    workspaceId,
+    page.items.map(({ task }) => task.id),
+  );
   return {
     result: {
       items: page.items.map(({ task, workerRuns }) => {
         const fromTrigger = origins.get(task.id);
-        return toWireTask(task, workerRuns, attributions, fromTrigger ? { fromTrigger } : {});
+        const continuedBy = successors.get(task.id);
+        return toWireTask(task, workerRuns, attributions, {
+          ...(fromTrigger ? { fromTrigger } : {}),
+          ...(continuedBy !== undefined ? { continuedBy } : {}),
+        });
       }),
       ...(page.nextCursor !== undefined ? { nextCursor: page.nextCursor } : {}),
       ...(page.truncated !== undefined ? { truncated: page.truncated } : {}),

@@ -32,6 +32,7 @@ import {
   taskNeed,
 } from '../lib/tasks.js';
 import { ProxyOutcomeNote } from './ProxyOutcomeNote.js';
+import { TaskChainLead, TaskChainSegments, useTaskChain } from './TaskChain.js';
 import { TaskToolCalls } from './TaskToolCalls.js';
 import { LinkedApprovals } from './approvals/LinkedApprovals.js';
 import { nameOf } from './approvals/useDirectoryNames.js';
@@ -91,6 +92,11 @@ export interface TaskDetailProps {
  * redoes an earlier attempt that handed back no accepted result, a link to that attempt's Task and
  * where its last report broke the contract.
  *
+ * Legacy 967 stage 3 (W3-4): a Task the platform carried on in segments (or that handed back work
+ * left) shows its chain (`TaskChain`): on a segment that was carried on, which one it is and a link
+ * to the last; under 概览, every segment, the last first, with what it counted and used, how its
+ * handoff was judged and what came after it.
+ *
  * S11 W1a: 运行环境 under the runs — for each run, what it ran with (WorkerDefinition version,
  * model, platform build, runtime image, the system prompt's digest — never the prompt). A proxy
  * outcome (an agent's own report) says it is not counted toward attainment.
@@ -124,6 +130,8 @@ export function TaskDetail({
   const provenance = auditHref({ resourceType: 'task', resourceId: task.id });
   const canOpen = useCanOpen();
   const attributionItems = attributionRows(task, principalNames, t);
+  // Legacy 967 stage 3 (W3-4): the chain this Task is a segment of, if any.
+  const chain = useTaskChain(task, http);
 
   const overviewItems: KeyValueItem[] = [
     {
@@ -386,12 +394,15 @@ export function TaskDetail({
           </p>
         ) : null}
         <RedactedNote value={need} testId="task-need-redacted" />
+        <TaskChainLead chain={chain} taskId={task.id} />
       </header>
 
       <section className="stack-s">
         <span className="section-title">{t('概览', 'Overview')}</span>
         <KeyValue items={overviewItems} />
       </section>
+
+      <TaskChainSegments chain={chain} taskId={task.id} />
 
       <section className="stack-s" data-testid="task-attribution">
         <span className="section-title">{t('结果归因', 'Attribution')}</span>

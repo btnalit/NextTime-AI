@@ -2796,17 +2796,17 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
       'These agents are paused by the evaluation seal, so this call, Worker start, chat turn or evaluation did not run.',
   },
   'task.budget_handed_down': {
-    zh: '预算已分给子任务',
+    zh: '预算已借给子任务',
     en: 'Budget lent to a child task',
     zhHint:
-      '这个任务起了一个子任务，子任务的 Token 预算从这个任务没用完的部分里分走；子任务结束时没用完的会还回来。',
+      '这个任务起了一个子任务，子任务的 Token 预算从这个任务没用完的部分里借走；子任务结束时没用完的会还回来。',
     enHint:
       'This task started a child task, whose token budget came out of what this task had not spent; what the child does not spend comes back when it ends.',
   },
   'task.budget_handed_back': {
-    zh: '子任务预算已还回',
-    en: 'Child task budget returned',
-    zhHint: '子任务结束了，它从这个任务分走、没用完的 Token 预算还回了这个任务。',
+    zh: '子任务已还回预算',
+    en: 'Child task returned its budget',
+    zhHint: '子任务结束了，它从这个任务借走、没用完的 Token 预算还回了这个任务。',
     enHint:
       'A child task ended, and the part of the token budget it had from this task and did not spend came back to this task.',
   },
@@ -2822,10 +2822,9 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   'task.not_continued': {
     zh: '任务未续作',
     en: 'Task not continued',
-    zhHint:
-      '这个任务快用完 Token 预算时还有没做完的事，但没有接着做：续作次数到了上限、交回的未完成清单和上一个任务的一样、和它接着做的那几个任务相比没有新的门调用也没有新观察到的事实、这个人已没有起这个 Worker 的权限，或配额、并发已满。',
+    zhHint: '这个任务快用完 Token 预算时还有没做完的事，但没有接着做；原因见下。',
     enHint:
-      'This task neared its token budget with work left but was not carried on: the continuations ran out, it handed back the same unfinished list as the task before it, it made no gate call and observed no fact the tasks it carried on from had not, its person may no longer start this Worker, or a quota or concurrency limit was full.',
+      'This task neared its token budget with work left but was not carried on; the reason is below.',
   },
   'action_request.release': {
     zh: '动作已放行',

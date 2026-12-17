@@ -1721,6 +1721,23 @@ export function isMetaOntologyObjectType(objectType: string): objectType is Meta
 // ---------------------------------------------------------------------------------------------
 
 /**
+ * The kernel's verdict on a handoff (legacy 967 stage 3, W3-1; migrations/task/0020): whether a
+ * Task that reported `unfinished` items stopped near its token budget's line —
+ *   - `budget_share`: what is left of its budget is less than a set share of it;
+ *   - `recent_calls`: what is left is less than a few of its latest calls would count;
+ *   - `not_near`: neither — it handed off with room left, an honest wrap-up;
+ *   - `no_budget`: it has no token budget, so there is no line to be near.
+ */
+export const HANDOFF_JUDGMENT_REASON_VALUES = [
+  'budget_share',
+  'recent_calls',
+  'not_near',
+  'no_budget',
+] as const;
+export type HandoffJudgmentReason = (typeof HANDOFF_JUDGMENT_REASON_VALUES)[number];
+export const HandoffJudgmentReasonSchema = asEnum(HANDOFF_JUDGMENT_REASON_VALUES);
+
+/**
  * Why the platform did not continue a top-level delegation that handed off near its budget
  * (`application/task/continuation.ts`; the `task.not_continued` audit and the `TaskNotContinued`
  * domain event carry it):

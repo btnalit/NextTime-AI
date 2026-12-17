@@ -253,7 +253,7 @@ function renderContinuation(continuationOf: unknown): string | undefined {
       ? [
           `Execute requests made so far, oldest first${more}:`,
           ...requests.map(renderChainRequest),
-          'Do not request again an action that ran or still waits for its decision. One rejected, refused, expired or withdrawn may be requested again if it is still needed: it is decided again. One whose outcome is unknown is not requested again unless a person decided to run it again, and while nobody has checked it, no other request of its operation is made: list it in `unfinished` for a person to check.',
+          'Do not request again an action that ran or still waits for its decision. One rejected, refused, expired or withdrawn, or one that failed before it ran, may be requested again if it is still needed: it is decided again. One whose outcome is unknown is not requested again unless a person decided to run it again, and while nobody has checked it, no other request of its operation is made: list it in `unfinished` for a person to check.',
         ]
       : []),
     'Still to do:',

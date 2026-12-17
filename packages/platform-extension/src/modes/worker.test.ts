@@ -1142,7 +1142,7 @@ describe('registerWorkerMode', () => {
         '- hosts.drain (gate gate-1): pending_approval',
         '- hosts.restart on Host h5 (gate gate-1): failed, outcome unknown; checked: effect_absent, to run again',
         '- hosts.drain on Host h6 (gate gate-2): failed, not delivered',
-        'Do not request again an action that ran or still waits for its decision. One rejected, refused, expired or withdrawn may be requested again if it is still needed: it is decided again. One whose outcome is unknown is not requested again unless a person decided to run it again, and while nobody has checked it, no other request of its operation is made: list it in `unfinished` for a person to check.',
+        'Do not request again an action that ran or still waits for its decision. One rejected, refused, expired or withdrawn, or one that failed before it ran, may be requested again if it is still needed: it is decided again. One whose outcome is unknown is not requested again unless a person decided to run it again, and while nobody has checked it, no other request of its operation is made: list it in `unfinished` for a person to check.',
         'Still to do:',
         '- restart h4',
         'Pick up from there: do what is still to do without redoing what is done, and report the whole result once you are done. If you stop before the end, list what is left in `unfinished` again.',

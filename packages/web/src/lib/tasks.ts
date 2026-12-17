@@ -5,6 +5,7 @@ import type {
   ReworkOfWire,
   RunEnvironmentWire,
   SkillLoadWire,
+  TaskChainWire,
   TaskPurpose,
   TaskStatus,
   TurnAttributionWire,
@@ -80,6 +81,13 @@ export interface TaskSummary {
    *  in its trial workspace — `onBehalfOf` is then the administrator's own Principal. Absent for
    *  every other Task. */
   readonly adminAgentSessionId?: string;
+  /** Legacy 967 stage 3 (W3-4): the Task this one continues, and the one that continues it — in
+   *  `list_tasks` and `get_task` alike. Absent when there is none, and from older kernels. */
+  readonly continuedFrom?: string;
+  readonly continuedBy?: string;
+  /** Legacy 967 stage 3 (W3-4): `get_task` only — the chain this Task belongs to, first segment to
+   *  last (`lib/task-chain.ts`). */
+  readonly chain?: TaskChainWire;
 }
 
 /** `list_worker_definitions` row (`toWireWorkerDefinition`, handlers.ts) — only what the Tasks

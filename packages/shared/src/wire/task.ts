@@ -3,6 +3,8 @@ import { ToolCallMessageContentSchema } from '../chat-message-content.js';
 import {
   ActionRequestFailureKindSchema,
   ActionRequestStatusSchema,
+  HandoffJudgmentReasonSchema,
+  TaskNotContinuedReasonSchema,
   TaskPurposeSchema,
   TaskStatusSchema,
   WorkerRunStatusSchema,
@@ -189,6 +191,66 @@ export const ContinuationOfWireSchema = z
   .strict();
 export type ContinuationOfWire = z.infer<typeof ContinuationOfWireSchema>;
 
+/** Legacy 967 stage 3 (W3-4, design §4.6 「能看见」): one segment of a chain — a Task that handed
+ *  off near its budget, the Tasks that continued it, and so on (`tasks.continued_from`). What it
+ *  used, counted and was given; the kernel's judgment of its handoff; and what came after it. */
+export const TaskChainSegmentWireSchema = z
+  .object({
+    taskId: z.string(),
+    status: TaskStatusSchema,
+    tokenBudget: z.number().nullable(),
+    tokensUsed: z.number(),
+    tokensCounted: z.number(),
+    createdAt: z.string(),
+    /** The kernel's judgment of the handoff it reported (task/0020): `pending` until the judgment
+     *  is written, then `judged` with its verdict. Absent while it has reported no unfinished
+     *  items. */
+    handoff: z
+      .discriminatedUnion('state', [
+        z.object({ state: z.literal('pending') }).strict(),
+        z
+          .object({
+            state: z.literal('judged'),
+            nearLine: z.boolean(),
+            reason: HandoffJudgmentReasonSchema,
+          })
+          .strict(),
+      ])
+      .optional(),
+    /** What came after it: the segment that continues it (`continued`), or the platform's decision
+     *  not to and why (`not_continued`, the `task.not_continued` audit's reason). Absent while
+     *  nothing is decided after it — it is still running, handed nothing off, was judged not near
+     *  its line, or is a goal step's attempt, whose goal decides (on the goal's page). */
+    next: z
+      .discriminatedUnion('kind', [
+        z.object({ kind: z.literal('continued'), taskId: z.string() }).strict(),
+        z
+          .object({
+            kind: z.literal('not_continued'),
+            reason: TaskNotContinuedReasonSchema,
+            /** For `continuations`: the limit it ran into, as the `task.not_continued` audit
+             *  recorded it — 0 is continuations turned off for the workspace. */
+            maxContinuations: z.number().int().nonnegative().optional(),
+          })
+          .strict(),
+      ])
+      .optional(),
+  })
+  .strict();
+export type TaskChainSegmentWire = z.infer<typeof TaskChainSegmentWireSchema>;
+
+/** Legacy 967 stage 3 (W3-4): the most segments a chain is read with — `task.max_continuations`
+ *  is at most 10, so a chain has at most 11. */
+export const TASK_CHAIN_SEGMENTS_READ = 20;
+
+/** Legacy 967 stage 3 (W3-4): the chain a Task belongs to, first segment to last — the same from
+ *  whichever segment it is read. One person's work (task/0021): whoever may read one segment may
+ *  read them all. */
+export const TaskChainWireSchema = z
+  .object({ segments: z.array(TaskChainSegmentWireSchema).min(1) })
+  .strict();
+export type TaskChainWire = z.infer<typeof TaskChainWireSchema>;
+
 export const TaskWireSchema = z
   .object({
     id: z.string(),
@@ -238,10 +300,17 @@ export const TaskWireSchema = z
      *  handoff (`tasks.continued_from`, task/0021). Absent for a Task that continues nothing, and
      *  from `list_tasks`. */
     continuationOf: ContinuationOfWireSchema.optional(),
-    /** Legacy 967 stage 3 (W3-3): only in `get_task`'s answer — the Task that continues this one
-     *  (its `continuationOf` names this one back). Absent while nothing continues it, and from
-     *  `list_tasks`. */
+    /** Legacy 967 stage 3 (W3-4): the Task this one continues (`tasks.continued_from`), in
+     *  `get_task` and `list_tasks` alike. Absent for a Task that continues nothing. */
+    continuedFrom: z.string().optional(),
+    /** Legacy 967 stage 3 (W3-3): the Task that continues this one (its `continuationOf` names
+     *  this one back). Absent while nothing continues it. W3-4: in `list_tasks` too, so a reader
+     *  shows a chain as one piece of work. */
     continuedBy: z.string().optional(),
+    /** Legacy 967 stage 3 (W3-4): only in `get_task`'s answer — the chain this Task belongs to,
+     *  when it continues one, is continued, or reported a handoff. Absent otherwise, and from
+     *  `list_tasks`. */
+    chain: TaskChainWireSchema.optional(),
     /** S11 GO11: the only Gatekeepers this Task's Workers may observe through, fixed when the Task
      *  was created — `[]` = none at all. `null` = the Task sets no scope: its Workers observe what
      *  the member's agent may. */
