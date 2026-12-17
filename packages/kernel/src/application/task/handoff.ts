@@ -460,6 +460,36 @@ export async function readChainActionRequests(
   return { requests, more: total - requests.length };
 }
 
+/**
+ * Legacy 967 stage 3 (W3-3d): the WorkerRuns of the Tasks before `taskId` in its chain — every one
+ * it continues, along `continued_from` (task/0021) — whose requests a request of `taskId`'s Worker
+ * is given back (`governance/approval`'s `requestAction`, `continuation`). The same Tasks and runs
+ * {@link readChainActionRequests} lists: a request of a Task one of them delegated to is that
+ * Task's. Empty for a Task that continues nothing.
+ */
+export async function readEarlierSegmentWorkerRuns(
+  client: PoolClient,
+  workspaceId: string,
+  taskId: string,
+): Promise<string[]> {
+  const result = await client.query<{ id: string }>(
+    `with recursive chain (id) as (
+       select continued_from from tasks
+        where workspace_id = $1 and id = $2 and continued_from is not null
+       union all
+       select t.continued_from
+         from chain c
+         join tasks t on t.workspace_id = $1 and t.id = c.id
+        where t.continued_from is not null
+     )
+     select w.id
+       from chain c
+       join worker_runs w on w.workspace_id = $1 and w.task_id = c.id`,
+    [workspaceId, taskId],
+  );
+  return result.rows.map((row) => row.id);
+}
+
 /** What `get_task` shows a continuation of the Task it continues (W3-2), with the chain's execute
  *  requests (W3-3d). `null` as {@link readContinuationOf}. */
 export async function readContinuationContext(

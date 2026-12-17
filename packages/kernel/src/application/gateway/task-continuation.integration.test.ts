@@ -18,7 +18,14 @@ import type {
   TaskSupervisorClientPort,
   TaskSupervisorStatus,
 } from '../../adapters/supervisor-client/index.js';
-import { ApprovalDrainer } from '../../governance/approval/index.js';
+import {
+  ActionInDoubtError,
+  ApprovalDrainer,
+  approveActionRequest,
+  expireActionRequest,
+  rejectActionRequest,
+  withdrawActionRequest,
+} from '../../governance/approval/index.js';
 import {
   entryScope,
   generateEphemeralHandleKeyPair,
@@ -31,6 +38,7 @@ import {
 } from '../../governance/gatekeepers/index.js';
 import type { LlmUsageRecord } from '../../governance/llm-usage/index.js';
 import { registerLlmUsageRoutes } from '../../interfaces/http/internal/llm-usage.js';
+import { queryAudit } from '../../substrate/audit/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { guardExternalPort, inTransactionScope } from '../../substrate/tx-external-call/index.js';
 import { type TaskNotContinuedSource, registerTaskNotContinuedConsumer } from '../linkage/index.js';
@@ -52,7 +60,7 @@ import {
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
 import { createAdminWithTransaction, createGatekeeperActionExecutor } from './action-executor.js';
 import { dispatchCapability } from './dispatch.js';
-import { setRequestActionDeps } from './request-action-handler.js';
+import { ActionRequestDeniedError, setRequestActionDeps } from './request-action-handler.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 import { fixtureApiKeyHash } from './traversal-fixture.js';
 
@@ -110,6 +118,15 @@ const RESTART_HOST: Operation = {
   reads: [],
   writes: ['ProgressHost'],
   target: { object_type: 'ProgressHost', params: ['host'] },
+};
+
+/** Another execute-class Operation of the same gate (W3-3d): a request of one Operation whose
+ *  outcome is unknown does not hold back this one. */
+const DRAIN_HOST: Operation = {
+  ...RESTART_HOST,
+  name: 'progress.drain_host',
+  description: 'Drains a host.',
+  binding: { kind: 'http', method: 'POST', path: '/drain' },
 };
 
 /** What the gate reports as observed on its next observe: each an Object of type `ProgressHost`
@@ -272,12 +289,13 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         await importManifest(client, workspaceId, {
           gatekeeperId,
-          operations: [READ_HOSTS, RESTART_HOST],
+          operations: [READ_HOSTS, RESTART_HOST, DRAIN_HOST],
           proposedBy: { id: ownerId, kind: 'human' },
           activityId: activity.id,
         });
         await publishOperation(client, workspaceId, { gatekeeperId, name: READ_HOSTS.name });
         await publishOperation(client, workspaceId, { gatekeeperId, name: RESTART_HOST.name });
+        await publishOperation(client, workspaceId, { gatekeeperId, name: DRAIN_HOST.name });
         return gatekeeperId;
       });
       const gated = await inTx(ownerId, (client) =>
@@ -1693,6 +1711,190 @@ describe.runIf(DATABASE_URL !== undefined)(
           hosts: ['h1', 'h2'],
           racksRead: 2,
           note: 'login password=[redacted]',
+        });
+      });
+
+      describe('W3-3d: a segment that asks again what its chain asked', () => {
+        type Asked = { id: string; status: string; failureKind?: string | null };
+        /** `segment` asks to restart `host` — under `idempotencyKey` when given. */
+        const ask = (segment: { claims: HandleClaims }, host: string, idempotencyKey?: string) =>
+          dispatchCapability(
+            { pool },
+            { channel: 'handle', claims: segment.claims },
+            'request_action',
+            {
+              gatekeeperId: gateId,
+              operation: RESTART_HOST.name,
+              params: { host },
+              ...(idempotencyKey ? { idempotencyKey } : {}),
+            },
+          ) as Promise<Asked>;
+
+        /** A person approves the request; with `then`, it went on to that end in the same
+         *  transaction (the file's gate runs nothing, so nothing else picks it up). */
+        const approve = (id: string, then?: 'executed' | 'outcome_unknown') =>
+          inTx(ownerId, async (client) => {
+            await approveActionRequest(client, workspaceId, {
+              actionRequestId: id,
+              approverPrincipalId: ownerId,
+              approverRole: 'owner',
+            });
+            if (then === 'executed') {
+              await client.query(
+                `update action_requests set status = 'executed'
+                  where workspace_id = $1 and id = $2`,
+                [workspaceId, id],
+              );
+            } else if (then === 'outcome_unknown') {
+              await client.query(
+                `update action_requests
+                    set status = 'failed', failure_kind = 'outcome_unknown', failed_at = now()
+                  where workspace_id = $1 and id = $2`,
+                [workspaceId, id],
+              );
+            }
+          });
+
+        it('a later segment asking again gets the request its chain made back — waiting or run, whatever key its Worker makes up; with other params, or what another delegation asked, it is a new request', async () => {
+          const person = await newMember('owner');
+          const first = await delegateGated(person);
+          const waiting = await ask(first, 'h1');
+          const ran = await ask(first, 'h2');
+          await approve(ran.id, 'executed');
+          const other = await delegateGated(person);
+          const othersRequest = await ask(other, 'h4');
+          await handOffAndDeliver(first, ['Restart the rest']);
+          const second = await continued(first);
+
+          expect(await ask(second, 'h1')).toMatchObject({
+            id: waiting.id,
+            status: 'pending_approval',
+          });
+          expect(await ask(second, 'h1', `made-up-${randomUUID()}`)).toMatchObject({
+            id: waiting.id,
+          });
+          expect(await ask(second, 'h2')).toMatchObject({ id: ran.id, status: 'executed' });
+          expect(await requestsOf(second.taskId, second.workerRunId)).toEqual([]);
+
+          const fresh = await ask(second, 'h5');
+          const notTheChains = await ask(second, 'h4');
+          expect(fresh.status).toBe('pending_approval');
+          expect(notTheChains).toMatchObject({ status: 'pending_approval' });
+          expect(notTheChains.id).not.toBe(othersRequest.id);
+          expect(
+            (await requestsOf(second.taskId, second.workerRunId)).map((request) => request.id),
+          ).toEqual([fresh.id, notTheChains.id]);
+
+          // The third segment gets back what either segment before it asked.
+          await handOffAndDeliver(second, ['Restart h6']);
+          const third = await continued(second);
+          expect(await ask(third, 'h5')).toMatchObject({ id: fresh.id });
+          expect(await ask(third, 'h1')).toMatchObject({ id: waiting.id });
+          expect(await requestsOf(third.taskId, third.workerRunId)).toEqual([]);
+        });
+
+        it('a request of its chain whose outcome is unknown is given back, and the chain asks for nothing else of that Operation: refused, and audited against the Task', async () => {
+          const person = await newMember('owner');
+          const first = await delegateGated(person);
+          const unknown = await ask(first, 'h1');
+          await approve(unknown.id, 'outcome_unknown');
+          await handOffAndDeliver(first, ['Restart the rest']);
+          const second = await continued(first);
+
+          expect(await ask(second, 'h1')).toMatchObject({
+            id: unknown.id,
+            status: 'failed',
+            failureKind: 'outcome_unknown',
+          });
+          await expect(ask(second, 'h2')).rejects.toBeInstanceOf(ActionInDoubtError);
+          expect(await requestsOf(second.taskId, second.workerRunId)).toEqual([]);
+          // Another Operation is not held back.
+          expect(
+            await dispatchCapability(
+              { pool },
+              { channel: 'handle', claims: second.claims },
+              'request_action',
+              { gatekeeperId: gateId, operation: DRAIN_HOST.name, params: { host: 'h1' } },
+            ),
+          ).toMatchObject({ status: 'pending_approval' });
+          const refusals = await inTx(ownerId, (client) =>
+            queryAudit(client, workspaceId, {
+              resourceType: 'task',
+              resourceId: second.taskId,
+              action: 'request_action',
+            }),
+          );
+          expect(refusals.map((row) => row.payload)).toContainEqual(
+            expect.objectContaining({
+              outcome: 'refused',
+              refusal: {
+                code: 'action_in_doubt',
+                status: 409,
+                inDoubtActionRequestId: unknown.id,
+              },
+            }),
+          );
+        });
+
+        it('one its chain made that was rejected, expired or withdrawn is asked again as a new request, which waits for approval again', async () => {
+          const person = await newMember('owner');
+          const first = await delegateGated(person);
+          const rejected = await ask(first, 'h1');
+          const expired = await ask(first, 'h2');
+          const withdrawn = await ask(first, 'h3');
+          await inTx(ownerId, async (client) => {
+            await rejectActionRequest(client, workspaceId, {
+              actionRequestId: rejected.id,
+              approverPrincipalId: ownerId,
+              approverRole: 'owner',
+            });
+            await expireActionRequest(client, workspaceId, expired.id);
+            await withdrawActionRequest(client, workspaceId, withdrawn.id);
+          });
+          await handOffAndDeliver(first, ['Restart the rest']);
+          const second = await continued(first);
+
+          const again = [await ask(second, 'h1'), await ask(second, 'h2'), await ask(second, 'h3')];
+          for (const request of again) expect(request.status).toBe('pending_approval');
+          expect(
+            (await requestsOf(second.taskId, second.workerRunId)).map((request) => request.id),
+          ).toEqual(again.map((request) => request.id));
+        });
+
+        it('inside one segment nothing changes: what it asks again after its own request ran is a new request; the newest of a chain’s requests is the one given back', async () => {
+          const person = await newMember('owner');
+          const first = await delegateGated(person);
+          const ran = await ask(first, 'h1');
+          await approve(ran.id, 'executed');
+          const again = await ask(first, 'h1');
+          expect(again.id).not.toBe(ran.id);
+          expect(again.status).toBe('pending_approval');
+          await handOffAndDeliver(first, ['Restart the rest']);
+          const second = await continued(first);
+
+          expect(await ask(second, 'h1')).toMatchObject({ id: again.id });
+          const own = await ask(second, 'h7');
+          await approve(own.id, 'executed');
+          const ownAgain = await ask(second, 'h7');
+          expect(ownAgain.id).not.toBe(own.id);
+          expect(ownAgain.status).toBe('pending_approval');
+        });
+
+        it('a person who can no longer act on the gate is refused as any new request is, not given back what the chain asked', async () => {
+          const person = await newMember('owner');
+          const first = await delegateGated(person);
+          const waiting = await ask(first, 'h1');
+          await handOffAndDeliver(first, ['Restart the rest']);
+          const second = await continued(first);
+          await dispatchCapability({ pool }, human(person, 'owner'), 'set_agent_profile', {
+            excludedGatekeepers: [gateId],
+          });
+
+          await expect(ask(second, 'h1')).rejects.toBeInstanceOf(ActionRequestDeniedError);
+          const made = await requestsOf(second.taskId, second.workerRunId);
+          expect(made).toHaveLength(1);
+          expect(made[0]?.status).toBe('denied');
+          expect(made[0]?.id).not.toBe(waiting.id);
         });
       });
     });

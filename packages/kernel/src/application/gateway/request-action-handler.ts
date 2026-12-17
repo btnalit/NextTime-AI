@@ -18,6 +18,7 @@ import { type GatekeeperClient, gateAbsenceOf } from '../../adapters/gatekeeper-
 import {
   findWorkerRunBySessionId,
   lockGoalStepForNewWork,
+  readEarlierSegmentWorkerRuns,
   readHandleObserveExclusions,
   readTaskGoalStep,
   recordWorkerGateObservation,
@@ -1086,6 +1087,14 @@ async function runGovernedRequest(
   if (goalStep) {
     await lockGoalStepForNewWork(client, workspaceId, goalStep.stepRunId, 'request_action');
   }
+  // Legacy 967 stage 3 (W3-3d, design §4.6 「执行类请求」): outside a goal, a Worker whose Task
+  // continues earlier work is given back what its chain's earlier Tasks asked — the step's rule
+  // with the chain in place of the step (`request-action.ts`'s module doc comment). In a goal the
+  // step's identity already spans its attempts.
+  const earlierWorkerRunIds =
+    args.workerRun && !goalStep
+      ? await readEarlierSegmentWorkerRuns(client, workspaceId, args.workerRun.taskId)
+      : [];
   if (args.callerHandle) {
     await holdCallerHandle(client, workspaceId, args.callerHandle.sessionId, args.callerHandle.jti);
   }
@@ -1111,6 +1120,9 @@ async function runGovernedRequest(
     idempotencyKey: args.idempotencyKey,
     parentWorkerRunId: args.parentWorkerRunId,
     ...(goalStep ? { stepRunId: goalStep.stepRunId } : {}),
+    ...(args.workerRun && earlierWorkerRunIds.length > 0
+      ? { continuation: { taskId: args.workerRun.taskId, earlierWorkerRunIds } }
+      : {}),
     principalAutoApproveLowEnabled: args.principalAutoApproveLowEnabled,
     ...(args.operationDigest !== undefined ? { operationDigest: args.operationDigest } : {}),
     target: args.target,

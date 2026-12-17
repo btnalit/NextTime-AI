@@ -328,6 +328,12 @@ export class ActionRequestExecutionConflictError extends IllegalTransition {
   }
 }
 
+/** Where the earlier request {@link ActionInDoubtError} names was made: the goal step (S11 GO3c),
+ *  or — outside a goal — the Tasks before `taskId` in its continuation chain (legacy 967 W3-3d). */
+export type ActionInDoubtScope =
+  | { readonly kind: 'step'; readonly stepRunId: string }
+  | { readonly kind: 'chain'; readonly taskId: string };
+
 /**
  * S11 GO3c (plan §3.3 I-G4: "同一 Operation 在本步骤有结果不明的动作时，先核对完再放行同类请求"): a
  * Worker acting for a goal step asked for an Operation while an earlier request of the same
@@ -335,19 +341,28 @@ export class ActionRequestExecutionConflictError extends IllegalTransition {
  * another call of the same Operation could do its effect twice. Nothing was created. The step waits
  * for that reconciliation (`waiting(reconcile)`); a person records what they found.
  *
+ * Legacy 967 stage 3 (W3-3d, design §4.6 「执行类请求」): the same rule for a Task that continues
+ * earlier work outside a goal, with the chain's earlier Tasks in place of the step (`scope.kind
+ * 'chain'`). A request outside a goal has no reconciliation of its own, so the chain makes no other
+ * request of that Operation; the Worker reports it as unfinished, and the person who reads the
+ * result decides.
+ *
  * An `IllegalTransition` (409 `illegal_transition` on both the HTTP and WS routes), like
- * `GoalStepClosedError`: a well-formed request the step's current state forbids.
+ * `GoalStepClosedError`: a well-formed request the step's (or chain's) current state forbids.
  */
 export class ActionInDoubtError extends IllegalTransition {
-  readonly stepRunId: string;
+  readonly scope: ActionInDoubtScope;
   readonly inDoubtActionRequestId: string;
 
-  constructor(stepRunId: string, inDoubtActionRequestId: string) {
+  constructor(scope: ActionInDoubtScope, inDoubtActionRequestId: string) {
     super('ActionRequest', 'outcome_unknown', 'request_same_operation');
     this.name = 'ActionInDoubtError';
-    this.stepRunId = stepRunId;
+    this.scope = scope;
     this.inDoubtActionRequestId = inDoubtActionRequestId;
-    this.message = `request_action: an earlier request of this Operation in goal step ${stepRunId} (ActionRequest ${inDoubtActionRequestId}) has an unknown outcome; it must be reconciled before the step makes another request of the same Operation (I-G4)`;
+    this.message =
+      scope.kind === 'step'
+        ? `request_action: an earlier request of this Operation in goal step ${scope.stepRunId} (ActionRequest ${inDoubtActionRequestId}) has an unknown outcome; it must be reconciled before the step makes another request of the same Operation (I-G4)`
+        : `request_action: an earlier request of this Operation in the work Task ${scope.taskId} continues (ActionRequest ${inDoubtActionRequestId}) has an unknown outcome — it may have taken effect, and another request of the same Operation could repeat it; this work makes no other request of that Operation: report it as unfinished, for a person to check`;
   }
 }
 

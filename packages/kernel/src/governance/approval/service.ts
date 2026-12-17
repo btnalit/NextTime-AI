@@ -49,6 +49,7 @@
 
 export {
   ActionInDoubtError,
+  type ActionInDoubtScope,
   ActionReconciliationForbiddenError,
   ActionReconciliationStateError,
   ActionRequestConcurrentTransitionError,

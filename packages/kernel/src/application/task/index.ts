@@ -45,6 +45,7 @@ export {
   type ContinuationContext,
   type ContinuationOf,
   readChainActionRequests,
+  readEarlierSegmentWorkerRuns,
   readContinuationContext,
   readContinuationOf,
   handsOffSameUnfinished,
