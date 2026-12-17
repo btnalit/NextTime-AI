@@ -26,6 +26,8 @@ export interface WorkerSpecBase {
   readonly gates?: readonly string[];
   readonly capabilities?: readonly string[];
   readonly model?: string;
+  /** Legacy 967 stage 4: the tokens a Task of it starts with, which a WorkerSpec's replaces. */
+  readonly tokenBudget?: number;
 }
 
 const strings = (value: unknown): readonly string[] | undefined =>
@@ -41,12 +43,19 @@ export function workerSpecBaseOf(definition: Readonly<Record<string, unknown>>):
   const capabilities = strings(definition.capabilities);
   const model =
     typeof definition.model === 'string' && definition.model !== '' ? definition.model : undefined;
+  const tokenBudget =
+    typeof definition.tokenBudget === 'number' &&
+    Number.isInteger(definition.tokenBudget) &&
+    definition.tokenBudget > 0
+      ? definition.tokenBudget
+      : undefined;
   return {
     name,
     ...(skills ? { skills } : {}),
     ...(gates ? { gates } : {}),
     ...(capabilities ? { capabilities } : {}),
     ...(model !== undefined ? { model } : {}),
+    ...(tokenBudget !== undefined ? { tokenBudget } : {}),
   };
 }
 
@@ -76,8 +85,8 @@ export function specListAgainst(
 export function inheritedBaseFields(
   spec: WorkerSpec,
   base: WorkerSpecBase,
-): readonly ('skills' | 'gates' | 'capabilities' | 'model')[] {
-  return (['skills', 'gates', 'capabilities', 'model'] as const).filter(
+): readonly ('skills' | 'gates' | 'capabilities' | 'model' | 'tokenBudget')[] {
+  return (['skills', 'gates', 'capabilities', 'model', 'tokenBudget'] as const).filter(
     (field) => base[field] !== undefined && spec[field] === undefined,
   );
 }

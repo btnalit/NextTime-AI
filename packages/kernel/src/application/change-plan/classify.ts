@@ -255,7 +255,8 @@ export const SKILL_FIELD_RULES: Readonly<Record<keyof ProposeSkillContent, Field
 /**
  * A `worker` WorkerDefinition version (`@nexttime/shared` worker-definition.ts): what a Worker of
  * it is told (`systemPrompt`, its Skills), which model runs it, and what it may do —
- * `capabilities`, `gates`, and the egress it is denied. Typed over the schema's own keys.
+ * `capabilities`, `gates`, and the egress it is denied — and the tokens it may spend. Typed over
+ * the schema's own keys.
  */
 export const WORKER_DEFINITION_FIELD_RULES: Readonly<
   Record<keyof WorkerWorkerDefinitionContent, FieldRule>
@@ -279,6 +280,13 @@ export const WORKER_DEFINITION_FIELD_RULES: Readonly<
   // the requester confirms) and grants nothing.
   inputSchema: NOT_WIDENING,
   outputSchema: NOT_WIDENING,
+  // Legacy 967 stage 4: the tokens a Task of it starts with, which it spends. A larger number is
+  // `loosened`, a smaller one is not; between a number and the workspace default (left out) is not
+  // proven either way, as that default is the workspace's.
+  tokenBudget: (before, after) => {
+    if (typeof before !== 'number' || typeof after !== 'number') return 'changed';
+    return after > before ? 'loosened' : null;
+  },
 };
 
 /** One version's content against another, as `compareEntry` does for a type, under `path`. An item

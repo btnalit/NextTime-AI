@@ -971,6 +971,128 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
       ).toMatchObject({ message: expect.stringMatching(/once/) });
       expect((await budgetsOf(worker)).children).toMatchObject([{ returned: 100_000 }]);
     });
+
+    // Legacy 967 stage 4: the child's own budget — what its definition declares, held to the
+    // workspace's cap, else the default — is what caps what its caller lends it.
+    it('a child of a definition that declares a budget is lent up to it, above the workspace default, never past half of what its caller has not spent', async () => {
+      const declared = await publishWorkerDef({
+        systemPrompt: DEFINITION_SYSTEM_PROMPT,
+        tokenBudget: 600_000,
+      });
+      const invokeDeclared = (worker: Worker) =>
+        invokeWorker(
+          workspaceId,
+          {
+            principalId: worker.principalId,
+            channel: 'handle',
+            claims: claimsFromIssued(worker.handle),
+          },
+          { definitionId: declared.id, version: declared.version, input: {}, wait: false },
+          deps(new FakeTaskSupervisorClient()),
+        );
+
+      // Half of 2000000 is 1000000: the child is lent what its definition declares.
+      const rich = await seedWorker({ tokenBudget: 2_000_000 });
+      await invokeDeclared(rich);
+      expect(await budgetsOf(rich)).toMatchObject({
+        caller: 1_400_000,
+        children: [{ tokenBudget: 600_000, lent: 600_000 }],
+      });
+
+      // Half of 400000 is less than it declares: the child is lent the half.
+      const poor = await seedWorker({ tokenBudget: 400_000 });
+      await invokeDeclared(poor);
+      expect(await budgetsOf(poor)).toMatchObject({
+        caller: 200_000,
+        children: [{ tokenBudget: 200_000, lent: 200_000 }],
+      });
+
+      // A caller with no budget lends nothing: the child takes what its definition declares.
+      const unlimited = await seedWorker({ tokenBudget: null });
+      await invokeDeclared(unlimited);
+      expect(await budgetsOf(unlimited)).toMatchObject({
+        caller: null,
+        children: [{ tokenBudget: 600_000, lent: 0 }],
+      });
+    });
+  });
+
+  // Legacy 967 stage 4 (docs/tool-result-and-budget-design-2026-11-27.md §4.5): a Task the entry
+  // agent starts takes what its definition declares, held to the workspace's
+  // task.max_token_budget; nothing declared, the workspace default, which the cap does not hold.
+  describe('legacy 967 stage 4 — a Task starts with the budget its definition declares', () => {
+    const budgetOfTaskFrom = async (definition: { id: string; version: number }) => {
+      const personId = await adminInsertPrincipal('member', 'declared-budget');
+      const sessionId = await insertSession('entry', personId, personId);
+      const issued = await issueTestHandle(sessionId, 'member', entryScope());
+      const result = await invokeWorker(
+        workspaceId,
+        { principalId: personId, channel: 'handle', claims: claimsFromIssued(issued) },
+        { definitionId: definition.id, version: definition.version, input: {}, wait: false },
+        deps(new FakeTaskSupervisorClient()),
+      );
+      const task = await inTx(personId, (client) =>
+        readTaskRow(client, workspaceId, result.taskId),
+      );
+      return task?.tokenBudget;
+    };
+    const setMaxTokenBudget = (value: number | null) =>
+      withAdminClient(pool, (client) =>
+        client.query(
+          `insert into quotas (workspace_id, key, value, updated_by)
+           values ($1, 'task.max_token_budget', $2::jsonb, $3)
+           on conflict (workspace_id, key) do update set value = excluded.value`,
+          [workspaceId, JSON.stringify(value), ownerId],
+        ),
+      );
+    const clearMaxTokenBudget = () =>
+      withAdminClient(pool, (client) =>
+        client.query(
+          `delete from quotas where workspace_id = $1 and key = 'task.max_token_budget'`,
+          [workspaceId],
+        ),
+      );
+
+    it('takes what the definition declares in place of the default, below it or above it, up to 2,000,000 by default', async () => {
+      const plain = { id: workerDefinitionId, version: 1 };
+      const small = await publishWorkerDef({
+        systemPrompt: DEFINITION_SYSTEM_PROMPT,
+        tokenBudget: 50_000,
+      });
+      const large = await publishWorkerDef({
+        systemPrompt: DEFINITION_SYSTEM_PROMPT,
+        tokenBudget: 600_000,
+      });
+      const huge = await publishWorkerDef({
+        systemPrompt: DEFINITION_SYSTEM_PROMPT,
+        tokenBudget: 9_000_000,
+      });
+      expect(await budgetOfTaskFrom(plain)).toBe(200_000);
+      expect(await budgetOfTaskFrom(small)).toBe(50_000);
+      expect(await budgetOfTaskFrom(large)).toBe(600_000);
+      expect(await budgetOfTaskFrom(huge)).toBe(2_000_000);
+    });
+
+    it('task.max_token_budget holds what is declared, never the default; null is no cap', async () => {
+      const plain = { id: workerDefinitionId, version: 1 };
+      const large = await publishWorkerDef({
+        systemPrompt: DEFINITION_SYSTEM_PROMPT,
+        tokenBudget: 600_000,
+      });
+      const huge = await publishWorkerDef({
+        systemPrompt: DEFINITION_SYSTEM_PROMPT,
+        tokenBudget: 9_000_000,
+      });
+      try {
+        await setMaxTokenBudget(100_000);
+        expect(await budgetOfTaskFrom(large)).toBe(100_000);
+        expect(await budgetOfTaskFrom(plain)).toBe(200_000);
+        await setMaxTokenBudget(null);
+        expect(await budgetOfTaskFrom(huge)).toBe(9_000_000);
+      } finally {
+        await clearMaxTokenBudget();
+      }
+    });
   });
 
   // P2-6 fix (review job 652a4abc: "quota checks in separate txns, no lock → concurrent invokes

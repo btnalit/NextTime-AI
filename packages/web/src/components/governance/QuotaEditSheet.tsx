@@ -49,7 +49,7 @@ export function QuotaEditSheet({ http, open, onOpenChange, row, onSaved }: Quota
   // guessed at ("10k" is not a number here — the error says what is).
   const cleaned = value.replace(/[,_\s]/g, '');
   const numeric = Number(cleaned);
-  // "留空 = 不限": `set_quota`'s `value` is `z.unknown()` and the kernel accepts `null` on the two
+  // "留空 = 不限": `set_quota`'s `value` is `z.unknown()` and the kernel accepts `null` on the
   // nullable axes, so a blank field there is the same as ticking "不限" instead of an error.
   const blankMeansUnlimited = info.nullable && cleaned === '';
   const isUnlimited = unlimited || blankMeansUnlimited;

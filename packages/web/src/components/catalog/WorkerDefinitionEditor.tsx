@@ -15,6 +15,7 @@ import { egressHostSuggestions } from '../../lib/catalog-pickers.js';
 import {
   EMPTY_WORKER_DEFINITION_FORM,
   type FieldErrors,
+  WORKER_TOKEN_BUDGET_PRESETS,
   type WorkerDefinitionForm,
   errorsUnder,
   joinList,
@@ -283,6 +284,9 @@ export function WorkerDefinitionEditor({
   // and its banner, above the pinned action row, below the fold — focus goes to the banner.
   const submitErrorRef = useFocusWhenLost<HTMLDivElement>(error);
   const [proposed, setProposed] = useState<ProposedDraft | null>(null);
+  /** Legacy 967 stage 4: 「自定义…」 was picked for the token budget — the number field stays open
+   *  even while what is typed matches a preset. A budget that matches none opens it anyway. */
+  const [budgetCustom, setBudgetCustom] = useState(false);
   /** The last egress-deny normalization's rewrites, shown under the field until the next edit. */
   const [egressChanges, setEgressChanges] = useState<EgressDenyNormalization['changes']>([]);
   const content = useMemo(() => workerDefinitionContentFromForm(form), [form]);
@@ -366,6 +370,7 @@ export function WorkerDefinitionEditor({
 
   function applyJson(value: Record<string, unknown>): void {
     setForm(workerDefinitionFormFromWire(form.kind, value));
+    setBudgetCustom(false);
     setErrors({});
     setView('form');
   }
@@ -824,6 +829,18 @@ export function WorkerDefinitionEditor({
             </Field>
           </div>
           {isWorker ? (
+            <TokenBudgetField
+              value={form.tokenBudget}
+              custom={budgetCustom}
+              error={fieldError('tokenBudget')}
+              busy={busy}
+              onChange={(value, custom) => {
+                update('tokenBudget', value);
+                setBudgetCustom(custom);
+              }}
+            />
+          ) : null}
+          {isWorker ? (
             <div className="row-wrap">
               <CheckboxListField
                 legend={t('可作用的门', 'Gates')}
@@ -973,5 +990,80 @@ export function WorkerDefinitionEditor({
         </Button>
       </div>
     </form>
+  );
+}
+
+/** Legacy 967 stage 4 (design `docs/tool-result-and-budget-design-2026-11-27.md` §4.5): the token
+ *  budget a Worker definition's Tasks start with — three presets and a number of one's own, never
+ *  a bare number field. 「不声明」 leaves the workspace's per-Task budget in force. */
+function TokenBudgetField({
+  value,
+  custom,
+  error,
+  busy,
+  onChange,
+}: {
+  readonly value: string;
+  readonly custom: boolean;
+  readonly error: string | null;
+  readonly busy: boolean;
+  /** The budget's text, and whether the number field is open. */
+  readonly onChange: (value: string, custom: boolean) => void;
+}) {
+  const t = useT();
+  const presets = WORKER_TOKEN_BUDGET_PRESETS.map(String);
+  const choice = custom || (value !== '' && !presets.includes(value)) ? 'custom' : value;
+  return (
+    <Field
+      id="wd-token-budget"
+      label={t('Token 预算', 'Token budget')}
+      hint={t(
+        '委派给这个 Worker 的任务按这里的预算开跑，取代工作区的每 Task 预算；不超过工作区的声明预算上限，在目标里也不超过目标剩下的。',
+        'Tasks delegated to this Worker start with this budget instead of the workspace’s per-Task budget — never above the workspace’s cap on declared budgets, nor, inside a goal, what is left of the goal’s.',
+      )}
+      error={error}
+    >
+      <div className="row-wrap">
+        <Select
+          id="wd-token-budget"
+          value={choice}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (next === 'custom') onChange(value, true);
+            else onChange(next, false);
+          }}
+          disabled={busy}
+          invalid={!!error && choice !== 'custom'}
+          data-testid="wd-token-budget"
+        >
+          <option value="">
+            {t(
+              '不声明（按工作区的每 Task 预算）',
+              'Not declared (the workspace’s per-Task budget)',
+            )}
+          </option>
+          {WORKER_TOKEN_BUDGET_PRESETS.map((budget) => (
+            <option key={budget} value={String(budget)}>
+              {`${budget.toLocaleString('en-US')} tokens`}
+            </option>
+          ))}
+          <option value="custom">{t('自定义…', 'Custom…')}</option>
+        </Select>
+        {choice === 'custom' ? (
+          <Input
+            id="wd-token-budget-custom"
+            value={value}
+            onChange={(event) => onChange(event.target.value, true)}
+            inputMode="numeric"
+            placeholder={t('例如 1,000,000', 'e.g. 1,000,000')}
+            aria-label={t('自定义 Token 预算', 'Custom token budget')}
+            aria-describedby={describedBy('wd-token-budget', true, !!error)}
+            disabled={busy}
+            invalid={!!error}
+            data-testid="wd-token-budget-custom"
+          />
+        ) : null}
+      </div>
+    </Field>
   );
 }

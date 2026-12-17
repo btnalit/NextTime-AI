@@ -32,6 +32,7 @@ import type { DeclaredGateRecord, MintWorkerRunHandleInput } from './handle-mint
 import { failTaskAndReapWorkerRuns, reactToSupervisorStatus } from './lifecycle.js';
 import { narrowObserveScope, readTaskObserveScope } from './observe-scope.js';
 import { assertTaskQuotas, lockTaskQuotas } from './quota-check.js';
+import { taskTokenBudget } from './quotas.js';
 import type { TaskRuntimeDeps } from './runtime.js';
 import { failedStartReason, spawnWorkerRun } from './spawn.js';
 import { recordTaskTransition } from './transition-log.js';
@@ -362,6 +363,8 @@ async function insertQueuedTaskWithQuotaCheck(
     readonly version: number;
     readonly input: unknown;
     readonly idempotencyKey?: string;
+    /** Legacy 967 stage 4: the invoked definition's `tokenBudget`, when it declares one. */
+    readonly declaredTokenBudget?: number;
   },
   options: InvokeWorkerTaskOptions,
 ): Promise<
@@ -442,8 +445,10 @@ async function insertQueuedTaskWithQuotaCheck(
   // budget comes out of the goal's free headroom, then out of its caller's unspent budget (S11
   // GO3a, I-G6, #619 deviation 6; review #493 P2-1 on #626); outside a goal out of its caller's
   // unspent budget alone (legacy 971) — read under the quota lock, which the advancer's attempts
-  // take too. A Task the entry agent starts takes the workspace default.
-  let tokenBudget = resolvedQuotas.defaultTokenBudget;
+  // take too. A Task the entry agent starts takes its own budget: what its definition declares,
+  // held to the workspace's cap, else the workspace default (legacy 967 stage 4); a child is lent
+  // no more than that.
+  let tokenBudget = taskTokenBudget(resolvedQuotas, input.declaredTokenBudget);
   let fromCaller = 0;
   if (callerWorkerRun) {
     const allotted = await allotChildTokenBudget(client, workspaceId, {
@@ -720,7 +725,7 @@ export async function prepareWorkerInvocation(
     client,
     workspaceId,
     caller,
-    input,
+    { ...input, declaredTokenBudget: content.tokenBudget },
     options,
   );
   if (inserted.kind === 'replay') {

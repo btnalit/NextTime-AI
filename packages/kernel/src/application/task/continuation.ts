@@ -7,7 +7,9 @@ import { type DomainEvent, enqueue } from '../../substrate/outbox/index.js';
 import { outsideTransaction } from '../../substrate/tx-external-call/index.js';
 import { readExecuteAccess } from '../gates/execute-access.js';
 import type { OutboxDeliveryMeta } from '../outbox/index.js';
+import { getWorkerDefinition } from '../worker/index.js';
 import { RetryAuthorityLostError, principalDisabled, retryScopeNow } from './acting-authority.js';
+import { readDefinitionContent } from './definition-content.js';
 import { delegationOriginTakenBack } from './delegation-origin.js';
 import {
   type TaskHandoffJudgment,
@@ -20,7 +22,7 @@ import { failTaskAndReapWorkerRuns } from './lifecycle.js';
 import { resolvePinnedRunSettings } from './pinned-run.js';
 import { type SegmentProgress, judgeSegmentProgress, madeProgress } from './progress.js';
 import { assertTaskQuotas, lockTaskQuotas } from './quota-check.js';
-import { resolveQuotas } from './quotas.js';
+import { resolveQuotas, taskTokenBudget } from './quotas.js';
 import type { TaskRuntimeDeps } from './runtime.js';
 import { failedStartReason, spawnWorkerRun } from './spawn.js';
 import { recordTaskTransition } from './transition-log.js';
@@ -267,9 +269,19 @@ async function admit(
   }
 
   // The next segment: the same person, definition, input, observe scope and chat (the Turn that
-  // generated the first), a fresh budget and duration — the workspace defaults, as for a Task the
-  // entry agent starts — the Task it continues, and the grant that Task was started under (legacy
-  // 1118, task/0022). Its Worker reads the handoff through `get_task`'s `continuationOf`.
+  // generated the first), a fresh budget and duration — as for a Task the entry agent starts: the
+  // budget the pinned definition declares, held to the workspace's cap, else the workspace default
+  // (legacy 967 stage 4), and the default duration — the Task it continues, and the grant that Task
+  // was started under (legacy 1118, task/0022). Its Worker reads the handoff through `get_task`'s
+  // `continuationOf`.
+  const definition = await getWorkerDefinition(client, workspaceId, {
+    definitionId: task.workerDefinitionId,
+    version: task.workerDefinitionVersion,
+  });
+  const tokenBudget = taskTokenBudget(
+    resolved,
+    readDefinitionContent(definition?.definition).tokenBudget,
+  );
   const inserted = await client.query(
     `insert into tasks (
        workspace_id, status, on_behalf_of, created_by_activity_id, worker_definition_id,
@@ -288,7 +300,7 @@ async function admit(
       task.workerDefinitionId,
       task.workerDefinitionVersion,
       JSON.stringify(task.input ?? null),
-      resolved.defaultTokenBudget,
+      tokenBudget,
       resolved.defaultDurationLimitSec,
       task.observeScope,
       task.id,

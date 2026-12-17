@@ -175,6 +175,25 @@ function definitionItems(row: WorkerDefinitionSummary, t: Translate): KeyValueIt
         </span>
       ),
   });
+  if (row.kind === 'worker') {
+    // Legacy 967 stage 4: the budget its Tasks start with, read as the kernel reads it
+    // (`readDefinitionContent`): only a whole number above zero is a declaration.
+    const budget = row.definition.tokenBudget;
+    items.push({
+      key: 'tokenBudget',
+      label: t('Token 预算', 'Token budget'),
+      value:
+        typeof budget === 'number' && Number.isInteger(budget) && budget > 0 ? (
+          <span className="tabular" data-testid="worker-detail-token-budget">
+            {`${budget.toLocaleString('en-US')} tokens`}
+          </span>
+        ) : (
+          <span className="text-3" data-testid="worker-detail-token-budget-default">
+            {t('没有声明，按工作区的每 Task 预算', 'Not declared: the workspace’s per-Task budget')}
+          </span>
+        ),
+    });
+  }
   if (row.kind === 'entry') {
     const capabilities = entryCapabilitiesOf(row.definition);
     items.push({

@@ -1,4 +1,5 @@
 import {
+  MAX_DECLARED_TOKEN_BUDGET,
   type OutputSchema,
   type ProcedureStep,
   type ProposeProcedureContent,
@@ -917,6 +918,9 @@ export interface WorkerDefinitionForm {
   readonly skills: string;
   /** One per line: hostnames / `.suffix` entries (`egressDeny`). */
   readonly egressDeny: string;
+  /** Legacy 967 stage 4 (worker only): the token budget the definition's Tasks start with
+   *  (`tokenBudget`), as typed; `''` = none declared (the workspace's per-Task default). */
+  readonly tokenBudget: string;
   /** S11 GO13 (worker only): the input the Worker expects (`inputSchema`); `null` = none declared. */
   readonly inputSchema: SchemaDraft | null;
   /** S11 GO13 (worker only): what the Worker reports (`outputSchema`); `null` = none declared. */
@@ -939,9 +943,25 @@ export const EMPTY_WORKER_DEFINITION_FORM: WorkerDefinitionForm = {
   gates: '',
   skills: '',
   egressDeny: '',
+  tokenBudget: '',
   inputSchema: null,
   outputSchema: null,
 };
+
+/** Legacy 967 stage 4: the budgets the console offers a Worker definition before 「自定义…」
+ *  (design `docs/tool-result-and-budget-design-2026-11-27.md` §4.5). They are product defaults,
+ *  not limits: `task.max_token_budget` defaults to the highest one, and a custom number up to
+ *  `MAX_DECLARED_TOKEN_BUDGET` is still a valid declaration. */
+export const WORKER_TOKEN_BUDGET_PRESETS = [200_000, 600_000, 2_000_000] as const;
+
+/** The budget a form's text declares: `undefined` when blank, the number when the text is digits
+ *  (grouping a person types — `,` `_` spaces — is read past), else the text itself, which the form
+ *  marks (`workerTokenBudgetProblem`) and the schema refuses. */
+function tokenBudgetFromText(text: string): number | string | undefined {
+  const compact = text.replace(/[,_\s]/g, '');
+  if (compact === '') return undefined;
+  return /^\d+$/.test(compact) ? Number(compact) : text;
+}
 
 export function workerDefinitionFormFromWire(
   kind: WorkerDefinitionKind,
@@ -963,6 +983,13 @@ export function workerDefinitionFormFromWire(
     gates: list('gates'),
     skills: list('skills'),
     egressDeny: list('egressDeny'),
+    tokenBudget:
+      kind === 'worker' &&
+      typeof definition.tokenBudget === 'number' &&
+      Number.isInteger(definition.tokenBudget) &&
+      definition.tokenBudget > 0
+        ? String(definition.tokenBudget)
+        : '',
     inputSchema:
       kind === 'worker' && definition.inputSchema !== undefined
         ? schemaDraftFrom(definition.inputSchema)
@@ -1055,6 +1082,8 @@ export function workerDefinitionContentFromForm(
     // its text, so validation says where).
     if (form.inputSchema) definition.inputSchema = schemaValue(form.inputSchema);
     if (form.outputSchema) definition.outputSchema = schemaValue(form.outputSchema);
+    const tokenBudget = tokenBudgetFromText(form.tokenBudget);
+    if (tokenBudget !== undefined) definition.tokenBudget = tokenBudget;
   }
   if (egressDeny.length > 0) definition.egressDeny = egressDeny;
   return definition;
@@ -1100,11 +1129,32 @@ function workerContractProblems(form: WorkerDefinitionForm, t: Translate): Recor
   return problems;
 }
 
+/** Legacy 967 stage 4: what the form can tell about a declared budget before the schema does —
+ *  in words a person acts on rather than the schema's type complaint. */
+function workerTokenBudgetProblem(form: WorkerDefinitionForm, t: Translate): string | null {
+  if (form.kind !== 'worker') return null;
+  const budget = tokenBudgetFromText(form.tokenBudget);
+  if (budget === undefined) return null;
+  if (typeof budget !== 'number' || budget < 1) {
+    return t(
+      '填一个大于 0 的整数，或者选「不声明」',
+      'Enter a whole number above 0, or choose “Not declared”',
+    );
+  }
+  if (budget > MAX_DECLARED_TOKEN_BUDGET) {
+    const max = MAX_DECLARED_TOKEN_BUDGET.toLocaleString('en-US');
+    return t(`最多 ${max}`, `At most ${max}`);
+  }
+  return null;
+}
+
 export function validateWorkerDefinition(
   form: WorkerDefinitionForm,
   t: Translate,
 ): ValidationResult<Record<string, unknown>> {
   const problems = workerContractProblems(form, t);
+  const budgetProblem = workerTokenBudgetProblem(form, t);
+  if (budgetProblem) problems.tokenBudget = budgetProblem;
   const parsed = workerDefinitionContentSchemaFor(form.kind).safeParse(
     workerDefinitionContentFromForm(form),
   );

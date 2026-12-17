@@ -438,7 +438,7 @@ describe('lib/goals', () => {
     );
     // How it combines with the Worker: said only of the fields set (UX P3-1).
     expect(workerSpecCombination(spec, zh)).toBe(
-      'Skill 替换 Worker 原有的设定；职责说明加在 Worker 原有的系统提示之后；Token 上限不会超出目标剩下的预算。',
+      'Skill 替换 Worker 原有的设定；职责说明加在 Worker 原有的系统提示之后；Token 上限取代 Worker 自己的预算，不超出工作区设的上限和目标剩下的预算。',
     );
     expect(workerSpecCombination({ model: 'p/m1' }, zh)).toBe('模型替换 Worker 原有的设定。');
     expect(workerSpecCombination({ model: 'p/m1' }, en)).toBe(

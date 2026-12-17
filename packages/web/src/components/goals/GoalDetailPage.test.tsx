@@ -599,7 +599,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       (5000).toLocaleString(),
     );
     expect(within(spec).getByTestId('goal-step-spec-combination').textContent).toBe(
-      'Skill、门、能力范围、模型替换 Worker 原有的设定；职责说明加在 Worker 原有的系统提示之后；观察范围限定这一步的任务能读取哪些门；这一步能做的不会超出 Worker 能有的上限和请求人现在的权限；Token 上限不会超出目标剩下的预算。',
+      'Skill、门、能力范围、模型替换 Worker 原有的设定；职责说明加在 Worker 原有的系统提示之后；观察范围限定这一步的任务能读取哪些门；这一步能做的不会超出 Worker 能有的上限和请求人现在的权限；Token 上限取代 Worker 自己的预算，不超出工作区设的上限和目标剩下的预算。',
     );
     // The step without one shows none.
     const apply = screen
@@ -715,13 +715,47 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
         hrefs.catalog('workers', `${WORKER_ID}@2`),
       );
       expect(against(spec, 'observeScope')).toBe('Worker 定义不限观察范围；这一步只读上面这些');
-      expect(against(spec, 'tokenBudget')).toBe('Worker 定义不设上限，只受目标剩下的预算限制');
+      expect(against(spec, 'tokenBudget')).toBe('定义没有声明预算：不调整时按工作区默认');
       await waitFor(() =>
         expect(within(spec).getByTestId('goal-step-spec-inherited').textContent).toBe(
           '其余沿用定义：门（cert-gate）',
         ),
       );
       expect(within(spec).queryByTestId('goal-step-spec-base-unreadable')).toBeNull();
+    });
+
+    // Legacy 967 stage 4: a definition that declares a budget — the step's replaces it, or the
+    // step keeps it.
+    it('a definition’s declared budget: what the step’s replaces, or what the step keeps', async () => {
+      const budgeted = {
+        ...definition,
+        definition: { ...definition.definition, tokenBudget: 600_000 },
+      };
+      const { unmount } = renderPage(
+        scriptedHttp({
+          ...baseHandlers(proposal({ tokenBudget: 5000 })),
+          get_worker_definition: () => budgeted,
+        }),
+      );
+      const replaced = await screen.findByTestId('goal-step-spec');
+      await waitFor(() =>
+        expect(against(replaced, 'tokenBudget')).toBe(
+          `定义：${(600_000).toLocaleString()} → 这一步：${(5000).toLocaleString()}`,
+        ),
+      );
+      unmount();
+      renderPage(
+        scriptedHttp({
+          ...baseHandlers(proposal({ instructions: 'Only the hosts in the input.' })),
+          get_worker_definition: () => budgeted,
+        }),
+      );
+      const kept = await screen.findByTestId('goal-step-spec');
+      await waitFor(() =>
+        expect(within(kept).getByTestId('goal-step-spec-inherited').textContent).toBe(
+          `其余沿用定义：Skill（cert-rotation、triage），门（cert-gate），模型（big-model），每次尝试的 Token 上限（${(600_000).toLocaleString()}）`,
+        ),
+      );
     });
 
     it('each step the read checked says what admission concludes, and why', async () => {

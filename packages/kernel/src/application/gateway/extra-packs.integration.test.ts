@@ -19,6 +19,7 @@ import {
   type PackFixtureDirs,
   objectTypeYaml,
   skillFile,
+  workerFile,
   writePackFixture,
 } from '../packs/fixture.js';
 import { dispatchCapability } from './dispatch.js';
@@ -219,6 +220,62 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(
         (await call<ExtraPacksWire>(platformCaller(admin), 'extra_packs_status')).packs,
       ).toEqual([]);
+    });
+
+    // Legacy 967 stage 4: a pack's Worker may declare the budget its Tasks start with; the person
+    // reviewing the install reads it on the Worker's item (null: the workspace default).
+    it('the install review shows the budget a pack’s Worker declares', async () => {
+      fixture = await writePackFixture(
+        {
+          'org-crew': [
+            {
+              skills: [skillFile('crew-fix', 'Fix the crew.', 'Fix it.')],
+              workers: [
+                workerFile(
+                  'crew-runner',
+                  'You run the crew.',
+                  'skills:\n  - crew-fix\ntokenBudget: 600000\n',
+                ),
+                workerFile('crew-helper', 'You help the crew.', 'skills:\n  - crew-fix\n'),
+              ],
+            },
+          ],
+        },
+        { extra: true },
+      );
+      const workspaceId = randomUUID();
+      const ownerId = randomUUID();
+      await withWorkspace(
+        pool,
+        { workspaceId, principalId: ownerId },
+        async (client) => {
+          await client.query('insert into workspaces (id, name) values ($1, $2)', [
+            workspaceId,
+            'stage4-pack-budget',
+          ]);
+          await client.query(
+            `insert into principals (workspace_id, id, kind, role, display_name)
+             values ($1, $2, 'human', 'owner', 'owner')`,
+            [workspaceId, ownerId],
+          );
+        },
+        { skipRoleSwitch: true },
+      );
+      process.env.EXTRA_PACKS_DIR = fixture.packsDir;
+      const preview = (await dispatchCapability(
+        { pool },
+        humanCaller(workspaceId, ownerId, 'owner'),
+        'preview_pack_install',
+        { name: 'org-crew' },
+      )) as PackInstallPreviewWire;
+      const budgets = Object.fromEntries(
+        preview.items.flatMap((item) =>
+          item.kind === 'worker_definition_version'
+            ? [[item.worker.name, item.worker.tokenBudget]]
+            : [],
+        ),
+      );
+      expect(budgets).toEqual({ 'crew-runner': 600_000, 'crew-helper': null });
     });
   },
 );

@@ -276,6 +276,7 @@ function toInstallItemWire(
         skills: [...(definition.skills ?? [])],
         capabilities: definition.capabilities ? [...definition.capabilities] : null,
         egressDeny: [...(definition.egressDeny ?? [])],
+        tokenBudget: definition.tokenBudget ?? null,
       },
       binding: {
         systems: [...planned.systems],

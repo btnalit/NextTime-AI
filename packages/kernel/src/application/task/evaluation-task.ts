@@ -14,6 +14,7 @@ import {
 } from './definition-content.js';
 import { normalizeObserveScope } from './observe-scope.js';
 import { assertTaskQuotas, lockTaskQuotas } from './quota-check.js';
+import { taskTokenBudget } from './quotas.js';
 import type { PreparedStepAttempt } from './step-attempt.js';
 import { recordTaskTransition } from './transition-log.js';
 import { TASK_ROW_COLUMNS, mapTaskRow } from './types.js';
@@ -31,7 +32,9 @@ import { TASK_ROW_COLUMNS, mapTaskRow } from './types.js';
  *     evaluation's later trials: or deprecated since); its Skills (the latest published, as
  *     `invoke_worker` resolves them — a draft evaluation's arm passes its own), its model (else the
  *     workspace default),
- *     its system prompt with the platform's instance instructions, the platform runtime image;
+ *     its system prompt with the platform's instance instructions, the platform runtime image,
+ *     and the token budget a Task of that version starts with (what it declares, held to the
+ *     workspace's cap, else the workspace default: legacy 967 stage 4's `taskTokenBudget`);
  *   - for the workspace's evaluation service Principal, never a person — so it runs under that
  *     Principal's I18 quotas (its own concurrency count) and no person's;
  *   - a closed Handle: exactly {@link EVALUATION_HANDLE_CAPABILITIES}, no gate resources, whatever
@@ -124,7 +127,7 @@ export async function createEvaluationTask(
       definition.id,
       definition.version,
       JSON.stringify(input.input ?? null),
-      quotas.defaultTokenBudget,
+      taskTokenBudget(quotas, content.tokenBudget),
       quotas.defaultDurationLimitSec,
       normalizeObserveScope(input.fixtureGateIds),
     ],
