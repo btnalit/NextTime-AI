@@ -956,7 +956,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **窗口前**（只读，不阻断升级）：记下 `llm_usage` 的行数和表大小，估迁移时长与磁盘余量：`docker compose exec -T postgres psql -U nexttime -d nexttime -c "select count(*), pg_size_pretty(pg_total_relation_size('llm_usage')) from llm_usage;"`。表很大时把窗口留长一些，并确认数据盘的余量放得下翻倍。
 - **回滚**：六个迁移都可逆（§6）。goal 0025 要先停内核、清掉等续作的步骤记的 `continues_task_id`，再切回上一版；只回退代码时上一版按全额判预算，见 §6 task 0018 那一行。
 
-### 3.259 授权被收回链就停；没有进展的链通知人；续作复用链上的执行类请求（遗留 1118，遗留 967 阶段 3 的 W3-3c、W3-3d；core 0070，task 0022，linkage 0007，0.70.1 之后的下一版）
+### 3.259 授权被收回链就停；没有进展的链通知人；续作复用链上的执行类请求；控制台把续作链显示成一份工作（遗留 1118，遗留 967 阶段 3 的 W3-3c–W3-4；core 0070，task 0022，linkage 0007，0.70.1 之后的下一版）
 
 > 主机步骤：无；维护者本人：否
 
@@ -965,11 +965,12 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   - Task 记下起作时凭的授权：MCP 客户端或服务的会话，或人工通道那把 API key 的 id（core 0070 给 API key 一个随 key 变的 id，task 0022 记来源）。会话被撤销、或此人当前的 key 已不是那一把（被清掉或被 `rotate_api_key` 换掉），续作不再起（`task.not_continued` 的 `authority`：`caller_revoked` / `api_key_revoked`），崩溃重试不再做，Task 按 `worker_failed` 失败（`task.fail` 带 `retryWithheld`）。Worker 起的子 Task 和续作的后继沿用链头的来源（#1801）。
   - 续作链因为交回的清单和上一段一样、或没有进展停下时，请求人和工作区每个在用的所有者各收到一条通知（`task_no_progress`，点开是那个 Task）；段数到上限、准入不过结束的照常交付，不通知（#1804）。
   - 续作的一段在 `get_task` 和 Worker 的上下文里看得到上一段的 `output` 和这条链发过的执行类请求（最新 50 条，带状态，不带参数）。目标外的续作再发上一段发过的同一个执行类请求时，拿回原来那条，不再要人重批；同一个 Operation 有结果未知、还没核对的请求时，新的请求被拒（409 `action_in_doubt`），等人核对（#1805）。
+  - 控制台把一条续作链显示成一份工作：任务列表只列最后一段（「分段做 · 第 N 段」，计数算一份），详情有「分段（共 N 段）」表，每段写用量、计入量、交接判定和为什么续或为什么停，被续了的那一段写明结果看最后一段。`get_task` 多 `chain`，`get_task` 与 `list_tasks` 多 `continuedFrom`、`continuedBy`。审计页「任务未续作」按原因写一行，也说得出 `api_key_revoked` 与 `retryWithheld`（#1807）。
 - **升级影响**：
   - 改密码会让用 API key 和客户端会话起的链停下，控制台和入口智能体起的链不停（要停用 `cancel_task`）；`rotate_api_key` 不撤销用旧 key 签出的客户端会话，从那种会话起的链换 key 不停，撤销会话才停。收回时正在跑的那一段照常跑完，靠它自己 Handle 的期限与预算兜底（遗留 1119）。
   - 升级前已经在跑、用 API key 起的 Task 记不出来源（key 从来没记过），跨过升级之后重试和续作不做这项检查；客户端会话的来源由 task 0022 补上。
   - core 0070 应用期间 `principals` 整表被锁（每把已签的 key 写一次），旧栈在这期间的认证排队，迁移提交后继续。
-  - 控制台的审计页还说不出 `api_key_revoked` 与 `retryWithheld`，W3-4 补。没有手工步骤。
+  - 对话里一条链仍然每段各发一行进度，没有合成一条（遗留 1121）；列表里一条链的「计入 / 预算」是最后一段的数，全链合计在详情里。没有手工步骤。
 - **回滚**（§6 三行）：可以只回退代码。本版起的带来源的 Task，在上一版下它的 Worker 不能再起子 Worker（task 0022 的触发器拒绝，按失败处理）；`task_no_progress` 通知在上一版不显示，下次升级又出现。要连 schema 一起撤，语句在三个迁移的头注释里；linkage 0007 要先删这种通知的行，并删 `schema_migrations` 里 linkage 7 那一行。
 
 ## 4. Hotfix 流程
