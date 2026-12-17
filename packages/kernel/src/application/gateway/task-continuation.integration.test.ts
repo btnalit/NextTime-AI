@@ -1896,6 +1896,141 @@ describe.runIf(DATABASE_URL !== undefined)(
           expect(made[0]?.status).toBe('denied');
           expect(made[0]?.id).not.toBe(waiting.id);
         });
+
+        /** A Task `segment`'s Worker starts (the gated definition), as a segment of its own. */
+        async function started(segment: { claims: HandleClaims }) {
+          const child = (await dispatchCapability(
+            { pool },
+            { channel: 'handle', claims: segment.claims },
+            'invoke_worker',
+            {
+              definitionId: gatedDefinitionId,
+              version: 1,
+              input: { question: 'Restart a host' },
+              wait: false,
+            },
+          )) as { id: string };
+          return segmentOf(child.id);
+        }
+
+        it('what a Task a segment started asked is the segment’s, as W3-3b counts it: shown to the next segment, given back to it and to a Task it starts, and an unknown outcome among it holds that Operation back for both', async () => {
+          const person = await newMember('owner');
+          const first = await delegateGated(person);
+          await restart(first, 'h0');
+          const firstChild = await started(first);
+          const waiting = await ask(firstChild, 'h1');
+          const unknown = await ask(firstChild, 'h2');
+          await approve(unknown.id, 'outcome_unknown');
+          await handOffAndDeliver(first, ['Restart the rest']);
+          const second = await continued(first);
+
+          const madeByFirst = [
+            ...(await requestsOf(first.taskId, first.workerRunId)),
+            ...(await requestsOf(firstChild.taskId, firstChild.workerRunId)),
+          ];
+          expect(madeByFirst).toHaveLength(3);
+          expect((await shownTo(second, person))?.actionRequests).toEqual(madeByFirst);
+
+          expect(await ask(second, 'h1')).toMatchObject({ id: waiting.id });
+          const secondChild = await started(second);
+          expect(await ask(secondChild, 'h1')).toMatchObject({ id: waiting.id });
+          expect(await ask(secondChild, 'h2')).toMatchObject({
+            id: unknown.id,
+            failureKind: 'outcome_unknown',
+          });
+          await expect(ask(secondChild, 'h3')).rejects.toBeInstanceOf(ActionInDoubtError);
+          await expect(ask(second, 'h3')).rejects.toBeInstanceOf(ActionInDoubtError);
+          expect(await requestsOf(secondChild.taskId, secondChild.workerRunId)).toEqual([]);
+          expect(await requestsOf(second.taskId, second.workerRunId)).toEqual([]);
+          // The refusal is audited against the Task whose Worker asked.
+          const refusals = await inTx(ownerId, (client) =>
+            queryAudit(client, workspaceId, {
+              resourceType: 'task',
+              resourceId: secondChild.taskId,
+              action: 'request_action',
+            }),
+          );
+          expect(refusals.map((row) => row.payload)).toContainEqual(
+            expect.objectContaining({
+              outcome: 'refused',
+              refusal: expect.objectContaining({
+                code: 'action_in_doubt',
+                inDoubtActionRequestId: unknown.id,
+              }),
+            }),
+          );
+          // Within one segment nothing is given back across its Tasks: each Worker asks under its
+          // own key, as before. (Another Operation: the unknown restart holds restarts back.)
+          const drain = (segment: { claims: HandleClaims }) =>
+            dispatchCapability(
+              { pool },
+              { channel: 'handle', claims: segment.claims },
+              'request_action',
+              { gatekeeperId: gateId, operation: DRAIN_HOST.name, params: { host: 'h7' } },
+            ) as Promise<Asked>;
+          const drained = await drain(second);
+          const drainedByChild = await drain(secondChild);
+          expect(drainedByChild.status).toBe('pending_approval');
+          expect(drainedByChild.id).not.toBe(drained.id);
+        });
+
+        it('what the chain asked of another gate is not given back for this one, nor holds it back, though the Operation has the same name', async () => {
+          const person = await newMember('owner');
+          const first = await delegateGated(person);
+          const otherGate = await inTx(ownerId, async (client) => {
+            const activity = await startActivity(client, workspaceId, {
+              kind: 'test.connection',
+              principalId: ownerId,
+            });
+            const { gatekeeperId } = await registerGatekeeper(client, workspaceId, {
+              name: `other-gate-${randomUUID().slice(0, 8)}`,
+              transportKind: 'http',
+              target: 'other-gate',
+              endpoint: 'http://other-gate.invalid:8080',
+              activityId: activity.id,
+              registeredBy: { id: ownerId, kind: 'human' },
+            });
+            return gatekeeperId;
+          });
+          // The first segment asked the other gate to restart h1 (waiting) and h2 (outcome
+          // unknown), under the same Operation name.
+          await asAdmin((client) =>
+            client.query(
+              `insert into action_requests (workspace_id, gatekeeper_id, action_kind, blast_radius,
+                                            on_behalf_of, actor_runtime, parent_worker_run_id,
+                                            params, policy_decision, status, failure_kind,
+                                            failed_at)
+               values ($1, $2, $3, 'low', $4, 'worker', $5, '{"host":"h1"}', 'require_approval',
+                       'pending_approval', null, null),
+                      ($1, $2, $3, 'low', $4, 'worker', $5, '{"host":"h2"}', 'require_approval',
+                       'failed', 'outcome_unknown', now())`,
+              [workspaceId, otherGate, RESTART_HOST.name, person, first.workerRunId],
+            ),
+          );
+          await handOffAndDeliver(first, ['Restart the rest']);
+          const second = await continued(first);
+
+          const asked = await ask(second, 'h1');
+          expect(asked.status).toBe('pending_approval');
+          expect(
+            (await requestsOf(second.taskId, second.workerRunId)).map((request) => request.id),
+          ).toEqual([asked.id]);
+        });
+
+        it('a Worker asking again under its own key gets its own request back first, even once a request of the segments before it turned out unknown', async () => {
+          const person = await newMember('owner');
+          const first = await delegateGated(person);
+          const pending = await ask(first, 'h1');
+          await handOffAndDeliver(first, ['Restart the rest']);
+          const second = await continued(first);
+          const key = `own-${randomUUID()}`;
+          const own = await ask(second, 'h5', key);
+          expect(own.status).toBe('pending_approval');
+          await approve(pending.id, 'outcome_unknown');
+
+          expect(await ask(second, 'h5', key)).toMatchObject({ id: own.id });
+          await expect(ask(second, 'h6')).rejects.toBeInstanceOf(ActionInDoubtError);
+        });
       });
     });
   },

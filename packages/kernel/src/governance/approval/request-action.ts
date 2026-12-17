@@ -90,18 +90,21 @@ import {
  *
  * The same rule for work that continues earlier work outside a goal (legacy 967 stage 3, W3-3d,
  * design §4.6 「执行类请求」, `continuation`): a top-level delegation that stopped near its token budget
- * with work left is continued by a new Task (`tasks.continued_from`), and what the Tasks before it
- * asked — from their own WorkerRuns (`application/task`'s `readEarlierSegmentWorkerRuns`) — stands
- * in for the step's earlier attempts. The newest of those requests with the same Gatekeeper,
- * Operation and params (jsonb equality: the same canonical JSON) is given back under the same
- * conditions — in flight, executed (or verified), or outcome-unknown nobody decided to run again —
- * whatever key the caller derived or supplied; and one of them of the same Operation whose outcome
- * is unknown and not reconciled refuses the call (`ActionInDoubtError`, `scope.kind 'chain'`). It
- * reaches across Tasks only: within one Task the request is keyed as before (D-12), so a Task that
- * asks again after its own request ran makes a new request, as it always did. And only while the
- * caller's scope still covers the gate: a person who can no longer act on it gets the refusal any
- * new request gets (the policy's `deny`), not what the chain asked before (N7: a continuation holds
- * no more than its person does now).
+ * with work left is continued by a new Task (`tasks.continued_from`), and what the segments before
+ * it asked stands in for the step's earlier attempts — a segment being its Task and the Tasks its
+ * Workers started, as in a goal a step's attempts and the Tasks they start share its identity
+ * (`application/task`'s `readEarlierSegmentWorkerRuns`). The newest of those requests with the
+ * same Gatekeeper, Operation and params (jsonb equality: the same canonical JSON) is given back
+ * under the same conditions — in flight, executed (or verified), or outcome-unknown nobody decided
+ * to run again — whatever key the caller derived or supplied; and one of them of the same Operation
+ * whose outcome is unknown and not reconciled refuses the call (`ActionInDoubtError`, `scope.kind
+ * 'chain'`). It reaches across segments only: within one the request is keyed as before (D-12), so
+ * a Worker that asks again after its own request ran makes a new request, as it always did, and its
+ * own key is looked up first — a retry of its own request in flight gets that request back even
+ * when an earlier segment's request has since turned out unknown. And only while the caller's scope
+ * still covers the gate: a person who can no longer act on it gets the refusal any new request gets
+ * (the policy's `deny`), not what the chain asked before (N7: a continuation holds no more than its
+ * person does now).
  */
 
 export interface RequestActionInput {
@@ -125,10 +128,10 @@ export interface RequestActionInput {
    *  the request's identity is the step's ({@link stepIdempotencyKey}) and `idempotencyKey` is not
    *  used (this module's doc comment). */
   readonly stepRunId?: string;
-  /** Legacy 967 stage 3 (W3-3d): outside a goal, the requesting Worker's Task when it continues
-   *  earlier work — its id, and the WorkerRuns of the Tasks before it in its chain (never empty).
-   *  Ignored with `stepRunId`, whose identity already spans the step's attempts. See this module's
-   *  doc comment. */
+  /** Legacy 967 stage 3 (W3-3d): outside a goal, when the requesting Worker's segment continues
+   *  earlier work — its Task's id (the refusal is audited against it), and the WorkerRuns of the
+   *  segments before (never empty). Ignored with `stepRunId`, whose identity already spans the
+   *  step's attempts. See this module's doc comment. */
   readonly continuation?: {
     readonly taskId: string;
     readonly earlierWorkerRunIds: readonly string[];
@@ -445,6 +448,16 @@ export async function requestAction(
     if (replay) return replay;
     await assertNoActionInDoubt(client, workspaceId, input.stepRunId, input);
   } else {
+    // D-12 first: the caller's own key (scoped to its session) never reaches another segment.
+    if (input.idempotencyKey) {
+      const existing = await findReplayableActionRequest(
+        client,
+        workspaceId,
+        input.idempotencyKey,
+        { afterConflict: false },
+      );
+      if (existing) return existing;
+    }
     const continuation = input.continuation;
     if (
       continuation &&
@@ -459,15 +472,6 @@ export async function requestAction(
       );
       if (replay) return replay;
       await assertNoContinuationActionInDoubt(client, workspaceId, continuation, input);
-    }
-    if (input.idempotencyKey) {
-      const existing = await findReplayableActionRequest(
-        client,
-        workspaceId,
-        input.idempotencyKey,
-        { afterConflict: false },
-      );
-      if (existing) return existing;
     }
   }
 

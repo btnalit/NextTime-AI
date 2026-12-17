@@ -149,9 +149,10 @@ export type ReworkOfWire = z.infer<typeof ReworkOfWireSchema>;
  *  the newest. */
 export const CHAIN_ACTION_REQUESTS_SHOWN = 50;
 
-/** Legacy 967 stage 3 (W3-3d, design §4.6 「执行类请求」): an execute request a Task of the chain
- *  raised from its own WorkerRuns (`request_action`), and where it stands — `taskId` is that Task.
- *  The target as the request records it (`ActionRequestTargetWireSchema`); never its params. */
+/** Legacy 967 stage 3 (W3-3d, design §4.6 「执行类请求」): an execute request a segment of the chain
+ *  raised (`request_action`) — its Task's Worker or a Worker of a Task it started; `taskId` is the
+ *  Task that raised it — and where it stands. The target as the request records it
+ *  (`ActionRequestTargetWireSchema`); never its params. */
 export const ChainActionRequestWireSchema = z
   .object({
     id: z.string(),
@@ -171,7 +172,7 @@ export type ChainActionRequestWire = z.infer<typeof ChainActionRequestWireSchema
  *  this one continues and what it handed off — its report's `summary`, `findings` and the
  *  `unfinished` items it listed — as its result stores them (scrubbed at write). A continuation
  *  is a fresh run on the same input; this is where it picks up. W3-3d: and the `output` that report
- *  gave, if any, and the execute requests the chain's Tasks raised (`actionRequests`: the newest
+ *  gave, if any, and the execute requests the chain raised (`actionRequests`: the newest
  *  {@link CHAIN_ACTION_REQUESTS_SHOWN}, oldest first; `moreActionRequests`, how many older ones are
  *  left out, only when some are) — so the continuation does not ask again for what already ran,
  *  waits on or was refused. */

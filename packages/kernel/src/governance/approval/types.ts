@@ -329,7 +329,8 @@ export class ActionRequestExecutionConflictError extends IllegalTransition {
 }
 
 /** Where the earlier request {@link ActionInDoubtError} names was made: the goal step (S11 GO3c),
- *  or — outside a goal — the Tasks before `taskId` in its continuation chain (legacy 967 W3-3d). */
+ *  or — outside a goal — the segments of the continuation chain before the one Task `taskId` is
+ *  part of (legacy 967 W3-3d). */
 export type ActionInDoubtScope =
   | { readonly kind: 'step'; readonly stepRunId: string }
   | { readonly kind: 'chain'; readonly taskId: string };
@@ -341,8 +342,8 @@ export type ActionInDoubtScope =
  * another call of the same Operation could do its effect twice. Nothing was created. The step waits
  * for that reconciliation (`waiting(reconcile)`); a person records what they found.
  *
- * Legacy 967 stage 3 (W3-3d, design §4.6 「执行类请求」): the same rule for a Task that continues
- * earlier work outside a goal, with the chain's earlier Tasks in place of the step (`scope.kind
+ * Legacy 967 stage 3 (W3-3d, design §4.6 「执行类请求」): the same rule for work that continues
+ * earlier work outside a goal, with the chain's earlier segments in place of the step (`scope.kind
  * 'chain'`). A request outside a goal has no reconciliation of its own, so the chain makes no other
  * request of that Operation; the Worker reports it as unfinished, and the person who reads the
  * result decides.
@@ -362,7 +363,7 @@ export class ActionInDoubtError extends IllegalTransition {
     this.message =
       scope.kind === 'step'
         ? `request_action: an earlier request of this Operation in goal step ${scope.stepRunId} (ActionRequest ${inDoubtActionRequestId}) has an unknown outcome; it must be reconciled before the step makes another request of the same Operation (I-G4)`
-        : `request_action: an earlier request of this Operation in the work Task ${scope.taskId} continues (ActionRequest ${inDoubtActionRequestId}) has an unknown outcome — it may have taken effect, and another request of the same Operation could repeat it; this work makes no other request of that Operation: report it as unfinished, for a person to check`;
+        : `request_action: an earlier request of this Operation in the work Task ${scope.taskId} carries on (ActionRequest ${inDoubtActionRequestId}) has an unknown outcome — it may have taken effect, and another request of the same Operation could repeat it; this work makes no other request of that Operation: report it as unfinished, for a person to check`;
   }
 }
 
