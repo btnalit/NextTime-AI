@@ -47,6 +47,10 @@ ignoredOptionalDependencies:
 # agent-host serve WebSockets with it); minimatch 11.0.8 fixes the wildcard compile-time, pattern-cache
 # and escape() advisories; cross-spawn 7.1.0 fixes command injection when spawning batch files on Windows
 # (the copy the MCP SDK and pi bring in).
+# 2026-12-17 audit (0.71.0): vite 7.3.8 fixes GHSA-p4f5-76q4-ffq7 (critical; vite runs as the dev server
+# and in the console's build stage, the caddy image carries only the built files) through the direct
+# ranges in package.json, so no override; semver 7.8.6 fixes the
+# range-parsing ReDoS GHSA-rfgr-cjwv-66j6 in the copy fastify and dependency-cruiser bring in.
 overrides:
   'undici@>=8.0.0 <8.12.2': ^8.12.2
   'body-parser@>=2.0.0 <2.4.0': ^2.4.0
@@ -59,3 +63,4 @@ overrides:
   'minimatch@>=10.0.0 <11.0.8': ^11.0.8
   'ws@>=8.0.0 <8.23.0': ^8.23.0
   'cross-spawn@>=7.0.0 <7.1.0': ^7.1.0
+  'semver@>=7.0.0 <7.8.6': ^7.8.6
