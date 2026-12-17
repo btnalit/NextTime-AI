@@ -151,7 +151,7 @@ describe('notificationLine', () => {
   it('a delegation that went round says why it was not carried on, to its requester and to an owner (legacy 967 W3-3c)', () => {
     const mine = sample('task_no_progress');
     expect(notificationLine(mine, ZH)).toBe(
-      '你委派的任务没有进展，平台没有再续作：和它接着做的那几个任务相比，没有新的门调用，也没有新观察到的事实',
+      '你委派的任务接着做了几次都没有进展，平台不再自动接着做：和它接着做的那几个任务相比，没有新的门调用，也没有新观察到的事实',
     );
     expect(notificationLine(mine, EN)).toBe(
       'Your delegated task made no progress, so the platform did not carry it on: no gate call and no observed fact the tasks it carried on from had not made',
@@ -161,7 +161,7 @@ describe('notificationLine', () => {
       data: { reason: 'same_unfinished', requester: false },
     } as const;
     expect(notificationLine(owners, ZH)).toBe(
-      '一个委派任务没有进展，平台没有再续作：交回的未完成事项和上一个任务的一样',
+      '一个委派任务接着做了几次都没有进展，平台不再自动接着做：交回的未完成事项和上一个任务的一样',
     );
     expect(notificationLine(owners, EN)).toBe(
       'A delegated task made no progress, so the platform did not carry it on: it handed back the same unfinished items as the task before it',

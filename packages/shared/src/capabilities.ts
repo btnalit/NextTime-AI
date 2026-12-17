@@ -2450,7 +2450,7 @@ const governanceCapabilities = [
     paramsSchema: z.object({ key: z.string(), value: z.unknown().optional() }).strict(),
     resultSchema: wire.QuotaWireSchema,
     description:
-      'Set an I18 quota (invoke_worker depth, concurrency, token/time, daily cost, how many times a goal step’s attempt that stopped near its token budget with work left is continued by a fresh one — task.max_continuations, a whole number from 0 to 10, 0 turning continuation off), the monthly evaluation budget (evaluation.monthly_cost_budget_usd, a number of USD, never null) or the attachment quota (attachment.storage_bytes, the bytes the workspace’s chat attachments may hold together, a whole number, never null; a lower one refuses the next upload past it and removes nothing).',
+      'Set an I18 quota (invoke_worker depth, concurrency, token/time, daily cost, how many times work that stopped near its token budget with work left — a goal step’s attempt or a delegation — is continued by a fresh Task along its chain: task.max_continuations, a whole number from 0 to 10, 0 turning continuation off), the monthly evaluation budget (evaluation.monthly_cost_budget_usd, a number of USD, never null) or the attachment quota (attachment.storage_bytes, the bytes the workspace’s chat attachments may hold together, a whole number, never null; a lower one refuses the next upload past it and removes nothing).',
   },
   {
     // S3.6 registry-entry fix (docs/development-tasks.md W2-B): previously `{sessionId,
@@ -2895,10 +2895,14 @@ const taskCapabilities = [
       'budget with work left (a goal step’s attempt or a delegation) carries that Task’s handoff ' +
       '(continuationOf: its summary, findings, unfinished items and the output it gave, and the ' +
       'execute requests the chain raised, its Tasks and the Tasks they started — the newest 50, ' +
-      'oldest first, each with its ' +
-      'operation, target and status — with how many older ones are left out), and the Task it ' +
-      'continues names it (continuedBy). Read by the Task’s own WorkerRun Handle, it also lists ' +
-      'the capabilities that Handle holds (callerCapabilities) and the vocabulary its ' +
+      'oldest first, each with its operation, target and status — with how many older ones are ' +
+      'left out) and names it (continuedFrom), and the Task it continues names it (continuedBy). ' +
+      'A Task of such a chain, or one that reported unfinished work, carries the chain ' +
+      '(chain.segments, first to last: each segment’s status, budget, used and counted tokens, the ' +
+      'kernel’s judgment of its handoff — pending, or near its budget’s line or not and why — and ' +
+      'what came after it: the segment that continues it, or why it was not continued). Read by ' +
+      'the Task’s own WorkerRun Handle, it also lists the capabilities that Handle holds ' +
+      '(callerCapabilities) and the vocabulary its ' +
       'factsToAssert may use (ontologyVocabulary: the published ObjectTypes with their identity ' +
       'keys and LinkType signatures it may write, those its Operations read or write first).',
   },
@@ -3039,7 +3043,9 @@ const taskCapabilities = [
     resultSchema: listEnvelope(wire.TaskWireSchema),
     description:
       "List the caller's own Tasks (newest first), each with its WorkerRuns; keyset-paginated " +
-      '(limit, cursor → nextCursor).',
+      '(limit, cursor → nextCursor). A Task that continues another names it (continuedFrom), and ' +
+      'one that is continued names the Task that continues it (continuedBy): a chain is one piece ' +
+      'of work, its last segment the one whose result stands.',
   },
   {
     name: 'cancel_task',

@@ -6,6 +6,7 @@ import { excerpt, formatDateTime, formatDuration, formatRelative, shortId } from
 import { type Translate, useT } from '../lib/i18n.js';
 import { taskFailureReasonText } from '../lib/labels.js';
 import { breadcrumbFor } from '../lib/nav.js';
+import { chainHeads, segmentNumber } from '../lib/task-chain.js';
 import {
   type TaskSummary,
   type WorkerDefinitionSummary,
@@ -130,13 +131,16 @@ export function TasksPage({ http, pushes, selectedId, onSelect, onOpenApproval }
   useEffect(() => pushes.onResynced(() => void tasks.reload()), [pushes, tasks.reload]);
 
   const allRows = tasks.state.status === 'ready' ? tasks.state.data : [];
+  // Legacy 967 stage 3 (W3-4): a chain of segments is one piece of work — the list shows its last
+  // segment, and the tabs count it once; an earlier segment still opens by its link.
+  const listed = useMemo(() => chainHeads(allRows), [allRows]);
   const rows = useMemo(() => {
-    if (filter === 'all') return allRows;
-    return allRows.filter((task) =>
+    if (filter === 'all') return listed;
+    return listed.filter((task) =>
       filter === 'done' ? isTerminalTaskStatus(task.status) : !isTerminalTaskStatus(task.status),
     );
-  }, [allRows, filter]);
-  const activeCount = allRows.filter((task) => !isTerminalTaskStatus(task.status)).length;
+  }, [listed, filter]);
+  const activeCount = listed.filter((task) => !isTerminalTaskStatus(task.status)).length;
   const listedDefinitionRows =
     definitions.state.status === 'ready' ? definitions.state.data : undefined;
   const definitionRows = useUnlistedDefinitionRows(http, allRows, listedDefinitionRows);
@@ -214,9 +218,9 @@ export function TasksPage({ http, pushes, selectedId, onSelect, onOpenApproval }
           value={filter}
           onChange={setFilter}
           options={[
-            { value: 'all', label: t('全部', 'All'), count: allRows.length },
+            { value: 'all', label: t('全部', 'All'), count: listed.length },
             { value: 'active', label: t('进行中', 'Active'), count: activeCount },
-            { value: 'done', label: t('已结束', 'Finished'), count: allRows.length - activeCount },
+            { value: 'done', label: t('已结束', 'Finished'), count: listed.length - activeCount },
           ]}
         />
       </div>
@@ -359,6 +363,8 @@ function TasksList({
       />
     );
   }
+  // W3-4: the Tasks at hand by id, to number a chain's last segment.
+  const byId = new Map(allRows.map((task) => [task.id, task]));
   return (
     <div className="stack-s">
       {tasks.state.refreshError ? (
@@ -367,6 +373,7 @@ function TasksList({
       <List ariaLabel="Tasks" testId="tasks-list">
         {rows.map((task) => {
           const finished = taskFinishedAt(task);
+          const segment = task.continuedFrom !== undefined ? segmentNumber(task, byId) : undefined;
           // Legacy 551: a planning / review Task's definition reads 「目标规划器」/「目标评审器」.
           const name = taskDefinitionName(definitionRows, task, t);
           // Legacy 550: a planning / review Task's input is the planner's JSON, not a request —
@@ -385,7 +392,21 @@ function TasksList({
               onSelect={() => onSelect(task.id)}
             >
               <span className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                <StatusChip machine="task" status={task.status} size="s" />
+                <span className="row-wrap">
+                  <StatusChip machine="task" status={task.status} size="s" />
+                  {segment !== undefined ? (
+                    <span
+                      className="text-3 text-small"
+                      data-testid="task-row-segment"
+                      title={t(
+                        '平台分段做这份工作：前几段快用完 Token 预算时还有没做完的事，由下一段接着做。各段在详情里。',
+                        'The platform did this work in segments: each earlier one neared its token budget with work left and the next carried on. The detail lists them.',
+                      )}
+                    >
+                      {t(`分段做 · 第 ${segment} 段`, `in segments · segment ${segment}`)}
+                    </span>
+                  ) : null}
+                </span>
                 <time className="text-3" title={formatDateTime(task.createdAt)}>
                   {formatRelative(task.createdAt, t)}
                 </time>
