@@ -2213,7 +2213,10 @@ const governanceCapabilities = [
         // whose Task runs for a goal step, neither applies — the step's own identity (step,
         // gatekeeperId, operation, stable params hash) replaces the key, across the step's
         // attempts: an executed request, one still in flight, or one whose outcome is unknown is
-        // replayed, unless its requester decided to run it again.
+        // replayed, unless its requester decided to run it again. Legacy 967 W3-3d: outside a
+        // goal, from a Worker of a segment that continues earlier work, the same across the
+        // chain's earlier segments, once the caller's own key found nothing (request-action.ts's
+        // module doc comment).
         idempotencyKey: z.string().min(1).optional(),
       })
       .strict(),
@@ -2262,7 +2265,7 @@ const governanceCapabilities = [
         .strict(),
     ]),
     description:
-      'A Worker’s only execute-mode entry point onto a Gatekeeper; creates an ActionRequest. A Handle caller’s gates are re-checked at call time against what its member may act on now (Grants minus My Agent exclusions, capped by the AgentPolicy; an owner keeps the Handle’s gates minus the same exclusions) — a gate dropped since the Handle was minted is denied (R-37). An observe-class Operation runs as observe_operation does, with the same credential review of its params (400 credentials_in_observe_params).',
+      'A Worker’s only execute-mode entry point onto a Gatekeeper; creates an ActionRequest. A Handle caller’s gates are re-checked at call time against what its member may act on now (Grants minus My Agent exclusions, capped by the AgentPolicy; an owner keeps the Handle’s gates minus the same exclusions) — a gate dropped since the Handle was minted is denied (R-37). From a Worker whose Task continues earlier work outside a goal (get_task continuationOf), or of a Task it started, a request made before in that work — by the Tasks it continues or the Tasks they started — with the same gatekeeperId, operation and params — still waiting, run, or whose outcome is unknown — is returned instead of a new one, whatever idempotencyKey is given; one whose outcome is unknown also refuses any other request of that operation (409 action_in_doubt): report it as unfinished. One rejected, expired, withdrawn, denied or that failed before it ran is asked again as a new request. An observe-class Operation runs as observe_operation does, with the same credential review of its params (400 credentials_in_observe_params).',
   },
   {
     // S6-A C25 (docs/console-completion-plan.md §5.8 "确认态", §6, §12 item 6): `reason` is
@@ -2890,8 +2893,11 @@ const taskCapabilities = [
       'each problem’s place), when it redoes an attempt that ended without an accepted ' +
       'result, that attempt (reworkOf). A Task that continues one that stopped near its token ' +
       'budget with work left (a goal step’s attempt or a delegation) carries that Task’s handoff ' +
-      '(continuationOf: its summary, findings and unfinished items), and the Task it continues ' +
-      'names it (continuedBy). Read by the Task’s own WorkerRun Handle, it also lists ' +
+      '(continuationOf: its summary, findings, unfinished items and the output it gave, and the ' +
+      'execute requests the chain raised, its Tasks and the Tasks they started — the newest 50, ' +
+      'oldest first, each with its ' +
+      'operation, target and status — with how many older ones are left out), and the Task it ' +
+      'continues names it (continuedBy). Read by the Task’s own WorkerRun Handle, it also lists ' +
       'the capabilities that Handle holds (callerCapabilities) and the vocabulary its ' +
       'factsToAssert may use (ontologyVocabulary: the published ObjectTypes with their identity ' +
       'keys and LinkType signatures it may write, those its Operations read or write first).',

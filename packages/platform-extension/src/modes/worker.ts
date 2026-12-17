@@ -157,7 +157,9 @@ function renderOutputContract(outputSchema: unknown): string | undefined {
       'Schema. The platform refuses a result whose `output` is missing or does not meet it, and ' +
       'names each place to fix — correct `output` and call report_result again. Only a result ' +
       'that lists work left in `unfinished` may leave `output` out: the platform may continue ' +
-      'that work in a fresh attempt, and otherwise the step counts it as ending without a result.',
+      'that work in a fresh attempt, and otherwise the step counts it as ending without a result. ' +
+      'The fresh attempt reads only the summary, findings and output of that result, so put there ' +
+      'the values the rest of the work needs.',
     `\`\`\`json\n${JSON.stringify(outputSchema, null, 2)}\n\`\`\``,
   ].join('\n');
 }
@@ -202,8 +204,28 @@ function renderPreviousAttempt(reworkOf: unknown): string | undefined {
   ].join('\n');
 }
 
+/** Legacy 967 stage 3 (W3-3d): one execute request of the chain, as a line — what it was for, on
+ *  which instance and gate, and where it stands. */
+function renderChainRequest(request: Record<string, unknown>): string {
+  const target = recordOf(request.target);
+  const identity = Array.isArray(target?.identity) ? target.identity.map(String).join('/') : '';
+  const on =
+    target && typeof target.objectType === 'string' ? ` on ${target.objectType} ${identity}` : '';
+  const failure =
+    typeof request.failureKind === 'string' ? `, ${request.failureKind.replaceAll('_', ' ')}` : '';
+  const reconciliation = recordOf(request.reconciliation);
+  const checked =
+    reconciliation && typeof reconciliation.verdict === 'string'
+      ? `; checked: ${reconciliation.verdict}${reconciliation.reexecute === true ? ', to run again' : ''}`
+      : '';
+  return `- ${String(request.operation)}${on} (gate ${String(request.gatekeeperId)}): ${String(request.status)}${failure}${checked}`;
+}
+
 /** Legacy 967 stage 3 (W3-2): what the Task this one continues handed off (`continuationOf`) —
- *  its summary, findings and what it left to do. Nothing when it does not read as a handoff. */
+ *  its summary, findings and what it left to do. Nothing when it does not read as a handoff.
+ *  W3-3d: and the output it gave so far, and the execute requests its chain made — oldest first,
+ *  how many older ones the kernel left out — with what may be asked again. A top-level delegation
+ *  is continued as a goal step's attempt is, so the text names neither. */
 function renderContinuation(continuationOf: unknown): string | undefined {
   const handoff = recordOf(continuationOf);
   if (!handoff || typeof handoff.summary !== 'string') return undefined;
@@ -213,11 +235,27 @@ function renderContinuation(continuationOf: unknown): string | undefined {
   if (!unfinished || unfinished.length === 0) return undefined;
   const findings = strings(handoff.findings) ?? [];
   const from = typeof handoff.taskId === 'string' ? ` (${handoff.taskId})` : '';
+  const output = recordOf(handoff.output);
+  const requests = recordArray(handoff.actionRequests);
+  const more =
+    typeof handoff.moreActionRequests === 'number' && handoff.moreActionRequests > 0
+      ? ` (${handoff.moreActionRequests} older ${handoff.moreActionRequests === 1 ? 'one' : 'ones'} not shown)`
+      : '';
   return [
     '### Continuing earlier work',
-    `This Task continues the earlier one of this step${from}, which stopped near its token budget with work left. What it handed off:`,
+    `This Task continues earlier work${from}, which stopped near its token budget with work left. What it handed off:`,
     `Summary: ${handoff.summary}`,
     ...(findings.length > 0 ? ['Findings:', ...findings.map((item) => `- ${item}`)] : []),
+    ...(output
+      ? ['Its `output` so far:', `\`\`\`json\n${JSON.stringify(output, null, 2)}\n\`\`\``]
+      : []),
+    ...(requests.length > 0
+      ? [
+          `Execute requests made so far, oldest first${more}:`,
+          ...requests.map(renderChainRequest),
+          'Do not request again an action that ran or still waits for its decision. One rejected, refused, expired or withdrawn may be requested again if it is still needed: it is decided again. One whose outcome is unknown is not requested again unless a person decided to run it again, and while nobody has checked it, no other request of its operation is made: list it in `unfinished` for a person to check.',
+        ]
+      : []),
     'Still to do:',
     ...unfinished.map((item) => `- ${item}`),
     'Pick up from there: do what is still to do without redoing what is done, and report the whole result once you are done. If you stop before the end, list what is left in `unfinished` again.',

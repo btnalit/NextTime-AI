@@ -761,7 +761,8 @@ async function sealedError(
  *
  * S11 GO3c (I-G4): a `request_action` refused because the step has an earlier request of the same
  * Operation whose outcome is unknown and not yet reconciled (`ActionInDoubtError`) leaves the same
- * row, its `refusal` naming that request (`code: 'action_in_doubt'`).
+ * row, its `refusal` naming that request (`code: 'action_in_doubt'`). Legacy 967 W3-3d: one refused
+ * because the chain a Task continues has such a request is audited against that Task.
  */
 async function auditGoalStepClosed(
   deps: DispatchDeps,
@@ -786,6 +787,12 @@ async function auditGoalStepClosed(
           status: 409,
           inDoubtActionRequestId: err.inDoubtActionRequestId,
         };
+  const resource =
+    err instanceof GoalStepClosedError
+      ? { type: 'step_run', id: err.stepRunId }
+      : err.scope.kind === 'step'
+        ? { type: 'step_run', id: err.scope.stepRunId }
+        : { type: 'task', id: err.scope.taskId };
   try {
     await withWorkspace(
       deps.pool,
@@ -795,8 +802,8 @@ async function auditGoalStepClosed(
           workspaceId: call.workspaceId,
           actorPrincipalId: call.principalId,
           action: call.name,
-          resourceType: 'step_run',
-          resourceId: err.stepRunId,
+          resourceType: resource.type,
+          resourceId: resource.id,
           payload: {
             channel: call.channel,
             onBehalfOf: call.principalId,

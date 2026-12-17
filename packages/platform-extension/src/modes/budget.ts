@@ -40,11 +40,13 @@ export const HINT_CALLS = BUDGET_HINT_CALLS;
 
 /** One fixed text: anything that changed from call to call (a number left) would change the
  *  prompt the next call has to repeat. What is still to do goes in `unfinished` (legacy 967 stage
- *  3), the handoff the platform can continue the work from. */
+ *  3), the handoff the platform can continue the work from; W3-3d: the values that work needs go in
+ *  `findings`, since whoever continues it reads only the report. */
 export const BUDGET_HINT_TEXT =
   '## NextTime budget notice\n' +
   'This Task’s token budget is nearly used up. Call report_result now with the conclusions you ' +
-  'already have, and list what is still to do in unfinished.';
+  'already have, list what is still to do in unfinished, and put in findings the values the rest ' +
+  'of the work will need: whoever continues it reads only your report.';
 
 /** pi's default compaction `reserveTokens` (`DEFAULT_COMPACTION_SETTINGS`, pi 1.1.0); the summary
  *  call's output is capped at 80% of it. */
