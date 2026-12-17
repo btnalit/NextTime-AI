@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { CapabilityScope, HandleClaims, Operation, Role } from '@nexttime/shared';
 import Fastify from 'fastify';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import {
@@ -33,6 +33,7 @@ import type { LlmUsageRecord } from '../../governance/llm-usage/index.js';
 import { registerLlmUsageRoutes } from '../../interfaces/http/internal/llm-usage.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import { guardExternalPort, inTransactionScope } from '../../substrate/tx-external-call/index.js';
+import { type TaskNotContinuedSource, registerTaskNotContinuedConsumer } from '../linkage/index.js';
 import {
   CONTINUATION_CONCURRENCY_WAIT_MS,
   ContinuationDeferredError,
@@ -1287,6 +1288,224 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await progressOf(third.taskId, 'task.continue')).toMatchObject({
           progress: { gateCalls: 1, newGateCalls: 1, facts: 1, newFacts: 1 },
         });
+      });
+    });
+
+    // W3-3c (design §4.6, 「没有进展」: 链结束，通知请求人与所有者): the kernel records why it did not
+    // continue a Task as a `TaskNotContinued` domain event, in the transaction of its
+    // `task.not_continued` audit; the linkage module tells the requester and every active owner
+    // when the chain went round (`task_no_progress`), and no one for any other reason.
+    describe('W3-3c: a chain that went round is told to its requester and the workspace’s owners', () => {
+      /** The `TaskNotContinued` events the kernel enqueued for `taskId`. */
+      async function endsOf(taskId: string) {
+        const result = await asAdmin((client) =>
+          client.query<{ payload: Record<string, unknown> }>(
+            `select payload from outbox
+              where workspace_id = $1 and event_type = 'TaskNotContinued'
+                and payload->>'taskId' = $2
+              order by created_at`,
+            [workspaceId, taskId],
+          ),
+        );
+        return result.rows.map((row) => row.payload);
+      }
+
+      /** Delivers `taskId`'s `TaskNotContinued` outbox row to the real linkage consumer, as the
+       *  outbox would; delivered twice, it is the same row delivered again. */
+      async function deliverEnd(taskId: string) {
+        const rows = await asAdmin((client) =>
+          client.query<{ id: string; payload: Record<string, unknown> }>(
+            `select id, payload from outbox
+              where workspace_id = $1 and event_type = 'TaskNotContinued'
+                and payload->>'taskId' = $2`,
+            [workspaceId, taskId],
+          ),
+        );
+        const [row] = rows.rows;
+        if (!row) throw new Error(`no TaskNotContinued event for task ${taskId}`);
+        const event = row.payload;
+        const outboxId = String(row.id);
+        const consumers: Parameters<TaskNotContinuedSource['subscribe']>[1][] = [];
+        const unsubscribe = registerTaskNotContinuedConsumer(
+          {
+            subscribe(_eventType, consumer) {
+              consumers.push(consumer);
+              return () => consumers.splice(consumers.indexOf(consumer), 1);
+            },
+          },
+          { pool },
+        );
+        try {
+          await consumers[0]?.(event as Parameters<(typeof consumers)[number]>[0], {
+            outboxId,
+            workspaceId,
+          });
+        } finally {
+          unsubscribe();
+        }
+      }
+
+      /** Every notification about `taskId`, read by each principal of the workspace as themselves
+       *  (notifications are each their recipient's own, linkage 0004). */
+      async function notificationsAbout(taskId: string) {
+        const principals = await asAdmin((client) =>
+          client.query<{ id: string }>('select id from principals where workspace_id = $1', [
+            workspaceId,
+          ]),
+        );
+        const found: { recipient: string; kind: string; subjectType: string; data: unknown }[] = [];
+        for (const { id } of principals.rows) {
+          const rows = await inTx(id, (client) =>
+            client.query<{ kind: string; subject_type: string; data: unknown }>(
+              `select kind, subject_type, data from notifications
+                where workspace_id = $1 and recipient_id = $2 and subject_id = $3`,
+              [workspaceId, id, taskId],
+            ),
+          );
+          for (const row of rows.rows) {
+            found.push({
+              recipient: id,
+              kind: row.kind,
+              subjectType: row.subject_type,
+              data: row.data,
+            });
+          }
+        }
+        return found.sort((a, b) => (a.recipient < b.recipient ? -1 : 1));
+      }
+
+      async function activeOwners(): Promise<string[]> {
+        const result = await asAdmin((client) =>
+          client.query<{ id: string }>(
+            `select id from principals
+              where workspace_id = $1 and kind = 'human' and role = 'owner' and disabled_at is null`,
+            [workspaceId],
+          ),
+        );
+        return result.rows.map((row) => row.id);
+      }
+
+      /** What each of `requester` and the active owners should have been told about `taskId`. */
+      async function toldAbout(taskId: string, requester: string, reason: string) {
+        const recipients = [...new Set([requester, ...(await activeOwners())])].sort();
+        return recipients.map((recipient) => ({
+          recipient,
+          kind: 'task_no_progress',
+          subjectType: 'task',
+          data: { reason, requester: recipient === requester },
+        }));
+      }
+
+      it('the same list again: the requester and each active owner are told once, a disabled owner and other members not at all, and a redelivery tells no one twice', async () => {
+        const person = await newMember();
+        const bystander = await newMember();
+        const gone = await newMember('owner');
+        await asAdmin((client) =>
+          client.query(
+            'update principals set disabled_at = now() where workspace_id = $1 and id = $2',
+            [workspaceId, gone],
+          ),
+        );
+        const first = await delegate(person, 'member');
+        await handOff(first, ['Check host b', 'Check host c']);
+        await deliver(first.taskId);
+        // Continued: nothing ended here.
+        expect(await endsOf(first.taskId)).toEqual([]);
+        const second = await segmentOf((await successorOf(first.taskId)) as string);
+        await handOff(second, ['Check host c', 'Check host b']);
+        await deliver(second.taskId);
+        // Delivered again: decided once, one event.
+        await deliver(second.taskId);
+        expect(await endsOf(second.taskId)).toEqual([
+          {
+            type: 'TaskNotContinued',
+            workspaceId,
+            taskId: second.taskId,
+            reason: 'same_unfinished',
+          },
+        ]);
+
+        await deliverEnd(second.taskId);
+        const told = await notificationsAbout(second.taskId);
+        expect(told).toEqual(await toldAbout(second.taskId, person, 'same_unfinished'));
+        expect(told.map((row) => row.recipient)).not.toContain(gone);
+        expect(told.map((row) => row.recipient)).not.toContain(bystander);
+        // The first segment was continued: no one hears of it.
+        expect(await notificationsAbout(first.taskId)).toEqual([]);
+
+        await deliverEnd(second.taskId);
+        expect(await notificationsAbout(second.taskId)).toEqual(told);
+      });
+
+      it('no progress over the chain: an owner who asked for the work is told once, as its requester', async () => {
+        const person = await newMember('owner');
+        const first = await delegate(person, 'owner');
+        await handOff(first, ['Read rack r2']);
+        await deliver(first.taskId);
+        const second = await segmentOf((await successorOf(first.taskId)) as string);
+        await handOff(second, ['Read rack r3']);
+        await deliver(second.taskId);
+        expect(await endsOf(second.taskId)).toEqual([
+          { type: 'TaskNotContinued', workspaceId, taskId: second.taskId, reason: 'no_progress' },
+        ]);
+
+        await deliverEnd(second.taskId);
+        const told = await notificationsAbout(second.taskId);
+        expect(told).toEqual(await toldAbout(second.taskId, person, 'no_progress'));
+        expect(told.filter((row) => row.recipient === person)).toEqual([
+          expect.objectContaining({ data: { reason: 'no_progress', requester: true } }),
+        ]);
+      });
+
+      it('a chain that ran out of continuations or was refused for its person is recorded, and no one is told; one not near its line records nothing', async () => {
+        // The consumer passes these by itself: none reaches `insertNotification`, whose schema
+        // refusal (a `notification.data_refused` warning) is for a producer that got past its types.
+        const warn = vi.spyOn(console, 'warn');
+        await setQuota('task.max_continuations', 0);
+        try {
+          const person = await newMember();
+          const first = await delegate(person, 'member');
+          await handOff(first, ['More']);
+          await deliver(first.taskId);
+          expect(await endsOf(first.taskId)).toEqual([
+            {
+              type: 'TaskNotContinued',
+              workspaceId,
+              taskId: first.taskId,
+              reason: 'continuations',
+            },
+          ]);
+          await deliverEnd(first.taskId);
+          expect(await notificationsAbout(first.taskId)).toEqual([]);
+        } finally {
+          await setQuota('task.max_continuations', 3);
+        }
+
+        const disabled = await newMember();
+        const refused = await delegate(disabled, 'member');
+        await handOff(refused, ['More']);
+        await asAdmin((client) =>
+          client.query(
+            'update principals set disabled_at = now() where workspace_id = $1 and id = $2',
+            [workspaceId, disabled],
+          ),
+        );
+        await deliver(refused.taskId);
+        expect(await endsOf(refused.taskId)).toEqual([
+          { type: 'TaskNotContinued', workspaceId, taskId: refused.taskId, reason: 'authority' },
+        ]);
+        await deliverEnd(refused.taskId);
+        expect(await notificationsAbout(refused.taskId)).toEqual([]);
+        expect(
+          warn.mock.calls.filter(([line]) => String(line).includes('notification.data_refused')),
+        ).toEqual([]);
+        warn.mockRestore();
+
+        const person = await newMember();
+        const notNear = await delegate(person, 'member');
+        await handOff(notNear, ['More'], false);
+        await deliver(notNear.taskId);
+        expect(await endsOf(notNear.taskId)).toEqual([]);
       });
     });
   },

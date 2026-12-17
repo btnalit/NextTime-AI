@@ -4,6 +4,7 @@ import {
   type NotificationKind,
   type NotificationWire,
   type TaskFailureCategory,
+  type TaskNoProgressReason,
   type TriggerPauseReason,
   type TriggerRunFailure,
   type TriggerRunSkipReason,
@@ -74,6 +75,19 @@ const TASK_FAILURE: Readonly<Record<TaskFailureCategory, readonly [string, strin
   other: ['其他原因', 'another reason'],
 };
 
+// Legacy 967 stage 3 (W3-3c): why a delegation's chain went round — the same two the task's audit
+// (任务未续作) names.
+const TASK_NO_PROGRESS: Readonly<Record<TaskNoProgressReason, readonly [string, string]>> = {
+  same_unfinished: [
+    '交回的未完成事项和上一个任务的一样',
+    'it handed back the same unfinished items as the task before it',
+  ],
+  no_progress: [
+    '和它接着做的那几个任务相比，没有新的门调用，也没有新观察到的事实',
+    'no gate call and no observed fact the tasks it carried on from had not made',
+  ],
+};
+
 // Every pause the platform makes notifies the creator; `requested` (a person's own pause) never
 // does (`TriggerAutoPausedNotificationWireSchema`), so its line is only a fallback.
 const TRIGGER_PAUSED: Readonly<Record<TriggerPauseReason, readonly [string, string]>> = {
@@ -134,6 +148,20 @@ export function notificationLine(notification: NotificationWire, t: Translate): 
     case 'task_failed': {
       const reason = pick(TASK_FAILURE[notification.data.failureCategory], t);
       return t(`你的任务失败了：${reason}`, `Your task failed: ${reason}`);
+    }
+    case 'task_no_progress': {
+      // The requester asked for the work; an owner hears of it because it spends the workspace's
+      // budget.
+      const reason = pick(TASK_NO_PROGRESS[notification.data.reason], t);
+      return notification.data.requester
+        ? t(
+            `你委派的任务没有进展，平台没有再续作：${reason}`,
+            `Your delegated task made no progress, so the platform did not carry it on: ${reason}`,
+          )
+        : t(
+            `一个委派任务没有进展，平台没有再续作：${reason}`,
+            `A delegated task made no progress, so the platform did not carry it on: ${reason}`,
+          );
     }
     case 'goal_completed':
       return notification.data.outcome === 'achieved'

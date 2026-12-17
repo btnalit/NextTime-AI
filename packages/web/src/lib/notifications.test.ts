@@ -85,6 +85,12 @@ const SAMPLES: readonly NotificationWire[] = [
     subject: { type: 'goal_run', id: 'goal-4' },
     data: {},
   },
+  {
+    ...base,
+    kind: 'task_no_progress',
+    subject: { type: 'task', id: 'task-2' },
+    data: { reason: 'no_progress', requester: true },
+  },
 ].map((sample) => NotificationWireSchema.parse(sample));
 
 function sample<K extends NotificationWire['kind']>(
@@ -140,6 +146,28 @@ describe('notificationLine', () => {
     expect(notificationLine(sample('goal_awaiting_confirmation'), EN)).toBe(
       'Your goal waits for you to say whether it was achieved',
     );
+  });
+
+  it('a delegation that went round says why it was not carried on, to its requester and to an owner (legacy 967 W3-3c)', () => {
+    const mine = sample('task_no_progress');
+    expect(notificationLine(mine, ZH)).toBe(
+      '你委派的任务没有进展，平台没有再续作：和它接着做的那几个任务相比，没有新的门调用，也没有新观察到的事实',
+    );
+    expect(notificationLine(mine, EN)).toBe(
+      'Your delegated task made no progress, so the platform did not carry it on: no gate call and no observed fact the tasks it carried on from had not made',
+    );
+    const owners = {
+      ...mine,
+      data: { reason: 'same_unfinished', requester: false },
+    } as const;
+    expect(notificationLine(owners, ZH)).toBe(
+      '一个委派任务没有进展，平台没有再续作：交回的未完成事项和上一个任务的一样',
+    );
+    expect(notificationLine(owners, EN)).toBe(
+      'A delegated task made no progress, so the platform did not carry it on: it handed back the same unfinished items as the task before it',
+    );
+    expect(notificationHref(mine, () => true)).toBe('#/work/tasks/task-2');
+    expect(notificationSubjectLabel(mine, ZH)).toBe('任务');
   });
 
   it('a goal achieved says so in one phrase (legacy 1038)', () => {

@@ -289,6 +289,11 @@ describe.runIf(DATABASE_URL !== undefined)(
       await expect(attempt('goal_awaiting_confirmation', 'action_request')).rejects.toThrow(
         /notifications_kind_subject/,
       );
+      // Legacy 967 stage 3, W3-3c (linkage 0007): a chain that went round is about its last Task.
+      await expect(attempt('task_no_progress', 'task')).resolves.toBeDefined();
+      await expect(attempt('task_no_progress', 'goal_run')).rejects.toThrow(
+        /notifications_kind_subject/,
+      );
     });
 
     // Legacy 1036: a notification asking its recipient to decide something is marked read by the

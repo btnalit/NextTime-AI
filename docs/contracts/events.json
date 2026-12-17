@@ -457,6 +457,39 @@
     {
       "additionalProperties": false,
       "properties": {
+        "reason": {
+          "enum": [
+            "continuations",
+            "same_unfinished",
+            "no_progress",
+            "authority",
+            "quota",
+            "concurrency"
+          ],
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "TaskNotContinued",
+          "type": "string"
+        },
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "workspaceId",
+        "taskId",
+        "reason"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
         "change": {
           "enum": [
             "confirm",
@@ -1978,6 +2011,73 @@
                     },
                     "type": {
                       "const": "goal_run",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "id",
+                "createdAt",
+                "readAt",
+                "kind",
+                "subject",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "createdAt": {
+                  "type": "string"
+                },
+                "data": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "same_unfinished",
+                        "no_progress"
+                      ],
+                      "type": "string"
+                    },
+                    "requester": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "requester"
+                  ],
+                  "type": "object"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "task_no_progress",
+                  "type": "string"
+                },
+                "readAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subject": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "const": "task",
                       "type": "string"
                     }
                   },

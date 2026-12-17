@@ -6,6 +6,7 @@ import {
   GoalRunStatusSchema,
   LlmRefusalScopeSchema,
   StepRunStatusSchema,
+  TaskNotContinuedReasonSchema,
   TaskStatusSchema,
   TriggerPauseReasonSchema,
   WorkerRunStatusSchema,
@@ -56,6 +57,7 @@ export const PLATFORM_EVENT_NAMES = [
   'StepRunUpdated',
   'TriggerUpdated',
   'TaskHandoffReported',
+  'TaskNotContinued',
 ] as const;
 
 export type PlatformEventName = (typeof PLATFORM_EVENT_NAMES)[number];
@@ -216,6 +218,18 @@ const TaskHandoffReportedEvent = z.object({
   type: z.literal('TaskHandoffReported'),
   workspaceId: z.string(),
   taskId: z.string(),
+});
+
+/** Legacy 967 stage 3 (W3-3c, design §4.6): the platform did not continue a top-level delegation
+ *  that handed off near its budget, and why. Written in the transaction that records the
+ *  `task.not_continued` audit (`application/task/continuation.ts`), once per Task; the linkage
+ *  module tells the Task's requester and the workspace's owners when the chain went round
+ *  (`task_no_progress`). */
+const TaskNotContinuedEvent = z.object({
+  type: z.literal('TaskNotContinued'),
+  workspaceId: z.string(),
+  taskId: z.string(),
+  reason: TaskNotContinuedReasonSchema,
 });
 
 /** S11 GO2 (plan §4.2 item 5): every GoalRun transition — written by `application/goal` in the
@@ -460,6 +474,7 @@ export const PlatformEventSchema = z.discriminatedUnion('type', [
   EgressObservedEvent,
   BudgetWarningEvent,
   TaskHandoffReportedEvent,
+  TaskNotContinuedEvent,
   GoalRunUpdatedEvent,
   StepRunUpdatedEvent,
   TriggerUpdatedDomainEvent,

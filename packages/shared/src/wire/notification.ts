@@ -6,6 +6,7 @@ import {
   NotifiedActionRequestDecisionSchema,
   ObjectiveOutcomeSchema,
   TaskFailureCategorySchema,
+  TaskNoProgressReasonSchema,
   TriggerPauseReasonSchema,
   TriggerRunFailureSchema,
   TriggerRunSkipReasonSchema,
@@ -149,6 +150,22 @@ export const TriggerRunFailedNotificationWireSchema = z
   })
   .strict();
 
+// Legacy 967 stage 3 (W3-3c): a delegation's chain went round, and the platform did not continue it.
+// The reader opens the Task (`get_task`: its handoff, `continuationOf`), whose audit
+// (`task.not_continued`) carries what the kernel counted.
+
+export const TaskNoProgressNotificationWireSchema = z
+  .object({
+    ...notificationBase,
+    kind: z.literal('task_no_progress'),
+    subject: subject('task'),
+    /** Why — the same unfinished items as the segment before, or no gate call and no observed
+     *  Fact the chain had not made — and whether the reader is the Task's requester (`false`: a
+     *  workspace owner, told because a Worker going round spends the workspace's budget). */
+    data: z.object({ reason: TaskNoProgressReasonSchema, requester: z.boolean() }).strict(),
+  })
+  .strict();
+
 export const NotificationWireSchema = z.discriminatedUnion('kind', [
   ActionRequestPendingNotificationWireSchema,
   ActionRequestDecidedNotificationWireSchema,
@@ -161,6 +178,7 @@ export const NotificationWireSchema = z.discriminatedUnion('kind', [
   TriggerRunSkippedNotificationWireSchema,
   TriggerRunFailedNotificationWireSchema,
   GoalAwaitingConfirmationNotificationWireSchema,
+  TaskNoProgressNotificationWireSchema,
 ]);
 export type NotificationWire = z.infer<typeof NotificationWireSchema>;
 
@@ -182,6 +200,7 @@ export const NOTIFICATION_DATA_SCHEMAS = {
   trigger_run_skipped: TriggerRunSkippedNotificationWireSchema.shape.data,
   trigger_run_failed: TriggerRunFailedNotificationWireSchema.shape.data,
   goal_awaiting_confirmation: GoalAwaitingConfirmationNotificationWireSchema.shape.data,
+  task_no_progress: TaskNoProgressNotificationWireSchema.shape.data,
 } as const satisfies Record<NotificationKind, z.ZodObject>;
 
 /** The `data` of each kind, for the producers (`application/linkage`) to type what they write. */

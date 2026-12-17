@@ -1,9 +1,9 @@
-import type { CapabilityScope, Role } from '@nexttime/shared';
+import type { CapabilityScope, Role, TaskNotContinuedReason } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { type PoolLike, withWorkspace } from '../../adapters/db/pool.js';
 import { readAgentProfile } from '../../governance/agent-profile/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
-import type { DomainEvent } from '../../substrate/outbox/index.js';
+import { type DomainEvent, enqueue } from '../../substrate/outbox/index.js';
 import { outsideTransaction } from '../../substrate/tx-external-call/index.js';
 import { readExecuteAccess } from '../gates/execute-access.js';
 import type { OutboxDeliveryMeta } from '../outbox/index.js';
@@ -64,8 +64,9 @@ import { QuotaExceededError, TASK_ROW_COLUMNS, type TaskRow, mapTaskRow } from '
  * so the client is asked again before the chain goes on — or the API key a person's own call came
  * with no longer theirs (`authority`, `api_key_revoked`). The entry agent's own sessions are not
  * asked: the container holds them and they turn over, and the design lets a chain go on without
- * the entry agent. Each ending is audited once on the Task not continued (`task.not_continued`);
- * its result stands as delivered, with what is left listed.
+ * the entry agent. Each ending is audited once on the Task not continued (`task.not_continued`) and
+ * enqueued, in the same transaction, as the `TaskNotContinued` domain event (W3-3c); its result
+ * stands as delivered, with what is left listed.
  *
  * At most one successor: the check and the insert hold the person's quota lock, and the database
  * holds it too (`tasks_continued_from_uidx`, task/0021, whose guard also holds the person, the
@@ -80,21 +81,9 @@ import { QuotaExceededError, TASK_ROW_COLUMNS, type TaskRow, mapTaskRow } from '
  *  ends. */
 export const CONTINUATION_CONCURRENCY_WAIT_MS = 10 * 60_000;
 
-/** Why a Task judged near the line with work left is not continued. */
-export type TaskNotContinuedReason =
-  /** The chain already has `task.max_continuations` continuations (0: continuation is off). */
-  | 'continuations'
-  /** The handoff lists the same items as the segment before it — no new list, no new segment. */
-  | 'same_unfinished'
-  /** The segment made no gate call and wrote no observed Fact its chain had not made before
-   *  (`progress.ts`, W3-3b). */
-  | 'no_progress'
-  /** The person is disabled, no longer starts Workers, or no longer has the definition enabled. */
-  | 'authority'
-  /** A Task quota other than concurrency refuses (the daily cost budget). */
-  | 'quota'
-  /** The concurrency quota stayed full for {@link CONTINUATION_CONCURRENCY_WAIT_MS}. */
-  | 'concurrency';
+/** Why a Task judged near the line with work left is not continued — the shared list
+ *  (`TASK_NOT_CONTINUED_REASON_VALUES`), which the `TaskNotContinued` event carries. */
+export type { TaskNotContinuedReason };
 
 /** Thrown while the person's concurrency quota is full and the wait is not over: the outbox
  *  delivers the event again after its backoff (application/outbox/dispatcher.ts). */
@@ -202,6 +191,9 @@ async function admit(
       resourceId: task.id,
       payload: { reason, judgmentReason: judgment.reason, ...detail },
     });
+    // W3-3c: the domain fact, for whoever must hear of it (application/linkage tells the
+    // requester and the owners when the chain went round). In the audit's transaction: once.
+    await enqueue(client, { type: 'TaskNotContinued', workspaceId, taskId: task.id, reason });
     return { kind: 'refused', reason };
   };
 
