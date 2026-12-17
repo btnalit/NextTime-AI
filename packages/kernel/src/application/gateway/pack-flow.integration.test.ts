@@ -252,7 +252,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         candidates: [],
         model: null,
       });
-      expect(installed.pack).toMatchObject({ status: 'up_to_date', installedVersion: 3 });
+      expect(installed.pack).toMatchObject({ status: 'up_to_date', installedVersion: 4 });
       expect(opsRunner(installed.pack)).toMatchObject({
         status: 'up_to_date',
         headVersion: 1,

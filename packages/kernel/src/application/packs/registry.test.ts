@@ -105,6 +105,7 @@ describe('the packs this repository ships', () => {
       [1, []],
       [2, ['docker']],
       [3, ['docker']],
+      [4, ['docker']],
     ]);
     const [v1, v2, v3] = pack.versions;
     expect(v2?.components.map(packComponentDigest)).toEqual(
@@ -121,9 +122,40 @@ describe('the packs this repository ships', () => {
     expect(new Set([v1?.digest, v2?.digest, v3?.digest]).size).toBe(3);
   });
 
+  it('ops-base v4 (legacy 968 / 969): the same Skill and Worker acting on the same system, with what they say corrected', async () => {
+    const pack = requirePack(await loadPackRegistry(), 'ops-base');
+    const v3 = pack.versions[2];
+    const v4 = pack.versions[3];
+    if (!v3 || !v4) throw new Error('ops-base v3 and v4 expected');
+    expect(v4.version).toBe(4);
+    expect(v4.breaking).toBe(false);
+    // Same components, each a new content digest; the Worker keeps v3's systems and skills, so an
+    // upgrade keeps the gates and the model the workspace chose.
+    expect(v4.components.map(packComponentKey)).toEqual(v3.components.map(packComponentKey));
+    const changed = v4.components.map(packComponentDigest);
+    expect(v3.components.map(packComponentDigest).filter((d, i) => d === changed[i])).toEqual([]);
+    const workerOf = (version: PackVersion) => version.components.find((c) => c.kind === 'worker');
+    const [w3, w4] = [workerOf(v3), workerOf(v4)];
+    if (w3?.kind !== 'worker' || w4?.kind !== 'worker') throw new Error('unexpected kinds');
+    expect(w4.systems).toEqual(w3.systems);
+    expect(w4.definition.skills).toEqual(w3.definition.skills);
+    expect(w4.definition).not.toHaveProperty('capabilities');
+    // A Fact is a typed Link from the vocabulary; a change is recommended, never claimed.
+    expect(w4.definition.systemPrompt).toContain('"Ontology vocabulary"');
+    expect(w4.definition.systemPrompt).toContain('you cannot change any system');
+    const skill = v4.components.find((c) => c.kind === 'skill');
+    if (skill?.kind !== 'skill') throw new Error('unexpected kinds');
+    // Worker mode registers its gate tools and `report_result` only (prompt-contract guard).
+    for (const tool of ['`search`', '`get_object`', '`list_facts`', '`observe_operation`']) {
+      expect(skill.content.markdown).not.toContain(tool);
+    }
+    expect(skill.content.markdown).not.toContain('turns it into a request');
+  });
+
   it('knowledge v1 (S11 P1-F): a read-only Worker and its Skill on RAGFlow, building on ops-assets v2 for the types RAGFlow’s Operations read and write', async () => {
     const registry = await loadPackRegistry();
-    const v1 = latestPackVersion(requirePack(registry, 'knowledge'));
+    const v1 = requirePack(registry, 'knowledge').versions[0];
+    if (!v1) throw new Error('knowledge v1 expected');
     expect(v1.version).toBe(1);
     expect(v1.requiredConnectors).toEqual(['ragflow']);
     expect(v1.requiredPacks).toEqual([{ name: 'ops-assets', minVersion: 2 }]);
@@ -154,6 +186,32 @@ describe('the packs this repository ships', () => {
     );
     expect(used.size).toBeGreaterThan(0);
     expect([...used].filter((type) => !declared.has(type))).toEqual([]);
+  });
+
+  it('knowledge v2 (legacy 968 / 969): v1’s Worker and Skill on the same system, searching one embedding model per call', async () => {
+    const pack = requirePack(await loadPackRegistry(), 'knowledge');
+    const v2 = latestPackVersion(pack);
+    const v1 = pack.versions[0];
+    if (!v1) throw new Error('knowledge v1 expected');
+    expect(v2.version).toBe(2);
+    expect(v2.breaking).toBe(false);
+    expect([v2.requiredConnectors, v2.requiredPacks]).toEqual([
+      v1.requiredConnectors,
+      v1.requiredPacks,
+    ]);
+    expect(v2.components.map(packComponentKey)).toEqual(v1.components.map(packComponentKey));
+    const worker = v2.components.find((c) => c.kind === 'worker');
+    if (worker?.kind !== 'worker') throw new Error('unexpected kinds');
+    expect(worker.systems).toEqual(['ragflow']);
+    expect(worker.definition.capabilities).toBeUndefined();
+    expect(worker.definition.systemPrompt).toContain('"Ontology');
+    expect(worker.definition.systemPrompt).not.toContain('`list_allowed_operations`');
+    const skill = v2.components.find((c) => c.kind === 'skill');
+    if (skill?.kind !== 'skill') throw new Error('unexpected kinds');
+    // RAGFlow refuses a search across knowledge bases of different embedding models whole.
+    expect(skill.content.markdown).toContain('One `retrieve` call searches knowledge bases of one');
+    expect(skill.content.markdown).not.toContain('`search`');
+    expect(skill.content.markdown).not.toContain('`get_object`');
   });
 
   it('what an owner reads (summary, notes, descriptions) has no space between two Chinese characters', async () => {

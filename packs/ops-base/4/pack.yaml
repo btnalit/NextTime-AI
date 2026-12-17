@@ -1,0 +1,31 @@
+# Pack Contract v1 (S11 P1-C / P1-D / P1-E; docs/s10-evolution-plan-2026-10-04.md §6.2, §6.5): one
+# immutable PackVersion. The shape and the rules a manifest keeps are
+# `packages/kernel/src/application/packs/manifest.ts`; the Skill and Worker files beside it, and
+# the rules across manifests, are its `registry.ts`.
+#
+# ops-base v4 (legacy 968 / 969) changes what the Worker and its Skill say, not what they act on:
+# a Fact the Worker records is a typed Link whose LinkType the workspace's ontology declares (the
+# "Ontology vocabulary" its context lists), and a conclusion outside it goes in its findings;
+# without an execute-class tool it recommends a change in its result rather than claiming one; and
+# the Skill no longer names graph tools a Worker does not have (worker mode registers its gate
+# tools and `report_result` only), starting instead from the records its context brings. Its
+# `systems` are v3's, so an upgrade keeps the gates and the model the workspace chose.
+#
+# `summary` and `notes` are read by workspace owners in the console (the pack's detail and the
+# install review): plain words, no type or field names.
+schema: 1
+name: ops-base
+version: 4
+summary: >-
+  运维基础：一个通用运维执行者和它的排查方法，用来调查主机与容器上的问题。
+# One line each: folding a Chinese sentence over lines puts a space where the lines meet.
+notes: 这一版改了执行者的提示词和排查方法，接的系统与上一版相同，工作区为它选的系统和模型原样保留。执行者往台账里记结论时只用工作区本体里已声明的关系类型，表达不了的结论写进发现并附上依据，不再自造关系类型被拒。它不能改动任何系统：需要重启或修改时，它在结果里写明建议和依据；要真正执行，需要所有者另外发布一个能发起审批请求的执行者（例如在控制台用运维执行者模板创建），请求由人或工作区的审批规则决定。
+breaking: false
+requires:
+  connectors:
+    - docker
+components:
+  skills:
+    - docker-triage
+  workers:
+    - ops-runner
