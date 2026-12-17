@@ -8,7 +8,8 @@
 //       are only touched by the steward (--steward) · the body says what to record
 //   node scripts/pr-gate.mjs release <PR> [--skip-audit]
 //       a release-please PR · required checks green · not behind main · the hand-written notes
-//       are in the body · no open legacy row marked 「发版前必须关闭」 · `pnpm audit` clean ·
+//       are in the body · no open legacy row marked 「发版前必须关闭」 · every dependency tree that
+//       ships audits clean (RELEASE_AUDITS) ·
 //       when docs/state/loop.json freezes this version's prerequisites (`release.freeze`,
 //       dev-loop §6), every listed task merged in the PR it names and every listed row closed
 //
@@ -27,6 +28,7 @@
 // Last line: `RESULT ok` or `RESULT failed=<check>[,<check>…]`. A check that was skipped
 // (--skip-audit) is a failure: a skipped step is never `RESULT ok`.
 import { execFileSync, spawnSync } from 'node:child_process';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { LOOP_STATE, REPO_ROOT, STATUS, compareVersions, isOpenRow, isReleaseBlocker, parseLegacyTable, readRepoFile } from './guards/loop-ledger.mjs';
 import { REVIEW_MAP, prLabels, pullFiles, repoSlug, route } from './review-route.mjs';
@@ -280,6 +282,26 @@ export function freezeProblems({ freeze, version, merged = new Map(), rows = [] 
   return { problems, detail: `${freeze.version} prerequisites: ${freeze.tasks.map((t) => `${t.id} #${t.mergedIn}`).join(', ')}${legacy}` };
 }
 
+/**
+ * The dependency trees a release ships, each with the audit that reads it: the pnpm workspace, and
+ * the pi CLI's own npm lockfile, which `npm ci` installs into the worker-runtime image
+ * (docs/runbooks/pi-upgrade.md §3). `pnpm audit` never reads the second, and the Dependabot alerts
+ * API, which does, answers threads 403 (a moderate semver alert on it, 2026-12-17). Every npm lockfile
+ * in the repository is listed here (pr-gate.test.mjs holds that).
+ */
+export const RELEASE_AUDITS = [
+  { dir: '.', command: ['pnpm', 'audit', '--audit-level', 'high'] },
+  { dir: 'deploy/worker-runtime/pi', command: ['npm', 'audit', '--package-lock-only', '--audit-level', 'high'] },
+];
+
+function runReleaseAudits() {
+  const failed = RELEASE_AUDITS.flatMap(({ dir, command: [cmd, ...args] }) => {
+    const run = spawnSync(cmd, args, { cwd: join(REPO_ROOT, dir), encoding: 'utf8' });
+    return run.status === 0 ? [] : [`${[cmd, ...args].join(' ')} in ${dir} exited ${run.status ?? run.error?.message}`];
+  });
+  return { ok: failed.length === 0, detail: failed.join('; ') };
+}
+
 /** Release checks. `input`: { pr, runs, behindBy, statusMd, audit, freeze?, merged? }. */
 export function releaseChecks({ pr, runs, behindBy, statusMd, audit, freeze, merged }) {
   const isRelease = /^chore\(main\): release \d+\.\d+\.\d+$/.test(pr.title) && pr.head.ref.startsWith('release-please--');
@@ -295,7 +317,7 @@ export function releaseChecks({ pr, runs, behindBy, statusMd, audit, freeze, mer
   const version = isRelease ? /release (\d+\.\d+\.\d+)$/.exec(pr.title)[1] : undefined;
   const frozen = freezeProblems({ freeze, version, merged, rows });
   checks.push(check('freeze', frozen.problems, frozen.detail));
-  checks.push(check('audit', audit.ok ? [] : [audit.detail], 'pnpm audit: no high or critical advisory'));
+  checks.push(check('audit', audit.ok ? [] : [audit.detail], 'pnpm audit and the pi runtime\'s npm audit: no high or critical advisory'));
   return checks;
 }
 
@@ -357,11 +379,9 @@ function main() {
       labels: prLabels(slug, number),
     });
   } else {
-    let audit = { ok: false, detail: 'skipped (--skip-audit): run `pnpm audit --audit-level high` before merging' };
-    if (!flags.includes('--skip-audit')) {
-      const run = spawnSync('pnpm', ['audit', '--audit-level', 'high'], { cwd: REPO_ROOT, encoding: 'utf8' });
-      audit = { ok: run.status === 0, detail: `pnpm audit --audit-level high exited ${run.status ?? run.error?.message}` };
-    }
+    const audit = flags.includes('--skip-audit')
+      ? { ok: false, detail: 'skipped (--skip-audit): run the RELEASE_AUDITS before merging' }
+      : runReleaseAudits();
     // The base's freeze, like the base's legacy table: what main says this release needs.
     const freeze = JSON.parse(gh(`repos/${slug}/contents/${LOOP_STATE}?ref=${pr.base.ref}`, 'application/vnd.github.raw')).release?.freeze;
     const merged = new Map(

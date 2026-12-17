@@ -1,7 +1,9 @@
 // Unit tests for scripts/pr-gate.mjs's checks, on fixtures (the command itself reads GitHub).
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { dirname } from 'node:path';
 import { test } from 'node:test';
-import { baseMergeTester, bringsOnly, checkProblems, compareCommits, countsFor, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
+import { RELEASE_AUDITS, baseMergeTester, bringsOnly, checkProblems, compareCommits, countsFor, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
@@ -214,6 +216,15 @@ const release = (over = {}) =>
     audit: { ok: true, detail: '' },
     ...over,
   });
+
+test('RELEASE_AUDITS: every lockfile in the repository is audited before a release', () => {
+  const lockfiles = execFileSync('git', ['ls-files', '--', '*package-lock.json', '*pnpm-lock.yaml'], { encoding: 'utf8' })
+    .split('\n')
+    .filter(Boolean);
+  const audited = new Set(RELEASE_AUDITS.map((a) => a.dir));
+  assert.ok(lockfiles.includes('pnpm-lock.yaml'));
+  assert.deepEqual(lockfiles.filter((f) => !audited.has(dirname(f))), []);
+});
 
 test('releaseChecks: a release PR with notes, green checks, no blocker and a clean audit passes', () => {
   assert.deepEqual(failed(release()), []);
