@@ -921,7 +921,9 @@ export class HandleIssuanceError extends Error {
  *     `issue_handle`, `issue_service_handle`, `invoke_worker` from the human channel; `null` when
  *     the platform issues on the person's standing authority with no request of theirs in hand
  *     (a Turn, a goal step, a planner, reviewer or evaluation Task, a crash retry, a delegation's
- *     continuation, an admin agent).
+ *     continuation, an admin agent). With `null` nothing here asks whether the grant the work was
+ *     started under still stands, so a crash retry and a continuation ask it first, from the Task
+ *     (legacy 1118, `application/task/delegation-origin.ts`).
  *   - `parent`: the scope was narrowed from a caller's Handle (`attenuate`, `invoke_worker` from a
  *     Handle). Issued only while that Handle is not revoked (`parent_revoked`).
  *

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IllegalTransition } from '@nexttime/shared';
@@ -29,7 +30,7 @@ import { withAdminClient } from '../gateway/auth.js';
 import { fixtureApiKeyHash } from '../gateway/traversal-fixture.js';
 import { composeSystemPrompt, updatePlatformSettings } from '../platform/index.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
-import { invokeWorker } from './invoke.js';
+import { invokeWorker, prepareWorkerInvocation } from './invoke.js';
 import {
   completeTaskWithResult,
   failTaskAndReapWorkerRuns,
@@ -272,7 +273,7 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
     expect(workerRun?.activityId).not.toBeNull();
   });
 
-  it('legacy 712: a person’s own invoke_worker (the human channel) starts a Worker only while the API key it came with is live — refused (credential_revoked) without one: no container is asked for, and the Task it opened ends failed: spawn_failed, as any refused issue does', async () => {
+  it('legacy 712: a person’s own invoke_worker (the human channel) starts a Worker only while the API key it came with is live — refused (credential_revoked) without one: no container is asked for, and no Task is written (legacy 1118 reads the key by the hash presented before it writes one)', async () => {
     const personId = await adminInsertPrincipal('owner', 'owner-712');
     const call = () =>
       invokeWorker(
@@ -302,7 +303,7 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
         [workspaceId, personId],
       ),
     );
-    expect(refused.rows).toEqual([{ status: 'failed', failure_reason: 'spawn_failed' }]);
+    expect(refused.rows).toEqual([]);
 
     await withAdminClient(pool, (client) =>
       client.query('update principals set api_key_hash = $3 where workspace_id = $1 and id = $2', [
@@ -2339,6 +2340,518 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
       return super.spawn(input);
     }
   }
+
+  // Legacy 1118 (docs/tool-result-and-budget-design-2026-11-27.md §4.6 N7 「授权被收回链就停」): a
+  // crash retry is issued on the person's role, with no request of theirs in hand. Work an MCP
+  // client or a service started is not retried once the person revoked that client's session, nor
+  // work a human-channel call started with an API key once the key is no longer theirs — the Task
+  // records which grant it was started under (task/0022).
+  describe('legacy 1118 — a crash retry is not made once the grant the work was started under is taken back', () => {
+    type Start = 'entry' | 'mcp_session' | 'service' | 'api_key';
+
+    async function insertServicePrincipal(displayName: string): Promise<string> {
+      const id = randomUUID();
+      await withAdminClient(pool, (client) =>
+        client.query(
+          "insert into principals (workspace_id, id, kind, role, display_name) values ($1, $2, 'service', 'member', $3)",
+          [workspaceId, id, displayName],
+        ),
+      );
+      return id;
+    }
+
+    /** A Worker started from `start`: an entry, MCP client or service session's Handle, or a
+     *  person's own human-channel call with their API key. A principal of its own per call. */
+    async function startFrom(start: Start, definitionId = workerDefinitionId) {
+      const label = `l1118-${start}-${randomUUID().slice(0, 8)}`;
+      const supervisorClient = new FakeTaskSupervisorClient();
+      const runtimeDeps = deps(supervisorClient);
+      const input = { definitionId, version: 1, input: {}, wait: false } as const;
+      if (start === 'api_key') {
+        const principalId = await adminInsertPrincipal('owner', label);
+        await withAdminClient(pool, (client) =>
+          client.query(
+            'update principals set api_key_hash = $3 where workspace_id = $1 and id = $2',
+            [workspaceId, principalId, fixtureApiKeyHash(principalId)],
+          ),
+        );
+        const spawnResult = await invokeWorker(
+          workspaceId,
+          {
+            principalId,
+            channel: 'human',
+            credential: {
+              kind: 'api_key',
+              principalId,
+              apiKeyHash: fixtureApiKeyHash(principalId),
+            },
+          },
+          input,
+          runtimeDeps,
+        );
+        return { principalId, sessionId: null, supervisorClient, runtimeDeps, spawnResult };
+      }
+      const principalId =
+        start === 'service'
+          ? await insertServicePrincipal(label)
+          : await adminInsertPrincipal('member', label);
+      const sessionId = await insertSession(start, principalId, principalId);
+      const issued = await issueTestHandle(sessionId, 'member', entryScope());
+      const spawnResult = await invokeWorker(
+        workspaceId,
+        { principalId, channel: 'handle', claims: claimsFromIssued(issued) },
+        input,
+        runtimeDeps,
+      );
+      return { principalId, sessionId, supervisorClient, runtimeDeps, spawnResult };
+    }
+
+    /** Ends a session as `revoke_handle` does: the session revoked, its Handles with it. */
+    async function revokeSession(sessionId: string): Promise<void> {
+      await withAdminClient(pool, async (client) => {
+        await client.query(
+          "update sessions set status = 'revoked', expires_at = now() where workspace_id = $1 and id = $2",
+          [workspaceId, sessionId],
+        );
+        await client.query(
+          `update capability_handles set revoked_at = now()
+            where workspace_id = $1 and session_id = $2 and revoked_at is null`,
+          [workspaceId, sessionId],
+        );
+      });
+    }
+
+    /** The Worker crashes; resolves to how many runs the reaction started. */
+    async function crash(
+      started: Awaited<ReturnType<typeof startFrom>>,
+      workerRunId = started.spawnResult.workerRunId,
+    ): Promise<number> {
+      const before = started.supervisorClient.spawnCalls.length;
+      started.supervisorClient.setStatus(workerRunId, { status: 'failed', exitCode: 1 });
+      await reactToSupervisorStatus(
+        started.runtimeDeps,
+        workspaceId,
+        started.principalId,
+        workerRunId,
+      );
+      return started.supervisorClient.spawnCalls.length - before;
+    }
+
+    async function origin(taskId: string) {
+      const result = await withAdminClient(pool, (client) =>
+        client.query<{ session: string | null; key: string | null }>(
+          `select origin_session_id as session, origin_api_key_id as key
+             from tasks where workspace_id = $1 and id = $2`,
+          [workspaceId, taskId],
+        ),
+      );
+      return result.rows[0];
+    }
+
+    /** The id of the API key a Principal holds now (core 0070). */
+    async function apiKeyIdOf(principalId: string): Promise<string | null> {
+      const result = await withAdminClient(pool, (client) =>
+        client.query<{ api_key_id: string | null }>(
+          'select api_key_id from principals where workspace_id = $1 and id = $2',
+          [workspaceId, principalId],
+        ),
+      );
+      return result.rows[0]?.api_key_id ?? null;
+    }
+
+    async function failAudit(taskId: string) {
+      const result = await withAdminClient(pool, (client) =>
+        client.query<{ payload: Record<string, unknown> }>(
+          `select payload from audit_records
+            where workspace_id = $1 and action = 'task.fail' and resource_id = $2`,
+          [workspaceId, taskId],
+        ),
+      );
+      return result.rows.map((row) => row.payload);
+    }
+
+    async function expectWithheld(
+      started: Awaited<ReturnType<typeof startFrom>>,
+      spawnedByCrash: number,
+      withheld: 'caller_revoked' | 'api_key_revoked',
+    ): Promise<void> {
+      const { taskId } = started.spawnResult;
+      // Before the fix: a second spawn, with a fresh Handle issued on the person's role.
+      expect(spawnedByCrash).toBe(0);
+      const task = await inTx(started.principalId, (client) =>
+        readTaskRow(client, workspaceId, taskId),
+      );
+      expect(task?.status).toBe('failed');
+      expect(task?.failureReason).toBe('worker_failed');
+      expect(task?.retryCount).toBe(0);
+      expect(await failAudit(taskId)).toEqual([
+        expect.objectContaining({ failureReason: 'worker_failed', retryWithheld: withheld }),
+      ]);
+    }
+
+    async function expectRetried(
+      started: Awaited<ReturnType<typeof startFrom>>,
+      spawnedByCrash: number,
+    ): Promise<void> {
+      expect(spawnedByCrash).toBe(1);
+      const task = await inTx(started.principalId, (client) =>
+        readTaskRow(client, workspaceId, started.spawnResult.taskId),
+      );
+      expect(task?.status).toBe('running');
+      expect(task?.retryCount).toBe(1);
+    }
+
+    it.each<'mcp_session' | 'service'>(['mcp_session', 'service'])(
+      'work a %s started is not retried once its session was revoked: the Task fails worker_failed, its audit says why — and is retried while the session stands',
+      async (kind) => {
+        const revoked = await startFrom(kind);
+        expect(await origin(revoked.spawnResult.taskId)).toEqual({
+          session: revoked.sessionId,
+          key: null,
+        });
+        await revokeSession(revoked.sessionId as string);
+        await expectWithheld(revoked, await crash(revoked), 'caller_revoked');
+
+        const standing = await startFrom(kind);
+        await expectRetried(standing, await crash(standing));
+      },
+    );
+
+    it('work the entry agent started is retried though its session was revoked: the container holds it and it turns over', async () => {
+      const started = await startFrom('entry');
+      expect(await origin(started.spawnResult.taskId)).toEqual({ session: null, key: null });
+      await revokeSession(started.sessionId as string);
+      await expectRetried(started, await crash(started));
+    });
+
+    it.each<{ change: string; sql: string | null }>([
+      {
+        change: 'replaced',
+        sql: "update principals set api_key_hash = encode(sha256(convert_to(id::text || '-rotated', 'UTF8')), 'hex') where workspace_id = $1 and id = $2",
+      },
+      {
+        change: 'cleared',
+        sql: 'update principals set api_key_hash = null where workspace_id = $1 and id = $2',
+      },
+      {
+        change: 'written again unchanged',
+        sql: 'update principals set api_key_hash = api_key_hash where workspace_id = $1 and id = $2',
+      },
+      { change: 'still the person’s', sql: null },
+    ])(
+      'work a person’s own call started with their API key: the key $change — retried only while it is theirs',
+      async ({ change, sql }) => {
+        const started = await startFrom('api_key');
+        // The key's id, never its hash.
+        const keyId = await apiKeyIdOf(started.principalId);
+        expect(keyId).not.toBeNull();
+        expect(await origin(started.spawnResult.taskId)).toEqual({ session: null, key: keyId });
+        if (sql !== null) {
+          await withAdminClient(pool, (client) =>
+            client.query(sql, [workspaceId, started.principalId]),
+          );
+        }
+        const spawned = await crash(started);
+        if (change === 'replaced' || change === 'cleared') {
+          await expectWithheld(started, spawned, 'api_key_revoked');
+        } else {
+          await expectRetried(started, spawned);
+        }
+      },
+    );
+
+    it('a call whose API key was replaced since it was authenticated starts nothing: refused credential_revoked, no Task left', async () => {
+      const principalId = await adminInsertPrincipal(
+        'owner',
+        `l1118-stale-${randomUUID().slice(0, 8)}`,
+      );
+      // The key the call presented, then replaced before the Task is written.
+      const presented = fixtureApiKeyHash(principalId);
+      await withAdminClient(pool, (client) =>
+        client.query(
+          "update principals set api_key_hash = encode(sha256(convert_to(id::text || '-rotated', 'UTF8')), 'hex') where workspace_id = $1 and id = $2",
+          [workspaceId, principalId],
+        ),
+      );
+      const supervisorClient = new FakeTaskSupervisorClient();
+      await expect(
+        invokeWorker(
+          workspaceId,
+          {
+            principalId,
+            channel: 'human',
+            credential: { kind: 'api_key', principalId, apiKeyHash: presented },
+          },
+          { definitionId: workerDefinitionId, version: 1, input: {}, wait: false },
+          deps(supervisorClient),
+        ),
+      ).rejects.toMatchObject({ code: 'credential_revoked' });
+      // Not a Task recorded under the new key's id and failed when its Worker's Handle is refused.
+      const tasks = await withAdminClient(pool, (client) =>
+        client.query('select 1 from tasks where workspace_id = $1 and on_behalf_of = $2', [
+          workspaceId,
+          principalId,
+        ]),
+      );
+      expect(tasks.rowCount).toBe(0);
+      expect(supervisorClient.spawnCalls).toHaveLength(0);
+    });
+
+    it('a key replaced after the Task recorded its id but before the Worker’s Handle is issued: the issue is refused (legacy 712), the Task ends failed: spawn_failed instead of staying queued, and no audit row carries the id', async () => {
+      const principalId = await adminInsertPrincipal(
+        'owner',
+        `l1118-swap-${randomUUID().slice(0, 8)}`,
+      );
+      const presented = fixtureApiKeyHash(principalId);
+      await withAdminClient(pool, (client) =>
+        client.query(
+          'update principals set api_key_hash = $3 where workspace_id = $1 and id = $2',
+          [workspaceId, principalId, presented],
+        ),
+      );
+      const supervisorClient = new FakeTaskSupervisorClient();
+      // The two halves `invoke_worker`'s handler runs on either side of its transaction's commit:
+      // the Task, with the key's id, is written by the first; the Handle is issued by the second.
+      const prepared = await withWorkspace(pool, { workspaceId, principalId }, (client) =>
+        prepareWorkerInvocation(
+          client,
+          workspaceId,
+          {
+            principalId,
+            channel: 'human',
+            credential: { kind: 'api_key', principalId, apiKeyHash: presented },
+          },
+          { definitionId: workerDefinitionId, version: 1, input: {}, wait: false },
+          deps(supervisorClient),
+        ),
+      );
+      const recorded = await apiKeyIdOf(principalId);
+      expect(recorded).not.toBeNull();
+      expect((await origin(prepared.taskId))?.key).toBe(recorded);
+
+      await withAdminClient(pool, (client) =>
+        client.query(
+          "update principals set api_key_hash = encode(sha256(convert_to(id::text || '-swapped', 'UTF8')), 'hex') where workspace_id = $1 and id = $2",
+          [workspaceId, principalId],
+        ),
+      );
+      await expect(prepared.start()).rejects.toMatchObject({
+        name: 'HandleIssuanceError',
+        code: 'credential_revoked',
+      });
+
+      expect(supervisorClient.spawnCalls).toHaveLength(0);
+      const task = await withAdminClient(pool, (client) =>
+        client.query<{ status: string; failure_reason: string | null }>(
+          'select status, failure_reason from tasks where workspace_id = $1 and id = $2',
+          [workspaceId, prepared.taskId],
+        ),
+      );
+      expect(task.rows).toEqual([{ status: 'failed', failure_reason: 'spawn_failed' }]);
+      const audit = await withAdminClient(pool, (client) =>
+        client.query<{ action: string; payload: unknown }>(
+          `select action, payload from audit_records
+            where workspace_id = $1 and resource_id = $2 order by created_at`,
+          [workspaceId, prepared.taskId],
+        ),
+      );
+      expect(audit.rows.map((row) => row.action)).toContain('task.fail');
+      expect(JSON.stringify(audit.rows)).not.toContain(recorded as string);
+    });
+
+    /** A Worker that may start Workers, started from `start`, and the Task it starts. */
+    async function startNested(start: 'entry' | 'mcp_session') {
+      const nesting = await publishWorkerDef({
+        systemPrompt: 'You are a worker that may start workers.',
+        capabilities: ['invoke_worker'],
+      });
+      const parent = await startFrom(start, nesting.id);
+      const child = await startChildOf(parent);
+      return { parent, child };
+    }
+
+    async function startChildOf(parent: Awaited<ReturnType<typeof startFrom>>) {
+      const parentRun = await inTx(parent.principalId, (client) =>
+        readWorkerRunRow(client, workspaceId, parent.spawnResult.workerRunId),
+      );
+      const parentHandle = await withAdminClient(pool, (client) =>
+        client.query<{
+          jti: string;
+          scope: CapabilityScope;
+          expires_at: Date;
+        }>(
+          'select jti, scope, expires_at from capability_handles where workspace_id = $1 and session_id = $2',
+          [workspaceId, parentRun?.sessionId],
+        ),
+      );
+      const handle = parentHandle.rows[0];
+      if (!handle || !parentRun?.sessionId) throw new Error('the parent run has no Handle');
+      return invokeWorker(
+        workspaceId,
+        {
+          principalId: parent.principalId,
+          channel: 'handle',
+          claims: {
+            ws: workspaceId,
+            sid: parentRun.sessionId,
+            obo: parent.principalId,
+            scope: handle.scope,
+            jti: handle.jti,
+            iat: Math.floor(Date.now() / 1000),
+            exp: Math.floor(new Date(handle.expires_at).getTime() / 1000),
+          },
+        },
+        { definitionId: workerDefinitionId, version: 1, input: {}, wait: false },
+        parent.runtimeDeps,
+      );
+    }
+
+    it('a Task a client-started Worker starts carries the client’s session, and is not retried once that session was revoked', async () => {
+      const { parent, child } = await startNested('mcp_session');
+      expect(await origin(child.taskId)).toEqual({ session: parent.sessionId, key: null });
+
+      await revokeSession(parent.sessionId as string);
+      const nested = { ...parent, spawnResult: child };
+      await expectWithheld(nested, await crash(nested), 'caller_revoked');
+    });
+
+    it('the upgrade reads back the client session a Task was started from before task/0022, and gives it to the Task its Worker started; not an entry agent’s', async () => {
+      const { parent, child } = await startNested('mcp_session');
+      const viaEntry = await startNested('entry');
+      expect(
+        await backfilledOrigins([
+          parent.spawnResult.taskId,
+          child.taskId,
+          viaEntry.parent.spawnResult.taskId,
+          viaEntry.child.taskId,
+        ]),
+      ).toEqual([parent.sessionId, parent.sessionId, null, null]);
+    });
+
+    /**
+     * task/0022's backfill, run again on a rolled-back transaction over `taskIds` stripped of the
+     * origin this release recorded: what the upgrade reads back for Tasks started before it.
+     */
+    async function backfilledOrigins(taskIds: readonly string[]): Promise<(string | null)[]> {
+      const backfill = /(with recursive origin[\s\S]*?and t\.origin_session_id is null;)/.exec(
+        readFileSync(path.join(MIGRATIONS_DIR, 'task', '0022_task_delegation_origin.sql'), 'utf8'),
+      )?.[1];
+      if (backfill === undefined) throw new Error('task/0022 has no backfill');
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('alter table tasks disable trigger tasks_delegation_origin_guard');
+        await client.query(
+          `update tasks set origin_session_id = null, origin_api_key_id = null
+            where workspace_id = $1 and id = any($2::uuid[])`,
+          [workspaceId, taskIds],
+        );
+        await client.query(backfill);
+        const result = await client.query<{ id: string; origin_session_id: string | null }>(
+          'select id, origin_session_id from tasks where workspace_id = $1 and id = any($2::uuid[])',
+          [workspaceId, taskIds],
+        );
+        return taskIds.map(
+          (id) => result.rows.find((row) => row.id === id)?.origin_session_id ?? null,
+        );
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+    }
+
+    describe('the guards (task/0022)', () => {
+      async function plainTask(principalId: string, origin: { session?: string; key?: string }) {
+        const result = await withAdminClient(pool, (client) =>
+          client.query<{ id: string }>(
+            `insert into tasks (workspace_id, status, on_behalf_of, worker_definition_id,
+               worker_definition_version, origin_session_id, origin_api_key_id)
+             values ($1, 'running', $2, $3, 1, $4, $5) returning id`,
+            [
+              workspaceId,
+              principalId,
+              workerDefinitionId,
+              origin.session ?? null,
+              origin.key ?? null,
+            ],
+          ),
+        );
+        return result.rows[0]?.id as string;
+      }
+
+      it('an origin names a client session acting for the Task’s person, one grant at most, and never changes', async () => {
+        const person = await adminInsertPrincipal('member', 'l1118-guard');
+        const other = await adminInsertPrincipal('member', 'l1118-guard-other');
+        const client = await insertSession('mcp_session', person, person);
+        const othersClient = await insertSession('mcp_session', other, other);
+        const entry = await insertSession('entry', person, person);
+        const key = randomUUID();
+
+        const taskId = await plainTask(person, { session: client });
+        await expect(plainTask(person, { session: entry })).rejects.toThrow(
+          /names an MCP client's or a service's session acting for the Task's on_behalf_of/,
+        );
+        await expect(plainTask(person, { session: othersClient })).rejects.toThrow(
+          /names an MCP client's or a service's session acting for the Task's on_behalf_of/,
+        );
+        await expect(plainTask(person, { session: client, key })).rejects.toThrow(
+          /tasks_delegation_origin_one_kind/,
+        );
+        for (const change of [
+          'origin_session_id = null',
+          `origin_api_key_id = '${key}', origin_session_id = null`,
+        ]) {
+          await expect(
+            withAdminClient(pool, (admin) =>
+              admin.query(`update tasks set ${change} where workspace_id = $1 and id = $2`, [
+                workspaceId,
+                taskId,
+              ]),
+            ),
+          ).rejects.toThrow(/written when it is created and never changes/);
+        }
+        const keyed = await plainTask(person, { key });
+        await expect(
+          withAdminClient(pool, (admin) =>
+            admin.query(
+              'update tasks set origin_api_key_id = null where workspace_id = $1 and id = $2',
+              [workspaceId, keyed],
+            ),
+          ),
+        ).rejects.toThrow(/written when it is created and never changes/);
+      });
+
+      it('a run a Worker starts runs a Task started under its caller’s Task’s grant', async () => {
+        const person = await adminInsertPrincipal('member', 'l1118-nested');
+        const client = await insertSession('mcp_session', person, person);
+        const parentTask = await plainTask(person, { session: client });
+        const parentRun = await withAdminClient(pool, async (admin) => {
+          const result = await admin.query<{ id: string }>(
+            `insert into worker_runs (workspace_id, status, task_id, depth, attempt)
+             values ($1, 'running', $2, 1, 1) returning id`,
+            [workspaceId, parentTask],
+          );
+          return result.rows[0]?.id as string;
+        });
+        const nestedRun = (taskId: string) =>
+          withAdminClient(pool, (admin) =>
+            admin.query(
+              `insert into worker_runs (workspace_id, status, task_id, parent_worker_run_id, depth, attempt)
+               values ($1, 'running', $2, $3, 2, 1)`,
+              [workspaceId, taskId, parentRun],
+            ),
+          );
+        // Without the caller's grant, or under another: refused.
+        await expect(nestedRun(await plainTask(person, {}))).rejects.toThrow(
+          /runs a Task started under the grant of its caller's Task/,
+        );
+        await expect(nestedRun(await plainTask(person, { key: randomUUID() }))).rejects.toThrow(
+          /runs a Task started under the grant of its caller's Task/,
+        );
+        await nestedRun(await plainTask(person, { session: client }));
+      });
+    });
+  });
 
   describe('leftover 67 — status-guarded Task UPDATEs (docs/STATUS.md §4)', () => {
     it('a Task cancelled while spawnWorkerRun is in flight is not reverted to running by the guarded queued -> running UPDATE', async () => {

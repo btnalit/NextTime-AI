@@ -20,6 +20,7 @@ import { resolveActiveRuntimeImage } from '../platform/runtime.js';
 import { requirePublishedWorkerDefinition } from '../worker/index.js';
 import { allotChildTokenBudget, takeChildBudgetFromCaller } from './child-budget.js';
 import { readDefinitionContent, resolveSkillsInline } from './definition-content.js';
+import { delegationOriginOfCall, readTaskDelegationOrigin } from './delegation-origin.js';
 import { lockGoalStepForNewWork, readTaskGoalStep } from './goal-step.js';
 import {
   computeChildHandleScope,
@@ -473,15 +474,21 @@ async function insertQueuedTaskWithQuotaCheck(
       : null,
     options.observeScope ?? null,
   );
+  // Legacy 1118: the grant the Task is started under, when the person can take it back — a
+  // Worker's child Task carries its caller's Task's (task/0022 holds it to that), a top-level call
+  // the client session or API key it came with. A crash retry and a continuation check it.
+  const origin = callerWorkerRun
+    ? await readTaskDelegationOrigin(client, workspaceId, callerWorkerRun.taskId)
+    : await delegationOriginOfCall(client, workspaceId, caller);
 
   const taskResult = await client.query(
     `insert into tasks (
        workspace_id, status, on_behalf_of, created_by_activity_id, worker_definition_id,
        worker_definition_version, input, token_budget, duration_limit_sec, idempotency_key,
        goal_run_id, step_run_id, plan_revision, observe_scope, admin_agent_session_id,
-       budget_lent_by, budget_lent
+       budget_lent_by, budget_lent, origin_session_id, origin_api_key_id
      ) values ($1, 'queued', $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12, $13::uuid[], $14,
-       $15, $16)
+       $15, $16, $17, $18)
      returning ${TASK_ROW_COLUMNS}`,
     [
       workspaceId,
@@ -500,6 +507,8 @@ async function insertQueuedTaskWithQuotaCheck(
       callerWorkerRun ? null : (caller.adminAgentSessionId ?? null),
       callerWorkerRun && fromCaller > 0 ? callerWorkerRun.taskId : null,
       fromCaller,
+      origin.sessionId,
+      origin.apiKeyId,
     ],
   );
   const row = taskResult.rows[0];
