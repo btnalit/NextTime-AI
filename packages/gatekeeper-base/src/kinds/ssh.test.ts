@@ -857,7 +857,7 @@ describe('SshTransport', () => {
       expect(execImpl).toHaveBeenCalledTimes(1);
     });
 
-    it('a template is cut and classified like any other line, the values it quoted included', async () => {
+    it("a template's own text is cut and classified like any other line", async () => {
       const { transport, execImpl } = transportWith();
       const observeTemplate = (command_template: string): Operation => ({
         ...patternOperation,
@@ -866,31 +866,195 @@ describe('SshTransport', () => {
         mode: 'observe',
         blast_radius: 'low',
       });
-      const showInterface = observeTemplate('show interface {name}');
-      await transport.invoke(showInterface, { name: 'eth0' }, {});
+      await transport.invoke(observeTemplate('show interface {name}'), { name: 'eth0' }, {});
       expect(execImpl).toHaveBeenCalledTimes(1);
-      // The safe side has a cost: a harmless value with a boundary in it reads as parts as well,
-      // and an observe Operation refuses it unless the table lets each part through.
-      await expect(transport.invoke(showInterface, { name: 'uplink (wan)' }, {})).rejects.toThrow(
-        /observe-class but the command classifies as unclassified/,
-      );
-      // A quoted value is one word for a POSIX shell, but a device CLI such as RouterOS does not
-      // read single quotes: there `'a; reboot'` is two commands. Its parts are classified too.
-      await expect(transport.invoke(showInterface, { name: 'a; reboot' }, {})).rejects.toThrow(
-        /observe-class but the command classifies as unclassified/,
-      );
-      // The operator's own text after the value is cut the same way.
+      // The operator's own text after the value is cut: an observe Operation refuses the part no
+      // rule lets through. (A value can no longer hold a boundary at all — legacy 1006, below.)
       await expect(
         transport.invoke(observeTemplate('show interface {name}; reboot'), { name: 'eth0' }, {}),
       ).rejects.toThrow(/observe-class but the command classifies as unclassified/);
-      expect(execImpl).toHaveBeenCalledTimes(1);
-      // A part the table lets through is let through, in the value or not.
-      await transport.invoke(showInterface, { name: 'a; show b' }, {});
+      // A part the table lets through is let through.
+      await transport.invoke(
+        observeTemplate('show interface {name}; show b'),
+        { name: 'eth0' },
+        {},
+      );
+      expect(execImpl).toHaveBeenCalledTimes(2);
       expect(execImpl).toHaveBeenLastCalledWith(
         expect.anything(),
-        `show interface ${shellQuote('a; show b')}`,
+        'show interface eth0; show b',
         expect.anything(),
       );
+    });
+  });
+
+  describe('legacy 1006: a command_template value cannot cut the line or be an option', () => {
+    const transportWith = () => {
+      const execImpl = vi.fn<SshExecFn>(async () => ({ stdout: '', stderr: '' }));
+      return {
+        execImpl,
+        transport: new SshTransport({
+          target: { host: '198.51.100.10', user: 'admin' },
+          policyTable: POLICY_TABLE,
+          execImpl,
+        }),
+      };
+    };
+    const templateOperation = (
+      command_template: string,
+      overrides: Partial<Operation> = {},
+    ): Operation => ({
+      ...patternOperation,
+      name: 'interface_set',
+      binding: { kind: 'ssh', command_template },
+      ...overrides,
+    });
+    // Every mode: the declared one does not matter — the gate cannot know how the remote reads
+    // the value. Medium and auto-approvable is the shape 1006 is about: after one "always allow"
+    // the policy engine lets it run with no person looking.
+    const everyShape: Partial<Operation>[] = [
+      { mode: 'observe', blast_radius: 'low', auto_approvable: true, await_decision: false },
+      { mode: 'execute', blast_radius: 'low', auto_approvable: true },
+      { mode: 'execute', blast_radius: 'medium', auto_approvable: true },
+      { mode: 'execute', blast_radius: 'high', auto_approvable: false },
+    ];
+    const refusedValues: Array<[value: string, holds: RegExp]> = [
+      ['secret1; reboot', /a command boundary/],
+      ['secret1 && reboot', /a command boundary/],
+      ['secret1 | sh', /a command boundary/],
+      ['secret1`reboot`', /a command boundary/],
+      ['secret1$(reboot)', /a command boundary/],
+      ['secret1 [/system reboot]', /a command boundary/],
+      ['secret1 do={/system reboot}', /a command boundary/],
+      ['secret1 > /etc/passwd', /a command boundary/],
+      ['secret1 < /etc/shadow', /a command boundary/],
+      ['secret1\nreboot', /a command boundary/],
+      ['secret1\u2028reboot', /a command boundary/],
+      ['secret1\vreboot', /a command boundary/],
+      ["secret1' reboot '", /a quote or a backslash/],
+      ['secret1" reboot "', /a quote or a backslash/],
+      ['secret1\\', /a quote or a backslash/],
+      ['secret1\u0000', /a control character/],
+      ['secret1\u001b[2J', /a command boundary/],
+      ['secret1\u001b', /a control character/],
+      ['secret1\u007f', /a control character/],
+      // Whitespace: on a remote that does not read single quotes, `'x disabled=yes'` is an
+      // argument the template never had.
+      ['secret1 disabled=yes', /whitespace/],
+      ['secret1\tdisabled=yes', /whitespace/],
+      ['secret1\u00a0x', /whitespace/],
+      ['secret1\u3000x', /whitespace/],
+      [' secret1', /whitespace/],
+    ];
+
+    it('a value holding a command boundary, a quote, a backslash, a control character or whitespace is refused on every Operation, before anything runs', async () => {
+      const { transport, execImpl } = transportWith();
+      for (const shape of everyShape) {
+        const operation = templateOperation('/interface set {name} comment={comment}', shape);
+        for (const [value, holds] of refusedValues) {
+          for (const params of [
+            { name: value, comment: 'x' },
+            { name: 'ether1', comment: value },
+          ]) {
+            const refusal = await transport.invoke(operation, params, {}).then(
+              () => undefined,
+              (err: unknown) => err,
+            );
+            expect(refusal).toBeInstanceOf(SshCommandRejectedError);
+            expect(refusal).toBeInstanceOf(OperationRefusedError);
+            const message = (refusal as Error).message;
+            expect(message).toMatch(holds);
+            expect(message).toMatch(/takes a command_pattern binding that allows them/);
+            expect(message).toMatch(
+              params.name === value ? /param "name" of operation/ : /param "comment" of operation/,
+            );
+            // The refusal names the param, never its value: a template may take a password.
+            expect(message).not.toContain('secret1');
+            // The preview refuses it the same way, so no one approves a line that would not run.
+            await expect(transport.simulate(operation, params)).rejects.toBeInstanceOf(
+              SshCommandRejectedError,
+            );
+          }
+        }
+      }
+      expect(execImpl).not.toHaveBeenCalled();
+    });
+
+    it('a value without them is one word on any remote, quoted for the characters a POSIX shell would expand', async () => {
+      const { transport, execImpl } = transportWith();
+      const operation = templateOperation('/interface set {name} comment={comment}');
+      for (const [comment, sent] of [
+        ['$HOME*?~!#', "'$HOME*?~!#'"],
+        ['上联', "'上联'"],
+        ['', "''"],
+        ['a=b,c:d@e/f.g%h+i-j', 'a=b,c:d@e/f.g%h+i-j'],
+      ] as const) {
+        await transport.invoke(operation, { name: 'ether1', comment }, {});
+        expect(execImpl).toHaveBeenLastCalledWith(
+          expect.anything(),
+          `/interface set ether1 comment=${sent}`,
+          expect.anything(),
+        );
+      }
+      // Not a string: what `String()` makes of it is checked the same way.
+      await transport.invoke(operation, { name: 'ether1', comment: 42 }, {});
+      expect(execImpl).toHaveBeenLastCalledWith(
+        expect.anything(),
+        '/interface set ether1 comment=42',
+        expect.anything(),
+      );
+      await expect(
+        transport.invoke(operation, { name: 'ether1', comment: ['a', 'b'] }, {}),
+      ).resolves.toBeDefined();
+      await expect(
+        transport.invoke(operation, { name: 'ether1', comment: { a: 1 } }, {}),
+      ).rejects.toThrow(/param "comment" of operation "interface_set" holds a command boundary/);
+    });
+
+    it('a word that does not start with "-" in the template may not start with "-" once filled in (external review X5, as cli.ts)', async () => {
+      const { transport, execImpl } = transportWith();
+      for (const [template, params] of [
+        ['ping {host}', { host: '-oProxyCommand=x' }],
+        ['ping {host}', { host: '--help' }],
+        ['ping {host}', { host: '-' }],
+        ['ping {a}{b}', { a: '', b: '-f' }],
+        ['ping {a}-f', { a: '' }],
+        ['{cmd} x', { cmd: '-v' }],
+      ] as const) {
+        const operation = templateOperation(template);
+        await expect(transport.invoke(operation, params, {})).rejects.toSatisfy(
+          (err) =>
+            err instanceof SshCommandRejectedError &&
+            /would start with "-" with these params: the remote program would read it as an option/.test(
+              (err as Error).message,
+            ),
+        );
+      }
+      expect(execImpl).not.toHaveBeenCalled();
+      // The operator's own option takes a value that starts with "-"; a word with literal text
+      // before the value is not an option; a value that only has a "-" later is fine.
+      for (const [template, params, sent] of [
+        ['ping --count={n} {host}', { n: '-1', host: 'h' }, 'ping --count=-1 h'],
+        ['ping -c{n} {host}', { n: '-1', host: 'h' }, 'ping -c-1 h'],
+        ['ping x{n}', { n: '-1' }, 'ping x-1'],
+        ['ping {host}', { host: 'a-b' }, 'ping a-b'],
+      ] as const) {
+        await transport.invoke(templateOperation(template), params, {});
+        expect(execImpl).toHaveBeenLastCalledWith(expect.anything(), sent, expect.anything());
+      }
+    });
+
+    it("keeps the template's whitespace; a placeholder lies within one word, as in cli.ts", async () => {
+      const { transport, execImpl } = transportWith();
+      await transport.invoke(templateOperation('show  interface\t{name}'), { name: 'eth0' }, {});
+      expect(execImpl).toHaveBeenLastCalledWith(
+        expect.anything(),
+        'show  interface\teth0',
+        expect.anything(),
+      );
+      // `{iface name}` spans two words: literal text, not a placeholder (no param is asked for).
+      const preview = await transport.simulate(templateOperation('show {iface name}'), {});
+      expect(preview.description).toBe('would run over ssh: show {iface name}');
     });
   });
 
