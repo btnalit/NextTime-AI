@@ -601,7 +601,7 @@ describe('worker-runtime whitelist start (entrypoint.sh + real pi)', () => {
       child.stdout.on('data', (data: Buffer) => {
         stdout += data.toString();
       });
-      const code = await new Promise<number | null>((resolve) => child.on('exit', resolve));
+      const code = await exitCode(child);
       expect(code).toBe(1);
       expect(stdout.trim().split('\n')).toEqual([
         'nexttime-selfcheck check=admin_prompt result=fail reason=platform_prompt_missing',
