@@ -2796,17 +2796,17 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
       'These agents are paused by the evaluation seal, so this call, Worker start, chat turn or evaluation did not run.',
   },
   'task.budget_handed_down': {
-    zh: '预算已分给子任务',
+    zh: '预算已借给子任务',
     en: 'Budget lent to a child task',
     zhHint:
-      '这个任务起了一个子任务，子任务的 Token 预算从这个任务没用完的部分里分走；子任务结束时没用完的会还回来。',
+      '这个任务起了一个子任务，子任务的 Token 预算从这个任务没用完的部分里借走；子任务结束时没用完的会还回来。',
     enHint:
       'This task started a child task, whose token budget came out of what this task had not spent; what the child does not spend comes back when it ends.',
   },
   'task.budget_handed_back': {
-    zh: '子任务预算已还回',
-    en: 'Child task budget returned',
-    zhHint: '子任务结束了，它从这个任务分走、没用完的 Token 预算还回了这个任务。',
+    zh: '子任务已还回预算',
+    en: 'Child task returned its budget',
+    zhHint: '子任务结束了，它从这个任务借走、没用完的 Token 预算还回了这个任务。',
     enHint:
       'A child task ended, and the part of the token budget it had from this task and did not spend came back to this task.',
   },

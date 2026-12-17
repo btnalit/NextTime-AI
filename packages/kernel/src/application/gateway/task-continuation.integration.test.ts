@@ -2033,5 +2033,156 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
       });
     });
+    describe('W3-4: what a reader sees of a chain', () => {
+      type Segment = {
+        taskId: string;
+        status: string;
+        tokenBudget: number | null;
+        tokensUsed: number;
+        tokensCounted: number;
+        handoff?: { state: string; nearLine?: boolean; reason?: string };
+        next?: { kind: string; taskId?: string; reason?: string };
+      };
+      type Read = {
+        continuedFrom?: string;
+        continuedBy?: string;
+        chain?: { segments: Segment[] };
+      };
+      const read = (person: string, taskId: string) =>
+        dispatchCapability({ pool }, human(person, 'owner'), 'get_task', {
+          taskId,
+        }) as Promise<Read>;
+      const listed = async (person: string) =>
+        (
+          (await dispatchCapability({ pool }, human(person, 'owner'), 'list_tasks', {
+            limit: 100,
+          })) as { items: (Read & { id: string })[] }
+        ).items;
+
+      it('every segment reads the whole chain, first to last: each one’s usage, counted amount and budget, the judgment of its handoff, and what came after it', async () => {
+        const person = await newMember('owner');
+        const elsewhere = await delegate(person, 'owner');
+        const first = await delegateGated(person);
+        await readHosts(first, { rack: 'r1' });
+        // Re-read input counts at a tenth (967 stage 2): the first segment's counted amount is not
+        // what it used.
+        await ingest([{ ...usage(first.claims, 0), cacheReadTokens: 10_000 }]);
+        await handOffAndDeliver(first, ['Read rack r2']);
+        const second = await continued(first);
+
+        // While the second segment runs, nothing is decided after it.
+        expect((await read(person, second.taskId)).chain?.segments).toEqual([
+          expect.objectContaining({
+            taskId: first.taskId,
+            next: { kind: 'continued', taskId: second.taskId },
+          }),
+          {
+            taskId: second.taskId,
+            status: 'running',
+            tokenBudget: 200_000,
+            tokensUsed: 0,
+            tokensCounted: 0,
+            createdAt: expect.any(String),
+          },
+        ]);
+
+        await readHosts(second, { rack: 'r2' });
+        await handOffAndDeliver(second, ['Read rack r3']);
+        const third = await continued(second);
+        // The third made no gate call: no progress, and the chain ends there.
+        await handOffAndDeliver(third, ['Read rack r4']);
+        expect(await successorOf(third.taskId)).toBeNull();
+
+        const judgedNear = {
+          state: 'judged',
+          nearLine: true,
+          reason: expect.stringMatching(/^(budget_share|recent_calls)$/),
+        };
+        for (const segment of [first, second, third]) {
+          const { chain } = await read(person, segment.taskId);
+          expect(chain?.segments).toEqual([
+            {
+              taskId: first.taskId,
+              status: 'completed',
+              tokenBudget: 100_000,
+              tokensUsed: 90_000,
+              tokensCounted: 81_000,
+              createdAt: expect.any(String),
+              handoff: judgedNear,
+              next: { kind: 'continued', taskId: second.taskId },
+            },
+            expect.objectContaining({
+              taskId: second.taskId,
+              status: 'completed',
+              handoff: judgedNear,
+              next: { kind: 'continued', taskId: third.taskId },
+            }),
+            expect.objectContaining({
+              taskId: third.taskId,
+              status: 'completed',
+              handoff: judgedNear,
+              next: { kind: 'not_continued', reason: 'no_progress' },
+            }),
+          ]);
+        }
+        // Another delegation of the same person is no part of it.
+        expect((await read(person, elsewhere.taskId)).chain).toBeUndefined();
+
+        // list_tasks: each row names the Task it continues and the one that continues it.
+        const rows = new Map((await listed(person)).map((row) => [row.id, row]));
+        expect(rows.get(first.taskId)).toMatchObject({ continuedBy: second.taskId });
+        expect(rows.get(first.taskId)).not.toHaveProperty('continuedFrom');
+        expect(rows.get(second.taskId)).toMatchObject({
+          continuedFrom: first.taskId,
+          continuedBy: third.taskId,
+        });
+        expect(rows.get(third.taskId)).toMatchObject({ continuedFrom: second.taskId });
+        expect(rows.get(third.taskId)).not.toHaveProperty('continuedBy');
+        expect(rows.get(elsewhere.taskId)).not.toHaveProperty('continuedFrom');
+        expect(rows.get(elsewhere.taskId)).not.toHaveProperty('continuedBy');
+        // The chain itself is get_task's only.
+        expect(rows.get(second.taskId)).not.toHaveProperty('chain');
+      });
+
+      it('one Task that handed off reads as a chain of one: a handoff waiting for its judgment, one judged not near, and one the platform did not continue, with why', async () => {
+        const person = await newMember('owner');
+        const waiting = await delegate(person, 'owner');
+        await handOff(waiting, ['The rest']);
+        expect((await read(person, waiting.taskId)).chain?.segments).toEqual([
+          expect.objectContaining({ taskId: waiting.taskId, handoff: { state: 'pending' } }),
+        ]);
+        expect((await read(person, waiting.taskId)).chain?.segments[0]).not.toHaveProperty('next');
+
+        const far = await delegate(person, 'owner');
+        await handOff(far, ['The rest'], false);
+        await deliver(far.taskId);
+        const [farSegment] = (await read(person, far.taskId)).chain?.segments ?? [];
+        expect(farSegment).toMatchObject({
+          taskId: far.taskId,
+          handoff: { state: 'judged', nearLine: false, reason: 'not_near' },
+        });
+        expect(farSegment).not.toHaveProperty('next');
+
+        await setQuota('task.max_continuations', 0);
+        try {
+          const off = await delegate(person, 'owner');
+          await handOff(off, ['Everything']);
+          await deliver(off.taskId);
+          expect((await read(person, off.taskId)).chain?.segments).toEqual([
+            expect.objectContaining({
+              taskId: off.taskId,
+              handoff: expect.objectContaining({ state: 'judged', nearLine: true }),
+              next: { kind: 'not_continued', reason: 'continuations' },
+            }),
+          ]);
+        } finally {
+          await setQuota('task.max_continuations', 3);
+        }
+
+        // A Task that handed nothing off has no chain to read.
+        const plain = await delegate(person, 'owner');
+        expect((await read(person, plain.taskId)).chain).toBeUndefined();
+      });
+    });
   },
 );

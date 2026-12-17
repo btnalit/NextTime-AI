@@ -36,6 +36,13 @@ export {
   takeChildBudgetFromCaller,
 } from './child-budget.js';
 export {
+  type ChainSegment,
+  type ChainSegmentHandoff,
+  type ChainSegmentNext,
+  readContinuedByOfTasks,
+  readTaskChain,
+} from './chain.js';
+export {
   HANDOFF_JUDGMENT_DELAY_MS,
   type HandoffJudgmentReason,
   judgeNearLine,

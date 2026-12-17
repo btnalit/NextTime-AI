@@ -4,6 +4,7 @@ import {
   type ActionRequestStatus,
   type ActionTarget,
   CHAIN_ACTION_REQUESTS_SHOWN,
+  type HandoffJudgmentReason,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { enqueue } from '../../substrate/outbox/index.js';
@@ -52,7 +53,8 @@ export const NEAR_LINE_RECENT_CALLS = 3;
  *  counts: pi's usage against llm-proxy's, an estimate for a compaction pi gave no usage for. */
 export const NEAR_LINE_RECENT_MULTIPLE = 6;
 
-export type HandoffJudgmentReason = 'budget_share' | 'recent_calls' | 'not_near' | 'no_budget';
+/** The verdict's reason, one list for the kernel and the wire (`HANDOFF_JUDGMENT_REASON_VALUES`). */
+export type { HandoffJudgmentReason };
 
 export interface NearLineInput {
   readonly tokenBudget: number | null;

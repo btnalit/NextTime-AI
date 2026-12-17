@@ -38824,6 +38824,153 @@
             "null"
           ]
         },
+        "chain": {
+          "additionalProperties": false,
+          "properties": {
+            "segments": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "handoff": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "state": {
+                            "const": "pending",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "nearLine": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "enum": [
+                              "budget_share",
+                              "recent_calls",
+                              "not_near",
+                              "no_budget"
+                            ],
+                            "type": "string"
+                          },
+                          "state": {
+                            "const": "judged",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "state",
+                          "nearLine",
+                          "reason"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "next": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "continued",
+                            "type": "string"
+                          },
+                          "taskId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "taskId"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "not_continued",
+                            "type": "string"
+                          },
+                          "reason": {
+                            "enum": [
+                              "continuations",
+                              "same_unfinished",
+                              "no_progress",
+                              "authority",
+                              "quota",
+                              "concurrency"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "reason"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "created",
+                      "queued",
+                      "running",
+                      "waiting_approval",
+                      "completed",
+                      "failed",
+                      "cancelled"
+                    ],
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "type": "string"
+                  },
+                  "tokenBudget": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "tokensCounted": {
+                    "type": "number"
+                  },
+                  "tokensUsed": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "taskId",
+                  "status",
+                  "tokenBudget",
+                  "tokensUsed",
+                  "tokensCounted",
+                  "createdAt"
+                ],
+                "type": "object"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "segments"
+          ],
+          "type": "object"
+        },
         "completedAt": {
           "type": [
             "string",
@@ -38986,6 +39133,9 @@
           "type": "object"
         },
         "continuedBy": {
+          "type": "string"
+        },
+        "continuedFrom": {
           "type": "string"
         },
         "createdAt": {
@@ -56205,6 +56355,153 @@
                   "null"
                 ]
               },
+              "chain": {
+                "additionalProperties": false,
+                "properties": {
+                  "segments": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "handoff": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "state": {
+                                  "const": "pending",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "state"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "nearLine": {
+                                  "type": "boolean"
+                                },
+                                "reason": {
+                                  "enum": [
+                                    "budget_share",
+                                    "recent_calls",
+                                    "not_near",
+                                    "no_budget"
+                                  ],
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "const": "judged",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "state",
+                                "nearLine",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "next": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "continued",
+                                  "type": "string"
+                                },
+                                "taskId": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "taskId"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "not_continued",
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "enum": [
+                                    "continuations",
+                                    "same_unfinished",
+                                    "no_progress",
+                                    "authority",
+                                    "quota",
+                                    "concurrency"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "status": {
+                          "enum": [
+                            "created",
+                            "queued",
+                            "running",
+                            "waiting_approval",
+                            "completed",
+                            "failed",
+                            "cancelled"
+                          ],
+                          "type": "string"
+                        },
+                        "taskId": {
+                          "type": "string"
+                        },
+                        "tokenBudget": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "tokensCounted": {
+                          "type": "number"
+                        },
+                        "tokensUsed": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "taskId",
+                        "status",
+                        "tokenBudget",
+                        "tokensUsed",
+                        "tokensCounted",
+                        "createdAt"
+                      ],
+                      "type": "object"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "segments"
+                ],
+                "type": "object"
+              },
               "completedAt": {
                 "type": [
                   "string",
@@ -56367,6 +56664,9 @@
                 "type": "object"
               },
               "continuedBy": {
+                "type": "string"
+              },
+              "continuedFrom": {
                 "type": "string"
               },
               "createdAt": {

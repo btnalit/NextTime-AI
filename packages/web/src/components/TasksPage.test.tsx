@@ -607,3 +607,50 @@ describe('TasksPage: a goal planner’s or reviewer’s Task (legacy 550, 551)',
     expect(row.textContent).not.toContain('目标：');
   });
 });
+
+// Legacy 967 stage 3 (W3-4; design §4.6 「请求人看到的是一个结果，不是四张卡片」): a chain of
+// segments is one row — its last segment, numbered — and the tabs count it once.
+describe('TasksPage: a Task the platform carried on in segments (legacy 967 stage 3, W3-4)', () => {
+  it('lists a chain once, as its last segment, numbered; the tabs count it once', async () => {
+    const http = scriptedHttp({
+      list_tasks: () => ({
+        items: [
+          task({ id: 'seg-3', continuedFrom: 'seg-2' }),
+          task({ id: 'alone', status: 'completed', input: { goal: 'other work' } }),
+          task({ id: 'seg-2', status: 'completed', continuedFrom: 'seg-1', continuedBy: 'seg-3' }),
+          task({ id: 'seg-1', status: 'completed', continuedBy: 'seg-2' }),
+        ],
+      }),
+      list_worker_definitions: () => ({ items: [] }),
+      resolve_refs: () => ({ items: [] }),
+    });
+    renderPage(http, pushSource());
+    await waitFor(() => expect(screen.getAllByTestId('task-row')).toHaveLength(2));
+    const marks = screen.getAllByTestId('task-row-segment');
+    expect(marks).toHaveLength(1);
+    expect(marks[0]?.textContent).toBe('分段做 · 第 3 段');
+    expect(screen.getByRole('tab', { name: /全部/ }).textContent).toContain('2');
+    expect(screen.getByRole('tab', { name: /进行中/ }).textContent).toContain('1');
+    expect(screen.getByRole('tab', { name: /已结束/ }).textContent).toContain('1');
+  });
+
+  it('a pushed next segment folds the earlier one away before the earlier one is read again', async () => {
+    let listed = [task({ id: 'seg-1', status: 'running', result: null })];
+    const http = scriptedHttp({
+      list_tasks: () => ({ items: listed }),
+      get_task: () => task({ id: 'seg-2', continuedFrom: 'seg-1' }),
+      list_worker_definitions: () => ({ items: [] }),
+      resolve_refs: () => ({ items: [] }),
+    });
+    const pushes = pushSource();
+    renderPage(http, pushes);
+    expect(await screen.findByTestId('task-row')).toBeTruthy();
+    expect(screen.queryByTestId('task-row-segment')).toBeNull();
+    listed = [];
+    act(() => pushes.emitTask({ id: 'seg-2', status: 'running' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('task-row-segment').textContent).toBe('分段做 · 第 2 段'),
+    );
+    expect(screen.getAllByTestId('task-row')).toHaveLength(1);
+  });
+});
