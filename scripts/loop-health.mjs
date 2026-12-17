@@ -51,7 +51,9 @@ import { REVIEW_MAP, prLabels, pullFiles, route } from './review-route.mjs';
 
 const DAY = 86_400_000;
 const MEMORY_INDEX_LIMIT = 12 * 1024;
-const DEEPEN = 'git fetch --shallow-since=<8 天前的日期> origin main';
+// --deepen=1 takes the commit just before the oldest one --shallow-since kept: when no commit landed in the
+// first days of the window (a stalled main), that commit is the only one from before the window.
+const DEEPEN = 'git fetch --shallow-since=<8 天前的日期> origin main && git fetch --deepen=1 origin main';
 const daysBetween = (from, to) => Math.floor((to - from) / DAY);
 const kb = (bytes) => `${Math.round(bytes / 1024)} KB`;
 
