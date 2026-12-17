@@ -142,7 +142,9 @@ describe('the packs this repository ships', () => {
     expect(w4.definition).not.toHaveProperty('capabilities');
     // A Fact is a typed Link from the vocabulary; a change is recommended, never claimed.
     expect(w4.definition.systemPrompt).toContain('"Ontology vocabulary"');
-    expect(w4.definition.systemPrompt).toContain('you cannot change any system');
+    expect(w4.definition.systemPrompt).toContain(
+      'tools for the system that needs the change is execute-class',
+    );
     const skill = v4.components.find((c) => c.kind === 'skill');
     if (skill?.kind !== 'skill') throw new Error('unexpected kinds');
     // Worker mode registers its gate tools and `report_result` only (prompt-contract guard).

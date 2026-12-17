@@ -40,6 +40,7 @@ import {
   goalChangeWordsInContext,
   jsonSchemaWords,
   latestPackVersionDirs,
+  packFileFix,
 } from './prompt-contract.mjs';
 
 test('candidateIdentifier', async (t) => {
@@ -568,6 +569,25 @@ test('connectorPresetWords', async (t) => {
       const violations = checkPromptFile('packs/x/1/skills/s.md', skill, workerTools, allowed);
       assert.equal(violations.length, 1);
       assert.match(violations[0], /^packs\/x\/1\/skills\/s\.md: backtick identifier "search"/);
+    },
+  );
+  await t.test(
+    'a pack file is told to fix the text or declare the connector, not to widen the allow-list it shares',
+    () => {
+      const workerTools = new Set([GATE_PLACEHOLDER, 'report_result']);
+      const skill = 'Call `search` first.';
+      const [pack] = checkPromptFile(
+        'packs/x/1/skills/s.md',
+        skill,
+        workerTools,
+        new Set(),
+        packFileFix,
+      );
+      assert.match(pack, /list that connector under requires\.connectors in the pack's pack\.yaml/);
+      assert.doesNotMatch(pack, /add "search" to ALLOWED_NON_TOOL_WORDS/);
+      // A platform prompt keeps the allow-list hint: its path is a key there.
+      const [platform] = checkPromptFile('ontology/ops-runner.yaml', skill, workerTools, new Set());
+      assert.match(platform, /add "search" to ALLOWED_NON_TOOL_WORDS/);
     },
   );
 });

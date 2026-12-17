@@ -719,12 +719,30 @@ export function checkAdminToolsWithinCeiling(adminToolNames, ceilingNames) {
 // without touching the filesystem).
 // -------------------------------------------------------------------------------------------
 
-export function checkPromptFile(relativePath, systemPrompt, toolSet, extraAllowed) {
+/** What a violation in a platform prompt tells its author to do. */
+export function promptFileFix(candidate) {
+  return `fix the prompt, or if this is intentional, add "${candidate}" to ALLOWED_NON_TOOL_WORDS in scripts/guards/prompt-contract.mjs with a one-line reason`;
+}
+
+/** What a violation in a pack's Worker prompt or Skill tells its author to do: a pack file is not
+ *  read with a key of its own in ALLOWED_NON_TOOL_WORDS (its path carries a version), and widening
+ *  the `ontology/ops-runner.yaml` set it shares would widen that prompt too. */
+export function packFileFix(candidate) {
+  return `fix the Worker prompt or Skill (a pack's Worker runs in worker mode, with its gate tools and report_result only), or, when "${candidate}" is an Operation or a param of a connector the pack uses, list that connector under requires.connectors in the pack's pack.yaml — not ALLOWED_NON_TOOL_WORDS, which pack files share with ontology/ops-runner.yaml`;
+}
+
+export function checkPromptFile(
+  relativePath,
+  systemPrompt,
+  toolSet,
+  extraAllowed,
+  fixFor = promptFileFix,
+) {
   const violations = [];
   for (const candidate of extractCandidateIdentifiers(systemPrompt)) {
     if (toolSet.has(candidate) || extraAllowed.has(candidate)) continue;
     violations.push(
-      `${relativePath}: backtick identifier "${candidate}" is neither a tool this mode registers nor an allow-listed word — fix the prompt, or if this is intentional, add "${candidate}" to ALLOWED_NON_TOOL_WORDS in scripts/guards/prompt-contract.mjs with a one-line reason`,
+      `${relativePath}: backtick identifier "${candidate}" is neither a tool this mode registers nor an allow-listed word — ${fixFor(candidate)}`,
     );
   }
   return violations;
@@ -917,7 +935,9 @@ export async function main() {
       ...ALLOWED_NON_TOOL_WORDS['ontology/ops-runner.yaml'],
       ...file.presetWords,
     ]);
-    violations.push(...checkPromptFile(file.path, file.text, workerToolsAndContract, allowed));
+    violations.push(
+      ...checkPromptFile(file.path, file.text, workerToolsAndContract, allowed, packFileFix),
+    );
   }
 
   if (violations.length > 0) {

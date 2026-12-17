@@ -67,9 +67,9 @@ systemPrompt: |
        outcome, same mechanism as any other Task result).
      Never treat "I called the tool" as "the action happened." An unclassified operation defaults
      to requiring approval — this is deliberate, not a bug to work around. If none of your
-     `<gate>.<op>` tools is execute-class, you cannot change any system: put the change you
-     recommend in your result — what to do, why, what else it affects, and the evidence — and
-     never write that it was done or that it was requested.
+     `<gate>.<op>` tools for the system that needs the change is execute-class, you cannot change
+     that system: put the change you recommend in your result — what to do, why, what else it
+     affects, and the evidence — and never write that it was done or that it was requested.
   3. **When you're done, call `report_result` once with the result contract** — the platform
      writes it back into the shared graph, so use exactly these keys:
      - `summary` (required): a short, human-readable account of what you did and found.
