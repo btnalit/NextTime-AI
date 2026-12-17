@@ -8,9 +8,10 @@
  * Inside a goal the child draws on the goal's free headroom first and is lent only the rest.
  * Outside a goal there is no headroom: every child used to take a whole workspace default of its
  * own, so a Worker that started N children spent N defaults (legacy 971); now a caller and all it
- * starts, at any depth, spend no more than the caller's own budget. The workspace's per-Task
- * default still caps every child. A caller with no budget (`token_budget` null) has none to lend:
- * its child takes the default, as a Task the entry agent starts does.
+ * starts, at any depth, spend no more than the caller's own budget. The child's own budget (what
+ * its definition declares, held to the workspace's cap, else the workspace default — legacy 967
+ * stage 4) still caps it. A caller with no budget (`token_budget` null) has none to lend: its
+ * child takes that own budget, as a Task the entry agent starts does.
  *
  * Lock order: the caller's Task row is taken after the quota lock when lending
  * (`invoke.ts`'s order) and after the child's own row when giving back (the child's ending
@@ -42,7 +43,8 @@ export interface ChildTokenBudget {
  * The token budget of a child Task the Worker of `callerTaskId` invokes, or `null` when there is
  * nothing to give it. Inside a goal (`goalRunId`), the goal's free headroom plus at most half of
  * what the caller's Task has not spent (S11 GO3a; review #493 P2-1 on #626); outside one, at most
- * half of what the caller has not spent (legacy 971). The workspace's per-Task default caps it. The
+ * half of what the caller has not spent (legacy 971). The child's own budget caps it
+ * (`defaultTokenBudget`: `quotas.ts`' `taskTokenBudget` for the invoked definition). The
  * caller is the invoking Worker's Task — a step attempt, a Task the entry agent started, or a child
  * one level down: the same rule at every depth.
  *

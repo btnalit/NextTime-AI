@@ -310,6 +310,32 @@ describe('classifySkillChange / classifyWorkerDefinitionChange (P1-D)', () => {
         { ...WORKER, egressDeny: ['a.example'] },
       ),
     ).toEqual([{ path: 'worker.egressDeny', reason: 'loosened' }]);
+    // Legacy 967 stage 4: the tokens a Task of it starts with. More is wider, less is not; between
+    // a number and the workspace default (left out) is not proven either way.
+    expect(
+      classifyWorkerDefinitionChange(
+        { ...WORKER, tokenBudget: 200_000 },
+        { ...WORKER, tokenBudget: 600_000 },
+      ),
+    ).toEqual([{ path: 'worker.tokenBudget', reason: 'loosened' }]);
+    expect(
+      classifyWorkerDefinitionChange(
+        { ...WORKER, tokenBudget: 600_000 },
+        { ...WORKER, tokenBudget: 200_000 },
+      ),
+    ).toEqual([]);
+    expect(
+      classifyWorkerDefinitionChange(
+        { ...WORKER, tokenBudget: 600_000 },
+        { ...WORKER, tokenBudget: 600_000 },
+      ),
+    ).toEqual([]);
+    expect(classifyWorkerDefinitionChange(WORKER, { ...WORKER, tokenBudget: 50_000 })).toEqual([
+      { path: 'worker.tokenBudget', reason: 'changed' },
+    ]);
+    expect(classifyWorkerDefinitionChange({ ...WORKER, tokenBudget: 50_000 }, WORKER)).toEqual([
+      { path: 'worker.tokenBudget', reason: 'changed' },
+    ]);
     // A field the schema does not have is widening until a rule says otherwise.
     expect(classifyWorkerDefinitionChange(WORKER, { ...WORKER, extra: true })).toEqual([
       { path: 'worker.extra', reason: 'unrecognized' },

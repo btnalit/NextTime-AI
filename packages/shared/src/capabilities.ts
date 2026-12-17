@@ -2450,7 +2450,7 @@ const governanceCapabilities = [
     paramsSchema: z.object({ key: z.string(), value: z.unknown().optional() }).strict(),
     resultSchema: wire.QuotaWireSchema,
     description:
-      'Set an I18 quota (invoke_worker depth, concurrency, token/time, daily cost, how many times work that stopped near its token budget with work left — a goal step’s attempt or a delegation — is continued by a fresh Task along its chain: task.max_continuations, a whole number from 0 to 10, 0 turning continuation off), the monthly evaluation budget (evaluation.monthly_cost_budget_usd, a number of USD, never null) or the attachment quota (attachment.storage_bytes, the bytes the workspace’s chat attachments may hold together, a whole number, never null; a lower one refuses the next upload past it and removes nothing).',
+      'Set an I18 quota (invoke_worker depth, concurrency, token/time, daily cost, how many times work that stopped near its token budget with work left — a goal step’s attempt or a delegation — is continued by a fresh Task along its chain: task.max_continuations, a whole number from 0 to 10, 0 turning continuation off; the most tokens a WorkerDefinition or a goal step may declare for one Task: task.max_token_budget, a whole number from 1, null for no cap), the monthly evaluation budget (evaluation.monthly_cost_budget_usd, a number of USD, never null) or the attachment quota (attachment.storage_bytes, the bytes the workspace’s chat attachments may hold together, a whole number, never null; a lower one refuses the next upload past it and removes nothing).',
   },
   {
     // S3.6 registry-entry fix (docs/development-tasks.md W2-B): previously `{sessionId,

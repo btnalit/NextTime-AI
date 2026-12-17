@@ -131,6 +131,11 @@ export const WORKER_DERIVATION_CAPABILITY_NAMES: ReadonlySet<string> = new Set([
   'find_workers',
 ]);
 
+/** Legacy 967 stage 4: the most tokens a WorkerDefinition or a goal step's WorkerSpec may declare
+ *  for one Task. What a Task starts with is also held to the workspace's `task.max_token_budget`
+ *  (`application/task/quotas.ts`), which a workspace owner sets well below this. */
+export const MAX_DECLARED_TOKEN_BUDGET = 10_000_000;
+
 /**
  * `kind='worker'` content. `skills` names published Skills this definition `uses` (§5.1.4 "Skill
  * ... WorkerDefinition uses Skill，容器启动时装载", S2.14) — referenced by name/id only; resolving
@@ -176,6 +181,16 @@ export const WorkerWorkerDefinitionContentSchema = WorkerDefinitionContentBaseSc
    */
   inputSchema: StepOutputSchemaSchema.optional(),
   outputSchema: StepOutputSchemaSchema.optional(),
+  /**
+   * Legacy 967 stage 4 (docs/tool-result-and-budget-design-2026-11-27.md §4.5): the tokens one
+   * Task of this Worker starts with — a delegation, each segment that continues it, a goal step's
+   * attempt — in place of the workspace's `task.default_token_budget`, never more than its
+   * `task.max_token_budget`, and in a goal never more than what is left of the goal's. A step's
+   * WorkerSpec `tokenBudget` is the same, set for that step in place of this one. Counted as a
+   * budget is (a cache re-read at a tenth, stage 2). Declared by whoever publishes the version —
+   * a person; an agent only proposes it. Optional: left out, the workspace default.
+   */
+  tokenBudget: z.number().int().positive().max(MAX_DECLARED_TOKEN_BUDGET).optional(),
 }).strict();
 export type WorkerWorkerDefinitionContent = z.infer<typeof WorkerWorkerDefinitionContentSchema>;
 

@@ -726,6 +726,39 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
+    // Legacy 967 stage 4: a segment is a Task like the first — it starts with what its pinned
+    // definition declares, held to the workspace's task.max_token_budget.
+    it('the next segment starts with the budget its definition declares, held to the workspace’s cap', async () => {
+      const declared = await inTx(ownerId, (client) =>
+        proposeWorkerDefinition(client, workspaceId, ownerId, {
+          origin: 'human',
+          kind: 'worker',
+          definition: { systemPrompt: 'You survey hosts at length.', tokenBudget: 600_000 },
+        }),
+      );
+      await inTx(ownerId, (client) =>
+        publishWorkerDefinition(client, workspaceId, ownerId, {
+          definitionId: declared.id,
+          version: declared.version,
+        }),
+      );
+      const segmentBudgets = async () => {
+        const first = await delegate(await newMember(), 'member', undefined, 'entry', declared.id);
+        await handOff(first, ['The rest']);
+        await deliver(first.taskId);
+        const nextId = await successorOf(first.taskId);
+        expect(nextId).not.toBeNull();
+        return Number((await taskRow(nextId as string)).token_budget);
+      };
+      expect(await segmentBudgets()).toBe(600_000);
+      await setQuota('task.max_token_budget', 300_000);
+      try {
+        expect(await segmentBudgets()).toBe(300_000);
+      } finally {
+        await setQuota('task.max_token_budget', 2_000_000);
+      }
+    });
+
     it('the event delivered again starts no second segment', async () => {
       const person = await newMember();
       const first = await delegate(person, 'member');

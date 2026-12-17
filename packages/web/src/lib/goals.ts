@@ -1234,8 +1234,10 @@ export function workerSpecCombination(spec: WorkerSpec, t: Translate): string {
     );
   }
   if (spec.tokenBudget !== undefined) {
-    zh.push('Token 上限不会超出目标剩下的预算');
-    en.push('its token cap never goes past what is left of the goal’s budget');
+    zh.push('Token 上限取代 Worker 自己的预算，不超出工作区设的上限和目标剩下的预算');
+    en.push(
+      'its token cap takes the place of the Worker’s own budget, never past the workspace’s cap or what is left of the goal’s budget',
+    );
   }
   const sentence = en.join('; ');
   return t(`${zh.join('；')}。`, `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.`);

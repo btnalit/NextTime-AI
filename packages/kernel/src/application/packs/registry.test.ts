@@ -559,6 +559,36 @@ describe('Skill and Worker files (P1-D)', () => {
     }
   });
 
+  it('a Worker’s tokenBudget (legacy 967 stage 4): the pack’s own, in its digest; a whole number from 1 to 10,000,000', async () => {
+    fixture = await writePackFixture({
+      kit: [
+        {
+          skills: [SKILL],
+          workers: [
+            workerFile('fixer', 'You fix things.', 'skills:\n  - fix-it\ntokenBudget: 600000\n'),
+          ],
+        },
+      ],
+    });
+    const [, worker] = latestPackVersion(
+      requirePack(await loadPackRegistry(fixture), 'kit'),
+    ).components;
+    if (worker?.kind !== 'worker') throw new Error('unexpected kind');
+    expect(worker.definition.tokenBudget).toBe(600_000);
+    expect(worker.contentDigest).toBe(packOwnedWorkerDigest(worker.definition));
+    expect(worker.contentDigest).not.toBe(
+      packOwnedWorkerDigest({ ...worker.definition, tokenBudget: 200_000 }),
+    );
+    for (const value of ['0', '10000001', '1.5', '"600000"']) {
+      expect(
+        await loadWith({
+          skills: [SKILL],
+          workers: [workerFile('fixer', 'p', `skills:\n  - fix-it\ntokenBudget: ${value}\n`)],
+        }),
+      ).toBeInstanceOf(PackManifestError);
+    }
+  });
+
   it('a Worker’s systems (P1-E2): read beside its content, each one the version requires, named once', async () => {
     fixture = await writePackFixture({
       kit: [

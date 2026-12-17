@@ -66410,6 +66410,17 @@
                       },
                       "systemPrompt": {
                         "type": "string"
+                      },
+                      "tokenBudget": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
@@ -66418,7 +66429,8 @@
                       "systemPrompt",
                       "skills",
                       "capabilities",
-                      "egressDeny"
+                      "egressDeny",
+                      "tokenBudget"
                     ],
                     "type": "object"
                   }

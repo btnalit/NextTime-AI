@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { MAX_WORKER_SPEC_TOKEN_BUDGET } from './goal-plan.js';
 import {
   EgressDenyListSchema,
   EntryWorkerDefinitionContentSchema,
+  MAX_DECLARED_TOKEN_BUDGET,
   WorkerWorkerDefinitionContentSchema,
   workerDefinitionContentSchemaFor,
 } from './worker-definition.js';
@@ -102,6 +104,33 @@ describe('worker-definition content schemas', () => {
         egressDeny: ['blocked.example.com'],
       });
       expect(result.success).toBe(true);
+    });
+
+    // Legacy 967 stage 4: the tokens one Task of it starts with — a whole number from 1 to the
+    // bound a goal step's WorkerSpec has too; a Worker's only, never an entry definition's.
+    it('accepts tokenBudget as a whole number from 1 to 10,000,000, on a worker only', () => {
+      expect(MAX_DECLARED_TOKEN_BUDGET).toBe(10_000_000);
+      expect(MAX_WORKER_SPEC_TOKEN_BUDGET).toBe(MAX_DECLARED_TOKEN_BUDGET);
+      for (const tokenBudget of [1, 600_000, MAX_DECLARED_TOKEN_BUDGET]) {
+        const result = WorkerWorkerDefinitionContentSchema.safeParse({
+          systemPrompt: 'hi',
+          tokenBudget,
+        });
+        expect(result.success && result.data.tokenBudget).toBe(tokenBudget);
+      }
+      for (const tokenBudget of [0, -1, 1.5, MAX_DECLARED_TOKEN_BUDGET + 1, '600000', null]) {
+        expect(
+          WorkerWorkerDefinitionContentSchema.safeParse({ systemPrompt: 'hi', tokenBudget })
+            .success,
+        ).toBe(false);
+      }
+      expect(
+        EntryWorkerDefinitionContentSchema.safeParse({
+          systemPrompt: 'hi',
+          capabilities: [],
+          tokenBudget: 600_000,
+        }).success,
+      ).toBe(false);
     });
 
     // S11 GO13: a Worker declares what input it expects and what it reports, in the one schema

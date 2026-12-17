@@ -357,7 +357,7 @@ function KeepAsDefinition({
 }
 
 /** The WorkerDefinition fields a WorkerSpec replaces outright when kept (`mergeCombinationDefinition`). */
-const REPLACED_FROM_SPEC = ['skills', 'gates', 'capabilities', 'model'] as const;
+const REPLACED_FROM_SPEC = ['skills', 'gates', 'capabilities', 'model', 'tokenBudget'] as const;
 
 function previewFieldLabel(field: string, t: Translate): string {
   if (field === 'inputSchema') return t('输入约定', 'input contract');
@@ -415,6 +415,8 @@ function DefinitionPreview({
                   <span className="wrap-anywhere">{value.join('、')}</span>
                 ) : typeof value === 'string' ? (
                   <span className="pre-wrap wrap-anywhere">{value}</span>
+                ) : typeof value === 'number' ? (
+                  <span className="tabular">{value.toLocaleString('en-US')}</span>
                 ) : (
                   <pre className="code-block pre-wrap">{prettyJsonVisible(value)}</pre>
                 )}

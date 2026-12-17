@@ -39,12 +39,18 @@ function candidate(patch: Partial<CombinationCandidateWire> = {}): CombinationCa
     version: 2,
     specRef: DIGEST.slice(0, 12),
     specDigest: DIGEST,
-    fields: ['instructions', 'capabilities', 'tokenBudget'],
+    fields: ['instructions', 'capabilities', 'observeScope', 'tokenBudget'],
     evidence,
-    spec: { instructions: 'Check the logs first.', capabilities: ['get_object'], tokenBudget: 500 },
+    spec: {
+      instructions: 'Check the logs first.',
+      capabilities: ['get_object'],
+      observeScope: ['00000000-0000-4000-8000-0000000000c1'],
+      tokenBudget: 500,
+    },
     definition: {
       systemPrompt: 'You fix services.\n\nCheck the logs first.',
       capabilities: ['get_object'],
+      tokenBudget: 500,
     },
     derivedAs: [],
     ...patch,
@@ -104,14 +110,15 @@ describe('CombinationCandidatesSection (S11 GO16b)', () => {
     show(http);
     const card = await screen.findByTestId(cardId);
     expect(within(card).getByTestId(`${cardId}-label`).textContent).toBe(
-      `v2 · 调整了职责说明、能力范围、每次尝试的 Token 上限 · 编号 ${DIGEST.slice(0, 12)}`,
+      `v2 · 调整了职责说明、能力范围、观察范围、每次尝试的 Token 上限 · 编号 ${DIGEST.slice(0, 12)}`,
     );
     expect(within(card).getByTestId(`${cardId}-evidence`).textContent).toBe(
       '近 90 天达成 4 次，来自 3 个目标，达成率 80%（4 / 5）',
     );
-    expect(within(card).getByTestId(`${cardId}-step-only`).textContent).toContain(
-      '每次尝试的 Token 上限只对目标步骤生效',
-    );
+    // Legacy 967 stage 4: a definition declares a token budget now, so it carries over.
+    const stepOnly = within(card).getByTestId(`${cardId}-step-only`).textContent;
+    expect(stepOnly).toContain('观察范围只对目标步骤生效');
+    expect(stepOnly).not.toContain('Token');
     // The rule it was judged by, the executor's word excluded.
     expect(screen.getByTestId('combination-candidates-rule').textContent).toContain(
       '执行者自报的不算',
@@ -146,7 +153,7 @@ describe('CombinationCandidatesSection (S11 GO16b)', () => {
     expect(within(added).getByText('Check the logs first.').className).toContain('pre-wrap');
     expect(within(preview).getByText('You fix services.').className).toContain('pre-wrap');
     const fields = within(preview).getByTestId(`${cardId}-preview-fields`);
-    expect(fields.textContent).toBe('能力范围get_object来自步骤调整');
+    expect(fields.textContent).toBe('能力范围get_object来自步骤调整Token 预算500来自步骤调整');
     const name = within(confirm).getByTestId(`${cardId}-name`) as HTMLInputElement;
     expect(name.value).toBe('Fixer（调整版）');
 

@@ -199,12 +199,15 @@ describe.runIf(DATABASE_URL !== undefined)(
       return (await dispatchCapability({ pool }, who, capability, params)) as T;
     }
 
-    async function publishedDefinition(systemPrompt: string): Promise<string> {
+    async function publishedDefinition(
+      systemPrompt: string,
+      extra: Record<string, unknown> = {},
+    ): Promise<string> {
       const proposed = await asApp((client) =>
         proposeWorkerDefinition(client, workspaceId, people.owner, {
           origin: 'human',
           kind: 'worker',
-          definition: { systemPrompt },
+          definition: { systemPrompt, ...extra },
         }),
       );
       await asApp((client) =>
@@ -576,6 +579,35 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(second.claims.obo).toBe(evaluator);
       await terminateTaskWith(deps(), workspaceId, evaluator, second.taskId);
       await terminateTaskWith(deps(), workspaceId, evaluator, trial.taskId);
+      await runEvalTrialTick(pool);
+    });
+
+    // Legacy 967 stage 4: a trial runs the version as a Task of it runs — with the budget it
+    // declares, held to the workspace's cap — and one that declares none takes the default.
+    it('an evaluation Task starts with the budget its definition declares, else the workspace default', async () => {
+      const declared = await publishedDefinition('You restart hung hosts, at length.', {
+        tokenBudget: 600_000,
+      });
+      const declaredSuite = await addCase(
+        await suiteFor('Restarts at length', declared),
+        restartCase(DEV_INPUT, 'dev', 'Restart web-1'),
+      );
+      const budgetOf = async (taskId: string) => {
+        const row = await asOwnerRole((client) =>
+          client.query<{ token_budget: string | null }>(
+            'select token_budget from tasks where workspace_id = $1 and id = $2',
+            [workspaceId, taskId],
+          ),
+        );
+        return Number(row.rows[0]?.token_budget);
+      };
+      const evaluator = (trial: StartedTrial) => trial.claims.obo;
+      const atLength = await startTrial(declaredSuite.cases[0]?.id as string, declaredSuite.id);
+      const plain = await startTrial(devCaseId);
+      expect(await budgetOf(atLength.taskId)).toBe(600_000);
+      expect(await budgetOf(plain.taskId)).toBe(200_000);
+      await terminateTaskWith(deps(), workspaceId, evaluator(atLength), atLength.taskId);
+      await terminateTaskWith(deps(), workspaceId, evaluator(plain), plain.taskId);
       await runEvalTrialTick(pool);
     });
 

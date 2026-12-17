@@ -9,6 +9,7 @@ import {
   listQuotas,
   resolveQuotas,
   setQuotaValue,
+  taskTokenBudget,
 } from './quotas.js';
 
 /**
@@ -36,7 +37,21 @@ describe('resolveQuotas', () => {
       evaluationMonthlyCostBudgetUsd: DEFAULT_QUOTA_VALUES['evaluation.monthly_cost_budget_usd'],
       attachmentStorageBytes: DEFAULT_QUOTA_VALUES['attachment.storage_bytes'],
       maxContinuations: DEFAULT_QUOTA_VALUES['task.max_continuations'],
+      maxTokenBudget: DEFAULT_QUOTA_VALUES['task.max_token_budget'],
     });
+  });
+
+  it('caps a declared Task budget at 2,000,000 by default; an explicit null is no cap (legacy 967 stage 4)', async () => {
+    expect(DEFAULT_QUOTA_VALUES['task.max_token_budget']).toBe(2_000_000);
+    expect((await resolveQuotas(fakeClient([]), 'ws1')).maxTokenBudget).toBe(2_000_000);
+    expect(
+      (await resolveQuotas(fakeClient([{ key: 'task.max_token_budget', value: 600_000 }]), 'ws1'))
+        .maxTokenBudget,
+    ).toBe(600_000);
+    expect(
+      (await resolveQuotas(fakeClient([{ key: 'task.max_token_budget', value: null }]), 'ws1'))
+        .maxTokenBudget,
+    ).toBeNull();
   });
 
   it('continues a Task at most three times by default; 0 turns continuation off (legacy 967 stage 3, W3-2)', async () => {
@@ -252,6 +267,23 @@ describe('setQuotaValue', () => {
     }
   });
 
+  it('takes task.max_token_budget as a whole number from 1, or null for no cap (legacy 967 stage 4)', async () => {
+    const { client } = capturingClient();
+    for (const value of [0, -1, 1.5, '2']) {
+      await expect(
+        setQuotaValue(client, 'ws1', { key: 'task.max_token_budget', value, updatedBy: 'p1' }),
+      ).rejects.toThrow(InvalidQuotaValueError);
+    }
+    for (const value of [1, 2_000_000, 50_000_000, null]) {
+      const result = await setQuotaValue(client, 'ws1', {
+        key: 'task.max_token_budget',
+        value,
+        updatedBy: 'p1',
+      });
+      expect(result.value).toBe(value);
+    }
+  });
+
   it('accepts an explicit null for a nullable key', async () => {
     const { client } = capturingClient();
     const result = await setQuotaValue(client, 'ws1', {
@@ -260,5 +292,34 @@ describe('setQuotaValue', () => {
       updatedBy: 'p1',
     });
     expect(result.value).toBeNull();
+  });
+});
+
+// Legacy 967 stage 4 (docs/tool-result-and-budget-design-2026-11-27.md §4.5): what one Task starts
+// with. A declaration takes the place of the workspace default and is held to the cap; the cap
+// holds declarations only, so an owner's own default (unlimited included) is what it was.
+describe('taskTokenBudget', () => {
+  const quotas = (defaultTokenBudget: number | null, maxTokenBudget: number | null) => ({
+    defaultTokenBudget,
+    maxTokenBudget,
+  });
+
+  it('takes the workspace default when nothing is declared, whatever the cap', () => {
+    expect(taskTokenBudget(quotas(200_000, 2_000_000), undefined)).toBe(200_000);
+    expect(taskTokenBudget(quotas(null, 2_000_000), undefined)).toBeNull();
+    expect(taskTokenBudget(quotas(5_000_000, 2_000_000), undefined)).toBe(5_000_000);
+  });
+
+  it('takes what is declared in place of the default, above it or below it', () => {
+    expect(taskTokenBudget(quotas(200_000, 2_000_000), 600_000)).toBe(600_000);
+    expect(taskTokenBudget(quotas(200_000, 2_000_000), 50_000)).toBe(50_000);
+    expect(taskTokenBudget(quotas(null, 2_000_000), 600_000)).toBe(600_000);
+  });
+
+  it('holds what is declared to the cap; no cap, what is declared', () => {
+    expect(taskTokenBudget(quotas(200_000, 2_000_000), 2_000_000)).toBe(2_000_000);
+    expect(taskTokenBudget(quotas(200_000, 2_000_000), 2_000_001)).toBe(2_000_000);
+    expect(taskTokenBudget(quotas(200_000, 600_000), 2_000_000)).toBe(600_000);
+    expect(taskTokenBudget(quotas(200_000, null), 9_000_000)).toBe(9_000_000);
   });
 });

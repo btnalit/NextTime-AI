@@ -617,6 +617,74 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(snapshotOf(task).budget.tokenBudget).toBeLessThanOrEqual(2000);
       });
 
+      // Legacy 967 stage 4 (docs/tool-result-and-budget-design-2026-11-27.md §4.5): an attempt's
+      // budget is what its step's WorkerSpec declares, else what its definition declares, held to
+      // the workspace's task.max_token_budget — above the default or below it — else the default;
+      // then held to its share of the goal's.
+      it('an attempt’s budget is the WorkerSpec’s, else the definition’s, held to the workspace’s cap, else the default', async () => {
+        const requester = await newPrincipal();
+        const declared = await publish({ systemPrompt: BASE_PROMPT, tokenBudget: 50_000 });
+        const { goalRunId } = await asRequester(requester, (client) =>
+          createGoalRun(client, workspaceId, {
+            requesterId: requester,
+            proposedBy: requester,
+            statement: 'four steps with their own budgets',
+            plan: planOf([
+              { key: 'plain' },
+              { key: 'declared', worker: declared },
+              { key: 'spec', worker: declared, spec: { tokenBudget: 600_000 } },
+              { key: 'large', spec: { tokenBudget: 9_000_000 } },
+            ]),
+            budget: { ...BUDGET, maxTokens: 10_000_000 },
+          }),
+        );
+        await asRequester(requester, (client) =>
+          confirmGoalRun(client, workspaceId, { goalRunId, revision: 1, confirmedBy: requester }),
+        );
+        await advance(goalRunId, requester);
+        const budgets: Record<string, number | null> = {};
+        for (const key of ['plain', 'declared', 'spec', 'large']) {
+          const task = await latestAttempt((await stepOf(goalRunId, key)).id);
+          budgets[key] = task.token_budget === null ? null : Number(task.token_budget);
+          expect(snapshotOf(task).budget.tokenBudget).toBe(budgets[key]);
+        }
+        expect(budgets).toEqual({
+          plain: 200_000,
+          declared: 50_000,
+          spec: 600_000,
+          large: 2_000_000,
+        });
+      });
+
+      it('the workspace’s task.max_token_budget holds what a step declares, never the default', async () => {
+        const requester = await newPrincipal();
+        await admin((client) =>
+          client.query(
+            `insert into quotas (workspace_id, key, value, updated_by)
+             values ($1, 'task.max_token_budget', '100000'::jsonb, $2)`,
+            [workspaceId, ownerId],
+          ),
+        );
+        try {
+          const goalRunId = await startGoal(requester, [
+            { key: 'plain' },
+            { key: 'spec', spec: { tokenBudget: 600_000 } },
+          ]);
+          await advance(goalRunId, requester);
+          const plain = await latestAttempt((await stepOf(goalRunId, 'plain')).id);
+          const spec = await latestAttempt((await stepOf(goalRunId, 'spec')).id);
+          expect(Number(plain.token_budget)).toBe(200_000);
+          expect(Number(spec.token_budget)).toBe(100_000);
+        } finally {
+          await admin((client) =>
+            client.query(
+              `delete from quotas where workspace_id = $1 and key = 'task.max_token_budget'`,
+              [workspaceId],
+            ),
+          );
+        }
+      });
+
       it('needs_approval: a draft Skill pauses the run needs_decision before any Task, and the pause says why', async () => {
         const requester = await newPrincipal();
         const draft = await seedSkill('draft', requester);

@@ -150,6 +150,7 @@ describe('WorkerDefinitionEditor (S6-A A2, S8 W2 U2)', () => {
     expect(kindSelect.value).toBe('entry');
     expect(screen.queryByTestId('wd-gates')).toBeNull();
     expect(screen.queryByTestId('wd-skills')).toBeNull();
+    expect(screen.queryByTestId('wd-token-budget')).toBeNull();
     // `capabilityNames` was not passed at all — the pre-selected 'search' still renders (as a
     // fallback option outside the loaded directory) and stays checked, so it is not silently
     // dropped from the submitted payload.
@@ -185,6 +186,7 @@ describe('WorkerDefinitionEditor (S6-A A2, S8 W2 U2)', () => {
           gates: '',
           skills: '',
           egressDeny: '',
+          tokenBudget: '',
           inputSchema: null,
           outputSchema: null,
         }}
@@ -357,6 +359,93 @@ describe('WorkerDefinitionEditor (S6-A A2, S8 W2 U2)', () => {
           'x.example',
         ],
       },
+    });
+  });
+
+  it('legacy 967 stage 4: the token budget is a preset or a number of one’s own; blank declares none, and a number the platform refuses is said on the field', async () => {
+    const { caller, calls } = http({
+      propose_worker_definition: () => ({ id: 'wd-b', version: 1, status: 'draft' }),
+    });
+    render(<WorkerDefinitionEditor http={caller} onProposed={vi.fn()} onDone={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/系统提示词/), { target: { value: 'Run.' } });
+    const select = screen.getByTestId('wd-token-budget') as HTMLSelectElement;
+    expect(select.value).toBe('');
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      '不声明（按工作区的每 Task 预算）',
+      '200,000 tokens',
+      '600,000 tokens',
+      '2,000,000 tokens',
+      '自定义…',
+    ]);
+    expect(screen.queryByTestId('wd-token-budget-custom')).toBeNull();
+    // A number of one's own: grouping is read past.
+    fireEvent.change(select, { target: { value: 'custom' } });
+    const custom = screen.getByTestId('wd-token-budget-custom') as HTMLInputElement;
+    expect(custom.getAttribute('aria-label')).toBe('自定义 Token 预算');
+    fireEvent.change(custom, { target: { value: '600k' } });
+    fireEvent.click(screen.getByTestId('worker-submit'));
+    expect(await screen.findByText('填一个大于 0 的整数，或者选「不声明」')).toBeTruthy();
+    expect(custom.getAttribute('aria-invalid')).toBe('true');
+    expect(custom.getAttribute('aria-describedby')).toBe(
+      'wd-token-budget-hint wd-token-budget-error',
+    );
+    expect(calls).toHaveLength(0);
+    fireEvent.change(custom, { target: { value: '1,500,000' } });
+    expect(screen.queryByText('填一个大于 0 的整数，或者选「不声明」')).toBeNull();
+    fireEvent.click(screen.getByTestId('worker-submit'));
+    await screen.findByTestId('draft-proposed');
+    expect(calls[0]?.params).toEqual({
+      kind: 'worker',
+      definition: { systemPrompt: 'Run.', tokenBudget: 1_500_000 },
+    });
+  });
+
+  it('legacy 967 stage 4: a next version opens on the budget its definition declares — a preset as itself, any other number in its own field — and 「不声明」 drops it', async () => {
+    const { caller, calls } = http({
+      propose_worker_definition: () => ({ id: 'wd-b', version: 3, status: 'draft' }),
+    });
+    const view = render(
+      <WorkerDefinitionEditor
+        http={caller}
+        newVersionOf={{
+          id: 'wd-b',
+          version: 2,
+          kind: 'worker',
+          status: 'published',
+          definition: { systemPrompt: 'Run.', tokenBudget: 2_000_000 },
+        }}
+        onProposed={vi.fn()}
+        onDone={vi.fn()}
+      />,
+    );
+    expect((screen.getByTestId('wd-token-budget') as HTMLSelectElement).value).toBe('2000000');
+    expect(screen.queryByTestId('wd-token-budget-custom')).toBeNull();
+    view.unmount();
+    render(
+      <WorkerDefinitionEditor
+        http={caller}
+        newVersionOf={{
+          id: 'wd-b',
+          version: 2,
+          kind: 'worker',
+          status: 'published',
+          definition: { systemPrompt: 'Run.', tokenBudget: 750_000 },
+        }}
+        onProposed={vi.fn()}
+        onDone={vi.fn()}
+      />,
+    );
+    const select = screen.getByTestId('wd-token-budget') as HTMLSelectElement;
+    expect(select.value).toBe('custom');
+    expect((screen.getByTestId('wd-token-budget-custom') as HTMLInputElement).value).toBe('750000');
+    fireEvent.change(select, { target: { value: '' } });
+    expect(screen.queryByTestId('wd-token-budget-custom')).toBeNull();
+    fireEvent.click(screen.getByTestId('worker-submit'));
+    await screen.findByTestId('draft-proposed');
+    expect(calls[0]?.params).toEqual({
+      definitionId: 'wd-b',
+      kind: 'worker',
+      definition: { systemPrompt: 'Run.' },
     });
   });
 
@@ -632,6 +721,7 @@ describe('WorkerDefinitionEditor (S6-A A2, S8 W2 U2)', () => {
         'Description',
         'System prompt',
         'Egress deny list',
+        'Token budget',
       ]) {
         expect(screen.getByLabelText(new RegExp(`^${label}`))).toBeTruthy();
       }
