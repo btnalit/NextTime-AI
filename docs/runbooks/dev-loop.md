@@ -275,12 +275,12 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 协调线程只在被消息唤醒时行动，所以「主动」要靠定时任务。每天一次（以及每次发版后）跑：
 
 ```
-git fetch -q origin --tags && git fetch -q --shallow-since=<8 天前的日期> origin main
+git fetch -q origin --tags && git fetch -q --shallow-since=<8 天前的日期> origin main && git fetch -q --deepen=1 origin main
 node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --project-files <共享文件夹>
 ```
 
 报告每行一个结论，四种级别：「该处理」带着负责的角色和下一步；「留意」不用动；「正常」；
-「无样本」表示这项没读到数据（浅克隆、没有 tag），**不等于正常**，先补数据再看。
+「无样本」表示这项没读到数据（浅克隆、没有 tag），**不等于正常**，先补数据再看。`--deepen=1` 多取窗口前的一个提交：窗口开头几天 main 没有提交时（例如 2026-12-05 到 12-10 的停转），光靠 `--shallow-since` 拿不到它，7 天比较就没有样本。
 协调线程对每条「该处理」要么当场做完，要么分派出去并说明等谁，不留到下一次巡检；没有「该处理」就不发消息。
 
 | 报告里的偏差 | 谁 | 做什么 |
