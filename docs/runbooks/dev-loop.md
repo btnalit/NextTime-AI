@@ -234,7 +234,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 控制台车道近 `cadence.laneMergeAuditDays` 天合入的 PR，主线车道的席位是否都对合入的 head 给了 pass | 同上 | 同上 |
 | 内核事务开着时不等没登记的外部调用；登记写明 A、B 档，两档的数与基线一致、只降不升；只在允许的文件里手开事务（规则见 `docs/kernel-transactions.md`） | `packages/kernel/src/substrate/tx-external-call`（测试里抛错、生产里警告）、`scripts/guards/tx-external-calls.mjs`、`ratchet-shrinks.mjs` | 内核测试、CI `guards`、`pnpm ci:guards` |
 | 带过 `ratchet-raise` 标签的 PR 另要 `labelSeats` 列的席位 | `scripts/pr-gate.mjs merge`、`review-route.mjs --pr` | 合并前 |
-| 发版前：检查全绿、不落后、手写说明在、没有发版阻塞遗留、`pnpm audit` 干净；有发版前提冻结时，冻结的任务都已合入、列出的遗留都已关闭，冻结不是给已发的版本留下的（§6） | `scripts/pr-gate.mjs release` | 合并线程，合 release PR 前 |
+| 发版前：检查全绿、不落后、手写说明在、没有发版阻塞遗留、`pnpm audit` 与 pi 运行时锁文件的 `npm audit` 没有 high 及以上的通告；有发版前提冻结时，冻结的任务都已合入、列出的遗留都已关闭，冻结不是给已发的版本留下的（§6） | `scripts/pr-gate.mjs release` | 合并线程，合 release PR 前 |
 | 发版前提冻结期间，标「发版前必须关闭」的开放遗留只能是 P1 或列在 `release.freeze.legacy` 里的行（§6） | `scripts/guards/loop-ledger.mjs` | CI `guards`、`pnpm ci:guards` |
 | 主机升级的起点、迁移数、要读的小节、演练是这条路径且是绿的 | `scripts/host-upgrade-brief.mjs` | 合并线程，出简报时 |
 | 主机落后、遗留净流入、挂起满期与没写日期的挂起行、记录提交占比、文档体积、沉寂的 PR、该归档的稿子 | `scripts/loop-health.mjs` | 协调线程的定时巡检 |
