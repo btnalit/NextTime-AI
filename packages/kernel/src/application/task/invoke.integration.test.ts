@@ -2517,6 +2517,22 @@ describe.runIf(DATABASE_URL !== undefined)('invoke_worker — integration (real 
       },
     );
 
+    it('work a client started is retried once its session has run out without being revoked: only a revocation takes the grant back', async () => {
+      const started = await startFrom('mcp_session');
+      const ranOut = await withAdminClient(pool, (client) =>
+        client.query(
+          "update sessions set expires_at = now() - interval '1 minute' where workspace_id = $1 and id = $2 and status = 'active'",
+          [workspaceId, started.sessionId],
+        ),
+      );
+      expect(ranOut.rowCount).toBe(1);
+      expect(await origin(started.spawnResult.taskId)).toEqual({
+        session: started.sessionId,
+        key: null,
+      });
+      await expectRetried(started, await crash(started));
+    });
+
     it('work the entry agent started is retried though its session was revoked: the container holds it and it turns over', async () => {
       const started = await startFrom('entry');
       expect(await origin(started.spawnResult.taskId)).toEqual({ session: null, key: null });
