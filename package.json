@@ -22,7 +22,7 @@
     "@types/node": "^22.10.5",
     "dependency-cruiser": "^16.10.0",
     "typescript": "^5.8.2",
-    "vite": "^7.3.7",
+    "vite": "^7.3.8",
     "vitest": "^4.1.12",
     "yaml": "^2.7.0",
     "zod": "^4.6.7"
