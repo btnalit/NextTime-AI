@@ -173,9 +173,11 @@ export function AppShell({
     if (surfaceOf(active) !== 'settings') setSettingsReturn(window.location.hash || undefined);
   }, [active]);
   // The workspace in use is the most recent one (the palette's 切换工作区 order).
+  // Legacy 1024: the signed-in user's own list; an API-key session (no user) keeps none.
+  const userId = user?.id;
   useEffect(() => {
-    if (selectedWorkspaceId) rememberWorkspace(selectedWorkspaceId);
-  }, [selectedWorkspaceId]);
+    if (selectedWorkspaceId && userId !== undefined) rememberWorkspace(userId, selectedWorkspaceId);
+  }, [selectedWorkspaceId, userId]);
   useEffect(() => {
     const notice = pendingSwitchNotice;
     if (notice !== null && notice.workspaceId === selectedWorkspaceId) {
@@ -193,6 +195,7 @@ export function AppShell({
     authMode,
     memberships,
     selectedWorkspaceId,
+    userId,
     onSwitchWorkspace: onSwitchWorkspace !== undefined ? switchTo : undefined,
     isAdmin,
     onPlatform: isAdmin && surfaceOf(active) === 'platform',

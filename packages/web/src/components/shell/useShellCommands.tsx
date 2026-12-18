@@ -43,6 +43,8 @@ export interface ShellCommandsInput {
   readonly authMode: 'apiKey' | 'cookie';
   readonly memberships?: readonly WireMembership[];
   readonly selectedWorkspaceId?: string | null;
+  /** The signed-in cookie user (`session.user.id`): whose recent workspaces order 切换工作区. */
+  readonly userId?: string;
   readonly onSwitchWorkspace?: (workspaceId: string) => void;
   readonly isAdmin: boolean;
   readonly onPlatform: boolean;
@@ -69,6 +71,7 @@ export function useShellCommands(input: ShellCommandsInput): {
     authMode,
     memberships,
     selectedWorkspaceId,
+    userId,
     onSwitchWorkspace,
     isAdmin,
     onPlatform,
@@ -237,7 +240,10 @@ export function useShellCommands(input: ShellCommandsInput): {
     );
 
     const workspaces: PaletteItem[] = switchable
-      ? byRecency(memberships ?? [], (m) => m.workspaceId).map((membership) => ({
+      ? (userId === undefined
+          ? (memberships ?? [])
+          : byRecency(userId, memberships ?? [], (m) => m.workspaceId)
+        ).map((membership) => ({
           id: `workspace:${membership.workspaceId}`,
           label: workspaceNameWithPurpose(membership.workspaceName, membership.workspacePurpose, t),
           detail: roleLabel(membership.role, t),
@@ -283,6 +289,7 @@ export function useShellCommands(input: ShellCommandsInput): {
     role,
     authMode,
     selectedWorkspaceId,
+    userId,
     isAdmin,
     hasWorkspace,
     active,

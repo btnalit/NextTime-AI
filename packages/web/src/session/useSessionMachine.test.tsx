@@ -432,6 +432,48 @@ describe('useSessionMachine: back at sign-in, the reason and the drafts (legacy 
   });
 });
 
+// Legacy 1024: the palette's recent workspaces live in localStorage, which outlives the tab and
+// is shared by everyone on this browser.
+describe('useSessionMachine: the recent workspaces this browser keeps (legacy 1024)', () => {
+  const RECENT = 'nexttime.workspaces.recent';
+  const listOf = (user: string) => JSON.stringify({ user, workspaces: ['ws-2', 'ws-1'] });
+
+  it('signing in keeps the same user’s, and takes away anyone else’s', async () => {
+    localStorage.setItem(RECENT, listOf('u-bob'));
+    const { result } = await bootCookieSession([membership('ws-1')]);
+    expect(localStorage.getItem(RECENT)).toBe(listOf('u-bob'));
+    act(() => lastSocket().end('session_invalid'));
+    await waitFor(() => expect(result.current.preSession.kind).toBe('login'));
+
+    await act(() =>
+      result.current.proceedAfterCookieAuth({ ...BOB, id: 'u-carol' }, [membership('ws-2')]),
+    );
+
+    expect(localStorage.getItem(RECENT)).toBeNull();
+  });
+
+  it('Sign out takes them away', async () => {
+    const { result } = await bootCookieSession([membership('ws-1')]);
+    localStorage.setItem(RECENT, listOf('u-bob'));
+
+    await act(() => result.current.cookieLogout());
+
+    expect(localStorage.getItem(RECENT)).toBeNull();
+  });
+
+  it('Forget key takes them away too', async () => {
+    stubs.getMe.mockRejectedValueOnce(SIGNED_OUT);
+    const { result } = renderHook(() => useSessionMachine({ syncRoute: () => undefined }));
+    await waitFor(() => expect(result.current.preSession).toEqual({ kind: 'login' }));
+    await act(() => result.current.connectApiKey('sk-member'));
+    localStorage.setItem(RECENT, listOf('u-bob'));
+
+    act(() => result.current.forgetKey());
+
+    expect(localStorage.getItem(RECENT)).toBeNull();
+  });
+});
+
 // Legacy 868: only the kernel's own 401 means signed out. A network error at boot (a reload during
 // a network change, a kernel restart) is tried again, and never lands on the sign-in form.
 describe('useSessionMachine: boot when /api/auth/me is not reached (legacy 868)', () => {

@@ -6,6 +6,7 @@ import type { WireUser } from '../../lib/auth-api.js';
 import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
 import { HttpClient, HttpError } from '../../lib/http-client.js';
 import { LangProvider } from '../../lib/i18n.js';
+import { rememberWorkspace } from '../../lib/recent-workspaces.js';
 import { resetThemeForTests } from '../../lib/theme.js';
 // `App` mounts `components/ui/Toast`'s provider, not this one: what the reader sees of the shell's
 // toasts is pinned through `App` itself (`App.test.tsx`, external review 2026-12-05 X1).
@@ -493,6 +494,59 @@ describe('AppShell shell commands', () => {
     fireEvent.click(listed[1] as HTMLElement);
     // A builder opens 对话 too: the switch keeps the reader there.
     expect(onSwitchWorkspace).toHaveBeenCalledWith('ws-2', '#/work/chats');
+  });
+
+  it('legacy 1024: 切换工作区… orders by the signed-in user’s own recent workspaces, never the last user’s on this browser', async () => {
+    const memberships = [
+      {
+        workspaceId: 'ws-1',
+        workspaceName: '运维中心',
+        workspacePurpose: 'standard' as const,
+        principalId: 'p-1',
+        role: 'owner',
+      },
+      {
+        workspaceId: 'ws-2',
+        workspaceName: '数据平台',
+        workspacePurpose: 'standard' as const,
+        principalId: 'p-2',
+        role: 'builder',
+      },
+      {
+        workspaceId: 'ws-3',
+        workspaceName: '安全审计',
+        workspacePurpose: 'standard' as const,
+        principalId: 'p-3',
+        role: 'member',
+      },
+    ];
+    const listed = async (user: WireUser) => {
+      const view = renderShell(scriptedHttp(baseHandlers()), {
+        chatClient: chatClient(),
+        user,
+        onSwitchWorkspace: vi.fn(),
+        memberships,
+      });
+      fireEvent.pointerDown(screen.getByRole('button', { name: /^账户菜单/ }), { button: 0 });
+      fireEvent.click(await screen.findByRole('menuitem', { name: '切换工作区…' }));
+      const palette = await screen.findByTestId('command-palette');
+      const names = within(palette)
+        .getAllByRole('option')
+        .map((option) => /^(运维中心|数据平台|安全审计)/.exec(option.textContent ?? '')?.[1]);
+      view.unmount();
+      return names;
+    };
+    const ada = { ...ADMIN, platformRole: 'user' as const, displayName: 'Ada' };
+    // Ada was in 数据平台, then 安全审计; she is in 运维中心 now.
+    rememberWorkspace(ada.id, 'ws-2');
+    rememberWorkspace(ada.id, 'ws-3');
+    expect(await listed(ada)).toEqual(['运维中心', '安全审计', '数据平台']);
+    // Bob on the same browser, with the same three: their own order, nothing of Ada's.
+    const bob = { ...ada, id: 'u-bob', login: 'bob', displayName: 'Bob' };
+    expect(await listed(bob)).toEqual(['运维中心', '数据平台', '安全审计']);
+    expect(window.localStorage.getItem('nexttime.workspaces.recent')).toBe(
+      JSON.stringify({ user: 'u-bob', workspaces: ['ws-1'] }),
+    );
   });
 
   it('a page the reader’s role there cannot open: the switch lands on 今天 and says why', async () => {
