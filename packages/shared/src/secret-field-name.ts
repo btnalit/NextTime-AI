@@ -1,3 +1,5 @@
+import { isGateCredentialMode } from './enums.js';
+
 /**
  * secret-field-name: the one rule for "this field holds a secret, whatever its value looks like".
  *
@@ -22,8 +24,17 @@
  *   - `cookie` or `bearer` as the last word (`Cookie`, `set-cookie` — `cookieConsent` stays);
  *   - `handle` alone, or `capability handle` (a field named after a Handle carries one).
  * Over-matching is the accepted failure mode: a field that only sounds secret is hidden and asks
- * for one extra tick (`secretary`, `passwordMinLength: 8`, `accessKeyId`). Under-matching is the
- * failure to avoid, which is why the strong words match inside a word (`dbpassword`).
+ * for one extra tick (`secretary`, `accessKeyId`). Under-matching is the failure to avoid, which is
+ * why the strong words match inside a word (`dbpassword`).
+ *
+ * **Governance settings** (`isGovernanceSettingValue`, legacy 194): three fields of the platform's
+ * own params are named after a secret but set how credentials are handled, and an audit that hides
+ * them cannot say what was set. Each shows only while its value is one the platform's schema can
+ * give it — `credentialKind` / `credentialMode` one of the gate credential modes (`shared`,
+ * `connected_account`, public words), `passwordMinLength` a whole number — so nothing a person
+ * could have typed as a secret is shown: `credentialMode: "hunter2"` is hidden as before, and so is
+ * any value under a field already secret (`credentials.credentialMode`). The name rule itself is
+ * unchanged, so text that quotes such a pair (`"credentialMode": "shared"`) is still read by name.
  *
  * Linear in the name: one regex without nested quantifiers, and a single pass to split words.
  */
@@ -122,6 +133,26 @@ export function namesASecretField(name: string): boolean {
   return lastWord === 'handle' && split[last - 1] === 'capability';
 }
 
+/** The fields `isGovernanceSettingValue` shows, and the values each one shows. */
+const GOVERNANCE_SETTINGS: ReadonlyMap<string, (value: unknown) => boolean> = new Map([
+  // `create_connection`'s and an instance's (`create_gate_instance`, an admin proposal's item).
+  ['credentialKind', isGateCredentialMode],
+  ['credentialMode', isGateCredentialMode],
+  // `update_platform_settings`'s: a count of characters.
+  ['passwordMinLength', (value) => Number.isSafeInteger(value) && (value as number) >= 0],
+]);
+
+/**
+ * Whether the field `name`, holding `value` and not inside a secret-named field, is one of the
+ * governance settings this module's doc comment names, with a value that setting can take — shown
+ * by every walk that otherwise hides what a secret-named field holds (`maskSecretFields`,
+ * `secretFieldLiterals`, the kernel's redactor and its count), so the console still hides only
+ * what the kernel counts. Exact names, as the platform's schemas spell them.
+ */
+export function isGovernanceSettingValue(name: string, value: unknown): boolean {
+  return GOVERNANCE_SETTINGS.get(name)?.(value) === true;
+}
+
 /** Whether `value`, found under a secret-named field, is a secret value: a non-blank string or a
  *  finite number. Objects and arrays are walked into; the rest is shown. */
 export function isSecretFieldValue(value: unknown): boolean {
@@ -146,7 +177,10 @@ export function maskSecretFields(value: unknown, underSecretField = false): unkn
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>).map(([key, inner]) => [
         key,
-        maskSecretFields(inner, underSecretField || namesASecretField(key)),
+        maskSecretFields(
+          inner,
+          underSecretField || (namesASecretField(key) && !isGovernanceSettingValue(key, inner)),
+        ),
       ]),
     );
   }
@@ -226,7 +260,12 @@ function walkSecretFieldLiterals(
       }
     } else {
       for (const [key, inner] of Object.entries(current as Record<string, unknown>)) {
-        stack.push({ value: inner, secret: next.secret || isSecretKey(key), parent, key });
+        stack.push({
+          value: inner,
+          secret: next.secret || (isSecretKey(key) && !isGovernanceSettingValue(key, inner)),
+          parent,
+          key,
+        });
       }
     }
   }
@@ -235,7 +274,8 @@ function walkSecretFieldLiterals(
 
 /**
  * The secret values `value` holds under a key `isSecretKey` names — every string or number at any
- * depth below one (`isSecretFieldValue`), as text, longest first. These are the values the field
+ * depth below one (`isSecretFieldValue`), as text, longest first; a governance setting's value is
+ * not one (`isGovernanceSettingValue`). These are the values the field
  * rule hides in a structured copy; text that *quotes* them — a gate's error, a URL or command a
  * gate rendered from the params, a tool result that repeats an argument — must hide them too, as
  * literals (the kernel's `scrubSecretLiterals`): no pattern can tell `mysql -phunter2`'s password
