@@ -24,6 +24,10 @@
 //     reason — kept as short as the prompt text actually requires, never a way to silence this
 //     guard wholesale.
 //
+// The newest version of every pack (`packs/<name>/<version>/`) is checked the same way, in worker
+// mode: each Worker's `systemPrompt` and each Skill's Markdown, with the Operation and parameter
+// names of the connector presets the pack requires (legacy 969, `loadPackPromptFiles`).
+//
 // Deliberately narrow extraction (`candidateIdentifier`): only a bare identifier, or a bare
 // identifier immediately followed by `(` (a call-signature example like `` `invoke_worker(...)` ``
 // — only the leading name is checked, not its argument list), is treated as a candidate at all.
@@ -36,7 +40,7 @@
 //
 // Usage: node scripts/guards/prompt-contract.mjs
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
@@ -715,15 +719,112 @@ export function checkAdminToolsWithinCeiling(adminToolNames, ceilingNames) {
 // without touching the filesystem).
 // -------------------------------------------------------------------------------------------
 
-export function checkPromptFile(relativePath, systemPrompt, toolSet, extraAllowed) {
+/** What a violation in a platform prompt tells its author to do. */
+export function promptFileFix(candidate) {
+  return `fix the prompt, or if this is intentional, add "${candidate}" to ALLOWED_NON_TOOL_WORDS in scripts/guards/prompt-contract.mjs with a one-line reason`;
+}
+
+/** What a violation in a pack's Worker prompt or Skill tells its author to do: a pack file is not
+ *  read with a key of its own in ALLOWED_NON_TOOL_WORDS (its path carries a version), and widening
+ *  the `ontology/ops-runner.yaml` set it shares would widen that prompt too. */
+export function packFileFix(candidate) {
+  return `fix the Worker prompt or Skill (a pack's Worker runs in worker mode, with its gate tools and report_result only), or, when "${candidate}" is an Operation or a param of a connector the pack uses, list that connector under requires.connectors in the pack's pack.yaml — not ALLOWED_NON_TOOL_WORDS, which pack files share with ontology/ops-runner.yaml`;
+}
+
+export function checkPromptFile(
+  relativePath,
+  systemPrompt,
+  toolSet,
+  extraAllowed,
+  fixFor = promptFileFix,
+) {
   const violations = [];
   for (const candidate of extractCandidateIdentifiers(systemPrompt)) {
     if (toolSet.has(candidate) || extraAllowed.has(candidate)) continue;
     violations.push(
-      `${relativePath}: backtick identifier "${candidate}" is neither a tool this mode registers nor an allow-listed word — fix the prompt, or if this is intentional, add "${candidate}" to ALLOWED_NON_TOOL_WORDS in scripts/guards/prompt-contract.mjs with a one-line reason`,
+      `${relativePath}: backtick identifier "${candidate}" is neither a tool this mode registers nor an allow-listed word — ${fixFor(candidate)}`,
     );
   }
   return violations;
+}
+
+// -------------------------------------------------------------------------------------------
+// Legacy 969: a pack's Worker prompts and Skills are read by a Worker as instructions, and a
+// pack's Workers run in worker mode — yet ops-base v3's Skill told them to call `search`,
+// `list_facts` and `observe_operation`, and knowledge v1's `list_allowed_operations`, none of which
+// worker mode registers. The newest version of every pack is checked like
+// `ontology/ops-runner.yaml`: worker tools, result-contract keys and the words worker mode itself
+// prints, plus the Operation and parameter names of the connector presets the pack requires (a
+// Skill tells its Worker which Operation to call with what). An earlier version is published and
+// immutable, so it is not checked.
+// -------------------------------------------------------------------------------------------
+
+/** The newest version directory of each pack under `packsDir` (`<name>/<version>/`, a version
+ *  being a positive integer), in name order: `[{ name, version, dir }]` with `dir` relative to
+ *  the repository root. */
+export function latestPackVersionDirs(packsDir = 'packs') {
+  const absolute = path.join(REPO_ROOT, packsDir);
+  if (!existsSync(absolute)) return [];
+  const latest = [];
+  for (const pack of readdirSync(absolute, { withFileTypes: true })) {
+    if (!pack.isDirectory()) continue;
+    const versions = readdirSync(path.join(absolute, pack.name), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^[1-9][0-9]*$/.test(entry.name))
+      .map((entry) => Number(entry.name));
+    if (versions.length === 0) continue;
+    const version = Math.max(...versions);
+    latest.push({ name: pack.name, version, dir: `${packsDir}/${pack.name}/${version}` });
+  }
+  return latest.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/** The words a connector preset's Operations let a Skill name: each Operation's name and the
+ *  names of its parameters (a dotted name such as `kb.list` is no candidate identifier anyway). */
+export function connectorPresetWords(operations) {
+  const words = new Set();
+  for (const operation of Array.isArray(operations) ? operations : []) {
+    if (typeof operation?.name === 'string') words.add(operation.name);
+    const properties = operation?.params_schema?.properties;
+    if (properties && typeof properties === 'object') {
+      for (const name of Object.keys(properties)) words.add(name);
+    }
+  }
+  return words;
+}
+
+/** The text to check in each file of a pack version: every Worker's `systemPrompt` and every
+ *  Skill's whole Markdown, with the words that version's connector presets add. */
+function loadPackPromptFiles() {
+  const files = [];
+  for (const { dir } of latestPackVersionDirs()) {
+    const manifest = parseYaml(readRepoFile(`${dir}/pack.yaml`)) ?? {};
+    const connectors = Array.isArray(manifest.requires?.connectors)
+      ? manifest.requires.connectors
+      : [];
+    const presetWords = new Set();
+    for (const connector of connectors) {
+      const operationsPath = `connectors/${connector}/operations.json`;
+      if (!existsSync(path.join(REPO_ROOT, operationsPath))) continue;
+      for (const word of connectorPresetWords(JSON.parse(readRepoFile(operationsPath)))) {
+        presetWords.add(word);
+      }
+    }
+    for (const [subdir, extension] of [
+      ['workers', '.yaml'],
+      ['skills', '.md'],
+    ]) {
+      const absolute = path.join(REPO_ROOT, dir, subdir);
+      if (!existsSync(absolute)) continue;
+      for (const name of readdirSync(absolute).sort()) {
+        if (!name.endsWith(extension)) continue;
+        const relativePath = `${dir}/${subdir}/${name}`;
+        const raw = readRepoFile(relativePath);
+        const text = extension === '.yaml' ? parseYaml(raw)?.systemPrompt : raw;
+        files.push({ path: relativePath, text, presetWords });
+      }
+    }
+  }
+  return files;
 }
 
 // -------------------------------------------------------------------------------------------
@@ -821,6 +922,22 @@ export async function main() {
         violations.push(...check(file.path, systemPrompt));
       }
     }
+  }
+
+  // Legacy 969: the newest version of every pack, in worker mode (section above).
+  const workerToolsAndContract = new Set([...workerTools, ...resultContractKeys]);
+  for (const file of loadPackPromptFiles()) {
+    if (typeof file.text !== 'string') {
+      violations.push(`${file.path}: no "systemPrompt" string field found`);
+      continue;
+    }
+    const allowed = new Set([
+      ...ALLOWED_NON_TOOL_WORDS['ontology/ops-runner.yaml'],
+      ...file.presetWords,
+    ]);
+    violations.push(
+      ...checkPromptFile(file.path, file.text, workerToolsAndContract, allowed, packFileFix),
+    );
   }
 
   if (violations.length > 0) {
