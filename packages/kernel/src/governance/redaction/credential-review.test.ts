@@ -221,6 +221,10 @@ describe('one rule: what the console hides = what the kernel counts = what the r
     'cachedTokens',
     'tokenizer',
     'tokenCount',
+    // Legacy 194: governance settings named after a secret.
+    'credentialKind',
+    'credentialMode',
+    'passwordMinLength',
     'note',
     'host',
   ];
@@ -228,6 +232,8 @@ describe('one rule: what the console hides = what the kernel counts = what the r
     'v1',
     '',
     7,
+    'shared',
+    'connected_account',
     true,
     null,
     { inner: 'v', flag: false, n: 3 },
@@ -237,6 +243,8 @@ describe('one rule: what the console hides = what the kernel counts = what the r
     (key, value) => ({ [key]: value }),
     (key, value) => ({ outer: { [key]: value }, other: 'x' }),
     (key, value) => ({ list: [{ ok: 1 }, { [key]: value }] }),
+    // Inside a field already secret, a governance setting's value is a secret value too.
+    (key, value) => ({ credentials: { [key]: value } }),
   ];
   const fixtures = keys.flatMap((key) =>
     values.flatMap((value) => nestings.map((nest) => ({ key, value, params: nest(key, value) }))),
@@ -266,6 +274,26 @@ describe('one rule: what the console hides = what the kernel counts = what the r
     }
     for (const key of ['inputTokens', 'outputTokens', 'totalTokens', 'completion_tokens']) {
       expect(countSuspectedSecrets({ [key]: 523 }, { secretFields: true })).toBe(0);
+    }
+  });
+
+  it('legacy 194: a governance setting is not counted while it holds a value it can take', () => {
+    for (const params of [
+      { kind: 'http', credentialKind: 'shared' },
+      { gateId: 'g', credentialMode: 'connected_account' },
+      { siteName: 'x', passwordMinLength: 12 },
+      { items: [{ credentialMode: 'shared' }] },
+    ]) {
+      expect(countSuspectedSecrets(params, { secretFields: true })).toBe(0);
+      expect(redactSuspectedSecrets(params, { secretFields: true }).value).toEqual(params);
+    }
+    for (const params of [
+      { credentialKind: 'hunter22' },
+      { credentialMode: 'Shared' },
+      { passwordMinLength: '12' },
+      { credentials: { credentialMode: 'shared' } },
+    ]) {
+      expect(countSuspectedSecrets(params, { secretFields: true })).toBe(1);
     }
   });
 

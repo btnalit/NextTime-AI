@@ -3,6 +3,7 @@ import {
   MAX_SECRET_LITERAL_CHARS,
   MIN_SECRET_LITERAL_CHARS,
   SECRET_FIELD_MASK,
+  isGovernanceSettingValue,
   isSecretFieldValue,
   namesASecretField,
   secretFieldLiterals,
@@ -2880,7 +2881,13 @@ function redactInto(
     }
     const inner = record[key];
     let innerWithin: Within;
-    if (within === 'field' || options.isSecretKey?.(key) === true) innerWithin = 'field';
+    // Legacy 194: a governance setting's value (`credentialMode: "shared"`) is shown, as the
+    // console's mask shows it — not inside a field already secret, where `within` is `field`.
+    if (
+      within === 'field' ||
+      (options.isSecretKey?.(key) === true && !isGovernanceSettingValue(key, inner))
+    )
+      innerWithin = 'field';
     else if (within === 'property' && SCHEMA_VALUE_KEYWORDS.has(key)) innerWithin = 'field';
     else
       innerWithin =

@@ -19,8 +19,9 @@ import {
  * so it counts exactly what a scrub replaces, at any depth, inside a JSON string's `"apiKey": "…"`
  * pairs included. Call arguments also count every string or number under a field whose name names
  * a secret (`password`, `apiKey0`, `x-api-key`, `tokenValue` — `@nexttime/shared`'s
- * `namesASecretField`, which keeps `maxTokens` / `tokenCount` / `tokenizer` out), at any depth:
- * that is the rule the console masks by (`maskSecretFields`), so every `[redacted]` an approver
+ * `namesASecretField`, which keeps `maxTokens` / `tokenCount` / `tokenizer` out), at any depth,
+ * but a governance setting's value (`credentialMode: "shared"`, `passwordMinLength: 12` —
+ * `isGovernanceSettingValue`, legacy 194): that is the rule the console masks by (`maskSecretFields`), so every `[redacted]` an approver
  * sees is a counted value. A draft does not, because a draft's field names are declarations (a
  * JSON Schema's `properties.password`), not values. Both count the literals a schema carries for a
  * secret-named property (`default`, `const`, `enum`, `examples`, `example` under

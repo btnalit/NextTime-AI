@@ -631,10 +631,10 @@ export const createGateInstanceHandler: CapabilityHandler = async (
     result: await shownGateInstance(client, instance),
     resourceType: 'gate_instance',
     resourceId: instance.gateId,
-    // Legacy 606: the params copy replaces `credentialMode` whole (a field named after a
-    // credential, `namesASecretField`), and a preset's instance never types it at all — so the
-    // row records the definition as resolved: its connector, kind and mode, the fields an admin
-    // proposal's `gate_instance.created` row records. Closed enums and a connector name.
+    // Legacy 606: a preset's instance never types `credentialMode` at all (the params copy shows
+    // it only where it was typed, legacy 194) — so the row records the definition as resolved:
+    // its connector, kind and mode, the fields an admin proposal's `gate_instance.created` row
+    // records. Closed enums and a connector name.
     auditPayload: {
       connector,
       transportKind: definition.transportKind,
