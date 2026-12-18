@@ -94,6 +94,22 @@ kind:
   command that almost matches makes the match backtrack exponentially. A pattern that does not
   compile on its own is a plain failure (legacy 310); an empty one matches no command.
 
+  A `command_template` fills each `{name}` with its param's value as one word, POSIX
+  single-quoted unless it is made only of the set above (`shellQuote`); write placeholders
+  unquoted — a template word that quotes or escapes a placeholder itself (`"{a}"`, `\{a}`) is
+  refused. A device CLI such as RouterOS does not read single quotes — there `'a; reboot'` is two
+  commands and `'x disabled=yes'` two words of one — so the gate refuses, on every Operation
+  whatever its mode, a value holding a command boundary (the characters listed under "Command
+  policy table"), a quote, a backslash, another control character or whitespace, and names the
+  param but not the value (legacy 1006). What is left is one word on any remote: it cannot start
+  another command or open a quote. Like `cli`, a word that does not start with `-` in the template
+  may not start with `-` once filled in (`ping {host}` with `--help`): put the option's own name
+  before the placeholder (`--count={n}`) when an option is meant. One word can still change what
+  the command does — on RouterOS `count=100000` in a positional slot is a named argument, and
+  `a,b,c` a list — so narrow a positional param with a `pattern` or an `enum` in `params_schema`.
+  An Operation whose values need spaces or such characters takes a `command_pattern` binding,
+  whose pattern says exactly what it allows.
+
 ### Answers that mean "not there" (`absent_statuses` / `absent_exit_codes`)
 
 S11 「门确认不存在」: an `observe` Operation may declare which of the target's own answers mean
@@ -222,12 +238,10 @@ every part is, unclassified if any part is. No line classifies looser than befor
 - A rule is not held at both ends like an Operation's `command_pattern`: `^` is the part's start,
   and nothing holds the end unless you write `$` or `\b`.
 - A boundary cuts wherever it stands, inside quotes or after a backslash too: the gate does not
-  know the remote's quoting rules. That includes a param value a `command_template` rendered —
-  single quotes make it one word for a POSIX shell, not for a device CLI such as RouterOS. A
-  harmless value with a boundary in it (`uplink (wan)`) is cut as well, so an `observe` Operation
-  refuses it unless the table lets each part through. To keep such values out, narrow the param in
-  `params_schema` (a `pattern` without boundary characters) rather than loosening the table with
-  a rule such as `.*`.
+  know the remote's quoting rules. A `command_template` param value cannot hold one at all — the
+  gate refuses it before the line is built (legacy 1006, under "Manifest format" above), even a
+  harmless one such as `uplink (wan)`; narrow the param in `params_schema` (a `pattern` without
+  boundary characters) so the caller learns that before the call.
 - A piped or chained read (`show log | include error`) needs a rule for each part: on an
   `observe` Operation, `include error` must classify as observe too.
 
