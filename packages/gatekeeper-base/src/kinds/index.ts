@@ -35,6 +35,13 @@ export {
 } from './redirect.js';
 export type { RedirectAdvice } from './redirect.js';
 
+export {
+  UNCHECKED_ANSWER,
+  credentialEchoLine,
+  injectedCredentialMask,
+} from './injected-credential.js';
+export type { InjectedCredentialMask } from './injected-credential.js';
+
 export { CliTransport, renderCommandTemplate } from './cli.js';
 export type { CliTransportOptions, ExecFileFn } from './cli.js';
 
