@@ -1361,6 +1361,7 @@
   - AT4d：#1776 合入（2026-12-12，aad79a5）控制台：文档开关、解析服务与附件处理读数、选择器、拒绝原因、页与行、预览、旅程 23。
   - AT4e：#1777 合入（2026-12-12，56549f3）运维手册 `operations.md` §17「附件解析服务」、`accept_s2` 文档场景（`doc-*` 7 行加 `doc-switch`，写入那半段要设 `ACCEPT_ATTACHMENTS`，主机上要维护者当场同意）、staging 从 v0.70.1 升到本 PR 的演练（S2 223/0，文档场景 8 行 PASS，线程 7/64；回滚演练 `rollback-code` 打的 NOTE 是回退前没删解析服务孤儿容器、v0.70.1 的 `ops-runner-yaml` 读到 compose 警告行所致，与 schema 无关，回滚只需先删容器再回退代码，见 release.md §3.257）。**AT4 完成。**
   - AT4e 之后：#1781 合入（2026-12-12，356d6ef，关 1098）`scripts/lib/rollback-orphans.sh`：staging 回退演练的 apply 之前，删掉目标版本有、`--from` 没有的服务（两边按全部 profile 读服务表，列不出或删不掉只记 WARNING），`staging-rehearsal.md` §6 那句改成先看 orphans 一行再判断是否不可逆。
+  - 遗留 1059：#1815 合入（2026-12-17，2cdb788，无迁移）`createAttachmentProcessor` 的 `processOrFail`：内存表 `thrown` 按附件记数据库连续拒收读出内容的次数与最后一次的类别和代码（`refusedWhatWasRead`：SQLSTATE 22、23、54 类），到 `ATTACHMENT_PROCESSING_MAX_ERRORS`（3）时 `failAttachmentAfterErrors` 只做落定（`failed`、`parse_failed`、释放内容、`attachment.fail`），不再读文件；落定被拒时保留计数，下次 sweep 只重试落定；一次不抛错的处理清零，其他错误只交 `onError`、不动计数；sweep 清掉已不在处理中的附件的计数。日志原因只写次数与 `Error <SQLSTATE>`，不带 detail（同 #1774 的 `processingErrorLogFields`）。
 
 **外部报告核实的 P2 与跟进**（#1740 R1–R8，`external-reports-digest-check-2026-12-10.md`；下次发版前必须关的 1064、1065、1066、1068、1070、1071 已全部关闭）
 
