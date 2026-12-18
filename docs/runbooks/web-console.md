@@ -330,7 +330,10 @@ gh workflow run e2e.yml --ref <branch> -f update_baselines=true
 # 2. 等它跑完（这一步等价于正常跑一遍 web-e2e，只是 Run web e2e 换成 --update-snapshots=changed
 #    且 axe/copy-guard 换成"写基线"模式——其余 15+ 个 spec 的断言不受影响，仍然是一次完整验证）。
 #    =changed 只重写比对失败的截图，其余 PNG 与检出的一模一样，所以第 3 步整目录覆盖后，
-#    git diff 里只有真正变了的那几张（遗留 154；以前用 =all，每次都把容差内的噪声一起重写）：
+#    git diff 里只有真正变了的那几张（遗留 154；以前用 =all，每次都把容差内的噪声一起重写）。
+#    例外是同一页面的三档：容差按整幅画面算，同一个改动可能在 768 上超出、在 1280 和 1440 上
+#    没超出（#1825）。所以只要一页有一档被重写，screenshot.spec.ts 就把另外两档删掉重拍，
+#    这一页的三张总是同一次运行拍的，不用手工删图：
 gh run watch <run-id>
 
 # 3. 下载 gate-baselines 产物（screenshot PNG + 两个 *-baseline.json），解压覆盖到本地：
