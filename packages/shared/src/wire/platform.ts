@@ -938,6 +938,11 @@ export const AvailableGateInstanceWireSchema = z
     operationCount: z.number().int().nonnegative(),
     /** Set when this workspace already enabled it: the workspace's Gatekeeper object id. */
     gatekeeperId: z.string().nullable(),
+    /** Legacy 1025: how a gate-host instance takes its credential (`GateHostedDefinitionWire`) —
+     *  `connected_account`: each member enters their own (`issue_gate_credential_token`, the
+     *  console's 「录入我的凭证」, offered for these only); `shared`: one an administrator enters.
+     *  `null` for an instance a packaged gate announced: its credential is that gate's own. */
+    credentialMode: GateCredentialModeSchema.nullable(),
     /** Legacy 254: the caller's own open request that the owner enable it
      *  (`request_gate_instance_enable`), while there is one — what the console's 「已申请」 reads
      *  back after a reload. Absent otherwise. */

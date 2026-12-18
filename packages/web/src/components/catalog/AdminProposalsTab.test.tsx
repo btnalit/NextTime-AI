@@ -174,6 +174,7 @@ const DOCKER: AvailableGateInstanceWire = {
   health: 'ok',
   operationCount: 3,
   gatekeeperId: null,
+  credentialMode: null,
 };
 
 function scriptedHttp(

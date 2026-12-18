@@ -19,6 +19,7 @@ const ROW: AvailableGateInstanceWire = {
   health: 'ok',
   operationCount: 2,
   gatekeeperId: null,
+  credentialMode: 'connected_account',
 };
 
 function ready(items: readonly AvailableGateInstanceWire[]) {

@@ -595,7 +595,12 @@ describe.runIf(DATABASE_URL !== undefined)(
           'list_available_gate_instances',
         );
         expect(available.items).toHaveLength(1);
-        expect(available.items[0]).toMatchObject({ gateId: GATE_ID, gatekeeperId: null });
+        // Legacy 1025: a packaged gate's instance takes no member credential (its own gate's).
+        expect(available.items[0]).toMatchObject({
+          gateId: GATE_ID,
+          gatekeeperId: null,
+          credentialMode: null,
+        });
 
         const enabled = await previewThenEnable(GATE_ID);
         gatekeeperId = enabled.gatekeeperId;

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
+  AvailableGateInstanceWire,
   ConnectorWire,
   EnableGateInstanceResultWire,
   GateHostTokenWire,
@@ -542,6 +543,21 @@ describe.runIf(DATABASE_URL !== undefined)(
         expectedGateId: 'hosted-mcp-ca',
       });
       expect(claims.obo).toBe(ownerPrincipalId);
+    });
+
+    it('g2. legacy 1025: list_available_gate_instances says which instance takes a member’s own credential — the test issue_gate_credential_token makes', async () => {
+      const available = await callAsOwner<{ items: AvailableGateInstanceWire[] }>(
+        'list_available_gate_instances',
+      );
+      const modeOf = (gateId: string) =>
+        available.items.find((item) => item.gateId === gateId)?.credentialMode;
+      expect(modeOf('hosted-mcp')).toBe('shared');
+      expect(modeOf('hosted-mcp-ca')).toBe('connected_account');
+      // The shared one, linked here too (e), is refused a member's token: the console offers none.
+      await expectNotAvailable(
+        () => callAsOwner('issue_gate_credential_token', { gateId: 'hosted-mcp' }),
+        'credential_mode_mismatch',
+      );
     });
 
     it('h. delete_gate_instance: in_use while linked, not_hosted for a packaged gate, deleted when unlinked', async () => {

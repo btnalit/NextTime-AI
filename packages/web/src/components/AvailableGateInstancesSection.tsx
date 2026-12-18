@@ -104,12 +104,16 @@ export function AvailableGateInstancesSection({
   const rows = available.state.status === 'ready' ? available.state.data.items : [];
   // Legacy 520: a link to a gate's 「录入我的凭证」 that has no such button here — not a platform
   // instance enabled in this workspace, or the reader's role enters none — says so, once read.
-  const [credentialMissing, setCredentialMissing] = useState(false);
+  // Legacy 1025: nor one that takes no member's credential (a shared one, or a packaged gate's).
+  const [credentialMissing, setCredentialMissing] = useState<'missing' | 'notPerMember' | null>(
+    null,
+  );
   useEffect(() => {
     if (focusCredentialFor === null || available.state.status !== 'ready') return;
-    const found = available.state.data.items.some((row) => row.gatekeeperId === focusCredentialFor);
-    if (found && canEnterCredential) return;
-    setCredentialMissing(true);
+    const found = available.state.data.items.find((row) => row.gatekeeperId === focusCredentialFor);
+    const perMember = found?.credentialMode === 'connected_account';
+    if (perMember && canEnterCredential) return;
+    setCredentialMissing(found !== undefined && !perMember ? 'notPerMember' : 'missing');
     document
       .getElementById('available-gates-title')
       ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
@@ -196,17 +200,22 @@ export function AvailableGateInstancesSection({
         </Button>
       </div>
 
-      {credentialMissing ? (
+      {credentialMissing !== null ? (
         <Notice tone="warn" testId="available-gates-credential-missing">
-          {canEnterCredential
+          {credentialMissing === 'notPerMember'
             ? t(
-                '要录入凭证的那个门不在下面的平台实例里，这里没有它的「录入我的凭证」。请找工作区所有者确认这个门是怎么接入的。',
-                'The gate to enter a credential for is not among the platform instances below, so there is no “Enter my credential” for it here. Ask a workspace owner how that gate is connected.',
+                '这个门不按成员各自的账户执行，没有要你录入的凭证：它用平台配置的共享凭证，或者门自己的凭证。',
+                'This gate does not run on each member’s own account, so there is no credential for you to enter: it uses one the platform shares, or the gate’s own.',
               )
-            : t(
-                '你的角色不能在这里录入自己的凭证。',
-                'Your role cannot enter its own credential here.',
-              )}
+            : canEnterCredential
+              ? t(
+                  '要录入凭证的那个门不在下面的平台实例里，这里没有它的「录入我的凭证」。请找工作区所有者确认这个门是怎么接入的。',
+                  'The gate to enter a credential for is not among the platform instances below, so there is no “Enter my credential” for it here. Ask a workspace owner how that gate is connected.',
+                )
+              : t(
+                  '你的角色不能在这里录入自己的凭证。',
+                  'Your role cannot enter its own credential here.',
+                )}
         </Notice>
       ) : null}
       {available.state.status === 'loading' ? (
@@ -438,7 +447,9 @@ function AvailableGateWorkspaceCell({
           {/* Legacy 388: on a card this cell has no 本工作区 header over it, and 平台状态 also
               reads 已启用 — so the link says whose. */}
           <a href={hrefs.gatekeeper(row.gatekeeperId)}>{t('本工作区已启用', 'Enabled here')}</a>
-          {canEnterCredential ? (
+          {/* Legacy 1025: only an instance that runs on each member's own account takes one; the
+              kernel refuses the token for any other (`credential_mode_mismatch`). */}
+          {canEnterCredential && row.credentialMode === 'connected_account' ? (
             <GateCredentialEntry
               requestToken={() =>
                 http.call<GateHostTokenWire>('issue_gate_credential_token', {

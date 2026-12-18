@@ -994,6 +994,7 @@ function instance(
     trust: 'vetted',
     health: 'ok',
     operationCount: 1,
+    credentialMode: null,
     ...overrides,
   };
 }
