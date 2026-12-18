@@ -1021,6 +1021,24 @@ step3_observe_no_worker() {
   esac
   pass "step3-chat-reply" "entry agent replied with the fixture's real stock payload: $last_reply"
 
+  # Legacy 160: the Turn's tool call is stored, not only streamed — what a reload shows
+  # (`role: 'tool'` records, read by the driver with `get_turn_tool_calls` once the Turn ended),
+  # each with the name it was called by and how it ended live (deploy/accept/driver.mjs
+  # send-and-wait, TOOL_RECORD*). Before this, only a manual check after each release.
+  tool_calls=$(parse_kv "$chat_out" TOOL_CALLS)
+  tool_names=$(parse_kv "$chat_out" TOOL_NAMES)
+  tool_records=$(parse_kv "$chat_out" TOOL_RECORDS)
+  tool_records_error=$(parse_kv "$chat_out" TOOL_RECORDS_ERROR)
+  tool_mismatch=$(parse_kv "$chat_out" TOOL_RECORD_MISMATCH)
+  case ",$tool_names," in
+    *,accept_s2_api_stock_get,*) : ;;
+    *) fail "step3-tool-call-records" "no accept_s2_api_stock_get call among the Turn's live tool events (${tool_calls:-0} call(s): '$tool_names') — nothing to check its records against" ;;
+  esac
+  [ -n "$tool_records" ] || fail "step3-tool-call-records" "the Turn's tool-call records were not read: ${tool_records_error:-the Turn did not end}"
+  [ "$tool_records" -ge 1 ] || fail "step3-tool-call-records" "no tool-call record stored for the Turn, which made ${tool_calls} call(s) live ($tool_names)"
+  [ -z "$tool_mismatch" ] || fail "step3-tool-call-records" "the Turn's stored tool-call records disagree with its live events: $tool_mismatch"
+  pass "step3-tool-call-records" "$tool_records tool-call record(s) stored for the Turn, each matching its live call by name and outcome ($tool_names)"
+
   observe_op_count=$(docker compose exec -T postgres psql -U nexttime -d nexttime -tAc \
     "select count(*) from audit_records where workspace_id='$WORKSPACE_ID' and action='observe_operation'" \
     </dev/null 2>/dev/null)
