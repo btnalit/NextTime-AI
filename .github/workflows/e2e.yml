@@ -920,11 +920,11 @@ jobs:
       # rewrite every one, and no two renders are byte-identical: #517's regeneration rewrote 56
       # PNGs, 30 of them noise inside the tolerance. The cost is that a change under
       # `maxDiffPixelRatio` keeps the old PNG, and the tolerance is a share of the frame, so the
-      # same change can fail at 768 and stay under it at 1280 and 1440 (#1825). screenshot.spec.ts
-      # therefore takes a page's other widths again whenever this run rewrote one of them: a
-      # regeneration rewrites a page's whole family, never one width of it. Per-run values (logins,
-      # ids, times) are masked (`e2e/lib/determinism.ts` `MASK_SELECTORS`, `[data-volatile]`) so
-      # they do not eat the tolerance.
+      # same change can fail at 768 and stay under it at 1280 and 1440 (#1825, legacy 1136).
+      # screenshot.spec.ts therefore takes a page's other widths again whenever this run rewrote
+      # one of them: a regeneration rewrites a page's whole family, never one width of it. Per-run
+      # values (logins, ids, times) are masked (`e2e/lib/determinism.ts` `MASK_SELECTORS`,
+      # `[data-volatile]`) so they do not eat the tolerance.
       - name: Run web e2e (regenerate gate baselines)
         if: ${{ github.event.inputs.update_baselines == 'true' }}
         timeout-minutes: 22

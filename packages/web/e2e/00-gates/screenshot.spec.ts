@@ -252,7 +252,7 @@ async function captureWidths(
     });
   };
   for (const width of WIDTHS) await capture(width);
-  // Screenshot-gate legacy registered on #1825: the 1% tolerance is a share of the whole frame, so
+  // Legacy 1136 (registered on #1825): the 1% tolerance is a share of the whole frame, so
   // the same change can fail at 768 and pass at 1280 and 1440, and `--update-snapshots=changed`
   // then rewrites 768 alone, leaving the wider baselines on a page that no longer exists. When a
   // regeneration rewrote any width of this page, the widths it left alone are removed and taken
