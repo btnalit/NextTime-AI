@@ -174,6 +174,8 @@
 
 已完成，原文在 `archive/e-r-s1-s9/development-tasks.md` 同名一节。
 
+- 实现说明（遗留 1006 与外部评审 X5，#1813，2026-12-17 合入，61c135e，release.md §3.262；gatekeeper-base）：`kinds/ssh.ts` 的 `command_template` 改成逐词渲染（`renderCommandTemplate` / `renderTemplateWord`，与 `cli.ts` 一样，词间空白照模板保留，`{a b}` 不是占位符）。每个值先过 `assertTemplateValue`：`COMMAND_BOUNDARY`（148 切段用的那组字符）、引号或反斜杠、其他控制字符、`/\s/` 空白，任一项就抛 `SshCommandRejectedError`（`OperationRefusedError`，403，释放幂等键），报错只写参数名；之后才 `shellQuote`。不以 `-` 开头的模板词，填完值以 `-` 开头就拒绝（规则同 `cli.ts`，`--count={n}` 不受限）。含占位符的词里自己带引号或反斜杠的，不看值直接拒绝（凭据席位可选意见）。占位符正则改成 `/\{([^{}]+)\}/`（CodeQL `js/polynomial-redos`），`cli.ts` 同改。`simulate` 走同一条路，同样拒绝。`command_pattern` 绑定不变。
+
 ### S2.5 `docker` 预置清单与 `ragflow` 门实例
 
 已完成，原文在 `archive/e-r-s1-s9/development-tasks.md` 同名一节。
