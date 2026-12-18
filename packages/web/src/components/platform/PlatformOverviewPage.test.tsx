@@ -98,9 +98,11 @@ function overview(overrides: Partial<PlatformOverviewWire> = {}): PlatformOvervi
       runningTasks: 0,
     },
     graphFreshness: { staleThresholdMs: 7_200_000, staleSourceCount: 0, affectedWorkspaceCount: 0 },
+    // Legacy 909: `platform_overview` answers for the kernel and its database only; llm-proxy's
+    // row is the probe the page's `platform_status` read returns.
     health: [
       { service: 'kernel', status: 'ok' },
-      { service: 'llm-proxy', status: 'degraded', detail: 'slow' },
+      { service: 'postgres', status: 'ok' },
     ],
     providerHealthFile: 'ok',
     modelsCatalog: 'ok',
@@ -161,6 +163,13 @@ describe('PlatformOverviewPage', () => {
     const http = scriptedHttp({
       platform_overview: () => overview(),
       list_workspaces: () => ({ items: [defaultWorkspaceRow()] }),
+      platform_status: () => ({
+        ...defaultStatus(),
+        health: [
+          { service: 'kernel', status: 'ok' },
+          { service: 'llm-proxy', status: 'degraded', detail: 'HTTP 503' },
+        ],
+      }),
     });
     renderPage(http);
 
@@ -191,7 +200,8 @@ describe('PlatformOverviewPage', () => {
     expect(health.textContent).toContain('kernel');
     // Legacy sweep (console batch, 2026-10-16): the status reads as the serviceHealth label.
     expect(health.textContent).toContain('kernel: 健康');
-    expect(health.textContent).toContain('llm-proxy: 降级');
+    expect(health.textContent).toContain('postgres: 健康');
+    await waitFor(() => expect(health.textContent).toContain('llm-proxy: 降级'));
     expect(health.textContent).not.toContain('degraded');
 
     const audit = screen.getByTestId('platform-overview-audit');
@@ -229,15 +239,15 @@ describe('PlatformOverviewPage', () => {
         ...base,
         modelsCatalog: 'unreadable',
         counts: { ...base.counts, modelsAvailable: 0, modelsConfigured: 0 },
-        health: [
-          { service: 'kernel', status: 'ok' },
-          { service: 'llm-proxy', status: 'degraded', detail: 'models.json unreadable' },
-        ],
         checklist: base.checklist.map((item) =>
           item.key === 'providers' ? { ...item, done: false } : item,
         ),
       }),
       list_workspaces: () => ({ items: [defaultWorkspaceRow()] }),
+      platform_status: () => ({
+        ...defaultStatus(),
+        health: [{ service: 'llm-proxy', status: 'ok', detail: 'HTTP 200' }],
+      }),
     });
     renderPage(http);
     const checklist = await screen.findByTestId('platform-checklist');
@@ -249,6 +259,10 @@ describe('PlatformOverviewPage', () => {
     );
     expect(screen.getByTestId('platform-count-models').textContent).toContain('—');
     expect(document.body.textContent).toContain('模型配置文件读不了，模型都用不了');
+    // Legacy 909: llm-proxy answers its probe; a broken file says nothing about it.
+    await waitFor(() =>
+      expect(screen.getByTestId('platform-health').textContent).toContain('llm-proxy: 健康'),
+    );
     expect(document.body.textContent).not.toContain('llm-proxy 服务异常');
   });
 
@@ -320,10 +334,6 @@ describe('PlatformOverviewPage', () => {
           ...base,
           counts: { ...base.counts, modelsAvailable: 0, modelsConfigured: 14 },
           providerHealthFile: file,
-          health: [
-            { service: 'kernel', status: 'ok' },
-            { service: 'llm-proxy', status: 'degraded', detail: 'provider health unknown' },
-          ],
           modelProviders: [
             { id: 'deepseek', health: null, models: 10 },
             { id: 'anthropic', health: null, models: 4 },
@@ -778,16 +788,18 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
           counts: { ...overview().counts, pendingActivationUsers: 2 },
           health: [
             { service: 'kernel', status: 'ok' },
-            { service: 'llm-proxy', status: 'degraded' },
             { service: 'worker-supervisor', status: 'down' },
           ],
         }),
       list_workspaces: () => ({ items: [] }),
+      platform_status: () => ({
+        ...defaultStatus(),
+        health: [{ service: 'llm-proxy', status: 'degraded' }],
+      }),
     });
     renderPage(http);
     const list = await screen.findByTestId('platform-attention-items');
-    const items = screen.getAllByTestId('platform-attention-item');
-    expect(items).toHaveLength(3);
+    await waitFor(() => expect(screen.getAllByTestId('platform-attention-item')).toHaveLength(3));
     expect(list.textContent).toContain('llm-proxy');
     expect(list.textContent).toContain('worker-supervisor');
     expect(list.textContent).toContain('2 位用户待激活');
@@ -924,6 +936,85 @@ describe('PlatformOverviewPage O1 control tower (S8 W2 U3a)', () => {
     expect(health.textContent?.match(/kernel:/g)?.length).toBe(1);
     const items = screen.getAllByTestId('platform-attention-item').map((item) => item.textContent);
     expect(items.some((text) => text?.includes('attachment-parser 服务离线'))).toBe(true);
+  });
+
+  it('legacy 909: llm-proxy reads as the status probe says — down there is down here, whatever the provider files say', async () => {
+    const http = scriptedHttp({
+      // Every provider tested ok and every model available: the files alone would call it fine.
+      platform_overview: () => overview(),
+      list_workspaces: () => ({ items: [] }),
+      platform_status: () => ({
+        ...defaultStatus(),
+        health: [
+          { service: 'kernel', status: 'ok' },
+          { service: 'postgres', status: 'ok' },
+          { service: 'llm-proxy', status: 'down', detail: 'fetch failed' },
+          { service: 'worker-supervisor', status: 'down', detail: 'fetch failed' },
+          { service: 'egress-proxy', status: 'unknown' },
+        ],
+      }),
+    });
+    renderPage(http);
+
+    const health = await screen.findByTestId('platform-health');
+    await waitFor(() => expect(health.textContent).toContain('llm-proxy: 不可用'));
+    const proxyChips = screen
+      .getAllByTestId('platform-health-chip')
+      .filter((chip) => chip.textContent?.startsWith('llm-proxy:'));
+    expect(proxyChips).toHaveLength(1);
+    expect(proxyChips[0]?.getAttribute('data-status')).toBe('down');
+    // One row per service: the status read adds llm-proxy, never a second kernel or postgres, and
+    // the overview's own set stays what it was (no worker-supervisor or egress-proxy here).
+    expect(health.textContent?.match(/kernel:/g)?.length).toBe(1);
+    expect(health.textContent?.match(/postgres:/g)?.length).toBe(1);
+    expect(health.textContent).not.toContain('worker-supervisor');
+    expect(health.textContent).not.toContain('egress-proxy');
+    const proxyItem = screen
+      .getAllByTestId('platform-attention-item')
+      .find((item) => item.textContent?.includes('llm-proxy 服务离线'));
+    expect(proxyItem).toBeDefined();
+    const href =
+      proxyItem?.getAttribute('href') ?? proxyItem?.querySelector('a')?.getAttribute('href');
+    expect(href).toBe('#/platform/status');
+  });
+
+  it('legacy 909: a degraded llm-proxy is listed even while the provider health file is unreadable', async () => {
+    const base = overview();
+    const http = scriptedHttp({
+      platform_overview: () => ({
+        ...base,
+        counts: { ...base.counts, modelsAvailable: 0, modelsConfigured: 3 },
+        providerHealthFile: 'missing',
+      }),
+      list_workspaces: () => ({ items: [] }),
+      platform_status: () => ({
+        ...defaultStatus(),
+        health: [{ service: 'llm-proxy', status: 'degraded', detail: 'HTTP 503' }],
+      }),
+    });
+    renderPage(http);
+
+    await screen.findByTestId('platform-attention-items');
+    await waitFor(() => {
+      const items = screen
+        .getAllByTestId('platform-attention-item')
+        .map((item) => item.textContent ?? '');
+      expect(items.some((text) => text.includes('llm-proxy 服务异常'))).toBe(true);
+      expect(items.filter((text) => text.includes('读不到模型供应商状态'))).toHaveLength(1);
+    });
+  });
+
+  it('legacy 909: no llm-proxy chip while the status read has failed — never one read from the files', async () => {
+    const http = scriptedHttp({
+      platform_overview: () => overview(),
+      list_workspaces: () => ({ items: [] }),
+      platform_status: () => Promise.reject(new HttpError('network', 'boom')),
+    });
+    renderPage(http);
+    await screen.findByTestId('platform-cost-error');
+    const health = screen.getByTestId('platform-health');
+    expect(health.textContent).toContain('kernel: 健康');
+    expect(health.textContent).not.toContain('llm-proxy');
   });
 
   it('C-005 AT4d: with no parser configured and nothing looked at yet, the overview adds neither', async () => {

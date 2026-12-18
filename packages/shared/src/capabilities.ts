@@ -3838,7 +3838,7 @@ const platformCapabilities = [
     paramsSchema: noParams,
     resultSchema: wire.PlatformOverviewWireSchema,
     description:
-      'The administrator landing page in one read: kernel version and applied migrations, user / workspace / gatekeeper counts (plus cross-workspace pending-approval and running-Task counts, and graph freshness — S8 W4-C), a service-health summary, the first-run checklist (live state of each page, never a wizard), and the most recent platform audit rows.',
+      'The administrator landing page in one read: kernel version and applied migrations, user / workspace / gatekeeper counts (plus cross-workspace pending-approval and running-Task counts, and graph freshness — S8 W4-C), the health of the kernel and its database (the probed services, llm-proxy among them, are `platform_status`’s), the first-run checklist (live state of each page, never a wizard), and the most recent platform audit rows.',
   },
   {
     name: 'list_users',

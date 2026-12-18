@@ -519,16 +519,15 @@ describe.runIf(DATABASE_URL !== undefined)(
         const healthFile = path.join(modelsJsonDir as string, 'provider-health.json');
         const before = await callAsAdmin<PlatformOverviewWire>('platform_overview');
         // Review M1: no health file means unknown, and unknown is never available — only an
-        // explicit successful test counts. The llm-proxy row and the checklist say why.
+        // explicit successful test counts. The checklist says why.
         expect(before.providerHealthFile).toBe('missing');
         expect(before.modelsCatalog).toBe('ok');
         expect(before.counts.modelsAvailable).toBe(0);
         expect(before.counts.modelsConfigured).toBe(2);
         expect(before.modelProviders).toEqual([{ id: 'anthropic', health: null, models: 2 }]);
-        const proxyRow = before.health.find((row) => row.service === 'llm-proxy');
-        expect(proxyRow?.status).toBe('degraded');
-        expect(proxyRow?.detail).toContain('2 model(s) in models.json');
-        expect(proxyRow?.detail).toContain('provider-health.json not written');
+        // Legacy 909: the files say nothing about whether llm-proxy runs — no llm-proxy row is
+        // read from them; its health is `platform_status`'s probe.
+        expect(before.health.map((row) => row.service)).toEqual(['kernel', 'postgres']);
         const unknownStep = before.checklist.find((item) => item.key === 'providers');
         expect(unknownStep?.done).toBe(false);
         expect(unknownStep?.detail).toContain('provider health unknown');
@@ -538,9 +537,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           const corrupt = await callAsAdmin<PlatformOverviewWire>('platform_overview');
           expect(corrupt.providerHealthFile).toBe('invalid');
           expect(corrupt.counts.modelsAvailable).toBe(0);
-          expect(corrupt.health.find((row) => row.service === 'llm-proxy')?.status).toBe(
-            'degraded',
-          );
+          expect(corrupt.health.map((row) => row.service)).toEqual(['kernel', 'postgres']);
         } finally {
           await rm(healthFile, { force: true });
         }
@@ -577,7 +574,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           expect(providers?.done).toBe(false);
           expect(providers?.detail).toContain('2 model(s) configured, none whose provider passed');
           expect(overview.providerHealthFile).toBe('ok');
-          expect(overview.health.find((row) => row.service === 'llm-proxy')?.status).toBe('ok');
+          expect(overview.health.map((row) => row.service)).toEqual(['kernel', 'postgres']);
 
           await writeFile(
             healthFile,
@@ -608,6 +605,8 @@ describe.runIf(DATABASE_URL !== undefined)(
           expect(broken.checklist.find((item) => item.key === 'providers')?.detail).toContain(
             'models.json unreadable',
           );
+          // Legacy 909: a broken file is not a broken llm-proxy — no row says so.
+          expect(broken.health.map((row) => row.service)).toEqual(['kernel', 'postgres']);
 
           await writeFile(modelsFile, '{}');
           const empty = await callAsAdmin<PlatformOverviewWire>('platform_overview');

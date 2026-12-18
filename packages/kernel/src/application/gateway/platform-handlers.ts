@@ -2265,19 +2265,14 @@ export const platformOverviewHandler: CapabilityHandler = async (client) => {
       staleSourceCount,
       affectedWorkspaceCount,
     },
+    // Legacy 909: only what this call answers for itself. llm-proxy's health is the healthz probe
+    // `platform_status` makes (`probePlatformServiceHealth`), never derived from the two files
+    // here — a stopped llm-proxy leaves both files in place, so a row read from them called it
+    // healthy while the status page called it down. The files' own state is `modelsCatalog`,
+    // `providerHealthFile`, `modelProviders` and the `providers` step below.
     health: [
       { service: 'kernel', status: 'ok' },
       { service: 'postgres', status: 'ok' },
-      {
-        service: 'llm-proxy',
-        status: modelsStatus === 'ok' && !healthUnknown ? 'ok' : 'degraded',
-        detail:
-          modelsStatus !== 'ok'
-            ? 'models.json unreadable — provider configuration missing?'
-            : healthUnknown
-              ? `${modelsConfigured} model(s) in models.json; provider health unknown — provider-health.json ${providerHealthFile === 'missing' ? 'not written' : 'unreadable or malformed'} (check the llm-proxy log)`
-              : `${modelsConfigured} model(s) in models.json`,
-      },
     ],
     providerHealthFile,
     modelsCatalog: modelsStatus === 'ok' ? 'ok' : 'unreadable',

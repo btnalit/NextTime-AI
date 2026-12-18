@@ -295,6 +295,9 @@ export const PlatformOverviewWireSchema = z
         affectedWorkspaceCount: z.number().int().nonnegative(),
       })
       .strict(),
+    /** The services this read answers for itself: `kernel` and `postgres`. The ones a probe
+     *  reaches (llm-proxy, worker-supervisor, egress-proxy, the attachment parser) are
+     *  `platform_status`'s alone, so two pages never disagree about one service (legacy 909). */
     health: z.array(ServiceHealthWireSchema),
     /** Whether the kernel could read llm-proxy's `provider-health.json`: `missing` (never
      *  written — an older llm-proxy or an unwritable models directory) and `invalid` (a symlink,
