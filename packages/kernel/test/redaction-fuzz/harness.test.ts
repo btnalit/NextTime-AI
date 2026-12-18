@@ -660,12 +660,16 @@ describe("the release, read without the floor's exceptions (legacy 906 step 2)",
   // The release's sources are there under `run.mjs` (CI's `redaction`), not in a Vitest run by
   // hand without them.
   const { tag } = settings();
+  // v0.70.1 still held the bare shape in its own list; v0.71.0 dropped it there (release.md §3.230)
+  // and keeps it only in its floor, the frozen v0.70.0 rules.
+  const ownList: Record<string, number> =
+    tag === 'v0.70.1' ? { [`${tag} secret-values.ts SECRET_VALUE_PATTERNS`]: 1 } : {};
   it.skipIf(!baselineAt(tag).present)(
-    `${tag} is read without the bare key shape, in its own list and its floor's, and nothing else`,
+    `${tag} is read without the bare key shape, wherever it still holds it, and nothing else`,
     async () => {
       const reader = await released(tag);
       expect(Object.fromEntries(releaseLessExceptions)).toEqual({
-        [`${tag} secret-values.ts SECRET_VALUE_PATTERNS`]: 1,
+        ...ownList,
         [`${tag} secret-values-v0.70.0.ts SECRET_VALUE_PATTERNS`]: 1,
       });
       // What only that rule hid, the release now shows in every reading; what another rule hides,
