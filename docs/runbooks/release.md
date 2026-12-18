@@ -694,7 +694,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **多拦**：
   - 拒绝型规则以前拦下的行照旧拦下，因为整行的分类也在取最严的范围里。现在它还能在分隔符后面找到自己的命令：`^rm -rf\b` 把 `cd /; rm -rf x` 归为 high，声明 medium 的 Operation 拒绝执行。
   - 分隔符在引号里、反斜杠后面也切，模板渲染进去的参数值也切。门不知道远端怎么读引号：单引号对 POSIX shell 是一个词，对 RouterOS 这类设备 CLI 不是。
-  - 代价是无害的值也会被切：`show interface {name}` 收到 `uplink (wan)` 时，observe 的 Operation 要策略表放行每一段才跑。要挡这种值，在 `params_schema` 里收窄参数，不要往表里加 `.*` 这类放行规则。
+  - 代价是无害的值也会被切：`show interface {name}` 收到 `uplink (wan)` 时，observe 的 Operation 要策略表放行每一段才跑。要挡这种值，在 `params_schema` 里收窄参数，不要往表里加 `.*` 这类放行规则。§3.262 起，模板参数值里带分隔符的在门上直接拒绝，不再走到切段。
 - **照旧**：没有分隔符、规则又从命令第一个词起写的，分类和以前一样。accept-s2 的 ssh 门策略表是空的（每条命令都未分类），它的 Operation 声明 execute、high，行为不变。
 - **核对**：
   - `ssh.test.ts` 新增 9 条。
@@ -951,10 +951,83 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **升级影响**：
   - 已确认、还在跑的目标，预算是按旧计法确认的，升级后同样的数大约能花到原来的三倍；墙钟与日成本上限照旧管着。工作区每日 token 预算同样按计入量判，同样的配额能跑的调用更多。
   - 目标外 Worker 起的子 Task 不再各拿一份默认预算：调用方没用完的不到 2 个 token 时，`invoke_worker` 返回 429 `task_budget_exhausted`。依赖「每个子 Task 都有满额默认预算」的 Worker 定义，升级后子 Task 会更早停下。
-  - 内核与运行时镜像同版本升级（结果契约的 `unfinished`、`get_task` 的 `continuationOf`）。不想要续作的工作区把 `task.max_continuations` 设为 0；已经开始的段照常跑完。链结束的说明与通知、执行类请求去重（W3-3c、W3-3d）和修遗留 1118（被收回的授权不再被续作与崩溃重试带下去）都和这一版一起发（`loop.json` 的 `release.freeze`）。只在容器的 shell 里干活、不经过门的 Worker 永远看不出进展：它的链第一次续作照常，第二次就停（偏严，设计 §4.6）。
+  - 内核与运行时镜像同版本升级（结果契约的 `unfinished`、`get_task` 的 `continuationOf`）。不想要续作的工作区把 `task.max_continuations` 设为 0；已经开始的段照常跑完。链结束的说明与通知、执行类请求去重（W3-3c、W3-3d）和修遗留 1118（被收回的授权不再被续作与崩溃重试带下去）都和这一版一起发（`loop.json` 的 `release.freeze`，§3.259）。只在容器的 shell 里干活、不经过门的 Worker 永远看不出进展：它的链第一次续作照常，第二次就停（偏严，设计 §4.6）。
   - 应用 llm-usage 0005 期间 `llm_usage` 表被锁，旧栈对它的写入排队，迁移提交后才继续；回填把每一行改写一遍，表在迁移期间暂时接近翻倍，之后由 autovacuum 回收。
 - **窗口前**（只读，不阻断升级）：记下 `llm_usage` 的行数和表大小，估迁移时长与磁盘余量：`docker compose exec -T postgres psql -U nexttime -d nexttime -c "select count(*), pg_size_pretty(pg_total_relation_size('llm_usage')) from llm_usage;"`。表很大时把窗口留长一些，并确认数据盘的余量放得下翻倍。
 - **回滚**：六个迁移都可逆（§6）。goal 0025 要先停内核、清掉等续作的步骤记的 `continues_task_id`，再切回上一版；只回退代码时上一版按全额判预算，见 §6 task 0018 那一行。
+
+### 3.259 授权被收回链就停；没有进展的链通知人；续作复用链上的执行类请求；控制台把续作链显示成一份工作（遗留 1118，遗留 967 阶段 3 的 W3-3c–W3-4；core 0070，task 0022，linkage 0007，0.70.1 之后的下一版）
+
+> 主机步骤：无；维护者本人：否
+
+- **以前**：续作与崩溃重试按请求人的角色重新签 Handle，起作的客户端会话被撤销、或起作用的 API key 被清掉或换掉之后，链照样续、Worker 照样重试。续作链因为没有进展停下时只在审计里记一条，请求人看到的是这一段「已完成」，所有者什么都看不到。目标外续作的下一段看不到链上发过哪些执行类请求，换个幂等键再发就是一条新请求：已经执行的要人再批一次，结果未知的同一个 Operation 可能再做一次。
+- **现在**：
+  - Task 记下起作时凭的授权：MCP 客户端或服务的会话，或人工通道那把 API key 的 id（core 0070 给 API key 一个随 key 变的 id，task 0022 记来源）。会话被撤销、或此人当前的 key 已不是那一把（被清掉或被 `rotate_api_key` 换掉），续作不再起（`task.not_continued` 的 `authority`：`caller_revoked` / `api_key_revoked`），崩溃重试不再做，Task 按 `worker_failed` 失败（`task.fail` 带 `retryWithheld`）。Worker 起的子 Task 和续作的后继沿用链头的来源（#1801）。
+  - 续作链因为交回的清单和上一段一样、或没有进展停下时，请求人和工作区每个在用的所有者各收到一条通知（`task_no_progress`，点开是那个 Task）；段数到上限、准入不过结束的照常交付，不通知（#1804）。
+  - 续作的一段在 `get_task` 和 Worker 的上下文里看得到上一段的 `output` 和这条链发过的执行类请求（最新 50 条，带状态，不带参数）。目标外的续作再发上一段发过的同一个执行类请求时，拿回原来那条，不再要人重批；同一个 Operation 有结果未知、还没核对的请求时，新的请求被拒（409 `action_in_doubt`），等人核对（#1805）。
+  - 控制台把一条续作链显示成一份工作：任务列表只列最后一段（「分段做 · 第 N 段」，计数算一份），详情有「分段（共 N 段）」表，每段写用量、计入量、交接判定和为什么续或为什么停，被续了的那一段写明结果看最后一段。`get_task` 多 `chain`，`get_task` 与 `list_tasks` 多 `continuedFrom`、`continuedBy`。审计页「任务未续作」按原因写一行，也说得出 `api_key_revoked` 与 `retryWithheld`（#1807）。
+- **升级影响**：
+  - 改密码会让用 API key 和客户端会话起的链停下，控制台和入口智能体起的链不停（要停用 `cancel_task`）；`rotate_api_key` 不撤销用旧 key 签出的客户端会话，从那种会话起的链换 key 不停，撤销会话才停。收回时正在跑的那一段照常跑完，靠它自己 Handle 的期限与预算兜底（遗留 1119）。
+  - 升级前已经在跑、用 API key 起的 Task 记不出来源（key 从来没记过），跨过升级之后重试和续作不做这项检查；客户端会话的来源由 task 0022 补上。
+  - core 0070 应用期间 `principals` 整表被锁（每把已签的 key 写一次），旧栈在这期间的认证排队，迁移提交后继续。
+  - 对话里一条链仍然每段各发一行进度，没有合成一条（遗留 1121）；列表里一条链的「计入 / 预算」是最后一段的数，全链合计在详情里。没有手工步骤。
+- **回滚**（§6 三行）：可以只回退代码。本版起的带来源的 Task，在上一版下它的 Worker 不能再起子 Worker（task 0022 的触发器拒绝，按失败处理）；`task_no_progress` 通知在上一版不显示，下次升级又出现。要连 schema 一起撤，语句在三个迁移的头注释里；linkage 0007 要先删这种通知的行，并删 `schema_migrations` 里 linkage 7 那一行。
+
+### 3.260 Worker 定义可以声明 Token 预算（遗留 967 阶段 4，无迁移，0.70.1 之后的下一版）
+
+> 主机步骤：应用后；维护者本人：是
+
+- **以前**：一个 Worker 的 Task 只能用工作区的 `task.default_token_budget`（默认 200,000）；长一点的活要么调高整个工作区的默认，要么在目标步骤里写 `tokenBudget`，而步骤上的数只能往下压。
+- **现在**：`worker` 类定义可以声明 `tokenBudget`（最多 10,000,000），它的 Task 按声明开跑；新配额 `task.max_token_budget`（默认 2,000,000，可设成不限）卡住声明，不卡工作区默认。委派、子 Task、目标步骤、续作的下一段和评估试跑都按这个规则定起步预算，规划器、评审照旧用工作区默认。目标步骤上的 `tokenBudget` 现在取代定义的声明和工作区默认（以前只能往下压），同样不超过上限，再不超过目标剩下的。新版本调高声明算放宽，要确认。控制台：定义编辑器的「Token 预算」（不声明 / 200,000 / 600,000 / 2,000,000 / 自定义），Worker 详情与装包审阅各一行，配额页「声明预算上限」（#1809）。
+- **升级影响**：
+  - 不声明就没有变化：已有的定义和内置包都没有这个字段（内置包的声明等真实模型数据，遗留 1124）。
+  - 以前把每 Task 默认预算压低过的工作区，要同时设一下 `task.max_token_budget`，否则 builder 发布一个带声明的定义，就能让 Task 起步预算到 2,000,000（见下面「应用后」）。
+  - 上限设得比每 Task 默认值低时，声明了预算的定义反而拿得少（被压到上限），没声明的仍拿默认值。
+  - 定义声明超过上限时，控制台显示声明值，内核按上限给（遗留 1123）。
+- **应用后**（只读查看，设不设由维护者定）：在控制台「模型与配额」逐个工作区看「每 Task token 预算」（`task.default_token_budget`）。低于 200,000 的工作区，请维护者决定「声明预算上限」（`task.max_token_budget`）设多少（不设就是默认 2,000,000），由所有者在同一页设；没压低过的跳过。查看与设定都写进升级报告。
+- **回滚**：只需回退代码，没有迁移。已发布、带 `tokenBudget` 的定义版本在上一版下按工作区默认开跑，变更分类把它报成认不出的字段，组合候选读不到它；还没发布的这类草稿在上一版发布不了（发布时按严格模式再校验），要去掉这个字段另提一版。内置包不受影响。
+
+### 3.261 内置包 ops-base 第 4 版、knowledge 第 2 版：Fact 只用工作区本体的 LinkType，按嵌入模型分组检索（遗留 968 的内置包一半、遗留 969，无迁移，0.70.1 之后的下一版）
+
+> 主机步骤：应用后；维护者本人：是
+
+- **以前**：两个内置 Worker 的提示词与 Skill 不提工作区本体的词汇，`reject` 模式的工作区里它们自造的 LinkType 全部被拒（词汇段由 #1633 放进 Worker 上下文，§3.227）；ops-base 的说明写「由调用它的助手发起审批」，可入口智能体从不持有执行类能力；knowledge 的 Skill 让 Worker 拿不准就搜全部知识库，嵌入模型不同的知识库放进同一次 `retrieve` 会被 RAGFlow 整个拒绝；两个 Skill 都点名了 worker 模式没有的工具。
+- **现在**：
+  - 出 ops-base 第 4 版、knowledge 第 2 版。组件、`systems`、`requires` 都和上一版相同，升级时工作区为 Worker 选的门和模型照旧保留，`breaking: false`。
+  - Worker 写 `factsToAssert` 只用上下文「Ontology vocabulary」列出的 LinkType，表达不了的写进 `findings`；对要改的系统没有执行类工具时，只在结果里写建议和依据，不写「已经做了」或「已经申请了」。Skill 从上下文的「Relevant facts」开始，再用 Worker 自己持有的观察类门工具核实。kb-retrieval 先调 `kb.list`，按嵌入模型分组，每组单独 `retrieve`，不同组的相似度不比较。
+  - ops-base 第 4 版的说明写明：要让平台真的去做，所有者另外发布一个能发起审批请求的 Worker（控制台「从模板创建（ops-runner）」，先改一个不同的名字）。这个模板预填的提示词和 ops-base 第 4 版逐字相同。
+  - RAGFlow 预设与打包门的 `retrieve` 描述加一句：一次调用的知识库要用同一个嵌入模型。守卫 `prompt-contract` 也查每个包最新版本的 Worker 提示词与 Skill（#1810）。
+- **升级影响**：
+  - 新包版本要所有者在控制台升级才生效，不升级就照旧用 ops-base 第 3 版、knowledge 第 1 版。升级后 Worker 定义和 Skill 各出一个新版本。
+  - 已经启用的 RAGFlow 门（预设实例和打包门都一样），`retrieve` 的描述不自动更新；新启用的门用新描述。描述不在清单审阅的字段里，门重新宣布清单时不会挂起等确认。不改也行，Skill 里写了同样的内容。
+- **应用后**（所有者在控制台做，做不做由维护者定）：在包页把 ops-base 升到第 4 版、knowledge 升到第 2 版，走装包审阅。要验证时：在 `reject` 模式的试验工作区委派一次容器排查，看 Task 结果里有没有被拒的 `factsToAssert` 条目；对嵌入模型不同的两个知识库提一个问题，看 Worker 是否分组检索、没被 RAGFlow 整个拒绝。两项都会调用主机的模型。I-S5-1 在增长的那个工作区（遗留 530），升包之后可以按原计划决定清理、切到 `reject`。结果写进升级报告。
+- **回滚**：只需回退代码，没有迁移。旧内核读不到 ops-base 4 和 knowledge 2 的包文件，目录里最新的版本退回 3 和 1；已经升到新版本的工作区，定义和 Skill 已发布在工作区里，照样能用，控制台把这两个包显示成内容已自定义（`customized`）。
+
+### 3.262 ssh 门模板的参数值能截断命令行或被读成选项时，门拒绝（遗留 1006，外部评审 X5，无迁移，0.70.1 之后的下一版）
+
+> 主机步骤：窗口前；维护者本人：否；主机配置依赖：GATE_MANIFEST_FILE
+
+- **以前**：ssh 门把 `command_template` 的参数值用 POSIX 单引号包成一个词。RouterOS 这类设备 CLI 不认单引号，在那里 `'a; reboot'` 是两条命令，`'x disabled=yes'` 是同一条命令的两个参数。§3.240 之后，声明 medium 的 execute 在有人点过一次「总是允许」后，注入的第二条命令不经人就跑；声明 high 的要人批，但审批卡片按 POSIX 的读法看不出第二条命令。模板里单独成词的占位符，值以 `-` 开头会被远端读成选项，`cli` 门拒、`ssh` 门不拒。
+- **现在**（#1813）：
+  - 门在拼命令之前逐个检查参数值，值里有命令分隔符（§3.240 切段用的那组字符和各种换行）、引号、反斜杠、其他控制字符或空白（含 U+00A0、全角空格），在任何 mode 下都拒绝，走 `operation_refused`（403，释放幂等键），在碰到目标之前。报错只写参数名，不写值。预览也同样拒绝。
+  - 模板里不以 `-` 开头的词，填完值以后以 `-` 开头就拒绝；`--count={n}` 这种运维者自己写了选项名的词不受限。
+  - 模板里含占位符的词自己加了引号或反斜杠（`"{a}"`、`'{a}'`、`\{a}`），不管值是什么都拒绝。
+  - 空白也拒是协调线程 12-18 定的（可撤回），不加按远端配置引用方式的选项。`command_pattern` 绑定不变。
+- **窗口前只读核对**（没有 ssh 门的主机跳过）：对每个 ssh 门，在它的 `GATE_MANIFEST_FILE` 指向的清单上跑 `grep -n command_template <清单文件>`。
+  1. 占位符所在的词里有引号或反斜杠的，升级后这个 Operation 每次都被拒，窗口前就要把引号去掉。
+  2. 对照同一个 Operation 的 `params_schema`，看平时传的值会不会带空格、分隔符、引号、反斜杠、控制字符，或者以 `-` 开头。会的话，所有者改用 `command_pattern` 或收窄 `params_schema`。
+  有要改的，把门、Operation 和例子报给维护者决定，改好再升级。
+- **升级影响**：以前能跑的一些值现在被拒，例如 `uplink (wan)`、带空格或引号的注释、以 `-` 开头的位置参数。仓库里的打包门、内置包和连接器预设都没有 ssh 绑定，受影响的只有运维者自己写的 ssh 门，随升级重建后生效。升级后在门和内核日志里按前缀 `ssh transport: command rejected` 找这次收紧导致的拒绝。一个词仍能改变命令的意思（RouterOS 上位置参数填 `count=100000` 成了命名参数，`a,b,c` 成了列表），位置参数在 `params_schema` 里用 `pattern` 或 `enum` 收窄；跨词的引号区间还查不到（遗留 1125）。
+- **回滚**：只回退代码，回到原来的行为。
+
+### 3.263 以密钥命名的三个治理设置在审计与控制台显示原值（遗留 194，无迁移，0.70.1 之后的下一版）
+
+> 主机步骤：无；维护者本人：否
+
+- **以前**：字段名规则把名字里带 credential、password 的字段整体当成密钥。`create_connection` 的 `credentialKind`、`create_gate_instance`（和管理员提议的条目）的 `credentialMode`、`update_platform_settings` 的 `passwordMinLength` 在审计的参数副本里换成 `[redacted]`，控制台审计页也遮掉，审批时算作疑似凭据、要多勾一次。审计看不出连接用的哪种凭据方式，也看不出口令最短长度改成了多少。
+- **现在**：这三个字段取该设置能取的值时照常显示：`credentialKind`、`credentialMode` 是两种凭据方式之一，`passwordMinLength` 是非负整数。审计副本、控制台审计页、审批卡片都显示原值，审批计数不再算它们。取别的值（`credentialMode: "hunter2"`、字符串的 `"12"`）或在密钥字段里面的照旧遮蔽，文本里写出来的这种名值对也照旧按名字遮（#1814）。
+- **升级影响**：只影响升级后新写的审计行，`redactedValues` 相应变少；已有的审计行保留 `[redacted]`，不改写。没有手工步骤。升级后想核对的话，新建一个连接或改一次口令最短长度，看审计页那一行显示原值。
+- **回滚**：只回退代码，回到原来的遮蔽；新版写下的原值留在那些审计行里。
 
 ## 4. Hotfix 流程
 
@@ -1054,6 +1127,9 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | task `0020_task_handoff_judgments`（遗留 967 阶段 3 W3-1）：新表 `task_handoff_judgments` 与守卫函数 `task_handoff_judgments_guard` | 可逆 | 纯新增，上一版不认这张表；出站队列里的 `TaskHandoffReported` 在上一版没有消费者，被直接标为已派发。上一版的结果契约不认 `unfinished`，带这个字段的上报被拒并写明字段名；只有回退前启动的 Worker 会给模型这个字段，去掉它再报一次即可 | 只需回退代码，表留着。要撤 schema：内核停着时 `drop table task_handoff_judgments; drop function task_handoff_judgments_guard();`，再删 `schema_migrations` 里 task 20 那一行 |
 | 0.70.1 之后的下一版 | task `0021_task_continued_from`（遗留 967 阶段 3 W3-2）：`tasks` 加列 `continued_from`（外键 `tasks_continued_from_fkey`），唯一索引 `tasks_continued_from_uidx`（一个 Task 最多被续一次），触发器 `tasks_continued_from_guard` | 可逆 | 上一版的内核不认这一列，也不续作 | 只需回退代码，列留着。要撤 schema：内核停着时 `drop trigger tasks_continued_from_guard on tasks; drop function tasks_continued_from_guard(); drop index tasks_continued_from_uidx; alter table tasks drop constraint tasks_continued_from_fkey, drop column continued_from;`，再删 `schema_migrations` 里 task 21 那一行 |
 | 0.70.1 之后的下一版 | goal `0025_step_continuation`（遗留 967 阶段 3 W3-2）：`step_runs` 加列 `continues_task_id`，约束 `step_runs_continues_task`，触发器 `step_runs_continuation_guard`；`step_run_transition_allowed` 多两条边 running → ready、waiting → ready，重述 goal 0003 的 `step_runs_status_guard` | 可逆 | 上一版的推进器不续作，它的步骤转移不写这一列。本版留在 ready 等续作的步骤，上一版会当普通尝试启动、拿不到交接；这一列还记着 Task 时那次启动会被约束拒绝（上一版的 UPDATE 不动这一列），所以回滚前要清掉。上一版的测试断言转移表等于它自己的边集，`reversibility-deltas.json` 记了这一处 | 回滚前先 `docker compose stop kernel`，再执行迁移头部那条 `update step_runs set continues_task_id = null where continues_task_id is not null`（步骤仍是 ready），再按 §5 切回上一版；新内核还在跑时清，推进器可能马上又写进一条续作。要撤 schema：内核停着时按迁移头恢复 goal 0001 的 `step_run_transition_allowed` 与 goal 0003 的 `step_runs_status_guard`，删触发器 `step_runs_continuation_guard` 及其函数、约束 `step_runs_continues_task` 与列，再删 `schema_migrations` 里 goal 25 那一行 |
+| 0.70.1 之后的下一版 | core `0070_principal_api_key_id`（遗留 1118）：`principals` 加列 `api_key_id`（给每把已签的 key 回填一个），约束 `principals_api_key_id_with_hash`，触发器 `principals_rekey_api_key_id` | 可逆 | 上一版的代码不提这一列；触发器让 id 跟着它写的 key 走（签、换、清都一样），约束不会拒绝它的写入 | 只需回退代码。要撤 schema：内核停着时执行迁移头注释那条语句（删触发器与函数，删列连带约束），再删 `schema_migrations` 里 core 70 那一行 |
+| 0.70.1 之后的下一版 | task `0022_task_delegation_origin`（遗留 1118）：`tasks` 加列 `origin_session_id`（外键 `tasks_origin_session_fk`）、`origin_api_key_id`，约束 `tasks_delegation_origin_one_kind`，触发器 `tasks_delegation_origin_guard`、`worker_runs_delegation_origin_inherited`；回填客户端会话来源 | 可逆 | 上一版写和读 `tasks` 都点名列，从不写这两列，它起的 Task 没有来源，不会因此被拒。一个条件：本版起的带来源的 Task，在上一版下它的 Worker 不能再起子 Worker（`worker_runs_delegation_origin_inherited` 拒绝，按失败处理） | 只需回退代码；回退后那些带来源的 Task 再委派会失败，要继续就重新起。要撤 schema：内核停着时执行迁移头注释那条语句（两个触发器及函数，两列连带约束），再删 `schema_migrations` 里 task 22 那一行 |
+| 0.70.1 之后的下一版 | linkage `0007_task_no_progress_notifications`（遗留 967 阶段 3 W3-3c）：约束 `notifications_kind_subject` 多一种 kind `task_no_progress`（对象类型 `task`） | 可逆 | 上一版（0.70.1）没有这张表，linkage 0004–0007 同在这一版；带 0004 的版本只列、只数它 `KNOWN_KINDS` 里的种类，这种行不进它的任何读，下次升级又出现；它没有 `TaskNotContinued` 的消费者，出站行直接标为已派发 | 只需回退代码。要撤 schema（内核停着）：先删这种 kind 的行，再按 linkage 0006 重建约束，再删 `schema_migrations` 里 linkage 7 那一行（不删的话下次升级跳过 0007，旧约束拒绝这种 kind，出站行进死信） |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：
