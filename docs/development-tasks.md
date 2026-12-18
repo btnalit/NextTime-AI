@@ -318,6 +318,7 @@
 
 - 实现说明（遗留 965，#1627，2026-11-27 合入，c4e3299，release.md §3.224）：`changeOwnPassword`（`application/identity/credentials.ts`）在吊销 API key、其他登录会话与已签凭证的同一事务里写平台审计 `user.password_changed`，记在本人名下；载荷是登录名、是否被要求改、吊销的控制台会话个数、吊销了访问的成员身份个数（`membershipAccessRevoked`），不记密码，被拒的修改不写。字段名不能带 `Credentials` 一类词，否则 `maskSecretFields` 会把值遮成 `[redacted]`，`auth-routes.integration.test.ts` 断言载荷经 `maskSecretFields` 不变。控制台平台审计页的动作筛选（`audit-pickers.ts`）加上它，说明在 `capability-labels.ts`。身份路由的审计行「经由」为空见遗留 977。
 - 实现说明（遗留 977，#1645，2026-11-28 合入，ba6878a，release.md §3.232）：内核 `substrate/audit` 的 acting context 设置在四处，第四处是 `personRoutes`，登录和身份路由在它里面跑，审计行「经由」记成「本人」；`auth-routes.ts` 只经 `personRoutes` 注册路由，由 `acting-context.test.ts` 守住。
+- 实现说明（遗留 194，#1814，2026-12-17 合入，dbe9614，release.md §3.263；shared、内核 redaction、控制台）：`@nexttime/shared` 的 `isGovernanceSettingValue(name, value)` 只认三个精确名字：`credentialKind`、`credentialMode` 的值要过 `isGateCredentialMode`，`passwordMinLength` 要是非负的安全整数。`maskSecretFields`、`secretFieldLiterals` 的遍历和内核 `secret-values.ts` 的 `redactInto` 在字段名命中密钥规则时，先看它是不是治理设置的合法值，是就不进入「密钥字段」；已经在密钥字段里面的不看（`credentials.credentialMode` 照旧遮）。`namesASecretField` 不动，文本里写出来的 `"credentialMode": "shared"` 仍按名字遮。控制台 `auditPayloadShown` 删掉遗留 606 的顶层特判。309 个能力的 params schema 里名字命中密钥规则的字段，除这三个外都是真密钥或布尔值。
 
 ### P-A2 使用面收口
 
