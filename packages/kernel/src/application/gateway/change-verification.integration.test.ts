@@ -513,6 +513,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         [1, []],
         [2, ['docker']],
         [3, ['docker']],
+        [4, ['docker']],
       ]);
 
       const preview = await call<PackInstallPreviewWire>(owner, 'preview_pack_install', {
@@ -527,7 +528,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           .filter((item) => item.classification === 'authority_widening')
           .map((item) => item.ordinal),
       });
-      expect(installed.pack).toMatchObject({ status: 'up_to_date', installedVersion: 3 });
+      expect(installed.pack).toMatchObject({ status: 'up_to_date', installedVersion: 4 });
       expect(installed.verification).toMatchObject({
         trigger: 'system',
         verifiedBy: { id: ws.ownerId, kind: 'human' },

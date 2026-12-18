@@ -91,7 +91,7 @@
   },
   {
     "name": "retrieve",
-    "description": "Run a semantic-search question against one or more knowledge bases (or specific documents) and return the matching chunks.",
+    "description": "Run a semantic-search question against one or more knowledge bases (or specific documents) and return the matching chunks. The knowledge bases of one call must share one embedding model (kb.list shows each one's): RAGFlow refuses the whole search when they differ, so search each embedding model's knowledge bases in a call of its own, and do not compare similarity across those calls.",
     "binding": {
       "kind": "http",
       "method": "POST",

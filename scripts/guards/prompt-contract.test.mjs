@@ -33,11 +33,14 @@ import {
   checkProposeGoalWords,
   checkProposeTriggerWords,
   checkReplyLanguageDirective,
+  connectorPresetWords,
   extractBacktickSpans,
   extractCandidateIdentifiers,
   extractStringArrayLiteral,
   goalChangeWordsInContext,
   jsonSchemaWords,
+  latestPackVersionDirs,
+  packFileFix,
 } from './prompt-contract.mjs';
 
 test('candidateIdentifier', async (t) => {
@@ -509,6 +512,84 @@ test('checkProposeTriggerWords', async (t) => {
     assert.match(violations[1], /"trigger_proposal_pending".*PROPOSE_TRIGGER_REFUSAL_CODES/);
     assert.ok(PROPOSE_TRIGGER_REFUSAL_CODES.has('trigger_proposal_pending'));
   });
+});
+
+// Legacy 969: the newest version of each pack, checked in worker mode.
+test('latestPackVersionDirs', async (t) => {
+  await t.test("takes each pack's highest version directory, in name order", () => {
+    const latest = latestPackVersionDirs();
+    assert.ok(latest.length > 0);
+    const names = latest.map((entry) => entry.name);
+    assert.deepEqual(names, [...names].sort());
+    for (const entry of latest) {
+      assert.equal(entry.dir, `packs/${entry.name}/${entry.version}`);
+      assert.ok(Number.isInteger(entry.version) && entry.version > 0);
+    }
+    const opsBase = latest.find((entry) => entry.name === 'ops-base');
+    assert.ok(opsBase && opsBase.version >= 4, 'ops-base v4 corrected the Skill (legacy 969)');
+  });
+  await t.test('a missing packs directory is no packs', () => {
+    assert.deepEqual(latestPackVersionDirs('no-such-directory'), []);
+  });
+});
+
+test('connectorPresetWords', async (t) => {
+  await t.test('names every Operation and each of its parameters', () => {
+    const words = connectorPresetWords([
+      {
+        name: 'retrieve',
+        params_schema: { type: 'object', properties: { question: {}, dataset_ids: {} } },
+      },
+      { name: 'kb.list', params_schema: { type: 'object', properties: { page: {} } } },
+      { name: 'document.parse' },
+    ]);
+    assert.deepEqual([...words].sort(), [
+      'dataset_ids',
+      'document.parse',
+      'kb.list',
+      'page',
+      'question',
+      'retrieve',
+    ]);
+  });
+  await t.test('anything but an array is no words', () => {
+    assert.deepEqual([...connectorPresetWords(undefined)], []);
+    assert.deepEqual([...connectorPresetWords({ name: 'retrieve' })], []);
+  });
+  await t.test(
+    'a Skill naming a graph tool fails in worker mode, its connector’s Operation passes',
+    () => {
+      const workerTools = new Set([GATE_PLACEHOLDER, 'report_result', 'summary']);
+      const allowed = new Set([
+        ...ALLOWED_NON_TOOL_WORDS['ontology/ops-runner.yaml'],
+        ...connectorPresetWords([{ name: 'retrieve', params_schema: { properties: { q: {} } } }]),
+      ]);
+      const skill =
+        'Call `retrieve` with `q`, then `report_result` with `summary`; `search` the graph first.';
+      const violations = checkPromptFile('packs/x/1/skills/s.md', skill, workerTools, allowed);
+      assert.equal(violations.length, 1);
+      assert.match(violations[0], /^packs\/x\/1\/skills\/s\.md: backtick identifier "search"/);
+    },
+  );
+  await t.test(
+    'a pack file is told to fix the text or declare the connector, not to widen the allow-list it shares',
+    () => {
+      const workerTools = new Set([GATE_PLACEHOLDER, 'report_result']);
+      const skill = 'Call `search` first.';
+      const [pack] = checkPromptFile(
+        'packs/x/1/skills/s.md',
+        skill,
+        workerTools,
+        new Set(),
+        packFileFix,
+      );
+      assert.match(pack, /list that connector under requires\.connectors in the pack's pack\.yaml/);
+      assert.doesNotMatch(pack, /add "search" to ALLOWED_NON_TOOL_WORDS/);
+      // A platform prompt keeps the allow-list hint: its path is a key there.
+      const [platform] = checkPromptFile('ontology/ops-runner.yaml', skill, workerTools, new Set());
+      assert.match(platform, /add "search" to ALLOWED_NON_TOOL_WORDS/);
+    },
+  );
 });
 
 test('ALLOWED_NON_TOOL_WORDS', async (t) => {

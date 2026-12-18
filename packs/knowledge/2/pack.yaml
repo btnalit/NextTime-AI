@@ -1,0 +1,40 @@
+# Pack Contract v1 (S11 P1-C / P1-D / P1-E / P1-F; docs/s10-evolution-plan-2026-10-04.md §6.2,
+# §6.5): one immutable PackVersion. The shape and the rules a manifest keeps are
+# `packages/kernel/src/application/packs/manifest.ts`; the Skill and Worker files beside it, and
+# the rules across manifests, are its `registry.ts`.
+#
+# knowledge v1 ships a read-only knowledge Worker and its retrieval method, acting on RAGFlow — a
+# platform administrator connects it from the `ragflow` connector preset (`connectors/ragflow/`).
+# It brings no ontology of its own: the KnowledgeBase and Document types the RAGFlow Operations
+# read are ops-assets v2's (where they were first published), so it builds on that version
+# (`requires.packs`) instead of publishing a second family of the same types.
+#
+# knowledge v2 (legacy 968 / 969) changes what the Worker and its Skill say, not what they act on:
+# one `retrieve` call searches knowledge bases of one embedding model only (RAGFlow refuses a
+# search across several whole), so the Skill groups them by embedding model and never compares
+# similarity across groups; a Fact the Worker records is a typed Link whose LinkType the
+# workspace's ontology declares; a change it needs is recommended in its result, not handed to the
+# entry agent (which never holds an execute-class capability); and neither names a tool a Worker
+# does not have (worker mode registers its gate tools and `report_result` only).
+#
+# `summary` and `notes` are read by workspace owners in the console (the pack's detail and the
+# install review): plain words, no type or field names.
+schema: 1
+name: knowledge
+version: 2
+summary: >-
+  知识检索：一个知识检索执行者和它的检索方法，按问题从已接入的知识库里找出相关内容，并注明出处。
+# One line each: folding a Chinese sentence over lines puts a space where the lines meet.
+notes: 这一版改了执行者的提示词和检索方法，接的系统与上一版相同。拿不准该搜哪个知识库时，它按嵌入模型把知识库分组、每组各搜一次，不同组的相似度不互相比较：嵌入模型不同的知识库放在一次检索里，RAGFlow 会整个拒绝。往台账里记结论时只用工作区本体里已声明的关系类型，表达不了的连同依据写进结果里。它仍然只读：知识库里需要解析或补文档时，它在结果里写明建议，由人决定怎么做。它要用到 RAGFlow，还要先装好基础设施台账的第 2 版。
+breaking: false
+requires:
+  connectors:
+    - ragflow
+  packs:
+    - name: ops-assets
+      minVersion: 2
+components:
+  skills:
+    - kb-retrieval
+  workers:
+    - knowledge-researcher
