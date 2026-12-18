@@ -225,15 +225,17 @@ describe('scrubSecretValues — the common ways a secret is written down', () =>
   });
 });
 
+/** A vendor key's prefix where a word starts (`sk-`, `ghp_`, …: `VENDOR_KEY` in secret-values.ts). */
+const VENDOR_PREFIX =
+  /\b(?:sk-|[sr]k_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza|hf_)/;
+
 /**
  * A random value, drawn again while it spells out a vendor key's prefix where a word starts
- * (`sk-`, `ghp_`, …: `VENDOR_KEY` in secret-values.ts). A digest that does is taken by the vendor
- * rule, by that prefix and not by its shape — rarely, but often enough across 2,000 draws to fail
- * a run now and then (review #501 on #1571: about 2% of runs).
+ * (`VENDOR_PREFIX`). A digest that does is taken by the vendor rule, by that prefix and not by its
+ * shape — rarely, but often enough across 2,000 draws to fail a run now and then (review #501 on
+ * #1571: about 2% of runs).
  */
 function drawWithoutVendorPrefix(draw: () => string): string {
-  const VENDOR_PREFIX =
-    /\b(?:sk-|[sr]k_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza|hf_)/;
   for (;;) {
     const value = draw();
     if (!VENDOR_PREFIX.test(value)) return value;
@@ -398,23 +400,47 @@ describe('a platform API key standing alone, minted before the prefix (legacy 16
   });
 
   it('no stretch of a 4 KB standard base64 block is one — on one line or folded as PEM', () => {
-    for (let i = 0; i < 300; i += 1) {
-      const block = randomBytes(3_072).toString('base64');
-      expect(block).toHaveLength(4_096);
-      const pem = [
+    const pemOf = (block: string) =>
+      [
         '-----BEGIN CERTIFICATE-----',
         ...(block.match(/.{1,64}/g) ?? []),
         '-----END CERTIFICATE-----',
       ].join('\n');
+    for (let i = 0; i < 300; i += 1) {
+      // Legacy 1027: a block where `AKIA` or `AIza` starts a word — after `+` or `/`, or at the
+      // start of a PEM line — is drawn again. Those are a known over-mask (the test below), not a
+      // finding of this one; about one run in 770 drew one. Read as PEM, every place a block's
+      // stretch can start a word is a word start, a JSON `\n` escape's included.
+      const pem = drawWithoutVendorPrefix(() => pemOf(randomBytes(3_072).toString('base64')));
+      const block = pem.split('\n').slice(1, -1).join('');
+      expect(block).toHaveLength(4_096);
       for (const text of [
         block,
         `data:application/octet-stream;base64,${block}`,
         pem,
         JSON.stringify({ stdout: pem }),
       ]) {
-        expect(scrubSecretValues(text).redactedValues).toBe(0);
-        expect(certain(text).redactedValues).toBe(0);
+        expect(scrubSecretValues(text).value).toBe(text);
+        expect(certain(text).value).toBe(text);
       }
+    }
+  });
+
+  it('legacy 1027 (known over-mask): `AIza` or `AKIA` after a `+` or `/` inside base64 is hidden as a vendor key', () => {
+    // `VENDOR_KEY` starts at `\b` and reads `AIza` on for 30 or more characters, `AKIA` for 16:
+    // in standard base64 that starts after `+` or `/` and runs to the next one. Kept as it is: the
+    // floor (v0.70.0's copy, `withFloor`) has the same rule, and a floor exception that would end
+    // it can let a real key go unhidden in some places (coordinator 2026-12-18). It is fixed
+    // together with retiring the v0.70.0 copy; this test then turns to `toBe(text)`.
+    const run = 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlq';
+    for (const [prefix, left] of [
+      ['AIza', ''], // all 40 characters after it, up to the `/`
+      ['AKIA', 'Q'.repeat(24)], // the 16 after it
+    ] as const) {
+      const text = `${run}+${prefix}${'Q'.repeat(40)}/${run}`;
+      const hidden = `${run}+${REDACTED}${left}/${run}`;
+      expect(scrubSecretValues(text).value).toBe(hidden);
+      expect(certain(text).value).toBe(hidden);
     }
   });
 });
