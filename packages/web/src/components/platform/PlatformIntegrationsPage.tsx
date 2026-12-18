@@ -5,7 +5,7 @@ import type {
   GateInstanceWire,
   SelfConnectionWire,
 } from '@nexttime/shared';
-import { isGenericConnector } from '@nexttime/shared';
+import { SessionKindSchema, isGenericConnector } from '@nexttime/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -18,7 +18,7 @@ import { breadcrumbFor } from '../../lib/nav.js';
 import { type IntegrationsTab, hrefs, navigate, readIntegrationsTab } from '../../lib/router.js';
 import { deriveGateInstanceStatus, deriveSelfConnectionStatus } from '../../lib/status-tone.js';
 import { ConnectSystemLauncher } from '../connect/ConnectSystemLauncher.js';
-import { distinctShortIds } from '../handles/HandlesList.js';
+import { distinctShortIds, sessionKindLabel } from '../handles/HandlesList.js';
 import { Confirm } from '../kit/confirm.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { PageHeader } from '../kit/page-header.js';
@@ -1396,6 +1396,12 @@ function ExternalRuntimesTab({ http }: { readonly http: CapabilityCaller }) {
   );
 }
 
+/** The words 「会话凭证」 uses for this kind; a kind this console doesn't know shows as sent. */
+function externalRuntimeKindText(kind: string, t: Translate): string {
+  const known = SessionKindSchema.safeParse(kind);
+  return known.success ? sessionKindLabel(known.data, t) : kind;
+}
+
 function ExternalRuntimeRow({
   http,
   runtime,
@@ -1423,7 +1429,9 @@ function ExternalRuntimeRow({
         {/* Legacy 904: the short id and note `list_handles` shows, so two sessions of one kind
             and member can be told apart before one is revoked. */}
         <div className="stack-s">
-          <span>{runtime.sessionKind}</span>
+          <span data-testid={`external-runtime-kind-${runtime.sessionId}`}>
+            {externalRuntimeKindText(runtime.sessionKind, t)}
+          </span>
           <span
             className="text-3 text-small"
             style={{ whiteSpace: 'nowrap' }}
