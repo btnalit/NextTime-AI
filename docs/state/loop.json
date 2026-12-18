@@ -20,34 +20,12 @@
     "CLAUDE.md": { "ceiling": 8000, "target": 8000 },
     "docs/STATUS.md": { "ceiling": 230000, "target": 120000 },
     "docs/development-tasks.md": { "ceiling": 440000, "target": 200000 },
-    "docs/runbooks/release.md": { "ceiling": 200000, "target": 150000 }
+    "docs/runbooks/release.md": { "ceiling": 250000, "target": 150000 }
   },
   "release": {
     "hostStepTagFromSection": 222,
     "hostConfigDepFromSection": 241,
-    "hostConfigNames": ["LLM_DAILY_TOKEN_BUDGET"],
-    "freeze": {
-      "version": "0.71.0",
-      "since": "2026-12-13",
-      "tasks": [
-        {
-          "id": "W3-3b",
-          "what": "遗留 967 阶段 3：续作链的「没有进展」判定（docs/tool-result-and-budget-design-2026-11-27.md §4.6）",
-          "mergedIn": 1796
-        },
-        {
-          "id": "W3-3c",
-          "what": "遗留 967 阶段 3：链结束时说明原因，没有进展的标成需要人看并通知请求人与所有者（同上 §4.6「什么时候不续」）",
-          "mergedIn": 1804
-        },
-        {
-          "id": "W3-3d",
-          "what": "遗留 967 阶段 3：顶层链的执行类请求去重，身份用链的第一段 Task（同上 §4.6「执行类请求」）",
-          "mergedIn": 1805
-        }
-      ],
-      "legacy": [1118]
-    }
+    "hostConfigNames": ["LLM_DAILY_TOKEN_BUDGET"]
   },
   "legacy": {
     "tierRequiredFromId": 821,
