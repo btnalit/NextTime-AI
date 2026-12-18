@@ -337,7 +337,10 @@ export const SURFACES: readonly Surface[] = [
     labelZh: '平台 · 概览',
     hash: '#/platform/overview',
     role: 'admin',
-    ready: (page) => heading(page, '概览'), // PlatformOverviewPage.tsx
+    // PlatformOverviewPage.tsx. Legacy 909: llm-proxy's chip comes from the page's own
+    // `platform_status` read (the healthz probe), which lands after the heading — waiting for the
+    // chip keeps all three widths on the loaded page rather than whichever the probe beat.
+    ready: (page) => page.getByTestId('platform-health-chip').filter({ hasText: 'llm-proxy' }),
   },
   {
     id: 'platform-workspaces',
