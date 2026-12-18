@@ -12,10 +12,11 @@ import {
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
-import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { type PoolLike, createPool, withWorkspace } from '../../adapters/db/pool.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import {
   ATTACHMENT_EXCERPT_MAX_LINES,
+  ATTACHMENT_PROCESSING_MAX_ERRORS,
   ATTACHMENT_PROCESSING_PRINCIPAL_DISPLAY_NAME,
   AttachmentUploadError,
   attachmentProcessingReadout,
@@ -277,6 +278,53 @@ describe.runIf(DATABASE_URL !== undefined)(
       }
     }
 
+    /** How many contents `attachmentId` still holds (its uploader's, by its fingerprint). */
+    const contentsOf = async (attachmentId: string) =>
+      (
+        await rows<{ contents: number }>(
+          `select count(*)::int as contents from attachment_contents c
+             join attachments a on a.workspace_id = c.workspace_id
+              and a.uploaded_by = c.owner_id and a.fingerprint = c.fingerprint
+            where a.workspace_id = $1 and a.id = $2`,
+          [workspaceId, attachmentId],
+        )
+      )[0]?.contents;
+
+    /** The database refusing what was read, as `pg` reports it: its SQLSTATE, and the failing row
+     *  in `detail`. */
+    const refusal = (code: string) =>
+      Object.assign(new Error('injected: value too long for "Failing row"'), {
+        code,
+        detail: 'Failing row contains (stuck)',
+      });
+
+    /** `pool`, with each query first offered to `intercept`: what it returns stands for the
+     *  query's result (a rejection for the database refusing it); `undefined` lets it through. */
+    const intercepted = (
+      intercept: (text: string, args: readonly unknown[]) => Promise<unknown> | undefined,
+    ): PoolLike =>
+      ({
+        async connect() {
+          const client = await pool.connect();
+          return new Proxy(client, {
+            get(target, prop) {
+              const value: unknown = Reflect.get(target, prop, target);
+              if (prop !== 'query') {
+                return typeof value === 'function' ? value.bind(target) : value;
+              }
+              return (text: unknown, values?: unknown) => {
+                const instead =
+                  typeof text === 'string'
+                    ? intercept(text, Array.isArray(values) ? values : [])
+                    : undefined;
+                if (instead !== undefined) return instead;
+                return (target.query as (...args: unknown[]) => unknown)(text, values);
+              };
+            },
+          });
+        },
+      }) as PoolLike;
+
     beforeAll(async () => {
       pool = createPool();
       await runMigrations(pool, MIGRATIONS_DIR);
@@ -449,6 +497,192 @@ describe.runIf(DATABASE_URL !== undefined)(
           'attachment.upload',
           'attachment.fail',
         ]);
+      });
+
+      it('legacy 1059: an attachment its settle keeps throwing on is failed after a few tries, nothing read again; one that settles in time is not', async () => {
+        const chatId = await chatOf('bob');
+        const stuck = await uploaded('bob', chatId, 'stuck\n');
+        const late = await uploaded('bob', chatId, 'late\n');
+        // The database refuses what was read from `stuck` every time (a constraint, say): its
+        // segments' insert. `late`'s is refused only on its first try. And the first time `stuck`
+        // is failed, that is refused too.
+        let lateRefusals = 1;
+        let failRefusals = 1;
+        // How often each one's content was read, by its fingerprint (the content's key).
+        const fingerprintOf = async (id: string) =>
+          String(
+            (
+              await rows<{ fingerprint: string }>(
+                'select fingerprint from attachments where workspace_id = $1 and id = $2',
+                [workspaceId, id],
+              )
+            )[0]?.fingerprint,
+          );
+        const contentOf = new Map([
+          [await fingerprintOf(stuck), stuck],
+          [await fingerprintOf(late), late],
+        ]);
+        const reads = new Map<string, number>();
+        const failing = intercepted((text, args) => {
+          if (/from attachment_contents/.test(text)) {
+            for (const arg of args) {
+              const id = contentOf.get(String(arg));
+              if (id !== undefined) reads.set(id, (reads.get(id) ?? 0) + 1);
+            }
+          }
+          if (
+            /update attachments set status = \$3, stage = null, error_code/.test(text) &&
+            args.includes(stuck) &&
+            failRefusals-- > 0
+          ) {
+            return Promise.reject(new Error('injected: the failure is refused once'));
+          }
+          if (/insert into attachment_segments/.test(text)) {
+            const refused = args.includes(stuck) || (args.includes(late) && lateRefusals-- > 0);
+            if (refused) return Promise.reject(refusal('22001'));
+          }
+          return undefined;
+        });
+        const errors: unknown[] = [];
+        const failures: { id: string; reason: string }[] = [];
+        const processor = createAttachmentProcessor(failing, {
+          pause: noPause,
+          onError: (_candidate, err) => errors.push(err),
+          onFailure: (candidate, reason) => failures.push({ id: candidate.attachmentId, reason }),
+        });
+        const statusOf = async (id: string) =>
+          (
+            await rows<{ status: string; error_code: string | null; error_reason: string | null }>(
+              'select status, error_code, error_reason from attachments where workspace_id = $1 and id = $2',
+              [workspaceId, id],
+            )
+          )[0];
+        // Every try before the last leaves it processing, for the next sweep.
+        for (let sweep = 1; sweep < ATTACHMENT_PROCESSING_MAX_ERRORS; sweep += 1) {
+          await processor.sweep();
+          await processor.idle();
+          expect((await statusOf(stuck))?.status).toBe('processing');
+        }
+        // `late` threw once and settled the next time.
+        expect((await statusOf(late))?.status).toBe('ready');
+        expect(reads.get(stuck)).toBe(ATTACHMENT_PROCESSING_MAX_ERRORS - 1);
+        // The last try throws too, and failing it is refused this once: still processing.
+        await processor.sweep();
+        await processor.idle();
+        expect((await statusOf(stuck))?.status).toBe('processing');
+        expect(reads.get(stuck)).toBe(ATTACHMENT_PROCESSING_MAX_ERRORS);
+        expect(await contentsOf(stuck)).toBe(1);
+        // The next sweep fails it without reading it again, as any failure settles: parse_failed,
+        // no reason for the person, its content released, audited, pushed to its Chat.
+        const { pushed } = await pushedTo(chatId, async () => {
+          await processor.sweep();
+          await processor.idle();
+        });
+        expect(await statusOf(stuck)).toEqual({
+          status: 'failed',
+          error_code: 'parse_failed',
+          error_reason: null,
+        });
+        expect(reads.get(stuck)).toBe(ATTACHMENT_PROCESSING_MAX_ERRORS);
+        expect(await contentsOf(stuck)).toBe(0);
+        expect(pushed.map((wire) => [wire.id, wire.status, wire.error?.code])).toEqual([
+          [stuck, 'failed', 'parse_failed'],
+        ]);
+        expect((await attachmentAudit(stuck)).map((row) => row.action)).toEqual([
+          'attachment.upload',
+          'attachment.fail',
+        ]);
+        expect(failures.filter((failure) => failure.id === stuck)).toEqual([
+          {
+            id: stuck,
+            reason: `the database refused what was read from it ${ATTACHMENT_PROCESSING_MAX_ERRORS} times in a row (the last: Error 22001)`,
+          },
+        ]);
+        // The log of it holds nothing of the file.
+        expect(JSON.stringify(failures)).not.toContain('Failing row');
+        expect(errors.length).toBeGreaterThanOrEqual(ATTACHMENT_PROCESSING_MAX_ERRORS + 1);
+        // Read once more after it was failed: no, it is no longer processing.
+        await processor.sweep();
+        await processor.idle();
+        expect(reads.get(stuck)).toBe(ATTACHMENT_PROCESSING_MAX_ERRORS);
+        // `late` is ready and stays so: it was never failed.
+        expect((await statusOf(late))?.status).toBe('ready');
+        expect(reads.get(late)).toBe(2);
+        expect(failures.some((failure) => failure.id === late)).toBe(false);
+      });
+
+      it('legacy 1059: only the database refusing what was read counts; a lost connection, a deadlock, a shutdown or a bug neither count nor clear the count; a try that ends without throwing clears it', async () => {
+        const chatId = await chatOf('bob');
+        const flaky = await uploaded('bob', chatId, 'flaky\n');
+        // What each try of `flaky` meets: the database refusing what was read from it (`22001`), an
+        // error that says nothing of the file, or a try that ends without throwing (here: it is not
+        // found processing on that try's first read, so nothing is read or settled).
+        type Meets = 'refused' | 'lost' | 'deadlock' | 'shutdown' | 'bug' | 'ends';
+        let meets: Meets = 'refused';
+        const thrownFor: Record<Exclude<Meets, 'refused' | 'ends'>, () => Error> = {
+          lost: () => Object.assign(new Error('injected: connection lost'), { code: '08006' }),
+          deadlock: () => Object.assign(new Error('injected: deadlock'), { code: '40P01' }),
+          shutdown: () => Object.assign(new Error('injected: shutting down'), { code: '57P01' }),
+          bug: () => new TypeError('injected: no SQLSTATE'),
+        };
+        const failing = intercepted((text, args) => {
+          if (!args.includes(flaky)) return undefined;
+          if (
+            meets === 'ends' &&
+            /from attachments\s+where workspace_id = \$1 and id = \$2$/.test(text)
+          ) {
+            return Promise.resolve({ rows: [], rowCount: 0 });
+          }
+          if (/insert into attachment_segments/.test(text) && meets !== 'ends') {
+            return Promise.reject(meets === 'refused' ? refusal('22001') : thrownFor[meets]());
+          }
+          return undefined;
+        });
+        const errors: unknown[] = [];
+        const failures: string[] = [];
+        const processor = createAttachmentProcessor(failing, {
+          pause: noPause,
+          onError: (candidate, err) => {
+            if (candidate.attachmentId === flaky) errors.push(err);
+          },
+          onFailure: (candidate, reason) => {
+            if (candidate.attachmentId === flaky) failures.push(reason);
+          },
+        });
+        const statusOf = async () =>
+          (
+            await rows<{ status: string }>(
+              'select status from attachments where workspace_id = $1 and id = $2',
+              [workspaceId, flaky],
+            )
+          )[0]?.status;
+        const tryWith = async (what: Meets) => {
+          meets = what;
+          await processor.sweep();
+          await processor.idle();
+        };
+        // Refused, then errors that say nothing of the file, refused again: two in a row so far.
+        for (const what of ['refused', 'lost', 'deadlock', 'refused'] as const) await tryWith(what);
+        expect(await statusOf()).toBe('processing');
+        // A try that ends without throwing clears the count: two more refusals are two, not four.
+        for (const what of ['ends', 'refused', 'refused'] as const) await tryWith(what);
+        expect(await statusOf()).toBe('processing');
+        // However many times the database comes and goes, the file is kept, its content with it.
+        for (let round = 0; round < ATTACHMENT_PROCESSING_MAX_ERRORS + 1; round += 1) {
+          for (const what of ['lost', 'deadlock', 'shutdown', 'bug'] as const) await tryWith(what);
+        }
+        expect(await statusOf()).toBe('processing');
+        expect(await contentsOf(flaky)).toBe(1);
+        expect(failures).toEqual([]);
+        // The third refusal since the try that ended fails it.
+        await tryWith('refused');
+        expect(await statusOf()).toBe('failed');
+        expect(await contentsOf(flaky)).toBe(0);
+        expect(failures).toEqual([
+          `the database refused what was read from it ${ATTACHMENT_PROCESSING_MAX_ERRORS} times in a row (the last: Error 22001)`,
+        ]);
+        // Every error went to onError, counted or not: 5 refusals, 2 + 16 others.
+        expect(errors).toHaveLength(5 + 2 + 4 * (ATTACHMENT_PROCESSING_MAX_ERRORS + 1));
       });
 
       it('the processor: a sweep takes every attachment still processing; a kick to the one installed; unset takes away only its own', async () => {

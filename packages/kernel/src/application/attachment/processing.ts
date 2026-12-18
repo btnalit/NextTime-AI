@@ -106,6 +106,15 @@ import {
  * Reading happens with no transaction open: the first transaction reads the row and its content,
  * the last one settles it under `for update`, after checking it is still `processing` (two
  * processes reading it at once both compute, one settles).
+ *
+ * When processing one attachment throws — its own transactions, not what it read: the database
+ * refusing what was read from it, say — it stays processing for the next sweep; once the database
+ * has refused what was read from it `ATTACHMENT_PROCESSING_MAX_ERRORS` times in a row in this
+ * process ({@link refusedWhatWasRead}), it is failed, nothing read again (legacy 1059: otherwise it
+ * stays processing for good, cannot be removed, holds its quota and is read again every minute).
+ * Any other error — a connection lost, a deadlock, a shutdown, one with no SQLSTATE — says nothing
+ * of the file: it is not counted and does not clear the count, so a database that comes and goes
+ * never fails a healthy file and releases its content, which cannot be undone.
  */
 
 /** The workspace's kernel Principal a processing refusal's audit row names. */
@@ -114,6 +123,27 @@ export const ATTACHMENT_PROCESSING_PRINCIPAL_DISPLAY_NAME = '__attachment_proces
 /** How often a file is handed to the parser with no answer before it fails (`damaged`, design 7.2
  *  item 7): a file that brings the parser down takes the queue twice, not every minute. */
 export const ATTACHMENT_PARSE_MAX_ATTEMPTS = 2;
+
+/** How many times in a row the database may refuse what was read from one attachment in one
+ *  process before the processor fails it (legacy 1059): a database that refuses what was read from
+ *  it refuses it every time. Counted in memory, so a kernel that restarts counts afresh — still at
+ *  most this many tries for each start. */
+export const ATTACHMENT_PROCESSING_MAX_ERRORS = 3;
+
+/** The SQLSTATE classes of the database refusing what was read from a file: a data exception
+ *  (`22…`: a value too long, a character it does not take), a constraint (`23…`), a program limit
+ *  (`54…`: an index row too large). */
+const REFUSED_WHAT_WAS_READ = /^(?:22|23|54)[0-9A-Z]{3}$/;
+
+/** Whether an error thrown while processing an attachment is the database refusing what was read
+ *  from it (legacy 1059, kernel and credentials review of #1815): the same file is refused every
+ *  time, so it counts towards failing it. Any other — no SQLSTATE, a connection lost (`08…`), a
+ *  deadlock (`40…`), too many connections (`53…`), a shutdown (`57…`), a query the code got wrong
+ *  (`42…`) — is the database's or the code's, not the file's. */
+export function refusedWhatWasRead(error: unknown): boolean {
+  const { code } = processingErrorLogFields(error);
+  return code !== undefined && REFUSED_WHAT_WAS_READ.test(code);
+}
 
 /** How long a file waits for a parser it cannot reach before it fails (`unavailable`, design 7.2
  *  item 6), counted from its upload. */
@@ -418,6 +448,30 @@ export async function processAttachment(
   return settled;
 }
 
+/**
+ * Fails one attachment that processing kept throwing on (legacy 1059): the settle alone, as any
+ * other failure settles — `failed` (`parse_failed`), its content released, `attachment.fail`
+ * audited — with nothing read again. `null` when it was no longer `processing`. `reason` goes to
+ * `onFailure` (the log), never to the person or the audit row.
+ */
+export async function failAttachmentAfterErrors(
+  pool: PoolLike,
+  candidate: ProcessingCandidate,
+  reason: string,
+  options: Pick<ProcessAttachmentOptions, 'onFailure'> = {},
+): Promise<AttachmentWire | null> {
+  const identity = { workspaceId: candidate.workspaceId, principalId: candidate.uploadedBy };
+  const outcome = { kind: 'failed', reason, failureReason: null } as const;
+  const settled = await withWorkspace(pool, identity, (client) =>
+    settle(client, candidate.workspaceId, candidate.attachmentId, outcome),
+  );
+  if (settled !== null) {
+    options.onFailure?.(candidate, reason);
+    pushAttachment(settled);
+  }
+  return settled;
+}
+
 async function settle(
   client: PoolClient,
   workspaceId: string,
@@ -641,6 +695,10 @@ export function createAttachmentProcessor(
   options: AttachmentProcessorOptions = {},
 ): AttachmentProcessor {
   const queued = new Set<string>();
+  /** Legacy 1059: how many times in a row the database refused what was read from each attachment
+   *  ({@link refusedWhatWasRead}), and the kind of the last refusal (`processingErrorLogFields`: its
+   *  class and code, nothing of the file). */
+  const thrown = new Map<string, { readonly times: number; readonly last: string }>();
   const tails = { kernel: Promise.resolve(), parser: Promise.resolve() };
   let lastSweep: PlatformStatusAttachmentProcessingWire | null = null;
   const parser = options.parser ?? null;
@@ -660,13 +718,46 @@ export function createAttachmentProcessor(
     };
     tails[queue] = tails[queue].then(async () => {
       try {
-        await processAttachment(pool, processing, options);
-      } catch (err) {
-        options.onError?.(processing, err);
+        await processOrFail(key, processing);
       } finally {
         queued.delete(key);
       }
     });
+  };
+
+  /** Processes one attachment; once the database has refused what was read from it
+   *  `ATTACHMENT_PROCESSING_MAX_ERRORS` times in a row, fails it instead (legacy 1059). A try that
+   *  ends without throwing clears the count; an error that is not such a refusal leaves it as it
+   *  is. Never throws: every error goes to `onError`. */
+  const processOrFail = async (key: string, candidate: ProcessingCandidate): Promise<void> => {
+    const before = thrown.get(key);
+    if (before === undefined || before.times < ATTACHMENT_PROCESSING_MAX_ERRORS) {
+      try {
+        await processAttachment(pool, candidate, options);
+        thrown.delete(key);
+        return;
+      } catch (err) {
+        options.onError?.(candidate, err);
+        if (!refusedWhatWasRead(err)) return;
+        const fields = processingErrorLogFields(err);
+        const times = (before?.times ?? 0) + 1;
+        thrown.set(key, { times, last: `${fields.name} ${fields.code}` });
+        if (times < ATTACHMENT_PROCESSING_MAX_ERRORS) return;
+      }
+    }
+    const errors = thrown.get(key) as { readonly times: number; readonly last: string };
+    try {
+      await failAttachmentAfterErrors(
+        pool,
+        candidate,
+        `the database refused what was read from it ${errors.times} times in a row (the last: ${errors.last})`,
+        options,
+      );
+      thrown.delete(key);
+    } catch (err) {
+      // Not even the failure settles: kept, so the next sweep tries this again, not the reading.
+      options.onError?.(candidate, err);
+    }
   };
 
   return {
@@ -693,6 +784,9 @@ export function createAttachmentProcessor(
       }
       // A count and a time, nothing about any one file: the readout is a platform's, across
       // every workspace.
+      // An attachment no longer processing is not tried again: nothing to count for it.
+      const waiting = new Set(rows.map((row) => `${row.workspace_id}:${row.id}`));
+      for (const key of thrown.keys()) if (!waiting.has(key)) thrown.delete(key);
       lastSweep = {
         processing: rows.length,
         oldestCreatedAt: rows[0]?.created_at.toISOString() ?? null,
