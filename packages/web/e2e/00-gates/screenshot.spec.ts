@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { basename, dirname } from 'node:path';
 import { OWNER_API_KEY, loginAsOwner, signedInOwner } from '../lib/auth.js';
 import { MASK_SELECTORS, freezeClock, settleForCapture } from '../lib/determinism.js';
 import { clickNav } from '../lib/nav.js';
@@ -236,7 +239,7 @@ async function captureWidths(
 ): Promise<void> {
   await settleForCapture(page);
   const masks = [...MASK_SELECTORS, ...extraMasks].map((selector) => page.locator(selector));
-  for (const width of WIDTHS) {
+  const capture = async (width: number): Promise<void> => {
     await page.setViewportSize({ width, height: VIEWPORT_HEIGHT });
     // One frame so layout has actually reflowed at the new width before capture.
     await page.evaluate(
@@ -247,5 +250,39 @@ async function captureWidths(
       animations: 'disabled',
       caret: 'hide',
     });
+  };
+  for (const width of WIDTHS) await capture(width);
+  // Legacy 1136 (registered on #1825): the 1% tolerance is a share of the whole frame, so
+  // the same change can fail at 768 and pass at 1280 and 1440, and `--update-snapshots=changed`
+  // then rewrites 768 alone, leaving the wider baselines on a page that no longer exists. When a
+  // regeneration rewrote any width of this page, the widths it left alone are removed and taken
+  // again, so the three are always from the same run (a missing baseline is written, and passes,
+  // under `changed`). "Rewritten" is against the checked-out commit, not this attempt's start, so
+  // a retry after a partial first attempt still finishes the family.
+  if (test.info().config.updateSnapshots !== 'changed') return;
+  const paths = WIDTHS.map((width) => ({
+    width,
+    path: test.info().snapshotPath(`${id}-${width}.png`, { kind: 'screenshot' }),
+  }));
+  const kept = paths.filter(({ path }) => sameAsCommitted(path));
+  if (kept.length === paths.length) return;
+  for (const { width, path } of kept) {
+    rmSync(path);
+    await capture(width);
   }
+}
+
+/** Whether the baseline at `path` is byte-for-byte what the checked-out commit holds. A file the
+ *  commit does not have (or no repository at all) counts as not the same. */
+function sameAsCommitted(path: string): boolean {
+  let committed: Buffer;
+  try {
+    committed = execFileSync('git', ['-C', dirname(path), 'show', `HEAD:./${basename(path)}`], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  } catch {
+    return false;
+  }
+  return existsSync(path) && readFileSync(path).equals(committed);
 }

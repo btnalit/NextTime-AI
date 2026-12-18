@@ -919,10 +919,12 @@ jobs:
       # `=changed` (legacy 154) rewrites only the snapshots that fail the comparison. `=all` used to
       # rewrite every one, and no two renders are byte-identical: #517's regeneration rewrote 56
       # PNGs, 30 of them noise inside the tolerance. The cost is that a change under
-      # `maxDiffPixelRatio` keeps the old PNG. Such drift is bounded: the next regeneration, run by
-      # whichever PR trips it, rewrites exactly that family. Per-run values (logins, ids, times) are
-      # masked (`e2e/lib/determinism.ts` `MASK_SELECTORS`, `[data-volatile]`) so they do not eat
-      # the tolerance.
+      # `maxDiffPixelRatio` keeps the old PNG, and the tolerance is a share of the frame, so the
+      # same change can fail at 768 and stay under it at 1280 and 1440 (#1825, legacy 1136).
+      # screenshot.spec.ts therefore takes a page's other widths again whenever this run rewrote
+      # one of them: a regeneration rewrites a page's whole family, never one width of it. Per-run
+      # values (logins, ids, times) are masked (`e2e/lib/determinism.ts` `MASK_SELECTORS`,
+      # `[data-volatile]`) so they do not eat the tolerance.
       - name: Run web e2e (regenerate gate baselines)
         if: ${{ github.event.inputs.update_baselines == 'true' }}
         timeout-minutes: 22
@@ -1016,7 +1018,10 @@ jobs:
       # before it's trusted (verified against this workflow's own first baseline-generation run:
       # every 00-gates/screenshot.spec.ts test "failed" with "snapshot doesn't exist ... writing
       # actual", while the file was in fact written to the real snapshot path — the axe/copy-guard
-      # baselines in content.spec.ts, which never hit that codepath, passed outright). `!cancelled()`
+      # baselines in content.spec.ts, which never hit that codepath, passed outright). Playwright
+      # 1.62 no longer does that under `all` or `changed`: it writes the missing snapshot and passes
+      # (its `handleMissing`), failing it only in an ordinary run. screenshot.spec.ts's family
+      # retake relies on that. `!cancelled()`
       # still skips this on an actually-cancelled run. Download with `gh run download <run-id> -n
       # gate-baselines`, then copy `00-gates/__screenshots__/` and the two `*-baseline.json` files
       # it contains over the matching paths under `packages/web/e2e/00-gates/` and commit — see
