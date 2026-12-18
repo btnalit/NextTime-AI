@@ -751,6 +751,30 @@ describe('createSecretStreamScrubber — split anywhere, the output is the whole
     },
   );
 
+  it.each([
+    `api_key=;password="${FAKE}\\"`,
+    `api_key=;password="${FAKE}" y`,
+    `token: x}api_key="${FAKE}" y`,
+    `token: x:api_key="${FAKE}" y`,
+    `token: x)password='${FAKE}' y`,
+    `token=x;ab${FAKE}API_TOKEN="v" y`,
+  ])(
+    'legacy 932: a bare value that runs into the next pair other than after `,;&|` (%j), at every cut',
+    (pair) => {
+      // The whole text hides both values and the rest of the line (secret-values.test.ts, legacy
+      // 932); the next line shows. The stream does the same wherever it is cut.
+      const text = `${pair}\nnext line`;
+      const whole = scrubSecretValues(text).value;
+      expect(whole).not.toContain(FAKE);
+      expect(whole.endsWith(`${REDACTED}\nnext line`)).toBe(true);
+      for (let at = 0; at <= text.length; at += 1) {
+        const out = stream([text.slice(0, at), text.slice(at)]).text;
+        if (out !== whole) expect({ at, out }).toEqual({ at, out: whole });
+      }
+      expect(stream([...text]).text).toBe(whole);
+    },
+  );
+
   it.each(['Cookie', 'Authorization'])(
     'known limit (legacy 920): the %s header right after a hidden key',
     (name) => {

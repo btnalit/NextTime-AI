@@ -2869,6 +2869,76 @@ describe('a pair that starts inside a value and goes on past it (legacy 934)', (
   });
 });
 
+describe('a bare value that runs into the next pair other than after `,;&|` (legacy 932)', () => {
+  // Legacy 932 listed where a bare value stops only after `,`, `;`, `&` or `|` and the next pair
+  // runs into it: an empty value right before it, a `}` or `:` before its name, and text written
+  // against its name after a `;`. In the first ones the next pair starts inside the bare value and
+  // goes on past it, so the two are read together (legacy 934): the rules alone hide both values,
+  // with no floor and no tail check under them. v0.70.0 showed the next value there.
+  it.each([
+    [
+      'an empty value, the next pair right after a `;`',
+      `api_key=;password="${FAKE}\\"`,
+      `api_key=${REDACTED}"${REDACTED}"`,
+      'api_key=',
+    ],
+    [
+      'the same, its quote closed plainly',
+      `api_key=;password="${FAKE}" y`,
+      `api_key=${REDACTED}"${REDACTED}" y`,
+      'api_key=',
+    ],
+    [
+      'a `}` before the next name',
+      `token: x}api_key="${FAKE}" y`,
+      `token: ${REDACTED}"${REDACTED}" y`,
+      'token: ',
+    ],
+    [
+      'a `:` before the next name',
+      `token: x:api_key="${FAKE}" y`,
+      `token: ${REDACTED}"${REDACTED}" y`,
+      'token: ',
+    ],
+    [
+      "a `)` before the next name, its value in '…'",
+      `token: x)password='${FAKE}' y`,
+      `token: ${REDACTED}'${REDACTED}' y`,
+      'token: ',
+    ],
+  ] as const)('%s', (_label, text, byRules, lineStart) => {
+    expect(readOwn(text)).toEqual({ value: byRules, redactedValues: 2 });
+    expect(readByRules(text)).toEqual({ value: byRules, redactedValues: 2 });
+    // The tail check hides the rest of the line on top: the value after the first name did not
+    // close cleanly.
+    const scrubbed = scrubSecretValues(text);
+    expect(scrubbed.value).toBe(`${lineStart}${REDACTED}`);
+    expect(scrubbed.redactedTails).toBe(1);
+    expect(scrubSecretValues(scrubbed.value).value).toBe(scrubbed.value);
+    expect(fakesIn(released.scrubSecretValues(text).value)).toBe(1);
+  });
+
+  it('text written against the next name after a `;`: the rules take it for that name, and the floor and the tail check hide it', () => {
+    // Known limit of the rules (review #493 on #1586): a name takes in what is written against it.
+    // They read on past a `;` only where it is the value's first character (`a ; first` above);
+    // after `x;` the bare value stops, and `ab<FAKE>API_TOKEN` is the next pair's name. Read on
+    // there instead, `token=x,api_key="…"` kept the next value. v0.70.0 read on, and as the floor
+    // it hides the text; the tail check hides the line from the first value on as well, so
+    // nothing that is returned shows it.
+    const text = `token=x;ab${FAKE}API_TOKEN="v" y`;
+    expect(readOwn(text)).toEqual({
+      value: `token=${REDACTED}ab${FAKE}API_TOKEN="${REDACTED}" y`,
+      redactedValues: 2,
+    });
+    expect(fakesIn(readByRules(text).value)).toBe(0);
+    expect(fakesIn(scrubSecretValues(text, { tailCheck: false }).value)).toBe(0);
+    const scrubbed = scrubSecretValues(text);
+    expect(scrubbed.value).toBe(`token=${REDACTED}`);
+    expect(scrubbed.redactedTails).toBe(1);
+    expectFloored(text);
+  });
+});
+
 describe('a quoted value closed right against more of its word (legacy 937)', () => {
   // Read to the quote that closed it, a value was its `"…"` or `'…'` alone, and the text written
   // right against that quote was kept, in main, in v0.70.0 and before (`TOKEN="[redacted]"<密钥>`).
