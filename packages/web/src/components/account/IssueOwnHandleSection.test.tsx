@@ -54,6 +54,9 @@ describe('IssueOwnHandleSection', () => {
     expect(hint).toContain('平台管理员在「集成 → 外部运行时」里也看得到');
     // Not as if platform administrators read it in the audit log.
     expect(hint).not.toContain('和平台管理员都看得到');
+    // Nor only while the Handle is live: the same hint is on a service account's issue form, whose
+    // session has no expiry and stays listed under External runtimes until it is revoked.
+    expect(hint).not.toContain('有效期间');
   });
 
   it('legacy 902: sends the note trimmed, shows the session’s short id and note once issued, and says a credential-looking note on its field', async () => {
