@@ -885,6 +885,12 @@ export const ExternalRuntimeWireSchema = z
     status: z.string(),
     createdAt: z.string(),
     expiresAt: z.string().nullable(),
+    /** Legacy 904: the session's short id (`sessionShortId`) and the note the person gave when
+     *  issuing its Handle (`issue_handle` / `issue_service_handle` `note`, null without one) —
+     *  as `list_handles` shows them, so two sessions of the same kind and member can be told
+     *  apart before one is revoked. */
+    sessionShortId: z.string(),
+    sessionNote: z.string().nullable(),
   })
   .strict();
 export type ExternalRuntimeWire = z.infer<typeof ExternalRuntimeWireSchema>;

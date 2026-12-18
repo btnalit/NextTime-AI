@@ -29,6 +29,7 @@ import {
   ExecutionReadinessWireSchema,
   GatekeeperDetailWireSchema,
   internalAuthorizationHeader,
+  sessionShortId,
 } from '@nexttime/shared';
 import type { FastifyInstance } from 'fastify';
 import { generateKeyPair } from 'jose';
@@ -1664,6 +1665,48 @@ describe.runIf(DATABASE_URL !== undefined)(
         const after =
           await callAsAdmin<ListEnvelope<ExternalRuntimeWire>>('list_external_runtimes');
         expect(after.items.find((r) => r.sessionId === issued.sessionId)).toBeUndefined();
+      });
+
+      it('legacy 904: each session lists its short id and note as list_handles shows them, so two of one kind and member can be told apart', async () => {
+        type Issued = { sessionId: string; sessionShortId: string; sessionNote: string | null };
+        // A note carrying a zero-width space reads as `\u{200B}`, as it does in list_handles.
+        const noted = await callAsOwner<Issued>('issue_handle', {
+          sessionKind: 'interactive',
+          ttlSeconds: 3600,
+          note: '本机 Claude Code\u200B',
+        });
+        const bare = await callAsOwner<Issued>('issue_handle', {
+          sessionKind: 'interactive',
+          ttlSeconds: 3600,
+        });
+        const listed = async (sessionId: string) =>
+          (
+            await callAsAdmin<ListEnvelope<ExternalRuntimeWire>>('list_external_runtimes')
+          ).items.find((r) => r.sessionId === sessionId);
+
+        expect(await listed(noted.sessionId)).toMatchObject({
+          principalId: ownerPrincipalId,
+          sessionKind: 'mcp_session',
+          sessionShortId: noted.sessionShortId,
+          sessionNote: '本机 Claude Code\\u{200B}',
+        });
+        expect(noted.sessionShortId).toBe(sessionShortId(noted.sessionId));
+        expect(await listed(bare.sessionId)).toMatchObject({
+          sessionShortId: sessionShortId(bare.sessionId),
+          sessionNote: null,
+        });
+
+        // A note kept before the write-time check (#1549) still holding a credential reads masked.
+        const secret = 'FAKEabcdefghijklmnopqrstuvwxyz';
+        await withAdminClient(pool, (client) =>
+          client.query('update sessions set note = $1 where id = $2', [
+            `采集器 password: ${secret}`,
+            bare.sessionId,
+          ]),
+        );
+        const masked = (await listed(bare.sessionId))?.sessionNote;
+        expect(masked).toContain('[redacted]');
+        expect(masked).not.toContain(secret.slice(0, 12));
       });
     });
 
