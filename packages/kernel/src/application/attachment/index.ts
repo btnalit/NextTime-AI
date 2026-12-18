@@ -30,6 +30,7 @@ export {
   type ProcessingErrorLogEntry,
   type ProcessingErrorLogFields,
   ATTACHMENT_PARSER_SERVICE,
+  ATTACHMENT_PROCESSING_MAX_ERRORS,
   attachmentParserConfigured,
   attachmentParserHealth,
   attachmentProcessingReadout,

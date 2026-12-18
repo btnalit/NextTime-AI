@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { processingErrorLogEntry, processingErrorLogFields } from './processing.js';
+import {
+  processingErrorLogEntry,
+  processingErrorLogFields,
+  refusedWhatWasRead,
+} from './processing.js';
 
 // Credentials review of #1774 (attachment-processing-error-row-detail-in-logs): a constraint that
 // fails while a parsed file is settled carries the row in `detail` ("Failing row contains (…)"),
@@ -105,5 +109,44 @@ describe('processingErrorLogEntry', () => {
   it('is the error’s kind alone for a sweep’s scan, which has no attachment', () => {
     const err = new TypeError('x');
     expect(processingErrorLogEntry(err)).toEqual({ error: processingErrorLogFields(err) });
+  });
+});
+
+// Legacy 1059 (kernel and credentials review of #1815): what counts towards failing an attachment
+// is the database refusing what was read from it, never an error that says nothing of the file —
+// failing it releases its content, which cannot be undone.
+describe('refusedWhatWasRead', () => {
+  const coded = (code: unknown) => Object.assign(new Error('x'), { code });
+
+  it('is a data exception, a constraint or a program limit', () => {
+    for (const code of ['22001', '22021', '22P02', '23505', '23514', '54000', '54001']) {
+      expect(refusedWhatWasRead(coded(code)), code).toBe(true);
+    }
+  });
+
+  it('is not a lost connection, a deadlock, too many connections, a shutdown, a wrong query or no SQLSTATE', () => {
+    for (const code of [
+      '08006',
+      '40001',
+      '40P01',
+      '53300',
+      '57P01',
+      '42P01',
+      'XX000',
+      '2200',
+      '220011',
+      'E54000',
+      'ERR_23505',
+      'ECONNRESET',
+      'ERR_STREAM',
+      22001,
+      undefined,
+    ]) {
+      expect(refusedWhatWasRead(coded(code)), String(code)).toBe(false);
+    }
+    expect(refusedWhatWasRead(new TypeError('x'))).toBe(false);
+    // Only an Error carries one: a thrown object is not the database's.
+    expect(refusedWhatWasRead({ code: '23514' })).toBe(false);
+    expect(refusedWhatWasRead(null)).toBe(false);
   });
 });
