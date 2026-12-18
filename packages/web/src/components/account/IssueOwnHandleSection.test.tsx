@@ -43,6 +43,19 @@ describe('IssueOwnHandleSection', () => {
     );
   });
 
+  it('legacy 1134: the note hint says where each reader sees the note: the workspace audit, and the platform’s external runtimes', () => {
+    const call = vi.fn(async (name: string) => {
+      if (name === 'list_gatekeepers') return { items: [], nextCursor: null };
+      throw new Error(`unscripted ${name}`);
+    });
+    render(<IssueOwnHandleSection http={{ call } as unknown as CapabilityCaller} />);
+    const hint = screen.getByText(/写这个凭证给谁用/).textContent ?? '';
+    expect(hint).toContain('能看本工作区审计的人（所有者、审计员）在那里看得到');
+    expect(hint).toContain('平台管理员在「集成 → 外部运行时」里也看得到');
+    // Not as if platform administrators read it in the audit log.
+    expect(hint).not.toContain('和平台管理员都看得到');
+  });
+
   it('legacy 902: sends the note trimmed, shows the session’s short id and note once issued, and says a credential-looking note on its field', async () => {
     let refuse = true;
     const call = vi.fn(async (name: string) => {

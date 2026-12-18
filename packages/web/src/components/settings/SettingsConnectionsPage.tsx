@@ -45,8 +45,8 @@ export function SettingsConnectionsPage({ http }: SettingsConnectionsPageProps) 
         description={
           workspaceName !== null
             ? t(
-                `「${workspaceName}」接入的系统，有的按成员各自的账户执行，有的用平台配置的共享凭证；按成员账户执行的，在这里录入你自己的。`,
-                `Some systems ${workspaceName} is connected to run on each member’s own account, others on a credential the platform shares; for the first kind, enter yours here.`,
+                `「${workspaceName}」接入的系统，有的按成员各自的账户执行，有的用平台配置的共享凭证或门自己的凭证；按成员账户执行的，在这里录入你自己的。`,
+                `Some systems ${workspaceName} is connected to run on each member’s own account, others on a credential the platform shares or the gate’s own; for the first kind, enter yours here.`,
               )
             : undefined
         }
@@ -111,8 +111,8 @@ function MyAccountsSection({ http }: { readonly http: CapabilityCaller }) {
           data-testid="settings-no-member-credentials"
         >
           {t(
-            '这个工作区接入的系统都用平台配置的共享凭证，没有要你录入的。',
-            'Every system this workspace uses runs on a credential the platform shares, so there is nothing for you to enter.',
+            '这个工作区接入的系统都用平台配置的共享凭证或门自己的凭证，没有要你录入的。',
+            'Every system this workspace uses runs on a credential the platform shares or the gate’s own, so there is nothing for you to enter.',
           )}
         </p>
       ) : rows.length === 0 ? (
