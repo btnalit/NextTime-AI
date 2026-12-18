@@ -611,8 +611,13 @@ export function SystemAccessCard({
         </div>
         <div className="data-row-meta" data-testid="gatekeeper-ops-summary">
           <span>
-            {/* The short id differs on every run: data-volatile masks it in the screenshot gate. */}
-            gate <span data-volatile="">{shortId(gate.gateId)}</span>
+            {/* The short id differs on every run: data-volatile masks it in the screenshot gate.
+                Monospace (legacy 1126, #1833 UX): every card's id is the same width, so whether the
+                link after it wraps does not depend on which id a gate happened to get. */}
+            gate{' '}
+            <span className="mono" data-volatile="">
+              {shortId(gate.gateId)}
+            </span>
             {t(
               ` · ${gate.observeOperationCount} 个只读操作 · ${gate.executeOperationCount} 个写操作`,
               ` · ${gate.observeOperationCount} read op(s) · ${gate.executeOperationCount} write op(s)`,
