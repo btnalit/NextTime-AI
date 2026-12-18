@@ -3,9 +3,12 @@ import {
   HttpTransport,
   NO_REDIRECTS,
   TransportInvokeError,
+  UNCHECKED_ANSWER,
+  credentialEchoLine,
   encodePathSegment,
   failedAfterAnswer,
   failedBeforeAnswer,
+  injectedCredentialMask,
   refuseRedirect,
   resolveBindingUrl,
 } from '@nexttime/gatekeeper-base';
@@ -145,6 +148,19 @@ export class RagflowTransport implements Transport {
     const fetchImpl = this.options.fetchImpl ?? fetch;
     const what = `ragflow transport: POST ${url.pathname}`;
     const headers = { ...credentialAuthorizationHeader(ctx.credential) };
+    // Legacy 961 / 1047 (#1727 X4): what RAGFlow writes back leaves the gate with this call's
+    // credential masked, as `HttpTransport.invoke` does for every other Operation — the redirect
+    // target a refusal names and the answer alike.
+    const mask = injectedCredentialMask(headers);
+    const masked = <T>(value: T): T => {
+      const result = mask.apply(value);
+      if (result.masked > 0) {
+        (this.options.log ?? ((line: string) => console.error(line)))(
+          credentialEchoLine(what, result.masked),
+        );
+      }
+      return result.value;
+    };
     const controller = new AbortController();
     const timeout = setTimeout(
       () => controller.abort(),
@@ -169,7 +185,7 @@ export class RagflowTransport implements Transport {
       } catch (err) {
         throw failedBeforeAnswer(what, err);
       }
-      await refuseRedirect(what, response, url);
+      await refuseRedirect(what, response, url, masked);
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
         throw new TransportInvokeError(`${what} responded ${response.status}`);
@@ -180,7 +196,15 @@ export class RagflowTransport implements Transport {
       } catch (err) {
         throw failedAfterAnswer(what, response.status, 'its answer could not be read', err);
       }
-      const data: unknown = text.length > 0 ? safeJsonParse(text) : undefined;
+      // Parsed first: JSON escapes in the answer are undone before the mask reads its strings.
+      const parsed: unknown = text.length > 0 ? safeJsonParse(text) : undefined;
+      let data: unknown;
+      try {
+        data = masked(parsed);
+      } catch (err) {
+        // Nested past what the mask can walk: it does not leave unread (legacy 961).
+        throw failedAfterAnswer(what, response.status, UNCHECKED_ANSWER, err);
+      }
       return { data };
     } finally {
       clearTimeout(timeout);

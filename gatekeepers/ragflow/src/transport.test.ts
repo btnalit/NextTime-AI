@@ -234,6 +234,111 @@ describe('RagflowTransport', () => {
       expect(err.message).toMatch(message);
     });
 
+    // Legacy 1047 (#1727 X4): the upload sends its own request, so it masks its own credential in
+    // what RAGFlow writes back, as `HttpTransport` does for every other Operation (legacy 961).
+    // FAKE values only.
+    describe("the answer leaves without this gate's own credential (legacy 961, 1047)", () => {
+      const TOKEN = 'FAKE-ragflow-token-0123/abc+def=';
+      const answering = (body: string, init?: ResponseInit) =>
+        vi.fn(async () => new Response(body, init));
+
+      it('masks the echoed header, the token alone and its percent-encoding; logs only the count', async () => {
+        const log = vi.fn();
+        const fetchImpl = answering(
+          JSON.stringify({
+            code: 0,
+            data: [{ id: 'doc1', name: 'note.txt' }],
+            debug: {
+              headers: { Authorization: `Bearer ${TOKEN}` },
+              url: `${BASE_URL}/x?access_token=${encodeURIComponent(TOKEN)}`,
+            },
+          }),
+        );
+        const transport = new RagflowTransport({
+          baseUrl: BASE_URL,
+          fetchImpl: fetchImpl as never,
+          log,
+        });
+        const result = await transport.invoke(uploadOperation, uploadParams, {
+          credential: { token: TOKEN },
+        });
+        expect(result.data).toEqual({
+          code: 0,
+          data: [{ id: 'doc1', name: 'note.txt' }],
+          debug: {
+            headers: { Authorization: '[redacted]' },
+            url: `${BASE_URL}/x?access_token=[redacted]`,
+          },
+        });
+        expect(JSON.stringify(result.data)).not.toContain('FAKE-ragflow-token');
+        expect(log.mock.calls).toEqual([
+          [
+            "ragflow transport: POST /api/v1/datasets/ds1/documents: the target's answer held this gate's own credential 2 times; masked before the answer left the gate (legacy 961)",
+          ],
+        ]);
+      });
+
+      it('masks it in an answer that is not JSON', async () => {
+        const transport = new RagflowTransport({
+          baseUrl: BASE_URL,
+          fetchImpl: answering(`upstream said: token ${TOKEN}`) as never,
+          log: () => {},
+        });
+        const result = await transport.invoke(uploadOperation, uploadParams, {
+          credential: { token: TOKEN },
+        });
+        expect(result.data).toBe('upstream said: token [redacted]');
+      });
+
+      it('masks it where a redirect pointed', async () => {
+        const log = vi.fn();
+        const transport = new RagflowTransport({
+          baseUrl: BASE_URL,
+          fetchImpl: answering('', {
+            status: 302,
+            headers: { location: `/login/${encodeURIComponent(TOKEN)}/next` },
+          }) as never,
+          log,
+        });
+        const thrown = await transport
+          .invoke(uploadOperation, uploadParams, { credential: { token: TOKEN } })
+          .catch((err: unknown) => err);
+        expect(thrown).toBeInstanceOf(TransportInvokeError);
+        expect((thrown as Error).message).toContain('/login/[redacted]/next');
+        expect((thrown as Error).message).not.toContain('FAKE-ragflow-token');
+        expect(log).toHaveBeenCalledTimes(1);
+      });
+
+      it('leaves an answer as it was when the call carried no credential', async () => {
+        const log = vi.fn();
+        const body = { code: 0, echo: `Bearer ${TOKEN}` };
+        const transport = new RagflowTransport({
+          baseUrl: BASE_URL,
+          fetchImpl: answering(JSON.stringify(body)) as never,
+          log,
+        });
+        const result = await transport.invoke(uploadOperation, uploadParams, {});
+        expect(result.data).toEqual(body);
+        expect(log).not.toHaveBeenCalled();
+      });
+
+      it('refuses an answer nested past what the mask can walk rather than hand it back unread', async () => {
+        const depth = 200_000;
+        const transport = new RagflowTransport({
+          baseUrl: BASE_URL,
+          fetchImpl: answering(`${'['.repeat(depth)}"${TOKEN}"${']'.repeat(depth)}`) as never,
+          log: () => {},
+        });
+        const thrown = await transport
+          .invoke(uploadOperation, uploadParams, { credential: { token: TOKEN } })
+          .catch((err: unknown) => err);
+        expect(thrown).toBeInstanceOf(TransportOutcomeUnknownError);
+        expect((thrown as Error).message).toContain(
+          "its answer is nested too deep to check for this gate's credential",
+        );
+      });
+    });
+
     it('simulate describes the upload without calling fetch (no side effects)', async () => {
       const fetchImpl = vi.fn();
       const transport = new RagflowTransport({ baseUrl: BASE_URL, fetchImpl: fetchImpl as never });

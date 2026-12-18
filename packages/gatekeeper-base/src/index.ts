@@ -181,6 +181,9 @@ export {
   redirectRefusalMessage,
   redirectTargetForDisplay,
   refuseRedirect,
+  UNCHECKED_ANSWER,
+  credentialEchoLine,
+  injectedCredentialMask,
 } from './kinds/index.js';
 export type {
   Transport,
@@ -195,6 +198,7 @@ export type {
   McpToolLike,
   McpToolsListResult,
   RedirectAdvice,
+  InjectedCredentialMask,
   CliTransportOptions,
   ExecFileFn,
   SshTransportOptions,
