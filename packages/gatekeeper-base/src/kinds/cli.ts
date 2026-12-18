@@ -63,7 +63,9 @@ export function renderCommandTemplate(template: string, params: Record<string, u
     .filter((token) => token.length > 0)
     .map((token) => {
       const isFlagToken = token.startsWith('-');
-      const rendered = token.replace(/\{([^}]+)\}/g, (_match, name: string) => {
+      // No brace inside a placeholder: a run of `{` with no `}` is read once (CodeQL
+      // `js/polynomial-redos`, as ssh.ts).
+      const rendered = token.replace(/\{([^{}]+)\}/g, (_match, name: string) => {
         const value = params[name];
         if (value === undefined) {
           // Before anything runs (legacy 310): a plain failure, not an unclassified one.

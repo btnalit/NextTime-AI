@@ -49,6 +49,15 @@ describe('renderCommandTemplate', () => {
     const argv = renderCommandTemplate('fake-cli restart {container}', { container: 'c1' });
     expect(argv).toEqual(['fake-cli', 'restart', 'c1']);
   });
+
+  it('reads a template of many "{" with no "}" in linear time (CodeQL js/polynomial-redos, as ssh.ts)', () => {
+    const started = Date.now();
+    const token = `${'{'.repeat(100_000)}x`;
+    expect(renderCommandTemplate(`echo ${token}`, {})).toEqual(['echo', token]);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    // `{a{b}` is the placeholder `{b}` after the literal `{a`.
+    expect(renderCommandTemplate('echo {a{b}', { b: 'v' })).toEqual(['echo', '{av']);
+  });
 });
 
 describe('CliTransport', () => {

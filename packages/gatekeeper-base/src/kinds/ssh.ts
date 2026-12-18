@@ -91,9 +91,8 @@ const UNCLASSIFIED_DEFAULT: SshClassification = {
  * might: a vertical tab, a form feed, U+0085, U+2028, U+2029. Quotes and backslashes are not read: the gate does not know the remote's
  * quoting rules, and a quote it read differently from the remote would hide a second command, so a
  * quoted or escaped boundary cuts too — the safe side, since every part must then be classified.
- * That holds for a param value a `command_template` rendered as well: `shellQuote`'s single quotes
- * make it one word for a POSIX shell, not for a device CLI such as RouterOS, which does not read
- * them.
+ * A `command_template` param value never holds one: the gate refuses it before the line is built
+ * (`assertTemplateValue`, legacy 1006).
  */
 const COMMAND_BOUNDARY = /[;&|`(){}[\]<>\r\n\v\f\u0085\u2028\u2029]/;
 
@@ -366,11 +365,11 @@ export interface SshTransportOptions {
   readonly execTimeoutMs?: number;
 }
 
-/** Resolves the literal command to run: a `command_template` is rendered like the `cli` transport
- *  (`{name}` substitution, one shell token per param — see `cli.ts`); a `command_pattern` binding
- *  takes the literal command from `params.command`, and requires the whole of it to match that
- *  Operation's own declared pattern (defense in depth: a caller cannot invoke a loosely-classified
- *  Operation with an unrelated command string, nor append one — legacy 195). */
+/** Resolves the literal command to run: a `command_template` is rendered word by word like the
+ *  `cli` transport (`renderCommandTemplate`); a `command_pattern` binding takes the literal command
+ *  from `params.command`, and requires the whole of it to match that Operation's own declared
+ *  pattern (defense in depth: a caller cannot invoke a loosely-classified Operation with an
+ *  unrelated command string, nor append one — legacy 195). */
 const SHELL_SAFE_WORD = /^[A-Za-z0-9_./:@%+=,-]+$/;
 
 /** One shell word: a value made only of shell-inert characters is passed through unchanged (so
@@ -389,6 +388,124 @@ export class SshCommandRejectedError extends OperationRefusedError {
     super(`ssh transport: command rejected — ${reason}`);
     this.name = 'SshCommandRejectedError';
   }
+}
+
+const QUOTE_OR_BACKSLASH = /['"\\]/;
+
+/** A C0 control character other than a tab (whitespace, refused as such), or DEL. */
+function hasControlCharacter(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if ((code < 0x20 && code !== 0x09) || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * Legacy 1006: a `command_template` param value may hold no command boundary (`COMMAND_BOUNDARY`),
+ * no quote or backslash, no other control character and no whitespace, on any Operation whatever
+ * its mode. `shellQuote` makes a value one word for a POSIX shell, but a device CLI such as
+ * RouterOS does not read single quotes: there `'a; reboot'` is two commands, and `'x disabled=yes'`
+ * is two words of one command — an argument the template never had. 148 classifies a second
+ * command, but a part no rule matches is unclassified — execute, medium — which a medium execute
+ * Operation declares, and once someone has said "always allow" for it the policy engine lets it run
+ * with no person looking. The gate does not know the remote's quoting rules, so it refuses the
+ * value instead: what is left is one word on any remote we know, which can start no other command,
+ * add no word, hand output nowhere and open or close no quote. One word can still be read as a
+ * named argument or a list (`count=100000`, `a,b` on RouterOS): a positional param is narrowed in
+ * `params_schema` (`pattern`, `enum`), which the gate does not guess at. A value that needs
+ * spaces goes through a `command_pattern` binding, whose pattern the operator writes to allow them
+ * (coordinator's decision on 1006, 2026-12-18). The refusal names the param, never the value (a
+ * template may take a password).
+ */
+function assertTemplateValue(operationName: string, name: string, text: string): void {
+  const held = COMMAND_BOUNDARY.test(text)
+    ? 'a command boundary (; & | ` ( ) { } [ ] < > or a line break)'
+    : QUOTE_OR_BACKSLASH.test(text)
+      ? 'a quote or a backslash'
+      : hasControlCharacter(text)
+        ? 'a control character'
+        : /\s/.test(text)
+          ? 'whitespace'
+          : undefined;
+  if (held !== undefined) {
+    throw new SshCommandRejectedError(
+      `param "${name}" of operation "${operationName}" holds ${held}, which a command_template value may not: a remote that does not read single quotes would read it as part of the command line — an Operation whose values need such characters takes a command_pattern binding that allows them`,
+    );
+  }
+}
+
+/** A `{name}`: no brace inside it, so a run of `{` with no `}` is read once, not once from each
+ *  `{` (a polynomial read, CodeQL `js/polynomial-redos`). */
+const TEMPLATE_PLACEHOLDER = /\{([^{}]+)\}/g;
+
+/** A quote or a backslash in a template word that holds a placeholder: the operator quoting or
+ *  escaping the value themself (`"{a}"`, `''{a}`, `\{a}`). */
+const QUOTED_PLACEHOLDER_WORD = /['"\\]/;
+
+/**
+ * Renders one whitespace-separated word of a `command_template`: each `{name}` becomes its param's
+ * value, checked (`assertTemplateValue`) and quoted (`shellQuote`, for the characters a POSIX shell
+ * would still expand: `$`, `*`, `~` and the like) — one shell word per param.
+ * A word that does not start with `-` in the template may not start with `-` once filled in (legacy
+ * 1006, external review X5, the rule `cli.ts` has): the remote program would read the value as an
+ * option, not as the value the template meant. A word the operator began with `-`
+ * (`--name={container}`) is the operator's own option, so a value glued onto it is exempt.
+ */
+function renderTemplateWord(
+  operationName: string,
+  word: string,
+  bag: Record<string, unknown>,
+): string {
+  const placeholders = [...word.matchAll(TEMPLATE_PLACEHOLDER)];
+  if (placeholders.length > 0 && QUOTED_PLACEHOLDER_WORD.test(word)) {
+    // The gate quotes each value itself; a quote the operator put around it would undo that —
+    // inside `"…"` a POSIX shell expands the value's `$NAME`, and the `-` check below would read
+    // `"-la"` where the remote reads the option `-la` (credentials seat on #1813).
+    throw new SshCommandRejectedError(
+      `the command_template word "${word}" of operation "${operationName}" quotes or escapes a placeholder itself: the gate quotes each value — write the placeholder bare`,
+    );
+  }
+  let rendered = '';
+  let unquoted = '';
+  let last = 0;
+  for (const match of placeholders) {
+    const at = match.index ?? 0;
+    const name = match[1] ?? '';
+    const value = bag[name];
+    if (value === undefined) {
+      // Before the target is touched (legacy 310): a plain failure, not an unclassified one.
+      throw new TransportInvokeError(
+        `ssh transport: missing param "${name}" for operation "${operationName}"`,
+      );
+    }
+    const text = String(value);
+    assertTemplateValue(operationName, name, text);
+    rendered += word.slice(last, at) + shellQuote(text);
+    unquoted += word.slice(last, at) + text;
+    last = at + match[0].length;
+  }
+  unquoted += word.slice(last);
+  if (!word.startsWith('-') && unquoted.startsWith('-')) {
+    throw new SshCommandRejectedError(
+      `the command_template word "${word}" of operation "${operationName}" would start with "-" with these params: the remote program would read it as an option — put the option's own name before the placeholder in the template (--flag={name}) if an option is meant`,
+    );
+  }
+  return rendered + word.slice(last);
+}
+
+/** Renders a `command_template` word by word (`renderTemplateWord`), keeping the whitespace
+ *  between the words as the operator wrote it. Like `cli.ts`, a placeholder lies within one word:
+ *  `{a b}` is two words of literal text, not a placeholder. */
+function renderCommandTemplate(
+  operationName: string,
+  template: string,
+  bag: Record<string, unknown>,
+): string {
+  return template
+    .split(/(\s+)/)
+    .map((word) => (word.trim() === '' ? word : renderTemplateWord(operationName, word, bag)))
+    .join('');
 }
 
 /** A command line is refused when it starts with `-` (would be read as an ssh option — belt to
@@ -465,21 +582,12 @@ function resolveCommand(operation: Operation, params: unknown): string {
         `ssh transport: operation "${operation.name}"'s command_template is empty`,
       );
     }
-    return operation.binding.command_template.replace(/\{([^}]+)\}/g, (_m, name: string) => {
-      const value = bag[name];
-      if (value === undefined) {
-        // Before the target is touched (legacy 310): a plain failure, not an unclassified one.
-        throw new TransportInvokeError(
-          `ssh transport: missing param "${name}" for operation "${operation.name}"`,
-        );
-      }
-      // One shell *word* per param: the template is a remote shell line, so a raw value like
-      // `eth0; reload` would run two commands. POSIX single-quoting makes the value inert for a
-      // POSIX shell (review lane 5, P0-2) — not for a device CLI that does not read the quotes, so
-      // the policy table still classifies what the value holds (legacy 148). Templates must not
-      // quote placeholders themselves.
-      return shellQuote(String(value));
-    });
+    // One shell *word* per param: the template is a remote shell line, so a raw value like
+    // `eth0; reload` would run two commands. POSIX single-quoting makes a value inert for a POSIX
+    // shell (review lane 5, P0-2) but not for a device CLI that does not read the quotes, so a value
+    // that could cut the line there is refused (legacy 1006), and the policy table still classifies
+    // the line and each part of it (legacy 148). Templates must not quote placeholders themselves.
+    return renderCommandTemplate(operation.name, operation.binding.command_template, bag);
   }
   const command = bag.command;
   if (typeof command !== 'string' || command.length === 0) {
