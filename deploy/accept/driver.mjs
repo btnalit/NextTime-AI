@@ -30,7 +30,15 @@
 //     Turn's tool-call outcomes counted from the ephemeral chat.stream deltas: TOOL_CALLS
 //     (toolCallStarted), TOOL_ENDED (toolCallEnded), TOOL_ERRORS (toolCallEnded with
 //     isError:true), TOOL_ERRORS_KNOWN (toolCallEnded that carried an isError at all — 0 on a
-//     runtime that predates the field), TOOL_NAMES and TOOL_ERROR_NAMES (comma-joined). On timeout
+//     runtime that predates the field), TOOL_NAMES and TOOL_ERROR_NAMES (comma-joined). Legacy 160:
+//     once the Turn has ended, also what the kernel stored of those calls (`get_turn_tool_calls`,
+//     the `role: 'tool'` records a reload shows): TOOL_RECORDS (how many; empty when not read —
+//     the Turn did not end, or the read was refused, TOOL_RECORDS_ERROR= then says why) and
+//     TOOL_RECORD_MISMATCH (empty when every call seen live has one record with its name and an
+//     outcome that matches how it ended live — `failed` for isError:true, `done` for any other end,
+//     `not_finished` for no end — and no record is of a call not seen live; otherwise the first
+//     few disagreements, `;`-joined). A call with no record is read again, up to three times a
+//     second apart, before it is reported. On timeout
 //     the default is to report TURN_STATUS= (empty) and exit 0 — accept_s2's entry-mode-gap
 //     scenarios deliberately never settle and the caller needs to observe that; pass `strict` as
 //     the fifth argument (accept_s1.sh) to make a timeout an ERROR= + exit 1 instead. Pass
@@ -117,6 +125,7 @@
 // Endpoints come from the environment so the test can point the driver at a local fake kernel:
 // KERNEL_HTTP (default http://kernel:8080) and WS_URL (default ws://kernel:8080/ws).
 // GATE_TOKEN_FILE (default /run/secrets/gate_token) is read only by gate-health.
+// RECORD_READ_INTERVAL_MS (default 1000) is send-and-wait's wait between reads of a Turn's records.
 
 import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
@@ -126,6 +135,8 @@ const WS_URL = process.env.WS_URL || 'ws://kernel:8080/ws';
 const GATE_TOKEN_FILE = process.env.GATE_TOKEN_FILE || '/run/secrets/gate_token';
 const GATE_HOST_HTTP = process.env.GATE_HOST_HTTP || 'http://gate-host:8083';
 const RPC_TIMEOUT_MS = Number(process.env.RPC_TIMEOUT_MS || 30000);
+/** send-and-wait's wait between reads of a Turn's tool-call records (legacy 160). */
+const RECORD_READ_INTERVAL_MS = Number(process.env.RECORD_READ_INTERVAL_MS || 1000);
 
 function connect(url, headers) {
   return new Promise((resolve, reject) => {
@@ -394,6 +405,11 @@ async function cmdSendAndWait(args) {
   if (autoApproveGates.size > 0) await sweepPending().catch(() => {});
 
   const history = await call(ws, nextId(), 'get_chat_history', { chatId });
+  // Legacy 160: only once the Turn has ended — the kernel stores a call's record as the call ends,
+  // and one still open as `not_finished` before it writes the Turn's end.
+  const records = turnStatus
+    ? await readToolCallRecords(token, turnId, toolStats)
+    : { count: '', error: '', mismatch: '' };
 
   print({
     CHAT_ID: chatId,
@@ -402,6 +418,9 @@ async function cmdSendAndWait(args) {
     ECHO_SEEN: echoSeen ? 1 : 0,
     HISTORY_COUNT: history.items.length,
     ...toolStatsFields(toolStats),
+    TOOL_RECORDS: records.count,
+    TOOL_RECORDS_ERROR: records.error,
+    TOOL_RECORD_MISMATCH: records.mismatch,
     ...(autoApproveGates.size > 0 ? { APPROVED: approved.join(',') } : {}),
   });
   ws.close();
@@ -616,7 +635,19 @@ function newToolStats() {
     names: [],
     errorNames: [],
     byId: new Map(),
+    /** Legacy 160: every call id seen live, in order, with how it ended live (`isError` as sent,
+     *  `ended` false while no end was seen). */
+    live: new Map(),
   };
+}
+
+function liveCall(stats, toolCallId) {
+  let entry = stats.live.get(toolCallId);
+  if (entry === undefined) {
+    entry = { name: undefined, ended: false, isError: undefined };
+    stats.live.set(toolCallId, entry);
+  }
+  return entry;
 }
 
 /** One `chat.stream` payload (`toolCallStarted` / `toolCallEnded`); anything else is ignored. */
@@ -625,11 +656,20 @@ function recordStreamPayload(stats, payload) {
     stats.calls += 1;
     const name = typeof payload.name === 'string' ? payload.name : '?';
     stats.names.push(name);
-    if (typeof payload.toolCallId === 'string') stats.byId.set(payload.toolCallId, name);
+    if (typeof payload.toolCallId === 'string') {
+      stats.byId.set(payload.toolCallId, name);
+      liveCall(stats, payload.toolCallId).name =
+        typeof payload.name === 'string' ? payload.name : undefined;
+    }
     return;
   }
   if (payload.streamKind === 'toolCallEnded') {
     stats.ended += 1;
+    if (typeof payload.toolCallId === 'string') {
+      const entry = liveCall(stats, payload.toolCallId);
+      entry.ended = true;
+      entry.isError = typeof payload.isError === 'boolean' ? payload.isError : undefined;
+    }
     if (typeof payload.isError === 'boolean') {
       stats.errorsKnown += 1;
       if (payload.isError) {
@@ -651,6 +691,83 @@ function toolStatsFields(stats) {
     TOOL_NAMES: stats.names.join(','),
     TOOL_ERROR_NAMES: stats.errorNames.join(','),
   };
+}
+
+// ---- Legacy 160: the Turn's stored tool-call records against what went out live ----------------
+
+/** How many disagreements TOOL_RECORD_MISMATCH lists before `(+N more)`. */
+const MISMATCHES_SHOWN = 5;
+/** Reads of the records while a call seen live has none (a second apart). */
+const RECORD_READ_ATTEMPTS = 3;
+
+/** The outcome the kernel stores for a call that ended live this way (application/chat/
+ *  event-sink.ts: `failed` only for `isError: true`; a call still open at the Turn's end is
+ *  `not_finished`). */
+function expectedOutcome(call) {
+  if (!call.ended) return 'not_finished';
+  return call.isError === true ? 'failed' : 'done';
+}
+
+/**
+ * The disagreements between the calls seen live (`stats.live`) and the Turn's stored records
+ * (`get_turn_tool_calls` items): a call with no record (not counted when the list was cut at its
+ * limit, `truncated`), a record whose name or outcome differs, a record of a call never seen live.
+ * `missing` is how many calls had no record.
+ */
+function compareToolCallRecords(stats, items, truncated) {
+  const stored = new Map();
+  for (const item of items) {
+    const content = item?.content;
+    if (item?.role !== 'tool' || content?.kind !== 'tool_call') continue;
+    if (typeof content.toolCallId === 'string') stored.set(content.toolCallId, content);
+  }
+  const problems = [];
+  let missing = 0;
+  for (const [toolCallId, call] of stats.live) {
+    const record = stored.get(toolCallId);
+    if (record === undefined) {
+      if (!truncated) {
+        missing += 1;
+        problems.push(`${toolCallId}: no record`);
+      }
+      continue;
+    }
+    if (call.name !== undefined && record.name !== call.name) {
+      problems.push(`${toolCallId}: name ${call.name} live, ${record.name ?? 'none'} stored`);
+    }
+    const outcome = expectedOutcome(call);
+    if (record.outcome !== outcome) {
+      problems.push(`${toolCallId}: ${outcome} live, ${record.outcome} stored`);
+    }
+  }
+  for (const toolCallId of stored.keys()) {
+    if (!stats.live.has(toolCallId)) problems.push(`${toolCallId}: stored, not seen live`);
+  }
+  const shown = problems.slice(0, MISMATCHES_SHOWN);
+  if (problems.length > shown.length) shown.push(`(+${problems.length - shown.length} more)`);
+  return { count: stored.size, missing, mismatch: shown.join('; ') };
+}
+
+/** Reads the Turn's records and compares them (above). `{count, error, mismatch}` as the
+ *  TOOL_RECORDS / TOOL_RECORDS_ERROR / TOOL_RECORD_MISMATCH fields print them. */
+async function readToolCallRecords(token, turnId, stats) {
+  let compared;
+  for (let attempt = 1; ; attempt += 1) {
+    const res = await capCall(token, 'get_turn_tool_calls', { turnId });
+    const result = res.body?.result;
+    if (res.status !== 200 || !Array.isArray(result?.items)) {
+      const code = res.body?.error?.code;
+      return {
+        count: '',
+        error: `get_turn_tool_calls answered ${res.status}${typeof code === 'string' ? ` ${code}` : ''}`,
+        mismatch: '',
+      };
+    }
+    compared = compareToolCallRecords(stats, result.items, result.truncated === true);
+    if (compared.missing === 0 || attempt >= RECORD_READ_ATTEMPTS) break;
+    await new Promise((resolve) => setTimeout(resolve, RECORD_READ_INTERVAL_MS));
+  }
+  return { count: String(compared.count), error: '', mismatch: compared.mismatch };
 }
 
 /**
