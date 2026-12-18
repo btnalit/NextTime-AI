@@ -343,7 +343,8 @@ cp /tmp/gate-baselines/00-gates/axe-baseline.json packages/web/e2e/00-gates/axe-
 cp /tmp/gate-baselines/00-gates/copy-guard-baseline.json packages/web/e2e/00-gates/copy-guard-baseline.json
 
 # 4. 提交，推送，让同一个 PR 再跑一次*普通*的 web-e2e（不带 update_baselines）——应该绿；
-#    再手动重跑一次确认不是巧合（截图/axe/文案守卫的确定性证据）：
+#    再手动重跑一次确认不是巧合（截图/axe/文案守卫的确定性证据）。PR 正文写明每一页是哪一档在
+#    普通运行里超出了容差（看那次失败的报告），其余几档是跟着重拍的，审的人才不会以为三档都有实质变化：
 gh pr checks <pr-number> --watch
 ```
 
