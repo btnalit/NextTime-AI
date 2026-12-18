@@ -1829,6 +1829,73 @@ describe('CatalogPage', () => {
     expect(entry.textContent).not.toContain('输出约定');
   });
 
+  it.each([
+    ['an owner', 'owner', true],
+    ['a member, who may not read the quotas', 'member', false],
+  ] as const)(
+    'legacy 1123: above the workspace’s cap, a Worker’s detail says the cap is what its Tasks get, for %s',
+    async (_label, role, readsQuotas) => {
+      const http = scriptedHttp({
+        get_workspace: () => ({
+          id: 'ws-1',
+          name: 'Acme',
+          createdAt: '2026-01-01T00:00:00Z',
+          principalCount: 3,
+          gatekeeperCount: 1,
+          caller: { id: 'p-me', role, displayName: 'Me', kind: 'human' },
+        }),
+        list_quotas: () => ({
+          items: [
+            {
+              key: 'task.max_token_budget',
+              value: 2_000_000,
+              isDefault: true,
+              updatedBy: null,
+              updatedAt: null,
+            },
+          ],
+        }),
+        list_worker_definitions: () => ({
+          items: [
+            {
+              id: 'wd-big',
+              version: 1,
+              kind: 'worker',
+              status: 'published',
+              definition: { name: 'Big runner', systemPrompt: 'Run.', tokenBudget: 5_000_000 },
+            },
+            {
+              id: 'wd-long',
+              version: 1,
+              kind: 'worker',
+              status: 'published',
+              definition: { name: 'Long runner', systemPrompt: 'Run.', tokenBudget: 600000 },
+            },
+          ],
+        }),
+      });
+      renderPage(http, 'workers');
+      const rows = await screen.findAllByTestId('catalog-row');
+      const rowOf = (text: string) =>
+        rows.find((row) => row.textContent?.includes(text)) as HTMLElement;
+      const big = await selectRow(rowOf('Big runner'));
+      expect(within(big).getByTestId('worker-detail-token-budget').textContent).toBe(
+        '5,000,000 tokens',
+      );
+      if (readsQuotas) {
+        expect(
+          (await within(big).findByTestId('worker-detail-token-budget-capped')).textContent,
+        ).toBe('（本工作区上限 2,000,000，实际按 2,000,000）');
+      } else {
+        await waitFor(() => expect(http.calls.some((c) => c.name === 'get_workspace')).toBe(true));
+        expect(within(big).queryByTestId('worker-detail-token-budget-capped')).toBeNull();
+        expect(http.calls.some((c) => c.name === 'list_quotas')).toBe(false);
+      }
+      const long = await selectRow(rowOf('Long runner'));
+      expect(within(long).queryByTestId('worker-detail-token-budget-capped')).toBeNull();
+    },
+  );
+
   it('legacy 967 stage 4: a Worker’s detail says the token budget it declares, or that its Tasks take the workspace’s', async () => {
     const http = scriptedHttp({
       list_worker_definitions: () => ({

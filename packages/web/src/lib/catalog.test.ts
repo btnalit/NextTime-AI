@@ -5,6 +5,7 @@ import {
   EMPTY_WORKER_DEFINITION_FORM,
   type ProcedureStepForm,
   WORKER_TOKEN_BUDGET_PRESETS,
+  cappedTokenBudget,
   fieldErrorsFromIssues,
   issueMessage,
   opsRunnerTemplateForm,
@@ -312,6 +313,22 @@ describe('worker definition form → propose_worker_definition{definition}', () 
     if (!refused.ok) {
       expect(Object.keys(refused.errors).some((key) => key.startsWith('inputSchema'))).toBe(true);
     }
+  });
+
+  it('legacy 1123: a declared budget above the workspace’s cap is held to it, from a definition or a form’s text', () => {
+    expect(cappedTokenBudget(5_000_000, 2_000_000)).toBe(2_000_000);
+    expect(cappedTokenBudget('5,000,000', 2_000_000)).toBe(2_000_000);
+    // At or under the cap, it is what a Task gets.
+    expect(cappedTokenBudget(2_000_000, 2_000_000)).toBeNull();
+    expect(cappedTokenBudget('600000', 2_000_000)).toBeNull();
+    // No cap set, or the cap not known: nothing to say.
+    expect(cappedTokenBudget(5_000_000, null)).toBeNull();
+    expect(cappedTokenBudget(5_000_000, undefined)).toBeNull();
+    // Not a declaration: nothing declared, or text the form marks.
+    expect(cappedTokenBudget(undefined, 2_000_000)).toBeNull();
+    expect(cappedTokenBudget('', 2_000_000)).toBeNull();
+    expect(cappedTokenBudget('600k', 2_000_000)).toBeNull();
+    expect(cappedTokenBudget(0, 2_000_000)).toBeNull();
   });
 
   it('legacy 967 stage 4: a worker’s declared token budget round-trips wire → form → wire; blank declares none', () => {

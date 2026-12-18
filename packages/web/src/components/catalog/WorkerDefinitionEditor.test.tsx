@@ -14,17 +14,23 @@ function capabilityName(name: string): RegExp {
 
 afterEach(cleanup);
 
-/** Scripted caller; `list_available_gate_instances` (the egress-host suggestions) answers empty
- *  unless overridden and is left out of `calls`. */
+/** Scripted caller; `list_available_gate_instances` (the egress-host suggestions) and
+ *  `list_quotas` (the cap on a declared budget, legacy 1123) answer empty unless overridden and are
+ *  left out of `calls`. */
 function http(handlers: Record<string, (params: unknown) => unknown>) {
   const calls: { name: string; params: unknown }[] = [];
   const all: Record<string, (params: unknown) => unknown> = {
     list_available_gate_instances: () => ({ items: [] }),
+    list_quotas: () => ({ items: [] }),
     ...handlers,
   };
   const caller: CapabilityCaller = {
     call: vi.fn(async (name: string, params?: unknown) => {
-      if (name !== 'list_available_gate_instances' && name !== 'get_workspace') {
+      if (
+        name !== 'list_available_gate_instances' &&
+        name !== 'get_workspace' &&
+        name !== 'list_quotas'
+      ) {
         calls.push({ name, params });
       }
       const handler = all[name];
@@ -398,6 +404,59 @@ describe('WorkerDefinitionEditor (S6-A A2, S8 W2 U2)', () => {
       kind: 'worker',
       definition: { systemPrompt: 'Run.', tokenBudget: 1_500_000 },
     });
+  });
+
+  it('legacy 1123: a budget above the workspace’s cap, preset or custom, says the cap is what delegated tasks start with', async () => {
+    let cap: number | null = 600_000;
+    const { caller } = http({
+      get_workspace: () => ({
+        id: 'ws-1',
+        name: 'Acme',
+        createdAt: '2026-01-01T00:00:00Z',
+        principalCount: 1,
+        gatekeeperCount: 0,
+        caller: { id: 'p-owner', role: 'owner', displayName: 'Owner', kind: 'human' },
+      }),
+      list_quotas: () => ({
+        items: [
+          {
+            key: 'task.max_token_budget',
+            value: cap,
+            isDefault: false,
+            updatedBy: 'p-owner',
+            updatedAt: '2026-12-01T00:00:00Z',
+          },
+        ],
+      }),
+    });
+    const view = render(
+      <WorkerDefinitionEditor http={caller} onProposed={vi.fn()} onDone={vi.fn()} />,
+    );
+    const select = screen.getByTestId('wd-token-budget') as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: '2000000' } });
+    expect((await screen.findByTestId('wd-token-budget-capped')).textContent).toBe(
+      '超过本工作区的声明预算上限 600,000：委派给它的任务实际按 600,000 开跑。',
+    );
+    fireEvent.change(select, { target: { value: '200000' } });
+    expect(screen.queryByTestId('wd-token-budget-capped')).toBeNull();
+    fireEvent.change(select, { target: { value: 'custom' } });
+    fireEvent.change(screen.getByTestId('wd-token-budget-custom'), {
+      target: { value: '1,000,000' },
+    });
+    expect(screen.getByTestId('wd-token-budget-capped').textContent).toContain('实际按 600,000');
+    view.unmount();
+    // No cap set: nothing to say.
+    cap = null;
+    render(<WorkerDefinitionEditor http={caller} onProposed={vi.fn()} onDone={vi.fn()} />);
+    fireEvent.change(screen.getByTestId('wd-token-budget'), { target: { value: '2000000' } });
+    await waitFor(() =>
+      expect(
+        (caller.call as ReturnType<typeof vi.fn>).mock.calls.filter(
+          ([name]) => name === 'list_quotas',
+        ).length,
+      ).toBeGreaterThan(1),
+    );
+    expect(screen.queryByTestId('wd-token-budget-capped')).toBeNull();
   });
 
   it('legacy 967 stage 4: a next version opens on the budget its definition declares — a preset as itself, any other number in its own field — and 「不声明」 drops it', async () => {
