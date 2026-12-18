@@ -206,7 +206,8 @@ const HEALTH_CHIP_CLASS: Readonly<Record<ServiceHealth['status'], string>> = {
  * S8 W2 U3a (ui-audit-2026-09-23 O1, §5.9 控制塔 "待处理 / 运行中 / 图谱新鲜度 / 费用四指标、
  * 「需要人处理」列表"): `platform_status`的 30-day cross-workspace `llmUsage30d` backs "费用"；
  * "需要人处理" 由 `platform_overview` 已有的数据在客户端拼出（`health` 里的 degraded/down 条目、
- * `counts.pendingActivationUsers`）——不额外发起读。
+ * `counts.pendingActivationUsers`）——不额外发起读。遗留 909：llm-proxy 的健康取自同一次
+ * `platform_status` 读到的探测结果，和「运行状态」页同源；`platform_overview` 只报内核和数据库。
  *
  * S8 W4-C (本车道补上的缺口): "待处理" / "运行中" / "图谱新鲜度" 现在直接来自
  * `platform_overview.counts.pendingActionRequests` / `runningTasks` / `graphFreshness`——
@@ -327,6 +328,9 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
 
 const RECENT_AUDIT_LIMIT = 5;
 const ALL_GATE_INSTANCES: Readonly<Record<string, unknown>> = {};
+/** The probed services this page shows beside `platform_overview`'s own rows, read from its
+ *  `platform_status` call (AT4d, legacy 909). */
+const PROBED_ON_OVERVIEW: ReadonlySet<string> = new Set(['llm-proxy', ATTACHMENT_PARSER_SERVICE]);
 
 function PlatformOverviewBody({
   http,
@@ -367,12 +371,14 @@ function PlatformOverviewBody({
   const t = useT();
   // C-005 AT4d (docs/attachment-parser-design-2026-12-11.md 7.6): the attachment parser is probed
   // by the kernel and listed in `platform_status`' health only, where one is configured — never in
-  // `platform_overview`'s — and the attachments still being read are counted there too. Both come
-  // from the status read this page already makes; while it loads or fails, neither is shown.
+  // `platform_overview`'s — and the attachments still being read are counted there too. Legacy
+  // 909: llm-proxy's row comes from the same probe, so this page and 运行状态 never disagree about
+  // it. Both come from the status read this page already makes; while it loads or fails, neither
+  // is shown.
   const statusData = status.state.status === 'ready' ? status.state.data : null;
-  const parserHealth =
-    statusData?.health.filter((entry) => entry.service === ATTACHMENT_PARSER_SERVICE) ?? [];
-  const health = [...data.health, ...parserHealth];
+  const probedHealth =
+    statusData?.health.filter((entry) => PROBED_ON_OVERVIEW.has(entry.service)) ?? [];
+  const health = [...data.health, ...probedHealth];
   const attentionItems = buildAttentionItems(
     data,
     health,
@@ -666,7 +672,8 @@ interface AttentionItem {
 }
 
 /** O1's "需要人处理" list — composed client-side from `platform_overview`'s own `health` (with the
- *  attachment parser's row from the page's `platform_status` read added, AT4d), `modelProviders`
+ *  llm-proxy and attachment parser rows from the page's `platform_status` read added, AT4d and
+ *  legacy 909), `modelProviders`
  *  and `counts`, never a separate read (see this file's own module doc comment for why). A degraded
  *  or down service and a pending-activation user count are both already surfaced elsewhere on
  *  this page (the health chips, the checklist's `users` row) — this list exists to pull the ones
@@ -737,19 +744,12 @@ function buildAttentionItems(
     });
   }
   // Review M1: models.json was read but provider-health.json was not — every provider's status is
-  // unknown. One item says so; the llm-proxy health row it degrades is the same fact.
+  // unknown. One item says so. Legacy 909: no health row stands for either file any more, so a
+  // degraded or down llm-proxy is listed whatever the files say.
   const healthUnreadable = data.providerHealthFile !== 'ok' && data.counts.modelsConfigured > 0;
   const catalogUnreadable = data.modelsCatalog === 'unreadable';
   for (const entry of health) {
     if (entry.status !== 'degraded' && entry.status !== 'down') continue;
-    // The llm-proxy row degrades for exactly these two facts; their own items below say which.
-    if (
-      (healthUnreadable || catalogUnreadable) &&
-      entry.service === 'llm-proxy' &&
-      entry.status === 'degraded'
-    ) {
-      continue;
-    }
     items.push({
       key: `health-${entry.service}`,
       title:

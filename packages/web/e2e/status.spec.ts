@@ -110,4 +110,20 @@ test.describe('S7-E acceptance: platform status page, honest service health in t
     await expect(page.getByTestId('status-llm-usage')).toBeVisible();
     await expect(page.getByTestId('status-refresh')).toBeVisible();
   });
+
+  // Legacy 909 (UX acceptance of #1551): the overview read llm-proxy's health from models.json and
+  // the provider health fixture, so this very stack showed it healthy there and down here. Both
+  // pages now show the one probe.
+  test('the overview shows llm-proxy as down too, from the same probe', async ({ page }) => {
+    await signInAsAdmin(page);
+    await page.goto('/#/platform/overview');
+    const health = page.getByTestId('platform-health');
+    await expect(health).toBeVisible({ timeout: 15_000 });
+    const proxyChip = page.getByTestId('platform-health-chip').filter({ hasText: 'llm-proxy' });
+    await expect(proxyChip).toHaveCount(1, { timeout: 15_000 });
+    await expect(proxyChip).toHaveAttribute('data-status', 'down');
+    await expect(
+      page.getByTestId('platform-attention-item').filter({ hasText: 'llm-proxy 服务离线' }),
+    ).toHaveCount(1);
+  });
 });
