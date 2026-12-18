@@ -45633,6 +45633,20 @@
               "connector": {
                 "type": "string"
               },
+              "credentialMode": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "shared",
+                      "connected_account"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "displayName": {
                 "type": "string"
               },
@@ -45713,7 +45727,8 @@
               "trust",
               "health",
               "operationCount",
-              "gatekeeperId"
+              "gatekeeperId",
+              "credentialMode"
             ],
             "type": "object"
           },

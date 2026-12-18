@@ -90,6 +90,7 @@ function gate(
   displayName: string,
   gatekeeperId: string | null,
   status = 'enabled',
+  credentialMode: 'connected_account' | 'shared' | null = 'connected_account',
 ) {
   return {
     gateId,
@@ -102,6 +103,7 @@ function gate(
     health: 'ok',
     operationCount: 3,
     gatekeeperId,
+    credentialMode,
   };
 }
 
@@ -259,6 +261,39 @@ describe('设置 · 连接', () => {
     expect(screen.queryByTestId('settings-claude-code')).toBeNull();
     expect(http.calls).not.toContain('issue_handle');
     expect(screen.getByTestId('settings-workspace-context').textContent).toContain('Acme');
+  });
+
+  it('legacy 1025: a system on a shared platform credential, or a packaged gate’s, is not one to enter a credential for', async () => {
+    const http = scriptedHttp('member', {
+      list_available_gate_instances: () => ({
+        items: [
+          gate('g-1', 'GitLab', 'gk-1'),
+          gate('g-2', '知识库', 'gk-2', 'enabled', 'shared'),
+          gate('g-3', 'Docker', 'gk-3', 'enabled', null),
+        ],
+      }),
+    });
+    render(<SettingsConnectionsPage http={http} />);
+    const row = await screen.findByTestId('settings-system-g-1');
+    expect(row.textContent).toContain('这个系统按成员各自的账户执行');
+    expect(within(row).getByRole('button', { name: '录入我的凭证' })).toBeTruthy();
+    expect(screen.queryByTestId('settings-system-g-2')).toBeNull();
+    expect(screen.queryByTestId('settings-system-g-3')).toBeNull();
+    expect(screen.getAllByRole('button', { name: '录入我的凭证' })).toHaveLength(1);
+  });
+
+  it('legacy 1025: when every system here is on a shared credential it says there is nothing to enter', async () => {
+    const http = scriptedHttp('member', {
+      list_available_gate_instances: () => ({
+        items: [gate('g-2', '知识库', 'gk-2', 'enabled', 'shared'), gate('g-4', '工单系统', null)],
+      }),
+    });
+    render(<SettingsConnectionsPage http={http} />);
+    expect((await screen.findByTestId('settings-no-member-credentials')).textContent).toContain(
+      '共享凭证',
+    );
+    expect(screen.queryByTestId('settings-no-systems')).toBeNull();
+    expect(screen.queryByRole('button', { name: '录入我的凭证' })).toBeNull();
   });
 
   it('a system the platform turned off says so and offers no entry', async () => {

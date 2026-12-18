@@ -156,6 +156,7 @@ function availableRow(
     health: 'ok',
     operationCount: 3,
     gatekeeperId: null,
+    credentialMode: null,
     ...overrides,
   };
 }

@@ -65,8 +65,10 @@ export function SettingsConnectionsPage({ http }: SettingsConnectionsPageProps) 
   );
 }
 
-/** 我在各系统上的账户: every system this workspace enabled from the platform, each with the reader's
- *  own credential entry. */
+/** 我在各系统上的账户: every system this workspace enabled from the platform that runs on each
+ *  member's own account (legacy 1025: `credentialMode` `connected_account`), each with the reader's
+ *  own credential entry. One on a shared platform credential, or a packaged gate's, takes nothing
+ *  from them, and the kernel refuses its token (`credential_mode_mismatch`): not listed. */
 function MyAccountsSection({ http }: { readonly http: CapabilityCaller }) {
   const t = useT();
   const canOpen = useCanOpen(http);
@@ -77,10 +79,11 @@ function MyAccountsSection({ http }: { readonly http: CapabilityCaller }) {
     {},
     { enabled: can('list_available_gate_instances') === true },
   );
-  const rows =
+  const linked =
     available.state.status === 'ready'
       ? available.state.data.items.filter((row) => row.gatekeeperId !== null)
       : [];
+  const rows = linked.filter((row) => row.credentialMode === 'connected_account');
   return (
     <SettingsSection
       title={t('我在各系统上的账户', 'My accounts on each system')}
@@ -102,6 +105,16 @@ function MyAccountsSection({ http }: { readonly http: CapabilityCaller }) {
             onRetry={() => void available.reload()}
           />
         </div>
+      ) : rows.length === 0 && linked.length > 0 ? (
+        <p
+          className="settings-empty settings-row-description"
+          data-testid="settings-no-member-credentials"
+        >
+          {t(
+            '这个工作区接入的系统都用平台配置的共享凭证，没有要你录入的。',
+            'Every system this workspace uses runs on a credential the platform shares, so there is nothing for you to enter.',
+          )}
+        </p>
       ) : rows.length === 0 ? (
         <p className="settings-empty settings-row-description" data-testid="settings-no-systems">
           {t(
@@ -136,8 +149,8 @@ function SystemAccountRow({
       description={
         platformEnabled
           ? t(
-              '这个系统按成员各自的账户执行时，智能体在这里用你的账户做事，没录入前它在这里的动作会失败；用平台共享凭证的系统不用录入。',
-              'If this system runs on each member’s own account, your agent acts here on yours and its actions here fail until you enter it; a system on a shared platform credential needs nothing from you.',
+              '这个系统按成员各自的账户执行：智能体在这里用你的账户做事，没录入前它在这里的动作会失败。',
+              'This system runs on each member’s own account: your agent acts here on yours, and its actions here fail until you enter it.',
             )
           : t(
               '平台已停用这个系统，现在不能录入。',

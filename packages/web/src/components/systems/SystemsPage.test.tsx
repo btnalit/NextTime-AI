@@ -169,6 +169,7 @@ const LINKED_STOCK_INSTANCE = {
   health: 'ok',
   operationCount: 2,
   gatekeeperId: 'gk-1',
+  credentialMode: 'connected_account',
 };
 
 /** Radix `DropdownMenu`'s trigger opens on `onPointerDown` under jsdom — plain `fireEvent.click`
@@ -609,6 +610,24 @@ describe('SystemsPage', () => {
       const notice = await screen.findByTestId('available-gates-credential-missing');
       expect(notice.textContent).toContain('不在下面的平台实例里');
       expect(document.activeElement).not.toBe(screen.getByTestId('gate-credential-token-button'));
+    } finally {
+      window.location.hash = '';
+    }
+  });
+
+  it('legacy 1025: a link to the 「录入我的凭证」 of a gate on a shared credential says it takes none from the reader', async () => {
+    window.location.hash = hrefs.gateCredential('gk-1');
+    try {
+      const http = scriptedHttp({
+        list_available_gate_instances: () => ({
+          items: [{ ...LINKED_STOCK_INSTANCE, credentialMode: 'shared' }],
+        }),
+      });
+      renderPage(http);
+      const notice = await screen.findByTestId('available-gates-credential-missing');
+      expect(notice.textContent).toContain('不按成员各自的账户执行');
+      const row = await screen.findByTestId('available-gate-stock');
+      expect(within(row).queryByTestId('gate-credential-token-button')).toBeNull();
     } finally {
       window.location.hash = '';
     }

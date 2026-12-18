@@ -1284,7 +1284,7 @@ export async function listAvailableGateInstances(
     `select g.gate_id, g.connector, g.display_name, g.transport_kind, g.target, g.endpoint,
             g.health_endpoint, g.operations, g.status, g.trust, g.health, g.last_seen_at,
             g.last_checked_at, g.created_at, g.updated_at, 0 as enabled_workspace_count,
-            l.gatekeeper_object_id, c.mode as connector_mode
+            g.hosted, g.definition, l.gatekeeper_object_id, c.mode as connector_mode
        from gate_instances g
        join connectors c on c.name = g.connector
        left join workspace_gate_links l on l.gate_id = g.gate_id and l.workspace_id = $1
@@ -1304,6 +1304,10 @@ export async function listAvailableGateInstances(
     health: row.health,
     operationCount: operationsOf(row.operations).length,
     gatekeeperId: row.gatekeeper_object_id,
+    // Legacy 1025: the same test `issue_gate_credential_token` makes before minting a token.
+    credentialMode: row.hosted
+      ? (hostedDefinitionOf(row.definition)?.credentialMode ?? null)
+      : null,
   }));
 }
 
