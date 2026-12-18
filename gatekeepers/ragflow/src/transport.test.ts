@@ -241,6 +241,25 @@ describe('RagflowTransport', () => {
       const TOKEN = 'FAKE-ragflow-token-0123/abc+def=';
       const answering = (body: string, init?: ResponseInit) =>
         vi.fn(async () => new Response(body, init));
+      // Legacy 1135: a body that records whether anything read it. `highWaterMark: 0` keeps the
+      // stream from pulling on its own, so `pulled` is true only if the transport read the answer.
+      const unreadBody = (text: string) => {
+        const seen = { pulled: false, cancelled: false };
+        const stream = new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              seen.pulled = true;
+              controller.enqueue(new TextEncoder().encode(text));
+              controller.close();
+            },
+            cancel() {
+              seen.cancelled = true;
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        return { stream, seen };
+      };
 
       it('masks the echoed header, the token alone and its percent-encoding; logs only the count', async () => {
         const log = vi.fn();
@@ -307,6 +326,26 @@ describe('RagflowTransport', () => {
         expect((thrown as Error).message).toContain('/login/[redacted]/next');
         expect((thrown as Error).message).not.toContain('FAKE-ragflow-token');
         expect(log).toHaveBeenCalledTimes(1);
+      });
+
+      // Legacy 1135 (#1824): RAGFlow's non-2xx answer is never read, so nothing it echoes there,
+      // this gate's own token included, can reach the failure. Its body is released unread.
+      it('never reads a non-2xx answer: what it echoes is not in the failure', async () => {
+        const body = unreadBody(JSON.stringify({ code: 109, message: `bad token ${TOKEN}` }));
+        const transport = new RagflowTransport({
+          baseUrl: BASE_URL,
+          fetchImpl: vi.fn(async () => new Response(body.stream, { status: 401 })) as never,
+          log: () => {},
+        });
+        const thrown = await transport
+          .invoke(uploadOperation, uploadParams, { credential: { token: TOKEN } })
+          .catch((err: unknown) => err);
+        expect(thrown).toBeInstanceOf(TransportInvokeError);
+        expect((thrown as Error).message).toMatch(/responded 401/);
+        expect(`${(thrown as Error).message} ${JSON.stringify(thrown)}`).not.toContain(
+          'FAKE-ragflow-token',
+        );
+        expect(body.seen).toEqual({ pulled: false, cancelled: true });
       });
 
       it('leaves an answer as it was when the call carried no credential', async () => {
