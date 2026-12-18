@@ -280,9 +280,31 @@ describe('AuditPayloadNotes (legacy 159, 178)', () => {
     expect(auditPayloadShown({ credentialMode: 'plain-word' })).toEqual({
       credentialMode: '[redacted]',
     });
-    expect(auditPayloadShown({ definition: { credentialMode: 'shared' } })).toEqual({
+    expect(auditPayloadShown({ definition: { credentialMode: 'plain-word' } })).toEqual({
       definition: { credentialMode: '[redacted]' },
     });
+    // Nor a mode inside a field already secret.
+    expect(auditPayloadShown({ credentials: { credentialMode: 'shared' } })).toEqual({
+      credentials: { credentialMode: '[redacted]' },
+    });
+  });
+
+  it('legacy 194: a governance setting named after a secret shows, at any depth, as the kernel shows it', () => {
+    const row = {
+      connector: 'http',
+      credentialKind: 'connected_account',
+      params: { kind: 'http', credentialKind: 'shared', passwordMinLength: 12 },
+      definition: { credentialMode: 'connected_account' },
+    };
+    expect(auditPayloadShown(row)).toEqual(row);
+    render(<AuditPayloadNotes payload={row} />);
+    expect(screen.queryByTestId('audit-payload-redacted')).toBeNull();
+    // A value the setting cannot take is masked as before.
+    expect(auditPayloadShown({ params: { passwordMinLength: '12', credentialKind: 'x' } })).toEqual(
+      {
+        params: { passwordMinLength: '[redacted]', credentialKind: '[redacted]' },
+      },
+    );
   });
 
   it('legacy 420: explains a field the console masks by its name when nothing counted it', () => {

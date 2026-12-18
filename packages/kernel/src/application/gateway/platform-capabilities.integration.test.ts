@@ -2173,13 +2173,13 @@ describe.runIf(DATABASE_URL !== undefined)(
               order by created_at desc limit 1`,
           ),
         );
-        // A credential-looking value, and — the accepted over-redaction of the field rule —
-        // `passwordMinLength`, whose value stays in the settings and `platform_settings_history`.
+        // A credential-looking value is hidden; `passwordMinLength`, a field named after a secret
+        // that sets the password rule, shows (legacy 194: `isGovernanceSettingValue`).
         expect(audit.rows[0]?.payload.params).toEqual({
           announcement: announcement.replace(fake, '[redacted]'),
-          passwordMinLength: '[redacted]',
+          passwordMinLength: before.passwordMinLength,
         });
-        expect(audit.rows[0]?.payload.redactedValues).toBe(2);
+        expect(audit.rows[0]?.payload.redactedValues).toBe(1);
         expect(JSON.stringify(audit.rows[0]?.payload)).not.toContain(fake);
       });
 

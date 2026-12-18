@@ -2075,9 +2075,10 @@ describe.runIf(DATABASE_URL !== undefined)(
           manifestSource: cleanSource,
         },
       });
-      // Only `credentialMode` (a field named after a credential: the field rule replaces it whole,
-      // as it always has) is counted; no address is.
-      expect(clean).toMatchObject({ params: { credentialMode: '[redacted]' }, redactedValues: 1 });
+      // Nothing is counted: no address is, and `credentialMode` — a field named after a
+      // credential — shows while it holds a mode (legacy 194: `isGovernanceSettingValue`).
+      expect(clean).toMatchObject({ params: { credentialMode: 'shared' } });
+      expect(clean).not.toHaveProperty('redactedValues');
       // Legacy 606: the row still says which mode the instance was created with — the handler
       // records the definition as resolved beside the params copy.
       expect(clean).toMatchObject({
@@ -2127,8 +2128,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         params: { target: 'https://t.example.invalid/api', manifestSource: cleanSource },
         definition: { target: 'https://t.example.invalid/api', manifestSource: cleanSource },
         note: 'Authorization: [redacted]',
-        // The two addresses cut, beside `credentialMode`.
-        redactedValues: 3,
+        // The two addresses cut; `credentialMode` shows (legacy 194).
+        redactedValues: 2,
       });
       expect(JSON.stringify(forgot)).not.toContain(JWT);
       expect(await actionsHolding(mark)).toEqual([]);
