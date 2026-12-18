@@ -4432,7 +4432,7 @@ const platformCapabilities = [
     paramsSchema: z.object({ workspaceId: z.string().min(1).optional() }).strict(),
     resultSchema: listEnvelope(wire.ExternalRuntimeWireSchema),
     description:
-      'Every live session held by a `service` Principal, and every MCP session a member opened with `issue_handle`, across workspaces — external runtimes such as Claude Code, a local pi over /mcp, or a collector — for inventory and revocation.',
+      'Every live session held by a `service` Principal, and every MCP session a member opened with `issue_handle`, across workspaces — external runtimes such as Claude Code, a local pi over /mcp, or a collector — for inventory and revocation. Each row carries the session’s short id and the note given when its Handle was issued, as `list_handles` shows them, so two sessions of one kind and member can be told apart.',
   },
   {
     name: 'revoke_external_runtime',

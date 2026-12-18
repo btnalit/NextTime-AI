@@ -48335,6 +48335,15 @@
               "sessionKind": {
                 "type": "string"
               },
+              "sessionNote": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sessionShortId": {
+                "type": "string"
+              },
               "status": {
                 "type": "string"
               },
@@ -48354,7 +48363,9 @@
               "sessionKind",
               "status",
               "createdAt",
-              "expiresAt"
+              "expiresAt",
+              "sessionShortId",
+              "sessionNote"
             ],
             "type": "object"
           },

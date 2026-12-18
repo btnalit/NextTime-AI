@@ -14,6 +14,7 @@ import {
   UnstorableTextError,
   findUnstorableText,
   isGenericConnector,
+  sessionShortId,
   storableValue,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
@@ -34,6 +35,7 @@ import {
   isOperationDisabled,
   storableManifestOperation,
 } from '../../governance/gatekeepers/index.js';
+import { shownFreeText } from '../../governance/redaction/index.js';
 import { gateRunningDefinitions, operationsRefusedUntilAdopted } from './definition-drift.js';
 import {
   type AnnouncedManifestDiff,
@@ -1350,9 +1352,10 @@ export async function listExternalRuntimes(
     status: string;
     created_at: Date;
     expires_at: Date | null;
+    note: string | null;
   }>(
     `select s.workspace_id, w.name as workspace_name, p.id as principal_id, p.display_name,
-            s.id as session_id, s.kind, s.status, s.created_at, s.expires_at
+            s.id as session_id, s.kind, s.status, s.created_at, s.expires_at, s.note
        from sessions s
        join principals p on p.workspace_id = s.workspace_id and p.id = s.principal_id
        join workspaces w on w.id = s.workspace_id
@@ -1374,6 +1377,9 @@ export async function listExternalRuntimes(
     status: row.status,
     createdAt: row.created_at.toISOString(),
     expiresAt: row.expires_at ? row.expires_at.toISOString() : null,
+    // Legacy 904: as `list_handles` shows them (`shownHandleNote` is the same `shownFreeText`).
+    sessionShortId: sessionShortId(row.session_id),
+    sessionNote: shownFreeText(row.note),
   }));
 }
 

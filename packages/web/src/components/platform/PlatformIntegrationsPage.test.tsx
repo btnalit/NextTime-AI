@@ -140,6 +140,8 @@ function runtime(overrides: Partial<ExternalRuntimeWire> = {}): ExternalRuntimeW
     status: 'active',
     createdAt: '2026-09-01T00:00:00.000Z',
     expiresAt: '2027-09-01T00:00:00.000Z',
+    sessionShortId: '5e551001',
+    sessionNote: null,
     ...overrides,
   };
 }
@@ -1533,5 +1535,47 @@ describe('PlatformIntegrationsPage', () => {
       expect(http.calls.some((call) => call.name === 'revoke_external_runtime')).toBe(true),
     );
     await waitFor(() => expect(screen.queryByTestId('external-runtime-row-sess-1')).toBeNull());
+  });
+
+  it('legacy 904: each runtime shows its session’s short id and note; two sharing 8 digits show more', async () => {
+    const noted = runtime({
+      sessionId: '5e551001-0aaa-4000-8000-000000000001',
+      sessionKind: 'mcp_session',
+      sessionShortId: '5e551001',
+      sessionNote: '笔记本上的客户端',
+    });
+    const twin = runtime({
+      sessionId: '5e551001-0bbb-4000-8000-000000000002',
+      sessionKind: 'service',
+      sessionShortId: '5e551001',
+    });
+    const other = runtime({
+      sessionId: '7c0ffee0-1111-4000-8000-000000000003',
+      sessionKind: 'future_kind',
+      sessionShortId: '7c0ffee0',
+    });
+    const http = scriptedHttp({
+      list_external_runtimes: () => ({ items: [noted, twin, other] }),
+    });
+    renderPage(http);
+
+    fireEvent.click(screen.getByTestId('integrations-tab-runtimes'));
+    const table = await screen.findByTestId('external-runtimes-table');
+    // The kind reads as on 「会话凭证」; one this console doesn't know shows as sent.
+    const kind = (id: string) => within(table).getByTestId(`external-runtime-kind-${id}`);
+    expect(kind(noted.sessionId).textContent).toBe('平台外客户端（MCP）');
+    expect(kind(twin.sessionId).textContent).toBe('服务账号会话');
+    expect(kind(other.sessionId).textContent).toBe('future_kind');
+    const short = (id: string) => within(table).getByTestId(`external-runtime-short-${id}`);
+    expect(short(noted.sessionId).textContent).toBe('会话 5e5510010a');
+    expect(short(twin.sessionId).textContent).toBe('会话 5e5510010b');
+    expect(short(other.sessionId).textContent).toBe('会话 7c0ffee0');
+    // Derived from the session id: masked in screenshots.
+    expect(short(other.sessionId).querySelector('[data-volatile]')?.textContent).toBe('7c0ffee0');
+    expect(within(table).getByTestId(`external-runtime-note-${noted.sessionId}`).textContent).toBe(
+      '备注：笔记本上的客户端',
+    );
+    expect(within(table).queryByTestId(`external-runtime-note-${twin.sessionId}`)).toBeNull();
+    expect(within(table).queryByTestId(`external-runtime-note-${other.sessionId}`)).toBeNull();
   });
 });

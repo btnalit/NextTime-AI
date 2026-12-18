@@ -5,8 +5,8 @@ import type {
   GateInstanceWire,
   SelfConnectionWire,
 } from '@nexttime/shared';
-import { isGenericConnector } from '@nexttime/shared';
-import { useEffect, useState } from 'react';
+import { SessionKindSchema, isGenericConnector } from '@nexttime/shared';
+import { useEffect, useMemo, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { addressText } from '../../lib/connections.js';
@@ -18,6 +18,7 @@ import { breadcrumbFor } from '../../lib/nav.js';
 import { type IntegrationsTab, hrefs, navigate, readIntegrationsTab } from '../../lib/router.js';
 import { deriveGateInstanceStatus, deriveSelfConnectionStatus } from '../../lib/status-tone.js';
 import { ConnectSystemLauncher } from '../connect/ConnectSystemLauncher.js';
+import { distinctShortIds, sessionKindLabel } from '../handles/HandlesList.js';
 import { Confirm } from '../kit/confirm.js';
 import { DataTable, type DataTableColumn } from '../kit/data-table.js';
 import { PageHeader } from '../kit/page-header.js';
@@ -1318,6 +1319,7 @@ function ExternalRuntimesTab({ http }: { readonly http: CapabilityCaller }) {
   const t = useT();
   const runtimes = useCapabilityList<ExternalRuntimeWire>(http, 'list_external_runtimes', {});
   const rows = runtimes.state.status === 'ready' ? runtimes.state.data.items : [];
+  const shortIds = useMemo(() => distinctShortIds(rows), [rows]);
 
   function removeRow(sessionId: string): void {
     runtimes.mutate((data) => ({
@@ -1370,7 +1372,7 @@ function ExternalRuntimesTab({ http }: { readonly http: CapabilityCaller }) {
               <tr>
                 <th>{t('工作区', 'Workspace')}</th>
                 <th>{t('所属成员', 'Member')}</th>
-                <th>{t('会话种类', 'Session kind')}</th>
+                <th>{t('会话', 'Session')}</th>
                 <th>{t('创建时间', 'Created')}</th>
                 <th>{t('过期', 'Expires')}</th>
                 <th aria-label="Actions" />
@@ -1382,6 +1384,7 @@ function ExternalRuntimesTab({ http }: { readonly http: CapabilityCaller }) {
                   key={row.sessionId}
                   http={http}
                   runtime={row}
+                  shortId={shortIds.get(row.sessionId) ?? row.sessionShortId}
                   onRevoked={() => removeRow(row.sessionId)}
                 />
               ))}
@@ -1393,13 +1396,22 @@ function ExternalRuntimesTab({ http }: { readonly http: CapabilityCaller }) {
   );
 }
 
+/** The words 「会话凭证」 uses for this kind; a kind this console doesn't know shows as sent. */
+function externalRuntimeKindText(kind: string, t: Translate): string {
+  const known = SessionKindSchema.safeParse(kind);
+  return known.success ? sessionKindLabel(known.data, t) : kind;
+}
+
 function ExternalRuntimeRow({
   http,
   runtime,
+  shortId,
   onRevoked,
 }: {
   readonly http: CapabilityCaller;
   readonly runtime: ExternalRuntimeWire;
+  /** How this row names its session — longer than 8 digits when another row shares those. */
+  readonly shortId: string;
   readonly onRevoked: () => void;
 }) {
   const t = useT();
@@ -1413,7 +1425,35 @@ function ExternalRuntimeRow({
           <span className="mono text-3">{runtime.principalId}</span>
         )}
       </td>
-      <td data-label={t('会话种类', 'Session kind')}>{runtime.sessionKind}</td>
+      <td data-label={t('会话', 'Session')}>
+        {/* Legacy 904: the short id and note `list_handles` shows, so two sessions of one kind
+            and member can be told apart before one is revoked. */}
+        <div className="stack-s">
+          <span data-testid={`external-runtime-kind-${runtime.sessionId}`}>
+            {externalRuntimeKindText(runtime.sessionKind, t)}
+          </span>
+          <span
+            className="text-3 text-small"
+            style={{ whiteSpace: 'nowrap' }}
+            data-testid={`external-runtime-short-${runtime.sessionId}`}
+          >
+            {t('会话 ', 'Session ')}
+            {/* Derived from the session id, so it differs run to run (masked in screenshots). */}
+            <span className="mono" data-volatile="">
+              {shortId}
+            </span>
+          </span>
+          {runtime.sessionNote !== null ? (
+            <span
+              className="text-2 text-small"
+              data-testid={`external-runtime-note-${runtime.sessionId}`}
+            >
+              {t('备注：', 'Note: ')}
+              {runtime.sessionNote}
+            </span>
+          ) : null}
+        </div>
+      </td>
       <td data-label={t('创建时间', 'Created')}>
         <time title={formatDateTime(runtime.createdAt)}>
           {formatRelative(runtime.createdAt, t)}
