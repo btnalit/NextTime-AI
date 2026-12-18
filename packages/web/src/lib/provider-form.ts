@@ -1,6 +1,7 @@
 import type {
   LlmProviderApiKindWire,
   LlmProviderAuthHeaderWire,
+  LlmProviderModelCostWire,
   LlmProviderTestResultWire,
 } from '@nexttime/shared';
 import { isHeaderSafeProviderKey } from '@nexttime/shared';
@@ -550,4 +551,131 @@ export function explainUpstreamError(
     );
   }
   return null;
+}
+
+// -------------------------------------------------------------------------------------------
+// Model price (legacy 1104)
+// -------------------------------------------------------------------------------------------
+
+/** The four rates of a model's price, in the order the form shows them. llm-proxy prices each call
+ *  with them (`computeCostUsd`, packages/llm-proxy/src/usage.ts): USD per million tokens, input
+ *  counted without the tokens read from or written to the cache, which have their own rates. */
+export const MODEL_PRICE_RATES = ['input', 'output', 'cacheRead', 'cacheWrite'] as const;
+export type ModelPriceRate = (typeof MODEL_PRICE_RATES)[number];
+
+/** A price as typed: one text per rate. All four empty is no price. */
+export type ModelPriceDraft = Readonly<Record<ModelPriceRate, string>>;
+
+export const EMPTY_MODEL_PRICE: ModelPriceDraft = {
+  input: '',
+  output: '',
+  cacheRead: '',
+  cacheWrite: '',
+};
+
+/** The highest rate the form takes, USD per million tokens. The wire takes any number; past this
+ *  a rate is a typo (a per-token price typed per million is a million times too small, the other
+ *  way round a million times too large) more often than a price. */
+export const MODEL_PRICE_MAX_USD = 10_000;
+
+/** The price a stored model has, as the form shows it. */
+export function modelPriceDraft(cost: LlmProviderModelCostWire | null): ModelPriceDraft {
+  if (cost === null) return EMPTY_MODEL_PRICE;
+  return {
+    input: String(cost.input),
+    output: String(cost.output),
+    cacheRead: String(cost.cacheRead),
+    cacheWrite: String(cost.cacheWrite),
+  };
+}
+
+export type ModelPriceReading =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'priced'; readonly rates: Readonly<Record<ModelPriceRate, number>> }
+  | {
+      readonly kind: 'invalid';
+      readonly problem: string;
+      /** The rates to mark. */
+      readonly rates: readonly ModelPriceRate[];
+    };
+
+/** A rate as typed: digits with an optional decimal part, a leading `$` and the blanks around it
+ *  dropped. Never negative, never in exponent form. */
+const RATE_PATTERN = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+
+/** Reads a typed price: no price (all four empty), the four rates, or what is still wrong. The
+ *  proxy's schema needs all four once any is given, so a partly filled price is not saved. */
+export function readModelPrice(draft: ModelPriceDraft, t: Translate): ModelPriceReading {
+  const typed = MODEL_PRICE_RATES.map((rate) => ({
+    rate,
+    text: draft[rate].trim().replace(/^[$＄]\s*/, ''),
+  }));
+  if (typed.every((entry) => entry.text.length === 0)) return { kind: 'none' };
+  const notNumbers = typed.filter(
+    (entry) => entry.text.length > 0 && !RATE_PATTERN.test(entry.text),
+  );
+  if (notNumbers.length > 0) {
+    return {
+      kind: 'invalid',
+      problem: t(
+        '价格只填数字（美元，可带小数），不能是负数。',
+        'Enter each rate as a number of US dollars (decimals allowed), never negative.',
+      ),
+      rates: notNumbers.map((entry) => entry.rate),
+    };
+  }
+  const empty = typed.filter((entry) => entry.text.length === 0);
+  if (empty.length > 0) {
+    return {
+      kind: 'invalid',
+      problem: t(
+        '四项都要填；供应商不单独收缓存费的，缓存两项填 0。都清空就是不设价格。',
+        'Fill in all four; where the provider does not charge for the cache, enter 0 for both cache rates. Clear all four for no price.',
+      ),
+      rates: empty.map((entry) => entry.rate),
+    };
+  }
+  const values = typed.map((entry) => ({ rate: entry.rate, value: Number(entry.text) }));
+  const tooHigh = values.filter((entry) => entry.value > MODEL_PRICE_MAX_USD);
+  if (tooHigh.length > 0) {
+    return {
+      kind: 'invalid',
+      problem: t(
+        `价格按每百万 token 计，超过 ${MODEL_PRICE_MAX_USD} 美元多半是填错了单位。`,
+        `Rates are per million tokens; more than ${MODEL_PRICE_MAX_USD} US dollars is most likely the wrong unit.`,
+      ),
+      rates: tooHigh.map((entry) => entry.rate),
+    };
+  }
+  const rates = Object.fromEntries(values.map((entry) => [entry.rate, entry.value])) as Record<
+    ModelPriceRate,
+    number
+  >;
+  return { kind: 'priced', rates };
+}
+
+/** A price in one line, as the provider form's price summary and the provider drawer show it:
+ *  the two rates most calls are priced by. */
+export function modelPriceText(
+  rates: Readonly<Pick<LlmProviderModelCostWire, 'input' | 'output'>>,
+  t: Translate,
+): string {
+  return t(
+    `输入 $${rates.input}，输出 $${rates.output}（每百万 token）`,
+    `input $${rates.input}, output $${rates.output} per million tokens`,
+  );
+}
+
+/** The `cost` a model is saved with: `null` for no price. Volume tiers the stored price has (only
+ *  a providers file writes them; the form does not edit them) are kept with new rates, and go
+ *  with the price when it is cleared. */
+export function modelCostFor(
+  reading: ModelPriceReading,
+  stored: LlmProviderModelCostWire | null,
+): LlmProviderModelCostWire | null {
+  if (reading.kind !== 'priced') return null;
+  return {
+    ...reading.rates,
+    ...(stored?.tiers !== undefined && stored.tiers.length > 0 ? { tiers: stored.tiers } : {}),
+  };
 }
