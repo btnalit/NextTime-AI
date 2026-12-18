@@ -13,7 +13,7 @@ import type { ModelRow } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
 import { LlmAdminClient, llmAdminErrorMessage } from '../../lib/llm-admin.js';
 import { breadcrumbFor } from '../../lib/nav.js';
-import { explainUpstreamError } from '../../lib/provider-form.js';
+import { explainUpstreamError, modelPriceText } from '../../lib/provider-form.js';
 import { providerStatus } from '../../lib/provider-status.js';
 import { hrefs, readNewProviderPreset, readProviderPreset } from '../../lib/router.js';
 import { Confirm } from '../kit/confirm.js';
@@ -391,7 +391,8 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
       header: t('模型', 'Models'),
       cell: (provider) => {
         // Legacy 967 stage 5: a model without a price has its calls recorded with no cost, so no
-        // workspace's daily cost budget counts them — said where the administrator looks.
+        // workspace's daily cost budget counts them — said where the administrator looks, with
+        // where to set one (legacy 1104: the model rows of 编辑).
         const unpriced = provider.models.filter((m) => m.cost === null).map((m) => m.id);
         return (
           <span className="row-wrap">
@@ -406,8 +407,8 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
               <span
                 className="chip chip-s chip-warn"
                 title={t(
-                  `${unpriced.join('、')} 没有价格：调用它们算不出花费，工作区的日成本上限管不到它们。`,
-                  `${unpriced.join(', ')} ${unpriced.length === 1 ? 'has' : 'have'} no price: the cost of their calls cannot be worked out, so no workspace’s daily cost budget covers them.`,
+                  `${unpriced.join('、')} 没有价格：调用它们算不出花费，工作区的日成本上限管不到它们。在「编辑」里每个模型下方填价格。`,
+                  `${unpriced.join(', ')} ${unpriced.length === 1 ? 'has' : 'have'} no price: the cost of their calls cannot be worked out, so no workspace’s daily cost budget covers them. Set a price under each model in Edit.`,
                 )}
                 data-testid="provider-models-unpriced"
               >
@@ -692,6 +693,18 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
                           · {t('能看图', 'takes images')}
                         </span>
                       ) : null}
+                      {/* Legacy 1104: each model's price, or that it has none, where the
+                          administrator reads the provider. */}
+                      <span
+                        className={model.cost === null ? 'text-warn' : 'text-3'}
+                        data-testid="provider-detail-model-price"
+                      >
+                        {' '}
+                        ·{' '}
+                        {model.cost === null
+                          ? t('没有价格', 'no price')
+                          : modelPriceText(model.cost, t)}
+                      </span>
                     </li>
                   ))}
                 </ul>

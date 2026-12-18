@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { Translate } from './i18n.js';
 import {
+  EMPTY_MODEL_PRICE,
+  MODEL_PRICE_MAX_USD,
   explainUpstreamError,
   looksLikeSecret,
+  modelCostFor,
+  modelPriceDraft,
   normalizeBaseUrl,
   normalizeEnvName,
   providerIdFromUrl,
+  readModelPrice,
   slugifyProviderId,
 } from './provider-form.js';
 
@@ -237,5 +242,91 @@ describe('lib/provider-form', () => {
     expect(explainUpstreamError('tool-call request failed: TypeError: fetch failed', zh)).toContain(
       '连不上上游',
     );
+  });
+
+  describe('model price (legacy 1104)', () => {
+    const typed = (input: string, output: string, cacheRead: string, cacheWrite: string) => ({
+      input,
+      output,
+      cacheRead,
+      cacheWrite,
+    });
+
+    it('reads all four empty as no price, and four numbers as a price', () => {
+      expect(readModelPrice(EMPTY_MODEL_PRICE, zh)).toEqual({ kind: 'none' });
+      expect(readModelPrice(typed(' ', '', '  ', ''), zh)).toEqual({ kind: 'none' });
+      expect(readModelPrice(typed('3', '15', '0.3', '3.75'), zh)).toEqual({
+        kind: 'priced',
+        rates: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+      });
+      // A leading dollar sign and the blanks around a rate are dropped; zero is a price.
+      expect(readModelPrice(typed(' $0.27 ', '$ 1.1', '.07', '0'), zh)).toEqual({
+        kind: 'priced',
+        rates: { input: 0.27, output: 1.1, cacheRead: 0.07, cacheWrite: 0 },
+      });
+      expect(readModelPrice(typed('0', '0', '0', '0'), zh)).toEqual({
+        kind: 'priced',
+        rates: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      });
+    });
+
+    it('names the rates still empty once any is given, with zero as the way to say no cache fee', () => {
+      const reading = readModelPrice(typed('3', '15', '', ''), zh);
+      expect(reading.kind).toBe('invalid');
+      if (reading.kind !== 'invalid') return;
+      expect(reading.rates).toEqual(['cacheRead', 'cacheWrite']);
+      expect(reading.problem).toContain('四项都要填');
+      expect(reading.problem).toContain('填 0');
+      const english = readModelPrice(typed('', '', '', '1'), en);
+      expect(english.kind === 'invalid' && english.rates).toEqual(['input', 'output', 'cacheRead']);
+      expect(english.kind === 'invalid' && english.problem).toContain('enter 0');
+    });
+
+    it('refuses what is not a non-negative decimal, before asking for the empty ones', () => {
+      for (const bad of ['-1', '1e3', 'abc', '1,5', '1.2.3', '0x10', 'NaN', 'Infinity', '.']) {
+        const reading = readModelPrice(typed(bad, '', '', ''), zh);
+        expect(reading, bad).toMatchObject({ kind: 'invalid', rates: ['input'] });
+        expect(reading.kind === 'invalid' && reading.problem, bad).toContain('不能是负数');
+      }
+      expect(readModelPrice(typed('1', 'free', '0', '-0.5'), en)).toMatchObject({
+        kind: 'invalid',
+        rates: ['output', 'cacheWrite'],
+      });
+    });
+
+    it('refuses a rate above the bound as the wrong unit, and takes the bound itself', () => {
+      const atBound = String(MODEL_PRICE_MAX_USD);
+      expect(readModelPrice(typed(atBound, '1', '0', '0'), zh).kind).toBe('priced');
+      const reading = readModelPrice(typed('1', String(MODEL_PRICE_MAX_USD + 0.01), '0', '0'), zh);
+      expect(reading).toMatchObject({ kind: 'invalid', rates: ['output'] });
+      expect(reading.kind === 'invalid' && reading.problem).toContain('百万');
+    });
+
+    it('shows a stored price as typed text, and saves it back unchanged with its volume tiers', () => {
+      expect(modelPriceDraft(null)).toEqual(EMPTY_MODEL_PRICE);
+      const stored = {
+        input: 1.25,
+        output: 10,
+        cacheRead: 0.125,
+        cacheWrite: 0,
+        tiers: [
+          { inputTokensAbove: 200_000, input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0 },
+        ],
+      };
+      const draft = modelPriceDraft(stored);
+      expect(draft).toEqual(typed('1.25', '10', '0.125', '0'));
+      expect(modelCostFor(readModelPrice(draft, zh), stored)).toEqual(stored);
+      // New rates keep the tiers; no price drops them with the rest.
+      expect(modelCostFor(readModelPrice({ ...draft, input: '2' }, zh), stored)).toEqual({
+        ...stored,
+        input: 2,
+      });
+      expect(modelCostFor(readModelPrice(EMPTY_MODEL_PRICE, zh), stored)).toBeNull();
+      // A price with no tiers is saved without the key; an invalid one is never saved.
+      expect(
+        modelCostFor(readModelPrice(typed('1', '2', '0', '0'), zh), { ...stored, tiers: [] }),
+      ).toEqual({ input: 1, output: 2, cacheRead: 0, cacheWrite: 0 });
+      expect(modelCostFor(readModelPrice(typed('1', '', '', ''), zh), stored)).toBeNull();
+    });
   });
 });

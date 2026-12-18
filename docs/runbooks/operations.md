@@ -482,6 +482,23 @@ llm-proxy | grep '"level":"audit"'`），和内核平台审计一行（llm-proxy
 `platform.llm_admin_token_issued` 行对得上；均不含密钥。`report-usage.sh --by provider` 按 provider / model
 汇总用量（§5.4 验收）。
 
+**模型价格（遗留 1104）**：模型有价格，llm-proxy 才算得出每次调用花了多少钱（`computeCostUsd`，
+`packages/llm-proxy/src/usage.ts`），工作区的日成本上限（下面的遗留 19 与 M2）才管得到它；没有价格的模型，
+调用照样转发、照样记 token，只是这条用量不带费用，日成本上限不算它。供应商列表「模型」一列的「N 个没有价格」
+标出这样的模型。设置：「编辑」供应商，每个模型行下方展开「价格」填四项，保存即生效（yaml 里的供应商在页面保存后成为一条覆盖，之后改 yaml 同名条目不再生效，见上面的合并规则）：
+
+| 项 | 含义 |
+|---|---|
+| 输入 | 每百万个输入 token 的美元价，**不含**读缓存和写缓存的 token |
+| 输出 | 每百万个输出 token 的美元价 |
+| 缓存读取 / 缓存写入 | 每百万个从缓存读、写入缓存的 token 的美元价；供应商不单独收的填 0 |
+
+- 四项要么都填、要么都空（都空 = 不设价格）；只填一部分时「保存」不可点，并说缺哪一项。只收数字，不收负数；
+  单项超过 10000 美元会被当作填错单位拒掉（常见错误是把每 token 或每千 token 的价当成每百万填）。
+- 按输入量分档的阶梯价（`tiers`：整次调用的输入侧 token——输入加两项缓存——超过 `inputTokensAbove` 时整次改按
+  那一档算）只能写在 `llm-providers.yaml` 里；控制台显示有几档、保存时原样保留，清空价格会连阶梯一起去掉。
+- 新价格只算保存之后的调用，已经记下的用量不重算。
+
 **遗留 19（I18「100% 时代理返回预算耗尽错误」）**：llm-proxy 每 `BUDGET_SYNC_INTERVAL_MS`（缺省 15 s）拉一次
 `GET /internal/llm-budget-exhausted`——内核列出今天（UTC）已超 `task.daily_cost_budget_usd` 配额（jsonb 数字；
 `null` = 不限；没有这一行读出厂值，M2 起是 $10）或 `LLM_DAILY_TOKEN_BUDGET` 的工作区——对这些工作区的每次补全在验证 Handle 后、接触上游前直接回

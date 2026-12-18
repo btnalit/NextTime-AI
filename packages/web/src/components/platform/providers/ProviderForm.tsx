@@ -2,6 +2,7 @@ import type {
   LlmProviderApiKindWire,
   LlmProviderAuthHeaderWire,
   LlmProviderInputWire,
+  LlmProviderModelCostWire,
   LlmProviderModelDiscoveryResultWire,
   LlmProviderModelProbeOutcomeWire,
   LlmProviderWire,
@@ -17,6 +18,7 @@ import {
   llmAdminErrorMessage,
 } from '../../../lib/llm-admin.js';
 import {
+  type ModelPriceDraft,
   PROVIDER_PRESETS,
   type ProviderPreset,
   defaultAuthHeader,
@@ -24,12 +26,15 @@ import {
   explainUpstreamError,
   guessApiKind,
   isHttpUrl,
+  modelCostFor,
+  modelPriceDraft,
   normalizeBaseUrl,
   normalizeEnvName,
   presetForBaseUrl,
   providerIdFromUrl,
   providerIdProblem,
   providerKeyProblem,
+  readModelPrice,
   slugifyProviderId,
 } from '../../../lib/provider-form.js';
 import { useGuardedClose } from '../../kit/discard-guard.js';
@@ -41,6 +46,7 @@ import { ErrorBanner } from '../../ui/ErrorBanner.js';
 import { Field, Input, Select } from '../../ui/Field.js';
 import { Icon } from '../../ui/Icon.js';
 import { Notice } from '../../ui/Notice.js';
+import { ModelPriceFields } from './ModelPriceFields.js';
 
 /** What the page does after the provider row itself is saved: set the typed key as the
  *  provider's console key, then run 测试调用. */
@@ -96,6 +102,29 @@ interface ModelRowDraft {
   readonly displayName: string;
   /** 能看图 (legacy 1012): the administrator says the model takes images; nothing detects it. */
   readonly vision: boolean;
+  /** The price as typed (legacy 1104); all four empty is no price. */
+  readonly price: ModelPriceDraft;
+  /** The price this row was loaded with, for the volume tiers the form keeps but does not edit.
+   *  Stays with the row, as the typed price does, when its id is changed. */
+  readonly storedCost: LlmProviderModelCostWire | null;
+}
+
+/** A model row the form adds (by hand, from the provider's list). A model the provider already
+ *  had (unticked, then ticked again) comes back with its stored price. */
+function newModelRow(
+  key: number,
+  id: string,
+  displayName: string,
+  storedCost: LlmProviderModelCostWire | null = null,
+): ModelRowDraft {
+  return {
+    key,
+    id,
+    displayName,
+    vision: false,
+    price: modelPriceDraft(storedCost),
+    storedCost,
+  };
 }
 
 type Discovery =
@@ -207,8 +236,10 @@ export function ProviderForm({
           id: m.id,
           displayName: m.displayName ?? '',
           vision: m.vision,
+          price: modelPriceDraft(m.cost),
+          storedCost: m.cost,
         }))
-      : [{ key: 0, id: '', displayName: '', vision: false }],
+      : [newModelRow(0, '', '')],
   );
   const nextKey = useRef(models.length);
   const [discovery, setDiscovery] = useState<Discovery>({ status: 'idle' });
@@ -244,6 +275,12 @@ export function ProviderForm({
 
   const modelIds = models.map((m) => m.id.trim()).filter((v) => v.length > 0);
   const duplicateIds = modelIds.filter((v, i) => modelIds.indexOf(v) !== i);
+  // Legacy 1104: each row's price as read now; a row with no id is not saved, so its price is not
+  // asked for either.
+  const priceReadings = models.map((m) => readModelPrice(m.price, t));
+  const unfinishedPrices = models
+    .map((m, index) => ({ m, index }))
+    .filter(({ m, index }) => m.id.trim().length > 0 && priceReadings[index]?.kind === 'invalid');
 
   const storedCredential = editing && initial.credentialPresent;
   const upstreamChanged =
@@ -283,6 +320,9 @@ export function ProviderForm({
   if (keyProblem) missing.push(t('格式正确的密钥', 'a well-formed key'));
   if (modelIds.length === 0) missing.push(t('至少一个模型', 'at least one model'));
   if (duplicateIds.length > 0) missing.push(t('去掉重复的模型', 'no duplicate models'));
+  for (const { index } of unfinishedPrices) {
+    missing.push(t(`填完模型 ${index + 1} 的价格`, `model ${index + 1}’s price finished`));
+  }
   const ready = missing.length === 0 && !submitting;
 
   function applyPreset(next: ProviderPreset): void {
@@ -342,7 +382,7 @@ export function ProviderForm({
   function addModelRow(modelId = '', name = ''): void {
     const rowKey = nextKey.current;
     nextKey.current += 1;
-    setModels((rows) => [...rows, { key: rowKey, id: modelId, displayName: name, vision: false }]);
+    setModels((rows) => [...rows, newModelRow(rowKey, modelId, name)]);
   }
 
   function toggleDiscovered(modelId: string, name: string | null): void {
@@ -356,10 +396,14 @@ export function ProviderForm({
       nextKey.current += 1;
       // Fill the first empty manual row before adding a new one.
       const emptyIndex = rows.findIndex((row) => row.id.trim().length === 0);
-      const added = { key: rowKey, id: modelId, displayName: name ?? '', vision: false };
+      const added = newModelRow(rowKey, modelId, name ?? '', storedCostOf(modelId));
       if (emptyIndex >= 0) return rows.map((row, i) => (i === emptyIndex ? added : row));
       return [...rows, added];
     });
+  }
+
+  function storedCostOf(modelId: string): LlmProviderModelCostWire | null {
+    return initial?.models.find((model) => model.id === modelId)?.cost ?? null;
   }
 
   function updateModel(rowKey: number, patch: Partial<ModelRowDraft>): void {
@@ -433,12 +477,7 @@ export function ProviderForm({
           result.models.map((model) => {
             const rowKey = nextKey.current;
             nextKey.current += 1;
-            return {
-              key: rowKey,
-              id: model.id,
-              displayName: model.displayName ?? '',
-              vision: false,
-            };
+            return newModelRow(rowKey, model.id, model.displayName ?? '', storedCostOf(model.id));
           }),
         );
         void probe(result.models.map((model) => model.id));
@@ -469,15 +508,13 @@ export function ProviderForm({
       ...(apiKeyEnv.length > 0 ? { apiKeyEnv } : {}),
       models: models
         .filter((m) => m.id.trim().length > 0)
-        .map((m) => {
-          const existing = initial?.models.find((row) => row.id === m.id.trim());
-          return {
-            id: m.id.trim(),
-            displayName: m.displayName.trim().length > 0 ? m.displayName.trim() : null,
-            cost: existing?.cost ?? null,
-            vision: m.vision,
-          };
-        }),
+        .map((m) => ({
+          id: m.id.trim(),
+          displayName: m.displayName.trim().length > 0 ? m.displayName.trim() : null,
+          // Legacy 1104: the price typed in the row (`ready` holds no unfinished one).
+          cost: modelCostFor(readModelPrice(m.price, t), m.storedCost),
+          vision: m.vision,
+        })),
       enabled,
     };
     setSubmitting(true);
@@ -1028,6 +1065,14 @@ export function ProviderForm({
                   </p>
                 ) : null}
                 {trimmed.length > 0 ? <ModelProbeStatus probe={probeFor(trimmed)} /> : null}
+                <ModelPriceFields
+                  index={index + 1}
+                  draft={row.price}
+                  reading={priceReadings[index] ?? { kind: 'none' }}
+                  tiers={row.storedCost?.tiers}
+                  disabled={submitting}
+                  onChange={(price) => updateModel(row.key, { price })}
+                />
               </div>
             );
           })}

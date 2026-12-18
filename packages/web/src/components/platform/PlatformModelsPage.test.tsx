@@ -300,7 +300,7 @@ describe('PlatformModelsPage', () => {
     const unpriced = within(acme).getByTestId('provider-models-unpriced');
     expect(unpriced.textContent).toBe('2 个没有价格');
     expect(unpriced.getAttribute('title')).toBe(
-      'acme-2、acme-3 没有价格：调用它们算不出花费，工作区的日成本上限管不到它们。',
+      'acme-2、acme-3 没有价格：调用它们算不出花费，工作区的日成本上限管不到它们。在「编辑」里每个模型下方填价格。',
     );
   });
 
@@ -451,6 +451,230 @@ describe('PlatformModelsPage', () => {
     expect((put?.body as { models: unknown }).models).toEqual([
       { id: 'acme-vl', displayName: null, cost: null, vision: false },
       { id: 'acme-text', displayName: null, cost: null, vision: false },
+    ]);
+  });
+
+  it('legacy 1104: a new model’s price is typed under its row; a partial price holds the save and says which', async () => {
+    const http = scriptedHttp();
+    let items = [provider()];
+    const proxy = scriptedProxy({
+      'GET /providers': () => ({ status: 200, body: listWire(items) }),
+      'POST /providers': (body) => {
+        const created = provider({ ...(body as Partial<LlmProviderWire>), source: 'store' });
+        items = [...items, created];
+        return { status: 201, body: created };
+      },
+    });
+    renderPage(http, proxy.fetchImpl);
+    await screen.findByTestId('providers-table');
+
+    fireEvent.click(screen.getByTestId('provider-create'));
+    const form = await screen.findByTestId('provider-form');
+    fireEvent.change(within(form).getByTestId('provider-id'), { target: { value: 'acme' } });
+    fireEvent.change(within(form).getByTestId('provider-base-url'), {
+      target: { value: 'https://acme.example/' },
+    });
+    fireEvent.change(within(form).getByTestId('provider-api-key-env'), {
+      target: { value: 'ACME_KEY' },
+    });
+    fireEvent.change(within(form).getAllByTestId('provider-model-id')[0] as HTMLElement, {
+      target: { value: 'acme-1' },
+    });
+    fireEvent.click(within(form).getByTestId('provider-model-add'));
+    fireEvent.change(within(form).getAllByTestId('provider-model-id')[1] as HTMLElement, {
+      target: { value: 'acme-2' },
+    });
+    const summaries = within(form).getAllByTestId('provider-model-price-summary');
+    expect(summaries.map((s) => s.dataset.state)).toEqual(['none', 'none']);
+    expect(summaries[0]?.textContent).toContain('未设');
+
+    const prices = within(form).getAllByTestId('provider-model-price');
+    const first = within(prices[0] as HTMLElement);
+    expect(first.getByRole('textbox', { name: '模型 1 的缓存读取价格' })).toBe(
+      first.getByTestId('provider-model-price-cacheRead'),
+    );
+    fireEvent.change(first.getByTestId('provider-model-price-input'), { target: { value: '$3' } });
+    fireEvent.change(first.getByTestId('provider-model-price-output'), { target: { value: '15' } });
+
+    // Two of four: not saved, and the button says what is left.
+    expect(summaries[0]?.dataset.state).toBe('invalid');
+    expect(first.getByTestId('provider-model-price-error').textContent).toContain('四项都要填');
+    expect(first.getByTestId('provider-model-price-cacheRead').getAttribute('aria-invalid')).toBe(
+      'true',
+    );
+    expect(first.getByTestId('provider-model-price-input').getAttribute('aria-invalid')).toBeNull();
+    expect((within(form).getByTestId('provider-submit') as HTMLButtonElement).disabled).toBe(true);
+    expect(within(form).getByTestId('provider-form-missing').textContent).toContain(
+      '填完模型 1 的价格',
+    );
+
+    fireEvent.change(first.getByTestId('provider-model-price-cacheRead'), {
+      target: { value: '0.3' },
+    });
+    fireEvent.change(first.getByTestId('provider-model-price-cacheWrite'), {
+      target: { value: '3.75' },
+    });
+    expect(summaries[0]?.dataset.state).toBe('priced');
+    expect(summaries[0]?.textContent).toContain('输入 $3，输出 $15');
+    fireEvent.click(within(form).getByTestId('provider-submit'));
+
+    await waitFor(() => expect(screen.queryByTestId('provider-create-drawer')).toBeNull());
+    const post = proxy.calls.find((c) => c.method === 'POST');
+    expect((post?.body as { models: unknown }).models).toEqual([
+      {
+        id: 'acme-1',
+        displayName: null,
+        cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+        vision: false,
+      },
+      { id: 'acme-2', displayName: null, cost: null, vision: false },
+    ]);
+  });
+
+  it('legacy 1104: editing shows each saved price, keeps its volume tiers with new rates, and clearing all four removes the price', async () => {
+    const http = scriptedHttp();
+    const tiers = [
+      { inputTokensAbove: 200_000, input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0 },
+    ];
+    const stored = { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 0, tiers };
+    const items = [
+      provider({
+        id: 'acme',
+        displayName: 'Acme',
+        source: 'store',
+        models: [
+          { id: 'acme-large', displayName: null, cost: stored, vision: false },
+          {
+            id: 'acme-small',
+            displayName: null,
+            cost: { input: 0.1, output: 0.4, cacheRead: 0, cacheWrite: 0 },
+            vision: false,
+          },
+          { id: 'acme-free', displayName: null, cost: null, vision: false },
+        ],
+      }),
+    ];
+    const proxy = scriptedProxy({
+      'GET /providers': () => ({ status: 200, body: listWire(items) }),
+      'PUT /providers/acme': () => ({ status: 200, body: items[0] }),
+    });
+    renderPage(http, proxy.fetchImpl);
+    const table = await screen.findByTestId('providers-table');
+
+    // The provider drawer reads each model's price, or that it has none.
+    fireEvent.click(within(table).getByTestId('provider-open'));
+    const details = await screen.findByTestId('provider-detail-models');
+    const shown = within(details).getAllByTestId('provider-detail-model-price');
+    expect(shown.map((row) => row.textContent)).toEqual([
+      ' · 输入 $1.25，输出 $10（每百万 token）',
+      ' · 输入 $0.1，输出 $0.4（每百万 token）',
+      ' · 没有价格',
+    ]);
+    expect(shown[2]?.className).toBe('text-warn');
+
+    fireEvent.click(within(table).getByTestId('provider-edit'));
+    const edit = await screen.findByTestId('provider-edit-drawer');
+    const prices = within(edit).getAllByTestId('provider-model-price');
+    expect(prices).toHaveLength(3);
+    const [large, small, free] = prices.map((p) => within(p as HTMLElement));
+    expect(
+      (large?.getByTestId('provider-model-price-cacheRead') as HTMLInputElement | undefined)?.value,
+    ).toBe('0.125');
+    expect(large?.getByTestId('provider-model-price-tiers').textContent).toContain('1 档');
+    expect(small?.queryByTestId('provider-model-price-tiers')).toBeNull();
+    expect(free?.getByTestId('provider-model-price-summary').dataset.state).toBe('none');
+
+    fireEvent.change(large?.getByTestId('provider-model-price-input') as HTMLElement, {
+      target: { value: '2' },
+    });
+    for (const rate of ['input', 'output', 'cacheRead', 'cacheWrite']) {
+      fireEvent.change(small?.getByTestId(`provider-model-price-${rate}`) as HTMLElement, {
+        target: { value: ' ' },
+      });
+    }
+    fireEvent.click(within(edit).getByTestId('provider-submit'));
+
+    await waitFor(() => expect(proxy.calls.some((c) => c.method === 'PUT')).toBe(true));
+    const put = proxy.calls.find((c) => c.method === 'PUT');
+    expect((put?.body as { models: unknown }).models).toEqual([
+      { id: 'acme-large', displayName: null, cost: { ...stored, input: 2 }, vision: false },
+      { id: 'acme-small', displayName: null, cost: null, vision: false },
+      { id: 'acme-free', displayName: null, cost: null, vision: false },
+    ]);
+  });
+
+  it('legacy 1104: a saved model unticked in the provider’s list and ticked again comes back with its price', async () => {
+    const http = scriptedHttp();
+    const stored = { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25 };
+    const items = [
+      provider({
+        id: 'acme',
+        source: 'store',
+        models: [
+          { id: 'acme-large', displayName: null, cost: stored, vision: false },
+          { id: 'acme-small', displayName: null, cost: null, vision: false },
+        ],
+      }),
+    ];
+    const proxy = scriptedProxy({
+      'GET /providers': () => ({ status: 200, body: listWire(items) }),
+      'POST /model-discovery': () => ({
+        status: 200,
+        body: {
+          models: ['acme-large', 'acme-small', 'acme-mini', 'acme-max'].map((id) => ({
+            id,
+            displayName: null,
+          })),
+          credentialSource: 'env',
+          truncated: false,
+          latencyMs: 120,
+        },
+      }),
+      'POST /model-probe': (body) => ({
+        status: 200,
+        body: {
+          credentialSource: 'env',
+          results: (body as { models: string[] }).models.map((model) => ({
+            model,
+            completion: 'ok',
+            toolCall: 'ok',
+            latencyMs: 800,
+            error: null,
+          })),
+        },
+      }),
+      'PUT /providers/acme': () => ({ status: 200, body: items[0] }),
+    });
+    renderPage(http, proxy.fetchImpl);
+    const table = await screen.findByTestId('providers-table');
+
+    fireEvent.click(within(table).getByTestId('provider-edit'));
+    const edit = await screen.findByTestId('provider-edit-drawer');
+    fireEvent.click(within(edit).getByTestId('provider-discover'));
+    await within(edit).findByTestId('provider-model-picker');
+    const large = () =>
+      within(edit)
+        .getAllByTestId('provider-model-option')
+        .find((box) => box.closest('label')?.textContent === 'acme-large') as HTMLElement;
+    fireEvent.click(large());
+    expect(within(edit).getAllByTestId('provider-model-price')).toHaveLength(1);
+    fireEvent.click(large());
+    const prices = within(edit).getAllByTestId('provider-model-price');
+    expect(prices).toHaveLength(2);
+    expect(
+      (
+        within(prices[1] as HTMLElement).getByTestId(
+          'provider-model-price-cacheWrite',
+        ) as HTMLInputElement
+      ).value,
+    ).toBe('1.25');
+    fireEvent.click(within(edit).getByTestId('provider-submit'));
+
+    await waitFor(() => expect(proxy.calls.some((c) => c.method === 'PUT')).toBe(true));
+    const put = proxy.calls.find((c) => c.method === 'PUT');
+    expect((put?.body as { models: unknown }).models).toEqual([
+      { id: 'acme-small', displayName: null, cost: null, vision: false },
+      { id: 'acme-large', displayName: null, cost: stored, vision: false },
     ]);
   });
 
