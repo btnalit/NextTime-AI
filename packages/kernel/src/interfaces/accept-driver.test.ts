@@ -98,6 +98,31 @@ function pngChunks(bytes: Buffer): PngChunk[] {
   return chunks;
 }
 
+/** Legacy 160: one stored tool-call record as `get_turn_tool_calls` returns it (the
+ *  `ChatMessageWire` of a `role: 'tool'` row; only `content` is read by the driver). */
+function toolRecord(toolCallId: string, name: string | null, outcome: string): unknown {
+  const content = {
+    kind: 'tool_call',
+    text: name ?? '',
+    toolCallId,
+    name,
+    outcome,
+    redactedValues: 0,
+    startedAt: null,
+    endedAt: null,
+  };
+  return {
+    id: `m-${toolCallId}`,
+    role: 'tool',
+    text: name ?? '',
+    content,
+    kind: 'tool_call',
+    createdAt: '2026-12-18T00:00:00.000Z',
+    sequence: 1,
+    turnId: 'turn-1',
+  };
+}
+
 /** Parses the driver's `KEY=value` stdout lines into a map — last occurrence wins, matching the
  *  shell side's own `parse_kv` (see the driver's header comment). */
 function parseKv(stdout: string): Map<string, string> {
@@ -148,6 +173,9 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
   const sendChatParams: Record<string, unknown>[] = [];
   let listTasksCallCount = 0;
   let listTasksMode: 'progress' | 'always-running' = 'progress';
+  /** Legacy 160: what `get_turn_tool_calls` answers, one reply per call in order; the last one
+   *  repeats. Empty: a Turn with no records. */
+  let turnToolCallsReplies: { status: number; body: unknown }[] = [];
 
   function readBody(req: IncomingMessage): Promise<Buffer> {
     return new Promise((resolve, reject) => {
@@ -238,6 +266,18 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
           }
           if (name === 'list_pending') {
             sendJson(res, 200, { ok: true, result: { items: [] } });
+            return;
+          }
+          if (name === 'get_turn_tool_calls') {
+            const reply =
+              turnToolCallsReplies.length > 1
+                ? turnToolCallsReplies.shift()
+                : turnToolCallsReplies[0];
+            if (reply === undefined) {
+              sendJson(res, 200, { ok: true, result: { chatId: 'chat-1', items: [] } });
+              return;
+            }
+            sendJson(res, reply.status, reply.body);
             return;
           }
           if (name === 'list_tasks') {
@@ -410,6 +450,18 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
                       toolCallId: 'tc2',
                       result: { ok: false },
                       isError: true,
+                    },
+                  });
+                }
+                if (text === 'open tool please') {
+                  push('chat.stream', {
+                    chatId,
+                    turnId: 'turn-1',
+                    payload: {
+                      streamKind: 'toolCallStarted',
+                      toolCallId: 'tc3',
+                      name: 'bash',
+                      args: {},
                     },
                   });
                 }
@@ -601,6 +653,139 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
     expect(kv.get('TOOL_ERRORS_KNOWN')).toBe('2');
     expect(kv.get('TOOL_NAMES')).toBe('search,traverse');
     expect(kv.get('TOOL_ERROR_NAMES')).toBe('traverse');
+  });
+
+  describe('send-and-wait: the Turn’s stored tool-call records against the live calls (legacy 160)', () => {
+    function records(items: unknown[], extra: Record<string, unknown> = {}) {
+      return { status: 200, body: { ok: true, result: { chatId: 'chat-1', items, ...extra } } };
+    }
+    function recordReads(from: number): RecordedCapRequest[] {
+      return capRequests.slice(from).filter((r) => r.path === '/api/cap/get_turn_tool_calls');
+    }
+    const fast = () => env({ RECORD_READ_INTERVAL_MS: '20' });
+
+    it('a record per live call, with its name and how it ended: no mismatch, read once as the caller', async () => {
+      turnToolCallsReplies = [
+        records([
+          { role: 'user', content: { text: 'x' } },
+          toolRecord('tc1', 'search', 'done'),
+          toolRecord('tc2', 'traverse', 'failed'),
+        ]),
+      ];
+      const before = capRequests.length;
+      const { code, kv } = await runDriver(
+        ['send-and-wait', 'tok', '', 'tools please', '3000'],
+        fast(),
+      );
+      expect(code).toBe(0);
+      expect(kv.get('TOOL_RECORDS')).toBe('2');
+      expect(kv.get('TOOL_RECORDS_ERROR')).toBe('');
+      expect(kv.get('TOOL_RECORD_MISMATCH')).toBe('');
+      const reads = recordReads(before);
+      expect(reads).toHaveLength(1);
+      expect(reads[0]?.body).toEqual({ turnId: 'turn-1' });
+      expect(reads[0]?.authorization).toBe('Bearer tok');
+    });
+
+    it('a call still open when the Turn ended is expected `not_finished`', async () => {
+      turnToolCallsReplies = [records([toolRecord('tc3', 'bash', 'not_finished')])];
+      const ok = await runDriver(['send-and-wait', 'tok', '', 'open tool please', '3000'], fast());
+      expect(ok.kv.get('TOOL_RECORDS')).toBe('1');
+      expect(ok.kv.get('TOOL_RECORD_MISMATCH')).toBe('');
+
+      turnToolCallsReplies = [records([toolRecord('tc3', 'bash', 'done')])];
+      const off = await runDriver(['send-and-wait', 'tok', '', 'open tool please', '3000'], fast());
+      expect(off.kv.get('TOOL_RECORD_MISMATCH')).toBe('tc3: not_finished live, done stored');
+    });
+
+    it('a name or outcome that differs, and a record of a call not seen live, are each listed; past five, a count', async () => {
+      turnToolCallsReplies = [
+        records([
+          toolRecord('tc1', 'other', 'done'),
+          toolRecord('tc2', 'traverse', 'done'),
+          toolRecord('tc9', 'search', 'done'),
+        ]),
+      ];
+      const one = await runDriver(['send-and-wait', 'tok', '', 'tools please', '3000'], fast());
+      expect(one.kv.get('TOOL_RECORDS')).toBe('3');
+      expect(one.kv.get('TOOL_RECORD_MISMATCH')).toBe(
+        'tc1: name search live, other stored; tc2: failed live, done stored; tc9: stored, not seen live',
+      );
+
+      turnToolCallsReplies = [
+        records([
+          toolRecord('tc1', null, 'failed'),
+          toolRecord('tc2', 'traverse', 'failed'),
+          ...['x1', 'x2', 'x3', 'x4', 'x5'].map((id) => toolRecord(id, 'search', 'done')),
+        ]),
+      ];
+      const many = await runDriver(['send-and-wait', 'tok', '', 'tools please', '3000'], fast());
+      expect(many.kv.get('TOOL_RECORD_MISMATCH')).toBe(
+        'tc1: name search live, none stored; tc1: done live, failed stored; x1: stored, not seen live; x2: stored, not seen live; x3: stored, not seen live; (+2 more)',
+      );
+    });
+
+    it('a call with no record is read again, and reported only if it is still missing after three reads', async () => {
+      turnToolCallsReplies = [
+        records([toolRecord('tc1', 'search', 'done')]),
+        records([toolRecord('tc1', 'search', 'done'), toolRecord('tc2', 'traverse', 'failed')]),
+      ];
+      let before = capRequests.length;
+      const late = await runDriver(['send-and-wait', 'tok', '', 'tools please', '3000'], fast());
+      expect(late.kv.get('TOOL_RECORDS')).toBe('2');
+      expect(late.kv.get('TOOL_RECORD_MISMATCH')).toBe('');
+      expect(recordReads(before)).toHaveLength(2);
+
+      turnToolCallsReplies = [records([toolRecord('tc1', 'search', 'done')])];
+      before = capRequests.length;
+      const lost = await runDriver(['send-and-wait', 'tok', '', 'tools please', '3000'], fast());
+      expect(lost.kv.get('TOOL_RECORDS')).toBe('1');
+      expect(lost.kv.get('TOOL_RECORD_MISMATCH')).toBe('tc2: no record');
+      expect(recordReads(before)).toHaveLength(3);
+    });
+
+    it('a list cut at its limit (`truncated`) does not report the calls past it as missing', async () => {
+      turnToolCallsReplies = [records([toolRecord('tc1', 'search', 'done')], { truncated: true })];
+      const before = capRequests.length;
+      const { kv } = await runDriver(['send-and-wait', 'tok', '', 'tools please', '3000'], fast());
+      expect(kv.get('TOOL_RECORDS')).toBe('1');
+      expect(kv.get('TOOL_RECORD_MISMATCH')).toBe('');
+      expect(recordReads(before)).toHaveLength(1);
+    });
+
+    it('a refused read prints no count and says why', async () => {
+      turnToolCallsReplies = [
+        { status: 404, body: { ok: false, error: { code: 'not_found', message: 'no such Turn' } } },
+      ];
+      const { code, kv } = await runDriver(
+        ['send-and-wait', 'tok', '', 'tools please', '3000'],
+        fast(),
+      );
+      expect(code).toBe(0);
+      expect(kv.get('TOOL_RECORDS')).toBe('');
+      expect(kv.get('TOOL_RECORDS_ERROR')).toBe('get_turn_tool_calls answered 404 not_found');
+      expect(kv.get('TOOL_RECORD_MISMATCH')).toBe('');
+    });
+
+    it('a Turn that did not end is not read', async () => {
+      turnToolCallsReplies = [];
+      const before = capRequests.length;
+      const { kv } = await runDriver(
+        ['send-and-wait', 'tok', 'chat-9', 'never settles', '300'],
+        fast(),
+      );
+      expect(kv.get('TOOL_RECORDS')).toBe('');
+      expect(kv.get('TOOL_RECORDS_ERROR')).toBe('');
+      expect(recordReads(before)).toHaveLength(0);
+    });
+
+    it('a Turn with no tool calls and no records agrees (0 records)', async () => {
+      turnToolCallsReplies = [];
+      const { kv } = await runDriver(['send-and-wait', 'tok', '', 'hi', '3000'], fast());
+      expect(kv.get('TOOL_CALLS')).toBe('0');
+      expect(kv.get('TOOL_RECORDS')).toBe('0');
+      expect(kv.get('TOOL_RECORD_MISMATCH')).toBe('');
+    });
   });
 
   it('send-and-wait: an ordinary turn with no stream pushes reports zero tool-call counters', async () => {
