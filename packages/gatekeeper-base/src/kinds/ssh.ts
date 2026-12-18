@@ -410,8 +410,10 @@ function hasControlCharacter(text: string): boolean {
  * command, but a part no rule matches is unclassified — execute, medium — which a medium execute
  * Operation declares, and once someone has said "always allow" for it the policy engine lets it run
  * with no person looking. The gate does not know the remote's quoting rules, so it refuses the
- * value instead: what is left is exactly one word on any remote we know, which can start no other
- * command, add no argument, hand output nowhere and open or close no quote. A value that needs
+ * value instead: what is left is one word on any remote we know, which can start no other command,
+ * add no word, hand output nowhere and open or close no quote. One word can still be read as a
+ * named argument or a list (`count=100000`, `a,b` on RouterOS): a positional param is narrowed in
+ * `params_schema` (`pattern`, `enum`), which the gate does not guess at. A value that needs
  * spaces goes through a `command_pattern` binding, whose pattern the operator writes to allow them
  * (coordinator's decision on 1006, 2026-12-18). The refusal names the param, never the value (a
  * template may take a password).
@@ -433,7 +435,13 @@ function assertTemplateValue(operationName: string, name: string, text: string):
   }
 }
 
-const TEMPLATE_PLACEHOLDER = /\{([^}]+)\}/g;
+/** A `{name}`: no brace inside it, so a run of `{` with no `}` is read once, not once from each
+ *  `{` (a polynomial read, CodeQL `js/polynomial-redos`). */
+const TEMPLATE_PLACEHOLDER = /\{([^{}]+)\}/g;
+
+/** A quote or a backslash in a template word that holds a placeholder: the operator quoting or
+ *  escaping the value themself (`"{a}"`, `''{a}`, `\{a}`). */
+const QUOTED_PLACEHOLDER_WORD = /['"\\]/;
 
 /**
  * Renders one whitespace-separated word of a `command_template`: each `{name}` becomes its param's
@@ -449,10 +457,19 @@ function renderTemplateWord(
   word: string,
   bag: Record<string, unknown>,
 ): string {
+  const placeholders = [...word.matchAll(TEMPLATE_PLACEHOLDER)];
+  if (placeholders.length > 0 && QUOTED_PLACEHOLDER_WORD.test(word)) {
+    // The gate quotes each value itself; a quote the operator put around it would undo that —
+    // inside `"…"` a POSIX shell expands the value's `$NAME`, and the `-` check below would read
+    // `"-la"` where the remote reads the option `-la` (credentials seat on #1813).
+    throw new SshCommandRejectedError(
+      `the command_template word "${word}" of operation "${operationName}" quotes or escapes a placeholder itself: the gate quotes each value — write the placeholder bare`,
+    );
+  }
   let rendered = '';
   let unquoted = '';
   let last = 0;
-  for (const match of word.matchAll(TEMPLATE_PLACEHOLDER)) {
+  for (const match of placeholders) {
     const at = match.index ?? 0;
     const name = match[1] ?? '';
     const value = bag[name];

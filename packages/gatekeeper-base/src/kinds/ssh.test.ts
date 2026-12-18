@@ -937,6 +937,7 @@ describe('SshTransport', () => {
       ['secret1\u0000', /a control character/],
       ['secret1\u001b[2J', /a command boundary/],
       ['secret1\u001b', /a control character/],
+      ['secret1\u001f', /a control character/],
       ['secret1\u007f', /a control character/],
       // Whitespace: on a remote that does not read single quotes, `'x disabled=yes'` is an
       // argument the template never had.
@@ -1042,6 +1043,55 @@ describe('SshTransport', () => {
         await transport.invoke(templateOperation(template), params, {});
         expect(execImpl).toHaveBeenLastCalledWith(expect.anything(), sent, expect.anything());
       }
+    });
+
+    it('a template word that quotes or escapes a placeholder itself is refused, whatever the value (credentials seat on #1813)', async () => {
+      const { transport, execImpl } = transportWith();
+      for (const template of [
+        'ls "{a}"',
+        "ls '{a}'",
+        "ls ''{a}",
+        'ls \\{a}',
+        'ls x"{a}"y',
+        'ls --name="{a}"',
+      ]) {
+        for (const a of ['-la', 'x']) {
+          const operation = templateOperation(template);
+          for (const attempt of [
+            transport.invoke(operation, { a }, {}),
+            transport.simulate(operation, { a }),
+          ]) {
+            await expect(attempt).rejects.toSatisfy(
+              (err) =>
+                err instanceof SshCommandRejectedError &&
+                /quotes or escapes a placeholder itself: the gate quotes each value — write the placeholder bare/.test(
+                  (err as Error).message,
+                ),
+            );
+          }
+        }
+      }
+      expect(execImpl).not.toHaveBeenCalled();
+      // A quote in a word without a placeholder is the operator's own literal text.
+      await transport.invoke(templateOperation("grep 'up' {file}"), { file: 'log' }, {});
+      expect(execImpl).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "grep 'up' log",
+        expect.anything(),
+      );
+    });
+
+    it('a template of many "{" with no "}" is read in linear time (CodeQL js/polynomial-redos)', async () => {
+      const { transport } = transportWith();
+      const started = Date.now();
+      const preview = await transport.simulate(
+        templateOperation(`echo ${'{'.repeat(100_000)}x`),
+        {},
+      );
+      expect(Date.now() - started).toBeLessThan(2_000);
+      expect(preview.description).toContain('{{{');
+      // `{a{b}` is the placeholder `{b}` after the literal `{a`.
+      await transport.invoke(templateOperation('echo {a{b}'), { b: 'v' }, {});
     });
 
     it("keeps the template's whitespace; a placeholder lies within one word, as in cli.ts", async () => {

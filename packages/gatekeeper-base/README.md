@@ -96,16 +96,19 @@ kind:
 
   A `command_template` fills each `{name}` with its param's value as one word, POSIX
   single-quoted unless it is made only of the set above (`shellQuote`); write placeholders
-  unquoted. A device CLI such as RouterOS does not read single quotes — there `'a; reboot'` is two
+  unquoted — a template word that quotes or escapes a placeholder itself (`"{a}"`, `\{a}`) is
+  refused. A device CLI such as RouterOS does not read single quotes — there `'a; reboot'` is two
   commands and `'x disabled=yes'` two words of one — so the gate refuses, on every Operation
   whatever its mode, a value holding a command boundary (the characters listed under "Command
   policy table"), a quote, a backslash, another control character or whitespace, and names the
-  param but not the value (legacy 1006). What is left is exactly one word on any remote. Like
-  `cli`, a word that does not start with `-` in the template may not start with `-` once filled in
-  (`ping {host}` with `--help`): put the option's own name before the placeholder (`--count={n}`)
-  when an option is meant. An Operation whose values need spaces or such characters takes a
-  `command_pattern` binding, whose pattern says exactly what it allows; narrow a template's params
-  in `params_schema` so a caller learns the limit before the call.
+  param but not the value (legacy 1006). What is left is one word on any remote: it cannot start
+  another command or open a quote. Like `cli`, a word that does not start with `-` in the template
+  may not start with `-` once filled in (`ping {host}` with `--help`): put the option's own name
+  before the placeholder (`--count={n}`) when an option is meant. One word can still change what
+  the command does — on RouterOS `count=100000` in a positional slot is a named argument, and
+  `a,b,c` a list — so narrow a positional param with a `pattern` or an `enum` in `params_schema`.
+  An Operation whose values need spaces or such characters takes a `command_pattern` binding,
+  whose pattern says exactly what it allows.
 
 ### Answers that mean "not there" (`absent_statuses` / `absent_exit_codes`)
 
