@@ -275,6 +275,9 @@ describe('设置 · 连接', () => {
     });
     render(<SettingsConnectionsPage http={http} />);
     const row = await screen.findByTestId('settings-system-g-1');
+    // Legacy 1131: the page says the others run on a shared credential or the gate's own, as a
+    // packaged gate (`credentialMode: null`) does.
+    expect(document.body.textContent).toContain('有的用平台配置的共享凭证或门自己的凭证');
     expect(row.textContent).toContain('这个系统按成员各自的账户执行');
     expect(within(row).getByRole('button', { name: '录入我的凭证' })).toBeTruthy();
     expect(screen.queryByTestId('settings-system-g-2')).toBeNull();
@@ -285,12 +288,17 @@ describe('设置 · 连接', () => {
   it('legacy 1025: when every system here is on a shared credential it says there is nothing to enter', async () => {
     const http = scriptedHttp('member', {
       list_available_gate_instances: () => ({
-        items: [gate('g-2', '知识库', 'gk-2', 'enabled', 'shared'), gate('g-4', '工单系统', null)],
+        items: [
+          gate('g-2', '知识库', 'gk-2', 'enabled', 'shared'),
+          gate('g-3', 'Docker', 'gk-3', 'enabled', null),
+          gate('g-4', '工单系统', null),
+        ],
       }),
     });
     render(<SettingsConnectionsPage http={http} />);
+    // Legacy 1131: a packaged gate runs on its own credential, not one the platform shares.
     expect((await screen.findByTestId('settings-no-member-credentials')).textContent).toContain(
-      '共享凭证',
+      '都用平台配置的共享凭证或门自己的凭证',
     );
     expect(screen.queryByTestId('settings-no-systems')).toBeNull();
     expect(screen.queryByRole('button', { name: '录入我的凭证' })).toBeNull();

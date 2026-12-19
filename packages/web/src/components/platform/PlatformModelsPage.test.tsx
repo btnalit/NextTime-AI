@@ -493,6 +493,16 @@ describe('PlatformModelsPage', () => {
     expect(first.getByRole('textbox', { name: '模型 1 的缓存读取价格' })).toBe(
       first.getByTestId('provider-model-price-cacheRead'),
     );
+    // Legacy 1138: an empty rate shows nothing that reads as a value typed (0 is a real cache
+    // rate), and what the four rates mean is said once above the models; each row gives the unit.
+    expect(
+      first.getByTestId('provider-model-price-cacheRead').getAttribute('placeholder'),
+    ).toBeNull();
+    expect(within(form).getAllByTestId('provider-model-price-hint')).toHaveLength(1);
+    const units = within(form).getAllByTestId('provider-model-price-unit');
+    expect(units).toHaveLength(2);
+    for (const unit of units) expect(unit.textContent).toMatch(/^美元 \/ 每百万/);
+    expect(units[0]?.textContent).not.toContain('缓存');
     fireEvent.change(first.getByTestId('provider-model-price-input'), { target: { value: '$3' } });
     fireEvent.change(first.getByTestId('provider-model-price-output'), { target: { value: '15' } });
 
@@ -504,9 +514,11 @@ describe('PlatformModelsPage', () => {
     );
     expect(first.getByTestId('provider-model-price-input').getAttribute('aria-invalid')).toBeNull();
     expect((within(form).getByTestId('provider-submit') as HTMLButtonElement).disabled).toBe(true);
+    // Legacy 1138: named by the model's id, which the row shows; rows carry no number.
     expect(within(form).getByTestId('provider-form-missing').textContent).toContain(
-      '填完模型 1 的价格',
+      '填完 acme-1 的价格',
     );
+    expect(within(form).getByTestId('provider-form-missing').textContent).not.toContain('模型 1');
 
     fireEvent.change(first.getByTestId('provider-model-price-cacheRead'), {
       target: { value: '0.3' },
@@ -565,8 +577,9 @@ describe('PlatformModelsPage', () => {
     fireEvent.click(within(table).getByTestId('provider-open'));
     const details = await screen.findByTestId('provider-detail-models');
     const shown = within(details).getAllByTestId('provider-detail-model-price');
+    // Legacy 1138: a price with volume tiers says so where it is read.
     expect(shown.map((row) => row.textContent)).toEqual([
-      ' · 输入 $1.25，输出 $10（每百万 token）',
+      ' · 输入 $1.25，输出 $10（每百万 token） · 另有 1 档阶梯',
       ' · 输入 $0.1，输出 $0.4（每百万 token）',
       ' · 没有价格',
     ]);
@@ -582,10 +595,19 @@ describe('PlatformModelsPage', () => {
     ).toBe('0.125');
     expect(large?.getByTestId('provider-model-price-tiers').textContent).toContain('1 档');
     expect(small?.queryByTestId('provider-model-price-tiers')).toBeNull();
+    // Legacy 1138: and the folded summary says it too, so the tier shows without opening it.
+    expect(large?.getByTestId('provider-model-price-summary').textContent).toBe(
+      '价格：输入 $1.25，输出 $10（每百万 token） · 另有 1 档阶梯',
+    );
+    expect(small?.getByTestId('provider-model-price-summary').textContent).not.toContain('阶梯');
     expect(free?.getByTestId('provider-model-price-summary').dataset.state).toBe('none');
 
     fireEvent.change(large?.getByTestId('provider-model-price-input') as HTMLElement, {
       target: { value: '2' },
+    });
+    // The price, tiers included, is the row's own: renamed, the row keeps it.
+    fireEvent.change(within(edit).getAllByTestId('provider-model-id')[0] as HTMLElement, {
+      target: { value: 'acme-large-2' },
     });
     for (const rate of ['input', 'output', 'cacheRead', 'cacheWrite']) {
       fireEvent.change(small?.getByTestId(`provider-model-price-${rate}`) as HTMLElement, {
@@ -597,7 +619,7 @@ describe('PlatformModelsPage', () => {
     await waitFor(() => expect(proxy.calls.some((c) => c.method === 'PUT')).toBe(true));
     const put = proxy.calls.find((c) => c.method === 'PUT');
     expect((put?.body as { models: unknown }).models).toEqual([
-      { id: 'acme-large', displayName: null, cost: { ...stored, input: 2 }, vision: false },
+      { id: 'acme-large-2', displayName: null, cost: { ...stored, input: 2 }, vision: false },
       { id: 'acme-small', displayName: null, cost: null, vision: false },
       { id: 'acme-free', displayName: null, cost: null, vision: false },
     ]);

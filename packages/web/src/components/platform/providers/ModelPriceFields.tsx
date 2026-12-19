@@ -6,6 +6,7 @@ import {
   type ModelPriceRate,
   type ModelPriceReading,
   modelPriceText,
+  modelPriceTiersText,
 } from '../../../lib/provider-form.js';
 import { Icon } from '../../kit/icon.js';
 
@@ -30,7 +31,9 @@ export interface ModelPriceFieldsProps {
 /**
  * A model's price in the provider form (legacy 1104): four rates in US dollars per million tokens,
  * the same four llm-proxy prices each call with. Folded under the model row; the summary line
- * says whether the model has a price, so an unpriced model is visible without opening it.
+ * says whether the model has a price, so an unpriced model is visible without opening it, and
+ * whether the price has volume tiers. What the four rates mean is said once, above the model
+ * rows (`provider-model-price-hint`); each row says only the unit (legacy 1138).
  */
 export function ModelPriceFields({
   index,
@@ -49,7 +52,7 @@ export function ModelPriceFields({
         <Icon name="chevron-right" size="s" className="icon-chevron" />
         <span data-testid="provider-model-price-summary" data-state={reading.kind}>
           {reading.kind === 'priced'
-            ? `${t('价格：', 'Price: ')}${modelPriceText(reading.rates, t)}`
+            ? `${t('价格：', 'Price: ')}${modelPriceText(reading.rates, t)}${modelPriceTiersText(tiers, t)}`
             : reading.kind === 'invalid'
               ? t('价格还没填完', 'Price not finished')
               : t('价格：未设，调用记不了花费', 'Price: none, calls are recorded with no cost')}
@@ -72,7 +75,6 @@ export function ModelPriceFields({
                   disabled={disabled}
                   inputMode="decimal"
                   autoComplete="off"
-                  placeholder="0"
                   aria-invalid={marked.has(rate) || undefined}
                   aria-label={t(
                     `模型 ${index} 的${RATE_LABEL[rate].zh}价格`,
@@ -90,11 +92,8 @@ export function ModelPriceFields({
             {reading.problem}
           </p>
         ) : null}
-        <p className="field-hint">
-          {t(
-            '单位是美元 / 每百万 token，按供应商价目表填。「输入」不含读缓存和写缓存的 token，它们按缓存两项计；四项都清空就是不设价格。新价格只算保存之后的调用。',
-            'US dollars per million tokens, from the provider’s price list. Input excludes the tokens read from or written to the cache, which the two cache rates price; clear all four for no price. A new price counts calls made after saving.',
-          )}
+        <p className="field-hint" data-testid="provider-model-price-unit">
+          {t('美元 / 每百万 token', 'US dollars per million tokens')}
         </p>
         {tiers !== undefined && tiers.length > 0 ? (
           <p className="field-hint" data-testid="provider-model-price-tiers">

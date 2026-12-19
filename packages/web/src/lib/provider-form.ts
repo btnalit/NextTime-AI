@@ -666,6 +666,21 @@ export function modelPriceText(
   );
 }
 
+/** What follows a price that has volume tiers, where the price is shown in one line (the form's
+ *  price summary, the provider drawer): a tier makes the calls past its threshold dearer, so an
+ *  administrator sees it there without opening the price (legacy 1138). Empty with no tiers. */
+export function modelPriceTiersText(
+  tiers: LlmProviderModelCostWire['tiers'] | undefined,
+  t: Translate,
+): string {
+  const count = tiers?.length ?? 0;
+  if (count === 0) return '';
+  return t(
+    ` · 另有 ${count} 档阶梯`,
+    count === 1 ? ' · plus 1 volume tier' : ` · plus ${count} volume tiers`,
+  );
+}
+
 /** The `cost` a model is saved with: `null` for no price. Volume tiers the stored price has (only
  *  a providers file writes them; the form does not edit them) are kept with new rates, and go
  *  with the price when it is cleared. */

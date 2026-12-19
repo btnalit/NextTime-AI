@@ -1138,6 +1138,25 @@ describe('HttpTransport', () => {
       vi.fn(
         async (_input: string | URL | Request, _init?: RequestInit) => new Response(body, init),
       );
+    // Legacy 1135: a body that records whether anything read it. `highWaterMark: 0` keeps the stream
+    // from pulling on its own, so `pulled` is true only if the transport read the answer.
+    const unreadBody = (text: string) => {
+      const seen = { pulled: false, cancelled: false };
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            seen.pulled = true;
+            controller.enqueue(new TextEncoder().encode(text));
+            controller.close();
+          },
+          cancel() {
+            seen.cancelled = true;
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      return { stream, seen };
+    };
 
     it('masks the echoed header, the token alone, its percent-encoding and a key named by it; logs only the count', async () => {
       const log = vi.fn();
@@ -1219,6 +1238,29 @@ describe('HttpTransport', () => {
       expect((thrown as Error).message).toContain('a redirect to "/login/[redacted]/next"');
       expect((thrown as Error).message).not.toContain('FAKE-gate-token');
       expect(log).toHaveBeenCalledTimes(1);
+    });
+
+    // Legacy 1135 (#1824): a non-2xx answer is never read, so nothing the target echoes in it, this
+    // gate's own token included, can reach the failure. Its body is released unread.
+    it('never reads a non-2xx answer: what it echoes is not in the failure', async () => {
+      const body = unreadBody(JSON.stringify({ error: 'unauthorized', echo: `Bearer ${TOKEN}` }));
+      const transport = new HttpTransport({
+        baseUrl: 'https://example.test',
+        fetchImpl: vi.fn(
+          async (_input: string | URL | Request, _init?: RequestInit) =>
+            new Response(body.stream, { status: 401 }),
+        ),
+        log: () => {},
+      });
+      const thrown = await transport
+        .invoke(observeOperation, { id: 'X1' }, { credential: { token: TOKEN } })
+        .catch((err: unknown) => err);
+      expect(thrown).toBeInstanceOf(TransportInvokeError);
+      expect((thrown as Error).message).toMatch(/responded 401/);
+      expect(`${(thrown as Error).message} ${JSON.stringify(thrown)}`).not.toContain(
+        'FAKE-gate-token',
+      );
+      expect(body.seen).toEqual({ pulled: false, cancelled: true });
     });
 
     it('leaves an answer as it was when the call carried no credential, or one too short to mask', async () => {

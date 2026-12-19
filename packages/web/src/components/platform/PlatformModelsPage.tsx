@@ -13,7 +13,11 @@ import type { ModelRow } from '../../lib/governance.js';
 import { useT } from '../../lib/i18n.js';
 import { LlmAdminClient, llmAdminErrorMessage } from '../../lib/llm-admin.js';
 import { breadcrumbFor } from '../../lib/nav.js';
-import { explainUpstreamError, modelPriceText } from '../../lib/provider-form.js';
+import {
+  explainUpstreamError,
+  modelPriceText,
+  modelPriceTiersText,
+} from '../../lib/provider-form.js';
 import { providerStatus } from '../../lib/provider-status.js';
 import { hrefs, readNewProviderPreset, readProviderPreset } from '../../lib/router.js';
 import { Confirm } from '../kit/confirm.js';
@@ -694,7 +698,7 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
                         </span>
                       ) : null}
                       {/* Legacy 1104: each model's price, or that it has none, where the
-                          administrator reads the provider. */}
+                          administrator reads the provider; legacy 1138: and its volume tiers. */}
                       <span
                         className={model.cost === null ? 'text-warn' : 'text-3'}
                         data-testid="provider-detail-model-price"
@@ -703,7 +707,7 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
                         ·{' '}
                         {model.cost === null
                           ? t('没有价格', 'no price')
-                          : modelPriceText(model.cost, t)}
+                          : `${modelPriceText(model.cost, t)}${modelPriceTiersText(model.cost.tiers, t)}`}
                       </span>
                     </li>
                   ))}

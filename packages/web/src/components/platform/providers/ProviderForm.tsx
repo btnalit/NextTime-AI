@@ -320,8 +320,11 @@ export function ProviderForm({
   if (keyProblem) missing.push(t('格式正确的密钥', 'a well-formed key'));
   if (modelIds.length === 0) missing.push(t('至少一个模型', 'at least one model'));
   if (duplicateIds.length > 0) missing.push(t('去掉重复的模型', 'no duplicate models'));
-  for (const { index } of unfinishedPrices) {
-    missing.push(t(`填完模型 ${index + 1} 的价格`, `model ${index + 1}’s price finished`));
+  // Named by the model's id, which the row shows (legacy 1138): rows carry no visible number, and
+  // a row with no id is not asked for a price.
+  for (const { m } of unfinishedPrices) {
+    const modelId = m.id.trim();
+    missing.push(t(`填完 ${modelId} 的价格`, `${modelId}’s price finished`));
   }
   const ready = missing.length === 0 && !submitting;
 
@@ -997,6 +1000,13 @@ export function ProviderForm({
             {t(
               '「能看图」：这个模型能读图片。平台不会自己探测，按供应商的说明勾；对话里的图片只会发给勾了它的模型。',
               '“Takes images”: the model can read images. Nothing detects this — tick it as the provider documents; images in a chat only go to a model ticked here.',
+            )}
+          </p>
+          {/* Legacy 1138: said once here, not under each model's price. */}
+          <p className="field-hint" data-testid="provider-model-price-hint">
+            {t(
+              '价格：每个模型下方展开「价格」填四项，单位是美元 / 每百万 token，按供应商价目表填。「输入」不含读缓存和写缓存的 token，它们按缓存两项计；四项都清空就是不设价格。新价格只算保存之后的调用。',
+              'Price: open the price under each model and fill in the four rates, in US dollars per million tokens from the provider’s price list. Input excludes the tokens read from or written to the cache, which the two cache rates price; clear all four for no price. A new price counts calls made after saving.',
             )}
           </p>
           {models.map((row, index) => {
