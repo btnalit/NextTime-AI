@@ -9,12 +9,18 @@ import type {
 } from '@nexttime/shared';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { invalidateCapability, useCapabilityList } from '../../hooks/useCapability.js';
+import { useDeclaredBudgetCap } from '../../hooks/useDeclaredBudgetCap.js';
 import { usePermissions } from '../../hooks/usePermissions.js';
 import { useResource } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { actionLabel } from '../../lib/capability-labels.js';
-import { opsRunnerTemplateForm, workerContractOf, workerItemId } from '../../lib/catalog.js';
+import {
+  cappedTokenBudget,
+  opsRunnerTemplateForm,
+  workerContractOf,
+  workerItemId,
+} from '../../lib/catalog.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import type { PublishCredentialReview } from '../../lib/credential-review.js';
 import {
@@ -145,7 +151,12 @@ type WorkerEditorState =
  * the model, what an entry agent may do and the hosts it may not reach — so a draft (one made from
  * the entry template above all) reads without the JSON.
  */
-function definitionItems(row: WorkerDefinitionSummary, t: Translate): KeyValueItem[] {
+/** `budgetCap`: the workspace's cap on a declared budget (`useDeclaredBudgetCap`), legacy 1123. */
+function definitionItems(
+  row: WorkerDefinitionSummary,
+  t: Translate,
+  budgetCap: number | null | undefined,
+): KeyValueItem[] {
   const items: KeyValueItem[] = [];
   const prompt = entryPromptOf(row.definition);
   const lines = prompt === '' ? 0 : prompt.split('\n').length;
@@ -179,13 +190,25 @@ function definitionItems(row: WorkerDefinitionSummary, t: Translate): KeyValueIt
     // Legacy 967 stage 4: the budget its Tasks start with, read as the kernel reads it
     // (`readDefinitionContent`): only a whole number above zero is a declaration.
     const budget = row.definition.tokenBudget;
+    // Legacy 1123 (#1809 UX): above the workspace's cap, the cap is what a Task gets.
+    const capped = cappedTokenBudget(typeof budget === 'number' ? budget : undefined, budgetCap);
     items.push({
       key: 'tokenBudget',
       label: t('Token 预算', 'Token budget'),
       value:
         typeof budget === 'number' && Number.isInteger(budget) && budget > 0 ? (
-          <span className="tabular" data-testid="worker-detail-token-budget">
-            {`${budget.toLocaleString('en-US')} tokens`}
+          <span>
+            <span className="tabular" data-testid="worker-detail-token-budget">
+              {`${budget.toLocaleString('en-US')} tokens`}
+            </span>
+            {capped !== null ? (
+              <span className="text-warn" data-testid="worker-detail-token-budget-capped">
+                {t(
+                  `（本工作区上限 ${capped.toLocaleString('en-US')}，实际按 ${capped.toLocaleString('en-US')}）`,
+                  ` (this workspace caps it at ${capped.toLocaleString('en-US')}, so tasks get ${capped.toLocaleString('en-US')})`,
+                )}
+              </span>
+            ) : null}
           </span>
         ) : (
           <span className="text-3" data-testid="worker-detail-token-budget-default">
@@ -526,6 +549,7 @@ function WorkerDetailView({
   // Legacy 441: the gates a Worker may act on, by name and linked to the gate — not only as ids in
   // the definition below.
   const gatekeeperNames = useGatekeeperDirectory(http).names;
+  const budgetCap = useDeclaredBudgetCap(http);
   const gates = Array.isArray(row.definition.gates)
     ? row.definition.gates.filter((id): id is string => typeof id === 'string')
     : [];
@@ -610,7 +634,7 @@ function WorkerDetailView({
         ),
     });
   }
-  items.push(...definitionItems(row, t));
+  items.push(...definitionItems(row, t, budgetCap));
   return (
     <div className="stack" data-testid="worker-detail" data-worker-key={workerKey(row)}>
       <header className="stack-s">

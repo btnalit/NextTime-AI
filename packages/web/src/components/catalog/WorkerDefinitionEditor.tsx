@@ -6,6 +6,7 @@ import {
 } from '@nexttime/shared';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
+import { useDeclaredBudgetCap } from '../../hooks/useDeclaredBudgetCap.js';
 import { firstProblem, useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
 import { useFocusWhenLost } from '../../hooks/useFocusWhenLost.js';
 import { usePermissions } from '../../hooks/usePermissions.js';
@@ -17,6 +18,7 @@ import {
   type FieldErrors,
   WORKER_TOKEN_BUDGET_PRESETS,
   type WorkerDefinitionForm,
+  cappedTokenBudget,
   errorsUnder,
   joinList,
   splitList,
@@ -265,6 +267,8 @@ export function WorkerDefinitionEditor({
   );
   const permissions = usePermissions();
   const can = useRoleCan(http);
+  // Legacy 1123: the workspace's cap on a declared budget, for the token budget field.
+  const budgetCap = useDeclaredBudgetCap(http);
   const [form, setForm] = useState<WorkerDefinitionForm>(() =>
     newVersionOf
       ? workerDefinitionFormFromWire(
@@ -833,6 +837,7 @@ export function WorkerDefinitionEditor({
               value={form.tokenBudget}
               custom={budgetCustom}
               error={fieldError('tokenBudget')}
+              cap={budgetCap}
               busy={busy}
               onChange={(value, custom) => {
                 update('tokenBudget', value);
@@ -1000,12 +1005,15 @@ function TokenBudgetField({
   value,
   custom,
   error,
+  cap,
   busy,
   onChange,
 }: {
   readonly value: string;
   readonly custom: boolean;
   readonly error: string | null;
+  /** The workspace's cap on a declared budget (`useDeclaredBudgetCap`), legacy 1123. */
+  readonly cap: number | null | undefined;
   readonly busy: boolean;
   /** The budget's text, and whether the number field is open. */
   readonly onChange: (value: string, custom: boolean) => void;
@@ -1013,6 +1021,8 @@ function TokenBudgetField({
   const t = useT();
   const presets = WORKER_TOKEN_BUDGET_PRESETS.map(String);
   const choice = custom || (value !== '' && !presets.includes(value)) ? 'custom' : value;
+  // Legacy 1123 (#1809 UX): a budget above the workspace's cap, preset or custom, is held to it.
+  const capped = error === null ? cappedTokenBudget(value, cap) : null;
   return (
     <Field
       id="wd-token-budget"
@@ -1064,6 +1074,14 @@ function TokenBudgetField({
           />
         ) : null}
       </div>
+      {capped !== null ? (
+        <p className="field-hint text-warn" data-testid="wd-token-budget-capped">
+          {t(
+            `超过本工作区的声明预算上限 ${capped.toLocaleString('en-US')}：委派给它的任务实际按 ${capped.toLocaleString('en-US')} 开跑。`,
+            `Above this workspace’s cap on declared budgets (${capped.toLocaleString('en-US')}): tasks delegated to it start with ${capped.toLocaleString('en-US')}.`,
+          )}
+        </p>
+      ) : null}
     </Field>
   );
 }

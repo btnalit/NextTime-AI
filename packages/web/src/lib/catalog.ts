@@ -963,6 +963,21 @@ function tokenBudgetFromText(text: string): number | string | undefined {
   return /^\d+$/.test(compact) ? Number(compact) : text;
 }
 
+/** Legacy 1123 (#1809 UX): the budget a Task actually starts with when the declared one is above
+ *  the workspace's cap (`task.max_token_budget`; the kernel takes `min(declared, cap)`), else
+ *  `null` — also when the declaration is not a whole number above zero (the form marks that), or
+ *  the cap is none (`null`) or not known (`undefined`). The declaration is a number from a stored
+ *  definition, or a form's text. */
+export function cappedTokenBudget(
+  declared: number | string | undefined,
+  cap: number | null | undefined,
+): number | null {
+  const budget = typeof declared === 'string' ? tokenBudgetFromText(declared) : declared;
+  if (typeof budget !== 'number' || !Number.isInteger(budget) || budget <= 0) return null;
+  if (typeof cap !== 'number') return null;
+  return budget > cap ? cap : null;
+}
+
 export function workerDefinitionFormFromWire(
   kind: WorkerDefinitionKind,
   definition: Readonly<Record<string, unknown>>,
