@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.72.1](https://github.com/btnalit/NextTime-AI/compare/v0.72.0...v0.72.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **web:** say when a Worker's declared budget is above the workspace cap, and what its tasks get (legacy 1123) ([#1834](https://github.com/btnalit/NextTime-AI/issues/1834)) ([bec1bf3](https://github.com/btnalit/NextTime-AI/commit/bec1bf3b1b1b5474770fd72367a0326e6c062be0))
+
 ## [0.72.0](https://github.com/btnalit/NextTime-AI/compare/v0.71.0...v0.72.0) (2026-12-19)
 
 
