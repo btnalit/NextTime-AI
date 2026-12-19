@@ -1,5 +1,6 @@
 // Unit tests for scripts/host-upgrade-brief.mjs's computations, on fixtures (the command reads tags).
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { migrationsAdded, newSections, renderBrief, runs, sortSections } from './host-upgrade-brief.mjs';
 
@@ -112,4 +113,33 @@ test('renderBrief: a rehearsal that is not green for this path is called out; wa
   assert.match(bad, /\*\*不能用：结论是 failure\*\*/);
   assert.match(bad, /> \*\*注意\*\*：只能当演算/);
   assert.match(renderBrief({ ...DATA, migrations: {}, sections: [] }), /没有新迁移[\s\S]*没有新增的 §3 小节/);
+});
+
+// Legacy 960: the host session reads the target's release.md, and the archives its runbook's §1
+// fetches. Every §3.N the runbook or apply-release.sh cites must be a heading in one of them, so a
+// later archiving of release.md cannot leave the session a section number it cannot find.
+test('host-upgrade-session: every §3.N it or apply-release.sh cites is in release.md or an archive', () => {
+  const root = new URL('..', import.meta.url);
+  const read = (path) => readFileSync(new URL(path, root), 'utf8');
+  const runbook = read('docs/runbooks/host-upgrade-session.md');
+  const archives = readdirSync(new URL('docs/archive/', root)).filter((name) =>
+    name.startsWith('release-host-steps-'),
+  );
+  assert.ok(archives.length > 0, 'no docs/archive/release-host-steps-*.md');
+  assert.match(
+    runbook,
+    /grep '\/release-host-steps-'/,
+    '§1 no longer fetches docs/archive/release-host-steps-*.md',
+  );
+  const headings = (text) =>
+    new Set([...text.matchAll(/^### 3\.(\d+)\s/gm)].map((m) => Number(m[1])));
+  const found = new Set([
+    ...headings(read('docs/runbooks/release.md')),
+    ...archives.flatMap((name) => [...headings(read(`docs/archive/${name}`))]),
+  ]);
+  const cited = [runbook, read('scripts/apply-release.sh')].flatMap((text) =>
+    [...text.matchAll(/§3\.(\d+)/g)].map((m) => Number(m[1])),
+  );
+  assert.ok(cited.length > 0);
+  assert.deepEqual([...new Set(cited.filter((n) => !found.has(n)))], []);
 });

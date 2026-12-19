@@ -16,9 +16,15 @@ git fetch -q origin --tags
 mkdir -p docs/private/upgrade-vX.Y.Z
 git show vX.Y.Z:docs/runbooks/release.md > docs/private/upgrade-vX.Y.Z/release.md
 git show vX.Y.Z:scripts/apply-release.sh > docs/private/upgrade-vX.Y.Z/apply-release.sh
+for f in $(git ls-tree --name-only vX.Y.Z docs/archive/ | grep '/release-host-steps-'); do
+  git show "vX.Y.Z:$f" > "docs/private/upgrade-vX.Y.Z/${f##*/}"
+done
 ```
 
 之后的 `--prefetch` 与 `--pull` 都从检出目录的根用这份 `apply-release.sh` 跑。
+
+主机已经走过的 §3 小节归档在 `docs/archive/release-host-steps-*.md`，`release.md` 里只留指针，所以连这几份一起取。
+下面规则 6、11、13 和 `apply-release.sh` 提到的 §3.26、§3.156、§3.193、§3.208 都在归档里，按节号查（遗留 960）。
 
 ## 2. 规则（整个会话都适用）
 
@@ -34,7 +40,7 @@ git show vX.Y.Z:scripts/apply-release.sh > docs/private/upgrade-vX.Y.Z/apply-rel
 5. **被本地权限检查拦下就停**，等维护者在这个会话里批准，或由他自己加允许规则；不换写法重试，不自己加规则。
 6. **成败只看日志最后一行 `RESULT …`**，退出码不算数：`RESULT ok` 没有剩下的事；`failed-at=<step>` 停下报告；
    `acceptance-failures=<n>` 读各套验收日志后按 `release.md` §5 判断是否回滚，交维护者决定；
-   `degraded=…` 按 `release.md` §3.26 的表逐项补做。
+   `degraded=…` 按 §3.26 的表逐项补做（在归档里，见第 1 节）。
 7. **维护者本人的步骤不代做。** 要登录控制台的步骤、密钥轮换、撤销授权这类终态操作由他本人做，
    不索取管理员凭据；要他决定的事，先把事实摆出来，等他回答。
 8. **破坏性验收只在维护者当场明确同意后跑**，不同意就记「staging 代替，主机未跑」。
@@ -43,10 +49,10 @@ git show vX.Y.Z:scripts/apply-release.sh > docs/private/upgrade-vX.Y.Z/apply-rel
 10. **会锁表的迁移在窗口前说。** 读这次要跑的迁移 SQL 和各节的说明，把会拿表级排他锁的迁移和涉及的表
     在阶段 3 就告诉维护者，不等到窗口内。
 11. **回滚只能整版做**：代码、worker-runtime 镜像、worker-supervisor 一起回，不单独回某一个
-    （运行时契约，`release.md` §3.156）。回滚前先看 `release.md` §5 的前置条件：先排空 Worker；
+    （运行时契约，§3.156，在归档里）。回滚前先看 `release.md` §5 的前置条件：先排空 Worker；
     回滚 worker-supervisor 前先终止 §5 点名的那类 Task 容器。
 12. **不手动清镜像和包。** 不删旧的 `nexttime-mirror-*` 包与镜像；镜像保留由 `apply-release.sh` 自己做。
-13. **应用后核对内核容器里 `/app` 的属主**（`release.md` §3.193 那次的问题），和各节的核对一起记。
+13. **应用后核对内核容器里 `/app` 的属主**（§3.193 那次的问题，在归档里），和各节的核对一起记。
 
 ## 3. 阶段
 
