@@ -6,7 +6,6 @@ import {
 } from '@nexttime/shared';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
-import { useDeclaredBudgetCap } from '../../hooks/useDeclaredBudgetCap.js';
 import { firstProblem, useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
 import { useFocusWhenLost } from '../../hooks/useFocusWhenLost.js';
 import { usePermissions } from '../../hooks/usePermissions.js';
@@ -96,6 +95,11 @@ export interface WorkerDefinitionEditorProps {
   readonly capabilityNames?: readonly CapabilityNameRow[];
   /** `list_gatekeepers` rows for the gates picker (optional). */
   readonly gatekeepers?: readonly GatekeeperListRow[];
+  /** Legacy 1141 (#1834 UX): the workspace's cap on a declared budget (`task.max_token_budget`),
+   *  as `list_worker_definitions` gives it beside its rows (`declaredBudgetCapOf`) — so a builder,
+   *  who may not read the quotas, sees it too. A number is the cap, `null` no cap; absent: not
+   *  known, and nothing is said. */
+  readonly budgetCap?: number | null;
   /** `list_skills` rows for the skills picker (optional) — filtered to `status === 'published'`
    *  here (a draft Skill is private to its own proposer, not a usable reference for anyone else's
    *  WorkerDefinition). */
@@ -248,6 +252,7 @@ export function WorkerDefinitionEditor({
   capabilityNames,
   gatekeepers,
   skills,
+  budgetCap,
   onProposed,
   onDone,
   onPublished,
@@ -267,8 +272,6 @@ export function WorkerDefinitionEditor({
   );
   const permissions = usePermissions();
   const can = useRoleCan(http);
-  // Legacy 1123: the workspace's cap on a declared budget, for the token budget field.
-  const budgetCap = useDeclaredBudgetCap(http);
   const [form, setForm] = useState<WorkerDefinitionForm>(() =>
     newVersionOf
       ? workerDefinitionFormFromWire(
@@ -1012,7 +1015,7 @@ function TokenBudgetField({
   readonly value: string;
   readonly custom: boolean;
   readonly error: string | null;
-  /** The workspace's cap on a declared budget (`useDeclaredBudgetCap`), legacy 1123. */
+  /** The workspace's cap on a declared budget (the editor's `budgetCap`), legacy 1123. */
   readonly cap: number | null | undefined;
   readonly busy: boolean;
   /** The budget's text, and whether the number field is open. */

@@ -24,6 +24,7 @@ export function WorkerEditorHost({
   initialForm,
   onShowPendingDraft,
   capabilityNames,
+  budgetCap,
   onProposed,
   onDone,
   onPublished,
@@ -37,6 +38,8 @@ export function WorkerEditorHost({
   /** Legacy 680: as `WorkerDefinitionEditor`'s. */
   readonly onShowPendingDraft?: (draft: { readonly id: string; readonly version: number }) => void;
   readonly capabilityNames?: readonly CapabilityNameRow[];
+  /** Legacy 1141: as `WorkerDefinitionEditor`'s. */
+  readonly budgetCap?: number | null;
   readonly onProposed: (draft: ProposedDraft) => void;
   readonly onDone: () => void;
   readonly onPublished?: () => void;
@@ -57,6 +60,7 @@ export function WorkerEditorHost({
       onShowPendingDraft={onShowPendingDraft}
       models={models.state.status === 'ready' ? models.state.data.items : undefined}
       capabilityNames={capabilityNames}
+      budgetCap={budgetCap}
       gatekeepers={gatekeepers.rows}
       skills={skills.state.status === 'ready' ? skills.state.data.items : undefined}
       onProposed={onProposed}
