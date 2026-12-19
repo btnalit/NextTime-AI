@@ -47,6 +47,7 @@ workflow**（防止递归触发）。后果：release-please 开的这个 releas
 **合并 release PR 前，要让 `pull_request` 事件真的触发一次。** 不推空 commit，也不把 PR 关了再开（`CLAUDE.md`「开发闭环」）。做法：
 
 1. 正文先不动，等 release PR 落后 main 1 个提交（随便一个 docs PR 合入就会这样）。
+   UTC 换日后的第一个 main 提交会让 release-please 要生成的正文里的日期变掉，它会重建这个分支（落后 0，CI 待人工批准），在它之前做的 update-branch 被覆盖（2026-12-19 遇到过）。所以换日后先等这次 release-please run 跑完、`branches/<分支名>` 的 head 不再变，再做第 2 步；正文没变的提交（test、docs）它只写「remained the same」，不动分支。
 2. 调 REST 的 update-branch：`gh api -X PUT repos/<owner>/<repo>/pulls/<N>/update-branch -f expected_head_sha=<head>`。
    合并提交由维护者账号经 web-flow 推上去，不是 `GITHUB_TOKEN`，所以 `guards`/`quality`/`test` 会正常跑。
 3. 新 head 以 `branches/<分支名>` 读到的为准（`pulls/<N>` 的 `head.sha` 可能晚几分钟），等它上面的检查全绿、落后 0。
