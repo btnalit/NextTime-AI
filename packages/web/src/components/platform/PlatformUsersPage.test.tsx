@@ -170,6 +170,19 @@ describe('PlatformUsersPage', () => {
     });
   });
 
+  it('the pinned 管理 column is as wide as its button, so the last column fits a 1120px page', async () => {
+    const http = scriptedHttp({
+      list_users: () => ({ items: [user()] }),
+      get_platform_settings: () => settings(),
+    });
+    renderPage(http);
+
+    const table = await screen.findByTestId('platform-users-table');
+    const manage = within(table).getByRole('button', { name: '管理' });
+    // Not the 140px `high` default: at that width 创建 was cut off at the table's right edge.
+    expect(manage.closest('td')?.style.width).toBe('88px');
+  });
+
   it('legacy 596: a membership of a trial workspace reads 「（试验）」 in the 工作区 column', async () => {
     const http = scriptedHttp({
       list_users: () => ({
