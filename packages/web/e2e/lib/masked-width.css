@@ -1,0 +1,26 @@
+/*
+ * e2e/lib/masked-width.css: legacy 1126. The screenshot gate applies this sheet only while it
+ * takes a screenshot (`toHaveScreenshot`'s `stylePath`, `MASKED_WIDTH_STYLE_PATH` in
+ * determinism.ts). A masked value whose text changes from run to run would otherwise change its
+ * width, and what follows it could wrap.
+ *
+ * 8ch is about the width of an 8-character short id, the most common masked value, so the
+ * captured layout stays close to the page's. A longer value (a full date and time) is cut and a
+ * shorter one (an `MM-DD` date) gets room to spare; the mask hides the text either way. A date
+ * that grows a year at the turn of the year (`YYYY-MM-DD`) no longer moves the layout either.
+ *
+ * Only `time` and `[data-volatile]` take it. The other masked selectors are already the same width
+ * on every run: `.copy-id`, `.mono.text-small` and the kernel version are monospace text of a fixed
+ * length, and the signed-in name is the same fixture on every run. `.mono.text-small` is also a
+ * table cell's and a list item's class, which a fixed inline width would break.
+ */
+time,
+[data-volatile] {
+  display: inline-block !important;
+  width: 8ch !important;
+  min-width: 8ch !important;
+  max-width: 8ch !important;
+  overflow: hidden !important;
+  white-space: nowrap !important;
+  vertical-align: bottom !important;
+}
