@@ -748,6 +748,11 @@ describe('SystemsPage', () => {
       '2 个只读操作',
     );
     expect(within(card).getByTestId('gatekeeper-ops-summary').textContent).toContain('1 个写操作');
+    // Legacy 1126 (#1833 UX): the short id is monospace, so every card's is the same width.
+    expect(
+      within(card).getByTestId('gatekeeper-ops-summary').querySelector('[data-volatile]')
+        ?.classList,
+    ).toContain('mono');
 
     // Reachability for me (the owner, self) renders inline on the row — no drawer needed.
     expect(within(card).getByTestId('gatekeeper-reachability').textContent).toContain(

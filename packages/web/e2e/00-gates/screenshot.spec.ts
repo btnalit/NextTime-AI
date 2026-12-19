@@ -2,7 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { OWNER_API_KEY, loginAsOwner, signedInOwner } from '../lib/auth.js';
-import { MASK_SELECTORS, freezeClock, settleForCapture } from '../lib/determinism.js';
+import {
+  MASKED_WIDTH_STYLE_PATH,
+  MASK_SELECTORS,
+  freezeClock,
+  settleForCapture,
+} from '../lib/determinism.js';
 import { clickNav } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
@@ -247,6 +252,8 @@ async function captureWidths(
     );
     await expect.soft(page).toHaveScreenshot(`${id}-${width}.png`, {
       mask: masks,
+      // Legacy 1126: a masked value is the same width on every run (`MASKED_WIDTH_STYLE_PATH`).
+      stylePath: MASKED_WIDTH_STYLE_PATH,
       animations: 'disabled',
       caret: 'hide',
     });

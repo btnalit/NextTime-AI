@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 
 /**
@@ -61,6 +62,18 @@ export const MASK_SELECTORS = [
   '[data-testid="current-user"]',
   '.mono.text-small',
 ] as const;
+
+/** Legacy 1126 (#1814): a mask hides a value but not its width, and a value that changes from run
+ *  to run (a random short id in a proportional font, a date) changes its width too, so what follows
+ *  it can wrap and push the rest of the frame down. `systems-768` failed that way on #1814: the
+ *  masked `gate <id>` grew from about 61 to 68 px and the next link moved to a second line.
+ *  While a screenshot is taken (`toHaveScreenshot`'s `stylePath`), `masked-width.css` gives the
+ *  masked values whose width follows their text one fixed width, so the boxes the mask paints, and
+ *  everything after them, sit in the same place on every run. That sheet says which selectors
+ *  take it and why the other `MASK_SELECTORS` do not. */
+export const MASKED_WIDTH_STYLE_PATH = fileURLToPath(
+  new URL('./masked-width.css', import.meta.url),
+);
 
 /** Freezes `Date`/`performance.now()` at `FIXED_NOW` — call before the first `page.goto`, so every
  *  render (including the login screen itself) sees the same instant throughout the test.
