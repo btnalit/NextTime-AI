@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.72.0](https://github.com/btnalit/NextTime-AI/compare/v0.71.0...v0.72.0) (2026-12-19)
+
+
+### Features
+
+* **platform:** external runtimes list each session's short id and note (legacy 904) ([#1822](https://github.com/btnalit/NextTime-AI/issues/1822)) ([d9009be](https://github.com/btnalit/NextTime-AI/commit/d9009be18f56349b16b1eef2aa306ac8c8b9accd))
+* **web:** set a model's price in the provider form (legacy 1104) ([#1827](https://github.com/btnalit/NextTime-AI/issues/1827)) ([fcad050](https://github.com/btnalit/NextTime-AI/commit/fcad050b618b7b38e0faa1b5fa702e697a1430ca))
+
+
+### Bug Fixes
+
+* **gates:** only a gate instance that runs on each member's own account offers "enter my credential" (legacy 1025) ([#1820](https://github.com/btnalit/NextTime-AI/issues/1820)) ([febf932](https://github.com/btnalit/NextTime-AI/commit/febf93256405a3073e23400a9530193e56432aef))
+* **gate:** the RAGFlow gate's upload masks its own credential in what RAGFlow answers (legacy 1047) ([#1824](https://github.com/btnalit/NextTime-AI/issues/1824)) ([e60e8c4](https://github.com/btnalit/NextTime-AI/commit/e60e8c403749e153082eb75d7987ea1d65b029b5))
+* **platform:** the overview shows llm-proxy's health from the status probe, not the model files (legacy 909) ([#1825](https://github.com/btnalit/NextTime-AI/issues/1825)) ([171033d](https://github.com/btnalit/NextTime-AI/commit/171033db6c1a1c2641679a23628ce5e9ac2d6293))
+* **web:** finish the model price form: no 0 placeholder, models named by id, tiers shown (legacy 1138) ([#1830](https://github.com/btnalit/NextTime-AI/issues/1830)) ([bcef360](https://github.com/btnalit/NextTime-AI/commit/bcef36053c31f92b09b15fe56d3605ee89ccba20))
+* **web:** say a packaged gate runs on its own credential, and where a platform administrator sees a Handle note (legacy 1131, 1134) ([#1831](https://github.com/btnalit/NextTime-AI/issues/1831)) ([c878cac](https://github.com/btnalit/NextTime-AI/commit/c878cac2dbb709b6940f937c0b8f047e560f510b))
+* **web:** the palette's recent workspaces are the signed-in user's and leave at sign-out (legacy 1024) ([#1817](https://github.com/btnalit/NextTime-AI/issues/1817)) ([9586b60](https://github.com/btnalit/NextTime-AI/commit/9586b6027306a1c11da784b0c5ac2f1f38c8b1c9))
+
 ## [0.71.0](https://github.com/btnalit/NextTime-AI/compare/v0.70.1...v0.71.0) (2026-12-18)
 
 
