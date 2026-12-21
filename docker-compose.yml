@@ -768,7 +768,8 @@ services:
     # reads it (/run/secrets/internal_token): the kernel admits it on announce and on the read of a
     # gate's change scope (legacy 1153: the compose projects a platform administrator allowed this
     # gate to change, read before every change), for packaged (non-hosted) instances only, and
-    # nothing else — never the root, never what agent-host / llm-proxy / egress-proxy hold. A separate trust boundary from gate_token (kernel → gate).
+    # nothing else — never the root, never what agent-host / llm-proxy / egress-proxy hold. A
+    # separate trust boundary from gate_token (kernel → gate).
     secrets:
       - gate_token
       - { source: internal_gate_to_kernel, target: internal_token }
