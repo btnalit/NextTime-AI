@@ -24,14 +24,18 @@ interface Reply {
   body: unknown;
   /** The server said it closes the connection after this reply. */
   closes: boolean;
+  /** The server said 100 before this reply. */
+  continued: boolean;
 }
 
-/** One HTTP request over the socket; `body` undefined sends headers only and leaves it open. */
+/** One HTTP request over the socket; `body` undefined sends headers only and leaves it open. With
+ *  an `expect: 100-continue` header the body waits for the server's 100, as the kernel's does. */
 function send(
   socketPath: string,
   options: { method?: string; path?: string; headers?: Record<string, string>; body?: Buffer },
 ): Promise<Reply> {
   return new Promise((resolve, reject) => {
+    let continued = false;
     const outgoing = request(
       {
         socketPath,
@@ -48,13 +52,20 @@ function send(
             status: response.statusCode ?? 0,
             body: text === '' ? undefined : JSON.parse(text),
             closes: response.headers.connection === 'close',
+            continued,
           });
+          outgoing.destroy();
         });
       },
     );
     outgoing.on('error', reject);
-    if (options.body !== undefined) outgoing.end(options.body);
-    else outgoing.flushHeaders();
+    outgoing.on('continue', () => {
+      continued = true;
+      if (options.headers?.expect !== undefined) outgoing.end(options.body);
+    });
+    if (options.body !== undefined && options.headers?.expect === undefined) {
+      outgoing.end(options.body);
+    } else outgoing.flushHeaders();
   });
 }
 
@@ -180,6 +191,46 @@ describe('the parser’s socket (design §6.2, §6.4)', () => {
     spawned[0]?.kill('SIGKILL');
     // A SIGKILL the parent did not send: the system's, for memory.
     expect((await first).body).toMatchObject({ outcome: 'unreadable', reason: 'over_limit' });
+  });
+
+  it('to a sender that asks first (Expect: 100-continue), says 100 only when it takes the file', async () => {
+    const asking = (bytes: Buffer, category?: string) => ({
+      ...fileHeaders(bytes, category),
+      expect: '100-continue',
+    });
+    await start();
+    const bytes = Buffer.alloc(100_000, 1);
+    expect(await send(socketPath, { headers: asking(bytes), body: bytes })).toMatchObject({
+      status: 200,
+      continued: true,
+      body: { outcome: 'parsed', units: [{ kind: 'body', text: 'bytes 100000 document' }] },
+    });
+    await until(() => afterRequests === 1);
+    // Refused from the headers: none of these was told to send its bytes.
+    expect(await send(socketPath, { headers: asking(bytes, 'image'), body: bytes })).toMatchObject({
+      status: 400,
+      closes: true,
+      continued: false,
+    });
+    expect(
+      await send(socketPath, {
+        headers: {
+          ...asking(bytes),
+          'content-length': String(ATTACHMENT_PARSER_LIMITS.requestBytes + 1),
+        },
+        body: bytes,
+      }),
+    ).toMatchObject({ status: 413, closes: true, continued: false });
+    childScript = 'setTimeout(() => {}, 60_000);';
+    const first = send(socketPath, { headers: asking(bytes), body: bytes });
+    await until(() => spawned.length === 2);
+    expect(await send(socketPath, { headers: asking(bytes), body: bytes })).toMatchObject({
+      status: 503,
+      closes: true,
+      continued: false,
+    });
+    spawned[1]?.kill('SIGKILL');
+    expect(await first).toMatchObject({ status: 200, continued: true });
   });
 
   it('refuses a request it should not have been sent, without starting a child', async () => {

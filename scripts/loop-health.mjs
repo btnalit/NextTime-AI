@@ -135,21 +135,30 @@ export function legacyCounts(rows) {
 }
 
 /**
- * Open P3 rows parked by a decision (not 「待分档」), split by their date: `expired` are those
- * parked `days` or more days before `now` (`[{ id, since }]`, oldest first), `undated` the ids of
- * those that do not say since when (dev-loop.md §4 item 7).
+ * Open P3 rows parked by a decision (not 「待分档」), split by their date. Rows that ran out their
+ * `days` are handled in one batch every Monday (UTC): `expired` are those a Monday has come round
+ * for since they ran out, today included; `waiting` those that ran out after the last Monday (both
+ * `[{ id, since }]`, oldest first). `undated` are the ids of those that do not say since when
+ * (dev-loop.md §4 item 7).
  */
 export function parkedAges(rows, now, days) {
   const parked = rows.filter((r) => isOpenRow(r) && r.level === 'P3' && rowTier(r.status) === 'parked' && !isUntriaged(r.status));
+  const sinceMonday = (new Date(now).getUTCDay() + 6) % 7;
   const expired = [];
+  const waiting = [];
   const undated = [];
   for (const r of parked) {
     const since = parkedSince(r.status);
-    if (since === undefined) undated.push(r.id);
-    else if (daysBetween(Date.parse(`${since}T00:00:00Z`), now) >= days) expired.push({ id: r.id, since });
+    if (since === undefined) {
+      undated.push(r.id);
+      continue;
+    }
+    const overdue = daysBetween(Date.parse(`${since}T00:00:00Z`), now) - days;
+    if (overdue >= sinceMonday) expired.push({ id: r.id, since });
+    else if (overdue >= 0) waiting.push({ id: r.id, since });
   }
-  expired.sort((a, b) => a.since.localeCompare(b.since) || a.id - b.id);
-  return { expired, undated };
+  for (const list of [expired, waiting]) list.sort((a, b) => a.since.localeCompare(b.since) || a.id - b.id);
+  return { expired, waiting, undated };
 }
 
 /**
@@ -282,6 +291,15 @@ export function assess(input) {
         '协调线程',
         `${ages.expired.length} 条 P3 挂起满 ${days} 天：${ages.expired.map((e) => `${e.id}（${e.since}）`).join('、')}`,
         '看挂起以来有没有同类问题再出现：没有的，交合并线程在下一次成批记录里整行移到 status-history.md，状态写「关闭（不做：挂起到期，复现再开）」；再出现过的，改阶段内处理，或写新的日期重新挂起（dev-loop.md §4 第 7 条）',
+      );
+    }
+    if (ages.waiting.length > 0) {
+      add(
+        'legacy-parked-waiting',
+        'watch',
+        '合并线程',
+        `${ages.waiting.length} 条 P3 挂起满 ${days} 天，等下周一成批处理：${ages.waiting.map((e) => `${e.id}（${e.since}）`).join('、')}`,
+        '周一之前不单独处理（dev-loop.md §4 第 7 条）',
       );
     }
     if (ages.undated.length > 0) {
