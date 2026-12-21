@@ -79,8 +79,8 @@ export const BUILTIN_TOOLS_ENV = 'NEXTTIME_BUILTIN_TOOLS';
  *  fewer tools (`docker ps --filter label=nexttime.builtin-tools=read_only`). Absent otherwise. */
 export const TASK_BUILTIN_TOOLS_LABEL = 'nexttime.builtin-tools';
 
-/** S10 E3-2-0: `'true'` on an evaluation Task's container, whose egress source entry is
- *  deny-all — read back by `task-service.ts`'s `reconcile()` after a supervisor restart, like
+/** S10 E3-2-0: `'true'` on the container of a run spawned with `egressDenyAll`, whose egress source
+ *  entry is deny-all — read back by `task-service.ts`'s `reconcile()` after a supervisor restart, like
  *  `TASK_EGRESS_DENY_LABEL`. Absent on every other container. */
 export const TASK_EGRESS_DENY_ALL_LABEL = 'nexttime.egress-deny-all';
 

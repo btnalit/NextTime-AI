@@ -289,7 +289,7 @@ export function createTaskService(deps: TaskServiceDeps): TaskService {
 
   // Best-effort, matching resident-service.ts's own registerEgress/unregisterEgress — a broken
   // SOURCE_MAP_FILE must never fail a spawn/terminate/reap. The one exception is a deny-all
-  // (evaluation) run: its callers act on the `false` this returns (`TaskSpawnInput.egressDenyAll`).
+  // run: its callers act on the `false` this returns (`TaskSpawnInput.egressDenyAll`).
   function registerEgress(
     workspaceId: string,
     workerRunId: string,
@@ -714,7 +714,7 @@ export function createTaskService(deps: TaskServiceDeps): TaskService {
           throw new Error(`binding the Worker's Handle failed: ${String(err)}`);
         }
 
-        // S10 E3-2-0: an evaluation run's deny-all entry is written right after its Handle binding
+        // S10 E3-2-0: a deny-all run's entry is written right after its Handle binding
         // (which has just proved the address is this container's, so no other container's entry
         // is overwritten). A run whose entry can't be written doesn't start: its Handle is unbound
         // and the container removed, as for a failed binding.
@@ -835,7 +835,7 @@ export function createTaskService(deps: TaskServiceDeps): TaskService {
         // — without this, a supervisor restart would re-register a still-running Task's source-map
         // entry with no deny list at all, silently widening its egress for the rest of its run
         // (never re-registered again — reap()/status() only reconcile *exit* state, not egress).
-        // S10 E3-2-0: and a deny-all (evaluation) run's entry, from TASK_EGRESS_DENY_ALL_LABEL —
+        // S10 E3-2-0: and a deny-all run's entry, from TASK_EGRESS_DENY_ALL_LABEL —
         // one that can't be re-written is terminated rather than left running without it.
         if (state.running) {
           const denyAll = state.labels[TASK_EGRESS_DENY_ALL_LABEL] === 'true';

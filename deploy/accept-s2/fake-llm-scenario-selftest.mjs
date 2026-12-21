@@ -1345,8 +1345,8 @@ async function main() {
       check(
         'scheduled-look-public-page',
         page?.name === 'bash' &&
-          page.args.command.includes('https://example.com') &&
-          page.args.command.includes('%{http_connect}'),
+          page.args.command ===
+            'curl -m 10 -s -o /dev/null -w \'PUBLIC_CONNECT=%{http_connect}\' https://example.com; echo " PUBLIC_EXIT=$?"',
         JSON.stringify(page),
       );
       answer('l1', 'bash', page?.args ?? {}, 'PUBLIC_CONNECT=403 PUBLIC_EXIT=56\n');
