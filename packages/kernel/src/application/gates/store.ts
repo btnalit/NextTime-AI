@@ -82,7 +82,7 @@ export const AnnounceBodySchema = z
     displayName: z.string().min(1).max(120).optional(),
     operations: z.array(OperationSchema).max(500),
     /** Legacy 1153: what this gate's change Operations could act on. Absent for a gate that holds
-     *  its changes to no list (every gate but the Docker one). */
+     *  its changes to no list (most gates). */
     changeScope: GateAnnouncedChangeScopeSchema.optional(),
   })
   .strict();

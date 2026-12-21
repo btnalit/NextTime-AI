@@ -2,8 +2,8 @@ import type { GateChangeScopeWire, GateInstanceWire } from '@nexttime/shared';
 import { type RefObject, useState } from 'react';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { sentenceGap, useT } from '../../lib/i18n.js';
+import { Button } from '../kit/button.js';
 import { Notice } from '../kit/notice.js';
-import { Button } from '../ui/Button.js';
 import { PlatformError } from './PlatformError.js';
 
 type Translate = ReturnType<typeof useT>;
@@ -237,11 +237,11 @@ export function GateChangeScope({
         <Button
           variant="secondary"
           onClick={() => void save()}
-          loading={saving}
-          disabled={!dirty}
+          disabled={!dirty || saving}
+          aria-busy={saving || undefined}
           data-testid="gate-change-scope-save"
         >
-          {t('保存可改动的项目', 'Save the projects')}
+          {saving ? t('正在保存…', 'Saving…') : t('保存可改动的项目', 'Save the projects')}
         </Button>
       </div>
     </div>

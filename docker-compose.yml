@@ -1431,13 +1431,17 @@ services:
   # The deterministic restart target for S2.12 step 2 ("重启测试容器") — the already-deployed
   # `gatekeeper-docker` service (not part of this profile; see docs/runbooks/host-gatekeepers.md)
   # restarts this container via `container.restart`, never a real business container (host-
-  # gatekeepers.md's own "不做": "不对现有业务容器 execute").
+  # gatekeepers.md's own "不做": "不对现有业务容器 execute"). The gate never changes a container of
+  # the compose project it runs in itself (legacy 1153), so scripts/lib/restart-target.sh starts
+  # this one under a project name of its own (`docker compose -p nexttime-accept-target`) — started
+  # as part of this project, the gate would refuse to restart it. No network: it only sleeps, and
+  # a second project must not create another `control`.
   accept-s2-restart-target:
     logging: *logging
     image: ghcr.io/btnalit/nexttime-mirror-alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     command: ["sleep", "infinity"]
     profiles: ["accept-s2"]
-    networks: [control]
+    network_mode: none
     restart: "no"
 
   # accept-s3 (S5.2 acceptance-only fixture; profiles: ["accept-s3"] — never started by plain
