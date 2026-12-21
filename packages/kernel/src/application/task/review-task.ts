@@ -125,7 +125,9 @@ export interface CreateReviewTaskInput {
   readonly planRevision: number;
   readonly round: number;
   readonly checkKey: string;
-  readonly input: unknown;
+  /** What it reads, made for the token budget it gets — known only here (its own cap, the goal's
+   *  headroom, the workspace's default). */
+  readonly input: (tokenBudget: number) => unknown;
   /** Legacy 1150: whose results `input` was made of — each reviewed step's accepted attempt and
    *  how many of its artifacts had text to read. For the Task's `task.queue` audit row. */
   readonly reviewed: readonly {
@@ -225,7 +227,7 @@ export async function createReviewTask(
       input.requesterId,
       definition.id,
       definition.version,
-      JSON.stringify(input.input ?? null),
+      JSON.stringify(input.input(tokenBudget) ?? null),
       tokenBudget,
       durationLimitSec,
       input.goalRunId,

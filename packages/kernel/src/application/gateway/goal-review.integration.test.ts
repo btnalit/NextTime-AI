@@ -1402,6 +1402,38 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await dispatchCapability({ pool }, reviewer, 'get_task', { taskId: task.id })).toEqual(
         expect.objectContaining({ id: task.id }),
       );
+      // Only a reviewer's and a planner's Handle are held to their own: a step's Worker still reads
+      // the other Tasks of the person it acts for.
+      const stepWorker = await workerOf(draftTask);
+      expect(
+        await dispatchCapability({ pool }, stepWorker, 'get_task', { taskId: elsewhereTask }),
+      ).toEqual(expect.objectContaining({ id: elsewhereTask }));
+    });
+
+    it('legacy 1150: a reviewer with few tokens left is given a report cut to what it can pay for', async () => {
+      const requester = await newPrincipal('member');
+      const goalRunId = await startGoal(requester, planOf([REVIEW]));
+      const left = 12_000;
+      await succeed(
+        goalRunId,
+        requester,
+        (taskId) =>
+          raw(
+            `update tasks set tokens_used = $2, tokens_counted = $2, token_budget = greatest(token_budget, $2)
+              where workspace_id = $1 and id = $3`,
+            [workspaceId, BUDGET.maxTokens - left, taskId],
+          ),
+        DRAFT,
+        [{ path: '/workspace/report.md', content: '报'.repeat(ARTIFACT_CONTENT_MAX_CHARS) }],
+      );
+      const [read] = (await reviewTask(goalRunId)).input.subjects as {
+        output: unknown;
+        artifacts: { content: string; cutShort?: boolean }[];
+      }[];
+      expect(read?.output).toEqual(DRAFT);
+      expect(read?.artifacts).toEqual([
+        { path: '/workspace/report.md', content: `${'报'.repeat(left / 3)}…`, cutShort: true },
+      ]);
     });
 
     it('legacy 1150: a step redone is reviewed on the attempt the platform accepted, in the input and in the audit', async () => {

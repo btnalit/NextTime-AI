@@ -74,7 +74,7 @@ import type { GoalRunRow, StepRunRow } from './types.js';
  *     (not its pass line), and for each step it names the output of the step's accepted attempt
  *     (cut short, scrubbed like a report), the text of the artifacts that attempt reported
  *     (legacy 1150: a Worker puts a report's text in `artifacts[].content`; all of a review's
- *     together at most {@link REVIEW_ARTIFACT_TEXT_CHARS}, scrubbed, then cut) and its handoff
+ *     together at most {@link reviewArtifactTextChars}, scrubbed, then cut) and its handoff
  *     directory, mounted read-only at `/upstream/<step>` when the worker-supervisor still has it.
  *     It is handed them, never a way to fetch: they are read here by the reviewed StepRun and its
  *     accepted attempt, so no other step's, goal's or Task's can be among them, and the Task's
@@ -102,6 +102,13 @@ export const REVIEW_OUTPUT_PREVIEW_CHARS = 8000;
  *  budget pays for it on every model call. Shared evenly; what a short artifact leaves goes to the
  *  longer ones ({@link sharedArtifactChars}). */
 export const REVIEW_ARTIFACT_TEXT_CHARS = ARTIFACT_CONTENT_MAX_CHARS;
+
+/** The artifact text a reviewer with `tokenBudget` is given at most: a character for every three
+ *  tokens (a Chinese character is about a token), so a small budget meets a text cut short, which
+ *  the reviewer can still judge or score null, not one its first model call cannot pay for. */
+export function reviewArtifactTextChars(tokenBudget: number): number {
+  return Math.min(REVIEW_ARTIFACT_TEXT_CHARS, Math.floor(tokenBudget / 3));
+}
 /** An artifact's path and description are cut to this many characters each. */
 export const REVIEW_ARTIFACT_LABEL_CHARS = 300;
 
@@ -471,6 +478,7 @@ const cutText = (text: string, maxChars: number): string =>
  *  only then cut, so a cut never leaves half of a value the scrub would have known. */
 function reviewArtifacts(
   subjects: readonly ReviewSubject[],
+  maxChars: number,
 ): ReadonlyMap<string, readonly Record<string, unknown>[]> {
   const scrubbed = subjects.map((subject) => ({
     key: subject.key,
@@ -479,7 +487,7 @@ function reviewArtifacts(
   }));
   const shares = sharedArtifactChars(
     scrubbed.flatMap(({ artifacts }) => artifacts.map(({ content }) => content?.length ?? 0)),
-    REVIEW_ARTIFACT_TEXT_CHARS,
+    maxChars,
   );
   let next = 0;
   return new Map(
@@ -507,8 +515,9 @@ export function reviewerInput(
   declaration: ReviewDeclaration,
   subjects: readonly ReviewSubject[],
   mounted: ReadonlySet<string>,
+  artifactChars: number = REVIEW_ARTIFACT_TEXT_CHARS,
 ): Record<string, unknown> {
-  const artifacts = reviewArtifacts(subjects);
+  const artifacts = reviewArtifacts(subjects, artifactChars);
   const scrubbed = redactSecrets(
     {
       goal: { statement: goal.statement },
@@ -622,7 +631,8 @@ async function startReview(
     planRevision: row.planRevision,
     round: row.round,
     checkKey: row.checkKey,
-    input: reviewerInput(goal, declaration, subjects, mounted),
+    input: (tokenBudget) =>
+      reviewerInput(goal, declaration, subjects, mounted, reviewArtifactTextChars(tokenBudget)),
     reviewed: withFiles.map((subject) => ({
       stepKey: subject.key,
       attempt: subject.attempt,

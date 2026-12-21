@@ -8,7 +8,11 @@ import {
 } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import { resolveOntologyDir } from '../../substrate/ontology/loader.js';
-import { loadReviewerTemplate } from '../task/review-task.js';
+import {
+  REVIEWER_MAX_TOKEN_BUDGET,
+  REVIEWER_MIN_TOKEN_BUDGET,
+  loadReviewerTemplate,
+} from '../task/review-task.js';
 import { planHints, roundAcceptance } from './plan.js';
 import { PLANNER_OUTPUT_PREVIEW_CHARS } from './planner.js';
 import {
@@ -16,6 +20,7 @@ import {
   REVIEW_ARTIFACT_TEXT_CHARS,
   REVIEW_OUTPUT_PREVIEW_CHARS,
   REVIEW_SEALED,
+  reviewArtifactTextChars,
   reviewerInput,
   sameModelOf,
   sealReviews,
@@ -306,6 +311,11 @@ describe('reviewerInput — the reviewed steps’ artifacts (legacy 1150)', () =
     expect(JSON.stringify(read({ draft: [{ path: 'a', content }] }))).not.toMatch(
       /\\ud[89a-f][0-9a-f]{2}/i,
     );
+  });
+
+  it('gives a reviewer with few tokens less of the text, one with its full budget all of the bound', () => {
+    expect(reviewArtifactTextChars(REVIEWER_MAX_TOKEN_BUDGET)).toBe(REVIEW_ARTIFACT_TEXT_CHARS);
+    expect(reviewArtifactTextChars(REVIEWER_MIN_TOKEN_BUDGET)).toBe(3333);
   });
 
   it('shares a total evenly, what the short leave going to the long', () => {
