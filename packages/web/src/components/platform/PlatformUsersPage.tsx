@@ -453,6 +453,11 @@ function userColumns(
       header: '',
       priority: 'high',
       hideInCard: true,
+      // Sticky layout: the pinned width fits the one button (管理 42px, Manage 64px, plus the
+      // cell's 12px padding each side) instead of the 140px `high` default. The page is capped at
+      // 1120px wide, and at that width the default left the last column, 创建, cut off at the
+      // table's right edge with ordinary data (a login yesterday, a creation date last year).
+      width: 88,
       cell: (user) => (
         <Button variant="ghost" size="s" onClick={() => onOpen(user.id)}>
           {t('管理', 'Manage')}
