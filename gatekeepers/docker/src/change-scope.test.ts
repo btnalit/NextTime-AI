@@ -9,7 +9,11 @@ import {
   createGatekeeperServer,
   operationDefinitionDigest,
 } from '@nexttime/gatekeeper-base';
-import type { Operation } from '@nexttime/shared';
+import {
+  type GateChangeRefusalRule,
+  type Operation,
+  gateChangeRefusalRuleOf,
+} from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import { createChangeScope } from './change-scope.js';
 import {
@@ -107,16 +111,19 @@ function changesTo(target: FakeContainerSeed): ReadonlyArray<[string, Record<str
   ];
 }
 
-/** Both the preview and the apply of `operation` are refused with `why`, and Docker was told to
- *  change nothing. */
+/** Both the preview and the apply of `operation` are refused under `rule` with `why`, and Docker was
+ *  told to change nothing. */
 async function expectRefused(
   built: ReturnType<typeof buildGate>,
   operation: string,
   params: Record<string, unknown>,
+  rule: GateChangeRefusalRule,
   why: RegExp,
 ): Promise<void> {
   const refused = { name: 'OperationRefusedError', message: expect.stringMatching(why) };
-  await expect(built.gate.simulate(operation, params)).rejects.toMatchObject(refused);
+  const preview = await built.gate.simulate(operation, params).catch((err: unknown) => err);
+  expect(preview).toMatchObject(refused);
+  expect(gateChangeRefusalRuleOf((preview as Error).message)).toBe(rule);
   await expect(
     built.gate.apply(operation, params, `req-${operation}-${JSON.stringify(params)}`),
   ).rejects.toMatchObject(refused);
@@ -148,6 +155,7 @@ describe('docker gate change scope (legacy 1153)', () => {
         built,
         operation,
         params,
+        'not_listed',
         /"media".* is not among the compose projects .*\(allowed: app, blog\); nothing was changed$/,
       );
     }
@@ -156,7 +164,7 @@ describe('docker gate change scope (legacy 1153)', () => {
   it('refuses every form of naming a container by the project it is really in', async () => {
     const built = buildGate({ allowed: ['app'] });
     for (const id of [OTHER.id, OTHER.id.slice(0, 3), OTHER.name]) {
-      await expectRefused(built, 'container.restart', { id }, /container "media-1"/);
+      await expectRefused(built, 'container.restart', { id }, 'not_listed', /container "media-1"/);
     }
   });
 
@@ -167,6 +175,7 @@ describe('docker gate change scope (legacy 1153)', () => {
         built,
         operation,
         params,
+        'platform_project',
         /is part of the platform itself, which this gate never changes/,
       );
     }
@@ -177,6 +186,7 @@ describe('docker gate change scope (legacy 1153)', () => {
       buildGate({ allowed: ['app'] }),
       'container.restart',
       { id: LOOSE.name },
+      'no_project',
       /container "scratch" belongs to no compose project/,
     );
   });
@@ -188,6 +198,7 @@ describe('docker gate change scope (legacy 1153)', () => {
         built,
         operation,
         params,
+        'list_unset',
         /no platform administrator has set yet .*cannot change .*"app"/,
       );
     }
@@ -196,7 +207,7 @@ describe('docker gate change scope (legacy 1153)', () => {
   it('refuses every change under an empty list', async () => {
     const built = buildGate({ allowed: [] });
     for (const [operation, params] of changesTo(APP)) {
-      await expectRefused(built, operation, params, /\(allowed: none\)/);
+      await expectRefused(built, operation, params, 'not_listed', /\(allowed: none\)/);
     }
   });
 
@@ -211,6 +222,7 @@ describe('docker gate change scope (legacy 1153)', () => {
         built,
         operation,
         params,
+        'list_unavailable',
         /could not be read: the platform could not be reached/,
       );
     }
@@ -241,7 +253,13 @@ describe('docker gate change scope (legacy 1153)', () => {
   it('refuses every change when the gate cannot find its own container', async () => {
     const built = buildGate({ allowed: ['app'], ownContainerId: '777777777777' });
     for (const [operation, params] of changesTo(APP)) {
-      await expectRefused(built, operation, params, /cannot tell which compose project/);
+      await expectRefused(
+        built,
+        operation,
+        params,
+        'platform_unknown',
+        /cannot tell which compose project/,
+      );
     }
   });
 
@@ -262,6 +280,7 @@ describe('docker gate change scope (legacy 1153)', () => {
       }),
       'container.restart',
       { id: POSTGRES.name },
+      'platform_unknown',
       /cannot tell which compose project/,
     );
   });
@@ -271,6 +290,7 @@ describe('docker gate change scope (legacy 1153)', () => {
       buildGate({ allowed: ['app'], seeds: [{ ...GATE, labels: {} }, POSTGRES, APP] }),
       'container.restart',
       { id: APP.id },
+      'platform_unknown',
       /cannot tell which compose project/,
     );
   });
@@ -311,7 +331,9 @@ describe('docker gate change scope (legacy 1153)', () => {
         ok: false,
         error: {
           code: 'operation_refused',
-          message: expect.stringContaining('is part of the platform itself'),
+          message: expect.stringMatching(
+            /^change_scope_platform_project: docker gate: .* is part of the platform itself/,
+          ),
         },
       });
     } finally {

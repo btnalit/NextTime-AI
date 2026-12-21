@@ -7,6 +7,8 @@ import {
   COMPOSE_PROJECT_NAME_PATTERN,
   GATE_CHANGE_SCOPE_LIMIT,
   type GateAnnouncedChangeScope,
+  type GateChangeRefusalRule,
+  gateChangeRefusalMessage,
 } from '@nexttime/shared';
 import { COMPOSE_PROJECT_LABEL, type DockerClient } from './docker-client.js';
 
@@ -26,7 +28,8 @@ import { COMPOSE_PROJECT_LABEL, type DockerClient } from './docker-client.js';
  *      that cannot be read, allows nothing.
  *
  * Every refusal is an `OperationRefusedError` (403 `operation_refused`): the kernel records its
- * message as the reason the request failed, so the audit and the console say which rule stopped it.
+ * message, which starts with the rule (shared `GATE_CHANGE_REFUSAL_RULES`), as the reason the
+ * request failed, so the audit and the console say which rule stopped it.
  * Reading (`containers.list`, `container.inspect`, `compose.ls`, `container.logs_tail`) is not
  * scoped here.
  */
@@ -62,9 +65,16 @@ export interface ChangeScopeOptions {
   readonly announceScanTimeoutMs?: number;
 }
 
-function refusal(target: ChangeTarget, why: string): OperationRefusedError {
+function refusal(
+  target: ChangeTarget,
+  rule: GateChangeRefusalRule,
+  why: string,
+): OperationRefusedError {
   return new OperationRefusedError(
-    `docker gate: operation "${target.operationName}" refused — ${why}; nothing was changed`,
+    gateChangeRefusalMessage(
+      rule,
+      `docker gate: operation "${target.operationName}" refused — ${why}; nothing was changed`,
+    ),
   );
 }
 
@@ -130,18 +140,21 @@ export function createChangeScope(options: ChangeScopeOptions): ChangeScope {
       if (platform === undefined) {
         throw refusal(
           target,
+          'platform_unknown',
           `this gate cannot tell which compose project the platform itself runs in (Docker shows it no compose project for its own container "${ownContainerId}"), so it changes no container`,
         );
       }
       if (target.project === platform) {
         throw refusal(
           target,
+          'platform_project',
           `${subject} is part of the platform itself, which this gate never changes`,
         );
       }
       if (target.project === undefined) {
         throw refusal(
           target,
+          'no_project',
           `${subject} belongs to no compose project, and this gate only changes containers of the compose projects a platform administrator allowed`,
         );
       }
@@ -152,18 +165,21 @@ export function createChangeScope(options: ChangeScopeOptions): ChangeScope {
         if (!(err instanceof ChangeScopeUnavailableError)) throw err;
         throw refusal(
           target,
+          'list_unavailable',
           `the list of compose projects this gate may change could not be read: ${err.message}`,
         );
       }
       if (allowed === null) {
         throw refusal(
           target,
+          'list_unset',
           `no platform administrator has set yet which compose projects this gate may change, so it cannot change ${subject}; they are set on this gate's instance in the platform console`,
         );
       }
       if (!allowed.includes(target.project)) {
         throw refusal(
           target,
+          'not_listed',
           `${subject} is not among the compose projects a platform administrator allowed this gate to change (allowed: ${shownProjects(allowed)})`,
         );
       }

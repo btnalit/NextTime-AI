@@ -215,8 +215,10 @@ GATEKEEPER_ID=<gatekeeper-uuid>
   详情里提示。
 - 读取（`containers.list`、`container.inspect`、`compose.ls`、`container.logs_tail`）不受名单限制。
 
-被拒的请求以 `failed` 结束，失败原因是 `operation_refused: docker gate: operation "…" refused — …`，
-写明是哪一条规则，审批历史和审计里都能看到。门后面的 `docker-socket-proxy-gate` 不分容器：它按路径和
+被拒的请求以 `failed` 结束，失败原因是 `operation_refused: change_scope_<规则>: docker gate: …`，规则是
+`list_unset`（没设过名单）、`not_listed`（不在名单上）、`platform_project`（平台自己的项目）、`no_project`
+（不属于任何项目）、`platform_unknown`（认不出平台项目）、`list_unavailable`（取不到名单）之一。审批详情按规则
+说明原因和该找谁，原文在审批历史和审计里。待审批时看不到会不会被拒。门后面的 `docker-socket-proxy-gate` 不分容器：它按路径和
 方法放行 `/containers/*`，所以上面这些只由门的代码保证。
 
 `ragflow` 门同样两步（`gateId` 换成 `gatekeeper-ragflow`）——即使 §3 提到的真实 RAGFlow 凭证未配置，

@@ -111,8 +111,9 @@ change off the platform's kernel and database and every other service on the hos
    has set yet, an empty one, and one that cannot be read all allow nothing.
 
 The preview (`simulate`) and the `apply` are refused alike, with 403 `operation_refused`; the
-message says which rule stopped it and lists what is allowed, and the kernel records it as the
-reason the request failed. A refused `apply` frees its key.
+message starts with the rule that stopped it (`change_scope_not_listed: …`; the rules are shared
+`GATE_CHANGE_REFUSAL_RULES`) and lists what is allowed. The kernel records it as the reason the
+request failed, and the console reads the rule to say who can do what about it. A refused `apply` frees its key.
 
 With each heartbeat the gate reports the platform's project and the other projects on the host
 (`changeScope`), so the console can offer them to pick from: Platform → Integrations → this gate

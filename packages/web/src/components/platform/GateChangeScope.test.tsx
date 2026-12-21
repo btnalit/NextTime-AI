@@ -181,6 +181,8 @@ describe('GateChangeScope (legacy 1153)', () => {
     expect(screen.getByTestId('gate-instance-changes-blocked').textContent).toContain(
       '查不到自己的容器属于哪个 compose 项目',
     );
+    // Beside the list too: what is on it, and that none of it is changed now.
+    expect(state()).toBe('现在：名单上有 1 个项目，但门一个都不改，原因见上方的说明。');
   });
 
   it('a refused save says why in the viewer’s language and keeps the ticks', async () => {

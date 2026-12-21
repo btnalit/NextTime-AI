@@ -395,8 +395,8 @@ export function failureReading(
           'The platform or the gate answered: refused, or it failed',
         ),
         message: t(
-          '例如操作已被停用、批准的定义已不存在、门拒绝了参数或凭据、目标不在平台管理员允许这个门改动的范围里，或目标系统返回了错误。原样重试会得到同样的结果：先按原因处理，再决定是否重新发起。',
-          'For example the Operation was disabled, the approved definition is gone, the gate refused the parameters or had no credential, the target is not one a platform administrator allows this gate to change, or the target system answered with an error. Asking again unchanged gets the same answer: deal with the reason first, then decide whether to request it again.',
+          '例如操作已被停用、批准的定义已不存在、门拒绝了参数或凭据，或目标系统返回了错误。原样重试会得到同样的结果：先按原因处理，再决定是否重新发起。',
+          'For example the Operation was disabled, the approved definition is gone, the gate refused the parameters or had no credential, or the target system answered with an error. Asking again unchanged gets the same answer: deal with the reason first, then decide whether to request it again.',
         ),
       };
     case 'outcome_unknown':

@@ -57,3 +57,37 @@ export const GateChangeScopeAnswerSchema = z
   .object({ gateId: z.string(), allowed: GateChangeScopeNamesSchema.nullable() })
   .strict();
 export type GateChangeScopeAnswer = z.infer<typeof GateChangeScopeAnswerSchema>;
+
+/** Which rule of its change scope stopped a call, in the order a gate checks them. */
+export const GATE_CHANGE_REFUSAL_RULES = [
+  /** The gate cannot tell which project is the platform's own, so it changes nothing. */
+  'platform_unknown',
+  /** The target is in the platform's own project. */
+  'platform_project',
+  /** The target is in no project, so no list could have named it. */
+  'no_project',
+  /** The list could not be read from the platform. */
+  'list_unavailable',
+  /** Nobody has set a list yet. */
+  'list_unset',
+  /** The target's project is not on the list. */
+  'not_listed',
+] as const;
+export type GateChangeRefusalRule = (typeof GATE_CHANGE_REFUSAL_RULES)[number];
+
+/** A change-scope refusal's message: the rule first, then the sentence. The kernel records it after
+ *  the gate's code (`operation_refused: change_scope_not_listed: …`), so the audit names the rule
+ *  and the console can say what to do in the reader's language without reading the sentence. */
+export function gateChangeRefusalMessage(rule: GateChangeRefusalRule, sentence: string): string {
+  return `change_scope_${rule}: ${sentence}`;
+}
+
+const GATE_CHANGE_REFUSAL = new RegExp(
+  `(?:^|\\boperation_refused: )change_scope_(${GATE_CHANGE_REFUSAL_RULES.join('|')}): `,
+);
+
+/** The rule a refusal names — `text` is the gate's message, the reason a failed request carries,
+ *  or a tool result holding that reason — or `null` when a change scope did not refuse it. */
+export function gateChangeRefusalRuleOf(text: string): GateChangeRefusalRule | null {
+  return (GATE_CHANGE_REFUSAL.exec(text)?.[1] as GateChangeRefusalRule | undefined) ?? null;
+}

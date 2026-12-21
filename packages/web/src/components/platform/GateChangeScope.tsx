@@ -169,8 +169,8 @@ export function GateChangeScope({
         </legend>
         <p className="field-hint">
           {t(
-            '只有勾选的项目，这个门才会重启其中的容器、启动或停止它。其余的一律拒绝，请求批准了也一样；每次改动仍要照常审批。',
-            'The gate restarts containers of, starts and stops only the projects ticked here. Everything else is refused, approved or not; each change still goes through approval as usual.',
+            '只有勾选的项目，这个门才会重启其中的容器、启动或停止它。其余的一律拒绝，请求批准了也一样，不属于任何 compose 项目的容器也在内；每次改动仍要照常审批。',
+            'The gate restarts containers of, starts and stops only the projects ticked here. Everything else is refused, approved or not, and so is a container in no compose project; each change still goes through approval as usual.',
           )}
         </p>
         {options.length === 0 ? (
@@ -193,7 +193,7 @@ export function GateChangeScope({
               disabled={saving}
             />
             <span className="row-wrap">
-              <span className="mono">{name}</span>
+              <span className="mono wrap-anywhere">{name}</span>
               {scope.available.includes(name) ? null : (
                 <span className="text-3 text-small">
                   {t('主机上现在没有', 'not on the host now')}
@@ -206,7 +206,7 @@ export function GateChangeScope({
           <label className="checkbox" data-testid="gate-change-scope-platform">
             <input type="checkbox" checked={false} disabled readOnly />
             <span className="row-wrap">
-              <span className="mono">{scope.platform}</span>
+              <span className="mono wrap-anywhere">{scope.platform}</span>
               <span className="text-3 text-small">
                 {t('平台自己，永远不能改动', "the platform's own, never changeable")}
               </span>
@@ -220,7 +220,7 @@ export function GateChangeScope({
         testId="gate-change-scope-error"
       />
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <span className="text-small text-2" data-testid="gate-change-scope-state">
+        <span className="text-small text-2 wrap-anywhere" data-testid="gate-change-scope-state">
           {change ??
             (scope.allowed === null
               ? t(
@@ -229,10 +229,15 @@ export function GateChangeScope({
                 )
               : allowed.length === 0
                 ? t('现在：一个都不许改。', 'Now: none may be changed.')
-                : t(
-                    `现在：允许改动 ${allowed.length} 个项目。`,
-                    `Now: ${allowed.length} project(s) may be changed.`,
-                  ))}
+                : scope.platform === null
+                  ? t(
+                      `现在：名单上有 ${allowed.length} 个项目，但门一个都不改，原因见上方的说明。`,
+                      `Now: ${allowed.length} project(s) on the list, but the gate changes none of them; the note above says why.`,
+                    )
+                  : t(
+                      `现在：允许改动 ${allowed.length} 个项目。`,
+                      `Now: ${allowed.length} project(s) may be changed.`,
+                    ))}
         </span>
         {/* ux-lint-allow-disabled: the line beside it says what is set now, and nothing differs. */}
         <Button
