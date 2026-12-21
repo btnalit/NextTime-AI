@@ -48,7 +48,8 @@ import { QuotaExceededError, TASK_ROW_COLUMNS, mapTaskRow } from './types.js';
  *     else the requester's effective model; the goal's token budget caps its own (`tokenCap`), so
  *     its tokens count against the goal (I-G6);
  *   - a closed Handle: exactly {@link REVIEWER_HANDLE_CAPABILITIES} (its own Task, its empty tool
- *     list, its report), no gate resource — it cannot observe, act or start a Worker; its
+ *     list, its report), no gate resource — it cannot observe, act or start a Worker, and
+ *     `get_task` answers it for its own Task only (`service.ts` `taskVisibleTo`); its
  *     observation scope is empty and its container has no egress (`spawn.ts`);
  *   - the reviewed steps' handoff directories, read-only at `/upstream/<step>` (`upstream`, the
  *     GO14 mount — the supervisor checks each one belongs to this goal run, as for a step);
@@ -125,6 +126,14 @@ export interface CreateReviewTaskInput {
   readonly round: number;
   readonly checkKey: string;
   readonly input: unknown;
+  /** Legacy 1150: whose results `input` was made of — each reviewed step's accepted attempt and
+   *  how many of its artifacts had text to read. For the Task's `task.queue` audit row. */
+  readonly reviewed: readonly {
+    readonly stepKey: string;
+    readonly attempt: number | null;
+    readonly taskId: string;
+    readonly artifacts: number;
+  }[];
   /** What is left of the goal's tokens for it. */
   readonly tokenCap: number;
   /** What is left of the goal's wall clock, in seconds — the reviewer runs no longer than that,
@@ -240,6 +249,7 @@ export async function createReviewTask(
       round: input.round,
       checkKey: input.checkKey,
       planRevision: input.planRevision,
+      reviewed: input.reviewed,
       ...(input.upstream.length > 0
         ? { upstreamFiles: input.upstream.map((entry) => entry.stepKey) }
         : {}),

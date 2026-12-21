@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  ARTIFACT_CONTENT_MAX_CHARS,
   type GoalDetailWire,
   GoalDetailWireSchema,
   type GoalPlannerMode,
@@ -313,11 +314,14 @@ describe.runIf(DATABASE_URL !== undefined)(
       requesterId: string,
       beforeAdvance?: (taskId: string) => Promise<unknown>,
       output: Record<string, unknown> | null = DRAFT,
+      artifacts?: readonly Record<string, unknown>[],
+      key = 'draft',
     ) {
-      const attempt = await lastAttempt((await liveStep(goalRunId, 'draft')).id);
+      const attempt = await lastAttempt((await liveStep(goalRunId, key)).id);
       await dispatchCapability({ pool }, await workerOf(attempt.id), 'report_task_result', {
-        summary: 'draft done',
+        summary: `${key} done`,
         ...(output ? { output } : {}),
+        ...(artifacts ? { artifacts } : {}),
       });
       if (beforeAdvance) await beforeAdvance(attempt.id);
       await advanceOnce(goalRunId, requesterId);
@@ -1263,6 +1267,141 @@ describe.runIf(DATABASE_URL !== undefined)(
       } finally {
         supervisor.keepTaskDirs = undefined;
       }
+    });
+
+    it('legacy 1150: a step that put its report in artifacts[] and gave no output is reviewed on that text, and what the reviewer was given is in the audit', async () => {
+      const requester = await newPrincipal('member');
+      const goalRunId = await startGoal(requester, planOf([REVIEW]));
+      const REPORT = '# Q3 in review\n\nRevenue rose; costs held; the outlook is steady.';
+      const stepTask = await succeed(goalRunId, requester, undefined, null, [
+        { path: '/workspace/report.md', description: 'The report', content: REPORT },
+        { path: '/workspace/chart.png' },
+      ]);
+      expect((await goalRow(goalRunId)).status).toBe('verifying');
+      const task = await reviewTask(goalRunId);
+      expect(task.input).toMatchObject({
+        subjects: [
+          {
+            key: 'draft',
+            status: 'succeeded',
+            attempt: 1,
+            output: null,
+            artifacts: [
+              { path: '/workspace/report.md', description: 'The report', content: REPORT },
+              { path: '/workspace/chart.png', content: null },
+            ],
+            files: null,
+          },
+        ],
+      });
+      const [queued] = await raw<{ payload: Record<string, unknown> }>(
+        `select payload from audit_records
+          where workspace_id = $1 and resource_id = $2 and action = 'task.queue'`,
+        [workspaceId, task.id],
+      );
+      expect(queued?.payload).toMatchObject({
+        purpose: 'review',
+        goalRunId,
+        reviewed: [{ stepKey: 'draft', attempt: 1, taskId: stepTask, artifacts: 1 }],
+      });
+
+      await reviewerReports(task.id, scores(4, 4));
+      await advanceOnce(goalRunId, requester);
+      expect(await goalRow(goalRunId)).toMatchObject({
+        status: 'completed',
+        outcome: 'achieved',
+        outcome_basis: 'reviewer_assessed',
+      });
+
+      // A text at the contract's cap that the scrub made longer when it was stored is still read,
+      // scrubbed.
+      const secret = `ghp_${'A1b2C3d4E5f6'.repeat(3)}`;
+      const lead = 'password: hunter2\n'.repeat(20);
+      const full = await startGoal(requester, planOf([REVIEW]));
+      await succeed(full, requester, undefined, null, [
+        {
+          path: '/workspace/report.md',
+          content: `${lead}${secret}\n`.padEnd(ARTIFACT_CONTENT_MAX_CHARS, 'x'),
+        },
+      ]);
+      const [read] = (await reviewTask(full)).input.subjects as {
+        artifacts: { content: string; cutShort?: boolean }[];
+      }[];
+      expect(read?.artifacts).toEqual([
+        {
+          path: '/workspace/report.md',
+          content: expect.stringContaining('[redacted]'),
+          cutShort: true,
+        },
+      ]);
+      expect(JSON.stringify(read)).not.toMatch(/ghp_|hunter2/);
+
+      // An artifact named but not inlined is still nothing to review.
+      const named = await startGoal(requester, planOf([REVIEW]));
+      await succeed(named, requester, undefined, null, [{ path: '/workspace/report.md' }]);
+      expect(await checkRow(named)).toMatchObject({
+        status: 'unavailable',
+        attempts: 0,
+        last_error: 'subject_missing',
+      });
+      await notFlaggedByIG5([goalRunId, named]);
+    });
+
+    it('legacy 1150: the reviewer reads the artifacts of the steps its check names and nothing else: no other step’s, no other goal’s, no Task but its own', async () => {
+      const requester = await newPrincipal('member');
+      const artifact = (content: string) => [{ path: '/workspace/report.md', content }];
+      const elsewhere = await startGoal(requester, planOf([]));
+      const elsewhereTask = await succeed(
+        elsewhere,
+        requester,
+        undefined,
+        null,
+        artifact('ELSEWHERE of another goal'),
+      );
+
+      const goalRunId = await startGoal(requester, {
+        steps: ['notes', 'draft'].map((key) => ({
+          key,
+          worker,
+          input: { step: key },
+          maxAttempts: 1,
+        })),
+        acceptance: [REVIEW],
+      });
+      const notesTask = await succeed(
+        goalRunId,
+        requester,
+        undefined,
+        null,
+        artifact('NOTES of a step not reviewed'),
+        'notes',
+      );
+      const draftTask = await succeed(
+        goalRunId,
+        requester,
+        undefined,
+        null,
+        artifact('DRAFT under review'),
+      );
+      const task = await reviewTask(goalRunId);
+      const read = JSON.stringify(task.input);
+      expect(read).toContain('DRAFT under review');
+      expect(read).not.toContain('NOTES');
+      expect(read).not.toContain('ELSEWHERE');
+
+      const reviewer = await workerOf(task.id);
+      for (const taskId of [notesTask, draftTask, elsewhereTask]) {
+        expect(
+          (await refusal(dispatchCapability({ pool }, reviewer, 'get_task', { taskId }))).status,
+        ).toBe(404);
+        // The requester reads it, as before.
+        expect(await call(human(requester), 'get_task', { taskId })).toEqual(
+          expect.objectContaining({ id: taskId }),
+        );
+      }
+      expect(await dispatchCapability({ pool }, reviewer, 'get_task', { taskId: task.id })).toEqual(
+        expect.objectContaining({ id: task.id }),
+      );
     });
 
     it('a reviewer report that writes anything but its scores, or misses a criterion, is refused and the review keeps waiting', async () => {
