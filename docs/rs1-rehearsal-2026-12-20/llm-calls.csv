@@ -1,0 +1,108 @@
+call_id,role,messages,tools_offered,request_chars,answer_tool_calls,answered
+1797773804078-0001,entry,3,45,91066,,abandoned
+1797773816129-0002,entry,3,45,91066,,abandoned
+1797773830165-0003,entry,3,45,91066,,abandoned
+1797773848206-0001,entry,3,45,91066,gatekeeper-docker_containers_list gatekeeper-docker_container_logs_tail find_workers,yes
+1797773919076-0002,entry,8,45,109006,invoke_worker,yes
+1797773953103-0003,entry,10,45,110002,,yes
+1797773958814-0004,worker(direct),3,15,21229,gatekeeper-docker_container_inspect,yes
+1797773990647-0005,worker(direct),5,15,22506,gatekeeper-docker_container_restart,yes
+1797774007442-0006,worker(direct),7,15,23861,report_result,yes
+1797774139157-0007,entry,3,45,95945,gatekeeper-docker_containers_list gatekeeper-docker_container_logs_tail find_workers find_operations,yes
+1797774177714-0008,entry,8,45,119484,propose_goal,yes
+1797774208546-0009,entry,10,45,122306,,yes
+1797774257299-0010,worker(goal-step),3,15,21232,gatekeeper-docker_container_inspect,yes
+1797774267076-0011,worker(goal-step),5,15,22460,gatekeeper-docker_container_restart,yes
+1797774282339-0012,worker(goal-step),7,15,23794,bash,yes
+1797774346193-0013,worker(goal-step),9,15,24117,gatekeeper-docker_container_inspect,yes
+1797774361481-0014,worker(goal-step),11,15,25372,report_result,yes
+1797774389477-0015,worker(goal-step),3,15,21259,gatekeeper-docker_containers_list gatekeeper-docker_container_logs_tail,yes
+1797774401959-0016,worker(goal-step),6,15,30137,report_result,yes
+1797774599306-0017,entry,3,45,95861,gatekeeper-docker_container_inspect gatekeeper-docker_container_logs_tail find_goal_precedents,yes
+1797774616145-0018,entry,7,45,98183,find_goal_precedents,yes
+1797774638920-0019,entry,9,45,98506,propose_goal,yes
+1797774662216-0020,entry,11,45,100344,,yes
+1797774688445-0021,worker(goal-step),3,15,21452,gatekeeper-docker_container_inspect gatekeeper-docker_container_logs_tail,yes
+1797774702254-0022,worker(goal-step),6,15,23245,gatekeeper-docker_container_restart,yes
+1797774714014-0023,worker(goal-step),8,15,24615,bash,yes
+1797774755768-0024,worker(goal-step),10,15,24880,gatekeeper-docker_containers_list gatekeeper-docker_container_logs_tail,yes
+1797774765701-0025,worker(goal-step),13,15,33534,report_result,yes
+1797774894324-0026,entry,3,45,95877,gatekeeper-docker_container_logs_tail,yes
+1797774915116-0027,entry,5,45,96690,propose_goal,yes
+1797774940451-0028,entry,7,45,98441,,yes
+1797774966044-0029,worker(goal-step),3,15,21315,gatekeeper-docker_container_logs_tail gatekeeper-docker_containers_list,yes
+1797774978980-0030,worker(goal-step),6,15,30304,gatekeeper-docker_container_restart,yes
+1797774990739-0031,worker(goal-step),8,15,31678,bash,yes
+1797775034002-0032,worker(goal-step),10,15,31943,gatekeeper-docker_containers_list gatekeeper-docker_container_logs_tail,yes
+1797775044456-0033,worker(goal-step),13,15,40451,report_result,yes
+1797775198998-0034,entry,3,45,96667,gatekeeper-docker_container_logs_tail find_goal_precedents,yes
+1797775215779-0035,entry,6,45,105420,propose_goal,yes
+1797775238583-0036,entry,8,45,107336,,yes
+1797775263735-0037,worker(goal-step),3,15,21345,gatekeeper-docker_container_restart,yes
+1797775280015-0038,worker(goal-step),5,15,22711,bash,yes
+1797775333261-0039,worker(goal-step),7,15,22976,gatekeeper-docker_containers_list gatekeeper-docker_container_logs_tail,yes
+1797775348761-0040,worker(goal-step),10,15,31491,bash,yes
+1797775397513-0041,worker(goal-step),12,15,31756,gatekeeper-docker_containers_list,yes
+1797775412949-0042,worker(goal-step),14,15,39711,report_result,yes
+1797775455413-0043,entry,3,45,97129,gatekeeper-docker_containers_list gatekeeper-docker_compose_ls,yes
+1797775474951-0044,entry,6,45,112209,,yes
+1797775506874-0045,entry,3,45,97162,propose_goal,yes
+1797775531666-0046,entry,5,45,98764,propose_goal,yes
+1797775550952-0047,entry,7,45,100567,,yes
+1797775576601-0048,worker(goal-step),3,15,21328,gatekeeper-docker_compose_ls,yes
+1797775586890-0049,worker(goal-step),5,15,23332,gatekeeper-docker_compose_down,yes
+1797775624157-0050,worker(goal-step),7,15,24131,gatekeeper-docker_compose_ls,yes
+1797775653972-0051,worker(goal-step),9,15,26136,gatekeeper-docker_compose_ls,yes
+1797775770887-0052,worker(goal-step),11,15,28152,report_result,yes
+1797775816800-0053,entry,3,45,97235,propose_goal,yes
+1797775839123-0054,entry,5,45,100269,,yes
+1797775866415-0055,worker(goal-step),3,15,21361,gatekeeper-docker_compose_ls,yes
+1797775875194-0056,worker(goal-step),5,15,23373,gatekeeper-docker_compose_up,yes
+1797775900611-0057,worker(goal-step),7,15,25992,bash,yes
+1797775952860-0058,worker(goal-step),9,15,26257,gatekeeper-docker_containers_list,yes
+1797775968302-0059,worker(goal-step),11,15,34226,report_result,yes
+1797776024801-0060,entry,3,45,96981,gatekeeper-docker_containers_list gatekeeper-docker_container_logs_tail,yes
+1797776037356-0061,entry,6,45,105451,propose_goal,yes
+1797776063157-0062,entry,8,45,107284,,yes
+1797776081724-0063,worker(goal-step),3,15,21168,gatekeeper-docker_container_restart,yes
+1797776094503-0064,worker(goal-step),5,15,22537,bash,yes
+1797776142758-0065,worker(goal-step),7,15,22802,gatekeeper-docker_containers_list,yes
+1797776155180-0066,worker(goal-step),9,15,30662,report_result,yes
+1797776222826-0067,entry,3,45,96907,gatekeeper-docker_containers_list gatekeeper-docker_container_logs_tail,yes
+1797776235287-0068,entry,6,45,105682,,yes
+1797776258956-0069,entry,8,45,106384,propose_goal,yes
+1797776281264-0070,entry,10,45,107781,,yes
+1797776300019-0071,worker(goal-step),3,15,21178,gatekeeper-docker_containers_list gatekeeper-docker_container_logs_tail,yes
+1797776312489-0072,worker(goal-step),6,15,29737,report_result,yes
+1797776376825-0073,entry,3,45,96944,propose_goal,yes
+1797776402615-0074,entry,5,45,100525,propose_goal,yes
+1797776419456-0075,entry,7,45,104117,,yes
+1797776443998-0076,worker(goal-step),3,15,22242,gatekeeper-docker_containers_list gatekeeper-docker_container_logs_tail,yes
+1797776457912-0077,worker(goal-step),6,15,30802,report_result,yes
+1797776481519-0078,worker(goal-step),3,15,21295,gatekeeper-docker_container_restart,yes
+1797776501311-0079,worker(goal-step),5,15,22603,bash,yes
+1797776544054-0080,worker(goal-step),7,15,22868,gatekeeper-docker_containers_list,yes
+1797776556562-0081,worker(goal-step),9,15,30733,report_result,yes
+1797776612165-0082,entry,3,45,96929,propose_goal,yes
+1797776636452-0083,entry,5,45,99393,,yes
+1797776662943-0084,worker(goal-step),3,15,21535,gatekeeper-docker_container_logs_tail gatekeeper-docker_container_logs_tail,yes
+1797776671712-0085,worker(goal-step),6,15,27807,report_result,yes
+1797776716873-0086,reviewer,3,5,16223,ls,yes
+1797776743128-0087,reviewer,5,5,16489,report_result,yes
+1797776816973-0088,reviewer,3,5,16223,report_result,yes
+1797776884968-0089,worker(goal-step),3,15,22377,gatekeeper-docker_container_logs_tail gatekeeper-docker_container_logs_tail,yes
+1797776904774-0090,worker(goal-step),6,15,28649,report_result,yes
+1797776923699-0091,reviewer,3,5,17106,report_result,yes
+1797777036078-0092,entry,3,45,97046,gatekeeper-docker_container_inspect,yes
+1797777048376-0093,entry,5,45,98305,propose_goal,yes
+1797777072670-0094,entry,7,45,99971,,yes
+1797777096835-0095,worker(goal-step),3,15,21202,gatekeeper-docker_container_restart,yes
+1797777107135-0096,worker(goal-step),5,15,22503,bash,yes
+1797777151901-0097,worker(goal-step),7,15,22768,gatekeeper-docker_container_inspect,yes
+1797777161671-0098,worker(goal-step),9,15,24027,report_result,yes
+1797777195375-0099,entry,3,45,96963,propose_goal,yes
+1797777207665-0100,entry,5,45,98931,,yes
+1797777227010-0101,worker(goal-step),3,15,22046,gatekeeper-docker_containers_list,yes
+1797777237448-0102,worker(goal-step),5,15,29915,report_result,yes
+1797777261762-0103,reviewer,3,5,16250,report_result,yes
+1797777647303-0104,planner,3,5,37713,report_result,yes
