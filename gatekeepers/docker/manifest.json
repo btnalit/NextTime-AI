@@ -89,7 +89,7 @@
   },
   {
     "name": "container.restart",
-    "description": "Restart one container, giving it up to timeoutSeconds to stop gracefully first.",
+    "description": "Restart one container, giving it up to timeoutSeconds to stop gracefully first. Only a container of a compose project a platform administrator allowed this gate to change; any other, and the platform's own, is refused with the reason.",
     "binding": {
       "kind": "cli",
       "command_template": "docker restart --time {timeoutSeconds} {id}"
@@ -120,7 +120,7 @@
   },
   {
     "name": "compose.up",
-    "description": "Start every stopped container in one docker-compose project.",
+    "description": "Start every stopped container in one docker-compose project a platform administrator allowed this gate to change; any other project, and the platform's own, is refused with the reason.",
     "binding": {
       "kind": "cli",
       "command_template": "docker compose --project-name {project} start"
@@ -141,7 +141,7 @@
   },
   {
     "name": "compose.down",
-    "description": "Stop every running container in one docker-compose project (does not remove them).",
+    "description": "Stop every running container in one docker-compose project a platform administrator allowed this gate to change (does not remove them); any other project, and the platform's own, is refused with the reason.",
     "binding": {
       "kind": "cli",
       "command_template": "docker compose --project-name {project} stop"

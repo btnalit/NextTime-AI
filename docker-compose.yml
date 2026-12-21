@@ -666,6 +666,9 @@ services:
   # v0.5.0 tag/image, same "CONTAINERS's own regex has no suffix exclusion" behavior):
   #   CONTAINERS=1, POST=1: covers list/inspect/logs/restart/start/stop — every /containers/* path
   #     this gate calls.
+  #     It also covers what the gate never calls (create, remove, exec-create, …), on every container
+  #     of the host: the proxy knows paths and methods, not containers. Which containers the gate may
+  #     change is decided in the gate (gatekeepers/docker/src/change-scope.ts, legacy 1153).
   #   ALLOW_RESTARTS=1: `container.restart` (POST /containers/{id}/restart) — the one verb the
   #     other proxy instance above deliberately does NOT grant.
   #   ALLOW_START=1 / ALLOW_STOP=1: `compose.up`/`compose.down` call dockerode's `start()`/`stop()`
@@ -762,9 +765,10 @@ services:
     # internal_gate_to_kernel (P-B1; R-03): lets the gate announce itself to the kernel (`POST
     # /internal/gates/announce`, GATE_ID / GATE_CONNECTOR / KERNEL_URL below) — endpoints and
     # manifest only, never a credential. The packaged gates' own credential, mounted where the gate
-    # reads it (/run/secrets/internal_token): the kernel admits it on announce, for packaged (non-
-    # hosted) instances only, and nothing else — never the root, never what agent-host / llm-proxy /
-    # egress-proxy hold. A separate trust boundary from gate_token (kernel → gate).
+    # reads it (/run/secrets/internal_token): the kernel admits it on announce and on the read of a
+    # gate's change scope (legacy 1153: the compose projects a platform administrator allowed this
+    # gate to change, read before every change), for packaged (non-hosted) instances only, and
+    # nothing else — never the root, never what agent-host / llm-proxy / egress-proxy hold. A separate trust boundary from gate_token (kernel → gate).
     secrets:
       - gate_token
       - { source: internal_gate_to_kernel, target: internal_token }
