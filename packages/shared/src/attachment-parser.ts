@@ -15,7 +15,10 @@ import type { AttachmentCategory } from './enums.js';
  * its workspace.
  *
  *   POST /v1/parse           content-type application/octet-stream, content-length required,
- *                            `x-attachment-category: pdf | document | table`, the file's bytes
+ *                            `x-attachment-category: pdf | document | table`, the file's bytes.
+ *                            With `expect: 100-continue` (the kernel always sends it) the bytes
+ *                            wait for the parser's 100: a refusal comes before any of them, so a
+ *                            sender never misses it in a connection closed while it writes
  *     200 application/json   {@link AttachmentParseResultSchema}
  *     400 / 413 / 503        not about this file: the kernel sent it wrong, it is over
  *                            `requestBytes`, or the parser is busy or starting — the kernel
