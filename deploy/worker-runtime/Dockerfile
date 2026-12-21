@@ -215,9 +215,8 @@ RUN mkdir -p /opt/nexttime/platform && touch /opt/nexttime/models.json
 # 文件系统只写工作目录与 /tmp"): PYTHONUSERBASE under /workspace, which is always writable (the
 # per-user bind mount) — never the default `~/.local` resolution some pip versions derive
 # differently across HOME-handling edge cases. PATH picks up console-script entry points pip
-# --user installs there — last, so a program of the image is never replaced by a file of the same
-# name in the agent-writable workspace (STATUS leftover 1159). entrypoint.sh sets its own PATH in
-# this same order; this one is what `docker exec` gets.
+# --user installs there, after the image's own programs (STATUS leftover 1159). entrypoint.sh sets
+# its own PATH in this same order; this one is what `docker exec` gets.
 ENV PIP_USER=1
 ENV PYTHONUSERBASE=/workspace/.local
 ENV PATH=$PATH:/workspace/.local/bin

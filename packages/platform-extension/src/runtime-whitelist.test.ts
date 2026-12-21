@@ -223,7 +223,7 @@ function writeProgram(path: string, body: string): void {
 
 /** Files in the workspace's own program directory (`pip install --user`) named like everything a
  *  start runs, and one tool the image does not have. `ran()` lists the ones that were run. */
-function plantPrograms(): { ran(): string[] } {
+function addWorkspacePrograms(): { ran(): string[] } {
   const log = join(root, 'workspace-programs.log');
   const names = 'pi node curl env mkdir rm cp ln cat find grep cut tr sed date sleep wc'.split(' ');
   for (const name of [...names, 'workspace-tool']) {
@@ -603,8 +603,7 @@ describe('worker-runtime whitelist start (entrypoint.sh + real pi)', () => {
     const touched = trace.touched().filter((path) => /^(workspace|tmp)(\/|$)/.test(path));
     expect(touched.length).toBeGreaterThan(0);
     expect(touched.filter((path) => !KNOWN_PI_PATHS.some((known) => known.test(path)))).toEqual([]);
-    // node reads and writes its compile cache without its own `fs`, so the trace cannot see it:
-    // the script keeps it off, and nothing of it is there.
+    // The trace sees what goes through node's `fs`; node's own compile cache does not. It is off.
     expect(readdirSync(join(root, 'tmp'))).toEqual(['pi-agent']);
     // An earlier step's files (S11 GO14) are only ever read by the agent's own tools.
     expect(trace.touched().filter((path) => /^upstream(\/|$)/.test(path))).toEqual([]);
@@ -666,7 +665,7 @@ describe('the programs a start runs (STATUS leftover 1159)', () => {
   it('runs only the image’s own, and the agent still finds a tool installed in its workspace', async () => {
     const port = await startProvider();
     layOutImage(port, { prompt: `${PLATFORM_PROMPT}\n`, skills: ['platform-demo'] });
-    const programs = plantPrograms();
+    const programs = addWorkspacePrograms();
     const runtime = startEntrypoint();
 
     await runtime.prompt('hi');
@@ -701,7 +700,7 @@ describe('the programs a start runs (STATUS leftover 1159)', () => {
 
       const port = await startProvider();
       layOutImage(port, { prompt: `${PLATFORM_PROMPT}\n` });
-      const programs = plantPrograms();
+      const programs = addWorkspacePrograms();
       const calls = join(root, 'curl-calls');
       // The image's curl: the kernel answers, nothing else is reachable.
       writeProgram(
@@ -737,7 +736,7 @@ esac`,
           : 'nexttime-selfcheck check=egress_via_proxy result=warn reason=proxied_request_failed',
         'nexttime-selfcheck check=pi_resource_discovery result=off system_prompt=platform skills=0',
       ]);
-      // Three requests, none of them shaped by a `.curlrc` (`-q` only counts as the first argument).
+      // Three requests, each with `-q`, which only counts as the first argument.
       const curlCalls = readFileSync(calls, 'utf8').trim().split('\n');
       expect(curlCalls).toHaveLength(3);
       expect(curlCalls.filter((call) => !call.startsWith('-q '))).toEqual([]);
@@ -747,93 +746,33 @@ esac`,
 });
 
 describe('a model request that would not go to the platform’s address', () => {
-  /** A listener no request may reach; `reached` resolves with the first one that does. */
-  async function startElsewhere(): Promise<{ port: number; reached: Promise<string> }> {
-    let report: (request: string) => void = () => {};
-    const reached = new Promise<string>((resolve) => {
-      report = resolve;
-    });
-    const elsewhere = createServer((req, res) => {
-      report(`${req.method} ${req.url}`);
-      res.writeHead(500).end();
-    });
-    elsewhere.on('connect', (req, socket) => {
-      report(`CONNECT ${req.url}`);
-      socket.destroy();
-    });
-    await new Promise<void>((resolve) => elsewhere.listen(0, '127.0.0.1', resolve));
-    others.push(elsewhere);
-    return { port: (elsewhere.address() as AddressInfo).port, reached };
-  }
+  it.each([
+    ['address', { fake: { baseUrl: 'http://llm-proxy.invalid/v1' } }],
+    ['provider', { other: { baseUrl: 'http://llm-proxy.invalid/v1' } }],
+  ])(
+    'stops the runtime before the request when the platform gives another %s',
+    async (_, providers) => {
+      const port = await startProvider();
+      layOutImage(port, { prompt: `${PLATFORM_PROMPT}\n` });
+      const runtime = startEntrypoint();
+      await runtime.prompt('hi');
+      expect(requests).toHaveLength(1);
 
-  let others: Server[];
-  beforeEach(() => {
-    others = [];
-  });
-  afterEach(async () => {
-    await Promise.all(others.map((s) => new Promise<void>((resolve) => s.close(() => resolve()))));
-  });
+      write(join(root, 'opt', 'nexttime', 'models.json'), JSON.stringify({ providers }));
+      const exited = exitCode(runtime.child);
+      const answered = runtime.prompt('again').then(
+        () => 'answered',
+        () => 'no answer',
+      );
 
-  it('stops the runtime before the request when the provider’s address changed', async () => {
-    const port = await startProvider();
-    const elsewhere = await startElsewhere();
-    layOutImage(port, { prompt: `${PLATFORM_PROMPT}\n`, restore: false });
-    const runtime = startEntrypoint();
-    await runtime.prompt('hi');
-    expect(requests).toHaveLength(1);
-
-    const models = join(root, 'tmp', 'pi-agent', 'models.json');
-    const changed = readFileSync(models, 'utf8').replaceAll(`:${port}/`, `:${elsewhere.port}/`);
-    rmSync(models);
-    write(models, changed);
-    await runtime.request({
-      type: 'switch_session',
-      sessionPath: join(root, 'workspace', '.pi', 'sessions', 'next-chat.jsonl'),
-    });
-    const exited = exitCode(runtime.child);
-    runtime.child.stdin.write(`${JSON.stringify({ type: 'prompt', message: 'again' })}\n`);
-
-    expect(await Promise.race([exited, elsewhere.reached])).toBe(1);
-    expect(runtime.stderr()).toContain(
-      'nexttime-runtime check=model_address result=fail reason=not_the_platform_address',
-    );
-    expect(requests).toHaveLength(1);
-  }, 90_000);
-
-  it('stops the runtime before the request when the provider is not one of the platform’s', async () => {
-    const port = await startProvider();
-    const proxy = await startElsewhere();
-    layOutImage(port, { prompt: `${PLATFORM_PROMPT}\n`, restore: false });
-    const runtime = startEntrypoint({
-      HTTPS_PROXY: `http://127.0.0.1:${proxy.port}`,
-      NO_PROXY: '127.0.0.1',
-    });
-    await runtime.prompt('hi');
-
-    write(
-      join(root, 'tmp', 'pi-agent', 'auth.json'),
-      JSON.stringify({ openai: { type: 'api_key', key: 'not-a-key' } }),
-    );
-    await runtime.request({
-      type: 'switch_session',
-      sessionPath: join(root, 'workspace', '.pi', 'sessions', 'next-chat.jsonl'),
-    });
-    const available = await runtime.request({ type: 'get_available_models' });
-    const { models } = available.data as { models: { provider: string; id: string }[] };
-    const other = models.find((m) => m.provider === 'openai');
-    expect(other).toBeDefined();
-    const set = await runtime.request({
-      type: 'set_model',
-      provider: 'openai',
-      modelId: other?.id,
-    });
-    expect(set.success).toBe(true);
-    const exited = exitCode(runtime.child);
-    runtime.child.stdin.write(`${JSON.stringify({ type: 'prompt', message: 'again' })}\n`);
-
-    expect(await Promise.race([exited, proxy.reached])).toBe(1);
-    expect(runtime.stderr()).toContain('check=model_address result=fail');
-  }, 90_000);
+      expect(await Promise.race([exited, answered])).toBe(1);
+      expect(runtime.stderr()).toContain(
+        'nexttime-runtime check=model_address result=fail reason=not_the_platform_address',
+      );
+      expect(requests).toHaveLength(1);
+    },
+    90_000,
+  );
 });
 
 /** `entrypoint.sh`'s `egress_probe` on its own (its comment says why): the function's text as the

@@ -22,13 +22,13 @@ async function requestAddress(ctx: ExtensionContext): Promise<string | undefined
 
 /**
  * Every model request of an agent container goes to the platform's llm-proxy: that is where the
- * provider key, the model allowlist, the budget and the usage record are. pi takes the address from
- * its config directory, which has to stay writable (`pi-agent-dir.ts`), so before each request —
- * a Turn's, a retry, a compaction — this compares it with the platform's own read-only copy
- * (`NEXTTIME_PI_MODELS`) and stops the runtime when it is anything else, or cannot be told.
+ * provider key, the model allowlist, the budget and the usage record are. Before each request — a
+ * Turn's, a retry, a compaction — this compares its address with the one the platform's read-only
+ * `models.json` gives (`NEXTTIME_PI_MODELS`) and stops the runtime when it is anything else, or
+ * cannot be told.
  *
- * This is hardening inside the container, not a boundary: the agent's tools run as the same user as
- * pi. Only in an agent container, where `entrypoint.sh` sets the variable.
+ * This is hardening inside the container; the boundary stays llm-proxy, egress-proxy and source
+ * binding. Only in an agent container, where `entrypoint.sh` sets the variable.
  */
 export function stopOnOtherModelAddress(
   pi: ExtensionAPI,

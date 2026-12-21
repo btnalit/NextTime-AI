@@ -79,14 +79,12 @@
 # never starts an image that would ignore it.
 #
 # Which programs run (STATUS leftover 1159): everything this script runs, and the runtime it starts,
-# is the image's own. `/workspace` is writable by the agent, and an entry agent's outlives the
-# container, so nothing in it may decide what the platform runs. The script therefore sets PATH
-# itself, to the image's root-owned directories, before its first external command; starts pi as
-# the image's `node` on the image's `pi`, both by absolute path (pi's own `#!/usr/bin/env node`
-# would look node up on PATH again); and passes `-q` to every `curl`, which otherwise reads a
-# `.curlrc` from `$HOME`. Only then does the workspace's own directory (`pip install --user`) go on
-# PATH, last: the agent finds what it installed there by name, and a name the image already has
-# stays the image's, for pi as well. The Dockerfile's `ENV PATH` has the same order, for
+# is the image's own; nothing in `/workspace` decides it. The script sets PATH itself, to the
+# image's root-owned directories, before its first external command; starts pi as the image's `node`
+# on the image's `pi`, both by absolute path; and passes `-q` to every `curl`, first, so that no
+# curl configuration file applies. Only then does the workspace's own directory (`pip install
+# --user`) go on PATH, last: the agent finds what it installed there by name, and a name the image
+# already has stays the image's, for pi as well. The Dockerfile's `ENV PATH` has the same order, for
 # `docker exec`; `selfcheck-startup-path.sh` checks both in the built image.
 #
 # Any arguments this container was started with (`docker create ... image [CMD...]`) are appended
@@ -206,9 +204,8 @@ export NEXTTIME_PI_MODELS="$MODELS_JSON"
 # container. Off, so what pi runs as the platform extension is always the image's own file
 # (`runtime-whitelist.test.ts`, the file-access test, fails on anything else under `/tmp`).
 export JITI_FS_CACHE=false
-# The same for node's own compile cache, which pi's CLI turns on (`dist/bundle/cli.js`) and node keeps
-# in `/tmp/node-compile-cache`: pi loads parts of itself after the agent has started working. `/tmp`
-# is empty at every start, so the cache never saved a start anything.
+# The same for node's own compile cache, which pi's CLI turns on: pi, too, always runs from the
+# image's files. `/tmp` is empty at every start, so the cache never saved a start anything.
 export NODE_DISABLE_COMPILE_CACHE=1
 
 # The published entry WorkerDefinition's prompt (S2.6) or Worker prompt (P-A2), written by
