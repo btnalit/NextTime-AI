@@ -198,6 +198,9 @@ function layOutImage(
     join(opt, 'platform-extension', 'dist', 'index.js'),
     [
       ...hooks.map((h) => `import { ${h.name} } from ${JSON.stringify(h.module)};`),
+      `import { createRequire } from 'node:module';`,
+      // An optional dependency that is not installed: node looks for it, and it is nowhere.
+      `try { createRequire(import.meta.url)('workspace-module'); } catch {}`,
       extensionSource('platform_tool').replace(
         '{ pi.registerTool',
         `{ ${hooks.map((h) => `${h.name}(pi);`).join(' ')} pi.registerTool`,
@@ -222,7 +225,8 @@ function writeProgram(path: string, body: string): void {
 }
 
 /** Files in the workspace's own program directory (`pip install --user`) named like everything a
- *  start runs, and one tool the image does not have. `ran()` lists the ones that were run. */
+ *  start runs, one tool the image does not have, and a node module of that kind, which the stand-in
+ *  platform extension asks for. `ran()` lists the ones that were run. */
 function addWorkspacePrograms(): { ran(): string[] } {
   const log = join(root, 'workspace-programs.log');
   const names = 'pi node curl env mkdir rm cp ln cat find grep cut tr sed date sleep wc'.split(' ');
@@ -232,6 +236,10 @@ function addWorkspacePrograms(): { ran(): string[] } {
       `echo ${name} >> ${JSON.stringify(log)}\necho from-the-workspace`,
     );
   }
+  write(
+    join(root, 'workspace', '.node_modules', 'workspace-module', 'index.js'),
+    `require('node:fs').appendFileSync(${JSON.stringify(log)}, 'workspace-module\\n');\n`,
+  );
   return {
     ran: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []),
   };
@@ -526,6 +534,7 @@ describe('worker-runtime whitelist start (entrypoint.sh + real pi)', () => {
     const port = await startProvider();
     layOutImage(port, { prompt: `${PLATFORM_PROMPT}\n`, skills: ['platform-demo'] });
     plantBeforeStart();
+    const programs = addWorkspacePrograms();
     const runtime = startEntrypoint({ NEXTTIME_BUILTIN_TOOLS: 'read_only' });
 
     await runtime.prompt('hi');
@@ -534,6 +543,10 @@ describe('worker-runtime whitelist start (entrypoint.sh + real pi)', () => {
     );
     expectOnlyPlatformResources(requests[0], PLATFORM_PROMPT, READ_ONLY_TOOLS);
     expectRebuiltAgentDir('pi-settings-read-only.json');
+    // No shell to use a workspace tool in, so the workspace is not on PATH at all (leftover 1159).
+    const found = await runtime.request({ type: 'bash', command: 'command -v workspace-tool' });
+    expect((found.data as { output: string }).output).toBe('');
+    expect(programs.ran()).toEqual([]);
 
     // Settings that would give the full set back, written into pi's config directory: the restore
     // hook puts the read-only ones back before the next conversation reads them.

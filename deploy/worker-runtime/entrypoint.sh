@@ -84,7 +84,9 @@
 # on the image's `pi`, both by absolute path; and passes `-q` to every `curl`, first, so that no
 # curl configuration file applies. Only then does the workspace's own directory (`pip install
 # --user`) go on PATH, last: the agent finds what it installed there by name, and a name the image
-# already has stays the image's, for pi as well. The Dockerfile's `ENV PATH` has the same order, for
+# already has stays the image's, for pi as well. A Worker limited to reading files has no shell to use
+# such a tool in, so it does not get the directory at all. `--no-global-search-paths` keeps node's
+# module lookup to the image in the same way. The Dockerfile's `ENV PATH` has the same order, for
 # `docker exec`; `selfcheck-startup-path.sh` checks both in the built image.
 #
 # Any arguments this container was started with (`docker create ... image [CMD...]`) are appended
@@ -178,6 +180,7 @@ case "${NEXTTIME_BUILTIN_TOOLS:-}" in
 "") ;;
 read_only)
 	PI_SETTINGS_FILE="$ROOT/opt/nexttime/pi-settings-read-only.json"
+	AGENT_BIN_DIR=""
 	echo "nexttime-selfcheck check=builtin_tools result=ok set=read_only"
 	;;
 *)
@@ -359,8 +362,8 @@ fi
 echo "nexttime-selfcheck check=pi_resource_discovery result=off system_prompt=${system_prompt_source} skills=${skill_count}"
 
 # The agent's own directory joins PATH only here, last (header).
-export PATH="$PATH:$AGENT_BIN_DIR"
-exec "$NODE_BIN" "$PI_BIN" \
+export PATH="$PATH${AGENT_BIN_DIR:+:$AGENT_BIN_DIR}"
+exec "$NODE_BIN" --no-global-search-paths "$PI_BIN" \
 	--mode rpc \
 	--session-dir "$SESSION_DIR" \
 	--no-context-files \

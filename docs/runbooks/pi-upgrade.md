@@ -364,10 +364,12 @@ S10 方案写的目标是 1.0.2；开工时 npm `latest` 已是 **1.1.0**（1.0.
 - **启动时运行的程序**（遗留 1159）：`entrypoint.sh` 在运行第一个外部命令之前自己设 `PATH`，只含镜像里 root 所有的目录；
   用绝对路径的 `node` 启动绝对路径的 `pi`；每个 `curl` 的第一个参数是 `-q`，不读配置文件。启动 pi 之前才把
   `/workspace/.local/bin`（`pip install --user` 的位置）接到 `PATH` **末尾**：智能体装的工具照常能按名字用，与镜像自带
-  程序同名时用镜像的（要用自己那份就写全路径）。Dockerfile 的 `ENV PATH` 是同一个顺序，给 `docker exec` 用。
+  程序同名时用镜像的（要用自己那份就写全路径）。只能读文件的 Worker 没有 shell，不接这个目录。`node` 带
+  `--no-global-search-paths`，模块同样只从镜像里找。Dockerfile 的 `ENV PATH` 是同一个顺序，给 `docker exec` 用。
   `/opt/nexttime/platform-extension` 归 root 所有。以后往脚本里加命令不用写绝对路径，加 `curl` 要带 `-q`。
 - **模型地址**（遗留 1159）：平台扩展在每次模型请求发出之前（`before_provider_headers`，含重试与压缩；
-  `src/model-address.ts`）核对这次请求的地址就是只读挂载的 `models.json` 给这个 provider 写的地址，也就是 llm-proxy；
+  `src/model-address.ts`）核对这次请求的地址和 `api` 就是只读挂载的 `models.json` 给这个 provider 写的，也就是 llm-proxy
+  与它在那里说的协议（`api` 决定 pi 用哪个客户端发请求）；
   不是，或者核对不了，运行时退出，请求不发出（stderr：`nexttime-runtime check=model_address result=fail reason=…`）。
   扩展处理函数抛错不会中止请求，所以用退出。这一条是容器内的加固，边界仍是 llm-proxy、出网代理与来源绑定。升级 pi 时核对：这个事件仍在每次请求之前触发并等处理函数返回，
   `ctx.model` 与 `ctx.modelRegistry.getApiKeyAndHeaders` 给出的仍是这次请求用的地址（下面的测试会失败）。

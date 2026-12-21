@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stopOnOtherModelAddress } from './model-address.js';
 
 const PLATFORM = 'http://llm-proxy:8082/acme/v1';
+const API = 'openai-completions';
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
@@ -17,7 +18,7 @@ beforeEach(() => {
   modelsFile = join(root, 'models.json');
   writeFileSync(
     modelsFile,
-    JSON.stringify({ providers: { acme: { baseUrl: PLATFORM, models: [{ id: 'm' }] } } }),
+    JSON.stringify({ providers: { acme: { baseUrl: PLATFORM, api: API, models: [{ id: 'm' }] } } }),
   );
 });
 
@@ -37,13 +38,16 @@ function register(env: NodeJS.ProcessEnv) {
 
 /** The one request pi is about to send: its current model, and what the provider's login says. */
 async function request(
-  model: { provider: string; baseUrl: string } | undefined,
+  model: { provider: string; baseUrl: string; api?: string } | undefined,
   auth: Record<string, unknown> = { ok: true, apiKey: 'source-bound' },
 ) {
   const { handlers, stop } = register({ NEXTTIME_PI_MODELS: modelsFile });
   await handlers.get('before_provider_headers')?.(
     { headers: {} },
-    { model, modelRegistry: { getApiKeyAndHeaders: async () => auth } },
+    {
+      model: model && { api: API, ...model },
+      modelRegistry: { getApiKeyAndHeaders: async () => auth },
+    },
   );
   return stop.mock.calls;
 }
@@ -57,6 +61,10 @@ describe('stopOnOtherModelAddress', () => {
     [
       'the provider’s address is another one',
       { provider: 'acme', baseUrl: 'https://elsewhere.invalid/v1' },
+    ],
+    [
+      'the provider’s api is another one',
+      { provider: 'acme', baseUrl: PLATFORM, api: 'openai-responses' },
     ],
     ['the provider is not the platform’s', { provider: 'other', baseUrl: PLATFORM }],
     ['the provider is named like an object member', { provider: 'constructor', baseUrl: PLATFORM }],
