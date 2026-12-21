@@ -276,6 +276,19 @@ test('a page of nothing but records counts from its oldest; an empty one is refu
   assert.throws(() => lastWorkCommitAt({ message: 'Not Found' }), TypeError);
 });
 
+// Without pipefail a step passes when the left side of its pipe fails: a failed pull request
+// listing read as nothing waiting and closed the notice, and a judge that threw left the run green.
+test('every workflow step that pipes sets pipefail', () => {
+  const workflow = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.github/workflows/stall-alarm.yml'),
+    'utf8',
+  );
+  const scripts = workflow.split(/^ {6}- name: /m).slice(1).map((step) => step.split(/^ {8}run: \|$/m)[1] ?? '');
+  const piped = scripts.filter((script) => /[^|]\|[^|]/.test(script));
+  assert.equal(piped.length, 2);
+  for (const script of piped) assert.match(script, /set -euo pipefail/);
+});
+
 test('the CLI reads the REST JSON and prints the outputs the workflow uses', () => {
   const commits = path.join(dir, 'commits.json');
   const pulls = path.join(dir, 'pulls.json');

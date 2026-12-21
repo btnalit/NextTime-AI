@@ -418,6 +418,15 @@ function assessFooting(input, add) {
     }
   }
 
+  if ((input.disabledWorkflows ?? []).length > 0) {
+    add(
+      'workflows-disabled',
+      'watch',
+      '协调线程',
+      `停用着的工作流（不跑，红不红都看不到）：${input.disabledWorkflows.join('、')}`,
+      '有意停的不用管；GitHub 会自动停掉长期没有活动的定时工作流，不是有意停的请维护者打开',
+    );
+  }
   if (input.workflowsUnread) {
     add('workflows', 'no-sample', '协调线程', '读不到工作流列表（GitHub 调用失败），main 上红没红这次没查');
   } else if (input.workflows !== undefined) {
@@ -814,10 +823,13 @@ function collectLoopChecks(input, open) {
     input.branch = { protected: branch.protected, contexts: branch.protection?.required_status_checks?.contexts ?? [] };
   });
   read('workflowsUnread', (slug) => {
-    // The repository's own workflow files (not GitHub's dynamic ones); a disabled one no longer runs.
-    const active = ghJson(`repos/${slug}/actions/workflows?per_page=100`).workflows.filter(
-      (w) => w.state === 'active' && w.path.startsWith('.github/workflows/'),
+    // The repository's own workflow files (not GitHub's dynamic ones). A disabled one no longer
+    // runs, so it has no result to read; it is named instead.
+    const own = ghJson(`repos/${slug}/actions/workflows?per_page=100`).workflows.filter((w) =>
+      w.path.startsWith('.github/workflows/'),
     );
+    input.disabledWorkflows = own.filter((w) => w.state.startsWith('disabled')).map((w) => path.basename(w.path));
+    const active = own.filter((w) => w.state === 'active');
     input.workflows = active.map((w) => {
       const file = path.basename(w.path);
       try {

@@ -562,6 +562,10 @@ test('assess: red workflows, lost protection and a changed visibility need actio
   const partial = assess(withRepo({ workflows: [{ file: 'ci.yml', runs: [], unread: true }] }));
   assert.equal(find(partial, 'workflows-unread').level, 'no-sample');
   assert.equal(find(partial, 'workflows'), undefined);
+  const off = find(assess(withRepo({ disabledWorkflows: ['stall-alarm.yml'] })), 'workflows-disabled');
+  assert.equal(off.level, 'watch');
+  assert.match(off.message, /stall-alarm\.yml/);
+  assert.equal(find(assess(withRepo({ disabledWorkflows: [] })), 'workflows-disabled'), undefined);
   // Nothing declared to compare with: no-sample, never ok.
   const undeclared = assess(quiet({ repoVisibility: 'public', branch: good }));
   assert.equal(find(undeclared, 'repo-visibility').level, 'no-sample');

@@ -51,14 +51,14 @@ jobs:
 
       - name: Read main's recent commits and the open pull requests
         run: |
-          set -eu
+          set -euo pipefail
           gh api "repos/${GH_REPO}/commits?sha=main&per_page=100" >"$RUNNER_TEMP/commits.json"
           gh api --paginate "repos/${GH_REPO}/pulls?state=open&per_page=100" | jq -s 'add // []' >"$RUNNER_TEMP/pulls.json"
 
       - name: Judge
         id: judge
         run: |
-          set -eu
+          set -euo pipefail
           node scripts/stall-alarm.mjs --commits "$RUNNER_TEMP/commits.json" --pulls "$RUNNER_TEMP/pulls.json" \
             --body-file "$RUNNER_TEMP/body.md" | tee -a "$GITHUB_OUTPUT"
 
