@@ -64,7 +64,7 @@ const GREEN_CONCLUSIONS = ['success', 'neutral'];
 const MEMORY_INDEX_LIMIT = 12 * 1024;
 // --deepen=1 takes the commit just before the oldest one --shallow-since kept: when no commit landed in the
 // first days of the window (a stalled main), that commit is the only one from before the window.
-const DEEPEN = 'git fetch --shallow-since=<8 天前的日期> origin main && git fetch --deepen=1 origin main';
+const DEEPEN = 'git fetch --shallow-since=<8 天前的日期> origin main; git fetch --deepen=1 origin main';
 const daysBetween = (from, to) => Math.floor((to - from) / DAY);
 const hoursBetween = (from, to) => Math.floor((to - from) / HOUR);
 const kb = (bytes) => `${Math.round(bytes / 1024)} KB`;
@@ -162,6 +162,17 @@ export function parkedAges(rows, now, days) {
   }
   expired.sort((a, b) => a.since.localeCompare(b.since) || a.id - b.id);
   return { expired, undated };
+}
+
+/**
+ * P3 rows that already waited for the host (「待主机」) when it was last upgraded and still do:
+ * nothing expires them, so without this nobody looks at them again. `before` is the table as it
+ * stood when the upgrade day began.
+ */
+export function hostWaitingPastUpgrade(before, rows) {
+  const waiting = (list) => list.filter((r) => r.level === 'P3' && rowState(r.status) === 'awaiting_host').map((r) => r.id);
+  const then = new Set(waiting(before));
+  return waiting(rows).filter((id) => then.has(id));
 }
 
 /**
@@ -516,7 +527,10 @@ export function assess(input) {
     if (freeze) {
       const shipped = (input.tags ?? []).some((t) => compareVersions(t.name, freeze.version) >= 0);
       const pending = freeze.tasks.filter((t) => t.mergedIn === null).map((t) => t.id);
-      const legacy = freeze.legacy.length > 0 ? `；另要关遗留 ${freeze.legacy.join('、')}` : '';
+      // pr-gate's judgement (freezeProblems): only a listed row that is still open is waited for.
+      const openIds = new Set(input.legacy.filter(isOpenRow).map((r) => r.id));
+      const stillOpen = freeze.legacy.filter((id) => openIds.has(id));
+      const legacy = stillOpen.length > 0 ? `；另要关遗留 ${stillOpen.join('、')}` : '';
       if (shipped) {
         add('release-freeze', 'act', '合并线程', `${freeze.version} 已发版，release.freeze 还在`, '下一次记录里删掉 docs/state/loop.json 的 release.freeze（dev-loop §6）');
       } else {
@@ -524,6 +538,20 @@ export function assess(input) {
         const next = pending.length > 0 ? '前提 PR 合入后的记录里填 mergedIn；都合入之前不合 release PR' : '';
         add('release-freeze', 'watch', '合并线程', `${freeze.version} 的发版前提冻结（${freeze.since} 起）：${what}${legacy}`, next);
       }
+    }
+    if (input.legacyAtUpgradeUnread) {
+      add('legacy-host-wait', 'no-sample', '合并线程', '读不到主机上次升级前的遗留表（GitHub 调用失败），升级后还「待主机」的 P3 这次没查');
+    } else if (input.legacyAtUpgrade !== undefined) {
+      const past = hostWaitingPastUpgrade(input.legacyAtUpgrade, input.legacy);
+      add(
+        'legacy-host-wait',
+        past.length > 0 ? 'act' : 'ok',
+        '合并线程',
+        past.length > 0
+          ? `${past.length} 条 P3 在主机 ${cfg.host.appliedOn} 升级前就「待主机」，现在还是：${past.join('、')}`
+          : `没有跨过主机上次升级（${cfg.host.appliedOn}）还「待主机」的 P3`,
+        past.length > 0 ? '照升级结果逐条核：看到了的关掉；主机上看不出的改回开放并定档（dev-loop.md §4）' : '',
+      );
     }
     if (c.closedInTable > 0) {
       add('legacy-closed-rows', 'watch', '合并线程', `遗留表里有 ${c.closedInTable} 条已关闭的行`, '下次发版后的记录里整行移到 status-history.md');
@@ -751,6 +779,12 @@ function collectLoopChecks(input, open) {
       input.outsidePulls = outsidePulls(open, now, hours).filter((p) => !hasCountedVerdict(verdictComments(slug, p.number), delegable));
     });
   }
+  read('legacyAtUpgradeUnread', (slug) => {
+    // From GitHub, not the checkout: the last upgrade is usually older than a shallow clone's history.
+    const [commit] = ghJson(`repos/${slug}/commits?sha=main&until=${cfg.host.appliedOn}T00:00:00Z&per_page=1`);
+    const file = ghJson(`repos/${slug}/contents/${STATUS}?ref=${commit.sha}`);
+    input.legacyAtUpgrade = parseLegacyTable(Buffer.from(file.content, 'base64').toString('utf8'));
+  });
   read('repoVisibilityUnread', (slug) => {
     const { visibility } = ghJson(`repos/${slug}`);
     if (typeof visibility !== 'string') throw new TypeError('no visibility in the answer');

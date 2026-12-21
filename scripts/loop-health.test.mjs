@@ -10,6 +10,7 @@ import {
   claimedDrafts,
   commitMix,
   hasCountedVerdict,
+  hostWaitingPastUpgrade,
   legacyCounts,
   legacyFlow,
   outsidePulls,
@@ -200,8 +201,9 @@ test('assess: a release freeze lists what it waits for, and is to clear once its
     ],
     legacy: [967],
   };
+  const legacy = rows(row(967, '开放（阶段内处理）'));
   const frozen = (over) => {
-    const q = quiet(over);
+    const q = quiet({ legacy, legacyWeekAgo: legacy, ...over });
     return assess({ ...q, cfg: { ...q.cfg, release: { ...q.cfg.release, freeze } } });
   };
   assert.equal(find(assess(quiet()), 'release-freeze'), undefined);
@@ -211,6 +213,27 @@ test('assess: a release freeze lists what it waits for, and is to clear once its
   const shipped = find(frozen({ tags: [tag('v0.63.0'), tag('v0.64.0')] }), 'release-freeze');
   assert.equal(shipped.level, 'act');
   assert.match(shipped.action, /删掉 docs\/state\/loop\.json 的 release\.freeze/);
+});
+
+test('assess: a frozen legacy row that is already closed is no longer waited for, as pr-gate judges it', () => {
+  const freeze = { version: '0.64.0', since: '2026-12-13', tasks: [], legacy: [967, 968] };
+  const legacy = rows(row(967, '已关闭（#1）'), row(968, '开放（阶段内处理）'));
+  const q = quiet({ legacy, legacyWeekAgo: legacy });
+  const f = find(assess({ ...q, cfg: { ...q.cfg, release: { ...q.cfg.release, freeze } } }), 'release-freeze');
+  assert.match(f.message, /另要关遗留 968$/);
+});
+
+test('assess: a P3 that waited for the host across an upgrade needs action', () => {
+  const before = rows(row(1116, '待主机（清洗计数进报告之后做）'), row(1117, '开放'), row(125, '待主机', 'P2'), row(9, '待主机'));
+  const now = rows(row(1116, '待主机（同上）'), row(1117, '待主机'), row(125, '待主机', 'P2'), row(9, '已关闭（#3）'));
+  // 1117 started waiting after the upgrade; 125 is not a P3; 9 was looked at.
+  assert.deepEqual(hostWaitingPastUpgrade(before, now), [1116]);
+  const f = find(assess(quiet({ legacy: now, legacyAtUpgrade: before })), 'legacy-host-wait');
+  assert.equal(f.level, 'act');
+  assert.match(f.message, /1 条 P3 在主机 2026-11-06 升级前就「待主机」，现在还是：1116/);
+  assert.equal(find(assess(quiet({ legacyAtUpgrade: before })), 'legacy-host-wait').level, 'ok');
+  assert.equal(find(assess(quiet({ legacyAtUpgradeUnread: true })), 'legacy-host-wait').level, 'no-sample');
+  assert.equal(find(assess(quiet()), 'legacy-host-wait'), undefined);
 });
 
 test('assess: record-only commits over the share are watched', () => {

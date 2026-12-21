@@ -241,6 +241,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 认领了工作的 draft PR、非维护者账户的无裁定 PR、巡检状态里的等待项，超过 `cadence.unattendedHours` | `scripts/loop-health.mjs --github --patrol-state` | 同上 |
 | main 上工作流最近一次是红的、main 的分支保护和必过检查还在、仓库可见性与 `loop.json` 的 `repository` 一致 | `scripts/loop-health.mjs --github` | 同上 |
 | 可选建议的主题词在第二个 PR 出现而没有登记 | `scripts/loop-health.mjs --github` | 同上 |
+| 主机上次升级前就「待主机」的 P3 还在「待主机」 | 同上 | 同上 |
 | main 超过 `cadence.stallAlarmIdleHours` 小时没有记录以外的新提交、又有本仓库分支开的 PR 在等（release-please 与 fork 的除外；停转告知，§7） | `scripts/stall-alarm.mjs` | GitHub Actions 每 6 小时（`.github/workflows/stall-alarm.yml`），不依赖会话 |
 
 没被机器检查的规则（合并顺序、发版时机、设计取舍）写在这份手册、`CLAUDE.md` 或 `release.md` 里。
@@ -277,7 +278,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 协调线程只在被消息唤醒时行动，所以「主动」要靠定时任务。每天一次（以及每次发版后）跑：
 
 ```
-git fetch -q origin --tags && git fetch -q --shallow-since=<8 天前的日期> origin main && git fetch -q --deepen=1 origin main
+git fetch -q origin --tags && git fetch -q --shallow-since=<8 天前的日期> origin main; git fetch -q --deepen=1 origin main
 node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --project-files <共享文件夹> --patrol-state <状态文件>
 ```
 
@@ -286,6 +287,7 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 
 报告每行一个结论，四种级别：「该处理」带着负责的角色和下一步；「留意」不用动；「正常」；
 「无样本」表示这项没读到数据（浅克隆、没有 tag），**不等于正常**，先补数据再看。`--deepen=1` 多取窗口前的一个提交：窗口开头几天 main 没有提交时（例如 2026-12-05 到 12-10 的停转），光靠 `--shallow-since` 拿不到它，7 天比较就没有样本。
+两条之间用 `;`：窗口里一个提交都没有时 `--shallow-since` 自己返回 128，用 `&&` 就轮不到加深。
 协调线程对每条「该处理」要么当场做完，要么分派出去并说明等谁，不留到下一次巡检；没有「该处理」就不发消息。
 
 | 报告里的偏差 | 谁 | 做什么 |
@@ -304,6 +306,7 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 | 控制台车道暂停，协作者账户还开着 PR | 协调线程 | 看接手的作者线程在推进；不逐个派席位（§2.1 车道暂停） |
 | 控制台车道合入的 PR 缺主线车道席位的裁定 | 协调线程 | 请这些席位事后评审合入的 head；有问题按 §4 登记并开修复 PR |
 | 可选建议的主题词在第二个 PR 出现而没有登记 | 协调线程 | 让合并线程登记一条并定档，行里写 `topic=<主题词>`（§4） |
+| 主机上次升级前就「待主机」的 P3 现在还是 | 合并线程 | 照升级结果逐条核：看到了的关掉，主机上看不出的改回开放并定档（§4） |
 | 记忆索引接近上限 | 协调线程 | 删流水和已入库的规则 |
 | 有已发版而没归档的稿子 | 协调线程 | 按共享文件夹 README 归档 |
 
