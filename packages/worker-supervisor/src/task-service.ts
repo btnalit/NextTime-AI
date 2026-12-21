@@ -134,7 +134,8 @@ export interface TaskSpawnInput {
    *  WorkerRun's `SOURCE_MAP_FILE` entry (`registerEgress` below) and stamped onto the container
    *  as `TASK_EGRESS_DENY_LABEL` so `reconcile()` can restore it after a supervisor restart. */
   readonly egressDeny?: readonly string[];
-  /** S10 E3-2-0: an evaluation Task's run — its `SOURCE_MAP_FILE` entry is deny-all, written
+  /** S10 E3-2-0: a run that reaches nothing outside the platform (`config.ts`
+   *  `TaskSpawnRequestSchema.egressDenyAll`) — its `SOURCE_MAP_FILE` entry is deny-all, written
    *  with its Handle binding, before `spawn()` returns, and stamped as
    *  `TASK_EGRESS_DENY_ALL_LABEL` for `reconcile()`. A run whose entry cannot be written is never
    *  left running: `spawn()` fails, `reconcile()` terminates it. */
@@ -752,7 +753,7 @@ export function createTaskService(deps: TaskServiceDeps): TaskService {
               }),
             );
           }
-          throw new Error("writing the evaluation run's deny-all egress entry failed");
+          throw new Error("writing the run's deny-all egress entry failed");
         }
 
         registry.set(workerRunId, {

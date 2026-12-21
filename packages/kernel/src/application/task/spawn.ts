@@ -28,6 +28,7 @@ import {
 } from '../eval-seal/index.js';
 import { ensureWorkerAgentPrincipal } from './agent-principal.js';
 import type { LoadedSkillRef } from './definition-content.js';
+import { isTriggerStartedTask } from './goal-step.js';
 import {
   type MintWorkerRunHandleInput,
   type ParentAuthority,
@@ -314,7 +315,11 @@ export async function spawnWorkerRun(
       );
       workerRun = { ...workerRun, sessionId: issuedHandle.sessionId };
 
-      return { workerRun, handleToken: issuedHandle.token };
+      return {
+        workerRun,
+        handleToken: issuedHandle.token,
+        triggerStarted: await isTriggerStartedTask(client, workspaceId, input.task.id),
+      };
     },
   ).catch(async (err: unknown) => {
     // The seal's audit row, in its own transaction (this one rolled back). Marked recorded, so a
@@ -362,8 +367,12 @@ export async function spawnWorkerRun(
         egressDeny: input.egressDeny,
         // S10 E3-2a: from what the Task is for, whoever spawns it (the trial runner today). S11
         // GO9a: a goal planner observes nothing and only reports (`planning-task.ts`), so it has
-        // no egress either; S11 GO18: nor a goal reviewer (`review-task.ts`).
-        ...(input.task.purpose === 'evaluation' ||
+        // no egress either; S11 GO18: nor a goal reviewer (`review-task.ts`). Legacy 1050 (X8):
+        // nor any run of a scheduled task — it reads connected systems and content nobody vetted
+        // with no person there. A container reaches the kernel (and the gates behind it) and
+        // llm-proxy without the egress proxy, so its gate calls and model calls are unchanged.
+        ...(created.triggerStarted ||
+        input.task.purpose === 'evaluation' ||
         input.task.purpose === 'planning' ||
         input.task.purpose === 'review'
           ? { egressDenyAll: true }

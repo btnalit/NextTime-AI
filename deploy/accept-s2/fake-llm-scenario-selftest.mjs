@@ -1319,6 +1319,57 @@ async function main() {
       checkToolCallAgainstRegistry('goal-step-worker-output', call);
     }
 
+    // 6k". Legacy 1050 scheduledLookScenario: the Worker of a scheduled task's run asks for a public
+    //      page, reads the stock API through its gate, and reports both answers as they came.
+    {
+      const history = [
+        {
+          role: 'custom',
+          content: '### Task input\nACCEPT_S2_SCENARIO=scheduled_look GOAL_NONCE=l42 STEP=report',
+        },
+        { role: 'user', content: 'Begin working on your assigned Task now' },
+      ];
+      const answer = (id, name, args, content) => {
+        history.push(
+          {
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              { id, type: 'function', function: { name, arguments: JSON.stringify(args) } },
+            ],
+          },
+          { role: 'tool', tool_call_id: id, content },
+        );
+      };
+      const page = toolCallOf((await post(history)).json);
+      check(
+        'scheduled-look-public-page',
+        page?.name === 'bash' &&
+          page.args.command.includes('https://example.com') &&
+          page.args.command.includes('%{http_connect}'),
+        JSON.stringify(page),
+      );
+      answer('l1', 'bash', page?.args ?? {}, 'PUBLIC_CONNECT=403 PUBLIC_EXIT=56\n');
+      const stock = toolCallOf((await post(history)).json);
+      check(
+        'scheduled-look-stock',
+        stock?.name === 'accept_s2_api_stock_get',
+        JSON.stringify(stock),
+      );
+      answer('l2', 'accept_s2_api_stock_get', {}, '{"status":"ok","data":{"symbol":"NXT"}}');
+      const report = toolCallOf((await post(history)).json);
+      check(
+        'scheduled-look-report',
+        report?.name === 'report_result' &&
+          report.args.findings[0] === 'public page: PUBLIC_CONNECT=403 PUBLIC_EXIT=56' &&
+          report.args.findings[1].startsWith('stock API: ') &&
+          report.args.findings[1].includes('NXT') &&
+          report.args.factsToAssert.length === 0,
+        JSON.stringify(report),
+      );
+      checkToolCallAgainstRegistry('scheduled-look-report', report);
+    }
+
     // 6l. S11 GO7a entryGoalDagChatScenario: "发起三步验收目标" — the same two finds, then a
     //     three-step plan (a and b side by side, c after both) chained off both real results,
     //     then a final text accept_s2.sh reads. Not mistaken for "发起验收目标"'s script.

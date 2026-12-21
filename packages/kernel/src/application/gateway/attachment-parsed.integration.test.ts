@@ -423,9 +423,15 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     describe('not reached (item 6)', () => {
-      it('not connected, or a status: the count given back, still processing; from 30 minutes after its upload, unavailable', async () => {
+      it('not connected, not taken, or a status: the count given back, still processing; from 30 minutes after its upload, unavailable', async () => {
+        const says = {
+          not_connected: 'not connected',
+          not_taken: 'connected, but it did not take the file',
+          status: 'it answered 503',
+        };
         for (const attempt of [
           { kind: 'not_reached', why: 'not_connected' },
+          { kind: 'not_reached', why: 'not_taken' },
           { kind: 'not_reached', why: 'status', status: 503 },
         ] as const) {
           const file = await stored('pdf');
@@ -454,7 +460,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           });
           expect(await stateOf(file.id)).toMatchObject({ parse_attempts: 0 });
           expect(causes).toEqual([
-            `the parser could not be reached for 30 minutes (${attempt.why === 'status' ? 'it answered 503' : 'not connected'})`,
+            `the parser could not be reached for 30 minutes (${says[attempt.why]})`,
           ]);
         }
       });
