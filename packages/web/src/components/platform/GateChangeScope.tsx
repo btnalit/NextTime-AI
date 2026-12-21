@@ -125,25 +125,22 @@ export function GateChangeScope({
 }) {
   const t = useT();
   const allowed = scope.allowed ?? [];
-  const [selected, setSelected] = useState<readonly string[]>(allowed);
+  // Only what was ticked or unticked here, over the list as it now stands: the page refetches the
+  // instance under an open drawer, and a list copied once would save the older one back.
+  const [picked, setPicked] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
 
   // The platform's own project never takes a tick, so a list set while the gate could not tell it
   // (and which may hold it) is saved without it.
-  const chosen = [...selected].filter((name) => name !== scope.platform).sort();
-  const options = [...new Set([...scope.available, ...allowed, ...selected])]
+  const options = [...new Set([...scope.available, ...allowed, ...picked.keys()])]
     .filter((name) => name !== scope.platform)
     .sort();
+  const ticked = (name: string): boolean => picked.get(name) ?? allowed.includes(name);
+  const chosen = options.filter(ticked);
   const change = pendingChange(allowed, chosen, t);
   // A list nobody has set can be saved empty: "nothing" is then a decision, and no longer warned of.
   const dirty = scope.allowed === null || change !== null;
-
-  function toggle(name: string): void {
-    setSelected((now) =>
-      now.includes(name) ? now.filter((other) => other !== name) : [...now, name],
-    );
-  }
 
   async function save(): Promise<void> {
     if (!dirty || saving) return;
@@ -156,6 +153,7 @@ export function GateChangeScope({
           changeScopeAllowed: chosen,
         }),
       );
+      setPicked(new Map());
     } catch (err) {
       setError(err);
     } finally {
@@ -187,8 +185,11 @@ export function GateChangeScope({
           <label className="checkbox" key={name}>
             <input
               type="checkbox"
-              checked={selected.includes(name)}
-              onChange={() => toggle(name)}
+              checked={ticked(name)}
+              onChange={(event) => {
+                const { checked } = event.currentTarget;
+                setPicked((now) => new Map(now).set(name, checked));
+              }}
               disabled={saving}
             />
             <span className="row-wrap">

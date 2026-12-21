@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { GateChangeScopeWire, GateInstanceWire } from '@nexttime/shared';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
@@ -63,8 +63,10 @@ function renderDrawer(
       : dockerGate({ ...(scope as GateChangeScopeWire), allowed: [...allowed] });
   });
   const http = { call } as unknown as CapabilityCaller;
+  let refetched: (instance: GateInstanceWire) => void = () => undefined;
   function Drawer() {
     const [instance, setInstance] = useState(dockerGate(scope));
+    refetched = setInstance;
     return (
       <GateInstanceDetailPanel
         http={http}
@@ -79,7 +81,9 @@ function renderDrawer(
       <Drawer />
     </PermissionsProvider>,
   );
-  return { sent };
+  /** The page refetching the instance under the open drawer. */
+  const refetch = (now: GateChangeScopeWire) => act(() => refetched(dockerGate(now)));
+  return { sent, refetch };
 }
 
 const box = (name: RegExp) => screen.getByRole('checkbox', { name }) as HTMLInputElement;
@@ -151,6 +155,18 @@ describe('GateChangeScope (legacy 1153)', () => {
     fireEvent.click(saveButton());
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ changeScopeAllowed: ['app', 'gone'] });
+  });
+
+  it('a list set elsewhere and refetched under the open drawer is what a save builds on', async () => {
+    const { sent, refetch } = renderDrawer(SCOPE);
+    fireEvent.click(box(/^media/));
+    refetch({ ...SCOPE, allowed: ['app'] });
+    expect(box(/^app/).checked).toBe(true);
+    expect(box(/^media/).checked).toBe(true);
+    expect(state()).toBe('将允许：media。');
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ changeScopeAllowed: ['app', 'media'] });
   });
 
   it('with no other project on the host, says when one appears', () => {

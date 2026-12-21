@@ -243,8 +243,8 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     en: 'This gate does not report which projects it could change, so none can be set — nothing was written. Set them once the gate runs the same version and has announced itself again',
   },
   change_scope_platform_project: {
-    zh: '选中的项目里有平台自己的 compose 项目，门永远不会改动它；没有写入任何内容。请去掉它再保存',
-    en: "The selection includes the platform's own compose project, which the gate never changes — nothing was written. Clear it and save again",
+    zh: '选中的项目里有平台自己的 compose 项目，门永远不会改动它；没有写入任何内容。刷新页面会标出是哪一个，再重新勾选保存',
+    en: "The selection includes the platform's own compose project, which the gate never changes — nothing was written. Reload the page to see which one it is, then pick and save again",
   },
   no_pending_manifest: {
     zh: '这个门实例没有待确认的公告清单',
