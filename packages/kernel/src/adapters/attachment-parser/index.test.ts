@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ATTACHMENT_PARSER_CATEGORY_HEADER } from '@nexttime/shared';
@@ -8,9 +9,9 @@ import { type AttachmentParseAttempt, createAttachmentParserClient } from './ind
 
 /**
  * adapters/attachment-parser (C-005 AT4c, design 6.2, 7.2): against a fake parser on a real Unix
- * socket. The file's bytes and category are all that is sent; what a call comes to is answered,
- * not reached (no socket, refused, not 200), no answer (lost after sending, or past the read time),
- * or a bad answer (too large, not JSON, not the protocol) — and an attempt carries no text of the
+ * socket. The file's bytes and category are all that is sent, and only once the parser said 100;
+ * what a call comes to is answered, not reached (no socket, refused, not 200, lost before the 100),
+ * no answer (lost after it, or past the read time), or a bad answer (too large, not JSON, not the protocol) — and an attempt carries no text of the
  * answer, so nothing a log line names from it can echo the file (I-P6).
  */
 
@@ -29,6 +30,7 @@ type Handler = (request: http.IncomingMessage, response: http.ServerResponse) =>
 let dir: string;
 let socketPath: string;
 let server: http.Server | null = null;
+let rawServer: net.Server | null = null;
 let received: { headers: http.IncomingHttpHeaders; body: Buffer; url: string }[] = [];
 
 async function serve(handler: Handler): Promise<void> {
@@ -45,6 +47,32 @@ async function serve(handler: Handler): Promise<void> {
     });
   });
   await new Promise<void>((resolve) => server?.listen(socketPath, resolve));
+}
+
+/** A parser on a bare socket: `onHeaders` gets the connection once a request's headers are in, and
+ *  the count returned is of the body bytes that reached it. */
+async function serveRaw(onHeaders: (socket: net.Socket) => void): Promise<() => number> {
+  let bodyBytes = 0;
+  const raw = net.createServer((socket) => {
+    let head = '';
+    let headers = true;
+    socket.on('error', () => undefined);
+    socket.on('data', (chunk: Buffer) => {
+      if (!headers) {
+        bodyBytes += chunk.length;
+        return;
+      }
+      head += chunk.toString('latin1');
+      const end = head.indexOf('\r\n\r\n');
+      if (end === -1) return;
+      headers = false;
+      bodyBytes += head.length - end - 4;
+      onHeaders(socket);
+    });
+  });
+  rawServer = raw;
+  await new Promise<void>((resolve) => raw.listen(socketPath, resolve));
+  return () => bodyBytes;
 }
 
 const json =
@@ -72,6 +100,9 @@ afterEach(async () => {
     running.closeAllConnections();
     await new Promise<void>((resolve) => running.close(() => resolve()));
   }
+  const raw = rawServer;
+  rawServer = null;
+  if (raw !== null) await new Promise<void>((resolve) => raw.close(() => resolve()));
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -91,6 +122,7 @@ describe('createAttachmentParserClient — parse', () => {
         'connection',
         'content-length',
         'content-type',
+        'expect',
         'host',
         ATTACHMENT_PARSER_CATEGORY_HEADER,
       ].sort(),
@@ -140,6 +172,86 @@ describe('createAttachmentParserClient — parse', () => {
         status: next,
       });
     }
+  });
+
+  it('sends none of the file before the parser takes it: a busy parser’s refusal is always read', async () => {
+    const refusal = '{"protocol":1,"status":503}';
+    const bodyBytes = await serveRaw((socket) => {
+      // Long enough for a client that does not wait to have written some of the file.
+      setTimeout(() => {
+        socket.end(
+          `HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: ${refusal.length}\r\n\r\n${refusal}`,
+        );
+      }, 50);
+    });
+    expect(await client().parse('pdf', Buffer.alloc(4 * 1024 * 1024, 1))).toEqual({
+      kind: 'not_reached',
+      why: 'status',
+      status: 503,
+    });
+    expect(bodyBytes()).toBe(0);
+  });
+
+  it('a connection lost, or silent, before the parser takes the file is not reached', async () => {
+    const lost = await serveRaw((socket) => socket.destroy());
+    expect(await client().parse('pdf', bytes)).toEqual({
+      kind: 'not_reached',
+      why: 'not_connected',
+    });
+    expect(lost()).toBe(0);
+    await new Promise<void>((resolve) => rawServer?.close(() => resolve()));
+    rmSync(socketPath, { force: true });
+    const silent = await serveRaw(() => undefined);
+    expect(await client({ readTimeoutMs: 200 }).parse('pdf', bytes)).toEqual({
+      kind: 'not_reached',
+      why: 'not_connected',
+    });
+    expect(silent()).toBe(0);
+  });
+
+  it('a connection lost once the parser took the file, while it is being sent, is no answer', async () => {
+    await serveRaw((socket) => {
+      socket.write('HTTP/1.1 100 Continue\r\n\r\n');
+      socket.once('data', () => socket.destroy());
+    });
+    expect(await client().parse('pdf', Buffer.alloc(4 * 1024 * 1024, 1))).toEqual({
+      kind: 'no_answer',
+      why: 'lost',
+    });
+  });
+
+  it('a parser from before it asked first (upgrade, rollback) still takes the file, and its refusal is read', async () => {
+    // Its server has no `checkContinue`: Node says 100 by itself, then the request is handled as
+    // it always was — from the headers, a refusal reading none of the file.
+    let busy = false;
+    const old = http.createServer((request, response) => {
+      expect(request.headers.expect).toBe('100-continue');
+      if (busy) {
+        response.shouldKeepAlive = false;
+        json({ protocol: 1, status: 503 }, 503)(request, response);
+        return;
+      }
+      let size = 0;
+      request.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+      });
+      request.on('end', () => {
+        const units = [{ kind: 'page', number: 1, text: `bytes ${size}` }];
+        json({ ...PARSED, units })(request, response);
+      });
+    });
+    server = old;
+    await new Promise<void>((resolve) => old.listen(socketPath, resolve));
+    expect(await client().parse('pdf', Buffer.alloc(4 * 1024 * 1024, 1))).toMatchObject({
+      kind: 'answered',
+      result: { units: [{ text: `bytes ${4 * 1024 * 1024}` }] },
+    });
+    busy = true;
+    expect(await client().parse('pdf', bytes)).toEqual({
+      kind: 'not_reached',
+      why: 'status',
+      status: 503,
+    });
   });
 
   it('a connection lost after sending, or an answer cut short, is no answer', async () => {

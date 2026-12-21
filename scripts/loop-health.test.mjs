@@ -74,39 +74,56 @@ test('assess: a row waiting for its tier is the coordinator\'s to settle', () =>
   assert.equal(find(assess(quiet()), 'legacy-untriaged'), undefined);
 });
 
-test('parkedAges: parked by a decision, split into run out and undated; 待分档 and other levels are not', () => {
+test('parkedAges: parked by a decision, split into due, waiting for Monday and undated; 待分档 and other levels are not', () => {
   const legacy = rows(
-    row(900, '开放（挂起 2026-10-28：满 30 天）'),
-    row(901, '开放（挂起 2026-10-29：差一天）'),
+    row(900, '开放（挂起 2026-10-24：周一满 30 天）'),
+    row(901, '开放（挂起 2026-10-25：周二满 30 天）'),
     row(902, '开放（挂起 2026-10-01：更早）'),
     row(903, '开放（挂起：没写日期）'),
     row(904, '开放（挂起：待分档）'),
     row(905, '开放（挂起 2026-10-01：P2 不按这条到期）', 'P2'),
     row(906, '关闭（不做：挂起到期，复现再开）'),
     row(907, '开放（阶段内处理）'),
+    row(908, '开放（挂起 2026-10-28：今天满 30 天）'),
+    row(909, '开放（挂起 2026-10-29：差一天）'),
   );
-  assert.deepEqual(parkedAges(legacy, NOW, 30), {
-    expired: [
-      { id: 902, since: '2026-10-01' },
-      { id: 900, since: '2026-10-28' },
-    ],
+  const due = [
+    { id: 902, since: '2026-10-01' },
+    { id: 900, since: '2026-10-24' },
+  ];
+  const waiting = [
+    { id: 901, since: '2026-10-25' },
+    { id: 908, since: '2026-10-28' },
+  ];
+  // NOW is a Friday: what ran out up to Monday 11-23 is due, what ran out after it waits.
+  assert.deepEqual(parkedAges(legacy, NOW, 30), { expired: due, waiting, undated: [903] });
+  // On the Monday after, everything that has run out by then is due.
+  assert.deepEqual(parkedAges(legacy, Date.parse('2026-11-30T14:44:00Z'), 30), {
+    expired: [...due, ...waiting, { id: 909, since: '2026-10-29' }],
+    waiting: [],
     undated: [903],
   });
+  // A Sunday still belongs to the week its Monday opened.
+  assert.deepEqual(parkedAges(legacy, Date.parse('2026-11-29T23:59:00Z'), 30).expired, due);
 });
 
 test('assess: parked rows that ran out are the coordinator\'s to check; undated ones the merge thread\'s to date', () => {
-  const legacy = rows(row(900, '开放（挂起 2026-10-01：只是排版）'), row(901, '开放（挂起：没写日期）'), row(902, '开放（挂起 2026-11-20：还没到）'));
+  const legacy = rows(row(900, '开放（挂起 2026-10-01：只是排版）'), row(901, '开放（挂起：没写日期）'), row(902, '开放（挂起 2026-11-20：还没到）'), row(903, '开放（挂起 2026-10-28：等周一）'));
   const findings = assess(quiet({ legacy, legacyWeekAgo: legacy }));
   const expired = find(findings, 'legacy-parked-expired');
   assert.equal(expired.level, 'act');
   assert.equal(expired.owner, '协调线程');
   assert.match(expired.message, /1 条 P3 挂起满 30 天：900（2026-10-01）/);
   assert.match(expired.action, /关闭（不做：挂起到期，复现再开）/);
+  const waiting = find(findings, 'legacy-parked-waiting');
+  assert.equal(waiting.level, 'watch');
+  assert.match(waiting.message, /1 条 P3 挂起满 30 天，等下周一成批处理：903（2026-10-28）/);
   const undated = find(findings, 'legacy-parked-undated');
   assert.equal(undated.level, 'watch');
   assert.equal(undated.owner, '合并线程');
   assert.match(undated.message, /1 条挂起的 P3 没写挂起日期/);
   assert.equal(find(assess(quiet()), 'legacy-parked-expired'), undefined);
+  assert.equal(find(assess(quiet()), 'legacy-parked-waiting'), undefined);
   assert.equal(find(assess(quiet()), 'legacy-parked-undated'), undefined);
 });
 
