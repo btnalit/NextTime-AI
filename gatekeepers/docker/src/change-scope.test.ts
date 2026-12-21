@@ -161,6 +161,21 @@ describe('docker gate change scope (legacy 1153)', () => {
     }
   });
 
+  it('a listed name allows that project alone: not a longer one, not another case', async () => {
+    const near = ['app2', 'app-staging', 'App'].map((project, i) => ({
+      id: `a${i}a${i}a${i}a${i}a${i}a${i}`,
+      name: `near-${i}`,
+      image: 'x',
+      labels: inProject(project),
+    }));
+    const built = buildGate({ allowed: ['app'], seeds: [...HOST, ...near] });
+    for (const target of near) {
+      for (const [operation, params] of changesTo(target)) {
+        await expectRefused(built, operation, params, 'not_listed', /\(allowed: app\)/);
+      }
+    }
+  });
+
   it('refuses every form of naming a container by the project it is really in', async () => {
     const built = buildGate({ allowed: ['app'] });
     for (const id of [OTHER.id, OTHER.id.slice(0, 3), OTHER.name]) {

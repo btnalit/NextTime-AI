@@ -4554,6 +4554,16 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
       });
 
+      it('a gate no administrator has decided on yet: its first announcement and the next ones are kept', async () => {
+        const gateId = 'scoped-undecided';
+        const first = { ...announcedScope, available: ['app'] };
+        const read = () => callAsAdmin<GateInstanceWire>('get_gate_instance', { gateId });
+        await announce({ ...scopedBody, gateId, changeScope: first });
+        expect((await read()).changeScope).toEqual({ ...first, allowed: null });
+        await announce({ ...scopedBody, gateId, changeScope: announcedScope });
+        expect((await read()).changeScope).toEqual({ ...announcedScope, allowed: null });
+      });
+
       it('an announced scope is stored as not set, and follows every heartbeat of a decided gate', async () => {
         await callAsAdmin('update_gate_instance', { gateId: SCOPED_GATE, status: 'enabled' });
         await announce({ ...scopedBody, changeScope: { ...announcedScope, available: ['app'] } });
@@ -4614,6 +4624,14 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         expect(refused.statusCode).toBe(400);
         expect((await instance()).changeScope).toEqual({ ...announcedScope, allowed: [] });
+      });
+
+      it('a gate that stops announcing one (an older image) shows none: it holds to no list; the list is kept', async () => {
+        await allow(['app']);
+        await announce(scopedBody);
+        expect((await instance()).changeScope).toBeNull();
+        await announce({ ...scopedBody, changeScope: announcedScope });
+        expect((await instance()).changeScope).toEqual({ ...announcedScope, allowed: ['app'] });
       });
 
       it('only a packaged gate reads it, and only of a packaged instance', async () => {
