@@ -1404,6 +1404,37 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
     });
 
+    it('legacy 1150: a step redone is reviewed on the attempt the platform accepted, in the input and in the audit', async () => {
+      const requester = await newPrincipal('member');
+      const goalRunId = await startGoal(requester, {
+        steps: [{ key: 'draft', worker, input: { step: 'draft' }, maxAttempts: 2 }],
+        acceptance: [REVIEW],
+      });
+      const step = await liveStep(goalRunId, 'draft');
+      const lost = await lastAttempt(step.id);
+      await loseTask(lost.id, requester);
+      // One advance fails the attempt, the next (no backoff here) starts the second.
+      for (let i = 0; i < 3 && (await lastAttempt(step.id)).id === lost.id; i += 1) {
+        await advanceOnce(goalRunId, requester);
+      }
+      const accepted = await succeed(goalRunId, requester, undefined, null, [
+        { path: '/workspace/report.md', content: 'the second attempt’s report' },
+      ]);
+      expect(accepted).not.toBe(lost.id);
+      const task = await reviewTask(goalRunId);
+      expect(task.input).toMatchObject({
+        subjects: [{ key: 'draft', attempt: 2, artifacts: [{ content: expect.any(String) }] }],
+      });
+      const [queued] = await raw<{ payload: Record<string, unknown> }>(
+        `select payload from audit_records
+          where workspace_id = $1 and resource_id = $2 and action = 'task.queue'`,
+        [workspaceId, task.id],
+      );
+      expect(queued?.payload.reviewed).toEqual([
+        { stepKey: 'draft', attempt: 2, taskId: accepted, artifacts: 1 },
+      ]);
+    });
+
     it('a reviewer report that writes anything but its scores, or misses a criterion, is refused and the review keeps waiting', async () => {
       const requester = await newPrincipal('member');
       const goalRunId = await startGoal(requester, planOf([REVIEW]));

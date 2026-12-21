@@ -294,6 +294,11 @@ describe('reviewerInput — the reviewed steps’ artifacts (legacy 1150)', () =
     const [subject] = read({ draft: [{ path: 'a', content }] });
     expect(subject?.artifacts[0]?.cutShort).toBe(true);
     expect(JSON.stringify(subject)).not.toContain('ghp_');
+    // The path and the description likewise.
+    const label = `${'x'.repeat(REVIEW_ARTIFACT_LABEL_CHARS - 12)} ${secret}`;
+    const [labelled] = read({ draft: [{ path: label, description: label }] });
+    expect(labelled?.artifacts[0]?.path).toContain('xxx');
+    expect(JSON.stringify(labelled)).not.toContain('ghp_');
   });
 
   it('never cuts through an emoji', () => {
