@@ -106,7 +106,9 @@ const json = (response: ServerResponse, status: number, body: unknown): void => 
 };
 
 /** A status that is not an answer about the file (400, 404, 413, 503): the connection is closed
- *  after it, so a body that was not read is never read. */
+ *  after it, so a body that was not read is never read. A client still writing its body when the
+ *  connection closes may get a write error and never read this status, so the kernel asks first
+ *  (`Expect: 100-continue`) and is refused before it sends any of it. */
 const refuse = (response: ServerResponse, status: number): void => {
   response.shouldKeepAlive = false;
   json(response, status, { protocol: ATTACHMENT_PARSER_PROTOCOL_VERSION, status });
@@ -124,7 +126,7 @@ export function createParserServer(options: ParserServerOptions): ParserServer {
   let stopping = false;
   let running: ChildProcess | undefined;
 
-  const parse = (request: IncomingMessage, response: ServerResponse): void => {
+  const parse = (request: IncomingMessage, response: ServerResponse, asksFirst: boolean): void => {
     if (busy || stopping) {
       refuse(response, 503);
       return;
@@ -185,6 +187,8 @@ export function createParserServer(options: ParserServerOptions): ParserServer {
     });
     // The child may stop reading (it failed, or was killed): its stdin closing is not an error.
     child.stdin?.on('error', () => undefined);
+    // The file is taken: a client that asked first (`Expect: 100-continue`) sends its bytes now.
+    if (asksFirst) response.writeContinue();
     request.pipe(child.stdin as NodeJS.WritableStream);
     // A request that went away before its body was all sent: nobody waits for the answer.
     request.on('close', () => {
@@ -207,16 +211,21 @@ export function createParserServer(options: ParserServerOptions): ParserServer {
     });
   };
 
-  const server = createServer((request, response) => {
+  const answer = (request: IncomingMessage, response: ServerResponse, asksFirst: boolean): void => {
     const path = (request.url ?? '').split('?')[0];
     if (request.method === 'GET' && path === ATTACHMENT_PARSER_HEALTH_PATH) {
-      return json(response, 200, { protocol: ATTACHMENT_PARSER_PROTOCOL_VERSION });
+      json(response, 200, { protocol: ATTACHMENT_PARSER_PROTOCOL_VERSION });
+      return;
     }
     if (request.method === 'POST' && path === ATTACHMENT_PARSER_PARSE_PATH) {
-      return parse(request, response);
+      parse(request, response, asksFirst);
+      return;
     }
-    return refuse(response, 404);
-  });
+    refuse(response, 404);
+  };
+  const server = createServer((request, response) => answer(request, response, false));
+  // Without this listener Node says 100 by itself, before `parse` can refuse the file.
+  server.on('checkContinue', (request, response) => answer(request, response, true));
 
   return {
     server,
