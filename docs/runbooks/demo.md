@@ -37,7 +37,10 @@ agent 问三句预置问题（谁依赖谁；一条边从哪来、最近何时�
   （`docs/runbooks/host-bootstrap.md`）。
 - `docker-compose.yml` 已包含 `accept-s2-restart-target`（profile `accept-s2`，Q3 用作可丢弃的
   重启目标——与 `scripts/accept_s2.sh` 共用同一个 fixture，行为上互不影响：两者各自起自己的一
-  次性 workspace）。
+  次性 workspace）。它跑在自己的 compose 项目 `nexttime-accept-target` 里，因为 docker 门不改动平台
+  自己的项目，只改动管理员在门实例上列出的项目（遗留 1153，`host-gatekeepers.md` §5）；脚本运行期间把
+  这一个项目加进名单，结束或失败时取下，原来没设过名单的恢复成没设过
+  （`scripts/lib/restart-target.sh`）。
 
 **红线：真实的供应商名字、模型 id 与本次演示产生的费用，只写进 `docs/private/`，永远不进入
 本仓库任何入库文件、commit message、PR 描述——本文档正文自始至终只用 `<provider/model>`
@@ -75,7 +78,8 @@ ssh <TARGET_HOST> 'cd <CODE_DIR> && DEMO_MODEL=<provider/model> make demo' </dev
 
 可选参数（直接调用 `scripts/demo.sh` 时）：
 
-- `--keep`：跳过清理——保留 `accept-s2-restart-target` fixture 容器与 owner 的常驻入口容器；
+- `--keep`：跳过清理——保留 `accept-s2-restart-target` fixture 容器、docker 门名单里的
+  `nexttime-accept-target` 与 owner 的常驻入口容器；
   一次性 workspace 本身无论是否传 `--keep` 都会保留（见 §5）。
 - `--out <path>`：覆盖结果页默认路径 `${NEXTTIME_DATA}/demo/demo-<UTC 时间戳>.md`；给的路径解析
   到检出目录以内会被拒绝——结果页必须落在 `${NEXTTIME_DATA}` 下，不进仓库。
@@ -106,7 +110,7 @@ ssh <TARGET_HOST> 'cd <CODE_DIR> && DEMO_MODEL=<provider/model> make demo' </dev
    `run complete` 摘要是权威来源）。
 6. **worker-setup**——Q3 的准备工作，不是提问本身，但**必须在第一句提问之前**：在 catalog 里
    enable 已部署的 `gatekeeper-docker`（同 `scripts/accept_s2.sh` 的"管理员点一下"= SQL 的既有
-   先例）、把它 `connect_gatekeeper` 授权给 owner、发布一个只声明 `request_action` + 这一个 gate
+   先例）、把重启目标的 compose 项目加进这个门可以改动的名单、把它 `connect_gatekeeper` 授权给 owner、发布一个只声明 `request_action` + 这一个 gate
    的临时 `demo-ops-runner` WorkerDefinition（`model` 同样锁定 `<provider/model>`）。放在对话之前
    的原因：常驻入口容器在首轮对话时按工作区当时的门集合生成，之后再连接一个门，supervisor 会在
    下一轮 Turn 的 `/resident/spawn` 时重建容器——正好压在那一轮 Turn 上（2026-09-18 首次主机实跑
@@ -125,8 +129,8 @@ ssh <TARGET_HOST> 'cd <CODE_DIR> && DEMO_MODEL=<provider/model> make demo' </dev
    ActionRequest 到达 `executed` 且 fixture 容器的 `StartedAt` 真的变化。
 10. **report-write**——把上面每一步的耗时、对象/事实数、三句问答与 explain 溯源链写成一页
     Markdown（`${NEXTTIME_DATA}/demo/demo-<UTC 时间戳>.md` 或 `--out` 指定的路径）。
-11. **cleanup**——除非 `--keep`：停掉 owner 的常驻入口容器、删除 `accept-s2-restart-target`
-    fixture 容器；一次性 workspace 本身保留（见 §5）。
+11. **cleanup**——除非 `--keep`：停掉 owner 的常驻入口容器、把重启目标的项目从 docker 门的名单
+    取下、删除 `accept-s2-restart-target` fixture 容器；一次性 workspace 本身保留（见 §5）。
 
 ## 4. 验证
 
@@ -160,11 +164,13 @@ ssh <TARGET_HOST> 'cd <CODE_DIR> && DEMO_MODEL=<provider/model> make demo' </dev
   collector's own secret was never touched`。不需要、也不应该手动撤销或重新铸造生产采集器的
   Handle——本脚本从未读写过那个路径。
 - 不带 `--keep` 时，脚本自己还会：停掉 owner 的常驻入口容器（`worker-supervisor` 的
-  `/resident/stop`）、`docker compose rm -sf accept-s2-restart-target`。
+  `/resident/stop`）、把 `nexttime-accept-target` 从 docker 门的名单取下、
+  `docker compose -p nexttime-accept-target --profile accept-s2 rm -sf accept-s2-restart-target`。
 - 带了 `--keep`：上面两条手动收尾，或直接：
   ```bash
-  docker compose --profile accept-s2 rm -sf accept-s2-restart-target
+  docker compose -p nexttime-accept-target --profile accept-s2 rm -sf accept-s2-restart-target
   ```
+  再由管理员在「集成 → 门实例 → `gatekeeper-docker` → 编辑」取消勾选 `nexttime-accept-target`。
 
 ## 6. 常见问题
 

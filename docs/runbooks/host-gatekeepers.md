@@ -202,6 +202,23 @@ GATEKEEPER_ID=<gatekeeper-uuid>
 `compose.down` 都是 `published`。实例还没公布任何 Operation（刚起服务、还没登记完）时启用会被拒，等
 `/gate/health` 通后几秒再试。
 
+**docker 门还要多一步（遗留 1153）**：管理员设定它可以改动哪些 compose 项目。在「集成 → 门实例」打开
+`gatekeeper-docker`，在「编辑 → 可以改动的 compose 项目」勾选、保存（`update_gate_instance` 的
+`changeScopeAllowed`，每次保存是整份名单，审计记下改前改后）。候选是门从 Docker 看到的项目，随登记心跳
+更新，约一分钟一次。规则由门在每次 `container.restart`、`compose.up`、`compose.down` 的预览和执行前核对：
+
+- 平台自己的 compose 项目永远不能改动，界面上不可勾选，写进参数也会被内核拒绝
+  （`change_scope_platform_project`）。门按自己的容器认出这个项目，所以门容器要由平台的
+  `docker-compose.yml` 启动，不要改它的 hostname；认不出时门什么都不改，控制台会说明。
+- 不属于任何 compose 项目的容器（`docker run` 直接起的）不能改动。
+- 没设过名单、名单为空、或门当时取不到名单，都是一个也不许改。没设过时控制台在平台概览、门实例列表和
+  详情里提示。
+- 读取（`containers.list`、`container.inspect`、`compose.ls`、`container.logs_tail`）不受名单限制。
+
+被拒的请求以 `failed` 结束，失败原因是 `operation_refused: docker gate: operation "…" refused — …`，
+写明是哪一条规则，审批历史和审计里都能看到。门后面的 `docker-socket-proxy-gate` 不分容器：它按路径和
+方法放行 `/containers/*`，所以上面这些只由门的代码保证。
+
 `ragflow` 门同样两步（`gateId` 换成 `gatekeeper-ragflow`）——即使 §3 提到的真实 RAGFlow 凭证未配置，
 登记 / 启用 / 发布本身不发起对 RAGFlow 的调用，只用该门自己公布的清单。
 
@@ -241,10 +258,22 @@ psql "$DATABASE_URL" -c \
 
 ## 7. 起测试容器，`request_action(container.restart)` 走一遍完整审批
 
+测试容器放进它自己的 compose 项目，因为门只改动管理员勾选过的项目（§5）：
+
 ```bash
-docker run -d --name nexttime-gate-test alpine sleep 1d
+docker compose -p nexttime-gate-test -f - up -d <<'YAML'
+services:
+  sleeper:
+    image: alpine
+    container_name: nexttime-gate-test
+    command: ["sleep", "1d"]
+    network_mode: none
+YAML
 docker inspect nexttime-gate-test --format '{{.Id}}'
 ```
+
+约一分钟后，管理员在「集成 → 门实例 → `gatekeeper-docker` → 编辑」勾上 `nexttime-gate-test` 并保存。
+没勾就往下走，批准后请求会以 `failed` 结束，原因写着这个项目不在名单上。
 
 ```bash
 GATE_TEST_CONTAINER_ID=<上面打印的完整 id>
@@ -356,6 +385,8 @@ docker inspect nexttime-gate-test --format '{{.State.StartedAt}}'
   不要重新发起。
 
 ## 9. 收尾
+
+测试容器删掉以后，管理员把 `nexttime-gate-test` 从名单里取消勾选。
 
 ```bash
 docker rm -f nexttime-gate-test
