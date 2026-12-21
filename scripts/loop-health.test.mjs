@@ -125,6 +125,8 @@ test('assess: parked rows that ran out are the coordinator\'s to check; undated 
   assert.match(expired.action, /关闭（不做：挂起到期，复现再开）/);
   const waiting = find(findings, 'legacy-parked-waiting');
   assert.equal(waiting.level, 'watch');
+  assert.equal(waiting.owner, '协调线程');
+  assert.match(expired.action, /只有主机上才能定的，改「待主机/);
   assert.match(waiting.message, /1 条 P3 挂起满 30 天，等下周一成批处理：903（2026-10-28）/);
   const undated = find(findings, 'legacy-parked-undated');
   assert.equal(undated.level, 'watch');

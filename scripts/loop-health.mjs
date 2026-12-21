@@ -515,14 +515,14 @@ export function assess(input) {
         'act',
         '协调线程',
         `${ages.expired.length} 条 P3 挂起满 ${days} 天：${ages.expired.map((e) => `${e.id}（${e.since}）`).join('、')}`,
-        '看挂起以来有没有同类问题再出现：没有的，交合并线程在下一次成批记录里整行移到 status-history.md，状态写「关闭（不做：挂起到期，复现再开）」；再出现过的，改阶段内处理，或写新的日期重新挂起（dev-loop.md §4 第 7 条）',
+        '看挂起以来有没有同类问题再出现：没有的，交合并线程在下一次成批记录里整行移到 status-history.md，状态写「关闭（不做：挂起到期，复现再开）」；再出现过的，改阶段内处理，或写新的日期重新挂起；只有主机上才能定的，改「待主机：<看什么>」（dev-loop.md §4 第 7 条）',
       );
     }
     if (ages.waiting.length > 0) {
       add(
         'legacy-parked-waiting',
         'watch',
-        '合并线程',
+        '协调线程',
         `${ages.waiting.length} 条 P3 挂起满 ${days} 天，等下周一成批处理：${ages.waiting.map((e) => `${e.id}（${e.since}）`).join('、')}`,
         '周一之前不单独处理（dev-loop.md §4 第 7 条）',
       );
