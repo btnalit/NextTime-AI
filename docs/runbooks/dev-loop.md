@@ -238,8 +238,10 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 发版前提冻结期间，标「发版前必须关闭」的开放遗留只能是 P1 或列在 `release.freeze.legacy` 里的行（§6） | `scripts/guards/loop-ledger.mjs` | CI `guards`、`pnpm ci:guards` |
 | 主机升级的起点、迁移数、要读的小节、演练是这条路径且是绿的 | `scripts/host-upgrade-brief.mjs` | 合并线程，出简报时 |
 | 主机落后、遗留净流入、挂起满期与没写日期的挂起行、记录提交占比、文档体积、沉寂的 PR、该归档的稿子 | `scripts/loop-health.mjs` | 协调线程的定时巡检 |
+| 认领了工作的 draft PR、非维护者账户的无裁定 PR、巡检状态里的等待项，超过 `cadence.unattendedHours` | `scripts/loop-health.mjs --github --patrol-state` | 同上 |
+| main 上工作流最近一次是红的、main 的分支保护和必过检查还在、仓库可见性与 `loop.json` 的 `repository` 一致 | `scripts/loop-health.mjs --github` | 同上 |
 | 可选建议的主题词在第二个 PR 出现而没有登记 | `scripts/loop-health.mjs --github` | 同上 |
-| main 超过 `cadence.stallAlarmIdleHours` 小时没有新提交、又有本仓库分支开的 PR 在等（release-please 与 fork 的除外；停转告知，§7） | `scripts/stall-alarm.mjs` | GitHub Actions 每 6 小时（`.github/workflows/stall-alarm.yml`），不依赖会话 |
+| main 超过 `cadence.stallAlarmIdleHours` 小时没有记录以外的新提交、又有本仓库分支开的 PR 在等（release-please 与 fork 的除外；停转告知，§7） | `scripts/stall-alarm.mjs` | GitHub Actions 每 6 小时（`.github/workflows/stall-alarm.yml`），不依赖会话 |
 
 没被机器检查的规则（合并顺序、发版时机、设计取舍）写在这份手册、`CLAUDE.md` 或 `release.md` 里。
 项目记忆只放三类：指向仓库文档的指针、席位与线程的对应、当期状态。一条规则写进仓库后，从记忆里删掉。
@@ -276,8 +278,11 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 
 ```
 git fetch -q origin --tags && git fetch -q --shallow-since=<8 天前的日期> origin main && git fetch -q --deepen=1 origin main
-node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --project-files <共享文件夹>
+node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --project-files <共享文件夹> --patrol-state <状态文件>
 ```
+
+状态文件是巡检自己写的 JSON。里面的 `waiting` 是「正在等谁」的清单，每项 `{ "on": "内核作者", "what": "等什么", "since": "2026-12-19T10:34Z" }`：
+`since` 是开始等的时间，不是这次巡检的时间，下一次巡检沿用；不用等了就删掉；没有等待项也写空列表（没有这个列表报「无样本」）。
 
 报告每行一个结论，四种级别：「该处理」带着负责的角色和下一步；「留意」不用动；「正常」；
 「无样本」表示这项没读到数据（浅克隆、没有 tag），**不等于正常**，先补数据再看。`--deepen=1` 多取窗口前的一个提交：窗口开头几天 main 没有提交时（例如 2026-12-05 到 12-10 的停转），光靠 `--shallow-since` 拿不到它，7 天比较就没有样本。
@@ -290,6 +295,11 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 | 「阶段内处理」超上限、周新 P3 超软上限、有开放的 P1、有「待分档」的行 | 协调线程 | 定档或重新分档；第 4、5 条规则（§4） |
 | 记录提交占比过高（看的是过去 7 天，改了做法也要几天才降，所以报「留意」） | 合并线程 | 记录按批（§6） |
 | PR 沉寂超过 `cadence.stalePrDays` 天 | 协调线程 | 问作者线程卡在哪；等评审的直接找席位 |
+| 认领了遗留或 C-号的 draft PR 超过 `cadence.unattendedHours` 小时没有新提交（不等 `stalePrDays`） | 协调线程 | 问作者线程停在哪；不做了关掉 PR 放掉认领，换线程就把 PR 交过去 |
+| 非维护者账户的开放 PR 超过同样时长没有任何算数的裁定行（draft 和 R0 文档也算；bot 除外） | 协调线程 | 指定线程或席位接手，在 PR 上给裁定行；不收就说明原因后关掉。车道暂停是不往那边派新活，不是那边来的东西没人管 |
+| 状态文件里的等待项超过同样时长 | 协调线程 | 问被等的一方；不用等的删掉 |
+| main 上某个工作流最近一次是红的 | 协调线程 | 看日志；偶发就重跑那次 run，绿了下次就不报；否则分派修复 |
+| main 没有分支保护或缺必过检查、仓库可见性与 `loop.json` 不一致 | 协调线程 | 告诉维护者（只有仓库管理员能改）；改过可见性的话保护也要核对 |
 | 控制台车道转 ready 的 PR 等主线车道的席位 | 协调线程 | 把 PR 链接和 head 发给这些席位的线程（§2.1） |
 | 控制台车道暂停，协作者账户还开着 PR | 协调线程 | 看接手的作者线程在推进；不逐个派席位（§2.1 车道暂停） |
 | 控制台车道合入的 PR 缺主线车道席位的裁定 | 协调线程 | 请这些席位事后评审合入的 head；有问题按 §4 登记并开修复 PR |
@@ -297,10 +307,17 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 | 记忆索引接近上限 | 协调线程 | 删流水和已入库的规则 |
 | 有已发版而没归档的稿子 | 协调线程 | 按共享文件夹 README 归档 |
 
+后三类是闭环自己靠着的东西（2026-12-20 仓库一度变成私有，分支保护随之清掉，两次巡检都没报）。只用只读接口，读不到报「无样本」。
+工作流红一次就报，不等连续两次：main 上的红很少（2026-12 上中旬约 400 次运行里 6 次），偶发的红多半在下一次推送时就已经转绿、巡检看不到；
+还红着的要么该重跑，要么是真问题，而每周才跑一次的工作流等第二次要多瞎一周。看的是 push 和定时运行；手动 dispatch 的红是发起人自己的实验
+（可回退性探针不可回退时就以红结束），不报；手动跑绿了能清掉之前的红。分支保护从 `branches/main` 读，看不到「严格 up-to-date」开没开；
+改用 ruleset 时这条检查要跟着改。
+
 **停转告知**（2026-12-13）。巡检跑在会话里，会话全停时它也停，没有人会说。`.github/workflows/stall-alarm.yml` 在 GitHub 上
-每 6 小时跑一次 `scripts/stall-alarm.mjs`，不依赖任何会话：main 超过 `cadence.stallAlarmIdleHours` 小时没有新提交、又有
+每 6 小时跑一次 `scripts/stall-alarm.mjs`，不依赖任何会话：main 超过 `cadence.stallAlarmIdleHours` 小时没有记录以外的新提交
+（`docs(status)` 和发版提交只是记下已经发生的事，不算进展：2026-12-20 合并线程每天一次的记录曾把告知关掉，而作者的 draft 一天半没动）、又有
 本仓库分支开的 PR 在等（含 draft；release-please 的和 fork 来的不算）时，开一个 `stall-alarm` 标签、指派给仓库所有者的 issue，只写 PR 号、状态和时长；
-停着的期间只改标题和时长、不发评论，所以只提醒一次；main 一动，或者已经没有在等的 PR，下一次检查留一句说明是哪一种并关掉它。最常见的原因是会话的
+停着的期间只改标题和时长、不发评论，所以只提醒一次；main 上有记录以外的提交，或者已经没有在等的 PR，下一次检查留一句说明是哪一种并关掉它。最常见的原因是会话的
 每周使用额度用完，维护者说这种暂停以后还会有（2026-12-13），所以它是告知，不要求处理；额度没用完却停着，才去查会话卡在哪。
 
 提醒线和上限都在 `docs/state/loop.json`，改它们走 PR。
