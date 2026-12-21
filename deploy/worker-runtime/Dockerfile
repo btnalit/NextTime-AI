@@ -199,7 +199,7 @@ RUN groupadd --system --gid 10001 nexttime \
  && useradd --system --uid 10001 --gid nexttime --home-dir /workspace --shell /usr/sbin/nologin nexttime \
  && mkdir -p /workspace && chown nexttime:nexttime /workspace
 
-COPY --from=build --chown=nexttime:nexttime /out/platform-extension /opt/nexttime/platform-extension
+COPY --from=build /out/platform-extension /opt/nexttime/platform-extension
 COPY --chmod=755 deploy/worker-runtime/entrypoint.sh /opt/nexttime/entrypoint.sh
 # Whitelist start (entrypoint.sh header, STATUS leftover 422): pi's settings and the default system
 # prompt are image content, root-owned and read-only like the rest of /opt/nexttime — and so is
@@ -215,10 +215,12 @@ RUN mkdir -p /opt/nexttime/platform && touch /opt/nexttime/models.json
 # 文件系统只写工作目录与 /tmp"): PYTHONUSERBASE under /workspace, which is always writable (the
 # per-user bind mount) — never the default `~/.local` resolution some pip versions derive
 # differently across HOME-handling edge cases. PATH picks up console-script entry points pip
-# --user installs there.
+# --user installs there — last, so a program of the image is never replaced by a file of the same
+# name in the agent-writable workspace (STATUS leftover 1159). entrypoint.sh sets its own PATH in
+# this same order; this one is what `docker exec` gets.
 ENV PIP_USER=1
 ENV PYTHONUSERBASE=/workspace/.local
-ENV PATH=/workspace/.local/bin:$PATH
+ENV PATH=$PATH:/workspace/.local/bin
 
 WORKDIR /workspace
 USER nexttime
@@ -242,6 +244,12 @@ ENV PI_OFFLINE=1
 # why running the tools beats checking the binaries; it is bind-mounted, not copied into the image.
 RUN --mount=type=bind,source=deploy/worker-runtime/selfcheck-search-tools.mjs,target=/tmp/selfcheck-search-tools.mjs \
     node /tmp/selfcheck-search-tools.mjs
+
+# Self-check (STATUS leftover 1159): this image's own entrypoint, started with same-named files in
+# the workspace, runs only the image's programs, and a tool installed in the workspace is still
+# found. Bind-mounted like the one above; it cleans up after itself.
+RUN --mount=type=bind,source=deploy/worker-runtime/selfcheck-startup-path.sh,target=/tmp/selfcheck-startup-path.sh \
+    /bin/sh /tmp/selfcheck-startup-path.sh
 
 # S7-E (docs/platform-admin-design.md §6.5 "镜像 label"; docs/development-tasks.md §5d S7-E):
 # `worker-supervisor`'s `GET /images` (packages/worker-supervisor/src/docker-client.ts

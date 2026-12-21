@@ -341,7 +341,8 @@ S10 方案写的目标是 1.0.2；开工时 npm `latest` 已是 **1.1.0**（1.0.
 `/workspace/.pi/agent`。智能体写进去的东西下次启动生效，平台看不见也管不着。现在 pi 只加载 `entrypoint.sh` 点名的东西。
 
 **不变量**：pi 的资源默认全关，只加载 `entrypoint.sh` 点名的；平台扩展充分利用 pi 的扩展机制，但一律显式传入；
-新增的资源类型按关处理。以后升级 pi，按这句判断。
+新增的资源类型按关处理。以后升级 pi，按这句判断。启动时运行哪些程序、模型请求发到哪里，同样只由镜像和平台的只读挂载
+决定，智能体能写的目录不参与（遗留 1159，见下面「启动时运行的程序」「模型地址」两条）。
 
 
 | 资源 | 现在从哪来 | 关掉自动发现的开关（pi 1.1.0 `dist/cli/args.js`、`dist/core/resource-loader.js`） |
@@ -357,11 +358,25 @@ S10 方案写的目标是 1.0.2；开工时 npm `latest` 已是 **1.1.0**（1.0.
 
 - **会话中途**：智能体能写 `/tmp/pi-agent`。pi 在新建 / 恢复 / 分叉会话、重载时重读配置目录与资源，之前都先发
   `session_shutdown`；平台扩展在这个事件里把目录恢复成启动时的样子（`packages/platform-extension/src/pi-agent-dir.ts`），
-  一段对话里写进去的东西带不到下一段。恢复失败只在 stderr 记一行（`restoring pi's config directory failed`），目录保持
-  原样直到容器重建——已知残留。
+  一段对话里写进去的东西带不到下一段。恢复失败时运行时退出（遗留 1159；stderr 记原因和
+  `nexttime-runtime check=pi_agent_dir result=fail reason=restore_failed`），不让下一段对话从来路不明的目录开始；下一条
+  消息会起新容器，目录从头重建。pi 正在正常退出时除外，那时没有人再读它。
+- **启动时运行的程序**（遗留 1159）：`entrypoint.sh` 在运行第一个外部命令之前自己设 `PATH`，只含镜像里 root 所有的目录；
+  用绝对路径的 `node` 启动绝对路径的 `pi`；每个 `curl` 的第一个参数是 `-q`，不读 `$HOME` 里的配置。启动 pi 之前才把
+  `/workspace/.local/bin`（`pip install --user` 的位置）接到 `PATH` **末尾**：智能体装的工具照常能按名字用，与镜像自带
+  程序同名时用镜像的（要用自己那份就写全路径）。Dockerfile 的 `ENV PATH` 是同一个顺序，给 `docker exec` 用。
+  `/opt/nexttime/platform-extension` 归 root 所有。以后往脚本里加命令不用写绝对路径，加 `curl` 要带 `-q`。
+- **模型地址**（遗留 1159）：平台扩展在每次模型请求发出之前（`before_provider_headers`，含重试与压缩；
+  `src/model-address.ts`）核对这次请求的地址就是只读挂载的 `models.json` 给这个 provider 写的地址，也就是 llm-proxy；
+  不是，或者核对不了，运行时退出，请求不发出（stderr：`nexttime-runtime check=model_address result=fail reason=…`）。
+  pi 会吞掉扩展处理函数抛的错，所以用退出而不是抛错。智能体的工具与 pi 同一个 uid，这一条是容器内的加固，不是边界；
+  边界仍是 llm-proxy、出网代理与来源绑定。升级 pi 时核对：这个事件仍在每次请求之前触发并等处理函数返回，
+  `ctx.model` 与 `ctx.modelRegistry.getApiKeyAndHeaders` 给出的仍是这次请求用的地址（下面的测试会失败）。
 - **扩展的编译缓存**：pi 用 jiti 加载平台扩展，jiti 默认把编译结果缓存在 `/tmp/jiti`，之后在同一容器里再加载时
   直接用缓存文件。智能体能写这里，所以 `entrypoint.sh` 设 `JITI_FS_CACHE=false`，每次都从镜像里的文件编译。这一项
-  是下面的文件访问测试发现的。
+  是下面的文件访问测试发现的。pi 的 CLI 还会打开 node 自己的编译缓存（`/tmp/node-compile-cache`），同样关掉：
+  `NODE_DISABLE_COMPILE_CACHE=1`（遗留 1159）。它不经 Node `fs`，文件访问测试看不见，所以测试另外断言 `/tmp` 里只有
+  `pi-agent`。`/tmp` 每次启动都是空的，关掉缓存不影响启动速度。
 - **会话文件保留**：`/workspace/.pi/sessions` 不动。旧版本写在工作区里的 `/workspace/.nexttime/`、`/workspace/.pi/agent/`
   从此不再被读，主机上留着无害。
 - **挂载布局与运行时契约**：worker-supervisor 把系统提示与 Skill 写到 `${NEXTTIME_DATA}/workspaces/.platform/principals/<principalId>/`
@@ -381,6 +396,10 @@ S10 方案写的目标是 1.0.2；开工时 npm `latest` 已是 **1.1.0**（1.0.
     路径；在智能体能写的两处（`/workspace`，也是 cwd 与 `$HOME`；`/tmp`，pi 配置目录与 `os.tmpdir()`）出现
     `KNOWN_PI_PATHS` 以外的路径就失败。新版 pi 开始去找新的文件名、目录，哪怕那里什么都没有，这一条也会失败；去掉
     `--no-context-files` 或 `--no-approve`（pi 会去读配置目录里的 `trust.json`）都会让它失败。只看得到经 Node `fs` 的访问。
+  - **启动的程序与模型地址**（遗留 1159）：所有用例都给脚本一个以工作区目录开头的 `PATH`；另有用例在工作区放一套同名程序，
+    断言启动（含入口、管理员、Worker 三种模式的完整自检）一个都没运行、工作区里镜像没有的工具仍能用；以及地址变了、provider
+    不是平台给的，请求发出之前运行时就退出。镜像本身（`ENV PATH`、`node` 与 `pi` 的真实位置、属主）由构建时的
+    `selfcheck-startup-path.sh` 检查，不对就构建失败。
   - `--no-themes`/`--no-mcp` 仍是纵深防御，没有可观测的断言：主题只影响交互界面；pi 的 MCP 客户端本身是 `--no-extensions`
     已经关掉的内置扩展。
   - `pi-drift.yml` 跑整个包的测试，所以每晚也对 `@latest` 跑这两层。
