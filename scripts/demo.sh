@@ -161,9 +161,21 @@ step_fail() {
   detail=$2
   printf 'FAIL %s %s\n' "$name" "$detail" >&2
   echo "demo: see docs/runbooks/demo.md §6 常见问题 for this failure" >&2
-  restart_target_disallow || echo "demo: $RESTART_TARGET_ERROR" >&2
   exit 1
 }
+
+# However the run ends — a failed step, Ctrl-C, a dropped ssh session — the restart target's project
+# comes off the docker gate's list; cleanup_step has done it already on a run that finished (or left
+# it there for --keep), and then this does nothing. Further signals are ignored first: with the
+# terminal gone, the first `echo` raises SIGPIPE.
+on_exit() {
+  rc=$?
+  trap '' INT TERM HUP PIPE
+  restart_target_disallow || echo "demo: $RESTART_TARGET_ERROR" >&2
+  exit "$rc"
+}
+trap on_exit EXIT
+trap 'exit 130' INT TERM HUP PIPE
 
 # psql_ws <sql>: one scalar, no workspace scoping implied by the name (duplicated verbatim from
 # scripts/accept_s2.sh's own helper of the same name — used only by worker_setup_step's
@@ -603,6 +615,7 @@ cleanup_step() {
 
   if [ "$KEEP" -eq 1 ]; then
     echo "cleanup: --keep set, leaving the accept-s2-restart-target fixture and the owner's entry container running; compose project $RESTART_TARGET_PROJECT stays on the list of projects gatekeeper-docker may change"
+    RESTART_TARGET_LIST_WAS="" # on_exit has nothing to take off
     return
   fi
   resident_stop "$OWNER_ID" >/dev/null 2>&1

@@ -9,7 +9,9 @@
 # start and remove it, and list that one project on the gate instance for as long as the script
 # needs it. The script holds no administrator login, so the listing is SQL, like the enable beside
 # it (accept_s2.sh connections_step); it only ever adds or removes this one project, and puts back
-# "never set" if that is what it found.
+# "never set" if that is what it found: a list left set would silence the console's reminder that
+# nobody has set one. So the caller takes the project off on every way out, from a trap that ignores
+# further signals first; and a run that was killed outright is made good by the next one.
 #
 # The caller defines psql_ws (one scalar from the platform's database). Every function returns 1
 # with RESTART_TARGET_ERROR set when it could not do its work.
@@ -40,9 +42,11 @@ restart_target_up() {
   }
 }
 
-# Lists the project on the docker gate's instance, beside whatever the administrator listed.
+# Lists the project on the docker gate's instance, beside whatever the administrator listed. A list
+# that holds this project and nothing else was never the administrator's: only these scripts use the
+# name, so a run that could not clean up left it on a list nobody had set.
 restart_target_allow() {
-  _rt_was=$(psql_ws "select case when change_scope_allowed is null then 'unset' when '$RESTART_TARGET_PROJECT' = any(change_scope_allowed) then 'listed' else 'unlisted' end from gate_instances where gate_id='gatekeeper-docker'")
+  _rt_was=$(psql_ws "select case when change_scope_allowed is null or change_scope_allowed = array['$RESTART_TARGET_PROJECT'] then 'unset' when '$RESTART_TARGET_PROJECT' = any(change_scope_allowed) then 'listed' else 'unlisted' end from gate_instances where gate_id='gatekeeper-docker'")
   case "$_rt_was" in
     listed) RESTART_TARGET_LIST_WAS=$_rt_was; return 0 ;;
     unset | unlisted) ;;

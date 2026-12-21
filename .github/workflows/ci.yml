@@ -303,6 +303,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Restart target tests (scripts/lib/restart-target.sh — the docker gate's list is put back however an acceptance run ends; needs Postgres)
+        run: node --test scripts/restart-target.test.mjs
+
       - name: Test
         # --no-bail (must precede -r; pnpm forwards flags placed after the script name straight to
         # the script itself, not to pnpm's own recursive runner): pnpm's default recursive behavior

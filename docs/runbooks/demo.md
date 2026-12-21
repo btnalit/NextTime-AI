@@ -39,8 +39,8 @@ agent 问三句预置问题（谁依赖谁；一条边从哪来、最近何时�
   重启目标——与 `scripts/accept_s2.sh` 共用同一个 fixture，行为上互不影响：两者各自起自己的一
   次性 workspace）。它跑在自己的 compose 项目 `nexttime-accept-target` 里，因为 docker 门不改动平台
   自己的项目，只改动管理员在门实例上列出的项目（遗留 1153，`host-gatekeepers.md` §5）；脚本运行期间把
-  这一个项目加进名单，结束或失败时取下，原来没设过名单的恢复成没设过
-  （`scripts/lib/restart-target.sh`）。
+  这一个项目加进名单，结束、失败、Ctrl-C 或 ssh 断开时取下，原来没设过名单的恢复成没设过；被
+  `kill -9` 的那次由下一次运行恢复（`scripts/lib/restart-target.sh`）。
 
 **红线：真实的供应商名字、模型 id 与本次演示产生的费用，只写进 `docs/private/`，永远不进入
 本仓库任何入库文件、commit message、PR 描述——本文档正文自始至终只用 `<provider/model>`

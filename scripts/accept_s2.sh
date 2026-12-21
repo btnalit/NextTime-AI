@@ -231,8 +231,12 @@ CLEANUP_DONE=0
 # this trap can ever fire, so referencing it here by name is safe even though its body sits later
 # in the file — the same forward-reference the existing accept_provider_restore trap already relies
 # on (that one's defined in the sourced lib, so this was never in question for it).
+# Signals are ignored from here on (as restore.sh's handler_mode does): with the terminal gone the
+# cleanup's first `echo` raises SIGPIPE, and that alone used to end it there — the containers left
+# running, and the restart target's project left on the docker gate's list.
 on_exit() {
   rc=$?
+  trap '' INT TERM HUP PIPE
   if [ "$CLEANUP_DONE" -eq 0 ]; then
     CLEANUP_DONE=1
     cleanup_step
@@ -1012,7 +1016,7 @@ docker_change_scope_step() {
     sleep 2
   done
   case "$scope_ar" in
-    "failed "*"operation_refused"*"is part of the platform itself"*) ;;
+    "failed operation_refused: change_scope_platform_project: "*) ;;
     *) fail "docker-change-scope" "an approved restart of a container of the platform's own compose project must end failed with the docker gate's refusal; $scope_ar_id reads '$scope_ar'" ;;
   esac
   own_started_after=$(docker inspect -f '{{.State.StartedAt}}' "$own_id" 2>/dev/null)
@@ -1560,8 +1564,10 @@ step9_goal_from_chat() {
 
 cleanup_step() {
   # Set here, not only in on_exit: the explicit end-of-run call must also disarm the EXIT trap,
-  # or cleanup runs (and reports PASS) a second time on the normal exit.
+  # or cleanup runs (and reports PASS) a second time on the normal exit. Disarmed, it must also not
+  # be cut short by a signal, as in on_exit.
   CLEANUP_DONE=1
+  trap '' INT TERM HUP PIPE
   # First, --keep or not: a service the goal scenarios' S2 killed is started again (everything
   # below calls the kernel), a row lock S12 or S2 still holds is ended and a turn fake-llm still
   # holds is released — none of them is a fixture to keep (goal_cleanup_live_work). Nor is alice's
