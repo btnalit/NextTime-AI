@@ -76,7 +76,10 @@
 # (`NEXTTIME_PI_SETTINGS`), and the agent has no tool left that could write pi's settings. Any
 # other value refuses to start (`check=builtin_tools`): never the full set by mistake. This
 # image speaks runtime contract 3 for it (Dockerfile label), so a supervisor that asks for it
-# never starts an image that would ignore it.
+# never starts an image that would ignore it. Its grep and find follow no ignore rules, and grep
+# searches binary files too (STATUS leftover 1160): the image's `read-only-bin`, with an `rg` and an
+# `fd` that do so, comes first on PATH. Any other Worker searches its own work, where skipping what the
+# project ignores helps.
 #
 # Which programs run (STATUS leftover 1159): everything this script runs, and the runtime it starts,
 # is the image's own; nothing in `/workspace` decides it. The script sets PATH itself, to the
@@ -158,6 +161,7 @@ NODE_BIN="$ROOT/usr/local/bin/node"
 PI_BIN="$ROOT/usr/local/bin/pi"
 # Where the agent's own `pip install --user` puts programs (Dockerfile `PYTHONUSERBASE`).
 AGENT_BIN_DIR="$ROOT/workspace/.local/bin"
+SEARCH_BIN_DIR=""
 
 SESSION_DIR="$ROOT/workspace/.pi/sessions"
 AGENT_DIR="$ROOT/tmp/pi-agent"
@@ -181,6 +185,7 @@ case "${NEXTTIME_BUILTIN_TOOLS:-}" in
 read_only)
 	PI_SETTINGS_FILE="$ROOT/opt/nexttime/pi-settings-read-only.json"
 	AGENT_BIN_DIR=""
+	SEARCH_BIN_DIR="$ROOT/opt/nexttime/read-only-bin"
 	echo "nexttime-selfcheck check=builtin_tools result=ok set=read_only"
 	;;
 *)
@@ -362,7 +367,7 @@ fi
 echo "nexttime-selfcheck check=pi_resource_discovery result=off system_prompt=${system_prompt_source} skills=${skill_count}"
 
 # The agent's own directory joins PATH only here, last (header).
-export PATH="$PATH${AGENT_BIN_DIR:+:$AGENT_BIN_DIR}"
+export PATH="${SEARCH_BIN_DIR:+$SEARCH_BIN_DIR:}$PATH${AGENT_BIN_DIR:+:$AGENT_BIN_DIR}"
 exec "$NODE_BIN" --no-global-search-paths "$PI_BIN" \
 	--mode rpc \
 	--session-dir "$SESSION_DIR" \

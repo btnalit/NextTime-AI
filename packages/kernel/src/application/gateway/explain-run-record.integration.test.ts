@@ -173,6 +173,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         const fact = await store.supersedeFact(client, workspaceId, asserter, {
           ...input,
           factId: replaced.id,
+          authority: 'own_origin',
         });
         return fact.id;
       });

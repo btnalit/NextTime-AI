@@ -87,11 +87,11 @@ describe('@nexttime/platform-extension', () => {
 describe('platformExtension() activation', () => {
   // `entrypoint.sh` sets the variable in every agent container; model-address.test.ts has the rest.
   it.each([
-    ['entry', REQUIRED_ENTRY_ENV, true],
-    ['admin', REQUIRED_ADMIN_ENV, true],
-    ['worker', REQUIRED_WORKER_ENV, true],
-    ['interactive', REQUIRED_INTERACTIVE_ENV, false],
-  ])('%s mode checks where each model request goes: %3$s', (_, env, checks) => {
+    ['entry', true, REQUIRED_ENTRY_ENV],
+    ['admin', true, REQUIRED_ADMIN_ENV],
+    ['worker', true, REQUIRED_WORKER_ENV],
+    ['interactive', false, REQUIRED_INTERACTIVE_ENV],
+  ])('%s mode checks where each model request goes: %s', (_, checks, env) => {
     const subscriptions = (extra: Record<string, string>) => {
       Object.assign(process.env, env, extra);
       const pi = fakePi();
