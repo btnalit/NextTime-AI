@@ -23,7 +23,7 @@
 | kernel `invoke_worker` → supervisor `/task/spawn` | 头 = 当前调用的 ID（入口 agent 的即 Turn id）；reaper 重试时用 Task 的 `created_by_activity_id` | Worker 容器 env `NEXTTIME_CORRELATION_ID`、标签 `nexttime.correlation-id`、egress 源映射 |
 | Worker（平台扩展）→ kernel / llm-proxy | env `NEXTTIME_CORRELATION_ID` | 同上两行 |
 | Worker 出网 → egress-proxy | 源映射里的 `correlationId` | egress 每条观测日志行（上报内核的 `EgressObserved` 不变） |
-| Worker 结束 | supervisor 登记表 | `task container finished` 行 |
+| Worker 结束 | supervisor 登记表 | `task container finished` 行（`checks` 列出容器里失败的平台检查，见 `operations.md` §13 的排障表） |
 
 语义：一行日志 / 一条审计上的 `correlationId` = **写下它时正在服务的那次入站调用**。由此有三处边界：
 

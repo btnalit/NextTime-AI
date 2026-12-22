@@ -53,6 +53,7 @@ import { posix as posixPath } from 'node:path';
 import { isValidCorrelationId } from '@nexttime/shared';
 import type { SupervisorConfig, TaskBuiltinTools, TaskUpstreamFiles } from './config.js';
 import type { TaskSkillInline } from './config.js';
+import { containerChecks } from './container-checks.js';
 import type { ContainerState, DockerClient } from './docker-client.js';
 import { denyAllEntryFields, taskSourceId } from './egress-map.js';
 import type { EgressMapStore } from './egress-map.js';
@@ -107,6 +108,12 @@ function splitEgressDenyLabel(value: string | undefined): string[] {
  *  Worker being terminated (explicit request or timeout) should be reaped promptly; there is no
  *  user waiting on a graceful shutdown the way a resident entry container's occupant might be. */
 const TERMINATE_STOP_TIMEOUT_SECONDS = 5;
+
+/** Legacy 1163: how much of a finished container's output is read for the platform's checks, and
+ *  for how long at most. A check that ends the container is among the last lines; the margin is for
+ *  pi's events still on their way to Docker's log when it does. */
+const OUTPUT_TAIL_LINES = 400;
+const OUTPUT_READ_TIMEOUT_MS = 3_000;
 
 export type TaskState = 'running' | 'exited' | 'terminated' | 'failed';
 
@@ -373,6 +380,30 @@ export function createTaskService(deps: TaskServiceDeps): TaskService {
     }
   }
 
+  /** Legacy 1163: the platform checks a finished container's output says failed
+   *  (container-checks.ts) — `undefined` when the output could not be read. */
+  async function failedChecks(workerRunId: string): Promise<string[] | undefined> {
+    try {
+      return containerChecks(
+        await docker.outputTail(
+          taskContainerName(workerRunId),
+          OUTPUT_TAIL_LINES,
+          OUTPUT_READ_TIMEOUT_MS,
+        ),
+      );
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          level: 'warn',
+          msg: 'task container output could not be read after exit',
+          workerRunId,
+          error: String(err),
+        }),
+      );
+      return undefined;
+    }
+  }
+
   // Applies a fresh `docker.inspectByName` result to a registry entry still marked `running`,
   // finalizing it the moment Docker reports it isn't running anymore. Used by both `status()` (so
   // a caller polling right after exit sees it immediately, not up to one `reap()` tick late) and
@@ -382,6 +413,8 @@ export function createTaskService(deps: TaskServiceDeps): TaskService {
     const name = taskContainerName(workerRunId);
     const state = await docker.inspectByName(name);
     if (state?.running) return;
+    // Another caller finished it while this one waited for Docker.
+    if (entry.state !== 'running') return;
 
     entry.finishedAt = new Date(now()).toISOString();
     entry.exitCode = state?.exitCode;
@@ -392,7 +425,6 @@ export function createTaskService(deps: TaskServiceDeps): TaskService {
         : 'failed';
     entry.state = finalState;
     unregisterEgress(workerRunId, entry);
-    // Leftover 87: one line per finished Worker run, carrying the delegation's correlation id.
     const finished: TaskFinishedEvent = {
       workerRunId,
       taskId: entry.taskId,
@@ -401,8 +433,13 @@ export function createTaskService(deps: TaskServiceDeps): TaskService {
       reason: entry.reason,
       correlationId: entry.correlationId,
     };
-    console.log(JSON.stringify({ level: 'info', msg: 'task container finished', ...finished }));
     deps.onTaskFinished?.(finished);
+    // Leftover 87: one line per finished Worker run, carrying the delegation's correlation id.
+    // `checks` (legacy 1163) is read before the container, and its output with it, is removed.
+    const checks = state ? await failedChecks(workerRunId) : undefined;
+    console.log(
+      JSON.stringify({ level: 'info', msg: 'task container finished', ...finished, checks }),
+    );
 
     // Best-effort: a removal failure must not stop this service from reporting the (already
     // accurate) terminal state — the container just lingers, visible to `docker ps -a`, until an

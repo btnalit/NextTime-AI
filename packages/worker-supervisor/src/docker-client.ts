@@ -100,6 +100,10 @@ export interface DockerClient {
   stop(name: string, timeoutSeconds: number): Promise<void>;
   /** Force-removes a container (stops it first if still running). No-op if it doesn't exist. */
   remove(name: string): Promise<void>;
+  /** The last `lines` entries of a container's output, its stdout followed by its stderr. Docker
+   *  keeps an entry to 16 KB, so the size is bounded too. Rejects when they cannot be read within
+   *  `timeoutMs`, or no container with that name exists. */
+  outputTail(name: string, lines: number, timeoutMs: number): Promise<string>;
   /** Every container carrying `label=value`, running or not. */
   listByLabel(label: string, value: string): Promise<ContainerState[]>;
   /** Resolves the Docker network name to attach spawned containers to: `explicitName` verbatim
@@ -271,6 +275,21 @@ export function createDockerClient(options: CreateDockerClientOptions): DockerCl
       }
     },
 
+    async outputTail(name: string, lines: number, timeoutMs: number): Promise<string> {
+      const signal = AbortSignal.timeout(timeoutMs);
+      // docker-modem never settles when the connection drops partway through an answer, not even
+      // on its own `abortSignal`: the limit is waited for here too.
+      const frames = await Promise.race([
+        docker
+          .getContainer(name)
+          .logs({ stdout: true, stderr: true, tail: lines, abortSignal: signal }),
+        new Promise<never>((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+      ]);
+      return demuxOutput(frames);
+    },
+
     async listByLabel(label: string, value: string): Promise<ContainerState[]> {
       const containers = await docker.listContainers({
         all: true,
@@ -336,6 +355,21 @@ export function createDockerClient(options: CreateDockerClientOptions): DockerCl
       }
     },
   };
+}
+
+/** Docker multiplexes the output of a container without a TTY: each frame is one byte for the
+ *  stream (1 stdout, 2 stderr), three of padding, a big-endian length, then that many bytes. A long
+ *  line spans several frames, and frames of the two streams alternate, so each is joined on its
+ *  own. */
+function demuxOutput(frames: Buffer): string {
+  const stdout: Buffer[] = [];
+  const stderr: Buffer[] = [];
+  for (let at = 0; at + 8 <= frames.length; ) {
+    const end = at + 8 + frames.readUInt32BE(at + 4);
+    (frames[at] === 2 ? stderr : stdout).push(frames.subarray(at + 8, end));
+    at = end;
+  }
+  return `${Buffer.concat(stdout).toString('utf8')}\n${Buffer.concat(stderr).toString('utf8')}`;
 }
 
 function isNotFound(err: unknown): boolean {
