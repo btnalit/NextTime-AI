@@ -27,6 +27,8 @@ import { currentPrincipalId } from '../chat/index.js';
 import { ForbiddenError } from './authorize.js';
 import type { CapabilityHandler } from './capability-handler.js';
 import { decisionViewerOf } from './draft-viewer.js';
+import { factRetireAuthorityOf, retireFactFor, retireParamError } from './fact-retire.js';
+import { guardRetiredFactEnds } from './meta-ontology-guard.js';
 import { toWireExplainResult, toWireFact } from './resource-wire.js';
 
 /**
@@ -131,6 +133,14 @@ export const resolveConflictHandler: CapabilityHandler = async (
     resolution: ConflictRuling;
     reason: string;
   };
+  // The Facts below get a reason of the kernel's own, so what a ruling must say (I5) is held here.
+  if (reason.trim() === '') {
+    throw retireParamError(
+      'resolve_conflict',
+      'reason',
+      'reason is required to resolve a Conflict',
+    );
+  }
   const principalId = ctx?.principalId ?? (await currentPrincipalId(client));
 
   const conflict = await getConflictForUpdate(client, workspaceId, conflictId);
@@ -145,6 +155,7 @@ export const resolveConflictHandler: CapabilityHandler = async (
       : resolution === 'keep_b'
         ? [conflict.factAId]
         : [conflict.factAId, conflict.factBId];
+  for (const factId of loserFactIds) await guardRetiredFactEnds(client, workspaceId, ctx, factId);
 
   const activity = await startActivity(client, workspaceId, {
     kind: 'epistemic.conflict_resolution',
@@ -152,17 +163,28 @@ export const resolveConflictHandler: CapabilityHandler = async (
     metadata: { conflictId, resolution },
   });
 
+  // Whose Facts the ruling retired, when not the caller's own (I5) — for its audit row.
+  const overruledOrigins: Record<string, unknown>[] = [];
   try {
     for (const factId of loserFactIds) {
-      await graphStore.invalidateFact(
-        client,
-        workspaceId,
-        { id: principalId },
-        // Which Conflict and how — never `reason` (legacy 421): the losing Fact is read under its
-        // own visibility, the ruling's reason only under the Conflict's (its Decision's rationale
-        // and `resolution` below).
-        { factId, reason: conflictRulingInvalidationReason(conflictId, resolution) },
+      const { overruledOrigin } = await retireFactFor('resolve_conflict', () =>
+        graphStore.invalidateFact(
+          client,
+          workspaceId,
+          { id: principalId },
+          {
+            factId,
+            // A person rules between the two sides; a service's API key, which reaches this
+            // capability too, may only give up its own (legacy 1127).
+            authority: factRetireAuthorityOf(ctx),
+            // Which Conflict and how — never `reason` (legacy 421): the losing Fact is read under
+            // its own visibility, the ruling's reason only under the Conflict's (its Decision's
+            // rationale and `resolution` below).
+            reason: conflictRulingInvalidationReason(conflictId, resolution),
+          },
+        ),
       );
+      if (overruledOrigin) overruledOrigins.push({ factId, ...overruledOrigin });
     }
     await endActivity(client, workspaceId, activity.id, 'completed');
   } catch (err) {
@@ -205,7 +227,12 @@ export const resolveConflictHandler: CapabilityHandler = async (
     ],
   );
 
-  return { result: toWireConflict(updated), resourceType: 'conflict', resourceId: conflictId };
+  return {
+    result: toWireConflict(updated),
+    resourceType: 'conflict',
+    resourceId: conflictId,
+    ...(overruledOrigins.length > 0 ? { auditPayload: { overruledOrigins } } : {}),
+  };
 };
 
 // -------------------------------------------------------------------------------------------

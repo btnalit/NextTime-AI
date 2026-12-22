@@ -84,6 +84,10 @@ const CALL_REFUSAL_REASON_TEXT: Readonly<
     zh: '这一项只能为人类成员做，这次调用不是为人做的',
     en: 'This can only be done for a person, and this call was made for something else',
   },
+  not_fact_origin: {
+    zh: '这条事实来自别的来源，只有人能作废或取代它；智能体、Worker 和服务账号只能收回自己来源的事实',
+    en: 'The Fact came from another origin, and only a person may invalidate or supersede it; an agent, a Worker or a service account takes back only Facts of its own origin',
+  },
 };
 
 /** A refused call's reason in the reader's language, or `null` for a value this table does not

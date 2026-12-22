@@ -465,6 +465,7 @@ describe.runIf(DATABASE_URL !== undefined)('SqlGraphStore (integration, real Pos
         const activity = await makeActivity(client);
         const fact2 = await store.supersedeFact(client, workspaceId, humanCaller(), {
           factId: fact1.id,
+          authority: 'own_origin',
           linkType: 'test.rel',
           sourceObjectId: fact1.sourceObjectId,
           targetObjectId: fact1.targetObjectId,
@@ -493,6 +494,7 @@ describe.runIf(DATABASE_URL !== undefined)('SqlGraphStore (integration, real Pos
         inTx((client) =>
           store.supersedeFact(client, workspaceId, humanCaller(), {
             factId: randomUUID(),
+            authority: 'own_origin',
             linkType: 'test.rel',
             sourceObjectId: randomUUID(),
             targetObjectId: randomUUID(),
@@ -515,6 +517,7 @@ describe.runIf(DATABASE_URL !== undefined)('SqlGraphStore (integration, real Pos
         });
         await store.supersedeFact(client, workspaceId, humanCaller(), {
           factId: fact1.id,
+          authority: 'own_origin',
           linkType: 'test.rel',
           sourceObjectId: fact1.sourceObjectId,
           targetObjectId: fact1.targetObjectId,
@@ -528,6 +531,7 @@ describe.runIf(DATABASE_URL !== undefined)('SqlGraphStore (integration, real Pos
           const activity = await makeActivity(client);
           return store.supersedeFact(client, workspaceId, humanCaller(), {
             factId: fact1.id,
+            authority: 'own_origin',
             linkType: 'test.rel',
             sourceObjectId: fact1.sourceObjectId,
             targetObjectId: fact1.targetObjectId,
@@ -557,6 +561,7 @@ describe.runIf(DATABASE_URL !== undefined)('SqlGraphStore (integration, real Pos
           const activity = await makeActivity(client);
           return store.supersedeFact(client, workspaceId, humanCaller(), {
             factId: fact1.id,
+            authority: 'own_origin',
             linkType: 'test.rel',
             sourceObjectId: fact1.sourceObjectId,
             // Different target than fact1 — an attempt to smuggle a different edge through the
@@ -572,6 +577,7 @@ describe.runIf(DATABASE_URL !== undefined)('SqlGraphStore (integration, real Pos
           const activity = await makeActivity(client);
           return store.supersedeFact(client, workspaceId, humanCaller(), {
             factId: fact1.id,
+            authority: 'own_origin',
             // Different linkType, same endpoints — also rejected.
             linkType: 'test.other_rel',
             sourceObjectId: fact1.sourceObjectId,
@@ -601,7 +607,10 @@ describe.runIf(DATABASE_URL !== undefined)('SqlGraphStore (integration, real Pos
       const t0 = await dbNow();
 
       await inTx((client) =>
-        store.invalidateFact(client, workspaceId, humanCaller(), { factId: fact1.id }),
+        store.invalidateFact(client, workspaceId, humanCaller(), {
+          factId: fact1.id,
+          authority: 'own_origin',
+        }),
       );
 
       const currentNeighbors = await inTx((client) =>
@@ -626,13 +635,19 @@ describe.runIf(DATABASE_URL !== undefined)('SqlGraphStore (integration, real Pos
           targetObjectId: b.id,
           activityId: activity.id,
         });
-        await store.invalidateFact(client, workspaceId, humanCaller(), { factId: fact1.id });
+        await store.invalidateFact(client, workspaceId, humanCaller(), {
+          factId: fact1.id,
+          authority: 'own_origin',
+        });
         return { fact1 };
       });
 
       await expect(
         inTx((client) =>
-          store.invalidateFact(client, workspaceId, humanCaller(), { factId: fact1.id }),
+          store.invalidateFact(client, workspaceId, humanCaller(), {
+            factId: fact1.id,
+            authority: 'own_origin',
+          }),
         ),
       ).rejects.toThrow(IllegalTransition);
     });
@@ -660,13 +675,17 @@ describe.runIf(DATABASE_URL !== undefined)('SqlGraphStore (integration, real Pos
       const invalidatedWithReason = await inTx((client) =>
         store.invalidateFact(client, workspaceId, humanCaller(), {
           factId: fact1.id,
+          authority: 'own_origin',
           reason: 'superseded by external correction',
         }),
       );
       expect(invalidatedWithReason.invalidationReason).toBe('superseded by external correction');
 
       const invalidatedWithoutReason = await inTx((client) =>
-        store.invalidateFact(client, workspaceId, humanCaller(), { factId: fact2.id }),
+        store.invalidateFact(client, workspaceId, humanCaller(), {
+          factId: fact2.id,
+          authority: 'own_origin',
+        }),
       );
       expect(invalidatedWithoutReason.invalidationReason).toBeNull();
     });
@@ -869,6 +888,7 @@ describe.runIf(DATABASE_URL !== undefined)('SqlGraphStore (integration, real Pos
         const activity = await makeActivity(client);
         const fact = await store.supersedeFact(client, workspaceId, humanCaller(), {
           factId: originalFactId,
+          authority: 'own_origin',
           linkType: 'test.recent',
           sourceObjectId: a.id,
           targetObjectId: b.id,

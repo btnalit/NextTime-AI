@@ -93729,6 +93729,9 @@
           "additionalProperties": {},
           "type": "object"
         },
+        "reason": {
+          "type": "string"
+        },
         "sourceObjectId": {
           "minLength": 1,
           "type": "string"
