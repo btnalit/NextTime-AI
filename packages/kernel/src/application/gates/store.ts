@@ -1396,7 +1396,8 @@ export async function readGateInstanceDisplayNames(
 // of up to 30 days for Claude Code or a local pi) is an external runtime too, so it is listed and
 // revocable here. `issue_handle` sets the session's `expires_at` to its Handle's; a session opened
 // before that has none, and is listed for the longest a Handle can live (`ISSUE_HANDLE_MAX_TTL_
-// SECONDS`, 30 days) after it was opened.
+// SECONDS`, 30 days) after it was opened. Legacy 1139: so do the two issuers of a service's Handle;
+// governance 0050 filled it in for the service sessions opened before.
 
 export async function listExternalRuntimes(
   client: PoolClient,
