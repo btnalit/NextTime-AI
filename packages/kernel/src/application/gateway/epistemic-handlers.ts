@@ -28,6 +28,7 @@ import { ForbiddenError } from './authorize.js';
 import type { CapabilityHandler } from './capability-handler.js';
 import { decisionViewerOf } from './draft-viewer.js';
 import { factRetireAuthorityOf, retireFactFor, retireParamError } from './fact-retire.js';
+import { guardRetiredFactEnds } from './meta-ontology-guard.js';
 import { toWireExplainResult, toWireFact } from './resource-wire.js';
 
 /**
@@ -154,6 +155,7 @@ export const resolveConflictHandler: CapabilityHandler = async (
       : resolution === 'keep_b'
         ? [conflict.factAId]
         : [conflict.factAId, conflict.factBId];
+  for (const factId of loserFactIds) await guardRetiredFactEnds(client, workspaceId, ctx, factId);
 
   const activity = await startActivity(client, workspaceId, {
     kind: 'epistemic.conflict_resolution',

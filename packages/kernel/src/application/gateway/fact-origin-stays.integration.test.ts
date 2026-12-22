@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import {
+  openConflict,
   ownsFactOrigin,
   recordSourceObservation,
   registerSource,
@@ -16,6 +17,8 @@ import { type Fact, SqlGraphStore } from '../../substrate/graph/index.js';
 import { publishOntologyDomainPack } from '../../substrate/ontology/index.js';
 import { ForbiddenError } from './authorize.js';
 import { dispatchCapability } from './dispatch.js';
+import { assertFactHandler } from './fact-handlers.js';
+import { submitObservationsHandler } from './ingest-handlers.js';
 import { MetaOntologyWriteForbiddenError } from './meta-ontology-guard.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 
@@ -217,6 +220,47 @@ describe.runIf(DATABASE_URL !== undefined)(
       ).toMatchObject({ factsUnchanged: 1 });
     });
 
+    it.each([
+      ['assert_fact', 'submit_observations'],
+      ['submit_observations', 'assert_fact'],
+    ] as const)(
+      'the same when both calls are under way: %s first, and %s waits for it',
+      async (first, second) => {
+        await asserted();
+        const activityId = await newActivity();
+        const params = {
+          assert_fact: { ...edge, properties: { replicas: 2 }, activityId },
+          submit_observations: observing(await newSource('private'), activityId, 3),
+        };
+        const handlers = {
+          assert_fact: assertFactHandler,
+          submit_observations: submitObservationsHandler,
+        };
+        let later: Promise<unknown> = Promise.resolve();
+        await as(member, async (client) => {
+          const ctx = { channel: 'human', principalId: member } as const;
+          await handlers[first](client, workspaceId, params[first], ctx);
+          const holder = await client.query<{ pid: number }>('select pg_backend_pid() as pid');
+          let done = false;
+          later = attempt(caller(member), second, params[second]).finally(() => {
+            done = true;
+          });
+          const waits = async () => {
+            const waiting = await pool.query(
+              'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+              [holder.rows[0]?.pid],
+            );
+            return waiting.rows.length > 0;
+          };
+          while (!done && !(await waits())) await new Promise((next) => setTimeout(next, 10));
+        });
+        const outcome = await later;
+        if (second === 'submit_observations') expect(outcome).toBeInstanceOf(ForbiddenError);
+        else expect(outcome).not.toBeInstanceOf(Error);
+        expect(await seenByOthers()).toHaveLength(1);
+      },
+    );
+
     it('an Activity with no Fact yet takes the caller’s Source', async () => {
       expect(
         await attempt(
@@ -294,18 +338,20 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
 
         // One the service already has, from before: written past the capability.
-        const factId = await as(service, async (client) => {
+        const { id: factId, activity_id: activityId } = await as(service, async (client) => {
           const activity = await startActivity(client, workspaceId, {
             kind: 'test',
             principalId: service,
           });
-          const inserted = await client.query<{ id: string }>(
+          const inserted = await client.query<{ id: string; activity_id: string }>(
             `insert into links (workspace_id, link_type, source_object_id, target_object_id,
                                 properties, epistemic_status, activity_id, asserted_by)
-             values ($1, 'runs_on', $2, $3, '{}'::jsonb, 'observed', $4, $5) returning id`,
+             values ($1, 'runs_on', $2, $3, '{}'::jsonb, 'observed', $4, $5) returning id, activity_id`,
             [workspaceId, touching.sourceObjectId, touching.targetObjectId, activity.id, service],
           );
-          return inserted.rows[0]?.id;
+          const [row] = inserted.rows;
+          if (row === undefined) throw new Error('no Fact');
+          return row;
         });
         const own = { factId };
         for (const [capability, params] of [
@@ -316,9 +362,21 @@ describe.runIf(DATABASE_URL !== undefined)(
             MetaOntologyWriteForbiddenError,
           );
         }
+        const { id: conflictId } = await as(service, async (client) =>
+          openConflict(client, workspaceId, {
+            factAId: (await asserted()).id,
+            factBId: factId,
+            activityId,
+          }),
+        );
+        const ruling = { conflictId, resolution: 'keep_a', reason: 'not ours' };
         expect(
-          await attempt(caller(member), 'invalidate_fact', { ...own, reason: 'not ours' }),
-        ).not.toBeInstanceOf(Error);
+          await attempt(caller(service, 'service'), 'resolve_conflict', ruling),
+        ).toBeInstanceOf(MetaOntologyWriteForbiddenError);
+
+        expect(await attempt(caller(member), 'resolve_conflict', ruling)).toMatchObject({
+          status: 'resolved',
+        });
       },
     );
   },

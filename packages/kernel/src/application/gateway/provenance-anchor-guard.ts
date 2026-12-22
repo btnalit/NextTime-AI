@@ -25,7 +25,8 @@ import { ForbiddenError } from './authorize.js';
  *
  * Both derivations are read each time from what the Activity has observed, so a Source added after
  * a Fact was written on it would change that Fact's origin and who sees it. `submit_observations`
- * therefore adds none to an Activity that carries Facts ({@link assertObservingKeepsFacts}).
+ * therefore adds none to an Activity that carries Facts ({@link assertObservingKeepsFacts}). Two
+ * calls naming one Activity take turns on its row, so neither misses what the other wrote.
  *
  * "The caller" is the handler's `principalId`: the human Principal on the human channel and the
  * Handle's `obo` on the handle channel (dispatch.ts's `callerContext`, I13) — so an agent acting
@@ -62,7 +63,8 @@ export async function assertActivityStartedByCaller(
               where o.workspace_id = a.workspace_id and o.activity_id = a.id
                 and s.kind = any($3::text[])) as platform_source_kind
        from activities a
-      where a.workspace_id = $1 and a.id = $2`,
+      where a.workspace_id = $1 and a.id = $2
+        for no key update of a`,
     [workspaceId, activityId, PLATFORM_SOURCE_KINDS],
   );
   const activity = result.rows[0];

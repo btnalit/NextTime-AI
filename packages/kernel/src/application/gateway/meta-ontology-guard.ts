@@ -1,5 +1,9 @@
 import { type CapabilityChannel, isMetaOntologyObjectType } from '@nexttime/shared';
+import type { PoolClient } from 'pg';
+import { SqlGraphStore } from '../../substrate/graph/index.js';
 import { ForbiddenError } from './authorize.js';
+import type { CapabilityHandlerContext } from './capability-handler.js';
+import { servesPerson } from './credential-presence.js';
 
 /**
  * application/gateway/meta-ontology-guard: I16 on the graph write path (design doc §5.3 item 12,
@@ -53,4 +57,38 @@ export function assertMetaOntologyHandleWriteAllowed(
   if (channel === 'handle' && isMetaOntologyObjectType(objectType)) {
     throw new MetaOntologyWriteForbiddenError(objectType);
   }
+}
+
+const graphStore = new SqlGraphStore();
+
+/** I16, for every caller that is not a person (`servesPerson` — a service's API key comes on the
+ *  human channel too): `assertMetaOntologyHandleWriteAllowed` against every referenced Object that
+ *  exists (an id naming no Object is not this guard's concern — the store's own FK constraint on
+ *  `source_object_id`/`target_object_id` will reject it). */
+export async function guardReferencedObjectTypes(
+  client: PoolClient,
+  workspaceId: string,
+  ctx: CapabilityHandlerContext | undefined,
+  objectIds: readonly string[],
+): Promise<void> {
+  if (servesPerson(ctx)) return;
+  for (const objectId of objectIds) {
+    const object = await graphStore.getObject(client, workspaceId, objectId);
+    if (object) assertMetaOntologyHandleWriteAllowed('handle', object.objectType);
+  }
+}
+
+/** The same for a call that retires the Fact `factId` and names none of its Objects. */
+export async function guardRetiredFactEnds(
+  client: PoolClient,
+  workspaceId: string,
+  ctx: CapabilityHandlerContext | undefined,
+  factId: string,
+): Promise<void> {
+  if (servesPerson(ctx)) return;
+  const fact = await graphStore.getFactForUpdate(client, workspaceId, factId);
+  await guardReferencedObjectTypes(client, workspaceId, ctx, [
+    fact.sourceObjectId,
+    fact.targetObjectId,
+  ]);
 }

@@ -2,14 +2,9 @@ import type { PoolClient } from 'pg';
 import { endActivity, startActivity } from '../../substrate/epistemic/index.js';
 import { type RetiredFactResult, SqlGraphStore } from '../../substrate/graph/index.js';
 import { currentPrincipalId } from '../chat/index.js';
-import type {
-  CapabilityHandler,
-  CapabilityHandlerContext,
-  CapabilityHandlerResult,
-} from './capability-handler.js';
-import { servesPerson } from './credential-presence.js';
+import type { CapabilityHandler, CapabilityHandlerResult } from './capability-handler.js';
 import { factRetireAuthorityOf, retireFactFor } from './fact-retire.js';
-import { assertMetaOntologyHandleWriteAllowed } from './meta-ontology-guard.js';
+import { guardReferencedObjectTypes, guardRetiredFactEnds } from './meta-ontology-guard.js';
 import { assertActivityStartedByCaller } from './provenance-anchor-guard.js';
 import { toWireFact } from './resource-wire.js';
 
@@ -35,8 +30,8 @@ import { toWireFact } from './resource-wire.js';
  * key — naming a meta-ontology ObjectType (`WorkerDefinition`/`Gatekeeper`/`Operation`/
  * `Capability`/`Skill`/`Procedure`) as either endpoint is rejected before any write. Applied to
  * `assert_fact`/`supersede_fact` on the ids the call names, and (legacy 1127) to `invalidate_fact`
- * on the Fact's own endpoints: taking such a relationship away is as much a write to it as adding
- * one, so it too is a person's.
+ * and `resolve_conflict` on the Fact's own endpoints: taking such a relationship away is as much a
+ * write to it as adding one, so it too is a person's.
  *
  * Whose Facts the last two may retire (legacy 1127, I5): `fact-retire.ts`.
  */
@@ -57,23 +52,6 @@ interface AssertFactParams {
 interface SupersedeFactParams extends AssertFactParams {
   readonly factId: string;
   readonly reason?: string;
-}
-
-/** I16, for every caller that is not a person (`servesPerson` — a service's API key comes on the
- *  human channel too): `assertMetaOntologyHandleWriteAllowed` against every referenced Object that
- *  exists (an id naming no Object is not this guard's concern — the store's own FK constraint on
- *  `source_object_id`/`target_object_id` will reject it). */
-async function guardReferencedObjectTypes(
-  client: PoolClient,
-  workspaceId: string,
-  ctx: CapabilityHandlerContext | undefined,
-  objectIds: readonly string[],
-): Promise<void> {
-  if (servesPerson(ctx)) return;
-  for (const objectId of objectIds) {
-    const object = await graphStore.getObject(client, workspaceId, objectId);
-    if (object) assertMetaOntologyHandleWriteAllowed('handle', object.objectType);
-  }
 }
 
 /** Resolves the Activity a single ad-hoc Fact write traces to (I3) — the caller's own
@@ -231,14 +209,7 @@ export const invalidateFactHandler: CapabilityHandler = async (
   const principalId = ctx?.principalId ?? (await currentPrincipalId(client));
   const authority = factRetireAuthorityOf(ctx);
 
-  if (authority === 'own_origin') {
-    const { sourceObjectId, targetObjectId } = await graphStore.getFactForUpdate(
-      client,
-      workspaceId,
-      factId,
-    );
-    await guardReferencedObjectTypes(client, workspaceId, ctx, [sourceObjectId, targetObjectId]);
-  }
+  await guardRetiredFactEnds(client, workspaceId, ctx, factId);
 
   const fact = await retireFactFor('invalidate_fact', () =>
     graphStore.invalidateFact(
