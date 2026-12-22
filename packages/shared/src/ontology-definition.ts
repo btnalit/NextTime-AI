@@ -86,12 +86,17 @@ export type LinkTypeDefinition = z.infer<typeof LinkTypeDefinitionSchema>;
  * meaning, different layer's naming convention, connected only by shared enum types
  * (`OperationModeSchema`/`BlastRadiusSchema`), not by literal reuse of `OperationSchema` itself
  * (an ActionType classifies a *kind* of action across the platform, independent of any one
- * Gatekeeper's Operation instance — §5.4 I8 "自动批准 = ActionType 声明 且 Workspace 规则开启").
+ * Gatekeeper's Operation instance).
  *
- * `blastRadius` here is this ActionType's *default* (docs/development-tasks.md S3.1 deliverable 1
- * "ActionType 元数据（mode、blast radius default）") — an Operation instance classified under this
- * ActionType may still declare its own `blast_radius`; nothing in this schema enforces the two
- * stay equal (that reconciliation, if ever needed, is a future task's job, not S3.1's).
+ * The governance fields here are **declarative only** (decided 2026-12-22,
+ * docs/procedure-steps-in-goals-design-2026-12-22.md §21): policy, approval and execution read the
+ * same-named fields of the Operation, never these — no Operation names an ActionType, so nothing
+ * maps one to the other. `scripts/guards/action-type-declarative.mjs` keeps those paths from
+ * reading an ActionType.
+ *
+ * `blastRadius` is what the ActionType declares for its kind of action (S3.1 called it a default).
+ * No Operation inherits it: an Operation's own `blast_radius` decides, and nothing here holds the two
+ * equal.
  */
 const ActionTypeDefinitionSchema = z
   .object({
