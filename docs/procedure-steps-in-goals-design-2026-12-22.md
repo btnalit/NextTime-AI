@@ -183,16 +183,16 @@ ready ──start──▶ running ──wait──▶ waiting(approval)        
 ready ──start──▶ running ──fail──▶ failed(action_refused)                    同一事务两次转移；建出来就是 denied
 waiting(approval) ──resume──▶ running ──wait──▶ waiting(acceptance) ──▶ succeeded | failed(verification_failed)
                                                                              请求 executed / verified，且声明了步骤验收
-waiting(approval) ──resume──▶ running ──succeed──▶ succeeded                 请求 executed / verified，没有步骤验收
+waiting(approval) ──succeed──▶ succeeded                                     请求 executed / verified，没有步骤验收
 waiting(approval) ──resume──▶ running ──wait──▶ waiting(reconcile) ──▶ 见 9.6  请求 failed + outcome_unknown
-waiting(approval) ──resume──▶ running ──fail──▶ failed(transient) ──retry（退避，次数未满）──▶ ready
+waiting(approval) ──fail──▶ failed(transient) ──retry（退避，次数未满）──▶ ready
                                                                              请求 failed + not_delivered
-waiting(approval) ──resume──▶ running ──fail──▶ failed(action_refused)       请求 rejected / expired / denied / failed + refused
+waiting(approval) ──fail──▶ failed(action_refused)                           请求 rejected / expired / denied / failed + refused
 未结束 ──修订移除──▶ superseded；──目标取消──▶ cancelled（同一事务撤回未开始的请求）
 ```
 
-每一行里连着的两次转移在**同一个事务里分两次更新**：状态守卫逐次核转移，`ready → waiting` 一次更新会被拒，等待原因也只能在进入 `waiting` 时定，所以换等待原因要先回 `running`（内核席位在临时库上跑过）。
-事务外看不到中间的 `running`，代价是每次多一条审计和一个 `StepRunUpdated`。
+一行里连着的两次转移在**同一个事务里分两次更新**：状态守卫逐次核转移，`ready → waiting` 一次更新会被拒，等待原因也只能在进入 `waiting` 时定，所以换等待原因要先回 `running`（内核席位在临时库上跑过）。
+事务外看不到中间的 `running`，代价是多一条审计和一个 `StepRunUpdated`。`waiting` 可以直接到 `succeeded` 或 `failed`，今天的 Worker 步就是这样结算的，只有开始和换等待原因才要两次。
 右边每一种分流都是 `disposition.ts` 已有的表，读的是这次尝试那一条请求：StepRun 上记下的请求 id（9.2 第 4 步；库里约束它必须属于这一个 StepRun），不按 `parent_worker_run_id`，也不按 `step_attempt` 去找（回放的行带旧尝试号，9.3）。
 
 ### 7.3 审批步的 StepRun
@@ -200,8 +200,8 @@ waiting(approval) ──resume──▶ running ──fail──▶ failed(actio
 ```
 pending ──unblock──▶ ready
 ready ──start──▶ running ──wait──▶ waiting(step_approval)                    同一事务两次转移：建 StepApproval(pending)，通知有权决定的人
-waiting(step_approval) ──resume──▶ running ──succeed──▶ succeeded            approved；与 StepApproval 的终结同一事务
-waiting(step_approval) ──resume──▶ running ──fail──▶ failed(not_approved)    rejected | expired；同上
+waiting(step_approval) ──succeed──▶ succeeded                                approved；由决定函数与 StepApproval 的终结同一事务写
+waiting(step_approval) ──fail──▶ failed(not_approved)                        rejected：决定函数同一事务写；expired：推进器同一事务写（9.4）
 failed(not_approved) ──请求人恢复目标时点名重问──▶ ready                      推进器自己从不重问
 未结束 ──修订移除──▶ superseded；──目标取消──▶ cancelled（同一事务把 StepApproval 改为 withdrawn）
 ```
@@ -332,7 +332,9 @@ pending ──步骤被取消或取代（同一事务）──▶ withdrawn
    **每次推进都拿，不先判断这次会不会开始操作步**（内核席位 2026-12-22 定）：请求人在事务开始前就已知，这把锁是共享的，推进事务里不调外部，持有时间短；先判断要多读一次，还留窗口。
    席位加上这一句跑了推进器现有的 129 条集成测试，全过。不把操作步的开始放进单独的事务：那要把阶段 D 的检查重做一遍，I-G9 与 I-G11「同一事务」的依据也没了。
    共用函数自己不拿这把锁（它跑在行锁之后，自己拿会把次序反过来），只核对本事务已持有，没有就抛错。
-   这个核对只对 `handle` 与 `platform` 两种来源：人经人工通道直接调 `request_action` 是第三种来源，今天不拿授权锁，照旧；`platform` 不能落进 `human` 那一支。
+   这个核对只对 `handle` 与 `platform` 两种来源：人经人工通道直接调 `request_action` 是第三种来源，今天不拿授权锁；`platform` 不能落进 `human` 那一支。
+   内核席位在临时库上试过：用 `pg_locks` 能准确查出本连接是否持有这把锁（实例号是有符号的哈希，要转成无符号再比，并限定锁的子号与当前库）；不分来源的话，人工通道的请求会被拒（952 条相关集成测试红 26 条）。
+   另一种写法是让人工通道也先拿这把共享锁，核对就不用分来源，同一批测试全过。两种都行，由抽共用函数的那个 PR（GO19b-1）选一种；核对函数放在 `lockIssuingAuthority` 旁边，锁的编号只在一处写。
 1. 锁 GoalRun 与 StepRun 后，开始前的检查，任一不过都不建请求、不占尝试：
    - 请求人能开始工作（`requesterStartAuthority`），对这个门现在能执行；否则 `paused(authority_lost)`。
    - **评测封存的暂停**（`hasActiveSealHold`）：`requesterStartAuthority` 不看它，步骤尝试、规划、评审、定时发起四处今天各自单独核。有暂停就 `paused(needs_decision)`，并照现有做法记 `writeProbeHoldRefusal`。
@@ -350,6 +352,7 @@ pending ──步骤被取消或取代（同一事务）──▶ withdrawn
    授权不够 `paused(authority_lost)`，定义变了或不可用 `paused(needs_decision)`（第 11 节），都不占尝试。
    共用函数抛出的错在这里接住并转成对应的等待或暂停，不让它回滚整次推进、累计到连续五次失败。只接点了名的几种（`ActionInDoubtError`、门被停用、Operation 不可用），
    并包一个 savepoint（先例是 `goal_planning_round`）；「没持有授权锁」是程序错，不接，让它抛出去。
+   接住 `ActionInDoubtError` 之后推进器要自己记一行拒绝的审计，写明是哪条请求结果不明：`request_action` 被这样拒绝时那一行是 `dispatch.ts` 另开事务记的，推进器不经过那里。在 savepoint 回滚之后写，才留得下。
 
 提交之后没有推进器要做的事：`ActionRequestUpdated` 事件让排水器去执行或让审批人收到通知，请求离开在途状态时现有的唤醒消费者把目标置到期。事务里不调门（遗留 1074 的规则）。
 
@@ -381,11 +384,13 @@ pending ──步骤被取消或取代（同一事务）──▶ withdrawn
 | 步骤审批 | `timeoutSeconds`，默认 24 小时，5 分钟到 7 天 | StepApproval `expired`，步骤 `failed(not_approved)`，通知请求人 |
 | 整个目标 | 墙钟预算（I-G6） | `paused(budget_exhausted)`，原样 |
 
-步骤审批的到期：目标在跑时由推进器处理，到期时间并进 `next_tick_at` 的候选，推进时看到已到期就转移。推进器只给 `running` 的目标排计时，所以目标暂停时到期由周期对账扫描处理（第 16 节），
-最多晚一个扫描周期；`decide_step_approval` 自己也核到期时间，过了就 409，不靠那一行已经被转成 `expired`。超时从不等于通过，也从不跳过（I-G15）。
+步骤审批的到期**只由推进器转移**（StepApproval 到 `expired`、StepRun 到 `failed(not_approved)`，同一事务），目标在跑还是暂停都一样：推进本来就覆盖暂停的目标，而且不看目标状态就先结算 `running` 与 `waiting` 的步骤。
+目标在跑时到期时间并进 `next_tick_at` 的候选；推进器只给 `running` 的目标排计时，所以暂停的目标靠周期对账扫描把它置到期（第 16 节），最多晚一个扫描周期。
+扫描自己不改行：它是跨工作区的裸语句，没有工作区上下文，按现有规则只写 `next_tick_at`，凡是改行、写审计与通知的都在推进里、在请求人的工作区上下文内做（内核席位指出，最初的写法让扫描去转移，破了这条规则）。
+`decide_step_approval` 自己也核到期时间，过了就 409，不靠那一行已经被转成 `expired`。超时从不等于通过，也从不跳过（I-G15）。
 
 目标暂停期间（包括所有者下的暂停）：决定**可以记录**，步骤随之成功或失败，但暂停的目标不开始任何新步骤，所以一条决定不会让被叫停的目标动起来。到期照墙钟走，不因暂停顺延。
-决定与到期都把 StepApproval 的终结和 StepRun 的转移写在同一个事务里（锁 GoalRun 与 StepRun），由决定函数或扫描做，不等推进器。
+决定由决定函数自己转移：StepApproval 的终结和 StepRun 的转移写在同一个事务里（锁 GoalRun 与 StepRun），并在同一事务里把目标置到期（`markGoalRunDue`），否则在跑的目标要等到下一次计时才往下走。
 
 ### 9.5 失败分流
 
@@ -549,7 +554,7 @@ Handle 通道**没有**新增能力。入口智能体经现有的 `get_goal` 看
 
 ## 15. 审计与可解释
 
-- StepRun 的每次转移照现有格式写审计与 `StepRunUpdated`，载荷带步骤种类与 `by: 'advancer'`。
+- StepRun 的每次转移照现有格式写审计与 `StepRunUpdated`，载荷带步骤种类与实际的来源：推进器做的写 `by: 'advancer'`；审批步由决定函数转移时，做的人是决定者，写决定者而不是推进器。
 - 平台发起的请求走 `requestAction` 的同一套审计，载荷带 `actorRuntime: 'platform'`、`stepRunId`、`stepAttempt`；策略决定记录照旧必有（I7）。
 - StepApproval 的建立、批准、拒绝、到期、撤回各一条审计；批准与拒绝另写一条 Decision 并挂 `decision_subjects`，带决定者、理由、他回传的卡片内容摘要（决定时与现算的核对过，所以它证明的是他看到并决定的那一张）。
 - 修订移除或绕开审批步，在修订的审计载荷里点名。
@@ -558,7 +563,7 @@ Handle 通道**没有**新增能力。入口智能体经现有的 `get_goal` 看
 
 ## 16. 可观测与故障恢复
 
-- 周期对账扫描：`waiting(approval)` 而请求已终结这一种，现有扫描已经覆盖（内核席位核过），操作步不用另加；要加的是审批步那一种，`waiting(step_approval)` 而 StepApproval 已终结或已到期，含目标暂停时的到期（9.4）。丢一个事件最多晚一个扫描周期。
+- 周期对账扫描：`waiting(approval)` 而请求已终结这一种，现有扫描已经覆盖（内核席位核过），操作步不用另加；要加的是审批步那一种：`waiting(step_approval)` 而审批已到期（含目标暂停时），扫描只把目标置到期，转移由推进做（9.4）。丢一个事件最多晚一个扫描周期。
 - 不变量巡检（`goal-invariant-checks.ts`）补 I-G10–I-G12、I-G15 的计数查询。现有的两条判断要**按步骤种类和请求来源分开**，不是加一路：内核席位造了一个等审批的操作步和一条平台发起的请求跑现有检查，
   I-G1 `attempts` 报它（`attempt_count` 是 1，Task 是 0；审批步同样会报），I-G9 `step-mismatch` 也报它（请求有步骤，却没有 Worker 的 Task）。I-G6 数步骤的那一处随 9.9 一起改。
 - 排水器的「队头待审批挡住同门同目标实例的后续请求」对平台发起的请求同样成立（GO12 的排队规则不变）。一个等审批的操作步会挡住别人对同一实例的写，这是既有行为，目标页与审批卡要写明在等它。
@@ -575,7 +580,7 @@ Handle 通道**没有**新增能力。入口智能体经现有的 `get_goal` 看
 | 共用函数 | 重构前后 `request_action` 的全部现有测试不改一行通过；同一组输入下 Worker 发起与平台发起得到相同的结论（表驱动，覆盖 R-37、MCP 信任、`autoApproveLow`、参数带疑似凭据、角色不够、平台禁用的 Operation、AgentPolicy 的上限、AgentProfile 排除的门、没有 Grant 的所有者、被暂停的请求人）；并发：请求人在读授权与写请求之间被停用，停用要等这次开始提交之后才成；评测封存的暂停生效时平台发起不建请求并记拒绝 |
 | 幂等 | 重复推进、提交前崩溃、`not_delivered` 重试、已执行后点名重做（回放旧行、不执行第二次、只重新验收）、结果不明时再发起（接住错误转成等待，不回滚推进） |
 | 钉住 | 定义在确认后被重新发布，步骤不开始、不占尝试；共用函数的两次读之间发布新版本，不建请求（同一行比较）；流程版本的钉住值随计划传递；定时任务到点时定义已变，那次运行失败并通知 |
-| 审批步 | 状态守卫下的两次转移（`ready → running → waiting`）在同一事务里通过；目标暂停时到期由扫描处理、过期后决定 409；两种审批人各自的有权与无权；成员角色、持有门授权但角色不够的人读不到也决定不了；投影不带审批人没有范围的门上的参数；回传的卡片摘要与现算不同时 409；Decision 只对有权的人可见；`requesterMayDecide` 两个取值；Handle 通道调不到（能力登记守卫）；服务主体不能决定；到期；暂停期间决定被记录但没有步骤开始；被拒后规划器不开轮 |
+| 审批步 | 状态守卫下的两次转移（`ready → running → waiting`）在同一事务里通过；目标暂停时到期：扫描置到期、推进来转移，过期后决定 409；决定后目标在同一事务里被置到期；两种审批人各自的有权与无权；成员角色、持有门授权但角色不够的人读不到也决定不了；投影不带审批人没有范围的门上的参数；回传的卡片摘要与现算不同时 409；Decision 只对有权的人可见；`requesterMayDecide` 两个取值；Handle 通道调不到（能力登记守卫）；服务主体不能决定；到期；暂停期间决定被记录但没有步骤开始；被拒后规划器不开轮 |
 | 修订 | 新增操作步、增删改审批步、改掉对审批步的依赖，都判大修订，自主轮不采纳；门清单刷新后，带一个已成功或在等审批的操作步的计划只加预算的修订能过（原样保留的条目不查摘要）；只重钉一步时别的条目不动；修订一个动作已执行过的操作步会再执行一次，确认卡点名 |
 | 巡检 | 正常的等审批操作步、等决定的审批步，I-G1、I-G9、I-G6 都不报；造出违规（平台来源的行没有步骤、非 `worker` 步有 Task）时各自报出 |
 | 预算 | 步骤数按 `attempt_count` 之和，对只有 Worker 步的目标与改之前相等；token 用完时操作步与审批步照常开始；等人耗尽墙钟后用同一计划加预算的修订恢复，在等的审批不受影响 |
