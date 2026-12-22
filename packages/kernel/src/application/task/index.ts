@@ -245,6 +245,7 @@ export {
 
 export {
   type GetOrCreateWorkerRunSourceInput,
+  findWorkerRunSource,
   getOrCreateWorkerRunSource,
 } from './worker-run-source.js';
 

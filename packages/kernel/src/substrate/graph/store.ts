@@ -113,6 +113,10 @@ export interface CallerPrincipal {
    * `viaAgent` flag this codebase carried before agent-kind principals existed — PR #84.)
    */
   readonly kind?: PrincipalKind;
+  /** Set when the caller speaks as one Worker run: that run's `worker_run` Source, `null` while the
+   *  run has recorded nothing. It is then the caller's only own origin (`ownsFactOrigin`) — not the
+   *  agent Principal `id`, which every run of the same definition shares. */
+  readonly runSourceId?: string | null;
 }
 
 // -------------------------------------------------------------------------------------------

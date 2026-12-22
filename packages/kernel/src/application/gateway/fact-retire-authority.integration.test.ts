@@ -75,7 +75,8 @@ describe.runIf(DATABASE_URL !== undefined)(
     // Callers
     // ---------------------------------------------------------------------------------------
 
-    /** A Handle's verified claims under a real session of `kind`. */
+    /** A Handle's verified claims under a real session of `kind`; a `worker_run` one's session has
+     *  its WorkerRun, one more run of the same definition's. */
     async function handle(
       kind: 'worker_run' | 'service',
       obo: string,
@@ -86,7 +87,20 @@ describe.runIf(DATABASE_URL !== undefined)(
            values ($1, $2, $3, $2, 'active') returning id`,
           [workspaceId, obo, kind],
         );
-        return inserted.rows[0]?.id ?? '';
+        const sessionId = inserted.rows[0]?.id ?? '';
+        if (kind === 'worker_run') {
+          await client.query(
+            `with task as (
+               insert into tasks (workspace_id, status, on_behalf_of, worker_definition_id,
+                                  worker_definition_version, input)
+               values ($1, 'running', $2, $3, 1, '{}'::jsonb) returning id
+             )
+             insert into worker_runs (workspace_id, status, task_id, session_id, agent_principal_id)
+             select $1, 'running', task.id, $4, $5 from task`,
+            [workspaceId, obo, randomUUID(), sessionId, workerAgent],
+          );
+        }
+        return sessionId;
       });
       const now = Math.floor(Date.now() / 1000);
       return {
@@ -344,21 +358,14 @@ describe.runIf(DATABASE_URL !== undefined)(
         collectorKey: both('refused'),
       };
       return {
-        'the member’s own': {
-          ...refusedForAgents,
-          worker: both('own'),
-          person: both('own'),
-        },
-        // A supersede is a re-assertion: with no Activity of its own Source named, the call's
-        // origin is the caller, not that Source (I5), as `assert_fact` would have it.
-        'the member’s own Source': {
-          ...refusedForAgents,
-          worker: { invalidate: 'own', supersede: 'refused' },
-          person: both('own'),
-        },
+        // The person's Worker speaks for itself, not as the person (`fact-author.ts`).
+        'the member’s own': { ...refusedForAgents, person: both('own') },
+        'the member’s own Source': { ...refusedForAgents, person: both('own') },
         'a Worker run of the member’s': refusedForAgents,
         'an attachment of the member’s': refusedForAgents,
         'another member’s own': refusedForAgents,
+        // A supersede is a re-assertion: with no Activity of its own Source named, the call's
+        // origin is the caller, not that Source (I5), as `assert_fact` would have it.
         'the collector’s Source': {
           ...refusedForAgents,
           collectorHandle: { invalidate: 'own', supersede: 'refused' },

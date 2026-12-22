@@ -230,7 +230,17 @@ describe.runIf(DATABASE_URL !== undefined)(
         const activityId = await newActivity();
         const params = {
           assert_fact: { ...edge, properties: { replicas: 2 }, activityId },
-          submit_observations: observing(await newSource('private'), activityId, 3),
+          // The Container alone: the two calls meet on the Activity, not on the Fact's row.
+          submit_observations: {
+            sourceId: await newSource('private'),
+            activityId,
+            observations: [
+              {
+                objectType: 'Container',
+                identity: { composeProjectId: host, serviceName: 'web' },
+              },
+            ],
+          },
         };
         const handlers = {
           assert_fact: assertFactHandler,
@@ -317,7 +327,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     it('an origin whose Source cannot be read is not the caller’s', async () => {
       expect(
         await as(member, (client) =>
-          ownsFactOrigin(client, workspaceId, member, { kind: 'source', id: randomUUID() }),
+          ownsFactOrigin(client, workspaceId, { id: member }, { kind: 'source', id: randomUUID() }),
         ),
       ).toMatchObject({ own: false });
     });
