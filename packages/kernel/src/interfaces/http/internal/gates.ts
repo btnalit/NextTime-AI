@@ -1,4 +1,4 @@
-import { UnstorableTextError } from '@nexttime/shared';
+import { type GateChangeScopeAnswer, UnstorableTextError } from '@nexttime/shared';
 import type { FastifyInstance } from 'fastify';
 import type { PoolLike } from '../../../adapters/db/pool.js';
 import { withWorkspace } from '../../../adapters/db/pool.js';
@@ -6,8 +6,10 @@ import {
   type AnnounceBody,
   AnnounceBodySchema,
   type ConnectorFitRefusal,
+  GATE_ID_PATTERN,
   listHostedGateDefinitions,
   loadConnectorPresets,
+  readChangeScopeAllowed,
   storableAnnouncement,
   upsertAnnouncement,
   withPresetOperations,
@@ -229,6 +231,35 @@ export async function registerGatesRoutes(
       result: { gateId: outcome.gateId, status: outcome.status, created: outcome.created },
     });
   });
+
+  // Legacy 1153: the list of targets a packaged gate's change Operations may act on, which the gate
+  // reads before each one and refuses anything else. A read here, rather than a field on the call:
+  // every gate holds the same kernel → gate token, so a list that came with the call could be
+  // widened by whoever makes it, and one the gate kept would outlive an administrator taking a
+  // name off it. The gates share one credential on this side too, so one packaged gate can read
+  // another's list — names an administrator chose, never a credential, and nothing it can change.
+  app.get<{ Params: { gateId: string } }>(
+    '/internal/gates/:gateId/change-scope',
+    async (request, reply) => {
+      const { gateId } = request.params;
+      const allowed = GATE_ID_PATTERN.test(gateId)
+        ? await withWorkspace(
+            deps.pool,
+            { workspaceId: ADMIN_PLACEHOLDER, principalId: ADMIN_PLACEHOLDER },
+            (client) => readChangeScopeAllowed(client, gateId),
+            { skipRoleSwitch: true },
+          )
+        : undefined;
+      if (allowed === undefined) {
+        return reply.status(404).send({
+          ok: false,
+          error: { code: 'gate_not_found', message: 'no packaged gate instance has this id' },
+        });
+      }
+      const result: GateChangeScopeAnswer = { gateId, allowed };
+      return reply.status(200).send({ ok: true, result });
+    },
+  );
 
   // P-B2a (决定 ⑥): the generic gate host pulls the instances it must serve — the same trust
   // direction as announce (internal token, gate → kernel), so no kernel → host credential exists.

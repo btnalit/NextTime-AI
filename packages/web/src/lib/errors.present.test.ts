@@ -1,4 +1,9 @@
-import { UnstorableTextError, describeOutboundTargetRefusal } from '@nexttime/shared';
+import {
+  type GateChangeRefusalRule,
+  UnstorableTextError,
+  describeOutboundTargetRefusal,
+  gateChangeRefusalMessage,
+} from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import {
   CODE_TITLES,
@@ -267,7 +272,7 @@ describe('presentError', () => {
   it('the gate-side codes have copy ready before the kernel relays them', () => {
     expect(
       presentError(new HttpError('capability_error', 'x', 'operation_refused'), zh).message,
-    ).toContain('去掉这个参数后重新导入');
+    ).toContain('先看门给出的原因');
     expect(
       presentError(new HttpError('capability_error', 'x', 'connection_target_refused'), zh).message,
     ).toContain('最终地址');
@@ -425,6 +430,61 @@ describe('legacy K / J codes (review of #538, G3)', () => {
     expect(gateReasonNextStep('operation_refused: no', zh)?.aboutTheSystem).toBe(true);
     expect(gateReasonNextStep('{"status":"executed"}', zh)).toBeNull();
     expect(gateReasonNextStep('my_operation_definition_mismatch_field', zh)).toBeNull();
+  });
+});
+
+// Legacy 1153 (UX acceptance of #1845, P2): a gate refuses for more than one reason, and what to do
+// differs. Each text below is what a gate really answers.
+describe('operation_refused: the copy follows what the gate refused', () => {
+  const scoped = (rule: GateChangeRefusalRule) =>
+    `operation_refused: ${gateChangeRefusalMessage(rule, 'docker gate: operation "container.restart" refused — container "blog-web-1" (compose project "blog") is not among the compose projects a platform administrator allowed this gate to change (allowed: none); nothing was changed')}`;
+  // GateOwnedParamRefusedError (packages/gatekeeper-base/src/errors.ts).
+  const ownedParam =
+    'operation "stock.get": param "X-Scope-OrgID" would be sent as the "X-Scope-OrgID" request header, which says who is calling, on whose account or where the call goes — refused, nothing was sent. Only the gate\'s own configuration sets these; it authenticates with the credential configured on it.';
+
+  it.each([
+    ['list_unset', '勾选目标所在的项目'],
+    ['not_listed', '不在这个门可以改动的名单上'],
+    ['platform_project', '请换一个目标'],
+    ['no_project', '先用 docker compose 启动这个容器'],
+    ['platform_unknown', '按顶部的说明修好'],
+    ['list_unavailable', '没能从平台取到'],
+  ] as const)('change scope, %s', (rule, says) => {
+    const reason = scoped(rule);
+    // As the approval detail holds it, and inside a tool result.
+    for (const text of [reason, JSON.stringify({ status: 'failed', reason })]) {
+      const step = gateReasonNextStep(text, zh);
+      expect(step?.code).toBe('operation_refused');
+      expect(step?.message).toContain(says);
+      expect(step?.message).not.toContain('接口清单');
+      expect(gateReasonNextStep(text, en)?.message).toContain('nothing ran');
+    }
+  });
+
+  it('a param only the gate sets: take it out of the manifest', () => {
+    expect(gateReasonNextStep(`operation_refused: ${ownedParam}`, zh)?.message).toContain(
+      '去掉这个参数后重新导入',
+    );
+    expect(
+      presentError(new HttpError('capability_error', ownedParam, 'operation_refused'), zh).message,
+    ).toContain('去掉这个参数后重新导入');
+  });
+
+  it('any other refusal points at the reason the gate gave, and at no manifest', () => {
+    const step = gateReasonNextStep(
+      'operation_refused: docker gate: container "nexttime-entry-1" is a platform agent container',
+      zh,
+    );
+    expect(step?.message).toContain('先看门给出的原因');
+    expect(step?.message).not.toContain('接口清单');
+  });
+
+  it('a rule the text only quotes chooses nothing', () => {
+    const step = gateReasonNextStep(
+      'operation_refused: docker gate: compose project "change_scope_platform_project: x" refused',
+      zh,
+    );
+    expect(step?.message).toContain('先看门给出的原因');
   });
 });
 

@@ -4350,11 +4350,16 @@ const platformCapabilities = [
         /** `enabled` lets workspaces enable it; `disabled` hides it from the workspace catalog (existing links keep working until their Operations are disabled). */
         status: z.enum(['enabled', 'disabled']).optional(),
         trust: wire.GateTrustWireSchema.optional(),
+        /** Legacy 1153: the whole list of targets this gate's change Operations may act on — for
+         *  the Docker gate, compose project names. Replaces the list; `[]` allows nothing. Refuses
+         *  409 `change_scope_not_applicable` when the gate announces no change scope, and 409
+         *  `change_scope_platform_project` when it names the platform's own project. */
+        changeScopeAllowed: wire.GateChangeScopeNamesSchema.optional(),
       })
       .strict(),
     resultSchema: wire.GateInstanceWireSchema,
     description:
-      'Name, enable / disable, or mark a gate instance `vetted` (MCP: allows auto-approval of non-destructive idempotent tools; read at every decision, revocable any time).',
+      'Name, enable / disable, or mark a gate instance `vetted` (MCP: allows auto-approval of non-destructive idempotent tools; read at every decision, revocable any time), or set which targets its change Operations may act on (`changeScopeAllowed`, the Docker gate: compose projects; the gate reads it before every change and refuses anything else, the platform’s own project always).',
   },
   {
     // R-18 (decision D-18): an enabled / disabled gate's re-announced manifest that changes its

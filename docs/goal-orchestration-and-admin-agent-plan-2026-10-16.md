@@ -117,6 +117,12 @@ Task / WorkerRun 与转移日志（每次转移发 `TaskUpdated`，`task/transit
 
 不重开 `graph-ai-middle-platform-design.md` §5 的模型，只在执行层与治理层增量。命名沿用现有词汇；新增概念均为**提议**。
 
+> **2026-12-22 注**：S11 已于 2026-12-21 关闭，本节的概念大部分已实现，现状的摘要在设计文档 §5.9（术语表）与 §5.10。本节保留作方案与决定记录，
+> 与代码不同的四处以代码为准：① ChangeSegment 的状态从 `applied` 开始，§3.4 里 `draft → submitted → validated → approved → applying` 这几段没有做成状态
+> （干跑、审阅、摘要比对发生在应用之前，不落行）；② 能力上限常量叫 `ADMIN_AGENT_CEILING_CAPABILITIES`，不是 `ADMIN_AGENT_CEILING`；③ I-A6 的机制是
+> 「管理员 Agent 的会话只能开在试验工作区」（会话种类 `admin_agent`，主体是管理员本人的 Principal），不是「它在生产工作区没有 Principal」；
+> ④ ChangeProposal 与代码层没有实现（W5 的决策门没过）。目标规划器的不变量在代码注释里写作 I-P1–I-P7，文档里叫 I-PL1–I-PL7（设计文档 §5.10.4）。
+
 ### 3.1 新概念
 
 | 概念 | 属于 | 含义 | 与现有概念的边界 |

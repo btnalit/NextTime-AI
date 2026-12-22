@@ -59,6 +59,11 @@
 # Turn is answered — a two-page PDF read by the parser, its pages read back, sent in a message, and
 # with documents off again refused while the ready one still reads; otherwise one NOTE line.
 #
+# The docker gate changes only the compose projects a platform administrator listed on its instance
+# (legacy 1153). The container restarted here runs in a project of its own; the run lists that one
+# project beside whatever is listed and takes it off again at the end, a list that was never set
+# back to never set (scripts/lib/restart-target.sh).
+#
 # --keep skips removing the accept-s2 fixture containers (leaves the fixtures/gates/workspace up
 # for inspection). --keep does not skip the fake-provider restore below — the EXIT trap always
 # runs.
@@ -200,6 +205,9 @@ fi
 # --real only: the admin agent ticket journey (AA5 plan §5.8) under the real model, once — see that
 # file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-real-admin-agent.sh"
+# The throwaway container the docker gate restarts (S2.12 step 2), in a compose project of its own,
+# and that project on the gate's list (legacy 1153) — see that file's own header comment.
+. "$(dirname "$0")/lib/restart-target.sh"
 require_driver
 
 # `set -u` is active from the top of this script — pre-set every variable cleanup_step reads so
@@ -223,8 +231,12 @@ CLEANUP_DONE=0
 # this trap can ever fire, so referencing it here by name is safe even though its body sits later
 # in the file — the same forward-reference the existing accept_provider_restore trap already relies
 # on (that one's defined in the sourced lib, so this was never in question for it).
+# Signals are ignored from here on (as restore.sh's handler_mode does): with the terminal gone the
+# cleanup's first `echo` raises SIGPIPE, and that alone used to end it there — the containers left
+# running, and the restart target's project left on the docker gate's list.
 on_exit() {
   rc=$?
+  trap '' INT TERM HUP PIPE
   if [ "$CLEANUP_DONE" -eq 0 ]; then
     CLEANUP_DONE=1
     cleanup_step
@@ -444,12 +456,12 @@ fixtures_secrets_step() {
 }
 
 fixtures_up_step() {
-  up_out=$(docker compose --profile accept-s2 up -d accept-s2-sshd accept-s2-openapi accept-s2-restart-target 2>&1)
+  up_out=$(docker compose --profile accept-s2 up -d accept-s2-sshd accept-s2-openapi 2>&1)
   up_rc=$?
   if [ "$up_rc" -ne 0 ]; then
     fail "fixtures-up" "docker compose up failed: $(printf '%s' "$up_out" | tail -20)"
   fi
-  pass "fixtures-up" "accept-s2-sshd, accept-s2-openapi, accept-s2-restart-target up"
+  pass "fixtures-up" "accept-s2-sshd, accept-s2-openapi up"
 
   # R-01: each gate holds its own connection secret before it starts — and before
   # create_connection first calls it (connections_step passes the same secret). The fixtures live
@@ -485,15 +497,8 @@ fixtures_up_step() {
   esac
   pass "fixtures-gates-up" "accept-s2-ssh-gate, accept-s2-http-gate healthy on their own connection secrets; the platform gate token is refused"
 
-  restart_target_id=$(docker compose ps -q accept-s2-restart-target)
-  if [ -z "$restart_target_id" ]; then
-    fail "fixtures-restart-target" "accept-s2-restart-target container id not found"
-  fi
-  RESTART_TARGET_ID=$(docker inspect "$restart_target_id" --format '{{.Id}}')
-  if [ -z "$RESTART_TARGET_ID" ]; then
-    fail "fixtures-restart-target" "could not resolve full container id for accept-s2-restart-target"
-  fi
-  pass "fixtures-restart-target" "restart target container id=$RESTART_TARGET_ID"
+  restart_target_up || fail "fixtures-restart-target" "$RESTART_TARGET_ERROR"
+  pass "fixtures-restart-target" "restart target container id=$RESTART_TARGET_ID, in compose project $RESTART_TARGET_PROJECT"
 }
 
 # S2.12 deliverable 1 + the S2.13 acceptance sentence folded into this task ("find_operations
@@ -622,6 +627,10 @@ connections_step() {
   esac
   docker_connector_mode=$(psql_ws "select mode from connectors where name='docker'")
   [ "$docker_connector_mode" = "platform_preset" ] || fail "connect-docker-platform-enable" "connector 'docker' is in mode '$docker_connector_mode', not platform_preset — an administrator's decision; set it on the integrations page before running S2"
+
+  # Legacy 1153: which compose projects the gate may change is the administrator's list too.
+  restart_target_allow || fail "connect-docker-change-scope" "$RESTART_TARGET_ERROR"
+  pass "connect-docker-change-scope" "gatekeeper-docker may change compose project $RESTART_TARGET_PROJECT (administrator step done as SQL; the list was $RESTART_TARGET_LIST_WAS before)"
 
   # `enable_gate_instance` refuses an instance that has not announced any Operations yet
   # (`gate_not_ready`); a gate that has just started needs a moment.
@@ -984,6 +993,38 @@ step2_docker_restart() {
   pass "step2-explain" "explain(Fact) -> Observation -> Activity -> Source + Principal chain resolved for the whole find_workers-less docker-restart run"
 
   DOCKER_RESTART_FACT_ID="$fact_id"
+}
+
+# Legacy 1153: what the docker gate may change does not depend on who approved it. alice asks for a
+# restart of a container of the platform's own compose project and approves it herself; the gate
+# refuses it, the request ends `failed` with the gate's reason, and the container was not touched.
+# The container is accept-s2-openapi, another fixture: were the gate to restart it, nothing real
+# would have been.
+docker_change_scope_step() {
+  own_id=$(docker compose --profile accept-s2 ps -q accept-s2-openapi </dev/null 2>/dev/null)
+  own_started_before=$(docker inspect -f '{{.State.StartedAt}}' "$own_id" 2>/dev/null)
+  [ -n "$own_id" ] && [ -n "$own_started_before" ] || fail "docker-change-scope" "could not read accept-s2-openapi's container id and StartedAt"
+  out=$(cap "$ALICE_KEY" request_action "{\"gatekeeperId\":\"$GATEKEEPER_ID_DOCKER\",\"operation\":\"container.restart\",\"params\":{\"id\":\"$own_id\"}}" "d.result.id")
+  scope_ar_id=$(parse_kv "$out" EXTRACTED)
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] && [ -n "$scope_ar_id" ] || fail "docker-change-scope" "request_action(container.restart) HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  out=$(cap "$ALICE_KEY" approve "{\"actionRequestId\":\"$scope_ar_id\"}" "")
+  [ "$(parse_kv "$out" HTTP_STATUS)" = "200" ] || fail "docker-change-scope" "approve HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+  scope_ar=""
+  attempt=0
+  while [ "$attempt" -lt 15 ]; do
+    out=$(cap "$ALICE_KEY" get_action "{\"actionRequestId\":\"$scope_ar_id\"}" "d.result.status+' '+(d.result.failureReason||'')")
+    scope_ar=$(parse_kv "$out" EXTRACTED)
+    case "$scope_ar" in executed* | failed*) break ;; esac
+    attempt=$((attempt + 1))
+    sleep 2
+  done
+  case "$scope_ar" in
+    "failed operation_refused: change_scope_platform_project: "*) ;;
+    *) fail "docker-change-scope" "an approved restart of a container of the platform's own compose project must end failed with the docker gate's refusal; $scope_ar_id reads '$scope_ar'" ;;
+  esac
+  own_started_after=$(docker inspect -f '{{.State.StartedAt}}' "$own_id" 2>/dev/null)
+  [ "$own_started_after" = "$own_started_before" ] || fail "docker-change-scope" "accept-s2-openapi's StartedAt changed ($own_started_before -> $own_started_after) although $scope_ar_id was refused"
+  pass "docker-change-scope" "$scope_ar_id, approved, was refused by the docker gate: accept-s2-openapi is in the platform's own compose project; the container did not restart, and the request carries the reason"
 }
 
 # S2.12 step 3: "A asks '测试 API 的 GET 返回什么' -> the entry agent observes directly through the
@@ -1526,8 +1567,10 @@ step9_goal_from_chat() {
 
 cleanup_step() {
   # Set here, not only in on_exit: the explicit end-of-run call must also disarm the EXIT trap,
-  # or cleanup runs (and reports PASS) a second time on the normal exit.
+  # or cleanup runs (and reports PASS) a second time on the normal exit. Disarmed, it must also not
+  # be cut short by a signal, as in on_exit.
   CLEANUP_DONE=1
+  trap '' INT TERM HUP PIPE
   # First, --keep or not: a service the goal scenarios' S2 killed is started again (everything
   # below calls the kernel), a row lock S12 or S2 still holds is ended and a turn fake-llm still
   # holds is released — none of them is a fixture to keep (goal_cleanup_live_work). Nor is alice's
@@ -1549,7 +1592,7 @@ cleanup_step() {
   admin_agent_tickets_cleanup
   admin_agent_cleanup
   if [ "$KEEP" -eq 1 ]; then
-    echo "cleanup: --keep set, leaving accept-s2 fixtures/gates/workspace up"
+    echo "cleanup: --keep set, leaving accept-s2 fixtures/gates/workspace up; compose project $RESTART_TARGET_PROJECT stays on the list of projects gatekeeper-docker may change"
     return
   fi
   # A goal step 9 or the goal scenarios confirmed but did not see end (a poll that ran out, a
@@ -1567,13 +1610,16 @@ cleanup_step() {
   resident_reclaim "$ALICE_PRINCIPAL_ID" >/dev/null 2>&1
   resident_reclaim "$BOB_PRINCIPAL_ID" >/dev/null 2>&1
   # `down` on a profile also stops every default-profile service (postgres/kernel/…), which broke
-  # running accept_s3.sh right after this script (STATUS leftover 26) — `rm -sf` the seven accept-s2
-  # fixture/gate containers by name instead, leaving the rest of the stack untouched.
-  down_out=$(docker compose --profile accept-s2 rm -sf accept-s2-sshd accept-s2-openapi accept-s2-mcp accept-s2-ssh-gate accept-s2-http-gate accept-s2-tickets-gate accept-s2-restart-target 2>&1)
+  # running accept_s3.sh right after this script (STATUS leftover 26) — `rm -sf` the six accept-s2
+  # fixture/gate containers by name instead, leaving the rest of the stack untouched. The seventh,
+  # the restart target, has a compose project of its own (lib/restart-target.sh).
+  down_out=$(docker compose --profile accept-s2 rm -sf accept-s2-sshd accept-s2-openapi accept-s2-mcp accept-s2-ssh-gate accept-s2-http-gate accept-s2-tickets-gate 2>&1)
   down_rc=$?
   if [ "$down_rc" -ne 0 ]; then
     echo "cleanup: docker compose --profile accept-s2 rm -sf failed: $down_out" >&2
   fi
+  restart_target_disallow || echo "cleanup: $RESTART_TARGET_ERROR" >&2
+  restart_target_down || echo "cleanup: $RESTART_TARGET_ERROR" >&2
   # Workspace/principal/chat/activity/graph rows are the audit trail (design doc §12) — left in
   # place on purpose, same precedent as accept_s1.sh's own cleanup_step. The entry containers
   # themselves are not part of that audit trail — reclaimed (removed, not just stopped) above.
@@ -2201,6 +2247,7 @@ else
   image_scenario_step
   doc_scenario_step
   step2_docker_restart
+  docker_change_scope_step
   step3_observe_no_worker
   step4_step5_ssh_always_allow
   step6_env_and_egress

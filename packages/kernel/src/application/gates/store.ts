@@ -2,6 +2,7 @@ import type {
   AvailableGateInstanceWire,
   ConnectorWire,
   ExternalRuntimeWire,
+  GateChangeScopeWire,
   GateHostedDefinitionWire,
   GateInstanceWire,
   Operation,
@@ -9,6 +10,7 @@ import type {
 } from '@nexttime/shared';
 import {
   CONNECTOR_NAME_PATTERN,
+  GateAnnouncedChangeScopeSchema,
   GateHostedDefinitionWireSchema,
   OperationSchema,
   UnstorableTextError,
@@ -79,6 +81,9 @@ export const AnnounceBodySchema = z
     healthEndpoint: z.string().max(500).optional(),
     displayName: z.string().min(1).max(120).optional(),
     operations: z.array(OperationSchema).max(500),
+    /** Legacy 1153: what this gate's change Operations could act on. Absent for a gate that holds
+     *  its changes to no list (most gates). */
+    changeScope: GateAnnouncedChangeScopeSchema.optional(),
   })
   .strict();
 export type AnnounceBody = z.infer<typeof AnnounceBodySchema>;
@@ -144,6 +149,8 @@ interface GateInstanceDbRow {
   definition: unknown;
   pending_operations: unknown;
   pending_announced_at: Date | null;
+  change_scope_announced: unknown;
+  change_scope_allowed: string[] | null;
 }
 
 const GATE_INSTANCE_SELECT = `
@@ -151,6 +158,7 @@ const GATE_INSTANCE_SELECT = `
          g.health_endpoint, g.operations, g.status, g.trust, g.health, g.last_seen_at,
          g.last_checked_at, g.created_at, g.updated_at, g.hosted, g.definition,
          g.pending_operations, g.pending_announced_at,
+         g.change_scope_announced, g.change_scope_allowed,
          (select count(*)::int from workspace_gate_links l where l.gate_id = g.gate_id)
            as enabled_workspace_count
     from gate_instances g`;
@@ -209,6 +217,16 @@ export function pendingManifestOf(row: {
   };
 }
 
+/** Legacy 1153: the instance's change scope — what its gate announced with the list an administrator
+ *  set (`null`: not set) — or `null` when the gate announces none. */
+export function changeScopeOf(row: {
+  change_scope_announced: unknown;
+  change_scope_allowed: string[] | null;
+}): GateChangeScopeWire | null {
+  const announced = GateAnnouncedChangeScopeSchema.safeParse(row.change_scope_announced);
+  return announced.success ? { ...announced.data, allowed: row.change_scope_allowed } : null;
+}
+
 /** S8 W1-C (leftover 48 "GateInstanceWire 只有 enabledWorkspaceCount 无工作区列表"): the bound on
  *  `enablingWorkspaces` — `enabledWorkspaceCount` stays the true, untruncated total either way. */
 export const ENABLING_WORKSPACES_LIMIT = 20;
@@ -237,6 +255,7 @@ export function toWireGateInstance(
     definition: hostedDefinitionOf(row.definition),
     operations: operations.map(toWireGateOperation),
     pendingManifest: pendingManifestOf(row),
+    changeScope: changeScopeOf(row),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -610,6 +629,10 @@ export async function upsertAnnouncement(
     held &&
     !identityMismatch &&
     canonicalJson(before?.pending_operations ?? null) !== canonicalJson(body.operations);
+  // Legacy 1153: what the gate reports, replaced whole by every announcement from a matching
+  // identity; never `change_scope_allowed`, which only `update_gate_instance` writes.
+  const announcedChangeScope =
+    body.changeScope === undefined ? null : JSON.stringify(body.changeScope);
   if (!frozen) {
     // Only where the announced connector is about to be written (`gate_instances.connector`
     // references it) — never for a refused or a frozen announcement. P1 (review of #644): the same
@@ -633,8 +656,8 @@ export async function upsertAnnouncement(
     await client.query(
       `insert into gate_instances
          (gate_id, connector, display_name, transport_kind, target, endpoint, health_endpoint,
-          operations, status, health, last_seen_at, updated_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'discovered', 'ok', now(), now())`,
+          operations, change_scope_announced, status, health, last_seen_at, updated_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, 'discovered', 'ok', now(), now())`,
       [
         body.gateId,
         body.connector,
@@ -644,6 +667,7 @@ export async function upsertAnnouncement(
         body.endpoint,
         body.healthEndpoint ?? null,
         JSON.stringify(body.operations),
+        announcedChangeScope,
       ],
     );
   } else if (frozen) {
@@ -658,6 +682,7 @@ export async function upsertAnnouncement(
                 when pending_operations is not distinct from $7::jsonb then pending_announced_at
                 else now() end,
               health_endpoint = case when $4 then health_endpoint else $5 end,
+              change_scope_announced = case when $4 then change_scope_announced else $8::jsonb end,
               status = $6,
               status_before_lost = null,
               health = case when $4 then 'unknown' else 'ok' end,
@@ -672,6 +697,7 @@ export async function upsertAnnouncement(
         body.healthEndpoint ?? null,
         status,
         pendingManifest,
+        announcedChangeScope,
       ],
     );
   } else {
@@ -688,6 +714,7 @@ export async function upsertAnnouncement(
                 when $9::jsonb is null then null
                 when pending_operations is not distinct from $9::jsonb then pending_announced_at
                 else now() end,
+              change_scope_announced = $10::jsonb,
               status = $8,
               status_before_lost = null,
               health = 'ok',
@@ -704,6 +731,7 @@ export async function upsertAnnouncement(
         liveManifest,
         status,
         pendingManifest,
+        announcedChangeScope,
       ],
     );
   }
@@ -819,6 +847,38 @@ export async function updateGateInstance(
       where gate_id = $1`,
     [gateId, patch.displayName ?? null, patch.status ?? null, patch.trust ?? null],
   );
+}
+
+/** Legacy 1153: replaces the list of targets this instance's change Operations may act on; returns
+ *  the list it replaced (`null`: never set). The row is locked across both, so the audit's
+ *  before / after is what this write really did. */
+export async function setChangeScopeAllowed(
+  client: PoolClient,
+  gateId: string,
+  allowed: readonly string[],
+): Promise<string[] | null> {
+  const before = await client.query<{ change_scope_allowed: string[] | null }>(
+    'select change_scope_allowed from gate_instances where gate_id = $1 for update',
+    [gateId],
+  );
+  await client.query(
+    'update gate_instances set change_scope_allowed = $2::text[], updated_at = now() where gate_id = $1',
+    [gateId, allowed],
+  );
+  return before.rows[0]?.change_scope_allowed ?? null;
+}
+
+/** Legacy 1153: the list a packaged gate reads before a change, as it stands now. `undefined` for
+ *  an id no packaged gate announced — a gate-host instance has no change scope. */
+export async function readChangeScopeAllowed(
+  client: PoolClient,
+  gateId: string,
+): Promise<string[] | null | undefined> {
+  const result = await client.query<{ change_scope_allowed: string[] | null }>(
+    'select change_scope_allowed from gate_instances where gate_id = $1 and not hosted',
+    [gateId],
+  );
+  return result.rows[0]?.change_scope_allowed;
 }
 
 export type ConfirmPendingManifestOutcome =
