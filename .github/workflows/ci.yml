@@ -113,9 +113,6 @@ jobs:
       - name: Domain terms guard unit tests (legacy 1165)
         run: node --test scripts/guards/domain-terms.test.mjs
 
-      - name: The design document's type names and invariant numbers match the code (scripts/guards/domain-terms.mjs, design §5.9)
-        run: node scripts/guards/domain-terms.mjs
-
       - name: Reversibility-probe verdict unit tests (scripts/reversibility-triage.mjs)
         run: node --test scripts/reversibility-triage.test.mjs
 
@@ -423,8 +420,9 @@ jobs:
           fi
 
       # The dev-loop checks live in this job because it also runs on docs-only changes, which are
-      # the changes that edit the files they read (docs/runbooks/dev-loop.md §5). Neither needs an
-      # install: both are dependency-free and run on the runner's own Node.
+      # the changes that edit the files they read (docs/runbooks/dev-loop.md §5), and so does the
+      # domain-terms guard below. None needs an install: all are dependency-free and run on the
+      # runner's own Node.
       #
       # Against the base (the merge commit's first parent, as the ratchet step in `quality`) a doc
       # budget ceiling in docs/state/loop.json only goes down; a reviewed raise carries the
@@ -450,3 +448,6 @@ jobs:
 
       - name: Review routing map is well-formed (docs/state/review-map.json — scripts/review-route.mjs)
         run: node scripts/review-route.mjs --check
+
+      - name: The design document's type names and invariant numbers match the code (scripts/guards/domain-terms.mjs, design §5.9)
+        run: node scripts/guards/domain-terms.mjs

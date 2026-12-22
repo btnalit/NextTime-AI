@@ -228,6 +228,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | `release.md` 新的 §3 小节第一行写明主机步骤与是否要维护者本人 | 同上（`release.hostStepTagFromSection` 起） | 同上 |
 | 写「主机步骤：无」却提到主机配置变量或「别的安装」的 §3 小节带「主机配置依赖」标签，标签里的名字是主机配置变量 | 同上（`release.hostConfigDepFromSection` 起） | 同上 |
 | `loop.json` 里的主机版本是一个发布 tag | 同上 | 同上 |
+| 不变量编号的前缀与范围在设计文档 §5.9 登记过，一组编号只在一份文档里定义；术语表的类型名、状态机与事件名和 `packages/shared` 的源码一致 | `scripts/guards/domain-terms.mjs` | 同上 |
 | 路由表引用的席位都存在，R1 以上至少一个席位，每条路径都还对得上它点名的文件（只剩同名测试不算；目录通配里少一个文件查不出） | `scripts/review-route.mjs --check` | 同上 |
 | 合并前：检查全绿、不落后、席位都通过当前 head、热文档没被别人改 | `scripts/pr-gate.mjs merge` | 合并线程，每次合并前 |
 | 仓库所有者以外的账户写的裁定行只对 `delegableSeats` 算数；`--steward` 只给所有者的 PR；门脚本与路由表是 base 的 | 同上 | 同上（控制台车道合自己的 PR 前也跑） |

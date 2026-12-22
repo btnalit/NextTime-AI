@@ -15,7 +15,9 @@
 // Rule 3 cannot tell one set from another inside the same range when neither is in a document: a
 // code comment that starts its own I-A1 is still for the reviewer to notice.
 //
-// Reads packages/shared/dist, like vocabulary.mjs: build shared first.
+// Reads the source of packages/shared, not its build: CI runs this in the `guards` job, which has no
+// install and also runs on a docs-only change, the one that brings a plan's new numbers. The unit
+// tests, in `quality`, hold the names read from the source to the build's.
 // Run: `node scripts/guards/domain-terms.mjs` (also part of `pnpm ci:guards`).
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -24,7 +26,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const DESIGN = 'docs/graph-ai-middle-platform-design.md';
-const SHARED_DIST = 'packages/shared/dist';
+const SHARED_SRC = 'packages/shared/src';
 
 /** Names the document may use although packages/shared does not export them, and why. */
 export const NOT_IN_SHARED = {
@@ -162,26 +164,42 @@ export function numberFindings(rel, text, prefixes) {
     const files = defined && rangeOf(prefix, n)?.files;
     if (files && !files.includes(rel)) {
       findings.push(
-        `${rel}:${i + 1}: ${defined} is defined here, but §5.9 says it is defined in ${files.join(', ') || 'no document'}: a set of its own needs a prefix of its own`,
+        `${rel}:${i + 1}: ${defined} is defined here, but §5.9 says it is defined in ${files.join(', ') || 'no document'}: a set of its own needs a prefix of its own (§5.9); a row that only refers to it says so in the same cell, or puts the number in another column`,
       );
     }
   });
   return findings;
 }
 
-/** Every name packages/shared's build declares and exports. */
-function sharedExports() {
-  const names = new Set();
-  for (const file of readdirSync(path.join(ROOT, SHARED_DIST), { recursive: true })) {
-    if (!file.endsWith('.d.ts') || file.endsWith('.test.d.ts')) continue;
-    const text = readFileSync(path.join(ROOT, SHARED_DIST, file), 'utf8');
-    for (const [, name] of text.matchAll(
-      /^export (?:declare )?(?:const|type|interface|function|class) (\w+)/gm,
-    )) {
-      names.add(name);
-    }
+/** The names a TypeScript source declares and exports. */
+export function exportedNames(source) {
+  return [
+    ...source.matchAll(
+      /^export (?:declare )?(?:abstract )?(?:async )?(?:const|type|interface|function|class|enum) (\w+)/gm,
+    ),
+  ].map(([, name]) => name);
+}
+
+/** What rules 1 and 2 need from packages/shared, read from its source: every exported name, the
+ *  state machines, the `*_STATUS_VALUES` constants and the platform events. */
+export function sharedNames(root = ROOT) {
+  const read = (file) => readFileSync(path.join(root, SHARED_SRC, file), 'utf8');
+  const exported = readdirSync(path.join(root, SHARED_SRC), { recursive: true })
+    .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts'))
+    .flatMap((file) => exportedNames(read(file)));
+  const machines = [...read('transitions.ts').matchAll(/^\s+machine: '(\w+)',$/gm)].map(
+    ([, name]) => name,
+  );
+  const statuses = exportedNames(read('enums.ts')).filter((name) =>
+    name.endsWith('_STATUS_VALUES'),
+  );
+  const [, list = ''] =
+    /^export const PLATFORM_EVENT_NAMES = \[([^\]]*)\]/m.exec(read('events.ts')) ?? [];
+  const events = [...list.matchAll(/'(\w+)'/g)].map(([, name]) => name);
+  for (const [what, names] of Object.entries({ exported, machines, statuses, events })) {
+    if (names.length === 0) throw new Error(`${SHARED_SRC}: found no ${what}`);
   }
-  return [...names];
+  return { exported: [...new Set(exported)], machines, statuses, events };
 }
 
 function trackedFiles() {
@@ -191,28 +209,19 @@ function trackedFiles() {
     .filter((rel) => !NUMBERS_NOT_READ.some((pattern) => pattern.test(rel)));
 }
 
-async function main() {
+function main() {
   const design = readFileSync(path.join(ROOT, DESIGN), 'utf8');
   const terms = section(design, '### 5.9 ', '### 5.10 ');
   const increment = section(design, '### 5.10 ', '## 6. ');
-  const load = (file) => import(pathToFileURL(path.join(ROOT, SHARED_DIST, file)).href);
-  const [{ ALL_TRANSITION_TABLES }, enums, { PLATFORM_EVENT_NAMES }] = await Promise.all(
-    ['transitions.js', 'enums.js', 'events.js'].map(load),
-  );
+  const { exported, machines, statuses, events } = sharedNames();
 
   const glossary = tableRows(terms, '| 概念 | 代码里的名字 |').map((row) => row[1]);
   const names = codeNames([...glossary, increment].join('\n'));
-  const exported = [...sharedExports(), ...PLATFORM_EVENT_NAMES];
-  const findings = unknownNames(names, exported).map(
+  const findings = unknownNames(names, [...exported, ...events]).map(
     (name) => `${DESIGN}: \`${name}\` (§5.9 / §5.10) is not exported by packages/shared`,
   );
 
-  const statuses = Object.keys(enums).filter((key) => key.endsWith('_STATUS_VALUES'));
-  const expected = [
-    ...ALL_TRANSITION_TABLES.map((table) => table.machine),
-    ...statuses.map(statusSubject),
-    ...PLATFORM_EVENT_NAMES,
-  ];
+  const expected = [...machines, ...statuses.map(statusSubject), ...events];
   for (const name of unmentioned([...new Set(expected)], design)) {
     findings.push(`packages/shared: ${name} is never mentioned in ${DESIGN}`);
   }
@@ -236,4 +245,4 @@ async function main() {
   );
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

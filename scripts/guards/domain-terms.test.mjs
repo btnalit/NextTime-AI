@@ -4,9 +4,11 @@ import { test } from 'node:test';
 import {
   DESIGN,
   codeNames,
+  exportedNames,
   numberFindings,
   registry,
   section,
+  sharedNames,
   statusSubject,
   tableRows,
   unknownNames,
@@ -97,11 +99,43 @@ test('a second definition of a registered number is a set that needs its own pre
   assert.deepEqual(find('docs/packs-design.md', '- **I-G9**：对新步骤的读法'), []);
   assert.deepEqual(find('docs/packs-design.md', '| I-G9 回归 | 用例 |'), []);
   assert.deepEqual(find('docs/packs-design.md', '| I-G1–I-G9 | 不变 |'), []);
-  assert.match(find('docs/packs-design.md', '| I-GA1 | x |')[0], /no document/);
+  const [finding] = find('docs/packs-design.md', '| I-GA1 | x |');
+  assert.match(finding, /no document/);
+  assert.match(
+    finding,
+    /only refers to it says so in the same cell, or puts the number in another/,
+  );
 });
 
 test('no two ranges overlap, and a range runs over one prefix', () => {
   assert.deepEqual(registry(ROWS).problems, []);
   assert.match(registry([...ROWS, ['I-G1–I-G3', '另一组', '']]).problems[0], /registered twice/);
   assert.match(registry([['I-A1–I-B3', '', '']]).problems[0], /one prefix/);
+});
+
+test('the exported names of a source are its declarations, not its mentions', () => {
+  const source =
+    "export const A_VALUES = [\n];\nexport type B = 1;\nexport async function c() {}\nexport class D {}\nconst E = 1;\n// export const F\nexport * from './g.js';\n";
+  assert.deepEqual(exportedNames(source), ['A_VALUES', 'B', 'c', 'D']);
+});
+
+// The guard reads the source because its CI job has no build; this one has (build shared first).
+test('the names read from the source of packages/shared are those of its build', async () => {
+  const load = (file) => import(`../../packages/shared/dist/${file}`);
+  const [index, enums, { ALL_TRANSITION_TABLES }, { PLATFORM_EVENT_NAMES }] = await Promise.all(
+    ['index.js', 'enums.js', 'transitions.js', 'events.js'].map(load),
+  );
+  const { exported, machines, statuses, events } = sharedNames();
+  assert.deepEqual(
+    Object.keys(index).filter((name) => !exported.includes(name)),
+    [],
+  );
+  assert.deepEqual(machines.toSorted(), ALL_TRANSITION_TABLES.map((t) => t.machine).toSorted());
+  assert.deepEqual(
+    statuses.toSorted(),
+    Object.keys(enums)
+      .filter((name) => name.endsWith('_STATUS_VALUES'))
+      .toSorted(),
+  );
+  assert.deepEqual(events, [...PLATFORM_EVENT_NAMES]);
 });
