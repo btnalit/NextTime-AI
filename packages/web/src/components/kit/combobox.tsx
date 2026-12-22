@@ -363,13 +363,19 @@ export function Combobox({
           event.preventDefault();
           onType(text);
         }}
-        onChange={(event) => onType(event.target.value)}
+        onChange={(event) => {
+          onType(event.target.value);
+          // Emptied, a box whose text the caller holds shows the chosen name again, unselected.
+          // Select it once React has put it back, which is after this handler returns.
+          if (event.target.value === '' && chosenText !== '') queueMicrotask(selectChosen);
+        }}
         onKeyDown={onKeyDown}
         onFocus={selectChosen}
         onMouseUp={(event) => {
           // The pointer's caret lands on release — for a box that already had the focus, even
           // after `click` has run — so selecting in `onClick` alone would be undone.
-          if (chosenText !== '') event.preventDefault();
+          // Left button only: a middle-button paste on Linux also happens on release.
+          if (event.button === 0 && chosenText !== '') event.preventDefault();
         }}
         onClick={() => {
           // A press beside the selection moves the caret before the release.

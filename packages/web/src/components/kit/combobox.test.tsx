@@ -375,6 +375,34 @@ describe('kit/Combobox', () => {
       expect(input().value).toBe('prune');
     });
 
+    it('after the name was deleted, when the caller holds the typed text', async () => {
+      // With `''` the caller's text shows the chosen name again, so deleting it changes nothing.
+      function Held() {
+        const [typed, setTyped] = useState('');
+        return (
+          <>
+            <label htmlFor="cb">动作</label>
+            <Combobox
+              id="cb"
+              options={OPTIONS}
+              value="docker.restart"
+              onChange={() => undefined}
+              inputValue={typed}
+              onInputValueChange={setTyped}
+            />
+          </>
+        );
+      }
+      render(<Held />);
+      clickAt(input());
+      await act(async () => {
+        fireEvent.change(input(), { target: { value: '' } });
+      });
+      expect(input().value).toBe('docker.restart');
+      typeKeys(input(), 'host');
+      expect(input().value).toBe('host');
+    });
+
     it('after the ▾ button gave the box the focus', () => {
       chosen();
       input().setSelectionRange(input().value.length, input().value.length);

@@ -36,6 +36,15 @@ test('click into the default owner and type: the typed login is searched', async
   await page.keyboard.type('a');
   await expect(owner).toHaveValue('a');
 
+  // Deleting the name puts it straight back; it is still typed over, not typed after.
+  await page.keyboard.press('Tab');
+  await expect(owner).toHaveValue(shownName);
+  await owner.click();
+  await page.keyboard.press('Backspace');
+  await expect(owner).toHaveValue(shownName);
+  await page.keyboard.type(ADMIN_LOGIN as string);
+  await expect(owner).toHaveValue(ADMIN_LOGIN as string);
+
   // Escape closes the list and puts the chosen name back, ready to be typed over again.
   await page.keyboard.press('Escape');
   await expect(owner).toHaveValue(shownName);
