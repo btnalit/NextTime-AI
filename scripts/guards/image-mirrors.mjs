@@ -11,9 +11,9 @@
 //      limits anonymous pulls per address, which failed required checks on GitHub's runners
 //      (2026-10-09) and would fail a release or a staging rehearsal the same way. Checked where an
 //      image is pulled: a Dockerfile's `# syntax=` and `FROM`, a compose service's `image:`, a
-//      workflow job's service / container image and setup-buildx `driver-opts` / build-push
-//      `sbom` / `attests` generator, and the image argument of `docker run|create|pull` in shell
-//      scripts and workflow `run:` steps. Local names (`nexttime-ai-*`, which compose builds or
+//      workflow job's service / container image, a step's `uses: docker://` and setup-buildx
+//      `driver-opts` / build-push `sbom` / `attests` generator, and the image argument of
+//      `docker run|create|pull` in shell scripts and workflow `run:` steps. Local names (`nexttime-ai-*`, which compose builds or
 //      scripts/pull-images.sh retags), build stages, `scratch` and `$variables` are not pulls.
 //
 // To move a pin: change the entry in deploy/image-mirrors.json and every reference this guard
@@ -184,6 +184,13 @@ export function workflowRefs(text) {
     for (const step of job?.steps ?? []) {
       const w = step?.with ?? {};
       const uses = String(step?.uses ?? '');
+      // A container action: the runner pulls the image the step names.
+      if (uses.startsWith('docker://')) {
+        out.push({
+          ref: uses.slice('docker://'.length),
+          where: `jobs.${jobName} "${step.name ?? step.uses}" uses`,
+        });
+      }
       // Implicit pulls: setup-buildx's docker-container builder starts moby/buildkit unless
       // `driver-opts: image=…` names one; build-push's SBOM runs docker/buildkit-syft-scanner
       // unless a `generator=` is given.
