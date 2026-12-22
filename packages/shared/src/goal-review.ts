@@ -10,7 +10,7 @@ import type { OutputProblem, OutputSchema } from './output-schema.js';
  * A reviewer is a Worker the kernel starts for a `review` acceptance check of a verifying GoalRun,
  * once every check of the round the platform makes has passed. It acts for the requester, observes
  * nothing, can do nothing but report, and reads only what the check names: the goal's statement,
- * the criteria, and the accepted output and files of the steps it reviews. It scores each criterion
+ * the criteria, and the accepted output, artifacts and files of the steps it reviews. It scores each criterion
  * 0–{@link REVIEW_SCORE_MAX} with a reason, or `null` when what it was given does not let it judge
  * that criterion.
  *
