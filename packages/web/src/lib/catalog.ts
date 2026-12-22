@@ -978,6 +978,17 @@ export function cappedTokenBudget(
   return budget > cap ? cap : null;
 }
 
+/** Legacy 1141 (#1834 UX): the workspace's cap on a declared budget, as `list_worker_definitions`
+ *  gives it beside its rows (`maxTokenBudget`) to every member who may read the definitions — a
+ *  builder writing one included, who may not read the quotas. A number is the cap, `null` no cap;
+ *  `undefined` is not known (the list has not answered, or a kernel without the field) and
+ *  nothing is said. */
+export function declaredBudgetCapOf(page: object): number | null | undefined {
+  const cap = (page as { readonly maxTokenBudget?: unknown }).maxTokenBudget;
+  if (cap === null) return null;
+  return typeof cap === 'number' && Number.isInteger(cap) && cap > 0 ? cap : undefined;
+}
+
 export function workerDefinitionFormFromWire(
   kind: WorkerDefinitionKind,
   definition: Readonly<Record<string, unknown>>,

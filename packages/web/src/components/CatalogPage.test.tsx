@@ -1830,11 +1830,12 @@ describe('CatalogPage', () => {
   });
 
   it.each([
-    ['an owner', 'owner', true],
-    ['a member, who may not read the quotas', 'member', false],
+    ['an owner', 'owner', false],
+    ['a builder, who writes the definitions and may not read the quotas', 'builder', true],
+    ['a member, who may not read the quotas either', 'member', false],
   ] as const)(
-    'legacy 1123: above the workspace’s cap, a Worker’s detail says the cap is what its Tasks get, for %s',
-    async (_label, role, readsQuotas) => {
+    'legacy 1123/1141: above the workspace’s cap, a Worker’s detail says the cap is what its Tasks get, for %s — the cap comes with the definitions',
+    async (_label, role, opensEditor) => {
       const http = scriptedHttp({
         get_workspace: () => ({
           id: 'ws-1',
@@ -1843,17 +1844,6 @@ describe('CatalogPage', () => {
           principalCount: 3,
           gatekeeperCount: 1,
           caller: { id: 'p-me', role, displayName: 'Me', kind: 'human' },
-        }),
-        list_quotas: () => ({
-          items: [
-            {
-              key: 'task.max_token_budget',
-              value: 2_000_000,
-              isDefault: true,
-              updatedBy: null,
-              updatedAt: null,
-            },
-          ],
         }),
         list_worker_definitions: () => ({
           items: [
@@ -1872,7 +1862,9 @@ describe('CatalogPage', () => {
               definition: { name: 'Long runner', systemPrompt: 'Run.', tokenBudget: 600000 },
             },
           ],
+          maxTokenBudget: 2_000_000,
         }),
+        list_models: () => ({ items: [] }),
       });
       renderPage(http, 'workers');
       const rows = await screen.findAllByTestId('catalog-row');
@@ -1882,17 +1874,22 @@ describe('CatalogPage', () => {
       expect(within(big).getByTestId('worker-detail-token-budget').textContent).toBe(
         '5,000,000 tokens',
       );
-      if (readsQuotas) {
-        expect(
-          (await within(big).findByTestId('worker-detail-token-budget-capped')).textContent,
-        ).toBe('（本工作区上限 2,000,000，实际按 2,000,000）');
+      // Legacy 1142 (#1834 UX P3-2): the editor's and the quotas page's word, the number once.
+      expect(
+        (await within(big).findByTestId('worker-detail-token-budget-capped')).textContent,
+      ).toBe('（超过本工作区的声明预算上限，实际按 2,000,000）');
+      if (opensEditor) {
+        // The next version opens on the declared 5,000,000, held to the cap where it is written.
+        fireEvent.click(within(big).getByTestId('catalog-edit-as-draft'));
+        const drawer = await screen.findByTestId('worker-editor-drawer');
+        expect(within(drawer).getByTestId('wd-token-budget-capped').textContent).toBe(
+          '超过本工作区的声明预算上限 2,000,000：委派给它的任务实际按 2,000,000 开跑。',
+        );
       } else {
-        await waitFor(() => expect(http.calls.some((c) => c.name === 'get_workspace')).toBe(true));
-        expect(within(big).queryByTestId('worker-detail-token-budget-capped')).toBeNull();
-        expect(http.calls.some((c) => c.name === 'list_quotas')).toBe(false);
+        const long = await selectRow(rowOf('Long runner'));
+        expect(within(long).queryByTestId('worker-detail-token-budget-capped')).toBeNull();
       }
-      const long = await selectRow(rowOf('Long runner'));
-      expect(within(long).queryByTestId('worker-detail-token-budget-capped')).toBeNull();
+      expect(http.calls.some((c) => c.name === 'list_quotas')).toBe(false);
     },
   );
 
