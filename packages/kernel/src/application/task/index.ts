@@ -212,6 +212,7 @@ export {
   getTaskVisibleTo,
   getTaskWithWorkerRuns,
   listTasksForPrincipal,
+  readsOwnTaskOnly,
   recordWorkerRunUsage,
   stopTerminatedWorkerRunContainers,
   taskForWorkerRun,

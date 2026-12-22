@@ -113,8 +113,8 @@ export function ReviewCheckEditor({
       <CheckboxListField
         legend={t('评审哪些步骤的产出', 'Whose output it reviews')}
         hint={t(
-          '评审读这些步骤最后一次被接受的输出和它们留下的文件。',
-          'The reviewer reads the output each of these steps last had accepted, and the files it left.',
+          '评审读这些步骤最后一次被接受的输出、产物正文和它们留下的文件。',
+          'The reviewer reads the output each of these steps last had accepted, the text of its artifacts, and the files it left.',
         )}
         error={errorOf(at('subjects'))}
         options={subjectOptions}
