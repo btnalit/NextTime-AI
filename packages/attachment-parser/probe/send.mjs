@@ -7,6 +7,10 @@
 //   parse <category> [count]  POST the file `count` times, one after another (default 1)
 //   declare <length>          send only the headers of a POST of `length` bytes, then wait
 //   busy <category>           POST the file; while it is being read, POST it again and GET /healthz
+//
+// A file is sent as the kernel's client sends it (packages/kernel/src/adapters/attachment-parser):
+// with `Expect: 100-continue`, its bytes only once the parser said 100, so a refusal is read.
+// `continued` in an answer says whether it did.
 
 import { request } from 'node:http';
 
@@ -19,22 +23,32 @@ const readStdin = async () => {
   return Buffer.concat(chunks);
 };
 
-/** One request; resolves with the status, the body and how long it took. `body: undefined` sends
- *  only the headers and leaves the request open (the parser must answer from the headers alone). */
+/** One request; resolves with the status, the body, how long it took and whether the parser said
+ *  100. Its headers go out alone; `body` follows the 100, and without one the request stays open
+ *  (the parser must answer from the headers alone). */
 function call({ method, path, headers = {}, body }) {
   const started = Date.now();
+  let continued = false;
   return new Promise((resolve) => {
     const req = request({ socketPath: SOCKET, method, path, headers }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => {
-        resolve({ status: res.statusCode, body: Buffer.concat(chunks), ms: Date.now() - started });
+        resolve({
+          status: res.statusCode,
+          body: Buffer.concat(chunks),
+          ms: Date.now() - started,
+          continued,
+        });
         req.destroy();
       });
     });
     req.on('error', (error) => resolve({ error: error.code ?? 'error', ms: Date.now() - started }));
-    if (body === undefined) req.flushHeaders();
-    else req.end(body);
+    req.on('continue', () => {
+      continued = true;
+      req.end(body);
+    });
+    req.flushHeaders();
   });
 }
 
@@ -46,6 +60,7 @@ const post = (category, body, declared = body?.length) =>
       'content-type': 'application/octet-stream',
       'content-length': String(declared),
       'x-attachment-category': category,
+      ...(body === undefined ? {} : { expect: '100-continue' }),
     },
     body,
   });
@@ -54,7 +69,12 @@ const post = (category, body, declared = body?.length) =>
  *  enough to print (the large-file answers are summarized). */
 function summary(result) {
   if (result.error) return result;
-  const line = { status: result.status, ms: result.ms, bytes: result.body.length };
+  const line = {
+    status: result.status,
+    ms: result.ms,
+    bytes: result.body.length,
+    continued: result.continued,
+  };
   let answer;
   try {
     answer = JSON.parse(result.body.toString('utf8'));
@@ -88,7 +108,7 @@ if (mode === 'health') {
 } else if (mode === 'busy') {
   const file = await readStdin();
   const first = post(rest[0], file);
-  // The first request's body is written; give the parent a moment to start its child.
+  // Time for the first request to be taken: the parser starts its child, says 100, then reads.
   await new Promise((resolve) => setTimeout(resolve, 300));
   const [second, health] = await Promise.all([
     post(rest[0], file),

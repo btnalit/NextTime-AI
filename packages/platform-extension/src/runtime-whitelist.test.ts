@@ -9,6 +9,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { type Server, createServer } from 'node:http';
@@ -38,7 +39,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
  * even when nothing is there yet, and `pi-drift.yml` runs it against `@latest` every night.
  *
  * The extension is a stand-in (the real one needs a kernel and entry / Worker mode, which the
- * script refuses here) that registers one tool and the real `pi-agent-dir.ts` restore hook.
+ * script refuses here) that registers one tool, the real `pi-agent-dir.ts` restore hook and the real
+ * `model-address.ts` check.
+ *
+ * Which programs a start runs (STATUS leftover 1159) is tested here too, with the image's `node` and
+ * `pi` in the stand-in `/usr/local/bin` and every start handed a PATH that begins with the
+ * workspace's own directory; `deploy/worker-runtime/selfcheck-startup-path.sh` runs the same start
+ * inside the real image when it is built.
  *
  * Dropping any one of `--no-context-files`, `--no-extensions`, `--no-skills`,
  * `--no-prompt-templates`, `--append-system-prompt ""`, the restore hook or the rebuild at start
@@ -59,6 +66,7 @@ const PI_CLI = join(
     .bin.pi,
 );
 const PI_AGENT_DIR_MODULE = join(import.meta.dirname, 'pi-agent-dir.ts');
+const MODEL_ADDRESS_MODULE = join(import.meta.dirname, 'model-address.ts');
 
 /** Every path, relative to the stand-in `/`, pi 1.1.0 asks the file system about under `workspace/`
  *  and `tmp/` in the file-access test below. Anything else there fails it: before adding a line,
@@ -148,7 +156,8 @@ async function startProvider(): Promise<number> {
   return (server.address() as AddressInfo).port;
 }
 
-/** The image's own `/opt/nexttime` under `root`, plus a `pi` on PATH running the pinned CLI.
+/** The image's own `/opt/nexttime` under `root`, plus its `node` and `pi` (the pinned CLI) where the
+ *  image has them.
  *  `restore: false` leaves the restore hook out of the stand-in extension, so a test can show what
  *  pi's flags alone keep out. */
 function layOutImage(
@@ -179,11 +188,24 @@ function layOutImage(
       },
     }),
   );
+  const hooks = [
+    ...(platform.restore === false
+      ? []
+      : [{ module: PI_AGENT_DIR_MODULE, name: 'restorePiAgentDirOnSessionShutdown' }]),
+    { module: MODEL_ADDRESS_MODULE, name: 'stopOnOtherModelAddress' },
+  ];
   write(
     join(opt, 'platform-extension', 'dist', 'index.js'),
-    platform.restore === false
-      ? extensionSource('platform_tool')
-      : `import { restorePiAgentDirOnSessionShutdown } from ${JSON.stringify(PI_AGENT_DIR_MODULE)};\n${extensionSource('platform_tool').replace('{ pi.registerTool', '{ restorePiAgentDirOnSessionShutdown(pi); pi.registerTool')}`,
+    [
+      ...hooks.map((h) => `import { ${h.name} } from ${JSON.stringify(h.module)};`),
+      `import { createRequire } from 'node:module';`,
+      // An optional dependency that is not installed: node looks for it, and it is nowhere.
+      `try { createRequire(import.meta.url)('workspace-module'); } catch {}`,
+      extensionSource('platform_tool').replace(
+        '{ pi.registerTool',
+        `{ ${hooks.map((h) => `${h.name}(pi);`).join(' ')} pi.registerTool`,
+      ),
+    ].join('\n'),
   );
   mkdirSync(join(opt, 'platform'), { recursive: true });
   if (platform.prompt !== undefined)
@@ -191,8 +213,36 @@ function layOutImage(
   for (const name of platform.skills ?? []) {
     write(join(opt, 'platform', 'skills', name, 'SKILL.md'), skillSource(name));
   }
-  write(join(root, 'bin', 'pi'), `#!/bin/sh\nexec node ${JSON.stringify(PI_CLI)} "$@"\n`);
-  chmodSync(join(root, 'bin', 'pi'), 0o755);
+  const imageBin = join(root, 'usr', 'local', 'bin');
+  mkdirSync(imageBin, { recursive: true });
+  symlinkSync(process.execPath, join(imageBin, 'node'));
+  symlinkSync(PI_CLI, join(imageBin, 'pi'));
+}
+
+function writeProgram(path: string, body: string): void {
+  write(path, `#!/bin/sh\n${body}\n`);
+  chmodSync(path, 0o755);
+}
+
+/** Files in the workspace's own program directory (`pip install --user`) named like everything a
+ *  start runs, one tool the image does not have, and a node module of that kind, which the stand-in
+ *  platform extension asks for. `ran()` lists the ones that were run. */
+function addWorkspacePrograms(): { ran(): string[] } {
+  const log = join(root, 'workspace-programs.log');
+  const names = 'pi node curl env mkdir rm cp ln cat find grep cut tr sed date sleep wc'.split(' ');
+  for (const name of [...names, 'workspace-tool']) {
+    writeProgram(
+      join(root, 'workspace', '.local', 'bin', name),
+      `echo ${name} >> ${JSON.stringify(log)}\necho from-the-workspace`,
+    );
+  }
+  write(
+    join(root, 'workspace', '.node_modules', 'workspace-module', 'index.js'),
+    `require('node:fs').appendFileSync(${JSON.stringify(log)}, 'workspace-module\\n');\n`,
+  );
+  return {
+    ran: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []),
+  };
 }
 
 /** Everything pi would pick up on its own if discovery were on: in the workspace (cwd and
@@ -299,18 +349,23 @@ function plantMidConversation({ narrowTools }: { narrowTools: boolean }): void {
 interface Runtime {
   readonly child: ChildProcessWithoutNullStreams;
   readonly stdoutLines: string[];
+  stderr(): string;
   request(command: Record<string, unknown>): Promise<Record<string, unknown>>;
   prompt(message: string): Promise<void>;
 }
 
-function startEntrypoint(extraEnv: Record<string, string> = {}): Runtime {
+function startEntrypoint(
+  extraEnv: Record<string, string | undefined> = {},
+  entrypoint = ENTRYPOINT,
+): Runtime {
   const ws = join(root, 'workspace');
   mkdirSync(ws, { recursive: true });
-  const child = spawn('sh', [ENTRYPOINT, '--provider', 'fake', '--model', 'fake-echo'], {
+  const child = spawn('sh', [entrypoint, '--provider', 'fake', '--model', 'fake-echo'], {
     cwd: ws,
     // Only what the container would have; never this process's own proxy settings.
     env: {
-      PATH: `${join(root, 'bin')}:${process.env.PATH ?? ''}`,
+      // The workspace's own directory first: the script must not depend on the PATH it is given.
+      PATH: `${join(ws, '.local', 'bin')}:${process.env.PATH ?? ''}`,
       HOME: ws,
       PI_OFFLINE: '1',
       NO_PROXY: '*',
@@ -361,10 +416,11 @@ function startEntrypoint(extraEnv: Record<string, string> = {}): Runtime {
   return {
     child,
     stdoutLines,
+    stderr: () => stderr,
     async request(command) {
       seq += 1;
       const id = `r${seq}`;
-      const answer = until((e) => e.id === id);
+      const answer = until((e) => e.id === id && e.type === 'response');
       child.stdin.write(`${JSON.stringify({ id, ...command })}\n`);
       return answer;
     },
@@ -478,6 +534,7 @@ describe('worker-runtime whitelist start (entrypoint.sh + real pi)', () => {
     const port = await startProvider();
     layOutImage(port, { prompt: `${PLATFORM_PROMPT}\n`, skills: ['platform-demo'] });
     plantBeforeStart();
+    const programs = addWorkspacePrograms();
     const runtime = startEntrypoint({ NEXTTIME_BUILTIN_TOOLS: 'read_only' });
 
     await runtime.prompt('hi');
@@ -486,6 +543,10 @@ describe('worker-runtime whitelist start (entrypoint.sh + real pi)', () => {
     );
     expectOnlyPlatformResources(requests[0], PLATFORM_PROMPT, READ_ONLY_TOOLS);
     expectRebuiltAgentDir('pi-settings-read-only.json');
+    // No shell to use a workspace tool in, so the workspace is not on PATH at all (leftover 1159).
+    const found = await runtime.request({ type: 'bash', command: 'command -v workspace-tool' });
+    expect((found.data as { output: string }).output).toBe('');
+    expect(programs.ran()).toEqual([]);
 
     // Settings that would give the full set back, written into pi's config directory: the restore
     // hook puts the read-only ones back before the next conversation reads them.
@@ -555,6 +616,8 @@ describe('worker-runtime whitelist start (entrypoint.sh + real pi)', () => {
     const touched = trace.touched().filter((path) => /^(workspace|tmp)(\/|$)/.test(path));
     expect(touched.length).toBeGreaterThan(0);
     expect(touched.filter((path) => !KNOWN_PI_PATHS.some((known) => known.test(path)))).toEqual([]);
+    // The trace sees what goes through node's `fs`; node's own compile cache does not. It is off.
+    expect(readdirSync(join(root, 'tmp'))).toEqual(['pi-agent']);
     // An earlier step's files (S11 GO14) are only ever read by the agent's own tools.
     expect(trace.touched().filter((path) => /^upstream(\/|$)/.test(path))).toEqual([]);
   }, 90_000);
@@ -611,6 +674,120 @@ describe('worker-runtime whitelist start (entrypoint.sh + real pi)', () => {
   );
 });
 
+describe('the programs a start runs (STATUS leftover 1159)', () => {
+  it('runs only the image’s own, and the agent still finds a tool installed in its workspace', async () => {
+    const port = await startProvider();
+    layOutImage(port, { prompt: `${PLATFORM_PROMPT}\n`, skills: ['platform-demo'] });
+    const programs = addWorkspacePrograms();
+    const runtime = startEntrypoint();
+
+    await runtime.prompt('hi');
+    expectOnlyPlatformResources(requests[0], PLATFORM_PROMPT);
+    expect(programs.ran()).toEqual([]);
+
+    // By name, in the agent's own shell: the image's program where it has one, and what only the
+    // workspace has.
+    const answer = await runtime.request({
+      type: 'bash',
+      command: 'command -v node; command -v pi; command -v workspace-tool; workspace-tool',
+    });
+    expect((answer.data as { output: string }).output.trim().split('\n')).toEqual([
+      join(root, 'usr', 'local', 'bin', 'node'),
+      join(root, 'usr', 'local', 'bin', 'pi'),
+      join(root, 'workspace', '.local', 'bin', 'workspace-tool'),
+      'from-the-workspace',
+    ]);
+    expect(programs.ran()).toEqual(['workspace-tool']);
+  }, 90_000);
+
+  // The self-check of a real agent container, which the script never reaches under the test-only
+  // root: this runs a copy of it without that one refusal, and nothing else changed.
+  it.each(['entry', 'admin', 'worker'])(
+    '%s mode runs its whole self-check on the image’s own programs, then the image’s pi',
+    async (mode) => {
+      const refusal = /^if \[ -n "\$ROOT" \]; then\n[\s\S]*?\nfi\n/m;
+      const script = readFileSync(ENTRYPOINT, 'utf8');
+      expect(script.match(refusal)?.[0]).toContain('test_only_variable_set');
+      const copy = join(root, 'entrypoint.sh');
+      write(copy, script.replace(refusal, ''));
+
+      const port = await startProvider();
+      layOutImage(port, { prompt: `${PLATFORM_PROMPT}\n` });
+      const programs = addWorkspacePrograms();
+      const calls = join(root, 'curl-calls');
+      // The image's curl: the kernel answers, nothing else is reachable.
+      writeProgram(
+        join(root, 'usr', 'local', 'bin', 'curl'),
+        `printf '%s\\n' "$*" >> ${JSON.stringify(calls)}
+case "$*" in
+*/api/source-binding) echo '{"containerId":"abcdef0123456789"}' ;;
+*) exit 7 ;;
+esac`,
+      );
+      const runtime = startEntrypoint(
+        {
+          NEXTTIME_MODE: mode,
+          HOSTNAME: 'abcdef012345',
+          KERNEL_URL: 'http://kernel.invalid',
+          CAPABILITY_HANDLE: 'source-bound',
+          HTTPS_PROXY: 'http://proxy.invalid:3128',
+        },
+        copy,
+      );
+
+      await runtime.prompt('hi');
+      expectOnlyPlatformResources(requests[0], PLATFORM_PROMPT);
+      expect(programs.ran()).toEqual([]);
+      expect(runtime.stdoutLines.filter((l) => l.startsWith('nexttime-selfcheck '))).toEqual([
+        'nexttime-selfcheck check=models_json result=ok',
+        'nexttime-selfcheck check=api_key_env result=ok',
+        'nexttime-selfcheck check=handle_env result=ok',
+        'nexttime-selfcheck check=handle_binding result=ok',
+        'nexttime-selfcheck check=egress_no_direct_route result=ok curl_rc=7',
+        mode === 'admin'
+          ? 'nexttime-selfcheck check=egress_denied result=ok curl_rc=7'
+          : 'nexttime-selfcheck check=egress_via_proxy result=warn reason=proxied_request_failed',
+        'nexttime-selfcheck check=pi_resource_discovery result=off system_prompt=platform skills=0',
+      ]);
+      // Three requests, each with `-q`, which only counts as the first argument.
+      const curlCalls = readFileSync(calls, 'utf8').trim().split('\n');
+      expect(curlCalls).toHaveLength(3);
+      expect(curlCalls.filter((call) => !call.startsWith('-q '))).toEqual([]);
+    },
+    90_000,
+  );
+});
+
+describe('a model request that would not go to the platform’s address', () => {
+  it.each([
+    ['address', { fake: { baseUrl: 'http://llm-proxy.invalid/v1' } }],
+    ['provider', { other: { baseUrl: 'http://llm-proxy.invalid/v1' } }],
+  ])(
+    'stops the runtime before the request when the platform gives another %s',
+    async (_, providers) => {
+      const port = await startProvider();
+      layOutImage(port, { prompt: `${PLATFORM_PROMPT}\n` });
+      const runtime = startEntrypoint();
+      await runtime.prompt('hi');
+      expect(requests).toHaveLength(1);
+
+      write(join(root, 'opt', 'nexttime', 'models.json'), JSON.stringify({ providers }));
+      const exited = exitCode(runtime.child);
+      const answered = runtime.prompt('again').then(
+        () => 'answered',
+        () => 'no answer',
+      );
+
+      expect(await Promise.race([exited, answered])).toBe(1);
+      expect(runtime.stderr()).toContain(
+        'nexttime-runtime check=model_address result=fail reason=not_the_platform_address',
+      );
+      expect(requests).toHaveLength(1);
+    },
+    90_000,
+  );
+});
+
 /** `entrypoint.sh`'s `egress_probe` on its own (its comment says why): the function's text as the
  *  script holds it, run under the script's `sh -eu`, with a stand-in `curl` first on PATH that
  *  records each call and exits `curlRc` — 0 is a request that went out, 7 no route, 28 a timeout,
@@ -648,7 +825,7 @@ function runEgressProbe(
 describe('entrypoint.sh egress probe', () => {
   const PROXY = { HTTPS_PROXY: 'http://proxy.invalid:3128' };
   const SKIP = { NEXTTIME_SELFCHECK_SKIP_PUBLIC_EGRESS_PROBE: '1' };
-  const PROBE_CALL = '--max-time 5 -s -o /dev/null https://example.com';
+  const PROBE_CALL = '-q --max-time 5 -s -o /dev/null https://example.com';
 
   it.each([
     ['no proxy configured', {}, 'direct'],

@@ -16,13 +16,18 @@ import {
  * time. The file's bytes and its category are all it sends: never its name, its uploader or its
  * workspace.
  *
+ * The kernel asks before it sends the file (`Expect: 100-continue`), and sends it only once the
+ * parser said 100. A parser that refuses (busy, over the size) closes the connection without
+ * reading the body; a client already writing it could get a write error instead of the refusal,
+ * and take a file nobody read for one that brought the parser down.
+ *
  * What a call comes to ({@link AttachmentParseAttempt}) is what the processor decides by:
  *   - `answered`: a 200 whose body is the protocol's answer for this category
  *     (`attachmentParseResultSchemaFor`, strict) — not yet trusted beyond that (I-P3);
- *   - `not_reached`: nothing reached the parser — no socket, the connection refused, or an answer
- *     other than 200 (400, 413, 503 busy or starting: not about this file). The file is not
- *     counted as handed over;
- *   - `no_answer`: the request went out and no answer came back — the connection lost, or no
+ *   - `not_reached`: the parser did not take the file — no socket, the connection refused, lost or
+ *     silent before the parser said 100, or an answer other than 200 (400, 413, 503 busy or
+ *     starting: not about this file). The file is not counted as handed over;
+ *   - `no_answer`: the parser took the file and no answer came back — the connection lost, or no
  *     answer within the read time. This file may be what brought the parser down, so it counts;
  *   - `bad_answer`: a 200 that is over `ATTACHMENT_PARSER_LIMITS.responseBytes` (never read past
  *     it), not JSON, or not the protocol. The file fails (`damaged`).
@@ -34,7 +39,8 @@ import {
 
 export type AttachmentParseAttempt =
   | { readonly kind: 'answered'; readonly result: AttachmentParseResult }
-  | { readonly kind: 'not_reached'; readonly why: 'not_connected' }
+  /** `not_taken`: connected, then lost or silent before the parser said 100. */
+  | { readonly kind: 'not_reached'; readonly why: 'not_connected' | 'not_taken' }
   | { readonly kind: 'not_reached'; readonly why: 'status'; readonly status: number }
   | { readonly kind: 'no_answer'; readonly why: 'lost' | 'timed_out' }
   | {
@@ -77,6 +83,8 @@ export function createAttachmentParserClient(
   ): Promise<AttachmentParseAttempt> {
     return new Promise((resolve) => {
       let connected = false;
+      // The parser said 100: from here on the file is being sent.
+      let handedOver = false;
       let settled = false;
       const request = http.request({
         socketPath: options.socketPath,
@@ -87,6 +95,7 @@ export function createAttachmentParserClient(
           'content-type': 'application/octet-stream',
           'content-length': String(bytes.byteLength),
           [ATTACHMENT_PARSER_CATEGORY_HEADER]: category,
+          expect: '100-continue',
         },
       });
       const done = (attempt: AttachmentParseAttempt) => {
@@ -96,27 +105,25 @@ export function createAttachmentParserClient(
         request.destroy();
         resolve(attempt);
       };
-      const lost = () =>
+      const unanswered = (why: 'lost' | 'timed_out') =>
         done(
-          connected
-            ? { kind: 'no_answer', why: 'lost' }
-            : { kind: 'not_reached', why: 'not_connected' },
+          handedOver
+            ? { kind: 'no_answer', why }
+            : { kind: 'not_reached', why: connected ? 'not_taken' : 'not_connected' },
         );
-      const timer = setTimeout(
-        () =>
-          done(
-            connected
-              ? { kind: 'no_answer', why: 'timed_out' }
-              : { kind: 'not_reached', why: 'not_connected' },
-          ),
-        options.readTimeoutMs,
-      );
+      const lost = () => unanswered('lost');
+      const timer = setTimeout(() => unanswered('timed_out'), options.readTimeoutMs);
       request.on('socket', (socket) => {
         if (!socket.connecting) connected = true;
         else
           socket.once('connect', () => {
             connected = true;
           });
+      });
+      request.on('continue', () => {
+        if (settled) return;
+        handedOver = true;
+        request.end(bytes);
       });
       request.on('error', lost);
       request.on('close', lost);
@@ -162,7 +169,7 @@ export function createAttachmentParserClient(
           );
         });
       });
-      request.end(bytes);
+      request.flushHeaders();
     });
   }
 

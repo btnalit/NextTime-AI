@@ -391,9 +391,13 @@ const nearLimitTable = xlsx({
 
 const busy = send('busy', ['pdf'], fiftyMib);
 check(
-  'busy: a second file gets 503, health still answers',
-  busy[0].status === 200 && busy[1].status === 503 && busy[2].status === 200,
-  busy.map((answer) => answer.status).join(', '),
+  'busy: a second file gets 503 before any of it is sent, health still answers',
+  busy[0].status === 200 &&
+    busy[0].continued &&
+    busy[1].status === 503 &&
+    !busy[1].continued &&
+    busy[2].status === 200,
+  busy.map((answer) => answer.status ?? answer.error).join(', '),
 );
 for (const [name, category, bytes, expected] of [
   [
