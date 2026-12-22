@@ -288,7 +288,7 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | 概念 | 代码里的名字 | 对外的说法 | 不这样叫，以及边界 |
 |------|------------|-----------|------------------|
 | 对话框所在的一层 | 入口 agent（`entry` 模式）、`Chat`、`Turn` | 入口层 | 不叫「Observation 层」：Observation 是认知模型里的一条观察记录（§5.1.3） |
-| 可重复的流程 | `Procedure`，步骤四种：`worker`、`operation`、`approval`、`verify` | 流程 | 不叫 Workflow。代码里没有 Workflow 实体，也没有 Workflow 引擎；流程是计划的模板，执行的是目标 |
+| 可重复的流程 | `Procedure`，步骤四种：`worker`、`operation`、`approval`、`verify` | 流程（向外解释时：相当于 workflow 的模板） | 不把它当成能自己运行的 Workflow：代码里没有 Workflow 实体，也没有 Workflow 引擎；流程是计划的模板，执行的是目标 |
 | 一次多步的执行 | `GoalRun` + `PlanRevision` + `StepRun`；线上是 `GoalDetailWire`、`GoalPlan`、`PlanStep` | 目标（目标和它的计划） | 不把 Goal 改名为 Workflow：它带验收语义，改名牵动 schema、线上契约、控制台与审计 |
 | 推进 | 推进器（advancer），内核 `application/goal` 里的一段不调模型的确定性逻辑，不是一种主体，shared 里没有类型 | 推进器按人确认过的计划推进 | 不说「入口指挥 Worker」。写计划的是入口 agent 与规划器，推进器不写计划 |
 | 写修订的 Worker | 规划器：`TaskPurpose = 'planning'` 的 Task、规划轮（`PlanningRoundKind`、`PlanningRoundStatus`）、许可 `GoalPlannerMode`（`propose` / `apply_minor`） | 规划器 | 不是推进器。它只提修订，不能观察、不能发动作、不能起 Worker（I-PL1） |
@@ -429,12 +429,13 @@ proposed ──confirm（人：计划 + 验收检查 + 预算）──▶ runnin
 proposed ──reject──▶ cancelled
 running ──verify──▶ verifying ──complete──▶ completed        验收没过：verifying ──pause──▶ paused(needs_decision)
 running ──report──▶ completed(reported)                       只读的定时运行，不判达成
-paused ──complete（人：按未达成结束）──▶ completed(not_achieved)
+paused ──complete（请求人 end_goal：按未达成结束；或越过没过的检查记达成，依据 requester，被越过的检查逐项列出）──▶ completed
+verifying ──complete（请求人 end_goal：按未达成结束）──▶ completed(not_achieved)
 running | paused | verifying ──cancel──▶ cancelling ──▶ cancelled
 任意非终态 ──fail──▶ failed
 ```
 
-终态 `completed`、`cancelled`、`failed`。暂停带原因：`requested`、`budget_exhausted`、`no_progress`、`authority_lost`、`needs_decision`、`awaiting_reconcile`、`model_refused`。目标结果 `achieved` / `not_achieved` / `reported`，前两个带依据 `verified_by_check` / `requester` / `reviewer_assessed`。取消时还有残留的 Task 或执行中的动作，记 `cleanupPending` 并逐条列出，不是另一个状态。
+终态 `completed`、`cancelled`、`failed`。请求人用 `end_goal` 越过检查记达成时，被越过的每一项写进 Decision、审计与目标的 `overriddenChecks`，这是 I-G5「请求人本人确认」的一种形态，不是平台验收通过。暂停带原因：`requested`、`budget_exhausted`、`no_progress`、`authority_lost`、`needs_decision`、`awaiting_reconcile`、`model_refused`。目标结果 `achieved` / `not_achieved` / `reported`，前两个带依据 `verified_by_check` / `requester` / `reviewer_assessed`。取消时还有残留的 Task 或执行中的动作，记 `cleanupPending` 并逐条列出，不是另一个状态。
 
 **PlanRevision**：`proposed → accepted | rejected`，不可变；接受者记 `person` 或 `platform`（后者只在 `apply_minor` 许可下的小修订）。
 
