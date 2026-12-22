@@ -105,7 +105,7 @@ function ReadinessCardBody({
     <ExecutionReadinessStrip
       data={readiness.state.data}
       health={health}
-      reader={reader}
+      reader={{ ...reader, owners: readiness.state.data.owners }}
       trialWorkspace={trialWorkspace}
     />
   );
