@@ -209,7 +209,7 @@ COPY --chmod=755 deploy/worker-runtime/entrypoint.sh /opt/nexttime/entrypoint.sh
 # Docker nor gVisor has to create one on the read-only root filesystem: `platform/` (the
 # published system prompt and Skills) and `models.json`.
 COPY --chmod=644 deploy/worker-runtime/pi-settings.json deploy/worker-runtime/pi-settings-read-only.json deploy/worker-runtime/default-system-prompt.md /opt/nexttime/
-# The `rg` and `fd` such a Worker searches with: they leave no file out (entrypoint.sh header).
+# The `rg` and `fd` such a Worker searches with: no ignore rules (entrypoint.sh header).
 COPY --chmod=755 deploy/worker-runtime/read-only-bin /opt/nexttime/read-only-bin
 RUN mkdir -p /opt/nexttime/platform && touch /opt/nexttime/models.json
 

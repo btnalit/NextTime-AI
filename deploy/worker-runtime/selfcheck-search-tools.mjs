@@ -15,7 +15,8 @@
 //
 // A Worker limited to reading files searches with the image's `read-only-bin` first on PATH
 // (entrypoint.sh header; STATUS leftover 1160). The same two tools then run that way on files an
-// ignore file names and on one with a NUL byte, and have to find every one of them.
+// ignore file names and on one with a NUL byte, and have to find every one of them. A NUL byte has to
+// end the line, also when the file itself is searched: `read-only-bin/rg` says why.
 //
 // The agent directory is a fresh one under the scratch directory, as at a real start (entrypoint.sh
 // rebuilds /tmp/pi-agent), so a binary cached there cannot hide one missing from PATH, and nothing
@@ -56,9 +57,12 @@ try {
   const pi = await import(pathToFileURL(PI_ENTRY).href);
   const search = { find: pi.createFindTool, grep: pi.createGrepTool };
   const params = { find: { pattern: '*.txt' }, grep: { pattern: NEEDLE_TEXT } };
-  const answer = async (name, dir) => {
+  const answer = async (name, dir, more = {}) => {
     try {
-      const result = await search[name](dir).execute(`selfcheck-${name}`, params[name]);
+      const result = await search[name](dir).execute(`selfcheck-${name}`, {
+        ...params[name],
+        ...more,
+      });
       return result.content
         .filter((part) => part.type === 'text')
         .map((part) => part.text)
@@ -81,7 +85,7 @@ try {
   const files = ['a/plain.txt', 'a/dot-ignore.txt', 'b/git-ignore.txt', 'c/nul.txt'];
   for (const dir of ['a', 'b', 'c']) await mkdir(join(upstream, dir), { recursive: true });
   for (const file of files) {
-    const nul = file === 'c/nul.txt' ? 'nul\0\n' : '';
+    const nul = file === 'c/nul.txt' ? 'nul\0' : '';
     await writeFile(join(upstream, file), `${nul}${NEEDLE_TEXT}\n`);
   }
   await writeFile(join(upstream, 'a', '.ignore'), 'dot-ignore.txt\n');
@@ -93,8 +97,17 @@ try {
     if (missing.length > 0) {
       throw new Error(`pi's ${name} tool left out ${missing.join(', ')}; it answered: ${text}`);
     }
-    console.log(`worker-runtime self-check: pi's ${name} tool leaves no file out for a reader`);
+    console.log(
+      `worker-runtime self-check: pi's ${name} tool follows no ignore rules for a reader`,
+    );
   }
+  for (const more of [{}, { path: 'c/nul.txt' }]) {
+    const text = await answer('grep', upstream, more);
+    if (!text.includes(NEEDLE_TEXT) || text.includes('\0')) {
+      throw new Error(`pi's grep tool held a binary file as one line; it answered: ${text}`);
+    }
+  }
+  console.log("worker-runtime self-check: pi's grep tool searches a binary file line by line");
 } catch (error) {
   failure = error instanceof Error ? error.message : String(error);
 } finally {

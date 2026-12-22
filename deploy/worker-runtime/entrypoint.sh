@@ -76,9 +76,10 @@
 # (`NEXTTIME_PI_SETTINGS`), and the agent has no tool left that could write pi's settings. Any
 # other value refuses to start (`check=builtin_tools`): never the full set by mistake. This
 # image speaks runtime contract 3 for it (Dockerfile label), so a supervisor that asks for it
-# never starts an image that would ignore it. Its grep and find leave no file out (STATUS leftover
-# 1160): the image's `read-only-bin` comes first on PATH, whose `rg` and `fd` search every file. Any
-# other Worker searches its own work, where skipping what the project ignores helps.
+# never starts an image that would ignore it. Its grep and find follow no ignore rules, and grep
+# searches binary files too (STATUS leftover 1160): the image's `read-only-bin`, with an `rg` and an
+# `fd` that do so, comes first on PATH. Any other Worker searches its own work, where skipping what the
+# project ignores helps.
 #
 # Which programs run (STATUS leftover 1159): everything this script runs, and the runtime it starts,
 # is the image's own; nothing in `/workspace` decides it. The script sets PATH itself, to the

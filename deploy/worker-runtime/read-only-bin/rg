@@ -1,4 +1,6 @@
 #!/bin/sh
 # What pi's `grep` tool runs in a Worker limited to reading files (entrypoint.sh header): it reads
-# what other Workers left, so it searches every file under the path it was given.
-exec /usr/bin/rg --no-ignore --text "$@"
+# what other Workers left, so it follows no ignore rules and searches binary files too. `--binary`
+# with `--no-mmap`, not `--text`: a NUL byte then ends a line, so a large binary file is searched in
+# a few MB of memory instead of being held whole as one line.
+exec /usr/bin/rg --no-ignore --binary --no-mmap "$@"
