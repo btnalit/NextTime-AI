@@ -3,6 +3,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -151,6 +152,20 @@ export function Combobox({
   useEffect(() => {
     if (pasteMatch) pick(pasteMatch);
   });
+
+  // Strict mode with nothing typed, the box shows the chosen option's name: a value, not text to
+  // edit. It is selected whole on focus, on click and when it changes under the focus (a name that
+  // arrives late, a new pick), so typing starts a new search instead of landing after the name
+  // (legacy 1177).
+  const chosenText = !allowFreeEntry && query === null ? displayText : '';
+  function selectChosen(): void {
+    if (chosenText !== '') inputRef.current?.select();
+  }
+  useLayoutEffect(() => {
+    if (chosenText !== '' && document.activeElement === inputRef.current) {
+      inputRef.current?.select();
+    }
+  }, [chosenText]);
 
   // A controlled caller may take what was typed (a pasted id, a list of names) and show other
   // text; the highlight was for the text typed, so it follows the text shown — Enter never takes a
@@ -342,7 +357,7 @@ export function Combobox({
         onPaste={(event) => {
           pastingRef.current = true;
           // Strict mode with nothing typed shows the chosen option's label: a paste replaces it
-          // rather than landing in the middle of it.
+          // rather than landing in the middle of it, wherever the arrow keys left the caret.
           const text = event.clipboardData?.getData('text');
           if (allowFreeEntry || query !== null || displayText === '' || text === undefined) return;
           event.preventDefault();
@@ -350,7 +365,13 @@ export function Combobox({
         }}
         onChange={(event) => onType(event.target.value)}
         onKeyDown={onKeyDown}
-        onClick={() => (open ? setOpen(false) : openList(selectedIndex()))}
+        onFocus={selectChosen}
+        onClick={() => {
+          // Again here: the pointer put a caret after `onFocus` ran.
+          selectChosen();
+          if (open) setOpen(false);
+          else openList(selectedIndex());
+        }}
         onBlur={handleBlur}
         data-testid={testId}
       />

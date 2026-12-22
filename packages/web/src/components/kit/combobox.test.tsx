@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Combobox, ComboboxChips, type ComboboxOption, filterComboboxOptions } from './combobox.js';
@@ -53,6 +53,26 @@ function input(): HTMLInputElement {
 
 function optionLabels(): string[] {
   return screen.getAllByRole('option').map((option) => option.textContent ?? '');
+}
+
+/** A mouse click as a browser does it: focus, the caret where the pointer was (here: the end),
+ *  then `click`. `fireEvent` alone neither focuses nor moves the caret. */
+function clickAt(box: HTMLInputElement): void {
+  act(() => box.focus());
+  box.setSelectionRange(box.value.length, box.value.length);
+  fireEvent.click(box);
+}
+
+/** Key-by-key typing into whatever is selected or at the caret — `fireEvent.change` alone replaces
+ *  the whole value, as Playwright's `fill` does, and so never shows where the text lands. */
+function typeKeys(box: HTMLInputElement, text: string): void {
+  for (const key of text) {
+    const start = box.selectionStart ?? box.value.length;
+    const end = box.selectionEnd ?? start;
+    fireEvent.change(box, {
+      target: { value: box.value.slice(0, start) + key + box.value.slice(end) },
+    });
+  }
 }
 
 describe('kit/Combobox', () => {
@@ -316,6 +336,62 @@ describe('kit/Combobox', () => {
     fireEvent.click(input());
     expect(screen.getAllByRole('option')).toHaveLength(10);
     expect(screen.getByText(/还有 20 项未显示/)).toBeTruthy();
+  });
+
+  describe('legacy 1177: typing into a box that shows the chosen name starts a new search', () => {
+    const chosen = () => render(<Harness initial="docker.restart" />);
+
+    it('after a click, also a second one', () => {
+      chosen();
+      clickAt(input());
+      clickAt(input());
+      typeKeys(input(), 'host');
+      expect(input().value).toBe('host');
+      expect(screen.getByRole('option', { name: /host.reboot/ })).toBeTruthy();
+    });
+
+    it('when the name arrives while the box has the focus', () => {
+      const { rerender } = render(
+        <Harness initial="u-1" options={[{ value: 'u-1', label: '正在读取…' }]} />,
+      );
+      clickAt(input());
+      rerender(<Harness initial="u-1" options={[{ value: 'u-1', label: 'admin — Admin' }]} />);
+      typeKeys(input(), 'ad');
+      expect(input().value).toBe('ad');
+    });
+
+    it('after picking an option, with the focus still in the box', () => {
+      render(<Harness />);
+      clickAt(input());
+      fireEvent.click(screen.getByRole('option', { name: /host.reboot/ }));
+      typeKeys(input(), 'prune');
+      expect(input().value).toBe('prune');
+    });
+
+    it('after the ▾ button gave the box the focus', () => {
+      chosen();
+      input().setSelectionRange(input().value.length, input().value.length);
+      act(() => screen.getByRole('button', { name: '展开选项' }).click());
+      typeKeys(input(), 'host');
+      expect(input().value).toBe('host');
+    });
+
+    it('leaves the caret where it was put in text the person typed', () => {
+      chosen();
+      clickAt(input());
+      typeKeys(input(), 'ost');
+      input().setSelectionRange(0, 0);
+      fireEvent.click(input());
+      typeKeys(input(), 'h');
+      expect(input().value).toBe('host');
+    });
+
+    it('leaves a free-entry value editable at the caret', () => {
+      render(<Harness allowFreeEntry initial="docker." />);
+      clickAt(input());
+      typeKeys(input(), 'prune');
+      expect(input().value).toBe('docker.prune');
+    });
   });
 
   it('Enter on an open list never submits the surrounding form', () => {
