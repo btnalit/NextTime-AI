@@ -1014,7 +1014,10 @@ test.describe('S11 GO6: revising the plan (stand-in reads, refusals and revision
       });
       await page.route('**/api/cap/list_worker_definitions', (route) =>
         route.fulfill(
-          answer('list_worker_definitions', { items: [workerVersion(3), workerVersion(2)] }),
+          answer('list_worker_definitions', {
+            items: [workerVersion(3), workerVersion(2)],
+            maxTokenBudget: null,
+          }),
         ),
       );
       const sent: unknown[] = [];
@@ -1304,6 +1307,7 @@ test.describe('S11 GO18b: an independent review on a goal (stand-in reads)', () 
       await page.route('**/api/cap/list_worker_definitions', (route) =>
         route.fulfill(
           answer('list_worker_definitions', {
+            maxTokenBudget: null,
             items: [
               {
                 id: WORKER,

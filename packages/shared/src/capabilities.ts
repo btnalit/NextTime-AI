@@ -3254,6 +3254,11 @@ const workerCapabilities = [
     // another principal's, `application/worker/definitions.ts`'s `listWorkerDefinitionsPage` own
     // doc comment). Each row already carries `status` (`wire.WorkerDefinitionWireSchema`), so a
     // client can tell a draft row apart from a published one.
+    // Legacy 1141 (#1834 UX): `maxTokenBudget` is the workspace's `task.max_token_budget`, the most
+    // a Task starts with whatever its definition declares (`taskTokenBudget`). It comes with this
+    // read so that whoever reads the definitions — a builder writing one included — can tell when
+    // a declared budget is above it; `list_quotas` stays an operator's read, since it would hand
+    // over every other quota too.
     paramsSchema: z
       .object({
         kind: z.enum(['entry', 'worker']).optional(),
@@ -3262,11 +3267,16 @@ const workerCapabilities = [
         includeOwnDrafts: z.boolean().optional(),
       })
       .strict(),
-    resultSchema: listEnvelope(wire.WorkerDefinitionWireSchema),
+    resultSchema: listEnvelope(wire.WorkerDefinitionWireSchema).extend({
+      /** The workspace's cap on a declared token budget (`task.max_token_budget`): a Task starts
+       *  with the smaller of its definition's declared `tokenBudget` and this. `null`: no cap. */
+      maxTokenBudget: z.number().int().positive().nullable(),
+    }),
     description:
       'List published WorkerDefinitions, optionally filtered by kind; keyset-paginated (limit, ' +
       'cursor → nextCursor). With includeOwnDrafts, also includes the caller’s own draft ' +
-      'WorkerDefinitions.',
+      'WorkerDefinitions. maxTokenBudget is the workspace’s cap on a declared token budget: a ' +
+      'Task starts with the smaller of its definition’s tokenBudget and the cap (null: no cap).',
   },
   {
     // S11 GO15a: one version of a WorkerDefinition, by id and version — what a goal step's
