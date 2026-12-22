@@ -25,6 +25,8 @@ export interface FakeDockerClient extends DockerClient {
    *  uses this to distinguish "the process finished" (`exited`/`failed`, depending on the code)
    *  from an out-of-band kill or this service's own `stop()`/`remove()` calls. */
   simulateExit(name: string, exitCode: number): void;
+  /** What `outputTail` answers for a container; an `Error` makes the read fail. */
+  setOutput(name: string, output: string | Error): void;
   /** S7-E: registers a fake host image `listImages`/`inspectImage` can find — tests never touch a
    *  real Docker image store. */
   registerImage(image: RuntimeImageInfo): void;
@@ -42,6 +44,7 @@ function nextIp(): string {
 export function createFakeDockerClient(options: { networkName?: string } = {}): FakeDockerClient {
   const containers = new Map<string, ContainerState & { idCounter: number }>();
   const images: RuntimeImageInfo[] = [];
+  const outputs = new Map<string, string | Error>();
   let idSeq = 0;
   const createCalls: ContainerSpec[] = [];
   const stopCalls: Array<{ name: string; timeoutSeconds: number }> = [];
@@ -104,6 +107,13 @@ export function createFakeDockerClient(options: { networkName?: string } = {}): 
       containers.delete(name);
     },
 
+    async outputTail(name: string): Promise<string> {
+      const output = outputs.get(name) ?? '';
+      if (output instanceof Error) throw output;
+      if (!containers.has(name)) throw new Error(`no such container: ${name}`);
+      return output;
+    },
+
     async listByLabel(label: string, value: string): Promise<ContainerState[]> {
       return [...containers.values()].filter((c) => c.labels[label] === value);
     },
@@ -150,6 +160,10 @@ export function createFakeDockerClient(options: { networkName?: string } = {}): 
           exitCode,
         });
       }
+    },
+
+    setOutput(name: string, output: string | Error): void {
+      outputs.set(name, output);
     },
 
     async listImages(labelKey: string): Promise<RuntimeImageInfo[]> {

@@ -237,6 +237,7 @@ services:
   #   worker-supervisor (packages/worker-supervisor/src/docker-client.ts): POST /containers/create
   #     (createAndStart), POST /containers/{id}/start, POST /containers/{id}/stop,
   #     DELETE /containers/{id}?force=true (remove), GET /containers/{id}/json (inspectByName),
+  #     GET /containers/{id}/logs (outputTail — a finished Worker's failed checks, legacy 1163),
   #     GET /containers/json?filters=... (listByLabel), GET /networks?filters=...
   #     (resolveNetworkByComposeLabel), GET /events?filters=... (getContainerEvents —
   #     feat/egress-docker-events: event-driven egress de-registration, docker-events.ts; a
