@@ -95,6 +95,7 @@ dependency` 判定脚本本身失败的条件（§5）；`1 ≤ k < 8` 不会让
 | `ssh_run_approve`（accept_s2.sh，`real_ssh_run i approve`） | Worker 在连接的 SSH 主机上跑一条未分类命令 → 产生一张卡片 → **脚本自己**（不是驱动）轮询 `list_pending`/`approve` 批准 → 执行 → Task completed | ActionRequest 走到 `executed`、期间确实观察到过 `pending_approval`、Task 终态 `completed` |
 | `ssh_run_auto`（accept_s2.sh，`real_ssh_run 1 auto`） | 在 `set_auto_approved_action_kind('ssh.run_command')` 之后再触发同一条命令，验证"总是允许"生效——**这一次必须全程不出现任何卡片，直接自动批准** | ActionRequest 走到 `executed`、期间**从未**观察到 `pending_approval`、`policy_decision='allow'`、Task 终态 `completed` |
 | `goal`（accept_s2.sh，`real_goal_run`，S11 / #829） | 新开 Chat 请入口 agent **只提议不确认**一个目标：ops-runner 读一次测试库存并报告，验收由平台读测试 API 看 symbol 是不是 `NXT` → 入口 agent 自己找 Worker、写计划、调 `propose_goal`。RUN 行带本 Turn 起源的 GoalRun 数（`goals=`）、`propose_goal` 调用数、其中失败的次数（zod 4 的错误文案回给了模型）、第一次失败的错误码，以及 `retried=1`（失败后又提成了） | Turn `completed` 且 `originated_in_turn_id` 是本 Turn 的 GoalRun 里至少一条处于 `proposed`。每次跑完把本 Turn 起源的每一条都马上 `reject_goal`（模型可能一个 Turn 里提议两次），免得 `--runs` 次提议碰到每人提议上限 |
+| `choose_goal`、`choose_goal_again`（accept_s2.sh，`real_choice_run`） | 请入口 agent 做几步有依赖的事（重启测试容器，等它好了再到 SSH 主机上跑 `uptime`，最后写小结），**不提「目标」二字**，看它自己选哪种做法（设计 §8.5）。`choose_goal_again` 多说一句「以后每次发布都要照样做，今天是第一次」。RUN 行带 `choice=goal\|delegate\|both\|neither`、`proposed=`、`chained=`（有两步以上且带 `dependsOn` 的目标数）、`tasks=`（它直接委派的 Task 数） | Turn `completed`，`choice=goal` 且 `chained` 不为 0。**只计数，不参与"全军覆没"规则**：用来比较两版入口提示词（和 `docker_restart` 的「一件事就委派」、`api_observe` 的「一次观察就直接答」一起看）。什么都不确认、不批准：目标当场 `reject_goal`，被委派的 Task 取消、待审批的动作拒绝，测试容器不会因此重启 |
 | `eval_trial`（accept_s2.sh，`real_eval_trial_run`，S10 E3-2a / #822） | 用例集钉住本脚本发布的 ops-runner 版本（`$REAL_MODEL`），夹具门是 http 门（`stock.get`），对回归用例 `start_eval_case_trial` → 评测 Task、夹具应答、出网全拒 → 打分 | 试跑 `scored` 且 `passed`（调过 `stock.get`，报告的 summary 含夹具的 symbol）。试跑被拒，或以非 Worker 自身原因 `errored`（起不来、丢失、被终止、崩溃、被封条挡下）**出现一次脚本就失败**（`real-eval-trial`：平台缺陷，不是模型没做好）；等满 10 分钟还没结束只算这一次失败：脚本用所有者的 `cancel_task` 取消它的评测 Task，最多再等 2 分钟让它结束（RUN 行带 `cancelled=<cancel_task 的 HTTP 状态>/<之后的 run 状态>`），免得慢的那次一直占着 Worker 运行名额（遗留 588）；试跑恰好在取消前结束的，这一次仍记失败（`cancelled=…/finished`，少算一次成功，不算缺陷）。启动返回 429 `concurrency_exceeded`、而工作区里还有没结束的评测 Task，是撞了这个名额，同样只算这一次失败（RUN 行带 `start_eval_case_trial=HTTP<状态>/<错误码>` 和 `evaluation_tasks_running=`）；别的 429（`evaluation_budget_exhausted`、`daily_cost_exceeded`）照旧算缺陷 |
 | `eval_draft`（accept_s2.sh，`real_eval_draft_step`，S10 E3-2b / #833，跑一次） | 一个 Skill：已发布的 v1 让 Worker 在 summary 末尾写一个样式标记，草稿 v2 写另一个；两个版本都经 `issue_handle` → `/mcp` 的 `propose_skill` 提议、alice 发布 v1。对用例集（回归 1 条、full dev 1 条、full holdout 1 条）`start_draft_evaluation`：回归 2 次 × 两臂，再确认 3 次 × 两臂 × 2 条，最多 16 次试跑 | 评测 `finished`，判定来自某一段的规则（不是 `unmeasured`、`contaminated`，也不是因 `errored_trials` 或 `budget` 的 `inconclusive`），且 baseline 臂的每个 WorkerRun 都挂了 v1、candidate 臂的没有一个挂 v1（`worker_run_skills`；草稿是内联挂载，不成行）。**报告里出现另一臂的标记，脚本直接失败**（`real-eval-arms`：这一臂加载错了 Skill 版本）；各臂报告带本臂标记的次数只报告不判定（模型可能不读 Skill） |
 | `admin_tickets`（accept_s2.sh，`real_admin_tickets_step`，S11 AA5 计划 §5.8，**只跑一次**，内核开着 `ADMIN_AGENT_ENABLED` 才跑） | 平台管理员的管理员智能体（真实 pi、admin 容器、`--real` 的模型）在试验工作区里，用大白话被要求：接一个测试工单系统（人会说的都说了：http、地址、名字、用测试账号、凭证人来填）→ 看看里面的工单、起草能开工单的 Worker 和 Skill → 试开一张工单 → 把它提议到目标工作区，平台部分建一个 gate-host 实例。脚本扮演人：完成接入请求并录测试凭证、发布智能体的全部草稿、批准 Worker 的那一个 `tickets.create` 动作（试跑的 Turn 进行期间由后台作业批，只批智能体为试跑开的那个 Task 里的 Worker 发的）、逐项确认审阅里标成 authority_widening 的条目、两段各自应用、录正式凭证、两处启用门。确认之前先做人会做的核对：平台部分只能是工单系统的 gate-host 实例，连接器、系统地址、OpenAPI 文档都是要求的那个，http、共享凭证、不用预设（正式凭证就录给它）；工作区部分只能是 Skill、Worker 和那里启用的工单门上的 Operation。不符合就停在那里（`stuck=platform:unexpected_items[…]` / `apply:unexpected_items[…]`，只写序号和哪一项不对），不算失败。某一步智能体没做（没发请求、没起草、没开 Task、没提案），人再说一句「请直接按刚才说的做」，每步最多一次；发布草稿被拒时人把错误码告诉它、让它改一次 | 走到 `bound`：目标工作区的那一段应用了、应用后自动核验 `passed`、目标里那个 Worker 绑到了工单系统在那里的门。**没走到不让脚本失败**（这一项不进 `real-summary` 的"全军覆没"规则），RUN 行写走到哪（`reached=`）、卡在哪（`stuck=<步骤>:<原因>`）。**让脚本失败的只有模型造不成的事**：批准之前工单就多了，或者自接上门以来试验工单多出来的张数超过人批准的 `tickets.create` 请求数（审批被绕过时根本没有待批请求，所以最后再数一次工单簿；都是 `real-admin-tickets-approval`）、正式凭证开了工单、两份凭证出现在内核任一表里、审计记错了手（智能体的能力调用不带它的会话、人的步骤带了会话、目标里应用的条目不是智能体的草稿由所有者应用，都是 `real-admin-tickets-audit`），以及人自己那几步（建连接、发布门的操作、审阅没有阻断的那一段的应用……）没成功；试验工作区被预算拒过一次也让这一轮作废（`real-admin-tickets-budget`） |
@@ -219,7 +220,7 @@ sh scripts/report-usage.sh --workspace "$WS_S3" --by turn --markdown
 **怎么把两份输出拼进一条记录**——`report-usage.sh` 完全不知道"哪一行属于哪个场景"（`llm_usage`
 表里没有场景这个概念，见 `scripts/report-usage.sh` 自己的头注释）；场景边界只存在于 accept 脚本
 自己的执行顺序里。两个真实场景批次都是**逐场景顺序跑完 `--runs` 次再进下一个场景**（S2：
-`docker_restart` → `api_observe` → `ssh_run_approve` → `ssh_run_auto` → `goal`，各 10 次——之后的
+`docker_restart` → `api_observe` → `ssh_run_approve` → `ssh_run_auto` → `goal` → `choose_goal` → `choose_goal_again`，各 10 次——之后的
 `eval_trial` / `eval_draft` 只有评测 Task 的 Worker 用量，不带 `turn_id`，不进按 Turn 的区块；`admin_tickets` 跑在
 它自己的试验工作区里，不在 S2 的工作区；`image` 跑了时是 S2 工作区最后 10 行 Turn；S3：
 `dependency_chat` 单独 10 次），所以 `--by turn --markdown` 按 `first_started_at` 排序的输出，
@@ -244,6 +245,8 @@ llm-proxy 自己的拒绝日志（`refused, workspace budget exhausted`），有
 |---|---|---|---|
 | accept-s2 | 约 260 | 约 5.7M | cache read 约 93%。入口会话约 150 次、约 4.8M，每次约 32k，大头是系统提示与工具定义的 cache read；Worker（docker、ssh、评测试跑与草稿评测）约 50 次运行、约 110 次调用、约 0.9M |
 | accept-s3 | 20 | 约 0.6M | dependency_chat 10 次 |
+
+上表早于 `choose_goal` / `choose_goal_again`：它们让 accept-s2 每轮多 2 × `--runs` 个入口 Turn，还没有实测量级。
 
 所以 `--runs 10` 时 accept-s2 的配额至少要 6M，staging 默认 8M（`staging-rehearsal.md`「成本上限」）。
 上表是全额（`tokens_used` 的口径）；按十分之一计 cache read 后，同样一轮计入配额的约为它的六分之一。
@@ -297,6 +300,8 @@ sh scripts/delete-workspaces-matching.sh --expired --yes
 | ssh_run_approve | k/10 | | | | |
 | ssh_run_auto | k/10 | | | | |
 | goal | k/10 | | | | |
+| choose_goal | k/10 | | | | 只计数 |
+| choose_goal_again | k/10 | | | | 只计数 |
 | eval_trial | k/10 | | | | |
 | eval_draft | k/1 | | | | |
 | image | k/10 | | | | 被测模型没标「能看图」时 0/0、不跑 |
@@ -323,5 +328,5 @@ sh scripts/delete-workspaces-matching.sh --expired --yes
 ## 进 STATUS §2.2 的摘要行（只有次数）
 
 docker_restart k/10、api_observe k/10、ssh_run_approve k/10、ssh_run_auto k/10、goal k/10、
-eval_trial k/10、eval_draft k/1、image k/10、dependency_chat k/10、make demo k/1（`docs/private/real-model-<date>.md`）
+choose_goal k/10、choose_goal_again k/10、eval_trial k/10、eval_draft k/1、image k/10、dependency_chat k/10、make demo k/1（`docs/private/real-model-<date>.md`）
 ````

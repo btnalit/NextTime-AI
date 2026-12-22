@@ -17,7 +17,8 @@
 # the ops-runner Worker to that models.json id, and replace the fake-scripted steps 2/3/4/5/7
 # with outcome-judged scenarios repeated --runs times (default 3) — see the "W7 real-model mode"
 # section below and docs/runbooks/host-accept-real-model.md. Never defaults the model. Proposing
-# a goal from chat, one evaluation trial and one draft evaluation run there too
+# a goal from chat, choosing a goal for dependent steps when nobody asks for one, one evaluation
+# trial and one draft evaluation run there too
 # (scripts/lib/accept-s2-real-goal-eval.sh), and so does the admin agent ticket journey once —
 # asked in plain words, judged by how far it got, never failing the run for a model miss — while
 # the kernel has ADMIN_AGENT_ENABLED on (scripts/lib/accept-s2-real-admin-agent.sh).
@@ -2116,6 +2117,10 @@ real_scenarios_step() {
   # A goal proposed from chat, then the evaluation scenarios (accept-s2-real-goal-eval.sh).
   i=1
   while [ "$i" -le "$RUNS" ]; do real_goal_run "$i"; i=$((i + 1)); done
+  for scenario in choose_goal choose_goal_again; do
+    i=1
+    while [ "$i" -le "$RUNS" ]; do real_choice_run "$scenario" "$i"; i=$((i + 1)); done
+  done
   real_eval_setup_step
   real_eval_trials_step
   real_eval_draft_step
@@ -2155,6 +2160,12 @@ real_summary_step() {
     # A scenario that never ran (n=0) is as much a failure as one that never succeeded — the
     # summary must never report success for zero real-model runs.
     [ "$ok" -gt 0 ] || zero=1
+  done
+  # Which way the entry agent works on dependent steps: measured, never judged
+  # (accept-s2-real-goal-eval.sh header).
+  for key in choose_goal choose_goal_again; do
+    eval "n=\${REAL_N_$key:-0}; ok=\${REAL_OK_$key:-0}; tc=\${REAL_TC_$key:-0}; te=\${REAL_TE_$key:-0}"
+    printf 'REAL scenario=%s ok=%s/%s turn_tool_calls=%s turn_tool_errors=%s worker_tool_calls=0 worker_tool_errors=0 (not counted for the zero rule)\n' "$key" "$ok" "$n" "$tc" "$te"
   done
   # The admin agent ticket journey: measured, never judged (accept-s2-real-admin-agent.sh header) —
   # n=0 when the kernel has the switch off (its NOTE line above).
