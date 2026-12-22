@@ -78,6 +78,17 @@
 # image speaks runtime contract 3 for it (Dockerfile label), so a supervisor that asks for it
 # never starts an image that would ignore it.
 #
+# Which programs run (STATUS leftover 1159): everything this script runs, and the runtime it starts,
+# is the image's own; nothing in `/workspace` decides it. The script sets PATH itself, to the
+# image's root-owned directories, before its first external command; starts pi as the image's `node`
+# on the image's `pi`, both by absolute path; and passes `-q` to every `curl`, first, so that no
+# curl configuration file applies. Only then does the workspace's own directory (`pip install
+# --user`) go on PATH, last: the agent finds what it installed there by name, and a name the image
+# already has stays the image's, for pi as well. A Worker limited to reading files has no shell to use
+# such a tool in, so it does not get the directory at all. `--no-global-search-paths` keeps node's
+# module lookup to the image in the same way. The Dockerfile's `ENV PATH` has the same order, for
+# `docker exec`; `selfcheck-startup-path.sh` checks both in the built image.
+#
 # Any arguments this container was started with (`docker create ... image [CMD...]`) are appended
 # after the flags above — none of the S1.5 resident-mode spawn spec sets a CMD, so ordinarily
 # there are none; this only exists so a later one-shot Worker mode (S2.8/S2.9) can extend the
@@ -139,6 +150,15 @@ if [ -n "$ROOT" ]; then
 	esac
 fi
 
+# The image's own programs only (header), before the first external command; `$ROOT` is empty in
+# every real container, so this is the base image's own PATH.
+PATH="$ROOT/usr/local/sbin:$ROOT/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH
+NODE_BIN="$ROOT/usr/local/bin/node"
+PI_BIN="$ROOT/usr/local/bin/pi"
+# Where the agent's own `pip install --user` puts programs (Dockerfile `PYTHONUSERBASE`).
+AGENT_BIN_DIR="$ROOT/workspace/.local/bin"
+
 SESSION_DIR="$ROOT/workspace/.pi/sessions"
 AGENT_DIR="$ROOT/tmp/pi-agent"
 PLATFORM_DIR="$ROOT/opt/nexttime/platform"
@@ -160,6 +180,7 @@ case "${NEXTTIME_BUILTIN_TOOLS:-}" in
 "") ;;
 read_only)
 	PI_SETTINGS_FILE="$ROOT/opt/nexttime/pi-settings-read-only.json"
+	AGENT_BIN_DIR=""
 	echo "nexttime-selfcheck check=builtin_tools result=ok set=read_only"
 	;;
 *)
@@ -186,6 +207,9 @@ export NEXTTIME_PI_MODELS="$MODELS_JSON"
 # container. Off, so what pi runs as the platform extension is always the image's own file
 # (`runtime-whitelist.test.ts`, the file-access test, fails on anything else under `/tmp`).
 export JITI_FS_CACHE=false
+# The same for node's own compile cache, which pi's CLI turns on: pi, too, always runs from the
+# image's files. `/tmp` is empty at every start, so the cache never saved a start anything.
+export NODE_DISABLE_COMPILE_CACHE=1
 
 # The published entry WorkerDefinition's prompt (S2.6) or Worker prompt (P-A2), written by
 # worker-supervisor; the image's own default when there is none yet.
@@ -216,7 +240,7 @@ egress_probe() {
 			denied_route=direct
 		fi
 		denied_rc=0
-		curl --max-time 5 -s -o /dev/null https://example.com || denied_rc=$?
+		curl -q --max-time 5 -s -o /dev/null https://example.com || denied_rc=$?
 		if [ "$denied_rc" -eq 0 ]; then
 			echo "nexttime-selfcheck check=egress_denied result=fail reason=${denied_route}_request_allowed"
 			exit 1
@@ -231,7 +255,7 @@ egress_probe() {
 			exit 1
 		fi
 		# Non-fatal (see the header): a transient proxied failure must not take the container down.
-		if curl --max-time 5 -s -o /dev/null https://example.com; then
+		if curl -q --max-time 5 -s -o /dev/null https://example.com; then
 			echo "nexttime-selfcheck check=egress_via_proxy result=ok"
 		else
 			echo "nexttime-selfcheck check=egress_via_proxy result=warn reason=proxied_request_failed"
@@ -295,7 +319,7 @@ if [ "$run_selfcheck" = "1" ]; then
 	bound_id=""
 	binding_deadline=$(($(date +%s) + 20))
 	while :; do
-		binding_body=$(curl --noproxy '*' --max-time 5 -fsS "${KERNEL_URL%/}/api/source-binding" 2>/dev/null || true)
+		binding_body=$(curl -q --noproxy '*' --max-time 5 -fsS "${KERNEL_URL%/}/api/source-binding" 2>/dev/null || true)
 		bound_id=$(printf '%s' "$binding_body" | sed -n 's/.*"containerId"[[:space:]]*:[[:space:]]*"\([0-9a-f]*\)".*/\1/p')
 		case "$bound_id" in
 		"$self_id"*) break ;;
@@ -319,7 +343,7 @@ if [ "$run_selfcheck" = "1" ]; then
 	# while genuinely disconnected is exactly the "blocked" outcome this check wants (curl_rc is
 	# reported either way, for visibility). Bounded timeout so a hung attempt cannot wedge startup.
 	direct_rc=0
-	curl --noproxy '*' --max-time 3 -s -o /dev/null https://example.com 2>/dev/null || direct_rc=$?
+	curl -q --noproxy '*' --max-time 3 -s -o /dev/null https://example.com 2>/dev/null || direct_rc=$?
 	if [ "$direct_rc" -eq 0 ]; then
 		echo "nexttime-selfcheck check=egress_no_direct_route result=fail reason=direct_connection_succeeded"
 		exit 1
@@ -337,7 +361,9 @@ if [ -d "$PLATFORM_DIR/skills" ]; then
 fi
 echo "nexttime-selfcheck check=pi_resource_discovery result=off system_prompt=${system_prompt_source} skills=${skill_count}"
 
-exec pi \
+# The agent's own directory joins PATH only here, last (header).
+export PATH="$PATH${AGENT_BIN_DIR:+:$AGENT_BIN_DIR}"
+exec "$NODE_BIN" --no-global-search-paths "$PI_BIN" \
 	--mode rpc \
 	--session-dir "$SESSION_DIR" \
 	--no-context-files \
