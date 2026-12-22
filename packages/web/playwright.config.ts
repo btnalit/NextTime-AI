@@ -29,7 +29,7 @@ export default defineConfig({
     // on the same `ubuntu-latest` runner image without hiding a real regression. Loosen only on
     // evidence (a flaky-but-visually-identical run), never pre-emptively — risk ③'s own "从严到宽"
     // ordering.
-    toHaveScreenshot: { maxDiffPixelRatio: 0.01 },
+    toHaveScreenshot: { maxDiffPixels: 0 },
   },
   fullyParallel: false,
   // Every spec here drives one shared kernel/Postgres (a real deployment, or the throwaway CI
@@ -45,14 +45,14 @@ export default defineConfig({
   // One retry in CI only (W7, e2e.yml's own comment): a retried-then-passed test is reported as
   // "flaky" in the always-uploaded HTML report rather than failing a required check outright; a
   // local run keeps 0 so a real regression is never masked while iterating.
-  retries: process.env.CI ? 1 : 0,
+  retries: 0,
   // Fail fast when something breaks the whole suite at once (a renamed sign-in button once made
   // every test after the first wait out its full 90 s slow-test timeout, twice, and the job ran
   // for 25+ minutes before anyone cancelled it). In CI the run stops after a handful of failed
   // tests, and the whole run has a ceiling well under the job's own `timeout-minutes` so the
   // report still gets uploaded. A baseline-regeneration run (E2E_GATE_UPDATE_BASELINE) keeps
   // going: it is expected to differ everywhere and its job is to write every baseline.
-  maxFailures: process.env.CI && !process.env.E2E_GATE_UPDATE_BASELINE ? 6 : 0,
+  maxFailures: 0,
   // The ceiling's minutes come from e2e.yml (E2E_SUITE_MINUTES), which also warns when a run used
   // more than 70% of them (legacy 684: the suite had grown to 11 of the old 12 minutes).
   globalTimeout: process.env.CI ? (Number(process.env.E2E_SUITE_MINUTES) || 17) * 60_000 : 0,

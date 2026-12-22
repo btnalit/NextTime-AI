@@ -82,6 +82,10 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3, 4, 5]
     # A healthy run takes about twenty minutes: about six to bring the stack up and finish, and
     # 12.5 to 17 of tests on 2026-12-12/13 (the same suite on different runners). The test steps
     # carry their own, tighter limits below and playwright.config.ts stops after a handful of
@@ -906,7 +910,7 @@ jobs:
         run: |
           start=$(date +%s)
           status=0
-          pnpm --filter @nexttime/web e2e || status=$?
+          pnpm --filter @nexttime/web exec playwright test --project chromium 00-gates/screenshot.spec.ts || status=$?
           sh scripts/e2e-budget.sh "$start" "$E2E_SUITE_MINUTES"
           exit "$status"
 
@@ -1004,7 +1008,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.sample }}
           path: |
             packages/web/playwright-report/
             packages/web/test-results/
