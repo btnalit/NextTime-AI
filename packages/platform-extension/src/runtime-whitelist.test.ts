@@ -2,6 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from 'node:chil
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -175,6 +176,7 @@ function layOutImage(
     join(RUNTIME_DIR, 'default-system-prompt.md'),
     join(opt, 'default-system-prompt.md'),
   );
+  cpSync(join(RUNTIME_DIR, 'read-only-bin'), join(opt, 'read-only-bin'), { recursive: true });
   write(
     join(opt, 'models.json'),
     JSON.stringify({
@@ -432,6 +434,24 @@ function startEntrypoint(
   };
 }
 
+/** The image's own program directories, as `entrypoint.sh` puts them on PATH. */
+const IMAGE_PATH = [
+  '$ROOT/usr/local/sbin',
+  '$ROOT/usr/local/bin',
+  '/usr/sbin',
+  '/usr/bin',
+  '/sbin',
+  '/bin',
+];
+
+/** The PATH of a command pi runs, without the `bin` of its config directory that pi puts first. */
+async function shellPath(runtime: Runtime): Promise<string[]> {
+  const answer = await runtime.request({ type: 'bash', command: 'echo "$PATH"' });
+  const [own, ...path] = (answer.data as { output: string }).output.trim().split(':');
+  expect(own).toBe(join(root, 'tmp', 'pi-agent', 'bin'));
+  return path;
+}
+
 function expectOnlyPlatformResources(
   request: CapturedRequest | undefined,
   prompt: string,
@@ -544,8 +564,12 @@ describe('worker-runtime whitelist start (entrypoint.sh + real pi)', () => {
     expectOnlyPlatformResources(requests[0], PLATFORM_PROMPT, READ_ONLY_TOOLS);
     expectRebuiltAgentDir('pi-settings-read-only.json');
     // No shell to use a workspace tool in, so the workspace is not on PATH at all (leftover 1159).
-    const found = await runtime.request({ type: 'bash', command: 'command -v workspace-tool' });
-    expect((found.data as { output: string }).output).toBe('');
+    // It searches with the image's own directory for that, which `selfcheck-search-tools.mjs` runs
+    // pi's search tools with inside the real image.
+    expect(await shellPath(runtime)).toEqual([
+      join(root, 'opt', 'nexttime', 'read-only-bin'),
+      ...IMAGE_PATH.map((dir) => dir.replace('$ROOT', root)),
+    ]);
     expect(programs.ran()).toEqual([]);
 
     // Settings that would give the full set back, written into pi's config directory: the restore
@@ -698,6 +722,10 @@ describe('the programs a start runs (STATUS leftover 1159)', () => {
       'from-the-workspace',
     ]);
     expect(programs.ran()).toEqual(['workspace-tool']);
+    expect(await shellPath(runtime)).toEqual([
+      ...IMAGE_PATH.map((dir) => dir.replace('$ROOT', root)),
+      join(root, 'workspace', '.local', 'bin'),
+    ]);
   }, 90_000);
 
   // The self-check of a real agent container, which the script never reaches under the test-only
