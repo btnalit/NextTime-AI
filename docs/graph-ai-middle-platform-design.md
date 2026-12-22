@@ -294,7 +294,7 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | 写修订的 Worker | 规划器：`TaskPurpose = 'planning'` 的 Task、规划轮（`PlanningRoundKind`、`PlanningRoundStatus`）、许可 `GoalPlannerMode`（`propose` / `apply_minor`） | 规划器 | 不是推进器。它只提修订，不能观察、不能发动作、不能起 Worker（I-PL1） |
 | 执行者 | `WorkerDefinition`（模板）、`Task`（一次委派）、`WorkerRun`（一次运行） | Worker | 不说「静态 workers」 |
 | 这一次想要的 Worker 组合 | `WorkerSpec` | Worker 组合 | WorkerDefinition 是发布过的模板；WorkerSpec 是规划者这一步想要的组合；实际跑的是下一行 |
-| 一个 Task 实际生效的配置 | 运行配置快照：内核里的 `RunConfigSnapshot` 类型，存在 `tasks.run_config_snapshot`；shared 里没有同名类型 | 运行配置 | 重试读它，不重新解析；钉住的组件被弃用或吊销时这次尝试失败，不静默换新 |
+| 目标里一步的一次尝试实际生效的配置 | 运行配置快照：内核里的 `RunConfigSnapshot` 类型，存在 `tasks.run_config_snapshot`；shared 里没有同名类型 | 运行配置 | 只有目标步骤的尝试才有（数据库约束：有快照必有 `step_run_id`）；直接委派、规划器、评审者的 Task 没有。步骤重试读它，不重新解析；钉住的组件被弃用或吊销时这次尝试失败，不静默换新。直接委派重试时只沿用钉住的定义版本，Skill、镜像和定义没写的模型按当时重新解析 |
 | 不经目标的一次委派 | 入口用 `invoke_worker` 建的顶层 Task（不属于任何 StepRun）；接续链 `TaskChainWire`、`ContinuationOfWire` | 直接委派，单步任务的捷径 | 不是目标的一步，没有计划、验收和人对计划的确认；门上的写照样走审批 |
 | 到点自动发起 | `Trigger`、`TriggerRevision`、`TriggerRun` | 定时任务 | 不是「事件 → WorkerDefinition 的映射」。它只建 GoalRun |
 | 门后外部系统里已有的一个流程 | 尚无。接入后它对平台就是一个 Operation | 静态 workflow | 不为它新建实体 |
@@ -303,12 +303,12 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | 验收条件的一项 | `AcceptanceCheck`，五种：`observe_predicate`、`observe_absent`、`fact_predicate`、`requester_confirm`、`review` | 验收检查 | 「平台检查」只指前三种（平台自己去观察）。执行者自报不是一种验收（I-G5） |
 | 做完了没有，做对了没有 | 执行状态 `GoalRunStatus`；目标结果 `GoalOutcome`（`achieved` / `not_achieved` / `reported`）与依据 `GoalOutcomeBasis` | 执行状态、目标结果 | 两个分开记。`completed` 不等于达成；`reported` 是只读定时运行的「已汇报」，不判达成 |
 | 一组变更按授权分段应用 | 变更计划（ChangePlan）的核心：干跑计划 + `ChangeSegment` + `ChangeItem`。代码里没有叫 ChangePlan 的类型或表，这个词只指这套核心 | 变更计划 | 一段只属于一个授权主体。来源目前两种：能力包安装、管理员提案 |
-| 管理员 Agent 交给人的一份提案 | `AdminProposal`、`AdminProposalSegment` | 管理员提案 | 它是变更计划的一种来源，不是另一套应用机制：一段被应用时记成一条 ChangeSegment |
+| 管理员 Agent 交给人的一份提案 | `AdminProposal`、`AdminProposalSegment` | 管理员提案 | 它是变更计划的一种来源，不是另一套应用机制：工作区段被应用时记成一条 ChangeSegment，平台段记在平台自己的段表里（§5.10.5） |
 | 代码改动提议 | 尚无（`ChangeProposal` 只是方案里的名字，W5 的决策门没过） | — | 不要和上两行混用 |
 | 平台管理员的 agent | 会话种类 `admin_agent`、`ChatAgentKind`；能力上限是内核常量 `ADMIN_AGENT_CEILING_CAPABILITIES` | 管理员 Agent | 不是新的 Principal 种类：主体是那位管理员本人，靠会话种类区分 |
 | 管理员 Agent 试东西的地方 | `workspaces.purpose = 'admin_trial'`、`AdminAgentTrialWorkspaceWire` | 试验工作区 | 普通工作区，没有特权；不是 2026-09 否决的「平台工作区」 |
 | 可装卸的一组内容 | 能力包：`packs/<name>/<version>/pack.yaml`，线上 `Pack*`、`PackInstallStatus` | 能力包 | 「领域包」仍指一个本体族文件，是能力包的一种组件；「模块」是只含一个本体组件的能力包 |
-| 草稿发布前的对比试跑 | `EvalSuite*`、`EvalCase*`、`EvalRun*`、`DraftEvaluation*` | 评测 | 对人全可见，对 agent 封闭（I-E4） |
+| 草稿发布前的对比试跑 | `EvalSuite*`、`EvalCase*`、`EvalRun*`、`DraftEvaluation*` | 评测 | 对人全可见，对 agent 封闭（I-E4）。唯一的例外：提议者经 Handle 通道读得到自己草稿在开发集上的判定（`get_skill_draft_verdicts`），没有用例，也没有计数 |
 | 提醒人去看一件事 | `Notification*`（`NotificationKind`、`NotificationSubjectType`） | 站内通知 | 是指向某个资源的提醒，不是事实，也不是审批本身 |
 | 对话里上传的文件 | `Attachment*` | 附件 | 解析出的文字是不可信内容，不是 Fact；进图要另走抽取与人确认（未实现） |
 
@@ -317,9 +317,9 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | 前缀 | 管什么 | 定义在哪 |
 |------|-------|---------|
 | I1–I19 | 平台基础 | 本文 §5.4 |
-| I-S5-1 | 能力交集 | 本文 §5.4 |
+| I-S5-1–I-S5-3 | S5 新增的三条巡检：违反本体 domain / range 的 Link 计数、`observed` 的 Fact 必须指明 Observation、卡在 `queued` 的 Task | `archive/e-r-s1-s9/development-tasks.md`「S5 新增不变量」；I-S5-1 在本文 §5.4 的 I2 一行引用 |
 | I-P1–I-P4 | 能力包 | `s10-evolution-plan-2026-10-04.md` §3.3 |
-| I-E1–I-E4、I-N1 | 评测、非进化 | 同上 |
+| I-E1–I-E4、I-N1 | 评测、非进化（I-N1 只有这一条） | 同上 |
 | I-G1–I-G9、I-AB1 | 目标级执行 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3、§4.6；本文 §5.10.4 有摘要 |
 | I-A1–I-A8 | 管理员 Agent 与变更计划 | 同上 §3.3 |
 | **I-PL1–I-PL7** | 目标规划器 | 本文 §5.10.4。代码注释里仍写 I-P1–I-P7，和能力包的 I-P 撞号；文档一律用 I-PL，代码注释的改名已交合并线程登记 |
@@ -329,7 +329,7 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | I-M | 入口记忆 | `e4-entry-memory-plan-2026-12-10.md` |
 | I-H、I-F、I-Q | Handle 撤销与授权、步骤文件交接、动作资源冲突 | 只在代码注释与 `development-tasks.md` 的任务说明里，没有汇总表 |
 
-已知的撞号还有两处，都已登记，改名时换前缀：`attachment-parser-design-2026-12-11.md` 在自己文内另用了一组 I-P1–I-P7（解析服务）；门换地址的代码注释（`gate-address-change-handlers.ts`）用了一组 I-A1–I-A5，和管理员 Agent 的 I-A 不是一回事，定义不在仓库文档里。
+已知的撞号还有三处，都已登记，改名时换前缀：站内通知的迁移注释（`migrations/linkage/0004`）用了一组 I-N1–I-N5，那里的 I-N1 是「只有收件人能读写」，和非进化的 I-N1 不是一回事；`attachment-parser-design-2026-12-11.md` 在自己文内另用了一组 I-P1–I-P7（解析服务）；门换地址的代码注释（`gate-address-change-handlers.ts`）用了一组 I-A1–I-A5，和管理员 Agent 的 I-A 不是一回事，定义不在仓库文档里。
 
 ### 5.10 S10 / S11 之后的增量（2026-12-22 对照 main）
 
@@ -343,7 +343,7 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | **PlanRevision** | Governance | 计划的一个不可变版本：步骤、依赖、每步的 Worker 来源与输入绑定、验收检查；记基于哪个版本、谁提的、谁接受的 | 不复用 Decision |
 | **StepRun** | Governance | 计划里的一步：依赖、输入绑定、状态、尝试次数、失败分类；每次尝试一个 Task | Task 是一次委派，StepRun 跨 Task 保持身份。重试只在这一层 |
 | **WorkerSpec / 运行配置快照** | Governance | 见 §5.9 | 组合不增权（I-G8） |
-| **AcceptanceCheck** | Epistemic | 验收条件的一项，五种（§5.9）。目标级与步骤级各有 | 判定式由入口或规划器起草，请求人确认后才生效 |
+| **AcceptanceCheck** | Epistemic | 验收条件的一项，五种（§5.9）。目标级与步骤级各有 | 判定式由入口或规划器起草，请求人确认后才生效。一个例外：`apply_minor` 许可下，小修订给步骤新增的检查由平台代请求人接受（原有检查不能丢、不能改，I-PL3） |
 | **不存在基线** | Epistemic | `observe_absent` 检查开工前平台先看一眼它在不在（`GoalAbsenceBaselineStatus`） | 没看到过它在，就不能拿「不存在」当达成（I-AB1） |
 | **规划轮 / 规划许可** | Governance | 一步失败而平台不会自己重试，或目标的验收没过时，平台按请求人给的许可起一个规划 Task 提修订。提议轮（`proposal`）：目标已暂停等决定，修订由请求人决定。自主轮（`autonomous`，许可 `apply_minor`）：目标继续跑，小修订由平台代请求人接受，大修订暂停等请求人 | 大小由平台的分类规则定，不听规划器自己说；验收没过只开提议轮（I-PL6） |
 | **独立评审** | Epistemic | `review` 检查：平台运行的评审 Worker 按请求人确认过的评分标准打分，是否通过由内核按分数算 | 依据记 `reviewer_assessed`，不记成平台检查 |
@@ -356,27 +356,27 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | **Notification** | 投影 | 站内通知：指向动作、任务、目标、工作区或定时任务的一条提醒 | 不承载决定 |
 | **Attachment** | World（不可信输入） | 对话附件，带属主与工作区，只有属主能读内容 | 解析在独立的解析服务里做 |
 | **能力包** | 平台元本体 | 版本化的一组组件：本体族、Skill、`worker` 型 WorkerDefinition | 包不带凭证、Grant、迁移或代码（I-P2、I-P3）。工作区装了哪一版是从组件当前状态算出来的，没有安装行 |
-| **EvalSuite / EvalCase / EvalRun / DraftEvaluation** | Epistemic | 评测用例集、用例、一次运行、一份草稿的对比评测 | 存专用的 `eval_*` 表，只经 human 通道读 |
+| **EvalSuite / EvalCase / EvalRun / DraftEvaluation** | Epistemic | 评测用例集、用例、一次运行、一份草稿的对比评测 | 存专用的 `eval_*` 表，只经 human 通道读；例外是提议者自己草稿的开发集判定（§5.9） |
 
 #### 5.10.2 关系
 
 - `GoalRun requested_by Principal`（人）；`GoalRun originated_in Turn`（0..1）；`GoalRun started_by Trigger`（0..1，经 TriggerRun）；`GoalRun current PlanRevision`（1）；`PlanRevision based_on PlanRevision`（0..1）。
 - `StepRun introduced_in PlanRevision`；`StepRun superseded_in PlanRevision`（0..1）；`StepRun depends_on StepRun`（N:M，无环）。
-- `Task executes StepRun`（N:1，带计划版本与尝试号）；`Task ran_with` 运行配置快照（1:1）；`ActionRequest raised_in StepRun`（经 Task）。
+- `Task executes StepRun`（N:1，带计划版本与尝试号）；步骤尝试的 `Task ran_with` 运行配置快照（1:1；不是步骤尝试的 Task 没有快照）；`ActionRequest raised_in StepRun`（经 Task）。
 - `AcceptanceCheck belongs_to GoalRun | StepRun`；`AcceptanceCheck confirmed_by` 人；平台执行检查时产生 Observation 作证据。
 - `PlanRevision generated_from Procedure@version`（0..1，只在第一版，`fromProcedure`）；`Trigger pins Procedure@version`（`procedure` 动作）或 `WorkerDefinition@version`（`prompt` 动作）。
 - `Trigger created_by Principal`（人）；`TriggerRevision revises Trigger`；`TriggerRun of Trigger`，`TriggerRun started GoalRun`（0..1）。
-- `AdminProposal proposed_in` 试验工作区，`proposed_by` 管理员 Agent `on_behalf_of` 人；`AdminProposal contains AdminProposalSegment`；`AdminProposalSegment addressed_to` 工作区或平台，应用后 `recorded_as ChangeSegment`。
+- `AdminProposal proposed_in` 试验工作区，`proposed_by` 管理员 Agent `on_behalf_of` 人；`AdminProposal contains AdminProposalSegment`；`AdminProposalSegment addressed_to` 工作区或平台，工作区段应用后 `recorded_as ChangeSegment`，平台段应用后记在平台的段表里。
 - `ChangeSegment contains ChangeItem`；`ChangeSegment applied_by` 该段的有权者；`Object changed_by ChangeItem`（溯源，`ChangeProvenanceStatus`：变更计划核心之前或之外装的记 `provenance_unknown`）。
 - `Attachment uploaded_by Principal`（人，即属主），`Attachment in Chat`；`Notification addressed_to Principal`（收件人），`Notification about` 一个资源。
 
 #### 5.10.3 永不允许存在的关系（增量）
 
 - 执行某一步的 Task 给同一目标的验收检查打分（执行者不是验收者）。
-- 不属于当前计划版本的步骤、或已取消目标的步骤，提交新的外部动作，或它已批准未执行的动作被执行（I-G9）。
+- 被修订移除的步骤、或已取消目标的步骤，提交新的外部动作，或它已批准未执行的动作被执行（I-G9）。唯一的例外：请求人修订时选了「让它跑完」并逐条放行的请求，步骤已被移除也照常审批和执行。
 - 步骤 Handle 的范围超出请求人当时的入口范围与 Grant 的交集。
-- 迟到的、属于旧计划版本的 Task 结果推进新版本的步骤。
-- 规划器观察、发动作、起 Worker，或它的输入里带观察值。
+- 已被修订移除或改动的步骤，它名下 Task 的迟到结果推进当前计划的步骤。
+- 规划器观察、发动作、起 Worker，或它的输入里带验收检查观察到的值。
 - 平台替人接受大修订，或替人解除人下的暂停或锁定。
 - 变更计划、提案或能力包里带凭证值、Grant 或 Handle；一段跨两个授权主体。
 - 管理员 Agent 持有 human 通道能力、平台范围的写能力或写平台代码的能力；它的提案修改约束它自己的定义、上限、策略或试验工作区授权。
@@ -390,27 +390,27 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | # | 不变量 | 机制 |
 |---|-------|------|
 | I-G1 | 一步的每次尝试至多一个 Task | `tasks (step_run_id, attempt)` 唯一；推进器建的 Task 关掉 Task 内重试 |
-| I-G2 | 只有当前计划版本的步骤能被推进；旧版本 Task 的结果只记录 | Task 带计划版本，推进时比较 |
+| I-G2 | 只有当前计划里的步骤能被推进；被修订移除或改动的步骤，它的 Task 结果只记录、不改变步骤状态 | 推进时看两件事：步骤有没有被移除，它的计划条目和当前版本里的是否相同（`advance.ts` 的 `inCurrentPlan`）。修订没动的步骤，旧版本下起的 Task 照常推进它 |
 | I-G3 | 修订基于当前版本，无环、引用可解析、在预算内 | 修订校验；基线不是当前版本即拒绝 |
 | I-G4 | 同一步内同一业务动作至多执行一次；结果不明的先核对 | 步骤范围的去重键；`outcome_unknown` 先核对再放行 |
 | I-G5 | `achieved` 只能来自平台观察、独立评审或请求人本人确认，执行者自报与入口自报都不行 | 依据随结果一起记，数据库与检查器按依据表守 |
 | I-G6 | 花费、步骤数、修订次数、时长不超预算；超出是暂停，不是失败 | 推进前检查 |
 | I-G7 | 每一步开始时按请求人当时的授权铸 Handle；授权缩小后不再开新步骤 | 现算入口范围再求交集；`authority_lost` 暂停 |
 | I-G8 | WorkerSpec 组合不增权 | 准入函数，拒绝或转审批 |
-| I-G9 | 只有当前计划、未取消目标的步骤能产生外部动作 | `request_action` 入口与执行前各查一次；待批与已批的改 `withdrawn` |
+| I-G9 | 只有当前计划、未取消目标的步骤能产生外部动作 | 三样：`request_action` 入口锁住 StepRun 检查；取消或修订步骤的同一事务里把它未开始的请求改成 `withdrawn`；数据库不许已撤回的请求再动。执行那一侧不另查 |
 | I-AB1 | 「不存在」检查只能在比基线更晚的观察上通过，且基线看到过它在 | 数据库触发器加 I-G5 检查器 |
 
 目标规划器（I-PL，此前只写在代码注释里，编号 I-P1–I-P7）：
 
 | # | 不变量 | 机制 |
 |---|-------|------|
-| I-PL1 | 规划器不能执行：它的 Handle 是封闭的三项（读自己的 Task、列允许的 Operation、交结果），交回的修订在内核校验并有人或平台决定之前不产生任何效果 | Handle 范围；报告 schema 不含动作 |
+| I-PL1 | 规划器不能执行：它的 Handle 是封闭的四项（读自己的 Task、列允许的 Operation、交结果、上报自己这次运行的工具调用），不带任何门；交回的修订在内核校验并有人或平台决定之前不产生任何效果 | Handle 范围（`PLANNER_HANDLE_CAPABILITIES`）；报告 schema 不含动作；容器没有出网 |
 | I-PL2 | 规划器提的修订照样过 I-G3、计划校验与修订次数上限 | 同一条修订路径 |
-| I-PL3 | 改验收检查、加执行类步骤、动预算的修订一律是大修订，只有请求人能接受 | 修订分类函数；规划器输出里没有预算字段 |
+| I-PL3 | 修订是大是小由平台的规则判，不听规划器说；大修订只有请求人能接受。算大修订的：目标级验收检查有任何改动；未结束的步骤上已声明的检查被丢掉或改动（挪到新步骤、给步骤新增检查不算）；新增或改动的步骤能执行动作；声明了新的门；准入要人介入；会停掉正在跑的工作；能力判不出来。规划器动不了预算 | 修订分类函数（`goal/revision-class.ts`）；规划器输出里没有预算字段 |
 | I-PL4 | 一个规划轮属于一次暂停（自主轮属于那一段运行）：人先动了或计划已被修订，这一轮作废，迟到的结果只记录不生效 | 规划轮行绑它的判断点与基线版本；离开时置 `abandoned` |
 | I-PL5 | 平台从不替人解除人下的暂停或锁定 | 恢复与解除锁定的能力只在 human 通道 |
 | I-PL6 | 验收没过之后的规划轮只能是提议轮 | 数据库约束 |
-| I-PL7 | 规划器的输入里没有观察值，只有哪项检查没过和原因代码 | 输入构造函数与测试 |
+| I-PL7 | 规划器的输入里没有验收检查观察到的值，只有哪项检查没过和原因代码。已成功步骤的输出在输入里（每步有长度上限的预览），那是 Worker 写的 | 输入构造函数与测试 |
 
 管理员 Agent 与变更计划（I-A1–I-A8，出处同上）：它只提议不授权（I-A1）；上限只在代码里（I-A2）；权力随人，每次调用查那位管理员当时还是不是平台管理员（I-A3）；证明不了「不扩大授权」的项逐项人工确认（I-A4）；变更计划不含凭证（I-A5）；探索只在试验工作区（I-A6）；起草者种类与批准人分开记（I-A7）；应用的必须是人审过的那一份，摘要对不上即拒绝（I-A8）。
 
@@ -439,7 +439,7 @@ running | paused | verifying ──cancel──▶ cancelling ──▶ cancelle
 
 **PlanRevision**：`proposed → accepted | rejected`，不可变；接受者记 `person` 或 `platform`（后者只在 `apply_minor` 许可下的小修订）。
 
-**StepRun**：`pending → ready → running ⇄ waiting → succeeded | failed`；`failed → ready`（可重试且次数未满）；`running | waiting → ready`（接续：同一步换一个 Task 接着做）；未结束的可 `superseded`（被修订移除）或 `cancelled`；`pending | ready → skipped`。等待带原因：`approval`、`reconcile`、`external`、`acceptance`、`acceptance_unavailable`。失败带分类：`transient`、`authority_lost`、`contract_violation`、`verification_failed`、`outcome_unknown`、`action_refused`。
+**StepRun**：`pending → ready → running ⇄ waiting → succeeded | failed`；`failed → ready`（可重试且次数未满，或请求人恢复目标时点名重做这一步）；`running | waiting → ready`（接续：同一步换一个 Task 接着做）；未结束的可 `superseded`（被修订移除）或 `cancelled`；`pending | ready → skipped`。等待带原因：`approval`、`reconcile`、`external`、`acceptance`、`acceptance_unavailable`。失败带分类：`transient`、`authority_lost`、`contract_violation`、`verification_failed`、`outcome_unknown`、`action_refused`。
 
 **规划轮**：`running → proposed | applied | no_revision | failed | abandoned`。它不在 shared 的转移表里，由 `goal` 模块的表约束与规划轮代码守。
 
@@ -893,7 +893,7 @@ sequenceDiagram
 - 适用：一个 Worker 一次做得完的事。需要审批的写、跨几个门、耗时长，都不改变它是单步。
 - 不适用：有依赖的多步。入口不应在几轮对话里用 `invoke_worker` 一环接一环地串，那样的推进依赖用户继续发消息，中途没有计划、没有预算、没有平台验收。
 - 它没有的：人对计划的确认、平台执行的验收、步骤级的重试与修订。结果是否达成只有两种标注：请求人对这一轮的标注（`mark_turn_outcome`），或入口照 Procedure 的验证步标在 Task 上（`report_task_outcome`），都不是平台验收。
-- 接续不算多步：一个 Task 因为上下文用尽或没有进展，由平台换一个 Task 接着做，仍是同一件事（接续链）。
+- 接续不算多步：一个 Task 接近 token 预算而交接里还有没做完的事，由平台换一个 Task 接着做，仍是同一件事（接续链）。没有进展，或没做完的清单和上一段一样，接续链就结束，不再续。
 - **现状**：「多步必须走目标」是入口提示词里的规则（`ontology/entry-agent.yaml`），内核不拒绝连续的 `invoke_worker`。要不要升成系统约束，等直接委派占比的读数（路线图 §7 的 AN5）。
 
 **沉淀成流程**：一件事第一次作为直接委派或目标跑通后，`propose_procedure` 提议，人发布。**现状的缺口**：只有全由 `worker` 步与 `verify` 步组成的 Procedure 能生成目标的计划；带 `operation` 步或 `approval` 步的生成不了，入口只能在对话里照着它一步步做（GO19，未实现）。代码里没有单独的 Workflow 引擎。
