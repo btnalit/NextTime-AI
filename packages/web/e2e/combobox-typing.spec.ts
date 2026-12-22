@@ -17,9 +17,9 @@ test.skip(
 test('click into the default owner and type: the typed login is searched', async ({ page }) => {
   await asAdmin(page);
   await goToByLabel(page, '工作区');
-  await page.getByTestId('new-workspace').click();
+  await page.getByRole('button', { name: /新建工作区/ }).click();
   const drawer = page.getByTestId('create-workspace-drawer');
-  const owner = drawer.getByTestId('create-workspace-owner');
+  const owner = drawer.getByRole('combobox', { name: /^首位所有者/ });
   const shownName = new RegExp(`^${ADMIN_LOGIN} — `);
   await expect(owner).toHaveValue(shownName, { timeout: 15_000 });
 
