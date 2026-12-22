@@ -276,12 +276,17 @@ export function createDockerClient(options: CreateDockerClientOptions): DockerCl
     },
 
     async outputTail(name: string, lines: number, timeoutMs: number): Promise<string> {
-      const frames = await docker.getContainer(name).logs({
-        stdout: true,
-        stderr: true,
-        tail: lines,
-        abortSignal: AbortSignal.timeout(timeoutMs),
-      });
+      const signal = AbortSignal.timeout(timeoutMs);
+      // docker-modem never settles when the connection drops partway through an answer, not even
+      // on its own `abortSignal`: the limit is waited for here too.
+      const frames = await Promise.race([
+        docker
+          .getContainer(name)
+          .logs({ stdout: true, stderr: true, tail: lines, abortSignal: signal }),
+        new Promise<never>((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+      ]);
       return demuxOutput(frames);
     },
 

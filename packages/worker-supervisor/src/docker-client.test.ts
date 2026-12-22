@@ -16,6 +16,8 @@ interface FakeEngine {
   /** The query of every logs request; answered with `logs`, or never when it is undefined. */
   readonly logQueries: URLSearchParams[];
   logs: Buffer | undefined;
+  /** Drop the connection after sending `logs`, with more announced than was sent. */
+  dropMidLogs: boolean;
   close(): Promise<void>;
 }
 
@@ -48,7 +50,10 @@ async function startFakeEngine(dir: string): Promise<{ engine: FakeEngine; serve
         });
       } else if (req.method === 'GET' && /\/containers\/c0ffee\/logs$/.test(path)) {
         logQueries.push(new URL(req.url ?? '', 'http://docker').searchParams);
-        if (engine.logs) {
+        if (engine.logs && engine.dropMidLogs) {
+          res.writeHead(200, { 'content-length': String(engine.logs.length + 1) });
+          res.write(engine.logs, () => res.destroy());
+        } else if (engine.logs) {
           res.writeHead(200, { 'content-type': 'application/vnd.docker.multiplexed-stream' });
           res.end(engine.logs);
         }
@@ -62,6 +67,7 @@ async function startFakeEngine(dir: string): Promise<{ engine: FakeEngine; serve
     createBodies,
     logQueries,
     logs: undefined,
+    dropMidLogs: false,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
   await new Promise<void>((resolve) => server.listen(socketPath, resolve));
@@ -182,5 +188,11 @@ describe('createDockerClient().outputTail (legacy 1163)', () => {
   it('rejects when Docker does not answer in time, or has no such container', async () => {
     await expect(client().outputTail('c0ffee', 40, 50)).rejects.toThrow();
     await expect(client().outputTail('gone', 40, 1_000)).rejects.toThrow(/404/);
+  });
+
+  it('rejects in time when the connection drops partway through the answer', async () => {
+    engine.logs = frame(1, 'half an answer\n');
+    engine.dropMidLogs = true;
+    await expect(client().outputTail('c0ffee', 40, 200)).rejects.toThrow();
   });
 });
