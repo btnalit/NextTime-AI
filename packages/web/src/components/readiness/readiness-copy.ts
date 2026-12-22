@@ -135,14 +135,17 @@ function linkFor(
 }
 
 /** Legacy 245: the workspace's owners by the names they go by, for an ask only an owner answers —
- *  one without a name is 「所有者」, and a name said once. `undefined` when the read gave none. */
+ *  one without a name is 「所有者」, and a name said once. `undefined` when the read gave none. In
+ *  Chinese a list with a name in it starts with a space, as the console's other sentences set a
+ *  name apart. */
 function ownerNames(reader: ReadinessReader, t: Translate): string | undefined {
   if (reader.owners === undefined || reader.owners.length === 0) return undefined;
   const nameless = t('所有者', 'an owner');
   const names = [...new Set(reader.owners.map((owner) => owner.displayName ?? nameless))];
   const last = names[names.length - 1] ?? nameless;
   const rest = names.slice(0, -1);
-  return t(names.join('、'), rest.length === 0 ? last : `${rest.join(', ')} or ${last}`);
+  const gap = reader.owners.some((owner) => owner.displayName !== null) ? ' ' : '';
+  return t(`${gap}${names.join('、')}`, rest.length === 0 ? last : `${rest.join(', ')} or ${last}`);
 }
 
 /** What a reader who cannot make the fix themselves does instead — ask whoever can. */

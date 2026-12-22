@@ -419,9 +419,32 @@ describe('ExecutionReadinessCard', () => {
       ).toEqual([
         // A builder may publish a Worker too, so naming the owners alone would leave them out.
         '这一步要构建者或工作区所有者来做，请联系他们。',
-        '这一步要工作区所有者来做，请联系Olu、所有者、Ana。',
-        '工作区策略不允许成员自己改「我的智能体」，请联系Olu、所有者、Ana。',
+        '这一步要工作区所有者来做，请联系 Olu、所有者、Ana。',
+        '工作区策略不允许成员自己改「我的智能体」，请联系 Olu、所有者、Ana。',
       ]),
+    );
+  });
+
+  it('legacy 245: with no owner named, 「所有者」 sits in the sentence without a space', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => ({
+        id: 'ws-1',
+        name: 'Acme',
+        caller: { id: 'p-1', role: 'member', displayName: 'Mia', kind: 'human' },
+      }),
+      execution_readiness: () =>
+        readiness({
+          ready: false,
+          gates: [gate({ gateId: 'g-1', name: 'CRM' })],
+          missing: [{ code: 'no_grant' }],
+          owners: [{ principalId: 'p-2', displayName: null }],
+        }),
+    });
+    render(<ExecutionReadinessCard http={http} />);
+    await waitFor(() =>
+      expect(screen.getByTestId('execution-readiness-ask').textContent).toBe(
+        '这一步要工作区所有者来做，请联系所有者。',
+      ),
     );
   });
 
