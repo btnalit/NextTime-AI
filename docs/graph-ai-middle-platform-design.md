@@ -1,7 +1,7 @@
 # 基于 Graph 的 AI 中台 —— 架构设计 v0.3
 
 > 文档性质：架构设计 / 领域建模（Ontology-first）。
-> 状态：本文是设计与领域模型的权威文档，**现状、目标、迁移路径分开写**。2026-12-22 按 main（v0.72.0 之后，`4db66a3`）核对了 §1、§5、§8.5 与各处的 Trigger：这几处标「现状」的在代码里有，标「目标」或「未实现」的没有。其余小节仍是 2026-09 写下的目标架构，S1–S3 之后的实现细节没有逐节回填。实现进度、当前波次与遗留清单以 `STATUS.md` 为准，本文与代码冲突时以代码为准，并修正本文。
+> 状态：本文是设计与领域模型的权威文档，**现状、目标、迁移路径分开写**。2026-12-22 按 main（v0.72.0 之后，`e738c5f`）核对了 §1、§5、§8.5 与各处的 Trigger：这几处标「现状」的在代码里有，标「目标」或「未实现」的没有。其余小节仍是 2026-09 写下的目标架构，S1–S3 之后的实现细节没有逐节回填。实现进度、当前波次与遗留清单以 `STATUS.md` 为准，本文与代码冲突时以代码为准，并修正本文。
 > 版本脉络：v0.1 图内核与治理；v0.2 入口改为 **Web + 每用户一个常驻 pi agent**、全 TypeScript、用户隔离模型；v0.3 安全模型收敛为三条底线、agent 有真实工作环境、通用门与接口清单、三档编排、内核六层依赖与领域事件、`llm-proxy` 拆出、失控配额。差量与理由见 `design-review-2026-09-01.md` §8–§10。v0.3 之后的增量不改版本号，记在 §5.9（术语表）与 §5.10：S10 的评测与能力包、S11 的目标级执行与平台管理员 Agent、定时任务、对话附件；各自的方案文档仍是细节的出处。
 > 参考项目源码分析见 `reference-projects-and-oss-landscape.md`。环境具体值在未入库的 `docs/private/`。
 > 日期：2026-09-01
@@ -163,7 +163,7 @@ Governance Model = Capability / Policy / Approval / Task / Audit
 | **invoke_worker** | `invoke_worker(definition@version, input, wait, timeout) → result | task_id`；入口 agent 调用时子 Handle 是自身 Handle 的衰减且继承 `on_behalf_of` |
 | **Gatekeeper** | 通用传输种类的一个实例：`http` / `mcp` / `cli` / `ssh`（后续 `db` / `browser`），加一份接口清单与一份凭证。协议 `describe_operations / observe / simulate / apply / revert / health`；`ssh` 与 `cli` 类另带命令策略表（模式 → 只读 / 执行 / 影响半径）；凭证两种：共享 / ConnectedAccount，按 `on_behalf_of` 取用。**门不是逐系统写的代码** |
 | **ConnectedAccount** | 某 Principal 在某 Gatekeeper 的个人凭证引用，只存在 Gatekeeper 内；Gatekeeper 按 `on_behalf_of` 取用 |
-| **Trigger（定时任务）** | 一条长期的委托：到了设定的时刻，以创建人的名义、在预算内**创建一个 GoalRun**。动作两种：`procedure`（按一个已发布 Procedure 的版本与参数建目标）、`prompt`（把一段话编成单步只读的目标）。它从不直接起 Turn、Task 或 Worker。**现状**只有到点触发；事件触发未实现。细节与 I-T1–I-T9 见 §5.10 |
+| **Trigger（定时任务）** | 一条长期的委托：到了设定的时刻，以创建人的名义、在预算内**创建一个 GoalRun**。动作两种：`procedure`（按一个已发布 Procedure 的版本与参数建目标）、`prompt`（把一段话编成单步只读的目标）。它从不直接起 Turn、Task 或 Worker。**现状**只有到点触发；事件触发未实现。细节与 I-T1–I-T10 见 §5.10 |
 | **AuditRecord** | 每次受治理转移的 append-only 记录 |
 | **S10 / S11 之后新增的治理概念** | GoalRun、PlanRevision、StepRun、WorkerSpec、RunConfigSnapshot、AcceptanceCheck、规划轮、ChangeSegment / ChangeItem、AdminProposal、管理员 Agent、TriggerRun、Notification、Attachment、能力包、评测：见 §5.10 |
 
@@ -220,7 +220,7 @@ graph LR
 | I7 | 执行前必有 Policy 决策记录 | 状态机前置 + CHECK |
 | I8 | 自动批准 = 动作声明可自动批准 且 Workspace 规则开启 | 双信号。**现状**：第一个信号读的是 Operation 的 `auto_approvable`（不是本体里的 ActionType）；第二个是按 `(gatekeeper_id, action_kind)` 记的自动批准规则，钉住勾选时的定义摘要（§7.5） |
 | I9 | 任何 agent 进程与内核进程内都没有外部凭证 | 系统凭证只在 Gatekeeper，LLM provider key 只在 `llm-proxy`；**内核进程零外部凭证**；agent 容器启动自检扫描 env |
-| I10 | agent 容器（入口与 Worker）的出网只经出网代理：公网放行，内网地址段与平台内部服务拒绝，目标域名记录到本次 Activity | 容器无直接路由，`HTTP_PROXY` / `HTTPS_PROXY` 指向代理；从容器直连内网必须失败；代理按 WorkerDefinition 的允许 / 拒绝清单过滤 |
+| I10 | agent 容器（入口与 Worker）的出网只经出网代理：公网放行，内网地址段与平台内部服务拒绝，目标域名记录到本次 Activity | 容器无直接路由，`HTTP_PROXY` / `HTTPS_PROXY` 指向代理；从容器直连内网必须失败；代理按 WorkerDefinition 的允许 / 拒绝清单过滤。**现状的例外（2026-12-22）**：四种运行的容器整个断网（`egressDenyAll`，出网代理拒绝它的每个请求）：评测、规划器、评审者的 Task，以及定时任务发起的每次运行（I-T10）；管理员 Agent 的常驻容器也没有出网。它们连内核与 llm-proxy 不经出网代理，所以经门的调用和模型调用不受影响 |
 | I11 | 所有受治理转移写 AuditRecord | 同事务 |
 | I12 | 已发布 OntologyVersion / WorkerDefinition 不可改 | 只读触发器 |
 | I13 | `on_behalf_of` 只来自 Handle；子 Handle 继承且不可改 | gateway 从会话解析；`capability_handles` 列；请求体同名字段被拒 |
@@ -323,7 +323,7 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | I-G1–I-G9、I-AB1 | 目标级执行 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3、§4.6；本文 §5.10.4 有摘要 |
 | I-A1–I-A8 | 管理员 Agent 与变更计划 | 同上 §3.3 |
 | **I-PL1–I-PL7** | 目标规划器 | 本文 §5.10.4。代码注释里仍写 I-P1–I-P7，和能力包的 I-P 撞号；文档一律用 I-PL，代码注释的改名已交合并线程登记 |
-| I-T1–I-T9 | 定时任务 | `console-backend-followup-design-2026-12-03.md` §5.7 |
+| I-T1–I-T10 | 定时任务 | `console-backend-followup-design-2026-12-03.md` §5.7 |
 | I-AT、I-X | 附件、附件抽取 | 同上 §4.5；`attachment-extraction-design-2026-12-17.md` |
 | I-R | 脱敏边界 | `redaction-boundary-design-2026-11-27.md` |
 | I-M | 入口记忆 | `e4-entry-memory-plan-2026-12-10.md` |
@@ -380,7 +380,7 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 - 平台替人接受大修订，或替人解除人下的暂停或锁定。
 - 变更计划、提案或能力包里带凭证值、Grant 或 Handle；一段跨两个授权主体。
 - 管理员 Agent 持有 human 通道能力、平台范围的写能力或写平台代码的能力；它的提案修改约束它自己的定义、上限、策略或试验工作区授权。
-- Trigger 直接起 Turn、Task 或 Worker；Handle 通道让一个 Trigger 生效；Trigger 保存凭证或 Handle。
+- Trigger 直接起 Turn、Task 或 Worker；Handle 通道让一个 Trigger 生效；Trigger 保存凭证或 Handle；定时任务发起的运行直接访问公网。
 - 评测运行碰任何真实门；agent 经 Handle 通道读评测用例内容与判定规则。
 
 #### 5.10.4 不变量（摘要，全文在出处）
@@ -414,7 +414,7 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 
 管理员 Agent 与变更计划（I-A1–I-A8，出处同上）：它只提议不授权（I-A1）；上限只在代码里（I-A2）；权力随人，每次调用查那位管理员当时还是不是平台管理员（I-A3）；证明不了「不扩大授权」的项逐项人工确认（I-A4）；变更计划不含凭证（I-A5）；探索只在试验工作区（I-A6）；起草者种类与批准人分开记（I-A7）；应用的必须是人审过的那一份，摘要对不上即拒绝（I-A8）。
 
-定时任务（I-T1–I-T9，出处：控制台后端跟进方案 §5.7）：生效的每一步只经人工通道且是本人（I-T1）；每次运行以创建人当时的授权为上限（I-T2）；不新增任何批准路径，只读运行里执行类请求直接被拒（I-T3）；激活是对「做什么、每次预算、以谁的名义」的长期确认，改了任何一项要本人重新确认（I-T4）；同一个 Trigger 同时至多一次运行（I-T5）；一个计划时刻至多发起一次（I-T6）；停机错过的不成批补跑（I-T7）；每次运行有预算，工作区每日成本上限非空才能激活（I-T8）；每次运行可追溯到人（I-T9）。I-T4 是对「计划由请求人逐次确认」唯一放开的口子。
+定时任务（I-T1–I-T10，出处：控制台后端跟进方案 §5.7）：生效的每一步只经人工通道且是本人（I-T1）；每次运行以创建人当时的授权为上限（I-T2）；不新增任何批准路径，只读运行里执行类请求直接被拒（I-T3）；激活是对「做什么、每次预算、以谁的名义」的长期确认，改了任何一项要本人重新确认（I-T4）；同一个 Trigger 同时至多一次运行（I-T5）；一个计划时刻至多发起一次（I-T6）；停机错过的不成批补跑（I-T7）；每次运行有预算，工作区每日成本上限非空才能激活（I-T8）；每次运行可追溯到人（I-T9）；定时任务发起的运行不能直接访问公网，经门访问已接入的系统和模型调用照常（I-T10；允许本人在激活时确认一组域名是遗留 1154，未实现）。I-T4 是对「计划由请求人逐次确认」唯一放开的口子。
 
 能力包与评测（I-P1–I-P4、I-E1–I-E4、I-N1，出处：S10 方案 §3.3）不在这里重复。
 
@@ -579,7 +579,7 @@ flowchart TB
 ### 7.3 agent 运行时（入口与 Worker 同一镜像）
 
 - **镜像**：`node:24-bookworm-slim` + pi 1.1.0（`deploy/worker-runtime/pi/` 锁文件钉死整棵依赖树）+ 平台扩展 + 常用工具链（git、curl、python3、pip、build-essential、ripgrep、fd）；非 root；根文件系统只读，工作目录与 `/tmp` 可写；`runsc`。
-- **真实工作环境（默认全开、只记录）**：读写自己的工作目录；跑 bash / python / node；装包（pip / npm / apt 经代理）；抓公网（HTTP / HTTPS、公开仓库 clone）；调模型（经 `llm-proxy`）；观察图。**只有经门去动有凭证的系统才受策略与审批。**
+- **真实工作环境（默认全开、只记录）**：读写自己的工作目录；跑 bash / python / node；装包（pip / npm / apt 经代理）；抓公网（HTTP / HTTPS、公开仓库 clone；评测、规划、评审和定时任务发起的运行不能，见 §5.4 I10 的例外）；调模型（经 `llm-proxy`）；观察图。**只有经门去动有凭证的系统才受策略与审批。**
 - **出网**：容器没有直接路由；`HTTP_PROXY` / `HTTPS_PROXY` 指向出网代理（§7.9）。
 - **启动**：Worker 由 supervisor 一次性运行 `pi --mode rpc`（或 pi subagent 示例同款的 `--mode json -p`）；env 只注入 `KERNEL_URL / KERNEL_LLM_URL / CAPABILITY_HANDLE / TASK_ID / WORKSPACE_ID / WORKER_RUN_ID / NEXTTIME_MODE / HTTP(S)_PROXY`；**不继承宿主 env**。`CAPABILITY_HANDLE` 只是固定标记 `source-bound`（`models.json` 用它作 provider key 模板），WorkerRun 的 Handle 本身按容器地址绑定，不进容器（I19，§11「agent 容器」）。Task 工作目录 `${NEXTTIME_DATA}/workspaces/tasks/<task_id>/` 挂载，Task 结束后保留为 artifact，按保留策略清理。
 - **结果契约**：Worker 结束时返回结构化结果 `{summary, findings, facts_to_assert[], evidence[], artifacts[], proposed_skill?, proposed_operations?}`；内核把 `facts_to_assert` 以 `inferred` 状态写入、把证据挂到 Activity、把提议存为草稿。会话 JSONL 回流为私有 Source。
@@ -629,6 +629,8 @@ flowchart TB
 `collectors/host-inventory`：dockerode + `systemctl` + `git remote` + 进程树；只采结构性事实；命令行在形成 Observation 前脱敏，`environ` 不读；service Principal，写 `observed` Fact；同源变化 supersede。
 
 ### 7.9 出网代理
+
+下面是默认规则；整个断网的几种运行见 §5.4 I10 的「现状的例外」。
 
 一个小的转发代理容器（几百行 Node，或 tinyproxy 加策略脚本），挂在 `control` 与 `workers` 两个网络上。规则：放行公网；拒绝 RFC1918、链路本地与平台内部服务名；按来源容器解析到 WorkerRun / 入口会话，套用其 WorkerDefinition 的允许 / 拒绝清单（`egressDeny` 目前只做拒绝清单；条目**只与请求的主机名比较**——精确匹配或 `.` 后缀匹配、不分大小写，如 `example.com` 同时挡 `a.example.com`；IP、CIDR、端口、路径、`host:port` 写进去永远不会命中，字面 IP 与内网段由代理内置的私网判定拒绝，不靠这张清单）；记录每个目标域名与字节数到该次 Activity 的 `metadata`。不解密 TLS。这是 I10 的实现，也是「agent 能抓公网、装包、clone 公开仓库」的前提。宿主网络若是 fake-IP 式透明代理（解析器把所有公网域名答成某个私有段，由本地代理映射回真实目标），用 `EGRESS_TRUSTED_RESOLVED_CIDRS` 声明该段：**域名**解析进该段视为公网，字面 IP 与平台子网仍拒绝；正常网络留空。这种解析器对内网主机名也答同一段，名字成了唯一信号，所以代理内置按名字拒绝的私网后缀（`localhost` / `local` / `lan` / `home.arpa` / `internal`），站点自己的内网域用 `EGRESS_DENY_HOST_SUFFIXES` 追加。
 
