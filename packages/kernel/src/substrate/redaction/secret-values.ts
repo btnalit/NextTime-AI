@@ -11,7 +11,13 @@ import {
 } from '@nexttime/shared';
 import * as released from './secret-values-v0.70.0.js';
 import { FLAG_SEPARATOR } from './separators.js';
-import { type Segment, TailMasker, tailChecked, tailMarks } from './tail-check.js';
+import {
+  type Segment,
+  TailMasker,
+  namesASecretInText,
+  tailChecked,
+  tailMarks,
+} from './tail-check.js';
 
 /**
  * substrate/redaction/secret-values: the kernel's one definition of "a value that looks like a
@@ -2248,7 +2254,23 @@ interface JsonFrame {
   expecting: JsonExpecting;
   /** The key the object's current value sits under names a secret. */
   keySecret: boolean;
+  /** Where that key starts (its quote), when the pass over the text as it is reads it as a
+   *  secret's name (`namesASecretInText`: more names than a caller's key rule), else -1. */
+  namedAt: number;
 }
+
+/** A value under a secret's name that holds nothing to hide: `null`, `true`, `false`, `[]`, `{}`. */
+interface JsonNothing {
+  /** Its key and the separator after it, as written. */
+  readonly key: string;
+  /** Where it is in `readJsonText`'s output. */
+  readonly span: JsonTextSpan;
+}
+
+/** A value that holds nothing to hide (`JsonNothing`), blanks in an empty container included, where
+ *  JSON has one: what follows it is a `,`, a close, or the text's end. */
+const JSON_NOTHING_HERE =
+  /(?:null|true|false|\[[ \t\r\n]*\]|\{[ \t\r\n]*\})(?=[ \t\r\n]*(?:[,}\]]|$))/y;
 
 /** The string literal that starts at `start` (a `"`): the index of its closing quote, or
  *  `text.length` when the text ends inside it. */
@@ -2353,12 +2375,14 @@ function hiddenToTheCut(read: Scrubbed<string>): Scrubbed<string> {
 }
 
 /** Where a string `redactSecretFieldsInJsonText`'s `scrubValue` read is, in its output: from its
- *  opening quote to just past its closing one (or the text's end). */
+ *  opening quote to just past its closing one (or the text's end). Or a value that holds nothing
+ *  to hide (`JsonNothing`), whole. */
 export type JsonTextSpan = readonly [start: number, end: number];
 
 export interface ScrubbedJsonText extends Scrubbed<string> {
   /** The strings `scrubValue` read, in order, rewritten or kept: already scrubbed decoded, so a
-   *  pass over the text as it is skips them (`scrubOutsideSpans`). */
+   *  pass over the text as it is skips them (`scrubOutsideSpans`). Among them the values under a
+   *  secret's name that hold nothing to hide (`JsonNothing`), which that pass would hide. */
   readonly decodedSpans: readonly JsonTextSpan[];
 }
 
@@ -2412,6 +2436,13 @@ export function scrubOutsideSpans(
  * does not decode is not read: the patterns over the text see them as they are. Keys are names,
  * not values: they are not scrubbed.
  *
+ * With `scrubValue`, the values under a secret's name that hold nothing to hide — `null`, `true`,
+ * `false`, `[]`, `{}` — are in `decodedSpans` too (legacy 1174). The pass over the text as it is
+ * takes a bare value to run on to the next blank or quote: it hid `null,` in
+ * `{"password":null,"host":…}`, and the tail check then the rest of the line, which left no JSON and
+ * nothing to get back. All of them, or none: only where what that pass then leaves still reads as
+ * JSON to its end (`spansWithNothings`), so what a second read finds is what this one left.
+ *
  * A string that decodes to JSON text in turn — JSON encoded twice, as a tool that returns another
  * tool's JSON output in a string field writes it (legacy 917) — is read the same way, down to
  * `MAX_ENCODED_JSON_DEPTH` levels: its own key rule, its own strings that hold an escape decoded,
@@ -2447,14 +2478,55 @@ function startsAsJsonText(text: string): boolean {
   return first === 0x7b || first === 0x5b;
 }
 
+/** `spans` with those of `nothings` that a pass over `text` as it is may skip too, in order; none
+ *  of them unless what that pass then leaves is JSON read to its end, as it will be read again.
+ *  Skipped, a value ends the text before it for that pass, and with it whatever the pass hides from
+ *  there on: the rest of a line after a value that did not close cleanly, a key block with no end.
+ *  So the pass must show the key right before the value (what it hid earlier has ended); after the
+ *  first it does not, none is skipped. The pass is read here with `scrubSecretValues`: a caller's
+ *  own `scrubValue` may count what it is given. */
+function spansWithNothings(
+  text: string,
+  spans: readonly JsonTextSpan[],
+  nothings: readonly JsonNothing[],
+): readonly JsonTextSpan[] {
+  const keys = new Map(nothings.map(({ key, span }) => [span, key]));
+  const skipped: JsonTextSpan[] = [];
+  const left: string[] = [];
+  let from = 0;
+  let hidden = false;
+  for (const span of [...spans, ...keys.keys()].sort(([a], [b]) => a - b)) {
+    const key = keys.get(span);
+    if (hidden && key !== undefined) continue;
+    const before = scrubSecretValues(text.slice(from, span[0])).value;
+    if (key !== undefined && !before.endsWith(key)) {
+      hidden = true;
+      continue;
+    }
+    skipped.push(span);
+    left.push(before, text.slice(...span));
+    from = span[1];
+  }
+  left.push(scrubSecretValues(text.slice(from)).value);
+  return readJsonText(left.join(''), () => false, undefined, 0).whole ? skipped : spans;
+}
+
+interface JsonTextRead extends ScrubbedJsonText {
+  /** Read to its end, or to the end of a text cut inside it, with every line starting outside a
+   *  string. */
+  readonly whole: boolean;
+}
+
 /** `redactSecretFieldsInJsonText` at `depth` levels of encoding inside the text it was given. */
 function readJsonText(
   text: string,
   isSecretKey: (key: string) => boolean,
   scrubValue: ((value: string) => Scrubbed<string>) | undefined,
   depth: number,
-): ScrubbedJsonText {
-  if (!startsAsJsonText(text)) return { value: text, redactedValues: 0, decodedSpans: [] };
+): JsonTextRead {
+  if (!startsAsJsonText(text)) {
+    return { value: text, redactedValues: 0, decodedSpans: [], whole: false };
+  }
   const length = text.length;
   let index = 0;
   while (index < length && isJsonWhitespace(text.charCodeAt(index))) index += 1;
@@ -2462,6 +2534,7 @@ function readJsonText(
   const stack: JsonFrame[] = [];
   const parts: string[] = [];
   const decodedSpans: JsonTextSpan[] = [];
+  const nothings: JsonNothing[] = [];
   let copiedTo = 0;
   /** Characters of the output in `parts`. */
   let written = 0;
@@ -2538,6 +2611,24 @@ function readJsonText(
     redactedValues += scrubbed.redactedValues;
   };
 
+  /** The value at `index`, under the key `frame` is at, when it holds nothing to hide. */
+  const noteNothing = (frame: JsonFrame): void => {
+    if (scrubValue === undefined || frame.namedAt === -1) return;
+    JSON_NOTHING_HERE.lastIndex = index;
+    const nothing = JSON_NOTHING_HERE.exec(text);
+    if (nothing === null) return;
+    const start = written + index - copiedTo;
+    nothings.push({
+      key: text.slice(frame.namedAt, index),
+      span: [start, start + nothing[0].length],
+    });
+  };
+  /** Read to the end: of the outermost value, or of a text cut inside it. */
+  let whole = false;
+  /** A string holds a line break as it is, which JSON writes as an escape: the text's lines no
+   *  longer start outside a string, as the tail check takes them to. */
+  let brokenString = false;
+
   scan: while (index < length) {
     const code = text.charCodeAt(index);
     if (isJsonWhitespace(code)) {
@@ -2553,12 +2644,16 @@ function readJsonText(
       case 0x5b: {
         // [
         if (!atValue) break scan;
-        if (top !== undefined) top.expecting = 'next';
+        if (top !== undefined) {
+          noteNothing(top);
+          top.expecting = 'next';
+        }
         stack.push({
           array: code === 0x5b,
           secret: valueIsSecret,
           expecting: code === 0x5b ? 'value' : 'key',
           keySecret: false,
+          namedAt: -1,
         });
         index += 1;
         break;
@@ -2573,7 +2668,10 @@ function readJsonText(
         stack.pop();
         index += 1;
         // The outermost value is done; whatever follows is not part of it.
-        if (stack.length === 0) break scan;
+        if (stack.length === 0) {
+          whole = true;
+          break scan;
+        }
         break;
       }
       case 0x3a: // :
@@ -2591,9 +2689,15 @@ function readJsonText(
         // "
         if (top === undefined) break scan;
         const end = jsonStringEnd(text, index);
+        brokenString ||= text.slice(index, end).includes('\n');
         if (top.expecting === 'key') {
-          if (end >= length) break scan;
-          top.keySecret = isSecretKey(decodedJsonKey(text.slice(index, end + 1)));
+          if (end >= length) {
+            whole = true;
+            break scan;
+          }
+          const key = decodedJsonKey(text.slice(index, end + 1));
+          top.keySecret = isSecretKey(key);
+          top.namedAt = namesASecretInText(key) ? index : -1;
           top.expecting = 'colon';
         } else if (top.expecting === 'value') {
           // Blank, or already the mask (a copy scrubbed before): nothing to hide or count.
@@ -2613,6 +2717,7 @@ function readJsonText(
       default: {
         // A number or a literal (`true`, `false`, `null`): a run of the characters they use.
         if (top === undefined || top.expecting !== 'value') break scan;
+        noteNothing(top);
         const start = index;
         while (index < length && isJsonScalarChar(text.charCodeAt(index))) index += 1;
         if (index === start) break scan;
@@ -2623,9 +2728,18 @@ function readJsonText(
       }
     }
   }
-  if (copiedTo === 0) return { value: text, redactedValues: 0, decodedSpans };
-  push(text.slice(copiedTo));
-  return { value: parts.join(''), redactedValues, decodedSpans };
+  if (copiedTo > 0) push(text.slice(copiedTo));
+  const value = copiedTo === 0 ? text : parts.join('');
+  whole = (whole || index >= length) && !brokenString;
+  return {
+    value,
+    redactedValues,
+    decodedSpans:
+      whole && nothings.length > 0
+        ? spansWithNothings(value, decodedSpans, nothings)
+        : decodedSpans,
+    whole,
+  };
 }
 
 // The literals a structured value's secret fields hold, and their bounds, are `@nexttime/shared`'s

@@ -4815,6 +4815,232 @@ describe('redactSecretFieldsInJsonText — JSON text inside a string, read as JS
   });
 });
 
+describe('redactSecretFieldsInJsonText — a value that holds nothing, under a secret name (legacy 1174)', () => {
+  /** As the callers use it: the field rule and decoded strings, then the value patterns over the
+   *  rest of the text as it is (`scrubResultText`). */
+  const scrubAll = (text: string, isSecretKey = namesASecretField): Scrubbed<string> => {
+    const fields = redactSecretFieldsInJsonText(text, isSecretKey, scrubSecretValues);
+    const rest = scrubOutsideSpans(fields.value, fields.decodedSpans, scrubSecretValues);
+    return { value: rest.value, redactedValues: fields.redactedValues + rest.redactedValues };
+  };
+  /** The same text with no value skipped for holding nothing: what a read without them hides. */
+  const scrubAllReadingNothings = (text: string): string => {
+    const fields = redactSecretFieldsInJsonText(text, namesASecretField, scrubSecretValues);
+    const strings = fields.decodedSpans.filter(([start]) => fields.value[start] === '"');
+    return scrubOutsideSpans(fields.value, strings, scrubSecretValues).value;
+  };
+  const NOTHINGS = ['null', 'true', 'false', '[]', '{}', '[ ]', '{ \t}'];
+
+  it.each(NOTHINGS)('shows %s, and the rest of the line as it reads it', (nothing) => {
+    const text = `{"host":"db-1","password":${nothing},"port":5432,"token": ${nothing} ,"tags":["a","b"]}`;
+    expect(scrubAll(text)).toEqual({ value: text, redactedValues: 0 });
+    // Last in its object, in an array, over lines, and with a value to hide after it.
+    for (const [before, after] of [
+      [`[{"password":${nothing}},{"host":"db-1"}]`, undefined],
+      [`{"at":[{"api_key":${nothing} }],"host":"db-1"}`, undefined],
+      [`{\n  "password": ${nothing},\n  "host": "db-1"\n}`, undefined],
+      [
+        `{"token":${nothing},"password":"${FAKE}","host":"db-1"}`,
+        `{"token":${nothing},"password":"${REDACTED}","host":"db-1"}`,
+      ],
+      [
+        `{"token":${nothing},"run":"psql --password ${FAKE}","host":"db-1"}`,
+        `{"token":${nothing},"run":"psql --password ${REDACTED}","host":"db-1"}`,
+      ],
+    ] as const) {
+      expect(scrubAll(before)).toEqual({
+        value: after ?? before,
+        redactedValues: after === undefined ? 0 : 1,
+      });
+    }
+  });
+
+  it('finds it in the text as rewritten: a value hidden before it, a string read decoded around it', () => {
+    const lines = (secret: string) => `ok\nPGPASSWORD=${secret}\n"next"`;
+    const row = (secret: string) =>
+      JSON.stringify({ password: secret, run: lines(secret), token: null, host: 'db-1' });
+    expect(scrubAll(row(FAKE))).toEqual({ value: row(REDACTED), redactedValues: 2 });
+    const runLast = (secret: string) =>
+      JSON.stringify({ password: secret, token: null, run: lines(secret), host: 'db-1' });
+    expect(scrubAll(runLast(FAKE))).toEqual({ value: runLast(REDACTED), redactedValues: 2 });
+    // What a string read decoded hides to the end of its own line ends with the string.
+    const open = JSON.stringify({ run: "a\npassword: 'x", token: null, host: 'db-1' });
+    expect(scrubAll(open).value).toContain('"token":null,"host":"db-1"}');
+  });
+
+  it('takes only one under a secret name for it', () => {
+    const text = '{"host":null,"tags":[],"password":null,"list":[null,{}]}';
+    const { value, decodedSpans } = redactSecretFieldsInJsonText(
+      text,
+      namesASecretField,
+      scrubSecretValues,
+    );
+    expect(decodedSpans.map(([start, end]) => value.slice(0, start) + value.slice(end))).toEqual([
+      text.replace('"password":null', '"password":'),
+    ]);
+  });
+
+  it('reads it in JSON text a read bound cut, and in JSON text inside a string', () => {
+    for (const text of [
+      '{"host":"db-1","password":null',
+      '{"token":[],"password":false,"ho',
+      '{"password":{},"host":"db',
+    ]) {
+      expect(scrubAll(text)).toEqual({ value: text, redactedValues: 0 });
+    }
+    const inner = `{"password":null,"token":"${FAKE}","host":"db-1"}`;
+    expect(scrubAll(JSON.stringify({ stdout: inner, code: 0 }))).toEqual({
+      value: JSON.stringify({ stdout: inner.replace(FAKE, REDACTED), code: 0 }),
+      redactedValues: 1,
+    });
+  });
+
+  // The text pass names more keys than a caller's rule may: what decides is the name it reads.
+  it('reads it under a name the text pass takes for a secret, whatever the key rule names', () => {
+    const text = '{"password":null,"host":"db-1"}';
+    expect(scrubAll(text, () => false)).toEqual({ value: text, redactedValues: 0 });
+  });
+
+  it.each([
+    ['a string in an array', `["${FAKE}"]`],
+    ['a string in an object', `{"user":"${FAKE}"}`],
+    ['a number in an array', '[4815162342]'],
+    ['a number', '4815162342'],
+    ['null in an array', `[null,"${FAKE}"]`],
+    ['an empty array in an array', `[[],"${FAKE}"]`],
+  ])('hides %s under a secret name, as before', (_name, value) => {
+    const { value: shown, redactedValues } = scrubAll(`{"password":${value},"host":"db-1"}`);
+    expect(shown).not.toContain(FAKE);
+    expect(shown).not.toContain('4815162342');
+    expect(redactedValues).toBeGreaterThan(0);
+  });
+
+  // What follows the value (after a blank) is read as before too: hidden or not.
+  it.each([
+    'nullable',
+    'null_0',
+    'trueish',
+    'falsey',
+    `null ${FAKE}`,
+    `null"${FAKE}"`,
+    `[] ${FAKE}`,
+    `{}${FAKE}`,
+    'NULL',
+    'None',
+  ])('hides %s, which only starts as one', (value) => {
+    const text = `{"host":"db-1","password":${value},"port":5432}`;
+    const { value: shown } = scrubAll(text);
+    expect(shown).toContain(`{"host":"db-1","password":${REDACTED}`);
+    expect(shown).toBe(scrubAllReadingNothings(text));
+  });
+
+  // The rest of a line that is hidden because of a value before the nothing on it stays hidden.
+  it.each([
+    ['an open quote before it', `{"note":"password: '","token":null,"next":"${FAKE}"}`],
+    ['and a second one after it', `{"note":"password: '","token":null,"key":[],"next":"${FAKE}"}`],
+    [
+      'an open key block before it',
+      `{"note":"-----BEGIN PRIVATE KEY-----","token":null,"next":"${FAKE}"}`,
+    ],
+    [
+      'an open key block lines before it, its end cut',
+      `{"pem":"-----BEGIN PRIVATE KEY-----",\n"a":"-----END PRIVATE KEY",\n"token":null,\n"next":"${FAKE}",\n"b":"-----END PRIVATE KEY-----"}`,
+    ],
+    ['JSON broken after it', `{"token":null,"note" "x","password" = '${FAKE}`],
+    [
+      'a line that starts inside a string',
+      `{"a\nx_token":"b","api_key":null,"run":"password=x","next":"${FAKE}"}`,
+    ],
+  ])('does not end there what was hidden: %s', (_name, text) => {
+    const { value } = scrubAll(text);
+    expect(value).not.toContain(FAKE);
+    expect(value).toBe(scrubAllReadingNothings(text));
+  });
+
+  it('hides whole a container under a secret name with one in it', () => {
+    for (const inner of ['{"password":null,"host":"db-1"}', '[{"token":[],"host":"db-1"}]']) {
+      expect(scrubAll(`{"credentials":${inner},"port":1}`).value).toBe(
+        `{"credentials":${REDACTED},"port":1}`,
+      );
+    }
+    // Over lines, only the container's open bracket is hidden with its name (stage 1b); one in it,
+    // at any depth, reads as before.
+    for (const inner of [{ password: null }, { at: [{ password: null, token: [] }] }]) {
+      const text = JSON.stringify({ credentials: inner, port: 1 }, null, 2);
+      expect(scrubAll(text).value).toBe(scrubAllReadingNothings(text));
+      expect(scrubAll(text).value).not.toContain('null');
+    }
+  });
+
+  // All of them or none: where the pass over the text leaves no JSON whatever is skipped, a second
+  // read would read it as before, and hide what the first one showed.
+  it.each([
+    ['a line hidden to its end', `{"note":"password: 'x","token":null,\n"password":null,"a":1}`],
+    [
+      'a container over lines before it',
+      JSON.stringify({ credentials: { user: 'bob' }, password: null, a: 1 }, null, 2),
+    ],
+    [
+      'a container over lines after it',
+      JSON.stringify({ password: null, a: 1, credentials: { user: 'bob' } }, null, 2),
+    ],
+  ])('shows none where %s leaves no JSON', (_name, text) => {
+    expect(scrubAll(text).value).toBe(scrubAllReadingNothings(text));
+  });
+
+  it('shows one before a line hidden to the end of the text, and none in what is hidden', () => {
+    expect(scrubAll(`{"token":null,"a":1,"note":"password: 'x","password":null}`).value).toBe(
+      `{"token":null,"a":1,"note":"password: ${REDACTED}`,
+    );
+  });
+
+  it('reads the same a second time: nothing more is hidden, or counted', () => {
+    for (const text of [
+      `{"credentials":{"user":"bob"},"token":null,"password":"${FAKE}","host":"db-1"}`,
+      `{"token":[],"run":"ok\\nPGPASSWORD=${FAKE}","secret":{"a":[1,null]},"password":null}`,
+      `[{"api_key":4815162342,"token":false},{"password":{},"note":"password: '${FAKE}"}]`,
+    ]) {
+      const once = scrubAll(text).value;
+      expect(once).toMatch(/"token":(?:null|\[\]|false)/);
+      expect(scrubAll(once)).toEqual({ value: once, redactedValues: 0 });
+    }
+  });
+
+  it('is only for JSON read by its fields: the value patterns alone read the text as before', () => {
+    const text = '{"password":null,"host":"db-1"}';
+    expect(scrubSecretValues(text).value).toBe(`{"password":${REDACTED}`);
+    expect(redactSecretFieldsInJsonText(text, namesASecretField).decodedSpans).toEqual([]);
+  });
+
+  const rows = (name: string, indent?: number, note = 'ok') =>
+    JSON.stringify(
+      Array.from({ length: 5_000 }, (_, id) => ({ id, note, [name]: null, host: 'db-1' })),
+      null,
+      indent,
+    );
+  it.each([
+    ['on a line', (name: string) => rows(name), true],
+    ['over lines', (name: string) => rows(name, 2), true],
+    [
+      'on a line hidden from its start',
+      (name: string) => `{"a":"password: 'b","c":${rows(name)}}`,
+      false,
+    ],
+    [
+      'on lines each hidden from its start',
+      (name: string) => rows(name, undefined, "password: 'b").replaceAll('},{', '},\n{'),
+      false,
+    ],
+  ])('reads many %s in time linear in the text', (_name, make, asIs) => {
+    const text = make('password');
+    const plain = make('passwerd');
+    scrubAll(text.slice(0, 1_000));
+    const took = timed(() => scrubAll(text));
+    if (asIs) expect(scrubAll(text)).toEqual({ value: text, redactedValues: 0 });
+    expect(took).toBeLessThan(Math.max(1_000, 20 * timed(() => scrubAll(plain))));
+  });
+});
+
 describe('redactSecrets — jsonTextFields: the key rule over strings that are JSON text', () => {
   // The value patterns alone take only the token after `"credentials": ` (here the `{`); the tail
   // check takes the container when it closes on the same line (stage 1b).

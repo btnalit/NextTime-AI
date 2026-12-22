@@ -329,6 +329,16 @@ describe('reviewerInput — a step’s report as every read shows it (legacy 117
     });
   });
 
+  it('the goal’s statement keeps the value rule: it is refused with a secret when it is written', () => {
+    const { goal } = reviewerInput(
+      { statement: 'log in with PGPASSWORD=FAKEabcdefghijklmnopqrstuvwxyz' },
+      REVIEW,
+      [],
+      new Set(),
+    );
+    expect(goal).toEqual({ statement: 'log in with PGPASSWORD=[redacted]' });
+  });
+
   it('tells the reviewer that a hidden value was given', () => {
     expect(read({}).rules).toContainEqual(expect.stringMatching(/\[redacted\].*never .*missing/));
   });

@@ -10,6 +10,7 @@ import {
   redactToolArgs,
   redactToolResult,
   rescrubStoredToolCallResult,
+  storedToolCallResultTailUnproven,
 } from './tool-call-record.js';
 
 /** A Handle-shaped compact JWT (header `{"alg":"EdDSA"}`). Synthetic — `.gitleaks.toml` allows
@@ -728,6 +729,30 @@ describe('legacy 916 — a secret on its own line of a tool’s JSON output, by 
   it('leaves a result with nothing to hide byte for byte, escapes and all', () => {
     const text = '{"stdout":"\\u4e2d\\/ok\\n","code":0}';
     expect(record({ result: textResult(text), hasResult: true }).result?.text).toBe(text);
+  });
+});
+
+describe('legacy 1174 — a result’s fields that hold nothing, under secret names', () => {
+  const row = (secret: string) =>
+    JSON.stringify({
+      token: null,
+      tls: { password: false },
+      password: secret,
+      tags: [],
+      port: 5432,
+    });
+
+  it('stay as they are, and so does the rest of the line, live and in the record', () => {
+    const result = textResult(row('FAKEabcdefghijklmnopqrstuvwxyz'));
+    const live = redactToolResult(result, 'some_tool');
+    expect(live.value).toEqual(textResult(row(REDACTED)));
+    expect(live.redactedValues).toBe(1);
+    const stored = record({ name: 'some_tool', result, hasResult: true });
+    expect(stored.result?.text).toBe(row(REDACTED));
+    // The rewrite on upgrade reads the record as it was stored.
+    const content = { ...stored };
+    expect(rescrubStoredToolCallResult(content)).toEqual({ value: content, redactedValues: 0 });
+    expect(storedToolCallResultTailUnproven(content)).toBe(false);
   });
 });
 
