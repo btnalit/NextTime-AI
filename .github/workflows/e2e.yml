@@ -81,7 +81,10 @@ jobs:
     name: web-e2e
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: the screenshot gate allows no differing pixel (legacy 1137), and a
+    # new image can rasterise fonts differently. Moving it is a pull request of its own that takes
+    # every baseline again.
+    runs-on: ubuntu-26.04
     # A healthy run takes about twenty minutes: about six to bring the stack up and finish, and
     # 12.5 to 17 of tests on 2026-12-12/13 (the same suite on different runners). The test steps
     # carry their own, tighter limits below and playwright.config.ts stops after a handful of

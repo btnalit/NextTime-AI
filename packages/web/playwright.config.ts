@@ -91,7 +91,7 @@ export default defineConfig({
   // S8 W1-B: flat, greppable screenshot filenames ("page × width at a glance" — the task's own
   // wording) instead of Playwright's default nested `<file>-snapshots/<name>-<project>-<platform>
   // .png`. The project/platform suffix is dropped on purpose — every gate screenshot is captured
-  // by exactly one project (`chromium`) on exactly one platform (the `ubuntu-latest` CI runner;
+  // by exactly one project (`chromium`) on exactly one platform (the CI runner e2e.yml pins;
   // baselines are never generated locally, see 00-gates/'s own README section in
   // docs/runbooks/web-console.md), so keeping them would only add churn-free-but-noisy path
   // segments to every filename.
