@@ -586,13 +586,16 @@ export function checkGraphQuestionGuidance(relativePath, systemPrompt) {
 
 /** Rule 5 (S11 GO5e, plan §7.2 item 6) — a chain of dependent delegated steps is a goal, one
  *  delegated task is not (#728 review: a write that needs an approval, several gates or a long run
- *  is still one `invoke_worker`); it is achieved on checks, not a Worker's word; the person
- *  confirms it in the console (the agent cannot); a retry carries the same key. GO5e-2: its
- *  milestones reach a later turn by themselves, and its steps' Tasks do not reach the agent. */
+ *  is still one `invoke_worker`), and that holds the first time the work is done; it is achieved on
+ *  checks, not a Worker's word; the person confirms it in the console (the agent cannot); a retry
+ *  carries the same key. GO5e-2: its milestones reach a later turn by themselves, and its steps'
+ *  Tasks do not reach the agent. */
 const GOAL_GUIDANCE_REQUIRED_PHRASES = [
   'propose_goal',
   "a later step needs an earlier one's result",
   'One delegated task is not a goal',
+  // Legacy 1162: dependent steps are a goal from the first run on, not once a Procedure exists.
+  'the first time this work is done',
   'confirms a goal in the console',
   'never because a Worker says it is done',
   'could come out false',
