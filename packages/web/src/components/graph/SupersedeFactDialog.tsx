@@ -263,7 +263,9 @@ export function SupersedeFactDialog({
             </div>
             <div className="stack-s">
               <span className="section-title">{t('原因', 'Reason')}</span>
-              <p data-testid="supersede-fact-reason-shown">{reason.trim()}</p>
+              <p className="pre-wrap" data-testid="supersede-fact-reason-shown">
+                {reason.trim()}
+              </p>
             </div>
             <div className="stack-s">
               <span className="section-title">{t('影响范围', 'Impact')}</span>

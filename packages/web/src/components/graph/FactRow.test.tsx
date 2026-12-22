@@ -279,7 +279,10 @@ describe('FactRow — 取代 (coverage gap G2)', () => {
     expect(rows[0]?.textContent).toContain('80 → 81');
     // The form stays mounted for the discard guard, but is not shown twice over the review.
     expect(screen.getByTestId('supersede-fact-edit').style.display).toBe('none');
-    expect(screen.getByTestId('supersede-fact-reason-shown').textContent).toBe('端口换过了');
+    const reasonShown = screen.getByTestId('supersede-fact-reason-shown');
+    expect(reasonShown.textContent).toBe('端口换过了');
+    // As it will be audited: its lines kept, a long link wrapped rather than cut off.
+    expect(reasonShown.classList).toContain('pre-wrap');
     expect(screen.getByTestId('supersede-fact-impact').textContent).toContain('审计');
     expect(http.callsTo('supersede_fact')).toEqual([]);
 
