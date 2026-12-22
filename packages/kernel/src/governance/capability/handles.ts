@@ -1645,6 +1645,25 @@ export async function revokeSession(client: PoolClient, sessionId: string): Prom
 }
 
 /**
+ * Ends a session when the one Handle it was opened for expires (review 2026-10-02 R-12, legacy
+ * 1139): an external client's (`issue_handle`) and a service's (`issue_service_handle`, the
+ * operator CLI). So the platform's external-runtime inventory (`list_external_runtimes`,
+ * application/gates/store.ts) lists it while it can be used and drops it afterwards. Called in the
+ * transaction that opened the session, by the opener: an entry agent's or an admin agent's session
+ * outlives its Handles, and a Worker's ends with its run.
+ */
+export async function endSessionWithHandle(
+  client: PoolClient,
+  issued: Pick<IssuedHandle, 'workspaceId' | 'sessionId' | 'expiresAt'>,
+): Promise<void> {
+  await client.query('update sessions set expires_at = $3 where workspace_id = $1 and id = $2', [
+    issued.workspaceId,
+    issued.sessionId,
+    issued.expiresAt,
+  ]);
+}
+
+/**
  * Lock order step 2 (module comment): takes `sessionIds`' rows in one statement, ordered by id,
  * with the lock an UPDATE of them takes (`for no key update`), so two transactions revoking
  * overlapping sets wait on each other in one direction only. A caller that marks sessions

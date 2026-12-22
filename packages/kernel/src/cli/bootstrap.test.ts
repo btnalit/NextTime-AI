@@ -694,6 +694,18 @@ describe.runIf(DATABASE_URL !== undefined)('createWorkspace (integration, real P
         );
         expect(principalRow.rows[0]?.kind).toBe('service');
         expect(principalRow.rows[0]?.display_name).toBe('host-inventory-test');
+
+        // Legacy 1139: the session ends with its Handle, as `issue_service_handle`'s does.
+        const sessionRow = await withWorkspace(
+          pool,
+          { workspaceId: owner.workspaceId, principalId: owner.ownerPrincipalId },
+          (client) =>
+            client.query<{ expires_at: Date | null }>(
+              'select expires_at from sessions where workspace_id = $1 and id = $2',
+              [owner.workspaceId, result.sessionId],
+            ),
+        );
+        expect(sessionRow.rows[0]?.expires_at).toEqual(result.expiresAt);
       });
 
       it('refuses a capability made only for a person (S11 GO5c: propose_goal) and opens nothing', async () => {

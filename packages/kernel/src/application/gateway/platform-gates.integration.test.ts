@@ -1572,7 +1572,7 @@ describe.runIf(DATABASE_URL !== undefined)(
             [workspaceId, servicePrincipalId],
           );
         });
-        const issued = await callAsOwner<{ sessionId: string; handle: string }>(
+        const issued = await callAsOwner<{ sessionId: string; handle: string; expiresAt: string }>(
           'issue_service_handle',
           { principalId: servicePrincipalId, scope: ['get_task'] },
         );
@@ -1586,6 +1586,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           principalId: servicePrincipalId,
           sessionKind: 'service',
           status: 'active',
+          expiresAt: issued.expiresAt,
         });
 
         await expect(
@@ -1618,6 +1619,41 @@ describe.runIf(DATABASE_URL !== undefined)(
             callAsAdmin('revoke_external_runtime', { workspaceId, sessionId: issued.sessionId }),
           'runtime_not_found',
         );
+      });
+
+      it('legacy 1139: a service session is listed while its Handle lives, and not after', async () => {
+        const servicePrincipalId = randomUUID();
+        await withAdminClient(pool, (client) =>
+          client.query(
+            `insert into principals (workspace_id, id, kind, role, display_name)
+             values ($1, $2, 'service', 'member', 'short-lived collector')`,
+            [workspaceId, servicePrincipalId],
+          ),
+        );
+        const longer = await callAsOwner<{ sessionId: string; expiresAt: string }>(
+          'issue_service_handle',
+          { principalId: servicePrincipalId, scope: ['get_task'] },
+        );
+        const issued = await callAsOwner<{ sessionId: string }>('issue_service_handle', {
+          principalId: servicePrincipalId,
+          scope: ['get_task'],
+          ttlSeconds: 1,
+        });
+        // The database's clock, which is the one the inventory reads.
+        await withAdminClient(pool, (client) =>
+          client.query(
+            `select pg_sleep(greatest(0, extract(epoch from max(expires_at) - clock_timestamp())) + 0.05)
+               from capability_handles where session_id = $1`,
+            [issued.sessionId],
+          ),
+        );
+        const runtimes =
+          await callAsAdmin<ListEnvelope<ExternalRuntimeWire>>('list_external_runtimes');
+        expect(runtimes.items.find((r) => r.sessionId === issued.sessionId)).toBeUndefined();
+        // Each session ends with its own Handle: the same service's other one is still listed.
+        expect(runtimes.items.find((r) => r.sessionId === longer.sessionId)).toMatchObject({
+          expiresAt: longer.expiresAt,
+        });
       });
 
       it('R-12 (D-25): a member’s issue_handle MCP session is listed while its Handle lives, and revocable', async () => {

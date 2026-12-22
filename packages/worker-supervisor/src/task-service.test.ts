@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from './config.js';
 import { DENY_ALL_FALLBACK_ALLOW, createEgressMapStore } from './egress-map.js';
 import type { EgressMapStore } from './egress-map.js';
@@ -422,6 +422,90 @@ describe('task-service status transitions', () => {
     const again = await service.status('run-1');
     expect(again).toMatchObject({ status: 'exited', exitCode: 0 });
     expect(docker.removeCalls).toHaveLength(1);
+  });
+});
+
+describe('task-service finished line (legacy 1163)', () => {
+  const name = 'nexttime-task-run-1';
+
+  /** What the service logged as `task container finished`, parsed. */
+  async function finishedLines(run: () => Promise<unknown>): Promise<Record<string, unknown>[]> {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await run();
+      return log.mock.calls
+        .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
+        .filter((line) => line.msg === 'task container finished');
+    } finally {
+      log.mockRestore();
+    }
+  }
+
+  it('names the platform checks that failed, read before the container is removed', async () => {
+    const { service, docker } = setup();
+    await service.spawn(spawnInput);
+    docker.setOutput(
+      name,
+      [
+        'nexttime-selfcheck check=models_json result=ok',
+        '{"type":"message_end","text":"SYNTHETIC conversation"}',
+        'nexttime-runtime check=model_address result=fail reason=not_the_platform_address',
+      ].join('\n'),
+    );
+    docker.simulateExit(name, 1);
+
+    const lines = await finishedLines(() => service.status('run-1'));
+    expect(lines).toEqual([
+      expect.objectContaining({
+        workerRunId: 'run-1',
+        state: 'failed',
+        exitCode: 1,
+        checks: [
+          'nexttime-runtime check=model_address result=fail reason=not_the_platform_address',
+        ],
+      }),
+    ]);
+    expect(JSON.stringify(lines)).not.toContain('SYNTHETIC');
+    expect(docker.removeCalls).toEqual([name]);
+  });
+
+  it('says so when no check failed', async () => {
+    const { service, docker } = setup();
+    await service.spawn(spawnInput);
+    docker.simulateExit(name, 0);
+    const [line] = await finishedLines(() => service.status('run-1'));
+    expect(line?.checks).toEqual([]);
+  });
+
+  it('still finishes the run and removes the container when the output cannot be read', async () => {
+    const { service, docker, egressMap } = setup();
+    const outcome = await service.spawn(spawnInput);
+    docker.setOutput(name, new Error('the read timed out'));
+    docker.simulateExit(name, 1);
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const [line] = await finishedLines(() => service.status('run-1'));
+      expect(line).toMatchObject({ state: 'failed', exitCode: 1 });
+      expect(line).not.toHaveProperty('checks');
+      expect(warn.mock.calls.join()).toContain(
+        'task container output could not be read after exit',
+      );
+    } finally {
+      warn.mockRestore();
+    }
+    expect(egressMap.read()[outcome.ip as string]).toBeUndefined();
+    expect(docker.removeCalls).toEqual([name]);
+  });
+
+  it('is written once when two callers notice the same exit together', async () => {
+    const { service, docker } = setup();
+    const { containerId } = await service.spawn(spawnInput);
+    docker.simulateExit(name, 0);
+    const lines = await finishedLines(() =>
+      Promise.all([service.status('run-1'), service.notifyContainerExited(containerId, 'die')]),
+    );
+    expect(lines).toHaveLength(1);
+    expect(docker.removeCalls).toEqual([name]);
   });
 });
 
