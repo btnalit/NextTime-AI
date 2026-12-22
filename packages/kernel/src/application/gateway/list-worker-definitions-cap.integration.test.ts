@@ -59,9 +59,10 @@ describe.runIf(DATABASE_URL !== undefined)(
       dispatchCapability({ pool }, caller, name, params);
     const resultSchema = getCapability('list_worker_definitions')?.resultSchema;
     const capOf = async (caller: ResolvedCaller) => {
-      const result = resultSchema?.parse(await call(caller, 'list_worker_definitions', {})) as {
-        maxTokenBudget: number | null;
-      };
+      const raw = await call(caller, 'list_worker_definitions', {});
+      // Before the parse, which would drop another quota put beside this one.
+      expect(Object.keys(raw as object).sort()).toEqual(['items', 'maxTokenBudget']);
+      const result = resultSchema?.parse(raw) as { maxTokenBudget: number | null };
       return result.maxTokenBudget;
     };
 
