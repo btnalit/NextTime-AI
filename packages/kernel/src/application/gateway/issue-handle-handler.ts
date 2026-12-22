@@ -1,5 +1,6 @@
 import { type CapabilityScope, sessionShortId } from '@nexttime/shared';
 import {
+  endSessionWithHandle,
   entryScope,
   issueHandle,
   lockIssuingAuthority,
@@ -142,14 +143,8 @@ export const issueHandleHandler: CapabilityHandler = async (client, workspaceId,
       credential: requirePresentedCredential('issue_handle', ctx),
     },
   });
-  // Review 2026-10-02 R-12: the session lives exactly as long as its Handle, so the platform's
-  // external-runtime inventory (`list_external_runtimes`, application/gates/store.ts) lists it
-  // while it can be used and drops it afterwards.
-  await client.query('update sessions set expires_at = $3 where workspace_id = $1 and id = $2', [
-    workspaceId,
-    sessionId,
-    issued.expiresAt,
-  ]);
+  // Review 2026-10-02 R-12: the session lives exactly as long as its Handle.
+  await endSessionWithHandle(client, issued);
 
   return {
     result: {

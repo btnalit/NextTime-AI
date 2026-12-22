@@ -106,6 +106,29 @@ export interface TaskViewer {
   readonly principalId: string;
   readonly seesEveryTask: boolean;
   readonly sessionId?: string;
+  /** Legacy 1150: the calling Handle runs a goal reviewer or a goal planner — it reads its own Task
+   *  and no other, the requester's included ({@link readsOwnTaskOnly}). */
+  readonly ownTaskOnly?: boolean;
+}
+
+/** Whether the Handle of session `sessionId` is held to its own Task: the goal reviewer's and the
+ *  goal planner's (`review-task.ts`, `planning-task.ts`: "its own Task, its (empty) tool list, its
+ *  report"). They act for the requester, so without this `get_task` would answer them for any Task
+ *  of the requester's whose id they came across in the text they read. An evaluation trial's is
+ *  held to its own by its session (`application/gateway/evaluation-session.ts`). */
+export async function readsOwnTaskOnly(
+  client: PoolClient,
+  workspaceId: string,
+  sessionId: string,
+): Promise<boolean> {
+  const result = await client.query(
+    `select 1 from worker_runs w
+       join tasks t on t.workspace_id = w.workspace_id and t.id = w.task_id
+      where w.workspace_id = $1 and w.session_id = $2 and t.purpose in ('review', 'planning')
+      limit 1`,
+    [workspaceId, sessionId],
+  );
+  return (result.rowCount ?? 0) > 0;
 }
 
 /**
@@ -122,7 +145,7 @@ export interface TaskViewer {
  * reading on a Handle sees the Tasks of the Handle's `obo` and its own WorkerRun's Task, whatever
  * that principal's role — the rule the goal reads follow (application/goal/views.ts,
  * `goalVisibleTo`): looking across the workspace is a person's, not an agent's. The caller builds
- * `seesEveryTask` from the channel (`taskViewerOf`, application/gateway/handlers.ts).
+ * `seesEveryTask` from the channel (`taskViewerOf`, application/gateway/draft-viewer.ts).
  */
 export function taskVisibleTo(
   viewer: TaskViewer,
@@ -137,6 +160,8 @@ export function taskVisibleTo(
   // channel only its own WorkerRun's Handle reads it, never another Handle acting for the
   // requester (a step Worker of the same goal acts for them too). People read it as before.
   if (task.purpose === 'review' && sessionId !== undefined) return ownRun;
+  // Legacy 1150: and the reviewer reads no Task but its own — what it judges is in its input.
+  if (viewer.ownTaskOnly) return ownRun;
   if (task.onBehalfOf === viewer.principalId) return true;
   return ownRun;
 }

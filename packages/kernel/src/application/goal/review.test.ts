@@ -1,17 +1,30 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { type GoalPlan, REVIEW_SCORE_MAX, REVIEW_WEIGHT_MAX } from '@nexttime/shared';
+import {
+  type GoalPlan,
+  REVIEW_SCORE_MAX,
+  REVIEW_WEIGHT_MAX,
+  type WorkerResultArtifact,
+} from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import { resolveOntologyDir } from '../../substrate/ontology/loader.js';
-import { loadReviewerTemplate } from '../task/review-task.js';
+import {
+  REVIEWER_MAX_TOKEN_BUDGET,
+  REVIEWER_MIN_TOKEN_BUDGET,
+  loadReviewerTemplate,
+} from '../task/review-task.js';
 import { planHints, roundAcceptance } from './plan.js';
 import { PLANNER_OUTPUT_PREVIEW_CHARS } from './planner.js';
 import {
+  REVIEW_ARTIFACT_LABEL_CHARS,
+  REVIEW_ARTIFACT_TEXT_CHARS,
   REVIEW_OUTPUT_PREVIEW_CHARS,
   REVIEW_SEALED,
+  reviewArtifactTextChars,
   reviewerInput,
   sameModelOf,
   sealReviews,
+  sharedArtifactChars,
   stepOutputPreview,
   unsealPlannerPlan,
 } from './review.js';
@@ -210,7 +223,7 @@ describe('reviewerInput — a step output cut where an emoji falls (legacy 834)'
     const input = reviewerInput(
       { statement: 'write the report' },
       REVIEW,
-      [{ key: 'draft', status: 'succeeded', attempt: 1, taskId: null, output }],
+      [{ key: 'draft', status: 'succeeded', attempt: 1, taskId: null, output, artifacts: [] }],
       new Set(),
     );
     const [subject] = input.subjects as { output: { cutShort: boolean; json: string } }[];
@@ -219,5 +232,195 @@ describe('reviewerInput — a step output cut where an emoji falls (legacy 834)'
       json: `"${'x'.repeat(REVIEW_OUTPUT_PREVIEW_CHARS - 2)}…`,
     });
     expect(JSON.stringify(input)).not.toMatch(/\\ud[89a-f][0-9a-f]{2}/i);
+  });
+});
+
+describe('reviewerInput — a step’s report as every read shows it (legacy 1173)', () => {
+  const read = (
+    subject: { output?: unknown; artifacts?: readonly WorkerResultArtifact[] },
+    key = 'draft',
+  ) => {
+    const input = reviewerInput(
+      { statement: 'set the service up' },
+      REVIEW,
+      [
+        {
+          key,
+          status: 'succeeded',
+          attempt: 1,
+          taskId: null,
+          output: subject.output ?? null,
+          artifacts: subject.artifacts ?? [],
+        },
+      ],
+      new Set(),
+    );
+    const [first] = input.subjects as {
+      output: unknown;
+      artifacts: { path: string; content: string | null; cutShort?: true }[];
+    }[];
+    if (!first) throw new Error('no subject');
+    return { ...first, rules: input.rules as string[] };
+  };
+
+  it('hides a value under a secret-named field of an output, and leaves what is missing missing', () => {
+    expect(
+      read({
+        output: {
+          db: { host: 'db-1', password: 'plain-word-1' },
+          backup: { password: null },
+          mirror: { password: '' },
+          config: JSON.stringify({ host: 'db-2', password: 'plain-word-2' }),
+        },
+      }).output,
+    ).toEqual({
+      db: { host: 'db-1', password: '[redacted]' },
+      backup: { password: null },
+      mirror: { password: '' },
+      config: JSON.stringify({ host: 'db-2', password: '[redacted]' }),
+    });
+  });
+
+  it('hides it before it cuts an output', () => {
+    const output = { password: 'plain-word-1', body: 'x'.repeat(REVIEW_OUTPUT_PREVIEW_CHARS) };
+    const cut = read({ output }).output as { cutShort: boolean; json: string };
+    expect(cut.cutShort).toBe(true);
+    expect(cut.json.startsWith('{"password":"[redacted]","body":"xxx')).toBe(true);
+  });
+
+  it('a cut leaves an output what it was: nothing missing reads as hidden, nothing after it is lost', () => {
+    const output = {
+      token: null,
+      credentials: { login: 'plain-word-1', rotated: true },
+      hasPassword: false,
+      body: 'x'.repeat(REVIEW_OUTPUT_PREVIEW_CHARS),
+    };
+    const cut = read({ output }).output as { cutShort: boolean; json: string };
+    expect(
+      cut.json.startsWith(
+        '{"token":null,"credentials":{"login":"[redacted]","rotated":true},"hasPassword":false,"body":"xxx',
+      ),
+    ).toBe(true);
+  });
+
+  it('hides it in an artifact that is JSON text, before it cuts one', () => {
+    const settings = (body: string) =>
+      JSON.stringify({ host: 'db-1', credentials: { login: 'plain-word-1' }, body }, null, 2);
+    const [whole, cut] = read({
+      artifacts: [
+        { path: 'settings.json', content: settings('short') },
+        { path: 'long.json', content: settings('x'.repeat(REVIEW_ARTIFACT_TEXT_CHARS)) },
+      ],
+    }).artifacts;
+    expect(whole?.content).toContain('"login": "[redacted]"');
+    expect(whole?.content).toContain('"body": "short"');
+    expect(cut?.cutShort).toBe(true);
+    for (const artifact of [whole, cut]) {
+      expect(artifact?.content).toContain('"host": "db-1"');
+      expect(artifact?.content).toContain('[redacted]');
+      expect(artifact?.content).not.toContain('plain-word');
+    }
+  });
+
+  it('a step key that reads like a credential hides nothing', () => {
+    expect(read({ output: { rotated: true, on: 'gateway-1' } }, 'rotate_token').output).toEqual({
+      rotated: true,
+      on: 'gateway-1',
+    });
+  });
+
+  it('tells the reviewer that a hidden value was given', () => {
+    expect(read({}).rules).toContainEqual(expect.stringMatching(/\[redacted\].*never .*missing/));
+  });
+});
+
+describe('reviewerInput — the reviewed steps’ artifacts (legacy 1150)', () => {
+  const read = (bySubject: Record<string, readonly WorkerResultArtifact[]>) =>
+    reviewerInput(
+      { statement: 'write the report' },
+      REVIEW,
+      Object.entries(bySubject).map(([key, artifacts]) => ({
+        key,
+        status: 'succeeded',
+        attempt: 1,
+        taskId: null,
+        output: null,
+        artifacts,
+      })),
+      new Set(),
+    ).subjects as {
+      artifacts: { path: string; description?: string; content: string | null; cutShort?: true }[];
+    }[];
+
+  it('gives each artifact’s text whole when it fits, and null for one that left only its path', () => {
+    const [subject] = read({
+      draft: [
+        { path: '/workspace/report.md', description: 'The report', content: '# Q3\n\nSteady.' },
+        { path: '/workspace/chart.png' },
+      ],
+    });
+    expect(subject?.artifacts).toEqual([
+      { path: '/workspace/report.md', description: 'The report', content: '# Q3\n\nSteady.' },
+      { path: '/workspace/chart.png', content: null },
+    ]);
+  });
+
+  it('holds all of a review’s artifacts to one bound, over every step, and says which are cut', () => {
+    const long = 'x'.repeat(REVIEW_ARTIFACT_TEXT_CHARS);
+    const [first, second] = read({
+      draft: [
+        { path: 'a', content: 'short' },
+        { path: 'b', content: long },
+      ],
+      polish: [{ path: 'c'.repeat(REVIEW_ARTIFACT_LABEL_CHARS + 1), content: long }],
+    });
+    const [short, cut] = first?.artifacts ?? [];
+    const [other] = second?.artifacts ?? [];
+    expect(short).toEqual({ path: 'a', content: 'short' });
+    expect(cut?.cutShort).toBe(true);
+    expect(other?.cutShort).toBe(true);
+    expect(other?.path).toBe(`${'c'.repeat(REVIEW_ARTIFACT_LABEL_CHARS)}…`);
+    const texts = [short, cut, other].map(
+      (entry) => (entry?.content ?? '').replace('…', '').length,
+    );
+    expect(texts.reduce((sum, length) => sum + length, 0)).toBeLessThanOrEqual(
+      REVIEW_ARTIFACT_TEXT_CHARS,
+    );
+    // One whole artifact on its own is never cut.
+    expect(read({ draft: [{ path: 'b', content: long }] })[0]?.artifacts).toEqual([
+      { path: 'b', content: long },
+    ]);
+  });
+
+  it('scrubs a secret before it cuts, so a cut through one leaves no part of it', () => {
+    const secret = `ghp_${'A1b2C3d4E5f6'.repeat(3)}`;
+    const content = `${'x'.repeat(REVIEW_ARTIFACT_TEXT_CHARS - 12)} ${secret} ${'y'.repeat(50)}`;
+    const [subject] = read({ draft: [{ path: 'a', content }] });
+    expect(subject?.artifacts[0]?.cutShort).toBe(true);
+    expect(JSON.stringify(subject)).not.toContain('ghp_');
+    // The path and the description likewise.
+    const label = `${'x'.repeat(REVIEW_ARTIFACT_LABEL_CHARS - 12)} ${secret}`;
+    const [labelled] = read({ draft: [{ path: label, description: label }] });
+    expect(labelled?.artifacts[0]?.path).toContain('xxx');
+    expect(JSON.stringify(labelled)).not.toContain('ghp_');
+  });
+
+  it('never cuts through an emoji', () => {
+    const content = `${'x'.repeat(REVIEW_ARTIFACT_TEXT_CHARS - 1)}\u{1F600} and more`;
+    expect(JSON.stringify(read({ draft: [{ path: 'a', content }] }))).not.toMatch(
+      /\\ud[89a-f][0-9a-f]{2}/i,
+    );
+  });
+
+  it('gives a reviewer with few tokens less of the text, one with its full budget all of the bound', () => {
+    expect(reviewArtifactTextChars(REVIEWER_MAX_TOKEN_BUDGET)).toBe(REVIEW_ARTIFACT_TEXT_CHARS);
+    expect(reviewArtifactTextChars(REVIEWER_MIN_TOKEN_BUDGET)).toBe(3333);
+  });
+
+  it('shares a total evenly, what the short leave going to the long', () => {
+    expect(sharedArtifactChars([], 10)).toEqual([]);
+    expect(sharedArtifactChars([3, 4], 10)).toEqual([3, 4]);
+    expect(sharedArtifactChars([100, 2, 100], 10)).toEqual([4, 2, 4]);
+    expect(sharedArtifactChars([0, 100], 10)).toEqual([0, 10]);
   });
 });

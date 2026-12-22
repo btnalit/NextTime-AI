@@ -1924,11 +1924,14 @@ const metaCapabilities = [
         validFrom: z.string().optional(),
         validUntil: z.string().nullable().optional(),
         confidence: z.number().min(0).max(1).optional(),
+        // Legacy 1127: optional here because whether it is needed depends on the Fact — the kernel
+        // answers 400 when a person retires another origin's Fact without one.
+        reason: z.string().optional(),
       })
       .strict(),
     resultSchema: wire.FactWireSchema,
     description:
-      'Supersede a Fact from the same Source with a newer value. Same identity (linkType, sourceObjectId, targetObjectId) as the Fact superseded, and the same published-ontology check as assert_fact (I2; 400 ontology_violation).',
+      'Supersede a Fact with a newer value. Same identity (linkType, sourceObjectId, targetObjectId) as the Fact superseded, and the same published-ontology check as assert_fact (I2; 400 ontology_violation). Through a Handle, or for a service, only a Fact of the same origin as this call (the Source its Activity observed, else the caller itself; I5) — otherwise 403: assert_fact your value instead, which opens a Conflict for a person. A person’s own call may supersede any Fact they can see; for another origin’s it needs a reason, kept in the audit record. The replacement may not be visible to fewer people than the Fact.',
   },
   {
     // S3.3: real handler (`invalidateFactHandler`) — this capability's params/result shape was
@@ -1941,7 +1944,8 @@ const metaCapabilities = [
     minRole: 'member',
     paramsSchema: z.object({ factId: id, reason: z.string().optional() }).strict(),
     resultSchema: wire.FactWireSchema,
-    description: 'Invalidate a Fact.',
+    description:
+      'Invalidate a Fact: it no longer holds. Through a Handle, or for a service, only a Fact of the caller’s own (asserted by it, or from a Source it registered; I5), and never a relationship of a platform Object (WorkerDefinition, Gatekeeper, Skill …) — otherwise 403: assert_fact what holds instead, which opens a Conflict for a person. A person’s own call may invalidate any Fact they can see; for another origin’s it needs a reason.',
   },
 ] as const satisfies readonly Capability[];
 
@@ -3254,6 +3258,11 @@ const workerCapabilities = [
     // another principal's, `application/worker/definitions.ts`'s `listWorkerDefinitionsPage` own
     // doc comment). Each row already carries `status` (`wire.WorkerDefinitionWireSchema`), so a
     // client can tell a draft row apart from a published one.
+    // Legacy 1141 (#1834 UX): `maxTokenBudget` is the workspace's `task.max_token_budget`, the most
+    // a Task starts with whatever its definition declares (`taskTokenBudget`). It comes with this
+    // read so that whoever reads the definitions — a builder writing one included — can tell when
+    // a declared budget is above it; `list_quotas` stays an operator's read, since it would hand
+    // over every other quota too.
     paramsSchema: z
       .object({
         kind: z.enum(['entry', 'worker']).optional(),
@@ -3262,11 +3271,16 @@ const workerCapabilities = [
         includeOwnDrafts: z.boolean().optional(),
       })
       .strict(),
-    resultSchema: listEnvelope(wire.WorkerDefinitionWireSchema),
+    resultSchema: listEnvelope(wire.WorkerDefinitionWireSchema).extend({
+      /** The workspace's cap on a declared token budget (`task.max_token_budget`): a Task starts
+       *  with the smaller of its definition's declared `tokenBudget` and this. `null`: no cap. */
+      maxTokenBudget: z.number().int().positive().nullable(),
+    }),
     description:
       'List published WorkerDefinitions, optionally filtered by kind; keyset-paginated (limit, ' +
       'cursor → nextCursor). With includeOwnDrafts, also includes the caller’s own draft ' +
-      'WorkerDefinitions.',
+      'WorkerDefinitions. maxTokenBudget is the workspace’s cap on a declared token budget: a ' +
+      'Task starts with the smaller of its definition’s tokenBudget and the cap (null: no cap).',
   },
   {
     // S11 GO15a: one version of a WorkerDefinition, by id and version — what a goal step's

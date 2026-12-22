@@ -44,6 +44,7 @@ import {
   readStepAttemptTask,
   readTaskPlanningRound,
   readWorkerHints,
+  reportedAsRead,
   resolveStepAuthority,
   workerContractOf,
   workerRefKey,
@@ -214,6 +215,7 @@ const PLANNER_RULES: readonly string[] = [
   'plan is the whole plan from now on: a live step it leaves out is removed and its Worker stopped',
   'a step that succeeded, was skipped or cancelled cannot change under its key: keep it exactly as it is, or give new work a new key',
   'a value shown as [redacted] is kept only when the whole call it is in (a step worker with its input, a reconcile action or check, an acceptance check) is left exactly as read; anywhere else it is refused',
+  'in outputs, [redacted] means the step reported something there and the platform hides it: never read it as missing, nor as a reason to redo the step, and bind no later step to it — a step’s input carries no credential',
   'name only Worker versions listed in workers',
   'a Worker with startable false would not start for the requester now (why says why): a step naming it pauses the goal there',
   'a Worker’s inputSchema is the input it expects; its outputSchema is what it reports — a step is held to an output, and a later step can bind to it, only when the step sets outputSchema itself (copy the Worker’s); contractOmitted means the Worker declares a contract left out here for size',
@@ -1020,8 +1022,11 @@ async function insertRound(
 
 /** What the planner reads (`get_task`'s input) — see `ontology/goal-planner.yaml`. The plan is as
  *  every read shows it (`planAsRead`: a credential masked, the one definition `reviewRevisedPlan`
- *  compares a call with); everything else is scrubbed like a report (`redactSecrets`). Step
- *  outputs and failure texts are what Workers wrote: data for the planner, not instructions. */
+ *  compares a call with), and so are the precedents' plans and — legacy 1173 — the step outputs
+ *  (`reportedAsRead`); everything else is scrubbed like a report (`redactSecrets`). An output and a
+ *  precedent's plan are masked whole and only then cut, and never scrubbed again: read as text, a
+ *  cut `"password":null` would come out hidden, a value the step never reported. Step outputs and
+ *  failure texts are what Workers wrote: data for the planner, not instructions. */
 async function plannerInput(
   ctx: PlanningPhaseContext,
   opening: RoundOpening,
@@ -1047,12 +1052,21 @@ async function plannerInput(
       (confirmed.getTime() + goal.budget.maxWallClockSeconds * 1000 - ctx.now.getTime()) / 1000,
     ),
   );
+  // By step key, each masked on its own: a key names a step, never a field that holds a credential.
   const outputs: Record<string, unknown> = {};
   for (const step of live) {
     if (step.status !== 'succeeded' || step.attemptCount < 1) continue;
     const output = await readStepOutput(client, ws, step);
-    if (output !== undefined) outputs[step.stepKey] = previewOf(output);
+    if (output !== undefined) outputs[step.stepKey] = previewOf(reportedAsRead(output));
   }
+  // S11 GO17: the requester's own earlier goals of the same kind — their plan cut like an output;
+  // the rest as `find_goal_precedents` gives it.
+  const precedents = (
+    await precedentsOfGoal(client, ws, goal, read, GOAL_PRECEDENT_CONTEXT_LIMIT, ctx.now)
+  ).map(({ plan: tried, ...precedent }) => ({
+    ...(redactSecrets(precedent, { maxNodes: Number.POSITIVE_INFINITY }).value as object),
+    plan: previewOf(sealReviews(tried)),
+  }));
   const rest = redactSecrets(
     {
       goal: { statement: goal.statement, pauseReason: ctx.pauseReason },
@@ -1080,7 +1094,6 @@ async function plannerInput(
               checks: opening.failed.unmet.map((check) => ({ ...check })),
             },
           }),
-      outputs,
       budget: {
         tokensLeft: Math.max(0, goal.budget.maxTokens - usage.tokensCounted),
         stepAttemptsLeft: Math.max(0, goal.budget.maxSteps - usage.steps),
@@ -1096,16 +1109,19 @@ async function plannerInput(
         wallClockSecondsLeft: wallClockLeft,
       },
       workers: await plannerWorkers(client, ws, goal, base),
-      // S11 GO17: the requester's own earlier goals of the same kind — their plan cut like an
-      // output; the rest as `find_goal_precedents` gives it.
-      precedents: (
-        await precedentsOfGoal(client, ws, goal, read, GOAL_PRECEDENT_CONTEXT_LIMIT, ctx.now)
-      ).map((precedent) => ({ ...precedent, plan: previewOf(sealReviews(precedent.plan)) })),
-      rules: PLANNER_RULES,
     },
     { maxNodes: Number.POSITIVE_INFINITY },
   ).value as Record<string, unknown>;
-  return { kind: PLANNER_INPUT_KIND, basedOnRevision: base, plan, ...rest };
+  return {
+    kind: PLANNER_INPUT_KIND,
+    basedOnRevision: base,
+    plan,
+    ...rest,
+    outputs,
+    precedents,
+    // The platform's own words: the value rule would read one as a credential.
+    rules: PLANNER_RULES,
+  };
 }
 
 async function readStepOutput(

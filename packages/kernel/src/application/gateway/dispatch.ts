@@ -1200,6 +1200,7 @@ async function recordCallRefusal(
     sessionId: caller.claims.sid,
     capability: err.capabilityName,
     reason: err.reason,
+    ...(err.resource !== undefined ? { resource: err.resource } : {}),
     rawParams,
     acting,
     ...(sessionKind !== undefined ? { sessionKind } : {}),
@@ -1537,7 +1538,8 @@ async function dispatchInActingContext(
       ...(actingSession ? { actingSession } : {}),
     };
     // Batch D3: a Handle's call for a Principal that is not a person, refused by
-    // `assertActsForPerson` above — audited like every other authorization refusal.
+    // `assertActsForPerson` above, or one its handler refused on the row it would change
+    // (fact-retire.ts) — audited like every other authorization refusal.
     if (err instanceof CapabilityCallRefusedError) {
       await recordCallRefusal(deps, caller, err, parsed.data, acting, handleSessionKind);
     }

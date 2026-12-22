@@ -1,5 +1,6 @@
 import type { EpistemicStatus, PrincipalKind } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
+import type { DescribedFactOrigin } from '../epistemic/index.js';
 import type { GraphReadViewer } from './operation-draft-visibility.js';
 
 /**
@@ -165,10 +166,37 @@ export interface AssertFactInput {
   readonly observationId?: string | null;
 }
 
+/**
+ * On what authority a caller retires (supersedes or invalidates) an existing Fact — legacy 1127,
+ * I5. Required on both inputs, so a new caller states it:
+ *
+ *   - `own_origin`: withdrawing one's own word. A supersede is a re-assertion, so its Activity must
+ *     have the Fact's origin (`sameFactOrigin`, as `assertFact` decides it); an invalidation needs
+ *     the Fact's origin to be the caller's own (`ownsFactOrigin`). Anything else throws
+ *     `FactNotOwnOriginError`: another origin's Fact is contradicted with `assertFact`, which opens
+ *     a Conflict for a person.
+ *   - `ruling`: a person deciding between origins, on their own call (`resolve_conflict`, the
+ *     console's supersede and invalidate). Any Fact they can see; retiring one that is not their
+ *     own needs a `reason` (`FactRulingReasonRequiredError`), and the result names the origin
+ *     overruled for the audit row.
+ *
+ * The one path that states none is `assertFact`'s own same-origin supersede, which has just decided
+ * the question itself.
+ */
+export type FactRetireAuthority = 'own_origin' | 'ruling';
+
 export interface SupersedeFactInput extends AssertFactInput {
   /** The existing Fact this new assertion supersedes. */
   readonly factId: string;
+  readonly authority: FactRetireAuthority;
+  /** Why — see {@link FactRetireAuthority}. Not stored on either Fact; the capability call's audit
+   *  row carries it. */
+  readonly reason?: string;
 }
+
+/** A Fact just written or closed by `supersedeFact` / `invalidateFact`, plus the origin a `ruling`
+ *  overruled — absent when the Fact retired was the caller's own. */
+export type RetiredFactResult = Fact & { readonly overruledOrigin?: DescribedFactOrigin };
 
 /**
  * `assertFact`'s return: the written/found Fact, plus — only on the idempotent no-op path
@@ -195,6 +223,7 @@ export interface VerifyFactInput {
 
 export interface InvalidateFactInput {
   readonly factId: string;
+  readonly authority: FactRetireAuthority;
   /**
    * Persisted to `links.invalidation_reason` (migrations/core/0007_fact_invalidation_reason.sql,
    * docs/development-tasks.md S1.3 item 7). I4's content-column immutability trigger
@@ -373,6 +402,43 @@ export class SupersedeIdentityMismatchError extends Error {
       `supersedeFact: workspace ${workspaceId}, fact ${factId} — the replacement's (linkType, sourceObjectId, targetObjectId) must match the Fact it supersedes (I5); to record a genuinely different edge, assertFact a new Fact instead`,
     );
     this.name = 'SupersedeIdentityMismatchError';
+  }
+}
+
+/** Thrown by `supersedeFact` / `invalidateFact` on `own_origin` authority when the Fact is another
+ *  origin's ({@link FactRetireAuthority}). Nothing is written. */
+export class FactNotOwnOriginError extends Error {
+  readonly factId: string;
+
+  constructor(workspaceId: string, factId: string, verb: 'supersede' | 'invalidate') {
+    super(
+      `${verb}Fact: workspace ${workspaceId}, fact ${factId} is from another origin than this caller's (I5); assertFact what you hold instead — a different value opens a Conflict for a person to resolve`,
+    );
+    this.name = 'FactNotOwnOriginError';
+    this.factId = factId;
+  }
+}
+
+/** Thrown by `supersedeFact` / `invalidateFact` when a `ruling` retires another origin's Fact and
+ *  gives no reason ({@link FactRetireAuthority}). Nothing is written. */
+export class FactRulingReasonRequiredError extends Error {
+  constructor(workspaceId: string, factId: string) {
+    super(
+      `workspace ${workspaceId}, fact ${factId} is from another origin than this caller's; retiring it needs a reason`,
+    );
+    this.name = 'FactRulingReasonRequiredError';
+  }
+}
+
+/** Thrown by `supersedeFact`, and by `assertFact` where it supersedes the caller's own Fact, when
+ *  the replacement's Activity observed a private Source and the Fact's did not: everyone else would
+ *  see the Fact superseded and nothing in its place. */
+export class SupersedeNarrowsVisibilityError extends Error {
+  constructor(workspaceId: string, factId: string) {
+    super(
+      `supersedeFact: workspace ${workspaceId}, fact ${factId} — the replacement's Activity observed a private Source, so fewer people would see it than see the Fact it supersedes`,
+    );
+    this.name = 'SupersedeNarrowsVisibilityError';
   }
 }
 
@@ -561,14 +627,14 @@ export interface GraphStore {
     workspaceId: string,
     caller: CallerPrincipal,
     input: SupersedeFactInput,
-  ): Promise<Fact>;
+  ): Promise<RetiredFactResult>;
 
   invalidateFact(
     client: PoolClient,
     workspaceId: string,
     caller: CallerPrincipal,
     input: InvalidateFactInput,
-  ): Promise<Fact>;
+  ): Promise<RetiredFactResult>;
 
   /** S5.2 (docs/development-tasks.md §5b S5.2): the absence half of observation — after a Source
    *  declared one submission its *complete* view of some ObjectTypes, every still-active Fact of

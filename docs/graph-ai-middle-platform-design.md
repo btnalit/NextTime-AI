@@ -215,7 +215,7 @@ graph LR
 | I2 | Link 符合 LinkType 的 domain / range | 内核写入校验（应用层，`SqlGraphStore.assertFact` / `supersedeFact` 按工作区**已发布**本体版本校验，覆盖全部写入者；工作区策略 `reject` / `warn`）+ 不变量 I-S5-1 计数。不用触发器：本体是按版本解析的数据，触发器里表达不了"最新已发布版本"与两种策略（S5.1） |
 | I3 | Fact 必有 `activity_id`、`asserted_by`、`recorded_at` | NOT NULL |
 | I4 | Fact 只追加不覆盖 | 只有 assert / supersede / invalidate；触发器禁改内容列 |
-| I5 | 异源不一致 → Conflict；同源变化 → supersede | 写入路径按 `source_id` 判定 |
+| I5 | 异源不一致 → Conflict；同源变化 → supersede。收回一条事实（supersede / invalidate）按同一条规则：代理人（Handle）与服务账号只能收回自己来源的；跨来源由人裁定（`resolve_conflict`，或在控制台直接作废、取代），须写原因 | 写入路径按 `source_id` 判定；收回时在锁住该行之后核对来源，人推翻别的来源时审计记下被推翻的来源；来源与可见范围按 Activity 的观察现算，所以已写过事实的 Activity 不再观察新的 Source |
 | I6 | ActionRequest 只沿转移表走 | 转移表驱动 + CHECK |
 | I7 | 执行前必有 Policy 决策记录 | 状态机前置 + CHECK |
 | I8 | 自动批准 = 动作声明可自动批准 且 Workspace 规则开启 | 双信号。**现状**：第一个信号读的是 Operation 的 `auto_approvable`（不是本体里的 ActionType）；第二个是按 `(gatekeeper_id, action_kind)` 记的自动批准规则，钉住勾选时的定义摘要（§7.5） |
@@ -226,7 +226,7 @@ graph LR
 | I13 | `on_behalf_of` 只来自 Handle；子 Handle 继承且不可改 | gateway 从会话解析；`capability_handles` 列；请求体同名字段被拒 |
 | I14 | 审批者必须持有所审批的 `action_kind × resource_scope` | `approve` 前置检查；角色只决定能否进队列 |
 | I15 | 每用户入口容器的工作目录与 pi 目录只挂载给该用户的入口容器；其他用户的容器与任何 Worker 容器都不挂载 | 容器边界 + supervisor 的挂载规则 |
-| I16 | 平台元本体对象只能经 human 通道**发布**；Handle 通道只能写对提议者私有的草稿 | gateway 按 ObjectType 与状态判定：Handle 通道写入非 `draft` 状态或修改他人草稿一律拒绝 |
+| I16 | 平台元本体对象只能经 human 通道**发布**；Handle 通道只能写对提议者私有的草稿 | gateway 按 ObjectType 与状态判定：Handle 通道写入非 `draft` 状态或修改他人草稿一律拒绝；任一端是平台元本体对象的事实，断言、取代、作废（含裁定冲突）都只由本人做，服务的 API key 同样拒绝 |
 | I17 | 未在接口清单中分类的操作一律 `require_approval`；分类只能经 human 通道发布 | 门在 `describe_operations` 之外、仍有草稿定义的调用默认走审批；门上没有任何定义（或只剩已弃用）的动作名在边界以 `unknown_operation` 拒绝，不建审批（遗留 232）；`propose_operation` 只产草稿 |
 | I18 | 失控防护：`invoke_worker` 派生链深度 ≤ 3；每用户并发 WorkerRun、每 Task 的 token 与时长、每工作区日成本都有上限（日成本出厂 $10/天，M2；M2 之前就有的工作区保留不限，由所有者设） | 深度超限时内核拒绝 `invoke_worker` 并返回入口 agent 可转述的错误；token 到 80% 时内核经 `context` 给发起调用的入口 agent 一条警告；Worker 自己由平台扩展本地累加用量，余量不足最近一次调用的三倍时在 `context` 末尾提示它带着没做完的部分上报（遗留 967，`docs/tool-result-and-budget-design-2026-11-27.md` §4.2）；到 100% 时内核终止运行、Task 进入 `failed: budget_exhausted`、入口 agent 得知（`llm-proxy` 到线即拒目前只做在工作区日预算上；工作区日预算到 80% 时记一条 `BudgetWarning`，`budget` 说是成本还是 token）；时长超限由 reaper 终止；配额是工作区策略数据，owner 可调 |
 | I19 | 模型可控进程（入口 / Worker 容器里的 pi 及其工具，同一 uid、同一 shell）读不到任何 Handle；容器持有的 Handle（`hld: container`）只在该容器的地址上有效 | **来源绑定**（§11「agent 容器」）：Handle 不进容器 env 与文件，worker-supervisor 把它按容器在 `workers` 网络上的地址写进只有平台服务能读的绑定文件；内核与 `llm-proxy` 对 `workers` 网络来的请求只认绑定在对端地址上的 Handle，请求自带凭证即拒；容器持有的 Handle 从任何其他来源出示一律拒；`workers` 网络只能到能力路由与模型路由；容器启动自检拒绝 JWT 形态的 env 值 |
@@ -298,7 +298,7 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | 不经目标的一次委派 | 入口用 `invoke_worker` 建的顶层 Task（不属于任何 StepRun）；接续链 `TaskChainWire`、`ContinuationOfWire` | 直接委派，单步任务的捷径 | 不是目标的一步，没有计划、验收和人对计划的确认；门上的写照样走审批 |
 | 到点自动发起 | `Trigger`、`TriggerRevision`、`TriggerRun` | 定时任务 | 不是「事件 → WorkerDefinition 的映射」。它只建 GoalRun |
 | 门后外部系统里已有的一个流程 | 尚无。接入后它对平台就是一个 Operation | 静态 workflow | 不为它新建实体 |
-| 本体里的动作声明 | `ActionTypeDefinition`（本体 YAML 的 `actionTypes`） | 动作类型 | 和下一行是两套词表：策略、审批、执行读的是 Operation，不是它。两者不一致时系统不报错。**现状的规则**：一律以 Operation 上的治理字段为准，ActionType 上的同名字段只是声明；要不要在发布时核对两者一致，是一个挂起的设计决定（RS1 复盘之后定，已登记） |
+| 本体里的动作声明 | `ActionTypeDefinition`（本体 YAML 的 `actionTypes`） | 动作类型 | 和下一行是两套词表：策略、审批、执行读的是 Operation，不是它。两者不一致时系统不报错。**现状的规则**：一律以 Operation 上的治理字段为准，ActionType 上的同名字段只是声明；要不要在发布时核对两者一致，协调线程 2026-12-22 已定：不核对（两者之间没有映射，也没有本体声明过 `actionTypes`），ActionType 上的治理字段是声明性的，另加一条守卫不许策略、审批、执行路径读它（守卫待做；理由与将来做映射的触发条件见 `procedure-steps-in-goals-design-2026-12-22.md` §21） |
 | 门上一个可调用的接口 | `Operation`（接口清单的一行，带 `mode`、`blast_radius`、`auto_approvable` 等） | 接口（Operation） | 治理字段以它为准（I8、I17） |
 | 验收条件的一项 | `AcceptanceCheck`，五种：`observe_predicate`、`observe_absent`、`fact_predicate`、`requester_confirm`、`review` | 验收检查 | 「平台检查」只指前三种（平台自己去观察）。执行者自报不是一种验收（I-G5） |
 | 做完了没有，做对了没有 | 执行状态 `GoalRunStatus`；目标结果 `GoalOutcome`（`achieved` / `not_achieved` / `reported`）与依据 `GoalOutcomeBasis` | 执行状态、目标结果 | 两个分开记。`completed` 不等于达成；`reported` 是只读定时运行的「已汇报」，不判达成 |
@@ -461,7 +461,7 @@ running | paused | verifying ──cancel──▶ cancelling ──▶ cancelle
 
 | 项 | 现状 | 出处 |
 |----|------|------|
-| Procedure 的 `operation` 步与 `approval` 步进目标（GO19） | 带这两种步骤的 Procedure 生成不了计划 | 路线图 §7 |
+| Procedure 的 `operation` 步与 `approval` 步进目标（GO19） | 带这两种步骤的 Procedure 生成不了计划 | 路线图 §7；默认方案 `procedure-steps-in-goals-design-2026-12-22.md`（未排期，待评审与定分叉） |
 | 事件触发的 Trigger、入站事件 | 只有到点触发 | 同上 |
 | 系统强制「多步必须走目标」 | 只是入口提示词里的规则；先出读数（AN5） | 同上 |
 | GoalRun、Trigger 投影进图 | 没有；它们在 `goal` 模块的表里（§4） | 同上 |
@@ -991,8 +991,8 @@ create table worker_definitions (
 | | `publish_skill` / `publish_procedure` / `deprecate_*` | human | D-24：所有 `publish_*` / `deprecate_*` 为 `minRole: builder`，且只有该行的提案人或 owner 能发布 / 弃用；发布会替代（或弃用）别人提议的在用版本时，也要那位提案人或 owner（`publish_ontology_version` 仍只认提案人，`publish_manifest` 仍是 owner）。发布要带所审的 `version`：Skill / Procedure 发布的是该 id 下的最新版本，在查看之后有了更新的版本就以 409 `version_changed` 拒绝、不写入（遗留 300；版本行只改状态不改内容，所以版本即可绑定所审内容）；`install_module` / `upgrade_module` 同样带上所见的 `latestVersion` |
 | | `discard_operation_draft` | human | 把一份不再发布的 Operation 草稿转成 `discarded`（`draft → discarded`，Operation 状态机多出的终态）：行、`exposes` Fact 和来源都保留，目录读取不再列出，版本号不复用（下次导入或提议在它之上开新版本）；同 D-24 规则，原因记在审计里（遗留 278）。草稿会在同一版本上原地修订，所以调用要带目录给出的 `draftDigest`：草稿在查看之后被改过，就以 409 `draft_changed` 拒绝、不写入；`publish_operation` 也必须带同一个参数（遗留 300） |
 | | `update_operation_description` | human（write） | 原地改描述、不走草稿；描述会进每个 agent 的工具列表，所以同 D-24：`minRole: builder`，且只有该 Operation 的提案人或 owner 能改（门导入的 Operation 提案人是 owner）（遗留 123） |
-| | `assert_fact` / `supersede_fact` / `invalidate_fact` | write | 直接写入图（不是 `propose` 草稿）；认知状态由调用方类型决定 |
-| epistemic | `explain` / `record_decision` / `query_decisions` / `find_precedents` / `causal_chain` / `decision_impact` / `list_conflicts` / `resolve_conflict` / `verify_fact` | observe / write | Semantica 工具名与必填参数保持一致（`get_provenance`=`explain`，`get_causal_chain`=`causal_chain`，`analyze_decision_impact`=`decision_impact`） |
+| | `assert_fact` / `supersede_fact` / `invalidate_fact` | write | 直接写入图（不是 `propose` 草稿）；认知状态由调用方类型决定；指定的 `activityId` 必须是调用者自己启动的，且没有记录平台自己的来源（门、Worker 运行、附件等）；后两个能动哪些事实见 I5 |
+| epistemic | `explain` / `record_decision` / `query_decisions` / `find_precedents` / `causal_chain` / `decision_impact` / `list_conflicts` / `resolve_conflict` / `verify_fact` | observe / write | Semantica 工具名与必填参数保持一致（`get_provenance`=`explain`，`get_causal_chain`=`causal_chain`，`analyze_decision_impact`=`decision_impact`）。`explain` / `causal_chain` 里一次 WorkerRun 自己的记录（它那条 `worker_run` Activity 的 `metadata`）按 `get_task` 的规则给，其余读者只得到 `taskId` 与 `workerRunId`（遗留 1171） |
 | | `attest_fact` | human（write） | 人工确认证据（§5.6，遗留 89）；与 `verify_fact` 同一角色门 |
 | governance | `request_action` | execute | Worker |
 | | `approve` / `reject` / `list_pending` / `set_auto_approved_action_kind` | human | I14（`set_auto_approved_action_kind` 带上勾选所在的 `actionRequestId`，按目标门检查能否批准它；规则只允许那条请求所针对的定义，遗留 218） |

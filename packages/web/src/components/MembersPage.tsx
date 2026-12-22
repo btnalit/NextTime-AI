@@ -244,7 +244,9 @@ export function MembersPage({
       <span className="row-wrap text-3">
         <span>{principalKindLabel(row.kind, t)}</span>
         <span className="meta-sep" />
-        <span className="mono">{shortId(row.id)}</span>
+        <span className="mono" data-volatile="">
+          {shortId(row.id)}
+        </span>
         <span className="meta-sep" />
         <span>{apiKeyStatusLabel(row, 'list', t)}</span>
       </span>

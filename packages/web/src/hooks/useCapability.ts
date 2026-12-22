@@ -223,6 +223,22 @@ export interface ListEnvelope<T> {
   readonly truncated?: true;
 }
 
+/** Legacy 1141: what a page carries beside its rows, `nextCursor` and `truncated` — a value about
+ *  the whole list, such as `list_worker_definitions`' `maxTokenBudget` or `list_notifications`'
+ *  `unread`. The walk keeps the most recent page's, as it does `truncated`; a value that differs
+ *  page by page (`list_facts`' `nodeDetails`) is not merged, so read such a list with
+ *  `useCapability` and page it yourself (`RelationFactsView`). Typed by the reader that knows the
+ *  capability (`declaredBudgetCapOf`). */
+function envelopeExtras(page: object): Readonly<Record<string, unknown>> {
+  const {
+    items: _items,
+    nextCursor: _nextCursor,
+    truncated: _truncated,
+    ...extras
+  } = page as Readonly<Record<string, unknown>>;
+  return extras;
+}
+
 export interface CapabilityListResult<T> extends Resource<ListEnvelope<T>> {
   readonly loadingMore: boolean;
   readonly loadMoreError: unknown | null;
@@ -261,6 +277,7 @@ async function reloadLoadedPages<T>(
     cursor = page.nextCursor;
   }
   return {
+    ...envelopeExtras(page),
     items,
     ...(cursor !== undefined ? { nextCursor: cursor } : {}),
     ...(truncated !== undefined ? { truncated } : {}),
@@ -312,6 +329,7 @@ export function useCapabilityList<T = unknown>(
       const next =
         page.nextCursor === cursor || page.items.length === 0 ? undefined : page.nextCursor;
       base.mutate((data) => ({
+        ...envelopeExtras(page),
         items: [...data.items, ...page.items],
         ...(next !== undefined ? { nextCursor: next } : {}),
         ...(page.truncated !== undefined ? { truncated: page.truncated } : {}),

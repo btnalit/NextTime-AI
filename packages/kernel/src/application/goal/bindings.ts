@@ -1,4 +1,5 @@
-import type { PlanStep, StepBinding } from '@nexttime/shared';
+import { isDeepStrictEqual } from 'node:util';
+import { type PlanStep, type StepBinding, maskSecretFields } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { findSuspectedSecrets, redactedPathsIn } from '../../governance/redaction/index.js';
 import { selectPath } from '../../substrate/epistemic/index.js';
@@ -19,7 +20,9 @@ import type { StepRunRow } from './types.js';
  * output, or its path selects nothing (JMESPath's `null`) — stops the attempt from starting; so
  * does a value that the credential review counts where it would sit in the input (the call-argument
  * rule a written input is held to when the plan is accepted, `refusePlanCredentials`; a value
- * redacted when its step reported it included). The advancer then pauses the run for a person
+ * redacted when its step reported it included), and a value that comes from a field of the output
+ * named for a credential (legacy 192, `takesFromSecretField`: where it would sit in the input, only
+ * the name it is given there is left to judge by). The advancer then pauses the run for a person
  * (`needs_decision`), naming the binding and never the value: the step's Worker would otherwise
  * start without its input, or carry a credential no plan may.
  */
@@ -35,6 +38,18 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** A binding as a pause names it: `bindings[0] (input.host from step "a", hosts[0])`. */
 function described(step: PlanStep, binding: StepBinding, index: number): string {
   return `step ${step.key}: bindings[${index}] (input.${binding.to} from step ${binding.from}, ${binding.path})`;
+}
+
+/**
+ * Whether what `path` selects of `output` comes from a field named for a credential (legacy 192):
+ * the same path over a copy with every such field masked (`maskSecretFields`, what a read of the
+ * output hides) selects something else. Judged by the value and not by the names in the path, so a
+ * path that names no field on its way (`values(db)`, `db.*`) is judged alike, and one that only
+ * passes near one (`users[?hasPassword].name`) is not refused.
+ */
+function takesFromSecretField(output: unknown, path: string, selected: unknown): boolean {
+  const masked = selectPath(maskSecretFields(output), path);
+  return !masked.found || !isDeepStrictEqual(masked.value, selected);
 }
 
 /** `target` with `value` at the dotted `to`, the objects on the way made (or copied) as needed.
@@ -101,10 +116,13 @@ export async function assembleStepInput(
     const placed = placeAt({}, binding.to.split('.'), selected.value);
     const suspected = findSuspectedSecrets(placed, { secretFields: true }).count;
     const redacted = redactedPathsIn(selected.value).length > 0;
-    if (suspected > 0 || redacted) {
+    const fromSecretField = takesFromSecretField(output.output, binding.path, selected.value);
+    if (suspected > 0 || redacted || fromSecretField) {
       const why = redacted
         ? `was redacted as a suspected credential when step ${binding.from} reported it`
-        : `looks like a credential (${suspected} suspected)`;
+        : suspected > 0
+          ? `looks like a credential (${suspected} suspected)`
+          : 'comes from a field named for a credential';
       return {
         kind: 'blocked',
         detail: `${where}: the value ${why} — a step's input does not carry credentials; revise the plan or cancel`,

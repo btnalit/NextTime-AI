@@ -59119,6 +59119,17 @@
           },
           "type": "array"
         },
+        "maxTokenBudget": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nextCursor": {
           "type": "string"
         },
@@ -59128,7 +59139,8 @@
         }
       },
       "required": [
-        "items"
+        "items",
+        "maxTokenBudget"
       ],
       "type": "object"
     },
@@ -93716,6 +93728,9 @@
         "properties": {
           "additionalProperties": {},
           "type": "object"
+        },
+        "reason": {
+          "type": "string"
         },
         "sourceObjectId": {
           "minLength": 1,

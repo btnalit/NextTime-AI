@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { HandleClaims, Role } from '@nexttime/shared';
+import { type HandleClaims, type Role, maskSecretFields } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
@@ -25,7 +25,13 @@ import {
 } from '../../governance/gatekeepers/index.js';
 import { explain, startActivity } from '../../substrate/epistemic/index.js';
 import { publishOntologyDomainPack } from '../../substrate/ontology/index.js';
-import { invokeWorker, postWorkerResult, readWorkerRunRow } from '../task/index.js';
+import {
+  type InvokeWorkerResult,
+  invokeWorker,
+  postWorkerResult,
+  readWorkerRunRow,
+  waitForOutcome,
+} from '../task/index.js';
 import type { TaskRuntimeDeps } from '../task/runtime.js';
 import { listSkills, proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
 import { createWorkspaceWithOwner } from '../workspace/index.js';
@@ -222,6 +228,31 @@ describe.runIf(DATABASE_URL !== undefined)(
       await pool.end();
     });
 
+    /** A fresh entry session of `principalId` and its Handle. */
+    async function entryHandle(principalId: string, role: Role): Promise<{ claims: HandleClaims }> {
+      const entrySessionId = await insertSession('entry', principalId, principalId);
+      const entryIssued = await inTx(principalId, (client) =>
+        issueHandle(client, {
+          sessionId: entrySessionId,
+          scope: entryScope(),
+          ttlSeconds: 3600,
+          privateKey,
+          basis: { kind: 'role', role, credential: null },
+        }),
+      );
+      return {
+        claims: {
+          ws: workspaceId,
+          sid: entrySessionId,
+          obo: principalId,
+          scope: entryIssued.scope,
+          jti: entryIssued.jti,
+          iat: Math.floor(entryIssued.issuedAt.getTime() / 1000),
+          exp: Math.floor(entryIssued.expiresAt.getTime() / 1000),
+        },
+      };
+    }
+
     /** Spawns a fresh entry session + Handle, invokes the plain worker definition (wait: false), and
      *  returns the real minted WorkerRun claims to call `report_task_result` as. `principalId`
      *  (default `ownerId`) is both the entry session's own principal and the Task's `on_behalf_of`
@@ -235,41 +266,39 @@ describe.runIf(DATABASE_URL !== undefined)(
       taskId: string;
       workerRunId: string;
       claims: HandleClaims;
+      /** The same call made again: collapses onto this Task. */
+      invokeAgain: () => Promise<InvokeWorkerResult>;
     }> {
-      const entrySessionId = await insertSession('entry', principalId, principalId);
-      const entryIssued = await inTx(principalId, (client) =>
-        issueHandle(client, {
-          sessionId: entrySessionId,
-          scope: entryScope(),
-          ttlSeconds: 3600,
-          privateKey,
-          basis: { kind: 'role', role, credential: null },
-        }),
-      );
-      const entryClaims: HandleClaims = {
-        ws: workspaceId,
-        sid: entrySessionId,
-        obo: principalId,
-        scope: entryIssued.scope,
-        jti: entryIssued.jti,
-        iat: Math.floor(entryIssued.issuedAt.getTime() / 1000),
-        exp: Math.floor(entryIssued.expiresAt.getTime() / 1000),
-      };
+      const { claims: entryClaims } = await entryHandle(principalId, role);
 
       const supervisorClient = new FakeTaskSupervisorClient();
-      const invoked = await invokeWorker(
-        workspaceId,
-        { principalId, channel: 'handle', claims: entryClaims },
-        { definitionId: workerDefinitionId, version: 1, input: { foo: 'bar' }, wait: false },
-        deps(supervisorClient),
-      );
+      const idempotencyKey = randomUUID();
+      const invoke = () =>
+        invokeWorker(
+          workspaceId,
+          { principalId, channel: 'handle', claims: entryClaims },
+          {
+            definitionId: workerDefinitionId,
+            version: 1,
+            input: { foo: 'bar' },
+            wait: false,
+            idempotencyKey,
+          },
+          deps(supervisorClient),
+        );
+      const invoked = await invoke();
 
       const workerRun = await inTx(principalId, (client) =>
         readWorkerRunRow(client, workspaceId, invoked.workerRunId),
       );
       if (!workerRun?.sessionId) throw new Error('spawned WorkerRun has no session');
       const claims = await claimsForWorkerRunSession(workerRun.sessionId);
-      return { taskId: invoked.taskId, workerRunId: invoked.workerRunId, claims };
+      return {
+        taskId: invoked.taskId,
+        workerRunId: invoked.workerRunId,
+        claims,
+        invokeAgain: invoke,
+      };
     }
 
     it('writes facts_to_assert as Facts under a worker_result Activity, completes the Task, and explain reaches the WorkerRun', async () => {
@@ -405,6 +434,232 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(skills.items.find((s) => s.name === skillName)?.markdown).toBe(
         `Run ${password} psql.`,
       );
+    });
+
+    it('legacy 1172: a string of the report that is JSON text is stored read by its field names, however it is laid out; a field that holds a value is not', async () => {
+      const { taskId, claims } = await spawnWorkerRun();
+      const config = { credentials: { user: 'plain-word-1', pin: 73190246 }, port: 5432 };
+      const spread = JSON.stringify(config, null, 2);
+      const ordinary = JSON.stringify({ host: 'db-1', port: 5432 }, null, 2);
+      const result = (await dispatchCapability(
+        { pool },
+        { channel: 'handle', claims },
+        'report_task_result',
+        {
+          summary: JSON.stringify({ handle: 73190246, port: 5432 }),
+          findings: [spread, ordinary],
+          evidence: [{ kind: 'config', content: { text: spread } }],
+          artifacts: [
+            { path: 'db.json', content: spread },
+            { path: 'host.json', content: ordinary },
+          ],
+          output: { note: spread, ordinary, db: { password: 'plain-word-2' } },
+        },
+      )) as { activityId: string };
+
+      const stored = await inTx(ownerId, async (client) => {
+        const task = await client.query<{ result: Record<string, unknown> }>(
+          'select result from tasks where workspace_id = $1 and id = $2',
+          [workspaceId, taskId],
+        );
+        const activity = await client.query<{ metadata: Record<string, unknown> }>(
+          'select metadata from activities where workspace_id = $1 and id = $2',
+          [workspaceId, result.activityId],
+        );
+        return { result: task.rows[0]?.result, metadata: activity.rows[0]?.metadata };
+      });
+      const text = JSON.stringify(stored);
+      expect(text).not.toContain('plain-word-1');
+      expect(text).not.toContain('73190246');
+      expect(stored.result).toMatchObject({
+        summary: '{"handle":"[redacted]","port":5432}',
+        findings: [expect.stringContaining('"port": 5432'), ordinary],
+        artifacts: [{ path: 'db.json' }, { path: 'host.json', content: ordinary }],
+        // What fills a field is masked on read, not here (legacy 192).
+        output: { ordinary, db: { password: 'plain-word-2' } },
+      });
+    });
+
+    it('legacy 192: a value under a secret-named field of the report is stored as reported and masked on every read of it; the proposal half reads as a draft does', async () => {
+      const marker = randomUUID().slice(0, 8);
+      const gatekeeperId = await inTx(ownerId, async (client) => {
+        const activity = await startActivity(client, workspaceId, {
+          kind: 'gatekeeper_registration',
+          principalId: ownerId,
+        });
+        const registered = await registerGatekeeper(client, workspaceId, {
+          name: `masked-gate-${marker}`,
+          transportKind: 'http',
+          target: `masked-system-${marker}`,
+          endpoint: `https://gate.masked-${marker}.invalid/`,
+          activityId: activity.id,
+          registeredBy: { id: ownerId, kind: 'human' },
+        });
+        return registered.gatekeeperId;
+      });
+      const member = await adminInsertPrincipal('member', 'requester');
+      const { taskId, workerRunId, claims, invokeAgain } = await spawnWorkerRun(member, 'member');
+      const output = {
+        db: { host: 'db-1', port: 5432, password: 'plain-word-1' },
+        policy: { passwordMinLength: 12, passwordRequired: true },
+      };
+      const paramsSchema = {
+        type: 'object',
+        properties: { password: { type: 'string', description: 'the account’s own' } },
+      };
+      const reported = (await dispatchCapability(
+        { pool },
+        { channel: 'handle', claims },
+        'report_task_result',
+        {
+          summary: 'read the configuration',
+          findings: ['one database'],
+          factsToAssert: [
+            {
+              linkType: 'observed_state',
+              source: { objectType: 'Host', identity: { name: `a-${taskId}` } },
+              target: { objectType: 'Host', identity: { name: `b-${taskId}` } },
+            },
+          ],
+          evidence: [{ kind: 'config', content: { password: 'plain-word-2', user: 'ops' } }],
+          artifacts: [
+            {
+              path: 'db.json',
+              // JSON text: read by its field names, as the fields around it are.
+              content: JSON.stringify({ handle: 73190246, ok: 1 }),
+            },
+          ],
+          proposedOperations: [
+            {
+              gatekeeperId,
+              operation: {
+                name: `demo.login.${taskId}`,
+                description: 'Log in',
+                binding: { kind: 'http', method: 'GET', path: '/login' },
+                params_schema: paramsSchema,
+                mode: 'observe',
+                blast_radius: 'low',
+                reversibility: false,
+                auto_approvable: true,
+                await_decision: false,
+                reads: [],
+                writes: [],
+              },
+            },
+          ],
+          output,
+        },
+      )) as { factIds: string[]; proposedOperationsRejected: unknown[] };
+      expect(reported.proposedOperationsRejected).toEqual([]);
+
+      const stored = await inTx(ownerId, async (client) => {
+        const row = await client.query<{ result: Record<string, unknown> }>(
+          'select result from tasks where workspace_id = $1 and id = $2',
+          [workspaceId, taskId],
+        );
+        return row.rows[0]?.result;
+      });
+      expect(stored).toMatchObject({ output });
+
+      const human = (principalId: string, role: Role): ResolvedCaller => ({
+        channel: 'human',
+        principal: { workspaceId, id: principalId, kind: 'human', role, displayName: null },
+        session: {
+          workspaceId,
+          id: randomUUID(),
+          principalId,
+          kind: 'web',
+          onBehalfOf: principalId,
+          status: 'active',
+          createdAt: new Date(),
+          expiresAt: null,
+        },
+      });
+      const { claims: entryClaims } = await entryHandle(member, 'member');
+      const reads: unknown[] = [];
+      for (const caller of [
+        human(ownerId, 'owner'),
+        human(member, 'member'),
+        { channel: 'handle', claims: entryClaims } satisfies ResolvedCaller,
+      ]) {
+        const one = (await dispatchCapability({ pool }, caller, 'get_task', { taskId })) as {
+          result: unknown;
+        };
+        reads.push(one.result);
+      }
+      // The requester's own page.
+      const page = (await dispatchCapability(
+        { pool },
+        human(member, 'member'),
+        'list_tasks',
+        {},
+      )) as { items: { id: string; result: unknown }[] };
+      reads.push(page.items.find((task) => task.id === taskId)?.result);
+      // What `invoke_worker` answers a caller that waited for it.
+      const waited = await waitForOutcome(
+        deps(new FakeTaskSupervisorClient()),
+        workspaceId,
+        member,
+        taskId,
+        workerRunId,
+        { timeoutMs: 1000 },
+      );
+      reads.push(waited.result);
+      const again = await invokeAgain();
+      expect(again.taskId).toBe(taskId);
+      reads.push(again.result);
+      for (const read of reads) {
+        expect(read).toMatchObject({
+          summary: 'read the configuration',
+          findings: ['one database'],
+          factIds: reported.factIds,
+          output: {
+            db: { host: 'db-1', port: 5432, password: '[redacted]' },
+            policy: { passwordMinLength: 12, passwordRequired: true },
+          },
+          // A proposed Operation's schema declares its fields; none of them holds a value.
+          proposedOperations: [{ operation: { params_schema: paramsSchema } }],
+        });
+        const text = JSON.stringify(read);
+        expect(text).not.toContain('plain-word');
+        expect(text).not.toContain('73190246');
+        // The console's own mask finds nothing left to hide in what the Worker reported.
+        const { proposedOperations: _drafts, ...rest } = read as Record<string, unknown>;
+        expect(maskSecretFields(rest)).toEqual(rest);
+      }
+
+      const [factId] = reported.factIds;
+      const explained = (await dispatchCapability({ pool }, human(member, 'member'), 'explain', {
+        nodeId: factId,
+      })) as { activity: { metadata: { evidence: unknown } } };
+      expect(explained.activity.metadata.evidence).toEqual([
+        { kind: 'config', content: { password: '[redacted]', user: 'ops' } },
+      ]);
+    });
+
+    it('legacy 192: a report that lands as the wait runs out reads masked too', async () => {
+      const { taskId, workerRunId, claims } = await spawnWorkerRun();
+      const supervisorClient = new FakeTaskSupervisorClient();
+      // Between the wait's last look at the Task and its answer.
+      supervisorClient.status = async () => {
+        await dispatchCapability({ pool }, { channel: 'handle', claims }, 'report_task_result', {
+          summary: 'read the configuration',
+          output: { db: { host: 'db-1', password: 'plain-word-1' } },
+        });
+        return undefined;
+      };
+      const waited = await waitForOutcome(
+        deps(supervisorClient),
+        workspaceId,
+        ownerId,
+        taskId,
+        workerRunId,
+        { timeoutMs: 0 },
+      );
+      expect(waited.status).toBe('completed');
+      expect(waited.result).toMatchObject({
+        output: { db: { host: 'db-1', password: '[redacted]' } },
+      });
     });
 
     it('proposedSkill (S2.14) creates a draft Skill owned by the Task’s on_behalf_of principal, private until published', async () => {
