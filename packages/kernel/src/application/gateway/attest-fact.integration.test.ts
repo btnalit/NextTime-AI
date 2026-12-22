@@ -388,7 +388,12 @@ describe.runIf(DATABASE_URL !== undefined)(
     it('refuses a superseded or invalidated Fact (409 family) and an unknown Fact (404 family)', async () => {
       const factId = await makeFact();
       await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
-        store.invalidateFact(client, workspaceId, { id: ownerId }, { factId, reason: 'gone' }),
+        store.invalidateFact(
+          client,
+          workspaceId,
+          { id: ownerId },
+          { factId, authority: 'ruling', reason: 'gone' },
+        ),
       );
       await expect(
         dispatchCapability({ pool }, humanCaller(workspaceId, memberId), 'attest_fact', {

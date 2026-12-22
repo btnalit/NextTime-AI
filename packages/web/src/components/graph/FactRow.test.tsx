@@ -231,7 +231,7 @@ describe('FactRow — 作废 (coverage gap G2)', () => {
 });
 
 describe('FactRow — 取代 (coverage gap G2)', () => {
-  it('edits the value on the same identity, reviews the changes, then calls supersede_fact', async () => {
+  it('edits the value on the same identity, says why, reviews, then calls supersede_fact', async () => {
     const current = fact({ id: 'f-7', properties: { port: 80 } });
     const http = scriptedHttp({
       supersede_fact: (params) => ({
@@ -258,7 +258,16 @@ describe('FactRow — 取代 (coverage gap G2)', () => {
     expect(review.disabled).toBe(true);
 
     fireEvent.change(value, { target: { value: '{"port": 81, "proto": "tcp"}' } });
+    // Legacy 1127: a reason too, and blank is none.
+    expect(review.disabled).toBe(true);
+    const reason = within(dialog).getByTestId('supersede-fact-reason') as HTMLTextAreaElement;
+    expect(reason.getAttribute('aria-required')).toBe('true');
+    expect(within(dialog).getByTestId('supersede-fact-missing').textContent).toBe('还差：填写原因');
+    fireEvent.change(reason, { target: { value: '  \n' } });
+    expect(review.disabled).toBe(true);
+    fireEvent.change(reason, { target: { value: ' 端口换过了 ' } });
     expect(review.disabled).toBe(false);
+    expect(within(dialog).queryByTestId('supersede-fact-missing')).toBeNull();
     fireEvent.click(review);
 
     await waitFor(() =>
@@ -268,6 +277,9 @@ describe('FactRow — 取代 (coverage gap G2)', () => {
     const rows = within(changes).getAllByRole('listitem');
     expect(rows.map((row) => row.getAttribute('data-change'))).toEqual(['changed', 'added']);
     expect(rows[0]?.textContent).toContain('80 → 81');
+    // The form stays mounted for the discard guard, but is not shown twice over the review.
+    expect(screen.getByTestId('supersede-fact-edit').style.display).toBe('none');
+    expect(screen.getByTestId('supersede-fact-reason-shown').textContent).toBe('端口换过了');
     expect(screen.getByTestId('supersede-fact-impact').textContent).toContain('审计');
     expect(http.callsTo('supersede_fact')).toEqual([]);
 
@@ -280,6 +292,7 @@ describe('FactRow — 取代 (coverage gap G2)', () => {
         targetObjectId: current.targetObjectId,
         linkType: current.linkType,
         properties: { port: 81, proto: 'tcp' },
+        reason: '端口换过了',
       },
     ]);
     await waitFor(() => expect(screen.queryByTestId('supersede-fact-dialog')).toBeNull());

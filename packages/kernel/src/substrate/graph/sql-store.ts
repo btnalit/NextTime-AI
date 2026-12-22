@@ -6,7 +6,10 @@ import {
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import {
+  type DescribedFactOrigin,
+  observedPrivateSource,
   openConflict,
+  ownsFactOrigin,
   resolveFactOrigin,
   sameFactOrigin,
   shownInvalidationReason,
@@ -53,6 +56,8 @@ import {
   type Fact,
   type FactCountByLinkType,
   FactNotFoundError,
+  FactNotOwnOriginError,
+  FactRulingReasonRequiredError,
   type FactsPage,
   type GraphObject,
   type GraphStore,
@@ -62,6 +67,7 @@ import {
   MAX_LIST_FACTS_LIMIT,
   MAX_SEARCH_LIMIT,
   type NeighborsInput,
+  type RetiredFactResult,
   type SearchInput,
   type SearchPage,
   type ShownObjects,
@@ -69,6 +75,7 @@ import {
   type StateAtResult,
   type SupersedeFactInput,
   SupersedeIdentityMismatchError,
+  SupersedeNarrowsVisibilityError,
   type TraverseEdge,
   type TraverseInput,
   type TraverseResult,
@@ -237,6 +244,46 @@ async function resolveCallerKind(
     );
   }
   return row.kind;
+}
+
+type FactRetireClaim = Pick<SupersedeFactInput, 'authority' | 'reason'>;
+
+/**
+ * Whether `caller` may retire the Fact in `row`, on the authority it claims (legacy 1127 —
+ * `FactRetireAuthority`, store.ts, has the rule). Asked with the row locked, before anything is
+ * written. Returns the origin a ruling overrules, `undefined` when the Fact is the caller's own.
+ * `replacementActivityId`: a supersede's — on `own_origin` it is what the replacement's origin is
+ * read from, so a supersede never reaches further than the same `assertFact` would.
+ */
+async function assertMayRetireFact(
+  client: PoolClient,
+  workspaceId: string,
+  caller: CallerPrincipal,
+  row: FactRow,
+  claim: FactRetireClaim,
+  replacementActivityId?: string,
+): Promise<DescribedFactOrigin | undefined> {
+  const origin = await resolveFactOrigin(client, workspaceId, {
+    activityId: row.activity_id,
+    assertedBy: row.asserted_by,
+  });
+  if (claim.authority === 'own_origin' && replacementActivityId !== undefined) {
+    const replacement = await resolveFactOrigin(client, workspaceId, {
+      activityId: replacementActivityId,
+      assertedBy: caller.id,
+    });
+    if (sameFactOrigin(origin, replacement)) return undefined;
+    throw new FactNotOwnOriginError(workspaceId, row.id, 'supersede');
+  }
+  const owned = await ownsFactOrigin(client, workspaceId, caller.id, origin);
+  if (owned.own) return undefined;
+  if (claim.authority === 'own_origin') {
+    throw new FactNotOwnOriginError(workspaceId, row.id, 'invalidate');
+  }
+  if (claim.reason === undefined || claim.reason.trim() === '') {
+    throw new FactRulingReasonRequiredError(workspaceId, row.id);
+  }
+  return owned.origin;
 }
 
 /** `input` with its properties as the graph stores them (`scrubGraphProperties`). */
@@ -474,10 +521,13 @@ export class SqlGraphStore implements GraphStore {
         }
         // Already ontology-checked above (same identity) — the guarded public `supersedeFact`
         // would only repeat the same three queries.
-        return this.supersedeValidatedFact(client, workspaceId, caller, {
-          ...input,
-          factId: priorRow.id,
-        });
+        return this.supersedeValidatedFact(
+          client,
+          workspaceId,
+          caller,
+          { ...input, factId: priorRow.id },
+          'same_origin_established',
+        );
       }
 
       // Different origin, identical content: corroboration, not disagreement (W5.5, STATUS
@@ -585,24 +635,26 @@ export class SqlGraphStore implements GraphStore {
     workspaceId: string,
     caller: CallerPrincipal,
     rawInput: SupersedeFactInput,
-  ): Promise<Fact> {
+  ): Promise<RetiredFactResult> {
     assertNoCallerSuppliedEpistemicStatus(rawInput);
     const input = withScrubbedProperties(rawInput);
     // S5.1 (ontology-guard.ts): the replacement Fact's LinkType / endpoints are checked exactly
     // like a fresh assertion's — a supersede keeps the identity, so this is the same check the
     // prior Fact passed (or, for a row written before S5.1, never had).
     await enforceOntologyOnLinkWrite(client, workspaceId, caller, input);
-    return this.supersedeValidatedFact(client, workspaceId, caller, input);
+    return this.supersedeValidatedFact(client, workspaceId, caller, input, input);
   }
 
   /** `supersedeFact` after the ontology guard — `assertFact`'s same-origin delegation enters
-   *  here directly, having already run the guard on the same identity. */
+   *  here directly, having already run the guard on the same identity and found the Fact to be of
+   *  the new assertion's own origin (`claim: 'same_origin_established'`). */
   private async supersedeValidatedFact(
     client: PoolClient,
     workspaceId: string,
     caller: CallerPrincipal,
-    input: SupersedeFactInput,
-  ): Promise<Fact> {
+    input: AssertFactInput & { readonly factId: string },
+    claim: FactRetireClaim | 'same_origin_established',
+  ): Promise<RetiredFactResult> {
     const currentQuery = buildGetFactForUpdateQuery(workspaceId, input.factId);
     const currentResult = await client.query<FactRow>(
       currentQuery.text,
@@ -632,6 +684,25 @@ export class SqlGraphStore implements GraphStore {
       invalidatedAt: currentRow.invalidated_at,
     });
     transition(FACT_LIFECYCLE_TRANSITIONS, currentState, 'supersede');
+
+    let overruledOrigin: DescribedFactOrigin | undefined;
+    if (claim !== 'same_origin_established') {
+      overruledOrigin = await assertMayRetireFact(
+        client,
+        workspaceId,
+        caller,
+        currentRow,
+        claim,
+        input.activityId,
+      );
+      // The Fact goes for everyone who saw it, so the replacement must reach them too.
+      if (
+        (await observedPrivateSource(client, workspaceId, input.activityId)) &&
+        !(await observedPrivateSource(client, workspaceId, currentRow.activity_id))
+      ) {
+        throw new SupersedeNarrowsVisibilityError(workspaceId, input.factId);
+      }
+    }
 
     const callerKind = await resolveCallerKind(client, workspaceId, caller.id);
     const epistemicStatus = deriveEpistemicStatus(callerKind);
@@ -665,15 +736,15 @@ export class SqlGraphStore implements GraphStore {
     firstRowOrThrow(markResult.rows, () => new FactNotFoundError(workspaceId, input.factId));
 
     await enqueueFactAsserted(client, workspaceId, newFact);
-    return newFact;
+    return overruledOrigin === undefined ? newFact : { ...newFact, overruledOrigin };
   }
 
   async invalidateFact(
     client: PoolClient,
     workspaceId: string,
-    _caller: CallerPrincipal,
+    caller: CallerPrincipal,
     input: InvalidateFactInput,
-  ): Promise<Fact> {
+  ): Promise<RetiredFactResult> {
     const currentQuery = buildGetFactForUpdateQuery(workspaceId, input.factId);
     const currentResult = await client.query<FactRow>(
       currentQuery.text,
@@ -689,6 +760,13 @@ export class SqlGraphStore implements GraphStore {
       invalidatedAt: currentRow.invalidated_at,
     });
     transition(FACT_LIFECYCLE_TRANSITIONS, currentState, 'invalidate');
+    const overruledOrigin = await assertMayRetireFact(
+      client,
+      workspaceId,
+      caller,
+      currentRow,
+      input,
+    );
 
     // `input.reason`, if given, is persisted to `links.invalidation_reason` (migrations/core/
     // 0007) — see InvalidateFactInput's doc comment in store.ts. Legacy 420: scrubbed first, like a
@@ -701,9 +779,10 @@ export class SqlGraphStore implements GraphStore {
       input.reason === undefined ? null : scrubSecretValues(input.reason).value,
     );
     const markResult = await client.query<FactRow>(markQuery.text, markQuery.values as unknown[]);
-    return mapFactRow(
+    const invalidated = mapFactRow(
       firstRowOrThrow(markResult.rows, () => new FactNotFoundError(workspaceId, input.factId)),
     );
+    return overruledOrigin === undefined ? invalidated : { ...invalidated, overruledOrigin };
   }
 
   /** S5.2 observation window — see `GraphStore.invalidateUnobservedFacts` (store.ts) and

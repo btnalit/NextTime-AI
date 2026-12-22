@@ -118,7 +118,9 @@ export const AUDIT_ACTING_THROUGH_WITH_SESSION_VALUES = [
  *   - `not_in_scope`: a capability outside the calling Handle's `scope.capabilities`;
  *   - `role`: the person's role does not reach the capability's `minRole`;
  *   - `auditor_read_only`: an auditor and a capability off the auditor's allowlist;
- *   - `not_for_person`: an `actsForPerson` capability for a Principal that is not a person.
+ *   - `not_for_person`: an `actsForPerson` capability for a Principal that is not a person;
+ *   - `not_fact_origin`: a Handle, or a service's own call, retiring a Fact of another origin than
+ *     its own (I5; legacy 1127) — decided on the Fact, so its audit row names it.
  */
 export const CALL_REFUSAL_REASONS = [
   'platform_scope',
@@ -129,6 +131,7 @@ export const CALL_REFUSAL_REASONS = [
   'role',
   'auditor_read_only',
   'not_for_person',
+  'not_fact_origin',
 ] as const;
 export type CallRefusalReason = (typeof CALL_REFUSAL_REASONS)[number];
 

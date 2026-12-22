@@ -27,6 +27,7 @@ import { currentPrincipalId } from '../chat/index.js';
 import { ForbiddenError } from './authorize.js';
 import type { CapabilityHandler } from './capability-handler.js';
 import { decisionViewerOf } from './draft-viewer.js';
+import { factRetireAuthorityOf, retireFactFor } from './fact-retire.js';
 import { toWireExplainResult, toWireFact } from './resource-wire.js';
 
 /**
@@ -154,14 +155,22 @@ export const resolveConflictHandler: CapabilityHandler = async (
 
   try {
     for (const factId of loserFactIds) {
-      await graphStore.invalidateFact(
-        client,
-        workspaceId,
-        { id: principalId },
-        // Which Conflict and how — never `reason` (legacy 421): the losing Fact is read under its
-        // own visibility, the ruling's reason only under the Conflict's (its Decision's rationale
-        // and `resolution` below).
-        { factId, reason: conflictRulingInvalidationReason(conflictId, resolution) },
+      await retireFactFor('resolve_conflict', () =>
+        graphStore.invalidateFact(
+          client,
+          workspaceId,
+          { id: principalId },
+          {
+            factId,
+            // A person rules between the two sides; a service's API key, which reaches this
+            // capability too, may only give up its own (legacy 1127).
+            authority: factRetireAuthorityOf(ctx),
+            // Which Conflict and how — never `reason` (legacy 421): the losing Fact is read under
+            // its own visibility, the ruling's reason only under the Conflict's (its Decision's
+            // rationale and `resolution` below).
+            reason: conflictRulingInvalidationReason(conflictId, resolution),
+          },
+        ),
       );
     }
     await endActivity(client, workspaceId, activity.id, 'completed');

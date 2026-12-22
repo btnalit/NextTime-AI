@@ -1924,11 +1924,14 @@ const metaCapabilities = [
         validFrom: z.string().optional(),
         validUntil: z.string().nullable().optional(),
         confidence: z.number().min(0).max(1).optional(),
+        // Legacy 1127: optional here because whether it is needed depends on the Fact — the kernel
+        // answers 400 when a person retires another origin's Fact without one.
+        reason: z.string().optional(),
       })
       .strict(),
     resultSchema: wire.FactWireSchema,
     description:
-      'Supersede a Fact from the same Source with a newer value. Same identity (linkType, sourceObjectId, targetObjectId) as the Fact superseded, and the same published-ontology check as assert_fact (I2; 400 ontology_violation).',
+      'Supersede a Fact with a newer value. Same identity (linkType, sourceObjectId, targetObjectId) as the Fact superseded, and the same published-ontology check as assert_fact (I2; 400 ontology_violation). Through a Handle, or for a service, only a Fact of the same origin as this call (the Source its Activity observed, else the caller itself; I5) — otherwise 403: assert_fact your value instead, which opens a Conflict for a person. A person’s own call may supersede any Fact they can see; for another origin’s it needs a reason, kept in the audit record. The replacement may not be visible to fewer people than the Fact.',
   },
   {
     // S3.3: real handler (`invalidateFactHandler`) — this capability's params/result shape was
@@ -1941,7 +1944,8 @@ const metaCapabilities = [
     minRole: 'member',
     paramsSchema: z.object({ factId: id, reason: z.string().optional() }).strict(),
     resultSchema: wire.FactWireSchema,
-    description: 'Invalidate a Fact.',
+    description:
+      'Invalidate a Fact: it no longer holds. Through a Handle, or for a service, only a Fact of the caller’s own (asserted by it, or from a Source it registered; I5), and never a relationship of a platform Object (WorkerDefinition, Gatekeeper, Skill …) — otherwise 403: assert_fact what holds instead, which opens a Conflict for a person. A person’s own call may invalidate any Fact they can see; for another origin’s it needs a reason.',
   },
 ] as const satisfies readonly Capability[];
 

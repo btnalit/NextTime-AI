@@ -1,9 +1,10 @@
 import type { CapabilityChannel } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { endActivity, startActivity } from '../../substrate/epistemic/index.js';
-import { SqlGraphStore } from '../../substrate/graph/index.js';
+import { type RetiredFactResult, SqlGraphStore } from '../../substrate/graph/index.js';
 import { currentPrincipalId } from '../chat/index.js';
-import type { CapabilityHandler } from './capability-handler.js';
+import type { CapabilityHandler, CapabilityHandlerResult } from './capability-handler.js';
+import { factRetireAuthorityOf, retireFactFor } from './fact-retire.js';
 import { assertMetaOntologyHandleWriteAllowed } from './meta-ontology-guard.js';
 import { assertActivityStartedByCaller } from './provenance-anchor-guard.js';
 import { toWireFact } from './resource-wire.js';
@@ -29,12 +30,11 @@ import { toWireFact } from './resource-wire.js';
  * I16 (meta-ontology guard, S2.6): preserved unchanged from the old stub — a Handle-channel caller
  * naming a meta-ontology ObjectType (`WorkerDefinition`/`Gatekeeper`/`Operation`/`Capability`/
  * `Skill`/`Procedure`) as either endpoint is rejected before any write, exactly as before this
- * task. Applied to `assert_fact`/`supersede_fact` (both now have real source/target object ids to
- * check); deliberately **not** applied to `invalidate_fact` — invalidating an existing Fact does
- * not create a new relationship naming a meta-ontology object the way asserting/superseding one
- * does, and doing so would need an extra read of the Fact's own endpoints this "thin wrapper"
- * shape does not otherwise need (known, narrow scope limit — see docs/runbooks/host-collector.md's
- * own note, if this ever needs closing).
+ * task. Applied to `assert_fact`/`supersede_fact` on the ids the call names, and (legacy 1127) to
+ * `invalidate_fact` on the Fact's own endpoints: taking such a relationship away is as much a
+ * write to it as adding one, so it too is a person's.
+ *
+ * Whose Facts the last two may retire (legacy 1127, I5): `fact-retire.ts`.
  */
 
 const graphStore = new SqlGraphStore();
@@ -52,6 +52,7 @@ interface AssertFactParams {
 
 interface SupersedeFactParams extends AssertFactParams {
   readonly factId: string;
+  readonly reason?: string;
 }
 
 /** Runs `assertMetaOntologyHandleWriteAllowed` against every referenced Object that actually
@@ -176,27 +177,43 @@ export const supersedeFactHandler: CapabilityHandler = async (
     params.activityId,
   );
 
-  const fact = await graphStore.supersedeFact(
-    client,
-    workspaceId,
-    { id: principalId },
-    {
-      factId: params.factId,
-      linkType: params.linkType,
-      sourceObjectId: params.sourceObjectId,
-      targetObjectId: params.targetObjectId,
-      activityId,
-      properties: params.properties,
-      validFrom: toDateOrUndefined(params.validFrom),
-      validUntil: toValidUntil(params.validUntil),
-      confidence: params.confidence,
-    },
+  const fact = await retireFactFor('supersede_fact', () =>
+    graphStore.supersedeFact(
+      client,
+      workspaceId,
+      { id: principalId },
+      {
+        factId: params.factId,
+        authority: factRetireAuthorityOf(ctx),
+        reason: params.reason,
+        linkType: params.linkType,
+        sourceObjectId: params.sourceObjectId,
+        targetObjectId: params.targetObjectId,
+        activityId,
+        properties: params.properties,
+        validFrom: toDateOrUndefined(params.validFrom),
+        validUntil: toValidUntil(params.validUntil),
+        confidence: params.confidence,
+      },
+    ),
   );
 
   if (ownActivityId) await endActivity(client, workspaceId, ownActivityId, 'completed');
 
-  return { result: toWireFact(fact), resourceType: 'fact', resourceId: fact.id };
+  return {
+    result: toWireFact(fact),
+    resourceType: 'fact',
+    resourceId: fact.id,
+    ...overruledAudit(fact),
+  };
 };
+
+/** What a person's ruling adds to its audit row: whose Fact it retired, when not their own. */
+function overruledAudit(fact: RetiredFactResult): Pick<CapabilityHandlerResult, 'auditPayload'> {
+  return fact.overruledOrigin === undefined
+    ? {}
+    : { auditPayload: { overruledOrigin: { ...fact.overruledOrigin } } };
+}
 
 export const invalidateFactHandler: CapabilityHandler = async (
   client,
@@ -206,13 +223,33 @@ export const invalidateFactHandler: CapabilityHandler = async (
 ) => {
   const { factId, reason } = rawParams as { factId: string; reason?: string };
   const principalId = ctx?.principalId ?? (await currentPrincipalId(client));
+  const authority = factRetireAuthorityOf(ctx);
 
-  const fact = await graphStore.invalidateFact(
-    client,
-    workspaceId,
-    { id: principalId },
-    { factId, reason },
+  if (authority === 'own_origin') {
+    const { sourceObjectId, targetObjectId } = await graphStore.getFactForUpdate(
+      client,
+      workspaceId,
+      factId,
+    );
+    await guardReferencedObjectTypes(client, workspaceId, 'handle', [
+      sourceObjectId,
+      targetObjectId,
+    ]);
+  }
+
+  const fact = await retireFactFor('invalidate_fact', () =>
+    graphStore.invalidateFact(
+      client,
+      workspaceId,
+      { id: principalId },
+      { factId, authority, reason },
+    ),
   );
 
-  return { result: toWireFact(fact), resourceType: 'fact', resourceId: fact.id };
+  return {
+    result: toWireFact(fact),
+    resourceType: 'fact',
+    resourceId: fact.id,
+    ...overruledAudit(fact),
+  };
 };

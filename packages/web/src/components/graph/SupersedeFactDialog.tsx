@@ -15,6 +15,7 @@ import { GuardedCancelButton } from '../kit/discard-guard.js';
 import { Field, describedBy } from '../kit/field.js';
 import { InlineError } from '../kit/inline-error.js';
 import { Notice } from '../kit/notice.js';
+import { StillNeeded } from '../kit/still-needed.js';
 import { Textarea } from '../kit/textarea.js';
 
 export interface SupersedeFactDialogProps {
@@ -93,9 +94,12 @@ export function valueChanges(before: JsonRecord, after: JsonRecord): readonly Va
  * components/graph/SupersedeFactDialog (coverage gap G2, docs/kernel-console-coverage-2026-09-26.md):
  * 取代 — a person replaces a Fact's value with a new one on the same identity (same two Objects,
  * same link type — I5, the kernel refuses anything else), via `supersede_fact` on the human
- * channel. Two steps: edit the new value (the Fact's `properties`, as JSON), then review the
- * changes and confirm. The replacement is asserted by the person (`asserted`, §5.5), the old Fact
- * is kept as superseded, and the call is audited — all stated before the confirm.
+ * channel. Two steps: edit the new value (the Fact's `properties`, as JSON) and say why, then
+ * review the changes and confirm. The replacement is asserted by the person (`asserted`, §5.5), the
+ * old Fact is kept as superseded, and the call is audited — all stated before the confirm.
+ *
+ * The reason is always asked for, as 作废 asks for one: the kernel needs it whenever the Fact is
+ * from another origin than the person's own (legacy 1127), which a row does not show.
  */
 export function SupersedeFactDialog({
   http,
@@ -106,7 +110,9 @@ export function SupersedeFactDialog({
 }: SupersedeFactDialogProps) {
   const t = useT();
   const valueId = useId();
+  const reasonId = useId();
   const [text, setText] = useState('');
+  const [reason, setReason] = useState('');
   const [step, setStep] = useState<'edit' | 'review'>('edit');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -118,6 +124,7 @@ export function SupersedeFactDialog({
   useEffect(() => {
     if (factId === null) return;
     setText(initialText);
+    setReason('');
     setStep('edit');
     setError(null);
   }, [factId, initialText]);
@@ -133,6 +140,8 @@ export function SupersedeFactDialog({
       ? t('新值与当前值相同', 'The new value is the same as the current one')
       : null;
 
+  const reasonMissing = reason.trim() === '';
+
   async function confirm(): Promise<void> {
     if (!fact || !parsed.ok || unchanged) return;
     setBusy(true);
@@ -144,6 +153,7 @@ export function SupersedeFactDialog({
         targetObjectId: fact.targetObjectId,
         linkType: fact.linkType,
         properties: parsed.value,
+        reason: reason.trim(),
       });
       onSuperseded(replacement);
       onClose();
@@ -171,8 +181,14 @@ export function SupersedeFactDialog({
           <DialogDescription className="mono">{factLabel}</DialogDescription>
         </DialogHeader>
         {/* Kept mounted (hidden) while reviewing: the typed value is still unsaved there, and the
-            dialog asks before Escape drops it (legacy 497 rule). */}
-        <div className="stack" hidden={step !== 'edit'}>
+            dialog asks before Escape drops it (legacy 497 rule). By style, not only `hidden`:
+            `.stack` sets a display of its own, which wins over the attribute's. */}
+        <div
+          className="stack"
+          hidden={step !== 'edit'}
+          style={step !== 'edit' ? { display: 'none' } : undefined}
+          data-testid="supersede-fact-edit"
+        >
           <Notice>
             {t(
               '写入一条新事实（同样两个对象、同一关系），由你本人断言；原事实保留为「已取代」。',
@@ -204,6 +220,20 @@ export function SupersedeFactDialog({
               data-discard-guard
             />
           </Field>
+          <Field id={reasonId} label={t('原因', 'Reason')} required>
+            <Textarea
+              id={reasonId}
+              aria-label={t('原因', 'Reason')}
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              minRows={2}
+              maxRows={5}
+              aria-required
+              aria-describedby={describedBy(reasonId, false, false)}
+              data-testid="supersede-fact-reason"
+              data-discard-guard
+            />
+          </Field>
         </div>
         {step === 'review' ? (
           <div className="stack">
@@ -232,6 +262,10 @@ export function SupersedeFactDialog({
               </ul>
             </div>
             <div className="stack-s">
+              <span className="section-title">{t('原因', 'Reason')}</span>
+              <p data-testid="supersede-fact-reason-shown">{reason.trim()}</p>
+            </div>
+            <div className="stack-s">
               <span className="section-title">{t('影响范围', 'Impact')}</span>
               <ul className="fact-dialog-impact" data-testid="supersede-fact-impact">
                 <li>
@@ -246,7 +280,7 @@ export function SupersedeFactDialog({
                     'If a collector feeds it, its next differing observation opens a Conflict for a person to resolve',
                   )}
                 </li>
-                <li>{t('此操作会写入审计', 'Recorded in the audit log')}</li>
+                <li>{t('此操作和原因会写入审计', 'Recorded in the audit log, with the reason')}</li>
               </ul>
             </div>
             <InlineError error={error} testId="supersede-fact-error" />
@@ -255,11 +289,17 @@ export function SupersedeFactDialog({
         <DialogFooter>
           {step === 'edit' ? (
             <>
-              {/* ux-lint-allow-disabled: the new-value field above shows its own JSON error. */}
+              <StillNeeded
+                items={[
+                  valueError !== null ? t('改好新值', 'fix the new value') : null,
+                  reasonMissing ? t('填写原因', 'enter a reason') : null,
+                ].filter((item): item is string => item !== null)}
+                testId="supersede-fact-missing"
+              />
               <Button
                 variant="primary"
                 size="s"
-                disabled={valueError !== null}
+                disabled={valueError !== null || reasonMissing}
                 onClick={() => setStep('review')}
                 data-testid="supersede-fact-review"
               >
