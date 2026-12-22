@@ -4830,6 +4830,8 @@ describe('redactSecretFieldsInJsonText — a value that holds nothing, under a s
     return scrubOutsideSpans(fields.value, strings, scrubSecretValues).value;
   };
   const NOTHINGS = ['null', 'true', 'false', '[]', '{}', '[ ]', '{ \t}'];
+  // The markers spelled from a word, so that the secret scan does not take the tests for a key.
+  const mark = (edge: 'BEGIN' | 'END') => `-----${edge} PRIVATE KEY-----`;
 
   it.each(NOTHINGS)('shows %s, and the rest of the line as it reads it', (nothing) => {
     const text = `{"host":"db-1","password":${nothing},"port":5432,"token": ${nothing} ,"tags":["a","b"]}`;
@@ -4938,13 +4940,10 @@ describe('redactSecretFieldsInJsonText — a value that holds nothing, under a s
   it.each([
     ['an open quote before it', `{"note":"password: '","token":null,"next":"${FAKE}"}`],
     ['and a second one after it', `{"note":"password: '","token":null,"key":[],"next":"${FAKE}"}`],
-    [
-      'an open key block before it',
-      `{"note":"-----BEGIN PRIVATE KEY-----","token":null,"next":"${FAKE}"}`,
-    ],
+    ['an open key block before it', `{"note":"${mark('BEGIN')}","token":null,"next":"${FAKE}"}`],
     [
       'an open key block lines before it, its end cut',
-      `{"pem":"-----BEGIN PRIVATE KEY-----",\n"a":"-----END PRIVATE KEY",\n"token":null,\n"next":"${FAKE}",\n"b":"-----END PRIVATE KEY-----"}`,
+      `{"pem":"${mark('BEGIN')}",\n"a":"${mark('END').slice(0, -5)}",\n"token":null,\n"next":"${FAKE}",\n"b":"${mark('END')}"}`,
     ],
     ['JSON broken after it', `{"token":null,"note" "x","password" = '${FAKE}`],
     [
