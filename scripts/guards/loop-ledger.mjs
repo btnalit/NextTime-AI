@@ -375,6 +375,24 @@ export function lintConfig(cfg) {
     '"cadence.stallAlarmIdleHours" must be a positive integer when given',
   );
   need(
+    cadence.unattendedHours === undefined || (isCount(cadence.unattendedHours) && cadence.unattendedHours > 0),
+    '"cadence.unattendedHours" must be a positive integer when given',
+  );
+  // What the patrol compares GitHub against (dev-loop §7): a typo would read as a mismatch and an
+  // empty check list as nothing to check.
+  const repository = cfg?.repository;
+  need(
+    repository === undefined || ['public', 'private', 'internal'].includes(repository?.visibility),
+    '"repository.visibility" must be public, private or internal',
+  );
+  need(
+    repository === undefined ||
+      (Array.isArray(repository?.requiredChecks) &&
+        repository.requiredChecks.length > 0 &&
+        repository.requiredChecks.every((c) => typeof c === 'string' && c !== '')),
+    '"repository.requiredChecks" must list the check names main requires',
+  );
+  need(
     typeof cadence.recordCommitShareMax === 'number' &&
       cadence.recordCommitShareMax > 0 &&
       cadence.recordCommitShareMax <= 1,

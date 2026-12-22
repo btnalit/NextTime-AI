@@ -18,7 +18,7 @@ const SourceEntrySchema = z.object({
   sourceId: z.string(),
   allow: z.array(z.string()).optional(),
   deny: z.array(z.string()).optional(),
-  // S10 E3-2-0: an evaluation Task's container — every request denied (policy.ts `denyAll`).
+  // S10 E3-2-0: a run started with `egressDenyAll` — every request denied (policy.ts `denyAll`).
   denyAll: z.boolean().optional(),
   // Leftover 87: a Worker container's inherited correlation id (worker-supervisor's egress-map.ts
   // writes it for Task containers) — only ever copied into log lines, and only when it is a valid

@@ -1,22 +1,30 @@
 // Unit tests for scripts/loop-health.mjs's assessment. Fixtures only: the report reads the real
 // repository when a patrol runs it, not here.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parseLegacyTable } from './guards/loop-ledger.mjs';
 import {
   archivableNotes,
   assess,
+  claimedDrafts,
   commitMix,
+  hasCountedVerdict,
+  hostWaitingPastUpgrade,
   legacyCounts,
   legacyFlow,
+  outsidePulls,
   ownerSeatsWaiting,
   parkedAges,
+  redWorkflows,
   registeredTopics,
   releasesAhead,
   render,
   renderTopics,
   repeatedTopics,
   reviewNoteTopics,
+  stalledClaims,
+  waitingAges,
 } from './loop-health.mjs';
 
 const rows = (...lines) => parseLegacyTable(['## 4. 遗留清单', ...lines, '## 5. 更新规则'].join('\n'));
@@ -117,6 +125,8 @@ test('assess: parked rows that ran out are the coordinator\'s to check; undated 
   assert.match(expired.action, /关闭（不做：挂起到期，复现再开）/);
   const waiting = find(findings, 'legacy-parked-waiting');
   assert.equal(waiting.level, 'watch');
+  assert.equal(waiting.owner, '协调线程');
+  assert.match(expired.action, /只有主机上才能定的，改「待主机/);
   assert.match(waiting.message, /1 条 P3 挂起满 30 天，等下周一成批处理：903（2026-10-28）/);
   const undated = find(findings, 'legacy-parked-undated');
   assert.equal(undated.level, 'watch');
@@ -210,8 +220,9 @@ test('assess: a release freeze lists what it waits for, and is to clear once its
     ],
     legacy: [967],
   };
+  const legacy = rows(row(967, '开放（阶段内处理）'));
   const frozen = (over) => {
-    const q = quiet(over);
+    const q = quiet({ legacy, legacyWeekAgo: legacy, ...over });
     return assess({ ...q, cfg: { ...q.cfg, release: { ...q.cfg.release, freeze } } });
   };
   assert.equal(find(assess(quiet()), 'release-freeze'), undefined);
@@ -221,6 +232,27 @@ test('assess: a release freeze lists what it waits for, and is to clear once its
   const shipped = find(frozen({ tags: [tag('v0.63.0'), tag('v0.64.0')] }), 'release-freeze');
   assert.equal(shipped.level, 'act');
   assert.match(shipped.action, /删掉 docs\/state\/loop\.json 的 release\.freeze/);
+});
+
+test('assess: a frozen legacy row that is already closed is no longer waited for, as pr-gate judges it', () => {
+  const freeze = { version: '0.64.0', since: '2026-12-13', tasks: [], legacy: [967, 968] };
+  const legacy = rows(row(967, '已关闭（#1）'), row(968, '开放（阶段内处理）'));
+  const q = quiet({ legacy, legacyWeekAgo: legacy });
+  const f = find(assess({ ...q, cfg: { ...q.cfg, release: { ...q.cfg.release, freeze } } }), 'release-freeze');
+  assert.match(f.message, /另要关遗留 968$/);
+});
+
+test('assess: a P3 that waited for the host across an upgrade needs action', () => {
+  const before = rows(row(1116, '待主机（清洗计数进报告之后做）'), row(1117, '开放'), row(125, '待主机', 'P2'), row(9, '待主机'));
+  const now = rows(row(1116, '待主机（同上）'), row(1117, '待主机'), row(125, '待主机', 'P2'), row(9, '已关闭（#3）'));
+  // 1117 started waiting after the upgrade; 125 is not a P3; 9 was looked at.
+  assert.deepEqual(hostWaitingPastUpgrade(before, now), [1116]);
+  const f = find(assess(quiet({ legacy: now, legacyAtUpgrade: before })), 'legacy-host-wait');
+  assert.equal(f.level, 'act');
+  assert.match(f.message, /1 条 P3 在主机 2026-11-06 升级前就「待主机」，现在还是：1116/);
+  assert.equal(find(assess(quiet({ legacyAtUpgrade: before })), 'legacy-host-wait').level, 'ok');
+  assert.equal(find(assess(quiet({ legacyAtUpgradeUnread: true })), 'legacy-host-wait').level, 'no-sample');
+  assert.equal(find(assess(quiet()), 'legacy-host-wait'), undefined);
 });
 
 test('assess: record-only commits over the share are watched', () => {
@@ -365,4 +397,184 @@ test('assess: a console-lane PR merged without an owner-held seat is found after
   assert.match(none.message, /近 7 天控制台车道没有合入的 PR/);
   assert.equal(find(assess(quiet()), 'lane-merged'), undefined);
   assert.equal(find(assess(quiet({ laneMergedUnread: true })), 'lane-merged').level, 'no-sample');
+});
+
+const open = (number, over = {}) => ({
+  number,
+  title: `feat: ${number}`,
+  body: null,
+  draft: true,
+  author_association: 'OWNER',
+  user: { type: 'User' },
+  created_at: '2026-11-20T00:00:00Z',
+  head: { sha: `sha-${number}` },
+  ...over,
+});
+
+test('claimedDrafts: drafts that claim an item by title or 认领 line; ready and unclaimed ones are not', () => {
+  const drafts = claimedDrafts([
+    open(12, { body: '认领：遗留 1141、1142' }),
+    open(11, { title: 'fix(web): x (legacy 1140)' }),
+    open(13, { draft: false, title: 'fix: y (legacy 7)' }),
+    open(14, { body: '正文里提到遗留 9，不是认领' }),
+  ]);
+  assert.deepEqual(
+    drafts.map((d) => [d.number, d.items]),
+    [
+      [11, ['遗留 1140']],
+      [12, ['遗留 1141', '遗留 1142']],
+    ],
+  );
+});
+
+test('stalledClaims: no commit for the hours, counted from the later of the head commit and the opening', () => {
+  const draft = (number, headAt, createdAt = '2026-11-20T00:00:00Z') => ({ number, items: ['遗留 1'], headAt, createdAt });
+  const stalled = stalledClaims(
+    [
+      draft(1, '2026-11-26T06:00:00Z'), // exactly 24 hours
+      draft(2, '2026-11-26T07:00:00Z'), // 23 hours
+      draft(3, '2026-11-01T00:00:00Z', '2026-11-27T00:00:00Z'), // opened 6 hours ago on an old commit
+    ],
+    NOW,
+    24,
+  );
+  assert.deepEqual(stalled, [{ number: 1, items: ['遗留 1'], hours: 24 }]);
+});
+
+test('assess: a claimed draft without commits needs action, once — not again as a quiet pull request', () => {
+  const claimStalls = [{ number: 1836, items: ['遗留 1140'], hours: 28 }];
+  const quietPulls = [{ number: 1836, title: 'fix', draft: true, days: 3 }];
+  const findings = assess(quiet({ claimStalls, quietPulls }));
+  assert.equal(find(findings, 'claim:1836').level, 'act');
+  assert.match(find(findings, 'claim:1836').message, /#1836（draft）认领着 遗留 1140，28 小时没有新提交/);
+  assert.equal(find(findings, 'pr:1836'), undefined);
+  assert.equal(find(assess(quiet({ claimStalls: [] })), 'claims').level, 'ok');
+  assert.equal(find(assess(quiet({ claimStallsUnread: true })), 'claims').level, 'no-sample');
+  assert.equal(find(assess(quiet()), 'claims'), undefined);
+});
+
+test('outsidePulls: other accounts’ open pull requests past the hours; the owner’s and bots’ are not', () => {
+  const at = '2026-11-25T00:00:00Z';
+  const pulls = [
+    open(1841, { author_association: 'COLLABORATOR', created_at: at }),
+    open(2, { author_association: 'NONE', draft: false, created_at: at }),
+    open(3, { created_at: at }),
+    open(4, { author_association: 'CONTRIBUTOR', user: { type: 'Bot' }, created_at: at }),
+    open(5, { author_association: 'COLLABORATOR', created_at: '2026-11-26T12:00:00Z' }),
+  ];
+  assert.deepEqual(outsidePulls(pulls, NOW, 24), [
+    { number: 2, association: 'NONE', hours: 54 },
+    { number: 1841, association: 'COLLABORATOR', hours: 54 },
+  ]);
+});
+
+test('hasCountedVerdict: what pr-gate would count; a collaborator’s line only for a delegable seat', () => {
+  const line = (seat) => `<!-- review-verdict seat=${seat} head=abcdef12 verdict=block -->`;
+  assert.equal(hasCountedVerdict([{ body: line('docs'), association: 'OWNER' }], ['ux']), true);
+  assert.equal(hasCountedVerdict([{ body: line('ux'), association: 'COLLABORATOR' }], ['ux']), true);
+  assert.equal(hasCountedVerdict([{ body: line('docs'), association: 'COLLABORATOR' }], ['ux']), false);
+  assert.equal(hasCountedVerdict([{ body: '看过了', association: 'OWNER' }], ['ux']), false);
+});
+
+test('assess: an outside pull request with no verdict is the coordinator’s, whatever the lane’s state', () => {
+  const outside = [{ number: 1841, association: 'COLLABORATOR', hours: 30 }];
+  const lanePaused = { since: '2026-12-04', pulls: [{ number: 1841, draft: true }] };
+  const f = find(assess(quiet({ outsidePulls: outside, lanePaused })), 'outside:1841');
+  assert.equal(f.level, 'act');
+  assert.match(f.message, /非维护者账户（COLLABORATOR）的 #1841 开了 30 小时，还没有任何评审裁定/);
+  // Already listed as waiting for seats: not listed twice.
+  const laneWaits = [{ number: 1841, title: 't', head: 'abcdef1234567890', seats: ['kernel'] }];
+  assert.equal(find(assess(quiet({ outsidePulls: outside, laneWaits })), 'outside:1841'), undefined);
+  assert.equal(find(assess(quiet({ outsidePulls: [] })), 'outside').level, 'ok');
+  assert.equal(find(assess(quiet({ outsidePullsUnread: true })), 'outside').level, 'no-sample');
+});
+
+test('waitingAges and assess: a waiting item a day old needs action; an unreadable list is no-sample', () => {
+  const patrolState = {
+    waiting: [
+      { on: '内核作者', what: '遗留 1141 的 PR', since: '2026-11-25T06:00:00Z' },
+      { what: '刚开始等', since: '2026-11-27T00:00:00Z' },
+      { what: '没写时间' },
+    ],
+  };
+  assert.deepEqual(waitingAges(patrolState, NOW, 24), {
+    old: [{ on: '内核作者', what: '遗留 1141 的 PR', since: '2026-11-25T06:00:00Z', hours: 48 }],
+    young: 1,
+    invalid: 1,
+  });
+  const findings = assess(quiet({ patrolState }));
+  assert.equal(find(findings, 'waiting:0').level, 'act');
+  assert.match(find(findings, 'waiting:0').message, /等「内核作者」已 48 小时（2026-11-25T06:00:00Z 起）：遗留 1141 的 PR/);
+  assert.equal(find(findings, 'waiting-invalid').level, 'no-sample');
+  assert.equal(find(assess(quiet({ patrolState: { waiting: [] } })), 'waiting').level, 'ok');
+  for (const unreadable of [null, {}, { waiting: 'x' }]) {
+    assert.equal(find(assess(quiet({ patrolState: unreadable })), 'waiting').level, 'no-sample');
+  }
+  assert.equal(find(assess(quiet()), 'waiting'), undefined);
+});
+
+const run = (conclusion, event = 'push', id = 1) => ({ id, conclusion, event, created_at: '2026-11-26T00:00:00Z' });
+
+test('redWorkflows: the latest run that judges main; one red run is enough', () => {
+  const { red, judged } = redWorkflows([
+    { file: 'codeql.yml', runs: [run('failure', 'schedule', 7), run('success')] },
+    { file: 'ci.yml', runs: [run('success'), run('failure')] },
+    // cancelled and skipped runs say nothing; a fork’s `main` branch is not main
+    { file: 'e2e.yml', runs: [run('cancelled'), run('failure', 'pull_request'), run('timed_out', 'push', 8)] },
+    // a red manual probe is its starter’s; a green manual run clears a red scheduled one
+    { file: 'probe.yml', runs: [run('failure', 'workflow_dispatch')] },
+    { file: 'scan.yml', runs: [run('success', 'workflow_dispatch'), run('failure', 'schedule')] },
+    { file: 'pins.yml', runs: [run('failure', 'workflow_dispatch'), run('failure', 'schedule', 9)] },
+    { file: 'never.yml', runs: [] },
+  ]);
+  assert.deepEqual(red.map((r) => [r.file, r.id]), [['codeql.yml', 7], ['e2e.yml', 8], ['pins.yml', 9]]);
+  assert.equal(judged, 5);
+});
+
+test('assess: red workflows, lost protection and a changed visibility need action; unread is no-sample', () => {
+  const withRepo = (over) => ({
+    ...quiet(over),
+    cfg: { ...cfg, repository: { visibility: 'public', requiredChecks: ['guards', 'test'] } },
+  });
+  const good = { protected: true, contexts: ['guards', 'test', 'web-e2e'] };
+  const fine = assess(withRepo({ repoVisibility: 'public', branch: good, workflows: [{ file: 'ci.yml', runs: [run('success')] }] }));
+  for (const key of ['repo-visibility', 'branch-protection', 'workflows']) assert.equal(find(fine, key).level, 'ok', key);
+
+  // 2026-12-20: private, protection dropped, two workflows red.
+  const bad = assess(
+    withRepo({
+      repoVisibility: 'private',
+      branch: { protected: false, contexts: [] },
+      workflows: [{ file: 'codeql.yml', runs: [run('failure')] }, { file: 'scorecard.yml', runs: [run('failure')] }],
+    }),
+  );
+  for (const key of ['repo-visibility', 'branch-protection', 'workflow:codeql.yml', 'workflow:scorecard.yml']) {
+    assert.equal(find(bad, key).level, 'act', key);
+  }
+  assert.match(find(bad, 'repo-visibility').message, /private，loop\.json 声明的是 public/);
+  assert.equal(find(bad, 'workflows'), undefined);
+  const missing = find(assess(withRepo({ branch: { protected: true, contexts: ['guards'] } })), 'branch-protection');
+  assert.equal(missing.level, 'act');
+  assert.match(missing.message, /缺必过检查：test/);
+
+  const unread = assess(withRepo({ repoVisibilityUnread: true, branchUnread: true, workflowsUnread: true }));
+  for (const key of ['repo-visibility', 'branch-protection', 'workflows']) assert.equal(find(unread, key).level, 'no-sample', key);
+  const partial = assess(withRepo({ workflows: [{ file: 'ci.yml', runs: [], unread: true }] }));
+  assert.equal(find(partial, 'workflows-unread').level, 'no-sample');
+  assert.equal(find(partial, 'workflows'), undefined);
+  const off = find(assess(withRepo({ disabledWorkflows: ['stall-alarm.yml'] })), 'workflows-disabled');
+  assert.equal(off.level, 'watch');
+  assert.match(off.message, /stall-alarm\.yml/);
+  assert.equal(find(assess(withRepo({ disabledWorkflows: [] })), 'workflows-disabled'), undefined);
+  // Nothing declared to compare with: no-sample, never ok.
+  const undeclared = assess(quiet({ repoVisibility: 'public', branch: good }));
+  assert.equal(find(undeclared, 'repo-visibility').level, 'no-sample');
+  assert.equal(find(undeclared, 'branch-protection').level, 'no-sample');
+});
+
+test('loop.json declares what the patrol compares GitHub against', () => {
+  const state = JSON.parse(readFileSync(new URL('../docs/state/loop.json', import.meta.url), 'utf8'));
+  assert.ok(Number.isInteger(state.cadence.unattendedHours) && state.cadence.unattendedHours > 0);
+  assert.equal(state.repository.visibility, 'public');
+  assert.ok(state.repository.requiredChecks.length > 0);
 });

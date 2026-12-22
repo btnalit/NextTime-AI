@@ -424,6 +424,8 @@ describe('TriggerDetailPage: a proposal its entry agent made (S11 TR3c)', () => 
 
     fireEvent.click(within(panel).getByTestId('trigger-proposal-confirm'));
     const confirm = await screen.findByTestId('trigger-proposal-confirm-confirm');
+    // Legacy 1050: said where the person agrees to runs nobody is there for.
+    expect(within(confirm).getByTestId('confirm-impact').textContent).toContain('不能直接访问公网');
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
     await waitFor(() =>
       expect(screen.getByTestId('trigger-op-done').textContent).toBe('定时任务已确认，开始生效'),

@@ -233,6 +233,14 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   // The stall alarm's line (dev-loop §7) is optional; given, a positive whole number of hours.
   assert.deepEqual(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 24 } }), []);
   assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 0 } })[0], /stallAlarmIdleHours/);
+  // The patrol's lines (dev-loop §7): the hours and what GitHub is compared against.
+  const repository = { visibility: 'public', requiredChecks: ['guards'] };
+  assert.deepEqual(lintConfig({ ...CONFIG, repository, cadence: { ...CONFIG.cadence, unattendedHours: 24 } }), []);
+  assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, unattendedHours: 0 } })[0], /unattendedHours/);
+  assert.match(lintConfig({ ...CONFIG, repository: { ...repository, visibility: 'Public' } })[0], /repository\.visibility/);
+  for (const requiredChecks of [undefined, [], ['guards', '']]) {
+    assert.match(lintConfig({ ...CONFIG, repository: { ...repository, requiredChecks } })[0], /repository\.requiredChecks/);
+  }
 });
 
 const FREEZE = {

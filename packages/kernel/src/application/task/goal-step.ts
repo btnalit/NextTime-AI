@@ -45,6 +45,24 @@ export async function readTaskGoalStep(
   };
 }
 
+/** Legacy 1050 (external review X8): whether `taskId` is work a scheduled task (Trigger) started — a
+ *  Task of a goal run that names one (`goal_runs.trigger_id`, goal/0022): its steps' attempts and
+ *  the child Tasks under them alike, since both carry the goal, whichever run it was (on schedule,
+ *  a catch-up, by hand). Read from the rows, which nothing changes once written. */
+export async function isTriggerStartedTask(
+  client: PoolClient,
+  workspaceId: string,
+  taskId: string,
+): Promise<boolean> {
+  const result = await client.query(
+    `select 1 from tasks t
+       join goal_runs g on g.workspace_id = t.workspace_id and g.id = t.goal_run_id
+      where t.workspace_id = $1 and t.id = $2 and g.trigger_id is not null`,
+    [workspaceId, taskId],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
 /** The StepRun statuses that take new work for the step (I-G9): its attempt is running, or it
  *  waits on its actions. */
 const STEP_STATUSES_TAKING_WORK: ReadonlySet<string> = new Set(['running', 'waiting']);
