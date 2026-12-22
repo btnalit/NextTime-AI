@@ -288,7 +288,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           client,
           workspaceId,
           { id: ownerId, kind: 'human' },
-          { factId: dependsOnFactId, reason: 'test' },
+          { factId: dependsOnFactId, authority: 'ruling', reason: 'test' },
         ),
       );
 

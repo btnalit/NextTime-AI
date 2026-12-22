@@ -87,6 +87,7 @@ import {
   readTaskAttributions,
   readTaskChain,
   readWorkerDefinitionStats,
+  readsOwnTaskOnly,
   reapLiveWorkerRunsWith,
   reportedAsRead,
   resolveParentAuthority,
@@ -2905,7 +2906,8 @@ function toWireRejectedOutput(
 /** The caller as a Task viewer (D-21, legacy 417): the human channel's resolved Principal — every
  *  Task when it is the owner — or, on the handle channel, the Handle's `obo` (I13) for that
  *  principal's own Tasks plus the Handle's own session for its WorkerRun's Task, an owner's Handle
- *  too (`taskVisibleTo`'s doc comment). No `ctx` (a test driving a handler directly): the RLS
+ *  too (`taskVisibleTo`'s doc comment); a goal reviewer's or planner's Handle reads its own Task
+ *  only (legacy 1150). No `ctx` (a test driving a handler directly): the RLS
  *  session principal with its role, the fallback `currentPrincipalRole` gives every other handler. */
 async function taskViewerOf(
   client: PoolClient,
@@ -2916,7 +2918,12 @@ async function taskViewerOf(
     return { principalId: ctx.principal.id, seesEveryTask: ctx.principal.role === 'owner' };
   }
   if (ctx?.claims) {
-    return { principalId: ctx.principalId, seesEveryTask: false, sessionId: ctx.claims.sid };
+    return {
+      principalId: ctx.principalId,
+      seesEveryTask: false,
+      sessionId: ctx.claims.sid,
+      ownTaskOnly: await readsOwnTaskOnly(client, workspaceId, ctx.claims.sid),
+    };
   }
   const caller = await currentPrincipalRole(client, workspaceId);
   return { principalId: caller.id, seesEveryTask: caller.role === 'owner' };

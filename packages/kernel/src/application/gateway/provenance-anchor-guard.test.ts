@@ -70,7 +70,10 @@ const factParams = {
 };
 
 function noWrites(queries: readonly string[]): boolean {
-  return queries.every((text) => !/\b(insert|update|delete)\b/i.test(text));
+  // `for no key update` is the row lock two calls on one Activity take turns on.
+  return queries.every(
+    (text) => !/\b(insert|update|delete)\b/i.test(text.replace('for no key update', '')),
+  );
 }
 
 describe('submit_observations: the Source must be the caller’s, a given Activity the caller’s', () => {

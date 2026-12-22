@@ -1,0 +1,4 @@
+#!/bin/sh
+# What pi's `find` tool runs in a Worker limited to reading files (entrypoint.sh header): it reads
+# what other Workers left, so it follows no ignore rules.
+exec /usr/local/bin/fd --no-ignore "$@"
