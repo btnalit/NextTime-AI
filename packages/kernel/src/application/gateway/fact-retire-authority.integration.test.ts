@@ -3,6 +3,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ATTACHMENT_SOURCE_KIND,
+  GATEKEEPER_SOURCE_KIND,
+  PLATFORM_SOURCE_KINDS,
+  type PlatformSourceKind,
   type PrincipalKind,
   type Role,
   WORKER_RUN_SOURCE_KIND,
@@ -17,7 +20,7 @@ import {
   startActivity,
 } from '../../substrate/epistemic/index.js';
 import { type Fact, SqlGraphStore } from '../../substrate/graph/index.js';
-import { CapabilityCallRefusedError } from './authorize.js';
+import { CapabilityCallRefusedError, ForbiddenError } from './authorize.js';
 import { callRefusalCount } from './call-refusals.js';
 import { dispatchCapability } from './dispatch.js';
 import { InvalidCapabilityParamsError } from './invalid-params.js';
@@ -511,6 +514,54 @@ describe.runIf(DATABASE_URL !== undefined)(
         ),
       ).toMatchObject({ supersedesId: fact.id });
       expect(await stateOf(fact.id)).toBe('superseded');
+    });
+
+    // The Activity a call names decides its Fact's origin, and one that observed a platform Source
+    // carries that Source's word: nobody speaks as a gate, a Worker run or a file by naming it.
+    describe('an Activity that recorded what the platform observed', () => {
+      const platformActivity = (principalId: string, kind: PlatformSourceKind) =>
+        as(
+          principalId,
+          async (client) => (await activityObserving(client, principalId, [kind])).activityId,
+        );
+
+      it.each(PLATFORM_SOURCE_KINDS)(
+        'of kind %s cannot be named by the person it was started for, nor by their Worker',
+        async (kind) => {
+          const fact = await facts['the member’s own']();
+          const { factId: _factId, ...assertion } = retireParams('supersede_fact', fact);
+          const observing = { activityId: await platformActivity(member, kind) };
+          for (const caller of [await callers.worker(), ownCall(member)]) {
+            for (const [capability, params] of [
+              ['assert_fact', { ...assertion, ...observing }],
+              ['supersede_fact', retireParams('supersede_fact', fact, observing)],
+            ] as const) {
+              const outcome = await attempt(caller, capability, params);
+              expect(outcome).toBeInstanceOf(ForbiddenError);
+              expect((outcome as Error).message).toContain('activityId');
+              expect(await stateOf(fact.id)).toBe('active');
+              expect(await activeCount(fact)).toBe(1);
+            }
+          }
+        },
+      );
+
+      it('one that observed the caller’s own Source as well is refused too', async () => {
+        const fact = await facts['the member’s own']();
+        const activityId = await as(
+          member,
+          async (client) =>
+            (await activityObserving(client, member, ['document', GATEKEEPER_SOURCE_KIND]))
+              .activityId,
+        );
+        expect(
+          await attempt(
+            ownCall(member),
+            'supersede_fact',
+            retireParams('supersede_fact', fact, { activityId }),
+          ),
+        ).toBeInstanceOf(ForbiddenError);
+      });
     });
 
     describe('a person ruling on another origin’s Fact', () => {
