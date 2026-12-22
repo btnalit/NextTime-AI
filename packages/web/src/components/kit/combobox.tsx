@@ -366,8 +366,13 @@ export function Combobox({
         onChange={(event) => onType(event.target.value)}
         onKeyDown={onKeyDown}
         onFocus={selectChosen}
+        onMouseUp={(event) => {
+          // The pointer's caret lands on release — for a box that already had the focus, even
+          // after `click` has run — so selecting in `onClick` alone would be undone.
+          if (chosenText !== '') event.preventDefault();
+        }}
         onClick={() => {
-          // Again here: the pointer put a caret after `onFocus` ran.
+          // A press beside the selection moves the caret before the release.
           selectChosen();
           if (open) setOpen(false);
           else openList(selectedIndex());

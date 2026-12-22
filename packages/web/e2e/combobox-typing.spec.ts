@@ -29,6 +29,13 @@ test('click into the default owner and type: the typed login is searched', async
   await expect(owner).toHaveValue(ADMIN_LOGIN as string);
   await expect(drawer.getByRole('option').filter({ hasText: shownName })).toHaveCount(1);
 
+  // Leaving the box puts the chosen name back; clicking into it again, once only, selects it too.
+  await page.keyboard.press('Tab');
+  await expect(owner).toHaveValue(shownName);
+  await owner.click();
+  await page.keyboard.type('a');
+  await expect(owner).toHaveValue('a');
+
   // Escape closes the list and puts the chosen name back, ready to be typed over again.
   await page.keyboard.press('Escape');
   await expect(owner).toHaveValue(shownName);

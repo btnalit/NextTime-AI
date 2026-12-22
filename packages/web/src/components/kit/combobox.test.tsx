@@ -55,12 +55,19 @@ function optionLabels(): string[] {
   return screen.getAllByRole('option').map((option) => option.textContent ?? '');
 }
 
-/** A mouse click as a browser does it: focus, the caret where the pointer was (here: the end),
- *  then `click`. `fireEvent` alone neither focuses nor moves the caret. */
+/** A mouse click as Chromium does it: unless `mouseup` is cancelled, the release puts the caret
+ *  where the pointer was (here: the end) — before `click` on a box that gets the focus by it, and
+ *  after `click` on a box that already had it. `fireEvent` alone neither focuses nor moves the
+ *  caret. */
 function clickAt(box: HTMLInputElement): void {
-  act(() => box.focus());
-  box.setSelectionRange(box.value.length, box.value.length);
+  const focused = document.activeElement === box;
+  fireEvent.mouseDown(box);
+  const putCaret = () => box.setSelectionRange(box.value.length, box.value.length);
+  if (!focused) act(() => box.focus());
+  const native = fireEvent.mouseUp(box);
+  if (native && !focused) putCaret();
   fireEvent.click(box);
+  if (native && focused) putCaret();
 }
 
 /** Key-by-key typing into whatever is selected or at the caret — `fireEvent.change` alone replaces
@@ -380,6 +387,8 @@ describe('kit/Combobox', () => {
       chosen();
       clickAt(input());
       typeKeys(input(), 'ost');
+      // Not cancelled: the pointer may put the caret in it.
+      expect(fireEvent.mouseUp(input())).toBe(true);
       input().setSelectionRange(0, 0);
       fireEvent.click(input());
       typeKeys(input(), 'h');
