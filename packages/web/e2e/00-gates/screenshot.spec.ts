@@ -9,7 +9,7 @@ import {
   settleForCapture,
 } from '../lib/determinism.js';
 import { clickNav } from '../lib/nav.js';
-import { type Page, expect, test } from '../lib/test.js';
+import { type Locator, type Page, expect, test } from '../lib/test.js';
 import {
   GATEKEEPERS,
   GRAPH_CENTRE,
@@ -95,13 +95,12 @@ test.describe('S8 W1-B screenshot gate', () => {
       timeout: 15_000,
     });
 
-    // The fake runtime's echoed reply embeds a random `turn_id` (chat.spec.ts's own doc comment) —
-    // not covered by the base MASK_SELECTORS (it renders as plain bubble text, not a `<time>`/
-    // `.copy-id`), so both message bubbles are masked here in addition to the base list.
-    await captureWidths(page, 'state-chat-with-reply', [
-      '.message-user .message-text',
-      '.message-assistant .message-text',
-    ]);
+    // The fake runtime's echoed reply embeds a random `turn_id` (chat.spec.ts's own doc comment) as
+    // bubble text in a proportional font: its width, and near a wrap the bubble's height, change
+    // from run to run, which a mask does not hide (legacy 1137). It is written over with a fixed id
+    // of the same shape, so both bubbles are compared like the rest of the page.
+    await pinTurnId(page.locator('.message-assistant .message-text'));
+    await captureWidths(page, 'state-chat-with-reply');
 
     // Archive this fixture chat immediately after capturing it. `application/linkage/
     // chat-targets.ts`'s `resolveDefaultChat` — "the most recently created Chat" — is what
@@ -237,6 +236,20 @@ test.describe('S8 W1-B screenshot gate', () => {
   });
 });
 
+const PINNED_TURN_ID = '00000000-0000-4000-8000-000000001137';
+
+/** Writes `PINNED_TURN_ID` over the turn id in the fake runtime's echo. */
+async function pinTurnId(bubble: Locator): Promise<void> {
+  await bubble.evaluate((root, id) => {
+    const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const text = texts.currentNode as Text;
+      text.data = text.data.replace(/turn_id=[0-9a-f-]{36}/, `turn_id=${id}`);
+    }
+  }, PINNED_TURN_ID);
+  await expect(bubble).toContainText(`turn_id=${PINNED_TURN_ID}`);
+}
+
 async function captureWidths(
   page: Page,
   id: string,
@@ -244,12 +257,15 @@ async function captureWidths(
 ): Promise<void> {
   await settleForCapture(page);
   const masks = [...MASK_SELECTORS, ...extraMasks].map((selector) => page.locator(selector));
-  const capture = async (width: number): Promise<void> => {
-    await page.setViewportSize({ width, height: VIEWPORT_HEIGHT });
+  const resize = async (size: { width: number; height: number }): Promise<void> => {
+    await page.setViewportSize(size);
     // One frame so layout has actually reflowed at the new width before capture.
     await page.evaluate(
       () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))),
     );
+  };
+  const capture = async (width: number): Promise<void> => {
+    await resize({ width, height: VIEWPORT_HEIGHT });
     await expect.soft(page).toHaveScreenshot(`${id}-${width}.png`, {
       mask: masks,
       // Legacy 1126: a masked value is the same width on every run (`MASKED_WIDTH_STYLE_PATH`).
@@ -258,38 +274,46 @@ async function captureWidths(
       caret: 'hide',
     });
   };
+  const start = page.viewportSize();
   for (const width of WIDTHS) await capture(width);
-  // Legacy 1136 (registered on #1825): the 1% tolerance is a share of the whole frame, so
-  // the same change can fail at 768 and pass at 1280 and 1440, and `--update-snapshots=changed`
-  // then rewrites 768 alone, leaving the wider baselines on a page that no longer exists. When a
-  // regeneration rewrote any width of this page, the widths it left alone are removed and taken
-  // again, so the three are always from the same run (a missing baseline is written, and passes,
-  // under `changed`). "Rewritten" is against the checked-out commit, not this attempt's start, so
-  // a retry after a partial first attempt still finishes the family.
+  // Legacy 1136 (registered on #1825): a change that wraps a line at 768 can stay under the
+  // tolerance at 1280 and 1440, and `--update-snapshots=changed` then rewrites 768 alone, leaving
+  // the wider baselines on a page that no longer exists. When a regeneration rewrote any width of
+  // this page but not all, the three are removed and taken again, so they are always from the same
+  // run (a missing baseline is written, and passes, under `changed`). All three, from the viewport the
+  // first pass started at: an ordinary run resizes 1440, 1280, 768 in that order, and a page may
+  // remember where it came from (legacy 1137). "Rewritten" is against the checked-out commit, not
+  // this attempt's start, so a retry after a partial first attempt still finishes the family.
   if (test.info().config.updateSnapshots !== 'changed') return;
-  const paths = WIDTHS.map((width) => ({
-    width,
-    path: test.info().snapshotPath(`${id}-${width}.png`, { kind: 'screenshot' }),
-  }));
-  const kept = paths.filter(({ path }) => sameAsCommitted(path));
-  if (kept.length === paths.length) return;
-  for (const { width, path } of kept) {
-    rmSync(path);
-    await capture(width);
-  }
+  const paths = WIDTHS.map((width) =>
+    test.info().snapshotPath(`${id}-${width}.png`, { kind: 'screenshot' }),
+  );
+  const rewritten = paths.filter((path) => !sameAsCommitted(path));
+  if (rewritten.length === 0 || rewritten.length === paths.length) return;
+  for (const path of paths) rmSync(path, { force: true });
+  if (start) await resize(start);
+  for (const width of WIDTHS) await capture(width);
 }
 
-/** Whether the baseline at `path` is byte-for-byte what the checked-out commit holds. A file the
- *  commit does not have (or no repository at all) counts as not the same. */
+/** Whether the baseline at `path` is byte-for-byte what the checked-out commit holds; a file the
+ *  commit does not have is not the same. Throws when git cannot say what the commit holds (no git,
+ *  no repository, a checkout git refuses to read): read as an answer, that would skip every retake
+ *  without a word (legacy 1137). */
 function sameAsCommitted(path: string): boolean {
-  let committed: Buffer;
-  try {
-    committed = execFileSync('git', ['-C', dirname(path), 'show', `HEAD:./${basename(path)}`], {
-      stdio: ['ignore', 'pipe', 'ignore'],
-      maxBuffer: 64 * 1024 * 1024,
-    });
-  } catch {
-    return false;
-  }
-  return existsSync(path) && readFileSync(path).equals(committed);
+  const git = (...args: string[]): Buffer => {
+    try {
+      return execFileSync('git', ['-C', dirname(path), ...args], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer: 64 * 1024 * 1024,
+      });
+    } catch (cause) {
+      throw new Error(
+        'regenerating screenshot baselines needs git and the checked-out commit, to retake a page at every width when one of them changed',
+        { cause },
+      );
+    }
+  };
+  const name = `./${basename(path)}`;
+  if (git('ls-tree', '--name-only', 'HEAD', '--', name).length === 0) return false;
+  return existsSync(path) && readFileSync(path).equals(git('show', `HEAD:${name}`));
 }
