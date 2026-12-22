@@ -4496,6 +4496,165 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
+    // Legacy 1153: which targets a gate's change Operations may act on — announced by the gate, set by
+    // a platform administrator, read by the gate before every change. Own gate id / connector.
+    describe('legacy 1153 change scope', () => {
+      const SCOPED_GATE = 'scoped-fixture-gate';
+      const announcedScope = {
+        kind: 'compose_project',
+        platform: 'nexttime-ai',
+        available: ['app', 'media'],
+      };
+      const scopedBody = {
+        ...announceBody,
+        gateId: SCOPED_GATE,
+        connector: 'scoped-fixture',
+        endpoint: 'http://127.0.0.1:5',
+        displayName: 'Scoped fixture',
+      };
+
+      const instance = () =>
+        callAsAdmin<GateInstanceWire>('get_gate_instance', { gateId: SCOPED_GATE });
+      const allow = (changeScopeAllowed: readonly string[], gateId = SCOPED_GATE) =>
+        callAsAdmin<GateInstanceWire>('update_gate_instance', { gateId, changeScopeAllowed });
+
+      /** The list as the gate reads it, `caller` being the credential it presents. */
+      function readAsGate(gateId: string, caller: 'gate' | 'gate-host' | 'llm-proxy' = 'gate') {
+        return app().inject({
+          method: 'GET',
+          url: `/internal/gates/${gateId}/change-scope`,
+          headers: {
+            authorization: internalAuthorizationHeader(
+              deriveInternalCredential(INTERNAL_TOKEN, caller),
+            ),
+          },
+        });
+      }
+
+      async function scopeAudits(): Promise<unknown[]> {
+        return withAdminClient(pool, async (client) => {
+          const result = await client.query<{ scope: unknown }>(
+            `select payload->'changeScope' as scope from audit_records
+              where action = 'update_gate_instance'
+                and payload->>'resourceRef' = $1 and payload ? 'changeScope'
+              order by created_at`,
+            [SCOPED_GATE],
+          );
+          return result.rows.map((row) => row.scope);
+        });
+      }
+
+      it('a gate that announces none has none, and a list for it is refused', async () => {
+        expect((await announce(scopedBody)).statusCode).toBe(200);
+        expect((await instance()).changeScope).toBeNull();
+        await expectPlatformError(() => allow(['app']), 'change_scope_not_applicable');
+        expect((await readAsGate(SCOPED_GATE)).json()).toEqual({
+          ok: true,
+          result: { gateId: SCOPED_GATE, allowed: null },
+        });
+      });
+
+      it('a gate no administrator has decided on yet: its first announcement and the next ones are kept', async () => {
+        const gateId = 'scoped-undecided';
+        const first = { ...announcedScope, available: ['app'] };
+        const read = () => callAsAdmin<GateInstanceWire>('get_gate_instance', { gateId });
+        await announce({ ...scopedBody, gateId, changeScope: first });
+        expect((await read()).changeScope).toEqual({ ...first, allowed: null });
+        await announce({ ...scopedBody, gateId, changeScope: announcedScope });
+        expect((await read()).changeScope).toEqual({ ...announcedScope, allowed: null });
+      });
+
+      it('an announced scope is stored as not set, and follows every heartbeat of a decided gate', async () => {
+        await callAsAdmin('update_gate_instance', { gateId: SCOPED_GATE, status: 'enabled' });
+        await announce({ ...scopedBody, changeScope: { ...announcedScope, available: ['app'] } });
+        await announce({ ...scopedBody, changeScope: announcedScope });
+        const seen = await instance();
+        expect(seen.changeScope).toEqual({ ...announcedScope, allowed: null });
+        // Reporting what is on the host is not a change of what the gate can do: nothing to adopt.
+        expect(seen.pendingManifest).toBeNull();
+      });
+
+      it('an announcement under another identity changes neither half', async () => {
+        await announce({
+          ...scopedBody,
+          endpoint: 'http://127.0.0.1:6',
+          changeScope: { ...announcedScope, platform: 'media', available: ['nexttime-ai'] },
+        });
+        expect((await instance()).changeScope).toEqual({ ...announcedScope, allowed: null });
+        await announce({ ...scopedBody, changeScope: announcedScope });
+      });
+
+      it('the administrator sets the list; the gate reads it at once; the audit has before and after', async () => {
+        // A project that is not up right now may be listed; each name is kept once, in order.
+        const set = await allow(['media', 'app', 'later', 'app']);
+        expect(set.changeScope?.allowed).toEqual(['app', 'later', 'media']);
+        expect((await readAsGate(SCOPED_GATE)).json().result.allowed).toEqual([
+          'app',
+          'later',
+          'media',
+        ]);
+        // A heartbeat never touches the list, and an update of something else leaves it.
+        await announce({ ...scopedBody, changeScope: announcedScope });
+        await callAsAdmin('update_gate_instance', { gateId: SCOPED_GATE, displayName: 'Renamed' });
+        expect((await instance()).changeScope?.allowed).toEqual(['app', 'later', 'media']);
+
+        await allow([]);
+        expect((await readAsGate(SCOPED_GATE)).json().result.allowed).toEqual([]);
+        expect(await scopeAudits()).toEqual([
+          { before: null, after: ['app', 'later', 'media'] },
+          { before: ['app', 'later', 'media'], after: [] },
+        ]);
+      });
+
+      it('the platform’s own project is refused, nothing written', async () => {
+        await expectPlatformError(
+          () => allow(['app', 'nexttime-ai']),
+          'change_scope_platform_project',
+        );
+        expect((await instance()).changeScope?.allowed).toEqual([]);
+      });
+
+      it('a list or an announcement with anything but plain project names is refused', async () => {
+        for (const name of ['*', 'app*', '', 'a b', '-app', 'x'.repeat(129)]) {
+          await expect(allow([name]), JSON.stringify(name)).rejects.toThrow();
+        }
+        const refused = await announce({
+          ...scopedBody,
+          changeScope: { ...announcedScope, available: ['app\u0000'] },
+        });
+        expect(refused.statusCode).toBe(400);
+        expect((await instance()).changeScope).toEqual({ ...announcedScope, allowed: [] });
+      });
+
+      it('a gate that stops announcing one (an older image) shows none: it holds to no list; the list is kept', async () => {
+        await allow(['app']);
+        await announce(scopedBody);
+        expect((await instance()).changeScope).toBeNull();
+        await announce({ ...scopedBody, changeScope: announcedScope });
+        expect((await instance()).changeScope).toEqual({ ...announcedScope, allowed: ['app'] });
+      });
+
+      it('only a packaged gate reads it, and only of a packaged instance', async () => {
+        expect((await readAsGate(SCOPED_GATE, 'gate-host')).statusCode).toBe(401);
+        expect((await readAsGate(SCOPED_GATE, 'llm-proxy')).statusCode).toBe(401);
+        expect((await app().inject(`/internal/gates/${SCOPED_GATE}/change-scope`)).statusCode).toBe(
+          401,
+        );
+        for (const unknown of ['no-such-gate', 'Bad%00Id']) {
+          const answer = await readAsGate(unknown);
+          expect(answer.statusCode, unknown).toBe(404);
+          expect(answer.json().error.code).toBe('gate_not_found');
+        }
+        await callAsAdmin('create_gate_instance', {
+          gateId: 'scoped-hosted',
+          transportKind: 'mcp',
+          target: 'http://hosted.example.invalid/mcp',
+          credentialMode: 'shared',
+        });
+        expect((await readAsGate('scoped-hosted')).statusCode).toBe(404);
+      });
+    });
+
     // Last in the file: the instance it creates is one more under the packaged connector.
     describe('S11 GO12 (I-Q4) a valid target declaration', () => {
       it('is announced; the instance lists the declaring Operation', async () => {

@@ -35,9 +35,9 @@ only; it is never executed.
 | `container.inspect` | observe | low | true | false | → one `Container` fact; the one Operation that returns a container's labels |
 | `compose.ls` | observe | low | true | false | groups containers by `com.docker.compose.project` label (`project` for one); each a list item without its project |
 | `container.logs_tail` | observe | low | true | false | de-multiplexed stdout+stderr text |
-| `container.restart` | execute | medium | **false** | **false** | `simulate` returns the target container; idempotent `apply`; queued per container (`target`, see below) |
-| `compose.up` | execute | high | **false** | true | starts existing stopped containers in the named project (see below) |
-| `compose.down` | execute | high | **false** | true | stops running containers in the named project |
+| `container.restart` | execute | medium | **false** | **false** | `simulate` returns the target container; idempotent `apply`; queued per container (`target`, see below); held to the change scope |
+| `compose.up` | execute | high | **false** | true | starts existing stopped containers in the named project (see below); held to the change scope |
+| `compose.down` | execute | high | **false** | true | stops running containers in the named project; held to the change scope |
 
 `reads`/`writes` on every Operation carry `Container` — the S2.6 meta-ontology `reads`/`writes`
 LinkTypes this Gatekeeper's Operation objects expose.
@@ -90,8 +90,35 @@ would read another user's agent session across workspaces.
   its leading `/`). dockerode puts `id` into the request path as it is, and over tcp that path is
   resolved as a URL, so `x/../../info` would otherwise reach `GET /info/json` (legacy 196).
 
-The platform's service containers (kernel, postgres, caddy, …) stay visible and operable;
-`container.inspect` returns only the summary above (no env).
+The platform's service containers (kernel, postgres, caddy, …) stay readable, not changeable (next
+section); `container.inspect` returns only the summary above (no env).
+
+### Which containers may be changed (legacy 1153)
+
+`container.restart`, `compose.up` and `compose.down` act only on the compose projects a **platform
+administrator allowed** on this gate's instance, and never on the platform's own. The socket proxy
+in front of the Docker Engine filters by path and method, not by container — what may restart one
+container may restart any — so this check, in `src/change-scope.ts`, is what keeps an approved
+change off the platform's kernel and database and every other service on the host. In order:
+
+1. **The platform's own project** — the one this gate's own container is in, read from Docker by the
+   container's host name — is always refused, whatever the list says. If the gate cannot tell which
+   project that is, it refuses every change.
+2. **A container in no compose project** is refused: a scope lists projects.
+3. **Any other project** is refused unless it is on the list. The gate reads the list from the
+   kernel for every single call (`GET /internal/gates/:gateId/change-scope`, with the credential it
+   announces with) and keeps no copy: taking a name off works from the next call on. A list nobody
+   has set yet, an empty one, and one that cannot be read all allow nothing.
+
+The preview (`simulate`) and the `apply` are refused alike, with 403 `operation_refused`; the
+message starts with the rule that stopped it (`change_scope_not_listed: …`; the rules are shared
+`GATE_CHANGE_REFUSAL_RULES`) and lists what is allowed. The kernel records it as the reason the
+request failed, and the console reads the rule to say who can do what about it. A refused `apply` frees its key.
+
+With each heartbeat the gate reports the platform's project and the other projects on the host
+(`changeScope`), so the console can offer them to pick from: Platform → Integrations → this gate
+(`update_gate_instance` `changeScopeAllowed`). Reading (`containers.list`, `container.inspect`,
+`compose.ls`, `container.logs_tail`) is not scoped.
 
 ### `compose.up`/`compose.down` — reduced semantics (known deviation)
 
@@ -125,6 +152,7 @@ stays at length 1 across two `apply` calls with the same key).
 |---|---|---|
 | `DOCKER_SOCKET_PATH` | `/var/run/docker.sock` | fallback `dockerode` `socketPath` — only used when `DOCKER_HOST` is unset/unparsable |
 | `DOCKER_HOST` | (unset) | `tcp://docker-socket-proxy-gate:2375` in `docker-compose.yml` (fix/gate-docker-socket-proxy) — only a `tcp://host[:port]` value is recognized (`src/docker-client.ts`'s `parseDockerConnection`); anything else falls back to `DOCKER_SOCKET_PATH` |
+| `GATE_ID`, `KERNEL_URL`, `GATE_INTERNAL_TOKEN_FILE` | set in `docker-compose.yml` | who this gate is and how it reaches the kernel (`packages/gatekeeper-base/src/announce.ts`): the announcement, and the change scope it reads before every change — without them it refuses every change |
 | `GATE_KERNEL_TOKEN_FILE` | `/run/secrets/gate_token` | the shared secret every `/gate/*` route requires as `Authorization: Bearer <token>` (review lane 5, P1-1) — this gate refuses to start without a readable, valid file here |
 | `GATE_DATA_DIR` | `./data` | idempotency store JSON file (`@nexttime/gatekeeper-base`'s `resolveGateDataDir`) — mount a persistent volume here in production |
 | `GATE_MANIFEST_FILE` | (bundled `manifest.json`) | override the manifest without rebuilding the image |
@@ -133,7 +161,7 @@ stays at length 1 across two `apply` calls with the same key).
 
 ## Testing
 
-`src/manifest.test.ts` validates `manifest.json` against `OperationSchema` and the task brief's
+`src/change-scope.test.ts` covers what may be changed. `src/manifest.test.ts` validates `manifest.json` against `OperationSchema` and the task brief's
 classification table above. `src/transport.test.ts` exercises the whole stack through
 `GatekeeperBase` with a fake `DockerClient` (`src/test-support/fake-docker-client.ts`) — no real
 socket. `src/docker-client.test.ts` unit-tests the log-frame de-multiplexer.

@@ -6,7 +6,7 @@ import type {
   GateInstanceWire,
   GateTrustWire,
 } from '@nexttime/shared';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { addressText } from '../../lib/connections.js';
@@ -25,6 +25,7 @@ import { Notice } from '../ui/Notice.js';
 import { RefChip } from '../ui/RefChip.js';
 import { StatusChip } from '../ui/StatusChip.js';
 import { AwaitingWorkspaces } from './AwaitingWorkspaces.js';
+import { ChangesBlockedNotice, GateChangeScope } from './GateChangeScope.js';
 import { GateCredentialEntry } from './GateCredentialEntry.js';
 import { PendingManifestReview } from './PendingManifestReview.js';
 import { PlatformError } from './PlatformError.js';
@@ -65,6 +66,10 @@ export interface GateInstanceDetailPanelProps {
  * `test_gate_instance` (probes health + re-describes Operations without changing anything else).
  * R-18 (D-18): a held re-announced manifest (`pendingManifest`) renders under the announced
  * Operations with its review-and-adopt confirm (`PendingManifestReview`).
+ *
+ * Legacy 1153: a gate that holds its changes to a list of compose projects (`changeScope`, the
+ * Docker gate) has that list under 编辑 (`GateChangeScope`), and a notice at the top while it refuses
+ * every change (`ChangesBlockedNotice`).
  *
  * Trust (`vetted`) only applies to `transportKind === 'mcp'` — the kernel refuses anything else
  * with `trust_not_applicable` — so the control (and its explanation) render only for an MCP
@@ -118,6 +123,8 @@ export function GateInstanceDetailPanel({
   const [testError, setTestError] = useState<unknown | null>(null);
 
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  const changeScopeRef = useRef<HTMLFieldSetElement>(null);
 
   const nameDirty = displayName.trim() !== instance.displayName && displayName.trim().length > 0;
 
@@ -211,6 +218,13 @@ export function GateInstanceDetailPanel({
       {instance.hosted && instance.definition ? (
         <HostedNextSteps instance={instance} credentialMode={instance.definition.credentialMode} />
       ) : null}
+      <ChangesBlockedNotice
+        instance={instance}
+        onGoToSetting={() => {
+          changeScopeRef.current?.scrollIntoView?.({ block: 'start' });
+          changeScopeRef.current?.focus({ preventScroll: true });
+        }}
+      />
       <DrawerSections>
         <DrawerSection title={t('元数据', 'Metadata')}>
           <dl className="definition-list">
@@ -363,6 +377,19 @@ export function GateInstanceDetailPanel({
               {t('保存', 'Save')}
             </Button>
           </div>
+
+          {instance.changeScope ? (
+            <>
+              <div className="divider" />
+              <GateChangeScope
+                http={http}
+                gateId={instance.gateId}
+                scope={instance.changeScope}
+                onChanged={onChanged}
+                fieldsetRef={changeScopeRef}
+              />
+            </>
+          ) : null}
 
           <div className="divider" />
 

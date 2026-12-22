@@ -34,6 +34,7 @@ import { StatusChip } from '../ui/StatusChip.js';
 import { Tabs } from '../ui/Tabs.js';
 import { awaitingWorkspaceCount, awaitingWorkspacesBadge } from './AwaitingWorkspaces.js';
 import { CreateGateInstanceForm } from './CreateGateInstanceForm.js';
+import { changesBlocked, changesBlockedBadge } from './GateChangeScope.js';
 import { GateInstanceDetailPanel } from './GateInstanceDetailPanel.js';
 import { PlatformError } from './PlatformError.js';
 import { GateAddressChangeHistory } from './integrations/GateAddressChangeHistory.js';
@@ -849,6 +850,16 @@ function GateInstancesTab({
                             data-testid="gate-awaiting-workspaces-badge"
                           >
                             {awaitingWorkspacesBadge(awaitingWorkspaceCount(row), t)}
+                          </span>
+                        ) : null}
+                        {/* Legacy 1153: no compose projects set yet — the gate refuses every
+                         *  change until an administrator sets them. */}
+                        {changesBlocked(row) !== null ? (
+                          <span
+                            className="chip chip-s chip-warn"
+                            data-testid="gate-changes-blocked-badge"
+                          >
+                            {changesBlockedBadge(row, t)}
                           </span>
                         ) : null}
                         {hiddenFromWorkspaces(row, connectors) !== null ? (

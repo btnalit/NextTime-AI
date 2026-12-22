@@ -33,7 +33,9 @@
 #   - gatekeeper-docker has already announced itself to the platform catalog and its connector is
 #     `platform_preset` (docs/runbooks/host-gatekeepers.md) — this script enables the instance in
 #     its own ephemeral workspace (idempotent, same "administrator's one click as SQL" precedent as
-#     scripts/accept_s2.sh's own connections_step) but does not create the catalog row itself.
+#     scripts/accept_s2.sh's own connections_step) but does not create the catalog row itself. For
+#     the length of the run it also lists the restart target's own compose project among those the
+#     gate may change (scripts/lib/restart-target.sh).
 #   - `${NEXTTIME_DATA}/secrets/gate_token` and the other host-bootstrap secrets already exist.
 #
 # Unlike scripts/accept_s3.sh, this script never touches the production collector's secret:
@@ -106,6 +108,9 @@ if [ -z "${NEXTTIME_DATA:-}" ]; then
 fi
 
 . "$(dirname "$0")/lib/accept-common.sh"
+# Q3's restart target, in a compose project of its own, and that project on the docker gate's list
+# (legacy 1153) — see that file's own header comment.
+. "$(dirname "$0")/lib/restart-target.sh"
 require_driver
 
 CHECKOUT_ROOT=$(pwd)
@@ -158,6 +163,19 @@ step_fail() {
   echo "demo: see docs/runbooks/demo.md §6 常见问题 for this failure" >&2
   exit 1
 }
+
+# However the run ends — a failed step, Ctrl-C, a dropped ssh session — the restart target's project
+# comes off the docker gate's list; cleanup_step has done it already on a run that finished (or left
+# it there for --keep), and then this does nothing. Further signals are ignored first: with the
+# terminal gone, the first `echo` raises SIGPIPE.
+on_exit() {
+  rc=$?
+  trap '' INT TERM HUP PIPE
+  restart_target_disallow || echo "demo: $RESTART_TARGET_ERROR" >&2
+  exit "$rc"
+}
+trap on_exit EXIT
+trap 'exit 130' INT TERM HUP PIPE
 
 # psql_ws <sql>: one scalar, no workspace scoping implied by the name (duplicated verbatim from
 # scripts/accept_s2.sh's own helper of the same name — used only by worker_setup_step's
@@ -232,15 +250,9 @@ preflight_step() {
   image_out=$(release_image_check "$collector_image") || step_fail preflight "$image_out"
 
   # accept-s2-restart-target (docker-compose.yml, profile "accept-s2"): the deterministic,
-  # never-a-real-business-container restart target gatekeeper-docker acts on — same fixture
-  # scripts/accept_s2.sh's own fixtures_up_step brings up for the same reason.
-  up_out=$(docker compose --profile accept-s2 up -d accept-s2-restart-target 2>&1)
-  up_rc=$?
-  [ "$up_rc" -eq 0 ] || step_fail preflight "docker compose up accept-s2-restart-target failed: $(printf '%s' "$up_out" | tail -20)"
-  restart_target_id=$(docker compose ps -q accept-s2-restart-target)
-  [ -n "$restart_target_id" ] || step_fail preflight "accept-s2-restart-target container id not found"
-  RESTART_TARGET_ID=$(docker inspect "$restart_target_id" --format '{{.Id}}')
-  [ -n "$RESTART_TARGET_ID" ] || step_fail preflight "could not resolve full container id for accept-s2-restart-target"
+  # never-a-real-business-container restart target gatekeeper-docker acts on — the same fixture
+  # scripts/accept_s2.sh starts for the same reason.
+  restart_target_up || step_fail preflight "$RESTART_TARGET_ERROR"
 
   step_ok preflight "services up; collector image $image_out; restart target=$RESTART_TARGET_ID"
 }
@@ -421,6 +433,9 @@ worker_setup_step() {
   esac
   docker_connector_mode=$(psql_ws "select mode from connectors where name='docker'")
   [ "$docker_connector_mode" = "platform_preset" ] || step_fail worker-setup "connector 'docker' is in mode '$docker_connector_mode', not platform_preset — see docs/runbooks/host-gatekeepers.md"
+  # Legacy 1153: the gate changes only the compose projects an administrator listed; same
+  # "administrator's one click as SQL" as the enable above, taken back by cleanup_step.
+  restart_target_allow || step_fail worker-setup "$RESTART_TARGET_ERROR"
 
   docker_gate_ready=""
   attempt=0
@@ -602,15 +617,13 @@ cleanup_step() {
   fi
 
   if [ "$KEEP" -eq 1 ]; then
-    echo "cleanup: --keep set, leaving the accept-s2-restart-target fixture and the owner's entry container running"
+    echo "cleanup: --keep set, leaving the accept-s2-restart-target fixture and the owner's entry container running; compose project $RESTART_TARGET_PROJECT stays on the list of projects gatekeeper-docker may change"
+    RESTART_TARGET_LIST_WAS="" # on_exit has nothing to take off
     return
   fi
   resident_stop "$OWNER_ID" >/dev/null 2>&1
-  rm_out=$(docker compose --profile accept-s2 rm -sf accept-s2-restart-target 2>&1)
-  rm_rc=$?
-  if [ "$rm_rc" -ne 0 ]; then
-    echo "cleanup: docker compose rm -sf accept-s2-restart-target failed: $rm_out" >&2
-  fi
+  restart_target_disallow || echo "cleanup: $RESTART_TARGET_ERROR" >&2
+  restart_target_down || echo "cleanup: $RESTART_TARGET_ERROR" >&2
   echo "cleanup: stopped the owner's entry container, removed the accept-s2-restart-target fixture; workspace retained: $WORKSPACE_ID (expires ${EXPIRES_AT:-unknown})"
 }
 
