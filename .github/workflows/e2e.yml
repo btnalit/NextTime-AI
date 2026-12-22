@@ -910,7 +910,7 @@ jobs:
         run: |
           start=$(date +%s)
           status=0
-          pnpm --filter @nexttime/web exec playwright test --project chromium 00-gates/screenshot.spec.ts || status=$?
+          pnpm --filter @nexttime/web exec playwright test --project=chromium 00-gates/screenshot.spec.ts || status=$?
           sh scripts/e2e-budget.sh "$start" "$E2E_SUITE_MINUTES"
           exit "$status"
 
