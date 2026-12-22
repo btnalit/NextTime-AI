@@ -194,17 +194,14 @@ describe('createAttachmentParserClient — parse', () => {
 
   it('a connection lost, or silent, before the parser takes the file is not reached', async () => {
     const lost = await serveRaw((socket) => socket.destroy());
-    expect(await client().parse('pdf', bytes)).toEqual({
-      kind: 'not_reached',
-      why: 'not_connected',
-    });
+    expect(await client().parse('pdf', bytes)).toEqual({ kind: 'not_reached', why: 'not_taken' });
     expect(lost()).toBe(0);
     await new Promise<void>((resolve) => rawServer?.close(() => resolve()));
     rmSync(socketPath, { force: true });
     const silent = await serveRaw(() => undefined);
     expect(await client({ readTimeoutMs: 200 }).parse('pdf', bytes)).toEqual({
       kind: 'not_reached',
-      why: 'not_connected',
+      why: 'not_taken',
     });
     expect(silent()).toBe(0);
   });
@@ -220,7 +217,9 @@ describe('createAttachmentParserClient — parse', () => {
     });
   });
 
-  it('a parser from before it asked first (upgrade, rollback) still takes the file, and its refusal is read', async () => {
+  // Its refusal is read here, both ends in one process. In two it is often lost, as it was before the
+  // kernel asked first (design 10.3): only for as long as the two containers differ.
+  it('a parser from before it asked first (upgrade, rollback) still takes the file, and answers a refusal', async () => {
     // Its server has no `checkContinue`: Node says 100 by itself, then the request is handled as
     // it always was — from the headers, a refusal reading none of the file.
     let busy = false;

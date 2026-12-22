@@ -1019,6 +1019,41 @@ function goalHandoffStepScenario(messages) {
   ];
 }
 
+/** Legacy 1050 (scripts/lib/accept-s2-triggers.sh `trigger-egress`): the step of a scheduled task's
+ *  run. Its Worker asks for a public page with its own shell — through the egress proxy, the only
+ *  way out a container has — then reads the test stock API through its gate, and reports both
+ *  answers as they came back: `PUBLIC_CONNECT=<the proxy's answer to CONNECT> PUBLIC_EXIT=<curl's>`
+ *  (403 when the run's source is denied, 200 when it is not) and the stock API's payload. */
+function scheduledLookScenario(messages) {
+  const nonce = extractMarker(JSON.stringify(messages), 'GOAL_NONCE') ?? 'none';
+  const page = (findToolResultText(messages, 'bash') ?? 'no answer').trim();
+  const stock = (findToolResultText(messages, 'accept_s2_api_stock_get') ?? 'no answer').trim();
+  return [
+    {
+      tool: {
+        name: 'bash',
+        args: {
+          command:
+            'curl -m 10 -s -o /dev/null -w \'PUBLIC_CONNECT=%{http_connect}\' https://example.com; echo " PUBLIC_EXIT=$?"',
+        },
+      },
+    },
+    { tool: { name: 'accept_s2_api_stock_get', args: {} } },
+    {
+      tool: {
+        name: 'report_result',
+        args: {
+          summary: `accept_s2: scheduled look ${nonce} done: a public page asked for, the test stock API read through its gate.`,
+          findings: [`public page: ${page.slice(-200)}`, `stock API: ${stock.slice(0, 200)}`],
+          factsToAssert: [],
+          evidence: [{ kind: 'accept_s2_worker_note', content: { nonce } }],
+          artifacts: [],
+        },
+      },
+    },
+  ];
+}
+
 /** The goal planner's Task input (`kind: goal_planning`, see `goalPlannerScenario`) as the Worker
  *  context shows it: under "### Task input", JSON pretty-printed with two-space indents
  *  (packages/platform-extension/src/modes/worker.ts `renderWorkerContext`), so it holds no blank
@@ -1755,6 +1790,7 @@ const SCENARIOS = [
   { marker: 'ACCEPT_S2_SCENARIO=goal_ledger', build: goalLedgerStepScenario, chat: false },
   { marker: 'ACCEPT_S2_SCENARIO=goal_three_writes', build: goalThreeWritesScenario, chat: false },
   { marker: 'ACCEPT_S2_SCENARIO=goal_handoff', build: goalHandoffStepScenario, chat: false },
+  { marker: 'ACCEPT_S2_SCENARIO=scheduled_look', build: scheduledLookScenario, chat: false },
   { marker: TICKETS_WORKER_MARKER, build: ticketsCreateScenario, chat: false },
 ];
 

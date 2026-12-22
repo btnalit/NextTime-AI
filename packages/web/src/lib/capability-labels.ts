@@ -1632,8 +1632,9 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
   update_gate_instance: {
     zh: '修改门实例',
     en: 'Update gate instance',
-    zhHint: '为门实例改名、启用或停用，或标记为已审核。',
-    enHint: 'Renames, enables or disables a gate instance, or marks it vetted.',
+    zhHint: '为门实例改名、启用或停用，标记为已审核，或设置它可以改动哪些目标。',
+    enHint:
+      'Renames, enables or disables a gate instance, marks it vetted, or sets which targets it may change.',
   },
   confirm_gate_manifest: {
     zh: '确认门清单',

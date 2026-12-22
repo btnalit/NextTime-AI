@@ -412,17 +412,23 @@ docker compose --profile test stop fake-llm >/dev/null 2>&1 ||
 #     fails — leaves them up. Fixtures are the services these profiles add to the default set —
 #     never a service the default set (or a COMPOSE_PROFILES the host may set; the --profile flags
 #     override it) already has, so the printed `rm -sf` can never name a real service. The
-#     build-only profile (an image, never a running service) is not one.
+#     build-only profile (an image, never a running service) is not one. The docker gate's restart
+#     target runs in a compose project of its own (legacy 1153, scripts/lib/restart-target.sh):
+#     whatever runs in that one is a fixture.
 FIXTURE_PROFILES="--profile test --profile accept-s2 --profile accept-s3"
+FIXTURE_PROJECT=nexttime-accept-target
 # shellcheck disable=SC2086 # FIXTURE_PROFILES is a list of flags on purpose
 if base=$(docker compose config --services </dev/null 2>/dev/null) && [ -n "$base" ] &&
   all=$(docker compose $FIXTURE_PROFILES config --services </dev/null 2>/dev/null) &&
-  running=$(docker compose $FIXTURE_PROFILES ps --status running --services </dev/null 2>/dev/null); then
+  running=$(docker compose $FIXTURE_PROFILES ps --status running --services </dev/null 2>/dev/null) &&
+  target=$(docker compose -p "$FIXTURE_PROJECT" $FIXTURE_PROFILES ps --status running --services </dev/null 2>/dev/null); then
   fixtures=$(printf '%s\n' "$all" | grep -vxF "$base")
   left=
   [ -z "$fixtures" ] || left=$(printf '%s\n' "$running" | grep -xF "$fixtures" | tr '\n' ' ' | sed 's/ $//')
-  if [ -n "$left" ]; then
-    echo "STEP acceptance-fixtures WARNING still running: $left — remove them: docker compose $FIXTURE_PROFILES rm -sf $left"
+  target=$(printf '%s\n' "$target" | tr '\n' ' ' | sed 's/ $//')
+  if [ -n "$left$target" ]; then
+    [ -z "$left" ] || echo "STEP acceptance-fixtures WARNING still running: $left — remove them: docker compose $FIXTURE_PROFILES rm -sf $left"
+    [ -z "$target" ] || echo "STEP acceptance-fixtures WARNING still running: $target — remove it: docker compose -p $FIXTURE_PROJECT $FIXTURE_PROFILES rm -sf $target"
     degrade acceptance-fixtures
   else
     echo "STEP acceptance-fixtures none left running"

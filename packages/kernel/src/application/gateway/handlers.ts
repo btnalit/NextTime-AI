@@ -87,8 +87,10 @@ import {
   readTaskAttributions,
   readTaskChain,
   readWorkerDefinitionStats,
+  readsOwnTaskOnly,
   reapLiveWorkerRunsWith,
   resolveParentAuthority,
+  resolveQuotas,
   resolveWaitTimeoutMs,
   setQuotaValue,
   taskVisibleTo,
@@ -1709,6 +1711,9 @@ const deprecateWorkerDefinitionHandler: CapabilityHandler = async (client, works
 // S8 W2-U2b (audit R6 "草稿保存后找不回"): `includeOwnDrafts` (default false, unchanged behavior)
 // additionally surfaces the caller's own `draft` rows — `listWorkerDefinitionsPage`'s own doc
 // comment carries the I16 read-privacy predicate.
+// Legacy 1141: `maxTokenBudget` is `resolveQuotas`'s — the same value `list_quotas` reports and
+// `taskTokenBudget` holds a declared budget to — and only that one quota, so a builder (who cannot
+// read `list_quotas`) sees the cap on the budgets it declares without seeing any other quota.
 const listWorkerDefinitionsHandler: CapabilityHandler = async (client, workspaceId, params) => {
   const { kind, limit, cursor, includeOwnDrafts } = params as {
     kind?: WorkerDefinitionKind;
@@ -1724,11 +1729,13 @@ const listWorkerDefinitionsHandler: CapabilityHandler = async (client, workspace
     includeOwnDrafts,
   });
   const families = await kernelWorkerFamilies(client, workspaceId);
+  const { maxTokenBudget } = await resolveQuotas(client, workspaceId);
   return {
     result: {
       items: page.items.map((row) => toWireWorkerDefinition(row, families)),
       ...(page.nextCursor !== undefined ? { nextCursor: page.nextCursor } : {}),
       ...(page.truncated !== undefined ? { truncated: page.truncated } : {}),
+      maxTokenBudget,
     },
   };
 };
@@ -2885,7 +2892,8 @@ function toWireRejectedOutput(rejected: RejectedOutput): RejectedOutputWire {
 /** The caller as a Task viewer (D-21, legacy 417): the human channel's resolved Principal — every
  *  Task when it is the owner — or, on the handle channel, the Handle's `obo` (I13) for that
  *  principal's own Tasks plus the Handle's own session for its WorkerRun's Task, an owner's Handle
- *  too (`taskVisibleTo`'s doc comment). No `ctx` (a test driving a handler directly): the RLS
+ *  too (`taskVisibleTo`'s doc comment); a goal reviewer's or planner's Handle reads its own Task
+ *  only (legacy 1150). No `ctx` (a test driving a handler directly): the RLS
  *  session principal with its role, the fallback `currentPrincipalRole` gives every other handler. */
 async function taskViewerOf(
   client: PoolClient,
@@ -2896,7 +2904,12 @@ async function taskViewerOf(
     return { principalId: ctx.principal.id, seesEveryTask: ctx.principal.role === 'owner' };
   }
   if (ctx?.claims) {
-    return { principalId: ctx.principalId, seesEveryTask: false, sessionId: ctx.claims.sid };
+    return {
+      principalId: ctx.principalId,
+      seesEveryTask: false,
+      sessionId: ctx.claims.sid,
+      ownTaskOnly: await readsOwnTaskOnly(client, workspaceId, ctx.claims.sid),
+    };
   }
   const caller = await currentPrincipalRole(client, workspaceId);
   return { principalId: caller.id, seesEveryTask: caller.role === 'owner' };

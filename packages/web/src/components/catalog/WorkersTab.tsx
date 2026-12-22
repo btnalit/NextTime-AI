@@ -9,7 +9,6 @@ import type {
 } from '@nexttime/shared';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { invalidateCapability, useCapabilityList } from '../../hooks/useCapability.js';
-import { useDeclaredBudgetCap } from '../../hooks/useDeclaredBudgetCap.js';
 import { usePermissions } from '../../hooks/usePermissions.js';
 import { useResource } from '../../hooks/useResource.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
@@ -17,6 +16,7 @@ import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import { actionLabel } from '../../lib/capability-labels.js';
 import {
   cappedTokenBudget,
+  declaredBudgetCapOf,
   opsRunnerTemplateForm,
   workerContractOf,
   workerItemId,
@@ -151,7 +151,7 @@ type WorkerEditorState =
  * the model, what an entry agent may do and the hosts it may not reach — so a draft (one made from
  * the entry template above all) reads without the JSON.
  */
-/** `budgetCap`: the workspace's cap on a declared budget (`useDeclaredBudgetCap`), legacy 1123. */
+/** `budgetCap`: the workspace's cap on a declared budget (`declaredBudgetCapOf`), legacy 1123. */
 function definitionItems(
   row: WorkerDefinitionSummary,
   t: Translate,
@@ -203,9 +203,11 @@ function definitionItems(
             </span>
             {capped !== null ? (
               <span className="text-warn" data-testid="worker-detail-token-budget-capped">
+                {/* Legacy 1142 (#1834 UX P3-2): the editor's and the quotas page's word, the
+                    number once. */}
                 {t(
-                  `（本工作区上限 ${capped.toLocaleString('en-US')}，实际按 ${capped.toLocaleString('en-US')}）`,
-                  ` (this workspace caps it at ${capped.toLocaleString('en-US')}, so tasks get ${capped.toLocaleString('en-US')})`,
+                  `（超过本工作区的声明预算上限，实际按 ${capped.toLocaleString('en-US')}）`,
+                  ` (above this workspace’s cap on declared budgets, so tasks get ${capped.toLocaleString('en-US')})`,
                 )}
               </span>
             ) : null}
@@ -493,6 +495,7 @@ function WorkerDetailView({
   onDiscard,
   familyOf,
   onKeptAsDefinition,
+  budgetCap,
 }: {
   readonly http: CapabilityCaller;
   readonly row: CatalogWorkerRow;
@@ -536,6 +539,8 @@ function WorkerDetailView({
   readonly familyOf: (id: string) => WorkerFamilyRef | null;
   /** S11 GO16b: a combination of this family was just kept as a new Worker's draft. */
   readonly onKeptAsDefinition: (draft: CatalogWorkerRow) => void;
+  /** Legacy 1141: the workspace's cap on a declared budget, from the list (`declaredBudgetCapOf`). */
+  readonly budgetCap: number | null | undefined;
 }) {
   const t = useT();
   const name = workerLabel(row, t);
@@ -549,7 +554,6 @@ function WorkerDetailView({
   // Legacy 441: the gates a Worker may act on, by name and linked to the gate — not only as ids in
   // the definition below.
   const gatekeeperNames = useGatekeeperDirectory(http).names;
-  const budgetCap = useDeclaredBudgetCap(http);
   const gates = Array.isArray(row.definition.gates)
     ? row.definition.gates.filter((id): id is string => typeof id === 'string')
     : [];
@@ -804,6 +808,10 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   // `itemId` is the row's `id@version` (`workerKey`), so a new version asks afresh.
   const credentialReview = useWorkerPublishReview(itemId);
   const workers = useCapabilityList<CatalogWorkerRow>(http, 'list_worker_definitions', {});
+  // Legacy 1141 (#1834 UX): the cap on a declared budget comes with the definitions, for the
+  // detail and the editor — `list_quotas` stays the operator's and owner's.
+  const budgetCap =
+    workers.state.status === 'ready' ? declaredBudgetCapOf(workers.state.data) : undefined;
   // S8 W2-U2b (audit R6): a dedicated own-drafts read — `includeOwnDrafts` is additive (published
   // rows come back too, S8 W2-U2b) — only the caller's own draft rows are this section's concern.
   const myDrafts = useCapabilityList<CatalogWorkerRow>(
@@ -1019,6 +1027,7 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
         http={http}
         newVersionOf={editor.kind === 'copy' ? editor.row : undefined}
         unresolved={editor.kind === 'copy' ? editor.unresolved : undefined}
+        budgetCap={budgetCap}
         onShowPendingDraft={
           editor.kind === 'copy'
             ? (draft) => {
@@ -1541,6 +1550,7 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
         setFocusKey(workerKey(draft));
         selectRow(workerKey(draft));
       }}
+      budgetCap={budgetCap}
     />
   ) : (
     <SelectionPlaceholder

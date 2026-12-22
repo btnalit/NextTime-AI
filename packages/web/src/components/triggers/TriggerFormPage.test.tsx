@@ -86,6 +86,9 @@ describe('TriggerFormPage (S11 TR2b)', () => {
     expect(submit.textContent).toBe('建好并生效');
     expect(submit.disabled).toBe(true);
     expect(screen.getByTestId('trigger-form-missing').textContent).toContain('填写名字');
+    expect(screen.getByTestId('trigger-form-no-internet').textContent).toContain(
+      '不能直接访问公网',
+    );
 
     fireEvent.change(screen.getByTestId('trigger-form-name'), { target: { value: '每日巡检' } });
     await waitFor(() =>
@@ -343,6 +346,9 @@ describe('TriggerFormPage: a scheduled task that hands over a sentence (S11 TR3b
     expect(readOnly.checked).toBe(true);
     expect(readOnly.disabled).toBe(true);
     expect(screen.getByTestId('trigger-form-missing').textContent).toContain('写这段话');
+    expect(screen.getByTestId('trigger-form-no-internet').textContent).toContain(
+      '不能直接访问公网',
+    );
 
     fireEvent.change(screen.getByTestId('trigger-form-name'), { target: { value: '磁盘巡检' } });
     fireEvent.change(text, { target: { value: '看一下各主机的磁盘使用' } });

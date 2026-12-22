@@ -920,6 +920,44 @@ describe('PlatformIntegrationsPage', () => {
     ).toBeTruthy();
   });
 
+  it('legacy 1153: an instance whose compose projects are not set is flagged on its row', async () => {
+    const scope = {
+      kind: 'compose_project' as const,
+      platform: 'plat',
+      available: ['app'],
+    };
+    const http = scriptedHttp({
+      list_gate_instances: () => ({
+        items: [
+          gateInstance({
+            gateId: 'gate-1',
+            status: 'enabled',
+            changeScope: { ...scope, allowed: null },
+          }),
+          gateInstance({
+            gateId: 'gate-2',
+            status: 'enabled',
+            changeScope: { ...scope, allowed: ['app'] },
+          }),
+          gateInstance({ gateId: 'gate-3', status: 'enabled', changeScope: null }),
+        ],
+      }),
+    });
+    renderPage(http);
+    fireEvent.click(screen.getByTestId('integrations-tab-instances'));
+    const table = await screen.findByTestId('gate-instances-table');
+    expect(
+      within(table)
+        .getAllByTestId('gate-changes-blocked-badge')
+        .map((badge) => badge.textContent),
+    ).toEqual(['没设可改动的项目 · 改动被拒']);
+    expect(
+      within(within(table).getByTestId('gate-instance-row-gate-1')).getByTestId(
+        'gate-changes-blocked-badge',
+      ),
+    ).toBeTruthy();
+  });
+
   it('hosted instance with no heartbeat shows the hosted badge and waiting-for-host status', async () => {
     const http = scriptedHttp({
       list_gate_instances: () => ({ items: [hostedGateInstance()] }),

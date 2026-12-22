@@ -51,6 +51,8 @@ ignoredOptionalDependencies:
 # and in the console's build stage, the caddy image carries only the built files) through the direct
 # ranges in package.json, so no override; semver 7.8.6 fixes the
 # range-parsing ReDoS GHSA-rfgr-cjwv-66j6 in the copy fastify and dependency-cruiser bring in.
+# parse5 (0.73.0 pre-release audit): GHSA-wp8c-jm64-5g84, a parsing DoS. Tests only: jsdom, under
+# vitest and packages/web's unit tests, is the one thing that brings it in; no image carries it.
 overrides:
   'undici@>=8.0.0 <8.12.2': ^8.12.2
   'body-parser@>=2.0.0 <2.4.0': ^2.4.0
@@ -64,3 +66,4 @@ overrides:
   'ws@>=8.0.0 <8.23.0': ^8.23.0
   'cross-spawn@>=7.0.0 <7.1.0': ^7.1.0
   'semver@>=7.0.0 <7.8.6': ^7.8.6
+  'parse5@>=7.0.0 <8.1.1': ^8.1.1

@@ -7,8 +7,8 @@
 // (docs/state/loop.json, docs/STATUS.md §4, git history and tags) and, when asked, GitHub and the
 // project's shared folder. It changes nothing.
 //
-//   node scripts/loop-health.mjs [--json] [--strict] [--now <ISO time>]
-//                                [--github] [--memory-index <file>] [--project-files <dir>]
+//   node scripts/loop-health.mjs [--json] [--strict] [--now <ISO time>] [--github]
+//                                [--memory-index <file>] [--project-files <dir>] [--patrol-state <file>]
 //   node scripts/loop-health.mjs --topics [--now <ISO time>]
 //
 //   --github          also list open pull requests that went quiet, the console lane's ready pull
@@ -16,20 +16,27 @@
 //                     loop.json pauses the lane, only which of its PRs are still open), the
 //                     console lane's merged pull requests that went in without those seats, and
 //                     topic words of optional review suggestions that came up on a second pull
-//                     request without being registered (needs `gh`)
+//                     request without being registered; draft pull requests that claim work and
+//                     have had no commit, and pull requests of other accounts with no verdict, for
+//                     `cadence.unattendedHours`; workflows whose latest run on main is red; and
+//                     whether main is still protected and the repository's visibility is what
+//                     loop.json declares (needs `gh`; reads only)
 //   --topics          only list the topic words in use: those in recent PR comments and those a
 //                     ledger row already carries, so a reviewer reuses a word instead of coining one
 //   --memory-index    also check the project memory index against its 12 KB limit
 //   --project-files   also list acceptance notes of released pull requests still waiting to be
 //                     archived, and host-upgrade prompts written for an older tag
+//   --patrol-state    also act on the patrol's waiting items (`waiting: [{ on, what, since }]`)
+//                     that are `cadence.unattendedHours` old or older
 //   --strict          exit 1 when a finding needs action (the report itself always prints)
 //
 // Each finding is one of: ok / watch / act / no-sample. A check that could not read its sample
 // (a shallow clone without history, no tags) says no-sample; it never reports ok.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { claimsOf } from './claims.mjs';
 import {
   STATUS,
   STATUS_HISTORY,
@@ -50,11 +57,16 @@ import { baseMergeTester, compareCommits, countsFor, latestVerdicts, trustedBodi
 import { REVIEW_MAP, prLabels, pullFiles, route } from './review-route.mjs';
 
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
+const UNATTENDED_HOURS = 24;
+const RED_CONCLUSIONS = ['failure', 'timed_out', 'startup_failure'];
+const GREEN_CONCLUSIONS = ['success', 'neutral'];
 const MEMORY_INDEX_LIMIT = 12 * 1024;
 // --deepen=1 takes the commit just before the oldest one --shallow-since kept: when no commit landed in the
 // first days of the window (a stalled main), that commit is the only one from before the window.
-const DEEPEN = 'git fetch --shallow-since=<8 天前的日期> origin main && git fetch --deepen=1 origin main';
+const DEEPEN = 'git fetch --shallow-since=<8 天前的日期> origin main; git fetch --deepen=1 origin main';
 const daysBetween = (from, to) => Math.floor((to - from) / DAY);
+const hoursBetween = (from, to) => Math.floor((to - from) / HOUR);
 const kb = (bytes) => `${Math.round(bytes / 1024)} KB`;
 
 // A parked row that ran out its days without the same kind of problem coming back leaves the
@@ -162,6 +174,17 @@ export function parkedAges(rows, now, days) {
 }
 
 /**
+ * P3 rows that already waited for the host (「待主机」) when it was last upgraded and still do:
+ * nothing expires them, so without this nobody looks at them again. `before` is the table as it
+ * stood when the upgrade day began.
+ */
+export function hostWaitingPastUpgrade(before, rows) {
+  const waiting = (list) => list.filter((r) => r.level === 'P3' && rowState(r.status) === 'awaiting_host').map((r) => r.id);
+  const then = new Set(waiting(before));
+  return waiting(rows).filter((id) => then.has(id));
+}
+
+/**
  * Flow of open rows between two readings of the table. `closed` is exact for rows open in the
  * base; `registered` counts rows that are open now and were not open then, so a row registered
  * and closed inside the window is in neither (it does not change the net).
@@ -211,6 +234,217 @@ export function ownerSeatsWaiting({ seats, comments, delegable, covers }) {
     const v = verdicts.get(seat);
     return !(v && v.verdict === 'pass' && covers(v.head));
   });
+}
+
+/**
+ * Draft pull requests that claim an item (scripts/claims.mjs): a claim nobody is committing to
+ * holds the item while looking like work. `[{ number, items, createdAt, sha }]`, by number.
+ */
+export function claimedDrafts(pulls) {
+  return pulls
+    .filter((p) => p.draft)
+    .map((p) => ({ number: p.number, items: claimsOf(p), createdAt: p.created_at, sha: p.head.sha }))
+    .filter((p) => p.items.length > 0)
+    .sort((a, b) => a.number - b.number);
+}
+
+/**
+ * Of `claimedDrafts`, each with its head's commit time `headAt`, those with no new commit for
+ * `hours`: counted from that time, or from when the pull request was opened if that is later (a
+ * commit made before the claim).
+ */
+export function stalledClaims(drafts, now, hours) {
+  return drafts
+    .map((d) => ({ number: d.number, items: d.items, hours: hoursBetween(Math.max(Date.parse(d.headAt), Date.parse(d.createdAt)), now) }))
+    .filter((d) => d.hours >= hours);
+}
+
+/**
+ * Open pull requests of accounts other than the repository owner's (bots aside), opened `hours`
+ * or more ago. Drafts and documents count: a pull request that needs no seat still needs someone
+ * to take it (#1841 waited 30 hours as an R0 draft).
+ */
+export function outsidePulls(pulls, now, hours) {
+  return pulls
+    .filter((p) => p.author_association !== 'OWNER' && p.user?.type !== 'Bot')
+    .map((p) => ({ number: p.number, association: p.author_association, hours: hoursBetween(Date.parse(p.created_at), now) }))
+    .filter((p) => p.hours >= hours)
+    .sort((a, b) => a.number - b.number);
+}
+
+/** Whether any line of `comments` (trustedBodies' entries) is a verdict that pr-gate would count. */
+export function hasCountedVerdict(comments, delegable) {
+  return latestVerdicts(comments, (seat, entry) => countsFor(seat, entry, delegable)).size > 0;
+}
+
+/**
+ * The patrol's waiting items (`waiting: [{ on, what, since }]` in its state file) by age.
+ * `invalid` counts entries without a `what` or a readable `since`; `undefined` when the state has
+ * no `waiting` list at all, which is not the same as an empty one.
+ */
+export function waitingAges(state, now, hours) {
+  if (!Array.isArray(state?.waiting)) return undefined;
+  const old = [];
+  let young = 0;
+  let invalid = 0;
+  for (const item of state.waiting) {
+    const since = Date.parse(item?.since);
+    if (Number.isNaN(since) || typeof item.what !== 'string' || item.what === '') invalid++;
+    else if (hoursBetween(since, now) >= hours) old.push({ on: item.on ?? '', what: item.what, since: item.since, hours: hoursBetween(since, now) });
+    else young++;
+  }
+  old.sort((a, b) => b.hours - a.hours);
+  return { old, young, invalid };
+}
+
+/**
+ * Whether a run on main says how main is: a push or scheduled run that reached a verdict, or a
+ * green run started by hand (which clears an earlier red one). A red manual run is an experiment
+ * of whoever started it (the reversibility probe of 2026-10-02 ends red by design when a release
+ * is not reversible), a run for a pull request is not main's (a fork's own `main` branch lists
+ * under it), and a cancelled or skipped run says nothing.
+ */
+function judgesMain(run) {
+  if (run.event.startsWith('pull_request')) return false;
+  if (GREEN_CONCLUSIONS.includes(run.conclusion)) return true;
+  return RED_CONCLUSIONS.includes(run.conclusion) && run.event !== 'workflow_dispatch';
+}
+
+/**
+ * Of each workflow's runs on main (newest first), the latest that judges main, kept when it is
+ * red. One red run is enough (dev-loop §7). `judged` counts the workflows that had one.
+ */
+export function redWorkflows(workflows) {
+  const red = [];
+  let judged = 0;
+  for (const w of workflows) {
+    const last = w.runs.find(judgesMain);
+    if (!last) continue;
+    judged++;
+    if (RED_CONCLUSIONS.includes(last.conclusion)) red.push({ file: w.file, conclusion: last.conclusion, at: last.created_at, id: last.id });
+  }
+  return { red, judged };
+}
+
+/**
+ * The lines about pull requests nobody is moving and waits that grew old (dev-loop §7). A part
+ * that was not asked for has no line; one that was asked for and could not be read is no-sample.
+ */
+function assessUnattended(input, add) {
+  const { cfg, now } = input;
+  const hours = cfg.cadence.unattendedHours ?? UNATTENDED_HOURS;
+  for (const pr of input.claimStalls ?? []) {
+    add(
+      `claim:${pr.number}`,
+      'act',
+      '协调线程',
+      `#${pr.number}（draft）认领着 ${pr.items.join('、')}，${pr.hours} 小时没有新提交`,
+      '问作者线程停在哪；不做了就关掉 PR 放掉认领，换线程就把 PR 交过去',
+    );
+  }
+  if (input.claimStalls?.length === 0) add('claims', 'ok', '协调线程', `没有认领了工作又超过 ${hours} 小时没有新提交的 draft PR`);
+  if (input.claimStallsUnread) add('claims', 'no-sample', '协调线程', '读不到认领 PR 的 head 提交（GitHub 调用失败），认领后停住的 draft 这次没查');
+
+  // A PR already listed as waiting for seats (console lane) is not listed a second time.
+  const waitingSeat = new Set((input.laneWaits ?? []).map((p) => p.number));
+  const outside = input.outsidePulls?.filter((p) => !waitingSeat.has(p.number));
+  for (const pr of outside ?? []) {
+    add(
+      `outside:${pr.number}`,
+      'act',
+      '协调线程',
+      `非维护者账户（${pr.association}）的 #${pr.number} 开了 ${pr.hours} 小时，还没有任何评审裁定`,
+      '指定接手的线程或席位，在 PR 上给裁定行（R0 文档也给，表示有人看过）；不收就说明原因后关掉。控制台车道暂停只是不往那边派新活',
+    );
+  }
+  if (outside?.length === 0) add('outside', 'ok', '协调线程', `没有非维护者账户的 PR 开了 ${hours} 小时还没有裁定`);
+  if (input.outsidePullsUnread) add('outside', 'no-sample', '协调线程', '读不到非维护者 PR 的评论（GitHub 调用失败），有没有裁定这次没查');
+
+  if (input.patrolState === undefined) return;
+  const ages = waitingAges(input.patrolState, now, hours);
+  if (ages === undefined) {
+    add('waiting', 'no-sample', '协调线程', '巡检状态文件里读不到等待项（读不出 JSON，或没有 waiting 列表）', '按 dev-loop §7 写 waiting；没有等待项写空列表');
+    return;
+  }
+  ages.old.forEach((w, i) =>
+    add(
+      `waiting:${i}`,
+      'act',
+      '协调线程',
+      `等${w.on ? `「${w.on}」` : ''}已 ${w.hours} 小时（${w.since} 起）：${w.what}`,
+      '找到被等的一方问卡在哪；已经不用等的从状态文件里删掉',
+    ),
+  );
+  if (ages.invalid > 0) {
+    add('waiting-invalid', 'no-sample', '协调线程', `${ages.invalid} 个等待项缺 what 或读不出 since，算不出等了多久`, '补上 what 和起始时间（ISO 时间）');
+  }
+  if (ages.old.length === 0 && ages.invalid === 0) add('waiting', 'ok', '协调线程', `${ages.young} 个等待项，没有超过 ${hours} 小时的`);
+}
+
+/** What the loop stands on (dev-loop §7): what GitHub enforces on main, and whether main is green. */
+function assessFooting(input, add) {
+  const declared = input.cfg.repository;
+  if (input.repoVisibilityUnread) {
+    add('repo-visibility', 'no-sample', '协调线程', '读不到仓库可见性（GitHub 调用失败）');
+  } else if (input.repoVisibility !== undefined) {
+    if (declared?.visibility === undefined) {
+      add('repo-visibility', 'no-sample', '协调线程', 'loop.json 没有声明 repository.visibility，可见性对不上也查不出');
+    } else if (input.repoVisibility === declared.visibility) {
+      add('repo-visibility', 'ok', '协调线程', `仓库可见性是 ${declared.visibility}，与声明一致`);
+    } else {
+      add(
+        'repo-visibility',
+        'act',
+        '协调线程',
+        `仓库可见性是 ${input.repoVisibility}，loop.json 声明的是 ${declared.visibility}`,
+        '马上告诉维护者（只有仓库管理员能改）；改可见性会清掉分支保护，改回后一起核对',
+      );
+    }
+  }
+
+  if (input.branchUnread) {
+    add('branch-protection', 'no-sample', '协调线程', '读不到 main 的保护状态（GitHub 调用失败）');
+  } else if (input.branch !== undefined) {
+    const fix = '请维护者在仓库设置里照原样设回（必过检查、严格 up-to-date）；设回之前「CI 绿才合」只靠脚本';
+    const missing = (declared?.requiredChecks ?? []).filter((c) => !input.branch.contexts.includes(c));
+    if (!input.branch.protected) {
+      add('branch-protection', 'act', '协调线程', 'main 没有分支保护', fix);
+    } else if (declared?.requiredChecks === undefined) {
+      add('branch-protection', 'no-sample', '协调线程', 'main 有保护，但 loop.json 没有声明 repository.requiredChecks，查不了缺哪个');
+    } else if (missing.length > 0) {
+      add('branch-protection', 'act', '协调线程', `main 的保护缺必过检查：${missing.join('、')}`, fix);
+    } else {
+      add('branch-protection', 'ok', '协调线程', `main 有分支保护，必过检查 ${declared.requiredChecks.join('、')} 都在`);
+    }
+  }
+
+  if ((input.disabledWorkflows ?? []).length > 0) {
+    add(
+      'workflows-disabled',
+      'watch',
+      '协调线程',
+      `停用着的工作流（不跑，红不红都看不到）：${input.disabledWorkflows.join('、')}`,
+      '有意停的不用管；GitHub 会自动停掉长期没有活动的定时工作流，不是有意停的请维护者打开',
+    );
+  }
+  if (input.workflowsUnread) {
+    add('workflows', 'no-sample', '协调线程', '读不到工作流列表（GitHub 调用失败），main 上红没红这次没查');
+  } else if (input.workflows !== undefined) {
+    const { red, judged } = redWorkflows(input.workflows);
+    for (const w of red) {
+      add(
+        `workflow:${w.file}`,
+        'act',
+        '协调线程',
+        `main 上 ${w.file} 最近一次是红的（${w.conclusion}，${w.at}，run ${w.id}）`,
+        '看日志：偶发就重跑那次 run，绿了下次就不报；不是偶发就分派修复',
+      );
+    }
+    const unread = input.workflows.filter((w) => w.unread).map((w) => w.file);
+    if (unread.length > 0) add('workflows-unread', 'no-sample', '协调线程', `读不到这些工作流在 main 上的运行：${unread.join('、')}`);
+    if (judged === 0 && unread.length === 0) add('workflows', 'no-sample', '协调线程', '没有读到任何工作流在 main 上的运行结果');
+    else if (red.length === 0 && judged > 0) add('workflows', 'ok', '协调线程', `main 上读到结果的 ${judged} 个工作流最近一次都不是红的`);
+  }
 }
 
 /**
@@ -290,14 +524,14 @@ export function assess(input) {
         'act',
         '协调线程',
         `${ages.expired.length} 条 P3 挂起满 ${days} 天：${ages.expired.map((e) => `${e.id}（${e.since}）`).join('、')}`,
-        '看挂起以来有没有同类问题再出现：没有的，交合并线程在下一次成批记录里整行移到 status-history.md，状态写「关闭（不做：挂起到期，复现再开）」；再出现过的，改阶段内处理，或写新的日期重新挂起（dev-loop.md §4 第 7 条）',
+        '看挂起以来有没有同类问题再出现：没有的，交合并线程在下一次成批记录里整行移到 status-history.md，状态写「关闭（不做：挂起到期，复现再开）」；再出现过的，改阶段内处理，或写新的日期重新挂起；只有主机上才能定的，改「待主机：<看什么>」（dev-loop.md §4 第 7 条）',
       );
     }
     if (ages.waiting.length > 0) {
       add(
         'legacy-parked-waiting',
         'watch',
-        '合并线程',
+        '协调线程',
         `${ages.waiting.length} 条 P3 挂起满 ${days} 天，等下周一成批处理：${ages.waiting.map((e) => `${e.id}（${e.since}）`).join('、')}`,
         '周一之前不单独处理（dev-loop.md §4 第 7 条）',
       );
@@ -320,7 +554,10 @@ export function assess(input) {
     if (freeze) {
       const shipped = (input.tags ?? []).some((t) => compareVersions(t.name, freeze.version) >= 0);
       const pending = freeze.tasks.filter((t) => t.mergedIn === null).map((t) => t.id);
-      const legacy = freeze.legacy.length > 0 ? `；另要关遗留 ${freeze.legacy.join('、')}` : '';
+      // pr-gate's judgement (freezeProblems): only a listed row that is still open is waited for.
+      const openIds = new Set(input.legacy.filter(isOpenRow).map((r) => r.id));
+      const stillOpen = freeze.legacy.filter((id) => openIds.has(id));
+      const legacy = stillOpen.length > 0 ? `；另要关遗留 ${stillOpen.join('、')}` : '';
       if (shipped) {
         add('release-freeze', 'act', '合并线程', `${freeze.version} 已发版，release.freeze 还在`, '下一次记录里删掉 docs/state/loop.json 的 release.freeze（dev-loop §6）');
       } else {
@@ -328,6 +565,20 @@ export function assess(input) {
         const next = pending.length > 0 ? '前提 PR 合入后的记录里填 mergedIn；都合入之前不合 release PR' : '';
         add('release-freeze', 'watch', '合并线程', `${freeze.version} 的发版前提冻结（${freeze.since} 起）：${what}${legacy}`, next);
       }
+    }
+    if (input.legacyAtUpgradeUnread) {
+      add('legacy-host-wait', 'no-sample', '合并线程', '读不到主机上次升级前的遗留表（GitHub 调用失败），升级后还「待主机」的 P3 这次没查');
+    } else if (input.legacyAtUpgrade !== undefined) {
+      const past = hostWaitingPastUpgrade(input.legacyAtUpgrade, input.legacy);
+      add(
+        'legacy-host-wait',
+        past.length > 0 ? 'act' : 'ok',
+        '合并线程',
+        past.length > 0
+          ? `${past.length} 条 P3 在主机 ${cfg.host.appliedOn} 升级前就「待主机」，现在还是：${past.join('、')}`
+          : `没有跨过主机上次升级（${cfg.host.appliedOn}）还「待主机」的 P3`,
+        past.length > 0 ? '照升级结果逐条核：看到了的关掉；主机上看不出的改回开放并定档（dev-loop.md §4）' : '',
+      );
     }
     if (c.closedInTable > 0) {
       add('legacy-closed-rows', 'watch', '合并线程', `遗留表里有 ${c.closedInTable} 条已关闭的行`, '下次发版后的记录里整行移到 status-history.md');
@@ -383,7 +634,8 @@ export function assess(input) {
       size > MEMORY_INDEX_LIMIT * 0.85 ? '先删流水与已入库的规则，只留指针、线程与当期状态' : '',
     );
   }
-  for (const pr of input.quietPulls ?? []) {
+  const stalledNumbers = new Set((input.claimStalls ?? []).map((p) => p.number));
+  for (const pr of (input.quietPulls ?? []).filter((p) => !stalledNumbers.has(p.number))) {
     add(
       `pr:${pr.number}`,
       'act',
@@ -401,6 +653,8 @@ export function assess(input) {
       '把 PR 链接和 head 发给这些席位的线程（dev-loop §2.1）',
     );
   }
+  assessUnattended(input, add);
+  assessFooting(input, add);
   if (input.laneWaitsUnread) {
     add('lane-seats', 'no-sample', '协调线程', '读不到控制台车道 PR 的文件或评论（GitHub 调用失败），等主线席位的 PR 这次没查');
   }
@@ -520,6 +774,73 @@ function ghPages(endpoint) {
   }
 }
 
+/** A pull request's conversation and review bodies that may carry a verdict line. */
+const verdictComments = (slug, number) =>
+  trustedBodies([
+    ...ghPages(`repos/${slug}/issues/${number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
+    ...ghPages(`repos/${slug}/pulls/${number}/reviews`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
+  ]);
+
+/**
+ * The GitHub readings of assessUnattended and assessFooting. Each is read on its own, and a failed
+ * one says so instead of taking the rest of the report with it. Reads only.
+ */
+function collectLoopChecks(input, open) {
+  const { cfg, now } = input;
+  const hours = cfg.cadence.unattendedHours ?? UNATTENDED_HOURS;
+  const read = (unreadKey, fn) => {
+    try {
+      fn(repoSlug());
+    } catch {
+      input[unreadKey] = true;
+    }
+  };
+  // Unread open pulls are already the `pulls` no-sample finding.
+  if (open !== undefined) {
+    read('claimStallsUnread', (slug) => {
+      const drafts = claimedDrafts(open).map((d) => ({ ...d, headAt: ghJson(`repos/${slug}/commits/${d.sha}`).commit.committer.date }));
+      input.claimStalls = stalledClaims(drafts, now, hours);
+    });
+    read('outsidePullsUnread', (slug) => {
+      const delegable = JSON.parse(readRepoFile(REVIEW_MAP)).delegableSeats ?? [];
+      input.outsidePulls = outsidePulls(open, now, hours).filter((p) => !hasCountedVerdict(verdictComments(slug, p.number), delegable));
+    });
+  }
+  read('legacyAtUpgradeUnread', (slug) => {
+    // From GitHub, not the checkout: the last upgrade is usually older than a shallow clone's history.
+    const [commit] = ghJson(`repos/${slug}/commits?sha=main&until=${cfg.host.appliedOn}T00:00:00Z&per_page=1`);
+    const file = ghJson(`repos/${slug}/contents/${STATUS}?ref=${commit.sha}`);
+    input.legacyAtUpgrade = parseLegacyTable(Buffer.from(file.content, 'base64').toString('utf8'));
+  });
+  read('repoVisibilityUnread', (slug) => {
+    const { visibility } = ghJson(`repos/${slug}`);
+    if (typeof visibility !== 'string') throw new TypeError('no visibility in the answer');
+    input.repoVisibility = visibility;
+  });
+  read('branchUnread', (slug) => {
+    const branch = ghJson(`repos/${slug}/branches/main`);
+    if (typeof branch.protected !== 'boolean') throw new TypeError('no protected flag in the answer');
+    input.branch = { protected: branch.protected, contexts: branch.protection?.required_status_checks?.contexts ?? [] };
+  });
+  read('workflowsUnread', (slug) => {
+    // The repository's own workflow files (not GitHub's dynamic ones). A disabled one no longer
+    // runs, so it has no result to read; it is named instead.
+    const own = ghJson(`repos/${slug}/actions/workflows?per_page=100`).workflows.filter((w) =>
+      w.path.startsWith('.github/workflows/'),
+    );
+    input.disabledWorkflows = own.filter((w) => w.state.startsWith('disabled')).map((w) => path.basename(w.path));
+    const active = own.filter((w) => w.state === 'active');
+    input.workflows = active.map((w) => {
+      const file = path.basename(w.path);
+      try {
+        return { file, runs: ghJson(`repos/${slug}/actions/workflows/${w.id}/runs?branch=main&status=completed&per_page=30`).workflow_runs };
+      } catch {
+        return { file, runs: [], unread: true };
+      }
+    });
+  });
+}
+
 /**
  * Comments written on pull requests since `since`: conversation comments and inline review
  * comments (the two kinds GitHub lists for a whole repository; a review's summary body is not).
@@ -596,6 +917,15 @@ function collect(args) {
   const memoryIndex = flag(args, '--memory-index');
   if (memoryIndex) input.memoryIndexSize = statSync(memoryIndex).size;
 
+  const patrolState = flag(args, '--patrol-state');
+  if (patrolState) {
+    try {
+      input.patrolState = JSON.parse(readFileSync(patrolState, 'utf8'));
+    } catch {
+      input.patrolState = null; // asked for and unreadable: no-sample, not silence
+    }
+  }
+
   if (args.includes('--github')) {
     // About twenty requests in all; one that fails must not take the rest of the report with it.
     let open;
@@ -607,6 +937,7 @@ function collect(args) {
     } catch {
       input.pullsUnread = true;
     }
+    collectLoopChecks(input, open);
     // While the console lane is paused (loop.json `lanes.console`, dev-loop §2.1) the main lane has
     // taken over the collaborator's open PRs and their authors route the seats themselves, so the
     // patrol only counts them instead of sending each one to the seats. Unread pulls are already
@@ -640,10 +971,7 @@ function collect(args) {
           .map((p) => {
             const map = mapOf(p.base.ref);
             const delegable = map.delegableSeats ?? [];
-            const comments = trustedBodies([
-              ...ghPages(`repos/${slug}/issues/${p.number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
-              ...ghPages(`repos/${slug}/pulls/${p.number}/reviews`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
-            ]);
+            const comments = verdictComments(slug, p.number);
             const seats = ownerSeatsWaiting({
               seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,
               comments,
@@ -693,10 +1021,7 @@ function collect(args) {
         const { commits, total } = compareCommits((path) => ghJson(`repos/${slug}/${path}`), p.base.sha, p.head.sha);
         const read = commits.length === total;
         const isBaseMerge = baseMergeTester((a, b) => ghJson(`repos/${slug}/compare/${a}...${b}`), p.base.ref);
-        const comments = trustedBodies([
-          ...ghPages(`repos/${slug}/issues/${p.number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
-          ...ghPages(`repos/${slug}/pulls/${p.number}/reviews`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
-        ]);
+        const comments = verdictComments(slug, p.number);
         const seats = ownerSeatsWaiting({
           seats: route(map, pullFiles(slug, p.number), prLabels(slug, p.number)).seats,
           comments,

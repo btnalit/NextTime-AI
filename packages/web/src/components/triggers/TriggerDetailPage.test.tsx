@@ -105,6 +105,7 @@ describe('TriggerDetailPage (S11 TR2b)', () => {
     expect(screen.getByTestId('trigger-schedule').textContent).toBe('每天 09:00（Asia/Shanghai）');
     expect(screen.getByTestId('trigger-next').textContent).toBe('2026-12-05 09:00 (Asia/Shanghai)');
     expect(screen.getByTestId('trigger-action').textContent).toContain('巡检');
+    expect(screen.getByTestId('trigger-no-internet').textContent).toContain('不能直接访问');
     expect(screen.getByTestId('trigger-chat-link').getAttribute('href')).toBe(hrefs.chat(CHAT_ID));
     const runs = await screen.findAllByTestId('trigger-run');
     expect(runs).toHaveLength(2);
@@ -424,6 +425,8 @@ describe('TriggerDetailPage: a proposal its entry agent made (S11 TR3c)', () => 
 
     fireEvent.click(within(panel).getByTestId('trigger-proposal-confirm'));
     const confirm = await screen.findByTestId('trigger-proposal-confirm-confirm');
+    // Legacy 1050: said where the person agrees to runs nobody is there for.
+    expect(within(confirm).getByTestId('confirm-impact').textContent).toContain('不能直接访问公网');
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
     await waitFor(() =>
       expect(screen.getByTestId('trigger-op-done').textContent).toBe('定时任务已确认，开始生效'),

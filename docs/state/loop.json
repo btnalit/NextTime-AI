@@ -11,7 +11,12 @@
     "stalePrDays": 3,
     "reviewNoteWindowDays": 30,
     "laneMergeAuditDays": 7,
-    "stallAlarmIdleHours": 24
+    "stallAlarmIdleHours": 24,
+    "unattendedHours": 24
+  },
+  "repository": {
+    "visibility": "public",
+    "requiredChecks": ["guards", "quality", "test", "web-e2e"]
   },
   "lanes": {
     "console": { "state": "paused", "since": "2026-12-04" }

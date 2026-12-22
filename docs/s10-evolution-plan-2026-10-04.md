@@ -6,6 +6,9 @@
 > 标注：**已核实**（读到代码 / 命令输出 / 官方来源）、**推断**、**建议**。
 > **2026-10-16 主线调整**：维护者把"目标级执行（动态组队 + 持续编排）"定为核心执行主线，并新增"平台管理员 Agent 改造平台"。本文
 > 未完成的 W2–W4 项由 `global-roadmap-2026-10-16.md` 接管排序（记为 S11），各项的设计仍以本文为准；归并关系见 §12。
+> **2026-12-22 对照代码核对**（AN3）：五处与实现不一致的地方在原文旁加了「现状」注，原文保留作决定记录：判定词（§3.4、§5.5）、
+> Handle 通道看得到什么（§3.3 I-E4、§5.6、§11 C2）、δ 与 k 谁能改（§5.6）、channel 记录验签（§8）、能力包的安装记录（§3.1、§3.4、§6.4）。
+> 本文的 I-P1–I-P4 只指能力包；目标规划器那组不变量在设计文档里叫 I-PL1–I-PL7（`graph-ai-middle-platform-design.md` §5.9、§5.10.4）。
 
 ## 0. 结论先行
 
@@ -130,7 +133,7 @@ OAuth 2.0 或 JWT Bearer 认证；工具含 `search_metadata`（`query` / `entit
 | **目标结果（objective outcome）** | Epistemic | "做对了吗"：`achieved` / `not_achieved` / `unknown`，与执行状态分开。请求者标在 **Turn**（用户感知的单位），Procedure 的验证步骤标在 **Task**；Skill 统计经 Task → Turn 聚合 | Turn / Task 上的独立字段，带给出者与时间 |
 | **EvalSuite / EvalRun** | Epistemic | 冻结的评测用例集（输入、夹具门、判定规则；对人全可见、对 agent 封闭——I-E4）与一次评测运行。**用例、夹具输出、判定规则、逐用例得分、转录存专用 `eval_*` 表**，只经 human 通道能力读；图谱只落一条摘要 Observation（判定、草稿摘要、evalRunId），作为草稿发布审阅的 Evidence | EvalSuite 是一等对象；EvalRun 是专用表行 + 一条摘要 Observation（其 Activity `kind=evaluation`，不含用例内容） |
 | **Pack / PackVersion** | 平台元本体 | 能力包与其不可变版本（清单 + 内容摘要） | 一等概念；PackVersion 发布后不可改（同 I12） |
-| **PackInstallation** | Governance | **每个（工作区 × 包族）一行**，记 `currentVersion` 与状态；升级是同一行换版本，不是改 PackVersion | 一等概念 |
+| **PackInstallation** | Governance | **每个（工作区 × 包族）一行**，记 `currentVersion` 与状态；升级是同一行换版本，不是改 PackVersion。**现状（2026-12-22）**：没有安装行，也没有 Pack / PackVersion 表。包是部署里的文件（`packs/<name>/<version>/pack.yaml`）；工作区装了哪一版，由各组件当前已发布版本的内容摘要推导（`application/packs/state.ts`：`not_installed` / `up_to_date` / `outdated` / `customized`）；谁装的记在变更计划的 ChangeSegment 与 ChangeItem 上 | 原定一等概念；现状是推导出来的投影 |
 | **组件来源（installed_from）** | 溯源 | 每个经包发布的对象（本体版本、WorkerDefinition、Skill、Procedure、Operation、门实例配置）指向来源 PackVersion 与组件摘要 | 关系 |
 
 ### 3.2 关系
@@ -156,17 +159,17 @@ OAuth 2.0 或 JWT Bearer 认证；工具含 `search_metadata`（`query` / `entit
 | I-E1 | 评测由平台执行，不由提议者执行；评测运行只能碰夹具门，**观察类调用也一样** | 只靠 Handle 门范围不够：撤回 D4 后观察类门调用不看 Handle 的门范围（`gates/observe-access.ts` `observeRefusal` 只判门启用、平台禁用、已发布、AgentPolicy / AgentProfile 排除）。评测 Task 带 `purpose=evaluation`，其 `ObserveExclusions` 的 policy 允许门集合固定为 EvalSuite 声明的夹具门——复用现有谓词，不新造判定；执行类仍靠 Handle 门范围；集成测试断言评测容器观察真实门得 `excluded_by_policy` |
 | I-E2 | 评测环境与基线不一致时，判定只能是 `unmeasured`，不能是"更好"。环境指纹 = 平台版本、模型、运行时镜像与 pi 版本、WorkerDefinition 版本、`instanceInstructions` 摘要、用例集版本 | 判定函数按环境指纹比较（Meristem `fitness.pair` 的做法） |
 | I-E3 | 评测与发布审阅绑定 `(kind, id, version)` + 内容摘要（防御性：今天没有"改草稿"的能力，改 = 提同族新版本） | 发布请求带摘要，不一致即拒 |
-| I-E4 | **评测对人透明、对 agent 封闭**：用例、夹具、判定规则、阈值、每次评测的逐用例得分、环境指纹、成本与判定推导，在 human 通道对工作区的人全部可查（维护者 2026-10-04："不能是黑盒"）；Handle 通道只能看到自己草稿的**判定与通过计数**，看不到用例 id、内容与判定规则（防止 agent 针对规则优化） | 只给读能力分投影挡不住通用读（`search` / `explain` 读得到图里的 Observation 与私有 Source），所以评测细节**不进图谱**：存专用 `eval_*` 表、只由 human 通道能力读；图谱只有摘要 Observation；阈值与用例的改动写审计 |
+| I-E4 | **评测对人透明、对 agent 封闭**：用例、夹具、判定规则、阈值、每次评测的逐用例得分、环境指纹、成本与判定推导，在 human 通道对工作区的人全部可查（维护者 2026-10-04："不能是黑盒"）；Handle 通道只能看到自己草稿的**判定与通过计数**，看不到用例 id、内容与判定规则（防止 agent 针对规则优化）。**现状（2026-12-22）**：Handle 通道只看得到自己草稿在 `dev` 上的判定，**没有通过计数**（`get_skill_draft_verdicts` 只回版本、草稿摘要、dev 判定），与 §5.5「封闭」一条一致，以那条为准 | 只给读能力分投影挡不住通用读（`search` / `explain` 读得到图里的 Observation 与私有 Source），所以评测细节**不进图谱**：存专用 `eval_*` 表、只由 human 通道能力读；图谱只有摘要 Observation；阈值与用例的改动写审计 |
 | I-N1 | **非进化不变量**：平台代码、内核、门与采集器镜像、迁移**永不**因经验改变；Policy / Grant / 自动批准规则**永不**因经验**自动**改变——经验可以产出调整提议（E5），发布仍只经人 | 无任何写这些对象的 agent 能力；提议走现有 human 通道；见 §5.7 |
 
 ### 3.4 状态机
 
-- **PackInstallation**（每个工作区 × 包族一行）：`planned → applied`（**单事务**：数据层组件全是内核库写，可原子发布，
+- **PackInstallation**（每个工作区 × 包族一行；**现状（2026-12-22）**：没有这一行，安装是一段工作区变更，状态机是 ChangeSegment 的 `applied → verified | verification_failed → rolled_back`，验证能力叫 `verify_change_segment`，没有 `verify_pack`，也没有卸载或 `deprecated`；安装状态由组件推导，见 §3.1）：`planned → applied`（**单事务**：数据层组件全是内核库写，可原子发布，
   失败整体回滚，不存在"装了一半"）→ `verified | verification_failed`（`verify_pack` 可重复执行；连接器预设装成"待配置"的门
   实例，凭证由人录入后再验证——等人录凭证是验证状态，不是安装失败）；升级同构（`applied` 时换 `currentVersion`）；
   `→ deprecated`。
 - **草稿的评测子状态**（不改草稿主状态机 `draft → published → deprecated`）：`unevaluated → evaluating → evaluated(verdict)`，
-  `verdict ∈ better | within_noise | worse | unmeasured`。评测绑 `(kind, id, version)` + 摘要；`evaluating` 中的草稿不进
+  `verdict ∈ better | within_noise | worse | unmeasured`（**现状（2026-12-22）**：`within_noise` 已取消，实现的判定词是八个：`regressed`、`refuted`、`worse`、`better`、`non_inferior`、`inconclusive`、`unmeasured`、`contaminated`，见 §5.5 与 `packages/shared/src/wire/eval.ts`）。评测绑 `(kind, id, version)` + 摘要；`evaluating` 中的草稿不进
   丢弃与 30 天过期清扫；评测过的可以丢弃（EvalRun 留内容快照）。
 - **目标结果**：`unknown → achieved | not_achieved`，可被同一给出者更正一次，更正写审计。
 
@@ -354,7 +357,7 @@ WorkerDefinition 的 `capabilities` 本身就是授权，所以由人发布、�
 
   第 2 级第一版用人写的、标了"目标机制"的夹具用例；"真实 Task 回放"做成后再从失败 Task 自动生成。第 3 级的花费在发布页显示。
 - **怎么判**：每个用例的判定规则（结构化断言为主，必要时由独立的评审模型打分）对 agent 不可见、对人全可见（I-E4）。判定词：
-  `regressed`（回归用例失败，与 `worse` 分开）；`worse`（候选低于基线减 δ）；`better`；`non_inferior`（差值的单侧置信下界 > −δ 才给）；
+  `regressed`（回归用例失败，与 `worse` 分开）；`refuted`（**2026-12-22 补，代码里有**：机制阶段没过，即候选没有每次都通过，或基线通过超过四成，「这份草稿修好了这个机制」的假设被证伪）；`worse`（候选低于基线减 δ）；`better`；`non_inferior`（差值的单侧置信下界 > −δ 才给）；
   **`inconclusive`**（样本不够，发布页如实写"证据不足以证明不变差"，不能显示成"在噪声内"）；`unmeasured`（环境指纹不一致，I-E2）；
   `contaminated`（见封闭一条）。原来的 `within_noise` 取消——小样本下"测不出差"是默认状态，会被读成"没变差"。"更省 token"或"新增结构性能力"
   只在 `non_inferior` 上作为推荐理由；成本增长没被收益覆盖的不推荐。按用例组逐组判非劣，增益集中在单组时显式标注。
@@ -394,13 +397,13 @@ WorkerDefinition 的 `capabilities` 本身就是授权，所以由人发布、�
 |---|---|---|
 | **对话与任务详情**（扩展现有页） | 对话里每轮回复可标"达成 / 未达成"（标在 Turn）；任务详情显示用了哪个 WorkerDefinition / Skill 的哪个版本、所属 Turn 跟随的 Procedure（标"agent 自报"）与目标结果——谁、何时标的；验证步骤的结果标在任务上 | W1 |
 | **Skill / Procedure 详情**（扩展能力目录） | 版本时间线；每个版本的使用次数、完成 / 失败（按原因）、目标达成率、最近使用；"建议复核"标记及原因；被丢弃的草稿与丢弃理由 | W2 |
-| **评测总览**（新页，工作区「进化」组） | 待评测 / 评测中 / 已评测的草稿；本工作区的评测设置——噪声带 δ、重复次数 k、成本规则、评测预算与提议配额（owner 可改，改动写审计并在页面显示改动历史）；熔断状态（哪个目标被连续判差、何时恢复） | W3 |
+| **评测总览**（新页，工作区「进化」组） | 待评测 / 评测中 / 已评测的草稿；本工作区的评测设置——噪声带 δ、重复次数 k、成本规则、评测预算与提议配额（owner 可改，改动写审计并在页面显示改动历史。**现状（2026-12-22）**：owner 能改的只有评测预算这个配额；δ、k 与各阶段阈值是代码里的常量 `DRAFT_EVALUATION_RULES`（`packages/shared/src/draft-evaluation.ts`），没有修改它们的能力，控制台照实显示为固定规则）；熔断状态（哪个目标被连续判差、何时恢复） | W3 |
 | **用例集详情** | 每个用例的输入、用到的假门与夹具输出、判定规则（断言或评审模型的评分标准与权重）；用例集版本历史与差异、谁改的、来自哪个包 | W3 |
 | **评测运行详情** | 候选与基线各是哪个版本、草稿相对基线的差异；环境指纹（平台版本、模型、运行时镜像与 pi 版本、WorkerDefinition 版本、`instanceInstructions` 摘要、用例集版本）逐项"一致 / 不一致"；用例 × 次数的得分矩阵；token、费用、耗时；**判定推导**——逐步写出"候选均分 / 基线均分 / δ / 成本差 → 适用哪条规则 → 判定"；每次试跑的会话转录链接；审计证明"真实门零调用" | W3 |
 | **发布审阅**（扩展现有草稿审阅） | 评测证据卡：判定、关键数字、"为什么"一句话 + 跳到评测运行详情；草稿内容摘要与评测时一致的标记（I-E3）；被证伪过的同类提议历史；`regressed` / `worse` 时逐条确认失败项并写理由，`inconclusive` 显示"证据不足以证明不变差" | W3 |
 
-**谁能看、谁能改**：工作区所有人类角色都能看（auditor 只读）；用例集与评测设置由 builder / owner 改；agent 经 Handle 通道
-只看到自己草稿的判定与通过计数（I-E4）。控制台读的是 human 通道能力，不另开后门读库。
+**谁能看、谁能改**：工作区所有人类角色都能看（auditor 只读）；用例集与评测设置由 builder / owner 改（**现状**：评测设置里只有评测预算可改，见上表「评测总览」一行）；agent 经 Handle 通道
+只看到自己草稿的判定与通过计数（I-E4；**现状（2026-12-22）**：只有 `dev` 上的判定，没有通过计数，见 §3.3 I-E4 的注）。控制台读的是 human 通道能力，不另开后门读库。
 
 ### 5.7 E4–E6 与明确不做
 
@@ -488,6 +491,7 @@ checks:                         # verify_pack 执行；可重复运行
   （breaking 或含已定制组件时走 ConfirmTier）→ **一个事务**里调用现有发布路径的内部函数（human 通道，发布人 = owner，同 D4
   先例）发布全部数据层组件并写 `installed_from`，任一失败整体回滚（`applied` 或什么都没发生）→ 连接器预设落成"待配置"的门
   实例，等人录凭证 → `verify_pack` 跑 `checks`（可重复执行）→ `verified | verification_failed`。
+- **现状（2026-12-22）**：安装经变更计划核心做（`preview_pack_install` → `install_pack`，一段工作区变更，单事务，摘要与预览时不同即拒绝），回滚用 `roll_back_change_segment`；没有 PackInstallation 行（§3.1），没有卸载能力，组件目前是本体族、Skill 与 `worker` 型 WorkerDefinition。下面三条里与此不同的是原方案。
 - **升级**：同一个 PackInstallation 行换 `currentVersion`，同样单事务；逐组件按 D2 推广后的哈希判定——未定制则升级，已定制
   则跳过并标"需人工合并"，breaking 须确认。
 - **卸载**：弃用 `installed_from` 该包且未定制的组件，停用由预设创建的门实例配置；已写入的 Fact / Decision / 审计一律保留（I-P4）。
@@ -579,11 +583,11 @@ checks:                         # verify_pack 执行；可重复运行
 |---|---|
 | 三条线同时推，范围膨胀，违背"收敛优先" | W1 每条线只做一小块；后续波次有明确触发条件；不加触发外的新概念 |
 | pi 1.0 大版本破坏 RPC / CLI 行为 | U0 按手册真实运行核对；主机真实模型回归；`:pi-0.99.2` 镜像留作回滚 |
-| channel 记录被篡改 | cosign keyless 验签，身份钉到本仓库工作流；验签失败不覆盖旧记录 |
+| channel 记录被篡改 | ~~cosign keyless 验签，身份钉到本仓库工作流；验签失败不覆盖旧记录~~ **现状（2026-12-22，与 §4.2、§11 S6 一致）**：W1 不签名。这份记录只驱动提醒，不驱动任何动作；防线是 HTTPS 取自 GitHub、内核读时严格 schema 校验与大小上限，升级时镜像签名照验。它将来要驱动动作时再加 ed25519 签名 |
 | I-P1 落地时现有工作区已有同名类型 | 先在主机只读预检；若有，迁移方案单独评审（改名为带前缀的新版本，旧版本保留可读） |
 | 评测成本（LLM 花费）失控 | 评测独立预算、每工作区每日配额、k 与用例数有上限，`report-usage.sh` 可按评测汇总 |
 | 评测噪声导致误判 | 噪声带 δ、k 次重复、环境不一致即 `unmeasured`；评测只给证据，最终由人发布 |
-| 包安装半途失败 | 数据层组件单事务发布、失败整体回滚；"等人录凭证"是验证状态（`verification_failed` 可重跑 `verify_pack`），不是安装失败 |
+| 包安装半途失败 | 数据层组件单事务发布、失败整体回滚；"等人录凭证"是验证状态（`verification_failed` 可重跑 `verify_pack`；**现状**：能力叫 `verify_change_segment`），不是安装失败 |
 | 评测越过夹具门 | 观察类调用不看 Handle 门范围（撤回 D4 后的设计），评测 Task 用 `purpose=evaluation` 把 policy 允许门集合固定为夹具门（I-E1），集成测试断言 |
 | 评测细节经通用读泄露给 agent | 用例、判定规则、转录只进 `eval_*` 表、只由 human 通道能力读；图谱只有摘要 Observation（I-E4）；验收断言 agent 经 `search` / `explain` 读不到 |
 | 记忆扩展泄露隐私 | 只在本人入口容器、私有工作目录；关闭跨供应商回退；不进图谱 |
@@ -632,7 +636,7 @@ checks:                         # verify_pack 执行；可重复运行
 | S6 | cosign keyless 在无凭证容器里验签要出网、要新镜像 | 成立 | 采纳"内核校验、哑取数"；**偏离**：W1 不签名（只驱动提醒，升级仍验镜像签名），ed25519 签名留作这份记录将来驱动动作时的加固 |
 | S7 | 决定 11 落地要加挂载，且恢复依赖不备份的密钥 | 已核实（compose 中 gate-host 数据路径与备份挂载） | 采纳：写进决定 11 的落地前提与 S1 车道 |
 | C1 | Procedure 跨多个 `invoke_worker`，应挂 Turn | 成立 | 采纳：`report_turn` 带 `procedureRef`，请求者在 Turn 上标目标结果 |
-| C2 | 给 agent 逐用例通过 / 未通过仍可被针对性优化 | 成立 | 采纳：Handle 通道只给判定与通过计数 |
+| C2 | 给 agent 逐用例通过 / 未通过仍可被针对性优化 | 成立 | 采纳：Handle 通道只给判定与通过计数（**现状（2026-12-22）**：实现收得更紧，只给 `dev` 上的判定，不给计数） |
 | C3 | 按达成率排序有冷启动与马太效应 | 成立 | 采纳：只作提示字段 |
 | C4 | "内核零命中"是生产代码；`KERNEL_VERSION` 格式要解析 | 已核实 | 采纳 |
 | 决定 6 | pi-memory-evolution 是跑在持 Handle 进程里的第三方代码 | 成立 | 采纳为落地条件（钉 commit、进漂移检查、过 R1 审查） |

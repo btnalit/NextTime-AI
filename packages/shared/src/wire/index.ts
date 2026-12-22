@@ -13,6 +13,7 @@ export * from './ontology.js';
 export * from './governance.js';
 export * from './connection.js';
 export * from './gate-address-change.js';
+export * from './gate-change-scope.js';
 export * from './task.js';
 export * from './goal.js';
 export * from './worker.js';
