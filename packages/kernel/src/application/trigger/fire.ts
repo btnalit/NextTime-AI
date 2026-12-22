@@ -108,7 +108,7 @@ import { readTriggerRunWire, toWireTrigger } from './views.js';
  * (`application/linkage/trigger-consumer.ts`): the platform paused it, a scheduled run failed to
  * start, or one was skipped — the first of a row of skips for one reason only, so a long goal
  * skipped past at every time is one notification. A missed time is none (its catch-up run tells),
- * and a run by hand is none (I-N5: the person's own act, answered in the call).
+ * and a run by hand is none (I-NT5: the person's own act, answered in the call).
  *
  * **A run that threw** rolled back whole — nothing of it happened — and its Trigger is still due:
  * left at that, it would throw again at every tick, first in every batch. The timer records it

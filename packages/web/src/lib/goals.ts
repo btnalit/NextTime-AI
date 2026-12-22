@@ -2114,7 +2114,7 @@ function pausedNote(
       const stalled = (goal.planningRounds ?? [])
         .filter((round) => round.kind === 'autonomous' && round.taskId !== null)
         .slice(-GOAL_PLANNER_NO_PROGRESS_LIMIT);
-      // An autonomous round is always a step's (S11 GO10b: I-P6).
+      // An autonomous round is always a step's (S11 GO10b: I-PL6).
       const keys = [
         ...new Set(stalled.flatMap((round) => (round.stepKey === null ? [] : [round.stepKey]))),
       ];

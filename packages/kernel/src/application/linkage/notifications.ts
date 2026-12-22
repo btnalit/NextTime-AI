@@ -12,7 +12,7 @@ import { publishPrincipalPushEvent } from '../chat/index.js';
 
 /**
  * application/linkage/notifications (CB7, C-007): the one read/write path for `notifications`
- * (migrations/linkage/0004_notifications.sql — its header has the invariants I-N1…I-N5). The
+ * (migrations/linkage/0004_notifications.sql — its header has the invariants I-NT1…I-NT5). The
  * outbox consumers of this module write a row for each person an event concerns
  * (`insertNotification`, in the transaction that writes the event's chat message), push it once
  * the transaction commits (`publishNotifications`), and `list_notifications` /
@@ -77,14 +77,14 @@ export function toWireNotification(row: NotificationRow): NotificationWire {
   } as NotificationWire;
 }
 
-/** One notification to write, typed per kind so `data` is the kind's own closed shape (I-N3). */
+/** One notification to write, typed per kind so `data` is the kind's own closed shape (I-NT3). */
 export type NotificationInput = {
   [K in NotificationKind]: {
     readonly recipientId: string;
     readonly kind: K;
     readonly subjectId: string;
     readonly data: NotificationData<K>;
-    /** `OutboxDeliveryMeta.outboxId` — I-N2's dedupe key. */
+    /** `OutboxDeliveryMeta.outboxId` — I-NT2's dedupe key. */
     readonly sourceOutboxId: string;
   };
 }[NotificationKind];
@@ -92,11 +92,11 @@ export type NotificationInput = {
 /**
  * Writes one notification, unless the recipient is not an active person here — a service or agent
  * Principal, or a disabled one (a removed member is disabled first) — or a row for this event and
- * recipient already exists (a redelivered event, I-N2). Returns the new row, or `null` when nothing
+ * recipient already exists (a redelivered event, I-NT2). Returns the new row, or `null` when nothing
  * was written; only a new row is pushed (`publishNotifications`), so a redelivery pushes nothing
  * twice.
  *
- * `data` is held to its kind's schema before anything is written (I-N3: closed values only). One
+ * `data` is held to its kind's schema before anything is written (I-NT3: closed values only). One
  * that fails it — a producer that got past its types — is not written and is logged by its kind and
  * the fields at fault, never their values; nothing is thrown, so the event's chat message, in the
  * same transaction, still lands and the event is not redelivered for ever.
@@ -175,7 +175,7 @@ export type DecisionNotificationKind = Extract<
  * redelivered event marks nothing. Returns the ids it marked, for {@link publishNotificationsRead}.
  *
  * Like every write here, the caller's transaction must be scoped to `recipientId` (linkage 0004's
- * mark-read policy, I-N1): the platform marks a person's row only as that person, never another's.
+ * mark-read policy, I-NT1): the platform marks a person's row only as that person, never another's.
  */
 export async function markDecisionNotificationsRead(
   client: PoolClient,

@@ -16,7 +16,7 @@ import { hrefs } from './router.js';
 /**
  * lib/notifications (CB7, C-007): one of the reader's notifications in words, and where it opens.
  *
- * A notification carries no text of its own (I-N3: `kind`, a subject id and a few closed values),
+ * A notification carries no text of its own (I-NT3: `kind`, a subject id and a few closed values),
  * so every line here is the console's own wording of `kind` and `data`. Each line says what
  * happened to something of the reader's — their action request, their task, their goal, their
  * scheduled task — or to the workspace whose budget they own; the subject page says the rest.
@@ -215,7 +215,7 @@ export function notificationLine(notification: NotificationWire, t: Translate): 
 /**
  * What kind of thing it is about, in a word or two (the row's second line) — and, for a scheduled
  * task, which one (legacy 1035): its name as the console reads it now (`get_trigger`, by the
- * notification's subject id; a notification carries no text of its own, I-N3), when known.
+ * notification's subject id; a notification carries no text of its own, I-NT3), when known.
  */
 export function notificationSubjectLabel(
   notification: NotificationWire,

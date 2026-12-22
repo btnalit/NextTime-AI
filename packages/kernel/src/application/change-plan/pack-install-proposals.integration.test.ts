@@ -42,7 +42,7 @@ import {
 } from './index.js';
 
 /**
- * S11 AA5g-2 (docs/admin-agent-packs-design-2026-11-06.md D2–D4, I-G1–I-G5; governance 0040): an
+ * S11 AA5g-2 (docs/admin-agent-packs-design-2026-11-06.md D2–D4, I-PI1–I-PI5; governance 0040): an
  * admin agent asks workspace owners to install a capability pack (`propose_pack_install`); each
  * owner installs it the way every pack is installed (`install_pack`), naming the segment. The
  * install is the pack's (`source_kind = 'pack'`, published by the owner, not drafted by an agent)
@@ -377,7 +377,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(read.segments.map((segment) => segment.status)).toEqual(['applied', 'rejected']);
       expect(read.status).toBe('partially_applied');
 
-      // Rolling the install back rolls the segment back with it (I-G5).
+      // Rolling the install back rolls the segment back with it (I-PI5).
       const dryRun = await call<ChangeRollbackPreviewWire>(
         ownerCaller(a),
         'preview_roll_back_change_segment',

@@ -90,19 +90,19 @@ import { platformGateIdForEndpoint } from './gate-target.js';
  *     → approve_gate_address_change / reject_gate_address_change (platform administrator)
  *
  * What holds (design: kernel-wip/701, reviewed by #493 and #501):
- *   - I-A1: the Gatekeeper Object's `endpoint`, normalized, is its self connection's
+ *   - I-GA1: the Gatekeeper Object's `endpoint`, normalized, is its self connection's
  *     `endpoint_key` — the approval moves both in one transaction (`moveGatekeeperAddress`,
  *     `moveSelfConnectionAddress`), from the address the change was proposed from only.
- *   - I-A2: one open proposal per gate (core 0057's partial unique index).
- *   - I-A3: a request runs only at the address it was made for (`action_requests.gate_endpoint_key`,
+ *   - I-GA2: one open proposal per gate (core 0057's partial unique index).
+ *   - I-GA3: a request runs only at the address it was made for (`action_requests.gate_endpoint_key`,
  *     governance 0044; the executor refuses `gate_address_changed`). An approval is refused while
  *     the gate has a request in flight made before that binding existed
  *     (`gate_address_change_blocked`), so no request without one ever meets a change.
- *   - I-A4: the approval checks again what the proposal checked — the new host's manifest (read
+ *   - I-GA4: the approval checks again what the proposal checked — the new host's manifest (read
  *     again, with the new secret, and required to be the one proposed), the address free, not a
  *     platform gate's, the secret unused — under the locks a new self connection at that address
  *     and a suspension of this one take.
- *   - I-A5: only a self connection moves (a catalog gate's address is the platform instance's);
+ *   - I-GA5: only a self connection moves (a catalog gate's address is the platform instance's);
  *     a suspended one may be proposed and decided, and stays suspended.
  *
  * The new host gets its own connection secret (`mint_connection_secret`), never the current one:
@@ -315,7 +315,7 @@ async function describeNewHost(
 const PLATFORM_REMEDY = 'reject the change; the workspace owner can propose it again';
 
 /**
- * I-A4: the new address's checks again, under the change's locks (`lockSelfConnectionEndpoint`
+ * I-GA4: the new address's checks again, under the change's locks (`lockSelfConnectionEndpoint`
  * serializes the landing at that address with it) — the preview's checks, answered in the
  * platform's words: the codes are the ones `create_connection` and the preview answer with, the
  * address is shown by its origin only, and nothing of the workspace's other gates (their names,
@@ -824,10 +824,10 @@ async function settleLapsed(
  * row) reads the proposal and checks it is still open and the one the administrator read; the
  * second asks the new host again what it runs — with the new secret, outside any transaction — and
  * then, in one platform transaction under the self connection's and the new address's locks,
- * checks everything again (I-A4) and moves the Gatekeeper and its self connection (I-A1), records
+ * checks everything again (I-GA4) and moves the Gatekeeper and its self connection (I-GA1), records
  * the decision, audits it (`gatekeeper.address_changed`) and emits `GatekeeperAddressChanged`. From
  * that commit every call to the gate goes to the new host with the new secret, and every request
- * made for the old address is refused where it would have run (I-A3).
+ * made for the old address is refused where it would have run (I-GA3).
  */
 export const approveGateAddressChangeHandler: CapabilityHandler = async (
   client,

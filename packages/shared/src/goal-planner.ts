@@ -11,11 +11,11 @@ import type { OutputSchema } from './output-schema.js';
  *
  * A planner is a Worker the kernel starts for a GoalRun paused on a failed step, when the
  * requester let it when they confirmed the goal (`confirm_goal`'s `planner`). It acts for the
- * requester, observes nothing and can do nothing but report (I-P1): it proposes a new plan
+ * requester, observes nothing and can do nothing but report (I-PL1): it proposes a new plan
  * (`revise`) or says it found none that helps (`no_revision`). What it proposes is checked exactly
  * like a revision the requester writes (`revise_goal`) and has no effect until the requester
  * accepts it (`decide_plan_revision`). It carries no budget: a planner never changes what the goal
- * may spend (I-P3).
+ * may spend (I-PL3).
  */
 
 export const PLANNER_DECISION_VALUES = ['revise', 'no_revision'] as const;

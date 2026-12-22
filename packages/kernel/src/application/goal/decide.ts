@@ -15,7 +15,7 @@ import {
 import type { GoalControlActor } from './types.js';
 
 /**
- * application/goal/decide (S11 GO9a; plan §4.3, I-P1, I-P5): the requester deciding about a
+ * application/goal/decide (S11 GO9a; plan §4.3, I-PL1, I-PL5): the requester deciding about a
  * revision the goal planner proposed (`planner.ts`) — the `decide_plan_revision` capability, in the
  * caller's transaction, GoalRun locked first. Nobody else decides it: the planner acts for the
  * requester, so only they put what it proposes in force (the database refuses anyone else's

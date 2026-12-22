@@ -345,7 +345,7 @@ if (!feed) {
   }
 }
 
-// C-005 AT4 (docs/attachment-parser-design-2026-12-11.md §10.1, I-P1): the attachment parser reads
+// C-005 AT4 (docs/attachment-parser-design-2026-12-11.md §10.1, I-AP1): the attachment parser reads
 // untrusted files, so what it can reach is held here, not in a reviewer's memory. Its service block
 // has exactly these keys — a new one (networks, secrets, env_file, ports, tmpfs, init, healthcheck,
 // privileged, devices, pid, ipc, sysctls, extra_hosts, volumes_from …) fails this check — and each
@@ -563,11 +563,11 @@ if (!feed) {
       );
   }
   if (problems.length > 0) {
-    for (const problem of problems) console.error(`attachment parser (AT4, I-P1): ${problem}`);
+    for (const problem of problems) console.error(`attachment parser (AT4, I-AP1): ${problem}`);
     process.exitCode = 1;
   } else {
     console.log(
-      'attachment parser (AT4, I-P1): no network, one socket volume, root with SETUID/SETGID/KILL only, read-only, bounded; the kernel mounts the socket read-only',
+      'attachment parser (AT4, I-AP1): no network, one socket volume, root with SETUID/SETGID/KILL only, read-only, bounded; the kernel mounts the socket read-only',
     );
   }
 }

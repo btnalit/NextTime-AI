@@ -5,8 +5,8 @@ import type { DraftEvaluationStageName } from './wire/eval.js';
  * the fixed rules of a draft evaluation — how many times each stage tries a case, the thresholds a
  * verdict is judged by, and the limits of the check a draft passes before anything runs. Shared so
  * the kernel that runs and judges an evaluation and the console that estimates its cost and
- * explains its verdict use the same numbers. An owner-edited evaluation setting (§5.6 评测总览)
- * replaces them when it comes; until then these are the rules, and the console says so.
+ * explains its verdict use the same numbers. They are constants: nothing reads another value for a
+ * workspace, and no capability changes one.
  */
 export const DRAFT_EVALUATION_RULES = {
   /** Tries of each regression case, per arm (§5.5: 每例 1–3 次). */

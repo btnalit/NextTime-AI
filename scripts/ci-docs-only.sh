@@ -4,7 +4,8 @@
 # docs/contracts/, which `pnpm contract:check` and the prompt-contract guard read), a top-level
 # *.md, any README.md, or .github/*.md. Any other .md (a prompt or template under packages/,
 # ontology/, ...) counts as code, so it never skips the tests that may load it. No build, test or
-# e2e step reads the documentation paths above (checked 2026-10-09).
+# e2e step reads the documentation paths above (checked 2026-12-22); a guard that does (loop-ledger,
+# domain-terms) runs in ci.yml's `guards` job, which a docs-only change does not skip.
 #
 # Fails open: any event other than pull_request / push to main, a missing base commit, a failed
 # compare API call, an empty list or a list at the compare API's 300-file cap all mean code=true,

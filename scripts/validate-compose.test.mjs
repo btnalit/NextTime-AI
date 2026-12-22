@@ -1,5 +1,5 @@
 // Tests for scripts/validate-compose.mjs's attachment-parser check (C-005 AT4,
-// docs/attachment-parser-design-2026-12-11.md §10.1, I-P1): each change below is one the check
+// docs/attachment-parser-design-2026-12-11.md §10.1, I-AP1): each change below is one the check
 // exists to refuse, made to a copy of the checkout's docker-compose.yml; the controls are changes
 // it must let through.
 import assert from 'node:assert/strict';
@@ -15,7 +15,7 @@ const original = readFileSync(new URL('../docker-compose.yml', import.meta.url),
 const dir = mkdtempSync(path.join(tmpdir(), 'validate-compose-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-const PREFIX = 'attachment parser (AT4, I-P1): ';
+const PREFIX = 'attachment parser (AT4, I-AP1): ';
 const PASSED = `${PREFIX}no network`;
 
 let copies = 0;

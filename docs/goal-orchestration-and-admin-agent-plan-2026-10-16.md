@@ -121,7 +121,7 @@ Task / WorkerRun 与转移日志（每次转移发 `TaskUpdated`，`task/transit
 > 与代码不同的四处以代码为准：① ChangeSegment 的状态从 `applied` 开始，§3.4 里 `draft → submitted → validated → approved → applying` 这几段没有做成状态
 > （干跑、审阅、摘要比对发生在应用之前，不落行）；② 能力上限常量叫 `ADMIN_AGENT_CEILING_CAPABILITIES`，不是 `ADMIN_AGENT_CEILING`；③ I-A6 的机制是
 > 「管理员 Agent 的会话只能开在试验工作区」（会话种类 `admin_agent`，主体是管理员本人的 Principal），不是「它在生产工作区没有 Principal」；
-> ④ ChangeProposal 与代码层没有实现（W5 的决策门没过）。目标规划器的不变量在代码注释里写作 I-P1–I-P7，文档里叫 I-PL1–I-PL7（设计文档 §5.10.4）。
+> ④ ChangeProposal 与代码层没有实现（W5 的决策门没过）。目标规划器的不变量是 I-PL1–I-PL7（设计文档 §5.10.4）；`goal` 模块的迁移注释里仍是旧编号 I-P（设计文档 §5.9 有换算表）。
 
 ### 3.1 新概念
 

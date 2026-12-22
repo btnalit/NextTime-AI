@@ -724,7 +724,7 @@ export interface CreateBackgroundServicesOptions {
    */
   readonly attachmentParserProbeIntervalMs?: number;
   /** Called when the parser's answer is too large, not JSON or not the protocol — with that kind
-   *  alone, never a word of the answer (I-P6). Defaults to a no-op; `main()` logs it at error. */
+   *  alone, never a word of the answer (I-AP6). Defaults to a no-op; `main()` logs it at error. */
   readonly onAttachmentParserBadAnswer?: (
     candidate: ProcessingCandidate,
     why: Extract<AttachmentParseAttempt, { kind: 'bad_answer' }>['why'],
@@ -2124,7 +2124,7 @@ export function main(): void {
           'attachment could not be read: failed',
         ),
       attachmentParser,
-      // I-P6: the kind alone — never a word of the answer, which may echo the file.
+      // I-AP6: the kind alone — never a word of the answer, which may echo the file.
       onAttachmentParserBadAnswer: (
         candidate: ProcessingCandidate,
         kind: Extract<AttachmentParseAttempt, { kind: 'bad_answer' }>['why'],

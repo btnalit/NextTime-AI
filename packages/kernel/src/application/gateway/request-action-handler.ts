@@ -951,7 +951,7 @@ export interface ApprovalCardRequest {
  * on the card instead, and so does a gate the executor would not send this request to now — what
  * it reads before `apply` (action-executor.ts) is read here too, in a short transaction of its own
  * that commits before the gate is asked: the Gatekeeper is gone, it moved from the address the
- * request was made for (legacy 701, I-A3), or the platform disabled the Operation or suspended the
+ * request was made for (legacy 701, I-GA3), or the platform disabled the Operation or suspended the
  * connection since. Re-running this on a replay is harmless: read-only, and only decoration.
  *
  * The gate renders the params into a URL, a command or a request body; a secret param's value would

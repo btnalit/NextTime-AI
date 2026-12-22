@@ -98,7 +98,7 @@ if (!containerId) {
 const inspect = () => JSON.parse(docker('inspect', containerId).stdout)[0];
 const started = inspect();
 
-// --- The container as it runs (I-P1, §10.1) ---
+// --- The container as it runs (I-AP1, §10.1) ---
 const caps = (list) => (list ?? []).map((cap) => cap.replace(/^CAP_/, '')).sort();
 const host = started.HostConfig;
 check('runs as root (the parent)', started.Config.User === '0:0', started.Config.User);
@@ -198,7 +198,7 @@ const sampler =
       ]).stdout.trim();
 samplePids();
 
-// --- Health, and the samples read as the readers read them in-process (I-P2: the same answers) ---
+// --- Health, and the samples read as the readers read them in-process (I-AP2: the same answers) ---
 const health = send('health')[0];
 check('health through the kernel’s read-only mount', health.status === 200, JSON.stringify(health));
 for (const [name, category] of [
@@ -221,7 +221,7 @@ for (const [name, category] of [
   );
 }
 
-// --- One file never shows in the next one's answer (I-P2) ---
+// --- One file never shows in the next one's answer (I-AP2) ---
 const first = `FIRST-${randomUUID()}`;
 const second = `SECOND-${randomUUID()}`;
 const one = (text) => docx({ document: wordDocument(p(text)) });
@@ -243,7 +243,7 @@ for (const { name, bytes, category, reason } of malformedCorpus()) {
   );
 }
 
-// --- Content never reaches the logs (I-P6): files that carry a marker and fail mid-way ---
+// --- Content never reaches the logs (I-AP6): files that carry a marker and fail mid-way ---
 const marker = `MARKER-${randomUUID()}`;
 const markedPdf = pdf([{ lines: [marker] }, { lines: [marker] }]);
 const marked = [
