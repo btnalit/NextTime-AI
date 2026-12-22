@@ -381,7 +381,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       await inTx(ownerId, (client) => endActivity(client, workspaceId, otherTurn.id, 'completed'));
     });
 
-    it('redelivering the identical outbox row does not duplicate the context item (unique index)', async () => {
+    it('redelivering the identical outbox row does not duplicate the context item (unique index); its summary reads as the result does', async () => {
       const chat = await inTx(ownerId, (client) => newChat(client, workspaceId, ownerId, {}));
       const turn = await inTx(ownerId, (client) =>
         startActivity(client, workspaceId, {
@@ -412,7 +412,8 @@ describe.runIf(DATABASE_URL !== undefined)(
           ownerId,
           spawnResult.taskId,
           spawnResult.workerRunId,
-          { summary: 'done again' },
+          // Legacy 192: JSON text, read by its field names wherever the report is.
+          { summary: '{"handle":73190246,"port":5432}' },
         ),
       );
       const outboxRow = await inTx(ownerId, async (client) => {
@@ -448,6 +449,25 @@ describe.runIf(DATABASE_URL !== undefined)(
         return Number(result.rows[0]?.count ?? 0);
       });
       expect(itemCount).toBe(1);
+
+      const shown = { summary: '{"handle":"[redacted]","port":5432}' };
+      const written = await inTx(ownerId, async (client) => {
+        const messages = await client.query<{ content: Record<string, unknown> }>(
+          'select content from chat_messages where workspace_id = $1 and chat_id = $2',
+          [workspaceId, chat.id],
+        );
+        const items = await client.query<{ payload: Record<string, unknown> }>(
+          'select payload from pending_context_items where workspace_id = $1 and subject_id = $2',
+          [workspaceId, spawnResult.taskId],
+        );
+        const task = await readTask(client, workspaceId, spawnResult.taskId);
+        return { message: messages.rows[0], item: items.rows[0], result: task?.result };
+      });
+      expect(written).toMatchObject({
+        message: { content: shown },
+        item: { payload: shown },
+        result: { summary: '{"handle":73190246,"port":5432}' },
+      });
     });
 
     it("a budget warning on a Task the agent invoked lands in that Task's chat for its next Turn", async () => {

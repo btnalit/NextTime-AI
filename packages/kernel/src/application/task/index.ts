@@ -29,6 +29,7 @@ export {
   waitForOutcome,
 } from './invoke.js';
 
+export { reportedAsRead, taskResultAsRead } from './as-read.js';
 export {
   type ChildTokenBudget,
   allotChildTokenBudget,
