@@ -80,7 +80,7 @@ import { GoalRunInputError, GoalRunStateError } from './service.js';
 import type { GoalRunRow, StepRunRow } from './types.js';
 
 /**
- * application/goal/planner (S11 GO9a; plan §4.1, §4.3, §10 F3, I-P1..I-P5): the goal planner — a
+ * application/goal/planner (S11 GO9a; plan §4.1, §4.3, §10 F3, I-PL1..I-PL5): the goal planner — a
  * Worker the platform starts, for the requester and with their leave, when a step of their GoalRun
  * failed in a way only a person resolves. It reads the plan and what became of it and proposes a
  * revision, or says none would help; the requester accepts or rejects what it proposes
@@ -153,9 +153,9 @@ import type { GoalRunRow, StepRunRow } from './types.js';
  * a check the platform made that `failed` (a round of only `unavailable` checks is no judgment
  * point — the platform could not look), at most once per verification round, and not one the
  * requester already resumed the run from. It is always a proposal round, `apply_minor` leave or
- * not (I-P6, the DB holds it): the run is paused for it already, and the platform never changes a
+ * not (I-PL6, the DB holds it): the run is paused for it already, and the platform never changes a
  * plan on its own after the goal did not pass. The planner reads which checks did not pass — key,
- * kind, status, the code of why — never what they observed (I-P7). The limits above hold for it
+ * kind, status, the code of why — never what they observed (I-PL7). The limits above hold for it
  * like any round: it counts as a planner round, and only autonomous rounds count towards no
  * progress.
  *
@@ -696,7 +696,7 @@ async function openRound(
   }
   if (!target) {
     // S11 GO10b: no failed step to plan for — under a pause, the goal's own acceptance may be what
-    // did not pass (a proposal round only, I-P6).
+    // did not pass (a proposal round only, I-PL6).
     if (kind !== 'proposal') return none;
     const acceptance = await failedAcceptanceRound(ctx, rounds);
     if (!acceptance) return none;
@@ -755,7 +755,7 @@ type RoundOpening = {
 interface FailedAcceptanceRound {
   readonly round: number;
   /** Its checks that did not pass — the platform's, `failed` or `unavailable` — key, kind, status
-   *  and why (`lastError`): never what an observation saw (I-P7). */
+   *  and why (`lastError`): never what an observation saw (I-PL7). */
   readonly unmet: readonly {
     readonly key: string;
     readonly kind: string;
@@ -769,7 +769,7 @@ interface FailedAcceptanceRound {
  * platform made `failed` — `null` otherwise. It is the run's latest round, on the revision in
  * force, with no planning round yet (one per verification round), and the run has not been resumed
  * since it was opened: a resume verifies again in a new round, so an older round is no longer what
- * the run waits on — not even while another pause holds it before it verifies again (I-P4). A round
+ * the run waits on — not even while another pause holds it before it verifies again (I-PL4). A round
  * of only `unavailable` checks is none: the platform could not look, and a revision would not help.
  */
 async function failedAcceptanceRound(
@@ -1088,7 +1088,7 @@ async function plannerInput(
           }
         : {
             // S11 GO10b: every step succeeded, the goal's acceptance did not pass — the checks
-            // that did not (their definitions are in the plan), never what was observed (I-P7).
+            // that did not (their definitions are in the plan), never what was observed (I-PL7).
             failedAcceptance: {
               round: opening.failed.round,
               checks: opening.failed.unmet.map((check) => ({ ...check })),
@@ -1321,7 +1321,7 @@ export function fitPlannerWorkers(workers: readonly Record<string, unknown>[]): 
 
 // ----- the planner's report -----------------------------------------------------------------
 
-/** What a planner may not put in its report: it writes nothing but its proposal (I-P1). */
+/** What a planner may not put in its report: it writes nothing but its proposal (I-PL1). */
 const PLANNER_REPORT_FORBIDDEN = [
   'factsToAssert',
   'evidence',

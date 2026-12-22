@@ -90,7 +90,7 @@ import { insertPendingContextItem } from './store.js';
  *
  * Legacy 1036: an `action_request_pending` says the request waits for a decision. Once it no longer
  * does — any update delivered here (decided, expired, withdrawn, or what came after) — each
- * target's is marked read in the transaction of their update message, as them (I-N1), and their
+ * target's is marked read in the transaction of their update message, as them (I-NT1), and their
  * tabs are told (`notification.read`) once it commits. Who is a holder is computed again at the
  * update; a person who held it when it was raised and holds it no longer keeps theirs unread until
  * they read it. A Pending delivered after the request was decided (its delivery retried, the
@@ -223,7 +223,7 @@ async function writeActionMessage(
 /**
  * The decision the requester is notified of for this update (CB7 `action_request_decided`), or
  * `null`: a status that is not a person's decision or the request's expiry, a request a goal step
- * raised, or a decision the requester made themselves (I-N5).
+ * raised, or a decision the requester made themselves (I-NT5).
  */
 async function notifiedDecision(
   deps: LinkageDeps,

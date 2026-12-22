@@ -7,10 +7,12 @@ import type {
   ConnectionRequestStatus,
   DecisionStatus,
   EpistemicStatus,
+  GoalAcceptanceCheckStatus,
   GoalRunStatus,
   GrantStatus,
   OperationStatus,
   PlanRevisionStatus,
+  PlanningRoundStatus,
   PublishableStatus,
   StepRunStatus,
   TaskStatus,
@@ -610,6 +612,73 @@ export const STEP_RUN_TRANSITIONS: TransitionTable<StepRunStatus, StepRunEvent> 
 };
 
 // ---------------------------------------------------------------------------------------------
+// GoalAcceptanceCheck (S11 GO4a; `GOAL_ACCEPTANCE_CHECK_STATUS_VALUES` says what each means): one
+// check of a goal's or a step's verification round settles once; a check tried again stays
+// `pending`. Also enforced by the database (`goal_acceptance_checks`, migrations/goal/0005;
+// `step_acceptance_checks`, goal/0006).
+// ---------------------------------------------------------------------------------------------
+
+export const GOAL_ACCEPTANCE_CHECK_EVENT_VALUES = [
+  'pass',
+  'fail',
+  'find_unavailable',
+  'supersede',
+] as const;
+export type GoalAcceptanceCheckEvent = (typeof GOAL_ACCEPTANCE_CHECK_EVENT_VALUES)[number];
+
+export const GOAL_ACCEPTANCE_CHECK_EDGES: readonly StateTransition<
+  GoalAcceptanceCheckStatus,
+  GoalAcceptanceCheckEvent
+>[] = [
+  { from: 'pending', event: 'pass', to: 'passed' },
+  { from: 'pending', event: 'fail', to: 'failed' },
+  { from: 'pending', event: 'find_unavailable', to: 'unavailable' },
+  { from: 'pending', event: 'supersede', to: 'superseded' },
+];
+
+export const GOAL_ACCEPTANCE_CHECK_TRANSITIONS: TransitionTable<
+  GoalAcceptanceCheckStatus,
+  GoalAcceptanceCheckEvent
+> = {
+  machine: 'GoalAcceptanceCheck',
+  edges: GOAL_ACCEPTANCE_CHECK_EDGES,
+};
+
+// ---------------------------------------------------------------------------------------------
+// PlanningRound (S11 GO9a; `PLANNING_ROUND_STATUS_VALUES` says what each means): one planner run
+// settles once. A round no planner could run for is recorded `failed` from the start. What becomes
+// of a proposed revision afterwards is the PlanRevision's, not the round's. Also enforced by the
+// database (`goal_planning_rounds_guard`, migrations/goal/0014, 0015 and 0016).
+// ---------------------------------------------------------------------------------------------
+
+export const PLANNING_ROUND_EVENT_VALUES = [
+  'propose',
+  'apply',
+  'find_no_revision',
+  'fail',
+  'abandon',
+] as const;
+export type PlanningRoundEvent = (typeof PLANNING_ROUND_EVENT_VALUES)[number];
+
+export const PLANNING_ROUND_EDGES: readonly StateTransition<
+  PlanningRoundStatus,
+  PlanningRoundEvent
+>[] = [
+  { from: 'running', event: 'propose', to: 'proposed' },
+  // An autonomous round's minor revision, accepted by the platform for the requester (GO9b).
+  { from: 'running', event: 'apply', to: 'applied' },
+  { from: 'running', event: 'find_no_revision', to: 'no_revision' },
+  { from: 'running', event: 'fail', to: 'failed' },
+  { from: 'running', event: 'abandon', to: 'abandoned' },
+];
+
+export const PLANNING_ROUND_TRANSITIONS: TransitionTable<PlanningRoundStatus, PlanningRoundEvent> =
+  {
+    machine: 'PlanningRound',
+    edges: PLANNING_ROUND_EDGES,
+  };
+
+// ---------------------------------------------------------------------------------------------
 // ChangeSegment (S11 P1, §3.4; workspace segments only — §5.4 "第一版收窄"). Created `applied` by
 // the transaction that applies it. Verification can be re-run, so a verified segment can fail a
 // later run and a failed one can pass; a re-run with the same result keeps the status. Rolling
@@ -801,6 +870,8 @@ export const ALL_TRANSITION_TABLES = [
   GOAL_RUN_TRANSITIONS,
   PLAN_REVISION_TRANSITIONS,
   STEP_RUN_TRANSITIONS,
+  GOAL_ACCEPTANCE_CHECK_TRANSITIONS,
+  PLANNING_ROUND_TRANSITIONS,
   CHANGE_SEGMENT_TRANSITIONS,
   ADMIN_PROPOSAL_SEGMENT_TRANSITIONS,
   TRIGGER_TRANSITIONS,

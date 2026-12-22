@@ -16,11 +16,9 @@ import {
   DRAFT_ORIGIN_VALUES,
   DecisionStatusSchema,
   DraftOriginSchema,
-  ENTRY_AGENT_SESSION_STATUS_VALUES,
   EPISTEMIC_STATUS_VALUES,
   EVALUATION_START_REFUSAL_VALUES,
   EXTENSION_MODE_VALUES,
-  EntryAgentSessionStatusSchema,
   EpistemicStatusSchema,
   EvaluationStartRefusalSchema,
   ExtensionModeSchema,
@@ -219,12 +217,6 @@ const enumsUnderTest = [
     ['provisioning', 'running', 'suspended', 'terminated'],
   ],
   [
-    'EntryAgentSessionStatus',
-    ENTRY_AGENT_SESSION_STATUS_VALUES,
-    EntryAgentSessionStatusSchema,
-    ['starting', 'ready', 'busy', 'crashed', 'stopped'],
-  ],
-  [
     'TurnStatus',
     TURN_STATUS_VALUES,
     TurnStatusSchema,
@@ -382,7 +374,7 @@ const enumsUnderTest = [
 
 describe('enums', () => {
   it('covers all 41 domain enums required by R4 + S2.2 + S2.6 + R-55 (TurnStatus) + legacy 278 (OperationStatus) + S11 GO1 (ActionRequestFailureKind and the GoalRun / PlanRevision / StepRun vocabulary) + legacy 324 (TaskFailureReason) + the member-management refusal reasons (PrincipalRefusalReason) + S11 GO3b (GoalRunPauseAuthority) + S11 GO4a (GoalAcceptanceCheckKind / Status) + S11 W1a E2-1 (TaskFailureCategory / TaskRefusal) + S11 「门确认不存在」 B-c (GoalAbsenceBaselineStatus) + S11 AA3a (DraftOrigin, legacy 293) + legacy 757 (GateCredentialMode) + legacy 515 (EvaluationStartRefusal) + C-006 TR3b (GoalOutcome)', () => {
-    expect(enumsUnderTest).toHaveLength(42);
+    expect(enumsUnderTest).toHaveLength(41);
   });
 
   for (const [name, values, schema, expected] of enumsUnderTest) {

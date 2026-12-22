@@ -171,7 +171,7 @@ export async function reviseGoalRun(
     ...(input.modelCatalog ? { modelCatalog: input.modelCatalog } : {}),
   });
   // S11 GO9a: the person's own revision ends the planning of the pause — a round still running is
-  // abandoned, and a revision the planner proposed and nobody decided is rejected (I-P4).
+  // abandoned, and a revision the planner proposed and nobody decided is rejected (I-PL4).
   await closePlanning(client, workspaceId, goal.id, input.actor.principalId, 'plan_revised');
   return adoptRevision(client, workspaceId, goal, candidate, {
     actorId: input.actor.principalId,

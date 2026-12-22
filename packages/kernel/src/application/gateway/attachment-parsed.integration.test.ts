@@ -686,7 +686,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
-    describe('a suspected credential (I-AT5, I-P5)', () => {
+    describe('a suspected credential (I-AT5, I-AP5)', () => {
       it('refused with its page, or its worksheet by place and row; a worksheet named like one by place alone — no name anywhere', async () => {
         const cases = [
           {

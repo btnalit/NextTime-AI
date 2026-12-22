@@ -7,7 +7,7 @@ const NO_NAMES: ReadonlyMap<string, string> = new Map();
 
 /**
  * hooks/useNotificationTriggerNames (legacy 1035): the name of each scheduled task these
- * notifications are about, by id. A notification carries only its subject's id (I-N3: no text of
+ * notifications are about, by id. A notification carries only its subject's id (I-NT3: no text of
  * its own), so the name is read here (`get_trigger`) — once per scheduled task, and kept up to
  * date by its pushes (`trigger.updated` reaches its creator, the one its notifications are for).
  * One that cannot be read now has no entry; its row shows without the name.

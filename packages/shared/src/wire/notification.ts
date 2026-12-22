@@ -19,7 +19,7 @@ import {
  * and `subject.type` by `kind`; the union is what `list_notifications` returns and what the
  * `notification.created` push carries (`events.ts`).
  *
- * No free text anywhere (I-N3, linkage 0004): every `data` field is an enum, a number or a
+ * No free text anywhere (I-NT3, linkage 0004): every `data` field is an enum, a number or a
  * boolean, so nothing a gate, a Worker or a person wrote reaches a notification. The console
  * words the line itself from `kind` and `data`, and reads the subject for anything more.
  */
@@ -184,7 +184,7 @@ export type NotificationWire = z.infer<typeof NotificationWireSchema>;
 
 /**
  * Each kind's `data` schema, for the one write path (the kernel's `insertNotification`) to hold a
- * row to before it is stored — so I-N3 rests on a check every row passes, not only on each
+ * row to before it is stored — so I-NT3 rests on a check every row passes, not only on each
  * producer's types (#501 on CB7). `notification.test.ts` holds every field here to a closed value:
  * an enum, a literal, a number or a boolean.
  */

@@ -770,7 +770,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     describe('the checks before a run (§5.8)', () => {
-      it('the previous run’s goal still going: skipped `overlap`, one notification for the row of them', async () => {
+      it('the previous run’s goal still going (I-T5): skipped `overlap`, one notification for the row of them', async () => {
         const made = await create();
         const first = firstTime(made);
         await fire(made, first);
@@ -847,7 +847,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect((await rowOf(made.id)).status).toBe('active');
       });
 
-      it('its creator no longer a builder: skipped `owner_ineligible`, and paused `owner_authority_lost` — one notification, the pause', async () => {
+      it('its creator no longer a builder (I-T2): skipped `owner_ineligible`, and paused `owner_authority_lost` — one notification, the pause', async () => {
         const erin = await newPrincipal('builder');
         const made = await create({}, { id: erin, role: 'builder' });
         await admin((client) =>
@@ -895,6 +895,28 @@ describe.runIf(DATABASE_URL !== undefined)(
             data: { pauseReason: 'owner_authority_lost' },
           },
         ]);
+      });
+
+      it('its creator disabled (I-T2): skipped `owner_ineligible`, no goal, and paused `owner_authority_lost`', async () => {
+        const erin = await newPrincipal('builder');
+        const made = await create({}, { id: erin, role: 'builder' });
+        await admin((client) =>
+          client.query(
+            'update principals set disabled_at = now() where workspace_id = $1 and id = $2',
+            [workspaceId, erin],
+          ),
+        );
+        await fire(made, firstTime(made));
+        expect(await lastRunOf(made.id)).toMatchObject({
+          outcome: 'skipped',
+          skip_reason: 'owner_ineligible',
+          goal_run_id: null,
+        });
+        expect(await rowOf(made.id)).toMatchObject({
+          status: 'paused',
+          pause_reason: 'owner_authority_lost',
+          next_run_at: null,
+        });
       });
 
       it('its Procedure version no longer published: skipped `target_unpublished`, and paused `procedure_unpublished`', async () => {

@@ -21,7 +21,7 @@ import { ATTACHMENT_CATEGORY_VALUES } from './enums.js';
 
 /**
  * attachment-parser (C-005, AT4a; docs/attachment-parser-design-2026-12-11.md §6.2, §6.3): the
- * protocol the kernel and the attachment parser share. The parser's answer is not trusted (I-P3):
+ * protocol the kernel and the attachment parser share. The parser's answer is not trusted (I-AP3):
  * the schema is where the kernel refuses one that breaks a rule of the protocol, so each rule is
  * pinned here with an answer that breaks only it.
  */

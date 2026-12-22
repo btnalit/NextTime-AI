@@ -397,7 +397,7 @@ export function createGatekeeperActionExecutor(
     };
   }
 
-  /** Legacy 701, I-A3: why `actionRequest` may not be sent to `gate` — the address it dials is not
+  /** Legacy 701, I-GA3: why `actionRequest` may not be sent to `gate` — the address it dials is not
    *  the one the request was made for — or `null`. A request with no address on file (made before
    *  governance 0044 on a gate whose address was not known, or by the previous release) has
    *  nothing to compare and runs where the gate is now, as before. */
@@ -460,7 +460,7 @@ export function createGatekeeperActionExecutor(
           reason: `gatekeeper "${actionRequest.gatekeeperId}" is not registered`,
         };
       }
-      // Legacy 701, I-A3: a request runs only at the gate address it was made for — the gate moved
+      // Legacy 701, I-GA3: a request runs only at the gate address it was made for — the gate moved
       // since (`approve_gate_address_change`), and what was approved for one host is not sent to
       // another. Nothing was sent; asking again unchanged gets the same answer.
       const moved = gateAddressChangedReason(actionRequest, gate);
@@ -550,7 +550,7 @@ export function createGatekeeperActionExecutor(
           reason: `gatekeeper "${actionRequest.gatekeeperId}" is not registered — no gate to ask`,
         };
       }
-      // Legacy 701, I-A3: the gate moved after this request was sent to it. Only the host it was
+      // Legacy 701, I-GA3: the gate moved after this request was sent to it. Only the host it was
       // sent to can say what became of it, and the kernel no longer calls that host — asking the
       // new one would hand it this request's key and could answer "never received" for a call the
       // old host ran. A person reconciles it.

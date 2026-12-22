@@ -2,7 +2,7 @@ import { ATTACHMENT_PARSER_LIMITS, type AttachmentParseFailure } from '@nexttime
 
 /**
  * Why a file could not be read, as the answer says it (`unreadable` with this reason). Its message
- * is the reason alone: nothing a library said, nothing from the file (I-P6) — a library's error is
+ * is the reason alone: nothing a library said, nothing from the file (I-AP6) — a library's error is
  * caught and replaced by one of these, never passed on.
  */
 export class ParseFailure extends Error {

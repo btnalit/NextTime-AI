@@ -22,9 +22,9 @@ import {
  *   - `run_failed` → `trigger_run_failed` (`failure`, read from the run).
  *
  * Which runs make an event is `application/trigger/fire.ts`'s: the first of a row of skips for one
- * reason, a scheduled run that failed to start, the platform's pause — never a run by hand (I-N5).
+ * reason, a scheduled run that failed to start, the platform's pause — never a run by hand (I-NT5).
  * Written in a transaction scoped to the creator (linkage 0004's insert policy) and pushed once it
- * commits; idempotent on the outbox id (I-N2), `seenOutboxIds` filled only after the write commits,
+ * commits; idempotent on the outbox id (I-NT2), `seenOutboxIds` filled only after the write commits,
  * as every consumer here.
  */
 

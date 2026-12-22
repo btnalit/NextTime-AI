@@ -110,6 +110,12 @@ jobs:
       - name: Vocabulary guard (S3.7, docs/wire-contract-conventions.md §5)
         run: node scripts/guards/vocabulary.mjs
 
+      - name: Domain terms guard unit tests (legacy 1165)
+        run: node --test scripts/guards/domain-terms.test.mjs
+
+      - name: The design document's type names and invariant numbers match the code (scripts/guards/domain-terms.mjs, design §5.9)
+        run: node scripts/guards/domain-terms.mjs
+
       - name: Reversibility-probe verdict unit tests (scripts/reversibility-triage.mjs)
         run: node --test scripts/reversibility-triage.test.mjs
 

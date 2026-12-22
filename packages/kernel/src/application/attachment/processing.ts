@@ -75,10 +75,10 @@ import {
  *     `ATTACHMENT_IMAGE_MAX_PIXELS`, fails it. Its content stays: it is what the model is given.
  *   - **A document, a table or a PDF** (AT4c) is read by the attachment parser, a service of its
  *     own (`adapters/attachment-parser`): handed over — counted first (`parse_attempts`), its stage
- *     `parsing` — and its answer taken as untrusted (I-P3). `parsed`: its units (a PDF's pages, a
+ *     `parsing` — and its answer taken as untrusted (I-AP3). `parsed`: its units (a PDF's pages, a
  *     table's worksheets, a document's body) are joined into one text (`units.ts`) and screened as
  *     a text is, a worksheet's name with its rows — a suspected credential's location a page, or a
- *     worksheet by place (`#2`) and a row, never its name (I-P5) — then cut into segments that
+ *     worksheet by place (`#2`) and a row, never its name (I-AP5) — then cut into segments that
  *     never hold two units, and the units written with them. `encrypted` is refused; `unreadable`
  *     fails with the parser's reason. Not reached (no parser, documents turned off, no
  *     connection, a status other than 200): the count is given back and it stays processing,
@@ -196,7 +196,7 @@ export interface ProcessAttachmentOptions {
    *  and fails `unavailable` once it waited too long. */
   readonly parser?: AttachmentParserPort | null;
   /** Called when the parser's answer is too large, not JSON or not the protocol — with that kind
-   *  alone, never a word of the answer (I-P6): an error log line. */
+   *  alone, never a word of the answer (I-AP6): an error log line. */
   readonly onBadAnswer?: (
     candidate: ProcessingCandidate,
     why: Extract<AttachmentParseAttempt, { kind: 'bad_answer' }>['why'],
@@ -690,7 +690,7 @@ export interface AttachmentProcessorOptions extends ProcessAttachmentOptions {
  * A processor over `pool` (see the module comment). Two queues, each serial (design 7.2 item 1):
  * what the kernel reads itself (a text, an image), and what it hands to the parser (a document, a
  * table, a PDF) — a file the parser takes a minute over never holds up a text, and the parser gets
- * one file at a time (I-P2). One set of what is queued or in hand spans both. The sweep scans on
+ * one file at a time (I-AP2). One set of what is queued or in hand spans both. The sweep scans on
  * the kernel's own login, as the retention sweep does, and each attachment is then read as its
  * uploader.
  */

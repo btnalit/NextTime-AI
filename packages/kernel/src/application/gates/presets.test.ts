@@ -190,7 +190,7 @@ describe('loadConnectorPresets (S11 P1-F)', () => {
     ).toMatch(/listed twice/);
   });
 
-  it('refuses a preset carrying a credential', async () => {
+  it('refuses a preset carrying a credential (I-A5)', async () => {
     expect(
       await refusal({
         wiki: {

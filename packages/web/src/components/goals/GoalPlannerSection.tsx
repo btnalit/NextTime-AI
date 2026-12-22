@@ -185,7 +185,7 @@ export function GoalPlannerSection({
   );
 }
 
-/** A step's round: the attempt it was for (an autonomous round is always one, I-P6). */
+/** A step's round: the attempt it was for (an autonomous round is always one, I-PL6). */
 function failedStepText(round: PlanningRoundWire, t: Translate): string {
   const category = round.failureCategory ? stepFailureText(round.failureCategory, t).short : '';
   return t(

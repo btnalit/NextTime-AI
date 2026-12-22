@@ -1318,7 +1318,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
-    it('resuming the goal rejects the planner’s pending proposal (I-P4)', async () => {
+    it('resuming the goal rejects the planner’s pending proposal (I-PL4)', async () => {
       const requester = await newPrincipal('member');
       const { goalRunId } = await proposed(requester);
       await call(human(requester), 'resume_goal', { goalRunId, retrySteps: ['renew'] });
@@ -2810,7 +2810,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
       if (!round) throw new Error('no round');
 
-      // What the planner reads: the checks that did not pass, never what they observed (I-P7).
+      // What the planner reads: the checks that did not pass, never what they observed (I-PL7).
       const task = await plannerTask(round.id);
       expect(task.input.failedStep).toBeUndefined();
       expect(task.input.failedAcceptance).toEqual({
@@ -3105,7 +3105,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       }
     });
 
-    it('under apply_minor the goal’s acceptance not passing gets a proposal round, never one the platform applies (S11 GO10b, I-P6)', async () => {
+    it('under apply_minor the goal’s acceptance not passing gets a proposal round, never one the platform applies (S11 GO10b, I-PL6)', async () => {
       const requester = await newPrincipal('member');
       const goalRunId = await verifying(requester, 'apply_minor');
       await settleCheck(goalRunId, 'failed');

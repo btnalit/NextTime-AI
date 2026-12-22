@@ -1,4 +1,4 @@
-// The isolation probe (docs/attachment-parser-design-2026-12-11.md §11, I-P1 and I-P2). It runs as
+// The isolation probe (docs/attachment-parser-design-2026-12-11.md §11, I-AP1 and I-AP2). It runs as
 // process 1 of a one-off container of the attachment-parser service — the service's own user,
 // capabilities, read-only root, network and socket volume — with this directory mounted read-only
 // at /app/probe:
@@ -9,11 +9,11 @@
 // and prints one JSON object: what it found, and `problems`, empty when everything is as the
 // design says (and then exits 0; 1 otherwise).
 //
-// 1. No network (I-P1): a public address and the kernel by name are both unreachable.
+// 1. No network (I-AP1): a public address and the kernel by name are both unreachable.
 // 2. The parent: root, with SETUID, SETGID and KILL only, no new privileges; the socket's
 //    directory is root's, group 10001, mode 2750.
 // 3. A stand-in child (child.mjs), started with the parser's own command — the child user, choom,
-//    the permission model — tries what a file that took over a reader could try (I-P2); started
+//    the permission model — tries what a file that took over a reader could try (I-AP2); started
 //    again without the permission model, so the operating system alone must stop it too.
 // 4. The parser's own request handling and clean-up (server.js) on a socket of its own, with a
 //    child that leaves a process behind: the clean-up kills it and finds the container tainted.

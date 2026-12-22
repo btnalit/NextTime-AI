@@ -183,7 +183,7 @@ export async function findGateAddressChange(
   return row ? mapRow(row) : null;
 }
 
-/** The gate's open proposal (at most one, I-A2), past its expiry or not. */
+/** The gate's open proposal (at most one, I-GA2), past its expiry or not. */
 export async function findOpenGateAddressChange(
   client: PoolClient,
   workspaceId: string,
@@ -214,7 +214,7 @@ export async function gatekeepersWithOpenGateAddressChange(
 
 /** Legacy 715: the gate's latest proposal that is no longer open — final, or `proposed` and past
  *  `expires_at` by the database's clock (`lapsed`, not recorded as `expired` yet). One proposal is
- *  open at a time and a new one records a lapsed one first (I-A2, `expireStaleGateAddressChange`),
+ *  open at a time and a new one records a lapsed one first (I-GA2, `expireStaleGateAddressChange`),
  *  so a gate's proposals follow one another: the latest created is the latest ended. */
 export async function findLatestEndedGateAddressChange(
   client: PoolClient,
@@ -248,7 +248,7 @@ export async function gateAddressChangeSaltUsed(
 }
 
 /** Lazy expiry: the gate's open proposal, once past `expires_at`, becomes `expired` — on the next
- *  proposal for the gate, so I-A2's one-open index never holds a gate for good. Returns the expired
+ *  proposal for the gate, so I-GA2's one-open index never holds a gate for good. Returns the expired
  *  row, if any. */
 export async function expireStaleGateAddressChange(
   client: PoolClient,

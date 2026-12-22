@@ -660,20 +660,6 @@ export type PrincipalRefusalReason = (typeof PRINCIPAL_REFUSAL_REASON_VALUES)[nu
 export const PrincipalRefusalReasonSchema = asEnum(PRINCIPAL_REFUSAL_REASON_VALUES);
 
 /**
- * EntryAgent session status (§5.5): `starting → ready → busy → ready …`; `crashed → starting`
- * (host auto-recovery, §7.2); `stopped` (idle timeout).
- */
-export const ENTRY_AGENT_SESSION_STATUS_VALUES = [
-  'starting',
-  'ready',
-  'busy',
-  'crashed',
-  'stopped',
-] as const;
-export type EntryAgentSessionStatus = (typeof ENTRY_AGENT_SESSION_STATUS_VALUES)[number];
-export const EntryAgentSessionStatusSchema = asEnum(ENTRY_AGENT_SESSION_STATUS_VALUES);
-
-/**
  * Turn status (design doc §9.2 DDL `activities(kind='agent_turn', status in (...))`, §13 "Turn 非法
  * 转移被拒"): `running → completed | interrupted | failed`, every end state terminal. The same three
  * end states a `turnEnded` runtime event and the `TurnCompleted` outbox event carry.
@@ -989,7 +975,7 @@ export const PlanningRoundKindSchema = asEnum(PLANNING_ROUND_KIND_VALUES);
  *   - `step_failure`: the failed attempt of a step the platform does not retry on its own (GO9a);
  *   - `goal_acceptance`: a verification round of the goal with a check the platform made that
  *     failed — every step succeeded, the goal's acceptance did not pass. Only ever a `proposal`
- *     round (I-P6): the requester decides what the planner proposes.
+ *     round (I-PL6): the requester decides what the planner proposes.
  */
 export const PLANNING_POINT_VALUES = ['step_failure', 'goal_acceptance'] as const;
 export type PlanningPoint = (typeof PLANNING_POINT_VALUES)[number];

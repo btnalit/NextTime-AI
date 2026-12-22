@@ -866,7 +866,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(ended.stages.map((s) => s.status)).toEqual(['ended', 'ended', 'not_run']);
     });
 
-    it('trials that ran in two environments are unmeasured; a reported canary is contaminated', async () => {
+    it('trials that ran in two environments are unmeasured (I-E2); a reported canary is contaminated', async () => {
       supervisor.imageIds = [IMAGE_A, IMAGE_B];
       try {
         const started = await start();
@@ -1517,7 +1517,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       await runEvalTrialTick(pool);
     });
 
-    it('publishing names the evidence and acknowledges each failure of a regressed or worse evaluation, with a reason; anything else refuses and publishes nothing (S10 E3-3)', async () => {
+    it('publishing names the evidence and acknowledges each failure of a regressed or worse evaluation, with a reason; anything else refuses and publishes nothing (S10 E3-3, I-E3)', async () => {
       const notesDraft = await skill(
         'builder',
         {
