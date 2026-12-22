@@ -160,9 +160,10 @@ export interface TaskSpawnInput {
   readonly egressDeny?: readonly string[];
   /** S10 E3-2a: `true` for an evaluation Task's run — its egress source is written deny-all
    *  (worker-supervisor's `egressDenyAll`, E3-2-0), so the run reaches nothing outside the
-   *  platform. Set by `spawnWorkerRun` from the Task's own `purpose`, never by a caller. A
-   *  supervisor that predates the field refuses the spawn (strict schema → 400), so an evaluation
-   *  run never starts without it. */
+   *  platform. S11 GO9a / GO18: a goal planner's and a goal reviewer's too; legacy 1050: and every
+   *  run a scheduled task (Trigger) started. Set by `spawnWorkerRun` from the Task's own `purpose`
+   *  and the goal it runs for, never by a caller. A supervisor that predates the field refuses the
+   *  spawn (strict schema → 400), so none of them ever starts without it. */
   readonly egressDenyAll?: boolean;
   /** S11 GO18a P3 (independent review N6): `read_only` for a goal reviewer's run — pi starts with
    *  only the built-in tools that read files (worker-supervisor's `builtinTools`, the runtime

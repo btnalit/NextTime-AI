@@ -694,6 +694,11 @@ describe('EvaluationPage — the month’s evaluation budget (S10 E3-2a)', () =>
       /一次试跑约 \$0\.40/,
     );
     expect(within(card).getByTestId('eval-budget-estimate').textContent).toMatch(/UTC 自然月/);
+    // Legacy 1137: the reset date changes every month, so it is a `<time>`, which the screenshot
+    // gate masks; as plain text it would turn the gate red on the first run of the next month.
+    expect(within(card).getByTestId('eval-budget-estimate').querySelector('time')?.dateTime).toBe(
+      '2026-11-01T00:00:00.000Z',
+    );
     expect(within(card).getByTestId('eval-budget-unpriced').textContent).toMatch(/2 次试跑/);
     expect(within(card).queryByTestId('eval-budget-exhausted')).toBeNull();
     // Only the owner sets it.

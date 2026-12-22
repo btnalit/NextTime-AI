@@ -5,7 +5,7 @@ import {
   type GraphReadViewer,
   linkTouchesHiddenOperationDraftSql,
 } from '../graph/operation-draft-visibility.js';
-import { shownFreeText } from '../redaction/index.js';
+import { shownFreeText, shownFreeTextIn } from '../redaction/index.js';
 import { shownInvalidationReason } from './conflicts.js';
 import { type DecisionViewer, decisionVisibleSql } from './decision-visibility.js';
 import { listHumanAttestations } from './evidence.js';
@@ -63,12 +63,14 @@ export interface ExplainActivityRef {
   readonly startedByPrincipal: ExplainPrincipalRef | null;
   readonly observations: readonly ExplainObservationRef[];
   /**
-   * S2.9 addition: `activities.metadata` verbatim (docs/development-tasks.md S2.9 "explain 到该
+   * S2.9 addition: `activities.metadata` (docs/development-tasks.md S2.9 "explain 到该
    * WorkerRun") — `application/task/spawn.ts` already stamps `{taskId, workerRunId}` on every
    * `kind='worker_run'` Activity, and `application/task/result.ts` stamps the same two fields
    * (plus `evidence`, §7.3 "把证据挂到 Activity") on its own `kind='worker_result'` Activity;
    * surfacing the raw object here (rather than inventing typed `taskId`/`workerRunId` fields) lets
-   * `explain` reach either without this module special-casing either Activity `kind`.
+   * `explain` reach either without this module special-casing either Activity `kind`. As stored but
+   * for `evidence`: it is part of the Worker's report, so it reads as the Task's result does — a
+   * value under a secret-named field masked (legacy 192).
    */
   readonly metadata: Record<string, unknown>;
   /**
@@ -316,7 +318,13 @@ async function fetchActivityRef(
     endedAt: row.ended_at?.toISOString() ?? null,
     startedByPrincipal,
     observations,
-    metadata,
+    metadata:
+      metadata.evidence === undefined
+        ? metadata
+        : {
+            ...metadata,
+            evidence: shownFreeTextIn(metadata.evidence, { secretFields: true }),
+          },
     onBehalfOfPrincipal,
   };
 }

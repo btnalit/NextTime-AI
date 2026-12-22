@@ -1924,11 +1924,14 @@ const metaCapabilities = [
         validFrom: z.string().optional(),
         validUntil: z.string().nullable().optional(),
         confidence: z.number().min(0).max(1).optional(),
+        // Legacy 1127: optional here because whether it is needed depends on the Fact — the kernel
+        // answers 400 when a person retires another origin's Fact without one.
+        reason: z.string().optional(),
       })
       .strict(),
     resultSchema: wire.FactWireSchema,
     description:
-      'Supersede a Fact from the same Source with a newer value. Same identity (linkType, sourceObjectId, targetObjectId) as the Fact superseded, and the same published-ontology check as assert_fact (I2; 400 ontology_violation).',
+      'Supersede a Fact with a newer value. Same identity (linkType, sourceObjectId, targetObjectId) as the Fact superseded, and the same published-ontology check as assert_fact (I2; 400 ontology_violation). Through a Handle, or for a service, only a Fact of the same origin as this call (the Source its Activity observed, else the caller itself; I5) — otherwise 403: assert_fact your value instead, which opens a Conflict for a person. A person’s own call may supersede any Fact they can see; for another origin’s it needs a reason, kept in the audit record. The replacement may not be visible to fewer people than the Fact.',
   },
   {
     // S3.3: real handler (`invalidateFactHandler`) — this capability's params/result shape was
@@ -1941,7 +1944,8 @@ const metaCapabilities = [
     minRole: 'member',
     paramsSchema: z.object({ factId: id, reason: z.string().optional() }).strict(),
     resultSchema: wire.FactWireSchema,
-    description: 'Invalidate a Fact.',
+    description:
+      'Invalidate a Fact: it no longer holds. Through a Handle, or for a service, only a Fact of the caller’s own (asserted by it, or from a Source it registered; I5), and never a relationship of a platform Object (WorkerDefinition, Gatekeeper, Skill …) — otherwise 403: assert_fact what holds instead, which opens a Conflict for a person. A person’s own call may invalidate any Fact they can see; for another origin’s it needs a reason.',
   },
 ] as const satisfies readonly Capability[];
 
@@ -3254,6 +3258,11 @@ const workerCapabilities = [
     // another principal's, `application/worker/definitions.ts`'s `listWorkerDefinitionsPage` own
     // doc comment). Each row already carries `status` (`wire.WorkerDefinitionWireSchema`), so a
     // client can tell a draft row apart from a published one.
+    // Legacy 1141 (#1834 UX): `maxTokenBudget` is the workspace's `task.max_token_budget`, the most
+    // a Task starts with whatever its definition declares (`taskTokenBudget`). It comes with this
+    // read so that whoever reads the definitions — a builder writing one included — can tell when
+    // a declared budget is above it; `list_quotas` stays an operator's read, since it would hand
+    // over every other quota too.
     paramsSchema: z
       .object({
         kind: z.enum(['entry', 'worker']).optional(),
@@ -3262,11 +3271,16 @@ const workerCapabilities = [
         includeOwnDrafts: z.boolean().optional(),
       })
       .strict(),
-    resultSchema: listEnvelope(wire.WorkerDefinitionWireSchema),
+    resultSchema: listEnvelope(wire.WorkerDefinitionWireSchema).extend({
+      /** The workspace's cap on a declared token budget (`task.max_token_budget`): a Task starts
+       *  with the smaller of its definition's declared `tokenBudget` and this. `null`: no cap. */
+      maxTokenBudget: z.number().int().positive().nullable(),
+    }),
     description:
       'List published WorkerDefinitions, optionally filtered by kind; keyset-paginated (limit, ' +
       'cursor → nextCursor). With includeOwnDrafts, also includes the caller’s own draft ' +
-      'WorkerDefinitions.',
+      'WorkerDefinitions. maxTokenBudget is the workspace’s cap on a declared token budget: a ' +
+      'Task starts with the smaller of its definition’s tokenBudget and the cap (null: no cap).',
   },
   {
     // S11 GO15a: one version of a WorkerDefinition, by id and version — what a goal step's
@@ -4340,11 +4354,16 @@ const platformCapabilities = [
         /** `enabled` lets workspaces enable it; `disabled` hides it from the workspace catalog (existing links keep working until their Operations are disabled). */
         status: z.enum(['enabled', 'disabled']).optional(),
         trust: wire.GateTrustWireSchema.optional(),
+        /** Legacy 1153: the whole list of targets this gate's change Operations may act on — for
+         *  the Docker gate, compose project names. Replaces the list; `[]` allows nothing. Refuses
+         *  409 `change_scope_not_applicable` when the gate announces no change scope, and 409
+         *  `change_scope_platform_project` when it names the platform's own project. */
+        changeScopeAllowed: wire.GateChangeScopeNamesSchema.optional(),
       })
       .strict(),
     resultSchema: wire.GateInstanceWireSchema,
     description:
-      'Name, enable / disable, or mark a gate instance `vetted` (MCP: allows auto-approval of non-destructive idempotent tools; read at every decision, revocable any time).',
+      'Name, enable / disable, or mark a gate instance `vetted` (MCP: allows auto-approval of non-destructive idempotent tools; read at every decision, revocable any time), or set which targets its change Operations may act on (`changeScopeAllowed`, the Docker gate: compose projects; the gate reads it before every change and refuses anything else, the platform’s own project always).',
   },
   {
     // R-18 (decision D-18): an enabled / disabled gate's re-announced manifest that changes its
@@ -6290,7 +6309,7 @@ const notificationCapabilities = [
 const triggerId = z.guid();
 const TRIGGER_REFUSALS =
   ' Who cannot read the Trigger gets 404 not_found (like get_trigger); who can but may not do this, 403 forbidden.';
-const TRIGGER_DEFINITION_RULES = `What it does is action: procedure (a published Procedure — its latest published version unless version names one, which the Trigger pins — and the parameters its parameters schema asks for, checked as propose_goal's fromProcedure checks them: 400 invalid_params with details.problems) or prompt (text, at most ${TRIGGER_PROMPT_MAX_CHARS} characters, handed each time to the workspace's read-only Worker as a one-step goal that can only read and report). When is schedule: cron (a five-field expression and an IANA timezone, with an optional endsAt) or once (at, in a timezone); a schedule that fires more often than the platform's shortest interval (minIntervalMinutes, 15 unless configured) or that the kernel cannot read is 400 invalid_params with details.problems — preview_trigger_schedule says the next times first. readOnly: each run's steps may only observe and an execute request is refused, never queued for approval; a prompt Trigger is always read-only. budget: each run's goal budget — required for procedure; for prompt the platform's default when absent, and never above its ceiling. pauseAfterFailures (1 to ${TRIGGER_PAUSE_AFTER_FAILURES_MAX}, default ${TRIGGER_PAUSE_AFTER_FAILURES_DEFAULT}): failures in a row — a run that could not start, or whose goal failed — before the platform pauses it, counted under the revision in force: a change starts the count again, resuming does not. The name, the parameters and the text must not carry credentials (400 credentials_in_text with details.field: a run authenticates through the gates, never with a value stored here).`;
+const TRIGGER_DEFINITION_RULES = `What it does is action: procedure (a published Procedure — its latest published version unless version names one, which the Trigger pins — and the parameters its parameters schema asks for, checked as propose_goal's fromProcedure checks them: 400 invalid_params with details.problems) or prompt (text, at most ${TRIGGER_PROMPT_MAX_CHARS} characters, handed each time to the workspace's read-only Worker as a one-step goal that can only read and report). When is schedule: cron (a five-field expression and an IANA timezone, with an optional endsAt) or once (at, in a timezone); a schedule that fires more often than the platform's shortest interval (minIntervalMinutes, 15 unless configured) or that the kernel cannot read is 400 invalid_params with details.problems — preview_trigger_schedule says the next times first. readOnly: each run's steps may only observe and an execute request is refused, never queued for approval; a prompt Trigger is always read-only. No run reaches the public internet, read-only or not: a request its Workers make to a public address is refused, and they reach other systems only through the gates. budget: each run's goal budget — required for procedure; for prompt the platform's default when absent, and never above its ceiling. pauseAfterFailures (1 to ${TRIGGER_PAUSE_AFTER_FAILURES_MAX}, default ${TRIGGER_PAUSE_AFTER_FAILURES_DEFAULT}): failures in a row — a run that could not start, or whose goal failed — before the platform pauses it, counted under the revision in force: a change starts the count again, resuming does not. The name, the parameters and the text must not carry credentials (400 credentials_in_text with details.field: a run authenticates through the gates, never with a value stored here).`;
 const TRIGGER_ACTIVATION_REFUSALS =
   '409 active_trigger_limit when the person already has as many active Triggers as the platform allows each person (5 unless configured; details.limit, details.active); 409 daily_cost_cap_unset while the workspace has no daily cost cap (I-T8: a workspace owner sets one first); 409 no_read_only_worker for a prompt Trigger when the workspace has no published read-only Worker to carry it that you may use (a Worker that declares no execute-class capability and your agent profile does not exclude; a workspace owner installs one first — the ops-base pack brings one); 409 triggers_disabled while the platform has scheduled tasks turned off.';
 

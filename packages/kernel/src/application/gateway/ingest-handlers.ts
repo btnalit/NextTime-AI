@@ -21,10 +21,14 @@ import { getType } from '../../substrate/ontology/index.js';
 import { currentPrincipalId } from '../chat/index.js';
 import { ForbiddenError } from './authorize.js';
 import type { CapabilityHandler } from './capability-handler.js';
+import { retireFactFor } from './fact-retire.js';
 import { InvalidCapabilityParamsError } from './invalid-params.js';
 import { MetaOntologyWriteForbiddenError } from './meta-ontology-guard.js';
 import { assertNameWithin } from './name-length.js';
-import { assertActivityStartedByCaller } from './provenance-anchor-guard.js';
+import {
+  assertActivityStartedByCaller,
+  assertObservingKeepsFacts,
+} from './provenance-anchor-guard.js';
 import { toWireSource } from './resource-wire.js';
 
 /**
@@ -429,20 +433,22 @@ async function writeLink(
   state: SubmitObservationsState,
   observationId: string,
 ): Promise<void> {
-  const fact = await graphStore.assertFact(
-    client,
-    workspaceId,
-    { id: callerPrincipalId },
-    {
-      linkType,
-      sourceObjectId: sourceObject.id,
-      targetObjectId: targetObject.id,
-      activityId,
-      properties,
-      // W5 (migrations/core/0018): the Observation this call recorded is the one that fed this
-      // Link — `explain(factId)` narrows to it instead of the Activity's whole list.
-      observationId,
-    },
+  const fact = await retireFactFor('submit_observations', () =>
+    graphStore.assertFact(
+      client,
+      workspaceId,
+      { id: callerPrincipalId },
+      {
+        linkType,
+        sourceObjectId: sourceObject.id,
+        targetObjectId: targetObject.id,
+        activityId,
+        properties,
+        // W5 (migrations/core/0018): the Observation this call recorded is the one that fed this
+        // Link — `explain(factId)` narrows to it instead of the Activity's whole list.
+        observationId,
+      },
+    ),
   );
   if (fact.unchanged) {
     state.factsUnchanged += 1;
@@ -502,6 +508,13 @@ export const submitObservationsHandler: CapabilityHandler = async (
       'submit_observations',
       principalId,
       params.activityId,
+    );
+    await assertObservingKeepsFacts(
+      client,
+      workspaceId,
+      'submit_observations',
+      params.activityId,
+      params.sourceId,
     );
   }
 

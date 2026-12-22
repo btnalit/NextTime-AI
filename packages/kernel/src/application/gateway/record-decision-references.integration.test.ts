@@ -332,7 +332,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           client,
           workspaceId,
           { id: memberId, kind: 'human' },
-          { factId: invalidatedOwnFactId, reason: 'gone' },
+          { factId: invalidatedOwnFactId, authority: 'own_origin', reason: 'gone' },
         ),
       );
     });

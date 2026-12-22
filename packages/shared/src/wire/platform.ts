@@ -21,6 +21,7 @@ import {
 } from '../release-channel.js';
 import { TRIGGER_ACTIVE_LIMIT_CEILING, TRIGGER_MIN_INTERVAL_FLOOR_MINUTES } from '../trigger.js';
 import { ChangeProvenanceWireSchema } from './change-plan.js';
+import { GateChangeScopeWireSchema } from './gate-change-scope.js';
 import { CONNECTOR_NAME_PATTERN } from './gate-instance-fields.js';
 
 /**
@@ -850,6 +851,10 @@ export const GateInstanceWireSchema = z
     /** R-18 (D-18): the announced manifest awaiting an administrator's confirmation, `null` when
      *  none. Optional only so older fixtures still type-check; the real handler always sets it. */
     pendingManifest: PendingGateManifestWireSchema.nullable().optional(),
+    /** Legacy 1153: which targets this gate's change Operations may act on, `null` when the gate
+     *  announces no such scope (every gate but the Docker one, and a Docker gate older than it).
+     *  Optional only so older fixtures still type-check; the real handler always sets it. */
+    changeScope: GateChangeScopeWireSchema.nullable().optional(),
     /** Legacy 223: up to `ENABLING_WORKSPACES_LIMIT` (`application/gates/store.ts`) of the
      *  workspaces whose calls to some of this instance's Operations the gate refuses until they
      *  align and publish (`GateAwaitingWorkspaceWireSchema`), by name. Only the platform

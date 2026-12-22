@@ -81,7 +81,10 @@ jobs:
     name: web-e2e
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: the screenshot gate allows no differing pixel (legacy 1137), and a
+    # new image can rasterise fonts differently. Moving it is a pull request of its own that takes
+    # every baseline again.
+    runs-on: ubuntu-26.04
     # A healthy run takes about twenty minutes: about six to bring the stack up and finish, and
     # 12.5 to 17 of tests on 2026-12-12/13 (the same suite on different runners). The test steps
     # carry their own, tighter limits below and playwright.config.ts stops after a handful of
@@ -918,13 +921,10 @@ jobs:
       # directly (no script-level `--` passthrough), so the flag reaches Playwright unmangled.
       # `=changed` (legacy 154) rewrites only the snapshots that fail the comparison. `=all` used to
       # rewrite every one, and no two renders are byte-identical: #517's regeneration rewrote 56
-      # PNGs, 30 of them noise inside the tolerance. The cost is that a change under
-      # `maxDiffPixelRatio` keeps the old PNG, and the tolerance is a share of the frame, so the
-      # same change can fail at 768 and stay under it at 1280 and 1440 (#1825, legacy 1136).
-      # screenshot.spec.ts therefore takes a page's other widths again whenever this run rewrote
-      # one of them: a regeneration rewrites a page's whole family, never one width of it. Per-run
-      # values (logins, ids, times) are masked (`e2e/lib/determinism.ts` `MASK_SELECTORS`,
-      # `[data-volatile]`) so they do not eat the tolerance.
+      # PNGs, 30 of them noise. The comparison allows no differing pixel (playwright.config.ts
+      # `maxDiffPixels: 0`, legacy 1137), so every width a change shows on is rewritten and none
+      # stays behind. Per-run values (logins, ids, times) are masked (`e2e/lib/determinism.ts`
+      # `MASK_SELECTORS`, `[data-volatile]`): one that is not turns every run red.
       - name: Run web e2e (regenerate gate baselines)
         if: ${{ github.event.inputs.update_baselines == 'true' }}
         timeout-minutes: 22
@@ -1020,8 +1020,7 @@ jobs:
       # actual", while the file was in fact written to the real snapshot path — the axe/copy-guard
       # baselines in content.spec.ts, which never hit that codepath, passed outright). Playwright
       # 1.62 no longer does that under `all` or `changed`: it writes the missing snapshot and passes
-      # (its `handleMissing`), failing it only in an ordinary run. screenshot.spec.ts's family
-      # retake relies on that. `!cancelled()`
+      # (its `handleMissing`), failing it only in an ordinary run. `!cancelled()`
       # still skips this on an actually-cancelled run. Download with `gh run download <run-id> -n
       # gate-baselines`, then copy `00-gates/__screenshots__/` and the two `*-baseline.json` files
       # it contains over the matching paths under `packages/web/e2e/00-gates/` and commit — see

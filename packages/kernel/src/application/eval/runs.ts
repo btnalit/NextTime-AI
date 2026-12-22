@@ -15,6 +15,7 @@ import {
   createEvaluationTask,
   getConfiguredTaskRuntime,
   startStepAttemptTask,
+  taskResultAsRead,
 } from '../task/index.js';
 import { readEvalBudget } from './budget.js';
 import {
@@ -319,7 +320,8 @@ export async function getEvalRun(
       error: trial.error,
       taskId: trial.task_id,
       assertions: trial.assertion_results,
-      result: trial.result ?? null,
+      // Legacy 192: a copy of the Task's result, read as it is.
+      result: taskResultAsRead(trial.result ?? null),
       calls: callsByTrial.get(trial.id) ?? [],
       costUsd: trial.cost_usd,
       tokens: Number(trial.tokens),

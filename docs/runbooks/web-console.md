@@ -94,7 +94,7 @@
 | 用户（`/platform/users`，P-A1，仅管理员） | `list_users{…, hideResidual}`（S6-A A6：缺省 `true`，可切换）`pendingOnly`（"清理待激活用户"候选） | `create_user` `update_user` `set_user_status`（对自己 409 `self_disable`）`reset_user_password` `merge_user` `set_user_budget`；`purge_user{userIds}`（批量 ≤ 200，`ConfirmTier high`，逐行 outcome） | 无 |
 | 模型与供应商（`/platform/models`，S6-B / S7-A，仅管理员） | `issue_llm_admin_token`（5 分钟平台 JWT，每次动作簇取一次、到期前 60 s 内重取）→ 直接调 caddy `/api/llm-admin/providers`（GET 列表：`credentialPresent` 布尔、`credentialSource: console\|env\|none`、`source: file\|store`、`overridesFile`、`lastTest`）——**不经 `/api/cap`**，内核不存供应商记录、不见密钥 | `/api/llm-admin/providers`（POST 新增）`/providers/:id`（PUT 编辑 / 覆盖 yaml 条目 / 停用，DELETE 仅 store 条目）`/providers/:id/test`（一次补全 + 一次工具调用往返）；`/providers/:id/secret`（S7-A，2026-09-22 维护者决定 ①：不走审批）—— `PUT`/`POST` 设置或更换控制台密钥，`DELETE` 清除（回退到 `apiKeyEnv`，详情抽屉里的表单，清除走 `ConfirmTier medium`）；`/model-discovery`（POST：按表单里的上游调一次 `GET <Base URL>/v1/models` 列出真实模型 id；密钥按 R-23 选——表单里输入的密钥只发往表单里的上游、已存控制台密钥只发往原上游、环境变量密钥只发往已配对的上游；不改任何东西，记 `platform.llm_provider_models_listed` 审计）。`/model-probe`（POST：对表单里勾选的至多 6 个模型逐个跑同一套补全 + 工具调用测试，上游与密钥规则同 `/model-discovery`，不存结果，记 `platform.llm_provider_models_probed` 审计）。会调上游的三个接口（`/test`、`/model-discovery`、`/model-probe`）按管理员限流：同时 2 个、再排队 4 个，每分钟至多 60 次上游调用（按最坏情况计：列模型 1、测试 3、探测每个模型 3），超出返回 429 `rate_limited`（`details.retryAfterSeconds`），不调上游，llm-proxy 日志记一行 warn；读上游响应体有上限（测试 / 探测 256 KiB，模型列表 8 MiB）。密钥只收不含空格的可打印 ASCII，表单当场提示；已存的控制台密钥或环境变量 / 密钥文件里的密钥若含空格、全角字符或换行（首尾空白会被去掉），llm-proxy 启动时按供应商记一行 warn（不记值、不阻断启动），转发请求直接返回 502 `upstream_key_invalid`（不调上游），列表返回 `credentialInvalid: true`，供应商卡片显示「密钥含非法字符，请重新填写」。新增表单把输入的 API 密钥在供应商建好后经 `/secret` 写入，并可保存后立即 `/test`；每次供应商变更 llm-proxy 重写 `models.json`（密钥变更不重写），本表下一行的工作区页随之看到新模型 | 无 |
 | 图谱（`/work/graph`，S6-D） | `list_types{kind:'object'}` `search{query, objectType?, limit, cursor}` `state_at{objectId, at}`（对象 + 两向全部 Fact；`at` 按页面挂载冻结）`get_object`（邻居名称，去重、并发 4）`list_conflicts{status:'open'}` `explain{nodeId}`（溯源抽屉） | 无 | 无 |
-| 集成（`/platform/integrations`，P-B1/P-B2a，仅管理员） | `list_connectors` `list_gate_instances` `get_gate_instance` `list_self_connections` `list_external_runtimes` `list_connector_presets`（S11 P1-F） | `set_connector_mode`（三态 + 按 Operation 禁用；`platform_preset` 现在对 http/mcp 也放开，仅 cli/ssh 仍被拒）`update_gate_instance`（改名 / 启用 / 禁用 / `vetted`）`confirm_gate_manifest`（R-18：已决定的门再 announce 出不同的清单时，详情抽屉列出新增 / 移除 / 变更的 Operation，确认后才生效）`test_gate_instance` `revoke_external_runtime`；门实例 tab 新增"新建门宿主实例"（`create_gate_instance`，http/mcp，从不携带凭证；S11 P1-F：先选「接入什么」，选平台自带的接入预设（如 RAGFlow）只填地址、发 `preset`，`#/platform/integrations?tab=instances&preset=<名字>` 直接打开它，能力包详情里「需要平台接入」且有同名预设的系统对管理员给出这条链接）、详情抽屉的"删除"（`delete_gate_instance`，`gate_in_use` 时提示先禁用）与共享凭证实例的"录入共享凭证"（`issue_gate_host_token` 拿 5 分钟令牌 → 浏览器直接 POST 给门宿主，内核不经手）；P0b 新增"自己接入的门" tab（工作区用 `create_connection` 自接的门，目标与门地址只显示协议、主机和端口；接入包表的"工作区自接"列点数字按接入包筛选）：逐行"暂停"（`suspend_self_connection`，可写原因；暂停后该门每个 Operation 都被拒、观察也一样，并吊销仍在用它的入口 Handle）/"恢复"（`resume_self_connection`） | 无 |
+| 集成（`/platform/integrations`，P-B1/P-B2a，仅管理员） | `list_connectors` `list_gate_instances` `get_gate_instance` `list_self_connections` `list_external_runtimes` `list_connector_presets`（S11 P1-F） | `set_connector_mode`（三态 + 按 Operation 禁用；`platform_preset` 现在对 http/mcp 也放开，仅 cli/ssh 仍被拒）`update_gate_instance`（改名 / 启用 / 禁用 / `vetted` / docker 门可以改动的 compose 项目 `changeScopeAllowed`，遗留 1153）`confirm_gate_manifest`（R-18：已决定的门再 announce 出不同的清单时，详情抽屉列出新增 / 移除 / 变更的 Operation，确认后才生效）`test_gate_instance` `revoke_external_runtime`；门实例 tab 新增"新建门宿主实例"（`create_gate_instance`，http/mcp，从不携带凭证；S11 P1-F：先选「接入什么」，选平台自带的接入预设（如 RAGFlow）只填地址、发 `preset`，`#/platform/integrations?tab=instances&preset=<名字>` 直接打开它，能力包详情里「需要平台接入」且有同名预设的系统对管理员给出这条链接）、详情抽屉的"删除"（`delete_gate_instance`，`gate_in_use` 时提示先禁用）与共享凭证实例的"录入共享凭证"（`issue_gate_host_token` 拿 5 分钟令牌 → 浏览器直接 POST 给门宿主，内核不经手）；P0b 新增"自己接入的门" tab（工作区用 `create_connection` 自接的门，目标与门地址只显示协议、主机和端口；接入包表的"工作区自接"列点数字按接入包筛选）：逐行"暂停"（`suspend_self_connection`，可写原因；暂停后该门每个 Operation 都被拒、观察也一样，并吊销仍在用它的入口 Handle）/"恢复"（`resume_self_connection`） | 无 |
 | 侧栏徽标 | `list_pending`（计数） | — | `action.pending` `action.updated` |
 | 侧栏工作区名 + 角色徽标 | `get_workspace`（S3.11，`caller` 字段是角色的权威来源，S3.13 起启用） | — | 无 |
 
@@ -330,10 +330,9 @@ gh workflow run e2e.yml --ref <branch> -f update_baselines=true
 # 2. 等它跑完（这一步等价于正常跑一遍 web-e2e，只是 Run web e2e 换成 --update-snapshots=changed
 #    且 axe/copy-guard 换成"写基线"模式——其余 15+ 个 spec 的断言不受影响，仍然是一次完整验证）。
 #    =changed 只重写比对失败的截图，其余 PNG 与检出的一模一样，所以第 3 步整目录覆盖后，
-#    git diff 里只有真正变了的那几张（遗留 154；以前用 =all，每次都把容差内的噪声一起重写）。
-#    例外是同一页面的三档：容差按整幅画面算，同一个改动可能在 768 上超出、在 1280 和 1440 上
-#    没超出（#1825，遗留 1136）。所以只要一页有一档被重写，screenshot.spec.ts 就把另外两档删掉重拍，
-#    这一页的三张总是同一次运行拍的，不用手工删图：
+#    git diff 里只有真正变了的那几张（遗留 154；以前用 =all，每次都把噪声一起重写）。
+#    容差是 0 个像素（遗留 1137），所以一个改动在哪几档看得见，就重写哪几档；没重写的那档和
+#    旧基线没有一个看得出不同的像素，不用手工删图：
 gh run watch <run-id>
 
 # 3. 下载 gate-baselines 产物（screenshot PNG + 两个 *-baseline.json），解压覆盖到本地：
@@ -343,17 +342,28 @@ cp /tmp/gate-baselines/00-gates/axe-baseline.json packages/web/e2e/00-gates/axe-
 cp /tmp/gate-baselines/00-gates/copy-guard-baseline.json packages/web/e2e/00-gates/copy-guard-baseline.json
 
 # 4. 提交，推送，让同一个 PR 再跑一次*普通*的 web-e2e（不带 update_baselines）——应该绿；
-#    再手动重跑一次确认不是巧合（截图/axe/文案守卫的确定性证据）。PR 正文写明每一页是哪一档在
-#    普通运行里超出了容差（看那次失败的报告），其余几档是跟着重拍的，审的人才不会以为三档都有实质变化：
+#    再手动重跑一次确认不是巧合（截图/axe/文案守卫的确定性证据）。PR 正文列出重出了哪几页、
+#    每页变了什么，审的人照着看图：
 gh pr checks <pr-number> --watch
 ```
 
 **基线只收紧不放宽**（`e2e/00-gates/ratchet.ts` 的设计）：axe 与文案守卫的基线是"今天已知的问题"
 清单，每条对应一个会修掉它的审计条目（S5 对比度、S6 命中区、S8 字号……）；新问题会让 CI 红，旧问题
 消失/减少不会——基线本身要等对应的修复 PR 合入后，再跑一次 §"生成/更新基线"把它收窄，不能顺手在
-无关 PR 里放宽。截图基线同理：`maxDiffPixelRatio: 0.01`（`playwright.config.ts`）是起始阈值，只在
-有真实证据（多次绿跑之间仍然抖动、且人工确认像素差异只是抗锯齿/字体微调）时才放宽，不能因为一次
-CI 红就直接调松了事。
+无关 PR 里放宽。截图基线同理：容差是 `maxDiffPixels: 0`（`playwright.config.ts`，遗留 1137）。这个数是量出来的：
+8 台 runner 各拍一遍全部 156 张，同一张图的任意两次之间，只有成员的随机 id 没遮住的地方不同（已遮），其余没有一个像素不同；
+而页面上一个数字变了只差 2 到 11 个像素，留一点余量就看不见它。只在有真实证据（同一个提交的两次运行
+仍然不同，并且说得出是什么在变）时才放宽，写成像素数，不写成比例；不能因为一次 CI 红就调松了事。
+
+**截图门红了，而你没想改这一页**，先看那次运行的 `playwright-report` 产物里的 diff 图：
+
+- 差在一个 id、时间、日期这类每次运行（或每个月）都不同的值上：给那个元素加 `data-volatile`（时间用
+  `<time>`），不要放宽容差；
+- 差在内容或样式上：是这个 PR 或刚合进来的 main 带来的，确认是想要的再按上面 1-4 步重出基线；
+- 很多页面同时差、而代码没动：多半是 Playwright 的 Chromium 或 runner 镜像换了字体栅格化。`web-e2e` 的 runner 版本写死在
+  `e2e.yml`，换它（或升 Playwright）单独开一个 PR，全部重出；
+- 只有 `state-chat-with-reply` 在重试里差几十个像素：看第一次是为什么失败的（例如等回复超时）。第一次留下的对话
+  让左栏的「进行中 / 已归档」计数变了，重试一定会红，要整个作业重跑，不是基线的问题。
 
 **六条旅程**（`e2e/journeys/README.md` 有完整的"一条旅程怎么写"约定）：今天只有 ③ 审批一个执行类
 动作、⑥ 添加成员并让其可用 是真实通过的——这两条依赖的能力（`approve`、`add_member`）本来就是

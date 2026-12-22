@@ -318,6 +318,10 @@ export function TriggerProposalActions({
                   `It replaces revision ${trigger.revision ?? ''}, in force now, from its next time; a goal already started is not affected`,
                 ),
             t(
+              '每次运行都不能直接访问公网，只能通过门访问已连接的系统',
+              'No run can reach the public internet directly; it reaches connected systems only through their gates',
+            ),
+            t(
               '确认前会像你自己建的一样再检查一次：你的角色、时间表、预算、只读 Worker、工作区日成本上限、你生效中的定时任务数',
               'It is checked again as if you made it yourself: your role, the schedule, the budget, the read-only Worker, the workspace’s daily cost cap and your active scheduled tasks',
             ),

@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import {
   type CredentialResolver,
@@ -6,12 +7,14 @@ import {
   JsonFileIdempotencyStore,
   type ResolvedCredential,
   createAnnouncer,
+  createChangeScopeReader,
   createGatekeeperServer,
   loadGateKernelToken,
   parseManifestJson,
   resolveGateDataDir,
 } from '@nexttime/gatekeeper-base';
 import type { Operation } from '@nexttime/shared';
+import { type ChangeScope, createChangeScope } from './change-scope.js';
 import { createDockerClient, parseDockerConnection } from './docker-client.js';
 import { createDockerTransport } from './transport.js';
 
@@ -55,6 +58,7 @@ async function loadManifest(path: string | undefined): Promise<Operation[]> {
 export interface BuiltDockerGate {
   readonly gate: GatekeeperBase;
   readonly app: ReturnType<typeof createGatekeeperServer>;
+  readonly changeScope: ChangeScope;
 }
 
 export async function buildDockerGate(
@@ -71,24 +75,34 @@ export async function buildDockerGate(
   // docker-client.ts's own module doc comment for the cutover this replaces.
   const connection = parseDockerConnection(env.DOCKER_HOST, socketPath);
 
-  const transport = createDockerTransport(createDockerClient({ connection }));
+  const client = createDockerClient({ connection });
+  const changeScope = createChangeScope({
+    client,
+    ownContainerId: hostname(),
+    readAllowed: createChangeScopeReader({ env }),
+  });
+  const transport = createDockerTransport(client, changeScope);
   const idempotencyStore = new JsonFileIdempotencyStore(dataDir);
   const credentialResolver = new NoCredentialResolver();
 
   const gate = new GatekeeperBase({ manifest, transport, credentialResolver, idempotencyStore });
   const app = createGatekeeperServer({ gate, logger: true, token });
-  return { gate, app };
+  return { gate, app, changeScope };
 }
 
 export async function startDockerGate(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ app: BuiltDockerGate['app']; close(): Promise<void> }> {
-  const { gate, app } = await buildDockerGate(env);
+  const { gate, app, changeScope } = await buildDockerGate(env);
   const port = Number(env.GATE_PORT ?? DEFAULT_PORT);
   const host = env.GATE_BIND_ADDR ?? '0.0.0.0';
   await app.listen({ port, host });
   // P-B1: announce this gate to the kernel (GATE_ID / GATE_CONNECTOR / KERNEL_URL; no-op without).
-  const announcer = createAnnouncer({ env, manifest: gate.describeOperations() });
+  const announcer = createAnnouncer({
+    env,
+    manifest: gate.describeOperations(),
+    changeScope: () => changeScope.announced(),
+  });
   announcer.start();
   return {
     app,

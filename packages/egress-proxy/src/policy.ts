@@ -38,8 +38,9 @@ export interface SourcePolicy {
   deny?: string[];
   /** S10 E3-2-0: this source may reach nothing through this proxy — every request is denied
    *  (`source-deny-all`) before any hostname rule or DNS lookup, whatever `allow` / `deny` say.
-   *  worker-supervisor sets it for an evaluation Task's container, which talks only to the kernel
-   *  and llm-proxy (both on the workers network, never through this proxy). */
+   *  worker-supervisor sets it for each run the kernel starts with `egressDenyAll` (evaluation,
+   *  planning, review, scheduled tasks); such a container talks only to the kernel and llm-proxy
+   *  (both on the workers network, never through this proxy). */
   denyAll?: boolean;
   /** Leftover 87: logged with every observation from this source; never part of any decision. */
   correlationId?: string;

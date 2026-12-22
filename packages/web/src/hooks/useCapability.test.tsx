@@ -347,6 +347,41 @@ describe('useCapabilityList', () => {
     ]);
   });
 
+  it('legacy 1141: a value the envelope carries beside its rows is kept through loadMore and a reload — the most recent page’s', async () => {
+    const caller = scriptedCaller([
+      () => Promise.resolve({ items: [1], nextCursor: 'c1', maxTokenBudget: 2_000_000 }),
+      () => Promise.resolve({ items: [2], maxTokenBudget: 3_000_000 }),
+      // The reload re-walks both pages.
+      () => Promise.resolve({ items: [1], nextCursor: 'c1', maxTokenBudget: 3_000_000 }),
+      () => Promise.resolve({ items: [2], maxTokenBudget: null }),
+    ]);
+    const { result } = renderHook(
+      () => useCapabilityList<number>(caller, 'list_worker_definitions'),
+      { wrapper: PermissionsProvider },
+    );
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+    expect(result.current.state.status === 'ready' && result.current.state.data).toEqual({
+      items: [1],
+      nextCursor: 'c1',
+      maxTokenBudget: 2_000_000,
+    });
+    await act(async () => {
+      await result.current.loadMore();
+    });
+    expect(result.current.state.status === 'ready' && result.current.state.data).toEqual({
+      items: [1, 2],
+      maxTokenBudget: 3_000_000,
+    });
+    await act(async () => {
+      await result.current.reload();
+    });
+    expect(result.current.state.status === 'ready' && result.current.state.data).toEqual({
+      items: [1, 2],
+      maxTokenBudget: null,
+    });
+    expect(caller.calls).toHaveLength(4);
+  });
+
   it('S8 W1-A4: `autoLoadAll` walks every page without a manual loadMore()', async () => {
     const caller = scriptedCaller([
       () => Promise.resolve({ items: [1], nextCursor: 'c1' }),

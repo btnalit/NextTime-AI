@@ -1754,6 +1754,42 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
       });
 
+      it('legacy 192: a value under a secret-named field of it reads masked to its person, and as reported to the segment that works on from it', async () => {
+        const person = await newMember('owner');
+        const first = await delegateGated(person);
+        await asAdmin((client) =>
+          client.query(
+            'update tasks set token_budget = 100000 where workspace_id = $1 and id = $2',
+            [workspaceId, first.taskId],
+          ),
+        );
+        await ingest([usage(first.claims, 80_000)]);
+        await dispatchCapability(
+          { pool },
+          { channel: 'handle', claims: first.claims },
+          'report_task_result',
+          {
+            summary: 'Rack r1 read.',
+            output: { db: { host: 'db-1', password: 'plain-word-1' } },
+            unfinished: ['Read rack r2'],
+          },
+        );
+        await deliver(first.taskId);
+        const second = await continued(first);
+        const read = async (caller: ResolvedCaller) =>
+          (
+            (await dispatchCapability({ pool }, caller, 'get_task', {
+              taskId: second.taskId,
+            })) as Shown
+          ).continuationOf;
+        expect((await read(human(person, 'owner')))?.output).toEqual({
+          db: { host: 'db-1', password: '[redacted]' },
+        });
+        expect((await read({ channel: 'handle', claims: second.claims }))?.output).toEqual({
+          db: { host: 'db-1', password: 'plain-word-1' },
+        });
+      });
+
       describe('W3-3d: a segment that asks again what its chain asked', () => {
         type Asked = { id: string; status: string; failureKind?: string | null };
         /** `segment` asks to restart `host` — under `idempotencyKey` when given. */

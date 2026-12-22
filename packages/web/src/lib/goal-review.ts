@@ -238,8 +238,8 @@ export const REVIEW_UNAVAILABLE_TEXT: Readonly<
     'The platform’s goal reviewer has no published version',
   ],
   subject_missing: [
-    '要评的步骤没有成功，或者成功了但既没有输出也没有文件',
-    'A step to review did not succeed, or succeeded with neither output nor files',
+    '要评的步骤没有成功，或者成功了但没有输出、产物正文或文件',
+    'A step to review did not succeed, or succeeded with no output, artifact text or files',
   ],
   no_budget: [
     '目标剩下的 token 预算不够评审用',

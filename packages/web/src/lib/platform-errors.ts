@@ -237,6 +237,15 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     zh: '在你查看之后它有了新版本，本次没有写入任何内容。请先看最新版本，再决定是否操作',
     en: 'A newer version appeared after you looked at it — nothing was written. Look at the latest version before acting on it',
   },
+  // Legacy 1153 (`update_gate_instance` `changeScopeAllowed`).
+  change_scope_not_applicable: {
+    zh: '这个门没有报告它能改动哪些项目，设不了；没有写入任何内容。门升级到同一版本并重新上报后再设',
+    en: 'This gate does not report which projects it could change, so none can be set — nothing was written. Set them once the gate runs the same version and has announced itself again',
+  },
+  change_scope_platform_project: {
+    zh: '选中的项目里有平台自己的 compose 项目，门永远不会改动它；没有写入任何内容。刷新页面会标出是哪一个，再重新勾选保存',
+    en: "The selection includes the platform's own compose project, which the gate never changes — nothing was written. Reload the page to see which one it is, then pick and save again",
+  },
   no_pending_manifest: {
     zh: '这个门实例没有待确认的公告清单',
     en: 'This gate instance has no announced manifest awaiting confirmation',
