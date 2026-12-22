@@ -436,6 +436,50 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
     });
 
+    it('legacy 1172: a string of the report that is JSON text is stored read by its field names, however it is laid out; a field that holds a value is not', async () => {
+      const { taskId, claims } = await spawnWorkerRun();
+      const config = { credentials: { user: 'plain-word-1', pin: 73190246 }, port: 5432 };
+      const spread = JSON.stringify(config, null, 2);
+      const ordinary = JSON.stringify({ host: 'db-1', port: 5432 }, null, 2);
+      const result = (await dispatchCapability(
+        { pool },
+        { channel: 'handle', claims },
+        'report_task_result',
+        {
+          summary: JSON.stringify({ handle: 73190246, port: 5432 }),
+          findings: [spread, ordinary],
+          evidence: [{ kind: 'config', content: { text: spread } }],
+          artifacts: [
+            { path: 'db.json', content: spread },
+            { path: 'host.json', content: ordinary },
+          ],
+          output: { note: spread, ordinary, db: { password: 'plain-word-2' } },
+        },
+      )) as { activityId: string };
+
+      const stored = await inTx(ownerId, async (client) => {
+        const task = await client.query<{ result: Record<string, unknown> }>(
+          'select result from tasks where workspace_id = $1 and id = $2',
+          [workspaceId, taskId],
+        );
+        const activity = await client.query<{ metadata: Record<string, unknown> }>(
+          'select metadata from activities where workspace_id = $1 and id = $2',
+          [workspaceId, result.activityId],
+        );
+        return { result: task.rows[0]?.result, metadata: activity.rows[0]?.metadata };
+      });
+      const text = JSON.stringify(stored);
+      expect(text).not.toContain('plain-word-1');
+      expect(text).not.toContain('73190246');
+      expect(stored.result).toMatchObject({
+        summary: '{"handle":"[redacted]","port":5432}',
+        findings: [expect.stringContaining('"port": 5432'), ordinary],
+        artifacts: [{ path: 'db.json' }, { path: 'host.json', content: ordinary }],
+        // What fills a field is masked on read, not here (legacy 192).
+        output: { ordinary, db: { password: 'plain-word-2' } },
+      });
+    });
+
     it('legacy 192: a value under a secret-named field of the report is stored as reported and masked on every read of it; the proposal half reads as a draft does', async () => {
       const marker = randomUUID().slice(0, 8);
       const gatekeeperId = await inTx(ownerId, async (client) => {

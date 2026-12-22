@@ -1,4 +1,8 @@
-import { type WorkerResultCapabilityParams, storableValue } from '@nexttime/shared';
+import {
+  type WorkerResultCapabilityParams,
+  namesASecretField,
+  storableValue,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { redactSecrets } from '../../governance/redaction/index.js';
 import {
@@ -56,8 +60,19 @@ export async function reportEvaluationResult(
 ): Promise<EvaluationReportOutcome> {
   const { sessionJsonlPath: _pointer, ...contract } = report;
   const storable = storableValue(contract);
-  // Unbounded walk: the contract already passed its schema, and the scrubbed copy is stored.
-  const scrubbed = redactSecrets(storable.value, { maxNodes: Number.POSITIVE_INFINITY });
+  // Unbounded walks: the contract already passed its schema, and the scrubbed copy is stored. The
+  // report half as a real report's is (`scrubReport`, legacy 1172); the proposals, whose text is
+  // what the case judges, by the value rule alone.
+  const maxNodes = Number.POSITIVE_INFINITY;
+  const { proposedSkill, proposedOperations, ...reported } = storable.value;
+  const scrubbedReport = redactSecrets(reported, { jsonTextFields: namesASecretField, maxNodes });
+  const scrubbedProposals = redactSecrets(
+    {
+      ...(proposedSkill !== undefined ? { proposedSkill } : {}),
+      ...(proposedOperations !== undefined ? { proposedOperations } : {}),
+    },
+    { maxNodes },
+  );
   if (session.workerRunActivityId === null) {
     throw new Error(
       `evaluation report: WorkerRun ${session.workerRunId} has no Activity — cannot report for it`,
@@ -94,7 +109,10 @@ export async function reportEvaluationResult(
     actorPrincipalId,
     session.taskId,
     session.workerRunId,
-    scrubbed.value,
+    {
+      ...(scrubbedReport.value as Record<string, unknown>),
+      ...(scrubbedProposals.value as Record<string, unknown>),
+    },
   );
   return {
     result: {
@@ -104,7 +122,7 @@ export async function reportEvaluationResult(
       factIds: [],
       ...NOTHING_REFUSED,
     },
-    redactedValues: scrubbed.redactedValues,
+    redactedValues: scrubbedReport.redactedValues + scrubbedProposals.redactedValues,
     unstorableEscaped: storable.escaped,
   };
 }
