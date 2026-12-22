@@ -121,6 +121,10 @@ export type PlatformErrorCode =
   // R-18 (`confirm_gate_manifest`): nothing held, or the held manifest is not the one shown
   | 'no_pending_manifest'
   | 'manifest_changed'
+  // Legacy 1153 (`update_gate_instance`'s `changeScopeAllowed`): a gate that announces no change
+  // scope, or a list naming the platform's own project
+  | 'change_scope_not_applicable'
+  | 'change_scope_platform_project'
   // S6 A1 (`purge_workspace`; application/platform/purge-workspace.ts)
   | 'workspace_active'
   | 'retention_not_elapsed'

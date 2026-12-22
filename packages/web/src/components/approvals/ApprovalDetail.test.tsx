@@ -164,6 +164,43 @@ describe('ApprovalDetail (S6-A B2 / B3 / C25)', () => {
     expect(screen.queryByTestId('approval-failure-reason-truncated')).toBeNull();
   });
 
+  it.each([
+    [
+      'change_scope_list_unset: docker gate: operation "container.restart" refused — no platform administrator has set yet which compose projects this gate may change, so it cannot change container "blog-web-1" (compose project "blog"); they are set on this gate\'s instance in the platform console; nothing was changed',
+      '还没人设过这个门可以改动哪些 compose 项目',
+    ],
+    [
+      'change_scope_not_listed: docker gate: operation "container.restart" refused — container "blog-web-1" (compose project "blog") is not among the compose projects a platform administrator allowed this gate to change (allowed: home-assistant); nothing was changed',
+      '不在这个门可以改动的名单上',
+    ],
+    [
+      'change_scope_platform_project: docker gate: operation "compose.down" refused — compose project "nexttime-ai" is part of the platform itself, which this gate never changes; nothing was changed',
+      '请换一个目标',
+    ],
+    [
+      'change_scope_no_project: docker gate: operation "container.restart" refused — container "scratch" belongs to no compose project, and this gate only changes containers of the compose projects a platform administrator allowed; nothing was changed',
+      '目标容器不属于任何 compose 项目',
+    ],
+  ])(
+    'legacy 1153: a change the docker gate refused says which rule and who acts: %s',
+    (answer, says) => {
+      const reason = `operation_refused: ${answer}`;
+      renderDetail({
+        status: 'failed',
+        failedAt: '2026-12-21T07:00:00.000Z',
+        failureKind: 'refused',
+        failureReason: reason,
+      });
+      const step = screen.getByTestId('approval-failure-next-step');
+      expect(step.getAttribute('data-error-code')).toBe('operation_refused');
+      expect(step.textContent).toContain(says);
+      expect(screen.getByTestId('approval-failure').textContent).not.toContain('接口清单');
+      expect(screen.getByTestId('approval-failure-reason-text').textContent).toBe(
+        `原因：${reason}`,
+      );
+    },
+  );
+
   it("legacy 700 (UX acceptance of #1131, P2): a gate reason the console has copy for reads as its next step, the kernel's text folded under the technical details", () => {
     const failed = { status: 'failed', failedAt: '2026-10-16T07:00:00.000Z' } as const;
     const refusedReason = `target_refused: gatekeeper client: gate/apply not sent — gate endpoint "gate.example" is refused: ${describeOutboundTargetRefusal('plaintext-public')}`;

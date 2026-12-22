@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import type { Operation } from '@nexttime/shared';
+import type { GateAnnouncedChangeScope, Operation } from '@nexttime/shared';
 import {
   DEFAULT_INTERNAL_TOKEN_FILE,
   internalAuthorizationHeader,
@@ -15,7 +15,8 @@ import {
  * from `describe_operations` — via `POST /internal/gates/announce` on the internal plane, with
  * the gate's own credential (R-03: compose mounts `internal_gate_to_kernel` — gate-host:
  * `internal_gate_host_to_kernel` — at `/run/secrets/internal_token`; the kernel admits it on
- * announce only, plus gate-host's instance pull, never on another service's route).
+ * announce, plus a packaged gate's change-scope read (`change-scope.ts`) and gate-host's instance
+ * pull, never on another service's route).
  *
  * Opt-in: without `GATE_ID`, `GATE_CONNECTOR` and `KERNEL_URL` this is a no-op (accept fixtures,
  * ad-hoc gates and P-B2's host mode keep working unchanged). Never a credential: the body has no
@@ -50,6 +51,10 @@ export interface Announcer {
 export interface AnnouncerOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly manifest: readonly Operation[];
+  /** Legacy 1153: what this gate's change Operations could act on, asked before every
+   *  announcement (`docker compose` projects come and go). A gate that holds its changes to no
+   *  list leaves it out. It must settle promptly and never reject: the heartbeat waits for it. */
+  readonly changeScope?: () => Promise<GateAnnouncedChangeScope>;
   readonly log?: (line: string) => void;
   readonly fetchImpl?: typeof fetch;
   readonly setTimeoutImpl?: typeof setTimeout;
@@ -65,6 +70,8 @@ export interface AnnounceBody {
   readonly healthEndpoint: string;
   readonly displayName: string;
   readonly operations: readonly Operation[];
+  /** Legacy 1153: only a gate that holds its changes to a list of targets sends it. */
+  readonly changeScope?: GateAnnouncedChangeScope;
 }
 
 function transportKindOf(env: NodeJS.ProcessEnv): AnnounceBody['transportKind'] {
@@ -221,7 +228,10 @@ export function createAnnouncer(options: AnnouncerOptions): Announcer {
     return postAnnouncement({
       url,
       token,
-      body: announceBody,
+      body:
+        options.changeScope === undefined
+          ? announceBody
+          : { ...announceBody, changeScope: await options.changeScope() },
       fetchImpl,
       log,
       setTimer,

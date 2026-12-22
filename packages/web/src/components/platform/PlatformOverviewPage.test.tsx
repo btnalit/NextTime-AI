@@ -572,6 +572,56 @@ describe('PlatformOverviewPage', () => {
     );
   });
 
+  // Legacy 1153: after the upgrade a Docker gate changes nothing until an administrator says what it
+  // may change — said here, where an administrator looks first.
+  it('lists a gate that refuses every change until its compose projects are set', async () => {
+    const gate = (gateId: string, displayName: string, over: Record<string, unknown>) => ({
+      gateId,
+      displayName,
+      status: 'enabled',
+      enabledWorkspaceCount: 1,
+      changeScope: { kind: 'compose_project', platform: 'plat', available: ['app'], allowed: null },
+      ...over,
+    });
+    const http = scriptedHttp({
+      platform_overview: () => overview({ health: [] }),
+      list_workspaces: () => ({ items: [defaultWorkspaceRow()] }),
+      list_gate_instances: () => ({
+        items: [
+          gate('gate-docker', 'Docker', {}),
+          gate('gate-lost', 'Unsure', {
+            changeScope: {
+              kind: 'compose_project',
+              platform: null,
+              available: [],
+              allowed: ['app'],
+            },
+          }),
+          gate('gate-none', 'Settled', {
+            changeScope: { kind: 'compose_project', platform: 'plat', available: [], allowed: [] },
+          }),
+          gate('gate-off', 'Unused', { status: 'disabled', enabledWorkspaceCount: 0 }),
+          gate('gate-plain', 'Docs', { changeScope: null }),
+        ],
+      }),
+    });
+    renderPage(http);
+    const list = await screen.findByTestId('platform-attention-items');
+    const items = Array.from(list.querySelectorAll('[data-testid="platform-attention-item"]')).map(
+      (item) => item.textContent ?? '',
+    );
+    expect(items).toContainEqual(
+      expect.stringContaining('门「Docker」还没设可以改动哪些 compose 项目，正拒绝一切改动'),
+    );
+    expect(items).toContainEqual(
+      expect.stringContaining('门「Unsure」认不出平台自己的 compose 项目，正拒绝一切改动'),
+    );
+    expect(items.some((text) => /Settled|Unused|Docs/.test(text))).toBe(false);
+    expect(Array.from(list.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toContain(
+      '#/platform/integrations/gate-docker',
+    );
+  });
+
   it('renders an unattributed-actor recent-audit row (遗留 54) with a clear label, never blank or "null"', async () => {
     const http = scriptedHttp({
       platform_overview: () =>

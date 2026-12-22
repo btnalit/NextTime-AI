@@ -40,6 +40,7 @@ import {
   revokeEntryHandlesForConnector,
   revokeEntryHandlesInWorkspace,
   revokeExternalRuntime,
+  setChangeScopeAllowed,
   setSelfConnectionSuspension,
   toWireGateOperation,
   updateConnector,
@@ -238,6 +239,7 @@ export const updateGateInstanceHandler: CapabilityHandler = async (
     displayName?: string;
     status?: 'enabled' | 'disabled';
     trust?: 'byo' | 'vetted';
+    changeScopeAllowed?: readonly string[];
   };
   const before = await requireGateInstance(client, input.gateId);
   if (input.trust === 'vetted' && before.transportKind !== 'mcp') {
@@ -246,11 +248,17 @@ export const updateGateInstanceHandler: CapabilityHandler = async (
       'only an MCP gate instance can be marked vetted (design §6.3 MCP 信任分级)',
     );
   }
+  const allowed =
+    input.changeScopeAllowed === undefined
+      ? undefined
+      : changeScopeAllowedFor(before, input.changeScopeAllowed);
   // Legacy 254: a disable leaves the instance enableable by no workspace — locked before the
   // change, its open enable requests ended after it.
   const disables = input.status === 'disabled';
   if (disables) await lockGateInstancesAvailabilityExclusive(client, [input.gateId]);
   await updateGateInstance(client, input.gateId, input);
+  const allowedBefore =
+    allowed === undefined ? undefined : await setChangeScopeAllowed(client, input.gateId, allowed);
   const after = await requireGateInstance(client, input.gateId);
   const cancelledRequests = disables
     ? await cancelGateInstanceEnableRequests(client, [input.gateId])
@@ -259,11 +267,45 @@ export const updateGateInstanceHandler: CapabilityHandler = async (
     result: await shownGateInstance(client, after),
     resourceType: 'gate_instance',
     resourceId: after.gateId,
-    ...(cancelledRequests.length > 0
-      ? { auditPayload: cancelledGateInstanceEnableRequestsAuditPayload(cancelledRequests) }
+    ...(cancelledRequests.length > 0 || allowed !== undefined
+      ? {
+          auditPayload: {
+            ...(cancelledRequests.length > 0
+              ? cancelledGateInstanceEnableRequestsAuditPayload(cancelledRequests)
+              : {}),
+            // Legacy 1153: what the gate may change is an authority decision — both lists, so the
+            // row says what was granted and what was taken away.
+            ...(allowed !== undefined
+              ? { changeScope: { before: allowedBefore, after: allowed } }
+              : {}),
+          },
+        }
       : {}),
   };
 };
+
+/** Legacy 1153: the list as it is stored — sorted, each name once — or the refusal: a gate that
+ *  announces no change scope reads no list, and the platform's own project is never listed (the
+ *  gate refuses it whatever the list says; storing it would show an administrator a permission that
+ *  does not exist). */
+function changeScopeAllowedFor(
+  instance: GateInstanceWire,
+  requested: readonly string[],
+): readonly string[] {
+  if (!instance.changeScope) {
+    throw new PlatformAdminError(
+      'change_scope_not_applicable',
+      `gate instance "${instance.gateId}" announces no change scope — only a gate that holds its changes to a list of targets takes one`,
+    );
+  }
+  if (instance.changeScope.platform !== null && requested.includes(instance.changeScope.platform)) {
+    throw new PlatformAdminError(
+      'change_scope_platform_project',
+      `"${instance.changeScope.platform}" is the platform's own compose project — the gate never changes it, so it cannot be listed`,
+    );
+  }
+  return [...new Set(requested)].sort();
+}
 
 /**
  * `confirm_gate_manifest` (R-18, decision D-18): adopts the instance's held announcement as the

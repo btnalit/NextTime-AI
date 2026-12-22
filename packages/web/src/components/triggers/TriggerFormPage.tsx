@@ -1035,6 +1035,13 @@ function TriggerForm({
                       )}
               </p>
               {errors.readOnly ? <p className="field-error">{errors.readOnly}</p> : null}
+              {/* Legacy 1050: whichever it runs — the kernel denies the containers of its runs. */}
+              <p className="field-hint" data-testid="trigger-form-no-internet">
+                {t(
+                  '每次运行都不能直接访问公网，只能通过门访问已连接的系统。',
+                  'No run can reach the public internet directly; it reaches connected systems only through their gates.',
+                )}
+              </p>
             </div>
 
             <fieldset className="stack-s" data-testid="trigger-form-budget">

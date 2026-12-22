@@ -39,7 +39,8 @@ import {
 
 export type AttachmentParseAttempt =
   | { readonly kind: 'answered'; readonly result: AttachmentParseResult }
-  | { readonly kind: 'not_reached'; readonly why: 'not_connected' }
+  /** `not_taken`: connected, then lost or silent before the parser said 100. */
+  | { readonly kind: 'not_reached'; readonly why: 'not_connected' | 'not_taken' }
   | { readonly kind: 'not_reached'; readonly why: 'status'; readonly status: number }
   | { readonly kind: 'no_answer'; readonly why: 'lost' | 'timed_out' }
   | {
@@ -81,6 +82,7 @@ export function createAttachmentParserClient(
     bytes: Uint8Array,
   ): Promise<AttachmentParseAttempt> {
     return new Promise((resolve) => {
+      let connected = false;
       // The parser said 100: from here on the file is being sent.
       let handedOver = false;
       let settled = false;
@@ -103,21 +105,21 @@ export function createAttachmentParserClient(
         request.destroy();
         resolve(attempt);
       };
-      const lost = () =>
+      const unanswered = (why: 'lost' | 'timed_out') =>
         done(
           handedOver
-            ? { kind: 'no_answer', why: 'lost' }
-            : { kind: 'not_reached', why: 'not_connected' },
+            ? { kind: 'no_answer', why }
+            : { kind: 'not_reached', why: connected ? 'not_taken' : 'not_connected' },
         );
-      const timer = setTimeout(
-        () =>
-          done(
-            handedOver
-              ? { kind: 'no_answer', why: 'timed_out' }
-              : { kind: 'not_reached', why: 'not_connected' },
-          ),
-        options.readTimeoutMs,
-      );
+      const lost = () => unanswered('lost');
+      const timer = setTimeout(() => unanswered('timed_out'), options.readTimeoutMs);
+      request.on('socket', (socket) => {
+        if (!socket.connecting) connected = true;
+        else
+          socket.once('connect', () => {
+            connected = true;
+          });
+      });
       request.on('continue', () => {
         if (settled) return;
         handedOver = true;

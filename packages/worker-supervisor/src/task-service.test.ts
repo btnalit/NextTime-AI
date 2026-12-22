@@ -870,7 +870,7 @@ describe('task-service Handle binding (the Handle never enters the container)', 
   });
 });
 
-describe('task-service deny-all egress for evaluation runs (S10 E3-2-0)', () => {
+describe('task-service deny-all egress (S10 E3-2-0: evaluation runs; legacy 1050: scheduled ones)', () => {
   /** An egress map whose writes fail (EACCES-style) while its reads still work. */
   function failingWrites(inner: EgressMapStore): EgressMapStore {
     return {
@@ -903,6 +903,18 @@ describe('task-service deny-all egress for evaluation runs (S10 E3-2-0)', () => 
     const outcome = await service.spawn({ ...spawnInput, egressDenyAll: false });
     expect(egressMap.read()[outcome.ip as string]).toEqual({ sourceId: 'worker:ws-1:run-1' });
     expect(docker.createCalls[0]?.labels).not.toHaveProperty('nexttime.egress-deny-all');
+  });
+
+  it('is only the source entry and the label: the container still reaches the kernel and llm-proxy without the proxy', async () => {
+    const denied = setup();
+    await denied.service.spawn({ ...spawnInput, egressDenyAll: true });
+    const usual = setup();
+    await usual.service.spawn(spawnInput);
+    const container = denied.docker.createCalls[0];
+    expect(container?.env).toContain('NO_PROXY=kernel,llm-proxy,localhost,127.0.0.1');
+    const { 'nexttime.egress-deny-all': label, ...labels } = container?.labels ?? {};
+    expect(label).toBe('true');
+    expect({ ...container, labels }).toEqual(usual.docker.createCalls[0]);
   });
 
   it('fails the spawn, unbinds the Handle and removes the container when the entry cannot be written', async () => {
