@@ -39,7 +39,7 @@ import { insertPendingContextItem } from './store.js';
  *
  * CB7 (C-007): three of the changes are also a notification for the requester (`notifications.ts`),
  * written in the same transaction and pushed once it commits — the goal completed, failed, or was
- * paused (`goalNotification`). Not when the requester's own act made the change (I-N5): their own
+ * paused (`goalNotification`). Not when the requester's own act made the change (I-NT5): their own
  * pause or hold, or a completion on their own word (`outcomeBasis: requester`, a paused run they
  * ended). The other changes are the requester's own (confirm, reject, resume, cancel, revise) or
  * the platform's steps on the way (verify, cleanup).

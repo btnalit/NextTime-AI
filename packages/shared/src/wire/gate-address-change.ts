@@ -34,7 +34,7 @@ export const GateAddressChangeImpactWireSchema = z
     /** Published WorkerDefinitions whose gates include this one. */
     workerDefinitionCount: z.number().int().nonnegative(),
     /** Requests of this gate not finished yet. Each runs only at the address it was made for
-     *  (I-A3): once the change is applied, one that has not run is refused there
+     *  (I-GA3): once the change is applied, one that has not run is refused there
      *  (`gate_address_changed`) and has to be made again. */
     inFlightActionRequestCount: z.number().int().nonnegative(),
   })
@@ -96,7 +96,7 @@ export type GateAddressChangeWire = z.infer<typeof GateAddressChangeWireSchema>;
 
 /** Legacy 715: how the gate's latest proposal that is no longer open ended, as its owner reads it
  *  (`get_gatekeeper`'s `lastAddressChangeOutcome`). Proposals of one gate follow one another (one
- *  open at a time, I-A2), so the latest created is the latest ended. */
+ *  open at a time, I-GA2), so the latest created is the latest ended. */
 export const GateAddressChangeOutcomeWireSchema = z
   .object({
     id: z.string(),

@@ -15,7 +15,7 @@ import { type AttachmentSegment, lineStarts } from './text.js';
  * application/attachment/units (C-005 AT4c; docs/attachment-parser-design-2026-12-11.md §3, 7.2
  * item 3, 7.3): a parsed file's text and its units — pure, no database.
  *
- * **The text.** The parser's answer is not trusted (I-P3) and counts no lines (I-P4): each unit's
+ * **The text.** The parser's answer is not trusted (I-AP3) and counts no lines (I-AP4): each unit's
  * text is normalized here — every `\r\n` and lone `\r` written `\n`, every C0 control character but
  * tab and line feed dropped and DEL with them, a lone surrogate written U+FFFD (the database could
  * not keep it as it is, and the text screened must be the text stored), and a `\n` added to one that
@@ -35,7 +35,7 @@ import { type AttachmentSegment, lineStarts } from './text.js';
 export interface AttachmentUnit {
   readonly ordinal: number;
   readonly kind: 'page' | 'sheet';
-  /** A worksheet's name (content: its uploader's alone, I-P5); `null` for a page. */
+  /** A worksheet's name (content: its uploader's alone, I-AP5); `null` for a page. */
   readonly name: string | null;
   readonly firstLine: number;
   readonly lineCount: number;

@@ -256,7 +256,9 @@ graph LR
 
 **CapabilityGrant**：`active → revoked | expired`。一个 Principal 对同一范围（`resource_type` × `resource_id`）同时只有一条 `active` 授权（遗留 647，数据库唯一约束兜底）：再授予已持有的范围返回那条授权、不新增行；撤销或过期之后再授予，才是一条新授权。
 
-GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegment、Trigger、TriggerRevision、Attachment 的状态机见 §5.10.5。
+**ConnectionRequest**（连接请求卡片，§5.1.4「建立」）：`requested → completed | cancelled`，两个都是终态。
+
+GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、AdminProposalSegment、Trigger、TriggerRevision、Attachment 的状态机见 §5.10.5。
 
 ### 5.6 认知状态与可见性
 
@@ -312,24 +314,39 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | 提醒人去看一件事 | `Notification*`（`NotificationKind`、`NotificationSubjectType`） | 站内通知 | 是指向某个资源的提醒，不是事实，也不是审批本身 |
 | 对话里上传的文件 | `Attachment*` | 附件 | 解析出的文字是不可信内容，不是 Fact；进图要另走抽取与人确认（未实现） |
 
-**不变量的前缀**。各份方案各自编号，前缀在这里登记，新方案先查这张表，不重用已有前缀：
+**不变量的前缀**。各份方案各自编号，前缀在这里登记，新方案先查这张表，不重用已有前缀；接着已有编号往下编的，另加一行。`scripts/guards/domain-terms.mjs` 按这张表核对文档与代码里出现的编号，也核对术语表的类型名；不变量用表格逐条写、编号单独占第一格，守卫才看得出两份文档各定义了一组：
 
 | 前缀 | 管什么 | 定义在哪 |
 |------|-------|---------|
 | I1–I19 | 平台基础 | 本文 §5.4 |
 | I-S5-1–I-S5-3 | S5 新增的三条巡检：违反本体 domain / range 的 Link 计数、`observed` 的 Fact 必须指明 Observation、卡在 `queued` 的 Task | `archive/e-r-s1-s9/development-tasks.md`「S5 新增不变量」；I-S5-1 在本文 §5.4 的 I2 一行引用 |
 | I-P1–I-P4 | 能力包 | `s10-evolution-plan-2026-10-04.md` §3.3 |
-| I-E1–I-E4、I-N1 | 评测、非进化（I-N1 只有这一条） | 同上 |
+| I-E1–I-E4、I-N1 | 评测、非进化（I-N1 只有这一条） | `s10-evolution-plan-2026-10-04.md` §3.3 |
 | I-G1–I-G9、I-AB1 | 目标级执行 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3、§4.6；本文 §5.10.4 有摘要 |
-| I-A1–I-A8 | 管理员 Agent 与变更计划 | 同上 §3.3 |
-| **I-PL1–I-PL7** | 目标规划器 | 本文 §5.10.4。代码注释里仍写 I-P1–I-P7，和能力包的 I-P 撞号；文档一律用 I-PL，代码注释的改名已交合并线程登记 |
+| I-G10–I-G16 | 目标里的操作步与审批步（方案，未实现） | `procedure-steps-in-goals-design-2026-12-22.md` |
+| I-A1–I-A8 | 管理员 Agent 与变更计划 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3 |
+| I-PI1–I-PI8 | 管理员 Agent 建议装能力包 | `admin-agent-packs-design-2026-11-06.md` §3 |
+| I-PL1–I-PL7 | 目标规划器 | 本文 §5.10.4 |
 | I-T1–I-T10 | 定时任务 | `console-backend-followup-design-2026-12-03.md` §5.7 |
-| I-AT、I-X | 附件、附件抽取 | 同上 §4.5；`attachment-extraction-design-2026-12-17.md` |
-| I-R | 脱敏边界 | `redaction-boundary-design-2026-11-27.md` |
-| I-M | 入口记忆 | `e4-entry-memory-plan-2026-12-10.md` |
-| I-H、I-F、I-Q | Handle 撤销与授权、步骤文件交接、动作资源冲突 | 只在代码注释与 `development-tasks.md` 的任务说明里，没有汇总表 |
+| I-T11–I-T18 | 定时任务的公网主机清单（方案，未实现） | `trigger-public-hosts-design-2026-12-22.md` |
+| I-NT1–I-NT5 | 站内通知：只有收件人能读写（I-NT1）；一个来源事件对一个收件人至多一行（I-NT2）；不含自由文本（I-NT3）；写入后只能标为已读（I-NT4）；不通知引起这次变化的本人（I-NT5） | 迁移 `linkage/0004_notifications.sql` 的头注释，那里写作 I-N1–I-N5 |
+| I-AT1–I-AT10 | 附件 | `console-backend-followup-design-2026-12-03.md` §4.5 |
+| I-AP1–I-AP7 | 附件解析服务 | `attachment-parser-design-2026-12-11.md` |
+| I-X1–I-X17 | 附件抽取（未实现） | `attachment-extraction-design-2026-12-17.md` |
+| I-GA1–I-GA5 | 自接入的门换地址 | 内核 `gate-address-change-handlers.ts` 的头注释 |
+| I-R1–I-R6 | 脱敏边界 | `redaction-boundary-design-2026-11-27.md` |
+| I-M1–I-M10 | 入口记忆 | `e4-entry-memory-plan-2026-12-10.md` |
+| I-H1–I-H2、I-F1–I-F6、I-Q1–I-Q5 | Handle 撤销与授权、步骤文件交接、动作资源冲突 | 只在代码注释与 `development-tasks.md` 的任务说明里，没有汇总表 |
 
-已知的撞号还有三处，都已登记，改名时换前缀：站内通知的迁移注释（`migrations/linkage/0004`）用了一组 I-N1–I-N5，那里的 I-N1 是「只有收件人能读写」，和非进化的 I-N1 不是一回事；`attachment-parser-design-2026-12-11.md` 在自己文内另用了一组 I-P1–I-P7（解析服务）；门换地址的代码注释（`gate-address-change-handlers.ts`）用了一组 I-A1–I-A5，和管理员 Agent 的 I-A 不是一回事，定义不在仓库文档里。
+迁移文件里还留着五组旧编号：已应用的迁移按校验和核对，连注释也不能改。读到时按下表换算，新的迁移只用新编号：
+
+| 迁移里写的 | 是哪一条 | 在哪些迁移 |
+|-----------|---------|-----------|
+| I-P1–I-P6 | I-PL1–I-PL6 | `goal/0014`–`goal/0016` |
+| I-P1–I-P7 | I-AP1–I-AP7 | `core/0069` |
+| I-N1–I-N5（`CB7 I-N4` 也出现在触发器的报错里） | I-NT1–I-NT5 | `linkage/0004`–`linkage/0007` |
+| I-A1–I-A5（`I-A3` 也出现在触发器的报错里） | I-GA1–I-GA5 | `core/0057`、`governance/0044` |
+| I-G2、I-G3 | I-PI2、I-PI3 | `governance/0040` |
 
 ### 5.10 S10 / S11 之后的增量（2026-12-22 对照 main）
 
@@ -400,7 +417,7 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | I-G9 | 只有当前计划、未取消目标的步骤能产生外部动作 | 三样：`request_action` 入口锁住 StepRun 检查；取消或修订步骤的同一事务里把它未开始的请求改成 `withdrawn`；数据库不许已撤回的请求再动。执行那一侧不另查 |
 | I-AB1 | 「不存在」检查只能在比基线更晚的观察上通过，且基线看到过它在 | 数据库触发器加 I-G5 检查器 |
 
-目标规划器（I-PL，此前只写在代码注释里，编号 I-P1–I-P7）：
+目标规划器（I-PL1–I-PL7）：
 
 | # | 不变量 | 机制 |
 |---|-------|------|
@@ -420,7 +437,7 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 
 #### 5.10.5 状态机
 
-转移表都在 `packages/shared/src/transitions.ts`，内核与数据库按它守；下面是读法，不是另一份定义。
+转移表都在 `packages/shared/src/transitions.ts`；下面是读法，不是另一份定义。
 
 **GoalRun**（执行状态与目标结果分开）：
 
@@ -441,13 +458,13 @@ running | paused | verifying ──cancel──▶ cancelling ──▶ cancelle
 
 **StepRun**：`pending → ready → running ⇄ waiting → succeeded | failed`；`failed → ready`（可重试且次数未满，或请求人恢复目标时点名重做这一步）；`running | waiting → ready`（接续：同一步换一个 Task 接着做）；未结束的可 `superseded`（被修订移除）或 `cancelled`；`pending | ready → skipped`。等待带原因：`approval`、`reconcile`、`external`、`acceptance`、`acceptance_unavailable`。失败带分类：`transient`、`authority_lost`、`contract_violation`、`verification_failed`、`outcome_unknown`、`action_refused`。
 
-**规划轮**：`running → proposed | applied | no_revision | failed | abandoned`。它不在 shared 的转移表里，由 `goal` 模块的表约束与规划轮代码守。
+**规划轮**：`running → proposed | applied | no_revision | failed | abandoned`。五个都是终态；数据库由 `goal` 模块的触发器守。
 
 **ChangeSegment**：`applied → verified | verification_failed`，两者可互转；三者都可 `rolled_back`（终态）。**现状**：段行在应用成功的同一事务里才写入，应用之前的阶段（干跑、审阅、摘要比对）不落成状态；S11 方案 §3.4 画的 `draft → submitted → validated → approved → applying` 没有实现成状态。
 
 平台段应用后记在平台自己的段表里（`PlatformChangeSegmentStatus`：`applied → rolled_back`），不进任何工作区的 ChangeSegment。
 
-**验收检查的一次执行**（`GoalAcceptanceCheckStatus`）：`pending`、`passed`、`failed`、`unavailable`、`superseded`；不在 shared 的转移表里，由 `goal` 模块的表约束守。
+**验收检查的一次执行**（`GoalAcceptanceCheckStatus`）：`pending → passed | failed | unavailable | superseded`，四个都是终态，再查一次是新的一行；数据库由 `goal` 模块的触发器守。
 
 **AdminProposalSegment**：`proposed → applied | rejected | withdrawn`，`applied → rolled_back`。整份提案的状态由各段派生（`proposed` / `partially_applied` / `applied` / `closed`），部分应用是合法状态。
 

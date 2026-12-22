@@ -94,10 +94,10 @@ import {
  *   active Handle is also excluded — an old/retired/superseded Source can never observe again
  *   regardless of how long it stays silent (see `checkCollectorSilent`'s own doc comment).
  *
- * ## Legacy 701 — I-A1
+ * ## Legacy 701 — I-GA1
  *
  * A self-connected gate moved by an approved address change is at the address that change moved
- * it to — the Gatekeeper Object's address and its self connection's key alike (`checkIA1`).
+ * it to — the Gatekeeper Object's address and its self connection's key alike (`checkIGA1`).
  *
  * ## S11 goal execution — I-G1, I-G2, I-G5, I-G6, I-G9
  *
@@ -709,7 +709,7 @@ async function checkIP1Link(client: PoolClient): Promise<InvariantCheckResult> {
 }
 
 // -------------------------------------------------------------------------------------------
-// I-A1 — a self-connected gate that moved is at the address its last applied change moved it to.
+// I-GA1 — a self-connected gate that moved is at the address its last applied change moved it to.
 // -------------------------------------------------------------------------------------------
 
 /**
@@ -718,13 +718,13 @@ async function checkIP1Link(client: PoolClient): Promise<InvariantCheckResult> {
  * `endpoint_key` in one transaction, so the gate is called where the workspace's other references
  * say it is. For every self connection whose gate had an address change applied, the latest one's
  * `to_endpoint` is the Object's `endpoint` (where the gate is called) and its `to_endpoint_key` the
- * row's `endpoint_key` (what a request is bound to, I-A3). The row's `endpoint` is not compared:
+ * row's `endpoint_key` (what a request is bound to, I-GA3). The row's `endpoint` is not compared:
  * it is the copy the platform plane shows, which the raw-secret scrub may cut
  * (`application/platform/scrub-raw-secrets.ts`, `selfConnectionAddresses`). A gate never moved is
  * not counted (its key is the landing's, core 0045); a row whose landing left no key is not
  * either. One violation per self connection.
  */
-async function checkIA1(client: PoolClient): Promise<InvariantCheckResult> {
+async function checkIGA1(client: PoolClient): Promise<InvariantCheckResult> {
   const result = await client.query<{
     workspace_id: string;
     gatekeeper_object_id: string;
@@ -750,7 +750,7 @@ async function checkIA1(client: PoolClient): Promise<InvariantCheckResult> {
       order by s.workspace_id, s.gatekeeper_object_id`,
   );
   return {
-    invariant: 'I-A1',
+    invariant: 'I-GA1',
     violations: result.rows.length,
     sample: result.rows
       .slice(0, SAMPLE_LIMIT)
@@ -943,7 +943,7 @@ export const INVARIANT_CHECK_IDS: readonly string[] = [
   'I-S5-3',
   'I-P1',
   'I-P1-LINK',
-  'I-A1',
+  'I-GA1',
   'I-G1',
   'I-G2',
   'I-G5',
@@ -987,7 +987,7 @@ export async function runInvariantChecks(
       await checkIS53(client),
       await checkIP1(client),
       await checkIP1Link(client),
-      await checkIA1(client),
+      await checkIGA1(client),
       await checkIG1(client, SAMPLE_LIMIT),
       await checkIG2(client, SAMPLE_LIMIT),
       await checkIG5(client, SAMPLE_LIMIT),

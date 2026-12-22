@@ -30,7 +30,7 @@ import { recordTaskTransition } from './transition-log.js';
 import { QuotaExceededError, TASK_ROW_COLUMNS, mapTaskRow } from './types.js';
 
 /**
- * application/task/planning-task (S11 GO9a; plan §4.1, §4.3, I-P1; migrations/task/0012,
+ * application/task/planning-task (S11 GO9a; plan §4.1, §4.3, I-PL1; migrations/task/0012,
  * goal/0014): the goal planner's Task — what a planning round of a GoalRun runs
  * (`application/goal/planner.ts`). Created like a step's attempt, in two halves: {@link
  * createPlanningTask} inside the advance that opens the round (the Task and its round commit
@@ -45,7 +45,7 @@ import { QuotaExceededError, TASK_ROW_COLUMNS, mapTaskRow } from './types.js';
  *     (concurrency, daily cost) and their effective model apply as to their own Workers; the
  *     goal's token budget caps its own (`tokenCap`), so its tokens count against the goal (I-G6);
  *   - a closed Handle: exactly {@link PLANNER_HANDLE_CAPABILITIES}, no gate resource, whatever the
- *     definition declares — it cannot observe, request an action or start a Worker (I-P1); its
+ *     definition declares — it cannot observe, request an action or start a Worker (I-PL1); its
  *     observation scope is empty and its container has no egress (`spawn.ts`);
  *   - its output contract, `PLANNER_OUTPUT_SCHEMA`, which `report_task_result` holds it to, then to
  *     the plan checks (`application/goal/planner.ts` `plannerReportProblems`);

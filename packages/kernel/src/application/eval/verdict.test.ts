@@ -152,7 +152,7 @@ describe('stageOutcome', () => {
     });
   });
 
-  it('contamination, then environments, then errored trials come before any rule', () => {
+  it('contamination, then environments, then errored trials come before any rule (I-E2)', () => {
     const base = [trial('baseline', true), trial('candidate', true)];
     expect(
       decided(

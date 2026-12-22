@@ -738,7 +738,7 @@ export const ERROR_NEXT_STEPS: Readonly<
     en: 'This address cannot be connected: it points into the platform network, its host name does not resolve, or it uses http:// to a public internet address. Use the external system’s final address (no redirect), and https:// for a public one.',
   },
   // Legacy 701: moving a self-connected gate to a new address (`*_gate_address_change`), and a
-  // request refused because its gate moved since it was made (`gate_address_changed`, I-A3).
+  // request refused because its gate moved since it was made (`gate_address_changed`, I-GA3).
   connection_secret_in_use: {
     zh: '这个连接密钥已经用过：接入过一个门（哪怕那个门后来换了密钥），或已经用于一次更换地址的申请。每个连接、每次更换都用自己的密钥：「直接注册门」里点「生成新的连接密钥」，换地址时关掉「更换地址」再打开，就有一把新的；把它放进门的 GATE_KERNEL_TOKEN_FILE 并重启门，再试。',
     en: 'This connection secret was already used: it connected a gate (even one that has had its secret replaced since), or served a proposal to move a gate. Every connection and every move gets its own: in “Register a gate directly” select “Generate a new connection secret”, or close “Move to a new address” and open it again, for a new one; put it in the gate’s GATE_KERNEL_TOKEN_FILE, restart the gate, and try again.',
@@ -1258,7 +1258,7 @@ const GATE_REASON_CODES = [
   'outcome_unknown',
   // Legacy 700: not sent — the gate's own endpoint is not an allowed target.
   'target_refused',
-  // Legacy 701 (I-A3): not sent — the gate moved to a new address after the request was made.
+  // Legacy 701 (I-GA3): not sent — the gate moved to a new address after the request was made.
   'gate_address_changed',
 ] as const;
 const GATE_REASON_PATTERN = new RegExp(`\\b(${GATE_REASON_CODES.join('|')})\\b`);

@@ -56,7 +56,7 @@ export async function platformGateIdForEndpoint(
 }
 
 /** A `GateTarget` as resolved for a call, with the address it dials in the kernel's one
- *  gate-address spelling (`normalizeGateEndpoint`). Legacy 701 (I-A3): the action executor compares
+ *  gate-address spelling (`normalizeGateEndpoint`). Legacy 701 (I-GA3): the action executor compares
  *  `endpointKey` with the address a request was made for (`action_requests.gate_endpoint_key`) — the
  *  very address this call would dial, not a second read of it. */
 export interface ResolvedGateTarget extends GateTarget {

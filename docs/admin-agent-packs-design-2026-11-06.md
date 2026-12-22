@@ -43,14 +43,14 @@
 
 ## 3. 不变量
 
-- I-G1 智能体不能安装：装包只经 `install_pack`（human 通道、owner、`actsForPerson`）。新能力 `propose_pack_install` 只写提案。
-- I-G2 一个装包建议段只含一项 `pack_install`，不与内容意图混在一个段里；一个提案只建议一个包（每个目标一段）。数据库约束保证前者（段的 `items` 含 `pack_install` 时长度为 1）。
-- I-G3 一条 pack 来源的安装记录若带提案溯源，则该提案段存在、指向本工作区、状态为 `proposed`（在同一事务里转 `applied`）、其唯一一项的包名与版本等于记录的 `source_name` / `source_version`，段的 `content_digest` 等于记录的 `source_digest`。数据库触发器保证（仿 0033 `change_segments_admin_proposal_guard`）。装包建议段的 `content_digest` 就是建议时那个包版本的摘要（`PackVersion.digest`，即这一版每次安装的源摘要）。
-- I-G4 一条安装记录最多回应一个提案段，一个提案段最多由一条记录回应（0033 已有唯一索引）。
-- I-G5 回滚这条安装记录，同一事务把提案段转 `rolled_back`（`rollback.ts` 已按 `segment.adminProposal` 处理，不区分来源，只要该列有值）。
-- I-G6 包版本以 owner 审阅时为准：建议的版本不是当前最新版时，不能按这个建议装（`install_pack` 本来就只装最新版并核对 `version`）。版本号相同但摘要不同（附加包目录里同一版本号被换了内容）也不能按这条建议装：内核在安装前比对，返回 409 `admin_proposal_pack_mismatch`，I-G3 的触发器再兜底。
-- I-G8 装包建议提案的 `source_name` 不表示「哪个包」。0032 把源名定义为提案新组件的命名空间（`derivePackComponentId(source_name, …)`），装包建议不派生任何组件，所以它的源名固定为 `pack-install`。包名和版本只放在段的那一项里。`checkAdminProposal` 的「源名不能是本部署自带包的名字」规则照旧，对它也成立：若部署真有一个叫 `pack-install` 的包，`propose_pack_install` 一律拒绝并说明。
-- I-G7 智能体对目标工作区仍只读得到段状态（F5 不变）。
+- I-PI1 智能体不能安装：装包只经 `install_pack`（human 通道、owner、`actsForPerson`）。新能力 `propose_pack_install` 只写提案。
+- I-PI2 一个装包建议段只含一项 `pack_install`，不与内容意图混在一个段里；一个提案只建议一个包（每个目标一段）。数据库约束保证前者（段的 `items` 含 `pack_install` 时长度为 1）。
+- I-PI3 一条 pack 来源的安装记录若带提案溯源，则该提案段存在、指向本工作区、状态为 `proposed`（在同一事务里转 `applied`）、其唯一一项的包名与版本等于记录的 `source_name` / `source_version`，段的 `content_digest` 等于记录的 `source_digest`。数据库触发器保证（仿 0033 `change_segments_admin_proposal_guard`）。装包建议段的 `content_digest` 就是建议时那个包版本的摘要（`PackVersion.digest`，即这一版每次安装的源摘要）。
+- I-PI4 一条安装记录最多回应一个提案段，一个提案段最多由一条记录回应（0033 已有唯一索引）。
+- I-PI5 回滚这条安装记录，同一事务把提案段转 `rolled_back`（`rollback.ts` 已按 `segment.adminProposal` 处理，不区分来源，只要该列有值）。
+- I-PI6 包版本以 owner 审阅时为准：建议的版本不是当前最新版时，不能按这个建议装（`install_pack` 本来就只装最新版并核对 `version`）。版本号相同但摘要不同（附加包目录里同一版本号被换了内容）也不能按这条建议装：内核在安装前比对，返回 409 `admin_proposal_pack_mismatch`，I-PI3 的触发器再兜底。
+- I-PI8 装包建议提案的 `source_name` 不表示「哪个包」。0032 把源名定义为提案新组件的命名空间（`derivePackComponentId(source_name, …)`），装包建议不派生任何组件，所以它的源名固定为 `pack-install`。包名和版本只放在段的那一项里。`checkAdminProposal` 的「源名不能是本部署自带包的名字」规则照旧，对它也成立：若部署真有一个叫 `pack-install` 的包，`propose_pack_install` 一律拒绝并说明。
+- I-PI7 智能体对目标工作区仍只读得到段状态（F5 不变）。
 
 ## 4. 决定（每条：结论、理由、被否的替代）
 
@@ -61,8 +61,8 @@
 
 **D2 提：新增 `propose_pack_install`（`admin_proposal` 组，`adminAgentOnly`，handle，propose）。**
 参数：`pack`、`version`（智能体看到的最新版）、`targetWorkspaceIds`（1–20，必须都在已选目标里）、`title`、`description`（为什么装）。
-写一条管理员提案：`source_name = 'pack-install'`（I-G8，#484 复核改；原稿写的 `source_name = pack` 与「源名不能是自带包名」的规则冲突）、`origin = 'agent'`，段的 `content_digest` 是包版本的摘要（I-G3），每个目标一段，段的 `items = [{ kind: 'pack_install', pack, version }]`。复用提案的全部治理：每日限额、目标必须已选（`admin_proposal_target_not_chosen` 先查）、不可用目标一律同码拒绝、熔断（被同一目标频繁拒绝）、撤回、回读、平台面列表。
-提案时校验：包在注册表里、版本是它的最新版、源名不能是自带包名的规则照旧（I-G8）；源名没有唯一约束（0032），同一时间可以有多份装包建议。
+写一条管理员提案：`source_name = 'pack-install'`（I-PI8，#484 复核改；原稿写的 `source_name = pack` 与「源名不能是自带包名」的规则冲突）、`origin = 'agent'`，段的 `content_digest` 是包版本的摘要（I-PI3），每个目标一段，段的 `items = [{ kind: 'pack_install', pack, version }]`。复用提案的全部治理：每日限额、目标必须已选（`admin_proposal_target_not_chosen` 先查）、不可用目标一律同码拒绝、熔断（被同一目标频繁拒绝）、撤回、回读、平台面列表。
+提案时校验：包在注册表里、版本是它的最新版、源名不能是自带包名的规则照旧（I-PI8）；源名没有唯一约束（0032），同一时间可以有多份装包建议。
 理由：显式的领域能力，工具描述短、模型不容易拼错（遗留 645 就是参数结构让模型首轮被拒）。
 否：在 `propose_admin_proposal` 里加第五种意图——要在一个段里禁止混用、apply 路径分叉，模型也更容易拼出被拒的组合。
 
@@ -72,7 +72,7 @@ owner 在「收到的管理员提案」里看到「建议安装能力包 P 第 N
 理由：「装包」只有一个能力、一个审阅界面、一套数字（I-A8 摘要、I-A4 确认、绑门）；提案只是「为什么」。
 否：在提案段里再包一层装包干跑——两套审阅界面，语义重复。
 
-**D4 安装记录的提案人列。** pack 来源的记录 `proposed_by` 照旧是 owner（装包的提出者与发布者都是 owner，与今天一致），另有四列溯源记录建议它的提案、段、平台用户与当时的显示名。迁移 governance 0040 放宽 `change_segments_proposer`：`pack` 来源允许四列全空或全有，并加 I-G3 的触发器、I-G2 的检查约束。旧代码读这些行不受影响（`proposed_by` 仍非空）。
+**D4 安装记录的提案人列。** pack 来源的记录 `proposed_by` 照旧是 owner（装包的提出者与发布者都是 owner，与今天一致），另有四列溯源记录建议它的提案、段、平台用户与当时的显示名。迁移 governance 0040 放宽 `change_segments_proposer`：`pack` 来源允许四列全空或全有，并加 I-PI3 的触发器、I-PI2 的检查约束。旧代码读这些行不受影响（`proposed_by` 仍非空）。
 
 **D5 智能体看目标的安装状态：推迟，不在本次。** 若要做，做法是一个定义者函数，只返回「已选目标 × 包」的**最近一条 pack 来源安装记录**（包名、版本、时间、是否已回滚），标明它是「安装记录」不是「当前状态」（定制过的不反映）。不读任何内容。先看第一、二片上线后「建议了已经装好的包、被拒」的频率再定。
 已装好的包被建议时：owner 的安装审阅显示「已是最新，无需安装」，拒绝时理由选「已安装」。这会计入熔断，是已知代价。
@@ -105,7 +105,7 @@ owner 在「收到的管理员提案」里看到「建议安装能力包 P 第 N
 
 ## 8. 验证
 
-- 内核单测 / 集成：`propose_pack_install` 的每条拒绝（未选目标、不可用目标、包不存在、版本非最新、限额、熔断）；`install_pack` 带段 id 的成功路径（记录四列、段转 applied、一行审计）与每条拒绝；I-G2 / I-G3 的数据库约束直接用 SQL 越过内核去撞；回滚安装记录连带段 `rolled_back`；不带段 id 的安装行为与今天逐字节一致。
+- 内核单测 / 集成：`propose_pack_install` 的每条拒绝（未选目标、不可用目标、包不存在、版本非最新、限额、熔断）；`install_pack` 带段 id 的成功路径（记录四列、段转 applied、一行审计）与每条拒绝；I-PI2 / I-PI3 的数据库约束直接用 SQL 越过内核去撞；回滚安装记录连带段 `rolled_back`；不带段 id 的安装行为与今天逐字节一致。
 - 守卫：`handles.test.ts` 上限名单与 `ADMIN_TOOL_CAPABILITY_NAMES` 同步；`pnpm contract:check` 快照；`ci:guards` 词表。
 - 迁移可逆性探针（#482 的声明式核对）。
 - 验收旅程（staging / 主机）：智能体列包 → 建议把一个未装的包装进两个目标 → 两个 owner 各自审阅安装 → 一个装、一个拒 → 智能体回读状态正确；再回滚那次安装，段转 `rolled_back`。

@@ -430,7 +430,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(onPlatform.segments[0]).toMatchObject({ authority: 'platform', status: 'proposed' });
     });
 
-    it('F6: refused when proposing — a gate_instance in a workspace segment, no connector or a generic one, a duplicate gate id, a credential in a target or OpenAPI address', async () => {
+    it('F6: refused when proposing — a gate_instance in a workspace segment, no connector or a generic one, a duplicate gate id, a credential in a target or OpenAPI address (I-A5)', async () => {
       const { agent } = await administrator();
       const target = await newTarget();
       const gateId = `aa3c1-${unique()}`;

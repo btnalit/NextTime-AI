@@ -168,7 +168,7 @@ export function selfConnectionAddressRewrite(
 /** Platform plane, legacy 701: an approved address change moves the self connection's address
  *  copy and its key with it (`approve_gate_address_change`,
  *  application/gateway/gate-address-change-handlers.ts), in the transaction that moves the
- *  Gatekeeper Object's — I-A1, the Object's endpoint and this row's key stay one address. Only from
+ *  Gatekeeper Object's — I-GA1, the Object's endpoint and this row's key stay one address. Only from
  *  the address the change was proposed from (`fromEndpointKey`; a backfilled row with no key
  *  matches on its address copy): `false` when the row is not there any more or moved since. The
  *  key's unique index (core 0045) refuses a second self connection at the new address, behind the

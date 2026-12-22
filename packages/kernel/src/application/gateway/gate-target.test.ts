@@ -64,7 +64,7 @@ describe('gate-target (R-01 / D-01: which credential a registered Gatekeeper get
     ).resolves.toMatchObject({ credential: { kind: 'none' } });
   });
 
-  // Legacy 701 (I-A3): the address a request is bound to and compared with, in one spelling — a
+  // Legacy 701 (I-GA3): the address a request is bound to and compared with, in one spelling — a
   // trailing slash or a host's case is not another address.
   it('keys the address the way a request records it', async () => {
     const client = catalogClient([]);

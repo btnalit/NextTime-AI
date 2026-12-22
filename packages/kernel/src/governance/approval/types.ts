@@ -84,7 +84,7 @@ export interface ActionRequestRow {
    *  and is ordered against every request of it (I-Q1, `queue.ts`) — every request made before
    *  that migration, and every one whose Operation declares no target or was not published (I17). */
   readonly target: ActionTarget | null;
-  /** Legacy 701, I-A3 (migrations/governance/0044_action_request_gate_endpoint_key.sql): the
+  /** Legacy 701, I-GA3 (migrations/governance/0044_action_request_gate_endpoint_key.sql): the
    *  Gatekeeper's address when this request was made, in the kernel's one gate-address spelling
    *  (`normalizeGateEndpoint`) — written once, never changed. The executor runs it only at that
    *  address (`gate_address_changed` otherwise). `null`: a request made before that migration on a

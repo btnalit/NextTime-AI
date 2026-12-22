@@ -732,7 +732,7 @@ describe('Skill and Worker files (P1-D)', () => {
     ).toMatch(/can never hold: delete_workspace_forever/);
   });
 
-  it('a suspected credential in a Skill or a Worker', async () => {
+  it('a suspected credential in a Skill or a Worker (I-A5)', async () => {
     const fake = 'abcdefghijklmnopqrstuvwxyz0123';
     expect(
       String(await loadWith({ skills: [skillFile('fix-it', 'd', `export API_TOKEN="${fake}"`)] })),

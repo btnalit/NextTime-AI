@@ -53,10 +53,10 @@ import { humanCaller, newWorkspace } from './traversal-fixture.js';
  * keyed by address (nothing leaves the process).
  *
  * What it proves: an approval moves the Gatekeeper Object and its self connection together, to the
- * proposed address with the proposed secret (I-A1, checked by the invariant checker too); nothing
+ * proposed address with the proposed secret (I-GA1, checked by the invariant checker too); nothing
  * is contacted before the cheap refusals; the new host's manifest must match, at proposal and again
- * at approval (I-A4); one open proposal per gate (I-A2) and one proposal per secret; a request made
- * at the old address is refused at the new one and the reaper asks no one about it (I-A3); a
+ * at approval (I-GA4); one open proposal per gate (I-GA2) and one proposal per secret; a request made
+ * at the old address is refused at the new one and the reaper asks no one about it (I-GA3); a
  * request made before requests were bound to an address blocks the approval; the secret is never
  * stored; the presence cache forgets the old host's answers.
  */
@@ -559,7 +559,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
       expect(applied).toMatchObject({ status: 'applied', decidedByLogin: admin.login });
 
-      // I-A1: the Object and the self connection are both at the new address; calls go there with
+      // I-GA1: the Object and the self connection are both at the new address; calls go there with
       // the new secret.
       const record = await gatekeeperRecord(gatekeeperId);
       expect(record?.endpoint).toBe(newEndpoint);
@@ -578,7 +578,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         credential: { kind: 'connection', workspaceId, salt: newSalt },
       });
       const checks = await runInvariantChecks(pool);
-      expect(checks.find((check) => check.invariant === 'I-A1')?.sample ?? []).not.toContain(
+      expect(checks.find((check) => check.invariant === 'I-GA1')?.sample ?? []).not.toContain(
         `${workspaceId}:${gatekeeperId} (change ${proposal.id})`,
       );
 
@@ -754,7 +754,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         ),
       ).toEqual({ status: 409, code: 'gate_address_preview_changed' });
 
-      // One open proposal per gate (I-A2).
+      // One open proposal per gate (I-GA2).
       const first = await previewAndPropose(gatekeeperId);
       const second = address('second');
       const secondSecret = await newSecret();
@@ -1227,7 +1227,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(JSON.stringify(ended)).not.toContain('pass@');
     });
 
-    it('I-A3: a request made at the old address is refused at the new one, and the reaper asks no host about it', async () => {
+    it('I-GA3: a request made at the old address is refused at the new one, and the reaper asks no host about it', async () => {
       const { gatekeeperId, endpoint } = await connectedGate();
       const requestId = await withWorkspace(
         pool,
@@ -1286,7 +1286,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
       expect(gates.runCalls).toEqual([]);
 
-      // The binding never changes once written.
+      // The binding never changes once written (governance 0044 calls I-GA3 I-A3).
       await expect(
         pool.query(
           `update action_requests set gate_endpoint_key = 'elsewhere'
@@ -1296,7 +1296,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       ).rejects.toThrow(/I-A3/);
     });
 
-    it('I-A3 under concurrency: a self connection without an address key binds new requests to the gate’s own address, and a new request and an approval wait for each other (#1156 review P2)', async () => {
+    it('I-GA3 under concurrency: a self connection without an address key binds new requests to the gate’s own address, and a new request and an approval wait for each other (#1156 review P2)', async () => {
       const { gatekeeperId, endpoint } = await connectedGate();
       // As core 0045's backfill left a self connection made before addresses were keyed.
       await writeAround(
@@ -1563,7 +1563,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((await gatekeeperRecord(gatekeeperId))?.endpoint).toBe(endpoint);
     });
 
-    it('I-A1: the checker counts a Gatekeeper whose self connection is not where its last applied change put it', async () => {
+    it('I-GA1: the checker counts a Gatekeeper whose self connection is not where its last applied change put it', async () => {
       const { gatekeeperId } = await connectedGate();
       const { proposal } = await previewAndPropose(gatekeeperId);
       await asAdmin('approve_gate_address_change', {
@@ -1572,7 +1572,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         previewDigest: (await listed(proposal.id)).previewDigest,
       });
       const sampleOf = `${workspaceId}:${gatekeeperId} (change ${proposal.id})`;
-      /** I-A1's sample with `sql` applied in a transaction rolled back afterwards. */
+      /** I-GA1's sample with `sql` applied in a transaction rolled back afterwards. */
       async function sampleAfter(sql: string): Promise<readonly string[]> {
         const client = await pool.connect();
         try {
@@ -1580,7 +1580,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           await client.query('set local session_replication_role = replica');
           await client.query(sql, [workspaceId, gatekeeperId]);
           const checks = await runInvariantChecks(poolOver(client));
-          return checks.find((check) => check.invariant === 'I-A1')?.sample ?? [];
+          return checks.find((check) => check.invariant === 'I-GA1')?.sample ?? [];
         } finally {
           await client.query('rollback');
           client.release();
@@ -1610,7 +1610,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         ),
       ).not.toContain(sampleOf);
       const after = await runInvariantChecks(pool);
-      expect(after.find((check) => check.invariant === 'I-A1')?.sample ?? []).not.toContain(
+      expect(after.find((check) => check.invariant === 'I-GA1')?.sample ?? []).not.toContain(
         sampleOf,
       );
     });

@@ -7,7 +7,7 @@ import { ATTACHMENT_PARSER_LIMITS, AttachmentParserCategorySchema } from '@nextt
  * category as the one argument; the answer goes to stdout as one JSON document, and the process
  * exits 0. Any other end — a non-zero exit, a signal, output that is not the answer — the parent
  * maps itself. Nothing a library prints reaches stdout: every console method is silenced before
- * anything is loaded, and stderr is discarded by the parent (I-P6).
+ * anything is loaded, and stderr is discarded by the parent (I-AP6).
  */
 
 for (const method of ['log', 'info', 'warn', 'error', 'debug', 'trace', 'dir', 'table'] as const) {

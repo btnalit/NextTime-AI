@@ -62,6 +62,11 @@ describe('containerChecks (legacy 1163)', () => {
     }
     expect(containerChecks(lines.join('\n')).join('\n')).not.toContain('SYNTHETIC');
   });
+
+  it('reads a check only where a line begins with it, not where the conversation quotes one', () => {
+    const line = 'nexttime-runtime check=model_address result=fail reason=unverifiable';
+    expect(containerChecks(`{"text":"${line}"}\nit printed ${line}`)).toEqual([]);
+  });
 });
 
 describe('CONTAINER_CHECK_LINES', () => {

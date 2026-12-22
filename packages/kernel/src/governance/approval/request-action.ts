@@ -346,7 +346,7 @@ async function assertNoContinuationActionInDoubt(
 }
 
 /**
- * Legacy 701, I-A3: the address a new request of `gatekeeperId` is bound to — the one address it
+ * Legacy 701, I-GA3: the address a new request of `gatekeeperId` is bound to — the one address it
  * may run at. Read under the self connection's `check` lock, which an approved address change
  * holds as `change` from before it counts the gate's unbound requests until it commits: either the
  * change waits for this transaction (and counts this request), or it committed before this read
@@ -355,7 +355,7 @@ async function assertNoContinuationActionInDoubt(
  *
  * A self-connected gate: the address as its self connection keys it, or — a self connection
  * recorded before addresses were keyed (core 0045's backfill left the key NULL) — the Gatekeeper
- * Object's own endpoint in the same spelling (I-A1: the key is that endpoint, normalized), so only
+ * Object's own endpoint in the same spelling (I-GA1: the key is that endpoint, normalized), so only
  * requests made before governance 0044 stay unbound. A catalog gate (no self connection): its
  * address is the platform instance's and never moves here — `null`.
  */

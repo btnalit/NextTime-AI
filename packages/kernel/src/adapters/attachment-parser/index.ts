@@ -23,7 +23,7 @@ import {
  *
  * What a call comes to ({@link AttachmentParseAttempt}) is what the processor decides by:
  *   - `answered`: a 200 whose body is the protocol's answer for this category
- *     (`attachmentParseResultSchemaFor`, strict) — not yet trusted beyond that (I-P3);
+ *     (`attachmentParseResultSchemaFor`, strict) — not yet trusted beyond that (I-AP3);
  *   - `not_reached`: the parser did not take the file — no socket, the connection refused, lost or
  *     silent before the parser said 100, or an answer other than 200 (400, 413, 503 busy or
  *     starting: not about this file). The file is not counted as handed over;
@@ -33,7 +33,7 @@ import {
  *     it), not JSON, or not the protocol. The file fails (`damaged`).
  *
  * Nothing here logs, and no attempt carries a message from the parser, the JSON reader or the
- * schema (I-P6): each can echo the answer — a half-written answer's text, an extra key's name.
+ * schema (I-AP6): each can echo the answer — a half-written answer's text, an extra key's name.
  * The kinds and numbers in an attempt are all a log line may name.
  */
 

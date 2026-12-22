@@ -223,7 +223,7 @@ describe('buildAdminProposalPack: refused, with every reason', () => {
     ]);
   });
 
-  it('a suspected credential, by path and never its value — in the content, the summary or the notes', async () => {
+  it('a suspected credential, by path and never its value — in the content, the summary or the notes (I-A5)', async () => {
     const token = `gh${'p_'}${'a1B2c3D4'.repeat(4)}`;
     const built = await build(
       {
@@ -256,7 +256,7 @@ describe('buildAdminProposalPack: refused, with every reason', () => {
     for (const problem of built.problems) expect(JSON.stringify(problem)).not.toContain(token);
   });
 
-  it('a suspected credential in a Worker: its own problem, at its path, not left to the loader', async () => {
+  it('a suspected credential in a Worker (I-A5): its own problem, at its path, not left to the loader', async () => {
     const token = `gh${'p_'}${'a1B2c3D4'.repeat(4)}`;
     const built = await build({
       sourceName: 'leaky-worker-pack',
@@ -281,7 +281,7 @@ describe('buildAdminProposalPack: refused, with every reason', () => {
     for (const problem of built.problems) expect(JSON.stringify(problem)).not.toContain(token);
   });
 
-  it('a suspected credential in an ontology family: its own problem, at its path, not left to the loader', async () => {
+  it('a suspected credential in an ontology family (I-A5): its own problem, at its path, not left to the loader', async () => {
     const token = `gh${'p_'}${'a1B2c3D4'.repeat(4)}`;
     const definition = parseOntologyDefinition(
       objectTypeYaml('Ticket').replace('description: d', `description: "log in with ${token}"`),

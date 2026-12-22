@@ -347,7 +347,7 @@ jobs:
       # The attachment parser's container probes (docs/attachment-parser-design-2026-12-11.md §11),
       # against this stack — the only place with the service's user, capabilities, read-only root,
       # no network, mem_limit and pids_limit. The isolation probe runs as process 1 of a one-off
-      # container of the service (I-P1, I-P2); the driver talks to the running service through the
+      # container of the service (I-AP1, I-AP2); the driver talks to the running service through the
       # kernel's read-only mount of the socket, with inputs it makes on the spot (a 50 MiB PDF, a
       # table near the text limit, a PDF that inflates to 2 GiB), and ends by stopping and starting
       # the service. The package is built on the runner only for the driver's inputs and the
