@@ -25,9 +25,10 @@ export function factRetireAuthorityOf(
   return servesPerson(ctx) ? 'ruling' : 'own_origin';
 }
 
-/** Runs one retiring store call for `capability`, with the store's refusals as the caller gets
- *  them: 403 with a {@link CapabilityCallRefusedError} (audited for a Handle, naming the Fact), or
- *  400 naming the param at fault. */
+/** Runs one store call that may retire a Fact for `capability` (an `assertFact` does when the
+ *  caller's own value changed), with the store's refusals as the caller gets them: 403 with a
+ *  {@link CapabilityCallRefusedError} (audited for a Handle, naming the Fact), or 400 naming the
+ *  param at fault. */
 export async function retireFactFor<T>(capability: string, retire: () => Promise<T>): Promise<T> {
   try {
     return await retire();
@@ -41,14 +42,14 @@ export async function retireFactFor<T>(capability: string, retire: () => Promise
       );
     }
     if (err instanceof FactRulingReasonRequiredError) {
-      throw invalidParam(
+      throw retireParamError(
         capability,
         'reason',
         'reason is required to retire a Fact from another origin than your own',
       );
     }
     if (err instanceof SupersedeNarrowsVisibilityError) {
-      throw invalidParam(
+      throw retireParamError(
         capability,
         'activityId',
         'activityId names an Activity that observed a private Source, so fewer people would see the replacement than see the Fact; name one that observed only workspace Sources, or omit it',
@@ -58,7 +59,8 @@ export async function retireFactFor<T>(capability: string, retire: () => Promise
   }
 }
 
-function invalidParam(capability: string, param: string, message: string): Error {
+/** 400 naming the `param` of a retiring call at fault. */
+export function retireParamError(capability: string, param: string, message: string): Error {
   return new InvalidCapabilityParamsError(
     capability,
     [{ code: 'custom', path: [param], message }],

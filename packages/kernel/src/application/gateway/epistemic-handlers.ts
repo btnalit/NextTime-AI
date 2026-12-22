@@ -27,7 +27,7 @@ import { currentPrincipalId } from '../chat/index.js';
 import { ForbiddenError } from './authorize.js';
 import type { CapabilityHandler } from './capability-handler.js';
 import { decisionViewerOf } from './draft-viewer.js';
-import { factRetireAuthorityOf, retireFactFor } from './fact-retire.js';
+import { factRetireAuthorityOf, retireFactFor, retireParamError } from './fact-retire.js';
 import { toWireExplainResult, toWireFact } from './resource-wire.js';
 
 /**
@@ -132,6 +132,14 @@ export const resolveConflictHandler: CapabilityHandler = async (
     resolution: ConflictRuling;
     reason: string;
   };
+  // The Facts below get a reason of the kernel's own, so what a ruling must say (I5) is held here.
+  if (reason.trim() === '') {
+    throw retireParamError(
+      'resolve_conflict',
+      'reason',
+      'reason is required to resolve a Conflict',
+    );
+  }
   const principalId = ctx?.principalId ?? (await currentPrincipalId(client));
 
   const conflict = await getConflictForUpdate(client, workspaceId, conflictId);
@@ -153,9 +161,11 @@ export const resolveConflictHandler: CapabilityHandler = async (
     metadata: { conflictId, resolution },
   });
 
+  // Whose Facts the ruling retired, when not the caller's own (I5) — for its audit row.
+  const overruledOrigins: Record<string, unknown>[] = [];
   try {
     for (const factId of loserFactIds) {
-      await retireFactFor('resolve_conflict', () =>
+      const { overruledOrigin } = await retireFactFor('resolve_conflict', () =>
         graphStore.invalidateFact(
           client,
           workspaceId,
@@ -172,6 +182,7 @@ export const resolveConflictHandler: CapabilityHandler = async (
           },
         ),
       );
+      if (overruledOrigin) overruledOrigins.push({ factId, ...overruledOrigin });
     }
     await endActivity(client, workspaceId, activity.id, 'completed');
   } catch (err) {
@@ -214,7 +225,12 @@ export const resolveConflictHandler: CapabilityHandler = async (
     ],
   );
 
-  return { result: toWireConflict(updated), resourceType: 'conflict', resourceId: conflictId };
+  return {
+    result: toWireConflict(updated),
+    resourceType: 'conflict',
+    resourceId: conflictId,
+    ...(overruledOrigins.length > 0 ? { auditPayload: { overruledOrigins } } : {}),
+  };
 };
 
 // -------------------------------------------------------------------------------------------

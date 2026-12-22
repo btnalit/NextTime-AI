@@ -430,8 +430,9 @@ export class FactRulingReasonRequiredError extends Error {
   }
 }
 
-/** Thrown by `supersedeFact` when the replacement's Activity observed a private Source and the
- *  Fact's did not: everyone else would see the Fact superseded and nothing in its place. */
+/** Thrown by `supersedeFact`, and by `assertFact` where it supersedes the caller's own Fact, when
+ *  the replacement's Activity observed a private Source and the Fact's did not: everyone else would
+ *  see the Fact superseded and nothing in its place. */
 export class SupersedeNarrowsVisibilityError extends Error {
   constructor(workspaceId: string, factId: string) {
     super(

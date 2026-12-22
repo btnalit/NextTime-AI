@@ -370,7 +370,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           ownersWorker: both('meta'),
           person: both('rules'),
           collectorHandle: both('meta'),
-          collectorKey: { invalidate: 'meta', supersede: 'refused' },
+          collectorKey: both('meta'),
         },
         'another member’s private Source': {
           worker: both('hidden'),
@@ -611,6 +611,20 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(row?.payload.overruledOrigin).toEqual({ kind: 'principal', id: other });
       });
 
+      it('a Fact retired already is that, whoever it was from', async () => {
+        const fact = await facts['the collector’s Source']();
+        await attempt(ownCall(member), 'invalidate_fact', { factId: fact.id, reason: 'typo' });
+        for (const caller of [await callers.worker(), ownCall(member)]) {
+          for (const capability of ['invalidate_fact', 'supersede_fact'] as const) {
+            expect(await attempt(caller, capability, retireParams(capability, fact))).toMatchObject(
+              {
+                name: 'IllegalTransition',
+              },
+            );
+          }
+        }
+      });
+
       it('needs no reason for what the person said themselves', async () => {
         for (const capability of ['invalidate_fact', 'supersede_fact'] as const) {
           for (const mine of ['the member’s own', 'the member’s own Source'] as const) {
@@ -687,7 +701,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         return { conflictId, first, second };
       }
 
-      it('a person rules for either side', async () => {
+      it('a person rules for either side; the audit row names who was overruled', async () => {
         for (const resolution of ['keep_a', 'keep_b', 'invalidate_both'] as const) {
           const { conflictId, first, second } = await openConflict();
           expect(
@@ -701,7 +715,43 @@ describe.runIf(DATABASE_URL !== undefined)(
             resolution === 'keep_a' ? 'active' : 'invalidated',
             resolution === 'keep_b' ? 'active' : 'invalidated',
           ]);
+          const overruled = [
+            ...(resolution === 'keep_a'
+              ? []
+              : [{ factId: first.id, kind: 'principal', id: other }]),
+            ...(resolution === 'keep_b'
+              ? []
+              : [{ factId: second.id, kind: 'principal', id: collector }]),
+          ];
+          const [row] = await auditOf('resolve_conflict', conflictId);
+          expect(row?.payload.overruledOrigins).toEqual(overruled);
         }
+      });
+
+      it('a person’s own side given up overrules nobody', async () => {
+        const { conflictId } = await openConflict();
+        await attempt(ownCall(other), 'resolve_conflict', {
+          conflictId,
+          resolution: 'keep_b',
+          reason: 'mine was a typo',
+        });
+        const [row] = await auditOf('resolve_conflict', conflictId);
+        expect(row?.payload).toMatchObject({ params: { conflictId } });
+        expect(row?.payload).not.toHaveProperty('overruledOrigins');
+      });
+
+      it('a blank reason is refused, and nothing is retired', async () => {
+        const { conflictId, first, second } = await openConflict();
+        for (const reason of ['', ' \n']) {
+          const outcome = await attempt(ownCall(member), 'resolve_conflict', {
+            conflictId,
+            resolution: 'invalidate_both',
+            reason,
+          });
+          expect(outcome).toBeInstanceOf(InvalidCapabilityParamsError);
+          expect(outcome).toMatchObject({ issues: [{ path: ['reason'] }] });
+        }
+        expect([await stateOf(first.id), await stateOf(second.id)]).toEqual(['active', 'active']);
       });
 
       it('a service’s key may withdraw its own side, never the other’s', async () => {

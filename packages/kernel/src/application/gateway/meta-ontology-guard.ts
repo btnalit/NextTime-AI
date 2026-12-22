@@ -33,7 +33,7 @@ export class MetaOntologyWriteForbiddenError extends ForbiddenError {
   constructor(objectType: string, message?: string) {
     super(
       message ??
-        `meta-ontology ObjectType "${objectType}" cannot be written from the Handle channel (I16) — these Objects are only ever written as a side effect of an already-governed action`,
+        `meta-ontology ObjectType "${objectType}" cannot be written by an agent or a service (I16) — these Objects are only ever written as a side effect of an already-governed action`,
     );
     this.name = 'MetaOntologyWriteForbiddenError';
     this.objectType = objectType;

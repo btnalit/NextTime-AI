@@ -1,9 +1,13 @@
-import type { CapabilityChannel } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { endActivity, startActivity } from '../../substrate/epistemic/index.js';
 import { type RetiredFactResult, SqlGraphStore } from '../../substrate/graph/index.js';
 import { currentPrincipalId } from '../chat/index.js';
-import type { CapabilityHandler, CapabilityHandlerResult } from './capability-handler.js';
+import type {
+  CapabilityHandler,
+  CapabilityHandlerContext,
+  CapabilityHandlerResult,
+} from './capability-handler.js';
+import { servesPerson } from './credential-presence.js';
 import { factRetireAuthorityOf, retireFactFor } from './fact-retire.js';
 import { assertMetaOntologyHandleWriteAllowed } from './meta-ontology-guard.js';
 import { assertActivityStartedByCaller } from './provenance-anchor-guard.js';
@@ -27,12 +31,12 @@ import { toWireFact } from './resource-wire.js';
  * call has no such repetition to guard against, so it always writes exactly what it is asked to
  * write.
  *
- * I16 (meta-ontology guard, S2.6): preserved unchanged from the old stub — a Handle-channel caller
- * naming a meta-ontology ObjectType (`WorkerDefinition`/`Gatekeeper`/`Operation`/`Capability`/
- * `Skill`/`Procedure`) as either endpoint is rejected before any write, exactly as before this
- * task. Applied to `assert_fact`/`supersede_fact` on the ids the call names, and (legacy 1127) to
- * `invalidate_fact` on the Fact's own endpoints: taking such a relationship away is as much a
- * write to it as adding one, so it too is a person's.
+ * I16 (meta-ontology guard, S2.6): a caller that is not a person — a Handle, or a service's API
+ * key — naming a meta-ontology ObjectType (`WorkerDefinition`/`Gatekeeper`/`Operation`/
+ * `Capability`/`Skill`/`Procedure`) as either endpoint is rejected before any write. Applied to
+ * `assert_fact`/`supersede_fact` on the ids the call names, and (legacy 1127) to `invalidate_fact`
+ * on the Fact's own endpoints: taking such a relationship away is as much a write to it as adding
+ * one, so it too is a person's.
  *
  * Whose Facts the last two may retire (legacy 1127, I5): `fact-retire.ts`.
  */
@@ -55,18 +59,20 @@ interface SupersedeFactParams extends AssertFactParams {
   readonly reason?: string;
 }
 
-/** Runs `assertMetaOntologyHandleWriteAllowed` against every referenced Object that actually
+/** I16, for every caller that is not a person (`servesPerson` — a service's API key comes on the
+ *  human channel too): `assertMetaOntologyHandleWriteAllowed` against every referenced Object that
  *  exists (an id naming no Object is not this guard's concern — the store's own FK constraint on
  *  `source_object_id`/`target_object_id` will reject it). */
 async function guardReferencedObjectTypes(
   client: PoolClient,
   workspaceId: string,
-  channel: CapabilityChannel,
+  ctx: CapabilityHandlerContext | undefined,
   objectIds: readonly string[],
 ): Promise<void> {
+  if (servesPerson(ctx)) return;
   for (const objectId of objectIds) {
     const object = await graphStore.getObject(client, workspaceId, objectId);
-    if (object) assertMetaOntologyHandleWriteAllowed(channel, object.objectType);
+    if (object) assertMetaOntologyHandleWriteAllowed('handle', object.objectType);
   }
 }
 
@@ -104,10 +110,9 @@ function toValidUntil(value: string | null | undefined): Date | null | undefined
 
 export const assertFactHandler: CapabilityHandler = async (client, workspaceId, rawParams, ctx) => {
   const params = rawParams as AssertFactParams;
-  const channel: CapabilityChannel = ctx?.channel ?? 'handle';
   const principalId = ctx?.principalId ?? (await currentPrincipalId(client));
 
-  await guardReferencedObjectTypes(client, workspaceId, channel, [
+  await guardReferencedObjectTypes(client, workspaceId, ctx, [
     params.sourceObjectId,
     params.targetObjectId,
   ]);
@@ -127,20 +132,22 @@ export const assertFactHandler: CapabilityHandler = async (client, workspaceId, 
     params.activityId,
   );
 
-  const fact = await graphStore.assertFact(
-    client,
-    workspaceId,
-    { id: principalId },
-    {
-      linkType: params.linkType,
-      sourceObjectId: params.sourceObjectId,
-      targetObjectId: params.targetObjectId,
-      activityId,
-      properties: params.properties,
-      validFrom: toDateOrUndefined(params.validFrom),
-      validUntil: toValidUntil(params.validUntil),
-      confidence: params.confidence,
-    },
+  const fact = await retireFactFor('assert_fact', () =>
+    graphStore.assertFact(
+      client,
+      workspaceId,
+      { id: principalId },
+      {
+        linkType: params.linkType,
+        sourceObjectId: params.sourceObjectId,
+        targetObjectId: params.targetObjectId,
+        activityId,
+        properties: params.properties,
+        validFrom: toDateOrUndefined(params.validFrom),
+        validUntil: toValidUntil(params.validUntil),
+        confidence: params.confidence,
+      },
+    ),
   );
 
   if (ownActivityId && fact.unchanged) {
@@ -160,10 +167,9 @@ export const supersedeFactHandler: CapabilityHandler = async (
   ctx,
 ) => {
   const params = rawParams as SupersedeFactParams;
-  const channel: CapabilityChannel = ctx?.channel ?? 'handle';
   const principalId = ctx?.principalId ?? (await currentPrincipalId(client));
 
-  await guardReferencedObjectTypes(client, workspaceId, channel, [
+  await guardReferencedObjectTypes(client, workspaceId, ctx, [
     params.sourceObjectId,
     params.targetObjectId,
   ]);
@@ -231,10 +237,7 @@ export const invalidateFactHandler: CapabilityHandler = async (
       workspaceId,
       factId,
     );
-    await guardReferencedObjectTypes(client, workspaceId, 'handle', [
-      sourceObjectId,
-      targetObjectId,
-    ]);
+    await guardReferencedObjectTypes(client, workspaceId, ctx, [sourceObjectId, targetObjectId]);
   }
 
   const fact = await retireFactFor('invalidate_fact', () =>

@@ -695,13 +695,14 @@ export class SqlGraphStore implements GraphStore {
         claim,
         input.activityId,
       );
-      // The Fact goes for everyone who saw it, so the replacement must reach them too.
-      if (
-        (await observedPrivateSource(client, workspaceId, input.activityId)) &&
-        !(await observedPrivateSource(client, workspaceId, currentRow.activity_id))
-      ) {
-        throw new SupersedeNarrowsVisibilityError(workspaceId, input.factId);
-      }
+    }
+    // The Fact goes for everyone who saw it, so the replacement must reach them too — on the
+    // same-origin path as well: two private Sources leave the origin the caller's own Principal.
+    if (
+      (await observedPrivateSource(client, workspaceId, input.activityId)) &&
+      !(await observedPrivateSource(client, workspaceId, currentRow.activity_id))
+    ) {
+      throw new SupersedeNarrowsVisibilityError(workspaceId, input.factId);
     }
 
     const callerKind = await resolveCallerKind(client, workspaceId, caller.id);
