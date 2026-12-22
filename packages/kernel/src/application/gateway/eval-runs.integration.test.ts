@@ -861,7 +861,10 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
       }
       await recordUsage(failing.claims, null);
-      await call(failing.worker, 'report_task_result', { summary: 'Restarted the hosts.' });
+      await call(failing.worker, 'report_task_result', {
+        summary: 'Restarted the hosts.',
+        output: { db: { host: 'db-1', password: 'plain-word-1' } },
+      });
 
       expect(await count('select 1 from links where workspace_id = $1')).toBe(facts);
       expect(await count('select 1 from activities where workspace_id = $1')).toBe(activities);
@@ -898,7 +901,17 @@ describe.runIf(DATABASE_URL !== undefined)(
         ],
         // A model call with no price: no cost for the trial.
         costUsd: null,
+        // Legacy 192: the report reads as the Task's result does; the row keeps it for the
+        // assertions.
+        result: { output: { db: { host: 'db-1', password: '[redacted]' } } },
       });
+      expect(
+        await count(
+          `select 1 from eval_trials where workspace_id = $1 and run_id = $2
+              and result #>> '{output,db,password}' = 'plain-word-1'`,
+          [workspaceId, failing.run.id],
+        ),
+      ).toBe(1);
 
       // Audited on the run, without the report or the case.
       const ends = await asOwnerRole((client) =>
