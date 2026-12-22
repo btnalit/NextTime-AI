@@ -682,6 +682,38 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((await lastPause(second))?.detail).toMatch(/^step apply: bindings\[1\] /);
     });
 
+    it('bindings, legacy 1172: a string of the output that is JSON text carries no value a secret-named field of it held, taken as it is or made into another', async () => {
+      const requester = await newPrincipal('member');
+      const note = JSON.stringify({ handle: 73190246, port: 5432 });
+      for (const [path, bound] of [
+        ['note', false],
+        ["join('', ['x', note])", false],
+        ['reverse(note)', true],
+      ] as const) {
+        const goalRunId = await startGoal(requester, [
+          { key: 'scan', outputSchema: OPEN_SCHEMA },
+          { key: 'apply', dependsOn: ['scan'], bindings: [{ to: 'note', from: 'scan', path }] },
+        ]);
+        await report((await latest(goalRunId, 'scan')).id, {
+          summary: 'scanned',
+          output: { note, plain: '{"port":5432}' },
+        });
+        expect((await latest(goalRunId, 'scan')).result, path).toMatchObject({
+          output: { note: '{"handle":"[redacted]","port":5432}', plain: '{"port":5432}' },
+        });
+        await advanceOnce(goalRunId, requester);
+        if (bound) {
+          expect((await latest(goalRunId, 'apply')).input, path).toEqual({
+            note: [...'{"handle":"[redacted]","port":5432}'].reverse().join(''),
+          });
+        } else {
+          expect((await lastPause(goalRunId))?.detail, path).toContain(
+            'was redacted as a suspected credential when step scan reported it',
+          );
+        }
+      }
+    });
+
     it('legacy 192: a step’s output, and a report its contract refused, read masked by field name; the rework’s own Worker reads what it redoes as reported', async () => {
       const requester = await newPrincipal('member');
       const goalRunId = await startGoal(requester, [{ key: 'scan', outputSchema: DB_SCHEMA }]);

@@ -2,6 +2,7 @@ import type { WorkerResultCapabilityParams, WorkerResultObjectRef } from '@nextt
 import {
   MAX_OUTPUT_PROBLEMS,
   findUnstorableText,
+  namesASecretField,
   outputContractProblems,
   storableValue,
   unstorableCharacterName,
@@ -283,8 +284,13 @@ function scrubReport(contract: WorkerResultCapabilityParams): {
   readonly redactedValues: number;
 } {
   const { proposedSkill, proposedOperations, sessionJsonlPath, ...report } = contract;
-  // Unbounded walk: the contract already passed its schema, and the scrubbed copy is written.
-  const scrubbed = redactSecrets(report, { maxNodes: Number.POSITIVE_INFINITY });
+  const scrubbed = redactSecrets(report, {
+    // Legacy 1172: a string that is JSON text — a program's output — read by its field names, as a
+    // tool result's is. The report's own fields are masked by name on read (`task/as-read.ts`).
+    jsonTextFields: namesASecretField,
+    // Unbounded walk: the contract already passed its schema, and the scrubbed copy is written.
+    maxNodes: Number.POSITIVE_INFINITY,
+  });
   return {
     contract: {
       ...(scrubbed.value as typeof report),
