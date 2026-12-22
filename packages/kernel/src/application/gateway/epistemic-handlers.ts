@@ -9,6 +9,7 @@ import {
   type ConflictRow,
   type ConflictRuling,
   type DecisionRow,
+  type ExplainResult,
   attachHumanAttestation,
   causalChain,
   conflictRulingInvalidationReason,
@@ -27,7 +28,8 @@ import { currentPrincipalId } from '../chat/index.js';
 import { ForbiddenError } from './authorize.js';
 import type { CapabilityHandler } from './capability-handler.js';
 import { decisionViewerOf } from './draft-viewer.js';
-import { toWireExplainResult, toWireFact } from './resource-wire.js';
+import { explainStepFor } from './explain-step.js';
+import { toWireFact } from './resource-wire.js';
 
 /**
  * application/gateway/epistemic-handlers: the seven S3.2 `epistemic`-group capability handlers
@@ -381,8 +383,13 @@ export const causalChainHandler: CapabilityHandler = async (client, workspaceId,
     { factId, decisionId, depth },
     await decisionViewerOf(client, workspaceId, ctx),
   );
+  // One query at a time on the call's one client, as every read here.
+  const chain: ExplainResult[] = [];
+  for (const step of result.chain) {
+    chain.push(await explainStepFor(client, workspaceId, step, ctx));
+  }
   return {
-    result: { ...result, chain: result.chain.map(toWireExplainResult) },
+    result: { ...result, chain },
     resourceType: result.rootType,
     resourceId: result.rootId,
   };
