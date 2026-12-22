@@ -459,6 +459,9 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     await panel.getByRole('button', { name: '审阅并采用', exact: true }).click();
     const adopt = page.getByRole('dialog', { name: '采用门的新清单' });
     await adopt.getByRole('button', { name: '采用', exact: true }).click();
+    // The confirm closes once the adoption is in effect. While it is open it hides the panel from
+    // the accessibility tree, so the button below would read as gone with the call still in flight.
+    await expect(adopt).toHaveCount(0, { timeout: 15_000 });
     await expect(panel.getByRole('button', { name: '审阅并采用', exact: true })).toHaveCount(0, {
       timeout: 15_000,
     });
