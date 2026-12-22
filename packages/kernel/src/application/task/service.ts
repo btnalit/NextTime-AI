@@ -145,7 +145,7 @@ export async function readsOwnTaskOnly(
  * reading on a Handle sees the Tasks of the Handle's `obo` and its own WorkerRun's Task, whatever
  * that principal's role — the rule the goal reads follow (application/goal/views.ts,
  * `goalVisibleTo`): looking across the workspace is a person's, not an agent's. The caller builds
- * `seesEveryTask` from the channel (`taskViewerOf`, application/gateway/handlers.ts).
+ * `seesEveryTask` from the channel (`taskViewerOf`, application/gateway/draft-viewer.ts).
  */
 export function taskVisibleTo(
   viewer: TaskViewer,

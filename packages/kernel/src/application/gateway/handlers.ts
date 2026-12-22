@@ -62,7 +62,6 @@ import {
   type TaskAttributions,
   TaskNotFoundError,
   type TaskRow,
-  type TaskViewer,
   type WorkerRunRow,
   cancelTaskRow,
   findGoalPlannerFamily,
@@ -87,7 +86,6 @@ import {
   readTaskAttributions,
   readTaskChain,
   readWorkerDefinitionStats,
-  readsOwnTaskOnly,
   reapLiveWorkerRunsWith,
   reportedAsRead,
   resolveParentAuthority,
@@ -288,7 +286,12 @@ import {
 // S8 W3 K2 (leftover 82) — discard_draft, same one-capability-per-file convention as
 // export-prov-handler.ts/operation-manifest-handlers.ts below.
 import { discardDraftHandler } from './discard-draft-handler.js';
-import { decisionViewerOf, draftOriginOf, graphReadViewerOf } from './draft-viewer.js';
+import {
+  decisionViewerOf,
+  draftOriginOf,
+  graphReadViewerOf,
+  taskViewerOf,
+} from './draft-viewer.js';
 import {
   attestFactHandler,
   causalChainHandler,
@@ -331,6 +334,7 @@ import {
 // one-capability(-family)-per-file convention `export-prov-handler.ts`/`operation-manifest-
 // handlers.ts` already established), not grown inline into this file's own map body.
 import { executionReadinessHandler } from './execution-readiness-handler.js';
+import { explainStepFor } from './explain-step.js';
 // S3.5 (docs/development-tasks.md §S3.5) — `export_prov` was registered but had no handler
 // (S3.7's inventory); wired here like every other capability handler in this file.
 import { exportProvHandler } from './export-prov-handler.js';
@@ -508,7 +512,6 @@ import {
   grantAuditPayload,
   toWireAuditRecord,
   toWireChat,
-  toWireExplainResult,
   toWireFact,
   toWireGrant,
   toWireObject,
@@ -721,7 +724,11 @@ const explainHandler: CapabilityHandler = async (client, workspaceId, params, ct
     decisions: await decisionViewerOf(client, workspaceId, ctx),
     drafts: await graphReadViewerOf(client, workspaceId, ctx),
   });
-  return { result: toWireExplainResult(result), resourceType: result.nodeType, resourceId: nodeId };
+  return {
+    result: await explainStepFor(client, workspaceId, result, ctx),
+    resourceType: result.nodeType,
+    resourceId: nodeId,
+  };
 };
 
 /** Picks the recognized `AuditQueryFilter` fields out of the capability's opaque `jsonRecord`. */
@@ -2901,32 +2908,6 @@ function toWireRejectedOutput(
     problemCount: rejected.problemCount,
     at: rejected.at,
   };
-}
-
-/** The caller as a Task viewer (D-21, legacy 417): the human channel's resolved Principal — every
- *  Task when it is the owner — or, on the handle channel, the Handle's `obo` (I13) for that
- *  principal's own Tasks plus the Handle's own session for its WorkerRun's Task, an owner's Handle
- *  too (`taskVisibleTo`'s doc comment); a goal reviewer's or planner's Handle reads its own Task
- *  only (legacy 1150). No `ctx` (a test driving a handler directly): the RLS
- *  session principal with its role, the fallback `currentPrincipalRole` gives every other handler. */
-async function taskViewerOf(
-  client: PoolClient,
-  workspaceId: string,
-  ctx: Parameters<CapabilityHandler>[3],
-): Promise<TaskViewer> {
-  if (ctx?.principal) {
-    return { principalId: ctx.principal.id, seesEveryTask: ctx.principal.role === 'owner' };
-  }
-  if (ctx?.claims) {
-    return {
-      principalId: ctx.principalId,
-      seesEveryTask: false,
-      sessionId: ctx.claims.sid,
-      ownTaskOnly: await readsOwnTaskOnly(client, workspaceId, ctx.claims.sid),
-    };
-  }
-  const caller = await currentPrincipalRole(client, workspaceId);
-  return { principalId: caller.id, seesEveryTask: caller.role === 'owner' };
 }
 
 /** `get_task` — D-21 (review 2026-10-02, L2-11): only the workspace owner, the Task's requester
