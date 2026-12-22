@@ -1,13 +1,14 @@
 import {
   type DefinitionMismatchWire,
   type ExecutionReadinessMissingWire,
+  type ExecutionReadinessWire,
   type GateUnreachableReason,
   type Role,
   getCapability,
   roleMayUseCapability,
 } from '@nexttime/shared';
 import type { Translate } from '../../lib/i18n.js';
-import { capabilityHolders } from '../../lib/role-holders.js';
+import { capabilityHolders, holderRoles } from '../../lib/role-holders.js';
 import { type CatalogTab, hrefs } from '../../lib/router.js';
 
 /**
@@ -71,6 +72,9 @@ export interface ReadinessReader {
   readonly memberCanEditProfile?: boolean | null;
   /** The page the card sits on (`hrefs.*`): a fix link to it would only reload the same page. */
   readonly currentHref?: string;
+  /** Legacy 245: `execution_readiness.owners` — whom an ask for what only an owner does names.
+   *  Absent or empty, the ask says it without names. */
+  readonly owners?: ExecutionReadinessWire['owners'];
 }
 
 /**
@@ -130,6 +134,17 @@ function linkFor(
   return href === reader?.currentHref ? undefined : href;
 }
 
+/** Legacy 245: the workspace's owners by the names they go by, for an ask only an owner answers —
+ *  one without a name is 「所有者」, and a name said once. `undefined` when the read gave none. */
+function ownerNames(reader: ReadinessReader, t: Translate): string | undefined {
+  if (reader.owners === undefined || reader.owners.length === 0) return undefined;
+  const nameless = t('所有者', 'an owner');
+  const names = [...new Set(reader.owners.map((owner) => owner.displayName ?? nameless))];
+  const last = names[names.length - 1] ?? nameless;
+  const rest = names.slice(0, -1);
+  return t(names.join('、'), rest.length === 0 ? last : `${rest.join(', ')} or ${last}`);
+}
+
 /** What a reader who cannot make the fix themselves does instead — ask whoever can. */
 function askFor(fix: Fix, reader: ReadinessReader, t: Translate): string | undefined {
   if (fix.kind === 'platform' || fix.kind === 'explained') return undefined;
@@ -137,20 +152,24 @@ function askFor(fix: Fix, reader: ReadinessReader, t: Translate): string | undef
     return t('要这位成员自己重新勾选。', 'That member has to tick it again themselves.');
   }
   if (readerCanFix(fix, reader)) return undefined;
+  const owners = ownerNames(reader, t);
   if (
     fix.name === 'set_agent_profile' &&
     reader.role !== null &&
     roleMayUseCapability(reader.role, getCapability(fix.name))
   ) {
     return t(
-      '工作区策略不允许成员自己改「我的智能体」，请联系工作区所有者。',
-      'The workspace policy does not let members edit My Agent themselves; ask a workspace owner.',
+      `工作区策略不允许成员自己改「我的智能体」，请联系${owners ?? '工作区所有者'}。`,
+      `The workspace policy does not let members edit My Agent themselves; ask ${owners ?? 'a workspace owner'}.`,
     );
   }
   // Who may, read from the registry (`lib/role-holders`), named with the console's role labels.
+  // Where only an owner may, the owners are named (legacy 245); where another role may too, the
+  // names would leave those people out, so the roles alone are said.
+  const ownerOnly = holderRoles(fix.name).length === 0 ? owners : undefined;
   return t(
-    `这一步要${capabilityHolders(fix.name, t, 'or')}来做，请联系他们。`,
-    `${capabilityHolders(fix.name, t, 'or')} has to do this; ask one of them.`,
+    `这一步要${capabilityHolders(fix.name, t, 'or')}来做，请联系${ownerOnly ?? '他们'}。`,
+    `${capabilityHolders(fix.name, t, 'or')} has to do this; ask ${ownerOnly ?? 'one of them'}.`,
   );
 }
 

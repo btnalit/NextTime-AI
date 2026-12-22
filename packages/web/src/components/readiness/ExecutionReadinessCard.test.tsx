@@ -388,6 +388,43 @@ describe('ExecutionReadinessCard', () => {
     expect(missing.textContent).toContain('写操作授权（只读操作不需要授权');
   });
 
+  it('legacy 245: an ask only an owner answers names the owners, one without a name as 「所有者」', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => ({
+        id: 'ws-1',
+        name: 'Acme',
+        caller: { id: 'p-1', role: 'member', displayName: 'Mia', kind: 'human' },
+      }),
+      get_agent_policy: () => ({ memberCanEditProfile: false }),
+      execution_readiness: () =>
+        readiness({
+          ready: false,
+          gates: [gate({ gateId: 'g-1', name: 'CRM' })],
+          missing: [
+            { code: 'no_published_worker' },
+            { code: 'no_grant' },
+            { code: 'excluded_by_profile' },
+          ],
+          owners: [
+            { principalId: 'p-2', displayName: 'Olu' },
+            { principalId: 'p-3', displayName: null },
+            { principalId: 'p-4', displayName: 'Ana' },
+          ],
+        }),
+    });
+    render(<ExecutionReadinessCard http={http} />);
+    await waitFor(() =>
+      expect(
+        screen.getAllByTestId('execution-readiness-ask').map((node) => node.textContent),
+      ).toEqual([
+        // A builder may publish a Worker too, so naming the owners alone would leave them out.
+        '这一步要构建者或工作区所有者来做，请联系他们。',
+        '这一步要工作区所有者来做，请联系Olu、所有者、Ana。',
+        '工作区策略不允许成员自己改「我的智能体」，请联系Olu、所有者、Ana。',
+      ]),
+    );
+  });
+
   it('an owner gets the fix link, except to the page the card is already on', async () => {
     const http = scriptedHttp({
       get_workspace: () => ({
