@@ -32,10 +32,11 @@ export function shownFreeText(text: string | null): string | null {
 }
 
 export interface ShownFreeTextInOptions {
-  /** Also replace every value under a field whose name names a secret, whatever it looks like —
-   *  for a copy of call arguments, which fill fields (`namesASecretField`, the rule the audit copy
-   *  of a call's params is written with). Leave off for a record the kernel shaped itself: its own
-   *  field names (`suspectedSecretValues`, `credentialReview`) name secrets and hold counts. */
+  /** Also replace every value under a field whose name names a secret, whatever it looks like, in a
+   *  string that is JSON text too — for a copy of call arguments or a Worker's report, which fill
+   *  fields (`namesASecretField`, the rule the audit copy of a call's params is written with). Leave
+   *  off for a record the kernel shaped itself: its own field names (`suspectedSecretValues`,
+   *  `credentialReview`) name secrets and hold counts. */
   readonly secretFields?: boolean;
 }
 
@@ -46,7 +47,9 @@ export interface ShownFreeTextInOptions {
  *  `secretFields` the call-argument rule. */
 export function shownFreeTextIn(value: unknown, options: ShownFreeTextInOptions = {}): unknown {
   const redacted = redactSecrets(value, {
-    ...(options.secretFields === true ? { isSecretKey: namesASecretField } : {}),
+    ...(options.secretFields === true
+      ? { isSecretKey: namesASecretField, jsonTextFields: namesASecretField }
+      : {}),
     schemaLiterals: true,
     // A stored value already bounded by the capability that wrote it, kept whole.
     maxNodes: Number.POSITIVE_INFINITY,

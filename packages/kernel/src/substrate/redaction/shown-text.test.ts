@@ -54,6 +54,15 @@ describe('shownFreeTextIn (legacy 420)', () => {
     });
   });
 
+  it('with secretFields reads a string that is JSON text by its field names too, as the audit copy of a call’s params is (legacy 1011)', () => {
+    const text = JSON.stringify({ handle: 73190246, port: 5432 }, null, 2);
+    expect(shownFreeTextIn({ content: text }, { secretFields: true })).toEqual({
+      content: JSON.stringify({ handle: '[redacted]', port: 5432 }, null, 2),
+    });
+    // The document rule reads values only: a bare number under any name is none.
+    expect(shownFreeTextIn({ content: text })).toEqual({ content: text });
+  });
+
   it('masks a credential written as a key, keeping the value under it (legacy 444)', () => {
     expect(shownFreeTextIn({ [`Bearer ${FAKE}`]: { site: 'main' }, ok: 1 })).toEqual({
       'Bearer [redacted]': { site: 'main' },

@@ -56,6 +56,17 @@ const SCAN_SCHEMA = {
   additionalProperties: false,
 };
 
+/** Legacy 192: fields named for a secret, in an output the schema leaves open and in a declared one. */
+const OPEN_SCHEMA = { type: 'object' };
+const DB_SCHEMA = {
+  type: 'object',
+  properties: {
+    db: { type: 'object' },
+    hosts: { type: 'array', items: { type: 'string' }, minItems: 1 },
+  },
+  required: ['db', 'hosts'],
+};
+
 class FakeTaskSupervisorClient implements TaskSupervisorClientPort {
   readonly statuses = new Map<string, TaskSupervisorStatus>();
 
@@ -589,6 +600,134 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         expect(await attempts((await stepRun(goalRunId, 'apply')).id)).toEqual([]);
       }
+    });
+
+    it('bindings, legacy 192: a value the output holds under a secret-named field is not bound under an ordinary one, however the path reaches it; what is no secret value there is', async () => {
+      const requester = await newPrincipal('member');
+      const plan = (bindings: readonly Record<string, unknown>[]) => [
+        { key: 'scan', outputSchema: OPEN_SCHEMA },
+        { key: 'apply', dependsOn: ['scan'], bindings },
+      ];
+      const output = {
+        db: { host: 'db-1', port: 5432, password: 'plain-word-1' },
+        users: [
+          { name: 'ops', hasPassword: true, password: 'plain-word-2' },
+          { name: 'guest', hasPassword: false, password: '' },
+        ],
+        apiKeys: ['plain-word-3'],
+        smtp: { password: 4711 },
+        dbPasswords: [11, 22],
+        policy: { passwordMinLength: 12, passwordRequired: true },
+      };
+      for (const path of [
+        'db.password',
+        'db | password',
+        'db.*',
+        'values(db)',
+        "join('@', [db.password, db.host])",
+        'users[?hasPassword].password | [0]',
+        'users[*].password',
+        'apiKeys[0]',
+        '[db.host, apiKeys[0]]',
+        // A function that takes numbers only fails on the masked copy: refused alike.
+        'abs(smtp.password)',
+        'sum(dbPasswords)',
+      ]) {
+        const goalRunId = await startGoal(requester, plan([{ to: 'note', from: 'scan', path }]));
+        const scan = await latest(goalRunId, 'scan');
+        await report(scan.id, { summary: 'scanned', output });
+        // Kept as reported: the bindings read it.
+        expect((await latest(goalRunId, 'scan')).result, path).toMatchObject({ output });
+        await advanceOnce(goalRunId, requester);
+        expect(await goalRow(goalRunId), path).toEqual({
+          status: 'paused',
+          pause_reason: 'needs_decision',
+        });
+        const pause = await lastPause(goalRunId);
+        expect(pause?.detail, path).toBe(
+          `step apply: bindings[0] (input.note from step scan, ${path}): the value comes from a field named for a credential — a step's input does not carry credentials; revise the plan or cancel`,
+        );
+        expect(JSON.stringify(pause), path).not.toContain('plain-word');
+        expect(await attempts((await stepRun(goalRunId, 'apply')).id), path).toEqual([]);
+      }
+
+      const goalRunId = await startGoal(
+        requester,
+        plan([
+          { to: 'host', from: 'scan', path: 'db.host' },
+          { to: 'names', from: 'scan', path: 'users[?hasPassword].name' },
+          { to: 'minimum', from: 'scan', path: 'policy.passwordMinLength' },
+          { to: 'required', from: 'scan', path: 'policy.passwordRequired' },
+        ]),
+      );
+      await report((await latest(goalRunId, 'scan')).id, { summary: 'scanned', output });
+      await advanceOnce(goalRunId, requester);
+      expect((await latest(goalRunId, 'apply')).input).toEqual({
+        host: 'db-1',
+        names: ['ops'],
+        minimum: 12,
+        required: true,
+      });
+
+      // Each binding is judged, not the first alone.
+      const second = await startGoal(
+        requester,
+        plan([
+          { to: 'host', from: 'scan', path: 'db.host' },
+          { to: 'note', from: 'scan', path: 'db.password' },
+        ]),
+      );
+      await report((await latest(second, 'scan')).id, { summary: 'scanned', output });
+      await advanceOnce(second, requester);
+      expect((await lastPause(second))?.detail).toMatch(/^step apply: bindings\[1\] /);
+    });
+
+    it('legacy 192: a step’s output, and a report its contract refused, read masked by field name; the rework’s own Worker reads what it redoes as reported', async () => {
+      const requester = await newPrincipal('member');
+      const goalRunId = await startGoal(requester, [{ key: 'scan', outputSchema: DB_SCHEMA }]);
+      const first = await latest(goalRunId, 'scan');
+      const refused = { db: { password: 'plain-word-1', port: 5432 }, hosts: [] };
+      const masked = { db: { password: '[redacted]', port: 5432 }, hosts: [] };
+      await refusal(report(first.id, { summary: 'scanned', output: refused }));
+      const read = async (caller: ResolvedCaller, taskId: string) =>
+        (await dispatchCapability({ pool }, caller, 'get_task', { taskId })) as {
+          result: unknown;
+          rejectedOutput: { output: unknown } | null;
+          reworkOf: { rejectedOutput: { output: unknown } | null } | null;
+        };
+      expect((await read(human(requester), first.id)).rejectedOutput?.output).toEqual(masked);
+      expect((await read(await workerOf(first.id), first.id)).rejectedOutput?.output).toEqual(
+        refused,
+      );
+      expect((await latest(goalRunId, 'scan')).rejected_output).toMatchObject({ output: refused });
+
+      await failTaskAndReapWorkerRuns(
+        { pool, privateKey, supervisorClient: supervisor },
+        workspaceId,
+        requester,
+        first.id,
+        'no_result',
+      );
+      await advanceOnce(goalRunId, requester);
+      const second = await latest(goalRunId, 'scan');
+      expect((await read(human(requester), second.id)).reworkOf?.rejectedOutput?.output).toEqual(
+        masked,
+      );
+      expect(
+        (await read(await workerOf(second.id), second.id)).reworkOf?.rejectedOutput?.output,
+      ).toEqual(refused);
+
+      const accepted = { ...refused, hosts: ['h1'] };
+      await report(second.id, { summary: 'scanned', output: accepted });
+      await advanceOnce(goalRunId, requester);
+      expect((await latest(goalRunId, 'scan')).result).toMatchObject({ output: accepted });
+      const goal = (await dispatchCapability({ pool }, human(requester), 'get_goal', {
+        goalRunId,
+      })) as { steps: Array<{ output: unknown }> };
+      expect(goal.steps[0]?.output).toEqual({ ...masked, hosts: ['h1'] });
+      expect((await read(human(requester), second.id)).result).toMatchObject({
+        output: { ...masked, hosts: ['h1'] },
+      });
     });
 
     it('task/0008: an attempt’s output schema and what it redoes never change; a refusal needs a schema; only a later attempt redoes one', async () => {
