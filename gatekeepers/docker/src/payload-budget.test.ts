@@ -9,6 +9,7 @@ import {
   type FakeContainerSeed,
   createFakeDockerClient,
 } from './test-support/fake-docker-client.js';
+import { OPEN_CHANGE_SCOPE } from './test-support/open-change-scope.js';
 import { createDockerTransport } from './transport.js';
 
 /**
@@ -145,7 +146,7 @@ function buildGate() {
   const client = createFakeDockerClient(SEEDS);
   const gate = new GatekeeperBase({
     manifest: MANIFEST,
-    transport: createDockerTransport(client),
+    transport: createDockerTransport(client, OPEN_CHANGE_SCOPE),
     credentialResolver: { resolve: async () => ({}) },
     idempotencyStore: new InMemoryIdempotencyStore(),
   });

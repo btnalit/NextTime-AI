@@ -2,9 +2,11 @@ import {
   type CallRefusalReason,
   EVAL_SEAL_HOLD_THRESHOLD,
   EVAL_SEAL_HOLD_WINDOW_HOURS,
+  type GateChangeRefusalRule,
   PRINCIPAL_REFUSAL_REASON_VALUES,
   type PrincipalRefusalReason,
   describeOutboundTargetRefusal,
+  gateChangeRefusalRuleOf,
 } from '@nexttime/shared';
 import { adminAgentRefusalMessage } from './admin-agent.js';
 import { attachmentErrorText, isAttachmentErrorCode, messageTooLargeText } from './attachments.js';
@@ -721,9 +723,11 @@ export const ERROR_NEXT_STEPS: Readonly<
     zh: '拿不到接口清单。确认清单地址能访问，再重新导入。',
     en: 'The interface manifest could not be fetched. Check the manifest address is reachable, then import again.',
   },
+  // Any refusal of a gate's own; the ones the console can tell apart have their own copy
+  // (`operationRefusedStep`).
   operation_refused: {
-    zh: '门拒绝了这次调用：请求头、凭据类的查询参数和 cookie 由门自己设置，不能作为参数传入。在接口清单里去掉这个参数后重新导入。',
-    en: 'The gate refused this call: headers, credential query parameters and cookies are set by the gate, not passed as parameters. Remove the parameter from the manifest and import it again.',
+    zh: '门拒绝了这次调用，什么都没有执行，原样重试会得到同样的结果。先看门给出的原因，按它处理后再重新发起。',
+    en: 'The gate refused this call and nothing ran; asking again unchanged gets the same answer. Read the reason the gate gave and deal with it, then request it again.',
   },
   connection_target_refused: {
     zh: '这个地址不能接入：它指向平台内部网络、主机名解析不出来，或是用 http:// 连公网地址。换成外部系统的最终地址（不经过跳转），公网地址用 https://。',
@@ -1052,7 +1056,9 @@ export function presentError(
   overrides?: ErrorOverrides,
 ): PresentedError {
   const described = describeError(err);
-  const step = ownEntry(ERROR_NEXT_STEPS, described.code);
+  const step =
+    (described.code === 'operation_refused' ? operationRefusedStep(described.message) : null) ??
+    ownEntry(ERROR_NEXT_STEPS, described.code);
   const curated =
     (overrides ? ownEntry(overrides, described.code) : undefined) ??
     (err instanceof LocalizedError ? err.message : null) ??
@@ -1123,6 +1129,55 @@ const OPERATION_NOT_PUBLISHED_STEP = {
   zh: '这个请求没有批准过的定义，调用没有执行：发起时这个 Operation 没有发布也没有草稿，或者请求是在平台开始记下定义之前发起的、它现在也没有发布。先在能力目录发布它，再重新发起。',
   en: 'This request has no approved definition, so nothing ran: the Operation was neither published nor drafted when it was requested, or it was requested before the platform recorded definitions and is not published now. Publish it in the catalog first, then request again.',
 } as const;
+
+/** `@nexttime/gatekeeper-base`'s wording when a param is one only the gate sets
+ *  (`GateOwnedParamRefusedError` — copied by hand; if the gate rewords it, this falls back to the
+ *  copy for any refusal). */
+const GATE_OWNED_PARAM = "Only the gate's own configuration sets these";
+
+const GATE_OWNED_PARAM_STEP = {
+  zh: '门拒绝了这次调用：请求头、凭据类的查询参数和 cookie 由门自己设置，不能作为参数传入。在接口清单里去掉这个参数后重新导入。',
+  en: 'The gate refused this call: headers, credential query parameters and cookies are set by the gate, not passed as parameters. Remove the parameter from the manifest and import it again.',
+} as const;
+
+/** Legacy 1153: the gate changes only the compose projects a platform administrator allowed — what
+ *  each rule that stopped a call means, and who can do what about it. */
+const CHANGE_SCOPE_STEPS: Readonly<
+  Record<GateChangeRefusalRule, { readonly zh: string; readonly en: string }>
+> = {
+  list_unset: {
+    zh: '还没人设过这个门可以改动哪些 compose 项目，所以它拒绝一切改动，什么都没有执行。请平台管理员在「集成 → 门实例」打开这个门，在「编辑 → 可以改动的 compose 项目」勾选目标所在的项目，再重新发起。',
+    en: 'Nobody has set which compose projects this gate may change, so it refuses every change and nothing ran. Ask a platform administrator to open the gate under Integrations → Gate instances and tick the target’s project under Edit → Compose projects it may change, then request it again.',
+  },
+  not_listed: {
+    zh: '目标所在的 compose 项目不在这个门可以改动的名单上，什么都没有执行。确实要改动它，就请平台管理员在「集成 → 门实例」打开这个门，在「编辑 → 可以改动的 compose 项目」勾选这个项目，再重新发起。',
+    en: 'The target’s compose project is not among those this gate may change, so nothing ran. If it should be, ask a platform administrator to open the gate under Integrations → Gate instances and tick the project under Edit → Compose projects it may change, then request it again.',
+  },
+  platform_project: {
+    zh: '目标属于平台自己的 compose 项目。这个门从不改动它，改名单也没有用，什么都没有执行。请换一个目标。',
+    en: 'The target belongs to the platform’s own compose project. This gate never changes it, whatever the list says, so nothing ran. Pick another target.',
+  },
+  no_project: {
+    zh: '目标容器不属于任何 compose 项目。这个门只改动名单上的项目里的容器，改名单也没有用，什么都没有执行。要让它能改，先用 docker compose 启动这个容器，再请平台管理员勾选它的项目，然后重新发起。',
+    en: 'The target container belongs to no compose project. This gate only changes containers of the projects on its list, so no list can allow it and nothing ran. To make it changeable, start the container with docker compose, ask a platform administrator to tick its project, then request it again.',
+  },
+  platform_unknown: {
+    zh: '这个门认不出哪个 compose 项目是平台自己的，所以拒绝一切改动，什么都没有执行。请平台管理员在「集成 → 门实例」打开这个门，按顶部的说明修好，再重新发起。',
+    en: 'This gate cannot tell which compose project is the platform’s own, so it refuses every change and nothing ran. Ask a platform administrator to open the gate under Integrations → Gate instances and fix it as the note at the top says, then request it again.',
+  },
+  list_unavailable: {
+    zh: '这个门没能从平台取到可以改动的 compose 项目名单，所以没有改动，什么都没有执行。稍后重新发起；反复出现时，请平台管理员在「集成 → 门实例」检查这个门。',
+    en: 'This gate could not read from the platform which compose projects it may change, so nothing ran. Request it again shortly; if it keeps happening, ask a platform administrator to check the gate under Integrations → Gate instances.',
+  },
+};
+
+/** What to do about an `operation_refused`, by what `text` (the gate's message, a failure reason)
+ *  says was refused. */
+function operationRefusedStep(text: string): { readonly zh: string; readonly en: string } | null {
+  const rule = gateChangeRefusalRuleOf(text);
+  if (rule !== null) return CHANGE_SCOPE_STEPS[rule];
+  return text.includes(GATE_OWNED_PARAM) ? GATE_OWNED_PARAM_STEP : null;
+}
 
 /** Legacy 700: what to do when the gate's endpoint is `http://` to the public internet. */
 function plaintextPublicTargetStep(t: Translate): string {
@@ -1339,7 +1394,9 @@ export function gateReasonNextStep(
 } | null {
   const code = GATE_REASON_PATTERN.exec(text)?.[1];
   if (code === undefined) return null;
-  const step = ownEntry(ERROR_NEXT_STEPS, code);
+  const step =
+    (code === 'operation_refused' ? operationRefusedStep(text) : null) ??
+    ownEntry(ERROR_NEXT_STEPS, code);
   if (!step) return null;
   const message =
     code === 'outcome_unknown' && (target !== undefined || system !== undefined)

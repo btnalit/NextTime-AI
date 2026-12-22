@@ -108,7 +108,7 @@ if (mode === 'health') {
 } else if (mode === 'busy') {
   const file = await readStdin();
   const first = post(rest[0], file);
-  // The first request's body is written; give the parent a moment to start its child.
+  // Time for the first request to be taken: the parser starts its child, says 100, then reads.
   await new Promise((resolve) => setTimeout(resolve, 300));
   const [second, health] = await Promise.all([
     post(rest[0], file),

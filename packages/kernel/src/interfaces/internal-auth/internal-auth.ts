@@ -86,8 +86,9 @@ export const INTERNAL_CREDENTIAL_LABEL_PREFIX = 'nexttime-internal:' as const;
  *     from inside the kernel container with it (docs/runbooks/observability.md §2);
  *   - `agent-host`, `llm-proxy`, `egress-proxy`: the one compose service of that name;
  *   - `gate`: every packaged gate (the bundled ones and any `gatekeeper-<system>` an operator
- *     adds per docs/runbooks/add-gatekeeper.md) — one shared, announce-only credential, since the
- *     family is open-ended;
+ *     adds per docs/runbooks/add-gatekeeper.md) — one shared credential, since the family is
+ *     open-ended: it announces, and reads the change scope an administrator set for a packaged
+ *     gate (legacy 1153), nothing else;
  *   - `gate-host`: the generic gate host, which alone may also pull hosted instance definitions.
  */
 export type InternalCaller =
@@ -113,8 +114,8 @@ const DERIVED_CALLERS = ['agent-host', 'llm-proxy', 'egress-proxy', 'gate', 'gat
  * The per-route caller allow-list, keyed by the matched route pattern. Built from what each
  * service actually calls (grep its `KERNEL_URL` uses): agent-host only its WebSocket link;
  * llm-proxy usage, budget, Handle revocations and its provider-admin audit rows; egress-proxy its
- * egress observations; gates announce (which doubles as their heartbeat), and gate-host also its
- * instance-definition pull. A route missing from this table is refused for every caller, and
+ * egress observations; gates announce (which doubles as their heartbeat), a packaged gate also
+ * reads its change scope before a change, and gate-host its instance-definition pull. A route missing from this table is refused for every caller, and
  * `registerInternalPlaneGuard` refuses to register one.
  */
 export const INTERNAL_ROUTE_CALLERS: Readonly<Record<string, readonly InternalCaller[]>> = {
@@ -125,6 +126,7 @@ export const INTERNAL_ROUTE_CALLERS: Readonly<Record<string, readonly InternalCa
   '/internal/llm-admin-audit': ['llm-proxy'],
   '/internal/egress': ['egress-proxy'],
   '/internal/gates/announce': ['gate', 'gate-host'],
+  '/internal/gates/:gateId/change-scope': ['gate'],
   '/internal/gate-host/instances': ['gate-host'],
   '/internal/metrics': ['kernel'],
 };

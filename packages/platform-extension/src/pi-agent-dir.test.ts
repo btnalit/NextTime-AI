@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { restorePiAgentDirOnSessionShutdown } from './pi-agent-dir.js';
 
 type Handler = (event: unknown) => unknown;
@@ -65,6 +65,23 @@ describe('restorePiAgentDirOnSessionShutdown', () => {
     );
     expect(lstatSync(join(agentDir, 'models.json')).isSymbolicLink()).toBe(true);
     expect(readlinkSync(join(agentDir, 'models.json'))).toBe(env.NEXTTIME_PI_MODELS);
+  });
+
+  it('stops the runtime when the directory cannot be put back, unless pi is quitting anyway', () => {
+    const { pi, handlers } = fakePi();
+    const stop = vi.fn();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    restorePiAgentDirOnSessionShutdown(pi, env, stop);
+    rmSync(join(root, 'opt', 'pi-settings.json'));
+
+    for (const handler of handlers.get('session_shutdown') ?? []) handler({ reason: 'quit' });
+    expect(stop).not.toHaveBeenCalled();
+    for (const reason of ['new', 'resume', 'fork', 'reload']) {
+      for (const handler of handlers.get('session_shutdown') ?? []) handler({ reason });
+    }
+    expect(stop.mock.calls).toEqual(Array(4).fill(['pi_agent_dir', 'restore_failed']));
+    expect(logged).toHaveBeenCalledTimes(5);
+    logged.mockRestore();
   });
 
   it('registers nothing outside an agent container (any of the three variables unset)', () => {

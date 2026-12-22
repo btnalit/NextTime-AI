@@ -10,6 +10,7 @@ import {
   networkFailureDelivery,
 } from '@nexttime/gatekeeper-base';
 import type { Operation } from '@nexttime/shared';
+import type { ChangeScope } from './change-scope.js';
 import {
   COMPOSE_PROJECT_LABEL,
   COMPOSE_SERVICE_LABEL,
@@ -46,8 +47,13 @@ import {
  * out of every enumeration (`containers.list`, `compose.ls`, `compose.up/down`'s targets and
  * results), and every per-container Operation resolves its target first, refuses an agent
  * container with `OperationRefusedError` (403 `operation_refused`), and then acts on the resolved
- * full id — never on the caller's name or id prefix. The platform's service containers (kernel,
- * postgres, caddy, …) stay visible and operable.
+ * full id — never on the caller's name or id prefix.
+ *
+ * What may be changed (legacy 1153): the three Operations that change something
+ * (`container.restart`, `compose.up`, `compose.down`) act only on the compose projects a platform
+ * administrator allowed, and never on the platform's own — `change-scope.ts`, asked in `invoke`
+ * and `simulate` alike before any call that changes something. Everything else on the host,
+ * the platform's service containers (kernel, postgres, caddy, …) included, stays readable.
  *
  * What a result carries per container (legacy 966): `container.inspect` returns the container
  * with every label; every other Operation returns `ContainerListItem` (`listItemOf`) — its compose
@@ -194,6 +200,19 @@ async function resolveServedContainer(
   return container;
 }
 
+/** Legacy 1153: a restart is held to the change scope by the resolved container's own project. */
+function assertMayRestart(
+  scope: ChangeScope,
+  operationName: string,
+  container: ContainerSummary,
+): Promise<void> {
+  return scope.assertMayChange({
+    operationName,
+    container: container.name,
+    project: container.labels[COMPOSE_PROJECT_LABEL],
+  });
+}
+
 /** `compose.up`/`compose.down`'s reduced semantics (README/PR body "已知偏离"): starts/stops the
  *  containers *already present* on the host under `com.docker.compose.project=<project>` — not a
  *  full Compose reconciliation (no image pull, no service create/recreate, no network/volume
@@ -290,6 +309,7 @@ function operationFailure(
 
 async function invokeOperation(
   client: DockerClient,
+  scope: ChangeScope,
   operation: Operation,
   params: Record<string, unknown>,
   effects: Effects,
@@ -337,12 +357,14 @@ async function invokeOperation(
       const id = requireContainerRef(params, operation.name);
       const timeoutSeconds = optionalNumber(params, 'timeoutSeconds', 10);
       const target = await resolveServedContainer(client, operation.name, id);
+      await assertMayRestart(scope, operation.name, target);
       await effect(effects, 'restart', () => client.restart(target.id, timeoutSeconds));
       const item = await client.inspectContainer(target.id);
       return { data: listItemOf(item) };
     }
     case 'compose.up': {
       const project = requireString(params, 'project', operation.name);
+      await scope.assertMayChange({ operationName: operation.name, project });
       const targets = await composeTargets(client, project, true);
       for (const target of targets) await effect(effects, 'start', () => client.start(target.id));
       const containers = await listServedContainers(client, { all: true, project });
@@ -356,6 +378,7 @@ async function invokeOperation(
     }
     case 'compose.down': {
       const project = requireString(params, 'project', operation.name);
+      await scope.assertMayChange({ operationName: operation.name, project });
       const targets = await composeTargets(client, project, false);
       for (const target of targets) await effect(effects, 'stop', () => client.stop(target.id));
       const containers = await listServedContainers(client, { all: true, project });
@@ -374,6 +397,7 @@ async function invokeOperation(
 
 async function simulateOperation(
   client: DockerClient,
+  scope: ChangeScope,
   operation: Operation,
   params: Record<string, unknown>,
 ): Promise<{ description: string; detail?: unknown }> {
@@ -390,6 +414,7 @@ async function simulateOperation(
     case 'container.restart': {
       const id = requireContainerRef(params, operation.name);
       const item = await resolveServedContainer(client, operation.name, id);
+      await assertMayRestart(scope, operation.name, item);
       return {
         description: `would restart container "${item.name}" (${item.id})`,
         detail: { containers: [listItemOf(item)] },
@@ -397,6 +422,7 @@ async function simulateOperation(
     }
     case 'compose.up': {
       const project = requireString(params, 'project', operation.name);
+      await scope.assertMayChange({ operationName: operation.name, project });
       const targets = await composeTargets(client, project, true);
       return {
         description: `would start ${targets.length} stopped container(s) in compose project "${project}"`,
@@ -405,6 +431,7 @@ async function simulateOperation(
     }
     case 'compose.down': {
       const project = requireString(params, 'project', operation.name);
+      await scope.assertMayChange({ operationName: operation.name, project });
       const targets = await composeTargets(client, project, false);
       return {
         description: `would stop ${targets.length} running container(s) in compose project "${project}"`,
@@ -419,7 +446,7 @@ async function simulateOperation(
   }
 }
 
-export function createDockerTransport(client: DockerClient): Transport {
+export function createDockerTransport(client: DockerClient, scope: ChangeScope): Transport {
   return {
     kind: 'cli',
 
@@ -431,7 +458,7 @@ export function createDockerTransport(client: DockerClient): Transport {
       assertCliBinding(operation);
       const effects: Effects = { done: 0, inFlight: undefined };
       try {
-        return await invokeOperation(client, operation, asRecord(params), effects);
+        return await invokeOperation(client, scope, operation, asRecord(params), effects);
       } catch (err) {
         throw operationFailure(operation.name, err, effects);
       }
@@ -443,7 +470,7 @@ export function createDockerTransport(client: DockerClient): Transport {
       _ctx: TransportInvokeContext,
     ): Promise<{ description: string; detail?: unknown }> {
       assertCliBinding(operation);
-      return simulateOperation(client, operation, asRecord(params));
+      return simulateOperation(client, scope, operation, asRecord(params));
     },
 
     async health(): Promise<{ status: 'ok' | 'degraded' | 'down'; detail?: string }> {

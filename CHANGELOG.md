@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.73.0](https://github.com/btnalit/NextTime-AI/compare/v0.72.0...v0.73.0) (2026-12-22)
+
+
+### Features
+
+* **kernel:** a run a scheduled task started has no public internet access (legacy 1050) ([#1850](https://github.com/btnalit/NextTime-AI/issues/1850)) ([e738c5f](https://github.com/btnalit/NextTime-AI/commit/e738c5f8afd7a23c457e2febd396cf6110b2ea62))
+* **loop:** handle parked rows that ran out in one Monday batch ([#1844](https://github.com/btnalit/NextTime-AI/issues/1844)) ([ebd3135](https://github.com/btnalit/NextTime-AI/commit/ebd3135810ba72ee0188c5bfdd7abc350ed9e6fc))
+* **web:** the scheduled task's form and its proposal's confirm sheet say no run reaches the public internet (legacy 1050) ([#1857](https://github.com/btnalit/NextTime-AI/issues/1857)) ([881f921](https://github.com/btnalit/NextTime-AI/commit/881f921af276e62df759571fa5af5750de1e7fb6))
+
+
+### Bug Fixes
+
+* **accept:** accept_s2 ops-runner-yaml no longer fails on compose progress lines (legacy 1152) ([#1843](https://github.com/btnalit/NextTime-AI/issues/1843)) ([0bd0c79](https://github.com/btnalit/NextTime-AI/commit/0bd0c790b26b2fa647f698c0bdea85e3b7b3c846))
+* **accept:** demo.sh survives compose progress lines; staging gVisor step no longer hits SIGPIPE (legacy 1156, 1157) ([#1852](https://github.com/btnalit/NextTime-AI/issues/1852)) ([d8e45d9](https://github.com/btnalit/NextTime-AI/commit/d8e45d9c68a412beb7b2199a2f82e1dce4ff7b29))
+* **deps:** parse5 8.1.1 for the 0.73.0 pre-release audit ([#1859](https://github.com/btnalit/NextTime-AI/issues/1859)) ([6fa02dd](https://github.com/btnalit/NextTime-AI/commit/6fa02dd82a58f41ad234521e308ce2ec0fccd54d))
+* **kernel:** ask the attachment parser before sending a file, so a busy parser's 503 is never lost (legacy 1146) ([#1846](https://github.com/btnalit/NextTime-AI/issues/1846)) ([c8316d2](https://github.com/btnalit/NextTime-AI/commit/c8316d2cf19f66a72ed171a761853ff83bcddeeb))
+* **loop:** the patrol and stall alarm see the stalls and repository trouble they missed (legacy 1148) ([#1847](https://github.com/btnalit/NextTime-AI/issues/1847)) ([c6c534a](https://github.com/btnalit/NextTime-AI/commit/c6c534a372b942f583c08351d3cecf6cceb31405))
+* **web:** say when a Worker's declared budget is above the workspace cap, and what its tasks get (legacy 1123) ([#1834](https://github.com/btnalit/NextTime-AI/issues/1834)) ([bec1bf3](https://github.com/btnalit/NextTime-AI/commit/bec1bf3b1b1b5474770fd72367a0326e6c062be0))
+* **web:** the users table's pinned 管理 column is as wide as its button, so 创建 is no longer cut off (legacy 1140) ([#1836](https://github.com/btnalit/NextTime-AI/issues/1836)) ([142e14b](https://github.com/btnalit/NextTime-AI/commit/142e14b26f07ca077bf31d642866e942a7bf5c7a))
+* **worker-runtime:** harden how the agent container starts (legacy 1159) ([#1849](https://github.com/btnalit/NextTime-AI/issues/1849)) ([4db66a3](https://github.com/btnalit/NextTime-AI/commit/4db66a3876b88a41e5be816330540a7fba9e9d2b))
+
 ## [0.72.0](https://github.com/btnalit/NextTime-AI/compare/v0.71.0...v0.72.0) (2026-12-19)
 
 

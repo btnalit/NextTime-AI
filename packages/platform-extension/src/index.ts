@@ -6,6 +6,7 @@ import {
   ExtensionModeSchema,
 } from '@nexttime/shared';
 import { KernelClient } from './kernel-client.js';
+import { stopOnOtherModelAddress } from './model-address.js';
 import { registerAdminMode } from './modes/admin.js';
 import { registerEntryMode } from './modes/entry.js';
 import { registerInteractiveMode } from './modes/interactive.js';
@@ -94,6 +95,7 @@ export default function platformExtension(pi: ExtensionAPI): void {
   const kernelClient = new KernelClient({ kernelUrl });
   const workspaceId = readRequiredEnv('WORKSPACE_ID');
   restorePiAgentDirOnSessionShutdown(pi);
+  stopOnOtherModelAddress(pi);
 
   if (mode === 'worker') {
     // S2.8's task-mode spawn spec (packages/worker-supervisor) injects TASK_ID/WORKER_RUN_ID

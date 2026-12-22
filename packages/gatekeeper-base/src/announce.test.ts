@@ -100,6 +100,30 @@ describe('gatekeeper-base announce (P-B1 self-registration)', () => {
     expect(logs.join('\n')).not.toContain(TOKEN);
   });
 
+  it('reports the change scope as it is at each heartbeat, and none for a gate without one (legacy 1153)', async () => {
+    const { impl, calls } = fakeFetch([]);
+    const projects = [['app'], ['app', 'media']];
+    const scoped = createAnnouncer({
+      env: baseEnv,
+      manifest,
+      fetchImpl: impl,
+      changeScope: async () => ({
+        kind: 'compose_project',
+        platform: 'nexttime-ai',
+        available: projects.shift() ?? [],
+      }),
+    });
+    await scoped.announceOnce();
+    await scoped.announceOnce();
+    await createAnnouncer({ env: baseEnv, manifest, fetchImpl: impl }).announceOnce();
+    const bodies = calls.map((c) => JSON.parse(String(c.init.body)) as Record<string, unknown>);
+    expect(bodies.map((b) => b.changeScope)).toEqual([
+      { kind: 'compose_project', platform: 'nexttime-ai', available: ['app'] },
+      { kind: 'compose_project', platform: 'nexttime-ai', available: ['app', 'media'] },
+      undefined,
+    ]);
+  });
+
   it('backs off until the first success, then heartbeats at the interval', async () => {
     const scheduled: Array<{ fn: () => void; ms: number }> = [];
     const setTimeoutImpl = ((fn: () => void, ms: number) => {

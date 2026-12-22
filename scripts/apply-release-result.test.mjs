@@ -48,6 +48,7 @@ case "$*" in
     printf 'kernel\ncaddy\n'
     # --profile flags override COMPOSE_PROFILES: what it adds shows up in the default set only.
     case "$*" in *--profile*) printf 'fake-llm\naccept-s2-sshd\naccept-s3-ephemeral\n' ;; *) printf '%s' "\${STUB_COMPOSE_PROFILES_SERVICES:-}" ;; esac ;;
+  *"-p nexttime-accept-target "*"ps --status running --services"*) printf '%s' "\${STUB_RESTART_TARGET_RUNNING:-}" ;;
   *"ps --status running --services"*) printf 'kernel\ncaddy\n%s' "\${STUB_FIXTURES_RUNNING:-}" ;;
   *pg_dump*) echo dump ;;
   *"pg_restore --list"*) echo toc ;;
@@ -191,6 +192,15 @@ test('acceptance fixtures left running (fake-llm included): degraded, with the c
   assert.match(
     r.log,
     /^STEP acceptance-fixtures WARNING still running: fake-llm accept-s2-sshd — remove them: docker compose --profile test --profile accept-s2 --profile accept-s3 rm -sf fake-llm accept-s2-sshd$/m,
+  );
+});
+
+test("the docker gate's restart target left running in its own compose project: degraded too", () => {
+  const r = apply({ STUB_RESTART_TARGET_RUNNING: 'accept-s2-restart-target\n' });
+  assert.equal(r.result, 'RESULT degraded=acceptance-fixtures');
+  assert.match(
+    r.log,
+    /^STEP acceptance-fixtures WARNING still running: accept-s2-restart-target — remove it: docker compose -p nexttime-accept-target --profile test --profile accept-s2 --profile accept-s3 rm -sf accept-s2-restart-target$/m,
   );
 });
 

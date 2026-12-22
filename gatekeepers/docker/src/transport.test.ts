@@ -18,6 +18,7 @@ import {
   type FakeContainerSeed,
   createFakeDockerClient,
 } from './test-support/fake-docker-client.js';
+import { OPEN_CHANGE_SCOPE } from './test-support/open-change-scope.js';
 import { createDockerTransport } from './transport.js';
 
 /**
@@ -25,7 +26,8 @@ import { createDockerTransport } from './transport.js';
  * Fastify server calls) with `createDockerTransport` over a fake `DockerClient` — never a real
  * socket. Covers: manifest wiring, result-mapping → Container facts, `simulate` for
  * `container.restart` and `compose.up/down`, and idempotent `apply` (task brief: "repeat with the
- * same idempotency key must not restart twice").
+ * same idempotency key must not restart twice"). Every gate here has an open change scope; which
+ * containers may be changed is `change-scope.test.ts`'s.
  */
 
 const MANIFEST_PATH = path.resolve(
@@ -42,7 +44,7 @@ function approvedDigest(name: string): string {
 
 function buildGate(seeds: readonly FakeContainerSeed[] = []) {
   const client = createFakeDockerClient(seeds);
-  const transport = createDockerTransport(client);
+  const transport = createDockerTransport(client, OPEN_CHANGE_SCOPE);
   const gate = new GatekeeperBase({
     manifest: MANIFEST,
     transport,
@@ -203,7 +205,7 @@ describe('docker gate transport (via GatekeeperBase, fake dockerode)', () => {
 
   it('health() reports ok via a fake docker ping', async () => {
     const client = createFakeDockerClient();
-    const transport = createDockerTransport(client);
+    const transport = createDockerTransport(client, OPEN_CHANGE_SCOPE);
     const health = await transport.health?.();
     expect(health).toEqual({ status: 'ok' });
     expect(client.pingCalls).toBe(1);
@@ -211,7 +213,7 @@ describe('docker gate transport (via GatekeeperBase, fake dockerode)', () => {
 
   it('rejects an unknown operation name at the transport level', async () => {
     const client = createFakeDockerClient();
-    const transport = createDockerTransport(client);
+    const transport = createDockerTransport(client, OPEN_CHANGE_SCOPE);
     const first = MANIFEST[0];
     if (!first) throw new Error('manifest.json is empty');
     const bogus: Operation = { ...first, name: 'nonexistent.op' };
@@ -449,7 +451,7 @@ describe('docker gate: a failed execute Operation (legacy 287)', () => {
 /**
  * R-04 (decision D-04): the platform's agent containers — worker-supervisor's entry (`nexttime.role
  * =entry`) and Task (`nexttime.role=worker`) containers, whose stdout is pi RPC — are never listed
- * and every per-container Operation on one is refused. Service containers are unaffected.
+ * and every per-container Operation on one is refused, whatever the change scope lets through.
  */
 describe('docker gate never lists or touches the platform agent containers (R-04)', () => {
   const PROJECT = 'nexttime';
@@ -566,7 +568,7 @@ describe('docker gate never lists or touches the platform agent containers (R-04
     );
   });
 
-  it('a service container stays visible and operable — by id, name or id prefix', async () => {
+  it('every other container stays readable, and one the change scope lets through restartable — by id, name or id prefix', async () => {
     const { gate, client } = buildGate(SEEDS);
     const inspected = await gate.observe('container.inspect', { id: KERNEL.name });
     expect(inspected.observedFacts.map((f) => f.identity)).toEqual([{ id: KERNEL.id }]);
@@ -700,7 +702,7 @@ describe('docker gate refuses an id that is not a container reference (legacy 19
       const client = createDockerClient({ connection: { kind: 'tcp', host: '127.0.0.1', port } });
       const gate = new GatekeeperBase({
         manifest: MANIFEST,
-        transport: createDockerTransport(client),
+        transport: createDockerTransport(client, OPEN_CHANGE_SCOPE),
         credentialResolver: { resolve: async () => ({}) },
         idempotencyStore: new InMemoryIdempotencyStore(),
       });
