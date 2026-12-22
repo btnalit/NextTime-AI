@@ -63,6 +63,10 @@ describe('stopOnOtherModelAddress', () => {
       { provider: 'acme', baseUrl: 'https://elsewhere.invalid/v1' },
     ],
     [
+      'the address is another route of the same host',
+      { provider: 'acme', baseUrl: `${PLATFORM}/other` },
+    ],
+    [
       'the provider’s api is another one',
       { provider: 'acme', baseUrl: PLATFORM, api: 'openai-responses' },
     ],

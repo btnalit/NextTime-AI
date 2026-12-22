@@ -209,6 +209,8 @@ COPY --chmod=755 deploy/worker-runtime/entrypoint.sh /opt/nexttime/entrypoint.sh
 # Docker nor gVisor has to create one on the read-only root filesystem: `platform/` (the
 # published system prompt and Skills) and `models.json`.
 COPY --chmod=644 deploy/worker-runtime/pi-settings.json deploy/worker-runtime/pi-settings-read-only.json deploy/worker-runtime/default-system-prompt.md /opt/nexttime/
+# The `rg` and `fd` such a Worker searches with: no ignore rules (entrypoint.sh header).
+COPY --chmod=755 deploy/worker-runtime/read-only-bin /opt/nexttime/read-only-bin
 RUN mkdir -p /opt/nexttime/platform && touch /opt/nexttime/models.json
 
 # pip installs as the non-root user under the read-only root filesystem (design doc §7.3 "只读根
@@ -239,7 +241,8 @@ ENV PI_OFFLINE=1
 
 # Self-check (STATUS leftover 698): pi's own `find` and `grep` tools, from the pi installed above,
 # run as this image's user, offline, against a scratch directory under /tmp (removed afterwards). A
-# tool that cannot run fails the build here instead of failing every Worker call. The script says
+# tool that cannot run fails the build here instead of failing every Worker call; so does a search
+# tool of a Worker limited to reading files that leaves a file out. The script says
 # why running the tools beats checking the binaries; it is bind-mounted, not copied into the image.
 RUN --mount=type=bind,source=deploy/worker-runtime/selfcheck-search-tools.mjs,target=/tmp/selfcheck-search-tools.mjs \
     node /tmp/selfcheck-search-tools.mjs

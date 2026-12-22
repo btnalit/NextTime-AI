@@ -90,20 +90,36 @@ export class OperationDisabledError extends ForbiddenError {
  */
 export { CALL_REFUSAL_REASONS, type CallRefusalReason };
 
+export interface CallRefusalResource {
+  readonly type: string;
+  /** A row's id as stored — never the caller's own text. */
+  readonly id: string;
+}
+
 /**
  * A {@link ForbiddenError} raised by this file's checks, with the {@link CallRefusalReason}. Every
  * transport still answers it as the 403 `forbidden` it always was (`instanceof ForbiddenError`),
  * and its `name` stays `ForbiddenError`, so the request logs read as before; dispatch.ts reads
  * `reason` to audit a Handle's refusal (`auditHandleCallRefusal`) and to count every one.
+ *
+ * `resource`: what the call was refused for, when the refusal was decided on a row the caller can
+ * see rather than on who is calling (`fact-retire.ts`) — the audit row then names it.
  */
 export class CapabilityCallRefusedError extends ForbiddenError {
   readonly reason: CallRefusalReason;
   readonly capabilityName: string;
+  readonly resource?: CallRefusalResource;
 
-  constructor(capabilityName: string, reason: CallRefusalReason, message: string) {
+  constructor(
+    capabilityName: string,
+    reason: CallRefusalReason,
+    message: string,
+    resource?: CallRefusalResource,
+  ) {
     super(message);
     this.reason = reason;
     this.capabilityName = capabilityName;
+    if (resource !== undefined) this.resource = resource;
   }
 }
 

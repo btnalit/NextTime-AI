@@ -87,7 +87,9 @@ export {
   getConflictForUpdate,
   listConflicts,
   markConflictResolved,
+  observedPrivateSource,
   openConflict,
+  ownsFactOrigin,
   resolveFactOrigin,
   sameFactOrigin,
   shownInvalidationReason,
@@ -96,6 +98,7 @@ export type {
   ConflictRow,
   ConflictRuling,
   ConflictsPage,
+  DescribedFactOrigin,
   FactOrigin,
   ListConflictsInput,
 } from './conflicts.js';

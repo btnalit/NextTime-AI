@@ -5,7 +5,7 @@ import { withWorkspace } from '../../adapters/db/pool.js';
 import { ADMIN_AGENT_SESSION_KIND } from '../../governance/capability/index.js';
 import type { ActingContext, ActingContextHandle } from '../../substrate/audit/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
-import type { CallRefusalReason } from './authorize.js';
+import type { CallRefusalReason, CallRefusalResource } from './authorize.js';
 
 /**
  * application/gateway/call-refusals: what becomes of a call `authorizeCapabilityCall` (or a
@@ -225,6 +225,7 @@ export async function auditHandleCallRefusal(
     readonly sessionId: string;
     readonly capability: string;
     readonly reason: CallRefusalReason;
+    readonly resource?: CallRefusalResource;
     readonly rawParams: unknown;
     readonly acting: ActingContextHandle;
     readonly sessionKind?: string;
@@ -259,6 +260,9 @@ export async function auditHandleCallRefusal(
           workspaceId: call.workspaceId,
           actorPrincipalId: call.principalId,
           action: call.capability,
+          ...(call.resource !== undefined
+            ? { resourceType: call.resource.type, resourceId: call.resource.id }
+            : {}),
           payload: {
             channel: 'handle',
             onBehalfOf: call.principalId,

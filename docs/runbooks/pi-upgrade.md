@@ -100,6 +100,11 @@ worker-supervisor 给容器设 `NEXTTIME_BUILTIN_TOOLS=read_only` 与 label `nex
 bash / edit / write），日志行 `nexttime-selfcheck check=builtin_tools result=ok set=read_only`；平台扩展换会话时
 恢复的也是这一份（`NEXTTIME_PI_SETTINGS`）。别的取值直接退出（`check=builtin_tools result=fail
 reason=unknown_value`）。镜像因此是运行时契约 3（2.6），旧镜像会忽略这个变量，worker-supervisor 不用它起容器。
+这种 Worker 的 grep / find 不按忽略规则、也不因文件里有 NUL 字节而略过文件（遗留 1160）：`PATH` 最前面是镜像里的
+`/opt/nexttime/read-only-bin`，里面是带 `--no-ignore --binary --no-mmap` 的 `rg` 和带 `--no-ignore` 的 `fd`（不用 `--text`：没有换行的大文件会整个进
+内存）。pi 的工具说明仍写着 Respects .gitignore，对这种 Worker 不适用。这不是完整性保证：个别文件 grep 仍可能没有
+命中，find 都列得出。普通 Worker 搜的是自己的工作目录，保持 pi 的默认。升级 pi 时由构建时的
+`selfcheck-search-tools.mjs` 核对，不符就构建失败。
 
 | 事实（0.87.1 已安装包） | 位置 |
 |---|---|
