@@ -164,3 +164,12 @@ test('checkFile: a copy reference must carry the listed digest; Docker Hub pulls
   // A comment naming an old pin is not a reference.
   assert.deepEqual(msgs('a.sh', 'shell', `# was ghcr.io/owner/nexttime-mirror-node@${OLD}`), []);
 });
+
+test('checkFile: a `uses: docker://` step is a pull — Docker Hub is refused, another registry is not', () => {
+  const step = (ref) => `jobs:\n  a:\n    steps:\n      - uses: docker://${ref}\n`;
+  for (const ref of ['alpine:3', 'docker.io/library/alpine', 'rhysd/actionlint:1.7']) {
+    assert.match(msgs('w.yml', 'workflow', step(ref))[0], /jobs\.a .*uses pulls .*from Docker Hub/);
+  }
+  assert.deepEqual(msgs('w.yml', 'workflow', step(COPY)), []);
+  assert.deepEqual(msgs('w.yml', 'workflow', step('ghcr.io/x/y:1')), []);
+});
