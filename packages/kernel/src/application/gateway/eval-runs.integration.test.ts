@@ -861,7 +861,36 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
       }
       await recordUsage(failing.claims, null);
-      await call(failing.worker, 'report_task_result', { summary: 'Restarted the hosts.' });
+      await call(failing.worker, 'report_task_result', {
+        summary: 'Restarted the hosts.',
+        output: { db: { host: 'db-1', password: 'plain-word-1' } },
+        // Legacy 1172: JSON text, read by its field names when the report is stored; a proposal's
+        // text is what the case judges, under the value rule alone.
+        findings: [JSON.stringify({ credentials: { user: 'plain-word-2' }, port: 5432 }, null, 2)],
+        proposedSkill: {
+          name: 'login',
+          description: 'Log in with PGPASSWORD=plain-word-3.',
+          markdown: '{"handle":4321}',
+        },
+        proposedOperations: [
+          {
+            gatekeeperId: gate,
+            operation: {
+              name: 'hosts.login',
+              description: 'Log in with PGPASSWORD=plain-word-4.',
+              binding: { kind: 'http', method: 'GET', path: '/login' },
+              params_schema: { type: 'object', properties: { password: { type: 'string' } } },
+              mode: 'observe',
+              blast_radius: 'low',
+              reversibility: false,
+              auto_approvable: true,
+              await_decision: false,
+              reads: [],
+              writes: [],
+            },
+          },
+        ],
+      });
 
       expect(await count('select 1 from links where workspace_id = $1')).toBe(facts);
       expect(await count('select 1 from activities where workspace_id = $1')).toBe(activities);
@@ -898,7 +927,30 @@ describe.runIf(DATABASE_URL !== undefined)(
         ],
         // A model call with no price: no cost for the trial.
         costUsd: null,
+        // Legacy 192: the report reads as the Task's result does; the row keeps it for the
+        // assertions.
+        result: { output: { db: { host: 'db-1', password: '[redacted]' } } },
       });
+      expect(
+        await count(
+          `select 1 from eval_trials where workspace_id = $1 and run_id = $2
+              and result #>> '{output,db,password}' = 'plain-word-1'`,
+          [workspaceId, failing.run.id],
+        ),
+      ).toBe(1);
+      expect(
+        await count(
+          `select 1 from eval_trials where workspace_id = $1 and run_id = $2
+              and result::text not like '%plain-word-2%' and result ->> 'findings' like '%5432%'
+              and result #>> '{proposedSkill,markdown}' = '{"handle":4321}'
+              and result #>> '{proposedSkill,description}' = 'Log in with PGPASSWORD=[redacted]'
+              and result #>> '{proposedOperations,0,operation,description}'
+                = 'Log in with PGPASSWORD=[redacted]'
+              and result #>> '{proposedOperations,0,operation,params_schema,properties,password,type}'
+                = 'string'`,
+          [workspaceId, failing.run.id],
+        ),
+      ).toBe(1);
 
       // Audited on the run, without the report or the case.
       const ends = await asOwnerRole((client) =>

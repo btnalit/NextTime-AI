@@ -155,9 +155,11 @@ function BudgetBody({
       </span>
       <span className="text-3 text-small" data-testid="eval-budget-estimate">
         {trialEstimateLine(budget, t)}{' '}
+        {t('预算按 UTC 自然月计，', 'The budget runs by UTC calendar month and resets ')}
+        <time dateTime={budget.periodEnd}>{formatDateTime(budget.periodEnd)}</time>
         {t(
-          `预算按 UTC 自然月计，${formatDateTime(budget.periodEnd)} 重置；评测的花费同时计入「每工作区日成本」。`,
-          `The budget runs by UTC calendar month and resets ${formatDateTime(budget.periodEnd)}; evaluation spending also counts toward the daily cost budget.`,
+          ' 重置；评测的花费同时计入「每工作区日成本」。',
+          '; evaluation spending also counts toward the daily cost budget.',
         )}
       </span>
       {budget.unpricedTrials > 0 ? (

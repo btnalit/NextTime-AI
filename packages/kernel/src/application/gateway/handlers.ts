@@ -62,7 +62,6 @@ import {
   type TaskAttributions,
   TaskNotFoundError,
   type TaskRow,
-  type TaskViewer,
   type WorkerRunRow,
   cancelTaskRow,
   findGoalPlannerFamily,
@@ -87,12 +86,13 @@ import {
   readTaskAttributions,
   readTaskChain,
   readWorkerDefinitionStats,
-  readsOwnTaskOnly,
   reapLiveWorkerRunsWith,
+  reportedAsRead,
   resolveParentAuthority,
   resolveQuotas,
   resolveWaitTimeoutMs,
   setQuotaValue,
+  taskResultAsRead,
   taskVisibleTo,
   waitForOutcome,
 } from '../../application/task/index.js';
@@ -286,7 +286,12 @@ import {
 // S8 W3 K2 (leftover 82) — discard_draft, same one-capability-per-file convention as
 // export-prov-handler.ts/operation-manifest-handlers.ts below.
 import { discardDraftHandler } from './discard-draft-handler.js';
-import { decisionViewerOf, draftOriginOf, graphReadViewerOf } from './draft-viewer.js';
+import {
+  decisionViewerOf,
+  draftOriginOf,
+  graphReadViewerOf,
+  taskViewerOf,
+} from './draft-viewer.js';
 import {
   attestFactHandler,
   causalChainHandler,
@@ -329,6 +334,7 @@ import {
 // one-capability(-family)-per-file convention `export-prov-handler.ts`/`operation-manifest-
 // handlers.ts` already established), not grown inline into this file's own map body.
 import { executionReadinessHandler } from './execution-readiness-handler.js';
+import { explainStepFor } from './explain-step.js';
 // S3.5 (docs/development-tasks.md §S3.5) — `export_prov` was registered but had no handler
 // (S3.7's inventory); wired here like every other capability handler in this file.
 import { exportProvHandler } from './export-prov-handler.js';
@@ -506,7 +512,6 @@ import {
   grantAuditPayload,
   toWireAuditRecord,
   toWireChat,
-  toWireExplainResult,
   toWireFact,
   toWireGrant,
   toWireObject,
@@ -719,7 +724,11 @@ const explainHandler: CapabilityHandler = async (client, workspaceId, params, ct
     decisions: await decisionViewerOf(client, workspaceId, ctx),
     drafts: await graphReadViewerOf(client, workspaceId, ctx),
   });
-  return { result: toWireExplainResult(result), resourceType: result.nodeType, resourceId: nodeId };
+  return {
+    result: await explainStepFor(client, workspaceId, result, ctx),
+    resourceType: result.nodeType,
+    resourceId: nodeId,
+  };
 };
 
 /** Picks the recognized `AuditQueryFilter` fields out of the capability's opaque `jsonRecord`. */
@@ -2744,6 +2753,12 @@ function toWireWorkerRun(
  *  (`redactSuspectedSecrets`, call-argument rule: the same copy `invoke_worker`'s audit row keeps,
  *  and what the console's `maskSecretFields` hides).
  *
+ *  `result` (legacy 192) is what a Worker reported, kept as reported because what follows it works
+ *  on it: every reader gets it by that same rule (`taskResultAsRead`). A report the output contract
+ *  refused and the handoff a continuation works from (`rejectedOutput`, `reworkOf`,
+ *  `continuationOf`) read by it too, but for the Task's own Worker (`inputAsStored`), which works on
+ *  from them and gets them as reported, less what the value rule masks (`shownFreeTextIn`).
+ *
  *  C-006 TR4: a Task of a goal a scheduled task (Trigger) started — a step's attempt and the child
  *  Tasks it invoked alike — names that run (`fromTrigger`, `readFromTriggerOfTasks`, batched per
  *  page like the attribution); absent on every other Task. */
@@ -2770,6 +2785,8 @@ function toWireTask(
   const turn = task.createdByActivityId
     ? attributions.turns.get(task.createdByActivityId)
     : undefined;
+  const reported: (value: unknown) => unknown =
+    options.inputAsStored === true ? (value) => shownFreeTextIn(value) : reportedAsRead;
   return {
     id: task.id,
     status: task.status,
@@ -2780,9 +2797,7 @@ function toWireTask(
       options.inputAsStored === true
         ? task.input
         : redactSuspectedSecrets(task.input, { secretFields: true }).value,
-    // Legacy 420: a Worker's report is scrubbed at write (`scrubReport`); one stored before that
-    // reads masked here, for its own Worker too (`shownFreeTextIn`).
-    result: shownFreeTextIn(task.result),
+    result: taskResultAsRead(task.result),
     tokenBudget: task.tokenBudget,
     tokensUsed: task.tokensUsed,
     tokensCounted: task.tokensCounted,
@@ -2798,18 +2813,20 @@ function toWireTask(
     turn: turn ? toWireTurnAttribution(turn) : null,
     objectiveOutcome: toWireObjectiveOutcome(attributions.outcomeByTask.get(task.id) ?? null),
     // S11 GO5d-1: a goal step attempt's output contract — the schema as the plan it comes from
-    // reads, a refused report as the result reads (legacy 420: the output and its keys are the
-    // Worker's text).
+    // reads, a refused report as the result reads (legacy 192: the output and its keys are the
+    // Worker's text), its own Worker's copy with the values it is to redo.
     outputSchema: task.outputSchema
       ? (shownFreeTextIn(task.outputSchema) as Record<string, unknown>)
       : null,
-    rejectedOutput: task.rejectedOutput ? toWireRejectedOutput(task.rejectedOutput) : null,
+    rejectedOutput: task.rejectedOutput
+      ? toWireRejectedOutput(task.rejectedOutput, reported)
+      : null,
     reworkOf: task.reworkOf
       ? {
           taskId: task.reworkOf.taskId,
           attempt: task.reworkOf.attempt,
           rejectedOutput: task.reworkOf.rejectedOutput
-            ? toWireRejectedOutput(task.reworkOf.rejectedOutput)
+            ? toWireRejectedOutput(task.reworkOf.rejectedOutput, reported)
             : null,
         }
       : null,
@@ -2824,10 +2841,9 @@ function toWireTask(
       ? { ontologyVocabulary: toWireVocabulary(options.ontologyVocabulary) }
       : {}),
     ...(options.fromTrigger !== undefined ? { fromTrigger: { ...options.fromTrigger } } : {}),
-    // Legacy 420: the handoff is the earlier Worker's text, scrubbed at write; one stored before
-    // that reads masked here, as the result does.
+    // Legacy 192: the handoff is the earlier Worker's report, so it reads as the result does.
     ...(options.continuationOf !== undefined
-      ? { continuationOf: shownFreeTextIn(options.continuationOf) as ContinuationContext }
+      ? { continuationOf: reported(options.continuationOf) as ContinuationContext }
       : {}),
     // W3-4: the Task it continues, on every read of it.
     ...(task.continuedFrom !== null ? { continuedFrom: task.continuedFrom } : {}),
@@ -2880,39 +2896,18 @@ async function readWorkerVocabulary(
   return workerVocabulary(ontology, typesTouchedBy(allowed.map(({ record }) => record.operation)));
 }
 
-function toWireRejectedOutput(rejected: RejectedOutput): RejectedOutputWire {
+/** `reported`: how this reader reads what a Worker reported (`toWireTask`). `problems` name places
+ *  in it and never a value (`output-schema.ts`). */
+function toWireRejectedOutput(
+  rejected: RejectedOutput,
+  reported: (value: unknown) => unknown,
+): RejectedOutputWire {
   return {
-    output: rejected.output ? (shownFreeTextIn(rejected.output) as Record<string, unknown>) : null,
+    output: rejected.output ? (reported(rejected.output) as Record<string, unknown>) : null,
     problems: shownFreeTextIn(rejected.problems) as OutputProblem[],
     problemCount: rejected.problemCount,
     at: rejected.at,
   };
-}
-
-/** The caller as a Task viewer (D-21, legacy 417): the human channel's resolved Principal — every
- *  Task when it is the owner — or, on the handle channel, the Handle's `obo` (I13) for that
- *  principal's own Tasks plus the Handle's own session for its WorkerRun's Task, an owner's Handle
- *  too (`taskVisibleTo`'s doc comment); a goal reviewer's or planner's Handle reads its own Task
- *  only (legacy 1150). No `ctx` (a test driving a handler directly): the RLS
- *  session principal with its role, the fallback `currentPrincipalRole` gives every other handler. */
-async function taskViewerOf(
-  client: PoolClient,
-  workspaceId: string,
-  ctx: Parameters<CapabilityHandler>[3],
-): Promise<TaskViewer> {
-  if (ctx?.principal) {
-    return { principalId: ctx.principal.id, seesEveryTask: ctx.principal.role === 'owner' };
-  }
-  if (ctx?.claims) {
-    return {
-      principalId: ctx.principalId,
-      seesEveryTask: false,
-      sessionId: ctx.claims.sid,
-      ownTaskOnly: await readsOwnTaskOnly(client, workspaceId, ctx.claims.sid),
-    };
-  }
-  const caller = await currentPrincipalRole(client, workspaceId);
-  return { principalId: caller.id, seesEveryTask: caller.role === 'owner' };
 }
 
 /** `get_task` — D-21 (review 2026-10-02, L2-11): only the workspace owner, the Task's requester
