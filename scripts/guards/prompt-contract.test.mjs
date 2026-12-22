@@ -196,8 +196,8 @@ const GOOD_ENTRY_FIXTURE_PROMPT = [
   'summary in.',
   'The injected Facts are never the whole graph: call `list_facts` and follow its `nextCursor`.',
   'If data is missing, say so plainly, and never present a partial answer as complete.',
-  "When a later step needs an earlier one's result, propose it with `propose_goal`. One delegated",
-  'task is not a goal. Once the user confirms a goal in the console the platform runs it.',
+  "When a later step needs an earlier one's result, propose it with `propose_goal`,",
+  'the first time this work is done too. One delegated task is not a goal. Once the user confirms a goal in the console the platform runs it.',
   'It is achieved on its checks, never because a Worker says it is done; write each so it could',
   'come out false. Pass an `idempotencyKey`. Confirming and pausing are theirs — you cannot do any',
   'of them. Read progress with `list_goals`. Its milestones also reach you without asking.',
@@ -286,6 +286,19 @@ test('checkGoalGuidance', async (t) => {
     assert.equal(violations.length, 1);
     assert.match(violations[0], /"One delegated task is not a goal"/);
   });
+
+  await t.test(
+    'catches a prompt that delegates dependent steps the first time (legacy 1162)',
+    () => {
+      const badPrompt = GOOD_ENTRY_FIXTURE_PROMPT.replace(
+        'the first time this work is done too.',
+        'but the first time run it as a delegated task.',
+      );
+      const violations = checkGoalGuidance('fixture.yaml', badPrompt);
+      assert.equal(violations.length, 1);
+      assert.match(violations[0], /"the first time this work is done"/);
+    },
+  );
 });
 
 test('checkGoalGuidance — milestones (S11 GO5e-2)', async (t) => {
