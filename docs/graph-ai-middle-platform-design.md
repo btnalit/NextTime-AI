@@ -298,7 +298,7 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | 不经目标的一次委派 | 入口用 `invoke_worker` 建的顶层 Task（不属于任何 StepRun）；接续链 `TaskChainWire`、`ContinuationOfWire` | 直接委派，单步任务的捷径 | 不是目标的一步，没有计划、验收和人对计划的确认；门上的写照样走审批 |
 | 到点自动发起 | `Trigger`、`TriggerRevision`、`TriggerRun` | 定时任务 | 不是「事件 → WorkerDefinition 的映射」。它只建 GoalRun |
 | 门后外部系统里已有的一个流程 | 尚无。接入后它对平台就是一个 Operation | 静态 workflow | 不为它新建实体 |
-| 本体里的动作声明 | `ActionTypeDefinition`（本体 YAML 的 `actionTypes`） | 动作类型 | 和下一行是两套词表：策略、审批、执行读的是 Operation，不是它。两者不一致时系统不报错（已交合并线程登记） |
+| 本体里的动作声明 | `ActionTypeDefinition`（本体 YAML 的 `actionTypes`） | 动作类型 | 和下一行是两套词表：策略、审批、执行读的是 Operation，不是它。两者不一致时系统不报错。**现状的规则**：一律以 Operation 上的治理字段为准，ActionType 上的同名字段只是声明；要不要在发布时核对两者一致，是一个挂起的设计决定（RS1 复盘之后定，已登记） |
 | 门上一个可调用的接口 | `Operation`（接口清单的一行，带 `mode`、`blast_radius`、`auto_approvable` 等） | 接口（Operation） | 治理字段以它为准（I8、I17） |
 | 验收条件的一项 | `AcceptanceCheck`，五种：`observe_predicate`、`observe_absent`、`fact_predicate`、`requester_confirm`、`review` | 验收检查 | 「平台检查」只指前三种（平台自己去观察）。执行者自报不是一种验收（I-G5） |
 | 做完了没有，做对了没有 | 执行状态 `GoalRunStatus`；目标结果 `GoalOutcome`（`achieved` / `not_achieved` / `reported`）与依据 `GoalOutcomeBasis` | 执行状态、目标结果 | 两个分开记。`completed` 不等于达成；`reported` 是只读定时运行的「已汇报」，不判达成 |
@@ -329,7 +329,7 @@ GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegm
 | I-M | 入口记忆 | `e4-entry-memory-plan-2026-12-10.md` |
 | I-H、I-F、I-Q | Handle 撤销与授权、步骤文件交接、动作资源冲突 | 只在代码注释与 `development-tasks.md` 的任务说明里，没有汇总表 |
 
-`attachment-parser-design-2026-12-11.md` 在自己文内另用了一组 I-P1–I-P7（解析服务），和上面两组都撞号；那份文档下次修改时换前缀。
+已知的撞号还有两处，都已登记，改名时换前缀：`attachment-parser-design-2026-12-11.md` 在自己文内另用了一组 I-P1–I-P7（解析服务）；门换地址的代码注释（`gate-address-change-handlers.ts`）用了一组 I-A1–I-A5，和管理员 Agent 的 I-A 不是一回事，定义不在仓库文档里。
 
 ### 5.10 S10 / S11 之后的增量（2026-12-22 对照 main）
 
