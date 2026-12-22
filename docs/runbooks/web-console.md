@@ -342,7 +342,8 @@ cp /tmp/gate-baselines/00-gates/axe-baseline.json packages/web/e2e/00-gates/axe-
 cp /tmp/gate-baselines/00-gates/copy-guard-baseline.json packages/web/e2e/00-gates/copy-guard-baseline.json
 
 # 4. 提交，推送，让同一个 PR 再跑一次*普通*的 web-e2e（不带 update_baselines）——应该绿；
-#    再手动重跑一次确认不是巧合（截图/axe/文案守卫的确定性证据）：
+#    再手动重跑一次确认不是巧合（截图/axe/文案守卫的确定性证据）。PR 正文列出重出了哪几页、
+#    每页变了什么，审的人照着看图：
 gh pr checks <pr-number> --watch
 ```
 
@@ -354,12 +355,14 @@ gh pr checks <pr-number> --watch
 而页面上一个数字变了只差 2 到 11 个像素，留一点余量就看不见它。只在有真实证据（同一个提交的两次运行
 仍然不同，并且说得出是什么在变）时才放宽，写成像素数，不写成比例；不能因为一次 CI 红就调松了事。
 
-**截图门红了，而你没想改这一页**，先看报告里的 diff 图：
+**截图门红了，而你没想改这一页**，先看那次运行的 `playwright-report` 产物里的 diff 图：
 
 - 差在一个 id、时间、日期这类每次运行（或每个月）都不同的值上：给那个元素加 `data-volatile`（时间用
   `<time>`），不要放宽容差；
 - 差在内容或样式上：是这个 PR 或刚合进来的 main 带来的，确认是想要的再按上面 1-4 步重出基线；
-- 很多页面同时差、而代码没动：多半是 runner 镜像或 Chromium 换了字体栅格化，单独开一个 PR 全部重出。
+- 很多页面同时差、而代码没动：多半是 runner 镜像或 Chromium 换了字体栅格化，单独开一个 PR 全部重出；
+- 只有 `state-chat-with-reply` 在重试里差几十个像素：看第一次是为什么失败的（例如等回复超时）。第一次留下的对话
+  让左栏的「进行中 / 已归档」计数变了，重试一定会红，要整个作业重跑，不是基线的问题。
 
 **六条旅程**（`e2e/journeys/README.md` 有完整的"一条旅程怎么写"约定）：今天只有 ③ 审批一个执行类
 动作、⑥ 添加成员并让其可用 是真实通过的——这两条依赖的能力（`approve`、`add_member`）本来就是
