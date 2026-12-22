@@ -235,6 +235,105 @@ describe('reviewerInput — a step output cut where an emoji falls (legacy 834)'
   });
 });
 
+describe('reviewerInput — a step’s report as every read shows it (legacy 1173)', () => {
+  const read = (
+    subject: { output?: unknown; artifacts?: readonly WorkerResultArtifact[] },
+    key = 'draft',
+  ) => {
+    const input = reviewerInput(
+      { statement: 'set the service up' },
+      REVIEW,
+      [
+        {
+          key,
+          status: 'succeeded',
+          attempt: 1,
+          taskId: null,
+          output: subject.output ?? null,
+          artifacts: subject.artifacts ?? [],
+        },
+      ],
+      new Set(),
+    );
+    const [first] = input.subjects as {
+      output: unknown;
+      artifacts: { path: string; content: string | null; cutShort?: true }[];
+    }[];
+    if (!first) throw new Error('no subject');
+    return { ...first, rules: input.rules as string[] };
+  };
+
+  it('hides a value under a secret-named field of an output, and leaves what is missing missing', () => {
+    expect(
+      read({
+        output: {
+          db: { host: 'db-1', password: 'plain-word-1' },
+          backup: { password: null },
+          mirror: { password: '' },
+          config: JSON.stringify({ host: 'db-2', password: 'plain-word-2' }),
+        },
+      }).output,
+    ).toEqual({
+      db: { host: 'db-1', password: '[redacted]' },
+      backup: { password: null },
+      mirror: { password: '' },
+      config: JSON.stringify({ host: 'db-2', password: '[redacted]' }),
+    });
+  });
+
+  it('hides it before it cuts an output', () => {
+    const output = { password: 'plain-word-1', body: 'x'.repeat(REVIEW_OUTPUT_PREVIEW_CHARS) };
+    const cut = read({ output }).output as { cutShort: boolean; json: string };
+    expect(cut.cutShort).toBe(true);
+    expect(cut.json.startsWith('{"password":"[redacted]","body":"xxx')).toBe(true);
+  });
+
+  it('a cut leaves an output what it was: nothing missing reads as hidden, nothing after it is lost', () => {
+    const output = {
+      token: null,
+      credentials: { login: 'plain-word-1', rotated: true },
+      hasPassword: false,
+      body: 'x'.repeat(REVIEW_OUTPUT_PREVIEW_CHARS),
+    };
+    const cut = read({ output }).output as { cutShort: boolean; json: string };
+    expect(
+      cut.json.startsWith(
+        '{"token":null,"credentials":{"login":"[redacted]","rotated":true},"hasPassword":false,"body":"xxx',
+      ),
+    ).toBe(true);
+  });
+
+  it('hides it in an artifact that is JSON text, before it cuts one', () => {
+    const settings = (body: string) =>
+      JSON.stringify({ host: 'db-1', credentials: { login: 'plain-word-1' }, body }, null, 2);
+    const [whole, cut] = read({
+      artifacts: [
+        { path: 'settings.json', content: settings('short') },
+        { path: 'long.json', content: settings('x'.repeat(REVIEW_ARTIFACT_TEXT_CHARS)) },
+      ],
+    }).artifacts;
+    expect(whole?.content).toContain('"login": "[redacted]"');
+    expect(whole?.content).toContain('"body": "short"');
+    expect(cut?.cutShort).toBe(true);
+    for (const artifact of [whole, cut]) {
+      expect(artifact?.content).toContain('"host": "db-1"');
+      expect(artifact?.content).toContain('[redacted]');
+      expect(artifact?.content).not.toContain('plain-word');
+    }
+  });
+
+  it('a step key that reads like a credential hides nothing', () => {
+    expect(read({ output: { rotated: true, on: 'gateway-1' } }, 'rotate_token').output).toEqual({
+      rotated: true,
+      on: 'gateway-1',
+    });
+  });
+
+  it('tells the reviewer that a hidden value was given', () => {
+    expect(read({}).rules).toContainEqual(expect.stringMatching(/\[redacted\].*never .*missing/));
+  });
+});
+
 describe('reviewerInput — the reviewed steps’ artifacts (legacy 1150)', () => {
   const read = (bySubject: Record<string, readonly WorkerResultArtifact[]>) =>
     reviewerInput(
