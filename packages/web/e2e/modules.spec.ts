@@ -134,6 +134,9 @@ test.describe('P-B2b acceptance: platform modules page, install ops-assets into 
     // UserPicker is one searchable list (legacy 153 ①): typing the login re-asks `list_users`,
     // and the option reads `<login> — <displayName>`.
     const ownerBox = createDrawer.getByTestId('create-workspace-owner');
+    // The default owner's name lands in this box when the directory's first read answers; a fill
+    // that meets it is appended to it instead of replacing it.
+    await expect(ownerBox).not.toHaveValue(/^(正在读取…)?$/, { timeout: 15_000 });
     await ownerBox.fill(ADMIN_LOGIN as string);
     const ownerOption = createDrawer
       .getByRole('option')

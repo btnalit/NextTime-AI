@@ -275,7 +275,7 @@ async function assertMayRetireFact(
     if (sameFactOrigin(origin, replacement)) return undefined;
     throw new FactNotOwnOriginError(workspaceId, row.id, 'supersede');
   }
-  const owned = await ownsFactOrigin(client, workspaceId, caller.id, origin);
+  const owned = await ownsFactOrigin(client, workspaceId, caller, origin);
   if (owned.own) return undefined;
   if (claim.authority === 'own_origin') {
     throw new FactNotOwnOriginError(workspaceId, row.id, 'invalidate');

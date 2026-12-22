@@ -215,7 +215,7 @@ graph LR
 | I2 | Link 符合 LinkType 的 domain / range | 内核写入校验（应用层，`SqlGraphStore.assertFact` / `supersedeFact` 按工作区**已发布**本体版本校验，覆盖全部写入者；工作区策略 `reject` / `warn`）+ 不变量 I-S5-1 计数。不用触发器：本体是按版本解析的数据，触发器里表达不了"最新已发布版本"与两种策略（S5.1） |
 | I3 | Fact 必有 `activity_id`、`asserted_by`、`recorded_at` | NOT NULL |
 | I4 | Fact 只追加不覆盖 | 只有 assert / supersede / invalidate；触发器禁改内容列 |
-| I5 | 异源不一致 → Conflict；同源变化 → supersede。收回一条事实（supersede / invalidate）按同一条规则：代理人（Handle）与服务账号只能收回自己来源的；跨来源由人裁定（`resolve_conflict`，或在控制台直接作废、取代），须写原因 | 写入路径按 `source_id` 判定；收回时在锁住该行之后核对来源，人推翻别的来源时审计记下被推翻的来源；来源与可见范围按 Activity 的观察现算，所以已写过事实的 Activity 不再观察新的 Source |
+| I5 | 异源不一致 → Conflict；同源变化 → supersede。收回一条事实（supersede / invalidate）按同一条规则：代理人（Handle）与服务账号只能收回自己来源的；跨来源由人裁定（`resolve_conflict`，或在控制台直接作废、取代），须写原因。Worker 运行直接写入或收回的，与它在结果契约里交回的一样，来源是这次运行，不是它代表的人 | 写入路径按 `source_id` 判定；收回时在锁住该行之后核对来源，人推翻别的来源时审计记下被推翻的来源；来源与可见范围按 Activity 的观察现算，所以已写过事实的 Activity 不再观察新的 Source |
 | I6 | ActionRequest 只沿转移表走 | 转移表驱动 + CHECK |
 | I7 | 执行前必有 Policy 决策记录 | 状态机前置 + CHECK |
 | I8 | 自动批准 = 动作声明可自动批准 且 Workspace 规则开启 | 双信号。**现状**：第一个信号读的是 Operation 的 `auto_approvable`（不是本体里的 ActionType）；第二个是按 `(gatekeeper_id, action_kind)` 记的自动批准规则，钉住勾选时的定义摘要（§7.5） |
@@ -1008,7 +1008,7 @@ create table worker_definitions (
 | | `publish_skill` / `publish_procedure` / `deprecate_*` | human | D-24：所有 `publish_*` / `deprecate_*` 为 `minRole: builder`，且只有该行的提案人或 owner 能发布 / 弃用；发布会替代（或弃用）别人提议的在用版本时，也要那位提案人或 owner（`publish_ontology_version` 仍只认提案人，`publish_manifest` 仍是 owner）。发布要带所审的 `version`：Skill / Procedure 发布的是该 id 下的最新版本，在查看之后有了更新的版本就以 409 `version_changed` 拒绝、不写入（遗留 300；版本行只改状态不改内容，所以版本即可绑定所审内容）；`install_module` / `upgrade_module` 同样带上所见的 `latestVersion` |
 | | `discard_operation_draft` | human | 把一份不再发布的 Operation 草稿转成 `discarded`（`draft → discarded`，Operation 状态机多出的终态）：行、`exposes` Fact 和来源都保留，目录读取不再列出，版本号不复用（下次导入或提议在它之上开新版本）；同 D-24 规则，原因记在审计里（遗留 278）。草稿会在同一版本上原地修订，所以调用要带目录给出的 `draftDigest`：草稿在查看之后被改过，就以 409 `draft_changed` 拒绝、不写入；`publish_operation` 也必须带同一个参数（遗留 300） |
 | | `update_operation_description` | human（write） | 原地改描述、不走草稿；描述会进每个 agent 的工具列表，所以同 D-24：`minRole: builder`，且只有该 Operation 的提案人或 owner 能改（门导入的 Operation 提案人是 owner）（遗留 123） |
-| | `assert_fact` / `supersede_fact` / `invalidate_fact` | write | 直接写入图（不是 `propose` 草稿）；认知状态由调用方类型决定；指定的 `activityId` 必须是调用者自己启动的，且没有记录平台自己的来源（门、Worker 运行、附件等）；后两个能动哪些事实见 I5 |
+| | `assert_fact` / `supersede_fact` / `invalidate_fact` | write | 直接写入图（不是 `propose` 草稿）；认知状态由调用方类型决定；Worker 运行写下的以它的 agent 主体断言（`inferred`），记在它自己的 Activity 上，不能指定 `activityId`；其他调用者指定的 `activityId` 必须是调用者自己启动的，且没有记录平台自己的来源（门、Worker 运行、附件等）；后两个能动哪些事实见 I5 |
 | epistemic | `explain` / `record_decision` / `query_decisions` / `find_precedents` / `causal_chain` / `decision_impact` / `list_conflicts` / `resolve_conflict` / `verify_fact` | observe / write | Semantica 工具名与必填参数保持一致（`get_provenance`=`explain`，`get_causal_chain`=`causal_chain`，`analyze_decision_impact`=`decision_impact`）。`explain` / `causal_chain` 里一次 WorkerRun 自己的记录（它那条 `worker_run` Activity 的 `metadata`）按 `get_task` 的规则给，其余读者只得到 `taskId` 与 `workerRunId`（遗留 1171） |
 | | `attest_fact` | human（write） | 人工确认证据（§5.6，遗留 89）；与 `verify_fact` 同一角色门 |
 | governance | `request_action` | execute | Worker |
