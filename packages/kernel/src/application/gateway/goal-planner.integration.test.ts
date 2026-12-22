@@ -490,6 +490,23 @@ describe.runIf(DATABASE_URL !== undefined)(
           403,
         );
       }
+      // Legacy 1150: get_task answers it for its own Task, not for the attempt it plans around —
+      // the requester's, whom it acts for, and theirs to read.
+      const [failed] = await raw<{ id: string }>(
+        'select id from tasks where workspace_id = $1 and step_run_id = $2 and step_attempt = 1',
+        [workspaceId, step.id],
+      );
+      if (!failed) throw new Error('no failed attempt');
+      expect(await dispatchCapability({ pool }, planner, 'get_task', { taskId: task.id })).toEqual(
+        expect.objectContaining({ id: task.id }),
+      );
+      expect(
+        (await refusal(dispatchCapability({ pool }, planner, 'get_task', { taskId: failed.id })))
+          .status,
+      ).toBe(404);
+      expect(await call(human(requester), 'get_task', { taskId: failed.id })).toEqual(
+        expect.objectContaining({ id: failed.id }),
+      );
       // A second advance opens nothing more for the same failed attempt.
       await advanceOnce(goalRunId, requester);
       expect(await rounds(goalRunId)).toHaveLength(1);
