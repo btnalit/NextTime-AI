@@ -13,12 +13,16 @@ import { type ContainerSpec, createDockerClient } from './docker-client.js';
 interface FakeEngine {
   readonly socketPath: string;
   readonly createBodies: Record<string, unknown>[];
+  /** The query of every logs request; answered with `logs`, or never when it is undefined. */
+  readonly logQueries: URLSearchParams[];
+  logs: Buffer | undefined;
   close(): Promise<void>;
 }
 
 async function startFakeEngine(dir: string): Promise<{ engine: FakeEngine; server: Server }> {
   const socketPath = join(dir, 'docker.sock');
   const createBodies: Record<string, unknown>[] = [];
+  const logQueries: URLSearchParams[] = [];
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -42,20 +46,26 @@ async function startFakeEngine(dir: string): Promise<{ engine: FakeEngine; serve
           Config: { Labels: { 'nexttime.role': 'worker' } },
           NetworkSettings: { Networks: { workers: { IPAddress: '192.0.2.2' } } },
         });
+      } else if (req.method === 'GET' && /\/containers\/c0ffee\/logs$/.test(path)) {
+        logQueries.push(new URL(req.url ?? '', 'http://docker').searchParams);
+        if (engine.logs) {
+          res.writeHead(200, { 'content-type': 'application/vnd.docker.multiplexed-stream' });
+          res.end(engine.logs);
+        }
       } else {
         send(404, { message: `unexpected ${req.method} ${path}` });
       }
     });
   });
-  await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-  return {
-    server,
-    engine: {
-      socketPath,
-      createBodies,
-      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-    },
+  const engine: FakeEngine = {
+    socketPath,
+    createBodies,
+    logQueries,
+    logs: undefined,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
+  await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+  return { server, engine };
 }
 
 const spec: ContainerSpec = {
@@ -115,5 +125,62 @@ describe('createDockerClient().createAndStart (legacy 1071)', () => {
       Type: 'json-file',
       Config: { 'max-size': '10m', 'max-file': '5' },
     });
+  });
+});
+
+/** One frame of Docker's multiplexed output: 1 is stdout, 2 stderr. */
+function frame(stream: 1 | 2, text: string): Buffer {
+  const body = Buffer.from(text, 'utf8');
+  const header = Buffer.alloc(8);
+  header[0] = stream;
+  header.writeUInt32BE(body.length, 4);
+  return Buffer.concat([header, body]);
+}
+
+describe('createDockerClient().outputTail (legacy 1163)', () => {
+  let dir: string;
+  let engine: FakeEngine;
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'ws-docker-client-'));
+    ({ engine } = await startFakeEngine(dir));
+  });
+
+  afterEach(async () => {
+    await engine.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const client = () =>
+    createDockerClient({
+      connection: { kind: 'socket', socketPath: engine.socketPath },
+      containerLog: { maxSize: '50m', maxFile: 3 },
+    });
+
+  it('joins each stream’s frames on its own, a line split over frames included', async () => {
+    engine.logs = Buffer.concat([
+      frame(1, 'first ou'),
+      frame(2, 'an err'),
+      frame(1, 'tput line\n'),
+      frame(2, 'or line, 中文\n'),
+    ]);
+    expect(await client().outputTail('c0ffee', 40, 1_000)).toBe(
+      'first output line\n\nan error line, 中文\n',
+    );
+    expect(Object.fromEntries(engine.logQueries[0] ?? [])).toEqual({
+      stdout: 'true',
+      stderr: 'true',
+      tail: '40',
+    });
+  });
+
+  it('is empty for a container that printed nothing', async () => {
+    engine.logs = Buffer.alloc(0);
+    expect((await client().outputTail('c0ffee', 40, 1_000)).trim()).toBe('');
+  });
+
+  it('rejects when Docker does not answer in time, or has no such container', async () => {
+    await expect(client().outputTail('c0ffee', 40, 50)).rejects.toThrow();
+    await expect(client().outputTail('gone', 40, 1_000)).rejects.toThrow(/404/);
   });
 });
