@@ -1030,6 +1030,30 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **升级影响**：只影响升级后新写的审计行，`redactedValues` 相应变少；已有的审计行保留 `[redacted]`，不改写。没有手工步骤。升级后想核对的话，新建一个连接或改一次口令最短长度，看审计页那一行显示原值。
 - **回滚**：只回退代码，回到原来的遮蔽；新版写下的原值留在那些审计行里。
 
+### 3.264 定时任务发起的运行不能直接访问公网（遗留 1050，外部评审 X8 的前一半，无迁移，0.73.0）
+
+> 主机步骤：窗口前；维护者本人：否
+
+- **以前**：定时任务到点发起的运行没有人在场，它的 Worker 仍能经出网代理访问公网，和有人看着的对话一样。
+- **现在**（#1850、#1857）：定时任务发起的每次运行，容器整个断网，出网代理拒绝它的每个请求；到点发起和点「立即运行」都算。经门访问已接入的系统、调用模型、写图都不受影响。建定时任务的表单和确认提议的弹层写明了这一条。允许本人在激活时确认一组域名还没做（遗留 1154）。
+- **窗口前只读查询**：列出定时运行访问过的公网主机名（全部历史；每次运行只留最后 200 条出网记录，请求很多的可能漏掉早先的）。**从 v0.70.1 或更早升的跳过这条**：那时还没有定时任务，没有 `triggers` 表，跑了会报 relation does not exist。
+
+  ```sql
+  select t.id as trigger_id, t.created_by, e->>'hostname' as hostname, count(*)
+    from triggers t
+    join goal_runs g on g.workspace_id = t.workspace_id and g.trigger_id = t.id
+    join tasks k on k.workspace_id = g.workspace_id and k.goal_run_id = g.id
+    join worker_runs w on w.workspace_id = k.workspace_id and w.task_id = k.id
+    join activities a on a.workspace_id = w.workspace_id and a.id = w.activity_id,
+    jsonb_array_elements(coalesce(a.metadata->'egress', '[]'::jsonb)) e
+   where e->>'allowed' = 'true' and e->>'hostname' <> 'example.com'
+   group by 1, 2, 3 order by 4 desc;
+  ```
+
+  0 行就没有事要做；`example.com` 是容器启动自检自己发的，不算。查出的主机名和 id 只记 `docs/private/`，不写进升级报告。有结果的，把定时任务和主机名报给它的创建人（`created_by`）：升级后那一步抓不到网页，会照实汇报失败或拿不到内容。要继续用的，把那个系统接成门，或改由人在对话里发起。
+- **升级影响**（只对 v0.71.0 及以后升上来的主机有意义，更早的版本没有定时任务）：升级那一刻已经在跑的定时任务 Worker，结束之前仍能出公网。要立刻生效，等它跑完，或停掉那次运行再点「立即运行」。
+- **回滚**：只回退代码，之后发起的运行又能访问公网；没有数据要处理。介意的先在平台设置里关掉定时任务。
+
 ## 4. Hotfix 流程
 
 线上 tag 之后发现一个必须马上修的问题，不等下一次常规 release：
