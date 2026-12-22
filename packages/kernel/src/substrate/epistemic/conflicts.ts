@@ -95,10 +95,12 @@ export interface DescribedFactOrigin extends FactOrigin {
 }
 
 /**
- * Whether `origin` is `principalId`'s own word (legacy 1127): the Principal itself, or a Source it
+ * Whether `origin` is `caller`'s own word (legacy 1127): the Principal itself, or a Source it
  * registered. A Source of the platform's own kinds (`PLATFORM_SOURCE_KINDS`: a gate's record, a
  * Worker run's results, an attachment …) is nobody's own, whoever owns its row — it is what the
- * platform recorded, so the person a Worker ran for does not own what the run reported.
+ * platform recorded, so the person a Worker ran for does not own what the run reported. The run
+ * does: a caller that speaks as one (`runSourceId`) owns what that Source recorded, and nothing
+ * else.
  *
  * Asked of a Fact the caller can see, whose Source is then visible too (`link_visible_to_caller`,
  * migrations/core/0042); a Source this read does not find is not the caller's.
@@ -106,10 +108,13 @@ export interface DescribedFactOrigin extends FactOrigin {
 export async function ownsFactOrigin(
   client: PoolClient,
   workspaceId: string,
-  principalId: string,
+  caller: { readonly id: string; readonly runSourceId?: string | null },
   origin: FactOrigin,
 ): Promise<{ readonly own: boolean; readonly origin: DescribedFactOrigin }> {
-  if (origin.kind === 'principal') return { own: origin.id === principalId, origin };
+  if (caller.runSourceId !== undefined) {
+    return { own: origin.kind === 'source' && origin.id === caller.runSourceId, origin };
+  }
+  if (origin.kind === 'principal') return { own: origin.id === caller.id, origin };
   const result = await client.query<{ kind: string; owner_principal_id: string }>(
     'select kind, owner_principal_id from sources where workspace_id = $1 and id = $2',
     [workspaceId, origin.id],
@@ -117,7 +122,7 @@ export async function ownsFactOrigin(
   const source = result.rows[0];
   if (source === undefined) return { own: false, origin };
   return {
-    own: source.owner_principal_id === principalId && !isPlatformSourceKind(source.kind),
+    own: source.owner_principal_id === caller.id && !isPlatformSourceKind(source.kind),
     origin: { ...origin, sourceKind: source.kind },
   };
 }
