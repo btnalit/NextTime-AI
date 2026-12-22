@@ -656,6 +656,7 @@ a 与 b 互不依赖；只做 a 也有独立价值（带检查点的只读流程
 2. **加守卫**（P3，一个小 PR）：`governance/policy`、`governance/approval`、`application/gates`、`request-action-handler.ts`、`action-executor.ts` 不得引用 `ActionTypeDefinition`。
    用 `ci:guards` 的一条检索做：这个类型来自 shared 包，dependency-cruiser 看不出来（凭据席位核实：这些路径今天没有引用本体模块，也没有读它）。
    这样「有人哪天顺手从 ActionType 读了个 `autoApprovable`」会在 CI 被拦，而不是靠评审记得。
+   **已做**：`scripts/guards/action-type-declarative.mjs`。范围比上面列的宽一点（整个 `governance/`，另加 `action-request-drain-consumer.ts`）；按语法树查标识符与字符串，注释不算，本体注册表返回 ActionType 的几个读函数一并拦。
 3. **不删字段**：schema 是 strict 的，线上契约快照里有它，已有工作区发布的本体版本里可能有人写过，删掉是破坏性变更，换不来什么。
 4. **留下目标形态与触发条件**，免得以后重新推一遍：当出现下面任一消费者时再做映射。那时 Operation 加一个可选的 `action_type` 引用；语义是**下限**：
    ActionType 声明这一类动作至少要多严，Operation 只能同样或更严（方向用现成的 `OPERATION_FIELD_RULES` 的序），在 Operation 发布与本体发布两处核对；执行路径仍然只读 Operation。

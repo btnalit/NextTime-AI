@@ -197,6 +197,12 @@ jobs:
       - name: Disabled-reason guard (a button grey because of the form's content says why next to it)
         run: node scripts/guards/disabled-reason.mjs
 
+      - name: ActionType declarative guard unit tests
+        run: node --test scripts/guards/action-type-declarative.test.mjs
+
+      - name: Policy, approval and execution code reads no ActionType (scripts/guards/action-type-declarative.mjs, GO19 F7)
+        run: node scripts/guards/action-type-declarative.mjs
+
       - name: Capability matrix guard unit tests
         run: node --test scripts/guards/capability-matrix.test.mjs
 

@@ -60,8 +60,9 @@ export function classificationOf(widening: readonly WideningReason[]): ChangeIte
 
 /**
  * ActionType (`packages/shared` ontology-definition.ts): the platform's declaration of how a kind of
- * action is governed (§5.4 I8 "自动批准 = ActionType 声明 且 Workspace 规则开启";
- * `requesterCanApprove` is an ActionType field as well as a workspace policy field). Typed as a
+ * action is governed. No policy, approval or execution path reads it — the Operation's fields decide
+ * (GO19 F7) — and a loosening still counts as widening here: the reviewer of an ontology change
+ * judges the declaration by what it says. Typed as a
  * `Record` over the schema's own keys, so a new ActionType field does not compile without a rule;
  * `classify.test.ts` also compares these keys with the Zod shape.
  */
