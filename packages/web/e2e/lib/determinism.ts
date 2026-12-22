@@ -29,10 +29,11 @@ import type { Page } from '@playwright/test';
  * instance `.github/workflows/e2e.yml` seeds *before* the Playwright step) plus whatever each gate
  * test creates for its own "state" screenshot — so at the point gates run, no other spec file has
  * touched the shared `ci-e2e` workspace yet. A retried gate test, or a future spec inserted before
- * `00-gates/` alphabetically, can still perturb this — the mitigation is the `maxDiffPixelRatio`
- * slack on `toHaveScreenshot` (see screenshot.spec.ts's own comment for the current value and why)
- * plus a fixed, non-scrolling viewport height (`fullPage` left at its default `false`) so a longer
- * list only ever grows *below* the captured frame instead of stretching the image.
+ * `00-gates/` alphabetically, can still perturb this — the mitigation is a fixed, non-scrolling
+ * viewport height (`fullPage` left at its default `false`) so a longer list only ever grows *below*
+ * the captured frame instead of stretching the image. `toHaveScreenshot` itself allows no differing
+ * pixel (playwright.config.ts says why, legacy 1137), so any other per-run value on a captured page
+ * has to be masked, or the gate is red on every run.
  */
 
 /** Any fixed instant works — chosen once, must never change (a different value only churns the

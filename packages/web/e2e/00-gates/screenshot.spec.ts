@@ -1,6 +1,3 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
 import { OWNER_API_KEY, loginAsOwner, signedInOwner } from '../lib/auth.js';
 import {
   MASKED_WIDTH_STYLE_PATH,
@@ -9,7 +6,7 @@ import {
   settleForCapture,
 } from '../lib/determinism.js';
 import { clickNav } from '../lib/nav.js';
-import { type Page, expect, test } from '../lib/test.js';
+import { type Locator, type Page, expect, test } from '../lib/test.js';
 import {
   GATEKEEPERS,
   GRAPH_CENTRE,
@@ -44,11 +41,12 @@ import { SURFACES, VIEWPORT_HEIGHT, WIDTHS, goToSurface } from './surfaces.js';
  * regardless of any one of them hiccuping. Default mode keeps the same run order and drops only
  * the cascade-skip.
  *
- * `maxDiffPixelRatio: 0.01` (playwright.config.ts's `expect.toHaveScreenshot` default): strict
- * enough to catch a real regression (a moved button, a wrong color token) while absorbing
- * anti-aliasing/font-hinting jitter between two runs on the same `ubuntu-latest` image — the
- * threshold this task's own risk note says to start strict and loosen only if evidence (a flaky
- * but visually-identical run) calls for it; none has yet, since this is the first CI run.
+ * `maxDiffPixels: 0` (playwright.config.ts's `expect.toHaveScreenshot` default says how it was
+ * measured, legacy 1137): any visible change to a captured page is a red run until its baseline is
+ * taken again. That also makes a regeneration complete without help: `--update-snapshots=changed`
+ * rewrites every width that differs at all, so a page's three baselines cannot end up from
+ * different versions of it (legacy 1136, when the tolerance was a share of the frame and the wider
+ * widths could stay under it).
  */
 
 const E2E_GATE_PENDING_SCOPE = 'e2e-gate-pending';
@@ -95,13 +93,12 @@ test.describe('S8 W1-B screenshot gate', () => {
       timeout: 15_000,
     });
 
-    // The fake runtime's echoed reply embeds a random `turn_id` (chat.spec.ts's own doc comment) —
-    // not covered by the base MASK_SELECTORS (it renders as plain bubble text, not a `<time>`/
-    // `.copy-id`), so both message bubbles are masked here in addition to the base list.
-    await captureWidths(page, 'state-chat-with-reply', [
-      '.message-user .message-text',
-      '.message-assistant .message-text',
-    ]);
+    // The fake runtime's echoed reply embeds a random `turn_id` (chat.spec.ts's own doc comment) as
+    // bubble text in a proportional font: its width, and near a wrap the bubble's height, change
+    // from run to run, which a mask does not hide (legacy 1137). It is written over with a fixed id
+    // of the same shape, so both bubbles are compared like the rest of the page.
+    await pinTurnId(page.locator('.message-assistant .message-text'));
+    await captureWidths(page, 'state-chat-with-reply');
 
     // Archive this fixture chat immediately after capturing it. `application/linkage/
     // chat-targets.ts`'s `resolveDefaultChat` — "the most recently created Chat" — is what
@@ -237,6 +234,20 @@ test.describe('S8 W1-B screenshot gate', () => {
   });
 });
 
+const PINNED_TURN_ID = '00000000-0000-4000-8000-000000001137';
+
+/** Writes `PINNED_TURN_ID` over the turn id in the fake runtime's echo. */
+async function pinTurnId(bubble: Locator): Promise<void> {
+  await bubble.evaluate((root, id) => {
+    const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const text = texts.currentNode as Text;
+      text.data = text.data.replace(/turn_id=[0-9a-f-]{36}/, `turn_id=${id}`);
+    }
+  }, PINNED_TURN_ID);
+  await expect(bubble).toContainText(`turn_id=${PINNED_TURN_ID}`);
+}
+
 async function captureWidths(
   page: Page,
   id: string,
@@ -244,7 +255,7 @@ async function captureWidths(
 ): Promise<void> {
   await settleForCapture(page);
   const masks = [...MASK_SELECTORS, ...extraMasks].map((selector) => page.locator(selector));
-  const capture = async (width: number): Promise<void> => {
+  for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: VIEWPORT_HEIGHT });
     // One frame so layout has actually reflowed at the new width before capture.
     await page.evaluate(
@@ -257,39 +268,5 @@ async function captureWidths(
       animations: 'disabled',
       caret: 'hide',
     });
-  };
-  for (const width of WIDTHS) await capture(width);
-  // Legacy 1136 (registered on #1825): the 1% tolerance is a share of the whole frame, so
-  // the same change can fail at 768 and pass at 1280 and 1440, and `--update-snapshots=changed`
-  // then rewrites 768 alone, leaving the wider baselines on a page that no longer exists. When a
-  // regeneration rewrote any width of this page, the widths it left alone are removed and taken
-  // again, so the three are always from the same run (a missing baseline is written, and passes,
-  // under `changed`). "Rewritten" is against the checked-out commit, not this attempt's start, so
-  // a retry after a partial first attempt still finishes the family.
-  if (test.info().config.updateSnapshots !== 'changed') return;
-  const paths = WIDTHS.map((width) => ({
-    width,
-    path: test.info().snapshotPath(`${id}-${width}.png`, { kind: 'screenshot' }),
-  }));
-  const kept = paths.filter(({ path }) => sameAsCommitted(path));
-  if (kept.length === paths.length) return;
-  for (const { width, path } of kept) {
-    rmSync(path);
-    await capture(width);
   }
-}
-
-/** Whether the baseline at `path` is byte-for-byte what the checked-out commit holds. A file the
- *  commit does not have (or no repository at all) counts as not the same. */
-function sameAsCommitted(path: string): boolean {
-  let committed: Buffer;
-  try {
-    committed = execFileSync('git', ['-C', dirname(path), 'show', `HEAD:./${basename(path)}`], {
-      stdio: ['ignore', 'pipe', 'ignore'],
-      maxBuffer: 64 * 1024 * 1024,
-    });
-  } catch {
-    return false;
-  }
-  return existsSync(path) && readFileSync(path).equals(committed);
 }

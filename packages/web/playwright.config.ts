@@ -25,11 +25,15 @@ export default defineConfig({
   expect: {
     timeout: 10_000,
     // S8 W1-B (docs/development-tasks.md §5e F5, e2e/00-gates/screenshot.spec.ts's own doc
-    // comment): strict-but-not-zero — absorbs anti-aliasing/font-hinting jitter between two runs
-    // on the same `ubuntu-latest` runner image without hiding a real regression. Loosen only on
-    // evidence (a flaky-but-visually-identical run), never pre-emptively — risk ③'s own "从严到宽"
-    // ordering.
-    toHaveScreenshot: { maxDiffPixelRatio: 0.01 },
+    // comment), legacy 1137: no pixel may differ. Measured on #1863, not assumed: eight runners took
+    // all 156 images, and two takes of an image differed only where a member's random id was not
+    // masked (it is now); every other image did not differ by a single pixel, while a changed digit
+    // is only 2 to 11 of them. Playwright's own per-pixel colour threshold (0.2) still applies, so
+    // an imperceptible shade does not count. Until then this was 1% of the frame (6,912 to 12,960 pixels), which let 125 of 156 baselines fall
+    // behind the console unseen (#1833). Raise it only on evidence (two runs of the same commit
+    // that differ, with what differs named), and as a pixel count, never a share of the frame: the
+    // same change is a different share at each width (legacy 1136).
+    toHaveScreenshot: { maxDiffPixels: 0 },
   },
   fullyParallel: false,
   // Every spec here drives one shared kernel/Postgres (a real deployment, or the throwaway CI
@@ -87,7 +91,7 @@ export default defineConfig({
   // S8 W1-B: flat, greppable screenshot filenames ("page × width at a glance" — the task's own
   // wording) instead of Playwright's default nested `<file>-snapshots/<name>-<project>-<platform>
   // .png`. The project/platform suffix is dropped on purpose — every gate screenshot is captured
-  // by exactly one project (`chromium`) on exactly one platform (the `ubuntu-latest` CI runner;
+  // by exactly one project (`chromium`) on exactly one platform (the CI runner e2e.yml pins;
   // baselines are never generated locally, see 00-gates/'s own README section in
   // docs/runbooks/web-console.md), so keeping them would only add churn-free-but-noisy path
   // segments to every filename.
