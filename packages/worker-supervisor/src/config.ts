@@ -589,12 +589,14 @@ export const TaskSpawnRequestSchema = z
      *  `SOURCE_MAP_FILE` entry on spawn. Omitted (no list declared) registers no per-source deny
      *  list, same as before this field existed. */
     egressDeny: z.array(z.string().min(1)).optional(),
-    /** S10 E3-2-0: an evaluation Task's run — this WorkerRun's `SOURCE_MAP_FILE` entry is
+    /** S10 E3-2-0: a run that reaches nothing outside the platform — the kernel sets it for an
+     *  evaluation, a goal planner, a goal reviewer and any run a scheduled task started (legacy
+     *  1050; its `application/task/spawn.ts`) — this WorkerRun's `SOURCE_MAP_FILE` entry is
      *  written deny-all (`egress-map.ts`) with its Handle binding, and a spawn whose entry cannot
      *  be written fails (`task-service.ts`). It still reaches the kernel and llm-proxy,
      *  which are on the workers network and never go through egress-proxy. Omitted or `false`
      *  leaves egress as before. A supervisor that predates this field rejects the request (this
-     *  schema is strict), so the kernel never gets an unrestricted evaluation container. */
+     *  schema is strict), so the kernel never gets an unrestricted container for one. */
     egressDenyAll: z.boolean().optional(),
     /** S11 GO18a P3 (independent review N6): `read_only` — the Worker's pi built-in tools are only
      *  the ones that read files (`read`, `grep`, `find`, `ls`), no `bash`, `edit` or `write`: the

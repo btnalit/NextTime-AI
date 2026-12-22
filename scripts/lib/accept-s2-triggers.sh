@@ -9,8 +9,9 @@
 # (application/trigger/*.integration.test.ts, on a real database) cannot: the composition root
 # really starts the timer, and a run it starts goes through the goal advancer, a Worker Task and
 # the platform's acceptance check to its end with nobody calling anything in between.
-#   - alice (owner) proposes and publishes a Procedure — one ops-runner step that reports
-#     (fake-llm's goal_step) and a verify step whose check the platform makes on the http gate
+#   - alice (owner) proposes and publishes a Procedure — one ops-runner step that asks for a public
+#     page, reads the stock API through its gate and reports both answers (fake-llm's
+#     scheduled_look), and a verify step whose check the platform makes on the http gate
 #     (stock.get shows NXT). The accept stack has no Procedure of its own;
 #   - she makes a read-only Trigger from it, its schedule `once`, 45 s ahead on the database's
 #     clock (the one the timer compares with): active at once, revision 1, that time next;
@@ -29,6 +30,11 @@
 #     rollback stage then runs the previous release on a database holding such a goal (#1721
 #     host-ci seat). `trigger-reader` is deprecated again once that goal has ended, so the goal
 #     scenarios after this one find the Workers they look for, as before.
+#   - neither run reached a public address (legacy 1050): the Procedure's Worker asked for a public
+#     page and the egress proxy refused it, and every request either run's container made through the
+#     proxy (each asks for one as it starts, the entrypoint's own probe) reads refused,
+#     source-deny-all, on its WorkerRun's Activity. Refused so, the same Worker read the stock API
+#     through its gate, and its every turn was a model call through llm-proxy.
 # What a run does when it cannot start, is skipped or fails, and the platform's pause, are the
 # integration tests' (fire.integration.test.ts, trigger-service.integration.test.ts).
 #
@@ -128,7 +134,7 @@ trigger_switch_off() {
 # TRIGGER_PROCEDURE_ID.
 trigger_procedure() {
   check=$(goal_observe_check_json stock-visible stock.get '{}' symbol '"NXT"')
-  procedure="{\"name\":\"accept-s2-trigger-$1\",\"description\":\"accept_s2 scheduled task $1: one ops-runner step reports; the platform reads the test stock API.\",\"steps\":[{\"kind\":\"worker\",\"definitionId\":\"$OPS_RUNNER_ID\",\"version\":$OPS_RUNNER_VERSION,\"key\":\"report\",\"input\":\"ACCEPT_S2_SCENARIO=goal_step GOAL_NONCE=trigger-$1 STEP=report\"},{\"kind\":\"verify\",\"description\":\"the test stock API shows NXT\",\"check\":$check}]}"
+  procedure="{\"name\":\"accept-s2-trigger-$1\",\"description\":\"accept_s2 scheduled task $1: one ops-runner step looks and reports; the platform reads the test stock API.\",\"steps\":[{\"kind\":\"worker\",\"definitionId\":\"$OPS_RUNNER_ID\",\"version\":$OPS_RUNNER_VERSION,\"key\":\"report\",\"input\":\"ACCEPT_S2_SCENARIO=scheduled_look GOAL_NONCE=trigger-$1 STEP=report\"},{\"kind\":\"verify\",\"description\":\"the test stock API shows NXT\",\"check\":$check}]}"
   out=$(cap "$ALICE_KEY" propose_procedure "{\"procedure\":$procedure}" "[d.result.id, d.result.version, d.result.status, d.result.draftDigest].join(',')")
   status=$(parse_kv "$out" HTTP_STATUS)
   [ "$status" = "200" ] || fail "trigger-procedure" "propose_procedure HTTP $status: $(parse_kv "$out" BODY)"
@@ -141,7 +147,7 @@ trigger_procedure() {
   status=$(parse_kv "$out" HTTP_STATUS)
   [ "$status" = "200" ] || fail "trigger-procedure" "publish_procedure HTTP $status: $(parse_kv "$out" BODY)"
   [ "$(parse_kv "$out" EXTRACTED)" = "published,1" ] || fail "trigger-procedure" "publish_procedure answered '$(parse_kv "$out" EXTRACTED)', expected published,1"
-  pass "trigger-procedure" "alice proposed and published Procedure $TRIGGER_PROCEDURE_ID (accept-s2-trigger-$1, version 1): one ops-runner step reporting, its check on stock.get"
+  pass "trigger-procedure" "alice proposed and published Procedure $TRIGGER_PROCEDURE_ID (accept-s2-trigger-$1, version 1): one ops-runner step looking and reporting, its check on stock.get"
 }
 
 # trigger_reader: alice proposes and publishes `trigger-reader` — no gate and no `capabilities`
@@ -169,6 +175,20 @@ trigger_reader_deprecate() {
   [ "$status" = "200" ] && [ "$(parse_kv "$out" EXTRACTED)" = "deprecated" ] \
     || fail "trigger-reader" "deprecate_worker_definition HTTP $status, '$(parse_kv "$out" EXTRACTED)': $(parse_kv "$out" BODY)"
   TRIGGER_READER_ID=""
+}
+
+# trigger_egress <goalRunId>: what <goalRunId>'s Workers asked the egress proxy for, as its reports
+# left it on their WorkerRuns' Activities — `<requests>,<refused source-deny-all>`. The proxy reports
+# in batches, so it is polled until there is one, 60 s at most.
+trigger_egress() {
+  attempt=0
+  while :; do
+    asked=$(psql_ws "select count(*) || ',' || count(*) filter (where e->>'allowed' = 'false' and e->>'reason' = 'source-deny-all') from tasks t join worker_runs w on w.workspace_id = t.workspace_id and w.task_id = t.id join activities a on a.workspace_id = w.workspace_id and a.id = w.activity_id, jsonb_array_elements(coalesce(a.metadata->'egress', '[]'::jsonb)) e where t.workspace_id='$WORKSPACE_ID' and t.goal_run_id='$1'")
+    [ "${asked%%,*}" = "0" ] && [ "$attempt" -lt 60 ] || break
+    attempt=$((attempt + 1))
+    sleep 1
+  done
+  printf '%s' "$asked"
 }
 
 trigger_scenario_step() {
@@ -304,6 +324,20 @@ trigger_scenario_step() {
   [ "$ended" = "ended,0" ] || fail "trigger-prompt-goal" "after its one time Trigger $TRIGGER_PROMPT_ID reads '$ended', expected ended, no failures"
   trigger_reader_deprecate
   pass "trigger-prompt-goal" "goal $TRIGGER_PROMPT_GOAL_ID, started by the sentence's Trigger $TRIGGER_PROMPT_ID for alice, ended reported on its own: no outcome stored, one step on the pinned Worker, one Task, its milestones (proposed, confirmed, reported) in its own conversation; trigger-reader deprecated again"
+
+  # Legacy 1050 (header). The report is the Worker's own words, so the proxy's record is read too.
+  report=$(psql_ws "select string_agg(f, ' | ') from tasks t, jsonb_array_elements_text(t.result->'findings') f where t.workspace_id='$WORKSPACE_ID' and t.goal_run_id='$TRIGGER_GOAL_ID'")
+  case "$report" in
+    *"PUBLIC_CONNECT=403 PUBLIC_EXIT="*"stock API: "*NXT*) : ;;
+    *) fail "trigger-egress" "the Worker of goal $TRIGGER_GOAL_ID reported '$report', expected its public page refused by the egress proxy (PUBLIC_CONNECT=403) and the stock API's NXT read through its gate" ;;
+  esac
+  asked=$(trigger_egress "$TRIGGER_GOAL_ID")
+  prompt_asked=$(trigger_egress "$TRIGGER_PROMPT_GOAL_ID")
+  for counts in "$asked" "$prompt_asked"; do
+    [ "${counts%%,*}" -ge 1 ] 2>/dev/null && [ "${counts%%,*}" = "${counts##*,}" ] \
+      || fail "trigger-egress" "the requests the two runs' containers made through the egress proxy read '$asked' and '$prompt_asked' (made,refused source-deny-all), expected at least one each and every one refused"
+  done
+  pass "trigger-egress" "neither run reached a public address: the egress proxy refused every request of their containers (${asked%%,*} and ${prompt_asked%%,*}, source-deny-all); refused so, the Procedure's Worker still read the stock API through its gate and reported"
 }
 
 # Logged, never failed (header). Before admin_agent_cleanup: turning the switch off is the
