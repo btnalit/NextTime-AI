@@ -142,8 +142,8 @@ export async function createFreshWorkspace(
   await wsDrawer.locator('#cw-name').fill(workspaceName);
   // UserPicker is one searchable list (legacy 153 ①): typing the login re-asks `list_users`.
   const ownerBox = wsDrawer.getByTestId('create-workspace-owner');
-  // The default owner's name lands in this box when the directory's first read answers; a fill
-  // that meets it is appended to it instead of replacing it.
+  // The default owner's name lands in this box when the directory's first read answers: let it
+  // arrive, so the form is settled before the new owner is typed.
   await expect(ownerBox).not.toHaveValue(/^(正在读取…)?$/, { timeout: 15_000 });
   await ownerBox.fill(ownerLogin);
   const ownerOption = wsDrawer.getByRole('option').filter({ hasText: `${ownerLogin} — ` });
