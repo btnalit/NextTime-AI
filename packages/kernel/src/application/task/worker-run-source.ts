@@ -8,8 +8,9 @@ import { registerSource } from '../../substrate/epistemic/index.js';
  * `postWorkerResult`, since W5.5/STATUS leftover 16: each run needs its own Source so two runs of
  * the same WorkerDefinition are different origins) and, from S8 W5-A (leftover 75), every gate
  * operation result that run observes (`application/task/gate-observation.ts`'s
- * `recordWorkerGateObservation`) — whichever happens first for a given WorkerRun creates the row,
- * the other reuses it.
+ * `recordWorkerGateObservation`), and the Facts it writes itself (`assert_fact` /
+ * `supersede_fact`, `application/gateway/fact-author.ts`) — whichever happens first for a given
+ * WorkerRun creates the row, the others reuse it.
  *
  * Keyed by `workerRunId` itself (`sources.name`, S5.3's `sources_kind_name_uidx` partial unique
  * index on `(workspace_id, kind, name)`) — race-safe the same select -> advisory lock -> re-select
@@ -28,7 +29,8 @@ interface SourceIdRow {
   id: string;
 }
 
-async function findWorkerRunSource(
+/** The run's Source, when something of the run was recorded already. */
+export async function findWorkerRunSource(
   client: PoolClient,
   workspaceId: string,
   workerRunId: string,

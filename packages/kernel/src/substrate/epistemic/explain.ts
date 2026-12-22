@@ -120,9 +120,9 @@ export interface ExplainFactRef {
    * leftover 103, one per submitted item before).
    * When set, `activity.observations` below is narrowed to exactly that Observation instead of
    * every Observation the Activity recorded (a collector ingest recorded hundreds under one
-   * Activity before leftover 103, and its phases still record one each). `null` for
-   * ad-hoc `assert_fact` writes, worker results, and every pre-0018 Fact — those keep the
-   * Activity-level list exactly as before.
+   * Activity before leftover 103, and its phases still record one each). A
+   * Worker run's Facts name the run's. `null` for a person's or a service's ad-hoc `assert_fact`
+   * and for every pre-0018 Fact — those keep the Activity-level list exactly as before.
    */
   readonly observationId: string | null;
   /** S5.2 (migrations/core/0026, docs/development-tasks.md §5b S5.2): the Fact's lifecycle end

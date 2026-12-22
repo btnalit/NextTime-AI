@@ -1,11 +1,9 @@
 import type { PoolClient } from 'pg';
-import { endActivity, startActivity } from '../../substrate/epistemic/index.js';
 import { type RetiredFactResult, SqlGraphStore } from '../../substrate/graph/index.js';
-import { currentPrincipalId } from '../chat/index.js';
 import type { CapabilityHandler, CapabilityHandlerResult } from './capability-handler.js';
+import { resolveFactAuthor, resolveWriteActivity, retiringCaller } from './fact-author.js';
 import { factRetireAuthorityOf, retireFactFor } from './fact-retire.js';
 import { guardReferencedObjectTypes, guardRetiredFactEnds } from './meta-ontology-guard.js';
-import { assertActivityStartedByCaller } from './provenance-anchor-guard.js';
 import { toWireFact } from './resource-wire.js';
 
 /**
@@ -33,7 +31,8 @@ import { toWireFact } from './resource-wire.js';
  * and `resolve_conflict` on the Fact's own endpoints: taking such a relationship away is as much a
  * write to it as adding one, so it too is a person's.
  *
- * Whose Facts the last two may retire (legacy 1127, I5): `fact-retire.ts`.
+ * Whose Facts the last two may retire (legacy 1127, I5): `fact-retire.ts`. Whose word a write is —
+ * a Worker run's is not the person's it acts for: `fact-author.ts`.
  */
 
 const graphStore = new SqlGraphStore();
@@ -54,29 +53,6 @@ interface SupersedeFactParams extends AssertFactParams {
   readonly reason?: string;
 }
 
-/** Resolves the Activity a single ad-hoc Fact write traces to (I3) — the caller's own
- *  `activityId` when given (its lifecycle stays the caller's to manage), or a fresh one this
- *  function starts and ends around just this one write. Returns `null` for `ownActivityId` when
- *  the caller supplied one, so the handler knows not to call `endActivity` on it. A given
- *  `activityId` must be one the caller started (R-02 / D-03, `provenance-anchor-guard.ts`):
- *  writing on someone else's Activity would borrow their origin and supersede their Fact without
- *  a Conflict (I5). */
-async function resolveWriteActivity(
-  client: PoolClient,
-  workspaceId: string,
-  principalId: string,
-  capability: string,
-  kind: string,
-  given: string | undefined,
-): Promise<{ readonly activityId: string; readonly ownActivityId: string | null }> {
-  if (given) {
-    await assertActivityStartedByCaller(client, workspaceId, capability, principalId, given);
-    return { activityId: given, ownActivityId: null };
-  }
-  const activity = await startActivity(client, workspaceId, { kind, principalId });
-  return { activityId: activity.id, ownActivityId: activity.id };
-}
-
 function toDateOrUndefined(value: string | undefined): Date | undefined {
   return value === undefined ? undefined : new Date(value);
 }
@@ -88,7 +64,7 @@ function toValidUntil(value: string | null | undefined): Date | null | undefined
 
 export const assertFactHandler: CapabilityHandler = async (client, workspaceId, rawParams, ctx) => {
   const params = rawParams as AssertFactParams;
-  const principalId = ctx?.principalId ?? (await currentPrincipalId(client));
+  const author = await resolveFactAuthor(client, workspaceId, 'assert_fact', ctx);
 
   await guardReferencedObjectTypes(client, workspaceId, ctx, [
     params.sourceObjectId,
@@ -101,12 +77,11 @@ export const assertFactHandler: CapabilityHandler = async (client, workspaceId, 
   // caller's own `activityId` is theirs to manage and is never touched.
   const ownsActivity = params.activityId === undefined;
   if (ownsActivity) await client.query('savepoint assert_fact_own_activity');
-  const { activityId, ownActivityId } = await resolveWriteActivity(
+  const activity = await resolveWriteActivity(
     client,
     workspaceId,
-    principalId,
+    author,
     'assert_fact',
-    'meta.assert_fact',
     params.activityId,
   );
 
@@ -114,12 +89,13 @@ export const assertFactHandler: CapabilityHandler = async (client, workspaceId, 
     graphStore.assertFact(
       client,
       workspaceId,
-      { id: principalId },
+      { id: author.principalId },
       {
         linkType: params.linkType,
         sourceObjectId: params.sourceObjectId,
         targetObjectId: params.targetObjectId,
-        activityId,
+        activityId: activity.activityId,
+        observationId: activity.observationId,
         properties: params.properties,
         validFrom: toDateOrUndefined(params.validFrom),
         validUntil: toValidUntil(params.validUntil),
@@ -128,10 +104,10 @@ export const assertFactHandler: CapabilityHandler = async (client, workspaceId, 
     ),
   );
 
-  if (ownActivityId && fact.unchanged) {
+  if (ownsActivity && fact.unchanged) {
     await client.query('rollback to savepoint assert_fact_own_activity');
-  } else if (ownActivityId) {
-    await endActivity(client, workspaceId, ownActivityId, 'completed');
+  } else {
+    await activity.end();
   }
   if (ownsActivity) await client.query('release savepoint assert_fact_own_activity');
 
@@ -145,19 +121,18 @@ export const supersedeFactHandler: CapabilityHandler = async (
   ctx,
 ) => {
   const params = rawParams as SupersedeFactParams;
-  const principalId = ctx?.principalId ?? (await currentPrincipalId(client));
+  const author = await resolveFactAuthor(client, workspaceId, 'supersede_fact', ctx);
 
   await guardReferencedObjectTypes(client, workspaceId, ctx, [
     params.sourceObjectId,
     params.targetObjectId,
   ]);
 
-  const { activityId, ownActivityId } = await resolveWriteActivity(
+  const activity = await resolveWriteActivity(
     client,
     workspaceId,
-    principalId,
+    author,
     'supersede_fact',
-    'meta.supersede_fact',
     params.activityId,
   );
 
@@ -165,7 +140,7 @@ export const supersedeFactHandler: CapabilityHandler = async (
     graphStore.supersedeFact(
       client,
       workspaceId,
-      { id: principalId },
+      { id: author.principalId },
       {
         factId: params.factId,
         authority: factRetireAuthorityOf(ctx),
@@ -173,7 +148,8 @@ export const supersedeFactHandler: CapabilityHandler = async (
         linkType: params.linkType,
         sourceObjectId: params.sourceObjectId,
         targetObjectId: params.targetObjectId,
-        activityId,
+        activityId: activity.activityId,
+        observationId: activity.observationId,
         properties: params.properties,
         validFrom: toDateOrUndefined(params.validFrom),
         validUntil: toValidUntil(params.validUntil),
@@ -182,7 +158,7 @@ export const supersedeFactHandler: CapabilityHandler = async (
     ),
   );
 
-  if (ownActivityId) await endActivity(client, workspaceId, ownActivityId, 'completed');
+  await activity.end();
 
   return {
     result: toWireFact(fact),
@@ -206,18 +182,14 @@ export const invalidateFactHandler: CapabilityHandler = async (
   ctx,
 ) => {
   const { factId, reason } = rawParams as { factId: string; reason?: string };
-  const principalId = ctx?.principalId ?? (await currentPrincipalId(client));
+  const author = await resolveFactAuthor(client, workspaceId, 'invalidate_fact', ctx);
   const authority = factRetireAuthorityOf(ctx);
 
   await guardRetiredFactEnds(client, workspaceId, ctx, factId);
 
+  const caller = await retiringCaller(client, workspaceId, author);
   const fact = await retireFactFor('invalidate_fact', () =>
-    graphStore.invalidateFact(
-      client,
-      workspaceId,
-      { id: principalId },
-      { factId, authority, reason },
-    ),
+    graphStore.invalidateFact(client, workspaceId, caller, { factId, authority, reason }),
   );
 
   return {

@@ -10,6 +10,7 @@ import {
 import {
   type ActionRequestWire,
   ActionRequestWireSchema,
+  CapabilityScopeSchema,
   GOAL_STEP_STATEMENT_MAX_CHARS,
   type HandleClaims,
   type Operation,
@@ -31,6 +32,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { type PoolLike, createPool, withWorkspace } from '../../adapters/db/pool.js';
 import {
+  type GatekeeperClient,
   HttpGatekeeperClient,
   deriveConnectionSecret,
 } from '../../adapters/gatekeeper-client/index.js';
@@ -139,6 +141,21 @@ const SITE: OutputSchema = {
   type: 'object',
   properties: { site: { type: 'string', minLength: 1 } },
   required: ['site'],
+};
+
+/** What a scheduled watch reads: a value that changes, on an Object that stays. */
+const METER_READ: Operation = {
+  name: 'meter.read',
+  description: 'Reads the meter.',
+  binding: { kind: 'http', method: 'GET', path: '/meter' },
+  params_schema: {},
+  mode: 'observe',
+  blast_radius: 'low',
+  reversibility: false,
+  auto_approvable: true,
+  await_decision: false,
+  reads: [],
+  writes: [],
 };
 
 type TriggerUpdatedEvent = Extract<DomainEvent, { type: 'TriggerUpdated' }>;
@@ -1527,6 +1544,11 @@ describe.runIf(DATABASE_URL !== undefined)(
           },
         ),
       );
+      return settledGoal(goal);
+    }
+
+    /** `goal`, its step's attempt ended, advanced until it stops running. */
+    async function settledGoal(goal: GoalRunRow): Promise<GoalRunRow> {
       for (let round = 0; round < 4; round += 1) {
         if ((await goalOf(goal.id)).status !== 'running') break;
         await advance(goal.id, goal.onBehalfOf);
@@ -2385,6 +2407,147 @@ describe.runIf(DATABASE_URL !== undefined)(
           });
         },
       );
+
+      /** A gate that answers in-process, its one Operation reading `value()` off one meter. */
+      async function meterGate(value: () => number): Promise<string> {
+        const notHere = () => Promise.reject(new Error('not asked in this file'));
+        const gatekeeperClient: GatekeeperClient = {
+          describeOperations: notHere,
+          observe: async () => ({
+            data: { value: value() },
+            observedFacts: [
+              { objectType: 'test.Meter', identity: { id: 'm1' }, properties: { value: value() } },
+            ],
+          }),
+          simulate: notHere,
+          apply: notHere,
+          lookupApply: notHere,
+          revert: notHere,
+          health: notHere,
+          storeConnectedAccount: notHere,
+          deleteConnectedAccount: notHere,
+        };
+        const withTransaction = createAdminWithTransaction(pool);
+        setRequestActionDeps({
+          gatekeeperClient,
+          drainer: new ApprovalDrainer({
+            executor: createGatekeeperActionExecutor({ gatekeeperClient, withTransaction }),
+            withTransaction,
+          }),
+        });
+        return admin(async (client) => {
+          const by = { id: ids.owner, kind: 'human' } as const;
+          const activity = await startActivity(client, workspaceId, {
+            kind: 'test.connection',
+            principalId: ids.owner,
+          });
+          const { gatekeeperId } = await registerGatekeeper(client, workspaceId, {
+            name: `meter-gate-${randomUUID().slice(0, 8)}`,
+            transportKind: 'http',
+            target: 'example-meter',
+            endpoint: 'http://127.0.0.1:9',
+            connectionSecretSalt: 'tr3-salt',
+            activityId: activity.id,
+            registeredBy: by,
+          });
+          await importManifest(client, workspaceId, {
+            gatekeeperId,
+            operations: [METER_READ],
+            proposedBy: by,
+            activityId: activity.id,
+          });
+          await publishOperation(client, workspaceId, {
+            gatekeeperId,
+            name: METER_READ.name,
+            actor: { principalId: ids.owner, role: 'owner' },
+          });
+          return gatekeeperId;
+        });
+      }
+
+      /** The call a WorkerRun's container makes with the Handle it was minted. */
+      async function runCaller(workerRunId: string): Promise<ResolvedCaller> {
+        const [minted] = await rows<{ jti: string; sid: string; obo: string; scope: unknown }>(
+          `select h.jti, h.session_id as sid, h.on_behalf_of as obo, h.scope
+             from worker_runs w
+             join capability_handles h
+               on h.workspace_id = w.workspace_id and h.session_id = w.session_id
+            where w.workspace_id = $1 and w.id = $2`,
+          [workspaceId, workerRunId],
+        );
+        if (!minted) throw new Error(`WorkerRun ${workerRunId} has no Handle`);
+        const iat = Math.floor(Date.now() / 1000);
+        return {
+          channel: 'handle',
+          claims: {
+            ...minted,
+            ws: workspaceId,
+            scope: CapabilityScopeSchema.parse(minted.scope),
+            iat,
+            exp: iat + 600,
+          },
+        };
+      }
+
+      // What a scheduled watch of a changing reading does to the graph. Observed through a gate, the
+      // reading is the gate's account, one origin whichever run asked: it moves on. Reported by each
+      // run as a Fact of its own, it is that run's word, and runs that differ leave a Conflict.
+      it('a reading that changes between runs, observed through a gate: the Object moves on, no Conflict — the runs’ own Facts of it open one', async () => {
+        const reading = { value: 0 };
+        const gate = await meterGate(() => reading.value);
+        const made = await create(prompt());
+        const conflictsOn = async (linkType: string) =>
+          (
+            await rows(
+              `select 1 from conflicts c
+                 join links l on l.workspace_id = c.workspace_id and l.id = c.link_a_id
+                where c.workspace_id = $1 and l.link_type = $2 and $3 in (l.source_object_id, l.target_object_id)`,
+              [workspaceId, linkType, meterId],
+            )
+          ).length;
+        let meterId: string | undefined;
+        let time = firstTime(made);
+        for (const value of [41, 42, 43]) {
+          reading.value = value;
+          await fire(made, time);
+          const goal = await goalOf((await lastRunOf(made.id)).goal_run_id);
+          const step = await startedStep(goal);
+          const run = await runCaller(step.workerRunId);
+          expect(
+            await dispatchCapability({ pool }, run, 'observe_operation', {
+              gatekeeperId: gate,
+              operation: METER_READ.name,
+              params: {},
+            }),
+          ).toMatchObject({ status: 'ok', data: { value }, observedFactCount: 1 });
+          const standing = await rows<{ meter: string; value: number }>(
+            `select o.id as meter, (o.properties ->> 'value')::int as value
+               from links l
+               join objects o on o.workspace_id = l.workspace_id and o.id = l.target_object_id
+              where l.workspace_id = $1 and l.source_object_id = $2 and l.link_type = 'observed'
+                and l.superseded_at is null and l.invalidated_at is null`,
+            [workspaceId, gate],
+          );
+          meterId ??= standing[0]?.meter;
+          expect(standing).toEqual([{ meter: meterId, value }]);
+
+          await dispatchCapability({ pool }, run, 'report_task_result', {
+            summary: `the meter reads ${value}`,
+            factsToAssert: [
+              {
+                linkType: 'reads',
+                source: { objectId: meterId },
+                target: { objectId: meterId },
+                properties: { value },
+              },
+            ],
+          });
+          expect((await settledGoal(goal)).status).toBe('completed');
+          time = later(time, DAY_MS);
+        }
+        expect(await conflictsOn('observed')).toBe(0);
+        expect(await conflictsOn('reads')).toBeGreaterThan(0);
+      });
 
       it('its pinned Worker no longer a read-only one its creator may use: skipped `target_unpublished`, and paused `procedure_unpublished`', async () => {
         const member = await newPrincipal('member');
