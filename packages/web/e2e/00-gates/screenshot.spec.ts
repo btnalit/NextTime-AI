@@ -1,6 +1,3 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
 import { OWNER_API_KEY, loginAsOwner, signedInOwner } from '../lib/auth.js';
 import {
   MASKED_WIDTH_STYLE_PATH,
@@ -44,11 +41,12 @@ import { SURFACES, VIEWPORT_HEIGHT, WIDTHS, goToSurface } from './surfaces.js';
  * regardless of any one of them hiccuping. Default mode keeps the same run order and drops only
  * the cascade-skip.
  *
- * `maxDiffPixelRatio: 0.01` (playwright.config.ts's `expect.toHaveScreenshot` default): strict
- * enough to catch a real regression (a moved button, a wrong color token) while absorbing
- * anti-aliasing/font-hinting jitter between two runs on the same `ubuntu-latest` image — the
- * threshold this task's own risk note says to start strict and loosen only if evidence (a flaky
- * but visually-identical run) calls for it; none has yet, since this is the first CI run.
+ * `maxDiffPixels: 0` (playwright.config.ts's `expect.toHaveScreenshot` default says how it was
+ * measured, legacy 1137): any visible change to a captured page is a red run until its baseline is
+ * taken again. That also makes a regeneration complete without help: `--update-snapshots=changed`
+ * rewrites every width that differs at all, so a page's three baselines cannot end up from
+ * different versions of it (legacy 1136, when the tolerance was a share of the frame and the wider
+ * widths could stay under it).
  */
 
 const E2E_GATE_PENDING_SCOPE = 'e2e-gate-pending';
@@ -257,15 +255,12 @@ async function captureWidths(
 ): Promise<void> {
   await settleForCapture(page);
   const masks = [...MASK_SELECTORS, ...extraMasks].map((selector) => page.locator(selector));
-  const resize = async (size: { width: number; height: number }): Promise<void> => {
-    await page.setViewportSize(size);
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: VIEWPORT_HEIGHT });
     // One frame so layout has actually reflowed at the new width before capture.
     await page.evaluate(
       () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))),
     );
-  };
-  const capture = async (width: number): Promise<void> => {
-    await resize({ width, height: VIEWPORT_HEIGHT });
     await expect.soft(page).toHaveScreenshot(`${id}-${width}.png`, {
       mask: masks,
       // Legacy 1126: a masked value is the same width on every run (`MASKED_WIDTH_STYLE_PATH`).
@@ -273,47 +268,5 @@ async function captureWidths(
       animations: 'disabled',
       caret: 'hide',
     });
-  };
-  const start = page.viewportSize();
-  for (const width of WIDTHS) await capture(width);
-  // Legacy 1136 (registered on #1825): a change that wraps a line at 768 can stay under the
-  // tolerance at 1280 and 1440, and `--update-snapshots=changed` then rewrites 768 alone, leaving
-  // the wider baselines on a page that no longer exists. When a regeneration rewrote any width of
-  // this page but not all, the three are removed and taken again, so they are always from the same
-  // run (a missing baseline is written, and passes, under `changed`). All three, from the viewport the
-  // first pass started at: an ordinary run resizes 1440, 1280, 768 in that order, and a page may
-  // remember where it came from (legacy 1137). "Rewritten" is against the checked-out commit, not
-  // this attempt's start, so a retry after a partial first attempt still finishes the family.
-  if (test.info().config.updateSnapshots !== 'changed') return;
-  const paths = WIDTHS.map((width) =>
-    test.info().snapshotPath(`${id}-${width}.png`, { kind: 'screenshot' }),
-  );
-  const rewritten = paths.filter((path) => !sameAsCommitted(path));
-  if (rewritten.length === 0 || rewritten.length === paths.length) return;
-  for (const path of paths) rmSync(path, { force: true });
-  if (start) await resize(start);
-  for (const width of WIDTHS) await capture(width);
-}
-
-/** Whether the baseline at `path` is byte-for-byte what the checked-out commit holds; a file the
- *  commit does not have is not the same. Throws when git cannot say what the commit holds (no git,
- *  no repository, a checkout git refuses to read): read as an answer, that would skip every retake
- *  without a word (legacy 1137). */
-function sameAsCommitted(path: string): boolean {
-  const git = (...args: string[]): Buffer => {
-    try {
-      return execFileSync('git', ['-C', dirname(path), ...args], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        maxBuffer: 64 * 1024 * 1024,
-      });
-    } catch (cause) {
-      throw new Error(
-        'regenerating screenshot baselines needs git and the checked-out commit, to retake a page at every width when one of them changed',
-        { cause },
-      );
-    }
-  };
-  const name = `./${basename(path)}`;
-  if (git('ls-tree', '--name-only', 'HEAD', '--', name).length === 0) return false;
-  return existsSync(path) && readFileSync(path).equals(git('show', `HEAD:${name}`));
+  }
 }

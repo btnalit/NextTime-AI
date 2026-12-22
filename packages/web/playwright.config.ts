@@ -25,10 +25,14 @@ export default defineConfig({
   expect: {
     timeout: 10_000,
     // S8 W1-B (docs/development-tasks.md §5e F5, e2e/00-gates/screenshot.spec.ts's own doc
-    // comment): strict-but-not-zero — absorbs anti-aliasing/font-hinting jitter between two runs
-    // on the same `ubuntu-latest` runner image without hiding a real regression. Loosen only on
-    // evidence (a flaky-but-visually-identical run), never pre-emptively — risk ③'s own "从严到宽"
-    // ordering.
+    // comment), legacy 1137: no pixel may differ. Measured on #1863, not assumed: eight runners took
+    // all 156 images, and two takes of an image differed only where a member's random id was not
+    // masked (it is now); every other image did not differ by a single pixel, while a changed digit
+    // is only 2 to 11 of them. Playwright's own per-pixel colour threshold (0.2) still applies, so
+    // an imperceptible shade does not count. Until then this was 1% of the frame (6,912 to 12,960 pixels), which let 125 of 156 baselines fall
+    // behind the console unseen (#1833). Raise it only on evidence (two runs of the same commit
+    // that differ, with what differs named), and as a pixel count, never a share of the frame: the
+    // same change is a different share at each width (legacy 1136).
     toHaveScreenshot: { maxDiffPixels: 0 },
   },
   fullyParallel: false,
@@ -45,14 +49,14 @@ export default defineConfig({
   // One retry in CI only (W7, e2e.yml's own comment): a retried-then-passed test is reported as
   // "flaky" in the always-uploaded HTML report rather than failing a required check outright; a
   // local run keeps 0 so a real regression is never masked while iterating.
-  retries: 0,
+  retries: process.env.CI ? 1 : 0,
   // Fail fast when something breaks the whole suite at once (a renamed sign-in button once made
   // every test after the first wait out its full 90 s slow-test timeout, twice, and the job ran
   // for 25+ minutes before anyone cancelled it). In CI the run stops after a handful of failed
   // tests, and the whole run has a ceiling well under the job's own `timeout-minutes` so the
   // report still gets uploaded. A baseline-regeneration run (E2E_GATE_UPDATE_BASELINE) keeps
   // going: it is expected to differ everywhere and its job is to write every baseline.
-  maxFailures: 0,
+  maxFailures: process.env.CI && !process.env.E2E_GATE_UPDATE_BASELINE ? 6 : 0,
   // The ceiling's minutes come from e2e.yml (E2E_SUITE_MINUTES), which also warns when a run used
   // more than 70% of them (legacy 684: the suite had grown to 11 of the old 12 minutes).
   globalTimeout: process.env.CI ? (Number(process.env.E2E_SUITE_MINUTES) || 17) * 60_000 : 0,
