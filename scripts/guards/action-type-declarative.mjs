@@ -7,7 +7,7 @@
 //
 // The rule: the kernel's policy, approval and execution code (`GUARDED`) names no ActionType — no
 // identifier or string with `ActionType` / `actionTypes` / `ACTION_TYPE` in it, and none of the
-// ontology registry reads that return ActionType entries. Comments may say the word. A listed path
+// ontology reads or types that carry ActionType entries inside them. Comments may say the word. A listed path
 // that no longer exists fails too, so a move cannot silently drop it.
 //
 // What this cannot see: a value read from an ActionType outside these paths and passed in under
@@ -29,11 +29,21 @@ export const GUARDED = [
   `${K}/application/gateway/request-action-handler.ts`,
   `${K}/application/gateway/action-executor.ts`,
   `${K}/application/gateway/action-request-drain-consumer.ts`,
+  // `set_policy` / `set_auto_approved_action_kind` write the workspace's rules, I8's second signal.
+  `${K}/application/gateway/handlers.ts`,
 ];
 
 const NAMES_ACTION_TYPE = /(?<![A-Za-z])actionTypes?(?![a-z])|ActionType|ACTION_TYPE/;
-/** `substrate/ontology`'s reads whose result can be an ActionType entry. */
-const REGISTRY_READS = new Set(['getType', 'listTypes', 'loadVisibleOntology']);
+/** `substrate/ontology`'s reads whose result can hold ActionType entries, and the types that do. */
+const CARRIERS = new Set([
+  'getType',
+  'listTypes',
+  'loadVisibleOntology',
+  'loadOntologyVersion',
+  'loadPublishedOntologyHead',
+  'OntologyDefinition',
+  'OntologyTypeEntry',
+]);
 
 /** Every identifier, string and template piece of `text` the rule refuses: [{ line, token }]. */
 export function violations(file, text) {
@@ -44,7 +54,7 @@ export function violations(file, text) {
     const isText = ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node);
     if (
       (isName || isText) &&
-      (NAMES_ACTION_TYPE.test(node.text) || (isName && REGISTRY_READS.has(node.text)))
+      (NAMES_ACTION_TYPE.test(node.text) || (isName && CARRIERS.has(node.text)))
     ) {
       const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
       out.push({ line: line + 1, token: node.text.trim().slice(0, 80) });

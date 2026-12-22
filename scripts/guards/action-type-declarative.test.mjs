@@ -14,6 +14,10 @@ test('violations: an import, a property read, a registry read and SQL naming act
     'actionTypes',
   ]);
   assert.deepEqual(tokens('const t = await registry.getType(client, ws, p, name);'), ['getType']);
+  assert.deepEqual(tokens('const v = await loadOntologyVersion(client, ws, id, 1);'), [
+    'loadOntologyVersion',
+  ]);
+  assert.deepEqual(tokens('function walk(d: OntologyDefinition) {}'), ['OntologyDefinition']);
   assert.equal(tokens(`q("select definition->'actionTypes' from ontology_versions");`).length, 1);
   assert.equal(tokens("q(`select ${x} from t where d ? 'actionTypes'`);").length, 1);
   assert.equal(tokens('const r = ACTION_TYPE_FIELD_RULES;').length, 1);
