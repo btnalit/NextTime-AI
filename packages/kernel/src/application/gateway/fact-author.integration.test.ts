@@ -11,6 +11,7 @@ import { type Fact, SqlGraphStore } from '../../substrate/graph/index.js';
 import { postWorkerResult } from '../task/index.js';
 import { ForbiddenError } from './authorize.js';
 import { dispatchCapability } from './dispatch.js';
+import { assertFactHandler } from './fact-handlers.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 
 /**
@@ -359,6 +360,37 @@ describe.runIf(DATABASE_URL !== undefined)(
       ).toEqual([]);
     });
 
+    it('a run writing its own value again is one more observation of it, as reporting it again is', async () => {
+      const run = await newRun();
+      const seenLast = async (factId: string) => {
+        const [row] = await rows<{ observation: string; at: Date; through: string }>(
+          `select o.id as observation, l.last_observed_at as at, a.status as through
+             from links l
+             join observations o on o.workspace_id = l.workspace_id
+                                and o.id = l.last_observation_id
+             join activities a on a.workspace_id = o.workspace_id and a.id = o.activity_id
+            where l.workspace_id = $1 and l.id = $2`,
+          [workspaceId, factId],
+        );
+        return { ...row, at: row?.at.toISOString() };
+      };
+
+      const edge = await newEdge();
+      const first = await assertValue(run.caller, edge, 1);
+      const again = await assertValue(run.caller, edge, 1);
+      expect(again.id).toBe(first.id);
+      expect(again.lastObservationId).not.toBe(first.lastObservationId);
+      // What the call answers is what is kept, on an Activity that ended.
+      expect(await seenLast(first.id)).toEqual({
+        observation: again.lastObservationId,
+        at: again.lastObservedAt,
+        through: 'completed',
+      });
+
+      expect(await reportValue(run, edge, 1)).toBe(first.id);
+      expect((await seenLast(first.id)).observation).not.toBe(again.lastObservationId);
+    });
+
     it('a run changes its own value, whether it asserted or reported it; another run’s opens a Conflict', async () => {
       const run = await newRun();
       const edge = await newEdge();
@@ -466,6 +498,22 @@ describe.runIf(DATABASE_URL !== undefined)(
         }
       }
       expect(await stateOf(standing.id)).toBe('active');
+    });
+
+    it('a run is told by its session also where the caller’s context does not name the session’s kind', async () => {
+      const { caller } = await newRun();
+      if (caller.channel !== 'handle') throw new Error('not a Handle');
+      const { claims } = caller;
+      const edge = await newEdge();
+      const { result } = await asMember((client) =>
+        assertFactHandler(
+          client,
+          workspaceId,
+          { ...edge, properties: { value: 1 } },
+          { channel: 'handle', principalId: member, claims },
+        ),
+      );
+      expect(result).toMatchObject({ assertedBy: workerAgent });
     });
 
     it('a Worker session with no run, or a run with no agent, writes nothing rather than as the person', async () => {

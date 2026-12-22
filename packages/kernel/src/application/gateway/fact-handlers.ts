@@ -74,7 +74,8 @@ export const assertFactHandler: CapabilityHandler = async (client, workspaceId, 
   // Legacy 685: the Activity this call starts for itself is undone when the write turns out to be
   // the Fact already standing (`unchanged`) — it would trace nothing, and the call is already in
   // the audit. Started first all the same: the store reads it to tell whose write this is. A
-  // caller's own `activityId` is theirs to manage and is never touched.
+  // caller's own `activityId` is theirs to manage and is never touched. A Worker run writing its
+  // own value again keeps it: the Fact now names its Observation as the last (`lastObservationId`).
   const ownsActivity = params.activityId === undefined;
   if (ownsActivity) await client.query('savepoint assert_fact_own_activity');
   const activity = await resolveWriteActivity(
@@ -104,7 +105,9 @@ export const assertFactHandler: CapabilityHandler = async (client, workspaceId, 
     ),
   );
 
-  if (ownsActivity && fact.unchanged) {
+  const observedAgain =
+    activity.observationId !== undefined && fact.lastObservationId === activity.observationId;
+  if (ownsActivity && fact.unchanged && !observedAgain) {
     await client.query('rollback to savepoint assert_fact_own_activity');
   } else {
     await activity.end();
