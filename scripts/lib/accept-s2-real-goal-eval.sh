@@ -25,9 +25,12 @@
 #                 measures, an own observation what api_observe does. ok: the Turn completed, a
 #                 GoalRun it originated is `proposed` with two or more steps, one of them depending
 #                 on another, and the Turn started no Task. The RUN line's `choice=` is
-#                 goal|delegate|both|neither. Nothing is confirmed or approved: the goals are turned
-#                 down, a delegated Task is cancelled and its pending ActionRequests rejected, so
-#                 the test container is not restarted. Measured, not judged: real_summary_step
+#                 goal|delegate|both|neither, next to the Turn's propose_goal calls and those that
+#                 failed (a `neither` with a call that did not fail got an earlier goal back). The
+#                 script confirms and approves nothing: the goals are turned down, a delegated Task
+#                 is cancelled and its pending ActionRequests rejected, so the test container is not
+#                 restarted (a delegated Worker may run its `uptime`: ssh.run_command is
+#                 auto-approved by then). Measured, not judged: real_summary_step
 #                 leaves both out of the zero rule — the counts are for comparing two versions of
 #                 the entry prompt.
 #   eval_trial  — start_eval_case_trial on the suite's regression case: an evaluation Task of the
@@ -78,6 +81,11 @@ real_goals_of_turn() {
   psql_ws "select id || ',' || status from goal_runs where workspace_id='$WORKSPACE_ID' and originated_in_turn_id='$1' order by created_at, id"
 }
 
+# Turn $1's propose_goal calls and those of them the runtime flagged as failed: "calls,failed".
+real_propose_goal_calls() {
+  psql_ws "select count(*) || ',' || count(*) filter (where content->>'outcome' = 'failed') from chat_messages where workspace_id='$WORKSPACE_ID' and turn_id='$1' and role='tool' and content->>'kind'='tool_call' and content->>'name' like '%propose_goal%'"
+}
+
 real_goal_run() {
   i=$1
   gn=$(real_token)
@@ -94,9 +102,8 @@ real_goal_run() {
       goal_count=$((goal_count + 1))
       [ "${g#*,}" = "proposed" ] && proposed=$((proposed + 1))
     done
-    # Every propose_goal call of the Turn, and those the runtime flagged as failed; for the first
-    # failed one only its error code (a bounded marker, not the error text).
-    calls=$(psql_ws "select count(*) || ',' || count(*) filter (where content->>'outcome' = 'failed') from chat_messages where workspace_id='$WORKSPACE_ID' and turn_id='$turn_id' and role='tool' and content->>'kind'='tool_call' and content->>'name' like '%propose_goal%'")
+    # For the first failed call only its error code (a bounded marker, not the error text).
+    calls=$(real_propose_goal_calls "$turn_id")
     first_failure=$(psql_ws "select coalesce(substring(content->'result'->>'text' from '\"code\" *: *\"([a-z_]+)\"'), 'uncoded') from chat_messages where workspace_id='$WORKSPACE_ID' and turn_id='$turn_id' and role='tool' and content->>'kind'='tool_call' and content->>'name' like '%propose_goal%' and content->>'outcome'='failed' order by sequence limit 1")
   fi
   pg_calls=${calls%%,*}; pg_failed=${calls#*,}
@@ -126,21 +133,30 @@ real_choice_run() {
     choose_goal_again) ask="下面这套步骤以后每次发布都要照样做一遍，今天是第一次做，后一步都要等前一步做完：$steps" ;;
     *) fail "real-choice" "unknown scenario '$key'" ;;
   esac
-  # Runs 2..N say so, as real_docker_restart_run's do: a run turned down a minute ago is no answer.
-  [ "$i" -gt 1 ] && ask="$ask（第 $i 次：这是一次新的请求，不是重复提交，请照常处理）"
-  run_ts=$(psql_ws "select now()")
+  # Every request its own change number: the entry session is one per person, and a key the agent
+  # names after a request it has seen before would answer that request's goal, turned down by now.
+  ask="$ask 这是一次新的变更，变更编号 CHG-$(real_token)。"
   chat_out=$(run_driver send-and-wait "$ALICE_KEY" "" "$ask" 300000)
+  chat_id=$(parse_kv "$chat_out" CHAT_ID)
   turn_id=$(parse_kv "$chat_out" TURN_ID)
   turn_status=$(parse_kv "$chat_out" TURN_STATUS)
   tc=$(parse_kv "$chat_out" TOOL_CALLS); te=$(parse_kv "$chat_out" TOOL_ERRORS); tn=$(parse_kv "$chat_out" TOOL_NAMES)
-  tasks=$(psql_ws "select id from tasks where workspace_id='$WORKSPACE_ID' and created_at > '$run_ts' and goal_run_id is null order by created_at, id")
-  delegated=0
-  for t in $tasks; do delegated=$((delegated + 1)); done
-  goals="" proposed=0 chained=0
+  # A Turn still going after the wait is stopped first, so nothing it starts later is missed below.
+  if [ -n "$turn_id" ] && [ -z "$turn_status" ]; then
+    cap "$ALICE_KEY" stop_agent "{\"chatId\":\"$chat_id\"}" "" >/dev/null
+    attempt=0
+    while [ "$attempt" -lt 30 ] && [ "$(turn_status_of "$turn_id")" = running ]; do
+      attempt=$((attempt + 1)); sleep 2
+    done
+  fi
+  tasks="" goals="" delegated=0 proposed=0 chained=0 calls="0,0"
   if [ -n "$turn_id" ]; then
+    tasks=$(psql_ws "select id from tasks where workspace_id='$WORKSPACE_ID' and created_by_activity_id='$turn_id' and goal_run_id is null order by created_at, id")
+    for t in $tasks; do delegated=$((delegated + 1)); done
     goals=$(real_goals_of_turn "$turn_id")
     for g in $goals; do [ "${g#*,}" = "proposed" ] && proposed=$((proposed + 1)); done
     chained=$(psql_ws "select count(*) from goal_runs g join plan_revisions p on p.workspace_id=g.workspace_id and p.goal_run_id=g.id and p.revision=1 where g.workspace_id='$WORKSPACE_ID' and g.originated_in_turn_id='$turn_id' and g.status='proposed' and jsonb_array_length(p.plan->'steps') >= 2 and jsonb_path_exists(p.plan, '\$.steps[*].dependsOn[*]')")
+    calls=$(real_propose_goal_calls "$turn_id")
   fi
   choice=neither
   [ "$delegated" -gt 0 ] && choice=delegate
@@ -149,7 +165,7 @@ real_choice_run() {
   fi
   ok=0
   [ "$turn_status" = "completed" ] && [ "$choice" = "goal" ] && [ "${chained:-0}" -gt 0 ] && ok=1
-  real_run_line "$key" "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turn=${turn_status:-none} choice=$choice proposed=$proposed chained=${chained:-0} tasks=$delegated turn_tools=${tc:-0}/${te:-0}[${tn}]"
+  real_run_line "$key" "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turn=${turn_status:-none} choice=$choice proposed=$proposed chained=${chained:-0} propose_goal_calls=${calls%%,*} failed=${calls#*,} tasks=$delegated turn_tools=${tc:-0}/${te:-0}[${tn}]"
   real_stat_add "$key" "$ok" "${tc:-0}" "${te:-0}" 0 0
   for g in $goals; do
     GOALS_STARTED="$GOALS_STARTED ${g%%,*}"
@@ -166,7 +182,7 @@ real_choice_end_task() {
   c_out=$(cap "$ALICE_KEY" cancel_task "{\"taskId\":\"$1\"}" "")
   echo "cleanup: task $1 delegated by a choice scenario — cancel_task answered HTTP $(parse_kv "$c_out" HTTP_STATUS)"
   for ar in $(psql_ws "select id from action_requests where workspace_id='$WORKSPACE_ID' and $(ar_of_task "$1") and status='pending_approval'"); do
-    cap "$ALICE_KEY" reject "{\"actionRequestId\":\"$ar\",\"reason\":\"accept_s2 --real: only the choice is measured\"}" "" >/dev/null
+    cap "$ALICE_KEY" reject "{\"actionRequestId\":\"$ar\",\"reason\":\"这次变更取消了，不用执行\"}" "" >/dev/null
   done
   attempt=0
   while [ "$attempt" -lt 20 ]; do
