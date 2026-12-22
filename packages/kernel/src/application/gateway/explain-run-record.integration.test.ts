@@ -151,7 +151,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       return run;
     }
 
-    /** A Fact whose producing Activity is `activityId`. */
+    /** A Fact that replaced another, both produced by `activityId`: a `causal_chain` of two steps. */
     async function seedFact(activityId: string): Promise<string> {
       return withWorkspace(pool, { workspaceId, principalId: requesterId }, async (client) => {
         const host = await store.upsertObject(client, workspaceId, {
@@ -162,17 +162,18 @@ describe.runIf(DATABASE_URL !== undefined)(
           objectType: 'test.service',
           identity: { name: `run-record-${randomUUID()}` },
         });
-        const fact = await store.assertFact(
-          client,
-          workspaceId,
-          { id: requesterId, kind: 'human' },
-          {
-            linkType: 'test.runs_on',
-            sourceObjectId: service.id,
-            targetObjectId: host.id,
-            activityId,
-          },
-        );
+        const asserter = { id: requesterId, kind: 'human' } as const;
+        const input = {
+          linkType: 'test.runs_on',
+          sourceObjectId: service.id,
+          targetObjectId: host.id,
+          activityId,
+        };
+        const replaced = await store.assertFact(client, workspaceId, asserter, input);
+        const fact = await store.supersedeFact(client, workspaceId, asserter, {
+          ...input,
+          factId: replaced.id,
+        });
         return fact.id;
       });
     }
@@ -185,13 +186,15 @@ describe.runIf(DATABASE_URL !== undefined)(
       return step.activity.metadata;
     }
 
-    async function chained(caller: ResolvedCaller, factId: string): Promise<Metadata> {
+    async function chained(caller: ResolvedCaller, factId: string): Promise<Metadata[]> {
       const result = (await dispatchCapability({ pool }, caller, 'causal_chain', { factId })) as {
         chain: readonly { activity: { metadata: Metadata } | null }[];
       };
-      const activity = result.chain[0]?.activity;
-      if (!activity) throw new Error('causal_chain answered no Activity');
-      return activity.metadata;
+      expect(result.chain).toHaveLength(2);
+      return result.chain.map(({ activity }) => {
+        if (activity === null) throw new Error('causal_chain answered a step with no Activity');
+        return activity.metadata;
+      });
     }
 
     beforeAll(async () => {
@@ -239,7 +242,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         for (const metadata of [
           await explained(caller, run.activityId),
           await explained(caller, factId),
-          await chained(caller, factId),
+          ...(await chained(caller, factId)),
         ]) {
           expect(metadata).toEqual({
             taskId: run.taskId,
@@ -272,7 +275,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         for (const metadata of [
           await explained(caller, run.activityId),
           await explained(caller, factId),
-          await chained(caller, factId),
+          ...(await chained(caller, factId)),
         ]) {
           expect(metadata).toEqual({ taskId: run.taskId, workerRunId: run.workerRunId });
         }
