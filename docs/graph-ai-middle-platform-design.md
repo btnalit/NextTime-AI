@@ -461,7 +461,7 @@ running | paused | verifying ──cancel──▶ cancelling ──▶ cancelle
 
 | 项 | 现状 | 出处 |
 |----|------|------|
-| Procedure 的 `operation` 步与 `approval` 步进目标（GO19） | 带这两种步骤的 Procedure 生成不了计划 | 路线图 §7 |
+| Procedure 的 `operation` 步与 `approval` 步进目标（GO19） | 带这两种步骤的 Procedure 生成不了计划 | 路线图 §7；默认方案 `procedure-steps-in-goals-design-2026-12-22.md`（未排期，待评审与定分叉） |
 | 事件触发的 Trigger、入站事件 | 只有到点触发 | 同上 |
 | 系统强制「多步必须走目标」 | 只是入口提示词里的规则；先出读数（AN5） | 同上 |
 | GoalRun、Trigger 投影进图 | 没有；它们在 `goal` 模块的表里（§4） | 同上 |
