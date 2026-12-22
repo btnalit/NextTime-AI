@@ -1,10 +1,18 @@
 import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  GatekeeperBase,
+  InMemoryIdempotencyStore,
+  createGatekeeperServer,
+} from '@nexttime/gatekeeper-base';
 import {
   type ActionRequestWire,
   ActionRequestWireSchema,
   GOAL_STEP_STATEMENT_MAX_CHARS,
+  type HandleClaims,
+  type Operation,
   type OutputSchema,
   type PlatformEvent,
   type PrincipalKind,
@@ -22,6 +30,11 @@ import type { Pool, PoolClient } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { type PoolLike, createPool, withWorkspace } from '../../adapters/db/pool.js';
+import {
+  HttpGatekeeperClient,
+  deriveConnectionSecret,
+} from '../../adapters/gatekeeper-client/index.js';
+import { createOutboundTargetGuard } from '../../adapters/outbound-target/index.js';
 import type {
   TaskSpawnInput,
   TaskSpawnOutcome,
@@ -29,7 +42,7 @@ import type {
   TaskSupervisorStatus,
 } from '../../adapters/supervisor-client/index.js';
 import { setAgentProfile } from '../../governance/agent-profile/index.js';
-import { requestAction } from '../../governance/approval/index.js';
+import { ApprovalDrainer, requestAction } from '../../governance/approval/index.js';
 import {
   WORKER_CEILING_CAPABILITIES,
   entryScope,
@@ -37,15 +50,30 @@ import {
   isExecuteClassCapability,
   issueHandle,
 } from '../../governance/capability/index.js';
-import { registerGatekeeper } from '../../governance/gatekeepers/index.js';
+import {
+  importManifest,
+  publishOperation,
+  registerGatekeeper,
+} from '../../governance/gatekeepers/index.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
 import { subscribeToPrincipalPushEvents } from '../chat/index.js';
+import {
+  createAdminWithTransaction,
+  createGatekeeperActionExecutor,
+} from '../gateway/action-executor.js';
 import { withAdminClient } from '../gateway/auth.js';
 import { dispatchCapability } from '../gateway/dispatch.js';
+import { setRequestActionDeps } from '../gateway/request-action-handler.js';
 import type { ResolvedCaller } from '../gateway/resolve-caller.js';
-import { advanceGoalRun, getGoalRun, getPlanRevision } from '../goal/index.js';
+import {
+  advanceGoalRun,
+  confirmGoalRun,
+  createGoalRun,
+  getGoalRun,
+  getPlanRevision,
+} from '../goal/index.js';
 import type { GoalRunRow } from '../goal/types.js';
 import { listNotifications, registerTriggerUpdatedConsumer } from '../linkage/index.js';
 import type { OutboxDeliveryMeta } from '../outbox/index.js';
@@ -58,6 +86,8 @@ import {
   RunConfigSnapshotSchema,
   completeTaskWithResult,
   defaultWorkerCapabilities,
+  invokeWorker,
+  reactToSupervisorStatus,
   resolveStepAuthority,
   terminateTaskWith,
 } from '../task/index.js';
@@ -135,6 +165,13 @@ class FakeTaskSupervisorClient implements TaskSupervisorClientPort {
 
   async terminate(workerRunId: string): Promise<boolean> {
     return this.statuses.delete(workerRunId);
+  }
+
+  /** The container of `workerRunId` died on its own. */
+  crash(workerRunId: string): void {
+    const status = this.statuses.get(workerRunId);
+    if (!status) throw new Error(`nothing runs for WorkerRun ${workerRunId}`);
+    this.statuses.set(workerRunId, { ...status, status: 'failed', exitCode: 137 });
   }
 
   async status(workerRunId: string): Promise<TaskSupervisorStatus | undefined> {
@@ -1503,6 +1540,243 @@ describe.runIf(DATABASE_URL !== undefined)(
       const started = await goalOf((await lastRunOf(made.id)).goal_run_id);
       return finishedStep(started, await startedStep(started));
     }
+
+    describe('its runs reach no public address (legacy 1050, external review X8)', () => {
+      const GATE_TOKEN = 'trigger-egress-integration-test-token-0123456789abcdef';
+      const GATE_SALT = 'e'.repeat(32);
+      const LOOK: Operation = {
+        name: 'inventory.get',
+        binding: { kind: 'http', method: 'GET', path: '/inventory' },
+        params_schema: {},
+        mode: 'observe',
+        blast_radius: 'low',
+        reversibility: false,
+        auto_approvable: true,
+        await_decision: false,
+        reads: [],
+        writes: [],
+      };
+      const started: string[] = [];
+      let gateApp: Awaited<ReturnType<typeof createGatekeeperServer>> | undefined;
+      const taskRuntime = () => ({ pool, privateKey, supervisorClient: supervisor });
+      afterEach(async () => {
+        for (const taskId of started.splice(0))
+          await terminateTaskWith(taskRuntime(), workspaceId, ids.alice, taskId);
+        await gateApp?.close();
+        gateApp = undefined;
+      });
+
+      /** What the kernel asked worker-supervisor to start for `workerRunId`. */
+      const spawnOf = (workerRunId: string): TaskSpawnInput => {
+        const spawned = supervisor.spawnCalls.find((input) => input.workerRunId === workerRunId);
+        if (!spawned) throw new Error(`nothing was started for WorkerRun ${workerRunId}`);
+        return spawned;
+      };
+      const stepOf = async (goalRunId: string | null) => {
+        const step = await startedStep(await goalOf(goalRunId));
+        started.push(step.taskId);
+        return step;
+      };
+      const claimsOf = async (workerRunId: string): Promise<HandleClaims> => {
+        const [row] = await rows<{
+          jti: string;
+          session_id: string;
+          on_behalf_of: string;
+          scope: HandleClaims['scope'];
+          expires_at: Date;
+        }>(
+          `select h.jti, h.session_id, h.on_behalf_of, h.scope, h.expires_at from worker_runs w
+             join capability_handles h
+               on h.workspace_id = w.workspace_id and h.session_id = w.session_id
+            where w.workspace_id = $1 and w.id = $2`,
+          [workspaceId, workerRunId],
+        );
+        if (!row) throw new Error(`WorkerRun ${workerRunId} holds no Handle`);
+        return {
+          ws: workspaceId,
+          sid: row.session_id,
+          obo: row.on_behalf_of,
+          scope: row.scope,
+          jti: row.jti,
+          iat: Math.floor(Date.now() / 1000),
+          exp: Math.floor(row.expires_at.getTime() / 1000),
+        };
+      };
+
+      it.each([
+        ['a Procedure that may act', () => ({ readOnly: false })],
+        ['a read-only Procedure', () => ({ readOnly: true })],
+        [
+          'a sentence',
+          () => ({ action: { kind: 'prompt', text: 'Say how it went.' }, budget: undefined }),
+        ],
+      ])(
+        'the Worker of a run of %s starts with every request out denied',
+        async (_what, fields) => {
+          const made = await create(fields());
+          await fire(made, firstTime(made));
+          const { workerRunId } = await stepOf((await lastRunOf(made.id)).goal_run_id);
+          expect(spawnOf(workerRunId).egressDenyAll).toBe(true);
+        },
+      );
+
+      it('a run by hand is one of its runs: denied too', async () => {
+        const made = await create();
+        const run = TriggerRunWireSchema.parse(
+          await as('alice', 'run_trigger_now', { triggerId: made.id }),
+        );
+        const { workerRunId } = await stepOf(run.goalRunId);
+        expect(spawnOf(workerRunId).egressDenyAll).toBe(true);
+      });
+
+      it('so is a child Task a step’s Worker starts, and that child’s own retry after a crash', async () => {
+        const made = await create();
+        await fire(made, firstTime(made));
+        const { workerRunId } = await stepOf((await lastRunOf(made.id)).goal_run_id);
+        // A step's Handle starts no Worker today (legacy 981), so the caller's scope is given it
+        // here: the child still carries the goal (task/0007), which is what is asked.
+        const claims = await claimsOf(workerRunId);
+        const child = await invokeWorker(
+          workspaceId,
+          {
+            principalId: ids.alice,
+            channel: 'handle',
+            claims: {
+              ...claims,
+              scope: {
+                ...claims.scope,
+                capabilities: [...claims.scope.capabilities, 'invoke_worker'],
+              },
+            },
+          },
+          { definitionId: worker.definitionId, version: worker.version, input: {}, wait: false },
+          taskRuntime(),
+        );
+        started.push(child.taskId);
+        expect(spawnOf(child.workerRunId).egressDenyAll).toBe(true);
+
+        supervisor.crash(child.workerRunId);
+        await reactToSupervisorStatus(taskRuntime(), workspaceId, ids.alice, child.workerRunId);
+        const retries = supervisor.spawnCalls.filter(
+          (input) => input.taskId === child.taskId && input.workerRunId !== child.workerRunId,
+        );
+        expect(retries.map((input) => input.egressDenyAll)).toEqual([true]);
+      });
+
+      it('denied, its Worker still looks at a connected system through its gate, on its own Handle', async () => {
+        const gate = new GatekeeperBase({
+          manifest: [LOOK],
+          transport: { kind: 'http', invoke: async () => ({ data: { hosts: ['h1', 'h2'] } }) },
+          credentialResolver: { resolve: async () => ({}) },
+          idempotencyStore: new InMemoryIdempotencyStore(),
+        });
+        gateApp = createGatekeeperServer({
+          gate,
+          token: deriveConnectionSecret(GATE_TOKEN, workspaceId, GATE_SALT),
+        });
+        await gateApp.listen({ port: 0, host: '127.0.0.1' });
+        const endpoint = `http://127.0.0.1:${(gateApp.server.address() as AddressInfo).port}`;
+        const gatekeeperId = await admin(async (client) => {
+          const activity = await startActivity(client, workspaceId, {
+            kind: 'test.connection',
+            principalId: ids.owner,
+          });
+          const registered = await registerGatekeeper(client, workspaceId, {
+            name: `x8-gate-${randomUUID().slice(0, 8)}`,
+            transportKind: 'http',
+            target: 'example-system',
+            endpoint,
+            connectionSecretSalt: GATE_SALT,
+            activityId: activity.id,
+            registeredBy: { id: ids.owner, kind: 'human' },
+          });
+          await importManifest(client, workspaceId, {
+            gatekeeperId: registered.gatekeeperId,
+            operations: [LOOK],
+            proposedBy: { id: ids.owner, kind: 'human' },
+            activityId: activity.id,
+          });
+          await publishOperation(client, workspaceId, {
+            gatekeeperId: registered.gatekeeperId,
+            name: LOOK.name,
+          });
+          return registered.gatekeeperId;
+        });
+        const gatekeeperClient = new HttpGatekeeperClient({
+          token: GATE_TOKEN,
+          outboundTargetGuard: createOutboundTargetGuard({
+            policy: { platformSubnets: [], allowHosts: ['127.0.0.1'] },
+          }),
+        });
+        const withTransaction = createAdminWithTransaction(pool);
+        setRequestActionDeps({
+          gatekeeperClient,
+          drainer: new ApprovalDrainer({
+            executor: createGatekeeperActionExecutor({ gatekeeperClient, withTransaction }),
+            withTransaction,
+          }),
+          awaitDecisionTimeoutMs: 800,
+        });
+
+        const made = await create({ readOnly: true });
+        await fire(made, firstTime(made));
+        const { workerRunId } = await stepOf((await lastRunOf(made.id)).goal_run_id);
+        expect(spawnOf(workerRunId).egressDenyAll).toBe(true);
+        const caller = { channel: 'handle', claims: await claimsOf(workerRunId) } as const;
+        // What the Worker makes its gate tools from as it starts (platform-extension's worker mode).
+        expect(
+          await dispatchCapability({ pool }, caller, 'list_allowed_operations', {}),
+        ).toMatchObject({
+          items: expect.arrayContaining([
+            expect.objectContaining({
+              gatekeeperId,
+              name: LOOK.name,
+              operation: expect.objectContaining({ mode: 'observe' }),
+            }),
+          ]),
+        });
+        expect(
+          await dispatchCapability({ pool }, caller, 'observe_operation', {
+            gatekeeperId,
+            operation: LOOK.name,
+            params: {},
+          }),
+        ).toMatchObject({ data: { hosts: ['h1', 'h2'] } });
+      });
+
+      it('nothing else changes: a goal a person starts from the same Procedure, and a Worker they start, go out as before', async () => {
+        const goalRunId = await withWorkspace(
+          pool,
+          { workspaceId, principalId: ids.alice },
+          async (client) => {
+            const created = await createGoalRun(client, workspaceId, {
+              requesterId: ids.alice,
+              proposedBy: ids.alice,
+              statement: 'Check the site once.',
+              fromProcedure: { ...procedure, parameters: { site: 'main' } },
+              budget: BUDGET,
+            });
+            await confirmGoalRun(client, workspaceId, {
+              goalRunId: created.goalRunId,
+              revision: 1,
+              confirmedBy: ids.alice,
+            });
+            return created.goalRunId;
+          },
+        );
+        const { workerRunId } = await stepOf(goalRunId);
+        expect(spawnOf(workerRunId)).not.toHaveProperty('egressDenyAll');
+
+        const own = await invokeWorker(
+          workspaceId,
+          { principalId: ids.alice, channel: 'human' },
+          { definitionId: worker.definitionId, version: worker.version, input: {}, wait: false },
+          taskRuntime(),
+        );
+        started.push(own.taskId);
+        expect(spawnOf(own.workerRunId)).not.toHaveProperty('egressDenyAll');
+      });
+    });
 
     describe('the work a run started names it (C-006 TR4)', () => {
       /** The step attempts this block's tests started, ended after each: a live one counts against

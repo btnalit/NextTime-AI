@@ -464,6 +464,8 @@ worker_setup_step() {
   status=$(parse_kv "$out" HTTP_STATUS)
   [ "$status" = "200" ] || step_fail worker-setup "connect_gatekeeper HTTP $status: $(parse_kv "$out" BODY)"
 
+  # stdout alone is the JSON; compose's progress and warning lines stay on stderr (accept_s2.sh's
+  # ops_runner_step, the same read).
   yaml_json=$(docker compose run --rm --no-deps -T -v "$(pwd)/ontology:/tmp/ontology:ro" kernel node -e "
 import('yaml').then(({ parse }) => import('node:fs/promises').then(async ({ readFile }) => {
   const raw = await readFile('/tmp/ontology/ops-runner.yaml', 'utf8');
@@ -476,10 +478,11 @@ import('yaml').then(({ parse }) => import('node:fs/promises').then(async ({ read
   doc.model = '$MODEL';
   process.stdout.write(JSON.stringify(doc));
 }));
-" </dev/null 2>&1)
-  case "$yaml_json" in
-    '{'*) : ;;
-    *) step_fail worker-setup "could not parse ontology/ops-runner.yaml: $yaml_json" ;;
+" </dev/null)
+  yaml_rc=$?
+  case "$yaml_rc:$yaml_json" in
+    '0:{'*) : ;;
+    *) step_fail worker-setup "could not parse ontology/ops-runner.yaml (exit $yaml_rc, errors are on stderr above): $yaml_json" ;;
   esac
 
   out=$(cap "$OWNER_KEY" propose_worker_definition "{\"kind\":\"worker\",\"definition\":$yaml_json}" "JSON.stringify([d.result.id, d.result.version])")

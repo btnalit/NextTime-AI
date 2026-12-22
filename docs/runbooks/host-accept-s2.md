@@ -181,7 +181,7 @@ D-W5 的证据（AA5 方案 §4 第 3 份清单）：「授权门（试验）」
 5.14 末行）在能力包之后、目标场景之前跑。** 内核的集成测试在真库上钉住了到点、错过、重叠、跳过、失败和自动暂停；这里证明的是
 整套服务里定时器确实在跑，它发起的目标没人再调用任何东西也能走完推进器、Worker Task 和平台验收：
 
-1. alice（所有者）提议并发布一个 Procedure `accept-s2-trigger-<nonce>`：一步 ops-runner（fake-llm 的 `goal_step`，只汇报），一个
+1. alice（所有者）提议并发布一个 Procedure `accept-s2-trigger-<nonce>`：一步 ops-runner（fake-llm 的 `scheduled_look`，见第 7 条），一个
    带检查的 verify 步（平台经 http 门读 `stock.get`，看到 `NXT`）。验收栈本来没有 Procedure；
 2. 她用它建一个只读定时任务，调度是 `once`，时间取数据库时钟（定时器比较用的就是它）的 45 秒后：建好就是 `active`、修订 1、
    钉住 Procedure 版本 1、自带一个结果对话；
@@ -193,7 +193,10 @@ D-W5 的证据（AA5 方案 §4 第 3 份清单）：「授权门（试验）」
 6. 同一时刻还有一个「一段话」的只读定时任务（TR3b）：alice 先发布只读 Worker `trigger-reader`（这里的 ops-runner 声明了
    `request_action`，不算只读），建定时任务时钉住它；目标一步只汇报、没有验收，以「已汇报」结束（库里没有结果，线上是
    `reported`），三个里程碑（提出、确认、已汇报）落在它自己的对话里；之后 `trigger-reader` 再弃用，后面的目标场景照旧。
-   这样预演的回滚阶段是在有已汇报目标的库上跑上一版。
+   这样预演的回滚阶段是在有已汇报目标的库上跑上一版；
+7. 两次运行都访问不了公网（遗留 1050）：Procedure 那一步的 Worker 先在自己的 shell 里用 `curl` 要一个公网页面，出站代理对 CONNECT 答 403，
+   再经 http 门读 `stock.get`，把两个结果照原样写进汇报；两次运行的容器经出站代理发的请求（容器启动自检本来就会发一个）在
+   WorkerRun 的 Activity 上都是拒绝、原因 `source-deny-all`，各至少一条。断网时它仍经门读到了库存，每一轮都是经 llm-proxy 的模型调用。
 
 开关是平台设置里的 `triggersEnabled`（定时任务对整个平台默认关）：
 
@@ -441,7 +444,7 @@ HUMAN admin-agent-pack 安装: install_pack accept-tickets-<hex> 1 in <uuid>
 PASS admin-agent-pack-install the owner installed accept-tickets-<hex> in <uuid> (change segment <uuid>, verified by itself): the target's Skill and Worker ids, the Worker <uuid> bound to <uuid>
 PASS admin-agent-pack-human what the people did to reuse it: 启用门×1 安装×1 导出×1 按段审阅与逐项确认×1 放进附加包目录×1
 PASS trigger-switch administrator <uuid> turned scheduled tasks on for this run (ACCEPT_TRIGGERS=1); off again once its run has started
-PASS trigger-procedure alice proposed and published Procedure <uuid> (accept-s2-trigger-<hex>, version 1): one ops-runner step reporting, its check on stock.get
+PASS trigger-procedure alice proposed and published Procedure <uuid> (accept-s2-trigger-<hex>, version 1): one ops-runner step looking and reporting, its check on stock.get
 PASS trigger-reader trigger-reader@1 published (<uuid>): no gate, nothing it can execute
 PASS trigger-created alice made Trigger <uuid> from it, read-only, once at <time> (UTC): active, revision 1, version 1 pinned, its own conversation <uuid>
 PASS trigger-prompt-created alice made Trigger <uuid> of a sentence, read-only, once at <time> (UTC): active, read-only Worker <uuid> pinned, its own conversation <uuid>
@@ -450,6 +453,7 @@ PASS trigger-goal goal <uuid>, started by Trigger <uuid> for alice, completed(ac
 PASS trigger-conversation the Trigger's conversation <uuid> shows the goal's milestones (proposed, confirmed, checking, completed); its run reads the goal completed
 PASS trigger-audit the rows written for run <uuid> (<n>) are the Trigger's: acting_through trigger, alice the actor, no session
 PASS trigger-prompt-goal goal <uuid>, started by the sentence's Trigger <uuid> for alice, ended reported on its own: no outcome stored, one step on the pinned Worker, one Task, its milestones (proposed, confirmed, reported) in its own conversation; trigger-reader deprecated again
+PASS trigger-egress neither run reached a public address: the egress proxy refused every request of their containers (<n> and <n>, source-deny-all); refused so, the Procedure's Worker still read the stock API through its gate and reported
 PASS goals-planner-model alice's AgentProfile model set to fake/fake-echo, the model her goal planner runs on (S6, S13)
 PASS s6-verifying goal <uuid>: its step reported success, the platform is checking the stock API for a symbol it never shows
 PASS s4u-approved alice approved the write <uuid> under lose-s4u-<hex>; it ran and its answer was lost: failed(outcome_unknown), never run again by the gate
@@ -538,9 +542,9 @@ S2 OK
 其余不变，最后仍是 `S2 OK`。`admin-agent-*` 这 7 行和其后 `admin-agent-tickets` 的 20 行 PASS、15 行 HUMAN、2 行 NOTE
 是内核开着 `ADMIN_AGENT_ENABLED` 时的输出（staging 预演；工单账本的张数在 `--keep` 重跑、夹具没重建时会更多，脚本只认「多一张」）；
 没开时（升级上来、`kernel.env` 没写这一项的主机）换成两行 `NOTE admin-agent … not run: the kernel reads ADMIN_AGENT_ENABLED='unset' …` 和
-`NOTE admin-agent-tickets … not run: the admin agent scenario did not run …`，其余不变。`trigger-*` 这 10 行是 staging 预演
+`NOTE admin-agent-tickets … not run: the admin agent scenario did not run …`，其余不变。`trigger-*` 这 11 行是 staging 预演
 （`ACCEPT_TRIGGERS=1`，开关原本关着）的输出；开关原本开着时 `trigger-switch` 那一行说 `the platform has scheduled tasks on already …`，`trigger-fired` 那一行没有最后一句（开关不动）；
-关着又没设 `ACCEPT_TRIGGERS=1` 时 10 行换成一行 `NOTE triggers the scheduled task scenario not run: …`（见 §2），其余不变。
+关着又没设 `ACCEPT_TRIGGERS=1` 时 11 行换成一行 `NOTE triggers the scheduled task scenario not run: …`（见 §2），其余不变。
 `image-*` 这 5 行是 staging 预演（`ACCEPT_ATTACHMENTS=1`，两个开关原本关着）的输出；开关原本都开着时 `image-switch` 那一行说
 `the platform has attachments and images on already …`，`image-no-vision` 那一行没有最后一句（开关不动）；有一个关着又没设
 `ACCEPT_ATTACHMENTS=1` 时 5 行换成一行 `NOTE images the image scenario not run: …`（见 §2），其余不变。

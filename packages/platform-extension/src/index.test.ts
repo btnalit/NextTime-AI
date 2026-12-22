@@ -51,6 +51,7 @@ const ENV_KEYS = [
     ...Object.keys(REQUIRED_INTERACTIVE_ENV),
     'NEXTTIME_TURN_ID',
     'NEXTTIME_CORRELATION_ID',
+    'NEXTTIME_PI_MODELS',
   ]),
 ] as const;
 
@@ -84,6 +85,27 @@ describe('@nexttime/platform-extension', () => {
 });
 
 describe('platformExtension() activation', () => {
+  // `entrypoint.sh` sets the variable in every agent container; model-address.test.ts has the rest.
+  it.each([
+    ['entry', REQUIRED_ENTRY_ENV, true],
+    ['admin', REQUIRED_ADMIN_ENV, true],
+    ['worker', REQUIRED_WORKER_ENV, true],
+    ['interactive', REQUIRED_INTERACTIVE_ENV, false],
+  ])('%s mode checks where each model request goes: %3$s', (_, env, checks) => {
+    const subscriptions = (extra: Record<string, string>) => {
+      Object.assign(process.env, env, extra);
+      const pi = fakePi();
+      platformExtension(pi);
+      return vi
+        .mocked(pi.on)
+        .mock.calls.filter(([event]) => (event as string) === 'before_provider_headers').length;
+    };
+    const without = subscriptions({});
+    expect(subscriptions({ NEXTTIME_PI_MODELS: '/opt/nexttime/models.json' }) - without).toBe(
+      checks ? 1 : 0,
+    );
+  });
+
   it('throws when NEXTTIME_MODE is unset', () => {
     expect(() => platformExtension(fakePi())).toThrow(/NEXTTIME_MODE/);
   });

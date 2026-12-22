@@ -791,6 +791,8 @@ ontology_step() {
 # `need` string as one contiguous substring somewhere in the WorkerDefinition's graph-projected
 # properties, not a per-word match.
 ops_runner_step() {
+  # stdout alone is the JSON. `docker compose run` writes its own progress and warning lines to
+  # stderr, so stderr is not captured: it goes to the suite's log, above the FAIL line.
   yaml_json=$(docker compose run --rm --no-deps -T -v "$(pwd)/ontology:/tmp/ontology:ro" kernel node -e "
 import('yaml').then(({ parse }) => import('node:fs/promises').then(async ({ readFile }) => {
   const raw = await readFile('/tmp/ontology/ops-runner.yaml', 'utf8');
@@ -805,10 +807,11 @@ import('yaml').then(({ parse }) => import('node:fs/promises').then(async ({ read
   doc.model = '${ACCEPT_S2_MODEL:-fake/fake-echo}';
   process.stdout.write(JSON.stringify(doc));
 }));
-" </dev/null 2>&1)
-  case "$yaml_json" in
-    '{'*) : ;;
-    *) fail "ops-runner-yaml" "could not parse ontology/ops-runner.yaml: $yaml_json" ;;
+" </dev/null)
+  yaml_rc=$?
+  case "$yaml_rc:$yaml_json" in
+    '0:{'*) : ;;
+    *) fail "ops-runner-yaml" "could not parse ontology/ops-runner.yaml (exit $yaml_rc, errors are on stderr above): $yaml_json" ;;
   esac
 
   out=$(cap "$ALICE_KEY" propose_worker_definition "{\"kind\":\"worker\",\"definition\":$yaml_json}" "JSON.stringify([d.result.id, d.result.version])")

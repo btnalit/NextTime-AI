@@ -1030,7 +1030,31 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **升级影响**：只影响升级后新写的审计行，`redactedValues` 相应变少；已有的审计行保留 `[redacted]`，不改写。没有手工步骤。升级后想核对的话，新建一个连接或改一次口令最短长度，看审计页那一行显示原值。
 - **回滚**：只回退代码，回到原来的遮蔽；新版写下的原值留在那些审计行里。
 
-### 3.264 docker 门只改动管理员列出的 compose 项目，没列就都不改（遗留 1153，core 0071，0.72.0 之后的下一版）
+### 3.264 定时任务发起的运行不能直接访问公网（遗留 1050，外部评审 X8 的前一半，无迁移，0.73.0）
+
+> 主机步骤：窗口前；维护者本人：否
+
+- **以前**：定时任务到点发起的运行没有人在场，它的 Worker 仍能经出网代理访问公网，和有人看着的对话一样。
+- **现在**（#1850、#1857）：定时任务发起的每次运行，容器整个断网，出网代理拒绝它的每个请求；到点发起和点「立即运行」都算。经门访问已接入的系统、调用模型、写图都不受影响。建定时任务的表单和确认提议的弹层写明了这一条。允许本人在激活时确认一组域名还没做（遗留 1154）。
+- **窗口前只读查询**：列出定时运行访问过的公网主机名（全部历史；每次运行只留最后 200 条出网记录，请求很多的可能漏掉早先的）。**从 v0.70.1 或更早升的跳过这条**：那时还没有定时任务，没有 `triggers` 表，跑了会报 relation does not exist。
+
+  ```sql
+  select t.id as trigger_id, t.created_by, e->>'hostname' as hostname, count(*)
+    from triggers t
+    join goal_runs g on g.workspace_id = t.workspace_id and g.trigger_id = t.id
+    join tasks k on k.workspace_id = g.workspace_id and k.goal_run_id = g.id
+    join worker_runs w on w.workspace_id = k.workspace_id and w.task_id = k.id
+    join activities a on a.workspace_id = w.workspace_id and a.id = w.activity_id,
+    jsonb_array_elements(coalesce(a.metadata->'egress', '[]'::jsonb)) e
+   where e->>'allowed' = 'true' and e->>'hostname' <> 'example.com'
+   group by 1, 2, 3 order by 4 desc;
+  ```
+
+  0 行就没有事要做；`example.com` 是容器启动自检自己发的，不算。查出的主机名和 id 只记 `docs/private/`，不写进升级报告。有结果的，把定时任务和主机名报给它的创建人（`created_by`）：升级后那一步抓不到网页，会照实汇报失败或拿不到内容。要继续用的，把那个系统接成门，或改由人在对话里发起。
+- **升级影响**（只对 v0.71.0 及以后升上来的主机有意义，更早的版本没有定时任务）：升级那一刻已经在跑的定时任务 Worker，结束之前仍能出公网。要立刻生效，等它跑完，或停掉那次运行再点「立即运行」。
+- **回滚**：只回退代码，之后发起的运行又能访问公网；没有数据要处理。介意的先在平台设置里关掉定时任务。
+
+### 3.265 docker 门只改动管理员列出的 compose 项目，没列就都不改（遗留 1153，core 0071，0.74.0）
 
 > 主机步骤：窗口前、应用后；维护者本人：是
 
@@ -1160,7 +1184,7 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | core `0070_principal_api_key_id`（遗留 1118）：`principals` 加列 `api_key_id`（给每把已签的 key 回填一个），约束 `principals_api_key_id_with_hash`，触发器 `principals_rekey_api_key_id` | 可逆 | 上一版的代码不提这一列；触发器让 id 跟着它写的 key 走（签、换、清都一样），约束不会拒绝它的写入 | 只需回退代码。要撤 schema：内核停着时执行迁移头注释那条语句（删触发器与函数，删列连带约束），再删 `schema_migrations` 里 core 70 那一行 |
 | 0.70.1 之后的下一版 | task `0022_task_delegation_origin`（遗留 1118）：`tasks` 加列 `origin_session_id`（外键 `tasks_origin_session_fk`）、`origin_api_key_id`，约束 `tasks_delegation_origin_one_kind`，触发器 `tasks_delegation_origin_guard`、`worker_runs_delegation_origin_inherited`；回填客户端会话来源 | 可逆 | 上一版写和读 `tasks` 都点名列，从不写这两列，它起的 Task 没有来源，不会因此被拒。一个条件：本版起的带来源的 Task，在上一版下它的 Worker 不能再起子 Worker（`worker_runs_delegation_origin_inherited` 拒绝，按失败处理） | 只需回退代码；回退后那些带来源的 Task 再委派会失败，要继续就重新起。要撤 schema：内核停着时执行迁移头注释那条语句（两个触发器及函数，两列连带约束），再删 `schema_migrations` 里 task 22 那一行 |
 | 0.70.1 之后的下一版 | linkage `0007_task_no_progress_notifications`（遗留 967 阶段 3 W3-3c）：约束 `notifications_kind_subject` 多一种 kind `task_no_progress`（对象类型 `task`） | 可逆 | 上一版（0.70.1）没有这张表，linkage 0004–0007 同在这一版；带 0004 的版本只列、只数它 `KNOWN_KINDS` 里的种类，这种行不进它的任何读，下次升级又出现；它没有 `TaskNotContinued` 的消费者，出站行直接标为已派发 | 只需回退代码。要撤 schema（内核停着）：先删这种 kind 的行，再按 linkage 0006 重建约束，再删 `schema_migrations` 里 linkage 7 那一行（不删的话下次升级跳过 0007，旧约束拒绝这种 kind，出站行进死信） |
-| 0.72.0 之后的下一版 | core `0071_gate_change_scope`（遗留 1153）：`gate_instances` 加列 `change_scope_announced`（jsonb）、`change_scope_allowed`（text[]），都可空、无默认、不回填 | 可逆 | 纯新增，上一版不读也不写这两列 | 只需回退代码，内核与 docker 门一起回退（§3.264）。两列留着，下次升级沿用已设的名单 |
+| 0.74.0 | core `0071_gate_change_scope`（遗留 1153）：`gate_instances` 加列 `change_scope_announced`（jsonb）、`change_scope_allowed`（text[]），都可空、无默认、不回填 | 可逆 | 纯新增，上一版不读也不写这两列 | 只需回退代码，内核与 docker 门一起回退（§3.265）。两列留着，下次升级沿用已设的名单 |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：

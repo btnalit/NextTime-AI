@@ -5,11 +5,12 @@ name: stall alarm
 # too and nothing says so — 2026-12-05 evening to 12-10 morning (US Pacific) the project made no
 # commit and no pull request moved for four and a half days. The usual cause is the sessions'
 # weekly usage allowance running out, an expected pause, so this is a notice and asks for nothing.
-# It runs on GitHub's own schedule, outside any session: when main's latest commit is older than
+# It runs on GitHub's own schedule, outside any session: when main's latest commit that is not a
+# record (`docs(status)`, a release — they are not work landing) is older than
 # `cadence.stallAlarmIdleHours` (docs/state/loop.json) while a pull request from one of this
 # repository's branches is open (drafts too; release-please's and forks' do not count), it opens
 # one `stall-alarm` issue assigned to the repository owner (GitHub mails that once); while the stop
-# lasts it only edits the issue's title and body, which sends no mail; once main moves again, or
+# lasts it only edits the issue's title and body, which sends no mail; once work lands on main, or
 # nothing waits any more, it closes the issue with one comment saying which.
 #
 # The issue carries pull request numbers, states and durations only (public repository).
@@ -48,17 +49,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read main's latest commit and the open pull requests
+      - name: Read main's recent commits and the open pull requests
         run: |
-          set -eu
-          gh api "repos/${GH_REPO}/commits/main" >"$RUNNER_TEMP/main.json"
+          set -euo pipefail
+          gh api "repos/${GH_REPO}/commits?sha=main&per_page=100" >"$RUNNER_TEMP/commits.json"
           gh api --paginate "repos/${GH_REPO}/pulls?state=open&per_page=100" | jq -s 'add // []' >"$RUNNER_TEMP/pulls.json"
 
       - name: Judge
         id: judge
         run: |
-          set -eu
-          node scripts/stall-alarm.mjs --commit "$RUNNER_TEMP/main.json" --pulls "$RUNNER_TEMP/pulls.json" \
+          set -euo pipefail
+          node scripts/stall-alarm.mjs --commits "$RUNNER_TEMP/commits.json" --pulls "$RUNNER_TEMP/pulls.json" \
             --body-file "$RUNNER_TEMP/body.md" | tee -a "$GITHUB_OUTPUT"
 
       - name: Open or update the stall-alarm issue
@@ -78,7 +79,7 @@ jobs:
             gh issue create --title "$TITLE" --label stall-alarm --assignee "$OWNER" --body-file "$RUNNER_TEMP/body.md"
           fi
 
-      - name: Close the stall-alarm issue once main moves again
+      - name: Close the stall-alarm issue once work lands again
         if: steps.judge.outputs.stalled == 'false'
         env:
           NOTE: ${{ steps.judge.outputs.close_note }}

@@ -1,8 +1,8 @@
 # 基于 Graph 的 AI 中台 —— 架构设计 v0.3
 
 > 文档性质：架构设计 / 领域建模（Ontology-first）。
-> 状态：本文是**目标架构（Target Architecture）**。截至 2026-09-10 已实现到 v0.3.0，S1–S3 三个切片经验收脚本通过；实现进度、当前波次与遗留清单以 `STATUS.md` 为准，本文与代码冲突时以代码为准。
-> 版本脉络：v0.1 图内核与治理；v0.2 入口改为 **Web + 每用户一个常驻 pi agent**、全 TypeScript、用户隔离模型；v0.3 安全模型收敛为三条底线、agent 有真实工作环境、通用门与接口清单、三档编排、内核六层依赖与领域事件、`llm-proxy` 拆出、失控配额。差量与理由见 `design-review-2026-09-01.md` §8–§10。
+> 状态：本文是设计与领域模型的权威文档，**现状、目标、迁移路径分开写**。2026-12-22 按 main（v0.72.0 之后，`e738c5f`）核对了 §1、§5、§8.5 与各处的 Trigger：这几处标「现状」的在代码里有，标「目标」或「未实现」的没有。其余小节仍是 2026-09 写下的目标架构，S1–S3 之后的实现细节没有逐节回填。实现进度、当前波次与遗留清单以 `STATUS.md` 为准，本文与代码冲突时以代码为准，并修正本文。
+> 版本脉络：v0.1 图内核与治理；v0.2 入口改为 **Web + 每用户一个常驻 pi agent**、全 TypeScript、用户隔离模型；v0.3 安全模型收敛为三条底线、agent 有真实工作环境、通用门与接口清单、三档编排、内核六层依赖与领域事件、`llm-proxy` 拆出、失控配额。差量与理由见 `design-review-2026-09-01.md` §8–§10。v0.3 之后的增量不改版本号，记在 §5.9（术语表）与 §5.10：S10 的评测与能力包、S11 的目标级执行与平台管理员 Agent、定时任务、对话附件；各自的方案文档仍是细节的出处。
 > 参考项目源码分析见 `reference-projects-and-oss-landscape.md`。环境具体值在未入库的 `docs/private/`。
 > 日期：2026-09-01
 
@@ -11,18 +11,33 @@
 ## 0. 怎么读
 
 - 只要结论：§1、§8.1 一轮对话、§15 路线图。
-- 做建模评审：§5（核心，其余章节都是它的投影）。
+- 做建模评审：§5（核心，其余章节都是它的投影）。先看 §5.9 术语表；目标、计划、步骤、变更计划、定时任务这些 S10 / S11 之后的概念在 §5.10。
 - 要动手：§9、§10、`development-tasks.md`。
 
 ---
 
 ## 1. 总体判断
 
-**你要的平台（权威表述）**：一个 Web 中台入口。每个用户登录后有一个属于自己的、隔离的 AI agent（pi）和一个对话框。说出需求，这个 agent 在图上找到能干活的 Worker（也是 pi），动态拉起它们，各自通过统一的门对接不同系统，把结果和决策带着来龙去脉写回图里，再决定下一步。所有 agent 共享同一份图，受同一套规则约束，每一步可追溯、可审批、可重建。
+**你要的平台（权威表述）**：一个 Web 中台入口。每个用户登录后有一个属于自己的、隔离的 AI agent（pi）和一个对话框。一件事从说出口到做完，经过四层，每层只做自己的事：
 
-**目标扩展（2026-10-16，目标架构，尚未实现）**：在上面这段之上加两件事。① **平台持有目标与推进**：多步、跨系统、需要等待的需求成为一个目标（GoalRun），由内核里不调模型的推进器按计划版本推进，用户不再发消息、内核重启、审批跨小时、外部响应丢失时都走到已知状态；是否达成只由平台执行的验收证据判定；Worker 按步骤动态组队，组合不增权；执行结果不对时修订计划（版本化）而不是靠对话记忆。② **平台管理员有自己的 Agent 改造平台**：它能探索、起草、试验并提交平台配置变更（接入新系统、Operation 分类、WorkerDefinition、Skill、本体），但永远只是提议者——变更计划按授权分段（平台段由平台管理员、每个工作区段由该工作区 owner）干跑、审阅、应用，段内单事务、可回滚，授权扩大项逐项确认；它不能扩大自己的权限，也没有写平台代码的能力（I-N1 继续有效，代码层是否开放是 W5 开工前的决策门）；部署仍由维护者执行。方案、不变量与分阶段验收见 `goal-orchestration-and-admin-agent-plan-2026-10-16.md`，排号见 `global-roadmap-2026-10-16.md`。
+1. **入口层提议**。入口 agent 在对话里理解需求、查图。一次观察能回答的自己答；一件单步的事直接委派一个 Worker；后一步要等前一步的结果或审批的，写成一个**目标**交给平台：计划、验收检查、预算。入口没有任何门上的执行能力，也不负责推进。
+2. **人确认**。目标要请求人在人工通道确认了计划、验收检查和预算才开始。之后改计划也由请求人决定；只有他确认时给了 `apply_minor` 许可，平台才代他接受小修订。定时任务用一次长期确认代替逐次确认（§5.10）。门上的写不因为计划被确认过而免审批。
+3. **推进器按计划推进**。内核里一个不调模型的推进器持有目标：按依赖开步骤，每步按请求人当时的授权铸 Handle，分类失败，守预算，做验收。用户走开、内核重启、审批隔了几个小时，目标都停在已知状态。
+4. **Worker 执行一步**。Worker 也是 pi，一次性容器，经统一的门对接系统，把结果和决策带着来龙去脉写回图里。
 
-**设计重心（不可偏移）**：(a) 基于 Graph 的 AI 中台，一份带类型、双时态、逐边溯源的共享图，既是记忆也是控制面；(b) 模块化，内核 / 宿主 / 门 / Worker 各自独立部署、独立失效；(c) 分权，读写分离、capability 授权、审批、审计、用户隔离，靠系统边界不靠 prompt；(d) 随时调用独立的 AI Worker，`invoke_worker` 是一等能力，Worker 在图上可被发现；(e) pi 是入口 agent 与 Worker 的运行底层。
+所有 agent 共享同一份图，受同一套规则约束，每一步可追溯、可审批、可重建。
+
+**直接委派仍然在**：入口用 `invoke_worker` 把一件单步的事交给一个 Worker，不经目标，也不经人确认计划；门上的写照样走审批。它是单步任务的捷径。「多步必须走目标」今天只是入口提示词里的规则（`ontology/entry-agent.yaml`），系统不强制，要不要变成系统约束等读数（路线图 §7 的 AN5）。
+
+**S11 之后的现状（2026-12-22 对照 main；S11 于 2026-12-21 关闭）**：2026-10-16 加的两件事，大部分已经在代码里。
+
+- **平台持有目标与推进：已实现。** GoalRun、PlanRevision、StepRun 与推进器（`application/goal`），平台执行的验收，步骤按 WorkerSpec 组合且不增权，规划 Worker 提修订，独立评审，先例，从已发布的 Procedure 生成计划，定时任务到点建目标（`application/trigger`）。概念、不变量、状态机见 §5.10。
+- **平台管理员有自己的 Agent：配置层已实现。** 它在试验工作区探索、起草、试验，提交管理员提案（AdminProposal）；提案按授权分段，工作区段由该工作区 owner、平台段由平台管理员干跑、审阅、应用、回滚，授权扩大项逐项确认。它永远只是提议者，不能扩大自己的权限。
+- **还没有的（目标，不是现状）**：Procedure 的操作步与审批步进目标（GO19，方案先行）；事件触发的 Trigger 与入站事件；管理员 Agent 的代码层（W5 的决策门没过，I-N1 继续有效，它没有写平台代码的能力）；平台段目前只能新建门实例；模型路由。部署始终由维护者执行。各项排在哪见 `global-roadmap-2026-10-16.md` §7 与 `STATUS.md` §3。
+
+方案与分阶段验收的出处：`goal-orchestration-and-admin-agent-plan-2026-10-16.md`（那份是方案与待决记录，里面写「提议」的组件以本节和 §5.10 的现状为准）。
+
+**设计重心（不可偏移）**：(a) 基于 Graph 的 AI 中台，一份带类型、双时态、逐边溯源的共享图，既是记忆也是控制面；(b) 模块化，内核 / 宿主 / 门 / Worker 各自独立部署、独立失效；(c) 分权，读写分离、capability 授权、审批、审计、用户隔离，靠系统边界不靠 prompt；(d) 平台持有目标与推进，Worker 按步骤按需拉起：`propose_goal` 与 `invoke_worker` 是一等能力，Worker 在图上可被发现；(e) pi 是入口 agent 与 Worker 的运行底层。
 
 判断：
 
@@ -31,7 +46,7 @@
 3. **五类图是一个 Domain Model 的三种视图**（§4）；Graph Engineering 的四部分完整保留，并加「执行本身也是图并写回同一个图」。
 4. **常驻 agent 是缓存不是真源**。每用户的入口容器会崩会重启；对话与决策在 Postgres，pi 的上下文在它自己的 JSONL 会话目录，两者以 turn id 关联，重启后恢复（§7.2）。
 5. **动态编排在受治理的边上进行，但 agent 必须真的能干活。** 入口 agent 与 Worker 都有真实工作环境：文件、bash、装包、经代理的公网访问、模型。治理只压在三条底线上：凭证永不进任何 agent 进程；碰有凭证、在内网、有状态的系统才走门与审批；用户隔离与审计不减。
-6. **接入任意系统靠「通用传输种类 + 接口清单」，不靠逐系统写代码。** 门只有 `http` / `mcp` / `cli` / `ssh`（后续 `db` / `browser`）几种传输，系统能做什么由图里的接口清单描述；Worker 拿到的是清单投影出来的工具，永远看不到地址与凭证。编排分三档：单次观察直接调、多步或含写入交给 Worker、跨系统且重复的流程沉淀为 Procedure 与 Workflow（§8.5）。
+6. **接入任意系统靠「通用传输种类 + 接口清单」，不靠逐系统写代码。** 门只有 `http` / `mcp` / `cli` / `ssh`（后续 `db` / `browser`）几种传输，系统能做什么由图里的接口清单描述；Worker 拿到的是清单投影出来的工具，永远看不到地址与凭证。入口的三种做法：单次观察直接调，单步任务委派一个 Worker，多步的提成目标由平台推进；跨系统且重复的流程沉淀为 Procedure，作为计划的模板（§8.5）。
 
 ---
 
@@ -95,7 +110,7 @@ Epistemic Model  = Context Graph
 Governance Model = Capability / Policy / Approval / Task / Audit
 ```
 
-**Graph Engineering 的理解**：四部分完整保留，加一条统一原则：**执行本身也是图，且写回同一个图**。WorkerDefinition 是节点，Capability 是允许的边，Policy 是边上的守卫，一次执行（Chat → Turn → invoke_worker → Task → WorkerRun → ActionRequest → Gatekeeper → Activity → Fact / Decision）是图上被实例化的一条路径。「系统知道什么」与「系统怎么干活」用同一套存储、同一个 `explain` 回答。与「图即代码」的工作流引擎不同，这里的图是数据：节点、允许的边、守卫都可查询、可版本化、可授权；LLM 在允许的边内动态规划，人守边。
+**Graph Engineering 的理解**：四部分完整保留，加一条统一原则：**执行本身也是图，且写回同一个图**。WorkerDefinition 是节点，Capability 是允许的边，Policy 是边上的守卫，一次执行（Chat → Turn → invoke_worker → Task → WorkerRun → ActionRequest → Gatekeeper → Activity → Fact / Decision）是图上被实例化的一条路径。「系统知道什么」与「系统怎么干活」用同一套存储、同一个 `explain` 回答。**现状的边界**：目标级执行的 GoalRun、PlanRevision、StepRun 和定时任务的 Trigger 存在 `goal` 模块自己的表里，不是图对象，图遍历与 Explorer 走不到它们；它们经 Task、ActionRequest 与审计行连到上面这条路径。把 GoalRun 投影进 Context Graph 没有排期（路线图 §7：还没有读它的消费者）。与「图即代码」的工作流引擎不同，这里的图是数据：节点、允许的边、守卫都可查询、可版本化、可授权；LLM 在允许的边内动态规划，人守边。
 
 ---
 
@@ -110,13 +125,13 @@ Governance Model = Capability / Policy / Approval / Task / Audit
 | **Workspace** | 逻辑租户；所有对象归属唯一 Workspace；跨 Workspace 只能经受审批的 Share |
 | **Principal** | `human` / `agent`（一次 WorkerRun 或一个入口 agent 实例）/ `service` |
 | **Role** | 五个，粗粒度：`owner` 授权与策略；`builder` 提议本体与 WorkerDefinition；`operator` 进审批队列；`member` 对话、调用、观察；`auditor` 只读含密钥元数据（显式白名单：无副作用的读能力加审计与溯源工具，不触达任何门、不能 `invoke_worker`；可以和自己的入口 agent 对话，入口 agent 同一上限；`authorize`、入口作用域与门路径共用一个角色谓词，复审 R-35 / 决定 D-07）。角色是「能进哪个门」，capability 范围是「能做哪件事」 |
-| **Session** | Principal 的一次会话：`entry`（入口 agent）、`worker_run`、`mcp_session`（外部运行时）、`service`、`web`（human 通道） |
+| **Session** | Principal 的一次会话：`entry`（入口 agent）、`worker_run`、`mcp_session`（外部运行时）、`service`、`web`（human 通道）、`admin_agent`（平台管理员的管理员 Agent，S11；主体就是那位管理员自己的 human Principal，靠会话种类区分，§5.10） |
 
 #### 5.1.2 World Model
 
 | 概念 | 含义 |
 |------|------|
-| **OntologyVersion / ObjectType / LinkType / PropertyType / ActionType** | 同 v0.1；ActionType 带 `reversibility`、`blast_radius`、`auto_approvable`、`await_decision`、`requester_can_approve` |
+| **OntologyVersion / ObjectType / LinkType / PropertyType / ActionType** | 同 v0.1；ActionType 带 `reversibility`、`blast_radius`、`auto_approvable`、`await_decision`、`requester_can_approve`。**现状**：ActionType 是本体里的声明，用在本体装载、命名空间检查（I-P1）与变更分类；门上一次调用的策略、审批与执行读的是 Operation 上的同名字段，不读 ActionType（两者的关系见 §5.9） |
 | **Object / Link(=Fact) / PropertyAssertion** | 同 v0.1 |
 | **平台元本体（对象化的平台自身）** | `WorkerDefinition`、`Gatekeeper`、`Operation`、`Capability`、`Skill`、`Procedure` 也是 Object。`Gatekeeper --exposes--> Operation`，`Operation --reads|writes--> ObjectType`，`Gatekeeper --connects_to--> 系统对象`，`WorkerDefinition --can_act_on--> Gatekeeper | Operation | ObjectType`，`WorkerDefinition --requires--> Capability`，`WorkerDefinition --uses--> Skill`，`Procedure --steps--> Operation | WorkerDefinition`。入口 agent 找手段 = 一次 `traverse`（`find_operations` / `find_workers` / `find_procedures`）。这些对象的**发布**只能经 human 通道（I16）；agent 可以提议草稿 |
 | **Code 子本体** | Repository / Commit / File / Symbol；`implemented_by` 跨图边 |
@@ -126,7 +141,7 @@ Governance Model = Capability / Policy / Approval / Task / Audit
 | 概念 | 含义 |
 |------|------|
 | **Source** | 文档 / 数据库 / API / 人 / agent 会话；带 `owner_principal` 与 `visibility`（`workspace` / `private`） |
-| **Activity** | PROV-O Activity：摄取运行、抽取、**Turn**（一轮对话）、Workflow Step |
+| **Activity** | PROV-O Activity：摄取运行、抽取、**Turn**（一轮对话）、门上的观察与执行、人工确认等。没有「Workflow Step」这种 Activity：目标里一步的执行记在 StepRun 和它每次尝试的 Task 上（§5.10） |
 | **Chat** | 一个用户与其入口 agent 的对话线程；属于该用户，私有 |
 | **Turn** | Chat 中的一轮：用户消息 + agent 的一次运行；是 `kind=agent_turn` 的 Activity，`used` 上下文 Fact，`generated` Decision / Task |
 | **Observation / Fact / Evidence / Conflict / Decision / Dataset / Lineage** | 同 v0.1；Fact 与 Decision 继承其 Source 的可见性。Observation 的粒度是"一个 Source 在一个 Activity 里的一次提交"：一次 `submit_observations` 记一条，本次断言或再确认的每条 Fact 都指向它（`observation_id` / `last_observation_id`）；提交里的条目由 Fact 自己承载，不逐条记行（遗留 103）。门观察与任务结果的 Observation 带内容（payload） |
@@ -144,12 +159,13 @@ Governance Model = Capability / Policy / Approval / Task / Audit
 | **Connection（连接）** | 两个不同的动作。**建立**：某个门实例与某个系统之间的一次受治理的建立，由 agent `request_connection(kind, target)` 或人在「连接系统」页发起，人填地址与凭证，凭证只进门；产生 `Gatekeeper` 实例对象、系统对象与 `connects_to` 边；永久复用。**授权**：让某个用户的入口 agent 能用一个已存在的门是 `connect_gatekeeper`，本质是一条 CapabilityGrant，由 owner 执行。分权落在第二个动作上 |
 | **InterfaceManifest / Operation（接口清单）** | 一个门实例暴露的操作集合。每个 Operation：`name`、`binding`（`http`: 方法 + 路径；`cli`: 命令模板；`mcp`: 工具名；`ssh`: 命令模板或命令模式）、`params_schema`、`mode`（observe / execute）、`blast_radius`、`reversibility`、`auto_approvable`、`await_decision`、`reads/writes` 的 ObjectType、可选的结果映射（JMESPath → 对象身份键与属性）。来源：从 OpenAPI 或 MCP `tools/list` 导入；agent 探索后 `propose_operation`；手写 YAML。**未分类的操作默认 `require_approval`** |
 | **Skill（做法）** | 一份步骤文档（pi skill 格式），写明用哪些 Operation、怎么解析、有什么坑；`draft → published → deprecated`；Worker 结束时可 `propose_skill`，人发布；WorkerDefinition `uses` Skill，容器启动时装载 |
-| **Procedure（沉淀的流程）** | 跨系统、重复出现的业务流程：有序步骤引用 Operation 与 WorkerDefinition，含审批步与验证步；由成功的 Task 沉淀（`propose_procedure`），人发布；P5 起可由 Workflow 引擎持久执行、由 Trigger 驱动 |
+| **Procedure（沉淀的流程）** | 跨系统、重复出现的业务流程：有序步骤引用 Operation 与 WorkerDefinition，含审批步与验证步；由成功的 Task 沉淀（`propose_procedure`），人发布。**现状**：Procedure 是计划的模板，没有单独的 Workflow 引擎；步骤有四种（`worker`、`operation`、`approval`、`verify`），只由 `worker` 步与 `verify` 步组成的已发布版本可以生成目标的计划（`fromProcedure`），带 `operation` 步或 `approval` 步的生成不了，入口只能在对话里照着一步步做（GO19 补这个缺口，未实现） |
 | **invoke_worker** | `invoke_worker(definition@version, input, wait, timeout) → result | task_id`；入口 agent 调用时子 Handle 是自身 Handle 的衰减且继承 `on_behalf_of` |
 | **Gatekeeper** | 通用传输种类的一个实例：`http` / `mcp` / `cli` / `ssh`（后续 `db` / `browser`），加一份接口清单与一份凭证。协议 `describe_operations / observe / simulate / apply / revert / health`；`ssh` 与 `cli` 类另带命令策略表（模式 → 只读 / 执行 / 影响半径）；凭证两种：共享 / ConnectedAccount，按 `on_behalf_of` 取用。**门不是逐系统写的代码** |
 | **ConnectedAccount** | 某 Principal 在某 Gatekeeper 的个人凭证引用，只存在 Gatekeeper 内；Gatekeeper 按 `on_behalf_of` 取用 |
-| **Trigger** | 系统事件模式 → WorkerDefinition 的映射，受策略约束；P5 |
+| **Trigger（定时任务）** | 一条长期的委托：到了设定的时刻，以创建人的名义、在预算内**创建一个 GoalRun**。动作两种：`procedure`（按一个已发布 Procedure 的版本与参数建目标）、`prompt`（把一段话编成单步只读的目标）。它从不直接起 Turn、Task 或 Worker。**现状**只有到点触发；事件触发未实现。细节与 I-T1–I-T10 见 §5.10 |
 | **AuditRecord** | 每次受治理转移的 append-only 记录 |
+| **S10 / S11 之后新增的治理概念** | GoalRun、PlanRevision、StepRun、WorkerSpec、RunConfigSnapshot、AcceptanceCheck、规划轮、ChangeSegment / ChangeItem、AdminProposal、管理员 Agent、TriggerRun、Notification、Attachment、能力包、评测：见 §5.10 |
 
 ### 5.2 关键关系
 
@@ -202,9 +218,9 @@ graph LR
 | I5 | 异源不一致 → Conflict；同源变化 → supersede | 写入路径按 `source_id` 判定 |
 | I6 | ActionRequest 只沿转移表走 | 转移表驱动 + CHECK |
 | I7 | 执行前必有 Policy 决策记录 | 状态机前置 + CHECK |
-| I8 | 自动批准 = ActionType 声明 且 Workspace 规则开启 | 双信号 |
+| I8 | 自动批准 = 动作声明可自动批准 且 Workspace 规则开启 | 双信号。**现状**：第一个信号读的是 Operation 的 `auto_approvable`（不是本体里的 ActionType）；第二个是按 `(gatekeeper_id, action_kind)` 记的自动批准规则，钉住勾选时的定义摘要（§7.5） |
 | I9 | 任何 agent 进程与内核进程内都没有外部凭证 | 系统凭证只在 Gatekeeper，LLM provider key 只在 `llm-proxy`；**内核进程零外部凭证**；agent 容器启动自检扫描 env |
-| I10 | agent 容器（入口与 Worker）的出网只经出网代理：公网放行，内网地址段与平台内部服务拒绝，目标域名记录到本次 Activity | 容器无直接路由，`HTTP_PROXY` / `HTTPS_PROXY` 指向代理；从容器直连内网必须失败；代理按 WorkerDefinition 的允许 / 拒绝清单过滤 |
+| I10 | agent 容器（入口与 Worker）的出网只经出网代理：公网放行，内网地址段与平台内部服务拒绝，目标域名记录到本次 Activity | 容器无直接路由，`HTTP_PROXY` / `HTTPS_PROXY` 指向代理；从容器直连内网必须失败；代理按 WorkerDefinition 的允许 / 拒绝清单过滤。**现状的例外（2026-12-22）**：四种运行的容器整个断网（`egressDenyAll`，出网代理拒绝它的每个请求）：评测、规划器、评审者的 Task，以及定时任务发起的每次运行（I-T10）；管理员 Agent 的常驻容器也没有出网。它们连内核与 llm-proxy 不经出网代理，所以经门的调用和模型调用不受影响 |
 | I11 | 所有受治理转移写 AuditRecord | 同事务 |
 | I12 | 已发布 OntologyVersion / WorkerDefinition 不可改 | 只读触发器 |
 | I13 | `on_behalf_of` 只来自 Handle；子 Handle 继承且不可改 | gateway 从会话解析；`capability_handles` 列；请求体同名字段被拒 |
@@ -217,13 +233,13 @@ graph LR
 
 ### 5.5 状态机
 
-**Fact**：生命周期 `recorded → superseded | invalidated`（时间戳列）；认知状态 `observed | extracted | inferred | asserted → verified | contradicted`（独立列）。
+**Fact**：生命周期 `recorded → superseded | invalidated`（时间戳列；转移表 `FactLifecycle`）；认知状态 `observed | extracted | inferred | asserted → verified | contradicted`（独立列；转移表 `EpistemicPromotion`）。
 
 **Conflict**：`open → resolved | accepted_both | dismissed`；私有 Source 参与的 Conflict 只对私有一方可见。
 
 **Decision**：`proposed → approved | rejected → executed → verified | failed → superseded | archived`。
 
-**ActionRequest**：同 v0.1 的状态图。两种动作模式，由 Gatekeeper 的 `describe_operations` 逐动作声明：
+**ActionRequest**：同 v0.1 的状态图，S11 加了一个终态 `withdrawn`：`pending_approval`、`approved`、`auto_approved` 的请求在所属步骤被取消或被修订移除时撤回（I-G9）；`executing` 的不能撤回，等它到终态。失败另记类别 `failure_kind`（`not_delivered` / `refused` / `outcome_unknown`）；结果不明的由人或一次核对观察给出结论（`ActionRequestReconcileCheckStatus`）。两种动作模式，由 Gatekeeper 的 `describe_operations` 逐动作声明：
 
 - `await_decision=false`：Gatekeeper 返回 `simulate` 结果，Worker 的工具调用立即得到 `{status: pending_approval, simulated}` 并继续；依赖它的后续 ActionRequest 在父请求 `executed` 前不得进入 `executing`。
 - `await_decision=true`：Worker 的工具调用等待，Task 进入 `waiting_approval`；等待受同一超时规则约束（见 §8.2），超时则工具返回 `{status: pending_approval, action_request_id}`，Worker 可选择结束本轮，结果在下一轮 `context` 中可见。
@@ -232,11 +248,15 @@ graph LR
 
 **WorkerRun**：`provisioning → running → suspended → terminated`；terminated 撤销全部 Handle。
 
-**EntryAgent session**：`starting → ready → busy → ready …`；`crashed → starting`（宿主自动恢复，见 §7.2）；`stopped`。
+**Turn**：`running → completed | interrupted | failed`，三个都是终态，迟到的 `completed` 不覆盖 `interrupted` 或 `failed`。
 
-**OntologyVersion / WorkerDefinition**：`draft → published → deprecated`；draft 可由 agent 经 `propose_*` 提议，对提议者私有；publish 只走 human 通道，发布后工作区可见。
+**EntryAgent session**：内核里的 `entry` 会话行不带生命周期，没有状态机；常驻容器的起停与崩溃恢复由 agent-host 与 worker-supervisor 管（§7.2）。原先写在这里的 `starting → ready → busy …` 没有任何代码按它转移，`packages/shared` 的转移表里已经删掉。
+
+**OntologyVersion / WorkerDefinition**（转移表 `Publishable`，Skill 与 Procedure 同用；Operation 另有 `draft → discarded`）：`draft → published → deprecated`；draft 可由 agent 经 `propose_*` 提议，对提议者私有；publish 只走 human 通道，发布后工作区可见。
 
 **CapabilityGrant**：`active → revoked | expired`。一个 Principal 对同一范围（`resource_type` × `resource_id`）同时只有一条 `active` 授权（遗留 647，数据库唯一约束兜底）：再授予已持有的范围返回那条授权、不新增行；撤销或过期之后再授予，才是一条新授权。
+
+GoalRun、PlanRevision、StepRun、规划轮、ChangeSegment、AdminProposalSegment、Trigger、TriggerRevision、Attachment 的状态机见 §5.10.5。
 
 ### 5.6 认知状态与可见性
 
@@ -260,6 +280,196 @@ graph LR
 | 身份配置 | 身份提供方、超级管理员在环境变量层，不进 API；`owner` 不能放宽登录 |
 | 授权数据 | 不用图里 agent 可写的 `owned_by` / `member_of` 边做授权；需要关系型授权时用 OpenFGA / SpiceDB，元组只允许 human 通道写 |
 | 不做 | 每用户一个数据库；自建 IdP |
+
+### 5.9 术语表（2026-12-22 对照 main）
+
+同一个概念在代码里、控制台上、对外说法里各叫什么。「代码里的名字」指 `packages/shared` 里的类型或枚举；那里没有同名类型的，写明它在哪。新写文档、提示词、控制台文案按「对外的说法」一列，不另造词。
+
+| 概念 | 代码里的名字 | 对外的说法 | 不这样叫，以及边界 |
+|------|------------|-----------|------------------|
+| 对话框所在的一层 | 入口 agent（`entry` 模式）、`Chat`、`Turn` | 入口层 | 不叫「Observation 层」：Observation 是认知模型里的一条观察记录（§5.1.3） |
+| 可重复的流程 | `Procedure`，步骤四种：`worker`、`operation`、`approval`、`verify` | 流程（向外解释时：相当于 workflow 的模板） | 不把它当成能自己运行的 Workflow：代码里没有 Workflow 实体，也没有 Workflow 引擎；流程是计划的模板，执行的是目标 |
+| 一次多步的执行 | `GoalRun` + `PlanRevision` + `StepRun`；线上是 `GoalDetailWire`、`GoalPlan`、`PlanStep` | 目标（目标和它的计划） | 不把 Goal 改名为 Workflow：它带验收语义，改名牵动 schema、线上契约、控制台与审计 |
+| 推进 | 推进器（advancer），内核 `application/goal` 里的一段不调模型的确定性逻辑，不是一种主体，shared 里没有类型 | 推进器按人确认过的计划推进 | 不说「入口指挥 Worker」。写计划的是入口 agent 与规划器，推进器不写计划 |
+| 写修订的 Worker | 规划器：`TaskPurpose = 'planning'` 的 Task、规划轮（`PlanningRoundKind`、`PlanningRoundStatus`）、许可 `GoalPlannerMode`（`propose` / `apply_minor`） | 规划器 | 不是推进器。它只提修订，不能观察、不能发动作、不能起 Worker（I-PL1） |
+| 执行者 | `WorkerDefinition`（模板）、`Task`（一次委派）、`WorkerRun`（一次运行） | Worker | 不说「静态 workers」 |
+| 这一次想要的 Worker 组合 | `WorkerSpec` | Worker 组合 | WorkerDefinition 是发布过的模板；WorkerSpec 是规划者这一步想要的组合；实际跑的是下一行 |
+| 目标里一步的一次尝试实际生效的配置 | 运行配置快照：内核里的 `RunConfigSnapshot` 类型，存在 `tasks.run_config_snapshot`；shared 里没有同名类型 | 运行配置 | 只有目标步骤的尝试才有（数据库约束：有快照必有 `step_run_id`）；直接委派、规划器、评审者的 Task 没有。步骤重试读它，不重新解析；钉住的组件被弃用或吊销时这次尝试失败，不静默换新。直接委派重试时只沿用钉住的定义版本，Skill、镜像和定义没写的模型按当时重新解析 |
+| 不经目标的一次委派 | 入口用 `invoke_worker` 建的顶层 Task（不属于任何 StepRun）；接续链 `TaskChainWire`、`ContinuationOfWire` | 直接委派，单步任务的捷径 | 不是目标的一步，没有计划、验收和人对计划的确认；门上的写照样走审批 |
+| 到点自动发起 | `Trigger`、`TriggerRevision`、`TriggerRun` | 定时任务 | 不是「事件 → WorkerDefinition 的映射」。它只建 GoalRun |
+| 门后外部系统里已有的一个流程 | 尚无。接入后它对平台就是一个 Operation | 静态 workflow | 不为它新建实体 |
+| 本体里的动作声明 | `ActionTypeDefinition`（本体 YAML 的 `actionTypes`） | 动作类型 | 和下一行是两套词表：策略、审批、执行读的是 Operation，不是它。两者不一致时系统不报错。**现状的规则**：一律以 Operation 上的治理字段为准，ActionType 上的同名字段只是声明；要不要在发布时核对两者一致，是一个挂起的设计决定（RS1 复盘之后定，已登记） |
+| 门上一个可调用的接口 | `Operation`（接口清单的一行，带 `mode`、`blast_radius`、`auto_approvable` 等） | 接口（Operation） | 治理字段以它为准（I8、I17） |
+| 验收条件的一项 | `AcceptanceCheck`，五种：`observe_predicate`、`observe_absent`、`fact_predicate`、`requester_confirm`、`review` | 验收检查 | 「平台检查」只指前三种（平台自己去观察）。执行者自报不是一种验收（I-G5） |
+| 做完了没有，做对了没有 | 执行状态 `GoalRunStatus`；目标结果 `GoalOutcome`（`achieved` / `not_achieved` / `reported`）与依据 `GoalOutcomeBasis` | 执行状态、目标结果 | 两个分开记。`completed` 不等于达成；`reported` 是只读定时运行的「已汇报」，不判达成 |
+| 一组变更按授权分段应用 | 变更计划（ChangePlan）的核心：干跑计划 + `ChangeSegment` + `ChangeItem`。代码里没有叫 ChangePlan 的类型或表，这个词只指这套核心 | 变更计划 | 一段只属于一个授权主体。来源目前两种：能力包安装、管理员提案 |
+| 管理员 Agent 交给人的一份提案 | `AdminProposal`、`AdminProposalSegment` | 管理员提案 | 它是变更计划的一种来源，不是另一套应用机制：工作区段被应用时记成一条 ChangeSegment，平台段记在平台自己的段表里（§5.10.5） |
+| 代码改动提议 | 尚无（`ChangeProposal` 只是方案里的名字，W5 的决策门没过） | — | 不要和上两行混用 |
+| 平台管理员的 agent | 会话种类 `admin_agent`、`ChatAgentKind`；能力上限是内核常量 `ADMIN_AGENT_CEILING_CAPABILITIES` | 管理员 Agent | 不是新的 Principal 种类：主体是那位管理员本人，靠会话种类区分 |
+| 管理员 Agent 试东西的地方 | `workspaces.purpose = 'admin_trial'`、`AdminAgentTrialWorkspaceWire` | 试验工作区 | 普通工作区，没有特权；不是 2026-09 否决的「平台工作区」 |
+| 可装卸的一组内容 | 能力包：`packs/<name>/<version>/pack.yaml`，线上 `Pack*`、`PackInstallStatus` | 能力包 | 「领域包」仍指一个本体族文件，是能力包的一种组件；「模块」是只含一个本体组件的能力包 |
+| 草稿发布前的对比试跑 | `EvalSuite*`、`EvalCase*`、`EvalRun*`、`DraftEvaluation*` | 评测 | 对人全可见，对 agent 封闭（I-E4）。唯一的例外：提议者经 Handle 通道读得到自己草稿在开发集上的判定（`get_skill_draft_verdicts`），没有用例，也没有计数 |
+| 提醒人去看一件事 | `Notification*`（`NotificationKind`、`NotificationSubjectType`） | 站内通知 | 是指向某个资源的提醒，不是事实，也不是审批本身 |
+| 对话里上传的文件 | `Attachment*` | 附件 | 解析出的文字是不可信内容，不是 Fact；进图要另走抽取与人确认（未实现） |
+
+**不变量的前缀**。各份方案各自编号，前缀在这里登记，新方案先查这张表，不重用已有前缀：
+
+| 前缀 | 管什么 | 定义在哪 |
+|------|-------|---------|
+| I1–I19 | 平台基础 | 本文 §5.4 |
+| I-S5-1–I-S5-3 | S5 新增的三条巡检：违反本体 domain / range 的 Link 计数、`observed` 的 Fact 必须指明 Observation、卡在 `queued` 的 Task | `archive/e-r-s1-s9/development-tasks.md`「S5 新增不变量」；I-S5-1 在本文 §5.4 的 I2 一行引用 |
+| I-P1–I-P4 | 能力包 | `s10-evolution-plan-2026-10-04.md` §3.3 |
+| I-E1–I-E4、I-N1 | 评测、非进化（I-N1 只有这一条） | 同上 |
+| I-G1–I-G9、I-AB1 | 目标级执行 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3、§4.6；本文 §5.10.4 有摘要 |
+| I-A1–I-A8 | 管理员 Agent 与变更计划 | 同上 §3.3 |
+| **I-PL1–I-PL7** | 目标规划器 | 本文 §5.10.4。代码注释里仍写 I-P1–I-P7，和能力包的 I-P 撞号；文档一律用 I-PL，代码注释的改名已交合并线程登记 |
+| I-T1–I-T10 | 定时任务 | `console-backend-followup-design-2026-12-03.md` §5.7 |
+| I-AT、I-X | 附件、附件抽取 | 同上 §4.5；`attachment-extraction-design-2026-12-17.md` |
+| I-R | 脱敏边界 | `redaction-boundary-design-2026-11-27.md` |
+| I-M | 入口记忆 | `e4-entry-memory-plan-2026-12-10.md` |
+| I-H、I-F、I-Q | Handle 撤销与授权、步骤文件交接、动作资源冲突 | 只在代码注释与 `development-tasks.md` 的任务说明里，没有汇总表 |
+
+已知的撞号还有三处，都已登记，改名时换前缀：站内通知的迁移注释（`migrations/linkage/0004`）用了一组 I-N1–I-N5，那里的 I-N1 是「只有收件人能读写」，和非进化的 I-N1 不是一回事；`attachment-parser-design-2026-12-11.md` 在自己文内另用了一组 I-P1–I-P7（解析服务）；门换地址的代码注释（`gate-address-change-handlers.ts`）用了一组 I-A1–I-A5，和管理员 Agent 的 I-A 不是一回事，定义不在仓库文档里。
+
+### 5.10 S10 / S11 之后的增量（2026-12-22 对照 main）
+
+§5.1–§5.8 是 2026-09 的模型，下面是之后落地的部分。只写代码里有的；细节、理由与逐项验收在各方案文档，这里是摘要与索引。方案文档里与本节不一致的，以代码为准。
+
+#### 5.10.1 概念
+
+| 概念 | 属于 | 含义 | 边界 |
+|------|------|------|------|
+| **GoalRun** | Governance（执行） | 一个目标：目标陈述、验收检查、预算、请求人、当前计划版本、执行状态与目标结果 | Turn 是一轮对话；GoalRun 的寿命独立于对话与容器。一个 Turn 发起 0..1 个 |
+| **PlanRevision** | Governance | 计划的一个不可变版本：步骤、依赖、每步的 Worker 来源与输入绑定、验收检查；记基于哪个版本、谁提的、谁接受的 | 不复用 Decision |
+| **StepRun** | Governance | 计划里的一步：依赖、输入绑定、状态、尝试次数、失败分类；每次尝试一个 Task | Task 是一次委派，StepRun 跨 Task 保持身份。重试只在这一层 |
+| **WorkerSpec / 运行配置快照** | Governance | 见 §5.9 | 组合不增权（I-G8） |
+| **AcceptanceCheck** | Epistemic | 验收条件的一项，五种（§5.9）。目标级与步骤级各有 | 判定式由入口或规划器起草，请求人确认后才生效。一个例外：`apply_minor` 许可下，小修订给步骤新增的检查由平台代请求人接受（原有检查不能丢、不能改，I-PL3） |
+| **不存在基线** | Epistemic | `observe_absent` 检查开工前平台先看一眼它在不在（`GoalAbsenceBaselineStatus`） | 没看到过它在，就不能拿「不存在」当达成（I-AB1） |
+| **规划轮 / 规划许可** | Governance | 一步失败而平台不会自己重试，或目标的验收没过时，平台按请求人给的许可起一个规划 Task 提修订。提议轮（`proposal`）：目标已暂停等决定，修订由请求人决定。自主轮（`autonomous`，许可 `apply_minor`）：目标继续跑，小修订由平台代请求人接受，大修订暂停等请求人 | 大小由平台的分类规则定，不听规划器自己说；验收没过只开提议轮（I-PL6） |
+| **独立评审** | Epistemic | `review` 检查：平台运行的评审 Worker 按请求人确认过的评分标准打分，是否通过由内核按分数算 | 依据记 `reviewer_assessed`，不记成平台检查 |
+| **先例** | Epistemic | 已结束的目标作为下一次规划的参考（`find_goal_precedents`） | 是参考，不是事实，也不是规则；`reported` 的不作正例 |
+| **步骤试用批准** | Governance | 计划里一步要用未发布的 Skill 草稿时，人逐步批准的一次试用 | 不等于发布 |
+| **ChangeSegment / ChangeItem** | Governance | 变更计划的一段与其中一项。一段属于一个授权主体，绑定审阅时的内容摘要 | 一段行只在应用成功后才有（见 §5.10.5） |
+| **AdminProposal / AdminProposalSegment** | Governance | 管理员 Agent 在试验工作区提交的提案，每个目标一段：工作区段，或平台段 | 平台段目前只有一种项：新建门实例 |
+| **管理员 Agent、试验工作区** | 主体、World | 见 §5.9 | 能力上限只在代码里；它只能在试验工作区里启动 |
+| **Trigger / TriggerRevision / TriggerRun** | Governance | 定时任务；它的定义的一个版本（时刻表、做什么、是否只读、每次预算），人改的当场确认，入口提议的等本人确认；它的一次到点记录（原因 `schedule` / `catch_up` / `manual`，结果 `started` / `skipped` / `failed`） | TriggerRun 只增不改 |
+| **Notification** | 投影 | 站内通知：指向动作、任务、目标、工作区或定时任务的一条提醒 | 不承载决定 |
+| **Attachment** | World（不可信输入） | 对话附件，带属主与工作区，只有属主能读内容 | 解析在独立的解析服务里做 |
+| **能力包** | 平台元本体 | 版本化的一组组件：本体族、Skill、`worker` 型 WorkerDefinition | 包不带凭证、Grant、迁移或代码（I-P2、I-P3）。工作区装了哪一版是从组件当前状态算出来的，没有安装行 |
+| **EvalSuite / EvalCase / EvalRun / DraftEvaluation** | Epistemic | 评测用例集、用例、一次运行、一份草稿的对比评测 | 存专用的 `eval_*` 表，只经 human 通道读；例外是提议者自己草稿的开发集判定（§5.9） |
+
+#### 5.10.2 关系
+
+- `GoalRun requested_by Principal`（人）；`GoalRun originated_in Turn`（0..1）；`GoalRun started_by Trigger`（0..1，经 TriggerRun）；`GoalRun current PlanRevision`（1）；`PlanRevision based_on PlanRevision`（0..1）。
+- `StepRun introduced_in PlanRevision`；`StepRun superseded_in PlanRevision`（0..1）；`StepRun depends_on StepRun`（N:M，无环）。
+- `Task executes StepRun`（N:1，带计划版本与尝试号）；步骤尝试的 `Task ran_with` 运行配置快照（1:1；不是步骤尝试的 Task 没有快照）；`ActionRequest raised_in StepRun`（经 Task）。
+- `AcceptanceCheck belongs_to GoalRun | StepRun`；`AcceptanceCheck confirmed_by` 人；平台执行检查时产生 Observation 作证据。
+- `PlanRevision generated_from Procedure@version`（0..1，只在第一版，`fromProcedure`）；`Trigger pins Procedure@version`（`procedure` 动作）或 `WorkerDefinition@version`（`prompt` 动作）。
+- `Trigger created_by Principal`（人）；`TriggerRevision revises Trigger`；`TriggerRun of Trigger`，`TriggerRun started GoalRun`（0..1）。
+- `AdminProposal proposed_in` 试验工作区，`proposed_by` 管理员 Agent `on_behalf_of` 人；`AdminProposal contains AdminProposalSegment`；`AdminProposalSegment addressed_to` 工作区或平台，工作区段应用后 `recorded_as ChangeSegment`，平台段应用后记在平台的段表里。
+- `ChangeSegment contains ChangeItem`；`ChangeSegment applied_by` 该段的有权者；`Object changed_by ChangeItem`（溯源，`ChangeProvenanceStatus`：变更计划核心之前或之外装的记 `provenance_unknown`）。
+- `Attachment uploaded_by Principal`（人，即属主），`Attachment in Chat`；`Notification addressed_to Principal`（收件人），`Notification about` 一个资源。
+
+#### 5.10.3 永不允许存在的关系（增量）
+
+- 执行某一步的 Task 给同一目标的验收检查打分（执行者不是验收者）。
+- 被修订移除的步骤、或已取消目标的步骤，提交新的外部动作，或它已批准未执行的动作被执行（I-G9）。唯一的例外：请求人修订时选了「让它跑完」并逐条放行的请求，步骤已被移除也照常审批和执行。
+- 步骤 Handle 的范围超出请求人当时的入口范围与 Grant 的交集。
+- 已被修订移除或改动的步骤，它名下 Task 的迟到结果推进当前计划的步骤。
+- 规划器观察、发动作、起 Worker，或它的输入里带验收检查观察到的值。
+- 平台替人接受大修订，或替人解除人下的暂停或锁定。
+- 变更计划、提案或能力包里带凭证值、Grant 或 Handle；一段跨两个授权主体。
+- 管理员 Agent 持有 human 通道能力、平台范围的写能力或写平台代码的能力；它的提案修改约束它自己的定义、上限、策略或试验工作区授权。
+- Trigger 直接起 Turn、Task 或 Worker；Handle 通道让一个 Trigger 生效；Trigger 保存凭证或 Handle；定时任务发起的运行直接访问公网。
+- 评测运行碰任何真实门；agent 经 Handle 通道读评测用例内容与判定规则。
+
+#### 5.10.4 不变量（摘要，全文在出处）
+
+目标级执行（出处：S11 方案 §3.3）：
+
+| # | 不变量 | 机制 |
+|---|-------|------|
+| I-G1 | 一步的每次尝试至多一个 Task | `tasks (step_run_id, attempt)` 唯一；推进器建的 Task 关掉 Task 内重试 |
+| I-G2 | 只有当前计划里的步骤能被推进；被修订移除或改动的步骤，它的 Task 结果只记录、不改变步骤状态 | 推进时看两件事：步骤有没有被移除，它的计划条目和当前版本里的是否相同（`advance.ts` 的 `inCurrentPlan`）。修订没动的步骤，旧版本下起的 Task 照常推进它 |
+| I-G3 | 修订基于当前版本，无环、引用可解析、在预算内 | 修订校验；基线不是当前版本即拒绝 |
+| I-G4 | 同一步内同一业务动作至多执行一次；结果不明的先核对 | 步骤范围的去重键；`outcome_unknown` 先核对再放行 |
+| I-G5 | `achieved` 只能来自平台观察、独立评审或请求人本人确认，执行者自报与入口自报都不行 | 依据随结果一起记，数据库与检查器按依据表守 |
+| I-G6 | 花费、步骤数、修订次数、时长不超预算；超出是暂停，不是失败 | 推进前检查 |
+| I-G7 | 每一步开始时按请求人当时的授权铸 Handle；授权缩小后不再开新步骤 | 现算入口范围再求交集；`authority_lost` 暂停 |
+| I-G8 | WorkerSpec 组合不增权 | 准入函数，拒绝或转审批 |
+| I-G9 | 只有当前计划、未取消目标的步骤能产生外部动作 | 三样：`request_action` 入口锁住 StepRun 检查；取消或修订步骤的同一事务里把它未开始的请求改成 `withdrawn`；数据库不许已撤回的请求再动。执行那一侧不另查 |
+| I-AB1 | 「不存在」检查只能在比基线更晚的观察上通过，且基线看到过它在 | 数据库触发器加 I-G5 检查器 |
+
+目标规划器（I-PL，此前只写在代码注释里，编号 I-P1–I-P7）：
+
+| # | 不变量 | 机制 |
+|---|-------|------|
+| I-PL1 | 规划器不能执行：它的 Handle 是封闭的四项（读自己的 Task、列允许的 Operation、交结果、上报自己这次运行的工具调用），不带任何门；交回的修订在内核校验并有人或平台决定之前不产生任何效果 | Handle 范围（`PLANNER_HANDLE_CAPABILITIES`）；报告 schema 不含动作；容器没有出网 |
+| I-PL2 | 规划器提的修订照样过 I-G3、计划校验与修订次数上限 | 同一条修订路径 |
+| I-PL3 | 修订是大是小由平台的规则判，不听规划器说；大修订只有请求人能接受。算大修订的：目标级验收检查有任何改动；未结束的步骤上已声明的检查被丢掉或改动（挪到新步骤、给步骤新增检查不算）；新增或改动的步骤能执行动作；声明了新的门；准入要人介入；会停掉正在跑的工作；能力判不出来。规划器动不了预算 | 修订分类函数（`goal/revision-class.ts`）；规划器输出里没有预算字段 |
+| I-PL4 | 一个规划轮属于一次暂停（自主轮属于那一段运行）：人先动了或计划已被修订，这一轮作废，迟到的结果只记录不生效 | 规划轮行绑它的判断点与基线版本；离开时置 `abandoned` |
+| I-PL5 | 平台从不替人解除人下的暂停或锁定 | 恢复与解除锁定的能力只在 human 通道 |
+| I-PL6 | 验收没过之后的规划轮只能是提议轮 | 数据库约束 |
+| I-PL7 | 规划器的输入里没有验收检查观察到的值，只有哪项检查没过和原因代码。已成功步骤的输出在输入里（每步有长度上限的预览），那是 Worker 写的 | 输入构造函数与测试 |
+
+管理员 Agent 与变更计划（I-A1–I-A8，出处同上）：它只提议不授权（I-A1）；上限只在代码里（I-A2）；权力随人，每次调用查那位管理员当时还是不是平台管理员（I-A3）；证明不了「不扩大授权」的项逐项人工确认（I-A4）；变更计划不含凭证（I-A5）；探索只在试验工作区（I-A6）；起草者种类与批准人分开记（I-A7）；应用的必须是人审过的那一份，摘要对不上即拒绝（I-A8）。
+
+定时任务（I-T1–I-T10，出处：控制台后端跟进方案 §5.7）：生效的每一步只经人工通道且是本人（I-T1）；每次运行以创建人当时的授权为上限（I-T2）；不新增任何批准路径，只读运行里执行类请求直接被拒（I-T3）；激活是对「做什么、每次预算、以谁的名义」的长期确认，改了任何一项要本人重新确认（I-T4）；同一个 Trigger 同时至多一次运行（I-T5）；一个计划时刻至多发起一次（I-T6）；停机错过的不成批补跑（I-T7）；每次运行有预算，工作区每日成本上限非空才能激活（I-T8）；每次运行可追溯到人（I-T9）；定时任务发起的运行不能直接访问公网，经门访问已接入的系统和模型调用照常（I-T10；允许本人在激活时确认一组域名是遗留 1154，未实现）。I-T4 是对「计划由请求人逐次确认」唯一放开的口子。
+
+能力包与评测（I-P1–I-P4、I-E1–I-E4、I-N1，出处：S10 方案 §3.3）不在这里重复。
+
+#### 5.10.5 状态机
+
+转移表都在 `packages/shared/src/transitions.ts`，内核与数据库按它守；下面是读法，不是另一份定义。
+
+**GoalRun**（执行状态与目标结果分开）：
+
+```
+proposed ──confirm（人：计划 + 验收检查 + 预算）──▶ running ⇄ paused
+proposed ──reject──▶ cancelled
+running ──verify──▶ verifying ──complete──▶ completed        验收没过：verifying ──pause──▶ paused(needs_decision)
+running ──report──▶ completed(reported)                       只读的定时运行，不判达成
+paused ──complete（请求人 end_goal：按未达成结束；或越过没过的检查记达成，依据 requester，被越过的检查逐项列出）──▶ completed
+verifying ──complete（请求人 end_goal：按未达成结束）──▶ completed(not_achieved)
+running | paused | verifying ──cancel──▶ cancelling ──▶ cancelled
+任意非终态 ──fail──▶ failed
+```
+
+终态 `completed`、`cancelled`、`failed`。请求人用 `end_goal` 越过检查记达成时，被越过的每一项写进 Decision、审计与目标的 `overriddenChecks`，这是 I-G5「请求人本人确认」的一种形态，不是平台验收通过。暂停带原因：`requested`、`budget_exhausted`、`no_progress`、`authority_lost`、`needs_decision`、`awaiting_reconcile`、`model_refused`。目标结果 `achieved` / `not_achieved` / `reported`，前两个带依据 `verified_by_check` / `requester` / `reviewer_assessed`。取消时还有残留的 Task 或执行中的动作，记 `cleanupPending` 并逐条列出，不是另一个状态。
+
+**PlanRevision**：`proposed → accepted | rejected`，不可变；接受者记 `person` 或 `platform`（后者只在 `apply_minor` 许可下的小修订）。
+
+**StepRun**：`pending → ready → running ⇄ waiting → succeeded | failed`；`failed → ready`（可重试且次数未满，或请求人恢复目标时点名重做这一步）；`running | waiting → ready`（接续：同一步换一个 Task 接着做）；未结束的可 `superseded`（被修订移除）或 `cancelled`；`pending | ready → skipped`。等待带原因：`approval`、`reconcile`、`external`、`acceptance`、`acceptance_unavailable`。失败带分类：`transient`、`authority_lost`、`contract_violation`、`verification_failed`、`outcome_unknown`、`action_refused`。
+
+**规划轮**：`running → proposed | applied | no_revision | failed | abandoned`。它不在 shared 的转移表里，由 `goal` 模块的表约束与规划轮代码守。
+
+**ChangeSegment**：`applied → verified | verification_failed`，两者可互转；三者都可 `rolled_back`（终态）。**现状**：段行在应用成功的同一事务里才写入，应用之前的阶段（干跑、审阅、摘要比对）不落成状态；S11 方案 §3.4 画的 `draft → submitted → validated → approved → applying` 没有实现成状态。
+
+平台段应用后记在平台自己的段表里（`PlatformChangeSegmentStatus`：`applied → rolled_back`），不进任何工作区的 ChangeSegment。
+
+**验收检查的一次执行**（`GoalAcceptanceCheckStatus`）：`pending`、`passed`、`failed`、`unavailable`、`superseded`；不在 shared 的转移表里，由 `goal` 模块的表约束守。
+
+**AdminProposalSegment**：`proposed → applied | rejected | withdrawn`，`applied → rolled_back`。整份提案的状态由各段派生（`proposed` / `partially_applied` / `applied` / `closed`），部分应用是合法状态。
+
+**Trigger**：`proposed → active | discarded`；`active ⇄ paused`；`active → ended`；`active | paused | ended → deleted`。只有 `active` 的会被调度。`proposed` 是入口经 `propose_trigger` 留下的提议，本人在人工通道确认才生效。
+
+**TriggerRevision**：`proposed → confirmed | rejected | expired`。
+
+**Attachment**：`processing → ready | rejected | failed`；`ready → removed | expired`。
+
+#### 5.10.6 目标里有、代码里还没有的
+
+| 项 | 现状 | 出处 |
+|----|------|------|
+| Procedure 的 `operation` 步与 `approval` 步进目标（GO19） | 带这两种步骤的 Procedure 生成不了计划 | 路线图 §7 |
+| 事件触发的 Trigger、入站事件 | 只有到点触发 | 同上 |
+| 系统强制「多步必须走目标」 | 只是入口提示词里的规则；先出读数（AN5） | 同上 |
+| GoalRun、Trigger 投影进图 | 没有；它们在 `goal` 模块的表里（§4） | 同上 |
+| 管理员 Agent 的代码层（ChangeProposal） | 没有；W5 的决策门没过 | S11 方案 §5.5 |
+| 平台段的其他项种类 | 只有新建门实例 | S11 方案 §5.4 |
+| 能力包卸载；评测阈值由 owner 设置 | 没有对应能力；评测阈值是代码常量 | S10 方案 §6.4、§5.6 |
+| 附件内容抽取进图（AT6） | 设计已定，实现排在主机实战之后 | `attachment-extraction-design-2026-12-17.md` |
+| 模型路由 | 没有分档路由；模型允许集合已在 llm-proxy 这个执行点核对 | 路线图 §7 |
 
 ---
 
@@ -344,6 +554,19 @@ flowchart TB
 | audit | append-only；`reconstruct`；PROV-O 导出 | AuditRecord |
 | codegraph | 联邦 `.codegraph/` SQLite（P4） | `implemented_by` |
 
+上表是 2026-09 的模块划分，之后模块有拆分与改名，以 `packages/kernel/src` 下各模块的 `index.ts` 为准。S10 / S11 之后新增的应用层模块（现状，2026-12-22）：
+
+| 模块 | 职责 | 状态归属 |
+|------|------|---------|
+| goal | 目标级执行：提议与确认、计划校验与修订、推进器、验收与不存在基线、规划轮、独立评审、先例、从 Procedure 生成计划（§5.10） | GoalRun / PlanRevision / StepRun 及其验收、规划、评审表（`migrations/goal/`） |
+| trigger | 定时任务：时刻表解析、到点建目标、补跑与跳过、入口的提议与本人确认 | Trigger / TriggerRevision / TriggerRun（表在 `migrations/goal/`） |
+| change-plan | 变更计划的核心：干跑、白名单分类、摘要、单事务应用、验证、回滚、溯源 | ChangeSegment / ChangeItem |
+| admin-agent | 管理员 Agent 的会话、试验工作区、管理员提案 | AdminProposal / AdminProposalSegment |
+| packs | 能力包：清单与注册表、安装预览与安装（一段工作区变更）、安装状态的推导 | 无安装行，状态由组件推导 |
+| eval、eval-session、eval-seal | 评测用例集与运行、评测 Task 的封闭会话、评测内容不外泄给 agent 的封条 | `eval_*` 表 |
+| attachment | 对话附件的存取、限额、保留期；解析交给独立的解析服务 | Attachment |
+| linkage | 对话与 Task、审批、目标的联动卡片；站内通知 | 系统消息、Notification |
+
 ### 7.2 每用户一个常驻入口容器，agent-host 只做事件桥
 
 - **形态**：入口 agent 与 Worker 用同一个镜像（§7.3）。每个用户一个常驻容器，`NEXTTIME_MODE=entry`，挂载该用户的持久工作目录 `${NEXTTIME_DATA}/workspaces/<uid>/`（含 pi 的 `--session-dir` 与 `PI_CODING_AGENT_DIR`）。容器里跑 `pi --mode rpc`，`--system-prompt` 来自该用户入口 WorkerDefinition 的已发布版本，`-e platform-extension`，**内置工具全开**（read / write / edit / bash / grep / find / ls）。
@@ -356,12 +579,12 @@ flowchart TB
 ### 7.3 agent 运行时（入口与 Worker 同一镜像）
 
 - **镜像**：`node:24-bookworm-slim` + pi 1.1.0（`deploy/worker-runtime/pi/` 锁文件钉死整棵依赖树）+ 平台扩展 + 常用工具链（git、curl、python3、pip、build-essential、ripgrep、fd）；非 root；根文件系统只读，工作目录与 `/tmp` 可写；`runsc`。
-- **真实工作环境（默认全开、只记录）**：读写自己的工作目录；跑 bash / python / node；装包（pip / npm / apt 经代理）；抓公网（HTTP / HTTPS、公开仓库 clone）；调模型（经 `llm-proxy`）；观察图。**只有经门去动有凭证的系统才受策略与审批。**
+- **真实工作环境（默认全开、只记录）**：读写自己的工作目录；跑 bash / python / node；装包（pip / npm / apt 经代理）；抓公网（HTTP / HTTPS、公开仓库 clone；评测、规划、评审和定时任务发起的运行不能，见 §5.4 I10 的例外）；调模型（经 `llm-proxy`）；观察图。**只有经门去动有凭证的系统才受策略与审批。**
 - **出网**：容器没有直接路由；`HTTP_PROXY` / `HTTPS_PROXY` 指向出网代理（§7.9）。
 - **启动**：Worker 由 supervisor 一次性运行 `pi --mode rpc`（或 pi subagent 示例同款的 `--mode json -p`）；env 只注入 `KERNEL_URL / KERNEL_LLM_URL / CAPABILITY_HANDLE / TASK_ID / WORKSPACE_ID / WORKER_RUN_ID / NEXTTIME_MODE / HTTP(S)_PROXY`；**不继承宿主 env**。`CAPABILITY_HANDLE` 只是固定标记 `source-bound`（`models.json` 用它作 provider key 模板），WorkerRun 的 Handle 本身按容器地址绑定，不进容器（I19，§11「agent 容器」）。Task 工作目录 `${NEXTTIME_DATA}/workspaces/tasks/<task_id>/` 挂载，Task 结束后保留为 artifact，按保留策略清理。
 - **结果契约**：Worker 结束时返回结构化结果 `{summary, findings, facts_to_assert[], evidence[], artifacts[], proposed_skill?, proposed_operations?}`；内核把 `facts_to_assert` 以 `inferred` 状态写入、把证据挂到 Activity、把提议存为草稿。会话 JSONL 回流为私有 Source。
 
-### 7.4 平台扩展（唯一的共享 TS 扩展，三种模式）
+### 7.4 平台扩展（唯一的共享 TS 扩展，四种模式）
 
 `NEXTTIME_MODE` 决定行为：
 
@@ -370,6 +593,9 @@ flowchart TB
 | `entry` | 每用户入口容器 | 图的 observe 组（含 `get_task`）、Handle 内各门的 **observe 类 Operation**（投影为 `<gate>.<op>` 工具）、`find_operations` / `find_workers` / `find_procedures`、`invoke_worker`、`request_connection`、`record_decision`、`propose_*`；与 §5.1.4 能力上限一致；S1 只注册图的 observe 组 | 该用户的待审批、进行中的 Task、图概览（按关系类型的事实计数）、最近记录的 Fact、先例（目前恒为空，`gateway/handlers.ts` 的 `precedents: []`）；不含门与 Procedure 摘要，入口 agent 用 `find_operations` / `find_procedures` 现查 | 每轮回传 Turn 与决策 |
 | `worker` | Worker 容器 | 门的 Operation（observe 经 `observe_operation` 直接调、不看门范围，§11"门上的观察"；execute 经 `request_action`、限 Handle 内的门）、`report_result`（事实与提议经结果契约的 `factsToAssert` / `proposedSkill` / `proposedOperations` 交回，不注册独立的 `assert_fact` / `propose_*` 工具） | Task 输入、相关 Fact、装载的 Skill | 全量 JSONL + 结果契约 |
 | `interactive` | 你本机的 pi | 同 `entry` 或按 Handle | 同 `entry`，但只读不消费（无 Turn，跨对话 peek） | 默认不回传 |
+| `admin`（S11） | 平台管理员的管理员 Agent 自己的常驻容器，只在试验工作区；容器没有任何出网 | 以内核常量 `ADMIN_AGENT_CEILING_CAPABILITIES` 为上限：探索、起草、试验、提交管理员提案，加试验工作区里各门的 observe 类工具；没有 human 通道能力，没有平台范围的写能力 | 每轮开头一条「可以向哪些工作区提案」（只有 id）；不取入口的实时状态 | 不调 `report_turn`，Turn 的结果由 agent-host 报给内核 |
+
+`entry` 一行写的是 S2 的工具集。S11 之后入口还有目标与定时任务的提议和读取：`propose_goal`、`get_goal`、`list_goals`、`get_goal_revision`、`list_goal_unresolved_actions`、`find_goal_precedents`、`propose_trigger` 等，以 `ontology/entry-agent.yaml` 的能力清单为准；让目标或定时任务生效的确认都不在其中。
 
 **接口注入的机制**：扩展启动时向内核请求 Handle 内允许的 Operation 列表（含参数 schema 与说明），逐个注册为 pi 工具 `<gate>.<op>`；工具调用 → observe 类直接经内核转门；execute 类由 `tool_call` 拦截转 `request_action`。Worker 从头到尾只看到工具名与参数，看不到传输、地址、凭证。拦截是便利闸门，安全边界在 gateway。
 
@@ -404,6 +630,8 @@ flowchart TB
 
 ### 7.9 出网代理
 
+下面是默认规则；整个断网的几种运行见 §5.4 I10 的「现状的例外」。
+
 一个小的转发代理容器（几百行 Node，或 tinyproxy 加策略脚本），挂在 `control` 与 `workers` 两个网络上。规则：放行公网；拒绝 RFC1918、链路本地与平台内部服务名；按来源容器解析到 WorkerRun / 入口会话，套用其 WorkerDefinition 的允许 / 拒绝清单（`egressDeny` 目前只做拒绝清单；条目**只与请求的主机名比较**——精确匹配或 `.` 后缀匹配、不分大小写，如 `example.com` 同时挡 `a.example.com`；IP、CIDR、端口、路径、`host:port` 写进去永远不会命中，字面 IP 与内网段由代理内置的私网判定拒绝，不靠这张清单）；记录每个目标域名与字节数到该次 Activity 的 `metadata`。不解密 TLS。这是 I10 的实现，也是「agent 能抓公网、装包、clone 公开仓库」的前提。宿主网络若是 fake-IP 式透明代理（解析器把所有公网域名答成某个私有段，由本地代理映射回真实目标），用 `EGRESS_TRUSTED_RESOLVED_CIDRS` 声明该段：**域名**解析进该段视为公网，字面 IP 与平台子网仍拒绝；正常网络留空。这种解析器对内网主机名也答同一段，名字成了唯一信号，所以代理内置按名字拒绝的私网后缀（`localhost` / `local` / `lan` / `home.arpa` / `internal`），站点自己的内网域用 `EGRESS_DENY_HOST_SUFFIXES` 追加。
 
 ### 7.10 内核内部分层、模块契约、领域事件
@@ -415,13 +643,13 @@ flowchart TB
 | domain | `packages/shared`：枚举、转移表、capability 注册表、事件与 ActionDescription 的 Zod schema | 无 |
 | substrate（图基底） | ontology、graph、epistemic、audit | domain |
 | governance | capability、policy、approval、connections、llm-usage | domain、substrate |
-| application | chat、task、host-bridge、worker（定义与 `find_*`） | domain、substrate、governance 的**服务接口与事件**，不读其表 |
+| application | chat、task、host-bridge、worker（定义与 `find_*`）；S10 / S11 之后另有 goal、trigger、change-plan、admin-agent、packs、eval、attachment、linkage 等（§7.1） | domain、substrate、governance 的**服务接口与事件**，不读其表 |
 | adapters | db、gatekeeper client、egress / llm-proxy 上报接收、supervisor client | 实现上层声明的 port |
 | interfaces | http、ws、mcp、explorer-contract | application 与 governance 的服务接口 |
 
 **模块契约**：每个模块拥有自己的表与迁移文件（`migrations/<module>/NNNN.sql`），只经 `index.ts` 暴露服务接口；不 import 其他模块的内部文件，不查询其他模块的表；跨模块联动经**领域事件**。
 
-**领域事件与 outbox**：状态转移与业务写入在同一事务里写 `outbox` 表；一个派发器把事件投给进程内订阅者并标记已投递，重启后未投递的重放。事件词表在 domain 层（`TurnStarted / TurnCompleted / TaskUpdated / ActionRequestPending / ActionRequestUpdated / ConnectionCreated / FactAsserted / EgressObserved / BudgetWarning`）。规则：`chat` 与 `web` 只消费事件与只读视图，永不 import `approval` / `task`；审批路由是 `approval` 发事件、`chat` 订阅后写各持有者的系统消息。没有这条，outbox 只是更慢的函数调用。
+**领域事件与 outbox**：状态转移与业务写入在同一事务里写 `outbox` 表；一个派发器把事件投给进程内订阅者并标记已投递，重启后未投递的重放。事件词表在 domain 层（`packages/shared/src/events.ts` 的 `PLATFORM_EVENT_NAMES`，现状 17 个：`TurnStarted / TurnCompleted / TaskUpdated / WorkerRunUpdated / ActionRequestPending / ActionRequestUpdated / ConnectionRequested / ConnectionCreated / GatekeeperAddressChanged / FactAsserted / EgressObserved / BudgetWarning / GoalRunUpdated / StepRunUpdated / TriggerUpdated / TaskHandoffReported / TaskNotContinued`）。规则：`chat` 与 `web` 只消费事件与只读视图，永不 import `approval` / `task`；审批路由是 `approval` 发事件、`chat` 订阅后写各持有者的系统消息。没有这条，outbox 只是更慢的函数调用。
 
 **运行时适配层**：`host-bridge` 定义 `AgentRuntime` 接口：`start / prompt / stop` 与平台事件词表的事件流。pi 是**唯一计划的实现**，接口存在的目的是让 chat 与 web 永远看不到 pi 的事件名，而不是为了引入第二种运行时。
 
@@ -647,23 +875,40 @@ sequenceDiagram
 
 ### 8.4 手段发现
 
-`find_operations(need)` / `find_workers(need)` / `find_procedures(need)`：在平台元本体上 `traverse`，与用户的 Grant 取交集，返回可用的 Operation、`WorkerDefinition@version`、Procedure 及摘要；入口 agent 据此选择三档编排之一。
+`find_operations(need)` / `find_workers(need)` / `find_procedures(need)`：在平台元本体上 `traverse`，与用户的 Grant 取交集，返回可用的 Operation、`WorkerDefinition@version`、Procedure 及摘要；入口 agent 据此选 §8.5 的一种做法。
 
-### 8.5 编排模型：三档，由入口 agent 按图上的状态选择
+### 8.5 编排模型：入口提议，人确认，平台推进，Worker 执行一步
 
-| 档 | 何时 | 谁执行 | 例子 |
-|----|------|--------|------|
-| **直接观察** | 一次 observe 类 Operation 就能回答 | 入口 agent 自己调 `<gate>.<op>` | 「库存里 SKU X 还有多少」→ `inventory.stock.get` |
-| **委派任务** | 多步、需要探索、含写入、跨少数系统 | `invoke_worker(定义, 任务, gates=[…])`，Handle 衰减到所需的门 | 「查最大流量 IP 并找出进程」；「把这张发票提交报销」 |
-| **沉淀流程** | 跨系统且重复、有固定审批点 | 第一次作为委派任务跑通 → `propose_procedure` → 人发布 → P5 起由 Workflow 持久执行、Trigger 驱动 | 「每周一生成排班并通知」 |
+四层的分工见 §1。入口 agent 每一轮按图上的状态选一种做法；后两种都是「目标」这一层，区别只在计划从哪来。
 
-> 目标架构扩展（2026-10-16，尚未实现）：多步且需要等待或跨系统依赖的需求升为第四档**目标**——入口 agent 提目标与计划，请求者确认后由内核推进器按计划推进、平台执行验收，"顺序依赖逐轮推进"不再依赖用户继续发消息；"沉淀流程"一档的持久执行也由它承担（Procedure 作为计划模板）。见 `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §4。
+| 做法 | 何时 | 人确认什么 | 谁执行 | 例子 |
+|------|------|-----------|--------|------|
+| **直接观察** | 一次 observe 类 Operation 就能回答 | 不需要 | 入口 agent 自己调 `<gate>.<op>` | 「库存里 SKU X 还有多少」→ `inventory.stock.get` |
+| **直接委派**（单步任务的捷径） | 一件事一个 Worker 做得完。可以含写入、跨几个门、跑得久，但没有「后一步要等前一步」 | 不确认计划；门上的写照走审批 | `invoke_worker(定义, 任务, gates=[…])` 建一个顶层 Task，Handle 衰减到所需的门 | 「查最大流量 IP 并找出进程」；「把这张发票提交报销」 |
+| **目标** | 有几步，后一步要等前一步的结果或它等的审批；这几步由平台在对话之外接着推进。只有一步的事不是目标，哪怕它跑得久、要审批 | 请求人在控制台确认计划、验收检查、预算；之后的修订也由他决定 | 推进器按计划逐步建 Task，每步一个 Worker；平台执行验收 | 「把三台主机逐台升级，每台升完核对服务再做下一台」 |
+| **按流程提目标** | 同一件多步的事反复出现，已经沉淀成 Procedure | 同上 | 已发布的 Procedure 版本作模板生成计划（`fromProcedure`），其余同目标 | 「每周一生成排班并通知」，配一个定时任务 |
 
-入口 agent 的循环：理解需求 → 查图（Fact、先例、Procedure、可用手段）→ 单次观察够就直接答 → 否则选 Procedure 或 Worker 定义（没有专用就用通用 `ops-runner`）→ 衰减出只含所需门的 Handle → `invoke_worker` → 缺手段就 `request_connection` 或问用户 → 收到结果后把持久知识写图、记 Decision、成功且新颖时提议 Skill / Procedure。没有预画的流程图；顺序依赖逐轮推进，独立子任务并行拉起。
+**目标这一层做什么**：入口用 `propose_goal` 交出计划、验收检查和预算，到此为止，什么都还没跑。请求人确认后，内核里的推进器接手：按依赖开步骤，每步按请求人当时的授权铸 Handle、按 WorkerSpec 准入后起 Worker，失败按分类重试或暂停，超预算暂停，全部步骤完成后由平台执行验收。目标是否达成只看验收的依据（I-G5），不看 Worker 或入口怎么说。执行结果不对时修订计划（新的 PlanRevision），不靠对话记忆。概念、不变量与状态机见 §5.10。
+
+**直接委派的适用边界**：
+
+- 适用：一个 Worker 一次做得完的事。需要审批的写、跨几个门、耗时长，都不改变它是单步。
+- 不适用：有依赖的多步。入口不应在几轮对话里用 `invoke_worker` 一环接一环地串，那样的推进依赖用户继续发消息，中途没有计划、没有预算、没有平台验收。
+- 它没有的：人对计划的确认、平台执行的验收、步骤级的重试与修订。结果是否达成只有两种标注：请求人对这一轮的标注（`mark_turn_outcome`），或入口照 Procedure 的验证步标在 Task 上（`report_task_outcome`），都不是平台验收。
+- 接续不算多步：一个 Task 接近 token 预算而交接里还有没做完的事，由平台换一个 Task 接着做，仍是同一件事（接续链）。没有进展，或没做完的清单和上一段一样，接续链就结束，不再续。
+- **现状**：「多步必须走目标」是入口提示词里的规则（`ontology/entry-agent.yaml`），内核不拒绝连续的 `invoke_worker`。要不要升成系统约束，等直接委派占比的读数（路线图 §7 的 AN5）。
+
+**沉淀成流程**：一件事第一次作为直接委派或目标跑通后，`propose_procedure` 提议，人发布。**现状的缺口**：只有全由 `worker` 步与 `verify` 步组成的 Procedure 能生成目标的计划；带 `operation` 步或 `approval` 步的生成不了，入口只能在对话里照着它一步步做（GO19，未实现）。代码里没有单独的 Workflow 引擎。
+
+**定时**：定时任务到点按一个 Procedure 版本或一段话建目标，不经入口 agent，不起 Turn（§5.1.4、§5.10）。
+
+入口 agent 的循环：理解需求 → 查图（Fact、先例、Procedure、可用手段）→ 单次观察够就直接答 → 单步的事选 Worker 定义（没有专用就用通用 `ops-runner`），衰减出只含所需门的 Handle，`invoke_worker` → 有依赖的多步先查同类目标的先例（`find_goal_precedents`），写计划与验收检查，`propose_goal`，告诉用户去控制台确认 → 缺手段就 `request_connection` 或问用户 → 收到结果后把持久知识写图、记 Decision，成功且新颖时提议 Skill / Procedure。没有预画的流程图：独立的子任务并行委派；有依赖的几步提成目标，不靠对话逐轮推进。
 
 **写入业务系统的审批路由**：Worker 的 execute 类 ActionRequest 按 I14 路由给**持有该动作范围的人**，不一定是发起对话的用户。例如报销提交由申请人的入口 agent 发起，卡片出现在财务 operator 的队列与对话里；排班写回由 HR owner 批。请求者若同时持有范围且 `requester_can_approve` 允许，卡片出现在自己的对话里。**卡片出现的位置**：进入每个持有范围者自己的对话（作为系统消息）与审批队列；请求者的对话里只显示该动作的状态，没有批准按钮，除非请求者本人持有范围。Chat 仍然对其 owner 私有，跨用户传递的只是 ActionRequest，不是对话内容。
 
 ### 8.6 三个场景在全新平台上的走法
+
+下面四段写于 2026-09，演示的是门、接口清单、审批路由与结果写回，用的是直接观察与直接委派。其中有依赖的多步，今天应提成目标（§8.5）。
 
 **运维：RouterOS 找流量大户并定位进程。** 图里没有 RouterOS 门 → 入口 agent `request_connection(ssh, RouterOS)` → 你填地址与凭证 → 门与设备对象入图。`invoke_worker(ops-runner, "找出当前内网流量最大的 IP", gates=[routeros-1])` → Worker 经 `ssh` 门跑 RouterOS 命令，`print` 类自动放行，未知命令第一次要你批并可勾「总是允许」→ 得到 IP。IP 对应主机：查图；没有就再 `request_connection(ssh, 那台服务器)`。第二个 Worker 在主机上 `ss -tnp` 定位进程，装 `nethogs` 是中影响动作走审批。入口 agent 合成答案，`record_decision`。留下：两道永久的门、IP 与主机的 Fact、两次 Task 与会话、命令与审批记录、一条 Decision；Worker 提议的「RouterOS 找流量大户」Skill 你发布后成为下次的手段。
 
@@ -671,9 +916,9 @@ sequenceDiagram
 
 **报销：提交并推进一张报销单。** OA 系统用 `http` 或 `mcp` 门接入，凭证种类是 ConnectedAccount，每个用户绑定自己的 OA 账号，门按 `on_behalf_of` 取用，所以报销单以本人身份提交。申请人上传发票作为对话附件（artifact），入口 agent 委派 Worker 填单并 `request_action(oa.expense.submit)`；审批卡片按范围路由到财务 operator 的对话；执行后回写 `ExpenseClaim` 对象与状态 Fact。跑通两次后沉淀为 Procedure：校验发票 → 填单 → 提交 → 等财务批 → 回写通知。
 
-**排班：每周生成排班表。** HR 系统（`http`）提供人员与可用时间，规则在知识库（`ragflow` 门），排班结果写回 HR 并经消息门通知。第一次是委派任务；成功后 `propose_procedure` 固化为五步（拉人员、拉规则、生成、写回需 HR owner 批、通知）；P5 起 Trigger 每周一触发 Workflow。图里留下 `Staff / Shift / Rule` 对象与每周的 Decision，下次任何人问「为什么小王排了周三夜班」，`explain` 给出规则与证据。
+**排班：每周生成排班表。** HR 系统（`http`）提供人员与可用时间，规则在知识库（`ragflow` 门），排班结果写回 HR 并经消息门通知。第一次是委派任务；成功后 `propose_procedure` 固化为五步（拉人员、拉规则、生成、写回需 HR owner 批、通知）；再配一个定时任务，每周一按这个 Procedure 的版本建一个目标，写回那一步的 ActionRequest 照样等 HR owner 批。**现状**：这要求五步都写成 `worker` 步或 `verify` 步；把「HR owner 批」写成单独的 `approval` 步的 Procedure 今天生成不了目标（GO19）。图里留下 `Staff / Shift / Rule` 对象与每周的 Decision，下次任何人问「为什么小王排了周三夜班」，`explain` 给出规则与证据。
 
-三个场景用的是同一套机制：通用门 + 接口清单 + 三档编排 + 按范围路由的审批 + 结果契约写回图。不同的只是本体模块（运维资产、库存、报销、排班各一份）与清单。
+三个场景用的是同一套机制：通用门 + 接口清单 + §8.5 的编排 + 按范围路由的审批 + 结果契约写回图。不同的只是本体模块（运维资产、库存、报销、排班各一份）与清单。
 
 ---
 
@@ -801,7 +1046,7 @@ NextTime-AI/
 │   ├── kernel/               # Node + TS：Fastify + ws + pg；模块见 §7.1；migrations/*.sql
 │   ├── agent-host/           # 入口容器的事件桥（AgentRuntime 适配，pi 唯一实现）
 │   ├── worker-supervisor/    # docker socket；runsc；只允许 nexttime/worker-runtime
-│   ├── platform-extension/   # 唯一的 pi 扩展，三种模式
+│   ├── platform-extension/   # 唯一的 pi 扩展，四种模式（entry / worker / interactive / admin）
 │   ├── web/                  # React + Vite：聊天、审批、任务、连接系统、审计
 │   ├── gatekeeper-base/      # 协议、四种传输种类、清单模型、凭证解析、幂等存储
 │   ├── llm-proxy/            # 按 provider 透传；本地验 Handle 签名；持 provider key；用量上报
@@ -1043,10 +1288,10 @@ nexttime explain <turn_activity_id>
 | **S3 图有内容、看得见、找得到** | 本体 v1 + 采集器让图有真实服务与依赖；Explorer 浏览；Claude Code 经 MCP 接入 | 领域包 `ontology/ops-assets/`（含 Process 与身份键）；采集器；冲突检测；`ragflow` 采集扩展与本体 v2；Explorer 契约与挂载；MCP gateway；`interactive` 模式；运行手册 | 入口 agent 能回答「哪个服务依赖哪个」并 explain；Explorer 展示图与决策链；Claude Code 经 MCP 观察同一图 |
 | P3 | Semantica 抽取 Worker（Python） | `submit_observations`；语义级冲突 | 两个矛盾文档产生 Conflict |
 | P4 | Code Graph 联邦与影响分析 | | |
-| P5 | Trigger 与 Workflow 引擎（Procedure 的持久执行；2026-10-16 起由目标级执行 GoalRun 吸收，见 `goal-orchestration-and-admin-agent-plan-2026-10-16.md`，Trigger 仍推迟）；`db` / `browser` 门；ConnectedAccount 的 OAuth 流程；turn 挂起式审批评估；OIDC；各业务领域本体模块（库存 / 报销 / 排班）按需 | | |
+| P5 | Procedure 的持久执行与定时触发：**已由 S11 的目标级执行与定时任务承担**（§5.10），没有做单独的 Workflow 引擎；事件触发仍未做。其余仍在这一行：`db` / `browser` 门；ConnectedAccount 的 OAuth 流程；turn 挂起式审批评估；OIDC；各业务领域本体模块（库存 / 报销 / 排班）按需 | | |
 | P6 | 加固：备份恢复演练常态化、AGE 或图库投影、ReBAC 评估、性能基线、每门熔断器 | | |
 
-S1 + S2 + S3 = 最小当前版本。
+S1 + S2 + S3 = 最小当前版本。这张表停在 2026-09；之后的阶段（S4–S11、收敛阶段）不在这里，排序见 `global-roadmap-2026-10-16.md`，进度见 `STATUS.md`。
 
 ---
 
@@ -1054,13 +1299,15 @@ S1 + S2 + S3 = 最小当前版本。
 
 包含：Postgres 17；kernel（全部 §7.1 模块，codegraph 除外）；agent 镜像（入口与 Worker）+ supervisor + 出网代理 + agent-host 事件桥；platform-extension 三模式；web；caddy；通用门基类 `http` / `mcp` / `cli` / `ssh` 与接口清单、命令策略表、连接流程；`docker` 预置清单与 `ragflow` 实例；结果契约与 `propose_*`；采集器；本体 v1 + 平台元本体 + 入口与 `ops-runner` 定义；Explorer 挂载（Graph / Decision / Lineage）；MCP gateway。
 
-不包含：Semantica 抽取、Code Graph、Workflow 引擎与 Trigger、`db` / `browser` 门、ConnectedAccount 的 OAuth 流程（S2 只做静态个人凭证录入）、OIDC、图数据库扩展、turn 挂起式审批。
+这是 2026-09 对「最小版本」的定义，不是今天的清单：目标级执行、定时任务、管理员 Agent、评测、能力包都是之后加的（§5.10）。
+
+不包含：Semantica 抽取、Code Graph、目标级执行与定时任务（当时写作「Workflow 引擎与 Trigger」）、`db` / `browser` 门、ConnectedAccount 的 OAuth 流程（S2 只做静态个人凭证录入）、OIDC、图数据库扩展、turn 挂起式审批。
 
 ---
 
 ## 17. 未来增强
 
-Trigger 与事件驱动；`db` / `browser` 门；ConnectedAccount 的 OAuth；OIDC；turn 挂起式审批；Worker 预热池；每门熔断器；`docs/adr/` 拆分与 capability 文档自动生成；把 MCP gateway 与 Explorer 契约拆成独立的接口进程；Semantica 推理引擎与 Explorer Ontology 工作区；ReBAC（OpenFGA）；Apache AGE；A2A；Hermes 记忆作为 Source。
+事件触发的 Trigger 与入站事件（到点触发已有，§5.10）；`db` / `browser` 门；ConnectedAccount 的 OAuth；OIDC；turn 挂起式审批；Worker 预热池；每门熔断器；`docs/adr/` 拆分与 capability 文档自动生成；把 MCP gateway 与 Explorer 契约拆成独立的接口进程；Semantica 推理引擎与 Explorer Ontology 工作区；ReBAC（OpenFGA）；Apache AGE；A2A；Hermes 记忆作为 Source。
 
 ---
 
@@ -1107,12 +1354,16 @@ Trigger 与事件驱动；`db` / `browser` 门；ConnectedAccount 的 OAuth；OI
 | 15 | 改动走分支 + PR | README |
 | 16 | 安全模型简化为三条底线；agent 有真实工作环境（内置工具全开、经代理出网、装包）；入口 agent 改为每用户常驻容器 | §7.2、§7.3、§7.9、§11 |
 | 17 | 接入任意系统靠通用门种类 `http` / `mcp` / `cli` / `ssh` + 接口清单 + 命令策略表 + 连接流程，全部进 S2 | §5.1.4、§7.5 |
-| 18 | 编排三档：直接观察 / 委派任务 / 沉淀流程；审批按范围路由；Worker 结果契约；Skill 与 Procedure 入元本体 | §8.5、§8.6 |
+| 18 | 编排三档：直接观察 / 委派任务 / 沉淀流程；审批按范围路由；Worker 结果契约；Skill 与 Procedure 入元本体。「三档」已被 #24 改写：多步的走目标，流程是计划的模板 | §8.5、§8.6 |
 | 19 | 内核六层单向依赖 + 模块契约 + outbox 领域事件，CI 强制；chat 与 web 只消费事件 | §7.10 |
 | 20 | `llm-proxy` 拆出内核，本地验 Handle 签名；内核进程零外部凭证（I9 改写） | §7.7、§10.2 |
 | 21 | 机制与内容分离：领域包与接入包是版本化 YAML；内核代码不得出现具体系统名（CI） | §7.10、§10.1 |
 | 22 | 失控防护配额（I18）；备份以 compose 内容器回到 S1（不改主机，回滚依赖它） | §5.4、§10.2、§13 |
 | 23 | 平台管理：平台级用户目录（`users`）+ 工作区成员资格（human Principal 指向用户），平台角色只分 admin / user，工作区角色仍五个；人用用户名 + 密码登录、会话 cookie，API key 留给自动化；管理权与数据权分开；初始化用一次性令牌而非默认口令；provider 配置经 `llm-proxy` 自己的管理端点、内核不经手 key；门端点只来自平台维护的目录；平台管理员操作审计不审批。否决"平台工作区"方案 | §7.11、§11 |
+| 24 | 平台持有目标与推进（2026-10-16 定，S11 实现）：入口提议、请求人确认、不调模型的推进器按计划版本推进、平台执行验收；直接委派保留为单步任务的捷径 | §1、§5.10、§8.5 |
+| 25 | 平台管理员有自己的 Agent，只提议不授权；变更按授权分段，由各段的有权者干跑、审阅、应用、回滚；代码层未开 | §1、§5.10 |
+| 26 | Trigger 只创建 GoalRun（2026-12-03 定）：不直接起 Turn、Task 或 Worker；第一版只有到点触发，含「一段话」这一种与入口提议、本人确认 | §5.1.4、§5.10 |
+| 27 | 术语（2026-12-22）：代码里的 Goal 不改名为 Workflow，对外说「目标」与「流程」；不变量前缀在 §5.9 登记，规划器一组用 I-PL | §5.9 |
 
 待决：无。
 
@@ -1120,4 +1371,4 @@ Trigger 与事件驱动；`db` / `browser` 门；ConnectedAccount 的 OAuth；OI
 
 ## 附录 A：方法论对照
 
-Define what exists §5.1；Relationships §5.2–5.3；Invariants §5.4；State §5.5；Knowledge vs truth §5.6；World / Epistemic / Governance §4、§5.7；Capability / Policy §5.1.4、§9.3、§11；Schema §9.2；API §9.3–9.5；Runtime §6、§7、§10；Verification §14。
+Define what exists §5.1、§5.10.1；Vocabulary §5.9；Relationships §5.2–5.3、§5.10.2–5.10.3；Invariants §5.4、§5.10.4；State §5.5、§5.10.5；Current vs target §1、§5.10.6；Knowledge vs truth §5.6；World / Epistemic / Governance §4、§5.7；Capability / Policy §5.1.4、§9.3、§11；Schema §9.2；API §9.3–9.5；Runtime §6、§7、§10；Verification §14。
