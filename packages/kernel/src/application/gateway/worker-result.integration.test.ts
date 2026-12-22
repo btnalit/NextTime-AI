@@ -593,6 +593,31 @@ describe.runIf(DATABASE_URL !== undefined)(
       ]);
     });
 
+    it('legacy 192: a report that lands as the wait runs out reads masked too', async () => {
+      const { taskId, workerRunId, claims } = await spawnWorkerRun();
+      const supervisorClient = new FakeTaskSupervisorClient();
+      // Between the wait's last look at the Task and its answer.
+      supervisorClient.status = async () => {
+        await dispatchCapability({ pool }, { channel: 'handle', claims }, 'report_task_result', {
+          summary: 'read the configuration',
+          output: { db: { host: 'db-1', password: 'plain-word-1' } },
+        });
+        return undefined;
+      };
+      const waited = await waitForOutcome(
+        deps(supervisorClient),
+        workspaceId,
+        ownerId,
+        taskId,
+        workerRunId,
+        { timeoutMs: 0 },
+      );
+      expect(waited.status).toBe('completed');
+      expect(waited.result).toMatchObject({
+        output: { db: { host: 'db-1', password: '[redacted]' } },
+      });
+    });
+
     it('proposedSkill (S2.14) creates a draft Skill owned by the Task’s on_behalf_of principal, private until published', async () => {
       const { taskId, claims } = await spawnWorkerRun();
       const caller: ResolvedCaller = { channel: 'handle', claims };

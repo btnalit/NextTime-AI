@@ -9,7 +9,7 @@ import {
 } from '../chat/index.js';
 import { getStepRun } from '../goal/index.js';
 import type { OutboxDeliveryMeta } from '../outbox/index.js';
-import { readTask, readTaskGoalStep } from '../task/index.js';
+import { readTask, readTaskGoalStep, taskResultAsRead } from '../task/index.js';
 import { resolveTaskChat } from './chat-targets.js';
 import { buildTaskUpdateContent } from './content.js';
 import type { LinkageDeps } from './deps.js';
@@ -138,7 +138,8 @@ export function registerTaskUpdatedConsumer(
           taskId: event.taskId,
           status: event.status,
           failureReason: task.failureReason,
-          summary: extractResultSummary(task.result),
+          // Legacy 192: a copy people and the entry agent read, so written as the result reads.
+          summary: extractResultSummary(taskResultAsRead(task.result)),
           goalStep,
         });
 

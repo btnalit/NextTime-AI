@@ -615,6 +615,8 @@ describe.runIf(DATABASE_URL !== undefined)(
           { name: 'guest', hasPassword: false, password: '' },
         ],
         apiKeys: ['plain-word-3'],
+        smtp: { password: 4711 },
+        dbPasswords: [11, 22],
         policy: { passwordMinLength: 12, passwordRequired: true },
       };
       for (const path of [
@@ -627,6 +629,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         'users[*].password',
         'apiKeys[0]',
         '[db.host, apiKeys[0]]',
+        // A function that takes numbers only fails on the masked copy: refused alike.
+        'abs(smtp.password)',
+        'sum(dbPasswords)',
       ]) {
         const goalRunId = await startGoal(requester, plan([{ to: 'note', from: 'scan', path }]));
         const scan = await latest(goalRunId, 'scan');
@@ -663,6 +668,18 @@ describe.runIf(DATABASE_URL !== undefined)(
         minimum: 12,
         required: true,
       });
+
+      // Each binding is judged, not the first alone.
+      const second = await startGoal(
+        requester,
+        plan([
+          { to: 'host', from: 'scan', path: 'db.host' },
+          { to: 'note', from: 'scan', path: 'db.password' },
+        ]),
+      );
+      await report((await latest(second, 'scan')).id, { summary: 'scanned', output });
+      await advanceOnce(second, requester);
+      expect((await lastPause(second))?.detail).toMatch(/^step apply: bindings\[1\] /);
     });
 
     it('legacy 192: a step’s output, and a report its contract refused, read masked by field name; the rework’s own Worker reads what it redoes as reported', async () => {

@@ -27,12 +27,12 @@ describe('a Worker’s report as read (legacy 192)', () => {
     const token = `ghp_${'A1b2C3d4E5'.repeat(4)}`;
     const read = taskResultAsRead({
       summary: 'proposed one',
-      proposedSkill: { name: 'login', body: `use ${token}` },
+      proposedSkill: { name: 'login', body: `use ${token}`, credentials: 'the gate’s own' },
       proposedOperations: [{ operation: { params_schema: paramsSchema } }],
     });
     expect(read).toEqual({
       summary: 'proposed one',
-      proposedSkill: { name: 'login', body: 'use [redacted]' },
+      proposedSkill: { name: 'login', body: 'use [redacted]', credentials: 'the gate’s own' },
       proposedOperations: [{ operation: { params_schema: paramsSchema } }],
     });
   });

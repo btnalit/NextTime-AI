@@ -5,7 +5,8 @@ import { shownFreeTextIn } from '../../governance/redaction/index.js';
  * report is never rewritten for this — a goal step's bindings, a continuation and an evaluation
  * case's assertions work on it as reported — so every read that shows it to a person, or to an agent
  * other than the one working on from it, goes through here: `get_task`, `list_tasks`,
- * `invoke_worker`'s answer, a goal step's `output`, an evaluation trial's `result`.
+ * `invoke_worker`'s answer, a goal step's `output`, an evaluation trial's `result`, the summary a
+ * chat's task line and the entry agent's next context carry (`linkage/task-consumer.ts`).
  *
  * The rule is the one a Task's `input` reads with (`handlers.ts` `toWireTask`): a report fills
  * fields, so every value under a secret-named one is masked whatever it looks like, on top of the
