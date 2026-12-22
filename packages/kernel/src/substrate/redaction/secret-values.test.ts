@@ -4903,6 +4903,11 @@ describe('redactSecretFieldsInJsonText — a value that holds nothing, under a s
     expect(scrubAll(text, () => false)).toEqual({ value: text, redactedValues: 0 });
   });
 
+  it('hides a number under a name only the text pass takes for a secret', () => {
+    const { value } = scrubAll('{"password":4815162342,"host":"db-1"}', () => false);
+    expect(value).toBe(`{"password":${REDACTED}`);
+  });
+
   it.each([
     ['a string in an array', `["${FAKE}"]`],
     ['a string in an object', `{"user":"${FAKE}"}`],
@@ -4947,6 +4952,10 @@ describe('redactSecretFieldsInJsonText — a value that holds nothing, under a s
     ],
     ['JSON broken after it', `{"token":null,"note" "x","password" = '${FAKE}`],
     [
+      'JSON broken after it, where that is hidden',
+      `{"token":null,"a":"password: 'x" "b":"${FAKE}"}`,
+    ],
+    [
       'a line that starts inside a string',
       `{"a\nx_token":"b","api_key":null,"run":"password=x","next":"${FAKE}"}`,
     ],
@@ -4956,7 +4965,8 @@ describe('redactSecretFieldsInJsonText — a value that holds nothing, under a s
     expect(value).toBe(scrubAllReadingNothings(text));
   });
 
-  // A literal is matched whole in what the pass is given: one across a nothing on it keeps it there.
+  // A caller's literals are hidden first, matched whole, and what a mask leaves reads differently
+  // than what it hid: what is skipped is decided on what they leave.
   describe('and the literals a caller hides', () => {
     const held = '{"user":"bob","token":null,"port":1234}';
     const read = (text: string, literals: readonly string[] = [held]) =>
@@ -4974,6 +4984,15 @@ describe('redactSecretFieldsInJsonText — a value that holds nothing, under a s
       expect(value).not.toContain('bob');
       expect(value).not.toContain('1234');
       if (shown !== undefined) expect(value).toBe(shown);
+    });
+
+    it('hides the rest of a line where one in it leaves a value that does not close', () => {
+      const line = `{"note":"password=${FAKE}-x y","token":null,"pin":"4471"}`;
+      expect(read(line, [])).toContain('"token":null,"pin":"4471"');
+      expect(read(line, [FAKE])).toBe(`{"note":"password=${REDACTED}`);
+      expect(read(JSON.stringify({ out: line }), [FAKE])).toBe(
+        JSON.stringify({ out: `{"note":"password=${REDACTED}` }),
+      );
     });
 
     it('skips a nothing beside one, and hides it', () => {

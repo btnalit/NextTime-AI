@@ -784,6 +784,15 @@ describe('legacy 1174 — a result’s fields that hold nothing, under secret na
       },
     );
 
+    it('and so does the rest of a line one leaves open', () => {
+      const text = '{"note":"password=FAKEpassword99-x y","token":null,"pin":"4471-kestrel"}';
+      const call = { args: { host: 'db-1', password: 'FAKEpassword99' }, result: textResult(text) };
+      const live = redactToolResult(call.result, 'some_tool', call.args);
+      const stored = record({ name: 'some_tool', hasArgs: true, hasResult: true, ...call });
+      expect(live.value).toEqual(textResult(`{"note":"password=${REDACTED}`));
+      expect(stored.result?.text).toBe(`{"note":"password=${REDACTED}`);
+    });
+
     it('and one that is not in the result changes nothing in it', () => {
       const text = row('x').replace('"x"', 'null');
       const result = textResult(text);
