@@ -6,11 +6,14 @@ import { shownFreeTextIn } from '../../governance/redaction/index.js';
  * case's assertions work on it as reported — so every read that shows it to a person, or to an agent
  * other than the one working on from it, goes through here: `get_task`, `list_tasks`,
  * `invoke_worker`'s answer, a goal step's `output`, an evaluation trial's `result`, the summary a
- * chat's task line and the entry agent's next context carry (`linkage/task-consumer.ts`).
+ * chat's task line and the entry agent's next context carry (`linkage/task-consumer.ts`), what a
+ * goal's reviewer and planner are given of its steps (`goal/review.ts`, `goal/planner.ts`,
+ * legacy 1173).
  *
  * The rule is the one a Task's `input` reads with (`handlers.ts` `toWireTask`): a report fills
  * fields, so every value under a secret-named one is masked whatever it looks like, on top of the
- * value rule it was scrubbed with when it was written (`worker-result-handler.ts` `scrubReport`).
+ * rules it was scrubbed with when it was written (`worker-result-handler.ts` `scrubReport`: the value
+ * rule, and JSON text by its field names, legacy 1172).
  */
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

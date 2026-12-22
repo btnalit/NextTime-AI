@@ -37,7 +37,7 @@ import { startActivity } from '../../substrate/epistemic/index.js';
 import { advanceGoalRun } from '../goal/advance.js';
 import { createGoalRun } from '../goal/index.js';
 import { nestedProblem } from '../goal/plan.js';
-import { PLANNER_WORKERS_MAX_BYTES } from '../goal/planner.js';
+import { PLANNER_OUTPUT_PREVIEW_CHARS, PLANNER_WORKERS_MAX_BYTES } from '../goal/planner.js';
 import { adoptRevision, checkRevisionCandidate } from '../goal/revise.js';
 import { lockGoalRun } from '../goal/service.js';
 import { PLANNER_HANDLE_CAPABILITIES, PLANNER_MIN_TOKEN_BUDGET } from '../task/index.js';
@@ -516,6 +516,15 @@ describe.runIf(DATABASE_URL !== undefined)(
     it("S11 GO17: the planner's input holds the requester's own earlier goals of the same kind, as records", async () => {
       const requester = await newPrincipal('member');
       const someoneElse = await newPrincipal('member');
+      // Its plan is too long to give whole; what it says of a field left empty stays as read.
+      const plan = {
+        steps: [
+          {
+            ...planOf([{ key: 'renew' }]).steps[0],
+            input: { password: null, installedHosts: 'h'.repeat(PLANNER_OUTPUT_PREVIEW_CHARS) },
+          },
+        ],
+      };
       /** An ended goal of `by` whose one step ran `worker` — the write paths are other files'. */
       const ended = async (by: string, outcome: string, basis: string) => {
         const [row] = await raw<{ id: string }>(
@@ -531,7 +540,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           `insert into plan_revisions (workspace_id, goal_run_id, revision, status, plan,
              proposed_by, decided_by, decided_at)
            values ($1, $2, 1, 'accepted', $3, $4, $4, now())`,
-          [workspaceId, id, JSON.stringify(planOf([{ key: 'renew' }])), by],
+          [workspaceId, id, JSON.stringify(plan), by],
         );
         await raw(
           `insert into step_runs (workspace_id, goal_run_id, step_key, introduced_in_revision,
@@ -558,6 +567,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         outcomeBasis: 'verified_by_check',
         steps: [{ key: 'renew', status: 'succeeded' }],
       });
+      const tried = input.precedents[0]?.plan as { cutShort: boolean; json: string };
+      expect(tried.cutShort).toBe(true);
+      expect(tried.json).toContain('{"password":null,"installedHosts":"hhh');
       expect(JSON.stringify(input.precedents)).not.toContain(notMine);
       expect(input.precedents.map((precedent) => precedent.goalRunId)).not.toContain(goalRunId);
 
@@ -2910,6 +2922,76 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
       expect(observed).toHaveLength(2);
       for (const id of observed) expect(JSON.stringify(task.input)).not.toContain(id);
+    });
+
+    it('legacy 1173: the planner reads each step’s output as every read shows it — a value under a secret-named field hidden, saying so, and what is missing still missing', async () => {
+      const requester = await newPrincipal('member');
+      const plan = await checkedPlan();
+      // A step key names a step, not a field: one that reads like a credential hides nothing.
+      const keys = ['renew', 'rotate_token', 'inventory'] as const;
+      const goalRunId = await startGoal(requester, 'propose', {
+        ...plan,
+        steps: planOf(keys.map((key) => ({ key }))).steps,
+      });
+      const reported: Record<(typeof keys)[number], Record<string, unknown>> = {
+        renew: {
+          db: { host: 'db-1', password: 'plain-word-1' },
+          backup: { password: null },
+          mirror: { password: '' },
+          config: JSON.stringify({ host: 'db-2', password: 'plain-word-2' }),
+        },
+        rotate_token: { rotated: true, on: 'gateway-1' },
+        // Too long to give whole: what the cut keeps is hidden too (`jsonb` keeps the shorter key
+        // first).
+        inventory: {
+          password: 'plain-word-3',
+          credentials: null,
+          installedHosts: 'h'.repeat(PLANNER_OUTPUT_PREVIEW_CHARS),
+        },
+      };
+      for (const key of keys) {
+        const attempt = await lastAttempt((await liveStep(goalRunId, key)).id);
+        await dispatchCapability({ pool }, await workerOf(attempt.id), 'report_task_result', {
+          summary: `${key} done`,
+          output: reported[key],
+        });
+        await advanceOnce(goalRunId, requester);
+      }
+      expect((await goalRow(goalRunId)).status).toBe('verifying');
+      await settleCheck(goalRunId, 'failed');
+      await advanceOnce(goalRunId, requester);
+      const [round] = await acceptanceRounds(goalRunId);
+      if (!round) throw new Error('no round');
+      const input = (await plannerTask(round.id)).input as {
+        outputs: Record<string, unknown>;
+        rules: string[];
+      };
+      expect(JSON.stringify(input)).not.toContain('plain-word');
+      expect(input.outputs.renew).toEqual({
+        db: { host: 'db-1', password: '[redacted]' },
+        backup: { password: null },
+        mirror: { password: '' },
+        config: JSON.stringify({ host: 'db-2', password: '[redacted]' }),
+      });
+      expect(input.outputs.rotate_token).toEqual(reported.rotate_token);
+      const cut = input.outputs.inventory as { cutShort: boolean; json: string };
+      expect(cut.cutShort).toBe(true);
+      expect(
+        cut.json.startsWith('{"password":"[redacted]","credentials":null,"installedHosts":"hhh'),
+      ).toBe(true);
+      expect(input.rules).toContainEqual(
+        expect.stringMatching(/^in outputs, \[redacted\] .*never .*missing/),
+      );
+      expect(input.rules).toContain(
+        'never write a credential: a gate authenticates with the credentials configured on it',
+      );
+      // What the steps stored stays as they reported it: a later step binds to it.
+      const attempt = await lastAttempt((await liveStep(goalRunId, 'renew')).id);
+      const [stored] = await raw<{ password: string }>(
+        `select result #>> '{output,db,password}' as password from tasks where id = $1`,
+        [attempt.id],
+      );
+      expect(stored?.password).toBe('plain-word-1');
     });
 
     it('one round per verification round: none again for the same one, its own for the next after a resume, counted as a planner round (S11 GO10b)', async () => {
