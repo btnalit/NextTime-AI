@@ -754,6 +754,58 @@ describe('legacy 1174 — a result’s fields that hold nothing, under secret na
     expect(rescrubStoredToolCallResult(content)).toEqual({ value: content, redactedValues: 0 });
     expect(storedToolCallResultTailUnproven(content)).toBe(false);
   });
+
+  // A value the arguments hid is one literal, matched whole: nothing in it may end the text early.
+  describe('and a value the arguments hid that is JSON text itself', () => {
+    const held = '{"account":"app","pin":"FAKEpinvalue","refresh_token":null,"port":73190246}';
+    const args = { name: 'erp', secret: held };
+    it.each([
+      ['as the text', held, REDACTED],
+      ['in a field of it', JSON.stringify({ stored: held, ok: true }), undefined],
+      [
+        'in a field of a field',
+        JSON.stringify({ body: JSON.stringify({ stored: held }) }, null, 2),
+        undefined,
+      ],
+      ['parsed, in an object', `{"token":null,"data":${held}}`, undefined],
+      ['parsed, in an array', `[{"token":[]},${held},{"ok":true}]`, undefined],
+    ])(
+      'stays hidden where the result repeats it %s, live and in the record',
+      (_at, text, shown) => {
+        const result = textResult(text);
+        const live = JSON.stringify(redactToolResult(result, 'some_tool', args).value);
+        const stored = record({ name: 'some_tool', args, hasArgs: true, result, hasResult: true });
+        for (const read of [live, stored.result?.text]) {
+          expect(read).toContain(REDACTED);
+          expect(read).not.toContain('FAKEpinvalue');
+          expect(read).not.toContain('73190246');
+        }
+        if (shown !== undefined) expect(stored.result?.text).toBe(shown);
+      },
+    );
+
+    it('and one that is not in the result changes nothing in it', () => {
+      const text = row('x').replace('"x"', 'null');
+      const result = textResult(text);
+      expect(redactToolResult(result, 'some_tool', args).value).toEqual(result);
+      const stored = record({ name: 'some_tool', args, hasArgs: true, result, hasResult: true });
+      expect(stored.result?.text).toBe(text);
+    });
+  });
+
+  // The rewrite's value rules read more than a live call's (`STORED_REWRITE_SECRET_PATTERNS`), and
+  // without the tail check, which still decides: it is what sees a value that did not close.
+  it('are kept by the rewrite of a stored record only where its own rules leave them again', () => {
+    const stored = record({ name: 'some_tool', hasResult: true, result: textResult('') });
+    const rewritten = (text: string) => {
+      const content = { ...stored, result: { ...stored.result, text } };
+      return (rescrubStoredToolCallResult(content).value.result as { text: string }).text;
+    };
+    const once = rewritten('{"token":[ ],"cmd":"accessToken=","a":"x"}');
+    expect(rewritten(once)).toBe(once);
+    const open = `{"note":"password: '","token":null,"next":"FAKEabcdefgh'"}`;
+    expect(rewritten(open)).not.toContain('FAKEabcdefgh');
+  });
 });
 
 describe('a value the tail check hid to the end of its line is counted apart (redaction boundary stage 1b)', () => {

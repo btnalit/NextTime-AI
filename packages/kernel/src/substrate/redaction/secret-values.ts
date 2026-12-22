@@ -2161,7 +2161,7 @@ function scrubInto(text: string, state: WalkState): string {
   };
   if (state.jsonTextKey !== undefined) {
     // The strings of JSON text decoded too (legacy 916), then the rest of the text as it is.
-    const fields = redactSecretFieldsInJsonText(text, state.jsonTextKey, plain);
+    const fields = redactSecretFieldsInJsonText(text, state.jsonTextKey, plain, state);
     const rest = scrubOutsideSpans(fields.value, fields.decodedSpans, plain);
     state.count += fields.redactedValues + rest.redactedValues;
     return rest.value;
@@ -2386,6 +2386,13 @@ export interface ScrubbedJsonText extends Scrubbed<string> {
   readonly decodedSpans: readonly JsonTextSpan[];
 }
 
+/** What a caller's pass over JSON text as it is hides, where it is not what `scrubSecretValues`
+ *  hides: the literals it hides first, and its own list. */
+export interface JsonTextPass {
+  readonly literals?: readonly string[];
+  readonly patterns?: readonly SecretPattern[];
+}
+
 /** `scrub` over each run of `text` between `spans` (in order, disjoint); the spans as they are. */
 export function scrubOutsideSpans(
   text: string,
@@ -2441,7 +2448,9 @@ export function scrubOutsideSpans(
  * takes a bare value to run on to the next blank or quote: it hid `null,` in
  * `{"password":null,"host":…}`, and the tail check then the rest of the line, which left no JSON and
  * nothing to get back. All of them, or none: only where what that pass then leaves still reads as
- * JSON to its end (`spansWithNothings`), so what a second read finds is what this one left.
+ * JSON to its end (`spansWithNothings`), so what a second read finds is what this one left. A
+ * caller whose pass hides more or other than `scrubSecretValues` says so in `pass`: that decides
+ * with it.
  *
  * A string that decodes to JSON text in turn — JSON encoded twice, as a tool that returns another
  * tool's JSON output in a string field writes it (legacy 917) — is read the same way, down to
@@ -2460,8 +2469,9 @@ export function redactSecretFieldsInJsonText(
   text: string,
   isSecretKey: (key: string) => boolean,
   scrubValue?: (value: string) => Scrubbed<string>,
+  pass: JsonTextPass = {},
 ): ScrubbedJsonText {
-  return readJsonText(text, isSecretKey, scrubValue, 0);
+  return readJsonText(text, isSecretKey, scrubValue, pass, 0);
 }
 
 /** How many times a string inside JSON text is read as JSON text in turn (legacy 917). Each level
@@ -2483,32 +2493,48 @@ function startsAsJsonText(text: string): boolean {
  *  Skipped, a value ends the text before it for that pass, and with it whatever the pass hides from
  *  there on: the rest of a line after a value that did not close cleanly, a key block with no end.
  *  So the pass must show the key right before the value (what it hid earlier has ended); after the
- *  first it does not, none is skipped. The pass is read here with `scrubSecretValues`: a caller's
- *  own `scrubValue` may count what it is given. */
+ *  first it does not, none is skipped. And its literals, each matched whole, must hide the same
+ *  with the values skipped as without. The pass is read here as `pass` says, not with a caller's
+ *  `scrubValue`, which may count what it is given; and whatever its list, with
+ *  `SECRET_VALUE_PATTERNS` and the tail check, which is what sees a value that did not close. */
 function spansWithNothings(
   text: string,
   spans: readonly JsonTextSpan[],
   nothings: readonly JsonNothing[],
+  { literals = [], patterns = SECRET_VALUE_PATTERNS }: JsonTextPass,
 ): readonly JsonTextSpan[] {
+  const reads = [(part: string) => scrubPlain(part, literals, SECRET_VALUE_PATTERNS).value];
+  if (patterns !== SECRET_VALUE_PATTERNS) {
+    reads.push((part) => scrubPlain(part, literals, patterns).value);
+  }
   const keys = new Map(nothings.map(({ key, span }) => [span, key]));
   const skipped: JsonTextSpan[] = [];
-  const left: string[] = [];
+  const left = reads.map((): string[] => []);
   let from = 0;
   let hidden = false;
   for (const span of [...spans, ...keys.keys()].sort(([a], [b]) => a - b)) {
     const key = keys.get(span);
     if (hidden && key !== undefined) continue;
-    const before = scrubSecretValues(text.slice(from, span[0])).value;
-    if (key !== undefined && !before.endsWith(key)) {
+    const before = reads.map((read) => read(text.slice(from, span[0])));
+    if (key !== undefined && !before.every((part) => part.endsWith(key))) {
       hidden = true;
       continue;
     }
     skipped.push(span);
-    left.push(before, text.slice(...span));
+    for (const [index, part] of before.entries()) left[index]?.push(part, text.slice(...span));
     from = span[1];
   }
-  left.push(scrubSecretValues(text.slice(from)).value);
-  return readJsonText(left.join(''), () => false, undefined, 0).whole ? skipped : spans;
+  const readsAgain = reads.every((read, index) => {
+    const value = [...(left[index] ?? []), read(text.slice(from))].join('');
+    return readJsonText(value, () => false, undefined, {}, 0).whole;
+  });
+  if (!readsAgain) return spans;
+  if (literals.length > 0) {
+    const literalsHidden = (cuts: readonly JsonTextSpan[]): string =>
+      scrubOutsideSpans(text, cuts, (part) => scrubSecretLiterals(part, literals)).value;
+    if (literalsHidden(skipped) !== literalsHidden(spans)) return spans;
+  }
+  return skipped;
 }
 
 interface JsonTextRead extends ScrubbedJsonText {
@@ -2522,6 +2548,7 @@ function readJsonText(
   text: string,
   isSecretKey: (key: string) => boolean,
   scrubValue: ((value: string) => Scrubbed<string>) | undefined,
+  pass: JsonTextPass,
   depth: number,
 ): JsonTextRead {
   if (!startsAsJsonText(text)) {
@@ -2556,7 +2583,7 @@ function readJsonText(
     decoded: string,
     scrub: (value: string) => Scrubbed<string>,
   ): Scrubbed<string> => {
-    const fields = readJsonText(decoded, isSecretKey, scrub, depth + 1);
+    const fields = readJsonText(decoded, isSecretKey, scrub, pass, depth + 1);
     const rest = scrubOutsideSpans(fields.value, fields.decodedSpans, scrub);
     return { value: rest.value, redactedValues: fields.redactedValues + rest.redactedValues };
   };
@@ -2736,7 +2763,7 @@ function readJsonText(
     redactedValues,
     decodedSpans:
       whole && nothings.length > 0
-        ? spansWithNothings(value, decodedSpans, nothings)
+        ? spansWithNothings(value, decodedSpans, nothings, pass)
         : decodedSpans,
     whole,
   };

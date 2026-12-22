@@ -120,7 +120,7 @@ function scrubWithResultRule(text: string, rule: ResultRule): Scrubbed<string> {
 function scrubResultText(text: string, rule: ResultRule): Scrubbed<string> {
   const tally: TailTally = { tails: 0, tailChars: 0 };
   const scrub = (part: string) => tallied(tally, scrubWithResultRule(part, rule));
-  const fields = redactSecretFieldsInJsonText(text, rule.isSecretKey, scrub);
+  const fields = redactSecretFieldsInJsonText(text, rule.isSecretKey, scrub, rule);
   const rest = scrubOutsideSpans(fields.value, fields.decodedSpans, scrub);
   return withTailCounts(
     { value: rest.value, redactedValues: fields.redactedValues + rest.redactedValues },
@@ -186,10 +186,10 @@ export function rescrubStoredToolCallResult(
     return { value: content, redactedValues: 0 };
   }
   const name = typeof content.name === 'string' ? content.name : null;
-  const stored = (text: string) =>
-    scrubSecretValues(text, { patterns: STORED_REWRITE_SECRET_PATTERNS });
+  const pass = { patterns: STORED_REWRITE_SECRET_PATTERNS };
+  const stored = (text: string) => scrubSecretValues(text, pass);
   const repaired = repairSplitQuotedMasks(result.text);
-  const fields = redactSecretFieldsInJsonText(repaired.value, secretKeyRule(name), stored);
+  const fields = redactSecretFieldsInJsonText(repaired.value, secretKeyRule(name), stored, pass);
   const values = scrubOutsideSpans(fields.value, fields.decodedSpans, stored);
   const redactedValues = repaired.redactedValues + fields.redactedValues + values.redactedValues;
   if (values.value === result.text) return { value: content, redactedValues: 0 };

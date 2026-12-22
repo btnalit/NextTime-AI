@@ -4956,6 +4956,48 @@ describe('redactSecretFieldsInJsonText — a value that holds nothing, under a s
     expect(value).toBe(scrubAllReadingNothings(text));
   });
 
+  // A literal is matched whole in what the pass is given: one across a nothing on it keeps it there.
+  describe('and the literals a caller hides', () => {
+    const held = '{"user":"bob","token":null,"port":1234}';
+    const read = (text: string, literals: readonly string[] = [held]) =>
+      redactSecrets(text, { isSecretKey: namesASecretField, jsonTextFields: true, literals }).value;
+
+    it.each([
+      ['the text', held, REDACTED],
+      ['a value in it', `{"api_key":[],"data":${held}}`, undefined],
+      ['a string in it, as JSON text', JSON.stringify({ out: held }), `{"out":"${REDACTED}"}`],
+      ['part of it', `[${held.slice(1, -1)}]`, undefined],
+    ])('hides one that is %s', (_name, text, shown) => {
+      const literals = [held, held.slice(1, -1)];
+      const value = read(text, literals);
+      expect(value).toContain(REDACTED);
+      expect(value).not.toContain('bob');
+      expect(value).not.toContain('1234');
+      if (shown !== undefined) expect(value).toBe(shown);
+    });
+
+    it('skips a nothing beside one, and hides it', () => {
+      const text = `{"password":null,"host":"${FAKE}","token":[],"port":5432}`;
+      expect(read(text, [FAKE])).toBe(text.replace(FAKE, REDACTED));
+      expect(read(text, [held])).toBe(text);
+    });
+
+    it('skips none where one leaves no JSON', () => {
+      const text = `{"password":null,"next":"${FAKE}"}`;
+      expect(read(text, ['"next"'])).toBe(`{"password":${REDACTED}`);
+    });
+  });
+
+  // The tail check is what sees a value that did not close: a pass without it decides with it too.
+  it('is decided with the tail check for a pass that leaves it out', () => {
+    const read = (text: string) =>
+      redactSecrets(text, { jsonTextFields: namesASecretField, tailCheck: false }).value;
+    const open = `{"note":"password: '","token":null,"next":"${FAKE}'"}`;
+    expect(read(open)).not.toContain(FAKE);
+    const text = '{"password":null,"host":"db-1"}';
+    expect(read(text)).toBe(text);
+  });
+
   it('hides whole a container under a secret name with one in it', () => {
     for (const inner of ['{"password":null,"host":"db-1"}', '[{"token":[],"host":"db-1"}]']) {
       expect(scrubAll(`{"credentials":${inner},"port":1}`).value).toBe(
