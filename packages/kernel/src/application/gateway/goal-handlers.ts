@@ -79,6 +79,7 @@ import {
   resumeGoalRun,
   reviseGoalRun,
 } from '../../application/goal/index.js';
+import { reportedAsRead } from '../../application/task/index.js';
 import { shownFreeText, shownFreeTextIn } from '../../governance/redaction/index.js';
 import { hashStableParams, scopeExplicitIdempotencyKey } from './action-executor.js';
 import { callingTurnId } from './calling-turn.js';
@@ -337,10 +338,10 @@ function toWireStepRun(view: GoalRunStepView): StepRunWire {
 }
 
 /** S11 GO5d-1: the output the step's current attempt reported with its accepted result, read as
- *  the Task's result is (legacy 420) — what the steps bound to it read once it has succeeded. */
+ *  the Task's result is (legacy 192) — what the steps bound to it read once it has succeeded. */
 function stepOutput(view: GoalRunStepView): Record<string, unknown> | null {
   const current = view.attempts.find((attempt) => attempt.attempt === view.step.attemptCount);
-  return current?.output ? (shownFreeTextIn(current.output) as Record<string, unknown>) : null;
+  return current?.output ? (reportedAsRead(current.output) as Record<string, unknown>) : null;
 }
 
 function toWireAcceptanceCheck(check: GoalAcceptanceCheckView): GoalAcceptanceCheckWire {

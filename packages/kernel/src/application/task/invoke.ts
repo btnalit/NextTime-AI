@@ -11,13 +11,13 @@ import {
   WORKER_CEILING_CAPABILITIES,
 } from '../../governance/capability/index.js';
 import { getGatekeeper } from '../../governance/gatekeepers/index.js';
-import { shownFreeTextIn } from '../../governance/redaction/index.js';
 import {
   composeSystemPrompt,
   readInstanceInstructions,
 } from '../platform/instance-instructions.js';
 import { resolveActiveRuntimeImage } from '../platform/runtime.js';
 import { requirePublishedWorkerDefinition } from '../worker/index.js';
+import { taskResultAsRead } from './as-read.js';
 import { allotChildTokenBudget, takeChildBudgetFromCaller } from './child-budget.js';
 import { readDefinitionContent, resolveSkillsInline } from './definition-content.js';
 import { delegationOriginOfCall, readTaskDelegationOrigin } from './delegation-origin.js';
@@ -220,8 +220,7 @@ export interface InvokeWorkerResult {
   readonly workerRunId: string;
   readonly status: TaskRow['status'];
   /** Present only when `wait` reached a terminal Task status within `timeout` — shown as every
-   *  read of a Task's result shows it (`shownFreeTextIn`, legacy 420: a result stored before the
-   *  Worker report was scrubbed at write reads masked). */
+   *  read of a Task's result shows it (`taskResultAsRead`, legacy 192). */
   readonly result?: unknown;
   readonly failureReason?: string | null;
 }
@@ -324,7 +323,7 @@ async function replayExistingTask(
         workerRunId,
         status: task.status,
         ...(terminal
-          ? { result: shownFreeTextIn(task.result), failureReason: task.failureReason }
+          ? { result: taskResultAsRead(task.result), failureReason: task.failureReason }
           : {}),
       };
     }
@@ -876,7 +875,7 @@ export async function waitForOutcome(
         taskId,
         workerRunId,
         status: task.status,
-        result: shownFreeTextIn(task.result),
+        result: taskResultAsRead(task.result),
         failureReason: task.failureReason,
       };
     }
@@ -899,7 +898,7 @@ export async function waitForOutcome(
         taskId,
         workerRunId,
         status: finalTask?.status ?? 'running',
-        result: finalTask ? shownFreeTextIn(finalTask.result) : undefined,
+        result: finalTask ? taskResultAsRead(finalTask.result) : undefined,
         failureReason: finalTask?.failureReason,
       };
     }

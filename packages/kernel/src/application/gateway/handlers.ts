@@ -88,10 +88,12 @@ import {
   readTaskChain,
   readWorkerDefinitionStats,
   reapLiveWorkerRunsWith,
+  reportedAsRead,
   resolveParentAuthority,
   resolveQuotas,
   resolveWaitTimeoutMs,
   setQuotaValue,
+  taskResultAsRead,
   taskVisibleTo,
   waitForOutcome,
 } from '../../application/task/index.js';
@@ -2743,6 +2745,12 @@ function toWireWorkerRun(
  *  (`redactSuspectedSecrets`, call-argument rule: the same copy `invoke_worker`'s audit row keeps,
  *  and what the console's `maskSecretFields` hides).
  *
+ *  `result` (legacy 192) is what a Worker reported, kept as reported because what follows it works
+ *  on it: every reader gets it by that same rule (`taskResultAsRead`). A report the output contract
+ *  refused and the handoff a continuation works from (`rejectedOutput`, `reworkOf`,
+ *  `continuationOf`) read by it too, but for the Task's own Worker (`inputAsStored`), which works on
+ *  from them and gets them as reported, less what the value rule masks (`shownFreeTextIn`).
+ *
  *  C-006 TR4: a Task of a goal a scheduled task (Trigger) started — a step's attempt and the child
  *  Tasks it invoked alike — names that run (`fromTrigger`, `readFromTriggerOfTasks`, batched per
  *  page like the attribution); absent on every other Task. */
@@ -2769,6 +2777,8 @@ function toWireTask(
   const turn = task.createdByActivityId
     ? attributions.turns.get(task.createdByActivityId)
     : undefined;
+  const reported: (value: unknown) => unknown =
+    options.inputAsStored === true ? (value) => shownFreeTextIn(value) : reportedAsRead;
   return {
     id: task.id,
     status: task.status,
@@ -2779,9 +2789,7 @@ function toWireTask(
       options.inputAsStored === true
         ? task.input
         : redactSuspectedSecrets(task.input, { secretFields: true }).value,
-    // Legacy 420: a Worker's report is scrubbed at write (`scrubReport`); one stored before that
-    // reads masked here, for its own Worker too (`shownFreeTextIn`).
-    result: shownFreeTextIn(task.result),
+    result: taskResultAsRead(task.result),
     tokenBudget: task.tokenBudget,
     tokensUsed: task.tokensUsed,
     tokensCounted: task.tokensCounted,
@@ -2797,18 +2805,20 @@ function toWireTask(
     turn: turn ? toWireTurnAttribution(turn) : null,
     objectiveOutcome: toWireObjectiveOutcome(attributions.outcomeByTask.get(task.id) ?? null),
     // S11 GO5d-1: a goal step attempt's output contract — the schema as the plan it comes from
-    // reads, a refused report as the result reads (legacy 420: the output and its keys are the
-    // Worker's text).
+    // reads, a refused report as the result reads (legacy 192: the output and its keys are the
+    // Worker's text), its own Worker's copy with the values it is to redo.
     outputSchema: task.outputSchema
       ? (shownFreeTextIn(task.outputSchema) as Record<string, unknown>)
       : null,
-    rejectedOutput: task.rejectedOutput ? toWireRejectedOutput(task.rejectedOutput) : null,
+    rejectedOutput: task.rejectedOutput
+      ? toWireRejectedOutput(task.rejectedOutput, reported)
+      : null,
     reworkOf: task.reworkOf
       ? {
           taskId: task.reworkOf.taskId,
           attempt: task.reworkOf.attempt,
           rejectedOutput: task.reworkOf.rejectedOutput
-            ? toWireRejectedOutput(task.reworkOf.rejectedOutput)
+            ? toWireRejectedOutput(task.reworkOf.rejectedOutput, reported)
             : null,
         }
       : null,
@@ -2823,10 +2833,9 @@ function toWireTask(
       ? { ontologyVocabulary: toWireVocabulary(options.ontologyVocabulary) }
       : {}),
     ...(options.fromTrigger !== undefined ? { fromTrigger: { ...options.fromTrigger } } : {}),
-    // Legacy 420: the handoff is the earlier Worker's text, scrubbed at write; one stored before
-    // that reads masked here, as the result does.
+    // Legacy 192: the handoff is the earlier Worker's report, so it reads as the result does.
     ...(options.continuationOf !== undefined
-      ? { continuationOf: shownFreeTextIn(options.continuationOf) as ContinuationContext }
+      ? { continuationOf: reported(options.continuationOf) as ContinuationContext }
       : {}),
     // W3-4: the Task it continues, on every read of it.
     ...(task.continuedFrom !== null ? { continuedFrom: task.continuedFrom } : {}),
@@ -2879,9 +2888,14 @@ async function readWorkerVocabulary(
   return workerVocabulary(ontology, typesTouchedBy(allowed.map(({ record }) => record.operation)));
 }
 
-function toWireRejectedOutput(rejected: RejectedOutput): RejectedOutputWire {
+/** `reported`: how this reader reads what a Worker reported (`toWireTask`). `problems` name places
+ *  in it and never a value (`output-schema.ts`). */
+function toWireRejectedOutput(
+  rejected: RejectedOutput,
+  reported: (value: unknown) => unknown,
+): RejectedOutputWire {
   return {
-    output: rejected.output ? (shownFreeTextIn(rejected.output) as Record<string, unknown>) : null,
+    output: rejected.output ? (reported(rejected.output) as Record<string, unknown>) : null,
     problems: shownFreeTextIn(rejected.problems) as OutputProblem[],
     problemCount: rejected.problemCount,
     at: rejected.at,
