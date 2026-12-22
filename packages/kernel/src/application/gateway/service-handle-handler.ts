@@ -1,6 +1,7 @@
 import { type Role, getCapability, sessionShortId } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import {
+  endSessionWithHandle,
   issueHandle,
   lockIssuingAuthority,
   roleMayUseCapability,
@@ -143,6 +144,8 @@ export const issueServiceHandleHandler: CapabilityHandler = async (
       credential: requirePresentedCredential('issue_service_handle', ctx),
     },
   });
+  // Legacy 1139: the session lives exactly as long as its Handle, as `issue_handle`'s does.
+  await endSessionWithHandle(client, issued);
   return {
     result: {
       handle: issued.token,

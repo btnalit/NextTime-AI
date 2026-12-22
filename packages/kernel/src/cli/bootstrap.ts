@@ -37,6 +37,7 @@ import {
 } from '../application/workspace/index.js';
 import type { WorkspacePurpose } from '../application/workspace/index.js';
 import {
+  endSessionWithHandle,
   issueOperatorHandle,
   loadHandleKeyPair,
   lockIssuingAuthority,
@@ -435,6 +436,8 @@ export async function issueServiceHandleFromCli(
         ttlSeconds: input.ttlSeconds ?? DEFAULT_SERVICE_HANDLE_TTL_SECONDS,
         privateKey: keyPair.privateKey,
       });
+      // Legacy 1139: the session lives exactly as long as its Handle.
+      await endSessionWithHandle(client, issued);
 
       return {
         principalId,
