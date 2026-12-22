@@ -136,11 +136,11 @@
 | # | 不变量 | 机制（建议） |
 |---|-------|-------------|
 | I-G10 | 操作步与审批步不起 Task、不起容器、不调模型 | `step_runs.kind` 落库且不可变；`tasks` 上的触发器拒绝给非 `worker` 步建 Task；推进器对这两种步骤不走 `createStepAttemptTask`；依赖守卫：`application/goal` 不依赖模型客户端（现有分层若未覆盖则补一条 dependency-cruiser 规则） |
-| I-G11 | 操作步的外部动作只有一条路：推进器在把这一步推到 `running` 的同一事务里，以请求人为 `on_behalf_of`、按请求人此刻的授权现算范围，经与 `request_action` 相同的受治理函数建 ActionRequest。平台没有自己的主体、Grant、Handle、审批能力 | 9.2 的共用函数；`action_requests` 的 CHECK：`actor_runtime = 'platform'` 当且仅当 `step_run_id`、`step_attempt` 非空且 `parent_worker_run_id` 为空；`actor_runtime` 加取值约束 |
+| I-G11 | 操作步的外部动作只有一条路：推进器在把这一步推到 `running` 的同一事务里，以请求人为 `on_behalf_of`、按请求人此刻的授权现算范围，经与 `request_action` 相同的受治理函数建 ActionRequest。平台没有自己的主体、Grant、Handle、审批能力 | 9.2 的共用函数；`action_requests` 的 CHECK：`actor_runtime = 'platform'` 当且仅当 `step_run_id`、`step_attempt` 非空且 `parent_worker_run_id` 为空；`actor_runtime` 加取值约束；触发器：平台来源的行，`on_behalf_of` 就是那个目标的请求人，且那一步的种类是 `operation`；共用函数先拿请求人的授权锁并自己算范围（9.2） |
 | I-G12 | 操作步每次尝试至多一条 ActionRequest；同一业务动作身份至多执行一次（I-G4 原样适用） | 唯一索引 `(workspace_id, step_run_id, step_attempt)`（只对平台发起的行）；身份键沿用 `stepIdempotencyKey` |
-| I-G13 | 操作步执行的是计划被提出时人看到的那个 Operation 定义：开始时已发布定义的摘要与钉住的不同，就不建请求、不占尝试，目标暂停等人 | 计划条目里的摘要由内核写、调用方给的值必须等于当前已发布的；开始前比较；ActionRequest 自己的 `operation_digest` 与门侧核对照旧 |
+| I-G13 | 操作步执行的是计划被提出时人看到的那个 Operation 定义：开始时已发布定义的摘要与钉住的不同，就不建请求、不占尝试，目标暂停等人 | 计划条目里的摘要由内核写、调用方给的值必须等于当前已发布的；建请求时由共用函数拿期望的摘要与它读到并写进请求的**同一行**比（9.2 第 3 步），没有先比后读的窗口；ActionRequest 自己的 `operation_digest` 与门侧核对照旧 |
 | I-G14 | 确认计划、通过步骤审批，都不批准任何动作：ActionRequest 的策略结论只来自策略引擎，批准只来自动作审批 | StepApproval 与 `action_requests` 之间没有写路径；`requestAction` 的输入里没有「已预批」这样的字段；守卫测试：带审批步在前的 `high` 操作步照样进 `pending_approval`，且请求人不能自批；同一个计划删掉审批步或改掉对它的依赖后，那个操作步的策略结论与可批准的人逐项相同 |
-| I-G15 | 步骤审批只由人经人工通道决定，授权在决定时现算；`requesterMayDecide` 为假时请求人不能决定，他是工作区所有者也一样；超时是「没有通过」 | 能力只登记在人工通道；决定函数核对主体种类、角色、门的范围、是否请求人；数据库守卫：`approved` 行必有 `decided_by` 与 `decision_id`，`expired` 行没有 |
+| I-G15 | 步骤审批只由人经人工通道决定，授权在决定时现算；`requesterMayDecide` 为假时请求人不能决定，他是工作区所有者也一样；超时是「没有通过」；他决定的就是他看到的那一张 | 能力只登记在人工通道；决定函数核对主体种类、角色、门的范围、是否请求人；`decide_step_approval` 收卡片的内容摘要，与决定那一刻现算的不同就 409、什么也不决定（8.4）；数据库守卫：`approved` 行必有 `decided_by` 与 `decision_id`，`expired` 行没有 |
 | I-G16 | 步骤审批不是验收依据，I-G5 的依据表不变 | 验收轮不读 `step_approvals`；I-G5 检查器的输入不含它 |
 
 I-G9 与 I-G2 对新步骤的读法（不另编号，随 GO19 的 PR 写进这两条的机制栏）：
@@ -188,7 +188,7 @@ waiting(approval) ──请求 rejected / expired / denied / failed + refused─
 ```
 
 `ready → running → waiting` 在一次写里完成，`running` 不单独可见，和 `requestAction` 把 `proposed → policy_evaluated → …` 一次写到位是同一个做法。
-右边每一种分流都是 `disposition.ts` 已有的表，读的是这次尝试那一条请求（按 `step_attempt`，不按 `parent_worker_run_id`）。
+右边每一种分流都是 `disposition.ts` 已有的表，读的是这次尝试那一条请求：StepRun 上记下的请求 id（9.2 第 4 步），不按 `parent_worker_run_id`，也不按 `step_attempt` 去找（回放的行带旧尝试号，9.3）。
 
 ### 7.3 审批步的 StepRun
 
@@ -254,7 +254,8 @@ pending ──步骤被取消或取代（同一事务）──▶ withdrawn
 | `gate` | 能在这个门上批准动作的人：工作区所有者，或持有该门授权且角色过 `approve` 的 `minRole` 的人（与 I14 同一个谓词 `approverHasScope`） | 默认**不能**，是所有者也不行；条目写 `requesterMayDecide: true` 才能，确认卡上会写明 |
 
 两种都要求决定者是 `human` 主体、走人工通道、没有被停用；授权在**决定时**现算，不是在请求建出来时。
-`decide_step_approval` 的最低角色是成员：成员能提出和确认目标，`requester` 种类的检查点他必须自己能决定，否则缺省值就是一条死路（UX 席位指出）；`gate` 种类再核门的范围与 `approve` 的最低角色。
+`decide_step_approval` 的最低角色是成员：成员能提出和确认目标，`requester` 种类的检查点他必须自己能决定，否则缺省值就是一条死路（UX 席位指出）；`gate` 种类走 `approverHasScope`，它自己就含 `approve` 的最低角色与所有者规则，所以能力放到成员不会放宽门这一侧。检查点没有动作种类，只认**整个门**的授权，不认只覆盖某个动作种类的授权。
+读的一侧（`get_step_approval`、`list_step_approvals` 的「有权决定的人」）必须用同一个 `approverHasScope`：动作请求今天的可见性谓词不含角色，靠能力的最低角色（操作员）补上，这几个新能力的最低角色是成员，照抄那个谓词就少了一半。
 建请求时也算一遍只为了发通知和发现「现在没有任何人能决定」。
 
 `gate` 这一种把审批人的范围借给了门：一个和任何门都无关的检查点，第一版只能用 `requester`。只要所有者、按角色、按人指定这几种都没有做（F2）。
@@ -263,9 +264,13 @@ pending ──步骤被取消或取代（同一事务）──▶ withdrawn
 
 目标只有请求人与所有者读得到（现状 14）。`gate` 种类的审批人可能两者都不是，所以 StepApproval 自带一份**最小投影**，不借目标的读权限：
 
-- 给所有有权决定的人看：`prompt`；目标陈述的一行（与动作审批卡今天带的 `fromGoalStep` 同一个截断口径，`readGoalStepsOf`）；请求人是谁；
-  直接依赖这个审批步的操作步各自的门、Operation、固定参数、绑定来源，上游已成功时把绑定解析出的值也列出。这些正是那些操作步若要审批时审批卡上会出现的内容。
+- 给所有有权决定的人看：`prompt`，并写明它是谁写的（请求人、入口智能体还是规划器）；目标陈述的一行（与动作审批卡今天带的 `fromGoalStep` 同一个截断口径，`readGoalStepsOf`）；请求人是谁；
+  直接依赖这个审批步的操作步。操作步的细节（门、Operation、固定参数、绑定来源、已解析的值）**按门收窄**：只对这位审批人有范围的门列出，
+  这才是那些操作步若要审批时他本来就读得到的内容；别的门上的只写「后面还有一个动作在别的门上」，不带参数与绑定。今天一条动作请求只有所有者、请求人、持有匹配授权的人读得到，投影不能比它宽。
 - 只给请求人与所有者看（他们本来就读得到目标）：上游 Worker 步骤的输出预览。
+- 显示走现有的遮蔽（`statementLine`、`shownFreeText`），参数带疑似凭据时照动作审批卡给出计数；通知里不带 `prompt` 与参数。
+- 卡片内容有一个摘要。审批步等待期间目标可以被暂停和修订（不碰审批步与依赖它的步骤也行），上游绑定也可能刚好解析出来，所以决定那一刻服务端现算的内容不一定是他屏幕上那一张：
+  决定时回传摘要，不同就 409，界面重新显示（I-G15；先例是 `publish_operation`、`publish_procedure` 的 `draftDigest`）。
 
 没解析出来的绑定在卡上写明「运行时取自步骤 X，批准时看不到」，不留白。
 
@@ -304,21 +309,36 @@ pending ──步骤被取消或取代（同一事务）──▶ withdrawn
 
 ### 9.2 开始一个操作步（推进器阶段 D 的一个分支）
 
-同一事务，GoalRun 与 StepRun 已锁：
+本节已按凭据席位 2026-12-22 的评审改过（PR #1866）：照最初的写法实现，平台发起会在四处比 Worker 发起松，都是「在别处单独做、共用函数带不过来」的检查。
+席位在临时库上按原写法跑过其中三处（授权锁、评测封存的暂停、摘要的窗口），都能走到 `auto_approved`。下面每一步后面标了它堵的是哪一处。
 
-1. 请求人能开始工作（`requesterStartAuthority`），对这个门现在能执行；否则 `paused(authority_lost)`。
-2. Operation 已发布、执行类、未禁用，摘要等于钉住的；否则 `paused(needs_decision)`，写明是哪一步、定义哪里变了。
-3. 组装参数（现有的 `assembleStepInput` 规则：取不到值或值被凭据复核算上，`paused(needs_decision)`，点名绑定）。
-4. 调**共用的受治理函数**建请求：`on_behalf_of` 请求人、`actor_runtime: 'platform'`、`stepRunId`、`step_attempt = attempt_count + 1`，其余输入（影响半径、可否自动批准、
-   MCP 信任、目标实例、定义摘要、请求人的 `autoApproveLow`）与 `request_action` 今天算的一样。
-5. 按结果把步骤写到 `waiting(approval)` 或 `failed(action_refused)`，`attempt_count + 1`。
+同一事务：
+
+0. **先拿请求人的授权锁**（`lockIssuingAuthority`），在锁 GoalRun 之前，仓库的次序是授权锁在前。Worker 步的 Handle 在提交后由 `spawn.ts` 在这把锁下铸，`request_action` 也先拿它；
+   操作步没有后面那一道，所以这把锁必须在这里拿。不拿的后果：请求人在「读授权」与「写请求」之间被停用，停用先提交，请求仍然落库并被执行（排水器执行时不再核请求人）。
+   推进事务今天先锁 GoalRun，怎么把次序排对（推进开头对「这次可能开始操作步」的目标预先拿，或把操作步的开始放进单独的事务并重新确认步骤仍是 `ready`）待实现时由内核席位定。
+1. 锁 GoalRun 与 StepRun 后，开始前的检查，任一不过都不建请求、不占尝试：
+   - 请求人能开始工作（`requesterStartAuthority`），对这个门现在能执行；否则 `paused(authority_lost)`。
+   - **评测封存的暂停**（`hasActiveSealHold`）：`requesterStartAuthority` 不看它，步骤尝试、规划、评审、定时发起四处今天各自单独核。有暂停就 `paused(needs_decision)`，并照现有做法记 `writeProbeHoldRefusal`。
+   - **只读目标**再核一次 `goal_runs.read_only`：Worker 步在运行时还有 Handle 兜底，操作步只剩计划检查一道，所以开始前再核，库里另加守卫（第 12 节）。
+2. 组装参数（现有的 `assembleStepInput` 规则：取不到值或值被凭据复核算上，`paused(needs_decision)`，点名绑定）。
+3. 调**共用的受治理函数**建请求，传：来源 `platform` 与请求人、门、Operation 名、参数、**期望的定义摘要**（计划里钉住的）、`stepRunId`、`step_attempt = attempt_count + 1`。
+   - **范围由函数自己算，不收调用方给的现成范围**：来源是 `handle` 时用 Handle 的范围，是 `platform` 时由请求人现算，两种都过 `narrowScopeToExecutableGates`。
+     请求人是所有者时按的是他的 Grant，不是人工通道那句「所有者覆盖一切门」。
+   - 函数里做完 `request_action` 今天做的全部：角色能不能到这个门（`assertRoleMayReachGatekeeper`）、门已登记、平台没有禁用（`assertOperationEnabled`）、Operation 已发布且是执行类、
+     MCP 信任、请求人的 `autoApproveLow`、AgentPolicy 的上限与 AgentProfile 的排除项、目标实例、`resource_scope`，然后 `requestAction`。
+   - **钉住与建请求用同一行比**：函数读到已发布定义的那一行，它的摘要既要等于期望的摘要，也是写进请求 `operation_digest` 的那一个；不等就返回「定义变了」，不建请求。
+     不能由推进器先比一次、函数再读一次：两次读之间另一个事务可以发布新版本，建出来的请求带的是新摘要，I-G13 就落空了。
+   - 返回：新建的行、回放的旧行（见 9.3）、或一种不建请求的结论（授权不够、定义变了、Operation 不可用）。
+4. 按结果写步骤：建了行就到 `waiting(approval)` 或 `failed(action_refused)`，`attempt_count + 1`，并**在 StepRun 上记下这次尝试对应的请求 id**；
+   授权不够 `paused(authority_lost)`，定义变了或不可用 `paused(needs_decision)`（第 11 节），都不占尝试。
 
 提交之后没有推进器要做的事：`ActionRequestUpdated` 事件让排水器去执行或让审批人收到通知，请求离开在途状态时现有的唤醒消费者把目标置到期。事务里不调门（遗留 1074 的规则）。
 
-**共用函数是这次改动里风险最高的一处，单独一个 PR 先做**：把 `requestActionHandler` 里「已发布的执行类 Operation → 现算范围 → `requestAction`」这一段，
+**共用函数是这次改动里风险最高的一处，单独一个 PR 先做**：把 `requestActionHandler` 里从「角色与范围」到 `requestAction` 的这一段，
 提成一个不带调用方上下文的函数（建议放 `application/gates`，与 `execute-access.ts` 同处；`application/goal` 不能反过来依赖 `application/gateway`）。
-`request_action` 与推进器都调它，行为不变的纯重构，现有测试全过即验收。**不允许出现第二份授权判定**：推进器若自己拼 `requestAction` 的输入，
-漏掉 R-37 收窄或 MCP 信任中的任何一项，就是一条更松的路径。
+`request_action` 与推进器都调它，行为不变的纯重构，现有测试全过即验收。**不允许出现第二份授权判定**：推进器不拼 `requestAction` 的输入、不自己算范围，
+它能给的只有「谁、哪个门、哪个 Operation、什么参数、期望哪个定义」。
 
 ### 9.3 幂等与重复执行
 
@@ -327,7 +347,7 @@ pending ──步骤被取消或取代（同一事务）──▶ withdrawn
 | 同一个到期的目标被推进两次 | 第二次看到步骤已不是 `ready`；GoalRun 行锁 |
 | 内核在建请求和提交之间死掉 | 同一事务，整体回滚，租约到期后重来 |
 | 重试（上一条 `not_delivered`） | 新的尝试号、新的一行；业务动作身份相同，`requestAction` 见上一条已终结且没到过门，照常新建并重新过策略 |
-| 上一条已 `executed`，步骤却又被要求开始（人点名重做） | `requestAction` 按身份回放已执行的那一行，不执行第二次（I-G4）；真要再做一次，走现有的「重新执行」决定 |
+| 上一条已 `executed`，步骤却又被要求开始（人点名重做，例如步骤验收没过） | `requestAction` 按身份回放已执行的那一行，不执行第二次（I-G4）。回放的行带的是**旧**尝试号，所以判步骤不能按 `step_attempt` 去找，要读 StepRun 上记下的请求 id（9.2 第 4 步）；这次尝试的效果是「不再执行，只重新验收」。真要再执行一次，走现有的「重新执行」决定。这一格是凭据席位指出的，落点请内核席位确认 |
 | 上一条结果不明且未核对 | 新调用 409（`ActionInDoubtError`），先核对 |
 | 排水器重放 `executing` 的行 | 门按请求 id 的幂等存储（遗留 287、R-48），与步骤种类无关 |
 | 同一尝试两条请求 | 唯一索引（I-G12） |
@@ -379,6 +399,8 @@ pending ──步骤被取消或取代（同一事务）──▶ withdrawn
 - **修订的分类**（规划器的修订由平台判大小）：新增或改动的步骤是操作步，算 `execution_step`（大）；审批步被新增、改动、移除，或有步骤改得不再依赖某个审批步，
   算新的理由 `approval_step_changed`（大）。大修订只有请求人能接受。人自己做的修订不受限，但移除或绕开审批步会写进修订的审计与时间线。
 - **迟到的决定**：步骤已被取代或取消，409，不动任何东西。
+- **通过之后的改动**：审批步已通过，之后有人改了依赖它的操作步，时间线和确认卡写明「这一步在审批之后改过」。已结束的步骤不能在原 key 下改，所以审批人看过的、来自已完成步骤的值是稳的；
+  规划器的修订若改了一个还没结束、且给操作步供绑定的步骤，也判大修订（理由归 `execution_step`）。
 
 ### 9.9 预算
 
@@ -427,6 +449,8 @@ pending ──步骤被取消或取代（同一事务）──▶ withdrawn
 - 没有人处理时，目标停在暂停，墙钟预算照走；它不占并发，也不挡别的目标。暂停本身已有通知与「待我处理」入口，不另加超时自动结束。
 - GO19 之前发布的流程版本没有钉住的摘要，带操作步的照旧不生成计划，提示「发布一个新版本」。它们今天本来就生成不了，没有回退。
 
+钉住管的是 Operation 的**定义**，不管门的地址、账号、信任级别与策略；那些按执行时的现状走，和 Worker 发起的请求一样。
+
 这是有摩擦的：门的接口清单一刷新，Operation 的摘要就变，引用它的流程要重新发布。取舍和遗留 218 给「始终允许」定的一样：换了定义，就要有人再看一次。
 放宽的方向（只在变严时放行，用现成的 `OPERATION_FIELD_RULES` 判方向）留到有真实摩擦数据之后（F4）。
 
@@ -434,9 +458,9 @@ pending ──步骤被取消或取代（同一事务）──▶ withdrawn
 
 | 迁移（模块） | 内容 |
 |-------------|------|
-| goal | `step_runs.kind`（`worker` / `operation` / `approval`，默认 `worker`，不可变）；`waiting_reason` 的取值加 `step_approval`，`failure_category` 加 `not_approved`；步骤成功的守卫按种类补条件（操作步：这次尝试的请求已执行或核对为已生效；审批步：这次尝试有 `approved` 的 StepApproval） |
+| goal | `step_runs.kind`（`worker` / `operation` / `approval`，默认 `worker`，不可变）；操作步这次尝试对应的请求 id；`waiting_reason` 的取值加 `step_approval`，`failure_category` 加 `not_approved`；步骤成功的守卫按种类补条件（操作步：这次尝试的请求已执行或核对为已生效；审批步：这次尝试有 `approved` 的 StepApproval） |
 | goal | 新表 `step_approvals`：工作区、目标、StepRun、尝试号、状态、`prompt`、审批人声明的快照、请求人、到期时间、`decided_by`、`decision_id`、拒绝理由、卡片内容摘要；转移守卫；RLS 按工作区，另按「请求人、所有者、或有权决定者」限制读 |
-| governance | `action_requests.step_attempt`；`actor_runtime` 的取值约束；平台来源的 CHECK 与唯一索引（I-G11、I-G12） |
+| governance | `action_requests.step_attempt`；`actor_runtime` 的取值约束；平台来源的 CHECK、触发器（`on_behalf_of` 是目标的请求人、步骤种类是 `operation`、目标不是只读）与唯一索引（I-G11、I-G12）；`decision_subjects` 的守卫与 `decisionVisibleSql` 各加 StepApproval 这种主题，**和建表同一个 PR**：没有对应的种类会落到「工作区可见」 |
 | task | 触发器：非 `worker` 步不能有 Task（I-G10） |
 | worker | 流程版本行上钉住的 Operation 摘要 |
 | linkage | 通知种类 `step_approval_pending`、`step_approval_decided` 与指向 StepApproval 的主题类型 |
@@ -455,7 +479,7 @@ pending ──步骤被取消或取代（同一事务）──▶ withdrawn
 | `propose_goal`、`revise_goal`、`propose_procedure`、`publish_procedure` | 现有 | 计划与流程的步骤 schema 扩展；`publish_procedure` 的结果里带上每个操作步钉住的定义版本号 |
 | `list_step_approvals` | 人工 | 等我决定的、我作为请求人提出的、我决定过的（审批人要能回看自己决定过什么） |
 | `get_step_approval` | 人工 | 8.4 的投影；无权读的一律 404，不区分「不存在」与「不是你的」 |
-| `decide_step_approval` | 人工 | 最低角色成员（8.3）。`approve` 或 `reject`（拒绝必须带理由）。409：已决定、已撤回、已到期、步骤不在当前计划；403：无权或 `requesterMayDecide` 为假的请求人 |
+| `decide_step_approval` | 人工 | 最低角色成员（8.3）。`approve` 或 `reject`（拒绝必须带理由），带他看到的卡片内容摘要。409：已决定、已撤回、已到期、步骤不在当前计划、卡片内容已变；403：无权或 `requesterMayDecide` 为假的请求人 |
 
 Handle 通道**没有**新增能力。入口智能体经现有的 `get_goal` 看得到步骤在等谁，决定不了。`get_goal` 的步骤里带上种类、操作步的请求 id、审批步的 StepApproval 摘要。
 
@@ -495,7 +519,7 @@ Handle 通道**没有**新增能力。入口智能体经现有的 `get_goal` 看
 
 - StepRun 的每次转移照现有格式写审计与 `StepRunUpdated`，载荷带步骤种类与 `by: 'advancer'`。
 - 平台发起的请求走 `requestAction` 的同一套审计，载荷带 `actorRuntime: 'platform'`、`stepRunId`、`stepAttempt`；策略决定记录照旧必有（I7）。
-- StepApproval 的建立、批准、拒绝、到期、撤回各一条审计；批准与拒绝另写一条 Decision 并挂 `decision_subjects`，带决定者、理由、卡片内容摘要（证明当时给他看的是什么）。
+- StepApproval 的建立、批准、拒绝、到期、撤回各一条审计；批准与拒绝另写一条 Decision 并挂 `decision_subjects`，带决定者、理由、他回传的卡片内容摘要（决定时与现算的核对过，所以它证明的是他看到并决定的那一张）。
 - 修订移除或绕开审批步，在修订的审计载荷里点名。
 - 「这个动作为什么执行了」能从库里答出来：ActionRequest → 策略决定记录（或动作审批的 Decision）→ StepRun（种类、尝试号）→ PlanRevision（谁提的、谁接受的、钉住的定义）
   → GoalRun（请求人、来自哪个定时任务或对话）→ 上游审批步的 Decision（如有）。
@@ -515,10 +539,10 @@ Handle 通道**没有**新增能力。入口智能体经现有的 `get_goal` 看
 |------|-----------|
 | I-G9 回归 | 现有 I-G9 测试全过；新增：带待审批请求的操作步被取消、被修订移除，请求同事务撤回且之后批准不了；已 `executing` 的等到终结；未决的 StepApproval 同事务撤回，之后决定 409 |
 | 授权 | 请求人对门的授权在确认之后、开始之前被收回，`authority_lost`，没有请求行；请求人被停用同理；`high` 操作步请求人自批被拒，所有者身份的请求人也被拒；带审批步在前也一样（I-G14） |
-| 共用函数 | 重构前后 `request_action` 的全部现有测试不改一行通过；同一组输入下 Worker 发起与平台发起得到相同的策略结论（表驱动，覆盖 R-37、MCP 信任、`autoApproveLow`、参数带疑似凭据） |
+| 共用函数 | 重构前后 `request_action` 的全部现有测试不改一行通过；同一组输入下 Worker 发起与平台发起得到相同的结论（表驱动，覆盖 R-37、MCP 信任、`autoApproveLow`、参数带疑似凭据、角色不够、平台禁用的 Operation、AgentPolicy 的上限、AgentProfile 排除的门、没有 Grant 的所有者、被暂停的请求人）；并发：请求人在读授权与写请求之间被停用，停用要等这次开始提交之后才成；评测封存的暂停生效时平台发起不建请求并记拒绝 |
 | 幂等 | 重复推进、提交前崩溃、`not_delivered` 重试、已执行后点名重做（不执行第二次）、结果不明时再发起（409） |
-| 钉住 | 定义在确认后被重新发布，步骤不开始、不占尝试；流程版本的钉住值随计划传递；定时任务到点时定义已变，那次运行失败并通知 |
-| 审批步 | 两种审批人各自的有权与无权；`requesterMayDecide` 两个取值；Handle 通道调不到（能力登记守卫）；服务主体不能决定；到期；暂停期间决定被记录但没有步骤开始；被拒后规划器不开轮 |
+| 钉住 | 定义在确认后被重新发布，步骤不开始、不占尝试；共用函数的两次读之间发布新版本，不建请求（同一行比较）；流程版本的钉住值随计划传递；定时任务到点时定义已变，那次运行失败并通知 |
+| 审批步 | 两种审批人各自的有权与无权；成员角色、持有门授权但角色不够的人读不到也决定不了；投影不带审批人没有范围的门上的参数；回传的卡片摘要与现算不同时 409；Decision 只对有权的人可见；`requesterMayDecide` 两个取值；Handle 通道调不到（能力登记守卫）；服务主体不能决定；到期；暂停期间决定被记录但没有步骤开始；被拒后规划器不开轮 |
 | 修订分类 | 新增操作步、增删改审批步、改掉对审批步的依赖，都判大修订；自主轮不采纳 |
 | 只读 | 只读运行的计划带操作步被拒；只读定时任务引用这样的流程激活被拒 |
 | 守卫 | 非 `worker` 步建 Task 被数据库拒绝；`actor_runtime = 'platform'` 而没有步骤的行写不进去；转移表与数据库守卫逐边对比（现有做法） |
@@ -589,7 +613,8 @@ a 与 b 互不依赖；只做 a 也有独立价值（带检查点的只读流程
 **建议**（F7；协调线程 2026-12-22 已采纳第 1、2、3 条，第 2 条的守卫另开代码线程做）：
 
 1. **定下来**：ActionType 上的治理字段是声明性的，不参与任何策略、审批、执行判断；治理以 Operation 为准。设计 §5.9 已经这样写了「现状的规则」，把「挂起的设计决定」那半句改成已定。
-2. **加守卫**（P3，一个小 PR）：`governance/policy`、`governance/approval`、受治理请求的那条路径不得引用 `ActionTypeDefinition`（dependency-cruiser 或 `ci:guards` 的一条检索）。
+2. **加守卫**（P3，一个小 PR）：`governance/policy`、`governance/approval`、`application/gates`、`request-action-handler.ts`、`action-executor.ts` 不得引用 `ActionTypeDefinition`。
+   用 `ci:guards` 的一条检索做：这个类型来自 shared 包，dependency-cruiser 看不出来（凭据席位核实：这些路径今天没有引用本体模块，也没有读它）。
    这样「有人哪天顺手从 ActionType 读了个 `autoApprovable`」会在 CI 被拦，而不是靠评审记得。
 3. **不删字段**：schema 是 strict 的，线上契约快照里有它，已有工作区发布的本体版本里可能有人写过，删掉是破坏性变更，换不来什么。
 4. **留下目标形态与触发条件**，免得以后重新推一遍：当出现下面任一消费者时再做映射。那时 Operation 加一个可选的 `action_type` 引用；语义是**下限**：
