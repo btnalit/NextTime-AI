@@ -252,6 +252,19 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
       label: t('只读', 'Read-only'),
       value: readOnlyText(trigger.readOnly, t),
     },
+    // Legacy 1050: the form's sentence, for one made before the kernel denied its runs.
+    {
+      key: 'internet',
+      label: t('公网', 'Public internet'),
+      value: (
+        <span data-testid="trigger-no-internet">
+          {t(
+            '不能直接访问：每次运行只能通过门访问已连接的系统',
+            'Not reachable directly: each run reaches connected systems only through their gates',
+          )}
+        </span>
+      ),
+    },
     {
       key: 'budget',
       label: t('每次预算', 'Budget of each run'),

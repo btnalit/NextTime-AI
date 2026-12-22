@@ -105,6 +105,7 @@ describe('TriggerDetailPage (S11 TR2b)', () => {
     expect(screen.getByTestId('trigger-schedule').textContent).toBe('每天 09:00（Asia/Shanghai）');
     expect(screen.getByTestId('trigger-next').textContent).toBe('2026-12-05 09:00 (Asia/Shanghai)');
     expect(screen.getByTestId('trigger-action').textContent).toContain('巡检');
+    expect(screen.getByTestId('trigger-no-internet').textContent).toContain('不能直接访问');
     expect(screen.getByTestId('trigger-chat-link').getAttribute('href')).toBe(hrefs.chat(CHAT_ID));
     const runs = await screen.findAllByTestId('trigger-run');
     expect(runs).toHaveLength(2);
