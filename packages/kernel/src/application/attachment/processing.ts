@@ -314,7 +314,11 @@ async function parsedOutcome(
         countHandOver(client, candidate.workspaceId, row.id, -1),
       );
       return unreached(
-        attempt.why === 'status' ? `it answered ${attempt.status}` : 'not connected',
+        attempt.why === 'status'
+          ? `it answered ${attempt.status}`
+          : attempt.why === 'not_taken'
+            ? 'connected, but it did not take the file'
+            : 'not connected',
       );
     }
     case 'no_answer':
