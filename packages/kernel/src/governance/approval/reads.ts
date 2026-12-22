@@ -608,7 +608,7 @@ export async function getOperationStats(
 /** Legacy 701: the requests of one Gatekeeper not finished yet (`IN_FLIGHT_ACTION_REQUEST_STATUSES`)
  *  — `total`, and `unbound`, those with no gate address on file (`gate_endpoint_key` null: made
  *  before governance 0044 knew the address). An address change shows the first to whoever decides
- *  it (each such request runs only at the address it was made for, I-A3) and is refused while the
+ *  it (each such request runs only at the address it was made for, I-GA3) and is refused while the
  *  second is not zero (`gate_address_change_blocked`): an unbound request would otherwise run at
  *  the new address. */
 export async function countInFlightActionRequestsForGatekeeper(

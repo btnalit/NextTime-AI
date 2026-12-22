@@ -15,7 +15,7 @@ import { newChat } from '../chat/index.js';
  * while the attachment stays processing, and both are final once it ended. A PDF's pages and a
  * table's worksheets (`attachment_units`) are written by the uploader alone, to their own
  * attachment while it is processing, of the kind its category has; read by the uploader alone — a
- * worksheet's name is content (I-P5); and released with the segments when it ends (I-AT7).
+ * worksheet's name is content (I-AP5); and released with the segments when it ends (I-AT7).
  *
  * Gated on `DATABASE_URL`.
  */
@@ -379,7 +379,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         ).rejects.toThrow(/permission denied/);
       });
 
-      it('is read by the uploader alone: a worksheet name is content (I-P5)', async () => {
+      it('is read by the uploader alone: a worksheet name is content (I-AP5)', async () => {
         const chatId = await chatOf(ids.alice, 'workspace');
         const table = await attachment(ids.alice, chatId, 'table');
         await unit(ids.alice, table, { kind: 'sheet', name: 'Q4 plans' });

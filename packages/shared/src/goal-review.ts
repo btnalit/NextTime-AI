@@ -30,7 +30,7 @@ export const MAX_REVIEW_COMMENT_CHARS = 2000;
  * Why a review is `unavailable` (`goal_acceptance_checks.last_error`; goal/0019 holds the same
  * list): codes only. The last error of a check reaches the goal planner's input, precedents and a
  * person's outcome Decision, so it never carries a criterion, a score or anything a reviewer wrote
- * (F5, I-P7) — that stays in the assessment and the pause's detail.
+ * (F5, I-PL7) — that stays in the assessment and the pause's detail.
  */
 export const REVIEW_UNAVAILABLE_CODE_VALUES = [
   'review_unreadable',

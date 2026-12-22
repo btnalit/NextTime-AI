@@ -14,13 +14,13 @@ import { writeAudit } from '../../substrate/audit/index.js';
 import { findGoalPlannerPrincipal } from '../task/index.js';
 
 /**
- * application/goal/planning-rounds (S11 GO9a; plan §4.1, §4.3, I-P1, I-P4; migrations/goal/0014):
+ * application/goal/planning-rounds (S11 GO9a; plan §4.1, §4.3, I-PL1, I-PL4; migrations/goal/0014):
  * the rows of a GoalRun's planning — the requester's leave (`goal_planner_delegations`), its rounds
  * (`goal_planning_rounds`) and the revisions the planner proposed — and the one rule every person's
  * action on a paused run applies to them: {@link closePlanning}. What opens and settles a round is
  * the advancer's (`planner.ts`, phase P of `advance.ts`).
  *
- * A round belongs to one pause (I-P4): once the run leaves it — resumed, ended, cancelled, held
+ * A round belongs to one pause (I-PL4): once the run leaves it — resumed, ended, cancelled, held
  * by a workspace owner — or its plan is revised, a round still running is `abandoned` (its Task is
  * terminated by the next advance, or by the cancelling run's), and a revision the planner proposed
  * that nobody decided is `rejected` on the person's behalf: it was made for a plan and a pause that

@@ -22,7 +22,7 @@ import { listStepRuns } from './reads.js';
 import type { GoalRunRow } from './types.js';
 
 /**
- * application/goal/revision-class (S11 GO9b; plan §4.3, I-P3): how much of the requester's
+ * application/goal/revision-class (S11 GO9b; plan §4.3, I-PL3): how much of the requester's
  * judgement a revision the goal planner proposed needs. The platform's own rule over the plan in
  * force and the one proposed — never what the planner says about it. Only a `minor` revision of an
  * `autonomous` round (the run kept running under the requester's `apply_minor` leave) is accepted

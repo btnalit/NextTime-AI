@@ -456,7 +456,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await proposalCount()).toBe(before);
     });
 
-    it('F9: a credential is refused with where it is, never the value; a [redacted] mark too', async () => {
+    it('F9, I-A5: a credential is refused with where it is, never the value; a [redacted] mark too', async () => {
       const caller = await agent(trialId, adminPrincipalId);
       const before = await proposalCount();
       const secret = `postgres://ops:${FAKE}@db.example.invalid/app`;

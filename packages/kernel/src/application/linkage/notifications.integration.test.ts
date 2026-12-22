@@ -25,8 +25,8 @@ import {
 
 /**
  * application/linkage/notifications.integration (CB7, C-007): the `notifications` store
- * (migrations/linkage/0004) against real Postgres — only the recipient reads or marks a row (I-N1),
- * one row per recipient per event (I-N2), a row is written once and marked read once (I-N4), only
+ * (migrations/linkage/0004) against real Postgres — only the recipient reads or marks a row (I-NT1),
+ * one row per recipient per event (I-NT2), a row is written once and marked read once (I-NT4), only
  * an active person is ever a recipient, newest-first keyset paging, and marking by ids or up to
  * one. Plus the one producer with no other test file of its own: a workspace's daily budget
  * warning, for each active human owner. Each test uses its own principals, so tests never see each
@@ -143,7 +143,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
 
       expect((await list(alice)).items.map((item) => item.id)).toEqual([row.id]);
-      // I-N1: forced RLS, even naming the row's recipient outright.
+      // I-NT1: forced RLS, even naming the row's recipient outright.
       const seenByBob = await inTx(bob, async (client) => {
         const result = await client.query('select id from notifications where id = $1', [row.id]);
         return result.rowCount;
@@ -162,7 +162,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((await list(alice)).items).toEqual([]);
     });
 
-    // I-N1, each policy on its own (#501 on CB7): with `returning`, the select policy would refuse
+    // I-NT1, each policy on its own (#501 on CB7): with `returning`, the select policy would refuse
     // the insert above even without the insert policy; the mark statement names its recipient
     // itself. These two take both away, so only the insert and the update policy stand in the way.
     it('the insert and the update policy each keep a person to their own rows, alone', async () => {
@@ -190,7 +190,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((await list(alice)).items.map((item) => item.readAt)).toEqual([null]);
     });
 
-    // I-N3 by mechanism (#501 on CB7): a producer that got past its types writes nothing, the
+    // I-NT3 by mechanism (#501 on CB7): a producer that got past its types writes nothing, the
     // event's own transaction goes on, and the log names the kind and the field, not the value.
     it('a row whose data is not its kind’s closed shape is not written, and its log holds no value', async () => {
       const alice = await newPrincipal();
@@ -297,8 +297,8 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     // Legacy 1036: a notification asking its recipient to decide something is marked read by the
-    // platform once its subject no longer waits for them — as that recipient (I-N1), only that kind
-    // about that subject, once (I-N4), and the recipient's sessions are told which.
+    // platform once its subject no longer waits for them — as that recipient (I-NT1), only that kind
+    // about that subject, once (I-NT4), and the recipient's sessions are told which.
     it('legacy 1036: marks one recipient’s decision notifications about a subject read, as them, once', async () => {
       const alice = await newPrincipal();
       const bob = await newPrincipal();
@@ -357,7 +357,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(pushed).toEqual([{ type: 'notification.read', ids: [mine.id] }]);
     });
 
-    it('a notification is only ever marked read, once (I-N4)', async () => {
+    it('a notification is only ever marked read, once (I-NT4)', async () => {
       const alice = await newPrincipal();
       const row = await insert(alice, taskFailed(alice));
       if (!row) throw new Error('expected a row');

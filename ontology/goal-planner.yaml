@@ -1,5 +1,5 @@
 # Goal planner WorkerDefinition template (S11 GO9a, GO10b; docs/goal-orchestration-and-admin-agent-
-# plan-2026-10-16.md §4.1, §4.3, §4.9, I-P1). Not seeded with a workspace and never proposed by a
+# plan-2026-10-16.md §4.1, §4.3, §4.9, I-PL1). Not seeded with a workspace and never proposed by a
 # person: the kernel proposes and publishes it for the workspace's goal planner Principal
 # (`__goal_planner__`) the first time a goal's planning round needs it, and a later version when
 # this file changes (`packages/kernel/src/application/task/planning-task.ts`

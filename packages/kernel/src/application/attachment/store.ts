@@ -308,7 +308,7 @@ export async function insertSegments(
 }
 
 /** Writes the `units` of `row` — a PDF's pages, a table's worksheets (AT4c, `units.ts`) — as its
- *  uploader (the table's RLS, I-AT1 and I-P5: a worksheet's name is content). */
+ *  uploader (the table's RLS, I-AT1 and I-AP5: a worksheet's name is content). */
 export async function insertUnits(
   client: PoolClient,
   workspaceId: string,
@@ -336,7 +336,7 @@ export async function insertUnits(
 }
 
 /** The units of `attachmentId` — a PDF's pages, a table's worksheets, in place order (AT4c-2,
- *  `unit-reads.ts`) — under the caller's RLS: its uploader's alone (I-AT1, I-P5); none for a
+ *  `unit-reads.ts`) — under the caller's RLS: its uploader's alone (I-AT1, I-AP5); none for a
  *  document, and none for anyone else. At most `ATTACHMENT_PARSER_LIMITS.pdfPages` rows. */
 export async function readUnits(
   client: PoolClient,

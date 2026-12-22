@@ -750,7 +750,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         ]);
 
         // The requester confirms; the advance completes the run on their word: no goal_completed
-        // (I-N5), and the ask is read.
+        // (I-NT5), and the ask is read.
         await inTx(requester, (client) =>
           confirmGoalAcceptance(client, workspaceId, {
             goalRunId: confirmed,

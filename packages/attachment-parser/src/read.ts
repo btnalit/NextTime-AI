@@ -53,7 +53,7 @@ const answer = (
 /**
  * The answer for one file of `category` (design §6.2): its units, `encrypted`, or `unreadable`
  * with why. Whatever a reader or a library throws that is not one of the parser's own failures is
- * `damaged`; its message is never kept (I-P6). The answer is checked against the protocol before
+ * `damaged`; its message is never kept (I-AP6). The answer is checked against the protocol before
  * it is given — one that would not pass the kernel's check (no units, numbering off) is `damaged`.
  */
 export async function readAttachment(

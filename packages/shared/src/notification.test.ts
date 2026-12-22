@@ -47,7 +47,7 @@ describe('NotificationWireSchema (CB7)', () => {
     }
   });
 
-  // I-N3: nothing but closed values — a string field a producer added would be free text.
+  // I-NT3: nothing but closed values — a string field a producer added would be free text.
   it('refuses any data field its kind does not name', () => {
     for (const kind of NOTIFICATION_KIND_VALUES) {
       const extra = {
@@ -59,7 +59,7 @@ describe('NotificationWireSchema (CB7)', () => {
   });
 });
 
-// I-N3 by structure (#501 on CB7): the test above only catches a field the schema does not name.
+// I-NT3 by structure (#501 on CB7): the test above only catches a field the schema does not name.
 // This one catches a field the schema names that can hold free text — a `z.string()` added to a
 // kind's `data`, with a sample to match, would pass that one and fail here, whoever reviews it.
 describe('NOTIFICATION_DATA_SCHEMAS', () => {

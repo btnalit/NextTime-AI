@@ -38,7 +38,7 @@ import type { ResolvedCaller } from './resolve-caller.js';
  *   - **Locators**: a PDF by whole pages (a page longer than a read by lines, then on); a table by
  *     the rows of a worksheet, its place or its exact name, empty rows in place; `next` reaches the
  *     end of the file; a locator the category has no parts of is refused.
- *   - **A worksheet's name** (I-P5): the answer and `usedAttachments` name it to its uploader;
+ *   - **A worksheet's name** (I-AP5): the answer and `usedAttachments` name it to its uploader;
  *     a read's record, the call's audit copy (what `audit_query` reads) and every refusal name it by
  *     place or not at all; a name the credential rule finds now is shown by place.
  *   - **Read again under today's rule**: the lines before a part reach back over the page or

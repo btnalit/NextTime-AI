@@ -1,4 +1,4 @@
-// A stand-in for the reader child (design §11, I-P2), started by isolation.mjs the way the parser
+// A stand-in for the reader child (design §11, I-AP2), started by isolation.mjs the way the parser
 // starts every child — as 10002, through choom, with the same flags — and trying, one by one, what a
 // file that took over a reader could try: the parent's memory and environment, a signal to the
 // parent, the socket's directory, a file anywhere, another process, code from a string. `permission`: under the child's real flags

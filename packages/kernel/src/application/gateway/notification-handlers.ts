@@ -14,7 +14,7 @@ import type { CapabilityHandler } from './capability-handler.js';
  * `notification` group). The store and its rules are `application/linkage/notifications.ts`
  * (migrations/linkage/0004); this file resolves the caller and shapes the wire. Both act on the
  * caller's own notifications only: the transaction is scoped to the caller's principal, and the
- * table's forced RLS shows and lets change no one else's (I-N1). The per-call AuditRecord is
+ * table's forced RLS shows and lets change no one else's (I-NT1). The per-call AuditRecord is
  * `dispatch.ts`'s, as for every capability.
  */
 

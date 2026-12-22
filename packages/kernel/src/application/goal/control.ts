@@ -267,7 +267,7 @@ export async function resumeGoalRun(
     due: 'now',
     audit: { pauseReason: goal.pauseReason, retriedSteps: [...new Set(input.retrySteps ?? [])] },
   });
-  // S11 GO9a: the run leaves the pause its planning was for (I-P4).
+  // S11 GO9a: the run leaves the pause its planning was for (I-PL4).
   await closePlanning(client, workspaceId, goal.id, input.actor.principalId, 'run_left');
   await retakeAbsenceBaselines(client, goal, input.actor.principalId);
   return { status, changed: true, retriedStepRunIds: retried };

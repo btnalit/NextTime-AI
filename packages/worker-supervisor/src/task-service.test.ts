@@ -497,6 +497,23 @@ describe('task-service finished line (legacy 1163)', () => {
     expect(docker.removeCalls).toEqual([name]);
   });
 
+  it('gives up the egress registration and the Handle binding before it waits for the output', async () => {
+    const { service, docker, egressMap, handleBindings } = setup();
+    const { ip } = await service.spawn(spawnInput);
+    expect(egressMap.read()).toHaveProperty([ip as string]);
+    expect(handleBindings.snapshot().has(ip as string)).toBe(true);
+    docker.simulateExit(name, 0);
+    const read = vi.spyOn(docker, 'outputTail').mockImplementation(async () => {
+      expect(egressMap.read()).not.toHaveProperty([ip as string]);
+      expect(handleBindings.snapshot().has(ip as string)).toBe(false);
+      return '';
+    });
+    const [line] = await finishedLines(() => service.status('run-1'));
+    expect(read).toHaveBeenCalledOnce();
+    // A failed expectation above would have been caught as an unreadable output: no `checks`.
+    expect(line?.checks).toEqual([]);
+  });
+
   it('is written once when two callers notice the same exit together', async () => {
     const { service, docker } = setup();
     const { containerId } = await service.spawn(spawnInput);

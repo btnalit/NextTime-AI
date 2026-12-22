@@ -12,7 +12,7 @@ import { type AttachmentParseAttempt, createAttachmentParserClient } from './ind
  * socket. The file's bytes and category are all that is sent, and only once the parser said 100;
  * what a call comes to is answered, not reached (no socket, refused, not 200, lost before the 100),
  * no answer (lost after it, or past the read time), or a bad answer (too large, not JSON, not the protocol) — and an attempt carries no text of the
- * answer, so nothing a log line names from it can echo the file (I-P6).
+ * answer, so nothing a log line names from it can echo the file (I-AP6).
  */
 
 const PARSED = {

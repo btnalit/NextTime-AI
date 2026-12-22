@@ -860,7 +860,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         }
 
         // The owner's own request: they hold it, so they hear it waits; they approve it
-        // themselves, so they hear nothing of the decision (I-N5) — and what waited is read.
+        // themselves, so they hear nothing of the decision (I-NT5) — and what waited is read.
         const own = await request(ownerId);
         await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
           approveActionRequest(client, workspaceId, {

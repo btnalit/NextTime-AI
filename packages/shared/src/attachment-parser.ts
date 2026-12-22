@@ -9,8 +9,8 @@ import type { AttachmentCategory } from './enums.js';
  * limits it holds a file to. The kernel and the parser take both from here; neither is a
  * capability, so neither is in the wire contract's snapshot.
  *
- * The parser's answer is not trusted (I-P3): the kernel refuses one this schema refuses, then
- * screens and splits the text as it does a text file's (I-P4). Nothing from the answer but the
+ * The parser's answer is not trusted (I-AP3): the kernel refuses one this schema refuses, then
+ * screens and splits the text as it does a text file's (I-AP4). Nothing from the answer but the
  * text and its units is used. The kernel never sends the parser a file's name, its uploader or
  * its workspace.
  *
@@ -164,7 +164,7 @@ export function isAttachmentSheetName(name: string): boolean {
 }
 
 /** One unit of a parsed file, its text `\n`-separated. The parser counts no lines and splits
- *  nothing (I-P4); the kernel normalizes the text before it screens it. */
+ *  nothing (I-AP4); the kernel normalizes the text before it screens it. */
 export const AttachmentParseUnitSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('page'), number: z.number().int().min(1), text: unitText }).strict(),
   z

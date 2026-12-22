@@ -33,7 +33,7 @@ import {
  * Each notification is written in a transaction scoped to its recipient (linkage 0004's insert
  * policy) and pushed once it commits; `insertNotification` writes nothing for a recipient who is
  * not an active human, and its `(recipient, source_outbox_id)` key makes a redelivered event write
- * nothing twice (I-N2). The Task is read first with its own id as the inert `principalId`
+ * nothing twice (I-NT2). The Task is read first with its own id as the inert `principalId`
  * (`tasks` RLS is workspace-only; `task-consumer.ts` has the full reasoning).
  */
 
