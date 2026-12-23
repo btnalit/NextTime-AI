@@ -212,7 +212,7 @@ graph LR
 | # | 不变量 | 机制 |
 |---|--------|------|
 | I1 | 每行业务表非空 `workspace_id`，查询带 workspace 谓词 | NOT NULL + 复合外键 + RLS |
-| I2 | Link 符合 LinkType 的 domain / range | 内核写入校验（应用层，`SqlGraphStore.assertFact` / `supersedeFact` 按工作区**已发布**本体版本校验，覆盖全部写入者；工作区策略 `reject` / `warn`）+ 不变量 I-S5-1 计数。不用触发器：本体是按版本解析的数据，触发器里表达不了"最新已发布版本"与两种策略（S5.1） |
+| I2 | Link 符合 LinkType 的 domain / range | 内核写入校验（应用层，`SqlGraphStore.assertFact` / `supersedeFact` 按工作区**已发布**本体版本校验，覆盖全部写入者；工作区策略 `reject` / `warn`）+ 不变量 I-S5-1 计数。不用触发器：本体是按版本解析的数据，触发器里表达不了"最新已发布版本"与两种策略（S5.1）。内核自己写的关系（`observed`、`exposes` 等）同样要在工作区已发布的平台元本体里声明，不设例外：新版本在 `ontology/platform-meta.yaml` 里加的声明，由内核启动时给已有工作区发布下一版（只增不减，遗留 530），该本体族不收草稿（`ontology_family_reserved`） |
 | I3 | Fact 必有 `activity_id`、`asserted_by`、`recorded_at` | NOT NULL |
 | I4 | Fact 只追加不覆盖 | 只有 assert / supersede / invalidate；触发器禁改内容列 |
 | I5 | 异源不一致 → Conflict；同源变化 → supersede。收回一条事实（supersede / invalidate）按同一条规则：代理人（Handle）与服务账号只能收回自己来源的；跨来源由人裁定（`resolve_conflict`，或在控制台直接作废、取代），须写原因。Worker 运行直接写入或收回的，与它在结果契约里交回的一样，来源是这次运行，不是它代表的人 | 写入路径按 `source_id` 判定；收回时在锁住该行之后核对来源，人推翻别的来源时审计记下被推翻的来源；来源与可见范围按 Activity 的观察现算，所以已写过事实的 Activity 不再观察新的 Source |

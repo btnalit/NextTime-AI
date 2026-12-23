@@ -198,6 +198,8 @@ export const AUDIT_LIFECYCLE_ACTIONS = [
   'gatekeeper.self_connected',
   'facts_not_reobserved',
   'ontology_violation',
+  // Legacy 530: the platform-meta version the kernel's start published in this workspace.
+  'ontology.platform_meta_published',
   'change_item.apply',
   'change_item.roll_back',
   'change_segment.verify',

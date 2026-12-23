@@ -22,6 +22,10 @@ import type { PoolClient } from 'pg';
  * grants (`select, insert`) and its trigger. F3: `platform-meta` is the platform-meta ontology's;
  * where a pack, an admin proposal or the command line names a family, it is refused
  * (`assertOntologyFamilyName`), and the unique name refuses it in the table should one get through.
+ * A draft names a family by its id, not its name, so it is refused by id
+ * (`assertNotPlatformMetaFamily`, legacy 530): the platform alone publishes that family — at a
+ * workspace's birth and, for what a later release adds, at the kernel's start (`loader.ts`
+ * `syncPlatformMetaOntology`).
  */
 
 /** A family name a pack, admin proposal or command-line seed may not use: not a pack name's shape,
@@ -46,6 +50,31 @@ export function assertOntologyFamilyName(name: string): void {
     throw new OntologyFamilyNameError(
       `"${name}" is not an ontology family name: lower-case words joined by single hyphens, at most ${ONTOLOGY_FAMILY_NAME_MAX_LENGTH} characters`,
     );
+  }
+}
+
+/** Legacy 530: a draft may not be proposed or published on the platform-meta ontology's family.
+ *  Every version is a full replacement, so one that left out a relation the kernel itself writes
+ *  (`observed`, `exposes`, …) would make a `reject` workspace refuse the kernel's own writes.
+ *  Mapped to 409 `ontology_family_reserved`; nothing was written. */
+export class OntologyFamilyReservedError extends Error {
+  readonly code = 'ontology_family_reserved' as const;
+  constructor(ontologyId: string) {
+    super(
+      `ontology family ${ontologyId} is "${PLATFORM_META_ONTOLOGY_FAMILY}", the platform's own ontology in every workspace, and only the platform publishes it — declare the types in a family of your own (leave out id to start one)`,
+    );
+    this.name = 'OntologyFamilyReservedError';
+  }
+}
+
+/** Refuses the platform-meta ontology's family (see {@link OntologyFamilyReservedError}). */
+export async function assertNotPlatformMetaFamily(
+  client: PoolClient,
+  workspaceId: string,
+  id: string,
+): Promise<void> {
+  if ((await loadOntologyFamilyId(client, workspaceId, PLATFORM_META_ONTOLOGY_FAMILY)) === id) {
+    throw new OntologyFamilyReservedError(id);
   }
 }
 

@@ -7,6 +7,7 @@ import {
   transition,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
+import { assertNotPlatformMetaFamily } from './families.js';
 import {
   ONTOLOGY_VERSION_COLUMNS,
   lockOntologyFamily,
@@ -110,7 +111,9 @@ async function loadPublishedHeadVersion(
  *  family, or one with nothing published) — so `publishOntologyDraft` can refuse it once that
  *  head has moved. Read without the family lock on purpose: a publish that commits concurrently
  *  can only leave the recorded base *older* than the head, which the publish check then refuses
- *  (the proposer proposes again) — never a base newer than what the draft was written against. */
+ *  (the proposer proposes again) — never a base newer than what the draft was written against.
+ *
+ *  Legacy 530: the platform-meta ontology's family is refused (`OntologyFamilyReservedError`). */
 export async function proposeOntologyChange(
   client: PoolClient,
   workspaceId: string,
@@ -118,6 +121,7 @@ export async function proposeOntologyChange(
 ): Promise<OntologyVersionRow> {
   const parsed = OntologyDefinitionSchema.safeParse(input.change);
   if (!parsed.success) throw new OntologyChangeValidationError(parsed.error.issues);
+  if (input.id) await assertNotPlatformMetaFamily(client, workspaceId, input.id);
 
   const baseVersion = input.id
     ? await loadPublishedHeadVersion(client, workspaceId, input.id)
@@ -227,7 +231,10 @@ export interface PublishOntologyDraftInput {
  *  the draft's ObjectType / ActionType names must not belong to another family's published head,
  *  else `OntologyNamespaceConflictError`; and every LinkType end must name an ObjectType some
  *  published family declares, counting the draft, without dropping one another family's LinkType
- *  names, else `OntologyLinkEndpointError` (legacy 303). Either way nothing changes. */
+ *  names, else `OntologyLinkEndpointError` (legacy 303). Either way nothing changes.
+ *
+ *  Legacy 530: a draft of the platform-meta ontology's family, proposed before that was refused, is
+ *  refused here too (`OntologyFamilyReservedError`). */
 export async function publishOntologyDraft(
   client: PoolClient,
   workspaceId: string,
@@ -258,6 +265,7 @@ export async function publishOntologyDraft(
     if (settledRow) transition(PUBLISHABLE_TRANSITIONS, settledRow.status, 'publish');
     throw new OntologyDraftNotFoundError(input.id, input.version);
   }
+  await assertNotPlatformMetaFamily(client, workspaceId, input.id);
   const head = await loadPublishedHeadVersion(client, workspaceId, input.id);
   if (head !== draftRow.base_version) {
     throw new OntologyBaseMovedError(input.id, input.version, draftRow.base_version, head);
