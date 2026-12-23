@@ -367,14 +367,13 @@
   color: var(--text);
 }
 
-/* Initial-letter avatar (console redesign P3-1 V1) — same accent-soft/accent pairing as a selected
- * nav item, replacing the plain user-outline icon that used to sit here. */
+/* Initial-letter avatar (console redesign P3-1 V1), neutral like the rest of the shell (v4). */
 .sidebar-user-avatar {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--surface-4);
+  color: var(--text-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1152,6 +1151,27 @@
   margin-left: 0;
 }
 
+/* The design's header row: three outlined controls on the card surface. The rail's are bare icons,
+ * like its pages. */
+.sidebar:not([data-rail]) .sidebar-actions :is(.sidebar-icon-button, .decisions-bell) {
+  border: 1px solid var(--control-border);
+  background: var(--surface-1);
+}
+
+.sidebar:not([data-rail]) .sidebar-actions :is(.sidebar-icon-button, .decisions-bell):hover {
+  background: var(--surface-3);
+}
+
+.sidebar[data-rail] .sidebar-new-chat,
+.sidebar[data-rail] .sidebar-back {
+  border-color: transparent;
+  background: transparent;
+}
+
+.sidebar[data-rail] :is(.sidebar-new-chat, .sidebar-back):hover {
+  background: var(--surface-3);
+}
+
 .sidebar-new-chat,
 .sidebar-back {
   flex: 1;
@@ -1160,8 +1180,8 @@
   align-items: center;
   gap: var(--space-2);
   height: 32px;
-  padding: 0 var(--space-2) 0 var(--space-3);
-  border: 1px solid var(--border);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-m);
   background: var(--surface-1);
   color: var(--text);
@@ -1174,7 +1194,6 @@
 .sidebar-new-chat:hover,
 .sidebar-back:hover {
   background: var(--surface-3);
-  border-color: var(--border-strong);
   text-decoration: none;
 }
 
@@ -1240,6 +1259,16 @@
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
+}
+
+/* The key alone, not a key cap: the button already has an outline. */
+.sidebar-new-chat .sidebar-action-kbd {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-3);
 }
 
 .sidebar[data-rail] .sidebar-action-kbd {
