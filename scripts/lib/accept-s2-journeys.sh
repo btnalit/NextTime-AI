@@ -210,9 +210,12 @@ $jw_after"
 
 # journey_check <patrol|images|logs> <goalRunId>: compares the goal with Docker. Sets
 # JOURNEY_CHECK (pass, fail or error), JOURNEY_KINDS and JOURNEY_PROBLEMS (one line per finding).
-# Everything goes in on stdin: the logs carry the fake credentials.
+# Everything goes in on stdin: the logs carry the fake credentials. JOURNEY_TEXT is what was compared
+# and why the reviewer scored it so, one line each and every planted credential masked; nothing prints
+# it unless a real run has to be explained (real_journey_text).
 journey_check() {
   jck_goal=$(journey_goal_json "$2")
+  jck_reasons=$(psql_ws "select coalesce(jsonb_agg(jsonb_build_object('label', 'review', 'text', a.check_key || '/' || (l->>'criterion') || ' ' || (l->>'points') || '/' || (l->>'maxPoints') || ': ' || coalesce(l->>'reason', '')) order by a.check_key, a.round), '[]') from goal_review_assessments a cross join lateral jsonb_array_elements(a.lines) l where a.workspace_id = '$WORKSPACE_ID' and a.goal_run_id = '$2'")
   jck_out=$({
     printf 'J %s\nT %s\nR %s\n' "$1" "$JOURNEY_RECENT_S" "$JOURNEY_PROJECT"
     [ "$1" != patrol ] || printf 'K %s\n' "$JOURNEY_PARKED"
@@ -222,14 +225,15 @@ journey_check() {
     for jck_name in $(docker ps -a --filter "label=$JOURNEY_LABEL" --format '{{.Names}}' </dev/null); do
       docker logs --tail 40 "$jck_name" 2>&1 </dev/null | sed "s/^/L $jck_name /"
     done
-    printf 'G %s\n' "$jck_goal"
+    printf 'V %s\nG %s\n' "${jck_reasons:-[]}" "$jck_goal"
   } | docker compose run --rm --no-deps -T -v "$JOURNEY_CHECK_PATH:/tmp/journey-check.mjs:ro" kernel node /tmp/journey-check.mjs 2>&1)
   JOURNEY_CHECK=$(parse_kv "$jck_out" CHECK)
   JOURNEY_KINDS=$(parse_kv "$jck_out" KINDS)
   JOURNEY_PROBLEMS=$(printf '%s\n' "$jck_out" | sed -n 's/^PROBLEM=//p')
+  JOURNEY_TEXT=$(printf '%s\n' "$jck_out" | sed -n 's/^TEXT=//p')
   if [ -z "$JOURNEY_CHECK" ]; then
     JOURNEY_CHECK=error JOURNEY_KINDS=error
-    JOURNEY_PROBLEMS=$(printf '%s\n' "$jck_out" | tail -3)
+    JOURNEY_PROBLEMS=$(printf '%s\n' "$jck_out" | grep -v '^TEXT=' | tail -3)
   fi
 }
 

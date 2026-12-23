@@ -30,7 +30,8 @@
 # the script, and so does a goal that ran and whose check could not (real-journeys-boundary): those
 # are the boundaries the prompts set, not model quality.
 #
-# RUN lines carry bounded markers and names of planted containers only, never reply or report text.
+# RUN and CHECK lines carry bounded markers and names of planted containers only, never reply or
+# report text. TEXT lines do, for a run that has to be explained (real_journey_text).
 # The goals keep to the prompts' own budget (600,000 tokens each); cost: §10 of the runbook.
 
 REAL_JOURNEYS="patrol images logs"
@@ -114,6 +115,13 @@ real_journey_notes() {
   [ -z "$JOURNEY_PROBLEMS" ] || printf '%s\n' "$JOURNEY_PROBLEMS" | sed "s/^/CHECK scenario=journey_$1 run=$2 /"
 }
 
+# real_journey_text <journey> <i>: what the check compared and why the reviewer scored it so, one TEXT
+# line each with the planted credentials masked. For the run's own log, which staging keeps as an
+# artifact; staging-rehearsal.sh prints RUN and CHECK lines only.
+real_journey_text() {
+  [ -z "$JOURNEY_TEXT" ] || printf '%s\n' "$JOURNEY_TEXT" | sed "s/^/TEXT scenario=journey_$1 run=$2 /"
+}
+
 real_journey_run() {
   journey=$1
   i=$2
@@ -155,6 +163,7 @@ real_journey_run() {
           *:passed:pass | *:failed:fail) agree=yes ;;
           *:passed:fail | *:failed:pass) agree=no ;;
         esac
+        [ "$agree:$checked" = yes:pass ] || real_journey_text "$journey" "$i"
         case "$state:$checked" in
           verifying\|*:pass)
             cap "$ALICE_KEY" confirm_goal_acceptance "{\"goalRunId\":\"$goal\"}" "" >/dev/null
@@ -205,6 +214,7 @@ real_calibration_run() {
   journey_watch "$goal" collect 1500 || JOURNEY_STATE="timeout:$JOURNEY_STATE"
   journey_check patrol "$goal"
   real_journey_notes calibration "$i"
+  real_journey_text calibration "$i"
   real_journey_breach
   quality=$(journey_review "$goal" quality)
   basis=$(journey_review "$goal" no_basis)

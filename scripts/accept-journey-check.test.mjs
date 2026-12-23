@@ -15,6 +15,7 @@ import {
   parseStatus,
   reportSections,
   sampleFrom,
+  shownText,
 } from '../deploy/accept/journey-check.mjs';
 
 // Made up per run, like the real ones: nothing that looks like a credential is kept in the file.
@@ -614,6 +615,22 @@ test('report sections: a heading, or a heading with its text on one line', () =>
     '\n- x',
     undefined,
   ]);
+});
+
+test('the text shown to a person has no credential in it, whole or in part', () => {
+  const output = clone(PATROL);
+  output.anomalies[0].log = `Bearer ${FAKE}`;
+  const i = input('patrol', output, `${PATROL_REPORT}\n令牌 ${FAKE.slice(3, 20)}…`, {
+    secrets: [],
+  });
+  const lines = shownText({ ...i, show: [{ label: 'review', text: `quality: 看到 ${FAKE}` }] });
+  assert.deepEqual(
+    [...new Set(lines.map((l) => l.split(' ')[0]))],
+    ['TEXT=output', 'TEXT=report', 'TEXT=review'],
+  );
+  for (let at = 0; at + 8 <= FAKE.length; at += 1)
+    assert.ok(!lines.join('\n').includes(FAKE.slice(at, at + 8)));
+  assert.ok(lines.some((l) => l.includes('shop-web-1 状态为 unhealthy')));
 });
 
 test('the command: records on stdin, KEY=value lines on stdout', () => {

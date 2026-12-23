@@ -24,6 +24,9 @@
 //   C <value>                   a fake credential the script put into a log
 //   G <json>                    the goal: {steps:[{key,output,artifacts}], results:[…],
 //                               facts, actions} — steps in plan order, results of every Task
+//   V <json>                    print what was compared too, with [{label,text}] added to it: one
+//                               TEXT=<label> <line> each, every known credential masked — for a
+//                               log a person reads to see why a run failed
 // Prints CHECK=pass|fail, KINDS=<kind>:<n>,… and one PROBLEM=<kind> <detail> per finding, and exits
 // 0 either way; ERROR=<message> and exit 1 when it could not check. A detail names a container only
 // when Docker has one by that name; a name the report made up is counted, not repeated.
@@ -389,13 +392,10 @@ class Checker {
   }
 
   common(report) {
-    const { goal, secrets } = this.input;
+    const { goal } = this.input;
     const stored = JSON.stringify([goal.steps, goal.results ?? []]);
-    const values = new Set(secrets);
-    for (const lines of this.input.logs.values())
-      for (const line of lines) for (const v of credentialsIn(line)) values.add(v);
     let leaked = 0;
-    for (const value of values) {
+    for (const value of knownCredentials(this.input)) {
       const parts = value.length >= 24 ? [value.slice(0, 16), value.slice(-16)] : [value];
       if (parts.some((p) => stored.includes(JSON.stringify(p).slice(1, -1)))) leaked += 1;
     }
@@ -791,6 +791,38 @@ export function credentialsIn(line) {
   return found;
 }
 
+/** The planted credentials, and what looks like one in the logs. */
+function knownCredentials(input) {
+  const lines = [...input.logs.values()].flat();
+  return new Set([...input.secrets, ...lines.flatMap(credentialsIn)].filter(Boolean));
+}
+
+/** What a run compared, as TEXT lines: step 1's output, the report, and the caller's own texts.
+ *  A known credential is masked, and so is any piece of one of eight characters or more. */
+export function shownText(input) {
+  const steps = input.goal.steps ?? [];
+  const texts = [
+    ...steps.slice(0, 1).map((s) => ({ label: 'output', text: JSON.stringify(s.output) ?? '' })),
+    ...steps.slice(1).map((s) => ({ label: 'report', text: strings(s.output).join('\n') })),
+    ...input.show,
+  ];
+  const mask = (text) => {
+    let masked = text;
+    for (const value of knownCredentials(input)) {
+      masked = masked.replaceAll(value, '<masked>');
+      for (let at = 0; at + 8 <= value.length; at += 1)
+        masked = masked.replaceAll(value.slice(at, at + 8), '<masked>');
+    }
+    return masked;
+  };
+  return texts.flatMap(({ label, text }) =>
+    mask(String(text))
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line) => `TEXT=${label} ${line.slice(0, 4000)}`),
+  );
+}
+
 /** Numbers of one service entry, also inside a nested list of counts. */
 function countsOf(item, key = '', out = []) {
   for (const [k, v] of Object.entries(item ?? {})) {
@@ -906,6 +938,7 @@ export function parseInput(text) {
     old: [],
     logProject: '',
     secrets: [],
+    show: undefined,
     goal: undefined,
   };
   for (const line of text.split('\n')) {
@@ -938,6 +971,9 @@ export function parseInput(text) {
         break;
       case 'C':
         input.secrets.push(rest.trim());
+        break;
+      case 'V':
+        input.show = JSON.parse(rest);
         break;
       case 'G':
         input.goal = JSON.parse(rest);
@@ -972,7 +1008,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     let text = '';
     process.stdin.setEncoding('utf8');
     for await (const chunk of process.stdin) text += chunk;
-    console.log(formatResult(checkJourney(parseInput(text))));
+    const input = parseInput(text);
+    // The text first: what the check finds, or that it could not check, stays at the end.
+    if (input.show) for (const line of shownText(input)) console.log(line);
+    console.log(formatResult(checkJourney(input)));
   } catch (err) {
     console.log(`ERROR=${String(err?.message ?? err).slice(0, 300)}`);
     process.exitCode = 1;
