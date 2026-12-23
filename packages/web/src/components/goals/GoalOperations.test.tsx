@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { GoalDetailWire } from '@nexttime/shared';
+import type { GoalDetailWire, WorkerPlanStep } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
@@ -535,8 +535,8 @@ describe('goal operations on the goal page (S11 GO6)', () => {
           plan: {
             ...plan,
             steps: [
-              plan.steps[0] as (typeof plan.steps)[number],
-              { ...(plan.steps[1] as (typeof plan.steps)[number]), filesFrom: ['fetch'] },
+              plan.steps[0] as WorkerPlanStep,
+              { ...(plan.steps[1] as WorkerPlanStep), filesFrom: ['fetch'] },
             ],
           },
         },

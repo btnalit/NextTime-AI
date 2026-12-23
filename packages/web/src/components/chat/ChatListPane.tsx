@@ -9,8 +9,10 @@ import { readOpenAdminAgentChat } from '../../lib/router.js';
 import { Button } from '../kit/button.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
+import { Icon } from '../kit/icon.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { Tabs } from '../kit/tabs.js';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../kit/tooltip.js';
 import { ChatArchiveConfirm } from './ChatArchiveConfirm.js';
 import { ChatLifecycleActions, useRestoreChat } from './ChatLifecycleActions.js';
 import { ChatRenameForm } from './ChatRenameForm.js';
@@ -30,6 +32,8 @@ export interface ChatListPaneProps {
    *  `#/work/chats?open=admin_agent` (the 管理员智能体 page's 打开管理员对话) opens their latest
    *  admin agent Chat here, or starts one when they have none. */
   readonly adminAgent?: boolean;
+  /** Folds this pane away beside the open chat (`ChatPage`, above 960px) — absent, no button. */
+  readonly onCollapse?: () => void;
   /** The location hash at mount (defaults to `window.location.hash`). */
   readonly initialHash?: string;
 }
@@ -43,6 +47,9 @@ function latestAdminAgentChat(chats: readonly ChatSummary[]): ChatSummary | unde
   }
   return latest;
 }
+
+/** What the collapse and expand buttons control (`aria-controls`); one pane is on a page. */
+export const CHAT_LIST_PANE_ID = 'chat-list-pane';
 
 const SEARCH_ICON_PATH = 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35';
 
@@ -64,6 +71,7 @@ export function ChatListPane({
   selectedChatId,
   onSelectChat,
   adminAgent = false,
+  onCollapse,
   initialHash,
 }: ChatListPaneProps) {
   const t = useT();
@@ -145,7 +153,7 @@ export function ChatListPane({
   const { restore, restoringId } = useRestoreChat(client, onChanged);
 
   return (
-    <aside className="chat-list-pane" data-testid="chat-list-pane">
+    <aside className="chat-list-pane" id={CHAT_LIST_PANE_ID} data-testid="chat-list-pane">
       <header className="chat-list-pane-header">
         <div className="chat-list-pane-title-row">
           {/* Legacy 668: beside an open chat the page's one h1 is that chat's title
@@ -159,6 +167,28 @@ export function ChatListPane({
           >
             {t('新对话', 'New chat')}
           </Button>
+          {onCollapse !== undefined ? (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="s"
+                    aria-label={t('收起对话列表', 'Collapse chat list')}
+                    aria-expanded
+                    aria-controls={CHAT_LIST_PANE_ID}
+                    onClick={onCollapse}
+                    data-testid="chat-list-collapse"
+                  >
+                    <Icon name="sidebar" size="s" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  {t('收起对话列表', 'Collapse chat list')}
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          ) : null}
         </div>
         {adminAgent ? (
           <Button
@@ -320,9 +350,6 @@ export function ChatListPane({
                           >
                             {formatRelative(timeValue, t)}
                           </time>
-                          <span className="text-3" aria-hidden>
-                            ·
-                          </span>
                           <div className="chat-row-actions">
                             <ChatLifecycleActions
                               chat={chat}
@@ -335,43 +362,45 @@ export function ChatListPane({
                             />
                           </div>
                         </div>
-                        <div className="chat-row-line2 text-3">
-                          {archived ? (
-                            <span className="row-wrap">
+                        {archived || chat.hasRunningTurn || chat.agentKind === 'admin_agent' ? (
+                          <div className="chat-row-line2 text-3">
+                            {archived ? (
+                              <span className="row-wrap">
+                                <span
+                                  className="chip chip-s chip-neutral"
+                                  data-testid="chat-archived-chip"
+                                >
+                                  {t('已归档', 'Archived')}
+                                </span>
+                                <span>
+                                  {t('· 创建于', 'created')}{' '}
+                                  <time title={formatDateTime(chat.createdAt)}>
+                                    {formatRelative(chat.createdAt, t)}
+                                  </time>
+                                </span>
+                              </span>
+                            ) : chat.hasRunningTurn ? (
                               <span
-                                className="chip chip-s chip-neutral"
-                                data-testid="chat-archived-chip"
+                                className="chip chip-s chip-info chip-live"
+                                data-testid="chat-running-chip"
                               >
-                                {t('已归档', 'Archived')}
+                                {t('运行中', 'Running')}
                               </span>
-                              <span>
-                                {t('· 创建于', 'created')}{' '}
-                                <time title={formatDateTime(chat.createdAt)}>
-                                  {formatRelative(chat.createdAt, t)}
-                                </time>
+                            ) : null}
+                            {chat.agentKind === 'admin_agent' ? (
+                              <span
+                                className="chip chip-s chip-warn"
+                                data-testid="chat-admin-agent-chip"
+                                title={t(
+                                  '和你的管理员智能体的对话，只有你自己看得到',
+                                  'A chat with your admin agent; only you can see it',
+                                )}
+                              >
+                                {t('管理员智能体', 'Admin agent')}
                               </span>
-                            </span>
-                          ) : chat.hasRunningTurn ? (
-                            <span
-                              className="chip chip-s chip-info chip-live"
-                              data-testid="chat-running-chip"
-                            >
-                              {t('运行中', 'Running')}
-                            </span>
-                          ) : null}
-                          {chat.agentKind === 'admin_agent' ? (
-                            <span
-                              className="chip chip-s chip-warn"
-                              data-testid="chat-admin-agent-chip"
-                              title={t(
-                                '和你的管理员智能体的对话，只有你自己看得到',
-                                'A chat with your admin agent; only you can see it',
-                              )}
-                            >
-                              {t('管理员智能体', 'Admin agent')}
-                            </span>
-                          ) : null}
-                        </div>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </>
                     )}
                   </li>

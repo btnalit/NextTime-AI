@@ -222,6 +222,33 @@ describe('PlatformUsersPage', () => {
     ]);
   });
 
+  it('a row shows three workspaces and says how many more, naming them on hover', async () => {
+    const http = scriptedHttp({
+      list_users: () => ({
+        items: [
+          user({
+            memberships: ['A', 'B', 'C', 'D', 'E'].map((name) => ({
+              workspaceId: `ws-${name}`,
+              workspaceName: name,
+              workspaceStatus: 'active',
+              workspacePurpose: 'standard',
+              principalId: `p-${name}`,
+              role: 'member',
+              disabled: name === 'E',
+            })),
+          }),
+        ],
+      }),
+      get_platform_settings: () => settings(),
+    });
+    renderPage(http);
+    const table = await screen.findByTestId('platform-users-table');
+    expect(within(table).getAllByTestId('platform-user-workspace-chip')).toHaveLength(3);
+    const more = within(table).getByTestId('platform-user-workspace-more');
+    expect(more.textContent).toBe('另 2 个');
+    expect(more.getAttribute('title')).toBe('D@成员\nE@成员（已移出）');
+  });
+
   it('A6: the residual toggle re-queries without hideResidual', async () => {
     const http = scriptedHttp({
       list_users: () => ({ items: [user()] }),

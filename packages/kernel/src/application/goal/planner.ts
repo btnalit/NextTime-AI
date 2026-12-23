@@ -10,6 +10,7 @@ import {
   type PlanningFailureCategory,
   type PlanningRoundKind,
   type WorkerResultCapabilityParams,
+  isWorkerPlanStep,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import {
@@ -548,7 +549,8 @@ export function revisionProblems(err: unknown): readonly OutputProblem[] | null 
 
 /** The failure of `step` the planner is asked about, or `null` when the platform still moves the
  *  step on its own (a rework due, a transient failure under its attempt limit) or no plan change
- *  can be what it waits for (an outcome to reconcile, lost authority). */
+ *  can be what it waits for (an outcome to reconcile, lost authority) — or, GO19, the step is of a
+ *  kind this version does not run. */
 export async function plannableFailure(
   client: PoolClient,
   workspaceId: string,
@@ -556,7 +558,7 @@ export async function plannableFailure(
   entry: PlanStep,
 ): Promise<PlanningFailureCategory | null> {
   const category = step.failureCategory;
-  if (step.status !== 'failed' || category === null) return null;
+  if (step.status !== 'failed' || category === null || !isWorkerPlanStep(entry)) return null;
   if (!(PLANNING_FAILURE_CATEGORY_VALUES as readonly string[]).includes(category)) return null;
   const plannable = category as PlanningFailureCategory;
   if (plannable === 'contract_violation') {

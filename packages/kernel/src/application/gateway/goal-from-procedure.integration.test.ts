@@ -4,12 +4,14 @@ import { fileURLToPath } from 'node:url';
 import {
   type CapabilityScope,
   GoalDetailWireSchema,
+  type GoalPlan,
   type OutputSchema,
   PlanRevisionWireSchema,
   type PrincipalKind,
   type ProcedureStep,
   ProposeGoalResultWireSchema,
   type Role,
+  isWorkerPlanStep,
 } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -26,6 +28,8 @@ import {
 } from '../worker/index.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
+
+const workerSteps = (plan: GoalPlan) => plan.steps.filter(isWorkerPlanStep);
 
 /**
  * Integration tests (real Postgres; auto-skip without DATABASE_URL) for S11 GO5d-2: a goal's plan
@@ -405,7 +409,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(latestCard.fromProcedure?.version).toBe(2);
         // Legacy 454: no parameters given, no verify step without a check.
         expect(latestCard.fromProcedure).toMatchObject({ parameters: null, confirmCheck: null });
-        expect(latestCard.plan.steps[0]?.input).toEqual({ round: 2 });
+        expect(workerSteps(latestCard.plan)[0]?.input).toEqual({ round: 2 });
 
         const named = await propose(
           agent,

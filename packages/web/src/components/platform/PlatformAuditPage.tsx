@@ -259,7 +259,7 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
         <Button type="submit" variant="secondary">
           {t('应用', 'Apply')}
         </Button>
-        <label className="row-wrap text-small" data-testid="platform-audit-show-reads-toggle">
+        <label className="checkbox" data-testid="platform-audit-show-reads-toggle">
           <input
             type="checkbox"
             ref={showReadsToggle}

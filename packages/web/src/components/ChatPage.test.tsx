@@ -1443,6 +1443,45 @@ describe('ChatPage header (S6-A W1 / W2)', () => {
   });
 });
 
+describe('ChatPage chat list fold', () => {
+  afterEach(() => window.localStorage.clear());
+
+  it('folds the list away and back, moves focus to the button that undoes it, and remembers', async () => {
+    const first = renderChat(fakeClient().client, headerHttp());
+    fireEvent.click(await screen.findByRole('button', { name: '收起对话列表' }));
+    const expand = screen.getByRole('button', { name: '展开对话列表' });
+    expect(document.activeElement).toBe(expand);
+    expect(expand.getAttribute('aria-expanded')).toBe('false');
+    expect(document.getElementById(expand.getAttribute('aria-controls') ?? '')).toBe(
+      screen.getByTestId('chat-list-pane'),
+    );
+    first.unmount();
+
+    renderChat(fakeClient().client, headerHttp());
+    fireEvent.click(await screen.findByRole('button', { name: '展开对话列表' }));
+    expect(screen.queryByRole('button', { name: '展开对话列表' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '收起对话列表' }));
+    expect(window.localStorage.length).toBe(0);
+  });
+
+  it('offers no fold where one pane shows at a time, even with the list folded before', async () => {
+    window.localStorage.setItem('nexttime.chat-list.collapsed', '1');
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 960px)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      renderChat(fakeClient().client, headerHttp());
+      await screen.findByTestId('chat-title');
+      expect(screen.queryByRole('button', { name: /^(收起|展开)对话列表$/ })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('ChatPage per-Turn outcome (S10 E1)', () => {
   it('puts the requester’s outcome control under the Turn’s last assistant reply only', async () => {
     const fake = fakeClient();

@@ -43,7 +43,6 @@ import { listEnvelope } from './envelope.js';
 import { EVAL_CASE_MECHANISM_MAX, evalCaseContentFields, evalCaseKindFields } from './eval-case.js';
 import {
   GoalBudgetSchema,
-  GoalPlanSchema,
   MAX_GOAL_IDEMPOTENCY_KEY_CHARS,
   MAX_GOAL_NOTE_CHARS,
   MAX_GOAL_STATEMENT_CHARS,
@@ -51,6 +50,7 @@ import {
   MAX_PLAN_STEPS,
   MAX_REVISION_REASON_CHARS,
   MAX_WORKER_SPEC_LIST,
+  ProposedGoalPlanSchema,
   REVIEW_SCORE_MAX,
   REVIEW_WEIGHT_MAX,
   StepKeySchema,
@@ -5410,7 +5410,7 @@ const goalCapabilities = [
     paramsSchema: z
       .object({
         statement: z.string().max(MAX_GOAL_STATEMENT_CHARS).regex(/\S/, 'says nothing'),
-        plan: GoalPlanSchema.optional(),
+        plan: ProposedGoalPlanSchema.optional(),
         // S11 GO5d-2 (plan §4.3): the plan made from a published Procedure instead of written out
         // (`application/goal/from-procedure.ts`) — exactly one of the two.
         fromProcedure: GoalFromProcedureSchema.optional(),
@@ -5518,7 +5518,7 @@ const goalCapabilities = [
         goalRunId,
         /** The revision the new plan was made from — the run's current one (I-G3). */
         basedOnRevision: z.number().int().positive(),
-        plan: GoalPlanSchema,
+        plan: ProposedGoalPlanSchema,
         reason: z.string().max(MAX_REVISION_REASON_CHARS).optional(),
         /** A new budget, in force with the revision; the current one when absent. */
         budget: GoalBudgetSchema.optional(),
