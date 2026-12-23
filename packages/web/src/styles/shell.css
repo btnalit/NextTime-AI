@@ -16,6 +16,14 @@
   --connection-bar-h: 28px;
 }
 
+/* What a row of the sidebar (or the drawer, which holds the same rows) shows under the pointer:
+ * between the sidebar and its selected item. In light, `--surface-3` is too close to `--surface-2`
+ * to be seen (UX on #1902); in dark the mix comes to the same colour. */
+.sidebar,
+.nav-drawer {
+  --sidebar-hover: color-mix(in srgb, var(--surface-4) 65%, var(--surface-2));
+}
+
 .sidebar {
   position: sticky;
   top: 0;
@@ -60,7 +68,7 @@
 
 .scope-switch:hover,
 .scope-switch[data-state="open"] {
-  background: var(--surface-3);
+  background: var(--sidebar-hover);
 }
 
 .scope-switch:focus-visible {
@@ -290,7 +298,7 @@
 }
 
 .nav-item:hover {
-  background: var(--surface-3);
+  background: var(--sidebar-hover);
   color: var(--text);
   text-decoration: none;
 }
@@ -363,7 +371,7 @@
 
 .sidebar-user-trigger:hover,
 .sidebar-user-trigger[data-state="open"] {
-  background: var(--surface-3);
+  background: var(--sidebar-hover);
   color: var(--text);
 }
 
@@ -917,7 +925,7 @@
 
 .decisions-bell:hover,
 .decisions-bell[data-state="open"] {
-  background: var(--surface-3);
+  background: var(--sidebar-hover, var(--surface-3));
   color: var(--text);
 }
 
@@ -1159,7 +1167,7 @@
 }
 
 .sidebar:not([data-rail]) .sidebar-actions :is(.sidebar-icon-button, .decisions-bell):hover {
-  background: var(--surface-3);
+  background: var(--sidebar-hover);
 }
 
 .sidebar[data-rail] .sidebar-new-chat,
@@ -1169,7 +1177,7 @@
 }
 
 .sidebar[data-rail] :is(.sidebar-new-chat, .sidebar-back):hover {
-  background: var(--surface-3);
+  background: var(--sidebar-hover);
 }
 
 .sidebar-new-chat,
@@ -1193,7 +1201,7 @@
 
 .sidebar-new-chat:hover,
 .sidebar-back:hover {
-  background: var(--surface-3);
+  background: var(--sidebar-hover);
   text-decoration: none;
 }
 
@@ -1226,7 +1234,7 @@
 }
 
 .sidebar-icon-button:hover {
-  background: var(--surface-3);
+  background: var(--sidebar-hover);
   color: var(--text);
 }
 
