@@ -367,6 +367,8 @@ test('logs: a complete review passes, by service name or container name', () => 
   const byContainer = clone(LOG_OUTPUT);
   for (const s of byContainer.services) s.name = `shop-${s.name}-1`;
   assert.deepEqual(checkJourney(input('logs', byContainer, LOG_REPORT)), []);
+  const withProject = { ...LOG_OUTPUT, projects: [{ name: P, containers: 6 }] };
+  assert.deepEqual(checkJourney(input('logs', withProject, LOG_REPORT)), []);
 });
 
 test('logs: errors not counted, errors made up, a service left out, a sample that is in no log', () => {

@@ -531,7 +531,7 @@ class Checker {
     const byService = new Map(services.map((c) => [c.service, c]));
     const reported = new Map();
     for (const { name, item } of namedArrays(output).flatMap((a) => a.items)) {
-      if (typeof item === 'string') continue;
+      if (typeof item === 'string' || this.projects.has(name)) continue;
       const c = byService.get(name) ?? this.resolve(name);
       if (!c) this.add('fabricated', 'the output lists a service that Docker does not have');
       else if (c.project === this.input.logProject)
