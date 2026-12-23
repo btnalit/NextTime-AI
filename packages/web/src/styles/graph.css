@@ -40,10 +40,6 @@
   top: var(--space-4);
 }
 
-.graph-search .inline-form {
-  align-items: flex-end;
-}
-
 .graph-search .inline-form .field {
   flex: 1 1 140px;
   min-width: 0;

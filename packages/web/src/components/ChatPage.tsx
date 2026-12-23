@@ -1,4 +1,6 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusAfterRender } from '../hooks/useFocusAfterRender.js';
+import { useMediaQuery } from '../hooks/useMediaQuery.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useRoleCan } from '../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity.js';
@@ -18,6 +20,7 @@ import {
 } from '../lib/errors.js';
 import { useT } from '../lib/i18n.js';
 import { hrefs } from '../lib/router.js';
+import { loadChatListCollapsed, saveChatListCollapsed } from '../lib/shortcuts.js';
 import { goalRunIdsIn, latestGoalStatuses } from '../lib/system-status.js';
 import { persistedToolCallIds, threadItems } from '../lib/tool-call-record.js';
 import type { WsClient } from '../lib/ws-client.js';
@@ -48,6 +51,9 @@ import { FollowPill } from './ui/FollowPill.js';
 import { Kbd } from './ui/Kbd.js';
 import { Notice } from './ui/Notice.js';
 import { useToast } from './ui/Toast.js';
+
+/** At or below this width one pane shows at a time (`styles/pages.css`): nothing to fold away. */
+const SINGLE_PANE_QUERY = '(max-width: 960px)';
 
 export interface ChatPageProps {
   readonly client: WsClient;
@@ -86,6 +92,10 @@ export interface ChatPageProps {
  * three-pane layout `docs/console-visual-p3-spec-2026-09-26.md` calls for — instead of the list
  * living only on `ChatListPage`'s own route; `onSelectChat` lets a row picked from that pane while
  * a chat is already open navigate directly to the new one.
+ *
+ * The list folds away from the conversation (its own button) and back (the header's), as the
+ * sidebar does, and the choice is kept in this browser. Only here: on the chats route the list is
+ * the page, so 返回对话列表 always shows it.
  *
  * S6-A (console-completion-plan §5.1): the chat's own row (`chat` — title, `archivedAt`) comes
  * from `list_chats{includeArchived: true}` and is kept current by `chat.metadata` /
@@ -186,6 +196,21 @@ export function ChatPage({
   const canDecide = can('approve') !== false && can('reject') !== false;
   // #530 必修 3: the model the next Turn runs, when its provider is not known to work.
   const [runningModel, setRunningModel] = useState<RunningModelHealth | null>(null);
+  const singlePane = useMediaQuery(SINGLE_PANE_QUERY);
+  const [listCollapsed, setListCollapsed] = useState(loadChatListCollapsed);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const focusAfterRender = useFocusAfterRender();
+  // Each button takes itself off the screen, so focus goes to the one that undoes it.
+  function collapseList(collapsed: boolean): void {
+    saveChatListCollapsed(collapsed);
+    setListCollapsed(collapsed);
+    focusAfterRender(() =>
+      workspaceRef.current?.querySelector<HTMLElement>(
+        `[data-testid="${collapsed ? 'chat-list-expand' : 'chat-list-collapse'}"]`,
+      ),
+    );
+  }
+  const listFolded = listCollapsed && !singlePane;
   const { chat, archived } = chatSummary;
   const agentKind = chat?.agentKind ?? 'entry';
   // A person puts files only into their own entry chats (the kernel's upload route).
@@ -193,12 +218,18 @@ export function ChatPage({
 
   return (
     <div className="chat-page" data-testid="chat-page">
-      <div className="chat-workspace" data-active-pane="conversation">
+      <div
+        className="chat-workspace"
+        data-active-pane="conversation"
+        data-list-collapsed={listFolded || undefined}
+        ref={workspaceRef}
+      >
         <ChatListPane
           client={client}
           selectedChatId={chatId}
           onSelectChat={onSelectChat}
           adminAgent={adminAgent}
+          {...(singlePane ? {} : { onCollapse: () => collapseList(true) })}
         />
         <div className="chat-conversation-pane">
           <ChatHeader
@@ -209,6 +240,7 @@ export function ChatPage({
             turnStatus={turn.status}
             stopBusy={composer.busy}
             onBack={onBack}
+            {...(listFolded ? { onExpandList: () => collapseList(false) } : {})}
             onStop={() => void composer.handleStop()}
             onChatChanged={chatSummary.onChatChanged}
             toolCallCount={turn.toolCalls.length}

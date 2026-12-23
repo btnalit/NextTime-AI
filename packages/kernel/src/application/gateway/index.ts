@@ -129,11 +129,13 @@ export {
 // that would name an ObjectType no published family declares; legacy 705, a pack's LinkType end
 // naming an ObjectType of a family it does not require; legacy 938, a new type or identity key
 // name that is blank, carries an invisible or control character, or names an ObjectType `*`
-// (also at `propose_ontology_change`).
+// (also at `propose_ontology_change`); legacy 530, a draft on the platform-meta ontology's family,
+// which only the platform publishes (`propose_ontology_change`, `publish_ontology_version`).
 export {
   OntologyBaseMovedError,
   OntologyChangeValidationError,
   OntologyDraftNotFoundError,
+  OntologyFamilyReservedError,
   OntologyLinkEndpointError,
   OntologyLinkEndpointOutsideRequiresError,
   OntologyNameInvalidError,
