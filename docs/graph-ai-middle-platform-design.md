@@ -304,6 +304,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | 门上一个可调用的接口 | `Operation`（接口清单的一行，带 `mode`、`blast_radius`、`auto_approvable` 等） | 接口（Operation） | 治理字段以它为准（I8、I17） |
 | 验收条件的一项 | `AcceptanceCheck`，五种：`observe_predicate`、`observe_absent`、`fact_predicate`、`requester_confirm`、`review` | 验收检查 | 「平台检查」只指前三种（平台自己去观察）。执行者自报不是一种验收（I-G5） |
 | 做完了没有，做对了没有 | 执行状态 `GoalRunStatus`；目标结果 `GoalOutcome`（`achieved` / `not_achieved` / `reported`）与依据 `GoalOutcomeBasis` | 执行状态、目标结果 | 两个分开记。`completed` 不等于达成；`reported` 是只读定时运行的「已汇报」，不判达成 |
+| 目标最后交给请求人读的那份文本 | 计划里的 `deliverable`（`GoalDeliverable`：哪一步、它输出里的哪个字段） | 交付物 | 不是产物（`Artifact`，Worker 存下的文件）。它只说哪份输出是结果，不参与验收：有交付物不等于达成 |
 | 一组变更按授权分段应用 | 变更计划（ChangePlan）的核心：干跑计划 + `ChangeSegment` + `ChangeItem`。代码里没有叫 ChangePlan 的类型或表，这个词只指这套核心 | 变更计划 | 一段只属于一个授权主体。来源目前两种：能力包安装、管理员提案 |
 | 管理员 Agent 交给人的一份提案 | `AdminProposal`、`AdminProposalSegment` | 管理员提案 | 它是变更计划的一种来源，不是另一套应用机制：工作区段被应用时记成一条 ChangeSegment，平台段记在平台自己的段表里（§5.10.5） |
 | 代码改动提议 | 尚无（`ChangeProposal` 只是方案里的名字，W5 的决策门没过） | — | 不要和上两行混用 |
@@ -363,6 +364,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | **StepRun** | Governance | 计划里的一步：依赖、输入绑定、状态、尝试次数、失败分类；每次尝试一个 Task | Task 是一次委派，StepRun 跨 Task 保持身份。重试只在这一层 |
 | **WorkerSpec / 运行配置快照** | Governance | 见 §5.9 | 组合不增权（I-G8） |
 | **AcceptanceCheck** | Epistemic | 验收条件的一项，五种（§5.9）。目标级与步骤级各有 | 判定式由入口或规划器起草，请求人确认后才生效。一个例外：`apply_minor` 许可下，小修订给步骤新增的检查由平台代请求人接受（原有检查不能丢、不能改，I-PL3） |
+| **交付物声明** | Governance | 计划的一项（0..1）：哪一步输出里的哪个字段，是这个目标最后交给请求人读的文本。提出和修订时对照那一步的输出约定检查：顶层字段、只能是文本、必填 | 属于计划，不属于步骤：改它不重做任何一步（I-G2）。平台不按字段名猜，没声明就是没有 |
 | **不存在基线** | Epistemic | `observe_absent` 检查开工前平台先看一眼它在不在（`GoalAbsenceBaselineStatus`） | 没看到过它在，就不能拿「不存在」当达成（I-AB1） |
 | **规划轮 / 规划许可** | Governance | 一步失败而平台不会自己重试，或目标的验收没过时，平台按请求人给的许可起一个规划 Task 提修订。提议轮（`proposal`）：目标已暂停等决定，修订由请求人决定。自主轮（`autonomous`，许可 `apply_minor`）：目标继续跑，小修订由平台代请求人接受，大修订暂停等请求人 | 大小由平台的分类规则定，不听规划器自己说；验收没过只开提议轮（I-PL6） |
 | **独立评审** | Epistemic | `review` 检查：平台运行的评审 Worker 按请求人确认过的评分标准打分，是否通过由内核按分数算 | 依据记 `reviewer_assessed`，不记成平台检查 |
@@ -383,6 +385,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 - `StepRun introduced_in PlanRevision`；`StepRun superseded_in PlanRevision`（0..1）；`StepRun depends_on StepRun`（N:M，无环）。
 - `Task executes StepRun`（N:1，带计划版本与尝试号）；步骤尝试的 `Task ran_with` 运行配置快照（1:1；不是步骤尝试的 Task 没有快照）；`ActionRequest raised_in StepRun`（经 Task）。
 - `AcceptanceCheck belongs_to GoalRun | StepRun`；`AcceptanceCheck confirmed_by` 人；平台执行检查时产生 Observation 作证据。
+- `PlanRevision hands_over` 一步输出约定里的一个字段（0..1，`deliverable`）；流程的 `worker` 步可以声明自己的字段是交付物，一个流程至多一步，生成计划时落到计划上。
 - `PlanRevision generated_from Procedure@version`（0..1，只在第一版，`fromProcedure`）；`Trigger pins Procedure@version`（`procedure` 动作）或 `WorkerDefinition@version`（`prompt` 动作）。
 - `Trigger created_by Principal`（人）；`TriggerRevision revises Trigger`；`TriggerRun of Trigger`，`TriggerRun started GoalRun`（0..1）。
 - `AdminProposal proposed_in` 试验工作区，`proposed_by` 管理员 Agent `on_behalf_of` 人；`AdminProposal contains AdminProposalSegment`；`AdminProposalSegment addressed_to` 工作区或平台，工作区段应用后 `recorded_as ChangeSegment`，平台段应用后记在平台的段表里。
@@ -425,7 +428,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 |---|-------|------|
 | I-PL1 | 规划器不能执行：它的 Handle 是封闭的四项（读自己的 Task、列允许的 Operation、交结果、上报自己这次运行的工具调用），不带任何门；交回的修订在内核校验并有人或平台决定之前不产生任何效果 | Handle 范围（`PLANNER_HANDLE_CAPABILITIES`）；报告 schema 不含动作；容器没有出网 |
 | I-PL2 | 规划器提的修订照样过 I-G3、计划校验与修订次数上限 | 同一条修订路径 |
-| I-PL3 | 修订是大是小由平台的规则判，不听规划器说；大修订只有请求人能接受。算大修订的：目标级验收检查有任何改动；未结束的步骤上已声明的检查被丢掉或改动（挪到新步骤、给步骤新增检查不算）；新增或改动的步骤能执行动作；声明了新的门；准入要人介入；会停掉正在跑的工作；能力判不出来。规划器动不了预算 | 修订分类函数（`goal/revision-class.ts`）；规划器输出里没有预算字段 |
+| I-PL3 | 修订是大是小由平台的规则判，不听规划器说；大修订只有请求人能接受。算大修订的：目标级验收检查有任何改动；未结束的步骤上已声明的检查被丢掉或改动（挪到新步骤、给步骤新增检查不算）；新增或改动的步骤能执行动作；声明了新的门；准入要人介入；会停掉正在跑的工作；能力判不出来；交付物换成了别的步骤或字段（漏写交付物的报告会被退回重写）。规划器动不了预算 | 修订分类函数（`goal/revision-class.ts`）；规划器输出里没有预算字段 |
 | I-PL4 | 一个规划轮属于一次暂停（自主轮属于那一段运行）：人先动了或计划已被修订，这一轮作废，迟到的结果只记录不生效 | 规划轮行绑它的判断点与基线版本；离开时置 `abandoned` |
 | I-PL5 | 平台从不替人解除人下的暂停或锁定 | 恢复与解除锁定的能力只在 human 通道 |
 | I-PL6 | 验收没过之后的规划轮只能是提议轮 | 数据库约束 |
