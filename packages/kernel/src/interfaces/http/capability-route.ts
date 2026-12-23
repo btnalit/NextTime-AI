@@ -127,6 +127,7 @@ import {
   OntologyBaseMovedError,
   OntologyChangeValidationError,
   OntologyDraftNotFoundError,
+  OntologyFamilyReservedError,
   OntologyLinkEndpointError,
   OntologyLinkEndpointOutsideRequiresError,
   OntologyNameInvalidError,
@@ -879,6 +880,11 @@ function mapCapabilityErrorByClass(err: unknown, capability: string): ErrorMappi
   // (someone published another version since) — its own code so the console can tell the
   // proposer to propose again from the current version, not just "conflict".
   if (err instanceof OntologyBaseMovedError) {
+    return { status: 409, code: err.code, message: err.message };
+  }
+  // Legacy 530: a draft on the platform-meta ontology's family — `propose_ontology_change`,
+  // `publish_ontology_version`. Only the platform publishes that family; nothing was written.
+  if (err instanceof OntologyFamilyReservedError) {
     return { status: 409, code: err.code, message: err.message };
   }
   // I-P1 (S10 P0): an ObjectType / ActionType name another published ontology family already

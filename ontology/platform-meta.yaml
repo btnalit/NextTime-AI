@@ -9,6 +9,12 @@
 # why this happens at bootstrap time rather than inside a SQL migration (`ontology_versions` rows
 # are workspace-scoped; migrations run once per database, before any workspace exists).
 #
+# What a release adds here reaches the workspaces that already exist too: the kernel's start publishes
+# whatever a workspace's platform-meta ontology is missing as its next version (legacy 530,
+# `syncPlatformMetaOntology`; one audit row per workspace, `ontology.platform_meta_published`). It
+# only adds — an ObjectType by name, a LinkType by name + domain + range. Removing a type or
+# narrowing a LinkType here changes new workspaces only; the existing ones need a migration.
+#
 # Schema (packages/kernel/src/substrate/ontology/loader.ts `OntologyDefinitionSchema` is
 # authoritative): `objectTypes: [{name, description}]`, `linkTypes: [{name, domain, range,
 # description}]`. I2 ("Link 符合 LinkType 的 domain/range") requires both `domain` and `range` on
