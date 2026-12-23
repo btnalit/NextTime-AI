@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "host": {
-    "version": "v0.70.1",
-    "appliedOn": "2026-11-27"
+    "version": "v0.74.0",
+    "appliedOn": "2026-12-23"
   },
   "cadence": {
     "hostLagRemindReleases": 3,
@@ -25,7 +25,7 @@
     "CLAUDE.md": { "ceiling": 8000, "target": 8000 },
     "docs/STATUS.md": { "ceiling": 230000, "target": 120000 },
     "docs/development-tasks.md": { "ceiling": 440000, "target": 200000 },
-    "docs/runbooks/release.md": { "ceiling": 250000, "target": 150000 }
+    "docs/runbooks/release.md": { "ceiling": 200000, "target": 150000 }
   },
   "release": {
     "hostStepTagFromSection": 222,
