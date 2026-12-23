@@ -298,6 +298,22 @@ export function loadPlatformMetaDefinition(
   return loadOntologyDefinitionFile(path.join(dir, 'platform-meta.yaml'));
 }
 
+/** Publishes a version of the platform-meta family — the platform's own file, written with no caller
+ *  (S11 AA3a: `platform`, here and nowhere else in this module). Without an `id` it is the
+ *  workspace's first, under a fresh one; legacy 706: found again by its name, which is reserved
+ *  (F3). */
+function publishPlatformMeta(
+  client: PoolClient,
+  workspaceId: string,
+  input: Pick<PublishOntologyVersionInput, 'id' | 'definition' | 'principalId'>,
+): Promise<OntologyVersionRow> {
+  return publishOntologyVersion(client, workspaceId, {
+    ...input,
+    origin: 'platform',
+    family: PLATFORM_META_ONTOLOGY_FAMILY,
+  });
+}
+
 /** Reads the platform-meta ontology's `objectTypes`/`linkTypes` file from `dir` (default:
  *  `resolveOntologyDir()`) and publishes it for `workspaceId`/`principalId` — the one call
  *  `create-workspace` makes. */
@@ -308,14 +324,7 @@ export async function seedPlatformMetaOntology(
   dir: string = resolveOntologyDir(),
 ): Promise<OntologyVersionRow> {
   const definition = await loadPlatformMetaDefinition(dir);
-  // S11 AA3a: the platform's own file, written with no caller. Legacy 706: named `platform-meta`
-  // (its id stays a fresh one per workspace; the name is reserved, F3).
-  return publishOntologyVersion(client, workspaceId, {
-    definition,
-    principalId,
-    origin: 'platform',
-    family: PLATFORM_META_ONTOLOGY_FAMILY,
-  });
+  return publishPlatformMeta(client, workspaceId, { definition, principalId });
 }
 
 /** The names a platform-meta update added, per section; a LinkType's once per signature added. */
@@ -410,12 +419,10 @@ export async function syncPlatformMetaOntology(
   await lockOntologyNamespace(client, workspaceId);
   const missing = await look();
   if (missing === null) return null;
-  const row = await publishOntologyVersion(client, workspaceId, {
+  const row = await publishPlatformMeta(client, workspaceId, {
     ...(missing.id === null ? {} : { id: missing.id }),
     definition: missing.definition,
     principalId: await publisher(),
-    origin: 'platform',
-    family: PLATFORM_META_ONTOLOGY_FAMILY,
   });
   return { row, added: missing.added };
 }
