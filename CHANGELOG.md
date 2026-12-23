@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.75.0](https://github.com/btnalit/NextTime-AI/compare/v0.74.0...v0.75.0) (2026-12-23)
+
+
+### Features
+
+* **goal:** read operation and approval steps stored by a later version (GO19-0) ([#1893](https://github.com/btnalit/NextTime-AI/issues/1893)) ([d627dfe](https://github.com/btnalit/NextTime-AI/commit/d627dfe1a3b703ff12cb7ac1807fa2a2c1b05a20))
+* **shared:** read an acceptance check's intent in stored plans and Procedures (RS2-0) ([#1904](https://github.com/btnalit/NextTime-AI/issues/1904)) ([1259c46](https://github.com/btnalit/NextTime-AI/commit/1259c467943152be03becc57598c053c9ccbd66c))
+
+
+### Bug Fixes
+
+* **kernel:** bring every workspace's platform ontology up to the release at start ([#1890](https://github.com/btnalit/NextTime-AI/issues/1890)) ([04bb900](https://github.com/btnalit/NextTime-AI/commit/04bb9000cb736a26297baef4c5ad36cbd71b983b))
+* **web:** line up filter bars, fold the chat list away, name the actions column ([#1891](https://github.com/btnalit/NextTime-AI/issues/1891)) ([3a2cd34](https://github.com/btnalit/NextTime-AI/commit/3a2cd3429e8d15fe730eefb41cf207f1bb72d887))
+
 ## [0.74.0](https://github.com/btnalit/NextTime-AI/compare/v0.73.0...v0.74.0) (2026-12-23)
 
 

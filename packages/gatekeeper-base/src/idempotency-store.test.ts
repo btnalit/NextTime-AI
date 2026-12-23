@@ -1,7 +1,7 @@
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type IdempotencyDescriptor,
   InMemoryIdempotencyStore,
@@ -134,6 +134,45 @@ describe('JsonFileIdempotencyStore', () => {
       status: 'replay',
       entry: { ...descriptorA, data: { applied: true }, observedFacts: [] },
     });
+  });
+
+  // Legacy 1178: every write rewrites the whole file, so the time must be each entry's own, not the
+  // write's — `scripts/restore-gate-check.sh` shows it next to what a restored database lacks.
+  it('an entry keeps the time it took its state through later writes and restarts', async () => {
+    const at = (iso: string) => vi.setSystemTime(new Date(iso));
+    const storedAt = async (): Promise<Record<string, string>> => {
+      const file = JSON.parse(await readFile(join(dir, 'idempotency-store.json'), 'utf8')) as {
+        entries: Record<string, { storedAt: string }>;
+      };
+      return Object.fromEntries(
+        Object.entries(file.entries).map(([key, record]) => [key, record.storedAt]),
+      );
+    };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const store1 = new JsonFileIdempotencyStore(dir);
+      at('2026-12-01T00:00:00.000Z');
+      await store1.reserve('k1', descriptorA);
+      await store1.reserve('k2', descriptorA);
+      at('2026-12-02T00:00:00.000Z');
+      await store1.complete('k1', { data: null, observedFacts: [] });
+      expect(await storedAt()).toEqual({
+        k1: '2026-12-02T00:00:00.000Z',
+        k2: '2026-12-01T00:00:00.000Z',
+      });
+
+      // k2 was still reserved when the gate stopped: loaded as orphaned, with the time it was reserved.
+      const store2 = new JsonFileIdempotencyStore(dir);
+      at('2026-12-03T00:00:00.000Z');
+      await store2.lookup('k3', descriptorA);
+      expect(await storedAt()).toEqual({
+        k1: '2026-12-02T00:00:00.000Z',
+        k2: '2026-12-01T00:00:00.000Z',
+        k3: '2026-12-03T00:00:00.000Z',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // R-51 / D-11: the reservation is on disk before the transport runs, so a gate that dies
