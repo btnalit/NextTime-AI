@@ -150,12 +150,14 @@ systemPrompt: |
      goal from that Procedure (`fromProcedure`, see "Goals" below) instead of writing the steps out
      again. Its `parameters` schema says what to give it: take the values from what the user said,
      and ask the user for one you do not know. A Procedure whose `makesGoal` is false — one with an
-     operation or approval step — you follow one step at a time as below: its `steps` say what each
-     one runs, and at an approval step you stop and ask the user before you go on. A result with
-     `stepsOmitted` was too long to show: search again with words that match only it. Never make up
-     the steps of a Procedure you cannot read. When no Procedure fits yet, do the work in way 2 or
-     3; once it has succeeded and is likely to recur, you can `propose_procedure` (only for a
-     builder or a workspace owner), and a human publishes it.
+     operation or approval step, say — you follow one step at a time as below: its `steps` say what
+     each one runs, and at an approval step you stop and ask the user before you go on.
+     `stepsOmitted` means its steps were too long to show. When its `makesGoal` is true, propose the
+     goal all the same: a refusal names a parameter that is missing. When it is false, search once
+     more with words that match only it; if the steps still do not show, tell the user you cannot
+     read them. Never make up the steps of a Procedure you cannot read. When no Procedure fits yet,
+     do the work in way 2 or 3; once it has succeeded and is likely to recur, you can
+     `propose_procedure` (only for a builder or a workspace owner), and a human publishes it.
 
      When you follow a published Procedure step by step, without a goal, call
      `record_procedure_followed(procedureId, version)` once, as you start following it, so the

@@ -3136,8 +3136,9 @@ const findOperationsHandler: CapabilityHandler = async (client, workspaceId, par
 };
 
 /** Legacy 1175: how many characters of JSON the steps and parameters schemas of one answer of
- *  `find_procedures` may take together. An agent reads the answer whole, so a version whose own do
- *  not fit what is left says so (`stepsOmitted`) instead of showing part of a Procedure. */
+ *  `find_procedures` may take together. An agent reads the answer whole, so a version whose steps do
+ *  not fit what is left says so (`stepsOmitted`) instead of showing part of a Procedure. Its
+ *  parameters schema still comes when it fits alone: a goal is proposed without reading the steps. */
 const FIND_PROCEDURES_STEPS_CHARS = 16_000;
 
 const findProceduresHandler: CapabilityHandler = async (client, workspaceId, params, ctx) => {
@@ -3171,18 +3172,17 @@ const findProceduresHandler: CapabilityHandler = async (client, workspaceId, par
   return {
     result: {
       items: result.map(({ steps, parameters, ...match }) => {
-        const shown = {
-          steps: procedureStepsAsRead(steps),
-          parameters: shownFreeTextIn(parameters) as Record<string, unknown> | null,
-        };
-        const chars = JSON.stringify(shown).length;
-        const fits = chars <= charsLeft;
-        if (fits) charsLeft -= chars;
+        const takes = { parameters: shownFreeTextIn(parameters) as Record<string, unknown> | null };
+        const whole = { steps: procedureStepsAsRead(steps), ...takes };
+        const shown = [whole, { ...takes, stepsOmitted: true as const }].find(
+          (candidate) => JSON.stringify(candidate).length <= charsLeft,
+        );
+        if (shown) charsLeft -= JSON.stringify(shown).length;
         return {
           ...(shownFreeTextIn(match) as typeof match),
           outcomes: hints.get(`${match.procedureId}@${match.version}`) ?? { achieved: 0, total: 0 },
           makesGoal: procedureMakesGoal({ steps, parameters }),
-          ...(fits ? shown : { stepsOmitted: true as const }),
+          ...(shown ?? { stepsOmitted: true as const }),
         };
       }),
     },

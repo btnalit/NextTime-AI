@@ -403,6 +403,22 @@ describe('procedureMakesGoal (legacy 1175)', () => {
     expect(problemsOf(() => expandProcedure(made, undefined))).not.toEqual([]);
   });
 
+  it.each([
+    [
+      'a verify step whose words are too long',
+      [worker(), { ...verify, description: 'x'.repeat(2_001) }],
+    ],
+    [
+      'verify steps whose words are too long together',
+      [worker(), ...[1, 2].map(() => ({ ...verify, description: 'x'.repeat(1_500) }))],
+    ],
+    ['more worker steps than a plan takes', Array.from({ length: 51 }, () => worker())],
+  ])('is false for one with %s, and nothing is thrown', (_name, steps) => {
+    const made = template(steps);
+    expect(procedureTemplateProblems(made)).toEqual([expect.stringContaining('Too big')]);
+    expect(procedureMakesGoal(made)).toBe(false);
+  });
+
   it('is false for one whose plan would not pass, published before that was checked', () => {
     expect(procedureMakesGoal(template([worker({ dependsOn: ['missing'] })]))).toBe(false);
     expect(procedureMakesGoal(template([worker({ input: { password: FAKE } })]))).toBe(false);

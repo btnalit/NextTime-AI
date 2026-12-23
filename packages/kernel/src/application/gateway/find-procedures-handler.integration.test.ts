@@ -222,17 +222,54 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
+    it('one too long for a plan makes no goal, and the others of the answer still come', async () => {
+      const need = oneNeed();
+      const work = { kind: 'worker', definitionId, version: 1 } as const;
+      const steps: ProposeProcedureContent['steps'] = [
+        work,
+        { kind: 'verify', description: 'x'.repeat(2_001) },
+      ];
+      const tooLong = await publish(need, { steps });
+      const other = await publish(need, { steps: [work] });
+      const found = await find(need);
+      expect(found.get(tooLong)).toMatchObject({ makesGoal: false, steps });
+      expect(found.get(other)).toMatchObject({ makesGoal: true, steps: [work] });
+    });
+
+    it('one whose steps do not fit still says what a goal made from it takes', async () => {
+      const need = oneNeed();
+      const id = await publish(need, {
+        steps: Array.from({ length: 9 }, () => ({
+          kind: 'worker',
+          definitionId,
+          version: 1,
+          description: 'x'.repeat(2_000),
+        })),
+        parameters: SITE,
+      });
+      const found = (await find(need)).get(id);
+      expect(found).toMatchObject({ makesGoal: true, parameters: SITE, stepsOmitted: true });
+      expect(found).not.toHaveProperty('steps');
+    });
+
     it('steps that do not fit the answer are left out whole, and the result says so', async () => {
       const need = oneNeed();
       const long = (chars: number): ProposeProcedureContent['steps'] => [
         { kind: 'approval', description: 'x'.repeat(chars) },
       ];
       const tooLong = await publish(need, { steps: long(16_000) });
+      const tooLongWhole = await publish(need, {
+        steps: long(16_000),
+        parameters: { type: 'object', description: 'x'.repeat(16_000) },
+      });
       const short = await Promise.all([1, 2, 3].map(() => publish(need, { steps: long(7_000) })));
       const found = await find(need);
       expect(found.get(tooLong)).toMatchObject({ makesGoal: false, stepsOmitted: true });
       expect(found.get(tooLong)).not.toHaveProperty('steps');
-      expect(found.get(tooLong)).not.toHaveProperty('parameters');
+      expect(found.get(tooLong)).toHaveProperty('parameters', null);
+      expect(found.get(tooLongWhole)).toMatchObject({ stepsOmitted: true });
+      expect(found.get(tooLongWhole)).not.toHaveProperty('steps');
+      expect(found.get(tooLongWhole)).not.toHaveProperty('parameters');
       // Two of the three fit together; which two is the results' own order.
       const shown = short.map((id) => found.get(id)).filter((item) => item?.steps !== undefined);
       expect(shown).toHaveLength(2);

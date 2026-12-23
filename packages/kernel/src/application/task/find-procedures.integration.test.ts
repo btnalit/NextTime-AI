@@ -206,12 +206,14 @@ describe.runIf(DATABASE_URL !== undefined)(
         }),
       );
       await inTx((client) => publishProcedure(client, workspaceId, ownerId, draft.id));
-      await inTx((client) => deprecateProcedure(client, workspaceId, draft.id));
+      const found = () =>
+        inTx((client) =>
+          findProcedures(client, workspaceId, { parentAuthority: 'unconstrained' }, unique),
+        );
+      expect(await found()).toHaveLength(1);
 
-      const matches = await inTx((client) =>
-        findProcedures(client, workspaceId, { parentAuthority: entryScope() }, unique),
-      );
-      expect(matches).toEqual([]);
+      await inTx((client) => deprecateProcedure(client, workspaceId, draft.id));
+      expect(await found()).toEqual([]);
     });
 
     it('an observe-mode step is usable by a Handle caller with no gate scope, unless its member excluded the gate (D4 revoked)', async () => {

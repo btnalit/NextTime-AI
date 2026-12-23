@@ -282,12 +282,12 @@ export function procedureTemplateProblems(template: PlanContent): readonly strin
   try {
     refusePlanCredentials(planShape(built.plan));
   } catch (err) {
-    if (
-      !(err instanceof TextCarriesCredentialsError || err instanceof RedactedTextSubmittedError)
-    ) {
+    if (err instanceof TextCarriesCredentialsError || err instanceof RedactedTextSubmittedError) {
+      planProblems.push(err.message);
+    } else if (!(err instanceof GoalPlanValidationError)) {
       throw err;
     }
-    planProblems.push(err.message);
+    // A plan of no valid shape: `parsePlan` says so below.
   }
   try {
     parsePlan(built.plan);
