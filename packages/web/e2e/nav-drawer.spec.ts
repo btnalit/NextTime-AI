@@ -4,8 +4,9 @@ import {
   signInAsFreshOwner,
 } from './journeys/helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from './lib/auth.js';
-import { openNavDrawer, openUserMenu, signOut } from './lib/nav.js';
+import { openNavDrawer, openUserMenu, signOut, unfoldNavGroups } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
+import { expectWorkspace, workspaceSwitcher } from './lib/workspace-switcher.js';
 
 /**
  * e2e/nav-drawer.spec.ts (legacies 596 and 610, UX acceptance of #924): a person in a trial
@@ -39,15 +40,14 @@ test.describe('legacies 596 / 610: a trial workspace marked, and the drawer at 3
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
     await selectOwnedWorkspace(page);
 
-    // --- 1440: the caption 「工作区 · 试验 · 所有者」, and in English it stays inside its card ----
+    // --- 1440: the caption 「试验 所有者」, and in English it stays inside its row --------------
     const sidebar = page.locator('aside.sidebar');
     await expect(sidebar.getByTestId('sidebar-workspace-trial')).toBeVisible({ timeout: 15_000 });
     // Batch 1: the interface language is in the user menu, each language named in itself.
     await openUserMenu(page);
     await page.getByRole('menuitemradio', { name: 'English' }).click();
-    const caption = sidebar.locator('.sidebar-workspace-caption');
+    const caption = sidebar.locator('.scope-caption');
     await expect(caption).toContainText('Owner');
-    // Wider than the card in English (UX on #924: 200px of content, 177px of card); it wraps.
     expect(await caption.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(
       await caption.evaluate((el) => {
@@ -67,7 +67,7 @@ test.describe('legacies 596 / 610: a trial workspace marked, and the drawer at 3
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
 
-    // --- 390: the drawer is labelled and carries the workspace block and its switcher ---------
+    // --- 390: the drawer is labelled and carries the workspace header and its switcher --------
     await openNavDrawer(page);
     const drawer = page.locator('.nav-drawer');
     await expect(drawer).toBeVisible();
@@ -77,29 +77,34 @@ test.describe('legacies 596 / 610: a trial workspace marked, and the drawer at 3
     await expect(drawer.getByTestId('sidebar-workspace-trial')).toBeVisible();
     // D8: the same items as the wide sidebar — the user menu included.
     await expect(drawer.getByRole('button', { name: /^账户菜单/ })).toBeVisible();
-    const switcher = drawer.getByTestId('workspace-switcher');
-    await expect(switcher).toBeVisible();
-    await expect(switcher.locator('option', { hasText: `${workspaceName}（试验）` })).toHaveCount(
-      1,
-    );
+    // Batch 7b: every row a finger presses is at least 44px tall, folded groups included; the
+    // groups open, and nothing in them is smaller.
+    await unfoldNavGroups(page);
+    const heights = await drawer
+      .locator('a:visible, button:visible')
+      .evaluateAll((nodes) =>
+        nodes.map((node) => [node.textContent, node.getBoundingClientRect().height] as const),
+      );
+    expect(heights.length).toBeGreaterThan(13);
+    expect(heights.filter(([, height]) => height < 44)).toEqual([]);
     expect(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 
     // --- 390: switching from the drawer works — to the standard membership and back ------------
-    const standard = switcher.locator('option', { hasNotText: '（试验）' });
+    await workspaceSwitcher(page).click();
+    const options = page.getByTestId('workspace-option');
+    await expect(options.filter({ hasText: `${workspaceName}（试验）` })).toHaveCount(1);
+    const standard = options.filter({ hasNotText: '（试验）' });
     await expect(standard).toHaveCount(1);
-    const standardId = (await standard.getAttribute('value')) ?? '';
+    const standardId = (await standard.getAttribute('data-workspace-id')) ?? '';
     expect(standardId).not.toBe('');
-    await switcher.selectOption(standardId);
+    await standard.click();
     await expect(topBarIdentity).not.toContainText('（试验）', { timeout: 15_000 });
     // The switch stays on this page or lands on 今天; whether that closed the drawer depends on it,
     // so close it (a no-op when already shut) and open it again to read the switcher afresh.
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
     await openNavDrawer(page);
-    await expect(drawer.getByTestId('workspace-switcher')).toHaveValue(standardId, {
-      timeout: 15_000,
-    });
-    await expect(drawer.getByTestId('workspace-switcher')).toBeEnabled();
+    await expectWorkspace(page, standardId);
     await expect(drawer.getByTestId('sidebar-workspace-trial')).toHaveCount(0);
   });
 });

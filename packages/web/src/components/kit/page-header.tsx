@@ -77,8 +77,8 @@ export function PageHeader({
                 // eslint-disable-next-line react/no-array-index-key -- crumbs are a fixed, ordered trail
                 <li key={`${index}:${crumb.label}`} className="flex items-center gap-x-1">
                   {index > 0 ? (
-                    <span aria-hidden="true" className="text-border-strong">
-                      /
+                    <span aria-hidden="true" className="text-text-3">
+                      ›
                     </span>
                   ) : null}
                   {crumb.href !== undefined && !last ? (
@@ -108,13 +108,13 @@ export function PageHeader({
             // The "!" sits beside the heading, not inside it, so the page's <h1> is named by its
             // title alone.
             <div className="with-info-tip">
-              <h1 className="text-24 font-semibold text-text">{title}</h1>
+              <h1 className="text-19 font-semibold text-text">{title}</h1>
               <InfoTip topic={titleInfo.topic} className="field-info">
                 {titleInfo.text}
               </InfoTip>
             </div>
           ) : (
-            <h1 className="text-24 font-semibold text-text">{title}</h1>
+            <h1 className="text-19 font-semibold text-text">{title}</h1>
           )}
           {description !== undefined ? <p className="text-13 text-text-3">{description}</p> : null}
         </div>

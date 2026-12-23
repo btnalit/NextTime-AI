@@ -21,6 +21,7 @@ import { type NavSection, hrefs } from '../../lib/router.js';
 import { loadSidebarCollapsed, saveSidebarCollapsed } from '../../lib/shortcuts.js';
 import { useApiKeyDraftBoundary } from '../../session/useApiKeyDraftBoundary.js';
 import { useToast } from '../kit/toast.js';
+import { ConnectionBar, useConnectionDown } from './ConnectionBar.js';
 import { MobileTopBar, NavDrawer, Sidebar, scopedWorkspacePurpose } from './Sidebar.js';
 import { ShellActionsProvider } from './shell-actions.js';
 import { useKernelVersion } from './useKernelVersion.js';
@@ -87,13 +88,14 @@ export function AppShell({
   // pages under the shell read the same number (`useAdminProposalCountValue`).
   const adminProposalCount = useAdminProposalCount(http, pushes);
   const wsStatus = useWsStatus(pushes);
+  const disconnected = useConnectionDown(wsStatus);
   const { workspaceName, role, principalId } = useWorkspaceIdentity(http);
-  // Console redesign batch 1b (D10): 「等你决定」, read once here — the bell, 今天 and 待我审批's
+  // Console redesign batch 1b (D10): 「等你决定」, read once here — the bell, 今天 and 审批中心's
   // badge (its action approvals, until the approvals center holds every kind) read this result.
   const decisions = useDecisions(http, pushes, principalId, adminProposalCount);
   // CB7 (C-007): the reader's own notifications — the bell's 通知, read once here too.
   const notifications = useNotifications(http, pushes);
-  // Batch 3 (D3): 待我审批 is 审批中心 — its badge counts every tab: the actions, the connection
+  // Batch 3 (D3): 审批中心 is 审批中心 — its badge counts every tab: the actions, the connection
   // requests and the admin proposals (`decisionCounts`'s 审批 figure). Without the actions queue
   // (a role that does not read it) there is no badge, as before.
   const pendingCount = decisions.actionCount === null ? null : decisions.counts.approvals;
@@ -204,7 +206,7 @@ export function AppShell({
   const sidebarProps = {
     active,
     pendingCount,
-    wsStatus,
+    goalCount: decisions.counts.goals,
     workspaceName,
     role,
     authMode,
@@ -216,22 +218,26 @@ export function AppShell({
     platformRole,
     kernelVersion,
     currentUser,
+    userId,
     settingsReturn,
   };
   return (
     <DecisionsProvider value={decisions}>
       <NotificationsProvider value={notifications}>
         <ShellActionsProvider value={shell.actions}>
-          <div className="shell" data-rail={rail || undefined}>
+          <div
+            className="shell"
+            data-rail={rail || undefined}
+            data-disconnected={disconnected || undefined}
+          >
             {isNarrow ? (
               <MobileTopBar
                 pageTitle={pageTitle}
                 workspaceName={workspaceName}
                 workspacePurpose={scopedWorkspacePurpose(memberships, selectedWorkspaceId)}
                 role={role}
-                wsStatus={wsStatus}
                 onOpenMenu={() => setDrawerOpen(true)}
-                showBell={surfaceOf(active) === 'workspace'}
+                inWorkspace={surfaceOf(active) === 'workspace'}
                 onPlatform={isAdmin && surfaceOf(active) === 'platform'}
               />
             ) : (
@@ -242,6 +248,7 @@ export function AppShell({
               />
             )}
             <main className="main">
+              <ConnectionBar status={wsStatus} down={disconnected} />
               <AdminProposalCountProvider value={adminProposalCount}>
                 {children}
               </AdminProposalCountProvider>

@@ -33,7 +33,7 @@ export interface PlatformWorkspacesPageProps {
   /** The signed-in administrator's own workspace memberships — the only workspaces whose own
    *  (`scope:'workspace'`) configuration pages they can actually open. */
   readonly memberships: readonly WireMembership[];
-  /** Switch the session to `workspaceId` and land on its 成员与授权 page. */
+  /** Switch the session to `workspaceId` and land on its 成员 page. */
   readonly onOpenWorkspaceConfig: (workspaceId: string) => void;
   /** The signed-in administrator's user id — the new-workspace form's default owner. */
   readonly currentUserId?: string;
@@ -120,7 +120,7 @@ function listParams(filters: Filters): Readonly<Record<string, unknown>> {
  *
  * `list_platform_models` is the llm-proxy catalog as the platform plane reads it: an administrator
  * configuring a workspace they are not a member of cannot use the workspace-scoped `list_models`.
- * The per-workspace configuration pages themselves (成员与授权, 访问, 能力目录 …) are unchanged
+ * The per-workspace configuration pages themselves (成员, 访问, 能力目录 …) are unchanged
  * `scope:'workspace'` pages — reaching them still means *being* in the workspace, so the drawer
  * offers the switch only when the administrator is already a member (P-A2 deliberately does not
  * implement acting in a workspace without a membership).

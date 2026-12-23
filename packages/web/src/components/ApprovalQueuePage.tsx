@@ -117,7 +117,7 @@ function waitingLabel(iso: string | undefined, t: Translate): string {
 }
 
 /**
- * components/ApprovalQueuePage: 待我审批 Approvals — the caller's own I14-scoped queue
+ * components/ApprovalQueuePage: 审批中心 Approvals — the caller's own I14-scoped queue
  * (`list_pending`, design doc §7.6/§8.5) as a master-detail layout (console redesign P3-4, V6):
  * a list pane (or, ≤1179px, a list-only page) and a detail pane/`kit/sheet` for one selected
  * ActionRequest. The queue's own state and decision handling live in `components/approvals/
@@ -233,7 +233,7 @@ export function ApprovalQueuePage({
     <div className="page approvals-page">
       <PageHeader
         breadcrumb={breadcrumbFor('approvals', t)}
-        title={t('待我审批', 'Approvals')}
+        title={t('审批中心', 'Approvals')}
         description={description}
         actions={
           shownSection === 'actions' && filter === 'pending' ? (

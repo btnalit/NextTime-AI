@@ -16,6 +16,7 @@ export type IconName =
   | 'copy'
   | 'check'
   | 'chevron-right'
+  | 'chevron-down'
   | 'alert'
   | 'info'
   | 'plus'
@@ -66,7 +67,11 @@ export type IconName =
   | 'external'
   | 'sidebar'
   // C-005: 附加文件 (the message box's file button) and a chat's files.
-  | 'paperclip';
+  | 'paperclip'
+  // The round-4 shell: 今天, 图谱, 审计 in the sidebar.
+  | 'sun'
+  | 'nodes'
+  | 'document';
 
 const PATHS: Readonly<Record<IconName, string>> = {
   chat: 'M4 5h16v10H9l-5 4V5z',
@@ -77,6 +82,7 @@ const PATHS: Readonly<Record<IconName, string>> = {
   copy: 'M8 8h11v11H8zM5 16V5h11',
   check: 'M5 12.5 9.5 17 19 7.5',
   'chevron-right': 'M9 6l6 6-6 6',
+  'chevron-down': 'M6 9l6 6 6-6',
   alert: 'M12 3 2.5 20h19L12 3zm0 6v5m0 3v.5',
   info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 8v5m0-8.5v.5',
   plus: 'M12 5v14M5 12h14',
@@ -116,6 +122,10 @@ const PATHS: Readonly<Record<IconName, string>> = {
     'M12 1.5 14 3.5 12 5.5 10 3.5zM12 5.5V8M8 8h8a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3zM9 13v.01M15 13v.01M9 17h6',
   bell: 'M6 16v-5a6 6 0 1 1 12 0v5l1.5 2h-15L6 16zM10 20.5a2 2 0 0 0 4 0',
   home: 'M4 11 12 4l8 7M6 9.5V20h12V9.5M10 20v-5h4v5',
+  sun: 'M12 4V2m0 20v-2M4 12H2m20 0h-2M5.6 5.6 4.2 4.2m15.6 15.6-1.4-1.4M5.6 18.4l-1.4 1.4M19.8 4.2l-1.4 1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+  nodes:
+    'M6 6a2 2 0 1 0 0 .1M18 6a2 2 0 1 0 0 .1M12 18a2 2 0 1 0 0 .1M7.5 7.5l3.5 9M16.5 7.5l-3.5 9M8 6h8',
+  document: 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7',
   keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10',
   external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
   // Batch 6 (D8): a window with its left panel — the sidebar collapse toggle.

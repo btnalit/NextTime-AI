@@ -27,7 +27,7 @@ export interface Decisions {
   /** Oldest first. */
   readonly items: readonly DecisionItem[];
   readonly counts: DecisionCounts;
-  /** Action requests pending this person's approval — 待我审批's badge until the approvals center
+  /** Action requests pending this person's approval — 审批中心's badge until the approvals center
    *  takes in the other two kinds (batch 3); `null` for a role that does not read the queue. */
   readonly actionCount: number | null;
   /** `false` until every read this person makes has answered once. */

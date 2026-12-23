@@ -450,18 +450,9 @@ describe('ChatListPage rename (W1)', () => {
   });
 });
 
-describe('ChatListPage new chat', () => {
-  it('creates a chat and opens it', async () => {
-    const client = scriptedClient({
-      list_chats: () => ({ items: [] }),
-      new_chat: () => chat({ id: 'c-new', title: null }),
-    });
-    const { onSelectChat } = renderList(client);
-    await screen.findByTestId('chats-empty');
-    await act(async () => {
-      fireEvent.click(screen.getAllByRole('button', { name: /新对话/ })[0] as HTMLElement);
-    });
-    await waitFor(() => expect(onSelectChat).toHaveBeenCalledWith('c-new'));
-    expect(client.calls.at(-1)).toEqual({ name: 'new_chat', params: {} });
-  });
+// Design-gap 2026-12-23, batch 7b: 新对话 is in the shell on every page, once — not here too.
+it('starts no chat of its own', async () => {
+  renderList(scriptedClient({ list_chats: () => ({ items: [] }) }));
+  await screen.findByTestId('chats-empty');
+  expect(screen.queryByRole('button', { name: /新对话/ })).toBeNull();
 });

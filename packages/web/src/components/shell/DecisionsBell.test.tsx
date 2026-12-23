@@ -100,12 +100,12 @@ describe('DecisionsBell', () => {
     ).toBe('#/work/approvals/1');
     const foot = within(popover).getAllByRole('link').slice(-2);
     expect(foot.map((a) => a.getAttribute('href'))).toEqual(['#/work/approvals', '#/work/goals']);
-    expect(foot.map((a) => a.textContent)).toEqual(['待我审批1', '目标1']);
+    expect(foot.map((a) => a.textContent)).toEqual(['审批中心1', '目标1']);
   });
 
-  it("gives 「待我审批」 the nav badge's number: connection requests count with the actions", () => {
+  it("gives 「审批中心」 the nav badge's number: connection requests count with the actions", () => {
     // One decidable action and one connection request (legacy 1023: the footer said 1 while the
-    // sidebar's 「待我审批」 said 2 on the same screen).
+    // sidebar's 「审批中心」 said 2 on the same screen).
     renderBell(
       decisions({
         items: [
@@ -121,8 +121,8 @@ describe('DecisionsBell', () => {
       }),
     );
     const popover = openBell();
-    const foot = within(popover).getByRole('link', { name: /^待我审批/ });
-    expect(foot.textContent).toBe('待我审批2');
+    const foot = within(popover).getByRole('link', { name: /^审批中心/ });
+    expect(foot.textContent).toBe('审批中心2');
   });
 
   it('shows the first few and sends the rest to 今天', () => {
@@ -157,7 +157,7 @@ describe('DecisionsBell', () => {
     expect(screen.queryByTestId('decisions-bell')).toBeNull();
   });
 
-  it('leaves 待我审批 out of the footer for a role that does not read the queue', () => {
+  it('leaves 审批中心 out of the footer for a role that does not read the queue', () => {
     renderBell(decisions({ items: [], actionCount: null }));
     const links = within(openBell()).getAllByRole('link');
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['#/work/goals']);

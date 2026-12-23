@@ -1,5 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
-import { navLink, signOut } from '../lib/nav.js';
+import { navLink, newChatButton, signOut } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import {
   OWNER_API_KEY,
@@ -182,7 +182,7 @@ test.describe('Journey ④: 追溯"agent 为什么这么说"', () => {
 
     // --- 1. 对话: 发一条引用了这个 Fact id 的消息 ------------------------------------------------
     await goToByLabel(page, '对话');
-    await page.locator('header').getByRole('button', { name: '新对话' }).click();
+    await newChatButton(page).click();
     await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
     const prompt = `追溯测试 ${factId}`;
     await page.getByPlaceholder('输入消息…').fill(prompt);

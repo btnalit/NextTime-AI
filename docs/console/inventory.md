@@ -10,7 +10,7 @@
 
 **角色口径**。工作区角色 5 个：所有者 owner、构建者 builder、运维 operator、成员 member、审计员 auditor。平台角色 2 个：管理员 admin、普通用户。下表的「审批人」指运维和所有者（`list_pending`、`approve` 的最低角色是 operator）。「全员」指工作区内任何角色。
 
-**侧栏可见性规则**（`components/shell/Sidebar.tsx`，控制台重构第 1 批起）：工作区控制台分「工作、审批、能力、管理」四组（原「我的」两页第 2 批并入「设置」）；「能力」「管理」两组对确认是成员角色的人、以及没有工作区的会话整组隐藏（原「治理」组的规则）；组内单项再按 `ROUTE_REQUIRES` 过滤，一组里一项都不剩时整组不出现（D9）。平台页面只对平台管理员可见，在单独的「平台管理」外壳里（D1），概览之后分「租户、接入与模型、管理员智能体、运行与维护、设置与审计」五组；个人的页面在第三个外壳「设置」里（第 2 批），分账户、外观、我的智能体、连接、安全五组，顶部「返回…」回到进来前的页面；没有工作区的平台管理员只看到账户、外观、安全三组（`routes.tsx` 的 `SETTINGS_WITHOUT_WORKSPACE`）。外壳之间经页脚的用户菜单切换，界面语言与登出也在用户菜单里。窄于 960px 时侧栏换成顶栏加抽屉，内容相同（D8）。
+**侧栏可见性规则**（`components/shell/Sidebar.tsx`，控制台重构第 1 批起）：工作区控制台分「工作、审批、能力、管理」四组（原「我的」两页第 2 批并入「设置」）；「能力」「管理」两组对确认是成员角色的人、以及没有工作区的会话整组隐藏（原「治理」组的规则）；组内单项再按 `ROUTE_REQUIRES` 过滤，一组里一项都不剩时整组不出现（D9）。平台页面只对平台管理员可见，在单独的「平台管理」外壳里（D1），概览之后分「租户、接入与模型、管理员智能体、运行与维护、设置与审计」五组；个人的页面在第三个外壳「设置」里（第 2 批），分账户、外观、我的智能体、连接、安全五组，顶部「返回…」回到进来前的页面；没有工作区的平台管理员只看到账户、外观、安全三组（`routes.tsx` 的 `SETTINGS_WITHOUT_WORKSPACE`）。外壳之间经页脚的用户菜单切换，界面语言与登出也在用户菜单里。窄于 960px 时侧栏换成顶栏加抽屉，内容相同（D8）；第 7b 批起抽屉按组折叠，新对话、搜索、铃铛在顶栏。
 
 ### 1.1 登录前与会话建立（不在导航里）
 
@@ -21,16 +21,16 @@
 | 还没有工作区 | 无独立地址 | 已登录但没有任何成员资格时的说明页，可去设置 · 账户或登出 | 无 |
 | 平台连不上 | 无独立地址 | 启动时读不到内核的提示与重试 | `GET /api/auth/me` |
 
-### 1.2 工作、审批、设置（原「使用」组 7 项：待我审批在「审批」，我的智能体与我的账户第 2 批移进「设置」外壳，其余在「工作」；今天是第 1 批新加的）
+### 1.2 工作、审批、设置（原「使用」组 7 项：审批中心在「审批」，我的智能体与我的账户第 2 批移进「设置」外壳，其余在「工作」；今天是第 1 批新加的）
 
 | 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
 | --- | --- | --- | --- | --- |
 | 今天 | `#/work/today`（默认落点；审计员落在审计页） | 等你决定（和铃铛同一份，D10）、我的目标的状态条、最近的对话、问一句就开新对话 | 全员；我的目标只给能确认目标的角色，等你决定只数这个角色能处理的 | `get_workspace`、`execution_readiness`、`list_goals`、`list_chats`、`new_chat`、`send_chat_message` |
 | 对话 | `#/work/chats`、`#/work/chats/<id>` | 三栏：对话列表加会话。会话里有内联审批卡、目标卡、工具调用、模型选择；列表页顶部有「执行就绪」条 | 全员 | WebSocket：`subscribe_chat`、`send_chat_message`、`new_chat`、`get_chat_history`；HTTP：`list_chats`、`rename_chat`、`archive_chat`、`stop_agent`、`execution_readiness`、`approve`、`reject` |
-| 待我审批 | `#/work/approvals`、`#/work/approvals/<id>` | 动作审批队列，列表加详情；历史；「总是允许」 | 审批人 | `list_pending`、`get_action`、`approve`、`reject`、`list_action_requests`、`set_auto_approved_action_kind` |
+| 审批中心 | `#/work/approvals`、`#/work/approvals/<id>` | 动作审批队列，列表加详情；历史；「总是允许」 | 审批人 | `list_pending`、`get_action`、`approve`、`reject`、`list_action_requests`、`set_auto_approved_action_kind` |
 | 目标 | `#/work/goals`、`#/work/goals/<id>` | 目标列表；单个目标的计划、步骤（输出里的长文本可以阅读、复制、下载）、验收、预算、修订；确认、暂停、恢复、取消、修订计划 | 全员（成员只看自己的，所有者看全工作区） | `list_goals`、`get_goal`、`get_goal_revision`、`list_goal_unresolved_actions`、`confirm_goal`、`reject_goal`、`pause_goal`、`resume_goal`、`cancel_goal`、`end_goal`、`release_goal_hold`、`revise_goal`、`decide_plan_revision`、`approve_step_trial`、`confirm_goal_acceptance`、`reconcile_goal_action` |
-| 任务 | `#/work/tasks`、`#/work/tasks/<id>` | 自己的任务，列表加详情；工具调用、关联审批、取消 | 全员 | `list_tasks`、`get_task`、`get_task_tool_calls`、`cancel_task`、`list_action_requests` |
-| 任务 · 定时任务（任务页的标签） | `#/work/triggers`、`#/work/triggers/new`、`#/work/triggers/<id>`、`#/work/triggers/<id>/edit` | 定时任务列表（按状态、创建人筛选）；单个定时任务的概览、运行记录、版本；立即运行、暂停（所有者暂停别人的即锁定）、恢复、解除锁定、删除；新建与修改表单（选已发布的流程与参数、时间表与接下来几次的运行时间、每次的预算、只读、连续失败上限） | 审计员以外；成员与构建者只看自己的，运维与所有者看全工作区；建一个要构建者或所有者 | `list_triggers`、`get_trigger`、`list_trigger_runs`、`preview_trigger_schedule`、`create_trigger`、`update_trigger`、`run_trigger_now`、`pause_trigger`、`resume_trigger`、`release_trigger_hold`、`delete_trigger`、`list_procedures` |
+| 任务与定时 | `#/work/tasks`、`#/work/tasks/<id>` | 自己的任务，列表加详情；工具调用、关联审批、取消 | 全员 | `list_tasks`、`get_task`、`get_task_tool_calls`、`cancel_task`、`list_action_requests` |
+| 任务与定时 · 定时任务（标签） | `#/work/triggers`、`#/work/triggers/new`、`#/work/triggers/<id>`、`#/work/triggers/<id>/edit` | 定时任务列表（按状态、创建人筛选）；单个定时任务的概览、运行记录、版本；立即运行、暂停（所有者暂停别人的即锁定）、恢复、解除锁定、删除；新建与修改表单（选已发布的流程与参数、时间表与接下来几次的运行时间、每次的预算、只读、连续失败上限） | 审计员以外；成员与构建者只看自己的，运维与所有者看全工作区；建一个要构建者或所有者 | `list_triggers`、`get_trigger`、`list_trigger_runs`、`preview_trigger_schedule`、`create_trigger`、`update_trigger`、`run_trigger_now`、`pause_trigger`、`resume_trigger`、`release_trigger_hold`、`delete_trigger`、`list_procedures` |
 | 通知（不在导航里：铃铛「通知」底部的「查看全部通知」） | `#/work/notifications` | 自己在这个工作区的全部通知，新的在前；按对象筛选（任务、目标、动作请求、定时任务、工作区）、只看未读、加载更多；打开一条或点「标为已读」即标为已读，「全部标为已读」与铃铛同一个 | 全员，只看自己的 | `list_notifications`、`mark_notifications_read`、`get_trigger`（定时任务名） |
 | 图谱 | `#/work/graph`（查询参数 `objectId`、`q`、`type`、`at`、`types`） | 对象搜索与浏览、时间回溯、溯源抽屉、事实核实与冲突裁决、本体类型与版本发布；页头「在 Explorer 中打开」（第三方只读图谱界面，新标签页，只在构建了该包时出现） | 全员读；发布本体版本要构建者 | `list_types`、`search`、`state_at`、`get_object`、`explain`、`graph_overview`、`graph_freshness`、`list_facts`、`verify_fact`、`attest_fact`、`invalidate_fact`、`supersede_fact`、`list_conflicts`、`resolve_conflict`、`list_ontology_versions`、`publish_ontology_version` |
 | 设置 · 账户 | `#/settings`、`#/settings/account`（旧 `#/me/account` 永久保留为别名） | 显示名、登录名与平台角色（只读）、我的工作区（各自的角色，可就地切换）。API key 会话下换成「设置密码以启用密码登录」 | 全员；没有工作区的平台管理员也能打开 | `PATCH /api/auth/me`、`POST /api/auth/claim`、`get_workspace` |
@@ -43,7 +43,7 @@
 
 | 导航名 | 地址 | 做什么 | 谁用 | 主要接口 |
 | --- | --- | --- | --- | --- |
-| 成员与授权 | `#/govern/members` | 成员列表；按登录名加人、建服务凭证、改角色、轮换 API key、停用；服务账号的会话凭证；所有者从一个人的抽屉进入「<名字> 的智能体」（`#/govern/members/<id>/agent`，和我的智能体同一个表单） | 读：运维及以上；写：所有者 | `list_principals`、`add_member`、`create_principal`、`set_principal_role`、`rotate_api_key`、`disable_principal`、`issue_service_handle`、`list_handles`、`revoke_handle`、`lookup_users` |
+| 成员 | `#/govern/members` | 成员列表；按登录名加人、建服务凭证、改角色、轮换 API key、停用；服务账号的会话凭证；所有者从一个人的抽屉进入「<名字> 的智能体」（`#/govern/members/<id>/agent`，和我的智能体同一个表单） | 读：运维及以上；写：所有者 | `list_principals`、`add_member`、`create_principal`、`set_principal_role`、`rotate_api_key`、`disable_principal`、`issue_service_handle`、`list_handles`、`revoke_handle`、`lookup_users` |
 | 系统与授权 | `#/govern/systems`、`#/govern/systems/<门 id>`，参数 `tab`（`available`、`requests`）、`complete`、`credential`；旧地址 `#/govern/access` 同页 | 三个标签（第 5 批）：已接入——每个已接入系统一张卡：健康、Operation、谁能用，自接门的密钥轮换与换地址；可启用——待启用的平台实例、录入我的凭证；连接申请。页头「接入一个系统」向导 | 页面全员可开；授权、接入、看连接申请队列：所有者；提申请、录入自己的凭证：成员及以上 | `execution_readiness`、`list_gatekeepers`、`get_gatekeeper`、`list_grants`、`grant_capability`、`revoke_capability`、`list_connection_requests`、`request_connection`、`cancel_connection_request`、`create_connection`、`list_available_gate_instances`、`enable_gate_instance`、`request_gate_instance_enable`、`mint_connection_secret`、`rotate_connection_secret`、`issue_gate_credential_token`、`propose_gate_address_change` |
 | 能力目录 | `#/govern/catalog/<标签>[/<条目>]` | 4 个标签，四类定义：Operation、Worker、Skill、流程，见 1.5 | 读：全员；提议与发布：构建者及以上 | 见 1.5 |
 | 能力包 | `#/govern/catalog/packs[/<包名>]`、`#/govern/catalog/changes[/<记录 id>]`（第 4b 批之前是能力目录的两个标签，地址不变） | 2 个标签：可安装、安装历史，见 1.5 | 读：全员；安装、升级、撤销：所有者 | 见 1.5 |
@@ -79,7 +79,7 @@
 | 能力目录 | 流程 | `procedures` | `list_procedures`、`propose_procedure`、`publish_procedure`、`deprecate_procedure` |
 | 能力包 | 可安装 | `packs`（旧名 `modules` 仍可用） | `list_packs`、`preview_pack_install`、`install_pack` |
 | 能力包 | 安装历史 | `changes` | `list_change_segments`、`get_change_segment`、`preview_roll_back_change_segment`、`roll_back_change_segment`、`verify_change_segment` |
-| 待我审批 | 管理员提案（只给所有者；旧地址 `#/govern/catalog/proposals[/<段 id>]` 替换到这里） | `?tab=proposals[&item=<段 id>]` | `list_admin_proposal_segments`、`preview_admin_proposal_segment`、`apply_admin_proposal_segment`、`reject_admin_proposal_segment` |
+| 审批中心 | 管理员提案（只给所有者；旧地址 `#/govern/catalog/proposals[/<段 id>]` 替换到这里） | `?tab=proposals[&item=<段 id>]` | `list_admin_proposal_segments`、`preview_admin_proposal_segment`、`apply_admin_proposal_segment`、`reject_admin_proposal_segment` |
 | 评测 | 用例集、草稿评测 | `suites`、`drafts` | 见 1.3 |
 | 集成 | 连接器、门实例、自己接入的门、外部运行时 | `?tab=connectors\|instances\|self\|runtimes` | 见 1.4 |
 | 管理员提案（平台） | 提案、平台变更记录 | 路径段 `records` | 见 1.4 |
@@ -132,15 +132,15 @@
 | 页面 | 功能 spec | 旅程 | 没有被 e2e 走到的写操作 |
 | --- | --- | --- | --- |
 | 对话 | `chat`、`chat-goal`、`chat-agent-reconnecting`、`chat-model-refused`、`chat-turn-not-started` | ①、④ | `stop_agent`、`mark_turn_outcome` |
-| 待我审批 | `approvals`、`approval-failure-reason` | ③ | 无 |
+| 审批中心 | `approvals`、`approval-failure-reason` | ③ | 无 |
 | 目标 | `goals`、`goal-detail` | ⑪、⑯ | 见 2.1 |
-| 任务 | `tasks` | ① | `cancel_task` |
-| 任务 · 定时任务 | 无 | ⑲ | 无 |
+| 任务与定时 | `tasks` | ① | `cancel_task` |
+| 任务与定时 · 定时任务 | 无 | ⑲ | 无 |
 | 通知 | `notifications` | 无 | 无 |
 | 图谱 | `graph`、`explorer` | ④ | `verify_fact`、`attest_fact`、`invalidate_fact`、`supersede_fact`、`resolve_conflict`、`publish_ontology_version` |
 | 设置 · 我的智能体 | `governance`（仅加载）、`settings-account` | ⑧（仅打开） | 无 |
 | 设置 · 账户、外观、连接、安全 | `settings-account` | ⑧（仅打开） | `POST /api/auth/claim`、`POST /api/auth/bind-api-key` |
-| 成员与授权 | `governance` | ⑥、⑱ | 无 |
+| 成员 | `governance` | ⑥、⑱ | 无 |
 | 系统与授权 | `governance`、`connection-request-link`、`integrations`、`gate-host` | ①、②、⑫、⑬、⑰ | `revoke_capability`、`issue_gate_credential_token`、`publish_manifest` |
 | 能力目录 | `catalog`、`entry-template`、`procedure-template`、`gate-absence`、`modules` | ⑨、⑩、⑫、⑭、⑮、⑯、⑰ | `reject_admin_proposal_segment`、`verify_change_segment` |
 | 评测 | 无 | ⑧（仅打开） | 全部 12 个：建用例集、加改退用例、试跑、草稿评测、解除封存等 |
@@ -159,7 +159,7 @@
 | 平台 · 运行状态 | `status` | 无 | 只读页，无 |
 | 平台 · 平台审计 | `workspaces`（仅打开） | 无 | 只读页，无 |
 | 平台 · 验收残留 | 无 | ⑤ | 只读页，无 |
-| 外壳与导航 | `nav-drawer`、`route-chunk-reload`、`notifications`（铃铛的「通知」与通知页） | ⑥、⑧，韧性两个 | 不适用 |
+| 外壳与导航 | `nav-drawer`、`sidebar-rail`（收起、1280×560、断线横条）、`route-chunk-reload`、`notifications`（铃铛的「通知」与通知页） | ⑥、⑧，韧性两个 | 不适用 |
 
 ### 2.3 与导航绑定的测试资产
 
@@ -167,6 +167,6 @@
 
 - `e2e/00-gates/surfaces.ts`：路由清单按工作区控制台与平台管理外壳枚举，新增或改名的面要加进来。
 - 111 张截图基线：侧栏出现在每一张里，侧栏一改全部要重出。基线只能在 CI 的 Linux 上生成，流程在 `docs/runbooks/web-console.md`（手动触发 `e2e.yml`，`update_baselines=true`）。
-- 导航：spec 去某一页一律经 `e2e/lib/nav.ts` 的 `clickNav` / `navLink`（按「Sections」导航里的可见标签找，`journeys/helpers.ts` 的 `goToByLabel` 也走它），导航一改只改这一个文件。第 1 批起 `clickNav` 会在两个外壳之间自动切换（进平台管理走用户菜单，回来走「返回工作区」）；登出一律用 `signOut`，登录完成的标志用 `userMenuButton`（两个外壳里都有）。仍直接用的定位器：`nav-section-<组>`（`work`、`approve`、`capability`、`manage`、`personal` 与平台的六组）、`nav-catalog-badge`、`nav-explorer`、`nav-back-to-workspace`，旅程 ⑧ 按 `nav-` 前缀枚举侧栏项，以及 `workspace-switcher`、`role-badge`、`ws-status`、`current-user`。
+- 导航：spec 去某一页一律经 `e2e/lib/nav.ts` 的 `clickNav` / `navLink`（按「Sections」导航里的可见标签找，`journeys/helpers.ts` 的 `goToByLabel` 也走它），导航一改只改这一个文件。第 1 批起 `clickNav` 会在两个外壳之间自动切换（进平台管理走用户菜单，回来走「返回 <工作区名>」）；≤960px 时先把抽屉里收起的组展开。「新对话」用 `newChatButton`，切换工作区用 `e2e/lib/workspace-switcher.ts`；登出一律用 `signOut`，登录完成的标志用 `userMenuButton`（两个外壳里都有）。仍直接用的定位器：`nav-section-<组>`（`work`、`approve`、`capability`、`manage`、`personal` 与平台的六组）、`nav-back-to-workspace`，旅程 ⑧ 按 `nav-` 前缀枚举侧栏项，以及 `workspace-switcher`、`role-badge`、`ws-status`、`current-user`。
 - 旅程 ⑧：逐角色打开工作区控制台里看得到的每一页，断言零 403、没有死路。分组名和可见性一变它就要改，它也是新结构最好的回归网。
 - 单元测试：`Sidebar.test.tsx`（817 行）、`AppShell.test.tsx`、`routes.default-landing.test.ts`、`role-gating.guard.test.ts`、`narrow-tables.guard.test.ts`。

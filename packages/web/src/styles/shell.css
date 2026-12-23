@@ -1,4 +1,4 @@
-/* App shell: fixed left sidebar (240px) + main. In the (960px, 1100px] range the sidebar collapses
+/* App shell: fixed left sidebar (232px) + main. In the (960px, 1100px] range the sidebar collapses
  * to an icon rail, and wider than that when the reader collapses it (batch 6, D8: `data-rail`). ≤960px (S8 W1-A3, audit S2) `AppShell` stops rendering `.sidebar` at all and
  * renders `.mobile-topbar` + a `NavDrawer` (`.nav-drawer`, below) instead — see that component's
  * own doc comment for why: the old icon-rail-then-horizontal-row treatment left 21 unlabeled,
@@ -8,6 +8,12 @@
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   min-height: 100vh;
+  /* `ConnectionBar`'s height while it shows: the pages that fill the window give it that much. */
+  --connection-bar-h: 0px;
+}
+
+.shell[data-disconnected] {
+  --connection-bar-h: 28px;
 }
 
 .sidebar {
@@ -19,16 +25,173 @@
   /* Design system v4: one step darker than the page, with neutral states. */
   background: var(--surface-2);
   border-right: 1px solid var(--border);
-  padding: var(--space-4) var(--space-3);
-  gap: var(--space-4);
+  padding: 10px var(--space-2);
+  gap: var(--space-2);
 }
 
-.sidebar-brand {
+/* Batch 7b: the scope header is the sidebar's first row — which workspace (or 平台管理, 设置), and at
+ * its right end the collapse toggle, or the drawer's close button. */
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.scope-block {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: 4px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+
+.scope-switch {
+  cursor: pointer;
+  transition: background-color var(--transition);
+}
+
+.scope-switch:hover,
+.scope-switch[data-state="open"] {
+  background: var(--surface-3);
+}
+
+.scope-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.scope-switch:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.scope-mark {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-s);
+  background: var(--surface-4);
+  color: var(--text);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.scope-mark[data-tone="workspace"] {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.scope-mark[data-tone="platform"] {
+  background: var(--primary);
+  color: var(--text-on-primary);
+}
+
+.scope-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: var(--lh-tight);
+}
+
+.scope-name {
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.scope-caption {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.scope-chevron {
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+/* The switcher's popover: a search box over the workspaces. */
+.workspace-popover {
+  width: min(320px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+}
+
+.workspace-search input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-14);
+  outline: none;
+}
+
+.workspace-search input::placeholder {
+  color: var(--text-3);
+}
+
+.workspace-options {
+  max-height: min(50vh, 360px);
+  overflow-y: auto;
+  padding: var(--space-1);
+}
+
+.workspace-options:empty {
+  display: none;
+}
+
+.workspace-options-title {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+
+.workspace-option {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-1) var(--space-2);
-  min-height: 40px;
+  min-height: 44px;
+  padding: 4px var(--space-2);
+  border-radius: var(--radius-m);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.workspace-option[aria-selected="true"] {
+  background: var(--surface-3);
+}
+
+.workspace-none {
+  display: block;
+  padding: var(--space-4);
+  text-align: center;
+  font-size: var(--fs-13);
+  color: var(--text-3);
 }
 
 .sidebar-mark {
@@ -44,117 +207,9 @@
   flex-shrink: 0;
 }
 
-/* Batch 6 (D8): the collapse toggle closes the brand row; on the rail it sits under the mark. */
-.sidebar-rail-toggle {
-  margin-left: auto;
-}
-
-.sidebar[data-rail] .sidebar-rail-toggle {
-  margin-left: 0;
-}
-
 /* S11 AA4c-3: a trial workspace's mark in the icon rail only (see the `[data-rail]` rules below). */
 .sidebar-rail-trial {
   display: none;
-}
-
-.sidebar-product {
-  font-weight: 700;
-  font-size: var(--fs-16);
-  min-width: 0;
-  color: var(--text);
-}
-
-/* P3-1 (V1): a bordered block distinct from the brand row — was a plain text row
- * (`.sidebar-workspace-row`) under the product name that read as a small pill rather than the
- * console's primary scope selector. Doubles as the workspace switcher's own hit target when it
- * renders a `<select>` (`.sidebar-workspace-select` below) instead of the static name. */
-.sidebar-workspace-block {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0 var(--space-2);
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-m);
-  background: var(--surface-1);
-  box-shadow: var(--shadow-card);
-  min-width: 0;
-}
-
-.sidebar-workspace-block:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.sidebar-workspace-name {
-  font-size: var(--fs-13);
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Overlaid on the bordered block above rather than keeping its own `.select` chrome (border/
- * background/min-height) — the block already supplies those, and `.select`'s specificity is beaten
- * on purpose via the compound selector so import order inside the `legacy` layer cannot flip it. */
-.select.sidebar-workspace-select {
-  min-height: 0;
-  height: auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.select.sidebar-workspace-select:hover,
-.select.sidebar-workspace-select:focus-visible {
-  border: 0;
-  box-shadow: none;
-}
-
-.sidebar-workspace-caption {
-  display: flex;
-  /* Legacy 596 (UX on #924): 「Workspace · trial · Operator」 is wider than the card in English —
-   * the role chip wraps to a second line instead of running past the card's edge. */
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  row-gap: 2px;
-  font-size: var(--fs-12);
-  color: var(--text-3);
-  min-width: 0;
-}
-
-.role-badge {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: var(--fs-12);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  background: var(--surface-3);
-  color: var(--text-3);
-}
-
-.role-badge-owner {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.role-badge-operator {
-  background: var(--info-soft);
-  color: var(--info);
-}
-
-.role-badge-member {
-  background: var(--surface-3);
-  color: var(--text-3);
 }
 
 .sidebar-nav {
@@ -168,7 +223,7 @@
   flex: 1;
   overflow-y: auto;
   /* Signature layer: when the platform group makes the list scroll, items fade out at the edges
-   * instead of being cut by the workspace card / footer. */
+   * instead of being cut by the header / footer. */
   padding: var(--space-2) 0;
   -webkit-mask-image: linear-gradient(
     to bottom,
@@ -192,8 +247,7 @@
   gap: 2px;
 }
 
-/* A group's title row (Sidebar.tsx `NavSectionGroup`). Console redesign batch 1: one shell per
- * scope (D1), so the 「本工作区」/「全平台」 scope note that used to share this row is gone. */
+/* A group's title row (Sidebar.tsx `NavSectionGroup`). */
 .nav-section-title {
   display: flex;
   align-items: baseline;
@@ -211,13 +265,6 @@
   min-width: 0;
 }
 
-.nav-label-sub {
-  display: block;
-  font-size: var(--fs-12);
-  font-weight: 400;
-  color: var(--text-3);
-}
-
 /* P3-1 (V1) + design review follow-up: single-line, ~32-34px-pitch rows — was 8px/10px padding
  * with a two-line label (Chinese + English sub-label) that ran ~62px tall, then (first pass)
  * 7px/8px padding with the inherited 1.6 body line-height that still measured ~37px tall (~39px
@@ -230,7 +277,7 @@
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   min-height: 32px;
   padding: 6px 10px;
   border-radius: var(--radius-m);
@@ -288,41 +335,21 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding-top: var(--space-3);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--border);
 }
 
-.conn-status {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 6px 10px;
-  font-size: var(--fs-13);
-  color: var(--text-3);
-}
-
-/* S6-A0 footer lines: kernel version next to the connection dot, current user beneath. */
-.sidebar-version {
-  margin-left: auto;
-  font-size: var(--fs-12);
-  color: var(--text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 50%;
-}
-
 /* Console redesign batch 1 (refactor plan §4.1): the footer's identity row is the user menu's
- * trigger (`components/shell/Sidebar.tsx` `UserMenu`) — avatar initial, 「name · role」 and a ⋯ that
- * says it opens something. Language and sign-out, which used to sit loose in this row, are in
+ * trigger (`components/shell/Sidebar.tsx` `UserMenu`) — avatar initial, the name over the role, and a
+ * ⋯ that says it opens something. Language and sign-out, which used to sit loose in this row, are in
  * the menu. */
 .sidebar-user-trigger {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  min-height: 36px;
-  padding: 6px 8px;
+  min-height: 40px;
+  padding: 4px 8px;
   border: 1px solid transparent;
   border-radius: var(--radius-m);
   background: transparent;
@@ -343,8 +370,8 @@
 /* Initial-letter avatar (console redesign P3-1 V1) — same accent-soft/accent pairing as a selected
  * nav item, replacing the plain user-outline icon that used to sit here. */
 .sidebar-user-avatar {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: var(--accent-soft);
   color: var(--accent);
@@ -356,9 +383,22 @@
   font-weight: 600;
 }
 
-.sidebar-user-name {
+.sidebar-user-text {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: var(--lh-tight);
+}
+
+.sidebar-user-name {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.sidebar-user-role {
+  font-size: var(--fs-12);
+  color: var(--text-3);
 }
 
 .sidebar-user-more {
@@ -386,10 +426,50 @@
   color: var(--text-3);
 }
 
+/* The kernel's version, the menu's last line — not an item. */
+.user-menu-version {
+  margin-top: var(--space-1);
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  border-top: 1px solid var(--border);
+  max-width: 18rem;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
 /* 「返回工作区」 at the top of the platform shell's nav (and 「返回…」 at the top of 设置's): a quiet
  * row set apart from the groups. */
 .nav-item-back {
   margin-bottom: var(--space-2);
+}
+
+/* Batch 7b: a dropped connection, said in one thin line over the content (`ConnectionBar`). It stays
+ * at the top while the page scrolls. */
+.connection-bar {
+  display: none;
+}
+
+.connection-bar[data-shown] {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--connection-bar-h);
+  padding: 0 var(--space-3);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+.connection-bar-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
 }
 
 .conn-dot {
@@ -567,15 +647,14 @@
  * `SidebarContent` classes and is inside this width too: unscoped, these rules left the drawer a
  * column of unlabelled icons with no workspace switcher, current user or language switch. */
 .sidebar[data-rail] {
-  padding: var(--space-4) var(--space-2);
+  padding: 10px var(--space-2);
   align-items: stretch;
 }
 
-.sidebar[data-rail] .sidebar-brand {
-  flex-direction: column;
+/* The header keeps its square, still the switcher's button. */
+.sidebar[data-rail] .scope-block {
   justify-content: center;
-  gap: var(--space-2);
-  padding: 0;
+  padding: 4px 0;
 }
 
 /* Design review P2-9: the rail hides a nav item's label visually only, so it stays the link's
@@ -591,12 +670,10 @@
   white-space: nowrap;
 }
 
-.sidebar[data-rail] .sidebar-product,
-.sidebar[data-rail] .sidebar-workspace-block,
+.sidebar[data-rail] .scope-text,
+.sidebar[data-rail] .scope-chevron,
 .sidebar[data-rail] .nav-section-title,
-.sidebar[data-rail] .conn-status-label,
-.sidebar[data-rail] .sidebar-version,
-.sidebar[data-rail] .sidebar-user-name,
+.sidebar[data-rail] .sidebar-user-text,
 .sidebar[data-rail] .sidebar-user-more {
   display: none;
 }
@@ -633,9 +710,9 @@
   box-shadow: 0 0 0 2px var(--surface-2);
 }
 
-.sidebar[data-rail] .conn-status {
-  justify-content: center;
-  padding: 6px 0;
+/* The collapse toggle sits above the avatar. */
+.sidebar[data-rail] .sidebar-rail-toggle {
+  align-self: center;
 }
 
 /* The rail keeps the avatar alone; the button's accessible name still says whose menu it is. */
@@ -644,20 +721,83 @@
   padding: 6px 0;
 }
 
-@media (max-width: 1100px) {
-  /* `MobileTopBar` keeps only the connection dot, as it always has (the label holds the
-   * `ws-status` testid; the dot's `title` names the state). */
-  .mobile-topbar .conn-status-label {
-    display: none;
-  }
-}
-
 /* S8 W1-A3 (audit S2): ≤960px `.sidebar` is not in the DOM (AppShell renders `.mobile-topbar`
  * instead) — this block only has to re-stack `.shell` into a single column and narrow `.page`'s
  * own padding, the same way the pre-existing ≤1100px rail rules never touched page layout. */
 /* Design review P2-12: in the drawer (a touch layout) every row is a 44px target. */
-.nav-drawer .nav-item {
+.nav-drawer .nav-item,
+.nav-drawer .sidebar-back,
+.nav-drawer .scope-block,
+.nav-drawer .sidebar-user-trigger {
   min-height: 44px;
+}
+
+.nav-drawer .sidebar-icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+/* Batch 7b: a group folds behind its title, its items indented under it. */
+.nav-group-toggle {
+  width: 100%;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-group-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.nav-group-chevron {
+  transition: transform var(--transition);
+}
+
+.nav-group-toggle[aria-expanded="true"] .nav-group-chevron {
+  transform: rotate(180deg);
+}
+
+.nav-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-group-items[hidden] {
+  display: none;
+}
+
+.nav-group-items .nav-item {
+  padding-left: 28px;
+}
+
+/* A short window (a laptop with the browser's own bars): tighter rows, so an owner's list needs no
+ * scrolling, or only for the last of 管理. */
+@media (max-height: 640px) {
+  .sidebar {
+    gap: 6px;
+  }
+
+  .sidebar .sidebar-nav {
+    gap: 2px;
+    padding: 4px 0;
+  }
+
+  .sidebar .nav-section {
+    gap: 0;
+  }
+
+  .sidebar .nav-item {
+    min-height: 28px;
+    padding-block: 3px;
+  }
+
+  .sidebar .nav-section-title {
+    padding-block: 1px;
+  }
 }
 
 @media (max-width: 960px) {
@@ -670,6 +810,11 @@
 
   .main {
     min-height: 0;
+  }
+
+  /* Under the top bar, not behind it. */
+  .connection-bar[data-shown] {
+    top: 52px;
   }
 
   .page {
@@ -691,9 +836,9 @@
   z-index: 5;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 2px;
   height: 52px;
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-2);
   /* Signature layer: frosted over the scrolling page instead of a flat white bar. */
   background: var(--surface-glass);
   -webkit-backdrop-filter: blur(12px) saturate(1.4);
@@ -720,30 +865,40 @@
   color: var(--text-3);
 }
 
-/* The WS connection indicator (`.conn-status`/`.conn-dot`/`.conn-status-label` — sidebar-footer's
- * own, reused verbatim): flex-shrink:0 so a long page title never squeezes it out, and the
- * sidebar-footer's own padding is dropped — .mobile-topbar's own padding already frames the row. */
-.mobile-topbar .conn-status {
-  flex-shrink: 0;
-  padding: 0;
+/* Touch targets: 40px fits four buttons and a title in 390px. */
+.mobile-topbar .sidebar-icon-button,
+.mobile-topbar .decisions-bell {
+  width: 40px;
+  height: 40px;
+  margin-left: 0;
+}
+
+.mobile-topbar .sidebar-icon-button:focus-visible,
+.mobile-topbar .decisions-bell:focus-visible {
+  outline-offset: -2px;
+}
+
+.mobile-topbar .decisions-bell-count {
+  top: 1px;
+  right: 0;
 }
 
 /* `NavDrawer` (components/shell/Sidebar.tsx) — the `kit/sheet` `SheetContent` that carries the
- * same `SidebarContent` (brand, three nav groups, footer) the wide `<aside class="sidebar">`
+ * same `SidebarContent` (scope header, nav groups, footer) the wide `<aside class="sidebar">`
  * renders; a standalone rule set rather than composing `.sidebar` itself, so the two never fight
  * over `height`/`padding` through the unlayered-CSS-beats-Tailwind-utilities cascade rule
  * (README.md "Cascade layer order"). */
 .nav-drawer {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-2);
   height: 100%;
-  padding: var(--space-4) var(--space-3);
+  padding: var(--space-3) 10px;
   overflow-y: auto;
 }
 
 /* Console redesign batch 1b (D10): 「等你决定」's bell — in the sidebar's header row under the
- * workspace block, the top bar's right end at ≤960px. A 32px ghost button; the count is a primary pill, like the rail's badges, ringed in the
+ * scope header, the top bar's right end at ≤960px. A 32px ghost button; the count is a primary pill, like the rail's badges, ringed in the
  * surface so it reads over the glyph. */
 .decisions-bell {
   position: relative;
@@ -983,8 +1138,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Batch 1b: the header row under the workspace block — 新对话 (fills the row), 搜索 ⌘K and the
- * bell. The platform shell has 「返回工作区」 in 新对话's place (legacy 1023), or 搜索 alone at the
+/* Batch 1b: the header row under the scope header — 新对话 (fills the row), 搜索 ⌘K and the
+ * bell. The platform shell has 「返回 <工作区>」 in 新对话's place (legacy 1023), or 搜索 alone at the
  * row's end for an admin with no workspace. */
 .sidebar-actions {
   display: flex;

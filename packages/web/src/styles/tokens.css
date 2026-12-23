@@ -182,8 +182,8 @@
   --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono",
     "Noto Sans Mono", monospace;
 
-  --sidebar-w: 240px;
-  --rail-w: 64px;
+  --sidebar-w: 232px;
+  --rail-w: 56px;
   --content-max: 1120px;
   --gutter: var(--space-5);
   --thread-max: 820px;

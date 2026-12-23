@@ -107,7 +107,6 @@
     "page.locator('#login-password').fill(changedPassword)": 1,
     "row.click()": 2,
     "statusToggle.click()": 1,
-    "switcher.selectOption(workspaceId as string)": 1,
     "tokenInput.fill(SHARED_TOKEN)": 1,
     "trustToggle.click()": 1
   },
@@ -176,7 +175,6 @@
     "scopeBox.fill('get_task ')": 1,
     "scopeBox.press('Tab')": 1,
     "statusToggle.click()": 1,
-    "switcher.selectOption(workspaceId as string)": 1,
     "trustToggle.click()": 1,
     "workspaceLauncher.getByTestId('launcher-back').click()": 1,
     "workspaceLauncher.getByTestId('launcher-kind-mcp').check()": 1,
@@ -231,8 +229,7 @@
     "page.getByTestId('change-password-submit').click()": 1,
     "page.locator('#cp-confirm-password').fill(newPassword)": 1,
     "page.locator('#cp-current-password').fill(temporaryPassword)": 1,
-    "page.locator('#cp-new-password').fill(newPassword)": 1,
-    "switcher.selectOption(workspaceId as string)": 1
+    "page.locator('#cp-new-password').fill(newPassword)": 1
   },
   "packages/web/e2e/journeys/07-add-provider.spec.ts": {
     "form.getByTestId('provider-key').fill(KEY)": 2,
@@ -247,8 +244,7 @@
     "page.getByTestId(navTestId).click()": 1,
     "page.locator('#cp-confirm-password').fill(newPassword)": 1,
     "page.locator('#cp-current-password').fill(temporaryPassword)": 1,
-    "page.locator('#cp-new-password').fill(newPassword)": 1,
-    "switcher.selectOption(workspaceId as string)": 1
+    "page.locator('#cp-new-password').fill(newPassword)": 1
   },
   "packages/web/e2e/journeys/09-admin-agent.spec.ts": {
     "card.getByTestId('admin-agent-open-chat').click()": 1,
@@ -278,7 +274,6 @@
     "page.locator('#cp-confirm-password').fill(newPassword)": 1,
     "page.locator('#cp-current-password').fill(temporaryPassword)": 1,
     "page.locator('#cp-new-password').fill(newPassword)": 1,
-    "switcher.selectOption(workspaceId as string)": 1,
     "userDrawer.getByTestId('create-user-submit').click()": 1,
     "userDrawer.locator('#cu-display-name').fill(displayName)": 1,
     "userDrawer.locator('#cu-login').fill(login)": 1,
@@ -329,7 +324,7 @@
     "wsRow.click()": 1
   },
   "packages/web/e2e/nav-drawer.spec.ts": {
-    "switcher.selectOption(standardId)": 1
+    "standard.click()": 1
   },
   "packages/web/e2e/procedure-template.spec.ts": {
     "expectBox.getByTestId('procedure-step-check-expect-add-condition').first().click()": 1,
@@ -405,7 +400,6 @@
     "page.locator('#platform-workspaces-purpose').selectOption('admin_trial')": 1,
     "preview.getByTestId('purge-workspace-continue').click()": 1,
     "purgeButtons.first().click()": 1,
-    "purpose.selectOption('admin_trial')": 1,
-    "switcher.selectOption(workspaceId as string)": 1
+    "purpose.selectOption('admin_trial')": 1
   }
 }

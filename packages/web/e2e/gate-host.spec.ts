@@ -1,6 +1,7 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
 import { clickNav, signOut as signOutFromMenu, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
+import { switchWorkspace, workspaceSwitcher } from './lib/workspace-switcher.js';
 
 /**
  * e2e/gate-host.spec.ts: the P-B2a acceptance flow (docs/development-tasks.md P-B 决定 ⑥–⑬,
@@ -114,17 +115,13 @@ async function signOut(page: Page): Promise<void> {
  *  renders for a cookie session with more than one active membership, never expected for this
  *  file's admin, but harmless to check in case a shared CI stack ever grows a second one. */
 async function ensureOwnedWorkspaceSelected(page: Page): Promise<void> {
-  const switcher = page.getByTestId('workspace-switcher');
-  if (!(await switcher.isVisible().catch(() => false))) return;
-  // S8 W1-A10: the switcher's role suffix is bilingual now (lib/labels.ts roleLabel); default
-  // zh-CN renders '(所有者)'.
-  const option = switcher.locator('option', { hasText: '(所有者)' });
-  await expect(option).toHaveCount(1);
-  const workspaceId = await option.getAttribute('value');
-  expect(workspaceId ?? '').not.toBe('');
-  await switcher.selectOption(workspaceId as string);
-  await expect(switcher).toHaveValue(workspaceId as string, { timeout: 15_000 });
-  await expect(switcher).toBeEnabled();
+  if (
+    await workspaceSwitcher(page)
+      .isVisible()
+      .catch(() => false)
+  ) {
+    await switchWorkspace(page, '所有者');
+  }
 }
 
 /** Ticks/unticks one Operation name in a connector's allow-list checklist (`ConnectorDenyList`) and

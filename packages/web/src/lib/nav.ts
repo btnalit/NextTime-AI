@@ -52,11 +52,11 @@ export interface NavGroup {
  *  group — and which shell — each one shows in. The per-person pages are `SETTINGS_NAV` (batch 2). */
 export const WORK_NAV: readonly NavItem[] = [
   // Console redesign batch 1b (D7): where the console opens.
-  { section: 'today', label: '今天', sub: 'Today', icon: 'home', href: hrefs.today() },
+  { section: 'today', label: '今天', sub: 'Today', icon: 'sun', href: hrefs.today() },
   { section: 'chats', label: '对话', sub: 'Chats', icon: 'chat', href: hrefs.chats() },
   {
     section: 'approvals',
-    label: '待我审批',
+    label: '审批中心',
     sub: 'Approvals',
     icon: 'approvals',
     href: hrefs.approvals(),
@@ -65,10 +65,16 @@ export const WORK_NAV: readonly NavItem[] = [
   },
   // S11 GO6: a goal runs many Tasks, so it sits just above them.
   { section: 'goals', label: '目标', sub: 'Goals', icon: 'flag', href: hrefs.goals() },
-  { section: 'tasks', label: '任务', sub: 'Tasks', icon: 'tasks', href: hrefs.tasks() },
+  {
+    section: 'tasks',
+    label: '任务与定时',
+    sub: 'Tasks & schedules',
+    icon: 'tasks',
+    href: hrefs.tasks(),
+  },
   // S6-D: the native 图谱 page (object browser on search / state_at / explain) replaces the
   // third-party Explorer bundle as the console's graph entry.
-  { section: 'graph', label: '图谱', sub: 'Graph', icon: 'link', href: hrefs.graph() },
+  { section: 'graph', label: '图谱', sub: 'Graph', icon: 'nodes', href: hrefs.graph() },
 ];
 
 /** Console redesign batch 2 (refactor plan §4.3): 设置's five groups, each its own page — what used
@@ -103,7 +109,7 @@ export const SETTINGS_NAV: readonly NavItem[] = [
 export const GOVERN_NAV: readonly NavItem[] = [
   {
     section: 'members',
-    label: '成员与授权',
+    label: '成员',
     sub: 'Members',
     icon: 'users',
     href: hrefs.members(),
@@ -118,7 +124,7 @@ export const GOVERN_NAV: readonly NavItem[] = [
     icon: 'connections',
     href: hrefs.systems(),
   },
-  { section: 'catalog', label: '能力目录', sub: 'Catalog', icon: 'inbox', href: hrefs.catalog() },
+  { section: 'catalog', label: '能力目录', sub: 'Catalog', icon: 'grid', href: hrefs.catalog() },
   // Batch 4b (refactor plan §4.2): the packs this deployment ships and every install of one —
   // distribution, not a definition, so a page of its own (`#/govern/catalog/packs`, unchanged).
   { section: 'packs', label: '能力包', sub: 'Packs', icon: 'box', href: hrefs.catalog('packs') },
@@ -135,14 +141,14 @@ export const GOVERN_NAV: readonly NavItem[] = [
     section: 'models',
     label: '模型与配额',
     sub: 'Models & Quotas',
-    icon: 'sparkle',
+    icon: 'cpu',
     href: hrefs.models(),
   },
   {
     section: 'audit',
     label: '审计',
     sub: 'Audit',
-    icon: 'clock',
+    icon: 'document',
     href: hrefs.audit(),
   },
 ];

@@ -1,8 +1,9 @@
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
 import type { WireMembership } from '../../lib/auth-api.js';
 import { type Translate, useLang, useT } from '../../lib/i18n.js';
-import { roleLabel, workspaceNameWithPurpose } from '../../lib/labels.js';
+import { workspaceNameWithPurpose } from '../../lib/labels.js';
+import { loadNavGroupsOpen, saveNavGroupOpen } from '../../lib/nav-drawer-state.js';
 import type { NavGroup, NavItem } from '../../lib/nav.js';
 import {
   NAV_GROUPS,
@@ -11,12 +12,10 @@ import {
   SETTINGS_SHELL_TITLE,
   surfaceOf,
 } from '../../lib/nav.js';
-import type { InferredRole, WorkspaceRole } from '../../lib/role.js';
-import { inferredRoleLabel, isProvenMember } from '../../lib/role.js';
+import { type WorkspaceRole, isProvenMember } from '../../lib/role.js';
 import { roleMayOpen } from '../../lib/route-access.js';
 import { type NavSection, hrefs, routeFromHash, sectionOf } from '../../lib/router.js';
 import { modLabel } from '../../lib/shortcuts.js';
-import type { WsConnectionStatus } from '../../lib/ws-client.js';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -27,41 +26,19 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../kit/dropdown-menu.js';
-import { Sheet, SheetContent, SheetTitle } from '../kit/sheet.js';
+import { Icon, type IconName } from '../kit/icon.js';
+import { Sheet, SheetClose, SheetContent, SheetTitle } from '../kit/sheet.js';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../kit/tooltip.js';
-import { Button } from '../ui/Button.js';
-import { Select } from '../ui/Field.js';
-import { Icon, type IconName } from '../ui/Icon.js';
-import { StatusChip } from '../ui/StatusChip.js';
 import { DecisionsBell } from './DecisionsBell.js';
+import { ShellScope, WorkspaceScope, roleText } from './ScopeHeader.js';
 import { useShellActions } from './shell-actions.js';
 import { useNarrowViewport } from './useNarrowViewport.js';
-
-/** S8 W3 F1 (leftover 85): bilingual now — the connection dot's own text used to be English-only
- *  regardless of language, one of leftover 85's mixed-language screenshots. The `data-status`
- *  attribute on the rendered `<span>` (its value is always the raw `WsConnectionStatus`, e.g.
- *  `"connected"`) keeps the value machine-readable for tests/e2e now that the visible text is
- *  bilingual and no longer a stable selector. */
-const STATUS_LABEL: Readonly<
-  Record<WsConnectionStatus, { readonly zh: string; readonly en: string }>
-> = {
-  connecting: { zh: '连接中', en: 'Connecting' },
-  connected: { zh: '已连接', en: 'Connected' },
-  reconnecting: { zh: '重连中', en: 'Reconnecting' },
-  closed: { zh: '已断开', en: 'Disconnected' },
-};
-
-const ROLE_BADGE_CLASS: Readonly<Record<InferredRole, string>> = {
-  owner: 'role-badge-owner',
-  'operator+': 'role-badge-operator',
-  member: 'role-badge-member',
-  unknown: 'role-badge-member',
-};
 
 export interface SidebarProps {
   readonly active: NavSection;
   readonly pendingCount: number | null;
-  readonly wsStatus: WsConnectionStatus;
+  /** Batch 7b (D10): the goals that wait on this person — 目标's count, from the bell's data. */
+  readonly goalCount?: number;
   readonly workspaceName: string;
   readonly role: WorkspaceRole;
   /** S4.1: which credential this session is signed in with — governs the user menu's sign-out
@@ -69,10 +46,9 @@ export interface SidebarProps {
    *  selects by the zh-CN default text) and whether the workspace switcher below can ever render. */
   readonly authMode: 'apiKey' | 'cookie';
   readonly onLogout: () => void;
-  /** Cookie-mode only: every active membership the signed-in user holds. The switcher (a `<select>`
-   *  next to the workspace name) only renders when there is more than one — a single membership
-   *  has nothing to switch to, same as `showGovern`'s "nothing to show, don't show it"
-   *  rule. */
+  /** Cookie-mode only: every active membership the signed-in user holds. The header row is the
+   *  switcher's button only when there is more than one — a single membership has nothing to
+   *  switch to. */
   readonly memberships?: readonly WireMembership[];
   readonly selectedWorkspaceId?: string | null;
   readonly onSwitchWorkspace?: (workspaceId: string) => void;
@@ -87,53 +63,42 @@ export interface SidebarProps {
   /** S6-A0 footer: who is signed in — the cookie user's display name, or for an apiKey session
    *  the caller Principal's (`get_workspace.caller.displayName`). Omitted when unknown. */
   readonly currentUser?: { readonly displayName: string; readonly login?: string } | null;
-  /** S8 W1-A3 follow-up (audit S2, journey ③ narrow-screen fix): `false` omits the
-   *  `data-testid="ws-status"` attribute from this render's own connection-status line (the dot
-   *  and label still render — only the testid is dropped). `NavDrawer` passes `false`: at ≤960px
-   *  `MobileTopBar` — always mounted, unlike the drawer's `SidebarContent`, which only exists in
-   *  the DOM while open — already carries the one canonical `ws-status` element every spec's
-   *  `loginWithApiKey`/journey waits on; a second one inside the (occasionally also open) drawer
-   *  would make `getByTestId('ws-status')` ambiguous. Defaults `true` (`Sidebar`'s own render,
-   *  the sole copy above 960px, is unaffected). */
-  readonly wsStatusTestId?: boolean;
+  /** The signed-in cookie user's id: whose recent workspaces the switcher lists first. */
+  readonly userId?: string;
+  /** The ≤960px drawer (`NavDrawer`): its groups fold, its header has a close button, and 新对话,
+   *  搜索 and the bell are the top bar's. */
+  readonly drawer?: boolean;
   /** Design review P2-9: the (960px, 1100px] icon rail, where the labels are visually hidden — each
    *  nav item then names itself in a tooltip on hover *and* keyboard focus, not a bare `title`.
    *  `Sidebar` sets it from the viewport (inside its own `TooltipProvider`); the drawer never does. */
   readonly rail?: boolean;
-  /** Batch 1b: the 「等你决定」 bell in the header row under the workspace block. The ≤960px drawer passes `false` — the top
-   *  bar carries it there. */
-  readonly bell?: boolean;
   /** Batch 2: where 设置's 「返回…」 goes — the last page outside 设置 (`AppShell` keeps it), else
    *  今天, or the platform overview for an admin with no workspace. */
   readonly settingsReturn?: string;
-  /** Batch 6 (D8): collapses the sidebar to the icon rail and back — the button at the top of the
-   *  sidebar. `AppShell` passes it only above 1100px, where the reader has the choice. */
+  /** Batch 6 (D8): collapses the sidebar to the icon rail and back — the button at the header's
+   *  right end, above the avatar on the rail. `AppShell` passes it only above 1100px, where the reader has the choice. */
   readonly onToggleRail?: () => void;
 }
 
 /**
- * components/shell/Sidebar: product mark, then the scope block — the workspace (name or switcher,
- * role badge) or, on a platform page, 「平台管理 · 全平台」 — then the nav, and the footer: the WS
- * connection dot, the kernel version and the user menu.
+ * components/shell/Sidebar: the scope header — the workspace and the reader's role (the switcher,
+ * for someone with several), or, on a platform page, 「平台管理 · 全平台」 — then 新对话, 搜索 and the
+ * bell, the nav, and the user menu at the bottom.
  *
  * Console redesign batch 1 (docs/console/refactor-plan-2026-11-28.md §4, decisions D1, D8, D9):
- * the workspace console groups pages by what a person is doing — 工作, 审批, 能力, 管理, and 我的
- * until the settings page takes it over — and a platform page opens the platform shell, its own
- * groups only, with 「返回工作区」 at the top. The user menu (the footer's identity row) holds the
- * interface language, sign-out and the way between the two shells. What a person cannot use is
- * not shown at all (D9): a group renders only when something under it applies. The (960px, 1100px]
- * icon rail hides labels, titles and footer lines (styles/shell.css) — the `title`/`aria-label`s
- * keep every control nameable; **≤960px this component is not rendered at all** (S8 W1-A3, audit
- * S2): `AppShell` swaps it for `MobileTopBar` + `NavDrawer`, which render the same
- * `SidebarContent` in a drawer (D8: the same items in all three forms). Visibility rules are the
- * runbook's (web-console.md 「角色与可见性」), unchanged by the regrouping.
+ * the workspace console groups pages by what a person is doing — 工作, 审批, 能力, 管理 — and a
+ * platform page opens the platform shell, its own groups only, with 「返回 <工作区>」 at the top.
+ * The user menu (the footer's identity row) holds the interface language, sign-out and the way
+ * between the two shells. What a person cannot use is not shown at all (D9): a group renders only
+ * when something under it applies. The icon rail hides labels, titles and the user's name
+ * (styles/shell.css) — tooltips and accessible names keep every control nameable; **≤960px this
+ * component is not rendered at all** (S8 W1-A3, audit S2): `AppShell` swaps it for `MobileTopBar` +
+ * `NavDrawer`, which render the same `SidebarContent` in a drawer (D8: the same items in all three
+ * forms). Visibility rules are the runbook's (web-console.md 「角色与可见性」).
  *
- * Role badge: a `{kind:'known'}` role (`get_workspace.caller.role`, the authoritative source as of
- * the S3.11 coordination addendum) renders as the same `StatusChip machine="role"` the Members
- * page already uses for every principal's own role chip — one color vocabulary, not two. A
- * `{kind:'inferred'}` role (the pre-existing 403/200 fallback, `lib/role.ts`) keeps its own
- * bucket-label badge (所有者 / 操作员及以上 / 成员 / —, legacy 354) — those are honest uncertainty ranges, not
- * real `Role` enum values, so they never borrow the enum-backed chip's vocabulary.
+ * Batch 7b (docs/console/design-gap-2026-12-23.md §9.6): no product row and no connection line — a
+ * live connection says nothing, a dropped one is `ConnectionBar`'s, and the version is the user
+ * menu's last line.
  */
 export function Sidebar(props: SidebarProps) {
   // AppShell renders this component only above 960px and says whether it is the icon rail (at or
@@ -150,7 +115,7 @@ export function Sidebar(props: SidebarProps) {
 }
 
 /**
- * components/shell/SidebarContent (S8 W1-A3): the brand row, the nav groups and footer that
+ * components/shell/SidebarContent (S8 W1-A3): the scope header, the nav groups and footer that
  * `Sidebar` renders inside `<aside class="sidebar">` for the wide/rail layouts and `NavDrawer`
  * renders inside a `kit/sheet` for the ≤960px drawer — same props, same testids, same markup;
  * only the wrapping element differs (a fragment here, never its own DOM node, so neither caller's
@@ -159,7 +124,7 @@ export function Sidebar(props: SidebarProps) {
 export function SidebarContent({
   active,
   pendingCount,
-  wsStatus,
+  goalCount = 0,
   workspaceName,
   role,
   authMode,
@@ -171,19 +136,19 @@ export function SidebarContent({
   platformRole,
   kernelVersion,
   currentUser,
-  wsStatusTestId = true,
+  userId,
+  drawer = false,
   rail = false,
-  bell = true,
   settingsReturn,
   onToggleRail,
 }: SidebarProps) {
   const t = useT();
-  const badges: NavBadges = { approvals: pendingCount };
+  const badges: NavBadges = { approvals: pendingCount, goals: goalCount };
   const isAdmin = platformRole === 'admin';
   // The user menu's 「平台管理」 is an in-app link like any other: it asks the route table (#541 N2).
   const canOpen = useCanOpen();
   // Console redesign batch 1 (refactor plan §4.1, D1): a platform page opens the platform shell —
-  // its five groups only, no workspace block — and the user menu is the way between the two.
+  // its own groups only, no workspace header — and the user menu is the way between the two.
   const onPlatform = isAdmin && surfaceOf(active) === 'platform';
   // Batch 2 (refactor plan §4.3): 设置 is a third shell — its five groups, 「返回…」 at the top.
   const onSettings = surfaceOf(active) === 'settings';
@@ -205,20 +170,31 @@ export function SidebarContent({
       ? t('返回平台管理', 'Back to platform admin')
       : t('返回工作区', 'Back to workspace');
   const showSwitcher = authMode === 'cookie' && memberships !== undefined && memberships.length > 1;
-  // Legacy 596: inside a trial workspace (`admin_trial`, the admin agent's sandbox) the block says
-  // so — an amber 「试验」 chip in the caption, 「工作区 · 试验 · 所有者」. Known from the
+  // The name of the workspace to go back to — from the membership while `get_workspace` is on its
+  // way; without either the link says 「返回工作区」.
+  const backTo =
+    role.kind === 'known'
+      ? workspaceName
+      : memberships?.find((m) => m.workspaceId === selectedWorkspaceId)?.workspaceName;
+  // Legacy 596: inside a trial workspace (`admin_trial`, the admin agent's sandbox) the header says
+  // so — an amber 「试验」 chip before the role. Known from the
   // membership (cookie sessions); an apiKey session has none and shows no chip.
   const inTrialWorkspace =
     scopedWorkspacePurpose(memberships, selectedWorkspaceId) === 'admin_trial';
   // Legacy 1023 (#1665): the footer's 「name · role」 never ends in 「—」. A platform admin with no
   // workspace (设置, or anywhere outside a workspace) is 「平台管理员」 as in the platform shell; a
   // role not read yet and not inferable says nothing rather than a dash.
+  // Batch 7b: in a workspace an admin reads both, 「所有者 · 平台管理员」.
+  const workspaceRole =
+    onPlatform ||
+    (isAdmin && !hasWorkspace) ||
+    (role.kind === 'inferred' && role.role === 'unknown')
+      ? null
+      : roleText(role, t);
   const footerRole =
-    onPlatform || (isAdmin && !hasWorkspace)
-      ? t('平台管理员', 'Platform admin')
-      : role.kind === 'inferred' && role.role === 'unknown'
-        ? null
-        : roleText(role, t);
+    [workspaceRole, isAdmin ? t('平台管理员', 'Platform admin') : null]
+      .filter((part) => part !== null)
+      .join(' · ') || null;
   const navRef = useRef<HTMLElement>(null);
   // Design review follow-up (platform-overview-1440.png): with an owner who is also platform
   // admin, ~21 nav items cannot all fit inside a 900px-tall sidebar even at the tightened row
@@ -235,18 +211,53 @@ export function SidebarContent({
   }, [active]);
   return (
     <>
-      <div className="sidebar-brand">
-        <div className="sidebar-mark" aria-hidden>
-          N
-        </div>
-        <span className="sidebar-product truncate">NextTime AI</span>
-        {onToggleRail !== undefined ? <RailToggle rail={rail} onToggle={onToggleRail} /> : null}
+      <div className="sidebar-head">
+        {onSettings ? (
+          // Batch 2 (design review P2-7): 我的智能体 and 连接 are this workspace's — it is named.
+          <ShellScope
+            tone="settings"
+            name={t(SETTINGS_SHELL_TITLE.zh, SETTINGS_SHELL_TITLE.en)}
+            caption={hasWorkspace ? workspaceName : t('你的账户', 'Your account')}
+            testId="sidebar-settings-block"
+          />
+        ) : onPlatform ? (
+          <ShellScope
+            tone="platform"
+            name={t(PLATFORM_SHELL_TITLE.zh, PLATFORM_SHELL_TITLE.en)}
+            caption={t('全平台', 'Platform-wide')}
+            testId="sidebar-platform-block"
+          />
+        ) : (
+          <WorkspaceScope
+            workspaceName={workspaceName}
+            role={role}
+            trial={inTrialWorkspace}
+            memberships={memberships}
+            selectedWorkspaceId={selectedWorkspaceId}
+            userId={userId}
+            onSwitch={showSwitcher ? onSwitchWorkspace : undefined}
+            switching={switchingWorkspace === true}
+            rail={rail}
+            drawer={drawer}
+          />
+        )}
+        {onToggleRail !== undefined && !rail ? (
+          <RailToggle rail={false} onToggle={onToggleRail} />
+        ) : null}
+        {drawer ? (
+          <SheetClose
+            className="sidebar-icon-button"
+            aria-label={t('关闭导航', 'Close navigation')}
+          >
+            <Icon name="close" size="s" />
+          </SheetClose>
+        ) : null}
       </div>
 
       {/* S11 AA4c-3 (the AA4 plan F10-7): the icon rail (961–1100px, or wider once the reader
-       *  collapses the sidebar, batch 6) hides the workspace block below, so a trial workspace keeps
+       *  collapses the sidebar, batch 6) keeps only the header's square, so a trial workspace has
        *  one mark there — an amber flask, said in full in its title and accessible name. Hidden
-       *  whenever the full sidebar shows (the block itself says 「试验」 there). */}
+       *  whenever the full sidebar shows (the header itself says 「试验」 there). */}
       {inTrialWorkspace ? (
         <span
           className="sidebar-rail-trial"
@@ -262,109 +273,20 @@ export function SidebarContent({
         </span>
       ) : null}
 
-      {/* S8/P3-1 (console redesign V1): a bordered block distinct from the brand row — the name
-       *  (or, with >1 membership, the `workspace-switcher` select) plus a "工作区 · 角色" caption.
-       *  Previously the workspace name/switcher and role badge lived inside `.sidebar-brand-text`,
-       *  a plain text row under the product name that read as a small pill rather than the
-       *  console's own primary scope selector — screenshot review of the P3 design artboards. */}
-      {onSettings ? (
-        // Batch 2 (design review P2-7): 我的智能体 and 连接 are this workspace's — the block names it.
-        <div className="sidebar-workspace-block" data-testid="sidebar-settings-block">
-          <span className="sidebar-workspace-name">
-            {t(SETTINGS_SHELL_TITLE.zh, SETTINGS_SHELL_TITLE.en)}
-          </span>
-          <span className="sidebar-workspace-caption">
-            <span className="truncate" title={hasWorkspace ? workspaceName : undefined}>
-              {hasWorkspace ? workspaceName : t('你的账户', 'Your account')}
-            </span>
-          </span>
-        </div>
-      ) : onPlatform ? (
-        <div className="sidebar-workspace-block" data-testid="sidebar-platform-block">
-          <span className="sidebar-workspace-name">
-            {t(PLATFORM_SHELL_TITLE.zh, PLATFORM_SHELL_TITLE.en)}
-          </span>
-          <span className="sidebar-workspace-caption">
-            <span>{t('全平台', 'Platform-wide')}</span>
-          </span>
-        </div>
-      ) : (
-        <div className="sidebar-workspace-block">
-          {showSwitcher ? (
-            <Select
-              aria-label={t('切换工作区', 'Switch workspace')}
-              data-testid="workspace-switcher"
-              className="sidebar-workspace-select"
-              value={selectedWorkspaceId ?? ''}
-              disabled={switchingWorkspace === true}
-              onChange={(event) => onSwitchWorkspace?.(event.target.value)}
-            >
-              {(memberships ?? []).map((m) => (
-                <option key={m.workspaceId} value={m.workspaceId}>
-                  {`${workspaceNameWithPurpose(m.workspaceName, m.workspacePurpose, t)} (${roleLabel(m.role, t)})`}
-                </option>
-              ))}
-            </Select>
-          ) : (
-            <span className="sidebar-workspace-name" title={workspaceName}>
-              {workspaceName}
-            </span>
-          )}
-          <span className="sidebar-workspace-caption">
-            <span>{t('工作区', 'Workspace')}</span>
-            <span aria-hidden>·</span>
-            {inTrialWorkspace ? (
-              <>
-                <span
-                  title={t(
-                    '试验工作区：管理员智能体在这里试做，结果要经人审阅、应用管理员提案后才进入正式工作区',
-                    'Trial workspace: the admin agent tries things here; results reach a regular workspace only once a person reviews and applies an admin proposal',
-                  )}
-                >
-                  <StatusChip
-                    machine="workspacePurpose"
-                    status="admin_trial"
-                    size="s"
-                    testId="sidebar-workspace-trial"
-                  />
-                </span>
-                <span aria-hidden>·</span>
-              </>
-            ) : null}
-            {role.kind === 'known' ? (
-              // Legacy sweep (console batch, 2026-10-16): the tooltip names the role in words; the
-              // raw value stays machine-readable on `data-role` (e2e journey ⑧ keys on it).
-              <span
-                data-testid="role-badge"
-                data-role={role.role}
-                title={t(`角色：${roleLabel(role.role, t)}`, `Role: ${roleLabel(role.role, t)}`)}
-              >
-                <StatusChip machine="role" status={role.role} size="s" />
-              </span>
-            ) : (
-              <span
-                className={`role-badge ${ROLE_BADGE_CLASS[role.role]}`}
-                data-testid="role-badge"
-                title={t(
-                  `推断的角色：${inferredRoleLabel(role.role, t)}（工作区信息还没读到）`,
-                  `Inferred role: ${inferredRoleLabel(role.role, t)} (workspace details not read yet)`,
-                )}
-              >
-                {inferredRoleLabel(role.role, t)}
-              </span>
-            )}
-          </span>
-        </div>
-      )}
-
       {onSettings ? null : (
         <SidebarActions
-          bell={bell && !onPlatform}
           onPlatform={onPlatform}
           rail={rail}
+          drawer={drawer}
           back={
             onPlatform && hasWorkspace
-              ? { href: hrefs.today(), label: t('返回工作区', 'Back to workspace') }
+              ? {
+                  href: hrefs.today(),
+                  label:
+                    backTo === undefined
+                      ? t('返回工作区', 'Back to workspace')
+                      : t(`返回 ${backTo}`, `Back to ${backTo}`),
+                }
               : null
           }
         />
@@ -386,45 +308,40 @@ export function SidebarContent({
               'back-from-settings',
             )
           : null}
-        {groups.map(({ group, items }) => (
-          <NavSectionGroup
-            key={group.id}
-            title={
-              group.titleZh !== null && group.titleEn !== null
-                ? t(group.titleZh, group.titleEn)
-                : null
-            }
-            testId={`nav-section-${group.id}`}
-          >
-            {items.map((item) => renderNavItem(item, active, badges, t, rail))}
-          </NavSectionGroup>
-        ))}
+        {groups.map(({ group, items }) => {
+          const title =
+            group.titleZh !== null && group.titleEn !== null
+              ? t(group.titleZh, group.titleEn)
+              : null;
+          const testId = `nav-section-${group.id}`;
+          const links = items.map((item) => renderNavItem(item, active, badges, t, rail));
+          // The drawer folds a group behind its title; a group of one is that one item.
+          return drawer && title !== null && items.length > 1 ? (
+            <FoldingNavGroup
+              key={group.id}
+              id={group.id}
+              title={title}
+              testId={testId}
+              holdsActive={items.some((item) => item.section === active)}
+              count={items.reduce((sum, item) => sum + badgeOf(item, badges), 0)}
+            >
+              {links}
+            </FoldingNavGroup>
+          ) : (
+            <NavSectionGroup key={group.id} title={drawer ? null : title} testId={testId}>
+              {links}
+            </NavSectionGroup>
+          );
+        })}
       </nav>
 
       <div className="sidebar-footer">
-        <div className="conn-status" title={`Kernel connection: ${STATUS_LABEL[wsStatus].en}`}>
-          <span className={`conn-dot conn-dot-${wsStatus}`} aria-hidden />
-          <span
-            className="conn-status-label"
-            data-status={wsStatus}
-            data-testid={wsStatusTestId ? 'ws-status' : undefined}
-          >
-            {t(STATUS_LABEL[wsStatus].zh, STATUS_LABEL[wsStatus].en)}
-          </span>
-          {kernelVersion ? (
-            <span
-              className="sidebar-version mono"
-              title={`Kernel version ${kernelVersion}`}
-              data-testid="kernel-version"
-            >
-              {kernelVersion}
-            </span>
-          ) : null}
-        </div>
+        {onToggleRail !== undefined && rail ? <RailToggle rail onToggle={onToggleRail} /> : null}
         <UserMenu
           currentUser={currentUser ?? null}
           roleText={footerRole}
           workspaceText={onPlatform || !hasWorkspace ? null : workspaceName}
+          kernelVersion={kernelVersion ?? null}
           authMode={authMode}
           onLogout={onLogout}
           platformLink={
@@ -489,20 +406,20 @@ export function visibleNavGroups(
 
 /**
  * The shell board's header row (batch 1b): 新对话, 搜索 (⌘K) and the 「等你决定」 bell, under the
- * workspace block. The platform shell has 「返回工作区」 in 新对话's place, then 搜索. On the icon rail each is an icon with its
- * name in a tooltip; the ≤960px drawer leaves the bell to the top bar, which shows it with the
- * drawer closed.
+ * scope header. The platform shell has 「返回 <工作区>」 in 新对话's place, then 搜索. On the icon rail
+ * each is an icon with its name in a tooltip. The ≤960px drawer keeps only the way back: the other
+ * three are in the top bar, on screen with the drawer closed.
  */
 function SidebarActions({
-  bell,
   onPlatform,
   rail,
+  drawer,
   back,
 }: {
-  readonly bell: boolean;
   readonly onPlatform: boolean;
   readonly rail: boolean;
-  /** 「返回工作区」 in the platform shell (for someone with a workspace): it takes the row 新对话
+  readonly drawer: boolean;
+  /** 「返回 <工作区>」 in the platform shell (for someone with a workspace): it takes the row 新对话
    *  takes in the workspace console, so the platform groups start one row higher (legacy 1023,
    *  nav-fold — with it on its own row the last group sat under the fold at 900px tall). */
   readonly back: { readonly href: string; readonly label: string } | null;
@@ -510,6 +427,7 @@ function SidebarActions({
   const t = useT();
   const { newChat, creatingChat, openPalette, singleKeys } = useShellActions();
   const searchName = t(`搜索（${modLabel()}K）`, `Search (${modLabel()}K)`);
+  if (drawer && back === null) return null;
   return (
     <div className="sidebar-actions">
       {back !== null
@@ -523,7 +441,7 @@ function SidebarActions({
             'back-to-workspace',
           )
         : null}
-      {newChat !== null && !onPlatform
+      {newChat !== null && !onPlatform && !drawer
         ? withRailTip(
             // ux-lint-allow-disabled: a new chat is being created; it opens when it is.
             <button
@@ -548,28 +466,30 @@ function SidebarActions({
             'new-chat',
           )
         : null}
-      {withRailTip(
-        <button
-          type="button"
-          className="sidebar-icon-button"
-          aria-label={searchName}
-          aria-keyshortcuts="Meta+K Control+K"
-          onClick={() => openPalette()}
-          data-testid="sidebar-search"
-        >
-          <Icon name="search" size="s" />
-        </button>,
-        searchName,
-        rail,
-        'search',
-      )}
-      {bell ? <DecisionsBell /> : null}
+      {drawer
+        ? null
+        : withRailTip(
+            <button
+              type="button"
+              className="sidebar-icon-button"
+              aria-label={searchName}
+              aria-keyshortcuts="Meta+K Control+K"
+              onClick={() => openPalette()}
+              data-testid="sidebar-search"
+            >
+              <Icon name="search" size="s" />
+            </button>,
+            searchName,
+            rail,
+            'search',
+          )}
+      {onPlatform || drawer ? null : <DecisionsBell />}
     </div>
   );
 }
 
-/** Batch 6 (D8): the sidebar's collapse toggle, at the end of the brand row (under the mark on the
- *  rail). Its name says what a press does; the tooltip adds the shortcut. */
+/** Batch 6 (D8): the sidebar's collapse toggle, at the end of the header row (above the avatar on
+ *  the rail). Its name says what a press does; the tooltip adds the shortcut. */
 function RailToggle({ rail, onToggle }: { readonly rail: boolean; readonly onToggle: () => void }) {
   const t = useT();
   const name = rail ? t('展开侧栏', 'Expand sidebar') : t('收起侧栏', 'Collapse sidebar');
@@ -613,19 +533,13 @@ export interface MobileTopBarProps {
    *  reads 「名字（试验）」 here, the only place it shows at this width while the drawer is shut. */
   readonly workspacePurpose?: WireMembership['workspacePurpose'];
   readonly role: WorkspaceRole;
-  /** The WS connection dot + `data-testid="ws-status"` label — a product gap the S8 W1-A3 follow-up
-   *  closed, not a testing convenience: at ≤960px the wide `<aside>` (the only place this used to
-   *  render) is gone, so without it here the connection state was invisible on a narrow screen
-   *  whenever the drawer is closed, which is most of the time. This is the sole `ws-status` in the
-   *  DOM at this width — `NavDrawer` suppresses its own copy's testid (`SidebarContent`'s
-   *  `wsStatusTestId={false}`) so opening the drawer never makes the testid ambiguous. */
-  readonly wsStatus: WsConnectionStatus;
   /** Opens `NavDrawer`. `AppShell` owns the open/close state (both components are siblings, not
    *  parent/child) so a route change can close the drawer without this component knowing about
    *  routing. */
   readonly onOpenMenu: () => void;
-  /** Batch 1b: the 「等你决定」 bell — not on a platform page (the sidebar's rule). */
-  readonly showBell?: boolean;
+  /** 新对话 and the 「等你决定」 bell — the workspace console's, not the platform's or 设置's (the
+   *  sidebar's rule). 搜索 is everywhere. */
+  readonly inWorkspace?: boolean;
   /** A platform admin on a platform page: the identity line says 「平台管理 · 全平台」 as the wide
    *  sidebar's header does, not the workspace the reader came from (D1: the shell says the scope). */
   readonly onPlatform?: boolean;
@@ -635,32 +549,26 @@ export interface MobileTopBarProps {
  *  not 「NextTime AI · NextTime AI」. */
 const PRODUCT_NAME = 'NextTime AI';
 
-function roleText(role: WorkspaceRole, t: Translate): string {
-  return role.kind === 'known' ? roleLabel(role.role, t) : inferredRoleLabel(role.role, t);
-}
-
 /**
  * components/shell/MobileTopBar (S8 W1-A3, audit S2 "≤960 侧栏收成 21 个无文字图标"): the ≤960px
- * replacement for the icon rail — a single sticky row with the menu button that opens `NavDrawer`
+ * replacement for the sidebar — a single sticky row with the menu button that opens `NavDrawer`
  * (`data-testid="nav-open"`, the hook Playwright/journey helpers use to reach the full nav at this
  * width), the current page's title as the prominent line, a second, smaller line carrying the
- * three pieces of identity the old rail dropped entirely (product name, workspace name, role), and
- * the WS connection indicator (see `MobileTopBarProps.wsStatus`'s own doc comment — a follow-up
- * fix, not part of the original S2 cut). Rendered by `AppShell` in place of `Sidebar` — never both
- * at once, so there is exactly one `nav-<section>` set of testids in the DOM at any given viewport
- * (the wide `<aside>`'s, or once opened, the drawer's).
+ * identity (product, workspace, role), and, batch 7b, the shell's three fixed actions: 新对话, 搜索
+ * and the bell. Rendered by `AppShell` in place of `Sidebar` — never both at once, so there is
+ * exactly one `nav-<section>` set of testids in the DOM at any given viewport.
  */
 export function MobileTopBar({
   pageTitle,
   workspaceName,
   workspacePurpose,
   role,
-  wsStatus,
   onOpenMenu,
-  showBell = true,
+  inWorkspace = true,
   onPlatform = false,
 }: MobileTopBarProps) {
   const t = useT();
+  const { newChat, creatingChat, openPalette } = useShellActions();
   const scopeName =
     workspacePurpose === undefined
       ? workspaceName
@@ -672,26 +580,43 @@ export function MobileTopBar({
       );
   return (
     <header className="mobile-topbar">
-      <Button
-        variant="ghost"
-        size="s"
-        icon="menu"
-        iconOnly
+      <button
+        type="button"
+        className="sidebar-icon-button"
         aria-label={t('打开导航菜单', 'Open navigation menu')}
         data-testid="nav-open"
         onClick={onOpenMenu}
-      />
+      >
+        <Icon name="menu" />
+      </button>
       <div className="mobile-topbar-text">
         <span className="mobile-topbar-title truncate">{pageTitle}</span>
         <span className="mobile-topbar-sub truncate">{identity.join(' · ')}</span>
       </div>
-      {showBell ? <DecisionsBell /> : null}
-      <div className="conn-status" title={`Kernel connection: ${STATUS_LABEL[wsStatus].en}`}>
-        <span className={`conn-dot conn-dot-${wsStatus}`} aria-hidden />
-        <span className="conn-status-label" data-status={wsStatus} data-testid="ws-status">
-          {t(STATUS_LABEL[wsStatus].zh, STATUS_LABEL[wsStatus].en)}
-        </span>
-      </div>
+      {inWorkspace && newChat !== null ? (
+        // ux-lint-allow-disabled: a new chat is being created; it opens when it is.
+        <button
+          type="button"
+          className="sidebar-icon-button"
+          aria-label={t('新对话', 'New chat')}
+          onClick={newChat}
+          disabled={creatingChat}
+          aria-busy={creatingChat || undefined}
+          data-testid="topbar-new-chat"
+        >
+          <Icon name="plus" />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="sidebar-icon-button"
+        aria-label={t('搜索', 'Search')}
+        onClick={() => openPalette()}
+        data-testid="topbar-search"
+      >
+        <Icon name="search" />
+      </button>
+      {inWorkspace ? <DecisionsBell /> : null}
     </header>
   );
 }
@@ -705,8 +630,8 @@ export interface NavDrawerProps extends SidebarProps {
  * components/shell/NavDrawer (S8 W1-A3, audit S2): the ≤960px drawer `MobileTopBar`'s menu button
  * opens — `kit/sheet` (Radix Dialog under the hood: focus trap, Esc, overlay-click-closes and
  * focus-returns-to-trigger all come from the primitive, none hand-rolled here) holding the exact
- * same `SidebarContent` the wide sidebar renders, so every group title, the workspace switcher,
- * the current user and sign-out that the icon rail hid are all present and labelled. `AppShell`
+ * same `SidebarContent` the wide sidebar renders, so the workspace switcher, every item, the
+ * current user and sign-out are all present and labelled; its groups fold (`FoldingNavGroup`). `AppShell`
  * closes it on navigation (an effect keyed on `active`) — Radix's own auto-focus-on-close then
  * returns focus to whatever had it before open, which is always the top bar's menu button here
  * since nothing else can open this drawer.
@@ -728,19 +653,24 @@ export function NavDrawer({ open, onOpenChange, ...sidebarProps }: NavDrawerProp
         }}
       >
         <SheetTitle className="visually-hidden">{t('导航', 'Navigation')}</SheetTitle>
-        {/* wsStatusTestId={false}: MobileTopBar (always mounted at this width, unlike this
-         *  drawer) already carries the DOM's one `ws-status` testid — see its own doc comment. */}
-        <SidebarContent {...sidebarProps} wsStatusTestId={false} bell={false} />
+        <SidebarContent {...sidebarProps} drawer />
       </SheetContent>
     </Sheet>
   );
 }
 
-/** The counts nav items carry: what waits on 待我审批 — actions, connection requests and admin
+/** The counts nav items carry: what waits on 审批中心 — actions, connection requests and admin
  *  proposals alike (batch 3, D3). Admin proposals were counted on 能力目录 before (S11 AA4e); they
  *  are 审批中心's now (batch 4b), so 能力目录 carries no count. */
 interface NavBadges {
   readonly approvals: number | null;
+  /** The goals that wait on this person (D10): on the bell and 今天 too, never in 审批中心. */
+  readonly goals: number;
+}
+
+function badgeOf(item: NavItem, badges: NavBadges): number {
+  if (item.section === 'approvals') return badges.approvals ?? 0;
+  return item.section === 'goals' ? badges.goals : 0;
 }
 
 /** On the icon rail, a nav link names itself in a tooltip (hover and keyboard focus alike); at
@@ -762,8 +692,8 @@ function renderNavItem(
   t: Translate,
   rail: boolean,
 ): ReactNode {
-  const count = item.section === 'approvals' ? badges.approvals : null;
-  const badge = count !== null && count > 0;
+  const count = badgeOf(item, badges);
+  const badge = count > 0;
   // Design review P2-9: the count is part of the item's accessible name (the badge's own label,
   // read after the item's label), in the console's language. Batch 3 (D3): 审批中心's count —
   // actions, connection requests and admin proposals.
@@ -777,9 +707,7 @@ function renderNavItem(
       aria-current={item.section === active ? 'page' : undefined}
       data-testid={`nav-${item.section}`}
     >
-      {/* item.icon is a plain string on NavItem (lib/nav.ts — that file must not import
-       *  components/ui/Icon.js itself, scripts/guards/legacy-ui-importers.json only shrinks); cast
-       *  back to IconName at this one render call. */}
+      {/* A plain string on NavItem: `lib/nav` imports no component. */}
       <Icon name={item.icon as IconName} />
       <span className="nav-label truncate">{label}</span>
       {badge ? (
@@ -820,13 +748,69 @@ function NavSectionGroup({
   );
 }
 
+/** The drawer's group (design-gap 2026-12-23, batch 7b): folded behind its title, except the one
+ *  holding the page the reader is on. What they open or close is kept in this browser. A folded
+ *  group carries its items' count, so nothing waiting is hidden. */
+function FoldingNavGroup({
+  id,
+  title,
+  testId,
+  holdsActive,
+  count,
+  children,
+}: {
+  readonly id: string;
+  readonly title: string;
+  readonly testId: string;
+  readonly holdsActive: boolean;
+  readonly count: number;
+  readonly children: ReactNode;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(() => holdsActive || loadNavGroupsOpen().has(id));
+  useEffect(() => {
+    if (holdsActive) setOpen(true);
+  }, [holdsActive]);
+  const listId = `nav-group-${id}`;
+  return (
+    <div className="nav-section" data-testid={testId}>
+      <button
+        type="button"
+        className="nav-item nav-group-toggle"
+        aria-expanded={open}
+        aria-controls={listId}
+        onClick={() => {
+          setOpen(!open);
+          saveNavGroupOpen(id, !open);
+        }}
+      >
+        <span className="nav-label truncate">{title}</span>
+        {!open && count > 0 ? (
+          <span
+            className="nav-badge"
+            aria-label={t(`${count} 件等你决定`, `${count} waiting for your decision`)}
+          >
+            {count > 99 ? '99+' : count}
+          </span>
+        ) : null}
+        <Icon name="chevron-down" size="s" className="nav-group-chevron" />
+      </button>
+      <div id={listId} className="nav-group-items" hidden={!open}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 interface UserMenuProps {
   readonly currentUser: { readonly displayName: string; readonly login?: string } | null;
-  /** The footer's second half, 「name · role」 — `null` when there is no role worth saying. */
+  /** The footer's second line, under the name — `null` when there is no role worth saying. */
   readonly roleText: string | null;
   /** The workspace in scope, named in the menu's identity rows — `null` in the platform shell and
    *  without a workspace. */
   readonly workspaceText: string | null;
+  /** The kernel's version, the menu's last line (admin sessions only; `null` when unknown). */
+  readonly kernelVersion: string | null;
   readonly authMode: 'apiKey' | 'cookie';
   readonly onLogout: () => void;
   /** Where 「平台管理」 goes — only for a platform admin in the workspace console. */
@@ -848,6 +832,7 @@ function UserMenu({
   currentUser,
   roleText: role,
   workspaceText,
+  kernelVersion,
   authMode,
   onLogout,
   platformLink,
@@ -859,7 +844,7 @@ function UserMenu({
   const name = currentUser?.displayName ?? null;
   const identity = name !== null && role !== null ? `${name} · ${role}` : name;
   // Legacy 1023 (#1662, WCAG 2.5.3 label in name): the button's name holds the whole visible line,
-  // role included — 「账户菜单：Ada · 所有者」, not 「账户菜单：Ada」 beside 「Ada · 所有者」.
+  // role included — 「账户菜单：Ada · 所有者」, not 「账户菜单：Ada」 over 「所有者」.
   const triggerName =
     identity !== null
       ? t(`账户菜单：${identity}`, `Account menu: ${identity}`)
@@ -880,13 +865,17 @@ function UserMenu({
           <span className="sidebar-user-avatar" aria-hidden>
             {name !== null ? name.charAt(0).toUpperCase() : <Icon name="user" size="s" />}
           </span>
-          {name !== null ? (
-            <span className="sidebar-user-name truncate" data-testid="current-user">
-              {identity}
+          <span className="sidebar-user-text">
+            <span
+              className="sidebar-user-name truncate"
+              data-testid={name !== null ? 'current-user' : undefined}
+            >
+              {name ?? t('账户', 'Account')}
             </span>
-          ) : (
-            <span className="sidebar-user-name truncate">{t('账户', 'Account')}</span>
-          )}
+            {name !== null && role !== null ? (
+              <span className="sidebar-user-role truncate">{role}</span>
+            ) : null}
+          </span>
           <Icon name="more" size="s" className="sidebar-user-more" />
         </button>
       </DropdownMenuTrigger>
@@ -958,6 +947,14 @@ function UserMenu({
           <Icon name="logout" size="s" />
           {authMode === 'cookie' ? t('登出', 'Sign out') : t('清除密钥', 'Forget key')}
         </DropdownMenuItem>
+        {kernelVersion !== null ? (
+          <div className="user-menu-version" data-testid="user-menu-version">
+            NextTime AI{' '}
+            <span className="mono" data-testid="kernel-version">
+              {kernelVersion}
+            </span>
+          </div>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -1,11 +1,12 @@
+import type { WebSocketRoute } from '@playwright/test';
 import { loginWithApiKey, reachLoginForm } from './auth-helpers.js';
 import { OWNER_API_KEY } from './lib/auth.js';
-import { clickNav } from './lib/nav.js';
+import { clickNav, navLink } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
 /**
  * e2e/sidebar-rail.spec.ts — console batch 6, decision D8: on a wide screen the reader collapses
- * the sidebar to its icon rail (the button at its top, or ⌘\ / Ctrl+\), the choice is kept in this
+ * the sidebar to its icon rail (the button in its header, or ⌘\ / Ctrl+\), the choice is kept in this
  * browser, and every nav item still has its name — the screenshot gate never collapses it. At
  * (960px, 1100px] the rail is the only layout and there is nothing to toggle.
  */
@@ -45,4 +46,57 @@ test('D8: Ctrl+\\ collapses the sidebar to the rail and back; the rail keeps nam
   await expect(page.getByRole('button', { name: /侧栏$/ })).toHaveCount(0);
   await page.keyboard.press('Control+Backslash');
   await expect(page.getByRole('button', { name: /侧栏$/ })).toHaveCount(0);
+});
+
+/** Batch 7b (docs/console/design-gap-2026-12-23.md §9.6): on a short window — a laptop with the
+ *  browser's own bars — an owner sees the whole navigation without scrolling, or all of it but the
+ *  last two items of 管理. */
+test('at 1280×560 an owner’s navigation shows at least eleven of its thirteen items', async ({
+  page,
+}) => {
+  test.skip(!OWNER_API_KEY, 'set WEB_E2E_API_KEY');
+  await page.setViewportSize({ width: 1280, height: 560 });
+  await page.goto('/');
+  await reachLoginForm(page);
+  await loginWithApiKey(page, OWNER_API_KEY as string);
+  await clickNav(page, '目标');
+  await expect(navLink(page, '审计')).toHaveCount(1);
+  const cut = await page.getByRole('navigation', { name: 'Sections' }).evaluate((nav) => {
+    const floor = nav.getBoundingClientRect().bottom;
+    return [...nav.querySelectorAll('a')]
+      .filter((link) => link.getBoundingClientRect().bottom > floor)
+      .map((link) => link.getAttribute('data-testid'));
+  });
+  expect(cut.filter((id) => id !== 'nav-models' && id !== 'nav-audit')).toEqual([]);
+});
+
+/** Batch 7b: a dropped live connection is one line across the top of the content within two
+ *  seconds, and gone once it is back. */
+test('a dropped connection shows a bar within 2 s, gone when it is back', async ({ page }) => {
+  test.skip(!OWNER_API_KEY, 'set WEB_E2E_API_KEY');
+  let cut = false;
+  const open = new Set<WebSocketRoute>();
+  await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
+    if (cut) {
+      void socket.close();
+      return;
+    }
+    socket.connectToServer();
+    open.add(socket);
+  });
+  await page.goto('/');
+  await reachLoginForm(page);
+  await loginWithApiKey(page, OWNER_API_KEY as string);
+  await expect(page.getByTestId('ws-status')).toHaveAttribute('data-status', 'connected');
+  const bar = page.getByTestId('connection-bar');
+  await expect(bar).toHaveCount(0);
+
+  cut = true;
+  for (const socket of open) await socket.close();
+  await expect(bar).toHaveText('连接已断开，正在重连 · 数据可能过时', { timeout: 2_000 });
+  cut = false;
+  await expect(page.getByTestId('ws-status')).toHaveAttribute('data-status', 'connected', {
+    timeout: 30_000,
+  });
+  await expect(bar).toHaveCount(0);
 });
