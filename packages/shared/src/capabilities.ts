@@ -75,7 +75,7 @@ import {
   WORKER_DEFINITION_NAME_MAX_LENGTH,
 } from './name-limits.js';
 import { OntologyDefinitionSchema } from './ontology-definition.js';
-import { GoalFromProcedureSchema } from './procedure.js';
+import { GoalFromProcedureSchema, ProcedureStepSchema } from './procedure.js';
 import { PLATFORM_SOURCE_KINDS } from './source-kinds.js';
 import {
   TRIGGER_ACTIVE_LIMIT_CEILING,
@@ -944,6 +944,11 @@ const graphCapabilities = [
           description: z.string().optional(),
           // S11 W1a E2-2 (fork 4 = a): a hint, never the order.
           outcomes: wire.ProcedureOutcomeHintWireSchema,
+          // Legacy 1175: what the caller needs to choose between a goal and following it by hand.
+          makesGoal: z.boolean(),
+          steps: z.array(ProcedureStepSchema).optional(),
+          parameters: z.record(z.string(), z.unknown()).nullable().optional(),
+          stepsOmitted: z.literal(true).optional(),
         })
         .strict(),
     ),
@@ -952,7 +957,13 @@ const graphCapabilities = [
       'punctuation-separated; a blank need lists every candidate). Each result carries outcomes ' +
       '{achieved, total}: platform statistics over only the goals made from that version and ' +
       'judged by the requester or a platform check. A small total says little about the ' +
-      'Procedure’s quality, and results are not ordered by it.',
+      'Procedure’s quality, and results are not ordered by it. makesGoal: whether propose_goal can ' +
+      'make a goal from it (fromProcedure) — false for one with an operation or approval step, or ' +
+      'without a worker step, which is followed step by step instead. steps: its steps in order, each with its kind ' +
+      '(worker, operation, approval or verify), what it runs and what is written of it; parameters: ' +
+      'the JSON Schema of the parameters a goal made from it takes, null when it takes none. A ' +
+      'suspected credential in either reads [redacted]. stepsOmitted: its steps and parameters are ' +
+      'left out because the answer would be too long — search again with words that match only it.',
   },
 ] as const satisfies readonly Capability[];
 

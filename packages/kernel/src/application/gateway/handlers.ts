@@ -187,6 +187,8 @@ import { externalCallInTransaction } from '../../substrate/tx-external-call/inde
 import {
   type FromTriggerView,
   goalVisibleTo,
+  procedureMakesGoal,
+  procedureStepsAsRead,
   readFromTriggerOfStepRuns,
   readFromTriggerOfTasks,
   readGoalStepsOf,
@@ -3133,6 +3135,11 @@ const findOperationsHandler: CapabilityHandler = async (client, workspaceId, par
   };
 };
 
+/** Legacy 1175: how many characters of JSON the steps and parameters schemas of one answer of
+ *  `find_procedures` may take together. An agent reads the answer whole, so a version whose own do
+ *  not fit what is left says so (`stepsOmitted`) instead of showing part of a Procedure. */
+const FIND_PROCEDURES_STEPS_CHARS = 16_000;
+
 const findProceduresHandler: CapabilityHandler = async (client, workspaceId, params, ctx) => {
   const { need } = params as { need: string };
   const parentAuthority = await resolveParentAuthority(client, workspaceId, {
@@ -3160,12 +3167,24 @@ const findProceduresHandler: CapabilityHandler = async (client, workspaceId, par
   // S11 W1a E2-2 (fork 4 = a): each result's outcome hint — a hint for the caller, never the order
   // (S10 §5.4), so the results stay as `findProcedures` ranked them.
   const hints = await readProcedureOutcomeHints(client, workspaceId, result);
+  let charsLeft = FIND_PROCEDURES_STEPS_CHARS;
   return {
     result: {
-      items: result.map((match) => ({
-        ...match,
-        outcomes: hints.get(`${match.procedureId}@${match.version}`) ?? { achieved: 0, total: 0 },
-      })),
+      items: result.map(({ steps, parameters, ...match }) => {
+        const shown = {
+          steps: procedureStepsAsRead(steps),
+          parameters: shownFreeTextIn(parameters) as Record<string, unknown> | null,
+        };
+        const chars = JSON.stringify(shown).length;
+        const fits = chars <= charsLeft;
+        if (fits) charsLeft -= chars;
+        return {
+          ...match,
+          outcomes: hints.get(`${match.procedureId}@${match.version}`) ?? { achieved: 0, total: 0 },
+          makesGoal: procedureMakesGoal({ steps, parameters }),
+          ...(fits ? shown : { stepsOmitted: true as const }),
+        };
+      }),
     },
   };
 };

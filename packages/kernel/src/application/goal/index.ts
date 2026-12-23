@@ -90,6 +90,7 @@ export {
   planHints,
   planShape,
   procedureParametersAsRead,
+  procedureStepsAsRead,
   refusePlanCredentials,
   factSelectorProblems,
   declaresNoAcceptance,
@@ -132,6 +133,7 @@ export {
   type ProcedureTemplate,
   expandProcedure,
   planFromProcedure,
+  procedureMakesGoal,
   procedureTemplateProblems,
   refuseProcedureParameters,
 } from './from-procedure.js';
