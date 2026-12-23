@@ -21,17 +21,30 @@ import type { PoolClient } from 'pg';
  *
  * | # | Conditions counted |
  * |---|---|
- * | I-G1 one Task per attempt | `tasks_step_attempt_uidx` missing or not a valid unique index; a StepRun whose attempt Tasks do not number exactly 1..`attempt_count`; a StepRun with more than one unfinished attempt Task at once (attempts are sequential, one layer of retry); an attempt Task with more than one WorkerRun (S11 GO2: the advancer's Tasks have no Task-internal retry, so a second run means a retry layer under the StepRun's) |
+ * | I-G1 one Task per attempt | `tasks_step_attempt_uidx` missing or not a valid unique index; a `worker` StepRun whose attempt Tasks do not number exactly 1..`attempt_count` (GO19: a step of another kind has none, design §5); a StepRun with more than one unfinished attempt Task at once (attempts are sequential, one layer of retry); an attempt Task with more than one WorkerRun (S11 GO2: the advancer's Tasks have no Task-internal retry, so a second run means a retry layer under the StepRun's) |
  * | I-G2 only current-plan steps advance | a guard trigger of `goal_runs` / `plan_revisions` / `step_runs` (goal/0001) or `tasks_goal_step_immutable` (task/0007) missing or not enabled; an unfinished StepRun (`pending` … `failed`, not superseded) whose definition is not in its GoalRun's current plan unchanged — dropped or redefined without being superseded; a finished one whose key the current plan redefines; a key of the current plan with no live StepRun while the GoalRun runs; an attempt Task started under a revision outside its StepRun's live window or under a revision never accepted; an accepted revision off the chain that `based_on_revision` walks back from the current one (newer than it, or skipped by it — I-G3); a revision on that chain that is not accepted |
  * | I-G5 an outcome rests on verification or the requester's word — the goal's, and a step's success on its own checks (GO4b) | `goal_runs_status_guard` (goal/0005), `goal_acceptance_checks_guard`, `step_runs_acceptance_guard` or `step_acceptance_checks_guard` (goal/0006), `goal_absence_baselines_guard`, `goal_acceptance_checks_seen_before` or `step_acceptance_checks_seen_before` (goal/0012), `action_requests_reconciliation_seen_before` (governance/0029), `goal_review_assessments_guard` (goal/0019) or `tasks_review_guard` (task/0014) missing or not enabled; a GoalRun completed by check (`verified_by_check`) other than `achieved` (a CHECK keeps a person's Decision off it), or whose latest acceptance round has a check not `passed`, a check on a plan other than the current one, no check the platform made (an observation, or a Fact of the graph — GO4c), a review (GO18 F7) — or no round at all; a GoalRun completed on a review (`reviewer_assessed`, GO18) other than `achieved`, with a person's Decision, or whose latest round has a check not `passed`, one off the current plan, no review or a requester's confirmation — or no round at all; or (either basis) whose latest round has a check not as the plan in force declares it, or lacks one it declares (goal/0007, review #493 on GO4c); a GoalRun completed on the requester's word whose outcome Decision is not the requester's own, approved, naming the run and that outcome; a `passed` acceptance check with no evidence — an observation without an Observation of that check that satisfied its predicate, an absence check without one in which the gate confirmed the thing is not there or without an earlier baseline of its call that saw the thing (I-AB1, S11 「门确认不存在」 B-c), a fact check whose Fact is not the Link it names (GO4c), a confirmation without the requester's own Decision for that check, a review without its assessment passing it (GO18); a succeeded StepRun whose plan entry declares acceptance checks with no round of them, or whose latest round has a check not `passed` for its current attempt, lacks one it declares, or has one not as its plan entry declares it; a `passed` step acceptance check without its evidence, as for the goal's; the platform's `effect_seen` on a reconciled action resting on a "not there" answer without the request's own absence reconcile check under a confirmed version, or without an earlier baseline of its call that saw the thing before the action was raised (I-AB1, S11 「门确认不存在」 reconcile) |
  * | I-G6 budget | a `running` GoalRun past its wall-clock budget by more than the grace period; or over its token, step or revision budget with no Task of it still running and nothing finished for the grace period — the advancer checks budgets between steps, so a Task that overshoots mid-run is not counted until it ends; or (S11 GO10) running with more autonomous planning rounds that ran a planner than `GOAL_PLANNER_NO_PROGRESS_LIMIT` since the later of its confirmation, its latest resume (`goal_run.resume`) and its latest step that succeeded — the breaker pauses it `no_progress` before another opens |
- * | I-G9 only live steps act | `action_requests_status_guard` (governance/0021, the `withdrawn` guard) or `action_requests_step_run_immutable` (governance/0022) missing or not enabled; a request of a cancelled StepRun, or of a cancelling / cancelled GoalRun, or of a superseded StepRun that the superseding revision did not release (`plan_revisions.removals`, goal/0004), still awaiting a decision or approved and queued (it is withdrawn in the transaction that cancels or revises); a request of a cancelled StepRun, or of a superseded one not released, that started executing after the step ended; a request created after its StepRun was superseded or cancelled; a request whose StepRun is not the one its Worker's Task runs for, or that records a StepRun with no Worker's Task behind it |
+ * | I-G9 only live steps act | `action_requests_status_guard` (governance/0021, the `withdrawn` guard) or `action_requests_step_run_immutable` (governance/0022) missing or not enabled; a request of a cancelled StepRun, or of a cancelling / cancelled GoalRun, or of a superseded StepRun that the superseding revision did not release (`plan_revisions.removals`, goal/0004), still awaiting a decision or approved and queued (it is withdrawn in the transaction that cancels or revises); a request of a cancelled StepRun, or of a superseded one not released, that started executing after the step ended; a request created after its StepRun was superseded or cancelled; a request whose StepRun is not the one its Worker's Task runs for, or that records a StepRun with no Worker's Task behind it — unless that is an `operation` step, whose requests are the platform's (GO19) |
  *
  * A request a person released when a revision let its step finish ("让它跑完", §4.8) is listed on
  * that revision (`removals -> <stepKey> -> release`): it legitimately stays pending and may run
  * after its step was superseded (S11 GO3b), so I-G9 counts the superseded step's other requests
  * only.
  */
+
+/** GO19: the kind of StepRun `s` — what its entry in the revision that introduced it says, `worker`
+ *  when it says none. */
+function stepKind(s: string): string {
+  return `coalesce((
+                   select e ->> 'kind' from plan_revisions intro
+                    cross join lateral jsonb_array_elements(intro.plan -> 'steps') e
+                    where intro.workspace_id = ${s}.workspace_id
+                      and intro.goal_run_id = ${s}.goal_run_id
+                      and intro.revision = ${s}.introduced_in_revision
+                      and e ->> 'key' = ${s}.step_key
+                    limit 1), 'worker')`;
+}
 
 /** A request `ar` of a superseded step `s` is one the superseding revision released (goal/0004). */
 const RELEASED_BY_REVISION = `exists (
@@ -132,9 +145,11 @@ export async function checkIG1(
                 left join tasks t
                   on t.workspace_id = s.workspace_id and t.step_run_id = s.id
                  and t.step_attempt is not null
-               group by s.workspace_id, s.id, s.attempt_count, s.updated_at
-              having count(t.id) <> s.attempt_count
-                  or coalesce(max(t.step_attempt), 0) <> s.attempt_count
+               group by s.workspace_id, s.id, s.attempt_count, s.updated_at,
+                        s.goal_run_id, s.introduced_in_revision, s.step_key
+              having (count(t.id) <> s.attempt_count
+                      or coalesce(max(t.step_attempt), 0) <> s.attempt_count)
+                 and ${stepKind('s')} = 'worker'
                order by s.updated_at desc, s.id desc`,
       },
       {
@@ -982,6 +997,10 @@ export async function checkIG9(
                 left join tasks t on t.workspace_id = wr.workspace_id and t.id = wr.task_id
                where ar.step_run_id is not null
                  and t.step_run_id is distinct from ar.step_run_id
+                 and not (ar.parent_worker_run_id is null and exists (
+                   select 1 from step_runs s
+                    where s.workspace_id = ar.workspace_id and s.id = ar.step_run_id
+                      and ${stepKind('s')} = 'operation'))
                order by ar.requested_at desc, ar.id desc`,
       },
       {

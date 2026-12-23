@@ -1,10 +1,14 @@
 import {
   DEFAULT_MAX_ATTEMPTS,
   type GoalPlan,
+  type GoalStepKind,
   type PlanStep,
   type StepAcceptanceCheck,
   type StepBinding,
+  type WorkerPlanStep,
   type WorkerSpec,
+  isWorkerPlanStep,
+  planStepKind,
 } from '@nexttime/shared';
 import { actionLabel } from './capability-labels.js';
 import { shortId } from './format.js';
@@ -14,6 +18,7 @@ import {
   planCheckSentence,
   skillRefShown,
   stableJson,
+  stepKindLabel,
 } from './goals.js';
 import type { Translate } from './i18n.js';
 
@@ -33,8 +38,8 @@ export type SpecListField = 'skills' | 'gates' | 'capabilities' | 'observeScope'
 export type StepFieldChange =
   | {
       readonly kind: 'worker';
-      readonly before: PlanStep['worker'];
-      readonly after: PlanStep['worker'];
+      readonly before: WorkerPlanStep['worker'];
+      readonly after: WorkerPlanStep['worker'];
     }
   /** Where the step's static input differs — places only, never values; `total` counts them all,
    *  `paths` lists the first {@link MAX_INPUT_PATHS}. `''` is the input as a whole. */
@@ -88,6 +93,8 @@ export type StepFieldChange =
       }[];
     }
   | { readonly kind: 'reconcile' }
+  /** GO19: a step that is not a Worker's on both sides — what it is, and whether that changed. */
+  | { readonly kind: 'definition'; readonly before: GoalStepKind; readonly after: GoalStepKind }
   /** The entry differs only in how it is written — a list reordered, a default spelled out. The
    *  platform still compares entries as written, so the step starts over all the same. */
   | { readonly kind: 'notation' };
@@ -160,6 +167,11 @@ function specChanges(before: WorkerSpec | undefined, after: WorkerSpec | undefin
 /** What changed in one step kept under its key — empty when nothing did. */
 export function stepFieldChanges(before: PlanStep, after: PlanStep): readonly StepFieldChange[] {
   const changes: StepFieldChange[] = [];
+  if (!isWorkerPlanStep(before) || !isWorkerPlanStep(after)) {
+    return stableJson(before) === stableJson(after)
+      ? []
+      : [{ kind: 'definition', before: planStepKind(before), after: planStepKind(after) }];
+  }
   if (stableJson(before.worker) !== stableJson(after.worker)) {
     changes.push({ kind: 'worker', before: before.worker, after: after.worker });
   }
@@ -344,7 +356,7 @@ function specListText(
   return t(`${zh}${zhParts.join('，')}`, `${en}: ${enParts.join('; ')}`);
 }
 
-function workerShown(ref: PlanStep['worker'], names: StepChangeNames): string {
+function workerShown(ref: WorkerPlanStep['worker'], names: StepChangeNames): string {
   const name = names.workerNames?.get(ref.definitionId) ?? shortId(ref.definitionId);
   return `${name} v${ref.version}`;
 }
@@ -483,6 +495,16 @@ export function stepFieldChangeText(
     }
     case 'reconcile':
       return t('动作的核对声明改了', 'How its actions are reconciled changed');
+    case 'definition':
+      return change.before === change.after
+        ? t(
+            `${stepKindLabel(change.after, t)}的内容改了`,
+            `The ${stepKindLabel(change.after, t).toLowerCase()} is redefined`,
+          )
+        : t(
+            `从${stepKindLabel(change.before, t)}改成${stepKindLabel(change.after, t)}`,
+            `Kind of step: ${stepKindLabel(change.before, t).toLowerCase()} → ${stepKindLabel(change.after, t).toLowerCase()}`,
+          );
     case 'notation':
       return t(
         '只改了写法（比如顺序，或写明了默认值），内容没变',

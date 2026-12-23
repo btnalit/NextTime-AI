@@ -5,10 +5,12 @@ import {
   type CapabilityScope,
   GOAL_LIST_MAX_LIMIT,
   GoalDetailWireSchema,
+  type GoalPlan,
   GoalRunWireSchema,
   PlanRevisionWireSchema,
   type Role,
   UnresolvedGoalActionWireSchema,
+  isWorkerPlanStep,
   listEnvelope,
 } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
@@ -35,6 +37,8 @@ import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/inde
 import { ForbiddenError } from './authorize.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
+
+const workerSteps = (plan: GoalPlan) => plan.steps.filter(isWorkerPlanStep);
 
 /**
  * Integration tests (real Postgres; auto-skip without DATABASE_URL) for S11 GO5a: the `goal` reads
@@ -302,7 +306,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           removals: {},
           hints: [{ code: 'requester_confirm_only' }],
         });
-        expect(result.planRevision.plan.steps.map((step) => step.input)).toEqual([
+        expect(workerSteps(result.planRevision.plan).map((step) => step.input)).toEqual([
           { step: 'a', password: '[redacted]' },
           { step: 'b', password: '[redacted]' },
         ]);
@@ -364,7 +368,7 @@ describe.runIf(DATABASE_URL !== undefined)(
             revision: 1,
           }),
         );
-        const [step] = read.plan.steps;
+        const [step] = workerSteps(read.plan);
         expect(step?.input).toEqual({ step: 'a', password: '[redacted]' });
         expect(step?.reconcile?.[0]?.action.params).toEqual({
           name: 'web',
@@ -452,7 +456,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(detail.revisions[0]?.reason).toBe('retry with Authorization: [redacted]');
         // A bare value at the head of its line with more text after it: the tail check (stage
         // 1b, legacy 962) hides the rest of the line too.
-        expect(detail.planRevision.plan.steps[0]?.input).toEqual({
+        expect(workerSteps(detail.planRevision.plan)[0]?.input).toEqual({
           step: 'a',
           command: 'PGPASSWORD=[redacted]',
         });
@@ -773,7 +777,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           await call(human(requesterId, 'member'), 'get_goal_revision', { goalRunId, revision: 1 }),
         );
         expect(revision).toMatchObject({ goalRunId, revision: 1, status: 'proposed' });
-        expect(revision.plan.steps[1]?.input).toEqual({ step: 'b', password: '[redacted]' });
+        expect(workerSteps(revision.plan)[1]?.input).toEqual({ step: 'b', password: '[redacted]' });
         await expect(
           call(human(requesterId, 'member'), 'get_goal_revision', { goalRunId, revision: 2 }),
         ).rejects.toBeInstanceOf(GoalRevisionNotFoundError);

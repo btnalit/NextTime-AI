@@ -1,9 +1,13 @@
 import { z } from 'zod';
 import {
+  ApprovalPlanStepSchema,
   MAX_PLAN_STEPS,
+  MAX_STEP_ACCEPTANCE_CHECKS,
   MAX_STEP_ATTEMPTS,
   MAX_STEP_BINDINGS,
+  OperationStepReconcileSchema,
   StepAcceptanceCheckSchema,
+  StepApproverSchema,
   StepBindingSchema,
   StepKeySchema,
 } from './goal-plan.js';
@@ -48,16 +52,6 @@ import { OUTPUT_MAX_CHARS, StepOutputSchemaSchema, isOutputJsonValue } from './o
  * Zod schema cannot perform.
  */
 
-export const ProcedureOperationStepSchema = z
-  .object({
-    kind: z.literal('operation'),
-    gatekeeperId: z.string().min(1),
-    operationName: z.string().min(1),
-    description: z.string().optional(),
-  })
-  .strict();
-export type ProcedureOperationStep = z.infer<typeof ProcedureOperationStepSchema>;
-
 /** S11 GO5d-2: where a template binding takes its value from the parameters a goal is proposed
  *  with, not from an earlier step's output. A step key starts with a letter or digit, so it never
  *  reads as this. */
@@ -70,6 +64,28 @@ export const ProcedureBindingSchema = StepBindingSchema.extend({
   from: z.union([StepKeySchema, z.literal(PROCEDURE_PARAMS_SOURCE)]),
 });
 export type ProcedureBinding = z.infer<typeof ProcedureBindingSchema>;
+
+export const ProcedureOperationStepSchema = z
+  .object({
+    kind: z.literal('operation'),
+    gatekeeperId: z.string().min(1),
+    operationName: z.string().min(1),
+    description: z.string().optional(),
+    // GO19 (design §11): as the plan step it becomes (`goal-plan.ts` `OperationPlanStepSchema`).
+    key: StepKeySchema.optional(),
+    dependsOn: z.array(StepKeySchema).max(MAX_PLAN_STEPS).optional(),
+    params: z.record(z.string(), z.unknown()).optional(),
+    bindings: z.array(ProcedureBindingSchema).min(1).max(MAX_STEP_BINDINGS).optional(),
+    reconcile: OperationStepReconcileSchema.optional(),
+    acceptance: z
+      .array(StepAcceptanceCheckSchema)
+      .min(1)
+      .max(MAX_STEP_ACCEPTANCE_CHECKS)
+      .optional(),
+    maxAttempts: z.number().int().min(1).max(MAX_STEP_ATTEMPTS).optional(),
+  })
+  .strict();
+export type ProcedureOperationStep = z.infer<typeof ProcedureOperationStepSchema>;
 
 export const ProcedureWorkerStepSchema = z
   .object({
@@ -93,6 +109,12 @@ export const ProcedureApprovalStepSchema = z
   .object({
     kind: z.literal('approval'),
     description: z.string().min(1),
+    // GO19 (design §11): as the plan step it becomes (`goal-plan.ts` `ApprovalPlanStepSchema`),
+    // `description` its prompt; the requester decides when no `approver` is named.
+    key: StepKeySchema.optional(),
+    dependsOn: z.array(StepKeySchema).max(MAX_PLAN_STEPS).optional(),
+    approver: StepApproverSchema.optional(),
+    timeoutSeconds: ApprovalPlanStepSchema.shape.timeoutSeconds,
   })
   .strict();
 export type ProcedureApprovalStep = z.infer<typeof ProcedureApprovalStepSchema>;
@@ -116,12 +138,28 @@ export const ProcedureStepSchema = z.discriminatedUnion('kind', [
 ]);
 export type ProcedureStep = z.infer<typeof ProcedureStepSchema>;
 
+/** GO19: a step as `propose_procedure` takes it — without what an `operation` or `approval` step
+ *  would say of a goal's plan, which this version does not act on: such a Procedure still makes no
+ *  plan (the kernel's `from-procedure.ts`). {@link ProcedureStepSchema} knows those fields, so a
+ *  Procedure a later version stored still reads. */
+export const ProposedProcedureStepSchema = z.discriminatedUnion('kind', [
+  ProcedureOperationStepSchema.pick({
+    kind: true,
+    gatekeeperId: true,
+    operationName: true,
+    description: true,
+  }),
+  ProcedureWorkerStepSchema,
+  ProcedureApprovalStepSchema.pick({ kind: true, description: true }),
+  ProcedureVerifyStepSchema,
+]);
+
 /** Propose-time content (permissive — see this module's doc comment). */
 export const ProposeProcedureContentSchema = z
   .object({
     name: z.string().min(1),
     description: z.string().min(1),
-    steps: z.array(ProcedureStepSchema),
+    steps: z.array(ProposedProcedureStepSchema),
     /** S11 GO5d-2: the parameters a goal made from the Procedure is proposed with — the same
      *  bounded schema subset as a step's output (`output-schema.ts`); what its `$params` bindings
      *  read. */
