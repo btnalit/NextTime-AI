@@ -156,6 +156,7 @@ esac
 RUNS=$((RUNS + 0))
 [ "$EXTENDED" -eq 0 ] || [ "$REAL" -eq 1 ] || { echo "accept_s2: --extended needs --real" >&2; exit 1; }
 [ "$JOURNEYS" -eq 0 ] || [ "$REAL" -eq 1 ] || { echo "accept_s2: --journeys needs --real" >&2; exit 1; }
+[ "$JOURNEYS" -eq 0 ] || [ "${ACCEPT_JOURNEYS:-0}" = 1 ] || { echo "accept_s2: --journeys plants containers in Docker, some of them broken on purpose: set ACCEPT_JOURNEYS=1 as well, on a disposable machine" >&2; exit 1; }
 [ "$JOURNEYS" -eq 0 ] || [ "$EXTENDED" -eq 0 ] || { echo "accept_s2: --journeys runs instead of the regression scenarios; --extended adds to those" >&2; exit 1; }
 [ "$RUNS" -gt 0 ] || { echo "accept_s2: --runs must be a positive integer" >&2; exit 1; }
 

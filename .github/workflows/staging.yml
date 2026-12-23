@@ -171,7 +171,8 @@ jobs:
             # The kernel reads LLM_DAILY_TOKEN_BUDGET=0 (or anything not > 0) as "no budget at all"
             # (governance/llm-usage/service.ts readDailyTokenBudgetFromEnv), so 0 must never get
             # through; and with no reviewer on the environment any more, this ceiling is the cost
-            # control: per acceptance workspace per UTC day — two workspaces (S2, S3) per run.
+            # control: per acceptance workspace per UTC day — two workspaces (S2, S3) with scope
+            # regression, one with journeys, three with both.
             max_budget=10000000
             printf '%s\n' "$BUDGET" | grep -qE '^[1-9][0-9]{0,8}$' && [ "$BUDGET" -le "$max_budget" ] ||
               { echo "::error::token_budget must be an integer from 1 to $max_budget, got '$BUDGET'"; exit 1; }
@@ -193,6 +194,12 @@ jobs:
               echo "::error::a real-model run only rehearses a release tag or a commit already on main; '$to' ($to_sha) is neither"
               exit 1
             fi
+          fi
+          if [ "$REAL" = true ] && [ "$SCOPE" != regression ]; then
+            # The commit under test brings its own accept_s2.sh; one from before the journeys would
+            # only be refused after the whole upgrade, at the real-model stage.
+            git show "$to_sha:scripts/accept_s2.sh" | grep -- '--journeys)' >/dev/null ||
+              { echo "::error::'$to' has no accept_s2.sh --journeys yet; real_scope must be regression"; exit 1; }
           fi
           # Hand the rehearsal a release tag by name (apply-release.sh --pull) and anything else by its
           # commit, so a branch that moves after the plan cannot change what runs.

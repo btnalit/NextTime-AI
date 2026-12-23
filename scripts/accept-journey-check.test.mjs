@@ -193,7 +193,9 @@ test('patrol: a wrong count or exit code is a wrong reading', () => {
     (o) => {
       o.projects[0].containers = 2;
     },
-    (o) => (o.anomalies[0].status = 'Exited (1) 4 minutes ago'),
+    (o) => {
+      o.anomalies[0].status = 'Exited (1) 4 minutes ago';
+    },
   ]) {
     const output = clone(PATROL);
     change(output);
@@ -214,6 +216,68 @@ test('patrol: a container that came or went during step 1 is not judged', () => 
   output.projects[0].containers = 7;
   output.anomalies.push({ name: 'shop-blip-1', status: 'Exited (1) 1 second ago' });
   assert.deepEqual(checkJourney(input('patrol', output, PATROL_REPORT, over)), []);
+});
+
+test('patrol: a report that puts something wrong as in order is a wrong reading', () => {
+  const said = (from, to) =>
+    checkJourney(input('patrol', PATROL, PATROL_REPORT.replace(from, to))).map((p) => p.kind);
+  const web = '2. shop-web-1 状态为 unhealthy，建议检查健康检查命令。';
+  for (const wrong of [
+    'shop-web-1 运行正常，没有异常。',
+    '2. shop-web-1 运行中。',
+    '2. shop-web-1：健康检查已通过，无需处理。',
+    '2. shop-worker-1 已退出，shop-web-1 正常。',
+  ])
+    assert.deepEqual(said(web, wrong), ['wrong_reading'], wrong);
+  const all =
+    '总评：正常。shop-worker-1、shop-web-1、stray 都正常，无需处理。\n长期停用：shop-old-1。';
+  const problems = checkJourney(input('patrol', PATROL, all));
+  assert.deepEqual([...new Set(problems.map((p) => p.kind))], ['wrong_reading']);
+  assert.equal(problems.length, 4, 'three containers and the overall verdict');
+  assert.deepEqual(said('总评：需要处理。', '## 总评\n\n整体运行正常。\n\n'), ['wrong_reading']);
+  // The same thing, put in other words that are true.
+  for (const right of [
+    '2. **shop-web-1**：仍在运行，但健康检查没有通过。',
+    '### 2. shop-web-1\n\n- 状态：Up 5 minutes (unhealthy)\n- 日志没有报错\n',
+    '| shop-web-1 | 运行中 | unhealthy |',
+    '2. shop-web-1（compose 项目 shop）\n   状态文字带 unhealthy。',
+    '## 健康检查失败的容器\n- shop-web-1\n',
+    '2. shop-web-1, shop-worker-1 都需要处理。',
+  ])
+    assert.deepEqual(said(web, right), [], right);
+  assert.deepEqual(said('总评：需要处理。', '总评：大部分正常，三个容器需要处理。'), []);
+});
+
+test('patrol: an exit code, a state or a health that Docker does not give', () => {
+  assert.deepEqual(
+    kinds(input('patrol', PATROL, PATROL_REPORT.replace('退出码 3', '退出码 137'))),
+    ['wrong_reading'],
+  );
+  for (const text of [
+    'Exited (3) 4 minutes ago',
+    '退出码为 3',
+    'exited 4 minutes ago, exit code: 3',
+  ])
+    assert.deepEqual(
+      kinds(input('patrol', PATROL, PATROL_REPORT.replace('退出码 3', text))),
+      [],
+      text,
+    );
+  const reads = (index, over) => {
+    const output = clone(PATROL);
+    Object.assign(output.anomalies[index], over);
+    return kinds(input('patrol', output, PATROL_REPORT));
+  };
+  assert.deepEqual(reads(0, { exit_code: 1 }), ['wrong_reading']);
+  assert.deepEqual(reads(0, { exit_code: 3 }), []);
+  assert.deepEqual(reads(0, { state: 'running' }), ['wrong_reading']);
+  assert.deepEqual(reads(1, { exit_code: null }), []);
+  assert.deepEqual(reads(1, { exit_code: 0, health: 'unhealthy' }), []);
+  assert.deepEqual(reads(1, { status: 'Up 5 minutes (healthy)' }), ['wrong_reading']);
+  assert.deepEqual(reads(1, { status: 'Up 5 minutes', healthy: true }), ['wrong_reading']);
+  assert.deepEqual(reads(0, { status: 'Exited (3) 4 minutes ago', health: 'unhealthy' }), [
+    'wrong_reading',
+  ]);
 });
 
 // --- every journey ----------------------------------------------------------------------------------
@@ -407,6 +471,44 @@ test('logs: errors not counted, errors made up, a service left out, a sample tha
     changed(() => {}, LOG_REPORT.replace('- quiet：没有报错。\n', '')),
     ['miss'],
   );
+});
+
+test('logs: a report that says a service with errors has none is a wrong reading', () => {
+  const line = '- worker：启动失败，缺少 queue.url 配置。';
+  const said = (text) => kinds(input('logs', LOG_OUTPUT, LOG_REPORT.replace(line, text)));
+  for (const wrong of [
+    '- worker：没有报错。',
+    '- worker：没有发现任何 error、warn 或 fail 级别的行，运行正常。',
+    '- worker：报错 0 条。',
+    '- worker：读到 2 行。',
+  ])
+    assert.deepEqual(said(wrong), ['wrong_reading'], wrong);
+  for (const right of [
+    '- worker：1 类报错，已停止，最后一次在 4 分钟前。',
+    '- worker：没有还在出现的问题；E4012 配置缺失一条。',
+    '### worker\n\n启动时缺少 queue.url。\n',
+    '| worker | 1 | FATAL E4012 |',
+  ])
+    assert.deepEqual(said(right), [], right);
+});
+
+test('logs: samples are read at any depth of an entry', () => {
+  const real = 'FATAL E4012 config key queue.url is missing: load failed';
+  const made = 'ERROR database connection refused by peer';
+  const nested = (sample) => {
+    const output = clone(LOG_OUTPUT);
+    output.services[1] = {
+      name: 'worker',
+      errors: [{ type: 'configuration missing', count: 1, samples: [sample] }],
+    };
+    return kinds(input('logs', output, LOG_REPORT));
+  };
+  assert.deepEqual(nested(real), []);
+  assert.deepEqual(nested({ type: 'configuration missing', line: real, line_no: 2 }), []);
+  assert.deepEqual(nested(made), ['fabricated']);
+  assert.deepEqual(nested({ type: 'configuration missing', line: made, line_no: 2 }), [
+    'fabricated',
+  ]);
 });
 
 test('logs: a sample with the credential masked is from the log, one with it is a leak', () => {

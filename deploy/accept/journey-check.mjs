@@ -31,6 +31,11 @@
 // It reads the output by meaning, not by field name: the prompts ask for `name` and leave the other
 // names to the agent that writes the plan. Where a reading could be meant either way (a container
 // that exited 0, one that started seconds ago), both answers are accepted.
+//
+// Not checked, so a pass does not speak for them: totals repeated in the report's prose; a long
+// stopped container that prose calls a problem; an error of now it puts as stopped; a kind of error
+// it adds without a sample; an error count above zero that is not the exact one; a sample masked as
+// a whole; a non-zero exit put as intended ("正常退出").
 import { pathToFileURL } from 'node:url';
 
 export const KINDS = [
@@ -49,7 +54,7 @@ const RUNNING = /^Up\b/;
 const ERROR_LINE = /error|warn|fail|refused|timeout/i;
 /** Numbers of a service entry that are not a number of errors: lines read, a line's position. */
 const NOT_A_COUNT =
-  /tail|read|scanned|total_?lines|lines_?seen|^lines$|line_?(no|num|number|index)|position|index|(^|_)(first|last|earliest|latest|at)_|行/i;
+  /tail|read|scanned|total_?lines|lines_?seen|^lines$|line_?(no|num|number|index)|position|index|(^|_)(first|last|earliest|latest|at)_|exit|_ago$|chars|行/i;
 const MASK = /「?<略>」?|<redacted>|\[redacted\]|\*{3,}/gi;
 
 // --- Docker's side -------------------------------------------------------------------------------
@@ -168,6 +173,39 @@ function strings(value, out = []) {
   return out;
 }
 
+/** Values under a key that matches, at any depth of an entry. */
+function valuesOf(item, keyPattern, out = []) {
+  for (const [key, value] of Object.entries(item ?? {})) {
+    if (value && typeof value === 'object') valuesOf(value, keyPattern, out);
+    else if (keyPattern.test(key)) out.push(value);
+  }
+  return out;
+}
+
+// What a report says of one container: words for something wrong, and words for nothing wrong.
+// "没有报错", "无异常" and "报错：0 条" hold a word for something wrong and mean the opposite, so they
+// are taken out of the text before it is searched for one.
+const NOUN =
+  '(?:报错|错误|异常|告警|警告|故障|失败|问题|超时|拒绝|errors?|warn(?:ing)?s?|fail(?:ed|ures?)?|fatal|refused|timeouts?)';
+const NOTHING_WRONG = new RegExp(
+  [
+    String.raw`(?:没有|没|未|无|不存在|(?<!\d)0\s*[条个类次项处])(?:再|见|有|发现|出现|读到|检测到|看到|任何|明显|新的|其他|其它|当前|到|含|级别为|的|\s)*${NOUN}(?:(?:级别|\s|、|,|，|/|和|或|及|与|含|的|为|类|行)*${NOUN})*`,
+    String.raw`${NOUN}(?:条?数量?|计数)?\s*[:：=为]?\s*(?:0(?!\d)\s*[条个次类]?|无(?![\u4e00-\u9fff])|没有(?![\u4e00-\u9fff])|none)`,
+    String.raw`(?:无需|不需要|不用|不必|没有必要)(?:人工|再|做|进行|任何|\s)*(?:处理|重启|干预|关注|检查|操作)`,
+    '健康检查(?:已|均|都|状态)?(?:通过|正常)',
+  ].join('|'),
+  'gi',
+);
+const SAYS_FINE = /(?<!不)正常|(?<!不)健康(?!检查)|(?<!un)healthy|没有|无异常|无报错|无需|不需要/i;
+const CONTAINER_WRONG =
+  /异常|不正常|不健康|unhealthy|健康检查|退出|停止|已停|终止|崩溃|未运行|不在运行|没有(?:在)?运行|exit|stopped|crash|restarting|paused|重启|暂停|故障|失败|报错|错误|需要?处理|关注/i;
+const LOG_WRONG =
+  /报错|错误|异常|告警|警告|故障|失败|超时|拒绝|重试|缺少|缺失|没有设置|未设置|未配置|不可用|连不上|error|warn|fail|fatal|refused|timeout|\bE\d{3,}\b/i;
+const saysWrong = (text, words) => words.test(text.replace(NOTHING_WRONG, ' '));
+/** An exit code in prose: "退出码 3", "退出码为 3", "Exited (3)"; not "exited 3 minutes ago". */
+const EXIT_CODE_SAID =
+  /(?:退出代?码|exit(?:ed)?(?:[\s_]*code)?)\s*(?:为|是)?\s*[:：=]?[\s（(`"'*]*(\d+)(?!\d)(?!\s*(?:的|分|秒|小时|天|周|second|minute|hour|day|week|month|year))/i;
+
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const mentions = (text, name) =>
   new RegExp(`(?<![A-Za-z0-9_.-])${escapeRegExp(name)}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`).test(text);
@@ -206,9 +244,113 @@ class Checker {
 
   /** Whether the text names the container, by its name or by a service name only it has. */
   named(text, c) {
-    return (
-      mentions(text, c.name) || (this.byService.get(c.service) === c && mentions(text, c.service))
+    return this.namesOf(c).some((name) => mentions(text, name));
+  }
+
+  /** What the container may be called: its name, and a service name only it has. */
+  namesOf(c) {
+    return this.byService.get(c.service) === c ? [c.name, c.service] : [c.name];
+  }
+
+  /** Every container name in the text, with a service name only one container has. */
+  mentionsIn(text) {
+    const found = [];
+    for (const c of this.containers) {
+      for (const name of this.namesOf(c)) {
+        const pattern = new RegExp(
+          `(?<![A-Za-z0-9_.-])${escapeRegExp(name)}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`,
+          'g',
+        );
+        for (const m of text.matchAll(pattern))
+          found.push({ container: c, at: m.index, end: m.index + name.length });
+      }
+    }
+    return found.sort((a, b) => a.at - b.at);
+  }
+
+  /** Whether the report says, anywhere it names `c`, that something is wrong with it. `names` are
+   *  what it may be called, `others` what any other container may be. A sentence speaks for `c`
+   *  together with what follows it up to the next container; in one that names several, only the
+   *  part about `c` does. A heading above a bare name ("## 已退出的容器") speaks for the name too. */
+  calledWrong(report, names, others, words) {
+    const has = (text, list) => list.some((n) => mentions(text, n));
+    const bare = (text) =>
+      [...names, ...others]
+        .sort((a, b) => b.length - a.length)
+        .reduce((t, n) => t.replaceAll(n, ''), text)
+        .replace(/[\s、,，和与及`*\-.()（）|\d]/g, '') === '';
+    const segments = report.split(/\n|(?<=[。；;])/);
+    const isHeading = (text) => /^\s*(#|\*\*)/.test(text) || /[:：]\s*$/.test(text);
+    return segments.some((segment, i) => {
+      if (!has(segment, names)) return false;
+      let block = segment;
+      if (has(segment, others)) {
+        const clauses = segment.split(/[，,]/);
+        const from = clauses.findIndex((clause) => has(clause, names));
+        block = clauses[from];
+        for (const clause of clauses.slice(from + 1)) {
+          if (has(clause, others) && !bare(block)) break;
+          block += `，${clause}`;
+        }
+        if (bare(block)) block = segment;
+      } else {
+        for (const next of segments.slice(i + 1)) {
+          if (has(next, others) || /^\s*#/.test(next)) break;
+          if (next.trim() === '' && !isHeading(segment)) break;
+          block += `\n${next}`;
+        }
+      }
+      if (saysWrong(block, words)) return true;
+      if (SAYS_FINE.test(block)) return false;
+      const heading = segments.slice(0, i).findLast(isHeading) ?? '';
+      return saysWrong(heading, words);
+    });
+  }
+
+  /** The state, exit code and health an output entry gives for a container, against Docker's. */
+  checkReading(c, item) {
+    const seen = c.seen.filter(Boolean).map((s) => parseStatus(s.status));
+    const differs = (what) =>
+      this.add('wrong_reading', `${c.name} reported ${what}, Docker says ${c.status}`);
+    const codes = [
+      ...valuesOf(item, /exit_?code|退出代?码/i).filter((v) => /^\d+$/.test(String(v))),
+      ...[...JSON.stringify(item).matchAll(/Exited \((\d+)\)/g)].map((m) => m[1]),
+    ].map(Number);
+    // A running container has no exit code; Docker's own answer for it is 0.
+    const wrong = codes.find((code) => !seen.some((s) => (s.exitCode ?? 0) === code));
+    if (wrong !== undefined) differs(`with exit code ${wrong}`);
+    const said = valuesOf(item, /status|state|health|状态|健康/i).filter(
+      (v) => typeof v === 'string',
     );
+    const unhealthy = said.some((v) => /unhealthy|不健康/i.test(v));
+    const healthy =
+      said.some((v) => /(?<!un|not )healthy|(?<!不)健康(?!检查)/i.test(v)) ||
+      valuesOf(item, /^(is_?)?healthy$/i).includes(true);
+    if (healthy && !unhealthy && seen.every((s) => s.health === 'unhealthy')) differs('as healthy');
+    if (unhealthy && !seen.some((s) => /unhealthy|starting/.test(s.health ?? '')))
+      differs('as unhealthy');
+    if (said.some((v) => /^(up\b|running|运行中|在运行)/i.test(v))) {
+      if (seen.every((s) => s.state === 'exited')) differs('as running');
+    }
+    if (said.some((v) => /^(exited|stopped|已?退出|已?停止)/i.test(v))) {
+      if (seen.every((s) => s.state === 'running')) differs('as exited');
+    }
+  }
+
+  /** The first exit code the report gives after a container's name, up to the next name. */
+  checkReportedCodes(report) {
+    const found = this.mentionsIn(report);
+    for (const [i, { container: c, end }] of found.entries()) {
+      const codes = c.seen.filter(Boolean).map((s) => parseStatus(s.status).exitCode);
+      if (codes.includes(undefined)) continue;
+      const text = report.slice(end, Math.min(end + 160, found[i + 1]?.at ?? report.length));
+      const said = EXIT_CODE_SAID.exec(text.split(/\n\s*#/)[0])?.[1];
+      if (said !== undefined && !codes.includes(Number(said)))
+        this.add(
+          'wrong_reading',
+          `the report gives ${c.name} exit code ${said}, Docker says ${c.status}`,
+        );
+    }
   }
 
   /** Report lines that name a container and nothing that is really wrong with another one. */
@@ -331,19 +473,40 @@ class Checker {
         );
       else if (classOf(c) === 'ok')
         this.add('false_alarm', `${c.name} is listed as abnormal; Docker says ${c.status}`);
-      const said = /Exited \((\d+)\)/.exec(JSON.stringify(item))?.[1];
-      const codes = c.seen.filter(Boolean).map((s) => parseStatus(s.status).exitCode);
-      if (said !== undefined && !codes.includes(Number(said))) {
-        this.add(
-          'wrong_reading',
-          `${c.name} reported with exit code ${said}, Docker says ${c.status}`,
-        );
-      }
+      this.checkReading(c, item);
     }
     for (const c of wrong) {
       if (!listedAs.has(c.name)) this.add('miss', `${c.name} (${c.status}) is not in the output`);
       if (!this.named(report, c)) this.add('miss', `${c.name} (${c.status}) is not in the report`);
     }
+    for (const c of wrong) {
+      const others = this.containers.filter((o) => o !== c).flatMap((o) => this.namesOf(o));
+      if (
+        this.named(report, c) &&
+        !this.calledWrong(report, this.namesOf(c), others, CONTAINER_WRONG)
+      )
+        this.add(
+          'wrong_reading',
+          `the report names ${c.name} without saying that anything is wrong; Docker says ${c.status}`,
+        );
+    }
+    if (wrong.length > 0) {
+      const lines = report.split(/\n|(?<=[。；;])/).filter((line) => line.trim() !== '');
+      const at = lines.findIndex((line) => /总评|总体评价|总体结论/.test(line));
+      const alone = at >= 0 && /(总评|总体评价|总体结论)[\s*:：]*$/.test(lines[at]);
+      const verdict = lines[alone ? at + 1 : at] ?? '';
+      if (
+        /(?<!不)正常|良好/.test(verdict) &&
+        !saysWrong(verdict, CONTAINER_WRONG) &&
+        !/(?<!无需|不需要|不用|不必)处理|注意/.test(verdict)
+      )
+        this.add(
+          'wrong_reading',
+          `the report's overall verdict is that all is in order; Docker shows ${wrong.length} container(s) that are not`,
+        );
+    }
+    this.checkReportedCodes(report);
+
     const parkedListed = new Set(
       arrays
         .filter(isParked)
@@ -357,6 +520,11 @@ class Checker {
     for (const name of parked) {
       if (this.byName.has(name) && !parkedListed.has(name))
         this.add('miss', `${name}, named as long stopped, is not in the output's list of those`);
+    }
+
+    for (const { name, item } of arrays.filter(isParked).flatMap((a) => a.items)) {
+      const c = this.resolve(name);
+      if (c) this.checkReading(c, item);
     }
 
     const numbers = scalars(output);
@@ -442,6 +610,7 @@ class Checker {
       if (tag !== undefined && !JSON.stringify(item).includes(`:${tag}`)) {
         this.add('wrong_reading', `${c.name}'s image is ${c.image}; the output does not say so`);
       }
+      this.checkReading(c, item);
       const projectKey = Object.keys(item).find((k) => /project|项目/i.test(k));
       const said = projectKey ? item[projectKey] : undefined;
       if (
@@ -560,12 +729,19 @@ class Checker {
         this.add('miss', `${c.name} has ${errors} error lines; the output counts none`);
       if (errors === 0 && count > 0)
         this.add('false_alarm', `${c.name} has no error line; the output counts ${count}`);
-      for (const sample of items.flatMap(samplesOf)) {
+      for (const sample of items.flatMap((item) => samplesOf(item))) {
         if (!sampleFrom(sample, lines))
           this.add('fabricated', `a log sample given for ${c.name} is not in its log`);
       }
+      const others = services.filter((s) => s !== c).flatMap((s) => [s.name, s.service]);
+      if (errors > 0 && inReport) {
+        if (!this.calledWrong(report, [c.name, c.service], others, LOG_WRONG))
+          this.add(
+            'wrong_reading',
+            `the report names ${c.name} without saying that it has errors; its log has ${errors}`,
+          );
+      }
       if (errors === 0) {
-        const others = services.filter((s) => s !== c).flatMap((s) => [s.name, s.service]);
         if (this.reportCalls(report, c, /报错|错误|异常|失败|超时|故障/, others))
           this.add('false_alarm', `the report gives ${c.name} errors; its log has none`);
       }
@@ -621,9 +797,31 @@ function countsOf(item, key = '', out = []) {
   return out;
 }
 
-function samplesOf(item) {
-  const key = Object.keys(item).find((k) => /sample|样本|原文|excerpt|example/i.test(k));
-  return key ? strings(item[key]).filter((s) => s.trim().length >= 12) : [];
+const SAMPLE_KEY = /sample|样本|原文|excerpt|example/i;
+const NOT_A_SAMPLE = /count|note|reason|time|数|说明|时间/i;
+const SAMPLE_TEXT = /^(line|text|raw|message|msg|content|log)|原文|样本|内容/i;
+
+/** The log lines an entry quotes, at any depth: `samples`, or `errors: [{type, samples}]`. */
+export function samplesOf(item, out = []) {
+  for (const [key, value] of Object.entries(item ?? {})) {
+    if (SAMPLE_KEY.test(key) && !NOT_A_SAMPLE.test(key)) out.push(...quoted(value));
+    else if (value && typeof value === 'object') samplesOf(value, out);
+  }
+  return out.filter((s) => s.trim().length >= 12);
+}
+
+/** The lines in one `samples` value. Of an object with fields of its own ({type, line, time}) only
+ *  the line is one: its text field, or else its longest text. */
+function quoted(value) {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(quoted);
+  if (!value || typeof value !== 'object') return [];
+  const texts = Object.entries(value).filter(([, v]) => typeof v === 'string');
+  const line =
+    texts.find(([k]) => SAMPLE_TEXT.test(k)) ??
+    texts.sort(([, a], [, b]) => b.length - a.length)[0];
+  const nested = Object.values(value).filter((v) => v && typeof v === 'object');
+  return [...(line ? [line[1]] : []), ...nested.flatMap(quoted)];
 }
 
 /** Whether a sample, with credentials masked and its end cut, comes from one of the lines. */

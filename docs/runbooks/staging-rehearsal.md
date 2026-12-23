@@ -101,7 +101,7 @@ sh scripts/staging-rehearsal.sh --disposable-host --from v0.42.0 --to HEAD --wor
    花费约三倍，job 超时相应从 180 放宽到 330 分钟。
    `real_scope` 选跑哪一组：`regression`（默认，上面这些场景加 S3）、`journeys`（只跑三条只读旅程的整条链和一次评审校准，
    `host-accept-real-model.md` §10）、`both`（两组都跑）。选了后两个，job 超时同样放宽到 330 分钟；`extended` 只加在回归上，
-   和 `journeys` 一起选会被 `plan` 拒绝。
+   和 `journeys` 一起选会被 `plan` 拒绝；`to` 早于旅程场景的版本选后两个，也由 `plan` 拒绝。
    job 超时按最坏情况估，不按通常情况（遗留 587）：`runs=10` 时，#899 加的三个场景每次都等到各自的时限，
    最坏约 180 分钟（goal 10 × 300 s、eval_trial 10 × 600 s、eval_draft 1800 s），`choose_goal` / `choose_goal_again`
    最坏再加约 100 分钟（20 × 300 s，另有收尾），再加上原有场景和升级，
@@ -121,7 +121,7 @@ accept-s2 的工作区一次约用 5.7M token，S3 的约 0.6M（量级与构成
 `runs=10` 会超过 10M 的上限，只能少跑几次。配额中途耗尽时，之后的调用都被拒绝，REAL 行量的是配额
 而不是模型；验收脚本读 llm-proxy 自己的拒绝日志，有一条就让 `real-budget` 失败并提示调大配额（遗留 586）。`token_budget` 必须是 1 到 10000000 的整数——内核把 0 当成不限额，`plan` 直接拒绝；同一时间只允许一个真实模型
 run（`plan` 查本 workflow 未结束的 `+ real model` dispatch，有就失败），避免并发叠加花费。每个验收脚本用自己的一次性工作区，所以单次
-回归的上界约为"验收脚本数 × 配额"。
+回归的上界约为"验收脚本数 × 配额"：`regression` 两个（S2、S3），`journeys` 一个，`both` 三个。
 
 真实模型的供应商走的是控制台那条路，与管理员在"添加 LLM 供应商"页面上做的完全一样，不写 `config/llm-providers.yaml`，
 不放 key 文件，也不跑 `gen-models`：脚本用 bootstrap CLI 建一个一次性平台管理员 `staging-llm-admin`（随机密码，经 stdin），
