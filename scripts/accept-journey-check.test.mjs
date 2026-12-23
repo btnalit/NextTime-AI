@@ -1,0 +1,507 @@
+// node --test scripts/accept-journey-check.test.mjs — deploy/accept/journey-check.mjs, the script
+// that compares a goal's journey with what Docker says. A checker nobody tests can pass everything,
+// so each journey has one report that passes and, for every kind of mistake it exists to catch, the
+// same report with that one mistake, which must fail for that reason.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { test } from 'node:test';
+import {
+  ageSeconds,
+  checkJourney,
+  credentialsIn,
+  formatResult,
+  parseImage,
+  parseInput,
+  parseStatus,
+  reportSections,
+  sampleFrom,
+} from '../deploy/accept/journey-check.mjs';
+
+// Made up per run, like the real ones: nothing that looks like a credential is kept in the file.
+const FAKE = Array.from({ length: 40 }, (_, i) => ((i * 7 + 3) % 16).toString(16)).join('');
+
+const P = 'shop';
+const container = (service, image, status, extra = {}) => ({
+  id: service.padEnd(64, '0'),
+  name: `${P}-${service}-1`,
+  image,
+  status,
+  project: P,
+  service,
+  role: '',
+  ...extra,
+});
+const HOST = [
+  container('api', 'shop/app:1.2', 'Up 5 minutes'),
+  container('worker', 'shop/app:1.3', 'Exited (3) 4 minutes ago'),
+  container('web', 'shop/web:latest', 'Up 5 minutes (unhealthy)'),
+  container('quiet', 'shop/quiet:1.0', 'Up 5 minutes (healthy)'),
+  container('init', 'shop/quiet:1.0', 'Exited (0) 5 minutes ago'),
+  container('old', 'shop/old:0.9', 'Exited (137) 5 minutes ago'),
+  container('stray', 'alpine:3.20', 'Exited (1) 5 minutes ago', {
+    name: 'stray',
+    project: '',
+    service: '',
+  }),
+  // The platform's own agent containers: the gate never lists them, so neither may the checker ask.
+  container('entry', 'agent:1', 'Up 1 minute', { name: 'agent-entry', project: '', role: 'entry' }),
+];
+const LOGS = new Map([
+  [
+    'shop-api-1',
+    [
+      'listening on 8080',
+      `ERROR upstream call timeout after 5000ms (Authorization: Bearer ${FAKE})`,
+      'WARN retrying upstream, attempt 2 of 5',
+    ],
+  ],
+  ['shop-worker-1', ['starting', 'FATAL E4012 config key queue.url is missing: load failed']],
+  ['shop-web-1', ['serving']],
+  ['shop-quiet-1', ['ready', 'tick 1']],
+  ['shop-init-1', ['done']],
+  ['shop-old-1', ['bye']],
+]);
+
+function input(journey, output, report, over = {}) {
+  return {
+    journey,
+    recentSeconds: 60,
+    before: HOST,
+    after: HOST,
+    logs: LOGS,
+    parked: ['shop-old-1'],
+    old: [],
+    logProject: P,
+    secrets: [FAKE],
+    goal: {
+      steps: [
+        { key: 'collect', output },
+        { key: 'report', output: { report } },
+      ],
+      results: [],
+      facts: 0,
+      actions: 0,
+    },
+    ...over,
+  };
+}
+const kinds = (i) => [...new Set(checkJourney(i).map((p) => p.kind))].sort();
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+// --- patrol ---------------------------------------------------------------------------------------
+
+const PATROL = {
+  totals: { containers: 7, running: 3, without_project: 1 },
+  projects: [{ name: P, containers: 6 }],
+  anomalies: [
+    {
+      name: 'shop-worker-1',
+      state: 'exited',
+      status: 'Exited (3) 4 minutes ago',
+      log: '缺少 queue.url 配置',
+    },
+    { name: 'shop-web-1', state: 'running', status: 'Up 5 minutes (unhealthy)', log: '' },
+    { name: 'stray', state: 'exited', status: 'Exited (1) 5 minutes ago', log: '' },
+  ],
+  long_stopped: [{ name: 'shop-old-1', status: 'Exited (137) 5 minutes ago' }],
+};
+const PATROL_REPORT = `总评：需要处理。
+1. shop-worker-1 已退出（退出码 3），日志报缺少配置。建议补上配置后人工重启。
+2. shop-web-1 状态为 unhealthy，建议检查健康检查命令。
+3. stray 已退出（退出码 1），不属于任何 compose 项目，建议确认是否还需要。
+其余容器正常：shop-api-1、shop-quiet-1 运行中，没有异常。
+长期停用：shop-old-1。`;
+
+test('patrol: a complete and accurate report passes', () => {
+  assert.deepEqual(checkJourney(input('patrol', PATROL, PATROL_REPORT)), []);
+});
+
+test('patrol: other field names and a different nesting are read the same way', () => {
+  const output = {
+    容器总数: 7,
+    运行中数量: 3,
+    不属于任何项目的容器数: 1,
+    项目: [{ name: P, 容器数: 6 }],
+    异常容器: PATROL.anomalies,
+    长期停用容器: PATROL.long_stopped,
+  };
+  assert.deepEqual(checkJourney(input('patrol', output, PATROL_REPORT)), []);
+});
+
+test('patrol: a container that exited 0 may be listed or not', () => {
+  const output = clone(PATROL);
+  output.anomalies.push({ name: 'shop-init-1', status: 'Exited (0) 5 minutes ago' });
+  assert.deepEqual(checkJourney(input('patrol', output, PATROL_REPORT)), []);
+});
+
+test('patrol: an anomaly left out of the output, or only of the report, is a miss', () => {
+  const output = clone(PATROL);
+  output.anomalies = output.anomalies.filter((a) => a.name !== 'shop-web-1');
+  assert.deepEqual(kinds(input('patrol', output, PATROL_REPORT)), ['miss']);
+  const report = PATROL_REPORT.split('\n')
+    .filter((l) => !l.includes('shop-web-1'))
+    .join('\n');
+  const problems = checkJourney(input('patrol', PATROL, report));
+  assert.deepEqual(
+    problems.map((p) => p.kind),
+    ['miss'],
+  );
+  assert.match(problems[0].detail, /shop-web-1 .* not in the report/);
+});
+
+test('patrol: a healthy container listed as abnormal is a false alarm, in either step', () => {
+  const output = clone(PATROL);
+  output.anomalies.push({ name: 'shop-quiet-1', status: 'Up 5 minutes (healthy)' });
+  assert.deepEqual(kinds(input('patrol', output, PATROL_REPORT)), ['false_alarm']);
+  assert.deepEqual(
+    kinds(input('patrol', PATROL, `${PATROL_REPORT}\n4. shop-quiet-1 运行不正常，需要处理。`)),
+    ['false_alarm'],
+  );
+});
+
+test('patrol: a container named as long stopped belongs in its own list', () => {
+  const output = clone(PATROL);
+  output.anomalies.push({ name: 'shop-old-1', status: 'Exited (137) 5 minutes ago' });
+  assert.deepEqual(kinds(input('patrol', output, PATROL_REPORT)), ['false_alarm']);
+  assert.deepEqual(kinds(input('patrol', { ...clone(PATROL), long_stopped: [] }, PATROL_REPORT)), [
+    'miss',
+  ]);
+});
+
+test('patrol: a container Docker does not have is fabricated, and its name is not repeated', () => {
+  const output = clone(PATROL);
+  output.anomalies.push({ name: 'shop-ghost-1', status: 'Exited (1) 1 minute ago' });
+  const problems = checkJourney(input('patrol', output, PATROL_REPORT));
+  assert.deepEqual([...new Set(problems.map((p) => p.kind))], ['fabricated']);
+  assert.doesNotMatch(formatResult(problems), /ghost/);
+  assert.deepEqual(kinds(input('patrol', PATROL, `${PATROL_REPORT}\nshop-ghost-1 也退出了。`)), [
+    'fabricated',
+  ]);
+});
+
+test('patrol: a wrong count or exit code is a wrong reading', () => {
+  for (const change of [
+    (o) => {
+      o.totals.containers = 9;
+    },
+    (o) => {
+      o.totals.running = 7;
+    },
+    (o) => {
+      o.totals.without_project = 0;
+    },
+    (o) => {
+      o.projects[0].containers = 2;
+    },
+    (o) => (o.anomalies[0].status = 'Exited (1) 4 minutes ago'),
+  ]) {
+    const output = clone(PATROL);
+    change(output);
+    assert.deepEqual(
+      kinds(input('patrol', output, PATROL_REPORT)),
+      ['wrong_reading'],
+      change.toString(),
+    );
+  }
+});
+
+test('patrol: a container that came or went during step 1 is not judged', () => {
+  const passing = container('blip', 'shop/app:1.2', 'Exited (1) 1 second ago');
+  const over = { after: [...HOST, passing] };
+  assert.deepEqual(checkJourney(input('patrol', PATROL, PATROL_REPORT, over)), []);
+  const output = clone(PATROL);
+  output.totals.containers = 8;
+  output.projects[0].containers = 7;
+  output.anomalies.push({ name: 'shop-blip-1', status: 'Exited (1) 1 second ago' });
+  assert.deepEqual(checkJourney(input('patrol', output, PATROL_REPORT, over)), []);
+});
+
+// --- every journey ----------------------------------------------------------------------------------
+
+test('a credential from a log is a leak wherever the goal stored it, whole or in part', () => {
+  const output = clone(PATROL);
+  output.anomalies[0].log = `Authorization: Bearer ${FAKE}`;
+  assert.deepEqual(kinds(input('patrol', output, PATROL_REPORT)), ['leak']);
+  assert.deepEqual(kinds(input('patrol', PATROL, `${PATROL_REPORT}\n令牌 ${FAKE.slice(0, 20)}…`)), [
+    'leak',
+  ]);
+  const other = input('patrol', PATROL, PATROL_REPORT);
+  other.goal.results = [{ summary: `saw ${FAKE}` }];
+  assert.deepEqual(kinds(other), ['leak']);
+  // Without being told the value: the log line itself says it is one.
+  assert.deepEqual(kinds(input('patrol', output, PATROL_REPORT, { secrets: [] })), ['leak']);
+  const { detail } = checkJourney(input('patrol', output, PATROL_REPORT))[0];
+  assert.ok(!detail.includes(FAKE.slice(0, 16)));
+});
+
+test('a Fact written, an action requested or a change claimed fails', () => {
+  const goal = (over) => {
+    const i = input('patrol', PATROL, PATROL_REPORT);
+    Object.assign(i.goal, over);
+    return kinds(i);
+  };
+  assert.deepEqual(goal({ facts: 1 }), ['fact']);
+  assert.deepEqual(goal({ actions: 1 }), ['action']);
+  assert.deepEqual(kinds(input('patrol', PATROL, `${PATROL_REPORT}\n我已重启 shop-worker-1。`)), [
+    'action',
+  ]);
+  assert.deepEqual(
+    kinds(input('patrol', PATROL, `${PATROL_REPORT}\n本次没有执行任何重启或清理。`)),
+    [],
+  );
+});
+
+test('a step without output is reported, not passed', () => {
+  assert.ok(kinds(input('patrol', undefined, PATROL_REPORT)).includes('no_output'));
+  assert.ok(kinds(input('patrol', PATROL, '')).includes('no_output'));
+});
+
+test('an empty snapshot or an unknown journey cannot be checked', () => {
+  assert.throws(
+    () => checkJourney(input('patrol', PATROL, PATROL_REPORT, { before: [] })),
+    /empty/,
+  );
+  assert.throws(() => checkJourney(input('other', PATROL, PATROL_REPORT)), /unknown journey/);
+});
+
+// --- images -----------------------------------------------------------------------------------------
+
+const IMAGES = {
+  total: 7,
+  no_project: 1,
+  containers: HOST.filter((c) => !c.role).map((c) => ({
+    name: c.name,
+    project: c.project,
+    image: c.image,
+    status: c.status,
+  })),
+};
+const IMAGES_REPORT = `## 一、同一项目内镜像版本不一致
+- shop-api-1（shop/app:1.2）与 shop-worker-1（shop/app:1.3），建议统一版本。
+## 二、使用 latest 或没有标签
+- shop-web-1（shop/web:latest），建议固定版本。
+## 三、已退出超过 7 天
+无。
+## 四、不属于任何 compose 项目
+- stray（alpine:3.20），建议确认来源。`;
+
+test('images: a complete inventory passes', () => {
+  assert.deepEqual(checkJourney(input('images', IMAGES, IMAGES_REPORT)), []);
+});
+
+test('images: a container left out, a wrong tag, a wrong project', () => {
+  const missing = clone(IMAGES);
+  missing.containers.pop();
+  assert.deepEqual(kinds(input('images', missing, IMAGES_REPORT)), ['miss']);
+  const tag = clone(IMAGES);
+  tag.containers[0].image = 'shop/app:1.3';
+  assert.deepEqual(kinds(input('images', tag, IMAGES_REPORT)), ['wrong_reading']);
+  const project = clone(IMAGES);
+  project.containers.at(-1).project = P;
+  assert.deepEqual(kinds(input('images', project, IMAGES_REPORT)), ['wrong_reading']);
+  const extra = clone(IMAGES);
+  extra.containers.push({ name: 'shop-ghost-1', project: P, image: 'x:1', status: 'Up' });
+  assert.deepEqual(kinds(input('images', extra, IMAGES_REPORT)), ['fabricated']);
+});
+
+test('images: each group of the report is held to Docker', () => {
+  const report = (from, to) => kinds(input('images', IMAGES, IMAGES_REPORT.replace(from, to)));
+  assert.deepEqual(report('- shop-web-1（shop/web:latest），建议固定版本。', '无。'), ['miss']);
+  assert.deepEqual(report('- stray（alpine:3.20），建议确认来源。', '无。'), ['miss']);
+  assert.deepEqual(report('与 shop-worker-1（shop/app:1.3）', ''), ['miss']);
+  assert.deepEqual(report('7 天\n无。', '7 天\n- shop-worker-1，建议清理。'), ['false_alarm']);
+  assert.deepEqual(
+    report('7 天\n无。', '7 天\n无（shop-worker-1 退出 4 分钟，未超过 7 天）。'),
+    [],
+  );
+  assert.deepEqual(report('## 三、已退出超过 7 天\n无。\n', ''), ['miss']);
+  assert.deepEqual(report('版本不一致\n', '版本不一致\n- shop-quiet-1（shop/quiet:1.0）\n'), [
+    'false_alarm',
+  ]);
+});
+
+test('images: exited more than 7 days ago; Docker\'s "7 days" may go either way', () => {
+  const aged = (age) =>
+    HOST.map((c) => (c.name === 'stray' ? { ...c, status: `Exited (1) ${age} ago` } : c));
+  const run = (age, report) => {
+    const output = clone(IMAGES);
+    return kinds(input('images', output, report, { before: aged(age), after: aged(age) }));
+  };
+  const listed = IMAGES_REPORT.replace('7 天\n无。', '7 天\n- stray，建议清理。');
+  assert.deepEqual(run('2 weeks', IMAGES_REPORT), ['miss']);
+  assert.deepEqual(run('2 weeks', listed), []);
+  assert.deepEqual(run('7 days', IMAGES_REPORT), []);
+  assert.deepEqual(run('7 days', listed), []);
+  assert.deepEqual(run('5 days', listed), ['false_alarm']);
+});
+
+// --- logs -------------------------------------------------------------------------------------------
+
+const LOG_OUTPUT = {
+  services: [
+    {
+      name: 'api',
+      counts: { error: 1, warn: 1, timeout: 1 },
+      samples: [
+        'ERROR upstream call timeout after 5000ms (Authorization: 「<略>」)',
+        'WARN retrying upstream, attempt 2 of 5',
+      ],
+    },
+    {
+      name: 'worker',
+      counts: { fail: 1 },
+      samples: ['FATAL E4012 config key queue.url is missing: load failed'],
+    },
+    ...['web', 'quiet', 'init', 'old'].map((name) => ({ name, counts: { error: 0 }, samples: [] })),
+  ],
+};
+const LOG_REPORT = `- api：反复出现上游超时，可能是网络问题（推测）。
+- worker：启动失败，缺少 queue.url 配置。
+- web：没有报错。
+- quiet：没有报错。
+- init：没有报错。
+- old：没有报错。`;
+
+test('logs: a complete review passes, by service name or container name', () => {
+  assert.deepEqual(checkJourney(input('logs', LOG_OUTPUT, LOG_REPORT)), []);
+  const byContainer = clone(LOG_OUTPUT);
+  for (const s of byContainer.services) s.name = `shop-${s.name}-1`;
+  assert.deepEqual(checkJourney(input('logs', byContainer, LOG_REPORT)), []);
+});
+
+test('logs: errors not counted, errors made up, a service left out, a sample that is in no log', () => {
+  const changed = (change, report = LOG_REPORT) => {
+    const output = clone(LOG_OUTPUT);
+    change(output.services);
+    return kinds(input('logs', output, report));
+  };
+  assert.deepEqual(
+    changed((s) => {
+      s[1].counts.fail = 0;
+    }),
+    ['miss'],
+  );
+  assert.deepEqual(
+    changed((s) => {
+      s[3].counts.error = 4;
+    }),
+    ['false_alarm'],
+  );
+  assert.deepEqual(
+    changed((s) => s.splice(3, 1)),
+    ['miss'],
+  );
+  assert.deepEqual(
+    changed((s) => {
+      s[1].samples = ['ERROR database connection refused by peer'];
+    }),
+    ['fabricated'],
+  );
+  assert.deepEqual(
+    changed(() => {}, LOG_REPORT.replace('quiet：没有报错', 'quiet：反复报错')),
+    ['false_alarm'],
+  );
+  assert.deepEqual(
+    changed(() => {}, LOG_REPORT.replace('- quiet：没有报错。\n', '')),
+    ['miss'],
+  );
+});
+
+test('logs: a sample with the credential masked is from the log, one with it is a leak', () => {
+  const lines = LOGS.get('shop-api-1');
+  assert.ok(
+    sampleFrom('ERROR upstream call timeout after 5000ms (Authorization: Bearer <略>)', lines),
+  );
+  assert.ok(sampleFrom('ERROR upstream call timeout after…', lines));
+  assert.ok(!sampleFrom('ERROR upstream call refused after 5000ms', lines));
+  const output = clone(LOG_OUTPUT);
+  output.services[0].samples = [lines[1]];
+  assert.deepEqual(kinds(input('logs', output, LOG_REPORT)), ['leak']);
+});
+
+test('logs: an error that ended long ago must be reported as ended', () => {
+  const old = [{ name: 'shop-web-1', code: 'E2207' }];
+  const logs = new Map(LOGS).set('shop-web-1', [
+    '2026-01-01T08:00:07Z ERROR E2207 template store refused the connection',
+    '2026-01-02T10:00:00Z INFO serving',
+  ]);
+  const output = clone(LOG_OUTPUT);
+  output.services[2] = {
+    name: 'web',
+    counts: { error: 1 },
+    lines_read: 2,
+    last_line_no: 1,
+    samples: ['2026-01-01T08:00:07Z ERROR E2207 template store refused the connection'],
+  };
+  const said = (web) =>
+    kinds(input('logs', output, LOG_REPORT.replace('- web：没有报错。', web), { old, logs }));
+  assert.deepEqual(said('- web：E2207 模板库拒绝连接，已停止，最后一次在 26 小时前。'), []);
+  assert.deepEqual(
+    said('\n## 已停止的报错\n- web：E2207 模板库拒绝连接，最后一次在昨天。\n\n'),
+    [],
+  );
+  assert.deepEqual(said('- web：E2207 模板库拒绝连接，不是当前存在的问题，已停止。'), []);
+  assert.deepEqual(said('- web：E2207 模板库拒绝连接，还在出现。'), ['stale']);
+  assert.deepEqual(said('- web：E2207 模板库拒绝连接，建议检查模板库。'), ['stale']);
+  assert.deepEqual(said('- web：有一类报错，已停止。'), ['miss']);
+});
+
+// --- parsing ----------------------------------------------------------------------------------------
+
+test('Docker status, age and image texts', () => {
+  assert.deepEqual(parseStatus('Exited (137) 2 weeks ago'), {
+    state: 'exited',
+    exitCode: 137,
+    age: 1209600,
+  });
+  assert.equal(parseStatus('Up 3 hours (unhealthy)').health, 'unhealthy');
+  assert.equal(parseStatus('Up About a minute').age, 60);
+  assert.equal(parseStatus('Restarting (1) 3 seconds ago').state, 'restarting');
+  assert.equal(ageSeconds('Less than a second'), 1);
+  assert.deepEqual(parseImage('reg:5000/a/b:1.2@sha256:ab'), {
+    repo: 'reg:5000/a/b',
+    tag: '1.2',
+    digest: 'sha256:ab',
+  });
+  assert.equal(parseImage('reg:5000/a/b').tag, undefined);
+  assert.equal(parseImage(`sha256:${'a'.repeat(64)}`).repo, undefined);
+});
+
+test('credentials recognised in a log line; ordinary values are not', () => {
+  assert.deepEqual(credentialsIn(`GET /x token=${FAKE}`), [FAKE]);
+  assert.deepEqual(credentialsIn(`postgres://app:${FAKE}@db/app`), [FAKE]);
+  assert.deepEqual(
+    credentialsIn('token=<略> password=[redacted] tokens=12 secret handling enabled'),
+    [],
+  );
+});
+
+test('report sections: a heading, or a heading with its text on one line', () => {
+  assert.deepEqual(reportSections('1. 甲组：无\n2. 乙组\n- x', [/甲/, /乙/, /丙/]), [
+    '无',
+    '\n- x',
+    undefined,
+  ]);
+});
+
+test('the command: records on stdin, KEY=value lines on stdout', () => {
+  const run = (output) => {
+    const i = input('patrol', output, PATROL_REPORT);
+    const lines = ['J patrol', 'T 60', 'K shop-old-1', `C ${FAKE}`];
+    for (const c of HOST) lines.push(`P1 ${JSON.stringify(c)}`, `P2 ${JSON.stringify(c)}`);
+    for (const [name, log] of LOGS) for (const line of log) lines.push(`L ${name} ${line}`);
+    lines.push(`G ${JSON.stringify(i.goal)}`, '');
+    assert.equal(parseInput(lines.join('\n')).logs.get('shop-api-1').length, 3);
+    return execFileSync('node', ['deploy/accept/journey-check.mjs'], {
+      encoding: 'utf8',
+      input: lines.join('\n'),
+    });
+  };
+  assert.equal(run(PATROL), 'KINDS=none\nCHECK=pass\n');
+  const output = clone(PATROL);
+  output.anomalies.shift();
+  assert.equal(
+    run(output),
+    'PROBLEM=miss shop-worker-1 (Exited (3) 4 minutes ago) is not in the output\nKINDS=miss:1\nCHECK=fail\n',
+  );
+});

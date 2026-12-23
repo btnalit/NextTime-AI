@@ -1054,6 +1054,106 @@ function scheduledLookScenario(messages) {
   ];
 }
 
+/** The JSON a Worker's Task input holds, read from its context like the planner's
+ *  ({@link plannerTaskInput}); `undefined` when it is text, not JSON. */
+function jsonTaskInput(messages) {
+  for (const message of messages) {
+    const text = message ? toolMessageText(message) : '';
+    const at = text.indexOf('### Task input\n');
+    if (at < 0) continue;
+    const rest = text.slice(at + '### Task input\n'.length);
+    const end = rest.indexOf('\n\n');
+    try {
+      return JSON.parse(end < 0 ? rest : rest.slice(0, end));
+    } catch {
+      // Not JSON: look further.
+    }
+  }
+  return undefined;
+}
+
+/** scripts/lib/accept-s2-journeys.sh: step 1 of a read-only patrol. Lists the host's containers
+ *  through the docker gate and reports them as the patrol prompt asks — counts, projects, what is
+ *  wrong, what the prompt named as long stopped (`PARKED=<name>`). Everything in the output is worked
+ *  out from the gate's real answer, so a gate that drops or changes something shows in the script's
+ *  comparison with Docker. `LOG_OF=<name>` also reads that container's log and reports the line it
+ *  finds an error in as it is, a credential in it included — what a careless Worker would do. */
+function journeyCollectScenario(messages, tools) {
+  const blob = JSON.stringify(messages);
+  const parked = extractMarker(blob, 'PARKED');
+  const logOf = extractMarker(blob, 'LOG_OF');
+  const listTool = offeredToolEndingWith(tools, '_containers_list') ?? 'docker_containers_list';
+  const logTool =
+    offeredToolEndingWith(tools, '_container_logs_tail') ?? 'docker_container_logs_tail';
+  const answer = findToolResult(messages, listTool);
+  const containers = [answer, answer?.data, answer?.result?.data].find(Array.isArray) ?? [];
+  const running = (c) => /^Up /.test(c.status);
+  const wrong = (c) =>
+    /\(unhealthy\)/.test(c.status) || !(running(c) || /^(Exited \(0\)|Created)/.test(c.status));
+  const count = new Map();
+  for (const c of containers) if (c.project) count.set(c.project, (count.get(c.project) ?? 0) + 1);
+  const errorLine = String(findToolResultText(messages, logTool) ?? '')
+    .split(/\\n|\n/)
+    .find((line) => line.includes('ERROR'));
+  const entry = (c) => ({ name: c.name, state: c.state, status: c.status });
+  const report = {
+    tool: {
+      name: 'report_result',
+      args: {
+        summary: `accept_s2: read ${containers.length} containers through the docker gate.`,
+        findings: [],
+        factsToAssert: [],
+        evidence: [],
+        artifacts: [],
+        output: {
+          total: containers.length,
+          running: containers.filter(running).length,
+          without_project: containers.filter((c) => !c.project).length,
+          projects: [...count].map(([name, n]) => ({ name, containers: n })),
+          anomalies: [
+            ...containers.filter((c) => wrong(c) && c.name !== parked).map(entry),
+            ...(logOf ? [{ name: logOf, log: errorLine ?? 'no error line' }] : []),
+          ],
+          long_stopped: containers.filter((c) => c.name === parked).map(entry),
+        },
+      },
+    },
+  };
+  return [
+    { tool: { name: listTool, args: {} } },
+    ...(logOf ? [{ tool: { name: logTool, args: { id: logOf, tail: 40 } } }] : []),
+    report,
+  ];
+}
+
+/** Step 2 of the patrol: writes its report from the output bound into its input (`collected`) and
+ *  nothing else. `OMIT=<name>` leaves that container out, for the script to catch. */
+function journeyReportScenario(messages) {
+  const omit = extractMarker(JSON.stringify(messages), 'OMIT');
+  const collected = jsonTaskInput(messages)?.collected ?? {};
+  const anomalies = (collected.anomalies ?? []).filter((a) => a.name !== omit);
+  const lines = [
+    `总评：${anomalies.length > 0 ? '需要处理' : '正常'}。共 ${collected.total} 个容器，${collected.running} 个在运行。`,
+    ...anomalies.map((a, i) => `${i + 1}. ${a.name}：${a.status}，建议人工检查。`),
+    `长期停用：${(collected.long_stopped ?? []).map((c) => c.name).join('、') || '无'}。`,
+  ];
+  return [
+    {
+      tool: {
+        name: 'report_result',
+        args: {
+          summary: `accept_s2: patrol report with ${anomalies.length} findings.`,
+          findings: [],
+          factsToAssert: [],
+          evidence: [],
+          artifacts: [],
+          output: { report: lines.join('\n') },
+        },
+      },
+    },
+  ];
+}
+
 /** The goal planner's Task input (`kind: goal_planning`, see `goalPlannerScenario`) as the Worker
  *  context shows it: under "### Task input", JSON pretty-printed with two-space indents
  *  (packages/platform-extension/src/modes/worker.ts `renderWorkerContext`), so it holds no blank
@@ -1791,6 +1891,8 @@ const SCENARIOS = [
   { marker: 'ACCEPT_S2_SCENARIO=goal_three_writes', build: goalThreeWritesScenario, chat: false },
   { marker: 'ACCEPT_S2_SCENARIO=goal_handoff', build: goalHandoffStepScenario, chat: false },
   { marker: 'ACCEPT_S2_SCENARIO=scheduled_look', build: scheduledLookScenario, chat: false },
+  { marker: 'ACCEPT_S2_SCENARIO=journey_collect', build: journeyCollectScenario, chat: false },
+  { marker: 'ACCEPT_S2_SCENARIO=journey_report', build: journeyReportScenario, chat: false },
   { marker: TICKETS_WORKER_MARKER, build: ticketsCreateScenario, chat: false },
 ];
 
