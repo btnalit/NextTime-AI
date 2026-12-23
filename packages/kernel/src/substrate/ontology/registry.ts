@@ -7,7 +7,7 @@ import {
   transition,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import { assertNotPlatformMetaFamily } from './families.js';
+import { assertNotPlatformMetaFamily, storedFamilyId } from './families.js';
 import {
   ONTOLOGY_VERSION_COLUMNS,
   lockOntologyFamily,
@@ -121,12 +121,11 @@ export async function proposeOntologyChange(
 ): Promise<OntologyVersionRow> {
   const parsed = OntologyDefinitionSchema.safeParse(input.change);
   if (!parsed.success) throw new OntologyChangeValidationError(parsed.error.issues);
-  if (input.id) await assertNotPlatformMetaFamily(client, workspaceId, input.id);
+  const id = input.id ? await storedFamilyId(client, input.id) : undefined;
+  if (id) await assertNotPlatformMetaFamily(client, workspaceId, id);
 
-  const baseVersion = input.id
-    ? await loadPublishedHeadVersion(client, workspaceId, input.id)
-    : null;
-  const version = await nextOntologyVersion(client, workspaceId, input.id);
+  const baseVersion = id ? await loadPublishedHeadVersion(client, workspaceId, id) : null;
+  const version = await nextOntologyVersion(client, workspaceId, id);
   const result = await client.query<OntologyVersionDbRow>(
     `insert into ontology_versions
        (workspace_id, id, version, status, definition, proposed_by, base_version, origin)
@@ -134,7 +133,7 @@ export async function proposeOntologyChange(
      returning ${ONTOLOGY_VERSION_COLUMNS}`,
     [
       workspaceId,
-      input.id ?? null,
+      id ?? null,
       version,
       JSON.stringify(parsed.data),
       input.proposedBy,
@@ -234,13 +233,17 @@ export interface PublishOntologyDraftInput {
  *  names, else `OntologyLinkEndpointError` (legacy 303). Either way nothing changes.
  *
  *  Legacy 530: a draft of the platform-meta ontology's family, proposed before that was refused, is
- *  refused here too (`OntologyFamilyReservedError`). */
+ *  refused here too (`OntologyFamilyReservedError`).
+ *
+ *  Every step above knows the family by one spelling of its id (`storedFamilyId`), whichever the
+ *  caller sent. */
 export async function publishOntologyDraft(
   client: PoolClient,
   workspaceId: string,
   input: PublishOntologyDraftInput,
 ): Promise<OntologyVersionRow> {
-  await lockOntologyFamily(client, workspaceId, input.id);
+  const id = await storedFamilyId(client, input.id);
+  await lockOntologyFamily(client, workspaceId, id);
   const draft = await client.query<{
     base_version: number | null;
     definition: OntologyDefinition;
@@ -248,7 +251,7 @@ export async function publishOntologyDraft(
     `select base_version, definition from ontology_versions
      where workspace_id = $1 and id = $2 and version = $3 and status = 'draft'
        and proposed_by = $4`,
-    [workspaceId, input.id, input.version, input.publishedBy],
+    [workspaceId, id, input.version, input.publishedBy],
   );
   const draftRow = draft.rows[0];
   if (!draftRow) {
@@ -259,18 +262,18 @@ export async function publishOntologyDraft(
     const settled = await client.query<{ status: PublishableStatus }>(
       `select status from ontology_versions
        where workspace_id = $1 and id = $2 and version = $3 and status <> 'draft'`,
-      [workspaceId, input.id, input.version],
+      [workspaceId, id, input.version],
     );
     const settledRow = settled.rows[0];
     if (settledRow) transition(PUBLISHABLE_TRANSITIONS, settledRow.status, 'publish');
-    throw new OntologyDraftNotFoundError(input.id, input.version);
+    throw new OntologyDraftNotFoundError(id, input.version);
   }
-  await assertNotPlatformMetaFamily(client, workspaceId, input.id);
-  const head = await loadPublishedHeadVersion(client, workspaceId, input.id);
+  await assertNotPlatformMetaFamily(client, workspaceId, id);
+  const head = await loadPublishedHeadVersion(client, workspaceId, id);
   if (head !== draftRow.base_version) {
-    throw new OntologyBaseMovedError(input.id, input.version, draftRow.base_version, head);
+    throw new OntologyBaseMovedError(id, input.version, draftRow.base_version, head);
   }
-  await assertOntologyPublishable(client, workspaceId, input.id, draftRow.definition);
+  await assertOntologyPublishable(client, workspaceId, id, draftRow.definition);
 
   const result = await client.query<OntologyVersionDbRow>(
     `update ontology_versions
@@ -278,10 +281,10 @@ export async function publishOntologyDraft(
      where workspace_id = $1 and id = $2 and version = $3 and status = 'draft'
        and proposed_by = $4
      returning ${ONTOLOGY_VERSION_COLUMNS}`,
-    [workspaceId, input.id, input.version, input.publishedBy],
+    [workspaceId, id, input.version, input.publishedBy],
   );
   const row = result.rows[0];
-  if (!row) throw new OntologyDraftNotFoundError(input.id, input.version);
+  if (!row) throw new OntologyDraftNotFoundError(id, input.version);
   return mapOntologyVersionRow(row);
 }
 

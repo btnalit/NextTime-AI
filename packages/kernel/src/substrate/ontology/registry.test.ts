@@ -872,6 +872,53 @@ describe.runIf(DATABASE_URL !== undefined)('substrate/ontology/registry (integra
       expect(kept.version).toBe(2);
     });
 
+    it('a draft is held to that whichever way its family’s id is written', async () => {
+      const target = minimalDefinition();
+      const { targetV1, draft } = await withWorkspace(
+        pool,
+        { workspaceId, principalId: alice },
+        async (client) => {
+          const targetV1 = await publishOntologyVersion(client, workspaceId, {
+            origin: 'human',
+            definition: target.definition,
+            principalId: alice,
+          });
+          const referrer = minimalDefinition();
+          await publishOntologyVersion(client, workspaceId, {
+            origin: 'human',
+            definition: {
+              ...referrer.definition,
+              linkTypes: [
+                {
+                  name: 'served_by',
+                  domain: referrer.widget,
+                  range: target.widget,
+                  description: 'across families',
+                },
+              ],
+            },
+            principalId: alice,
+          });
+          // Drops the type the referrer's LinkType names.
+          const draft = await proposeOntologyChange(client, workspaceId, {
+            origin: 'human',
+            id: targetV1.id.toUpperCase(),
+            change: minimalDefinition().definition,
+            proposedBy: alice,
+          });
+          return { targetV1, draft };
+        },
+      );
+      expect(draft).toMatchObject({ id: targetV1.id, version: 2 });
+      for (const id of [targetV1.id, targetV1.id.toUpperCase()]) {
+        await expect(
+          withWorkspace(pool, { workspaceId, principalId: alice }, (client) =>
+            publishOntologyDraft(client, workspaceId, { id, version: 2, publishedBy: alice }),
+          ),
+        ).rejects.toBeInstanceOf(OntologyLinkEndpointError);
+      }
+    });
+
     it('an end that already named nothing does not stop another family from publishing', async () => {
       // Written before the check existed (or by a path that bypasses it): a published head whose
       // LinkType names a missing type.

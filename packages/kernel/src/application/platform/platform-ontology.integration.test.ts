@@ -24,6 +24,7 @@ import {
   loadPublishedOntologyHead,
   publishOntologyDomainPack,
   publishOntologyVersion,
+  syncPlatformMetaOntology,
 } from '../../substrate/ontology/index.js';
 import { dispatchCapability } from '../gateway/dispatch.js';
 import { writeObservedFacts } from '../gateway/observed-facts.js';
@@ -365,6 +366,33 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(results.flatMap((result) => result.updated)).toEqual([raced.workspaceId]);
         expect((await metaHead(raced))?.version).toBe(2);
       });
+
+      it('a kernel that finds another one part-way through waits, then looks again', async () => {
+        const raced = await newWorkspace(olderDir);
+        const syncOne = (client: PoolClient) =>
+          syncPlatformMetaOntology(client, raced.workspaceId, shipped, async () => raced.ownerId);
+        const first = await pool.connect();
+        try {
+          await first.query('begin');
+          expect((await syncOne(first))?.row.version).toBe(2);
+          // The first has published and not committed: the second still sees version 1.
+          const second = asLogin(raced, syncOne);
+          await expect
+            .poll(async () => {
+              const waiting = await pool.query(
+                `select 1 from pg_locks where locktype = 'advisory' and not granted`,
+              );
+              return waiting.rows.length;
+            })
+            .toBeGreaterThan(0);
+          await first.query('commit');
+          expect(await second).toBeNull();
+        } finally {
+          await first.query('rollback');
+          first.release();
+        }
+        expect((await metaHead(raced))?.version).toBe(2);
+      });
     });
 
     it("the kernel's start runs it before anything it starts, as the kernel's own work", async () => {
@@ -526,7 +554,23 @@ describe.runIf(DATABASE_URL !== undefined)(
         ).resolves.toMatchObject({ version: 1, status: 'draft' });
       });
 
-      it('a draft of it proposed before that was refused is not published', async () => {
+      // Postgres reads every one of these as the same uuid.
+      const spellings: readonly [string, (id: string) => string][] = [
+        ['in upper case', (id) => id.toUpperCase()],
+        ['in braces', (id) => `{${id}}`],
+        ['without hyphens', (id) => id.replaceAll('-', '')],
+      ];
+
+      it.each(spellings)('its id written %s is refused the same way', async (_name, spell) => {
+        await expect(
+          dispatchCapability({ pool }, handleCaller(ws), 'propose_ontology_change', {
+            id: spell(familyId),
+            change: withoutObserved,
+          }),
+        ).rejects.toBeInstanceOf(OntologyFamilyReservedError);
+      });
+
+      it('a draft of it proposed before that was refused is not published, however its id is written', async () => {
         await inTx(ws, (client) =>
           client.query(
             `insert into ontology_versions
@@ -535,12 +579,14 @@ describe.runIf(DATABASE_URL !== undefined)(
             [ws.workspaceId, familyId, JSON.stringify(withoutObserved), ws.ownerId],
           ),
         );
-        await expect(
-          dispatchCapability({ pool }, humanCaller(ws), 'publish_ontology_version', {
-            id: familyId,
-            version: 2,
-          }),
-        ).rejects.toBeInstanceOf(OntologyFamilyReservedError);
+        for (const id of [familyId, ...spellings.map(([, spell]) => spell(familyId))]) {
+          await expect(
+            dispatchCapability({ pool }, humanCaller(ws), 'publish_ontology_version', {
+              id,
+              version: 2,
+            }),
+          ).rejects.toBeInstanceOf(OntologyFamilyReservedError);
+        }
         expect((await metaHead(ws))?.version).toBe(1);
       });
     });

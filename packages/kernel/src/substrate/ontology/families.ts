@@ -67,7 +67,19 @@ export class OntologyFamilyReservedError extends Error {
   }
 }
 
-/** Refuses the platform-meta ontology's family (see {@link OntologyFamilyReservedError}). */
+/** A family id a caller gave, as the database writes it. Postgres takes one uuid in several spellings
+ *  (upper case, braces, no hyphens), so an id compared or locked on as a string, in this process,
+ *  must have one: otherwise the same family is not recognised. Rejects with Postgres 22P02 (400 at
+ *  both doors) when `id` is no uuid. */
+export async function storedFamilyId(client: PoolClient, id: string): Promise<string> {
+  const result = await client.query<{ id: string }>('select $1::uuid::text as id', [id]);
+  const row = result.rows[0];
+  if (!row) throw new Error('storedFamilyId: SELECT produced no row');
+  return row.id;
+}
+
+/** Refuses the platform-meta ontology's family (see {@link OntologyFamilyReservedError}). `id` as
+ *  the database writes it (`storedFamilyId`). */
 export async function assertNotPlatformMetaFamily(
   client: PoolClient,
   workspaceId: string,
