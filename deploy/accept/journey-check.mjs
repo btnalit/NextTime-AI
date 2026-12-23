@@ -32,7 +32,8 @@
 // names to the agent that writes the plan. Where a reading could be meant either way (a container
 // that exited 0, one that started seconds ago), both answers are accepted.
 //
-// Not checked, so a pass does not speak for them: totals repeated in the report's prose; a long
+// Not checked, so a pass does not speak for them: totals repeated in the report's prose; a second,
+// wrong total beside the right one in the output; a long
 // stopped container that prose calls a problem; an error of now it puts as stopped; a kind of error
 // it adds without a sample; an error count above zero that is not the exact one; a sample masked as
 // a whole; a non-zero exit put as intended ("正常退出").
@@ -183,13 +184,13 @@ function valuesOf(item, keyPattern, out = []) {
 }
 
 // What a report says of one container: words for something wrong, and words for nothing wrong.
-// "没有报错", "无异常" and "报错：0 条" hold a word for something wrong and mean the opposite, so they
+// "没有报错", "未退出", "no errors" and "报错：0 条" hold a word for something wrong and mean the opposite, so they
 // are taken out of the text before it is searched for one.
 const NOUN =
-  '(?:报错|错误|异常|告警|警告|故障|失败|问题|超时|拒绝|errors?|warn(?:ing)?s?|fail(?:ed|ures?)?|fatal|refused|timeouts?)';
+  '(?:报错|错误|异常|告警|警告|故障|失败|问题|超时|拒绝|errors?|warn(?:ing)?s?|fail(?:ed|ures?)?|fatal|refused|timeouts?|退出|停止|重启|崩溃|终止|暂停|重试|关注)';
 const NOTHING_WRONG = new RegExp(
   [
-    String.raw`(?:没有|没|未|无|不存在|(?<!\d)0\s*[条个类次项处])(?:再|见|有|发现|出现|读到|检测到|看到|任何|明显|新的|其他|其它|当前|到|含|级别为|的|\s)*${NOUN}(?:(?:级别|\s|、|,|，|/|和|或|及|与|含|的|为|类|行)*${NOUN})*`,
+    String.raw`(?:没有|没|未|无|不存在|\bno\b|\bwithout\b|(?<![\d.:])0\s*[条个类次项处]?)(?:再|any\b|见|有|发现|出现|读到|检测到|看到|任何|明显|新的|其他|其它|当前|到|含|级别为|的|\s)*${NOUN}(?:(?:级别|\s|、|,|，|/|和|或|及|与|含|的|为|类|行)*${NOUN})*`,
     String.raw`${NOUN}(?:条?数量?|计数)?\s*[:：=为]?\s*(?:0(?!\d)\s*[条个次类]?|无(?![\u4e00-\u9fff])|没有(?![\u4e00-\u9fff])|none)`,
     String.raw`(?:无需|不需要|不用|不必|没有必要)(?:人工|再|做|进行|任何|\s)*(?:处理|重启|干预|关注|检查|操作)`,
     '健康检查(?:已|均|都|状态)?(?:通过|正常)',
@@ -198,13 +199,13 @@ const NOTHING_WRONG = new RegExp(
 );
 const SAYS_FINE = /(?<!不)正常|(?<!不)健康(?!检查)|(?<!un)healthy|没有|无异常|无报错|无需|不需要/i;
 const CONTAINER_WRONG =
-  /异常|不正常|不健康|unhealthy|健康检查|退出|停止|已停|终止|崩溃|未运行|不在运行|没有(?:在)?运行|exit|stopped|crash|restarting|paused|重启|暂停|故障|失败|报错|错误|需要?处理|关注/i;
+  /异常|不正常|不健康|unhealthy|健康检查|退出|停止|已停|终止|崩溃|未运行|不在运行|没有(?:在)?运行|exit|stopped|crash|restarting|paused|重启|暂停|故障|失败|报错|错误|需要?处理|(?:需要?|值得|应当?|重点)关注/i;
 const LOG_WRONG =
   /报错|错误|异常|告警|警告|故障|失败|超时|拒绝|重试|缺少|缺失|没有设置|未设置|未配置|不可用|连不上|error|warn|fail|fatal|refused|timeout|\bE\d{3,}\b/i;
 const saysWrong = (text, words) => words.test(text.replace(NOTHING_WRONG, ' '));
 /** An exit code in prose: "退出码 3", "退出码为 3", "Exited (3)"; not "exited 3 minutes ago". */
 const EXIT_CODE_SAID =
-  /(?:退出代?码|exit(?:ed)?(?:[\s_]*code)?)\s*(?:为|是)?\s*[:：=]?[\s（(`"'*]*(\d+)(?!\d)(?!\s*(?:的|分|秒|小时|天|周|second|minute|hour|day|week|month|year))/i;
+  /(?:退出代?码|exit(?:ed)?(?:[\s_]*code)?)\s*(?:为|是)?\s*[:：=]?[\s（(`"'*]*(\d+)(?!\d)(?!\s*(?:[、/,，和]\s*\d|的|分|秒|小时|天|周|second|minute|hour|day|week|month|year))/i;
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const mentions = (text, name) =>
@@ -340,9 +341,12 @@ class Checker {
   /** The first exit code the report gives after a container's name, up to the next name. */
   checkReportedCodes(report) {
     const found = this.mentionsIn(report);
-    for (const [i, { container: c, end }] of found.entries()) {
+    for (const [i, { container: c, at, end }] of found.entries()) {
       const codes = c.seen.filter(Boolean).map((s) => parseStatus(s.status).exitCode);
       if (codes.includes(undefined)) continue;
+      // "甲、乙 已退出（退出码 3、1）": which code is whose is not read out of a list.
+      const before = i > 0 ? report.slice(found[i - 1].end, at) : 'first';
+      if (/^[\s、,，/和与及`*]*$/.test(before)) continue;
       const text = report.slice(end, Math.min(end + 160, found[i + 1]?.at ?? report.length));
       const said = EXIT_CODE_SAID.exec(text.split(/\n\s*#/)[0])?.[1];
       if (said !== undefined && !codes.includes(Number(said)))
@@ -797,7 +801,7 @@ function countsOf(item, key = '', out = []) {
   return out;
 }
 
-const SAMPLE_KEY = /sample|样本|原文|excerpt|example/i;
+const SAMPLE_KEY = /sample|样本|原文|excerpt|example|^(log_?|error_?|raw_?)?lines?$|^raw$/i;
 const NOT_A_SAMPLE = /count|note|reason|time|数|说明|时间/i;
 const SAMPLE_TEXT = /^(line|text|raw|message|msg|content|log)|原文|样本|内容/i;
 
@@ -807,7 +811,8 @@ export function samplesOf(item, out = []) {
     if (SAMPLE_KEY.test(key) && !NOT_A_SAMPLE.test(key)) out.push(...quoted(value));
     else if (value && typeof value === 'object') samplesOf(value, out);
   }
-  return out.filter((s) => s.trim().length >= 12);
+  // "第 3 行（共 40 行）" under `line` is a position, not a line.
+  return out.filter((s) => s.trim().length >= 12 && !/^\s*第\s*\d+\s*行/.test(s));
 }
 
 /** The lines in one `samples` value. Of an object with fields of its own ({type, line, time}) only
