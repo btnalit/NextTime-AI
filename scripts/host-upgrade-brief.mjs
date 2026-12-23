@@ -142,10 +142,10 @@ export function renderBrief(d) {
   add(`- \`scripts/apply-release.sh\`：${d.applyChanged ? '**有改动**，窗口内的步骤可能不同，用目标 tag 的这份跑' : '没有改动'}；\`deploy/\`：${d.deployChanged > 0 ? `${d.deployChanged} 个文件有改动（\`git diff --stat ${d.from} ${d.to} -- deploy\`）` : '没有改动'}。`);
   const floor = d.floors.at(-1)?.version;
   if (floor) {
-    const stops = [d.from, ...d.floors.map((f) => f.version), d.to];
-    add(`- **回滚底线 ${floor}**：起点 \`${d.from}\` 早于它，升到 \`${d.to}\` 之后不能只回退代码退回起点。窗口前请维护者选一条（\`release.md\` §5）：`);
-    add(`  - **分段升**：\`${stops.join('` → `')}\`，每段验收过再走下一段。每段各出一份简报、各跑一次演练，本简报的迁移数、小节和演练命令是一步到位的，不能照着用。`);
-    add(`  - **一步到位**：维护者事先同意出事时只退到 \`${floor}\`。窗口前另外预拉 \`${floor}\` 的镜像，并要有一次 \`${floor}\` → \`${d.to}\` 的绿演练：起点出发的演练证明不了能退到 \`${floor}\`。`);
+    add(`- **回滚底线 ${floor}**：起点 \`${d.from}\` 早于它，升到 \`${d.to}\` 之后只回退代码最早能退到 \`${floor}\`，退不回起点。可以直接升，不必先停在 \`${floor}\`；进窗口前三个条件都要满足（\`release.md\` §5）：`);
+    add('  1. 维护者知道并同意：出事时只退到这一版。');
+    add(`  2. 主机上备好 \`${floor}\` 的镜像（用它自己的 \`apply-release.sh --prefetch ${floor}\`）。`);
+    add(`  3. 演练过从 \`${d.to}\` 退到 \`${floor}\`：\`from=${floor}\`、\`to=${d.to}\`、开着 \`rollback_drill\` 的绿 staging run，日志有 \`STEP rollback-code ok\`。从 \`${d.from}\` 出发的那次演练退的是起点，不算。`);
     for (const f of d.floors) add(`  - ${f.version} 之后的版本会存下、更早的版本读不了的：${f.what}。`);
     add(`  - 一定要退到 \`${d.from}\` 时，只能连同升级前的 dump 一起恢复，升级之后写入的数据会丢。`, '');
   } else add(`- 回滚：没有越过回滚底线，它不挡着退回起点 \`${d.from}\`；这次的迁移是否可逆看 \`release.md\` §6。`, '');

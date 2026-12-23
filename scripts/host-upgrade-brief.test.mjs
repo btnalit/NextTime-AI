@@ -127,9 +127,12 @@ test('floorsCrossed: only floors strictly between the start and the target, olde
 
 test('renderBrief: a crossed floor says how far back a rollback may go; none says it does not stand in the way', () => {
   const crossed = renderBrief({ ...DATA, floors: [{ version: 'v0.65.0', what: '甲' }, { version: 'v0.66.0', what: '乙' }] });
-  assert.match(crossed, /\*\*回滚底线 v0\.66\.0\*\*：起点 `v0\.63\.0` 早于它，升到 `v0\.70\.1` 之后不能只回退代码退回起点/);
-  assert.match(crossed, /分段升\*\*：`v0\.63\.0` → `v0\.65\.0` → `v0\.66\.0` → `v0\.70\.1`/);
-  assert.match(crossed, /一步到位\*\*.*只退到 `v0\.66\.0`.*`v0\.66\.0` → `v0\.70\.1` 的绿演练/);
+  // The newest floor only: it is how far back a rollback may go, not a stop on the way up.
+  assert.match(crossed, /\*\*回滚底线 v0\.66\.0\*\*：起点 `v0\.63\.0` 早于它.*最早能退到 `v0\.66\.0`/);
+  assert.match(crossed, /可以直接升，不必先停在 `v0\.66\.0`/);
+  assert.match(crossed, /1\. 维护者知道并同意/);
+  assert.match(crossed, /2\. .*--prefetch v0\.66\.0`/);
+  assert.match(crossed, /3\. .*`from=v0\.66\.0`、`to=v0\.70\.1`/);
   assert.match(crossed, /v0\.65\.0 之后的版本会存下、更早的版本读不了的：甲/);
   assert.doesNotMatch(crossed, /没有越过回滚底线/);
   assert.match(renderBrief(DATA), /没有越过回滚底线，它不挡着退回起点 `v0\.63\.0`/);
