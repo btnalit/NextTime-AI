@@ -48,6 +48,8 @@
 | C-033 | 前端 → 后端 | 平台计数的 7 天前基数 | — | 待后端 | | 给「平台概览」指标块的对比行。需求见 [backend-requests.md](backend-requests.md) 7.20。P3 |
 | C-034 | 前端 → 后端 | 能力包版本的预览标识与风险说明 | — | 待后端 | | 给「能力包」的列表和详情（评审 P3-5）。需求见 [backend-requests.md](backend-requests.md) 7.21。P3 |
 | C-035 | 前端 → 后端 | 通知：按种类的偏好、免打扰时段、邮件与即时通讯送达 | — | 待后端 | | 从 C-007 拆出：站内最小版（CB7）不含这些，[前后端跟进设计](../console-backend-followup-design-2026-12-03.md) 定为推迟。需求见 [backend-requests.md](backend-requests.md) 7.3 |
+| C-037 | 前端 → 后端 | 验收留下的账户按来源标记：平台用户列表能筛掉，清理能覆盖（现在已激活、没有任何成员资格的验收账户不算「验收残留」） | — | 待后端 | | 给「平台 · 用户」页。需求见 [backend-requests.md](backend-requests.md) 7.22。P2。来源：[差距清单](design-gap-2026-12-23.md) 9.5 第 5 行 |
+| C-038 | 前端 → 后端 | 任务带出所属目标的引用：规划、评审和步骤任务能从任务详情回到目标页对应的位置 | — | 待后端 | | 给「任务」页。需求见 [backend-requests.md](backend-requests.md) 7.23。P2。来源：[差距清单](design-gap-2026-12-23.md) 9.5 任务详情页第 1 条 |
 
 ## 已关闭
 
