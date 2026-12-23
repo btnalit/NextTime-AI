@@ -365,7 +365,38 @@ describe('classifyPlannerRevision', () => {
     },
   ];
 
-  for (const { name, input, reasons } of cases) {
+  const go = { key: 'go', kind: 'approval', prompt: 'Go on?', approver: { kind: 'requester' } };
+  const act = { key: 'act', kind: 'operation', operation: { gatekeeperId: 'g', name: 'x' } };
+  const kindCases: typeof cases = [
+    {
+      name: 'GO19: taking out an approval step is the requester’s',
+      input: { base: plan([step('a'), go]), candidate: plan([step('a', { worker: workerB })]) },
+      reasons: [reason('approval_step_changed', 'go')],
+    },
+    {
+      name: 'GO19: a Worker step in place of an approval step is the requester’s',
+      input: { base: plan([go]), candidate: plan([step('go')]) },
+      reasons: [reason('approval_step_changed', 'go')],
+    },
+    {
+      name: 'GO19: taking out an operation step is the requester’s, its checks with it',
+      input: {
+        base: plan([step('a'), { ...act, acceptance: [observe('k', '1')] }]),
+        candidate: plan([step('a')]),
+      },
+      reasons: [reason('execution_step', 'act'), reason('step_acceptance_changed', 'act')],
+    },
+    {
+      name: 'GO19: approval and operation steps left as they are ask nothing',
+      input: {
+        base: plan([step('a'), go, act]),
+        candidate: plan([step('a', { worker: workerB }), go, act]),
+      },
+      reasons: [],
+    },
+  ];
+
+  for (const { name, input, reasons } of [...cases, ...kindCases]) {
     it(name, () => {
       const result = classify(input);
       expect(result.reasons).toEqual(reasons);

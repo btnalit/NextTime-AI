@@ -1,4 +1,4 @@
-import type { PlanStep, StepFilesState } from '@nexttime/shared';
+import type { StepFilesState, WorkerPlanStep } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import type {
   TaskDirsKeepInput,
@@ -72,7 +72,7 @@ function remedy(readerKey: string): string {
 export async function resolveStepFilesSources(
   client: PoolClient,
   workspaceId: string,
-  entry: PlanStep,
+  entry: WorkerPlanStep,
   steps: readonly StepRunRow[],
 ): Promise<StepFilesSources> {
   const filesFrom = entry.filesFrom ?? [];

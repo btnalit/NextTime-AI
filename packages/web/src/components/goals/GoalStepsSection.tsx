@@ -5,7 +5,12 @@ import type {
   StepRunWire,
   StepTrialApprovalWire,
 } from '@nexttime/shared';
-import { DEFAULT_MAX_ATTEMPTS } from '@nexttime/shared';
+import {
+  DEFAULT_MAX_ATTEMPTS,
+  isWorkerPlanStep,
+  planStepKind,
+  stepAcceptance,
+} from '@nexttime/shared';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import {
   formatDateTime,
@@ -62,6 +67,7 @@ import { AbsenceBaselineLine, AbsenceBasis } from './AbsenceBasis.js';
 import { ActionChip } from './ActionChip.js';
 import type { GoalOperationOutcome } from './GoalOperationsBar.js';
 import { OutputContractFields, OutputProblemList } from './OutputContract.js';
+import { StepKindChip, StepKindFields } from './StepKindFields.js';
 import { StepTrialApproval } from './StepTrialApproval.js';
 import { WorkerSpecFields } from './WorkerSpecFields.js';
 import type { AbsenceOperations } from './useAbsenceOperations.js';
@@ -366,7 +372,17 @@ function StepItem({
 }: StepItemProps) {
   const { planStep, run } = view;
   const dependsOn = planStep?.dependsOn ?? [];
-  const maxAttempts = planStep?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  const workerStep = planStep && isWorkerPlanStep(planStep) ? planStep : null;
+  // A step a revision replaced has no entry here: what it was is on its StepRun.
+  const kind = planStep ? planStepKind(planStep) : (run?.kind ?? 'worker');
+  const checks = planStep ? stepAcceptance(planStep) : [];
+  // A checkpoint is asked again by its requester alone: no limit counts its attempts.
+  const maxAttempts =
+    kind === 'approval'
+      ? null
+      : planStep && planStep.kind !== 'approval'
+        ? (planStep.maxAttempts ?? DEFAULT_MAX_ATTEMPTS)
+        : DEFAULT_MAX_ATTEMPTS;
   // Legacy 515: a start the evaluation seal refused reads as that refusal, not its category.
   const failure = run?.failureCategory
     ? stepFailureText(run.failureCategory, t, sealRefusedReasonOf(run))
@@ -383,16 +399,18 @@ function StepItem({
       <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
         <span className="row-wrap">
           <strong className="mono">{view.key}</strong>
-          {planStep ? (
+          {workerStep ? (
             <>
               <RefChip
                 kind="workerDefinition"
-                id={planStep.worker.definitionId}
+                id={workerStep.worker.definitionId}
                 http={http}
                 size="s"
               />
-              <span className="text-3 text-small">v{planStep.worker.version}</span>
+              <span className="text-3 text-small">v{workerStep.worker.version}</span>
             </>
+          ) : kind !== 'worker' ? (
+            <StepKindChip kind={kind} t={t} />
           ) : null}
         </span>
         <span className="row-wrap">
@@ -437,23 +455,25 @@ function StepItem({
           : ''}
       </span>
 
-      {planStep?.spec ? (
+      {planStep ? <StepKindFields step={planStep} gateNames={gateNames} t={t} /> : null}
+
+      {workerStep?.spec ? (
         <WorkerSpecFields
-          spec={planStep.spec}
-          worker={planStep.worker}
+          spec={workerStep.spec}
+          worker={workerStep.worker}
           http={http}
           gateNames={gateNames}
           t={t}
         />
       ) : null}
 
-      {admission && (admission.kind === 'checked' || planStep?.spec) ? (
+      {admission && (admission.kind === 'checked' || workerStep?.spec) ? (
         <StepAdmissionLine view={admission} gateNames={gateNames} t={t} />
       ) : null}
 
-      {planStep?.bindings ? (
+      {workerStep?.bindings ? (
         <ul className="stack-s" data-testid="goal-step-bindings">
-          {planStep.bindings.map((binding, index) => (
+          {workerStep.bindings.map((binding, index) => (
             <li
               key={`${binding.to}-${index}`}
               className="text-small text-3"
@@ -465,8 +485,8 @@ function StepItem({
         </ul>
       ) : null}
 
-      {planStep?.filesFrom && planStep.filesFrom.length > 0 ? (
-        <StepFilesFrom keys={planStep.filesFrom} detail={detail} http={http} t={t} />
+      {workerStep?.filesFrom && workerStep.filesFrom.length > 0 ? (
+        <StepFilesFrom keys={workerStep.filesFrom} detail={detail} http={http} t={t} />
       ) : null}
 
       {trials.length > 0
@@ -507,7 +527,9 @@ function StepItem({
         </span>
       ) : null}
 
-      {run ? <Attempts run={run} maxAttempts={maxAttempts} http={http} t={t} /> : null}
+      {run && maxAttempts !== null ? (
+        <Attempts run={run} maxAttempts={maxAttempts} http={http} t={t} />
+      ) : null}
       {run && run.actions.length > 0 ? <Actions run={run} http={http} t={t} /> : null}
 
       {run?.output ? (
@@ -519,26 +541,23 @@ function StepItem({
           </div>
         </details>
       ) : null}
-      {planStep?.outputSchema ? (
+      {workerStep?.outputSchema ? (
         <details className="disclosure" data-testid="goal-step-output-contract">
           <summary>{t('输出约定', 'Output contract')}</summary>
           <div className="disclosure-body">
-            <OutputContractFields schema={planStep.outputSchema} t={t} />
+            <OutputContractFields schema={workerStep.outputSchema} t={t} />
           </div>
         </details>
       ) : null}
 
-      {planStep?.acceptance ? (
+      {checks.length > 0 ? (
         <details className="disclosure">
           <summary>
-            {t(
-              `这一步的验收检查（${planStep.acceptance.length}）`,
-              `This step’s checks (${planStep.acceptance.length})`,
-            )}
+            {t(`这一步的验收检查（${checks.length}）`, `This step’s checks (${checks.length})`)}
           </summary>
           <div className="disclosure-body">
             <ul className="stack-s">
-              {planStep.acceptance.map((check) => {
+              {checks.map((check) => {
                 const latest = acceptance?.rounds
                   .at(-1)
                   ?.checks.find((candidate) => candidate.checkKey === check.key);
@@ -577,17 +596,17 @@ function StepItem({
           </div>
         </details>
       ) : null}
-      {planStep?.reconcile ? (
+      {workerStep?.reconcile ? (
         <details className="disclosure">
           <summary>
             {t(
-              `结果不明时平台怎么核对（${planStep.reconcile.length}）`,
-              `How the platform checks an unknown outcome (${planStep.reconcile.length})`,
+              `结果不明时平台怎么核对（${workerStep.reconcile.length}）`,
+              `How the platform checks an unknown outcome (${workerStep.reconcile.length})`,
             )}
           </summary>
           <div className="disclosure-body">
             <ul className="stack-s">
-              {planStep.reconcile.map((declaration, index) => (
+              {workerStep.reconcile.map((declaration, index) => (
                 // Its own stack: the note under an absence call is a line of its own (#799 UX P2-1).
                 <li
                   key={`${declaration.action.gatekeeperId}-${declaration.action.operation}-${index}`}
@@ -607,7 +626,7 @@ function StepItem({
                   </span>
                   <ReconcileAbsenceNote
                     goalAcceptance={detail?.planRevision.plan.acceptance ?? []}
-                    stepAcceptance={planStep.acceptance ?? []}
+                    stepAcceptance={checks}
                     check={declaration.check}
                     t={t}
                   />
@@ -617,11 +636,11 @@ function StepItem({
           </div>
         </details>
       ) : null}
-      {planStep?.input !== undefined ? (
+      {workerStep?.input !== undefined ? (
         <details className="disclosure">
           <summary>{t('输入', 'Input')}</summary>
           <div className="disclosure-body">
-            <pre className="code-block">{prettyJsonVisible(redactSensitive(planStep.input))}</pre>
+            <pre className="code-block">{prettyJsonVisible(redactSensitive(workerStep.input))}</pre>
           </div>
         </details>
       ) : null}
