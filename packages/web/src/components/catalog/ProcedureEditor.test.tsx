@@ -720,6 +720,51 @@ describe('ProcedureEditor (S6-A A2)', () => {
     expect(proposed.procedure.steps[0]?.outputSchema).toEqual(v2);
   });
 
+  it('A3: a step’s deliverable is picked from its output contract; a second step naming one is refused here', async () => {
+    const { caller, calls } = http({
+      propose_procedure: () => ({ id: 'pr-7', version: 1, status: 'draft', name: 'Report' }),
+    });
+    const outputSchema = {
+      type: 'object',
+      properties: { report: { type: 'string' }, n: { type: 'integer' } },
+      required: ['report', 'n'],
+    };
+    const worker = { kind: 'worker', definitionId: 'wd-1', version: 1, outputSchema };
+    render(
+      <ProcedureEditor
+        http={caller}
+        copyOf={{
+          id: 'pr-1',
+          version: 1,
+          status: 'published',
+          name: 'Report',
+          description: 'Two steps',
+          steps: [worker, { ...worker, deliverable: { field: 'report' } }],
+        }}
+        onProposed={vi.fn()}
+        onDone={vi.fn()}
+      />,
+    );
+    const [first, second] = screen.getAllByTestId('procedure-step') as [HTMLElement, HTMLElement];
+    const pick = (step: HTMLElement) =>
+      within(step).getByTestId('procedure-step-deliverable') as HTMLSelectElement;
+    expect(pick(second).value).toBe('report');
+    expect([...pick(first).options].map((option) => option.value)).toEqual(['', 'report']);
+    fireEvent.change(pick(first), { target: { value: 'report' } });
+    fireEvent.click(screen.getByTestId('procedure-submit'));
+    await waitFor(() =>
+      expect(second.textContent).toContain('第 1 步已经定了交付物，一个目标只有一份。'),
+    );
+    expect(calls.some((call) => call.name === 'propose_procedure')).toBe(false);
+    fireEvent.change(pick(second), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('procedure-submit'));
+    await screen.findByTestId('draft-proposed');
+    const sent = calls.find((call) => call.name === 'propose_procedure')?.params as {
+      procedure: { steps: unknown[] };
+    };
+    expect(sent.procedure.steps).toEqual([{ ...worker, deliverable: { field: 'report' } }, worker]);
+  });
+
   it('a renamed key is followed by what named it, and a removal keeps a named step’s key (legacy 453)', async () => {
     const { caller, calls } = http({
       propose_procedure: () => ({ id: 'pr-6', version: 1, status: 'draft', name: 'Two' }),

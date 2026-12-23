@@ -390,8 +390,8 @@ export interface ProcedureStepForm {
   readonly bindings: readonly ProcedureBindingForm[];
   /** `null`: no output contract. */
   readonly outputSchema: SchemaDraft | null;
-  /** A3: the field of its output that is the goal's deliverable, as read — not edited in the form
-   *  (the JSON view is); absent: the step names none. */
+  /** A3: the field of its output that is the goal's deliverable, `{ field }` — as read until the
+   *  form picks another; absent: the step names none. */
   readonly deliverable?: unknown;
   // S11 GO5d-2 / legacy 453: a `verify` step's check.
   readonly checkKind: ProcedureCheckKind;
@@ -712,7 +712,7 @@ function parsedOr(text: string): unknown {
   }
 }
 
-function schemaValue(draft: SchemaDraft): unknown {
+export function schemaValue(draft: SchemaDraft): unknown {
   const schema = schemaFromDraft(draft);
   return schema.ok ? schema.value : schema.text;
 }
@@ -843,11 +843,22 @@ function formProblems(form: ProcedureForm, t: Translate): Record<string, string>
       problems[`${path}.fields.${row}`] = problem;
     }
   };
+  let delivers: number | null = null;
   for (const [index, step] of form.steps.entries()) {
     const at = `steps.${index}`;
     if (step.kind === 'worker') {
       json(`${at}.input`, step.inputText);
       schema(`${at}.outputSchema`, step.outputSchema);
+      // A3: a goal has one deliverable (the kernel refuses a second at publish).
+      if (step.deliverable !== undefined) {
+        if (delivers === null) delivers = index;
+        else {
+          problems[`${at}.deliverable`] = t(
+            `第 ${delivers + 1} 步已经定了交付物，一个目标只有一份。`,
+            `Step ${delivers + 1} already names the deliverable; a goal has one.`,
+          );
+        }
+      }
     } else if (step.kind === 'verify') {
       if (step.checkKind === 'json') json(`${at}.check`, step.checkJsonText);
       if (step.checkKind === 'observe_predicate') {

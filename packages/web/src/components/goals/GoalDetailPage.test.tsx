@@ -76,6 +76,123 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     expect(screen.queryByTestId('goal-operations')).toBeNull();
   });
 
+  describe('A3: the deliverable the plan declares', () => {
+    const REPORT = '# 证书巡检报告\n\n三台主机的证书在 **6 天**内到期。';
+    const declared = (overrides: Partial<GoalDetailWire> = {}) =>
+      goalDetail({
+        status: 'completed',
+        outcome: 'achieved',
+        outcomeBasis: 'verified_by_check',
+        planRevision: {
+          ...goalDetail().planRevision,
+          plan: {
+            ...goalDetail().planRevision.plan,
+            deliverable: { step: 'fetch', field: 'report' },
+          },
+        },
+        steps: [stepRun({ status: 'succeeded', output: { report: REPORT, hosts: 3 } })],
+        ...overrides,
+      });
+    const section = async () => screen.findByTestId('goal-deliverable');
+
+    it('heads the page, read as a document, before the overview; it can be put away', async () => {
+      renderPage(scriptedHttp(baseHandlers(declared())));
+      const card = await section();
+      expect(card.getAttribute('data-state')).toBe('ready');
+      expect(await within(card).findByRole('heading', { name: '证书巡检报告' })).toBeTruthy();
+      expect(card.textContent).toContain('来自步骤「fetch」的 report');
+      expect(card.textContent).not.toContain('"hosts"');
+      const overview = screen.getByTestId('goal-overview');
+      expect(
+        card.compareDocumentPosition(overview) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(within(card).queryByTestId('goal-deliverable-open')).toBeNull();
+      const toggle = within(card).getByTestId('goal-deliverable-toggle');
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      fireEvent.click(toggle);
+      expect(within(card).queryByTestId('output-text')).toBeNull();
+    });
+
+    it('a masked part of it is said, as on the step', async () => {
+      renderPage(
+        scriptedHttp(
+          baseHandlers(
+            declared({
+              steps: [
+                stepRun({
+                  status: 'succeeded',
+                  output: { report: '连接串：[redacted]\n\n已更新。' },
+                }),
+              ],
+            }),
+          ),
+        ),
+      );
+      expect(within(await section()).getByTestId('goal-deliverable-redacted')).toBeTruthy();
+    });
+
+    it('a goal whose plan declares none shows none, though a step reported a report', async () => {
+      renderPage(
+        scriptedHttp(
+          baseHandlers(
+            goalDetail({ steps: [stepRun({ status: 'succeeded', output: { report: REPORT } })] }),
+          ),
+        ),
+      );
+      await screen.findByTestId('goal-overview');
+      expect(screen.queryByTestId('goal-deliverable')).toBeNull();
+    });
+
+    it('before the step is done it says where that stands; a step that failed, that there is none', async () => {
+      renderPage(
+        scriptedHttp(
+          baseHandlers(
+            declared({
+              status: 'running',
+              outcome: null,
+              outcomeBasis: null,
+              steps: [stepRun({ status: 'running', output: null })],
+            }),
+          ),
+        ),
+      );
+      expect((await section()).textContent).toContain(
+        '步骤「fetch」做完后，这份结果会显示在这里。',
+      );
+      cleanup();
+      renderPage(
+        scriptedHttp(
+          baseHandlers(
+            declared({
+              status: 'paused',
+              pauseReason: 'needs_decision',
+              outcome: null,
+              outcomeBasis: null,
+              steps: [stepRun({ status: 'failed', output: null })],
+            }),
+          ),
+        ),
+      );
+      expect((await section()).textContent).toContain('步骤「fetch」没有交出这份结果');
+    });
+
+    it('a text is not an accepted goal: it says so while the goal runs, and when it was not achieved', async () => {
+      renderPage(
+        scriptedHttp(
+          baseHandlers(declared({ status: 'verifying', outcome: null, outcomeBasis: null })),
+        ),
+      );
+      expect(within(await section()).getByTestId('goal-deliverable-open')).toBeTruthy();
+      cleanup();
+      renderPage(
+        scriptedHttp(
+          baseHandlers(declared({ outcome: 'not_achieved', outcomeBasis: 'requester' })),
+        ),
+      );
+      expect(within(await section()).getByTestId('goal-deliverable-not-achieved')).toBeTruthy();
+    });
+  });
+
   it('a goal judged by an independent review says that is not counted toward attainment; one the platform checked does not (S11 W1a)', async () => {
     const reviewed = scriptedHttp(
       baseHandlers(

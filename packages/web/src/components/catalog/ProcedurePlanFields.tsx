@@ -5,6 +5,8 @@ import {
   PROCEDURE_PARAMS_SOURCE,
   type ProcedureStep,
   StepAcceptanceCheckSchema,
+  StepOutputSchemaSchema,
+  visibleText,
 } from '@nexttime/shared';
 import { useRef, useState } from 'react';
 import { byData, useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
@@ -19,12 +21,15 @@ import {
   procedurePreviousWorkerKey,
   procedureWaiters,
   procedureWorkerKeys,
+  schemaValue,
 } from '../../lib/catalog.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
+import { deliverableFields } from '../../lib/goal-deliverable.js';
 import { DEFAULT_ATTEMPTS } from '../../lib/goal-plan-draft.js';
 import { absenceOperationKey, factCheckObjectIds, planCheckSentence } from '../../lib/goals.js';
 import type { GatekeeperListRow } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
+import { infoTip } from '../../lib/info-tips.js';
 import type { ParamProblem } from '../../lib/operation-params.js';
 import {
   type ProcedurePlanPlace,
@@ -82,6 +87,7 @@ const WORKER_FIELDS = [
   'input',
   'bindings',
   'outputSchema',
+  'deliverable',
 ] as const;
 
 /** Whether the step says anything of the plan beyond its Worker — its section opens on it. */
@@ -612,10 +618,17 @@ export function WorkerPlanFields({
               onChange={(outputSchema) => onChange({ outputSchema })}
               onRemove={() => {
                 focusAfterRender(() => find('[data-testid="procedure-step-add-output"]'));
-                onChange({ outputSchema: null });
+                onChange({ outputSchema: null, deliverable: undefined });
               }}
               removeLabel={t('去掉输出约定', 'Drop the output contract')}
               testId="procedure-step-output"
+            />
+            <StepDeliverableField
+              id={`${id}-deliverable`}
+              step={step}
+              error={messages(errors, `${prefix}.deliverable`, t)}
+              busy={busy}
+              onChange={(field) => onChange({ deliverable: field === '' ? undefined : { field } })}
             />
             {workerOutputSchema !== undefined &&
             !schemaDraftMatches(step.outputSchema, workerOutputSchema) ? (
@@ -681,6 +694,73 @@ export function WorkerPlanFields({
         )}
       </div>
     </details>
+  );
+}
+
+/** A3: which field of the step's output is the text the goal hands its requester — one the output
+ *  contract above declares as a required text. Nothing to say while it declares none. */
+function StepDeliverableField({
+  id,
+  step,
+  error,
+  busy,
+  onChange,
+}: {
+  readonly id: string;
+  readonly step: ProcedureStepForm;
+  readonly error: string | null;
+  readonly busy: boolean;
+  readonly onChange: (field: string) => void;
+}) {
+  const t = useT();
+  const declared = StepOutputSchemaSchema.safeParse(
+    step.outputSchema === null ? undefined : schemaValue(step.outputSchema),
+  );
+  const named = step.deliverable as { readonly field?: unknown } | undefined;
+  const chosen = typeof named?.field === 'string' ? named.field : '';
+  const allowed = deliverableFields(declared.success ? declared.data : undefined);
+  const fields = chosen === '' || allowed.includes(chosen) ? allowed : [...allowed, chosen];
+  if (fields.length === 0 && error === null) return null;
+  const problem =
+    error ??
+    (chosen !== '' && !allowed.includes(chosen)
+      ? t(
+          '输出约定里没有这个必填的文本字段。',
+          'The output contract declares no such required text field.',
+        )
+      : null);
+  const tip = infoTip('goalDeliverable', t);
+  return (
+    <Field
+      id={id}
+      label={t('交付物', 'Deliverable')}
+      info={tip.text}
+      infoTopic={tip.topic}
+      hint={t(
+        '选了的话，用这个流程做的目标把这个字段显示在目标页顶部。一个流程只能有一步选。',
+        'When picked, a goal made from this Procedure shows this field at the top of its page. One step of a Procedure may name it.',
+      )}
+      error={problem}
+    >
+      <Select
+        id={id}
+        aria-label={t('交付物', 'Deliverable')}
+        className="select-fit"
+        value={chosen}
+        disabled={busy}
+        aria-invalid={problem !== null ? true : undefined}
+        aria-describedby={describedBy(id, true, problem !== null)}
+        onChange={(event) => onChange(event.target.value)}
+        data-testid="procedure-step-deliverable"
+      >
+        <option value="">{t('这一步没有', 'Not this step')}</option>
+        {fields.map((field) => (
+          <option key={field} value={field}>
+            {visibleText(field)}
+          </option>
+        ))}
+      </Select>
+    </Field>
   );
 }
 

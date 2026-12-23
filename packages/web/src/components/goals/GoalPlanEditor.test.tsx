@@ -858,6 +858,51 @@ describe('the plan editor on the goal page (S11 GO6, revise_goal)', () => {
     expect(focusedId()).toBe('goal-plan-add-confirm');
   });
 
+  it('A3: the deliverable is picked from what the steps declare; changing it alone is a revision, and says so', async () => {
+    const base = goalDetail();
+    const contract = {
+      type: 'object',
+      properties: { report: { type: 'string' }, note: { type: 'string' }, n: { type: 'integer' } },
+      required: ['report', 'n'],
+    } as const;
+    const detail = paused({
+      planRevision: {
+        ...base.planRevision,
+        plan: {
+          ...base.planRevision.plan,
+          steps: base.planRevision.plan.steps.map((item) => ({ ...item, outputSchema: contract })),
+          deliverable: { step: 'fetch', field: 'report' },
+        } as GoalDetailWire['planRevision']['plan'],
+      },
+    });
+    const http = scriptedHttp(
+      handlers(detail, workspace('p-alice', 'member'), {
+        revise_goal: () => ({ goalRunId: 'goal-1', revision: 2, status: 'accepted', hints: [] }),
+      }),
+    );
+    renderPage(http);
+    await openEditor();
+    const select = screen.getByTestId('goal-plan-deliverable') as HTMLSelectElement;
+    const texts = [...select.options].map((option) => option.textContent);
+    expect(texts).toEqual(['不声明', '步骤「fetch」的 report', '步骤「apply」的 report']);
+    expect(select.selectedOptions[0]?.textContent).toBe('步骤「fetch」的 report');
+    expect((screen.getByTestId('goal-plan-submit') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(select, { target: { value: select.options[2]?.value } });
+    const submit = screen.getByTestId('goal-plan-submit') as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    const confirm = await screen.findByTestId('goal-plan-confirm');
+    expect(confirm.textContent).toContain(
+      '交付物从步骤「fetch」的 report 改为步骤「apply」的 report',
+    );
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    await waitFor(() => expect(http.calls.some((call) => call.name === 'revise_goal')).toBe(true));
+    const sent = http.calls.find((call) => call.name === 'revise_goal')?.params as {
+      plan: { deliverable?: unknown };
+    };
+    expect(sent.plan.deliverable).toEqual({ step: 'apply', field: 'report' });
+  });
+
   it('S11 GO14 (UX P2-1 on #884): after a handoff pause, a new step makes the files again and the step reads its files instead', async () => {
     const base = goalDetail();
     const plan = base.planRevision.plan;

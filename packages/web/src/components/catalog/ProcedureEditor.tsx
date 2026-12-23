@@ -234,7 +234,7 @@ export function ProcedureEditor({
       'version',
       'description',
       ...(kind === 'worker'
-        ? ['key', 'dependsOn', 'maxAttempts', 'input', 'bindings', 'outputSchema']
+        ? ['key', 'dependsOn', 'maxAttempts', 'input', 'bindings', 'outputSchema', 'deliverable']
         : kind === 'verify'
           ? ['check']
           : []),
