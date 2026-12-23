@@ -30,7 +30,13 @@
   "release": {
     "hostStepTagFromSection": 222,
     "hostConfigDepFromSection": 241,
-    "hostConfigNames": ["LLM_DAILY_TOKEN_BUDGET"]
+    "hostConfigNames": ["LLM_DAILY_TOKEN_BUDGET"],
+    "rollbackFloors": [
+      {
+        "version": "v0.75.0",
+        "what": "目标计划与流程里的审批步、操作步（GO19），以及验收检查的 intent（RS2）"
+      }
+    ]
   },
   "legacy": {
     "tierRequiredFromId": 821,

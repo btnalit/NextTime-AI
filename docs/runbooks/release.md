@@ -303,6 +303,10 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   从 v0.45.0 及之后的版本回滚到 v0.44.0 及更早时，回滚前同样排空 Worker（§3.17 回滚段）。
   回滚 worker-supervisor 到 #818（§3.73）之前的版本前，先终止所有带 `nexttime.egress-deny-all=true`
   标签的 Task 容器，否则旧 supervisor 会把它们的出网重新登记成不受限。
+- **回滚底线**：有的版本先只做到「读得懂」，之后的版本才开始存新内容；更早的版本读不了这些内容。这样的版本记在
+  `docs/state/loop.json` 的 `release.rollbackFloors`（现在是 v0.75.0），越过它之后只回退代码最多退到它。主机还在底线之前时，先升到底线那一版并验收，
+  再往上升；要退到底线之前，只能连同升级前的 dump 一起恢复，升级之后写入的数据会丢。升级简报（`host-upgrade-brief`）会报出这次升级越过了哪条底线。
+  发出这样的版本时，合并线程在随后的记录里加一条。
 - **回滚一次还没合并的 release PR**（比如 CHANGELOG 分类算错了）：直接改这个 PR 里的
   `CHANGELOG.md`/`package.json` 内容手动修正后合并——release-please 不会覆盖人工改过的这个PR
   分支，下次跑会基于新的 manifest 状态继续。或者直接关闭该 PR，release-please 下次 push 到

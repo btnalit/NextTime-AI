@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { migrationsAdded, newSections, renderBrief, runs, sortSections } from './host-upgrade-brief.mjs';
+import { floorsCrossed, migrationsAdded, newSections, renderBrief, runs, sortSections } from './host-upgrade-brief.mjs';
 
 const md = (...sections) => ['## 3. 主机', ...sections.flatMap(([n, ...body]) => [`### 3.${n} title ${n}`, ...body]), '## 4. Hotfix'].join('\n');
 
@@ -73,6 +73,7 @@ const DATA = {
   envChanged: true,
   applyChanged: true,
   deployChanged: 3,
+  floors: [],
   sections: [
     { n: 133, title: 'old', body: '升级前预检' },
     tagged(222, '无；维护者本人：否'),
@@ -113,6 +114,23 @@ test('renderBrief: a rehearsal that is not green for this path is called out; wa
   assert.match(bad, /\*\*不能用：结论是 failure\*\*/);
   assert.match(bad, /> \*\*注意\*\*：只能当演算/);
   assert.match(renderBrief({ ...DATA, migrations: {}, sections: [] }), /没有新迁移[\s\S]*没有新增的 §3 小节/);
+});
+
+test('floorsCrossed: only floors strictly between the start and the target, oldest first', () => {
+  const floors = [{ version: 'v0.76.0', what: 'b' }, { version: 'v0.75.0', what: 'a' }];
+  const crossed = (from, to) => floorsCrossed(floors, from, to).map((f) => f.version);
+  assert.deepEqual(crossed('v0.74.0', 'v0.75.0'), []);
+  assert.deepEqual(crossed('v0.74.0', 'v0.76.0'), ['v0.75.0']);
+  assert.deepEqual(crossed('v0.74.0', 'v0.100.0'), ['v0.75.0', 'v0.76.0']);
+  assert.deepEqual(crossed('v0.75.0', 'v0.76.0'), []);
+});
+
+test('renderBrief: a crossed floor says how far back a rollback may go; none says the start is fine', () => {
+  const crossed = renderBrief({ ...DATA, floors: [{ version: 'v0.65.0', what: '甲' }, { version: 'v0.66.0', what: '乙' }] });
+  assert.match(crossed, /\*\*回滚底线 v0\.66\.0\*\*：起点 `v0\.63\.0` 早于它，这次升级不能只回退代码退回起点/);
+  assert.match(crossed, /v0\.65\.0 之后的版本会存下、更早的版本读不了的：甲/);
+  assert.doesNotMatch(crossed, /可以退回起点/);
+  assert.match(renderBrief(DATA), /没有越过回滚底线，可以退回起点 `v0\.63\.0`/);
 });
 
 // Legacy 960: the host session reads the target's release.md, and the archives its runbook's §1
