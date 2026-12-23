@@ -1046,6 +1046,23 @@ MCP 工具 = Handle 通道可用行的投影。Semantica 的 17 个工具名与�
 
 推送与"下一轮 `context` 注入"（S2.11，见 §8.2）是同一份底层事件的两条独立投递路径：WS 推送是"当前在线才收到"的即时通知，`pending_context_items`（`application/linkage` 自己的表）是"离线也不丢"的补充路径——两者互不依赖，一个连接掉线不影响下一轮 `context` 补上同样的信息。条目归发起它的对话（调用 Worker 的那个 Turn 所在的对话），只在该对话的 Turn 里注入：同一 Turn 的每次模型调用都看得到同一批，该 Turn 的 `report_turn` 才确认；没有 Turn 的交互 / MCP 会话只读（peek），不消费（2026-10-02 复审 R-57，决定 D-23）。
 
+#### 存下来的内容要不要改写（2026-12-22 定，遗留 157、191、192、193）
+
+新增一个写入口时，先把要存的内容归到下面四类里的一类，按这一类处理，不再逐条登记「要不要改写」。按顺序问三个问题：
+
+1. 存下来的这份以后会不会被执行，或原样交给另一个 agent 当输入？会，归 A。
+2. 是人写的，还是 agent 或外部系统写的？人写的，归 B。
+3. 是自由文本，还是填字段的结构化数据？自由文本归 C，填字段的归 D。
+
+| 类 | 是什么 | 存 | 读出 |
+|---|---|---|---|
+| A 还会被执行，或喂给下游 | `tasks.input`、提议的 Operation 参数与 Skill 正文、连接地址 | **不改写**：改了就成了「批的是 X，跑的是 Y」。有疑似凭据时计数，批准或发布要带 `credentialsReviewed` | 给人看的每个出口遮：值规则加字段名规则（`shownFreeTextIn`，`secretFields`） |
+| B 人自己写的话 | 对话消息与标题、批准或拒绝的理由、目标陈述、定时任务名 | **不改写**：记录是本人的陈述（I11） | 有作者以外的读者时，那条读路径必须过 `shownFreeText` |
+| C agent 写给人看的自由文本 | 回复、`report_turn` 的摘要与决定、Worker 报告的文字 | **写入时改写**，值规则（`scrubAgentText`、`scrubReport`） | 同一套值规则再过一次，存量也遮 |
+| D 填字段的结构化数据，进共享知识或审计 | Fact 与 Object 的属性、审计里的参数副本、门结果的 Observation | **写入时存遮过的副本**，字段名规则加值规则（`scrubGraphProperties`、`auditParams`、`keptGatePayload`） | 照存的读 |
+
+Worker 报告里的 `output` 沾两类：写入时和报告的其余部分一起过值规则（C），但下一步要读它，所以不按字段名改写（A）；字段名规则只加在给人读的出口（遗留 192）。
+
 ### 9.5 Explorer 契约（S3，只做这些）
 
 内核实现 Semantica Explorer 需要的：`GET /api/graph/nodes?limit&cursor`、`GET /api/graph/edges`、`POST /api/graph/search`、`GET /api/temporal/bounds`、`GET /api/temporal/snapshot?at=`、`GET /api/decisions`、`GET /api/decisions/{id}/chain`、`GET /api/provenance?node_id=`、`GET /api/provenance/report?node_id=&format=`，响应形状按其 `explorer/schemas.py`（`NodeResponse` / `EdgeResponse` / `DecisionResponse` / `ProvenanceNode` / `ProvenanceEdge`），含 `207` 部分成功约定；鉴权为 `X-API-Key` 或控制台会话 cookie `nexttime_console_session`（用户名 + 密码登录签发，§7.11；工作区由 `X-Workspace-Id` / 选择器 cookie `nexttime_workspace` / 唯一成员资格决定；W7 的 Explorer 专用 cookie 与 `/api/explorer/session` 已在 S4.1 退役）。Ontology、Vocabulary、Reasoning、Enrich、SPARQL、Manage 工作区隐藏。

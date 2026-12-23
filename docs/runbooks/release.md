@@ -1083,6 +1083,25 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **升级影响**：升级到设好名单之间，docker 门的改动请求（定时任务和目标里的也算）都会失败，原因如上，设好后重新发起即可。`accept_s2.sh`、`demo.sh` 重启的测试容器搬到自己的 compose 项目 `nexttime-accept-target`，脚本运行期间把这一个项目加进名单，结束、失败、Ctrl-C 或 ssh 断开时取下，原来没设过的恢复成没设过；被 `kill -9` 的那次由下一次运行恢复。
 - **回滚**：只回退代码，内核和 `gatekeeper-docker` 一起回退（`apply-release.sh` 就是这样做的）。上一版内核不认新门登记时多出的字段，只回退内核会让 docker 门登记被拒（400），约几分钟后显示失联。回退后回到以前的行为：门又能改任何非 agent 容器，名单不再起作用但留在表里，下次升级继续用。
 
+### 3.266 入口智能体的编排说法更新，已有工作区要自己采用（遗留 1162，无迁移，0.74.0）
+
+> 主机步骤：无；维护者本人：否
+
+- **以前**：入口模板写的是「三档」，多步的事第一次先委派，和目标执行的规则不一致。
+- **现在**：模板写成四种做法：直接观察、委派一件事、提议目标、按已发布的流程提议目标。有先后依赖的多步，第一次做也提议成目标；要审批、跨几个门、跑得久的一件事仍是一次委派。没有新增能力、工具或授权。
+- **升级影响**：升级后新建的工作区直接用新模板；已有的不自动变。工作区所有者在控制台「能力目录」打开入口定义，页面会提示「与平台自带的入口模板不同」，在那里看差异、生成草稿（构建者也可以），由所有者发布后生效。草稿会用模板替换掉工作区自己改过的提示词和能力，改过的先看差异、在草稿里补回来。不采用也不会出错，只是继续用旧说法。
+- **回滚**：代码回退不影响已发布的入口定义；要用回旧说法，按上一个版本的内容再发布一版。
+
+### 3.267 一条巡检的编号改名，自己配过告警的部署要跟着改（遗留 1165，无迁移，0.74.0）
+
+> 主机步骤：无；维护者本人：否
+
+- **变了什么**：`/internal/metrics` 的 `nexttime_invariant_violations` 里，「自接入门的地址与它的连接一致」这条检查的标签从 `invariant="I-A1"` 改成 `invariant="I-GA1"`。同一个编号还出现在另外两处，也一起改：内核日志 `invariant check violated` 的 `invariant` 字段，和管理员智能体读的 `platform_state_invariants` 结果里的 `checks[].invariant`。检查的内容、频率和其他标签不变。
+- **谁要改**：只有自己按 `I-A1` 配了告警、看板或采集规则的部署，按指标标签配的和按内核日志字段配的都算；仓库自带的脚本和手册都没有按它读。
+- **不改会怎样**：旧标签的序列和旧编号的日志升级后不再出现，按它们配的告警会静默，不会报错。
+- **核对**：升级后 `/internal/metrics` 有 `I-GA1`、没有 `I-A1`，数值与升级前的 `I-A1` 相同。
+- **回滚**：退回旧版本，编号自动变回 `I-A1`。
+
 ## 4. Hotfix 流程
 
 线上 tag 之后发现一个必须马上修的问题，不等下一次常规 release：
@@ -1185,6 +1204,7 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | task `0022_task_delegation_origin`（遗留 1118）：`tasks` 加列 `origin_session_id`（外键 `tasks_origin_session_fk`）、`origin_api_key_id`，约束 `tasks_delegation_origin_one_kind`，触发器 `tasks_delegation_origin_guard`、`worker_runs_delegation_origin_inherited`；回填客户端会话来源 | 可逆 | 上一版写和读 `tasks` 都点名列，从不写这两列，它起的 Task 没有来源，不会因此被拒。一个条件：本版起的带来源的 Task，在上一版下它的 Worker 不能再起子 Worker（`worker_runs_delegation_origin_inherited` 拒绝，按失败处理） | 只需回退代码；回退后那些带来源的 Task 再委派会失败，要继续就重新起。要撤 schema：内核停着时执行迁移头注释那条语句（两个触发器及函数，两列连带约束），再删 `schema_migrations` 里 task 22 那一行 |
 | 0.70.1 之后的下一版 | linkage `0007_task_no_progress_notifications`（遗留 967 阶段 3 W3-3c）：约束 `notifications_kind_subject` 多一种 kind `task_no_progress`（对象类型 `task`） | 可逆 | 上一版（0.70.1）没有这张表，linkage 0004–0007 同在这一版；带 0004 的版本只列、只数它 `KNOWN_KINDS` 里的种类，这种行不进它的任何读，下次升级又出现；它没有 `TaskNotContinued` 的消费者，出站行直接标为已派发 | 只需回退代码。要撤 schema（内核停着）：先删这种 kind 的行，再按 linkage 0006 重建约束，再删 `schema_migrations` 里 linkage 7 那一行（不删的话下次升级跳过 0007，旧约束拒绝这种 kind，出站行进死信） |
 | 0.74.0 | core `0071_gate_change_scope`（遗留 1153）：`gate_instances` 加列 `change_scope_announced`（jsonb）、`change_scope_allowed`（text[]），都可空、无默认、不回填 | 可逆 | 纯新增，上一版不读也不写这两列 | 只需回退代码，内核与 docker 门一起回退（§3.265）。两列留着，下次升级沿用已设的名单 |
+| 0.74.0 | governance `0050_service_session_expiry`（遗留 1139）：给没有 `expires_at` 的 active 服务会话补上名下 Handle 最晚的到期时间，只写数据、不改结构 | 可逆 | 上一版已经会读这一列，只是新开的服务会话又不写；校验 Handle 看它自己的期限，不看这一列 | 只需回退代码，补上的值留着 |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：
