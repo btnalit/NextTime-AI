@@ -512,7 +512,7 @@ function workspaceColumns(
       header: t('状态', 'Status'),
       priority: 'high',
       cell: (workspace) => (
-        <>
+        <span className="row">
           <StatusChip
             machine="workspaceStatus"
             status={workspace.status}
@@ -524,12 +524,13 @@ function workspaceColumns(
               {t('默认', 'Default')}
             </span>
           ) : null}
-        </>
+        </span>
       ),
     },
     {
       id: 'actions',
-      header: '',
+      header: t('操作', 'Actions'),
+      headerClassName: 'text-right',
       priority: 'high',
       hideInCard: true,
       // Sticky layout (PW3): the pinned column's fixed width has to fit two buttons
@@ -538,7 +539,11 @@ function workspaceColumns(
       cell: (workspace) => {
         const canPurge = workspace.purgeable && !workspace.isDefault;
         return (
-          <div className="row" style={{ justifyContent: 'flex-end' }}>
+          // Pushed out by the last button's own padding, so 配置 ends where the header 操作 does.
+          <div
+            className="row"
+            style={{ justifyContent: 'flex-end', marginRight: 'calc(-1 * var(--space-2))' }}
+          >
             {canPurge ? (
               <Button
                 variant="danger"
@@ -598,7 +603,7 @@ function workspaceColumns(
     },
     {
       id: 'owners',
-      header: 'Owners',
+      header: t('所有者', 'Owners'),
       cell: (workspace) => (
         <div className="row-wrap">
           {workspace.owners.length === 0 ? (

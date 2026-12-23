@@ -212,7 +212,7 @@ graph LR
 | # | 不变量 | 机制 |
 |---|--------|------|
 | I1 | 每行业务表非空 `workspace_id`，查询带 workspace 谓词 | NOT NULL + 复合外键 + RLS |
-| I2 | Link 符合 LinkType 的 domain / range | 内核写入校验（应用层，`SqlGraphStore.assertFact` / `supersedeFact` 按工作区**已发布**本体版本校验，覆盖全部写入者；工作区策略 `reject` / `warn`）+ 不变量 I-S5-1 计数。不用触发器：本体是按版本解析的数据，触发器里表达不了"最新已发布版本"与两种策略（S5.1） |
+| I2 | Link 符合 LinkType 的 domain / range | 内核写入校验（应用层，`SqlGraphStore.assertFact` / `supersedeFact` 按工作区**已发布**本体版本校验，覆盖全部写入者；工作区策略 `reject` / `warn`）+ 不变量 I-S5-1 计数。不用触发器：本体是按版本解析的数据，触发器里表达不了"最新已发布版本"与两种策略（S5.1）。内核自己写的关系（`observed`、`exposes` 等）同样要在工作区已发布的平台元本体里声明，不设例外：新版本在 `ontology/platform-meta.yaml` 里加的声明，由内核启动时给已有工作区发布下一版（只增不减，遗留 530），该本体族不收草稿（`ontology_family_reserved`） |
 | I3 | Fact 必有 `activity_id`、`asserted_by`、`recorded_at` | NOT NULL |
 | I4 | Fact 只追加不覆盖 | 只有 assert / supersede / invalidate；触发器禁改内容列 |
 | I5 | 异源不一致 → Conflict；同源变化 → supersede。收回一条事实（supersede / invalidate）按同一条规则：代理人（Handle）与服务账号只能收回自己来源的；跨来源由人裁定（`resolve_conflict`，或在控制台直接作废、取代），须写原因。Worker 运行直接写入或收回的，与它在结果契约里交回的一样，来源是这次运行，不是它代表的人 | 写入路径按 `source_id` 判定；收回时在锁住该行之后核对来源，人推翻别的来源时审计记下被推翻的来源；来源与可见范围按 Activity 的观察现算，所以已写过事实的 Activity 不再观察新的 Source |
@@ -226,7 +226,7 @@ graph LR
 | I13 | `on_behalf_of` 只来自 Handle；子 Handle 继承且不可改 | gateway 从会话解析；`capability_handles` 列；请求体同名字段被拒 |
 | I14 | 审批者必须持有所审批的 `action_kind × resource_scope` | `approve` 前置检查；角色只决定能否进队列 |
 | I15 | 每用户入口容器的工作目录与 pi 目录只挂载给该用户的入口容器；其他用户的容器与任何 Worker 容器都不挂载 | 容器边界 + supervisor 的挂载规则 |
-| I16 | 平台元本体对象只能经 human 通道**发布**；Handle 通道只能写对提议者私有的草稿 | gateway 按 ObjectType 与状态判定：Handle 通道写入非 `draft` 状态或修改他人草稿一律拒绝；任一端是平台元本体对象的事实，断言、取代、作废（含裁定冲突）都只由本人做，服务的 API key 同样拒绝 |
+| I16 | 平台元本体对象只能经 human 通道**发布**；Handle 通道只能写对提议者私有的草稿（平台元本体自身的类型声明另走一条：随版本由内核启动时发布，单独留审计，谁都不能给它提草稿） | gateway 按 ObjectType 与状态判定：Handle 通道写入非 `draft` 状态或修改他人草稿一律拒绝；任一端是平台元本体对象的事实，断言、取代、作废（含裁定冲突）都只由本人做，服务的 API key 同样拒绝 |
 | I17 | 未在接口清单中分类的操作一律 `require_approval`；分类只能经 human 通道发布 | 门在 `describe_operations` 之外、仍有草稿定义的调用默认走审批；门上没有任何定义（或只剩已弃用）的动作名在边界以 `unknown_operation` 拒绝，不建审批（遗留 232）；`propose_operation` 只产草稿 |
 | I18 | 失控防护：`invoke_worker` 派生链深度 ≤ 3；每用户并发 WorkerRun、每 Task 的 token 与时长、每工作区日成本都有上限（日成本出厂 $10/天，M2；M2 之前就有的工作区保留不限，由所有者设） | 深度超限时内核拒绝 `invoke_worker` 并返回入口 agent 可转述的错误；token 到 80% 时内核经 `context` 给发起调用的入口 agent 一条警告；Worker 自己由平台扩展本地累加用量，余量不足最近一次调用的三倍时在 `context` 末尾提示它带着没做完的部分上报（遗留 967，`docs/tool-result-and-budget-design-2026-11-27.md` §4.2）；到 100% 时内核终止运行、Task 进入 `failed: budget_exhausted`、入口 agent 得知（`llm-proxy` 到线即拒目前只做在工作区日预算上；工作区日预算到 80% 时记一条 `BudgetWarning`，`budget` 说是成本还是 token）；时长超限由 reaper 终止；配额是工作区策略数据，owner 可调 |
 | I19 | 模型可控进程（入口 / Worker 容器里的 pi 及其工具，同一 uid、同一 shell）读不到任何 Handle；容器持有的 Handle（`hld: container`）只在该容器的地址上有效 | **来源绑定**（§11「agent 容器」）：Handle 不进容器 env 与文件，worker-supervisor 把它按容器在 `workers` 网络上的地址写进只有平台服务能读的绑定文件；内核与 `llm-proxy` 对 `workers` 网络来的请求只认绑定在对端地址上的 Handle，请求自带凭证即拒；容器持有的 Handle 从任何其他来源出示一律拒；`workers` 网络只能到能力路由与模型路由；容器启动自检拒绝 JWT 形态的 env 值 |
@@ -335,7 +335,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-X1–I-X17 | 附件抽取（未实现） | `attachment-extraction-design-2026-12-17.md` |
 | I-GA1–I-GA5 | 自接入的门换地址 | 内核 `gate-address-change-handlers.ts` 的头注释 |
 | I-R1–I-R6 | 脱敏边界 | `redaction-boundary-design-2026-11-27.md` |
-| I-M1–I-M10 | 入口记忆 | `e4-entry-memory-plan-2026-12-10.md` |
+| I-M1–I-M13 | 入口记忆 | `e4-entry-memory-plan-2026-12-10.md` |
 | I-H1–I-H2、I-F1–I-F6、I-Q1–I-Q5 | Handle 撤销与授权、步骤文件交接、动作资源冲突 | 只在代码注释与 `development-tasks.md` 的任务说明里，没有汇总表 |
 
 迁移文件里还留着五组旧编号：已应用的迁移按校验和核对，连注释也不能改。读到时按下表换算，新的迁移只用新编号：

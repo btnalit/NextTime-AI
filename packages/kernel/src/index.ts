@@ -106,7 +106,7 @@ import { ensureInitialAdmin } from './application/identity/index.js';
 import { registerLinkageConsumers } from './application/linkage/index.js';
 import { OutboxDispatcher } from './application/outbox/index.js';
 import { isEntryContainerRolling } from './application/platform/entry-container-rolling.js';
-import { ensureDefaultWorkspace } from './application/platform/index.js';
+import { ensureDefaultWorkspace, syncPlatformOntologies } from './application/platform/index.js';
 import { checkDefaultModules } from './application/platform/modules.js';
 import {
   configureTaskRuntime,
@@ -1179,6 +1179,31 @@ export function createBackgroundServices(
       // Batch D3 (migration core 0054): every loop started here — and every timer those loops set —
       // writes its audit rows as the kernel's own work, `acting_through = 'system'`.
       return runWithStandingActingContext(SYSTEM_ACTING_CONTEXT, async () => {
+        // Legacy 530: first, so nothing below writes a relation an older workspace has not declared
+        // yet. A failure is logged and does not stop the start: that workspace keeps the platform
+        // ontology it had, and the next start tries again.
+        await syncPlatformOntologies(options.pool).then(
+          ({ updated }) => {
+            if (updated.length > 0) {
+              console.error(
+                JSON.stringify({
+                  level: 'info',
+                  msg: 'platform ontology: workspaces updated to this release',
+                  workspaceIds: updated,
+                }),
+              );
+            }
+          },
+          (err: unknown) => {
+            console.error(
+              JSON.stringify({
+                level: 'error',
+                msg: 'platform ontology: update not run',
+                error: String(err),
+              }),
+            );
+          },
+        );
         await interruptStaleRunningTurns({ pool: options.pool });
         dispatcher.start();
 

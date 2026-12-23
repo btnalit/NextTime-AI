@@ -74,6 +74,8 @@ const INTERNAL_PRINCIPAL_LABELS: Readonly<Record<string, BilingualLabel>> = {
   __goal_planner__: { zh: '目标规划器', en: 'Goal planner' },
   // S11 GO18: reviews a goal's results against its review check (`ontology/goal-reviewer.yaml`).
   __goal_reviewer__: { zh: '目标评审器', en: 'Goal reviewer' },
+  // Legacy 530: publishes what a release adds to the platform-meta ontology, at the kernel's start.
+  __platform_ontology__: { zh: '平台本体更新服务', en: 'Platform ontology service' },
 };
 
 /**

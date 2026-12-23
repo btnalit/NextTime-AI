@@ -609,6 +609,8 @@ const ontologyCapabilities = [
     // Legacy 938: a name the draft gives a type or an identity key that the workspace has not
     // published is visible text on one line, and no ObjectType is named "*" — else 400
     // `invalid_ontology_name` (a draft proposed before the rule may break it).
+    // Legacy 530: the platform's own family (platform-meta) takes no draft — else 409
+    // `ontology_family_reserved`; the kernel publishes what a release adds to it at its start.
     name: 'publish_ontology_version',
     group: 'ontology',
     mode: 'execute',
@@ -627,6 +629,8 @@ const ontologyCapabilities = [
     // proposal 400s at the params-validation step (`dispatchCapability`), never reaching the
     // handler as an unmapped 500 — see `ontology-definition.ts`'s own doc comment on why this
     // schema lives in `packages/shared` rather than kernel.
+    // Legacy 530: `id` may not be the platform's own family (platform-meta) — 409
+    // `ontology_family_reserved`.
     name: 'propose_ontology_change',
     group: 'ontology',
     mode: 'propose',
@@ -635,7 +639,7 @@ const ontologyCapabilities = [
     paramsSchema: z.object({ id: id.optional(), change: OntologyDefinitionSchema }).strict(),
     resultSchema: wire.OntologyProposeResultWireSchema,
     description:
-      'Propose a private draft ontology change (I16); visible only to the proposer until published. change is the family’s complete new definition, not a delta; with id it is based on that family’s latest published version, and publishing it fails with ontology_base_moved if another version is published first. A name it gives an ObjectType, LinkType, ActionType or identity key that this workspace has not published must be visible text on one line (not blank; no control, invisible or reordering character, as an Operation name) and no ObjectType may be named "*"; otherwise 400 invalid_ontology_name, details.problems giving each path (change.objectTypes.0.name and so on) and its problem. A name this workspace has published, in a version current or since replaced, keeps working.',
+      'Propose a private draft ontology change (I16); visible only to the proposer until published. change is the family’s complete new definition, not a delta; with id it is based on that family’s latest published version, and publishing it fails with ontology_base_moved if another version is published first. The platform’s own family (platform-meta) takes no change here: 409 ontology_family_reserved — declare your types in another family. A name it gives an ObjectType, LinkType, ActionType or identity key that this workspace has not published must be visible text on one line (not blank; no control, invisible or reordering character, as an Operation name) and no ObjectType may be named "*"; otherwise 400 invalid_ontology_name, details.problems giving each path (change.objectTypes.0.name and so on) and its problem. A name this workspace has published, in a version current or since replaced, keeps working.',
   },
   {
     // S3.1: handled by `getTypeHandler` (`registry.ts`'s `getType`) — looks up `typeName` across

@@ -228,7 +228,8 @@ export function ModelSwitcher({
         value={override ?? WORKSPACE_DEFAULT}
         onChange={(event) => void choose(event.target.value)}
         disabled={disabled}
-        title={disabledReason}
+        // The box is cut with an ellipsis where the header is short; the full name is here.
+        title={disabledReason ?? modelLabel(current.effective.model, models)}
         aria-describedby={disabledReason ? `${selectId}-why` : undefined}
         data-testid="chat-model-select"
       >

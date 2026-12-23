@@ -9,6 +9,7 @@
 |---|---|
 | [`STATUS.md`](STATUS.md) | 唯一的进度入口：里程碑、时间线、当前波次、遗留清单 |
 | [`global-roadmap-2026-10-16.md`](global-roadmap-2026-10-16.md) | 现行排号推进计划（S10 余项 + S11 主线：波次、任务号、依赖、验收） |
+| [`plan-2026-12-23.md`](plan-2026-12-23.md) | 2026-12-23 重排：当天发现的问题、四层测试的缺口、三条车道的先后与版本；本阶段余下工作的先后以它为准 |
 | [`development-tasks.md`](development-tasks.md) | 任务拆解与每个任务的"实现说明"（随合入追加） |
 | [`runbooks/README.md`](runbooks/README.md) | 部署、验收、演练、发版、排障手册的入口；发版与主机跟随 tag 见 [`runbooks/release.md`](runbooks/release.md) §3 |
 | [`status-history.md`](status-history.md) | 已完成阶段与波次的历史记录、STATUS 精简时移出的原文 |
