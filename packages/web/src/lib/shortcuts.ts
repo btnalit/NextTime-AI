@@ -102,21 +102,39 @@ export function isSidebarKey(event: KeyboardEvent): boolean {
 }
 
 const SIDEBAR_COLLAPSED_STORAGE = 'nexttime.sidebar.collapsed';
+const CHAT_LIST_COLLAPSED_STORAGE = 'nexttime.chat-list.collapsed';
 
-/** Whether the reader collapsed the sidebar to its icon rail in this browser (D8). */
-export function loadSidebarCollapsed(): boolean {
+function loadCollapsed(key: string): boolean {
   try {
-    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE) === '1';
+    return window.localStorage.getItem(key) === '1';
   } catch {
     return false;
   }
 }
 
-export function saveSidebarCollapsed(collapsed: boolean): void {
+function saveCollapsed(key: string, collapsed: boolean): void {
   try {
-    if (collapsed) window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE, '1');
-    else window.localStorage.removeItem(SIDEBAR_COLLAPSED_STORAGE);
+    if (collapsed) window.localStorage.setItem(key, '1');
+    else window.localStorage.removeItem(key);
   } catch {
-    // Storage refused (a private window): the sidebar stays as set for this page only.
+    // Storage refused (a private window): the pane stays as set for this page only.
   }
+}
+
+/** Whether the reader collapsed the sidebar to its icon rail in this browser (D8). */
+export function loadSidebarCollapsed(): boolean {
+  return loadCollapsed(SIDEBAR_COLLAPSED_STORAGE);
+}
+
+export function saveSidebarCollapsed(collapsed: boolean): void {
+  saveCollapsed(SIDEBAR_COLLAPSED_STORAGE, collapsed);
+}
+
+/** Whether the reader folded the chat list away beside an open chat, in this browser. */
+export function loadChatListCollapsed(): boolean {
+  return loadCollapsed(CHAT_LIST_COLLAPSED_STORAGE);
+}
+
+export function saveChatListCollapsed(collapsed: boolean): void {
+  saveCollapsed(CHAT_LIST_COLLAPSED_STORAGE, collapsed);
 }

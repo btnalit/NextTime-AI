@@ -44,6 +44,12 @@ export interface PlatformUsersPageProps {
 
 const PAGE_SIZE = 50;
 
+/** A row's 工作区 shows this many and says how many more; 管理 → 成员资格 has them all. They wrap in
+ *  a width the table has room for at 1280 beside the pinned columns: on one line, a second or third
+ *  workspace was cut at the table's edge. */
+const WORKSPACE_CHIPS_SHOWN = 3;
+const WORKSPACE_CHIPS_WIDTH = 280;
+
 type StatusFilter = 'all' | UserStatusWire;
 
 /**
@@ -392,6 +398,10 @@ export function PlatformUsersPage({ http, ownUserId = null }: PlatformUsersPageP
   );
 }
 
+function membershipLabel(membership: UserWire['memberships'][number], t: Translate): string {
+  return `${workspaceNameWithPurpose(membership.workspaceName, membership.workspacePurpose, t)}@${roleLabel(membership.role, t)}`;
+}
+
 /**
  * S8 W1-A4 (audit S3): column definitions for the responsive `DataTable` — `displayName` is the
  * card title (`primary`), `status` and the 管理 Manage action stay always-visible next to it
@@ -410,14 +420,14 @@ function userColumns(
       header: t('显示名', 'Display name'),
       priority: 'primary',
       cell: (user) => (
-        <>
+        <span className="row">
           <span className="truncate">{user.displayName}</span>
           {envAdmins.includes(user.login) ? (
             <span className="tag" title={envAdminTitle(t)} data-testid="platform-user-env-admin">
               env
             </span>
           ) : null}
-        </>
+        </span>
       ),
     },
     {
@@ -425,13 +435,21 @@ function userColumns(
       header: t('登录名', 'Login'),
       priority: 'high',
       cellClassName: 'mono',
+      // 登录名 takes the room 状态 leaves (one short chip), so an ordinary login shows whole; the
+      // four pinned columns keep the 568px they had.
+      width: 184,
       // Per-run in CI (`owner-<random>`): masked in the screenshot gate (legacy 154).
-      cell: (user) => <span data-volatile="">{user.login}</span>,
+      cell: (user) => (
+        <span data-volatile="" title={user.login}>
+          {user.login}
+        </span>
+      ),
     },
     {
       id: 'status',
       header: t('状态', 'Status'),
       priority: 'high',
+      width: 96,
       cell: (user) => (
         // `status` first (an explicitly disabled account is disabled whatever else is true of
         // it), then `hasPassword: false` — the "待激活" state a backfilled or password-less user
@@ -450,7 +468,7 @@ function userColumns(
     },
     {
       id: 'actions',
-      header: '',
+      header: t('操作', 'Actions'),
       priority: 'high',
       hideInCard: true,
       // Sticky layout: the pinned width fits the one button (管理 42px, Manage 64px, plus the
@@ -459,7 +477,13 @@ function userColumns(
       // table's right edge with ordinary data (a login yesterday, a creation date last year).
       width: 88,
       cell: (user) => (
-        <Button variant="ghost" size="s" onClick={() => onOpen(user.id)}>
+        // Pulled back by its own padding, so 管理 starts where the header 操作 does.
+        <Button
+          variant="ghost"
+          size="s"
+          style={{ marginLeft: 'calc(-1 * var(--space-2))' }}
+          onClick={() => onOpen(user.id)}
+        >
           {t('管理', 'Manage')}
         </Button>
       ),
@@ -472,12 +496,15 @@ function userColumns(
     {
       id: 'workspaces',
       header: t('工作区', 'Workspaces'),
-      cell: (user) => (
-        <div className="row-wrap">
-          {user.memberships.length === 0 ? (
-            <span className="text-3">—</span>
-          ) : (
-            user.memberships.map((membership) => (
+      cell: (user) => {
+        const more = user.memberships.slice(WORKSPACE_CHIPS_SHOWN);
+        return (
+          <div
+            className="row-wrap"
+            style={{ width: 'max-content', maxWidth: WORKSPACE_CHIPS_WIDTH }}
+          >
+            {user.memberships.length === 0 ? <span className="text-3">—</span> : null}
+            {user.memberships.slice(0, WORKSPACE_CHIPS_SHOWN).map((membership) => (
               <span
                 key={membership.workspaceId}
                 className={`chip chip-s ${membership.disabled ? 'chip-neutral' : 'chip-info'}`}
@@ -488,12 +515,21 @@ function userColumns(
                 }
                 data-testid="platform-user-workspace-chip"
               >
-                {`${workspaceNameWithPurpose(membership.workspaceName, membership.workspacePurpose, t)}@${roleLabel(membership.role, t)}`}
+                {membershipLabel(membership, t)}
               </span>
-            ))
-          )}
-        </div>
-      ),
+            ))}
+            {more.length > 0 ? (
+              <span
+                className="text-3 text-small"
+                title={more.map((membership) => membershipLabel(membership, t)).join('\n')}
+                data-testid="platform-user-workspace-more"
+              >
+                {t(`另 ${more.length} 个`, `+${more.length} more`)}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       id: 'budget',

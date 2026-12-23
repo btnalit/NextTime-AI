@@ -91,12 +91,7 @@ export function ObjectSearch({
         data-testid="graph-search-form"
       >
         <TypeFilter id="graph-type" value={draftType} onChange={setDraftType} types={types} />
-        {/* S8 W4 (audit G3 "查询/类型表单上下错位"): the hint used to live inside this `Field`
-         *  (`ui/Field`'s own `hint` slot renders below the control), so the Query field's block was
-         *  taller than the Type field's — `.inline-form`'s `align-items: flex-end` then bottom-
-         *  aligned the two blocks, leaving the Type select visibly higher than the Query input. The
-         *  hint now renders once, below the whole row, so both `Field`s are the same height
-         *  (label + control only) and line up. */}
+        {/* S8 W4 (audit G3): the hint renders once, below the whole row, not under this field. */}
         <Field id="graph-q" label={t('关键字', 'Query')}>
           <Input
             id="graph-q"

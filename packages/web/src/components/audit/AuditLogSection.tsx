@@ -246,7 +246,7 @@ export function AuditLogSection({
         ) : null}
       </div>
       <form
-        className="inline-form inline-form-top audit-query-grid"
+        className="inline-form audit-query-grid"
         onSubmit={handleSubmit}
         data-testid="audit-query-form"
       >
