@@ -248,13 +248,30 @@ describe.each([
     expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(WCAG_AA_NORMAL_TEXT_MIN);
   });
 
+  // Design system v4: what is selected sits on --surface-4 and takes these two inks only.
+  it.each(['--text', '--text-2'])('%s meets 4.5:1 on --surface-4', (textToken) => {
+    const fg = resolveOpaqueRgb(textToken, tokens, mountSurface);
+    const bg = resolveOpaqueRgb('--surface-4', tokens, mountSurface);
+    expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(WCAG_AA_NORMAL_TEXT_MIN);
+  });
+
+  // The navigation counts, on the sidebar, a hovered item and the active one.
+  it.each(['--surface-2', '--surface-3', '--surface-4'])(
+    '--accent (navigation counts) meets 4.5:1 on %s',
+    (bgToken) => {
+      const fg = resolveOpaqueRgb('--accent', tokens, mountSurface);
+      const bg = resolveOpaqueRgb(bgToken, tokens, mountSurface);
+      expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(WCAG_AA_NORMAL_TEXT_MIN);
+    },
+  );
+
   // Design review P1-12: a form control's outline is what identifies it (WCAG 1.4.11).
   it.each(['--bg', '--surface-1', '--surface-2', '--surface-3'])(
-    '--control-border meets 3:1 (non-text) on %s',
+    '--control-border meets 3.2:1 (non-text, with a margin) on %s',
     (bgToken) => {
       const fg = resolveOpaqueRgb('--control-border', tokens, mountSurface);
       const bg = resolveOpaqueRgb(bgToken, tokens, mountSurface);
-      expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(WCAG_NON_TEXT_MIN);
+      expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(3.2);
     },
   );
 
@@ -273,6 +290,14 @@ describe.each([
     const bg = resolveOpaqueRgb(soft, tokens, mountSurface);
     expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(WCAG_NON_TEXT_MIN);
   });
+});
+
+/** Design system v4 replaced v3's brand gradient, ambient washes and dot grid with flat colour. */
+it('declares no gradient, ambience or glow token', () => {
+  const css = blankComments(readFileSync(TOKENS_PATH, 'utf8'));
+  expect(css).not.toMatch(
+    /--(gradient-primary|gradient-text|bg-ambient|grid-dot|highlight-inset|shadow-primary)/,
+  );
 });
 
 /** Console batch 6 (decision D6): the dark tokens live twice — under `prefers-color-scheme: dark`

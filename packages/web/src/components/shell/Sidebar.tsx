@@ -720,7 +720,7 @@ export function NavDrawer({ open, onOpenChange, ...sidebarProps }: NavDrawerProp
        *  leave the drawer covering the page it just "navigated" to. */}
       <SheetContent
         side="left"
-        className="nav-drawer"
+        className="nav-drawer bg-surface-2"
         onClick={(event) => {
           if ((event.target as HTMLElement).closest('a.nav-item, a.sidebar-back')) {
             onOpenChange(false);
