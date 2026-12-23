@@ -335,7 +335,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-X1–I-X17 | 附件抽取（未实现） | `attachment-extraction-design-2026-12-17.md` |
 | I-GA1–I-GA5 | 自接入的门换地址 | 内核 `gate-address-change-handlers.ts` 的头注释 |
 | I-R1–I-R6 | 脱敏边界 | `redaction-boundary-design-2026-11-27.md` |
-| I-M1–I-M10 | 入口记忆 | `e4-entry-memory-plan-2026-12-10.md` |
+| I-M1–I-M13 | 入口记忆 | `e4-entry-memory-plan-2026-12-10.md` |
 | I-H1–I-H2、I-F1–I-F6、I-Q1–I-Q5 | Handle 撤销与授权、步骤文件交接、动作资源冲突 | 只在代码注释与 `development-tasks.md` 的任务说明里，没有汇总表 |
 
 迁移文件里还留着五组旧编号：已应用的迁移按校验和核对，连注释也不能改。读到时按下表换算，新的迁移只用新编号：
