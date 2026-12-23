@@ -136,6 +136,16 @@
         { "id": "遗留 1182", "plan": "T3", "what": "评审两条小修：先用评审校准场景证明现在不扣分，再改", "needs": ["chain-real", "GO19-0"], "host": true },
         { "id": "chain-eval", "plan": "T4", "what": "两项评估：主机每日导出能自动核对什么；第二轮旅程能不能从发布的流程发起", "needs": ["遗留 1182"] }
       ]
+    },
+    "L": {
+      "name": "闭环整改（临时，做完不补位；docs/retrospective-2026-12-23-dev-loop.md 第 4 节）",
+      "temporary": true,
+      "queue": [
+        { "id": "loop-stage", "what": "阶段账本与守卫，巡检按它报；提醒连续三天要换处置" },
+        { "id": "loop-journeys", "what": "旅程四层覆盖表与守卫，升级简报列出没测的旅程；UX 裁定带参照；判定器合入前要红过一次", "needs": ["loop-stage"] },
+        { "id": "loop-lanes", "what": "删去按账户分的两条车道的规则与巡检项（维护者 2026-12-23 定：协作者账户不再使用）", "needs": ["loop-journeys"] },
+        { "id": "遗留 1188", "what": "失败不拦的 CI 步骤登记失败去了哪里，巡检读开着的漂移 issue", "needs": ["loop-lanes"] }
+      ]
     }
   }
 }
