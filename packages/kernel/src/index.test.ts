@@ -559,9 +559,10 @@ describe('parseNonNegativeIntEnvVar', () => {
  * timers).
  */
 describe('createBackgroundServices: outbox-prune loop', () => {
-  /** Supports exactly the one query `interruptStaleRunningTurns` (start()'s own synchronous
-   *  recovery scan, application/chat/recovery.ts) issues — see recovery.test.ts's own identical
-   *  fake pool. Nothing else in createBackgroundServices()/start() queries the pool eagerly:
+  /** Supports exactly what start() itself queries: the one query `interruptStaleRunningTurns` (its
+   *  own synchronous recovery scan, application/chat/recovery.ts) issues — see recovery.test.ts's
+   *  own identical fake pool — and, before it, the list of workspaces whose platform ontology is
+   *  brought up to date (legacy 530), here none. Nothing else in createBackgroundServices()/start() queries the pool eagerly:
    *  every other reaper here only queries from inside its own setInterval tick, none of which
    *  this suite ever advances into. */
   function createRecoveryOnlyFakePool(): { pool: Pool; queries: string[] } {
@@ -576,7 +577,10 @@ describe('createBackgroundServices: outbox-prune loop', () => {
       }),
       release: vi.fn(),
     };
-    const pool = { connect: vi.fn(async () => client as unknown as PoolClient) };
+    const pool = {
+      connect: vi.fn(async () => client as unknown as PoolClient),
+      query: vi.fn(async () => ({ rows: [], rowCount: 0 })),
+    };
     return { pool: pool as unknown as Pool, queries };
   }
 
@@ -740,7 +744,10 @@ describe('createBackgroundServices: what the scheduled loops act through', () =>
       }),
       release: vi.fn(),
     };
-    const pool = { connect: vi.fn(async () => client as unknown as PoolClient) };
+    const pool = {
+      connect: vi.fn(async () => client as unknown as PoolClient),
+      query: vi.fn(async () => ({ rows: [], rowCount: 0 })),
+    };
     const background = createBackgroundServices({
       pool: pool as unknown as Pool,
       kind: 'fake',
@@ -785,7 +792,10 @@ describe('createBackgroundServices: an attachment processing error names its att
       query: vi.fn(async (text: string) => ({ rowCount: 0, ...onQuery(text.trim()) })),
       release: vi.fn(),
     };
-    return { connect: vi.fn(async () => client as unknown as PoolClient) } as unknown as Pool;
+    return {
+      connect: vi.fn(async () => client as unknown as PoolClient),
+      query: vi.fn(async () => ({ rows: [], rowCount: 0 })),
+    } as unknown as Pool;
   }
   const quiet = { approvalReaperIntervalMs: 0, outboxPruneDays: 0, invariantCheckIntervalMs: 0 };
 
@@ -859,6 +869,7 @@ describe('createBackgroundServices: the attachment parser probe', () => {
       query: vi.fn(async () => ({ rowCount: 0, rows: [] })),
       release: vi.fn(),
     })),
+    query: vi.fn(async () => ({ rowCount: 0, rows: [] })),
   } as unknown as Pool;
   const quiet = {
     approvalReaperIntervalMs: 0,

@@ -3,6 +3,12 @@ export type {
   EnsureDefaultWorkspaceOutcome,
 } from './default-workspace.js';
 export { ensureDefaultWorkspace } from './default-workspace.js';
+export type { SyncPlatformOntologiesResult } from './platform-ontology.js';
+export {
+  PLATFORM_META_PUBLISHED_AUDIT_ACTION,
+  PLATFORM_ONTOLOGY_PRINCIPAL_DISPLAY_NAME,
+  syncPlatformOntologies,
+} from './platform-ontology.js';
 export type { PlatformSettings, PlatformSettingsRow } from './settings.js';
 export {
   DEFAULT_PLATFORM_SETTINGS,

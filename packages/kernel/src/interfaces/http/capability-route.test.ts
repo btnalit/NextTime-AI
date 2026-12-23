@@ -59,6 +59,7 @@ import {
   OntologyBaseMovedError,
   OntologyChangeValidationError,
   OntologyDraftNotFoundError,
+  OntologyFamilyReservedError,
   OntologyLinkEndpointError,
   OntologyNameInvalidError,
   OntologyViolationError,
@@ -1103,6 +1104,13 @@ describe('mapCapabilityError — application/chat domain errors (unit)', () => {
     expect(mapped.status).toBe(409);
     expect(mapped.code).toBe('ontology_base_moved');
     expect(mapped.message).toMatch(/published version 1.*now 2/);
+  });
+
+  it('OntologyFamilyReservedError (propose_ontology_change / publish_ontology_version, legacy 530) → 409 ontology_family_reserved', () => {
+    const mapped = mapCapabilityError(new OntologyFamilyReservedError('ont-1'));
+    expect(mapped.status).toBe(409);
+    expect(mapped.code).toBe('ontology_family_reserved');
+    expect(mapped.message).toContain('"platform-meta"');
   });
 
   it('SkillNameConflictError (publish_skill / install_pack, S11 P1-D) → 409 skill_name_conflict with the name', () => {
