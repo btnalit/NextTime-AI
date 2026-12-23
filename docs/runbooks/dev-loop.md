@@ -1,7 +1,7 @@
 # Runbook：dev-loop（AI 开发闭环：角色、交接、门、巡检）
 
-对应交付物：`docs/state/loop.json`、`docs/state/stage.json`、`docs/state/review-map.json`、`scripts/guards/loop-ledger.mjs`、
-`scripts/guards/stage-ledger.mjs`、`scripts/loop-health.mjs`、`scripts/review-route.mjs`、`scripts/pr-gate.mjs`、`scripts/host-upgrade-brief.mjs`。
+对应交付物：`docs/state/loop.json`、`docs/state/stage.json`、`docs/state/journeys.json`、`docs/state/review-map.json`、`scripts/guards/loop-ledger.mjs`、
+`scripts/guards/stage-ledger.mjs`、`scripts/guards/journeys.mjs`、`scripts/loop-health.mjs`、`scripts/review-route.mjs`、`scripts/pr-gate.mjs`、`scripts/host-upgrade-brief.mjs`。
 前置阅读：`CLAUDE.md`、`docs/STATUS.md` §5、`docs/runbooks/release.md` §1。
 
 这份手册写的是「这个仓库的开发流程自己怎么转」：谁做哪一步、每次换手交什么、哪条规则由机器检查、
@@ -130,6 +130,25 @@ GitHub，所以分工、认领、评审请求和交接都落在这两处。一�
   作者不改它。一个 PR 认领了任务却没做完它的（先出设计、分几个 PR 做），把接着做的 PR 号填进那一项的 `pr`。
 - 这里的「车道」和 §2.1 按账户分的两条车道不是一回事；§2.1 那一套随协作者账户停用，另由一个 PR 删去。
 
+### 2.3 用户旅程在四层验证里各到了哪（2026-12-23）
+
+一条用户旅程（一个人从头到尾要做成的一件事）在哪一层验证过、哪一层没有，记在 `docs/state/journeys.json`。四层是：
+`pr` 每个 PR（单测、内核集成测试、web-e2e）、`staging` 演练（假模型）、`real` 真实模型、`host` 维护者的主机。
+起因是 2026-12-23：只读巡检、镜像盘点、日志审查三条旅程交给维护者在主机上手工跑的时候，四层都是空的。
+这件事当时只是计划文档里一张表的一格，没有检查读它。
+
+- **一格只有三种写法**：`covered`（仓库里的文件，可带 `has` 指出文件里必须有的场景名，文件或场景名没了守卫就红）、
+  `gaps`（缺什么，由队列里的哪项任务补；确定不补的写 `accepted` 和理由）、`na`（这一层不适用，写理由）。
+  主机这一格另可写 `manual`：人在主机上做什么。四格缺一格、或一格什么都没说，CI 红。
+- **先有 staging 场景，再交给维护者**：主机一格写了 `manual` 或 `covered` 的旅程，staging 一格必须有场景或写明不适用，否则 CI 红。
+  要请维护者试一条新旅程，先在表里加这一行。
+- **`gate: true` 的缺口上主机前必须补**。升级简报第 5 节照目标 tag 上的这张表列出还开着的；有一处没补，简报以非 0 退出（§8）。
+  协调线程给维护者的上机测试内容照简报里「可以请维护者在主机上跑的旅程」写，不凭记忆。
+- **缺口怎么关**：补上它的 PR 在同一个 PR 里把那一处从 `gaps` 改成 `covered`。任务合入了、缺口还挂在表里，巡检报「该处理」（`journey-gap`）。
+- **新的旅程 spec 和旅程提示词必须进表**：`mustPlace` 列出的目录里每个文件都要出现在某条旅程的 `covered` 里。
+- 这里的「旅程」是表里的一行。`packages/web/e2e/journeys/` 的 spec 和 `deploy/accept-s2/journeys/` 的提示词是它在某一层的证据，不是另一套旅程。
+- **谁写**：作者在补缺口的 PR 里改自己那一处；加旅程、定 `gate`、定 `accepted` 由协调线程定。
+
 ## 3. 交接：PR 是载体
 
 换手不靠对话转述，要交的东西都在 PR 上。
@@ -141,8 +160,14 @@ GitHub，所以分工、认领、评审请求和交接都落在这两处。一�
 2. **席位**：在 PR 上评论。评论里带一行裁定（HTML 注释，页面上不显示）：
 
    ```
-   <!-- review-verdict seat=<席位> head=<当前 head 的 sha，至少 7 位> verdict=pass|block -->
+   <!-- review-verdict seat=<席位> head=<当前 head 的 sha，至少 7 位> verdict=pass|block [ref=<参照>] -->
    ```
+
+   `ref` 写这次裁定对照的是什么：`stage.json` 里一份输入的 id（例如一轮设计稿），或 `review-map.json` 的 `verdictRef.plain`
+   列出的词（`dod`：只对照可用性清单，这个 PR 不来自任何登记的输入）。`verdictRef.seats` 列出的席位（现在是 UX）从 `verdictRef.since`
+   起给的 pass 必须带；PR 认领的任务来自某份输入时，`ref` 必须是那份输入，写 `dod` 不过门。
+   起因是 2026-12-23：控制台 PR 一直对照可用性清单验收，而活来自维护者的设计稿，没有哪条裁定说过对照的是哪一个。
+   对照得对不对仍由席位判断，门只查说没说、说的是不是这个 PR 的输入。
 
    `block` 只用于 P0 / P1（破坏不变量、授权、可靠性，或三条底线）。P2 由席位判断是本 PR 修还是登记；
    P3 不拦合并，其中的可选建议只写在评论里并带主题词（§4）。同一席位以最后一行裁定为准。仓库是公开的，`pr-gate` 只读仓库所有者、成员和协作者写的
@@ -267,7 +292,10 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 带过 `ratchet-raise` 标签的 PR 另要 `labelSeats` 列的席位 | `scripts/pr-gate.mjs merge`、`review-route.mjs --pr` | 合并前 |
 | 发版前：检查全绿、不落后、手写说明在、没有发版阻塞遗留、`pnpm audit` 与 pi 运行时锁文件的 `npm audit` 没有 high 及以上的通告；有发版前提冻结时，冻结的任务都已合入、列出的遗留都已关闭，冻结不是给已发的版本留下的（§6） | `scripts/pr-gate.mjs release` | 合并线程，合 release PR 前 |
 | 发版前提冻结期间，标「发版前必须关闭」的开放遗留只能是 P1 或列在 `release.freeze.legacy` 里的行（§6） | `scripts/guards/loop-ledger.mjs` | CI `guards`、`pnpm ci:guards` |
-| 主机升级的起点、迁移数、要读的小节、演练是这条路径且是绿的 | `scripts/host-upgrade-brief.mjs` | 合并线程，出简报时 |
+| 主机升级的起点、迁移数、要读的小节、演练是这条路径且是绿的；目标 tag 的旅程表里没有还开着的「上主机前必须补」的缺口 | `scripts/host-upgrade-brief.mjs` | 合并线程，出简报时 |
+| 每条用户旅程四层各有一格，一格写了由什么覆盖、缺什么由哪项任务补、或为什么不适用；覆盖指向的文件和场景名还在；上主机的旅程先有 staging 场景；旅程 spec 与旅程提示词都进了表（§2.3） | `scripts/guards/journeys.mjs` | CI `guards`、`pnpm ci:guards` |
+| 要带参照的席位的 pass 写了对照什么，认领了某份输入的任务时对照的是那份输入（§3） | `scripts/pr-gate.mjs merge` | 合并前 |
+| 任务合入了而它要补的缺口还在旅程表里；开着的缺口有几处、上主机前必须补的是哪些 | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 阶段的每条出口有负责人、核对办法和做到它的途径，出口点名的任务在某条车道的队列里；输入有任务覆盖或写明不做；队列的 id 认领得出来、依赖不成环；对 base，出口不增、不删，`what` 与 `verify` 不改写，阶段不换，带 `ratchet-raise` 标签的除外 | `scripts/guards/stage-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | 每条出口的任务走到哪了；有任务可做的车道没有开放 PR；合入的 PR 做完的任务 `stage.json` 还没记；开着的功能与修复 PR 什么都没认领 | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 同一条「该处理」连续报到 `cadence.actStreakDays` 天 | `scripts/loop-health.mjs --patrol-state` | 同上 |
@@ -340,6 +368,7 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 | 有任务可做的车道没有开放 PR 在做（`stage-lane`） | 协调线程 | 把队首派给作者线程；确实在等别的，在 `stage.json` 写上 `needs` 或 `needsTag` |
 | 开着的功能或修复 PR 没有认领任何遗留或队列里的任务（`stage-scope`） | 协调线程 | 没写的让作者在标题或「认领：」一行写上；写了而队列里没有的，定它进不进 `stage.json`（PR 自己加进队列的，合入后就认得） |
 | 合入的 PR 做完的任务 `stage.json` 还没记（`stage-record`） | 合并线程 | 下一批记录里填 `mergedIn` |
+| 任务合入了，它要补的缺口还在旅程表里（`journey-gap`） | 那条车道的作者 | 补上了就在 `journeys.json` 里把那一处改成 `covered`；没补上就改写成还差什么、由哪项任务做（§2.3） |
 | 一条出口看来已经做到（`stage-exit`，「留意」） | 协调线程 | 照它的 `verify` 核对，成立就让合并线程改 `state` 并写 `evidence` |
 | 同一条「该处理」连续报到第 3 天（`act-streak`） | 协调线程 | 换处置、写成规则或删掉这条检查（见上） |
 | 「阶段内处理」超上限、有开放的 P1、有「待分档」的行 | 协调线程 | 定档或重新分档；第 5 条规则（§4） |
@@ -385,10 +414,11 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 
 1. 合并线程：`node scripts/host-upgrade-brief.mjs --from <主机版本> --to <目标 tag>`。
    起点必须等于 `loop.json` 记录的主机版本。简报给出途经的版本、迁移个数与编号、要读的 §3 小节
-   （按各节第一行的主机步骤行分类）和 dispatch 演练的命令。
+   （按各节第一行的主机步骤行分类）和 dispatch 演练的命令。第 5 节照目标 tag 上的 `journeys.json` 列出自动验证没覆盖的：
+   上主机前必须补而没补的、主机上要人看的、可以请维护者跑的旅程。有必须补而没补的，简报以非 0 退出，先补再出（`--force` 只用于演算）。
 2. 跑这条路径的 staging 演练（线程可以自己 dispatch，不带真实模型）。绿了以后用 `--staging-run <id>` 重新生成，
    简报会核对这个 run 确实是这条路径、确实是绿的。
-3. 合并线程在简报第 5 节补上需要判断的要点，交协调线程发给维护者。
+3. 合并线程在简报第 6 节补上需要判断的要点，交协调线程发给维护者；请维护者试哪些旅程照第 5 节写。
 4. 维护者在主机检出目录的本地会话里执行，规则见 `host-upgrade-session.md`。
 5. 维护者把会话最后打印的结果块贴回来。合并线程据此在一个记录 PR 里更新 `loop.json` 的 `host`、
    `STATUS.md`，并归档主机已走过的 §3 小节（§6）。
@@ -420,12 +450,14 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 
 「在记忆里记一条下次注意」不在这个列表里。
 
+新的判定器（守卫、门脚本里的检查、对答案脚本、评审规则）合入前要红过一次：PR 正文写明拿什么反例喂过它、它拦住了。
+只见过它通过的判定器不知道会不会拦（2026-12-23：评审给依据不全的报告打了满分；可用性清单里没有「照设计稿」这一条，照它验收一直是通过）。
+
 ## 10. 还没有做的（目标，不是现状）
 
 - **遗留表还是 Markdown。** 现在是把它当数据来检查和统计；把它拆成一条一文件或 JSON 账本、
   让 `STATUS.md` §4 由脚本生成，是一次要单独设计的迁移（编号分配、九百多个被引用的旧编号）。
 - **评审裁定还没有 CI 门。** `pr-gate merge` 由合并线程在合并前跑，不是必过检查。
 - **主机结果靠维护者贴回。** 云端与主机之间没有任务通道；要不要让主机上的本地会话自己开结果 PR，由维护者决定。
-- **验证的四层还没有按旅程记账。** 哪条用户旅程在每个 PR、staging、真实模型、主机各测到了什么，现在只有 `plan-2026-12-23.md` 4.1 的手工表；
-  做成数据和守卫、让升级简报列出没测的旅程，是下一个 PR。
+- **旅程表查不了 staging 和真实模型的场景最近一次有没有跑绿。** 它只查场景在不在；跑没跑过看演练记录，上主机时由升级简报的 `--staging-run` 核对那一次。
 - **流程指标没有趋势页。** `loop-health` 给的是当下读数；要看趋势可以在任一历史提交上重跑它。

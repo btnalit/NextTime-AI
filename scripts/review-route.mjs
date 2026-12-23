@@ -14,11 +14,12 @@
 // Add --json for machine output.
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { git, readRepoFile } from './guards/loop-ledger.mjs';
+import { git, isDay, readRepoFile } from './guards/loop-ledger.mjs';
 import { globToRegExp } from './guards/staging-paths.mjs';
 
 export const REVIEW_MAP = 'docs/state/review-map.json';
 const RISKS = ['R0', 'R1', 'R2', 'R3'];
+const TIMESTAMP = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /** Shape problems of the map as printable lines. */
 export function lintMap(map) {
@@ -41,6 +42,17 @@ export function lintMap(map) {
         Object.values(map.labelSeats).every((list) => Array.isArray(list) && list.length > 0 && list.every((s) => seats.includes(s)))),
     '"labelSeats" must map a label to a non-empty list of seats named in "seats"',
   );
+  // Seats whose pass must say what it was judged against (pr-gate.mjs refProblems, dev-loop §3).
+  if (map?.verdictRef !== undefined) {
+    const { seats: asked, since, plain } = map.verdictRef ?? {};
+    need(Array.isArray(asked) && asked.every((s) => seats.includes(s)), '"verdictRef.seats" must be a list of seats named in "seats"');
+    // Compared with GitHub's timestamps, so it says its time zone.
+    need(isDay(TIMESTAMP.exec(since)?.[1]) && !Number.isNaN(Date.parse(since)), '"verdictRef.since" must be an ISO timestamp such as 2026-12-26T00:00:00Z');
+    need(
+      Array.isArray(plain) && plain.every((p) => typeof p === 'string' && /^[\w.-]+$/.test(p)),
+      '"verdictRef.plain" must be a list of tokens a verdict line can carry (letters, digits, "_", "." and "-")',
+    );
+  }
   const rules = [...(map?.rules ?? []), map?.default].filter(Boolean);
   need((map?.rules ?? []).length > 0 && map?.default, '"rules" and "default" are required');
   for (const rule of rules) {

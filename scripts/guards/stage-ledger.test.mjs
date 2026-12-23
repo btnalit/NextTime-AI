@@ -103,6 +103,7 @@ test('an input is covered by queue items or says why nothing is done about it', 
   only(broken((s) => (s.inputs[1].declined = '')), /input round-1: name the "tasks"/);
   only(broken((s) => s.inputs[0].tasks.push('console-99')), /input design-4: task "console-99" is in no lane's queue/);
   only(broken((s) => (s.inputs[1].id = 'design-4')), /input design-4: the id is used twice/);
+  only(broken((s) => (s.inputs[1].id = '第一轮 发现')), /an input id is a token a verdict line can carry/);
   for (const key of ['what', 'source']) only(broken((s) => delete s.inputs[0][key]), new RegExp(`"${key}" must not be empty`));
   only(broken((s) => (s.inputs = {})), /"inputs" must be a list/);
 });
