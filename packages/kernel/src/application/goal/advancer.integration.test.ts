@@ -43,7 +43,7 @@ import {
   publishOperation,
   registerGatekeeper,
 } from '../../governance/gatekeepers/index.js';
-import { checkIG1, checkIG9 } from '../../substrate/audit/goal-invariant-checks.js';
+import { checkIG1, checkIG5, checkIG9 } from '../../substrate/audit/goal-invariant-checks.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
 import type { DomainEvent } from '../../substrate/outbox/index.js';
 import { createAdminWithTransaction } from '../gateway/action-executor.js';
@@ -5580,6 +5580,20 @@ describe.runIf(DATABASE_URL !== undefined)(
           round: 1,
           checks: ['up'],
         });
+      });
+
+      it('RS2: a check whose stored plan says an intent is verified as one that says none', async () => {
+        const requester = await newPrincipal();
+        const { goalRunId } = await verifyingGoal(requester, [{ ...observe(), intent: 'hold' }]);
+        observeClient.answer = RUNNING;
+        expect(await observeNow(goalRunId)).toBe('passed');
+        expect(await advance(goalRunId, requester)).toMatchObject({ status: 'completed' });
+        expect(await goalOf(goalRunId)).toMatchObject({
+          outcome: 'achieved',
+          outcomeBasis: 'verified_by_check',
+        });
+        const checked = await admin((client) => checkIG5(client, 100_000));
+        expect(checked.sample.filter((line) => line.includes(goalRunId))).toEqual([]);
       });
 
       it('a plan with no check the platform makes says so; its round asks the requester alone, and only their confirmation achieves the goal — on their word', async () => {

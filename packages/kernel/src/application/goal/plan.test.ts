@@ -953,6 +953,54 @@ describe('reviewRevisedPlan (S11 GO5c: an entry sent back as read)', () => {
     });
   });
 
+  // RS2: only the goal planner's report can say one — propose_goal and revise_goal take none.
+  describe("a check's intent", () => {
+    const observe = (key: string, extra: Record<string, unknown> = {}, state = 'running') => ({
+      kind: 'observe_predicate',
+      key,
+      check: {
+        gatekeeperId: worker.definitionId,
+        operation: 'svc.status',
+        params: { name: 'web', password: `${FAKE}C` },
+        expect: { path: 'state', op: 'eq', value: state },
+      },
+      ...extra,
+    });
+    const hold = { intent: 'hold' };
+    const withChecks = (...acceptance: object[]) => planShape({ steps: [step('a')], acceptance });
+    const held = withChecks(observe('up', hold), observe('new'));
+
+    it('keeps `hold` on a check left as a later version stored it', () => {
+      expect(reviewRevisedPlan(planAsRead(held), held)).toEqual(held);
+      expect(parsePlan(held).acceptance).toEqual(held.acceptance);
+    });
+
+    it('refuses `hold` said anew: on another key, a check that said none, or a changed one', () => {
+      let refused: unknown;
+      try {
+        reviewRevisedPlan(
+          withChecks(observe('up', hold, 'stopped'), observe('new', hold), observe('more', hold)),
+          held,
+        );
+      } catch (err) {
+        refused = err;
+      }
+      expect(refused).toBeInstanceOf(GoalPlanValidationError);
+      const said = (index: number, key: string) =>
+        `acceptance[${index}] "${key}": this version does not take intent "hold" — leave intent out`;
+      expect((refused as GoalPlanValidationError).problems).toEqual([
+        said(0, 'up'),
+        said(1, 'new'),
+        said(2, 'more'),
+      ]);
+    });
+
+    it('takes `change` as none said, and stores none', () => {
+      const plan = withChecks(observe('up', { intent: 'change' }, 'stopped'));
+      expect(parsePlan(plan).acceptance).toStrictEqual([observe('up', {}, 'stopped')]);
+    });
+  });
+
   it('restores leaf by leaf: a value left as read beside a changed one keeps what is stored', () => {
     expect(
       reviewRevisedPlan(planShape({ ...read, steps: [{ ...readA, maxAttempts: 2 }] }), stored)

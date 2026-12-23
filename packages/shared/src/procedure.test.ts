@@ -250,6 +250,16 @@ describe('Procedure as a plan template (S11 GO5d-2)', () => {
     for (const step of steps) expect(proposes(step)).toBe(false);
   });
 
+  it("RS2: a verify step's check may say its intent, read but not proposed", () => {
+    const step = { ...verify, check: { ...verify.check, intent: 'hold' } };
+    expect(ProcedureStepSchema.parse(step)).toEqual(step);
+    const proposes = (sent: unknown) =>
+      ProposeProcedureContentSchema.safeParse({ name: 'n', description: 'd', steps: [sent] })
+        .success;
+    expect(proposes(verify)).toBe(true);
+    expect(proposes(step)).toBe(false);
+  });
+
   it('propose_goal takes exactly one of plan and fromProcedure', () => {
     const propose = CAPABILITY_REGISTRY.find((capability) => capability.name === 'propose_goal');
     if (!propose) throw new Error('propose_goal is not registered');

@@ -168,3 +168,59 @@ describe('the kinds of a plan step (GO19)', () => {
     expect(writes(work, act)).toBe(false);
   });
 });
+
+describe("an acceptance check's intent (RS2)", () => {
+  const GATE = '00000000-0000-4000-8000-000000000003';
+  const work = { key: 'fetch', worker: { definitionId: GATE, version: 1 } };
+  const observed = {
+    key: 'up',
+    kind: 'observe_predicate',
+    check: {
+      gatekeeperId: GATE,
+      operation: 'svc.status',
+      expect: { path: 'state', op: 'eq', value: 'running' },
+    },
+  };
+  const absent = {
+    key: 'gone',
+    kind: 'observe_absent',
+    check: { gatekeeperId: GATE, operation: 'svc.status' },
+  };
+  const fact = {
+    key: 'known',
+    kind: 'fact_predicate',
+    fact: {
+      linkType: 'runs_on',
+      source: { objectType: 'Service', identity: { name: 'web' } },
+      target: { objectId: GATE },
+    },
+  };
+  const confirm = { key: 'ok', kind: 'requester_confirm', prompt: 'Is it up?' };
+
+  it("reads what a stored plan's own check says of the time before the work, and nowhere else", () => {
+    const acceptance = [
+      { ...observed, intent: 'hold' },
+      { ...fact, intent: 'change' },
+      absent,
+      confirm,
+    ];
+    expect(GoalPlanSchema.parse({ steps: [work], acceptance }).acceptance).toEqual(acceptance);
+    const reads = (check: object, step: object = work) =>
+      GoalPlanSchema.safeParse({ steps: [step], acceptance: [check] }).success;
+    expect(reads({ ...observed, intent: 'keep' })).toBe(false);
+    expect(reads({ ...absent, intent: 'change' })).toBe(false);
+    expect(reads({ ...confirm, intent: 'hold' })).toBe(false);
+    expect(reads(confirm, { ...work, acceptance: [observed] })).toBe(true);
+    expect(reads(confirm, { ...work, acceptance: [{ ...observed, intent: 'hold' }] })).toBe(false);
+  });
+
+  it('a plan being written says none: an earlier version reads it', () => {
+    const writes = (...acceptance: object[]) =>
+      ProposedGoalPlanSchema.safeParse({ steps: [work], acceptance }).success;
+    expect(writes(observed, fact, absent, confirm)).toBe(true);
+    for (const intent of ['change', 'hold']) {
+      expect(writes({ ...observed, intent })).toBe(false);
+      expect(writes({ ...fact, intent })).toBe(false);
+    }
+  });
+});

@@ -78,7 +78,7 @@ import {
   runEvaluationSessionCall,
 } from './evaluation-session.js';
 import { CAPABILITY_HANDLERS } from './handlers.js';
-import { InvalidCapabilityParamsError } from './invalid-params.js';
+import { InvalidCapabilityParamsError, checkIntentReason } from './invalid-params.js';
 import { MAX_PARAMS_VALUES, exceedsValueBudget } from './params-budget.js';
 import { UnknownOperationError } from './request-action-handler.js';
 import type { ResolvedCaller } from './resolve-caller.js';
@@ -1239,7 +1239,7 @@ async function dispatchInActingContext(
     throw new InvalidCapabilityParamsError(
       name,
       parsed.error.issues,
-      targetRefusalReason(parsed.error.issues),
+      targetRefusalReason(parsed.error.issues) ?? checkIntentReason(parsed.error.issues),
     );
   }
   if (!HANDLERS_SETTLING_UNSTORABLE_TEXT.has(name)) {
