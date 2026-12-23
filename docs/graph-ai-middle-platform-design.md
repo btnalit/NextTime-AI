@@ -324,6 +324,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-E1–I-E4、I-N1 | 评测、非进化（I-N1 只有这一条） | `s10-evolution-plan-2026-10-04.md` §3.3 |
 | I-G1–I-G9、I-AB1 | 目标级执行 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3、§4.6；本文 §5.10.4 有摘要 |
 | I-G10–I-G16 | 目标里的操作步与审批步（方案，未实现） | `procedure-steps-in-goals-design-2026-12-22.md` |
+| I-G17–I-G20 | 事后反证（方案，未实现） | `goal-refutation-design-2026-12-23.md` |
 | I-A1–I-A8 | 管理员 Agent 与变更计划 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3 |
 | I-PI1–I-PI8 | 管理员 Agent 建议装能力包 | `admin-agent-packs-design-2026-11-06.md` §3 |
 | I-PL1–I-PL7 | 目标规划器 | 本文 §5.10.4 |
