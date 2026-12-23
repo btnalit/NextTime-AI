@@ -962,7 +962,7 @@ const graphCapabilities = [
       'without a worker step, which is followed step by step instead. steps: its steps in order, each with its kind ' +
       '(worker, operation, approval or verify), what it runs and what is written of it; parameters: ' +
       'the JSON Schema of the parameters a goal made from it takes, null when it takes none. A ' +
-      'suspected credential in any of a result reads [redacted]. stepsOmitted: its steps and parameters are ' +
+      'suspected credential in any of these reads [redacted]. stepsOmitted: its steps and parameters are ' +
       'left out because the answer would be too long — search again with words that match only it.',
   },
 ] as const satisfies readonly Capability[];
