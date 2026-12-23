@@ -7,6 +7,8 @@ import {
   type StepAttemptWire,
   type StepRunWire,
   type UnresolvedGoalActionWire,
+  type WorkerPlanStep,
+  isWorkerPlanStep,
   outputContractProblems,
   validateOutput,
 } from '@nexttime/shared';
@@ -458,7 +460,7 @@ describe('lib/goals', () => {
     const budget = goalBudgetRows(goalRun(), zh);
     const paused = (
       fetch: 'succeeded' | 'skipped' | 'failed',
-      apply: Partial<GoalDetailWire['planRevision']['plan']['steps'][number]> = {},
+      apply: Partial<WorkerPlanStep> = {},
     ) => {
       const detail = goalDetail();
       return {
@@ -474,7 +476,9 @@ describe('lib/goals', () => {
           plan: {
             ...detail.planRevision.plan,
             steps: detail.planRevision.plan.steps.map((step) =>
-              step.key === 'apply' ? { ...step, filesFrom: ['fetch'], ...apply } : step,
+              step.key === 'apply' && isWorkerPlanStep(step)
+                ? { ...step, filesFrom: ['fetch'], ...apply }
+                : step,
             ),
           },
         },
@@ -1677,6 +1681,35 @@ describe('lib/goals', () => {
     ).toBe('需要人决定：现在没有失败的步骤要处理。可以继续、修订计划或结束目标。');
   });
 
+  it('GO19: a run paused at a step this version does not run says which, and what is left to do', () => {
+    const budget = goalBudgetRows(goalRun(), zh);
+    const paused = (...steps: Partial<StepRunWire>[]) => ({
+      ...goalDetail(),
+      status: 'paused' as const,
+      pauseReason: 'needs_decision' as const,
+      steps: steps.map((step, index) => stepRun({ id: `sr-${index}`, attempts: [], ...step })),
+    });
+    const go = { stepKey: 'go', kind: 'approval', status: 'ready', attemptCount: 0 } as const;
+    expect(goalStateNote(paused({ status: 'succeeded' }, go), undefined, budget, zh)?.text).toBe(
+      '需要人决定：步骤「go」是检查点，这个版本的平台不执行这种步骤。平台升级到能执行它的版本后按「继续」，或者结束目标。',
+    );
+    const act = { stepKey: 'act', kind: 'operation', status: 'waiting' } as const;
+    expect(goalStateNote(paused(act), undefined, budget, en)?.text).toBe(
+      'A person must decide: step “act” is a kind this version of the platform does not run (operation step). Resume once the platform runs a version that does, or end the goal.',
+    );
+    // One that is done, not reached yet or replaced is not why it paused; a failed step is.
+    for (const other of [
+      { ...go, status: 'succeeded' },
+      { ...go, status: 'pending' },
+      { ...go, supersededInRevision: 2 },
+    ] as const) {
+      expect(goalStateNote(paused(other), undefined, budget, zh)?.text).not.toContain('检查点');
+    }
+    expect(goalStateNote(paused({ status: 'failed' }, go), undefined, budget, zh)?.text).toMatch(
+      /^需要人决定：验收没通过、动作被拒绝或过期/,
+    );
+  });
+
   it('legacy 579: after a revision replaced the failed step, the decision pause points at no marked step', () => {
     const goal = goalRun({
       status: 'paused',
@@ -1692,6 +1725,7 @@ describe('lib/goals', () => {
     } as unknown as GoalDetailWire['steps'][number];
     const fresh = {
       stepKey: 'apply2',
+      kind: 'worker',
       status: 'ready',
       supersededInRevision: null,
       attempts: [],

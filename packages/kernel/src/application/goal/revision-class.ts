@@ -1,11 +1,13 @@
 import { canonicalJson } from '@nexttime/gatekeeper-base';
-import type {
-  GoalPlan,
-  PlanStep,
-  PlannerRevisionClass,
-  PlannerRevisionClassReasonWire,
-  PlannerRevisionMajorReason,
-  StepRunStatus,
+import {
+  type GoalPlan,
+  type PlannerRevisionClass,
+  type PlannerRevisionClassReasonWire,
+  type PlannerRevisionMajorReason,
+  type StepRunStatus,
+  type WorkerPlanStep,
+  isWorkerPlanStep,
+  stepAcceptance,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { listStepActionOutcomes } from '../../governance/approval/index.js';
@@ -56,6 +58,10 @@ import type { GoalRunRow } from './types.js';
  *   - `stops_live_work`: a step it changes or removes still has a Task running or an action in
  *     flight — adopting it would stop that work;
  *   - `unresolvable`: what a step it adds or changes would be able to do could not be worked out.
+ * GO19: a revision that takes out or replaces an approval step of the plan in force is major too
+ * (`approval_step_changed`: who has to say yes is the requester's to change), and one that does so
+ * to an operation step is an `execution_step`. This version writes neither kind, so a planner's
+ * revision of a goal a later version made can only take them out, and never does so on its own.
  * Otherwise `minor`: a different Worker, input, order or retry limit for work that only reads,
  * thinks and reports, on checks that still hold — or different files read (`filesFrom`, S11 GO14
  * F4: they only ever come from steps of the same goal run that have ended, so reading them widens
@@ -165,23 +171,27 @@ export function classifyPlannerRevision(
   const stillChecked = new Set<string>();
   for (const step of candidate.steps) {
     if (!changed.has(step.key) && ended(step.key)) continue;
-    for (const check of step.acceptance ?? []) stillChecked.add(checkBody(check));
+    for (const check of stepAcceptance(step)) stillChecked.add(checkBody(check));
   }
 
   for (const step of base.steps) {
     const proposed = proposedByKey.get(step.key);
     const touched = proposed === undefined || changed.has(step.key);
     if (!touched) continue;
+    if (step.kind === 'approval') add('approval_step_changed', step.key);
+    if (step.kind === 'operation') add('execution_step', step.key);
     if (running.get(step.key)?.liveWork === true) add('stops_live_work', step.key);
     if (ended(step.key)) continue;
-    if ((step.acceptance ?? []).some((check) => !stillChecked.has(checkBody(check)))) {
+    if (stepAcceptance(step).some((check) => !stillChecked.has(checkBody(check)))) {
       add('step_acceptance_changed', step.key);
     }
   }
 
   for (const step of candidate.steps) {
     if (!changed.has(step.key)) continue;
-    if (step.nested === true || (step.reconcile ?? []).length > 0) add('execution_step', step.key);
+    if (isWorkerPlanStep(step) && (step.nested === true || (step.reconcile ?? []).length > 0)) {
+      add('execution_step', step.key);
+    }
     const ability = abilities.get(step.key);
     if (!ability || ability.kind === 'unresolved') {
       add('unresolvable', step.key);
@@ -230,7 +240,7 @@ export async function plannerRevisionFacts(
   }
 
   const changed = new Set(changedStepKeys(base, candidate));
-  const touched: PlanStep[] = candidate.steps.filter((step) => changed.has(step.key));
+  const touched = candidate.steps.filter(isWorkerPlanStep).filter((step) => changed.has(step.key));
   const abilities = new Map<string, StepAbility>();
   if (touched.length === 0) return { running, abilities };
   const hints = await planAuthorityHints(client, workspaceId, goal.onBehalfOf, {
@@ -238,7 +248,7 @@ export async function plannerRevisionFacts(
     steps: touched,
   });
   const requesterBlocked = hints.some((hint) => hint.code === 'requester_cannot_start_workers');
-  const baseByKey = new Map(base.steps.map((step) => [step.key, step]));
+  const baseByKey = new Map(base.steps.filter(isWorkerPlanStep).map((step) => [step.key, step]));
   for (const step of touched) {
     const blocked = hints.some((hint) => hint.stepKey === step.key);
     const before = baseByKey.get(step.key);
@@ -279,7 +289,7 @@ export async function plannerRevisionFacts(
 async function declaredGatesOf(
   client: PoolClient,
   workspaceId: string,
-  step: PlanStep,
+  step: WorkerPlanStep,
 ): Promise<readonly string[]> {
   if (step.spec?.gates !== undefined) return step.spec.gates;
   const definition = await getWorkerDefinition(client, workspaceId, step.worker);

@@ -1,4 +1,4 @@
-import type { GoalPlan, PlanStep } from '@nexttime/shared';
+import type { GoalPlan, PlanStep, WorkerPlanStep } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import type { Translate } from './i18n.js';
 import {
@@ -21,7 +21,7 @@ const names = {
   workerNames: new Map([[OTHER, 'renewer']]),
 };
 
-const step = (overrides: Partial<PlanStep> = {}): PlanStep => ({
+const step = (overrides: Partial<WorkerPlanStep> = {}): WorkerPlanStep => ({
   key: 'apply',
   worker: { definitionId: WORKER, version: 2 },
   ...overrides,
@@ -184,6 +184,28 @@ describe('stepFieldChanges as sentences (S11 GO15a)', () => {
     expect(
       texts(stepFieldChanges(step(), step({ worker: { definitionId: WORKER, version: 3 } }))),
     ).toEqual(['Worker 改用第 3 版（原来第 2 版）']);
+  });
+
+  it('GO19: a step without a Worker reads as what it is, and what it was', () => {
+    const go: PlanStep = {
+      key: 'apply',
+      kind: 'approval',
+      prompt: '继续吗？',
+      approver: { kind: 'requester' },
+    };
+    expect(texts(stepFieldChanges(go, { ...go, prompt: '真的继续吗？' }))).toEqual([
+      '检查点的内容改了',
+    ]);
+    expect(stepFieldChanges(go, { ...go })).toEqual([]);
+    const act: PlanStep = {
+      key: 'apply',
+      kind: 'operation',
+      operation: { gatekeeperId: GATE, name: 'cert.replace' },
+    };
+    expect(texts(stepFieldChanges(go, act))).toEqual(['从检查点改成操作步']);
+    expect(texts(stepFieldChanges(step(), act), en)).toEqual([
+      'Kind of step: worker step → operation step',
+    ]);
   });
 
   it('joins a step’s changes into one line for a confirm', () => {

@@ -17,6 +17,7 @@ import type {
   GoalRunPauseReason,
   GoalRunStatus,
   GoalRunWire,
+  GoalStepKind,
   ObjectiveOutcome,
   ObservationAbsenceCheck,
   ObservationCheck,
@@ -36,6 +37,7 @@ import type {
   StepRunWaitingReason,
   StepRunWire,
   UnresolvedGoalActionWire,
+  WorkerPlanStep,
   WorkerSpec,
 } from '@nexttime/shared';
 import {
@@ -44,6 +46,8 @@ import {
   type EvaluationStartRefusal,
   GOAL_PLANNER_NO_PROGRESS_LIMIT,
   PLAN_HINT_ADMISSION,
+  isWorkerPlanStep,
+  stepAcceptance,
   visibleText,
 } from '@nexttime/shared';
 import { actionLabel } from './capability-labels.js';
@@ -136,7 +140,21 @@ const WAITING_REASON: Readonly<Record<StepRunWaitingReason, readonly [string, st
     '无法验收：检查做不了，等人决定',
     'Could not be checked: waits on a person',
   ],
+  step_approval: ['等人决定这个检查点', 'Waiting for a person to decide this checkpoint'],
 };
+
+/** GO19: what a step of a plan is. An approval step reads 「检查点」, not 「审批」: it approves no
+ *  action (design §8.4). */
+const STEP_KIND: Readonly<Record<GoalStepKind, readonly [string, string]>> = {
+  worker: ['Worker 步', 'Worker step'],
+  operation: ['操作步', 'Operation step'],
+  approval: ['检查点', 'Checkpoint'],
+};
+
+export function stepKindLabel(kind: GoalStepKind, t: Translate): string {
+  const [zh, en] = STEP_KIND[kind];
+  return t(zh, en);
+}
 
 export function stepWaitingReasonLabel(reason: StepRunWaitingReason, t: Translate): string {
   const [zh, en] = WAITING_REASON[reason];
@@ -189,6 +207,13 @@ const FAILURE: Readonly<
     detail: [
       '动作被门或目标系统拒绝、被审批人拒绝、过期或被策略否决；原样再提也会得到同样的答复。',
       'An action was refused by the gate or its target, rejected, expired or denied; asking again unchanged gets the same answer.',
+    ],
+  },
+  not_approved: {
+    short: ['检查点没有通过', 'Checkpoint not passed'],
+    detail: [
+      '有人在这个检查点选了不继续，或者没人在限期内决定；平台不会自己再问一次。',
+      'Someone said no at this checkpoint, or nobody decided in time; the platform does not ask again on its own.',
     ],
   },
 };
@@ -1285,7 +1310,7 @@ export interface BudgetRow {
   readonly note?: string;
 }
 
-function durationText(seconds: number, t: Translate): string {
+export function durationText(seconds: number, t: Translate): string {
   const s = Math.max(0, Math.round(seconds));
   if (s < 60) return t(`${s} 秒`, `${s}s`);
   const m = Math.floor(s / 60);
@@ -1625,7 +1650,7 @@ export function goalCheckObjectIds(detail: GoalDetailWire): string[] {
   }
   for (const round of detail.acceptance.rounds) for (const check of round.checks) add(check.fact);
   for (const step of detail.planRevision.plan.steps) {
-    for (const check of step.acceptance ?? []) if (check.kind === 'fact_predicate') add(check.fact);
+    for (const check of stepAcceptance(step)) if (check.kind === 'fact_predicate') add(check.fact);
   }
   return [...ids];
 }
@@ -1719,7 +1744,7 @@ export function planAbsenceChecks(plan: GoalPlan): AbsenceCheckRef[] {
     }
   }
   for (const step of plan.steps) {
-    for (const check of step.acceptance ?? []) {
+    for (const check of stepAcceptance(step)) {
       if (check.kind === 'observe_absent') {
         found.push({ key: check.key, stepKey: step.key, check: check.check });
       }
@@ -2362,6 +2387,11 @@ function pausedNote(
           };
         }
       }
+      // GO19: the run stopped at a step this version does not run.
+      const unsupported = !goal.steps?.some((step) => step.status === 'failed')
+        ? unsupportedStepPauseText(goal, t)
+        : null;
+      if (unsupported) return { tone: 'warn', text: unsupported };
       // S11 GO14: a step the advancer tried to start reads earlier steps' files it cannot be
       // handed — say which, rather than the general sentence below, which marks nothing.
       const files = !goal.steps?.some((step) => step.status === 'failed')
@@ -2516,20 +2546,41 @@ export function stepHeldLabel(
     : t('没有开始（被拦下）', 'Not started (held back)');
 }
 
+/** GO19: a plan a later version made may hold a step this version does not run (`operation`,
+ *  `approval`): the run pauses when it gets there — at the first such step its earlier ones let
+ *  start, or that was under way. `null` when none is. */
+function unsupportedStepPauseText(
+  goal: Partial<Pick<GoalDetailWire, 'steps'>>,
+  t: Translate,
+): string | null {
+  const step = goal.steps?.find(
+    (run) =>
+      run.kind !== 'worker' &&
+      run.supersededInRevision === null &&
+      (run.status === 'ready' || run.status === 'running' || run.status === 'waiting'),
+  );
+  if (!step) return null;
+  const [zh, en] = STEP_KIND[step.kind];
+  return t(
+    `需要人决定：步骤「${step.stepKey}」是${zh}，这个版本的平台不执行这种步骤。平台升级到能执行它的版本后按「继续」，或者结束目标。`,
+    `A person must decide: step “${step.stepKey}” is a kind this version of the platform does not run (${en.toLowerCase()}). Resume once the platform runs a version that does, or end the goal.`,
+  );
+}
+
 /** S11 GO14: the first step of the plan in force that reads earlier steps' files (`filesFrom`)
  *  and that the advancer tried to start (`ready`, not superseded) — where a run paused
  *  `needs_decision` with no step failed stopped for those files. */
 function stepFilesReaderEntry(
   goal: Partial<Pick<GoalDetailWire, 'steps' | 'planRevision'>>,
-): PlanStep | undefined {
+): WorkerPlanStep | undefined {
   const ready = new Set(
     (goal.steps ?? [])
       .filter((step) => step.supersededInRevision === null && step.status === 'ready')
       .map((step) => step.stepKey),
   );
-  return (goal.planRevision?.plan.steps ?? []).find(
-    (entry) => (entry.filesFrom ?? []).length > 0 && ready.has(entry.key),
-  );
+  return (goal.planRevision?.plan.steps ?? [])
+    .filter(isWorkerPlanStep)
+    .find((entry) => (entry.filesFrom ?? []).length > 0 && ready.has(entry.key));
 }
 
 /** S11 GO14 (UX P3-3 on #884): the step a resumed run would pause at again if the files it reads

@@ -1229,7 +1229,7 @@ function selfConnectionColumns(
     },
     {
       id: 'actions',
-      header: '',
+      header: t('操作', 'Actions'),
       priority: 'high',
       hideInCard: true,
       cell: (connection) => (

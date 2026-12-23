@@ -27,6 +27,35 @@ describe('lib/goal-actions', () => {
     expect(ops(proposed, BOB)).toEqual([]);
   });
 
+  it('GO19: a plan with a step this version does not run is neither confirmed nor revised here', () => {
+    const base = goalDetail();
+    const withCheckpoint = (overrides: Partial<GoalDetailWire>) =>
+      goalDetail({
+        ...overrides,
+        planRevision: {
+          ...base.planRevision,
+          plan: {
+            ...base.planRevision.plan,
+            steps: [
+              ...base.planRevision.plan.steps,
+              { key: 'go', kind: 'approval', prompt: '继续吗？', approver: { kind: 'requester' } },
+            ],
+          },
+        },
+      });
+    const proposed = withCheckpoint({ status: 'proposed', currentRevision: null });
+    expect(ops(proposed, ALICE)).toEqual(['confirm', 'reject']);
+    expect(goalOperations(proposed, ALICE, zh).confirm?.disabledReason).toMatch(
+      /^计划里有这个版本的平台不执行的步骤/,
+    );
+    const paused = { status: 'paused', pauseReason: 'needs_decision' } as const;
+    expect(ops(goalDetail(paused), ALICE)).toContain('revise');
+    const stopped = ops(withCheckpoint(paused), ALICE);
+    expect(stopped).not.toContain('revise');
+    // What is left to its requester: resume after an upgrade, or stop it.
+    expect(stopped).toEqual(expect.arrayContaining(['resume', 'cancel']));
+  });
+
   it('a running goal: the requester pauses or cancels it; an owner’s pause on it is a hold', () => {
     const running = goalDetail();
     expect(ops(running, ALICE)).toEqual(['cancel', 'pause']);

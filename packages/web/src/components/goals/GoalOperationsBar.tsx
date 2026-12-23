@@ -7,6 +7,7 @@ import {
   type GoalPlannerMode,
   MAX_GOAL_NOTE_CHARS,
   type ResumeGoalResultWire,
+  isWorkerPlanStep,
 } from '@nexttime/shared';
 import { type ReactNode, useCallback, useId, useState } from 'react';
 import { useResource } from '../../hooks/useResource.js';
@@ -204,107 +205,118 @@ export function GoalOperationsBar({
         ? check.prompt
         : null;
     })();
-    confirmFor('confirm', t('确认并开始', 'Confirm and start'), 'primary', null, (anchor) => (
-      <Confirm
-        tier="medium"
-        {...openProps('confirm')}
-        anchor={anchor}
-        title={t('确认这个目标', 'Confirm this goal')}
-        description={t(
-          '确认后目标按下面的计划开始执行，以你的授权花费预算、发起动作；需要审批的动作仍然逐个审批。',
-          'Once confirmed, the goal runs the plan below, spending its budget and acting with your authority; actions that need approval are still approved one by one.',
-        )}
-        impact={[
-          t(
-            `按计划第 ${goal.planRevision.revision} 版执行 ${goal.planRevision.plan.steps.length} 个步骤`,
-            `Runs the ${goal.planRevision.plan.steps.length} steps of plan v${goal.planRevision.revision}`,
-          ),
-          t(
-            `预算上限：${budget.map((row) => `${row.label} ${row.maxText}`).join('，')}`,
-            `Budget: ${budget.map((row) => `${row.label} ${row.maxText}`).join(', ')}`,
-          ),
-          // S11 GO14 (UX P3-2 on #884): one Worker's output handed to another to read.
-          ...goal.planRevision.plan.steps
-            .filter((step) => (step.filesFrom ?? []).length > 0)
-            .map((step) =>
-              t(
-                `步骤 ${step.key} ${filesFromSentence(step.filesFrom ?? [], t)}（只读）`,
-                `Step ${step.key} ${filesFromSentence(step.filesFrom ?? [], (_zh, en) => en).replace(/^R/, 'r')} (read-only)`,
-              ),
-            ),
-          ...(source && parameters.length > 0
-            ? [
-                t(
-                  `用这些启动参数从流程 ${source.name} v${source.version} 生成：${parameters.map((row) => planSourceParameterText(row, t)).join('，')}`,
-                  `Made from the Procedure ${source.name} v${source.version} with: ${parameters.map((row) => planSourceParameterText(row, t)).join(', ')}`,
-                ),
-              ]
-            : []),
-          ...(source?.confirmCheck && confirmOrigin
-            ? [
-                confirmPrompt
-                  ? t(
-                      `所有步骤完成后，要你亲自确认「${confirmPrompt}」（验收检查 ${source.confirmCheck.key}），${confirmOrigin}`,
-                      `Once every step is done, you confirm “${confirmPrompt}” (acceptance check ${source.confirmCheck.key}), ${confirmOrigin}`,
-                    )
-                  : t(
-                      `所有步骤完成后，验收检查 ${source.confirmCheck.key} 要你亲自确认，${confirmOrigin}`,
-                      `Once every step is done, acceptance check ${source.confirmCheck.key} asks you to confirm: ${confirmOrigin}`,
-                    ),
-              ]
-            : []),
-          // S11 GO5c: what the plan's checks leave to your word, and any step your authority
-          // would not start now (the kernel works it out on every read of a proposal) — marked, so
-          // they do not read like the lines above.
-          ...goal.planRevision.hints.map(
-            (hint) => `${t('注意：', 'Note: ')}${planHintText(hint, t, gateNames)}`,
-          ),
-        ]}
-        confirmLabel={t('确认并开始', 'Confirm and start')}
-        errorOverrides={{
-          ...errors,
-          // S11 GO8a: a model the catalog dropped since the proposal can be offered again, and the
-          // proposal confirmed then — not "cannot be confirmed any more" (UX on #853).
-          invalid_params:
-            confirmRefusedText(goal.planRevision.hints, t) ??
+    confirmFor(
+      'confirm',
+      t('确认并开始', 'Confirm and start'),
+      'primary',
+      ops.confirm.disabledReason,
+      (anchor) => (
+        <Confirm
+          tier="medium"
+          {...openProps('confirm')}
+          anchor={anchor}
+          title={t('确认这个目标', 'Confirm this goal')}
+          description={t(
+            '确认后目标按下面的计划开始执行，以你的授权花费预算、发起动作；需要审批的动作仍然逐个审批。',
+            'Once confirmed, the goal runs the plan below, spending its budget and acting with your authority; actions that need approval are still approved one by one.',
+          )}
+          impact={[
             t(
-              '计划复查没通过（比如用到的 Worker 已经停用），具体问题见技术细节。这个提议不能再确认了，请在对话里让入口智能体重新提一个目标。',
-              'The plan no longer passes its checks (a Worker it uses was deprecated, for example); the problems are under technical details. This proposal cannot be confirmed any more: ask the entry agent in a chat for a new goal.',
+              `按计划第 ${goal.planRevision.revision} 版执行 ${goal.planRevision.plan.steps.length} 个步骤`,
+              `Runs the ${goal.planRevision.plan.steps.length} steps of plan v${goal.planRevision.revision}`,
             ),
-        }}
-        onConfirm={() =>
-          run(
-            http.call<GoalOperationResultWire>('confirm_goal', {
-              goalRunId,
-              revision: goal.planRevision.revision,
-              ...(planner !== 'off' ? { planner } : {}),
-            }),
-            () =>
-              planner === 'propose'
-                ? t(
-                    '目标已确认，开始执行。步骤失败、需要你决定，或验收没通过时，目标规划器会先提一个修订给你看。',
-                    'Goal confirmed: it is starting. When a step fails and the goal waits for you, or its acceptance does not pass, the goal planner proposes a revision for you to look at first.',
-                  )
-                : planner === 'apply_minor'
+            t(
+              `预算上限：${budget.map((row) => `${row.label} ${row.maxText}`).join('，')}`,
+              `Budget: ${budget.map((row) => `${row.label} ${row.maxText}`).join(', ')}`,
+            ),
+            // S11 GO14 (UX P3-2 on #884): one Worker's output handed to another to read.
+            ...goal.planRevision.plan.steps
+              .filter(isWorkerPlanStep)
+              .filter((step) => (step.filesFrom ?? []).length > 0)
+              .map((step) =>
+                t(
+                  `步骤 ${step.key} ${filesFromSentence(step.filesFrom ?? [], t)}（只读）`,
+                  `Step ${step.key} ${filesFromSentence(step.filesFrom ?? [], (_zh, en) => en).replace(/^R/, 'r')} (read-only)`,
+                ),
+              ),
+            ...(source && parameters.length > 0
+              ? [
+                  t(
+                    `用这些启动参数从流程 ${source.name} v${source.version} 生成：${parameters.map((row) => planSourceParameterText(row, t)).join('，')}`,
+                    `Made from the Procedure ${source.name} v${source.version} with: ${parameters.map((row) => planSourceParameterText(row, t)).join(', ')}`,
+                  ),
+                ]
+              : []),
+            ...(source?.confirmCheck && confirmOrigin
+              ? [
+                  confirmPrompt
+                    ? t(
+                        `所有步骤完成后，要你亲自确认「${confirmPrompt}」（验收检查 ${source.confirmCheck.key}），${confirmOrigin}`,
+                        `Once every step is done, you confirm “${confirmPrompt}” (acceptance check ${source.confirmCheck.key}), ${confirmOrigin}`,
+                      )
+                    : t(
+                        `所有步骤完成后，验收检查 ${source.confirmCheck.key} 要你亲自确认，${confirmOrigin}`,
+                        `Once every step is done, acceptance check ${source.confirmCheck.key} asks you to confirm: ${confirmOrigin}`,
+                      ),
+                ]
+              : []),
+            // S11 GO5c: what the plan's checks leave to your word, and any step your authority
+            // would not start now (the kernel works it out on every read of a proposal) — marked, so
+            // they do not read like the lines above.
+            ...goal.planRevision.hints.map(
+              (hint) => `${t('注意：', 'Note: ')}${planHintText(hint, t, gateNames)}`,
+            ),
+          ]}
+          confirmLabel={t('确认并开始', 'Confirm and start')}
+          errorOverrides={{
+            ...errors,
+            // S11 GO8a: a model the catalog dropped since the proposal can be offered again, and the
+            // proposal confirmed then — not "cannot be confirmed any more" (UX on #853).
+            invalid_params:
+              confirmRefusedText(goal.planRevision.hints, t) ??
+              t(
+                '计划复查没通过（比如用到的 Worker 已经停用），具体问题见技术细节。这个提议不能再确认了，请在对话里让入口智能体重新提一个目标。',
+                'The plan no longer passes its checks (a Worker it uses was deprecated, for example); the problems are under technical details. This proposal cannot be confirmed any more: ask the entry agent in a chat for a new goal.',
+              ),
+          }}
+          onConfirm={() =>
+            run(
+              http.call<GoalOperationResultWire>('confirm_goal', {
+                goalRunId,
+                revision: goal.planRevision.revision,
+                ...(planner !== 'off' ? { planner } : {}),
+              }),
+              () =>
+                planner === 'propose'
                   ? t(
-                      '目标已确认，开始执行。步骤失败时，目标规划器会先换一条路；小修订由平台按你的授权采用，其余的修订等你决定。',
-                      'Goal confirmed: it is starting. When a step fails, the goal planner looks for another way first; minor revisions are adopted by the platform on your leave, any other waits for your decision.',
+                      '目标已确认，开始执行。步骤失败、需要你决定，或验收没通过时，目标规划器会先提一个修订给你看。',
+                      'Goal confirmed: it is starting. When a step fails and the goal waits for you, or its acceptance does not pass, the goal planner proposes a revision for you to look at first.',
                     )
-                  : t('目标已确认，开始执行', 'Goal confirmed: it is starting'),
-          )
-        }
-      >
-        <PlannerChoice value={planner} onChange={setPlanner} maxRounds={goal.budget.maxRevisions} />
-        {absenceOperations ? (
-          <AbsenceChecksBasis
-            http={http}
-            plan={goal.planRevision.plan}
-            gateNames={gateNames}
-            absenceOperations={absenceOperations}
+                  : planner === 'apply_minor'
+                    ? t(
+                        '目标已确认，开始执行。步骤失败时，目标规划器会先换一条路；小修订由平台按你的授权采用，其余的修订等你决定。',
+                        'Goal confirmed: it is starting. When a step fails, the goal planner looks for another way first; minor revisions are adopted by the platform on your leave, any other waits for your decision.',
+                      )
+                    : t('目标已确认，开始执行', 'Goal confirmed: it is starting'),
+            )
+          }
+        >
+          <PlannerChoice
+            value={planner}
+            onChange={setPlanner}
+            maxRounds={goal.budget.maxRevisions}
           />
-        ) : null}
-      </Confirm>
-    ));
+          {absenceOperations ? (
+            <AbsenceChecksBasis
+              http={http}
+              plan={goal.planRevision.plan}
+              gateNames={gateNames}
+              absenceOperations={absenceOperations}
+            />
+          ) : null}
+        </Confirm>
+      ),
+    );
   }
 
   if (ops.reject && can('reject_goal') !== false) {

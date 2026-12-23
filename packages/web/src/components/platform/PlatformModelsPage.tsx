@@ -210,7 +210,7 @@ export function PlatformModelsPage({ http, fetchImpl }: PlatformModelsPageProps)
     },
     {
       id: 'actions',
-      header: '',
+      header: t('操作', 'Actions'),
       priority: 'high',
       hideInCard: true,
       width: 340,

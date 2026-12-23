@@ -1,10 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import { AxeBuilder } from '@axe-core/playwright';
+import { expectControlsAligned } from '../lib/alignment.js';
 import { ADMIN_LOGIN, OWNER_API_KEY } from '../lib/auth.js';
 import { expect, test } from '../lib/test.js';
 import { allPatterns } from './copy-patterns.js';
 import { UPDATE_BASELINE, loadJson, saveJson } from './ratchet.js';
-import { SURFACES, VIEWPORT_HEIGHT, visitSurface } from './surfaces.js';
+import { SURFACES, VIEWPORT_HEIGHT, WIDTHS, visitSurface } from './surfaces.js';
 
 /**
  * e2e/00-gates/content.spec.ts: F5's second and third CI gates — axe (serious/critical
@@ -157,6 +158,14 @@ test.describe('S8 W1-B content gates: axe + copy guard', () => {
             `${primaries.length} primary buttons on ${surface.id}: ${primaries.join(' | ')}`,
           )
           .toBeLessThanOrEqual(1);
+      });
+
+      // Last, since it changes the width. No ratchet, for the same reason as above.
+      await test.step('controls on one row line up, at every width', async () => {
+        for (const width of WIDTHS) {
+          await page.setViewportSize({ width, height: VIEWPORT_HEIGHT });
+          await expectControlsAligned(page, `${surface.id} at ${width}px`);
+        }
       });
     });
   }
