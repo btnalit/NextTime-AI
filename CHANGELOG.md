@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.74.0](https://github.com/btnalit/NextTime-AI/compare/v0.73.0...v0.74.0) (2026-12-23)
+
+
+### Features
+
+* **gates:** hold docker changes to the compose projects an administrator allowed (遗留 1153) ([#1845](https://github.com/btnalit/NextTime-AI/issues/1845)) ([8a32326](https://github.com/btnalit/NextTime-AI/commit/8a32326dd09f80096d0d86e40e279fe7cfa2ec5a))
+* **kernel:** list_worker_definitions carries the workspace's declared-budget cap, so a builder sees it (legacy 1141, 1142) ([#1858](https://github.com/btnalit/NextTime-AI/issues/1858)) ([889303a](https://github.com/btnalit/NextTime-AI/commit/889303a95a72e31fb2d559b2e0b7c6cdf9126a68))
+* **web:** the readiness card names the owners to ask for what only an owner does (legacy 245) ([#1879](https://github.com/btnalit/NextTime-AI/issues/1879)) ([d2ae0ca](https://github.com/btnalit/NextTime-AI/commit/d2ae0ca111be039e7246694ab535c40fa7ab73da))
+
+
+### Bug Fixes
+
+* **kernel:** a Fact a Worker run writes itself is the run's word, as its result's are (legacy 1167) ([#1876](https://github.com/btnalit/NextTime-AI/issues/1876)) ([f15a1fb](https://github.com/btnalit/NextTime-AI/commit/f15a1fb183696549da1ce33c44e00ec0a066ba9b))
+* **kernel:** a goal's reviewer and planner read a step's report as every read shows it (legacy 1173) ([#1873](https://github.com/btnalit/NextTime-AI/issues/1873)) ([0d0291f](https://github.com/btnalit/NextTime-AI/commit/0d0291f62648c9e40da0e2e43de229219b3cae01))
+* **kernel:** a service's session ends with its Handle (legacy 1139) ([#1871](https://github.com/btnalit/NextTime-AI/issues/1871)) ([36565cc](https://github.com/btnalit/NextTime-AI/commit/36565cc8de41349fd10451195f0a7a5f947693c2))
+* **kernel:** a Worker's report is stored with its JSON text read by field name (legacy 1172) ([#1872](https://github.com/btnalit/NextTime-AI/issues/1872)) ([bcf8f06](https://github.com/btnalit/NextTime-AI/commit/bcf8f06ae3d71dae074d5a1ecc43f207bfb85ad1))
+* **kernel:** a WorkerRun's own record reads by its Task's rule in provenance reads (legacy 1171) ([#1868](https://github.com/btnalit/NextTime-AI/issues/1868)) ([ecb960e](https://github.com/btnalit/NextTime-AI/commit/ecb960e52df18a2f01d2a354f31ed88b3809aa61))
+* **kernel:** check a Fact's origin when it is superseded or invalidated (legacy 1127) ([#1856](https://github.com/btnalit/NextTime-AI/issues/1856)) ([1fe5ba2](https://github.com/btnalit/NextTime-AI/commit/1fe5ba20043d5bad00acfb606bc87786d8a60a83))
+* **kernel:** give each set of invariants its own prefix, and hold the design's names to the code's (legacy 1165) ([#1878](https://github.com/btnalit/NextTime-AI/issues/1878)) ([aa8a16e](https://github.com/btnalit/NextTime-AI/commit/aa8a16ec6a215e901112d093f7a43693d52c3edf))
+* **kernel:** null, a boolean or an empty container under a secret name keeps the rest of its JSON line (legacy 1174) ([#1875](https://github.com/btnalit/NextTime-AI/issues/1875)) ([d380361](https://github.com/btnalit/NextTime-AI/commit/d38036177c0bb5c9dd97b0b251dbfda65c25b15e))
+* **kernel:** read a Worker's report by field name, as its input is (legacy 192) ([#1867](https://github.com/btnalit/NextTime-AI/issues/1867)) ([73a524d](https://github.com/btnalit/NextTime-AI/commit/73a524d18b79be156f26efdf26399937612f22da))
+* **kernel:** the goal reviewer reads the artifacts of the steps it reviews, and no Task but its own (legacy 1150) ([#1851](https://github.com/btnalit/NextTime-AI/issues/1851)) ([9c8679a](https://github.com/btnalit/NextTime-AI/commit/9c8679aeb4f918793e6627f90926b1d7babbf635))
+* **ontology:** the entry prompt proposes dependent steps as a goal from the first time on (legacy 1162) ([#1874](https://github.com/btnalit/NextTime-AI/issues/1874)) ([1c5e3d3](https://github.com/btnalit/NextTime-AI/commit/1c5e3d39dc618508b12742a7576a90ea5e4f6bd4))
+* **web:** typing into a searchable select that shows a name starts a new search (legacy 1177) ([#1877](https://github.com/btnalit/NextTime-AI/issues/1877)) ([f403398](https://github.com/btnalit/NextTime-AI/commit/f4033987c7bca94ae4f2194ba5c0d7ba200e4440))
+* **worker-runtime:** widen what a Worker limited to reading files searches (legacy 1160) ([#1853](https://github.com/btnalit/NextTime-AI/issues/1853)) ([5bb8f59](https://github.com/btnalit/NextTime-AI/commit/5bb8f59a0abbdeb11bd042ca518947a708eae890))
+* **worker-supervisor:** log which platform check stopped a Worker before removing its container (legacy 1163) ([#1864](https://github.com/btnalit/NextTime-AI/issues/1864)) ([e47ac45](https://github.com/btnalit/NextTime-AI/commit/e47ac450d0b1cd11b17e3fd72109d8939623cf61))
+
 ## [0.73.0](https://github.com/btnalit/NextTime-AI/compare/v0.72.0...v0.73.0) (2026-12-22)
 
 
