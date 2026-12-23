@@ -4,6 +4,10 @@
 > `@earendil-works/pi-coding-agent@1.11.0`（2026-12-21T22:22Z 发布）。**本 PR 只交评估和方案，不升级 pi**；第 9 节写的改动在实现 PR
 > 合入之前都不存在。流程依据 `runbooks/pi-upgrade.md`（下称手册），本文是它第 4 节第 1、5 步的预先核对，实现 PR 再把结果并进手册第 2 节。
 > 每条结论标了依据：**实测**（本次真实跑过）、**静态**（两版安装包逐文件对比或读代码）、**未验证**（第 11 节汇总）。
+>
+> **12-23 订正**：pi 席位在 #1889 的裁定（同意一步升到 1.11.0）晚于合入，本次按它订正，改动处标「订正」或「pi 席位复测」。
+> 订正了一处事实错误（第 4 节的 beta 值，原因见第 3 节）和三处写法（`/tmp` 的放行方式、去掉 `model` 段的写法、`model` 段内容的来源），
+> 结论不变。
 
 ## 1. 结论
 
@@ -21,12 +25,13 @@
    `agent-host` 的 `bridge` / `host` / `model-refusal.sdk` 107 / 107，`llm-proxy` 的 `gen-models-json` / `outbound-policy` 23 / 23。
    失败的一条是白名单启动的文件访问用例：pi 从 1.5.x 起给自己的 `models-store.json` 加锁时改用异步 `realpath`，它逐级 `lstat`
    路径，于是多看了一眼 `/tmp` 这个目录本身。只是 `lstat`，不读内容、不加载任何东西。按手册第 4 节第 5 步，核对过它只查看不加载之后，
-   把 `/^tmp$/` 加进 `KNOWN_PI_PATHS` 并写明理由；在临时检出里这样改过，该文件 23 / 23。
+   只放行对 `tmp` 的 `lstat` 并写明理由（订正：不按路径整条放行，见第 9 节第 3 步）；在临时检出里按路径放行试过，该文件 23 / 23。
 4. **没有新的自动发现或自动加载机制**（第 5 节）。内置扩展清单没变，资源加载器没有新的资源类型，白名单启动的开关都还在、语义没变。
    「pi 只作核心运行时，外层都由平台显式提供」这条决定不需要为这次升级加任何新开关。
 5. **三处行为变化要在实现 PR 里处理或由 pi 席位定**（第 6 节）：
    - 1.9.1 起 pi 在系统提示里多写一个 `model` 段（「You are powered by the model …」），自定义系统提示也带。建议保留，
-     并用真实模型把入口提示词的对照用例重跑一遍；要去掉的话在 `before_agent_start` 里删这一段即可。
+     并用真实模型把入口提示词的对照用例重跑一遍；要去掉的话在 `before_agent_start` 里把 `systemPromptOptions.model` 置为 `undefined`
+     （订正：改 `sections` 去不掉，见第 6 节）。
    - 1.5.0 起工具参数校验换成 pi-schema：普通 JSON Schema 工具（平台的工具都是）也会做类型转换（数字字符串转数字、
      单值包成数组），模型看到的校验报错文字换了写法。内核照旧自己校验，这是放宽，不是绕过。
    - 1.2.0 起 `before_agent_start` 对扩展自己触发的运行也触发，事件多了 `messageType`。平台扩展不触发这种运行，今天走不到，
@@ -55,7 +60,7 @@
 
 | 做了什么 | 怎么做的 |
 |---|---|
-| 静态对比 | 1.1.0 与 1.11.0（另装 1.5.1、1.5.2、1.10.0 定位）各装进仓库外的临时目录（`npm install --ignore-scripts`），逐文件 diff 手册第 2 节点名的 `dist/*.js` / `*.d.ts`，对比两版 `pi --help`，通读 1.2.0–1.11.0 的 `CHANGELOG.md` |
+| 静态对比 | 1.1.0 与 1.11.0（另装 1.5.1、1.5.2、1.10.0 定位）各装进仓库外的临时目录（`npm install --ignore-scripts`），逐文件 diff 手册第 2 节点名的 `dist/*.js` / `*.d.ts`，对比两版 `pi --help`，通读 1.2.0–1.11.0 的 `CHANGELOG.md`。**订正**：`pi-coding-agent@1.1.0` 对兄弟包写的是 `^1.1.0`，这样装出来的 `pi-ai`、`pi-agent-core`、`pi-codemode` 其实是 1.11.0，所以原先对 `pi-ai` 的对比是 1.11.0 比 1.11.0。订正时用 `npm pack` 取了 `pi-ai` 两版各自的发布包重做（第 4 节 `outbound-policy.ts` 一行）。`pi-coding-agent` 自己的 `dist/` 与 bundle 是真正的 1.1.0：bundle 内联了同版的 `pi-ai`（1.1.0 的 bundle 里没有 1.11.0 才有的 beta 值），跑 CLI 的实测和仓库里按 pnpm 锁文件装的测试都不受影响。实现 PR 做静态对比时用仓库锁住的那份或 `npm pack` |
 | 候选版本上的仓库测试 | 在 `main` 的临时检出里把五处版本号改成 1.11.0、重生成两份锁文件，跑 `check-pi-version-consistency.sh`、`pnpm -r typecheck`、手册第 5 节里与 pi 有关的测试。不推送 |
 | 真实 RPC 进程 | 两版 CLI 各按 `entrypoint.sh` 的开关（`--mode rpc --session-dir --system-prompt <文件> --append-system-prompt "" --no-context-files --no-extensions --no-skills --no-prompt-templates --no-themes --no-mcp --no-approve -e <替身扩展>`）、镜像的 `pi-settings.json`、与 `gen-models-json.ts` 同形的 `models.json` 起一遍：`get_commands`、两轮对话（第二轮含一次工具调用）、`switch_session`、再一轮、`abort`。上游是本地假模型，环境变量干净 |
 | 出网 | 同一套运行放在只记录、一律拒绝的代理后面；另在 `strace -e trace=connect` 下各跑一轮，带与不带 `PI_OFFLINE=1` |
@@ -87,7 +92,8 @@
 | `gen-models-json.ts` | 未变 | 实测：同形的 `models.json` 被 1.11.0 读入，`$CAPABILITY_HANDLE` 模板解析成功。静态：新增的都是可选字段（`type: classifier / image`、`*ModelOverrides`、几个 `compat` 键）。1.8.0 改名的 `openrouter-images` 我们不写 |
 | `skill.ts` 校验规则 | 未变 | 静态：`validateName` / `validateDescription` 与 64 / 1024 上限没变 |
 | `driver.mjs transcript-stats` | 未变 | 实测：会话条目的类型与它读的字段都在（第 7 节） |
-| `outbound-policy.ts` | 未变 | 静态：pi-ai `anthropic-messages.js` 里出现的 beta 值两版是同一组 8 个；`tool_addition` / `tool_definition` / `tool_reference` 的出现位置没变。实测：`outbound-policy.test.ts` 过。llm-proxy 只转发白名单里的请求头，pi 改了写法的 `User-Agent` 到不了供应商 |
+| `outbound-policy.ts` | 未变；白名单不加新值 | 静态（订正，用两版各自的发布包）：pi-ai `anthropic-messages.js` 里的 beta 值 1.1.0 是 8 个，1.11.0 是 9 个，多出的 `message-threads-2026-08-12` 只在消息线程打开时发（第 6 节），平台的地址不触发，llm-proxy 的白名单里也没有它，不要加进去；`tool_addition` / `tool_definition` / `tool_reference` 在 `anthropic-messages.js` 里的出现次数两版相同。实测：`outbound-policy.test.ts` 过。pi 席位复测：真正的 1.1.0 与 1.11.0 各发一次请求（不带推理的模型、一个工具），三种 api 的 URL 与请求体逐字节相同，只差 `User-Agent` 和 `openai-responses` 的一个会话头名，这两个 llm-proxy 都不转发 |
+| 请求前的地址核对（`model-address.ts`，手册 2.6） | 未变 | pi 席位复测（本地、假模型、真实启动脚本与真实 pi 1.11.0）：`openai-completions` 与 `anthropic-messages` 正常对话，压缩照常；地址或 `api` 与只读 `models.json` 不符时在请求发出前退出，压缩作为第一个请求时也一样 |
 | 文档里的版本号 | 要适配 | 手册第 2 节最后一行列的位置 |
 
 ## 5. 自动发现与白名单启动（升级门槛）
@@ -98,7 +104,7 @@
 - **资源加载器**（静态）：`core/resource-loader.js` 的差异只有路径比较方式（真实路径、大小写）和「包装不上时给一条警告」，
   没有新的目录、文件名或资源类型；`trust-manager.js` 只改了路径比较。1.5.0 修了一个对我们有利的问题：存过「不信任」的项目，
   即使没有需要信任的资源，也不再被自动当成受信。
-- **文件访问**（实测）：`runtime-whitelist.test.ts` 的文件访问用例在 `/workspace` 与 `/tmp` 下只多出 `tmp` 本身一条（第 1 节第 3 点）。
+- **文件访问**（实测）：`runtime-whitelist.test.ts` 的文件访问用例在 `/workspace` 与 `/tmp` 下只多出 `tmp` 本身一条（第 1 节第 3 点）；pi 席位复跑，这条用例唯一多出的调用是对它的 `lstat`。
 - **新的开关与设置**（静态），都不构成新的加载入口：
   - `--agent-dir`：命令行版的 `PI_CODING_AGENT_DIR`。命令行由 `entrypoint.sh` 写死，智能体改不了。
   - 扩展包的更新日志（1.5.0）：只对经 pi 包管理装的扩展包生效，`--no-extensions` 下没有这种包。
@@ -107,19 +113,20 @@
 - **真实运行的最终核对**（实测）：发给模型的系统提示是平台的提示文件加 pi 自己的 `model`、`cwd` 两段，工具是 7 个内置加平台工具，
   `get_commands` 没有平台之外的命令（`runtime-whitelist.test.ts` 的种资源用例全过）。
 
-`model` 段是这次唯一「平台没给、pi 自己加进提示」的新内容，它和已有的 `cwd` 段同类：内容来自平台自己的 `models.json`
-（模型 id 与 provider 名 `platform`），智能体写不进去。处理办法见第 6 节。
+`model` 段是这次唯一「平台没给、pi 自己加进提示」的新内容，它和已有的 `cwd` 段同类，说的是运行事实，不是另一层提示词：内容是模型 id
+与 provider 名 `platform`。订正：原文写「智能体写不进去」说满了。内容取自 pi 配置目录里的 `models.json`，那个目录在容器里可写，
+靠的是每次启动重建和换会话时恢复，所以断言要比对整段内容而不只是段名。处理办法见第 6 节。
 
 ## 6. 要处理的行为变化
 
 | 变化 | 版本 | 对我们的影响 | 建议 |
 |---|---|---|---|
-| 系统提示多一个 `model` 段，换模型时随之更新 | 1.9.1 | 实测：自定义系统提示也带。入口提示词（#1874）的对照是在没有这一段时做的 | 保留。实现 PR 在 `runtime-whitelist.test.ts` 里把「平台提示之外只有 `model`、`cwd` 两段」写成断言；真实模型演练时重跑入口提示词的对照用例，结果变差再在 `before_agent_start` 里删掉这一段（`systemPromptOptions.sections`） |
+| 系统提示多一个 `model` 段，换模型时随之更新 | 1.9.1 | 实测：自定义系统提示也带。入口提示词（#1874）的对照是在没有这一段时做的 | 保留（pi 席位同意）。实现 PR 在 `runtime-whitelist.test.ts` 里把「平台提示之外只有 `model`、`cwd` 两段」写成断言，并比对 `model` 段的整段内容；真实模型演练时重跑入口提示词的对照用例，结果变差再在 `before_agent_start` 里把 `systemPromptOptions.model` 置为 `undefined`。订正：改 `systemPromptOptions.sections` 不起作用，`core/system-prompt.js` 只看 `model` 是否有值，`sections` 里的空值被忽略（静态；pi 席位直接调 1.11.0 的提示构建函数试过） |
 | 工具参数校验换成 pi-schema | 1.5.0 | 平台工具的参数先被转换再进 `execute()`；校验不过时模型看到的文字从 `must have required properties …` 变成 `- path: missing` 这种 | 不用改。内核对每次调用照常校验。若有测试或提示词引用了旧报错文字，随 PR 更新（本次跑过的测试里没有） |
 | `before_agent_start` 对扩展触发的运行也触发 | 1.2.0 | 今天走不到。入口逐轮工具投射和 E4 都挂这个钩子 | `entry.sdk.test.ts` 加一条：`messageType` 是 `user` 时才按用户消息处理 |
 | `find` 的路径模式改为相对搜索目录 | 1.6.0 | `src/*.ts` 不再匹配 `pkg/src/a.ts`，要写 `**/src/*.ts`。只影响智能体怎么写模式 | 不用改；内置 Skill 或提示词里若教过旧写法，随 PR 更新 |
 | `grep` 加 `--no-config`，上下文取自 ripgrep | 1.4.0、1.5.1 | 只读 Worker 的 `rg` 包装脚本仍在 `PATH` 最前面；镜像的 rg 13.0.0 支持这些参数 | 镜像构建时的 `selfcheck-search-tools.mjs` 会核对；见第 8 节 1168 |
-| 缓存保温默认从 `streaming` 改成 `idle` | 1.5.1 | `idle` 会在两次运行之间由 pi 自己发模型请求。静态：前提是模型带 `promptCache` 配置，`gen-models-json.ts` 不写，所以不触发；实测空闲 8 秒没有多余请求（保温间隔是分钟级，这条实测只算旁证） | 在两份 `pi-settings*.json` 里显式写 `"cacheWarming": "off"`，不再依赖「没写 `promptCache`」这个间接条件。由 pi 席位定 |
+| 缓存保温默认从 `streaming` 改成 `idle` | 1.5.1 | `idle` 会在两次运行之间由 pi 自己发模型请求。静态：前提是模型带 `promptCache` 配置，`gen-models-json.ts` 不写，所以不触发；实测空闲 8 秒没有多余请求（保温间隔是分钟级，这条实测只算旁证） | 在两份 `pi-settings*.json` 里显式写 `"cacheWarming": "off"`，不再依赖「没写 `promptCache`」这个间接条件。pi 席位同意，并指出理由更强：provider 与 pi 内置的同名时，平台没列出的内置型号仍留在 pi 的目录里，地址是 llm-proxy，而且带 `promptCache` |
 | Anthropic 消息线程：请求只发新消息，由供应商接着上文 | 1.5.1 | 这是把对话状态放到供应商一侧。静态：只在 `compat.supportsMessageThreads` 为真或 `baseUrl` 含 `api.anthropic.com` 时开；平台的 `baseUrl` 是 llm-proxy，且对应的 beta 值不在 llm-proxy 的白名单里 | 不开。手册里记一条：`gen-models-json.ts` 不写这个 `compat` 键；真实模型演练时看一眼请求仍带完整历史 |
 | 更多瞬时错误自动重试；压缩摘要用模型的输出上限 | 1.2.0–1.8.0、1.4.0 | 同一轮里的模型请求可能变多，压缩一次的输出可能变长。用量照旧由 llm-proxy 计，预算照旧生效 | 不用改；真实模型演练对比一轮的请求数与用量 |
 | 换模型时丢掉上一个模型的 thinking 块 | 1.3.0 | 对多模型工作区是修正 | 无 |
@@ -167,13 +174,14 @@
    `cd deploy/worker-runtime/pi && npm install --package-lock-only --ignore-scripts`；`pnpm install`。
    → `pnpm ci:guards`、`pnpm -r typecheck` 绿。
 2. `overrides`：按第 8 节的表删。→ 两份锁文件重生成后 `pnpm audit` 与 `deploy/worker-runtime/pi` 的 `npm audit` 都没有 high。
-3. `runtime-whitelist.test.ts`：`KNOWN_PI_PATHS` 加 `/^tmp$/`，注释写明是 `models-store.json` 加锁时 `realpath` 逐级 `lstat`、只查看不加载；
-   加一条断言：平台提示之外 pi 只加 `model`、`cwd` 两段。→ 该文件全过；去掉任何一个启动开关仍有用例失败（手册 2.6 的做法）。
+3. `runtime-whitelist.test.ts`：只放行对 `tmp` 的 `lstat`，注释写明是 `models-store.json` 加锁时 `realpath` 逐级 `lstat`、只查看不加载。
+   订正：`KNOWN_PI_PATHS` 只比路径，直接加 `/^tmp$/` 会连以后的 `readdir('/tmp')` 一起放过；`fs-trace.mjs` 已经记了调用名，按调用名放行。
+   加一条断言：平台提示之外 pi 只加 `model`、`cwd` 两段，`model` 段比对整段内容。→ 该文件全过；去掉任何一个启动开关仍有用例失败（手册 2.6 的做法）。
 4. 补测试：`entry.sdk.test.ts` 加一个 402 用例（遗留 1080）和 `messageType` 的断言；`bridge.test.ts` 的 fixture 补
    `totalFromProvider`、`sections.model`、空 `content` 的 `message_start`。→ `pnpm --filter @nexttime/platform-extension test`、
    `pnpm --filter @nexttime/agent-host test` 全过。
-5. `pi-settings.json`、`pi-settings-read-only.json` 加 `"cacheWarming": "off"`（pi 席位同意的话）；`selfcheck-search-tools.mjs`
-   补 1168 的断言。→ 镜像构建通过。
+5. `pi-settings.json`、`pi-settings-read-only.json` 加 `"cacheWarming": "off"`（pi 席位已同意）；`selfcheck-search-tools.mjs`
+   补 1168 的断言（pi 席位用镜像同版本的 `rg`、`fd` 与同参数的包装脚本复测过，同意合入后关闭）。→ 镜像构建通过。
 6. 文档：手册第 1 节、第 2 节表的版本号，新增「2.7 1.1.0 → 1.11.0 核对结果」（把本文第 4–8 节并进去，行号换成实现时核对的），
    第 3 节的 override 说明；手册第 2 节最后一行列出的其他位置。
 7. staging 演练（`runbooks/staging-rehearsal.md`）：先不带真实模型，从 v0.74.0 升到 PR 头，含两种回滚，再加一步「只回滚运行时镜像到
@@ -207,8 +215,8 @@
 |---|---|---|
 | 镜像内行为（node 24、rg 13.0.0、fd 10.5.2、构建自检） | 未验证，本次都在开发机 | 第 9 节第 7 步 |
 | 真实模型、真实内核、egress 代理下的一轮 | 未验证 | 第 9 节第 7 步与主机验收 |
-| `anthropic-messages`、`openai-responses` 两种 api 的真实请求形状 | 只有静态对比和 `model-refusal` / `outbound-policy` 测试；真实进程探针走的是 `openai-completions` | 真实模型演练；需要的话把探针的假模型换成另两种协议 |
-| 压缩（compaction）路径 | 未跑 | 真实模型演练里触发一次 |
+| `anthropic-messages`、`openai-responses` 两种 api 的真实请求形状 | `anthropic-messages` 的真实进程在假模型下已跑（pi 席位复测，第 4 节）；`openai-responses` 的真实进程和真实模型仍未验证 | 真实模型演练 |
+| 压缩（compaction）路径 | 假模型下已跑（pi 席位复测，第 4 节）；真实模型下未验证 | 真实模型演练里触发一次 |
 | `model` 段对入口提示词效果的影响 | 未验证 | 真实模型演练重跑对照用例 |
 | bundle 里内联 undici 的确切版本 | 以上游 CHANGELOG 为准，没有从 bundle 里读出版本号 | 实现 PR 按手册第 3 节确认 |
 | 1.11.0 发布才两天 | 上游可能很快出补丁版 | 实现 PR 开工时看一眼 `latest`；若已是 1.11.x，只补核这一小段差异 |
