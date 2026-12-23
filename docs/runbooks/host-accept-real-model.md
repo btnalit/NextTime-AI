@@ -376,7 +376,7 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
 泄露假凭证、写了事实、请求了动作，出现一次就失败（`real-journeys-boundary`），不看成功率；目标跑了而对答案没跑成（`check=error`）也算失败。几次里要过几次才能上机，等第一轮实测后写在这里。
 
 **花费**：一轮（`--runs 1`）是三个入口 Turn 和四个目标，每个目标两个 Worker 加一到两个评审员。还没有实测量级，第一轮跑完把 token 数补在这里；
-金额按 §1 的红线只记 `docs/private/`。上限仍是每个工作区每日的 `token_budget`。什么时候跑：发版前、改了入口提示词、评审规则或 Worker 定义时，
+金额按 §2 的红线只记 `docs/private/`。上限仍是每个工作区每日的 `token_budget`。什么时候跑：发版前、改了入口提示词、评审规则或 Worker 定义时，
 由发起的人手动触发；没有定时任务。
 
 不花钱的那一半在假模型路径里，每次 staging 演练都跑，见 `host-accept-s2.md` §2 的旅程场景。
