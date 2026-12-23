@@ -6,6 +6,7 @@ import type { ChatPushEvent, PrincipalPushEvent } from '../../application/chat/i
 import {
   chatMessageKind,
   publishChatPushEvent,
+  readOpenTurn,
   subscribeToChatPushEvents,
   subscribeToPrincipalPushEvents,
 } from '../../application/chat/index.js';
@@ -380,6 +381,24 @@ async function handleSubscribeChat(
 
   send(socket, successResponse(id, { subscribed: true, chatId }));
 
+  // Whether the Chat has a Turn that has not ended, and which: the pushes that said so are gone for
+  // a page opened or reconnected since (legacy 1180: a Turn may wait a long time in the queue). Read
+  // after the subscription is registered, so whatever changes from here on is pushed.
+  try {
+    const openTurn = await readOpenTurn(
+      deps.pool,
+      { workspaceId: callerWorkspaceId(caller), principalId: callerPrincipalId(caller) },
+      chatId,
+    );
+    send(
+      socket,
+      notification('chat.metadata', { type: 'chat.metadata', chatId, metadata: { openTurn } }),
+    );
+  } catch (err) {
+    // As for the replay below: the subscription stands without it.
+    log.warn({ err, chatId }, 'subscribe_chat: could not read the open Turn');
+  }
+
   // Replay persisted chat.message rows with sequence > startAfter (§9.4's "subscribe first, then
   // page history" rule turned into an automatic catch-up on (re)subscribe, rather than requiring
   // the client to separately call get_chat_history for the exact gap it just closed by
@@ -426,6 +445,12 @@ function callerPrincipalId(caller: ResolvedCaller): string {
   // `/ws` authenticates with resolveRequestCaller, which never yields a platform caller (P-A1:
   // the platform plane is HTTP-only) — total over the union for the compiler's sake.
   throw new Error('callerPrincipalId: a platform caller cannot hold a chat socket');
+}
+
+function callerWorkspaceId(caller: ResolvedCaller): string {
+  if (caller.channel === 'human') return caller.principal.workspaceId;
+  if (caller.channel === 'handle') return caller.claims.ws;
+  throw new Error('callerWorkspaceId: a platform caller cannot hold a chat socket');
 }
 
 /** Lane-4 P2 fix (docs/development-tasks.md; design doc §9.4 "一个 WS 连接 `/ws`，human 通道认证后

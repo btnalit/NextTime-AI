@@ -13,7 +13,13 @@ import type { ChatStreamPayload } from '@nexttime/shared';
  * `WsClient.subscribeChat`'s `onMessage`) — this reducer never sees those.
  */
 
-export type TurnStatus = 'idle' | 'running' | 'completed' | 'interrupted' | 'failed';
+export type TurnStatus = 'idle' | 'queued' | 'running' | 'completed' | 'interrupted' | 'failed';
+
+/** The Turn has not ended: running, or (legacy 1180) waiting for the agent to finish another of the
+ *  person's chats. The chat takes no other message until then, and either can be stopped. */
+export function isTurnOpen(status: TurnStatus): boolean {
+  return status === 'queued' || status === 'running';
+}
 
 export interface ToolCallRow {
   readonly toolCallId: string;
@@ -51,21 +57,27 @@ export const initialTurnState: TurnState = {
   toolCalls: [],
 };
 
-/** A Turn that has just started running, with nothing streamed yet. */
-function runningTurn(turnId: string): TurnState {
-  return { turnId, status: 'running', streamingText: '', streamPaused: false, toolCalls: [] };
+/** A Turn that has just started running, or begun to wait, with nothing streamed yet. */
+function openTurn(turnId: string, status: 'queued' | 'running'): TurnState {
+  return { turnId, status, streamingText: '', streamPaused: false, toolCalls: [] };
 }
 
 export type StreamAction =
-  /** Dispatched locally when `send_chat_message` succeeds (result.turnId); nothing on the wire
-   *  announces "TurnStarted" to the human channel (design doc §7.10's `TurnStarted` domain event
-   *  is host-bridge-internal). A Turn this page did not start is picked up from its first
-   *  `chat.stream` instead (see `stream`). */
-  | { readonly kind: 'turnStarted'; readonly turnId: string }
+  /** Dispatched locally when `send_chat_message` succeeds (`result.turnId`, `result.turnStatus`);
+   *  nothing on the wire announces "TurnStarted" to the human channel (design doc §7.10's
+   *  `TurnStarted` domain event is host-bridge-internal). A Turn this page did not start is picked
+   *  up from its first `chat.stream` instead (see `stream`), or from a push that says it waits. */
+  | {
+      readonly kind: 'turnStarted';
+      readonly turnId: string;
+      readonly status: 'queued' | 'running';
+    }
   /** One `chat.stream` push (WsClient's `onStream(turnId, payload)`). */
   | { readonly kind: 'stream'; readonly turnId: string; readonly payload: ChatStreamPayload }
   /** One `chat.metadata` push (WsClient's `onMetadata(metadata)`) — carries `{turnId, turnStatus}`
-   *  when a Turn ends (application/chat/event-sink.ts `turnEnded` case). */
+   *  when a Turn ends (application/chat/event-sink.ts `turnEnded` case), begins to wait, or leaves
+   *  the queue (application/chat/turn-queue.ts); and `{openTurn}`, the chat's Turn that has not
+   *  ended or `null`, each time this page subscribes or reconnects. */
   | { readonly kind: 'metadata'; readonly metadata: Readonly<Record<string, unknown>> };
 
 function isKnownTurnStatus(value: unknown): value is TurnStatus {
@@ -73,6 +85,7 @@ function isKnownTurnStatus(value: unknown): value is TurnStatus {
     value === 'completed' ||
     value === 'interrupted' ||
     value === 'failed' ||
+    value === 'queued' ||
     value === 'running' ||
     value === 'idle'
   );
@@ -123,8 +136,8 @@ export function streamReducer(state: TurnState, action: StreamAction): TurnState
   switch (action.kind) {
     case 'turnStarted':
       // Already following it (its first pushes came before the send's answer): keep what came.
-      if (state.turnId === action.turnId && state.status === 'running') return state;
-      return runningTurn(action.turnId);
+      if (state.turnId === action.turnId) return state;
+      return openTurn(action.turnId, action.status);
 
     case 'stream':
       if (action.turnId !== state.turnId) {
@@ -133,17 +146,34 @@ export function streamReducer(state: TurnState, action: StreamAction): TurnState
         // ran (legacy 673, its message landed late), or one another tab started. Follow it, so
         // the page shows it and can stop it. While one is running here, another's is stale.
         if (state.status === 'running') return state;
-        return applyStreamPayload(runningTurn(action.turnId), action.payload);
+        return applyStreamPayload(openTurn(action.turnId, 'running'), action.payload);
       }
-      return applyStreamPayload(state, action.payload);
+      // What streams is running, whatever was last said of it.
+      return applyStreamPayload(
+        state.status === 'queued' ? { ...state, status: 'running' } : state,
+        action.payload,
+      );
 
     case 'metadata': {
-      const { turnId, turnStatus } = action.metadata as {
-        turnId?: unknown;
-        turnStatus?: unknown;
-      };
-      if (typeof turnId !== 'string' || turnId !== state.turnId) return state;
-      if (!isKnownTurnStatus(turnStatus)) return state;
+      const { openTurn: snapshot } = action.metadata as { openTurn?: unknown };
+      if (snapshot === null) {
+        // Its end was pushed while this page was not connected; the messages say how it went.
+        return isTurnOpen(state.status) ? { ...state, status: 'idle' } : state;
+      }
+      const { turnId, turnStatus } = (
+        typeof snapshot === 'object' ? snapshot : action.metadata
+      ) as { turnId?: unknown; turnStatus?: unknown };
+      if (typeof turnId !== 'string' || !isKnownTurnStatus(turnStatus)) return state;
+      const open = turnStatus === 'queued' || turnStatus === 'running';
+      if (turnId !== state.turnId) {
+        // One another tab started, or this page's from before it was opened again. What the kernel
+        // says on subscribing holds even against a Turn that is open here: that one ended while
+        // this page was not connected, since a chat has one open Turn.
+        const followed = snapshot !== undefined || !isTurnOpen(state.status);
+        return open && followed ? openTurn(turnId, turnStatus) : state;
+      }
+      // A Turn that has ended stays ended: this was on its way when it did.
+      if (open && !isTurnOpen(state.status)) return state;
       return { ...state, status: turnStatus };
     }
 

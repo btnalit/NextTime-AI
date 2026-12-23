@@ -1,3 +1,4 @@
+import { TURN_NOT_STARTED_REASON_VALUES, type TurnNotStartedReason } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import { formatDateTime } from './format.js';
 import type { Translate } from './i18n.js';
@@ -9,6 +10,7 @@ import {
   modelCallFailedReading,
   modelRefusedText,
   systemStatusLineFromMessage,
+  turnNotStartedReading,
   turnNotStartedText,
 } from './system-status.js';
 import type { ChatMessage } from './ws-client.js';
@@ -442,6 +444,44 @@ describe('system.turn_not_started (legacy 515)', () => {
       turnNotStartedText(line('evaluation_paused'), zh),
     );
     expect(turnNotStartedText(line(null), zh, 'admin_agent')).toBe('kernel text');
+  });
+});
+
+describe('system.turn_not_started: every reason the kernel gives reads in the reader’s language (legacy 1180)', () => {
+  const zh: Translate = (text) => text;
+  const en: Translate = (_zh, text) => text;
+  const reading = (reason: TurnNotStartedReason, t: Translate) =>
+    turnNotStartedReading(
+      { variant: 'turn_not_started', text: 'kernel text', turnId: 'turn-1', reason },
+      t,
+    );
+
+  it.each(TURN_NOT_STARTED_REASON_VALUES)('%s', (reason) => {
+    const line = systemStatusLineFromMessage(
+      chatMessage({ kind: 'system.turn_not_started', text: 'kernel text', turnId: 't', reason }),
+    );
+    expect(line).toMatchObject({ reason });
+    const [inZh, inEn] = [reading(reason, zh), reading(reason, en)];
+    expect(inZh.text).not.toContain('kernel text');
+    expect(inZh.text).toMatch(/[\u4e00-\u9fff]/);
+    expect(inEn.text).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(inEn.label).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(inEn.text).not.toContain('kernel text');
+  });
+
+  it('is red where someone has to change something first, amber where sending it again comes first', () => {
+    const tones = Object.fromEntries(
+      TURN_NOT_STARTED_REASON_VALUES.map((reason) => [reason, reading(reason, zh).tone]),
+    );
+    expect(tones).toEqual({
+      evaluation_withheld: 'danger',
+      evaluation_paused: 'danger',
+      not_allowed: 'danger',
+      agent_unavailable: 'warn',
+      agent_busy: 'warn',
+      waited_too_long: 'warn',
+      agent_start_failed: 'warn',
+    });
   });
 });
 

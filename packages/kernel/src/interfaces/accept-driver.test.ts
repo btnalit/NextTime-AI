@@ -398,7 +398,13 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
             sendChatParams.push(params ?? {});
             const chatId = params?.chatId;
             const text = params?.text;
-            reply({ turnId: 'turn-1' });
+            const waits = text === 'behind another chat';
+            reply({ turnId: 'turn-1', turnStatus: waits ? 'queued' : 'running' });
+            if (waits || text === 'sent back to wait') {
+              for (const turnStatus of ['queued', 'running']) {
+                push('chat.metadata', { chatId, metadata: { turnId: 'turn-1', turnStatus } });
+              }
+            }
             if (text !== 'never settles') {
               setTimeout(() => {
                 if (text === 'approve please') {
@@ -618,9 +624,22 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
     expect(kv.get('CHAT_ID')).toBe('chat-1');
     expect(kv.get('TURN_ID')).toBe('turn-1');
     expect(kv.get('TURN_STATUS')).toBe('completed');
+    expect(kv.get('TURN_QUEUED')).toBe('0');
     expect(kv.get('ECHO_SEEN')).toBe('1');
     expect(kv.get('HISTORY_COUNT')).toBe('2');
   });
+
+  // Legacy 1180: a Turn that waits for another Chat's pushes its status on the way to its end.
+  it.each(['behind another chat', 'sent back to wait'])(
+    'send-and-wait: a Turn that waits (%s) is waited for until it ends, and says it waited',
+    async (text) => {
+      const { code, kv } = await runDriver(['send-and-wait', 'tok', '', text, '3000'], env());
+      expect(code).toBe(0);
+      expect(kv.get('TURN_STATUS')).toBe('completed');
+      expect(kv.get('TURN_QUEUED')).toBe('1');
+      expect(kv.get('ECHO_SEEN')).toBe('1');
+    },
+  );
 
   it('send-and-wait: non-strict timeout reports empty TURN_STATUS and exits 0 with no new_chat call', async () => {
     const { code, kv } = await runDriver(

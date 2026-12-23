@@ -208,7 +208,7 @@ describe('SystemMessageContentSchema', () => {
     ).toThrow();
   });
 
-  it('rejects system.turn_not_started whose reason is not an EvaluationStartRefusal', () => {
+  it('rejects system.turn_not_started whose reason is not a TurnNotStartedReason', () => {
     expect(() =>
       SystemMessageContentSchema.parse({
         kind: 'system.turn_not_started',

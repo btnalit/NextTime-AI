@@ -63,7 +63,8 @@ export interface TurnAttributionRecord {
   readonly chatId: string | null;
   readonly status: TurnStatus;
   readonly startedBy: string | null;
-  readonly startedAt: Date;
+  /** Null while the Turn waits in the queue, and when it ended there (legacy 1180). */
+  readonly startedAt: Date | null;
   readonly endedAt: Date | null;
   readonly procedure: ProcedureClaimRecord | null;
   readonly outcome: ObjectiveOutcomeRecord | null;
@@ -161,6 +162,7 @@ interface TurnDbRow extends OutcomeDbRow {
   status: TurnStatus;
   started_by: string | null;
   created_at: Date;
+  started_at: Date | null;
   ended_at: Date | null;
   procedure_id: string | null;
   procedure_version: number | null;
@@ -169,7 +171,7 @@ interface TurnDbRow extends OutcomeDbRow {
 }
 
 const TURN_ATTRIBUTION_SELECT = `
-  select a.id, a.chat_id, a.status, a.started_by, a.created_at, a.ended_at,
+  select a.id, a.chat_id, a.status, a.started_by, a.created_at, a.started_at, a.ended_at,
          c.procedure_id, c.procedure_version, c.claimed_at, p.name as procedure_name,
          o.outcome, o.given_by, o.given_at, o.revision, o.previous_outcome
   from activities a
@@ -187,7 +189,7 @@ function mapTurn(
     chatId: row.chat_id,
     status: row.status,
     startedBy: row.started_by,
-    startedAt: row.created_at,
+    startedAt: row.started_at,
     endedAt: row.ended_at,
     procedure:
       row.procedure_id !== null && row.procedure_version !== null && row.claimed_at !== null
@@ -282,11 +284,11 @@ export async function listChatTurns(
      limit $5`,
     [workspaceId, chatId, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
   );
-  const rows = await mapTurns(client, workspaceId, result.rows.slice(0, limit + 1));
-  const items = rows.slice(0, limit);
-  const last = items[items.length - 1];
-  return rows.length > limit && last
-    ? { items, nextCursor: encodeTurnCursor(last.startedAt, last.id) }
+  const page = result.rows.slice(0, limit);
+  const items = await mapTurns(client, workspaceId, page);
+  const last = page[page.length - 1];
+  return result.rows.length > limit && last
+    ? { items, nextCursor: encodeTurnCursor(last.created_at, last.id) }
     : { items };
 }
 
@@ -323,9 +325,9 @@ export async function markTurnOutcome(
       `Turn ${turnId}: only the person who sent its message may mark its outcome`,
     );
   }
-  if (turnRow.status === 'running') {
+  if (turnRow.status === 'running' || turnRow.status === 'queued') {
     throw new ObjectiveOutcomeConflictError(
-      `Turn ${turnId}: still running — mark its outcome once the reply has finished`,
+      `Turn ${turnId}: still ${turnRow.status} — mark its outcome once the reply has finished`,
     );
   }
 

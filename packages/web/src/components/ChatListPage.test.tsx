@@ -27,6 +27,7 @@ function chat(overrides: Partial<ChatWire> = {}): ChatWire {
     // individual fixtures below override `lastActivityAt` where the test cares about it.
     lastActivityAt: '2026-09-01T00:00:00.000Z',
     hasRunningTurn: false,
+    hasQueuedTurn: false,
     agentKind: 'entry',
     ...overrides,
   };
@@ -198,6 +199,19 @@ describe('ChatListPage activity subtitle (S8 W4, audit C1)', () => {
     await screen.findByTestId('chats-list');
     const row = screen.getByTestId('chat-row');
     expect(within(row).getByTestId('chat-running-chip').textContent).toBe('运行中');
+  });
+
+  it('shows a waiting chip when the Chat’s message waits for the agent (legacy 1180)', async () => {
+    const client = scriptedClient({
+      list_chats: () => ({
+        items: [chat({ id: 'c-queued', title: 'Ops chat', hasQueuedTurn: true })],
+      }),
+    });
+    renderList(client);
+    await screen.findByTestId('chats-list');
+    const row = screen.getByTestId('chat-row');
+    expect(within(row).getByTestId('chat-queued-chip').textContent).toBe('排队中');
+    expect(within(row).queryByTestId('chat-running-chip')).toBeNull();
   });
 });
 

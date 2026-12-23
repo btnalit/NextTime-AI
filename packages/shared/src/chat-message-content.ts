@@ -4,7 +4,6 @@ import {
   ActionRequestFailureKindSchema,
   ActionRequestStatusSchema,
   BlastRadiusSchema,
-  EvaluationStartRefusalSchema,
   GoalOutcomeBasisSchema,
   GoalOutcomeSchema,
   GoalRunPauseReasonSchema,
@@ -12,6 +11,7 @@ import {
   LlmRefusalScopeSchema,
   TaskStatusSchema,
   TriggerRevisionStatusSchema,
+  TurnNotStartedReasonSchema,
 } from './enums.js';
 import { StepKeySchema } from './goal-plan.js';
 import { GOAL_RUN_CHANGE_VALUES } from './transitions.js';
@@ -145,13 +145,14 @@ const SystemModelRefusedContent = z.object({
  * (`evaluation_withheld`), or the seal has paused the agents acting for the person who sent it
  * (`evaluation_paused`) — so the Turn ended `failed` with no reply. Written into that Turn's chat
  * (`turnId`) by the kernel when it ends the Turn. Says which, never what was withheld: neither is
- * something the person who sent the message can change by sending it again.
+ * something the person who sent the message can change by sending it again. Legacy 1180 added the
+ * other ways a Turn ends before the agent has the message (`TURN_NOT_STARTED_REASON_VALUES`).
  */
 const SystemTurnNotStartedContent = z.object({
   kind: z.literal('system.turn_not_started'),
   text: z.string(),
   turnId: z.string(),
-  reason: EvaluationStartRefusalSchema,
+  reason: TurnNotStartedReasonSchema,
 });
 
 /**

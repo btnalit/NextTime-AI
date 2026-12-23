@@ -23,6 +23,7 @@ import type {
   RuntimeImageInventory,
   TaskSupervisorClientPort,
 } from '../../adapters/supervisor-client/index.js';
+import { adminAgentTurnSql } from '../../substrate/epistemic/index.js';
 import { externalCallInTransaction } from '../../substrate/tx-external-call/index.js';
 import { attachmentParserHealth, attachmentProcessingReadout } from '../attachment/processing.js';
 import { listGateInstances } from '../gates/store.js';
@@ -586,9 +587,9 @@ export const rollbackRuntimeImageHandler: CapabilityHandler = async (
  *  entry container back. */
 async function hasInFlightTurn(client: PoolClient, principalId: string): Promise<boolean> {
   const result = await client.query(
-    `select 1 from activities
-      where kind = 'agent_turn' and status = 'running' and started_by = $1
-        and coalesce(metadata ->> 'sessionKind', '') <> 'admin_agent'
+    `select 1 from activities a
+      where a.kind = 'agent_turn' and a.status = 'running' and a.started_by = $1
+        and not ${adminAgentTurnSql('a')}
       limit 1`,
     [principalId],
   );

@@ -362,7 +362,10 @@ export function ChatListPane({
                             />
                           </div>
                         </div>
-                        {archived || chat.hasRunningTurn || chat.agentKind === 'admin_agent' ? (
+                        {archived ||
+                        chat.hasRunningTurn ||
+                        chat.hasQueuedTurn ||
+                        chat.agentKind === 'admin_agent' ? (
                           <div className="chat-row-line2 text-3">
                             {archived ? (
                               <span className="row-wrap">
@@ -385,6 +388,17 @@ export function ChatListPane({
                                 data-testid="chat-running-chip"
                               >
                                 {t('运行中', 'Running')}
+                              </span>
+                            ) : chat.hasQueuedTurn ? (
+                              <span
+                                className="chip chip-s chip-neutral"
+                                data-testid="chat-queued-chip"
+                                title={t(
+                                  '智能体正在处理另一个对话，答完后自动开始',
+                                  'The agent is on another chat; this one starts by itself after it',
+                                )}
+                              >
+                                {t('排队中', 'Waiting')}
                               </span>
                             ) : null}
                             {chat.agentKind === 'admin_agent' ? (

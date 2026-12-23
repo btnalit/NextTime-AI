@@ -31,6 +31,11 @@ export const ChatWireSchema = z
      *  — read back from the same partial unique index `sendChatMessage` relies on
      *  (`activities_one_running_turn_per_chat_uidx`), not a second source of truth. */
     hasRunningTurn: z.boolean(),
+    /** Legacy 1180: whether the Chat's message is waiting (`status='queued'`) for the person's agent
+     *  to finish another of their chats. Never true together with `hasRunningTurn` (at most one
+     *  unfinished Turn per Chat, `activities_one_open_turn_per_chat_uidx`). Says that it waits,
+     *  not for which Chat: a workspace-visible Chat has other readers. */
+    hasQueuedTurn: z.boolean(),
     /** S11 AA4c (migrations/core/0053): `entry` — the person's entry agent; `admin_agent` — a
      *  platform administrator's admin agent, in a trial workspace, private to the person who
      *  started it. Set by `new_chat`, never changed. */

@@ -52,6 +52,7 @@ function chatRow(overrides: Partial<ChatWire> = {}): ChatWire {
     archivedAt: null,
     lastActivityAt: '2026-09-01T00:00:00.000Z',
     hasRunningTurn: false,
+    hasQueuedTurn: false,
     agentKind: 'entry',
     ...overrides,
   };
@@ -1024,6 +1025,87 @@ describe('ChatPage send that got no answer (legacy 673)', () => {
 
 // S10 E3-1c (UX acceptance of #813, P3): the evaluation seal stops a chat message only at the
 // entry agent's Turn, so the composer's note names the message and nothing about a Worker.
+describe('ChatPage message that waits for the agent (legacy 1180)', () => {
+  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement;
+
+  async function sendQueued(fake: FakeClient): Promise<void> {
+    (fake.client.sendChatMessage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      messageId: 'm-1',
+      sequence: 1,
+      turnId: 'turn-1',
+      changed: true,
+      turnStatus: 'queued',
+    });
+    renderChat(fake.client, scriptedHttp({}));
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => fake.caughtUp());
+    fireEvent.change(box(), { target: { value: 'restart web-1' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await screen.findByTestId('chat-queued');
+  }
+
+  it('says it waits for another chat and holds the box, then runs and answers by itself', async () => {
+    const fake = fakeClient();
+    await sendQueued(fake);
+    expect(screen.getByTestId('chat-queued').textContent).toBe(
+      '排队中：智能体正在处理另一个对话，答完后自动开始，不用重发。',
+    );
+    expect(screen.getByText('排队中')).toBeTruthy();
+    expect(screen.queryByText('回复中')).toBeNull();
+    expect(box().value).toBe('');
+    expect(box().disabled).toBe(true);
+    expect(box().placeholder).toBe('这条消息在排队…');
+
+    act(() => handlersOf(fake).onMetadata({ turnId: 'turn-1', turnStatus: 'running' }));
+    expect(screen.queryByTestId('chat-queued')).toBeNull();
+    expect(screen.getByText('回复中')).toBeTruthy();
+    act(() => fake.stream('turn-1', { streamKind: 'textDelta', delta: 'On it' }));
+    expect(document.querySelector('.message-streaming .message-text')?.textContent).toContain(
+      'On it',
+    );
+    act(() => handlersOf(fake).onMetadata({ turnId: 'turn-1', turnStatus: 'completed' }));
+    expect(box().disabled).toBe(false);
+    expect(fake.client.sendChatMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('can be taken out of the queue; the box opens again', async () => {
+    const fake = fakeClient();
+    await sendQueued(fake);
+    fireEvent.click(screen.getByRole('button', { name: '取消排队' }));
+    await waitFor(() => expect(fake.client.stopAgent).toHaveBeenCalledWith('chat-1'));
+    act(() => handlersOf(fake).onMetadata({ turnId: 'turn-1', turnStatus: 'interrupted' }));
+    expect(screen.queryByTestId('chat-queued')).toBeNull();
+    expect(screen.queryByRole('button', { name: '取消排队' })).toBeNull();
+    expect(box().disabled).toBe(false);
+  });
+
+  it('still says so after a reload, and after a connection that was gone while it started and ended', async () => {
+    const fake = fakeClient();
+    renderChat(fake.client, scriptedHttp({}));
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    // What the kernel answers a subscription with, on opening the page and on every reconnect.
+    act(() =>
+      handlersOf(fake).onMetadata({ openTurn: { turnId: 'turn-1', turnStatus: 'queued' } }),
+    );
+    act(() => fake.caughtUp());
+    expect(screen.getByTestId('chat-queued')).toBeTruthy();
+    expect(screen.queryByTestId('chat-empty')).toBeNull();
+    expect(box().disabled).toBe(true);
+
+    act(() => handlersOf(fake).onMetadata({ openTurn: null }));
+    expect(screen.queryByTestId('chat-queued')).toBeNull();
+    expect(box().disabled).toBe(false);
+  });
+
+  it('names the admin agent in its own chats', async () => {
+    const fake = fakeClient({}, chatRow({ agentKind: 'admin_agent' }));
+    await sendQueued(fake);
+    await waitFor(() =>
+      expect(screen.getByTestId('chat-queued').textContent).toContain('管理员智能体正在处理'),
+    );
+  });
+});
+
 describe('ChatPage send refused for evaluation content (S10 E3-1c)', () => {
   it('says the message was neither sent nor saved, and nothing about a Worker or the audit log', async () => {
     const fake = fakeClient();

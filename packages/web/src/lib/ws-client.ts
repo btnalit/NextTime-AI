@@ -167,7 +167,7 @@ export interface SendChatMessageResult {
   readonly sequence: number;
   readonly turnId: string;
   readonly changed?: boolean;
-  readonly turnStatus?: 'running' | 'completed' | 'interrupted' | 'failed';
+  readonly turnStatus?: 'queued' | 'running' | 'completed' | 'interrupted' | 'failed';
 }
 
 /** Handlers a `subscribeChat` caller supplies. `onMessage` fires at most once per distinct

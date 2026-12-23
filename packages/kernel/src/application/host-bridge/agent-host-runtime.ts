@@ -1,4 +1,4 @@
-import type { EvaluationStartRefusal, Role } from '@nexttime/shared';
+import type { EvaluationStartRefusal, Role, TurnNotStartedReason } from '@nexttime/shared';
 import { AGENT_HOST_SPAWN_TIMEOUT_MS, AGENT_HOST_TURN_STARTUP_MS } from '@nexttime/shared';
 import type {
   AgentHostToKernelFrame,
@@ -24,6 +24,7 @@ import { GATEKEEPER_RESOURCE_SCOPE_KEY } from '../../governance/policy/index.js'
 import {
   ADMIN_AGENT_HANDLE_MAX_TTL_SECONDS,
   AdminAgentRefused,
+  AdminAgentSessionEndedError,
   adminAgentRefusal,
   issueAdminAgentHandle,
   loadAdminAgentSystemPrompt,
@@ -306,6 +307,8 @@ type AcceptOutcome =
       readonly alreadyEnded?: false;
       /** R-55: no answer within `turnAcceptedTimeoutMs` — agent-host may still be starting it. */
       readonly timedOut?: true;
+      /** Legacy 1180: refused only because the resident is still on this other Turn. */
+      readonly busyTurnId?: string;
     }
   /** The Turn ended (a `turnEnded` runtime event arrived) before agent-host ever accepted it —
    *  e.g. the entry container exited during startup and agent-host reported `interrupted`. The
@@ -346,6 +349,7 @@ export class AgentHostRuntime implements AgentRuntime {
   /** Turn-end ordering: the tail of each Turn's sink chain — see `sinkInOrder`. An entry exists
    *  only while that Turn has sink work queued or running. */
   private readonly turnSinkChains = new Map<string, Promise<void>>();
+  private readonly readyListeners = new Set<() => void>();
 
   constructor(deps: AgentHostRuntimeDeps) {
     this.pool = deps.pool;
@@ -415,7 +419,16 @@ export class AgentHostRuntime implements AgentRuntime {
         this.resolvePendingAccept(frame.turnId, { ok: true });
         return;
       case 'turnRejected':
-        this.resolvePendingAccept(frame.turnId, { ok: false, reason: frame.reason });
+        // Legacy 1180: busy with this very Turn — it got the message before, and has it.
+        if (frame.busyTurnId === frame.turnId) {
+          this.resolvePendingAccept(frame.turnId, { ok: true });
+          return;
+        }
+        this.resolvePendingAccept(frame.turnId, {
+          ok: false,
+          reason: frame.reason,
+          ...(frame.busyTurnId === undefined ? {} : { busyTurnId: frame.busyTurnId }),
+        });
         return;
       case 'runtimeEvent':
         void this.handleRuntimeEvent(frame.event);
@@ -452,7 +465,7 @@ export class AgentHostRuntime implements AgentRuntime {
           turnId: input.turnId,
         }),
       );
-      await this.emitEnded(input, 'failed');
+      await this.emitEnded(input, 'failed', 'agent_unavailable');
       return;
     }
 
@@ -561,7 +574,7 @@ export class AgentHostRuntime implements AgentRuntime {
           error: String(err),
         }),
       );
-      await this.emitEnded(input, turn.stopRequested ? 'interrupted' : 'failed');
+      await this.emitNotStarted(input, turn, 'agent_start_failed');
       return undefined;
     }
   }
@@ -615,7 +628,13 @@ export class AgentHostRuntime implements AgentRuntime {
           error: String(err),
         }),
       );
-      await this.emitEnded(input, turn.stopRequested ? 'interrupted' : 'failed');
+      await this.emitNotStarted(
+        input,
+        turn,
+        err instanceof AdminAgentRefused || err instanceof AdminAgentSessionEndedError
+          ? 'not_allowed'
+          : 'agent_start_failed',
+      );
       return undefined;
     }
   }
@@ -636,12 +655,12 @@ export class AgentHostRuntime implements AgentRuntime {
     const withheld = await this.startWithheld(input, systemPrompt, skillsInline);
     if (withheld !== null) {
       this.activeTurns.delete(input.turnId);
-      // Legacy 515: the chat is told why — unless a stop came first (the person ended it), or the
-      // check could not run (nothing was found to say).
-      await this.emitEnded(
+      // Legacy 515: the chat is told why — unless a stop came first (the person ended it). A check
+      // that could not run found nothing: the agent just could not be started.
+      await this.emitNotStarted(
         input,
-        turn.stopRequested ? 'interrupted' : 'failed',
-        turn.stopRequested || withheld === 'unchecked' ? undefined : withheld,
+        turn,
+        withheld === 'unchecked' ? 'agent_start_failed' : withheld,
       );
       return;
     }
@@ -665,7 +684,7 @@ export class AgentHostRuntime implements AgentRuntime {
           turnId: input.turnId,
         }),
       );
-      await this.emitEnded(input, 'failed');
+      await this.emitEnded(input, 'failed', 'agent_unavailable');
       return;
     }
 
@@ -680,7 +699,7 @@ export class AgentHostRuntime implements AgentRuntime {
           reason: sent.reason,
         }),
       );
-      await this.emitEnded(input, 'failed');
+      await this.emitEnded(input, 'failed', 'agent_unavailable');
       return;
     }
     turn.sent = true;
@@ -700,6 +719,10 @@ export class AgentHostRuntime implements AgentRuntime {
       // R-55: agent-host may still be starting it — tell it to stop, or it answers after the Turn
       // is already `failed` (any later frame for it is dropped, untracked, either way).
       if (outcome.timedOut) this.sendStopFrame(input.turnId, input.principalId, input.agentKind);
+      if (outcome.busyTurnId !== undefined && !turn.stopRequested) {
+        this.handBackBusyTurn(input, outcome.busyTurnId);
+        return;
+      }
       this.log(
         JSON.stringify({
           level: 'error',
@@ -708,7 +731,34 @@ export class AgentHostRuntime implements AgentRuntime {
           reason: outcome.reason,
         }),
       );
-      void this.emitEnded(input, turn.stopRequested ? 'interrupted' : 'failed');
+      void this.emitNotStarted(input, turn, 'agent_start_failed');
+    });
+  }
+
+  /** Legacy 1180: agent-host is still on `busyTurnId` and did not take `input`'s Turn, which goes
+   *  back to the queue. One this runtime no longer tracks has ended for the kernel — a restart of
+   *  the kernel, an accept timeout — and nothing it does is recorded any more
+   *  (`handleRuntimeEvent`), so it is told to stop: the agent must not run on under a Turn that says
+   *  it ended (R-55), and the person's next message is waiting for it. */
+  private handBackBusyTurn(input: StartTurnInput, busyTurnId: string): void {
+    const stop = !this.activeTurns.has(busyTurnId);
+    this.log(
+      JSON.stringify({
+        level: 'warn',
+        msg: 'agent-host-runtime: agent-host is still on another turn — this one goes back to the queue',
+        turnId: input.turnId,
+        busyTurnId,
+        stoppingBusyTurn: stop,
+      }),
+    );
+    if (stop) this.sendStopFrame(busyTurnId, input.principalId, input.agentKind);
+    void this.sinkInOrder({
+      type: 'agentBusy',
+      workspaceId: input.workspaceId,
+      chatId: input.chatId,
+      turnId: input.turnId,
+      principalId: input.principalId,
+      startAttempt: input.startAttempt ?? 1,
     });
   }
 
@@ -940,6 +990,11 @@ export class AgentHostRuntime implements AgentRuntime {
   }
 
   private handleHello(instanceId: string): void {
+    this.reconcileInstance(instanceId);
+    for (const listener of this.readyListeners) listener();
+  }
+
+  private reconcileInstance(instanceId: string): void {
     const isRestart =
       this.lastHelloInstanceId !== undefined && this.lastHelloInstanceId !== instanceId;
     // R-56: a new agent-host process numbers its frames from 1 again.
@@ -1004,7 +1059,8 @@ export class AgentHostRuntime implements AgentRuntime {
   /**
    * S10 E3-1c: whether what this Turn would start the entry agent with — its system prompt and the
    * Skills it mounts — carries evaluation content (`application/eval-seal`), read as the person in
-   * their workspace like the reads above. A refusal is audited (`entry_start`), saying for whom
+   * their workspace like the reads above. The person's message too (legacy 1180): it was checked
+   * when it was sent, which for a queued Turn may be a while ago. A refusal is audited (`entry_start`), saying for whom
    * and nothing of what. Fails closed: a check that cannot run counts as withheld, logged with its
    * reason and none of the content, and audited as nothing (nothing was found).
    *
@@ -1026,7 +1082,10 @@ export class AgentHostRuntime implements AgentRuntime {
     try {
       withheld = await withWorkspace(this.pool, { workspaceId, principalId }, async (client) => {
         held = await hasActiveSealHold(client, workspaceId, principalId);
-        return held || sealWithholds(client, workspaceId, { systemPrompt, skillsInline });
+        return (
+          held ||
+          sealWithholds(client, workspaceId, { message: input.prompt, systemPrompt, skillsInline })
+        );
       });
     } catch (err) {
       this.log(
@@ -1065,7 +1124,7 @@ export class AgentHostRuntime implements AgentRuntime {
   private async emitEnded(
     input: StartTurnInput,
     status: 'failed' | 'interrupted',
-    notStarted?: EvaluationStartRefusal,
+    notStarted?: TurnNotStartedReason,
   ): Promise<void> {
     await this.sinkInOrder({
       type: 'turnEnded',
@@ -1076,6 +1135,29 @@ export class AgentHostRuntime implements AgentRuntime {
       turnId: input.turnId,
       principalId: input.principalId,
     });
+  }
+
+  /** Ends a Turn whose agent never got the message: `failed`, its chat told `reason` (legacy 1180) —
+   *  or `interrupted` when the person had asked to stop it, who needs no telling. */
+  private emitNotStarted(
+    input: StartTurnInput,
+    turn: ActiveTurn,
+    reason: TurnNotStartedReason,
+  ): Promise<void> {
+    return turn.stopRequested
+      ? this.emitEnded(input, 'interrupted')
+      : this.emitEnded(input, 'failed', reason);
+  }
+
+  /** `AgentRuntime.ready`: an agent-host is connected. */
+  ready(): boolean {
+    return this.link !== undefined;
+  }
+
+  /** `AgentRuntime.onReady`: after agent-host's `hello`, by when the Turns a previous process of it
+   *  left are dealt with. */
+  onReady(listener: () => void): void {
+    this.readyListeners.add(listener);
   }
 
   /** `AgentRuntime.ownsTurnEnd`: this runtime still carries `turnId`, or still has events for it

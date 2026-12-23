@@ -494,6 +494,7 @@ describe('AgentHostRuntime — startTurn with no agent-host connected', () => {
       {
         type: 'turnEnded',
         status: 'failed',
+        notStarted: 'agent_unavailable',
         workspaceId: input.workspaceId,
         chatId: input.chatId,
         turnId: input.turnId,
@@ -694,6 +695,7 @@ describe('AgentHostRuntime — startTurn and the evaluation seal', () => {
       {
         type: 'turnEnded',
         status: 'failed',
+        notStarted: 'agent_start_failed',
         workspaceId,
         chatId: input.chatId,
         turnId: input.turnId,
@@ -1151,6 +1153,7 @@ describe('AgentHostRuntime — startTurn happy path', () => {
     expect(events).toContainEqual({
       type: 'turnEnded',
       status: 'failed',
+      notStarted: 'agent_start_failed',
       workspaceId,
       chatId: second.chatId,
       turnId: second.turnId,
@@ -1351,6 +1354,8 @@ describe('AgentHostRuntime — legacy 434 a read that fails ends the entry Turn,
     return {
       type: 'turnEnded',
       status,
+      // Legacy 1180: a Turn that ends without having started says so in its chat.
+      ...(status === 'failed' ? { notStarted: 'agent_start_failed' } : {}),
       workspaceId: input.workspaceId,
       chatId: input.chatId,
       turnId: input.turnId,
@@ -1570,12 +1575,156 @@ describe('AgentHostRuntime — turnRejected and accept timeout', () => {
       {
         type: 'turnEnded',
         status: 'failed',
+        notStarted: 'agent_start_failed',
         workspaceId: input.workspaceId,
         chatId: input.chatId,
         turnId: input.turnId,
         principalId: input.principalId,
       },
     ]);
+  });
+
+  /** Legacy 1180: a runtime that sent `first`, then `second`, of the same person. */
+  async function twoSent() {
+    const { pool } = createFakePool();
+    const { sink, events } = createFakeSink();
+    const runtime = new AgentHostRuntime({
+      pool,
+      sink,
+      privateKey: await ephemeralPrivateKey(),
+      kernelLlmUrl: 'http://llm-proxy:8082',
+      log: () => {},
+    });
+    const { link, sent } = createFakeLink();
+    runtime.connect(link);
+    const first = startTurnInput();
+    await runtime.startTurn(first);
+    runtime.handleFrame({ type: 'turnAccepted', turnId: first.turnId });
+    const second = startTurnInput({
+      workspaceId: first.workspaceId,
+      principalId: first.principalId,
+      startAttempt: 3,
+    });
+    await runtime.startTurn(second);
+    const agentBusy = {
+      type: 'agentBusy',
+      workspaceId: second.workspaceId,
+      chatId: second.chatId,
+      turnId: second.turnId,
+      principalId: second.principalId,
+      startAttempt: 3,
+    };
+    return { runtime, events, sent, first, second, agentBusy };
+  }
+
+  it('legacy 1180: refused because the agent is on another Turn, it is handed back, not ended — the other one runs on', async () => {
+    const { runtime, events, sent, first, second, agentBusy } = await twoSent();
+    runtime.handleFrame({
+      type: 'turnRejected',
+      turnId: second.turnId,
+      reason: 'principal already has an active turn',
+      busyTurnId: first.turnId,
+    });
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    expect(events).toEqual([agentBusy]);
+    expect(sent.filter((frame) => frame.type === 'stopTurn')).toEqual([]);
+    // Not tracked any more: it can be started again later.
+    expect(runtime.ownsTurnEnd(second.turnId)).toBe(false);
+    await runtime.startTurn(second);
+    expect(sent.filter((frame) => frame.type === 'startTurn')).toHaveLength(3);
+  });
+
+  it('legacy 1180: the Turn agent-host is still on, when this kernel no longer knows it, is told to stop', async () => {
+    const { runtime, events, sent, second, agentBusy } = await twoSent();
+    const unknown = randomUUID();
+    runtime.handleFrame({
+      type: 'turnRejected',
+      turnId: second.turnId,
+      reason: 'principal already has an active turn',
+      busyTurnId: unknown,
+    });
+    await vi.waitFor(() => expect(events).toEqual([agentBusy]));
+    expect(sent.at(-1)).toEqual({
+      type: 'stopTurn',
+      turnId: unknown,
+      principalId: second.principalId,
+    });
+  });
+
+  it('legacy 1180: a Turn stopped before it was refused as busy ends interrupted, not queued again', async () => {
+    const { runtime, events, first, second } = await twoSent();
+    await runtime.stopTurn(second.turnId);
+    runtime.handleFrame({
+      type: 'turnRejected',
+      turnId: second.turnId,
+      reason: 'principal already has an active turn',
+      busyTurnId: first.turnId,
+    });
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    expect(events).toEqual([
+      expect.objectContaining({
+        type: 'turnEnded',
+        status: 'interrupted',
+        turnId: second.turnId,
+      }),
+    ]);
+  });
+
+  it('legacy 1180: refused because agent-host is on this very Turn, it is running there and stays tracked', async () => {
+    const { runtime, events, sent, second } = await twoSent();
+    runtime.handleFrame({
+      type: 'turnRejected',
+      turnId: second.turnId,
+      reason: 'principal already has an active turn',
+      busyTurnId: second.turnId,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events).toEqual([]);
+    expect(runtime.ownsTurnEnd(second.turnId)).toBe(true);
+    expect(sent.filter((frame) => frame.type === 'stopTurn')).toEqual([]);
+  });
+
+  it('legacy 1180: tells who waits for it that it is ready on agent-host’s hello, the Turns of a process that is gone ended first', async () => {
+    const { pool } = createFakePool();
+    const { sink, events } = createFakeSink();
+    const runtime = new AgentHostRuntime({
+      pool,
+      sink,
+      privateKey: await ephemeralPrivateKey(),
+      kernelLlmUrl: 'http://llm-proxy:8082',
+      log: () => {},
+    });
+    const { link } = createFakeLink();
+    const endedAtReady: number[] = [];
+    runtime.onReady(() => endedAtReady.push(events.length));
+    runtime.connect(link);
+    expect(endedAtReady).toEqual([]);
+    runtime.handleFrame({ type: 'hello', instanceId: randomUUID() });
+    expect(endedAtReady).toEqual([0]);
+    const input = startTurnInput();
+    await runtime.startTurn(input);
+    runtime.handleFrame({ type: 'turnAccepted', turnId: input.turnId });
+    runtime.handleFrame({ type: 'hello', instanceId: randomUUID() });
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    expect(events).toEqual([expect.objectContaining({ type: 'turnEnded', status: 'interrupted' })]);
+    expect(endedAtReady).toHaveLength(2);
+  });
+
+  it('legacy 1180: ready only while an agent-host is connected', async () => {
+    const { pool } = createFakePool();
+    const runtime = new AgentHostRuntime({
+      pool,
+      sink: createFakeSink().sink,
+      privateKey: await ephemeralPrivateKey(),
+      kernelLlmUrl: 'http://llm-proxy:8082',
+      log: () => {},
+    });
+    expect(runtime.ready()).toBe(false);
+    const { link } = createFakeLink();
+    runtime.connect(link);
+    expect(runtime.ready()).toBe(true);
+    runtime.disconnect(link);
+    expect(runtime.ready()).toBe(false);
   });
 
   it('a turnAccepted timeout produces turnEnded {status: failed}, asynchronously after startTurn already resolved', async () => {
@@ -1604,6 +1753,7 @@ describe('AgentHostRuntime — turnRejected and accept timeout', () => {
       {
         type: 'turnEnded',
         status: 'failed',
+        notStarted: 'agent_start_failed',
         workspaceId: input.workspaceId,
         chatId: input.chatId,
         turnId: input.turnId,
@@ -1676,6 +1826,7 @@ describe('AgentHostRuntime — turnRejected and accept timeout', () => {
       {
         type: 'turnEnded',
         status: 'failed',
+        notStarted: 'agent_unavailable',
         workspaceId: input.workspaceId,
         chatId: input.chatId,
         turnId: input.turnId,
@@ -2464,6 +2615,7 @@ describe('AgentHostRuntime — hello / instanceId restart detection', () => {
       {
         type: 'turnEnded',
         status: 'failed',
+        notStarted: 'agent_start_failed',
         workspaceId: input.workspaceId,
         chatId: input.chatId,
         turnId: input.turnId,

@@ -50,13 +50,19 @@ describe('createAgentHostMetrics (leftover 87)', () => {
       turnId: 'turn-aaaa-0001',
       principalId: 'p-1',
     });
-    link.sendTurnRejected('turn-aaaa-0002', 'busy');
+    link.sendTurnRejected('turn-aaaa-0002', 'busy', 'turn-aaaa-0001');
     // A second outcome for the same Turn is forwarded but never counted twice.
     link.sendTurnRejected('turn-aaaa-0002', 'busy');
 
     expect(inner.sendTurnAccepted).toHaveBeenCalledWith('turn-aaaa-0001');
     expect(inner.sendRuntimeEvent).toHaveBeenCalledTimes(1);
     expect(inner.sendTurnRejected).toHaveBeenCalledTimes(2);
+    expect(inner.sendTurnRejected).toHaveBeenNthCalledWith(
+      1,
+      'turn-aaaa-0002',
+      'busy',
+      'turn-aaaa-0001',
+    );
 
     const text = metrics.render();
     expect(text).toContain('nexttime_agent_host_turns_started_total 2');

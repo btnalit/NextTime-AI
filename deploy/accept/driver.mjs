@@ -25,8 +25,10 @@
 //     empty). Prints HTTP_STATUS= then BODY=<raw json, one line>, then the optional extraction.
 //   send-and-wait <token> <chatId|""> <text> <timeoutMs> [strict | auto-approve=<ids>] [attach=<ids>]
 //     Chat WS (design doc §9.4): authenticate -> new_chat if chatId is empty -> subscribe_chat ->
-//     send_chat_message(text) -> wait for that Turn's chat.metadata turnStatus or timeoutMs ->
-//     get_chat_history. Prints CHAT_ID/TURN_ID/TURN_STATUS/ECHO_SEEN/HISTORY_COUNT plus (W7) the
+//     send_chat_message(text) -> wait for that Turn's end (a chat.metadata turnStatus that is an
+//     end: a Turn that waits for another Chat's pushes `queued`, then `running`, legacy 1180) or
+//     timeoutMs -> get_chat_history. Prints CHAT_ID/TURN_ID/TURN_STATUS/ECHO_SEEN/HISTORY_COUNT,
+//     TURN_QUEUED (1 when the Turn waited for another Chat's before it began) plus (W7) the
 //     Turn's tool-call outcomes counted from the ephemeral chat.stream deltas: TOOL_CALLS
 //     (toolCallStarted), TOOL_ENDED (toolCallEnded), TOOL_ERRORS (toolCallEnded with
 //     isError:true), TOOL_ERRORS_KNOWN (toolCallEnded that carried an isError at all — 0 on a
@@ -294,6 +296,9 @@ async function cmdCap(args) {
   printExtraction(parseJsonOrUndefined(text), extractExpr);
 }
 
+/** The statuses a Turn ends in; `queued` and `running` are on the way there (legacy 1180). */
+const TURN_END_STATUSES = new Set(['completed', 'failed', 'interrupted']);
+
 /** send-and-wait's <chatId> that starts a new admin agent Chat (S11 AA4d). */
 const NEW_ADMIN_AGENT_CHAT = 'new:admin_agent';
 
@@ -337,6 +342,7 @@ async function cmdSendAndWait(args) {
 
   let turnId;
   let turnStatus;
+  let queued = false;
   let echoSeen = false;
   // W7: tool-call outcome counters from the ephemeral `chat.stream` deltas — every
   // `toolCallStarted` is one call, every `toolCallEnded` with `isError: true` is one error
@@ -347,9 +353,12 @@ async function cmdSendAndWait(args) {
     onPush(ws, (msg) => {
       if (msg.method === 'chat.metadata' && msg.params?.chatId === chatId) {
         const md = msg.params.metadata ?? {};
-        if (turnId && md.turnId === turnId && md.turnStatus) {
-          turnStatus = md.turnStatus;
-          resolve();
+        if (turnId && md.turnId === turnId) {
+          if (md.turnStatus === 'queued') queued = true;
+          if (TURN_END_STATUSES.has(md.turnStatus)) {
+            turnStatus = md.turnStatus;
+            resolve();
+          }
         }
       }
       if (msg.method === 'chat.message' && msg.params?.chatId === chatId) {
@@ -376,6 +385,7 @@ async function cmdSendAndWait(args) {
     ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
   });
   turnId = sendResult.turnId;
+  if (sendResult.turnStatus === 'queued') queued = true;
 
   let timer;
   let sweeper;
@@ -415,6 +425,7 @@ async function cmdSendAndWait(args) {
     CHAT_ID: chatId,
     TURN_ID: turnId,
     TURN_STATUS: turnStatus ?? '',
+    TURN_QUEUED: queued ? 1 : 0,
     ECHO_SEEN: echoSeen ? 1 : 0,
     HISTORY_COUNT: history.items.length,
     ...toolStatsFields(toolStats),
