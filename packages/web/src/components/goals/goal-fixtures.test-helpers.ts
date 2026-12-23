@@ -54,6 +54,7 @@ export function stepRun(overrides: Partial<StepRunWire> = {}): StepRunWire {
   return {
     id: 'sr-fetch',
     stepKey: 'fetch',
+    kind: 'worker',
     introducedInRevision: 1,
     supersededInRevision: null,
     status: 'running',

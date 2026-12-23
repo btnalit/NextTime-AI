@@ -17,6 +17,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../kit
 import { Button } from '../ui/Button.js';
 import { ChatArchiveConfirm } from './ChatArchiveConfirm.js';
 import { useRestoreChat } from './ChatLifecycleActions.js';
+import { CHAT_LIST_PANE_ID } from './ChatListPane.js';
 import { ChatRenameForm } from './ChatRenameForm.js';
 import { ModelSwitcher, type RunningModelHealth } from './ModelSwitcher.js';
 
@@ -35,6 +36,8 @@ export interface ChatHeaderProps {
   readonly turnStatus: TurnStatus;
   readonly stopBusy: boolean;
   readonly onBack: () => void;
+  /** Brings the folded chat list back (`ChatPage`) — present only while it is folded away. */
+  readonly onExpandList?: () => void;
   readonly onStop: () => void;
   /** The kernel's updated row after rename / archive / restore / undo — the page keeps it. */
   readonly onChatChanged: (chat: ChatSummary) => void;
@@ -71,6 +74,7 @@ export function ChatHeader({
   turnStatus,
   stopBusy,
   onBack,
+  onExpandList,
   onStop,
   onChatChanged,
   toolCallCount,
@@ -92,6 +96,20 @@ export function ChatHeader({
   return (
     <TooltipProvider>
       <header className="chat-header">
+        {onExpandList !== undefined ? (
+          <Button
+            variant="ghost"
+            size="s"
+            icon="sidebar"
+            iconOnly
+            aria-label={t('展开对话列表', 'Expand chat list')}
+            aria-expanded={false}
+            aria-controls={CHAT_LIST_PANE_ID}
+            onClick={onExpandList}
+            className="chat-header-back"
+            data-testid="chat-list-expand"
+          />
+        ) : null}
         <Button
           variant="ghost"
           size="s"

@@ -14,6 +14,7 @@ import {
   GoalRunPauseAuthoritySchema,
   GoalRunPauseReasonSchema,
   GoalRunStatusSchema,
+  GoalStepKindSchema,
   ObjectiveOutcomeSchema,
   PlanRevisionAcceptorSchema,
   PlanRevisionProposerSchema,
@@ -277,6 +278,9 @@ export const StepRunWireSchema = z
   .object({
     id: z.string(),
     stepKey: z.string(),
+    /** GO19: what the step is — a Worker's, a gate Operation or a person's checkpoint
+     *  (`GOAL_STEP_KIND_VALUES`), as the plan revision that introduced it says. */
+    kind: GoalStepKindSchema,
     introducedInRevision: z.number().int().positive(),
     supersededInRevision: z.number().int().positive().nullable(),
     status: StepRunStatusSchema,

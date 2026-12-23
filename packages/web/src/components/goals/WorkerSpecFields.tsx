@@ -1,4 +1,4 @@
-import type { PlanStep, WorkerDefinitionWire, WorkerSpec } from '@nexttime/shared';
+import type { WorkerDefinitionWire, WorkerPlanStep, WorkerSpec } from '@nexttime/shared';
 import type { ReactNode } from 'react';
 import { useCapability } from '../../hooks/useCapability.js';
 import { actionLabel } from '../../lib/capability-labels.js';
@@ -27,7 +27,7 @@ export interface WorkerSpecFieldsProps {
   readonly spec: WorkerSpec;
   /** S11 GO15a: the WorkerDefinition version the WorkerSpec sits on — read by version
    *  (`get_worker_definition`) so each field says what it changes of the definition's. */
-  readonly worker: PlanStep['worker'];
+  readonly worker: WorkerPlanStep['worker'];
   readonly http: CapabilityCaller;
   /** The workspace's gatekeepers by id, where already read; the others resolve themselves. */
   readonly gateNames: ReadonlyMap<string, string>;

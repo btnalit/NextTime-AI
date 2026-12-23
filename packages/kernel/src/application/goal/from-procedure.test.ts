@@ -239,6 +239,14 @@ describe('expandProcedure (S11 GO5d-2)', () => {
       },
     ]);
     expect(() => parsePlan(plan)).not.toThrow();
+    // RS2: an intent a later version stored stays the check's own, beside its call.
+    const held = { ...observe, intent: 'hold' as const };
+    expect(
+      expandProcedure(
+        template([worker(), { kind: 'verify', description: 'still valid', check: held }]),
+        undefined,
+      ),
+    ).toMatchObject({ acceptance: [held] });
   });
 
   it('makes no plan of an operation or approval step, nor of no worker step', () => {

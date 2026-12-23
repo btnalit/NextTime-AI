@@ -8,6 +8,8 @@ import {
   type GoalAcceptanceCheckKind,
   type GoalPlan,
   GoalPlanSchema,
+  type GoalStepKind,
+  GoalStepKindSchema,
   MAX_ACCEPTANCE_PROMPT_CHARS,
   MAX_PLAN_ACCEPTANCE_CHECKS,
   MAX_PLAN_BYTES,
@@ -28,9 +30,12 @@ import {
   type StepBinding,
   type StepReconcile,
   StepReconcileSchema,
+  type WorkerPlanStep,
   type WorkerSpec,
   boundedEcho,
+  isWorkerPlanStep,
   operationAbsentAnswers,
+  planStepKind,
   quotedName,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
@@ -132,6 +137,12 @@ import { type DraftViewer, classifySkillRefs, getWorkerDefinition } from '../wor
  * Unknown fields are refused rather than ignored: a field this version does not act on must not
  * look like it is in force.
  *
+ * `kind` (GO19, docs/procedure-steps-in-goals-design-2026-12-22.md): the above is a `worker` step,
+ * what an entry that names no kind is. The schema also knows `operation` and `approval` steps, so a
+ * goal a later version made still reads here — masked as every plan is ({@link planAsRead}) — but
+ * this version runs neither: `parsePlan` refuses a plan that holds one ({@link kindNotRun}), and a
+ * running goal that reaches one pauses for a person (`advance.ts`).
+ *
  * The plan's `acceptance` (S11 GO4a, plan §4.6, I-G5) — what has to hold before the goal is
  * achieved, checked once every step is done (`advance.ts` phase V, `acceptance-check.ts`); each
  * check has a `key`, unique among them:
@@ -206,6 +217,9 @@ export {
 };
 export type { AcceptanceCheck, GoalPlan, PlanHint, PlanStep, StepAcceptanceCheck, StepReconcile };
 
+/** A plan this version runs: every step a Worker's (GO19). */
+export type RunnablePlan = Omit<GoalPlan, 'steps'> & { readonly steps: WorkerPlanStep[] };
+
 export class GoalPlanValidationError extends Error {
   readonly problems: readonly string[];
 
@@ -243,9 +257,27 @@ export function nestedProblem(key: string): string {
   return `step "${key}": nested is not supported — a step's Worker has no invoke_worker or find_workers tool, so it cannot start Workers of its own; leave nested out and add the work as steps of the plan`;
 }
 
-/** {@link planShape}, then the plan's size, step graph and declarations — no database. Throws
- *  {@link GoalPlanValidationError} naming every problem found, each where it is. */
-export function parsePlan(plan: unknown): GoalPlan {
+/** GO19: why a plan with `step`, of a kind this version does not run, is refused, and what a goal
+ *  whose plan already holds it pauses with. */
+export function kindNotRun(step: PlanStep): string {
+  return `step "${step.key}": this version does not run ${planStepKind(step)} steps`;
+}
+
+/** RS2: a check that says `change` is the check that says no `intent`, and is stored as it. */
+function withoutDefaultIntent(check: AcceptanceCheck): AcceptanceCheck {
+  if (!('intent' in check) || check.intent !== 'change') return check;
+  const { intent, ...rest } = check;
+  return rest;
+}
+
+/** {@link planShape}, then the plan's size, step kinds, step graph and declarations — no database.
+ *  Throws {@link GoalPlanValidationError} naming every problem found, each where it is.
+ *
+ *  Every plan a revision stores is what this returns, so no stored Worker step says its `kind`
+ *  (GO19, design §12): `revise_goal` takes none, and the version before GO19 could not read it. The
+ *  goal planner's report is the one submitted plan whose schema lets a Worker step say it, or a
+ *  check its `intent` (RS2). */
+export function parsePlan(plan: unknown): RunnablePlan {
   const shaped = planShape(plan);
   const problems: string[] = [];
   if (Buffer.byteLength(JSON.stringify(shaped), 'utf8') > MAX_PLAN_BYTES) {
@@ -255,7 +287,8 @@ export function parsePlan(plan: unknown): GoalPlan {
   for (const step of shaped.steps) {
     if (keys.has(step.key)) problems.push(`step "${step.key}": the key appears more than once`);
     keys.add(step.key);
-    if (step.nested === true) problems.push(nestedProblem(step.key));
+    if (!isWorkerPlanStep(step)) problems.push(kindNotRun(step));
+    else if (step.nested === true) problems.push(nestedProblem(step.key));
   }
   for (const step of shaped.steps) {
     for (const dependency of step.dependsOn ?? []) {
@@ -273,7 +306,8 @@ export function parsePlan(plan: unknown): GoalPlan {
   }
   const lintBudget: PredicateLintBudget = { remaining: PREDICATE_LINT_PLAN_WORK };
   const byStepKey = new Map(shaped.steps.map((step) => [step.key, step]));
-  for (const step of shaped.steps) {
+  const steps = shaped.steps.filter(isWorkerPlanStep);
+  for (const step of steps) {
     problems.push(...bindingProblems(step, byStepKey));
     problems.push(...filesFromProblems(step, byStepKey));
     problems.push(...reconcileShapeProblems(step, shaped.acceptance ?? [], lintBudget));
@@ -284,7 +318,11 @@ export function parsePlan(plan: unknown): GoalPlan {
   problems.push(...acceptanceShapeProblems(shaped.acceptance ?? [], lintBudget, ''));
   problems.push(...reviewShapeProblems(shaped.acceptance ?? [], keys));
   if (problems.length > 0) throw new GoalPlanValidationError(problems);
-  return shaped;
+  return {
+    ...shaped,
+    steps: steps.map(({ kind, ...step }) => step),
+    ...(shaped.acceptance ? { acceptance: shaped.acceptance.map(withoutDefaultIntent) } : {}),
+  };
 }
 
 /** The acceptance checks of the plan, or of one step (`prefix` names it): keys unique, at most one
@@ -489,7 +527,10 @@ export function roundAcceptance(
  * the same field or one inside the other, and none where the written input already has a value —
  * one of them would silently win.
  */
-function bindingProblems(step: PlanStep, steps: ReadonlyMap<string, PlanStep>): readonly string[] {
+function bindingProblems(
+  step: WorkerPlanStep,
+  steps: ReadonlyMap<string, PlanStep>,
+): readonly string[] {
   const bindings = step.bindings ?? [];
   if (bindings.length === 0) return [];
   const problems: string[] = [];
@@ -503,6 +544,7 @@ function bindingProblems(step: PlanStep, steps: ReadonlyMap<string, PlanStep>): 
   bindings.forEach((binding, index) => {
     const where = `step "${step.key}": bindings[${index}]`;
     const upstream = steps.get(binding.from);
+    const reported = upstream && isWorkerPlanStep(upstream) ? upstream.outputSchema : undefined;
     // Whether the step it names exists comes first (legacy 455): "add it to dependsOn" cannot fix a
     // binding from a step the plan does not have, or from the step itself.
     if (binding.from === step.key) {
@@ -515,15 +557,15 @@ function bindingProblems(step: PlanStep, steps: ReadonlyMap<string, PlanStep>): 
       problems.push(
         `${where}: takes from step "${binding.from}", which this step does not depend on — add it to dependsOn`,
       );
-    } else if (!upstream.outputSchema) {
+    } else if (!reported) {
       problems.push(
         `${where}: step "${binding.from}" declares no outputSchema — a binding takes only from a declared output`,
       );
     }
     const pathProblems = bindingPathProblems(binding.path);
     for (const problem of pathProblems) problems.push(`${where}: ${problem}`);
-    if (pathProblems.length === 0 && upstream?.outputSchema) {
-      for (const problem of bindingSchemaProblems(binding.path, upstream.outputSchema)) {
+    if (pathProblems.length === 0 && reported) {
+      for (const problem of bindingSchemaProblems(binding.path, reported)) {
         problems.push(`${where}: ${problem} of step "${binding.from}"`);
       }
     }
@@ -554,7 +596,7 @@ function bindingProblems(step: PlanStep, steps: ReadonlyMap<string, PlanStep>): 
  * steps' handoff directories, of this goal run (`step-files.ts`).
  */
 function filesFromProblems(
-  step: PlanStep,
+  step: WorkerPlanStep,
   steps: ReadonlyMap<string, PlanStep>,
 ): readonly string[] {
   const filesFrom = step.filesFrom ?? [];
@@ -611,7 +653,7 @@ export function writtenValueAt(input: Record<string, unknown>, to: string): stri
  *  `observe_absent` acceptance check of the step or of the goal (`goalAcceptance`), whose baseline
  *  is what its "not there" is weighed against. */
 function reconcileShapeProblems(
-  step: PlanStep,
+  step: WorkerPlanStep,
   goalAcceptance: readonly AcceptanceCheck[],
   lintBudget: PredicateLintBudget,
 ): readonly string[] {
@@ -688,9 +730,9 @@ export function paramsAsRead<T>(params: T): SuspectedSecrets & { readonly value:
   return { value: redacted.value as T, count: redacted.count, paths: redacted.paths };
 }
 
-/** `plan` with each of its call arguments — a step's `input`, a reconcile declaration's action and
- *  check `params`, every acceptance observation's `params` — mapped by `map` (`at`: its path in the
- *  plan); the rest as it is. */
+/** `plan` with each of its call arguments — a step's `input` (an operation step's `params`), a
+ *  reconcile declaration's action and check `params`, every acceptance observation's `params` —
+ *  mapped by `map` (`at`: its path in the plan); the rest as it is. */
 function mapPlanParams(plan: GoalPlan, map: <T>(params: T, at: string) => T): GoalPlan {
   const withParams = <V extends { readonly params?: Record<string, unknown> }>(
     value: V,
@@ -701,28 +743,43 @@ function mapPlanParams(plan: GoalPlan, map: <T>(params: T, at: string) => T): Go
     check.kind === 'observe_predicate' || check.kind === 'observe_absent'
       ? { ...check, check: withParams(check.check, `${at}.check`) }
       : check;
-  return {
-    ...plan,
-    steps: plan.steps.map((step, i) => ({
+  const mapStep = (step: PlanStep, at: string): PlanStep => {
+    if (step.kind === 'approval') return step;
+    const acceptance =
+      step.acceptance === undefined
+        ? {}
+        : {
+            acceptance: step.acceptance.map((check, j) =>
+              observation(check, `${at}.acceptance[${j}]`),
+            ),
+          };
+    if (step.kind === 'operation') {
+      return {
+        ...withParams(step, at),
+        ...(step.reconcile !== undefined
+          ? { reconcile: { check: withParams(step.reconcile.check, `${at}.reconcile.check`) } }
+          : {}),
+        ...acceptance,
+      };
+    }
+    return {
       ...step,
-      ...(step.input !== undefined ? { input: map(step.input, `steps[${i}].input`) } : {}),
+      ...(step.input !== undefined ? { input: map(step.input, `${at}.input`) } : {}),
       ...(step.reconcile !== undefined
         ? {
             reconcile: step.reconcile.map((declaration, j) => ({
               ...declaration,
-              action: withParams(declaration.action, `steps[${i}].reconcile[${j}].action`),
-              check: withParams(declaration.check, `steps[${i}].reconcile[${j}].check`),
+              action: withParams(declaration.action, `${at}.reconcile[${j}].action`),
+              check: withParams(declaration.check, `${at}.reconcile[${j}].check`),
             })),
           }
         : {}),
-      ...(step.acceptance !== undefined
-        ? {
-            acceptance: step.acceptance.map((check, j) =>
-              observation(check, `steps[${i}].acceptance[${j}]`),
-            ),
-          }
-        : {}),
-    })),
+      ...acceptance,
+    };
+  };
+  return {
+    ...plan,
+    steps: plan.steps.map((step, i) => mapStep(step, `steps[${i}]`)),
     ...(plan.acceptance !== undefined
       ? { acceptance: plan.acceptance.map((check, j) => observation(check, `acceptance[${j}]`)) }
       : {}),
@@ -731,7 +788,7 @@ function mapPlanParams(plan: GoalPlan, map: <T>(params: T, at: string) => T): Go
 
 /**
  * The plan as every read shows its call arguments (`views.ts`, the module comment there): a step's
- * `input`, a reconcile declaration's action and check `params`, every acceptance observation's
+ * `input` (an operation step's `params`), a reconcile declaration's action and check `params`, every acceptance observation's
  * `params` — each under {@link paramsAsRead} — with how many values were replaced and where
  * (paths within the plan). The rest of the plan is read as a stored document ({@link planAsRead}).
  */
@@ -882,13 +939,33 @@ function reviewChecks<T extends { readonly key: string }>(
   };
 }
 
-/** A step sent against the stored step of its key: each of its calls on its own. */
+/** RS2 (docs/pre-work-baseline-design-2026-12-23.md §5.1): the reviewed checks of a revision that say
+ *  `hold` where the check they are of, in `stored`, does not — another key, kind or call counts as
+ *  another check. This version does not act on it, so a revision may keep what a later version
+ *  stored and not say it anew. Only the goal planner's report can: `propose_goal` and `revise_goal`
+ *  take no `intent`. */
+function newHoldProblems(reviewed: readonly AcceptanceCheck[], stored: GoalPlan): string[] {
+  const before = new Map((stored.acceptance ?? []).map((check) => [check.key, check]));
+  return reviewed.flatMap((check, index) =>
+    'intent' in check && check.intent === 'hold' && !isDeepStrictEqual(check, before.get(check.key))
+      ? [
+          `acceptance[${index}] "${check.key}": this version does not take intent "hold" — leave intent out`,
+        ]
+      : [],
+  );
+}
+
+/** A step sent against the stored step of its key: each of its calls on its own. A step of a kind
+ *  this version does not run (GO19), on either side, is as sent: `parsePlan` refuses it. */
 function reviewStep(
   step: PlanStep,
   match: { readonly original: PlanStep; readonly shown: PlanStep } | undefined,
 ): Reviewed<PlanStep> {
   if (match === undefined) return { value: step, written: step };
   const { original, shown } = match;
+  if (!isWorkerPlanStep(step) || !isWorkerPlanStep(original) || !isWorkerPlanStep(shown)) {
+    return { value: step, written: step };
+  }
   const value: Record<string, unknown> = { ...step };
   const written: Record<string, unknown> = { ...step };
   // Its Worker with its input: another Worker would get the stored input.
@@ -978,6 +1055,8 @@ function reviewStep(
  * stored in, unchanged, and what it proposes runs only once the requester accepts it
  * (`decide.ts`). Were others to write revisions (an admin agent), this rule needs another look — a
  * stored value given back in a new context would carry it there.
+ *
+ * RS2: refuses a check that says `hold` anew ({@link newHoldProblems}).
  */
 export function reviewRevisedPlan(submitted: GoalPlan, stored: GoalPlan): GoalPlan {
   const read = planAsRead(stored);
@@ -987,6 +1066,8 @@ export function reviewRevisedPlan(submitted: GoalPlan, stored: GoalPlan): GoalPl
     submitted.acceptance === undefined
       ? undefined
       : reviewChecks(submitted.acceptance, byKey(stored.acceptance, read.acceptance));
+  const holds = newHoldProblems(acceptance?.value ?? [], stored);
+  if (holds.length > 0) throw new GoalPlanValidationError(holds);
   refusePlanCredentials({
     steps: steps.map((step) => step.written),
     ...(acceptance !== undefined ? { acceptance: acceptance.written } : {}),
@@ -1044,7 +1125,7 @@ export async function validatePlan(
   plan: unknown,
   requester: string,
   sources: PlanReferenceSources = {},
-): Promise<GoalPlan> {
+): Promise<RunnablePlan> {
   const parsed = parsePlan(plan);
   const problems: string[] = [];
   let viewer: DraftViewer | null | undefined;
@@ -1502,6 +1583,14 @@ export function planStep(plan: unknown, key: string): PlanStep | null {
   if (entry === undefined) return null;
   const parsed = PlanStepSchema.safeParse(entry);
   return parsed.success ? parsed.data : null;
+}
+
+/** GO19: the kind of the plan entry with `key` in a stored plan — `worker` when the entry does not
+ *  say, as every one written before there were others does not. */
+export function storedStepKind(plan: unknown, key: string): GoalStepKind {
+  const entry = rawPlanEntry(plan, key) as { readonly kind?: unknown } | undefined;
+  const kind = GoalStepKindSchema.safeParse(entry?.kind);
+  return kind.success ? kind.data : 'worker';
 }
 
 function rawPlanEntry(plan: unknown, key: string): unknown {

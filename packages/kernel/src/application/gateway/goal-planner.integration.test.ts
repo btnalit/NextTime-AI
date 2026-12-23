@@ -1699,6 +1699,59 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((await goalRow(goalRunId)).current_revision).toBe(1);
     });
 
+    it('GO19: a planner that says a Worker step’s kind changes nothing by it, and the revision is stored without it', async () => {
+      const requester = await newPrincipal('member');
+      const [renew, notify] = planOf([{ key: 'renew' }, { key: 'notify' }]).steps;
+      const goalRunId = await startGoal(requester, 'propose', {
+        steps: [renew, { ...notify, dependsOn: ['renew'] }],
+      });
+      await loseTask((await lastAttempt((await liveStep(goalRunId, 'renew')).id)).id, requester);
+      await advanceOnce(goalRunId, requester);
+      const [round] = await rounds(goalRunId);
+      if (!round) throw new Error('no round');
+      const goal = await getGoal(goalRunId, requester);
+      await report((await plannerTask(round.id)).id, {
+        decision: 'revise',
+        plan: {
+          steps: goal.planRevision.plan.steps.map((entry) => ({
+            ...entry,
+            kind: 'worker',
+            ...(entry.key === 'renew' ? { worker: otherWorker } : {}),
+          })),
+        },
+        reason: 'another Worker renews the same way',
+      });
+      await advanceOnce(goalRunId, requester);
+      const steps = [
+        { ...renew, worker: otherWorker },
+        { ...notify, dependsOn: ['renew'] },
+      ];
+      expect((await revisionRow(goalRunId, 2)).plan).toEqual({ steps });
+      // Only the step the planner changed is superseded.
+      expect(
+        await call(human(requester), 'decide_plan_revision', {
+          goalRunId,
+          revision: 2,
+          decision: 'accept',
+        }),
+      ).toMatchObject({
+        changed: true,
+        supersededStepRunIds: [expect.any(String)],
+        createdStepRunIds: [expect.any(String)],
+      });
+      // The requester revises the plan as they read it.
+      const read = await getGoal(goalRunId, requester);
+      expect(read.planRevision.plan.steps).toEqual(steps);
+      expect(
+        await call(human(requester), 'revise_goal', {
+          goalRunId,
+          basedOnRevision: 2,
+          plan: changeStep(read, 'notify', (entry) => ({ ...entry, maxAttempts: 2 })),
+          reason: 'let it try twice',
+        }),
+      ).toMatchObject({ revision: 3 });
+    });
+
     it('legacy 515: under apply_minor an attempt the evaluation seal kept from starting pauses the run for the requester; no autonomous round routes around it', async () => {
       const requester = await newPrincipal('member');
       const goalRunId = await startGoal(requester, 'apply_minor');

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { type PlanStep, type StepBinding, maskSecretFields } from '@nexttime/shared';
+import { type StepBinding, type WorkerPlanStep, maskSecretFields } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { findSuspectedSecrets, redactedPathsIn } from '../../governance/redaction/index.js';
 import { selectPath } from '../../substrate/epistemic/index.js';
@@ -36,7 +36,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** A binding as a pause names it: `bindings[0] (input.host from step "a", hosts[0])`. */
-function described(step: PlanStep, binding: StepBinding, index: number): string {
+function described(step: WorkerPlanStep, binding: StepBinding, index: number): string {
   return `step ${step.key}: bindings[${index}] (input.${binding.to} from step ${binding.from}, ${binding.path})`;
 }
 
@@ -80,7 +80,7 @@ export function placeAt(
 export async function assembleStepInput(
   client: PoolClient,
   workspaceId: string,
-  entry: PlanStep,
+  entry: WorkerPlanStep,
   steps: readonly StepRunRow[],
 ): Promise<AssembledInput> {
   const bindings = entry.bindings ?? [];
