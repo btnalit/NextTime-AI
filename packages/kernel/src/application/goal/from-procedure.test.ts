@@ -109,6 +109,14 @@ describe('expandProcedure (S11 GO5d-2)', () => {
     expect(() => parsePlan(plan)).not.toThrow();
   });
 
+  it('A3: names no deliverable for a worker step that says it is its own', () => {
+    const steps = [worker({ key: 'report', deliverable: { field: 'text' } })];
+    expect(expandProcedure(template(steps), undefined)).toEqual({
+      steps: [{ key: 'report', worker: { definitionId: DEF, version: 1 } }],
+    });
+    expect(procedureTemplateProblems(template(steps))).toEqual([]);
+  });
+
   it('fills the $params bindings in from the parameters, so the plan is concrete', () => {
     const plan = expandProcedure(
       template(
