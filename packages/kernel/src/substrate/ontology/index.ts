@@ -25,6 +25,7 @@ export {
   deriveOntologyPackId,
   loadOntologyDefinitionFile,
   loadOntologyVersion,
+  loadPlatformMetaDefinition,
   loadPublishedOntologyHead,
   lockOntologyFamily,
   mapOntologyVersionRow,
@@ -34,6 +35,7 @@ export {
   publishOntologyVersion,
   resolveOntologyDir,
   seedPlatformMetaOntology,
+  syncPlatformMetaOntology,
 } from './loader.js';
 export type {
   ActionTypeDefinition,
@@ -42,6 +44,7 @@ export type {
   OntologyDefinition,
   OntologyVersionDbRow,
   OntologyVersionRow,
+  PlatformMetaAdditions,
   PublishOntologyDomainPackInput,
   PublishOntologyVersionInput,
 } from './loader.js';
@@ -74,6 +77,7 @@ export type {
 
 export {
   OntologyFamilyNameError,
+  OntologyFamilyReservedError,
   assertOntologyFamilyName,
   loadOntologyFamilyId,
   loadOntologyFamilyNames,

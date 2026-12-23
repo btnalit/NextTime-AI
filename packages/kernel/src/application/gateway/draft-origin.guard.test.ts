@@ -44,7 +44,7 @@ const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..
 const PLATFORM_ORIGIN_WRITERS = [
   'application/task/planning-task.ts', // the goal planner's WorkerDefinition
   'application/workspace/create.ts', // a new workspace's entry template
-  'substrate/ontology/loader.ts', // the platform meta ontology (`seedPlatformMetaOntology`)
+  'substrate/ontology/loader.ts', // the platform meta ontology (`publishPlatformMeta`: seeded, then kept up to the release)
 ];
 
 /** Placeholder patterns, never dispatched as themselves (capabilities.ts, the gate group): their

@@ -257,6 +257,11 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     zh: '这份草稿提出之后，该本体又发布了新版本；本次没有发布任何内容。请基于当前版本重新提议，或丢弃这份草稿',
     en: 'A newer version of this ontology was published after this draft was proposed — nothing was published. Propose the change again from the current version, or discard this draft',
   },
+  // Legacy 530: a draft of the platform's own ontology family, which only the platform publishes.
+  ontology_family_reserved: {
+    zh: '这是平台自带的本体，只由平台升级时更新；本次没有写入任何内容。请把你的类型放进工作区自己的本体，并丢弃这份草稿',
+    en: 'This is the platform’s own ontology, updated only by a platform upgrade — nothing was written. Declare your types in an ontology of the workspace’s own, and discard this draft',
+  },
   // I-P1 (S10 P0): an ObjectType / ActionType name in this version is already declared by another
   // published ontology family of the workspace. Nothing was published; rename the type, or change
   // the family that owns it.
