@@ -77,8 +77,8 @@
 
 | 能力 | 模式与通道 | 前置条件 | 结果 |
 |---|---|---|---|
-| `refute_goal` | execute，human，member 起；请求人本人 | 调用者读得到这个目标（否则 404）；是请求人（否则 403）；目标 `completed` 且 `achieved`（否则 409 `illegal_transition`）；`cause` 必选；`reason` 必填，长度与凭证规则同 `end_goal` 的 `note`（带疑似凭证时 400 `credentials_in_text`，什么也不写） | 写一行反证和一条审计。已有未撤回的反证时什么也不写，回那一条，`changed: false` |
-| `withdraw_goal_refutation` | 同上 | 同上的 404、403；`refutationId` 是这个目标的反证；`note` 可选 | 在那一行盖撤回章，写一条审计。已撤回的回 `changed: false` |
+| `refute_goal` | execute，human，member 起；请求人本人 | 调用者读得到这个目标（否则 404）；是请求人（否则 403）；目标 `completed` 且 `achieved`（否则 409 `illegal_transition`）；`cause` 必选；`reason` 必填，长度与凭证规则同 `end_goal` 的 `note`（带疑似凭证时 400 `credentials_in_text`，什么也不写） | 写一行反证和一条审计。已有未撤回的反证时：原因与理由都相同，回那一条，`changed: false`；有一处不同，409，什么也不写（先撤回再标；做法同 `reconcile_goal_action`，免得新写的话悄悄丢掉） |
+| `withdraw_goal_refutation` | 同上 | 同上的 404、403；`refutationId` 是这个目标的反证，属于别的目标的与不存在的一样回 404；`note` 可选，规则与 `reason` 同一套 | 在那一行盖撤回章，写一条审计。已撤回的回 `changed: false` |
 
 没有时限：晚到的真话还是真话，RS1 第一轮的三个样本也要在升级之后才标得上。没有次数上限。
 审计动作名 `goal_run.refute`、`goal_run.withdraw_refutation`，资源是这个 GoalRun，载荷带反证 id、原因分类、当时的结果与依据，理由按 `redactedForAudit` 处理。
@@ -107,8 +107,11 @@ goal_refutations
   trigger goal_refutations_guard（insert、update 之前）：见 I-G17–I-G19
 ```
 
-理由原文入库，每次读出时遮盖（`shownFreeText`），与 `decisions.rationale` 的做法一致。
-写路径：`lockRequesterRun`（锁住目标那一行，两个并发的标注排队）→ 插入；唯一索引是最后一道。
+两段自由文本（`reason` 与 `withdrawal_note`）同一套规则：写入时带疑似凭证就拒（`refuseCredentialText`，同 `end_goal` 的 `note`），长度上限相同；原文入库，每次读出时遮盖（`shownFreeText`，同目标陈述）；审计里按 `redactedForAudit`。
+这一行写下后不能改也不能删（I-G19），所以拒绝只能发生在写入之前。目标陈述多拒的 `[redacted]` 标记这里不用：反证不会把读到的内容再写回去。
+先例里的理由留在先例记录里随它一起读出，不单独拼进提示词，这样规划器输入现有的那一遍 `redactSecrets` 也盖得到它。
+写路径沿用 `end_goal` 的顺序：先 `actorOnVisibleRun`（读不到这个目标就是 404），再 `lockRequesterRun`（不是请求人 403；锁住目标那一行，两个并发的标注排队），然后插入；唯一索引是最后一道。
+`lockRequesterRun` 自己不查可见性，单用会让读不到目标的人拿到 403。
 不回填，没有反证就是没被反证。回滚到不认识这张表的版本：表留着，老版本的读取不穿过它，被反证的目标在回滚期间又读成原来的极性，升回来恢复；不丢数据。
 
 ## 5. 读取点
@@ -125,6 +128,7 @@ goal_refutations
 
 共用的两处：`goalPrecedentPolarity` 加一个参数 `refuted`，为真就是 `negative`；`tallyOutcomesByBasis` 与 `OutcomeTallyWire` 加一个数 `refuted`
 （本次计入的结果主体里有几个是事后反证来的）。达成率不另算：被反证的目标从分子里出来、留在分母里。时间仍用 `ended_at`，反证不改变「最近几次」的排序。
+给智能体的两个提示（`find_workers`、`find_procedures`）只是达成数与总数跟着变，不加 `refuted` 这个数；它只出现在人工通道的四个统计能力里。
 SQL 一侧只有一个片段：`left join goal_refutations r on … and r.withdrawn_at is null`，唯一索引保证不会把行乘开；放在新模块 `application/goal/refutations.ts`，和写路径在一起。
 
 一步自己声明了验收检查的，那一步的 Task 仍按步骤自己的检查算：反证说的是目标，没有说哪一步错了。
@@ -159,7 +163,7 @@ SQL 一侧只有一个片段：`left join goal_refutations r on … and r.withdr
 
 | PR | 内容 | 预计席位 |
 |---|---|---|
-| RS3-1 内核 | 迁移；`refutations.ts`（写路径与 SQL 片段）；两个能力与线上契约（`get_goal`、`list_goals`、先例三处的新字段）；读取点 1–3；审计；巡检；`graph-ai-middle-platform-design.md` §5.9 那一行去掉「方案，未实现」并在 §5.10.4 补摘要；契约快照。集成测试：两个能力各自的 404、403、409，所有者不能替别人标，Handle 调不到，并发两次标注只成一条，触发器直接拒绝改列、删行、指向未达成目标，反证前后 `goal_runs` 那一行逐列相同，先例三处的极性 | 内核、凭据 |
+| RS3-1 内核 | 迁移；`refutations.ts`（写路径与 SQL 片段）；两个能力与线上契约（`get_goal`、`list_goals`、先例三处的新字段）；读取点 1–3；审计；巡检；`graph-ai-middle-platform-design.md` §5.9 那一行去掉「方案，未实现」并在 §5.10.4 补摘要；契约快照。集成测试：两个能力各自的 404、403、409（含内容不同的再标、别的目标的 `refutationId`），两段自由文本带疑似凭证被拒且各读出口都遮盖，所有者不能替别人标，Handle 调不到，并发两次标注只成一条，触发器直接拒绝改列、删行、指向未达成目标，反证前后 `goal_runs` 那一行逐列相同，先例三处的极性 | 内核、凭据 |
 | RS3-2 内核 | 读取点 4–5 与 `refuted` 计数；读取点守卫；`find_goal_precedents`、统计各能力的说明文字，入口与规划器提示词里讲极性的那一句各补半句（内置内容按现有规则发新版）；staging 场景（第 8 节） | 内核、主机/CI |
 | RS3-3 控制台 | 第 6 节 | UX |
 
@@ -205,7 +209,7 @@ RS3-1 与 RS3-2 进同一个版本：只合了前一个时，先例已经是负�
 
 ## 11. 风险
 
-- **理由会进智能体的上下文**（先例记录）。它是请求人自己的话、只给请求人自己的智能体看，读出时遮盖，能力说明里写明是数据不是指令；与目标陈述同等对待。
+- **理由会进智能体的上下文**（先例记录）。它是请求人自己的话、只给请求人自己的智能体看（Handle 只读得到自己代表的那个人的目标），能力说明里写明是数据不是指令。写入按 `end_goal` 的 `note`，读出按目标陈述（第 4 节）。入口上下文只带 `refutedAt`，不带理由。
 - **统计会因为晚到的反证回头变**。统计本来就是读的时候现算的投影；`refuted` 单列让变化看得见。
 - **请求人被移出工作区后没人能标**。第一版接受；要放宽就是改「谁能标」，属于治理上的改动，另议。
 - **只合了一半**：见第 7 节，RS3-1 与 RS3-2 同版。
