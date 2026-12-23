@@ -132,6 +132,10 @@ export ACCEPT_ATTACHMENTS="${ACCEPT_ATTACHMENTS:-1}"
 # accept-s2-journeys.sh) only with this set: six throwaway ones, some unhealthy or failed on
 # purpose. A target release without those scenarios ignores it.
 export ACCEPT_JOURNEYS="${ACCEPT_JOURNEYS:-1}"
+# ... and a real-model journey the check did not pass leaves what it compared in its log (TEXT
+# lines). Here only: this host holds planted containers and no one's data, and the workflow scrubs
+# the logs before it uploads them (scripts/scrub-logs.mjs). Anywhere else the output is a real host's.
+export JOURNEY_SHOW_TEXT=1
 [ -n "$FROM" ] && [ -n "$TO" ] && [ -n "$WORK" ] || die "--from, --to and --work are required"
 [ "$(id -u)" -eq 0 ] || die "run as root (the host-init scripts chown the data root to the container uid)"
 [ -f docker-compose.yml ] && [ -f scripts/apply-release.sh ] || die "run from the repository root"

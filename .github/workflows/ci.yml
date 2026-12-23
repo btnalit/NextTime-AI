@@ -128,6 +128,9 @@ jobs:
       - name: Journey answer check unit tests (deploy/accept/journey-check.mjs)
         run: node --test scripts/accept-journey-check.test.mjs
 
+      - name: Staging log scrub unit tests (scripts/scrub-logs.mjs)
+        run: node --test scripts/scrub-logs.test.mjs
+
       - name: Acceptance ops-runner-yaml unit tests (scripts/accept_s2.sh, scripts/demo.sh)
         run: node --test scripts/accept-ops-runner-yaml.test.mjs
 

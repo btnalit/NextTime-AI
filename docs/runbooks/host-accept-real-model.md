@@ -371,8 +371,9 @@ ACCEPT_JOURNEYS=1 sh scripts/accept_s2.sh --real <provider/model> --journeys --r
 - `plan=`：`ok`，或和提示词不同的那几项（`worker`、`steps`、`chain`、`subjects`、`confirm`、`observe`）；
 - `check=` 和 `review=<得分>/<满分>:<裁定>` 放在一起，`agree=yes|no` 说两边结论是否一致。`agree=no` 且 `check=fail`，就是评审给过了一份和主机对不上的报告；
 - `tokens=<调用>/<输入>/<输出>/<缓存读>/<缓存写>`：这一次用掉的；
-- 对答案没过、或和评审结论不一致的那次，报告原文、第 1 步输出和评审逐条理由写在日志的 `TEXT` 行里（假凭证已遮掉），校准每次都写。
-  staging 的 job 日志不打印它们，在产物 `staging-logs` 的 `real-journeys.log` 里看；
+- 对答案没过的那次，第 1 步输出、报告原文和评审逐条理由写在日志的 `TEXT` 行里（限长，假凭证已遮掉）。只有 staging 会写
+  （`staging-rehearsal.sh` 设 `JOURNEY_SHOW_TEXT=1`；在有真实容器的主机上不要设），job 日志不打印，在产物 `staging-logs` 的
+  `real-journeys.log` 里看。上传前 `scripts/scrub-logs.mjs` 去掉模型和供应商的名字；
 - 校准那一行：`left_out=1` 说明报告确实漏了那个容器，这次才算数；`quality=` 应当是 `failed`；`no_basis=` 是评审看不到采集输出时的反应，给 `passed` 就是没有依据也打了分。
 
 **判定**：三条旅程各自至少成功一次，否则 `real-summary` 失败（`--runs 1` 时就是一次都不能错）；校准只计数。

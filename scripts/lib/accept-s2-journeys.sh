@@ -210,9 +210,10 @@ $jw_after"
 
 # journey_check <patrol|images|logs> <goalRunId>: compares the goal with Docker. Sets
 # JOURNEY_CHECK (pass, fail or error), JOURNEY_KINDS and JOURNEY_PROBLEMS (one line per finding).
-# Everything goes in on stdin: the logs carry the fake credentials. JOURNEY_TEXT is what was compared
-# and why the reviewer scored it so, one line each and every planted credential masked; nothing prints
-# it unless a real run has to be explained (real_journey_text).
+# Everything goes in on stdin: the logs carry the fake credentials. With
+# JOURNEY_SHOW_TEXT=1 (staging-rehearsal.sh; never on a host in use), JOURNEY_TEXT is what was
+# compared and why the reviewer scored it so, one line each, cut to a length and every planted
+# credential masked; otherwise it is empty.
 journey_check() {
   jck_goal=$(journey_goal_json "$2")
   jck_reasons=$(psql_ws "select coalesce(jsonb_agg(jsonb_build_object('label', 'review', 'text', a.check_key || '/' || (l->>'criterion') || ' ' || (l->>'points') || '/' || (l->>'maxPoints') || ': ' || coalesce(l->>'reason', '')) order by a.check_key, a.round), '[]') from goal_review_assessments a cross join lateral jsonb_array_elements(a.lines) l where a.workspace_id = '$WORKSPACE_ID' and a.goal_run_id = '$2'")
@@ -225,7 +226,8 @@ journey_check() {
     for jck_name in $(docker ps -a --filter "label=$JOURNEY_LABEL" --format '{{.Names}}' </dev/null); do
       docker logs --tail 40 "$jck_name" 2>&1 </dev/null | sed "s/^/L $jck_name /"
     done
-    printf 'V %s\nG %s\n' "${jck_reasons:-[]}" "$jck_goal"
+    [ "${JOURNEY_SHOW_TEXT:-0}" != 1 ] || printf 'V %s\n' "${jck_reasons:-[]}"
+    printf 'G %s\n' "$jck_goal"
   } | docker compose run --rm --no-deps -T -v "$JOURNEY_CHECK_PATH:/tmp/journey-check.mjs:ro" kernel node /tmp/journey-check.mjs 2>&1)
   JOURNEY_CHECK=$(parse_kv "$jck_out" CHECK)
   JOURNEY_KINDS=$(parse_kv "$jck_out" KINDS)

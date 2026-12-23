@@ -819,7 +819,8 @@ export function shownText(input) {
     mask(String(text))
       .split('\n')
       .filter((line) => line.trim() !== '')
-      .map((line) => `TEXT=${label} ${line.slice(0, 4000)}`),
+      .map((line) => `TEXT=${label} ${line.slice(0, 2000)}`)
+      .slice(0, 120),
   );
 }
 

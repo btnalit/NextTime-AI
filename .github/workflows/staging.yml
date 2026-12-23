@@ -371,13 +371,12 @@ jobs:
           sudo sh -c "cp -r '$RUNNER_TEMP/staging/logs/.' '$out/' 2>/dev/null; cd '$RUNNER_TEMP/staging/NextTime-AI' 2>/dev/null && docker compose ps -a > '$out/compose-ps.txt' 2>&1; docker compose logs --no-color --timestamps > '$out/compose-logs.txt' 2>&1" || true
           sudo chown -R "$(id -u):$(id -g)" "$out"
           if [ -f "$RUNNER_TEMP/real/scrub" ]; then
-            while IFS= read -r s; do
-              esc=$(printf '%s' "$s" | sed 's/[]\/$*.^[]/\\&/g')
-              find "$out" -type f -exec sed -i "s/$esc/<redacted>/g" {} +
-            done <"$RUNNER_TEMP/real/scrub"
+            # Logs that could not be scrubbed are not uploaded.
+            node "$GITHUB_WORKSPACE/scripts/scrub-logs.mjs" "$RUNNER_TEMP/real/scrub" "$out" ||
+              { echo "::error::could not scrub the logs of the real-model run; they are not uploaded"; rm -rf "$out"; }
           fi
           sudo rm -rf "$RUNNER_TEMP/real"
-          ls -la "$out"
+          ls -la "$out" || true
 
       - name: Upload logs
         if: ${{ always() }}

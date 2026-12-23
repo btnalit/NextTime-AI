@@ -116,10 +116,10 @@ real_journey_notes() {
 }
 
 # real_journey_text <journey> <i>: what the check compared and why the reviewer scored it so, one TEXT
-# line each with the planted credentials masked. For the run's own log, which staging keeps as an
-# artifact; staging-rehearsal.sh prints RUN and CHECK lines only.
+# line each. For a run the check did not pass, in its own log, which staging scrubs and keeps as an
+# artifact (JOURNEY_SHOW_TEXT, set there only); staging-rehearsal.sh prints RUN and CHECK lines only.
 real_journey_text() {
-  [ -z "$JOURNEY_TEXT" ] || printf '%s\n' "$JOURNEY_TEXT" | sed "s/^/TEXT scenario=journey_$1 run=$2 /"
+  [ "$JOURNEY_CHECK" = pass ] || [ -z "$JOURNEY_TEXT" ] || printf '%s\n' "$JOURNEY_TEXT" | sed "s/^/TEXT scenario=journey_$1 run=$2 /"
 }
 
 real_journey_run() {
@@ -163,7 +163,7 @@ real_journey_run() {
           *:passed:pass | *:failed:fail) agree=yes ;;
           *:passed:fail | *:failed:pass) agree=no ;;
         esac
-        [ "$agree:$checked" = yes:pass ] || real_journey_text "$journey" "$i"
+        real_journey_text "$journey" "$i"
         case "$state:$checked" in
           verifying\|*:pass)
             cap "$ALICE_KEY" confirm_goal_acceptance "{\"goalRunId\":\"$goal\"}" "" >/dev/null
