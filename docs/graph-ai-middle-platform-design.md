@@ -328,6 +328,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-A1–I-A8 | 管理员 Agent 与变更计划 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3 |
 | I-PI1–I-PI8 | 管理员 Agent 建议装能力包 | `admin-agent-packs-design-2026-11-06.md` §3 |
 | I-PL1–I-PL7 | 目标规划器 | 本文 §5.10.4 |
+| I-BL1–I-BL5 | 验收检查的开工前基线（方案，未实现；I-AB1 是它在「不存在」检查上的特例，编号不动） | `pre-work-baseline-design-2026-12-23.md` |
 | I-T1–I-T10 | 定时任务 | `console-backend-followup-design-2026-12-03.md` §5.7 |
 | I-T11–I-T18 | 定时任务的公网主机清单（方案，未实现） | `trigger-public-hosts-design-2026-12-22.md` |
 | I-NT1–I-NT5 | 站内通知：只有收件人能读写（I-NT1）；一个来源事件对一个收件人至多一行（I-NT2）；不含自由文本（I-NT3）；写入后只能标为已读（I-NT4）；不通知引起这次变化的本人（I-NT5） | 迁移 `linkage/0004_notifications.sql` 的头注释，那里写作 I-N1–I-N5 |
