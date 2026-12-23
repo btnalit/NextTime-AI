@@ -228,8 +228,9 @@ sudo sh scripts/restore-gate-check.sh --db nexttime_restore_<ts>   # 对一个�
 - `CHECK contradicted <门目录> <请求 id> gate=<状态> platform=<rejected|expired|denied|withdrawn> stored=<时间>`：库里这条请求
   以没执行告终，门却执行过——批准发生在 T0 之后、平台已经丢了，恢复出来的那份又被过期回收或被人关掉了。按 unknown 处理。
 - `CHECK unplaced <门目录> <请求 id> gate=<状态> platform=none stored=<时间>`：请求不在库里，发起它的成员既不在库里，
-  也不在任何一条清除工作区的审计里（或门的记录没写成员）。看 `stored=`：晚于 T0 的，是 T0 之后新建的工作区里提出的，
-  按 unknown 处理；早于 T0 的，恢复之前库里就已经没有它，不是这次恢复丢的（在清除审计开始记成员之前清掉的工作区）。
+  也不在任何一条清除工作区的审计里（或门的记录没写成员）。看 `stored=`：晚于 T0 的，是 T0 之后新建的工作区里，
+  或 T0 之后才加进老工作区的成员提出的，按 unknown 处理；早于 T0 的，恢复之前库里就已经没有它，不是这次恢复丢的
+  （在清除审计开始记成员之前清掉的工作区）。
 - 最后一行 `SUMMARY unknown=<n> unfinished=<m> contradicted=<k> unplaced=<u> purged=<p> (of <总数> apply records the gates hold)`；
   前四个都是 0 就没有要核对的。`purged` 只计数、不列出：清除工作区会删掉它的请求，门的记录留着；清除时的平台审计
   （`platform.workspace_purged` 的 `principalIds`）记着被删的成员，对得上的就算在这里（遗留 1178）。恢复后服务马上就拉起来，跑脚本之前过期回收可能已经关掉了几条停在待批准的请求：

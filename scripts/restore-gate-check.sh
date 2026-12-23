@@ -21,9 +21,9 @@
 #              target system by hand, as for unknown.
 #   unplaced   no such ActionRequest, and the member it ran for (the entry's `onBehalfOf`) is neither
 #              in the restored database nor in a purge record, or the entry names none. Either its
-#              workspace was created after T0 — a loss, as for unknown — or it was purged before
-#              purges recorded their members. `stored=` tells them apart: an entry stored before T0
-#              was missing from the database already.
+#              workspace was created, or the member joined, after T0 — a loss, as for unknown — or
+#              the workspace was purged before purges recorded their members. `stored=` tells them
+#              apart: an entry stored before T0 was missing from the database already.
 #
 # Purging a workspace deletes its ActionRequests and leaves the gates' records (legacy 1178). The
 # purge's own audit row (`platform.workspace_purged`, `payload.principalIds`) names the members it
@@ -105,9 +105,10 @@ rows=$(
 			status = ""; member = "-"; stored = "-"
 		}
 		/^      "storedAt": "/ { stored = text($0) }
-		/^        "status": "/ { status = text($0) }
+		/^        "status": "/ { status = text($0); if (status == "") status = "(empty)" }
 		/^        "onBehalfOf": "/ { member = text($0) }
 		/^    }/ {
+			# No status at all: a record from before gates reserved a key, which the store drops too.
 			if (status == "" || status == "not_received") next
 			gate = FILENAME
 			if (index(gate, root) == 1) gate = substr(gate, length(root) + 1)

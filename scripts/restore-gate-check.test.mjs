@@ -195,6 +195,21 @@ test('a member or a time the check cannot read stops it before SQL', () => {
   assert.equal(r2.calls, '');
 });
 
+test('a record whose status the check cannot read stops it, never leaves it out of the count', () => {
+  for (const [name, entry] of [
+    ['empty-status', { ...descriptor, status: '' }],
+    ['odd-status', { ...descriptor, status: "done', null); --" }],
+  ]) {
+    const odd = dataDir(name);
+    writeStore(odd, 'gatekeepers/docker', [[DONE, entry]]);
+    const r = check(odd);
+    assert.equal(r.status, 1, `${name}: ${r.out}`);
+    assert.match(r.out, /unexpected (status|storedAt) in gatekeepers\/docker/, name);
+    assert.doesNotMatch(r.out, /^SUMMARY/m, name);
+    assert.equal(r.calls, '', name);
+  }
+});
+
 test('--db names the database asked', () => {
   const r = check(data, { FAKE_ANSWER: '' });
   assert.equal(r.status, 0, r.out);
