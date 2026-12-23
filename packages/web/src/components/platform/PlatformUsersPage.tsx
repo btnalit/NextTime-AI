@@ -521,7 +521,12 @@ function userColumns(
             {more.length > 0 ? (
               <span
                 className="text-3 text-small"
-                title={more.map((membership) => membershipLabel(membership, t)).join('\n')}
+                title={more
+                  .map(
+                    (membership) =>
+                      `${membershipLabel(membership, t)}${membership.disabled ? t('（已移出）', ' (removed)') : ''}`,
+                  )
+                  .join('\n')}
                 data-testid="platform-user-workspace-more"
               >
                 {t(`另 ${more.length} 个`, `+${more.length} more`)}

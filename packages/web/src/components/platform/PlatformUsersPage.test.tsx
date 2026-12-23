@@ -234,7 +234,7 @@ describe('PlatformUsersPage', () => {
               workspacePurpose: 'standard',
               principalId: `p-${name}`,
               role: 'member',
-              disabled: false,
+              disabled: name === 'E',
             })),
           }),
         ],
@@ -246,7 +246,7 @@ describe('PlatformUsersPage', () => {
     expect(within(table).getAllByTestId('platform-user-workspace-chip')).toHaveLength(3);
     const more = within(table).getByTestId('platform-user-workspace-more');
     expect(more.textContent).toBe('另 2 个');
-    expect(more.getAttribute('title')).toBe('D@成员\nE@成员');
+    expect(more.getAttribute('title')).toBe('D@成员\nE@成员（已移出）');
   });
 
   it('A6: the residual toggle re-queries without hideResidual', async () => {
