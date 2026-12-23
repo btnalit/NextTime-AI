@@ -16,6 +16,21 @@ describe('kit/Markdown', () => {
     expect(container.querySelectorAll('li')).toHaveLength(2);
   });
 
+  it('embedded: headings start at h3, so a page keeps one h1; their level still sets the size', () => {
+    const { container } = render(<Markdown content={'# 标题\n\n## 小节\n\n##### 细节'} embedded />);
+    expect(container.querySelector('h1, h2')).toBeNull();
+    expect(
+      [...container.querySelectorAll('[data-level]')].map((el) => [
+        el.tagName,
+        el.getAttribute('data-level'),
+      ]),
+    ).toEqual([
+      ['H3', '1'],
+      ['H4', '2'],
+      ['H6', '5'],
+    ]);
+  });
+
   it('renders a GFM table as real <table> elements', () => {
     const content = ['| A | B |', '| --- | --- |', '| 1 | 2 |'].join('\n');
     const { container } = render(<Markdown content={content} />);

@@ -2384,3 +2384,105 @@ a.decision-link:focus-visible {
   font-size: var(--fs-12);
   color: var(--text-3);
 }
+
+/* ---- Markdown (kit/markdown): the rhythm of a rendered document --------------------------
+   base.css sets every heading, paragraph and list to `margin: 0`, so without these a reply's or a
+   report's paragraphs ran into each other. Space comes from the element above; a heading takes
+   more, so it sits with what follows it. */
+.markdown-body > * + * {
+  margin-top: var(--space-3);
+}
+
+.markdown-body [data-level] {
+  font-size: var(--fs-14);
+  font-weight: 600;
+  line-height: var(--lh-tight);
+}
+
+.markdown-body [data-level="1"] {
+  font-size: var(--fs-19);
+}
+
+.markdown-body [data-level="2"] {
+  font-size: var(--fs-16);
+}
+
+.markdown-body [data-level="5"],
+.markdown-body [data-level="6"] {
+  font-size: var(--fs-13);
+}
+
+.markdown-body > * + [data-level] {
+  margin-top: var(--space-5);
+}
+
+.markdown-body li + li,
+.markdown-body li > ul,
+.markdown-body li > ol {
+  margin-top: var(--space-1);
+}
+
+/* The browser's own 40px indent would set a quote deeper than a list. */
+.markdown-body blockquote {
+  margin-inline: 0;
+}
+
+/* A narrow screen scrolls a table sideways (kit/table's own box) before it breaks a name in two. */
+.markdown-body :is(th, td) {
+  min-width: 5em;
+  overflow-wrap: break-word;
+}
+
+.markdown-body hr {
+  height: 1px;
+  border: 0;
+  background: var(--border);
+}
+
+/* ---- A long text of an output, read as a document (kit/markdown-reader) ------------------ */
+.output-text {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface-1);
+}
+
+.output-text-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.output-text-name {
+  min-width: 0;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.output-text-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* A text is not always written as Markdown: its own line breaks inside a paragraph stay. Lines stop
+   at a comfortable length; a table or a code block may use the whole width. */
+.output-text-body {
+  padding: var(--space-4);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.output-text-body .markdown-body > :is(p, ul, ol, blockquote, [data-level]) {
+  max-width: 46em;
+}
+
+.output-text-body p {
+  white-space: pre-line;
+}

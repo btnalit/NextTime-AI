@@ -41,6 +41,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 export interface MarkdownProps {
   readonly content: string;
   readonly className?: string;
+  /** The text sits inside a page that has its own h1 and section titles: its headings become
+   *  h3–h6, at the size their level has anywhere else, so the page's outline stays one outline. */
+  readonly embedded?: boolean;
 }
 
 const ALLOWED_URL = /^(https?|mailto):/i;
@@ -116,13 +119,13 @@ function Blockquote({ children, node: _node, ...rest }: Props<'blockquote'>) {
  *  structurally identical (`HTMLAttributes<HTMLHeadingElement>`). */
 type HeadingProps = Props<'h1'>;
 
-function heading(level: 1 | 2 | 3 | 4 | 5 | 6) {
-  const sizeClass =
-    level === 1 ? 'text-19' : level === 2 ? 'text-16' : level <= 4 ? 'text-14' : 'text-13';
-  const Tag = `h${level}` as const;
+/** Sized by the level it was written with (`data-level`, styles/ui.css `.markdown-body`), whatever
+ *  element `embedded` makes it. */
+function heading(level: 1 | 2 | 3 | 4 | 5 | 6, embedded = false) {
+  const Tag = `h${embedded ? (Math.min(6, level + 2) as 3 | 4 | 5 | 6) : level}` as const;
   return function Heading({ children, node: _node, ...rest }: HeadingProps) {
     return (
-      <Tag {...rest} className={cn(sizeClass, 'font-semibold')}>
+      <Tag {...rest} data-level={level}>
         {children}
       </Tag>
     );
@@ -201,19 +204,29 @@ const components: Components = {
   td: MarkdownTd,
 };
 
+const embeddedComponents: Components = {
+  ...components,
+  h1: heading(1, true),
+  h2: heading(2, true),
+  h3: heading(3, true),
+  h4: heading(4, true),
+  h5: heading(5, true),
+  h6: heading(6, true),
+};
+
 /** Renders `content` as the restricted Markdown subset described above. Safe to call with a
  *  partial, still-streaming string (an unclosed fenced code block, a half-written table row) —
  *  `remark-parse` treats unterminated constructs as plain text/best-effort rather than throwing,
  *  so a partial render never crashes; it just looks momentarily unfinished until the next chunk
  *  completes it. */
-export function Markdown({ content, className }: MarkdownProps) {
+export function Markdown({ content, className, embedded = false }: MarkdownProps) {
   return (
     <ReactMarkdown
       className={cn('markdown-body break-words', className)}
       remarkPlugins={[remarkGfm]}
       skipHtml={false}
       urlTransform={urlTransform}
-      components={components}
+      components={embedded ? embeddedComponents : components}
     >
       {content}
     </ReactMarkdown>
