@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   ApprovalPlanStepSchema,
+  GoalPlatformCheckSchema,
   MAX_PLAN_STEPS,
   MAX_STEP_ACCEPTANCE_CHECKS,
   MAX_STEP_ATTEMPTS,
@@ -125,7 +126,7 @@ export const ProcedureVerifyStepSchema = z
     description: z.string().min(1),
     /** S11 GO5d-2: the check the platform makes for it in a goal made from the Procedure — one of
      *  the goal's acceptance checks. Without one, the goal's requester confirms `description`. */
-    check: StepAcceptanceCheckSchema.optional(),
+    check: GoalPlatformCheckSchema.optional(),
   })
   .strict();
 export type ProcedureVerifyStep = z.infer<typeof ProcedureVerifyStepSchema>;
@@ -140,8 +141,9 @@ export type ProcedureStep = z.infer<typeof ProcedureStepSchema>;
 
 /** GO19: a step as `propose_procedure` takes it — without what an `operation` or `approval` step
  *  would say of a goal's plan, which this version does not act on: such a Procedure still makes no
- *  plan (the kernel's `from-procedure.ts`). {@link ProcedureStepSchema} knows those fields, so a
- *  Procedure a later version stored still reads. */
+ *  plan (the kernel's `from-procedure.ts`); nor, of a `verify` step's check, its `intent` (RS2).
+ *  {@link ProcedureStepSchema} knows those fields, so a Procedure a later version stored still
+ *  reads. */
 export const ProposedProcedureStepSchema = z.discriminatedUnion('kind', [
   ProcedureOperationStepSchema.pick({
     kind: true,
@@ -151,7 +153,8 @@ export const ProposedProcedureStepSchema = z.discriminatedUnion('kind', [
   }),
   ProcedureWorkerStepSchema,
   ProcedureApprovalStepSchema.pick({ kind: true, description: true }),
-  ProcedureVerifyStepSchema,
+  // RS2: a check says no `intent` yet, as in a submitted plan (`goal-plan.ts`).
+  ProcedureVerifyStepSchema.extend({ check: StepAcceptanceCheckSchema.optional() }),
 ]);
 
 /** Propose-time content (permissive — see this module's doc comment). */

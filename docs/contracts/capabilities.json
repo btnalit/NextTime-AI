@@ -18313,6 +18313,13 @@
                               ],
                               "type": "object"
                             },
+                            "intent": {
+                              "enum": [
+                                "change",
+                                "hold"
+                              ],
+                              "type": "string"
+                            },
                             "key": {
                               "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                               "type": "string"
@@ -18553,6 +18560,13 @@
                                 "target"
                               ],
                               "type": "object"
+                            },
+                            "intent": {
+                              "enum": [
+                                "change",
+                                "hold"
+                              ],
+                              "type": "string"
                             },
                             "key": {
                               "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
@@ -31778,6 +31792,13 @@
                             ],
                             "type": "object"
                           },
+                          "intent": {
+                            "enum": [
+                              "change",
+                              "hold"
+                            ],
+                            "type": "string"
+                          },
                           "key": {
                             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                             "type": "string"
@@ -32018,6 +32039,13 @@
                               "target"
                             ],
                             "type": "object"
+                          },
+                          "intent": {
+                            "enum": [
+                              "change",
+                              "hold"
+                            ],
+                            "type": "string"
                           },
                           "key": {
                             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
@@ -35248,6 +35276,13 @@
                         ],
                         "type": "object"
                       },
+                      "intent": {
+                        "enum": [
+                          "change",
+                          "hold"
+                        ],
+                        "type": "string"
+                      },
                       "key": {
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                         "type": "string"
@@ -35488,6 +35523,13 @@
                           "target"
                         ],
                         "type": "object"
+                      },
+                      "intent": {
+                        "enum": [
+                          "change",
+                          "hold"
+                        ],
+                        "type": "string"
                       },
                       "key": {
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
@@ -57903,6 +57945,13 @@
                                       ],
                                       "type": "object"
                                     },
+                                    "intent": {
+                                      "enum": [
+                                        "change",
+                                        "hold"
+                                      ],
+                                      "type": "string"
+                                    },
                                     "key": {
                                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                                       "type": "string"
@@ -58143,6 +58192,13 @@
                                         "target"
                                       ],
                                       "type": "object"
+                                    },
+                                    "intent": {
+                                      "enum": [
+                                        "change",
+                                        "hold"
+                                      ],
+                                      "type": "string"
                                     },
                                     "key": {
                                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
@@ -59229,6 +59285,13 @@
                                   ],
                                   "type": "object"
                                 },
+                                "intent": {
+                                  "enum": [
+                                    "change",
+                                    "hold"
+                                  ],
+                                  "type": "string"
+                                },
                                 "key": {
                                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                                   "type": "string"
@@ -59469,6 +59532,13 @@
                                     "target"
                                   ],
                                   "type": "object"
+                                },
+                                "intent": {
+                                  "enum": [
+                                    "change",
+                                    "hold"
+                                  ],
+                                  "type": "string"
                                 },
                                 "key": {
                                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",

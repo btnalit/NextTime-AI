@@ -263,12 +263,20 @@ export function kindNotRun(step: PlanStep): string {
   return `step "${step.key}": this version does not run ${planStepKind(step)} steps`;
 }
 
+/** RS2: a check that says `change` is the check that says no `intent`, and is stored as it. */
+function withoutDefaultIntent(check: AcceptanceCheck): AcceptanceCheck {
+  if (!('intent' in check) || check.intent !== 'change') return check;
+  const { intent, ...rest } = check;
+  return rest;
+}
+
 /** {@link planShape}, then the plan's size, step kinds, step graph and declarations — no database.
  *  Throws {@link GoalPlanValidationError} naming every problem found, each where it is.
  *
  *  Every plan a revision stores is what this returns, so no stored Worker step says its `kind`
  *  (GO19, design §12): `revise_goal` takes none, and the version before GO19 could not read it. The
- *  goal planner's report is the one submitted plan whose schema lets a Worker step say it. */
+ *  goal planner's report is the one submitted plan whose schema lets a Worker step say it, or a
+ *  check its `intent` (RS2). */
 export function parsePlan(plan: unknown): RunnablePlan {
   const shaped = planShape(plan);
   const problems: string[] = [];
@@ -310,7 +318,11 @@ export function parsePlan(plan: unknown): RunnablePlan {
   problems.push(...acceptanceShapeProblems(shaped.acceptance ?? [], lintBudget, ''));
   problems.push(...reviewShapeProblems(shaped.acceptance ?? [], keys));
   if (problems.length > 0) throw new GoalPlanValidationError(problems);
-  return { ...shaped, steps: steps.map(({ kind, ...step }) => step) };
+  return {
+    ...shaped,
+    steps: steps.map(({ kind, ...step }) => step),
+    ...(shaped.acceptance ? { acceptance: shaped.acceptance.map(withoutDefaultIntent) } : {}),
+  };
 }
 
 /** The acceptance checks of the plan, or of one step (`prefix` names it): keys unique, at most one
@@ -927,6 +939,22 @@ function reviewChecks<T extends { readonly key: string }>(
   };
 }
 
+/** RS2 (docs/pre-work-baseline-design-2026-12-23.md §5.1): the reviewed checks of a revision that say
+ *  `hold` where the check they are of, in `stored`, does not — another key, kind or call counts as
+ *  another check. This version does not act on it, so a revision may keep what a later version
+ *  stored and not say it anew. Only the goal planner's report can: `propose_goal` and `revise_goal`
+ *  take no `intent`. */
+function newHoldProblems(reviewed: readonly AcceptanceCheck[], stored: GoalPlan): string[] {
+  const before = new Map((stored.acceptance ?? []).map((check) => [check.key, check]));
+  return reviewed.flatMap((check, index) =>
+    'intent' in check && check.intent === 'hold' && !isDeepStrictEqual(check, before.get(check.key))
+      ? [
+          `acceptance[${index}] "${check.key}": this version does not take intent "hold" — leave intent out`,
+        ]
+      : [],
+  );
+}
+
 /** A step sent against the stored step of its key: each of its calls on its own. A step of a kind
  *  this version does not run (GO19), on either side, is as sent: `parsePlan` refuses it. */
 function reviewStep(
@@ -1027,6 +1055,8 @@ function reviewStep(
  * stored in, unchanged, and what it proposes runs only once the requester accepts it
  * (`decide.ts`). Were others to write revisions (an admin agent), this rule needs another look — a
  * stored value given back in a new context would carry it there.
+ *
+ * RS2: refuses a check that says `hold` anew ({@link newHoldProblems}).
  */
 export function reviewRevisedPlan(submitted: GoalPlan, stored: GoalPlan): GoalPlan {
   const read = planAsRead(stored);
@@ -1036,6 +1066,8 @@ export function reviewRevisedPlan(submitted: GoalPlan, stored: GoalPlan): GoalPl
     submitted.acceptance === undefined
       ? undefined
       : reviewChecks(submitted.acceptance, byKey(stored.acceptance, read.acceptance));
+  const holds = newHoldProblems(acceptance?.value ?? [], stored);
+  if (holds.length > 0) throw new GoalPlanValidationError(holds);
   refusePlanCredentials({
     steps: steps.map((step) => step.written),
     ...(acceptance !== undefined ? { acceptance: acceptance.written } : {}),
