@@ -40,7 +40,9 @@
 //                     in a row each finding has needed action: one that reaches
 //                     `cadence.actStreakDays` is told to be handled another way (dev-loop §7). The
 //                     days are kept in the file's `acts` (`{ "<key>": { since, last } }`, UTC), the
-//                     only field this script writes
+//                     only field this script writes, and only in a run with --github and without
+//                     --now: a run that leaves out the GitHub checks, or asks about another day,
+//                     reports the days and leaves the file as it is
 //   --no-write-state  with --patrol-state: report the days but leave the file as it is (a dry run)
 //   --strict          exit 1 when a finding needs action (the report itself always prints)
 //
@@ -589,6 +591,11 @@ function assessStage(input, add) {
  * finding lists all of them. Keys that start with an entry of `cadence.actStreakExempt` wait on the
  * maintainer, who is reminded once, and are only counted.
  *
+ * A day is only taken off a finding's count by a run that looked: when anything of this run is
+ * no-sample (GitHub could not be read, a file was missing), the records of findings it does not
+ * report are kept as they are, since "not reported" may be "not checked". A kept record that no run
+ * has confirmed for more than `cadence.actStreakDays` days is dropped.
+ *
  * Returns the findings and the `acts` to keep: undefined when the state could not be read, and then
  * nothing may be written back over it.
  */
@@ -610,6 +617,12 @@ export function actStreaks(findings, state, today, cadence) {
     if (!streaks.some((s) => s.key === f.key)) streaks.push({ key: f.key, days });
     return { ...f, action: `${f.action ? `${f.action}；` : ''}已连续 ${days} 天报出：换一种处置、把默认处置写成规则，或删掉这条检查（dev-loop §7）` };
   });
+  if (findings.some((f) => f.level === 'no-sample')) {
+    for (const [key, record] of Object.entries(before)) {
+      if (Object.hasOwn(acts, key) || !isDay(record?.since) || !isDay(record?.last) || record.since > record.last) continue;
+      if (record.last <= today && daysBetween(Date.parse(record.last), Date.parse(today)) <= cadence.actStreakDays) acts[key] = { since: record.since, last: record.last };
+    }
+  }
   if (streaks.length > 0) {
     out.push({
       key: 'act-streak',
@@ -620,6 +633,15 @@ export function actStreaks(findings, state, today, cadence) {
     });
   }
   return { findings: bySeverity(out), acts };
+}
+
+/**
+ * Whether a run with these arguments may write `acts` back. Only the patrol's own run does: one
+ * without --github did not make the GitHub checks and would take their days off, and one with --now
+ * is a what-if about another day.
+ */
+export function writesActs(args) {
+  return args.includes('--github') && !args.includes('--now') && !args.includes('--no-write-state');
 }
 
 /**
@@ -1429,7 +1451,7 @@ function main() {
   let acts;
   if (stateFile) ({ findings, acts } = actStreaks(findings, input.patrolState, utcDay(input.now), input.cfg.cadence));
   console.log(args.includes('--json') ? JSON.stringify(findings, null, 2) : render(findings));
-  if (acts !== undefined && !args.includes('--no-write-state')) {
+  if (acts !== undefined && writesActs(args)) {
     try {
       saveActs(stateFile, acts);
     } catch (err) {

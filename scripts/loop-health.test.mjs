@@ -9,6 +9,7 @@ import { parseLegacyTable } from './guards/loop-ledger.mjs';
 import { lintStage } from './guards/stage-ledger.mjs';
 import {
   actStreaks,
+  writesActs,
   archivableNotes,
   assess,
   claimedDrafts,
@@ -928,6 +929,33 @@ test('actStreaks: a finding that needs action three days in a row is to be handl
   assert.deepEqual(state.acts, {});
   assert.equal(unhelped(patrol('2027-01-03', idle)), '照旧处理');
   assert.deepEqual(state.acts, { 'stage-lane:A': { since: '2027-01-03', last: '2027-01-03' } });
+});
+
+test('actStreaks: a run that could not look does not take a day off what it did not report', () => {
+  const acts = {
+    'stage-lane:A': { since: '2026-12-20', last: '2026-12-22' },
+    'legacy-wip': { since: '2026-12-21', last: '2026-12-22' },
+    stale: { since: '2026-12-01', last: '2026-12-19' },
+    broken: { since: '2026-12-22' },
+  };
+  // GitHub could not be read: the lane was not checked, so its days stay; what is reported goes on.
+  const blind = actStreaks([finding('legacy-wip'), finding('stage-lanes', 'no-sample', '')], { acts }, '2026-12-23', cfg.cadence);
+  assert.deepEqual(blind.acts, {
+    'legacy-wip': { since: '2026-12-21', last: '2026-12-23' },
+    'stage-lane:A': { since: '2026-12-20', last: '2026-12-22' },
+  });
+  // The next day it is read again and the lane is still idle: day 5, not day 1.
+  const next = actStreaks([finding('stage-lane:A')], { acts: blind.acts }, '2026-12-24', cfg.cadence);
+  assert.match(find(next.findings, 'act-streak').message, /：stage-lane:A（5 天）$/);
+  // A run that looked at everything and does not report it takes it off.
+  assert.deepEqual(actStreaks([finding('legacy-wip')], { acts }, '2026-12-23', cfg.cadence).acts, { 'legacy-wip': { since: '2026-12-21', last: '2026-12-23' } });
+});
+
+test('writesActs: only a run with --github about today writes the days back', () => {
+  assert.equal(writesActs(['--github', '--patrol-state', 'f']), true);
+  assert.equal(writesActs(['--patrol-state', 'f']), false);
+  assert.equal(writesActs(['--github', '--patrol-state', 'f', '--now', '2026-12-01T00:00:00Z']), false);
+  assert.equal(writesActs(['--github', '--patrol-state', 'f', '--no-write-state']), false);
 });
 
 test('actStreaks: what waits on the maintainer is counted but not escalated', () => {

@@ -16,10 +16,12 @@
 //   lanes          queue items have an id that scripts/claims.mjs can find in a pull request title
 //                  or claim line, unique over all lanes; what they wait for (`needs`, `needsTag`)
 //                  exists, and nothing waits for itself in a circle.
-//   frozen exits   against a base (`--base <ref>`) that is in the same stage, no exit is added,
-//                  dropped or reworded: a stage does not get to change what it is measured by. A
-//                  reviewed change carries the `ratchet-raise` label (`--allow-raise`), as
-//                  scripts/guards/loop-ledger.mjs. A new stage (another `stage.id`) sets its own.
+//   frozen exits   against a base (`--base <ref>`), no exit is added or dropped, and neither what
+//                  an exit is (`what`) nor how it is verified (`verify`) is reworded: a stage does
+//                  not get to change what it is measured by. Who owns an exit and which tasks bring
+//                  it about may change; that is planning. A reviewed change carries the
+//                  `ratchet-raise` label (`--allow-raise`), as scripts/guards/loop-ledger.mjs. So
+//                  does the move to a new stage (another `stage.id`), which sets its own exits.
 //
 // No dependencies (the `guards` job does not install any). Nothing here passes on an empty sample:
 // a missing file, no exits or no queued work is a failure.
@@ -168,17 +170,20 @@ export function lintStage(stage) {
 }
 
 /**
- * How the head changed the exit criteria of a stage the base was already in, as printable lines;
- * `[]` when it did not, or when the base was in another stage.
+ * How the head changed what the base's stage is measured by, as printable lines; `[]` when it did
+ * not. A head in another stage is one line: its exits are its own, the move is the change.
  */
 export function exitChanges(base, head) {
-  if (base?.stage?.id !== head?.stage?.id) return [];
-  const before = new Map(list(base?.exits).map((e) => [e?.id, e?.what]));
-  const after = new Map(list(head?.exits).map((e) => [e?.id, e?.what]));
+  // Another stage has other exits, so the move itself is what gets reviewed.
+  if (base?.stage?.id !== head?.stage?.id) return [`the stage changes from "${base?.stage?.id}" to "${head?.stage?.id}"`];
+  const before = new Map(list(base?.exits).map((e) => [e?.id, e]));
+  const after = new Map(list(head?.exits).map((e) => [e?.id, e]));
+  const reworded = (key) => [...after].filter(([id, e]) => before.has(id) && before.get(id)?.[key] !== e?.[key]).map(([id]) => `the "${key}" of exit ${id} is reworded`);
   return [
     ...[...before.keys()].filter((id) => !after.has(id)).map((id) => `exit ${id} is dropped`),
     ...[...after.keys()].filter((id) => !before.has(id)).map((id) => `exit ${id} is added`),
-    ...[...after].filter(([id, what]) => before.has(id) && before.get(id) !== what).map(([id]) => `the "what" of exit ${id} is reworded`),
+    ...reworded('what'),
+    ...reworded('verify'),
   ];
 }
 
@@ -222,7 +227,7 @@ function main() {
       for (const change of baseText === undefined ? [] : exitChanges(JSON.parse(baseText), stage)) {
         const line = `${STAGE_STATE}: ${change}`;
         if (args.includes('--allow-raise')) console.log(`stage-ledger: ${line} (allowed: ratchet-raise label)`);
-        else problems.push(`${line} — the exits are frozen within a stage; a reviewed change carries the ratchet-raise label`);
+        else problems.push(`${line} — what a stage is measured by is frozen; a reviewed change, or the move to the next stage, carries the ratchet-raise label`);
       }
     }
   }

@@ -149,7 +149,7 @@ test('queueItems: every lane\'s items in order, each with its lane; nothing from
   for (const nothing of [undefined, null, {}, { lanes: [] }, { lanes: { A: {} } }]) assert.deepEqual(queueItems(nothing), []);
 });
 
-test('exitChanges: within a stage no exit is added, dropped or reworded; everything else may change', () => {
+test('exitChanges: no exit is added, dropped or reworded, in what it is or how it is verified; a new stage is a change too', () => {
   const changed = (change) => {
     const head = structuredClone(STAGE);
     change(head);
@@ -159,21 +159,22 @@ test('exitChanges: within a stage no exit is added, dropped or reworded; everyth
   assert.deepEqual(changed((s) => s.exits.pop()), ['exit 4 is dropped']);
   assert.deepEqual(changed((s) => s.exits.push({ id: '5', what: '多出来的' })), ['exit 5 is added']);
   assert.deepEqual(changed((s) => (exit(s, '3').what = 'RS3 上主机')), ['the "what" of exit 3 is reworded']);
+  assert.deepEqual(changed((s) => (exit(s, '3').verify = '有一个目标就行')), ['the "verify" of exit 3 is reworded']);
   assert.deepEqual(changed((s) => (exit(s, '3').id = '6')), ['exit 3 is dropped', 'exit 6 is added']);
-  // Progress is not a change of what the stage is measured by, nor is the order of the rows.
-  assert.deepEqual(
-    changed((s) => {
-      Object.assign(exit(s, '3'), { state: 'met', evidence: '第二轮', owner: 'B', tasks: ['RS3'], verify: '另一种核对' });
-      s.exits.reverse();
-      s.lanes.B.queue.pop();
-    }),
-    [],
-  );
-  // A new stage sets its own exits.
+  // Renaming the stage does not get around the freeze: the move is what is reported.
   assert.deepEqual(
     changed((s) => {
       s.stage.id = 'next';
-      s.exits = [];
+      s.exits.pop();
+    }),
+    [`the stage changes from "${STAGE.stage.id}" to "next"`],
+  );
+  // Progress is not a change of what the stage is measured by, nor is the order of the rows.
+  assert.deepEqual(
+    changed((s) => {
+      Object.assign(exit(s, '3'), { state: 'met', evidence: '第二轮', owner: 'B', tasks: ['RS3'] });
+      s.exits.reverse();
+      s.lanes.B.queue.pop();
     }),
     [],
   );
