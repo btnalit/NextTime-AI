@@ -104,7 +104,7 @@ export const ProcedureWorkerStepSchema = z
     outputSchema: StepOutputSchemaSchema.optional(),
     maxAttempts: z.number().int().min(1).max(MAX_STEP_ATTEMPTS).optional(),
     /** A3: the goal's deliverable is this step's `field` — said on the step, which need not have a
-     *  `key`. This version reads it; a goal it makes from the Procedure names none. */
+     *  `key`. At most one step of a Procedure says it. */
     deliverable: GoalDeliverableSchema.pick({ field: true }).optional(),
   })
   .strict();
@@ -145,8 +145,7 @@ export type ProcedureStep = z.infer<typeof ProcedureStepSchema>;
 
 /** GO19: a step as `propose_procedure` takes it — without what an `operation` or `approval` step
  *  would say of a goal's plan, which this version does not act on: such a Procedure still makes no
- *  plan (the kernel's `from-procedure.ts`); nor, of a `verify` step's check, its `intent` (RS2);
- *  nor a `worker` step's `deliverable` (A3).
+ *  plan (the kernel's `from-procedure.ts`); nor, of a `verify` step's check, its `intent` (RS2).
  *  {@link ProcedureStepSchema} knows those fields, so a Procedure a later version stored still
  *  reads. */
 export const ProposedProcedureStepSchema = z.discriminatedUnion('kind', [
@@ -156,7 +155,7 @@ export const ProposedProcedureStepSchema = z.discriminatedUnion('kind', [
     operationName: true,
     description: true,
   }),
-  ProcedureWorkerStepSchema.omit({ deliverable: true }),
+  ProcedureWorkerStepSchema,
   ProcedureApprovalStepSchema.pick({ kind: true, description: true }),
   // RS2: a check says no `intent` yet, as in a submitted plan (`goal-plan.ts`).
   ProcedureVerifyStepSchema.extend({ check: StepAcceptanceCheckSchema.optional() }),
@@ -183,6 +182,7 @@ const TEMPLATE_WORKER_FIELDS = [
   'bindings',
   'outputSchema',
   'maxAttempts',
+  'deliverable',
 ] as const;
 
 /** S11 GO5d-2: whether a Procedure says anything of the goal plan it makes — parameters, a

@@ -26,8 +26,7 @@ import type { ResolvedCaller } from './resolve-caller.js';
  * straight to the tables, as nothing in this version writes one — reads whole on every goal read,
  * ended or not, with its text masked; an advance that reaches such a step pauses the run for a
  * person and starts, fails and retries nothing; and nobody can propose, revise into or confirm one.
- * A stored check's `intent` (RS2) reads and runs as if it said none, and so does a stored plan's
- * `deliverable` (A3).
+ * A stored check's `intent` (RS2) reads and runs as if it said none.
  *
  * Every run this file moves is left with no `next_tick_at`, so no advancer of another file claims
  * it.
@@ -535,37 +534,6 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect((await call<GoalDetailWire>('get_goal', { goalRunId })).planRevision.plan).toEqual(
         plan,
       );
-    });
-
-    it('A3: a goal whose plan names a deliverable reads as stored, runs and may be cancelled; a revision a person sends names none', async () => {
-      const goalRunId = await startStored([fetchStep()]);
-      const deliverable = { step: 'fetch', field: 'text' };
-      await raw(
-        `update plan_revisions set plan = plan || jsonb_build_object('deliverable', $3::jsonb)
-          where workspace_id = $1 and goal_run_id = $2`,
-        [workspaceId, goalRunId, JSON.stringify(deliverable)],
-      );
-      const read = await call<GoalDetailWire>('get_goal', { goalRunId });
-      const plan = read.planRevision.plan;
-      expect(plan.deliverable).toEqual(deliverable);
-      expect(
-        (await call<PlanRevisionWire>('get_goal_revision', { goalRunId, revision: 1 })).plan,
-      ).toEqual(plan);
-
-      const revise = (sent: unknown) =>
-        call('revise_goal', { goalRunId, basedOnRevision: 1, reason: 'again', plan: sent });
-      expect(await refusal(revise(plan))).toMatchObject({ status: 400, code: 'invalid_params' });
-      expect(await advance(goalRunId)).toMatchObject({ status: 'running' });
-      await call('pause_goal', { goalRunId });
-      const { deliverable: _named, ...rest } = plan;
-      await revise(rest);
-      const revised = await call<GoalDetailWire>('get_goal', { goalRunId });
-      expect(revised.planRevision).toMatchObject({ revision: 2 });
-      expect(revised.planRevision.plan).toEqual(rest);
-      await call('cancel_goal', { goalRunId });
-      expect(
-        (await call<PlanRevisionWire>('get_goal_revision', { goalRunId, revision: 1 })).plan,
-      ).toEqual(plan);
     });
 
     it('confirming, proposing or revising into such a step is refused, naming it', async () => {

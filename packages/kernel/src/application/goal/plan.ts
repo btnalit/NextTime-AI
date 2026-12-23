@@ -6,6 +6,7 @@ import {
   type FactCheck,
   type FactObjectRef,
   type GoalAcceptanceCheckKind,
+  type GoalDeliverable,
   type GoalPlan,
   GoalPlanSchema,
   type GoalStepKind,
@@ -35,6 +36,7 @@ import {
   type WorkerSpec,
   boundedEcho,
   isWorkerPlanStep,
+  namesASecretField,
   operationAbsentAnswers,
   planStepKind,
   quotedName,
@@ -182,6 +184,10 @@ import { type DraftViewer, classifySkillRefs, getWorkerDefinition } from '../wor
  * `requester_confirm` whose prompt is the goal statement) — {@link planHints} says so, for the
  * confirmation card to show.
  *
+ * The plan's `deliverable` (A3) — which step's which output field is the text the goal hands its
+ * requester to read, shown at the top of the goal's page ({@link deliverableProblems}). It decides
+ * nothing of how the goal runs or whether it is achieved.
+ *
  * `validatePlan` checks what a plan refers to as of now — keys unique, dependencies known and
  * acyclic, every worker a published worker-kind version; every reconcile declaration's action a
  * published execute-class Operation and its check a published observe-class one the platform does
@@ -318,6 +324,7 @@ export function parsePlan(plan: unknown): RunnablePlan {
   }
   problems.push(...acceptanceShapeProblems(shaped.acceptance ?? [], lintBudget, ''));
   problems.push(...reviewShapeProblems(shaped.acceptance ?? [], keys));
+  problems.push(...deliverableProblems(shaped.deliverable, byStepKey));
   if (problems.length > 0) throw new GoalPlanValidationError(problems);
   return {
     ...shaped,
@@ -585,6 +592,57 @@ function bindingProblems(
       );
     }
   });
+  return problems;
+}
+
+/**
+ * A3: the goal's deliverable, against the output its step declares — a field the step's Worker has to
+ * report, and as text: a property at the top of the step's `outputSchema`, of type string alone,
+ * that the schema requires. So a goal whose steps are done has something there to show. Every read
+ * hides what a field with a secret's name holds, so such a field is no deliverable.
+ */
+function deliverableProblems(
+  deliverable: GoalDeliverable | undefined,
+  steps: ReadonlyMap<string, PlanStep>,
+): readonly string[] {
+  if (deliverable === undefined) return [];
+  const { field } = deliverable;
+  const named = steps.get(deliverable.step);
+  const step = `step "${deliverable.step}"`;
+  if (!named) return [`deliverable: names ${step}, which is not in the plan`];
+  // A step of a kind this version does not run is refused already ({@link kindNotRun}).
+  if (!isWorkerPlanStep(named)) return [];
+  const schema = named.outputSchema;
+  if (!schema) {
+    return [
+      `deliverable: ${step} declares no outputSchema — the deliverable is a field of a declared output`,
+    ];
+  }
+  const property = Object.hasOwn(schema.properties ?? {}, field)
+    ? schema.properties?.[field]
+    : undefined;
+  if (!property) {
+    return [
+      `deliverable: the outputSchema of ${step} declares no property "${field}" at its top level`,
+    ];
+  }
+  const problems: string[] = [];
+  const types = [property.type ?? []].flat();
+  if (types.length !== 1 || types[0] !== 'string') {
+    problems.push(
+      `deliverable: "${field}" of ${step} is not declared as text — the deliverable is a text a person reads (type string)`,
+    );
+  }
+  if (!(schema.required ?? []).includes(field)) {
+    problems.push(
+      `deliverable: the outputSchema of ${step} does not require "${field}" — list it in required, so that the step cannot end without it`,
+    );
+  }
+  if (namesASecretField(field)) {
+    problems.push(
+      `deliverable: every read hides what a field named "${field}" holds — give the field another name`,
+    );
+  }
   return problems;
 }
 
@@ -1095,8 +1153,9 @@ function reviewStep(
  * (`decide.ts`). Were others to write revisions (an admin agent), this rule needs another look — a
  * stored value given back in a new context would carry it there.
  *
- * RS2: refuses a check that says `hold` anew ({@link newHoldProblems}). A3: this version acts on no
- * `deliverable`, so the plan returned names none, whatever was sent or stored.
+ * A3: the plan's `deliverable` is one call too.
+ *
+ * RS2: refuses a check that says `hold` anew ({@link newHoldProblems}).
  */
 export function reviewRevisedPlan(submitted: GoalPlan, stored: GoalPlan): GoalPlan {
   const read = planAsRead(stored);
@@ -1108,13 +1167,19 @@ export function reviewRevisedPlan(submitted: GoalPlan, stored: GoalPlan): GoalPl
       : reviewChecks(submitted.acceptance, byKey(stored.acceptance, read.acceptance));
   const holds = newHoldProblems(acceptance?.value ?? [], stored);
   if (holds.length > 0) throw new GoalPlanValidationError(holds);
+  const deliverable =
+    submitted.deliverable === undefined
+      ? undefined
+      : reviewCall(submitted.deliverable, read.deliverable, stored.deliverable);
   refusePlanCredentials({
     steps: steps.map((step) => step.written),
     ...(acceptance !== undefined ? { acceptance: acceptance.written } : {}),
+    ...(deliverable !== undefined ? { deliverable: deliverable.written } : {}),
   });
   return {
     steps: steps.map((step) => step.value),
     ...(acceptance !== undefined ? { acceptance: acceptance.value } : {}),
+    ...(deliverable !== undefined ? { deliverable: deliverable.value } : {}),
   };
 }
 
