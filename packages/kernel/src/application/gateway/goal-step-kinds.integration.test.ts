@@ -14,7 +14,7 @@ import type {
 import { generateEphemeralHandleKeyPair } from '../../governance/capability/index.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { advanceGoalRun } from '../goal/advance.js';
-import { createGoalRun, listStepRuns, plannableFailure } from '../goal/index.js';
+import { createGoalRun, listStepRuns, markReconcileDue, plannableFailure } from '../goal/index.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
@@ -62,6 +62,18 @@ const ACT = {
       expect: { path: 'data.state', op: 'eq', value: 'new' },
     },
   },
+  acceptance: [
+    {
+      kind: 'observe_predicate',
+      key: 'served',
+      check: {
+        gatekeeperId: GATE,
+        operation: 'cert.get',
+        params: { host: 'web-1', password: 'should-not-show' },
+        expect: { path: 'data.state', op: 'eq', value: 'new' },
+      },
+    },
+  ],
 };
 
 class FakeTaskSupervisorClient implements TaskSupervisorClientPort {
@@ -290,6 +302,10 @@ describe.runIf(DATABASE_URL !== undefined)(
           reconcile: {
             check: { ...ACT.reconcile.check, params: { host: 'web-1', token: '[redacted]' } },
           },
+          acceptance: ACT.acceptance.map((entry) => ({
+            ...entry,
+            check: { ...entry.check, params: { host: 'web-1', password: '[redacted]' } },
+          })),
         },
       ];
       const reads = async () => {
@@ -400,6 +416,67 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await taskCount(goalRunId)).toBe(0);
       },
     );
+
+    it.each(['verification_failed', 'action_refused'])(
+      'an operation step that failed %s is not offered a retry, which would not run it',
+      async (category) => {
+        const goalRunId = await startStored([withoutDependsOn(ACT)]);
+        await setStep(
+          goalRunId,
+          'act',
+          `status = 'failed', failure_category = '${category}', attempt_count = 1`,
+        );
+        const before = await stepRow(goalRunId, 'act');
+        expect(await advance(goalRunId)).toEqual({
+          status: 'paused',
+          pause_reason: 'needs_decision',
+        });
+        expect(await stepRow(goalRunId, 'act')).toEqual(before);
+        expect(await lastPauseDetail(goalRunId)).toBe(
+          'step "act": this version does not run operation steps — resume the run once the platform does; or revise the plan or cancel',
+        );
+      },
+    );
+
+    // A later version schedules such a run for when its approval expires, days ahead.
+    it('the reconcile scan sets due a running run whose step waits on a step approval, not a paused one', async () => {
+      const goalRunId = await startStored([withoutDependsOn(GO)]);
+      const client = await pool.connect();
+      const inThisTransaction = {
+        query: client.query.bind(client),
+        release: () => undefined,
+      } as unknown as PoolClient;
+      const due = async (status: string) => {
+        await client.query(
+          `update goal_runs set status = $2, pause_reason = $3, next_tick_at = now() + interval '1 day'
+            where id = $1`,
+          [goalRunId, status, status === 'paused' ? 'needs_decision' : null],
+        );
+        await markReconcileDue({ connect: async () => inThisTransaction });
+        const { rows } = await client.query<{ due: boolean }>(
+          'select next_tick_at <= now() as due from goal_runs where id = $1',
+          [goalRunId],
+        );
+        return rows[0]?.due;
+      };
+      try {
+        await client.query('begin');
+        await client.query('set local session_replication_role = replica');
+        expect(await due('running')).toBe(false);
+        // The tables of this version hold no such value yet: rolled back below.
+        await client.query('alter table step_runs drop constraint step_runs_waiting_reason_values');
+        await client.query(
+          `update step_runs set status = 'waiting', waiting_reason = 'step_approval'
+            where goal_run_id = $1`,
+          [goalRunId],
+        );
+        expect(await due('running')).toBe(true);
+        expect(await due('paused')).toBe(false);
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+    });
 
     it('the goal planner plans nothing around the failure of such a step', async () => {
       const goalRunId = await startStored([fetchStep(), withoutDependsOn(ACT)]);

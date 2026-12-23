@@ -264,7 +264,11 @@ export function kindNotRun(step: PlanStep): string {
 }
 
 /** {@link planShape}, then the plan's size, step kinds, step graph and declarations — no database.
- *  Throws {@link GoalPlanValidationError} naming every problem found, each where it is. */
+ *  Throws {@link GoalPlanValidationError} naming every problem found, each where it is.
+ *
+ *  Every plan a revision stores is what this returns, so no stored Worker step says its `kind`
+ *  (GO19, design §12): `revise_goal` takes none, and the version before GO19 could not read it. The
+ *  goal planner's report is the one submitted plan whose schema lets a Worker step say it. */
 export function parsePlan(plan: unknown): RunnablePlan {
   const shaped = planShape(plan);
   const problems: string[] = [];
@@ -306,7 +310,7 @@ export function parsePlan(plan: unknown): RunnablePlan {
   problems.push(...acceptanceShapeProblems(shaped.acceptance ?? [], lintBudget, ''));
   problems.push(...reviewShapeProblems(shaped.acceptance ?? [], keys));
   if (problems.length > 0) throw new GoalPlanValidationError(problems);
-  return { ...shaped, steps };
+  return { ...shaped, steps: steps.map(({ kind, ...step }) => step) };
 }
 
 /** The acceptance checks of the plan, or of one step (`prefix` names it): keys unique, at most one

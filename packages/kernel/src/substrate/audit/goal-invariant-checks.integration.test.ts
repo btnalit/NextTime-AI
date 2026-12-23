@@ -652,18 +652,27 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
 
       it('GO19: a step of another kind has no attempt Task to count', async () => {
-        const goalRunId = await goal();
-        await revision(goalRunId, 1, [
-          { key: 'act', kind: 'operation' },
+        const goalRunId = await goal({ currentRevision: 2 });
+        const kept = [
           { key: 'go', kind: 'approval' },
           { key: 'work', kind: 'worker' },
+        ];
+        await revision(goalRunId, 1, [
+          { key: 'act', kind: 'operation' },
+          { key: 'gone', kind: 'operation' },
+          ...kept,
         ]);
-        const act = await step(goalRunId, 'act', { attemptCount: 2 });
+        // Its kind is what the revision that introduced it says, also once a later one has no
+        // such step, or a Worker step of its key.
+        await revision(goalRunId, 2, ['act', ...kept]);
+        const act = await step(goalRunId, 'act', { attemptCount: 2, status: 'superseded' });
+        const gone = await step(goalRunId, 'gone', { attemptCount: 1, status: 'superseded' });
         const go = await step(goalRunId, 'go', { attemptCount: 1 });
         const work = await step(goalRunId, 'work', { attemptCount: 1 });
 
         const result = await check((client) => checkIG1(client, ALL));
         expect(mentioned(result, act)).toBe(false);
+        expect(mentioned(result, gone)).toBe(false);
         expect(mentioned(result, go)).toBe(false);
         expect(flagged(result, 'attempts', work)).toBe(true);
       });

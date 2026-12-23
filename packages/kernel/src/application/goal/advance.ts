@@ -1843,6 +1843,12 @@ class Advance {
     // `control.ts`): say so rather than send them to a retry that is refused.
     const waits: string[] = [];
     for (const step of failed) {
+      // GO19: nor does a retry run a step of a kind this version does not run.
+      const entry = await this.entry(step);
+      if (entry && !isWorkerPlanStep(entry)) {
+        waits.push(`${kindNotRun(entry)} — resume the run once the platform does`);
+        continue;
+      }
       const outcomes = await listStepActionOutcomes(this.client, this.ws, step.id);
       waits.push(
         outcomes.some((outcome) => actionDisposition(outcome) === 'unconfirmed')

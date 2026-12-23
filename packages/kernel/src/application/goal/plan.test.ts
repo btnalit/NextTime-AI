@@ -75,6 +75,13 @@ describe('parsePlan', () => {
     expect(plan.steps[0]?.nested).toBe(false);
   });
 
+  // GO19 (design §12): what it returns is what a revision stores, and a stored Worker step says no
+  // kind — `revise_goal` takes none back, and the version before GO19 cannot read it.
+  it('gives a Worker step that says its kind back without it', () => {
+    const plan = parsePlan({ steps: [step('a', { kind: 'worker', maxAttempts: 2 }), step('b')] });
+    expect(plan.steps).toStrictEqual([step('a', { maxAttempts: 2 }), step('b')]);
+  });
+
   it('refuses unknown fields rather than ignoring them', () => {
     expect(problemsOf({ steps: [step('a', { verify: 'always' })] })).toHaveLength(1);
     expect(problemsOf({ steps: [step('a')], outputs: {} })).toHaveLength(1);
