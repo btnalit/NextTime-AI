@@ -216,6 +216,40 @@ describe('Procedure as a plan template (S11 GO5d-2)', () => {
     ).toBe(false);
   });
 
+  it('GO19: an operation or approval step may say what plan step it becomes, read but not proposed', () => {
+    const steps = [
+      {
+        kind: 'operation',
+        gatekeeperId: 'gk-1',
+        operationName: 'cert.replace',
+        key: 'act',
+        params: { host: 'web-1' },
+        bindings: [{ to: 'site', from: PROCEDURE_PARAMS_SOURCE, path: 'site' }],
+        maxAttempts: 2,
+      },
+      {
+        kind: 'approval',
+        description: 'Go on?',
+        key: 'go',
+        dependsOn: ['act'],
+        approver: { kind: 'requester' },
+        timeoutSeconds: 3600,
+      },
+    ];
+    for (const step of steps) expect(ProcedureStepSchema.parse(step)).toEqual(step);
+
+    const content = { name: 'renew', description: 'Renew one certificate.' };
+    const proposes = (...sent: unknown[]) =>
+      ProposeProcedureContentSchema.safeParse({ ...content, steps: sent }).success;
+    expect(
+      proposes(
+        { kind: 'operation', gatekeeperId: 'gk-1', operationName: 'cert.replace' },
+        { kind: 'approval', description: 'Go on?' },
+      ),
+    ).toBe(true);
+    for (const step of steps) expect(proposes(step)).toBe(false);
+  });
+
   it('propose_goal takes exactly one of plan and fromProcedure', () => {
     const propose = CAPABILITY_REGISTRY.find((capability) => capability.name === 'propose_goal');
     if (!propose) throw new Error('propose_goal is not registered');

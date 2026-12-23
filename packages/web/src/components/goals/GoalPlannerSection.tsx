@@ -8,6 +8,9 @@ import {
   type PlanStep,
   type PlannerRevisionClassReasonWire,
   type PlanningRoundWire,
+  isWorkerPlanStep,
+  planStepKind,
+  stepAcceptance,
   visibleLines,
 } from '@nexttime/shared';
 import { type ReactNode, useCallback, useState } from 'react';
@@ -69,6 +72,7 @@ import {
 import { StepAdmissionLine } from './GoalStepsSection.js';
 import { OutputContractFields } from './OutputContract.js';
 import { StepChangeList } from './StepChangeList.js';
+import { StepKindChip, StepKindFields } from './StepKindFields.js';
 import { WorkerSpecFields } from './WorkerSpecFields.js';
 
 export interface GoalPlannerSectionProps {
@@ -902,7 +906,10 @@ function ProposalChanges({
                 return (
                   <span key={key} className="row-wrap">
                     <span className="mono">{key}</span>
-                    {step && row.key !== 'removed' ? (
+                    {step && row.key !== 'removed' && !isWorkerPlanStep(step) ? (
+                      <StepKindChip kind={planStepKind(step)} t={t} />
+                    ) : null}
+                    {step && row.key !== 'removed' && isWorkerPlanStep(step) ? (
                       <>
                         <RefChip
                           kind="workerDefinition"
@@ -993,6 +1000,9 @@ function ProposedStep({
   readonly t: Translate;
 }) {
   const dependsOn = step.dependsOn ?? [];
+  const workerStep = isWorkerPlanStep(step) ? step : null;
+  const attempts = step.kind === 'approval' ? null : (step.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
+  const checks = stepAcceptance(step);
   // S11 GO15a: only a verdict the read checked — one it did not check (the goal is not paused, or
   // the revision is not one to decide on) would not start as it stands.
   const admission = stepAdmissionView(plan, step.key, null, []);
@@ -1019,10 +1029,9 @@ function ProposedStep({
           {dependsOn.length > 0
             ? t(`在这些步骤之后：${dependsOn.join('、')}`, `After: ${dependsOn.join(', ')}`)
             : t('没有前置步骤', 'No earlier step')}
-          {t(
-            ` · 最多尝试 ${step.maxAttempts ?? DEFAULT_MAX_ATTEMPTS} 次`,
-            ` · at most ${step.maxAttempts ?? DEFAULT_MAX_ATTEMPTS} attempts`,
-          )}
+          {attempts !== null
+            ? t(` · 最多尝试 ${attempts} 次`, ` · at most ${attempts} attempts`)
+            : ''}
         </span>
         {reasons.length > 0 ? (
           <div className="stack-s" data-testid="goal-planner-step-reasons">
@@ -1039,7 +1048,8 @@ function ProposedStep({
             </ul>
           </div>
         ) : null}
-        {step.nested === true ? (
+        <StepKindFields step={step} gateNames={gateNames} t={t} />
+        {workerStep?.nested === true ? (
           <span data-testid="goal-planner-step-nested">
             {t(
               '可以起子 Worker：它的 Worker 能让别的 Worker 替它做事',
@@ -1047,7 +1057,7 @@ function ProposedStep({
             )}
           </span>
         ) : null}
-        {step.reconcile && step.reconcile.length > 0 ? (
+        {workerStep?.reconcile && workerStep.reconcile.length > 0 ? (
           <div className="stack-s" data-testid="goal-planner-step-reconcile">
             <span>
               {t(
@@ -1056,7 +1066,7 @@ function ProposedStep({
               )}
             </span>
             <ul className="stack-s">
-              {step.reconcile.map((declaration, index) => (
+              {workerStep.reconcile.map((declaration, index) => (
                 <li
                   key={`${declaration.action.gatekeeperId}-${declaration.action.operation}-${index}`}
                   className="text-3"
@@ -1075,38 +1085,38 @@ function ProposedStep({
             </ul>
           </div>
         ) : null}
-        {step.spec ? (
+        {workerStep?.spec ? (
           <WorkerSpecFields
-            spec={step.spec}
-            worker={step.worker}
+            spec={workerStep.spec}
+            worker={workerStep.worker}
             http={http}
             gateNames={gateNames}
             t={t}
           />
         ) : null}
-        {step.bindings && step.bindings.length > 0 ? (
+        {workerStep?.bindings && workerStep.bindings.length > 0 ? (
           <ul className="stack-s">
-            {step.bindings.map((binding, index) => (
+            {workerStep.bindings.map((binding, index) => (
               <li key={`${binding.to}-${index}`} className="text-3">
                 {bindingSentence(binding, t)}
               </li>
             ))}
           </ul>
         ) : null}
-        {step.filesFrom && step.filesFrom.length > 0 ? (
+        {workerStep?.filesFrom && workerStep.filesFrom.length > 0 ? (
           <span className="text-3" data-testid="goal-planner-step-files-from">
-            {filesFromSentence(step.filesFrom, t)}
+            {filesFromSentence(workerStep.filesFrom, t)}
           </span>
         ) : null}
-        {step.outputSchema ? (
+        {workerStep?.outputSchema ? (
           <div className="stack-s">
             <span className="text-3">{t('输出约定', 'Output contract')}</span>
-            <OutputContractFields schema={step.outputSchema} t={t} />
+            <OutputContractFields schema={workerStep.outputSchema} t={t} />
           </div>
         ) : null}
-        {step.acceptance && step.acceptance.length > 0 ? (
+        {checks.length > 0 ? (
           <ul className="stack-s" data-testid="goal-planner-step-checks">
-            {step.acceptance.map((check) => (
+            {checks.map((check) => (
               <li key={check.key} className="row-wrap">
                 <span className="text-3">{checkKindLabel(check.kind, t)}</span>
                 <span>{planCheckSentence(check, gateNames, t)}</span>
@@ -1114,11 +1124,11 @@ function ProposedStep({
             ))}
           </ul>
         ) : null}
-        {step.input !== undefined ? (
+        {workerStep?.input !== undefined ? (
           <div className="stack-s">
             <span className="text-3">{t('输入', 'Input')}</span>
             <pre className="code-block" data-testid="goal-planner-step-input">
-              {prettyJsonVisible(redactSensitive(step.input))}
+              {prettyJsonVisible(redactSensitive(workerStep.input))}
             </pre>
           </div>
         ) : null}

@@ -5,13 +5,16 @@ import {
   GoalPlanSchema,
   type GoalPlannerMode,
   type GoalRunStatus,
+  type GoalStepKind,
   type PlanHint,
   type PlanRevisionAcceptor,
   type PlanRevisionProposer,
   STEP_RUN_STATUS_VALUES,
   type StepRunStatus,
+  type WorkerPlanStep,
   clipCodePoints,
   failureCodeOfReason,
+  isWorkerPlanStep,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import {
@@ -43,7 +46,13 @@ import { readCancelLeftovers } from './cancelling.js';
 import { type CitedPrecedentView, readCitedPrecedents } from './cited-precedents.js';
 import { planContractHints } from './contract-hints.js';
 import { procedureConfirmCheck } from './from-procedure.js';
-import { paramsAsRead, planAsRead, procedureParametersAsRead, samePlanEntry } from './plan.js';
+import {
+  paramsAsRead,
+  planAsRead,
+  procedureParametersAsRead,
+  samePlanEntry,
+  storedStepKind,
+} from './plan.js';
 import {
   type PlanningRoundRow,
   listPlanningRounds,
@@ -722,8 +731,8 @@ async function planRevisionView(
   };
 }
 
-/** The steps of `plan` whose authority and admission a read of `revision` works out: every step of
- *  a run's proposal while it is proposed; for a paused run's revision in force, the steps whose
+/** The `worker` steps of `plan` (GO19: no other kind starts a Worker) whose authority and admission
+ *  a read of `revision` works out: every one of a run's proposal while it is proposed; for a paused run's revision in force, the steps whose
  *  StepRun there has not started an attempt (`pending` or `ready`) and the ones `ready` to be tried
  *  again (`retried`: checked as a later attempt is, `precheck.ts`); none otherwise. A step running,
  *  waiting or ended has no next attempt to admit. `live`: the StepRuns of a paused run's steps
@@ -743,14 +752,15 @@ async function stepsToCheck(
   revision: PlanRevisionRow,
   plan: GoalPlan,
 ): Promise<{
-  readonly steps: GoalPlan['steps'];
+  readonly steps: WorkerPlanStep[];
   readonly retried: ReadonlySet<string>;
   readonly live: ReadonlyMap<string, StepRunRow>;
 }> {
   const retried = new Set<string>();
   const live = new Map<string, StepRunRow>();
+  const workerSteps = plan.steps.filter(isWorkerPlanStep);
   if (goal.status === 'proposed') {
-    return { steps: revision.revision === 1 ? plan.steps : [], retried, live };
+    return { steps: revision.revision === 1 ? workerSteps : [], retried, live };
   }
   if (goal.status !== 'paused') return { steps: [], retried, live };
   const proposal =
@@ -787,7 +797,7 @@ async function stepsToCheck(
     }
   }
   return {
-    steps: plan.steps.filter((step) => live.has(step.key) || fresh.has(step.key)),
+    steps: workerSteps.filter((step) => live.has(step.key) || fresh.has(step.key)),
     retried,
     live,
   };
@@ -845,6 +855,8 @@ export interface GoalStepActionView extends StepActionOutcome {
 /** One StepRun with its attempts (the Tasks) and the requests it raised, oldest first. */
 export interface GoalRunStepView {
   readonly step: StepRunRow;
+  /** GO19: what the step is — its entry in the revision that introduced it. */
+  readonly kind: GoalStepKind;
   readonly attempts: readonly GoalStepAttempt[];
   readonly actions: readonly GoalStepActionView[];
 }
@@ -935,6 +947,10 @@ export async function readGoalRunDetail(
           : null,
     steps: stepRuns.map((step) => ({
       step,
+      kind: storedStepKind(
+        revisions.find((row) => row.revision === step.introducedInRevision)?.plan,
+        step.stepKey,
+      ),
       attempts: attempts.filter((attempt) => attempt.stepRunId === step.id),
       actions: actions
         .filter((action) => action.stepRunId === step.id)

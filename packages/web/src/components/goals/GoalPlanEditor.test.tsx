@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { GoalDetailWire } from '@nexttime/shared';
+import type { GoalDetailWire, WorkerPlanStep } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
@@ -472,8 +472,8 @@ describe('the plan editor on the goal page (S11 GO6, revise_goal)', () => {
       ],
     };
     const [fetchStep, applyStep] = goalDetail().planRevision.plan.steps as [
-      GoalDetailWire['planRevision']['plan']['steps'][number],
-      GoalDetailWire['planRevision']['plan']['steps'][number],
+      WorkerPlanStep,
+      WorkerPlanStep,
     ];
     const withOwn = paused({
       planRevision: {
@@ -869,8 +869,8 @@ describe('the plan editor on the goal page (S11 GO6, revise_goal)', () => {
         plan: {
           ...plan,
           steps: [
-            plan.steps[0] as (typeof plan.steps)[number],
-            { ...(plan.steps[1] as (typeof plan.steps)[number]), filesFrom: ['fetch'] },
+            plan.steps[0] as WorkerPlanStep,
+            { ...(plan.steps[1] as WorkerPlanStep), filesFrom: ['fetch'] },
           ],
         },
       },
@@ -1093,7 +1093,7 @@ describe('S11 GO15b: a step’s adjustments to its Worker, edited in the plan ed
   const sentSteps = (http: { calls: { name: string; params: unknown }[] }) =>
     (
       http.calls.find((call) => call.name === 'revise_goal')?.params as {
-        plan: GoalDetailWire['planRevision']['plan'];
+        plan: { steps: WorkerPlanStep[] };
       }
     ).plan.steps;
   const openSpec = async (element: HTMLElement) => {

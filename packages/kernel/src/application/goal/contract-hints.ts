@@ -1,11 +1,11 @@
-import { type GoalPlan, type PlanHint, validateOutput } from '@nexttime/shared';
+import { type GoalPlan, type PlanHint, isWorkerPlanStep, validateOutput } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { type WorkerContract, workerContractOf, workerRefKey } from '../task/index.js';
 import { getWorkerDefinition } from '../worker/index.js';
 
 /**
  * application/goal/contract-hints (S11 GO13; plan §4.12, forks F1 = A, F2 = A): what a plan's
- * steps leave out of, or do not meet in, the contracts their Workers declare (`inputSchema` /
+ * `worker` steps leave out of, or do not meet in, the contracts their Workers declare (`inputSchema` /
  * `outputSchema` on a `worker` WorkerDefinition version, `@nexttime/shared` worker-definition.ts).
  *
  * Advice, never a refusal, and never what decides whether a step starts: only a step's own
@@ -30,7 +30,7 @@ export async function planContractHints(
 ): Promise<readonly PlanHint[]> {
   const hints: PlanHint[] = [];
   const contracts = new Map<string, WorkerContract | null>();
-  for (const step of plan.steps) {
+  for (const step of plan.steps.filter(isWorkerPlanStep)) {
     const key = workerRefKey(step.worker);
     let contract = contracts.get(key);
     if (contract === undefined) {
