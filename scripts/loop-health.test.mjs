@@ -1,10 +1,14 @@
 // Unit tests for scripts/loop-health.mjs's assessment. Fixtures only: the report reads the real
 // repository when a patrol runs it, not here.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
 import { parseLegacyTable } from './guards/loop-ledger.mjs';
+import { lintStage } from './guards/stage-ledger.mjs';
 import {
+  actStreaks,
   archivableNotes,
   assess,
   claimedDrafts,
@@ -16,6 +20,7 @@ import {
   outsidePulls,
   ownerSeatsWaiting,
   parkedAges,
+  recordBatches,
   redWorkflows,
   registeredTopics,
   releasesAhead,
@@ -23,7 +28,10 @@ import {
   renderTopics,
   repeatedTopics,
   reviewNoteTopics,
+  saveActs,
+  stageProgress,
   stalledClaims,
+  unclaimedPulls,
   waitingAges,
 } from './loop-health.mjs';
 
@@ -33,12 +41,31 @@ const row = (id, status, level = 'P3') => `| ${id} | item | ${level} | lane | ${
 const cfg = {
   schema: 1,
   host: { version: 'v0.63.0', appliedOn: '2026-11-06' },
-  cadence: { hostLagRemindReleases: 3, hostLagRemindDays: 14, recordCommitShareMax: 0.25, stalePrDays: 3, reviewNoteWindowDays: 30 },
+  cadence: {
+    hostLagRemindReleases: 3,
+    hostLagRemindDays: 14,
+    recordBatchesPerDayMax: 2,
+    actStreakDays: 3,
+    actStreakExempt: ['host-lag', 'branch-protection'],
+    stalePrDays: 3,
+    reviewNoteWindowDays: 30,
+  },
   docBudgets: { 'docs/STATUS.md': { ceiling: 1000, target: 500 } },
   legacy: { tierRequiredFromId: 821, inStageWipCap: 2, weeklyNewP3Soft: 2, parkedExpiryDays: 30, grandfathered: {} },
 };
 const NOW = Date.parse('2026-11-27T06:00:00Z');
 const tag = (name, date = '2026-11-20') => ({ name, date });
+
+/** Commits as `collect` reads them: a subject each, on the given UTC time. */
+const commits = (subjects, at = '2026-11-24T08:00:00+00:00') => subjects.map((subject) => ({ at, subject }));
+
+/** docs/state/stage.json as small as it gets: one exit, one lane with one item. */
+const SMALL_STAGE = {
+  schema: 1,
+  stage: { id: 's', name: '小阶段', since: '2026-11-20', source: 'docs/x.md' },
+  exits: [{ id: '1', what: '做完 RS1', owner: 'A', tasks: ['RS1'], verify: '看 RS1', state: 'open' }],
+  lanes: { A: { name: '内核', queue: [{ id: 'RS1', what: '唯一的一项' }] } },
+};
 
 /** A quiet week: host on the latest tag, documents under target, nothing new registered. */
 function quiet(overrides = {}) {
@@ -50,7 +77,8 @@ function quiet(overrides = {}) {
     sizes: { 'docs/STATUS.md': 400 },
     legacy,
     legacyWeekAgo: legacy,
-    subjects: ['feat(kernel): a', 'fix(web): b', 'fix(kernel): c', 'docs(status): d'],
+    commits: commits(['feat(kernel): a', 'fix(web): b', 'fix(kernel): c', 'docs(status): d']),
+    stage: SMALL_STAGE,
     ...overrides,
   };
 }
@@ -161,7 +189,7 @@ test('assess: a quiet week has nothing to act on', () => {
     findings.filter((f) => f.level !== 'ok'),
     [],
   );
-  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 5/);
+  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 9/);
 });
 
 test('assess: host lag acts on the release count or on days with a release waiting', () => {
@@ -178,12 +206,12 @@ test('assess: host lag acts on the release count or on days with a release waiti
 });
 
 test('assess: a sample that cannot be read is no-sample, never ok', () => {
-  const findings = assess(quiet({ tags: [], legacyWeekAgo: undefined, subjects: undefined, sizes: {} }));
-  for (const key of ['host-lag', 'legacy-flow', 'commit-mix', 'doc:docs/STATUS.md']) {
+  const findings = assess(quiet({ tags: [], legacyWeekAgo: undefined, commits: undefined, stage: undefined, sizes: {} }));
+  for (const key of ['host-lag', 'legacy-flow', 'commit-mix', 'record-batches', 'stage', 'doc:docs/STATUS.md']) {
     assert.equal(find(findings, key).level, 'no-sample', key);
   }
   assert.equal(find(assess(quiet({ legacy: undefined })), 'legacy').level, 'no-sample');
-  assert.equal(find(assess(quiet({ subjects: [] })), 'commit-mix').level, 'no-sample');
+  assert.equal(find(assess(quiet({ commits: [] })), 'commit-mix').level, 'no-sample');
 });
 
 test('assess: document budgets watch over target and act near the ceiling', () => {
@@ -205,9 +233,15 @@ test('assess: legacy inflow, tier cap, open P1 and blockers', () => {
   assert.equal(find(findings, 'legacy-open').level, 'act'); // an open P1
   assert.equal(find(findings, 'legacy-wip').level, 'act'); // 3 in stage, cap 2
   assert.match(find(findings, 'release-blockers').message, /903/);
-  const flow = find(findings, 'legacy-flow'); // 3 new P3 against a soft limit of 2
-  assert.equal(flow.level, 'act');
-  assert.match(flow.message, /新登记且仍开放 4 条（P3 3），关闭 0 条，净 \+4/);
+  // 3 new P3 against a soft limit of 2: the rule says where the rest go, so nobody has to decide.
+  const flow = find(findings, 'legacy-flow');
+  assert.equal(flow.level, 'watch');
+  assert.equal(flow.owner, '合并线程');
+  assert.match(flow.message, /新登记且仍开放 4 条（P3 3），关闭 0 条，净 \+4；新 P3 超过每周 2 条的软上限/);
+  assert.match(flow.action, /默认进挂起档（dev-loop §4 第 4 条），不用另做决定/);
+  // Under it, a net inflow is still worth a look, and nobody's to handle.
+  const grew = find(assess(quiet({ legacy: rows(row(900, '开放（挂起 2026-11-20：只是排版）'), row(901, '开放', 'P2')) })), 'legacy-flow');
+  assert.deepEqual([grew.level, grew.owner, grew.action], ['watch', '协调线程', '']);
 });
 
 test('assess: a release freeze lists what it waits for, and is to clear once its version is tagged', () => {
@@ -255,9 +289,39 @@ test('assess: a P3 that waited for the host across an upgrade needs action', () 
   assert.equal(find(assess(quiet()), 'legacy-host-wait'), undefined);
 });
 
-test('assess: record-only commits over the share are watched', () => {
-  const findings = assess(quiet({ subjects: ['docs(status): a', 'docs(status): b', 'fix: c'] }));
-  assert.equal(find(findings, 'commit-mix').level, 'watch');
+test('assess: the share of record commits is information, whatever it is', () => {
+  const mix = find(assess(quiet({ commits: commits(['docs(status): a', 'docs: b', 'docs(status): c', 'fix: d']) })), 'commit-mix');
+  assert.equal(mix.level, 'ok');
+  assert.match(mix.message, /近 7 天 4 次提交，其中文档与记录 3 次（75%，docs\(status\) 2 次）/);
+});
+
+test('recordBatches: docs(status) commits of today and yesterday, by their UTC day', () => {
+  const list = [
+    { at: '2026-11-27T01:00:00+08:00', subject: 'docs(status): still the 26th in UTC' },
+    { at: '2026-11-27T00:30:00Z', subject: 'docs(status): a' },
+    { at: '2026-11-27T05:00:00Z', subject: 'docs(plan): not a record batch' },
+    { at: '2026-11-25T23:00:00Z', subject: 'docs(status): before yesterday' },
+  ];
+  assert.deepEqual(recordBatches(list, NOW), [
+    { day: '2026-11-27', count: 1 },
+    { day: '2026-11-26', count: 1 },
+  ]);
+});
+
+test('assess: more record commits in a day than the rule allows are the merge thread\'s to batch', () => {
+  const at = (day, n) => commits(Array.from({ length: n }, (_, i) => `docs(status): ${i}`), `${day}T03:00:00Z`);
+  const line = (list) => find(assess(quiet({ commits: list })), 'record-batches');
+  assert.equal(line([...at('2026-11-27', 2), ...at('2026-11-26', 2)]).level, 'ok');
+  assert.equal(assess(quiet({ commits: at('2026-11-27', 3) }))[0].key, 'record-batches'); // most urgent first
+  const today = line(at('2026-11-27', 3));
+  assert.equal(today.level, 'act');
+  assert.equal(today.owner, '合并线程');
+  assert.match(today.message, /^2026-11-27 有 3 次 docs\(status\) 记录提交，一天最多 2 次$/);
+  assert.match(today.action, /记录按批写（dev-loop §6）：把接下来合入的攒到下一批/);
+  assert.match(line([...at('2026-11-27', 3), ...at('2026-11-26', 4)]).message, /2026-11-27 有 3 次、2026-11-26 有 4 次/);
+  // A day that is over is not reported for the rest of the week.
+  assert.equal(line(at('2026-11-25', 5)).level, 'ok');
+  assert.equal(line([]).level, 'ok');
 });
 
 test('assess: optional readings appear only when given', () => {
@@ -425,6 +489,17 @@ test('claimedDrafts: drafts that claim an item by title or 认领 line; ready an
       [12, ['遗留 1141', '遗留 1142']],
     ],
   );
+  // A draft that claims only a queue item of the stage holds it just the same.
+  const queue = [{ id: 'RS3' }, { id: 'console-align', pr: 16 }];
+  const staged = [open(15, { title: 'docs(goal): design it (RS3)' }), open(16), open(17)];
+  assert.deepEqual(claimedDrafts(staged), []);
+  assert.deepEqual(
+    claimedDrafts(staged, queue).map((d) => [d.number, d.items]),
+    [
+      [15, ['RS3']],
+      [16, ['console-align']],
+    ],
+  );
 });
 
 test('stalledClaims: no commit for the hours, counted from the later of the head commit and the opening', () => {
@@ -503,8 +578,10 @@ test('waitingAges and assess: a waiting item a day old needs action; an unreadab
     invalid: 1,
   });
   const findings = assess(quiet({ patrolState }));
-  assert.equal(find(findings, 'waiting:0').level, 'act');
-  assert.match(find(findings, 'waiting:0').message, /等「内核作者」已 48 小时（2026-11-25T06:00:00Z 起）：遗留 1141 的 PR/);
+  // Named by when the wait began: its place in the list is another item's tomorrow.
+  const waiting = find(findings, 'waiting:2026-11-25T06:00:00Z');
+  assert.equal(waiting.level, 'act');
+  assert.match(waiting.message, /等「内核作者」已 48 小时（2026-11-25T06:00:00Z 起）：遗留 1141 的 PR/);
   assert.equal(find(findings, 'waiting-invalid').level, 'no-sample');
   assert.equal(find(assess(quiet({ patrolState: { waiting: [] } })), 'waiting').level, 'ok');
   for (const unreadable of [null, {}, { waiting: 'x' }]) {
@@ -577,4 +654,324 @@ test('loop.json declares what the patrol compares GitHub against', () => {
   assert.ok(Number.isInteger(state.cadence.unattendedHours) && state.cadence.unattendedHours > 0);
   assert.equal(state.repository.visibility, 'public');
   assert.ok(state.repository.requiredChecks.length > 0);
+});
+
+// --- the stage (docs/state/stage.json) ---
+
+const STAGE = {
+  schema: 1,
+  stage: { id: 'convergence', name: '收敛', since: '2026-11-20', source: 'docs/roadmap.md' },
+  exits: [
+    { id: '1', what: 'P2 清零', owner: '协调线程', measure: 'open-p2', verify: '没有开放的 P2', state: 'open' },
+    { id: '2', what: '10 个真实目标', owner: '维护者', manual: '维护者在主机上跑', verify: '样本有 10 个', state: 'open' },
+    { id: '3', what: 'RS2、RS3 上主机', owner: 'A', tasks: ['RS2', 'RS3'], verify: '各出现一次', state: 'open' },
+    { id: '5', what: '阶段内处理清零', owner: '协调线程', measure: 'in-stage', verify: '没有这一档', state: 'open' },
+    { id: '6', what: '恢复演练', owner: '合并线程', manual: '跑一次', verify: '绿的', state: 'met', evidence: '#1' },
+  ],
+  lanes: {
+    A: {
+      name: '目标内核',
+      queue: [
+        { id: 'GO19-0', what: '读得懂后面版本的步骤', host: true },
+        { id: '遗留 1175', what: '返回步骤种类', host: true },
+        { id: 'GO19a-1', what: '审批步', needsTag: 'v0.64.0', host: true },
+        { id: 'RS3', what: '事后反证', needs: ['GO19-0'] },
+        { id: 'RS2', what: '开工前基线', needs: ['RS3'] },
+      ],
+    },
+    B: { name: '控制台', queue: [{ id: 'console-align', what: '筛选栏对齐', pr: 1891 }, { id: 'console-7a', what: '配色令牌', needs: ['console-align'] }] },
+    T: { name: '自动测试', temporary: true, queue: [{ id: 'chain-fake', what: '假模型的整条链' }] },
+  },
+};
+/** A pull request as GitHub lists it. */
+const pull = (number, title, over = {}) => open(number, { title, draft: false, ...over });
+const mergedPull = (number, title, over = {}) => pull(number, title, { merged_at: '2026-11-26T00:00:00Z', ...over });
+/** STAGE after `change` edited a copy of it. */
+const staged = (change) => {
+  const stage = structuredClone(STAGE);
+  change(stage);
+  return stage;
+};
+/** The report over STAGE with GitHub read: these pull requests open, those merged. */
+const withPulls = (openPulls, mergedPulls = [], over = {}) => assess(quiet({ stage: STAGE, openPulls, mergedPulls, ...over }));
+const progress = (openPulls, mergedPulls, stage = STAGE) => Object.fromEntries(stageProgress(stage, openPulls, mergedPulls).map((i) => [i.id, i]));
+
+test('the stage fixtures are well-formed', () => {
+  assert.deepEqual(lintStage(STAGE), []);
+  assert.deepEqual(lintStage(SMALL_STAGE), []);
+});
+
+test('stageProgress: recorded, merged by claim or by `pr`, in flight, and the place among what is left', () => {
+  const p = progress(
+    [pull(1895, 'feat: y', { body: '认领：遗留 1175' })],
+    [mergedPull(1893, 'feat(goal): x (GO19-0)'), mergedPull(1891, 'fix(web): bars')],
+    staged((s) => (s.lanes.T.queue[0].mergedIn = 1880)),
+  );
+  assert.deepEqual([p['chain-fake'].merged, p['chain-fake'].mergedBy, p['chain-fake'].unrecorded], [true, [1880], false]);
+  assert.deepEqual([p['GO19-0'].merged, p['GO19-0'].mergedBy, p['GO19-0'].unrecorded], [true, [1893], true]);
+  assert.deepEqual([p['console-align'].merged, p['console-align'].mergedBy], [true, [1891]]);
+  assert.deepEqual([p['遗留 1175'].merged, p['遗留 1175'].openBy, p['遗留 1175'].position], [false, [1895], 1]);
+  assert.deepEqual([p['GO19a-1'].position, p.RS3.position, p.RS2.position, p['console-7a'].position], [2, 3, 4, 1]);
+  assert.equal(p['GO19-0'].position, undefined);
+});
+
+test('stageProgress: a merged pull request that claims an item has not always finished it', () => {
+  const merged = (id, openPulls, mergedPulls, change = () => {}) => progress(openPulls, mergedPulls, staged(change))[id].merged;
+  assert.equal(merged('RS3', [], [mergedPull(1, 'feat(goal): x (RS3)')]), true);
+  // The design of an item is not the item (#1897 designs RS3), nor is a record that names it.
+  assert.equal(merged('RS3', [], [mergedPull(1, 'docs(goal): design it (RS3)')]), false);
+  assert.deepEqual(progress([], [mergedPull(1, 'docs(goal): design it (RS3)')]).RS3.docsBy, [1]);
+  // An open pull request goes on with it (#1893 claimed 遗留 1175 for the one after it).
+  assert.equal(merged('RS3', [pull(2, 'feat(goal): the rest (RS3)')], [mergedPull(1, 'feat(goal): x (RS3)')]), false);
+  // Merged before the stage began: an earlier part of the same legacy item.
+  assert.equal(merged('RS3', [], [mergedPull(1, 'feat: x (RS3)', { merged_at: '2026-11-19T23:59:00Z' })]), false);
+  // Closed without merging.
+  assert.equal(merged('RS3', [], [mergedPull(1, 'feat: x (RS3)', { merged_at: null })]), false);
+  // `pr` says which pull request does the item: another one that claims it does not count, and
+  // once the bound one is merged neither its type nor another claim holds the item open.
+  const bind = (s) => (s.lanes.A.queue[3].pr = 9);
+  assert.equal(merged('RS3', [], [mergedPull(1, 'feat: x (RS3)')], bind), false);
+  assert.equal(merged('RS3', [], [mergedPull(9, 'feat: x', { merged_at: null })], bind), false);
+  assert.equal(merged('RS3', [pull(2, 'fix: more (RS3)')], [mergedPull(9, 'docs(goal): the page it asks for')], bind), true);
+});
+
+test('assess: each open exit says whose it is and where what brings it about stands', () => {
+  const findings = withPulls([pull(1897, 'docs(goal): design it (RS3)')], [], { legacy: rows(row(1, '开放', 'P2'), row(900, '开放（阶段内处理）')) });
+  const three = find(findings, 'stage-exit:3');
+  assert.equal(three.level, 'ok');
+  assert.equal(three.owner, '车道 A 的作者');
+  assert.equal(three.message, '阶段出口 3（车道 A 的作者）：RS2、RS3 上主机；RS2 排在车道 A 第 5 项，RS3 在做（#1897）');
+  assert.match(find(findings, 'stage-exit:1').message, /P2 清零；开放的 P2 遗留现在 1 条$/);
+  assert.match(find(findings, 'stage-exit:5').message, /「阶段内处理」的遗留现在 1 条$/);
+  const manual = find(findings, 'stage-exit:2');
+  assert.deepEqual([manual.level, manual.owner], ['ok', '维护者']);
+  assert.match(manual.message, /由人做：维护者在主机上跑/);
+  assert.equal(find(findings, 'stage-exit:6'), undefined);
+  assert.equal(find(findings, 'stage-exits-met').message, '已经达成的阶段出口：6');
+  assert.equal(find(assess(quiet()), 'stage-exits-met'), undefined);
+});
+
+test('assess: an exit whose tasks are merged, or whose number is down to 0, is there to be verified', () => {
+  const both = staged((s) => {
+    s.lanes.A.queue[3].mergedIn = 5;
+    s.lanes.A.queue[4].mergedIn = 6;
+  });
+  const findings = assess(quiet({ stage: both })); // no --github needed: stage.json records them
+  const three = find(findings, 'stage-exit:3');
+  assert.equal(three.level, 'watch');
+  assert.match(three.message, /RS2 已合入（#6），RS3 已合入（#5）/);
+  assert.match(three.action, /按核对办法看（各出现一次）；成立就让合并线程把 state 改成 met/);
+  assert.equal(find(findings, 'stage-exit:1').level, 'watch'); // the quiet week has no open P2
+  assert.equal(find(findings, 'stage-exit:2').level, 'ok'); // only a person can tell
+  // One of two tasks is not enough.
+  assert.equal(find(assess(quiet({ stage: staged((s) => (s.lanes.A.queue[3].mergedIn = 5)) })), 'stage-exit:3').level, 'ok');
+});
+
+test('assess: without the GitHub reading the lanes are one line of counts, and nothing is said about pull requests', () => {
+  const findings = assess(quiet({ stage: staged((s) => (s.lanes.A.queue[0].mergedIn = 1893)) }));
+  const lanes = find(findings, 'stage-lanes');
+  assert.equal(lanes.level, 'ok');
+  assert.equal(lanes.message, '各车道的队列，已合入 / 总数：A（目标内核）1 / 5、B（控制台）0 / 2、T（自动测试）0 / 1');
+  for (const key of ['stage-lane:A', 'stage-scope', 'stage-record']) assert.equal(find(findings, key), undefined, key);
+  assert.equal(find(findings, 'stage-host').message, '下一次上主机还等 2 项合入：遗留 1175、GO19a-1');
+  assert.equal(find(assess(quiet()), 'stage-host').message, '要随下一次上主机的任务都已合入');
+});
+
+test('assess: a lane with work in flight says what comes next', () => {
+  const findings = withPulls([pull(1893, 'feat(goal): x (GO19-0)', { body: '认领：遗留 1175' }), pull(1891, 'fix(web): bars')]);
+  const a = find(findings, 'stage-lane:A');
+  assert.equal(a.level, 'ok');
+  assert.equal(a.message, '车道 A（目标内核）在做 GO19-0（#1893）、遗留 1175（#1893）；之后 GO19a-1、RS3');
+  assert.equal(find(findings, 'stage-lane:B').message, '车道 B（控制台）在做 console-align（#1891）；之后 console-7a');
+  // What is ready goes before what still waits.
+  assert.match(find(withPulls([pull(1, 'feat: x (RS2)')]), 'stage-lane:A').message, /在做 RS2（#1）；之后 GO19-0、遗留 1175$/);
+});
+
+test('assess: a lane with an item ready and nobody on it is the coordinator\'s to dispatch', () => {
+  const findings = withPulls([], [mergedPull(1893, 'feat(goal): x (GO19-0)')]);
+  const a = find(findings, 'stage-lane:A');
+  assert.equal(a.level, 'act');
+  assert.equal(a.owner, '协调线程');
+  assert.equal(a.message, '车道 A（目标内核）没有开放 PR 在做；队首是 遗留 1175：返回步骤种类');
+  assert.equal(a.action, '派给作者线程，或在 stage.json 里写明它在等什么（needs / needsTag）');
+  assert.match(find(findings, 'stage-lane:T').message, /队首是 chain-fake/);
+});
+
+test('assess: a lane whose items all wait says for what; a tag, or a later one, releases the item that waits for it', () => {
+  const waiting = staged((s) => (s.lanes.A.queue = s.lanes.A.queue.slice(2).map((i) => (i.id === 'RS3' ? { ...i, needs: ['console-7a'] } : i))));
+  assert.deepEqual(lintStage(waiting), []);
+  const lane = (over) => find(withPulls([], [], { stage: waiting, ...over }), 'stage-lane:A');
+  assert.equal(lane({}).level, 'ok');
+  assert.equal(lane({}).message, '车道 A（目标内核）没有开放 PR，剩下 3 项都还不能开工：GO19a-1 等 v0.64.0 发版；RS3 等 console-7a，其余排在后面');
+  for (const name of ['v0.64.0', 'v0.65.0']) {
+    const released = lane({ tags: [tag('v0.63.0'), tag(name)] });
+    assert.equal(released.level, 'act', name);
+    assert.match(released.message, /队首是 GO19a-1/);
+  }
+  // Without tags nobody can tell whether the release is out.
+  assert.equal(lane({ tags: [] }).level, 'no-sample');
+});
+
+test('assess: a lane that is done is empty; a temporary one can go', () => {
+  const findings = withPulls([], [mergedPull(1, 'test(staging): x (chain-fake)'), mergedPull(2, 'feat: x (console-7a)'), mergedPull(1891, 'fix(web): bars')]);
+  assert.deepEqual(
+    ['B', 'T'].map((id) => find(findings, `stage-lane:${id}`)).map((f) => [f.level, f.message]),
+    [
+      ['ok', '车道 B（控制台）的队列已清空'],
+      ['ok', '车道 T（自动测试）的队列已清空：临时车道，可以从 stage.json 删掉'],
+    ],
+  );
+});
+
+test('assess: an item a merged pull request did and stage.json does not record is the merge thread\'s to fill in', () => {
+  const mergedPulls = [mergedPull(1893, 'feat(goal): x (GO19-0)'), mergedPull(1891, 'fix(web): bars')];
+  const findings = withPulls([], mergedPulls);
+  const f = find(findings, 'stage-record:GO19-0');
+  assert.equal(f.level, 'act');
+  assert.equal(f.owner, '合并线程');
+  assert.equal(f.message, 'stage.json 还没记：GO19-0 已由 #1893 合入');
+  assert.match(f.action, /^下一批记录里填 mergedIn/);
+  assert.equal(find(findings, 'stage-record:console-align').level, 'act');
+  assert.equal(find(findings, 'stage-record'), undefined);
+  const recorded = staged((s) => {
+    s.lanes.A.queue[0].mergedIn = 1893;
+    s.lanes.B.queue[0].mergedIn = 1891;
+  });
+  const settled = find(withPulls([], [...mergedPulls, mergedPull(1897, 'docs(goal): design it (RS3)')], { stage: recorded }), 'stage-record');
+  assert.equal(settled.level, 'ok');
+  assert.match(settled.message, /只合了文档、不算做完的：RS3（#1897）/);
+});
+
+test('assess: an open feature or fix that claims nothing was asked for by nobody', () => {
+  const pulls = [
+    pull(1, 'feat(web): a nice extra'),
+    pull(2, 'no conventional type at all'),
+    pull(3, 'perf(kernel)!: faster', { body: '见遗留 9' }),
+    ...['docs', 'chore', 'ci', 'test', 'build', 'style'].map((type, i) => pull(10 + i, `${type}: x`)),
+    pull(20, 'fix(kernel): x (legacy 7)'),
+    pull(21, 'fix(web): y', { body: '认领：C-021' }),
+    pull(22, 'feat(goal): z (RS3)'),
+    pull(1891, 'fix(web): bound by hand'),
+    pull(23, 'feat(deps): bump', { user: { type: 'Bot' } }),
+  ];
+  assert.deepEqual(unclaimedPulls(pulls, stageProgress(STAGE)), [1, 2, 3]);
+  const findings = withPulls(pulls);
+  const f = find(findings, 'stage-scope:1');
+  assert.deepEqual([f.level, f.owner], ['act', '协调线程']);
+  assert.equal(f.message, '开着的 #1 没有认领任何遗留或队列里的任务');
+  assert.match(f.action, /没有编号不开工（dev-loop §1）/);
+  assert.equal(find(findings, 'stage-scope'), undefined);
+  assert.equal(find(withPulls([pull(22, 'feat(goal): z (RS3)')]), 'stage-scope').level, 'ok');
+});
+
+test('assess: pull requests that could not be read are no-sample for the stage, never ok', () => {
+  const noOpen = assess(quiet({ stage: STAGE, pullsUnread: true, mergedPulls: [] }));
+  for (const key of ['stage-lanes', 'stage-scope', 'stage-exit:3']) assert.equal(find(noOpen, key).level, 'no-sample', key);
+  assert.match(find(noOpen, 'stage-exit:3').message, /GitHub 上的 PR 这次没读全/);
+  assert.equal(find(noOpen, 'stage-lane:A'), undefined);
+  assert.equal(find(noOpen, 'stage-exit:2').level, 'ok'); // does not depend on pull requests
+  // Open ones read, merged ones not: a lane in flight is known to be, an idle one is not.
+  const noMerged = assess(quiet({ stage: STAGE, openPulls: [pull(1893, 'feat: x (GO19-0)')], mergedPullsUnread: true }));
+  assert.equal(find(noMerged, 'stage-lane:A').level, 'ok');
+  for (const key of ['stage-lane:B', 'stage-lane:T', 'stage-record', 'stage-exit:3']) assert.equal(find(noMerged, key).level, 'no-sample', key);
+  // The legacy table is what a `measure` exit reads.
+  assert.equal(find(assess(quiet({ stage: STAGE, legacy: undefined })), 'stage-exit:1').level, 'no-sample');
+});
+
+test('assess: a stage file that fails its guard is the merge thread\'s to repair; a missing one is no-sample', () => {
+  const bad = staged((s) => {
+    delete s.exits[2].tasks;
+    s.exits[1].owner = 'D';
+    s.lanes.B.queue[0].id = 'B1';
+    s.schema = 2;
+  });
+  const findings = assess(quiet({ stage: bad, openPulls: [pull(1, 'feat: x (RS3)')], mergedPulls: [] }));
+  const f = find(findings, 'stage');
+  assert.deepEqual([f.level, f.owner], ['act', '合并线程']);
+  assert.match(f.message, /"schema" must be 1；.*；另有 \d+ 处/);
+  // Nothing is judged by a file that cannot be trusted.
+  assert.deepEqual(findings.filter((x) => x.key.startsWith('stage-')), []);
+  assert.match(find(assess(quiet({ stage: undefined, stageUnreadable: 'Unexpected token' })), 'stage').message, /Unexpected token/);
+  assert.equal(find(assess(quiet({ stage: undefined })), 'stage').level, 'no-sample');
+  assert.equal(find(assess(quiet({ stage: null })), 'stage').level, 'act');
+});
+
+// --- streaks (--patrol-state) ---
+
+const finding = (key, level = 'act', action = '照旧处理') => ({ key, level, owner: '协调线程', message: `m ${key}`, action });
+
+test('actStreaks: a finding that needs action three days in a row is to be handled another way', () => {
+  let state = { waiting: [] };
+  const patrol = (today, ...findings) => {
+    const result = actStreaks(findings, state, today, cfg.cadence);
+    state = { ...state, acts: result.acts };
+    return result.findings;
+  };
+  const idle = finding('stage-lane:A');
+  const unhelped = (findings) => find(findings, 'stage-lane:A').action;
+  // Day 1 and day 2: as reported. A second run on the same day does not count as another day.
+  assert.deepEqual(patrol('2026-12-30', idle), [idle]);
+  assert.deepEqual(patrol('2026-12-31', idle), [idle]);
+  assert.deepEqual(patrol('2026-12-31', idle), [idle]);
+  assert.deepEqual(state.acts, { 'stage-lane:A': { since: '2026-12-30', last: '2026-12-31' } });
+  // Day 3, into the next year.
+  const third = patrol('2027-01-01', idle, finding('legacy-wip'), finding('commit-mix', 'ok', ''));
+  assert.equal(unhelped(third), '照旧处理；已连续 3 天报出：换一种处置、把默认处置写成规则，或删掉这条检查（dev-loop §7）');
+  assert.equal(find(third, 'legacy-wip').action, '照旧处理');
+  const streak = find(third, 'act-streak');
+  assert.deepEqual([streak.level, streak.owner], ['act', '协调线程']);
+  assert.match(streak.message, /：stage-lane:A（3 天）$/);
+  assert.equal(third.at(-1).key, 'commit-mix'); // still most urgent first
+  assert.deepEqual(Object.keys(state.acts), ['stage-lane:A', 'legacy-wip']); // act-streak is not counted itself
+  // Handled on day 4: forgotten, and a later one starts over.
+  assert.deepEqual(patrol('2027-01-02', finding('stage-lane:A', 'ok', '')).map((f) => f.key), ['stage-lane:A']);
+  assert.deepEqual(state.acts, {});
+  assert.equal(unhelped(patrol('2027-01-03', idle)), '照旧处理');
+  assert.deepEqual(state.acts, { 'stage-lane:A': { since: '2027-01-03', last: '2027-01-03' } });
+});
+
+test('actStreaks: what waits on the maintainer is counted but not escalated', () => {
+  const acts = { 'host-lag': { since: '2026-12-01', last: '2026-12-22' }, 'workflow:ci.yml': { since: '2026-12-20', last: '2026-12-22' } };
+  const { findings, acts: next } = actStreaks([finding('host-lag'), finding('workflow:ci.yml')], { acts }, '2026-12-23', cfg.cadence);
+  assert.equal(find(findings, 'host-lag').action, '照旧处理');
+  assert.match(find(findings, 'act-streak').message, /：workflow:ci\.yml（4 天）$/);
+  assert.deepEqual(next['host-lag'], { since: '2026-12-01', last: '2026-12-23' });
+});
+
+test('actStreaks: a state that cannot be read is no-sample and gives nothing to write; bad entries start over', () => {
+  for (const state of [null, [], 'x', undefined]) {
+    const { findings, acts } = actStreaks([finding('legacy-wip')], state, '2026-12-23', cfg.cadence);
+    assert.equal(acts, undefined);
+    assert.equal(find(findings, 'act-streak').level, 'no-sample');
+    assert.equal(find(findings, 'legacy-wip').action, '照旧处理');
+  }
+  const acts = { a: { since: 'x' }, b: null, c: { since: '2026-12-24' } };
+  const { findings, acts: next } = actStreaks([finding('a'), finding('b'), finding('c'), finding('toString')], { acts }, '2026-12-23', cfg.cadence);
+  assert.equal(find(findings, 'act-streak'), undefined);
+  assert.deepEqual(new Set(Object.values(next).map((e) => e.since)), new Set(['2026-12-23']));
+});
+
+const dir = mkdtempSync(path.join(tmpdir(), 'loop-health-'));
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+test('saveActs: keeps the other fields, writes only a change, and never over a file it cannot read', () => {
+  const file = path.join(dir, 'patrol.json');
+  const text = () => readFileSync(file, 'utf8');
+  const waiting = [{ on: '内核作者', what: '遗留 1141 的 PR', since: '2026-12-19T10:34Z' }];
+  const acts = { 'legacy-wip': { since: '2026-12-22', last: '2026-12-23' } };
+  writeFileSync(file, JSON.stringify({ waiting, note: 'x' }));
+  // No findings and none kept: the file stays as the patrol wrote it, byte for byte.
+  assert.equal(saveActs(file, {}), false);
+  assert.equal(text(), JSON.stringify({ waiting, note: 'x' }));
+  assert.equal(saveActs(file, acts), true);
+  assert.deepEqual(JSON.parse(text()), { waiting, note: 'x', acts });
+  assert.equal(saveActs(file, structuredClone(acts)), false);
+  assert.equal(saveActs(file, {}), true); // a finding that is gone leaves the file
+  assert.deepEqual(JSON.parse(text()), { waiting, note: 'x', acts: {} });
+  for (const broken of ['{ "waiting": [', '[]', 'null', '']) {
+    writeFileSync(file, broken);
+    assert.equal(saveActs(file, acts), false);
+    assert.equal(text(), broken);
+  }
+  assert.equal(saveActs(path.join(dir, 'none.json'), acts), false);
 });

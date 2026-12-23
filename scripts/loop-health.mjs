@@ -4,12 +4,18 @@
 // The coordinator has no clock of its own: it acts when a message wakes it. This script is what a
 // scheduled patrol runs, so that a deviation is found by a deterministic check and comes with the
 // role that owns the next step, instead of being noticed by the maintainer. It reads the checkout
-// (docs/state/loop.json, docs/STATUS.md §4, git history and tags) and, when asked, GitHub and the
-// project's shared folder. It changes nothing.
+// (docs/state/loop.json, docs/state/stage.json, docs/STATUS.md §4, git history and tags) and, when
+// asked, GitHub and the project's shared folder. The one thing it writes is `acts` in the patrol's
+// own state file (--patrol-state).
 //
 //   node scripts/loop-health.mjs [--json] [--strict] [--now <ISO time>] [--github]
-//                                [--memory-index <file>] [--project-files <dir>] [--patrol-state <file>]
+//                                [--memory-index <file>] [--project-files <dir>]
+//                                [--patrol-state <file> [--no-write-state]]
 //   node scripts/loop-health.mjs --topics [--now <ISO time>]
+//
+// Always reported from docs/state/stage.json (scripts/guards/stage-ledger.mjs): each open exit of
+// the stage and where its tasks stand, how much of each lane's queue is merged, and what the next
+// host upgrade still waits for.
 //
 //   --github          also list open pull requests that went quiet, the console lane's ready pull
 //                     requests still waiting for a seat only the owner holds (dev-loop §2.1; while
@@ -20,20 +26,28 @@
 //                     have had no commit, and pull requests of other accounts with no verdict, for
 //                     `cadence.unattendedHours`; workflows whose latest run on main is red; and
 //                     whether main is still protected and the repository's visibility is what
-//                     loop.json declares (needs `gh`; reads only)
+//                     loop.json declares; and of the stage: lanes that have a queue item ready and
+//                     no open pull request on any, queue items a merged pull request did that
+//                     stage.json does not record, and open pull requests of features and fixes
+//                     that claim no item at all (needs `gh`; reads only)
 //   --topics          only list the topic words in use: those in recent PR comments and those a
 //                     ledger row already carries, so a reviewer reuses a word instead of coining one
 //   --memory-index    also check the project memory index against its 12 KB limit
 //   --project-files   also list acceptance notes of released pull requests still waiting to be
 //                     archived, and host-upgrade prompts written for an older tag
 //   --patrol-state    also act on the patrol's waiting items (`waiting: [{ on, what, since }]`)
-//                     that are `cadence.unattendedHours` old or older
+//                     that are `cadence.unattendedHours` old or older, and count for how many days
+//                     in a row each finding has needed action: one that reaches
+//                     `cadence.actStreakDays` is told to be handled another way (dev-loop §7). The
+//                     days are kept in the file's `acts` (`{ "<key>": { since, last } }`, UTC), the
+//                     only field this script writes
+//   --no-write-state  with --patrol-state: report the days but leave the file as it is (a dry run)
 //   --strict          exit 1 when a finding needs action (the report itself always prints)
 //
 // Each finding is one of: ok / watch / act / no-sample. A check that could not read its sample
 // (a shallow clone without history, no tags) says no-sample; it never reports ok.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { claimsOf } from './claims.mjs';
@@ -43,6 +57,7 @@ import {
   compareVersions,
   fileSize,
   git,
+  isDay,
   isOpenRow,
   isReleaseBlocker,
   isUntriaged,
@@ -53,6 +68,7 @@ import {
   rowState,
   rowTier,
 } from './guards/loop-ledger.mjs';
+import { STAGE_STATE, lintStage, queueItems, readStage } from './guards/stage-ledger.mjs';
 import { baseMergeTester, compareCommits, countsFor, latestVerdicts, trustedBodies, verdictCovers } from './pr-gate.mjs';
 import { REVIEW_MAP, prLabels, pullFiles, route } from './review-route.mjs';
 
@@ -67,7 +83,12 @@ const MEMORY_INDEX_LIMIT = 12 * 1024;
 const DEEPEN = 'git fetch --shallow-since=<8 天前的日期> origin main; git fetch --deepen=1 origin main';
 const daysBetween = (from, to) => Math.floor((to - from) / DAY);
 const hoursBetween = (from, to) => Math.floor((to - from) / HOUR);
+const utcDay = (time) => new Date(time).toISOString().slice(0, 10);
 const kb = (bytes) => `${Math.round(bytes / 1024)} KB`;
+/** The Conventional Commits type of a commit subject or a pull request title. */
+const commitType = (subject) => /^([a-z]+)(\([^)]*\))?!?:/.exec(subject)?.[1];
+const isRecord = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+const pullRefs = (numbers) => numbers.map((n) => `#${n}`).join('、');
 
 // A parked row that ran out its days without the same kind of problem coming back leaves the
 // table closed as not to be done (docs/runbooks/dev-loop.md §4 item 7). Its topic word no longer
@@ -203,14 +224,23 @@ export function legacyFlow(baseRows, headRows) {
 
 /** Share of commit subjects that only record: `docs…` of the Conventional Commits type. */
 export function commitMix(subjects) {
-  const type = (s) => /^([a-z]+)(\([^)]*\))?!?:/.exec(s)?.[1];
-  const docs = subjects.filter((s) => type(s) === 'docs').length;
+  const docs = subjects.filter((s) => commitType(s) === 'docs').length;
   return {
     total: subjects.length,
     docs,
     status: subjects.filter((s) => /^docs\(status\)/.test(s)).length,
     share: subjects.length === 0 ? undefined : docs / subjects.length,
   };
+}
+
+/**
+ * How many record commits (`docs(status)…`) landed today and yesterday (UTC), as
+ * `[{ day, count }]`, today first. `commits` is `[{ at, subject }]`. Records are written in batches
+ * (dev-loop §6); each batch is one squashed commit.
+ */
+export function recordBatches(commits, now) {
+  const days = commits.filter((c) => /^docs\(status\)/.test(c.subject)).map((c) => utcDay(Date.parse(c.at)));
+  return [now, now - DAY].map(utcDay).map((day) => ({ day, count: days.filter((d) => d === day).length }));
 }
 
 /** Release tags newer than the host's, oldest first. `tags` is `[{ name, date }]`. */
@@ -237,13 +267,14 @@ export function ownerSeatsWaiting({ seats, comments, delegable, covers }) {
 }
 
 /**
- * Draft pull requests that claim an item (scripts/claims.mjs): a claim nobody is committing to
- * holds the item while looking like work. `[{ number, items, createdAt, sha }]`, by number.
+ * Draft pull requests that claim an item (scripts/claims.mjs, with the stage's queue items as
+ * `queue`): a claim nobody is committing to holds the item while looking like work.
+ * `[{ number, items, createdAt, sha }]`, by number.
  */
-export function claimedDrafts(pulls) {
+export function claimedDrafts(pulls, queue = []) {
   return pulls
     .filter((p) => p.draft)
-    .map((p) => ({ number: p.number, items: claimsOf(p), createdAt: p.created_at, sha: p.head.sha }))
+    .map((p) => ({ number: p.number, items: claimsOf(p, queue), createdAt: p.created_at, sha: p.head.sha }))
     .filter((p) => p.items.length > 0)
     .sort((a, b) => a.number - b.number);
 }
@@ -326,6 +357,290 @@ export function redWorkflows(workflows) {
   return { red, judged };
 }
 
+// Pull requests of these types change nothing anybody asked for by number: records, upkeep, tests.
+const TASKLESS_TYPES = ['docs', 'chore', 'ci', 'test', 'build', 'style'];
+
+/** Open pull requests, bots aside, that do work (a feature, a fix…) and claim no item of any kind. */
+export function unclaimedPulls(pulls, queue) {
+  return pulls
+    .filter((p) => p.user?.type !== 'Bot' && !TASKLESS_TYPES.includes(commitType(p.title)) && claimsOf(p, queue).length === 0)
+    .map((p) => p.number)
+    .sort((a, b) => a - b);
+}
+
+/**
+ * Where each queue item of the stage stands: the items of queueItems, in the same order, with
+ *   openBy     the open pull requests that claim it
+ *   mergedBy   the pull requests that did it: `mergedIn`, or else the merged ones that claim it
+ *   merged     whether it is done
+ *   unrecorded whether it is done and stage.json does not say so yet
+ *   docsBy     merged pull requests of type docs that claim it
+ *   position   its place among the items of its lane that are not merged, from 1
+ *
+ * A claim says who works on an item, not that the pull request finishes it, so a merged one that
+ * claims an item counts as having done it only when nothing says otherwise: an open pull request
+ * still claims the item (#1893 claimed 遗留 1175 for the pull request after it); the merged one is of
+ * type docs, a design or a record of the item (#1897 designs RS3); the item is bound by `pr` to
+ * another pull request; or it was merged before the stage began. Being bound by `pr` settles it:
+ * once that pull request is merged the item is done, whatever its type and whoever else claims it.
+ */
+export function stageProgress(stage, openPulls = [], mergedPulls = []) {
+  const queue = queueItems(stage);
+  const began = Date.parse(stage.stage.since);
+  const claiming = (pulls) => {
+    const byItem = new Map();
+    for (const p of [...pulls].sort((a, b) => a.number - b.number)) {
+      for (const id of claimsOf(p, queue)) byItem.set(id, [...(byItem.get(id) ?? []), p]);
+    }
+    return (id) => byItem.get(id) ?? [];
+  };
+  const open = claiming(openPulls);
+  const merged = claiming(mergedPulls.filter((p) => p.merged_at));
+  const left = new Map();
+  return queue.map((item) => {
+    const openBy = open(item.id).map((p) => p.number);
+    const claims = merged(item.id).filter((p) => (item.pr === undefined ? Date.parse(p.merged_at) >= began : p.number === item.pr));
+    const isDocs = (p) => item.pr === undefined && commitType(p.title) === 'docs';
+    const goesOn = item.pr === undefined && openBy.length > 0;
+    const did = goesOn ? [] : claims.filter((p) => !isDocs(p)).map((p) => p.number);
+    const mergedBy = item.mergedIn === undefined ? did : [item.mergedIn];
+    const done = mergedBy.length > 0;
+    if (!done) left.set(item.lane, (left.get(item.lane) ?? 0) + 1);
+    return {
+      ...item,
+      openBy,
+      mergedBy,
+      merged: done,
+      unrecorded: done && item.mergedIn === undefined,
+      docsBy: claims.filter(isDocs).map((p) => p.number),
+      position: done ? undefined : left.get(item.lane),
+    };
+  });
+}
+
+/** One line per open exit of the stage: whose it is, and where what will bring it about stands. */
+function assessExits(input, items, unsure, add) {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const counts = input.legacy === undefined ? undefined : legacyCounts(input.legacy);
+  const met = input.stage.exits.filter((e) => e.state === 'met');
+  const standing = (i) => {
+    if (i.merged) return `${i.id} 已合入（${pullRefs(i.mergedBy)}）`;
+    if (i.openBy.length > 0) return `${i.id} 在做（${pullRefs(i.openBy)}）`;
+    return `${i.id} 排在车道 ${i.lane} 第 ${i.position} 项`;
+  };
+  for (const exit of input.stage.exits.filter((e) => e.state === 'open')) {
+    const owner = Object.hasOwn(input.stage.lanes, exit.owner) ? `车道 ${exit.owner} 的作者` : exit.owner;
+    const tasks = (exit.tasks ?? []).map((id) => byId.get(id));
+    const parts = [];
+    let unread = false;
+    let reached = !exit.manual;
+    if (tasks.length > 0) {
+      parts.push(tasks.map(standing).join('，'));
+      if (tasks.some((i) => !i.merged)) {
+        reached = false;
+        if (unsure) {
+          unread = true;
+          parts.push('GitHub 上的 PR 这次没读全，在做的和刚合入的可能没算进来');
+        }
+      }
+    }
+    if (exit.measure) {
+      const [label, count] = exit.measure === 'open-p2' ? ['开放的 P2 遗留', counts?.p2] : ['「阶段内处理」的遗留', counts?.inStage];
+      if (count === undefined) unread = true;
+      parts.push(count === undefined ? `${label}读不出来` : `${label}现在 ${count} 条`);
+      if (count !== 0) reached = false;
+    }
+    if (exit.manual) parts.push(`由人做：${exit.manual}`);
+    add(
+      `stage-exit:${exit.id}`,
+      unread ? 'no-sample' : reached ? 'watch' : 'ok',
+      owner,
+      `阶段出口 ${exit.id}（${owner}）：${exit.what}；${parts.join('；')}`,
+      reached ? `看来已经做到了，按核对办法看（${exit.verify}）；成立就让合并线程把 state 改成 met 并写 evidence` : '',
+    );
+  }
+  if (met.length > 0) add('stage-exits-met', 'ok', '协调线程', `已经达成的阶段出口：${met.map((e) => e.id).join('、')}`);
+}
+
+/** One line per lane: what it is doing and what comes next, or why nothing is being done. */
+function assessLanes(input, items, add) {
+  const done = new Set(items.filter((i) => i.merged).map((i) => i.id));
+  const tags = input.tags ?? [];
+  const waitsFor = (item) => [
+    ...(item.needs ?? []).filter((id) => !done.has(id)),
+    // A later release has what an earlier one had, as for release.freeze.
+    ...(item.needsTag && !tags.some((t) => compareVersions(t.name, item.needsTag) >= 0) ? [`${item.needsTag} 发版`] : []),
+  ];
+  for (const [id, lane] of Object.entries(input.stage.lanes)) {
+    const key = `stage-lane:${id}`;
+    const name = `车道 ${id}（${lane.name}）`;
+    const left = items.filter((i) => i.lane === id && !i.merged);
+    if (left.length === 0) {
+      add(key, 'ok', '协调线程', `${name}的队列已清空${lane.temporary ? '：临时车道，可以从 stage.json 删掉' : ''}`);
+      continue;
+    }
+    const waiting = left.filter((i) => i.openBy.length === 0 && waitsFor(i).length > 0);
+    const ready = left.filter((i) => i.openBy.length === 0 && waitsFor(i).length === 0);
+    const doing = left.filter((i) => i.openBy.length > 0);
+    if (doing.length > 0) {
+      const next = [...ready, ...waiting].slice(0, 2).map((i) => i.id);
+      add(
+        key,
+        'ok',
+        '协调线程',
+        `${name}在做 ${doing.map((i) => `${i.id}（${pullRefs(i.openBy)}）`).join('、')}${next.length > 0 ? `；之后 ${next.join('、')}` : ''}`,
+      );
+    } else if (input.mergedPullsUnread) {
+      add(key, 'no-sample', '协调线程', `${name}没有开放 PR 在做，但读不到近来合入的 PR（GitHub 调用失败），轮到哪一项这次没法说`);
+    } else if (ready.length > 0) {
+      add(
+        key,
+        'act',
+        '协调线程',
+        `${name}没有开放 PR 在做；队首是 ${ready[0].id}：${ready[0].what}`,
+        '派给作者线程，或在 stage.json 里写明它在等什么（needs / needsTag）',
+      );
+    } else if (tags.length === 0 && waiting.some((i) => i.needsTag)) {
+      add(key, 'no-sample', '协调线程', `${name}没有开放 PR 在做，有任务在等发版，但读不到发布 tag（先 git fetch --tags）`);
+    } else {
+      const reasons = waiting.slice(0, 2).map((i) => `${i.id} 等 ${waitsFor(i).join('、')}`);
+      add(key, 'ok', '协调线程', `${name}没有开放 PR，剩下 ${waiting.length} 项都还不能开工：${reasons.join('；')}${waiting.length > 2 ? '，其余排在后面' : ''}`);
+    }
+  }
+}
+
+/**
+ * The stage's lines (docs/state/stage.json, dev-loop §7): a commitment is a row that is looked at
+ * every day, so one that nobody works on shows without anyone remembering it. What needs the pull
+ * requests is only said when they were asked for, and is no-sample when they could not be read.
+ */
+function assessStage(input, add) {
+  if (input.stage === undefined && input.stageUnreadable === undefined) {
+    add('stage', 'no-sample', '合并线程', `没有 ${STAGE_STATE}，阶段出口和各车道的队列这次没查`);
+    return;
+  }
+  const problems = input.stageUnreadable === undefined ? lintStage(input.stage) : [`${STAGE_STATE}: ${input.stageUnreadable}`];
+  if (problems.length > 0) {
+    const more = problems.length > 3 ? `；另有 ${problems.length - 3} 处` : '';
+    add('stage', 'act', '合并线程', `阶段数据不合格，出口和车道都没法查：${problems.slice(0, 3).join('；')}${more}`, '改到 node scripts/guards/stage-ledger.mjs 通过');
+    return;
+  }
+
+  const items = stageProgress(input.stage, input.openPulls, input.mergedPulls);
+  assessExits(input, items, Boolean(input.pullsUnread || input.mergedPullsUnread), add);
+
+  const host = items.filter((i) => i.host && !i.merged).map((i) => i.id);
+  add(
+    'stage-host',
+    'ok',
+    '协调线程',
+    host.length > 0 ? `下一次上主机还等 ${host.length} 项合入：${host.join('、')}` : '要随下一次上主机的任务都已合入',
+  );
+
+  if (input.pullsUnread) {
+    add('stage-lanes', 'no-sample', '协调线程', '读不到开着的 PR（GitHub 调用失败），各车道有没有人在做这次没查');
+    add('stage-scope', 'no-sample', '协调线程', '读不到开着的 PR（GitHub 调用失败），有没有不带任务的 PR 这次没查');
+  } else if (input.openPulls === undefined) {
+    const lanes = Object.entries(input.stage.lanes).map(([id, lane]) => {
+      const own = items.filter((i) => i.lane === id);
+      return `${id}（${lane.name}）${own.filter((i) => i.merged).length} / ${own.length}`;
+    });
+    add('stage-lanes', 'ok', '协调线程', `各车道的队列，已合入 / 总数：${lanes.join('、')}`);
+  } else {
+    assessLanes(input, items, add);
+    const unclaimed = unclaimedPulls(input.openPulls, items);
+    for (const number of unclaimed) {
+      add(
+        `stage-scope:${number}`,
+        'act',
+        '协调线程',
+        `开着的 #${number} 没有认领任何遗留或队列里的任务`,
+        '没有编号不开工（dev-loop §1）：在标题或「认领：」一行写上它做的是哪一项；不在队列里的先由协调线程定进不进 stage.json',
+      );
+    }
+    if (unclaimed.length === 0) add('stage-scope', 'ok', '协调线程', '开着的功能与修复 PR 都认领了遗留或队列里的任务');
+  }
+
+  if (input.mergedPullsUnread) {
+    add('stage-record', 'no-sample', '合并线程', '读不到近来合入的 PR（GitHub 调用失败），stage.json 漏没漏记这次没查');
+  } else if (input.mergedPulls !== undefined) {
+    const unrecorded = items.filter((i) => i.unrecorded);
+    for (const i of unrecorded) {
+      add(
+        `stage-record:${i.id}`,
+        'act',
+        '合并线程',
+        `stage.json 还没记：${i.id} 已由 ${pullRefs(i.mergedBy)} 合入`,
+        '下一批记录里填 mergedIn；这个 PR 没有做完它的，把接着做它的 PR 号填进这一项的 pr',
+      );
+    }
+    if (unrecorded.length === 0) {
+      const docs = items.filter((i) => !i.merged && i.docsBy.length > 0).map((i) => `${i.id}（${pullRefs(i.docsBy)}）`);
+      add('stage-record', 'ok', '合并线程', `合入的 PR 做完的任务都记在 stage.json 里了${docs.length > 0 ? `；只合了文档、不算做完的：${docs.join('、')}` : ''}`);
+    }
+  }
+}
+
+/**
+ * How many days in a row each finding has needed action (dev-loop §7). `state` is the parsed patrol
+ * state file, whose `acts` (`{ "<key>": { since, last } }`) the previous run left; `today` is a UTC
+ * day. A finding that has done so for `cadence.actStreakDays` days, today included, was not helped
+ * by what was done about it each day: its action says to handle it another way, and one more
+ * finding lists all of them. Keys that start with an entry of `cadence.actStreakExempt` wait on the
+ * maintainer, who is reminded once, and are only counted.
+ *
+ * Returns the findings and the `acts` to keep: undefined when the state could not be read, and then
+ * nothing may be written back over it.
+ */
+export function actStreaks(findings, state, today, cadence) {
+  if (!isRecord(state)) {
+    const unread = { key: 'act-streak', level: 'no-sample', owner: '协调线程', message: '巡检状态文件读不出来，「该处理」连续报了几天这次没算，也没有写回', action: '' };
+    return { findings: bySeverity([...findings, unread]), acts: undefined };
+  }
+  const before = isRecord(state.acts) ? state.acts : {};
+  const acts = {};
+  const streaks = [];
+  const out = findings.map((f) => {
+    if (f.level !== 'act') return f;
+    const kept = before[f.key]?.since;
+    const since = isDay(kept) && kept <= today ? kept : today;
+    acts[f.key] = { since, last: today };
+    const days = daysBetween(Date.parse(since), Date.parse(today)) + 1;
+    if (days < cadence.actStreakDays || cadence.actStreakExempt.some((prefix) => f.key.startsWith(prefix))) return f;
+    if (!streaks.some((s) => s.key === f.key)) streaks.push({ key: f.key, days });
+    return { ...f, action: `${f.action ? `${f.action}；` : ''}已连续 ${days} 天报出：换一种处置、把默认处置写成规则，或删掉这条检查（dev-loop §7）` };
+  });
+  if (streaks.length > 0) {
+    out.push({
+      key: 'act-streak',
+      level: 'act',
+      owner: '协调线程',
+      message: `连续报到第 ${cadence.actStreakDays} 天或更久的「该处理」：${streaks.map((s) => `${s.key}（${s.days} 天）`).join('、')}`,
+      action: '每天同样的处置没有用：逐条换一种处置、把默认处置写成规则，或删掉这条检查（dev-loop §7）',
+    });
+  }
+  return { findings: bySeverity(out), acts };
+}
+
+/**
+ * Puts `acts` into the patrol state file, keeping its other fields as they are now (it is read
+ * again: the patrol may have edited it since the report began). Writes only when `acts` changed,
+ * and never over a file that is not a JSON object. Returns whether it wrote.
+ */
+export function saveActs(file, acts) {
+  let state;
+  try {
+    state = JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return false;
+  }
+  if (!isRecord(state)) return false;
+  const entries = (a) => JSON.stringify(Object.entries(isRecord(a) ? a : {}).sort(([x], [y]) => (x < y ? -1 : 1)));
+  if (entries(state.acts) === entries(acts)) return false;
+  writeFileSync(file, `${JSON.stringify({ ...state, acts }, null, 2)}\n`);
+  return true;
+}
+
 /**
  * The lines about pull requests nobody is moving and waits that grew old (dev-loop §7). A part
  * that was not asked for has no line; one that was asked for and could not be read is no-sample.
@@ -366,15 +681,16 @@ function assessUnattended(input, add) {
     add('waiting', 'no-sample', '协调线程', '巡检状态文件里读不到等待项（读不出 JSON，或没有 waiting 列表）', '按 dev-loop §7 写 waiting；没有等待项写空列表');
     return;
   }
-  ages.old.forEach((w, i) =>
+  // Named by when the wait began, not by its place in the list: actStreaks follows a key over days.
+  for (const w of ages.old) {
     add(
-      `waiting:${i}`,
+      `waiting:${w.since}`,
       'act',
       '协调线程',
       `等${w.on ? `「${w.on}」` : ''}已 ${w.hours} 小时（${w.since} 起）：${w.what}`,
       '找到被等的一方问卡在哪；已经不用等的从状态文件里删掉',
-    ),
-  );
+    );
+  }
   if (ages.invalid > 0) {
     add('waiting-invalid', 'no-sample', '协调线程', `${ages.invalid} 个等待项缺 what 或读不出 since，算不出等了多久`, '补上 what 和起始时间（ISO 时间）');
   }
@@ -445,6 +761,12 @@ function assessFooting(input, add) {
     if (judged === 0 && unread.length === 0) add('workflows', 'no-sample', '协调线程', '没有读到任何工作流在 main 上的运行结果');
     else if (red.length === 0 && judged > 0) add('workflows', 'ok', '协调线程', `main 上读到结果的 ${judged} 个工作流最近一次都不是红的`);
   }
+}
+
+/** The findings, most urgent first; those of one level keep their order. */
+function bySeverity(findings) {
+  const order = { act: 0, 'no-sample': 1, watch: 2, ok: 3 };
+  return [...findings].sort((a, b) => order[a.level] - order[b.level]);
 }
 
 /**
@@ -592,38 +914,47 @@ export function assess(input) {
     } else {
       const f = legacyFlow(input.legacyWeekAgo, input.legacy);
       const over = f.registeredP3 > cfg.legacy.weeklyNewP3Soft;
+      // Over the soft limit the rule already says what happens, so there is nothing to decide.
       add(
         'legacy-flow',
-        over ? 'act' : f.net > 0 ? 'watch' : 'ok',
-        '协调线程',
-        `近 7 天遗留：新登记且仍开放 ${f.registered} 条（P3 ${f.registeredP3}），关闭 ${f.closed} 条，净 ${f.net >= 0 ? '+' : ''}${f.net}`,
-        over
-          ? `新 P3 超过每周 ${cfg.legacy.weeklyNewP3Soft} 条：本周其余新发现默认进挂起档；同一类问题第三次出现就归并成一条「类」遗留，并开一个设计决定（dev-loop.md §4）`
-          : '',
+        over || f.net > 0 ? 'watch' : 'ok',
+        over ? '合并线程' : '协调线程',
+        `近 7 天遗留：新登记且仍开放 ${f.registered} 条（P3 ${f.registeredP3}），关闭 ${f.closed} 条，净 ${f.net >= 0 ? '+' : ''}${f.net}${over ? `；新 P3 超过每周 ${cfg.legacy.weeklyNewP3Soft} 条的软上限` : ''}`,
+        over ? '本周其余新登记默认进挂起档（dev-loop §4 第 4 条），不用另做决定' : '',
       );
     }
   }
 
-  // 4. How much of the week's commits only record.
-  if (input.subjects === undefined) {
+  // 4. How much of the week's commits only record (for information), and whether the records of
+  // today and yesterday were written in batches.
+  if (input.commits === undefined) {
     add('commit-mix', 'no-sample', '合并线程', `读不到近 7 天的提交（历史不够：先 ${DEEPEN}）`);
+    add('record-batches', 'no-sample', '合并线程', '读不到近 7 天的提交，记录是不是按批写的这次没查');
   } else {
-    const m = commitMix(input.subjects);
+    const m = commitMix(input.commits.map((c) => c.subject));
     if (m.share === undefined) {
       add('commit-mix', 'no-sample', '合并线程', '近 7 天没有提交');
     } else {
-      const high = m.share > cfg.cadence.recordCommitShareMax;
-      add(
-        'commit-mix',
-        high ? 'watch' : 'ok',
-        '合并线程',
-        `近 7 天 ${m.total} 次提交，其中文档与记录 ${m.docs} 次（${Math.round(m.share * 100)}%，docs(status) ${m.status} 次）`,
-        high ? `超过 ${Math.round(cfg.cadence.recordCommitShareMax * 100)}%：记录按批写（dev-loop.md §6），不为每个 PR 单开记录 PR` : '',
-      );
+      add('commit-mix', 'ok', '合并线程', `近 7 天 ${m.total} 次提交，其中文档与记录 ${m.docs} 次（${Math.round(m.share * 100)}%，docs(status) ${m.status} 次）`);
     }
+    const max = cfg.cadence.recordBatchesPerDayMax;
+    const days = recordBatches(input.commits, now);
+    const over = days.filter((d) => d.count > max);
+    add(
+      'record-batches',
+      over.length > 0 ? 'act' : 'ok',
+      '合并线程',
+      over.length > 0
+        ? `${over.map((d) => `${d.day} 有 ${d.count} 次`).join('、')} docs(status) 记录提交，一天最多 ${max} 次`
+        : `今天和昨天（UTC）的 docs(status) 记录提交是 ${days.map((d) => d.count).join(' 次和 ')} 次，没有超过一天 ${max} 次`,
+      over.length > 0 ? '记录按批写（dev-loop §6）：把接下来合入的攒到下一批' : '',
+    );
   }
 
-  // 5. Optional readings.
+  // 5. The stage: its exits, its lanes, and whether what is being done was asked for.
+  assessStage(input, add);
+
+  // 6. Optional readings.
   if (input.memoryIndexSize !== undefined) {
     const size = input.memoryIndexSize;
     add(
@@ -732,8 +1063,7 @@ export function assess(input) {
     add('archive', 'watch', '协调线程', `共享文件夹里 ${input.archivable.length} 份已发版的稿子没归档：${input.archivable.join('、')}`, '按共享文件夹 README 的归档规则移走');
   }
 
-  const order = { act: 0, 'no-sample': 1, watch: 2, ok: 3 };
-  return findings.sort((a, b) => order[a.level] - order[b.level]);
+  return bySeverity(findings);
 }
 
 const LABEL = { act: '该处理', 'no-sample': '无样本', watch: '留意', ok: '正常' };
@@ -785,7 +1115,7 @@ const verdictComments = (slug, number) =>
  * The GitHub readings of assessUnattended and assessFooting. Each is read on its own, and a failed
  * one says so instead of taking the rest of the report with it. Reads only.
  */
-function collectLoopChecks(input, open) {
+function collectLoopChecks(input, open, queue) {
   const { cfg, now } = input;
   const hours = cfg.cadence.unattendedHours ?? UNATTENDED_HOURS;
   const read = (unreadKey, fn) => {
@@ -798,7 +1128,7 @@ function collectLoopChecks(input, open) {
   // Unread open pulls are already the `pulls` no-sample finding.
   if (open !== undefined) {
     read('claimStallsUnread', (slug) => {
-      const drafts = claimedDrafts(open).map((d) => ({ ...d, headAt: ghJson(`repos/${slug}/commits/${d.sha}`).commit.committer.date }));
+      const drafts = claimedDrafts(open, queue).map((d) => ({ ...d, headAt: ghJson(`repos/${slug}/commits/${d.sha}`).commit.committer.date }));
       input.claimStalls = stalledClaims(drafts, now, hours);
     });
     read('outsidePullsUnread', (slug) => {
@@ -902,7 +1232,12 @@ function collect(args) {
     }
   }
   // Without the commit before the window the log may be cut short by a shallow clone.
-  const subjects = baseRev ? git(['log', `--since=${weekAgo}`, '--format=%s', 'HEAD'])?.split('\n').filter(Boolean) : undefined;
+  const commits = baseRev
+    ? git(['log', `--since=${weekAgo}`, '--format=%cI %s', 'HEAD'])
+        ?.split('\n')
+        .filter(Boolean)
+        .map((l) => ({ at: l.slice(0, l.indexOf(' ')), subject: l.slice(l.indexOf(' ') + 1) }))
+    : undefined;
 
   const input = {
     cfg,
@@ -911,8 +1246,13 @@ function collect(args) {
     sizes: Object.fromEntries(Object.keys(cfg.docBudgets).map((f) => [f, fileSize(f)])),
     legacy,
     legacyWeekAgo,
-    subjects,
+    commits,
   };
+  try {
+    input.stage = readStage(); // undefined when the checkout has none
+  } catch (err) {
+    input.stageUnreadable = err.message;
+  }
 
   const memoryIndex = flag(args, '--memory-index');
   if (memoryIndex) input.memoryIndexSize = statSync(memoryIndex).size;
@@ -928,16 +1268,27 @@ function collect(args) {
 
   if (args.includes('--github')) {
     // About twenty requests in all; one that fails must not take the rest of the report with it.
+    const closedPage = (page) => ghJson(`repos/${repoSlug()}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
+    let closedFirst; // read once for the stage's lines and the lane audit below
+    try {
+      closedFirst = closedPage(1);
+      input.mergedPulls = closedFirst.filter((p) => p.merged_at);
+    } catch {
+      input.mergedPullsUnread = true;
+    }
     let open;
     try {
       open = ghJson(`repos/${repoSlug()}/pulls?state=open&per_page=100`);
+      input.openPulls = open;
       input.quietPulls = open
         .map((p) => ({ number: p.number, title: p.title, draft: p.draft, days: daysBetween(Date.parse(p.updated_at), now) }))
         .filter((p) => p.days >= cfg.cadence.stalePrDays && !/^chore\(main\): release /.test(p.title));
     } catch {
       input.pullsUnread = true;
     }
-    collectLoopChecks(input, open);
+    // Claims on queue items are only known when the stage file is well-formed (assess reports it).
+    const stageIsSound = input.stage !== undefined && lintStage(input.stage).length === 0;
+    collectLoopChecks(input, open, stageIsSound ? queueItems(input.stage) : []);
     // While the console lane is paused (loop.json `lanes.console`, dev-loop §2.1) the main lane has
     // taken over the collaborator's open PRs and their authors route the seats themselves, so the
     // patrol only counts them instead of sending each one to the seats. Unread pulls are already
@@ -994,7 +1345,7 @@ function collect(args) {
       // Newest update first: a PR merged in the window was updated in it, so stop at the first page that reaches past it.
       const closed = [];
       for (let page = 1; ; page++) {
-        const batch = ghJson(`repos/${slug}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
+        const batch = page === 1 && closedFirst ? closedFirst : closedPage(page);
         closed.push(...batch);
         if (batch.length < 100 || Date.parse(batch.at(-1).updated_at) < since) break;
       }
@@ -1072,8 +1423,19 @@ function main() {
     console.log(renderTopics(noteTopics, registered));
     return;
   }
-  const findings = assess(collect(args));
+  const input = collect(args);
+  let findings = assess(input);
+  const stateFile = flag(args, '--patrol-state');
+  let acts;
+  if (stateFile) ({ findings, acts } = actStreaks(findings, input.patrolState, utcDay(input.now), input.cfg.cadence));
   console.log(args.includes('--json') ? JSON.stringify(findings, null, 2) : render(findings));
+  if (acts !== undefined && !args.includes('--no-write-state')) {
+    try {
+      saveActs(stateFile, acts);
+    } catch (err) {
+      console.error(`loop-health: cannot write ${stateFile}, so the next run does not know today's findings: ${err.message}`);
+    }
+  }
   if (args.includes('--strict') && findings.some((f) => f.level === 'act')) process.exit(1);
 }
 

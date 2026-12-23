@@ -48,3 +48,48 @@ test('lane: the owner is the main lane; a collaborator\'s PR is the console lane
   assert.equal(lane({ author_association: 'COLLABORATOR' }), '控制台车道');
   assert.equal(lane({ author_association: 'COLLABORATOR' }, true), '控制台车道，暂停中由主线车道接手');
 });
+
+// Queue items of docs/state/stage.json, as queueItems gives them.
+const QUEUE = [
+  { id: 'RS3', lane: 'A' },
+  { id: 'GO19b', lane: 'A' },
+  { id: 'GO19b-1', lane: 'A' },
+  { id: '遗留 530', lane: 'C', pr: 21 },
+  { id: 'C-038', lane: 'C' },
+  { id: 'console-7a', lane: 'B' },
+  { id: 'console-align', lane: 'B', pr: 1891 },
+  { id: 'pi-1.11.0', lane: 'C' },
+];
+
+test('a queue item of the stage is an item id, in any case; what is in no queue still is not', () => {
+  assert.equal(itemId('RS3', QUEUE), 'RS3');
+  assert.equal(itemId(' go19B-1 ', QUEUE), 'GO19b-1');
+  assert.equal(itemId('console-7a', QUEUE), 'console-7a');
+  assert.equal(itemId('530', QUEUE), '遗留 530');
+  assert.equal(itemId('c-38', QUEUE), 'C-038');
+  assert.equal(itemId('RS4', QUEUE), null);
+  assert.equal(itemId('RS3'), null);
+});
+
+test('a PR claims the queue items its title or its 认领 line names, whole tokens only', () => {
+  const claims = (title, body = null) => claimsOf({ number: 30, title, body }, QUEUE);
+  assert.deepEqual(claims('feat(goal): refute an outcome afterwards (RS3)'), ['RS3']);
+  assert.deepEqual(claims('feat: x', '认领：遗留 1175、console-7a，GO19b-1（第一片）'), ['遗留 1175', 'GO19b-1', 'console-7a']);
+  assert.deepEqual(claims('feat(goal): first slice of GO19b-1'), ['GO19b-1']); // not GO19b
+  assert.deepEqual(claims('GO19b: the whole of it'), ['GO19b']);
+  assert.deepEqual(claims('chore: pi-1.11.0 and pi-1.11.0-rc1'), ['pi-1.11.0']);
+  for (const other of ['RS30', 'XRS3', 'RS3-2', 'RS3.1', 'v1.RS3', 'rs3', 'pi-1x11.0', 'my-console-7a']) {
+    assert.deepEqual(claims(`feat: ${other}`), [], other);
+  }
+  // Prose is no claim, and without the queue a task token is just a word.
+  assert.deepEqual(claims('feat: x', '接着 RS3 做'), []);
+  assert.deepEqual(claimsOf({ number: 30, title: 'feat: x (RS3)', body: null }), []);
+});
+
+test('a queue item bound by its `pr` is claimed by that PR, whatever the PR says', () => {
+  assert.deepEqual(claimsOf({ number: 1891, title: 'fix(web): line up filter bars', body: null }, QUEUE), ['console-align']);
+  assert.deepEqual(claimsOf({ number: 21, title: 'fix(kernel): x (legacy 530)', body: null }, QUEUE), ['遗留 530']);
+  assert.deepEqual(claimsOf({ title: 'no number', body: null }, QUEUE), []); // an unbound item is not bound to it
+  const board = claimBoard([{ number: 1891, title: 'fix(web): x', body: null }, { number: 1890, title: 'feat: y (console-align)', body: null }], QUEUE);
+  assert.deepEqual(board.get('console-align').map((pr) => pr.number), [1890, 1891]);
+});
