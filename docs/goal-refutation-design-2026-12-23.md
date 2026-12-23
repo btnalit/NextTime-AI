@@ -21,7 +21,7 @@
 
 ## 2. 现状（已核实，`main` `8a85140`）
 
-- **目标结果**：`goal_runs.outcome`（`achieved` / `not_achieved` / `reported`）加 `outcome_basis`（`verified_by_check`、`requester`、
+- **目标结果**：`goal_runs.outcome`（列里只有 `achieved` / `not_achieved`；`reported` 不入列，是「已完成、结果为空」由 `goalOutcome()` 读出来的，goal/0023）加 `outcome_basis`（`verified_by_check`、`requester`、
   `reviewer_assessed`）加 `outcome_decision_id`，由 I-G5 的数据库守卫看住，`completed` 是终态。请求人的话记成一条 Decision
   （`application/goal/acceptance.ts` 的 `writeOutcomeDecision`）。只有请求人能给结果：`lockRequesterRun` 比的是 `on_behalf_of`。
 - **先例**：读的时候现算，不落库。极性只有一个函数 `goalPrecedentPolarity`（`shared/src/goal-precedents.ts`），三处调用：
@@ -68,8 +68,8 @@
 |---|---|---|
 | I-G17 | 反证不改结论：GoalRun 的 `status`、`outcome`、`outcome_basis`、`outcome_decision_id`、`ended_at` 不因反证或撤回而变；反证只能指向 `completed` 且 `achieved` 的 GoalRun | 写路径不碰 `goal_runs`（只加锁）；`goal_refutations_guard` 在插入时核对目标的状态与结果；I-G5 的守卫不变 |
 | I-G18 | 反证只由请求人本人经人工通道给出和撤回 | 两个能力都是 `channel: human`、进 `HUMAN_ONLY_CAPABILITY_NAMES`、`actsForPerson`；`lockRequesterRun`；触发器核对 `given_by = on_behalf_of`、`withdrawn_by = given_by` |
-| I-G19 | 反证只增：给出时写的各列之后不可改，行不可删；撤回只把 `withdrawn_*` 从空写成有值，一次；同一 GoalRun 同时至多一条未撤回的反证 | 不授 `delete`；触发器拒绝其他列的变化与第二次撤回；部分唯一索引 |
-| I-G20 | 凡是把 GoalRun 的结果当「做成了」来用的读取（先例极性、达成率、提示、组合候选），都穿过未撤回的反证 | 极性与计数各只有一个函数；读取点守卫（第 5.3 节） |
+| I-G19 | 反证只增：给出时写的各列之后不可改，行不可删；撤回只把 `withdrawn_*` 从空写成有值，一次；同一 GoalRun 同时至多一条未撤回的反证 | 不授 `delete`，触发器也拒删行；触发器拒绝其他列的变化与第二次撤回；部分唯一索引 |
+| I-G20 | 凡是把 GoalRun 的结果当「做成了」来用的读取（先例极性、达成率、提示、组合候选），都穿过未撤回的反证 | 目标结果只从 5 处查询进入先例与统计（第 5.1 节），改在查询上，下游各自的计数跟着对；读取点守卫（第 5.3 节） |
 
 巡检（`substrate/audit/goal-invariant-checks.ts`）补三条计数：触发器在不在、有没有指向非达成目标的反证、有没有给出者不是请求人的反证。
 
@@ -104,7 +104,8 @@ goal_refutations
   unique (workspace_id, goal_run_id) where withdrawn_at is null
   RLS：只按工作区隔离（同 turn_outcomes：读写都经过已经判过可见性的能力）
   grant select, insert, update；不授 delete
-  trigger goal_refutations_guard（insert、update 之前）：见 I-G17–I-G19
+  trigger goal_refutations_guard（insert、update、delete 之前，照 goal_review_assessments_guard）：见 I-G17–I-G19；
+    delete 一律拒（清除工作区在 session_replication_role = replica 下删，不受影响）
 ```
 
 两段自由文本（`reason` 与 `withdrawal_note`）同一套规则：写入时带疑似凭证就拒（`refuseCredentialText`，同 `end_goal` 的 `note`），长度上限相同；原文入库，每次读出时遮盖（`shownFreeText`，同目标陈述）；审计里按 `redactedForAudit`。
@@ -124,12 +125,18 @@ goal_refutations
 | 2 | `goal/precedents.ts` `readRecentGoalPrecedents` | 入口上下文 | 极性 `negative`；多一个 `refutedAt` |
 | 3 | `goal/cited-precedents.ts` `readCitedPrecedents` | 每次读修订时的 `citedPrecedents` | 同上。引用时是正面、后来被反证的先例，读出来是 `negative` 加 `refutedAt`，界面写「事后被标为没达成」 |
 | 4 | `task/stats-read.ts` `readSubjectOutcomes` 里读目标的那一条查询 | `get_skill_stats`、`get_worker_definition_stats`、`find_workers` 的提示（含规划器看到的）、`get_combination_candidates` 与 `propose_definition_from_combination` | 被反证的目标作为结果主体读成 `{ basis: requester, outcome: not_achieved, at: ended_at, refuted: true }` |
-| 5 | `task/procedure-stats.ts` `readGoalsMadeFrom` | `get_procedure_stats`（达成率、建议复核、失败分组）、`find_procedures` 的提示 | 同 4；`endedUnachieved` 把被反证的算进去，失败分组落在已有的 `requester` 一组 |
+| 5 | `task/procedure-stats.ts` `readGoalsMadeFrom` | `get_procedure_stats`（达成率、建议复核、失败分组）、`find_procedures` 的提示 | 同 4；`endedUnachieved` 把被反证的算进去。失败分组按 `readFailureGroups` 现有的次序落：有失败步骤的归步骤，最后一轮验收有没过的检查的归 `acceptance_check`（请求人越过检查记的达成会落在这两组），都没有才归 `requester`；不加新的分组 |
 
 共用的两处：`goalPrecedentPolarity` 加一个参数 `refuted`，为真就是 `negative`；`tallyOutcomesByBasis` 与 `OutcomeTallyWire` 加一个数 `refuted`
-（本次计入的结果主体里有几个是事后反证来的）。达成率不另算：被反证的目标从分子里出来、留在分母里。时间仍用 `ended_at`，反证不改变「最近几次」的排序。
-给智能体的两个提示（`find_workers`、`find_procedures`）只是达成数与总数跟着变，不加 `refuted` 这个数；它只出现在人工通道的四个统计能力里。
-SQL 一侧只有一个片段：`left join goal_refutations r on … and r.withdrawn_at is null`，唯一索引保证不会把行乘开；放在新模块 `application/goal/refutations.ts`，和写路径在一起。
+（本次计入的结果主体里有几个是事后反证来的）。时间仍用 `ended_at`，反证不改变「最近几次」的排序。
+计数不止 `tallyOutcomesByBasis` 一处：组合候选的证据、`find_workers` 的提示、`find_procedures` 的提示各自在数。它们读的都是第 4、5 处查询给出的结果主体，
+所以改在查询上数就对了。`refuted` 这个数只加在 `OutcomeTallyWire` 上（`get_skill_stats`、`get_worker_definition_stats`、`get_procedure_stats`）；
+两个给智能体的提示和组合候选的证据只是达成数与总数跟着变，不加这个数。
+达成率怎么变，看原来的依据：原来是 `verified_by_check` 或 `requester`（进达成率的一档）的，从分子里出来、留在分母里；
+原来是 `reviewer_assessed`（参考档，本来不在达成率里）的，反证后按 `requester` 计，等于给分母加一。一个版本 10 个目标全靠评审达成、反证了 1 个，
+达成率会从「无数据」变成 0/1。这是有意的：进达成率的那一个确实是请求人本人的话。RS3-2 为它加一条测试。
+SQL 一侧只有一个片段：`left join goal_refutations r on … and r.withdrawn_at is null`，唯一索引保证不会把行乘开。它单独放一个不引别的模块的文件
+（`application/goal` 已经引 `application/task`，片段和写路径同在一个文件时统计模块引它会成环，依赖检查只报警告不拦）；写路径在 `application/goal/refutations.ts`。
 
 一步自己声明了验收检查的，那一步的 Task 仍按步骤自己的检查算：反证说的是目标，没有说哪一步错了。
 已经从组合派生出来的 Worker 定义不受影响（它记的是派生当时的证据）；正在跑的、引用了被反证目标的其他目标也不受影响。
@@ -146,8 +153,11 @@ SQL 一侧只有一个片段：`left join goal_refutations r on … and r.withdr
 
 ### 5.3 守卫
 
-新增 `scripts/guards/goal-outcome-readers.mjs`（做法同 `tx-external-calls`，带一份基线）：内核里读 `goal_runs` 结果列的非测试文件必须都在基线里，
-每个标明「穿过反证」或「只显示原结论」；新出现的文件在归类之前 CI 不过。RS4 的读模型到时候会撞上它，这正是要的。
+新增 `scripts/guards/goal-outcome-readers.mjs`（做法同 `tx-external-calls`，带一份基线）：内核里读目标结果的非测试文件必须都在基线里，
+每个标明「穿过反证」或「只显示原结论」；新出现的文件在归类之前 CI 不过。
+按标识符认，不只认 SQL 列：出现 `outcome_basis`、`outcomeBasis`、`goalOutcome(`，或者语句里有 `goal_runs` 又有 `outcome` 的，都算。
+不少读取是先取出目标对象再读它的 `outcome`（`linkage/goal-consumer.ts`、`linkage/content.ts`、`gateway/goal-handlers.ts`、`goal/acceptance.ts`，
+还有 `precedentRecord` 自己），只认 SQL 列会漏掉以后用 `getGoalRun` 写的新判断。RS4 的读模型到时候会撞上它，这正是要的。
 
 ## 6. 控制台
 
@@ -163,11 +173,13 @@ SQL 一侧只有一个片段：`left join goal_refutations r on … and r.withdr
 
 | PR | 内容 | 预计席位 |
 |---|---|---|
-| RS3-1 内核 | 迁移；`refutations.ts`（写路径与 SQL 片段）；两个能力与线上契约（`get_goal`、`list_goals`、先例三处的新字段）；读取点 1–3；审计；巡检；`graph-ai-middle-platform-design.md` §5.9 那一行去掉「方案，未实现」并在 §5.10.4 补摘要；契约快照。集成测试：两个能力各自的 404、403、409（含内容不同的再标、别的目标的 `refutationId`），两段自由文本带疑似凭证被拒且各读出口都遮盖，所有者不能替别人标，Handle 调不到，并发两次标注只成一条，触发器直接拒绝改列、删行、指向未达成目标，反证前后 `goal_runs` 那一行逐列相同，先例三处的极性 | 内核、凭据 |
+| RS3-1 内核 | 迁移；`refutations.ts`（写路径与 SQL 片段）；两个能力与线上契约（`get_goal`、`list_goals`、先例三处的新字段）；读取点 1–3；控制台里 `citedPrecedentOutcomeText` 的那一句（见表后）；审计；巡检；`graph-ai-middle-platform-design.md` §5.9 那一行去掉「方案，未实现」并在 §5.10.4 补摘要；契约快照。集成测试：两个能力各自的 404、403、409（含内容不同的再标、别的目标的 `refutationId`），两段自由文本带疑似凭证被拒且各读出口都遮盖，所有者不能替别人标，Handle 调不到，并发两次标注只成一条，触发器直接拒绝改列、删行、指向未达成目标，反证前后 `goal_runs` 那一行逐列相同，先例三处的极性 | 内核、凭据；带了控制台那一句，UX 以 `review-route` 为准 |
 | RS3-2 内核 | 读取点 4–5 与 `refuted` 计数；读取点守卫；`find_goal_precedents`、统计各能力的说明文字，入口与规划器提示词里讲极性的那一句各补半句（内置内容按现有规则发新版）；staging 场景（第 8 节） | 内核、主机/CI |
 | RS3-3 控制台 | 第 6 节 | UX |
 
-RS3-1 与 RS3-2 进同一个版本：只合了前一个时，先例已经是负面而达成率还没变。风险级与席位以 `review-route` 算出来的为准。
+RS3-1 与 RS3-2 进同一个版本：只合了前一个时，先例已经是负面而达成率还没变。
+RS3-1 自己带上控制台的一句改动：`web/src/lib/goals.ts` 的 `citedPrecedentOutcomeText` 现在见到「结果是达成、极性 `negative`」就写「达成，但覆盖了没通过的检查」，
+被反证的先例正好是这个组合。有 `refutedAt` 时改写「达成，事后被标为没达成」，这样 RS3-3 晚合也不会在目标页给出错的原因。风险级与席位以 `review-route` 算出来的为准。
 
 ## 8. 验证
 
