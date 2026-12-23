@@ -31,6 +31,7 @@ import {
   GOAL_RUN_PAUSE_AUTHORITY_VALUES,
   GOAL_RUN_PAUSE_REASON_VALUES,
   GOAL_RUN_STATUS_VALUES,
+  GOAL_STEP_KIND_VALUES,
   GRANT_STATUS_VALUES,
   GateCredentialModeSchema,
   GoalAbsenceBaselineStatusSchema,
@@ -41,6 +42,7 @@ import {
   GoalRunPauseAuthoritySchema,
   GoalRunPauseReasonSchema,
   GoalRunStatusSchema,
+  GoalStepKindSchema,
   GrantStatusSchema,
   META_ONTOLOGY_OBJECT_TYPE_VALUES,
   MetaOntologyObjectTypeSchema,
@@ -61,10 +63,12 @@ import {
   ROLE_VALUES,
   RoleSchema,
   SESSION_KIND_VALUES,
+  STEP_APPROVAL_STATUS_VALUES,
   STEP_RUN_FAILURE_CATEGORY_VALUES,
   STEP_RUN_STATUS_VALUES,
   STEP_RUN_WAITING_REASON_VALUES,
   SessionKindSchema,
+  StepApprovalStatusSchema,
   StepRunFailureCategorySchema,
   StepRunStatusSchema,
   StepRunWaitingReasonSchema,
@@ -355,7 +359,7 @@ const enumsUnderTest = [
     'StepRunWaitingReason',
     STEP_RUN_WAITING_REASON_VALUES,
     StepRunWaitingReasonSchema,
-    ['approval', 'reconcile', 'external', 'acceptance', 'acceptance_unavailable'],
+    ['approval', 'reconcile', 'external', 'acceptance', 'acceptance_unavailable', 'step_approval'],
   ],
   [
     'StepRunFailureCategory',
@@ -368,13 +372,21 @@ const enumsUnderTest = [
       'verification_failed',
       'outcome_unknown',
       'action_refused',
+      'not_approved',
     ],
+  ],
+  ['GoalStepKind', GOAL_STEP_KIND_VALUES, GoalStepKindSchema, ['worker', 'operation', 'approval']],
+  [
+    'StepApprovalStatus',
+    STEP_APPROVAL_STATUS_VALUES,
+    StepApprovalStatusSchema,
+    ['pending', 'approved', 'rejected', 'expired', 'withdrawn'],
   ],
 ] as const;
 
 describe('enums', () => {
-  it('covers all 41 domain enums required by R4 + S2.2 + S2.6 + R-55 (TurnStatus) + legacy 278 (OperationStatus) + S11 GO1 (ActionRequestFailureKind and the GoalRun / PlanRevision / StepRun vocabulary) + legacy 324 (TaskFailureReason) + the member-management refusal reasons (PrincipalRefusalReason) + S11 GO3b (GoalRunPauseAuthority) + S11 GO4a (GoalAcceptanceCheckKind / Status) + S11 W1a E2-1 (TaskFailureCategory / TaskRefusal) + S11 「门确认不存在」 B-c (GoalAbsenceBaselineStatus) + S11 AA3a (DraftOrigin, legacy 293) + legacy 757 (GateCredentialMode) + legacy 515 (EvaluationStartRefusal) + C-006 TR3b (GoalOutcome)', () => {
-    expect(enumsUnderTest).toHaveLength(41);
+  it('covers all 43 domain enums required by R4 + S2.2 + S2.6 + R-55 (TurnStatus) + legacy 278 (OperationStatus) + S11 GO1 (ActionRequestFailureKind and the GoalRun / PlanRevision / StepRun vocabulary) + legacy 324 (TaskFailureReason) + the member-management refusal reasons (PrincipalRefusalReason) + S11 GO3b (GoalRunPauseAuthority) + S11 GO4a (GoalAcceptanceCheckKind / Status) + S11 W1a E2-1 (TaskFailureCategory / TaskRefusal) + S11 「门确认不存在」 B-c (GoalAbsenceBaselineStatus) + S11 AA3a (DraftOrigin, legacy 293) + legacy 757 (GateCredentialMode) + legacy 515 (EvaluationStartRefusal) + C-006 TR3b (GoalOutcome) + GO19 (GoalStepKind / StepApprovalStatus)', () => {
+    expect(enumsUnderTest).toHaveLength(43);
   });
 
   for (const [name, values, schema, expected] of enumsUnderTest) {

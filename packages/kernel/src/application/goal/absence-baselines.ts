@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
-import type {
-  GoalAbsenceBaselineStatus,
-  ObservationAbsenceCheck,
-  StepRunStatus,
+import {
+  type GoalAbsenceBaselineStatus,
+  type ObservationAbsenceCheck,
+  type StepRunStatus,
+  stepAcceptance,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { writeAudit } from '../../substrate/audit/index.js';
@@ -161,7 +162,7 @@ export function declaredAbsenceChecks(plan: unknown): readonly AbsenceBaselineCh
     }
   }
   for (const entry of parsed.data.steps) {
-    for (const check of entry.acceptance ?? []) {
+    for (const check of stepAcceptance(entry)) {
       if (check.kind === 'observe_absent') {
         checks.push({ stepKey: entry.key, checkKey: check.key, call: check.check });
       }

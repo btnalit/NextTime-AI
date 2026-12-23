@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import type { GoalDetailWire, PlanHint, StepTrialApprovalWire } from '@nexttime/shared';
+import type {
+  GoalDetailWire,
+  PlanHint,
+  StepTrialApprovalWire,
+  WorkerPlanStep,
+} from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
@@ -79,8 +84,7 @@ function pausedAtDraft(
         ...base.planRevision.plan,
         steps: [
           {
-            ...(base.planRevision.plan
-              .steps[0] as GoalDetailWire['planRevision']['plan']['steps'][number]),
+            ...(base.planRevision.plan.steps[0] as WorkerPlanStep),
             spec: { skills: ['cert-rotation'] },
           },
           ...base.planRevision.plan.steps.slice(1),
