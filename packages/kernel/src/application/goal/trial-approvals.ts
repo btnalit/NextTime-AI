@@ -5,6 +5,8 @@ import {
   type Role,
   type StepTrialApprovalLapse,
   type StepTrialApprovalState,
+  type WorkerSpec,
+  isWorkerPlanStep,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { credentialReviewAudit } from '../../governance/redaction/index.js';
@@ -260,11 +262,16 @@ async function currentTrial(
   viewer: DraftViewer,
   entry: PlanStep,
 ): Promise<StepTrialDrafts | null> {
-  const refs = entry.spec?.skills ?? [];
+  const refs = specOf(entry)?.skills ?? [];
   if (refs.length === 0) return null;
   const classified = await classifySkillRefs(client, workspaceId, viewer, refs);
   if (classified.drafts.length === 0) return null;
   return stepTrialDrafts(client, workspaceId, viewer, classified.drafts);
+}
+
+/** The WorkerSpec `entry` sets; none on a step no Worker runs (GO19). */
+function specOf(entry: PlanStep): WorkerSpec | null {
+  return isWorkerPlanStep(entry) ? (entry.spec ?? null) : null;
 }
 
 function planEntry(plan: unknown, stepKey: string): PlanStep | null {
@@ -327,7 +334,7 @@ export async function approveStepTrial(
     }
   }
 
-  const specDigest = workerSpecDigest(entry.spec ?? null);
+  const specDigest = workerSpecDigest(specOf(entry));
   if (specDigest === null) {
     throw new GoalRunStateError(
       `goal run ${goal.id}: step "${input.stepKey}" sets no WorkerSpec, so it names no draft Skill to try`,
@@ -485,7 +492,7 @@ export async function readStepTrialApprovals(
       !entry ||
       (goal.status !== 'proposed' && !step) ||
       !trialApprovalAppliesTo(approval, goal, step) ||
-      workerSpecDigest(entry.spec ?? null) !== approval.specDigest
+      workerSpecDigest(specOf(entry)) !== approval.specDigest
     ) {
       views.push(lapsed('step_changed'));
       continue;

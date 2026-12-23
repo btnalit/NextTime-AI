@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { GOAL_ACCEPTANCE_CHECK_KIND_VALUES } from '@nexttime/shared';
+import {
+  GOAL_ACCEPTANCE_CHECK_KIND_VALUES,
+  type GoalPlan,
+  type WorkerPlanStep,
+  isWorkerPlanStep,
+} from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import {
   RedactedTextSubmittedError,
@@ -14,7 +19,6 @@ import {
   MAX_PLAN_STEPS,
   MAX_STEP_ACCEPTANCE_CHECKS,
   MAX_STEP_ATTEMPTS,
-  type PlanStep,
   nestedProblem,
   parsePlan,
   planAsRead,
@@ -26,6 +30,7 @@ import {
   reviewRevisedPlan,
   roundAcceptance,
   samePlanEntry,
+  storedStepKind,
 } from './plan.js';
 
 /** application/goal/plan (S11 GO2): the plan checks that need no database. `validatePlan`'s
@@ -33,6 +38,8 @@ import {
 
 const worker = { definitionId: randomUUID(), version: 1 };
 const step = (key: string, extra: Record<string, unknown> = {}) => ({ key, worker, ...extra });
+
+const workerSteps = (plan: GoalPlan) => plan.steps.filter(isWorkerPlanStep);
 
 function problemsOf(plan: unknown): readonly string[] {
   try {
@@ -140,6 +147,48 @@ describe('parsePlan', () => {
     expect(problemsOf({ steps: [step('a', { input: big })] })).toEqual([
       `the plan is larger than ${MAX_PLAN_BYTES} bytes`,
     ]);
+  });
+});
+
+describe('a plan with steps this version does not run (GO19)', () => {
+  const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
+  const gatekeeperId = randomUUID();
+  const go = {
+    key: 'go',
+    kind: 'approval',
+    prompt: `Go on? The old one was Bearer ${FAKE}`,
+    approver: { kind: 'requester' },
+    dependsOn: ['a'],
+  };
+  const act = {
+    key: 'act',
+    kind: 'operation',
+    operation: { gatekeeperId, name: 'cert.replace' },
+    params: { host: 'web-1', password: 'plain' },
+    dependsOn: ['go'],
+  };
+  const stored = { steps: [step('a'), go, act] };
+
+  it('refuses it, naming every such step', () => {
+    expect(problemsOf(stored)).toEqual([
+      'step "go": this version does not run approval steps',
+      'step "act": this version does not run operation steps',
+    ]);
+  });
+
+  it('still finds another kind’s own problems first: the shape it is stored in is known', () => {
+    expect(problemsOf({ steps: [{ ...go, worker }] }).join()).toMatch(/worker/);
+  });
+
+  it('reads it masked, and one of its entries as it is', () => {
+    expect(planAsRead(planShape(stored)).steps).toEqual([
+      step('a'),
+      { ...go, prompt: 'Go on? The old one was Bearer [redacted]' },
+      { ...act, params: { host: 'web-1', password: '[redacted]' } },
+    ]);
+    expect(planStep(stored, 'act')).toEqual(act);
+    expect(storedStepKind(stored, 'a')).toBe('worker');
+    expect(storedStepKind(stored, 'go')).toBe('approval');
   });
 });
 
@@ -834,7 +883,7 @@ describe('refusePlanCredentials', () => {
 
   it('reads a plan or start parameters stored before that with the key masked (legacy 444)', () => {
     const stored = planShape({ steps: [step('a', { input: { [`Bearer ${FAKE}`]: 'x' } })] });
-    expect(planAsRead(stored).steps[0]?.input).toEqual({ 'Bearer [redacted]': 'x' });
+    expect(workerSteps(planAsRead(stored))[0]?.input).toEqual({ 'Bearer [redacted]': 'x' });
     expect(procedureParametersAsRead({ site: 'main', [`sk-ant-${FAKE}`]: 1 })).toEqual({
       site: 'main',
       '[redacted]': 1,
@@ -870,7 +919,7 @@ describe('reviewRevisedPlan (S11 GO5c: an entry sent back as read)', () => {
     ],
   });
   const read = planAsRead(stored);
-  const [readA, readB, readZ] = read.steps as [PlanStep, PlanStep, PlanStep];
+  const [readA, readB, readZ] = read.steps as [WorkerPlanStep, WorkerPlanStep, WorkerPlanStep];
 
   function refusalOf(submitted: unknown): { readonly name: string; readonly details: unknown } {
     try {
@@ -953,7 +1002,7 @@ describe('reviewRevisedPlan (S11 GO5c: an entry sent back as read)', () => {
         }),
       ],
     });
-    const [readT] = planAsRead(withRows).steps as [PlanStep];
+    const [readT] = planAsRead(withRows).steps as [WorkerPlanStep];
     const input = readT.input as {
       targets: { host: string; password: string }[];
       tokens: string[];
@@ -1019,10 +1068,14 @@ describe('reviewRevisedPlan (S11 GO5c: an entry sent back as read)', () => {
         }),
       ],
     });
-    const [readA, readB, readC] = planAsRead(calls).steps as [PlanStep, PlanStep, PlanStep];
+    const [readA, readB, readC] = planAsRead(calls).steps as [
+      WorkerPlanStep,
+      WorkerPlanStep,
+      WorkerPlanStep,
+    ];
     const [first, second] = readA.reconcile as [
-      NonNullable<PlanStep['reconcile']>[number],
-      NonNullable<PlanStep['reconcile']>[number],
+      NonNullable<WorkerPlanStep['reconcile']>[number],
+      NonNullable<WorkerPlanStep['reconcile']>[number],
     ];
     const fieldOf = (steps: unknown[]) => {
       try {
@@ -1060,7 +1113,7 @@ describe('reviewRevisedPlan (S11 GO5c: an entry sent back as read)', () => {
         planShape({ steps: [readA, readB, { ...readC, acceptance: [checkY] }] }),
         calls,
       ).steps[2],
-    ).toEqual({ ...calls.steps[2], acceptance: [calls.steps[2]?.acceptance?.[1]] });
+    ).toEqual({ ...calls.steps[2], acceptance: [workerSteps(calls)[2]?.acceptance?.[1]] });
     // y's check pointed at x's gate, its params left as read: not y's call any more.
     const [, shownY] = readC.acceptance as [unknown, { check: Record<string, unknown> }];
     expect(
@@ -1086,7 +1139,7 @@ describe('reviewRevisedPlan (S11 GO5c: an entry sent back as read)', () => {
     const keyed = planShape({
       steps: [step('k', { input: { host: 'db1', headers: { [`Bearer ${FAKE}`]: true } } })],
     });
-    const [readK] = planAsRead(keyed).steps as [PlanStep];
+    const [readK] = planAsRead(keyed).steps as [WorkerPlanStep];
     expect(readK.input).toEqual({ host: 'db1', headers: { 'Bearer [redacted]': true } });
     // The writer wrote nothing new there: the stored call, never refused for the mask a read showed.
     expect(reviewRevisedPlan(planShape({ steps: [readK] }), keyed)).toEqual(keyed);
@@ -1294,14 +1347,14 @@ describe('parsePlan — output schemas and input bindings (S11 GO5d-1)', () => {
       ],
     });
     const read = planAsRead(stored);
-    expect(JSON.stringify(read.steps[0]?.outputSchema)).toContain('\\u{200D}');
+    expect(JSON.stringify(workerSteps(read)[0]?.outputSchema)).toContain('\\u{200D}');
     expect(reviewRevisedPlan(planShape(read), stored)).toEqual(stored);
     // A changed schema is as sent.
     const changed = {
       ...read,
       steps: [{ ...read.steps[0], outputSchema: { type: 'object' } }, read.steps[1]],
     };
-    expect(reviewRevisedPlan(planShape(changed), stored).steps[0]?.outputSchema).toEqual({
+    expect(workerSteps(reviewRevisedPlan(planShape(changed), stored))[0]?.outputSchema).toEqual({
       type: 'object',
     });
   });
@@ -1356,13 +1409,13 @@ describe('a step’s WorkerSpec (S11 GO8a)', () => {
     const stored = planShape({
       steps: [step('a', { spec: { instructions: 'family \u{1F468}‍\u{1F469} photos' } })],
     });
-    const [readA] = planAsRead(stored).steps as [PlanStep];
+    const [readA] = planAsRead(stored).steps as [WorkerPlanStep];
     expect(JSON.stringify(readA.spec)).toContain('\\u{200D}');
     expect(reviewRevisedPlan(planShape({ steps: [readA] }), stored)).toEqual(stored);
     const changed = { ...readA, spec: { ...readA.spec, tokenBudget: 10 } };
-    expect(reviewRevisedPlan(planShape({ steps: [changed] }), stored).steps[0]?.spec).toEqual(
-      changed.spec,
-    );
+    expect(
+      workerSteps(reviewRevisedPlan(planShape({ steps: [changed] }), stored))[0]?.spec,
+    ).toEqual(changed.spec);
   });
 });
 

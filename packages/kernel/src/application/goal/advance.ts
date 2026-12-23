@@ -1,13 +1,15 @@
-import type {
-  GoalPlannerMode,
-  GoalRunEvent,
-  GoalRunPauseReason,
-  GoalRunStatus,
-  StepRunEvent,
-  StepRunFailureCategory,
-  StepRunStatus,
-  StepRunWaitingReason,
-  TaskStatus,
+import {
+  type GoalPlannerMode,
+  type GoalRunEvent,
+  type GoalRunPauseReason,
+  type GoalRunStatus,
+  type StepRunEvent,
+  type StepRunFailureCategory,
+  type StepRunStatus,
+  type StepRunWaitingReason,
+  type TaskStatus,
+  type WorkerPlanStep,
+  isWorkerPlanStep,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { type PoolLike, withWorkspace } from '../../adapters/db/pool.js';
@@ -82,6 +84,7 @@ import {
   DEFAULT_MAX_ATTEMPTS,
   type PlanStep,
   isPlatformAcceptanceCheck,
+  kindNotRun,
   planStep,
   roundAcceptance,
   samePlanEntry,
@@ -145,7 +148,10 @@ import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
  *      step's first attempt that ended without an accepted result (`contract_violation`, S11
  *      GO5d-1, §4.7, legacy 358) is reworked once; every other category pauses the GoalRun. A step
  *      no longer part of the current plan is not judged at all (I-G2: a late result is kept on
- *      its Task, it moves nothing) and the GoalRun pauses `needs_decision`.
+ *      its Task, it moves nothing) and the GoalRun pauses `needs_decision`. So it does, whatever
+ *      the phase, at a step of a kind this version does not run (GO19: `operation`, `approval` —
+ *      only the plan of a goal a later version made holds one): nothing of it is judged or started,
+ *      and it stays where it is for the version that runs it.
  *      **A step's acceptance** (S11 GO4b, plan §4.5, §4.6): a successful attempt of a step that
  *      declares acceptance checks does not succeed yet — the step waits on them
  *      (`waiting(acceptance)`) and a verification round of its declared checks opens for that
@@ -520,6 +526,12 @@ function sealRefusedStartDetail(
   return reason === 'evaluation_paused'
     ? `step ${stepKey}: attempt ${attempt} did not start: ${STEP_ATTEMPT_PAUSED_DETAIL} (evaluation_paused)`
     : `step ${stepKey}: attempt ${attempt} did not start: what its Worker would start with (the step's input, the Worker's system prompt, the platform's appended instructions or a Skill it mounts) carries content reserved for evaluation (evaluation_withheld), and a retry is refused the same way, since it keeps this attempt's Worker version and Skills — revise the plan so the step's input leaves it out or the step uses a Worker version without it (a workspace owner or builder publishes one); if it is in the platform's appended instructions, a platform administrator changes them in Platform settings, then retry the step; or cancel`;
+}
+
+/** GO19: why the run pauses at a step of a kind this version does not run. The step keeps where it
+ *  stands, so the version that runs it goes on from there. */
+function kindNotRunDetail(entry: PlanStep): string {
+  return `${kindNotRun(entry)} — resume the run once the platform does, or cancel it`;
 }
 
 /** Legacy 967 stage 3 (W3-3b): the pause's detail when an attempt that continues another is not
@@ -953,6 +965,18 @@ class Advance {
     return planStep(await this.plan(step.introducedInRevision), step.stepKey);
   }
 
+  /** {@link entry} of a step this version runs; otherwise `null`, and the run pauses for a person:
+   *  the entry is unreadable, or (GO19) it is of a kind only a later version runs. */
+  private async workerEntry(step: StepRunRow): Promise<WorkerPlanStep | null> {
+    const entry = await this.entry(step);
+    if (entry && isWorkerPlanStep(entry)) return entry;
+    await this.pause(
+      'needs_decision',
+      entry ? kindNotRunDetail(entry) : `step ${step.stepKey}: its plan entry is unreadable`,
+    );
+    return null;
+  }
+
   /** Whether the step is still part of the current plan, unchanged (I-G2). */
   private async inCurrentPlan(step: StepRunRow): Promise<boolean> {
     const current = this.goal.currentRevision;
@@ -983,6 +1007,12 @@ class Advance {
   // ----- A ------------------------------------------------------------------------------------
 
   private async recordAttempt(step: StepRunRow): Promise<void> {
+    // GO19: what a step that is not a Worker's waits on is a later version's to judge.
+    const defined = await this.entry(step);
+    if (defined && !isWorkerPlanStep(defined)) {
+      await this.pause('needs_decision', kindNotRunDetail(defined));
+      return;
+    }
     // GO4b: the attempt's work was judged done when the step started waiting on its acceptance.
     if (
       step.status === 'waiting' &&
@@ -1041,11 +1071,8 @@ class Advance {
       taskFailureReason: task.failureReason,
     };
     if (verdict.kind === 'succeed') {
-      const entry = await this.entry(step);
-      if (!entry) {
-        await this.pause('needs_decision', `step ${step.stepKey}: its plan entry is unreadable`);
-        return;
-      }
+      const entry = await this.workerEntry(step);
+      if (!entry) return;
       // Legacy 967 stage 3 (W3-2): an attempt that handed off unfinished work near its budget is
       // continued by the step's next attempt; one that is not is the step's result as it is.
       const { decision: continuation, progress } = await this.continuation(step, task, entry);
@@ -1132,7 +1159,7 @@ class Advance {
   private async continuation(
     step: StepRunRow,
     task: StepAttemptTask,
-    entry: PlanStep,
+    entry: WorkerPlanStep,
   ): Promise<{
     readonly decision: StepContinuationDecision;
     readonly progress: SegmentProgress | null;
@@ -1213,7 +1240,7 @@ class Advance {
     step: StepRunRow,
     outcomes: readonly StepActionOutcome[],
   ): Promise<string | null> {
-    const declarations = (await this.entry(step))?.reconcile ?? [];
+    const declarations = (await this.workerEntry(step))?.reconcile ?? [];
     const declarationOf = (request: StepActionOutcome) =>
       declarations.find(
         (declaration) =>
@@ -1269,11 +1296,8 @@ class Advance {
     if (step.waitingReason === 'acceptance_unavailable') {
       // Waits on a person, for whom the run paused: their resume verifies the step again.
       if (this.status !== 'running') return;
-      const entry = await this.entry(step);
-      if (!entry) {
-        await this.pause('needs_decision', `step ${step.stepKey}: its plan entry is unreadable`);
-        return;
-      }
+      const entry = await this.workerEntry(step);
+      if (!entry) return;
       await this.holdStep(step, 'acceptance', { reverify: true });
       await this.openStepRound(step, entry);
       return;
@@ -1286,11 +1310,8 @@ class Advance {
     );
     if (round.length === 0 || round.some((check) => check.status === 'superseded')) {
       if (this.status !== 'running') return;
-      const entry = await this.entry(step);
-      if (!entry) {
-        await this.pause('needs_decision', `step ${step.stepKey}: its plan entry is unreadable`);
-        return;
-      }
+      const entry = await this.workerEntry(step);
+      if (!entry) return;
       await this.openStepRound(step, entry);
       return;
     }
@@ -1340,7 +1361,7 @@ class Advance {
   }
 
   /** Opens a verification round of `step`'s declared checks for its current attempt. */
-  private async openStepRound(step: StepRunRow, entry: PlanStep): Promise<void> {
+  private async openStepRound(step: StepRunRow, entry: WorkerPlanStep): Promise<void> {
     await openStepAcceptanceRound(this.client, this.ws, {
       goalRunId: this.goal.id,
       stepRunId: step.id,
@@ -1364,11 +1385,8 @@ class Advance {
   /** A new attempt of a failed step — a transient failure's retry, or (`rework`) the one rework of
    *  a contract violation. See the module comment, phase B. */
   private async retryStep(step: StepRunRow, rework: boolean): Promise<void> {
-    const entry = await this.entry(step);
-    if (!entry) {
-      await this.pause('needs_decision', `step ${step.stepKey}: its plan entry is unreadable`);
-      return;
-    }
+    const entry = await this.workerEntry(step);
+    if (!entry) return;
     const maxAttempts = entry.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
     if (step.attemptCount >= maxAttempts) {
       if (await this.deferToPlanner(step)) return;
@@ -1652,8 +1670,9 @@ class Advance {
     tokenCap: number,
     steps: readonly StepRunRow[],
   ): Promise<'started' | 'later' | 'stop'> {
-    const entry = await this.entry(step);
-    if (!entry || !(await this.inCurrentPlan(step))) {
+    const entry = await this.workerEntry(step);
+    if (!entry) return 'stop';
+    if (!(await this.inCurrentPlan(step))) {
       await this.pause('needs_decision', `step ${step.stepKey}: no longer in the current plan`);
       return 'stop';
     }

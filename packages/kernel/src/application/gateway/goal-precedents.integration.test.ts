@@ -5,9 +5,11 @@ import {
   type CapabilityScope,
   type EntryGoalPrecedentWire,
   GOAL_PRECEDENT_WINDOW_DAYS,
+  type GoalPlan,
   type GoalPrecedentWire,
   GoalPrecedentWireSchema,
   type Role,
+  isWorkerPlanStep,
   listEnvelope,
 } from '@nexttime/shared';
 import type { Pool } from 'pg';
@@ -18,6 +20,8 @@ import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { precedentsOfGoal } from '../goal/index.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
+
+const workerSteps = (plan: GoalPlan) => plan.steps.filter(isWorkerPlanStep);
 
 /**
  * application/gateway/goal-precedents.integration.test: DB-gated (real Postgres; auto-skip without
@@ -441,7 +445,10 @@ describe.runIf(DATABASE_URL !== undefined)(
         overriddenChecks: [],
       });
       expect(revised.plan.steps.map((step) => step.key)).toEqual(['renew2']);
-      expect(revised.plan.steps[0]?.input).toEqual({ step: 'renew2', password: '[redacted]' });
+      expect(workerSteps(revised.plan)[0]?.input).toEqual({
+        step: 'renew2',
+        password: '[redacted]',
+      });
       expect(byId.get(goals.fromProcedure as string)).toMatchObject({
         fromProcedure: { procedureId, version: 2 },
         revision: 1,

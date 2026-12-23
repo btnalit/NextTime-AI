@@ -6,11 +6,14 @@ import { fileURLToPath } from 'node:url';
 import {
   type CapabilityScope,
   GoalDetailWireSchema,
+  type GoalPlan,
   GoalRunWireSchema,
   PlanRevisionWireSchema,
   type PrincipalKind,
   ProposeGoalResultWireSchema,
   type Role,
+  type WorkerPlanStep,
+  isWorkerPlanStep,
   listEnvelope,
 } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
@@ -29,6 +32,8 @@ import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/inde
 import { PRESENCE_TTL_MS, setCredentialPresenceDeps } from './credential-presence.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
+
+const workerSteps = (plan: GoalPlan) => plan.steps.filter(isWorkerPlanStep);
 
 /**
  * Integration tests (real Postgres; auto-skip without DATABASE_URL) for S11 GO5c: `propose_goal`
@@ -731,7 +736,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           call(requester, 'revise_goal', { goalRunId, basedOnRevision, plan });
 
         const read = (await readProposal(requester, goalRunId)).plan;
-        const [readA, readB, readZ] = read.steps;
+        const [readA, readB, readZ] = workerSteps(read);
         expect(readA?.input).toEqual({ host: 'db1', password: '[redacted]' });
         expect(JSON.stringify(readZ?.input)).toContain('\\u{200D}');
         expect(read.acceptance?.[0]).toMatchObject({
@@ -950,10 +955,10 @@ describe.runIf(DATABASE_URL !== undefined)(
           [workspaceId, goalRunId, JSON.stringify(stored)],
         );
         const read = (await readProposal(requester, goalRunId)).plan;
-        const [readR, readW, readS] = read.steps as [
-          (typeof read.steps)[number],
-          (typeof read.steps)[number],
-          (typeof read.steps)[number],
+        const [readR, readW, readS] = workerSteps(read) as [
+          WorkerPlanStep,
+          WorkerPlanStep,
+          WorkerPlanStep,
         ];
         const [first, second] = readR.reconcile as [
           NonNullable<typeof readR.reconcile>[number],
