@@ -33856,7 +33856,8 @@
                         "admission_blocked",
                         "stops_live_work",
                         "unresolvable",
-                        "approval_step_changed"
+                        "approval_step_changed",
+                        "deliverable_changed"
                       ],
                       "type": "string"
                     },
