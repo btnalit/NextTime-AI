@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 
 type Find = () => HTMLElement | null | undefined;
 
@@ -7,17 +7,24 @@ type Find = () => HTMLElement | null | undefined;
  * a row removed, Remove turning into Restore) drops focus to `<body>` (UX P3-5 on #738, the class
  * of #705's P3-1). `focusAfterRender(find)` runs `find` once that change has rendered and moves
  * focus to what it returns: the control the change made, or the one now standing where it was.
+ *
+ * "Has rendered" is a commit after the call. A press can land between a commit and that commit's
+ * effects (data arriving as the reader presses); React runs those older effects first, and they
+ * used to look for a control not there yet and forget the call, so focus was lost.
  */
 export function useFocusAfterRender(): (find: Find) => void {
-  const pending = useRef<Find | null>(null);
+  const pending = useRef<{ readonly find: Find; rendered: boolean } | null>(null);
+  useLayoutEffect(() => {
+    if (pending.current !== null) pending.current.rendered = true;
+  });
   useEffect(() => {
-    const find = pending.current;
-    if (find === null) return;
+    const call = pending.current;
+    if (call === null || !call.rendered) return;
     pending.current = null;
-    find()?.focus();
+    call.find()?.focus();
   });
   return useCallback((find: Find) => {
-    pending.current = find;
+    pending.current = { find, rendered: false };
   }, []);
 }
 

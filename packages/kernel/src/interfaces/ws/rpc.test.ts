@@ -30,6 +30,7 @@ import {
   OntologyBaseMovedError,
   OntologyChangeValidationError,
   OntologyDraftNotFoundError,
+  OntologyFamilyReservedError,
   OntologyLinkEndpointError,
   OntologyNameInvalidError,
   SupersedeIdentityMismatchError,
@@ -443,6 +444,11 @@ describe('mapDispatchError — error-mapping followup: previously-unmapped S3.1/
 
   it('OntologyBaseMovedError (publish_ontology_version, R-60) maps to ILLEGAL_TRANSITION, like HTTP 409', () => {
     const mapped = mapDispatchError(new OntologyBaseMovedError('ont-1', 3, 1, 2));
+    expect(mapped.code).toBe(WS_ERROR_CODES.ILLEGAL_TRANSITION);
+  });
+
+  it('OntologyFamilyReservedError (legacy 530) maps to ILLEGAL_TRANSITION, like HTTP 409', () => {
+    const mapped = mapDispatchError(new OntologyFamilyReservedError('ont-1'));
     expect(mapped.code).toBe(WS_ERROR_CODES.ILLEGAL_TRANSITION);
   });
 
