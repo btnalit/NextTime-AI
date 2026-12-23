@@ -3179,7 +3179,7 @@ const findProceduresHandler: CapabilityHandler = async (client, workspaceId, par
         const fits = chars <= charsLeft;
         if (fits) charsLeft -= chars;
         return {
-          ...match,
+          ...(shownFreeTextIn(match) as typeof match),
           outcomes: hints.get(`${match.procedureId}@${match.version}`) ?? { achieved: 0, total: 0 },
           makesGoal: procedureMakesGoal({ steps, parameters }),
           ...(fits ? shown : { stepsOmitted: true as const }),

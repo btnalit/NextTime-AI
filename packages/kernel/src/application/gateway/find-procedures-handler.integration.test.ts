@@ -111,16 +111,22 @@ describe.runIf(DATABASE_URL !== undefined)(
       await pool.end();
     });
 
-    /** Publishes a Procedure of `content` whose name carries `need`, as an internal caller. */
+    /** Publishes a Procedure of `content` whose name carries `need` — it and the description also
+     *  what is `said` — as an internal caller. */
     async function publish(
       need: string,
-      content: Pick<ProposeProcedureContent, 'steps' | 'parameters'>,
+      {
+        said = '',
+        ...content
+      }: Pick<ProposeProcedureContent, 'steps' | 'parameters'> & {
+        said?: string;
+      },
     ): Promise<string> {
       return withWorkspace(pool, { workspaceId, principalId: ownerId }, async (client) => {
         const draft = await proposeProcedure(client, workspaceId, ownerId, {
           origin: 'human',
-          name: `${need} ${randomUUID()}`,
-          description: 'A Procedure under test.',
+          name: `${need} ${randomUUID()}${said}`,
+          description: `A Procedure under test.${said}`,
           ...content,
         });
         await publishProcedure(client, workspaceId, ownerId, draft.id);
@@ -179,9 +185,10 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
-    it('a suspected credential in the steps or the parameters schema is masked', async () => {
+    it('a suspected credential in the name, the description, the steps or the parameters schema is masked', async () => {
       const need = oneNeed();
       const id = await publish(need, {
+        said: ` api_key=${FAKE}`,
         steps: [
           {
             kind: 'worker',
@@ -201,6 +208,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(JSON.stringify(found)).not.toContain(FAKE);
       expect(JSON.stringify(found)).not.toContain('plain-words');
       expect(found).toMatchObject({
+        name: expect.stringMatching(/ api_key=\[redacted\]$/),
+        description: 'A Procedure under test. api_key=[redacted]',
         steps: [
           {
             kind: 'worker',

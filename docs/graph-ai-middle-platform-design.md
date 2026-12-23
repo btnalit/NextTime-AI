@@ -896,7 +896,7 @@ sequenceDiagram
 
 ### 8.4 手段发现
 
-`find_operations(need)` / `find_workers(need)` / `find_procedures(need)`：在平台元本体上 `traverse`，与用户的 Grant 取交集，返回可用的 Operation、`WorkerDefinition@version`、Procedure 及摘要；入口 agent 据此选 §8.5 的一种做法。`find_procedures` 的每条结果还说明这个 Procedure 能不能生成目标（`makesGoal`），并带上它的步骤和参数 schema（疑似凭据遮成 `[redacted]`）；一次回答里步骤和参数合计超过 16,000 个字符时，放不下的那条整条不给步骤，标 `stepsOmitted`（遗留 1175）。
+`find_operations(need)` / `find_workers(need)` / `find_procedures(need)`：在平台元本体上 `traverse`，与用户的 Grant 取交集，返回可用的 Operation、`WorkerDefinition@version`、Procedure 及摘要；入口 agent 据此选 §8.5 的一种做法。`find_procedures` 的每条结果还说明这个 Procedure 能不能生成目标（`makesGoal`），并带上它的步骤和参数 schema；名称、描述、步骤和参数里的疑似凭据都遮成 `[redacted]`；一次回答里步骤和参数合计超过 16,000 个字符时，放不下的那条整条不给步骤，标 `stepsOmitted`（遗留 1175）。
 
 ### 8.5 编排模型：入口提议，人确认，平台推进，Worker 执行一步
 
