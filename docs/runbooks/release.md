@@ -55,6 +55,8 @@ workflow**（防止递归触发）。后果：release-please 开的这个 releas
    （它要查正文里的手写说明，所以必须在 PATCH 之后跑），最后一行是 `RESULT ok` 就马上合并。release-please 发现正文和它要生成的
    不同时会重写 PR，所以说明最后才写。
 
+发出的版本是新的回滚底线时（§5），合并线程在发版后的记录里给 `release.rollbackFloors` 加一条。
+
 release PR 落后 0 而又需要 CI 时，没有正当的办法，告诉协调线程等下一个 main 提交。
 
 **镜像签名碰上 Rekor 409 时（v0.65.0 遇到过）**：发布 run 的 `build-sign` 在 `cosign sign` 这一步报 `createLogEntryConflict`（409，透明日志里已有同样的条目），这是 Sigstore 那边的问题，与代码无关，镜像已经推上去了，只是没签上。先「Re-run failed jobs」一次；还失败的话，不要再重跑整个 release run，在 Actions 手动 dispatch `publish-images`（`tag` = 这个版本），它会重新构建、签名并扫描全部 12 个镜像；成功后再手动 dispatch 一次 `release-channel`，写出 `channel.json`。tag 和 GitHub Release 不受影响，不用重做。
@@ -304,9 +306,10 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   回滚 worker-supervisor 到 #818（§3.73）之前的版本前，先终止所有带 `nexttime.egress-deny-all=true`
   标签的 Task 容器，否则旧 supervisor 会把它们的出网重新登记成不受限。
 - **回滚底线**：有的版本先只做到「读得懂」，之后的版本才开始存新内容；更早的版本读不了这些内容。这样的版本记在
-  `docs/state/loop.json` 的 `release.rollbackFloors`（现在是 v0.75.0），越过它之后只回退代码最多退到它。主机还在底线之前时，先升到底线那一版并验收，
-  再往上升；要退到底线之前，只能连同升级前的 dump 一起恢复，升级之后写入的数据会丢。升级简报（`host-upgrade-brief`）会报出这次升级越过了哪条底线。
-  发出这样的版本时，合并线程在随后的记录里加一条。
+  `docs/state/loop.json` 的 `release.rollbackFloors`，越过它之后只回退代码最多退到它；要退到底线之前，只能连同升级前的 dump 一起恢复，
+  升级之后写入的数据会丢。升级简报（`host-upgrade-brief`）会报出这次升级越过了哪条底线。主机还在底线之前时，窗口前由维护者选一条：
+  - 分段升：先升到底线那一版并验收，再往上升（有几条底线就依次经过几条）。每段各出一份简报、各有一次绿演练。
+  - 一步到位：维护者事先同意出事时只退到底线。窗口前另外预拉底线那一版的镜像，并要有一次「底线 → 目标」的绿演练。
 - **回滚一次还没合并的 release PR**（比如 CHANGELOG 分类算错了）：直接改这个 PR 里的
   `CHANGELOG.md`/`package.json` 内容手动修正后合并——release-please 不会覆盖人工改过的这个PR
   分支，下次跑会基于新的 manifest 状态继续。或者直接关闭该 PR，release-please 下次 push 到
