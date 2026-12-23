@@ -1,4 +1,7 @@
+import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
@@ -140,6 +143,46 @@ interface SeededWorkspace {
   readonly ownerPrincipalId: string;
   readonly ownerUserId: string;
   readonly ownerLogin: string;
+}
+
+/** The rows `scripts/restore-gate-check.sh` asks the database about for these gate records: the
+ *  script itself builds its question from the store file, a stand-in `docker` keeps it. */
+function restoreGateCheckSql(
+  entries: Readonly<Record<string, { readonly status: string; readonly onBehalfOf?: string }>>,
+): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'restore-gate-check-'));
+  try {
+    const gate = path.join(dir, 'data', 'gatekeepers', 'docker');
+    mkdirSync(gate, { recursive: true });
+    const store = Object.entries(entries).map(([key, entry]) => [
+      key,
+      {
+        storedAt: '2026-12-10T03:00:00.000Z',
+        entry: { ...entry, operation: 'x', paramsHash: 'h' },
+      },
+    ]);
+    writeFileSync(
+      path.join(gate, 'idempotency-store.json'),
+      JSON.stringify({ entries: Object.fromEntries(store) }, null, 2),
+    );
+    writeFileSync(path.join(dir, 'docker'), '#!/bin/sh\ncat >"$SQL_FILE"\n');
+    chmodSync(path.join(dir, 'docker'), 0o755);
+    const sqlFile = path.join(dir, 'asked.sql');
+    const run = spawnSync('sh', [path.join(REPO_ROOT, 'scripts', 'restore-gate-check.sh')], {
+      cwd: dir,
+      env: {
+        PATH: `${dir}:${process.env.PATH ?? ''}`,
+        NEXTTIME_DATA: path.join(dir, 'data'),
+        SQL_FILE: sqlFile,
+      },
+      encoding: 'utf8',
+    });
+    expect(run.status, run.stderr).toBe(0);
+    // The session setting is for the script's own psql; here it would stay on a pooled connection.
+    return readFileSync(sqlFile, 'utf8').replace(/^set default_transaction_read_only = on;$/m, '');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 interface SeededRows {
@@ -732,12 +775,59 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
         counts: { chatMessages: 2, principals: 5, users: 1 },
         purgedUsers: [{ id: ws.ownerUserId, login: ws.ownerLogin }],
         taskIds: [rows.taskId],
+        // Legacy 1178: `scripts/restore-gate-check.sh` tells a purged workspace's gate records from
+        // lost ones by this list: every member, the service ones too.
+        principalIds: expect.arrayContaining([ws.ownerPrincipalId, rows.servicePrincipalId]),
       });
+      expect(purgedRow?.payload.principalIds).toHaveLength(5);
       expect((purgedRow?.payload.warnings as unknown[]).length).toBe(1);
 
       // The workspace is gone from the platform list.
       const listed = await callAsAdmin<ListEnvelope<PlatformWorkspaceWire>>('list_workspaces');
       expect(listed.items.find((item) => item.id === ws.workspaceId)).toBeUndefined();
+    });
+
+    it("restore-gate-check.sh files a gate's records by this purge: purged, unknown, unplaced, and the requests that are there", async () => {
+      const [member] = await adminQuery<{ id: string }>(
+        'select id from principals where workspace_id = $1 order by created_at limit 1',
+        [homeWorkspaceId],
+      );
+      const here = member?.id as string;
+      const [gatekeeper] = await adminQuery<{ id: string }>(
+        `insert into objects (workspace_id, object_type) values ($1, 'Gatekeeper') returning id`,
+        [homeWorkspaceId],
+      );
+      const request = async (status: string): Promise<string> => {
+        const [row] = await adminQuery<{ id: string }>(
+          `insert into action_requests (workspace_id, gatekeeper_id, action_kind, blast_radius,
+             on_behalf_of, actor_runtime, status, policy_decision)
+           values ($1, $2, 'x', 'low', $3, 'entry', $4, 'allow') returning id`,
+          [homeWorkspaceId, gatekeeper?.id, here, status],
+        );
+        return row?.id as string;
+      };
+      const kinds: Record<string, string> = {
+        [await request('executing')]: 'unfinished',
+        [await request('expired')]: 'contradicted',
+        [randomUUID()]: 'unknown',
+        [randomUUID()]: 'purged',
+        [randomUUID()]: 'unplaced',
+        [randomUUID()]: 'unplaced',
+      };
+      const settled = await request('executed');
+      const [unfinished, contradicted, lost, purged, stranger, unnamed] = Object.keys(kinds);
+      const done = { status: 'done' };
+      const sql = restoreGateCheckSql({
+        [unfinished as string]: { ...done, onBehalfOf: here },
+        [contradicted as string]: { ...done, onBehalfOf: here },
+        [settled]: { ...done, onBehalfOf: here },
+        [lost as string]: { ...done, onBehalfOf: here },
+        [purged as string]: { ...done, onBehalfOf: rows.servicePrincipalId },
+        [stranger as string]: { ...done, onBehalfOf: randomUUID() },
+        [unnamed as string]: done,
+      });
+      const filed = await adminQuery<{ case: string; id: string }>(sql);
+      expect(Object.fromEntries(filed.map((row) => [row.id, row.case]))).toEqual(kinds);
     });
 
     it('a second purge of the same id → workspace_not_found', async () => {
