@@ -1,5 +1,10 @@
 import { canonicalJson } from '@nexttime/gatekeeper-base';
-import type { GoalPlan, PlanHint, PlanStep } from '@nexttime/shared';
+import {
+  type GoalPlan,
+  type PlanHint,
+  type WorkerPlanStep,
+  isWorkerPlanStep,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import {
   type ConnectedAccountPresence,
@@ -68,7 +73,7 @@ import {
 
 const consequence = 'the step would not start, and the goal would pause there for a person';
 
-function stepHint(step: PlanStep, refusal: StepAttemptRefusal): PlanHint | null {
+function stepHint(step: WorkerPlanStep, refusal: StepAttemptRefusal): PlanHint | null {
   const key = step.key;
   if (refusal.kind === 'authority_lost') {
     if (refusal.reason === 'gates') {
@@ -164,7 +169,7 @@ function stepHint(step: PlanStep, refusal: StepAttemptRefusal): PlanHint | null 
 
 /** What one step is checked as: as a first or a later attempt, its Worker version, its
  *  WorkerSpec. */
-function checkKey(step: PlanStep, retried: boolean): string {
+function checkKey(step: WorkerPlanStep, retried: boolean): string {
   return `${retried ? 'later' : 'first'}:${step.worker.definitionId}@${step.worker.version}:${canonicalJson(step.spec ?? null)}`;
 }
 
@@ -270,11 +275,13 @@ export async function checkPlanAuthority(
   const startingGates: { readonly stepKey: string; readonly gatekeeperIds: readonly string[] }[] =
     [];
   const seen = new Map<string, StepCheck>();
+  // GO19: a step of another kind starts no Worker, so none of this is about it.
+  const steps = plan.steps.filter(isWorkerPlanStep);
   const offered =
-    options.modelCatalog && plan.steps.some((step) => step.spec?.model !== undefined)
+    options.modelCatalog && steps.some((step) => step.spec?.model !== undefined)
       ? await options.modelCatalog()
       : null;
-  for (const step of plan.steps) {
+  for (const step of steps) {
     const retried = options.retried?.has(step.key) === true;
     const key = checkKey(step, retried);
     let checked = seen.get(key);
@@ -358,7 +365,7 @@ async function checkStep(
   client: PoolClient,
   workspaceId: string,
   requesterId: string,
-  step: PlanStep,
+  step: WorkerPlanStep,
   retried: boolean,
   offered: ReadonlySet<string> | null,
 ): Promise<StepCheck> {

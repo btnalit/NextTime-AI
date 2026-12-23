@@ -882,13 +882,32 @@ export type StepRunStatus = (typeof STEP_RUN_STATUS_VALUES)[number];
 export const StepRunStatusSchema = asEnum(STEP_RUN_STATUS_VALUES);
 
 /**
+ * GO19 (docs/procedure-steps-in-goals-design-2026-12-22.md §4.1): what one step of a goal's plan is
+ * — the same words a Procedure's steps use:
+ *   - `worker`: a Task of a published WorkerDefinition runs each attempt. A plan entry that does not
+ *     say its kind is one, so every plan written before GO19 reads as it did;
+ *   - `operation`: one call of a published execute-class Operation, raised by the platform for the
+ *     goal's requester as an ActionRequest — policy and approval decide it like any other;
+ *   - `approval`: a checkpoint a person passes before the steps after it may start. It approves no
+ *     action.
+ * A Procedure's `verify` step is no goal step: it becomes an acceptance check. The advancer runs
+ * `worker` steps only so far, and a plan with another kind is refused when it is written
+ * (`ProposedGoalPlanSchema`, the kernel's `parsePlan`); the others are here so that what a later
+ * version stores can be read (§12 of the design: this version is the one to roll back to).
+ */
+export const GOAL_STEP_KIND_VALUES = ['worker', 'operation', 'approval'] as const;
+export type GoalStepKind = (typeof GOAL_STEP_KIND_VALUES)[number];
+export const GoalStepKindSchema = asEnum(GOAL_STEP_KIND_VALUES);
+
+/**
  * What a `waiting` StepRun waits on (§3.4, §4.8) — set exactly while it waits: an ActionRequest's
  * decision or execution (`approval`), a reconcile observation after an outcome-unknown action
  * (`reconcile`, §4.7), something outside the platform (`external`), or — S11 GO4b, §4.5, §4.6 — its
  * own acceptance checks once its work is done: the platform making them (`acceptance`, 验收中), or
  * a person, because a check could not be made (`acceptance_unavailable`, 无法验收: the run is paused
  * and resuming it verifies the step again). A check that was made and did not pass fails the step
- * `verification_failed` instead — the two never read alike.
+ * `verification_failed` instead — the two never read alike. GO19: `step_approval`, an approval
+ * step's person has yet to decide (`StepApprovalStatus`); `approval` stays an action's.
  */
 export const STEP_RUN_WAITING_REASON_VALUES = [
   'approval',
@@ -896,6 +915,7 @@ export const STEP_RUN_WAITING_REASON_VALUES = [
   'external',
   'acceptance',
   'acceptance_unavailable',
+  'step_approval',
 ] as const;
 export type StepRunWaitingReason = (typeof STEP_RUN_WAITING_REASON_VALUES)[number];
 export const StepRunWaitingReasonSchema = asEnum(STEP_RUN_WAITING_REASON_VALUES);
@@ -914,7 +934,9 @@ export const StepRunWaitingReasonSchema = asEnum(STEP_RUN_WAITING_REASON_VALUES)
  *   - `outcome_unknown`: an action may have run and the reconcile observation could not confirm
  *     it either way — never retried automatically;
  *   - `action_refused`: an action was refused by the gate or its target, rejected, expired or
- *     denied — asking again unchanged gets the same answer.
+ *     denied — asking again unchanged gets the same answer;
+ *   - `not_approved` (GO19): the person an approval step asks said no, or did not answer in time —
+ *     only the requester asks again, and no planning round looks for a way around it.
  * Only `transient` (within the attempt limit) and a step's first `contract_violation` are retried
  * without a decision; the others pause the GoalRun for one.
  */
@@ -925,9 +947,26 @@ export const STEP_RUN_FAILURE_CATEGORY_VALUES = [
   'verification_failed',
   'outcome_unknown',
   'action_refused',
+  'not_approved',
 ] as const;
 export type StepRunFailureCategory = (typeof STEP_RUN_FAILURE_CATEGORY_VALUES)[number];
 export const StepRunFailureCategorySchema = asEnum(STEP_RUN_FAILURE_CATEGORY_VALUES);
+
+/**
+ * GO19 (design §7.4): where a StepApproval stands — one attempt of an approval step asking a person
+ * whether the plan may go on. `approved` / `rejected` by that person, on the human channel;
+ * `expired` when nobody decided in time (never a pass); `withdrawn` when the step was cancelled or a
+ * revision removed or changed it. All four are final: asking again is a new StepApproval.
+ */
+export const STEP_APPROVAL_STATUS_VALUES = [
+  'pending',
+  'approved',
+  'rejected',
+  'expired',
+  'withdrawn',
+] as const;
+export type StepApprovalStatus = (typeof STEP_APPROVAL_STATUS_VALUES)[number];
+export const StepApprovalStatusSchema = asEnum(STEP_APPROVAL_STATUS_VALUES);
 
 // ---------------------------------------------------------------------------------------------
 // S11 GO9a goal planning (docs/goal-orchestration-and-admin-agent-plan-2026-10-16.md §4.1, §4.3)
@@ -1023,7 +1062,9 @@ export const PlannerRevisionClassSchema = asEnum(PLANNER_REVISION_CLASS_VALUES);
  *   - `admission_blocked`: a new or changed step would not start without a person (a draft Skill
  *     to approve, a gate or capability the requester lacks, an excluded or unavailable Worker);
  *   - `stops_live_work`: a changed or removed step still has a Task running or an action in flight;
- *   - `unresolvable`: the platform could not work out what a step would be able to do.
+ *   - `unresolvable`: the platform could not work out what a step would be able to do;
+ *   - `approval_step_changed` (GO19): an approval step is added, changed or removed, or a step no
+ *     longer waits for one it depended on — who has to say yes is the requester's to change.
  */
 export const PLANNER_REVISION_MAJOR_REASON_VALUES = [
   'goal_acceptance_changed',
@@ -1033,6 +1074,7 @@ export const PLANNER_REVISION_MAJOR_REASON_VALUES = [
   'admission_blocked',
   'stops_live_work',
   'unresolvable',
+  'approval_step_changed',
 ] as const;
 export type PlannerRevisionMajorReason = (typeof PLANNER_REVISION_MAJOR_REASON_VALUES)[number];
 export const PlannerRevisionMajorReasonSchema = asEnum(PLANNER_REVISION_MAJOR_REASON_VALUES);

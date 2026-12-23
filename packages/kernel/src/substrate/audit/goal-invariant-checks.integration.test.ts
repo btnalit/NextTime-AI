@@ -651,6 +651,32 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(flagged(result, 'attempts', both)).toBe(false);
       });
 
+      it('GO19: a step of another kind has no attempt Task to count', async () => {
+        const goalRunId = await goal({ currentRevision: 2 });
+        const kept = [
+          { key: 'go', kind: 'approval' },
+          { key: 'work', kind: 'worker' },
+        ];
+        await revision(goalRunId, 1, [
+          { key: 'act', kind: 'operation' },
+          { key: 'gone', kind: 'operation' },
+          ...kept,
+        ]);
+        // Its kind is what the revision that introduced it says, also once a later one has no
+        // such step, or a Worker step of its key.
+        await revision(goalRunId, 2, ['act', ...kept]);
+        const act = await step(goalRunId, 'act', { attemptCount: 2, status: 'superseded' });
+        const gone = await step(goalRunId, 'gone', { attemptCount: 1, status: 'superseded' });
+        const go = await step(goalRunId, 'go', { attemptCount: 1 });
+        const work = await step(goalRunId, 'work', { attemptCount: 1 });
+
+        const result = await check((client) => checkIG1(client, ALL));
+        expect(mentioned(result, act)).toBe(false);
+        expect(mentioned(result, gone)).toBe(false);
+        expect(mentioned(result, go)).toBe(false);
+        expect(flagged(result, 'attempts', work)).toBe(true);
+      });
+
       it('counts an attempt Task carried by more than one WorkerRun (S11 GO2)', async () => {
         const goalRunId = await goal();
         await revision(goalRunId, 1, ['one-run', 'two-runs']);
@@ -1935,6 +1961,39 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(flagged(result, 'step-mismatch', noWorker)).toBe(true);
         // A nested child Task runs for its caller's step too: its requests must record it.
         expect(flagged(result, 'step-mismatch', outside)).toBe(true);
+      });
+
+      it('GO19: an operation step’s request has no Worker behind it; one from a Worker, or of an approval step, is still counted', async () => {
+        const goalRunId = await goal();
+        await revision(goalRunId, 1, [
+          { key: 'act', kind: 'operation' },
+          { key: 'go', kind: 'approval' },
+          's',
+        ]);
+        const act = await step(goalRunId, 'act', { attemptCount: 1 });
+        const go = await step(goalRunId, 'go', { attemptCount: 1 });
+        const s = await step(goalRunId, 's', { attemptCount: 1 });
+        const run = await workerRun(await task(goalRunId, s, { attempt: 1, status: 'running' }));
+        const platform = await request({
+          status: 'auto_approved',
+          stepRunId: act,
+          workerRunId: null,
+        });
+        const byWorker = await request({
+          status: 'auto_approved',
+          stepRunId: act,
+          workerRunId: run,
+        });
+        const ofApproval = await request({
+          status: 'auto_approved',
+          stepRunId: go,
+          workerRunId: null,
+        });
+
+        const result = await check((client) => checkIG9(client, ALL));
+        expect(mentioned(result, platform)).toBe(false);
+        expect(flagged(result, 'step-mismatch', byWorker)).toBe(true);
+        expect(flagged(result, 'step-mismatch', ofApproval)).toBe(true);
       });
 
       it.each([['action_requests_status_guard'], ['action_requests_step_run_immutable']])(

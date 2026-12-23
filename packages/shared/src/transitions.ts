@@ -14,6 +14,7 @@ import type {
   PlanRevisionStatus,
   PlanningRoundStatus,
   PublishableStatus,
+  StepApprovalStatus,
   StepRunStatus,
   TaskStatus,
   TriggerRevisionStatus,
@@ -612,6 +613,30 @@ export const STEP_RUN_TRANSITIONS: TransitionTable<StepRunStatus, StepRunEvent> 
 };
 
 // ---------------------------------------------------------------------------------------------
+// StepApproval (GO19 design §7.4; `STEP_APPROVAL_STATUS_VALUES` says what each means): one attempt
+// of an approval step is decided once; what the goal does next is the StepRun's transition, not
+// this one's. No table holds one yet — the version that adds it adds its database guard.
+// ---------------------------------------------------------------------------------------------
+
+export const STEP_APPROVAL_EVENT_VALUES = ['approve', 'reject', 'expire', 'withdraw'] as const;
+export type StepApprovalEvent = (typeof STEP_APPROVAL_EVENT_VALUES)[number];
+
+export const STEP_APPROVAL_EDGES: readonly StateTransition<
+  StepApprovalStatus,
+  StepApprovalEvent
+>[] = [
+  { from: 'pending', event: 'approve', to: 'approved' },
+  { from: 'pending', event: 'reject', to: 'rejected' },
+  { from: 'pending', event: 'expire', to: 'expired' },
+  { from: 'pending', event: 'withdraw', to: 'withdrawn' },
+];
+
+export const STEP_APPROVAL_TRANSITIONS: TransitionTable<StepApprovalStatus, StepApprovalEvent> = {
+  machine: 'StepApproval',
+  edges: STEP_APPROVAL_EDGES,
+};
+
+// ---------------------------------------------------------------------------------------------
 // GoalAcceptanceCheck (S11 GO4a; `GOAL_ACCEPTANCE_CHECK_STATUS_VALUES` says what each means): one
 // check of a goal's or a step's verification round settles once; a check tried again stays
 // `pending`. Also enforced by the database (`goal_acceptance_checks`, migrations/goal/0005;
@@ -870,6 +895,7 @@ export const ALL_TRANSITION_TABLES = [
   GOAL_RUN_TRANSITIONS,
   PLAN_REVISION_TRANSITIONS,
   STEP_RUN_TRANSITIONS,
+  STEP_APPROVAL_TRANSITIONS,
   GOAL_ACCEPTANCE_CHECK_TRANSITIONS,
   PLANNING_ROUND_TRANSITIONS,
   CHANGE_SEGMENT_TRANSITIONS,

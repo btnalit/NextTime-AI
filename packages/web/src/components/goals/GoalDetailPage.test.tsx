@@ -5,7 +5,7 @@ import type {
   GoalDetailWire,
   GoalReviewWire,
   PlanRevisionWire,
-  PlanStep,
+  WorkerPlanStep,
 } from '@nexttime/shared';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -142,7 +142,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     cleanup();
 
     // The review names the model the step it reviews sets: a model scoring itself.
-    const [fetch, apply] = base.planRevision.plan.steps as [PlanStep, PlanStep];
+    const [fetch, apply] = base.planRevision.plan.steps as [WorkerPlanStep, WorkerPlanStep];
     const same = goalDetail({
       status: 'proposed',
       planRevision: {
@@ -551,7 +551,8 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
             {
               key: 'fetch',
               worker: {
-                definitionId: base.planRevision.plan.steps[0]?.worker.definitionId ?? '',
+                definitionId: (base.planRevision.plan.steps[0] as WorkerPlanStep).worker
+                  .definitionId,
                 version: 2,
               },
               spec: {
@@ -651,7 +652,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       publishedAt: '2026-10-01T00:00:00.000Z',
       goalPlanner: false,
     };
-    function proposal(spec: NonNullable<PlanRevisionWire['plan']['steps'][number]['spec']>) {
+    function proposal(spec: NonNullable<WorkerPlanStep['spec']>) {
       const base = goalDetail();
       return goalDetail({
         status: 'proposed',
@@ -807,7 +808,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
                 spec: { model: 'small-model' },
               },
               {
-                ...(base.planRevision.plan.steps[1] as PlanRevisionWire['plan']['steps'][number]),
+                ...(base.planRevision.plan.steps[1] as WorkerPlanStep),
                 spec: { model: 'small-model' },
               },
             ],
@@ -1053,7 +1054,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       ...base.planRevision.plan,
       steps: [
         base.planRevision.plan.steps[0],
-        { key: 'verify', worker: base.planRevision.plan.steps[0]?.worker },
+        { key: 'verify', worker: (base.planRevision.plan.steps[0] as WorkerPlanStep).worker },
       ],
     } as PlanRevisionWire['plan'];
     const v2: PlanRevisionWire = {
@@ -1100,10 +1101,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
 
   it('S11 GO15a: a revision’s changes say what changed in each step it redefined', async () => {
     const base = goalDetail();
-    const [fetch, apply] = base.planRevision.plan.steps as [
-      PlanRevisionWire['plan']['steps'][number],
-      PlanRevisionWire['plan']['steps'][number],
-    ];
+    const [fetch, apply] = base.planRevision.plan.steps as [WorkerPlanStep, WorkerPlanStep];
     const v2: PlanRevisionWire = {
       ...base.planRevision,
       id: 'rev-2',
@@ -1409,10 +1407,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
 
   it('an absence check says what its “not there” rests on: the declared answer and who confirmed it, or that nobody did (S11 「门确认不存在」 B)', async () => {
     const base = goalDetail();
-    const [fetch, apply] = base.planRevision.plan.steps as [
-      (typeof base.planRevision.plan.steps)[number],
-      (typeof base.planRevision.plan.steps)[number],
-    ];
+    const [fetch, apply] = base.planRevision.plan.steps as [WorkerPlanStep, WorkerPlanStep];
     const detail = goalDetail({
       planRevision: {
         ...base.planRevision,
@@ -1558,10 +1553,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
 
   it('under each absence check, how the platform’s look before the goal’s work went: seen there, already not there, could not look, or not yet (S11 「门确认不存在」 B-c)', async () => {
     const base = goalDetail();
-    const [fetch, apply] = base.planRevision.plan.steps as [
-      (typeof base.planRevision.plan.steps)[number],
-      (typeof base.planRevision.plan.steps)[number],
-    ];
+    const [fetch, apply] = base.planRevision.plan.steps as [WorkerPlanStep, WorkerPlanStep];
     const absence = (key: string) => ({
       kind: 'observe_absent' as const,
       key,
@@ -1649,10 +1641,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
 
   it('a look whose answer did not show the thing says so (legacy 507); a reconcile absence call names the look it goes by (S11 「门确认不存在」 reconcile)', async () => {
     const base = goalDetail();
-    const [fetch, apply] = base.planRevision.plan.steps as [
-      (typeof base.planRevision.plan.steps)[number],
-      (typeof base.planRevision.plan.steps)[number],
-    ];
+    const [fetch, apply] = base.planRevision.plan.steps as [WorkerPlanStep, WorkerPlanStep];
     const lookup = (name: string) => ({
       gatekeeperId: GATE_ID,
       operation: 'svc.lookup',
@@ -1885,6 +1874,85 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     });
     await waitFor(() => expect(reads()).toBe(2));
   });
+  it('GO19: a step without a Worker shows what it is and declares; its plan is not revised here', async () => {
+    const base = goalDetail();
+    const detail = goalDetail({
+      status: 'paused',
+      pauseReason: 'needs_decision',
+      planRevision: {
+        ...base.planRevision,
+        plan: {
+          steps: [
+            {
+              key: 'go',
+              kind: 'approval',
+              prompt: '三台都换吗？',
+              approver: { kind: 'gate', gatekeeperId: GATE_ID },
+              timeoutSeconds: 3600,
+            },
+            {
+              key: 'act',
+              kind: 'operation',
+              operation: { gatekeeperId: GATE_ID, name: 'cert.replace' },
+              params: { host: 'web-1', api_token: 'should-not-show' },
+              bindings: [{ to: 'serial', from: 'fetch', path: 'serial' }],
+              dependsOn: ['go'],
+              reconcile: {
+                check: { gatekeeperId: GATE_ID, operation: 'cert.get', params: { host: 'web-1' } },
+              },
+            },
+          ],
+        },
+      },
+      steps: [
+        stepRun({
+          id: 'sr-go',
+          stepKey: 'go',
+          kind: 'approval',
+          status: 'ready',
+          attemptCount: 0,
+          attempts: [],
+        }),
+        stepRun({
+          id: 'sr-act',
+          stepKey: 'act',
+          kind: 'operation',
+          status: 'pending',
+          attemptCount: 0,
+          attempts: [],
+        }),
+        // One a revision took out of the plan: its kind is still on its StepRun.
+        stepRun({
+          id: 'sr-old',
+          stepKey: 'old',
+          kind: 'approval',
+          status: 'skipped',
+          supersededInRevision: 1,
+          attemptCount: 0,
+          attempts: [],
+        }),
+      ],
+    });
+    renderPage(scriptedHttp(baseHandlers(detail)));
+
+    const steps = await screen.findAllByTestId('goal-step');
+    const kinds = steps.map((step) => within(step).getByTestId('goal-step-kind').textContent);
+    expect(kinds).toEqual(['检查点', '操作步', '检查点']);
+    expect(steps[0]?.querySelector('[data-ref-kind="workerDefinition"]')).toBeNull();
+    expect(within(steps[0] as HTMLElement).getByTestId('goal-step-approval').textContent).toMatch(
+      /^三台都换吗？由请求人以外、能审批门「.+」动作的人决定，最多等 1 小时。这是计划里的检查点，不批准任何动作。$/,
+    );
+    expect(steps[0]?.textContent).not.toContain('尝试');
+    expect(steps[1]?.textContent).toContain('尝试 0/3');
+    const act = within(steps[1] as HTMLElement).getByTestId('goal-step-operation');
+    expect(act.textContent).toContain('执行 cert.replace；确认计划不等于批准这个动作');
+    expect(act.textContent).toContain('来自步骤 fetch 输出的');
+    expect(act.textContent).toContain('结果不明时平台这样核对：');
+    expect(act.textContent).toContain('web-1');
+    expect(act.textContent).not.toContain('should-not-show');
+    expect(screen.queryByTestId('goal-op-revise')).toBeNull();
+    expect(document.body.textContent).toContain('步骤「go」是检查点，这个版本的平台不执行这种步骤');
+  });
   it('a step’s output contract, the inputs it takes from earlier steps, its output, and its automatic rework read as sentences', async () => {
     const base = goalDetail();
     const plan = base.planRevision.plan;
@@ -1895,7 +1963,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
           ...plan,
           steps: [
             {
-              ...(plan.steps[0] as (typeof plan.steps)[number]),
+              ...(plan.steps[0] as WorkerPlanStep),
               outputSchema: {
                 type: 'object',
                 properties: {
@@ -1910,7 +1978,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
               },
             },
             {
-              ...(plan.steps[1] as (typeof plan.steps)[number]),
+              ...(plan.steps[1] as WorkerPlanStep),
               input: { mode: 'safe' },
               bindings: [{ to: 'target.host', from: 'fetch', path: 'hosts[0]' }],
             },
@@ -2012,8 +2080,8 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
         plan: {
           ...plan,
           steps: [
-            plan.steps[0] as (typeof plan.steps)[number],
-            { ...(plan.steps[1] as (typeof plan.steps)[number]), filesFrom: ['fetch'] },
+            plan.steps[0] as WorkerPlanStep,
+            { ...(plan.steps[1] as WorkerPlanStep), filesFrom: ['fetch'] },
           ],
         },
       },
@@ -2081,8 +2149,8 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
           plan: {
             ...plan,
             steps: [
-              plan.steps[0] as (typeof plan.steps)[number],
-              { ...(plan.steps[1] as (typeof plan.steps)[number]), filesFrom: ['fetch'] },
+              plan.steps[0] as WorkerPlanStep,
+              { ...(plan.steps[1] as WorkerPlanStep), filesFrom: ['fetch'] },
             ],
           },
         },

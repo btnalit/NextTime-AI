@@ -16,13 +16,15 @@ import {
   MAX_WORKER_SPEC_LIST,
   MAX_WORKER_SPEC_TOKEN_BUDGET,
   type OutputSchema,
-  type PlanStep,
+  type ProposedGoalPlan,
   type ReviewCheck,
   SECRET_FIELD_MASK,
   STEP_KEY_PATTERN,
   type StepRemoval,
   type StepRunWire,
+  type WorkerPlanStep,
   type WorkerSpec,
+  isWorkerPlanStep,
   validateOutput,
 } from '@nexttime/shared';
 import { workerContractOf } from './catalog.js';
@@ -89,7 +91,7 @@ export interface StepDraft {
   /** Stable across renames: the React key and the problems' anchor. */
   readonly uid: string;
   /** The step as the plan in force has it; `null` for a step this revision adds. */
-  readonly original: PlanStep | null;
+  readonly original: WorkerPlanStep | null;
   readonly key: string;
   readonly definitionId: string;
   /** The version as the select holds it (`''` until a definition is picked). */
@@ -299,7 +301,9 @@ export function newUid(prefix: string): string {
 export function draftFromDetail(detail: GoalDetailWire): PlanDraft {
   const plan = detail.planRevision.plan;
   return {
-    steps: plan.steps.map((step) => ({
+    // Only `worker` steps are edited: a plan with another kind is not revised here (GO19,
+    // `goalOperations`).
+    steps: plan.steps.filter(isWorkerPlanStep).map((step) => ({
       uid: newUid('step'),
       original: step,
       key: step.key,
@@ -545,7 +549,7 @@ export function planContractNotes(
     .map((step) => step.key);
   const unused: string[] = [];
   const inputMismatch: string[] = [];
-  for (const step of plan.steps) {
+  for (const step of plan.steps.filter(isWorkerPlanStep)) {
     // Legacy 571: a kept step that ended never starts again, so its contract is no longer advice
     // for anything — the kernel leaves it out of the revision's hints the same way (`revise.ts`,
     // `endedKeys`), and the goal page's read hints only steps still to start.
@@ -627,8 +631,8 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
 
 /** The plan the draft stands for — `null` while an input is not JSON or a WorkerSpec's token cap
  *  is not a whole number (`draftProblems` says where). */
-export function planOf(draft: PlanDraft): GoalPlan | null {
-  const steps: PlanStep[] = [];
+export function planOf(draft: PlanDraft): ProposedGoalPlan | null {
+  const steps: WorkerPlanStep[] = [];
   for (const step of draft.steps) {
     if (step.removed) continue;
     // A field set to `undefined` is left out: on the wire (JSON) and in `planDiff` alike.
@@ -657,7 +661,7 @@ export function planOf(draft: PlanDraft): GoalPlan | null {
     const spec = specOf(step.spec, step.original?.spec);
     if (spec === null) return null;
     next.spec = spec;
-    steps.push(next as PlanStep);
+    steps.push(next as WorkerPlanStep);
   }
   const acceptance: AcceptanceCheck[] = draft.acceptance
     .filter((check) => !check.removed)

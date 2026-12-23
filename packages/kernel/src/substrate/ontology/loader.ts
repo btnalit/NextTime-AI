@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type DraftOrigin, PLATFORM_META_ONTOLOGY_FAMILY } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import { assertOntologyFamilyName, nameOntologyFamily } from './families.js';
+import { assertOntologyFamilyName, loadOntologyFamilyId, nameOntologyFamily } from './families.js';
 import { assertOntologyPublishable, lockOntologyNamespace } from './namespace.js';
 import { OntologyDefinitionParseError, parseOntologyDefinition } from './schema.js';
 import type { OntologyDefinition } from './schema.js';
@@ -28,7 +28,9 @@ import type { OntologyDefinition } from './schema.js';
  * run once per *database*, before any workspace exists. `create-workspace` seeds
  * `platform-meta.yaml` directly (no separate draft phase — a bootstrap seed has no other reviewer
  * than the same owner who is creating the workspace), mirroring how `worker/definitions.ts`'s
- * `create-workspace` seeding publishes the entry WorkerDefinition's v1 in the same call.
+ * `create-workspace` seeding publishes the entry WorkerDefinition's v1 in the same call. What a
+ * later release adds to that file reaches the workspaces that already exist when the kernel starts
+ * (`syncPlatformMetaOntology`, legacy 530).
  * `publishOntologyDomainPack` is not wired into `create-workspace` by this task (`cli/bootstrap.ts`
  * is not in this task's owned files) — it is the seam a bootstrap follow-up or an operator-run CLI
  * calls to publish `ontology/ops-assets-v1.yaml` (or a future domain pack) into a given workspace.
@@ -288,6 +290,30 @@ export async function nextOntologyVersion(
   return (result.rows[0]?.max ?? 0) + 1;
 }
 
+/** Reads this release's platform-meta ontology, `platform-meta.yaml` in `dir` (default:
+ *  `resolveOntologyDir()`). */
+export function loadPlatformMetaDefinition(
+  dir: string = resolveOntologyDir(),
+): Promise<OntologyDefinition> {
+  return loadOntologyDefinitionFile(path.join(dir, 'platform-meta.yaml'));
+}
+
+/** Publishes a version of the platform-meta family — the platform's own file, written with no caller
+ *  (S11 AA3a: `platform`, here and nowhere else in this module). Without an `id` it is the
+ *  workspace's first, under a fresh one; legacy 706: found again by its name, which is reserved
+ *  (F3). */
+function publishPlatformMeta(
+  client: PoolClient,
+  workspaceId: string,
+  input: Pick<PublishOntologyVersionInput, 'id' | 'definition' | 'principalId'>,
+): Promise<OntologyVersionRow> {
+  return publishOntologyVersion(client, workspaceId, {
+    ...input,
+    origin: 'platform',
+    family: PLATFORM_META_ONTOLOGY_FAMILY,
+  });
+}
+
 /** Reads the platform-meta ontology's `objectTypes`/`linkTypes` file from `dir` (default:
  *  `resolveOntologyDir()`) and publishes it for `workspaceId`/`principalId` — the one call
  *  `create-workspace` makes. */
@@ -297,16 +323,108 @@ export async function seedPlatformMetaOntology(
   principalId: string,
   dir: string = resolveOntologyDir(),
 ): Promise<OntologyVersionRow> {
-  const filePath = path.join(dir, 'platform-meta.yaml');
-  const definition = await loadOntologyDefinitionFile(filePath);
-  // S11 AA3a: the platform's own file, written with no caller. Legacy 706: named `platform-meta`
-  // (its id stays a fresh one per workspace; the name is reserved, F3).
-  return publishOntologyVersion(client, workspaceId, {
-    definition,
-    principalId,
-    origin: 'platform',
-    family: PLATFORM_META_ONTOLOGY_FAMILY,
+  const definition = await loadPlatformMetaDefinition(dir);
+  return publishPlatformMeta(client, workspaceId, { definition, principalId });
+}
+
+/** The names a platform-meta update added, per section; a LinkType's once per signature added. */
+export interface PlatformMetaAdditions {
+  readonly objectTypes: readonly string[];
+  readonly linkTypes: readonly string[];
+  readonly actionTypes: readonly string[];
+}
+
+/** `head` with everything `shipped` declares and `head` does not appended — an ObjectType or
+ *  ActionType by name, a LinkType by name, domain and range — or `null` when nothing is missing.
+ *  Nothing `head` declares is removed or reworded. */
+export function withMissingDeclarations(
+  head: OntologyDefinition,
+  shipped: OntologyDefinition,
+): { readonly definition: OntologyDefinition; readonly added: PlatformMetaAdditions } | null {
+  const missingFrom = <T>(
+    have: readonly T[] | undefined,
+    want: readonly T[] | undefined,
+    key: (entry: T) => string,
+  ): T[] => {
+    const present = new Set((have ?? []).map(key));
+    return (want ?? []).filter((entry) => !present.has(key(entry)));
+  };
+  const nameOf = (entry: { readonly name: string }): string => entry.name;
+  const objectTypes = missingFrom(head.objectTypes, shipped.objectTypes, nameOf);
+  const linkTypes = missingFrom(head.linkTypes, shipped.linkTypes, (linkType) =>
+    JSON.stringify([linkType.name, linkType.domain, linkType.range]),
+  );
+  const actionTypes = missingFrom(head.actionTypes, shipped.actionTypes, nameOf);
+  if (objectTypes.length + linkTypes.length + actionTypes.length === 0) return null;
+  return {
+    definition: {
+      ...head,
+      objectTypes: [...head.objectTypes, ...objectTypes],
+      linkTypes: [...head.linkTypes, ...linkTypes],
+      ...(actionTypes.length > 0
+        ? { actionTypes: [...(head.actionTypes ?? []), ...actionTypes] }
+        : {}),
+    },
+    added: {
+      objectTypes: objectTypes.map(nameOf),
+      linkTypes: linkTypes.map(nameOf),
+      actionTypes: actionTypes.map(nameOf),
+    },
+  };
+}
+
+/**
+ * Legacy 530 / 304: brings `workspaceId`'s platform-meta ontology up to `shipped`, what this release
+ * declares (`loadPlatformMetaDefinition`). `seedPlatformMetaOntology` runs once, at a workspace's
+ * birth, so a relation a later release added — `observed`, which the kernel writes for every gate
+ * observation — was never declared in an older workspace: the write guard
+ * (`substrate/graph/ontology-guard.ts`) counted the kernel's own writes as violations there, and
+ * would refuse them in `reject` mode.
+ *
+ * What is missing is published as the family's next version (`withMissingDeclarations`), so every
+ * reader — the guard, I-S5-1, `list_types`, `validate` — keeps the one source it has, the published
+ * versions, and none needs a rule of its own for the platform's relations. It only ever adds: a
+ * kernel rolled back to a release that declares less publishes nothing, and Links already written
+ * stay declared. Taking a type away, or narrowing a LinkType, is a migration's to do.
+ *
+ * A workspace that has published an ontology but no platform-meta one (created before S2.6) gets
+ * it now; one that has published none has adopted no ontology and stays as it is (the guard's own
+ * rule). `publisher` gives the Principal the version names, asked for only when there is one to
+ * publish. Returns `null` when nothing was missing. The first look takes no lock; the publish looks
+ * again under the namespace lock, so two kernels starting at once publish one version.
+ */
+export async function syncPlatformMetaOntology(
+  client: PoolClient,
+  workspaceId: string,
+  shipped: OntologyDefinition,
+  publisher: () => Promise<string>,
+): Promise<{ readonly row: OntologyVersionRow; readonly added: PlatformMetaAdditions } | null> {
+  const look = async () => {
+    const id = await loadOntologyFamilyId(client, workspaceId, PLATFORM_META_ONTOLOGY_FAMILY);
+    const head = id === null ? null : await loadPublishedOntologyHead(client, workspaceId, id);
+    if (head === null) {
+      const adopted = await client.query(
+        `select 1 from ontology_versions where workspace_id = $1 and status = 'published' limit 1`,
+        [workspaceId],
+      );
+      if (adopted.rows.length === 0) return null;
+    }
+    const next = withMissingDeclarations(
+      head?.definition ?? { objectTypes: [], linkTypes: [] },
+      shipped,
+    );
+    return next === null ? null : { id, ...next };
+  };
+  if ((await look()) === null) return null;
+  await lockOntologyNamespace(client, workspaceId);
+  const missing = await look();
+  if (missing === null) return null;
+  const row = await publishPlatformMeta(client, workspaceId, {
+    ...(missing.id === null ? {} : { id: missing.id }),
+    definition: missing.definition,
+    principalId: await publisher(),
   });
+  return { row, added: missing.added };
 }
 
 // -------------------------------------------------------------------------------------------

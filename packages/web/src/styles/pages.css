@@ -108,6 +108,12 @@
   }
 }
 
+/* The reader folded the list away beside an open chat (`ChatPage`, only above 960px). Hidden, not
+ * unmounted: its search, filter and scroll are as they were when it comes back. */
+.chat-workspace[data-list-collapsed] .chat-list-pane {
+  display: none;
+}
+
 .chat-list-pane {
   width: 300px;
   flex-shrink: 0;
@@ -134,6 +140,7 @@
 }
 
 .chat-list-pane-title {
+  flex: 1;
   margin: 0;
   font-size: var(--fs-14);
   font-weight: 600;
@@ -215,6 +222,8 @@
 }
 
 .chat-row-title-text {
+  /* Over `.data-row-title`'s flex: a flex box cuts its text mid-character, with no ellipsis. */
+  display: block;
   min-width: 0;
   flex: 1;
   overflow: hidden;
@@ -235,7 +244,6 @@
 }
 
 .chat-row-line2 {
-  min-height: 16px;
   font-size: var(--fs-12);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -275,8 +283,10 @@
 /* console redesign P3-2 (V3 "对话"): one row, split left (back + title + status line) / right
  * (model pill + overflow menu + Stop) — replaces the S8 W1-A3 two-fixed-row layout now that the
  * list pane is always on screen beside it (`chat/ChatListPane`), so the model line no longer needs
- * a full width of its own to avoid wrapping. */
+ * a full width of its own to avoid wrapping. A size container: how much fits depends on the
+ * conversation's width, which the sidebar and the list take from, not on the window's. */
 .chat-header {
+  container: chat-header / inline-size;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -296,7 +306,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 0;
+  min-width: 264px;
   flex: 1;
 }
 
@@ -314,9 +324,18 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: 2px var(--space-2);
   font-size: var(--fs-12);
   color: var(--text-3);
+}
+
+/* Each item keeps to one line: a long workspace name is cut with an ellipsis, never broken
+ * mid-word (legacy 363). */
+.chat-header-status > span {
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chat-header-status-dot {
@@ -331,31 +350,29 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+}
+
+.chat-header-side > button {
   flex-shrink: 0;
 }
 
 /* Legacy 363 (#609 UX P3-3): at phone width the model pill, menu and Stop take most of the row, and
  * the status line beside them was squeezed into a column a few characters wide — a dozen lines
- * tall. Below 640 px they move to a row of their own under the title, and each status item keeps
- * to one line (a long workspace name is cut with an ellipsis rather than broken mid-word). */
+ * tall. Below 640 px they move to a row of their own under the title. */
 @media (max-width: 640px) {
   .chat-header {
     flex-wrap: wrap;
     row-gap: var(--space-2);
   }
 
-  .chat-header-side {
-    flex-basis: 100%;
-    flex-shrink: 1;
+  .chat-header-main {
     min-width: 0;
-    justify-content: flex-end;
   }
 
-  .chat-header-status > span {
-    white-space: nowrap;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .chat-header-side {
+    flex-basis: 100%;
+    justify-content: flex-end;
   }
 }
 
@@ -396,7 +413,7 @@
 .chat-model-pill {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  min-width: 0;
   gap: var(--space-1);
   padding: 5px var(--space-2) 5px 10px;
   border: 1px solid var(--border);
@@ -413,6 +430,8 @@
  * inside the pill instead of a nested control-in-a-control. */
 .chat-model-pill .select {
   width: auto;
+  min-width: 0;
+  text-overflow: ellipsis;
   min-height: 0;
   padding: 0;
   border: 0;
@@ -436,6 +455,14 @@
 .chat-model-source {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+/* Little room: 「来源：工作区默认」 gives way, since the choice itself already starts with 工作区默认.
+ * 「来源：我的覆盖」 stays — nothing else on the pill says so. */
+@container chat-header (max-width: 860px) {
+  .chat-model-pill[data-source="workspace_default"] .chat-model-source {
+    display: none;
+  }
 }
 
 .message {
@@ -1259,21 +1286,42 @@
 .inline-form {
   display: flex;
   gap: var(--space-2);
-  align-items: flex-end;
+  align-items: flex-start;
   flex-wrap: wrap;
 }
 
-/* Legacy 153 ⑧: a form whose fields carry hints or notes under them (the audit page's) lines its
- * fields up by their labels, not their bottoms, so one field's hint never pushes its neighbours'
- * labels down. Everything that is not a field (a button, a row of buttons) drops by one label row
- * to sit level with the inputs. Forms without hints keep bottom alignment, which also leaves no
- * gap above a button that wraps to its own line. */
-.inline-form.inline-form-top {
-  align-items: flex-start;
+/* The fields line up by their labels, not their bottoms, so a hint or note under one never pushes
+ * its input out of line with the others (legacy 153 ⑧; victor 2026-12-23, 平台 · 用户). Everything
+ * that is not a field (a button, a checkbox) drops by one label row to sit level with the inputs.
+ * This is the only alignment: it used to be a variant each form had to remember, and the ones that
+ * did not were the misaligned ones. `e2e/lib/alignment.ts` measures it on every surface. */
+.inline-form > :not(.field) {
+  margin-top: calc(var(--fs-13) * var(--lh-body) + 6px);
 }
 
-.inline-form.inline-form-top > :not(.field) {
-  margin-top: calc(var(--fs-13) * var(--lh-body) + 6px);
+/* As tall as an input, its box and text centred in that height. */
+.inline-form > .checkbox {
+  align-items: center;
+  min-height: 36px;
+}
+
+.inline-form > .checkbox input {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+/* Without the sidebar the row is short: a checkbox and its sentence take a line of their own. */
+@media (max-width: 960px) {
+  .inline-form > .checkbox {
+    flex-basis: 100%;
+    align-items: flex-start;
+    min-height: 0;
+    margin-top: 0;
+  }
+
+  .inline-form > .checkbox input {
+    margin-top: 3px;
+  }
 }
 
 /* Legacy 666 (UX P3-2 on #1035): the audit stream's filters are a grid, so a field that wraps to

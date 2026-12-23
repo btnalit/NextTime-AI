@@ -216,7 +216,65 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 记为未署名的主机运维动作）。手动跑：不带 `--yes` 就是演练（dry run），按类别打印各工作区的计数，什么都不删；
 可加 `--older-than-days <n>`、`--workspace <id>`、`--batch-size <n>`、`--actor <login>`。
 
-> §3.1–§3.132（0.63.0 及之前的版本）在 `../archive/release-host-steps-3.1-3.132.md`，§3.133–§3.220（0.64.0 到 0.70.1）在 `../archive/release-host-steps-3.133-3.220.md`，§3.221–§3.267（0.71.0 到 0.74.0）在 `../archive/release-host-steps-3.221-3.267.md`，按节号查（前两份 2026-11-27、第三份 2026-12-23 移出，原文未改）。这里不留空标题：主机已在 v0.74.0，`host-upgrade-brief` 只列目标 tag 有、主机版本没有的标题，用不到它们。下一节从 §3.268 起，写在这一行下面。
+> §3.1–§3.132（0.63.0 及之前的版本）在 `../archive/release-host-steps-3.1-3.132.md`，§3.133–§3.220（0.64.0 到 0.70.1）在 `../archive/release-host-steps-3.133-3.220.md`，§3.221–§3.267（0.71.0 到 0.74.0）在 `../archive/release-host-steps-3.221-3.267.md`，按节号查（前两份 2026-11-27、第三份 2026-12-23 移出，原文未改）。这里不留空标题：主机已在 v0.74.0，`host-upgrade-brief` 只列目标 tag 有、主机版本没有的标题，用不到它们。从 §3.268 起写在这一行下面。
+
+### 3.268 早期工作区的平台元本体在内核启动时自动补齐（遗留 530、304，无迁移，v0.75.0）
+
+> 主机步骤：窗口前、应用后；维护者本人：否
+
+- **变了什么**：内核启动时，给缺少平台声明的工作区发布平台元本体的下一版（只增不减）。早期工作区因此有了 `observed`，门的观察不再记成 `undeclared_link_type`，I-S5-1 会降下来。对平台元本体提草稿或发布草稿改为 409 `ontology_family_reserved`。
+- **窗口前**：记下 I-S5-1 的数值。
+- **应用后**（只读）：
+  1. 看哪些工作区补了什么：
+     ```sql
+     select w.name, a.payload ->> 'version' as version, a.payload -> 'added' as added, a.created_at
+       from audit_records a join workspaces w on w.id = a.workspace_id
+      where a.action = 'ontology.platform_meta_published' order by a.created_at;
+     ```
+     内核日志里不应有 `platform ontology: workspace not updated` 或 `platform ontology: update not run`。
+  2. 查还缺 `observed` 的工作区，预期 0 行。有结果时把日志里那一行的 `error` 报给维护者，该工作区先不切 `reject`：
+     ```sql
+     with heads as (
+       select t.workspace_id, t.definition from ontology_versions t
+        where t.status = 'published'
+          and t.version = (select max(t2.version) from ontology_versions t2
+                            where t2.workspace_id = t.workspace_id and t2.id = t.id
+                              and t2.status = 'published')
+     )
+     select w.name, w.ontology_enforcement from workspaces w
+      where exists (select 1 from heads h where h.workspace_id = w.id)
+        and not exists (select 1 from heads h, jsonb_array_elements(h.definition -> 'linkTypes') e
+                         where h.workspace_id = w.id and e ->> 'name' = 'observed');
+     ```
+  3. 看 I-S5-1 还剩哪些，结果里不应再有 `observed`：
+     ```sql
+     with heads as (
+       select t.workspace_id, t.definition from ontology_versions t
+        where t.status = 'published'
+          and t.version = (select max(t2.version) from ontology_versions t2
+                            where t2.workspace_id = t.workspace_id and t2.id = t.id
+                              and t2.status = 'published')
+     ), declared as (
+       select h.workspace_id, e ->> 'name' as name, e ->> 'domain' as domain, e ->> 'range' as range
+         from heads h, jsonb_array_elements(h.definition -> 'linkTypes') e
+     )
+     select w.name, w.ontology_enforcement, l.link_type, s.object_type as source,
+            t.object_type as target, count(*) as links, max(l.recorded_at) as latest
+       from links l
+       join workspaces w on w.id = l.workspace_id
+       join objects s on s.workspace_id = l.workspace_id and s.id = l.source_object_id
+       join objects t on t.workspace_id = l.workspace_id and t.id = l.target_object_id
+      where exists (select 1 from heads h where h.workspace_id = l.workspace_id)
+        and l.recorded_at > (select min(applied_at) from schema_migrations
+                              where module = 'core' and version = 25)
+        and not exists (select 1 from declared d
+                         where d.workspace_id = l.workspace_id and d.name = l.link_type
+                           and d.domain in ('*', s.object_type)
+                           and d.range in ('*', t.object_type))
+      group by 1, 2, 3, 4, 5 order by links desc;
+     ```
+- **切 `reject` 的判据**（由维护者定）：升级后该工作区至少有过一次用门的对话和一个写回 Fact 的 Worker 任务，并且第 3 条的 `latest` 都早于升级时间。
+- **回滚**：退回旧版本不用做别的。多出来的那一版留着，旧内核照常读。
 
 ## 4. Hotfix 流程
 

@@ -360,7 +360,7 @@ function RuntimeBody({
     },
     {
       id: 'actions',
-      header: '',
+      header: t('操作', 'Actions'),
       priority: 'high',
       hideInCard: true,
       cell: (image) => {
@@ -427,7 +427,7 @@ function RuntimeBody({
   const residentColumns: readonly DataTableColumn<ResidentContainerWire>[] = [
     {
       id: 'select',
-      header: '',
+      header: <span className="visually-hidden">{t('选择', 'Select')}</span>,
       priority: 'high',
       cell: (resident) => (
         <input

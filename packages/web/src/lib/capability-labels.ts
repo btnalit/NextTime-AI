@@ -2349,6 +2349,13 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     zhHint: '采集器本次没有再看到的事实被自动作废。',
     enHint: 'Facts the collector no longer saw were invalidated automatically.',
   },
+  // Legacy 530: `application/platform/platform-ontology.ts`, at the kernel's start.
+  'ontology.platform_meta_published': {
+    zh: '平台本体已更新',
+    en: 'Platform ontology updated',
+    zhHint: '平台升级后，把新增的平台类型补进了这个工作区。',
+    enHint: 'After an upgrade, the platform added its new types to this workspace.',
+  },
   ontology_violation: {
     zh: '写入不符合本体',
     en: 'Ontology violation',

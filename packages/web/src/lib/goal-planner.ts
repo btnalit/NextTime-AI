@@ -148,6 +148,10 @@ export function planningOutcomeText(
 }
 
 const MAJOR_REASON: Readonly<Record<PlannerRevisionMajorReason, readonly [string, string]>> = {
+  approval_step_changed: [
+    '改了、去掉了或绕开了一个检查点',
+    'It changes, drops or goes around a checkpoint',
+  ],
   goal_acceptance_changed: ['改了目标的验收', 'It changes what the goal is accepted on'],
   step_acceptance_changed: ['去掉或放宽了一步的验收', 'It drops or loosens a check of a step'],
   execution_step: [

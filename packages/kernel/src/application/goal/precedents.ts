@@ -8,6 +8,7 @@ import {
   type GoalPrecedentWire,
   type ObjectiveOutcome,
   goalPrecedentPolarity,
+  isWorkerPlanStep,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { shownFreeText } from '../../governance/redaction/index.js';
@@ -288,7 +289,9 @@ export async function precedentsOfGoal(
     goal.onBehalfOf,
     {
       ...(first?.sourceProcedure ? { procedureId: first.sourceProcedure.procedureId } : {}),
-      workerDefinitionIds: plan.steps.map((step) => step.worker.definitionId),
+      workerDefinitionIds: plan.steps
+        .filter(isWorkerPlanStep)
+        .map((step) => step.worker.definitionId),
       excludeGoalRunId: goal.id,
     },
     limit,
