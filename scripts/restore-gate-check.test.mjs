@@ -31,8 +31,9 @@ const FAILED = '22222222-2222-4222-8222-222222222222';
 const PENDING = '33333333-3333-4333-8333-333333333333';
 const NOT_RECEIVED = '44444444-4444-4444-8444-444444444444';
 const HOSTED = '55555555-5555-4555-8555-555555555555';
+const MEMBER = '66666666-6666-4666-8666-666666666666';
 const storedAt = '2026-12-10T03:00:00.000Z';
-const descriptor = { operation: 'container.restart', paramsHash: 'h' };
+const descriptor = { operation: 'container.restart', paramsHash: 'h', onBehalfOf: MEMBER };
 
 function writeStore(data, gateDir, entries) {
   mkdirSync(path.join(data, gateDir), { recursive: true });
@@ -73,21 +74,30 @@ function check(data, env = {}) {
 
 const data = dataDir('data');
 writeStore(data, 'gatekeepers/docker', [
-  // A stored answer that itself carries a "status" key must not be read as the entry's own.
-  [DONE, { status: 'done', ...descriptor, data: { status: 'running' }, observedFacts: [] }],
+  // A stored answer that itself carries these keys must not be read as the entry's own.
+  [
+    DONE,
+    {
+      status: 'done',
+      ...descriptor,
+      data: { status: 'running', storedAt: 'never', onBehalfOf: 'nobody' },
+      observedFacts: [],
+    },
+  ],
   [FAILED, { status: 'failed', ...descriptor, message: 'm', outcomeUnknown: false }],
   [PENDING, { status: 'pending', ...descriptor }],
   [NOT_RECEIVED, { status: 'not_received', ...descriptor }],
 ]);
 writeStore(data, 'gate-host/9f0e1d2c', [
-  [HOSTED, { status: 'done', ...descriptor, data: null, observedFacts: [] }],
+  // No member on record: asked about all the same, with none named.
+  [HOSTED, { status: 'done', operation: 'x', paramsHash: 'h', data: null, observedFacts: [] }],
 ]);
 
 test('asks the restored database, read-only, about every apply a gate ran — and only those', () => {
   const answer = path.join(dir, 'answer');
   writeFileSync(
     answer,
-    `contradicted gatekeepers/docker ${FAILED} gate=failed platform=expired\nunknown gatekeepers/docker ${DONE} gate=done platform=none\nunfinished gate-host/9f0e1d2c ${HOSTED} gate=done platform=executing\n`,
+    `contradicted gatekeepers/docker ${FAILED} gate=failed platform=expired stored=${storedAt}\nunknown gatekeepers/docker ${DONE} gate=done platform=none stored=${storedAt}\nunfinished gate-host/9f0e1d2c ${HOSTED} gate=done platform=executing stored=${storedAt}\n`,
   );
   const r = check(data, { FAKE_ANSWER: answer });
   assert.equal(r.status, 0, r.out);
@@ -96,13 +106,16 @@ test('asks the restored database, read-only, about every apply a gate ran — an
     /^compose exec -T postgres psql -U nexttime -d nexttime -v ON_ERROR_STOP=1 /,
   );
   assert.match(r.sql, /^set default_transaction_read_only = on;$/m);
-  for (const [gate, key, status] of [
-    ['gatekeepers/docker', DONE, 'done'],
-    ['gatekeepers/docker', FAILED, 'failed'],
-    ['gatekeepers/docker', PENDING, 'pending'],
-    ['gate-host/9f0e1d2c', HOSTED, 'done'],
+  for (const [gate, key, status, member] of [
+    ['gatekeepers/docker', DONE, 'done', `'${MEMBER}'`],
+    ['gatekeepers/docker', FAILED, 'failed', `'${MEMBER}'`],
+    ['gatekeepers/docker', PENDING, 'pending', `'${MEMBER}'`],
+    ['gate-host/9f0e1d2c', HOSTED, 'done', 'null'],
   ]) {
-    assert.ok(r.sql.includes(`('${gate}', '${key}'::uuid, '${status}')`), r.sql);
+    assert.ok(
+      r.sql.includes(`('${gate}', '${key}'::uuid, '${status}', '${storedAt}', ${member}::uuid)`),
+      r.sql,
+    );
   }
   assert.ok(
     !r.sql.includes(NOT_RECEIVED),
@@ -111,12 +124,15 @@ test('asks the restored database, read-only, about every apply a gate ran — an
   assert.ok(!r.sql.includes("'running'"), 'the stored answer is not read as a status');
   assert.match(
     r.out,
-    new RegExp(`^CHECK unknown gatekeepers/docker ${DONE} gate=done platform=none$`, 'm'),
+    new RegExp(
+      `^CHECK unknown gatekeepers/docker ${DONE} gate=done platform=none stored=${storedAt}$`,
+      'm',
+    ),
   );
   assert.match(
     r.out,
     new RegExp(
-      `^CHECK contradicted gatekeepers/docker ${FAILED} gate=failed platform=expired$`,
+      `^CHECK contradicted gatekeepers/docker ${FAILED} gate=failed platform=expired stored=${storedAt}$`,
       'm',
     ),
   );
@@ -128,8 +144,55 @@ test('asks the restored database, read-only, about every apply a gate ran — an
   );
   assert.match(
     r.out,
-    /^SUMMARY unknown=1 unfinished=1 contradicted=1 \(of 4 apply records the gates hold\)$/m,
+    /^SUMMARY unknown=1 unfinished=1 contradicted=1 unplaced=0 purged=0 \(of 4 apply records the gates hold\)$/m,
   );
+});
+
+// Legacy 1178: purging a workspace deletes its ActionRequests; the gates keep their records. Counted
+// as `unknown`, they would hide a real loss among them.
+test("a purged workspace's records are counted, not listed; one nobody can place is listed on its own", () => {
+  const answer = path.join(dir, 'answer-purged');
+  writeFileSync(
+    answer,
+    `purged gatekeepers/docker ${DONE} gate=done platform=none stored=${storedAt}\npurged gatekeepers/docker ${FAILED} gate=failed platform=none stored=${storedAt}\nunplaced gate-host/9f0e1d2c ${HOSTED} gate=done platform=none stored=${storedAt}\n`,
+  );
+  const r = check(data, { FAKE_ANSWER: answer });
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(
+    r.out.split('\n').filter((line) => line.startsWith('CHECK ')),
+    [`CHECK unplaced gate-host/9f0e1d2c ${HOSTED} gate=done platform=none stored=${storedAt}`],
+  );
+  assert.match(
+    r.out,
+    /^SUMMARY unknown=0 unfinished=0 contradicted=0 unplaced=1 purged=2 \(of 4 /m,
+  );
+  // A member the database still has is asked about first: only a purge record explains a missing
+  // request, and the record is the platform's own audit row.
+  assert.match(
+    r.sql,
+    /exists \(select 1 from principals p where p\.id = g\.member\)\s+then 'unknown'/,
+  );
+  assert.match(r.sql, /a\.workspace_id is null and a\.action = 'platform\.workspace_purged'\)/);
+});
+
+test('a member or a time the check cannot read stops it before SQL', () => {
+  const member = dataDir('member');
+  writeStore(member, 'gatekeepers/docker', [
+    [DONE, { status: 'done', ...descriptor, onBehalfOf: "x'); drop table principals; --" }],
+  ]);
+  const r = check(member);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /unexpected onBehalfOf in gatekeepers\/docker/);
+  assert.equal(r.calls, '');
+
+  const time = dataDir('time');
+  writeStore(time, 'gatekeepers/docker', [[DONE, { status: 'done', ...descriptor }]]);
+  const file = path.join(time, 'gatekeepers/docker/idempotency-store.json');
+  writeFileSync(file, readFileSync(file, 'utf8').replace(storedAt, "'||now()||'"));
+  const r2 = check(time);
+  assert.equal(r2.status, 1, r2.out);
+  assert.match(r2.out, /unexpected storedAt in gatekeepers\/docker/);
+  assert.equal(r2.calls, '');
 });
 
 test('--db names the database asked', () => {
@@ -185,7 +248,7 @@ test('no gate store at all: nothing to compare, and the database is not asked', 
   assert.equal(r.calls, '');
   assert.match(
     r.out,
-    /^SUMMARY unknown=0 unfinished=0 contradicted=0 \(no gate has an idempotency store/m,
+    /^SUMMARY unknown=0 unfinished=0 contradicted=0 unplaced=0 purged=0 \(no gate has an idempotency store/m,
   );
 });
 

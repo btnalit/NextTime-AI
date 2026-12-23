@@ -732,6 +732,9 @@ describe.runIf(DATABASE_URL !== undefined)('S6 purge plane (integration, real Po
         counts: { chatMessages: 2, principals: 5, users: 1 },
         purgedUsers: [{ id: ws.ownerUserId, login: ws.ownerLogin }],
         taskIds: [rows.taskId],
+        // Legacy 1178: `scripts/restore-gate-check.sh` tells a purged workspace's gate records from
+        // lost ones by this list.
+        principalIds: expect.arrayContaining([ws.ownerPrincipalId]),
       });
       expect((purgedRow?.payload.warnings as unknown[]).length).toBe(1);
 

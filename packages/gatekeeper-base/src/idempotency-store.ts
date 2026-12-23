@@ -289,6 +289,8 @@ function loadedEntry(entry: unknown): StoreEntryState | undefined {
   return undefined;
 }
 
+/** `storedAt` is when the entry took the state it holds (legacy 1178) — `scripts/restore-gate-check.sh`
+ *  shows it, so a person can tell what a gate ran after a dump was taken. */
 interface StoreFileShape {
   readonly entries: Record<string, { readonly storedAt: string; readonly entry: StoreEntryState }>;
 }
@@ -297,6 +299,9 @@ export class JsonFileIdempotencyStore implements IdempotencyStore {
   private readonly filePath: string;
   private loaded: Map<string, StoreEntryState> | undefined;
   private loadPromise: Promise<Map<string, StoreEntryState>> | undefined;
+  /** Each entry's `storedAt`. Keyed by the entry object: every state change puts a new one in the
+   *  map, so an entry keeps its time through the full-file rewrites other keys cause. */
+  private readonly storedAt = new WeakMap<StoreEntryState, string>();
   /** Every write waits for the previous one and snapshots the map when it runs (R-51 — two
    *  overlapping full-file rewrites could otherwise land out of order and resurrect a stale
    *  pending entry, or race the same `rename` target). */
@@ -319,7 +324,9 @@ export class JsonFileIdempotencyStore implements IdempotencyStore {
           const map = new Map<string, StoreEntryState>();
           for (const [key, record] of Object.entries(parsed.entries ?? {})) {
             const entry = loadedEntry(record?.entry);
-            if (entry) map.set(key, entry);
+            if (!entry) continue;
+            map.set(key, entry);
+            if (typeof record.storedAt === 'string') this.storedAt.set(entry, record.storedAt);
           }
           this.loaded = map;
           return map;
@@ -395,7 +402,9 @@ export class JsonFileIdempotencyStore implements IdempotencyStore {
     const entries: StoreFileShape['entries'] = {};
     const now = new Date().toISOString();
     for (const [key, value] of map) {
-      entries[key] = { storedAt: now, entry: value };
+      const storedAt = this.storedAt.get(value) ?? now;
+      this.storedAt.set(value, storedAt);
+      entries[key] = { storedAt, entry: value };
     }
     const shape: StoreFileShape = { entries };
     await mkdir(dirname(this.filePath), { recursive: true });
