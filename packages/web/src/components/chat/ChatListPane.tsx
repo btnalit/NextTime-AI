@@ -340,6 +340,7 @@ export function ChatListPane({
                         <div className="chat-row-line1">
                           <span
                             className={`data-row-title chat-row-title-text${chat.title === null ? ' text-3' : ''}`}
+                            title={chatTitle(chat, t)}
                           >
                             {chatTitle(chat, t)}
                           </span>

@@ -175,7 +175,7 @@ export function PlatformAdminAgentPage({
           )}
           <p className="text-3" data-testid="admin-agent-proposals-link">
             {t('它提出的管理员提案在', 'The admin proposals it makes are in')}{' '}
-            <RouteLink href={hrefs.platformAdminProposals()}>
+            <RouteLink href={hrefs.platformAdminProposals()} className="link-inline">
               {t('平台 · 管理员提案', 'Platform · Admin proposals')}
             </RouteLink>
             {t('。', '.')}
