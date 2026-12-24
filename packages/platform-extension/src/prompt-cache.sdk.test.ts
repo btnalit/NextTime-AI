@@ -30,7 +30,9 @@ import { type FakeKernel, startFakeKernel } from './test-support/fake-kernel.js'
  * prompt and tools are byte-identical, and that the earlier request's messages up to its
  * breakpoint are repeated byte for byte at the start of the later one — across tool calls within a
  * turn and across turns. The live context (legacy 229) is part of that repeated prefix: placed
- * once, then repeated unchanged, with only what changed since appended last.
+ * once, then repeated unchanged. What changed since is, in entry mode, one more message of the
+ * session and stays there (legacy 1191; `append-only.sdk.test.ts` has every way it changes, on every
+ * provider API); in interactive mode it is appended last to the one request (legacy 1194).
  *
  * Every case runs twice: once for a model without and once with `compat.supportsMidConvoEffort`,
  * for which pi-ai appends an empty `system` effort message after the conversation (the Claude 5.x
@@ -245,11 +247,13 @@ describe.each(MODELS)('prompt cache: what each request repeats ($models)', ({ mi
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  // Interactive mode injects the same live context the same way (no Turn correlation).
+  // Interactive mode injects the same live context (no Turn correlation).
   const MODES = [
     { mode: 'entry', heading: 'NextTime entry context', turnMarker: true },
     { mode: 'interactive', heading: 'NextTime interactive-session context', turnMarker: false },
   ] as const;
+
+  const [ENTRY, INTERACTIVE] = MODES;
 
   /** Two gate Operations; entry mode re-reads them every turn (legacy 228). */
   const GATE_OPERATIONS = [
@@ -374,114 +378,95 @@ describe.each(MODELS)('prompt cache: what each request repeats ($models)', ({ mi
     },
   );
 
-  it.each(MODES)(
-    '$mode mode: a change in the middle of a turn goes last as an update of that section only; a change at the next turn is placed after its prompt',
-    async (mode) => {
-      const requests = await runTwoTurns(mode, (read) => ({
-        // Turn 1's second call sees a second approval; turn 2 sees a finished Task instead.
-        pendingApprovals:
-          read === 1
-            ? [{ actionRequestId: 'ar-1', title: 'Approval 1' }]
-            : read === 2
-              ? [
-                  { actionRequestId: 'ar-1', title: 'Approval 1' },
-                  { actionRequestId: 'ar-2', title: 'Approval 2' },
-                ]
-              : [],
-        tasks: read >= 3 ? [{ taskId: 't-1', status: 'completed' }] : [],
-        facts: [reobservedFact(read)],
-        precedents: [],
-      }));
-      const [first, second, third, fourth] = requests as [Json, Json, Json, Json];
+  /** Turn 1's second call sees a second approval; turn 2 sees a finished Task instead. */
+  const changing = (read: number) => ({
+    pendingApprovals:
+      read === 1
+        ? [{ actionRequestId: 'ar-1', title: 'Approval 1' }]
+        : read === 2
+          ? [
+              { actionRequestId: 'ar-1', title: 'Approval 1' },
+              { actionRequestId: 'ar-2', title: 'Approval 2' },
+            ]
+          : [],
+    tasks: read >= 3 ? [{ taskId: 't-1', status: 'completed' }] : [],
+    facts: [reobservedFact(read)],
+    precedents: [],
+  });
 
-      // Turn 1, call 2: the snapshot stays put and inside the cached prefix; the update is last,
-      // uncached, and carries the changed section only.
-      expect(contextMessageIndexes(second, mode.heading)).toEqual([1, lastAt(second)]);
-      const update = textOf(lastOf(second));
-      expect(update).toContain(`${mode.heading} — update`);
-      expect(update).toContain('Approval 2');
-      expect(update).not.toContain('Approval 1');
-      expect(update).not.toContain('recorded facts');
-      expect(JSON.stringify(lastOf(second))).not.toContain('cache_control');
-      expect(breakpoints(second)[0]?.[0]).toBe(lastAt(second) - 1);
-      expectEachRequestReadsThePreviousWrite([first, second]);
+  it('entry mode: a change in the middle of a turn and one at the next turn cost no more than their own text', async () => {
+    const requests = await runTwoTurns(ENTRY, changing);
+    for (const request of requests) {
+      const points = breakpoints(request);
+      expect(points).toHaveLength(1);
+      expect(points[0]?.[0]).toBe(lastAt(request));
+    }
+    expectEachRequestReadsThePreviousWrite(requests);
+    const said = contextMessageIndexes(requests[3] as Json, ENTRY.heading);
+    expect(said).toHaveLength(3);
+    expect(textOf(messagesOf(requests[3] as Json)[said[2] as number])).toContain('t-1');
+  });
 
-      // Turn 2: the changed context is placed after the new prompt and the old one is gone — the
-      // one cache write this costs is turn 1's messages after its prompt.
-      expect(contextMessageIndexes(third, mode.heading)).toEqual([lastAt(third)]);
-      expect(textOf(lastOf(third))).toContain('t-1');
-      expect(textOf(lastOf(third))).not.toContain('Approval');
-      expect(prefixThrough(third, 0, 0)).toBe(prefixThrough(second, 0, 0));
-      // Turn 2, call 2: unchanged since the turn started — no update, read from cache.
-      expect(contextMessageIndexes(fourth, mode.heading)).toEqual([lastAt(third)]);
-      expectEachRequestReadsThePreviousWrite([third, fourth]);
-    },
-  );
+  it('interactive mode: a change in the middle of a turn goes last as an update of that section only; a change at the next turn is placed after its prompt', async () => {
+    const mode = INTERACTIVE;
+    const requests = await runTwoTurns(mode, changing);
+    const [first, second, third, fourth] = requests as [Json, Json, Json, Json];
 
-  it.each(MODES)(
-    '$mode mode: a Fact recorded in the middle of a turn — the snapshot stays byte-identical in the cached prefix and the update carries only that Fact',
-    async (mode) => {
-      /** A 20-Fact recency sample, newest first, with `newest` the latest recorded. */
-      const sampleOf = (newest: number) => ({
-        facts: Array.from({ length: 20 }, (_, index) => {
-          const n = newest - index;
-          return {
-            id: `fact-${String(n).padStart(2, '0')}`,
-            linkType: 'runs_on',
-            sourceObjectId: `obj-${n}`,
-            targetObjectId: 'host-1',
-            properties: { port: 8000 + n },
-          };
-        }),
-        factCountsByLinkType: [{ linkType: 'runs_on', count: newest + 20 }],
-      });
-      // Turn 1's second call: a collector recorded fact-21 while the agent was calling a tool.
-      const requests = await runTwoTurns(mode, (read) => sampleOf(read === 1 ? 20 : 21));
-      const [first, second] = requests as [Json, Json];
-
-      expect(stripMarkers(messagesOf(second)[1])).toBe(stripMarkers(messagesOf(first)[1]));
-      expectEachRequestReadsThePreviousWrite([first, second]);
-      const last = lastOf(second);
-      const update = textOf(last);
-      expect(update).toContain(`${mode.heading} — update`);
-      expect(update.match(/"id":"fact-\d+"/g)).toEqual(['"id":"fact-21"']);
-      expect(update).toContain('- id "fact-01"');
-      expect(update.length).toBeLessThan(textOf(messagesOf(first)[1]).length / 2);
-      expect(update).toContain('- "runs_on": 41');
-      expect(update).not.toContain('enumerate the link type');
-      expect(JSON.stringify(last)).not.toContain('cache_control');
-      expect(breakpoints(second)[0]?.[0]).toBe(lastAt(second) - 1);
-    },
-  );
-
-  it('entry mode: a failed read keeps the snapshot cached and goes last as an uncached not-refreshed notice', async () => {
-    process.env.NEXTTIME_MODE = 'entry';
-    let reads = 0;
-    kernel.setHandler('get_entry_context', () => {
-      reads += 1;
-      return reads === 2
-        ? { ok: false, error: { code: 'internal', message: 'kernel unavailable' } }
-        : { ok: true, result: { tasks: [{ taskId: 't-1', status: 'running' }] } };
-    });
-    kernel.setHandler('list_allowed_operations', () => ({ ok: true, result: { items: [] } }));
-    kernel.setHandler('get_object', () => ({ ok: true, result: { id: 'obj-1', type: 'Host' } }));
-    kernel.setHandler('report_turn', () => ({ ok: true, result: {} }));
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    anthropic = await startFakeAnthropic([
-      { toolUse: { name: 'get_object', input: { objectId: 'obj-1' } } },
-      { text: 'obj-1 is a host.' },
-    ]);
-    ({ session } = await sessionAgainst(anthropic, tmpDir, true, midConvoEffort));
-    await session.prompt('<!--nexttime:turn_id=turn-1-->\nWhat is obj-1?');
-    errorSpy.mockRestore();
-
-    const [first, second] = anthropic.requests as [Json, Json];
-    expectEffortTail([first, second]);
-    expect(contextMessageIndexes(second, 'NextTime entry context')).toEqual([1, lastAt(second)]);
-    expect(textOf(lastOf(second))).toContain('not refreshed');
+    // Turn 1, call 2: the snapshot stays put and inside the cached prefix; the update is last,
+    // uncached, and carries the changed section only.
+    expect(contextMessageIndexes(second, mode.heading)).toEqual([1, lastAt(second)]);
+    const update = textOf(lastOf(second));
+    expect(update).toContain(`${mode.heading} — update`);
+    expect(update).toContain('Approval 2');
+    expect(update).not.toContain('Approval 1');
+    expect(update).not.toContain('recorded facts');
     expect(JSON.stringify(lastOf(second))).not.toContain('cache_control');
     expect(breakpoints(second)[0]?.[0]).toBe(lastAt(second) - 1);
     expectEachRequestReadsThePreviousWrite([first, second]);
+
+    // Turn 2: the changed context is placed after the new prompt and the old one is gone — the
+    // one cache write this costs is turn 1's messages after its prompt.
+    expect(contextMessageIndexes(third, mode.heading)).toEqual([lastAt(third)]);
+    expect(textOf(lastOf(third))).toContain('t-1');
+    expect(textOf(lastOf(third))).not.toContain('Approval');
+    expect(prefixThrough(third, 0, 0)).toBe(prefixThrough(second, 0, 0));
+    // Turn 2, call 2: unchanged since the turn started — no update, read from cache.
+    expect(contextMessageIndexes(fourth, mode.heading)).toEqual([lastAt(third)]);
+    expectEachRequestReadsThePreviousWrite([third, fourth]);
+  });
+
+  it('interactive mode: a Fact recorded in the middle of a turn — the snapshot stays byte-identical in the cached prefix and the update carries only that Fact', async () => {
+    const mode = INTERACTIVE;
+    /** A 20-Fact recency sample, newest first, with `newest` the latest recorded. */
+    const sampleOf = (newest: number) => ({
+      facts: Array.from({ length: 20 }, (_, index) => {
+        const n = newest - index;
+        return {
+          id: `fact-${String(n).padStart(2, '0')}`,
+          linkType: 'runs_on',
+          sourceObjectId: `obj-${n}`,
+          targetObjectId: 'host-1',
+          properties: { port: 8000 + n },
+        };
+      }),
+      factCountsByLinkType: [{ linkType: 'runs_on', count: newest + 20 }],
+    });
+    // Turn 1's second call: a collector recorded fact-21 while the agent was calling a tool.
+    const requests = await runTwoTurns(mode, (read) => sampleOf(read === 1 ? 20 : 21));
+    const [first, second] = requests as [Json, Json];
+
+    expect(stripMarkers(messagesOf(second)[1])).toBe(stripMarkers(messagesOf(first)[1]));
+    expectEachRequestReadsThePreviousWrite([first, second]);
+    const last = lastOf(second);
+    const update = textOf(last);
+    expect(update).toContain(`${mode.heading} — update`);
+    expect(update.match(/"id":"fact-\d+"/g)).toEqual(['"id":"fact-21"']);
+    expect(update).toContain('- id "fact-01"');
+    expect(update.length).toBeLessThan(textOf(messagesOf(first)[1]).length / 2);
+    expect(update).toContain('- "runs_on": 41');
+    expect(update).not.toContain('enumerate the link type');
+    expect(JSON.stringify(last)).not.toContain('cache_control');
+    expect(breakpoints(second)[0]?.[0]).toBe(lastAt(second) - 1);
   });
 
   it('worker mode: the Task context sits before the kickoff, identical on every call, so the cached prefix covers it', async () => {
@@ -546,7 +531,8 @@ describe.each(MODELS)('prompt cache: what each request repeats ($models)', ({ mi
     );
     expectEachRequestReadsThePreviousWrite(requests);
   });
-  it('worker mode: the budget notice goes last and uncached, the breakpoint stays on the history, and each call still reads the previous write (legacy 967)', async () => {
+
+  it('worker mode: the budget notice is said once and stays, and each call still reads the previous write (legacy 967)', async () => {
     process.env.NEXTTIME_MODE = 'worker';
     process.env.TASK_ID = 'task-cache-test';
     // The fake endpoint reports 10 input and 5 output tokens per call: 15 charged each. With 60
@@ -596,26 +582,13 @@ describe.each(MODELS)('prompt cache: what each request repeats ($models)', ({ mi
     expectEffortTail(requests);
     const notice = 'NextTime budget notice';
     for (const [index, request] of requests.entries()) {
-      const messages = messagesOf(request);
-      const last = lastOf(request);
       const points = breakpoints(request);
       expect(points).toHaveLength(1);
-      if (index < 2) {
-        expect(JSON.stringify(request)).not.toContain(notice);
-        expect(points[0]?.[0]).toBe(lastAt(request));
-        continue;
-      }
-      // The notice is the last message, byte-identical on both calls, and carries no marker; the
-      // breakpoint sits on the tool result before it.
-      expect(textOf(last)).toContain(notice);
-      expect(stripMarkers(last)).toBe(stripMarkers(lastOf(requests[2] as Json)));
-      expect(JSON.stringify(last)).not.toContain('cache_control');
-      expect(points[0]?.[0]).toBe(lastAt(request) - 1);
-      expect(JSON.stringify(messages[lastAt(request) - 1])).toContain('tool_result');
+      expect(points[0]?.[0]).toBe(lastAt(request));
+      expect(contextMessageIndexes(request, notice)).toEqual(
+        index < 2 ? [] : [lastAt(requests[2] as Json)],
+      );
     }
-    // The call that first carries the notice still reads what the call before it wrote, and the
-    // call after it reads what it wrote: the notice never sits inside a cached prefix.
     expectEachRequestReadsThePreviousWrite(requests);
-    expect(cachedPrefix(requests[3] as Json)).not.toContain(notice);
   });
 });

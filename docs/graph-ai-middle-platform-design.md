@@ -615,7 +615,7 @@ flowchart TB
 
 `NEXTTIME_MODE` 决定行为：
 
-| 模式 | 运行处 | 注册的工具 | `context` 注入 | 会话回传 |
+| 模式 | 运行处 | 注册的工具 | 注入的上下文 | 会话回传 |
 |------|--------|-----------|---------------|---------|
 | `entry` | 每用户入口容器 | 图的 observe 组（含 `get_task`）、Handle 内各门的 **observe 类 Operation**（投影为 `<gate>.<op>` 工具）、`find_operations` / `find_workers` / `find_procedures`、`invoke_worker`、`request_connection`、`record_decision`、`propose_*`；与 §5.1.4 能力上限一致；S1 只注册图的 observe 组 | 该用户的待审批、进行中的 Task、图概览（按关系类型的事实计数）、最近记录的 Fact、先例（目前恒为空，`gateway/handlers.ts` 的 `precedents: []`）；不含门与 Procedure 摘要，入口 agent 用 `find_operations` / `find_procedures` 现查 | 每轮回传 Turn 与决策 |
 | `worker` | Worker 容器 | 门的 Operation（observe 经 `observe_operation` 直接调、不看门范围，§11"门上的观察"；execute 经 `request_action`、限 Handle 内的门）、`report_result`（事实与提议经结果契约的 `factsToAssert` / `proposedSkill` / `proposedOperations` 交回，不注册独立的 `assert_fact` / `propose_*` 工具） | Task 输入、相关 Fact、装载的 Skill | 全量 JSONL + 结果契约 |
@@ -626,7 +626,20 @@ flowchart TB
 
 **接口注入的机制**：扩展启动时向内核请求 Handle 内允许的 Operation 列表（含参数 schema 与说明），逐个注册为 pi 工具 `<gate>.<op>`；工具调用 → observe 类直接经内核转门；execute 类由 `tool_call` 拦截转 `request_action`。Worker 从头到尾只看到工具名与参数，看不到传输、地址、凭证。拦截是便利闸门，安全边界在 gateway。
 
-**注入位置与提示缓存**：`context` 注入的消息不持久化，每次调用重算。`entry` / `interactive` 的注入是实时状态，按快照放置：一次运行（`before_agent_start`）的首次调用把它放在最新一条消息（即用户这一轮的输入）之后，之后每次调用都在同一位置逐字节重复同一条，于是它和它之前的历史一起落在上一次调用写下的缓存前缀里；每次调用仍读一次内核，内容没变就什么都不加，运行中途某段变了（Task 结束、新的审批、新记录的 Fact）只把变了的部分作为"更新"放在最后——列表段只列新增或改变的条目和已不在的条目（有 id 的只写 id），图概览只列变了的计数，比整段还长时才整段重发（不缓存，缓存断点留在它之前的历史上，`before_provider_request` 把 pi-ai 放在最后一条消息上的断点前移）；下一次运行开始时内容变了才在新输入之后重新放置、旧快照撤掉（代价是旧快照之后的历史重写一次缓存，计在这一 Turn 的首次调用里），没变就留在原位。快照加更新始终等于当前状态；某次读内核失败（出错、超时、结果不成形）时快照留在原位，最后放上一次的更新并注明「本次未刷新、可能已过期」，不把旧状态当成当前状态。渲染时去掉 Fact 的观测簿记字段（`activityId`、`observationId`、`lastObservationId`、`lastObservedAt`）和空值，采集器重复观测同一 Fact 不再改变注入内容（这些字段 `explain` 仍可查）。`worker` 的注入每次运行只算一次，放在启动消息之前的固定位置，随前缀一起缓存。按前缀自动缓存的 provider（DeepSeek、OpenAI）不带断点，同样只有快照之后的部分是新的。实现见 `packages/platform-extension/src/modes/live-context.ts` 与 `prompt-cache.ts`，回归测试 `prompt-cache.sdk.test.ts` 用真实 pi-ai 构造的请求逐字节比对；预发真实模型阶段的 `STEP real-usage-entry turn_call=first|later|unattributed` 按"每个 Turn 首次 / 后续调用"拆分入口用量（按调用时刻归属 Turn，未归属的单独计数），`STEP real-usage-entry-call` 逐次列出每次调用。
+**历史只往后加（遗留 1191）**：已经发给模型的内容不撤回、不挪动、不改写，每次请求逐字节重复上一次请求，只在末尾追加。前缀缓存靠它命中，有没有缓存断点的 provider 都一样；会核对历史的模型也靠它才继续回答。
+
+- **`entry` 的实时状态是会话里的消息**（pi 的 `custom_message` 条目，`display: false`）。两个时机写入：一次运行开始时，写在用户这一轮输入之后；一批工具跑完、后面还有调用时，写在工具结果之后。两处各读一次内核（`get_entry_context`），没有变化就什么都不写。第一条是整份状态，以后每条只写变化：列表段只列新增或改变的条目和已不在的条目，图概览只列变了的计数。各条更新合起来比整份还长时改写一份整份，并写明取代前面所有的状态和更新，所以一段状态最多占两份整份，总量由压缩线封顶。
+- **模型已经被告知的状态从会话本身算出来**（条目的 `details` 存各节内容，不发给模型），不靠进程内存：容器重建、切到别的对话再切回来都接得上。上一轮写进去的 Task 结果，下一轮仍看得见。读内核失败时写一条「可能已过期」，只写一次；读回来又没有变化时写一条「仍是当前状态」。被停止的运行不会把状态留给下一次运行。
+- **状态消息不进压缩的输入。** 最后一份整份被压缩掉以后，在下一次调用前重写一份整份，写明它也取代摘要里的任何状态。
+- **状态只对写它时的可见范围有效（遗留 1195）。** `get_entry_context` 带一个不透明的 `visibilityKey`，由图读取的读者（工作区、本人、能否看到所有 Operation 草稿）算出。内核上一次给的值和某条状态写入时的值不同，那条状态不再自动发给模型，之前的推理内容一起去掉，按现在的权限重写一份整份。进程还没读到过这个值之前，会话里已有的状态也不发。旧文字仍在会话文件里，智能体自己的 `read` / `bash` 读得到，与它调用工具得到的结果同一档（遗留 1075）。以后给 Source 加上可以改的可见范围时，这个值要跟着改，`visibility-key.guard.test.ts` 会红。
+- **渲染时去掉** Fact 的观测簿记字段（`activityId`、`observationId`、`lastObservationId`、`lastObservedAt`）和空值，采集器重复观测同一 Fact 不算变化（这些字段 `explain` 仍可查）。
+- **`worker`** 的 Task 上下文放在启动消息之前的固定位置，整个运行不变；预算提醒是会话里的一条消息，只说一次。
+
+**例外，各断一次，之后接上**：工具清单变化（门接入或撤下，工具清单排在请求最前面）、系统提示变化（发版、Skill 变化）、换模型、压缩、图片超过预算（一次腾到五分之三，不是每来一张换一张）、可见范围变化后的重置。断开之前的推理内容，会核对历史的模型会用 400 拒绝；扩展认出这一种拒绝（错误文字里固定的那一句）后去掉之前的推理内容再问一次，会话里留一条 `nexttime-reasoning-cut` 标记，以后每次请求都按同一处去掉，所以前缀只变一次。同一处标记只重问一次，再失败按原样报错；两次调用都计入用量。不核对历史的模型不触发，请求不变。
+
+**`interactive` 不在内（遗留 1194）**：它的会话文件在本人机器上，状态不写进去，仍由 `context` 钩子每次拼进请求（一次运行内快照加更新，换一轮时重新放置，缓存断点留在历史上），状态变化时前缀照旧会断。
+
+实现见 `packages/platform-extension/src/modes/session-context.ts` 与 `reasoning-cut.ts`（`interactive`：`live-context.ts` 与 `prompt-cache.ts`）。`append-only.sdk.test.ts` 用真实 pi 在 llm-proxy 支持的三种接口上逐处比对相邻两次请求，假上游会核对历史；pi 漂移检测也跑它。预发真实模型阶段的 `STEP real-usage-entry turn_call=first|later|unattributed` 按"每个 Turn 首次 / 后续调用"拆分入口用量（按调用时刻归属 Turn，未归属的单独计数），`STEP real-usage-entry-call` 逐次列出每次调用。
 
 ### 7.5 Gatekeeper：通用传输种类 + 接口清单
 

@@ -197,7 +197,7 @@ describe('renderEntryContextUpdate', () => {
       '### Running tasks',
       '### Knowledge graph overview — active Facts per link type (complete counts) — changes since the same section above',
     ]);
-    expect(update).toContain('replaces the same section there in full');
+    expect(update).toContain('replaces the same section above in full');
   });
 
   it('a section that is gone reads "(none now)"; a section that appears is repeated in full', () => {
