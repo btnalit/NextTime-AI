@@ -17,7 +17,9 @@
 // the stage and where its tasks stand, how much of each lane's queue is merged, and what the next
 // host upgrade still waits for. And from docs/state/journeys.json (scripts/guards/journeys.mjs): how
 // many gaps the journeys' verification still has, which are to be closed before the next host
-// upgrade, and each gap whose task is merged while the table still lists it.
+// upgrade, and each gap whose task is merged while the table still lists it. And the loop's three
+// numbers (dev-loop §7): how much of what the stage promised is merged, how many P1 and P2 findings
+// came up only after the merge, and, with --github, how fast the queue's items get merged.
 //
 //   --github          also list open pull requests that went quiet, merged pull requests of other
 //                     accounts that went in without a seat their route requires (dev-loop §2.1),
@@ -56,10 +58,13 @@ import { pathToFileURL } from 'node:url';
 import { claimLine, claimsOf, claimsPart } from './claims.mjs';
 import { JOURNEYS_STATE, checkout, lintJourneys, openGaps, readJourneys } from './guards/journeys.mjs';
 import {
+  FOUND_IN,
   STATUS,
   STATUS_HISTORY,
+  closedLegacyRows,
   compareVersions,
   fileSize,
+  foundIn,
   git,
   isDay,
   isOpenRow,
@@ -79,6 +84,7 @@ import { REVIEW_MAP, prLabels, pullFiles, route } from './review-route.mjs';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
+const MINUTE = 60_000;
 const UNATTENDED_HOURS = 24;
 const RED_CONCLUSIONS = ['failure', 'timed_out', 'startup_failure'];
 const GREEN_CONCLUSIONS = ['success', 'neutral'];
@@ -655,6 +661,133 @@ function assessJourneys(input, items, add) {
   );
 }
 
+/** `size` days up to `now`, and the same number of days before them: `[{ from, to }, { from, to }]`, ms. */
+const windows = (now, days) => [0, 1].map((back) => ({ from: now - (back + 1) * days * DAY, to: now - back * days * DAY }));
+const within = (time, { from, to }) => time > from && time <= to;
+
+/** The middle value; of an even number of values, the mean of the two in the middle. */
+export function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Efficiency: the queue's items merged in the last `goals.speedDays` days and, on the same line, the
+ * median time from opening a code pull request to merging it, which is where to look when the first
+ * number drops. Both against the days before.
+ */
+function assessSpeed(input, items, add) {
+  const days = input.cfg.goals.speedDays;
+  const [now, before] = windows(input.now, days);
+  // A pull request merged after `reach` is in the list; of earlier ones it says nothing.
+  const reach = input.mergedPullsReach ?? -Infinity;
+  if (reach > now.from) {
+    add('goal-speed', 'no-sample', '协调线程', `效率：读到的已关闭 PR 只到 ${utcDay(reach)}，不够近 ${days} 天，这次没算`);
+    return;
+  }
+  const mergedAt = new Map(input.mergedPulls.map((p) => [p.number, Date.parse(p.merged_at)]));
+  const done = items.filter((i) => i.merged).map((i) => Math.max(...i.mergedBy.map((n) => mergedAt.get(n) ?? -Infinity)));
+  const code = input.mergedPulls.filter((p) => commitType(p.title) !== 'docs' && !/^chore\(main\):/.test(p.title));
+  const of = (window) => {
+    const minutes = code.filter((p) => within(Date.parse(p.merged_at), window)).map((p) => (Date.parse(p.merged_at) - Date.parse(p.created_at)) / MINUTE);
+    return { items: done.filter((t) => within(t, window)).length, pulls: minutes.length, minutes: minutes.length > 0 ? Math.round(median(minutes)) : undefined };
+  };
+  const took = ({ pulls, minutes }) => (pulls > 0 ? `${minutes} 分钟（${pulls} 个）` : '没有样本');
+  const [last, earlier] = [of(now), reach > before.from ? undefined : of(before)];
+  const began = Date.parse(input.stage.stage.since);
+  const partly = began > before.from ? `，阶段 ${input.stage.stage.since} 才开始` : '';
+  add(
+    'goal-speed',
+    'ok',
+    '协调线程',
+    `效率：近 ${days} 天合入 ${last.items} 个队列项，代码 PR 从开到合入的中位时间 ${took(last)}；` +
+      (earlier ? `前 ${days} 天 ${earlier.items} 个${partly}，中位 ${took(earlier)}` : `前 ${days} 天无样本：读到的已关闭 PR 只到 ${utcDay(reach)}`),
+  );
+}
+
+/**
+ * Completeness: of what the stage promised (its exits, and each input row that has tasks), how much
+ * is kept: the exit is met, or every task of the row is merged. What was promised and declined in
+ * the same row counts by its tasks; whether it works on the host is the exits' `state`.
+ */
+function assessKept(input, items, add) {
+  if (input.pullsUnread || input.mergedPullsUnread) {
+    add('goal-done', 'no-sample', '协调线程', '完成度：GitHub 上的 PR 这次没读全，刚合入的可能没算进来，这次没算');
+    return;
+  }
+  const { exits, inputs = [] } = input.stage;
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const rows = inputs.filter((i) => i.tasks);
+  const kept = rows.filter((i) => i.tasks.every((id) => byId.get(id).merged));
+  const met = exits.filter((e) => e.state === 'met');
+  const total = exits.length + rows.length;
+  const now = kept.length + met.length;
+  let recent = '';
+  const days = input.cfg.goals.speedDays;
+  const [last] = windows(input.now, days);
+  if (input.mergedPulls === undefined) recent = '；没有读 GitHub，只按 stage.json 记下的算';
+  else if ((input.mergedPullsReach ?? -Infinity) <= last.from) {
+    const mergedAt = new Map(input.mergedPulls.map((p) => [p.number, Date.parse(p.merged_at)]));
+    const keptAt = (row) => Math.max(...row.tasks.flatMap((id) => byId.get(id).mergedBy).map((n) => mergedAt.get(n) ?? -Infinity));
+    recent = `；近 ${days} 天新兑现输入 ${kept.filter((r) => within(keptAt(r), last)).length} 行`;
+  }
+  add(
+    'goal-done',
+    'ok',
+    '协调线程',
+    `完成度：阶段答应的 ${total} 行兑现了 ${now} 行（${Math.round((100 * now) / total)}%）：出口达成 ${met.length} / ${exits.length}，任务全部合入的输入 ${kept.length} / ${rows.length}${recent}`,
+  );
+}
+
+/**
+ * Quality: the P1 and P2 findings of the last `goals.qualityDays` days that came up only after the
+ * merge (FOUND_IN), so every check before it had let them through. Rows that do not say where they
+ * were found are not counted, and while none does there is no number, which is not 0.
+ */
+function assessEscapes(input, add) {
+  const days = input.cfg.goals.qualityDays;
+  if (input.legacy === undefined || input.legacyClosed === undefined) {
+    add('goal-quality', 'no-sample', '协调线程', `质量：读不到遗留表或 ${STATUS_HISTORY}，这次没算`);
+    return;
+  }
+  const found = [...input.legacy, ...input.legacyClosed].map((row) => ({ level: row.level, ...foundIn(row) })).filter((r) => r.layer);
+  if (found.length === 0) {
+    add('goal-quality', 'no-sample', '协调线程', '质量：遗留行还没有记发现于哪一层，合入之后才发现的有几条算不出');
+    return;
+  }
+  const [now, before] = windows(input.now, days);
+  const escaped = found.filter((r) => ['P1', 'P2'].includes(r.level) && FOUND_IN[r.layer] === 'after');
+  const of = (window) => escaped.filter((r) => within(Date.parse(`${r.day}T00:00:00Z`), window));
+  const last = of(now);
+  const layers = Object.keys(FOUND_IN)
+    .map((layer) => [layer, last.filter((r) => r.layer === layer).length])
+    .filter(([, n]) => n > 0)
+    .map(([layer, n]) => `${layer} ${n}`);
+  const first = found.map((r) => r.day).sort()[0];
+  const since = Date.parse(`${first}T00:00:00Z`);
+  const compared = since > now.from ? `；${first} 起才记发现于哪一层，这 ${days} 天没记满` : since > before.from ? `；前 ${days} 天没记满，不比` : `；前 ${days} 天 ${of(before).length} 条`;
+  add(
+    'goal-quality',
+    'ok',
+    '协调线程',
+    `质量：近 ${days} 天登记的遗留里，合入之后才发现的 P1、P2 有 ${last.length} 条${layers.length > 0 ? `（${layers.join('、')}）` : ''}${compared}`,
+  );
+}
+
+/**
+ * The loop's three numbers (dev-loop §7), reported every day beside a window to compare with. They
+ * only report: no line is drawn yet. `items` is stageProgress, undefined when the stage cannot be used.
+ */
+function assessGoals(input, items, add) {
+  if (items) {
+    if (input.mergedPullsUnread) add('goal-speed', 'no-sample', '协调线程', '效率：读不到近来合入的 PR（GitHub 调用失败），这次没算');
+    else if (input.mergedPulls !== undefined) assessSpeed(input, items, add);
+    assessKept(input, items, add);
+  }
+  assessEscapes(input, add);
+}
+
 /**
  * How many days in a row each finding has needed action (dev-loop §7). `state` is the parsed patrol
  * state file, whose `acts` (`{ "<key>": { since, last } }`) the previous run left; `today` is a UTC
@@ -1102,6 +1235,7 @@ export function assess(input) {
   const items = assessStage(input, add);
   // A gap names a task of the stage, so without a usable stage there is nothing to judge it by.
   if (items) assessJourneys(input, items, add);
+  assessGoals(input, items, add);
 
   // 6. Optional readings.
   if (input.memoryIndexSize !== undefined) {
@@ -1380,6 +1514,12 @@ function collect(args) {
   } catch {
     legacy = undefined;
   }
+  let legacyClosed;
+  try {
+    legacyClosed = closedLegacyRows(readRepoFile(STATUS_HISTORY));
+  } catch {
+    legacyClosed = undefined;
+  }
   let legacyWeekAgo;
   const baseRev = git(['rev-list', '-1', `--before=${weekAgo}`, 'HEAD'])?.trim();
   const baseStatus = baseRev ? git(['show', `${baseRev}:${STATUS}`]) : undefined;
@@ -1404,6 +1544,7 @@ function collect(args) {
     tags,
     sizes: Object.fromEntries(Object.keys(cfg.docBudgets).map((f) => [f, fileSize(f)])),
     legacy,
+    legacyClosed,
     legacyWeekAgo,
     commits,
   };
@@ -1433,11 +1574,18 @@ function collect(args) {
 
   if (args.includes('--github')) {
     // About twenty requests in all; one that fails must not take the rest of the report with it.
-    const closedPage = (page) => ghJson(`repos/${repoSlug()}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
-    let closedFirst; // read once for the stage's lines and the merge audit below
+    // Closed pull requests, newest update first; a page is read once for the stage's lines, the
+    // three numbers and the merge audit below.
+    const pages = new Map();
+    const closedPage = (page) => {
+      if (!pages.has(page)) pages.set(page, ghJson(`repos/${repoSlug()}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`));
+      return pages.get(page);
+    };
     try {
-      closedFirst = closedPage(1);
-      input.mergedPulls = closedFirst.filter((p) => p.merged_at);
+      const closed = [...closedPage(1), ...closedPage(2)];
+      input.mergedPulls = closed.filter((p) => p.merged_at);
+      // Merged later than the oldest update that was read, a pull request is in the list.
+      if (closedPage(2).length === 100) input.mergedPullsReach = Date.parse(closed.at(-1).updated_at);
     } catch {
       input.mergedPullsUnread = true;
     }
@@ -1463,7 +1611,7 @@ function collect(args) {
       // Newest update first: a PR merged in the window was updated in it, so stop at the first page that reaches past it.
       const closed = [];
       for (let page = 1; ; page++) {
-        const batch = page === 1 && closedFirst ? closedFirst : closedPage(page);
+        const batch = closedPage(page);
         closed.push(...batch);
         if (batch.length < 100 || Date.parse(batch.at(-1).updated_at) < since) break;
       }
