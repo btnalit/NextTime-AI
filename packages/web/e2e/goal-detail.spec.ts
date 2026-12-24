@@ -217,6 +217,7 @@ const DETAIL = {
     {
       id: 'sr-fetch',
       stepKey: 'fetch',
+      kind: 'worker',
       introducedInRevision: 1,
       supersededInRevision: null,
       status: 'succeeded',
@@ -245,6 +246,7 @@ const DETAIL = {
     {
       id: 'sr-apply',
       stepKey: 'apply',
+      kind: 'worker',
       introducedInRevision: 1,
       supersededInRevision: null,
       status: 'waiting',
@@ -269,6 +271,7 @@ const DETAIL = {
     {
       id: 'sr-notify',
       stepKey: 'notify',
+      kind: 'worker',
       introducedInRevision: 1,
       supersededInRevision: 2,
       status: 'superseded',
@@ -285,6 +288,7 @@ const DETAIL = {
     {
       id: 'sr-remove-old',
       stepKey: 'remove-old',
+      kind: 'worker',
       introducedInRevision: 2,
       supersededInRevision: null,
       status: 'pending',
@@ -539,6 +543,101 @@ test.describe('S11 GO6: a goal’s pages with content (stand-in reads)', () => {
       await expect(diff.getByTestId('goal-revision-diff-body')).toContainText('remove-old');
       await page.screenshot({
         path: testInfo.outputPath(`goal-detail-${width}.png`),
+        fullPage: true,
+      });
+    });
+  }
+});
+
+// GO19: a plan a later version stored — a checkpoint and an operation step beside a Worker's.
+const PLAN_KINDS = {
+  steps: [
+    PLAN_V1.steps[0],
+    {
+      key: 'go',
+      kind: 'approval',
+      prompt: '三台主机的证书都要换。旧证书换完就失效，确认现在可以换吗？',
+      approver: { kind: 'gate', gatekeeperId: GATE },
+      timeoutSeconds: 24 * 3600,
+      dependsOn: ['fetch'],
+    },
+    {
+      key: 'apply',
+      kind: 'operation',
+      operation: { gatekeeperId: GATE, name: 'cert.replace' },
+      params: { hosts: ['web-1', 'web-2', 'web-3'], reload: true },
+      dependsOn: ['go'],
+      reconcile: {
+        check: {
+          gatekeeperId: GATE,
+          operation: 'cert.list',
+          expect: { path: 'expiring', op: 'eq', value: 0 },
+        },
+      },
+    },
+  ],
+};
+
+test.describe('GO19: a goal with steps this version does not run (stand-in reads)', () => {
+  test.skip(!OWNER_API_KEY, 'set WEB_E2E_BASE_URL and WEB_E2E_API_KEY to run this suite');
+
+  for (const width of [1440, 390] as const) {
+    test(`each kind of step and why the run stopped read at ${width}`, async ({
+      page,
+    }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await answerGoalReads(page);
+      const waits = { attempts: [], actions: [], attemptCount: 0, output: null };
+      await page.route('**/api/cap/get_goal', (route) =>
+        route.fulfill(
+          answer('get_goal', {
+            ...DETAIL,
+            pauseReason: 'needs_decision',
+            planRevision: { ...revision(2), plan: PLAN_KINDS },
+            steps: [
+              DETAIL.steps[0],
+              {
+                ...DETAIL.steps[0],
+                ...waits,
+                id: 'sr-go',
+                stepKey: 'go',
+                kind: 'approval',
+                status: 'ready',
+                endedAt: null,
+              },
+              {
+                ...DETAIL.steps[0],
+                ...waits,
+                id: 'sr-act',
+                stepKey: 'apply',
+                kind: 'operation',
+                status: 'pending',
+                endedAt: null,
+              },
+            ],
+          }),
+        ),
+      );
+      await page.route('**/api/cap/list_goal_unresolved_actions', (route) =>
+        route.fulfill(answer('list_goal_unresolved_actions', { items: [] })),
+      );
+      await loginAsOwner(page);
+      await page.goto(`/#/work/goals/${GOAL}`);
+
+      const steps = page.getByTestId('goal-step');
+      await expect(steps).toHaveCount(3, { timeout: 15_000 });
+      await expect(page.getByTestId('goal-step-kind')).toHaveText(['检查点', '操作步']);
+      await expect(page.getByTestId('goal-state-note')).toContainText(
+        '步骤「go」是检查点，这个版本的平台不执行这种步骤',
+      );
+      await expect(steps.nth(1)).toContainText('确认现在可以换吗？');
+      await expect(steps.nth(1)).toContainText('最多等 24 小时');
+      await expect(steps.nth(2)).toContainText('在门「cert-gate」上执行 cert.replace');
+      const params = steps.nth(2).getByTestId('goal-step-operation-params');
+      await params.getByText('动作的参数').click();
+      await expect(params).toContainText('web-2');
+      await page.screenshot({
+        path: testInfo.outputPath(`goal-step-kinds-${width}.png`),
         fullPage: true,
       });
     });

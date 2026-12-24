@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { GoalStepKind } from './enums.js';
 import {
   MAX_OUTPUT_PROBLEMS,
   OutputProblemSchema,
@@ -18,7 +19,8 @@ import { MAX_DECLARED_TOKEN_BUDGET } from './worker-definition.js';
  * validates and runs plans and by the wire that shows them (`wire/goal.ts`; the console's goal
  * pages, GO6). What each field means and the checks a plan passes beyond its shape (dependencies
  * acyclic, every reference published, predicates linted, no credentials) are the kernel's
- * `application/goal/plan.ts` — its module comment is the reference. Unknown fields are refused
+ * `application/goal/plan.ts` — its module comment is the reference. A step is one of three kinds
+ * (GO19, `GOAL_STEP_KIND_VALUES`); so far only `worker` steps are written and run. Unknown fields are refused
  * rather than ignored: a field the platform does not act on must not look like it is in force.
  */
 
@@ -243,9 +245,12 @@ export function workerSpecFieldsOf(spec: WorkerSpec): WorkerSpecField[] {
   return WORKER_SPEC_FIELD_VALUES.filter((field) => spec[field] !== undefined);
 }
 
-export const PlanStepSchema = z
+/** What the plan of a goal says of a step whose Worker runs it — the kind an entry that does not
+ *  say one is (GO19). */
+export const WorkerPlanStepSchema = z
   .object({
     key: StepKeySchema,
+    kind: z.literal('worker').optional(),
     worker: z
       .object({
         definitionId: z.guid(),
@@ -278,7 +283,114 @@ export const PlanStepSchema = z
   })
   .strict();
 
+export type WorkerPlanStep = z.infer<typeof WorkerPlanStepSchema>;
+
+/** GO19 (design §7.1): how the platform checks whether an operation step's own action took effect
+ *  when its outcome is unknown — a `StepReconcile` whose action is the step itself. */
+export const OperationStepReconcileSchema = StepReconcileSchema.pick({ check: true });
+
+/**
+ * GO19 (docs/procedure-steps-in-goals-design-2026-12-22.md §7.1): a step that is one call of a
+ * published execute-class Operation. The platform raises it for the goal's requester as an
+ * ActionRequest: no Worker, no output and no files for a later step to take. Confirming the plan
+ * does not approve it — policy and approval decide the request when it is raised. `digest`: the
+ * Operation's published definition the plan was made against, written by the kernel. `bindings` put
+ * their values in `params`.
+ */
+export const OperationPlanStepSchema = z
+  .object({
+    key: StepKeySchema,
+    kind: z.literal('operation'),
+    operation: z
+      .object({
+        gatekeeperId: z.guid(),
+        name: z.string().min(1).max(200),
+        digest: z.string().min(1).max(200).optional(),
+      })
+      .strict(),
+    params: z.record(z.string(), z.unknown()).optional(),
+    bindings: z.array(StepBindingSchema).min(1).max(MAX_STEP_BINDINGS).optional(),
+    dependsOn: z.array(StepKeySchema).max(MAX_PLAN_STEPS).optional(),
+    maxAttempts: z.number().int().min(1).max(MAX_STEP_ATTEMPTS).optional(),
+    reconcile: OperationStepReconcileSchema.optional(),
+    acceptance: z
+      .array(StepAcceptanceCheckSchema)
+      .min(1)
+      .max(MAX_STEP_ACCEPTANCE_CHECKS)
+      .optional(),
+  })
+  .strict();
+
+export type OperationPlanStep = z.infer<typeof OperationPlanStepSchema>;
+
+/** GO19 (design §19 D1): how long an approval step waits for its person when the plan does not say,
+ *  and the bounds of what it may say — five minutes to seven days. */
+export const DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS = 24 * 60 * 60;
+export const MIN_STEP_APPROVAL_TIMEOUT_SECONDS = 5 * 60;
+export const MAX_STEP_APPROVAL_TIMEOUT_SECONDS = 7 * 24 * 60 * 60;
+
+/** GO19 (design §8.3): who may decide an approval step — the goal's requester, or whoever may
+ *  approve actions on a gate (the requester themselves only when `requesterMayDecide`). */
+export const StepApproverSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('requester') }).strict(),
+  z
+    .object({
+      kind: z.literal('gate'),
+      gatekeeperId: z.guid(),
+      requesterMayDecide: z.boolean().optional(),
+    })
+    .strict(),
+]);
+
+export type StepApprover = z.infer<typeof StepApproverSchema>;
+
+/**
+ * GO19 (design §7.1): a checkpoint — a person answers `prompt` before the steps that depend on it
+ * may start. A checkpoint of the plan, not a control: it approves no action, and a plan without it
+ * exempts none (design I-G14).
+ */
+export const ApprovalPlanStepSchema = z
+  .object({
+    key: StepKeySchema,
+    kind: z.literal('approval'),
+    prompt: z.string().max(MAX_ACCEPTANCE_PROMPT_CHARS).regex(/\S/, 'says nothing to decide'),
+    approver: StepApproverSchema,
+    timeoutSeconds: z
+      .number()
+      .int()
+      .min(MIN_STEP_APPROVAL_TIMEOUT_SECONDS)
+      .max(MAX_STEP_APPROVAL_TIMEOUT_SECONDS)
+      .optional(),
+    dependsOn: z.array(StepKeySchema).max(MAX_PLAN_STEPS).optional(),
+  })
+  .strict();
+
+export type ApprovalPlanStep = z.infer<typeof ApprovalPlanStepSchema>;
+
+/** A step of a stored plan, whichever kind it is — what a plan read back holds. A plan being
+ *  written is held to {@link ProposedGoalPlanSchema}. */
+export const PlanStepSchema = z.discriminatedUnion('kind', [
+  WorkerPlanStepSchema,
+  OperationPlanStepSchema,
+  ApprovalPlanStepSchema,
+]);
+
 export type PlanStep = z.infer<typeof PlanStepSchema>;
+
+/** The kind of a plan's step: `worker` when the entry does not say. */
+export function planStepKind(step: Pick<PlanStep, 'kind'>): GoalStepKind {
+  return step.kind ?? 'worker';
+}
+
+/** Whether a Worker runs `step` — the one kind the advancer starts so far (GO19). */
+export function isWorkerPlanStep(step: PlanStep): step is WorkerPlanStep {
+  return planStepKind(step) === 'worker';
+}
+
+/** The acceptance checks `step` declares; an approval step declares none (GO19). */
+export function stepAcceptance(step: PlanStep): readonly StepAcceptanceCheck[] {
+  return step.kind === 'approval' ? [] : (step.acceptance ?? []);
+}
 
 /** S11 GO18: one thing a review check scores — what good looks like, and how much it counts. */
 export const ReviewCriterionSchema = z
@@ -312,18 +424,35 @@ export const ReviewCheckSchema = z
   .strict();
 export type ReviewCheck = z.infer<typeof ReviewCheckSchema>;
 
+/**
+ * RS2 (docs/pre-work-baseline-design-2026-12-23.md §5.1): what a check of the goal's own says of the
+ * time before the work — `change`: it does not hold yet, and the goal makes it hold; `hold`: it holds
+ * already and still does afterwards. A check that says neither is `change`.
+ */
+export const ACCEPTANCE_CHECK_INTENT_VALUES = ['change', 'hold'] as const;
+export const AcceptanceCheckIntentSchema = z.enum(ACCEPTANCE_CHECK_INTENT_VALUES);
+export type AcceptanceCheckIntent = z.infer<typeof AcceptanceCheckIntentSchema>;
+
+/** A check the platform makes, as the goal's own acceptance holds it: a step's, and — `observe_absent`
+ *  is always a change — its `intent` (RS2). This version reads an `intent` and does not act on it. */
+export const GoalPlatformCheckSchema = z.discriminatedUnion('kind', [
+  ObservePredicateCheckSchema.extend({ intent: AcceptanceCheckIntentSchema.optional() }),
+  ObserveAbsentCheckSchema,
+  FactPredicateCheckSchema.extend({ intent: AcceptanceCheckIntentSchema.optional() }),
+]);
+
+const RequesterConfirmCheckSchema = z
+  .object({
+    kind: z.literal('requester_confirm'),
+    key: StepKeySchema,
+    prompt: z.string().max(MAX_ACCEPTANCE_PROMPT_CHARS).regex(/\S/, 'says nothing to confirm'),
+  })
+  .strict();
+
 /** S11 GO4a: one acceptance check of the plan. */
 export const AcceptanceCheckSchema = z.discriminatedUnion('kind', [
-  ObservePredicateCheckSchema,
-  ObserveAbsentCheckSchema,
-  FactPredicateCheckSchema,
-  z
-    .object({
-      kind: z.literal('requester_confirm'),
-      key: StepKeySchema,
-      prompt: z.string().max(MAX_ACCEPTANCE_PROMPT_CHARS).regex(/\S/, 'says nothing to confirm'),
-    })
-    .strict(),
+  ...GoalPlatformCheckSchema.options,
+  RequesterConfirmCheckSchema,
   ReviewCheckSchema,
 ]);
 
@@ -337,6 +466,29 @@ export const GoalPlanSchema = z
   .strict();
 
 export type GoalPlan = z.infer<typeof GoalPlanSchema>;
+
+/** RS2: one acceptance check of a plan as it is submitted — with no `intent` to say. */
+const ProposedAcceptanceCheckSchema = z.discriminatedUnion('kind', [
+  ...StepAcceptanceCheckSchema.options,
+  RequesterConfirmCheckSchema,
+  ReviewCheckSchema,
+]);
+
+/**
+ * GO19: the plan `propose_goal` and `revise_goal` take — of the kinds of step this version runs,
+ * so `worker` steps only, and with no `kind` to say; nor (RS2) a check's `intent`.
+ * {@link GoalPlanSchema} is what a stored plan is read with: it knows them, so a goal a later version
+ * made still reads here, while nothing written here holds what an earlier version could not read.
+ */
+export const ProposedGoalPlanSchema = GoalPlanSchema.extend({
+  steps: z
+    .array(WorkerPlanStepSchema.omit({ kind: true }))
+    .min(1)
+    .max(MAX_PLAN_STEPS),
+  acceptance: z.array(ProposedAcceptanceCheckSchema).max(MAX_PLAN_ACCEPTANCE_CHECKS).optional(),
+});
+
+export type ProposedGoalPlan = z.infer<typeof ProposedGoalPlanSchema>;
 
 /**
  * S11 GO8b (I-G8): one draft Skill version a trial of a step mounts — what a person approves

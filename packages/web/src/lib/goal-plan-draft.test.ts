@@ -1,3 +1,4 @@
+import type { WorkerPlanStep } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import {
   GATE_ID,
@@ -419,9 +420,9 @@ describe('lib/goal-plan-draft', () => {
         ...base,
         plan: {
           steps: [
-            base.plan.steps[0] as NonNullable<(typeof base.plan.steps)[number]>,
+            base.plan.steps[0] as WorkerPlanStep,
             {
-              ...(base.plan.steps[1] as NonNullable<(typeof base.plan.steps)[number]>),
+              ...(base.plan.steps[1] as WorkerPlanStep),
               reconcile: [
                 {
                   action: { gatekeeperId: GATE_ID, operation: 'cert.replace' },
@@ -598,8 +599,8 @@ describe('lib/goal-plan-draft', () => {
         plan: {
           ...plan,
           steps: [
-            plan.steps[0] as (typeof plan.steps)[number],
-            { ...(plan.steps[1] as (typeof plan.steps)[number]), filesFrom: ['fetch'] },
+            plan.steps[0] as WorkerPlanStep,
+            { ...(plan.steps[1] as WorkerPlanStep), filesFrom: ['fetch'] },
           ],
         },
       },

@@ -303,6 +303,7 @@ function toWireStepRun(view: GoalRunStepView): StepRunWire {
   return {
     id: step.id,
     stepKey: step.stepKey,
+    kind: view.kind,
     introducedInRevision: step.introducedInRevision,
     supersededInRevision: step.supersededInRevision,
     status: step.status,

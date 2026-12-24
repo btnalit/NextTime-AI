@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  GoalPlanSchema,
   PLAN_HINT_ADMISSION,
   PLAN_HINT_CODE_VALUES,
   type PlanHint,
+  ProposedGoalPlanSchema,
   WORKER_SPEC_FIELD_VALUES,
   WorkerSpecSchema,
+  isWorkerPlanStep,
+  planStepKind,
+  stepAcceptance,
   stepAdmissionOf,
   workerSpecFieldsOf,
 } from './goal-plan.js';
@@ -102,5 +107,120 @@ describe('WORKER_SPEC_FIELD_VALUES (S11 GO16a)', () => {
   it('lists what a WorkerSpec sets in that order, whatever order it was written in', () => {
     const spec = WorkerSpecSchema.parse({ model: 'm', tokenBudget: 10, instructions: 'do it' });
     expect(workerSpecFieldsOf(spec)).toEqual(['instructions', 'model', 'tokenBudget']);
+  });
+});
+
+describe('the kinds of a plan step (GO19)', () => {
+  const GATE = '00000000-0000-4000-8000-000000000003';
+  const work = { key: 'fetch', worker: { definitionId: trial.drafts[0]?.skillId, version: 1 } };
+  const go = {
+    key: 'go',
+    kind: 'approval',
+    prompt: 'Go on?',
+    approver: { kind: 'requester' },
+    dependsOn: ['fetch'],
+  };
+  const act = {
+    key: 'act',
+    kind: 'operation',
+    operation: { gatekeeperId: GATE, name: 'cert.replace', digest: 'sha256:op' },
+    params: { host: 'web-1' },
+    bindings: [{ to: 'serial', from: 'fetch', path: 'serial' }],
+    dependsOn: ['go'],
+    maxAttempts: 2,
+    reconcile: {
+      check: { gatekeeperId: GATE, operation: 'cert.get', params: { host: 'web-1' } },
+    },
+    acceptance: [
+      { key: 'gone', kind: 'observe_absent', check: { gatekeeperId: GATE, operation: 'cert.get' } },
+    ],
+  };
+  const reads = (...steps: unknown[]) => GoalPlanSchema.safeParse({ steps });
+
+  it('reads a stored plan of every kind as it was written; an entry that says no kind is a worker step', () => {
+    const plan = GoalPlanSchema.parse({ steps: [work, go, act] });
+    expect(plan.steps).toEqual([work, go, act]);
+    expect(plan.steps.map(planStepKind)).toEqual(['worker', 'approval', 'operation']);
+    expect(plan.steps.map(isWorkerPlanStep)).toEqual([true, false, false]);
+    expect(plan.steps.map((step) => stepAcceptance(step).length)).toEqual([0, 0, 1]);
+  });
+
+  it('holds each kind to its own fields', () => {
+    expect(reads({ ...go, worker: work.worker }).success).toBe(false);
+    expect(reads({ ...act, outputSchema: { type: 'object' } }).success).toBe(false);
+    expect(reads({ ...act, filesFrom: ['fetch'] }).success).toBe(false);
+    expect(reads({ ...work, prompt: 'Go on?' }).success).toBe(false);
+    expect(reads({ ...work, kind: 'verify' }).success).toBe(false);
+    // A checkpoint asks something, of someone, for five minutes to seven days.
+    expect(reads({ ...go, prompt: '  ' }).success).toBe(false);
+    expect(reads({ ...go, approver: undefined }).success).toBe(false);
+    expect(reads({ ...go, approver: { kind: 'gate', gatekeeperId: GATE } }).success).toBe(true);
+    expect(reads({ ...go, timeoutSeconds: 299 }).success).toBe(false);
+    expect(reads({ ...go, timeoutSeconds: 7 * 24 * 3600 }).success).toBe(true);
+    expect(reads({ ...go, timeoutSeconds: 7 * 24 * 3600 + 1 }).success).toBe(false);
+  });
+
+  it('a plan being written takes worker steps only, and no kind: an earlier version reads it', () => {
+    const writes = (...steps: unknown[]) => ProposedGoalPlanSchema.safeParse({ steps }).success;
+    expect(writes(work)).toBe(true);
+    expect(writes({ ...work, kind: 'worker' })).toBe(false);
+    expect(writes(work, go)).toBe(false);
+    expect(writes(work, act)).toBe(false);
+  });
+});
+
+describe("an acceptance check's intent (RS2)", () => {
+  const GATE = '00000000-0000-4000-8000-000000000003';
+  const work = { key: 'fetch', worker: { definitionId: GATE, version: 1 } };
+  const observed = {
+    key: 'up',
+    kind: 'observe_predicate',
+    check: {
+      gatekeeperId: GATE,
+      operation: 'svc.status',
+      expect: { path: 'state', op: 'eq', value: 'running' },
+    },
+  };
+  const absent = {
+    key: 'gone',
+    kind: 'observe_absent',
+    check: { gatekeeperId: GATE, operation: 'svc.status' },
+  };
+  const fact = {
+    key: 'known',
+    kind: 'fact_predicate',
+    fact: {
+      linkType: 'runs_on',
+      source: { objectType: 'Service', identity: { name: 'web' } },
+      target: { objectId: GATE },
+    },
+  };
+  const confirm = { key: 'ok', kind: 'requester_confirm', prompt: 'Is it up?' };
+
+  it("reads what a stored plan's own check says of the time before the work, and nowhere else", () => {
+    const acceptance = [
+      { ...observed, intent: 'hold' },
+      { ...fact, intent: 'change' },
+      absent,
+      confirm,
+    ];
+    expect(GoalPlanSchema.parse({ steps: [work], acceptance }).acceptance).toEqual(acceptance);
+    const reads = (check: object, step: object = work) =>
+      GoalPlanSchema.safeParse({ steps: [step], acceptance: [check] }).success;
+    expect(reads({ ...observed, intent: 'keep' })).toBe(false);
+    expect(reads({ ...absent, intent: 'change' })).toBe(false);
+    expect(reads({ ...confirm, intent: 'hold' })).toBe(false);
+    expect(reads(confirm, { ...work, acceptance: [observed] })).toBe(true);
+    expect(reads(confirm, { ...work, acceptance: [{ ...observed, intent: 'hold' }] })).toBe(false);
+  });
+
+  it('a plan being written says none: an earlier version reads it', () => {
+    const writes = (...acceptance: object[]) =>
+      ProposedGoalPlanSchema.safeParse({ steps: [work], acceptance }).success;
+    expect(writes(observed, fact, absent, confirm)).toBe(true);
+    for (const intent of ['change', 'hold']) {
+      expect(writes({ ...observed, intent })).toBe(false);
+      expect(writes({ ...fact, intent })).toBe(false);
+    }
   });
 });

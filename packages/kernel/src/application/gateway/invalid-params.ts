@@ -33,6 +33,21 @@ function placeOf(path: readonly PropertyKey[]): string {
     .join('.');
 }
 
+/** RS2 (docs/pre-work-baseline-design-2026-12-23.md §5.1): why a plan is refused for a check that says
+ *  its `intent`, and where; `undefined` for any other params problem. A goal reads with the `intent`
+ *  a later version stored, so its requester may send back one this version does not take. */
+export function checkIntentReason(issues: readonly z.core.$ZodIssue[]): string | undefined {
+  const issue = issues.find(
+    (candidate) =>
+      candidate.code === 'unrecognized_keys' &&
+      candidate.keys.includes('intent') &&
+      candidate.path.at(-2) === 'acceptance',
+  );
+  return issue === undefined
+    ? undefined
+    : `${placeOf(issue.path)}: this version does not take an intent — leave intent out`;
+}
+
 /**
  * The {@link InvalidCapabilityParamsError} for a payload a capability's `paramsSchema` leaves
  * opaque (`propose_skill`'s `skill`, `propose_procedure`'s `procedure`, `propose_operation`'s

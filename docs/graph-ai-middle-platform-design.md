@@ -324,9 +324,11 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-E1–I-E4、I-N1 | 评测、非进化（I-N1 只有这一条） | `s10-evolution-plan-2026-10-04.md` §3.3 |
 | I-G1–I-G9、I-AB1 | 目标级执行 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3、§4.6；本文 §5.10.4 有摘要 |
 | I-G10–I-G16 | 目标里的操作步与审批步（方案，未实现） | `procedure-steps-in-goals-design-2026-12-22.md` |
+| I-G17–I-G20 | 事后反证（方案，未实现） | `goal-refutation-design-2026-12-23.md` |
 | I-A1–I-A8 | 管理员 Agent 与变更计划 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3 |
 | I-PI1–I-PI8 | 管理员 Agent 建议装能力包 | `admin-agent-packs-design-2026-11-06.md` §3 |
 | I-PL1–I-PL7 | 目标规划器 | 本文 §5.10.4 |
+| I-BL1–I-BL5 | 验收检查的开工前基线（方案，未实现；I-AB1 是它在「不存在」检查上的特例，编号不动） | `pre-work-baseline-design-2026-12-23.md` |
 | I-T1–I-T10 | 定时任务 | `console-backend-followup-design-2026-12-03.md` §5.7 |
 | I-T11–I-T18 | 定时任务的公网主机清单（方案，未实现） | `trigger-public-hosts-design-2026-12-22.md` |
 | I-NT1–I-NT5 | 站内通知：只有收件人能读写（I-NT1）；一个来源事件对一个收件人至多一行（I-NT2）；不含自由文本（I-NT3）；写入后只能标为已读（I-NT4）；不通知引起这次变化的本人（I-NT5） | 迁移 `linkage/0004_notifications.sql` 的头注释，那里写作 I-N1–I-N5 |
@@ -456,7 +458,9 @@ running | paused | verifying ──cancel──▶ cancelling ──▶ cancelle
 
 **PlanRevision**：`proposed → accepted | rejected`，不可变；接受者记 `person` 或 `platform`（后者只在 `apply_minor` 许可下的小修订）。
 
-**StepRun**：`pending → ready → running ⇄ waiting → succeeded | failed`；`failed → ready`（可重试且次数未满，或请求人恢复目标时点名重做这一步）；`running | waiting → ready`（接续：同一步换一个 Task 接着做）；未结束的可 `superseded`（被修订移除）或 `cancelled`；`pending | ready → skipped`。等待带原因：`approval`、`reconcile`、`external`、`acceptance`、`acceptance_unavailable`。失败带分类：`transient`、`authority_lost`、`contract_violation`、`verification_failed`、`outcome_unknown`、`action_refused`。
+**StepRun**：`pending → ready → running ⇄ waiting → succeeded | failed`；`failed → ready`（可重试且次数未满，或请求人恢复目标时点名重做这一步）；`running | waiting → ready`（接续：同一步换一个 Task 接着做）；未结束的可 `superseded`（被修订移除）或 `cancelled`；`pending | ready → skipped`。等待带原因：`approval`、`reconcile`、`external`、`acceptance`、`acceptance_unavailable`。失败带分类：`transient`、`authority_lost`、`contract_violation`、`verification_failed`、`outcome_unknown`、`action_refused`。GO19 另加等待原因 `step_approval` 与失败分类 `not_approved`：词表里有，还没有写它们的代码。
+
+**StepApproval**（GO19，审批步的一次询问；转移表已有，还没有表和代码写它）：`pending → approved | rejected | expired | withdrawn`，四个都是终态，再问一次是新的一行。它只让计划往下走，不批准任何动作。
 
 **规划轮**：`running → proposed | applied | no_revision | failed | abandoned`。五个都是终态；数据库由 `goal` 模块的触发器守。
 
@@ -478,7 +482,7 @@ running | paused | verifying ──cancel──▶ cancelling ──▶ cancelle
 
 | 项 | 现状 | 出处 |
 |----|------|------|
-| Procedure 的 `operation` 步与 `approval` 步进目标（GO19） | 带这两种步骤的 Procedure 生成不了计划 | 路线图 §7；默认方案 `procedure-steps-in-goals-design-2026-12-22.md`（未排期，待评审与定分叉） |
+| Procedure 的 `operation` 步与 `approval` 步进目标（GO19） | 带这两种步骤的 Procedure 生成不了计划 | 路线图 §7；方案 `procedure-steps-in-goals-design-2026-12-22.md`（分叉已定，2026-12-23 起分批实现；存着的这两种步骤读得了，还不执行） |
 | 事件触发的 Trigger、入站事件 | 只有到点触发 | 同上 |
 | 系统强制「多步必须走目标」 | 只是入口提示词里的规则；先出读数（AN5） | 同上 |
 | GoalRun、Trigger 投影进图 | 没有；它们在 `goal` 模块的表里（§4） | 同上 |
@@ -892,7 +896,7 @@ sequenceDiagram
 
 ### 8.4 手段发现
 
-`find_operations(need)` / `find_workers(need)` / `find_procedures(need)`：在平台元本体上 `traverse`，与用户的 Grant 取交集，返回可用的 Operation、`WorkerDefinition@version`、Procedure 及摘要；入口 agent 据此选 §8.5 的一种做法。
+`find_operations(need)` / `find_workers(need)` / `find_procedures(need)`：在平台元本体上 `traverse`，与用户的 Grant 取交集，返回可用的 Operation、`WorkerDefinition@version`、Procedure 及摘要；入口 agent 据此选 §8.5 的一种做法。`find_procedures` 的每条结果还说明这个 Procedure 能不能生成目标（`makesGoal`），并带上它的步骤和参数 schema；名称、描述、步骤和参数里的疑似凭据都遮成 `[redacted]`；一次回答里步骤和参数合计超过 16,000 个字符时，放不下的那条整条不给步骤，标 `stepsOmitted`，参数单独放得下就照给（提目标不需要看到步骤）（遗留 1175）。
 
 ### 8.5 编排模型：入口提议，人确认，平台推进，Worker 执行一步
 
