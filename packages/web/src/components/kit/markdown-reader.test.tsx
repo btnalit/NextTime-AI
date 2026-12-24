@@ -100,7 +100,25 @@ describe('kit/markdown-reader OutputReader', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^下载 report$/ }));
     expect(downloads.map((item) => item.name)).toEqual(['scan-report.md']);
+    expect(downloads[0]?.blob.type).toBe('text/markdown;charset=utf-8');
     expect(await readBlob(downloads[0]?.blob as Blob)).toBe(REPORT);
+  });
+
+  it('spells out an unseen character written as an entity', async () => {
+    const report = '# 报告\n\n甲&#x202E;乙 ![图&#x200B;](https://x.test/a.png)';
+    render(<OutputReader value={{ report }} fileName="scan" />);
+    const text = await screen.findByTestId('output-text');
+    await waitFor(() => expect(text.querySelector('h3')).toBeTruthy());
+    expect(text.textContent).toContain('甲\\u{202E}乙 图\\u{200B}');
+  });
+
+  it('shows both of two fields that share a path', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(
+      <OutputReader value={{ 'a.b': '# 甲\n正文', a: { b: '# 乙\n正文' } }} fileName="scan" />,
+    );
+    expect(await screen.findAllByTestId('output-text')).toHaveLength(2);
+    expect(error).not.toHaveBeenCalled();
   });
 
   it('says so when the browser refuses to copy', async () => {

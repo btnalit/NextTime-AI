@@ -57,8 +57,9 @@ export function OutputReader({ value, fileName, redactedTestId }: OutputReaderPr
       ) : null}
       {view === 'read' ? (
         <>
-          {texts.map((item) => (
-            <ReadableText key={item.path} item={item} fileName={fileName} />
+          {texts.map((item, index) => (
+            // Two fields can share a path (`{"a.b": …, "a": {"b": …}}`), so the path alone is no key.
+            <ReadableText key={`${index}:${item.path}`} item={item} fileName={fileName} />
           ))}
           {outputLeafCount(value) > texts.length ? (
             <span className="text-3 text-small" data-testid="output-reader-rest">

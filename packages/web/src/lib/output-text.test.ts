@@ -57,6 +57,13 @@ describe('looksLikeMarkdown', () => {
     expect(looksLikeMarkdown('2026-12-23 12:00 started\n2026-12-23 12:01 done')).toBe(false);
     expect(looksLikeMarkdown('---\nname: web\nports:\n  - 80')).toBe(false);
   });
+
+  it('answers at once for a terminal’s output padded with spaces', () => {
+    const padded = Array.from({ length: 500 }, () => ' '.repeat(60)).join('\n');
+    const start = performance.now();
+    expect(looksLikeMarkdown(padded)).toBe(false);
+    expect(performance.now() - start).toBeLessThan(200);
+  });
 });
 
 describe('outputTextFileName', () => {

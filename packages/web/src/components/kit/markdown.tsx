@@ -1,3 +1,4 @@
+import { visibleLines } from '@nexttime/shared';
 import type { ComponentProps } from 'react';
 import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -42,7 +43,8 @@ export interface MarkdownProps {
   readonly content: string;
   readonly className?: string;
   /** The text sits inside a page that has its own h1 and section titles: its headings become
-   *  h3–h6, at the size their level has anywhere else, so the page's outline stays one outline. */
+   *  h3–h6, at the size their level has anywhere else, so the page's outline stays one outline. An
+   *  unseen character written as an entity (`&#x202E;`) reads `\u{202E}`, as it does in the text. */
   readonly embedded?: boolean;
 }
 
@@ -204,6 +206,26 @@ const components: Components = {
   td: MarkdownTd,
 };
 
+interface TreeNode {
+  type: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: TreeNode[];
+}
+
+/** Spells out the unseen characters that parsing brought back from entities: the text was made
+ *  visible before it was parsed (`lib/output-text`). */
+function spellOutUnseen(node: TreeNode): void {
+  if (node.value !== undefined) node.value = visibleLines(node.value);
+  for (const name of ['alt', 'title']) {
+    const value = node.properties?.[name];
+    if (node.properties && typeof value === 'string') node.properties[name] = visibleLines(value);
+  }
+  for (const child of node.children ?? []) spellOutUnseen(child);
+}
+
+const embeddedPlugins = [() => spellOutUnseen];
+
 const embeddedComponents: Components = {
   ...components,
   h1: heading(1, true),
@@ -224,6 +246,7 @@ export function Markdown({ content, className, embedded = false }: MarkdownProps
     <ReactMarkdown
       className={cn('markdown-body break-words', className)}
       remarkPlugins={[remarkGfm]}
+      rehypePlugins={embedded ? embeddedPlugins : undefined}
       skipHtml={false}
       urlTransform={urlTransform}
       components={embedded ? embeddedComponents : components}
