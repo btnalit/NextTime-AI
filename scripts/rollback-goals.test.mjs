@@ -1,0 +1,170 @@
+// Tests for the rollback drill's reading of the goals the target left (scripts/lib/rollback-goals.sh
+// and rollback-goals-read.mjs): the line it prints decides between `rollback-code ok` and a NOTE, so
+// each way of not reading a goal has to end in the NOTE. The shell half runs with a stand-in
+// `docker` on PATH that answers as the stack would.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { missingKeys, readGoals } from './lib/rollback-goals-read.mjs';
+
+const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), 'lib');
+const root = mkdtempSync(path.join(tmpdir(), 'rollback-goals-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+const PLAN = {
+  steps: [{ key: 'gather' }, { key: 'report', kind: 'approval', dependsOn: ['gather'] }],
+  deliverable: { step: 'report', field: 'report' },
+  acceptance: [{ key: 'seen', kind: 'observe', intent: 'hold' }],
+};
+const stored = (goal, plan = PLAN, revision = 1) => ({ goal, revision, plan });
+/** A kernel that answers each goal's plan as `served` makes it, at revision 1. */
+const kernel =
+  (served, revision = 1) =>
+  async (_key, goal) => ({
+    status: 200,
+    body: { result: { planRevision: { revision, plan: served(goal) } } },
+  });
+
+test('a plan served whole is read, and the line names the fields that were there', async () => {
+  const line = await readGoals(
+    [{ key: 'k', plans: [stored('g1'), stored('g2')] }],
+    kernel(() => PLAN),
+  );
+  assert.equal(
+    line,
+    'ok 2 goals (plan: acceptance deliverable steps; step: dependsOn key kind; step kinds: approval worker; check: intent key kind)',
+  );
+});
+
+test('a plan served without a field it was stored with is not read', async () => {
+  const { deliverable: _dropped, ...without } = PLAN;
+  const line = await readGoals(
+    [{ key: 'k', plans: [stored('g1'), stored('g2')] }],
+    kernel((goal) => (goal === 'g1' ? without : PLAN)),
+  );
+  assert.equal(line, 'unread goals — 1 of 2: 1× answered without deliverable');
+});
+
+test('a goal the kernel cannot serve is not read, in whichever workspace it is', async () => {
+  const line = await readGoals(
+    [
+      { key: 'a', plans: [stored('g1')] },
+      { key: 'b', plans: [stored('g2')] },
+    ],
+    async (key, goal) => (key === 'b' ? { status: 500, body: {} } : kernel(() => PLAN)(key, goal)),
+  );
+  assert.equal(line, 'unread goals — 1 of 2: 1× HTTP 500');
+});
+
+test('the plan is held to the revision that was answered', async () => {
+  const older = { steps: [{ key: 'only' }] };
+  const plans = [stored('g1', older, 1), stored('g1', PLAN, 2)];
+  assert.match(
+    await readGoals(
+      [{ key: 'k', plans }],
+      kernel(() => PLAN, 2),
+    ),
+    /^ok 1 goals /,
+  );
+  assert.match(
+    await readGoals(
+      [{ key: 'k', plans }],
+      kernel(() => older, 2),
+    ),
+    /^unread goals — 1 of 1/,
+  );
+  // A revision that is not stored proves nothing.
+  assert.match(
+    await readGoals(
+      [{ key: 'k', plans }],
+      kernel(() => PLAN, 3),
+    ),
+    /^unread goals — 1 of 1/,
+  );
+});
+
+test('no goal at all shows nothing', async () => {
+  assert.match(
+    await readGoals(
+      [],
+      kernel(() => PLAN),
+    ),
+    /^unread goals — the database holds none/,
+  );
+});
+
+test('missingKeys looks inside lists, and lets a masked value stand', () => {
+  assert.deepEqual(missingKeys(PLAN, PLAN), []);
+  const steps = [{ key: 'gather' }, { key: 'report', dependsOn: ['gather'] }];
+  assert.deepEqual(missingKeys(PLAN, { ...PLAN, steps }), ['steps[].kind']);
+  assert.deepEqual(missingKeys(PLAN, { ...PLAN, steps: [PLAN.steps[0]] }), [
+    'steps[].key',
+    'steps[].kind',
+    'steps[].dependsOn',
+  ]);
+  assert.deepEqual(
+    missingKeys({ input: { token: { a: 1 } } }, { input: { token: '[redacted]' } }),
+    [],
+  );
+});
+
+/** Runs rollback_goals_read with a `docker` that gives `answers` and writes down its arguments. */
+function drill(answers) {
+  const dir = mkdtempSync(path.join(root, 'case-'));
+  const docker = path.join(dir, 'docker');
+  writeFileSync(
+    docker,
+    `#!/bin/sh
+echo "$*" >>"${dir}/args"
+case "$*" in
+  *psql*) sql=$(cat); case "$sql" in *json_agg*) echo '${answers.plans ?? '[]'}' ;; *) ${answers.spaces ?? 'echo ws-1; echo ws-2'} ;; esac ;;
+  *add-principal*) ${answers.key ?? "printf 'principal created: p\\nAPI key (shown once):\\nkey-of-owner\\n'"} ;;
+  *rollback-goals-read.mjs*) cat >"${dir}/stdin"; ${answers.reader ?? "echo 'ok 3 goals (plan: steps)'"} ;;
+esac
+`,
+  );
+  chmodSync(docker, 0o755);
+  const run = spawnSync(
+    'sh',
+    ['-c', `. "${LIB}/rollback-goals.sh"; rollback_goals_read /reader.mjs "${dir}/log"`],
+    { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } },
+  );
+  const read = (name) => {
+    try {
+      return readFileSync(path.join(dir, name), 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  return { rc: run.status, line: run.stdout.trim(), args: read('args'), stdin: read('stdin') };
+}
+
+test('every workspace goes to one reader, its key on stdin and never on a command line', () => {
+  const { rc, line, args, stdin } = drill({ plans: '[{"goal":"g"}]' });
+  assert.equal(rc, 0);
+  assert.equal(line, '3 goals (plan: steps)');
+  assert.equal(stdin, 'key-of-owner\n[{"goal":"g"}]\nkey-of-owner\n[{"goal":"g"}]\n');
+  assert.match(args, /--workspace ws-1 --name rollback-reader --role owner/);
+  assert.match(args, /--workspace ws-2 --name rollback-reader --role owner/);
+  assert.doesNotMatch(args, /key-of-owner/);
+});
+
+test('whatever keeps the goals from being read ends in 1 with the reason', () => {
+  for (const [answers, said] of [
+    [
+      { reader: "echo 'unread goals — 1 of 3: 1× HTTP 500'" },
+      /^unread goals — 1 of 3: 1× HTTP 500$/,
+    ],
+    [{ reader: 'exit 1' }, /^unread goals — the reader printed nothing$/],
+    [{ key: 'echo no such workspace >&2; exit 1' }, /^unread goals — no owner's key/],
+    [{ spaces: 'exit 1' }, /^unread goals — cannot list the workspaces/],
+  ]) {
+    const { rc, line } = drill(answers);
+    assert.equal(rc, 1);
+    assert.match(line, said);
+  }
+});

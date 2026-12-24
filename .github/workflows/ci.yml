@@ -161,6 +161,9 @@ jobs:
       - name: Staging rollback drill lists the services the older release does not define (scripts/lib/rollback-orphans.sh, legacy 1098)
         run: node --test scripts/rollback-orphans.test.mjs
 
+      - name: Staging rollback drill asks the older release's kernel for every goal the target left (scripts/lib/rollback-goals.sh)
+        run: node --test scripts/rollback-goals.test.mjs
+
       - name: Stall alarm judges a quiet main with waiting pull requests and writes only numbers and durations (scripts/stall-alarm.mjs, dev-loop §7)
         run: node --test scripts/stall-alarm.test.mjs
 

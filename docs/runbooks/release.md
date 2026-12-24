@@ -321,7 +321,8 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   2. 底线那一版的镜像已在主机上备好：用它自己的 `apply-release.sh --prefetch <底线>`。`prune-images.sh --keep 2` 按版本号留最新两个，
      主机上除底线和目标外还有比底线新的版本时，底线的镜像会被清掉，应用后要核对它还在。
   3. 演练过从目标版本退到底线：`from=<底线>`、`to=<目标>`、开着 `rollback_drill` 的绿 staging run，日志有 `STEP rollback-code ok`
-     （这一步不通过只记 `NOTE`，run 照样是绿的，所以要看这一行）。
+     （这一步不通过只记 `NOTE`，run 照样是绿的，所以要看这一行）。它也让底线的内核读了一遍目标版本留下的目标，行尾列出计划里有哪些字段：
+     底线 `what` 里写的内容要在里面，不在就是没验到。
 
   要退到底线之前，只能连同升级前的 dump 一起恢复，升级之后写入的数据会丢。应用后起始版本的镜像也可能已被清掉，要重新拉。
 - **回滚一次还没合并的 release PR**（比如 CHANGELOG 分类算错了）：直接改这个 PR 里的
@@ -400,7 +401,7 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | linkage `0007_task_no_progress_notifications`（遗留 967 阶段 3 W3-3c）：约束 `notifications_kind_subject` 多一种 kind `task_no_progress`（对象类型 `task`） | 可逆 | 上一版（0.70.1）没有这张表，linkage 0004–0007 同在这一版；带 0004 的版本只列、只数它 `KNOWN_KINDS` 里的种类，这种行不进它的任何读，下次升级又出现；它没有 `TaskNotContinued` 的消费者，出站行直接标为已派发 | 只需回退代码。要撤 schema（内核停着）：先删这种 kind 的行，再按 linkage 0006 重建约束，再删 `schema_migrations` 里 linkage 7 那一行（不删的话下次升级跳过 0007，旧约束拒绝这种 kind，出站行进死信） |
 | 0.74.0 | core `0071_gate_change_scope`（遗留 1153）：`gate_instances` 加列 `change_scope_announced`（jsonb）、`change_scope_allowed`（text[]），都可空、无默认、不回填 | 可逆 | 纯新增，上一版不读也不写这两列 | 只需回退代码，内核与 docker 门一起回退（§3.265）。两列留着，下次升级沿用已设的名单 |
 | 0.74.0 | governance `0050_service_session_expiry`（遗留 1139）：给没有 `expires_at` 的 active 服务会话补上名下 Handle 最晚的到期时间，只写数据、不改结构 | 可逆 | 上一版已经会读这一列，只是新开的服务会话又不写；校验 Handle 看它自己的期限，不看这一列 | 只需回退代码，补上的值留着 |
-| 带 #1907 的版本之后的下一版 | goal `0026_class_reason_deliverable`（A3）：重定义 goal 0015 的 `goal_planning_class_reasons_valid`，原因码名单多 `approval_step_changed`、`deliverable_changed` 两个 | 可逆 | 只放宽名单，已有的行都还合格；上一版读得懂这两个码，从不写 | 只需回退代码，最早退到带 #1907 的那一版：再往前的版本读不了带 `deliverable` 的计划，目标页打不开。要撤 schema：没有哪一轮的 `class_reasons` 用到这两个码时，按 goal 0015 原文重建函数，再删 `schema_migrations` 里 goal 26 那一行 |
+| v0.76.0 之后的下一版 | goal `0026_class_reason_deliverable`（A3）：重定义 goal 0015 的 `goal_planning_class_reasons_valid`，原因码名单多 `approval_step_changed`、`deliverable_changed` 两个 | 可逆 | 只放宽名单，已有的行都还合格；上一版读得懂这两个码，从不写 | 只需回退代码，最早退到 v0.76.0：再往前的版本读不了带 `deliverable` 的计划，目标页打不开。要撤 schema：没有哪一轮的 `class_reasons` 用到这两个码时，按 goal 0015 原文重建函数，再删 `schema_migrations` 里 goal 26 那一行 |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：
