@@ -323,9 +323,6 @@
     "row.getByTestId('module-expand-ops-assets').click()": 1,
     "wsRow.click()": 1
   },
-  "packages/web/e2e/nav-drawer.spec.ts": {
-    "standard.click()": 1
-  },
   "packages/web/e2e/procedure-template.spec.ts": {
     "expectBox.getByTestId('procedure-step-check-expect-add-condition').first().click()": 1,
     "expectBox.getByTestId('procedure-step-check-expect-add-group').first().click()": 1,

@@ -6,7 +6,7 @@ import {
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from './lib/auth.js';
 import { openNavDrawer, openUserMenu, signOut, unfoldNavGroups } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
-import { expectWorkspace, workspaceSwitcher } from './lib/workspace-switcher.js';
+import { expectWorkspace, workspaceOptions, workspaceSwitcher } from './lib/workspace-switcher.js';
 
 /**
  * e2e/nav-drawer.spec.ts (legacies 596 and 610, UX acceptance of #924): a person in a trial
@@ -91,7 +91,7 @@ test.describe('legacies 596 / 610: a trial workspace marked, and the drawer at 3
 
     // --- 390: switching from the drawer works — to the standard membership and back ------------
     await workspaceSwitcher(page).click();
-    const options = page.getByTestId('workspace-option');
+    const options = workspaceOptions(page);
     await expect(options.filter({ hasText: `${workspaceName}（试验）` })).toHaveCount(1);
     const standard = options.filter({ hasNotText: '（试验）' });
     await expect(standard).toHaveCount(1);

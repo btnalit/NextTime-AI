@@ -9,10 +9,15 @@ export function workspaceSwitcher(page: Page): Locator {
   return page.getByTestId('workspace-switcher');
 }
 
+/** The opened list's rows, as the options a person picks from. */
+export function workspaceOptions(page: Page): Locator {
+  return page.getByRole('listbox', { name: '搜索工作区' }).getByRole('option');
+}
+
 /** Opens the list and returns the one workspace whose name or role contains `text`. */
 export async function openWorkspaceOption(page: Page, text: string): Promise<Locator> {
   await workspaceSwitcher(page).click();
-  const option = page.getByTestId('workspace-option').filter({ hasText: text });
+  const option = workspaceOptions(page).filter({ hasText: text });
   await expect(option).toHaveCount(1);
   return option;
 }
