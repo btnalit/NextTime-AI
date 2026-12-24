@@ -314,6 +314,8 @@
       ],
       "paths": [
         "CLAUDE.md",
+        ".claude/skills/**",
+        "packages/*/.claude/skills/**",
         "docs/state/**",
         "docs/runbooks/dev-loop.md",
         ".github/PULL_REQUEST_TEMPLATE.md"

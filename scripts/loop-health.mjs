@@ -24,7 +24,8 @@
 //                     topic words of optional review suggestions that came up on a second pull
 //                     request without being registered; draft pull requests that claim work and
 //                     have had no commit, and pull requests of other accounts with no verdict, for
-//                     `cadence.unattendedHours`; workflows whose latest run on main is red; and
+//                     `cadence.unattendedHours`; workflows whose latest run on main is red; the
+//                     failures that leave a run green (docs/state/soft-fail.json); and
 //                     whether main is still protected and the repository's visibility is what
 //                     loop.json declares; and of the stage: lanes that have a queue item ready and
 //                     no open pull request on any, queue items a merged pull request did that
@@ -52,7 +53,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { claimsOf } from './claims.mjs';
+import { claimLine, claimsOf } from './claims.mjs';
 import {
   STATUS,
   STATUS_HISTORY,
@@ -70,6 +71,7 @@ import {
   rowState,
   rowTier,
 } from './guards/loop-ledger.mjs';
+import { SOFT_FAIL_STATE, readSoftFails } from './guards/soft-fail.mjs';
 import { STAGE_STATE, lintStage, queueItems, readStage } from './guards/stage-ledger.mjs';
 import { baseMergeTester, compareCommits, countsFor, latestVerdicts, trustedBodies, verdictCovers } from './pr-gate.mjs';
 import { REVIEW_MAP, prLabels, pullFiles, route } from './review-route.mjs';
@@ -552,12 +554,16 @@ function assessStage(input, add) {
     assessLanes(input, items, add);
     const unclaimed = unclaimedPulls(input.openPulls, items);
     for (const number of unclaimed) {
+      // A pull request that adds its own row to the queue says what it does, and only its merge puts the row here.
+      const line = claimLine(input.openPulls.find((p) => p.number === number));
       add(
         `stage-scope:${number}`,
         'act',
         '协调线程',
-        `开着的 #${number} 没有认领任何遗留或队列里的任务`,
-        '没有编号不开工（dev-loop §1）：在标题或「认领：」一行写上它做的是哪一项；不在队列里的先由协调线程定进不进 stage.json',
+        line === '' ? `开着的 #${number} 没有认领任何遗留或队列里的任务` : `开着的 #${number} 认领写的是「${line}」，队列里没有这一项`,
+        line === ''
+          ? '没有编号不开工（dev-loop §1）：在标题或「认领：」一行写上它做的是哪一项；不在队列里的先由协调线程定进不进 stage.json'
+          : '定它进不进 stage.json；这个 PR 自己把它加进队列的，合入后就认得，正文不用改',
       );
     }
     if (unclaimed.length === 0) add('stage-scope', 'ok', '协调线程', '开着的功能与修复 PR 都认领了遗留或队列里的任务');
@@ -785,6 +791,61 @@ function assessFooting(input, add) {
   }
 }
 
+/**
+ * The failures that leave a workflow green (docs/state/soft-fail.json, legacy 1188): what the rows
+ * point to that a run's own conclusion does not say, an open issue or a failed job. One that the
+ * row's `task` is dealing with only waits for its turn, so it is not asked for again every day; it
+ * is once the task is merged and the failure is still there.
+ */
+function assessSoftFails(input, add) {
+  if (input.softFailsUnread) {
+    add('soft-fail', 'no-sample', '协调线程', `读不出 ${SOFT_FAIL_STATE}，失败不拦的 CI 步骤有没有在失败这次没查`);
+    return;
+  }
+  if (input.softFails === undefined) return;
+  const stageIsSound = input.stage !== undefined && lintStage(input.stage).length === 0;
+  const items = stageIsSound ? stageProgress(input.stage, input.openPulls, input.mergedPulls) : [];
+  let quiet = 0;
+  for (const row of input.softFails) {
+    const key = `soft-fail:${row.workflow}:${row.label ?? row.job}`;
+    const name = `${row.workflow} 里失败不拦的「${row.step ?? row.job}」`;
+    let failure;
+    if (row.unread) {
+      add(key, 'no-sample', row.watchedBy, `读不到${name}有没有在失败（GitHub 调用失败）`);
+      continue;
+    }
+    if (row.goesTo === 'issue' && row.issues.length > 0) {
+      failure = row.issues.map((i) => `issue #${i.number} 开了 ${daysBetween(Date.parse(i.created_at), input.now)} 天（${i.title}）`).join('、');
+    }
+    if (row.goesTo === 'job') {
+      if (row.run === undefined) {
+        add(key, 'no-sample', row.watchedBy, `${name}在 main 上没有读到有结论的运行`);
+        continue;
+      }
+      const { failed } = row.run;
+      const names = `${failed.slice(0, 3).join('、')}${failed.length > 3 ? ' 等' : ''}`;
+      if (failed.length > 0) failure = `最近一次运行（${row.run.at}，run ${row.run.id}）里 ${failed.length} 个 job 失败：${names}`;
+    }
+    if (failure === undefined) {
+      quiet++;
+      continue;
+    }
+    const task = items.find((i) => i.id === row.task);
+    if (task !== undefined && !task.merged) {
+      add(key, 'watch', row.watchedBy, `${name}在失败：${failure}；由 ${task.id} 处理，排在车道 ${task.lane} 第 ${task.position} 项`);
+    } else {
+      add(
+        key,
+        'act',
+        row.watchedBy,
+        `${name}在失败：${failure}${task === undefined ? '' : `；${task.id} 已合入，失败还在`}`,
+        `看失败的那次运行：偶发的、原因已经去掉的重跑；要改代码的报给协调线程排进 stage.json，任务 id 由合并线程记进 ${SOFT_FAIL_STATE} 这一行的 task`,
+      );
+    }
+  }
+  if (quiet > 0) add('soft-fail', 'ok', '协调线程', `失败不拦的 CI 步骤里，查得到去向的有 ${quiet} 处没有在失败`);
+}
+
 /** The findings, most urgent first; those of one level keep their order. */
 function bySeverity(findings) {
   const order = { act: 0, 'no-sample': 1, watch: 2, ok: 3 };
@@ -1008,6 +1069,7 @@ export function assess(input) {
   }
   assessUnattended(input, add);
   assessFooting(input, add);
+  assessSoftFails(input, add);
   if (input.laneWaitsUnread) {
     add('lane-seats', 'no-sample', '协调线程', '读不到控制台车道 PR 的文件或评论（GitHub 调用失败），等主线席位的 PR 这次没查');
   }
@@ -1134,7 +1196,7 @@ const verdictComments = (slug, number) =>
   ]);
 
 /**
- * The GitHub readings of assessUnattended and assessFooting. Each is read on its own, and a failed
+ * The GitHub readings of assessUnattended, assessFooting and assessSoftFails. Each is read on its own, and a failed
  * one says so instead of taking the rest of the report with it. Reads only.
  */
 function collectLoopChecks(input, open, queue) {
@@ -1191,6 +1253,43 @@ function collectLoopChecks(input, open, queue) {
       }
     });
   });
+  read('softFailsUnread', (slug) => {
+    // `log` rows go nowhere that can be read; the guard holds them to a reason.
+    input.softFails = readSoftFails()
+      .steps.filter((row) => row.goesTo !== 'log')
+      .map((row) => {
+        try {
+          return readSoftFail(slug, row);
+        } catch {
+          return { ...row, unread: true };
+        }
+      });
+  });
+}
+
+/**
+ * The run whose jobs say how a workflow with soft jobs is doing (`runs` newest first): the latest that
+ * judges main, or a scheduled one that ended cancelled. GitHub ends the run that way when a soft job
+ * passes its `timeout-minutes` (measured by the host-ci seat on #1923); passing over it would report last
+ * week's run as this week's.
+ */
+export const softJobRun = (runs) => runs.find((run) => judgesMain(run) || (run.event === 'schedule' && run.conclusion === 'cancelled'));
+
+/** The names of the jobs that did not finish their work. */
+export const softJobsFailed = (jobs) =>
+  jobs.flatMap((job) => (RED_CONCLUSIONS.includes(job.conclusion) ? [job.name] : job.conclusion === 'cancelled' ? [`${job.name}（超时或被取消）`] : []));
+
+/** A row of docs/state/soft-fail.json with what GitHub says about it: the open issues, or the latest run's failed jobs. */
+function readSoftFail(slug, row) {
+  if (row.goesTo === 'issue') {
+    const issues = ghPages(`repos/${slug}/issues?state=open&labels=${encodeURIComponent(row.label)}`);
+    return { ...row, issues: issues.filter((i) => i.pull_request === undefined) };
+  }
+  const { workflow_runs: runs } = ghJson(`repos/${slug}/actions/workflows/${row.workflow}/runs?branch=main&status=completed&per_page=30`);
+  const last = softJobRun(runs);
+  if (last === undefined) return row;
+  const { jobs } = ghJson(`repos/${slug}/actions/runs/${last.id}/jobs?per_page=100`);
+  return { ...row, run: { id: last.id, at: last.created_at, failed: softJobsFailed(jobs) } };
 }
 
 /**

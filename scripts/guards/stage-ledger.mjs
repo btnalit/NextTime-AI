@@ -16,7 +16,8 @@
 //   lanes          queue items have an id that scripts/claims.mjs can find in a pull request title
 //                  or claim line, unique over all lanes; what they wait for (`needs`, `needsTag`)
 //                  exists, and nothing waits for itself in a circle. A handover page an item names
-//                  (`brief`) is a file of the repository of at most BRIEF_LIMIT characters.
+//                  (`brief`) is a file of the repository of at most BRIEF_LIMIT characters; the
+//                  design it names (`design`) is a file of the repository.
 //   frozen exits   against a base (`--base <ref>`), no exit is added or dropped, and neither what
 //                  an exit is (`what`) nor how it is verified (`verify`) is reworded: a stage does
 //                  not get to change what it is measured by. Who owns an exit and which tasks bring
@@ -88,7 +89,7 @@ export function needsCycle(items) {
 /**
  * Problems of the parsed docs/state/stage.json as printable lines; `[]` means it is clean.
  * `fileText(path)` gives a repository file's text, undefined when there is none; without it the
- * handover pages (`brief`) are not looked up. The guard passes it.
+ * handover pages (`brief`) and the designs (`design`) are not looked up. The guard passes it.
  */
 export function lintStage(stage, { fileText } = {}) {
   const problems = [];
@@ -107,14 +108,14 @@ export function lintStage(stage, { fileText } = {}) {
     need(Array.isArray(lane?.queue), `lane ${id}: "queue" must be a list of items`);
   }
   const ids = new Set(items.map((i) => i.id));
-  const lintBrief = (where, brief) => {
-    const inRepo = typeof brief === 'string' && /^[\w.-]+(\/[\w.-]+)*$/.test(brief) && !brief.split('/').includes('..');
-    need(inRepo, `${where}: "brief" must be the path of a file in this repository, not ${JSON.stringify(brief)}`);
+  const lintFile = (where, key, file, limit = Infinity) => {
+    const inRepo = typeof file === 'string' && /^[\w.-]+(\/[\w.-]+)*$/.test(file) && !file.split('/').includes('..');
+    need(inRepo, `${where}: "${key}" must be the path of a file in this repository, not ${JSON.stringify(file)}`);
     if (!inRepo || !fileText) return;
-    const text = fileText(brief);
+    const text = fileText(file);
     const length = [...(text ?? '')].length;
-    need(text !== undefined, `${where}: its brief ${brief} is not a file of the repository`);
-    need(length <= BRIEF_LIMIT, `${where}: its brief ${brief} has ${length} characters, more than the ${BRIEF_LIMIT} of a one-page handover`);
+    need(text !== undefined, `${where}: its ${key} ${file} is not a file of the repository`);
+    need(length <= limit, `${where}: its ${key} ${file} has ${length} characters, more than the ${limit} of a one-page handover`);
   };
   const laneOf = new Map();
   for (const item of items) {
@@ -132,7 +133,8 @@ export function lintStage(stage, { fileText } = {}) {
     for (const key of ['pr', 'mergedIn']) {
       need(item[key] === undefined || isPullNumber(item[key]), `${where}: "${key}" must be a pull request number when given`);
     }
-    if (item.brief !== undefined) lintBrief(where, item.brief);
+    if (item.brief !== undefined) lintFile(where, 'brief', item.brief, BRIEF_LIMIT);
+    if (item.design !== undefined) lintFile(where, 'design', item.design);
   }
   const cycle = needsCycle(items);
   need(!cycle, `"needs" go in a circle, so none of these can start: ${cycle?.join(' -> ')}`);
