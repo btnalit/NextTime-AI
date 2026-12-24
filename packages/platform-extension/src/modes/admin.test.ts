@@ -3,6 +3,7 @@ import { UNBOUND_SOURCE_CODE, UNBOUND_SOURCE_MESSAGE } from '@nexttime/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KernelClient } from '../kernel-client.js';
 import { type FakeKernel, startFakeKernel } from '../test-support/fake-kernel.js';
+import { type Handler, addHandler } from '../test-support/fake-session.js';
 import {
   ADMIN_TOOL_CAPABILITY_NAMES,
   PROPOSAL_TARGETS_CUSTOM_TYPE,
@@ -15,16 +16,13 @@ import {
  * mode: what it registers, what it calls at the start of a Turn, and what it never calls.
  */
 
-// biome-ignore lint/suspicious/noExplicitAny: event/handler shapes vary per pi.on() overload.
-type Handler = (...args: any[]) => any;
-
 function createFakePi() {
   const tools = new Map<string, ToolDefinition>();
   const handlers = new Map<string, Handler>();
   const active: string[] = ['read', 'bash'];
   const api = {
     on: vi.fn((event: string, handler: Handler) => {
-      handlers.set(event, handler);
+      addHandler(handlers, event, handler);
     }),
     registerTool: vi.fn((tool: ToolDefinition) => {
       if (!tools.has(tool.name)) active.push(tool.name);
@@ -100,8 +98,11 @@ describe('registerAdminMode', () => {
     ]) {
       expect(fake.tools.has(name)).toBe(false);
     }
+    // No live context: `context` and `agent_before_settle` are the reasoning cut's.
     expect([...fake.handlers.keys()].sort()).toEqual([
+      'agent_before_settle',
       'before_agent_start',
+      'context',
       'input',
       'session_start',
     ]);

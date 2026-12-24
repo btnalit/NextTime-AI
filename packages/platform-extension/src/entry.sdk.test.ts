@@ -31,8 +31,8 @@ const EXTENSION_PATH = join(import.meta.dirname, 'index.ts');
  * module through pi's SDK ... assert the five tools are registered ... and that `context`
  * injection produces the message"). Also exercises the two things a fake-`ExtensionAPI`-stub test
  * cannot: pi's real isError wiring (kernel-client.test.ts/modes/entry.test.ts only prove the
- * extension *throws*, not that pi turns that into `isError: true`) and that the injected `context`
- * message never lands in the persisted session (non-persisted per pi semantics, §7.2).
+ * extension *throws*, not that pi turns that into `isError: true`) and that the live context is a
+ * message of the session (§7.4).
  */
 
 const REQUIRED_ENTRY_ENV = {
@@ -171,8 +171,10 @@ describe('platform-extension loaded through the real pi SDK (entry mode)', () =>
     expect(firstCallText).toContain('Restart the flaky container');
     expect(firstCallText).toContain('Pending approvals');
 
-    // The injected context message is never persisted (§7.2 "non-persisted per pi semantics").
-    expect(session.messages.some((message) => message.role === 'custom')).toBe(false);
+    // It is a message of the session, after the prompt (legacy 1191), and never shown.
+    expect(session.messages.filter((message) => message.role === 'custom')).toEqual([
+      expect.objectContaining({ customType: 'nexttime-entry-context', display: false }),
+    ]);
 
     // report_turn fired once for turn 1, carrying its turn id.
     const reportsAfterTurn1 = kernel.requests.filter(

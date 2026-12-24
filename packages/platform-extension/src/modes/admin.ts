@@ -5,6 +5,7 @@ import { gateToolParameters, toToolParameters } from '../tool-schema.js';
 import { createGateToolProjector } from './gate-tool-projection.js';
 import { type AllowedOperationWire, gateToolDescription } from './gate-tools.js';
 import { resolveInvokeWorkerCallPlan } from './invoke-worker-call.js';
+import { installReasoningCut } from './reasoning-cut.js';
 import { paramNames, renderToolResult } from './tool-result.js';
 
 /**
@@ -231,6 +232,8 @@ export function registerAdminMode(pi: ExtensionAPI, options: AdminModeOptions): 
     buildTool: (op, name, label) => buildGateObserveTool(op, name, label, options.kernelClient),
     timeoutMs: options.toolRefreshTimeoutMs,
   });
+
+  installReasoningCut(pi, { component: 'admin' });
 
   pi.on('session_start', async () => {
     await gateTools.refresh({ reason: 'session_start', turnId: currentTurnId });

@@ -6,6 +6,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KernelClient } from '../kernel-client.js';
 import { type FakeKernel, startFakeKernel } from '../test-support/fake-kernel.js';
+import { type Handler, addHandler } from '../test-support/fake-session.js';
 import { registerInteractiveMode } from './interactive.js';
 
 /**
@@ -15,9 +16,6 @@ import { registerInteractiveMode } from './interactive.js';
  * `interactive.sdk.test.ts` covers the one thing this style of test cannot: pi's real isError
  * wiring, loading the real extension module through the SDK.
  */
-
-// biome-ignore lint/suspicious/noExplicitAny: event/handler shapes vary per pi.on() overload.
-type Handler = (...args: any[]) => any;
 
 interface FakePi {
   api: ExtensionAPI;
@@ -33,7 +31,7 @@ function createFakePi(): FakePi {
 
   const api = {
     on: vi.fn((event: string, handler: Handler) => {
-      handlers.set(event, handler);
+      addHandler(handlers, event, handler);
     }),
     registerTool: vi.fn((tool: ToolDefinition) => {
       tools.set(tool.name, tool);
@@ -49,7 +47,11 @@ function createFakePi(): FakePi {
 }
 
 function fakeCtx(hasUI = false): ExtensionToolContext {
-  return { hasUI, ui: { notify: vi.fn() } } as unknown as ExtensionToolContext;
+  return {
+    hasUI,
+    ui: { notify: vi.fn() },
+    sessionManager: { getBranch: () => [] },
+  } as unknown as ExtensionToolContext;
 }
 
 describe('registerInteractiveMode', () => {
@@ -114,8 +116,9 @@ describe('registerInteractiveMode', () => {
     expect(fake.tools.has('pause_goal')).toBe(false);
   });
 
-  it('subscribes only to session_start, context, before_agent_start (live-context run boundary) and before_provider_request (prompt cache) — no input/agent_start/agent_end/agent_settled (no Turn to correlate)', () => {
+  it('subscribes only to session_start, context, before_agent_start (live-context run boundary), before_provider_request (prompt cache) and agent_before_settle (reasoning cut) — no input/agent_start/agent_end/agent_settled (no Turn to correlate)', () => {
     expect([...fake.handlers.keys()].sort()).toEqual([
+      'agent_before_settle',
       'before_agent_start',
       'before_provider_request',
       'context',

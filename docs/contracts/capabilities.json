@@ -27363,6 +27363,9 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "visibilityKey": {
+          "type": "string"
         }
       },
       "required": [
@@ -27370,7 +27373,8 @@
         "tasks",
         "facts",
         "factCountsByLinkType",
-        "precedents"
+        "precedents",
+        "visibilityKey"
       ],
       "type": "object"
     },

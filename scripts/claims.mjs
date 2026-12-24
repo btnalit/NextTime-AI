@@ -91,11 +91,13 @@ export function claimBoard(prs, queue = []) {
 export const lane = (pr, consolePaused = false) =>
   pr.author_association === 'OWNER' ? '主线车道' : consolePaused ? '控制台车道，暂停中由主线车道接手' : '控制台车道';
 
-function describe(pr, consolePaused) {
+/** One printable line for a pull request that holds a claim. */
+export function describe(pr, consolePaused) {
   return `#${pr.number}${pr.draft ? '（draft）' : ''} [${lane(pr, consolePaused)}] ${pr.head?.ref ?? ''} — ${pr.title}`;
 }
 
-function openPulls(slug) {
+/** Every open pull request of the repository. */
+export function openPulls(slug) {
   const all = [];
   for (let page = 1; ; page++) {
     const batch = JSON.parse(
