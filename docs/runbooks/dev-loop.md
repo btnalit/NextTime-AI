@@ -270,6 +270,8 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 主机落后、遗留净流入、挂起满期与没写日期的挂起行、一天的记录提交超过 `cadence.recordBatchesPerDayMax` 次、文档体积、沉寂的 PR、该归档的稿子 | `scripts/loop-health.mjs` | 协调线程的定时巡检 |
 | 认领了工作的 draft PR、非维护者账户的无裁定 PR、巡检状态里的等待项，超过 `cadence.unattendedHours` | `scripts/loop-health.mjs --github --patrol-state` | 同上 |
 | main 上工作流最近一次是红的、main 的分支保护和必过检查还在、仓库可见性与 `loop.json` 的 `repository` 一致 | `scripts/loop-health.mjs --github` | 同上 |
+| 失败了也不让工作流变红的 CI 步骤和 job（`continue-on-error`）都在 `docs/state/soft-fail.json` 登记了失败去了哪里、谁看，只进日志的写明为什么行；每一行都还对得上工作流 | `scripts/guards/soft-fail.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
+| 登记了去向的那几处现在有没有在失败：对应的 issue 开着没有，最近一次运行里有没有失败的 job | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 可选建议的主题词在第二个 PR 出现而没有登记 | `scripts/loop-health.mjs --github` | 同上 |
 | 主机上次升级前就「待主机」的 P3 还在「待主机」 | 同上 | 同上 |
 | main 超过 `cadence.stallAlarmIdleHours` 小时没有记录以外的新提交、又有本仓库分支开的 PR 在等（release-please 与 fork 的除外；停转告知，§7） | `scripts/stall-alarm.mjs` | GitHub Actions 每 6 小时（`.github/workflows/stall-alarm.yml`），不依赖会话 |
@@ -344,6 +346,7 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 | 非维护者账户的开放 PR 超过同样时长没有任何算数的裁定行（draft 和 R0 文档也算；bot 除外） | 协调线程 | 指定线程或席位接手，在 PR 上给裁定行；不收就说明原因后关掉。车道暂停是不往那边派新活，不是那边来的东西没人管 |
 | 状态文件里的等待项超过同样时长 | 协调线程 | 问被等的一方；不用等的删掉 |
 | main 上某个工作流最近一次是红的 | 协调线程 | 看日志；偶发就重跑那次 run，绿了下次就不报；否则分派修复 |
+| 失败不拦的 CI 步骤在失败（`soft-fail`），它所在的工作流是绿的 | 主机/CI 席位 | 看失败的那次运行；原因已经去掉的重跑；要改代码的排进 `stage.json`，把任务 id 写进 `soft-fail.json` 那一行的 `task`，之后报「留意」并写明排第几，任务合入而失败还在时再报「该处理」；修好后删掉 `task` |
 | main 没有分支保护或缺必过检查、仓库可见性与 `loop.json` 不一致 | 协调线程 | 告诉维护者（只有仓库管理员能改）；改过可见性的话保护也要核对 |
 | 控制台车道转 ready 的 PR 等主线车道的席位 | 协调线程 | 把 PR 链接和 head 发给这些席位的线程（§2.1） |
 | 控制台车道暂停，协作者账户还开着 PR | 协调线程 | 看接手的作者线程在推进；不逐个派席位（§2.1 车道暂停） |

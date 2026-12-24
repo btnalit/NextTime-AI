@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "about": "失败了也不让工作流变红的 CI 步骤和 job（continue-on-error），失败之后去了哪里。守卫是 scripts/guards/soft-fail.mjs，规则见 docs/runbooks/dev-loop.md §5、§7。goesTo：issue = 工作流开着带 label 的 issue；job = 整个 job 不拦，失败的 job 在运行页上看得到；log = 只进日志，because 写明为什么没人看也行。task = 队列里正在处理这次失败的任务，处理完删掉。",
+  "steps": [
+    {
+      "workflow": "pi-drift.yml",
+      "job": "drift-check",
+      "step": "Run pi-SDK-dependent typecheck and tests against pi@latest",
+      "why": "失败的是上游新版，不是本仓库钉住的版本；后面几步还要汇总失败、更新 issue 和发版频道",
+      "goesTo": "issue",
+      "label": "pi-drift",
+      "watchedBy": "主机/CI 席位",
+      "task": "pi-1.11.0"
+    },
+    {
+      "workflow": "image-scan.yml",
+      "job": "scan",
+      "why": "十一个镜像各扫各的，一个扫不成不影响其余的结果",
+      "goesTo": "job",
+      "watchedBy": "主机/CI 席位"
+    },
+    {
+      "workflow": "scan-images.yml",
+      "job": "scan",
+      "step": "Download the signed digest (${{ matrix.service }})",
+      "why": "这个镜像没有构建成功时就没有可扫的东西",
+      "goesTo": "log",
+      "because": "丢的是这个镜像这一次的扫描。没有 digest 是同一次运行里 build-sign 失败造成的，那个 job 是拦的，运行会红，巡检看得到"
+    },
+    {
+      "workflow": "scan-images.yml",
+      "job": "scan",
+      "step": "Scan ${{ matrix.service }} with Trivy",
+      "why": "扫描只报告，不能让已经签名发布的版本停在半路",
+      "goesTo": "log",
+      "because": "丢的是安全页上 publish-<镜像> 这一类结果：停在上一个扫成的版本，失败了没有人会知道。其中十一个镜像由 image-scan.yml 每周从 main 重建再扫一遍，那边的失败巡检看得到；gate-host 只在这里扫，没有第二处"
+    },
+    {
+      "workflow": "scan-images.yml",
+      "job": "scan",
+      "step": "Upload SARIF (${{ matrix.service }})",
+      "why": "扫描只报告，不能让已经签名发布的版本停在半路",
+      "goesTo": "log",
+      "because": "丢的是安全页上 publish-<镜像> 这一类结果：停在上一个扫成的版本，失败了没有人会知道。其中十一个镜像由 image-scan.yml 每周从 main 重建再扫一遍，那边的失败巡检看得到；gate-host 只在这里扫，没有第二处"
+    }
+  ]
+}
