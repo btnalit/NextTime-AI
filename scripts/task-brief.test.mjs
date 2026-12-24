@@ -144,6 +144,7 @@ test('a console request: its table rows and its own section, cut when it is long
   assert.deepEqual(under(of('C-038'), '控制台提的需求（docs/console/backend-requests.md:8）'), ['## 7.23 C-038 任务带出所属目标的引用', '**场景**。回到目标。']);
   // A section about a range of requests is not one request's; a row that only mentions it is not its row.
   assert.deepEqual(requestEntry(REQUESTS, 'C-025').map(({ line }) => line), [4, 7]);
+  assert.deepEqual(requestEntry(REQUESTS, 'C-023'), []);
   has(of('C-038', { backendRequests: '' }), /里没有这一条，看 docs\/console\/backlog\.md/);
   const long = ['## 7.23 C-038 长的', ...Array.from({ length: 40 }, (_, i) => `第 ${i + 2} 行`)].join('\n');
   const cut = under(of('C-038', { backendRequests: long }), '控制台提的需求');
