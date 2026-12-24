@@ -167,7 +167,7 @@ src/
                            768px responsive-table breakpoint kit/data-table reads
     usePermissions.tsx    403/200-derived "may/may not call X" for the session (denied + allowed)
     useWorkspaceIdentity.ts  Sidebar's workspace name + role badge
-    useDecisions.tsx      「等你决定」: one read for the bell, 今天 and the 待我审批 badge;
+    useDecisions.tsx      「等你决定」: one read for the bell, 今天 and the 审批中心 badge;
                           useWsStatus.ts; usePushToasts.ts
   components/ui/          Button StatusChip Card EmptyState ErrorBanner Notice Skeleton
                           Field(+Input/Select/Textarea) Drawer Toast DataList Tabs Kbd CopyId Icon
@@ -242,7 +242,7 @@ src/
                           unrendered `*different*` markdown asterisks now render as `<em>`, and Roll
                           back disables with an explanation when fewer than two images are known
                           (the wire carries no "settings history" field to check the real thing).
-  components/shell/       AppShell, Sidebar (三组 使用 / 治理 / 平台 nav, S6-A0; nav data itself lives
+  components/shell/       AppShell, Sidebar (nav groups; nav data itself lives
                           in lib/nav.ts as of S8 W1-A1; S4.1: workspace switcher when >1 membership,
                           cookie-vs-apiKey sign-out label). S8 W1-A3 (audit S2): `Sidebar` now wraps
                           a shared `SidebarContent`; ≤960px `AppShell` renders `MobileTopBar` +

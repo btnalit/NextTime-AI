@@ -128,7 +128,7 @@ describe('NotificationsPage (C-036)', () => {
       get_workspace: () => workspaceAs(READER, 'member'),
       list_notifications: () => ({
         items: [
-          // A member may not open 待我审批: the row is no link, 标为已读 is how it is marked.
+          // A member may not open 审批中心: the row is no link, 标为已读 is how it is marked.
           note('n-1', {
             kind: 'action_request_decided',
             subject: { type: 'action_request', id: 'ar-1' },

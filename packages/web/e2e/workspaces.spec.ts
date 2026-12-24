@@ -1,6 +1,7 @@
 import { loginWithPassword, reachLoginForm } from './auth-helpers.js';
 import { clickNav, navLink, signOut as signOutFromMenu, userMenuButton } from './lib/nav.js';
 import { type Page, expect, test } from './lib/test.js';
+import { switchWorkspace, workspaceSwitcher } from './lib/workspace-switcher.js';
 
 /**
  * e2e/workspaces.spec.ts: the P-A2 acceptance flow (docs/development-tasks.md "### P-A2" 完成标准,
@@ -281,27 +282,21 @@ test.describe('P-A2 acceptance: a second workspace, delegated to its own owner',
     // Sidebar renders its switcher and the session may have opened on either one. 管理 is hidden
     // outright for a proven member, so W2 has to be the workspace in scope before anything below
     // means what it says.
-    const switcher = page.getByTestId('workspace-switcher');
-    if (await switcher.isVisible().catch(() => false)) {
-      const option = switcher.locator('option', { hasText: workspaceName });
-      await expect(option).toHaveCount(1);
-      const workspaceId = await option.getAttribute('value');
-      expect(workspaceId ?? '').not.toBe('');
-      await switcher.selectOption(workspaceId as string);
-      // The switcher itself is the only reliable completion signal. `ws-status` is not: App.tsx
-      // hands the live socket over to the new session rather than closing it, so it can stay
-      // "Connected" throughout. Nor is `nav-members`: the role is `unknown` until `get_workspace`
-      // answers, and 管理 is shown for an unknown role — so it can be on screen for the *default*
-      // workspace for a moment. The `<select>`'s value comes from the published session's
-      // `selectedWorkspaceId`, and it stays disabled (`switchingWorkspace`) until the switch,
-      // including its own `navigate(#/work/chats)`, has finished — which is what must not land on
-      // top of the 我的智能体 page below.
-      await expect(switcher).toHaveValue(workspaceId as string, { timeout: 15_000 });
-      await expect(switcher).toBeEnabled();
+    if (
+      await workspaceSwitcher(page)
+        .isVisible()
+        .catch(() => false)
+    ) {
+      // The switcher itself is the only reliable completion signal (`expectWorkspace`).
+      // `ws-status` is not: App.tsx hands the live socket over to the new session rather than
+      // closing it, so it can stay "Connected" throughout. Nor is `nav-members`: the role is
+      // `unknown` until `get_workspace` answers, and 管理 is shown for an unknown role — so it can
+      // be on screen for the *default* workspace for a moment.
+      await switchWorkspace(page, workspaceName);
     }
 
     // 管理 → 工作区配置 for W2 …
-    await expect(navLink(page, '成员与授权')).toBeVisible({ timeout: 15_000 });
+    await expect(navLink(page, '成员')).toBeVisible({ timeout: 15_000 });
     // … and nothing from the platform plane: no 工作区 list, no 用户/平台设置, no 维护 group.
     for (const platformNav of ['工作区', '用户', '平台设置', '概览', '平台审计'] as const) {
       await expect(navLink(page, platformNav)).toHaveCount(0);

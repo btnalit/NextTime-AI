@@ -101,7 +101,7 @@ describe('MemberAgentPage (batch 5)', () => {
     renderPage(http, BOB.id);
     expect(await screen.findByRole('heading', { level: 1, name: 'Bob 的智能体' })).toBeTruthy();
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    expect(crumbs.textContent).toContain('成员与授权');
+    expect(crumbs.textContent).toContain('成员');
     expect(crumbs.querySelector('a[href="#/govern/members/p-bob"]')?.textContent).toBe('Bob');
     await screen.findByTestId('agent-profile-form');
     const reads = http.calls.filter((c) => c.name === 'get_agent_profile').map((c) => c.params);

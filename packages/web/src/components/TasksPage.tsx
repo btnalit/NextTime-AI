@@ -47,7 +47,7 @@ type Filter = 'active' | 'all' | 'done';
 
 /**
  * components/TasksPage: 任务 Tasks — the caller's own Tasks (`list_tasks`, S2.10 deliverable 4) as
- * a master-detail layout (console redesign P3-4 part B, following 待我审批's own V6): a list pane
+ * a master-detail layout (console redesign P3-4 part B, following 审批中心's own V6): a list pane
  * (or, ≤1179px, a list-only page) and a detail pane/`kit/sheet` for one selected Task, on
  * `components/kit/master-detail` (shared with `ApprovalQueuePage`). Live: `task.updated` re-reads
  * that one Task (`get_task`) and swaps it into the list (C7). Worker definition names come from
@@ -194,7 +194,7 @@ export function TasksPage({ http, pushes, selectedId, onSelect, onOpenApproval }
     <div className="page tasks-page">
       <PageHeader
         breadcrumb={breadcrumbFor('tasks', t)}
-        title={t('任务', 'Tasks')}
+        title={t('任务与定时', 'Tasks & schedules')}
         description={t(
           '代表你委派给 Worker 的工作，及其运行与结果。',
           'Work delegated to Workers on your behalf, with their runs and results.',

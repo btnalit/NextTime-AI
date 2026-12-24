@@ -2,6 +2,7 @@ import { loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
 import { clickNav, navLink, signOut } from '../lib/nav.js';
 import { expect, test } from '../lib/test.js';
+import { switchWorkspace } from '../lib/workspace-switcher.js';
 import { OWNER_API_KEY, asAdmin, asOwner, createPlatformUser, goToByLabel } from './helpers.js';
 
 /**
@@ -9,12 +10,12 @@ import { OWNER_API_KEY, asAdmin, asOwner, createPlatformUser, goToByLabel } from
  *
  * 步骤:
  *   1. （平台管理员）新建一个平台用户（不预先绑定到任何工作区）。
- *   2. （工作区 owner）在 成员与授权 页"添加成员"，按登录名查找该用户、从列表里选中，把它加入这个工作区，给一个角色。
+ *   2. （工作区 owner）在 成员 页"添加成员"，按登录名查找该用户、从列表里选中，把它加入这个工作区，给一个角色。
  *   3. 新成员用平台账户的临时密码登录，被强制改密。
  *   2b. 所有者在成员抽屉的「智能体」一节点「查看和修改这个人的智能体」：打开这个人的智能体页，和「我的
  *      智能体」同一个表单（控制台重构第 5 批，原来是「我的智能体」页头的成员下拉框）。
  *   4. 新成员切到这个工作区，确认"可用"：能看到 工作 分组（对话/任务/图谱；我的智能体与账户自第 2 批起在 设置 里；
- *      待我审批只给读得了审批队列的 operator 与所有者），看不到 能力 与 管理 两组（member 角色，§5.9
+ *      审批中心只给读得了审批队列的 operator 与所有者），看不到 能力 与 管理 两组（member 角色，§5.9
  *      "治理只对非 member 可见"，控制台重构第 1 批起分成 能力 与 管理）。
  * 状态覆盖:
  *   - 空: 本旅程覆盖的就是"从零添加"这个空态本身。
@@ -22,7 +23,7 @@ import { OWNER_API_KEY, asAdmin, asOwner, createPlatformUser, goToByLabel } from
  *     错误横幅（`AddMemberForm.tsx` 的既有行为——见下方 `test.fixme`）。
  *   - 无权限: builder 以下角色看不到"添加成员"按钮（`MembersPage.tsx` 的 `canManage` 判断）——不在
  *     本旅程覆盖范围（governance.spec.ts 已用同一个工作区的 owner 覆盖了"能看到"这一半）。
- *   - 窄屏: 本旅程不单独在 768px 重跑——`00-gates/`的三档截图已经覆盖 成员与授权 页在 768px 下的
+ *   - 窄屏: 本旅程不单独在 768px 重跑——`00-gates/`的三档截图已经覆盖 成员 页在 768px 下的
  *     布局；这里的价值是流程能不能走完，不是像素级布局，两者不重复。
  * 成功判据:
  *   - 一个人（工作区 owner）能把一个已存在的平台用户加进这个工作区，这个人能用自己的账户登录、进入
@@ -53,9 +54,9 @@ test.describe('Journey ⑥: 添加成员并让其可用', () => {
     await signOut(page);
     await expect(page.getByTestId('login-submit')).toBeVisible();
 
-    // Step 2: owner adds them by login, from 成员与授权's own "添加成员" entry point.
+    // Step 2: owner adds them by login, from 成员's own "添加成员" entry point.
     await asOwner(page);
-    await goToByLabel(page, '成员与授权');
+    await goToByLabel(page, '成员');
     await page.getByRole('button', { name: /添加成员/ }).click();
     const addDrawer = page.getByTestId('add-member-drawer');
     await expect(addDrawer).toBeVisible();
@@ -111,13 +112,7 @@ test.describe('Journey ⑥: 添加成员并让其可用', () => {
     // Step 4: switch to this workspace (the new member also belongs to the platform default
     // workspace from account creation — `createPlatformUser`'s own doc comment) and confirm 使用
     // is usable while 能力 and 管理 stay hidden (member role, §5.9).
-    const switcher = page.getByTestId('workspace-switcher');
-    await expect(switcher).toBeVisible({ timeout: 15_000 });
-    const ciE2eOption = switcher.locator('option', { hasText: 'ci-e2e' });
-    await expect(ciE2eOption).toHaveCount(1);
-    const workspaceId = await ciE2eOption.getAttribute('value');
-    await switcher.selectOption(workspaceId as string);
-    await expect(switcher).toHaveValue(workspaceId as string, { timeout: 15_000 });
+    await switchWorkspace(page, 'ci-e2e');
 
     await expect(navLink(page, '对话')).toBeVisible();
     await expect(page.getByTestId('nav-section-capability')).toHaveCount(0);

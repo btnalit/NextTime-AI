@@ -5,7 +5,7 @@ import {
   freezeClock,
   settleForCapture,
 } from '../lib/determinism.js';
-import { clickNav } from '../lib/nav.js';
+import { clickNav, newChatButton } from '../lib/nav.js';
 import { type Locator, type Page, expect, test } from '../lib/test.js';
 import {
   GATEKEEPERS,
@@ -75,7 +75,7 @@ test.describe('S8 W1-B screenshot gate', () => {
     await loginAsOwner(page);
     await clickNav(page, '对话');
 
-    await page.locator('header').getByRole('button', { name: '新对话' }).click();
+    await newChatButton(page).click();
     await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
     await page.getByPlaceholder('输入消息…').fill(CHAT_FIXTURE_PROMPT);
     await page.getByRole('button', { name: '发送' }).click();
@@ -185,7 +185,7 @@ test.describe('S8 W1-B screenshot gate', () => {
     await captureWidths(page, 'state-operations-rows');
   });
 
-  // #1668: 待我审批 · 连接申请 with two open requests — the `.approval-request` rows.
+  // #1668: 审批中心 · 连接申请 with two open requests — the `.approval-request` rows.
   test('state: connection requests waiting', async ({ page }) => {
     test.slow();
     await freezeClock(page);
@@ -202,7 +202,7 @@ test.describe('S8 W1-B screenshot gate', () => {
     await captureWidths(page, 'state-connection-requests');
   });
 
-  // #1670: 成员与授权 with a member's drawer open — role, what the role may do, and the key.
+  // #1670: 成员 with a member's drawer open — role, what the role may do, and the key.
   test('state: member drawer', async ({ page }) => {
     test.slow();
     await freezeClock(page);

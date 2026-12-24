@@ -285,7 +285,7 @@ export function IssueServiceHandleSection({
                     'No service account yet. Create one first, then come back to issue.',
                   )
                 : t(
-                    '还没有服务账号。先在「成员与授权」页右上角的「更多操作 → 服务凭证」里创建一个。',
+                    '还没有服务账号。先在「成员」页右上角的「更多操作 → 服务凭证」里创建一个。',
                     'No service account yet. Create one first under Members → More actions → Service credential.',
                   )}
             </span>

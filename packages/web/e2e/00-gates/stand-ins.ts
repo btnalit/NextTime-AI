@@ -93,7 +93,7 @@ export const OPERATIONS = RESOURCES.flatMap((resource, r) =>
   }),
 );
 
-// --- 待我审批 · 连接申请 --------------------------------------------------------------------------
+// --- 审批中心 · 连接申请 --------------------------------------------------------------------------
 
 /** One request for a new address and one to enable a platform gate here, both still open. The
  *  requester is a real Principal of the stack (`requestedBy`), so its chip resolves as it would. */

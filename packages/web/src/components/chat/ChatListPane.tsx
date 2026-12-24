@@ -91,7 +91,6 @@ export function ChatListPane({
   const [search, setSearch] = useState('');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<unknown | null>(null);
-  const [createKind, setCreateKind] = useState<'entry' | 'admin_agent'>('entry');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<ChatSummary | null>(null);
 
@@ -133,15 +132,13 @@ export function ChatListPane({
     [byFilter, query, t],
   );
 
-  async function handleNewChat(kind: 'entry' | 'admin_agent' = 'entry'): Promise<void> {
+  // 新对话 is the shell's (the sidebar header, the ≤960px top bar); this one starts only the admin
+  // agent's chat.
+  async function startAdminAgentChat(): Promise<void> {
     setCreating(true);
     setCreateError(null);
-    setCreateKind(kind);
     try {
-      const chat = await client.call<ChatSummary>(
-        'new_chat',
-        kind === 'admin_agent' ? { agentKind: 'admin_agent' } : {},
-      );
+      const chat = await client.call<ChatSummary>('new_chat', { agentKind: 'admin_agent' });
       onSelectChat(chat.id);
     } catch (err) {
       setCreateError(err);
@@ -161,7 +158,7 @@ export function ChatListPane({
     opened.current = true;
     const latest = latestAdminAgentChat(all);
     if (latest !== undefined) onSelectChat(latest.id);
-    else void handleNewChat('admin_agent');
+    else void startAdminAgentChat();
   }, [openAdminAgent, all]);
 
   const onChanged = useCallback(
@@ -183,14 +180,6 @@ export function ChatListPane({
           {/* Legacy 668: beside an open chat the page's one h1 is that chat's title
               (`ChatHeader`); the list is a section of it. */}
           <ListTitle className="chat-list-pane-title">{t('对话', 'Chats')}</ListTitle>
-          <Button
-            variant="primary"
-            size="s"
-            onClick={() => void handleNewChat()}
-            disabled={creating}
-          >
-            {t('新对话', 'New chat')}
-          </Button>
           {onCollapse !== undefined ? (
             <TooltipProvider>
               <Tooltip>
@@ -217,7 +206,7 @@ export function ChatListPane({
         {adminAgent ? (
           <Button
             size="s"
-            onClick={() => void handleNewChat('admin_agent')}
+            onClick={() => void startAdminAgentChat()}
             disabled={creating}
             data-testid="new-admin-agent-chat"
             title={t(
@@ -276,11 +265,7 @@ export function ChatListPane({
       {createError !== null ? (
         <ErrorBanner
           error={createError}
-          title={
-            createKind === 'admin_agent'
-              ? t('无法创建管理员对话', 'Could not start an admin agent chat')
-              : t('无法创建对话', 'Could not create a chat')
-          }
+          title={t('无法创建管理员对话', 'Could not start an admin agent chat')}
           testId="chat-create-error"
         />
       ) : null}

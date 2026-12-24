@@ -353,7 +353,7 @@ export function sectionOf(route: Route): NavSection {
     // item (系统与授权) for either URL rather than an item that no longer exists.
     case 'access':
       return 'systems';
-    // Batch 5: a member's agent is one of 成员与授权's pages.
+    // Batch 5: a member's agent is one of 成员's pages.
     case 'memberAgent':
       return 'members';
     // S11 TR2b: 定时任务 is a tab of 任务.

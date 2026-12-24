@@ -1081,7 +1081,7 @@ export function InstallPack({
   readonly onInstalled: (result: PackInstallResultWire) => void;
   /** The list is out of date (a newer version, or the workspace changed since it was read). */
   readonly onStale: () => void;
-  /** S11 AA5g-3: the admin proposal segment this install answers (待我审批 · 管理员提案): the
+  /** S11 AA5g-3: the admin proposal segment this install answers (审批中心 · 管理员提案): the
    *  install is recorded as coming from it, and the segment reads 已应用. */
   readonly adminProposalSegmentId?: string;
   /** The admin proposal it answers is not open to this install any more (the refusal's code). */

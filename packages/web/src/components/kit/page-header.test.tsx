@@ -28,13 +28,11 @@ describe('kit/PageHeader', () => {
   });
 
   it('renders the breadcrumb trail with the last crumb aria-current, earlier crumbs as links when they have an href, and group names as plain text when they do not', () => {
-    render(
-      <PageHeader title="成员与授权" breadcrumb={[{ label: '治理' }, { label: '成员与授权' }]} />,
-    );
+    render(<PageHeader title="成员" breadcrumb={[{ label: '治理' }, { label: '成员' }]} />);
     const nav = screen.getByRole('navigation', { name: 'Breadcrumb' });
     expect(screen.queryByRole('link', { name: '治理' })).toBeNull();
     const current = nav.querySelector('[aria-current="page"]');
-    expect(current?.textContent).toBe('成员与授权');
+    expect(current?.textContent).toBe('成员');
   });
 
   it('renders a linked breadcrumb crumb when it has an href', () => {

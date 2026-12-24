@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { cn } from '../../lib/cn.js';
 import { InfoTip } from './info-tip.js';
 
 export interface BreadcrumbItem {
@@ -52,6 +53,9 @@ export interface PageHeaderProps {
  * items-center`, which grows the invisible tap target without changing the visible text size
  * (still `text-12`).
  *
+ * One line at every width: a detail page's trail ends in its object's name, cut with an ellipsis
+ * when it does not fit — the heading below shows it whole.
+ *
  * Every class here is token-backed (`scripts/guards/css-tokens.mjs` rejects Tailwind arbitrary
  * values) — colours/sizes resolve through `styles/tailwind.css`'s `@theme inline` aliases onto
  * `styles/tokens.css`, never a literal.
@@ -70,30 +74,36 @@ export function PageHeader({
     <header className="flex flex-col gap-2">
       {hasBreadcrumb ? (
         <nav aria-label="Breadcrumb" className="text-12 text-text-3">
-          <ol className="m-0 flex list-none flex-wrap items-center gap-x-1 p-0">
+          <ol className="m-0 flex list-none items-center gap-x-1 p-0">
             {breadcrumb.map((crumb, index) => {
               const last = index === breadcrumb.length - 1;
               return (
                 // eslint-disable-next-line react/no-array-index-key -- crumbs are a fixed, ordered trail
-                <li key={`${index}:${crumb.label}`} className="flex items-center gap-x-1">
+                <li
+                  key={`${index}:${crumb.label}`}
+                  className={cn(
+                    'flex items-center gap-x-1',
+                    last ? 'min-w-0' : 'max-w-40 shrink-0',
+                  )}
+                >
                   {index > 0 ? (
-                    <span aria-hidden="true" className="text-border-strong">
-                      /
+                    <span aria-hidden="true" className="text-text-3">
+                      ›
                     </span>
                   ) : null}
                   {crumb.href !== undefined && !last ? (
                     <a
                       href={crumb.href}
-                      className="inline-flex min-h-9 items-center text-text-3 hover:text-accent"
+                      className="inline-flex min-h-9 min-w-0 items-center text-text-3 hover:text-accent"
                     >
-                      {crumb.label}
+                      <span className="truncate">{crumb.label}</span>
                     </a>
                   ) : (
                     <span
                       aria-current={last ? 'page' : undefined}
-                      className="inline-flex min-h-9 items-center text-text-2"
+                      className="inline-flex min-h-9 min-w-0 items-center text-text-2"
                     >
-                      {crumb.label}
+                      <span className="truncate">{crumb.label}</span>
                     </span>
                   )}
                 </li>
@@ -108,13 +118,13 @@ export function PageHeader({
             // The "!" sits beside the heading, not inside it, so the page's <h1> is named by its
             // title alone.
             <div className="with-info-tip">
-              <h1 className="text-24 font-semibold text-text">{title}</h1>
+              <h1 className="text-19 font-semibold text-text">{title}</h1>
               <InfoTip topic={titleInfo.topic} className="field-info">
                 {titleInfo.text}
               </InfoTip>
             </div>
           ) : (
-            <h1 className="text-24 font-semibold text-text">{title}</h1>
+            <h1 className="text-19 font-semibold text-text">{title}</h1>
           )}
           {description !== undefined ? <p className="text-13 text-text-3">{description}</p> : null}
         </div>
