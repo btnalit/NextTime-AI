@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Pool, QueryResult } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { lockAuthoritiesForChange } from '../../governance/capability/index.js';
 import {
   HIGH_CONFIDENCE_SECRET_PATTERNS,
   scrubSecretValues,
@@ -19,6 +20,7 @@ import {
   lookupMembershipPrincipal,
   lookupPrincipalByApiKey,
   openWebSession,
+  withAdminClient,
 } from './auth.js';
 
 /**
@@ -284,5 +286,32 @@ describe.runIf(DATABASE_URL !== undefined)('gateway/auth — integration (real P
 
     const credential = { kind: 'api_key', principalId, apiKeyHash: hashApiKey(apiKey) } as const;
     expect(await openWebSession(pool, principal, credential)).toBeNull();
+  });
+
+  it('opens no session for a key being replaced just then: it waits for that change and reads it', async () => {
+    const apiKey = generateApiKey();
+    const principalId = await adminInsertPrincipalWithKey({
+      role: 'member',
+      displayName: 'Frank',
+      apiKey,
+    });
+    let authentication: ReturnType<typeof authenticateHuman> | undefined;
+    await withAdminClient(pool, async (client) => {
+      await lockAuthoritiesForChange(client, { principalIds: [principalId] });
+      const { rows } = await client.query<{ pid: number }>('select pg_backend_pid() as pid');
+      authentication = authenticateHuman(pool, apiKey);
+      await vi.waitFor(async () => {
+        const waiting = await pool.query(
+          'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+          [rows[0]?.pid],
+        );
+        expect(waiting.rows).toHaveLength(1);
+      }, 5000);
+      await client.query('update principals set api_key_hash = $2 where id = $1', [
+        principalId,
+        hashApiKey(generateApiKey()),
+      ]);
+    });
+    expect(await authentication).toBeNull();
   });
 });
