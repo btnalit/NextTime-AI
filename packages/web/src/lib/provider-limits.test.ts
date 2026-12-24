@@ -36,8 +36,8 @@ describe('lib/provider-limits', () => {
   );
 
   it('takes no compaction line an agent could not work under', () => {
-    expect(readCompactAt('31999', zh).kind).toBe('invalid');
-    expect(readCompactAt('32K', zh)).toEqual({ kind: 'set', tokens: 32_000 });
+    expect(readCompactAt('39999', zh).kind).toBe('invalid');
+    expect(readCompactAt('40K', zh)).toEqual({ kind: 'set', tokens: 40_000 });
   });
 
   it('names the platform’s cap only where it applies', () => {

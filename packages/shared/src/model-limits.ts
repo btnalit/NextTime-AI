@@ -29,8 +29,9 @@ export const CONTEXT_WINDOW_MIN_TOKENS = 8_192;
 export const CONTEXT_WINDOW_MAX_TOKENS = 100_000_000;
 export const OUTPUT_LIMIT_MIN_TOKENS = 256;
 export const OUTPUT_LIMIT_MAX_TOKENS = 10_000_000;
-/** Below this the agents' own instructions and tools fill most of it. */
-export const COMPACT_AT_MIN_TOKENS = 32_000;
+/** An entry agent's own instructions and tools take about 18,000 of it, and the summary and what is
+ *  kept after it have to fit too, or every call compacts again. */
+export const COMPACT_AT_MIN_TOKENS = 40_000;
 export const COMPACT_AT_MAX_TOKENS = CONTEXT_WINDOW_MAX_TOKENS;
 
 /** With less than this a model is no good as an entry agent: the agent's own instructions and tools
