@@ -44,6 +44,14 @@ export const WORKFLOW = '.github/workflows/e2e.yml';
 export const FIRST_STEP = 'Build @nexttime/shared';
 export const LAST_STEP = 'Prepare the extra packs script (journeys/14, batch E)';
 export const BUILD_STEP = 'Build kernel/caddy/llm-proxy images';
+export const ENV_STEP = 'Generate CI .env (deploy/ci/env.ci.template)';
+/** The session's own DNS server sits in the template's control subnet. A Docker network over it
+ *  takes the server's route away: every name that is not a running service then costs the kernel
+ *  seconds, and its 3 s gate probes fail. */
+export const SUBNETS = {
+  NEXTTIME_SUBNET_CONTROL: '198.51.100.0/24',
+  NEXTTIME_SUBNET_WORKERS: '198.51.101.0/24',
+};
 /** Checks of the deployment itself, minutes long, that prepare nothing for the suite. */
 export const SKIPPED_STEPS = [
   'Host data ownership (bind-mounted files written by non-root services)',
@@ -67,7 +75,8 @@ const LOG = join(STATE, 'stack.log');
 const READY = join(STATE, 'ready');
 const DATA = join(STATE, 'tmp/nexttime-data');
 const COMPOSE = ['compose', '-f', 'docker-compose.yml', '-f', 'deploy/ci/docker-compose.ci.yml'];
-const PREINSTALLED_CHROMIUM = '/opt/pw-browsers/chromium';
+/** The build Playwright runs headless in CI too, at the version the container comes with. */
+export const PREINSTALLED_CHROMIUM = '/opt/pw-browsers/chromium_headless_shell';
 
 /** The workflow's steps that bring the stack up, in order. Throws when a name no longer matches. */
 export function setupSteps(workflow) {
@@ -77,7 +86,7 @@ export function setupSteps(workflow) {
     if (index === -1) throw new Error(`${WORKFLOW} has no step "${name}" (scripts/local-stack.mjs names it)`);
     return index;
   };
-  for (const name of [...SKIPPED_STEPS, ...REFRESH_STEPS]) at(name);
+  for (const name of [...SKIPPED_STEPS, ...REFRESH_STEPS, ENV_STEP]) at(name);
   const chosen = steps
     .slice(at(FIRST_STEP), at(LAST_STEP) + 1)
     .filter((step) => !SKIPPED_STEPS.includes(step.name));
@@ -110,6 +119,21 @@ export function parseEnv(text) {
     env[line.slice(0, eq)] = line.slice(eq + 1);
   }
   return env;
+}
+
+/** The .env the workflow wrote, on {@link SUBNETS}; throws when a resolver sits in those too. */
+export function withSubnets(dotEnv, resolvConf) {
+  let text = dotEnv;
+  for (const [key, subnet] of Object.entries(SUBNETS)) {
+    const prefix = subnet.slice(0, subnet.lastIndexOf('.') + 1);
+    if (resolvConf.includes(`nameserver ${prefix}`)) {
+      throw new Error(`this container's DNS server is inside ${subnet}: change SUBNETS in scripts/local-stack.mjs`);
+    }
+    const line = new RegExp(`^${key}=.*$`, 'm');
+    if (!line.test(text)) throw new Error(`the CI .env has no ${key}`);
+    text = text.replace(line, `${key}=${subnet}`);
+  }
+  return text;
 }
 
 /** A step's output without the values it masked (`::add-mask::`) and without those lines. */
@@ -241,6 +265,10 @@ async function up() {
       console.error(output.trimEnd().split('\n').slice(-40).join('\n'));
       fail(`stopped at "${step.name}"; the whole log is ${LOG}`);
     }
+    if (step.name === ENV_STEP) {
+      const dotEnv = join(REPO, '.env');
+      writeFileSync(dotEnv, withSubnets(readFileSync(dotEnv, 'utf8'), readFileSync('/etc/resolv.conf', 'utf8')));
+    }
   }
   writeFileSync(READY, '');
   status();
@@ -278,8 +306,9 @@ export default {
 };
 `,
   );
-  // One file or title: without what the projects depend on, which is every other spec.
-  const only = args.length > 0 ? ['--no-deps'] : [];
+  // One file or title: without what the projects depend on, which is every other spec. All of them:
+  // CI's one retry, so the answer is CI's and a test that passes the second time is named flaky.
+  const only = args.length > 0 ? ['--no-deps'] : ['--retries', '1'];
   const result = spawnSync(
     'pnpm',
     ['--filter', '@nexttime/web', 'exec', 'playwright', 'test', '--config', config, ...only, ...args],

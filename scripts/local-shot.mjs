@@ -12,10 +12,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { REPO, STATE, parseEnv } from './local-stack.mjs';
+import { PREINSTALLED_CHROMIUM, REPO, STATE, parseEnv } from './local-stack.mjs';
 
 const BASE = 'https://127.0.0.1:8443';
-const CHROMIUM = '/opt/pw-browsers/chromium';
 const VARIANTS = [
   ['light', 1440],
   ['dark', 1440],
@@ -49,7 +48,7 @@ const fromWeb = createRequire(join(REPO, 'packages/web/package.json'));
 
 export function launch() {
   const { chromium } = fromWeb('@playwright/test');
-  return chromium.launch(existsSync(CHROMIUM) ? { executablePath: CHROMIUM } : {});
+  return chromium.launch(existsSync(PREINSTALLED_CHROMIUM) ? { executablePath: PREINSTALLED_CHROMIUM } : {});
 }
 
 /** Signs in with a password and returns the browser state, kept for the next call. The admin's

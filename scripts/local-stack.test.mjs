@@ -13,12 +13,14 @@ import {
   REFRESH_STEPS,
   REPO,
   SKIPPED_STEPS,
+  SUBNETS,
   WORKFLOW,
   masked,
   parseEnv,
   patchDockerfile,
   refusal,
   setupSteps,
+  withSubnets,
 } from './local-stack.mjs';
 
 const workflow = () => parse(readFileSync(join(REPO, WORKFLOW), 'utf8'));
@@ -94,4 +96,12 @@ test('local-shot: arguments, and one file name per route and variant', () => {
   assert.throws(() => parseArgs(['#/work/goals']), /usage/);
   assert.throws(() => parseArgs(['/tmp/a', '--as', 'bob', '#/x']), /--as takes owner or admin/);
   assert.equal(shotName('#/work/graph?q=a', 'dark', 390), 'work-graph-q-a-dark-390.png');
+});
+
+test('the stack’s networks leave the container’s DNS server alone', () => {
+  const template = readFileSync(join(REPO, 'deploy/ci/env.ci.template'), 'utf8');
+  const env = withSubnets(template, 'nameserver 203.0.113.53\n');
+  for (const [key, subnet] of Object.entries(SUBNETS)) assert.match(env, new RegExp(`^${key}=${subnet}$`, 'm'));
+  assert.throws(() => withSubnets(template, 'nameserver 198.51.100.53\n'), /DNS server is inside/);
+  assert.throws(() => withSubnets('A=1\n', ''), /has no NEXTTIME_SUBNET_CONTROL/);
 });
