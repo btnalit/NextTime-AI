@@ -9,12 +9,15 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parseLegacyTable } from './guards/loop-ledger.mjs';
 import { lintStage, queueItems, readStage } from './guards/stage-ledger.mjs';
-import { brief, closestIds, requestEntry } from './task-brief.mjs';
+import { brief, closestIds, designRows, requestEntry } from './task-brief.mjs';
 
 const STAGE = {
   schema: 1,
   stage: { id: 'convergence', name: '收敛', since: '2026-12-21', source: 'docs/roadmap.md §6', plan: 'docs/plan.md' },
-  exits: [{ id: '1', what: 'P2 清零', owner: '协调线程', measure: 'open-p2', verify: '没有开放的 P2', state: 'open' }],
+  exits: [
+    { id: '1', what: 'P2 清零', owner: '协调线程', measure: 'open-p2', verify: '没有开放的 P2', state: 'open' },
+    { id: '3', what: 'RS2、RS3 已生效', owner: 'A', tasks: ['RS2', 'RS3'], verify: '各出现过一次', state: 'open' },
+  ],
   inputs: [
     { id: 'design-4.9-3', what: '主题令牌', source: 'docs/gap.md 9.3', tasks: ['console-7a', 'console-8a'] },
     { id: 'design-4.9-5', what: '截图里的问题', source: 'docs/gap.md 9.5', tasks: ['console-8a'], declined: '任务详情页不做' },
@@ -25,7 +28,7 @@ const STAGE = {
       name: '目标内核',
       queue: [
         { id: 'GO19-0', what: '读得懂后面版本的步骤', mergedIn: 1893 },
-        { id: 'RS3', plan: 'A4', what: '事后反证', needs: ['GO19-0', 'console-7a'], needsTag: 'v0.75.0', host: true },
+        { id: 'RS3', plan: 'A4', what: '事后反证', design: 'docs/refute.md', needs: ['GO19-0', 'console-7a'], needsTag: 'v0.75.0', host: true },
         { id: 'RS2', what: '开工前基线', needs: [] },
       ],
     },
@@ -75,8 +78,10 @@ const REQUESTS = [
   '别的',
 ].join('\n');
 
+const DESIGN = ['# 事后反证', '| 任务 | 内容 |', '|---|---|', '| RS3-1 内核 | 迁移 |', '| `RS3-2` | 读取点 |', '| RS30 | 不是它 |', '| 别的 | 提到 RS3 |', 'RS3 不在表里'].join('\n');
+
 /** The lines of one item, with the fixtures and what `more` replaces. */
-const of = (id, more = {}) => brief({ id, stage: STAGE, journeys: JOURNEYS, legacy: LEGACY, backendRequests: REQUESTS, tags: ['v0.74.0'], ...more });
+const of = (id, more = {}) => brief({ id, stage: STAGE, journeys: JOURNEYS, legacy: LEGACY, backendRequests: REQUESTS, designText: DESIGN, tags: ['v0.74.0'], ...more });
 /** The lines under the heading that starts with `heading`, up to the next blank line. */
 function under(lines, heading) {
   const start = lines.findIndex((l) => l.startsWith(heading));
@@ -111,6 +116,25 @@ test('what it waits for: each item with its lane and whether it merged, and a re
   // No tags is not "not released".
   for (const none of [undefined, []]) assert.match(release(none), /看不出发没发/);
   assert.equal(under(of('RS2'), '要等的')[0], '- 不等别的');
+});
+
+test('the exit it is counted for, with how that is verified', () => {
+  assert.deepEqual(under(of('RS3'), '它算在出口 3 里：RS2、RS3 已生效'), ['- 怎么核对：各出现过一次']);
+  hasNot(of('console-7a'), /它算在出口/);
+});
+
+test('its design: the file, how long it is, and the rows that split the item; or that none is recorded', () => {
+  assert.deepEqual(under(of('RS3'), '它的方案'), [
+    `- 读 docs/refute.md（${DESIGN.length} 字）；里面以它开头的表格行：`,
+    '  第 4 行 | RS3-1 内核 | 迁移 |',
+    '  第 5 行 | `RS3-2` | 读取点 |',
+  ]);
+  assert.equal(under(of('RS3', { designText: '# 没有表' }), '它的方案')[1], '  没有，按目录挑');
+  assert.match(under(of('RS2'), '它的方案')[0], /^- 没有记.*问协调线程/);
+  // Rows of its neighbours are not its rows.
+  const split = '| GO19a-1 | 内核 |\n| GO19a-2 | 控制台 |\n| GO19a-12 | 别的 |\n| **GO19-p** | 提示词 |';
+  assert.deepEqual(designRows(split, 'GO19a-1').map(({ line }) => line), [1]);
+  assert.deepEqual(designRows(split, 'GO19-p').map(({ line }) => line), [4]);
 });
 
 test('the inputs that name it, with the section to read and the part that is declined', () => {

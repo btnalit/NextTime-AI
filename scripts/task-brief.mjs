@@ -4,8 +4,8 @@
 // measured at about 110k tokens: docs/STATUS.md, the plan and the design draft had to be read
 // whole, because which parts of them concern the task was not written anywhere a script could look
 // it up. docs/state/stage.json holds it as data, and this prints the rows of one task: the item and
-// its place in the lane, what it waits for, the inputs that name it (`source` is the section to
-// read), the gaps in docs/state/journeys.json it closes, and its row in the legacy table or its
+// its place in the lane, what it waits for, the exit it is counted for, its design with the rows that
+// split it, the inputs that name it (`source` is the section to read), the gaps in docs/state/journeys.json it closes, and its row in the legacy table or its
 // entry in docs/console/backend-requests.md.
 //
 // Usage:
@@ -53,6 +53,15 @@ export function requestEntry(md, id) {
   return [...rows, ...section.filter(({ text }) => text.trim() !== '')];
 }
 
+/** The table rows of a design whose first cell starts with `id` or a part of it (RS3-1 of RS3): how it is split. */
+export function designRows(md, id) {
+  const own = new RegExp(`^${id}(?:-\\d+[a-z]?)?(?![\\w-])`);
+  return md
+    .split('\n')
+    .map((text, i) => ({ line: i + 1, text }))
+    .filter(({ text }) => text.startsWith('|') && own.test(splitRow(text)[0].replace(/[`*]/g, '').trim()));
+}
+
 /** The number of one-character edits between two strings. */
 function distance(a, b) {
   let row = Array.from({ length: b.length + 1 }, (_, j) => j);
@@ -80,11 +89,12 @@ export function closestIds(text, ids, count = 5) {
  *   journeys         docs/state/journeys.json, undefined when the checkout has none
  *   legacy           the rows of the legacy table (parseLegacyTable)
  *   backendRequests  the text of docs/console/backend-requests.md
+ *   designText       the text of the item's design, undefined when it names none
  *   tags             the release tags of the checkout, undefined when there are none to read
  *   github           what was read from GitHub, undefined when it was not asked: `open` and `merged`
  *                    pull requests, and `claims`, a printable line for each that claims the item
  */
-export function brief({ id, stage, journeys, legacy, backendRequests, tags, github }) {
+export function brief({ id, stage, journeys, legacy, backendRequests, designText, tags, github }) {
   const items = stageProgress(stage, github?.open, github?.merged);
   const item = items.find((i) => i.id === id);
   if (item === undefined) return undefined;
@@ -112,6 +122,18 @@ export function brief({ id, stage, journeys, legacy, backendRequests, tags, gith
   }
   if (!item.needs?.length && item.needsTag === undefined) out.push('- 不等别的');
   if (github === undefined) out.push(`没查 GitHub：合入与否只看 ${STAGE_STATE} 记下的 mergedIn，合入了还没记的看不出来（加 --github）`);
+
+  for (const exit of (stage.exits ?? []).filter((e) => e.tasks?.includes(id))) {
+    out.push('', `它算在出口 ${exit.id} 里：${exit.what}`, `- 怎么核对：${exit.verify}`);
+  }
+
+  out.push('', '它的方案');
+  if (item.design === undefined) out.push('- 没有记。先有方案才能做的，问协调线程在哪，不直接开写');
+  else {
+    out.push(`- 读 ${item.design}（${[...designText].length} 字）；里面以它开头的表格行：`);
+    const rows = designRows(designText, id);
+    out.push(...(rows.length > 0 ? rows.map(({ line, text }) => `  第 ${line} 行 ${text}`) : ['  没有，按目录挑']));
+  }
 
   const inputs = (stage.inputs ?? []).filter((input) => input.tasks?.includes(id));
   out.push('', '点名它的输入，只读这几节');
@@ -196,12 +218,14 @@ function main() {
     console.error(`${id} 不在 ${STAGE_STATE} 的任何队列里。最接近的：${closestIds(id, queue.map((item) => item.id)).join('、')}`);
     process.exit(1);
   }
+  const { design } = queue.find((item) => item.id === id);
   const lines = brief({
     id,
     stage,
     journeys: readJourneys(),
     legacy: parseLegacyTable(readRepoFile(STATUS)),
     backendRequests: readRepoFile(BACKEND_REQUESTS),
+    designText: design && readRepoFile(design),
     tags: releaseTags(),
     github: args.includes('--github') ? readGitHub(id, stage) : undefined,
   });
