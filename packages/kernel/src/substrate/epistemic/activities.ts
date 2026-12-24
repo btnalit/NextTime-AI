@@ -92,7 +92,9 @@ function mapActivityRow(row: ActivityDbRow): ActivityRow {
 }
 
 /** Starts an Activity (`status = 'running'`, or the one the caller gives: a Turn whose agent is busy
- *  begins `queued`, application/chat/turn-queue.ts). */
+ *  begins `queued`, application/chat/turn-queue.ts). `started_at` is the clock's time, not the
+ *  transaction's: a Turn's transaction may have waited for the Turn before it to end, and must not
+ *  seem to have begun before that end. */
 export async function startActivity(
   client: PoolClient,
   workspaceId: string,
@@ -104,7 +106,7 @@ export async function startActivity(
   const result = await client.query<ActivityDbRow>(
     `insert into activities (workspace_id, kind, chat_id, status, metadata, started_by, started_at)
      values ($1, $2, $3, $6::text, $4::jsonb, $5,
-             case when $6::text = 'queued' then null else now() end)
+             case when $6::text = 'queued' then null else clock_timestamp() end)
      returning workspace_id, id, kind, chat_id, sequence, status, metadata, started_by, created_at, ended_at`,
     [
       workspaceId,
