@@ -205,7 +205,7 @@ const CONFIG = {
   host: { version: 'v0.63.0', appliedOn: '2026-11-06' },
   cadence: { hostLagRemindReleases: 3, hostLagRemindDays: 14, recordBatchesPerDayMax: 2, actStreakDays: 3, actStreakExempt: ['host-lag'], stalePrDays: 3, reviewNoteWindowDays: 30 },
   docBudgets: { 'a.md': { ceiling: 100, target: 50 } },
-  release: { hostStepTagFromSection: 222, hostConfigDepFromSection: 241 },
+  release: { hostStepTagFromSection: 222, hostConfigDepFromSection: 241, rollbackFloors: [] },
   legacy: LEGACY,
 };
 
@@ -218,7 +218,7 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   delete bad.cadence.reviewNoteWindowDays;
   bad.docBudgets['a.md'].target = 200;
   bad.legacy.grandfathered = { 5: 'whatever' };
-  bad.release = {};
+  bad.release = { rollbackFloors: [] };
   const problems = lintConfig(bad);
   assert.equal(problems.length, 8);
   for (const key of ['host.version', 'host.appliedOn', 'recordBatchesPerDayMax', 'reviewNoteWindowDays', 'docBudgets.a.md', 'grandfathered.5', 'hostStepTagFromSection', 'hostConfigDepFromSection']) {
@@ -227,6 +227,11 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   assert.ok(lintConfig({}).length > 0);
   assert.deepEqual(lintConfig({ ...CONFIG, release: { ...CONFIG.release, hostConfigNames: ['LLM_DAILY_TOKEN_BUDGET'] } }), []);
   assert.match(lintConfig({ ...CONFIG, release: { ...CONFIG.release, hostConfigNames: ['port'] } })[0], /hostConfigNames/);
+  const floors = (rollbackFloors) => lintConfig({ ...CONFIG, release: { ...CONFIG.release, rollbackFloors } });
+  assert.deepEqual(floors([{ version: 'v0.75.0', what: 'steps' }]), []);
+  for (const bad of [undefined, [{ version: '0.75.0', what: 'x' }], [{ version: 'v0.75.0', what: ' ' }], [{ version: 'v0.75.0', what: 'x' }, { version: 'v0.75.0', what: 'y' }]]) {
+    assert.match(floors(bad)[0], /rollbackFloors/);
+  }
   for (const parkedExpiryDays of [undefined, 0, 7.5]) {
     assert.match(lintConfig({ ...CONFIG, legacy: { ...LEGACY, parkedExpiryDays } })[0], /parkedExpiryDays/);
   }
