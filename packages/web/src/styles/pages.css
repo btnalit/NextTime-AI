@@ -238,6 +238,11 @@
   font-weight: 600;
 }
 
+/* Grey on the selection's tint is under 4.5:1 in the dark theme. */
+.chat-row-item-selected .chip-neutral {
+  color: var(--text-2);
+}
+
 .chat-row-time {
   flex-shrink: 0;
   font-size: var(--fs-12);

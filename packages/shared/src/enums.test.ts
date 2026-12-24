@@ -212,6 +212,7 @@ const enumsUnderTest = [
       'evaluation_withheld',
       'evaluation_paused',
       'not_allowed',
+      'access_revoked',
       'agent_unavailable',
       'agent_busy',
       'waited_too_long',

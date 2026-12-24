@@ -251,7 +251,7 @@ graph LR
 **Turn**：`queued → running → completed | interrupted | failed`，后三个都是终态，迟到的 `completed` 不覆盖 `interrupted` 或 `failed`。
 
 - **一个智能体一次只答一条消息**（遗留 1180）。一个人的入口智能体（和管理员智能体，各算各的）是一个常驻进程，这个人的所有 Chat 共用它。发送时它空着，Turn 直接 `running`；它正在答别的 Chat，或者前面已经有在等的，Turn 就是 `queued`，前一轮结束后按发送先后自动开始。数据库用唯一索引兜底：一个智能体最多一个 `running`，一个 Chat 最多一个没结束的 Turn。
-- `queued → running`：开始时才写 `activities.started_at`（`created_at` 是消息发出的时间），并当场重新检查这个人的身份、管理员智能体的开关与会话、Handle 和评测封条，不论等了多久；不通过就 `failed`，原因写在它的 Chat 里。用量和出网只归给已经开始的 Turn。
+- `queued → running`：开始时才写 `activities.started_at`（`created_at` 是消息发出的时间），并当场重新检查这个人的身份、消息发出时所在的会话、管理员智能体的开关、Handle 和评测封条，不论等了多久；不通过就 `failed`，原因写在它的 Chat 里。入口 Turn 记着消息是在哪个 `web` 会话里发的（`metadata.sentInSessionId`），重置或修改密码、停用账号、移出工作区都会吊销它，之前发的就不再开始（`access_revoked`）；角色变化不吊销它，按新角色开始。用量和出网只归给已经开始的 Turn。
 - `running → queued`：只有一种情况，agent-host 答「还忙着」（内核以为它空了），退回原来的位置，最多交 20 次。每次开始有编号，迟到或重复的 `TurnStarted` 不会让一条消息执行两遍。
 - `queued → interrupted`：等的时候被停止。`queued → failed`：等了一小时还没轮到（`waited_too_long`），不替人执行几小时前的话。
 - 实现见 `packages/kernel/src/application/chat/turn-queue.ts` 与 `turn-queue-runner.ts`。

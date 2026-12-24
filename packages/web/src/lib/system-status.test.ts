@@ -477,6 +477,7 @@ describe('system.turn_not_started: every reason the kernel gives reads in the re
       evaluation_withheld: 'danger',
       evaluation_paused: 'danger',
       not_allowed: 'danger',
+      access_revoked: 'warn',
       agent_unavailable: 'warn',
       agent_busy: 'warn',
       waited_too_long: 'warn',

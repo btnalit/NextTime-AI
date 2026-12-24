@@ -35,7 +35,7 @@
 -- Rolling back (docs/runbooks/release.md §6): the code alone. The previous release never writes
 -- `queued`, never numbers a start and does not read the column. One thing is left to do: a Chat whose
 -- Turn was waiting at that moment takes no message there, because of (2), and that release never ends
--- such a Turn. With the kernel stopped:
+-- such a Turn. Once it runs (nothing there writes `queued`):
 --   update activities set status = 'interrupted', ended_at = now()
 --     where kind = 'agent_turn' and status = 'queued';
 --

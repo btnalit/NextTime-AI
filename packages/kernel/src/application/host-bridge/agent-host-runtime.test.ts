@@ -194,6 +194,12 @@ function createFakePool(
       return { rows: [{ live: !revokedJtis.has(jti) }], rowCount: 1 };
     }
 
+    // Legacy 1180: the session the Turn's message was sent in — none recorded here (what a revoked
+    // one does is in queued-turn-recheck.integration.test.ts).
+    if (sql.startsWith("select a.metadata ->> 'sentInSessionId'")) {
+      return { rows: [], rowCount: 0 };
+    }
+
     if (sql.startsWith('select p.role, (p.disabled_at is not null')) {
       const [, principalId] = params as [string, string];
       return {

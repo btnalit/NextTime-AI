@@ -213,6 +213,39 @@ describe('ChatListPage activity subtitle (S8 W4, audit C1)', () => {
     expect(within(row).getByTestId('chat-queued-chip').textContent).toBe('排队中');
     expect(within(row).queryByTestId('chat-running-chip')).toBeNull();
   });
+
+  it('follows a waiting Chat until its Turn has ended, then stops asking (legacy 1180)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const answers = [
+        { hasQueuedTurn: true },
+        new Error('offline for a moment'),
+        { hasRunningTurn: true },
+        {},
+      ];
+      const client = scriptedClient({
+        list_chats: () => {
+          const next = answers.shift() ?? {};
+          if (next instanceof Error) throw next;
+          return { items: [chat({ id: 'c-queued', title: 'Ops chat', ...next })] };
+        },
+      });
+      renderList(client);
+      await screen.findByTestId('chat-queued-chip');
+      // A refresh that fails leaves the list as it was, and the next one is still made.
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(screen.getByTestId('chat-queued-chip')).toBeTruthy();
+      expect(screen.queryByRole('alert')).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(screen.getByTestId('chat-running-chip')).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(screen.queryByTestId('chat-running-chip')).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(client.calls.filter((call) => call.name === 'list_chats')).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('ChatListPage archive / restore (W1, kit/confirm low + undo)', () => {

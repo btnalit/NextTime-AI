@@ -336,6 +336,12 @@ export function turnNotStartedText(
       'You cannot use the admin agent here now, so this message was not handed to it and there is no reply. It may be switched off, you may no longer be an administrator, or its session was stopped after you sent this. A platform administrator can check; then send it again.',
     );
   }
+  if (line.reason === 'access_revoked') {
+    return t(
+      '这条消息发出后，你的访问权限重置过（重置或修改了密码，或者账号、成员资格、工作区停用过），所以平台没有把它交给智能体，也就没有回复。还需要的话请再发一次。',
+      'Your access was reset after you sent this message (a password reset or change, or an account, membership or workspace that was disabled for a while), so it was not handed to the agent and there is no reply. Send it again if you still need it.',
+    );
+  }
   if (line.reason === 'agent_unavailable') {
     return t(
       '平台没有连上运行智能体的服务，这条消息没有交给智能体，所以没有回复。过一会儿再发一次；一直这样的话，请管理员检查这个服务。',
@@ -383,6 +389,8 @@ export function turnNotStartedReading(
         tone: 'danger',
         text,
       };
+    case 'access_revoked':
+      return { label: t('访问权限重置过', 'Access was reset'), tone: 'warn', text };
     case 'agent_unavailable':
       return { label: t('智能体服务没有连上', 'Agent service not connected'), tone: 'warn', text };
     case 'agent_busy':

@@ -36,8 +36,9 @@ import { enqueue } from '../../substrate/outbox/index.js';
  *
  * What starts it, and what ends one nobody else would, is turn-queue-runner.ts.
  *
- * Nothing is authorized here. `AgentRuntime.startTurn` reads the person, the admin agent's switch
- * and session, the Handle and the evaluation seal afresh for every Turn as it starts
+ * Nothing is authorized here. `AgentRuntime.startTurn` reads the person, the session the message
+ * was sent under, the admin agent's switch, the Handle and the evaluation seal afresh for every Turn
+ * as it starts
  * (application/host-bridge/agent-host-runtime.ts), however long it waited, and a refusal ends the
  * Turn with the reason in its Chat (`system.turn_not_started`).
  */

@@ -25,6 +25,7 @@ import {
   assertNoSealHold,
   sealWithholds,
 } from '../eval-seal/index.js';
+import { createOrReuseWebSession } from '../gateway/auth.js';
 import { publishChatPushEvent } from './push.js';
 import { enqueueTurnStarted, initialTurnStatus, lockAgentTurns } from './turn-queue.js';
 
@@ -822,9 +823,19 @@ async function startTurn(
   // Turn started while the person's container is being stopped is kept from it at delivery
   // (host-bridge/turn-started-consumer.ts tries the rolling lock first), not here: nothing waits
   // on the stop with this transaction open.
+  //
+  // Legacy 1180: an entry Turn records the person's `web` session it was sent in instead
+  // (`sentInSessionId`). The runtime issues the Turn's Handle only while that session is not
+  // revoked, however long the message waited (`ensureEntryHandle`,
+  // host-bridge/agent-host-runtime.ts): a password reset, a disable or a removed membership takes
+  // back what was sent before it. A role change leaves `web` sessions alone, and the Turn starts
+  // with the new role.
   let adminSessionId: string | undefined;
+  let sentInSessionId: string | undefined;
   if (chat.agentKind === 'admin_agent') {
     adminSessionId = await openAdminAgentSession(client, workspaceId, principalId);
+  } else {
+    sentInSessionId = (await createOrReuseWebSession(client, { workspaceId, id: principalId })).id;
   }
 
   const agent = {
@@ -844,7 +855,7 @@ async function startTurn(
       status: turnStatus,
       metadata: {
         ...(adminSessionId === undefined
-          ? {}
+          ? { sentInSessionId }
           : { sessionKind: 'admin_agent', sessionId: adminSessionId }),
         startAttempt: turnStatus === 'running' ? 1 : 0,
       },

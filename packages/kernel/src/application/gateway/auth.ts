@@ -294,7 +294,7 @@ export async function listActiveHumanOwners(
  */
 export async function createOrReuseWebSession(
   client: PoolClient,
-  principal: PrincipalRow,
+  principal: Pick<PrincipalRow, 'workspaceId' | 'id'>,
 ): Promise<SessionRow> {
   const existing = await client.query<SessionDbRow>(
     `select workspace_id, id, principal_id, kind, on_behalf_of, status, created_at, expires_at
