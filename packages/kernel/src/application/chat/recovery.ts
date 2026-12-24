@@ -6,10 +6,11 @@ import { publishChatPushEvent } from './push.js';
  * application/chat/recovery: kernel-restart Turn recovery (design doc §13 "内核重启：无内存态；扫描
  * executing 超时项与 running Turn"; docs/development-tasks.md S1.4 deliverable 7). On startup,
  * marks *every* `agent_turn` Activity still `status = 'running'` — left running by a kernel
- * process that died or was killed mid-Turn, since the only writer that ever sets `status =
- * 'running'` (`application/chat`'s `sendChatMessage`) and the only writer that ever moves it out
- * of `running` (`application/chat/turn-recovery.ts`'s `endTurn`, called by the event sink's
- * `turnEnded` handler, `stop_agent` and `report_turn`) are both this same kernel process — as
+ * process that died or was killed mid-Turn, since the only writers that ever set `status =
+ * 'running'` (`application/chat`'s `sendChatMessage` and `startNextQueuedTurn`) and the only
+ * writers that ever move it out of `running` (`application/chat/turn-recovery.ts`'s `endTurn`,
+ * called by the event sink's `turnEnded` handler, `stop_agent` and `report_turn`; `requeueTurn`)
+ * are all this same kernel process — as
  * `interrupted` (`TURN_TRANSITIONS`' `interrupt` edge, the one this bulk UPDATE takes), and pushes
  * `chat.metadata` so a client with that chat open right now finds out
  * immediately rather than only on its next `get_chat_history` read.
@@ -38,6 +39,9 @@ import { publishChatPushEvent } from './push.js';
  * Cross-workspace scan, same reasoning as `application/outbox/dispatcher.ts`: exactly one kernel
  * process, not one per workspace, so this deliberately never calls `withWorkspace()` — see that
  * module's own doc comment for the "superuser bypasses RLS by design" pattern this reuses.
+ *
+ * A Turn still `queued` (legacy 1180) is left as it is: nothing had started it, so nothing was cut
+ * short, and it starts once the agent can take it (`turn-queue.ts`).
  *
  * What "interrupted" means for the next Turn (documented per this task's deliverable — the
  * *injection* itself is S1.5+ scope): §13 says the next Turn's `context` should tell the entry

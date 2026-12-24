@@ -40,7 +40,7 @@ export {
   chatMessageText,
   currentPrincipalId,
   findChatIdForActionPending,
-  findRunningTurn,
+  findOpenTurn,
   findTurnChatId,
   getChatHistory,
   getTurnToolCalls,
@@ -63,11 +63,15 @@ export type {
   ListChatsInput,
   NewChatInput,
   RenameChatInput,
-  RunningTurn,
+  OpenTurn,
   SendChatMessageInput,
   SendChatMessageResult,
   SetChatArchivedInput,
 } from './service.js';
+
+export { MAX_TURN_STARTS, isTurnOnStart, readOpenTurn } from './turn-queue.js';
+export { LOST_TURN_AFTER_MS, MAX_TURN_WAIT_MS, createTurnQueue } from './turn-queue-runner.js';
+export type { TurnQueue, TurnQueueDeps } from './turn-queue-runner.js';
 
 export { createChatEventSink } from './event-sink.js';
 export type { ChatEventSinkDeps } from './event-sink.js';

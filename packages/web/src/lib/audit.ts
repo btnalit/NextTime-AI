@@ -5,6 +5,7 @@ import type {
   ProvenanceFact,
   ProvenanceSource,
 } from '../components/ui/ProvenanceChain.js';
+import { downloadBlob } from './download.js';
 import { hrefs } from './router.js';
 
 /**
@@ -622,23 +623,7 @@ export function downloadName(prefix: string, key: string): string {
   return `${prefix}${safe ? `-${safe}` : ''}.json`;
 }
 
-/**
- * Client-side JSON download: a `Blob` behind `URL.createObjectURL` clicked through a temporary
- * `<a download>` (works under the strict CSP of C21 — a blob download is not a resource load).
- * The object URL is revoked once the click has been dispatched. Returns `false` where the API is
- * missing (older jsdom) — callers keep the payload on screen too, so nothing is lost.
- */
+/** Downloads `value` as pretty-printed JSON (`downloadBlob`); `false` where the API is missing. */
 export function downloadJson(filename: string, value: unknown): boolean {
-  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false;
-  const blob = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
-  return true;
+  return downloadBlob(filename, JSON.stringify(value, null, 2), 'application/json');
 }

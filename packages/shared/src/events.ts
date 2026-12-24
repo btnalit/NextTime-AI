@@ -90,6 +90,11 @@ const TurnStartedEvent = z.object({
   // that session's Handle and starts the admin agent's own container. Absent: the entry agent.
   agentKind: z.literal('admin_agent').optional(),
   sessionId: z.string().optional(),
+  // Legacy 1180: which start of the Turn this is (1 for its first). A Turn an agent refused as busy
+  // goes back to the queue and is started again, under a new event; delivery is at least once, so
+  // the consumer starts a Turn only for the event of its current start. Absent: 1 (a row written
+  // before the field).
+  startAttempt: z.number().int().positive().optional(),
 });
 
 const TurnCompletedEvent = z.object({

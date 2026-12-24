@@ -21,6 +21,7 @@ import {
 import { useT } from '../lib/i18n.js';
 import { hrefs } from '../lib/router.js';
 import { loadChatListCollapsed, saveChatListCollapsed } from '../lib/shortcuts.js';
+import { isTurnOpen } from '../lib/streaming-reducer.js';
 import { goalRunIdsIn, latestGoalStatuses } from '../lib/system-status.js';
 import { persistedToolCallIds, threadItems } from '../lib/tool-call-record.js';
 import type { WsClient } from '../lib/ws-client.js';
@@ -289,7 +290,7 @@ export function ChatPage({
               {!caughtUp && subscribeError === null ? (
                 <p className="chat-empty">{t('正在加载历史…', 'Loading history…')}</p>
               ) : null}
-              {caughtUp && messages.length === 0 && turn.status !== 'running' ? (
+              {caughtUp && messages.length === 0 && !isTurnOpen(turn.status) ? (
                 <p className="chat-empty" data-testid="chat-empty">
                   {agentKind === 'admin_agent'
                     ? t(
@@ -394,6 +395,20 @@ export function ChatPage({
                     </div>
                   ) : null}
                 </div>
+              ) : null}
+              {turn.status === 'queued' ? (
+                // Legacy 1180. Not which chat it waits for: others may read this one.
+                <output className="chat-queued" data-testid="chat-queued">
+                  {agentKind === 'admin_agent'
+                    ? t(
+                        '排队中：管理员智能体正在处理另一个对话，答完后自动开始，不用重发。',
+                        'Waiting: the admin agent is on another chat. This one starts by itself when it finishes; no need to send again.',
+                      )
+                    : t(
+                        '排队中：智能体正在处理另一个对话，答完后自动开始，不用重发。',
+                        'Waiting: the agent is on another chat. This one starts by itself when it finishes; no need to send again.',
+                      )}
+                </output>
               ) : null}
               <div ref={follow.sentinelRef} aria-hidden data-testid="chat-bottom-sentinel" />
             </div>
@@ -563,9 +578,11 @@ export function ChatPage({
                   placeholder={
                     archived
                       ? t('已归档', 'Archived')
-                      : composer.composerDisabled
-                        ? t('等待本轮结束…', 'Waiting for the current turn to finish…')
-                        : t('输入消息…', 'Message…')
+                      : turn.status === 'queued'
+                        ? t('这条消息在排队…', 'Your message is waiting…')
+                        : composer.composerDisabled
+                          ? t('等待本轮结束…', 'Waiting for the current turn to finish…')
+                          : t('输入消息…', 'Message…')
                   }
                   disabled={composer.composerDisabled}
                   aria-label="Message"
@@ -589,7 +606,7 @@ export function ChatPage({
                     composer.composerText.trim().length === 0 ||
                     fileDraft.waiting
                   }
-                  loading={composer.busy && turn.status !== 'running'}
+                  loading={composer.busy && !isTurnOpen(turn.status)}
                 />
               </div>
               <div className="composer-hint">
@@ -606,7 +623,7 @@ export function ChatPage({
                 <span className="mono" title={chatId} data-volatile="">
                   {chatId.slice(0, 8)}
                 </span>
-                {turn.status === 'running' ? (
+                {isTurnOpen(turn.status) ? (
                   <Button
                     variant="secondary"
                     size="s"
@@ -614,7 +631,9 @@ export function ChatPage({
                     onClick={() => void composer.handleStop()}
                     disabled={composer.busy}
                   >
-                    {t('停止本轮', 'Stop this turn')}
+                    {turn.status === 'queued'
+                      ? t('取消排队', 'Stop waiting')
+                      : t('停止本轮', 'Stop this turn')}
                   </Button>
                 ) : null}
               </div>

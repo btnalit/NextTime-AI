@@ -525,6 +525,74 @@ describe.runIf(DATABASE_URL !== undefined)(
       ]);
     });
 
+    it('ops.turn_queue_stuck: an agent with Turns waiting, none running, and nothing begun for five minutes — not one whose Turn ended just now, nor one at work (legacy 1180)', async () => {
+      const stuckOf = async () =>
+        (await runInvariantChecks(pool)).find(
+          (result) => result.invariant === 'ops.turn_queue_stuck',
+        );
+      const baseline = await stuckOf();
+      expect(baseline).toBeDefined();
+
+      const person = async () => {
+        const id = randomUUID();
+        await pool.query(
+          `insert into principals (workspace_id, id, kind, role, display_name)
+           values ($1, $2, 'human', 'member', 'waits')`,
+          [workspaceId, id],
+        );
+        return id;
+      };
+      const turn = async (
+        principalId: string,
+        status: string,
+        sentMinutesAgo: number,
+        endedMinutesAgo: number | null = null,
+      ) => {
+        const chat = await pool.query<{ id: string }>(
+          `insert into chats (workspace_id, owner_principal_id, visibility)
+           values ($1, $2, 'private') returning id`,
+          [workspaceId, principalId],
+        );
+        await pool.query(
+          `insert into activities
+             (workspace_id, kind, chat_id, status, started_by, created_at, started_at, ended_at,
+              metadata)
+           values ($1, 'agent_turn', $2, $3, $4, now() - $5::int * interval '1 minute',
+                   case when $3 = 'queued' then null else now() - $5::int * interval '1 minute' end,
+                   now() - $6::int * interval '1 minute', '{"startAttempt": 0}')`,
+          [workspaceId, chat.rows[0]?.id, status, principalId, sentMinutesAgo, endedMinutesAgo],
+        );
+      };
+      const [stuck, justFreed, atWork, justSent] = [
+        await person(),
+        await person(),
+        await person(),
+        await person(),
+      ];
+      await turn(stuck, 'completed', 30, 12);
+      await turn(stuck, 'queued', 20);
+      await turn(stuck, 'queued', 1);
+      // Waited behind a long answer that ended a minute ago.
+      await turn(justFreed, 'completed', 30, 1);
+      await turn(justFreed, 'queued', 20);
+      await turn(atWork, 'running', 30);
+      await turn(atWork, 'queued', 20);
+      await turn(justSent, 'queued', 0);
+
+      const found = await stuckOf();
+      expect(found?.violations).toBe((baseline?.violations ?? 0) + 1);
+      expect(found?.sample.filter((entry) => entry.startsWith(`${workspaceId}:`))).toEqual([
+        expect.stringMatching(
+          new RegExp(`^${workspaceId}:${stuck} entry agent \\(2 waiting, nothing started since `),
+        ),
+      ]);
+
+      await pool.query(
+        'delete from activities where workspace_id = $1 and started_by = any($2::uuid[])',
+        [workspaceId, [stuck, justFreed, atWork, justSent]],
+      );
+    });
+
     it('ops.collector_silent: a service-owned Source in an active standard workspace whose newest observation is older than the threshold is counted; a fresh one, a never-observed one, a retired one (no active Handle — revoked before its session was, governance 0042), and one in an ephemeral workspace are not (S6 leftover 41; leftover 62)', async () => {
       const serviceId = randomUUID();
       const silentSourceId = randomUUID();

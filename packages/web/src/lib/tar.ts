@@ -12,6 +12,8 @@
  * rather than written in a form that unpacks somewhere else.
  */
 
+import { downloadBlob } from './download.js';
+
 const BLOCK = 512;
 
 export interface TarFile {
@@ -115,23 +117,8 @@ export function ustarArchive(files: readonly TarFile[]): Uint8Array {
   return archive;
 }
 
-/**
- * Downloads `files` as `filename` (an ustar archive), the way `downloadJson` (lib/audit.ts) does:
- * a `Blob` behind an object URL clicked through a temporary `<a download>`. Returns `false` where
- * the API is missing; callers keep the files on screen too.
- */
+/** Downloads `files` as `filename` (an ustar archive, `downloadBlob`). Returns `false` where the
+ *  API is missing; callers keep the files on screen too. */
 export function downloadTar(filename: string, files: readonly TarFile[]): boolean {
-  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false;
-  const archive = ustarArchive(files);
-  const blob = new Blob([archive.buffer as ArrayBuffer], { type: 'application/x-tar' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
-  return true;
+  return downloadBlob(filename, ustarArchive(files).buffer as ArrayBuffer, 'application/x-tar');
 }

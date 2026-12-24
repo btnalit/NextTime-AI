@@ -97,6 +97,9 @@ test.describe('batch C3: an open console page across a network cut and a switch 
     const before = `cut-before-${Date.now()}`;
     await sendAndSeeReply(page, before);
     const composer = page.getByPlaceholder('输入消息…');
+    // The reply's text shows before the page hears that the turn is over, and until then the box is
+    // closed. Cut in between, and it stays closed for the whole cut.
+    await expect(composer).toBeEnabled();
     const users = page.locator('.message-user .message-text');
 
     const during = `cut-during-${Date.now()}`;

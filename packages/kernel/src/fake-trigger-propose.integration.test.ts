@@ -100,6 +100,12 @@ describe.runIf(DATABASE_URL !== undefined)(
           [person.workspaceId, person.principalId],
         );
         const chatId = chat.rows[0]?.id as string;
+        // One running Turn per agent (core 0072): the one before it is over.
+        await client.query(
+          `update activities set status = 'completed', ended_at = now()
+           where workspace_id = $1 and started_by = $2 and kind = 'agent_turn' and status = 'running'`,
+          [person.workspaceId, person.principalId],
+        );
         const turn = await client.query<{ id: string }>(
           `insert into activities (workspace_id, kind, chat_id, sequence, status, started_by)
            values ($1, 'agent_turn', $2, 1, 'running', $3) returning id`,

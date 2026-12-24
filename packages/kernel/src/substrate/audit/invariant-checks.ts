@@ -1,5 +1,6 @@
 import { ACTION_REQUEST_EDGES } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
+import { adminAgentTurnSql } from '../epistemic/index.js';
 import { OUTBOX_MAX_ATTEMPTS } from '../outbox/index.js';
 import {
   DEFAULT_GOAL_BUDGET_GRACE_MS,
@@ -73,9 +74,14 @@ import {
  * own "replay anything undispatched" contract), included the same "defense in depth against the
  * mechanism regressing" way I4/I12 are:
  *
- * - `ops.one_running_turn` — at most one `activities` row per `(workspace_id, chat_id)` may be
- *   `kind = 'agent_turn', status = 'running'` at once (core/0008_chat_messages.sql's
- *   `activities_one_running_turn_per_chat_uidx` partial unique index).
+ * - `ops.one_running_turn` — at most one `agent_turn` row per `(workspace_id, chat_id)` may be
+ *   `running` or `queued` at once, and at most one per person and agent (entry or admin) `running`
+ *   (core/0072_turn_queue.sql's `activities_one_open_turn_per_chat_uidx` and
+ *   `activities_one_running_turn_per_agent_uidx` partial unique indexes).
+ * - `ops.turn_queue_stuck` (legacy 1180) — a person's agent with Turns `queued`, none `running`, and
+ *   nothing begun for longer than a threshold (default 5 minutes). The next one starts as soon as
+ *   the one before it ends, and a sweep looks every 15 seconds: this long means no agent-host is
+ *   connected, or the queue itself is not moving.
  * - `ops.outbox_stuck` — an `outbox` row with `dispatched_at is null` older than a configurable
  *   threshold (default 30 minutes) — §13 "outbox 派发器崩溃 ... 消费者幂等" assumes the dispatcher
  *   eventually catches up; a row stuck well past that is a live symptom worth alerting on. Each
@@ -153,6 +159,9 @@ export interface RunInvariantChecksOptions {
   /** `ops.outbox_stuck`'s staleness threshold. Default {@link DEFAULT_OUTBOX_STUCK_THRESHOLD_MS}
    *  (30 minutes). */
   readonly outboxStuckThresholdMs?: number;
+  /** `ops.turn_queue_stuck`'s threshold. Default {@link DEFAULT_TURN_QUEUE_STUCK_THRESHOLD_MS}
+   *  (5 minutes). */
+  readonly turnQueueStuckThresholdMs?: number;
   /** `ops.collector_silent`'s silence threshold. Default
    *  {@link DEFAULT_COLLECTOR_SILENCE_THRESHOLD_MS} (2 hours). */
   readonly collectorSilenceThresholdMs?: number;
@@ -809,20 +818,94 @@ async function checkIH2(client: PoolClient): Promise<InvariantCheckResult> {
 // -------------------------------------------------------------------------------------------
 
 async function checkOneRunningTurn(client: PoolClient): Promise<InvariantCheckResult> {
-  const result = await client.query<{ workspace_id: string; chat_id: string; n: string }>(
+  const chats = await client.query<{ workspace_id: string; chat_id: string; n: string }>(
     `select workspace_id, chat_id, count(*)::bigint as n
      from activities
-     where kind = 'agent_turn' and status = 'running' and chat_id is not null
+     where kind = 'agent_turn' and status in ('running', 'queued') and chat_id is not null
      group by workspace_id, chat_id
      having count(*) > 1
      order by workspace_id, chat_id`,
   );
+  const agents = await client.query<{
+    workspace_id: string;
+    started_by: string;
+    agent_kind: string;
+    n: string;
+  }>(
+    `select a.workspace_id, a.started_by,
+            case when ${adminAgentTurnSql('a')} then 'admin agent' else 'entry agent' end as agent_kind,
+            count(*)::bigint as n
+     from activities a
+     where a.kind = 'agent_turn' and a.status = 'running' and a.started_by is not null
+     group by 1, 2, 3
+     having count(*) > 1
+     order by 1, 2, 3`,
+  );
+  const sample = [
+    ...chats.rows.map((row) => `${row.workspace_id}:${row.chat_id} (${row.n} not ended)`),
+    ...agents.rows.map(
+      (row) => `${row.workspace_id}:${row.started_by} ${row.agent_kind} (${row.n} running)`,
+    ),
+  ];
   return {
     invariant: 'ops.one_running_turn',
+    violations: sample.length,
+    sample: sample.slice(0, SAMPLE_LIMIT),
+  };
+}
+
+export const DEFAULT_TURN_QUEUE_STUCK_THRESHOLD_MS = 5 * 60 * 1000;
+
+/** `ops.turn_queue_stuck` (see module doc comment), one violation per agent. How long nothing has
+ *  begun is counted from the later of the oldest wait and the end of the agent's last Turn, so a
+ *  message that waited behind a long answer does not count against the queue. */
+async function checkTurnQueueStuck(
+  client: PoolClient,
+  thresholdMs: number,
+): Promise<InvariantCheckResult> {
+  const cutoff = new Date(Date.now() - thresholdMs).toISOString();
+  const result = await client.query<{
+    workspace_id: string;
+    started_by: string;
+    agent_kind: string;
+    n: string;
+    since: Date;
+  }>(
+    `select * from (
+       select q.workspace_id, q.started_by,
+              case when q.admin then 'admin agent' else 'entry agent' end as agent_kind, q.n,
+              greatest(q.oldest, (
+                select max(done.ended_at) from activities done
+                where done.workspace_id = q.workspace_id and done.started_by = q.started_by
+                  and done.kind = 'agent_turn' and ${adminAgentTurnSql('done')} = q.admin
+                  and done.ended_at >= q.oldest
+              )) as since
+       from (
+         select w.workspace_id, w.started_by, ${adminAgentTurnSql('w')} as admin,
+                count(*)::bigint as n, min(w.created_at) as oldest
+         from activities w
+         where w.kind = 'agent_turn' and w.status = 'queued' and w.started_by is not null
+         group by 1, 2, 3
+       ) q
+       where not exists (
+         select 1 from activities r
+         where r.workspace_id = q.workspace_id and r.started_by = q.started_by
+           and r.kind = 'agent_turn' and r.status = 'running' and ${adminAgentTurnSql('r')} = q.admin
+       )
+     ) waiting
+     where since < $1::timestamptz
+     order by since, workspace_id, started_by, agent_kind`,
+    [cutoff],
+  );
+  return {
+    invariant: 'ops.turn_queue_stuck',
     violations: result.rows.length,
     sample: result.rows
       .slice(0, SAMPLE_LIMIT)
-      .map((row) => `${row.workspace_id}:${row.chat_id} (${row.n} running)`),
+      .map(
+        (row) =>
+          `${row.workspace_id}:${row.started_by} ${row.agent_kind} (${row.n} waiting, nothing started since ${row.since.toISOString()})`,
+      ),
   };
 }
 
@@ -952,6 +1035,7 @@ export const INVARIANT_CHECK_IDS: readonly string[] = [
   'I-H1',
   'I-H2',
   'ops.one_running_turn',
+  'ops.turn_queue_stuck',
   'ops.outbox_stuck',
   'ops.collector_silent',
 ];
@@ -996,6 +1080,10 @@ export async function runInvariantChecks(
       await checkIH1(client),
       await checkIH2(client),
       await checkOneRunningTurn(client),
+      await checkTurnQueueStuck(
+        client,
+        options.turnQueueStuckThresholdMs ?? DEFAULT_TURN_QUEUE_STUCK_THRESHOLD_MS,
+      ),
       await checkOutboxStuck(client, thresholdMs),
       await checkCollectorSilent(client, collectorSilenceMs),
     ];

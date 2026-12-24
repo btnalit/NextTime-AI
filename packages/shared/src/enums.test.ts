@@ -76,11 +76,13 @@ import {
   TASK_FAILURE_REASON_VALUES,
   TASK_REFUSAL_VALUES,
   TASK_STATUS_VALUES,
+  TURN_NOT_STARTED_REASON_VALUES,
   TURN_STATUS_VALUES,
   TaskFailureCategorySchema,
   TaskFailureReasonSchema,
   TaskRefusalSchema,
   TaskStatusSchema,
+  TurnNotStartedReasonSchema,
   TurnStatusSchema,
   WORKER_DEFINITION_KIND_VALUES,
   WORKER_RUN_STATUS_VALUES,
@@ -203,6 +205,21 @@ const enumsUnderTest = [
     ['evaluation_withheld', 'evaluation_paused'],
   ],
   [
+    'TurnNotStartedReason',
+    TURN_NOT_STARTED_REASON_VALUES,
+    TurnNotStartedReasonSchema,
+    [
+      'evaluation_withheld',
+      'evaluation_paused',
+      'not_allowed',
+      'access_revoked',
+      'agent_unavailable',
+      'agent_busy',
+      'waited_too_long',
+      'agent_start_failed',
+    ],
+  ],
+  [
     'TaskFailureCategory',
     TASK_FAILURE_CATEGORY_VALUES,
     TaskFailureCategorySchema,
@@ -224,7 +241,7 @@ const enumsUnderTest = [
     'TurnStatus',
     TURN_STATUS_VALUES,
     TurnStatusSchema,
-    ['running', 'completed', 'interrupted', 'failed'],
+    ['queued', 'running', 'completed', 'interrupted', 'failed'],
   ],
   [
     'PublishableStatus',
@@ -385,8 +402,8 @@ const enumsUnderTest = [
 ] as const;
 
 describe('enums', () => {
-  it('covers all 43 domain enums required by R4 + S2.2 + S2.6 + R-55 (TurnStatus) + legacy 278 (OperationStatus) + S11 GO1 (ActionRequestFailureKind and the GoalRun / PlanRevision / StepRun vocabulary) + legacy 324 (TaskFailureReason) + the member-management refusal reasons (PrincipalRefusalReason) + S11 GO3b (GoalRunPauseAuthority) + S11 GO4a (GoalAcceptanceCheckKind / Status) + S11 W1a E2-1 (TaskFailureCategory / TaskRefusal) + S11 「门确认不存在」 B-c (GoalAbsenceBaselineStatus) + S11 AA3a (DraftOrigin, legacy 293) + legacy 757 (GateCredentialMode) + legacy 515 (EvaluationStartRefusal) + C-006 TR3b (GoalOutcome) + GO19 (GoalStepKind / StepApprovalStatus)', () => {
-    expect(enumsUnderTest).toHaveLength(43);
+  it('covers all 44 domain enums required by R4 + S2.2 + S2.6 + R-55 (TurnStatus) + legacy 278 (OperationStatus) + S11 GO1 (ActionRequestFailureKind and the GoalRun / PlanRevision / StepRun vocabulary) + legacy 324 (TaskFailureReason) + the member-management refusal reasons (PrincipalRefusalReason) + S11 GO3b (GoalRunPauseAuthority) + S11 GO4a (GoalAcceptanceCheckKind / Status) + S11 W1a E2-1 (TaskFailureCategory / TaskRefusal) + S11 「门确认不存在」 B-c (GoalAbsenceBaselineStatus) + S11 AA3a (DraftOrigin, legacy 293) + legacy 757 (GateCredentialMode) + legacy 515 (EvaluationStartRefusal) + legacy 1180 (TurnNotStartedReason) + C-006 TR3b (GoalOutcome) + GO19 (GoalStepKind / StepApprovalStatus)', () => {
+    expect(enumsUnderTest).toHaveLength(44);
   });
 
   for (const [name, values, schema, expected] of enumsUnderTest) {

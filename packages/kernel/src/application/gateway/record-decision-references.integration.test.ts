@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Operation, Role } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import {
@@ -336,6 +336,17 @@ describe.runIf(DATABASE_URL !== undefined)(
         ),
       );
     });
+
+    // One running Turn per agent (core 0072): a test's Turn is over with it.
+    afterEach(() =>
+      admin((client) =>
+        client.query(
+          `update activities set status = 'completed', ended_at = now()
+           where workspace_id = $1 and kind = 'agent_turn' and status = 'running'`,
+          [workspaceId],
+        ),
+      ),
+    );
 
     afterAll(async () => {
       await pool.end();

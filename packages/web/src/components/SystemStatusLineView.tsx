@@ -7,7 +7,7 @@ import {
   type SystemStatusLineData,
   modelCallFailedReading,
   modelRefusedText,
-  turnNotStartedText,
+  turnNotStartedReading,
 } from '../lib/system-status.js';
 import { Icon } from './ui/Icon.js';
 import { StatusChip } from './ui/StatusChip.js';
@@ -64,21 +64,24 @@ export function SystemStatusLineView({
       </div>
     );
   }
-  // Legacy 515: the same shape — the label names the refusal as a Task's failure does.
+  // Legacy 515: the same shape — the label names the refusal as a Task's failure does. Legacy 1180:
+  // amber where sending the message again is the first thing to do (`turnNotStartedReading`).
   if (line.variant === 'turn_not_started') {
-    const label = line.reason
-      ? taskFailureReasonText(line.reason, t).short
-      : t('智能体没有启动', 'Agent not started');
+    const reading = turnNotStartedReading(line, t, agentKind);
     return (
       <div
         className="system-status-line"
         data-testid="system-status-line"
         data-variant={line.variant}
+        data-reason={line.reason ?? undefined}
       >
-        <span className="system-status-failure text-danger" data-testid="system-status-failure">
-          {label}
+        <span
+          className={`system-status-failure ${reading.tone === 'danger' ? 'text-danger' : 'text-warn'}`}
+          data-testid="system-status-failure"
+        >
+          {reading.label}
         </span>
-        <span className="system-status-text">{turnNotStartedText(line, t, agentKind)}</span>
+        <span className="system-status-text">{reading.text}</span>
       </div>
     );
   }

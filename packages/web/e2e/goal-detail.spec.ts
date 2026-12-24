@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { getCapability } from '@nexttime/shared';
 import { OWNER_API_KEY, loginAsOwner, signedInOwner } from './lib/auth.js';
 import { type Page, expect, test } from './lib/test.js';
@@ -12,7 +13,7 @@ import { type Page, expect, test } from './lib/test.js';
  * `list_gatekeepers`, `resolve_refs`); the operations the second suite fires, and the audit read
  * behind 解除锁定, are answered the same way. Everything else on the page is the real stack — the
  * signed-in owner among it (`get_workspace`). Full-page captures land in `test-results/` (uploaded
- * as the `playwright-report` artifact) for the UX acceptance to read; they are not a screenshot
+ * as the `playwright-report-1` artifact) for the UX acceptance to read; they are not a screenshot
  * gate.
  */
 
@@ -545,6 +546,95 @@ test.describe('S11 GO6: a goal’s pages with content (stand-in reads)', () => {
         path: testInfo.outputPath(`goal-detail-${width}.png`),
         fullPage: true,
       });
+    });
+  }
+});
+
+// Plan 2026-12-23 B3: a report handed back as one string of a step's output. The image and the raw
+// HTML stay text; the page asks no other host for anything.
+const REPORT = `# 证书巡检报告
+
+**三台主机的证书在 6 天内到期**，建议本周内续期。下面是逐台的结果和建议的先后。
+
+## 逐台结果
+
+| 主机 | 证书 | 剩余天数 | 建议 |
+| --- | --- | --- | --- |
+| web-1 | 主站 | 6 | 先续期 |
+| web-2 | 主站 | 6 | 与 web-1 同一批 |
+| web-3 | 静态资源 | 21 | 下周再处理 |
+
+## 建议的先后
+
+1. 先在 web-1 上续期并检查。
+2. 没有问题再处理 web-2。
+
+> 续期会重新加载服务，请避开业务高峰。
+
+检查用的命令：
+
+\`\`\`sh
+openssl s_client -connect web-1:443
+\`\`\`
+
+<b>原样显示</b> ![示意图](https://images.invalid/cert.png)
+`;
+
+test.describe('Plan B3: a step’s report reads as a document (stand-in reads)', () => {
+  test.skip(!OWNER_API_KEY, 'set WEB_E2E_BASE_URL and WEB_E2E_API_KEY to run this suite');
+
+  for (const width of [1440, 390] as const) {
+    test(`read, copy and download it at ${width}`, async ({ page, context }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await answerGoalReads(page);
+      await page.route('**/api/cap/get_goal', (route) =>
+        route.fulfill(
+          answer('get_goal', {
+            ...DETAIL,
+            steps: DETAIL.steps.map((step) =>
+              step.stepKey === 'fetch' && step.output
+                ? { ...step, output: { ...step.output, report: REPORT } }
+                : step,
+            ),
+          }),
+        ),
+      );
+      const outside: string[] = [];
+      page.on('request', (request) => {
+        if (request.url().includes('images.invalid')) outside.push(request.url());
+      });
+      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await loginAsOwner(page);
+      await page.goto(`/#/work/goals/${GOAL}`);
+
+      const output = page.getByTestId('goal-step-output');
+      await output.getByText('这一步交回的输出').click({ timeout: 15_000 });
+      const text = output.getByTestId('output-text');
+      await expect(text.getByRole('heading', { name: '证书巡检报告', level: 3 })).toBeVisible();
+      await expect(text.getByRole('row')).toHaveCount(4);
+      await expect(text).toContainText('<b>原样显示</b>');
+      await expect(text.locator('img')).toHaveCount(0);
+
+      await text.getByRole('button', { name: '复制 report' }).click();
+      await expect(text.getByTestId('output-text-outcome')).toHaveText('已复制');
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(REPORT);
+
+      const download = page.waitForEvent('download');
+      await text.getByRole('button', { name: '下载 report' }).click();
+      const file = await download;
+      expect(file.suggestedFilename()).toBe('fetch-report.md');
+      expect(await readFile(await file.path(), 'utf8')).toBe(REPORT);
+
+      await output.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath(`goal-step-report-${width}.png`) });
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow).toBe(0);
+
+      await output.getByRole('tab', { name: '原始数据' }).click();
+      await expect(output).toContainText('"expiresInDays": 6');
+      expect(outside).toEqual([]);
     });
   }
 });

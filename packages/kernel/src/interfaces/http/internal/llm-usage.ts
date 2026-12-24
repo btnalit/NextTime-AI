@@ -51,12 +51,12 @@ import {
  * opens the same `client`/transaction `recordUsage` runs in. For each workspace group, it builds a
  * `resolveTurnId` closure over that `client` that calls `application/host-bridge`'s
  * `findAttributableTurnForSession` (session → principal → the S1.10 egress rule: the principal's
- * running Turn, else the most recent one within 5 minutes — reused verbatim, not reinvented) and
- * passes it as `options.resolveTurnId` into `recordUsage`. A session with no attributable Turn
- * (a Worker session ahead of S2, or a report delayed past the window) resolves to `null` and is
- * logged at `debug` — `recordUsage`'s own insert already treats a `null` `turn_id` as normal, and
- * this route's job is only to try to fill it in, never to reject a report over it (usage must
- * always be recorded, task brief). Idempotency is unaffected: `recordUsage` skips a replayed
+ * Turn that had begun last when the call started, if it is still running or had ended within 5 minutes
+ * — reused verbatim, not reinvented) and passes it as `options.resolveTurnId` into
+ * `recordUsage`. A session with no attributable Turn (a Worker session ahead of S2, or a report
+ * delayed past the window) resolves to `null` and is logged at `debug` — `recordUsage`'s own insert
+ * already treats a `null` `turn_id` as normal, and this route's job is only to try to fill it in,
+ * never to reject a report over it (usage must always be recorded, task brief). Idempotency is unaffected: `recordUsage` skips a replayed
  * report (same `requestId`, or the legacy `(workspace_id, jti, started_at)` key for a record
  * without one — R-67) and never touches the existing row's columns, `turn_id` included — this
  * route does not need its own replay guard on top of that.
@@ -326,11 +326,14 @@ export async function registerLlmUsageRoutes(
             // See module doc "Turn attribution" — bound to this group's `client`/`workspaceId` so
             // it can resolve each record's own `sessionId` within the same transaction the insert
             // below runs in.
-            const resolveTurnId = async (sessionId: string): Promise<string | null> => {
+            const resolveTurnId = async (
+              sessionId: string,
+              startedAt: string,
+            ): Promise<string | null> => {
               const turn = await findAttributableTurnForSession(client, {
                 workspaceId,
                 sessionId,
-                at: new Date(),
+                at: new Date(startedAt),
               });
               if (!turn) {
                 app.log?.debug?.(

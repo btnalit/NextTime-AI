@@ -132,7 +132,8 @@ export interface KernelLink {
    *  none of them throws or drops a frame because the link is down. */
   sendRuntimeEvent(event: AgentRuntimeEventWire): void;
   sendTurnAccepted(turnId: string): void;
-  sendTurnRejected(turnId: string, reason: string): void;
+  /** `busyTurnId` (legacy 1180): refused only because that Turn still holds the resident. */
+  sendTurnRejected(turnId: string, reason: string, busyTurnId?: string): void;
   /** R-56: the answer to a `stopTurn` for a Turn this process has no record of. */
   sendTurnUnknown(turnId: string): void;
 }
@@ -346,8 +347,13 @@ export function createKernelLink(options: KernelLinkOptions): KernelLink {
     sendTurnAccepted(turnId: string): void {
       enqueue({ type: 'turnAccepted', turnId });
     },
-    sendTurnRejected(turnId: string, reason: string): void {
-      enqueue({ type: 'turnRejected', turnId, reason });
+    sendTurnRejected(turnId: string, reason: string, busyTurnId?: string): void {
+      enqueue({
+        type: 'turnRejected',
+        turnId,
+        reason,
+        ...(busyTurnId === undefined ? {} : { busyTurnId }),
+      });
     },
     sendTurnUnknown(turnId: string): void {
       enqueue({ type: 'turnUnknown', turnId });
