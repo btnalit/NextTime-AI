@@ -79,7 +79,7 @@ describe('lib/goal-deliverable (A3)', () => {
     });
   });
 
-  it('offers what the kernel takes: required texts at the top, not named like a secret', () => {
+  it('offers what the kernel takes: required texts at the top, not named like a secret or with an unseen character', () => {
     const schema: OutputSchema = {
       type: 'object',
       properties: {
@@ -89,8 +89,9 @@ describe('lib/goal-deliverable (A3)', () => {
         maybe: { type: ['string', 'null'] },
         count: { type: 'integer' },
         apiKey: { type: 'string' },
+        're\u200Dport': { type: 'string' },
       },
-      required: ['report', 'summary', 'maybe', 'count', 'apiKey'],
+      required: ['report', 'summary', 'maybe', 'count', 'apiKey', 're\u200Dport'],
     };
     expect(deliverableFields(schema)).toEqual(['report', 'summary']);
     expect(deliverableFields(undefined)).toEqual([]);

@@ -53,7 +53,8 @@ export function goalDeliverable(goal: GoalDetailWire): DeliverableView | null {
 }
 
 /** The fields of a step's declared output that may be the goal's deliverable, by the kernel's rule
- *  (`plan.ts` `deliverableProblems`): at the top, text alone, required, not named like a secret. */
+ *  (`plan.ts` `deliverableProblems`): at the top, text alone, required, not named like a secret nor
+ *  with a character nobody sees. */
 export function deliverableFields(schema: OutputSchema | undefined): readonly string[] {
   if (schema === undefined) return [];
   return Object.entries(schema.properties ?? {}).flatMap(([field, property]) => {
@@ -61,7 +62,8 @@ export function deliverableFields(schema: OutputSchema | undefined): readonly st
     return types.length === 1 &&
       types[0] === 'string' &&
       (schema.required ?? []).includes(field) &&
-      !namesASecretField(field)
+      !namesASecretField(field) &&
+      visibleText(field) === field
       ? [field]
       : [];
   });
