@@ -904,13 +904,18 @@ test('assess: an open feature or fix that claims nothing was asked for by nobody
     pull(22, 'feat(goal): z (RS3)'),
     pull(1891, 'fix(web): bound by hand'),
     pull(23, 'feat(deps): bump', { user: { type: 'Bot' } }),
+    pull(24, 'feat(dev): its own row', { body: '前言\n\n认领： verify-skill\n' }),
   ];
-  assert.deepEqual(unclaimedPulls(pulls, stageProgress(STAGE)), [1, 2, 3]);
+  assert.deepEqual(unclaimedPulls(pulls, stageProgress(STAGE)), [1, 2, 3, 24]);
   const findings = withPulls(pulls);
   const f = find(findings, 'stage-scope:1');
   assert.deepEqual([f.level, f.owner], ['act', '协调线程']);
   assert.equal(f.message, '开着的 #1 没有认领任何遗留或队列里的任务');
   assert.match(f.action, /没有编号不开工（dev-loop §1）/);
+  // It wrote a claim; the queue is what lacks it, so the author has nothing to change.
+  const unknown = find(findings, 'stage-scope:24');
+  assert.equal(unknown.message, '开着的 #24 认领写的是「verify-skill」，队列里没有这一项');
+  assert.match(unknown.action, /定它进不进 stage\.json.*正文不用改/);
   assert.equal(find(findings, 'stage-scope'), undefined);
   assert.equal(find(withPulls([pull(22, 'feat(goal): z (RS3)')]), 'stage-scope').level, 'ok');
 });

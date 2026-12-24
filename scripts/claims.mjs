@@ -57,6 +57,9 @@ function namesToken(text, id) {
   return new RegExp(`(?<![A-Za-z0-9.-])${token}(?![A-Za-z0-9.-])`).test(text);
 }
 
+/** What the `认领：` line of a PR's body says, '' without one. */
+export const claimLine = (pr) => CLAIM_LINE.exec(pr.body ?? '')?.[1].trim() ?? '';
+
 /**
  * What one PR claims: its title, and the `认领：` line of its body. With the stage's queue items
  * (`queue`, from queueItems) also the task tokens among them that either names, and the items bound
@@ -64,7 +67,7 @@ function namesToken(text, id) {
  */
 export function claimsOf(pr, queue = []) {
   const title = pr.title ?? '';
-  const line = CLAIM_LINE.exec(pr.body ?? '')?.[1] ?? '';
+  const line = claimLine(pr);
   // Legacy numbers and C-NNN are read by itemsIn, which knows the ways they are written.
   const tokens = queue.filter((item) => itemId(item.id) === null && (namesToken(title, item.id) || namesToken(line, item.id)));
   const bound = queue.filter((item) => item.pr !== undefined && item.pr === pr.number);

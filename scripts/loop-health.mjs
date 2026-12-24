@@ -53,7 +53,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { claimsOf } from './claims.mjs';
+import { claimLine, claimsOf } from './claims.mjs';
 import {
   STATUS,
   STATUS_HISTORY,
@@ -554,12 +554,16 @@ function assessStage(input, add) {
     assessLanes(input, items, add);
     const unclaimed = unclaimedPulls(input.openPulls, items);
     for (const number of unclaimed) {
+      // A pull request that adds its own row to the queue says what it does, and only its merge puts the row here.
+      const line = claimLine(input.openPulls.find((p) => p.number === number));
       add(
         `stage-scope:${number}`,
         'act',
         '协调线程',
-        `开着的 #${number} 没有认领任何遗留或队列里的任务`,
-        '没有编号不开工（dev-loop §1）：在标题或「认领：」一行写上它做的是哪一项；不在队列里的先由协调线程定进不进 stage.json',
+        line === '' ? `开着的 #${number} 没有认领任何遗留或队列里的任务` : `开着的 #${number} 认领写的是「${line}」，队列里没有这一项`,
+        line === ''
+          ? '没有编号不开工（dev-loop §1）：在标题或「认领：」一行写上它做的是哪一项；不在队列里的先由协调线程定进不进 stage.json'
+          : '定它进不进 stage.json；这个 PR 自己把它加进队列的，合入后就认得，正文不用改',
       );
     }
     if (unclaimed.length === 0) add('stage-scope', 'ok', '协调线程', '开着的功能与修复 PR 都认领了遗留或队列里的任务');
