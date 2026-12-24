@@ -16,9 +16,8 @@
   height: 100vh;
   display: flex;
   flex-direction: column;
-  /* Design system v3: the navigation sits on the page itself (the ambient wash shows through) and
-   * only the active item carries colour — the primary pill below — with cards alone being white. */
-  background: transparent;
+  /* Design system v4: one step darker than the page, with neutral states. */
+  background: var(--surface-2);
   border-right: 1px solid var(--border);
   padding: var(--space-4) var(--space-3);
   gap: var(--space-4);
@@ -32,17 +31,11 @@
   min-height: 40px;
 }
 
-/* Ink, not accent (console redesign P3-1 V1, §5.9 principle 1): blue means "clickable" — the mark
- * is a brand glyph, not a control, so it takes the same neutral `--text` fill as the ink primary
- * button rather than `--accent`. */
 .sidebar-mark {
   width: 28px;
   height: 28px;
   border-radius: var(--radius-m);
-  /* Design system v3: the product mark carries the brand gradient and the primary glow. */
   background-color: var(--primary);
-  background-image: var(--gradient-primary);
-  box-shadow: inset 0 1px 0 var(--highlight-inset), var(--shadow-primary);
   color: var(--text-on-primary);
   display: grid;
   place-items: center;
@@ -69,12 +62,7 @@
   font-weight: 700;
   font-size: var(--fs-16);
   min-width: 0;
-  /* Signature layer: the wordmark carries the brand sweep (light stops 5.2:1 on the page; dark
-   * uses its own lighter `--gradient-text`). */
-  background-image: var(--gradient-text);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--text);
 }
 
 /* P3-1 (V1): a bordered block distinct from the brand row — was a plain text row
@@ -260,13 +248,11 @@
   text-decoration: none;
 }
 
-/* Design system v3: the active section is a solid primary pill with a soft glow — the one place
- * the navigation carries colour. */
+/* Design system v4: the active section is a neutral fill with full-strength ink; colour in the
+ * navigation is left to the counts. */
 .nav-item[aria-current="page"] {
-  background-color: var(--primary);
-  background-image: var(--gradient-primary);
-  color: var(--text-on-primary);
-  box-shadow: inset 0 1px 0 var(--highlight-inset), var(--shadow-primary);
+  background-color: var(--surface-4);
+  color: var(--text);
 }
 
 .nav-item .icon {
@@ -275,7 +261,7 @@
 }
 
 .nav-item[aria-current="page"] .icon {
-  color: var(--text-on-primary);
+  color: var(--text);
 }
 
 .nav-label {
@@ -288,8 +274,9 @@
   height: 20px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--warn-soft);
-  color: var(--warn);
+  /* A bare number in the link colour, not a pill (v4). `--primary` itself is 2.6:1 on the active
+   * item in dark. */
+  color: var(--accent);
   font-size: var(--fs-12);
   font-weight: 600;
   display: inline-grid;
@@ -640,7 +627,10 @@
   height: 16px;
   font-size: var(--fs-12);
   padding: 0 4px;
-  box-shadow: 0 0 0 2px var(--surface-1);
+  /* Over an icon the number needs a ground of its own. */
+  background: var(--primary);
+  color: var(--text-on-primary);
+  box-shadow: 0 0 0 2px var(--surface-2);
 }
 
 .sidebar[data-rail] .conn-status {
@@ -753,7 +743,7 @@
 }
 
 /* Console redesign batch 1b (D10): 「等你决定」's bell — in the sidebar's header row under the
- * workspace block, the top bar's right end at ≤960px. A 32px ghost button; the count is the nav badge's warn pill, ringed in the
+ * workspace block, the top bar's right end at ≤960px. A 32px ghost button; the count is a primary pill, like the rail's badges, ringed in the
  * surface so it reads over the glyph. */
 .decisions-bell {
   position: relative;
@@ -773,7 +763,7 @@
 
 .decisions-bell:hover,
 .decisions-bell[data-state="open"] {
-  background: var(--surface-2);
+  background: var(--surface-3);
   color: var(--text);
 }
 
@@ -790,9 +780,9 @@
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--warn-soft);
-  color: var(--warn);
-  box-shadow: 0 0 0 2px var(--surface-1);
+  background: var(--primary);
+  color: var(--text-on-primary);
+  box-shadow: 0 0 0 2px var(--surface-2);
   font-size: var(--fs-12);
   font-weight: 600;
   line-height: 18px;
@@ -1028,7 +1018,7 @@
 
 .sidebar-new-chat:hover,
 .sidebar-back:hover {
-  background: var(--surface-2);
+  background: var(--surface-3);
   border-color: var(--border-strong);
   text-decoration: none;
 }
@@ -1062,7 +1052,7 @@
 }
 
 .sidebar-icon-button:hover {
-  background: var(--surface-2);
+  background: var(--surface-3);
   color: var(--text);
 }
 
