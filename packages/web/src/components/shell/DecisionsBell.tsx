@@ -184,7 +184,7 @@ function DecisionsPane({ title, onOpen }: PaneProps) {
       <div className="decisions-popover-foot">
         {actionCount !== null && canOpen(approvalsHref) !== false ? (
           <a href={approvalsHref} onClick={onOpen}>
-            {t('审批中心', 'My approvals')}
+            {t('审批中心', 'Approvals')}
             <b>{counts.approvals}</b>
           </a>
         ) : null}

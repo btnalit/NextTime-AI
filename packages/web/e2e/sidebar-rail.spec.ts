@@ -34,6 +34,20 @@ test('D8: Ctrl+\\ collapses the sidebar to the rail and back; the rail keeps nam
   // On the rail every item keeps its name — the label is hidden visually only.
   await nav.getByRole('link', { name: '目标' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '目标' })).toBeVisible();
+  // And says it to someone who only sees the icons: the tip is on top at its own middle, not cut
+  // off by the list that scrolls under it.
+  await nav.getByRole('link', { name: '审计' }).hover();
+  const tip = page.locator('[data-radix-popper-content-wrapper]').filter({ hasText: '审计' });
+  await expect(tip).toBeVisible();
+  const railRight = (rail?.x ?? 0) + (rail?.width ?? 0);
+  expect((await tip.boundingBox())?.x ?? 0).toBeGreaterThanOrEqual(railRight - 12);
+  expect(
+    await tip.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return el.contains(hit);
+    }),
+  ).toBe(true);
 
   await page.reload();
   await expect(page.getByRole('button', { name: '展开侧栏' })).toBeVisible({ timeout: 15_000 });

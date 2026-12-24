@@ -677,6 +677,8 @@ describe('Sidebar', () => {
       fireEvent.focus(approvals);
       const tip = await screen.findByRole('tooltip');
       expect(tip.textContent).toContain('审批中心 · 2 件等你决定');
+      // Not inside the scrolling list, which would cut it off at the rail's edge.
+      expect(tip.closest('nav, .sidebar')).toBeNull();
     });
 
     it('renders no tooltip outside the rail', () => {
@@ -922,6 +924,10 @@ describe('Sidebar', () => {
         ' · ws-2',
         ' · ws-3',
       ]);
+      // Beside the name, not in what an ellipsis may cut.
+      for (const id of screen.getAllByTestId('same-name-id')) {
+        expect(id.closest('.truncate')).toBeNull();
+      }
     });
 
     it('while a switch is under way the button waits', () => {

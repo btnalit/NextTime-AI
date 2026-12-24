@@ -353,8 +353,8 @@ function WorkspaceList({
                     {initialOf(m.workspaceName)}
                   </span>
                   <span className="scope-text">
-                    <span className="scope-name truncate" title={name}>
-                      {name}
+                    <span className="scope-name scope-name-row" title={name}>
+                      <span className="truncate">{name}</span>
                       <SameNameId id={m.workspaceId} same={same} />
                     </span>
                     <span className="scope-caption">

@@ -57,7 +57,7 @@ export function ConnectionBar({
             {status === 'closed'
               ? t(
                   '连接已断开，刷新页面重新连接 · 数据可能过时',
-                  'Disconnected. Reload the page to reconnect · data may be out of date',
+                  'Disconnected. Reload to reconnect · data may be stale',
                 )
               : t(
                   '连接已断开，正在重连 · 数据可能过时',
