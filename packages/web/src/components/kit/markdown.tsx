@@ -1,8 +1,10 @@
-import { visibleLines } from '@nexttime/shared';
-import type { ComponentProps } from 'react';
+import { visibleLines, visibleText } from '@nexttime/shared';
+import { type ComponentProps, type ReactNode, createContext, useContext, useRef } from 'react';
 import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cn } from '../../lib/cn.js';
+import { useT } from '../../lib/i18n.js';
+import { CopyTextButton } from './copy-text-button.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './table.js';
 
 /**
@@ -31,6 +33,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
  *   all when `href` is empty — the link text still shows, just as plain inert text, matching the
  *   "others rendered as text" requirement (covers `javascript:`, `data:`, `vbscript:`, bare/
  *   relative paths, and anything else not on the allowlist).
+ * - **Code blocks and tables stand in a frame of the renderer's own** (`Framed`): its head — the
+ *   fence's language or the row count, and 「复制」 — is not part of the content, and what it copies
+ *   is the text on screen.
  * - **Monospace font is inherited, not re-declared.** `styles/base.css`'s `code, pre { font-family:
  *   var(--font-mono); font-size: var(--fs-13); }` is unlayered CSS; per the CSS Cascading Layers
  *   spec (see `packages/web/README.md` "No preflight, existing pages unaffected") an unlayered
@@ -46,7 +51,13 @@ export interface MarkdownProps {
    *  h3–h6, at the size their level has anywhere else, so the page's outline stays one outline. An
    *  unseen character written as an entity (`&#x202E;`) reads `\u{202E}`, as it does in the text. */
   readonly embedded?: boolean;
+  /** `false` for a text that is still being written: its code blocks and tables offer no copy. What
+   *  can be copied is only ever a stored text — the live one may still hold a value the kernel has
+   *  not replaced yet. */
+  readonly copyable?: boolean;
 }
+
+const Copyable = createContext(true);
 
 const ALLOWED_URL = /^(https?|mailto):/i;
 
@@ -92,26 +103,90 @@ function Code({ className, children, node: _node, ...rest }: Props<'code'>) {
     );
   }
   return (
-    <code {...rest} className={cn('rounded-s bg-surface-2 px-1 py-0.5', className)}>
+    <code {...rest} className={cn('md-code', className)}>
       {children}
     </code>
   );
 }
 
-function Pre({ children, node: _node, ...rest }: Props<'pre'>) {
+/** The frame of a code block or a table: a head the renderer adds — a name and 「复制」 — above the
+ *  content, which scrolls sideways inside the frame. */
+function Framed({
+  kind,
+  title,
+  copyName,
+  read,
+  children,
+}: {
+  readonly kind: 'code' | 'table';
+  /** `null`: no head (a small table). */
+  readonly title: string | null;
+  readonly copyName: string;
+  readonly read: (frame: HTMLElement) => string;
+  readonly children: ReactNode;
+}) {
+  const copyable = useContext(Copyable);
+  const ref = useRef<HTMLDivElement>(null);
   return (
-    <pre
-      {...rest}
-      className="overflow-x-auto rounded-m border border-border bg-surface-2 p-3 text-text-2"
-    >
+    <div className="md-frame" data-kind={kind} ref={ref}>
+      {title !== null ? (
+        <div className="md-frame-head">
+          <span className="md-frame-title">{title}</span>
+          {copyable ? (
+            <CopyTextButton
+              name={copyName}
+              read={() => (ref.current === null ? '' : read(ref.current))}
+            />
+          ) : null}
+        </div>
+      ) : null}
       {children}
-    </pre>
+    </div>
+  );
+}
+
+const codeOf = (frame: HTMLElement) =>
+  (frame.querySelector('pre')?.textContent ?? '').replace(/\n$/, '');
+
+/** Tab-separated, one line per row: what a spreadsheet takes as cells. */
+const cellsOf = (frame: HTMLElement) =>
+  [...frame.querySelectorAll('tr')]
+    .map((row) =>
+      [...row.querySelectorAll('th, td')]
+        .map((cell) => (cell.textContent ?? '').replace(/\s+/g, ' ').trim())
+        .join('\t'),
+    )
+    .join('\n');
+
+/** The language a fence names, as written; a fence without one is just 「代码」. */
+function fenceLanguage(node: ExtraProps['node']): string | null {
+  const code = node?.children.find((child) => child.type === 'element');
+  const names = code?.type === 'element' ? code.properties.className : undefined;
+  const named = Array.isArray(names)
+    ? names.find((name) => String(name).startsWith('language-'))
+    : undefined;
+  return named === undefined
+    ? null
+    : visibleText(String(named).slice('language-'.length)).slice(0, 40);
+}
+
+function Pre({ children, node, ...rest }: Props<'pre'>) {
+  const t = useT();
+  return (
+    <Framed
+      kind="code"
+      title={fenceLanguage(node) ?? t('代码', 'Code')}
+      copyName={t('复制代码', 'Copy the code')}
+      read={codeOf}
+    >
+      <pre {...rest}>{children}</pre>
+    </Framed>
   );
 }
 
 function Blockquote({ children, node: _node, ...rest }: Props<'blockquote'>) {
   return (
-    <blockquote {...rest} className="border-l-2 border-border-strong pl-3 text-text-2">
+    <blockquote {...rest} className="border-l-2 border-border-strong pl-3.5 text-text-2">
       {children}
     </blockquote>
   );
@@ -158,8 +233,34 @@ function ListItem({ children, node: _node, ...rest }: Props<'li'>) {
   return <li {...rest}>{children}</li>;
 }
 
-function MarkdownTable({ children, node: _node, ...rest }: Props<'table'>) {
-  return <Table {...rest}>{children}</Table>;
+type TableNode = NonNullable<ExtraProps['node']>;
+
+function rowsIn(node: TableNode, section: 'thead' | 'tbody'): readonly TableNode[] {
+  return node.children.flatMap((part) =>
+    part.type === 'element' && part.tagName === section
+      ? part.children.filter((row): row is TableNode => row.type === 'element')
+      : [],
+  );
+}
+
+function MarkdownTable({ children, node, ...rest }: Props<'table'>) {
+  const t = useT();
+  const rows = node ? rowsIn(node, 'tbody').length : 0;
+  const columns = node
+    ? (rowsIn(node, 'thead')[0]?.children.filter((cell) => cell.type === 'element').length ?? 0)
+    : 0;
+  // Three columns and four rows are taken in at a glance; a head over them is noise.
+  const small = columns <= 3 && rows <= 4;
+  return (
+    <Framed
+      kind="table"
+      title={small ? null : t(`表格 · ${rows} 行`, `Table · ${rows} row${rows === 1 ? '' : 's'}`)}
+      copyName={t('复制表格', 'Copy the table')}
+      read={cellsOf}
+    >
+      <Table {...rest}>{children}</Table>
+    </Framed>
+  );
 }
 
 function MarkdownThead({ children, node: _node, ...rest }: Props<'thead'>) {
@@ -256,17 +357,19 @@ const embeddedComponents: Components = {
  *  `remark-parse` treats unterminated constructs as plain text/best-effort rather than throwing,
  *  so a partial render never crashes; it just looks momentarily unfinished until the next chunk
  *  completes it. */
-export function Markdown({ content, className, embedded = false }: MarkdownProps) {
+export function Markdown({ content, className, embedded = false, copyable = true }: MarkdownProps) {
   return (
-    <ReactMarkdown
-      className={cn('markdown-body break-words', className)}
-      remarkPlugins={[remarkGfm, refuseTooDeep]}
-      rehypePlugins={embedded ? embeddedPlugins : undefined}
-      skipHtml={false}
-      urlTransform={urlTransform}
-      components={embedded ? embeddedComponents : components}
-    >
-      {content}
-    </ReactMarkdown>
+    <Copyable.Provider value={copyable}>
+      <ReactMarkdown
+        className={cn('markdown-body break-words', className)}
+        remarkPlugins={[remarkGfm, refuseTooDeep]}
+        rehypePlugins={embedded ? embeddedPlugins : undefined}
+        skipHtml={false}
+        urlTransform={urlTransform}
+        components={embedded ? embeddedComponents : components}
+      >
+        {content}
+      </ReactMarkdown>
+    </Copyable.Provider>
   );
 }

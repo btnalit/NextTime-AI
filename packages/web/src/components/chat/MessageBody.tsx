@@ -1,4 +1,4 @@
-import { type ReactNode, memo } from 'react';
+import { memo } from 'react';
 import type { ChatMessage } from '../../lib/ws-client.js';
 import { MarkdownLazy } from '../kit/markdown-lazy.js';
 
@@ -32,34 +32,26 @@ export interface MessageBodyProps {
   // every call site.
   readonly messageRole: ChatMessage['role'];
   readonly text: string;
-  /** Appended after the rendered content, outside it (e.g. the streaming caret) — see
-   *  `ChatPage.tsx`'s streaming turn preview, which has no persisted message to key a
-   *  `MessageBody` by. Not part of the Markdown source itself: keeping the caret a DOM sibling
-   *  (rather than a literal character appended to `text`) preserves its own CSS `::after`
-   *  animation (`.streaming-caret`, `styles/pages.css`) instead of flattening it to plain text. */
-  readonly trailing?: ReactNode;
+  /** The reply still being written: a breathing dot stands at its end (`.message-streaming`,
+   *  styles/pages.css) and its code blocks and tables offer no copy — only a stored text, which the
+   *  kernel has gone through, may reach the clipboard. */
+  readonly live?: boolean;
 }
 
 /** Memoized: ChatPage re-renders on every streamed delta, and without this every earlier
  *  assistant message re-parses its Markdown each time. A history row's props (`messageRole`,
- *  `text`, no `trailing`) keep their identity; the live row's `text` changes per delta anyway. */
+ *  `text`) keep their identity; the live row's `text` changes per delta anyway. */
 export const MessageBody = memo(function MessageBody({
   messageRole,
   text,
-  trailing,
+  live = false,
 }: MessageBodyProps) {
   if (messageRole !== 'assistant') {
-    return (
-      <div className="message-bubble message-text">
-        {text}
-        {trailing}
-      </div>
-    );
+    return <div className="message-bubble message-text">{text}</div>;
   }
   return (
     <div className="message-bubble message-text" style={{ whiteSpace: 'normal' }}>
-      <MarkdownLazy content={text} />
-      {trailing}
+      <MarkdownLazy content={text} copyable={!live} />
     </div>
   );
 });
