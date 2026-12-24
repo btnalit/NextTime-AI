@@ -47,8 +47,8 @@ node scripts/local-stack.mjs down       # 要一个干净的库时先 down 再 u
 - **两边都改了**：两份都做，最后以控制台的旅程收尾。
 - **入口智能体、Worker 容器、出网、门的真实调用**：本地栈用的是假运行时，走不到这些。推上 PR 后手动触发
   `staging`（`real_model` 不勾，不花钱），见 [`staging-rehearsal.md`](../../../docs/runbooks/staging-rehearsal.md) §3.2。
-- **要真实模型才看得出的**（提示词、模型会不会选对工具）：见 [`host-accept-real-model.md`](../../../docs/runbooks/host-accept-real-model.md)，
-  花的是付费额度，先核余额。
+- **要真实模型才看得出的**（提示词、模型会不会选对工具）：PR 阶段跑不了，`staging` 的 `real_model` 只收已在 main 上的提交或发布 tag。
+  PR 正文写进「没走的」，合入后按 [`staging-rehearsal.md`](../../../docs/runbooks/staging-rehearsal.md) §4 跑；花的是付费额度，先核余额。
 
 其余的包（llm-proxy、gatekeeper-base、agent-host 等）跑自己的测试，再从用得到它的那条旅程或接口走一遍。
 

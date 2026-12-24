@@ -29,7 +29,7 @@ pnpm --filter @nexttime/kernel exec vitest run src/application/goal/   # 改到�
 测试里的内核是拼出来的，这一步看的是装配好的那个。`node scripts/local-stack.mjs up`（改过之后 `up kernel`）之后，用 `cap` 调改到的能力：
 
 - **成功**：结果的形状和契约一致，再用另一个读能力或 `sql` 看到状态真的变了。
-- **拒绝**：换 `--as operator`（或更低的角色）、给一个不合法的输入、从错误的状态发起。看错误码是不是约定的那个，
+- **拒绝**：换 `--as operator`、给一个不合法的输入、从错误的状态发起。看错误码是不是约定的那个，
   而且**库里什么都没变**。
 - **重复**：同一个请求连发两次。带 `idempotencyKey` 的应当回同一个结果；状态机的第二次要么没有变化，要么是说得清的冲突。
 - **审计**：写操作在 `audit_records` 里有一行，写着谁（`actor_principal_id`）、经什么身份（`acting_through`）、对什么
