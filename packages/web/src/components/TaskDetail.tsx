@@ -45,6 +45,7 @@ import {
 import { Button } from './kit/button.js';
 import { Confirm } from './kit/confirm.js';
 import { KeyValue, type KeyValueItem } from './kit/key-value.js';
+import { OutputReader } from './kit/markdown-reader.js';
 import { RedactedNote } from './kit/redacted-note.js';
 import { RefChip } from './kit/ref-chip.js';
 import { RouteLink } from './kit/route-link.js';
@@ -699,13 +700,11 @@ function OutputContractSection({
           {rejected.output ? (
             <details className="disclosure">
               <summary>{t('被拒报告里的 output', 'The output that report carried')}</summary>
-              <div className="disclosure-body stack-s">
-                <pre className="code-block">
-                  {prettyJsonVisible(redactSensitive(rejected.output))}
-                </pre>
-                <RedactedNote
+              <div className="disclosure-body">
+                <OutputReader
                   value={redactSensitive(rejected.output)}
-                  testId="task-rejected-output-redacted"
+                  fileName="output"
+                  redactedTestId="task-rejected-output-redacted"
                 />
               </div>
             </details>

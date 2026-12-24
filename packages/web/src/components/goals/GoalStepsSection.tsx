@@ -58,8 +58,8 @@ import {
   stepAdmissionText,
   stepAdmissionView,
 } from '../../lib/worker-spec-detail.js';
+import { OutputReader } from '../kit/markdown-reader.js';
 import { Notice } from '../kit/notice.js';
-import { RedactedNote } from '../kit/redacted-note.js';
 import { RefChip } from '../kit/ref-chip.js';
 import { DashboardCard } from '../kit/section.js';
 import { StatusChip } from '../kit/status-chip.js';
@@ -535,9 +535,12 @@ function StepItem({
       {run?.output ? (
         <details className="disclosure" data-testid="goal-step-output">
           <summary>{t('这一步交回的输出', 'The output this step handed back')}</summary>
-          <div className="disclosure-body stack-s">
-            <pre className="code-block">{prettyJsonVisible(redactSensitive(run.output))}</pre>
-            <RedactedNote value={redactSensitive(run.output)} testId="goal-step-output-redacted" />
+          <div className="disclosure-body">
+            <OutputReader
+              value={redactSensitive(run.output)}
+              fileName={view.key}
+              redactedTestId="goal-step-output-redacted"
+            />
           </div>
         </details>
       ) : null}
