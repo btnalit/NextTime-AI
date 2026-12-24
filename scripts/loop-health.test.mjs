@@ -450,7 +450,9 @@ test('seatsMissing: every seat without an owner pass that covers the merged head
 
 test('assess: an outside pull request merged without a seat is found afterwards', () => {
   const merged = (missing, audited = 3) => ({ outsideMerged: { days: 7, audited, missing } });
-  const f = find(assess(quiet(merged([{ number: 11, title: 'feat(web): y', head: '1234567890abcdef', seats: ['credentials', 'ux'] }]))), 'outside-merged:11');
+  const found = assess(quiet(merged([{ number: 11, title: 'feat(web): y', head: '1234567890abcdef', seats: ['credentials', 'ux'] }])));
+  assert.equal(find(found, 'outside-merged'), undefined); // no line that all is well beside it
+  const f = find(found, 'outside-merged:11');
   assert.deepEqual([f.level, f.owner], ['act', '协调线程']);
   assert.match(f.message, /非维护者账户的 #11 合入时缺席位的裁定：credentials、ux（合入的 head 12345678）/);
   const clean = find(assess(quiet(merged([]))), 'outside-merged');
