@@ -35,7 +35,7 @@ describe('kit/markdown-lazy', () => {
     logged.mockRestore();
   });
 
-  it.each([['[^'], ['[^a'], ['\\\\[^']])('decides at once on a long run of %s', (unit) => {
+  it.each([['[^'], ['[^a'], ['\\[^']])('decides at once on a long run of %s', (unit) => {
     const text = unit.repeat(Math.ceil(128_000 / unit.length));
     const start = performance.now();
     expect(isNestedTooDeep(text)).toBe(false);
