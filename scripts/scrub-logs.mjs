@@ -42,28 +42,27 @@ export function stems(value) {
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Files are read byte for byte (latin1), so one that is not UTF-8 comes out unharmed.
 const bytes = (text) => Buffer.from(text, 'utf8').toString('latin1');
+/** The longest first, so a value that starts a longer name does not leave the rest of it behind. */
 const anyOf = (words, wrap) =>
-  words.length === 0
-    ? undefined
-    : new RegExp(
-        [...new Set(words)]
-          .sort((a, b) => b.length - a.length)
-          .map((w) => wrap(escapeRegExp(bytes(w))))
-          .join('|'),
-        'gi',
-      );
+  new RegExp(
+    [...new Set(words)]
+      .sort((a, b) => b.length - a.length)
+      .map((w) => wrap(escapeRegExp(bytes(w)), w))
+      .join('|'),
+    'gi',
+  );
 /** A name of five letters or more goes wherever it stands; a shorter one is part of too many words. */
 const asName = (w) => (w.length >= 5 ? w : `(?<![A-Za-z])${w}(?![A-Za-z])`);
 
 /** Text in, the text without the names and the keys out. */
 export function scrubber(names, keys = []) {
-  const whole = anyOf([...names, ...keys].filter(Boolean), (w) => w);
-  const parts = anyOf(names.flatMap(stems), asName);
+  const whole = new Set([...names, ...keys].filter(Boolean));
+  const listed = anyOf([...whole, ...names.flatMap(stems)], (pattern, w) =>
+    whole.has(w) ? pattern : asName(pattern),
+  );
   const known = anyOf(KNOWN, (w) => w);
   return (text) => {
-    let out = text;
-    if (whole) out = out.replace(whole, REDACTED);
-    if (parts) out = out.replace(parts, REDACTED);
+    const out = text.replace(listed, REDACTED);
     // Not `.*$`: that stops at a carriage return inside the line.
     return out.replace(/^TEXT [^\n]*/gm, (line) => line.replace(known, REDACTED));
   };

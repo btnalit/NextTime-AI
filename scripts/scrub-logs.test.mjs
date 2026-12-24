@@ -32,6 +32,11 @@ test('the family and provider names go in any case, without the version', () => 
     assert.doesNotMatch(scrub(text), /zephyrion|acmecloud|k3y9k3y9/i, text);
 });
 
+test('a value that is the start of a longer name leaves nothing of that name', () => {
+  const scrub = scrubber(['zeph', 'zephyrion-large-v4'], KEYS);
+  assert.equal(scrub('ZephyrionV4 at zeph'), '<redacted>V4 at <redacted>');
+});
+
 test('ordinary words of an id stay, and so do words that only contain a short name', () => {
   const scrub = scrubber(NAMES, KEYS);
   assert.deepEqual(stems('acmecloud/zephyrion-large-4.2'), ['acmecloud', 'zephyrion']);
