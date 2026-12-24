@@ -722,8 +722,10 @@ jobs:
             i=$((i + 1))
             sleep 1
           done
-          if [ "$code" != 200 ]; then echo "restart-kernel: /api/health never came back (last: $code)" >&2; exit 1; fi
-          echo "restart-kernel: /api/health is back after ${i}s" >&2
+          # The specs keep this script's output to themselves: the step after the suite prints this file.
+          say() { echo "restart-kernel: $*" >&2; echo "$(date -Is) $*" >>"$RUNNER_TEMP/restart-kernel.log"; }
+          if [ "$code" != 200 ]; then say "/api/health never came back (last: $code)"; exit 1; fi
+          say "/api/health is back after ${i}s"
           # The new container's network interface gets an IPv6 link-local address, which is
           # tentative for a second or two (duplicate address detection). When an address on any of
           # the machine's interfaces comes or changes, Chromium fails every HTTP/2 request it has
@@ -732,12 +734,14 @@ jobs:
           # the 8 retries in e2e/resilience, 2026-12-11 to 12-24). So: back once none is tentative.
           i=0
           while [ -n "$(ip -6 -o addr show tentative)" ]; do
-            if [ "$i" -ge 50 ]; then echo "restart-kernel: an address is still tentative after 10s" >&2; exit 1; fi
+            if [ "$i" -ge 50 ]; then say "an address is still tentative after 10s"; exit 1; fi
             i=$((i + 1))
             sleep 0.2
           done
-          echo "restart-kernel: network addresses settled after $i more checks" >&2
+          say "network addresses settled after $i more checks"
           SH
+          # Every address that comes or goes on this machine, with its time, for the same step.
+          nohup ip -ts monitor address >"$RUNNER_TEMP/address-changes.log" 2>&1 &
           echo "E2E_RESTART_KERNEL_CMD=$RUNNER_TEMP/restart-kernel.sh" >>"$GITHUB_ENV"
           # C2: an outage the page sits through (the spec brings the kernel back with the script
           # above, in a `finally`), and a console session that expires under an open page.
@@ -963,6 +967,15 @@ jobs:
           # captures under test-results/review/ (uploaded with the playwright-report-1 artifact).
           E2E_REVIEW_CAPTURE: '1'
         run: pnpm --filter @nexttime/web exec playwright test --update-snapshots=changed
+
+      # Seconds from "health is back" to the last address change after it are what a page opened right
+      # after a restart is exposed to (see restart-kernel.sh).
+      - name: When the kernel came back, and which network addresses changed
+        if: ${{ always() && matrix.part == 2 }}
+        run: |
+          cat "$RUNNER_TEMP/restart-kernel.log" || echo "no kernel restart in this run"
+          echo "--- ip monitor address"
+          cat "$RUNNER_TEMP/address-changes.log" || true
 
       # Batch C: gate-host was left running while e2e/resilience/ replaced the kernel under it. It
       # polls the kernel for its instance table rather than holding a connection, so it should
