@@ -7,6 +7,12 @@ import { UNBOUND_SOURCE_CODE, UNBOUND_SOURCE_MESSAGE } from '@nexttime/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KernelClient } from '../kernel-client.js';
 import { type FakeKernel, startFakeKernel } from '../test-support/fake-kernel.js';
+import {
+  type FakeMessage,
+  FakeSession,
+  type Handler,
+  addHandler,
+} from '../test-support/fake-session.js';
 import { registerEntryMode } from './entry.js';
 
 /**
@@ -14,12 +20,9 @@ import { registerEntryMode } from './entry.js';
  * extension against a minimal ExtensionAPI stub if driving a real pi session is impractical").
  * The stub captures every `pi.on(...)`/`pi.registerTool(...)` call so handlers can be invoked
  * directly with synthetic events — this exercises registerEntryMode's own logic (tool building,
- * turn-id correlation, context rendering, error handling) without needing a real Agent loop.
+ * turn-id correlation, the live context, error handling) without needing a real Agent loop.
  * `entry.sdk.test.ts` covers the one thing this style of test cannot: pi's real isError wiring.
  */
-
-// biome-ignore lint/suspicious/noExplicitAny: event/handler shapes vary per pi.on() overload.
-type Handler = (...args: any[]) => any;
 
 interface FakePi {
   api: ExtensionAPI;
@@ -51,21 +54,7 @@ function createFakePi(): FakePi {
 
   const api = {
     on: vi.fn((event: string, handler: Handler) => {
-      const before = handlers.get(event);
-      if (event !== 'context' || before === undefined) {
-        handlers.set(event, handler);
-        return;
-      }
-      // pi runs `context` handlers in the order they were registered, each on the messages the
-      // one before returned (`dist/core/extensions/runner.js` `emitContext`).
-      handlers.set(event, async (contextEvent: { messages: unknown[] }, ctx: unknown) => {
-        const first = await before(contextEvent, ctx);
-        const second = await handler(
-          { ...contextEvent, messages: first?.messages ?? contextEvent.messages },
-          ctx,
-        );
-        return second ?? first;
-      });
+      addHandler(handlers, event, handler);
     }),
     registerTool: vi.fn((tool: ToolDefinition) => {
       const isNew = !isRegistered(tool.name);
@@ -94,20 +83,35 @@ function createFakePi(): FakePi {
 }
 
 function fakeCtx(hasUI = false): ExtensionToolContext {
-  return { hasUI, ui: { notify: vi.fn() } } as unknown as ExtensionToolContext;
+  return {
+    ...new FakeSession(new Map()).ctx(),
+    hasUI,
+    ui: { notify: vi.fn() },
+  } as unknown as ExtensionToolContext;
 }
 
 describe('registerEntryMode', () => {
   let kernel: FakeKernel;
   let fake: FakePi;
   let kernelClient: KernelClient;
+  let session: FakeSession;
 
   beforeEach(async () => {
     kernel = await startFakeKernel();
     fake = createFakePi();
+    session = new FakeSession(fake.handlers);
     kernelClient = new KernelClient({ kernelUrl: kernel.url, capabilityHandle: 'h' });
     registerEntryMode(fake.api, { kernelClient, workspaceId: 'ws-1' });
   });
+
+  const PROMPT: FakeMessage = { role: 'user', content: 'Hi' };
+  const TOOL_TURN: readonly FakeMessage[] = [
+    {
+      role: 'assistant',
+      content: [{ type: 'toolCall', id: 'c', name: 'get_task', arguments: {} }],
+    },
+    { role: 'toolResult', content: [{ type: 'text', text: 'result' }] },
+  ];
 
   afterEach(async () => {
     await kernel.close();
@@ -518,10 +522,8 @@ describe('registerEntryMode', () => {
     kernel.setHandler('report_turn', () => ({ ok: true, result: {} }));
     kernel.setHandler('get_object', () => ({ ok: true, result: {} }));
     const inputHandler = fake.handlers.get('input');
-    const contextHandler = fake.handlers.get('context');
     const agentSettledHandler = fake.handlers.get('agent_settled');
-    if (!inputHandler || !contextHandler || !agentSettledHandler)
-      throw new Error('handlers not registered');
+    if (!inputHandler || !agentSettledHandler) throw new Error('handlers not registered');
 
     const turnId = '7f0c7c1e-8a44-4b6b-9f59-1b7bbcf0a3d2';
     inputHandler(
@@ -532,15 +534,16 @@ Hi`,
       },
       fakeCtx(),
     );
-    await contextHandler({ messages: [] }, fakeCtx());
+    await session.start(PROMPT);
     await fake.tools
       .get('get_object')
       ?.execute('call-1', { objectId: 'o-1' }, undefined, undefined, fakeCtx());
     await agentSettledHandler({}, fakeCtx());
 
-    expect(kernel.requests.map((r) => [r.capability, r.correlationId])).toEqual([
+    expect(kernel.requests.map((r) => [r.capability, r.correlationId]).sort()).toEqual([
       ['get_entry_context', turnId],
       ['get_object', turnId],
+      ['list_allowed_operations', turnId],
       ['report_turn', turnId],
     ]);
   });
@@ -638,7 +641,8 @@ Hi`,
     );
   });
 
-  it('the context handler injects a non-persisted custom message built from get_entry_context', async () => {
+  // `session-context.test.ts` has what is written and when.
+  it('writes the live context (get_entry_context) into the session after the prompt', async () => {
     kernel.setHandler('get_entry_context', () => ({
       ok: true,
       result: {
@@ -648,25 +652,23 @@ Hi`,
         precedents: [],
       },
     }));
-    const contextHandler = fake.handlers.get('context');
-    if (!contextHandler) throw new Error('context handler not registered');
 
-    const result = await contextHandler({ messages: [] }, fakeCtx());
+    const message = await session.start(PROMPT);
 
-    expect(result.messages).toHaveLength(1);
-    const [message] = result.messages;
-    expect(message.role).toBe('custom');
-    expect(message.customType).toBe('nexttime-entry-context');
-    expect(message.display).toBe(false);
-    expect(message.content).toContain('Pending approvals');
-    expect(message.content).toContain('Restart container');
-    expect(message.content).toContain('Running tasks');
+    expect(message?.customType).toBe('nexttime-entry-context');
+    expect(message).toMatchObject({ display: false });
+    expect(message?.content).toContain('Pending approvals');
+    expect(message?.content).toContain('Restart container');
+    expect(message?.content).toContain('Running tasks');
+    // The request carries it as the session holds it.
+    expect(await session.request()).toEqual(session.messages());
+    expect(session.messages().map(({ role }) => role)).toEqual(['user', 'custom']);
   });
 
   // Real-model round 4 (dependency_chat 0/10): the recent Facts are a recency sample, and the
   // context must say so — and carry the complete link-type counts — so a relationship question is
   // answered with list_facts, not from whichever Facts happened to be recent.
-  it('the context handler labels recent facts as a sample and injects the link-type overview', async () => {
+  it('labels recent facts as a sample and writes the link-type overview', async () => {
     kernel.setHandler('get_entry_context', () => ({
       ok: true,
       result: {
@@ -680,9 +682,7 @@ Hi`,
         precedents: [],
       },
     }));
-    const result = await handlerFor('context')({ messages: [] }, fakeCtx());
-
-    const content = result.messages[0].content as string;
+    const content = (await session.start(PROMPT))?.content as string;
     expect(content).not.toContain('Relevant facts');
     expect(content).toContain('- "depends_on": 1');
     expect(content).toContain('- "runs_on": 102');
@@ -706,130 +706,43 @@ Hi`,
     expect(call?.params).toEqual({ linkType: 'depends_on' });
   });
 
-  it('the context handler degrades to unchanged messages when the kernel call fails', async () => {
+  it('writes nothing when the kernel call fails', async () => {
     // No handler registered for get_entry_context -> fake kernel returns a 404 capability_error.
-    const contextHandler = fake.handlers.get('context');
-    if (!contextHandler) throw new Error('context handler not registered');
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-
-    const result = await contextHandler({ messages: [] }, fakeCtx());
-
-    expect(result).toBeUndefined();
+    expect(await session.start(PROMPT)).toBeUndefined();
     errorSpy.mockRestore();
   });
 
-  it('the context handler omits the message when get_entry_context has nothing to report', async () => {
+  it('writes nothing when get_entry_context has nothing to report', async () => {
     kernel.setHandler('get_entry_context', () => ({
       ok: true,
       result: { pendingApprovals: [], tasks: [], facts: [], precedents: [] },
     }));
-    const contextHandler = fake.handlers.get('context');
-    if (!contextHandler) throw new Error('context handler not registered');
-
-    const result = await contextHandler({ messages: [] }, fakeCtx());
-
-    expect(result).toBeUndefined();
+    expect(await session.start(PROMPT)).toBeUndefined();
   });
 
-  // C-005 AT3: the image budget runs after the live context — the snapshot keeps its place after
-  // the prompt that gave the images (found by the message as pi keeps it) while an image that no
-  // longer fits is left out of every call.
-  it('images past the budget are left out of each call, after the live context is placed', async () => {
+  // C-005 AT3 (`image-budget.test.ts` has which ones): the images leave the request, not the session.
+  it('images past the budget are left out of each call', async () => {
     kernel.setHandler('get_entry_context', () => ({
       ok: true,
       result: { tasks: [{ taskId: 't-1', status: 'running' }] },
     }));
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const mib = 1024 * 1024;
-    const image = (mark: string) => ({
-      type: 'image',
-      data: mark.repeat(mib),
-      mimeType: 'image/png',
-    });
-    const prompt = {
-      role: 'user',
-      content: [{ type: 'text', text: 'look' }, ...'abcdef'.split('').map(image)],
-      timestamp: 1,
-    };
-    const first = (await handlerFor('context')({ messages: [prompt] }, fakeCtx())) as {
-      messages: Array<{ role: string; content: unknown }>;
-    };
-    expect(first.messages.map((m) => m.role)).toEqual(['user', 'custom']);
-    const shown = first.messages[0]?.content as Array<{ type: string; data?: string }>;
-    expect(shown.map((block) => block.type)).toEqual([
-      'text',
-      'image',
-      'image',
-      'image',
-      'image',
-      'image',
-      'text',
-    ]);
-    expect(shown[5]?.data).toBe('e'.repeat(mib));
+    const images = 'abcdef'
+      .split('')
+      .map((mark) => ({ type: 'image', data: mark.repeat(mib), mimeType: 'image/png' }));
+    await session.start({ role: 'user', content: images, timestamp: 1 });
 
-    // The next call of the run: the snapshot is reused after the same prompt, the image still out.
-    const reply = { role: 'assistant', content: [{ type: 'text', text: 'seen' }], timestamp: 2 };
-    const next = { role: 'user', content: [{ type: 'text', text: 'and?' }], timestamp: 3 };
-    const second = (await handlerFor('context')(
-      { messages: [prompt, reply, next] },
-      fakeCtx(),
-    )) as {
-      messages: Array<{ role: string; content: unknown }>;
-    };
-    expect(second.messages.map((m) => m.role)).toEqual(['user', 'custom', 'assistant', 'user']);
-    expect(second.messages[1]).toEqual(first.messages[1]);
-    expect(second.messages[0]).toEqual(first.messages[0]);
-
-    // A tool result brings one more image: the prompt now gives up one more of its own. The
-    // snapshot still finds its place, by the prompt as pi keeps it — the budget runs after the live
-    // context, so what it leaves out never moves the place (before it, the place would be lost).
-    const tool = {
-      role: 'toolResult',
-      toolCallId: 'call-1',
-      toolName: 'read',
-      content: [image('g')],
-      isError: false,
-      timestamp: 4,
-    };
-    const third = (await handlerFor('context')(
-      { messages: [prompt, reply, next, tool] },
-      fakeCtx(),
-    )) as {
-      messages: Array<{ role: string; content: unknown }>;
-    };
-    expect(third.messages.map((m) => m.role)).toEqual([
-      'user',
-      'custom',
-      'assistant',
-      'user',
-      'toolResult',
-    ]);
-    expect(third.messages[1]).toEqual(first.messages[1]);
-    const shownNow = third.messages[0]?.content as Array<{ type: string; data?: string }>;
-    expect(shownNow.map((block) => block.data?.[0] ?? block.type)).toEqual([
-      'text',
-      'a',
-      'b',
-      'c',
-      'd',
-      'text',
+    const [prompt, context] = await session.request();
+    expect((prompt?.content as Array<{ type: string }>).map(({ type }) => type)).toEqual([
+      ...Array(5).fill('image'),
       'text',
     ]);
-    expect(third.messages[4]).toEqual(tool);
-    const lines = logSpy.mock.calls.map(([line]) => String(line));
-    expect(lines).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('check=live_context result=placed reason=first'),
-        expect.stringContaining('check=live_context result=reused'),
-        `nexttime-entry check=image_budget result=left_out kept=5 left=1 kept_chars=${5 * mib}`,
-        `nexttime-entry check=image_budget result=left_out kept=5 left=2 kept_chars=${5 * mib}`,
-      ]),
-    );
-    expect(lines.filter((line) => line.includes('check=live_context result=placed'))).toHaveLength(
-      1,
-    );
-    expect(lines.filter((line) => line.includes('check=live_context result=reused'))).toHaveLength(
-      2,
+    expect(context?.customType).toBe('nexttime-entry-context');
+    expect(session.messages()[0]?.content).toEqual(images);
+    expect(logSpy).toHaveBeenCalledWith(
+      `nexttime-entry check=image_budget result=left_out kept=5 left=1 kept_chars=${5 * mib}`,
     );
     logSpy.mockRestore();
   });
@@ -844,7 +757,7 @@ Hi`,
   // rule (application/linkage/store.ts — DB-backed, covered by the kernel's integration tests): a
   // `get_entry_context` with a `turnId` leases the pending items to that Turn and returns them on
   // every call until `report_turn` for the Turn acknowledges them. What this test pins is the
-  // extension's half: every context call of a Turn names that Turn, and report_turn follows.
+  // extension's half: every read of a Turn names that Turn, and report_turn follows.
   function modelKernelDelivery(pending: Array<Record<string, unknown>>): void {
     const leases = new Map<string, Array<Record<string, unknown>>>();
     kernel.setHandler('get_entry_context', (request) => {
@@ -861,25 +774,21 @@ Hi`,
     });
   }
 
-  it('R-57: both LLM calls of a Turn get the batch (same turnId); after report_turn the next Turn does not', async () => {
+  it('R-57: every read of a Turn gets the batch (same turnId); after report_turn the next Turn does not, and is told so', async () => {
     modelKernelDelivery([{ taskId: 't-done', status: 'completed' }]);
     const inputHandler = handlerFor('input');
-    const contextHandler = handlerFor('context');
     const agentSettledHandler = handlerFor('agent_settled');
 
     inputHandler({ text: '<!--nexttime:turn_id=turn-a-->\nHi', source: 'rpc' }, fakeCtx());
-    const firstCall = await contextHandler({ messages: [] }, fakeCtx());
-    // The second LLM call of the Turn — or pi's retry after a provider error.
-    const secondCall = await contextHandler({ messages: [] }, fakeCtx());
-    expect(firstCall?.messages[0]?.content).toContain('t-done');
-    expect(secondCall?.messages[0]?.content).toContain('t-done');
+    expect((await session.start(PROMPT))?.content).toContain('t-done');
+    // Before the second LLM call of the Turn: the same batch, already told.
+    expect(await session.toolTurn(TOOL_TURN)).toEqual([]);
 
     await agentSettledHandler({}, fakeCtx());
     inputHandler({ text: '<!--nexttime:turn_id=turn-b-->\nNext', source: 'rpc' }, fakeCtx());
-    // The next run starts (pi emits before_agent_start between input and the first call): the
-    // context has nothing left, so the earlier snapshot is not carried into it.
-    await handlerFor('before_agent_start')({}, fakeCtx());
-    expect(await contextHandler({ messages: [] }, fakeCtx())).toBeUndefined();
+    const gone = (await session.start(PROMPT))?.content;
+    expect(gone).toContain('(none now)');
+    expect(gone).not.toContain('t-done');
 
     expect(
       kernel.requests
@@ -893,9 +802,9 @@ Hi`,
     ]);
   });
 
-  it('R-57: with no known Turn the context call sends no turnId', async () => {
+  it('R-57: with no known Turn the read sends no turnId', async () => {
     kernel.setHandler('get_entry_context', () => ({ ok: true, result: {} }));
-    await handlerFor('context')({ messages: [] }, fakeCtx());
+    await session.start(PROMPT);
 
     const call = kernel.requests.find((request) => request.capability === 'get_entry_context');
     expect(call?.params).toEqual({});
@@ -907,14 +816,9 @@ Hi`,
         ? { ok: false, error: { code: 'invalid_params', message: 'unrecognized key turnId' } }
         : { ok: true, result: { tasks: [{ taskId: 't-old-kernel' }] } },
     );
-    const inputHandler = handlerFor('input');
-    const contextHandler = handlerFor('context');
-
-    inputHandler({ text: '<!--nexttime:turn_id=turn-c-->\nHi', source: 'rpc' }, fakeCtx());
-    const first = await contextHandler({ messages: [] }, fakeCtx());
-    const second = await contextHandler({ messages: [] }, fakeCtx());
-    expect(first?.messages[0]?.content).toContain('t-old-kernel');
-    expect(second?.messages[0]?.content).toContain('t-old-kernel');
+    handlerFor('input')({ text: '<!--nexttime:turn_id=turn-c-->\nHi', source: 'rpc' }, fakeCtx());
+    expect((await session.start(PROMPT))?.content).toContain('t-old-kernel');
+    expect(await session.toolTurn(TOOL_TURN)).toEqual([]);
 
     expect(
       kernel.requests
@@ -1150,7 +1054,8 @@ describe('registerEntryMode — per-turn gate tool projection (C3)', () => {
     await turn('turn-3');
 
     expect(listReads()).toBe(4);
-    expect(kernel.requests.filter((r) => r.capability !== 'list_allowed_operations')).toEqual([]);
+    const others = kernel.requests.filter((r) => r.capability !== 'list_allowed_operations');
+    expect(others.map((r) => r.capability)).toEqual(Array(3).fill('get_entry_context'));
     expect(fake.api.setActiveTools).not.toHaveBeenCalled();
     // 34 static tools + 1 gate tool, each registered once.
     expect(fake.api.registerTool).toHaveBeenCalledTimes(35);

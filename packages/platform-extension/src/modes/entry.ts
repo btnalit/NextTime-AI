@@ -11,7 +11,8 @@ import { createGateToolProjector } from './gate-tool-projection.js';
 import { type AllowedOperationWire, gateToolDescription } from './gate-tools.js';
 import { installImageBudget } from './image-budget.js';
 import { resolveInvokeWorkerCallPlan } from './invoke-worker-call.js';
-import { installLiveContext } from './live-context.js';
+import { installReasoningCut } from './reasoning-cut.js';
+import { installSessionContext } from './session-context.js';
 import { paramNames, renderToolResult } from './tool-result.js';
 
 /** An entry agent's projected observe tool — calls `observe_operation` (never `request_action`,
@@ -57,7 +58,7 @@ function buildGateObserveTool(
  * persistent entry container. Registers `ENTRY_TOOL_CAPABILITY_NAMES` below (the graph reads,
  * `find_workers` / `invoke_worker` and the rest of the entry agent's capabilities) and projects
  * one `<gate>.<op>` tool per observe-class Operation (`gate-tool-projection.ts`, refreshed every
- * turn); subscribes to pi's `context` event to inject the entry-agent context bootstrap
+ * turn); writes the live context into the session at a run's start and after a tool batch
  * (`get_entry_context`); and subscribes to `input`/`agent_start`/`agent_end` to correlate each pi
  * agent run with a platform Turn and report its outcome back to the kernel.
  */
@@ -74,7 +75,7 @@ export const ENTRY_TOOL_CAPABILITY_NAMES = [
   // read a relationship question needs when no starting Object is known.
   'list_facts',
   // S2 (S2.12 fix): the rest of ontology/entry-agent.yaml's `capabilities`, minus the two the
-  // extension calls itself (`get_entry_context` on `context`, `report_turn` on `agent_settled`)
+  // extension calls itself (`get_entry_context` for the live context, `report_turn` on `agent_settled`)
   // and `observe_operation`, which is reached through the projected `<gate>.<op>` tools (projected
   // on `session_start` and refreshed every turn below) rather than exposed raw. Every name must be on
   // governance/capability/handles.ts's entry ceiling — a Handle-scope 403 on a registered tool
@@ -291,33 +292,31 @@ export function registerEntryMode(pi: ExtensionAPI, options: EntryModeOptions): 
         return await options.kernelClient.call<EntryContextResult>('get_entry_context', {});
       }
     } catch (error) {
-      // context fires before every LLM call; a kernel outage must degrade to "no injected
-      // context", never break the turn.
+      // Read before every LLM call; a kernel outage must degrade to "no live context", never break
+      // the turn.
       logKernelError(error, 'get_entry_context');
       return undefined;
     }
   }
 
-  // Before every LLM call (`context`): the live context, placed once and repeated so the provider
-  // serves it from cache, with only what changed since appended last (`live-context.ts`, legacy
-  // 229). Non-persisted per pi semantics (design doc §7.2): a `custom`-role message returned from
-  // `context` is used for that LLM call only, never written back to the session file — which is
-  // why the kernel keeps returning the same items for the Turn until it is reported (above).
-  const liveContext = installLiveContext(pi, {
+  // The live context, written into the session at the start of a run and, when it changed, after a
+  // tool batch (`session-context.ts`, legacy 229, 1191).
+  installSessionContext(pi, {
     title: 'NextTime entry context',
     customType: 'nexttime-entry-context',
     component: 'entry',
     read: readEntryContext,
   });
-  // C-005 AT3: after the live context, every call carries only the newest images within a budget
-  // (`image-budget.ts`) — pi sends each image a message gave again on every later call.
+  // C-005 AT3: every call carries only the newest images within a budget (`image-budget.ts`) — pi
+  // sends each image a message gave again on every later call.
   installImageBudget(pi, { component: 'entry' });
+  installReasoningCut(pi, { component: 'entry' });
 
   // Runs after `input` (so `currentTurnId` is this prompt's Turn) and before pi builds the run's
   // first request — pi then takes the live loadout set here for the tool declarations it sends.
   // Once per prompt, not per LLM call: a queued follow-up / steer joins the running loop without
   // a new `before_agent_start`, and so keeps the set this run started with. The same boundary is
-  // where a changed live context is placed again after the new prompt.
+  // where a changed live context is written after the new prompt.
   // agent_end can fire more than once per platform Turn (auto-retry, auto-compaction retry, and
   // queued follow-ups each start a new low-level run before the session settles — docs/rpc.md
   // "agent_end"/"agent_settled"), so its handler below only *records* the latest summary;
@@ -328,7 +327,6 @@ export function registerEntryMode(pi: ExtensionAPI, options: EntryModeOptions): 
   let latestTurnSummary = '';
   pi.on('before_agent_start', async () => {
     latestTurnSummary = '';
-    liveContext.startRun();
     await gateTools.refresh({ reason: 'turn', turnId: currentTurnId });
     return undefined;
   });

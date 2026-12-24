@@ -2769,6 +2769,11 @@ const taskCapabilities = [
         // S11 GO17: the caller's (on a Handle, its obo's) most recently ended goals, newest first —
         // references; `find_goal_precedents` reads their records.
         precedents: z.array(wire.EntryGoalPrecedentWireSchema),
+        // Legacy 1195: an opaque value that changes when what the caller may read of the graph may
+        // have changed (`visibilityKeyOf`, application/gateway/draft-viewer.ts). For the entry
+        // extension, not for the model: state written into a session under another value is no
+        // longer sent. Additive; an entry runtime that predates it ignores it.
+        visibilityKey: z.string(),
       })
       .strict(),
     description:
