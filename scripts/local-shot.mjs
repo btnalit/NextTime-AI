@@ -4,7 +4,7 @@
 // picture hides: boxes that scroll sideways, text a box cuts off, console errors, 403s, text without
 // enough contrast.
 //
-//   node scripts/local-shot.mjs <output dir> [--as owner|admin] [--lang zh|en] '#/work/goals' ...
+//   node scripts/local-shot.mjs <output dir> [--as owner|admin|operator] [--lang zh|en] '#/work/goals' ...
 //
 // It reports and never fails on a finding: what is old and what the change brought is the
 // author's to tell. For a page behind clicks, write a spec instead (packages/web/e2e/journeys) or
@@ -33,11 +33,11 @@ export function parseArgs(argv) {
     if (!allowed.includes(value)) throw new Error(`${name} takes ${allowed.join(' or ')}`);
     return value;
   };
-  const as = option('--as', ['owner', 'admin']);
+  const as = option('--as', ['owner', 'admin', 'operator']);
   const lang = option('--lang', ['zh', 'en']);
   const [out, ...routes] = rest;
   if (!out || routes.length === 0 || routes.some((route) => !route.startsWith('#/'))) {
-    throw new Error("usage: local-shot.mjs <output dir> [--as owner|admin] [--lang zh|en] '#/route' ...");
+    throw new Error("usage: local-shot.mjs <output dir> [--as owner|admin|operator] [--lang zh|en] '#/route' ...");
   }
   return { out, as, lang, routes };
 }
@@ -52,9 +52,11 @@ export function launch() {
   return chromium.launch(existsSync(PREINSTALLED_CHROMIUM) ? { executablePath: PREINSTALLED_CHROMIUM } : {});
 }
 
-/** Signs in with a password and returns the browser state, kept for the next call. The admin's
- *  first sign-in forces a new password: the one e2e/lib/auth.ts `loginAsAdmin` also uses. */
+/** Signs in and returns what `openPage` needs, kept for the next call. The admin's first sign-in
+ *  forces a new password: the one e2e/lib/auth.ts `loginAsAdmin` also uses. The operator goes in
+ *  by API key: login.spec.ts needs their temporary password untouched. */
 export async function signIn(browser, as = 'owner') {
+  if (as === 'operator') return { apiKey: parseEnv(readFileSync(join(STATE, 'github.env'), 'utf8')).WEB_E2E_API_KEY_B };
   const file = join(STATE, `session-${as}.json`);
   if (readIfThere(file) !== null) {
     const kept = await browser.newContext({ storageState: file, ignoreHTTPSErrors: true });
@@ -96,9 +98,9 @@ export async function signIn(browser, as = 'owner') {
 }
 
 /** A signed-in page with the console's own language and theme set. */
-export async function openPage(browser, storageState, { theme = 'light', width = 1440, lang = 'zh' } = {}) {
+export async function openPage(browser, signedIn, { theme = 'light', width = 1440, lang = 'zh' } = {}) {
   const context = await browser.newContext({
-    storageState,
+    storageState: signedIn.apiKey ? undefined : signedIn,
     ignoreHTTPSErrors: true,
     viewport: { width, height: width < 700 ? 844 : 900 },
     colorScheme: theme,
@@ -107,11 +109,12 @@ export async function openPage(browser, storageState, { theme = 'light', width =
     locale: lang === 'en' ? 'en-US' : 'zh-CN',
   });
   await context.addInitScript(
-    ([l, t]) => {
+    ([l, t, key]) => {
       localStorage.setItem('nexttime.lang', l);
       localStorage.setItem('nexttime.theme', t);
+      if (key) sessionStorage.setItem('nexttime.apiKey', key);
     },
-    [lang, theme],
+    [lang, theme, signedIn.apiKey],
   );
   const page = await context.newPage();
   await page.goto(BASE);

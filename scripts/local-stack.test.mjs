@@ -21,6 +21,7 @@ import {
   patchDockerfile,
   refusal,
   setupSteps,
+  stackJobSteps,
   withSubnets,
 } from './local-stack.mjs';
 
@@ -36,16 +37,16 @@ test('the setup steps are e2e.yml’s own, from the first to the last, without t
 });
 
 test('the last setup step is the one right before the suite', () => {
-  const steps = workflow().jobs['web-e2e'].steps.map((step) => step.name);
+  const steps = stackJobSteps(workflow()).map((step) => step.name);
   assert.equal(steps[steps.indexOf(LAST_STEP) + 1], 'Run web e2e');
 });
 
 test('a renamed step, or one that needs GitHub, is an error and not a stack without it', () => {
   const renamed = workflow();
-  renamed.jobs['web-e2e'].steps.find((step) => step.name === 'Start postgres').name = 'Start the database';
+  stackJobSteps(renamed).find((step) => step.name === 'Start postgres').name = 'Start the database';
   assert.throws(() => setupSteps(renamed), /no step "Start postgres"/);
   const conditional = workflow();
-  conditional.jobs['web-e2e'].steps.find((step) => step.name === 'Start postgres').run = 'echo ${{ github.sha }}';
+  stackJobSteps(conditional).find((step) => step.name === 'Start postgres').run = 'echo ${{ github.sha }}';
   assert.throws(() => setupSteps(conditional), /needs GitHub/);
 });
 
@@ -76,7 +77,7 @@ test('a masked value is in neither the log nor the failure output', () => {
 test('it refuses outside a cloud session, over someone’s .env, and over containers it did not start', () => {
   const cloud = { CLAUDE_CODE_REMOTE: 'true' };
   const ours = `TZ=UTC\nNEXTTIME_DATA=${STATE}/tmp/nexttime-data\n`;
-  const free = { env: cloud, dotEnv: null, ready: false, containers: 0 };
+  const free = { env: cloud, dotEnv: null, ready: false, containers: 0, owner: null };
   assert.equal(refusal(free), null);
   assert.equal(refusal({ ...free, dotEnv: ours, ready: true, containers: 7 }), null);
   assert.equal(refusal({ ...free, dotEnv: ours, containers: 3 }), null, 'a first `up` that stopped halfway');
@@ -84,6 +85,7 @@ test('it refuses outside a cloud session, over someone’s .env, and over contai
   assert.match(refusal({ ...free, env: {}, dotEnv: ours, ready: true }), /not a cloud session/);
   assert.match(refusal({ ...free, dotEnv: 'NEXTTIME_DATA=/srv/data\n' }), /did not write/);
   assert.match(refusal({ ...free, containers: 2 }), /did not start/);
+  assert.match(refusal({ ...free, ready: true, owner: '/work/other' }), /another checkout: use it from \/work\/other/);
 });
 
 test('local-shot: arguments, and one file name per route and variant', () => {
@@ -95,7 +97,7 @@ test('local-shot: arguments, and one file name per route and variant', () => {
   });
   assert.throws(() => parseArgs(['/tmp/a']), /usage/);
   assert.throws(() => parseArgs(['#/work/goals']), /usage/);
-  assert.throws(() => parseArgs(['/tmp/a', '--as', 'bob', '#/x']), /--as takes owner or admin/);
+  assert.throws(() => parseArgs(['/tmp/a', '--as', 'bob', '#/x']), /--as takes owner or admin or operator/);
   assert.equal(shotName('#/work/graph?q=a', 'dark', 390), 'work-graph-q-a-dark-390.png');
 });
 

@@ -58,6 +58,7 @@ export const SUBNETS = {
 /** Checks of the deployment itself, minutes long, that prepare nothing for the suite. */
 export const SKIPPED_STEPS = [
   'Host data ownership (bind-mounted files written by non-root services)',
+  "Build @nexttime/attachment-parser (the probes' inputs)",
   'Attachment parser isolation probe',
   'Attachment parser container probe',
 ];
@@ -76,14 +77,22 @@ export const REFRESH_STEPS = [
 const ENV_FILE = join(STATE, 'github.env');
 const LOG = join(STATE, 'stack.log');
 const READY = join(STATE, 'ready');
+const OWNER = join(STATE, 'checkout');
 const DATA = join(STATE, 'tmp/nexttime-data');
 const COMPOSE = ['compose', '-f', 'docker-compose.yml', '-f', 'deploy/ci/docker-compose.ci.yml'];
 /** The build Playwright runs headless in CI too, at the version the container comes with. */
 export const PREINSTALLED_CHROMIUM = '/opt/pw-browsers/chromium_headless_shell';
 
+/** The steps of the job that builds the images, whatever it is called. */
+export function stackJobSteps(workflow) {
+  const job = Object.values(workflow.jobs).find(({ steps }) => steps?.some((step) => step.name === BUILD_STEP));
+  if (!job) throw new Error(`${WORKFLOW} has no step "${BUILD_STEP}" (scripts/local-stack.mjs names it)`);
+  return job.steps;
+}
+
 /** The workflow's steps that bring the stack up, in order. Throws when a name no longer matches. */
 export function setupSteps(workflow) {
-  const steps = workflow.jobs['web-e2e'].steps;
+  const steps = stackJobSteps(workflow);
   const at = (name) => {
     const index = steps.findIndex((step) => step.name === name);
     if (index === -1) throw new Error(`${WORKFLOW} has no step "${name}" (scripts/local-stack.mjs names it)`);
@@ -148,11 +157,13 @@ export function masked(output) {
 }
 
 /** Why this checkout must not be touched, or null. `dotEnv` is its .env (null when absent),
- *  `ready` whether a stack of this script exists, `containers` the compose project's count. */
-export function refusal({ env, dotEnv, ready, containers }) {
+ *  `ready` whether a stack of this script exists, `containers` the compose project's count,
+ *  `owner` the other checkout the state belongs to, or null. */
+export function refusal({ env, dotEnv, ready, containers, owner }) {
   if (env.CLAUDE_CODE_REMOTE !== 'true') {
     return 'this is not a cloud session container (CLAUDE_CODE_REMOTE is not "true"); `down` deletes the compose project\'s volumes, so it never runs on a machine that may hold a real deployment';
   }
+  if (owner !== null) return `the stack belongs to another checkout: use it from ${owner}, or run \`down\` there first`;
   if (dotEnv !== null && !dotEnv.split('\n').includes(`NEXTTIME_DATA=${DATA}`)) {
     return 'the checkout has a .env that this script did not write; move it away first';
   }
@@ -270,6 +281,7 @@ async function up(only) {
     clear();
     mkdirSync(join(STATE, 'tmp'), { recursive: true });
     writeFileSync(ENV_FILE, '', { mode: 0o600 });
+    writeFileSync(OWNER, REPO);
   }
   stopHeartbeat();
   // Not at the top: a fresh checkout has no node_modules until the install above.
@@ -408,11 +420,13 @@ async function main([command, ...args]) {
   }
   const dotEnv = readIfThere(join(REPO, '.env'));
   const project = docker(['ps', '-aq', '--filter', `label=com.docker.compose.project.working_dir=${REPO.replace(/\/$/, '')}`]);
+  const owner = readIfThere(OWNER);
   const why = refusal({
     env: process.env,
     dotEnv,
     ready: readIfThere(READY) !== null,
     containers: (project.stdout ?? '').split('\n').filter(Boolean).length,
+    owner: owner !== null && owner !== REPO && existsSync(owner) ? owner : null,
   });
   if (why) fail(why);
   if (['e2e', 'cap', 'sql'].includes(command)) {

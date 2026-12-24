@@ -35,7 +35,7 @@ node scripts/local-stack.mjs down       # 要一个干净的库时先 down 再 u
 | 跑一条浏览器旅程或一个 spec | `node scripts/local-stack.mjs e2e journeys/11`（后面接 Playwright 自己的参数） |
 | 以所有者或运维的身份调一个能力 | `node scripts/local-stack.mjs cap list_goals '{}' --as operator` |
 | 读内核的库 | `node scripts/local-stack.mjs sql "select status from goal_runs"` |
-| 看页面：明暗、1440 与 390，带横向滚动、裁字、报错、对比度 | `node scripts/local-shot.mjs /tmp/shots '#/work/goals'`（平台页加 `--as admin`） |
+| 看页面：明暗、1440 与 390，带横向滚动、裁字、报错、对比度 | `node scripts/local-shot.mjs /tmp/shots '#/work/goals'`（平台页加 `--as admin`，低权限加 `--as operator`） |
 
 种子里的待审批动作是一次性的：`approvals.spec.ts` 和 `journeys/03` 批掉就没有了，重跑它们之前先 `down` 再 `up`。
 整套浏览器测试在本地要十几分钟，平时只跑受影响的，全套留给 CI。
