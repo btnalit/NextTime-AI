@@ -409,9 +409,11 @@ jobs:
   test:
     name: test
     needs: [changes, test-kernel, test-packages]
-    # `always()`: a required check that is skipped counts as passed, so this job may skip only on a
-    # definite docs-only change, never because a part failed or was cancelled.
-    if: ${{ always() && needs.changes.outputs.code != 'false' }}
+    # A required check that is skipped counts as passed, so this job skips only on a definite
+    # docs-only change: when a part failed or ran out of time it runs, and fails. When the whole run
+    # is cancelled (a newer push) it ends cancelled like the others, which is not a pass; `always()`
+    # would report a failure there, for every push that overtakes a run.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
