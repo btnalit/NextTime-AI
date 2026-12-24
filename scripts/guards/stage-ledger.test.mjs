@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { itemId } from '../claims.mjs';
-import { exitChanges, isItemId, lintStage, needsCycle, queueItems } from './stage-ledger.mjs';
+import { BRIEF_LIMIT, exitChanges, isItemId, lintStage, needsCycle, queueItems } from './stage-ledger.mjs';
 
 const STAGE = {
   schema: 1,
@@ -119,6 +119,25 @@ test('queue items: one id over all lanes, a text, and fields of the right form',
   only(broken((s) => delete s.lanes.B.name), /lane B: "name" must not be empty/);
   only(broken((s) => (s.lanes.E = { name: '没有队列' })), /lane E: "queue" must be a list/);
   only(broken((s) => s.lanes.B.queue.push({ what: '没有号' })), /an id is 「遗留 <n>」/);
+});
+
+test('a handover page (`brief`) is a file of the repository that fits on a page', () => {
+  const files = { 'docs/console/batch-8.md': '字'.repeat(BRIEF_LIMIT), 'docs/long.md': '字'.repeat(BRIEF_LIMIT + 1), 'docs/empty.md': '' };
+  const withBrief = (value) => {
+    const stage = structuredClone(STAGE);
+    stage.lanes.B.queue[0].brief = value;
+    return lintStage(stage, { fileText: (rel) => files[rel] });
+  };
+  assert.deepEqual(withBrief('docs/console/batch-8.md'), []); // characters, not bytes
+  assert.deepEqual(withBrief('docs/empty.md'), []); // found, though its text is falsy
+  only(withBrief('docs/long.md'), /item "console-7a": its brief docs\/long\.md has 6001 characters, more than the 6000/);
+  only(withBrief('docs/gone.md'), /item "console-7a": its brief docs\/gone\.md is not a file of the repository/);
+  // A note about where it is, or a path out of the checkout, is not a file of the repository.
+  for (const value of ['共享文件夹 console-ux/batch8-brief.md', '/mnt/files/batch8-brief.md', '../brief.md', 'docs/../../brief.md', '', null, 8]) {
+    only(withBrief(value), /item "console-7a": "brief" must be the path of a file in this repository/);
+  }
+  // Without a checkout to look in only the form is held.
+  assert.deepEqual(broken((s) => (s.lanes.B.queue[0].brief = 'docs/gone.md')), []);
 });
 
 test('what an item waits for exists, and nothing waits for itself in a circle', () => {
