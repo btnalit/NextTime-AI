@@ -104,6 +104,10 @@
 //     (W7) Tool-call outcomes of one Worker run, read from its pi session JSONL (mounted
 //     read-only by the caller; no kernel call). Prints ASSISTANT_MESSAGES=, MODEL= and the same
 //     TOOL_* fields as send-and-wait. See cmdTranscriptStats for the pinned pi entry shape.
+//   session-cuts <path>
+//     (legacy 1191) What an entry agent's session JSONL (mounted the same way) says about a model
+//     that checks the history it is sent: SIGNED_THINKING=, REFUSED=, CUTS=, CUT_REASONS=,
+//     ANSWERED_AFTER_CUT=. Counts only, no text. See cmdSessionCuts.
 //
 // Console credential (S11 AA4d): wherever a subcommand takes a <token>, it may instead be
 // `console:<workspaceId>:<session>` — a console session from `login` (`<session>` is the cookie
@@ -843,6 +847,61 @@ async function cmdTranscriptStats(args) {
   print({ ASSISTANT_MESSAGES: assistantMessages, MODEL: model, ...toolStatsFields(stats) });
 }
 
+/** The entry the platform writes when it stops sending the reasoning that came before it. */
+const REASONING_CUT = 'nexttime-reasoning-cut';
+
+/**
+ * session-cuts <path>: a model that ties its reasoning to the conversation refuses (HTTP 400) a
+ * history that no longer matches it; the platform then marks a cut in the session and asks once
+ * more without the reasoning before the mark (legacy 1191). Read from the session file alone:
+ *   SIGNED_THINKING     assistant blocks of reasoning that carry a signature (`thinkingSignature`)
+ *   REFUSED             assistant messages that ended in that refusal
+ *   CUTS, CUT_REASONS   the marks, and the `data.reason` of each
+ *   ANSWERED_AFTER_CUT  1 when an assistant message after the last mark ended without an error
+ */
+async function cmdSessionCuts(args) {
+  const [filePath] = args;
+  if (!filePath) throw new Error('session-cuts: missing <path>');
+  const { readFile } = await import('node:fs/promises');
+  const raw = await readFile(filePath, 'utf8');
+  let signed = 0;
+  let refused = 0;
+  let answered = 0;
+  const reasons = [];
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (entry?.type === 'custom' && entry.customType === REASONING_CUT) {
+      reasons.push(String(entry.data?.reason ?? 'unknown'));
+      answered = 0;
+      continue;
+    }
+    const message = entry?.type === 'message' ? entry.message : undefined;
+    if (message?.role !== 'assistant') continue;
+    for (const block of Array.isArray(message.content) ? message.content : []) {
+      if (block?.type === 'thinking' && block.thinkingSignature) signed += 1;
+    }
+    if (message.stopReason === 'error') {
+      const text = String(message.errorMessage ?? '');
+      if (/^400\b/.test(text) && text.includes('bound to a different conversation')) refused += 1;
+    } else if (reasons.length > 0) {
+      answered = 1;
+    }
+  }
+  print({
+    SIGNED_THINKING: signed,
+    REFUSED: refused,
+    CUTS: reasons.length,
+    CUT_REASONS: reasons.join(','),
+    ANSWERED_AFTER_CUT: answered,
+  });
+}
+
 async function cmdSendOnly(args) {
   const [token, chatId, text] = args;
   const { ws, nextId } = await openChatSocket(token);
@@ -999,6 +1058,7 @@ const COMMANDS = {
   'gate-health': cmdGateHealth,
   'gate-host-credential': cmdGateHostCredential,
   'transcript-stats': cmdTranscriptStats,
+  'session-cuts': cmdSessionCuts,
   'wait-task': cmdWaitTask,
   login: cmdLogin,
   logout: cmdLogout,

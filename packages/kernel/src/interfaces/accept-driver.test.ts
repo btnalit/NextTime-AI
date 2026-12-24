@@ -1327,3 +1327,72 @@ describe('deploy/accept/driver.mjs transcript-stats (against a fixture pi sessio
     expect(kv.get('ERROR')).toContain('missing <path>');
   });
 });
+
+describe('deploy/accept/driver.mjs session-cuts (against fixture pi session JSONLs)', () => {
+  let dir: string;
+
+  beforeAll(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'accept-driver-cuts-'));
+  });
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const assistant = (message: Record<string, unknown>) => ({
+    type: 'message',
+    message: { role: 'assistant', content: [], stopReason: 'stop', ...message },
+  });
+  const thought = (thinkingSignature?: string) => ({
+    type: 'thinking',
+    thinking: '',
+    ...(thinkingSignature ? { thinkingSignature } : {}),
+  });
+  const refusal = assistant({
+    stopReason: 'error',
+    errorMessage:
+      '400 {"error":{"message":"messages.1.content.0: The block is bound to a different conversation."}}',
+  });
+  const cut = { type: 'custom', customType: 'nexttime-reasoning-cut', data: { reason: 'refused' } };
+
+  async function cuts(lines: readonly unknown[]) {
+    const file = path.join(dir, 'session.jsonl');
+    writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n'));
+    const { code, kv } = await runDriver(['session-cuts', file], {});
+    expect(code).toBe(0);
+    return kv;
+  }
+
+  it('one refusal, one mark, then an answer', async () => {
+    const kv = await cuts([
+      assistant({ content: [thought('sig'), { type: 'text', text: 'ok' }] }),
+      refusal,
+      cut,
+      assistant({ content: [{ type: 'text', text: 'done' }] }),
+    ]);
+    expect(kv.get('SIGNED_THINKING')).toBe('1');
+    expect(kv.get('REFUSED')).toBe('1');
+    expect(kv.get('CUTS')).toBe('1');
+    expect(kv.get('CUT_REASONS')).toBe('refused');
+    expect(kv.get('ANSWERED_AFTER_CUT')).toBe('1');
+  });
+
+  it('a second refusal after the mark is not an answer', async () => {
+    const kv = await cuts([assistant({ content: [thought('sig')] }), refusal, cut, refusal]);
+    expect(kv.get('REFUSED')).toBe('2');
+    expect(kv.get('ANSWERED_AFTER_CUT')).toBe('0');
+  });
+
+  it('unsigned reasoning and other errors are not counted', async () => {
+    const kv = await cuts([
+      assistant({ content: [thought()] }),
+      assistant({ stopReason: 'error', errorMessage: '400 max_tokens is too large' }),
+      assistant({ stopReason: 'error', errorMessage: '529 overloaded' }),
+      assistant({}),
+    ]);
+    expect(kv.get('SIGNED_THINKING')).toBe('0');
+    expect(kv.get('REFUSED')).toBe('0');
+    expect(kv.get('CUTS')).toBe('0');
+    expect(kv.get('ANSWERED_AFTER_CUT')).toBe('0');
+  });
+});
