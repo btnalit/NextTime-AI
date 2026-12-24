@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { GoalStepKind } from './enums.js';
 import {
   MAX_OUTPUT_PROBLEMS,
+  OUTPUT_SCHEMA_MAX_PROPERTY_NAME_CHARS,
   OutputProblemSchema,
   StepOutputSchemaSchema,
 } from './output-schema.js';
@@ -458,10 +459,27 @@ export const AcceptanceCheckSchema = z.discriminatedUnion('kind', [
 
 export type AcceptanceCheck = z.infer<typeof AcceptanceCheckSchema>;
 
+/**
+ * A3 (docs/plan-2026-12-23.md §5.1): the goal's deliverable — the one text it hands its requester to
+ * read: what step `step` reported in `field`, a property of its declared output. Of the plan, not of
+ * the step: which output is the result is no part of the step's work, so naming another redoes
+ * nothing (I-G2).
+ */
+export const GoalDeliverableSchema = z
+  .object({
+    step: StepKeySchema,
+    field: z.string().min(1).max(OUTPUT_SCHEMA_MAX_PROPERTY_NAME_CHARS),
+  })
+  .strict();
+
+export type GoalDeliverable = z.infer<typeof GoalDeliverableSchema>;
+
 export const GoalPlanSchema = z
   .object({
     steps: z.array(PlanStepSchema).min(1).max(MAX_PLAN_STEPS),
     acceptance: z.array(AcceptanceCheckSchema).max(MAX_PLAN_ACCEPTANCE_CHECKS).optional(),
+    /** A3: this version reads it and does not act on it. */
+    deliverable: GoalDeliverableSchema.optional(),
   })
   .strict();
 
@@ -476,11 +494,11 @@ const ProposedAcceptanceCheckSchema = z.discriminatedUnion('kind', [
 
 /**
  * GO19: the plan `propose_goal` and `revise_goal` take — of the kinds of step this version runs,
- * so `worker` steps only, and with no `kind` to say; nor (RS2) a check's `intent`.
- * {@link GoalPlanSchema} is what a stored plan is read with: it knows them, so a goal a later version
+ * so `worker` steps only, and with no `kind` to say; nor (RS2) a check's `intent`, nor (A3) a
+ * `deliverable`. {@link GoalPlanSchema} is what a stored plan is read with: it knows them, so a goal a later version
  * made still reads here, while nothing written here holds what an earlier version could not read.
  */
-export const ProposedGoalPlanSchema = GoalPlanSchema.extend({
+export const ProposedGoalPlanSchema = GoalPlanSchema.omit({ deliverable: true }).extend({
   steps: z
     .array(WorkerPlanStepSchema.omit({ kind: true }))
     .min(1)

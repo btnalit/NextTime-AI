@@ -786,9 +786,9 @@ describe('SystemsPage', () => {
 
     // Grant: opens the shared drawer locked to this gate. A per-card action, so secondary — the
     // page's one primary is 接入一个系统 in the header (batch 5, visual spec V7).
-    // kit/button's primary is `nt-gradient-primary` (the old ui/Button's was `btn-primary`).
+    // kit/button's primary carries `bg-primary` (the old ui/Button's was `btn-primary`).
     expect(within(card).getByTestId('gatekeeper-grant-button').className).not.toContain(
-      'nt-gradient-primary',
+      'bg-primary',
     );
     fireEvent.click(within(card).getByTestId('gatekeeper-grant-button'));
     const grantDrawer = await screen.findByTestId('grant-gate-drawer');

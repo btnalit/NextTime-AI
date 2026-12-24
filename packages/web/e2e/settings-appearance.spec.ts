@@ -13,8 +13,8 @@ import { type Page, expect, test } from './lib/test.js';
  */
 
 /** `--bg` in each theme (`styles/tokens.css`). */
-const LIGHT_BG = '#f4f6f9';
-const DARK_BG = '#0f1018';
+const LIGHT_BG = '#fafaf8';
+const DARK_BG = '#1c1c1a';
 
 async function pageBackground(page: Page): Promise<string> {
   return page.evaluate(() =>

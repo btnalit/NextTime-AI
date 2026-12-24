@@ -12,7 +12,7 @@ import { type Page, expect, test } from './lib/test.js';
  * `list_gatekeepers`, `resolve_refs`); the operations the second suite fires, and the audit read
  * behind 解除锁定, are answered the same way. Everything else on the page is the real stack — the
  * signed-in owner among it (`get_workspace`). Full-page captures land in `test-results/` (uploaded
- * as the `playwright-report` artifact) for the UX acceptance to read; they are not a screenshot
+ * as the `playwright-report-1` artifact) for the UX acceptance to read; they are not a screenshot
  * gate.
  */
 

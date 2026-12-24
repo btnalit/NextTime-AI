@@ -243,6 +243,11 @@ test.describe('Journey ⑳: 入口智能体提议定时任务', () => {
         const secondId = (await second.getAttribute('data-trigger-id')) ?? '';
         expect(secondId).not.toBe('');
         expect(secondId).not.toBe(firstId);
+        // The card shows a general title until it has read the scheduled task: wait for the name.
+        await expect(second.getByTestId('trigger-proposal-name')).toHaveText(
+          /^CI scheduled task /,
+          { timeout: 15_000 },
+        );
         const secondName = await second.getByTestId('trigger-proposal-name').textContent();
         await second.getByRole('link', { name: '打开定时任务', exact: true }).click();
         await expect(page.getByRole('heading', { level: 1, name: secondName ?? '' })).toBeVisible({

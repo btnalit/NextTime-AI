@@ -203,9 +203,9 @@ test('compareVersions orders by number, with or without the v', () => {
 const CONFIG = {
   schema: 1,
   host: { version: 'v0.63.0', appliedOn: '2026-11-06' },
-  cadence: { hostLagRemindReleases: 3, hostLagRemindDays: 14, recordCommitShareMax: 0.25, stalePrDays: 3, reviewNoteWindowDays: 30 },
+  cadence: { hostLagRemindReleases: 3, hostLagRemindDays: 14, recordBatchesPerDayMax: 2, actStreakDays: 3, actStreakExempt: ['host-lag'], stalePrDays: 3, reviewNoteWindowDays: 30 },
   docBudgets: { 'a.md': { ceiling: 100, target: 50 } },
-  release: { hostStepTagFromSection: 222, hostConfigDepFromSection: 241 },
+  release: { hostStepTagFromSection: 222, hostConfigDepFromSection: 241, rollbackFloors: [] },
   legacy: LEGACY,
 };
 
@@ -214,19 +214,24 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   const bad = structuredClone(CONFIG);
   bad.host.version = '0.63';
   bad.host.appliedOn = '11-06';
-  bad.cadence.recordCommitShareMax = 25;
+  bad.cadence.recordBatchesPerDayMax = 0;
   delete bad.cadence.reviewNoteWindowDays;
   bad.docBudgets['a.md'].target = 200;
   bad.legacy.grandfathered = { 5: 'whatever' };
-  bad.release = {};
+  bad.release = { rollbackFloors: [] };
   const problems = lintConfig(bad);
   assert.equal(problems.length, 8);
-  for (const key of ['host.version', 'host.appliedOn', 'recordCommitShareMax', 'reviewNoteWindowDays', 'docBudgets.a.md', 'grandfathered.5', 'hostStepTagFromSection', 'hostConfigDepFromSection']) {
+  for (const key of ['host.version', 'host.appliedOn', 'recordBatchesPerDayMax', 'reviewNoteWindowDays', 'docBudgets.a.md', 'grandfathered.5', 'hostStepTagFromSection', 'hostConfigDepFromSection']) {
     assert.ok(problems.some((p) => p.includes(key)), key);
   }
   assert.ok(lintConfig({}).length > 0);
   assert.deepEqual(lintConfig({ ...CONFIG, release: { ...CONFIG.release, hostConfigNames: ['LLM_DAILY_TOKEN_BUDGET'] } }), []);
   assert.match(lintConfig({ ...CONFIG, release: { ...CONFIG.release, hostConfigNames: ['port'] } })[0], /hostConfigNames/);
+  const floors = (rollbackFloors) => lintConfig({ ...CONFIG, release: { ...CONFIG.release, rollbackFloors } });
+  assert.deepEqual(floors([{ version: 'v0.75.0', what: 'steps' }]), []);
+  for (const bad of [undefined, [{ version: '0.75.0', what: 'x' }], [{ version: 'v0.75.0', what: ' ' }], [{ version: 'v0.75.0', what: 'x' }, { version: 'v0.75.0', what: 'y' }]]) {
+    assert.match(floors(bad)[0], /rollbackFloors/);
+  }
   for (const parkedExpiryDays of [undefined, 0, 7.5]) {
     assert.match(lintConfig({ ...CONFIG, legacy: { ...LEGACY, parkedExpiryDays } })[0], /parkedExpiryDays/);
   }
@@ -234,6 +239,12 @@ test('lintConfig: a well-formed state file passes, each malformed part is named'
   assert.deepEqual(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 24 } }), []);
   assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, stallAlarmIdleHours: 0 } })[0], /stallAlarmIdleHours/);
   // The patrol's lines (dev-loop §7): the hours and what GitHub is compared against.
+  assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, actStreakDays: 0 } })[0], /actStreakDays/);
+  assert.deepEqual(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, actStreakExempt: [] } }), []);
+  // An empty prefix would exempt every finding.
+  for (const actStreakExempt of [undefined, 'host-lag', ['']]) {
+    assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, actStreakExempt } })[0], /actStreakExempt/);
+  }
   const repository = { visibility: 'public', requiredChecks: ['guards'] };
   assert.deepEqual(lintConfig({ ...CONFIG, repository, cadence: { ...CONFIG.cadence, unattendedHours: 24 } }), []);
   assert.match(lintConfig({ ...CONFIG, cadence: { ...CONFIG.cadence, unattendedHours: 0 } })[0], /unattendedHours/);

@@ -19,6 +19,12 @@ name: e2e
 # approvals.spec.ts) and gave CI one Playwright retry with the report always uploaded — the
 # state this workflow is meant to be promoted to a required check in (final comment below).
 #
+# The suite runs in two parts at once, each a `web-e2e-part` job with a stack of its own (legacy 694,
+# weekly maintenance 2026-12-24: one job took 20 minutes at the median, 14 of them the suite, and was
+# what most pull requests waited for). packages/web/playwright.config.ts says which spec files are in
+# which part (E2E_PART); `web-e2e`, the required check, passes only when both parts did and what they
+# reached together matches the capability matrix.
+#
 # Keep the workflow name (`e2e`) and job name (`web-e2e`) byte-stable, and never add a `paths` /
 # `paths-ignore` filter: a required check that does not report on a PR (docs-only or otherwise)
 # blocks that PR from merging. Docs-only changes skip web-e2e through the `changes` job instead
@@ -77,28 +83,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: sh scripts/ci-docs-only.sh
 
-  web-e2e:
-    name: web-e2e
+  web-e2e-part:
+    name: web-e2e-part (${{ matrix.part }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     # Pinned, not ubuntu-latest: the screenshot gate allows no differing pixel (legacy 1137), and a
     # new image can rasterise fonts differently. Moving it is a pull request of its own that takes
     # every baseline again.
     runs-on: ubuntu-26.04
-    # A healthy run takes about twenty minutes: about six to bring the stack up and finish, and
-    # 12.5 to 17 of tests on 2026-12-12/13 (the same suite on different runners). The test steps
-    # carry their own, tighter limits below and playwright.config.ts stops after a handful of
-    # failures, so a suite-wide break costs a few minutes, not the whole budget.
-    timeout-minutes: 32
+    strategy:
+      # Each part's result is worth having: one red spec must not hide the other part's.
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    # A healthy part takes twelve to fourteen minutes: four or five to bring the stack up and finish, and
+    # six to nine of tests. The test steps carry their own, tighter limits below and
+    # playwright.config.ts stops after a handful of failures, so a suite-wide break costs a few
+    # minutes, not the whole budget.
+    timeout-minutes: 28
     env:
-      # Legacy 684: the whole Playwright run's ceiling (playwright.config.ts globalTimeout). The
+      E2E_PART: ${{ matrix.part }}
+      # Legacy 684: one part's Playwright run's ceiling (playwright.config.ts globalTimeout). The
       # "Run web e2e" step warns when a run used more than 70% of it, so the next journey that
       # eats the margin shows up as an annotation on its own PR, not as a red run on someone
       # else's. Raise it only with the durations that step reports; the step timeouts below are
-      # this plus one and two minutes. 17 -> 20 on 2026-12-13: twelve main runs took 747-1022s and
-      # two of them hit the 1020s ceiling with every test passing; splitting the suite into two
-      # shards is the next step when the margin is eaten again (legacy 694).
-      E2E_SUITE_MINUTES: '20'
+      # this plus one and two minutes. 20 -> 15 on 2026-12-24 with the split into two parts (legacy
+      # 694): the whole suite took 866s at the median over two weeks, and the longer part 445s and
+      # 546s in its first two runs.
+      E2E_SUITE_MINUTES: '15'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -353,9 +365,11 @@ jobs:
       # the service. The package is built on the runner only for the driver's inputs and the
       # in-process answers it compares with.
       - name: Build @nexttime/attachment-parser (the probes' inputs)
+        if: ${{ matrix.part == 1 }}
         run: pnpm --filter @nexttime/attachment-parser build
 
       - name: Attachment parser isolation probe
+        if: ${{ matrix.part == 1 }}
         timeout-minutes: 3
         run: |
           set -euo pipefail
@@ -364,6 +378,7 @@ jobs:
             attachment-parser node /app/probe/isolation.mjs </dev/null
 
       - name: Attachment parser container probe
+        if: ${{ matrix.part == 1 }}
         timeout-minutes: 6
         run: |
           node packages/attachment-parser/probe/run.mjs --sudo \
@@ -703,13 +718,31 @@ jobs:
           i=0
           while [ "$i" -lt 90 ]; do
             code=$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/api/health || true)
-            if [ "$code" = 200 ]; then echo "restart-kernel: /api/health is back after ${i}s" >&2; exit 0; fi
+            if [ "$code" = 200 ]; then break; fi
             i=$((i + 1))
             sleep 1
           done
-          echo "restart-kernel: /api/health never came back (last: $code)" >&2
-          exit 1
+          # The specs keep this script's output to themselves: the step after the suite prints this file.
+          say() { echo "restart-kernel: $*" >&2; echo "$(date +%FT%T.%3N) $*" >>"$RUNNER_TEMP/restart-kernel.log"; }
+          if [ "$code" != 200 ]; then say "/api/health never came back (last: $code)"; exit 1; fi
+          say "/api/health is back after ${i}s"
+          # Each network interface of the new container gets an IPv6 link-local address, which is
+          # tentative for one to three seconds (duplicate address detection): it settles in the same
+          # moment as /api/health comes back, before or after it. When an address on any of
+          # the machine's interfaces comes or changes, Chromium fails every HTTP/2 request it has
+          # open, those to 127.0.0.1 too, with ERR_NETWORK_CHANGED: a page that loads or signs in at
+          # that moment stays blank or signed out, and the test after a restart failed that way (5 of
+          # the 8 retries in e2e/resilience, 2026-12-11 to 12-24). So: back once none is tentative.
+          i=0
+          while [ -n "$(ip -6 -o addr show tentative)" ]; do
+            if [ "$i" -ge 50 ]; then say "an address is still tentative after 10s"; exit 1; fi
+            i=$((i + 1))
+            sleep 0.2
+          done
+          say "network addresses settled after $i more checks"
           SH
+          # Every address that comes or goes on this machine, with its time, for the same step.
+          nohup ip -ts monitor address >"$RUNNER_TEMP/address-changes.log" 2>&1 &
           echo "E2E_RESTART_KERNEL_CMD=$RUNNER_TEMP/restart-kernel.sh" >>"$GITHUB_ENV"
           # C2: an outage the page sits through (the spec brings the kernel back with the script
           # above, in a `finally`), and a console session that expires under an open page.
@@ -905,12 +938,13 @@ jobs:
       # shortcut.
       - name: Run web e2e
         if: ${{ github.event.inputs.update_baselines != 'true' }}
-        timeout-minutes: 21
+        timeout-minutes: 16
         run: |
           start=$(date +%s)
           status=0
           pnpm --filter @nexttime/web e2e || status=$?
-          sh scripts/e2e-budget.sh "$start" "$E2E_SUITE_MINUTES"
+          # It only reports, so it never changes the step's result (legacy 694).
+          sh scripts/e2e-budget.sh "$start" "$E2E_SUITE_MINUTES" || echo "::warning::scripts/e2e-budget.sh failed"
           exit "$status"
 
       # S8 W1-A3 follow-up: `pnpm --filter <pkg> <script> -- <args>` does NOT strip the `--`
@@ -927,20 +961,29 @@ jobs:
       # `MASK_SELECTORS`, `[data-volatile]`): one that is not turns every run red.
       - name: Run web e2e (regenerate gate baselines)
         if: ${{ github.event.inputs.update_baselines == 'true' }}
-        timeout-minutes: 22
+        timeout-minutes: 17
         env:
           E2E_GATE_UPDATE_BASELINE: '1'
           # Design system v2: 00-gates/review-capture.spec.ts writes dark-theme and 390px review
-          # captures under test-results/review/ (uploaded with the playwright-report artifact).
+          # captures under test-results/review/ (uploaded with the playwright-report-1 artifact).
           E2E_REVIEW_CAPTURE: '1'
         run: pnpm --filter @nexttime/web exec playwright test --update-snapshots=changed
+
+      # Seconds from "health is back" to the last address change after it are what a page opened right
+      # after a restart is exposed to (see restart-kernel.sh).
+      - name: When the kernel came back, and which network addresses changed
+        if: ${{ always() && matrix.part == 2 }}
+        run: |
+          cat "$RUNNER_TEMP/restart-kernel.log" || echo "no kernel restart in this run"
+          echo "--- ip monitor address"
+          cat "$RUNNER_TEMP/address-changes.log" || true
 
       # Batch C: gate-host was left running while e2e/resilience/ replaced the kernel under it. It
       # polls the kernel for its instance table rather than holding a connection, so it should
       # heal on its next poll; this says so before the steps below lean on the stack. `up --wait`
       # on an unchanged service recreates nothing — it only waits for its healthcheck.
       - name: gate-host is still healthy after the kernel was replaced (batch C)
-        if: ${{ github.event.inputs.update_baselines != 'true' }}
+        if: ${{ matrix.part == 2 && github.event.inputs.update_baselines != 'true' }}
         run: |
           set -euo pipefail
           compose="sudo docker compose -f docker-compose.yml -f deploy/ci/docker-compose.ci.yml"
@@ -957,7 +1000,9 @@ jobs:
       # this job already brought up. Plain `docker compose` inside the script resolves to the same
       # project (same directory, same service names); `run`/`exec`/`ps` never recreate anything.
       # `sudo` for the same reason every compose call above uses it (root-owned secrets/*.env).
+      # In part 2: after the kernel was replaced, as before the split.
       - name: S1 lite acceptance (scripts/accept_s1.sh --lite)
+        if: ${{ matrix.part == 2 }}
         run: sudo sh scripts/accept_s1.sh --lite
 
       # Legacy 236 (#549 security review C1): nothing a client sends as a credential reaches
@@ -979,15 +1024,15 @@ jobs:
             FORBIDDEN_VALUES_FILE="$forbidden" EXPECT_ERROR_ENTRY=1 \
             sh scripts/check-caddy-log-redaction.sh
 
-      # Batch B2 (docs/test-coverage-gaps-2026-11-06.md §5.3, gap G5): every spec runs on
-      # e2e/lib/test.ts's `test`, which records each capability call a page made into its
-      # test-results/<test>/cap-calls.jsonl. The matrix's `e2e: observed` rows must all be among
-      # the calls a page got ok for; a waived row a page now reaches must become `observed`
-      # (capability-matrix.mjs rule M4). Only on a passing run: a run that stopped early would read
-      # as coverage lost. The records are in the playwright-report artifact either way.
-      - name: Writes the console reaches match the capability matrix (capability-matrix.mjs --e2e-observed, M4)
+      # For `web-e2e` below, which reads both parts' records together (rule M4).
+      - name: Upload the capability calls the console made
         if: ${{ success() && github.event.inputs.update_baselines != 'true' }}
-        run: node scripts/guards/capability-matrix.mjs --e2e-observed packages/web/test-results
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cap-calls-${{ matrix.part }}
+          path: packages/web/test-results/**/cap-calls.jsonl
+          retention-days: 7
+          if-no-files-found: error
 
       # `always()`, not `failure()`: a retried-then-passed ("flaky") test only shows up in the
       # report, never in the job's conclusion — uploading it every time is how a flake stays
@@ -1004,7 +1049,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.part }}
           path: |
             packages/web/playwright-report/
             packages/web/test-results/
@@ -1026,7 +1071,8 @@ jobs:
       # it contains over the matching paths under `packages/web/e2e/00-gates/` and commit — see
       # docs/runbooks/web-console.md "UX 门槛基线".
       - name: Upload gate baselines
-        if: ${{ github.event.inputs.update_baselines == 'true' && !cancelled() }}
+        # 00-gates/ is in part 1.
+        if: ${{ matrix.part == 1 && github.event.inputs.update_baselines == 'true' && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: gate-baselines
@@ -1097,6 +1143,60 @@ jobs:
       - name: docker compose down
         if: always()
         run: sudo docker compose -f docker-compose.yml -f deploy/ci/docker-compose.ci.yml down -v
+
+  web-e2e:
+    name: web-e2e
+    needs: [changes, web-e2e-part]
+    # A required check that is skipped counts as passed, so this job skips only on a definite
+    # docs-only change: when a part failed or ran out of time it runs, and fails. When the whole run
+    # is cancelled (a newer push) it ends cancelled like the others, which is not a pass; `always()`
+    # would report a failure there, for every push that overtakes a run.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Both parts passed
+        env:
+          PARTS: ${{ needs.web-e2e-part.result }}
+        run: |
+          echo "web-e2e-part: $PARTS"
+          test "$PARTS" = success
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm and Node 22
+        uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
+        with:
+          runtime: node@22
+          cache: true
+          install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @nexttime/shared
+        run: pnpm --filter @nexttime/shared build
+
+      - name: Download the capability calls of both parts
+        if: ${{ github.event.inputs.update_baselines != 'true' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: cap-calls-*
+          path: cap-calls
+
+      # Batch B2 (docs/test-coverage-gaps-2026-11-06.md §5.3, gap G5): every spec runs on
+      # e2e/lib/test.ts's `test`, which records each capability call a page made into its
+      # test-results/<test>/cap-calls.jsonl. The matrix's `e2e: observed` rows must all be among
+      # the calls a page got ok for; a waived row a page now reaches must become `observed`
+      # (capability-matrix.mjs rule M4). Both parts' records together, and only when both passed: a
+      # run that stopped early would read as coverage lost. The records are in the
+      # playwright-report-1 and -2 artifacts either way.
+      - name: Writes the console reaches match the capability matrix (capability-matrix.mjs --e2e-observed, M4)
+        if: ${{ github.event.inputs.update_baselines != 'true' }}
+        run: |
+          for part in 1 2; do test -d "cap-calls/cap-calls-$part" || { echo "::error::no capability calls from part $part" >&2; exit 1; }; done
+          node scripts/guards/capability-matrix.mjs --e2e-observed cap-calls
 
 # Promoting to a required check: this workflow is not in the branch protection rule's
 # required-status-checks list by itself (only ci.yml's quality/test/guards are). There is no
