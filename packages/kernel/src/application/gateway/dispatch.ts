@@ -1430,6 +1430,7 @@ async function dispatchInActingContext(
                 role: caller.principal.role,
                 displayName: caller.principal.displayName,
               },
+              webSessionId: caller.session.id,
             }
           : {}),
         // S8 W1-C addition, purely additive alongside `principal` above: only set when this

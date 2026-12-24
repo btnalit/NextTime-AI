@@ -732,6 +732,34 @@ describe.runIf(DATABASE_URL !== undefined)(
         }
       });
 
+      it('issues for a message sent with an API key only while that key is the Principal’s, though its web session stays (legacy 1180)', async () => {
+        const at = await member();
+        const web = await openSession(at, 'web');
+        const keyId = () =>
+          asOwner(at.workspaceId, async (client) => {
+            const row = await client.query<{ id: string }>(
+              'select api_key_id as id from principals where workspace_id = $1 and id = $2',
+              [at.workspaceId, at.principalId],
+            );
+            return row.rows[0]?.id ?? '';
+          });
+        const sentWith = (apiKeyId: string): IssuanceBasis => ({
+          kind: 'role',
+          role: at.role,
+          credential: { kind: 'web_session', sessionId: web, apiKeyId },
+        });
+        await giveApiKey(at);
+        const first = await keyId();
+        const issued = await issueOnNewSession(at, sentWith(first));
+        expect(await handleState(at, issued.jti)).toBe('valid');
+
+        await giveApiKey(at, true);
+        const thrown = await refusal(() => issueOnNewSession(at, sentWith(first)));
+        expect(refusalCode(thrown)).toBe('credential_revoked');
+        expect((thrown as Error).message).not.toContain(first);
+        await issueOnNewSession(at, sentWith(await keyId()));
+      });
+
       it.each(['console session', 'API key', 'message'] as const)(
         'a password reset that comes first makes the issuer wait, and the issuer then refuses its %s (credential_revoked)',
         async (credential) => {

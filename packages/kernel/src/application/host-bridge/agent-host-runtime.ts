@@ -17,6 +17,7 @@ import {
 } from '../../governance/agent-profile/index.js';
 import {
   HandleIssuanceError,
+  type SenderSession,
   entryScope,
   issueHandle,
   listActiveGrantResourceScopes,
@@ -564,8 +565,9 @@ export class AgentHostRuntime implements AgentRuntime {
         image,
       };
     } catch (err) {
+      const accessRevoked =
+        err instanceof HandleIssuanceError && (await this.accessTakenBack(input, err));
       this.activeTurns.delete(turnId);
-      const accessRevoked = err instanceof HandleIssuanceError && err.code === 'credential_revoked';
       this.log(
         JSON.stringify({
           level: accessRevoked ? 'warn' : 'error',
@@ -1284,10 +1286,11 @@ export class AgentHostRuntime implements AgentRuntime {
    * the WS recheck) never gets a fresh Handle for the LLM.
    *
    * Legacy 1180: refuses too (`credential_revoked`) once the session the Turn's message was sent in
-   * (`metadata.sentInSessionId`, application/chat `sendChatMessage`) is revoked — a message can wait
-   * an hour, and what the person's access was when they sent it may have been taken back and given
-   * anew meanwhile. Read before the cached Handle is considered, which may be from after that, and
-   * again under the issuance locks. A role change is no such thing: it leaves that session alone.
+   * (`metadata.sentInSessionId`, application/chat `sendChatMessage`) is revoked, or the API key it
+   * came with (`sentWithApiKeyId`) replaced — a message can wait an hour, and what the person's
+   * access was when they sent it may have been taken back and given anew meanwhile. Read before the
+   * cached Handle is considered, which may be from after that, and again under the issuance locks.
+   * A role change is no such thing: it leaves that session alone.
    */
   private async ensureEntryHandle(
     { workspaceId, principalId, turnId }: StartTurnInput,
@@ -1362,7 +1365,7 @@ export class AgentHostRuntime implements AgentRuntime {
         basis: {
           kind: 'role',
           role,
-          credential: sentIn ? { kind: 'web_session', sessionId: sentIn.sessionId } : null,
+          credential: sentIn?.session ?? null,
         },
       }),
     );
@@ -1376,6 +1379,26 @@ export class AgentHostRuntime implements AgentRuntime {
       jti: issued.jti,
     });
     return issued.token;
+  }
+
+  /** Legacy 1180: whether an entry Turn's Handle was refused because what its message was sent with
+   *  was taken back. A reset revokes every session of the person's, so one that lands while the
+   *  Handle is prepared may be refused for the entry session first (`session_revoked`), and a
+   *  disable for the Principal: what the message was sent with is then read again. */
+  private async accessTakenBack(input: StartTurnInput, err: HandleIssuanceError): Promise<boolean> {
+    if (err.code === 'credential_revoked') return true;
+    try {
+      const { workspaceId, principalId, turnId } = input;
+      const { sentIn } = await this.readHandleFreshness(
+        workspaceId,
+        principalId,
+        undefined,
+        turnId,
+      );
+      return sentIn?.revoked === true;
+    } catch {
+      return false; // Not known: reported as the failure to start it is.
+    }
   }
 
   /**
@@ -1480,8 +1503,9 @@ export class AgentHostRuntime implements AgentRuntime {
    * uses. R-05: the same read also yields `disabled` — the principal's `disabled_at`, or its
    * platform user's `status` (the workspace transaction may read its own members' `users` rows,
    * migration core 0021 `users_workspace_members`). Legacy 1180: with an entry Turn's `turnId`,
-   * also `sentIn`: the session its message was sent in and whether that is revoked — a session
-   * that cannot be found counts as revoked; `undefined` for a Turn that records none.
+   * also `sentIn`: the session its message was sent in, with the API key it came with, and whether
+   * either was taken back — one that cannot be found counts as taken back; `undefined` for a Turn
+   * that records none.
    */
   private async readHandleFreshness(
     workspaceId: string,
@@ -1492,7 +1516,7 @@ export class AgentHostRuntime implements AgentRuntime {
     readonly role: Role | undefined;
     readonly disabled: boolean;
     readonly cachedRevoked: boolean;
-    readonly sentIn: { readonly sessionId: string; readonly revoked: boolean } | undefined;
+    readonly sentIn: { readonly session: SenderSession; readonly revoked: boolean } | undefined;
   }> {
     return withWorkspace(this.pool, { workspaceId, principalId }, async (client) => {
       const roleResult = await client.query<{ role: Role; disabled: boolean }>(
@@ -1510,11 +1534,21 @@ export class AgentHostRuntime implements AgentRuntime {
         );
         cachedRevoked = handleResult.rows[0]?.live !== true;
       }
-      let sentIn: { sessionId: string; revoked: boolean } | undefined;
+      let sentIn: { session: SenderSession; revoked: boolean } | undefined;
       if (turnId !== undefined) {
-        const sentResult = await client.query<{ session_id: string; revoked: boolean }>(
+        const sentResult = await client.query<{
+          session_id: string;
+          api_key_id: string | null;
+          revoked: boolean;
+        }>(
           `select a.metadata ->> 'sentInSessionId' as session_id,
-                  coalesce(s.status = 'revoked', true) as revoked
+                  a.metadata ->> 'sentWithApiKeyId' as api_key_id,
+                  coalesce(s.status = 'revoked', true)
+                    or (a.metadata ? 'sentWithApiKeyId' and not exists (
+                          select 1 from principals p
+                           where p.workspace_id = a.workspace_id and p.id = a.started_by
+                             and p.api_key_id = (a.metadata ->> 'sentWithApiKeyId')::uuid)
+                       ) as revoked
              from activities a
              left join sessions s on s.workspace_id = a.workspace_id and s.kind = 'web'
               and s.id = (a.metadata ->> 'sentInSessionId')::uuid
@@ -1522,7 +1556,16 @@ export class AgentHostRuntime implements AgentRuntime {
           [workspaceId, turnId],
         );
         const sent = sentResult.rows[0];
-        if (sent) sentIn = { sessionId: sent.session_id, revoked: sent.revoked };
+        if (sent) {
+          sentIn = {
+            session: {
+              kind: 'web_session',
+              sessionId: sent.session_id,
+              ...(sent.api_key_id === null ? {} : { apiKeyId: sent.api_key_id }),
+            },
+            revoked: sent.revoked,
+          };
+        }
       }
       const row = roleResult.rows[0];
       return { role: row?.role, disabled: row?.disabled === true, cachedRevoked, sentIn };

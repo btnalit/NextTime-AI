@@ -5,6 +5,7 @@ import type {
   TurnStatus,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
+import { type PresentedCredential, presentedApiKeyId } from '../../governance/capability/index.js';
 import { redactedForAudit } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
@@ -25,7 +26,6 @@ import {
   assertNoSealHold,
   sealWithholds,
 } from '../eval-seal/index.js';
-import { createOrReuseWebSession } from '../gateway/auth.js';
 import { publishChatPushEvent } from './push.js';
 import { enqueueTurnStarted, initialTurnStatus, lockAgentTurns } from './turn-queue.js';
 
@@ -623,6 +623,15 @@ export interface SendChatMessageInput {
   readonly idempotencyKey?: string;
   /** C-005 AT2: the attachments the message carries (`send_chat_message.attachmentIds`). */
   readonly attachmentIds?: readonly string[];
+  /** Legacy 1180: the access it is sent with — what the call sending it was authenticated as. */
+  readonly sentWith: MessageAccess;
+}
+
+/** The sending call's own `web` session and, when it came with one, its API key: never looked up
+ *  again as "the person's session now", which a reset since the call was authenticated replaces. */
+export interface MessageAccess {
+  readonly webSessionId: string;
+  readonly credential?: PresentedCredential;
 }
 
 export interface SendChatMessageResult {
@@ -825,18 +834,16 @@ async function startTurn(
   // on the stop with this transaction open.
   //
   // Legacy 1180: an entry Turn records the person's `web` session it was sent in instead
-  // (`sentInSessionId`). The runtime issues the Turn's Handle only while that session is not
-  // revoked, however long the message waited (`ensureEntryHandle`,
-  // host-bridge/agent-host-runtime.ts): a password reset, a disable or a removed membership takes
-  // back what was sent before it. A role change leaves `web` sessions alone, and the Turn starts
-  // with the new role.
-  let adminSessionId: string | undefined;
-  let sentInSessionId: string | undefined;
-  if (chat.agentKind === 'admin_agent') {
-    adminSessionId = await openAdminAgentSession(client, workspaceId, principalId);
-  } else {
-    sentInSessionId = (await createOrReuseWebSession(client, { workspaceId, id: principalId })).id;
-  }
+  // (`sentInSessionId`), and the API key it came with, by its id (`sentWithApiKeyId`). The runtime
+  // issues the Turn's Handle only while that session is not revoked and that key still theirs,
+  // however long the message waited (`ensureEntryHandle`, host-bridge/agent-host-runtime.ts): a
+  // password reset, a disable, a removed membership or a replaced key takes back what was sent
+  // before it. A role change leaves `web` sessions alone, and the Turn starts with the new role.
+  const adminSessionId =
+    chat.agentKind === 'admin_agent'
+      ? await openAdminAgentSession(client, workspaceId, principalId)
+      : undefined;
+  const { webSessionId, credential } = input.sentWith;
 
   const agent = {
     workspaceId,
@@ -855,7 +862,12 @@ async function startTurn(
       status: turnStatus,
       metadata: {
         ...(adminSessionId === undefined
-          ? { sentInSessionId }
+          ? {
+              sentInSessionId: webSessionId,
+              ...(credential?.kind === 'api_key'
+                ? { sentWithApiKeyId: await presentedApiKeyId(client, workspaceId, credential) }
+                : {}),
+            }
           : { sessionKind: 'admin_agent', sessionId: adminSessionId }),
         startAttempt: turnStatus === 'running' ? 1 : 0,
       },

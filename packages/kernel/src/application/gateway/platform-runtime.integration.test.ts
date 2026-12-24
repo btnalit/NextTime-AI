@@ -769,6 +769,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           sendChatMessage(client, workspaceId, busyPrincipalId, {
             chatId: busyChat.id,
             text: 'still working on it',
+            sentWith: { webSessionId: randomUUID() },
           }),
         );
 
@@ -925,7 +926,11 @@ describe.runIf(DATABASE_URL !== undefined)(
         text: string,
       ): Promise<{ turnId: string } | 'still waiting'> {
         const send = withWorkspace(pool, { workspaceId, principalId }, (client) =>
-          sendChatMessage(client, workspaceId, principalId, { chatId, text }),
+          sendChatMessage(client, workspaceId, principalId, {
+            chatId,
+            text,
+            sentWith: { webSessionId: randomUUID() },
+          }),
         );
         return Promise.race([
           send,

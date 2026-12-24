@@ -968,10 +968,15 @@ export type PresentedCredential =
  * change, a disabled account, membership or workspace (`revokeUserCredentials`, governance 0043's
  * triggers) — and each of those takes the authority locks, so none passes unseen
  * ({@link IssuanceBasis}). Its expiry does not count.
+ *
+ * `apiKeyId`: the message came with an API key ({@link presentedApiKeyId}), which must still be the
+ * Principal's: `rotate_api_key` takes the same locks and leaves the session alone. As legacy 1118
+ * has it for a Task's follow-up work (application/task/delegation-origin.ts).
  */
 export interface SenderSession {
   readonly kind: 'web_session';
   readonly sessionId: string;
+  readonly apiKeyId?: string;
 }
 
 export interface IssueHandleParams extends OperatorIssueHandleParams {
@@ -1228,17 +1233,49 @@ async function assertPresentedCredentialLive(
   }
 }
 
-/** Legacy 1180: refuses once the session a message was sent in is revoked ({@link SenderSession});
- *  a missing row is. The message names no id. */
+/**
+ * The id (core 0070's `principals.api_key_id`) of the API key a call presented: what is recorded
+ * when the call starts work that may go on after it — never the key nor its hash, which would
+ * outlive the key there. Read by the hash the call presented, in one statement, never as "the
+ * Principal's key now": a key replaced since the call was authenticated is refused
+ * (`credential_revoked`), and one replaced after this read leaves the work with the old id.
+ */
+export async function presentedApiKeyId(
+  client: PoolClient,
+  workspaceId: string,
+  credential: Extract<PresentedCredential, { readonly kind: 'api_key' }>,
+): Promise<string> {
+  const key = await client.query<{ api_key_id: string }>(
+    `select api_key_id from principals
+      where workspace_id = $1 and id = $2 and api_key_hash = $3 and api_key_id is not null`,
+    [workspaceId, credential.principalId, credential.apiKeyHash],
+  );
+  const apiKeyId = key.rows[0]?.api_key_id;
+  if (apiKeyId === undefined) {
+    throw new HandleIssuanceError(
+      'the API key this call was made with was revoked or replaced while it ran',
+      'credential_revoked',
+    );
+  }
+  return apiKeyId;
+}
+
+/** Legacy 1180: refuses once the session a message was sent in is revoked, or the API key it came
+ *  with is no longer the Principal's ({@link SenderSession}); a missing row is. The message names
+ *  no id. */
 async function assertSenderSessionLive(
   client: PoolClient,
   workspaceId: string,
   sentIn: SenderSession,
 ): Promise<void> {
   const result = await client.query(
-    `select 1 from sessions
-      where workspace_id = $1 and id = $2 and kind = 'web' and status <> 'revoked'`,
-    [workspaceId, sentIn.sessionId],
+    `select 1 from sessions s
+      where s.workspace_id = $1 and s.id = $2 and s.kind = 'web' and s.status <> 'revoked'
+        and ($3::uuid is null or exists (
+              select 1 from principals p
+               where p.workspace_id = s.workspace_id and p.id = s.principal_id
+                 and p.api_key_id = $3::uuid))`,
+    [workspaceId, sentIn.sessionId, sentIn.apiKeyId ?? null],
   );
   if (result.rows.length === 0) {
     throw new HandleIssuanceError(
