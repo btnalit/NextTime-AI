@@ -13,6 +13,7 @@ import {
   REFRESH_STEPS,
   REPO,
   SKIPPED_STEPS,
+  STATE,
   SUBNETS,
   WORKFLOW,
   masked,
@@ -74,7 +75,7 @@ test('a masked value is in neither the log nor the failure output', () => {
 
 test('it refuses outside a cloud session, over someone’s .env, and over containers it did not start', () => {
   const cloud = { CLAUDE_CODE_REMOTE: 'true' };
-  const ours = 'TZ=UTC\nNEXTTIME_DATA=/tmp/nexttime-local-stack/tmp/nexttime-data\n';
+  const ours = `TZ=UTC\nNEXTTIME_DATA=${STATE}/tmp/nexttime-data\n`;
   const free = { env: cloud, dotEnv: null, ready: false, containers: 0 };
   assert.equal(refusal(free), null);
   assert.equal(refusal({ ...free, dotEnv: ours, ready: true, containers: 7 }), null);

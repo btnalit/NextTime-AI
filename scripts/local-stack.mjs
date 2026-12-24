@@ -35,12 +35,14 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { request } from 'node:https';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
-export const STATE = '/tmp/nexttime-local-stack';
+/** Logins and the stack's data: under the home directory, not where others may write. */
+export const STATE = join(homedir(), '.cache/nexttime-local-stack');
 export const WORKFLOW = '.github/workflows/e2e.yml';
 export const FIRST_STEP = 'Build @nexttime/shared';
 export const LAST_STEP = 'Prepare the extra packs script (journeys/14, batch E)';
@@ -160,6 +162,16 @@ export function refusal({ env, dotEnv, ready, containers }) {
   return null;
 }
 
+/** A file's text, or null when there is none. */
+export function readIfThere(path) {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
 const fail = (message) => {
   console.error(`local-stack: ${message}`);
   process.exit(1);
@@ -171,7 +183,7 @@ const stackEnv = () => ({
   GITHUB_ENV: ENV_FILE,
   GITHUB_WORKSPACE: REPO,
   RUNNER_TEMP: join(STATE, 'tmp'),
-  ...(existsSync(ENV_FILE) ? parseEnv(readFileSync(ENV_FILE, 'utf8')) : {}),
+  ...parseEnv(readIfThere(ENV_FILE) ?? ''),
 });
 
 /** A session's container has docker installed but no daemon running, and loses it when it sleeps. */
@@ -248,7 +260,7 @@ function buildImages(step, only) {
 }
 
 async function up(only) {
-  const refresh = existsSync(READY);
+  const refresh = readIfThere(READY) !== null;
   if (!refresh && only.length > 0) fail('the first `up` builds everything: leave the service out');
   const install = spawnSync('pnpm', ['install', '--frozen-lockfile'], { cwd: REPO, encoding: 'utf8' });
   if (install.status !== 0) fail(`pnpm install failed:\n${install.stdout}${install.stderr}`);
@@ -326,14 +338,15 @@ export default {
 }
 
 /** One capability through caddy, the way a client with an API key calls it. */
-export function callCapability(name, params, apiKey) {
+export function callCapability(name, params, { apiKey, ca }) {
   return new Promise((resolve, reject) => {
     const req = request(
       `https://127.0.0.1:8443/api/cap/${name}`,
       {
         method: 'POST',
-        // caddy's own internal CA, on the loopback address only.
-        rejectUnauthorized: false,
+        // Signed by this stack's own caddy, for the address it has inside the network, not loopback.
+        ca,
+        checkServerIdentity: () => undefined,
         headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
       },
       (res) => {
@@ -353,7 +366,11 @@ async function cap(args) {
   const as = args.includes('--as') ? args.splice(args.indexOf('--as'), 2)[1] : 'owner';
   const variable = { owner: 'WEB_E2E_API_KEY', operator: 'WEB_E2E_API_KEY_B' }[as];
   if (!variable || !args[0]) fail('usage: cap <capability> [json] [--as owner|operator]');
-  const { status: code, body } = await callCapability(args[0], JSON.parse(args[1] ?? '{}'), stackEnv()[variable]);
+  const { stdout: ca } = docker([...COMPOSE, 'exec', '-T', 'caddy', 'cat', '/data/caddy/pki/authorities/local/root.crt']);
+  const { status: code, body } = await callCapability(args[0], JSON.parse(args[1] ?? '{}'), {
+    apiKey: stackEnv()[variable],
+    ca,
+  });
   let text = body;
   try {
     text = JSON.stringify(JSON.parse(body), null, 2);
@@ -375,7 +392,7 @@ function sql(query) {
 function status() {
   const ps = docker([...COMPOSE, 'ps', '-a', '--format', '{{.Service}}\t{{.Status}}']);
   console.log(ps.stdout.trimEnd() || 'nothing is running');
-  if (!existsSync(READY)) return;
+  if (readIfThere(READY) === null) return;
   console.log(`\nconsole   https://127.0.0.1:8443 (caddy's own CA)`);
   console.log(`logins    ${ENV_FILE} (0600; WEB_E2E_*: owner, admin, a temporary operator)`);
   console.log(`logs      docker compose -f docker-compose.yml -f deploy/ci/docker-compose.ci.yml logs kernel`);
@@ -389,17 +406,17 @@ async function main([command, ...args]) {
     mkdirSync(STATE, { recursive: true, mode: 0o700 });
     await ensureDocker();
   }
-  const dotEnv = existsSync(join(REPO, '.env')) ? readFileSync(join(REPO, '.env'), 'utf8') : null;
+  const dotEnv = readIfThere(join(REPO, '.env'));
   const project = docker(['ps', '-aq', '--filter', `label=com.docker.compose.project.working_dir=${REPO.replace(/\/$/, '')}`]);
   const why = refusal({
     env: process.env,
     dotEnv,
-    ready: existsSync(READY),
+    ready: readIfThere(READY) !== null,
     containers: (project.stdout ?? '').split('\n').filter(Boolean).length,
   });
   if (why) fail(why);
   if (['e2e', 'cap', 'sql'].includes(command)) {
-    if (!existsSync(READY)) fail('no stack yet: node scripts/local-stack.mjs up');
+    if (readIfThere(READY) === null) fail('no stack yet: node scripts/local-stack.mjs up');
     const running = docker([...COMPOSE, 'ps', '--status', 'running', '--services']).stdout.split('\n');
     if (!running.includes('kernel')) fail('the stack has stopped (the container slept): node scripts/local-stack.mjs up');
   }

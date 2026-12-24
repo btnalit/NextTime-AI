@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PREINSTALLED_CHROMIUM, REPO, STATE, parseEnv } from './local-stack.mjs';
+import { PREINSTALLED_CHROMIUM, REPO, STATE, parseEnv, readIfThere } from './local-stack.mjs';
 
 const BASE = 'https://127.0.0.1:8443';
 const VARIANTS = [
@@ -56,7 +56,7 @@ export function launch() {
  *  first sign-in forces a new password: the one e2e/lib/auth.ts `loginAsAdmin` also uses. */
 export async function signIn(browser, as = 'owner') {
   const file = join(STATE, `session-${as}.json`);
-  if (existsSync(file)) {
+  if (readIfThere(file) !== null) {
     const kept = await browser.newContext({ storageState: file, ignoreHTTPSErrors: true });
     const me = await kept.request.get(`${BASE}/api/auth/me`);
     await kept.close();
