@@ -26,7 +26,7 @@
 | 迁移 | `migrate.js` | 同 |
 | 运营者一次性状态 | 建 `staging` 工作区；`ops-assets-v1/v2` 放进 `config/ontology/` 并 `seed-domain-pack`；`issue-service-handle` 写采集器 token；`config/egress-sources.json` 交给 uid 10001；docker 门实例 `discovered → enabled` | `add-domain-pack.md`、`host-collector.md` §1–2、`host-worker-runtime.md` §4、集成页启用门实例 |
 | 基线 | `--from` 自己的 S3 → S1 → S2 → S4（让待测迁移面对非空表，也证明这台主机本身等价） | 主机上次发版时的验收 |
-| apply | 与 `release.md` §3 同一入口：`git show <to>:scripts/apply-release.sh` 取出**目标版本自己的**副本，在检出根目录跑 `sh <副本> [--pull] <to>`：dump → 检出 → 镜像（tag：先 `sh <副本> --prefetch <to>` 预拉，apply 的拉取随后全部复用、只重新验签，`STEP apply images <n> of <m> reused from the prefetch`；否则源码构建）→ 迁移 → up → 目标版本 S3 → S1 → S2 → S4 → backup / 保留策略。预演脚本 `export ACCEPT_DISRUPTIVE=1`，目标版本的 S2 因此也跑会中断服务的目标场景 S12、S2（锁行、杀内核、重启 worker-supervisor）；目标版本带管理员智能体场景时，预演在 `secrets/kernel.env` 里追加 `ADMIN_AGENT_ENABLED=1` 并 `export ACCEPT_REQUIRE_ADMIN_AGENT=1`，S2 用真 pi 在管理员容器里提一份管理员提案，并在同一个试验工作区里走一遍工单旅程（接入测试工单系统、起草并试跑一个 Worker，再经管理员提案带进目标工作区、应用并验证，AA5c），再把应用的那一段导出成能力包、放进 `config/packs/`、在第三个工作区安装并验证（AA5d-4），内核没开就 FAIL。预演还 `export ACCEPT_TRIGGERS=1 ACCEPT_ATTACHMENTS=1`：定时任务、图片与文档场景在平台开关关着时也跑（本次的平台管理员打开、跑完设回）；文档场景先只读地核对 `attachment-parser` 容器（在跑、无网络、默认运行时、限值），再传一个 PDF 让它读、读一次线程数——从主机当前版本升上来跑这一遍，就是附件解析服务设计（`docs/attachment-parser-design-2026-12-11.md` 第 11 节）要的升级演练，不带真实模型 | `release.md` §3；主机上这些场景默认不跑：S12、S2 只在窗口里 victor 当场同意后跑，管理员智能体场景只在维护者打开开关后跑，定时任务、图片、文档场景在平台开关关着时只在维护者当场同意后设对应的 `ACCEPT_*` 才跑（`host-accept-s2.md` §2） |
+| apply | 与 `release.md` §3 同一入口：`git show <to>:scripts/apply-release.sh` 取出**目标版本自己的**副本，在检出根目录跑 `sh <副本> [--pull] <to>`：dump → 检出 → 镜像（tag：先 `sh <副本> --prefetch <to>` 预拉，apply 的拉取随后全部复用、只重新验签，`STEP apply images <n> of <m> reused from the prefetch`；否则源码构建）→ 迁移 → up → 目标版本 S3 → S1 → S2 → S4 → backup / 保留策略。预演脚本 `export ACCEPT_JOURNEYS=1`，目标版本的 S2 因此在 Docker 里埋六个已知状态的容器并跑假模型的旅程场景（`host-accept-s2.md` §2）；`export ACCEPT_DISRUPTIVE=1`，目标版本的 S2 因此也跑会中断服务的目标场景 S12、S2（锁行、杀内核、重启 worker-supervisor）；目标版本带管理员智能体场景时，预演在 `secrets/kernel.env` 里追加 `ADMIN_AGENT_ENABLED=1` 并 `export ACCEPT_REQUIRE_ADMIN_AGENT=1`，S2 用真 pi 在管理员容器里提一份管理员提案，并在同一个试验工作区里走一遍工单旅程（接入测试工单系统、起草并试跑一个 Worker，再经管理员提案带进目标工作区、应用并验证，AA5c），再把应用的那一段导出成能力包、放进 `config/packs/`、在第三个工作区安装并验证（AA5d-4），内核没开就 FAIL。预演还 `export ACCEPT_TRIGGERS=1 ACCEPT_ATTACHMENTS=1`：定时任务、图片与文档场景在平台开关关着时也跑（本次的平台管理员打开、跑完设回）；文档场景先只读地核对 `attachment-parser` 容器（在跑、无网络、默认运行时、限值），再传一个 PDF 让它读、读一次线程数——从主机当前版本升上来跑这一遍，就是附件解析服务设计（`docs/attachment-parser-design-2026-12-11.md` 第 11 节）要的升级演练，不带真实模型 | `release.md` §3；主机上这些场景默认不跑：S12、S2 只在窗口里 victor 当场同意后跑，管理员智能体场景只在维护者打开开关后跑，定时任务、图片、文档场景在平台开关关着时只在维护者当场同意后设对应的 `ACCEPT_*` 才跑（`host-accept-s2.md` §2） |
 | 控制台 file probe | 一次性平台管理员经 caddy 登录 → `issue_llm_admin_token`；假供应商写进 `config/llm-providers.yaml`、假 key 文件放进 `secrets/llm-provider-keys/`，llm-proxy 须列出它（`source: file`、读到 key）且 `gen-models` 输出它，随后恢复原样（零 token） | `README.md` ①、`host-env-init.sh` |
 | 真实模型（可选） | 走控制台路径加供应商（管理员登录 → `issue_llm_admin_token` → `/api/llm-admin` 建供应商、设 key → llm-proxy 重写 models.json → 控制台"测试"）→ `accept_s2/s3.sh --real` | `host-accept-real-model.md` |
 | 回滚演练（默认开，`--no-rollback-drill` / 输入 `rollback_drill` 关） | 前面全部通过后：① 只回代码——先 `docker compose rm -sf` 目标版本有、`--from` 的 compose 里没有的服务（`STEP rollback-code orphans …`，`scripts/lib/rollback-orphans.sh`；不删的话它们成了 `--from` 项目的孤儿容器，compose 每条命令都在 stderr 打警告，读 stderr 的验收步骤会因此失败，被误报成代码在新 schema 上不通过，遗留 1098），再 `git show <from>:scripts/apply-release.sh` 取 `--from` 自己的副本，先 `--prefetch` 再 `--pull <from>`（`release.md` §5 的回滚就是按 §3 切回上一版），`--from` 的 S3/S1/S2/S4 跑在目标版本的 schema 和验收留下的数据上（不跑会中断服务的场景）；通过记 `STEP rollback-code ok`，不通过记 `STEP rollback-code NOTE …`，**不算失败**，是 `release.md` §6 可逆性在真实数据上的证据（`reversibility-probe.yml` 只在空库上问）。② 再恢复数据库——用 `--from` 的 `restore.sh --target-db nexttime --i-know` 把目标 apply 自己的 pre-upgrade dump 恢复到线上库，再跑 `--from` 的 S1；**失败即 `RESULT rollback-restore-failed`** | `release.md` §5 回滚；`backup-restore.md` 从备份恢复；以前只有主机上手动的 `drill-upgrade.sh` |
@@ -65,7 +65,7 @@ Actions → `staging` → Run workflow：
 | `from` | 空 = `to` 之下最新 tag（即生产当前版本，前提是生产没落后） |
 | `worker_runtime` | `auto`（preflight 结论）/ `runc` / `runsc`——**与生产主机 `.env` 保持一致** |
 | `seed` | 默认开；关掉省一轮基线时间，但迁移只面对空表 |
-| `real_model` / `runs` | 见 §4 |
+| `real_model` / `runs` / `real_scope` | 见 §4 |
 
 ### 3.3 本地（任何一次性 Linux + Docker 主机）
 
@@ -99,6 +99,9 @@ sh scripts/staging-rehearsal.sh --disposable-host --from v0.42.0 --to HEAD --wor
 3. 从 **main** Run workflow，勾 `real_model`，`runs` 填 3（冒烟）或 10（每次发版的例行回归，上限 10）。
    再勾 `extended` 会加跑 `accept_s2.sh --extended` 的六个场景（`host-accept-real-model.md` §4），
    花费约三倍，job 超时相应从 180 放宽到 330 分钟。
+   `real_scope` 选跑哪一组：`regression`（默认，上面这些场景加 S3）、`journeys`（只跑三条只读旅程的整条链和一次评审校准，
+   `host-accept-real-model.md` §10）、`both`（两组都跑）。选了后两个，job 超时同样放宽到 330 分钟；`extended` 只加在回归上，
+   和 `journeys` 一起选会被 `plan` 拒绝；`to` 早于旅程场景的版本选后两个，也由 `plan` 拒绝。
    job 超时按最坏情况估，不按通常情况（遗留 587）：`runs=10` 时，#899 加的三个场景每次都等到各自的时限，
    最坏约 180 分钟（goal 10 × 300 s、eval_trial 10 × 600 s、eval_draft 1800 s），`choose_goal` / `choose_goal_again`
    最坏再加约 100 分钟（20 × 300 s，另有收尾），再加上原有场景和升级，
@@ -118,7 +121,7 @@ accept-s2 的工作区一次约用 5.7M token，S3 的约 0.6M（量级与构成
 `runs=10` 会超过 10M 的上限，只能少跑几次。配额中途耗尽时，之后的调用都被拒绝，REAL 行量的是配额
 而不是模型；验收脚本读 llm-proxy 自己的拒绝日志，有一条就让 `real-budget` 失败并提示调大配额（遗留 586）。`token_budget` 必须是 1 到 10000000 的整数——内核把 0 当成不限额，`plan` 直接拒绝；同一时间只允许一个真实模型
 run（`plan` 查本 workflow 未结束的 `+ real model` dispatch，有就失败），避免并发叠加花费。每个验收脚本用自己的一次性工作区，所以单次
-回归的上界约为"验收脚本数 × 配额"。
+回归的上界约为"验收脚本数 × 配额"：`regression` 两个（S2、S3），`journeys` 一个，`both` 三个。
 
 真实模型的供应商走的是控制台那条路，与管理员在"添加 LLM 供应商"页面上做的完全一样，不写 `config/llm-providers.yaml`，
 不放 key 文件，也不跑 `gen-models`：脚本用 bootstrap CLI 建一个一次性平台管理员 `staging-llm-admin`（随机密码，经 stdin），

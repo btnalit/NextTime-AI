@@ -11,6 +11,7 @@
 #   sh scripts/accept_s2.sh [--keep]
 #   ACCEPT_DISRUPTIVE=1 sh scripts/accept_s2.sh [--keep]   # also goal scenarios S12 and S2, which interrupt service
 #   sh scripts/accept_s2.sh --real <provider/model> [--runs N] [--extended] [--keep]   # W7 real-model mode
+#   sh scripts/accept_s2.sh --real <provider/model> --journeys [--runs N] [--keep]     # its goal journeys
 #   ssh <TARGET_HOST> 'cd <CODE_DIR> && sh scripts/accept_s2.sh' </dev/null
 #
 # --real <provider/model>: leave the deployed (real) provider in place, pin the entry agent and
@@ -25,6 +26,15 @@
 # --extended (with --real): also the scenarios in the "--extended" section — memory across an
 # entry-container restart, stop mid-Turn, a rejected approval, docker observe, a Worker's own
 # egress, two principals at once — each --runs times. Roughly triples the real-model spend.
+# --journeys (with --real, not with --extended): instead of those scenarios, the read-only
+# journeys — the prompts of deploy/accept-s2/journeys/ sent to the entry agent, each goal confirmed,
+# run, checked against Docker itself and given the requester's word only when the check passes
+# (scripts/lib/accept-s2-real-journeys.sh; docs/runbooks/host-accept-real-model.md §10).
+#
+# ACCEPT_JOURNEYS=1: the fake path also runs the journey scenarios (scripts/lib/
+# accept-s2-journeys.sh), which plant six throwaway containers in Docker, some of them unhealthy
+# or failed on purpose; without it they are left out with one NOTE line.
+# scripts/staging-rehearsal.sh sets it; not meant for the production host.
 #
 # ACCEPT_DISRUPTIVE=1: the fake path also runs goal scenarios S12 (locks a goal's row for up to
 # 90 s) and S2 (SIGKILLs the kernel twice, restarts worker-supervisor); without it they are left
@@ -116,10 +126,12 @@ REAL=0
 REAL_MODEL=""
 RUNS=3
 EXTENDED=0
+JOURNEYS=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --keep) KEEP=1 ;;
     --extended) EXTENDED=1 ;;
+    --journeys) JOURNEYS=1 ;;
     --real)
       [ "$#" -ge 2 ] || { echo "accept_s2: --real needs <provider/model>" >&2; exit 1; }
       REAL=1
@@ -143,6 +155,9 @@ case "$RUNS" in
 esac
 RUNS=$((RUNS + 0))
 [ "$EXTENDED" -eq 0 ] || [ "$REAL" -eq 1 ] || { echo "accept_s2: --extended needs --real" >&2; exit 1; }
+[ "$JOURNEYS" -eq 0 ] || [ "$REAL" -eq 1 ] || { echo "accept_s2: --journeys needs --real" >&2; exit 1; }
+[ "$JOURNEYS" -eq 0 ] || [ "${ACCEPT_JOURNEYS:-0}" = 1 ] || { echo "accept_s2: --journeys plants containers in Docker, some of them broken on purpose: set ACCEPT_JOURNEYS=1 as well, on a disposable machine" >&2; exit 1; }
+[ "$JOURNEYS" -eq 0 ] || [ "$EXTENDED" -eq 0 ] || { echo "accept_s2: --journeys runs instead of the regression scenarios; --extended adds to those" >&2; exit 1; }
 [ "$RUNS" -gt 0 ] || { echo "accept_s2: --runs must be a positive integer" >&2; exit 1; }
 
 if [ ! -f "./docker-compose.yml" ]; then
@@ -171,6 +186,9 @@ fi
 # service S12, S8 and S2 may leave, and with --real keeping their test ledger out of the published
 # manifest — see that file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-goals.sh"
+# Goal journeys followed to their end and checked against Docker itself (journey_scenarios_step,
+# after the goal scenarios), and the containers they plant — see that file's own header comment.
+. "$(dirname "$0")/lib/accept-s2-journeys.sh"
 # S11 AA4d: a platform administrator's admin agent, real pi in its admin container, proposes once
 # (admin_agent_step, after step 9; only while the kernel has ADMIN_AGENT_ENABLED on) and its
 # cleanup (admin_agent_cleanup) — see that file's own header comment.
@@ -207,6 +225,10 @@ fi
 # --real only: a goal proposed from chat (#829), evaluation trials (#822) and one draft evaluation
 # (#833) under the real model — see that file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-real-goal-eval.sh"
+# --real --journeys only: those journeys under the real model, from the prompt a person sends to the
+# requester's word (real_journeys_step, instead of the regression scenarios) — see that file's own
+# header comment.
+. "$(dirname "$0")/lib/accept-s2-real-journeys.sh"
 # --real only: the admin agent ticket journey (AA5 plan §5.8) under the real model, once — see that
 # file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-real-admin-agent.sh"
@@ -1623,6 +1645,7 @@ cleanup_step() {
   if [ "$down_rc" -ne 0 ]; then
     echo "cleanup: docker compose --profile accept-s2 rm -sf failed: $down_out" >&2
   fi
+  journey_cleanup
   restart_target_disallow || echo "cleanup: $RESTART_TARGET_ERROR" >&2
   restart_target_down || echo "cleanup: $RESTART_TARGET_ERROR" >&2
   # Workspace/principal/chat/activity/graph rows are the audit trail (design doc §12) — left in
@@ -2287,10 +2310,19 @@ bootstrap_step
 fixtures_secrets_step
 fixtures_up_step
 connections_step
-landing_step
-ontology_step
-ops_runner_step
-if [ "$REAL" -eq 1 ]; then
+if [ "$JOURNEYS" -eq 1 ]; then
+  real_pack_step
+else
+  landing_step
+  ontology_step
+  ops_runner_step
+fi
+if [ "$JOURNEYS" -eq 1 ]; then
+  real_smoke_step
+  real_journeys_step
+  cleanup_step
+  real_journeys_summary_step
+elif [ "$REAL" -eq 1 ]; then
   real_smoke_step
   real_scenarios_step
   real_admin_tickets_step
@@ -2319,6 +2351,7 @@ else
   admin_several_chats_step
   trigger_scenario_step
   goal_scenarios_step
+  journey_scenarios_step
   cleanup_step
 fi
 
