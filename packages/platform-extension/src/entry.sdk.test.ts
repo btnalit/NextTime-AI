@@ -364,6 +364,78 @@ describe('platform-extension loaded through the real pi SDK (entry mode)', () =>
   });
 
   /**
+   * Legacy 1080: agent-host reads why a model call was refused from the text on the RPC
+   * `message_end` (packages/agent-host/src/bridge.ts `modelRefusalOf`). Its own probe shows the text
+   * pi-ai composes; this one, that a pi session passes it on as it is, and asks once.
+   */
+  it('a model call refused for the budget ends the run with its error text unchanged on message_end', async () => {
+    kernel.setHandler('list_allowed_operations', () => ({ ok: true, result: { items: [] } }));
+    kernel.setHandler('get_entry_context', () => ({ ok: true, result: {} }));
+    kernel.setHandler('report_turn', () => ({ ok: true, result: {} }));
+    const refusal =
+      '402: {"code":"budget_exhausted","message":"out of budget","scope":"workspace_daily_tokens"}';
+    const fauxProvider = registerFauxProvider();
+    const model = fauxProvider.getModel();
+    fauxProvider.setResponses([
+      fauxAssistantMessage('', { stopReason: 'error', errorMessage: refusal }),
+    ]);
+    const modelRuntime = await ModelRuntime.create({
+      credentials: new InMemoryCredentialStore(),
+      modelsPath: null,
+      refreshOnCreate: false,
+    });
+    modelRuntime.registerProvider(model.provider, {
+      baseUrl: model.baseUrl,
+      apiKey: 'faux-key',
+      api: fauxProvider.api,
+      models: [...fauxProvider.models],
+    });
+    const settingsManager = SettingsManager.inMemory();
+    // Every run of a platform conversation starts from a person's message (pi 1.2.0: a message an
+    // extension sends can start one too, with no `prompt` on `before_agent_start`).
+    const runs: string[] = [];
+    const resourceLoader = new DefaultResourceLoader({
+      cwd: tmpDir,
+      agentDir: tmpDir,
+      settingsManager,
+      noExtensions: true,
+      additionalExtensionPaths: [EXTENSION_PATH],
+      extensionFactories: [
+        (pi) => {
+          pi.on('before_agent_start', ({ messageType }) => {
+            runs.push(messageType);
+          });
+        },
+      ],
+    });
+    await resourceLoader.reload();
+    const { session } = await createAgentSession({
+      cwd: tmpDir,
+      agentDir: tmpDir,
+      model,
+      modelRuntime,
+      resourceLoader,
+      sessionManager: SessionManager.inMemory(tmpDir),
+      settingsManager,
+    });
+    const ended: AgentSessionEvent[] = [];
+    session.subscribe((event) => {
+      if (event.type === 'message_end' && event.message.role === 'assistant') ended.push(event);
+    });
+
+    await session.prompt('<!--nexttime:turn_id=turn-1-->\nHello');
+
+    expect(ended).toEqual([
+      expect.objectContaining({
+        message: expect.objectContaining({ stopReason: 'error', errorMessage: refusal }),
+      }),
+    ]);
+    expect(runs).toEqual(['user']);
+    session.dispose();
+    fauxProvider.unregister();
+  });
+
+  /**
    * S11 GO5e-1: the goal tools through pi's *real* tool registry. The model is offered
    * `propose_goal` (its plan's self-containing predicate schemas included) and its call reaches the
    * kernel as written; confirming is the person's, so `confirm_goal` is never offered, and a model

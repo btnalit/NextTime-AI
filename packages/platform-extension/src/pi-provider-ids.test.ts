@@ -16,7 +16,7 @@ const PRESETS_SOURCE = readFileSync(
   'utf8',
 );
 
-/** Vendors pi 1.1.0 has no built-in provider for — generic OpenAI defaults apply to them. */
+/** Vendors pi 1.11.0 has no built-in provider for — generic OpenAI defaults apply to them. */
 const NOT_IN_PI = new Set(['dashscope', 'siliconflow']);
 
 function presetIds(): string[] {

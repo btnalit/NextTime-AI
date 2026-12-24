@@ -11,8 +11,8 @@ modes/worker}.ts`；`deploy/worker-runtime/{Dockerfile,entrypoint.sh}`；
 
 ## 1. 现状：pi 是怎么被锁住的
 
-`@earendil-works/pi-coding-agent`（以及配套的 `@earendil-works/pi-ai`）当前锁定 **1.1.0**（2026-10-08
-从 0.99.2 升上来，逐行核对记录见 2.5；之前 0.87.1 → 0.99.2 见 2.4、0.84.4 → 0.87.1 见 2.1），精确版本号（不是 `^0.99.2`），原因见
+`@earendil-works/pi-coding-agent`（以及配套的 `@earendil-works/pi-ai`）当前锁定 **1.11.0**（2026-12
+从 1.1.0 升上来，核对记录见 2.7；之前 0.99.2 → 1.1.0 见 2.5、0.87.1 → 0.99.2 见 2.4、0.84.4 → 0.87.1 见 2.1），精确版本号（不是 `^1.11.0`），原因见
 `docs/development-tasks.md` §0.3。这不是随意的保守——pi 没有
 稳定的公开 ABI 承诺，本仓库依赖它的 CLI flag 名字、RPC 事件词表、扩展 hook 名字、`models.json`
 schema、Agent Skills 校验规则等一整套*未版本化的行为契约*，其中一部分是读 pi 自己的源码验证出来
@@ -20,7 +20,7 @@ schema、Agent Skills 校验规则等一整套*未版本化的行为契约*，�
 
 "冻结"和"锁定"是两回事：锁定一个精确版本没问题，冻结是指*没有人知道升级要改哪些地方、升级坏了怎么
 知道、升级失败了怎么回退*。S3.10 修的是后者，不改前者——那个 PR 不升级 pi，只交付契约、检测、
-自动化；按本手册走完的升级依次是 0.84.4 → 0.87.1、0.87.1 → 0.99.2、0.99.2 → 1.1.0。
+自动化；按本手册走完的升级依次是 0.84.4 → 0.87.1、0.87.1 → 0.99.2、0.99.2 → 1.1.0、1.1.0 → 1.11.0。
 
 ## 2. 耦合面清单
 
@@ -38,15 +38,15 @@ schema、Agent Skills 校验规则等一整套*未版本化的行为契约*，�
 | `worker.sdk.test.ts` 里记录的一个真实坑 | `createAgentSession()` 本身不触发 pi 的 `session_start` 事件——那是 `AgentSession.bindExtensions(bindings)` 内部才 `emit` 的；worker 模式的自驱动机制（`pi.sendUserMessage` 在 `session_start` 里调用）必须显式 `await session.bindExtensions({mode:'rpc'})` 才会真的跑起来（`docs/development-tasks.md` 行~691 已记录） | pi 若改变 `bindExtensions` 的签名或触发时机，worker 模式在真实 RPC 进程里可能仍然工作（因为真实 CLI 会调 `bindExtensions`），但这个测试可能测不出问题——升级时需要手工确认这条注释是否还成立 | `worker.sdk.test.ts`（部分——见左侧说明，测试本身依赖这个行为，不是独立校验它） |
 | `deploy/worker-runtime/Dockerfile` + `deploy/worker-runtime/pi/` | 安装：`deploy/worker-runtime/pi/{package.json,package-lock.json}` 经 `npm ci --omit=dev --ignore-scripts` 装进 `/opt/pi`，`/usr/local/bin/pi` 软链（1.1.0 起；此前是 `npm install -g`，靠 pi 自带的 shrinkwrap 钉传递依赖，1.0.1 去掉了 shrinkwrap，见 2.5）；CLI flags `--mode rpc`/`--session-dir <dir>`/`-e <path>`/`--system-prompt <path-or-text>`（**没有** `--system-prompt-file`，靠 `resolvePromptInput` 在路径存在时按文件内容读取）；`getAgentDir()`/`PI_CODING_AGENT_DIR`/`getModelsPath()` = `<agentDir>/models.json`；白名单启动用的 `--no-context-files`/`--no-extensions`/`--no-skills`/`--no-prompt-templates`/`--no-themes`/`--no-mcp`/`--no-approve`/`--append-system-prompt ""` 与 `--skill <dir>`（2.6）；内置工具集 bash/edit/find/grep/ls/powershell/read/write，没传任何 `--tools`/`--no-tools`/`--no-builtin-tools`/`--exclude-tools` 时 pi 的默认*激活*集是 `read`/`bash`/`edit`/`write`（`core/sdk.js` `defaultActiveToolNames`，0.84.4 与 0.87.1 相同；0.99.2 移到 `core/settings-manager.js` `DEFAULT_TOOL_NAMES`，值不变；find/grep/ls 经 bash 使用——本表此前写"全开"不准确，0.87.1 核对时更正）；0.99 起 CLI 默认加载内置扩展 `codemode`/`tool-search`/`mcp`，它们注册的 `codemode`/`tool_search` 工具 `defaultActive: false`，不写进 `defaultTools` 就不激活（见 2.4） | pi 改任一 flag 名、去掉 `--system-prompt` 的"路径存在则读文件"回退、改 agent-dir 解析、改默认工具集——容器启动失败或工具集意外变化；新增一种自动发现的资源而 entrypoint 没有关掉它——平台之外的指令、扩展或工具混进智能体 | **人工**：`docs/runbooks/host-worker-runtime.md`（`docker run --rm nexttime-ai-worker-runtime pi --version`、容器内工具可用性）；镜像构建时自检 pi 的 `find` / `grep` 能离线跑（`deploy/worker-runtime/selfcheck-search-tools.mjs`，见 2.2），其余镜像内行为无自动化测试（需要真实 Docker，仅主机验收覆盖）。flag 与资源发现由 `runtime-whitelist.test.ts` 覆盖（真实 `entrypoint.sh` + 锁定版本的真实 pi CLI，2.6；`pi-drift.yml` 每晚也对 `@latest` 跑） |
 | `deploy/worker-runtime/entrypoint.sh` | 同上 CLI flags；每次启动在 `/tmp/pi-agent` 重建 pi 的配置目录（`settings.json` 由镜像的 `pi-settings.json` 加上 `models.json` 里各模型的压缩线写成，见下一行；`models.json` 软链到只读挂载），平台扩展在每次 `session_shutdown` 把它恢复原样（`src/pi-agent-dir.ts`，2.6）；额外假设 pi 在 RPC 模式下把事件写到 stdout、别的诊断信息不混进同一个流（否则 `container-io.ts` 的 JSONL 逐行解析会读到非 JSON 行） | flag 改名同上；stdout 混入非 JSONL 内容会让 `agent-host` 的行解析静默丢弃（`JSON.parse` 失败即 `return`，不报错） | **人工**：同上；`runtime-whitelist.test.ts` 真实跑这个脚本（`NEXTTIME_RUNTIME_ROOT` 测试前缀，入口 / Worker 模式设了它就拒绝启动），覆盖 flag、配置目录重建与换会话时的恢复：已知资源类型与开关由种资源的用例兜住，新类型靠文件访问用例与第 4 节第 5 步，核对后在测试里种一份；`scripts/*.sh` 的 shell 语法/权限由 `pnpm ci:guards` 校验 |
-| `packages/platform-extension/src/pi-settings.ts`（遗留 1193） | pi 的设置 `compaction.modelOverrides["<provider>/<model>"]` = `{reserveTokens}`：对话长过 `contextWindow − reserveTokens` 就压缩，没写在这里的字段用 `compaction` 下的；值不合法时 pi 拒绝启动；事件 `session_compact`（`reason`、`compactionEntry.tokensBefore`）与 `session_compact_failed`；压缩那次调用的输出上限（1.1.0 按 `reserveTokens` 的 0.8 倍，再受模型 `maxTokens` 约束） | 改名或改含义，长上下文模型回到按「窗口 − 16K」压缩，短上下文模型压缩得太晚、对话超长被拒 | `compaction-line.sdk.test.ts`（真实 pi，几种窗口各在哪里压缩，32K 窗口压缩后能继续）、`pi-settings.test.ts`、`runtime-whitelist.test.ts` |
+| `packages/platform-extension/src/pi-settings.ts`（遗留 1193） | pi 的设置 `compaction.modelOverrides["<provider>/<model>"]` = `{reserveTokens}`：对话长过 `contextWindow − reserveTokens` 就压缩，没写在这里的字段用 `compaction` 下的；值不合法时 pi 拒绝启动；事件 `session_compact`（`reason`、`compactionEntry.tokensBefore`）与 `session_compact_failed`；压缩那次调用的输出上限（1.4.0 起是模型的 `maxTokens`，没写时 16,384；Worker 估算花费时按它，`modes/budget.ts` 的 `compactionEstimate`） | 改名或改含义，长上下文模型回到按「窗口 − 16K」压缩，短上下文模型压缩得太晚、对话超长被拒 | `compaction-line.sdk.test.ts`（真实 pi，几种窗口各在哪里压缩，32K 窗口压缩后能继续）、`pi-settings.test.ts`、`runtime-whitelist.test.ts` |
 | `packages/platform-extension/src/compaction-fit.ts`（遗留 1207） | 压缩前截短放不下的旧内容，并决定压缩后原样保留哪些。镜像的 `pi-settings*.json` 写 `compaction.keepRecentTokens: 1`，pi 于是只留最后一条能作开头的消息，总有内容可压缩，扩展再往回加。用到的不是 pi 文档写明的用法：`session_before_compact` 的 `preparation` 可以原地改（`messagesToSummarize`、`turnPrefixMessages`、`isSplitTurn`、`firstKeptEntryId`），几个扩展处理函数按注册顺序看到同一个对象；`reason === 'overflow'`；`tokensBefore` 是供应商最近一次计数加之后几条的估算，刚被拒绝过时全是估算（字符数除以四）；`sessionManager.buildSessionProjection()` 的 `entries`（摘要那条的 `sourceEntry.type` 是 `compaction`）、`messages`；`getActiveTools()`、`getAllTools()`、`getSystemPrompt()`；`session_compact_failed.errorMessage`（供应商的错误文字前面有「… failed: 」）；运行时导入 `convertToLlm`、`estimateTokens`、`serializeConversation`（工具结果在摘要里只取前 2,000 个字符）与 pi-ai 的 `isContextOverflow`（生产镜像里没有单独装 pi-ai，由 pi 的扩展加载器提供） | 改成传副本或改字段名：截短不生效，长对话换到上下文更短的模型后每一轮都被拒，而且压缩后几乎什么都不留；`isContextOverflow` 不认某家的措辞：被拒之后不再截得更短 | `compaction-fit.test.ts`、`compaction-line.sdk.test.ts`（真实 pi：换到更短的模型、`models.json` 写得比真实大、中文长对话、刚返回的工具结果不进摘要）、`append-only.sdk.test.ts`（进摘要的内容里没有实时状态） |
-| `packages/agent-host/src/bridge.ts` | 对照 pi 0.84.4 源码验证、0.87.1 用真实 RPC 进程复核过的 RPC 事件词表：`message_update`（`assistantMessageEvent.type==='text_delta'`）、`tool_execution_start`/`tool_execution_end`（`toolCallId`/`toolName`/`args`/`result`）、`message_end`（`message.role==='assistant'`，`content` 数组的 `text` 段）、`agent_settled`；RPC 命令 `{"type":"prompt","id":<turnId>,"message":...}` 及响应 `{"type":"response","command":"prompt","id":...,"success":bool,"error"?}`；`{"type":"abort"}` | pi 改事件名/字段——`translatePiEvent` 把无法识别的类型**静默**降级为 `{kind:'none'}`（不抛错），后果是对话在平台侧看起来"卡住不动"而不是报错，属于最隐蔽的一类耦合失效 | `bridge.test.ts`（针对字面量 JSON fixture 的单元测试，fixture 是手写的、按 pi 0.84.4 文档/源码构造的，**不是**跑真实 pi 进程产出的——升级时这些 fixture 本身也需要对照新版本复核，见下节步骤 4；0.87.1 已对照真实 `pi --mode rpc` 捕获复核，见 2.1；0.99.2 同样复核，见 2.4；1.1.0 在开发机与镜像内复核，见 2.5） |
-| `packages/agent-host/src/bridge.ts` 的 `modelRefusalOf`（遗留 168、1066） | pi-ai 把一次出错的模型调用记成 `message_end` 里 `stopReason: 'error'` 的助手消息，原因写在 `errorMessage`，三种 api 各一种文字形状（1.1.0 实测）：anthropic-messages `<状态码> <正文>`（无正文时 `<状态码> status code (no body)`）、openai-completions `<状态码>: <正文>`、openai-responses `<provider> API error (<状态码>): <正文>`；连接失败三者都是 `Connection error.`。`modelRefusalOf` 从这里读出状态码，分成未绑定 / 被拒 / 限流 / 上游出错，不带原文 | pi-ai 改了任一形状，被拒和限流会被读成上游出错，或认不出 llm-proxy 的 401 `unbound_source`：对话里说错原因（Turn 仍记 `failed`） | `model-refusal.sdk.test.ts`（遗留 900）：本地起一个按 llm-proxy 回错的假服务（401 两种、403、402、413、429 有无正文、500、502、503、断连），锁定版本的真实 pi-ai 三种 api 各调一遍，把 pi-ai 写出的消息交给 `modelRefusalOf`。它用 `packages/agent-host` 的 devDependency `@earendil-works/pi-ai`，版本由 `check-pi-version-consistency.sh` 校验（第 3 节） |
+| `packages/agent-host/src/bridge.ts` | 对照 pi 0.84.4 源码验证、0.87.1 用真实 RPC 进程复核过的 RPC 事件词表：`message_update`（`assistantMessageEvent.type==='text_delta'`）、`tool_execution_start`/`tool_execution_end`（`toolCallId`/`toolName`/`args`/`result`）、`message_end`（`message.role==='assistant'`，`content` 数组的 `text` 段）、`agent_settled`；RPC 命令 `{"type":"prompt","id":<turnId>,"message":...}` 及响应 `{"type":"response","command":"prompt","id":...,"success":bool,"error"?}`；`{"type":"abort"}` | pi 改事件名/字段——`translatePiEvent` 把无法识别的类型**静默**降级为 `{kind:'none'}`（不抛错），后果是对话在平台侧看起来"卡住不动"而不是报错，属于最隐蔽的一类耦合失效 | `bridge.test.ts`（针对字面量 JSON fixture 的单元测试，fixture 是手写的、按 pi 0.84.4 文档/源码构造的，**不是**跑真实 pi 进程产出的——升级时这些 fixture 本身也需要对照新版本复核，见下节步骤 4；0.87.1 已对照真实 `pi --mode rpc` 捕获复核，见 2.1；0.99.2 同样复核，见 2.4；1.1.0 在开发机与镜像内复核，见 2.5；1.11.0 在开发机复核，见 2.7） |
+| `packages/agent-host/src/bridge.ts` 的 `modelRefusalOf`（遗留 168、1066） | pi-ai 把一次出错的模型调用记成 `message_end` 里 `stopReason: 'error'` 的助手消息，原因写在 `errorMessage`，三种 api 各一种文字形状（1.1.0、1.11.0 实测）：anthropic-messages `<状态码> <正文>`（无正文时 `<状态码> status code (no body)`）、openai-completions `<状态码>: <正文>`、openai-responses `<provider> API error (<状态码>): <正文>`；连接失败三者都是 `Connection error.`。`modelRefusalOf` 从这里读出状态码，分成未绑定 / 被拒 / 限流 / 上游出错，不带原文 | pi-ai 改了任一形状，被拒和限流会被读成上游出错，或认不出 llm-proxy 的 401 `unbound_source`：对话里说错原因（Turn 仍记 `failed`） | `model-refusal.sdk.test.ts`（遗留 900）：本地起一个按 llm-proxy 回错的假服务（401 两种、403、402、413、429 有无正文、500、502、503、断连），锁定版本的真实 pi-ai 三种 api 各调一遍，把 pi-ai 写出的消息交给 `modelRefusalOf`。它用 `packages/agent-host` 的 devDependency `@earendil-works/pi-ai`，版本由 `check-pi-version-consistency.sh` 校验（第 3 节） |
 | `packages/agent-host/src/host.ts` | 同一份 prompt/response 关联契约（`record.type==='response' && record.command==='prompt' && record.id===turn.turnId`）；`extension_error` 事件形状（`extensionPath`/`event`/`error`） | 同上，关联失败会导致 `turnAccepted`/`turnRejected` 永远等不到，Turn 挂起直到超时 | `host.test.ts`（同样基于手写 fixture，非真实 pi 进程） |
 | `packages/agent-host/src/container-io.ts` | 假设 pi 的 RPC stdout 是严格 JSONL：LF 分隔、每行一个 JSON 对象、不会因为遇到 U+2028/U+2029 而拆行（`docs/rpc.md` framing 契约，本模块特意不用 `node:readline` 就是因为它不满足这条） | pi 若改变 framing（比如 stdout 混入非 JSONL 诊断行），手写的 buffer+`indexOf('\n')` 分帧逻辑可能拆出坏行，静默被 `JSON.parse` 失败吞掉 | 无专门针对 pi framing 变化的测试；仅有通用的分行单元覆盖 |
 | `packages/worker-supervisor/src/{spawn-spec,task-spawn-spec}.ts` | 入口/Worker 容器 env 契约：`KERNEL_URL`/`KERNEL_LLM_URL`/`CAPABILITY_HANDLE`（固定标记 `source-bound`，Handle 按容器地址绑定）/`WORKSPACE_ID`/`NEXTTIME_MODE`/`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`（+小写镜像）；常驻模式额外要 `HOME`；目标评审 Task 和目标规划 Task 额外带 `NEXTTIME_BUILTIN_TOOLS=read_only`（2.2）；挂载 `/workspace`（读写）、平台目录 `/opt/nexttime/platform`（只读：系统提示与已发布 Skill）、`/opt/nexttime/models.json`（只读）；`PI_CODING_AGENT_DIR` 不由 spawn spec 给，由 `entrypoint.sh` 指向 `/tmp/pi-agent`（2.6）；这套布局与镜像 label `ai.nexttime.runtime-contract` 绑定（`runtime-contract.ts`） | pi 改 env var 名字（比如 `PI_CODING_AGENT_DIR`）或 `getAgentDir()`/`getModelsPath()` 解析逻辑，会让容器读不到 `models.json`，模型路由整体失效 | `spawn-spec.test.ts`/`task-spawn-spec.test.ts`（纯 builder 单元测试，断言 env 与挂载，不跑真实 pi 进程）；`resident-service.test.ts`/`task-service.test.ts`（契约 label 不符时拒绝）；`runtime-whitelist.test.ts`（真实 pi 从软链的 `models.json` 选中模型） |
-| `packages/llm-proxy/src/gen-models-json.ts` | 生成 pi 的 `models.json`，对照 pi 0.84.4（0.87.1、0.99.2、1.1.0 复核未变）的 `ModelsConfigSchema`/`ProviderConfigSchema`：`{providers:{<id>:{baseUrl,apiKey,api,models:[{id,cost?,contextWindow,maxTokens,compactAtTokens}]}}}`（`compactAtTokens` 是平台自己的字段，pi 忽略不认识的键）；`api` 取值 `openai-completions`/`openai-responses`/`anthropic-messages`；`apiKey` 的 `$VAR`/`${VAR}` 模板由 pi 自己的 `resolveConfigValue` 在容器内解析 | pi 改这个 schema（新增必填字段、改 `api` 枚举值、去掉 `$VAR` 模板支持）会让每个 agent 容器拿到内核，但模型请求全部失败 | `gen-models-json.test.ts`（对照固定 fixture 的 schema 形状单元测试，不跑真实 pi 解析 `models.json`） |
-| `packages/shared/src/skill.ts` | Skill 名称/描述校验规则镜像自 pi 0.84.4（0.87.1、0.99.2、1.1.0 复核未变）`core/skills.ts` 的 `validateName`/`validateDescription`（1–64 位小写字母数字+单连字符；描述 ≤1024 字符） | pi 改校验规则，本仓库这边校验通过的 Skill 挂载到真实 pi 容器时可能被拒绝（或反过来，pi 放宽了但这边仍然拒绝合法输入） | `skill.test.ts`（镜像规则的单元测试，不对照 pi 自己的校验器跑） |
+| `packages/llm-proxy/src/gen-models-json.ts` | 生成 pi 的 `models.json`，对照 pi 0.84.4（0.87.1、0.99.2、1.1.0、1.11.0 复核未变）的 `ModelsConfigSchema`/`ProviderConfigSchema`：`{providers:{<id>:{baseUrl,apiKey,api,models:[{id,cost?,contextWindow,maxTokens,compactAtTokens}]}}}`（`compactAtTokens` 是平台自己的字段，pi 忽略不认识的键）；`api` 取值 `openai-completions`/`openai-responses`/`anthropic-messages`；`apiKey` 的 `$VAR`/`${VAR}` 模板由 pi 自己的 `resolveConfigValue` 在容器内解析 | pi 改这个 schema（新增必填字段、改 `api` 枚举值、去掉 `$VAR` 模板支持）会让每个 agent 容器拿到内核，但模型请求全部失败 | `gen-models-json.test.ts`（对照固定 fixture 的 schema 形状单元测试，不跑真实 pi 解析 `models.json`） |
+| `packages/shared/src/skill.ts` | Skill 名称/描述校验规则镜像自 pi 0.84.4（0.87.1、0.99.2、1.1.0、1.11.0 复核未变）`core/skills.ts` 的 `validateName`/`validateDescription`（1–64 位小写字母数字+单连字符；描述 ≤1024 字符） | pi 改校验规则，本仓库这边校验通过的 Skill 挂载到真实 pi 容器时可能被拒绝（或反过来，pi 放宽了但这边仍然拒绝合法输入） | `skill.test.ts`（镜像规则的单元测试，不对照 pi 自己的校验器跑） |
 | `deploy/accept/driver.mjs` `transcript-stats`（0.87.1 核对时补入本表） | 直接读 Worker 的 pi 会话 JSONL：`type:"message"` 条目，`message.role` 为 `assistant`（`content[]` 里的 `toolCall` 块、`model`）或 `toolResult`（`toolCallId`/`isError`） | pi 改会话条目格式，验收脚本的 `TOOL_*`/`MODEL` 统计会静默归零（验收误判，不影响运行时） | 无自动测试；升级时拿同一轮真实运行的两版会话文件各跑一次对比 |
 | `packages/llm-proxy/src/outbound-policy.ts`（1.1.0 核对时补入本表） | `FORWARDED_ANTHROPIC_BETAS` = pi-ai `api/anthropic-messages.js` `getBetaFeatures` 可能发的值；`stripProviderServerTools` 认识的 pi 工具声明位置：顶层 `tools`、OpenAI 两种 api 消息 / input 项里的 `tools`、Anthropic 消息里 `tool_addition` 的 `tool_definition` | pi 新增一个 beta 值 → 该值被丢弃并记日志，用到它的请求在供应商侧失败；pi 新增一个工具声明位置而过滤器不认识 → 服务端工具绕过 R-30 / D-29 的剥离 | `outbound-policy.test.ts`（含真实 pi 1.1 请求形状的用例）；**人工**：升级时 diff `getBetaFeatures` 与各 api 的工具转换（2.5 的做法） |
 | 文档中写明当前 pi 版本的位置 | `docs/development-tasks.md` §0.3 与风险表、`docs/runbooks/host-agent-host.md`、`docs/runbooks/host-worker-runtime.md`、`docs/graph-ai-middle-platform-design.md`、本手册第 1 节；`deploy/worker-runtime/{Dockerfile,entrypoint.sh}` 与 `bridge.ts` 的头部核对注释（`README.md` 已不写具体版本；`docs/design-review-2026-09-01.md`、`docs/reference-projects-and-oss-landscape.md`、各任务"实现说明"里的 0.84.4 是历史记录，不改） | 纯文档漂移，不影响运行时，但升级后不改会误导下一个读者 | 无自动校验；升级步骤里作为一步手工 `grep` |
@@ -106,7 +106,7 @@ reason=unknown_value`）。镜像因此是运行时契约 3（2.6），旧镜像
 `/opt/nexttime/read-only-bin`，里面是带 `--no-ignore --binary --no-mmap` 的 `rg` 和带 `--no-ignore` 的 `fd`（不用 `--text`：没有换行的大文件会整个进
 内存）。pi 的工具说明仍写着 Respects .gitignore，对这种 Worker 不适用。这不是完整性保证：个别文件 grep 仍可能没有
 命中，find 都列得出。普通 Worker 搜的是自己的工作目录，保持 pi 的默认。升级 pi 时由构建时的
-`selfcheck-search-tools.mjs` 核对，不符就构建失败。
+`selfcheck-search-tools.mjs` 核对，不符就构建失败；它也核对带上下文行的 grep 对这类文件照常显示（2.7）。
 
 | 事实（0.87.1 已安装包） | 位置 |
 |---|---|
@@ -352,7 +352,7 @@ S10 方案写的目标是 1.0.2；开工时 npm `latest` 已是 **1.1.0**（1.0.
 决定，智能体能写的目录不参与（遗留 1159，见下面「启动时运行的程序」「模型地址」两条）。
 
 
-| 资源 | 现在从哪来 | 关掉自动发现的开关（pi 1.1.0 `dist/cli/args.js`、`dist/core/resource-loader.js`） |
+| 资源 | 现在从哪来 | 关掉自动发现的开关（pi 1.11.0 `dist/cli/args.js`、`dist/core/resource-loader.js`） |
 |---|---|---|
 | 系统提示 | `/opt/nexttime/platform/system-prompt.md`（worker-supervisor 写在工作区外、只读挂载）；还没有时用镜像自带的 `default-system-prompt.md` | `--system-prompt <path>` 取代 `SYSTEM.md`；`--append-system-prompt ""` 让 pi 不再找 `<agentDir>/APPEND_SYSTEM.md`（这一项没有专门的开关） |
 | 上下文文件 | 无 | `--no-context-files`（`AGENTS.md`/`CLAUDE.md`：配置目录、cwd 与每一级父目录） |
@@ -396,12 +396,13 @@ S10 方案写的目标是 1.0.2；开工时 npm `latest` 已是 **1.1.0**（1.0.
 - **守卫测试**：`packages/platform-extension/src/runtime-whitelist.test.ts` 用真实 `entrypoint.sh` 与锁定版本的真实 pi CLI
   （`NEXTTIME_RUNTIME_ROOT` 指向临时目录，代替容器的 `/`；入口 / Worker 模式下设了它脚本直接拒绝启动）。两层：
   - **种资源**：在启动前与会话中途往工作区、`$HOME`、旧配置目录、pi 配置目录里种各类资源，断言 pi 发给模型的系统提示
-    与工具、`get_commands` 列表只含平台给的东西。它拦得住**种下去的那几类**：开关被改名或去掉、已知类型被重新打开。
+    与工具、`get_commands` 列表只含平台给的东西。系统提示里 pi 自己加的只有 `model`、`cwd` 两段，`model` 段（1.9.1 起）的内容
+    取自配置目录里的 `models.json`，整段比对。它拦得住**种下去的那几类**：开关被改名或去掉、已知类型被重新打开。
     逐个去掉验证过：去掉 `--no-context-files`/`--no-extensions`/`--no-skills`/`--no-prompt-templates`/
     `--append-system-prompt ""`、恢复钩子或启动时重建中的任何一项，都有用例失败。
   - **文件访问**：经 `NODE_OPTIONS=--import` 预加载 `src/test-support/fs-trace.mjs`，记下 pi 进程经 Node `fs` 问过的每个
     路径；在智能体能写的两处（`/workspace`，也是 cwd 与 `$HOME`；`/tmp`，pi 配置目录与 `os.tmpdir()`）出现
-    `KNOWN_PI_PATHS` 以外的路径就失败。新版 pi 开始去找新的文件名、目录，哪怕那里什么都没有，这一条也会失败；去掉
+    `KNOWN_PI_PATHS` 以外的路径就失败；`/tmp` 本身只许 `lstat`，列目录照样失败（2.7）。新版 pi 开始去找新的文件名、目录，哪怕那里什么都没有，这一条也会失败；去掉
     `--no-context-files` 或 `--no-approve`（pi 会去读配置目录里的 `trust.json`）都会让它失败。只看得到经 Node `fs` 的访问。
   - **启动的程序与模型地址**（遗留 1159）：所有用例都给脚本一个以工作区目录开头的 `PATH`；另有用例在工作区放一套同名程序，
     断言启动（含入口、管理员、Worker 三种模式的完整自检）一个都没运行、工作区里镜像没有的工具仍能用；以及请求的地址或
@@ -412,6 +413,41 @@ S10 方案写的目标是 1.0.2；开工时 npm `latest` 已是 **1.1.0**（1.0.
   - `pi-drift.yml` 跑整个包的测试，所以每晚也对 `@latest` 跑这两层。
 - **主机核对**：入口容器日志有 `nexttime-selfcheck check=pi_resource_discovery result=off system_prompt=platform skills=<n>`
   （工作区还没发布入口定义时 `system_prompt=default`）。
+
+### 2.7 1.1.0 → 1.11.0 核对结果（2026-12-24）
+
+逐行的证据、方法与要处理的行为变化在 `docs/pi-upgrade-evaluation-2026-12-23.md` 第 3–8 节（含 pi 席位的复测与订正），这里只写结论、
+实现时改了什么、评估之后才有的东西。开工时 npm `latest` 仍是 1.11.0（2026-12-21）。行号是 1.11.0 发布包 `dist/` 里模块化那份的。
+
+静态对比兄弟包时要用 `npm pack @earendil-works/pi-ai@<版本>` 或仓库锁住的那份：`pi-coding-agent@1.1.0` 对兄弟包写的是 `^1.1.0`，
+在空目录里 `npm install` 会装出新版的 `pi-ai`。
+
+| 行 | 结论 | 证据与改动 |
+|---|---|---|
+| 版本号 | 已适配 | 五处改成 1.11.0，两份锁文件重生成；`overrides` 删到只剩 `semver`（两处）与 `ws`（根目录），第 3 节的表 |
+| `index.ts` 默认导出 | 未变 | `core/extensions/loader.js:528-530` |
+| `modes/{entry,worker}.ts`、逐轮工具投射 | 未变 | `typecheck` 不用改代码，SDK 测试全过。`before_agent_start` 从 1.2.0 起也为扩展触发的运行触发，事件多一个 `messageType`；平台扩展不触发这种运行，`entry.sdk.test.ts` 断言人发的消息是 `user` |
+| `modes/budget.ts` 压缩的估计 | **已适配** | 1.4.0 起一次摘要的输出上限是模型的 `maxTokens`，不再是预留的 80%；pi 没报用量时按新上限估 |
+| `tool-schema.ts` | 未变 | 1.5.0 起参数校验换成 pi-schema，模型看到的报错文字从 `must have required properties …` 变成 `- path: missing` 这种；仓库里没有引用旧文字的测试或提示词 |
+| `bindExtensions` 的坑 | 未变 | `rpc-mode.js:249` 调用；1.6.0 起换会话时 `session_start` 不再触发两次 |
+| `Dockerfile` CLI / 环境 | 未变 | 用到的开关都在 `cli/args.js:78-271`；`resolvePromptInput` 在 `core/resource-loader.js:114`；`engines.node` 仍 `>=22.19.0`；`PI_OFFLINE` 仍关掉 RPC 模式的目录刷新（`main.js:501`、`:857`）。`pi --help` 新增 `--agent-dir`，不用 |
+| `entrypoint.sh`、配置目录 | 已适配 | `defaultTools` 的纯名字列表仍整体替换默认集（`core/settings-manager.js:35`、`:87-92`）。两份 `pi-settings*.json` 加 `"cacheWarming": "off"`：1.5.1 起默认从 `streaming` 变成 `idle`，两次运行之间 pi 会自己发模型请求；平台的 `models.json` 不写 `promptCache`，但供应商 id 与 pi 内置的同名时，平台没列出的内置型号留在 pi 的目录里而且带着它 |
+| `bridge.ts`、`host.ts`、`container-io.ts` | 未变；fixture 已补 | 事件类型序列逐条相同；多出 `usage.cost.totalFromProvider`、系统消息的 `sections.model`，带工具调用的助手消息在 `message_start` 时 `content` 为空。启动诊断写 stderr（`rpc-mode.js:233`） |
+| `modelRefusalOf` | 未变 | `model-refusal.sdk.test.ts` 全过；`entry.sdk.test.ts` 新增一条：供应商回 402 时，错误原文出现在 `message_end` 里，而且只问一次（遗留 1080） |
+| spawn spec、`gen-models-json.ts`、`skill.ts`、`driver.mjs` | 未变 | `getAgentDir` / `getModelsPath` 在 `config.js:517`、`:536`；`models.json` 只多可选字段；`core/skills.js:9`、`:11` 上限仍是 64 / 1024；会话文件仍是 `version: 3`，两个方向都能打开并续写 |
+| `outbound-policy.ts` | 未变 | pi-ai 多一个 beta 值 `message-threads-2026-08-12`，只在 `compat.supportsMessageThreads` 或地址含 `api.anthropic.com` 时发，平台都不满足。**不要**把它加进 llm-proxy 的白名单，`gen-models-json.ts` 也不写这个 `compat` 键：它把对话状态放到供应商一侧 |
+| 自动发现（2.6，升级门槛） | 没有新增 | `extensions/index.js` 两版相同，仍是四个内置扩展。文件访问用例只多一条：给 `models-store.json` 加锁前逐级 `lstat` 真实路径，看到 `/tmp` 本身。按调用名放行 `lstat`，不加进 `KNOWN_PI_PATHS`，那张表不看调用名，会把以后的列目录一起放过 |
+| 模型地址核对（2.6） | 未变 | 对话与压缩都在请求发出前核对，地址或 `api` 不符时退出（pi 席位在真实启动脚本上复测） |
+| 改 `session_before_compact` 的 `preparation` | 未变 | 不是 pi 文档写明的用法，`append-only.sdk.test.ts` 守着；下次升级先看它 |
+
+系统提示多了一段（1.9.1）：pi 在自定义提示之后也写 `model` 段，内容是模型的显示名、id 与供应商 id。保留；要去掉得在
+`before_agent_start` 里把 `systemPromptOptions.model` 设为 `undefined`，改 `sections` 不起作用。它带来一个评估时没有的结果：
+**升级后每个旧对话的第一次模型调用前缀断一次**，整段重写提示缓存；会核对历史的模型先回一次 400，平台去掉更早的推理、在同一个 Turn 里
+重问（遗留 1191），人看到的是正常回答。之后照常只在末尾追加。回滚到 1.1.0 时同样断一次。在同一个会话文件上用两版 SDK 交替跑过
+（1.1.0 → 1.11.0 → 1.1.0，三种 api，会核对历史的假模型）。
+
+对智能体可见的另外两处：`find` 的路径模式改为相对搜索目录（1.6.0，`src/*.ts` 不再匹配 `pkg/src/a.ts`，要写 `**/src/*.ts`），内置提示词与
+Skill 没有教过旧写法；带上下文行的 `grep` 改由 ripgrep 给出上下文（1.5.1），`selfcheck-search-tools.mjs` 加了对应的检查（遗留 1168）。
 
 ## 3. 单一版本源
 
@@ -434,31 +470,21 @@ S10 方案写的目标是 1.0.2；开工时 npm `latest` 已是 **1.1.0**（1.0.
 - `packages/agent-host/package.json` 的 `devDependencies["@earendil-works/pi-ai"]`（遗留 900，2026-12-10）：只给
   `model-refusal.sdk.test.ts` 用，agent-host 运行时不装 pi-ai。同样是字面量，同一个脚本校验它等于 `pi.version`。
 
-依赖安全下限（2026-10-30，v0.50.0 发版前审计）：pi 1.1.0 到 1.4.0 都把 `undici` 钉死在 8.10.2，这个版本有 4 条
-high 通告。`deploy/worker-runtime/pi/package.json` 的 `overrides` 与根目录 `pnpm-workspace.yaml` 的 `overrides` 把它抬到
-`^8.12.2`。注意这只改了 `/opt/pi/node_modules` 和 pnpm 树里的那份；pi CLI 实际执行的 undici 是 esbuild 打进
-`dist/bundle/chunks/` 的那份，仍是 pi 构建时的 8.10.2，只有 pi 上游发版才能换掉。每次升级 pi：看新版
-`package.json` 的 `undici` 是否已经不低于 8.12.2，是的话删掉这两处 override；在 bundle 里
-`grep -l 'node_modules/undici/' dist/bundle/chunks/*` 确认它是否仍内联 undici。
+依赖安全下限：pi 把几个依赖钉死在某个精确版本，那个版本有安全通告时，用两处 `overrides` 抬上去——
+`deploy/worker-runtime/pi/package.json`（镜像里的 `/opt/pi/node_modules`）与根目录 `pnpm-workspace.yaml`（pnpm 树）。
+这换不掉 pi CLI 实际执行的那份：它内联在 `dist/bundle/chunks/` 里，只有 pi 上游发版才能换。pi 1.11.0 的情况：
 
-同样的下限还有 `minimatch`（2026-11-01，v0.54.0 发版前审计，#869）：pi 1.1.0 把它钉死在 10.2.6，有一条 moderate 通告
-GHSA-g3hv-75wg-m249（globparts 放大导致 DoS），10.x 没有修复版，两处 `overrides` 把它抬到 `^11.0.1`，#1692（2026-12-03）再抬到 `^11.0.8`（pi 只用具名导出
-`minimatch`，11 没变）。bundle 里内联的那份仍是 10.2.6：攻击者要能控制 glob 模式才能触发，pi 的模式来自配置，最坏是单个
-Worker 容器内的 CPU DoS。每次升级 pi：看新版 `package.json` 的 `minimatch` 是否已经不低于 11.0.8，是的话删掉这两处
-override；在 bundle 里 `grep -l 'GLOBSTAR' dist/bundle/chunks/*` 确认它是否仍内联 minimatch。
+| 包 | pi 1.11.0 钉的 | 我们的下限 | override | 在 bundle 里确认内联的那份 |
+|---|---|---|---|---|
+| `semver` | 7.8.5 | 7.8.6（GHSA-rfgr-cjwv-66j6，版本范围解析的 ReDoS，moderate） | **两处都有** | `grep -l 'SEMVER_SPEC_VERSION'`；仍是 7.8.5，要能控制传给它的范围字符串才能触发，最坏是单个 Worker 容器内的 CPU |
+| `ws` | 传递依赖，镜像的锁文件解析到 8.23.4 | 8.23.0（自动回 pong 不设上限，可耗尽内存） | 只在根目录，管内核与 agent-host | `grep -l 'maxPendingAutoPongs'` 找得到，是修复版 |
+| `undici` | 8.12.4 | 8.12.2（4 条 high） | 1.11.0 起不需要 | `grep -l 'node_modules/undici/'` |
+| `minimatch` | 11.0.13 | 11.0.8（GHSA-g3hv-75wg-m249 等，DoS） | 1.11.0 起不需要 | `grep -l 'GLOBSTAR'` |
+| `cross-spawn` | 7.1.2 | 7.1.0（Windows 上起批处理文件的命令注入） | 1.11.0 起不需要 | 镜像（Linux）上不出现 |
 
-同一次审计（#1692，2026-12-03）还加了 `ws`（`^8.23.0`，8.23 之前自动回 pong 不设上限，可耗尽内存）与 `cross-spawn`
-（`^7.1.0`，7.1 之前在 Windows 上起批处理文件时可注入命令）两处 override。bundle 里内联的两份换不掉：pi 在 Worker 里以
-`--mode rpc` 走 stdio，能对它连发 ping 的只有内部服务，最坏是单个 Worker 容器的内存；cross-spawn 的问题镜像（Linux）上不出现。
-每次升级 pi：看新版 `package.json` 的 `ws` 是否已经不低于 8.23.0、`cross-spawn` 是否不低于 7.1.0，是的话删掉对应的两处
-override；在 bundle 里 `grep -l 'maxPendingAutoPongs' dist/bundle/chunks/*` 找得到，说明内联的 ws 已是修复版。遗留 558 记着这三个包。
-
-`semver` 同样（2026-12-17，0.71.0 发版前审计）：pi 1.1.0 把它钉死在 7.8.5，有一条 moderate 通告 GHSA-rfgr-cjwv-66j6（版本范围解析的
-ReDoS）。#1802 只抬了根目录 `pnpm-workspace.yaml` 那份；这个锁文件 `pnpm audit` 读不到，是 Dependabot 告警报出来的。现在两处
-`overrides` 都是 `^7.8.6`，`scripts/pr-gate.mjs release` 也对 `deploy/worker-runtime/pi` 的锁文件跑 `npm audit`。bundle 里内联的那份
-仍是 7.8.5：要能控制传给它的范围字符串才能触发，最坏是单个 Worker 容器内的 CPU。每次升级 pi：看新版 `package.json` 的
-`semver` 是否已经不低于 7.8.6，是的话删掉这两处 override；在 bundle 里 `grep -l 'SEMVER_SPEC_VERSION' dist/bundle/chunks/*`
-确认它是否仍内联 semver。遗留 558 一并记着它。
+每次升级 pi：对照新版 `package.json` 的精确版本与这张表的下限，已经不低于下限的删掉对应的 override，再按最后一列看 bundle。
+根目录那份由 `pnpm audit` 看着；`deploy/worker-runtime/pi` 的锁文件 `pnpm audit` 读不到，`scripts/pr-gate.mjs release` 另跑
+`npm audit`。pi 1.1.0 时期这几个包都要抬，经过见遗留 523、558。
 
 这也是为什么没有用派发文字建议的"Dockerfile ARG"方案：ARG 的默认值仍然是硬编码字面量（除非
 再改 `docker-compose.yml` 的 build args，把版本号从 shell 传进去），并没有真正减少一份拷贝，
@@ -601,6 +627,8 @@ pi 本身没有运行时"回滚"的概念（它不是一个常驻服务，是每
    - S11 GO18a 遗留把契约升到 3（评审员只读内置工具，2.2）。同理，那之前构建的契约 2 镜像不能再设为活动或回滚到，只能整版
      回滚。只回滚 worker-supervisor 也不行：旧的 worker-supervisor 拒绝契约 3 的镜像，而且它的 spawn schema 是严格的，
      新内核给评审 Task 带的 `builtinTools` 会让它回 400。
+   - pi 1.1.0 与 1.11.0 的镜像都是契约 3，所以这次**可以只回滚运行时镜像**：保留 `nexttime-ai-worker-runtime:pi-1.1.0` 一个发布周期并留在
+     `WORKER_IMAGE_ALLOWLIST` 里，按上面的正路切回去。平台扩展在镜像里，会一起回到构建那个镜像时的版本。
 2. 代码侧回滚：`git revert` 升级 PR（`pi.version`、两个 package.json 字段、`pnpm-lock.yaml`
    一起回退），重新构建镜像。
 3. `.github/workflows/pi-drift.yml` 本身不涉及运行时，不需要回滚流程——它只在还没合并升级 PR 时

@@ -72,7 +72,7 @@ const MODEL_ADDRESS_MODULE = join(import.meta.dirname, 'model-address.ts');
 /** What `entrypoint.sh` runs with plain node, so these are compiled for it, as the image's are. */
 const PI_SETTINGS_MODULES = ['write-pi-settings', 'pi-settings'];
 
-/** Every path, relative to the stand-in `/`, pi 1.1.0 asks the file system about under `workspace/`
+/** Every path, relative to the stand-in `/`, pi 1.11.0 asks the file system about under `workspace/`
  *  and `tmp/` in the file-access test below. Anything else there fails it: before adding a line,
  *  check that pi only looks and never loads it (the tests above, docs/runbooks/pi-upgrade.md §2.6). */
 const KNOWN_PI_PATHS: readonly RegExp[] = [
@@ -95,6 +95,12 @@ const KNOWN_PI_PATHS: readonly RegExp[] = [
   /^tmp\/pi-agent\/(models|oauth|keybindings)\.json$/,
   /^tmp\/pi-agent\/(extensions|skills|prompts|themes|commands|hooks|tools)$/,
 ];
+
+/** `/tmp` itself pi may look at but not list: before it locks `models-store.json` (1.5.0) it resolves
+ *  the real path of the directory it is in, one `lstat` for each directory on the way. */
+function isKnownAccess({ call, path }: FileAccess): boolean {
+  return (call === 'lstat' && path === 'tmp') || KNOWN_PI_PATHS.some((known) => known.test(path));
+}
 
 const EXPECTED_TOOLS = ['bash', 'edit', 'find', 'grep', 'ls', 'platform_tool', 'read', 'write'];
 /** S11 GO18a P3: a Worker limited to reading files (`NEXTTIME_BUILTIN_TOOLS=read_only`). */
@@ -477,9 +483,18 @@ function expectOnlyPlatformResources(
   tools: readonly string[] = EXPECTED_TOOLS,
 ): void {
   expect(request).toBeDefined();
-  expect(request?.system).toContain(prompt);
-  expect(request?.system).not.toMatch(FOREIGN);
+  const system = request?.system ?? '';
+  expect(system).toContain(prompt);
+  expect(system).not.toMatch(FOREIGN);
   expect(request?.tools).toEqual(tools);
+  // What pi adds of its own (1.9.1): which model this is, and where. The first is made from the
+  // `models.json` in its config directory, which the agent can write to until the directory is
+  // rebuilt, so all of its text is compared.
+  const own = system.replace(/<skills>\n.*\n<\/skills>\n\n/s, '');
+  expect(own.match(/^<\w+>$/gm)).toEqual(['<model>', '<cwd>']);
+  expect(own).toContain(
+    `\n<model>\nYou are powered by the model fake-echo (provider: fake).\n</model>\n\n<cwd>\n${join(root, 'workspace')}\n</cwd>`,
+  );
 }
 
 /** pi's slash commands: Skills, prompt templates and extension commands (pi's built-in
@@ -501,8 +516,14 @@ function expectRebuiltAgentDir(settings = 'pi-settings.json'): void {
   );
 }
 
+/** What pi asked, of a path relative to the stand-in `/`. */
+interface FileAccess {
+  readonly call: string;
+  readonly path: string;
+}
+
 /** `fs-trace.mjs` for pi: where it writes, and the env that preloads it. */
-function traceFileAccess(): { env: Record<string, string>; touched(): string[] } {
+function traceFileAccess(): { env: Record<string, string>; touched(): FileAccess[] } {
   const log = join(root, 'fs-trace.log');
   return {
     env: {
@@ -510,12 +531,11 @@ function traceFileAccess(): { env: Record<string, string>; touched(): string[] }
       NEXTTIME_FS_TRACE: log,
     },
     touched() {
-      const paths = readFileSync(log, 'utf8')
-        .split('\n')
-        .map((line) => line.split('\t')[1] ?? '')
-        .filter((path) => path.startsWith(`${root}/`))
-        .map((path) => path.slice(root.length + 1));
-      return [...new Set(paths)].sort();
+      const lines = new Set(readFileSync(log, 'utf8').split('\n'));
+      return [...lines].sort().flatMap((line) => {
+        const [call = '', path = ''] = line.split('\t');
+        return path.startsWith(`${root}/`) ? [{ call, path: path.slice(root.length + 1) }] : [];
+      });
     },
   };
 }
@@ -684,13 +704,13 @@ describe('worker-runtime whitelist start (entrypoint.sh + real pi)', () => {
     await runtime.prompt('again');
     await runtime.request({ type: 'get_commands' });
 
-    const touched = trace.touched().filter((path) => /^(workspace|tmp)(\/|$)/.test(path));
+    const touched = trace.touched().filter(({ path }) => /^(workspace|tmp)(\/|$)/.test(path));
     expect(touched.length).toBeGreaterThan(0);
-    expect(touched.filter((path) => !KNOWN_PI_PATHS.some((known) => known.test(path)))).toEqual([]);
+    expect(touched.filter((access) => !isKnownAccess(access))).toEqual([]);
     // The trace sees what goes through node's `fs`; node's own compile cache does not. It is off.
     expect(readdirSync(join(root, 'tmp'))).toEqual(['pi-agent']);
     // An earlier step's files (S11 GO14) are only ever read by the agent's own tools.
-    expect(trace.touched().filter((path) => /^upstream(\/|$)/.test(path))).toEqual([]);
+    expect(trace.touched().filter(({ path }) => /^upstream(\/|$)/.test(path))).toEqual([]);
   }, 90_000);
 
   it('falls back to the image’s default prompt when the platform wrote none, still loading nothing else', async () => {

@@ -32,29 +32,24 @@ ignoredOptionalDependencies:
   - '@napi-rs/canvas'
 # Security floors for transitive dependencies (v0.50.0 pre-release audit, 2026-10-30). Each key
 # only matches the vulnerable range, so the override stops applying once the upstream range moves
-# past it and can then be deleted. undici 8 is pinned exactly by @earendil-works/pi-coding-agent
-# (1.1.0 through 1.4.0 all pin 8.10.2); the rest are in range of their parents and only need a
-# floor so the lockfile cannot fall back. deploy/worker-runtime/pi/package.json carries the same
-# undici floor for the worker-runtime image. The pi CLI itself runs an esbuild bundle with its own
-# inlined undici 8.10.2, which only an upstream pi release can replace (docs/runbooks/pi-upgrade.md §3).
-# minimatch (GHSA-g3hv-75wg-m249, globparts amplification DoS, 2026-11-01 pre-release audit) has no
-# patched 10.x; pi-coding-agent 1.1.0 pins exactly 10.2.6, so the floor lifts it to 11, whose `minimatch`
-# named export is unchanged. The pi bundle inlines its own copy, like undici above.
+# past it and can then be deleted. semver is pinned exactly by @earendil-works/pi-coding-agent
+# (1.11.0 pins 7.8.5; the undici, minimatch and cross-spawn it pins are past their advisories); the
+# rest are in range of their parents and only need a floor so the lockfile cannot fall back.
+# deploy/worker-runtime/pi/package.json carries the same semver floor for the worker-runtime image.
+# The pi CLI itself runs an esbuild bundle with its own inlined copies, which only an upstream pi
+# release can replace (docs/runbooks/pi-upgrade.md §3).
 # hono 4.13.16 and @hono/node-server 2.1.6 (0.69.0 pre-release audit, 2026-11-14) fix seven moderate and
 # low advisories in the copies the MCP SDK brings in (GHSA-4m76-xfj5-7975, GHSA-h7mg-cq63-vhpq,
 # GHSA-46wx-v44x-9hh2, GHSA-4h7h-rv7c-7m2v, GHSA-3gg2-335m-rxc6, GHSA-qv5m-9pm6-hqp3, GHSA-jpvv-r467-5p4w).
 # 2026-12-03 audit: ws 8.23.0 bounds automatic pong replies (memory-exhaustion DoS; the kernel and
-# agent-host serve WebSockets with it); minimatch 11.0.8 fixes the wildcard compile-time, pattern-cache
-# and escape() advisories; cross-spawn 7.1.0 fixes command injection when spawning batch files on Windows
-# (the copy the MCP SDK and pi bring in).
+# agent-host serve WebSockets with it).
 # 2026-12-17 audit (0.71.0): vite 7.3.8 fixes GHSA-p4f5-76q4-ffq7 (critical; vite runs as the dev server
 # and in the console's build stage, the caddy image carries only the built files) through the direct
 # ranges in package.json, so no override; semver 7.8.6 fixes the
-# range-parsing ReDoS GHSA-rfgr-cjwv-66j6 in the copy fastify and dependency-cruiser bring in.
+# range-parsing ReDoS GHSA-rfgr-cjwv-66j6 in the copy fastify, dependency-cruiser and pi bring in.
 # parse5 (0.73.0 pre-release audit): GHSA-wp8c-jm64-5g84, a parsing DoS. Tests only: jsdom, under
 # vitest and packages/web's unit tests, is the one thing that brings it in; no image carries it.
 overrides:
-  'undici@>=8.0.0 <8.12.2': ^8.12.2
   'body-parser@>=2.0.0 <2.4.0': ^2.4.0
   'qs@>=6.7.0 <6.16.1': ^6.16.1
   'ip-address@>=10.0.0 <10.7.4': ^10.7.4
@@ -62,8 +57,6 @@ overrides:
   'hono@<4.13.16': ^4.13.16
   'fast-uri@>=3.0.0 <3.1.9': ^3.1.9
   'fast-uri@>=4.0.0 <4.2.3': ^4.2.3
-  'minimatch@>=10.0.0 <11.0.8': ^11.0.8
   'ws@>=8.0.0 <8.23.0': ^8.23.0
-  'cross-spawn@>=7.0.0 <7.1.0': ^7.1.0
   'semver@>=7.0.0 <7.8.6': ^7.8.6
   'parse5@>=7.0.0 <8.1.1': ^8.1.1
