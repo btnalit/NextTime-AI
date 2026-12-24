@@ -163,9 +163,9 @@ GitHub，所以分工、认领、评审请求和交接都落在这两处。一�
    <!-- review-verdict seat=<席位> head=<当前 head 的 sha，至少 7 位> verdict=pass|block [ref=<参照>] -->
    ```
 
-   `ref` 写这次裁定对照的是什么：`stage.json` 里一份输入的 id（例如一轮设计稿），或 `review-map.json` 的 `verdictRef.plain`
+   `ref` 写这次裁定对照的是什么：`stage.json` 里一行输入的 id（输入按节记，例如设计稿的外壳一页是 `design-round-4.p2`），或 `review-map.json` 的 `verdictRef.plain`
    列出的词（`dod`：只对照可用性清单，这个 PR 不来自任何登记的输入）。`verdictRef.seats` 列出的席位（现在是 UX）从 `verdictRef.since`
-   起给的 pass 必须带；PR 认领的任务来自某份输入时，`ref` 必须是那份输入，写 `dod` 不过门。
+   起给的 pass 必须带；PR 认领的任务来自某几行输入时，`ref` 必须是其中一行，写 `dod` 不过门。
    起因是 2026-12-23：控制台 PR 一直对照可用性清单验收，而活来自维护者的设计稿，没有哪条裁定说过对照的是哪一个。
    对照得对不对仍由席位判断，门只查说没说、说的是不是这个 PR 的输入。
 
@@ -425,7 +425,8 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 5. 维护者把会话最后打印的结果块贴回来。合并线程据此在一个记录 PR 里更新 `loop.json` 的 `host`、
    `STATUS.md`，并归档主机已走过的 §3 小节（§6）。
 
-请维护者在主机上跑的新旅程，先有对应的 staging 场景再交给他：旅程的提示词文档写明场景名和最近一次通过的运行，没有就不交
+请维护者在主机上跑的新旅程，先有对应的 staging 场景再交给他：这条现在由旅程表的守卫查（§2.3，主机一格写了内容而 staging 一格既没有场景也没写不适用就红），
+旅程的提示词文档仍写明场景名和最近一次通过的运行（2026-12-23，维护者：不能全靠手工测试；场景见 `host-accept-real-model.md` §10）。
 （2026-12-23，维护者：不能全靠手工测试；场景见 `host-accept-real-model.md` §10）。
 
 `release.md` §3 的新小节第一行写：

@@ -5,9 +5,9 @@
 按角色读，不整套读（2026-12-23 量过：照「先读完 STATUS」的旧规则，入口材料约 11 万 token，新线程还没读代码就到了换线程的线）。
 本文件每个角色都读全：底线、红线、合并与权限的边界都在这里。
 
-- **作者**（做 `docs/state/stage.json` 队列里的一项）：读这一项所在车道的队列、点名它的输入行（`inputs` 里 `tasks` 含它的行，
-  `source` 写着该读哪份文档的哪一节）和 `docs/state/journeys.json` 里 `task` 是它的缺口；`docs/STATUS.md` 只读 §3「当前波次」，
-  id 是遗留号时加遗留表里那一行；`docs/runbooks/dev-loop.md` 读 §2.2、§3。上一个线程留了一页交接的，先读它。
+- **作者**（做 `docs/state/stage.json` 队列里的一项）：先跑 `node scripts/task-brief.mjs <任务 id>`，它打印这一项、它等谁、
+  点名它的输入行和该读的小节、它要补的验证缺口；照着读那几节。`docs/STATUS.md` 只读 §3「当前波次」，
+  `docs/runbooks/dev-loop.md` 读 §2.2、§3。上一个线程留了一页交接的，先读它。
 - **评审席位**：被评的 PR、`dev-loop.md` §3、本席位的评审心得。
 - **合并线程、协调线程、巡检**：`docs/STATUS.md` 与 `dev-loop.md` 全文。
 - **不在队列里的工作**（主机会话、一次性的调查）：`docs/STATUS.md` §1、§3，再读与任务相关的 `docs/development-tasks.md` 小节与

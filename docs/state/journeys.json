@@ -13,12 +13,15 @@
         "pr": {
           "covered": [
             { "file": "packages/web/e2e/journeys/01-entry-agent.spec.ts" },
-            { "file": "packages/web/e2e/chat.spec.ts" }
+            { "file": "packages/web/e2e/chat.spec.ts" },
+            { "file": "packages/web/e2e/journeys/24-several-chats.spec.ts" }
           ]
         },
         "staging": {
-          "covered": [{ "file": "scripts/accept_s1.sh" }],
-          "gaps": [{ "what": "同一个人三个对话同时发，三个都有回复：并发只测了两个不同的人", "task": "遗留 1180", "gate": true }]
+          "covered": [
+            { "file": "scripts/accept_s1.sh" },
+            { "file": "scripts/lib/accept-s2-several-chats.sh", "has": "several_chats_step" }
+          ]
         },
         "real": {
           "covered": [
@@ -122,7 +125,7 @@
             { "file": "packages/web/e2e/journeys/10-admin-agent-pack.spec.ts" },
             { "file": "packages/web/e2e/journeys/14-pack-lifecycle.spec.ts" }
           ],
-          "gaps": [{ "what": "收到它做不了的请求时怎么回、页面怎么指路（遗留 1184）", "task": "console-8" }]
+          "gaps": [{ "what": "收到它做不了的请求时怎么回、页面怎么指路（遗留 1184）", "task": "console-13c" }]
         },
         "staging": {
           "covered": [
@@ -198,13 +201,12 @@
           "covered": [
             { "file": "packages/web/e2e/00-gates/screenshot.spec.ts" },
             { "file": "packages/web/src/styles/tokens-contrast.test.ts" },
-            { "file": "packages/web/src/narrow-tables.guard.test.ts" }
+            { "file": "packages/web/src/narrow-tables.guard.test.ts" },
+            { "file": "packages/web/e2e/00-gates/content.spec.ts", "has": "expectControlsAligned" },
+            { "file": "packages/web/src/table-headers.guard.test.ts" },
+            { "file": "packages/web/e2e/00-gates/content.spec.ts", "has": "flat colour: page, primary button, active navigation item" }
           ],
-          "gaps": [
-            { "what": "对齐、缺表头没有断言", "task": "console-align" },
-            { "what": "有没有照设计稿的令牌没有断言", "task": "console-7a", "gate": true },
-            { "what": "表格操作列守卫", "task": "console-8" }
-          ]
+          "gaps": [{ "what": "表格操作列守卫", "task": "console-8" }]
         },
         "staging": { "na": "外观不随部署变，web-e2e 已对真实内核跑" },
         "real": { "na": "不经过模型" },
@@ -216,8 +218,10 @@
       "name": "pi 运行时升级",
       "layers": {
         "pr": {
-          "covered": [{ "file": "packages/platform-extension/src/runtime-whitelist.test.ts" }],
-          "gaps": [{ "what": "漂移检测的失败只记在一个 issue 里，巡检看不到", "task": "遗留 1188" }]
+          "covered": [
+            { "file": "packages/platform-extension/src/runtime-whitelist.test.ts" },
+            { "file": "docs/state/soft-fail.json", "has": "pi-drift.yml" }
+          ]
         },
         "staging": { "covered": [{ "file": "scripts/staging-rehearsal.sh", "has": "worker-runtime" }] },
         "real": { "gaps": [{ "what": "现有的发版回归在 pi 1.11.0 上跑一轮", "task": "pi-1.11.0", "gate": true }] },
