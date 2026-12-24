@@ -317,11 +317,14 @@ jobs:
             # audit line lists them all (compose-logs.txt)
             sed -n 's/^[[:space:]]*\(-[[:space:]]*\)\{0,1\}id:[[:space:]]*\([^#]*\).*$/\2/p' "$dir/llm-providers.yaml" | tr -d "\"'" | sed 's/[[:space:]]*$//'
             sed -n 's/^[[:space:]]*upstream_base_url:[[:space:]]*\(.*\)$/\1/p' "$dir/llm-providers.yaml" | tr -d "\"'"
+          } | grep -v '^$' | sort -u >"$dir/scrub"
+          # Kept apart from the names: scripts/scrub-logs.mjs looks for names inside those only.
+          {
             # every line's value (a bare line is the key itself — staging-rehearsal.sh --real-env)
             sed -E 's/^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=//; s/[[:space:]]+#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//' "$dir/llm-proxy.env" |
               tr -d "\"'\r" | grep -E '^.{8,}$' || true
-          } | grep -v '^$' | sort -u >"$dir/scrub"
-          while IFS= read -r s; do echo "::add-mask::$s"; done <"$dir/scrub"
+          } | sort -u >"$dir/scrub-keys"
+          cat "$dir/scrub" "$dir/scrub-keys" | while IFS= read -r s; do echo "::add-mask::$s"; done
           echo "enabled=true" >>"$GITHUB_OUTPUT"
 
       - name: Rehearse ${{ needs.plan.outputs.from }} -> ${{ needs.plan.outputs.to }}
@@ -366,17 +369,20 @@ jobs:
         if: ${{ always() }}
         run: |
           set -u
-          out="$RUNNER_TEMP/staging-logs"
+          # Gathered beside the directory that is uploaded and moved there once scrubbed: a run
+          # cancelled in between uploads nothing.
+          out="$RUNNER_TEMP/staging-logs.collecting"
           mkdir -p "$out"
           sudo sh -c "cp -r '$RUNNER_TEMP/staging/logs/.' '$out/' 2>/dev/null; cd '$RUNNER_TEMP/staging/NextTime-AI' 2>/dev/null && docker compose ps -a > '$out/compose-ps.txt' 2>&1; docker compose logs --no-color --timestamps > '$out/compose-logs.txt' 2>&1" || true
           sudo chown -R "$(id -u):$(id -g)" "$out"
           if [ -f "$RUNNER_TEMP/real/scrub" ]; then
             # Logs that could not be scrubbed are not uploaded.
-            node "$GITHUB_WORKSPACE/scripts/scrub-logs.mjs" "$RUNNER_TEMP/real/scrub" "$out" ||
+            node "$GITHUB_WORKSPACE/scripts/scrub-logs.mjs" "$RUNNER_TEMP/real/scrub" "$RUNNER_TEMP/real/scrub-keys" "$out" ||
               { echo "::error::could not scrub the logs of the real-model run; they are not uploaded"; rm -rf "$out"; }
           fi
           sudo rm -rf "$RUNNER_TEMP/real"
-          ls -la "$out" || true
+          [ ! -d "$out" ] || mv "$out" "$RUNNER_TEMP/staging-logs"
+          ls -la "$RUNNER_TEMP/staging-logs" || true
 
       - name: Upload logs
         if: ${{ always() }}

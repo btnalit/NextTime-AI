@@ -1,10 +1,12 @@
 // scripts/scrub-logs.mjs — takes the names of the model under test out of a directory of logs before
-// it is uploaded: `node scripts/scrub-logs.mjs <file of values, one per line> <directory>`
+// it is uploaded: `node scripts/scrub-logs.mjs <names> <keys> <directory>`, two files of values, one
+// per line
 // (.github/workflows/staging.yml "Collect logs"; docs/runbooks/staging-rehearsal.md §4).
 //
-// The values are the exact spellings the configuration has: model ids, provider names, upstream
-// URLs, keys. A log mostly repeats those, but a model writing prose does not: it may call itself by
-// its family name, capitalised, without the version. So each value goes in any case, and so does
+// The names are the exact spellings the configuration has: model ids, provider names, upstream URLs.
+// The keys are what the secrets file holds; they go whole, there is no name to look for in one. The
+// caller says which is which: a long model id cannot be told from a key by its looks. A log mostly repeats those, but a model writing prose does not: it may call itself by
+// its family name, capitalised, without the version or run into it (`ZephyrionV4`). So each value goes in any case, and so does
 // every name inside one that is not an ordinary word (`stem`). On TEXT lines — a model's own words
 // (scripts/lib/accept-s2-real-journeys.sh) — the well-known makers and families go too, whichever
 // one is under test: a gateway's configuration need not name who made the model behind it.
@@ -26,7 +28,7 @@ const ORDINARY = new Set(
 );
 
 const KNOWN =
-  'anthropic claude openai chatgpt gpt gemini google deepseek qwen alibaba tongyi 通义 千问 阿里 kimi moonshot 月之暗面 glm zhipu 智谱 minimax doubao 豆包 bytedance 字节跳动 hunyuan 混元 ernie 文心 mistral llama grok xai'.split(
+  'anthropic claude openai chatgpt gpt gemini google deepseek qwen alibaba tongyi 通义 千问 阿里 kimi moonshot 月之暗面 glm zhipu 智谱 minimax opus sonnet haiku doubao 豆包 bytedance 字节跳动 hunyuan 混元 ernie 文心 mistral llama grok xai'.split(
     ' ',
   );
 
@@ -50,25 +52,21 @@ const anyOf = (words, wrap) =>
           .join('|'),
         'gi',
       );
-const asWord = (w) => (/^[a-z]+$/i.test(w) ? `(?<![A-Za-z])${w}(?![A-Za-z])` : w);
+/** A name of five letters or more goes wherever it stands; a shorter one is part of too many words. */
+const asName = (w) => (w.length >= 5 ? w : `(?<![A-Za-z])${w}(?![A-Za-z])`);
 
-/** `text` and `values` in, the text without them out. A value that is a key (it is in no id, name or
- *  URL) goes whole; there is no name in it to take out separately. */
-export function scrubber(values) {
-  const whole = anyOf(values.filter(Boolean), (w) => w);
-  const parts = anyOf(values.filter((v) => !looksLikeKey(v)).flatMap(stems), asWord);
-  const known = anyOf(KNOWN, asWord);
+/** Text in, the text without the names and the keys out. */
+export function scrubber(names, keys = []) {
+  const whole = anyOf([...names, ...keys].filter(Boolean), (w) => w);
+  const parts = anyOf(names.flatMap(stems), asName);
+  const known = anyOf(KNOWN, (w) => w);
   return (text) => {
     let out = text;
     if (whole) out = out.replace(whole, REDACTED);
     if (parts) out = out.replace(parts, REDACTED);
-    return out.replace(/^TEXT .*$/gm, (line) => line.replace(known, REDACTED));
+    // Not `.*$`: that stops at a carriage return inside the line.
+    return out.replace(/^TEXT [^\n]*/gm, (line) => line.replace(known, REDACTED));
   };
-}
-
-/** A long value without a URL's or an id's separators between words: random letters, no names. */
-function looksLikeKey(value) {
-  return value.length >= 32 && !/^https?:/.test(value);
 }
 
 function files(dir) {
@@ -79,8 +77,8 @@ function files(dir) {
   });
 }
 
-export function scrubDirectory(values, dir) {
-  const scrub = scrubber(values);
+export function scrubDirectory(names, keys, dir) {
+  const scrub = scrubber(names, keys);
   let changed = 0;
   for (const path of files(dir)) {
     const before = readFileSync(path, 'latin1');
@@ -93,14 +91,16 @@ export function scrubDirectory(values, dir) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [list, dir] = process.argv.slice(2);
-  const values = readFileSync(list, 'utf8')
-    .split('\n')
-    .map((v) => v.trim())
-    .filter(Boolean);
-  if (values.length === 0) {
-    console.error('scrub-logs: the list of values is empty');
+  const [namesFile, keysFile, dir] = process.argv.slice(2);
+  const read = (file) =>
+    readFileSync(file, 'utf8')
+      .split('\n')
+      .map((v) => v.trim())
+      .filter(Boolean);
+  const [names, keys] = [read(namesFile), read(keysFile)];
+  if (names.length === 0 || keys.length === 0) {
+    console.error('scrub-logs: the list of names or the list of keys is empty');
     process.exit(1);
   }
-  console.log(`scrub-logs: ${scrubDirectory(values, dir)} file(s) changed`);
+  console.log(`scrub-logs: ${scrubDirectory(names, keys, dir)} file(s) changed`);
 }
