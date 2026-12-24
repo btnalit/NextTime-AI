@@ -18683,6 +18683,25 @@
                     "maxItems": 16,
                     "type": "array"
                   },
+                  "deliverable": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "step": {
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "step",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
                   "steps": {
                     "items": {
                       "anyOf": [
@@ -21283,6 +21302,20 @@
                         "definitionId": {
                           "minLength": 1,
                           "type": "string"
+                        },
+                        "deliverable": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "field"
+                          ],
+                          "type": "object"
                         },
                         "dependsOn": {
                           "items": {
@@ -33471,6 +33504,25 @@
                   "maxItems": 16,
                   "type": "array"
                 },
+                "deliverable": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "field": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "step": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "step",
+                    "field"
+                  ],
+                  "type": "object"
+                },
                 "steps": {
                   "items": {
                     "anyOf": [
@@ -35127,7 +35179,8 @@
                         "admission_blocked",
                         "stops_live_work",
                         "unresolvable",
-                        "approval_step_changed"
+                        "approval_step_changed",
+                        "deliverable_changed"
                       ],
                       "type": "string"
                     },
@@ -36954,6 +37007,25 @@
               },
               "maxItems": 16,
               "type": "array"
+            },
+            "deliverable": {
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "step": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "step",
+                "field"
+              ],
+              "type": "object"
             },
             "steps": {
               "items": {
@@ -58924,6 +58996,20 @@
                               "minLength": 1,
                               "type": "string"
                             },
+                            "deliverable": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "field": {
+                                  "maxLength": 128,
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "field"
+                              ],
+                              "type": "object"
+                            },
                             "dependsOn": {
                               "items": {
                                 "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
@@ -60263,6 +60349,20 @@
                         "definitionId": {
                           "minLength": 1,
                           "type": "string"
+                        },
+                        "deliverable": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "field"
+                          ],
+                          "type": "object"
                         },
                         "dependsOn": {
                           "items": {
