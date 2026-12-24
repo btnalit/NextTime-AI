@@ -903,6 +903,18 @@ describe('Sidebar', () => {
       expect(onSwitchWorkspace).toHaveBeenCalledWith('ws-3');
     });
 
+    it('Enter opens the option the arrows moved to, and not while an input method is composing', () => {
+      const onSwitchWorkspace = vi.fn();
+      renderSwitcher({ onSwitchWorkspace, memberships: [...MEMBERSHIPS, GAMMA] });
+      fireEvent.click(screen.getByTestId('workspace-switcher'));
+      const box = screen.getByRole('combobox', { name: '搜索工作区' });
+      fireEvent.keyDown(box, { key: 'ArrowDown' });
+      fireEvent.keyDown(box, { key: 'Enter', isComposing: true });
+      expect(onSwitchWorkspace).not.toHaveBeenCalled();
+      fireEvent.keyDown(box, { key: 'Enter' });
+      expect(onSwitchWorkspace.mock.calls).toEqual([['ws-2']]);
+    });
+
     it('tells two workspaces of one name apart by a short id', () => {
       renderSwitcher({ memberships: [...MEMBERSHIPS, { ...GAMMA, workspaceName: 'Beta' }] });
       fireEvent.click(screen.getByTestId('workspace-switcher'));

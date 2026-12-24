@@ -42,6 +42,12 @@ describe('kit/markdown-lazy', () => {
     expect(performance.now() - start).toBeLessThan(100);
   });
 
+  it('decides at once on a footnote label that is one long run of escapes', () => {
+    const start = performance.now();
+    expect(isNestedTooDeep(`[^${'\\a'.repeat(64_000)}`)).toBe(false);
+    expect(performance.now() - start).toBeLessThan(100);
+  });
+
   it('renders ordinary nesting, rules and wide tables', async () => {
     const text = [
       '> > - 引用里的列表',

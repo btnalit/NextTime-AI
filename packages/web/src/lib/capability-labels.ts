@@ -745,7 +745,7 @@ export const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     enHint: 'Rejects a pending action request, optionally with a reason.',
   },
   list_pending: {
-    zh: '查看待我审批',
+    zh: '查看待审批的动作',
     en: 'Pending approvals',
     zhHint: '列出等待你审批的动作请求。',
     enHint: 'Lists the action requests awaiting your approval.',
