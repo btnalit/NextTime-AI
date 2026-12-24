@@ -8,13 +8,18 @@ import { visibilityKeyOf } from './draft-viewer.js';
  * application/gateway/visibility-key.guard.test (pure, no DB): `get_entry_context`'s
  * `visibilityKey` (draft-viewer.ts) says that what a person may read of the graph may have become
  * less, and the entry extension then stops sending the state it wrote under the old value. It is
- * computed from the reader alone. That is enough only while a Fact, once readable, does not become
- * private by itself: a Fact is as private as the Sources behind it, and nothing changes a Source's
- * `visibility` or `owner_principal_id` after it is registered.
+ * computed from the reader and a number for the read rules. That is enough only while a Fact, once
+ * readable, does not become private by itself. A Fact is as private as the Sources behind it, so
+ * three things are held here; when one turns red:
  *
- * If this turns red, somebody gave Sources such a change. `visibilityKeyOf` must then change with
- * it (for everyone who could read the Source before), or the state already in their sessions keeps
- * naming those Facts.
+ *   - a Source's `visibility` or `owner_principal_id` can change after it is registered: the key
+ *     must change with it, for everyone who could read the Source before;
+ *   - a migration rewrote `link_visible_to_caller`: raise `VISIBILITY_RULES` if it hides anything
+ *     it did not hide before, then name that migration here;
+ *   - another file records Sources on activities: make sure it cannot add one to an activity that
+ *     already has Facts, which would hide them from their readers, then list it here.
+ *
+ * Otherwise the state already in people's sessions keeps naming Facts they may no longer read.
  */
 
 const KERNEL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -29,7 +34,11 @@ const READERS_COLUMN = /"?\b(?:visibility|owner_principal_id)\b"?\s*(?:=(?!=)|,|
 function changesReaders(sql: string): boolean {
   return SOURCE_CHANGES.some((pattern) =>
     [...sql.matchAll(pattern)].some(([, assignments = '']) =>
-      READERS_COLUMN.test(assignments.split(/\b(?:from|where|returning)\b/i)[0] as string),
+      READERS_COLUMN.test(
+        assignments
+          .replace(/\(\s*select\b[^()]*\)/gi, '')
+          .split(/\b(?:from|where|returning)\b/i)[0] as string,
+      ),
     ),
   );
 }
@@ -61,23 +70,53 @@ describe('visibilityKeyOf', () => {
   });
 });
 
+const SOURCES = filesUnder(path.join(KERNEL, 'src'), '.ts');
+const MIGRATIONS = filesUnder(path.join(KERNEL, 'migrations'), '.sql');
+
+function matching(files: string[], matches: (text: string) => boolean): string[] {
+  return files
+    .filter((file) => matches(readFileSync(file, 'utf8')))
+    .map((file) => path.relative(KERNEL, file))
+    .sort();
+}
+
+describe('a Fact’s readers never become fewer by themselves', () => {
+  it('the rule that reads a Fact’s privacy is the one VISIBILITY_RULES stands for', () => {
+    const defines =
+      /\bcreate\s+(?:or\s+replace\s+)?function\s+(?:public\.)?link_visible_to_caller\b/i;
+    expect(matching(MIGRATIONS, (text) => defines.test(text))).toEqual([
+      'migrations/core/0013_link_visibility_security_definer.sql',
+      'migrations/core/0042_definer_functions_bound_to_workspace.sql',
+    ]);
+  });
+
+  it('only these files record a Source on an activity', () => {
+    const records = /\brecordSourceObservation\b|\binsert\s+into\s+(?:public\.)?"?observations\b/i;
+    expect(matching(SOURCES, (text) => records.test(text))).toEqual([
+      'src/application/attachment/reads.ts',
+      'src/application/eval/summary.ts',
+      'src/application/gateway/fact-author.ts',
+      'src/application/gateway/ingest-handlers.ts',
+      'src/application/gateway/observed-facts.ts',
+      'src/application/goal/platform-observation.ts',
+      'src/application/task/gate-observation.ts',
+      'src/application/task/result.ts',
+      'src/substrate/epistemic/index.ts',
+      'src/substrate/epistemic/sources.ts',
+    ]);
+  });
+});
+
 describe('a Source’s readers never change after it is registered', () => {
   it('no kernel statement and no migration changes sources.visibility or owner_principal_id', () => {
-    const files = [
-      ...filesUnder(path.join(KERNEL, 'src'), '.ts'),
-      ...filesUnder(path.join(KERNEL, 'migrations'), '.sql'),
-    ];
-    expect(files.length).toBeGreaterThan(100);
-    expect(
-      files
-        .filter((file) => changesReaders(readFileSync(file, 'utf8')))
-        .map((file) => path.relative(KERNEL, file)),
-    ).toEqual([]);
+    expect(SOURCES.length + MIGRATIONS.length).toBeGreaterThan(100);
+    expect(matching([...SOURCES, ...MIGRATIONS], changesReaders)).toEqual([]);
   });
 
   it.each([
     'update sources set visibility = $3 where workspace_id = $1 and id = $2',
     'UPDATE public.sources s\n   SET uri = $3,\n       owner_principal_id = p.id\n  FROM principals p',
+    "update sources set uri = (select uri from other where id = $1), visibility = 'private'",
     'update "sources" set (uri, visibility) = ($3, $4) where id = $2',
     "insert into sources (id, visibility) values ($1, 'private')\n on conflict (id) do update set visibility = excluded.visibility",
   ])('recognizes %j', (sql) => {

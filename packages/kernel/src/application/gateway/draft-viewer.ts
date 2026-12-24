@@ -94,16 +94,24 @@ export async function graphReadViewerOf(
 }
 
 /**
+ * Raise it when a read rule gets narrower without a new input in the viewer: a rewritten
+ * `link_visible_to_caller`, or a stricter rule for Operation drafts. Every session then starts its
+ * state over once.
+ */
+const VISIBILITY_RULES = 1;
+
+/**
  * What a reader may see of the graph, as one opaque value (legacy 1195): it changes when that may
  * have become less, or more. The entry extension keeps the state it told the model in the session
  * and compares this value with the one each piece was written under. Digested from the whole viewer
- * of the graph reads, so an input added there changes it too; the role's name is not in it, because
+ * of the graph reads, so an input added there changes it too (as long as JSON can carry it: not a `Set` or
+ * a `Map`); the role's name is not in it, because
  * most role changes leave the graph reads as they were. `visibility-key.guard.test.ts` holds what
  * else it rests on.
  */
 export function visibilityKeyOf(workspaceId: string, viewer: GraphReadViewer): string {
   return createHash('sha256')
-    .update(JSON.stringify([workspaceId, viewer]), 'utf8')
+    .update(JSON.stringify([VISIBILITY_RULES, workspaceId, viewer]), 'utf8')
     .digest('hex');
 }
 
