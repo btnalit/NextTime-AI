@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
@@ -46,6 +46,9 @@ const CONTEXT_WINDOW = 200_000;
 const NEARLY_FULL = CONTEXT_WINDOW - 500;
 const COMPACTION = { enabled: true, reserveTokens: 1_000, keepRecentTokens: 60 };
 const TITLE = 'NextTime entry context';
+const INTERACTIVE_TITLE = 'NextTime interactive-session context';
+/** What only the live context says. */
+const STATE = /fact-\d|NextTime (?:entry|interactive-session) context/;
 const TOO_LONG = `prompt is too long: 210000 tokens > ${CONTEXT_WINDOW} maximum`;
 
 const ENV_KEYS = ['NEXTTIME_MODE', 'KERNEL_URL', 'CAPABILITY_HANDLE', 'WORKSPACE_ID', 'TASK_ID'];
@@ -293,7 +296,7 @@ describe.each(PROTOCOLS)('only the end of a conversation changes ($protocol)', (
   function expectSummarizedWithoutState(): void {
     const made = summaries().map(text).join('\n');
     expect(made).toContain('opening question');
-    expect(made).not.toMatch(/fact-\d|entry context/);
+    expect(made).not.toMatch(STATE);
     const after = model.requests.findLastIndex(isSummaryRequest) + 1;
     expect(text(model.requests[after])).toContain('Written in full again');
     expect(text(model.requests[after])).toContain('fact-40');
@@ -576,21 +579,116 @@ describe.each(PROTOCOLS)('only the end of a conversation changes ($protocol)', (
     });
   });
 
-  // Not there yet (legacy 1194): interactive mode still puts its context into each request.
-  it('interactive mode: a change breaks it, and every Turn is still answered', async () => {
-    process.env.NEXTTIME_MODE = 'interactive';
-    await open([LOOK, LOOK, LOOK, { text: '1' }, LOOK, { text: '2' }]);
-    during = [
-      () => {
-        state = facts(41);
+  // Its state is kept in the process, not in the session file (legacy 1194).
+  describe('interactive mode', () => {
+    beforeEach(() => {
+      process.env.NEXTTIME_MODE = 'interactive';
+    });
+
+    afterEach(() => {
+      const file = readFileSync(String(session?.sessionManager.getSessionFile()), 'utf8');
+      expect(file).toContain('first');
+      expect(file).not.toMatch(STATE);
+    });
+
+    it('never breaks it, whatever changes in the live context, in a Turn and between Turns', async () => {
+      await open([LOOK, LOOK, LOOK, { text: '1' }, { text: '2' }, LOOK, { text: '3' }]);
+      const tasks = (status: string) => [{ taskId: 't-1', status, summary: `RESULT ${status}` }];
+      during = [
+        () => {
+          state = { ...facts(41), tasks: tasks('running'), visibilityKey: 'key-1' };
+        },
+        () => {
+          state = 'unavailable';
+        },
+        () => {
+          state = { ...facts(41), tasks: tasks('completed'), visibilityKey: 'key-1' };
+        },
+      ];
+      expect(await ask('first')).toBe('1');
+      state = { ...facts(42), visibilityKey: 'key-1' };
+      expect(await ask('second')).toBe('2');
+      expect(await ask('third')).toBe('3');
+
+      expect(breaks()).toEqual([]);
+      expect(refusals()).toBe(0);
+      expect(cuts()).toEqual([]);
+      expect(last()).toContain('RESULT completed');
+      expect(last()).toContain('fact-42');
+    });
+
+    it('breaks it once when pi is started again on the conversation: the context in full, and no refused call', async () => {
+      await open([LOOK, { text: '1' }, { text: '2' }, LOOK, { text: '3' }, { text: '4' }]);
+      expect(await ask('first')).toBe('1');
+      state = { ...facts(41), visibilityKey: 'key-1' };
+      expect(await ask('second')).toBe('2');
+      await restart();
+      expect(await ask('third')).toBe('3');
+      expect(await ask('fourth')).toBe('4');
+
+      expect(breaks()).toEqual([4]);
+      expect(refusals()).toBe(0);
+      expect(cuts()).toEqual([{ reason: 'resumed' }]);
+      expect(last().split(`## ${INTERACTIVE_TITLE}`)).toHaveLength(2);
+      expect(last()).toContain('Written in full again');
+      expect(last()).toContain('fact-41');
+    });
+
+    it('breaks it once when the person may read less: nothing of the earlier state is sent any more', async () => {
+      await open([LOOK, { text: '1' }, LOOK, { text: '2' }, { text: '3' }]);
+      during = [
+        () => undefined,
+        () => {
+          state = { tasks: [{ taskId: 't-1', status: 'running' }], visibilityKey: 'key-2' };
+        },
+      ];
+      expect(await ask('first')).toBe('1');
+      expect(await ask('second')).toBe('2');
+      expect(await ask('third')).toBe('3');
+
+      expect(text(model.requests[2])).toContain('fact-40');
+      for (const request of model.requests.slice(3)) expect(text(request)).not.toMatch(/fact-\d/);
+      expect(last()).toContain('t-1');
+      expect(breaks()).toEqual([4]);
+      expect(refusals()).toBe(0);
+      expect(cuts()).toEqual([{ reason: 'visibility' }]);
+      expect(text(model.requests[3])).not.toMatch(/signature-|encrypted-|reasoning \d/);
+    });
+
+    it.each<[string, FakeModelReply[]]>([
+      ['in the middle of a Turn', [{ ...LOOK, inputTokens: NEARLY_FULL }, LOOK, { text: '2' }]],
+      ['between two Turns', [LOOK, { text: '2', inputTokens: NEARLY_FULL }]],
+      ['for a call that was too long', [LOOK, { error: TOO_LONG }, { text: '2' }]],
+    ])(
+      'breaks it once for a compaction %s, with the context in full after it',
+      async (_when, replies) => {
+        await open([...SETTLED, ...replies, { text: '3' }, { text: '4' }]);
+        await settle();
+        expect(await ask('first')).toBe('2');
+        expect(await ask('second')).toBe('3');
+        expect(await ask('third')).toBe('4');
+        expectSummarizedWithoutState();
+        expect(breaks()).toHaveLength(1);
+        expect(refusals()).toBeLessThanOrEqual(checksHistory ? 1 : 0);
       },
-    ];
-    expect(await ask('first')).toBe('1');
-    state = facts(42);
-    expect(await ask('second')).toBe('2');
-    expect(last()).toContain('fact-42');
-    expect(breaks()).not.toEqual([]);
-    expect(refusals() > 0).toBe(checksHistory);
+    );
+
+    it('back to an earlier point of the conversation: what was sent up to there is repeated as it was', async () => {
+      await open([LOOK, { text: '1' }, { text: '2' }, { text: '3' }]);
+      expect(await ask('first')).toBe('1');
+      const answered = entries().at(-1)?.id ?? '';
+      state = { ...facts(41), visibilityKey: 'key-1' };
+      expect(await ask('the way not taken')).toBe('2');
+      await session?.navigateTree(answered, {});
+      expect(await ask('third')).toBe('3');
+
+      const [, before, , after] = model.requests.map(promptParts);
+      expect(after?.slice(0, before?.length)).toEqual(before);
+      expect(last()).not.toContain('the way not taken');
+      expect(last()).toContain('fact-41');
+      expect(refusals()).toBe(0);
+      expect(cuts()).toEqual([]);
+    });
   });
 
   // pi keeps a queued message for the next run when a run is stopped (legacy 1191, pi seat).

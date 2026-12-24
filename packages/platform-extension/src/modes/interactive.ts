@@ -208,9 +208,9 @@ export function registerInteractiveMode(pi: ExtensionAPI, options: InteractiveMo
   // context injection (§7.4 "同 entry") — no turn-id correlation, no report_turn: see this file's
   // own module doc comment for why interactive mode has neither. Without a `turnId` the kernel
   // answers with a read-only peek (R-57 / D-23), so this never consumes the entry agent's items.
-  // Placed once and repeated so the provider serves it from cache, with only what changed since
-  // appended last (`live-context.ts`, legacy 229); never written back to the session file.
-  const liveContext = installLiveContext(pi, {
+  // Kept in this process and repeated in every request (`live-context.ts`, legacy 1194); never
+  // written to the session file, which is on the person's own computer.
+  installLiveContext(pi, {
     title: 'NextTime interactive-session context',
     customType: 'nexttime-interactive-context',
     component: 'interactive',
@@ -224,10 +224,6 @@ export function registerInteractiveMode(pi: ExtensionAPI, options: InteractiveMo
         return undefined;
       }
     },
-  });
-  pi.on('before_agent_start', () => {
-    liveContext.startRun();
-    return undefined;
   });
   installReasoningCut(pi, { component: 'interactive' });
 }

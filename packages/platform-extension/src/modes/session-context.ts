@@ -18,8 +18,8 @@ import { afterCut, cutReasoning, reasoningCutAfter, withoutAnyReasoning } from '
 
 /**
  * The live context as messages of the session (legacy 229, 1191; entry mode): pending approvals,
- * running tasks, graph overview, recent Facts. Interactive mode keeps its own way of adding it to
- * each request (`live-context.ts`), because its session file is on the person's own computer.
+ * running tasks, graph overview, recent Facts. Interactive mode says the same (`createLiveState`)
+ * but keeps it in its process (`live-context.ts`): its session file is on the person's own computer.
  *
  * **What has been sent is never taken back, moved or rewritten.** Every request repeats the one
  * before it byte for byte and only adds to its end. Two things rest on that:
@@ -71,7 +71,7 @@ import { afterCut, cutReasoning, reasoningCutAfter, withoutAnyReasoning } from '
 
 type Message = ContextEvent['messages'][number];
 
-export interface SessionContextOptions {
+export interface LiveStateOptions {
   /** The mode's heading (`NextTime entry context`). */
   readonly title: string;
   /** The messages' `customType` (`nexttime-entry-context`). */
@@ -109,7 +109,7 @@ interface ToldState {
   readonly charsSinceFull: number;
 }
 
-interface Piece {
+export interface Piece {
   readonly customType: string;
   readonly content: string;
   readonly display: false;
@@ -216,8 +216,41 @@ function withoutPieces(
   return undefined;
 }
 
+/** When a piece can be written: after the person's message, or after a tool batch. */
+export type PiecePoint = 'run_start' | 'tool_results';
+
+/** What the next piece depends on besides the conversation: how a mode keeps the earlier ones. */
+export interface PieceKeeping {
+  /** Whether an earlier context, or what was made of one, may still be in the conversation or in
+   *  its compaction summary. */
+  hasEarlier(ctx: ExtensionContext): boolean;
+  /** Runs after each read, with what the person may read now: what the model reasoned about a
+   *  piece it is no longer sent goes with it (`cutReasoning`). */
+  afterRead(ctx: ExtensionContext, visibilityKey: string, at: PiecePoint): void;
+}
+
+/** What a conversation says about the live state, and what to add to it next. */
+export interface LiveState {
+  /** The kernel's last answer to what the person may read; `undefined` until there is one. */
+  visibilityKey(): string | undefined;
+  /** `messages` without the pieces that were not written for what the person may read now. */
+  carried(messages: readonly Message[]): Message[];
+  /** What to add to the conversation now, or `undefined` when it already says it all. */
+  next(
+    messages: readonly Message[],
+    ctx: ExtensionContext,
+    at: PiecePoint,
+  ): Promise<Piece | undefined>;
+  /** `session_before_compact`: what no request carries is not summarized either. */
+  beforeCompact(event: SessionBeforeCompactEvent): ReturnType<typeof withoutPieces>;
+}
+
 function formatKeys(keys: readonly string[]): string {
   return keys.length > 0 ? keys.join(',') : '-';
+}
+
+export function logPrefix({ component }: LiveStateOptions): string {
+  return `nexttime-${component} check=live_context`;
 }
 
 /** Whether the read is a usable `get_entry_context` result; anything else is a failed read. */
@@ -225,22 +258,16 @@ function isResult(value: unknown): value is EntryContextResult {
   return isRecord(value);
 }
 
-export function installSessionContext(pi: ExtensionAPI, options: SessionContextOptions): void {
+export function createLiveState(options: LiveStateOptions, keeping: PieceKeeping): LiveState {
   const { title, customType } = options;
-  const prefix = `nexttime-${options.component} check=live_context`;
-  /** Another model call follows the one that just ended (its tools have run). */
-  let callFollows = false;
-  /** pi asks the refused call again after this compaction (`willRetry`). */
-  let restate = false;
+  const prefix = logPrefix(options);
   const ownKey = randomUUID();
-  /** The kernel's last answer in this process; `undefined` until there is one. */
   let lastRead: { readonly visibilityKey: string } | undefined;
 
   function piece(content: string, details: PieceDetails): Piece {
     return { customType, content, display: false, details: { ...details, ...lastRead } };
   }
 
-  /** `messages` without the pieces that were not written for what the person may read now. */
   function carried(messages: readonly Message[]): Message[] {
     return messages.filter(
       (message) =>
@@ -256,35 +283,17 @@ export function installSessionContext(pi: ExtensionAPI, options: SessionContextO
     });
   }
 
-  /** A piece of an earlier context is still in the conversation or in its compaction summary. */
-  function hasEarlier(ctx: ExtensionContext): boolean {
-    return ctx.sessionManager
-      .getBranch()
-      .some((entry) => entry.type === 'custom_message' && entry.customType === customType);
-  }
-
-  /** What to add to the conversation now, or `undefined` when it already says it all. */
   async function next(
     messages: readonly Message[],
     ctx: ExtensionContext,
-    at: 'run_start' | 'tool_results',
+    at: PiecePoint,
   ): Promise<Piece | undefined> {
     const context = await options.read();
     if (isResult(context)) {
-      const { visibilityKey } = context;
-      lastRead = { visibilityKey: typeof visibilityKey === 'string' ? visibilityKey : ownKey };
-      // What the model reasoned about a piece it is no longer sent goes with it.
-      const entries = ctx.sessionManager.getBranch();
-      const revoked = entries.findLastIndex(
-        (entry) =>
-          entry.type === 'custom_message' &&
-          entry.customType === customType &&
-          keyOf(entry.details) !== lastRead?.visibilityKey,
-      );
-      if (revoked >= 0 && !reasoningCutAfter(entries, revoked)) {
-        cutReasoning(pi, 'visibility');
-        console.log(`${prefix} result=reset at=${at} reason=visibility_changed`);
-      }
+      const visibilityKey =
+        typeof context.visibilityKey === 'string' ? context.visibilityKey : ownKey;
+      lastRead = { visibilityKey };
+      keeping.afterRead(ctx, visibilityKey, at);
     }
     const told = toldState(carried(messages), customType);
 
@@ -309,7 +318,7 @@ export function installSessionContext(pi: ExtensionAPI, options: SessionContextO
         console.log(`${prefix} result=empty at=${at}`);
         return undefined;
       }
-      const written = full(sections, hasEarlier(ctx));
+      const written = full(sections, keeping.hasEarlier(ctx));
       console.log(
         `${prefix} result=full at=${at} reason=none_in_conversation sections=${formatKeys(
           sections.map(({ key }) => key),
@@ -352,18 +361,52 @@ export function installSessionContext(pi: ExtensionAPI, options: SessionContextO
     });
   }
 
+  return {
+    visibilityKey: () => lastRead?.visibilityKey,
+    carried,
+    next,
+    beforeCompact: ({ preparation, branchEntries }) =>
+      withoutPieces(
+        preparation,
+        (message) => isPiece(message, customType),
+        (messages) =>
+          lastRead ? afterCut(messages, branchEntries) : withoutAnyReasoning(messages),
+      ),
+  };
+}
+
+export function installSessionContext(pi: ExtensionAPI, options: LiveStateOptions): void {
+  const { customType } = options;
+  /** Another model call follows the one that just ended (its tools have run). */
+  let callFollows = false;
+  /** pi asks the refused call again after this compaction (`willRetry`). */
+  let restate = false;
+
+  const { carried, next, beforeCompact } = createLiveState(options, {
+    hasEarlier: (ctx) =>
+      ctx.sessionManager
+        .getBranch()
+        .some((entry) => entry.type === 'custom_message' && entry.customType === customType),
+    afterRead(ctx, visibilityKey, at) {
+      const entries = ctx.sessionManager.getBranch();
+      const revoked = entries.findLastIndex(
+        (entry) =>
+          entry.type === 'custom_message' &&
+          entry.customType === customType &&
+          keyOf(entry.details) !== visibilityKey,
+      );
+      if (revoked < 0 || reasoningCutAfter(entries, revoked)) return;
+      cutReasoning(pi, 'visibility');
+      console.log(`${logPrefix(options)} result=reset at=${at} reason=visibility_changed`);
+    },
+  });
+
   pi.on('context', (event) => {
     const messages = carried(event.messages);
     return messages.length === event.messages.length ? undefined : { messages };
   });
 
-  pi.on('session_before_compact', ({ preparation, branchEntries }) =>
-    withoutPieces(
-      preparation,
-      (message) => isPiece(message, customType),
-      (messages) => (lastRead ? afterCut(messages, branchEntries) : withoutAnyReasoning(messages)),
-    ),
-  );
+  pi.on('session_before_compact', beforeCompact);
 
   pi.on('before_agent_start', async (_event, ctx) => {
     callFollows = false;

@@ -30,9 +30,9 @@ import { type FakeKernel, startFakeKernel } from './test-support/fake-kernel.js'
  * prompt and tools are byte-identical, and that the earlier request's messages up to its
  * breakpoint are repeated byte for byte at the start of the later one — across tool calls within a
  * turn and across turns. The live context (legacy 229) is part of that repeated prefix: placed
- * once, then repeated unchanged. What changed since is, in entry mode, one more message of the
- * session and stays there (legacy 1191; `append-only.sdk.test.ts` has every way it changes, on every
- * provider API); in interactive mode it is appended last to the one request (legacy 1194).
+ * once, then repeated unchanged. What changed since is one more message, repeated where it was first
+ * sent: from the session in entry mode, from the process in interactive mode (legacy 1191, 1194;
+ * `append-only.sdk.test.ts` has every way it changes, on every provider API).
  *
  * Every case runs twice: once for a model without and once with `compat.supportsMidConvoEffort`,
  * for which pi-ai appends an empty `system` effort message after the conversation (the Claude 5.x
@@ -253,8 +253,6 @@ describe.each(MODELS)('prompt cache: what each request repeats ($models)', ({ mi
     { mode: 'interactive', heading: 'NextTime interactive-session context', turnMarker: false },
   ] as const;
 
-  const [ENTRY, INTERACTIVE] = MODES;
-
   /** Two gate Operations; entry mode re-reads them every turn (legacy 228). */
   const GATE_OPERATIONS = [
     {
@@ -394,80 +392,54 @@ describe.each(MODELS)('prompt cache: what each request repeats ($models)', ({ mi
     precedents: [],
   });
 
-  it('entry mode: a change in the middle of a turn and one at the next turn cost no more than their own text', async () => {
-    const requests = await runTwoTurns(ENTRY, changing);
-    for (const request of requests) {
-      const points = breakpoints(request);
-      expect(points).toHaveLength(1);
-      expect(points[0]?.[0]).toBe(lastAt(request));
-    }
-    expectEachRequestReadsThePreviousWrite(requests);
-    const said = contextMessageIndexes(requests[3] as Json, ENTRY.heading);
-    expect(said).toHaveLength(3);
-    expect(textOf(messagesOf(requests[3] as Json)[said[2] as number])).toContain('t-1');
-  });
+  it.each(MODES)(
+    '$mode mode: a change in the middle of a turn and one at the next turn cost no more than their own text',
+    async (mode) => {
+      const requests = await runTwoTurns(mode, changing);
+      for (const request of requests) {
+        const points = breakpoints(request);
+        expect(points).toHaveLength(1);
+        expect(points[0]?.[0]).toBe(lastAt(request));
+      }
+      expectEachRequestReadsThePreviousWrite(requests);
+      const said = contextMessageIndexes(requests[3] as Json, mode.heading);
+      expect(said).toHaveLength(3);
+      expect(textOf(messagesOf(requests[3] as Json)[said[2] as number])).toContain('t-1');
+    },
+  );
 
-  it('interactive mode: a change in the middle of a turn goes last as an update of that section only; a change at the next turn is placed after its prompt', async () => {
-    const mode = INTERACTIVE;
-    const requests = await runTwoTurns(mode, changing);
-    const [first, second, third, fourth] = requests as [Json, Json, Json, Json];
+  it.each(MODES)(
+    '$mode mode: a Fact recorded in the middle of a turn — the context stays byte-identical in the cached prefix and the update carries only that Fact',
+    async (mode) => {
+      /** A 20-Fact recency sample, newest first, with `newest` the latest recorded. */
+      const sampleOf = (newest: number) => ({
+        facts: Array.from({ length: 20 }, (_, index) => {
+          const n = newest - index;
+          return {
+            id: `fact-${String(n).padStart(2, '0')}`,
+            linkType: 'runs_on',
+            sourceObjectId: `obj-${n}`,
+            targetObjectId: 'host-1',
+            properties: { port: 8000 + n },
+          };
+        }),
+        factCountsByLinkType: [{ linkType: 'runs_on', count: newest + 20 }],
+      });
+      // Turn 1's second call: a collector recorded fact-21 while the agent was calling a tool.
+      const requests = await runTwoTurns(mode, (read) => sampleOf(read === 1 ? 20 : 21));
+      const [first, second] = requests as [Json, Json];
 
-    // Turn 1, call 2: the snapshot stays put and inside the cached prefix; the update is last,
-    // uncached, and carries the changed section only.
-    expect(contextMessageIndexes(second, mode.heading)).toEqual([1, lastAt(second)]);
-    const update = textOf(lastOf(second));
-    expect(update).toContain(`${mode.heading} — update`);
-    expect(update).toContain('Approval 2');
-    expect(update).not.toContain('Approval 1');
-    expect(update).not.toContain('recorded facts');
-    expect(JSON.stringify(lastOf(second))).not.toContain('cache_control');
-    expect(breakpoints(second)[0]?.[0]).toBe(lastAt(second) - 1);
-    expectEachRequestReadsThePreviousWrite([first, second]);
-
-    // Turn 2: the changed context is placed after the new prompt and the old one is gone — the
-    // one cache write this costs is turn 1's messages after its prompt.
-    expect(contextMessageIndexes(third, mode.heading)).toEqual([lastAt(third)]);
-    expect(textOf(lastOf(third))).toContain('t-1');
-    expect(textOf(lastOf(third))).not.toContain('Approval');
-    expect(prefixThrough(third, 0, 0)).toBe(prefixThrough(second, 0, 0));
-    // Turn 2, call 2: unchanged since the turn started — no update, read from cache.
-    expect(contextMessageIndexes(fourth, mode.heading)).toEqual([lastAt(third)]);
-    expectEachRequestReadsThePreviousWrite([third, fourth]);
-  });
-
-  it('interactive mode: a Fact recorded in the middle of a turn — the snapshot stays byte-identical in the cached prefix and the update carries only that Fact', async () => {
-    const mode = INTERACTIVE;
-    /** A 20-Fact recency sample, newest first, with `newest` the latest recorded. */
-    const sampleOf = (newest: number) => ({
-      facts: Array.from({ length: 20 }, (_, index) => {
-        const n = newest - index;
-        return {
-          id: `fact-${String(n).padStart(2, '0')}`,
-          linkType: 'runs_on',
-          sourceObjectId: `obj-${n}`,
-          targetObjectId: 'host-1',
-          properties: { port: 8000 + n },
-        };
-      }),
-      factCountsByLinkType: [{ linkType: 'runs_on', count: newest + 20 }],
-    });
-    // Turn 1's second call: a collector recorded fact-21 while the agent was calling a tool.
-    const requests = await runTwoTurns(mode, (read) => sampleOf(read === 1 ? 20 : 21));
-    const [first, second] = requests as [Json, Json];
-
-    expect(stripMarkers(messagesOf(second)[1])).toBe(stripMarkers(messagesOf(first)[1]));
-    expectEachRequestReadsThePreviousWrite([first, second]);
-    const last = lastOf(second);
-    const update = textOf(last);
-    expect(update).toContain(`${mode.heading} — update`);
-    expect(update.match(/"id":"fact-\d+"/g)).toEqual(['"id":"fact-21"']);
-    expect(update).toContain('- id "fact-01"');
-    expect(update.length).toBeLessThan(textOf(messagesOf(first)[1]).length / 2);
-    expect(update).toContain('- "runs_on": 41');
-    expect(update).not.toContain('enumerate the link type');
-    expect(JSON.stringify(last)).not.toContain('cache_control');
-    expect(breakpoints(second)[0]?.[0]).toBe(lastAt(second) - 1);
-  });
+      expect(stripMarkers(messagesOf(second)[1])).toBe(stripMarkers(messagesOf(first)[1]));
+      expectEachRequestReadsThePreviousWrite(requests);
+      const update = textOf(lastOf(second));
+      expect(update).toContain(`${mode.heading} — update`);
+      expect(update.match(/"id":"fact-\d+"/g)).toEqual(['"id":"fact-21"']);
+      expect(update).toContain('- id "fact-01"');
+      expect(update.length).toBeLessThan(textOf(messagesOf(first)[1]).length / 2);
+      expect(update).toContain('- "runs_on": 41');
+      expect(update).not.toContain('enumerate the link type');
+    },
+  );
 
   it('worker mode: the Task context sits before the kickoff, identical on every call, so the cached prefix covers it', async () => {
     process.env.NEXTTIME_MODE = 'worker';

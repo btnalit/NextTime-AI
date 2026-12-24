@@ -116,12 +116,12 @@ describe('registerInteractiveMode', () => {
     expect(fake.tools.has('pause_goal')).toBe(false);
   });
 
-  it('subscribes only to session_start, context, before_agent_start (live-context run boundary), before_provider_request (prompt cache) and agent_before_settle (reasoning cut) — no input/agent_start/agent_end/agent_settled (no Turn to correlate)', () => {
+  it('subscribes only to session_start, context, message_end and session_before_compact (live context), and agent_before_settle (reasoning cut) — no input/agent_start/agent_end/agent_settled (no Turn to correlate)', () => {
     expect([...fake.handlers.keys()].sort()).toEqual([
       'agent_before_settle',
-      'before_agent_start',
-      'before_provider_request',
       'context',
+      'message_end',
+      'session_before_compact',
       'session_start',
     ]);
   });
@@ -333,8 +333,8 @@ describe('registerInteractiveMode', () => {
     const contextHandler = fake.handlers.get('context');
     if (!contextHandler) throw new Error('context handler not registered');
 
-    const outcome = await contextHandler({ messages: [] }, fakeCtx());
-    expect(outcome).toBeUndefined();
+    const messages = [{ role: 'user', content: 'hi', timestamp: 1 }];
+    expect(await contextHandler({ messages }, fakeCtx())).toBeUndefined();
   });
 
   // 2026-10-02 review R-57 (decision D-23): an interactive session has no Turn, so it reads
@@ -348,10 +348,11 @@ describe('registerInteractiveMode', () => {
     const contextHandler = fake.handlers.get('context');
     if (!contextHandler) throw new Error('context handler not registered');
 
-    const first = await contextHandler({ messages: [] }, fakeCtx());
-    const second = await contextHandler({ messages: [] }, fakeCtx());
-    expect(first?.messages[0]?.content).toContain('t-peek');
-    expect(second?.messages[0]?.content).toContain('t-peek');
+    const messages = [{ role: 'user', content: 'hi', timestamp: 1 }];
+    const first = await contextHandler({ messages }, fakeCtx());
+    const second = await contextHandler({ messages }, fakeCtx());
+    expect(first?.messages[1]?.content).toContain('t-peek');
+    expect(second?.messages).toEqual(first?.messages);
     expect(
       kernel.requests
         .filter((request) => request.capability === 'get_entry_context')
@@ -362,7 +363,10 @@ describe('registerInteractiveMode', () => {
   it('never calls pi.appendEntry — no Turn/session-entry correlation for an interactive session', async () => {
     kernel.setHandler('get_entry_context', () => ({ ok: true, result: {} }));
     const contextHandler = fake.handlers.get('context');
-    await contextHandler?.({ messages: [] }, fakeCtx());
+    await contextHandler?.(
+      { messages: [{ role: 'user', content: 'hi', timestamp: 1 }] },
+      fakeCtx(),
+    );
     expect(fake.appendEntryCalls).toEqual([]);
   });
 });
