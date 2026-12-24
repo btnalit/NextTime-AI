@@ -9,7 +9,7 @@ import { SURFACES, VIEWPORT_HEIGHT, goToSurface } from './surfaces.js';
  * (`screenshot.spec.ts`) pins the light theme at 1440 / 1280 / 768; a design review also needs the
  * dark theme and a phone width. These captures run only on the `update_baselines` dispatch
  * (`E2E_REVIEW_CAPTURE=1`, set by `.github/workflows/e2e.yml`), write plain PNGs under
- * `test-results/review/` (uploaded with the `playwright-report` artifact) and assert nothing —
+ * `test-results/review/` (uploaded with the `playwright-report-1` artifact) and assert nothing —
  * nothing here can fail a PR.
  *
  * Runs before `screenshot.spec.ts` (file order inside `00-gates/`) and only navigates, so the

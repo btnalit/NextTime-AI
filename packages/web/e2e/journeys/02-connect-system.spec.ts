@@ -34,7 +34,7 @@ import {
  *     用 `page.route` 改写真实预览的 `definitionDiffers`，并替身 `refresh_operation_governance`
  *     的结果（同旅程 ⑦ 的做法）；内核一侧（修订草稿、发布后 409 消失）由
  *     `platform-gates.integration.test.ts` 覆盖。截图写到 `test-results/review/`，随
- *     `playwright-report` 产物上传，供体验验收。
+ *     `playwright-report-2` 产物上传，供体验验收。
  *   - 无权限: 跳过——governance.spec.ts 已经覆盖"builder 以下角色看不到治理分组"的同类断言，本旅程
  *     不重复建号。
  *   - 窄屏: 跳过——W1-B 的截图/axe 门槛与批量设计评审已覆盖向导多步表单在 768px 下的可用性，本旅程
