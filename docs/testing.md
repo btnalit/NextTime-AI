@@ -21,7 +21,7 @@
 | 层 | 覆盖范围（本仓库的包/文件） | 命令 | CI job | 本机无 Docker 时 |
 |---|---|---|---|---|
 | ① domain 单元测试 | `packages/shared`（枚举、转移表、capability 注册表、Zod schema） | `pnpm --filter @nexttime/shared test` | `test` | 能跑，全部能跑 |
-| ② substrate/governance 集成测试 | `packages/kernel`（`substrate/*`、`governance/*`、`application/*` 里 `describe.runIf(DATABASE_URL)` 的套件） | `sh scripts/test-db.sh` 起临时 Postgres → `DATABASE_URL=... pnpm --filter @nexttime/kernel test` | `test`（用 GitHub Actions 自带的 `postgres:` service container） | 纯单元部分能跑；DB-gated 套件被 `runIf` 跳过（不是失败），见 §5 |
+| ② substrate/governance 集成测试 | `packages/kernel`（`substrate/*`、`governance/*`、`application/*` 里 `describe.runIf(DATABASE_URL)` 的套件） | `bash scripts/test-db.sh` 起临时 Postgres → `DATABASE_URL=... pnpm --filter @nexttime/kernel test` | `test`（用 GitHub Actions 自带的 `postgres:` service container） | 纯单元部分能跑；DB-gated 套件被 `runIf` 跳过（不是失败），见 §5 |
 | ③ 契约测试 | `packages/platform-extension`（`*.sdk.test.ts` 用真实 pi SDK）、`packages/gatekeeper-base` + `gatekeepers/{docker,ragflow}`（fake 系统/假 dockerode） | `pnpm --filter @nexttime/platform-extension test`、`pnpm --filter @nexttime/gatekeeper-base test`、`pnpm --filter <gatekeepers 包> test` | `test` | 能跑——这些测试用内存假桩/pi 的 SDK 内存态，不连真实 Docker 或真实门实例 |
 | ④ 接口层一致性校验 | `packages/shared` 的 capability 注册表 → `docs/contracts/{capabilities,events}.json` 快照；`scripts/guards/vocabulary.mjs` 词表守卫 | `pnpm contract:check`、`node scripts/guards/vocabulary.mjs`（先 `node --test scripts/guards/vocabulary.test.mjs` 跑守卫自身的单测） | `quality` | 能跑（纯 Node 脚本，读编译产物，不需要 Docker） |
 | ⑤ 端到端 | 三个主机验收脚本 `scripts/accept_s{1,2,3}.sh`；两个 S3.10 运维演练脚本 `scripts/drill-restore.sh`/`scripts/drill-add-gatekeeper.sh`（见 §4）；`packages/web` 的 Playwright（`pnpm --filter @nexttime/web e2e`） | 见 §4 | 验收脚本与演练**不在** CI（需要真实主机，staging 预演覆盖验收脚本）；Playwright 在 `e2e.yml` 的 `web-e2e`（必需检查） | 不能跑——都需要真实容器（入口容器、Worker 容器、门服务、真实 Postgres） |
@@ -50,7 +50,7 @@ pnpm install --frozen-lockfile
 pnpm --filter @nexttime/shared test
 
 # ② substrate/governance —— 起一个临时 Postgres（幂等；无 Docker 时打印提示后 exit 0，不阻塞）
-sh scripts/test-db.sh
+bash scripts/test-db.sh
 # 上一步打印的连接串变量名是 TEST_DATABASE_URL（仅供人读），kernel 的 vitest 配置实际读的环境变量
 # 是 DATABASE_URL —— 用同一个值导出这个名字（docs/testing.md §5 记录过这个容易踩的名字不对齐）：
 export DATABASE_URL="postgres://nexttime:nexttime@127.0.0.1:55432/nexttime_test"
@@ -100,10 +100,13 @@ pnpm ci:guards        # kernel purity + pi 版本一致性 + membership-capabili
   步骤自动化成可重复执行、PASS/FAIL 分明的脚本——S3.10 自己的验收句（"按「从备份恢复」手册在临时
   环境走一遍成功；按「新增接入包」手册接入一个 fake 系统成功"）落地成这两个脚本，而不是留在
   "人读手册、手动敲命令"的状态。见这两份 runbook 各自的"验证"一节。
+- 云端会话里 `node scripts/local-stack.mjs up` 起和 `web-e2e` 同样的栈（跑的就是那个工作流的步骤），`… e2e <spec>` 在上面跑
+  Playwright，`… cap` / `… sql` 调接口、读库，`node scripts/local-shot.mjs` 看页面；怎么用来验收自己的改动见
+  `.claude/skills/verify/SKILL.md`。
 - `packages/web` 的 Playwright（`pnpm --filter @nexttime/web e2e`）：已在 CI，`.github/workflows/e2e.yml`
   的 `web-e2e` job 在 runner 里起一次性的 `AGENT_RUNTIME=fake` compose 栈跑全部 spec，是合并的必需检查
-  （docs-only 改动经 `changes` job 跳过）。本地跑法与基线更新见 `docs/runbooks/web-console.md`
-  "CI（Playwright）"与"UX 门槛基线"。`e2e/resilience/` 是最后跑的单独项目：在打开的页面底下重启内核
+  （docs-only 改动经 `changes` job 跳过）。本地跑法见上一条，基线更新见 `docs/runbooks/web-console.md`
+  "UX 门槛与旅程测试"。`e2e/resilience/` 是最后跑的单独项目：在打开的页面底下重启内核
   （CI 给的 `E2E_RESTART_KERNEL_CMD`，本地不设就跳过），断言页面自行恢复或明说断开
   （`docs/test-coverage-gaps-2026-11-06.md` §5.4）。
 
@@ -142,7 +145,7 @@ spec 时不要跑这一步。重新生成可用 `--bootstrap --e2e-observed <目
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `pnpm --filter @nexttime/kernel test` 全绿，但看起来只跑了几十个测试、很快就结束 | 没有设置 `DATABASE_URL`——所有 `describe.runIf(DATABASE_URL !== undefined)` 的 DB 集成套件被跳过（vitest 报 skipped，不是 failed，整体退出码仍是 0） | 这不是 bug，是设计（§7.10"每层的失败都能定位到一层"——②层就是需要真实 Postgres 才能验证的那一层）；要真的跑到它们，先 `sh scripts/test-db.sh` 再 `export DATABASE_URL=...` |
+| `pnpm --filter @nexttime/kernel test` 全绿，但看起来只跑了几十个测试、很快就结束 | 没有设置 `DATABASE_URL`——所有 `describe.runIf(DATABASE_URL !== undefined)` 的 DB 集成套件被跳过（vitest 报 skipped，不是 failed，整体退出码仍是 0） | 这不是 bug，是设计（§7.10"每层的失败都能定位到一层"——②层就是需要真实 Postgres 才能验证的那一层）；要真的跑到它们，先 `bash scripts/test-db.sh` 再 `export DATABASE_URL=...` |
 | `scripts/test-db.sh` 打印完连接串信息后，`DATABASE_URL` 还是没生效 | 脚本只是**打印**一行 `TEST_DATABASE_URL=...`（供人读），不会、也不能修改调用它的 shell 的环境——它在自己的子进程里跑 | 手动 `export DATABASE_URL="<脚本打印的那个值>"`（注意变量名不同：脚本打印的是 `TEST_DATABASE_URL`，kernel 的 vitest 配置实际读的是 `DATABASE_URL`） |
 | 起了临时测试 DB 之后，`kernel` 的多个测试文件互相干扰（一个文件的 outbox consumer 吃了另一个文件的事件） | `packages/kernel/vitest.config.ts` 自己的注释已经记录：`DATABASE_URL` 设置时把 `fileParallelism` 关掉（串行跑测试文件），因为 DB-gated 套件共享同一个数据库、部分套件会起一整个内核（outbox dispatcher + FakeAgentRuntime）消费所有 workspace 的事件 | 不需要手动处理——这是 vitest 配置已经做好的行为；如果看到跨文件干扰，先确认没有绕过 `pnpm --filter @nexttime/kernel test` 自己去手写并行调用 vitest |
 | `pnpm contract:check` 报 "drift" 但看不出改了什么 | `packages/shared/src/capabilities.ts`（或 `events.ts`）的注册表内容变了，但没有跟着重新生成 `docs/contracts/{capabilities,events}.json` 快照 | 跑 `pnpm contract:snapshot`，把新生成的 `docs/contracts/*.json` 一并提交进同一个 PR |

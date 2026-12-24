@@ -134,6 +134,9 @@ jobs:
       - name: Claim board unit tests (dev-loop §2.1 lanes)
         run: node --test scripts/claims.test.mjs
 
+      - name: Local stack unit tests (scripts/local-stack.mjs — the e2e.yml steps it borrows are still there; where it refuses to run)
+        run: node --test scripts/local-stack.test.mjs
+
       - name: Compose check unit tests for the attachment parser (scripts/validate-compose.mjs, C-005 AT4)
         run: node --test scripts/validate-compose.test.mjs
 

@@ -1,0 +1,48 @@
+---
+name: verify
+description: 验收内核、接口、迁移或 packages/shared 契约的改动：对真实数据库跑相关测试，再在跑着的内核上用真实调用走一遍成功、拒绝和重复，从接口之外核对状态和审计。
+---
+
+# 验收内核或接口改动
+
+通过的标准和起栈的命令在仓库根的 [`.claude/skills/verify/SKILL.md`](../../../../../.claude/skills/verify/SKILL.md)，先读它。这里只写内核特有的。
+
+## 1. 对真实数据库跑测试
+
+不设 `DATABASE_URL` 时库测试会被**跳过而不是失败**，输出照样是绿的。看汇总里的 `skipped`，不能拿跳过当通过。
+
+```bash
+docker info >/dev/null 2>&1 || node scripts/local-stack.mjs status   # 顺带把 docker 拉起来
+bash scripts/test-db.sh
+export DATABASE_URL=postgres://nexttime:nexttime@127.0.0.1:55432/nexttime_test
+pnpm --filter @nexttime/kernel exec vitest run src/application/goal/   # 改到的目录或文件
+```
+
+整个内核套件很慢，交给 CI；本地跑改到的目录，加上依赖它的那几处。同一个库一次只跑一个 vitest：
+要并行就给每个进程一个自己的库。
+
+契约或能力变了，再跑 `pnpm contract:check`（故意改的先 `pnpm contract:snapshot`）和 `pnpm ci:guards`。
+给 `resultSchema` 加必填字段时，`packages/web/e2e` 里顶替这个能力的替身也要补上，否则 `web-e2e` 会红。
+
+## 2. 在跑着的内核上走一遍
+
+测试里的内核是拼出来的，这一步看的是装配好的那个。`node scripts/local-stack.mjs up` 之后，用 `cap` 调改到的能力：
+
+- **成功**：结果的形状和契约一致，再用另一个读能力或 `sql` 看到状态真的变了。
+- **拒绝**：换 `--as operator`（或更低的角色）、给一个不合法的输入、从错误的状态发起。看错误码是不是约定的那个，
+  而且**库里什么都没变**。
+- **重复**：同一个请求连发两次。带 `idempotencyKey` 的应当回同一个结果；状态机的第二次要么没有变化，要么是说得清的冲突。
+- **审计**：写操作在 `audit_records` 里有一行，写着谁、以什么身份、对什么；里面没有凭据。
+- **日志**：`docker compose -f docker-compose.yml -f deploy/ci/docker-compose.ci.yml logs kernel`，这段时间没有意外的报错。
+
+改了状态机、授权或并发，再试两个请求同时到。
+
+## 3. 迁移
+
+- `up` 在已有数据的库上会执行新迁移：先在改动之前的代码上 `up` 并造几行数据，再换到改动后的代码 `up`，看旧数据读得出、写得进。
+- 全新的库再来一次：`down` 后 `up`。
+- 回滚与可逆性写进 `docs/runbooks/release.md` 要的那张表；从上一发布版升级的整条路径由 `staging` 演练。
+
+## 4. 控制台用得到吗
+
+新增或改变了用户看得见的能力，页面上也要走一遍：[`packages/web/.claude/skills/verify/SKILL.md`](../../../../web/.claude/skills/verify/SKILL.md)。
