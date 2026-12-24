@@ -1,6 +1,21 @@
 import { defineConfig, devices } from '@playwright/test';
 
 /**
+ * CI runs the suite in two parts at once, each against a stack of its own (`E2E_PART`,
+ * `.github/workflows/e2e.yml`; legacy 694). Part 1 is `00-gates/` and the spec files directly under
+ * `e2e/` whose names start with a–g; part 2 is every other file, so a new file is always in exactly
+ * one. In file order part 1 is the beginning of the suite, so its specs — the screenshot gates on a
+ * fresh workspace first of all — see exactly what they see in a whole run, and part 2 keeps the
+ * order the projects below pin. Not Playwright's `--shard`: with `dependencies` it runs the projects
+ * depended on whole in every shard. Unset (a local run): everything.
+ */
+const PART_1 = /[\\/]e2e[\\/](?:00-gates[\\/]|[a-g])[^\\/]*\.spec\.ts$/;
+const PART = process.env.E2E_PART;
+if (PART !== undefined && PART !== '1' && PART !== '2') {
+  throw new Error(`E2E_PART is ${JSON.stringify(PART)}: 1, 2 or unset`);
+}
+
+/**
  * playwright.config.ts: config for the opt-in acceptance suite (`packages/web/e2e/*.spec.ts`,
  * docs/development-tasks.md S1.8 deliverable 3). Not part of `pnpm -r test`/the `quality`/`test`
  * CI jobs (no browser, no kernel there) — run via `pnpm --filter @nexttime/web e2e`, either by
@@ -113,7 +128,8 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
-      testIgnore: [/login\.spec\.ts$/, /[\\/]resilience[\\/]/],
+      ...(PART === '1' ? { testMatch: PART_1 } : {}),
+      testIgnore: [/login\.spec\.ts$/, /[\\/]resilience[\\/]/, ...(PART === '2' ? [PART_1] : [])],
     },
     {
       name: 'chromium-login',
@@ -127,5 +143,6 @@ export default defineConfig({
       testMatch: /[\\/]resilience[\\/].*\.spec\.ts$/,
       dependencies: ['chromium-login'],
     },
-  ],
+    // The two that run last are in part 2, behind the rest of it.
+  ].filter((project) => PART !== '1' || project.name === 'chromium'),
 });
