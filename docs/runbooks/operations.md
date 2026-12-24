@@ -451,8 +451,18 @@ docker compose run --rm --no-deps -T kernel node dist/cli/compact-observations.j
   `nexttime-<模式> check=compaction result=ok|fail|aborted reason=<原因> tokens_before=<压缩前长度>`。
 - **从没有这项的版本升级上来**：不做任何事就和以前一样（都按 128,000）。在控制台对每个供应商点一次「测试调用」就读回来；
   读不到的，在「编辑」里每个模型下方填写。上下文不到 64,000 的模型不适合作入口智能体，表单和详情会说明。
-- **回滚到没有这项的版本**：旧 llm-proxy 不读 `model-limits.json`，不用删。`models.json` 要用旧版本的 `make gen-models` 重写一次，
-  否则旧运行时镜像会照文件里的真实长度压缩，对话会长到「上下文长度 − 16,384」才压缩。
+- **回滚到没有这项的版本**：旧 llm-proxy 不读 `model-limits.json`，不用删；要重写的是 `models.json`，否则旧运行时镜像会照文件里的
+  真实长度走，对话会长到「上下文长度 − 16,384」才压缩。旧版本的栈起来之后，在检出目录里：
+
+  ```bash
+  set -a; . ./.env; set +a
+  f="$NEXTTIME_DATA/models/models.json"
+  docker compose run --rm --no-deps -T llm-proxy node dist/cli/gen-models.js </dev/null >"$f.tmp" && chmod 644 "$f.tmp" && mv "$f.tmp" "$f"
+  grep -c compactAtTokens "$f"   # 应为 0
+  ```
+
+  核对是 0 之后，再到运行层页点「现在重建」，把常驻智能体换到旧镜像。顺序不能反：容器用的是它启动那一刻的文件。这里不用
+  `make gen-models`：它先在本机构建 llm-proxy，会顶掉 `pull-images.sh` 验过签的那个镜像，还要出网。
 
 **一次性主机步骤**（新目录；否则页面每次写入 503 `store_unwritable`，或 models.json 重写失败并在列表里以
 `modelsJsonError` 显示）：
