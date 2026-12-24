@@ -60,11 +60,11 @@ describe('lib/nav', () => {
 
   it('breadcrumbFor resolves a page to [its group, its label]', () => {
     expect(breadcrumbFor('goals', ZH)).toEqual([{ label: '工作' }, { label: '目标' }]);
-    expect(breadcrumbFor('approvals', ZH)).toEqual([{ label: '审批' }, { label: '待我审批' }]);
+    expect(breadcrumbFor('approvals', ZH)).toEqual([{ label: '审批' }, { label: '审批中心' }]);
     expect(breadcrumbFor('catalog', ZH)).toEqual([{ label: '能力' }, { label: '能力目录' }]);
     expect(breadcrumbFor('packs', ZH)).toEqual([{ label: '能力' }, { label: '能力包' }]);
     expect(breadcrumbFor('packs', EN)).toEqual([{ label: 'Capabilities' }, { label: 'Packs' }]);
-    expect(breadcrumbFor('members', ZH)).toEqual([{ label: '管理' }, { label: '成员与授权' }]);
+    expect(breadcrumbFor('members', ZH)).toEqual([{ label: '管理' }, { label: '成员' }]);
     expect(breadcrumbFor('agent', ZH)).toEqual([{ label: '设置' }, { label: '我的智能体' }]);
     expect(breadcrumbFor('security', EN)).toEqual([{ label: 'Settings' }, { label: 'Security' }]);
     expect(breadcrumbFor('platformUsers', ZH)).toEqual([{ label: '租户' }, { label: '用户' }]);

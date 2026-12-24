@@ -1,5 +1,5 @@
 import { loginWithApiKey, reachLoginForm } from './auth-helpers.js';
-import { clickNav } from './lib/nav.js';
+import { clickNav, newChatButton } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
 function escapeRegExp(value: string): string {
@@ -48,7 +48,7 @@ test('a page script that fails to load once: the page reloads by itself and open
     loads += 1;
   });
 
-  await page.locator('header').getByRole('button', { name: '新对话' }).click();
+  await newChatButton(page).click();
   await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
   await expect(page.getByTestId('route-load-error')).toHaveCount(0);
   expect(aborted).toBe(1);
@@ -64,7 +64,7 @@ test('the chat’s Markdown failing to load with a draft in the composer: no rel
   await reachLoginForm(page);
   await loginWithApiKey(page, API_KEY as string);
   await clickNav(page, '对话');
-  await page.locator('header').getByRole('button', { name: '新对话' }).click();
+  await newChatButton(page).click();
   await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
 
   // Held until the draft is typed, then failed: the draft is in the composer when it fails.

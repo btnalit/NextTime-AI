@@ -79,7 +79,7 @@ curl -s https://<host>:8443/api/cap/get_action \
   -H "Authorization: Bearer ${OPERATOR_KEY}" -H 'content-type: application/json' \
   -d '{"actionRequestId":"<id>"}'
 ```
-Web 控制台等价路径："工作 → 待我审批"（`#/work/approvals`，任何 operator/owner）。
+Web 控制台等价路径："审批 → 审批中心"（`#/work/approvals`，任何 operator/owner）。
 
 若 `list_pending` 里根本看不到这张卡片，但 `get_task` 显示 `waiting_approval`：先确认发起这次
 `invoke_worker`/`request_action` 的门是否真的已经 `connect_gatekeeper` 授权给了正确的用户

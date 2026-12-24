@@ -1,4 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN, OWNER_API_KEY } from '../lib/auth.js';
+import { newChatButton } from '../lib/nav.js';
 import { type Page, expect, test } from '../lib/test.js';
 import { asAdmin, asOwner, goToByLabel } from './helpers.js';
 
@@ -42,7 +43,7 @@ async function newChat(page: Page, kind: AgentKind): Promise<string> {
   const before = page.url();
   await (kind === 'admin_agent'
     ? page.getByRole('button', { name: '新管理员对话' })
-    : page.locator('header').getByRole('button', { name: '新对话', exact: true })
+    : newChatButton(page)
   ).click();
   await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
   await expect.poll(() => page.url()).not.toBe(before);

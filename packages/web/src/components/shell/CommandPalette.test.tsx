@@ -20,7 +20,7 @@ function sections(runs: Record<string, () => void>): PaletteSection[] {
       title: '页面',
       items: [
         item('page:today', '今天', { current: true }),
-        item('page:members', '成员与授权', { detail: '管理', keywords: 'members' }),
+        item('page:members', '成员', { detail: '管理', keywords: 'members' }),
       ],
     },
     {
@@ -66,7 +66,7 @@ describe('CommandPalette', () => {
   it('filters by label, detail and keywords, and says when nothing matches', () => {
     const { box } = renderPalette();
     fireEvent.change(box, { target: { value: 'members' } });
-    expect(options().map((o) => o.textContent)).toEqual(['成员与授权管理']);
+    expect(options().map((o) => o.textContent)).toEqual(['成员管理']);
     fireEvent.change(box, { target: { value: '没有这个' } });
     expect(screen.queryAllByRole('option')).toHaveLength(0);
     expect(screen.getByText(/没有找到「没有这个」/)).toBeTruthy();
@@ -88,7 +88,7 @@ describe('CommandPalette', () => {
   it('a click runs an option', () => {
     const run = vi.fn();
     renderPalette({ 'page:members': run });
-    fireEvent.click(screen.getByRole('option', { name: /成员与授权/ }));
+    fireEvent.click(screen.getByRole('option', { name: /成员/ }));
     expect(run).toHaveBeenCalledTimes(1);
   });
 

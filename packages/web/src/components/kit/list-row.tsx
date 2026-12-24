@@ -9,7 +9,7 @@ export interface ListProps {
 }
 
 /**
- * components/kit/list-row (console redesign P3-4, V6 "待我审批" master list): a selectable list —
+ * components/kit/list-row (console redesign P3-4, V6 "审批中心" master list): a selectable list —
  * a plain `<ul>` of real `<button>` rows. Native button semantics (focus, Enter/Space, disabled)
  * replace the hand-rolled `tabIndex`/`onKeyDown` arrow-key handling `components/ui/DataList` needed
  * for its own non-button `<li>` rows; a row has no synthetic keyboard code to keep in sync. Divider

@@ -9,7 +9,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from './sheet.js';
 /** ≤1179px: list only, the detail opens in a `kit/sheet`; ≥1180px: two-pane master-detail. Chosen
  *  so Playwright's default 1280×720 viewport (journeys) and the 1440px gate screenshot both land
  *  in the wide layout, and the 768px gate screenshot lands in the narrow one (console redesign
- *  P3-4, V6 "待我审批" — the same checkpoint approvals shipped first, now shared). `useMediaQuery`
+ *  P3-4, V6 "审批中心" — the same checkpoint approvals shipped first, now shared). `useMediaQuery`
  *  degrades to `false` (not narrow) where `matchMedia` is unavailable — jsdom in a test with no
  *  mock — so the default, everywhere this hasn't been explicitly mocked to the contrary, is the
  *  wide layout. */
@@ -61,7 +61,7 @@ export interface MasterDetailProps {
 
 /**
  * components/kit/master-detail (console redesign P3-4 part B): the two-pane list/detail mechanics
- * `ApprovalQueuePage` (P3-4 part A, V6) first built for 待我审批, extracted so 任务 Tasks (the
+ * `ApprovalQueuePage` (P3-4 part A, V6) first built for 审批中心, extracted so 任务 Tasks (the
  * second consumer) does not hand-roll the same layout again. A page still owns its own list
  * content, tabs, and detail content/placeholder branching — this component only supplies the
  * shell: a two-pane grid at ≥1180px (list card | detail card, each scrolling on its own via

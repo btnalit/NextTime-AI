@@ -785,7 +785,7 @@ function requireAdmin(session: Session, page: JSX.Element, t: Translate): JSX.El
   );
 }
 
-/** Where "configure this workspace" lands for the admin's role in it: 成员与授权 when that role
+/** Where "configure this workspace" lands for the admin's role in it: 成员 when that role
  *  may open it (`lib/route-access`), else 系统与授权 (every member opens it). */
 function workspaceConfigHref(role: string | undefined): string {
   return role !== undefined &&

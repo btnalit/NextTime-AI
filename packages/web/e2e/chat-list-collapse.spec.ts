@@ -1,7 +1,7 @@
 import { loginWithApiKey, reachLoginForm } from './auth-helpers.js';
 import { expectControlsAligned } from './lib/alignment.js';
 import { OWNER_API_KEY } from './lib/auth.js';
-import { clickNav } from './lib/nav.js';
+import { clickNav, newChatButton } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
 /**
@@ -26,7 +26,7 @@ test('the chat list folds away beside an open chat, stays so after a reload, and
   // No chat open: the list is the page, so it cannot be folded.
   await expect(page.getByRole('button', { name: '收起对话列表' })).toHaveCount(0);
 
-  await page.locator('header').getByRole('button', { name: '新对话' }).click();
+  await newChatButton(page).click();
   const collapse = page.getByRole('button', { name: '收起对话列表' });
   const expand = page.getByRole('button', { name: '展开对话列表' });
   await expect(collapse).toBeVisible();

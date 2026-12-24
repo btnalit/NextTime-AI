@@ -227,7 +227,7 @@ export function ProposalDetail({
           <span className="section-title">{t('工作区部分', 'Workspace parts')}</span>
           <p className="text-3 text-small">
             {t(
-              '每个工作区部分由那个工作区的所有者在「待我审批 → 管理员提案」里审阅和决定。这里只看它们各自的状态和所有者写的理由，看不到它们在工作区里会改什么。',
+              '每个工作区部分由那个工作区的所有者在「审批中心 → 管理员提案」里审阅和决定。这里只看它们各自的状态和所有者写的理由，看不到它们在工作区里会改什么。',
               'Each workspace part is reviewed and decided by that workspace’s owner under Approvals → Admin proposals. Only how each stands and the reason its owner gave show here, never what it changes in the workspace.',
             )}
           </p>
@@ -534,7 +534,7 @@ function workspacePartText(
             'Its owner can apply it only once the platform part is applied',
           )
         : t(
-            '等工作区所有者在「待我审批 → 管理员提案」里决定',
+            '等工作区所有者在「审批中心 → 管理员提案」里决定',
             'Waiting for the workspace owner to decide under Approvals → Admin proposals',
           );
     case 'applied':

@@ -21,7 +21,7 @@ import {
  *
  * 步骤:
  *   1. 平台管理员建一个试验工作区、选一个常规工作区 A 为目标，让管理员智能体提一份管理员提案（⑨ 的
- *      CI 标记：A 一个新 Skill，平台一个门宿主实例），在平台面应用平台部分；A 的所有者在「待我审批 →
+ *      CI 标记：A 一个新 Skill，平台一个门宿主实例），在平台面应用平台部分；A 的所有者在「审批中心 →
  *      管理员提案」应用 A 的部分（应用即核验一次）。
  *   2. 平台管理员在「平台 → 管理员提案」这份提案的 A 部分「导出成能力包…」，写简介、导出、下载 tar
  *      （`export_admin_proposal_pack`，包名是提案的来源名，版本 1）。
@@ -221,7 +221,7 @@ test.describe('Journey ⑭: 能力包的一生：导出、放进部署、审阅�
 
     // --- A 的所有者应用 A 的部分 -------------------------------------------------------------------
     await signInAs(page, ownerA);
-    await goToByLabel(page, '待我审批');
+    await goToByLabel(page, '审批中心');
     await page
       .getByRole('tablist', { name: '审批中心' })
       .getByRole('tab', { name: /^管理员提案/ })

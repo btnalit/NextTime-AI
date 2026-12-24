@@ -157,6 +157,15 @@ async function signInWithApiKey(key: string): Promise<void> {
   fireEvent.click(screen.getByRole('button', { name: '用这把 key 登录' }));
 }
 
+/** Picks a workspace from the switcher in the sidebar's header. */
+function switchWorkspaceTo(workspaceId: string): void {
+  fireEvent.click(screen.getByTestId('workspace-switcher'));
+  const option = screen
+    .getAllByTestId('workspace-option')
+    .find((candidate) => candidate.getAttribute('data-workspace-id') === workspaceId);
+  fireEvent.click(option as HTMLElement);
+}
+
 describe('App: 我的账户', () => {
   it('API-key session → account page: the claim form can submit and a successful claim swaps in the cookie session', async () => {
     authApi.getMe.mockRejectedValue(SIGNED_OUT);
@@ -259,9 +268,7 @@ describe('App: 我的账户', () => {
     render(<App />);
     await screen.findByTestId('nav-chats');
 
-    fireEvent.change(screen.getAllByTestId('workspace-switcher')[0] as HTMLElement, {
-      target: { value: 'ws-2' },
-    });
+    switchWorkspaceTo('ws-2');
 
     await screen.findByText('没能切换到工作区「Beta」');
     expect(screen.getByText(/no active membership in the requested workspace/)).toBeTruthy();
@@ -298,9 +305,7 @@ describe('App: 我的账户', () => {
     await screen.findByTestId('nav-chats');
 
     wsStub.unreachable = true;
-    fireEvent.change(screen.getAllByTestId('workspace-switcher')[0] as HTMLElement, {
-      target: { value: 'ws-trial' },
-    });
+    switchWorkspaceTo('ws-trial');
 
     await screen.findByText('没能切换到工作区「mgmt」');
     expect(screen.getByText(/和平台的连接断了，点下面的按钮刷新页面并直接进入它/)).toBeTruthy();
@@ -376,11 +381,9 @@ describe('App: the shell’s toasts reach the reader', () => {
     render(<App />);
     await screen.findByTestId('nav-chats');
 
-    fireEvent.change(screen.getAllByTestId('workspace-switcher')[0] as HTMLElement, {
-      target: { value: 'ws-2' },
-    });
+    switchWorkspaceTo('ws-2');
 
     await waitFor(() => expect(window.location.hash).toBe('#/work/today'));
-    expect(await screen.findByText('你在「Beta」里打不开「成员与授权」，已回到今天')).toBeTruthy();
+    expect(await screen.findByText('你在「Beta」里打不开「成员」，已回到今天')).toBeTruthy();
   });
 });

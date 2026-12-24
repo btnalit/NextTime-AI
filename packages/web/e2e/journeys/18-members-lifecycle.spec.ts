@@ -23,7 +23,7 @@ import {
  *      旅程的全新工作区，角色保持默认的成员（`add_membership`）。
  *   2. 在这一条成员资格上把角色改成运维（`set_membership_role`）。
  *   3. 点「移出」再「确认移出」（`remove_membership`）——成员资格留着、标为已移出。
- *   4a. 工作区所有者在「成员与授权」的「服务账号的会话凭证」里找到这个服务凭证的会话，撤销它
+ *   4a. 工作区所有者在「成员」的「服务账号的会话凭证」里找到这个服务凭证的会话，撤销它
  *      （`list_handles`、`revoke_handle`，遗留 168）。
  *   4. 打开这个服务凭证，把角色从成员改成运维、保存（`set_principal_role`）。
  *   5. 「轮换 API key」，新 key 只显示一次（`rotate_api_key`）。
@@ -33,8 +33,8 @@ import {
  *   - 错: 跳过——重复加入（already_member）、移出或降级唯一的所有者（last_owner）、给人签发 API key、
  *     停用自己由 UserMembershipsPanel / PrincipalDetail 的组件测试覆盖，内核一侧由 repeat-call 与各
  *     handler 的集成测试覆盖。
- *   - 无权限: 跳过——旅程 ⑧ 走过各角色打开成员与授权不出 403；非所有者看不到编辑区由组件测试覆盖。
- *   - 窄屏: 跳过——`00-gates/` 的截图门槛在 768 宽度下截过成员与授权和用户页。
+ *   - 无权限: 跳过——旅程 ⑧ 走过各角色打开成员不出 403；非所有者看不到编辑区由组件测试覆盖。
+ *   - 窄屏: 跳过——`00-gates/` 的截图门槛在 768 宽度下截过成员和用户页。
  * 成功判据:
  *   - 撤销前这一行和撤销确认都写出会话短编号和签发时的备注（遗留 902）。
  *   - 撤销后这一行消失、页面说凭证已失效；从页面外读 `list_handles` 不再有这个会话，撤销前能调用
@@ -189,7 +189,7 @@ test.describe('Journey ⑱: 成员资格与服务凭证的一生', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('drawer-overlay')).toHaveCount(0);
 
-    // --- 4. 所有者：成员与授权里的服务凭证，角色从成员改成运维 ---------------------------------------
+    // --- 4. 所有者：成员里的服务凭证，角色从成员改成运维 ---------------------------------------
     await signOut(page);
     await expect(page.getByRole('button', { name: '登录', exact: true }).first()).toBeVisible();
     await signInAsFreshOwner(page, ownerLogin, ownerTemporaryPassword);
@@ -208,7 +208,7 @@ test.describe('Journey ⑱: 成员资格与服务凭证的一生', () => {
     );
     expect((await graphOverviewWithHandle(page, issued.handle)).status()).toBe(200);
 
-    await goToByLabel(page, '成员与授权');
+    await goToByLabel(page, '成员');
 
     // --- 4a. 服务账号的会话凭证：这个服务凭证的会话，撤销（遗留 168） -----------------------------
     const serviceHandles = page.getByTestId('handles-service');

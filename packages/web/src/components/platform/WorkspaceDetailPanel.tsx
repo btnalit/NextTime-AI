@@ -342,7 +342,7 @@ export function WorkspaceDetailPanel({
           ) : (
             <Notice testId="workspace-no-membership">
               {t(
-                '把自己加为所有者后即可进入该工作区的配置页（成员与授权、访问、能力目录…）。',
+                '把自己加为所有者后即可进入该工作区的配置页（成员、访问、能力目录…）。',
                 "Add yourself as an owner to reach this workspace's own configuration pages.",
               )}
             </Notice>
