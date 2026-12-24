@@ -883,18 +883,18 @@ describe('the plan editor on the goal page (S11 GO6, revise_goal)', () => {
     renderPage(http);
     await openEditor();
     const select = screen.getByTestId('goal-plan-deliverable') as HTMLSelectElement;
+    const named = (step: string) =>
+      `步骤「${step}」的 ${detail.planRevision.plan.deliverable?.field}`;
     const texts = [...select.options].map((option) => option.textContent);
-    expect(texts).toEqual(['不声明', '步骤「fetch」的 report', '步骤「apply」的 report']);
-    expect(select.selectedOptions[0]?.textContent).toBe('步骤「fetch」的 report');
+    expect(texts).toEqual(['不声明', named('fetch'), named('apply')]);
+    expect(select.selectedOptions[0]?.textContent).toBe(named('fetch'));
     expect((screen.getByTestId('goal-plan-submit') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(select, { target: { value: select.options[2]?.value } });
     const submit = screen.getByTestId('goal-plan-submit') as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     const confirm = await screen.findByTestId('goal-plan-confirm');
-    expect(confirm.textContent).toContain(
-      '交付物从步骤「fetch」的 report 改为步骤「apply」的 report',
-    );
+    expect(confirm.textContent).toContain(`交付物从${named('fetch')} 改为${named('apply')}`);
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
     await waitFor(() => expect(http.calls.some((call) => call.name === 'revise_goal')).toBe(true));
     const sent = http.calls.find((call) => call.name === 'revise_goal')?.params as {

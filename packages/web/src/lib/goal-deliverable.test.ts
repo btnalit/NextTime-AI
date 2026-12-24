@@ -101,9 +101,11 @@ describe('lib/goal-deliverable (A3)', () => {
     const other = { step: 'write', field: 'text' };
     expect(deliverableChange({ deliverable }, { deliverable: { ...deliverable } }, zh)).toBeNull();
     expect(deliverableChange({}, {}, zh)).toBeNull();
-    expect(deliverableChange({}, { deliverable }, zh)).toBe('交付物定为步骤「fetch」的 report.md');
+    expect(deliverableChange({}, { deliverable }, zh)).toBe(
+      `交付物定为步骤「fetch」的 ${deliverable.field}`,
+    );
     expect(deliverableChange({ deliverable }, { deliverable: other }, zh)).toBe(
-      '交付物从步骤「fetch」的 report.md 改为步骤「write」的 text',
+      `交付物从步骤「fetch」的 ${deliverable.field} 改为步骤「write」的 ${other.field}`,
     );
     expect(deliverableChange({ deliverable }, {}, zh)).toBe('不再声明交付物');
   });

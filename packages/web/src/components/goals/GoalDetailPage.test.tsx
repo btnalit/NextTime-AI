@@ -51,6 +51,8 @@ function renderPage(http: CapabilityCaller, pushes: PushSource = SILENT_PUSH_SOU
   );
 }
 
+const FIELD = 'report';
+
 describe('GoalDetailPage (S11 GO6, read-only)', () => {
   it('lists the plan’s steps in order with their state, attempts and dependencies, and the plan’s checks as sentences', async () => {
     const http = scriptedHttp(baseHandlers(goalDetail()));
@@ -87,7 +89,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
           ...goalDetail().planRevision,
           plan: {
             ...goalDetail().planRevision.plan,
-            deliverable: { step: 'fetch', field: 'report' },
+            deliverable: { step: 'fetch', field: FIELD },
           },
         },
         steps: [stepRun({ status: 'succeeded', output: { report: REPORT, hosts: 3 } })],
@@ -100,7 +102,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
       const card = await section();
       expect(card.getAttribute('data-state')).toBe('ready');
       expect(await within(card).findByRole('heading', { name: '证书巡检报告' })).toBeTruthy();
-      expect(card.textContent).toContain('来自步骤「fetch」的 report');
+      expect(card.textContent).toContain(`来自步骤「fetch」的 ${FIELD}`);
       expect(card.textContent).not.toContain('"hosts"');
       const overview = screen.getByTestId('goal-overview');
       expect(
