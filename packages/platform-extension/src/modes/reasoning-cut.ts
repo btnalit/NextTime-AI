@@ -18,6 +18,10 @@ import type { ContextEvent, ExtensionAPI, SessionEntry } from '@earendil-works/p
  * the prefix changes once and is stable again from then on. What is left out is always everything
  * from the start of the conversation up to the cut — reasoning after a gap is refused as well.
  *
+ * Other models have it the other way round: they take their reasoning back as plain text, never
+ * check it, and answer 400 when an answer in a request with tools has none. Theirs is blanked, not
+ * removed (`withoutReasoning`).
+ *
  * The refusal has no code of its own; the sentence below is the one its documentation gives to
  * recognize it by. Nothing here depends on a provider or model name, and nothing happens for a
  * model that does not check.
@@ -31,6 +35,15 @@ export const REASONING_CUT_TYPE = 'nexttime-reasoning-cut';
 export type ReasoningCutReason = 'refused' | 'visibility';
 
 const REFUSED_FOR_REASONING = 'The block is bound to a different conversation';
+
+/** Where pi keeps the name of the field a plain-text reasoning came in (`openai-completions`), in
+ *  place of a signature; it sends the text back in the same field, unless the text is empty. */
+const PLAIN_REASONING_FIELDS: readonly unknown[] = [
+  'reasoning_content',
+  'reasoning',
+  'reasoning_text',
+];
+const LEFT_OUT = '(reasoning left out)';
 
 function isCut(entry: SessionEntry): boolean {
   return entry.type === 'custom' && entry.customType === REASONING_CUT_TYPE;
@@ -46,8 +59,35 @@ export function cutReasoning(pi: ExtensionAPI, reason: ReasoningCutReason): void
   pi.appendEntry(REASONING_CUT_TYPE, { reason });
 }
 
-function hasReasoning(message: Message): boolean {
-  return message.role === 'assistant' && message.content.some(({ type }) => type === 'thinking');
+type Answer = Extract<Message, { role: 'assistant' }>;
+
+function hasReasoning(message: Message): message is Answer {
+  return (
+    message.role === 'assistant' &&
+    message.content.some((block) => block.type === 'thinking' && block.thinking !== LEFT_OUT)
+  );
+}
+
+function withoutReasoning(answer: Answer): Answer {
+  const plain = answer.content.every(
+    (block) =>
+      block.type !== 'thinking' || PLAIN_REASONING_FIELDS.includes(block.thinkingSignature),
+  );
+  if (plain) {
+    return {
+      ...answer,
+      content: answer.content.map((block) =>
+        block.type === 'thinking' ? { ...block, thinking: LEFT_OUT } : block,
+      ),
+    };
+  }
+  return {
+    ...answer,
+    content: answer.content.filter(({ type }) => type !== 'thinking'),
+    // The rest of an answer can name the reasoning it came with (item ids), and is refused
+    // without it. pi leaves those names out of the answers of another model.
+    model: `${answer.model} ${LEFT_OUT}`,
+  };
 }
 
 /** `messages` as the last cut in `entries` leaves them; the same array when there is none. */
@@ -66,16 +106,9 @@ export function afterCut(
   const last = messages.findLastIndex(
     (message) => message.role === 'assistant' && before.has(message.timestamp),
   );
-  return messages.map((message, index) => {
-    if (index > last || message.role !== 'assistant' || !hasReasoning(message)) return message;
-    return {
-      ...message,
-      content: message.content.filter(({ type }) => type !== 'thinking'),
-      // The rest of an answer can name the reasoning it came with (item ids), and is refused
-      // without it. pi leaves those names out of the answers of another model.
-      model: `${message.model} (reasoning left out)`,
-    };
-  });
+  return messages.map((message, index) =>
+    index <= last && hasReasoning(message) ? withoutReasoning(message) : message,
+  );
 }
 
 export function installReasoningCut(
@@ -98,7 +131,7 @@ export function installReasoningCut(
     if (!refused || answer?.role !== 'assistant' || answer.stopReason !== 'error') return undefined;
     const error = answer.errorMessage ?? '';
     if (!/^400\b/.test(error)) return undefined;
-    // Once: the call after a cut carries no reasoning, so its refusal ends here.
+    // Once: the call after a cut has none left to take out, so its refusal ends here.
     const sent = event.context.contextMessages.filter((message) => message !== answer);
     if (!afterCut(sent, ctx.sessionManager.getBranch()).some(hasReasoning)) return undefined;
     if (!error.includes(REFUSED_FOR_REASONING)) {

@@ -11,7 +11,8 @@ import { type IncomingMessage, type Server, type ServerResponse, createServer } 
  * everything before it — and a request that carries one after something else is refused with a 400.
  * Reasoning may be left out from the start of the conversation on, not from its middle. Only for
  * `anthropic-messages`, whose reasoning blocks pi sends back signed. `openai-responses` always
- * refuses an item that is sent back by its id without the reasoning it came with.
+ * refuses an item that is sent back by its id without the reasoning it came with, and
+ * `openai-completions` a request with tools in which an earlier answer has no `reasoning_content`.
  */
 
 export type ModelApi = 'anthropic-messages' | 'openai-completions' | 'openai-responses';
@@ -124,6 +125,17 @@ function carriesOrphanedItem(body: Json): boolean {
     const answer = /^(?:msg|fc)_(\d+)$/.exec(id)?.[1];
     return answer !== undefined && !ids.includes(`rs_${answer}`);
   });
+}
+
+/** Whether an earlier answer is sent back without its reasoning, in a request that has tools: some
+ *  `openai-completions` providers document a 400 for it. */
+function lacksReasoning(body: Json): boolean {
+  return (
+    !isSummaryRequest(body) &&
+    (body.messages as Json[]).some(
+      ({ role, reasoning_content: reasoning }) => role === 'assistant' && !reasoning,
+    )
+  );
 }
 
 function anthropicEvents(reply: Answer, index: number): Json[] {
@@ -313,6 +325,10 @@ export async function startFakeModel(
       }
       if (api === 'openai-responses' && carriesOrphanedItem(body)) {
         sendError(res, 400, 'invalid_request_error', 'item without its required reasoning item');
+        return;
+      }
+      if (api === 'openai-completions' && lacksReasoning(body)) {
+        sendError(res, 400, 'invalid_request_error', 'reasoning_content must be passed back');
         return;
       }
       const reply = isSummaryRequest(body) ? { text: FAKE_SUMMARY } : replies[scripted];

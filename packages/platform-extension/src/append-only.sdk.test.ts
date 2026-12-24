@@ -456,13 +456,15 @@ describe.each(PROTOCOLS)('only the end of a conversation changes ($protocol)', (
     });
 
     it('what the person may read became less: nothing of the earlier state is sent any more', async () => {
-      await open([LOOK, { text: '1' }, { text: '2' }, LOOK, { text: '3' }]);
+      await open([LOOK, { text: '1' }, { text: '2' }, LOOK, { text: '3' }, { text: '4' }]);
       await ask('first');
       expect(last()).toContain('fact-40');
       state = { tasks: [{ taskId: 't-1', status: 'running' }], visibilityKey: 'key-2' };
       await restart();
       expect(await ask('second')).toBe('2');
       expect(await ask('third')).toBe('3');
+      await restart();
+      expect(await ask('fourth')).toBe('4');
       for (const request of model.requests.slice(2)) expect(text(request)).not.toContain('fact-');
       expect(breaks()).toEqual([3]);
       // The reasoning went with it, so the call is not refused first.
@@ -490,6 +492,15 @@ describe.each(PROTOCOLS)('only the end of a conversation changes ($protocol)', (
         content: [
           ...(checksHistory
             ? [{ type: 'thinking' as const, thinking: '', thinkingSignature: 'signature-old' }]
+            : []),
+          ...(protocol.api === 'openai-completions'
+            ? [
+                {
+                  type: 'thinking' as const,
+                  thinking: 'reasoning old',
+                  thinkingSignature: 'reasoning_content',
+                },
+              ]
             : []),
           { type: 'text', text: 'ANSWERED BEFORE' },
         ],
