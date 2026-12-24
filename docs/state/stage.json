@@ -170,6 +170,7 @@
       "queue": [
         { "id": "chain-fake", "plan": "T1", "what": "对答案脚本与自测、假模型的巡检整条链、staging 开关与手册", "pr": 1896, "host": true },
         { "id": "chain-real", "plan": "T2", "what": "真实模型三条旅程整条链第一轮，报实测用量", "needs": ["chain-fake"], "host": true },
+        { "id": "1191-real", "what": "遗留 1191 的真实模型验证：改前改后的缓存读、写与未缓存对比（入口、Worker 分开），中途断开后重问能不能答完；下一版发版之前要有结果", "needs": ["chain-fake", "遗留 1191"], "host": true },
         { "id": "遗留 1182", "plan": "T3", "what": "评审两条小修：先用评审校准场景证明现在不扣分，再改", "needs": ["chain-real", "GO19-0"], "host": true },
         { "id": "chain-eval", "plan": "T4", "what": "两项评估：主机每日导出能自动核对什么；第二轮旅程能不能从发布的流程发起", "needs": ["遗留 1182"] }
       ]
