@@ -47,7 +47,6 @@ export async function callingTurnId(
   const turn = await findAttributableTurn(client, {
     workspaceId,
     principalId,
-    at: new Date(),
     ...(adminSession === undefined ? {} : { adminSessionId: adminSession }),
   });
   return turn?.wasRunning ? turn.id : undefined;

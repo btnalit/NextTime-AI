@@ -1,5 +1,5 @@
 import { useT } from '../lib/i18n.js';
-import type { TurnStatus } from '../lib/streaming-reducer.js';
+import { type TurnStatus, isTurnOpen } from '../lib/streaming-reducer.js';
 
 /** S8 W1-A10 (i18n remainder): bilingual, picked by `t()` — was a combined "中文 English" literal
  *  that ignored the language switch entirely (the one badge in the app that did, B4 pre-dates the
@@ -7,6 +7,7 @@ import type { TurnStatus } from '../lib/streaming-reducer.js';
  *  tests/e2e, not the visible text. */
 const LABELS: Readonly<Record<TurnStatus, { readonly zh: string; readonly en: string } | null>> = {
   idle: null,
+  queued: { zh: '排队中', en: 'Waiting' },
   running: { zh: '回复中', en: 'Agent is responding' },
   completed: { zh: '本轮完成', en: 'Turn completed' },
   interrupted: { zh: '本轮中断', en: 'Turn interrupted' },
@@ -23,7 +24,7 @@ export function TurnStatusBadge({ status }: { readonly status: TurnStatus }) {
   return (
     <span className={`turn-badge turn-badge-${status}`} data-status={status}>
       <span
-        className={`conn-dot conn-dot-${status === 'running' ? 'connecting' : 'connected'}`}
+        className={`conn-dot conn-dot-${isTurnOpen(status) ? 'connecting' : 'connected'}`}
         aria-hidden
       />
       {entry ? t(entry.zh, entry.en) : null}

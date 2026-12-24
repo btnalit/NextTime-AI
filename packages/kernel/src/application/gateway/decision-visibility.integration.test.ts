@@ -162,7 +162,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         const chatId = chat.rows[0]?.id as string;
         const turn = await client.query<{ id: string }>(
           `insert into activities (workspace_id, kind, chat_id, sequence, status, started_by)
-           values ($1, 'agent_turn', $2, 1, 'running', $3) returning id`,
+           values ($1, 'agent_turn', $2, 1, 'completed', $3) returning id`,
           [workspaceId, chatId, requesterId],
         );
         const result = await client.query<{ id: string }>(

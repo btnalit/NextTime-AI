@@ -37,7 +37,7 @@ function startTurnCommand(
 function createFakeKernelLink() {
   const runtimeEvents: AgentRuntimeEventWire[] = [];
   const accepted: string[] = [];
-  const rejected: Array<{ turnId: string; reason: string }> = [];
+  const rejected: Array<{ turnId: string; reason: string; busyTurnId?: string }> = [];
   const unknown: string[] = [];
   const link: KernelLink = {
     start: () => {},
@@ -49,8 +49,8 @@ function createFakeKernelLink() {
     sendTurnAccepted: (turnId) => {
       accepted.push(turnId);
     },
-    sendTurnRejected: (turnId, reason) => {
-      rejected.push({ turnId, reason });
+    sendTurnRejected: (turnId, reason, busyTurnId) => {
+      rejected.push({ turnId, reason, ...(busyTurnId === undefined ? {} : { busyTurnId }) });
     },
     sendTurnUnknown: (turnId) => {
       unknown.push(turnId);
@@ -386,6 +386,7 @@ describe('createHost — handleStartTurn happy path', () => {
       {
         turnId: second.turnId,
         reason: 'entry container is already processing another turn for this principal',
+        busyTurnId: first.turnId,
       },
     ]);
   });
@@ -416,6 +417,7 @@ describe('createHost — handleStartTurn happy path', () => {
       {
         turnId: second.turnId,
         reason: 'entry container is already processing another turn for this principal',
+        busyTurnId: first.turnId,
       },
     ]);
 
@@ -1482,6 +1484,7 @@ describe('createHost — an admin agent beside the entry agent (S11 AA4c-2)', ()
       {
         turnId: second.turnId,
         reason: 'admin agent container is already processing another turn for this principal',
+        busyTurnId: admin.turnId,
       },
     ]);
 

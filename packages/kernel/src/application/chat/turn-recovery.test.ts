@@ -91,6 +91,7 @@ describe('endTurn', () => {
       null,
       null,
       null,
+      false,
     ]);
     expect(updateQuery?.text).toContain("metadata ? 'stopRequestedAt'");
     expect(outboxPayload(queries)).toMatchObject({
@@ -169,6 +170,7 @@ describe('endTurn: refused model calls (legacy 589)', () => {
       JSON.stringify({ scope: 'workspace_daily_cost', refusedCalls: 2 }),
       null,
       null,
+      false,
     ]);
     // Stop intent comes first in the UPDATE itself.
     expect(updateQuery?.text.indexOf("metadata ? 'stopRequestedAt'")).toBeLessThan(
@@ -187,7 +189,7 @@ describe('endTurn: refused model calls (legacy 589)', () => {
     await endTurn(client, WORKSPACE_ID, TURN_ID, 'completed');
 
     const updateQuery = queries.find((q) => q.text.startsWith('update activities'));
-    expect(updateQuery?.values?.slice(4)).toEqual([false, null, null, null]);
+    expect(updateQuery?.values?.slice(4)).toEqual([false, null, null, null, false]);
   });
 
   it('an end other than completed never reads the usage', async () => {
@@ -206,7 +208,7 @@ describe('endTurn: a Turn the evaluation seal kept from starting (legacy 515)', 
       notStarted: 'evaluation_paused',
     });
     const update = failed.queries.find((q) => q.text.startsWith('update activities'));
-    expect(update?.values?.slice(4)).toEqual([false, null, 'evaluation_paused', null]);
+    expect(update?.values?.slice(4)).toEqual([false, null, 'evaluation_paused', null, false]);
     expect(update?.text).toContain("jsonb_build_object('notStarted', $7::text)");
 
     const stopped = createFakeClient({ chat_id: CHAT_ID, status: 'interrupted' });
@@ -214,7 +216,7 @@ describe('endTurn: a Turn the evaluation seal kept from starting (legacy 515)', 
       notStarted: 'evaluation_withheld',
     });
     const kept = stopped.queries.find((q) => q.text.startsWith('update activities'));
-    expect(kept?.values?.slice(4)).toEqual([false, null, null, null]);
+    expect(kept?.values?.slice(4)).toEqual([false, null, null, null, false]);
     expect(stopped.queries.some((q) => q.text.includes('chat_messages'))).toBe(false);
   });
 });
@@ -227,7 +229,7 @@ describe('endTurn: a Turn whose last model call was refused while the agent reco
         modelRefusal: 'unbound_source',
       });
       const update = ended.queries.find((q) => q.text.startsWith('update activities'));
-      expect(update?.values?.slice(4)).toEqual([false, null, null, 'unbound_source']);
+      expect(update?.values?.slice(4)).toEqual([false, null, null, 'unbound_source', false]);
       expect(update?.text).toContain("jsonb_build_object('modelRefusal', $8::text)");
     }
 
@@ -236,7 +238,7 @@ describe('endTurn: a Turn whose last model call was refused while the agent reco
       modelRefusal: 'unbound_source',
     });
     const kept = stopped.queries.find((q) => q.text.startsWith('update activities'));
-    expect(kept?.values?.slice(4)).toEqual([false, null, null, null]);
+    expect(kept?.values?.slice(4)).toEqual([false, null, null, null, false]);
     expect(stopped.queries.some((q) => q.text.includes('chat_messages'))).toBe(false);
   });
 
@@ -247,7 +249,7 @@ describe('endTurn: a Turn whose last model call was refused while the agent reco
       modelRefusal: 'unbound_source',
     });
     const update = queries.find((q) => q.text.startsWith('update activities'));
-    expect(update?.values?.slice(4)).toEqual([false, null, 'evaluation_paused', null]);
+    expect(update?.values?.slice(4)).toEqual([false, null, 'evaluation_paused', null, false]);
   });
 
   it('stop intent and a budget refusal come first in the UPDATE itself', async () => {
@@ -270,7 +272,7 @@ describe('endTurn: a Turn whose last model call ended in another error (legacy 1
       const { client, queries } = createFakeClient({ chat_id: null, status: 'failed' });
       await endTurn(client, WORKSPACE_ID, TURN_ID, 'completed', { modelRefusal: reason });
       const update = queries.find((q) => q.text.startsWith('update activities'));
-      expect(update?.values?.slice(4)).toEqual([false, null, null, reason]);
+      expect(update?.values?.slice(4)).toEqual([false, null, null, reason, false]);
     }
   });
 });
@@ -305,11 +307,12 @@ describe('endUnknownRuntimeTurn', () => {
       WORKSPACE_ID,
       TURN_ID,
       'interrupted',
-      ['running'],
+      ['queued', 'running'],
       false,
       null,
       null,
       null,
+      false,
     ]);
     expect(outboxPayload(queries)).toMatchObject({
       type: 'TurnCompleted',

@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { adminAgentTurnSql } from '../../substrate/epistemic/index.js';
 
 /**
  * application/host-bridge/turn-attribution: the single "which Turn does this happen to belong
@@ -7,15 +8,18 @@ import type { PoolClient } from 'pg';
  * rule instead of inventing a second one — the task brief for that gap is explicit: "reuse this
  * rule, do not invent a second one".
  *
- * The rule (unchanged from egress-observations.ts's original `findAttributionTurn`): prefer the
- * principal's currently `running` `agent_turn` Activity; else fall back to the most recent
- * `agent_turn` (any status) started within `recentTurnWindowMinutes` of `at`; else attribute to
- * nothing. `at` replaces the bare SQL `now()` the original egress-only version used directly in
- * its query — every caller passes `new Date()` at its own call site, which is the same instant
- * `now()` would have evaluated to (both call sites resolve one observation/report at a time, right
- * before querying), so this is a behavior-preserving generalization: making the "what is 'now'"
- * question an explicit input a caller could later override (e.g. to attribute a delayed report
- * against the time it actually happened) rather than always the moment this function runs.
+ * The rule: the principal's Turn that had begun last when the thing happened (`at`), if it is still
+ * running, or had ended no more than `recentTurnWindowMinutes` before; else nothing. A person's agent
+ * runs one Turn at a time (core 0072), so the last one begun is the only one that can be running, and
+ * what is happening now — a call that omits `at` — belongs to the running Turn if there is one.
+ *
+ * `at` is the record's own time, not when its report arrived (legacy 1180). llm-proxy and egress-proxy
+ * send theirs in batches, seconds later, and a queued Turn starts within a second of the end of the
+ * one before it, usually in another Chat: attributed on arrival, the last model call of one
+ * conversation would count as the next one's, and the hosts it reached be shown there.
+ *
+ * A Turn begins at `started_at`, not when its message was sent. One that is queued, or ended in the
+ * queue, has none and is never the answer: it did nothing.
  *
  * `findAttributableTurn` takes an already-resolved `principalId` (egress-observations.ts's own
  * call site parses one straight out of its `entry:<workspaceId>:<principalId>` sourceId).
@@ -37,16 +41,15 @@ export const DEFAULT_RECENT_TURN_WINDOW_MINUTES = 5;
 export interface AttributableTurn {
   readonly id: string;
   /** `true` when this was the principal's currently `running` Turn; `false` when it was the
-   *  recency-window fallback. */
+   *  one that had just ended. */
   readonly wasRunning: boolean;
 }
 
 export interface FindAttributableTurnInput {
   readonly workspaceId: string;
   readonly principalId: string;
-  /** The instant to evaluate "recent" from — see module doc comment for why this replaced a bare
-   *  `now()`. Callers pass `new Date()` at their own call site. */
-  readonly at: Date;
+  /** When what is being attributed happened (module doc comment); omitted: it is happening now. */
+  readonly at?: Date;
   /** See `DEFAULT_RECENT_TURN_WINDOW_MINUTES`. */
   readonly recentTurnWindowMinutes?: number;
   /**
@@ -65,24 +68,12 @@ export interface FindAttributableTurnInput {
   readonly agentKind?: 'admin_agent';
 }
 
-/** The `activities` predicate {@link FindAttributableTurnInput.adminSessionId} and
- *  {@link FindAttributableTurnInput.agentKind} add, on the query parameters `kindParam` (whether
- *  the admin agent's Turns are meant) and `sessionParam` (its session's id, or null for any). */
-function turnOfAgentSql(kindParam: string, sessionParam: string): string {
-  return `(case when not ${kindParam}::boolean
-        then coalesce(metadata ->> 'sessionKind', '') <> 'admin_agent'
-        else metadata ->> 'sessionKind' = 'admin_agent'
-          and (${sessionParam}::text is null or metadata ->> 'sessionId' = ${sessionParam}::text)
-      end)`;
-}
-
 /**
- * Finds the Turn to attribute an observation/report to: the principal's currently `running`
- * `agent_turn` first, else the most recent `agent_turn` (any status) started within
- * `recentTurnWindowMinutes` of `at`. Returns `undefined` when neither exists — callers decide for
- * themselves whether that means "drop" (egress-observations.ts) or "record with `turn_id = null`"
- * (governance/llm-usage), never a thrown error; this function's job is only to answer the
- * attribution question, not to decide what "no answer" means for a given caller.
+ * Finds the Turn to attribute an observation/report to (module doc comment). Returns `undefined`
+ * when there is none — callers decide for themselves whether that means "drop"
+ * (egress-observations.ts) or "record with `turn_id = null`" (governance/llm-usage), never a thrown
+ * error; this function's job is only to answer the attribution question, not to decide what "no
+ * answer" means for a given caller.
  */
 export async function findAttributableTurn(
   client: PoolClient,
@@ -97,34 +88,36 @@ export async function findAttributableTurn(
   const adminSessionId = input.adminSessionId ?? null;
   const admin = adminSessionId !== null || input.agentKind === 'admin_agent';
 
-  const running = await client.query<{ id: string }>(
-    `select id from activities
-     where workspace_id = $1 and started_by = $2 and kind = 'agent_turn' and status = 'running'
-       and ${turnOfAgentSql('$3', '$4')}
-     order by created_at desc, id desc
+  const result = await client.query<{ id: string; running: boolean; recent: boolean }>(
+    `select a.id, a.status = 'running' as running,
+            coalesce(a.ended_at, a.started_at)
+              > coalesce($3::timestamptz, now()) - $4::double precision * interval '1 minute' as recent
+     from activities a
+     where a.workspace_id = $1 and a.started_by = $2 and a.kind = 'agent_turn'
+       and a.started_at is not null and ($3::timestamptz is null or a.started_at <= $3::timestamptz)
+       and ${adminAgentTurnSql('a')} = $5
+       and ($6::text is null or a.metadata ->> 'sessionId' = $6::text)
+     order by a.started_at desc, a.id desc
      limit 1`,
-    [workspaceId, principalId, admin, adminSessionId],
+    [
+      workspaceId,
+      principalId,
+      at?.toISOString() ?? null,
+      recentTurnWindowMinutes,
+      admin,
+      adminSessionId,
+    ],
   );
-  const runningId = running.rows[0]?.id;
-  if (runningId) return { id: runningId, wasRunning: true };
-
-  const recent = await client.query<{ id: string }>(
-    `select id from activities
-     where workspace_id = $1 and started_by = $2 and kind = 'agent_turn'
-       and created_at > $3::timestamptz - ($4 || ' minutes')::interval
-       and ${turnOfAgentSql('$5', '$6')}
-     order by created_at desc, id desc
-     limit 1`,
-    [workspaceId, principalId, at.toISOString(), recentTurnWindowMinutes, admin, adminSessionId],
-  );
-  const recentId = recent.rows[0]?.id;
-  return recentId ? { id: recentId, wasRunning: false } : undefined;
+  const turn = result.rows[0];
+  if (turn === undefined || !(turn.running || turn.recent)) return undefined;
+  return { id: turn.id, wasRunning: turn.running };
 }
 
 export interface FindAttributableTurnForSessionInput {
   readonly workspaceId: string;
   readonly sessionId: string;
-  readonly at: Date;
+  /** See {@link FindAttributableTurnInput.at}. */
+  readonly at?: Date;
   readonly recentTurnWindowMinutes?: number;
 }
 
@@ -169,7 +162,7 @@ export async function findAttributableTurnForSession(
   return findAttributableTurn(client, {
     workspaceId,
     principalId,
-    at,
+    ...(at === undefined ? {} : { at }),
     recentTurnWindowMinutes,
     ...(adminSessionId === undefined ? {} : { adminSessionId }),
   });

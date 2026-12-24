@@ -878,7 +878,8 @@ export class AttenuationError extends Error {
  *  the role basis, or belongs to another user than when the issue began) — legacy 702. A parent
  *  Handle revoked meanwhile is `parent_revoked`; one that expired is refused by its remaining
  *  lifetime, with no code. The console session or API key the request was made with, revoked or
- *  expired since it was authenticated, is `credential_revoked` (legacy 712). */
+ *  expired since it was authenticated, is `credential_revoked` (legacy 712); so is the session a
+ *  Turn's message was sent in, revoked since (legacy 1180). */
 export type HandleIssuanceRefusal =
   | 'session_revoked'
   | 'parent_revoked'
@@ -918,9 +919,10 @@ export class HandleIssuanceError extends Error {
  *     check (the platform role) after taking the locks (`lockIssuingAuthority`).
  *     `credential` (legacy 712): the credential the person's own request was authenticated with
  *     ({@link PresentedCredential}), issued only while it is still live (`credential_revoked`) —
- *     `issue_handle`, `issue_service_handle`, `invoke_worker` from the human channel; `null` when
- *     the platform issues on the person's standing authority with no request of theirs in hand
- *     (a Turn, a goal step, a planner, reviewer or evaluation Task, a crash retry, a delegation's
+ *     `issue_handle`, `issue_service_handle`, `invoke_worker` from the human channel — or, for an
+ *     entry agent's Turn, the session its message was sent in ({@link SenderSession}, legacy 1180);
+ *     `null` when the platform issues on the person's standing authority with no request of theirs
+ *     in hand (a goal step, a planner, reviewer or evaluation Task, a crash retry, a delegation's
  *     continuation, an admin agent). With `null` nothing here asks whether the grant the work was
  *     started under still stands, so a crash retry and a continuation ask it first, from the Task
  *     (legacy 1118, `application/task/delegation-origin.ts`).
@@ -935,7 +937,7 @@ export type IssuanceBasis =
   | {
       readonly kind: 'role';
       readonly role: Role;
-      readonly credential: PresentedCredential | null;
+      readonly credential: PresentedCredential | SenderSession | null;
     }
   | { readonly kind: 'parent'; readonly parentJti: string };
 
@@ -957,6 +959,20 @@ export type PresentedCredential =
       readonly consoleSessionId: string;
     }
   | { readonly kind: 'api_key'; readonly principalId: string; readonly apiKeyHash: string };
+
+/**
+ * Legacy 1180: the `web` session a message was sent in (`sessions`, one per Principal while it
+ * lasts), recorded on its Turn. By the time a Turn starts, the request that sent the message is
+ * over, and so may its console login be (a sign-out ends a login, not what was asked before it);
+ * this session is revoked exactly when the person's access is taken back — a password reset or
+ * change, a disabled account, membership or workspace (`revokeUserCredentials`, governance 0043's
+ * triggers) — and each of those takes the authority locks, so none passes unseen
+ * ({@link IssuanceBasis}). Its expiry does not count.
+ */
+export interface SenderSession {
+  readonly kind: 'web_session';
+  readonly sessionId: string;
+}
 
 export interface IssueHandleParams extends OperatorIssueHandleParams {
   /** What the Handle is issued under ({@link IssuanceBasis}). */
@@ -1155,7 +1171,11 @@ async function assertIssuingAuthority(
     );
   }
   if (basis?.kind === 'role' && basis.credential !== null) {
-    await assertPresentedCredentialLive(client, at.workspaceId, basis.credential);
+    if (basis.credential.kind === 'web_session') {
+      await assertSenderSessionLive(client, at.workspaceId, basis.credential);
+    } else {
+      await assertPresentedCredentialLive(client, at.workspaceId, basis.credential);
+    }
   }
   if (row.user_id !== at.lockedUserId) {
     throw new HandleIssuanceError(
@@ -1203,6 +1223,26 @@ async function assertPresentedCredentialLive(
       credential.kind === 'console_session'
         ? 'the console session this call was made with was signed out, revoked or expired while it ran; sign in again'
         : 'the API key this call was made with was revoked or replaced while it ran',
+      'credential_revoked',
+    );
+  }
+}
+
+/** Legacy 1180: refuses once the session a message was sent in is revoked ({@link SenderSession});
+ *  a missing row is. The message names no id. */
+async function assertSenderSessionLive(
+  client: PoolClient,
+  workspaceId: string,
+  sentIn: SenderSession,
+): Promise<void> {
+  const result = await client.query(
+    `select 1 from sessions
+      where workspace_id = $1 and id = $2 and kind = 'web' and status <> 'revoked'`,
+    [workspaceId, sentIn.sessionId],
+  );
+  if (result.rows.length === 0) {
+    throw new HandleIssuanceError(
+      'the access this message was sent with was revoked since',
       'credential_revoked',
     );
   }

@@ -20,6 +20,10 @@
         "sessionId": {
           "type": "string"
         },
+        "startAttempt": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
         "turnId": {
           "type": "string"
         },

@@ -4,6 +4,7 @@ import {
   FAKE_ADMIN_PROPOSE_MARKER,
   FAKE_ADMIN_PROPOSE_PACK_MARKER,
   FAKE_DELEGATE_MARKER,
+  FAKE_SLOW_MARKER,
   FAKE_TRIGGER_PROPOSE_MARKER,
   type FakeAdminProposeOutcome,
   FakeAgentRuntime,
@@ -188,6 +189,46 @@ describe('FakeAgentRuntime', () => {
   // comment. The composition-root wiring (packages/kernel/src/fake-invoke-worker.ts) is exercised
   // for real by the e2e suite in CI; these are pure, no-IO unit tests of the marker/hook plumbing
   // itself, same shape as every other test in this file.
+  describe('the slow marker (legacy 1180)', () => {
+    const SLOW: StartTurnInput = { ...INPUT, prompt: `${FAKE_SLOW_MARKER} take your time` };
+
+    it.each([undefined, 'admin_agent'] as const)(
+      'waits, then echoes as usual (agentKind %s)',
+      async (agentKind) => {
+        const { sink, events } = collectingSink();
+        const runtime = new FakeAgentRuntime({ sink, slowTurnMs: 120 });
+        await runtime.startTurn({ ...SLOW, ...(agentKind ? { agentKind } : {}) });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        expect(events).toEqual([]);
+        await vi.waitFor(() => expect(events.at(-1)?.type).toBe('turnEnded'));
+        expect(events.find((e) => e.type === 'message')).toMatchObject({
+          content: { text: `echo: ${SLOW.prompt}` },
+        });
+        expect(events.at(-1)).toMatchObject({ status: 'completed' });
+      },
+    );
+
+    it('stopTurn ends the wait: interrupted, no reply', async () => {
+      const { sink, events } = collectingSink();
+      const runtime = new FakeAgentRuntime({ sink, slowTurnMs: 60_000 });
+      await runtime.startTurn(SLOW);
+      await expect(runtime.stopTurn(SLOW.turnId)).resolves.toBe(true);
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe('turnEnded'));
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ status: 'interrupted' });
+    });
+
+    it('holds up no other Turn: one without the marker is echoed at once', async () => {
+      const { sink, events } = collectingSink();
+      const runtime = new FakeAgentRuntime({ sink, slowTurnMs: 60_000 });
+      await runtime.startTurn(SLOW);
+      await runtime.startTurn({ ...INPUT, turnId: 'turn2' });
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe('turnEnded'));
+      expect(new Set(events.map((e) => e.turnId))).toEqual(new Set(['turn2']));
+      await runtime.stopTurn(SLOW.turnId);
+    });
+  });
+
   describe('onDelegate (STATUS leftover 83)', () => {
     const OUTCOME: FakeDelegateOutcome = {
       taskId: 'task-1',
@@ -494,6 +535,7 @@ describe('FakeAgentRuntime', () => {
         FAKE_ADMIN_PROPOSE_MARKER,
         FAKE_ADMIN_PROPOSE_PACK_MARKER,
         FAKE_TRIGGER_PROPOSE_MARKER,
+        FAKE_SLOW_MARKER,
       ];
       for (const a of markers) {
         for (const b of markers) if (a !== b) expect(a.includes(b)).toBe(false);

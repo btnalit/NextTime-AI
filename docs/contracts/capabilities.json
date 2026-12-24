@@ -6708,6 +6708,9 @@
         "createdAt": {
           "type": "string"
         },
+        "hasQueuedTurn": {
+          "type": "boolean"
+        },
         "hasRunningTurn": {
           "type": "boolean"
         },
@@ -6739,6 +6742,7 @@
         "archivedAt",
         "lastActivityAt",
         "hasRunningTurn",
+        "hasQueuedTurn",
         "agentKind"
       ],
       "type": "object"
@@ -43407,7 +43411,10 @@
                   ]
                 },
                 "startedAt": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "startedBy": {
                   "type": [
@@ -43417,6 +43424,7 @@
                 },
                 "status": {
                   "enum": [
+                    "queued",
                     "running",
                     "completed",
                     "interrupted",
@@ -50368,7 +50376,10 @@
                 ]
               },
               "startedAt": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "startedBy": {
                 "type": [
@@ -50378,6 +50389,7 @@
               },
               "status": {
                 "enum": [
+                  "queued",
                   "running",
                   "completed",
                   "interrupted",
@@ -50572,6 +50584,9 @@
               "createdAt": {
                 "type": "string"
               },
+              "hasQueuedTurn": {
+                "type": "boolean"
+              },
               "hasRunningTurn": {
                 "type": "boolean"
               },
@@ -50603,6 +50618,7 @@
               "archivedAt",
               "lastActivityAt",
               "hasRunningTurn",
+              "hasQueuedTurn",
               "agentKind"
             ],
             "type": "object"
@@ -62383,7 +62399,10 @@
                         ]
                       },
                       "startedAt": {
-                        "type": "string"
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       },
                       "startedBy": {
                         "type": [
@@ -62393,6 +62412,7 @@
                       },
                       "status": {
                         "enum": [
+                          "queued",
                           "running",
                           "completed",
                           "interrupted",
@@ -64684,7 +64704,10 @@
           ]
         },
         "startedAt": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "startedBy": {
           "type": [
@@ -64694,6 +64717,7 @@
         },
         "status": {
           "enum": [
+            "queued",
             "running",
             "completed",
             "interrupted",
@@ -65066,6 +65090,9 @@
         "createdAt": {
           "type": "string"
         },
+        "hasQueuedTurn": {
+          "type": "boolean"
+        },
         "hasRunningTurn": {
           "type": "boolean"
         },
@@ -65097,6 +65124,7 @@
         "archivedAt",
         "lastActivityAt",
         "hasRunningTurn",
+        "hasQueuedTurn",
         "agentKind"
       ],
       "type": "object"
@@ -86985,6 +87013,9 @@
         "createdAt": {
           "type": "string"
         },
+        "hasQueuedTurn": {
+          "type": "boolean"
+        },
         "hasRunningTurn": {
           "type": "boolean"
         },
@@ -87016,6 +87047,7 @@
         "archivedAt",
         "lastActivityAt",
         "hasRunningTurn",
+        "hasQueuedTurn",
         "agentKind"
       ],
       "type": "object"
@@ -94314,6 +94346,7 @@
         },
         "turnStatus": {
           "enum": [
+            "queued",
             "running",
             "completed",
             "interrupted",
@@ -99874,6 +99907,9 @@
         "createdAt": {
           "type": "string"
         },
+        "hasQueuedTurn": {
+          "type": "boolean"
+        },
         "hasRunningTurn": {
           "type": "boolean"
         },
@@ -99905,6 +99941,7 @@
         "archivedAt",
         "lastActivityAt",
         "hasRunningTurn",
+        "hasQueuedTurn",
         "agentKind"
       ],
       "type": "object"

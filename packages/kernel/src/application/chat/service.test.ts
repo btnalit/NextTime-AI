@@ -13,7 +13,7 @@ import {
   TurnAlreadyRunningError,
   chatMessageKind,
   currentPrincipalId,
-  findRunningTurn,
+  findOpenTurn,
   getChatHistory,
   insertChatMessage,
   listChats,
@@ -188,9 +188,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(message.sequence).toBe(1);
       expect(message.turnId).toBe(turnId);
 
-      const running = await inTxAs(ownerId, (client) =>
-        findRunningTurn(client, workspaceId, chat.id),
-      );
+      const running = await inTxAs(ownerId, (client) => findOpenTurn(client, workspaceId, chat.id));
       expect(running?.id).toBe(turnId);
 
       const outboxRow = await inTxAs(ownerId, async (client) => {
@@ -300,11 +298,9 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(page.nextCursor).toBeUndefined();
     });
 
-    it('findRunningTurn returns null when no Turn is running', async () => {
+    it('findOpenTurn returns null when no Turn is running', async () => {
       const chat = await inTxAs(ownerId, (client) => newChat(client, workspaceId, ownerId, {}));
-      const running = await inTxAs(ownerId, (client) =>
-        findRunningTurn(client, workspaceId, chat.id),
-      );
+      const running = await inTxAs(ownerId, (client) => findOpenTurn(client, workspaceId, chat.id));
       expect(running).toBeNull();
     });
 
@@ -336,11 +332,11 @@ describe.runIf(DATABASE_URL !== undefined)(
         metadata: { title: afterFirst.title },
       });
 
-      // End the running Turn so a second message can be sent, then prove the title is stable.
+      // End its Turn so a second message can be sent, then prove the title is stable.
       await inTxAs(ownerId, (client) =>
         client.query(
           `update activities set status = 'completed', ended_at = now()
-           where workspace_id = $1 and chat_id = $2 and kind = 'agent_turn' and status = 'running'`,
+           where workspace_id = $1 and chat_id = $2 and kind = 'agent_turn'`,
           [workspaceId, chat.id],
         ),
       );

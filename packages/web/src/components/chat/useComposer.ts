@@ -20,7 +20,7 @@ import {
   pendingSendLanded,
   savePendingSend,
 } from '../../lib/pending-send.js';
-import { type TurnState, streamReducer } from '../../lib/streaming-reducer.js';
+import { type TurnState, isTurnOpen, streamReducer } from '../../lib/streaming-reducer.js';
 import {
   type ChatMessage,
   RpcTimeoutError,
@@ -151,7 +151,7 @@ export function useComposer(
 
   async function send(): Promise<void> {
     const text = composerText.trim();
-    if (!text || turnStatus === 'running' || busy || archived || files.waiting) return;
+    if (!text || isTurnOpen(turnStatus) || busy || archived || files.waiting) return;
     const ids = files.ids;
     const attempt = pendingSendFor(text, ids, pending.current, messages);
     // The same message again after a send that got no answer: until this try is answered, what
@@ -171,9 +171,12 @@ export function useComposer(
       setSendUncertain(false);
       // A second try the kernel answered with the first message: its Turn may be over already,
       // and a finished Turn sends no end push — marking it running would hold the box shut.
-      if (result.changed !== false || result.turnStatus === 'running') {
+      const status = result.turnStatus ?? 'running';
+      if (status === 'queued' || status === 'running') {
         // Its first pushes may have come before this answer: the reducer keeps them.
-        setTurn((prev) => streamReducer(prev, { kind: 'turnStarted', turnId: result.turnId }));
+        setTurn((prev) =>
+          streamReducer(prev, { kind: 'turnStarted', turnId: result.turnId, status }),
+        );
       }
       setComposerText('');
       setFollow(true);
@@ -226,7 +229,7 @@ export function useComposer(
     () => findUnstorableText(composerText)?.character,
     [composerText],
   );
-  const composerDisabled = turnStatus === 'running' || busy || archived;
+  const composerDisabled = isTurnOpen(turnStatus) || busy || archived;
 
   return {
     composerText,

@@ -26,6 +26,7 @@ import { HANDLE_SIGNING_ALG, HandleRevoked } from '../../governance/capability/i
 import { entryTurnRefusedOnly } from '../../governance/llm-usage/index.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { WS_ERROR_CODES, mapDispatchError } from '../../interfaces/ws/rpc.js';
+import { createTurnQueue } from '../chat/index.js';
 import { withAdminClient } from '../gateway/auth.js';
 import { ForbiddenError } from '../gateway/authorize.js';
 import { dispatchCapability } from '../gateway/dispatch.js';
@@ -608,6 +609,57 @@ describe.runIf(DATABASE_URL !== undefined)(
       }
     }
 
+    it('legacy 1180: messages in several admin agent Chats run one after the other, beside the entry agent’s; stop_admin_agent also ends the ones that wait', async () => {
+      const trial = await newTrial();
+      const queue = createTurnQueue({
+        pool,
+        runtimeReady: () => true,
+        ownsTurnEnd: () => true,
+        log: () => {},
+      });
+      const chats = [
+        await newAdminChat(trial),
+        await newAdminChat(trial),
+        await newAdminChat(trial),
+      ];
+      const [first, second, third] = [
+        await send(trial, chats[0]?.id as string),
+        await send(trial, chats[1]?.id as string),
+        await send(trial, chats[2]?.id as string),
+      ];
+      const entry = await call<ChatWire>(person(trial), 'new_chat', {});
+      const { turnId: entryTurn } = await send(trial, entry.id);
+      const status = async (turnId: string) => (await turnRow(trial, turnId))?.status;
+      expect(await status(first.turnId)).toBe('running');
+      expect(await status(second.turnId)).toBe('queued');
+      expect(await status(third.turnId)).toBe('queued');
+      expect(await status(entryTurn)).toBe('running');
+      expect(await turnStartedPayload(trial, second.turnId)).toBeUndefined();
+
+      await call(person(trial), 'stop_agent', { chatId: chats[0]?.id });
+      await queue.sweep();
+      expect(await status(second.turnId)).toBe('running');
+      expect(await status(third.turnId)).toBe('queued');
+      // Handed over as an admin agent's Turn, under the session it was sent in.
+      const session = (await turnRow(trial, second.turnId))?.metadata.sessionId;
+      expect(session).toEqual(expect.any(String));
+      expect(await turnStartedPayload(trial, second.turnId)).toMatchObject({
+        agentKind: 'admin_agent',
+        sessionId: session,
+        chatId: chats[1]?.id,
+        principalId: trial.principalId,
+      });
+
+      await expect(
+        call(platform(admin), 'stop_admin_agent', { trialWorkspaceId: trial.workspaceId }),
+      ).resolves.toEqual({ revokedSessions: 1, stoppedTurns: 2 });
+      expect(await status(second.turnId)).toBe('interrupted');
+      expect(await status(third.turnId)).toBe('interrupted');
+      await queue.sweep();
+      expect(await turnStartedPayload(trial, third.turnId)).toBeUndefined();
+      expect(await status(entryTurn)).toBe('running');
+    });
+
     it('turn attribution: what the admin session does belongs to its Turns, what the entry session does to the entry Turns — however they interleave, running or recent', async () => {
       const trial = await newTrial();
       const adminChat = await newAdminChat(trial);
@@ -637,17 +689,18 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
       expect(await attributed(entrySession)).toEqual({ id: entryFirst, wasRunning: true });
       expect(await attributed(adminSession)).toEqual({ id: adminTurn, wasRunning: true });
+      // The second entry Turn waits for the first (legacy 1180): it has done nothing yet.
       const { turnId: entrySecond } = await send(trial, entryTwo.id);
+      expect((await turnRow(trial, entrySecond))?.status).toBe('queued');
       expect(await attributed(adminSession)).toEqual({ id: adminTurn, wasRunning: true });
-      // Two entry Turns running: the newest, as before AA4c.
-      expect(await attributed(entrySession)).toEqual({ id: entrySecond, wasRunning: true });
+      expect(await attributed(entrySession)).toEqual({ id: entryFirst, wasRunning: true });
 
-      // All stopped: the recency window, each to its own.
+      // All stopped: the recency window, each to its own, and never to one that never ran.
       for (const chatId of [entryOne.id, adminChat.id, entryTwo.id]) {
         await call(person(trial), 'stop_agent', { chatId });
       }
       expect(await attributed(adminSession)).toEqual({ id: adminTurn, wasRunning: false });
-      expect(await attributed(entrySession)).toEqual({ id: entrySecond, wasRunning: false });
+      expect(await attributed(entrySession)).toEqual({ id: entryFirst, wasRunning: false });
       // Another person's admin session never reaches this person's Turns, nor the other way.
       const other = await addMember(trial.workspaceId, await newAdmin());
       const { issued: otherIssued } = await agentHandle(other);

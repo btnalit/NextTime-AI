@@ -184,6 +184,10 @@ fi
 # installed in a third workspace (admin_agent_pack_step, right after admin_agent_tickets_step) and
 # its cleanup (admin_agent_pack_cleanup) — see that file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-admin-agent-pack.sh"
+# Legacy 1180: one person sends in three Chats at once, with the entry agent (several_chats_step,
+# right after step 9) and with the admin agent (admin_several_chats_step, after its other
+# scenarios): the later ones wait and each is answered — see that file's own header comment.
+. "$(dirname "$0")/lib/accept-s2-several-chats.sh"
 # S11 C-006 TR3: a scheduled task (Trigger) made from a Procedure published here, its one time
 # coming while the stack runs, its goal run to its end with nobody calling anything
 # (trigger_scenario_step, before the goal scenarios; only while the platform has scheduled tasks
@@ -2070,14 +2074,56 @@ real_concurrent_run() {
   case "$ra" in *"$b"*) cross=1 ;; esac
   case "$rb" in *"$a"*) cross=1 ;; esac
   # The two Turns really ran at the same time (a cold start on one side would serialise them):
-  # their agent_turn Activities' [created_at, ended_at] intervals intersect, each started by its own
-  # principal.
+  # their agent_turn Activities' [started_at, ended_at] intervals intersect, each started by its own
+  # principal. started_at, not created_at: that is when the message was sent, and a Turn that had to
+  # wait (legacy 1180) would look as if it had run meanwhile.
   ida=$(parse_kv "$oa" TURN_ID); idb=$(parse_kv "$ob" TURN_ID)
-  overlap=$( [ -n "$ida" ] && [ -n "$idb" ] && psql_ws "select count(*) from activities x, activities y where x.workspace_id='$WORKSPACE_ID' and y.workspace_id='$WORKSPACE_ID' and x.id='$ida' and y.id='$idb' and x.started_by='$ALICE_PRINCIPAL_ID' and y.started_by='$BOB_PRINCIPAL_ID' and x.created_at < coalesce(y.ended_at, now()) and y.created_at < coalesce(x.ended_at, now())")
+  overlap=$( [ -n "$ida" ] && [ -n "$idb" ] && psql_ws "select count(*) from activities x, activities y where x.workspace_id='$WORKSPACE_ID' and y.workspace_id='$WORKSPACE_ID' and x.id='$ida' and y.id='$idb' and x.started_by='$ALICE_PRINCIPAL_ID' and y.started_by='$BOB_PRINCIPAL_ID' and x.started_at < coalesce(y.ended_at, now()) and y.started_at < coalesce(x.ended_at, now())")
   ok=0
   [ "$ta" = completed ] && [ "$tb" = completed ] && [ "$own" -eq 1 ] && [ "$cross" -eq 0 ] && [ "${overlap:-0}" -eq 1 ] && ok=1
   real_run_line concurrent "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turns=${ta:-none},${tb:-none} own_answers=$own crossed=$cross overlapped=${overlap:-0}"
   real_stat_add concurrent "$ok" 0 0 0 0
+  [ "$cross" -eq 0 ] || REAL_LEAK=1
+  return 0
+}
+
+# Scenario J (legacy 1180): alice sends in three Chats at once. Her one entry agent answers them one
+# after the other, so every Turn completes with its own answer, no reply carries another Chat's
+# token, and no two of the three ran at the same time. The same with the admin agent is on the
+# fake path only (accept-s2-several-chats.sh), where the wait is also made certain to happen.
+real_same_person_run() {
+  i=$1
+  sp_nonce=$(real_token)
+  tmp=$(mktemp -d)
+  sp_pids=""
+  for sp_n in 1 2 3; do
+    run_driver send-and-wait "$ALICE_KEY" "" "只回复 nxt-$sp_n-$sp_nonce 。" 300000 >"$tmp/$sp_n" 2>&1 &
+    sp_pids="$sp_pids $!"
+  done
+  for sp_pid in $sp_pids; do wait "$sp_pid"; done
+  sp_turns="" sp_ids="" sp_queued=0 own=0 cross=0
+  for sp_n in 1 2 3; do
+    out=$(cat "$tmp/$sp_n")
+    status=$(parse_kv "$out" TURN_STATUS)
+    sp_turns="$sp_turns${sp_turns:+,}${status:-none}"
+    [ "$(parse_kv "$out" TURN_QUEUED)" != "1" ] || sp_queued=$((sp_queued + 1))
+    turn=$(parse_kv "$out" TURN_ID)
+    [ -z "$turn" ] || sp_ids="$sp_ids${sp_ids:+,}'$turn'"
+    chat=$(parse_kv "$out" CHAT_ID)
+    reply=""
+    [ -z "$chat" ] || reply=$(chat_assistant_text "$ALICE_KEY" "$chat")
+    for sp_other in 1 2 3; do
+      case "$reply" in
+        *"nxt-$sp_other-$sp_nonce"*) [ "$sp_other" -eq "$sp_n" ] && own=$((own + 1)) || cross=1 ;;
+      esac
+    done
+  done
+  rm -rf "$tmp"
+  overlap=$( [ -n "$sp_ids" ] && psql_ws "select count(*) from activities x join activities y on y.workspace_id = x.workspace_id and y.id > x.id where x.workspace_id='$WORKSPACE_ID' and x.id in ($sp_ids) and y.id in ($sp_ids) and x.started_at < coalesce(y.ended_at, now()) and y.started_at < coalesce(x.ended_at, now())")
+  ok=0
+  [ "$sp_turns" = "completed,completed,completed" ] && [ "$own" -eq 3 ] && [ "$cross" -eq 0 ] && [ "${overlap:-1}" -eq 0 ] && ok=1
+  real_run_line same_person "$i" "$([ "$ok" -eq 1 ] && echo ok || echo fail)" "turns=$sp_turns own_answers=$own/3 crossed=$cross queued=$sp_queued overlapped=${overlap:-?}"
+  real_stat_add same_person "$ok" 0 0 0 0
   [ "$cross" -eq 0 ] || REAL_LEAK=1
   return 0
 }
@@ -2173,14 +2219,15 @@ real_scenarios_step() {
 
   [ "$EXTENDED" -eq 1 ] || return 0
   REAL_LEAK=0
-  for scenario in memory stop docker_observe worker_egress concurrent; do
+  for scenario in memory stop docker_observe worker_egress concurrent same_person; do
     i=1
     while [ "$i" -le "$RUNS" ]; do "real_${scenario}_run" "$i"; i=$((i + 1)); done
   done
-  # The other principal's token in a concurrent reply can only be crossed routing (neither Chat
-  # ever saw it): a platform defect, not a model miss — one occurrence fails the script.
-  [ "$REAL_LEAK" -eq 0 ] || fail "real-isolation" "a concurrent reply carried the other principal's token (see RUN scenario=concurrent lines)"
-  pass "real-isolation" "no concurrent reply carried the other principal's token ($RUNS runs)"
+  # Another Chat's token in a reply, the other principal's (concurrent) or the same person's
+  # (same_person), can only be crossed routing (no Chat ever saw another's): a platform defect, not
+  # a model miss — one occurrence fails the script.
+  [ "$REAL_LEAK" -eq 0 ] || fail "real-isolation" "a reply carried another Chat's token (see RUN scenario=concurrent and scenario=same_person lines)"
+  pass "real-isolation" "no reply carried another Chat's token, of two people or of one person's Chats at once ($RUNS runs)"
 }
 
 # Real-mode replacement for step7_facts_inferred: a real model is free to assert any Facts (or
@@ -2199,7 +2246,7 @@ real_evidence_step() {
 real_summary_step() {
   zero=0
   keys="docker observe ssh_approve ssh_auto goal eval_trial eval_draft"
-  [ "$EXTENDED" -eq 1 ] && keys="$keys deny memory stop docker_observe worker_egress concurrent"
+  [ "$EXTENDED" -eq 1 ] && keys="$keys deny memory stop docker_observe worker_egress concurrent same_person"
   for key in $keys; do
     eval "n=\${REAL_N_$key:-0}; ok=\${REAL_OK_$key:-0}; tc=\${REAL_TC_$key:-0}; te=\${REAL_TE_$key:-0}; wc=\${REAL_WC_$key:-0}; we=\${REAL_WE_$key:-0}"
     printf 'REAL scenario=%s ok=%s/%s turn_tool_calls=%s turn_tool_errors=%s worker_tool_calls=%s worker_tool_errors=%s\n' "$key" "$ok" "$n" "$tc" "$te" "$wc" "$we"
@@ -2265,9 +2312,11 @@ else
   step7_facts_inferred
   step8_mcp_connect
   step9_goal_from_chat
+  several_chats_step
   admin_agent_step
   admin_agent_tickets_step
   admin_agent_pack_step
+  admin_several_chats_step
   trigger_scenario_step
   goal_scenarios_step
   cleanup_step

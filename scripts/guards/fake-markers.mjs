@@ -8,8 +8,9 @@
 // `propose_admin_proposal`, and one carrying `__nexttime_fake_admin_pack__` into a scripted
 // `propose_pack_install` (S11 AA5g), and one carrying `__nexttime_fake_trigger_propose__` in an entry
 // Turn into a scripted `propose_trigger` (C-006 TR3c) — all only when `main()` wired the hooks, which
-// it does only under `FAKE_INVOKE_WORKER=1`. Three rules keep that from ever reaching a real deployment or a real
-// agent:
+// it does only under `FAKE_INVOKE_WORKER=1`. `__nexttime_fake_slow__` (legacy 1180) needs no hook:
+// the fake runtime waits a few seconds before it echoes. Three rules keep that from ever reaching a
+// real deployment or a real agent:
 //
 //   1. The marker literals appear only where the fake runtime defines and tests them and in the
 //      web e2e specs that send them. Nothing in the real runtime — agent-host, the worker runtime
@@ -37,6 +38,7 @@ export const MARKERS = [
   '__nexttime_fake_admin_propose__',
   '__nexttime_fake_admin_pack__',
   '__nexttime_fake_trigger_propose__',
+  '__nexttime_fake_slow__',
 ];
 
 /** Rule 1: where a marker literal may appear. */

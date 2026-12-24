@@ -13,7 +13,7 @@ import {
   requestAction,
 } from '../../governance/approval/index.js';
 import { grantCapability } from '../../governance/capability/index.js';
-import { startActivity } from '../../substrate/epistemic/index.js';
+import { endActivity, startActivity } from '../../substrate/epistemic/index.js';
 import { newChat } from '../chat/index.js';
 import { type PrincipalPushEvent, subscribeToPrincipalPushEvents } from '../chat/push.js';
 import {
@@ -624,6 +624,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
       // Created after the origin Chat: `resolveDefaultChat` would pick this one.
       const newerChat = await asRequester((client) => newChat(client, workspaceId, requester, {}));
+      await asRequester((client) => endActivity(client, workspaceId, originTurn.id, 'completed'));
       const newerTurn = await asRequester((client) =>
         startActivity(client, workspaceId, {
           kind: 'agent_turn',

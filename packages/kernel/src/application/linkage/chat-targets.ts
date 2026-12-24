@@ -23,7 +23,7 @@ import { readTaskGoalStep, taskForWorkerRun } from '../task/index.js';
  * `substrate/epistemic` read method — the same precedent `application/host-bridge/
  * turn-attribution.ts`'s own doc comment documents ("`activities` is owned by `core`... this file
  * reads it directly... matching the existing precedent") and `application/chat/service.ts`'s own
- * `findRunningTurn` already establishes for this exact table.
+ * `findOpenTurn` already establishes for this exact table.
  */
 
 /** The most recently created entry Chat `principalId` owns, or a newly created one if they have

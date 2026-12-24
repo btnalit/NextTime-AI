@@ -31,6 +31,16 @@ export interface StartActivityInput {
   readonly sourceId?: string;
   readonly chatId?: string;
   readonly metadata?: Record<string, unknown>;
+  /** `running` unless given. A `queued` one has not begun: `started_at` stays null (core 0072). */
+  readonly status?: 'queued' | 'running';
+}
+
+/** Whether an `agent_turn` row, `alias`, is the person's admin agent's Turn rather than their entry
+ *  agent's: `metadata.sessionKind`, written with the row and never changed (core 0052). The one
+ *  spelling of it — core 0072's unique index is on this expression, and a query uses the index only
+ *  when it says the same. */
+export function adminAgentTurnSql(alias: string): string {
+  return `(coalesce(${alias}.metadata ->> 'sessionKind', '') = 'admin_agent')`;
 }
 
 export interface ActivityRow {
@@ -81,7 +91,8 @@ function mapActivityRow(row: ActivityDbRow): ActivityRow {
   };
 }
 
-/** Starts an Activity (`status = 'running'`). */
+/** Starts an Activity (`status = 'running'`, or the one the caller gives: a Turn whose agent is busy
+ *  begins `queued`, application/chat/turn-queue.ts). */
 export async function startActivity(
   client: PoolClient,
   workspaceId: string,
@@ -91,8 +102,9 @@ export async function startActivity(
   if (input.sourceId !== undefined) metadata.sourceId = input.sourceId;
 
   const result = await client.query<ActivityDbRow>(
-    `insert into activities (workspace_id, kind, chat_id, status, metadata, started_by)
-     values ($1, $2, $3, 'running', $4::jsonb, $5)
+    `insert into activities (workspace_id, kind, chat_id, status, metadata, started_by, started_at)
+     values ($1, $2, $3, $6::text, $4::jsonb, $5,
+             case when $6::text = 'queued' then null else now() end)
      returning workspace_id, id, kind, chat_id, sequence, status, metadata, started_by, created_at, ended_at`,
     [
       workspaceId,
@@ -100,6 +112,7 @@ export async function startActivity(
       input.chatId ?? null,
       JSON.stringify(metadata),
       input.principalId ?? null,
+      input.status ?? 'running',
     ],
   );
   const row = result.rows[0];
