@@ -298,6 +298,8 @@ describe('installSessionContext', () => {
           ],
         };
         expect(JSON.stringify(prepare([user('1'), reasoned]).history)).not.toContain('WHY');
+        const split = prepare([user('1')], [user('2'), reasoned]);
+        expect(JSON.stringify(split.turn)).not.toContain('WHY');
         await session.start(user('1'));
         expect(prepare([user('1'), reasoned]).history).toEqual([user('1'), reasoned]);
       });
