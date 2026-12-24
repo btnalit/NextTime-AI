@@ -637,6 +637,13 @@ flowchart TB
 
 **例外，各断一次，之后接上**：工具清单变化（门接入或撤下，工具清单排在请求最前面）、系统提示变化（发版、Skill 变化）、换模型、压缩、图片超过预算（一次腾到五分之三，不是每来一张换一张）、可见范围变化后的重置。断开之前的推理内容，会核对历史的模型会用 400 拒绝；扩展认出这一种拒绝（错误文字里固定的那一句）后去掉之前的推理内容再问一次，会话里留一条 `nexttime-reasoning-cut` 标记，以后每次请求都按同一处去掉，所以前缀只变一次。以明文字段送回推理内容的接口（`openai-completions`）换成一句固定的占位，不删字段：有的供应商规定，带工具的请求里之前的回答缺了这个字段就回 400。同一处标记只重问一次，再失败按原样报错；两次调用都计入用量。不核对历史的模型不触发，请求不变。
 
+**对话到多长压缩（遗留 1193）**：每个模型的上下文长度和单次最多输出，按「管理员填写、供应商返回、默认值（128,000 与 16,384）」的顺序取，两种来源分开存，读取永远不覆盖管理员填的。
+
+- 压缩线默认 600,000 token，可以在供应商上改；实际生效的是它和「上下文长度减预留」里较小的一个，所以窗口小的模型在超出之前就压缩。预留是 16,384，窗口小于 65,536 时按四分之一；压缩后原样保留的最近内容不超过压缩线的三分之一，否则压完还在线上，下一次调用又压一次。
+- llm-proxy 算出来，写进 `models.json` 的 `contextWindow`、`maxTokens`、`compactAtTokens`；容器启动时换算成 pi 的按模型压缩设置（`compaction.modelOverrides`）。`models.json` 里没有压缩线的（旧版本写的）按 pi 的默认值。
+- 供应商返回的单次输出最多用到 32,768，要更多由管理员填写：预算在调用之前检查，一次不封顶的回答就能超过一个 Task 的默认预算。Worker 用同一条压缩线，但默认预算（200,000）通常先到。
+- 换供应商地址之后，对原地址读到的和填写的都作废，因为同一个模型名在别处是另一个模型。
+
 **`interactive` 不在内（遗留 1194）**：它的会话文件在本人机器上，状态不写进去，仍由 `context` 钩子每次拼进请求（一次运行内快照加更新，换一轮时重新放置，缓存断点留在历史上），状态变化时前缀照旧会断。
 
 实现见 `packages/platform-extension/src/modes/session-context.ts` 与 `reasoning-cut.ts`（`interactive`：`live-context.ts` 与 `prompt-cache.ts`）。`append-only.sdk.test.ts` 用真实 pi 在 llm-proxy 支持的三种接口上逐处比对相邻两次请求，假上游会核对历史；pi 漂移检测也跑它。预发真实模型阶段的 `STEP real-usage-entry turn_call=first|later|unattributed` 按"每个 Turn 首次 / 后续调用"拆分入口用量（按调用时刻归属 Turn，未归属的单独计数），`STEP real-usage-entry-call` 逐次列出每次调用。
@@ -662,7 +669,7 @@ flowchart TB
 
 ### 7.7 模型策略
 
-不绑定单一厂商。Worker 与入口 agent 侧复用 pi-ai 的 provider 实现；独立的 `llm-proxy` 服务做按 provider 的透传代理：用内核公钥在本地验证 Handle 签名（不逐请求回调内核；agent 容器的请求用绑定在其地址上的 Handle，I19）、注入真实 key、模型白名单（供应商的，再加 Handle 带的工作区允许模型 `mdl`：内核铸 Handle 时写入工作区当时的允许列表，列表外的模型 403 `model_not_allowed`，M1）、入站头白名单且默认剥离供应商侧工具（web 搜索 / 抓取、代码执行、MCP 连接器等由供应商出网的工具，R-30）、SSE 原样、用量与 80% 预算警告上报内核；内核进程不持有任何 provider key。内核自用调用（P3 起）用 OpenAI 兼容子集，同样经 `llm-proxy`。厂商与模型是配置 `${NEXTTIME_DATA}/config/llm-providers.yaml`，同一份配置生成内核路由表与 `models.json`。成本元数据复用 pi-ai 的 `ModelCost`。
+不绑定单一厂商。Worker 与入口 agent 侧复用 pi-ai 的 provider 实现；独立的 `llm-proxy` 服务做按 provider 的透传代理：用内核公钥在本地验证 Handle 签名（不逐请求回调内核；agent 容器的请求用绑定在其地址上的 Handle，I19）、注入真实 key、模型白名单（供应商的，再加 Handle 带的工作区允许模型 `mdl`：内核铸 Handle 时写入工作区当时的允许列表，列表外的模型 403 `model_not_allowed`，M1）、入站头白名单且默认剥离供应商侧工具（web 搜索 / 抓取、代码执行、MCP 连接器等由供应商出网的工具，R-30）、SSE 原样、用量与 80% 预算警告上报内核；内核进程不持有任何 provider key。内核自用调用（P3 起）用 OpenAI 兼容子集，同样经 `llm-proxy`。厂商与模型是配置 `${NEXTTIME_DATA}/config/llm-providers.yaml`，同一份配置生成内核路由表与 `models.json`。每个模型的上下文长度和单次最多输出从供应商的模型列表读取，读不到的由管理员填（遗留 1193，§7.4「对话到多长压缩」）。成本元数据复用 pi-ai 的 `ModelCost`。
 
 ### 7.8 采集器（TS）
 

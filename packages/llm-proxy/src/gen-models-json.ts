@@ -3,6 +3,7 @@ import type { ProviderCatalog } from './catalog.js';
 import { isRoutable } from './catalog.js';
 import { DEFAULT_LLM_PROXY_PORT, loadProvidersFile } from './config.js';
 import type { LlmProvidersFile, ModelCost, ProviderConfig } from './config.js';
+import { type ProviderLimits, modelLimitsInEffect } from './model-limits.js';
 
 /**
  * gen-models-json: derives pi's `models.json` (design doc §7.7 "同一份配置生成内核路由表与
@@ -74,6 +75,14 @@ export interface PiModelDefinition {
    *  {@link VISION_IMAGE_RESIZE} as its `inputLimits`. */
   readonly input?: readonly ['text', 'image'];
   readonly inputLimits?: { readonly images: { readonly resize: typeof VISION_IMAGE_RESIZE } };
+  /** Legacy 1193: pi's own two fields (`model-limits.ts` says where the values come from). pi asks
+   *  for at most `maxTokens` in one answer, and compacts by `contextWindow`. */
+  readonly contextWindow: number;
+  readonly maxTokens: number;
+  /** Not one of pi's (it ignores what it does not know): where the platform compacts a conversation
+   *  with this model. The container turns it into pi's settings when it starts (platform-extension
+   *  `pi-settings.ts`), because pi has no such field per model. */
+  readonly compactAtTokens: number;
 }
 
 export interface PiProviderConfig {
@@ -121,6 +130,8 @@ export function buildModelsJson(
 export interface ModelsJsonEntry {
   readonly name: string;
   readonly config: ProviderConfig;
+  /** Absent: every model has the default limits. */
+  readonly limits?: ProviderLimits;
 }
 
 /** S6-B: the same transform over an explicit provider list — what `ProviderCatalog` feeds it
@@ -136,7 +147,7 @@ export function buildModelsJsonFromEntries(
   const capabilityHandleEnvVar = options.capabilityHandleEnvVar ?? 'CAPABILITY_HANDLE';
 
   const providers: Record<string, PiProviderConfig> = {};
-  for (const { name, config: provider } of entries) {
+  for (const { name, config: provider, limits } of entries) {
     // See this module's own doc comment for why the two api-kind families need different
     // baseUrl shapes here.
     const baseUrl =
@@ -148,17 +159,26 @@ export function buildModelsJsonFromEntries(
       baseUrl,
       apiKey: `$${capabilityHandleEnvVar}`,
       api: provider.api,
-      models: provider.models.map((model) => ({
-        id: model.id,
-        ...(model.display_name ? { name: model.display_name } : {}),
-        ...(model.cost ? { cost: model.cost } : {}),
-        ...(model.vision === true
-          ? {
-              input: ['text', 'image'] as const,
-              inputLimits: { images: { resize: VISION_IMAGE_RESIZE } },
-            }
-          : {}),
-      })),
+      models: provider.models.map((model) => {
+        const { contextWindow, outputLimit, compactAtTokens } = modelLimitsInEffect(
+          model.id,
+          limits,
+        );
+        return {
+          id: model.id,
+          ...(model.display_name ? { name: model.display_name } : {}),
+          ...(model.cost ? { cost: model.cost } : {}),
+          ...(model.vision === true
+            ? {
+                input: ['text', 'image'] as const,
+                inputLimits: { images: { resize: VISION_IMAGE_RESIZE } },
+              }
+            : {}),
+          contextWindow: contextWindow.tokens,
+          maxTokens: outputLimit.tokens,
+          compactAtTokens,
+        };
+      }),
     };
   }
 
@@ -173,7 +193,11 @@ export function buildModelsJsonFromCatalog(
     catalog
       .resolve()
       .filter(isRoutable)
-      .map((provider) => ({ name: provider.id, config: provider.config })),
+      .map((provider) => ({
+        name: provider.id,
+        config: provider.config,
+        limits: catalog.limitsOf(provider),
+      })),
     options,
   );
 }

@@ -20,6 +20,9 @@ afterEach(cleanup);
  * missing credential.
  */
 
+/** A model with no limits set by an administrator (legacy 1193). */
+const NO_LIMITS = { contextWindowTokens: null, outputLimitTokens: null };
+
 function provider(overrides: Partial<LlmProviderWire> = {}): LlmProviderWire {
   return {
     id: 'openai',
@@ -34,7 +37,11 @@ function provider(overrides: Partial<LlmProviderWire> = {}): LlmProviderWire {
     enabled: true,
     source: 'file',
     overridesFile: false,
-    models: [{ id: 'gpt-large', displayName: 'GPT Large', cost: null, vision: false }],
+    models: [
+      { id: 'gpt-large', displayName: 'GPT Large', cost: null, vision: false, ...NO_LIMITS },
+    ],
+    modelLimits: [],
+    compactAtTokens: null,
     lastTest: null,
     createdAt: null,
     updatedAt: null,
@@ -272,17 +279,17 @@ describe('PlatformModelsPage', () => {
         body: listWire([
           provider({
             models: [
-              { id: 'gpt-large', displayName: null, cost: rate, vision: false },
-              { id: 'gpt-small', displayName: null, cost: rate, vision: false },
+              { id: 'gpt-large', displayName: null, cost: rate, vision: false, ...NO_LIMITS },
+              { id: 'gpt-small', displayName: null, cost: rate, vision: false, ...NO_LIMITS },
             ],
           }),
           provider({
             id: 'acme',
             displayName: 'Acme',
             models: [
-              { id: 'acme-1', displayName: null, cost: rate, vision: false },
-              { id: 'acme-2', displayName: null, cost: null, vision: false },
-              { id: 'acme-3', displayName: null, cost: null, vision: false },
+              { id: 'acme-1', displayName: null, cost: rate, vision: false, ...NO_LIMITS },
+              { id: 'acme-2', displayName: null, cost: null, vision: false, ...NO_LIMITS },
+              { id: 'acme-3', displayName: null, cost: null, vision: false, ...NO_LIMITS },
             ],
           }),
         ]),
@@ -330,6 +337,7 @@ describe('PlatformModelsPage', () => {
             displayName: null,
             cost: null,
             vision: m.vision === true,
+            ...NO_LIMITS,
           })),
         });
         items = [...items, created];
@@ -388,9 +396,10 @@ describe('PlatformModelsPage', () => {
       authScheme: null,
       apiKeyEnv: 'ACME_KEY',
       models: [
-        { id: 'acme-1', displayName: null, cost: null, vision: false },
-        { id: 'acme-2', displayName: 'Acme Two', cost: null, vision: true },
+        { id: 'acme-1', displayName: null, cost: null, vision: false, ...NO_LIMITS },
+        { id: 'acme-2', displayName: 'Acme Two', cost: null, vision: true, ...NO_LIMITS },
       ],
+      compactAtTokens: null,
       enabled: true,
     });
     expect(JSON.stringify(post?.body)).not.toMatch(/apiKey"|secret/);
@@ -405,8 +414,8 @@ describe('PlatformModelsPage', () => {
         displayName: 'Acme',
         source: 'store',
         models: [
-          { id: 'acme-vl', displayName: null, cost: null, vision: true },
-          { id: 'acme-text', displayName: null, cost: null, vision: false },
+          { id: 'acme-vl', displayName: null, cost: null, vision: true, ...NO_LIMITS },
+          { id: 'acme-text', displayName: null, cost: null, vision: false, ...NO_LIMITS },
         ],
       }),
     ];
@@ -423,6 +432,7 @@ describe('PlatformModelsPage', () => {
                   displayName: null,
                   cost: null,
                   vision: m.vision === true,
+                  ...NO_LIMITS,
                 })),
               }
             : p,
@@ -449,8 +459,8 @@ describe('PlatformModelsPage', () => {
     await waitFor(() => expect(proxy.calls.some((c) => c.method === 'PUT')).toBe(true));
     const put = proxy.calls.find((c) => c.method === 'PUT');
     expect((put?.body as { models: unknown }).models).toEqual([
-      { id: 'acme-vl', displayName: null, cost: null, vision: false },
-      { id: 'acme-text', displayName: null, cost: null, vision: false },
+      { id: 'acme-vl', displayName: null, cost: null, vision: false, ...NO_LIMITS },
+      { id: 'acme-text', displayName: null, cost: null, vision: false, ...NO_LIMITS },
     ]);
   });
 
@@ -538,8 +548,9 @@ describe('PlatformModelsPage', () => {
         displayName: null,
         cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
         vision: false,
+        ...NO_LIMITS,
       },
-      { id: 'acme-2', displayName: null, cost: null, vision: false },
+      { id: 'acme-2', displayName: null, cost: null, vision: false, ...NO_LIMITS },
     ]);
   });
 
@@ -555,14 +566,15 @@ describe('PlatformModelsPage', () => {
         displayName: 'Acme',
         source: 'store',
         models: [
-          { id: 'acme-large', displayName: null, cost: stored, vision: false },
+          { id: 'acme-large', displayName: null, cost: stored, vision: false, ...NO_LIMITS },
           {
             id: 'acme-small',
             displayName: null,
             cost: { input: 0.1, output: 0.4, cacheRead: 0, cacheWrite: 0 },
             vision: false,
+            ...NO_LIMITS,
           },
-          { id: 'acme-free', displayName: null, cost: null, vision: false },
+          { id: 'acme-free', displayName: null, cost: null, vision: false, ...NO_LIMITS },
         ],
       }),
     ];
@@ -619,9 +631,15 @@ describe('PlatformModelsPage', () => {
     await waitFor(() => expect(proxy.calls.some((c) => c.method === 'PUT')).toBe(true));
     const put = proxy.calls.find((c) => c.method === 'PUT');
     expect((put?.body as { models: unknown }).models).toEqual([
-      { id: 'acme-large-2', displayName: null, cost: { ...stored, input: 2 }, vision: false },
-      { id: 'acme-small', displayName: null, cost: null, vision: false },
-      { id: 'acme-free', displayName: null, cost: null, vision: false },
+      {
+        id: 'acme-large-2',
+        displayName: null,
+        cost: { ...stored, input: 2 },
+        vision: false,
+        ...NO_LIMITS,
+      },
+      { id: 'acme-small', displayName: null, cost: null, vision: false, ...NO_LIMITS },
+      { id: 'acme-free', displayName: null, cost: null, vision: false, ...NO_LIMITS },
     ]);
   });
 
@@ -633,8 +651,8 @@ describe('PlatformModelsPage', () => {
         id: 'acme',
         source: 'store',
         models: [
-          { id: 'acme-large', displayName: null, cost: stored, vision: false },
-          { id: 'acme-small', displayName: null, cost: null, vision: false },
+          { id: 'acme-large', displayName: null, cost: stored, vision: false, ...NO_LIMITS },
+          { id: 'acme-small', displayName: null, cost: null, vision: false, ...NO_LIMITS },
         ],
       }),
     ];
@@ -695,9 +713,164 @@ describe('PlatformModelsPage', () => {
     await waitFor(() => expect(proxy.calls.some((c) => c.method === 'PUT')).toBe(true));
     const put = proxy.calls.find((c) => c.method === 'PUT');
     expect((put?.body as { models: unknown }).models).toEqual([
-      { id: 'acme-small', displayName: null, cost: null, vision: false },
-      { id: 'acme-large', displayName: null, cost: stored, vision: false },
+      { id: 'acme-small', displayName: null, cost: null, vision: false, ...NO_LIMITS },
+      { id: 'acme-large', displayName: null, cost: stored, vision: false, ...NO_LIMITS },
     ]);
+  });
+
+  it('legacy 1193: says what was read of each model’s context and where from, asks for what was not, and sends only what was typed', async () => {
+    const http = scriptedHttp();
+    const model = (id: string, contextWindowTokens: number | null = null) => ({
+      id,
+      displayName: null,
+      cost: null,
+      vision: false,
+      contextWindowTokens,
+      outputLimitTokens: null,
+    });
+    const assumedOutput = { tokens: 16_384, source: 'default' as const, reportedTokens: null };
+    const items = [
+      provider({
+        id: 'acme',
+        displayName: 'Acme',
+        source: 'store',
+        models: [model('acme-long'), model('acme-unknown'), model('acme-short', 32_000)],
+        modelLimits: [
+          {
+            modelId: 'acme-long',
+            contextWindow: { tokens: 1_000_000, source: 'provider', reportedTokens: 1_000_000 },
+            outputLimit: { tokens: 32_768, source: 'provider', reportedTokens: 128_000 },
+            compactAtTokens: 600_000,
+          },
+          {
+            modelId: 'acme-unknown',
+            contextWindow: { tokens: 128_000, source: 'default', reportedTokens: null },
+            outputLimit: assumedOutput,
+            compactAtTokens: 111_616,
+          },
+          {
+            modelId: 'acme-short',
+            contextWindow: { tokens: 32_000, source: 'administrator', reportedTokens: null },
+            outputLimit: assumedOutput,
+            compactAtTokens: 24_000,
+          },
+        ],
+      }),
+    ];
+    const proxy = scriptedProxy({
+      'GET /providers': () => ({ status: 200, body: listWire(items) }),
+      'PUT /providers/acme': () => ({ status: 200, body: items[0] }),
+    });
+    renderPage(http, proxy.fetchImpl);
+    const table = await screen.findByTestId('providers-table');
+    const unknown = within(table).getByTestId('provider-models-unknown-context');
+    expect(unknown.textContent).toBe('1 个上下文未知');
+    expect(unknown.title).toContain('acme-unknown');
+
+    fireEvent.click(within(table).getByTestId('provider-open'));
+    const details = await screen.findByTestId('provider-detail-models');
+    const lines = within(details).getAllByTestId('provider-detail-model-limits');
+    expect(lines.map((line) => line.textContent)).toEqual([
+      '上下文 1,000,000（供应商返回），单次最多输出 32,768（平台上限），到 600,000 自动压缩',
+      '上下文 128,000（默认值），单次最多输出 16,384（默认值），到 111,616 自动压缩',
+      expect.stringMatching(
+        /^上下文 32,000（管理员填写）.*到 24,000 自动压缩 · .*不适合作入口智能体/,
+      ),
+    ]);
+    expect(lines.map((line) => line.className.includes('text-warn'))).toEqual([false, true, false]);
+
+    fireEvent.click(within(table).getByTestId('provider-edit'));
+    const edit = await screen.findByTestId('provider-edit-drawer');
+    const summaries = () =>
+      within(edit)
+        .getAllByTestId('provider-model-limits-summary')
+        .map((summary) => summary.dataset.state);
+    expect(summaries()).toEqual(['known', 'attention', 'known']);
+    expect(within(edit).getAllByTestId('provider-model-short-context')).toHaveLength(1);
+    const windows = within(edit).getAllByTestId(
+      'provider-model-contextWindow',
+    ) as HTMLInputElement[];
+    // What was read is said under an empty field, never typed into it.
+    expect(windows.map((input) => input.value)).toEqual(['', '', '32,000']);
+    expect(windows.map((input) => input.placeholder)).toEqual(['1,000,000', '128,000', '128,000']);
+    expect(within(edit).getAllByTestId('provider-model-contextWindow-note')[0]?.textContent).toBe(
+      '供应商返回 1,000,000，留空就用它。',
+    );
+    expect(within(edit).getAllByTestId('provider-model-outputLimit-note')[0]?.textContent).toBe(
+      '供应商返回 128,000，留空时平台最多用 32,768；要更多就填在这里。',
+    );
+
+    const submit = within(edit).getByTestId('provider-submit') as HTMLButtonElement;
+    fireEvent.change(windows[1] as HTMLElement, { target: { value: '一百万' } });
+    expect(summaries()[1]).toBe('invalid');
+    expect(submit.disabled).toBe(true);
+    expect(within(edit).getByTestId('provider-form-missing').textContent).toContain(
+      '改好 acme-unknown 的上下文',
+    );
+    fireEvent.change(windows[1] as HTMLElement, { target: { value: '200K' } });
+    fireEvent.change(within(edit).getByTestId('provider-compact-at'), {
+      target: { value: '40000' },
+    });
+    expect(within(edit).getAllByTestId('provider-model-limits-summary')[1]?.textContent).toBe(
+      '上下文 200,000（管理员填写），单次最多输出 16,384（默认值），到 40,000 自动压缩',
+    );
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(proxy.calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(proxy.calls.find((c) => c.method === 'PUT')?.body).toMatchObject({
+      compactAtTokens: 40_000,
+      models: [
+        { id: 'acme-long', ...NO_LIMITS },
+        { id: 'acme-unknown', contextWindowTokens: 200_000, outputLimitTokens: null },
+        { id: 'acme-short', contextWindowTokens: 32_000, outputLimitTokens: null },
+      ],
+    });
+  });
+
+  it('legacy 1193: a changed address drops what was read at the old one; a test shows what it read', async () => {
+    const http = scriptedHttp();
+    const limits = (source: 'default' | 'provider', tokens: number) => ({
+      modelId: 'gpt-large',
+      contextWindow: { tokens, source, reportedTokens: source === 'provider' ? tokens : null },
+      outputLimit: { tokens: 16_384, source: 'default' as const, reportedTokens: null },
+      compactAtTokens: Math.min(600_000, tokens - 16_384),
+    });
+    let items = [provider({ modelLimits: [limits('default', 128_000)] })];
+    const proxy = scriptedProxy({
+      'GET /providers': () => ({ status: 200, body: listWire(items) }),
+      'POST /providers/openai/test': () => {
+        items = [provider({ modelLimits: [limits('provider', 400_000)] })];
+        return {
+          status: 200,
+          body: {
+            providerId: 'openai',
+            model: 'gpt-large',
+            completion: 'ok',
+            toolCall: 'ok',
+            latencyMs: 900,
+            error: null,
+            testedAt: '2026-10-09T00:00:00.000Z',
+          },
+        };
+      },
+    });
+    renderPage(http, proxy.fetchImpl);
+    const table = await screen.findByTestId('providers-table');
+    expect(within(table).getByTestId('provider-models-unknown-context')).toBeDefined();
+
+    fireEvent.click(within(table).getByTestId('provider-test'));
+    await waitFor(() =>
+      expect(within(table).queryByTestId('provider-models-unknown-context')).toBeNull(),
+    );
+
+    fireEvent.click(within(table).getByTestId('provider-edit'));
+    const edit = await screen.findByTestId('provider-edit-drawer');
+    const state = () => within(edit).getByTestId('provider-model-limits-summary').dataset.state;
+    expect(state()).toBe('known');
+    fireEvent.change(within(edit).getByTestId('provider-base-url'), {
+      target: { value: 'https://relay.example' },
+    });
+    expect(state()).toBe('attention');
   });
 
   it('preset + typed key: fetches the real model list, sets the key after the row exists, then tests and shows the verdict', async () => {
@@ -710,7 +883,12 @@ describe('PlatformModelsPage', () => {
         status: 200,
         body: {
           models: [
-            { id: 'deepseek-chat', displayName: null },
+            {
+              id: 'deepseek-chat',
+              displayName: null,
+              contextWindowTokens: 1_000_000,
+              outputLimitTokens: 128_000,
+            },
             { id: 'deepseek-reasoner', displayName: null },
             { id: 'deepseek-coder', displayName: null },
             { id: 'deepseek-v4', displayName: null },
@@ -738,6 +916,7 @@ describe('PlatformModelsPage', () => {
             displayName: null,
             cost: null,
             vision: m.vision === true,
+            ...NO_LIMITS,
           })),
         });
         items = [...items, created];
@@ -821,6 +1000,10 @@ describe('PlatformModelsPage', () => {
       key: 'sk-deepseek-typed-key',
       models: ['deepseek-chat'],
     });
+    // Legacy 1193: what the list says of the model's limits is shown before saving, not typed in.
+    expect(within(form).getByTestId('provider-model-limits-summary').textContent).toBe(
+      '上下文 1,000,000（供应商返回），单次最多输出 32,768（平台上限），到 600,000 自动压缩',
+    );
     // A typed id the provider does not list is flagged, not refused.
     fireEvent.click(within(form).getByTestId('provider-model-add'));
     fireEvent.change(within(form).getAllByTestId('provider-model-id')[1] as HTMLElement, {
@@ -843,7 +1026,8 @@ describe('PlatformModelsPage', () => {
       upstreamBaseUrl: 'https://api.deepseek.com',
       authHeader: 'authorization',
       authScheme: 'Bearer',
-      models: [{ id: 'deepseek-chat', displayName: null, cost: null, vision: false }],
+      models: [{ id: 'deepseek-chat', displayName: null, cost: null, vision: false, ...NO_LIMITS }],
+      compactAtTokens: null,
       enabled: true,
     });
     // The key never rides on the provider row; it goes in the one secret call, after the row.
@@ -1211,13 +1395,28 @@ describe('PlatformModelsPage', () => {
     );
   });
 
-  it('C-005 AT3: disabling a provider and enabling it again keeps each model’s 能看图 as saved', async () => {
+  it('C-005 AT3, legacy 1193: disabling a provider and enabling it again keeps each model’s 能看图 and limits as saved', async () => {
     const http = scriptedHttp();
     const models = [
-      { id: 'acme-vl', displayName: null, cost: null, vision: true },
-      { id: 'acme-text', displayName: null, cost: null, vision: false },
+      {
+        id: 'acme-vl',
+        displayName: null,
+        cost: null,
+        vision: true,
+        contextWindowTokens: 200_000,
+        outputLimitTokens: 8_000,
+      },
+      { id: 'acme-text', displayName: null, cost: null, vision: false, ...NO_LIMITS },
     ];
-    let items = [provider({ id: 'acme', displayName: 'Acme', source: 'store', models })];
+    let items = [
+      provider({
+        id: 'acme',
+        displayName: 'Acme',
+        source: 'store',
+        models,
+        compactAtTokens: 150_000,
+      }),
+    ];
     const proxy = scriptedProxy({
       'GET /providers': () => ({ status: 200, body: listWire(items) }),
       'PUT /providers/acme': (body) => {
@@ -1247,7 +1446,7 @@ describe('PlatformModelsPage', () => {
     );
     const puts = proxy.calls.filter((c) => c.method === 'PUT');
     expect(puts.map((c) => (c.body as { enabled: boolean }).enabled)).toEqual([false, true]);
-    for (const put of puts) expect((put.body as { models: unknown }).models).toEqual(models);
+    for (const put of puts) expect(put.body).toMatchObject({ models, compactAtTokens: 150_000 });
   });
 
   it('P1-3: the workspace × model matrix reloads its catalog after a provider changes, and with no model offers to add a provider', async () => {

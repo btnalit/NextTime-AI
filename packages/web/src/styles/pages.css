@@ -3057,8 +3057,16 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   font-size: var(--fs-12);
 }
 
-.provider-model-price [data-state="invalid"] {
+.provider-model-price [data-state="invalid"],
+.provider-model-price [data-state="attention"] {
   color: var(--warn);
+}
+
+/* Legacy 1193: a model's context window and output limit, next to each other with their notes. */
+.provider-model-limits-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
 }
 
 .provider-model-price-rates {
@@ -3070,5 +3078,9 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 @media (max-width: 640px) {
   .provider-model-price-rates {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .provider-model-limits-fields {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
