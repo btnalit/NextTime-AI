@@ -456,6 +456,8 @@ docker compose run --rm --no-deps -T kernel node dist/cli/compact-observations.j
   `nexttime-<模式> check=compaction_fit result=cut tokens=<原来多长> room=<放得下多长> messages=<几条> left_out=<略去几条>`。
 - **填写的上下文长度比模型真实的大**：供应商返回了长度而填写的更大时，表单当场提醒；供应商没返回时只能靠模型拒绝才知道。对话超长后
   这一轮可能报「模型拒绝了这次调用」，再发一条会截得更短重试，差得不多一两次就恢复；看到这种情况把「上下文长度」改对。
+- **日志 `model-limits.json has numbers out of the range`**：文件里有这个版本不接受的数（`numbers` 列出供应商、模型和字段），按没有填写处理，
+  其余照用。在控制台重新填写，或点一次「测试调用」读回来。
 - **压缩线不要填得太低**：最小能填 40,000，但摘要本身就可能有一万多，压完还在线上，会几乎每次调用都压缩。没有特别的理由就留空。
 - **回滚到没有这项的版本**：旧 llm-proxy 不读 `model-limits.json`，不用删；要重写的是 `models.json`，否则旧运行时镜像会照文件里的
   真实长度走，对话会长到「上下文长度 − 16,384」才压缩。旧版本的栈起来之后，在检出目录里：

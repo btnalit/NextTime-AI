@@ -117,7 +117,7 @@ describe('ModelLimitsStore', () => {
     ['not json', 'invalid_json'],
     ['{"version":2,"providers":{}}', 'invalid_shape'],
     [
-      `{"version":1,"providers":{"acme":{"upstream":"${UPSTREAM}","set":[{"id":"m","context_window_tokens":1.5}],"reported":[]}}}`,
+      `{"version":1,"providers":{"acme":{"upstream":"${UPSTREAM}","set":[{"id":1}],"reported":[]}}}`,
       'invalid_shape',
     ],
   ])('a file it cannot use is said once and read as empty: %s', async (content, reason) => {
@@ -125,6 +125,28 @@ describe('ModelLimitsStore', () => {
     const store = await open();
     expect(store.get('acme', UPSTREAM)).toBe(NO_PROVIDER_LIMITS);
     expect(lines.map((line) => JSON.parse(line).reason)).toEqual([reason]);
+  });
+
+  it('a number out of the range it has now is not set, which is said, and everything else stays', async () => {
+    const other = { upstream: UPSTREAM, set: [{ id: 'n', context_window_tokens: 9_000 }] };
+    const acme = {
+      upstream: UPSTREAM,
+      compact_at_tokens: 39_999,
+      set: [{ id: 'm', context_window_tokens: 1.5, output_limit_tokens: 8_192 }],
+    };
+    const providers = { acme: { ...acme, reported: [] }, other: { ...other, reported: [] } };
+    writeFileSync(file, JSON.stringify({ version: 1, providers }));
+    const store = await open();
+    expect(store.get('acme', UPSTREAM).compactAtTokens).toBeUndefined();
+    expect(store.get('acme', UPSTREAM).set).toEqual(new Map([['m', { outputLimitTokens: 8_192 }]]));
+    expect(lines.map((line) => JSON.parse(line).numbers)).toEqual([
+      ['acme compact_at_tokens', 'acme set m context_window_tokens'],
+    ]);
+    // The next write is of the whole file.
+    await store.report('acme', UPSTREAM, new Map([['m', { contextWindowTokens: 200_000 }]]));
+    expect((await open()).get('other', UPSTREAM).set).toEqual(
+      new Map([['n', { contextWindowTokens: 9_000 }]]),
+    );
   });
 
   it('a file that cannot be written leaves the values as they were', async () => {
