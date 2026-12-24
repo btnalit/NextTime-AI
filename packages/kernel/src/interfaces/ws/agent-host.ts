@@ -1,7 +1,8 @@
 import fastifyWebsocket from '@fastify/websocket';
 import { AgentHostToKernelFrameSchema } from '@nexttime/shared';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
+import type { z } from 'zod';
 import type { AgentHostLink, AgentHostRuntime } from '../../application/host-bridge/index.js';
 import {
   AGENT_HOST_MAX_PAYLOAD_BYTES,
@@ -72,7 +73,24 @@ export function _resetAgentHostRuntimeForWsRouteForTests(): void {
   activeRuntime = undefined;
 }
 
-function handleConnection(socket: WebSocket, probeTimeoutMs: number): void {
+/** A dropped frame, logged by its type and what the schema refused — never its values: a kernel and
+ *  an agent-host of different releases read as a Turn that hangs until its timeout otherwise. */
+function logDroppedFrame(
+  log: FastifyBaseLogger,
+  frame: unknown,
+  issues: readonly z.core.$ZodIssue[],
+): void {
+  const type = (frame as { type?: unknown } | null)?.type;
+  log.warn(
+    {
+      frameType: typeof type === 'string' ? type.slice(0, 40) : undefined,
+      issues: issues.slice(0, 5).map(({ code, path, message }) => ({ code, path, message })),
+    },
+    'agent-host link: a frame does not match the protocol; dropped',
+  );
+}
+
+function handleConnection(socket: WebSocket, probeTimeoutMs: number, log: FastifyBaseLogger): void {
   const runtime = activeRuntime;
   if (!runtime) {
     // No AgentRuntime=agent-host configured on this process (e.g. AGENT_RUNTIME=fake) — nothing
@@ -123,7 +141,10 @@ function handleConnection(socket: WebSocket, probeTimeoutMs: number): void {
       return; // malformed frame — ignored, not fatal (agent-host will simply see no effect)
     }
     const result = AgentHostToKernelFrameSchema.safeParse(parsed);
-    if (!result.success) return;
+    if (!result.success) {
+      logDroppedFrame(log, parsed, result.error.issues);
+      return;
+    }
     runtime.handleFrame(result.data);
   });
 
@@ -169,7 +190,7 @@ export function registerAgentHostWsRoute(
           'agent-host link: could not raise the receive limit; a frame over 1 MiB will close it',
         );
       }
-      handleConnection(socket, probeTimeoutMs);
+      handleConnection(socket, probeTimeoutMs, request.log);
     });
   });
 }

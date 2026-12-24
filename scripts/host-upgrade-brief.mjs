@@ -10,6 +10,9 @@
 //   - for each section whose host-step line names host configuration (「主机配置依赖：<变量名>」),
 //     a read-only check of that variable on the host before the window;
 //   - whether compose, .env.example, scripts/apply-release.sh or deploy/ changed;
+//   - how far back a rollback may go: `release.rollbackFloors` in docs/state/loop.json names the
+//     releases that first read what later ones store, and an upgrade that starts before one and
+//     goes past it cannot be undone by going back to its starting tag;
 //   - the staging rehearsal of this exact path (`--staging-run <id>`): checked on GitHub to be
 //     green and to be this from -> to, or the command that dispatches it.
 //
@@ -95,6 +98,17 @@ export function migrationsAdded(nameStatus) {
   return out;
 }
 
+/**
+ * The rollback floors an upgrade crosses, oldest first: those newer than the start and older than
+ * the target. A floor is the oldest release that reads what the releases after it store, so the
+ * start cannot read that; a target that is the floor itself stores none of it.
+ */
+export function floorsCrossed(floors, from, to) {
+  return floors
+    .filter((f) => compareVersions(f.version, from) > 0 && compareVersions(f.version, to) < 0)
+    .sort((a, b) => compareVersions(a.version, b.version));
+}
+
 const span = ([a, b], prefix = '') => (a === b ? `${prefix}${a}` : `${prefix}${a}–${prefix}${b}`);
 
 export function renderBrief(d) {
@@ -125,7 +139,16 @@ export function renderBrief(d) {
     }
   }
   add(`- \`docker-compose.yml\`：${d.composeChanged ? '**有改动**，窗口前先看 diff' : '没有改动'}；\`.env.example\`：${d.envChanged ? '**有改动**，对照主机的 .env' : '没有改动'}。`);
-  add(`- \`scripts/apply-release.sh\`：${d.applyChanged ? '**有改动**，窗口内的步骤可能不同，用目标 tag 的这份跑' : '没有改动'}；\`deploy/\`：${d.deployChanged > 0 ? `${d.deployChanged} 个文件有改动（\`git diff --stat ${d.from} ${d.to} -- deploy\`）` : '没有改动'}。`, '');
+  add(`- \`scripts/apply-release.sh\`：${d.applyChanged ? '**有改动**，窗口内的步骤可能不同，用目标 tag 的这份跑' : '没有改动'}；\`deploy/\`：${d.deployChanged > 0 ? `${d.deployChanged} 个文件有改动（\`git diff --stat ${d.from} ${d.to} -- deploy\`）` : '没有改动'}。`);
+  const floor = d.floors.at(-1)?.version;
+  if (floor) {
+    add(`- **回滚底线 ${floor}**：起点 \`${d.from}\` 早于它，升到 \`${d.to}\` 之后只回退代码最早能退到 \`${floor}\`，退不回起点。可以直接升，不必先停在 \`${floor}\`；进窗口前三个条件都要满足（\`release.md\` §5）：`);
+    add('  1. 维护者知道并同意：出事时只退到这一版。');
+    add(`  2. 主机上备好 \`${floor}\` 的镜像（用它自己的 \`apply-release.sh --prefetch ${floor}\`）。`);
+    add(`  3. 演练过从 \`${d.to}\` 退到 \`${floor}\`：\`from=${floor}\`、\`to=${d.to}\`、开着 \`rollback_drill\` 的绿 staging run，日志有 \`STEP rollback-code ok\`。从 \`${d.from}\` 出发的那次演练退的是起点，不算。`);
+    for (const f of d.floors) add(`  - ${f.version} 之后的版本会存下、更早的版本读不了的：${f.what}。`);
+    add(`  - 一定要退到 \`${d.from}\` 时，只能连同升级前的 dump 一起恢复，升级之后写入的数据会丢。`, '');
+  } else add(`- 回滚：没有越过回滚底线，它不挡着退回起点 \`${d.from}\`；这次的迁移是否可逆看 \`release.md\` §6。`, '');
 
   add(`## 3. 要读的 ${RELEASE_MD} 小节`, '');
   if (d.sections.length === 0) add(`- ${d.to} 相对 ${d.from} 没有新增的 §3 小节。`);
@@ -256,6 +279,7 @@ function main() {
       envChanged: /\t\.env\.example$/m.test(diff),
       applyChanged: /\tscripts\/apply-release\.sh$/m.test(diff),
       deployChanged: diff.split('\n').filter((l) => /\tdeploy\//.test(l)).length,
+      floors: floorsCrossed(readLoopState().release.rollbackFloors, from, to),
       sections: newSections(fromMd, toMd),
       staging,
       slug,

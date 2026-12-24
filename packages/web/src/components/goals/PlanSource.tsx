@@ -25,7 +25,7 @@ export function PlanSource({
     canOpen(href) === false ? (
       <strong>{source.name}</strong>
     ) : (
-      <a href={href} data-testid={testId ? `${testId}-link` : undefined}>
+      <a href={href} className="link-inline" data-testid={testId ? `${testId}-link` : undefined}>
         {source.name}
       </a>
     );

@@ -350,10 +350,25 @@ export const WORKER_RUN_TRANSITIONS: TransitionTable<WorkerRunStatus, WorkerRunE
 // worker-supervisor), so it described nothing the system enforced.
 // ---------------------------------------------------------------------------------------------
 
-export const TURN_EVENT_VALUES = ['complete', 'interrupt', 'fail'] as const;
+export const TURN_EVENT_VALUES = [
+  'start',
+  'requeue',
+  'expire',
+  'complete',
+  'interrupt',
+  'fail',
+] as const;
 export type TurnEvent = (typeof TURN_EVENT_VALUES)[number];
 
+/** Legacy 1180: a Turn begins `running`, or `queued` when the person's agent is answering another of
+ *  their chats. `requeue` is for a Turn the agent refused because it was still busy — one it was
+ *  never given, so nothing runs twice. A queued Turn is started, stopped, or expires: one that
+ *  waited too long ends `failed` and says so. */
 export const TURN_EDGES: readonly StateTransition<TurnStatus, TurnEvent>[] = [
+  { from: 'queued', event: 'start', to: 'running' },
+  { from: 'queued', event: 'interrupt', to: 'interrupted' },
+  { from: 'queued', event: 'expire', to: 'failed' },
+  { from: 'running', event: 'requeue', to: 'queued' },
   { from: 'running', event: 'complete', to: 'completed' },
   { from: 'running', event: 'interrupt', to: 'interrupted' },
   { from: 'running', event: 'fail', to: 'failed' },

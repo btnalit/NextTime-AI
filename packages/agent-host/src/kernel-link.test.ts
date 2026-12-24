@@ -257,11 +257,21 @@ describe('createKernelLink', () => {
     link.sendRuntimeEvent(event);
     expect(await nextMessage(serverSideSocket)).toEqual({ type: 'runtimeEvent', event, seq: 3 });
 
+    // Legacy 1180: refused only because another Turn holds the resident — the kernel is told which.
+    link.sendTurnRejected('turn-4', 'busy', 'turn-1');
+    expect(await nextMessage(serverSideSocket)).toEqual({
+      type: 'turnRejected',
+      turnId: 'turn-4',
+      reason: 'busy',
+      busyTurnId: 'turn-1',
+      seq: 4,
+    });
+
     link.sendTurnUnknown('turn-3');
     expect(await nextMessage(serverSideSocket)).toEqual({
       type: 'turnUnknown',
       turnId: 'turn-3',
-      seq: 4,
+      seq: 5,
     });
   });
 

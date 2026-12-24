@@ -8,7 +8,7 @@ import {
   type TurnToolCallsWire,
 } from '@nexttime/shared';
 import type { Pool } from 'pg';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
@@ -161,6 +161,22 @@ describe.runIf(DATABASE_URL !== undefined)(
             [workspaceId, ownerId, otherId, auditorId],
           );
         },
+        { skipRoleSwitch: true },
+      );
+    });
+
+    // One person's agent runs one Turn at a time (legacy 1180): a Turn an earlier case left open
+    // would keep the next one's queued.
+    beforeEach(async () => {
+      await withWorkspace(
+        pool,
+        { workspaceId, principalId: ownerId },
+        (client) =>
+          client.query(
+            `update activities set status = 'interrupted', ended_at = now()
+             where workspace_id = $1 and kind = 'agent_turn' and ended_at is null`,
+            [workspaceId],
+          ),
         { skipRoleSwitch: true },
       );
     });

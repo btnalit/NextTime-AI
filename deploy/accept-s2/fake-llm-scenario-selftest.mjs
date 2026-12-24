@@ -1841,6 +1841,36 @@ async function main() {
       check('three-writes-not-goal-ledger', ledger?.args?.key === 's5-l43', JSON.stringify(ledger));
     }
 
+    // 6o-2. Legacy 1180 severalChatsScenario: each question is answered with its own CHAT_MARK, the
+    //     newest one's when a Chat asks again; one with HOLD=<name> is held, another is not.
+    {
+      const ask = (rest) => ({ role: 'user', content: `几个对话同时发 ${rest}` });
+      const context = { role: 'user', content: 'Live context: nothing new' };
+      const text = async (messages) =>
+        (await post(messages)).json.choices?.[0]?.message?.content ?? '';
+      let first;
+      const held = text([ask('CHAT_MARK=sc-1 HOLD=sc-h42'), context]).then((answer) => {
+        first = answer;
+      });
+      const second = await text([ask('CHAT_MARK=sc-2'), context]);
+      check('several-chats-second', second === 'SEVERAL_CHATS_ANSWER=sc-2', second);
+      const listed = (await (await fetch(`http://127.0.0.1:${PORT}/accept-s2/holds`)).json()).holds;
+      check(
+        'several-chats-first-held',
+        first === undefined && listed.includes('sc-h42'),
+        JSON.stringify({ first, listed }),
+      );
+      await fetch(`http://127.0.0.1:${PORT}/accept-s2/holds/sc-h42/release`, { method: 'POST' });
+      await held;
+      check('several-chats-first', first === 'SEVERAL_CHATS_ANSWER=sc-1', first);
+      const again = await text([
+        ask('CHAT_MARK=sc-1 HOLD=sc-h42'),
+        { role: 'assistant', content: first },
+        ask('CHAT_MARK=sc-3'),
+      ]);
+      check('several-chats-asked-again', again === 'SEVERAL_CHATS_ANSWER=sc-3', again);
+    }
+
     // 6p. S11 GO14 goalHandoffStepScenario: the first step writes its token into /workspace/out;
     //     the second reads /upstream/a/handoff.txt, tries to write beside it, and reports both.
     {

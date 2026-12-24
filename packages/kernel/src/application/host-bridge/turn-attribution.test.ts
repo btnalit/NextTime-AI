@@ -11,11 +11,10 @@ import {
  * `findAttributableTurnForSession` — mirrors the fake-client pattern already used throughout this
  * package (e.g. application/chat/recovery.test.ts, application/outbox/dispatcher.test.ts): a
  * `client.query` mock that records each call and returns canned rows in call order, so these tests
- * assert on exactly what SQL/params this module issues without touching Postgres. The real
- * Postgres behavior (RLS, actual row visibility) is covered by the existing DB-gated
- * `egress-observations.integration.test.ts` (unchanged, still exercises this same logic via the
- * `recordEgressObservations` caller) plus this task's new `governance/llm-usage/service.test.ts`
- * / interfaces-level DB-gated coverage for the `llm-usage` caller.
+ * assert on exactly what SQL/params this module issues without touching Postgres. Which Turn the
+ * query picks is covered against a real Postgres by application/chat/turn-queue.integration.test.ts,
+ * and through its two callers by `egress-observations.integration.test.ts` and
+ * interfaces/http/internal/llm-usage.integration.test.ts.
  */
 
 interface QueryCall {
@@ -40,77 +39,80 @@ function fakeClient(responses: readonly { rows: unknown[] }[]): {
   return { client: client as unknown as PoolClient, calls };
 }
 
-describe('findAttributableTurn', () => {
-  it('prefers the currently running Turn and never queries for a recent one', async () => {
-    const { client, calls } = fakeClient([{ rows: [{ id: 'turn-running' }] }]);
+const OWNER = { workspaceId: 'ws-1', principalId: 'p-1' };
 
-    const result = await findAttributableTurn(client, {
-      workspaceId: 'ws-1',
-      principalId: 'p-1',
-      at: new Date('2026-09-01T00:00:00.000Z'),
-    });
+describe('findAttributableTurn', () => {
+  it('asks once for the Turn that had begun last at `at`, among the entry agent’s', async () => {
+    const { client, calls } = fakeClient([
+      { rows: [{ id: 'turn-running', running: true, recent: true }] },
+    ]);
+    const at = new Date('2026-09-01T00:00:00.000Z');
+
+    const result = await findAttributableTurn(client, { ...OWNER, at });
 
     expect(result).toEqual({ id: 'turn-running', wasRunning: true });
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.text).toContain("status = 'running'");
-    // S11 AA4c: no admin session named — the entry agent's Turns (null).
-    expect(calls[0]?.values).toEqual(['ws-1', 'p-1', false, null]);
+    expect(calls[0]?.text).toContain('a.started_at <= $3::timestamptz');
+    expect(calls[0]?.text).toContain('order by a.started_at desc');
+    // S11 AA4c: no admin session named — the entry agent's Turns.
+    expect(calls[0]?.values).toEqual([
+      'ws-1',
+      'p-1',
+      at.toISOString(),
+      DEFAULT_RECENT_TURN_WINDOW_MINUTES,
+      false,
+      null,
+    ]);
   });
 
-  it('falls back to the most recent Turn within the window when none is running', async () => {
-    const { client, calls } = fakeClient([{ rows: [] }, { rows: [{ id: 'turn-recent' }] }]);
-    const at = new Date('2026-09-01T00:10:00.000Z');
+  it('without `at` it is happening now, by the database’s clock', async () => {
+    const { client, calls } = fakeClient([
+      { rows: [{ id: 'turn-running', running: true, recent: true }] },
+    ]);
 
-    const result = await findAttributableTurn(client, {
-      workspaceId: 'ws-1',
-      principalId: 'p-1',
-      at,
-      recentTurnWindowMinutes: 5,
-    });
+    await findAttributableTurn(client, OWNER);
 
-    expect(result).toEqual({ id: 'turn-recent', wasRunning: false });
-    expect(calls).toHaveLength(2);
-    expect(calls[1]?.text).toContain("created_at > $3::timestamptz - ($4 || ' minutes')::interval");
-    expect(calls[1]?.values).toEqual(['ws-1', 'p-1', at.toISOString(), 5, false, null]);
+    expect(calls[0]?.values?.[2]).toBeNull();
   });
 
-  it('defaults recentTurnWindowMinutes to DEFAULT_RECENT_TURN_WINDOW_MINUTES when omitted', async () => {
-    const { client, calls } = fakeClient([{ rows: [] }, { rows: [{ id: 'turn-recent' }] }]);
+  it('a Turn that had ended counts within the window only', async () => {
+    const recent = fakeClient([{ rows: [{ id: 'turn-recent', running: false, recent: true }] }]);
+    expect(
+      await findAttributableTurn(recent.client, { ...OWNER, recentTurnWindowMinutes: 7 }),
+    ).toEqual({ id: 'turn-recent', wasRunning: false });
+    expect(recent.calls[0]?.values?.[3]).toBe(7);
 
-    await findAttributableTurn(client, {
-      workspaceId: 'ws-1',
-      principalId: 'p-1',
-      at: new Date(),
-    });
-
-    expect(calls[1]?.values?.[3]).toBe(DEFAULT_RECENT_TURN_WINDOW_MINUTES);
+    const older = fakeClient([{ rows: [{ id: 'turn-old', running: false, recent: false }] }]);
+    expect(await findAttributableTurn(older.client, OWNER)).toBeUndefined();
   });
 
-  it('returns undefined when neither a running nor a recent-enough Turn exists', async () => {
-    const { client } = fakeClient([{ rows: [] }, { rows: [] }]);
-
-    const result = await findAttributableTurn(client, {
-      workspaceId: 'ws-1',
-      principalId: 'p-1',
-      at: new Date(),
+  it('a running Turn counts however long ago it began', async () => {
+    const { client } = fakeClient([{ rows: [{ id: 'turn-long', running: true, recent: false }] }]);
+    expect(await findAttributableTurn(client, OWNER)).toEqual({
+      id: 'turn-long',
+      wasRunning: true,
     });
+  });
 
-    expect(result).toBeUndefined();
+  it('returns undefined when no Turn had begun', async () => {
+    const { client } = fakeClient([{ rows: [] }]);
+    expect(await findAttributableTurn(client, OWNER)).toBeUndefined();
   });
 });
 
 describe('findAttributableTurnForSession', () => {
-  it('resolves sessionId to principalId, re-points app.principal_id, then applies the same running/recent rule', async () => {
+  it('resolves sessionId to principalId, re-points app.principal_id, then applies the same rule', async () => {
     const { client, calls } = fakeClient([
       { rows: [{ principal_id: 'p-1' }] }, // sessions lookup
       { rows: [] }, // set_config
-      { rows: [{ id: 'turn-running' }] }, // running-turn lookup
+      { rows: [{ id: 'turn-running', running: true, recent: true }] },
     ]);
+    const at = new Date('2026-09-01T00:00:00.000Z');
 
     const result = await findAttributableTurnForSession(client, {
       workspaceId: 'ws-1',
       sessionId: 'session-1',
-      at: new Date(),
+      at,
     });
 
     expect(result).toEqual({ id: 'turn-running', wasRunning: true });
@@ -119,26 +121,24 @@ describe('findAttributableTurnForSession', () => {
     expect(calls[0]?.values).toEqual(['ws-1', 'session-1']);
     expect(calls[1]?.text).toContain("set_config('app.principal_id'");
     expect(calls[1]?.values).toEqual(['p-1']);
-    expect(calls[2]?.text).toContain("status = 'running'");
-    expect(calls[2]?.values).toEqual(['ws-1', 'p-1', false, null]);
+    expect(calls[2]?.values).toEqual(['ws-1', 'p-1', at.toISOString(), 5, false, null]);
   });
 
   it("S11 AA4c: an admin agent's session attributes to the Turns of that session alone", async () => {
     const { client, calls } = fakeClient([
       { rows: [{ principal_id: 'p-1', kind: 'admin_agent' }] }, // sessions lookup
       { rows: [] }, // set_config
-      { rows: [{ id: 'turn-admin' }] }, // running-turn lookup
+      { rows: [{ id: 'turn-admin', running: true, recent: true }] },
     ]);
 
     const result = await findAttributableTurnForSession(client, {
       workspaceId: 'ws-1',
       sessionId: 'admin-session-1',
-      at: new Date(),
     });
 
     expect(result).toEqual({ id: 'turn-admin', wasRunning: true });
     expect(calls[2]?.text).toContain("metadata ->> 'sessionId'");
-    expect(calls[2]?.values).toEqual(['ws-1', 'p-1', true, 'admin-session-1']);
+    expect(calls[2]?.values).toEqual(['ws-1', 'p-1', null, 5, true, 'admin-session-1']);
   });
 
   it('returns undefined without querying activities when the session does not resolve', async () => {
@@ -147,7 +147,6 @@ describe('findAttributableTurnForSession', () => {
     const result = await findAttributableTurnForSession(client, {
       workspaceId: 'ws-1',
       sessionId: 'missing-session',
-      at: new Date(),
     });
 
     expect(result).toBeUndefined();

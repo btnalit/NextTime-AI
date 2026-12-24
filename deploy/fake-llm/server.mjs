@@ -1768,6 +1768,24 @@ function ticketsCreateScenario(messages, tools) {
 // arguments' `input`), so a Worker-marker-first table would hand the *entry* agent the Worker's
 // `report_result` step (observed on the host: "Tool report_result not found"). A Worker's history
 // never contains the Chinese chat text, so the chat markers cannot misfire the other way.
+/** Legacy 1180: one of several Chats the same person sends in at once — to the entry agent or the
+ *  admin agent. It answers the `CHAT_MARK` of the question it was asked, so a reply that reached
+ *  another Chat, or an agent given another Chat's question, shows. With `HOLD=<name>` in the question
+ *  its answer is kept back until accept_s2.sh releases it ("Held turns"): meanwhile the other Chats'
+ *  Turns have to wait. */
+const SEVERAL_CHATS_MARKER = '几个对话同时发';
+
+function severalChatsScenario(messages) {
+  const asked = latestMessageWith(messages, SEVERAL_CHATS_MARKER);
+  const hold = extractMarker(asked, 'HOLD');
+  return [
+    {
+      ...(hold ? { hold } : {}),
+      text: `SEVERAL_CHATS_ANSWER=${extractMarker(asked, 'CHAT_MARK') ?? 'none'}`,
+    },
+  ];
+}
+
 const SCENARIOS = [
   { marker: '重启测试容器', build: entryRestartChatScenario, chat: true },
   { marker: '测试 API 的 GET 返回什么', build: entryObserveChatScenario, chat: true },
@@ -1782,6 +1800,7 @@ const SCENARIOS = [
   { marker: TICKETS_TRY_MARKER, build: ticketsTryChatScenario, chat: true },
   { marker: TICKETS_PROPOSE_MARKER, build: ticketsProposeChatScenario, chat: true },
   { marker: TICKETS_PROGRESS_MARKER, build: ticketsProgressChatScenario, chat: true },
+  { marker: SEVERAL_CHATS_MARKER, build: severalChatsScenario, chat: true },
   { marker: 'goal_planning', build: goalPlannerScenario, chat: false },
   { marker: 'goal_review', build: goalReviewerScenario, chat: false },
   { marker: 'ACCEPT_S2_SCENARIO=docker_restart', build: dockerRestartScenario, chat: false },

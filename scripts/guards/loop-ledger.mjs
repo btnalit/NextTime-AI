@@ -413,6 +413,13 @@ export function lintConfig(cfg) {
   for (const key of ['hostStepTagFromSection', 'hostConfigDepFromSection']) {
     need(isCount(cfg?.release?.[key]) && cfg.release[key] > 0, `"release.${key}" must be a positive integer`);
   }
+  const floors = cfg?.release?.rollbackFloors;
+  need(
+    Array.isArray(floors) &&
+      floors.every((f) => /^v\d+\.\d+\.\d+$/.test(f?.version ?? '') && typeof f.what === 'string' && f.what.trim() !== '') &&
+      new Set(floors.map((f) => f.version)).size === floors.length,
+    '"release.rollbackFloors" must list { version: vX.Y.Z, what } with unique versions (empty when none)',
+  );
   const extra = cfg?.release?.hostConfigNames;
   need(
     extra === undefined || (Array.isArray(extra) && extra.every((n) => typeof n === 'string' && CONFIG_VAR.test(n))),

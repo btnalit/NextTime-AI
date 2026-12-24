@@ -16,10 +16,12 @@
 
 ## Global Rules
 
-**Design system v3 (2026-09-27).** The maintainer rejected v2.1's navy-tinted ink ("好难看") and pointed
-at the MihomoOrbit console as the reference: colour comes from a vivid primary, the active-navigation
-pill, faint multi-hue page ambience and data accents — never from tinting body text. Ink is clean
-neutral; the §5.9 governance semantics are unchanged.
+**Design system v4 (2026-12-23).** The maintainer's round-4 design (`docs/console/design-gap-2026-12-23.md`
+9.3): warm grey neutrals, a flat primary, neutral selected states, borders rather than shadows. It
+replaces these parts of v3: the cool grey neutrals; the indigo-to-violet gradient on the primary button,
+the active navigation item and the product mark; the ambient page washes and dot grid; the primary glow
+and the resting card shadow. Kept from v3: the primary hue, untinted ink, the type scale and radii. The
+§5.9 governance semantics are unchanged.
 
 ### Color palette
 
@@ -43,19 +45,20 @@ neutral; the §5.9 governance semantics are unchanged.
 
 | Role | Token | Light | Dark |
 |---|---|---|---|
-| Page background | `--bg` (+ `--bg-ambient`) | `#f4f6f9` + blue / violet / cyan washes | `#0f1018` (never `#000`) + stronger washes |
-| Card surface | `--surface-1` | `#ffffff` | `#161823` |
-| Subtle fill | `--surface-2` | `#f7f8fb` | `#1b1d29` |
-| Pressed / hover on page / table head | `--surface-3` | `#eef1f5` | `#20222c` |
-| Border | `--border` | `#e3e7ee` | `#292a34` |
-| Strong border / input | `--border-strong` | `#cfd5df` | `#3a3c48` |
-| Text (headings and body) | `--text` | `#30333f` (soft charcoal, never pure black) | `#dcdfe8` (off-white, never `#fff`) |
-| Secondary text | `--text-2` | `#5a5f6d` | `#aab0c0` |
-| Caption / section label | `--text-3` | `#666a78` | `#98a1b5` |
-| Primary action, active nav pill | `--primary` / hover / press | `#3551f9` / `#2b44e6` / `#2338c9` | `#4466ee` / `#3f60e8` / `#3858e0` |
+| Page background | `--bg` | `#fafaf8` | `#1c1c1a` (never `#000`) |
+| Card surface | `--surface-1` | `#ffffff` | `#232321` |
+| Sidebar, quietest fill | `--surface-2` | `#f3f3f0` | `#161615` (darker than the page) |
+| Hover, wells, chart tracks | `--surface-3` | `#efefeb` | `#2b2b28` |
+| Selected (takes `--text` / `--text-2` only) | `--surface-4` | `#e7e7e2` | `#353531` |
+| Border | `--border` | `#e6e5e0` | `#30302c` |
+| Strong border | `--border-strong` | `#d6d5cf` | `#45453f` |
+| Outline of a control | `--control-border` | `#86857f` | `#797870` |
+| Text (headings and body) | `--text` | `#1f1f1c` (never pure black) | `#ecebe6` (off-white, never `#fff`) |
+| Secondary text | `--text-2` | `#55554f` | `#bebcb4` |
+| Caption / section label | `--text-3` | `#6b6a63` | `#a7a59d` |
+| Primary action, product mark | `--primary` / hover / press | `#3551f9` / `#2b44e6` / `#2338c9` | `#4466ee` / `#3f60e8` / `#3858e0` |
 | Text on primary | `--text-on-primary` | `#ffffff` | `#ffffff` (a saturated fill in both themes) |
-| Link / selection / focus | `--accent`, `--accent-soft` | `#3551f9`, `#eef1ff` | `#8aa2ff`, 18% primary tint |
-| Product mark | `--brand-gradient` | `#3551f9` → `#7b61ff` | same |
+| Link / count / focus | `--accent`, `--accent-soft` | `#2b44e6`, `#eef1ff` | `#8aa2ff`, 20% primary tint |
 
 **Governance semantics** — fixed, one colour per meaning, never decorative (§5.9 principle 2):
 
@@ -65,7 +68,7 @@ neutral; the §5.9 governance semantics are unchanged.
 | Execute / pending / warn / medium impact | `--warn` | `#b45309` |
 | High impact / irreversible / reject / failed | `--danger` | `#b42318` |
 | Executed / published / healthy | `--ok` | `#157347` |
-| System / proposal / default | `--info` | `#3551f9` |
+| System / proposal / default | `--info` | `#2b44e6` |
 | Archived / superseded / residue | `--muted` | `#626b7b` |
 
 Every semantic colour has a `-soft` background for chips. No orange CTA — amber already means
@@ -98,17 +101,15 @@ page gutter 24; row padding 10×16.
 ### Shape and depth
 
 - **Radius:** 6 chip · 8 control and nav item · 14 card.
-- **Three surface levels:** page (`--bg` + `--bg-ambient`, fixed) → card (`--surface-1` + 1px
-  `--border` + `--shadow-card`) → floating (`--shadow-1`: drawer, popover, dropdown, toast, dialog).
-  `--shadow-raised` is the hover lift of an interactive card; `--shadow-primary` is the soft primary
-  glow under the primary button, the active nav pill and the product mark.
+- **Three surface levels:** page (`--bg`) → card (`--surface-1` + 1px `--border`, no shadow) → floating
+  (`--shadow-1`: drawer, popover, dropdown, toast, dialog). `--shadow-raised` is the hover lift of an
+  interactive card. `--shadow-card` is an empty shadow, kept so a card's rule stays in one place.
 
 | Level | Token | Light value |
 |---|---|---|
-| Card | `--shadow-card` | `0 1px 2px rgba(31,34,48,.04), 0 1px 3px rgba(31,34,48,.06)` |
-| Raised | `--shadow-raised` | `0 2px 4px rgba(31,34,48,.05), 0 8px 20px rgba(31,34,48,.08)` |
-| Floating | `--shadow-1` | `0 4px 12px rgba(31,34,48,.10), 0 16px 40px rgba(31,34,48,.14)` |
-| Primary glow | `--shadow-primary` | `0 2px 4px rgba(53,81,249,.18), 0 6px 16px rgba(53,81,249,.28)` |
+| Card | `--shadow-card` | none (1px `--border`) |
+| Raised | `--shadow-raised` | `0 1px 2px rgba(31,31,28,.04), 0 6px 20px rgba(31,31,28,.06)` |
+| Floating | `--shadow-1` | `0 12px 32px rgba(31,31,28,.12), 0 2px 6px rgba(31,31,28,.06)` |
 
 ### Motion
 
@@ -121,20 +122,19 @@ data UI.
 
 ## Component Specs
 
-- **Buttons:** one brand primary per page (`--primary`, hover and press steps, `--shadow-primary`);
-  secondary = `--surface-2` fill + `--border-strong`; ghost = text-2, `--surface-2` on hover; danger =
+- **Buttons:** one brand primary per page (flat `--primary`, hover and press steps);
+  secondary = `--surface-1` fill + `--control-border`; ghost = text-2, `--surface-3` on hover; danger =
   `--danger-soft` → solid `--danger` on hover; destructive solid stays disabled until the confirm is
   satisfied (typed target for irreversible). Height 36 (28 for in-row / toast); focus ring 2px
   `--accent`. Three or more secondary actions → overflow menu.
-- **Navigation:** sits on the page background (no panel of its own); items 34px, 14/500, `--text-2`
-  with `--text-3` icons, hover `--surface-3`; the active item is a solid `--primary` pill with a white
-  label and icon and `--shadow-primary`. Workspace block is a white card.
-- **Segmented tabs:** recessed track; the selected segment is a white chip with `--shadow-card` and an
-  `--accent` label.
-- **Cards / lists:** `--surface-1`, 1px `--border`, radius 14, `--shadow-card`; list rows 10×16 with
+- **Navigation:** a `--surface-2` column; items 32px, 14/500, `--text-2` with `--text-3` icons, hover
+  `--surface-3`; the active item is `--surface-4` with a `--text` label and icon. Counts are bare numbers
+  in `--accent`; on the icon rail and the bell, a `--primary` pill.
+- **Segmented tabs:** recessed track; the selected segment is a white chip with an `--accent` label.
+- **Cards / lists:** `--surface-1`, 1px `--border`, radius 14; list rows 10×16 with
   hairline dividers, hover `--surface-2`, selected `--accent-soft`; header row with title left, actions
   right.
-- **Inputs / selects:** `kit/select` / `kit/textarea` — 1px `--border-strong`, radius 8, focus ring;
+- **Inputs / selects:** `kit/select` / `kit/textarea` — 1px `--control-border`, radius 8, focus ring;
   width fits content (selects ≤ 360px), never a full-width native control.
 - **Chips:** radius 6, semantic `-soft` background + semantic text; always paired with a label, never
   colour alone.
@@ -147,10 +147,9 @@ data UI.
 
 ## Page pattern
 
-Left navigation on the page background (single-line items, grouped 使用 / 治理 / 平台, workspace card on
-top, connection + user at the bottom, primary pill for the current section); page header = breadcrumb +
-24px title + one-line description + one primary action; content in white cards over the ambient page
-background. Chat is three panes (nav / chat list / conversation). Approvals, tasks and the catalog are
+Left navigation in its own column (single-line items, grouped 使用 / 治理 / 平台, workspace card on
+top, connection + user at the bottom, neutral fill for the current section); page header = breadcrumb +
+24px title + one-line description + one primary action; content in white cards over the page background. Chat is three panes (nav / chat list / conversation). Approvals, tasks and the catalog are
 master-detail (`kit/master-detail`).
 
 ## Anti-patterns (do not ship)
@@ -158,8 +157,8 @@ master-detail (`kit/master-detail`).
 - Black / white / grey only with no brand colour anywhere; ink primary buttons; `#000` dark
   backgrounds or `#fff` dark-theme text.
 - **Tinted ink** — navy / slate-navy headings or body text (design system v2.1, rejected 2026-09-27):
-  colour goes into the primary, the nav pill, chips, data accents and ambience, not into running text.
-- Cards that are only a 1px border on a flat background (use the card level).
+  colour goes into the primary, links, chips and data accents, not into running text.
+- Gradients, glow or washes behind content (v3); a shadow on a card at rest.
 - Controls without hover / focus / press feedback; instant snaps where a 150–200ms transition belongs.
 - Unstyled native selects, tables, file inputs; full-width selects.
 - Blank areas where loading / empty / error belongs; empty states that don't name the object.

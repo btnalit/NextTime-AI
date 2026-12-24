@@ -11,6 +11,7 @@
  */
 export {
   ActivityNotFoundError,
+  adminAgentTurnSql,
   endActivity,
   startActivity,
 } from './activities.js';

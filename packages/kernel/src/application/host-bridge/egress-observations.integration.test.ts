@@ -241,6 +241,37 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(egress.some((e) => e.hostname === 'fallback.example.com')).toBe(true);
     });
 
+    // Legacy 1180: egress-proxy reports in batches, and a queued Turn starts within a second.
+    it('a connection of the Turn before, reported during the next one, is shown on the one it was made in', async () => {
+      const complete = (turnId: string) =>
+        withWorkspace(pool, { workspaceId, principalId }, (client) =>
+          client.query(
+            "update activities set status = 'completed', ended_at = now() where workspace_id = $1 and id = $2",
+            [workspaceId, turnId],
+          ),
+        );
+      const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+      const first = await startRunningTurn();
+      await pause();
+      const at = new Date().toISOString();
+      await pause();
+      await complete(first);
+      const second = await startRunningTurn();
+
+      const result = await recordEgressObservations({ pool }, [
+        observation({ hostname: 'late.example.com', at }),
+      ]);
+
+      expect(result).toMatchObject({ attributedToRunningTurn: 0, attributedToRecentTurn: 1 });
+      const hostsOf = async (turnId: string) =>
+        ((await readActivity(turnId)).metadata.egress as { hostname: string }[] | undefined)?.map(
+          (entry) => entry.hostname,
+        );
+      expect(await hostsOf(first)).toEqual(['late.example.com']);
+      expect(await hostsOf(second)).toBeUndefined();
+      await complete(second);
+    });
+
     it('reports skippedNoTurn when the principal has no running or recent agent_turn', async () => {
       const freshWorkspaceId = await adminInsertWorkspace('egress-observations-no-turn-test');
       const freshPrincipalId = await adminInsertPrincipal(freshWorkspaceId);

@@ -16,6 +16,21 @@ describe('kit/Markdown', () => {
     expect(container.querySelectorAll('li')).toHaveLength(2);
   });
 
+  it('embedded: headings start at h3, so a page keeps one h1; their level still sets the size', () => {
+    const { container } = render(<Markdown content={'# 标题\n\n## 小节\n\n##### 细节'} embedded />);
+    expect(container.querySelector('h1, h2')).toBeNull();
+    expect(
+      [...container.querySelectorAll('[data-level]')].map((el) => [
+        el.tagName,
+        el.getAttribute('data-level'),
+      ]),
+    ).toEqual([
+      ['H3', '1'],
+      ['H4', '2'],
+      ['H6', '5'],
+    ]);
+  });
+
   it('renders a GFM table as real <table> elements', () => {
     const content = ['| A | B |', '| --- | --- |', '| 1 | 2 |'].join('\n');
     const { container } = render(<Markdown content={content} />);
@@ -120,5 +135,14 @@ describe('kit/Markdown', () => {
         expect(() => rerender(<Markdown content={content} />)).not.toThrow();
       }
     });
+  });
+
+  it('spells out an unseen character written as an entity in an embedded text only', () => {
+    const text = '甲&#x202E;乙 [链接](https://x.test "题&#x200B;名")';
+    const embedded = render(<Markdown content={text} embedded />).container;
+    expect(embedded.textContent).toContain('甲\\u{202E}乙');
+    expect(embedded.querySelector('a')?.title).toBe('题\\u{200B}名');
+    const chat = render(<Markdown content={text} />).container;
+    expect(chat.textContent).toContain('甲\u202E乙');
   });
 });

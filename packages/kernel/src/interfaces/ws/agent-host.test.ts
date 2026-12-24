@@ -69,6 +69,10 @@ function createFakePool(): PoolLike {
     if (sql.startsWith('select (revoked_at is null) as live from capability_handles')) {
       return { rows: [{ live: true }], rowCount: 1 };
     }
+    // Legacy 1180: the session the Turn's message was sent in — none recorded here.
+    if (sql.startsWith("select a.metadata ->> 'sentInSessionId'")) {
+      return { rows: [], rowCount: 0 };
+    }
 
     if (sql.startsWith('select p.role, (p.disabled_at is not null')) {
       // W5.5 (STATUS leftover 18): `ensureEntryHandle`'s role read — owner keeps the full ceiling.
@@ -173,11 +177,20 @@ interface Listening {
 
 async function listen(
   internalAuth: InternalPlaneAuthConfig = { token: INTERNAL_TOKEN },
+  logged?: string[],
 ): Promise<Listening> {
   // createServer() already registers GET /internal/agent-host (packages/kernel/src/index.ts) —
   // no separate registerAgentHostWsRoute() call needed here — and installs the internal-plane
   // guard from `internalAuth`.
-  const app = createServer({ pool: createFakePool() }, { internalAuth });
+  const app = createServer(
+    { pool: createFakePool() },
+    {
+      internalAuth,
+      ...(logged
+        ? { logger: { level: 'warn', stream: { write: (line: string) => logged.push(line) } } }
+        : {}),
+    },
+  );
   const address = await app.listen({ port: 0, host: '127.0.0.1' });
   return { app, url: `${address.replace('http://', 'ws://')}/internal/agent-host` };
 }
@@ -409,8 +422,9 @@ describe('GET /internal/agent-host', () => {
     ws.close();
   });
 
-  it('ignores a malformed frame (invalid JSON, and one that fails schema validation) without closing the connection', async () => {
-    listening = await listen();
+  it('ignores a malformed frame (invalid JSON, and one that fails schema validation) without closing the connection, and logs the one the schema refused without its values', async () => {
+    const logged: string[] = [];
+    listening = await listen(undefined, logged);
     const { runtime } = await buildRuntime();
     setAgentHostRuntimeForWsRoute(runtime);
 
@@ -418,6 +432,13 @@ describe('GET /internal/agent-host', () => {
     ws.send('not json');
     ws.send(JSON.stringify({ type: 'notAKnownFrameType' }));
     ws.send(JSON.stringify({ type: 'hello' /* missing instanceId */ }));
+    ws.send(
+      JSON.stringify({
+        type: 'turnAccepted',
+        turnId: randomUUID(),
+        fieldOfALaterRelease: 'a value nobody should log',
+      }),
+    );
 
     // The socket is still usable afterward — proven by a subsequent well-formed exchange working.
     const input = startTurnInput();
@@ -426,6 +447,17 @@ describe('GET /internal/agent-host', () => {
     expect(received.type).toBe('startTurn');
     ws.send(JSON.stringify({ type: 'turnAccepted', turnId: input.turnId }));
     await expect(startPromise).resolves.toBeUndefined();
+
+    const dropped = logged
+      .map((line) => JSON.parse(line) as { msg: string; frameType?: string })
+      .filter((line) => line.msg.includes('does not match the protocol'));
+    expect(dropped.map((line) => line.frameType)).toEqual([
+      'notAKnownFrameType',
+      'hello',
+      'turnAccepted',
+    ]);
+    expect(logged.join('')).toContain('fieldOfALaterRelease');
+    expect(logged.join('')).not.toContain('nobody should log');
 
     ws.close();
   });

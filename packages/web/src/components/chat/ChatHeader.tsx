@@ -5,7 +5,7 @@ import { type ChatSummary, chatTitle, isArchived } from '../../lib/chat-lifecycl
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { useT } from '../../lib/i18n.js';
 import { hrefs, navigate } from '../../lib/router.js';
-import type { TurnStatus } from '../../lib/streaming-reducer.js';
+import { type TurnStatus, isTurnOpen } from '../../lib/streaming-reducer.js';
 import { TurnStatusBadge } from '../TurnStatusBadge.js';
 import {
   DropdownMenu,
@@ -241,11 +241,15 @@ export function ChatHeader({
             </DropdownMenu>
           ) : null}
           <Button
-            variant={turnStatus === 'running' ? 'danger' : 'ghost'}
+            variant={isTurnOpen(turnStatus) ? 'danger' : 'ghost'}
             size="s"
             icon="stop"
             iconOnly
-            aria-label={t('停止当前轮', 'Stop the running turn')}
+            aria-label={
+              turnStatus === 'queued'
+                ? t('不再等待，取消当前轮', 'Stop waiting and cancel this turn')
+                : t('停止当前轮', 'Stop the running turn')
+            }
             onClick={onStop}
             disabled={stopBusy}
           />

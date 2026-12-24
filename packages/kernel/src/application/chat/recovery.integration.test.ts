@@ -93,19 +93,21 @@ describe.runIf(DATABASE_URL !== undefined)(
         },
       );
 
+      // Another person's: one person's agent runs one Turn at a time (core 0072).
+      const otherId = await adminInsertPrincipal();
       const recentChatId = await withWorkspace(
         pool,
-        { workspaceId, principalId: ownerId },
-        (client) => newChat(client, workspaceId, ownerId, {}).then((c) => c.id),
+        { workspaceId, principalId: otherId },
+        (client) => newChat(client, workspaceId, otherId, {}).then((c) => c.id),
       );
       const recentTurnId = await withWorkspace(
         pool,
-        { workspaceId, principalId: ownerId },
+        { workspaceId, principalId: otherId },
         async (client) => {
           const turn = await startActivity(client, workspaceId, {
             kind: 'agent_turn',
             chatId: recentChatId,
-            principalId: ownerId,
+            principalId: otherId,
           });
           return turn.id;
         },
@@ -143,6 +145,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           );
           return new Map(result.rows.map((r) => [r.id, r.status]));
         },
+        { skipRoleSwitch: true }, // two people's private Chats
       );
 
       expect(rows.get(staleTurnId)).toBe('interrupted');

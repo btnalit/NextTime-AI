@@ -609,9 +609,10 @@ export function decisionStatusLabel(status: string, t: Translate): string {
 }
 
 /** An Activity's `status` (`substrate/epistemic/activities.ts`: `startActivity` writes `running`,
- *  `endActivity` / Turn recovery write `completed` / `failed` / `interrupted`) — the same four
- *  values as `@nexttime/shared` `TURN_STATUS_VALUES`, a Turn being one kind of Activity. */
+ *  or `queued` for a Turn that waits for its agent, `endActivity` / Turn recovery write
+ *  `completed` / `failed` / `interrupted`) — the same five values as `@nexttime/shared` `TURN_STATUS_VALUES`, a Turn being one kind of Activity. */
 export const ACTIVITY_STATUS_LABELS: Readonly<Record<TurnStatus, BilingualLabel>> = {
+  queued: { zh: '排队中', en: 'Waiting' },
   running: { zh: '运行中', en: 'Running' },
   completed: { zh: '已完成', en: 'Completed' },
   failed: { zh: '失败', en: 'Failed' },
