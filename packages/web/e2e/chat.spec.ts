@@ -1,5 +1,5 @@
 import { loginWithApiKey, reachLoginForm } from './auth-helpers.js';
-import { clickNav } from './lib/nav.js';
+import { clickNav, newChatButton } from './lib/nav.js';
 import { expect, test } from './lib/test.js';
 
 /**
@@ -40,12 +40,7 @@ test.describe('S1.8 acceptance: login -> new chat -> send -> streamed reply -> r
     // --- chat list: new chat (the console opens on 今天, batch 1b D7) ---
     await clickNav(page, '对话');
     await expect(page.getByRole('heading', { name: '对话' })).toBeVisible();
-    // Scoped to the page `<header>` (components/ui/PageHeader.tsx): a fresh workspace with zero
-    // chats also renders a second, identical "New chat" button inside the `chats-empty` state
-    // (ChatListPage.tsx reuses the same button element in both places) — an unscoped
-    // `getByRole('button', { name: '新对话' })` matches both and Playwright's strict mode
-    // rejects the ambiguity.
-    await page.locator('header').getByRole('button', { name: '新对话' }).click();
+    await newChatButton(page).click();
 
     // --- chat page: send a message (the header's back control is an icon button) ---
     await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
@@ -91,7 +86,7 @@ test.describe('S1.8 acceptance: login -> new chat -> send -> streamed reply -> r
     await reachLoginForm(page);
     await loginWithApiKey(page, apiKey);
     await clickNav(page, '对话');
-    await page.locator('header').getByRole('button', { name: '新对话' }).click();
+    await newChatButton(page).click();
     await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
 
     const marker = `md-${Date.now()}`;
@@ -123,10 +118,7 @@ test.describe('S1.8 acceptance: login -> new chat -> send -> streamed reply -> r
     await loginWithApiKey(page, apiKey);
     await clickNav(page, '对话');
     await expect(page.getByRole('heading', { name: /对话/ })).toBeVisible();
-    await page
-      .locator('header')
-      .getByRole('button', { name: /新对话/ })
-      .click();
+    await newChatButton(page).click();
     await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
 
     // A brand-new chat reads as the placeholder until the first message lands …

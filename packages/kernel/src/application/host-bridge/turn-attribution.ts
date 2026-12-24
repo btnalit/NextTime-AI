@@ -19,7 +19,8 @@ import { adminAgentTurnSql } from '../../substrate/epistemic/index.js';
  * conversation would count as the next one's, and the hosts it reached be shown there.
  *
  * A Turn begins at `started_at`, not when its message was sent. One that is queued, or ended in the
- * queue, has none and is never the answer: it did nothing.
+ * queue, has none and is never the answer: it did nothing. `at` is in whole milliseconds and
+ * `started_at` is not, so a Turn that began within `at`'s millisecond counts as begun.
  *
  * `findAttributableTurn` takes an already-resolved `principalId` (egress-observations.ts's own
  * call site parses one straight out of its `entry:<workspaceId>:<principalId>` sourceId).
@@ -94,7 +95,8 @@ export async function findAttributableTurn(
               > coalesce($3::timestamptz, now()) - $4::double precision * interval '1 minute' as recent
      from activities a
      where a.workspace_id = $1 and a.started_by = $2 and a.kind = 'agent_turn'
-       and a.started_at is not null and ($3::timestamptz is null or a.started_at <= $3::timestamptz)
+       and a.started_at is not null
+       and ($3::timestamptz is null or a.started_at < $3::timestamptz + interval '1 millisecond')
        and ${adminAgentTurnSql('a')} = $5
        and ($6::text is null or a.metadata ->> 'sessionId' = $6::text)
      order by a.started_at desc, a.id desc

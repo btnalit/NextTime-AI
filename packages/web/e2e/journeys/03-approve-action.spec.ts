@@ -7,7 +7,7 @@ import { OWNER_API_KEY, asOwner, goToByLabel } from './helpers.js';
  * capability as a *journey*: what a person actually clicks, by visible label, start to finish)
  *
  * 步骤:
- *   1. 待我审批 队列里出现一张待批准的行（本旅程用两条专属种子行 `e2e-journey3-approve-a`/`-b`，见
+ *   1. 审批中心 队列里出现一张待批准的行（本旅程用两条专属种子行 `e2e-journey3-approve-a`/`-b`，见
  *      `.github/workflows/e2e.yml`"Seed pending ActionRequests" —— 每个视口一条，避免两次跑互相抢
  *      同一行；与 approvals.spec.ts 自己的两条种子行也分开，两个套件不会抢同一行）。
  *   2. 点开这一行，看到动作详情（谁、对什么、blast radius）。
@@ -21,10 +21,10 @@ import { OWNER_API_KEY, asOwner, goToByLabel } from './helpers.js';
  *     场景间接覆盖：B 在没有授权时看不到、看不了）。
  *   - 无权限: 本旅程用 owner；`list_pending`/`approve` 的 `minRole:'operator'` 边界由
  *     approvals.spec.ts 的 holder-isolation 场景覆盖，不重复。
- *   - 窄屏: 本文件的第二个 test 在 768px 下重跑同一条旅程——待我审批的行/抽屉在窄屏下仍可点开、
+ *   - 窄屏: 本文件的第二个 test 在 768px 下重跑同一条旅程——审批中心的行/抽屉在窄屏下仍可点开、
  *     仍可批准。
  * 成功判据:
- *   - 从"待我审批"这个侧栏标签点进去（不是硬编码 `#/work/approvals`），批准一张卡片，卡片从队列消
+ *   - 从"审批中心"这个侧栏标签点进去（不是硬编码 `#/work/approvals`），批准一张卡片，卡片从队列消
  *     失且状态可观察地变化——全程只看页面上的可见文字/角色，不读数据库。
  *
  * 今天可以整条走通：kernel 的 approve 能力、ApprovalQueuePage 的队列/历史 tab 都已经是 S2.10/S5.5
@@ -62,7 +62,7 @@ async function runJourney(page: import('@playwright/test').Page, scope: string):
   // redesign P3-4/V6's row has no nested interactive element to dodge — the pre-redesign
   // `DataRow`'s meta-line `RefChip` copy button this comment used to warn about is gone; the row
   // shows plain text).
-  await goToByLabel(page, '待我审批');
+  await goToByLabel(page, '审批中心');
   const row = page.getByTestId('approval-row').filter({ hasText: scope }).first();
   await expect(row).toBeVisible({ timeout: 15_000 });
   await row.press('Enter');

@@ -24,7 +24,7 @@ export interface MemberAgentPageProps {
  * components/members/MemberAgentPage (`#/govern/members/<id>/agent`): an owner viewing and
  * changing another member's entry agent. Console redesign batch 5 (refactor plan §4.2, 「所有者改
  * 别人的智能体配置从「我的智能体」的下拉框移到「成员」页的成员详情里，表单组件复用」): the picker
- * that sat in 我的智能体's header is gone; the way in is the member's own drawer in 成员与授权
+ * that sat in 我的智能体's header is gone; the way in is the member's own drawer in 成员
  * (its 「智能体」 section), and the form is `AgentProfileEditor`, the one 我的智能体 renders.
  *
  * The route is an owner's (`lib/route-access`: the kernel lets only an owner read or set a

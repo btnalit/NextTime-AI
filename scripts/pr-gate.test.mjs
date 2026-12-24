@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { test } from 'node:test';
-import { RELEASE_AUDITS, baseMergeTester, bringsOnly, checkProblems, compareCommits, countsFor, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
+import { RELEASE_AUDITS, baseMergeTester, bringsOnly, checkProblems, compareCommits, filesOf, countsFor, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, verdictCovers } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
@@ -115,7 +115,9 @@ test('bringsOnly: a merge may change only the files its second parent brought', 
   assert.equal(bringsOnly(['a.ts', 'b.ts'], ['a.ts', 'b.ts', 'c.ts']), true);
   assert.equal(bringsOnly([], ['a.ts']), true);
   assert.equal(bringsOnly(['a.ts', 'mine.ts'], ['a.ts']), false); // an edit slipped into the merge
-  assert.equal(bringsOnly(['a.ts'], ['a.ts'], 1), false); // a list at the API cap is not trusted
+  // A list that nobody has whole is not trusted, on either side.
+  assert.equal(bringsOnly(undefined, ['a.ts']), false);
+  assert.equal(bringsOnly([], undefined), false);
 });
 
 test('verdictCovers: the head itself, or only merges of main after it', () => {
@@ -338,10 +340,49 @@ test('baseMergeTester: a stack records the squash of its lower layer with -s our
   };
   const compare = (a, b) => (a === 'main' ? { ahead_by: 0 } : table[`${a}...${b}`]);
   assert.equal(baseMergeTester(compare, 'main')({ sha: 's', parents: ['q', 'sq'] }), true);
-  // A list at the compare API's cap is not trusted, in either direction.
-  const many = files(...Array.from({ length: 300 }, (_, k) => `f${k}.ts`));
+  // A list at the compare API's cap is not trusted, in either direction, when git cannot complete it.
+  const many = { ...files(...Array.from({ length: 300 }, (_, k) => `f${k}.ts`)), merge_base_commit: { sha: 'sq' } };
   const capped = (a, b) => (a === 'sq' && b === 's' ? many : compare(a, b));
   assert.equal(baseMergeTester(capped, 'main')({ sha: 's', parents: ['q', 'sq'] }), false);
+});
+
+test('filesOf: a list at the compare API\'s cap is read from git, or is not known (legacy 1203)', () => {
+  const listed = (n) => ({ merge_base_commit: { sha: 'fork' }, files: Array.from({ length: n }, (_, k) => ({ filename: `f${k}.ts` })) });
+  const never = () => assert.fail('GitHub had the whole list');
+  assert.deepEqual(filesOf(listed(2), 'b', never), ['f0.ts', 'f1.ts']);
+  assert.equal(filesOf(listed(299), 'b', never).length, 299);
+  assert.deepEqual(filesOf({}, 'b', never), []);
+
+  // `answers` by command: what each call of it gives, in turn.
+  const asked = [];
+  const fake = (answers) => (args) => {
+    asked.push(args.join(' '));
+    return answers[args[0]].shift();
+  };
+  const whole = 'f0.ts\0dir/naïve name.ts\0';
+  assert.deepEqual(filesOf(listed(300), 'b', fake({ diff: [whole] })), ['f0.ts', 'dir/naïve name.ts']);
+  assert.deepEqual(asked.splice(0), ['diff --name-only --no-renames -z fork b']); // the span is from GitHub's merge base
+  // The checkout lacks the branch's commits: they are fetched, once.
+  assert.deepEqual(filesOf(listed(300), 'b', fake({ diff: [undefined, whole], fetch: [''] })), ['f0.ts', 'dir/naïve name.ts']);
+  assert.deepEqual(asked.splice(0), ['diff --name-only --no-renames -z fork b', 'fetch --quiet --no-tags origin fork b', 'diff --name-only --no-renames -z fork b']);
+  assert.equal(filesOf(listed(300), 'b', fake({ diff: [undefined], fetch: [undefined] })), undefined);
+  assert.equal(filesOf(listed(300), 'b', fake({ diff: [undefined, undefined], fetch: [''] })), undefined);
+});
+
+test('baseMergeTester: a merge that brings more files than compare lists is still told apart (legacy 1203)', () => {
+  // main1 brought 348 files, as main did to #1912; the branch's own is mine.ts.
+  const brought = Array.from({ length: 348 }, (_, k) => `f${k}.ts`);
+  const r = (...names) => ({ merge_base_commit: { sha: 'fork' }, files: names.slice(0, 300).map((filename) => ({ filename })) });
+  const table = { 'p...m': r(...brought), 'p...main1': r(...brought), 'main1...m': r('mine.ts'), 'main1...p': r('mine.ts') };
+  const compare = (a, b) => (a === 'main' ? { ahead_by: 0 } : table[`${a}...${b}`]);
+  const m = { sha: 'm', parents: ['p', 'main1'] };
+  const gitOf = (inMerge) => (args) => `${(args.at(-1) === 'm' ? inMerge : brought).join('\0')}\0`;
+  assert.equal(baseMergeTester(compare, 'main', gitOf(brought))(m), true);
+  // An edit slipped into the merge, past the 300th file: GitHub's list would not have shown it.
+  assert.equal(baseMergeTester(compare, 'main', gitOf([...brought, 'slipped.ts']))(m), false);
+  // Without git the merge is not vouched for.
+  assert.equal(baseMergeTester(compare, 'main')(m), false);
+  assert.equal(baseMergeTester(compare, 'main', () => undefined)(m), false);
 });
 
 test('compareCommits: reads compare page by page past the 250 commits pulls/<n>/commits stops at', () => {

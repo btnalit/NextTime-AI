@@ -1,5 +1,6 @@
 import { SystemMessageContentSchema } from '@nexttime/shared';
 import { type Page, expect } from '@playwright/test';
+import { newChatButton } from './nav.js';
 
 /**
  * e2e/lib/chat-stand-ins.ts: messages the CI stack cannot produce (its agent runtime only echoes),
@@ -116,6 +117,6 @@ export async function appendToChatHistory(
 /** A fresh chat, opened from the chat list. */
 export async function openNewChat(page: Page): Promise<void> {
   await page.goto('/#/work/chats');
-  await page.locator('header').getByRole('button', { name: '新对话' }).click();
+  await newChatButton(page).click();
   await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
 }

@@ -261,6 +261,7 @@ import { callingTurnId } from './calling-turn.js';
 import {
   type CapabilityHandler,
   type CapabilityHandlerContext,
+  requireMessageAccess,
   requirePresentedCredential,
 } from './capability-handler.js';
 import { computeCapabilityReachability, operationReachability } from './capability-reachability.js';
@@ -858,7 +859,7 @@ const newChatHandler: CapabilityHandler = async (client, workspaceId, params) =>
   return { result: toWireChat(chat), resourceType: 'chat', resourceId: chat.id };
 };
 
-const sendChatMessageHandler: CapabilityHandler = async (client, workspaceId, params) => {
+const sendChatMessageHandler: CapabilityHandler = async (client, workspaceId, params, ctx) => {
   const { chatId, text, idempotencyKey, attachmentIds } = params as {
     chatId: string;
     text: string;
@@ -875,6 +876,7 @@ const sendChatMessageHandler: CapabilityHandler = async (client, workspaceId, pa
     {
       chatId,
       text,
+      sentWith: requireMessageAccess('send_chat_message', ctx),
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       ...(attachmentIds === undefined ? {} : { attachmentIds }),
     },

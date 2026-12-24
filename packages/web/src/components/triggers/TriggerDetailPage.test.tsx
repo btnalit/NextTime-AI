@@ -102,6 +102,11 @@ describe('TriggerDetailPage (S11 TR2b)', () => {
     renderPage(http);
 
     expect(await screen.findByRole('heading', { level: 1, name: '每日巡检' })).toBeTruthy();
+    const trail = within(screen.getByRole('navigation', { name: 'Breadcrumb' }));
+    expect(trail.getByText('每日巡检').closest('[aria-current="page"]')).not.toBeNull();
+    expect(trail.getByRole('link', { name: '定时任务' }).getAttribute('href')).toBe(
+      hrefs.triggers(),
+    );
     expect(screen.getByTestId('trigger-schedule').textContent).toBe('每天 09:00（Asia/Shanghai）');
     expect(screen.getByTestId('trigger-next').textContent).toBe('2026-12-05 09:00 (Asia/Shanghai)');
     expect(screen.getByTestId('trigger-action').textContent).toContain('巡检');

@@ -46,7 +46,6 @@ export type {
 
 // R-05 (review 2026-10-02): the live-socket half of revocation — per-call recheck + kick bus.
 export {
-  callerWithRole,
   publishSessionKick,
   recheckHumanSession,
   sessionKickVerdict,

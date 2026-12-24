@@ -272,6 +272,20 @@ D-W5 的证据（AA5 方案 §4 第 3 份清单）：「授权门（试验）」
 - **有一个关着、没设**：`doc-parser` 照跑，其余不跑，日志里一行 `NOTE documents the document scenario past doc-parser not run: … ACCEPT_ATTACHMENTS is not 1 …`，
   最后照样是 `S2 OK`。生产主机上只有维护者当场同意才设 `ACCEPT_ATTACHMENTS=1`：开着的那段时间里，主机上每个工作区的成员都能上传文档。
 
+**旅程场景（`scripts/lib/accept-s2-journeys.sh`）在目标场景之后跑，只在 `ACCEPT_JOURNEYS=1` 时。** 它在 Docker 里埋六个一次性容器
+（项目 `orderdesk` 五个、不属于任何项目的 `ledger-export` 一个；不接网络、不重启、带标签 `nexttime.seed=journey`，结束时按标签删掉），
+状态和日志都是脚本定的，然后走一遍只读巡检这条旅程：
+
+1. alice 提出并确认一个两步目标：`collect` 经真的 docker 门读容器清单并报告结构化输出，`report` 只凭绑定进来的那份输出写报告；
+   独立评审给两步打分，目标停在等她确认；
+2. 脚本直接读 `docker ps`、`docker logs`，和目标存下的输出、报告对答案（`deploy/accept/journey-check.mjs`，不靠模型），对上了才确认，目标达成；
+3. 同一个巡检，报告故意漏掉一个异常容器：假模型的评审照样给满分，对答案必须判失败；
+4. `collect` 把一行带假凭证的日志原样报告：平台存下的那一行里没有凭证值（整个库里都没有），下一步不开始，目标停在「需要你决定」。
+
+没设 `ACCEPT_JOURNEYS=1` 时什么也不埋，日志里一行 `NOTE journeys the journey scenarios not run: …`，最后照样是 `S2 OK`。
+`scripts/staging-rehearsal.sh` 设了这一项，所以每次预演都跑。**不要在生产主机上设**：埋的容器里有几个是故意坏的，会出现在维护者的巡检里。
+同样的旅程在真实模型下走，见 `host-accept-real-model.md` §10。
+
 不要在别人正用这台主机上的栈时跑 fake 路径（`ACCEPT_DISRUPTIVE=1` 时尤其如此）。`--real` 不跑这些场景，并且在发布 http 门的清单之前把夹具测试账本的
 两个草稿（`ledger.get` / `ledger.add`）丢弃，发布后用 `real-ledger-withheld` 证明门上已发布的只有
 `stock.get`：真实模型的工具列表和加账本之前一样，`api_observe` 不会多一个 GET 可选。
@@ -533,6 +547,14 @@ PASS s2-kernel-killed-advance a's Task completed with its held turn's report; th
 PASS s2-advance-redone the new kernel advanced the run <n>s after the lock ended: a succeeded on its one attempt, b started once (Task <uuid>), one Task per attempt
 PASS s2-supervisor-restarted worker-supervisor restarted while b's Worker was held and answered /healthz in <n>s; 35s later (past one Task-reaper look) b's Task <uuid> and its WorkerRun <uuid> are the same, still running
 PASS s2-achieved goal <uuid> completed(achieved) through two kernel crashes and a worker-supervisor restart: a, b, c each succeeded on one attempt, each after the one before, one Task each; b's Task <uuid> completed with its held turn's report
+PASS journey-seeds planted in Docker: ledger-export=Exited (2) <n> seconds ago;orderdesk-api-1=Up <n> seconds;…
+PASS journey-patrol-steps goal <uuid>: collect read the docker gate, report was given its whole output
+PASS journey-patrol-review the review scored both steps, 52 of 52; the run waits for alice's word
+PASS journey-patrol-check output and report agree with docker ps: every planted anomaly named, no container in order called a problem, no credential passed on, no Fact, no action
+PASS journey-patrol-confirmed alice confirmed, and goal <uuid> ended completed,achieved,requester,
+PASS journey-omission-caught a report that leaves orderdesk-web-1 out fails the check, whatever its review says (52/52:passed)
+PASS journey-credential-stopped a step that reported a log line with its credential went no further: goal <uuid> paused needs_decision, the report step never started
+PASS journey-credential-redacted the line is stored without its credential: no row of <n> tables has the value
 PASS cleanup reclaimed alice/bob entry containers, removed the accept-s2 fixture containers; workspace retained: <uuid>
 
 S2 OK
@@ -557,6 +579,7 @@ S2 OK
 `doc-*` 这 8 行同样是 staging 预演的输出；开关原本都开着时 `doc-switch` 那一行说 `the platform has attachments and documents on already …`，
 `doc-off` 那一行说 `not checked: documents were on before this run …`；有一个关着又没设 `ACCEPT_ATTACHMENTS=1` 时，`doc-parser` 之后的 7 行
 换成一行 `NOTE documents the document scenario past doc-parser not run: …`（见 §2），其余不变。
+`journey-*` 这 8 行是 `ACCEPT_JOURNEYS=1`（staging 预演）时的输出，没设时换成一行 `NOTE journeys …`（见 §2）。
 
 **在 `packages/platform-extension` 的 entry-mode 工具注册修复落地之前**，对着当前 `main` 跑这个脚本，
 预期在 `ops-runner-publish` 之后很快看到：
@@ -609,6 +632,7 @@ FAIL step2-chat-entry-tools kernel/platform-extension entry tools not deployed �
 | `s12-*` | S11 §7.2 S12：丢一次唤醒 → 周期核对扫描发现，在一个扫描周期内推进（只在 `ACCEPT_DISRUPTIVE=1` 时跑，见 §2） | 两步：`a`（`goal_step`，输入带 `HOLD=`：fake-llm 扣住它这一轮模型回答，等脚本放行）、`b` 依赖 `a`。`locked`：`a` 的 Worker 被扣住、Task `running` 时，脚本在 postgres 容器里另开一个 psql 会话，按推进锁行的同一方式锁住这个目标在 `goal_runs` 里的那一行（`for no key update`，只锁这一行、自己的事务；最多等 5s 拿锁，最多持有 90s 后自己提交（脚本带着锁最多等 55s），`client_connection_check_interval` 让死掉的 psql 进程 1s 内回滚；只杀掉这边的 `docker compose exec` 不会结束容器里的 psql，那时靠持有上限结束）。`wake-lost`：放行 `a`（放行前 `a` 的 Task 必须仍 `running`，放行恰好放出一次请求）；它报告、Task `completed`，且 Task 存下的 summary 必须是 fake-llm 为这一轮写好的那句（`accept_s2: goal step <nonce> done; …`），`TaskUpdated` 在锁住期间被派发，唤醒消费者的 `update goal_runs set next_tick_at = now() …` 被看到卡在这行锁上、等满自己的 `lock_timeout`（5s）后放弃（先看到等待、再看到消失，锁一直在），这时目标的下一次 tick 是它的墙钟截止（≥120s 之后，否则判失败：那样推进会自己到来，证明不了扫描）；然后 `pg_terminate_backend` 结束这把锁。`reconciled`：90s 内 `a` 成功、一次尝试，且离锁结束不超过 75s（扫描每 60s 一次，加推进器 1s 的 tick 和脚本 3s 的轮询）；结束这个 Task 的 `TaskUpdated` 只有那一条（丢掉的那条）。`achieved`：`completed / achieved / verified_by_check`，两步各一次尝试、一个 Task |
 | `s8t-*` / `s8l-*` | S11 §7.2 S8：修订移除一个正在运行的步骤 → 默认终止它的 Task 并撤回它的动作；选「让它跑完」时结果记录但不推进、新的执行请求被拒；修订时放行的那条照常审批执行，其余撤回 | 两步：`a` 跑 `goal_three_writes`（fake-llm：依次请求往账本写 `<k>-1`、`<k>-2`、`<k>-3`，第三次之前那一轮被扣住），`b` 依赖 `a`。前两条各等满内核的等待上限（25s）后都 `pending_approval`，`a` 的 Worker 被扣住、Task 仍活着。`running`：此时目标与 `a` 都是 `running`，两条写入待审批，`b` 没开始。alice `pause_goal`，再 `revise_goal`（基于修订 1，新计划只有一步 `c`，丢掉 `a`、`b`）。`s8t`（默认 `terminate`）：`revised`：修订 2，`a`、`b` 被取代、`c` 新建，`a` 的两条写入在同一次调用里撤回、没有放行；`terminated`：60s 内 `a` 的 Task `cancelled`、WorkerRun `terminated`，`a` 没有第三条请求，账本三个键都是 0；`achieved`：alice 恢复后只靠 `c` 到 `completed / achieved`，`a` 一次尝试后被取代，`b` 从没开始。`s8l`（`a` 设 `let_finish`，放行 `<k>-1`）：`revised`：`<k>-2` 撤回、`<k>-1` 放行，审计里恰好一条 `action_request.release`；`finished`：放行 `a` 的那一轮，Worker 请求 `<k>-3`，内核拒绝（I-G9：被取代的步骤不收新活；审计里 `a` 这个 StepRun 恰好一条 `request_action` 被拒、`refusal.code` 为 `goal_step_closed`、`stepStatus` 为 `superseded`），Worker 报告、Task `completed` 且审计记下，`a` 仍是被取代、没有第三条请求；`released-holds`：恢复后 `c` 成功，10s 后目标仍是 `running`——放行的 `<k>-1` 还没人决定，不进验收，账本仍 0；`achieved`：alice 批准 `<k>-1` 后它执行一次（账本 1），目标 `completed / achieved`，`<k>-2`、`<k>-3` 账本都是 0 |
 | `s2-*` | S11 §7.2 S2：运行中杀内核、重启 worker-supervisor → 恢复后继续，每次尝试恰好一个 Task，不跳步（只在 `ACCEPT_DISRUPTIVE=1` 时跑，见 §2） | 三步依次：`a`、`b`（都带 `HOLD=`）、`c`。`kernel-killed-task`：`a` 的 Worker 被扣住时 `docker compose kill -s SIGKILL kernel` 再 `start`，至多 120s 等新容器健康检查通过；之后 fake-llm 仍扣着 `a`（最多等 30s，容 fake-llm 在重启后刚开始应答 `docker compose exec` 慢），且它对这个名字的计数必须是 `held=1 dropped=0`：只扣住过一次请求、没有一次断开。Worker 的模型调用走 llm-proxy、不经内核，杀内核不能把它切断；`a` 的 Task 与 WorkerRun 还是原来那个、仍 `running`，目标只有一个 Task。（fake-llm 扣住一轮之前先发出响应头：llm-proxy 等上游响应头最多 10s（`UPSTREAM_CONNECT_TIMEOUT_MS`），超时就给 Worker 回 502、这一轮以错误结束；staging 前两轮就是这样在扣住 10s 后断开的，与杀内核无关。）`kernel-killed-advance`：先锁住 `b` 在 `step_runs` 里的那一行（同 S12 的锁，但最多持有 180s，内核恢复最长要 120s，锁不能在内核停着时自己结束），再放行 `a`（放行前 Task 仍 `running`）；`a` 报告、Task `completed`、存下的 summary 是 fake-llm 写好的那句，它触发的那次推进（先锁目标行、再按顺序锁每一步的行）卡在 `b` 这行上、事务开着——这时再杀内核、拉起；内核回来后断言锁仍在、死掉的那次推进的会话仍在等这行（等锁的会话察觉不到客户端已断，它还拿着先锁的目标行）；然后结束这把锁，死掉的那次推进拿到行锁、回结果时发现客户端不在了，事务回滚，`b` 在锁结束前没有 Task。`advance-redone`：新内核的推进器在那次死掉的认领租期（60s）过后接手，150s 内 `b` 被扣住：`a` 一次尝试成功、`b` 只开始一次、`c` 未开始，每次尝试一个 Task。`supervisor-restarted`：`b` 被扣住时 `docker compose restart worker-supervisor`，至多 90s 等它重新回答 `/healthz`（它在开始监听前接管仍在跑的 Task 容器），再等 35s（内核的 Task 回收器每 30s 看一次）：`b` 的 Task 与 WorkerRun 还是原来那个、仍 `running`。`achieved`：放行 `b`（放行前 Task 仍 `running`），`completed / achieved / verified_by_check`，三步各一次尝试、依次开始，每步一个 Task，`b` 的 Task 存下的 summary 是 fake-llm 写好的那句。fake-llm 的计数只看得到 llm-proxy 到 fake-llm 这一段：Worker 到 llm-proxy 那段断了时，Worker 会自己以兜底 summary 结束 Task，fake-llm 却仍扣着 llm-proxy 发来的请求，放行也放得出 1 次；所以 S12 与 S2 每次放行前看 Task 仍 `running`、结束后看 summary，从 Worker 这一侧确认被扣住的回答确实到了它手里 |
+| `journey-*` | 维护者 2026-12-23：只读旅程不能只靠手工测。一条旅程从提出到请求人确认整条走通，报告由脚本直接对着 Docker 核对；`ACCEPT_JOURNEYS=1` 时才跑（见 §2） | `patrol`：第 2 步拿到第 1 步的整份输出、评审两步 52/52、对答案通过、确认后 `completed(achieved)`；`omission-caught`：漏报一个容器，评审给过而对答案判 `miss`；`credential`：带凭证的日志行存下时已去掉值，目标 `paused(needs_decision)`，下一步没有 Task |
 | `real-ledger-withheld`（只在 `--real`） | 审查 #488 对 #806：夹具账本只给 fake 路径的目标场景用，不进真实模型的工具列表 | `connect-http-publish` 之前，alice 用 `discard_operation_draft` 丢弃 http 门的 `ledger.get` / `ledger.add` 两个导入草稿（`publish_manifest` 必须点名每个草稿，所以先丢弃再发布）；发布后按 `list_allowed_operations` 读工具时用的同一条件（`status` 为 `published`）查这扇门，已发布的恰好只有 `stock.get`，`find_operations("ledger")` 也查不到账本 |
 | `cleanup` | — | 最先（`--keep` 也一样）：S2 杀掉还没拉起的服务先拉起，S12、S2 还持有的行锁结束掉，fake-llm 还扣着的回答放行（都只记日志）；然后第 9 步与目标场景里没走到结束的目标先收尾（`proposed` 用 `reject_goal`，`running` / `paused` / `verifying` 用 `cancel_goal`，只记日志；alice 是 owner，bob 的目标也由 alice 取消）；S9 给 bob 的授权没来得及撤的，`revoke_capability` 撤掉（只记日志）；回收 alice/bob 入口容器；`docker compose --profile accept-s2 rm -sf` 六个 accept-s2 容器（不是 `down`，见 §6）；workspace 行留作审计留痕 |
 

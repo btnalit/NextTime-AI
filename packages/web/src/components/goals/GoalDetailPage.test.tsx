@@ -357,6 +357,15 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     );
   });
 
+  it('the trail ends in the goal and leads back to the list', async () => {
+    renderPage(scriptedHttp(baseHandlers(goalDetail())));
+    const name = (await screen.findByTestId('goal-detail')).querySelector('h1')?.textContent ?? '';
+    const trail = within(screen.getByRole('navigation', { name: 'Breadcrumb' }));
+    expect(name).not.toBe('');
+    expect(trail.getByText(name).closest('[aria-current="page"]')).not.toBeNull();
+    expect(trail.getByRole('link', { name: '目标' }).getAttribute('href')).toBe(hrefs.goals());
+  });
+
   it('a goal it may not see reads as not found, without saying which', async () => {
     const http = scriptedHttp({
       ...baseHandlers(goalDetail()),

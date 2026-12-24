@@ -312,7 +312,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           }),
           workspaceId,
           ownerId,
-          params,
+          { ...params, sentWith: { webSessionId: randomUUID() } },
         ),
       );
 
@@ -340,7 +340,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           }),
           workspaceId,
           ownerId,
-          params,
+          { ...params, sentWith: { webSessionId: randomUUID() } },
         ),
       );
 

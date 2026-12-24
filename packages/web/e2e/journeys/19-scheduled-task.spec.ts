@@ -127,7 +127,7 @@ async function setTriggersSwitch(page: Page, on: boolean): Promise<void> {
 
 /** 「任务 → 定时任务」. */
 async function openTriggers(page: Page): Promise<void> {
-  await goToByLabel(page, '任务');
+  await goToByLabel(page, '任务与定时');
   await page
     .getByRole('tablist', { name: '任务' })
     .getByRole('tab', { name: '定时任务', exact: true })

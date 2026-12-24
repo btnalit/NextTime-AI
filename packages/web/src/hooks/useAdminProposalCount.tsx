@@ -10,7 +10,7 @@ import { useRoleCan } from './useRoleCan.js';
  * addressed to this workspace wait for its owner — `get_admin_proposal_segment_counts`' `proposed`,
  * which the kernel counts in the owner's own scope (the same rows `list_admin_proposal_segments`
  * lists under 待确认; no list is fetched to be filtered here). The owner learns of a proposal from
- * the badge on 能力目录, the count on its 管理员提案 tab and the note on 待我审批 — the console's own
+ * the badge on 能力目录, the count on its 管理员提案 tab and the note on 审批中心 — the console's own
  * todo marks; nothing is sent outside it.
  *
  * `null` while unknown, and for anyone the capability is not theirs (not the owner: 403, recorded

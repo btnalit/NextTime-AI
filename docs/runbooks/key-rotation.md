@@ -348,7 +348,7 @@ handler 再收紧为"owner，或本人"，且只接受服务 Principal。旧 key
 
 ### 5.3 步骤——Web 控制台
 
-1. 登录 web 控制台，进入"治理 → 成员与授权"（`#/govern/members`，owner/operator 可见）。
+1. 登录 web 控制台，进入"管理 → 成员"（`#/govern/members`，owner/operator 可见）。
 2. 点开目标服务凭证的详情抽屉（人类成员的抽屉没有这个按钮，只有一行说明）。
 3. 点击"Rotate API key"。
 4. 立即复制显示出来的新 key（关闭抽屉前，抽屉只显示这一次；忘记复制需要再次点击 rotate 生成新的

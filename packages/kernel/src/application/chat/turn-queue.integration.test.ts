@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ChatWire, ListEnvelope, TurnStatus } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import { OUTBOX_MAX_ATTEMPTS } from '../../substrate/outbox/index.js';
@@ -26,6 +26,7 @@ import {
   subscribeToChatPushEvents,
 } from './index.js';
 import { _resetChatPushEventsForTests } from './push.js';
+import { lockAgentTurns } from './turn-queue.js';
 
 /**
  * application/chat/turn-queue (legacy 1180; real Postgres, auto-skip without DATABASE_URL): one
@@ -675,6 +676,129 @@ describe.runIf(DATABASE_URL !== undefined)(
       await end(second);
       expect(await attributed()).toEqual({ id: second.turnId, wasRunning: false });
       expect(await attributed(new Date())).toEqual({ id: second.turnId, wasRunning: false });
+    });
+
+    it('a message sent while the Turn before it was ending begins after that end: the last call of the one before stays its own', async () => {
+      const [firstChat, secondChat] = [await newChat(), await newChat()];
+      const first = await send(firstChat, 'one');
+      // The second message's transaction opens, and waits for the agent's lock while the first ends.
+      const holder = await pool.connect();
+      let sending: Promise<Sent>;
+      let lastCallAt: Date;
+      try {
+        await holder.query('begin');
+        await lockAgentTurns(holder, { workspaceId, principalId: ownerId, agentKind: 'entry' });
+        sending = send(secondChat, 'two');
+        await vi.waitFor(
+          async () => {
+            const waiting = await pool.query(
+              `select 1 from pg_locks where locktype = 'advisory' and not granted`,
+            );
+            expect(waiting.rows.length).toBeGreaterThan(0);
+          },
+          { timeout: 5000, interval: 20 },
+        );
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        lastCallAt = new Date();
+        await sink.handle({
+          type: 'turnEnded',
+          status: 'completed',
+          workspaceId,
+          chatId: first.chatId,
+          turnId: first.turnId,
+          principalId: ownerId,
+        });
+        await holder.query('commit');
+      } finally {
+        holder.release();
+      }
+      const second = await sending;
+      expect(second.turnStatus).toBe('running');
+      expect(
+        await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+          findAttributableTurn(client, { workspaceId, principalId: ownerId, at: lastCallAt }),
+        ),
+      ).toEqual({ id: first.turnId, wasRunning: false });
+    });
+
+    it('a Turn that ran for longer than the attribution window still gets what is reported right after its end', async () => {
+      const first = await send(await newChat(), 'one');
+      await admin((client) =>
+        client.query(
+          `update activities set created_at = now() - interval '11 minutes',
+                  started_at = now() - interval '10 minutes'
+           where workspace_id = $1 and id = $2`,
+          [workspaceId, first.turnId],
+        ),
+      );
+      await end(first);
+      expect(
+        await withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+          findAttributableTurn(client, { workspaceId, principalId: ownerId }),
+        ),
+      ).toEqual({ id: first.turnId, wasRunning: false });
+    });
+
+    it('a call reported in the millisecond its Turn began in is that Turn’s', async () => {
+      const first = await send(await newChat(), 'one');
+      await admin((client) =>
+        client.query(
+          `update activities set started_at = '2026-12-24T12:00:00.123456Z',
+                  created_at = '2026-12-24T12:00:00Z'
+           where workspace_id = $1 and id = $2`,
+          [workspaceId, first.turnId],
+        ),
+      );
+      const attributed = (at: string) =>
+        withWorkspace(pool, { workspaceId, principalId: ownerId }, (client) =>
+          findAttributableTurn(client, { workspaceId, principalId: ownerId, at: new Date(at) }),
+        );
+      expect(await attributed('2026-12-24T12:00:00.123Z')).toEqual({
+        id: first.turnId,
+        wasRunning: true,
+      });
+      expect(await attributed('2026-12-24T12:00:00.122Z')).toBeUndefined();
+    });
+
+    it('a new message goes behind one that waits, also in the moment when nothing runs', async () => {
+      const [first, second, third] = await sendInThreeChats();
+      // The first has ended; its `TurnCompleted` is still to be delivered.
+      await sink.handle({
+        type: 'turnEnded',
+        status: 'completed',
+        workspaceId,
+        chatId: first.chatId,
+        turnId: first.turnId,
+        principalId: ownerId,
+      });
+      const fourth = await send(await newChat(), 'four');
+      expect(fourth.turnStatus).toBe('queued');
+      await deliverTurnCompleted(first.turnId);
+      await end(second);
+      await end(third);
+      expect(await handedOver()).toEqual([
+        first.turnId,
+        second.turnId,
+        third.turnId,
+        fourth.turnId,
+      ]);
+    });
+
+    it('list_chat_turns says when a Turn began, not when its message was sent; nothing while it waits', async () => {
+      const [first, second] = await sendInThreeChats();
+      const startedAt = async ({ chatId }: Sent) => {
+        const page = await call<{ items: { startedAt: string | null }[] }>('list_chat_turns', {
+          chatId,
+        });
+        return page.items.map((item) => item.startedAt);
+      };
+      expect(await startedAt(second)).toEqual([null]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const before = Date.now();
+      await end(first);
+      const [began] = await startedAt(second);
+      expect(began).toBe((await turn(second.turnId)).startedAt?.toISOString());
+      expect(Date.parse(began ?? '')).toBeGreaterThanOrEqual(before);
     });
 
     it('core 0072: the database holds one running Turn per agent and one unfinished Turn per Chat, whoever writes', async () => {

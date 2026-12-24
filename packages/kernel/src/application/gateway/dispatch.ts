@@ -69,6 +69,7 @@ import {
   auditHandleCallRefusal,
   countPersonRefusal,
 } from './call-refusals.js';
+import { presentedCredentialOf } from './caller.js';
 import type { CapabilityHandlerContext } from './capability-handler.js';
 import {
   type EvaluationSession,
@@ -1410,6 +1411,7 @@ async function dispatchInActingContext(
         evaluation = await readEvaluationSession(client, workspaceId, caller.claims.sid);
         if (evaluation) sealOptions = { allow: evaluationSealAllowance(evaluation) };
       }
+      const credential = caller.channel === 'human' ? presentedCredentialOf(caller) : undefined;
       const handlerCtx: CapabilityHandlerContext = {
         channel: caller.channel,
         principalId,
@@ -1430,6 +1432,7 @@ async function dispatchInActingContext(
                 role: caller.principal.role,
                 displayName: caller.principal.displayName,
               },
+              webSessionId: caller.session.id,
             }
           : {}),
         // S8 W1-C addition, purely additive alongside `principal` above: only set when this
@@ -1445,28 +1448,11 @@ async function dispatchInActingContext(
         ...(caller.channel === 'handle' && caller.claims.sid
           ? { handleSessionKind: handleSessionKind ?? null }
           : {}),
-        // Legacy 712: what this human-channel call was authenticated with — the cookie's console
-        // session, or (no console login behind it) the API key it presented, by its hash. A Handle
-        // issued for this call is refused under the authority locks once it is revoked or, for a
-        // key, replaced. A human caller with neither carries none, and the three capabilities that
-        // issue on it refuse to run (`requirePresentedCredential`).
-        ...(caller.channel === 'human' && caller.user
-          ? {
-              presentedCredential: {
-                kind: 'console_session' as const,
-                userId: caller.user.id,
-                consoleSessionId: caller.user.consoleSessionId,
-              },
-            }
-          : caller.channel === 'human' && caller.apiKeyHash !== undefined
-            ? {
-                presentedCredential: {
-                  kind: 'api_key' as const,
-                  principalId: caller.principal.id,
-                  apiKeyHash: caller.apiKeyHash,
-                },
-              }
-            : {}),
+        // Legacy 712: what this human-channel call was authenticated with. A Handle issued for this
+        // call is refused under the authority locks once it is revoked or, for a key, replaced. A
+        // human caller with none carries none, and the three capabilities that issue on it refuse
+        // to run (`requirePresentedCredential`).
+        ...(credential ? { presentedCredential: credential } : {}),
       };
       // An evaluation session's call is answered by application/eval-session, except `get_task`
       // of its own Task, which the capability's own handler answers like any other call.
