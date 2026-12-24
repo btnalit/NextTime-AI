@@ -3,6 +3,11 @@ import type { PrincipalKind, Role } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import type { PoolLike } from '../../adapters/db/pool.js';
 import { withWorkspace } from '../../adapters/db/pool.js';
+import {
+  type PresentedCredential,
+  isPresentedCredentialLive,
+  lockIssuingAuthority,
+} from '../../governance/capability/index.js';
 import { PLATFORM_API_KEY_PREFIX } from '../../governance/redaction/index.js';
 
 /**
@@ -287,26 +292,35 @@ export async function listActiveHumanOwners(
   return result.rows.map((row) => ({ principalId: row.id, displayName: row.display_name }));
 }
 
+/** The `kind='web'` session `principal` acts in (`on_behalf_of` = the principal itself — a human
+ *  always acts on its own behalf, I13), if one is neither revoked nor expired. */
+async function readWebSession(
+  client: PoolClient,
+  principal: PrincipalRow,
+): Promise<SessionRow | undefined> {
+  const result = await client.query<SessionDbRow>(
+    `select workspace_id, id, principal_id, kind, on_behalf_of, status, created_at, expires_at
+     from sessions
+     where workspace_id = $1 and principal_id = $2 and kind = 'web' and on_behalf_of = $2
+       and status <> 'revoked' and (expires_at is null or expires_at > now())
+     order by created_at desc, id desc
+     limit 1`,
+    [principal.workspaceId, principal.id],
+  );
+  const row = result.rows[0];
+  return row && mapSessionRow(row);
+}
+
 /**
- * Finds an unexpired `kind='web'` session for `principal` (`on_behalf_of` = the principal itself
- * — a human always acts on its own behalf, I13) and reuses it, or creates a new one. `client` must
- * already be inside a `withWorkspace()` transaction scoped to `principal.workspaceId`.
+ * {@link readWebSession}, or a new one. `client` must already be inside a `withWorkspace()`
+ * transaction scoped to `principal.workspaceId`.
  */
 export async function createOrReuseWebSession(
   client: PoolClient,
   principal: PrincipalRow,
 ): Promise<SessionRow> {
-  const existing = await client.query<SessionDbRow>(
-    `select workspace_id, id, principal_id, kind, on_behalf_of, status, created_at, expires_at
-     from sessions
-     where workspace_id = $1 and principal_id = $2 and kind = 'web' and on_behalf_of = $2
-       and (expires_at is null or expires_at > now())
-     order by created_at desc, id desc
-     limit 1`,
-    [principal.workspaceId, principal.id],
-  );
-  const existingRow = existing.rows[0];
-  if (existingRow) return mapSessionRow(existingRow);
+  const existing = await readWebSession(client, principal);
+  if (existing) return existing;
 
   const inserted = await client.query<SessionDbRow>(
     `insert into sessions (workspace_id, principal_id, kind, on_behalf_of, status)
@@ -322,10 +336,39 @@ export async function createOrReuseWebSession(
 }
 
 /**
+ * The `web` session of a caller who signed in with `credential`: the one there is, or a new one.
+ *
+ * A new one is opened only while the credential still stands and the Principal is not disabled,
+ * read under the authority locks (governance 0043). Taking a person's access back revokes every
+ * session of theirs under the same locks, so one opened here is either revoked with the others or
+ * not opened at all, never left as a session from after the revocation (legacy 1192: what was sent
+ * in a session that is not revoked may start). `null`: no longer so.
+ */
+export async function openWebSession(
+  pool: PoolLike,
+  principal: PrincipalRow,
+  credential: PresentedCredential,
+): Promise<SessionRow | null> {
+  const { workspaceId, id: principalId } = principal;
+  return withWorkspace(pool, { workspaceId, principalId }, async (client) => {
+    const existing = await readWebSession(client, principal);
+    if (existing) return existing;
+    await lockIssuingAuthority(client, workspaceId, principalId);
+    const active = await client.query(
+      'select 1 from principals where workspace_id = $1 and id = $2 and disabled_at is null',
+      [workspaceId, principalId],
+    );
+    if (active.rows.length === 0) return null;
+    if (!(await isPresentedCredentialLive(client, workspaceId, credential))) return null;
+    return createOrReuseWebSession(client, principal);
+  });
+}
+
+/**
  * The human channel: looks up the Principal `rawApiKey` is issued to ({@link
- * lookupPrincipalByApiKey}, admin path), then creates/reuses its `web` Session inside a normal
- * `withWorkspace()` transaction. Returns `null` — never throws — when no Principal has this key,
- * or the token is not of a key's shape (a Handle JWT, a key minted before the `ntk_` prefix), so
+ * lookupPrincipalByApiKey}, admin path), then creates/reuses its `web` Session
+ * ({@link openWebSession}). Returns `null` — never throws — when no Principal has this key (any
+ * more), or the token is not of a key's shape (a Handle JWT, a key minted before the `ntk_` prefix), so
  * the caller (resolve-caller.ts) can fall through to the Handle channel before deciding the whole
  * Bearer token is unauthenticated.
  */
@@ -337,13 +380,12 @@ export async function authenticateHuman(
   if (!principal) return null;
   const apiKeyHash = hashApiKey(rawApiKey);
 
-  const session = await withWorkspace(
-    pool,
-    { workspaceId: principal.workspaceId, principalId: principal.id },
-    (client) => createOrReuseWebSession(client, principal),
-  );
-
-  return { principal, session, apiKeyHash };
+  const session = await openWebSession(pool, principal, {
+    kind: 'api_key',
+    principalId: principal.id,
+    apiKeyHash,
+  });
+  return session && { principal, session, apiKeyHash };
 }
 
 /**
@@ -385,18 +427,24 @@ export async function lookupMembershipPrincipal(
 /**
  * The console-session channel's counterpart of {@link authenticateHuman}: membership Principal
  * (above) + its create-or-reused `web` Session, so the rest of the gateway sees exactly the same
- * `AuthenticatedHuman` an API key would have produced. `null` = no membership.
+ * `AuthenticatedHuman` an API key would have produced. `null` = no membership; a `null` session =
+ * the console session or the membership was taken back since it was read ({@link openWebSession}).
  */
 export async function authenticateUserInWorkspace(
   pool: PoolLike,
-  ref: { readonly userId: string; readonly workspaceId: string },
-): Promise<AuthenticatedHuman | null> {
+  ref: {
+    readonly userId: string;
+    readonly consoleSessionId: string;
+    readonly workspaceId: string;
+  },
+): Promise<{ readonly principal: PrincipalRow; readonly session: SessionRow | null } | null> {
   const principal = await lookupMembershipPrincipal(pool, ref);
   if (!principal) return null;
-  const session = await withWorkspace(
-    pool,
-    { workspaceId: principal.workspaceId, principalId: principal.id },
-    (client) => createOrReuseWebSession(client, principal),
-  );
+  const { userId, consoleSessionId } = ref;
+  const session = await openWebSession(pool, principal, {
+    kind: 'console_session',
+    userId,
+    consoleSessionId,
+  });
   return { principal, session };
 }

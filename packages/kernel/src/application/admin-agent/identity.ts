@@ -8,6 +8,7 @@ import type { PoolClient } from 'pg';
 import {
   ADMIN_AGENT_SESSION_KIND,
   type IssuedHandle,
+  type SenderSession,
   adminAgentScope,
   issueHandle,
   lockIssuingAuthority,
@@ -219,6 +220,9 @@ export interface IssueAdminAgentHandleParams {
    *  ({@link AdminAgentSessionEndedError}) rather than opening a new one under the old Turn — what
    *  the agent then spent would be attributed to no Turn. Omitted: the live session, or a new one. */
   readonly sessionId?: string;
+  /** Legacy 1192: what the Turn's message was sent in ({@link SenderSession}), as for an entry
+   *  agent's Turn. Omitted: a Turn from before that was recorded. */
+  readonly sentIn?: SenderSession;
 }
 
 /** {@link IssueAdminAgentHandleParams.sessionId} is no longer the person's live `admin_agent`
@@ -275,8 +279,9 @@ export async function issueAdminAgentHandle(
     scope: adminAgentScope(params.resources ?? {}, { role: facts.principalRole }),
     ttlSeconds: params.ttlSeconds,
     privateKey: params.privateKey,
-    // Legacy 712: issued for a Turn, not for a request of the administrator's — no credential.
-    basis: { kind: 'role', role: facts.principalRole, credential: null },
+    // Legacy 712: issued for a Turn, not for a request of the administrator's — no credential but
+    // the session its message was sent in.
+    basis: { kind: 'role', role: facts.principalRole, credential: params.sentIn ?? null },
   });
 }
 

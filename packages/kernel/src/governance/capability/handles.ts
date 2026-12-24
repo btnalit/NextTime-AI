@@ -1202,16 +1202,15 @@ async function assertIssuingAuthority(
   }
 }
 
-/** Legacy 712: refuses a credential revoked or expired since the request was authenticated — a
- *  console session by `console_session_is_live` (governance 0045: the application role reads no
+/** Legacy 712: whether the credential a request was authenticated with still stands — a console
+ *  session by `console_session_is_live` (governance 0045: the application role reads no
  *  `user_sessions` in a workspace transaction), an API key by the calling Principal's key still
- *  being the one presented (cleared or replaced is not). A missing row is not live. The message
- *  names no id: it goes back to the caller. */
-async function assertPresentedCredentialLive(
+ *  being the one presented (cleared or replaced is not). A missing row is not live. */
+export async function isPresentedCredentialLive(
   client: PoolClient,
   workspaceId: string,
   credential: PresentedCredential,
-): Promise<void> {
+): Promise<boolean> {
   const result =
     credential.kind === 'console_session'
       ? await client.query<{ live: boolean }>('select console_session_is_live($1, $2) as live', [
@@ -1223,7 +1222,17 @@ async function assertPresentedCredentialLive(
             where workspace_id = $1 and id = $2`,
           [workspaceId, credential.principalId, credential.apiKeyHash],
         );
-  if (result.rows[0]?.live !== true) {
+  return result.rows[0]?.live === true;
+}
+
+/** Refuses a credential revoked or expired since the request was authenticated. The message names
+ *  no id: it goes back to the caller. */
+async function assertPresentedCredentialLive(
+  client: PoolClient,
+  workspaceId: string,
+  credential: PresentedCredential,
+): Promise<void> {
+  if (!(await isPresentedCredentialLive(client, workspaceId, credential))) {
     throw new HandleIssuanceError(
       credential.kind === 'console_session'
         ? 'the console session this call was made with was signed out, revoked or expired while it ran; sign in again'

@@ -122,7 +122,8 @@ export async function startActivity(
   return mapActivityRow(row);
 }
 
-/** Ends an Activity: sets `status` (caller-chosen, e.g. `'completed'`/`'failed'`) and `ended_at`.
+/** Ends an Activity: sets `status` (caller-chosen, e.g. `'completed'`/`'failed'`) and `ended_at`
+ *  (the clock's time, as `started_at` is: many start and end in one transaction).
  *  Unguarded, so the kernel ends a Turn (`kind = 'agent_turn'`) through `application/chat`'s
  *  `endTurn` instead, which follows `TURN_TRANSITIONS` (2026-10-02 review R-55 — this UPDATE was
  *  how a late `completed` overwrote an `interrupted` Turn). Test fixtures still use it to end one. */
@@ -133,7 +134,7 @@ export async function endActivity(
   status: string,
 ): Promise<ActivityRow> {
   const result = await client.query<ActivityDbRow>(
-    `update activities set status = $3, ended_at = now()
+    `update activities set status = $3, ended_at = clock_timestamp()
      where workspace_id = $1 and id = $2
      returning workspace_id, id, kind, chat_id, sequence, status, metadata, started_by, created_at, ended_at`,
     [workspaceId, id, status],

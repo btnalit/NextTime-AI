@@ -1,4 +1,4 @@
-import type { HandleClaims } from '../../governance/capability/index.js';
+import type { HandleClaims, PresentedCredential } from '../../governance/capability/index.js';
 import type { PlatformRole } from '../identity/index.js';
 import type { PrincipalRow, SessionRow } from './auth.js';
 
@@ -42,3 +42,17 @@ export type ResolvedCaller =
    *  workspace, no Principal; `user.platformRole` is already verified to be `admin`
    *  (resolve-caller.ts `resolvePlatformCaller`). */
   | { readonly channel: 'platform'; readonly user: ConsoleUser };
+
+/** Legacy 712: what a human-channel caller was authenticated with — the cookie's console session,
+ *  or (no console login behind it) the API key it presented, by its hash. `undefined` for a caller
+ *  made without resolving either (tests). */
+export function presentedCredentialOf(
+  caller: Extract<ResolvedCaller, { readonly channel: 'human' }>,
+): PresentedCredential | undefined {
+  if (caller.user) {
+    const { id: userId, consoleSessionId } = caller.user;
+    return { kind: 'console_session', userId, consoleSessionId };
+  }
+  if (caller.apiKeyHash === undefined) return undefined;
+  return { kind: 'api_key', principalId: caller.principal.id, apiKeyHash: caller.apiKeyHash };
+}

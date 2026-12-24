@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Pool } from 'pg';
+import type { Pool, QueryResult } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
@@ -9,13 +9,16 @@ import {
   HIGH_CONFIDENCE_SECRET_PATTERNS,
   scrubSecretValues,
 } from '../../governance/redaction/index.js';
+import { createUser, createUserSession, revokeUserSession } from '../identity/index.js';
 import {
   authenticateHuman,
   generateApiKey,
   hashApiKey,
   isPlatformApiKeyShape,
   isRetiredApiKeyShape,
+  lookupMembershipPrincipal,
   lookupPrincipalByApiKey,
+  openWebSession,
 } from './auth.js';
 
 /**
@@ -124,6 +127,15 @@ describe.runIf(DATABASE_URL !== undefined)('gateway/auth — integration (real P
     return id;
   }
 
+  function adminExec(sql: string, params: unknown[]): Promise<QueryResult> {
+    return withWorkspace(
+      pool,
+      { workspaceId, principalId: randomUUID() },
+      (client) => client.query(sql, params),
+      { skipRoleSwitch: true },
+    );
+  }
+
   async function adminInsertPrincipalWithKey(opts: {
     role: string;
     displayName: string;
@@ -210,5 +222,67 @@ describe.runIf(DATABASE_URL !== undefined)('gateway/auth — integration (real P
   it('authenticateHuman returns null for an unknown key (no session created)', async () => {
     const result = await authenticateHuman(pool, generateApiKey());
     expect(result).toBeNull();
+  });
+
+  it('authenticateHuman opens a new web session once the last one was revoked', async () => {
+    const apiKey = generateApiKey();
+    await adminInsertPrincipalWithKey({ role: 'member', displayName: 'Carol', apiKey });
+    const first = await authenticateHuman(pool, apiKey);
+    await adminExec("update sessions set status = 'revoked' where workspace_id = $1 and id = $2", [
+      workspaceId,
+      first?.session.id,
+    ]);
+
+    const second = await authenticateHuman(pool, apiKey);
+    expect(second?.session.status).toBe('active');
+    expect(second?.session.id).not.toBe(first?.session.id);
+  });
+
+  // Legacy 1192: a caller is looked up in one transaction, and their session opened in the next.
+  it.each<[string, (as: { principalId: string; consoleSessionId: string }) => Promise<unknown>]>([
+    [
+      'their membership was disabled',
+      ({ principalId }) =>
+        adminExec('update principals set disabled_at = now() where id = $1', [principalId]),
+    ],
+    ['they signed out', ({ consoleSessionId }) => revokeUserSession(pool, consoleSessionId)],
+  ])('openWebSession opens nothing for a person looked up before %s', async (_name, change) => {
+    const { id: userId } = await createUser(pool, {
+      login: `auth-${randomUUID().slice(0, 8)}`,
+      displayName: 'Dave',
+      platformRole: 'user',
+    });
+    const principalId = await adminInsertPrincipalWithKey({
+      role: 'member',
+      displayName: 'Dave',
+      apiKey: generateApiKey(),
+    });
+    await adminExec('update principals set user_id = $2 where id = $1', [principalId, userId]);
+    const { id: consoleSessionId } = await createUserSession(pool, userId);
+    const principal = await lookupMembershipPrincipal(pool, { userId, workspaceId });
+    if (!principal) throw new Error('no membership');
+    await change({ principalId, consoleSessionId });
+
+    const credential = { kind: 'console_session', userId, consoleSessionId } as const;
+    expect(await openWebSession(pool, principal, credential)).toBeNull();
+    const { rows } = await adminExec('select 1 from sessions where principal_id = $1', [
+      principalId,
+    ]);
+    expect(rows).toEqual([]);
+  });
+
+  it('openWebSession opens nothing for a key replaced since it was looked up', async () => {
+    const apiKey = generateApiKey();
+    await adminInsertPrincipalWithKey({ role: 'member', displayName: 'Erin', apiKey });
+    const principal = await lookupPrincipalByApiKey(pool, apiKey);
+    if (!principal) throw new Error('unknown key');
+    const { id: principalId } = principal;
+    await adminExec('update principals set api_key_hash = $2 where id = $1', [
+      principalId,
+      hashApiKey(generateApiKey()),
+    ]);
+
+    const credential = { kind: 'api_key', principalId, apiKeyHash: hashApiKey(apiKey) } as const;
+    expect(await openWebSession(pool, principal, credential)).toBeNull();
   });
 });
