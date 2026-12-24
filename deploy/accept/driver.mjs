@@ -349,17 +349,24 @@ async function cmdSendAndWait(args) {
   // (the agent runtime's own verdict, forwarded from pi's `tool_execution_end`; absent on an
   // older runtime, in which case TOOL_ERRORS stays at 0 and TOOL_ERRORS_KNOWN reports 0).
   const toolStats = newToolStats();
+  // A push can be read before the reply that names the Turn has been taken in (both in one read of
+  // the socket): kept until then.
+  const early = [];
+  let takeMetadata;
   const settled = new Promise((resolve) => {
+    takeMetadata = (md) => {
+      if (md.turnId !== turnId) return;
+      if (md.turnStatus === 'queued') queued = true;
+      if (TURN_END_STATUSES.has(md.turnStatus)) {
+        turnStatus = md.turnStatus;
+        resolve();
+      }
+    };
     onPush(ws, (msg) => {
       if (msg.method === 'chat.metadata' && msg.params?.chatId === chatId) {
         const md = msg.params.metadata ?? {};
-        if (turnId && md.turnId === turnId) {
-          if (md.turnStatus === 'queued') queued = true;
-          if (TURN_END_STATUSES.has(md.turnStatus)) {
-            turnStatus = md.turnStatus;
-            resolve();
-          }
-        }
+        if (turnId === undefined) early.push(md);
+        else takeMetadata(md);
       }
       if (msg.method === 'chat.message' && msg.params?.chatId === chatId) {
         const m = msg.params.message ?? {};
@@ -386,6 +393,7 @@ async function cmdSendAndWait(args) {
   });
   turnId = sendResult.turnId;
   if (sendResult.turnStatus === 'queued') queued = true;
+  for (const md of early) takeMetadata(md);
 
   let timer;
   let sweeper;

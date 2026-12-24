@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -399,12 +400,17 @@ describe('deploy/accept/driver.mjs (against an in-process fake kernel)', () => {
             const chatId = params?.chatId;
             const text = params?.text;
             const waits = text === 'behind another chat';
+            // One write, as a loaded machine delivers them: the driver gets the pushes before it
+            // has taken in the reply that names the Turn.
+            const { _socket: socket } = ws as unknown as { _socket: Socket };
+            socket.cork();
             reply({ turnId: 'turn-1', turnStatus: waits ? 'queued' : 'running' });
             if (waits || text === 'sent back to wait') {
               for (const turnStatus of ['queued', 'running']) {
                 push('chat.metadata', { chatId, metadata: { turnId: 'turn-1', turnStatus } });
               }
             }
+            socket.uncork();
             if (text !== 'never settles') {
               setTimeout(() => {
                 if (text === 'approve please') {
