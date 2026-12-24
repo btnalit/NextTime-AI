@@ -21303,6 +21303,20 @@
                           "minLength": 1,
                           "type": "string"
                         },
+                        "deliverable": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "field"
+                          ],
+                          "type": "object"
+                        },
                         "dependsOn": {
                           "items": {
                             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",

@@ -153,8 +153,8 @@ const MAJOR_REASON: Readonly<Record<PlannerRevisionMajorReason, readonly [string
     'It changes, drops or goes around a checkpoint',
   ],
   deliverable_changed: [
-    '改了目标最后交付哪一步的结果',
-    'It changes which step’s result the goal delivers',
+    '改了或去掉了目标最后交付的结果',
+    'It changes or drops the result the goal delivers',
   ],
   goal_acceptance_changed: ['改了目标的验收', 'It changes what the goal is accepted on'],
   step_acceptance_changed: ['去掉或放宽了一步的验收', 'It drops or loosens a check of a step'],
