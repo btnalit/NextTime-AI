@@ -637,6 +637,13 @@ EOF
     coalesce(sum(cache_read_tokens),0), coalesce(sum(cache_write_tokens),0), coalesce(sum(cost_usd),0)
     from llm_usage where started_at >= '$real_since' and provider <> 'fake'")
   printf '%s\n' "$usage" | awk -F'|' '{ printf "STEP real-usage calls=%s input_tokens=%s output_tokens=%s cache_read_tokens=%s cache_write_tokens=%s cost_usd=%s\n", $1, $2, $3, $4, $5, $6 }'
+  # How those calls ended. A scenario is judged by what it left behind, so one can read `ok` with a
+  # Turn that failed because the provider turned a call down (run 51620866483: docker_restart ok,
+  # turn=failed). Reported, not a gate: a stopped Turn also leaves a call that did not complete.
+  psql_q "select coalesce(string_agg(status || '=' || n, ' ' order by status), 'none') from (
+    select status, count(*) as n from llm_usage
+    where started_at >= '$real_since' and provider <> 'fake' group by status) c" |
+    sed 's/^/STEP real-usage-status /'
   # The entry agent's share, by where a call sits in its Turn (legacy 228 / 229): a Turn's first
   # call writes what the previous Turn left (and the live context when it changed); its later
   # calls should read the history and the live context from cache, leaving little fresh input.
