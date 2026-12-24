@@ -7,6 +7,12 @@ import { UNBOUND_SOURCE_CODE, UNBOUND_SOURCE_MESSAGE } from '@nexttime/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KernelClient } from '../kernel-client.js';
 import { type FakeKernel, startFakeKernel } from '../test-support/fake-kernel.js';
+import {
+  type FakeMessage,
+  FakeSession,
+  type Handler,
+  addHandler,
+} from '../test-support/fake-session.js';
 import { BUDGET_HINT_TEXT } from './budget.js';
 import { RELEVANT_FACTS_MAX_CHARS } from './vocabulary.js';
 import { holdsCapability, registerWorkerMode, toSearchQuery } from './worker.js';
@@ -17,9 +23,6 @@ import { holdsCapability, registerWorkerMode, toSearchQuery } from './worker.js'
  * `registerWorkerMode`'s own logic (gate-tool building/naming, self-driving the turn, context
  * rendering, the result-contract post + process exit) without a real Agent loop.
  */
-
-// biome-ignore lint/suspicious/noExplicitAny: event/handler shapes vary per pi.on() overload.
-type Handler = (...args: any[]) => any;
 
 interface FakePi {
   api: ExtensionAPI;
@@ -35,12 +38,13 @@ function createFakePi(): FakePi {
 
   const api = {
     on: vi.fn((event: string, handler: Handler) => {
-      handlers.set(event, handler);
+      addHandler(handlers, event, handler);
     }),
     registerTool: vi.fn((tool: ToolDefinition) => {
       tools.set(tool.name, tool);
     }),
     getAllTools: vi.fn(() => [...tools.values()].map((tool) => ({ name: tool.name }))),
+    sendMessage: vi.fn(),
     sendUserMessage: vi.fn((content: unknown) => {
       sendUserMessageCalls.push(content);
     }),
@@ -55,7 +59,7 @@ function fakeCtx(
   return {
     hasUI: false,
     ui: { notify: vi.fn() },
-    sessionManager: { getSessionFile: () => sessionFile },
+    sessionManager: { getSessionFile: () => sessionFile, getBranch: () => [] },
   } as unknown as ExtensionToolContext;
 }
 
@@ -1245,21 +1249,38 @@ describe('registerWorkerMode', () => {
       };
     }
 
-    /** A provider payload whose last message is `lastText` with pi-ai's breakpoint on it. */
-    function payloadEndingWith(lastText: string) {
-      return {
-        messages: [
-          { role: 'user', content: [{ type: 'text', text: 'history' }] },
-          {
-            role: 'user',
-            content: [{ type: 'text', text: lastText, cache_control: { type: 'ephemeral' } }],
-          },
-        ],
-      };
+    const toolTurn: readonly FakeMessage[] = [
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'c', name: 'read', arguments: {} }] },
+      { role: 'toolResult', content: [{ type: 'text', text: 'result' }] },
+    ];
+    const NOTICE = {
+      customType: 'nexttime-worker-budget-notice',
+      content: BUDGET_HINT_TEXT,
+      display: false,
+    };
+    let session: FakeSession;
+    let logSpy: ReturnType<typeof vi.spyOn>;
+    const shown = () =>
+      logSpy.mock.calls
+        .flat()
+        .filter((line: unknown) => String(line).includes('check=budget_notice'));
+
+    /** One model call that used a tool, with what it was charged; returns what was said after it. */
+    async function call(input: number, output: number): Promise<FakeMessage[]> {
+      await session.request();
+      handler('message_end')(assistantEnd(input, output), fakeCtx());
+      return session.toolTurn(toolTurn);
     }
 
     beforeEach(() => {
       kernel.setHandler('search', () => ({ ok: true, result: { items: [] } }));
+      session = new FakeSession(fake.handlers);
+      session.add({ role: 'user', content: 'begin' });
+      logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      logSpy.mockRestore();
     });
 
     function handler(name: string): Handler {
@@ -1268,56 +1289,35 @@ describe('registerWorkerMode', () => {
       return found;
     }
 
-    it('goes last, once less than three times the last call’s charge is left, and stays with the same text; the breakpoint moves off it', async () => {
+    it('is said once, after the tool results, when less than three times the last call’s charge is left', async () => {
       kernel.setHandler('get_task', () => ({
         ok: true,
         result: { input: 'x', tokenBudget: 10_000, tokensUsed: 6000 },
       }));
-      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-      const context = handler('context');
-      const messageEnd = handler('message_end');
-      const beforeRequest = handler('before_provider_request');
-
-      const first = await context({ messages: [] }, fakeCtx());
-      expect(first.messages.map((m: { customType?: string }) => m.customType)).toEqual([
-        'nexttime-worker-context',
-      ]);
-      // No notice on this call: a request is left as pi-ai built it.
-      const untouched = payloadEndingWith(BUDGET_HINT_TEXT);
-      beforeRequest({ payload: untouched });
-      expect(untouched.messages[1]?.content[0]).toHaveProperty('cache_control');
-
-      messageEnd(assistantEnd(900, 100), fakeCtx()); // 3000 left, 3 × 1000 = 3000: not yet
-      expect((await context({ messages: [] }, fakeCtx())).messages).toHaveLength(1);
-
-      messageEnd(assistantEnd(900, 101), fakeCtx()); // 1999 left, 3 × 1001 = 3003
+      expect(await call(900, 100)).toEqual([]); // 3000 left, 3 × 1000 = 3000: not yet
       // Only an assistant message is a model call.
-      messageEnd(
+      handler('message_end')(
         { message: { role: 'toolResult', content: [], usage: { input: 99_999 } } },
         fakeCtx(),
       );
-      const second = await context({ messages: [] }, fakeCtx());
-      expect(second.messages.map((m: { customType?: string }) => m.customType)).toEqual([
+      expect(await call(900, 101)).toEqual([{ type: 'custom_message', ...NOTICE }]); // 1999, 3003
+      expect(await call(1, 0)).toEqual([]);
+
+      const sent = await session.request();
+      expect(sent.map(({ role, customType }) => customType ?? role)).toEqual([
         'nexttime-worker-context',
+        'user',
+        'assistant',
+        'toolResult',
+        'assistant',
+        'toolResult',
         'nexttime-worker-budget-notice',
+        'assistant',
+        'toolResult',
       ]);
-      const notice = second.messages[1];
-      expect(notice.role).toBe('custom');
-      expect(notice.display).toBe(false);
-      expect(notice.content).toBe(BUDGET_HINT_TEXT);
-
-      const payload = payloadEndingWith(BUDGET_HINT_TEXT);
-      beforeRequest({ payload });
-      expect(payload.messages[1]?.content[0]).not.toHaveProperty('cache_control');
-      expect(payload.messages[0]?.content[0]).toHaveProperty('cache_control');
-
-      messageEnd(assistantEnd(1, 0), fakeCtx());
-      const third = await context({ messages: [] }, fakeCtx());
-      expect(third.messages[1]?.content).toBe(BUDGET_HINT_TEXT);
-      expect(
-        logSpy.mock.calls.filter(([line]) => String(line).includes('check=budget_notice')),
-      ).toEqual([['nexttime-worker check=budget_notice result=shown charged=8001 budget=10000']]);
-      logSpy.mockRestore();
+      expect(shown()).toEqual([
+        'nexttime-worker check=budget_notice result=shown charged=8001 budget=10000',
+      ]);
     });
 
     it('starts from what get_task says the kernel counted and counts a re-read at its weight (legacy 967 stage 2)', async () => {
@@ -1331,13 +1331,10 @@ describe('registerWorkerMode', () => {
           cacheReadPermille: 100,
         },
       }));
-      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-      const context = handler('context');
-      const messageEnd = handler('message_end');
-      await context({ messages: [] }, fakeCtx());
+      await session.request();
       // 900 + 100 new and 20,000 re-read at one tenth: 3000. Counted in full it would be 21,000,
       // past the budget already.
-      messageEnd(
+      handler('message_end')(
         {
           message: {
             role: 'assistant',
@@ -1348,46 +1345,69 @@ describe('registerWorkerMode', () => {
         fakeCtx(),
       );
       // 3000 left, 3 × 3000 = 9000: the notice, at what the kernel will count.
-      expect((await context({ messages: [] }, fakeCtx())).messages).toHaveLength(2);
-      expect(
-        logSpy.mock.calls.filter(([line]) => String(line).includes('check=budget_notice')),
-      ).toEqual([['nexttime-worker check=budget_notice result=shown charged=7000 budget=10000']]);
-      logSpy.mockRestore();
+      expect(await session.toolTurn(toolTurn)).toHaveLength(1);
+      expect(shown()).toEqual([
+        'nexttime-worker check=budget_notice result=shown charged=7000 budget=10000',
+      ]);
     });
 
-    it('is never given for a Task without a budget, and the breakpoint is left where pi-ai put it', async () => {
+    it('is never given for a Task without a budget', async () => {
       kernel.setHandler('get_task', () => ({
         ok: true,
         result: { input: 'x', tokenBudget: null, tokensUsed: 0 },
       }));
-      const context = handler('context');
-      await context({ messages: [] }, fakeCtx());
-      handler('message_end')(assistantEnd(1_000_000, 0), fakeCtx());
-      const result = await context({ messages: [] }, fakeCtx());
-      expect(result.messages).toHaveLength(1);
-      const payload = payloadEndingWith(BUDGET_HINT_TEXT);
-      handler('before_provider_request')({ payload });
-      expect(payload.messages[1]?.content[0]).toHaveProperty('cache_control');
+      expect(await call(1_000_000, 0)).toEqual([]);
     });
 
-    it('counts a compaction pi gives no usage for, conservatively', async () => {
+    it('follows nothing but tool results: a queued message would start a call nobody asked for', async () => {
       kernel.setHandler('get_task', () => ({
         ok: true,
-        result: { input: 'x', tokenBudget: 200_000, tokensUsed: 0 },
+        result: { input: 'x', tokenBudget: 1_000, tokensUsed: 0 },
       }));
-      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-      const context = handler('context');
-      await context({ messages: [] }, fakeCtx());
-      handler('message_end')(assistantEnd(10_000, 500), fakeCtx());
-      expect((await context({ messages: [] }, fakeCtx())).messages).toHaveLength(1);
+      await session.request();
+      handler('message_end')(assistantEnd(900, 0), fakeCtx());
+      expect(await session.toolTurn([{ role: 'assistant', content: 'done' }])).toEqual([]);
+      session.compact();
+      await compacted(false);
+      expect(fake.api.sendMessage).not.toHaveBeenCalled();
+    });
+
+    function compacted(willRetry: boolean): Promise<void> {
       handler('session_before_compact')(
         { preparation: { tokensBefore: 150_000, settings: { reserveTokens: 16_384 } } },
         fakeCtx(),
       );
-      handler('session_compact')({ compactionEntry: { summary: 's' } }, fakeCtx());
+      return handler('session_compact')(
+        { compactionEntry: { summary: 's' }, willRetry },
+        session.ctx(),
+      );
+    }
+
+    it('counts a compaction pi gives no usage for, conservatively, and is said for the next call', async () => {
+      kernel.setHandler('get_task', () => ({
+        ok: true,
+        result: { input: 'x', tokenBudget: 200_000, tokensUsed: 0 },
+      }));
+      expect(await call(10_000, 500)).toEqual([]);
+      session.compact();
+      await compacted(false);
       // 10,500 + 150,000 + 13,107 = 173,607: 26,393 left, under 3 × 10,500.
-      expect((await context({ messages: [] }, fakeCtx())).messages).toHaveLength(2);
-      logSpy.mockRestore();
+      expect(vi.mocked(fake.api.sendMessage).mock.calls).toEqual([
+        [NOTICE, { deliverAs: 'steer' }],
+      ]);
+    });
+
+    it('is said again when compaction took it', async () => {
+      kernel.setHandler('get_task', () => ({
+        ok: true,
+        result: { input: 'x', tokenBudget: 400_000, tokensUsed: 390_000 },
+      }));
+      expect(await call(9_000, 0)).toHaveLength(1);
+      await compacted(true);
+      expect(fake.api.sendMessage).not.toHaveBeenCalled();
+      session.compact();
+      await compacted(true);
+      expect(fake.api.sendMessage).toHaveBeenCalledTimes(1);
     });
   });
 

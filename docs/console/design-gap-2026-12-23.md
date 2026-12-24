@@ -309,7 +309,7 @@
 
 ### 第 7 批 配色与外壳（两个 PR）
 
-**7a 令牌换成设计稿的中性色与纯色主色。** 只改样式，不动 DOM、不动文案。
+**7a 令牌换成设计稿的中性色与纯色主色。** 已完成（#1902，v0.76.0）。只改样式，不动 DOM、不动文案。
 
 - 范围：9.3 两张表的每一行；删掉渐变、氛围、点阵、辉光五组令牌和用到它们的规则；新增 `--surface-4`；导航选中态改成 `--surface-4` 底、`--text` 字、图标 `--text`；导航计数改成主色数字（深色用 `--accent`）；卡片去阴影留边框；主按钮与品牌标纯色；焦点环 2px 主色。
 - 文件：`packages/web/src/styles/tokens.css`、`base.css`（`body` 的背景、`body::before`、`.nt-gradient-primary`）、`shell.css`（`.sidebar`、`.sidebar-mark`、`.sidebar-product`、`.nav-item[aria-current]`、`.nav-badge`、窄屏顶栏）、`ui.css`（`.btn-primary`、`.btn-secondary`）、`pages.css`（`.theme-pane-*`）、`tailwind.css`（加 `--color-surface-4`）、`components/kit/button.tsx`（去掉渐变类）、`tokens-contrast.test.ts`、`design-system/nexttime-ai-console/MASTER.md`（记为 v4，写明取代 v3 的哪几条）。

@@ -27,7 +27,7 @@ docs/private/
 Thumbs.db
 
 # --- Claude Code local state (worktrees, session state — never build input) ---------------------
-.claude/
+**/.claude/
 .codegraph/
 
 # --- reinstalled/rebuilt inside the image — a host copy would bloat the context and can mismatch

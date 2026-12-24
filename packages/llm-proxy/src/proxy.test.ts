@@ -4,7 +4,7 @@ import zlib from 'node:zlib';
 import { HANDLE_SIGNING_ALG, LLM_USAGE_TOKENS_MAX } from '@nexttime/shared';
 import { SignJWT, generateKeyPair } from 'jose';
 import type { CryptoKey } from 'jose';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderConfig } from './config.js';
 import { createLlmProxyMetrics } from './metrics.js';
 import {
@@ -2265,7 +2265,7 @@ describe('createProxyServer — upstream error bodies (review of #549, B5)', () 
       upstreamConnectTimeoutMs: 2000,
       upstreamIdleTimeoutMs: 2000,
       resolveApiKey,
-      log: () => {},
+      log: (line) => logs.push(JSON.parse(line) as Record<string, unknown>),
     });
     const proxyPort = await listen(proxy);
     cleanup.push(() => closeServer(proxy));
@@ -2273,6 +2273,10 @@ describe('createProxyServer — upstream error bodies (review of #549, B5)', () 
     return proxyPort;
   }
   let handleToken = '';
+  const logs: Record<string, unknown>[] = [];
+  beforeEach(() => {
+    logs.length = 0;
+  });
 
   function call(port: number): Promise<RawResponse> {
     return rawRequest({
@@ -2315,6 +2319,62 @@ describe('createProxyServer — upstream error bodies (review of #549, B5)', () 
     });
     expect(Number(res.headers['content-length'])).toBe(res.body.byteLength);
   });
+
+  it('logs the status and the provider classification of a refused call, never its message (legacy 1191)', async () => {
+    const port = await proxyTo(
+      http.createServer((req, res) => {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            type: 'error',
+            error: {
+              type: 'invalid_request_error',
+              message: `a part of the conversation, and ${String(req.headers['x-api-key'])}`,
+            },
+          }),
+        );
+      }),
+    );
+    const res = await call(port);
+    expect(res.status).toBe(400);
+    expect(logs).toEqual([
+      {
+        level: 'warn',
+        msg: 'llm-proxy: upstream answered with an error',
+        correlationId: expect.any(String),
+        provider: 'p',
+        model: 'claude-example',
+        status: 400,
+        errorType: 'invalid_request_error',
+      },
+    ]);
+  });
+
+  /** Synthetic and token-shaped, spelled from the alphabet (`.gitleaks.toml`). */
+  const SECRET = 'abcdefghijklmnopqrstuvwxyz0123';
+  it.each(['type', 'code', 'message', 'request_id', 'a header', 'a body that is not JSON'])(
+    'a secret-shaped value in %s of a refusal never reaches the log (legacy 1191)',
+    async (place) => {
+      const port = await proxyTo(
+        http.createServer((_req, res) => {
+          res.writeHead(400, {
+            'content-type': 'application/json',
+            ...(place === 'a header' ? { 'x-request-id': SECRET, 'x-note': SECRET } : {}),
+          });
+          res.end(
+            place === 'a body that is not JSON'
+              ? `{"error":{"type":"${SECRET}"`
+              : JSON.stringify({ error: { type: 'invalid_request_error', [place]: SECRET } }),
+          );
+        }),
+      );
+      expect((await call(port)).status).toBe(400);
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toMatchObject({ status: 400 });
+      expect(JSON.stringify(logs)).not.toContain(SECRET);
+      expect(JSON.stringify(logs)).not.toContain(SECRET.slice(0, 12));
+    },
+  );
 
   it('forwards a compressed error body decoded, without the upstream content-encoding', async () => {
     // Delta review of #549: fetch decodes a gzip body, so passing the upstream's
