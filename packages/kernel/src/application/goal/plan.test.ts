@@ -898,6 +898,19 @@ describe("parsePlan — the goal's deliverable (A3)", () => {
       named([report({ properties: { password: text }, required: ['password'] })], 'password'),
       'deliverable: every read hides what a field named "password" holds',
     ],
+    [
+      'a field whose name every read shows otherwise than the output holds it',
+      named(
+        [report({ properties: { 'te\u200Dxt': text }, required: ['te\u200Dxt'] })],
+        'te\u200Dxt',
+      ),
+      'deliverable: the name "te\\u{200D}xt" holds a character nobody sees',
+    ],
+    [
+      'a field nobody sees the whole name of, quoted as a reader sees it',
+      named([report()], 'a\nb'),
+      'declares no property "a\\nb" at its top level',
+    ],
   ])('refuses %s, naming the deliverable', (_name, plan, problem) => {
     expect(problemsOf(plan)).toEqual([expect.stringContaining(problem)]);
   });

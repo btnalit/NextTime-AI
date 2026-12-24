@@ -6,7 +6,7 @@
 // stored plan has to be in the plan it answers: values may differ (a read masks credentials), a
 // missing key is a part of the plan this kernel does not know. Prints one line of counts, field
 // names and HTTP statuses, and exits 0 whatever it found — the caller reads the line.
-import { readFileSync } from 'node:fs';
+import { text } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 
 const KERNEL_HTTP = process.env.KERNEL_HTTP || 'http://kernel:8080';
@@ -79,7 +79,7 @@ async function getGoalOverHttp(key, goalRunId) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const lines = readFileSync(0, 'utf8').split('\n').filter(Boolean);
+  const lines = (await text(process.stdin)).split('\n').filter(Boolean);
   const workspaces = [];
   for (let i = 0; i + 1 < lines.length; i += 2) {
     workspaces.push({ key: lines[i], plans: JSON.parse(lines[i + 1]) });

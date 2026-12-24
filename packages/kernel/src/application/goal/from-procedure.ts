@@ -13,6 +13,7 @@ import {
   RedactedTextSubmittedError,
   TextCarriesCredentialsError,
   redactedPathsIn,
+  shownFreeText,
 } from '../../governance/redaction/index.js';
 import {
   bindingPathProblems,
@@ -299,20 +300,21 @@ export function procedureTemplateProblems(template: PlanContent): readonly strin
   const prefix = 'the plan it makes: ';
   const planProblems: string[] = [];
   try {
+    // As `propose_goal` does: a suspected credential is refused by its place, before the checks
+    // whose words quote the plan.
     refusePlanCredentials(planShape(built.plan));
+    parsePlan(built.plan);
   } catch (err) {
     if (err instanceof TextCarriesCredentialsError || err instanceof RedactedTextSubmittedError) {
       planProblems.push(err.message);
-    } else if (!(err instanceof GoalPlanValidationError)) {
+    } else if (err instanceof GoalPlanValidationError) {
+      // A plan of no valid shape was not looked through for credentials, and a problem may quote it.
+      planProblems.push(
+        ...err.problems.map((problem) => shownFreeText(asProcedureBinding(problem, built))),
+      );
+    } else {
       throw err;
     }
-    // A plan of no valid shape: `parsePlan` says so below.
-  }
-  try {
-    parsePlan(built.plan);
-  } catch (err) {
-    if (!(err instanceof GoalPlanValidationError)) throw err;
-    planProblems.push(...err.problems.map((problem) => asProcedureBinding(problem, built)));
   }
   // The making already said it (the input of a step with bindings that is not an object).
   const said = new Set(built.problems);

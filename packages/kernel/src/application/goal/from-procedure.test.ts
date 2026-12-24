@@ -396,6 +396,19 @@ describe('procedureTemplateProblems (S11 GO5d-2)', () => {
     ]);
   });
 
+  it('never writes out a suspected credential, whatever else is wrong with the plan', () => {
+    const token = `Bearer ${FAKE}`;
+    const schema = { type: 'object', properties: { text: { type: 'string' } } };
+    for (const step of [
+      worker({ outputSchema: schema, deliverable: { field: token } }),
+      worker({ outputSchema: { ...schema, required: [token] } }),
+    ]) {
+      const problems = procedureTemplateProblems(template([step]));
+      expect(problems).toHaveLength(1);
+      expect(problems.join()).not.toContain(FAKE);
+    }
+  });
+
   it('refuses a template whose plan would carry a credential or a [redacted] mark', () => {
     const [credential] = procedureTemplateProblems(
       template([worker({ input: { password: FAKE } })]),

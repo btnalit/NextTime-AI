@@ -40,6 +40,7 @@ import {
   operationAbsentAnswers,
   planStepKind,
   quotedName,
+  visibleText,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { WORKER_CEILING_CAPABILITIES, seesEveryDraft } from '../../governance/capability/index.js';
@@ -599,7 +600,8 @@ function bindingProblems(
  * A3: the goal's deliverable, against the output its step declares — a field the step's Worker has to
  * report, and as text: a property at the top of the step's `outputSchema`, of type string alone,
  * that the schema requires. So a goal whose steps are done has something there to show. Every read
- * hides what a field with a secret's name holds, so such a field is no deliverable.
+ * hides what a field with a secret's name holds, and shows a name with a character nobody sees
+ * otherwise than the output's own key: neither is a deliverable.
  */
 function deliverableProblems(
   deliverable: GoalDeliverable | undefined,
@@ -607,6 +609,7 @@ function deliverableProblems(
 ): readonly string[] {
   if (deliverable === undefined) return [];
   const { field } = deliverable;
+  const name = quotedName(field);
   const named = steps.get(deliverable.step);
   const step = `step "${deliverable.step}"`;
   if (!named) return [`deliverable: names ${step}, which is not in the plan`];
@@ -623,24 +626,29 @@ function deliverableProblems(
     : undefined;
   if (!property) {
     return [
-      `deliverable: the outputSchema of ${step} declares no property "${field}" at its top level`,
+      `deliverable: the outputSchema of ${step} declares no property ${name} at its top level`,
     ];
   }
   const problems: string[] = [];
   const types = [property.type ?? []].flat();
   if (types.length !== 1 || types[0] !== 'string') {
     problems.push(
-      `deliverable: "${field}" of ${step} is not declared as text — the deliverable is a text a person reads (type string)`,
+      `deliverable: ${name} of ${step} is not declared as text — the deliverable is a text a person reads (type string)`,
     );
   }
   if (!(schema.required ?? []).includes(field)) {
     problems.push(
-      `deliverable: the outputSchema of ${step} does not require "${field}" — list it in required, so that the step cannot end without it`,
+      `deliverable: the outputSchema of ${step} does not require ${name} — list it in required, so that the step cannot end without it`,
     );
   }
   if (namesASecretField(field)) {
     problems.push(
-      `deliverable: every read hides what a field named "${field}" holds — give the field another name`,
+      `deliverable: every read hides what a field named ${name} holds — give the field another name`,
+    );
+  }
+  if (visibleText(field) !== field) {
+    problems.push(
+      `deliverable: the name ${name} holds a character nobody sees — give the field a name without it`,
     );
   }
   return problems;
