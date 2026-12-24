@@ -353,6 +353,14 @@
   min-width: 0;
 }
 
+/* The chat's name comes before the model's: a long model name takes 40% of the row at most, so the
+ * status line beside it stays one line (UX on #1891). */
+@media (min-width: 641px) {
+  .chat-header-side {
+    max-width: 40%;
+  }
+}
+
 .chat-header-side > button {
   flex-shrink: 0;
 }
@@ -459,7 +467,7 @@
 
 /* Little room: 「来源：工作区默认」 gives way, since the choice itself already starts with 工作区默认.
  * 「来源：我的覆盖」 stays — nothing else on the pill says so. */
-@container chat-header (max-width: 860px) {
+@container chat-header (max-width: 1000px) {
   .chat-model-pill[data-source="workspace_default"] .chat-model-source {
     display: none;
   }
@@ -1295,8 +1303,34 @@
  * that is not a field (a button, a checkbox) drops by one label row to sit level with the inputs.
  * This is the only alignment: it used to be a variant each form had to remember, and the ones that
  * did not were the misaligned ones. `e2e/lib/alignment.ts` measures it on every surface. */
-.inline-form > :not(.field) {
+.inline-form > :not(.field, .inline-form-end),
+.inline-form-end > :not(.field) {
   margin-top: calc(var(--fs-13) * var(--lh-body) + 6px);
+}
+
+/* A bar's last field and its button, which wrap together: they take a line's width as one field. */
+.inline-form-end {
+  display: flex;
+  flex: 1;
+  gap: var(--space-2);
+  align-items: flex-start;
+  min-width: min(300px, 100%);
+}
+
+.inline-form .inline-form-end > .field {
+  min-width: 0;
+}
+
+.inline-form-end > button {
+  flex-shrink: 0;
+}
+
+/* 图谱's search sits in a narrow pane beside the object, where its button always wraps to a line of
+ * its own: no input beside it to sit level with. */
+@media (min-width: 961px) {
+  .graph-search .inline-form > :not(.field) {
+    margin-top: 0;
+  }
 }
 
 /* As tall as an input, its box and text centred in that height. */
@@ -1873,7 +1907,7 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 }
 
 .provider-preset:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -2683,7 +2717,7 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
 .theme-pane-pill {
   height: 6px;
   border-radius: 3px;
-  background: var(--gradient-primary);
+  background: var(--primary);
 }
 
 .theme-pane-line {
@@ -2720,7 +2754,7 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   width: 30%;
   height: 7px;
   border-radius: 3px;
-  background: var(--gradient-primary);
+  background: var(--primary);
 }
 
 .theme-option-label {
