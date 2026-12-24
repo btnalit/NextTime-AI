@@ -1,5 +1,6 @@
 import {
   type FindWorkersEmptyReasonWire,
+  type OutputSchema,
   type ProcedureStep,
   TASK_TRANSITIONS,
   type TaskEvent,
@@ -890,14 +891,20 @@ export async function findOperations(
   );
 }
 
-export interface ProcedureMatch {
+interface ProcedureCandidate {
   readonly procedureId: string;
   readonly version: number;
   readonly name?: string;
   readonly description?: string;
 }
 
-function toProcedureMatch(object: GraphObject): ProcedureMatch | undefined {
+export interface ProcedureMatch extends ProcedureCandidate {
+  /** Legacy 1175: the version's steps and parameters schema as stored — the handler shows them. */
+  readonly steps: readonly ProcedureStep[];
+  readonly parameters: OutputSchema | null;
+}
+
+function toProcedureCandidate(object: GraphObject): ProcedureCandidate | undefined {
   const identity = object.identityKey;
   const procedureId =
     identity && typeof identity.procedureId === 'string' ? identity.procedureId : undefined;
@@ -1029,19 +1036,19 @@ export async function findProcedures(
   return collectUsable(
     (page) => findProcedureCandidates(client, workspaceId, { need, ...page }),
     async (candidate) => {
-      const match = toProcedureMatch(candidate);
-      if (!match) return undefined;
+      const found = toProcedureCandidate(candidate);
+      if (!found) return undefined;
 
       const procedure = await getProcedure(client, workspaceId, {
-        procedureId: match.procedureId,
-        version: match.version,
+        procedureId: found.procedureId,
+        version: found.version,
       });
       if (!procedure || procedure.status !== 'published') return undefined;
 
       for (const step of procedure.steps) {
         if (!(await stepUsableByCaller(client, workspaceId, caller, step))) return undefined;
       }
-      return match;
+      return { ...found, steps: procedure.steps, parameters: procedure.parameters };
     },
     limit,
   );

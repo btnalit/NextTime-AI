@@ -24,6 +24,7 @@ import {
   type PlanStep,
   PlanStepSchema,
   type Predicate,
+  type ProcedureStep,
   STEP_KEY_PATTERN,
   type StepAcceptanceCheck,
   StepAcceptanceCheckSchema,
@@ -730,10 +731,11 @@ export function paramsAsRead<T>(params: T): SuspectedSecrets & { readonly value:
   return { value: redacted.value as T, count: redacted.count, paths: redacted.paths };
 }
 
-/** `plan` with each of its call arguments — a step's `input` (an operation step's `params`), a
- *  reconcile declaration's action and check `params`, every acceptance observation's `params` —
- *  mapped by `map` (`at`: its path in the plan); the rest as it is. */
-function mapPlanParams(plan: GoalPlan, map: <T>(params: T, at: string) => T): GoalPlan {
+type MapParams = <T>(params: T, at: string) => T;
+
+/** `map` over the call arguments of what holds them in a plan or a Procedure: an Operation call's
+ *  `params`, and an acceptance observation's (`at`: the holder's own path). */
+function paramsMappers(map: MapParams) {
   const withParams = <V extends { readonly params?: Record<string, unknown> }>(
     value: V,
     at: string,
@@ -743,6 +745,14 @@ function mapPlanParams(plan: GoalPlan, map: <T>(params: T, at: string) => T): Go
     check.kind === 'observe_predicate' || check.kind === 'observe_absent'
       ? { ...check, check: withParams(check.check, `${at}.check`) }
       : check;
+  return { withParams, observation };
+}
+
+/** `plan` with each of its call arguments — a step's `input` (an operation step's `params`), a
+ *  reconcile declaration's action and check `params`, every acceptance observation's `params` —
+ *  mapped by `map` (`at`: its path in the plan); the rest as it is. */
+function mapPlanParams(plan: GoalPlan, map: MapParams): GoalPlan {
+  const { withParams, observation } = paramsMappers(map);
   const mapStep = (step: PlanStep, at: string): PlanStep => {
     if (step.kind === 'approval') return step;
     const acceptance =
@@ -823,6 +833,35 @@ export function procedureParametersAsRead(
   parameters: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
   return shownFreeTextIn(paramsAsRead(parameters).value) as Record<string, unknown>;
+}
+
+/** Legacy 1175: a Procedure's steps as `find_procedures` shows them to an agent — read as a plan is
+ *  ({@link planAsRead}): a worker step's `input`, an operation step's `params` and every observation's
+ *  `params` as call arguments, the rest as a stored document. Publishing had a person confirm each
+ *  suspected credential in them; a read an agent gets still never carries one. */
+export function procedureStepsAsRead(steps: readonly ProcedureStep[]): ProcedureStep[] {
+  const { withParams, observation } = paramsMappers((params) => paramsAsRead(params).value);
+  const shown = steps.map((step): ProcedureStep => {
+    switch (step.kind) {
+      case 'worker':
+        return step.input === undefined ? step : { ...step, input: paramsAsRead(step.input).value };
+      case 'operation':
+        return {
+          ...withParams(step, ''),
+          ...(step.reconcile !== undefined
+            ? { reconcile: { check: withParams(step.reconcile.check, '') } }
+            : {}),
+          ...(step.acceptance !== undefined
+            ? { acceptance: step.acceptance.map((check) => observation(check, '')) }
+            : {}),
+        };
+      case 'verify':
+        return step.check === undefined ? step : { ...step, check: observation(step.check, '') };
+      case 'approval':
+        return step;
+    }
+  });
+  return shownFreeTextIn(shown) as ProcedureStep[];
 }
 
 /** A place in a document a refusal names, from the document's own name: dot-separated, array
