@@ -260,6 +260,20 @@ describe('Procedure as a plan template (S11 GO5d-2)', () => {
     expect(proposes(step)).toBe(false);
   });
 
+  it("A3: a worker step may say the goal's deliverable is its own, read but not proposed", () => {
+    const step = { kind: 'worker', definitionId: DEF, version: 1 };
+    const declared = { ...step, deliverable: { field: 'text' } };
+    expect(ProcedureStepSchema.parse(declared)).toEqual(declared);
+    expect(
+      ProcedureStepSchema.safeParse({ ...step, deliverable: { step: 'a', field: 'text' } }).success,
+    ).toBe(false);
+    const proposes = (sent: unknown) =>
+      ProposeProcedureContentSchema.safeParse({ name: 'n', description: 'd', steps: [sent] })
+        .success;
+    expect(proposes(step)).toBe(true);
+    expect(proposes(declared)).toBe(false);
+  });
+
   it('propose_goal takes exactly one of plan and fromProcedure', () => {
     const propose = CAPABILITY_REGISTRY.find((capability) => capability.name === 'propose_goal');
     if (!propose) throw new Error('propose_goal is not registered');
