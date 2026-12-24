@@ -307,7 +307,7 @@ export function DataTable<T>({
       className={sticky ? 'w-max min-w-full bg-surface-1' : undefined}
     >
       <TableHeader className="sticky top-0 z-20 bg-surface-1">
-        <TableRow>
+        <TableRow className="hover:bg-transparent">
           {columns.map((col) => {
             const priority = col.priority ?? 'low';
             const pinned = sticky && isPinned(priority, isNarrow);
@@ -351,7 +351,9 @@ export function DataTable<T>({
                     key={col.id}
                     className={cn(
                       sticky && 'whitespace-nowrap',
-                      pinned && 'sticky z-10 overflow-hidden text-ellipsis bg-surface-1',
+                      // Its own ground covers the row's hover fill, so it takes that fill too.
+                      pinned &&
+                        'sticky z-10 overflow-hidden text-ellipsis bg-surface-1 [tr:hover>&]:bg-surface-2',
                       col.cellClassName,
                     )}
                     style={pinned && width !== undefined ? pinStyle(left, width) : undefined}

@@ -242,23 +242,27 @@ export function PlatformAuditPage({ http }: PlatformAuditPageProps) {
             ) : null}
           </Field>
         )}
-        <Field id="platform-audit-acting-through" label={t('经由', 'Through')}>
-          <Select
-            id="platform-audit-acting-through"
-            value={actingThroughInput}
-            onChange={(event) => setActingThroughInput(event.target.value)}
-          >
-            <option value="">{t('任意', 'Any')}</option>
-            {ACTING_THROUGH_OPTIONS.map((value) => (
-              <option key={value} value={value}>
-                {actingThroughLabel(value, t)}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Button type="submit" variant="secondary">
-          {t('应用', 'Apply')}
-        </Button>
+        {/* The button never wraps away from the last field: alone on a line it had an empty label
+         *  row above it (UX on #1891). */}
+        <div className="inline-form-end">
+          <Field id="platform-audit-acting-through" label={t('经由', 'Through')}>
+            <Select
+              id="platform-audit-acting-through"
+              value={actingThroughInput}
+              onChange={(event) => setActingThroughInput(event.target.value)}
+            >
+              <option value="">{t('任意', 'Any')}</option>
+              {ACTING_THROUGH_OPTIONS.map((value) => (
+                <option key={value} value={value}>
+                  {actingThroughLabel(value, t)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Button type="submit" variant="secondary">
+            {t('应用', 'Apply')}
+          </Button>
+        </div>
         <label className="checkbox" data-testid="platform-audit-show-reads-toggle">
           <input
             type="checkbox"
