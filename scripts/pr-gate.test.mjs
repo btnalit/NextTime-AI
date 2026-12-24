@@ -6,14 +6,13 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from './guards/loop-ledger.mjs';
 import { REVIEW_MAP, route } from './review-route.mjs';
-import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, bringsOnly, checkProblems, compareCommits, countsFor, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers, filesOf } from './pr-gate.mjs';
+import { GATE_SOURCES, RELEASE_AUDITS, baseMergeTester, bringsOnly, checkProblems, compareCommits, counted, freezeProblems, gateSourceCheck, latestVerdicts, mergeChecks, releaseChecks, render, trustedBodies, unlessMissing, unreadVerdicts, verdictCovers, filesOf } from './pr-gate.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const MAP = {
   schema: 1,
   seats: { kernel: '内核', credentials: '凭据', ux: 'UX' },
   stewardOnly: ['docs/STATUS.md'],
-  delegableSeats: ['ux'],
   labelSeats: { 'ratchet-raise': ['kernel'] },
   rules: [
     { name: 'redaction', risk: 'R3', seats: ['credentials', 'kernel'], paths: ['packages/kernel/src/redaction/**'] },
@@ -100,33 +99,30 @@ test('trustedBodies: only the owner, members and collaborators can write a verdi
   assert.equal(latestVerdicts(later).get('kernel').verdict, 'pass');
 });
 
-test('countsFor: the owner speaks for every seat, a collaborator only for a delegable one', () => {
-  assert.equal(countsFor('credentials', { association: 'OWNER' }, ['ux']), true);
-  assert.equal(countsFor('credentials', { association: 'COLLABORATOR' }, ['ux']), false);
-  assert.equal(countsFor('ux', { association: 'COLLABORATOR' }, ['ux']), true);
-  assert.equal(countsFor('kernel', { association: 'MEMBER' }, []), false);
-  assert.equal(countsFor('kernel', 'a bare body: writer unknown', ['ux']), false);
+test('counted: only a line the owner wrote counts', () => {
+  assert.equal(counted({ association: 'OWNER' }), true);
+  for (const association of ['MEMBER', 'COLLABORATOR', undefined]) assert.equal(counted({ association }), false);
+  assert.equal(counted('a bare body: writer unknown'), false);
+  assert.equal(counted(null), false);
 });
 
-test('mergeChecks: a collaborator passes ux on its own PR, never a seat that is the owner\'s', () => {
-  const lane = { pr: pr({ author_association: 'COLLABORATOR' }), runs: [...GREEN, run('web-e2e')] };
-  // packages/web: ux only — the console lane's own fresh-context review is enough.
-  assert.deepEqual(failed(merge({ ...lane, files: ['packages/web/src/a.tsx'], comments: [verdict('ux', undefined, 'pass', 'COLLABORATOR')] })), []);
-  // A redaction file wants credentials and kernel: the collaborator's own lines do not count.
+test('mergeChecks: nobody but the owner passes a seat, not even ux on their own pull request', () => {
+  const runs = [...GREEN, run('web-e2e')];
+  const theirs = pr({ author_association: 'COLLABORATOR' });
+  const reviews = (over) => merge({ runs, ...over }).find((c) => c.name === 'reviews');
+  const web = { files: ['packages/web/src/a.tsx'] };
+  for (const pull of [theirs, pr()]) {
+    const own = reviews({ ...web, pr: pull, comments: [verdict('ux', undefined, 'pass', 'COLLABORATOR')] });
+    assert.equal(own.ok, false);
+    assert.match(own.detail, /ux: no verdict by the repository owner — a line somebody else wrote does not count/);
+  }
+  // A seat nobody wrote a line for says so, and says nothing about whose line would count.
+  assert.match(reviews({ ...web, pr: theirs, comments: [] }).detail, /^ux: no verdict$/);
+  // The owner's lines pass somebody else's pull request, and a later block that is not the owner's does not replace them.
   const files = ['packages/kernel/src/redaction/a.ts'];
-  const own = [verdict('credentials', undefined, 'pass', 'COLLABORATOR'), verdict('kernel', undefined, 'pass', 'COLLABORATOR')];
-  const checks = merge({ ...lane, files, comments: own });
-  assert.deepEqual(failed(checks), ['reviews']);
-  assert.match(checks.find((c) => c.name === 'reviews').detail, /credentials: no verdict by the repository owner — a collaborator's line counts only for ux/);
-  assert.match(checks.find((c) => c.name === 'reviews').detail, /kernel: no verdict by the repository owner/);
-  // The owner's lines pass it, and a collaborator's later block does not replace them.
   const owner = [verdict('credentials'), verdict('kernel'), verdict('kernel', undefined, 'block', 'COLLABORATOR')];
-  assert.deepEqual(failed(merge({ ...lane, files, comments: owner })), []);
-  // The same holds on the owner's own PR: a seat outside delegableSeats is the owner's.
-  assert.deepEqual(failed(merge({ files, comments: own })), ['reviews']);
-  // A map without delegableSeats delegates nothing.
-  const strict = { ...MAP, delegableSeats: undefined };
-  assert.deepEqual(failed(merge({ ...lane, map: strict, files: ['packages/web/src/a.tsx'], comments: [verdict('ux', undefined, 'pass', 'COLLABORATOR')] })), ['reviews']);
+  assert.deepEqual(failed(merge({ runs, pr: theirs, files, comments: owner })), []);
+  assert.deepEqual(failed(merge({ runs, pr: theirs, files, comments: owner.slice(1) })), ['reviews']);
 });
 
 test('mergeChecks: a verdict line nobody can read is not passed over', () => {
@@ -358,16 +354,16 @@ test('gateSourceCheck: the gate run from a PR branch is the PR\'s own gate, not 
 });
 
 test('mergeChecks: a label in labelSeats adds its seat, and the owner must give it', () => {
-  const lane = { pr: pr({ author_association: 'COLLABORATOR' }), runs: [...GREEN, run('web-e2e')], files: ['packages/web/src/a.tsx'] };
-  const ux = verdict('ux', undefined, 'pass', 'COLLABORATOR');
-  assert.deepEqual(failed(merge({ ...lane, comments: [ux] })), []);
-  // A label ever put on the PR (prLabels) asks for kernel here; the collaborator cannot give it.
-  const raised = merge({ ...lane, comments: [ux, verdict('kernel', undefined, 'pass', 'COLLABORATOR')], labels: ['ratchet-raise'] });
+  const web = { runs: [...GREEN, run('web-e2e')], files: ['packages/web/src/a.tsx'] };
+  const ux = verdict('ux');
+  assert.deepEqual(failed(merge({ ...web, comments: [ux] })), []);
+  // A label ever put on the PR (prLabels) asks for kernel here; a collaborator cannot give it.
+  const raised = merge({ ...web, comments: [ux, verdict('kernel', undefined, 'pass', 'COLLABORATOR')], labels: ['ratchet-raise'] });
   assert.deepEqual(failed(raised), ['reviews']);
   assert.match(raised.find((c) => c.name === 'reviews').detail, /kernel: no verdict by the repository owner/);
-  assert.deepEqual(failed(merge({ ...lane, comments: [ux, verdict('kernel')], labels: ['ratchet-raise'] })), []);
+  assert.deepEqual(failed(merge({ ...web, comments: [ux, verdict('kernel')], labels: ['ratchet-raise'] })), []);
   // Without `labels`, the PR's current labels are read.
-  const current = { ...lane, pr: pr({ author_association: 'COLLABORATOR', labels: [{ name: 'ratchet-raise' }] }) };
+  const current = { ...web, pr: pr({ labels: [{ name: 'ratchet-raise' }] }) };
   assert.deepEqual(failed(merge({ ...current, comments: [ux] })), ['reviews']);
 });
 

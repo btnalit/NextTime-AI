@@ -186,9 +186,9 @@ test('a console request: its table rows and its own section, cut when it is long
 test('with GitHub: who claims it, and what merged that the stage does not record yet', () => {
   const merged = [{ number: 1902, title: 'feat(web): colours', body: null, merged_at: '2026-12-23T10:00:00Z' }];
   const open = [{ number: 1950, title: 'feat(goal): refute (RS3)', body: null }];
-  const lines = of('RS3', { github: { open, merged, claims: ['#1950 [主线车道] x — feat(goal): refute (RS3)'] } });
+  const lines = of('RS3', { github: { open, merged, claims: ['#1950 x — feat(goal): refute (RS3)'] } });
   assert.equal(under(lines, '要等的')[1], '- console-7a（车道 B）：已合入（#1902）');
-  assert.deepEqual(under(lines, '现在谁认领着'), ['- #1950 [主线车道] x — feat(goal): refute (RS3)']);
+  assert.deepEqual(under(lines, '现在谁认领着'), ['- #1950 x — feat(goal): refute (RS3)']);
   hasNot(lines, /没查 GitHub/);
   assert.deepEqual(under(of('RS3', { github: { open: [], merged: [], claims: [] } }), '现在谁认领着'), ['- 没有开放的 PR 认领它']);
   hasNot(of('RS3'), /认领着/);

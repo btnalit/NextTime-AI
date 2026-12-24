@@ -16,14 +16,12 @@
 // A review seat passes a head by a comment or review on the pull request carrying one line:
 //   <!-- review-verdict seat=<seat> head=<commit sha, 7+ hex> verdict=pass|block [ref=<token>] -->
 // Only comments and reviews by the repository's owner, members and collaborators are read: the
-// repository is public, and anyone can comment. Two accounts write here (docs/runbooks/dev-loop.md
-// §2.1, lanes): the owner's — the main lane, every one of its threads posting as the same user —
-// and a collaborator's, the console lane. A seat listed in the map's `delegableSeats` takes a
-// verdict from either; every other seat counts only a line the owner wrote, so the console lane
-// cannot pass its own PR for the credentials, kernel, pi, host-ci or docs seat. Within one account
-// a verdict is still bookkeeping against a missed review, not authentication. The latest counted
-// line of a seat counts. It covers the head while every later commit of the pull request only
-// merges the base branch in (isBaseMerge); any other push needs a new verdict.
+// repository is public, and anyone can comment. Of those, only a line the owner wrote counts, for
+// every seat (counted): nobody else can pass a pull request, their own included
+// (docs/runbooks/dev-loop.md §2.1). All the seats post as the owner, so a verdict is bookkeeping
+// against a missed review, not authentication. The latest counted line of a seat counts. It covers
+// the head while every later commit of the pull request only merges the base branch in
+// (isBaseMerge); any other push needs a new verdict.
 //
 // `ref` says what the verdict was judged against: the id of an input in docs/state/stage.json (a
 // design draft, a round of findings), or one of the map's `verdictRef.plain` (`dod`: the usability
@@ -68,13 +66,8 @@ export function trustedBodies(items) {
     .map((c) => ({ at: c.at, body: c.body, association: c.association }));
 }
 
-/**
- * Whether a verdict line for `seat` in `entry` counts: the owner's always; anyone else's (a
- * collaborator, or a bare body whose writer is unknown) only for a seat in `delegable`.
- */
-export function countsFor(seat, entry, delegable) {
-  return entry?.association === 'OWNER' || delegable.includes(seat);
-}
+/** Whether a verdict line in `entry` counts: only the owner's does, not a bare body whose writer is unknown. */
+export const counted = (entry) => entry?.association === 'OWNER';
 
 /**
  * Whether what a merge commit changed is only what its second parent brought in: `changed` are
@@ -100,13 +93,13 @@ export function bringsOnly(changed, brought) {
 export function unreadVerdicts(comments, counts = () => true) {
   const out = new Map();
   for (const entry of comments) {
+    if (!counts(entry)) continue;
     const body = (typeof entry === 'string' ? entry : entry?.body) ?? '';
     const read = new Map([...body.matchAll(VERDICT)].map((m) => [m.index, m[1]]));
     const code = [...body.matchAll(CODE)].map((m) => [m.index, m.index + m[0].length]);
     // Up to its end, or when it is not closed to the next comment or the end of the body.
     for (const { 0: text, index } of body.matchAll(/<!--\s*review[\s_-]*verdict(?:(?!<!--|-->)[^])*(?:-->)?/gi)) {
       const seat = read.get(index) ?? text.match(/\bseat[\s:=]+["']?([\w-]+)/i)?.[1].toLowerCase();
-      if (!counts(seat, entry)) continue;
       if (read.has(index)) out.delete(seat);
       else if (!code.some(([from, to]) => from < index && index < to)) out.set(seat, text.replace(/\s+/g, ' ').slice(0, 200));
     }
@@ -116,8 +109,8 @@ export function unreadVerdicts(comments, counts = () => true) {
 
 /**
  * The latest verdict of each seat as `{ head, verdict, ref, at }`, from comments in the order they
- * were posted. An entry is a body or `{ at, body, association }` (trustedBodies); `counts(seat,
- * entry)` drops a line that may not speak for its seat (countsFor). Without it every line counts.
+ * were posted. An entry is a body or `{ at, body, association }` (trustedBodies); `counts(entry)`
+ * drops one whose lines do not count (counted). Without it every line counts.
  * `ref` is there only when the line has one, `at` only when the entry has one.
  */
 export function latestVerdicts(comments, counts = () => true) {
@@ -125,7 +118,7 @@ export function latestVerdicts(comments, counts = () => true) {
   for (const entry of comments) {
     const { at, body } = typeof entry === 'string' || entry == null ? { body: entry } : entry;
     for (const m of (body ?? '').matchAll(VERDICT)) {
-      if (counts(m[1], entry)) out.set(m[1], { head: m[2], verdict: m[3], ...(m[4] && { ref: m[4] }), ...(at && { at }) });
+      if (counts(entry)) out.set(m[1], { head: m[2], verdict: m[3], ...(m[4] && { ref: m[4] }), ...(at && { at }) });
     }
   }
   return out;
@@ -316,8 +309,7 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, c
   const checks = commonChecks(pr, runs, behindBy, needsUx ? [...REQUIRED_CHECKS, 'web-e2e'] : REQUIRED_CHECKS, needsUx ? ['web-e2e'] : []);
   checks.splice(1, 0, check('ready', pr.draft ? ['still a draft: the author marks it ready'] : [], 'not a draft'));
 
-  const delegable = map.delegableSeats ?? [];
-  const verdicts = latestVerdicts(comments, (seat, entry) => countsFor(seat, entry, delegable));
+  const verdicts = latestVerdicts(comments, counted);
   const uncounted = latestVerdicts(comments);
   const missing = [];
   // Every verdict is checked against the commits after it; one the gate did not read is never
@@ -326,7 +318,7 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, c
   for (const seat of routed.seats) {
     const v = verdicts.get(seat);
     if (!v && uncounted.has(seat)) {
-      missing.push(`${seat}: no verdict by the repository owner — a collaborator's line counts only for ${delegable.join(', ') || 'no seat'} (dev-loop §2.1)`);
+      missing.push(`${seat}: no verdict by the repository owner — a line somebody else wrote does not count (dev-loop §2.1)`);
     } else if (!v) missing.push(`${seat}: no verdict`);
     else if (v.verdict !== 'pass') missing.push(`${seat}: ${v.verdict}`);
     else if (unread) missing.push(`${seat}: the gate read ${commits.length} of the pull request's ${pr.commits} commits, so it cannot check what came after ${v.head}`);
@@ -334,7 +326,7 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, c
       missing.push(`${seat}: passed ${v.head}, but the head ${pr.head.sha.slice(0, 8)} has later changes`);
     } else missing.push(...refProblems({ seat, verdict: v, rule: map.verdictRef, stage, pr }));
   }
-  for (const [seat, line] of unreadVerdicts(comments, (seat, entry) => countsFor(seat, entry, delegable))) {
+  for (const [seat, line] of unreadVerdicts(comments, counted)) {
     if (seat === undefined) missing.push(`a verdict line that names no seat: ${line} — correct the comment`);
     else if (routed.seats.includes(seat) || map.seats[seat] === undefined) missing.push(`${seat}: its last verdict line cannot be read, so it does not count: ${line} (dev-loop §3; one ref, no other words) — write it again`);
   }
@@ -347,8 +339,8 @@ export function mergeChecks({ pr, runs, behindBy, files, commits, isBaseMerge, c
 
   const stewardProblems = [];
   if (routed.stewardOnly.length > 0 && !steward) stewardProblems.push(`touches ${routed.stewardOnly.join(', ')} — only the steward's record PR does (--steward)`);
-  // The steward is the main lane's merge thread: a collaborator's pull request is never its record PR.
-  if (steward && pr.author_association !== 'OWNER') stewardProblems.push(`--steward: this pull request is not by the repository owner — the record PRs are the main lane's merge thread's (dev-loop §2.1)`);
+  // The steward writes as the owner: somebody else's pull request is never its record PR.
+  if (steward && pr.author_association !== 'OWNER') stewardProblems.push(`--steward: this pull request is not by the repository owner — only the merge thread writes record PRs (dev-loop §2.1)`);
   checks.push(check('steward-only', stewardProblems, routed.stewardOnly.length > 0 ? 'steward record PR' : 'hot docs untouched'));
   const needsHandoff = !steward && routed.risk !== 'R0';
   checks.push(
@@ -491,8 +483,8 @@ function main() {
         ...pages(`repos/${slug}/issues/${number}/comments`).map((c) => ({ at: c.created_at, body: c.body, association: c.author_association })),
         ...pages(`repos/${slug}/pulls/${number}/reviews`).map((c) => ({ at: c.submitted_at, body: c.body, association: c.author_association })),
       ]),
-      // The base branch's map, not the checkout's: a PR that changes the routing or delegableSeats
-      // is judged by the map it would replace (host-ci on #1684).
+      // The base branch's map, not the checkout's: a PR that changes the routing is
+      // judged by the map it would replace (host-ci on #1684).
       map: JSON.parse(fromBase(REVIEW_MAP)),
       // The base's inputs, for the same reason: a PR cannot add the input its verdict names.
       stage: stageText === undefined ? undefined : JSON.parse(stageText),

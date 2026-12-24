@@ -17,7 +17,7 @@
 // looked up. Exits 1 when the id is in no lane's queue, naming the closest ids.
 import { pathToFileURL } from 'node:url';
 import { claimBoard, describe, itemId, openPulls } from './claims.mjs';
-import { STATUS, STATUS_HISTORY, compareVersions, parseLegacyTable, readLoopState, readRepoFile, releaseTags, splitRow } from './guards/loop-ledger.mjs';
+import { STATUS, STATUS_HISTORY, compareVersions, parseLegacyTable, readRepoFile, releaseTags, splitRow } from './guards/loop-ledger.mjs';
 import { STAGE_STATE, queueItems, readStage } from './guards/stage-ledger.mjs';
 import { ghJson, stageProgress } from './loop-health.mjs';
 import { repoSlug } from './review-route.mjs';
@@ -204,9 +204,8 @@ function readGitHub(id, stage) {
   const slug = repoSlug();
   const open = openPulls(slug);
   const closed = ghJson(`repos/${slug}/pulls?state=closed&sort=updated&direction=desc&per_page=100`);
-  const paused = readLoopState().lanes?.console?.state === 'paused';
   const claims = claimBoard(open, queueItems(stage)).get(id) ?? [];
-  return { open, merged: closed.filter((p) => p.merged_at), claims: claims.map((pr) => describe(pr, paused)) };
+  return { open, merged: closed.filter((p) => p.merged_at), claims: claims.map((pr) => describe(pr)) };
 }
 
 function main() {
