@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // scripts/local-shot.mjs — looks at console pages on the local stack (scripts/local-stack.mjs up)
 // the way a UX reviewer does: light and dark, 1440 and 390 wide, one PNG each, and for each what a
-// picture hides: horizontal overflow, console errors, 403s, text without enough contrast.
+// picture hides: boxes that scroll sideways, text a box cuts off, console errors, 403s, text without
+// enough contrast.
 //
 //   node scripts/local-shot.mjs <output dir> [--as owner|admin] [--lang zh|en] '#/work/goals' ...
 //
@@ -119,6 +120,40 @@ export async function openPage(browser, storageState, { theme = 'light', width =
   return page;
 }
 
+/** Runs in the page. What the document's own width does not show, because the shell and its cards
+ *  clip: the boxes that scroll sideways (a wide table may, a pane or the page may not) and text
+ *  that a box cuts without an ellipsis. */
+function clipped() {
+  const sideways = [];
+  for (const el of document.querySelectorAll('*')) {
+    const past = el.scrollWidth - el.clientWidth;
+    const scrolls = el === document.documentElement || /auto|scroll/.test(getComputedStyle(el).overflowX);
+    if (past > 1 && scrolls && el.checkVisibility()) {
+      sideways.push(`${el.tagName.toLowerCase()}.${[...el.classList].join('.')} by ${past}px`);
+    }
+  }
+  const cut = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!node.data.trim() || !node.parentElement?.checkVisibility()) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const { right } = range.getBoundingClientRect();
+    for (let el = node.parentElement; el; el = el.parentElement) {
+      const style = getComputedStyle(el);
+      if (style.overflowX === 'visible') continue;
+      if (/auto|scroll/.test(style.overflowX) || style.textOverflow === 'ellipsis') break;
+      // A box of a pixel or two is text for screen readers.
+      if (el.clientWidth > 2 && right > el.getBoundingClientRect().right + 1) {
+        cut.push(node.data.trim().slice(0, 60));
+        break;
+      }
+    }
+  }
+  return { sideways, cut };
+}
+
 async function shoot(browser, state, { out, lang, routes }, [theme, width]) {
   const { AxeBuilder } = fromWeb('@axe-core/playwright');
   const page = await openPage(browser, state, { theme, width, lang });
@@ -135,14 +170,14 @@ async function shoot(browser, state, { out, lang, routes }, [theme, width]) {
     await page.waitForTimeout(400);
     const file = join(out, shotName(route, theme, width));
     await page.screenshot({ path: file });
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    );
+    const { sideways, cut } = await page.evaluate(clipped);
     const axe = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze();
     const faint = axe.violations.flatMap((violation) => violation.nodes.map((node) => node.target.join(' ')));
     lines.push(
-      `${file}\n  overflow ${overflow}px, errors ${problems.length}, low contrast ${faint.length}`,
+      `${file}\n  sideways ${sideways.length}, cut off ${cut.length}, errors ${problems.length}, low contrast ${faint.length}`,
       ...problems.splice(0).map((problem) => `  error: ${problem}`),
+      ...sideways.map((box) => `  scrolls sideways: ${box}`),
+      ...cut.slice(0, 5).map((text) => `  cut off: ${text}`),
       ...faint.slice(0, 5).map((target) => `  low contrast: ${target}`),
     );
   }

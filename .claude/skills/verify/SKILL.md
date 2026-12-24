@@ -22,8 +22,9 @@ description: 改完代码、推送之前，在云端会话里把 NextTime-AI 真
 ## 把系统跑起来
 
 ```bash
-node scripts/local-stack.mjs up      # 从零约 3 分钟；改了代码再跑一次就换上新的，数据留着
-node scripts/local-stack.mjs down    # 要一个干净的库时先 down 再 up
+node scripts/local-stack.mjs up         # 从零约 3 分钟；改了代码再跑一次就换上新的，数据留着，约两分半
+node scripts/local-stack.mjs up caddy   # 只改了控制台：只重建它，1 分钟内；内核是 up kernel
+node scripts/local-stack.mjs down       # 要一个干净的库时先 down 再 up
 ```
 
 它执行的就是 `.github/workflows/e2e.yml` 里起栈的那些步骤：同样的镜像、种子数据和账号，模型是假的，不花钱。
@@ -34,7 +35,10 @@ node scripts/local-stack.mjs down    # 要一个干净的库时先 down 再 up
 | 跑一条浏览器旅程或一个 spec | `node scripts/local-stack.mjs e2e journeys/11`（后面接 Playwright 自己的参数） |
 | 以所有者或运维的身份调一个能力 | `node scripts/local-stack.mjs cap list_goals '{}' --as operator` |
 | 读内核的库 | `node scripts/local-stack.mjs sql "select status from goal_runs"` |
-| 看页面：明暗、1440 与 390，带溢出、报错、对比度 | `node scripts/local-shot.mjs /tmp/shots '#/work/goals'`（平台页加 `--as admin`） |
+| 看页面：明暗、1440 与 390，带横向滚动、裁字、报错、对比度 | `node scripts/local-shot.mjs /tmp/shots '#/work/goals'`（平台页加 `--as admin`） |
+
+种子里的待审批动作是一次性的：`approvals.spec.ts` 和 `journeys/03` 批掉就没有了，重跑它们之前先 `down` 再 `up`。
+整套浏览器测试在本地要十几分钟，平时只跑受影响的，全套留给 CI。
 
 ## 按改动选做法
 

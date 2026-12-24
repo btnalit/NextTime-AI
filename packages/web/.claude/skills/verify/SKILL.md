@@ -10,7 +10,7 @@ description: 验收控制台改动（packages/web、design-system）：在跑着
 
 ## 看哪一份构建
 
-`up` 起的是正式构建，走 caddy，带内容安全策略，和 CI、主机一样。边改边看可以另开 vite dev，但最后一遍要在 `up` 的栈上看：
+`up` 起的是正式构建（改完只重建它：`up caddy`），走 caddy，带内容安全策略，和 CI、主机一样。边改边看可以另开 vite dev，但最后一遍要在 `up` 的栈上看：
 有的问题只在正式构建里出现。
 
 ## 1. 走用户的路
@@ -30,7 +30,8 @@ node scripts/local-shot.mjs /tmp/shots '#/work/goals' '#/work/approvals'
 node scripts/local-shot.mjs /tmp/shots --as admin '#/platform/overview'
 ```
 
-每张都打开看，不只看脚本报的数。脚本报出的溢出、报错、403、对比度，分清是这次带来的还是原来就有的，这次带来的都要清掉。
+每张都打开看，不只看脚本报的数。脚本报出的横向滚动、裁掉的字、报错、403、对比度，分清是这次带来的
+还是原来就有的，这次带来的都要清掉。宽表格可以横着滚，页面和列表栏不行。
 
 要点几下才到的状态（弹层、出错、空、加载中），写一个仓库外的临时脚本，从 `scripts/local-shot.mjs` 引 `launch`、`signIn`、`openPage`。
 

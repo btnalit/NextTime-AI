@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // scripts/local-stack.mjs — the CI web-e2e stack inside a cloud session's container, so an author
-// can check a change end to end before pushing it (.claude/skills/verify-*, docs/testing.md §4).
+// can check a change end to end before pushing it (.claude/skills/verify, docs/testing.md §4).
 //
-//   node scripts/local-stack.mjs up             build the images from the working tree, bring the
+//   node scripts/local-stack.mjs up [service...]
+//                                               build the images from the working tree, bring the
 //                                               stack up, seed it. Again after a change: rebuilds
-//                                               what changed, migrates, keeps the data
+//                                               (only the services named, if any: caddy serves the
+//                                               console), migrates, keeps the data
 //   node scripts/local-stack.mjs e2e [args...]  Playwright against it; args are Playwright's own
 //                                               (a file, -g <title>). No args: the whole suite
 //   node scripts/local-stack.mjs cap <capability> [json] [--as owner|operator]
 //                                               call one capability, print the answer
 //   node scripts/local-stack.mjs sql <query>    query the kernel's database
-//   node scripts/local-stack.mjs status         what is running, and what `e2e` and `shot` read
+//   node scripts/local-stack.mjs status         what is running, and where the logins and logs are
 //   node scripts/local-stack.mjs down           remove the containers, the data and the .env
 //
 // It does not describe the stack a second time: `up` runs the steps of .github/workflows/e2e.yml
@@ -213,14 +215,18 @@ function runStep(step) {
   return { status: result.status, output: masked(`${result.stdout}${result.stderr}`) };
 }
 
-/** The workflow's build step, through copies of the Dockerfiles that trust the session's CA. */
-function buildImages(step) {
+/** The workflow's build step, through copies of the Dockerfiles that trust the session's CA.
+ *  `only` names the services to build; empty builds them all. */
+function buildImages(step, only) {
   const ca = process.env.NODE_EXTRA_CA_CERTS;
   const args = [...COMPOSE];
   const config = JSON.parse(docker([...COMPOSE, 'config', '--format', 'json']).stdout);
   const listed = /\bbuild\s+([a-z0-9 -]+)/.exec(step.run)[1].trim().split(/\s+/);
   // `up` builds this one on the runner, on first use.
-  const services = [...new Set([...listed, 'ci-self-gate'])];
+  const all = [...new Set([...listed, 'ci-self-gate'])];
+  const unknown = only.filter((service) => !all.includes(service));
+  if (unknown.length > 0) return { status: 1, output: `no image for ${unknown.join(', ')}; there are: ${all.join(', ')}` };
+  const services = only.length > 0 ? only : all;
   if (ca) {
     mkdirSync(join(STATE, 'ca'), { recursive: true });
     writeFileSync(join(STATE, 'ca/ca.crt'), readFileSync(ca));
@@ -241,8 +247,9 @@ function buildImages(step) {
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
 
-async function up() {
+async function up(only) {
   const refresh = existsSync(READY);
+  if (!refresh && only.length > 0) fail('the first `up` builds everything: leave the service out');
   const install = spawnSync('pnpm', ['install', '--frozen-lockfile'], { cwd: REPO, encoding: 'utf8' });
   if (install.status !== 0) fail(`pnpm install failed:\n${install.stdout}${install.stderr}`);
   mkdirSync(join(STATE, 'tmp'), { recursive: true });
@@ -259,7 +266,7 @@ async function up() {
   if (refresh) steps = steps.filter((step) => REFRESH_STEPS.includes(step.name));
   for (const step of steps) {
     const start = Date.now();
-    const { status, output } = step.name === BUILD_STEP ? buildImages(step) : runStep(step);
+    const { status, output } = step.name === BUILD_STEP ? buildImages(step, only) : runStep(step);
     appendFileSync(LOG, `\n=== ${step.name}\n${output}`, { mode: 0o600 });
     console.log(`${status === 0 ? 'ok  ' : 'FAIL'} ${String(Math.round((Date.now() - start) / 1000)).padStart(4)}s  ${step.name}`);
     if (status !== 0) {
@@ -376,7 +383,7 @@ function status() {
 
 async function main([command, ...args]) {
   if (!['up', 'e2e', 'cap', 'sql', 'status', 'down'].includes(command)) {
-    fail('usage: up | e2e [playwright args] | cap <capability> [json] [--as owner|operator] | sql <query> | status | down');
+    fail('usage: up [service ...] | e2e [playwright args] | cap <capability> [json] [--as owner|operator] | sql <query> | status | down');
   }
   if (process.env.CLAUDE_CODE_REMOTE === 'true') {
     mkdirSync(STATE, { recursive: true, mode: 0o700 });
@@ -396,7 +403,7 @@ async function main([command, ...args]) {
     const running = docker([...COMPOSE, 'ps', '--status', 'running', '--services']).stdout.split('\n');
     if (!running.includes('kernel')) fail('the stack has stopped (the container slept): node scripts/local-stack.mjs up');
   }
-  if (command === 'up') await up();
+  if (command === 'up') await up(args);
   else if (command === 'down') clear();
   else if (command === 'e2e') e2e(args);
   else if (command === 'cap') await cap(args);
