@@ -170,7 +170,9 @@ function RevisionItem({
           <ul className="stack-s">
             {revision.citedPrecedents.map((precedent) => (
               <li key={precedent.goalRunId} data-precedent={precedent.goalRunId}>
-                <a href={hrefs.goal(precedent.goalRunId)}>{excerpt(precedent.statement, 80)}</a>
+                <a href={hrefs.goal(precedent.goalRunId)} className="link-inline">
+                  {excerpt(precedent.statement, 80)}
+                </a>
                 <span
                   className={precedent.polarity === 'negative' ? 'text-warn' : 'text-3'}
                   data-polarity={precedent.polarity}
