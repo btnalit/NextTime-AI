@@ -8,7 +8,6 @@ import type { PoolClient } from 'pg';
 import { redactedForAudit } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
-import { enqueue } from '../../substrate/outbox/index.js';
 import {
   AdminAgentRefused,
   adminAgentRefusal,
@@ -26,7 +25,9 @@ import {
   assertNoSealHold,
   sealWithholds,
 } from '../eval-seal/index.js';
+import { createOrReuseWebSession } from '../gateway/auth.js';
 import { publishChatPushEvent } from './push.js';
+import { enqueueTurnStarted, initialTurnStatus, lockAgentTurns } from './turn-queue.js';
 
 /**
  * application/chat/service: Chat/Turn persistence (design doc §5.1.3 Chat/Turn, §8.1
@@ -72,11 +73,12 @@ export class ChatNotFoundError extends Error {
   }
 }
 
-/** Thrown by `sendChatMessage` when the Chat already has a Turn in `status = 'running'` — the
- *  partial unique index `activities_one_running_turn_per_chat_uidx`
- *  (migrations/core/0008_chat_messages.sql) is the actual enforcement mechanism; this error is
- *  just what a caught unique-violation on it is translated into (§9.4 "进行中时 send_chat_message
- *  被拒"). */
+/** Thrown by `sendChatMessage` when the Chat already has a Turn that has not ended — running, or
+ *  waiting in the queue (legacy 1180). The partial unique indexes
+ *  `activities_one_running_turn_per_chat_uidx` (migrations/core/0008_chat_messages.sql) and
+ *  `activities_one_open_turn_per_chat_uidx` (0072_turn_queue.sql) are the actual enforcement
+ *  mechanism; this error is just what a caught unique-violation on them is translated into (§9.4
+ *  "进行中时 send_chat_message 被拒"). */
 export class TurnAlreadyRunningError extends Error {
   constructor(chatId: string) {
     super(`chat ${chatId} already has a Turn in progress`);
@@ -95,7 +97,11 @@ export class ChatArchivedError extends Error {
   }
 }
 
-const ONE_RUNNING_TURN_PER_CHAT_CONSTRAINT = 'activities_one_running_turn_per_chat_uidx';
+/** Either is what a second unfinished Turn of one Chat runs into (a new `running` one both). */
+const ONE_TURN_PER_CHAT_CONSTRAINTS = [
+  'activities_one_running_turn_per_chat_uidx',
+  'activities_one_open_turn_per_chat_uidx',
+] as const;
 
 /** Legacy 673: a key already names a message of this Chat that was sent with another text, or by
  *  another person — the call is refused, nothing written. Maps to 409 `idempotency_key_reused`
@@ -148,6 +154,9 @@ export interface ChatRow {
    *  (migrations/core/0008_chat_messages.sql) `sendChatMessage` relies on to keep one Turn per
    *  Chat, read back here instead of written anywhere new. */
   readonly hasRunningTurn: boolean;
+  /** Legacy 1180: whether this Chat has a Turn in `status='queued'` — waiting for the person's agent
+   *  to finish another of their Chats (turn-queue.ts). */
+  readonly hasQueuedTurn: boolean;
   /** S11 AA4c (migrations/core/0053): the agent that holds the Chat — `entry`, or a platform
    *  administrator's `admin_agent` (private, in a trial workspace). Never changes. */
   readonly agentKind: ChatAgentKind;
@@ -185,6 +194,7 @@ interface ChatDbRow {
   archived_at: Date | null;
   last_activity_at: Date;
   has_running_turn: boolean;
+  has_queued_turn: boolean;
   agent_kind: ChatAgentKind;
 }
 
@@ -215,9 +225,9 @@ const CHAT_MESSAGE_COLUMNS_M = CHAT_MESSAGE_COLUMNS.split(', ')
 // splice of a stale `renameChat`/`setChatArchived` result would otherwise silently regress these
 // two fields in the console's own cache right after the very write that's supposed to keep it
 // current (`chat-lifecycle.ts`'s `spliceChat`). Every call site aliases the source row `c`. The
-// running-Turn lookup reuses the exact index `sendChatMessage`'s one-running-Turn-per-Chat guard
-// already maintains (`activities_one_running_turn_per_chat_uidx`, migrations/core/
-// 0008_chat_messages.sql), so this is an index-backed lookup, not a new scan pattern.
+// unfinished-Turn lookup reuses the exact index `sendChatMessage`'s one-Turn-per-Chat guard
+// already maintains (`activities_one_open_turn_per_chat_uidx`, migrations/core/
+// 0072_turn_queue.sql), so this is an index-backed lookup, not a new scan pattern.
 const CHAT_ACTIVITY_JOIN_SQL = `
   left join lateral (
     select max(cm.created_at) as last_message_at
@@ -225,14 +235,15 @@ const CHAT_ACTIVITY_JOIN_SQL = `
     where cm.workspace_id = c.workspace_id and cm.chat_id = c.id
   ) m on true
   left join lateral (
-    select true as running
+    select a.status
     from activities a
     where a.workspace_id = c.workspace_id and a.chat_id = c.id
-      and a.kind = 'agent_turn' and a.status = 'running'
+      and a.kind = 'agent_turn' and a.status in ('running', 'queued')
     limit 1
   ) r on true`;
 const CHAT_ACTIVITY_SELECT_SQL = `coalesce(m.last_message_at, c.created_at) as last_activity_at,
-    coalesce(r.running, false) as has_running_turn`;
+    coalesce(r.status = 'running', false) as has_running_turn,
+    coalesce(r.status = 'queued', false) as has_queued_turn`;
 const CHAT_COLUMNS_C =
   'c.workspace_id, c.id, c.owner_principal_id, c.title, c.visibility, c.created_at, c.archived_at, c.agent_kind';
 
@@ -247,6 +258,7 @@ function mapChatRow(row: ChatDbRow): ChatRow {
     archivedAt: row.archived_at,
     lastActivityAt: row.last_activity_at,
     hasRunningTurn: row.has_running_turn,
+    hasQueuedTurn: row.has_queued_turn,
     agentKind: row.agent_kind,
   };
 }
@@ -364,12 +376,13 @@ export async function newChat(
   input: NewChatInput,
 ): Promise<ChatRow> {
   // A brand-new Chat has no messages and no Turn yet — `lastActivityAt` is just its own
-  // `created_at`, `hasRunningTurn` is always false, both known without a join (see `listChats`'s
-  // own comment for why those two are computed there instead of stored).
+  // `created_at`, `hasRunningTurn` and `hasQueuedTurn` are always false, all known without a join
+  // (see `listChats`'s own comment for why those are computed there instead of stored).
   const result = await client.query<ChatDbRow>(
     `insert into chats (workspace_id, owner_principal_id, title, agent_kind)
      values ($1, $2, $3, $4)
-     returning ${CHAT_COLUMNS}, created_at as last_activity_at, false as has_running_turn`,
+     returning ${CHAT_COLUMNS}, created_at as last_activity_at, false as has_running_turn,
+       false as has_queued_turn`,
     [workspaceId, principalId, input.title ?? null, input.agentKind ?? 'entry'],
   );
   const row = result.rows[0];
@@ -617,7 +630,8 @@ export interface SendChatMessageResult {
   readonly turnId: string;
   /** `false`: the message was sent before with this key, and this call started nothing. */
   readonly changed: boolean;
-  /** The Turn's status now: `running` for a message just sent. */
+  /** The Turn's status now: for a message just sent `running`, or `queued` while the person's agent
+   *  is on another of their Chats (turn-queue.ts). */
   readonly turnStatus: TurnStatus;
   /** C-005 AT2: the attachments this message now carries, as they read once it is sent — to push
    *  (`chat.attachment`) after the commit. Empty for a message sent again under its key. */
@@ -690,6 +704,10 @@ async function resentMessage(
  * transaction, and this function never calls an `AgentRuntime` itself (design doc §7.10 "outbox
  * domain events are the coupling mechanism" — `application/host-bridge`'s `TurnStarted` consumer
  * does that, from the outbox, in a separate transaction entirely).
+ *
+ * Legacy 1180: while the person's agent is on another of their Chats, or another message of theirs
+ * already waits for it, the Turn is inserted `queued` and no `TurnStarted` is written yet:
+ * turn-queue.ts starts it when its place comes.
  *
  * Legacy 673: with an `idempotencyKey`, a message already sent with it on this Chat is returned
  * (`changed: false`, its Turn's status now) and nothing is started — no Turn, no message, no
@@ -805,10 +823,28 @@ async function startTurn(
   // Turn started while the person's container is being stopped is kept from it at delivery
   // (host-bridge/turn-started-consumer.ts tries the rolling lock first), not here: nothing waits
   // on the stop with this transaction open.
+  //
+  // Legacy 1180: an entry Turn records the person's `web` session it was sent in instead
+  // (`sentInSessionId`). The runtime issues the Turn's Handle only while that session is not
+  // revoked, however long the message waited (`ensureEntryHandle`,
+  // host-bridge/agent-host-runtime.ts): a password reset, a disable or a removed membership takes
+  // back what was sent before it. A role change leaves `web` sessions alone, and the Turn starts
+  // with the new role.
   let adminSessionId: string | undefined;
+  let sentInSessionId: string | undefined;
   if (chat.agentKind === 'admin_agent') {
     adminSessionId = await openAdminAgentSession(client, workspaceId, principalId);
+  } else {
+    sentInSessionId = (await createOrReuseWebSession(client, { workspaceId, id: principalId })).id;
   }
+
+  const agent = {
+    workspaceId,
+    principalId,
+    agentKind: adminSessionId === undefined ? 'entry' : 'admin_agent',
+  } as const;
+  await lockAgentTurns(client, agent);
+  const turnStatus = await initialTurnStatus(client, agent);
 
   let turnId: string;
   try {
@@ -816,13 +852,17 @@ async function startTurn(
       kind: 'agent_turn',
       chatId: input.chatId,
       principalId,
-      ...(adminSessionId === undefined
-        ? {}
-        : { metadata: { sessionKind: 'admin_agent', sessionId: adminSessionId } }),
+      status: turnStatus,
+      metadata: {
+        ...(adminSessionId === undefined
+          ? { sentInSessionId }
+          : { sessionKind: 'admin_agent', sessionId: adminSessionId }),
+        startAttempt: turnStatus === 'running' ? 1 : 0,
+      },
     });
     turnId = turn.id;
   } catch (err) {
-    if (isUniqueViolation(err, ONE_RUNNING_TURN_PER_CHAT_CONSTRAINT)) {
+    if (ONE_TURN_PER_CHAT_CONSTRAINTS.some((name) => isUniqueViolation(err, name))) {
       throw new TurnAlreadyRunningError(input.chatId);
     }
     throw err;
@@ -842,21 +882,19 @@ async function startTurn(
     await autoTitleChat(client, workspaceId, input.chatId, input.text);
   }
 
-  await enqueue(client, {
-    type: 'TurnStarted',
-    workspaceId,
-    chatId: input.chatId,
-    turnId,
-    principalId,
-    // lane-1 P2 fix: a reference into chat_messages (RLS-scoped), not the message text inline —
-    // see shared/src/events.ts's TurnStartedEvent doc comment.
-    chatMessageId: message.id,
-    ...(adminSessionId === undefined
-      ? {}
-      : { agentKind: 'admin_agent', sessionId: adminSessionId }),
-  });
+  if (turnStatus === 'running') {
+    await enqueueTurnStarted(client, {
+      workspaceId,
+      chatId: input.chatId,
+      turnId,
+      principalId,
+      chatMessageId: message.id,
+      startAttempt: 1,
+      ...(adminSessionId === undefined ? {} : { adminSessionId }),
+    });
+  }
 
-  return { message, turnId, changed: true, turnStatus: 'running', carriedAttachments };
+  return { message, turnId, changed: true, turnStatus, carriedAttachments };
 }
 
 // -------------------------------------------------------------------------------------------
@@ -1068,27 +1106,32 @@ export async function setChatArchived(
 }
 
 // -------------------------------------------------------------------------------------------
-// findRunningTurn — used by stopAgent (application/gateway/handlers.ts, which also owns the
+// findOpenTurn — used by stopAgent (application/gateway/handlers.ts, which also owns the
 // AgentRuntime.stopTurn call — see that file's doc comment for why the runtime dependency lives
 // there and not in this module).
 // -------------------------------------------------------------------------------------------
 
-export interface RunningTurn {
+export interface OpenTurn {
   readonly id: string;
+  readonly status: 'queued' | 'running';
 }
 
-export async function findRunningTurn(
+/** The Chat's Turn that has not ended, its row locked: a queued Turn about to start waits for the
+ *  caller (or the caller sees it `running`), so a stop never ends one as queued that the runtime
+ *  has just been given. */
+export async function findOpenTurn(
   client: PoolClient,
   workspaceId: string,
   chatId: string,
-): Promise<RunningTurn | null> {
-  const result = await client.query<{ id: string }>(
-    `select id from activities
-     where workspace_id = $1 and chat_id = $2 and kind = 'agent_turn' and status = 'running'`,
+): Promise<OpenTurn | null> {
+  const result = await client.query<OpenTurn>(
+    `select id, status from activities
+     where workspace_id = $1 and chat_id = $2 and kind = 'agent_turn'
+       and status in ('running', 'queued')
+     for update`,
     [workspaceId, chatId],
   );
-  const row = result.rows[0];
-  return row === undefined ? null : { id: row.id };
+  return result.rows[0] ?? null;
 }
 
 // -------------------------------------------------------------------------------------------

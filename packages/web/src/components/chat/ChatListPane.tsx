@@ -51,6 +51,9 @@ function latestAdminAgentChat(chats: readonly ChatSummary[]): ChatSummary | unde
 /** What the collapse and expand buttons control (`aria-controls`); one pane is on a page. */
 export const CHAT_LIST_PANE_ID = 'chat-list-pane';
 
+/** How often the list is read again while one of its Chats is being answered or waits. */
+const OPEN_TURN_REFRESH_MS = 5_000;
+
 const SEARCH_ICON_PATH = 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35';
 
 /**
@@ -99,6 +102,27 @@ export function ChatListPane({
     for (const chat of all ?? []) (isArchived(chat) ? archived : active).push(chat);
     return { active, archived };
   }, [all]);
+  // A Turn's start and end reach only the Chat's own page, so 「运行中」 and 「排队中」 are read again
+  // until no Chat here has either. A read that fails leaves the list as it is.
+  const hasOpenTurn = split.active.some((chat) => chat.hasRunningTurn || chat.hasQueuedTurn);
+  const { mutate } = chats;
+  useEffect(() => {
+    if (!hasOpenTurn) return;
+    let current = true;
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      load().then(
+        (list) => {
+          if (current) mutate(() => list);
+        },
+        () => {},
+      );
+    }, OPEN_TURN_REFRESH_MS);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [hasOpenTurn, load, mutate]);
   const byFilter = filter === 'active' ? split.active : split.archived;
   const query = search.trim().toLowerCase();
   const visible = useMemo(
@@ -363,7 +387,10 @@ export function ChatListPane({
                             />
                           </div>
                         </div>
-                        {archived || chat.hasRunningTurn || chat.agentKind === 'admin_agent' ? (
+                        {archived ||
+                        chat.hasRunningTurn ||
+                        chat.hasQueuedTurn ||
+                        chat.agentKind === 'admin_agent' ? (
                           <div className="chat-row-line2 text-3">
                             {archived ? (
                               <span className="row-wrap">
@@ -386,6 +413,17 @@ export function ChatListPane({
                                 data-testid="chat-running-chip"
                               >
                                 {t('运行中', 'Running')}
+                              </span>
+                            ) : chat.hasQueuedTurn ? (
+                              <span
+                                className="chip chip-s chip-neutral"
+                                data-testid="chat-queued-chip"
+                                title={t(
+                                  '智能体正在处理另一个对话，答完后自动开始',
+                                  'The agent is on another chat; this one starts by itself after it',
+                                )}
+                              >
+                                {t('排队中', 'Waiting')}
                               </span>
                             ) : null}
                             {chat.agentKind === 'admin_agent' ? (

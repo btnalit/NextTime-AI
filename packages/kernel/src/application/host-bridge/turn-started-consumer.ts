@@ -183,6 +183,7 @@ export function registerTurnStartedConsumer(
       principalId: event.principalId,
       prompt: withTurnIdMarker(event.turnId, prompt.text),
       ...(prompt.images.length > 0 ? { images: prompt.images } : {}),
+      ...(event.startAttempt === undefined ? {} : { startAttempt: event.startAttempt }),
       ...(event.agentKind === 'admin_agent'
         ? { agentKind: event.agentKind, ...(event.sessionId ? { sessionId: event.sessionId } : {}) }
         : {}),

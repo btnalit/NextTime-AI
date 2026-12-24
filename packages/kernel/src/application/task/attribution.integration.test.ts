@@ -165,6 +165,12 @@ describe.runIf(DATABASE_URL !== undefined)(
           [workspaceId, principalId, visibility],
         );
         const chatId = chat.rows[0]?.id as string;
+        // One running Turn per agent (core 0072): the one before it is over.
+        await client.query(
+          `update activities set status = 'completed', ended_at = now()
+           where workspace_id = $1 and started_by = $2 and kind = 'agent_turn' and status = 'running'`,
+          [workspaceId, principalId],
+        );
         const turn = await client.query<{ id: string }>(
           `insert into activities (workspace_id, kind, chat_id, status, started_by, ended_at)
          values ($1, 'agent_turn', $2, $3, $4, case when $3 = 'running' then null else now() end)
@@ -418,7 +424,7 @@ describe.runIf(DATABASE_URL !== undefined)(
             }),
           ),
         );
-        // Meanwhile the user started a Turn in another chat; the gateway would pass that one.
+        // Meanwhile that Turn ended and one in another chat runs; the gateway would pass that one.
         const { turnId: otherTurn } = await insertTurn(ownerId, 'running');
 
         const nested = await invokeWorker(

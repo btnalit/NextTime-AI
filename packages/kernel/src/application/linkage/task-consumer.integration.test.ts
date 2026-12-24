@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CapabilityScope, HandleClaims } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
 import type {
@@ -229,6 +229,17 @@ describe.runIf(DATABASE_URL !== undefined)(
       workerDefinitionId = proposed.id;
     });
 
+    // One running Turn per agent (core 0072): a test's Turn is over with it.
+    afterEach(() =>
+      inTx(ownerId, (client) =>
+        client.query(
+          `update activities set status = 'completed', ended_at = now()
+           where workspace_id = $1 and kind = 'agent_turn' and status = 'running'`,
+          [workspaceId],
+        ),
+      ),
+    );
+
     afterAll(async () => {
       await pool.end();
     });
@@ -338,6 +349,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         }),
       );
       expect(otherChatContext.tasks).toHaveLength(0);
+      await inTx(ownerId, (client) => endActivity(client, workspaceId, otherTurn.id, 'completed'));
 
       const nextTurn = await inTx(ownerId, (client) =>
         startActivity(client, workspaceId, {
@@ -377,8 +389,6 @@ describe.runIf(DATABASE_URL !== undefined)(
         }),
       );
       expect(afterAck.tasks).toHaveLength(0);
-      await inTx(ownerId, (client) => endActivity(client, workspaceId, turnAfter.id, 'completed'));
-      await inTx(ownerId, (client) => endActivity(client, workspaceId, otherTurn.id, 'completed'));
     });
 
     it('redelivering the identical outbox row does not duplicate the context item (unique index); its summary reads as the result does', async () => {

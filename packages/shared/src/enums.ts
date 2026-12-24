@@ -457,6 +457,35 @@ export type EvaluationStartRefusal = (typeof EVALUATION_START_REFUSAL_VALUES)[nu
 export const EvaluationStartRefusalSchema = asEnum(EVALUATION_START_REFUSAL_VALUES);
 
 /**
+ * Why a Turn ended without its agent ever being given the message (`system.turn_not_started` in its
+ * chat): the evaluation seal's two (above), and legacy 1180's — before it such a Turn ended `failed`
+ * and the chat said nothing, which read as an agent that never answers:
+ *   - `not_allowed`: the person may not run this agent now (the admin agent is switched off, their
+ *     administration ended, or the session the message was sent under did);
+ *   - `access_revoked`: the access the message was sent with was taken back since (a password reset or
+ *     change, an account, membership or workspace that was disabled) — the person may use the agent
+ *     again, and sends the message again if they want it answered;
+ *   - `agent_unavailable`: no agent host is connected to the kernel;
+ *   - `agent_busy`: the agent never became free (it kept reporting another Turn);
+ *   - `waited_too_long`: the message waited in the queue past the platform's limit (an hour), and an
+ *     answer that late is not what was asked for;
+ *   - `agent_start_failed`: the agent could not be prepared or started, or did not take the message
+ *     in time.
+ * A kind, never the error's own text.
+ */
+export const TURN_NOT_STARTED_REASON_VALUES = [
+  ...EVALUATION_START_REFUSAL_VALUES,
+  'not_allowed',
+  'access_revoked',
+  'agent_unavailable',
+  'agent_busy',
+  'waited_too_long',
+  'agent_start_failed',
+] as const;
+export type TurnNotStartedReason = (typeof TURN_NOT_STARTED_REASON_VALUES)[number];
+export const TurnNotStartedReasonSchema = asEnum(TURN_NOT_STARTED_REASON_VALUES);
+
+/**
  * How one metered model call ended (`llm_usage.status`; llm-proxy's `LlmUsageRecord.status`). The
  * column stays free text (migrations/llm-usage/0001's header) and the kernel accepts any non-empty
  * value, so a record from a newer llm-proxy is never refused; these are the values the platform
@@ -661,10 +690,18 @@ export const PrincipalRefusalReasonSchema = asEnum(PRINCIPAL_REFUSAL_REASON_VALU
 
 /**
  * Turn status (design doc §9.2 DDL `activities(kind='agent_turn', status in (...))`, §13 "Turn 非法
- * 转移被拒"): `running → completed | interrupted | failed`, every end state terminal. The same three
- * end states a `turnEnded` runtime event and the `TurnCompleted` outbox event carry.
+ * 转移被拒"): `queued → running → completed | interrupted | failed`, every end state terminal. The
+ * same three end states a `turnEnded` runtime event and the `TurnCompleted` outbox event carry.
+ * `queued` (legacy 1180): the message is in the chat, and its Turn waits because the person's agent
+ * — one process, one Turn at a time — is answering another of their chats.
  */
-export const TURN_STATUS_VALUES = ['running', 'completed', 'interrupted', 'failed'] as const;
+export const TURN_STATUS_VALUES = [
+  'queued',
+  'running',
+  'completed',
+  'interrupted',
+  'failed',
+] as const;
 export type TurnStatus = (typeof TURN_STATUS_VALUES)[number];
 export const TurnStatusSchema = asEnum(TURN_STATUS_VALUES);
 

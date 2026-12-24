@@ -238,6 +238,11 @@
   font-weight: 600;
 }
 
+/* Grey on the selection's tint is under 4.5:1 in the dark theme. */
+.chat-row-item-selected .chip-neutral {
+  color: var(--text-2);
+}
+
 .chat-row-time {
   flex-shrink: 0;
   font-size: var(--fs-12);
@@ -802,6 +807,19 @@
   font-size: var(--fs-13);
 }
 
+/* Legacy 1180: a message waiting for the agent to finish another chat. A state, not a message: the
+   quiet box of a status line, in the reply's place, wrapping where the column is narrow. */
+.chat-queued {
+  align-self: flex-start;
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
 .jump-latest {
   position: sticky;
   bottom: var(--space-3);
@@ -1101,6 +1119,10 @@
 
 .turn-badge-running {
   color: var(--accent);
+}
+
+.turn-badge-queued {
+  color: var(--text-2);
 }
 
 .turn-badge-failed {

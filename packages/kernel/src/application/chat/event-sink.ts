@@ -21,6 +21,7 @@ import {
   redactToolArgs,
   redactToolResult,
 } from './tool-call-record.js';
+import { requeueTurn } from './turn-queue.js';
 import {
   type EndedTurn,
   type MessagePersistFailure,
@@ -528,6 +529,40 @@ export function createChatEventSink(deps: ChatEventSinkDeps): AgentRuntimeEventS
             unrecordedFailures.delete(event.turnId);
           }
           publishTurnEnded(ended);
+          return;
+        }
+
+        case 'agentBusy': {
+          // Legacy 1180: the agent never got this Turn's message. Back to the queue, at its place —
+          // unless the person has asked to stop it, or it has been refused too often to go on
+          // waiting for an agent that never becomes free.
+          const outcome = await withWorkspace(
+            deps.pool,
+            { workspaceId: event.workspaceId, principalId: event.principalId },
+            async (client) => {
+              const requeued = await requeueTurn(
+                client,
+                event.workspaceId,
+                event.turnId,
+                event.startAttempt,
+              );
+              if (requeued === 'queued' || requeued === 'not_running') return requeued;
+              return requeued === 'stop_requested'
+                ? endTurn(client, event.workspaceId, event.turnId, 'interrupted')
+                : endTurn(client, event.workspaceId, event.turnId, 'failed', {
+                    notStarted: 'agent_busy',
+                  });
+            },
+          );
+          if (outcome === 'queued') {
+            publishChatPushEvent({
+              type: 'chat.metadata',
+              chatId: event.chatId,
+              metadata: { turnId: event.turnId, turnStatus: 'queued' },
+            });
+          } else if (outcome !== 'not_running') {
+            publishTurnEnded(outcome);
+          }
           return;
         }
       }

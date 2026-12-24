@@ -265,6 +265,20 @@ ephemeral 与 disabled 工作区的 Source 不计（本就该安静）。采集�
 `HOST_INVENTORY_FAILURE_STREAK_ALERT`（缺省 3）轮后变成 `level: "error", message: "collector failing
 repeatedly"`——`docker compose logs collector-host-inventory | grep 'failing repeatedly'` 即可。
 
+**对话一直「排队中」（遗留 1180）**：一个人的入口智能体（管理员智能体同理）一次只答一条消息，他在别的对话里发的排队，
+前一轮答完自动开始，每 15 秒还有一次巡查兜底。`nexttime_invariant_violations{invariant="ops.turn_queue_stuck"}` 大于 0，
+表示有人的智能体有在等的、没有在跑的，而且超过 5 分钟没有任何一轮开始。先看 agent-host：没连上时一轮也不开始，连上后自己接着走；
+它健康就看 kernel 日志里含 `turn queue` 的行。正常排队时在跑的那一轮不会让它报警。谁在等、等了多久：
+
+```sql
+select workspace_id, started_by, coalesce(metadata ->> 'sessionKind', 'entry') as agent, chat_id, id, status,
+  created_at as sent_at, started_at
+from activities where kind = 'agent_turn' and status in ('running', 'queued')
+order by workspace_id, started_by, created_at;
+```
+
+不用手工改这张表：不想等的由本人在对话里点「取消排队」；等满一小时的自动记为没有回答，原因写在对话里。
+
 ## 8. 验证
 
 ```bash

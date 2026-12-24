@@ -8,7 +8,7 @@ import type { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../../adapters/db/pool.js';
-import { newChat } from '../../../application/chat/index.js';
+import { endTurn, newChat } from '../../../application/chat/index.js';
 import {
   generateEphemeralHandleKeyPair,
   issueHandle,
@@ -182,6 +182,77 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       const turnIdColumn = await readTurnId(workspaceId, principalId, jti);
       expect(turnIdColumn).toBe(turnId);
+    });
+
+    // Legacy 1180: a queued Turn starts within a second of the end of the one before it, and
+    // llm-proxy reports in batches, so the last calls of one conversation arrive during the next.
+    it('credits a call to the Turn it was made in when its report arrives during the next one, and the next one’s refusals are still told', async () => {
+      const workspaceId = await adminInsertWorkspace('llm-usage-route-back-to-back-turns-test');
+      const principalId = await adminInsertPrincipal(workspaceId);
+      const sessionId = await insertSession(workspaceId, principalId);
+      const jti = await issueTestHandle(workspaceId, principalId, sessionId);
+      app = Fastify();
+      await registerLlmUsageRoutes(app, { pool });
+      const end = (turnId: string) =>
+        withWorkspace(pool, { workspaceId, principalId }, (client) =>
+          endTurn(client, workspaceId, turnId, 'completed'),
+        );
+      const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+      const base = {
+        workspaceId,
+        sessionId,
+        jti,
+        provider: 'example-provider',
+        model: 'example-model',
+      };
+      const report = async (...records: LlmUsageRecord[]) => {
+        const res = await app?.inject({
+          method: 'POST',
+          url: '/internal/llm-usage',
+          payload: records,
+        });
+        expect(res?.json()).toMatchObject({ ok: true, result: { inserted: records.length } });
+      };
+
+      const first = await startRunningTurn(workspaceId, principalId);
+      await pause();
+      const answeredAt = new Date().toISOString();
+      await pause();
+      await end(first);
+      const second = await startRunningTurn(workspaceId, principalId);
+      await pause();
+      // The second Turn's only call is refused: the first one's spent the budget.
+      await report({
+        ...base,
+        requestId: randomUUID(),
+        inputTokens: 0,
+        outputTokens: 0,
+        startedAt: new Date().toISOString(),
+        status: 'refused',
+        refusalScope: 'workspace_daily_cost',
+      });
+      await report({
+        ...base,
+        requestId: randomUUID(),
+        inputTokens: 100,
+        outputTokens: 50,
+        startedAt: answeredAt,
+        status: 'completed',
+      });
+
+      const credited = await withWorkspace(pool, { workspaceId, principalId }, (client) =>
+        client.query<{ turn_id: string; status: string }>(
+          'select turn_id, status from llm_usage where workspace_id = $1 order by status',
+          [workspaceId],
+        ),
+      );
+      expect(credited.rows).toEqual([
+        { turn_id: first, status: 'completed' },
+        { turn_id: second, status: 'refused' },
+      ]);
+      // Credited to the second, the answered call would read as its own: `completed`, no reply, and
+      // no reason in the Chat.
+      expect(await end(second)).toMatchObject({ status: 'failed' });
     });
 
     // R-68 (L1-11): usage still queued in llm-proxy for a workspace that has since been purged

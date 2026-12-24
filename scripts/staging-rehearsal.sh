@@ -621,10 +621,15 @@ EOF
   # The entry agent's share, by where a call sits in its Turn (legacy 228 / 229): a Turn's first
   # call writes what the previous Turn left (and the live context when it changed); its later
   # calls should read the history and the live context from cache, leaving little fresh input.
-  # A call belongs to the user's agent_turn that was open when the call started — bound at call
+  # A call belongs to the user's agent_turn that was running when the call started — bound at call
   # time here, not llm_usage.turn_id, which the kernel resolves when the usage batch arrives and can
-  # give a Turn's last calls to the next Turn. Calls no open Turn covers are counted as
-  # `unattributed`, so the split's coverage shows. Counts only.
+  # give a Turn's last calls to the next Turn. Running from `started_at`: a Turn that waits for
+  # another Chat's (legacy 1180) has none yet, and none of the calls made meanwhile are its own.
+  # Calls no running Turn covers are counted as `unattributed`, so the split's coverage shows.
+  # Counts only. A tag from before the column (core 0072) began a Turn the moment it was sent.
+  turn_began=$(psql_q "select case when exists (select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'activities' and column_name = 'started_at')
+    then 'started_at' else 'created_at' end")
   entry_calls="with calls as (
       select u.id, u.started_at, u.input_tokens, u.output_tokens, u.cache_read_tokens,
         u.cache_write_tokens, t.id as turn
@@ -633,9 +638,9 @@ EOF
       left join lateral (
         select a.id from activities a
         where a.workspace_id = u.workspace_id and a.kind = 'agent_turn'
-          and a.started_by = s.principal_id and a.created_at <= u.started_at
+          and a.started_by = s.principal_id and a.$turn_began <= u.started_at
           and (a.ended_at is null or a.ended_at >= u.started_at)
-        order by a.created_at desc limit 1) t on true
+        order by a.$turn_began desc limit 1) t on true
       where u.started_at >= '$real_since' and u.provider <> 'fake' and s.kind = 'entry'),
     numbered as (
       select *, row_number() over (partition by turn order by started_at, id) as call_no from calls),

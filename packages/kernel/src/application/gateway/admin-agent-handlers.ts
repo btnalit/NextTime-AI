@@ -2,6 +2,7 @@ import type { AdminAgentStopResultWire, AgentProposalTargetsWire } from '@nextti
 import type { PoolClient } from 'pg';
 import type { PoolLike } from '../../adapters/db/pool.js';
 import { withWorkspace } from '../../adapters/db/pool.js';
+import { adminAgentTurnSql } from '../../substrate/epistemic/index.js';
 import {
   type AdminAgentMembership,
   listAdminAgentMemberships,
@@ -10,6 +11,7 @@ import {
   requireAdminAgentMembership,
   setAdminAgentTargets,
 } from '../admin-agent/targets.js';
+import type { OpenTurn } from '../chat/index.js';
 import { revokeUserAdminAgentSessions } from '../identity/credentials.js';
 import type {
   CapabilityHandler,
@@ -85,44 +87,41 @@ export const agentListProposalTargetsHandler: CapabilityHandler = async (
   return { result };
 };
 
-/** Stops one running Turn of `chatId` — what `stop_agent` does once it has the Chat — and returns
- *  what to run after the stopping transaction commits, if anything (handlers.ts supplies it: it
- *  holds the runtime). */
-export type StopRunningTurn = (
+/** Stops one Turn of `chatId`, running or queued — what `stop_agent` does once it has the Chat —
+ *  and returns what to run after the stopping transaction commits, if anything (handlers.ts supplies
+ *  it: it holds the runtime). The caller holds the Turn's row lock. */
+export type StopOpenTurn = (
   client: PoolClient,
   workspaceId: string,
   chatId: string,
-  turnId: string,
+  turn: OpenTurn,
 ) => Promise<(() => void) | undefined>;
 
-/** The person's running admin agent Turns in one trial workspace, stopped as that person. */
+/** The person's admin agent Turns in one trial workspace, running and queued (legacy 1180: one left
+ *  in the queue would start the agent again), stopped as that person. */
 async function stopAdminAgentTurns(
   pool: PoolLike,
   membership: AdminAgentMembership,
-  stopRunningTurn: StopRunningTurn,
+  stopOpenTurn: StopOpenTurn,
 ): Promise<number> {
   const after: Array<() => void> = [];
   const stopped = await withWorkspace(
     pool,
     { workspaceId: membership.workspaceId, principalId: membership.principalId },
     async (client) => {
-      const running = await client.query<{ id: string; chat_id: string }>(
-        `select id, chat_id from activities
-          where workspace_id = $1 and kind = 'agent_turn' and status = 'running'
-            and started_by = $2 and metadata ->> 'sessionKind' = 'admin_agent'
-          order by created_at, id`,
+      const open = await client.query<OpenTurn & { chat_id: string }>(
+        `select a.id, a.status, a.chat_id from activities a
+          where a.workspace_id = $1 and a.kind = 'agent_turn' and a.status in ('running', 'queued')
+            and a.started_by = $2 and ${adminAgentTurnSql('a')}
+          order by a.created_at, a.id
+          for update`,
         [membership.workspaceId, membership.principalId],
       );
-      for (const turn of running.rows) {
-        const continuation = await stopRunningTurn(
-          client,
-          membership.workspaceId,
-          turn.chat_id,
-          turn.id,
-        );
+      for (const turn of open.rows) {
+        const continuation = await stopOpenTurn(client, membership.workspaceId, turn.chat_id, turn);
         if (continuation !== undefined) after.push(continuation);
       }
-      return running.rows.length;
+      return open.rows.length;
     },
   );
   for (const continuation of after) continuation();
@@ -138,7 +137,7 @@ async function stopAdminAgentTurns(
  * best-effort: with its Handles revoked it could no longer act anyway. The next message in an admin
  * agent's Chat opens a new session, and a new container.
  */
-export function stopAdminAgentHandlerWith(stopRunningTurn: StopRunningTurn): CapabilityHandler {
+export function stopAdminAgentHandlerWith(stopOpenTurn: StopOpenTurn): CapabilityHandler {
   return async (client, _workspaceId, params, ctx): Promise<CapabilityHandlerResult> => {
     const user = platformUserOf('stop_admin_agent', ctx);
     const { trialWorkspaceId } = params as { readonly trialWorkspaceId?: string };
@@ -164,7 +163,7 @@ export function stopAdminAgentHandlerWith(stopRunningTurn: StopRunningTurn): Cap
       afterCommit: async (pool): Promise<AdminAgentStopResultWire> => {
         let stoppedTurns = 0;
         for (const membership of memberships) {
-          stoppedTurns += await stopAdminAgentTurns(pool, membership, stopRunningTurn);
+          stoppedTurns += await stopAdminAgentTurns(pool, membership, stopOpenTurn);
         }
         await stopResidentContainers(
           memberships.map((membership) => membership.principalId),
