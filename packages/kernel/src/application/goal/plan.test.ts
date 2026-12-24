@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   GOAL_ACCEPTANCE_CHECK_KIND_VALUES,
   type GoalPlan,
+  type ProcedureStep,
   type WorkerPlanStep,
   isWorkerPlanStep,
 } from '@nexttime/shared';
@@ -26,6 +27,7 @@ import {
   planShape,
   planStep,
   procedureParametersAsRead,
+  procedureStepsAsRead,
   refusePlanCredentials,
   reviewRevisedPlan,
   roundAcceptance,
@@ -196,6 +198,53 @@ describe('a plan with steps this version does not run (GO19)', () => {
     expect(planStep(stored, 'act')).toEqual(act);
     expect(storedStepKind(stored, 'a')).toBe('worker');
     expect(storedStepKind(stored, 'go')).toBe('approval');
+  });
+});
+
+describe('procedureStepsAsRead (legacy 1175)', () => {
+  const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
+  const gatekeeperId = randomUUID();
+  const observation = {
+    gatekeeperId,
+    operation: 'svc.status',
+    params: { name: 'web', token: 'plain' },
+    expect: { path: 'state', op: 'eq', value: 'running' },
+  };
+  const shownObservation = { ...observation, params: { name: 'web', token: '[redacted]' } };
+  const check = { kind: 'observe_predicate', key: 'up', check: observation };
+  const shownCheck = { ...check, check: shownObservation };
+
+  it('masks the call arguments of every kind of step, and any suspected credential in the rest', () => {
+    const outputSchema = { type: 'object', properties: { token: { type: 'string' } } };
+    const steps = [
+      { kind: 'worker', ...worker, input: { password: 'plain', task: 'go' }, outputSchema },
+      {
+        kind: 'operation',
+        gatekeeperId,
+        operationName: 'cert.replace',
+        description: `The old one was Bearer ${FAKE}`,
+        params: { host: 'web-1', password: 'plain' },
+        reconcile: { check: observation },
+        acceptance: [check],
+      },
+      { kind: 'approval', description: `Go on? api_key=${FAKE}` },
+      { kind: 'verify', description: 'It is up.', check },
+      { kind: 'verify', description: 'The owner is happy.' },
+    ] as ProcedureStep[];
+    expect(procedureStepsAsRead(steps)).toEqual([
+      // A schema declares the field, it does not fill it: shown as it is.
+      { kind: 'worker', ...worker, input: { password: '[redacted]', task: 'go' }, outputSchema },
+      {
+        ...steps[1],
+        description: 'The old one was Bearer [redacted]',
+        params: { host: 'web-1', password: '[redacted]' },
+        reconcile: { check: shownObservation },
+        acceptance: [shownCheck],
+      },
+      { kind: 'approval', description: 'Go on? api_key=[redacted]' },
+      { kind: 'verify', description: 'It is up.', check: shownCheck },
+      steps[4],
+    ]);
   });
 });
 
@@ -950,6 +999,61 @@ describe('reviewRevisedPlan (S11 GO5c: an entry sent back as read)', () => {
     ).toEqual({
       steps: [stored.steps[2], stored.steps[1], stored.steps[0], added],
       acceptance: stored.acceptance,
+    });
+  });
+
+  it('A3: names no deliverable, sent or stored', () => {
+    const plan = planShape({ steps: [step('a')], deliverable: { step: 'a', field: 'text' } });
+    const { deliverable: _named, ...rest } = plan;
+    expect(reviewRevisedPlan(planAsRead(plan), plan)).toEqual(rest);
+    expect(reviewRevisedPlan(plan, rest)).toEqual(rest);
+  });
+
+  // RS2: only the goal planner's report can say one — propose_goal and revise_goal take none.
+  describe("a check's intent", () => {
+    const observe = (key: string, extra: Record<string, unknown> = {}, state = 'running') => ({
+      kind: 'observe_predicate',
+      key,
+      check: {
+        gatekeeperId: worker.definitionId,
+        operation: 'svc.status',
+        params: { name: 'web', password: `${FAKE}C` },
+        expect: { path: 'state', op: 'eq', value: state },
+      },
+      ...extra,
+    });
+    const hold = { intent: 'hold' };
+    const withChecks = (...acceptance: object[]) => planShape({ steps: [step('a')], acceptance });
+    const held = withChecks(observe('up', hold), observe('new'));
+
+    it('keeps `hold` on a check left as a later version stored it', () => {
+      expect(reviewRevisedPlan(planAsRead(held), held)).toEqual(held);
+      expect(parsePlan(held).acceptance).toEqual(held.acceptance);
+    });
+
+    it('refuses `hold` said anew: on another key, a check that said none, or a changed one', () => {
+      let refused: unknown;
+      try {
+        reviewRevisedPlan(
+          withChecks(observe('up', hold, 'stopped'), observe('new', hold), observe('more', hold)),
+          held,
+        );
+      } catch (err) {
+        refused = err;
+      }
+      expect(refused).toBeInstanceOf(GoalPlanValidationError);
+      const said = (index: number, key: string) =>
+        `acceptance[${index}] "${key}": this version does not take intent "hold" — leave intent out`;
+      expect((refused as GoalPlanValidationError).problems).toEqual([
+        said(0, 'up'),
+        said(1, 'new'),
+        said(2, 'more'),
+      ]);
+    });
+
+    it('takes `change` as none said, and stores none', () => {
+      const plan = withChecks(observe('up', { intent: 'change' }, 'stopped'));
+      expect(parsePlan(plan).acceptance).toStrictEqual([observe('up', {}, 'stopped')]);
     });
   });
 

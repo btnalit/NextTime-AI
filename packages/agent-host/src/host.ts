@@ -35,9 +35,11 @@ import type { SpawnInput, SupervisorClientPort } from './supervisor-client.js';
  *   - at most one active Turn per principal (`activeTurns`) — matches pi's own RPC-mode
  *     constraint of one in-flight prompt per process (`docs/rpc.md` "prompt": streaming without
  *     `streamingBehavior` is rejected) and the fact that one entry container is one pi process
- *     for one user (design doc §7.2). A user's *second* chat sending a message while the first is
- *     still running is rejected outright (`turnRejected`) rather than silently corrupting which
- *     Turn a translated event gets attributed to — see `handleStartTurn`'s own comment.
+ *     for one user (design doc §7.2). The kernel queues the message a user's *second* chat sends
+ *     while the first is still running (legacy 1180), so one `startTurn` normally follows the
+ *     other's end; one that arrives early anyway is rejected (`turnRejected`, naming the Turn in
+ *     the way) rather than silently corrupting which Turn a translated event gets attributed to
+ *     — see `handleStartTurn`'s own comment.
  *
  * One entry container is still one pi *process* per user, but no longer one pi *session* across
  * that user's chats (leftover 33, docs/STATUS.md row 33): every Chat gets its own session file,
@@ -571,11 +573,15 @@ export function createHost(options: HostOptions): Host {
   return {
     async handleStartTurn(cmd): Promise<void> {
       const ref = residentRefOf(cmd.principalId, cmd.agentKind);
-      if (activeTurns.has(ref.key)) {
-        // See this module's own doc comment: at most one Turn in flight per resident at a time.
+      const busyWith = activeTurns.get(ref.key);
+      if (busyWith) {
+        // See this module's own doc comment: at most one Turn in flight per resident at a time. The
+        // kernel queues a person's Turns so that this does not normally happen; it still can when
+        // the kernel ended a Turn this process is still running (legacy 1180) — so say which one.
         kernelLink.sendTurnRejected(
           cmd.turnId,
           `${containerNoun(ref)} is already processing another turn for this principal`,
+          busyWith.turnId,
         );
         return;
       }

@@ -23,8 +23,10 @@
 | [`graph-ai-middle-platform-design.md`](graph-ai-middle-platform-design.md) | 系统设计、领域模型、三条底线 |
 | [`platform-admin-design.md`](platform-admin-design.md) | 使用面 / 管理面 / 维护面 |
 | [`goal-orchestration-and-admin-agent-plan-2026-10-16.md`](goal-orchestration-and-admin-agent-plan-2026-10-16.md) | S11 方案：目标级执行（GoalRun / PlanRevision / StepRun）与平台管理员 Agent |
+| [`goal-refutation-design-2026-12-23.md`](goal-refutation-design-2026-12-23.md) | RS3 事后反证最小版的方案（未实现）：请求人在目标结束后标「实际没达成」，只增记录、不改原结论，先例与统计读的时候穿过它 |
 | [`s10-evolution-plan-2026-10-04.md`](s10-evolution-plan-2026-10-04.md) | S10 方案与 11 项决定（可升级运行时、受治理的自进化、能力包 / Pack Contract v1）；剩余工作由全局推进计划排序 |
 | [`admin-agent-packs-design-2026-11-06.md`](admin-agent-packs-design-2026-11-06.md) | S11 AA5g：管理员智能体看见并提议安装能力包 |
+| [`pre-work-baseline-design-2026-12-23.md`](pre-work-baseline-design-2026-12-23.md) | RS2 开工前基线推广的方案（未实现）：验收检查分期望变化与要求保持，平台在第一步之前先看一次，不符就暂停；附一页「读数对照类检查」 |
 | [`wire-contract-conventions.md`](wire-contract-conventions.md)、[`contracts/`](contracts/) | 线上契约与语义约定，`pnpm contract:check` 校验快照 |
 | [`kernel-transactions.md`](kernel-transactions.md) | 内核事务里等外部调用的规则（遗留 1074）：A、B 两档与改法、守卫怎么查、登记的调用点 |
 | [`console-usability-dod.md`](console-usability-dod.md) | 控制台可用性完成标准（11 条） |
@@ -59,6 +61,6 @@
 | 代码复审 | [`code-review-2026-09-04.md`](code-review-2026-09-04.md)、[`code-review-2026-09-10.md`](code-review-2026-09-10.md)、[`code-review-2026-10-02.md`](code-review-2026-10-02.md) |
 | 外部评审核对 | [`external-architecture-review-2026-12-05.md`](external-architecture-review-2026-12-05.md)、[`external-reports-digest-check-2026-12-10.md`](external-reports-digest-check-2026-12-10.md) |
 | 设计复盘与调研 | [`design-review-2026-09-01.md`](design-review-2026-09-01.md)、[`reference-projects-and-oss-landscape.md`](reference-projects-and-oss-landscape.md) |
-| 阶段回顾 | [`retrospective-2026-09-09.md`](retrospective-2026-09-09.md)、[`retrospective-2026-09-11.md`](retrospective-2026-09-11.md)、[`retrospective-2026-09-18.md`](retrospective-2026-09-18.md)、[`retrospective-2026-09-19.md`](retrospective-2026-09-19.md)、[`retrospective-s11-w3-admin-agent.md`](retrospective-s11-w3-admin-agent.md) |
+| 阶段回顾 | [`retrospective-2026-09-09.md`](retrospective-2026-09-09.md)、[`retrospective-2026-09-11.md`](retrospective-2026-09-11.md)、[`retrospective-2026-09-18.md`](retrospective-2026-09-18.md)、[`retrospective-2026-09-19.md`](retrospective-2026-09-19.md)、[`retrospective-s11-w3-admin-agent.md`](retrospective-s11-w3-admin-agent.md)、[`retrospective-2026-12-23-dev-loop.md`](retrospective-2026-12-23-dev-loop.md)（开发闭环为什么会漏项） |
 | 演练 | [`rs1-rehearsal-2026-12-20/README.md`](rs1-rehearsal-2026-12-20/README.md)（RS1 沙箱彩排，v0.72.0，12 个目标与 7 条发现；不计入 RS1 样本） |
 | 控制台审计与覆盖盘点 | [`ui-audit-2026-09-23.md`](ui-audit-2026-09-23.md)（主机 v0.16.2）、[`kernel-console-coverage-2026-09-26.md`](kernel-console-coverage-2026-09-26.md) |

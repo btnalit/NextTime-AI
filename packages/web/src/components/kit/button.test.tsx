@@ -11,7 +11,7 @@ describe('kit/Button', () => {
     const button = screen.getByRole('button', { name: '保存' });
     expect(button.tagName).toBe('BUTTON');
     expect(button.getAttribute('type')).toBe('button');
-    expect(button.className).toContain('bg-surface-2');
+    expect(button.className).toContain('bg-surface-1');
     expect(button.className).toContain('h-9');
   });
 

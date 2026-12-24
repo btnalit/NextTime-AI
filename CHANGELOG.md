@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.76.0](https://github.com/btnalit/NextTime-AI/compare/v0.75.0...v0.76.0) (2026-12-24)
+
+
+### Features
+
+* **kernel:** find_procedures says whether a Procedure makes a goal, with its steps and parameters (legacy 1175) ([#1906](https://github.com/btnalit/NextTime-AI/issues/1906)) ([19638c9](https://github.com/btnalit/NextTime-AI/commit/19638c9cb2808f4ebd9b623db39b4da93e15580e))
+* **loop:** the stage's exits and lane queues are checked data, and a repeated alert has a consequence ([#1899](https://github.com/btnalit/NextTime-AI/issues/1899)) ([f3c2ef1](https://github.com/btnalit/NextTime-AI/commit/f3c2ef1a71e851d96551bb43e52632cfea259029))
+* **loop:** the upgrade brief says how far back a rollback may go ([#1908](https://github.com/btnalit/NextTime-AI/issues/1908)) ([9d04fca](https://github.com/btnalit/NextTime-AI/commit/9d04fcabaa42b186e5fb4fd145fa80df013f9009))
+* **shared:** read a goal plan's deliverable in stored plans and Procedures (A3-0) ([#1907](https://github.com/btnalit/NextTime-AI/issues/1907)) ([a56dcd4](https://github.com/btnalit/NextTime-AI/commit/a56dcd45bb54af33f9d9c817eeed179f56295c59))
+* **web:** the round-4 colours, warm neutrals and a flat primary ([#1902](https://github.com/btnalit/NextTime-AI/issues/1902)) ([1c62531](https://github.com/btnalit/NextTime-AI/commit/1c625319cc76d9812c730d2e4b5f881c30b100a0))
+
+
+### Bug Fixes
+
+* **gates:** tell a purged workspace's gate records from lost ones after a restore ([#1901](https://github.com/btnalit/NextTime-AI/issues/1901)) ([f7a00b9](https://github.com/btnalit/NextTime-AI/commit/f7a00b97afc15d002f22dfe1de31cce09ef0de4b))
+
+## [0.75.0](https://github.com/btnalit/NextTime-AI/compare/v0.74.0...v0.75.0) (2026-12-23)
+
+
+### Features
+
+* **goal:** read operation and approval steps stored by a later version (GO19-0) ([#1893](https://github.com/btnalit/NextTime-AI/issues/1893)) ([d627dfe](https://github.com/btnalit/NextTime-AI/commit/d627dfe1a3b703ff12cb7ac1807fa2a2c1b05a20))
+* **shared:** read an acceptance check's intent in stored plans and Procedures (RS2-0) ([#1904](https://github.com/btnalit/NextTime-AI/issues/1904)) ([1259c46](https://github.com/btnalit/NextTime-AI/commit/1259c467943152be03becc57598c053c9ccbd66c))
+
+
+### Bug Fixes
+
+* **kernel:** bring every workspace's platform ontology up to the release at start ([#1890](https://github.com/btnalit/NextTime-AI/issues/1890)) ([04bb900](https://github.com/btnalit/NextTime-AI/commit/04bb9000cb736a26297baef4c5ad36cbd71b983b))
+* **web:** line up filter bars, fold the chat list away, name the actions column ([#1891](https://github.com/btnalit/NextTime-AI/issues/1891)) ([3a2cd34](https://github.com/btnalit/NextTime-AI/commit/3a2cd3429e8d15fe730eefb41cf207f1bb72d887))
+
 ## [0.74.0](https://github.com/btnalit/NextTime-AI/compare/v0.73.0...v0.74.0) (2026-12-23)
 
 

@@ -218,6 +218,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       const turnB = await startTurn(principalId, chatB);
       expect(texts(await lease(principalId, turnB))).toEqual([]);
       expect(await acknowledge(principalId, turnB)).toBe(0);
+      await endTurn(principalId, turnB);
 
       const turnA = await startTurn(principalId, chatA);
       expect(texts(await lease(principalId, turnA))).toEqual(['belongs to A']);

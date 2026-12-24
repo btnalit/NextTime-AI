@@ -149,9 +149,13 @@ export interface RecordUsageOptions {
    * `application/host-bridge` (`findAttributableTurnForSession`) and this module — see that
    * route's own doc comment "Turn attribution" for the full rule. A caller that supplies no hook
    * at all (e.g. a test, or a future caller with no Turn concept) still gets `turn_id = null`,
-   * never an error.
+   * never an error. `startedAt` is when the call started: the report arrives in a batch, by when
+   * another Turn of the same agent may be running.
    */
-  readonly resolveTurnId?: (sessionId: string) => Promise<string | null> | string | null;
+  readonly resolveTurnId?: (
+    sessionId: string,
+    startedAt: string,
+  ) => Promise<string | null> | string | null;
   /** Overrides `LLM_DAILY_TOKEN_BUDGET` for tests. `undefined` (the default, when the env var is
    *  also unset) means unlimited — no budget check runs at all. */
   readonly dailyTokenBudgetTokens?: number;
@@ -427,7 +431,7 @@ export async function recordUsage(
     // What the call counts against every token budget (legacy 967 stage 2), worked out once here
     // and stored with it: the daily sums below and the Task's count read this stored amount.
     const counted = countedTokens(record);
-    const turnId = await resolveTurnId(record.sessionId);
+    const turnId = await resolveTurnId(record.sessionId, record.startedAt);
     const outcome = await insertUsageRecord(client, record, turnId ?? null, counted);
     if (outcome === 'rejected') rejected += 1;
     if (outcome === 'inserted') {

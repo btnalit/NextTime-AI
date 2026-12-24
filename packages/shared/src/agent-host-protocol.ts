@@ -200,6 +200,10 @@ export const AgentHostTurnRejectedFrameSchema = z
     type: z.literal('turnRejected'),
     turnId: z.string(),
     reason: z.string(),
+    /** Legacy 1180: refused because this resident is still on another Turn, and which — the one
+     *  refusal after which the same Turn can start later. The kernel puts it back in the queue
+     *  rather than ending it, and stops `busyTurnId` when it has already ended that Turn itself. */
+    busyTurnId: z.string().optional(),
     ...seqField,
   })
   .strict();

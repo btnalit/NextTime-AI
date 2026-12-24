@@ -46,7 +46,9 @@ import { adminProposalRejectionBreaker } from './application/change-plan/index.j
 import {
   chatMessageText,
   createChatEventSink,
+  createTurnQueue,
   interruptStaleRunningTurns,
+  isTurnOnStart,
 } from './application/chat/index.js';
 import { runEvalTrialTick } from './application/eval/index.js';
 import { markLostGateInstances } from './application/gates/index.js';
@@ -488,6 +490,10 @@ export interface CreateBackgroundServicesOptions {
    *  `main()` reads this from `APPROVAL_TIMEOUT_MS` (docs/development-tasks.md S2.3 "expire（reaper，
    *  可配置超时）"). */
   readonly approvalTimeoutMs?: number;
+  /** Legacy 1180: how often queued Turns whose agent is free are looked for (`TurnQueue.sweep`).
+   *  Default `DEFAULT_TURN_QUEUE_SWEEP_INTERVAL_MS`: normally the end of the Turn before starts the
+   *  next one, and this is the most a restart or a refusal as busy adds. */
+  readonly turnQueueSweepIntervalMs?: number;
   /** How often the S2.3 approval-expiry reaper polls. Default `DEFAULT_APPROVAL_REAPER_INTERVAL_MS`
    *  (5 minutes) — `main()` reads this from `APPROVAL_REAPER_INTERVAL_MS`. */
   readonly approvalReaperIntervalMs?: number;
@@ -825,6 +831,10 @@ function buildDefaultRuntime(options: CreateBackgroundServicesOptions): AgentRun
  *  dispatcher's 200ms: an ActionRequest overdue by `approvalTimeoutMs` (default 24h) does not
  *  need sub-second expiry latency. */
 export const DEFAULT_APPROVAL_REAPER_INTERVAL_MS = 5 * 60 * 1000;
+
+/** Legacy 1180 — see `turnQueueSweepIntervalMs`. */
+export const DEFAULT_TURN_QUEUE_SWEEP_INTERVAL_MS = 15 * 1000;
+
 /** P-B1: how often the kernel sweeps `gate_instances` for missed heartbeats, and how old a
  *  heartbeat may be before the instance is `lost` (3× gatekeeper-base's default announce interval). */
 export const DEFAULT_GATE_LIVENESS_INTERVAL_MS = 60 * 1000;
@@ -986,18 +996,12 @@ export function createBackgroundServices(
   };
   // R-55: a TurnStarted delivered after its Turn ended (Stop before delivery, or a row replayed
   // after the startup recovery scan) starts nothing — same RLS context as the prompt read above.
+  // Legacy 1180: nor does one about an earlier start of a Turn that went back to the queue since.
   const isTurnRunning: IsTurnRunning = (event) =>
     withWorkspace(
       options.pool,
       { workspaceId: event.workspaceId, principalId: event.principalId },
-      async (client) => {
-        const result = await client.query<{ status: string }>(
-          `select status from activities
-           where workspace_id = $1 and id = $2 and kind = 'agent_turn'`,
-          [event.workspaceId, event.turnId],
-        );
-        return result.rows[0]?.status === 'running';
-      },
+      (client) => isTurnOnStart(client, event.workspaceId, event.turnId, event.startAttempt),
     );
   // Legacy 1074 site 14 (leftover 64): an entry Turn is not handed over while a roll is stopping
   // the person's entry container; its row waits for the outbox's next retry.
@@ -1008,6 +1012,18 @@ export function createBackgroundServices(
     isTurnRunning,
     (event) => isEntryContainerRolling(options.pool, event.principalId),
   );
+
+  // Legacy 1180: a person's agent answers one message at a time — what waits for it starts when the
+  // Turn before it ends, and from the sweep `start()` runs (application/chat/turn-queue-runner.ts).
+  const turnQueue = createTurnQueue({
+    pool: options.pool,
+    runtimeReady: () => runtime.ready?.() !== false,
+    ownsTurnEnd: (turnId) => runtime.ownsTurnEnd?.(turnId) !== false,
+  });
+  const unsubscribeTurnQueue = dispatcher.subscribe('TurnCompleted', (event) =>
+    turnQueue.onTurnCompleted(event),
+  );
+  let turnQueueTimer: NodeJS.Timeout | undefined;
 
   // S2.11: application/linkage's TaskUpdated/ActionRequestPending/ActionRequestUpdated/
   // BudgetWarning consumers — chat system messages + the action.pending/action.updated/
@@ -1206,6 +1222,26 @@ export function createBackgroundServices(
         );
         await interruptStaleRunningTurns({ pool: options.pool });
         dispatcher.start();
+
+        // Legacy 1180: the queue outlives a restart, but what would have started its next Turn may
+        // not — the scan above enqueues no `TurnCompleted`, and agent-host is not connected yet.
+        const turnQueueTick = (): void => {
+          turnQueue.sweep().catch((err: unknown) => {
+            console.error(
+              JSON.stringify({
+                level: 'error',
+                msg: 'turn queue: sweep failed',
+                error: String(err),
+              }),
+            );
+          });
+        };
+        turnQueueTimer = setInterval(
+          turnQueueTick,
+          options.turnQueueSweepIntervalMs ?? DEFAULT_TURN_QUEUE_SWEEP_INTERVAL_MS,
+        );
+        turnQueueTimer.unref?.();
+        runtime.onReady?.(turnQueueTick);
 
         const approvalTick = (): void => {
           expireOverduePendingApprovals(options.pool, {
@@ -1555,6 +1591,11 @@ export function createBackgroundServices(
       dispatcher.stop();
       unsubscribeTurnStarted();
       unsubscribeLinkage();
+      unsubscribeTurnQueue();
+      if (turnQueueTimer) {
+        clearInterval(turnQueueTimer);
+        turnQueueTimer = undefined;
+      }
       unsubscribeTaskHandoff();
       unsubscribeActionRequestDrain();
       unsubscribeGatekeeperAddressChanged();

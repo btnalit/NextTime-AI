@@ -120,7 +120,7 @@ export function rowState(status) {
 const PARKED = /^开放（挂起(?: (\d{4}-\d{2}-\d{2}))?：[^）\s]/;
 
 /** Whether `YYYY-MM-DD` names a day of the calendar (no 02-30). */
-const isDay = (d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+export const isDay = (d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
 
 /** `in_stage`, `parked` or undefined, from 「开放（阶段内处理…」 / 「开放（挂起[ YYYY-MM-DD]：<理由>」. */
 export function rowTier(status) {
@@ -363,7 +363,7 @@ export function lintConfig(cfg) {
     '"host.appliedOn" must be a YYYY-MM-DD date',
   );
   const cadence = cfg?.cadence ?? {};
-  for (const key of ['hostLagRemindReleases', 'hostLagRemindDays', 'stalePrDays', 'reviewNoteWindowDays']) {
+  for (const key of ['hostLagRemindReleases', 'hostLagRemindDays', 'stalePrDays', 'reviewNoteWindowDays', 'actStreakDays', 'recordBatchesPerDayMax']) {
     need(isCount(cadence[key]) && cadence[key] > 0, `"cadence.${key}" must be a positive integer`);
   }
   need(
@@ -392,11 +392,10 @@ export function lintConfig(cfg) {
         repository.requiredChecks.every((c) => typeof c === 'string' && c !== '')),
     '"repository.requiredChecks" must list the check names main requires',
   );
+  // Prefixes of loop-health's finding keys: an empty one would exempt every finding.
   need(
-    typeof cadence.recordCommitShareMax === 'number' &&
-      cadence.recordCommitShareMax > 0 &&
-      cadence.recordCommitShareMax <= 1,
-    '"cadence.recordCommitShareMax" must be a share in (0, 1]',
+    Array.isArray(cadence.actStreakExempt) && cadence.actStreakExempt.every((k) => typeof k === 'string' && k.trim() !== ''),
+    '"cadence.actStreakExempt" must be a list of finding-key prefixes (empty when none)',
   );
   const budgets = Object.entries(cfg?.docBudgets ?? {});
   need(budgets.length > 0, '"docBudgets" must list at least one file');
@@ -414,6 +413,13 @@ export function lintConfig(cfg) {
   for (const key of ['hostStepTagFromSection', 'hostConfigDepFromSection']) {
     need(isCount(cfg?.release?.[key]) && cfg.release[key] > 0, `"release.${key}" must be a positive integer`);
   }
+  const floors = cfg?.release?.rollbackFloors;
+  need(
+    Array.isArray(floors) &&
+      floors.every((f) => /^v\d+\.\d+\.\d+$/.test(f?.version ?? '') && typeof f.what === 'string' && f.what.trim() !== '') &&
+      new Set(floors.map((f) => f.version)).size === floors.length,
+    '"release.rollbackFloors" must list { version: vX.Y.Z, what } with unique versions (empty when none)',
+  );
   const extra = cfg?.release?.hostConfigNames;
   need(
     extra === undefined || (Array.isArray(extra) && extra.every((n) => typeof n === 'string' && CONFIG_VAR.test(n))),

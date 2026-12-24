@@ -1,21 +1,24 @@
 #!/usr/bin/env node
 // scripts/claims.mjs — who is already working on what (docs/runbooks/dev-loop.md §2.1, lanes).
 //
-// Two author lanes share one legacy table and one backlog. Before starting on a legacy item
-// (`遗留 657`, `legacy 994`) or a console request (`C-021`), an author checks that no open PR has
-// claimed it; once started, the draft PR is the claim. A PR claims what its title names, plus an
-// explicit line in its body — `认领：遗留 657、C-021` (or `Claims: legacy 657, C-021`). Numbers that
-// only appear in the body's prose (a related item, a cross-reference) are not claims.
+// Two author lanes share one legacy table, one backlog and the stage's queue. Before starting on a
+// legacy item (`遗留 657`, `legacy 994`), a console request (`C-021`) or a task of the stage
+// (`RS3`, `console-7a`: a queue item of docs/state/stage.json), an author checks that no open PR
+// has claimed it; once started, the draft PR is the claim. A PR claims what its title names, plus
+// an explicit line in its body — `认领：遗留 657、C-021、RS3` (or `Claims: legacy 657, C-021`). Numbers
+// that only appear in the body's prose (a related item, a cross-reference) are not claims. A queue
+// item can also be bound to its PR by hand (`pr` in stage.json), when the PR does not name it.
 //
 // Usage:
 //   node scripts/claims.mjs                 every claim held by an open PR, one line per item
-//   node scripts/claims.mjs 657 C-021       those items only; exit 1 when any is already claimed
+//   node scripts/claims.mjs 657 C-021 RS3   those items only; exit 1 when any is already claimed
 //
 // Reads open PRs with `gh api` (the repository from GITHUB_REPOSITORY or the origin remote).
 
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { readLoopState } from './guards/loop-ledger.mjs';
+import { STAGE_STATE, queueItems, readStage } from './guards/stage-ledger.mjs';
 import { repoSlug } from './review-route.mjs';
 
 /** `遗留` / `legacy` / `legacies` followed by one or more numbers joined by 、 , ， / and 和 及 与. */
@@ -25,14 +28,17 @@ const CONSOLE_REQUEST = /\bC-(\d{3})\b/g;
 /** The body line that states a claim explicitly. */
 const CLAIM_LINE = /^\s*(?:认领|claims?)\s*[:：](.*)$/im;
 
-/** Normalises what a person types (`657`, `遗留 657`, `legacy 657`, `c-21`, `C-021`) to an item id. */
-export function itemId(text) {
+/**
+ * Normalises what a person types (`657`, `遗留 657`, `legacy 657`, `c-21`, `C-021`) to an item id.
+ * `queue` is the stage's queue items (queueItems): one of their ids is an item id too, in any case.
+ */
+export function itemId(text, queue = []) {
   const trimmed = String(text).trim();
   const request = /^c-?(\d{1,3})$/i.exec(trimmed);
   if (request) return `C-${request[1].padStart(3, '0')}`;
   const legacy = /^(?:遗留|legacy)?\s*(\d{1,4})$/i.exec(trimmed);
   if (legacy) return `遗留 ${Number(legacy[1])}`;
-  return null;
+  return queue.find((item) => item.id.toLowerCase() === trimmed.toLowerCase())?.id ?? null;
 }
 
 /** Every item a piece of text names: legacy numbers after 遗留 / legacy, and C-NNN requests. */
@@ -45,17 +51,31 @@ export function itemsIn(text) {
   return [...found];
 }
 
-/** What one PR claims: its title, and the `认领：` line of its body. */
-export function claimsOf(pr) {
+/** Whether `text` names the task token `id` whole: `RS3` is not in `RS30`, nor `GO19b` in `GO19b-1`. */
+function namesToken(text, id) {
+  const token = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![A-Za-z0-9.-])${token}(?![A-Za-z0-9.-])`).test(text);
+}
+
+/**
+ * What one PR claims: its title, and the `认领：` line of its body. With the stage's queue items
+ * (`queue`, from queueItems) also the task tokens among them that either names, and the items bound
+ * to this PR by their `pr`.
+ */
+export function claimsOf(pr, queue = []) {
+  const title = pr.title ?? '';
   const line = CLAIM_LINE.exec(pr.body ?? '')?.[1] ?? '';
-  return [...new Set([...itemsIn(pr.title), ...itemsIn(line)])];
+  // Legacy numbers and C-NNN are read by itemsIn, which knows the ways they are written.
+  const tokens = queue.filter((item) => itemId(item.id) === null && (namesToken(title, item.id) || namesToken(line, item.id)));
+  const bound = queue.filter((item) => item.pr !== undefined && item.pr === pr.number);
+  return [...new Set([...itemsIn(title), ...itemsIn(line), ...[...tokens, ...bound].map((item) => item.id)])];
 }
 
 /** item id → the open PRs claiming it, in PR-number order. */
-export function claimBoard(prs) {
+export function claimBoard(prs, queue = []) {
   const board = new Map();
   for (const pr of [...prs].sort((a, b) => a.number - b.number)) {
-    for (const item of claimsOf(pr)) {
+    for (const item of claimsOf(pr, queue)) {
       if (!board.has(item)) board.set(item, []);
       board.get(item).push(pr);
     }
@@ -71,11 +91,13 @@ export function claimBoard(prs) {
 export const lane = (pr, consolePaused = false) =>
   pr.author_association === 'OWNER' ? '主线车道' : consolePaused ? '控制台车道，暂停中由主线车道接手' : '控制台车道';
 
-function describe(pr, consolePaused) {
+/** One printable line for a pull request that holds a claim. */
+export function describe(pr, consolePaused) {
   return `#${pr.number}${pr.draft ? '（draft）' : ''} [${lane(pr, consolePaused)}] ${pr.head?.ref ?? ''} — ${pr.title}`;
 }
 
-function openPulls(slug) {
+/** Every open pull request of the repository. */
+export function openPulls(slug) {
   const all = [];
   for (let page = 1; ; page++) {
     const batch = JSON.parse(
@@ -91,15 +113,16 @@ function openPulls(slug) {
 
 function main() {
   const asked = process.argv.slice(2);
-  const ids = asked.map((text) => ({ text, id: itemId(text) }));
+  const queue = queueItems(readStage());
+  const ids = asked.map((text) => ({ text, id: itemId(text, queue) }));
   const bad = ids.filter((entry) => entry.id === null);
   if (bad.length > 0) {
     console.error(
-      `not an item id: ${bad.map((entry) => entry.text).join(', ')} (use 657, 遗留 657 or C-021)`,
+      `not an item id: ${bad.map((entry) => entry.text).join(', ')} (use 657, 遗留 657, C-021 or a queue item of ${STAGE_STATE})`,
     );
     process.exit(2);
   }
-  const board = claimBoard(openPulls(repoSlug()));
+  const board = claimBoard(openPulls(repoSlug()), queue);
   const paused = readLoopState().lanes?.console?.state === 'paused';
   const show = (prs) => prs.map((pr) => describe(pr, paused)).join('; ');
   if (ids.length === 0) {

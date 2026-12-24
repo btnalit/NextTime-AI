@@ -1,10 +1,10 @@
 import {
-  type EvaluationStartRefusal,
   type LlmRefusalScope,
   type ModelCallFailure,
   type SystemMessageContent,
   TURN_TRANSITIONS,
   type TurnModelRefusal,
+  type TurnNotStartedReason,
   type TurnStatus,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
@@ -59,9 +59,12 @@ import { insertChatMessage } from './service.js';
  * (llm-proxy's `nexttime_llm_proxy_refusal_delivery_timeouts_total`) the Turn ends `completed`
  * with no reply, as before.
  *
- * A Turn the evaluation seal kept from starting (legacy 515): the runtime ends it `failed` and
- * says why (`turnEnded.notStarted`); `endTurn` records that on the Turn and writes a
- * `system.turn_not_started` message into its Chat — which refusal, never what was withheld.
+ * A Turn whose agent never got the message — the evaluation seal kept it from starting (legacy
+ * 515), the person may not run the admin agent now, no agent host is connected, the container did
+ * not start (legacy 1180): the runtime ends it `failed` and says why (`turnEnded.notStarted`);
+ * `endTurn` records that on the Turn and writes a `system.turn_not_started` message into its Chat —
+ * which kind, never what was withheld nor the error's text. Before legacy 1180 only the seal's two
+ * were told, and any other such Turn read as an agent that did not answer.
  *
  * A Turn whose last model call llm-proxy refused because no Handle was bound to the agent
  * container's address (legacy 168): the platform is reconnecting the agent — a new container, or
@@ -101,8 +104,8 @@ import { insertChatMessage } from './service.js';
  * contract every other write in this module already assumes.
  */
 
-/** A Turn's terminal statuses — every `TurnStatus` but `running`. */
-export type TurnEndStatus = Exclude<TurnStatus, 'running'>;
+/** A Turn's terminal statuses — every `TurnStatus` but `queued` and `running`. */
+export type TurnEndStatus = Exclude<TurnStatus, 'queued' | 'running'>;
 
 /** What `endTurn` moved: the status the Turn landed in and its Chat (`null` for a Turn without
  *  one) — the input `publishTurnEnded` needs once the caller's transaction has committed. */
@@ -141,12 +144,16 @@ type SystemModelCallFailedMessage = Extract<
 
 /** Why a Turn ended, as its runtime said (`turnEnded`): what `endTurn` records beyond the status. */
 export interface TurnEndReason {
-  /** Legacy 515: the evaluation seal kept the Turn from starting. Read on a `failed` end only. */
-  readonly notStarted?: EvaluationStartRefusal;
+  /** Legacy 515, 1180: the agent never got the message, and why. Read on a `failed` end only. */
+  readonly notStarted?: TurnNotStartedReason;
   /** Legacy 168 / 1066: the Turn's last model call was refused or ended in another error, as pi in
    *  the agent container recorded it (module doc comment: not checked against llm-proxy). Read on a
    *  `completed` or `failed` end. */
   readonly modelRefusal?: TurnModelRefusal;
+  /** Legacy 1180: nobody reported how the Turn ended — its end could not be stored and the runtime
+   *  has let go of it (turn-queue-runner.ts). Recorded on the Turn (`metadata.endLost`), whose
+   *  status is then the platform's own word, not the agent's. */
+  readonly endLost?: true;
 }
 
 /** The `system.model_refused` content for a Turn the platform refused (legacy 589). The `text` is
@@ -169,19 +176,36 @@ export function modelRefusedContent(
   };
 }
 
-/** The `system.turn_not_started` content for a Turn the evaluation seal kept from starting (legacy
- *  515). Says which refusal, never what was withheld; the `text` is the fallback a client without
- *  the kind's own rendering shows. */
+/** The fallback text of `system.turn_not_started`, per reason. */
+const TURN_NOT_STARTED_TEXT: Readonly<Record<TurnNotStartedReason, string>> = {
+  evaluation_paused:
+    'The agent was not started for this message: the evaluation seal has paused the agents acting for you. A workspace owner can review and release the pause under Govern → Evaluation.',
+  evaluation_withheld:
+    'The agent was not started for this message: what it starts with (your message, its system prompt, the platform’s appended instructions or a Skill it mounts) carries content reserved for evaluation. Your own prompt addendum and the Skills you exclude are yours to change under My Agent; the platform’s appended instructions are a platform administrator’s, under Platform settings; for anything else, ask a workspace owner or builder.',
+  not_allowed:
+    'The agent was not started for this message: you may not run the admin agent here now. It is switched off, your administrator rights ended, or its session was stopped after you sent this. A platform administrator can check it; then send the message again.',
+  access_revoked:
+    'The agent was not started for this message: your access was reset after you sent it (a password reset or change, or an account, membership or workspace that was disabled for a while). Send the message again if you still need it.',
+  agent_unavailable:
+    'The agent was not started for this message: the platform is not connected to the service that runs agents. Send the message again in a moment; if it keeps failing, an administrator can check that service.',
+  waited_too_long:
+    'The agent was not started for this message: it waited over an hour behind your other messages, or for the agent service to come back, and an answer that late may no longer be what you want. Send the message again if you still need it.',
+  agent_busy:
+    'The agent was not started for this message: it stayed busy with an earlier one that never finished. Send the message again; if it keeps failing, an administrator can restart your agent.',
+  agent_start_failed:
+    'The agent was not started for this message: it could not be started, or did not take the message in time. Send the message again; if it keeps failing, an administrator can check the platform’s logs.',
+};
+
+/** The `system.turn_not_started` content for a Turn whose agent never got the message (legacy 515,
+ *  1180). Says which kind, never what was withheld nor the error's text; the `text` is the fallback
+ *  a client without the kind's own rendering shows. */
 export function turnNotStartedContent(
   turnId: string,
-  reason: EvaluationStartRefusal,
+  reason: TurnNotStartedReason,
 ): SystemTurnNotStartedMessage {
   return {
     kind: 'system.turn_not_started',
-    text:
-      reason === 'evaluation_paused'
-        ? 'The agent was not started for this message: the evaluation seal has paused the agents acting for you. A workspace owner can review and release the pause under Govern → Evaluation.'
-        : 'The agent was not started for this message: what it starts with (its system prompt, the platform’s appended instructions or a Skill it mounts) carries content reserved for evaluation. Your own prompt addendum and the Skills you exclude are yours to change under My Agent; the platform’s appended instructions are a platform administrator’s, under Platform settings; for anything else, ask a workspace owner or builder.',
+    text: TURN_NOT_STARTED_TEXT[reason],
     turnId,
     reason,
   };
@@ -224,18 +248,17 @@ function sourceStatesFor(status: TurnEndStatus): string[] {
 }
 
 /**
- * Moves `turnId` to `status` if `TURN_TRANSITIONS` allows it from the Turn's current state — today
- * only from `running` — and, when this call moved it, enqueues `TurnCompleted` in the same
- * transaction. A `completed` on a Turn whose stop was requested lands as `interrupted`, and
- * otherwise on a Turn that lost a message as `failed` (module doc comment). Resolves with what
- * moved, for the caller to `publishTurnEnded` after its commit,
- * or `undefined` when it did not move (already ended — by any writer, for any reason — or not
- * visible): a duplicate or late report is a no-op, with no second `TurnCompleted` and nothing to
- * push.
+ * Moves `turnId` to `status` if `TURN_TRANSITIONS` allows it from the Turn's current state — from
+ * `running`, and from `queued` as `interrupted`, or as `failed` when it is said why it never
+ * started — and, when this call moved it, enqueues
+ * `TurnCompleted` in the same transaction. A `completed` on a Turn whose stop was requested lands as
+ * `interrupted`, and otherwise on a Turn that lost a message as `failed` (module doc comment).
+ * Resolves with what moved, for the caller to `publishTurnEnded` after its commit, or `undefined`
+ * when it did not move (already ended — by any writer, for any reason — or not visible): a duplicate
+ * or late report is a no-op, with no second `TurnCompleted` and nothing to push.
  *
- * Legacy 515: `reason.notStarted` — the evaluation seal kept the Turn from starting — on a `failed`
- * end is recorded on the Turn (`metadata.notStarted`) and told to its Chat
- * (`system.turn_not_started`).
+ * Legacy 515, 1180: `reason.notStarted` — the agent never got the message — on a `failed` end is
+ * recorded on the Turn (`metadata.notStarted`) and told to its Chat (`system.turn_not_started`).
  *
  * Legacy 168 / 1066: `reason.modelRefusal` on a `completed` or `failed` end of a Turn nobody asked
  * to stop and the budget did not refuse ends it `failed`, is recorded on the Turn
@@ -249,10 +272,11 @@ export async function endTurn(
   status: TurnEndStatus,
   reason: TurnEndReason = {},
 ): Promise<EndedTurn | undefined> {
-  const seal = status === 'failed' && reason.notStarted !== undefined ? reason.notStarted : null;
+  const notStarted =
+    status === 'failed' && reason.notStarted !== undefined ? reason.notStarted : null;
   // A Turn that never started made no model call to refuse.
   const modelRefusal =
-    seal === null && (status === 'completed' || status === 'failed') && reason.modelRefusal
+    notStarted === null && (status === 'completed' || status === 'failed') && reason.modelRefusal
       ? reason.modelRefusal
       : null;
   // Only a `completed` can turn out to be a refused Turn; any other end keeps what it reports.
@@ -283,6 +307,8 @@ export async function endTurn(
                          when $8::text is not null and not ($3::text = 'completed' and $5::boolean)
                               and not metadata ? 'stopRequestedAt'
                          then metadata || jsonb_build_object('modelRefusal', $8::text)
+                         when $9::boolean
+                         then metadata || jsonb_build_object('endLost', true)
                          else metadata end,
          ended_at = now()
      where workspace_id = $1 and id = $2 and kind = 'agent_turn' and status = any($4::text[])
@@ -293,11 +319,15 @@ export async function endTurn(
       workspaceId,
       turnId,
       status,
-      sourceStatesFor(status),
+      // Only `expire` ends a queued Turn `failed`, and it says why.
+      sourceStatesFor(status).filter(
+        (from) => from !== 'queued' || status === 'interrupted' || notStarted !== null,
+      ),
       refusal !== null,
       refusal ? JSON.stringify({ scope: refusal.scope, refusedCalls: refusal.refusedCalls }) : null,
-      seal,
+      notStarted,
       modelRefusal,
+      reason.endLost === true,
     ],
   );
   const row = result.rows[0];
@@ -315,8 +345,8 @@ export async function endTurn(
   const content =
     refusal && row.model_refused
       ? modelRefusedContent(turnId, refusal)
-      : seal !== null && row.not_started
-        ? turnNotStartedContent(turnId, seal)
+      : notStarted !== null && row.not_started
+        ? turnNotStartedContent(turnId, notStarted)
         : modelRefusal !== null && row.model_call_ended_in_error
           ? modelRefusal === 'unbound_source'
             ? agentReconnectingContent(turnId)

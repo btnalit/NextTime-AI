@@ -6708,6 +6708,9 @@
         "createdAt": {
           "type": "string"
         },
+        "hasQueuedTurn": {
+          "type": "boolean"
+        },
         "hasRunningTurn": {
           "type": "boolean"
         },
@@ -6739,6 +6742,7 @@
         "archivedAt",
         "lastActivityAt",
         "hasRunningTurn",
+        "hasQueuedTurn",
         "agentKind"
       ],
       "type": "object"
@@ -18313,6 +18317,13 @@
                               ],
                               "type": "object"
                             },
+                            "intent": {
+                              "enum": [
+                                "change",
+                                "hold"
+                              ],
+                              "type": "string"
+                            },
                             "key": {
                               "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                               "type": "string"
@@ -18554,6 +18565,13 @@
                               ],
                               "type": "object"
                             },
+                            "intent": {
+                              "enum": [
+                                "change",
+                                "hold"
+                              ],
+                              "type": "string"
+                            },
                             "key": {
                               "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                               "type": "string"
@@ -18668,6 +18686,25 @@
                     },
                     "maxItems": 16,
                     "type": "array"
+                  },
+                  "deliverable": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "step": {
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "step",
+                      "field"
+                    ],
+                    "type": "object"
                   },
                   "steps": {
                     "items": {
@@ -20563,6 +20600,9 @@
               "description": {
                 "type": "string"
               },
+              "makesGoal": {
+                "type": "boolean"
+              },
               "name": {
                 "type": "string"
               },
@@ -20584,9 +20624,1328 @@
                 ],
                 "type": "object"
               },
+              "parameters": {
+                "anyOf": [
+                  {
+                    "additionalProperties": {},
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "procedureId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "steps": {
+                "items": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "acceptance": {
+                          "items": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "check": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "expect": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "op": {
+                                                "const": "exists",
+                                                "type": "string"
+                                              },
+                                              "path": {
+                                                "maxLength": 512,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "path",
+                                              "op"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "op": {
+                                                "enum": [
+                                                  "eq",
+                                                  "ne",
+                                                  "gt",
+                                                  "gte",
+                                                  "lt",
+                                                  "lte",
+                                                  "contains"
+                                                ],
+                                                "type": "string"
+                                              },
+                                              "path": {
+                                                "maxLength": 512,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              "value": {}
+                                            },
+                                            "required": [
+                                              "path",
+                                              "op",
+                                              "value"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "all": {
+                                                "items": {},
+                                                "maxItems": 16,
+                                                "minItems": 1,
+                                                "type": "array"
+                                              }
+                                            },
+                                            "required": [
+                                              "all"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "any": {
+                                                "items": {},
+                                                "maxItems": 16,
+                                                "minItems": 1,
+                                                "type": "array"
+                                              }
+                                            },
+                                            "required": [
+                                              "any"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "not": {}
+                                            },
+                                            "required": [
+                                              "not"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      },
+                                      "gatekeeperId": {
+                                        "format": "uuid",
+                                        "type": "string"
+                                      },
+                                      "operation": {
+                                        "maxLength": 200,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "params": {
+                                        "additionalProperties": {},
+                                        "type": "object"
+                                      }
+                                    },
+                                    "required": [
+                                      "gatekeeperId",
+                                      "operation",
+                                      "expect"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "key": {
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "const": "observe_predicate",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "key",
+                                  "check"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "check": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "gatekeeperId": {
+                                        "format": "uuid",
+                                        "type": "string"
+                                      },
+                                      "operation": {
+                                        "maxLength": 200,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "params": {
+                                        "additionalProperties": {},
+                                        "type": "object"
+                                      }
+                                    },
+                                    "required": [
+                                      "gatekeeperId",
+                                      "operation"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "key": {
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "const": "observe_absent",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "key",
+                                  "check"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "fact": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "expect": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "op": {
+                                                "const": "exists",
+                                                "type": "string"
+                                              },
+                                              "path": {
+                                                "maxLength": 512,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "path",
+                                              "op"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "op": {
+                                                "enum": [
+                                                  "eq",
+                                                  "ne",
+                                                  "gt",
+                                                  "gte",
+                                                  "lt",
+                                                  "lte",
+                                                  "contains"
+                                                ],
+                                                "type": "string"
+                                              },
+                                              "path": {
+                                                "maxLength": 512,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              "value": {}
+                                            },
+                                            "required": [
+                                              "path",
+                                              "op",
+                                              "value"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "all": {
+                                                "items": {},
+                                                "maxItems": 16,
+                                                "minItems": 1,
+                                                "type": "array"
+                                              }
+                                            },
+                                            "required": [
+                                              "all"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "any": {
+                                                "items": {},
+                                                "maxItems": 16,
+                                                "minItems": 1,
+                                                "type": "array"
+                                              }
+                                            },
+                                            "required": [
+                                              "any"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "not": {}
+                                            },
+                                            "required": [
+                                              "not"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      },
+                                      "linkType": {
+                                        "maxLength": 200,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "source": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "objectId": {
+                                                "format": "uuid",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "objectId"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "identity": {
+                                                "additionalProperties": {},
+                                                "type": "object"
+                                              },
+                                              "objectType": {
+                                                "maxLength": 200,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "objectType",
+                                              "identity"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      },
+                                      "target": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "objectId": {
+                                                "format": "uuid",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "objectId"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "identity": {
+                                                "additionalProperties": {},
+                                                "type": "object"
+                                              },
+                                              "objectType": {
+                                                "maxLength": 200,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "objectType",
+                                              "identity"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "linkType",
+                                      "source",
+                                      "target"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "key": {
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "const": "fact_predicate",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "key",
+                                  "fact"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "maxItems": 8,
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "bindings": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "from": {
+                                "anyOf": [
+                                  {
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "const": "$params",
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "path": {
+                                "maxLength": 512,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "to": {
+                                "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}(?:\\.[A-Za-z_][A-Za-z0-9_-]{0,63}){0,7}$",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "to",
+                              "from",
+                              "path"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 16,
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "dependsOn": {
+                          "items": {
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                            "type": "string"
+                          },
+                          "maxItems": 50,
+                          "type": "array"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "gatekeeperId": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "key": {
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "operation",
+                          "type": "string"
+                        },
+                        "maxAttempts": {
+                          "maximum": 5,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "operationName": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "params": {
+                          "additionalProperties": {},
+                          "type": "object"
+                        },
+                        "reconcile": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "check": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "expect": {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "op": {
+                                              "const": "exists",
+                                              "type": "string"
+                                            },
+                                            "path": {
+                                              "maxLength": 512,
+                                              "minLength": 1,
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "path",
+                                            "op"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "op": {
+                                              "enum": [
+                                                "eq",
+                                                "ne",
+                                                "gt",
+                                                "gte",
+                                                "lt",
+                                                "lte",
+                                                "contains"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "path": {
+                                              "maxLength": 512,
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "value": {}
+                                          },
+                                          "required": [
+                                            "path",
+                                            "op",
+                                            "value"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "all": {
+                                              "items": {},
+                                              "maxItems": 16,
+                                              "minItems": 1,
+                                              "type": "array"
+                                            }
+                                          },
+                                          "required": [
+                                            "all"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "any": {
+                                              "items": {},
+                                              "maxItems": 16,
+                                              "minItems": 1,
+                                              "type": "array"
+                                            }
+                                          },
+                                          "required": [
+                                            "any"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "not": {}
+                                          },
+                                          "required": [
+                                            "not"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      ]
+                                    },
+                                    "gatekeeperId": {
+                                      "format": "uuid",
+                                      "type": "string"
+                                    },
+                                    "operation": {
+                                      "maxLength": 200,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "params": {
+                                      "additionalProperties": {},
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "gatekeeperId",
+                                    "operation",
+                                    "expect"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "gatekeeperId": {
+                                      "format": "uuid",
+                                      "type": "string"
+                                    },
+                                    "operation": {
+                                      "maxLength": 200,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "params": {
+                                      "additionalProperties": {},
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "gatekeeperId",
+                                    "operation"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "check"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "gatekeeperId",
+                        "operationName"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "bindings": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "from": {
+                                "anyOf": [
+                                  {
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "const": "$params",
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "path": {
+                                "maxLength": 512,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "to": {
+                                "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}(?:\\.[A-Za-z_][A-Za-z0-9_-]{0,63}){0,7}$",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "to",
+                              "from",
+                              "path"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 16,
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "definitionId": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "deliverable": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "field"
+                          ],
+                          "type": "object"
+                        },
+                        "dependsOn": {
+                          "items": {
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                            "type": "string"
+                          },
+                          "maxItems": 50,
+                          "type": "array"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "input": {},
+                        "key": {
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "worker",
+                          "type": "string"
+                        },
+                        "maxAttempts": {
+                          "maximum": 5,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "outputSchema": {
+                          "allOf": [
+                            {},
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "additionalProperties": {
+                                  "type": "boolean"
+                                },
+                                "const": {},
+                                "description": {
+                                  "maxLength": 500,
+                                  "type": "string"
+                                },
+                                "enum": {
+                                  "items": {},
+                                  "maxItems": 64,
+                                  "minItems": 1,
+                                  "type": "array"
+                                },
+                                "items": {},
+                                "maxItems": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "maxLength": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "maximum": {
+                                  "type": "number"
+                                },
+                                "minItems": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "minLength": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "minimum": {
+                                  "type": "number"
+                                },
+                                "properties": {
+                                  "additionalProperties": {},
+                                  "propertyNames": {
+                                    "maxLength": 128,
+                                    "minLength": 1
+                                  },
+                                  "type": "object"
+                                },
+                                "required": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "maxItems": 64,
+                                  "type": "array"
+                                },
+                                "type": {
+                                  "anyOf": [
+                                    {
+                                      "enum": [
+                                        "object",
+                                        "array",
+                                        "string",
+                                        "number",
+                                        "integer",
+                                        "boolean",
+                                        "null"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    {
+                                      "items": {
+                                        "enum": [
+                                          "object",
+                                          "array",
+                                          "string",
+                                          "number",
+                                          "integer",
+                                          "boolean",
+                                          "null"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      "maxItems": 7,
+                                      "minItems": 1,
+                                      "type": "array"
+                                    }
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "version": {
+                          "exclusiveMinimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "definitionId",
+                        "version"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "approver": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "requester",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "gatekeeperId": {
+                                  "format": "uuid",
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "const": "gate",
+                                  "type": "string"
+                                },
+                                "requesterMayDecide": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "gatekeeperId"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "dependsOn": {
+                          "items": {
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                            "type": "string"
+                          },
+                          "maxItems": 50,
+                          "type": "array"
+                        },
+                        "description": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "key": {
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "approval",
+                          "type": "string"
+                        },
+                        "timeoutSeconds": {
+                          "maximum": 604800,
+                          "minimum": 300,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "description"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "check": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "check": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "expect": {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "op": {
+                                              "const": "exists",
+                                              "type": "string"
+                                            },
+                                            "path": {
+                                              "maxLength": 512,
+                                              "minLength": 1,
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "path",
+                                            "op"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "op": {
+                                              "enum": [
+                                                "eq",
+                                                "ne",
+                                                "gt",
+                                                "gte",
+                                                "lt",
+                                                "lte",
+                                                "contains"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "path": {
+                                              "maxLength": 512,
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "value": {}
+                                          },
+                                          "required": [
+                                            "path",
+                                            "op",
+                                            "value"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "all": {
+                                              "items": {},
+                                              "maxItems": 16,
+                                              "minItems": 1,
+                                              "type": "array"
+                                            }
+                                          },
+                                          "required": [
+                                            "all"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "any": {
+                                              "items": {},
+                                              "maxItems": 16,
+                                              "minItems": 1,
+                                              "type": "array"
+                                            }
+                                          },
+                                          "required": [
+                                            "any"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "not": {}
+                                          },
+                                          "required": [
+                                            "not"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      ]
+                                    },
+                                    "gatekeeperId": {
+                                      "format": "uuid",
+                                      "type": "string"
+                                    },
+                                    "operation": {
+                                      "maxLength": 200,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "params": {
+                                      "additionalProperties": {},
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "gatekeeperId",
+                                    "operation",
+                                    "expect"
+                                  ],
+                                  "type": "object"
+                                },
+                                "intent": {
+                                  "enum": [
+                                    "change",
+                                    "hold"
+                                  ],
+                                  "type": "string"
+                                },
+                                "key": {
+                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "const": "observe_predicate",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "key",
+                                "check"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "check": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "gatekeeperId": {
+                                      "format": "uuid",
+                                      "type": "string"
+                                    },
+                                    "operation": {
+                                      "maxLength": 200,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "params": {
+                                      "additionalProperties": {},
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "gatekeeperId",
+                                    "operation"
+                                  ],
+                                  "type": "object"
+                                },
+                                "key": {
+                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "const": "observe_absent",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "key",
+                                "check"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "fact": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "expect": {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "op": {
+                                              "const": "exists",
+                                              "type": "string"
+                                            },
+                                            "path": {
+                                              "maxLength": 512,
+                                              "minLength": 1,
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "path",
+                                            "op"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "op": {
+                                              "enum": [
+                                                "eq",
+                                                "ne",
+                                                "gt",
+                                                "gte",
+                                                "lt",
+                                                "lte",
+                                                "contains"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "path": {
+                                              "maxLength": 512,
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "value": {}
+                                          },
+                                          "required": [
+                                            "path",
+                                            "op",
+                                            "value"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "all": {
+                                              "items": {},
+                                              "maxItems": 16,
+                                              "minItems": 1,
+                                              "type": "array"
+                                            }
+                                          },
+                                          "required": [
+                                            "all"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "any": {
+                                              "items": {},
+                                              "maxItems": 16,
+                                              "minItems": 1,
+                                              "type": "array"
+                                            }
+                                          },
+                                          "required": [
+                                            "any"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "not": {}
+                                          },
+                                          "required": [
+                                            "not"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      ]
+                                    },
+                                    "linkType": {
+                                      "maxLength": 200,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "source": {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "objectId": {
+                                              "format": "uuid",
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "objectId"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "identity": {
+                                              "additionalProperties": {},
+                                              "type": "object"
+                                            },
+                                            "objectType": {
+                                              "maxLength": 200,
+                                              "minLength": 1,
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "objectType",
+                                            "identity"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      ]
+                                    },
+                                    "target": {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "objectId": {
+                                              "format": "uuid",
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "objectId"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "identity": {
+                                              "additionalProperties": {},
+                                              "type": "object"
+                                            },
+                                            "objectType": {
+                                              "maxLength": 200,
+                                              "minLength": 1,
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "objectType",
+                                            "identity"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "linkType",
+                                    "source",
+                                    "target"
+                                  ],
+                                  "type": "object"
+                                },
+                                "intent": {
+                                  "enum": [
+                                    "change",
+                                    "hold"
+                                  ],
+                                  "type": "string"
+                                },
+                                "key": {
+                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "const": "fact_predicate",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "key",
+                                "fact"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "description": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "verify",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "description"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              "stepsOmitted": {
+                "const": true,
+                "type": "boolean"
               },
               "version": {
                 "exclusiveMinimum": 0,
@@ -20596,7 +21955,8 @@
             "required": [
               "procedureId",
               "version",
-              "outcomes"
+              "outcomes",
+              "makesGoal"
             ],
             "type": "object"
           },
@@ -26003,6 +27363,9 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "visibilityKey": {
+          "type": "string"
         }
       },
       "required": [
@@ -26010,7 +27373,8 @@
         "tasks",
         "facts",
         "factCountsByLinkType",
-        "precedents"
+        "precedents",
+        "visibilityKey"
       ],
       "type": "object"
     },
@@ -31778,6 +33142,13 @@
                             ],
                             "type": "object"
                           },
+                          "intent": {
+                            "enum": [
+                              "change",
+                              "hold"
+                            ],
+                            "type": "string"
+                          },
                           "key": {
                             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                             "type": "string"
@@ -32019,6 +33390,13 @@
                             ],
                             "type": "object"
                           },
+                          "intent": {
+                            "enum": [
+                              "change",
+                              "hold"
+                            ],
+                            "type": "string"
+                          },
                           "key": {
                             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                             "type": "string"
@@ -32133,6 +33511,25 @@
                   },
                   "maxItems": 16,
                   "type": "array"
+                },
+                "deliverable": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "field": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "step": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "step",
+                    "field"
+                  ],
+                  "type": "object"
                 },
                 "steps": {
                   "items": {
@@ -33790,7 +35187,8 @@
                         "admission_blocked",
                         "stops_live_work",
                         "unresolvable",
-                        "approval_step_changed"
+                        "approval_step_changed",
+                        "deliverable_changed"
                       ],
                       "type": "string"
                     },
@@ -35248,6 +36646,13 @@
                         ],
                         "type": "object"
                       },
+                      "intent": {
+                        "enum": [
+                          "change",
+                          "hold"
+                        ],
+                        "type": "string"
+                      },
                       "key": {
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                         "type": "string"
@@ -35489,6 +36894,13 @@
                         ],
                         "type": "object"
                       },
+                      "intent": {
+                        "enum": [
+                          "change",
+                          "hold"
+                        ],
+                        "type": "string"
+                      },
                       "key": {
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                         "type": "string"
@@ -35603,6 +37015,25 @@
               },
               "maxItems": 16,
               "type": "array"
+            },
+            "deliverable": {
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "step": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "step",
+                "field"
+              ],
+              "type": "object"
             },
             "steps": {
               "items": {
@@ -41984,7 +43415,10 @@
                   ]
                 },
                 "startedAt": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "startedBy": {
                   "type": [
@@ -41994,6 +43428,7 @@
                 },
                 "status": {
                   "enum": [
+                    "queued",
                     "running",
                     "completed",
                     "interrupted",
@@ -48945,7 +50380,10 @@
                 ]
               },
               "startedAt": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "startedBy": {
                 "type": [
@@ -48955,6 +50393,7 @@
               },
               "status": {
                 "enum": [
+                  "queued",
                   "running",
                   "completed",
                   "interrupted",
@@ -49149,6 +50588,9 @@
               "createdAt": {
                 "type": "string"
               },
+              "hasQueuedTurn": {
+                "type": "boolean"
+              },
               "hasRunningTurn": {
                 "type": "boolean"
               },
@@ -49180,6 +50622,7 @@
               "archivedAt",
               "lastActivityAt",
               "hasRunningTurn",
+              "hasQueuedTurn",
               "agentKind"
             ],
             "type": "object"
@@ -57573,6 +59016,20 @@
                               "minLength": 1,
                               "type": "string"
                             },
+                            "deliverable": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "field": {
+                                  "maxLength": 128,
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "field"
+                              ],
+                              "type": "object"
+                            },
                             "dependsOn": {
                               "items": {
                                 "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
@@ -57903,6 +59360,13 @@
                                       ],
                                       "type": "object"
                                     },
+                                    "intent": {
+                                      "enum": [
+                                        "change",
+                                        "hold"
+                                      ],
+                                      "type": "string"
+                                    },
                                     "key": {
                                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                                       "type": "string"
@@ -58143,6 +59607,13 @@
                                         "target"
                                       ],
                                       "type": "object"
+                                    },
+                                    "intent": {
+                                      "enum": [
+                                        "change",
+                                        "hold"
+                                      ],
+                                      "type": "string"
                                     },
                                     "key": {
                                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
@@ -58899,6 +60370,20 @@
                           "minLength": 1,
                           "type": "string"
                         },
+                        "deliverable": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "field"
+                          ],
+                          "type": "object"
+                        },
                         "dependsOn": {
                           "items": {
                             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
@@ -59229,6 +60714,13 @@
                                   ],
                                   "type": "object"
                                 },
+                                "intent": {
+                                  "enum": [
+                                    "change",
+                                    "hold"
+                                  ],
+                                  "type": "string"
+                                },
                                 "key": {
                                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                                   "type": "string"
@@ -59469,6 +60961,13 @@
                                     "target"
                                   ],
                                   "type": "object"
+                                },
+                                "intent": {
+                                  "enum": [
+                                    "change",
+                                    "hold"
+                                  ],
+                                  "type": "string"
                                 },
                                 "key": {
                                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
@@ -60904,7 +62403,10 @@
                         ]
                       },
                       "startedAt": {
-                        "type": "string"
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       },
                       "startedBy": {
                         "type": [
@@ -60914,6 +62416,7 @@
                       },
                       "status": {
                         "enum": [
+                          "queued",
                           "running",
                           "completed",
                           "interrupted",
@@ -63205,7 +64708,10 @@
           ]
         },
         "startedAt": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "startedBy": {
           "type": [
@@ -63215,6 +64721,7 @@
         },
         "status": {
           "enum": [
+            "queued",
             "running",
             "completed",
             "interrupted",
@@ -63587,6 +65094,9 @@
         "createdAt": {
           "type": "string"
         },
+        "hasQueuedTurn": {
+          "type": "boolean"
+        },
         "hasRunningTurn": {
           "type": "boolean"
         },
@@ -63618,6 +65128,7 @@
         "archivedAt",
         "lastActivityAt",
         "hasRunningTurn",
+        "hasQueuedTurn",
         "agentKind"
       ],
       "type": "object"
@@ -85506,6 +87017,9 @@
         "createdAt": {
           "type": "string"
         },
+        "hasQueuedTurn": {
+          "type": "boolean"
+        },
         "hasRunningTurn": {
           "type": "boolean"
         },
@@ -85537,6 +87051,7 @@
         "archivedAt",
         "lastActivityAt",
         "hasRunningTurn",
+        "hasQueuedTurn",
         "agentKind"
       ],
       "type": "object"
@@ -92835,6 +94350,7 @@
         },
         "turnStatus": {
           "enum": [
+            "queued",
             "running",
             "completed",
             "interrupted",
@@ -98395,6 +99911,9 @@
         "createdAt": {
           "type": "string"
         },
+        "hasQueuedTurn": {
+          "type": "boolean"
+        },
         "hasRunningTurn": {
           "type": "boolean"
         },
@@ -98426,6 +99945,7 @@
         "archivedAt",
         "lastActivityAt",
         "hasRunningTurn",
+        "hasQueuedTurn",
         "agentKind"
       ],
       "type": "object"

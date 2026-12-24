@@ -296,7 +296,7 @@ export async function recordEgressObservations(
       const attribution = await findAttributableTurn(client, {
         workspaceId,
         principalId,
-        at: new Date(),
+        ...(Number.isNaN(Date.parse(observation.at)) ? {} : { at: new Date(observation.at) }),
         recentTurnWindowMinutes,
         ...(agentKind === undefined ? {} : { agentKind }),
       });

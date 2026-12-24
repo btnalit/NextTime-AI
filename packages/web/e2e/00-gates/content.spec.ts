@@ -142,11 +142,11 @@ test.describe('S8 W1-B content gates: axe + copy guard', () => {
       // one primary button — the rest are secondary or ghost. A dialog or drawer is its own scope,
       // so primaries inside one do not count. No ratchet: every surface already meets it, and it
       // runs in update mode too, so a baseline refresh cannot paper over a second primary. Both
-      // buttons count: the old `ui/Button` (`btn-primary`) and `kit/button` (`nt-gradient-primary`,
+      // buttons count: the old `ui/Button` (`btn-primary`) and `kit/button` (`bg-primary`,
       // which every new page uses — the #1678 review found the check blind to it).
       await test.step('one primary action per page', async () => {
         const primaries = await page
-          .locator(':is(.btn-primary, .nt-gradient-primary):visible')
+          .locator(':is(.btn-primary, .bg-primary):visible')
           .evaluateAll((nodes) =>
             nodes
               .filter((node) => node.closest('[role="dialog"], [role="alertdialog"]') === null)
@@ -158,6 +158,37 @@ test.describe('S8 W1-B content gates: axe + copy guard', () => {
             `${primaries.length} primary buttons on ${surface.id}: ${primaries.join(' | ')}`,
           )
           .toBeLessThanOrEqual(1);
+      });
+
+      // Design system v4 (docs/console/design-gap-2026-12-23.md 9.6, 7a): flat colour only — no page
+      // wash, a plain primary button, a neutral fill on the active navigation item.
+      await test.step('flat colour: page, primary button, active navigation item', async () => {
+        const found = await page.evaluate(() => {
+          const probe = document.body.appendChild(document.createElement('i'));
+          const token = (name: string) => {
+            probe.style.backgroundColor = `var(${name})`;
+            return getComputedStyle(probe).backgroundColor;
+          };
+          const [primary, selected] = [token('--primary'), token('--surface-4')];
+          probe.remove();
+          const wrong: string[] = [];
+          const check = (name: string, element: Element, colour?: string) => {
+            const style = getComputedStyle(element);
+            if (style.backgroundImage !== 'none') wrong.push(`${name}: ${style.backgroundImage}`);
+            if (colour !== undefined && style.backgroundColor !== colour) {
+              wrong.push(`${name}: ${style.backgroundColor}, not ${colour}`);
+            }
+          };
+          check('body', document.body);
+          for (const button of document.querySelectorAll(':is(.btn-primary, .bg-primary)')) {
+            check('primary button', button, primary);
+          }
+          for (const item of document.querySelectorAll('.nav-item[aria-current="page"]')) {
+            check('active navigation item', item, selected);
+          }
+          return wrong;
+        });
+        expect.soft(found, `on ${surface.id}: ${found.join('; ')}`).toEqual([]);
       });
 
       // Last, since it changes the width. No ratchet, for the same reason as above.

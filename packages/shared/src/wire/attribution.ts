@@ -62,14 +62,16 @@ export type ProcedureClaimWire = z.infer<typeof ProcedureClaimWireSchema>;
  *  requester's objective outcome. `startedBy` is the requester — the only principal who may give
  *  that outcome (`mark_turn_outcome`). `usedAttachments` (C-005): the attachments the Turn read and
  *  which parts, as the platform recorded the reads — an observation, beside `procedure`, which is
- *  the agent's own claim; `[]` for a Turn that read none (every Turn before AT2). */
+ *  the agent's own claim; `[]` for a Turn that read none (every Turn before AT2). `startedAt` is
+ *  when the agent was given the message (legacy 1180): null while it waits in the queue, and for a
+ *  Turn that ended there. */
 export const TurnAttributionWireSchema = z
   .object({
     id: z.string(),
     chatId: z.string().nullable(),
     startedBy: z.string().nullable(),
     status: TurnStatusSchema,
-    startedAt: z.string(),
+    startedAt: z.string().nullable(),
     endedAt: z.string().nullable(),
     procedure: ProcedureClaimWireSchema.nullable(),
     outcome: ObjectiveOutcomeWireSchema.nullable(),

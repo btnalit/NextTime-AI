@@ -55,6 +55,8 @@ workflow**（防止递归触发）。后果：release-please 开的这个 releas
    （它要查正文里的手写说明，所以必须在 PATCH 之后跑），最后一行是 `RESULT ok` 就马上合并。release-please 发现正文和它要生成的
    不同时会重写 PR，所以说明最后才写。
 
+发出的版本是新的回滚底线时（§5），合并线程在发版后的记录里给 `release.rollbackFloors` 加一条。
+
 release PR 落后 0 而又需要 CI 时，没有正当的办法，告诉协调线程等下一个 main 提交。
 
 **镜像签名碰上 Rekor 409 时（v0.65.0 遇到过）**：发布 run 的 `build-sign` 在 `cosign sign` 这一步报 `createLogEntryConflict`（409，透明日志里已有同样的条目），这是 Sigstore 那边的问题，与代码无关，镜像已经推上去了，只是没签上。先「Re-run failed jobs」一次；还失败的话，不要再重跑整个 release run，在 Actions 手动 dispatch `publish-images`（`tag` = 这个版本），它会重新构建、签名并扫描全部 12 个镜像；成功后再手动 dispatch 一次 `release-channel`，写出 `channel.json`。tag 和 GitHub Release 不受影响，不用重做。
@@ -276,6 +278,49 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **切 `reject` 的判据**（由维护者定）：升级后该工作区至少有过一次用门的对话和一个写回 Fact 的 Worker 任务，并且第 3 条的 `latest` 都早于升级时间。
 - **回滚**：退回旧版本不用做别的。多出来的那一版留着，旧内核照常读。
 
+### 3.269 恢复后的门记录核对分得清「已清工作区」和「真丢了」（遗留 1178，无迁移，v0.76.0）
+
+> 主机步骤：窗口前、应用后；维护者本人：否
+
+- **变了什么**：`scripts/restore-gate-check.sh` 多两类：`purged`（发起成员属于已清除的工作区，只计数）和 `unplaced`（库里和清除审计里都找不到发起成员，看 `stored=` 判断）。每行带 `stored=<时间>`。门的幂等记录从这一版起各自保留时间。
+- **窗口前**（只读）：在旧检出上跑一次 `sudo sh scripts/restore-gate-check.sh`，记下汇总行。
+- **应用后**（只读，对活库）：再跑一次 `sudo sh scripts/restore-gate-check.sh`，把汇总行记进报告。没有恢复过的库里 `unknown`、`contradicted` 应为 0，原来那一批应当落进 `purged` 或 `unplaced`；`unplaced` 的完整输出存进 `docs/private/` 作基线（报告里只写数），以后恢复逐行比对，只看多出来的。`unknown` 不是 0 时把那几行交给维护者，不要重新提请求。
+- **回滚**：退回旧版本不用做别的，幂等文件格式没变。旧门写第一次时会把所有记录的时间又改成当时，再升回来之后，那之前的记录时间只会偏晚。
+
+### 3.270 同一个人几个对话同时发消息会排队（遗留 1180，迁移 core 0072，0.76.0 之后的下一版）
+
+> 主机步骤：窗口前、应用后；维护者本人：否
+
+- **变了什么**：Turn 多 `queued` 状态和 `activities.started_at` 列，加四个索引；升级时内核和 agent-host 一起换。迁移把旧 Turn 的 `started_at` 填成 `created_at`，别的旧数据不动。
+- **窗口前**（只读）：看一眼 `activities` 的行数，记进报告：`select count(*) from activities where kind = 'agent_turn';`。回填和建索引随行数增长，60 万行约 4 秒；这几秒 `activities` 被锁住，还在跑的旧内核里对话会停顿一下，不会失败。
+- **应用后**（只读）：
+  - 索引都在：`select indexname from pg_indexes where indexname in ('activities_one_running_turn_per_agent_uidx','activities_one_open_turn_per_chat_uidx','activities_open_turns_idx','activities_turns_started_idx');`，应为 4 行。
+  - 没有卡住的排队：`select status, count(*) from activities where kind = 'agent_turn' and status in ('running','queued') group by status;`，没人在用时应为空。
+  - 验收里 `PASS several-chats-queued`、`several-chats-replies`、`several-chats-one-at-a-time`、`several-chats-reports` 四行都在；内核开着管理员智能体时还有 `admin-several-chats-*` 三行。
+- **回滚**：只退代码。只有一种情况要收尾：回滚那一刻还在排队的对话，旧版本不会结束那一轮，那个对话会一直发不了消息。旧版本起来以后跑一次（它从不写 `queued`，不用停内核；没有在排队的就是 0 行）：
+
+  ```sql
+  update activities set status = 'interrupted', ended_at = now()
+    where kind = 'agent_turn' and status = 'queued';
+  ```
+
+### 3.271 助手查流程时能看到步骤和参数，已有工作区要自己采用新提示词（遗留 1175，无迁移，v0.76.0）
+
+> 主机步骤：无；维护者本人：否
+
+- **以前**：入口智能体用 `find_procedures` 只拿得到流程的名称和描述，不知道它能不能生成目标，要照着做只能向用户要步骤。
+- **现在**：每条结果带 `makesGoal`、步骤和参数 schema；疑似凭据显示成 `[redacted]`，一次回答合计最多 16,000 个字符，步骤放不下的整条不给并标 `stepsOmitted`。入口模板按这些字段决定从流程提目标，还是一步步照着做。没有新增能力、工具或授权。
+- **升级影响**：升级后新建的工作区直接用新模板；已有的不自动变。工作区所有者在控制台「能力目录」打开入口定义，看差异、生成草稿，发布后生效。草稿会用模板替换掉工作区自己改过的提示词，改过的先看差异、在草稿里补回来。不采用也不会出错，只是提示词还说看不到步骤。
+- **回滚**：代码回退不影响已发布的入口定义。已经发布了新提示词的工作区，回退后 `find_procedures` 不再返回这些字段，要用回旧说法，按上一个版本的内容再发布一版。
+
+### 3.272 对话历史只往后加，升级后每个旧对话重写一次缓存（遗留 1191、1195，无迁移，0.76.0 之后的下一版）
+
+> 主机步骤：无；维护者本人：否
+
+- **变了什么**：入口智能体的实时状态和 Worker 的预算提醒写成会话里的消息，只写一次，不再挪动；成员能看的范围变化后，之前写的状态不再发给模型，按现在的权限重写一份。llm-proxy 对上游的错误回答多一行日志，只有状态码和错误分类。
+- **升级影响**：旧对话直接能用，第一轮会重写一次缓存，之后稳定。
+- **回滚**：只退代码，会话文件格式不变。只退代码期间，成员权限变小不会清掉旧对话里已写的状态，需要清掉就让该成员开新对话。
+
 ## 4. Hotfix 流程
 
 线上 tag 之后发现一个必须马上修的问题，不等下一次常规 release：
@@ -303,6 +348,16 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   从 v0.45.0 及之后的版本回滚到 v0.44.0 及更早时，回滚前同样排空 Worker（§3.17 回滚段）。
   回滚 worker-supervisor 到 #818（§3.73）之前的版本前，先终止所有带 `nexttime.egress-deny-all=true`
   标签的 Task 容器，否则旧 supervisor 会把它们的出网重新登记成不受限。
+- **回滚底线**：出事时只回退代码，最早能退到哪一版。有的版本先只做到「读得懂」，之后的版本才开始存新内容，更早的版本读不了这些内容。
+  这样的版本记在 `docs/state/loop.json` 的 `release.rollbackFloors`；一次升级越过几条时，只看最晚的那条，由升级简报（`host-upgrade-brief`）报出来。
+  它不是必经的一站，主机可以直接升到目标版本，但进窗口前三个条件都要满足：
+  1. 维护者知道并同意：出事时只退到底线那一版。
+  2. 底线那一版的镜像已在主机上备好：用它自己的 `apply-release.sh --prefetch <底线>`。`prune-images.sh --keep 2` 按版本号留最新两个，
+     主机上除底线和目标外还有比底线新的版本时，底线的镜像会被清掉，应用后要核对它还在。
+  3. 演练过从目标版本退到底线：`from=<底线>`、`to=<目标>`、开着 `rollback_drill` 的绿 staging run，日志有 `STEP rollback-code ok`
+     （这一步不通过只记 `NOTE`，run 照样是绿的，所以要看这一行）。
+
+  要退到底线之前，只能连同升级前的 dump 一起恢复，升级之后写入的数据会丢。应用后起始版本的镜像也可能已被清掉，要重新拉。
 - **回滚一次还没合并的 release PR**（比如 CHANGELOG 分类算错了）：直接改这个 PR 里的
   `CHANGELOG.md`/`package.json` 内容手动修正后合并——release-please 不会覆盖人工改过的这个PR
   分支，下次跑会基于新的 manifest 状态继续。或者直接关闭该 PR，release-please 下次 push 到
@@ -379,6 +434,7 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.70.1 之后的下一版 | linkage `0007_task_no_progress_notifications`（遗留 967 阶段 3 W3-3c）：约束 `notifications_kind_subject` 多一种 kind `task_no_progress`（对象类型 `task`） | 可逆 | 上一版（0.70.1）没有这张表，linkage 0004–0007 同在这一版；带 0004 的版本只列、只数它 `KNOWN_KINDS` 里的种类，这种行不进它的任何读，下次升级又出现；它没有 `TaskNotContinued` 的消费者，出站行直接标为已派发 | 只需回退代码。要撤 schema（内核停着）：先删这种 kind 的行，再按 linkage 0006 重建约束，再删 `schema_migrations` 里 linkage 7 那一行（不删的话下次升级跳过 0007，旧约束拒绝这种 kind，出站行进死信） |
 | 0.74.0 | core `0071_gate_change_scope`（遗留 1153）：`gate_instances` 加列 `change_scope_announced`（jsonb）、`change_scope_allowed`（text[]），都可空、无默认、不回填 | 可逆 | 纯新增，上一版不读也不写这两列 | 只需回退代码，内核与 docker 门一起回退（§3.265）。两列留着，下次升级沿用已设的名单 |
 | 0.74.0 | governance `0050_service_session_expiry`（遗留 1139）：给没有 `expires_at` 的 active 服务会话补上名下 Handle 最晚的到期时间，只写数据、不改结构 | 可逆 | 上一版已经会读这一列，只是新开的服务会话又不写；校验 Handle 看它自己的期限，不看这一列 | 只需回退代码，补上的值留着 |
+| 0.76.0 之后的下一版 | core `0072_turn_queue`（遗留 1180）：`activities` 加列 `started_at`（默认 `now()`，旧 Turn 填成 `created_at`）和约束 `activities_queued_not_started_check`；唯一索引 `activities_one_running_turn_per_agent_uidx`、`activities_one_open_turn_per_chat_uidx`，普通索引 `activities_open_turns_idx`、`activities_turns_started_idx` | 可逆 | 上一版从不写 `queued`，插入时不点名 `started_at`；「一个智能体最多一个 `running`」只管带 `metadata.startAttempt` 的 Turn，上一版不写它，照旧可以同时有几个；「一个对话最多一个没结束的 Turn」对它就是 core 0008 已有的那条 | 只需回退代码。回退那一刻还在排队的 Turn 要用 §3.270 那条语句收尾，否则那个对话发不了消息 |
 
 **CI 可逆性探针实测（2026-10-02，S9 D4，`reversibility-probe.yml` 以 `workflow_dispatch` 补跑）**——v0.16.0 起
 "依据"列只有读代码推理的几行，现在都有了跑出来的证据（v(n-1) 的 kernel 测试套件在 v(n) 迁移后的库上）：

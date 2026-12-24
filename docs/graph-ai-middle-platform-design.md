@@ -248,7 +248,13 @@ graph LR
 
 **WorkerRun**：`provisioning → running → suspended → terminated`；terminated 撤销全部 Handle。
 
-**Turn**：`running → completed | interrupted | failed`，三个都是终态，迟到的 `completed` 不覆盖 `interrupted` 或 `failed`。
+**Turn**：`queued → running → completed | interrupted | failed`，后三个都是终态，迟到的 `completed` 不覆盖 `interrupted` 或 `failed`。
+
+- **一个智能体一次只答一条消息**（遗留 1180）。一个人的入口智能体（和管理员智能体，各算各的）是一个常驻进程，这个人的所有 Chat 共用它。发送时它空着，Turn 直接 `running`；它正在答别的 Chat，或者前面已经有在等的，Turn 就是 `queued`，前一轮结束后按发送先后自动开始。数据库用唯一索引兜底：一个智能体最多一个 `running`，一个 Chat 最多一个没结束的 Turn。
+- `queued → running`：开始时才写 `activities.started_at`（`created_at` 是消息发出的时间），并当场重新检查这个人的身份、消息发出时所在的会话、管理员智能体的开关、Handle 和评测封条，不论等了多久；不通过就 `failed`，原因写在它的 Chat 里。入口 Turn 记着消息是在哪个 `web` 会话里发的（`metadata.sentInSessionId`），重置或修改密码、停用账号、移出工作区都会吊销它，之前发的就不再开始（`access_revoked`）；角色变化不吊销它，按新角色开始。用量和出网只归给已经开始的 Turn。
+- `running → queued`：只有一种情况，agent-host 答「还忙着」（内核以为它空了），退回原来的位置，最多交 20 次。每次开始有编号，迟到或重复的 `TurnStarted` 不会让一条消息执行两遍。
+- `queued → interrupted`：等的时候被停止。`queued → failed`：等了一小时还没轮到（`waited_too_long`），不替人执行几小时前的话。
+- 实现见 `packages/kernel/src/application/chat/turn-queue.ts` 与 `turn-queue-runner.ts`。
 
 **EntryAgent session**：内核里的 `entry` 会话行不带生命周期，没有状态机；常驻容器的起停与崩溃恢复由 agent-host 与 worker-supervisor 管（§7.2）。原先写在这里的 `starting → ready → busy …` 没有任何代码按它转移，`packages/shared` 的转移表里已经删掉。
 
@@ -324,9 +330,11 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-E1–I-E4、I-N1 | 评测、非进化（I-N1 只有这一条） | `s10-evolution-plan-2026-10-04.md` §3.3 |
 | I-G1–I-G9、I-AB1 | 目标级执行 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3、§4.6；本文 §5.10.4 有摘要 |
 | I-G10–I-G16 | 目标里的操作步与审批步（方案，未实现） | `procedure-steps-in-goals-design-2026-12-22.md` |
+| I-G17–I-G20 | 事后反证（方案，未实现） | `goal-refutation-design-2026-12-23.md` |
 | I-A1–I-A8 | 管理员 Agent 与变更计划 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3 |
 | I-PI1–I-PI8 | 管理员 Agent 建议装能力包 | `admin-agent-packs-design-2026-11-06.md` §3 |
 | I-PL1–I-PL7 | 目标规划器 | 本文 §5.10.4 |
+| I-BL1–I-BL5 | 验收检查的开工前基线（方案，未实现；I-AB1 是它在「不存在」检查上的特例，编号不动） | `pre-work-baseline-design-2026-12-23.md` |
 | I-T1–I-T10 | 定时任务 | `console-backend-followup-design-2026-12-03.md` §5.7 |
 | I-T11–I-T18 | 定时任务的公网主机清单（方案，未实现） | `trigger-public-hosts-design-2026-12-22.md` |
 | I-NT1–I-NT5 | 站内通知：只有收件人能读写（I-NT1）；一个来源事件对一个收件人至多一行（I-NT2）；不含自由文本（I-NT3）；写入后只能标为已读（I-NT4）；不通知引起这次变化的本人（I-NT5） | 迁移 `linkage/0004_notifications.sql` 的头注释，那里写作 I-N1–I-N5 |
@@ -607,7 +615,7 @@ flowchart TB
 
 `NEXTTIME_MODE` 决定行为：
 
-| 模式 | 运行处 | 注册的工具 | `context` 注入 | 会话回传 |
+| 模式 | 运行处 | 注册的工具 | 注入的上下文 | 会话回传 |
 |------|--------|-----------|---------------|---------|
 | `entry` | 每用户入口容器 | 图的 observe 组（含 `get_task`）、Handle 内各门的 **observe 类 Operation**（投影为 `<gate>.<op>` 工具）、`find_operations` / `find_workers` / `find_procedures`、`invoke_worker`、`request_connection`、`record_decision`、`propose_*`；与 §5.1.4 能力上限一致；S1 只注册图的 observe 组 | 该用户的待审批、进行中的 Task、图概览（按关系类型的事实计数）、最近记录的 Fact、先例（目前恒为空，`gateway/handlers.ts` 的 `precedents: []`）；不含门与 Procedure 摘要，入口 agent 用 `find_operations` / `find_procedures` 现查 | 每轮回传 Turn 与决策 |
 | `worker` | Worker 容器 | 门的 Operation（observe 经 `observe_operation` 直接调、不看门范围，§11"门上的观察"；execute 经 `request_action`、限 Handle 内的门）、`report_result`（事实与提议经结果契约的 `factsToAssert` / `proposedSkill` / `proposedOperations` 交回，不注册独立的 `assert_fact` / `propose_*` 工具） | Task 输入、相关 Fact、装载的 Skill | 全量 JSONL + 结果契约 |
@@ -618,7 +626,20 @@ flowchart TB
 
 **接口注入的机制**：扩展启动时向内核请求 Handle 内允许的 Operation 列表（含参数 schema 与说明），逐个注册为 pi 工具 `<gate>.<op>`；工具调用 → observe 类直接经内核转门；execute 类由 `tool_call` 拦截转 `request_action`。Worker 从头到尾只看到工具名与参数，看不到传输、地址、凭证。拦截是便利闸门，安全边界在 gateway。
 
-**注入位置与提示缓存**：`context` 注入的消息不持久化，每次调用重算。`entry` / `interactive` 的注入是实时状态，按快照放置：一次运行（`before_agent_start`）的首次调用把它放在最新一条消息（即用户这一轮的输入）之后，之后每次调用都在同一位置逐字节重复同一条，于是它和它之前的历史一起落在上一次调用写下的缓存前缀里；每次调用仍读一次内核，内容没变就什么都不加，运行中途某段变了（Task 结束、新的审批、新记录的 Fact）只把变了的部分作为"更新"放在最后——列表段只列新增或改变的条目和已不在的条目（有 id 的只写 id），图概览只列变了的计数，比整段还长时才整段重发（不缓存，缓存断点留在它之前的历史上，`before_provider_request` 把 pi-ai 放在最后一条消息上的断点前移）；下一次运行开始时内容变了才在新输入之后重新放置、旧快照撤掉（代价是旧快照之后的历史重写一次缓存，计在这一 Turn 的首次调用里），没变就留在原位。快照加更新始终等于当前状态；某次读内核失败（出错、超时、结果不成形）时快照留在原位，最后放上一次的更新并注明「本次未刷新、可能已过期」，不把旧状态当成当前状态。渲染时去掉 Fact 的观测簿记字段（`activityId`、`observationId`、`lastObservationId`、`lastObservedAt`）和空值，采集器重复观测同一 Fact 不再改变注入内容（这些字段 `explain` 仍可查）。`worker` 的注入每次运行只算一次，放在启动消息之前的固定位置，随前缀一起缓存。按前缀自动缓存的 provider（DeepSeek、OpenAI）不带断点，同样只有快照之后的部分是新的。实现见 `packages/platform-extension/src/modes/live-context.ts` 与 `prompt-cache.ts`，回归测试 `prompt-cache.sdk.test.ts` 用真实 pi-ai 构造的请求逐字节比对；预发真实模型阶段的 `STEP real-usage-entry turn_call=first|later|unattributed` 按"每个 Turn 首次 / 后续调用"拆分入口用量（按调用时刻归属 Turn，未归属的单独计数），`STEP real-usage-entry-call` 逐次列出每次调用。
+**历史只往后加（遗留 1191）**：已经发给模型的内容不撤回、不挪动、不改写，每次请求逐字节重复上一次请求，只在末尾追加。前缀缓存靠它命中，有没有缓存断点的 provider 都一样；会核对历史的模型也靠它才继续回答。
+
+- **`entry` 的实时状态是会话里的消息**（pi 的 `custom_message` 条目，`display: false`）。两个时机写入：一次运行开始时，写在用户这一轮输入之后；一批工具跑完、后面还有调用时，写在工具结果之后。两处各读一次内核（`get_entry_context`），没有变化就什么都不写。第一条是整份状态，以后每条只写变化：列表段只列新增或改变的条目和已不在的条目，图概览只列变了的计数。各条更新合起来比整份还长时改写一份整份，并写明取代前面所有的状态和更新，所以一段状态最多占两份整份，总量由压缩线封顶。
+- **模型已经被告知的状态从会话本身算出来**（条目的 `details` 存各节内容，不发给模型），不靠进程内存：容器重建、切到别的对话再切回来都接得上。上一轮写进去的 Task 结果，下一轮仍看得见。读内核失败时写一条「可能已过期」，只写一次；读回来又没有变化时写一条「仍是当前状态」。被停止的运行不会把状态留给下一次运行。
+- **状态消息不进压缩的输入。** 最后一份整份被压缩掉以后，在下一次调用前重写一份整份，写明它也取代摘要里的任何状态。
+- **状态只对写它时的可见范围有效（遗留 1195）。** `get_entry_context` 带一个不透明的 `visibilityKey`，由图读取的读者（工作区、本人、能否看到所有 Operation 草稿）算出。内核上一次给的值和某条状态写入时的值不同，那条状态不再自动发给模型，之前的推理内容一起去掉（压缩的输入里也去掉），按现在的权限重写一份整份。进程还没读到过这个值之前，会话里已有的状态也不发，压缩的输入里不带推理内容。内核不给这个值时（内核比运行时镜像旧），扩展用进程自己的随机值顶上，每次换进程都当作变了：状态重写一份，前缀断一次。旧文字仍在会话文件里，智能体自己的 `read` / `bash` 读得到，与它调用工具得到的结果同一档（遗留 1075）。以后给 Source 加上可以改的可见范围时，这个值要跟着改，`visibility-key.guard.test.ts` 会红。
+- **渲染时去掉** Fact 的观测簿记字段（`activityId`、`observationId`、`lastObservationId`、`lastObservedAt`）和空值，采集器重复观测同一 Fact 不算变化（这些字段 `explain` 仍可查）。
+- **`worker`** 的 Task 上下文放在启动消息之前的固定位置，整个运行不变；预算提醒是会话里的一条消息，只说一次。
+
+**例外，各断一次，之后接上**：工具清单变化（门接入或撤下，工具清单排在请求最前面）、系统提示变化（发版、Skill 变化）、换模型、压缩、图片超过预算（一次腾到五分之三，不是每来一张换一张）、可见范围变化后的重置。断开之前的推理内容，会核对历史的模型会用 400 拒绝；扩展认出这一种拒绝（错误文字里固定的那一句）后去掉之前的推理内容再问一次，会话里留一条 `nexttime-reasoning-cut` 标记，以后每次请求都按同一处去掉，所以前缀只变一次。以明文字段送回推理内容的接口（`openai-completions`）换成一句固定的占位，不删字段：有的供应商规定，带工具的请求里之前的回答缺了这个字段就回 400。同一处标记只重问一次，再失败按原样报错；两次调用都计入用量。不核对历史的模型不触发，请求不变。
+
+**`interactive` 不在内（遗留 1194）**：它的会话文件在本人机器上，状态不写进去，仍由 `context` 钩子每次拼进请求（一次运行内快照加更新，换一轮时重新放置，缓存断点留在历史上），状态变化时前缀照旧会断。
+
+实现见 `packages/platform-extension/src/modes/session-context.ts` 与 `reasoning-cut.ts`（`interactive`：`live-context.ts` 与 `prompt-cache.ts`）。`append-only.sdk.test.ts` 用真实 pi 在 llm-proxy 支持的三种接口上逐处比对相邻两次请求，假上游会核对历史；pi 漂移检测也跑它。预发真实模型阶段的 `STEP real-usage-entry turn_call=first|later|unattributed` 按"每个 Turn 首次 / 后续调用"拆分入口用量（按调用时刻归属 Turn，未归属的单独计数），`STEP real-usage-entry-call` 逐次列出每次调用。
 
 ### 7.5 Gatekeeper：通用传输种类 + 接口清单
 
@@ -894,7 +915,7 @@ sequenceDiagram
 
 ### 8.4 手段发现
 
-`find_operations(need)` / `find_workers(need)` / `find_procedures(need)`：在平台元本体上 `traverse`，与用户的 Grant 取交集，返回可用的 Operation、`WorkerDefinition@version`、Procedure 及摘要；入口 agent 据此选 §8.5 的一种做法。
+`find_operations(need)` / `find_workers(need)` / `find_procedures(need)`：在平台元本体上 `traverse`，与用户的 Grant 取交集，返回可用的 Operation、`WorkerDefinition@version`、Procedure 及摘要；入口 agent 据此选 §8.5 的一种做法。`find_procedures` 的每条结果还说明这个 Procedure 能不能生成目标（`makesGoal`），并带上它的步骤和参数 schema；名称、描述、步骤和参数里的疑似凭据都遮成 `[redacted]`；一次回答里步骤和参数合计超过 16,000 个字符时，放不下的那条整条不给步骤，标 `stepsOmitted`，参数单独放得下就照给（提目标不需要看到步骤）（遗留 1175）。
 
 ### 8.5 编排模型：入口提议，人确认，平台推进，Worker 执行一步
 
@@ -966,7 +987,8 @@ create table chats (
   owner_principal_id uuid not null, title text, visibility text not null default 'private',
   created_at timestamptz not null default now(), primary key (workspace_id, id)
 );
--- Turn = activities(kind='agent_turn', chat_id, sequence, user_message, status in ('running','completed','interrupted','failed'))
+-- Turn = activities(kind='agent_turn', chat_id, sequence, user_message, status in ('queued','running','completed','interrupted','failed'),
+--   started_at：开始的时间，在等的和没等到的为 null)
 
 create table capability_handles (
   workspace_id uuid not null, jti uuid not null,
@@ -1033,7 +1055,8 @@ MCP 工具 = Handle 通道可用行的投影。Semantica 的 17 个工具名与�
 - **客户端规则：先 `subscribe_chat(chatId, startAfter)` 再 `get_chat_history` 翻页**，否则会丢事件。
 - `chat.stream` 本身不持久化。每个工具调用结束时（Turn 结束时仍未结束的记为 `not_finished`），内核另存一条 `role='tool'`、`kind:'tool_call'` 的消息，内容为工具名、结果状态、参数与结果预览，`chat.message` 推送、`get_chat_history` 读取，可见性与所在 Chat 相同。形状见 `packages/shared/src/chat-message-content.ts` 的 `ToolCallMessageContent`。预览先脱敏后截断：参数 4000 字符，结果 16000 字符；载荷只读到预览长度再多 4096 字符，超出部分不读。工具调用记录是 agent 运行时自己的报告，可信度与 assistant 文本相同；能力调用以审计记录为准。实现见 `packages/kernel/src/application/chat/tool-call-record.ts` 与 `event-sink.ts`。
 - **模型、工具与 Worker 输出的密钥脱敏**（`packages/kernel/src/governance/redaction/`）。入口容器里 pi 有 `bash`；v0.43.0 及以前 Handle 在其环境变量里，一次 `env`（含被提示注入诱导的）就能把 Handle 写进工具结果或回复。Handle 现已不进容器（来源绑定，I19），脱敏保留，对付的是其他会话里拿到的凭证与工具输出里的第三方密钥。内核在这些位置把形似密钥的值换成 `[redacted]`：实时 `chat.stream` 的文本（跨分段：末尾可能是密钥一部分的文本先扣住，最多 4096 字符，下一个非文本事件前放出；拼接后与整段脱敏逐字相同，单测在每个切点、每对切点上验证；一行里混用几层引号、一条规则遮住的值改变了后一条规则的读法时可能不同，见遗留 920 与 release.md §3.214、§3.217，落库的消息按整段脱敏）与工具参数和结果、工具调用记录、落库的回复（超过 256 Ki 字符截断）、能力调用写入审计的参数副本（所有通道，规则见本条末尾；处理器仍拿原参数）、Worker 结果的报告部分（summary、findings、Facts、evidence、artifacts；提议的 Operation 与 Skill 原样保留，因为批准的就是将要执行的）。识别的形态：JWT（含 Handle）、`Authorization`/`Cookie` 头、Bearer/Basic、PEM 私钥、常见厂商 key、平台 API key（遗留 906 起 `generateApiKey` 签发的是 `ntk_` 加 43 个 base64url 字符，凭前缀认，前面紧接字母或数字时不算，JSON 转义与 URL 编码之后除外（见下）；各处遮住，也进拒收凭据用的高置信规则和存量改写；升级清洗的比对同样认它）、`NAME=value` 与带引号的 env 行、YAML/ini/JSON 中以密钥命名的键、`--password` 类参数、查询串、URL 中的密码，以及能力声明的敏感参数。遗留 906 之前签发的旧格式平台 API key（单独出现的 43 个 base64url 字符，没有前缀可认）不再识别：它与 base64url 的 32 字节摘要、公钥同形，主机上的旧 key 轮换完后由遗留 906 第二步去掉，v0.70.0 读法的兜底（遗留 939）按名单跳过这一条；这种 key 也不再能认证（认证只认 `ntk_` 加 43 个字符的形状，`application/gateway/auth.ts` 的 `isPlatformApiKeyShape`，`release.md` §3.231），没轮换的贴出去也拿不来用；留下的只有只读的比对，升级清洗在改写之前读全库，按哈希与仍签发着的 key 比对（两种格式都认），只列出表、行的主键与 Principal 的 id，由人轮换（`release.md` §3.208），并按行列出存着这种形状的历史记录，只计数、不改写。平台 API key、JWT 与厂商 key 这几条从值的开头认的规则，把 JSON 转义（`\n`、`\uXXXX` 等）之后也当作开头，也认 URL 编码（`%XX`）之后：工具结果是 JSON 文本，单独占一行的值在里面跟在 `\n` 后面。按名字认的规则（env 行、`--password`、`password:` 等）不这样补：工具结果的 JSON 文本里含转义的字符串值（截断在中间的那个也算）解码后再跑一遍值规则和参数里遮住的值，改动的按 `JSON.stringify` 写回、没改动的逐字节不变，键名不扫；解码读过的字符串，按原文的那一遍不再读，带双引号的值（`\"…\"`）因此不会被拆坏（遗留 916）。纯文本里写成 `\"…\"` 的值（脚本、compose 文件、源码）当作一个带引号的值，到同一行的下一个 `\"` 为止整体遮住；以前开头的 `\` 被当成整个值，值本身留下。多转义一层的 `\\\"…\\\"`（日志里打印的 JSON 字符串）同样认，由同样长的一串反斜杠收尾（最多 7 个反斜杠，即三层：开头那串有上限，这条规则才是线性的）；JSON 文本又写进字符串里的 `\"键\": \"值\"` 按 JSON 键值认，值里内层的转义都是两个反斜杠，第一个不属于它们的 `\"` 收尾（遗留 919）。以反斜杠加引号开头、同一行没有收尾的值（工具输出被截断、字符串跨行）和 JSON 键值里没收尾的字符串，读到行尾或同一行第一个 `"` 为止，写成开头的引号加 `[redacted]`、不补收尾引号；纯引号没收尾的不算值，因为那个引号常常是提示语或标签的收尾引号（`input("Password:")`）。不带引号和没收尾的值都不把收尾 `\"` 的 `\` 算进去（遗留 921）。双引号里的值认 `\"` 转义，读到第一个没被转义、后面跟着空白、`,;)}]&.'|<>` 之一或文本结尾的 `"`，`{"password": "a \"b …"}` 整体遮住；没有这样的引号时照旧到第一个 `"`，前面紧挨着下一对的名字与分隔符、或后面隔着空白跟冒号的 `"` 也不收尾，以 `\` 结尾的值（`"C:\dir\"`）因此不会吞掉同一行下一对（#501 复看 #1577，#493、#501 复看 #1579）。带转义读的值（这种双引号值、`\"…\"`、没收尾的 `\"…`）都不读过同一行下一对会被遮住的名字与它值的开引号（开引号是 `'` 时，只在那个 `'…'` 里有 `"` 时才停），下一对由自己的规则遮住；写进字符串里的 JSON 键用 `=` 也认（`\"Password\" = \"…\"`；遗留 926，#501 复看 #1581）。名值对先判名字再取值，名字不是密钥名的一对不会把值里的密钥对吞掉（`note: password=…`）。名字、`--flag`、env 三条名值规则在原文上一起读：各自找，按位置从左到右取，落在已取一段里的不再算，交叉的两对都遮住、合成一处替换（实时流不从中间切开）；以前按先后在改写后的文本上读，前一条换掉的收尾引号会让后一条的值露出（遗留 928）。不带引号的值停在下一对前；没收尾的 `\"…` 开头是会遮值的键名、收尾引号和 `:` 或 `=` 时不当值读，那一对由名字规则读（遗留 929）。实时流读扣下的文本时，已放出的最后 8 个字符只作前文给规则往回看，规则不从里面起读。所有模式线性时间，按 200 KB 对抗输入测试。**这只是纵深防御**：编码过（base64、拆字符）的密钥照样能出去；对 Handle 的根治是来源绑定（I19，§11「agent 容器」）。审计参数副本（`application/gateway/dispatch.ts` 的 `auditParams`）在 Handle、人类、平台三个通道用与审批凭据核对（「二次确认」）同一规则：以密钥命名的字段下每个字符串与数字整体替换（`@nexttime/shared` 的 `namesASecretField`，即控制台遮蔽的规则），再加上述值模式；`redactedValues` 记替换个数。只是听起来像密钥的字段（`secretary`、`accessKeyId`）也被替换，这是接受的过度脱敏；例外是三个以密钥命名的治理设置：`credentialKind`、`credentialMode` 的值是两种凭据方式之一、`passwordMinLength` 的值是整数时照常显示（遗留 194，`isGovernanceSettingValue`），控制台遮蔽与审批计数同样放过，嵌在已遮蔽字段里的、取值不是这些的仍然替换。之后 `redactedParamKeys` 声明的字段整体换成占位。
-- 一个 Chat 同时只允许一个进行中的 Turn；进行中时 `send_chat_message` 被拒，只能 `stop_agent`。
+- 一个 Chat 同时只允许一个没结束的 Turn（`running` 或 `queued`）；没结束时 `send_chat_message` 被拒，只能 `stop_agent`，在等的也能停。
+- **同一个人别的 Chat 正在被答时不拒绝**（遗留 1180，§5.5）：`send_chat_message` 回 `turnStatus: 'queued'`，轮到时推一条 `chat.metadata`（`turnStatus: 'running'`）。`queued` 不是结束：等一轮答完的客户端只认 `completed`、`interrupted`、`failed`。页面只写在等另一个对话，不写是哪一个。
 - **一条消息只发一次**（遗留 673）。客户端给每条消息配一个 `idempotencyKey`，范围是它所在的 Chat。发送超时后，那次请求可能还是到了内核；用同一个 key 重发，内核返回已经发出的那条消息和它的 Turn（`changed: false`，`turnStatus` 是那一轮现在的状态），不再开新的一轮，否则那一轮里的工具调用和审批会再执行一遍。同一个 key 配上别的文字，或者是另一个人发过的 key，会被拒绝，什么都不写（409 `idempotency_key_reused`）。数据库用唯一索引兜底：一个 Chat 里一个 key 只对应一条消息（`chat_messages.idempotency_key`）。不带 key 的发送照旧，每次都是新消息。实现见 `packages/kernel/src/application/chat/service.ts` 的 `sendChatMessage`。
 - **心跳（遗留 672）**：静默断网时 socket 不报错也不关闭，推送只是停了，调用要等自己的 30 秒超时才失败。认证后的连接可以发 `ping`（参数 `{}`，结果 `{}`），控制台每 15 秒发一次，10 秒没有回答就放弃这个 socket 并立即重连。`ping` 只证明这个 socket 和内核还在应答：不读库、不进 dispatch、不记审计（每个标签页 15 秒一行会淹没审计）。会话被撤销不靠它发现：踢出总线当即关闭连接（R-05），每次调用也会复查会话。认证前发 `ping` 与其他非 `authenticate` 首帧一样被拒并关闭。
 - **认证前的资源上限**（2026-10-02 复审 L1-16 / L5-12(b)）。威胁：`/ws` 不登录就能连上，ws 默认单帧 100 MiB、不认证也不超时，一个人开很多 socket、每个灌大帧或一直不认证，就能把 kernel 堆打满、OOM 重启，所有工作区的聊天、审批、Task、门执行一起停，重启后还能重来。现行上限：单帧 ≤ 1 MiB（与 `/api/cap` 请求体上限相同；超出由 ws 以 1009 关闭）；升级后 10 s 内没认证成功即以 1008 关闭；凭证解析期间同时只解析一个，期间到达的帧最多排 32 帧 / 1 MiB，超出以 1008 关闭。1008 关闭前不发 `-32001`，控制台把它当普通断线按退避重连，不会被登出。`/internal/agent-host` 与 `/ws` 共用同一个 `@fastify/websocket` 注册，但在自己的 socket 上把上限放回 100 MiB（门的原始输出还走这条链路，等 L5-12(a) 在 bridge 截断后再收紧）；它在升级前就经过内部平面守卫。实现见 `packages/kernel/src/interfaces/ws/payload-limits.ts` 与 `server.ts`。
@@ -1285,6 +1308,7 @@ nexttime explain <turn_activity_id>
 |------|------|
 | 用户的入口容器崩溃 | supervisor 以同一工作目录重拉，pi 从 JSONL 恢复；未完成 Turn 标 `interrupted`；下一轮注入「上轮中断」 |
 | agent-host 重启 | 入口容器不受影响；事件桥重连并从最后确认的事件续读；对话在 Postgres 无损 |
+| 内核或 agent-host 重启时有在等的 Turn（遗留 1180） | `queued` 的 Turn 留在库里不动，内核的启动扫描只把 `running` 的标 `interrupted`；agent-host 连上后由每 15 秒一次的巡查接着按序开始，没连上时一个也不开始。`TurnStarted` 投递到上限的 Turn 记 `failed`（`agent_start_failed`），结束没能落库、运行时也不再认的记 `interrupted`，免得一轮卡住这个人的全部对话 |
 | Worker 崩溃 | Task 回 `queued`，attempt+1；已 executed 的 ActionRequest 不重复 |
 | Gatekeeper apply 网络失败（遗留 287） | **内核到门**：连接没建立（拒绝连接、DNS、连接超时、证书校验与握手阶段的 TLS 错误）：请求没发出，`failed`（`gate_unreachable`），不当队头屏障；请求可能已发出后连接断开、超时、答复读不出或不是门的协议（`invalid_response`、未识别的门错误、门 500）：结果不明，行留 `executing` 并记审计 `action_request.outcome_in_doubt`，约 10 分钟后 reaper 调 `apply_lookup`——取回已存结果；门上没有执行记录则 `failed`（`apply_not_received`）；门答结果不明、门没有这条路由（旧门）或始终无答复到上限则 `failed: outcome_unknown` 交人核对；从不重新执行。结果不明期间这个门的队列停住（R-50，至少约 10 分钟），控制台在该行和排在后面的行上写明等待原因。**门到目标系统**：拿到目标答复前，只有证明没发出的错误是普通失败，其余（含未识别的错误）都记结果不明（409 `apply_outcome_unknown`）；拿到答复后，只有目标自己的非 2xx 状态或 JSON-RPC error 是普通失败，答复读不出、解压失败、不是约定格式都是结果不明；`ssh` / `cli` 只有 ssh 客户端自己的错误或命令起不来算没执行，被信号杀、输出超限、超时都是结果不明；`docker` 门记已成功的变更调用，之后的失败是结果不明。**取舍**：门和目标之间若有代理（如 docker-socket-proxy），代理自己的 502/504 与目标的答复分不开，按目标答复记普通失败；结构化的失败类别留给 GO1 |
 | 审批超时 | `expired`；卡片更新；入口 agent 下一轮得知 |

@@ -173,10 +173,11 @@ describe.runIf(DATABASE_URL !== undefined)(
     function expectFailedWithoutFrame(
       harness: ReturnType<typeof newRuntime>,
       turnId: string,
+      notStarted: 'not_allowed' | 'agent_start_failed' = 'agent_start_failed',
     ): void {
       expect(startFrames(harness.sent)).toEqual([]);
       expect(harness.events).toContainEqual(
-        expect.objectContaining({ type: 'turnEnded', status: 'failed', turnId }),
+        expect.objectContaining({ type: 'turnEnded', status: 'failed', turnId, notStarted }),
       );
     }
 
@@ -340,7 +341,11 @@ describe.runIf(DATABASE_URL !== undefined)(
           [sessionId],
         ),
       );
-      expectFailedWithoutFrame(harness, await startAdminTurn(harness, member, sessionId));
+      expectFailedWithoutFrame(
+        harness,
+        await startAdminTurn(harness, member, sessionId),
+        'not_allowed',
+      );
       expect(await handleCount(member)).toBe(1);
     });
 
@@ -352,7 +357,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
       const harness = newRuntime();
       const turnId = await startAdminTurn(harness, member, sessionId);
-      expectFailedWithoutFrame(harness, turnId);
+      expectFailedWithoutFrame(harness, turnId, 'not_allowed');
       expect(await handleCount(member)).toBe(0);
       const live = await withAdminClient(pool, (client) =>
         client.query(
@@ -512,7 +517,12 @@ describe.runIf(DATABASE_URL !== undefined)(
 
       process.env.ADMIN_AGENT_ENABLED = '0';
       try {
-        expectFailedWithoutFrame(harness, await startAdminTurn(harness, member, sessionId));
+        // Legacy 1180: it may have waited in the queue since; the chat is told it may not.
+        expectFailedWithoutFrame(
+          harness,
+          await startAdminTurn(harness, member, sessionId),
+          'not_allowed',
+        );
       } finally {
         process.env.ADMIN_AGENT_ENABLED = '1';
       }
@@ -520,7 +530,11 @@ describe.runIf(DATABASE_URL !== undefined)(
       await withAdminClient(pool, (client) =>
         client.query(`update users set platform_role = 'user' where id = $1`, [member.userId]),
       );
-      expectFailedWithoutFrame(harness, await startAdminTurn(harness, member, sessionId));
+      expectFailedWithoutFrame(
+        harness,
+        await startAdminTurn(harness, member, sessionId),
+        'not_allowed',
+      );
     });
 
     it('fails, issuing nothing, when the admin agent’s prompt cannot be read — never another agent’s prompt', async () => {

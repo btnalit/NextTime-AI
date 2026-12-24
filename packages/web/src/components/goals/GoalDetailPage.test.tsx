@@ -1184,9 +1184,10 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
 
     const plan = await screen.findByTestId('goal-plan-source');
     expect(plan.parentElement?.textContent).toMatch(/第 1 版 由流程 证书续期 v3 生成/);
-    expect(screen.getByTestId('goal-plan-source-link').getAttribute('href')).toBe(
-      '#/govern/catalog/procedures/proc-1',
-    );
+    const sourceLink = screen.getByTestId('goal-plan-source-link');
+    expect(sourceLink.getAttribute('href')).toBe('#/govern/catalog/procedures/proc-1');
+    // A link inside a sentence is underlined, so it reads as one without its colour (UX on #1902).
+    expect(sourceLink.className).toContain('link-inline');
     const revisions = screen.getAllByTestId('goal-revision');
     expect(
       within(revisions[1] as HTMLElement).getByTestId('goal-revision-from-procedure').textContent,
@@ -1224,11 +1225,12 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     expect(line.textContent).toBe(
       '参考了先例续期主站证书（达成，平台检查通过）续期备用站证书（未达成）',
     );
-    expect(
-      within(line)
-        .getAllByRole('link')
-        .map((link) => link.getAttribute('href')),
-    ).toEqual(['#/work/goals/goal-before', '#/work/goals/goal-failed']);
+    const links = within(line).getAllByRole('link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '#/work/goals/goal-before',
+      '#/work/goals/goal-failed',
+    ]);
+    expect(links.every((link) => link.className.includes('link-inline'))).toBe(true);
     // One precedent a line under the label, and a negative one in the warning colour (UX P2 / P3
     // on #1087).
     const items = within(line).getAllByRole('listitem');

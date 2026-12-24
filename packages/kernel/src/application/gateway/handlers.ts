@@ -30,12 +30,13 @@ import {
   currentPrincipalId,
   endTurn,
   endUnknownRuntimeTurn,
-  findRunningTurn,
+  findOpenTurn,
   findTurnChatId,
   getChatHistory,
   getTurnToolCalls,
   listChats,
   newChat,
+  publishChatPushEvent,
   publishTurnEnded,
   renameChat,
   requestTurnStop,
@@ -187,6 +188,8 @@ import { externalCallInTransaction } from '../../substrate/tx-external-call/inde
 import {
   type FromTriggerView,
   goalVisibleTo,
+  procedureMakesGoal,
+  procedureStepsAsRead,
   readFromTriggerOfStepRuns,
   readFromTriggerOfTasks,
   readGoalStepsOf,
@@ -207,7 +210,7 @@ import { actingNameOf, actingNamesOf } from './acting-names.js';
 import { hashStableParams, scopeExplicitIdempotencyKey } from './action-executor.js';
 import { toWireActionRequest } from './action-request-wire.js';
 import {
-  type StopRunningTurn,
+  type StopOpenTurn,
   agentListProposalTargetsHandler,
   getAdminAgentStatusHandler,
   setAdminAgentTargetsHandler,
@@ -291,6 +294,7 @@ import {
   draftOriginOf,
   graphReadViewerOf,
   taskViewerOf,
+  visibilityKeyOf,
 } from './draft-viewer.js';
 import {
   attestFactHandler,
@@ -876,16 +880,26 @@ const sendChatMessageHandler: CapabilityHandler = async (client, workspaceId, pa
     },
   );
   const result = { messageId: message.id, sequence: message.sequence, turnId, changed, turnStatus };
+  // Legacy 1180: a running Turn shows by its first `chat.stream`; one that waits has nothing to
+  // stream, so whoever has the Chat open is told.
+  const waits = changed && turnStatus === 'queued';
   return {
     result,
     resourceType: 'chat',
     resourceId: chatId,
     // Legacy 673: a message sent again under its key starts nothing; the call's own row says so.
     ...(changed ? {} : { auditPayload: { alreadySent: true, messageId: message.id } }),
-    ...(carriedAttachments.length > 0
+    ...(carriedAttachments.length > 0 || waits
       ? {
           afterCommit: async () => {
             for (const attachment of carriedAttachments) pushAttachment(attachment);
+            if (waits) {
+              publishChatPushEvent({
+                type: 'chat.metadata',
+                chatId,
+                metadata: { turnId, turnStatus },
+              });
+            }
             return result;
           },
         }
@@ -893,22 +907,25 @@ const sendChatMessageHandler: CapabilityHandler = async (client, workspaceId, pa
   };
 };
 
-/** Stops the running Turn `turnId` of `chatId` — the body of `stop_agent` below, shared with
- *  `stop_admin_agent` (admin-agent-handlers.ts), which reaches the runtime only through it. Returns
- *  what to run once the caller's transaction committed, when the Turn had to be ended here. */
-const stopRunningTurn: StopRunningTurn = async (client, workspaceId, chatId, turnId) => {
-  await requestTurnStop(client, workspaceId, turnId);
-  const runtimeKnowsTurn = await agentRuntime?.stopTurn(turnId);
-  if (runtimeKnowsTurn !== false) return undefined;
-  const ended = await endUnknownRuntimeTurn(client, workspaceId, chatId, turnId);
+/** Stops `turn` of `chatId` — the body of `stop_agent` below, shared with `stop_admin_agent`
+ *  (admin-agent-handlers.ts), which reaches the runtime only through it. Returns what to run once
+ *  the caller's transaction committed, when the Turn had to be ended here. A queued Turn (legacy
+ *  1180) always is: the runtime has never heard of it. */
+const stopOpenTurn: StopOpenTurn = async (client, workspaceId, chatId, turn) => {
+  if (turn.status === 'running') {
+    await requestTurnStop(client, workspaceId, turn.id);
+    const runtimeKnowsTurn = await agentRuntime?.stopTurn(turn.id);
+    if (runtimeKnowsTurn !== false) return undefined;
+  }
+  const ended = await endUnknownRuntimeTurn(client, workspaceId, chatId, turn.id);
   return () => publishTurnEnded(ended);
 };
 
 const stopAgentHandler: CapabilityHandler = async (client, workspaceId, params) => {
   const { chatId } = params as { chatId: string };
   await requireChatForCaller(client, workspaceId, chatId);
-  const running = await findRunningTurn(client, workspaceId, chatId);
-  if (running) {
+  const open = await findOpenTurn(client, workspaceId, chatId);
+  if (open) {
     // Fire-and-acknowledge: the actual end-of-turn (status='interrupted') is reported back
     // asynchronously through the AgentRuntimeEventSink, same as any other turnEnded — see
     // application/chat/event-sink.ts. A handler with no runtime wired (e.g. a unit test) simply
@@ -923,7 +940,7 @@ const stopAgentHandler: CapabilityHandler = async (client, workspaceId, params) 
     //
     // R-55: the stop intent is recorded on the Turn first, so whichever report of its end lands
     // first — agent-host's `turnEnded` or the extension's `report_turn` — it ends `interrupted`.
-    const publishEnded = await stopRunningTurn(client, workspaceId, chatId, running.id);
+    const publishEnded = await stopOpenTurn(client, workspaceId, chatId, open);
     if (publishEnded !== undefined) {
       // The `chat.metadata` push waits for this transaction's commit (turn-recovery.ts).
       const result = { stopped: true };
@@ -938,7 +955,7 @@ const stopAgentHandler: CapabilityHandler = async (client, workspaceId, params) 
       };
     }
   }
-  return { result: { stopped: running !== null }, resourceType: 'chat', resourceId: chatId };
+  return { result: { stopped: open !== null }, resourceType: 'chat', resourceId: chatId };
 };
 
 /** The wire shape `get_chat_history` returns, and what `interfaces/ws/server.ts`'s
@@ -1162,6 +1179,7 @@ const getEntryContextHandler: CapabilityHandler = async (client, workspaceId, pa
         (await goalViewer(client, ctx)).principalId,
         GOAL_PRECEDENT_CONTEXT_LIMIT,
       ),
+      visibilityKey: visibilityKeyOf(workspaceId, viewer),
     },
   };
 };
@@ -1203,7 +1221,7 @@ async function resolveEntryContextTurn(
     [workspaceId, input.sessionId],
   );
   if (session.rows[0]?.kind !== 'entry') return undefined;
-  const running = await findAttributableTurn(client, { workspaceId, principalId, at: new Date() });
+  const running = await findAttributableTurn(client, { workspaceId, principalId });
   if (!running?.wasRunning) return undefined;
   return readOwnAgentTurn(client, workspaceId, principalId, running.id);
 }
@@ -1451,11 +1469,7 @@ const recordDecisionHandler: CapabilityHandler = async (client, workspaceId, par
     relatedTaskId?: string;
   };
   const principalId = await currentPrincipalId(client);
-  const attributedTurn = await findAttributableTurn(client, {
-    workspaceId,
-    principalId,
-    at: new Date(),
-  });
+  const attributedTurn = await findAttributableTurn(client, { workspaceId, principalId });
   if (!attributedTurn?.wasRunning) throw new NoActiveTurnError();
 
   const unresolved: { relatedFactIds?: string[]; relatedTaskId?: string[] } = {};
@@ -3133,6 +3147,12 @@ const findOperationsHandler: CapabilityHandler = async (client, workspaceId, par
   };
 };
 
+/** Legacy 1175: how many characters of JSON the steps and parameters schemas of one answer of
+ *  `find_procedures` may take together. An agent reads the answer whole, so a version whose steps do
+ *  not fit what is left says so (`stepsOmitted`) instead of showing part of a Procedure. Its
+ *  parameters schema still comes when it fits alone: a goal is proposed without reading the steps. */
+const FIND_PROCEDURES_STEPS_CHARS = 16_000;
+
 const findProceduresHandler: CapabilityHandler = async (client, workspaceId, params, ctx) => {
   const { need } = params as { need: string };
   const parentAuthority = await resolveParentAuthority(client, workspaceId, {
@@ -3160,12 +3180,23 @@ const findProceduresHandler: CapabilityHandler = async (client, workspaceId, par
   // S11 W1a E2-2 (fork 4 = a): each result's outcome hint — a hint for the caller, never the order
   // (S10 §5.4), so the results stay as `findProcedures` ranked them.
   const hints = await readProcedureOutcomeHints(client, workspaceId, result);
+  let charsLeft = FIND_PROCEDURES_STEPS_CHARS;
   return {
     result: {
-      items: result.map((match) => ({
-        ...match,
-        outcomes: hints.get(`${match.procedureId}@${match.version}`) ?? { achieved: 0, total: 0 },
-      })),
+      items: result.map(({ steps, parameters, ...match }) => {
+        const takes = { parameters: shownFreeTextIn(parameters) as Record<string, unknown> | null };
+        const whole = { steps: procedureStepsAsRead(steps), ...takes };
+        const shown = [whole, { ...takes, stepsOmitted: true as const }].find(
+          (candidate) => JSON.stringify(candidate).length <= charsLeft,
+        );
+        if (shown) charsLeft -= JSON.stringify(shown).length;
+        return {
+          ...(shownFreeTextIn(match) as typeof match),
+          outcomes: hints.get(`${match.procedureId}@${match.version}`) ?? { achieved: 0, total: 0 },
+          makesGoal: procedureMakesGoal({ steps, parameters }),
+          ...(shown ?? { stepsOmitted: true as const }),
+        };
+      }),
     },
   };
 };
@@ -3598,5 +3629,5 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   // S11 AA4c — a platform administrator's own admin agent (admin-agent-handlers.ts).
   ['get_admin_agent_status', getAdminAgentStatusHandler],
   ['set_admin_agent_targets', setAdminAgentTargetsHandler],
-  ['stop_admin_agent', stopAdminAgentHandlerWith(stopRunningTurn)],
+  ['stop_admin_agent', stopAdminAgentHandlerWith(stopOpenTurn)],
 ]);

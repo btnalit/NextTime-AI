@@ -75,7 +75,7 @@ import {
   WORKER_DEFINITION_NAME_MAX_LENGTH,
 } from './name-limits.js';
 import { OntologyDefinitionSchema } from './ontology-definition.js';
-import { GoalFromProcedureSchema } from './procedure.js';
+import { GoalFromProcedureSchema, ProcedureStepSchema } from './procedure.js';
 import { PLATFORM_SOURCE_KINDS } from './source-kinds.js';
 import {
   TRIGGER_ACTIVE_LIMIT_CEILING,
@@ -432,7 +432,7 @@ const chatCapabilities = [
         turnStatus: TurnStatusSchema,
       })
       .strict(),
-    description: `Send a message on a Chat and start a Turn (§8.1 sendChatMessage); turnStatus is running and changed is true. Rejected if a Turn is already running (409 turn_already_running). idempotencyKey (optional, at most ${MAX_CHAT_MESSAGE_IDEMPOTENCY_KEY_CHARS} characters, one per message — send a new message with a new key): the same key on the same Chat with the same text returns the message first sent with it — its messageId, sequence and turnId, changed: false and turnStatus as that Turn is now — and starts no Turn, whatever has happened since; the same key with another text or other attachments, or a key another person sent with, is refused and nothing is written (409 idempotency_key_reused with details.messageId). attachmentIds (optional, each at most once): the files the message carries — each a ready attachment of this Chat you uploaded that no message carries yet; the agent reads them from this Turn on, and every later Turn may too. Held to the platform's limits (get_attachment_limits): 400 too_many_files over the files or images one message carries, 400 too_large over their size together; 409 attachment_not_ready for one still processing or refused, 409 attachment_removed for one removed or expired, 409 attachment_already_sent for one an earlier message carries (details.attachmentId, details.messageId); one that is not this Chat's or not yours is 404 not_found. Nothing is sent when any is refused. While roll_entry_containers is stopping your entry container the message is still accepted at once: its Turn reads running and starts once the stop is over.`,
+    description: `Send a message on a Chat and start a Turn (§8.1 sendChatMessage); turnStatus is running and changed is true. Your agent answers one message at a time, over all your Chats with it: while it is on another one, turnStatus is queued and the Turn starts by itself when its place comes, in the order the messages were sent (stop_agent takes it out of the queue; one that waited over an hour ends failed instead, and the Chat says so; the entry agent and the admin agent each have their own). Rejected if this Chat already has a Turn running or queued (409 turn_already_running). idempotencyKey (optional, at most ${MAX_CHAT_MESSAGE_IDEMPOTENCY_KEY_CHARS} characters, one per message — send a new message with a new key): the same key on the same Chat with the same text returns the message first sent with it — its messageId, sequence and turnId, changed: false and turnStatus as that Turn is now — and starts no Turn, whatever has happened since; the same key with another text or other attachments, or a key another person sent with, is refused and nothing is written (409 idempotency_key_reused with details.messageId). attachmentIds (optional, each at most once): the files the message carries — each a ready attachment of this Chat you uploaded that no message carries yet; the agent reads them from this Turn on, and every later Turn may too. Held to the platform's limits (get_attachment_limits): 400 too_many_files over the files or images one message carries, 400 too_large over their size together; 409 attachment_not_ready for one still processing or refused, 409 attachment_removed for one removed or expired, 409 attachment_already_sent for one an earlier message carries (details.attachmentId, details.messageId); one that is not this Chat's or not yours is 404 not_found. Nothing is sent when any is refused. While roll_entry_containers is stopping your entry container the message is still accepted at once: its Turn reads running and starts once the stop is over.`,
   },
   {
     name: 'stop_agent',
@@ -442,7 +442,8 @@ const chatCapabilities = [
     minRole: 'member',
     paramsSchema: z.object({ chatId: id }).strict(),
     resultSchema: z.object({ stopped: z.boolean() }).strict(),
-    description: 'Stop the in-progress Turn on a Chat.',
+    description:
+      'Stop the in-progress Turn on a Chat, or take its queued one out of the queue (it then never starts). stopped: false when the Chat has neither.',
   },
   {
     name: 'get_chat_history',
@@ -944,6 +945,11 @@ const graphCapabilities = [
           description: z.string().optional(),
           // S11 W1a E2-2 (fork 4 = a): a hint, never the order.
           outcomes: wire.ProcedureOutcomeHintWireSchema,
+          // Legacy 1175: what the caller needs to choose between a goal and following it by hand.
+          makesGoal: z.boolean(),
+          steps: z.array(ProcedureStepSchema).optional(),
+          parameters: z.record(z.string(), z.unknown()).nullable().optional(),
+          stepsOmitted: z.literal(true).optional(),
         })
         .strict(),
     ),
@@ -952,7 +958,15 @@ const graphCapabilities = [
       'punctuation-separated; a blank need lists every candidate). Each result carries outcomes ' +
       '{achieved, total}: platform statistics over only the goals made from that version and ' +
       'judged by the requester or a platform check. A small total says little about the ' +
-      'Procedure’s quality, and results are not ordered by it.',
+      'Procedure’s quality, and results are not ordered by it. makesGoal: whether propose_goal can ' +
+      'make a goal from it (fromProcedure) — false for one with an operation or approval step, or ' +
+      'without a worker step, which is followed step by step instead. steps: its steps in order, each with its kind ' +
+      '(worker, operation, approval or verify), what it runs and what is written of it; parameters: ' +
+      'the JSON Schema of the parameters a goal made from it takes, null when it takes none. A ' +
+      'suspected credential in any of these reads [redacted]. stepsOmitted: its steps are ' +
+      'left out because the answer would be too long, and so are its parameters when that field is absent. ' +
+      'propose_goal takes one whose makesGoal is true all the same; to see the steps, search again with ' +
+      'words that match only it.',
   },
 ] as const satisfies readonly Capability[];
 
@@ -2755,6 +2769,11 @@ const taskCapabilities = [
         // S11 GO17: the caller's (on a Handle, its obo's) most recently ended goals, newest first —
         // references; `find_goal_precedents` reads their records.
         precedents: z.array(wire.EntryGoalPrecedentWireSchema),
+        // Legacy 1195: an opaque value that changes when what the caller may read of the graph may
+        // have changed (`visibilityKeyOf`, application/gateway/draft-viewer.ts). For the entry
+        // extension, not for the model: state written into a session under another value is no
+        // longer sent. Additive; an entry runtime that predates it ignores it.
+        visibilityKey: z.string(),
       })
       .strict(),
     description:
@@ -6061,7 +6080,7 @@ const platformStateCapabilities = [
     paramsSchema: noParams,
     resultSchema: wire.PlatformStateRuntimeWireSchema,
     description:
-      'The platform’s runtime layer: the active runtime image (whether the platform setting or worker-supervisor’s default chose it, its content digest, the pi and platform-extension versions and commit it was built with, whether worker-supervisor can start it), the images worker-supervisor lists (newest first, at most 50; imageCount is all), how many resident entry containers there are, how many run and how many run an image other than the active one (never whose), and the status of the platform’s own services. No image tag, label, container id or address. Only an admin agent calls it.',
+      'The platform’s runtime layer: the active runtime image (whether the platform setting or worker-supervisor’s default chose it, its content digest, the pi and platform-extension versions and commit it was built with, whether worker-supervisor can start it), the images worker-supervisor lists (newest first, at most 50; imageCount is all), how many resident entry containers there are, how many run and how many run an image other than the active one (never whose), and the status of the platform’s own services. egress-proxy always reads unknown: only its own container can reach its health check, so this is not a fault. No image tag, label, container id or address. Only an admin agent calls it.',
   },
   {
     name: 'platform_state_updates',

@@ -6,8 +6,11 @@ pi-0.84.4/
 # 环境具体值（主机地址、网段、路径、盘点结果）——仓库公开，不入库
 docs/private/
 
-# Claude Code 本地状态
-.claude/
+# Claude Code 本地状态；只有 verify 技能入库（根目录与各包），本机自己放的技能不入库
+**/.claude/*
+!**/.claude/skills/
+**/.claude/skills/*
+!**/.claude/skills/verify/
 .codegraph/
 
 # Python

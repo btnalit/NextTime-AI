@@ -36,7 +36,7 @@
 
 | 整理稿的说法 | 仓库里的事实 | 标记 |
 |---|---|---|
-| L1「头号缓存击穿」：live-context 跨 Turn 搬快照，长对话从第 2 轮起**整段历史**每轮缓存失效，列 P1 | `platform-extension/src/modes/live-context.ts` 的头注释写明：新一轮开始时，上下文**和快照不同**才重放，代价是「旧快照之后的消息」重写一次缓存；上下文没变则不动。失效的是上一轮那一段，不是整段历史。这是遗留 229 接受的取舍，有付费实测（#575：入口未缓存输入 −76%，后续调用命中率 81%）。「留着旧快照、只追加更新」会让每次变化多留一份 4–5k token 的过期上下文，是另一个取舍，不是修缺陷 | 已核实；不登记，RS1 有样本后看多轮对话的 `cache_read` / `cache_write` 再定 |
+| L1「头号缓存击穿」：live-context 跨 Turn 搬快照，长对话从第 2 轮起**整段历史**每轮缓存失效，列 P1 | `platform-extension/src/modes/live-context.ts` 的头注释写明：新一轮开始时，上下文**和快照不同**才重放，代价是「旧快照之后的消息」重写一次缓存；上下文没变则不动。失效的是上一轮那一段，不是整段历史。这是遗留 229 接受的取舍，有付费实测（#575：入口未缓存输入 −76%，后续调用命中率 81%）。「留着旧快照、只追加更新」会让每次变化多留一份 4–5k token 的过期上下文，是另一个取舍，不是修缺陷 | 已核实；不登记，RS1 有样本后看多轮对话的 `cache_read` / `cache_write` 再定。**2026-12-24 改判（遗留 1191）**：挪快照、临时更新都是改写已发送的历史，除了丢缓存，会核对历史的模型还会拒绝整个对话；已改成只追加 |
 | MCP「Rug Pull」：清单审核把工具描述剥掉不审、store 静默覆盖，列「立即」 | 前半属实且是写明的取舍：`description` 不在 R-18 的审核字段里（`application/gates/manifest-review.ts`），也不在 Operation digest 里（`gatekeeper-base/src/operation-digest.ts`）；只改描述的再次 announce 直接写进实例清单。但智能体看到的是工作区里**已发布的 Operation 副本**（`list_allowed_operations` 读的是它），它的描述只在人发起导入、重新同步或 `update_operation_description` 时变；治理刷新不带描述。所以远端 MCP 自己改描述，到不了已发布的工具。剩下的缺口是导入路径的描述没有长度上限（`governance/gatekeepers/manifest.ts` 注释自己写了），以及重新同步时人看不到描述的改动 | 已核实（读到发布副本为止，重新同步预览页显示什么未核）；降为 R10 |
 | worker-supervisor「不清理已退出的容器」 | `task-service.ts` 的 `reconcileOne` 在容器退出后就 `docker.remove`。属实的三处见 R9 | 已核实 |
 | Outbox「没有实时死信计数」、平台状态里没有 Outbox 积压 | `ops.outbox_stuck` 每 10 分钟查一次未投递超过 30 分钟的行，进平台状态的不变量一栏。没有的是「实时」，最多晚 40 分钟。约 2 秒进死信属实（R5） | 已核实 |

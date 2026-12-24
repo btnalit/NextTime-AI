@@ -3,6 +3,7 @@ import {
   UPSTREAM_ERROR_BODY_MAX_BYTES,
   oversizedUpstreamErrorBody,
   scrubUpstreamErrorBody,
+  upstreamErrorClassification,
 } from './upstream-error-body.js';
 
 /** Synthetic key, and an alphabet-spelled token-like run (`.gitleaks.toml`). */
@@ -53,5 +54,57 @@ describe('scrubUpstreamErrorBody (review of #549, B5)', () => {
         message: `the provider's error response was larger than ${UPSTREAM_ERROR_BODY_MAX_BYTES / 1024} KiB and was not forwarded`,
       },
     });
+  });
+});
+
+describe('upstreamErrorClassification (legacy 1191)', () => {
+  const read = (body: unknown) => upstreamErrorClassification(JSON.stringify(body), REAL_KEY);
+
+  it("reads the provider's own type and code, inside `error` or beside it", () => {
+    expect(
+      read({
+        type: 'error',
+        error: { type: 'invalid_request_error', message: 'the conversation' },
+      }),
+    ).toEqual({ errorType: 'invalid_request_error' });
+    expect(
+      read({ error: { type: 'invalid_request_error', code: 'context_length_exceeded' } }),
+    ).toEqual({ errorType: 'invalid_request_error', errorCode: 'context_length_exceeded' });
+    expect(read({ error: 'refused', type: 'bad_request', code: null })).toEqual({
+      errorType: 'bad_request',
+    });
+  });
+
+  it('says only that something else was there', () => {
+    for (const value of [
+      REAL_KEY,
+      `bad_${REAL_KEY}`,
+      OTHER,
+      'no such model: the conversation said so',
+      'BadRequest',
+      'invalid-request-error',
+      'error_1210',
+      'a'.repeat(41),
+      1210,
+      '',
+      false,
+      { type: 'nested' },
+      ['invalid_request_error'],
+    ]) {
+      expect(read({ error: { type: value, code: value } })).toEqual({
+        errorType: 'other',
+        errorCode: 'other',
+      });
+    }
+    // A key that happens to be spelled like a classification.
+    expect(upstreamErrorClassification('{"error":{"type":"letterskey"}}', 'letterskey')).toEqual({
+      errorType: 'other',
+    });
+  });
+
+  it('has nothing to say about a body that is not a JSON object', () => {
+    for (const text of ['<html>bad gateway</html>', '', 'null', '"overloaded_error"', '[1]']) {
+      expect(upstreamErrorClassification(text, REAL_KEY)).toEqual({});
+    }
   });
 });

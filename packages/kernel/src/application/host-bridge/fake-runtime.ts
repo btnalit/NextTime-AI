@@ -72,6 +72,15 @@ export const FAKE_ADMIN_PROPOSE_PACK_MARKER = '__nexttime_fake_admin_pack__';
  */
 export const FAKE_TRIGGER_PROPOSE_MARKER = '__nexttime_fake_trigger_propose__';
 
+/**
+ * Legacy 1180 (tests only): a prompt containing this exact substring, in either kind of agent's
+ * Turn, is echoed like any other after {@link FakeAgentRuntimeOptions.slowTurnMs} — long enough for
+ * a browser test to send in the same person's other Chats and see those Turns wait. `stopTurn` ends
+ * the wait. It needs no hook and does nothing but wait; the real runtime has no code that looks for
+ * it. Not a substring of another marker, nor another of it.
+ */
+export const FAKE_SLOW_MARKER = '__nexttime_fake_slow__';
+
 /** What a scripted proposal hook resolves with: what it proposed, as the agent reads it back,
  *  reduced to what the scripted reply names — for `onTriggerPropose`, the Trigger's id, its
  *  proposed name and the proposal's status. */
@@ -112,6 +121,9 @@ export interface FakeAgentRuntimeOptions {
    *  this Turn ends `completed` or `failed` — e.g. a test that wants to exercise the `failed`
    *  path without wiring a whole different runtime. Defaults to always `completed`. */
   readonly shouldFail?: (input: StartTurnInput) => boolean;
+  /** How long a Turn whose prompt contains {@link FAKE_SLOW_MARKER} waits before its echo starts.
+   *  Default 8,000 ms. */
+  readonly slowTurnMs?: number;
   /**
    * STATUS leftover 83 (CI `invoke_worker` path): when set, and `input.prompt` contains
    * {@link FAKE_DELEGATE_MARKER}, `run()` calls this instead of echoing — a scripted "the entry
@@ -155,6 +167,9 @@ export interface FakeAgentRuntimeOptions {
 }
 
 const DEFAULT_CHUNK_SIZE = 8;
+const DEFAULT_SLOW_TURN_MS = 8_000;
+/** How often a slow Turn looks whether it was stopped. */
+const SLOW_TURN_CHECK_MS = 50;
 
 function chunkText(text: string, size: number): readonly string[] {
   if (text.length === 0) return [];
@@ -174,6 +189,7 @@ export class FakeAgentRuntime implements AgentRuntime {
   private readonly sink: AgentRuntimeEventSink;
   private readonly chunkDelayMs: number;
   private readonly chunkSize: number;
+  private readonly slowTurnMs: number;
   private readonly shouldFail: (input: StartTurnInput) => boolean;
   private readonly onDelegate?: (input: StartTurnInput) => Promise<FakeDelegateOutcome>;
   private readonly onAdminPropose?: (input: StartTurnInput) => Promise<FakeAdminProposeOutcome>;
@@ -192,6 +208,7 @@ export class FakeAgentRuntime implements AgentRuntime {
     this.sink = options.sink;
     this.chunkDelayMs = options.chunkDelayMs ?? 0;
     this.chunkSize = options.chunkSize ?? DEFAULT_CHUNK_SIZE;
+    this.slowTurnMs = options.slowTurnMs ?? DEFAULT_SLOW_TURN_MS;
     this.shouldFail = options.shouldFail ?? (() => false);
     this.onDelegate = options.onDelegate;
     this.onAdminPropose = options.onAdminPropose;
@@ -254,6 +271,8 @@ export class FakeAgentRuntime implements AgentRuntime {
       return;
     }
 
+    if (input.prompt.includes(FAKE_SLOW_MARKER)) await this.waitOut(input.turnId);
+
     const reply = `echo: ${input.prompt}${imagesReceived(input)}`;
     const chunks = chunkText(reply, this.chunkSize);
 
@@ -272,6 +291,14 @@ export class FakeAgentRuntime implements AgentRuntime {
 
     await this.emit(input, { type: 'message', role: 'assistant', content: { text: reply } });
     await this.endTurn(input, this.shouldFail(input) ? 'failed' : 'completed');
+  }
+
+  /** Legacy 1180: `slowTurnMs`, or until the Turn is stopped. */
+  private async waitOut(turnId: string): Promise<void> {
+    const until = Date.now() + this.slowTurnMs;
+    while (Date.now() < until && !this.stopRequested.has(turnId)) {
+      await sleep(Math.min(SLOW_TURN_CHECK_MS, until - Date.now()));
+    }
   }
 
   /** STATUS leftover 83: the scripted "call invoke_worker" path `run()` dispatches to on a marker

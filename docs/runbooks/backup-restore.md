@@ -217,19 +217,28 @@ sudo sh scripts/restore-gate-check.sh                              # 默认对�
 sudo sh scripts/restore-gate-check.sh --db nexttime_restore_<ts>   # 对一个临时库，例如演练 --keep 留下的
 ```
 门的数据目录归门自己的 uid、`0750`，所以要 `sudo`。脚本只读：读门的幂等文件，对库只跑一条只读事务里的查询。
-输出每行一条：
+输出每行一条，每类里按 `stored=`（门记下这个状态的时间）从早到晚排：
 
-- `CHECK unknown <门目录> <请求 id> gate=<状态> platform=none`：门执行过（`done` / `failed` / `pending`，
-  `pending` 是门重启前没做完的），库里没有这条请求——它是 T0 之后提出的，平台里已经没有它的任何记录。
+- `CHECK unknown <门目录> <请求 id> gate=<状态> platform=none stored=<时间>`：门执行过（`done` / `failed` / `pending`，
+  `pending` 是门重启前没做完的），发起它的成员还在库里，请求却没有——它是 T0 之后提出的，平台里已经没有它的任何记录。
   到对应的目标系统上人工核对它做了什么、结果还在不在；**不要**照着重新提一次，重新提出的是新请求，门不会挡。
-- `CHECK unfinished <门目录> <请求 id> gate=<状态> platform=<状态>`：库里有这条请求，停在执行完之前
+- `CHECK unfinished <门目录> <请求 id> gate=<状态> platform=<状态> stored=<时间>`：库里有这条请求，停在执行完之前
   （如 `approved`、`executing`），门却已经处理过。栈跑起来后内核会向门要结果并记下来（同一个请求 id 再派一次，
   门按幂等记录直接回放结果，不会再执行一遍）；过一阵再跑一次脚本，这些行应当消失，没消失的按 unknown 处理。
-- `CHECK contradicted <门目录> <请求 id> gate=<状态> platform=<rejected|expired|denied|withdrawn>`：库里这条请求
+- `CHECK contradicted <门目录> <请求 id> gate=<状态> platform=<rejected|expired|denied|withdrawn> stored=<时间>`：库里这条请求
   以没执行告终，门却执行过——批准发生在 T0 之后、平台已经丢了，恢复出来的那份又被过期回收或被人关掉了。按 unknown 处理。
-- 最后一行 `SUMMARY unknown=<n> unfinished=<m> contradicted=<k> (of <总数> apply records the gates hold)`；
-  三个都是 0 就没有要核对的。恢复后服务马上就拉起来，跑脚本之前过期回收可能已经关掉了几条停在待批准的请求：
+- `CHECK unplaced <门目录> <请求 id> gate=<状态> platform=none stored=<时间>`：请求不在库里，发起它的成员既不在库里，
+  也不在任何一条清除工作区的审计里（或门的记录没写成员）。看 `stored=`：晚于 T0 的，是 T0 之后新建的工作区里，
+  或 T0 之后才加进老工作区的成员提出的，按 unknown 处理；早于 T0 的，恢复之前库里就已经没有它，不是这次恢复丢的
+  （在清除审计开始记成员之前清掉的工作区）。
+- 最后一行 `SUMMARY unknown=<n> unfinished=<m> contradicted=<k> unplaced=<u> purged=<p> (of <总数> apply records the gates hold)`；
+  前四个都是 0 就没有要核对的。`purged` 只计数、不列出：清除工作区会删掉它的请求，门的记录留着；清除时的平台审计
+  （`platform.workspace_purged` 的 `principalIds`）记着被删的成员，对得上的就算在这里（遗留 1178）。恢复后服务马上就拉起来，跑脚本之前过期回收可能已经关掉了几条停在待批准的请求：
   这类请求出现在 contradicted 里，不会漏。
+
+`stored=` 从遗留 1178 修复后的门开始才是每条记录自己的时间。之前的门每写一次文件就把所有记录改成当时的时间，所以升级前
+留下的记录带的是升级前最后一次写入的时间：只会偏晚，不会偏早。平时也可以对活库跑一次：没有恢复过的库里 `unknown`
+应当是 0，把 `unplaced` 的数记下来，恢复后只看多出来的。
 
 门没收到过的请求（`not_received`）和两边一致的请求不列。脚本假定门的幂等文件是活目录里的版本：从暂存目录挪回
 归档里的旧版本，这一节就查不出 T0 之后的动作（`host-gatekeepers.md` §8.1）。

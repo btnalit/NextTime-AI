@@ -10,6 +10,7 @@ import {
   type ProcedureTemplate,
   expandProcedure,
   procedureConfirmCheck,
+  procedureMakesGoal,
   procedureTemplateProblems,
   refuseProcedureParameters,
 } from './from-procedure.js';
@@ -107,6 +108,14 @@ describe('expandProcedure (S11 GO5d-2)', () => {
     expect(plan.steps[0]?.outputSchema).toEqual(HOSTS);
     expect(plan.steps[2]?.bindings).toEqual([{ to: 'target.hosts', from: 'fetch', path: 'hosts' }]);
     expect(() => parsePlan(plan)).not.toThrow();
+  });
+
+  it('A3: names no deliverable for a worker step that says it is its own', () => {
+    const steps = [worker({ key: 'report', deliverable: { field: 'text' } })];
+    expect(expandProcedure(template(steps), undefined)).toEqual({
+      steps: [{ key: 'report', worker: { definitionId: DEF, version: 1 } }],
+    });
+    expect(procedureTemplateProblems(template(steps))).toEqual([]);
   });
 
   it('fills the $params bindings in from the parameters, so the plan is concrete', () => {
@@ -239,6 +248,14 @@ describe('expandProcedure (S11 GO5d-2)', () => {
       },
     ]);
     expect(() => parsePlan(plan)).not.toThrow();
+    // RS2: an intent a later version stored stays the check's own, beside its call.
+    const held = { ...observe, intent: 'hold' as const };
+    expect(
+      expandProcedure(
+        template([worker(), { kind: 'verify', description: 'still valid', check: held }]),
+        undefined,
+      ),
+    ).toMatchObject({ acceptance: [held] });
   });
 
   it('makes no plan of an operation or approval step, nor of no worker step', () => {
@@ -363,6 +380,56 @@ describe('procedureTemplateProblems (S11 GO5d-2)', () => {
     expect(mark).toMatch(
       /^the plan it makes: the plan still holds, at plan\.steps\.0\.input\.note/,
     );
+  });
+});
+
+describe('procedureMakesGoal (legacy 1175)', () => {
+  const verify: ProcedureStep = { kind: 'verify', description: 'It is up.' };
+  const approval: ProcedureStep = { kind: 'approval', description: 'An owner signs off.' };
+  const operation: ProcedureStep = {
+    kind: 'operation',
+    gatekeeperId: GATE,
+    operationName: 'cert.replace',
+  };
+  const taking = worker({ bindings: [{ to: 'site', from: '$params', path: 'site' }] });
+
+  it.each([
+    ['worker steps', template([worker(), worker()]), undefined],
+    ['worker and verify steps', template([worker(), verify]), undefined],
+    ['a step that takes a parameter', template([taking], SITE), { site: 'main' }],
+  ])('is true for %s, which expandProcedure makes a plan of', (_name, made, parameters) => {
+    expect(procedureMakesGoal(made)).toBe(true);
+    expect(() => parsePlan(expandProcedure(made, parameters))).not.toThrow();
+  });
+
+  it.each([
+    ['an approval step', template([worker(), approval])],
+    ['an operation step', template([operation, worker()])],
+    ['no worker step', template([verify])],
+  ])('is false for one with %s, which expandProcedure refuses', (_name, made) => {
+    expect(procedureMakesGoal(made)).toBe(false);
+    expect(problemsOf(() => expandProcedure(made, undefined))).not.toEqual([]);
+  });
+
+  it.each([
+    [
+      'a verify step whose words are too long',
+      [worker(), { ...verify, description: 'x'.repeat(2_001) }],
+    ],
+    [
+      'verify steps whose words are too long together',
+      [worker(), ...[1, 2].map(() => ({ ...verify, description: 'x'.repeat(1_500) }))],
+    ],
+    ['more worker steps than a plan takes', Array.from({ length: 51 }, () => worker())],
+  ])('is false for one with %s, and nothing is thrown', (_name, steps) => {
+    const made = template(steps);
+    expect(procedureTemplateProblems(made)).toEqual([expect.stringContaining('Too big')]);
+    expect(procedureMakesGoal(made)).toBe(false);
+  });
+
+  it('is false for one whose plan would not pass, published before that was checked', () => {
+    expect(procedureMakesGoal(template([worker({ dependsOn: ['missing'] })]))).toBe(false);
+    expect(procedureMakesGoal(template([worker({ input: { password: FAKE } })]))).toBe(false);
   });
 });
 
