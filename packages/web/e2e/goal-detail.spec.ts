@@ -1686,9 +1686,9 @@ test.describe('legacy 1065: a goal that waits for its requester’s word (stand-
       const row = popover.locator('[data-testid="decision-row"][data-kind="goal"]');
       await expect(row).toHaveCount(1, { timeout: 15_000 });
       await expect(row).toContainText('目标 · 等你确认是否达成');
+      // Not the full page: that resizes the window when the page is taller, which closes the bell.
       await page.screenshot({
         path: testInfo.outputPath(`goal-awaiting-confirmation-bell-${width}.png`),
-        fullPage: true,
       });
 
       await row.getByRole('link').click();
