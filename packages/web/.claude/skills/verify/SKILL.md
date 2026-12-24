@@ -26,7 +26,7 @@ description: 验收控制台改动（packages/web、design-system）：在跑着
 ## 2. 自己看
 
 ```bash
-node scripts/local-shot.mjs /tmp/shots '#/work/goals' '#/govern/approvals'
+node scripts/local-shot.mjs /tmp/shots '#/work/goals' '#/work/approvals'
 node scripts/local-shot.mjs /tmp/shots --as admin '#/platform/overview'
 ```
 

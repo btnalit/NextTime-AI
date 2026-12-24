@@ -36,7 +36,6 @@ import { request } from 'node:https';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parse } from 'yaml';
 
 export const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const STATE = '/tmp/nexttime-local-stack';
@@ -254,6 +253,8 @@ async function up() {
     writeFileSync(ENV_FILE, '', { mode: 0o600 });
   }
   stopHeartbeat();
+  // Not at the top: a fresh checkout has no node_modules until the install above.
+  const { parse } = await import('yaml');
   let steps = setupSteps(parse(readFileSync(join(REPO, WORKFLOW), 'utf8')));
   if (refresh) steps = steps.filter((step) => REFRESH_STEPS.includes(step.name));
   for (const step of steps) {
