@@ -30,6 +30,8 @@ import {
   repeatedTopics,
   reviewNoteTopics,
   saveActs,
+  softJobRun,
+  softJobsFailed,
   stageProgress,
   stalledClaims,
   unclaimedPulls,
@@ -650,6 +652,69 @@ test('assess: red workflows, lost protection and a changed visibility need actio
   assert.equal(find(undeclared, 'branch-protection').level, 'no-sample');
 });
 
+test('assess: a failure that leaves its workflow green is reported from where it goes (legacy 1188)', () => {
+  const drift = { workflow: 'pi-drift.yml', job: 'check', step: 'Run the suite', goesTo: 'issue', label: 'pi-drift', watchedBy: '主机/CI 席位' };
+  const scan = { workflow: 'image-scan.yml', job: 'scan', goesTo: 'job', watchedBy: '主机/CI 席位' };
+  const issues = [{ number: 1095, title: 'pi drift: 1.11.0 breaks 1 tests', created_at: '2026-11-11T10:58:43Z' }];
+  const green = { id: 5, at: '2026-11-25T00:00:00Z', failed: [] };
+  const of = (softFails, over) => assess(quiet({ softFails, ...over }));
+
+  // 2026-11-11 on: a red step every night, a green run, an open issue nobody looked at.
+  const open = find(of([{ ...drift, issues }]), 'soft-fail:pi-drift.yml:pi-drift');
+  assert.equal(open.level, 'act');
+  assert.equal(open.owner, '主机/CI 席位');
+  assert.match(open.action, /看失败的那次运行.*报给协调线程排进 stage\.json.*由合并线程记进/);
+  assert.match(open.message, /「Run the suite」在失败：issue #1095 开了 15 天（pi drift: 1\.11\.0 breaks 1 tests）$/);
+  // 2026-12-21: all eleven scans failed in a run that ended green.
+  const failed = ['scan (kernel)', 'scan (caddy)', 'scan (llm-proxy)', 'scan (agent-host)'];
+  const jobs = find(of([{ ...scan, run: { ...green, failed } }]), 'soft-fail:image-scan.yml:scan');
+  assert.equal(jobs.level, 'act');
+  assert.match(jobs.message, /run 5）里 4 个 job 失败：scan \(kernel\)、scan \(caddy\)、scan \(llm-proxy\) 等$/);
+
+  // Nothing fails: one line for all of them.
+  const fine = of([{ ...drift, issues: [] }, { ...scan, run: green }]);
+  assert.match(find(fine, 'soft-fail').message, /有 2 处没有在失败/);
+  assert.equal(find(fine, 'soft-fail').level, 'ok');
+  assert.equal(find(fine, 'soft-fail:pi-drift.yml:pi-drift'), undefined);
+
+  // Not read is not "not failing": all of it, one row, or a workflow without a run to judge by.
+  assert.equal(find(assess(quiet({ softFailsUnread: true })), 'soft-fail').level, 'no-sample');
+  const partly = of([{ ...drift, unread: true }, scan]);
+  assert.equal(find(partly, 'soft-fail:pi-drift.yml:pi-drift').level, 'no-sample');
+  assert.equal(find(partly, 'soft-fail:image-scan.yml:scan').level, 'no-sample');
+  assert.equal(find(partly, 'soft-fail'), undefined);
+  assert.equal(find(assess(quiet()), 'soft-fail'), undefined); // without --github nothing is said
+});
+
+test('the run a soft job is judged by: a timeout ends it cancelled, and that is not passed over', () => {
+  const run = (id, event, conclusion) => ({ id, event, conclusion });
+  const lastWeek = run(1, 'schedule', 'success');
+  assert.equal(softJobRun([run(2, 'schedule', 'cancelled'), lastWeek]).id, 2);
+  assert.equal(softJobRun([run(3, 'workflow_dispatch', 'success'), run(2, 'schedule', 'cancelled')]).id, 3); // run again by hand since
+  // Someone stopping their own manual run says nothing, nor does a run for a pull request.
+  assert.equal(softJobRun([run(3, 'workflow_dispatch', 'cancelled'), run(2, 'pull_request', 'cancelled'), lastWeek]).id, 1);
+  assert.equal(softJobRun([]), undefined);
+  const job = (name, conclusion) => ({ name, conclusion });
+  assert.deepEqual(softJobsFailed([job('a', 'success'), job('b', 'failure'), job('c', 'cancelled'), job('d', 'timed_out'), job('e', 'skipped')]), ['b', 'c（超时或被取消）', 'd']);
+});
+
+test('assess: a failure a queued task deals with is watched with its place in the lane, and asked for again once the task is merged', () => {
+  const drift = { workflow: 'pi-drift.yml', job: 'check', step: 'Run the suite', goesTo: 'issue', label: 'pi-drift', watchedBy: '主机/CI 席位', task: 'RS1' };
+  const issues = [{ number: 1095, title: 'pi drift', created_at: '2026-11-11T10:58:43Z' }];
+  const of = (row, stage) => find(assess(quiet({ softFails: [{ ...drift, issues, ...row }], stage })), 'soft-fail:pi-drift.yml:pi-drift');
+  const queued = of({}, SMALL_STAGE);
+  assert.equal(queued.level, 'watch');
+  assert.match(queued.message, /由 RS1 处理，排在车道 A 第 1 项$/);
+  const merged = structuredClone(SMALL_STAGE);
+  merged.lanes.A.queue[0].mergedIn = 12;
+  assert.equal(of({}, merged).level, 'act');
+  assert.match(of({}, merged).message, /RS1 已合入，失败还在$/);
+  // A task that cannot be looked up is not dealing with it.
+  assert.equal(of({ task: 'RS9' }, SMALL_STAGE).level, 'act');
+  assert.equal(of({}, undefined).level, 'act');
+  assert.equal(of({}, { schema: 1 }).level, 'act');
+});
+
 test('loop.json declares what the patrol compares GitHub against', () => {
   const state = JSON.parse(readFileSync(new URL('../docs/state/loop.json', import.meta.url), 'utf8'));
   assert.ok(Number.isInteger(state.cadence.unattendedHours) && state.cadence.unattendedHours > 0);
@@ -854,13 +919,18 @@ test('assess: an open feature or fix that claims nothing was asked for by nobody
     pull(22, 'feat(goal): z (RS3)'),
     pull(1891, 'fix(web): bound by hand'),
     pull(23, 'feat(deps): bump', { user: { type: 'Bot' } }),
+    pull(24, 'feat(dev): its own row', { body: '前言\n\n认领： verify-skill\n' }),
   ];
-  assert.deepEqual(unclaimedPulls(pulls, stageProgress(STAGE)), [1, 2, 3]);
+  assert.deepEqual(unclaimedPulls(pulls, stageProgress(STAGE)), [1, 2, 3, 24]);
   const findings = withPulls(pulls);
   const f = find(findings, 'stage-scope:1');
   assert.deepEqual([f.level, f.owner], ['act', '协调线程']);
   assert.equal(f.message, '开着的 #1 没有认领任何遗留或队列里的任务');
   assert.match(f.action, /没有编号不开工（dev-loop §1）/);
+  // It wrote a claim; the queue is what lacks it, so the author has nothing to change.
+  const unknown = find(findings, 'stage-scope:24');
+  assert.equal(unknown.message, '开着的 #24 认领写的是「verify-skill」，队列里没有这一项');
+  assert.match(unknown.action, /定它进不进 stage\.json.*正文不用改/);
   assert.equal(find(findings, 'stage-scope'), undefined);
   assert.equal(find(withPulls([pull(22, 'feat(goal): z (RS3)')]), 'stage-scope').level, 'ok');
 });
