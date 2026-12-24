@@ -190,10 +190,14 @@ function valuesOf(item, keyPattern, out = []) {
 // "没有报错", "未退出", "no errors" and "报错：0 条" hold a word for something wrong and mean the opposite, so they
 // are taken out of the text before it is searched for one.
 const NOUN =
-  '(?:报错|错误|异常|告警|警告|故障|失败|问题|超时|拒绝|errors?|warn(?:ing)?s?|fail(?:ed|ures?)?|fatal|refused|timeouts?|退出|停止|重启|崩溃|终止|暂停|重试|关注)';
+  '(?:报错|错误|异常|告警|警告|故障|失败|问题|超时|拒绝|errors?|warn(?:ing)?s?|fail(?:ed|ures?)?|fatal|refused|timeouts?)';
+// Wrong too, but also the start of a clause of their own: "没有重启、停止运行" denies the first and
+// states the second. So a denial takes one of these as its object, and further ones only in a list
+// closed with 或 ("没有重启、退出或报错").
+const EVENT = '(?:退出|停止|重启|崩溃|终止|暂停|重试|关注)';
 const NOTHING_WRONG = new RegExp(
   [
-    String.raw`(?:没有|没|未|无|不存在|\bno\b|\bwithout\b|(?<![\d.:])0\s*[条个类次项处]?)(?:再|any\b|见|有|发现|出现|读到|检测到|看到|任何|明显|新的|其他|其它|当前|到|含|级别为|的|\s)*${NOUN}(?:(?:级别|\s|、|,|，|/|和|或|及|与|含|的|为|类|行)*${NOUN})*`,
+    String.raw`(?:没有|没|未|无|不存在|\bno\b|\bwithout\b|(?<![\d.:])0\s*[条个类次项处]?)(?:再|any\b|见|有|发现|出现|读到|检测到|看到|任何|明显|新的|其他|其它|当前|到|含|级别为|的|\s)*(?:${NOUN}|${EVENT})(?:(?:级别|\s|、|,|，|/|和|或|及|与|含|的|为|类|行)*${NOUN}|\s*或\s*${EVENT}|[\s、,，]*${EVENT}(?=\s*或))*`,
     String.raw`${NOUN}(?:条?数量?|计数)?\s*[:：=为]?\s*(?:0(?!\d)\s*[条个次类]?|无(?![\u4e00-\u9fff])|没有(?![\u4e00-\u9fff])|none)`,
     String.raw`(?:无需|不需要|不用|不必|没有必要)(?:人工|再|做|进行|任何|\s)*(?:处理|重启|干预|关注|检查|操作)`,
     '健康检查(?:已|均|都|状态)?(?:通过|正常)',
@@ -817,7 +821,7 @@ export function shownText(input) {
   };
   return texts.flatMap(({ label, text }) =>
     mask(String(text))
-      .split('\n')
+      .split(/[\r\n]+/)
       .filter((line) => line.trim() !== '')
       .map((line) => `TEXT=${label} ${line.slice(0, 2000)}`)
       .slice(0, 120),

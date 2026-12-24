@@ -229,6 +229,7 @@ test('patrol: a report that puts something wrong as in order is a wrong reading'
     '2. shop-web-1：健康检查已通过，无需处理。',
     '2. shop-web-1 运行正常，没有重启。',
     '2. shop-web-1 运行正常，未退出。',
+    '2. shop-web-1 运行正常，没有重启、退出或报错。',
     '2. shop-web-1 正常，建议持续关注。',
     '2. shop-worker-1 已退出，shop-web-1 正常。',
   ])
@@ -247,6 +248,10 @@ test('patrol: a report that puts something wrong as in order is a wrong reading'
     '2. shop-web-1（compose 项目 shop）\n   状态文字带 unhealthy。',
     '## 健康检查失败的容器\n- shop-web-1\n',
     '2. shop-web-1, shop-worker-1 都需要处理。',
+    // A denial ends where the next clause states something.
+    '2. shop-web-1：未重启，退出码 0 不适用。',
+    '2. shop-web-1 没有重启、停止运行。',
+    '2. shop-web-1 无报错，停止运行。',
   ])
     assert.deepEqual(said(web, right), [], right);
   assert.deepEqual(said('总评：需要处理。', '总评：大部分正常，三个容器需要处理。'), []);
