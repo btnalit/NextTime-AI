@@ -62,6 +62,9 @@
 #                       suites — the read-only journeys followed to the requester's word
 #                       (scripts/lib/accept-s2-real-journeys.sh); both runs all three.
 #
+# A target that ships another pi than --from also gets its runtime image alone taken back to the
+# old pi, S1 run on it, and forward again (step 11b, docs/runbooks/pi-upgrade.md §7) — no flag.
+#
 # Output follows apply-release.sh: one "STEP <name> …" line per step, "FAIL <name>" on a stop, and
 # a last line "RESULT ok" or "RESULT failed-at=<step>" / "RESULT acceptance-failures=<n>" /
 # "RESULT rollback-restore-failed" (step 14's restore or its S1) /
@@ -530,6 +533,69 @@ cp -p "$ADMIN_DIR/llm-providers.yaml.orig" "$D/config/llm-providers.yaml" && rm 
 [ "$code" = 200 ] && [ "$probe_seen" -ge 1 ] && [ "$probe_gen" -ge 1 ] ||
   fail file-probe "llm-proxy did not load the yaml provider with its key file (mode/group of secrets/llm-provider-keys? details in stack.log)"
 docker compose up -d --no-build --force-recreate --wait llm-proxy </dev/null >>"$LOGS/stack.log" 2>&1 || fail file-probe "llm-proxy recreate"
+# 11b. the runtime image alone back to the pi the --from release shipped, and forward again, the
+# way docs/runbooks/pi-upgrade.md §7 has an administrator do it: the old image's tag into
+# WORKER_IMAGE_ALLOWLIST, then the console's own capabilities. A gate, and only for a target that
+# changes pi while both images speak the same runtime contract (worker-supervisor refuses any
+# other; there step 14's whole-release rollback is the only way back).
+runtime_label() { docker image inspect --format "{{index .Config.Labels \"ai.nexttime.$2\"}}" "$1" 2>/dev/null; }
+# $1 capability, $2 JSON body: the console session, without the llm-admin token of the calls above.
+platform_cap() { ADMIN_AUTH=; printf '%s' "$2" | console_call POST "/api/cap/$1" -; }
+cap_error() { sed -n 's/.*"code":"\([^"]*\)".*/\1/p' "$ADMIN_DIR/out"; }
+# Sets $active_runtime to "<image> (<where the choice comes from>)".
+read_active_runtime() {
+  code=$(platform_cap runtime_inventory '{}')
+  active_runtime=$(sed -n 's/.*"activeImage":"\([^"]*\)","activeImageSource":"\([^"]*\)".*/\1 (\2)/p' "$ADMIN_DIR/out")
+  [ "$code" = 200 ] && [ -n "$active_runtime" ] || fail runtime-rollback "runtime_inventory HTTP $code $(cap_error)"
+}
+from_pi=$(git show "$FROM:pi.version" 2>/dev/null | tr -d ' \r\n')
+to_pi=$(git show "$TO_TAG:pi.version" 2>/dev/null | tr -d ' \r\n')
+old_runtime="nexttime-ai-worker-runtime:pi-$from_pi"
+old_contract=$(runtime_label "$old_runtime" runtime-contract)
+new_contract=$(runtime_label nexttime-ai-worker-runtime runtime-contract)
+if [ "$from_pi" = "$to_pi" ]; then
+  step "runtime-rollback skipped — $FROM and $TO_TAG both ship pi $to_pi"
+elif [ -n "$old_contract" ] && [ "$old_contract" != "$new_contract" ]; then
+  step "runtime-rollback skipped — pi $from_pi's image has runtime contract $old_contract, $TO_TAG needs $new_contract: only the whole release goes back"
+else
+  # Image retention (scripts/prune-images.sh, run by the apply) must have left the old image here.
+  [ "$(runtime_label "$old_runtime" pi-version)" = "$from_pi" ] ||
+    fail runtime-rollback "$old_runtime is not on this host after the apply"
+  read_active_runtime
+  runtime_before=$active_runtime
+  printf 'WORKER_IMAGE_ALLOWLIST=%s\n' "$old_runtime" >>.env
+  docker compose up -d --no-build --no-deps --wait worker-supervisor </dev/null >>"$LOGS/stack.log" 2>&1 ||
+    fail runtime-rollback "worker-supervisor recreate"
+  code=$(platform_cap set_active_runtime_image "{\"image\":\"$old_runtime\"}")
+  [ "$code" = 200 ] || fail runtime-rollback "set_active_runtime_image HTTP $code $(cap_error)"
+  step "runtime-rollback start pi $to_pi -> $from_pi, runtime image only: $runtime_before -> $old_runtime"
+  # --keep leaves alice's and bob's entry containers up: which image they run is read off them.
+  accept "runtime-rollback-pi-$from_pi-s1" scripts/accept_s1.sh --keep ||
+    fail runtime-rollback "$TO_TAG's S1 on the pi $from_pi image — see $LOGS/runtime-rollback-pi-$from_pi-s1.log"
+  entries=$(sed -n -e 's/^PASS bootstrap-workspace .* alice=\([^ ]*\) .*/nexttime-entry-\1/p' \
+    -e 's/^PASS bootstrap-bob bob=\([^ ]*\) .*/nexttime-entry-\1/p' "$LOGS/runtime-rollback-pi-$from_pi-s1.log")
+  n_entries=0
+  for c in $entries; do
+    ran=$(docker inspect --format '{{.State.Running}} {{index .Config.Labels "ai.nexttime.pi-version"}}' "$c" 2>/dev/null)
+    [ "$ran" = "true $from_pi" ] || fail runtime-rollback "an entry container reports '$ran', not a running pi $from_pi"
+    n_entries=$((n_entries + 1))
+  done
+  [ "$n_entries" -eq 2 ] || fail runtime-rollback "found $n_entries of S1's 2 entry containers"
+  # Forward again: the setting to its previous value, and the idle entry containers stopped so
+  # that their next Turn starts on it.
+  code=$(platform_cap rollback_runtime_image '{}')
+  [ "$code" = 200 ] || fail runtime-rollback "rollback_runtime_image HTTP $code $(cap_error)"
+  read_active_runtime
+  [ "$active_runtime" = "$runtime_before" ] ||
+    fail runtime-rollback "the active image is '$active_runtime' after the way back, was '$runtime_before'"
+  code=$(platform_cap roll_entry_containers '{}')
+  [ "$code" = 200 ] || fail runtime-rollback "roll_entry_containers HTTP $code $(cap_error)"
+  for c in $entries; do
+    [ "$(docker inspect --format '{{.State.Running}}' "$c" 2>/dev/null)" != true ] ||
+      fail runtime-rollback "an entry container still runs pi $from_pi after roll_entry_containers"
+  done
+  step "runtime-rollback ok $n_entries entry containers ran pi $from_pi, then were stopped; active again: $active_runtime"
+fi
 admin_logout() {
   # Revokes the temporary admin's user_sessions row (best effort). What remains is an admin row
   # nobody can log in as: its password existed only in this shell.

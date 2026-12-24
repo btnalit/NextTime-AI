@@ -697,7 +697,7 @@ sh scripts/build-images.sh worker-runtime   # 导出 PI_VERSION / PLATFORM_EXTEN
 ```bash
 docker tag nexttime-ai-worker-runtime nexttime-ai-worker-runtime:v0.16.0   # 或用 $BUILT_FROM/commit 做 tag
 # .env: WORKER_IMAGE_ALLOWLIST=nexttime-ai-worker-runtime:v0.16.0（追加式，WORKER_IMAGE 自身始终在 allowlist 里）
-docker compose up -d --no-deps worker-supervisor   # 重启才读到新的 WORKER_IMAGE_ALLOWLIST
+docker compose up -d --no-build --no-deps --wait worker-supervisor   # 重建才读到新的 WORKER_IMAGE_ALLOWLIST
 ```
 
 **调用方式**（`scope:'platform'`：登录拿 cookie，不带 `X-Workspace-Id`——见 `web-console.md` §"凭证"）：
@@ -748,8 +748,8 @@ cap rollback_runtime_image                                                    # 
 是 2，本版要 3；`list_runtime_images` 里 `runtimeCompatible: false`）起不了容器：`set_active_runtime_image`、`rollback_runtime_image` 以它为目标、
 `roll_entry_containers` 在它是活动镜像时，都返回 409 `runtime_image_incompatible`，不改设置、不停容器。运行层页
 把这类镜像标成「不兼容」并置灰「设为活动」；活动镜像本身不兼容时页面顶部提示该换哪个镜像，「现在重建」置灰。
-`runtimeCompatible: null` 是旧版 worker-supervisor 说不清，内核不拒绝。所以到下一次 pi 升级之前，**只回滚运行时
-镜像**这条路走不通，回滚只能整版做（代码、镜像、worker-supervisor 一起，`release.md`）。
+`runtimeCompatible: null` 是旧版 worker-supervisor 说不清，内核不拒绝。所以**只回滚运行时镜像**只在新旧两个镜像契约相同时走得通
+（pi 1.1.0 和 1.11.0 都是 3，步骤在 `pi-upgrade.md` §7）；契约不同就整版回滚（代码、镜像、worker-supervisor 一起，`release.md`）。
 
 **`roll_entry_containers`（加速项，仅此而已）**：只停"待重建 **且** 内核自己的 Turn 台账（`activities`
 `kind='agent_turn' and status='running'`）里没有进行中 Turn"的容器；忙的容器永远跳过（`skipped_in_flight`），

@@ -478,6 +478,10 @@ services:
     environment:
       {
         WORKER_IMAGE: nexttime-ai-worker-runtime,
+        # Extra images the operator allows next to WORKER_IMAGE — an older runtime image's tag, so
+        # an administrator can go back to it alone (docs/runbooks/pi-upgrade.md §7). Set in `.env`,
+        # never in the console: it is a security boundary (docs/platform-admin-design.md).
+        WORKER_IMAGE_ALLOWLIST: "${WORKER_IMAGE_ALLOWLIST:-}",
         WORKER_RUNTIME: "${WORKER_RUNTIME:-runc}",
         NEXTTIME_DATA: "${NEXTTIME_DATA:?}",
         KERNEL_URL: http://kernel:8080,

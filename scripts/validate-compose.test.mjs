@@ -1,7 +1,7 @@
 // Tests for scripts/validate-compose.mjs's attachment-parser check (C-005 AT4,
 // docs/attachment-parser-design-2026-12-11.md §10.1, I-AP1): each change below is one the check
 // exists to refuse, made to a copy of the checkout's docker-compose.yml; the controls are changes
-// it must let through.
+// it must let through. The runtime-image allowlist check at the end is the same file's.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,12 +20,12 @@ const PASSED = `${PREFIX}no network`;
 
 let copies = 0;
 /** The check's own lines for a compose file with this text. */
-function checked(text) {
+function checked(text, prefix = PREFIX) {
   copies += 1;
   const file = path.join(dir, `compose-${copies}.yml`);
   writeFileSync(file, text);
   const run = spawnSync(process.execPath, [script, file], { encoding: 'utf8' });
-  return `${run.stdout}\n${run.stderr}`.split('\n').filter((line) => line.startsWith(PREFIX));
+  return `${run.stdout}\n${run.stderr}`.split('\n').filter((line) => line.startsWith(prefix));
 }
 
 /** `text` with `from` replaced by `to` inside one service's block (from its line to the next). */
@@ -324,5 +324,25 @@ for (const [what, change] of [...ownBlock, ...otherServices, ...aliases]) {
       lines.every((line) => !line.startsWith(PASSED)),
       `it passed: ${lines.join(' | ')}`,
     );
+  });
+}
+
+const IMAGES = 'runtime images: ';
+const ALLOWLIST = '        WORKER_IMAGE_ALLOWLIST: "${WORKER_IMAGE_ALLOWLIST:-}",\n';
+
+test('worker-supervisor is given WORKER_IMAGE_ALLOWLIST from .env', () => {
+  assert.deepEqual(checked(original, IMAGES), [
+    `${IMAGES}worker-supervisor reads WORKER_IMAGE_ALLOWLIST from .env`,
+  ]);
+});
+
+for (const [what, to] of [
+  ['missing', ''],
+  ['fixed in the compose file', '        WORKER_IMAGE_ALLOWLIST: "",\n'],
+]) {
+  test(`refused: WORKER_IMAGE_ALLOWLIST ${what}`, () => {
+    const lines = checked(inService(original, 'worker-supervisor', ALLOWLIST, to), IMAGES);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /must pass WORKER_IMAGE_ALLOWLIST/);
   });
 }

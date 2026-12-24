@@ -627,8 +627,17 @@ pi 本身没有运行时"回滚"的概念（它不是一个常驻服务，是每
    - S11 GO18a 遗留把契约升到 3（评审员只读内置工具，2.2）。同理，那之前构建的契约 2 镜像不能再设为活动或回滚到，只能整版
      回滚。只回滚 worker-supervisor 也不行：旧的 worker-supervisor 拒绝契约 3 的镜像，而且它的 spawn schema 是严格的，
      新内核给评审 Task 带的 `builtinTools` 会让它回 400。
-   - pi 1.1.0 与 1.11.0 的镜像都是契约 3，所以这次**可以只回滚运行时镜像**：保留 `nexttime-ai-worker-runtime:pi-1.1.0` 一个发布周期并留在
-     `WORKER_IMAGE_ALLOWLIST` 里，按上面的正路切回去。平台扩展在镜像里，会一起回到构建那个镜像时的版本。
+   - pi 1.1.0 与 1.11.0 的镜像都是契约 3，所以这次**可以只回滚运行时镜像**。旧镜像不用另外保留：发版应用的镜像清理会留下上一版的
+     （`scripts/prune-images.sh`）。平台扩展在镜像里，会一起回到构建那个镜像时的版本。在检出根目录：
+     1. `.env` 加一行 `WORKER_IMAGE_ALLOWLIST=nexttime-ai-worker-runtime:pi-1.1.0`，再
+        `docker compose up -d --no-build --no-deps --wait worker-supervisor`；正在跑的入口容器和 Worker 继续跑，它启动时重新登记。pi 1.11.0
+        这一版起 `docker-compose.yml` 才把这个变量传给 worker-supervisor，在更早的版本上写了也不起作用。
+     2. 运行层页对 `:pi-1.1.0` 点「设为活动」（`set_active_runtime_image`），再点「现在重建」（`roll_entry_containers`），或等每个人的下一轮。
+     3. 换回来：「回滚到上一个镜像」（`rollback_runtime_image`；按钮灰着就对新镜像点「设为活动」），再「现在重建」。**下一次发版之前
+        要换回来**，否则新版本装好了，入口和 Worker 还在旧镜像上（「pi 运行时」卡片会显示不一致）。
+     - 两个方向各让每个旧对话断一次缓存（§2.7）。比遗留 1193 早的镜像不认识按模型设的自动压缩线，对话会长到 `models.json` 里写的
+       上下文长度减 16,384 才压缩（`operations.md`「上下文长度与自动压缩」），所以这只是等修复期间的过渡。
+     - staging 演练在 pi 版本变了的时候自动走一遍这三步，旧镜像上跑 S1（`staging-rehearsal.md` 第 2 节表）。
 2. 代码侧回滚：`git revert` 升级 PR（`pi.version`、两个 package.json 字段、`pnpm-lock.yaml`
    一起回退），重新构建镜像。
 3. `.github/workflows/pi-drift.yml` 本身不涉及运行时，不需要回滚流程——它只在还没合并升级 PR 时

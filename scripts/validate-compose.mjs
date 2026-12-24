@@ -687,6 +687,25 @@ if (!feed) {
   }
 }
 
+// The runbooks have the operator allow an older runtime image in `.env` before an administrator
+// puts it back (docs/runbooks/pi-upgrade.md §7, operations.md §13); the variable has to reach
+// worker-supervisor, or every such image is refused (409 image_not_allowed).
+{
+  const env = doc.services?.['worker-supervisor']?.environment ?? {};
+  const passed = '${WORKER_IMAGE_ALLOWLIST:-}';
+  const ok = Array.isArray(env)
+    ? env.includes(`WORKER_IMAGE_ALLOWLIST=${passed}`)
+    : env.WORKER_IMAGE_ALLOWLIST === passed;
+  if (ok) {
+    console.log('runtime images: worker-supervisor reads WORKER_IMAGE_ALLOWLIST from .env');
+  } else {
+    console.error(
+      `runtime images: worker-supervisor must pass WORKER_IMAGE_ALLOWLIST: "${passed}" — without it an older runtime image can never be put back (docs/runbooks/pi-upgrade.md §7)`,
+    );
+    process.exitCode = 1;
+  }
+}
+
 // legacy 1071: Docker's default json-file driver never rotates unless the host's daemon config says
 // so, and that is outside this repository. Every service takes the one `x-logging` anchor (a size
 // and a file-count cap), and worker-supervisor sets the same two caps on the entry, admin and
