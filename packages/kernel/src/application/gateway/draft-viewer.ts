@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { DraftOrigin, PrincipalKind, Role } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { type TaskViewer, readsOwnTaskOnly } from '../../application/task/index.js';
@@ -90,6 +91,20 @@ export async function graphReadViewerOf(
 ): Promise<GraphReadViewer> {
   const viewer = await draftViewerOf(client, workspaceId, ctx);
   return { principalId: viewer.principalId, seesEveryDraft: seesEveryDraft(viewer.role) };
+}
+
+/**
+ * What a reader may see of the graph, as one opaque value (legacy 1195): it changes when that may
+ * have become less, or more. The entry extension keeps the state it told the model in the session
+ * and compares this value with the one each piece was written under. Digested from the whole viewer
+ * of the graph reads, so an input added there changes it too; the role's name is not in it, because
+ * most role changes leave the graph reads as they were. `visibility-key.guard.test.ts` holds what
+ * else it rests on.
+ */
+export function visibilityKeyOf(workspaceId: string, viewer: GraphReadViewer): string {
+  return createHash('sha256')
+    .update(JSON.stringify([workspaceId, viewer]), 'utf8')
+    .digest('hex');
 }
 
 /**
