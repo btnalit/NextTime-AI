@@ -82,7 +82,12 @@
     { "id": "rs1-round-1.17", "what": "12-23 发现 17：接入 SSH 系统：照向导清单做会得到一扇读不了的门", "source": "docs/plan-2026-12-23.md §2", "tasks": ["遗留 1185"] },
     { "id": "rs1-round-1.18", "what": "12-23 发现 18：升级把已有工作区的日成本上限写成「不限」", "source": "docs/plan-2026-12-23.md §2", "declined": "不改代码：维护者在控制台设，记在主机待办" },
     { "id": "rs1-round-1.19", "what": "12-23 发现 19：pi 漂移检测有一条用例一直失败没人处理", "source": "docs/plan-2026-12-23.md §2", "tasks": ["pi-1.11.0", "遗留 1188"] },
-    { "id": "rs1-round-1.20", "what": "12-23 发现 20：经 docker 门读到的日志没有时间，也不能按时间段取", "source": "docs/plan-2026-12-23.md §2", "tasks": ["遗留 1187"] }
+    { "id": "rs1-round-1.20", "what": "12-23 发现 20：经 docker 门读到的日志没有时间，也不能按时间段取", "source": "docs/plan-2026-12-23.md §2", "tasks": ["遗留 1187"] },
+    { "id": "modules-design-12-24.11-3", "what": "维护者 12-24：其余各页对照设计稿的漏项（审批详情的版式、名字在前代码名在后、能力包的已安装、审批历史的筛选、评测的两次运行对比）", "source": "docs/console/modules-design-2026-12-24.md 11.3", "tasks": ["console-11", "console-14b", "console-14c", "console-14d", "console-12"] },
+    { "id": "modules-design-12-24.11-4", "what": "差距清单里「未核对」各条核出来没做的：决定后的折叠、平台概览的版本浅底块、三个统计区的柱状图", "source": "docs/console/modules-design-2026-12-24.md 11.4", "tasks": ["console-11", "console-10", "console-14b"] },
+    { "id": "modules-design-12-24.11-5", "what": "每一页都适用的四条规则：页头只说一句话、列表一行两行字、可用性提示只留一处、先给内容", "source": "docs/console/modules-design-2026-12-24.md 11.5", "tasks": ["console-8", "console-14a", "console-14b", "console-14d"] },
+    { "id": "modules-design-12-24.11-6", "what": "今天、审批中心、能力目录、图谱、设置 · 连接五页与能力包、评测两页局部的设计", "source": "docs/console/modules-design-2026-12-24.md 11.6", "tasks": ["console-14a", "console-11", "console-14b", "console-14c", "console-14d", "console-10"] },
+    { "id": "modules-design-12-24.11-9", "what": "其余各页要后端的四项：C-042 到 C-045", "source": "docs/console/modules-design-2026-12-24.md 11.9", "declined": "C-043、C-045 本阶段不做；C-042、C-044 先登记在 docs/console/backlog.md，不是哪一批的前提（契约到之前界面不画），还没有排进车道（协调线程 2026-12-24 定，可撤回）" }
   ],
   "lanes": {
     "A": {
@@ -113,9 +118,13 @@
         { "id": "report-view", "plan": "B3", "what": "报告阅读视图：步骤输出里的长文本字段可切到阅读视图，带复制和下载（遗留 1183 的第一步）", "host": true },
         { "id": "console-7b", "plan": "B4", "what": "第 7 批 b：外壳", "needs": ["console-align"], "host": true },
         { "id": "console-8", "plan": "B5", "what": "第 8 批：控件、表格、筛选栏；带遗留 1184 的指路文案与类遗留 1143", "needs": ["console-7b"], "host": true },
-        { "id": "console-11", "plan": "B6", "what": "第 11 批：目标、任务详情、审批细节", "needs": ["console-8", "C-038", "goal-deliverable"], "host": true },
+        { "id": "console-14a", "what": "第 14 批 a：今天页重排；「我的智能体能用几个系统」只在今天完整出现（对话页的那一行等第 13 批 c 的输入区合入后做）", "needs": ["console-8"], "host": true },
+        { "id": "console-11", "plan": "B6", "what": "第 11 批：目标、任务详情、审批细节；带审批详情的版式、审批历史的筛选、决定后的折叠（控制台文档 11.8）", "needs": ["console-8", "C-038", "goal-deliverable"], "host": true },
         { "id": "console-9", "plan": "B7", "what": "第 9 批：管理四页", "needs": ["console-8", "C-017", "C-010", "C-011"] },
         { "id": "console-10", "plan": "B7", "what": "第 10 批：平台管理", "needs": ["console-9"] },
+        { "id": "console-14b", "what": "第 14 批 b：能力目录的列表行与详情分段，能力包的已安装、可安装、安装记录三个标签", "needs": ["console-8"] },
+        { "id": "console-14c", "what": "第 14 批 c：图谱的搜索行、对象头部、事实行", "needs": ["console-8"] },
+        { "id": "console-14d", "what": "第 14 批 d：设置 · 连接、工作区下拉、评测预算一行、评测两次运行对比", "needs": ["console-8"] },
         { "id": "console-12", "plan": "B8", "what": "第 12 批：提示与词表；类遗留 1144、1145 并进来" }
       ]
     },
