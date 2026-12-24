@@ -81,6 +81,7 @@ function readLimit(
   values: readonly unknown[],
 ): number | undefined {
   const usable = values.flatMap((value) => {
+    if (typeof value !== 'number') return [];
     const parsed = schema.safeParse(value);
     return parsed.success ? [parsed.data] : [];
   });

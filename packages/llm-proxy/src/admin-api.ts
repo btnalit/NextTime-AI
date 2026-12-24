@@ -916,12 +916,15 @@ export function createAdminApi(options: AdminApiOptions): AdminHandler {
       const { contextWindow, outputLimit } = modelLimitsInEffect(model.id, limits);
       return contextWindow.source === 'default' || outputLimit.source === 'default';
     });
-    const realKey = missing ? currentKey(provider) : undefined;
-    if (!realKey) return;
+    if (!missing || !currentKey(provider)) return;
     await waitAtMost(
-      withinUpstreamLimits(claims, 'model-limits', 1, () =>
-        readLimits(claims, provider, realKey, trigger),
-      ).catch((err: unknown) => logUnreadLimits(id, err)),
+      withinUpstreamLimits(claims, 'model-limits', 1, async () => {
+        // Asked again here: this may have waited for its turn, and the provider may have been moved,
+        // switched off, deleted or given another key meanwhile.
+        const current = options.catalog.get(id);
+        const realKey = current && isRoutable(current) ? currentKey(current) : undefined;
+        if (current && realKey) await readLimits(claims, current, realKey, trigger);
+      }).catch((err: unknown) => logUnreadLimits(id, err)),
       options.limitsWaitMs ?? DEFAULT_LIMITS_WAIT_MS,
     );
   }

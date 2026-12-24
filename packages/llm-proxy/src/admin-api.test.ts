@@ -18,7 +18,7 @@ import {
 } from '@nexttime/shared';
 import { SignJWT, generateKeyPair } from 'jose';
 import type { CryptoKey } from 'jose';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { KernelAuditEvent } from './admin-api.js';
 import { createAdminApi } from './admin-api.js';
 import { type UpstreamCallLimits, createUpstreamCallLimiter } from './admin-limits.js';
@@ -1570,6 +1570,81 @@ describe('admin API — model limits (legacy 1193)', () => {
     });
     expect((await connect(limited, await limited.adminHeaders())).status).toBe(200);
     expect(limited.listRuns).toEqual([]);
+  });
+
+  it.each([
+    { change: 'given another key', method: 'PUT', path: '/secret', body: { key: 'sk-new' } },
+    { change: 'switched off', method: 'PUT', path: '', body: { ...NEW_PROVIDER, enabled: false } },
+    { change: 'deleted', method: 'DELETE', path: '', body: undefined },
+  ])('a read that waited for its turn goes by the provider as it is then: $change', async (row) => {
+    let openGate = () => {};
+    const testGate = new Promise<void>((resolve) => {
+      openGate = resolve;
+    });
+    const h = await harness({
+      listResult: ACME_LISTED,
+      limits: { maxConcurrent: 1, maxQueued: 4, budget: 100, windowMs: 60_000 },
+      testGate,
+    });
+    const admin = await h.adminHeaders();
+    // Holds the administrator's only turn until the gate opens.
+    const probe = request(h.port, 'POST', '/admin/model-probe', {
+      headers: admin,
+      body: {
+        id: 'probed',
+        api: 'openai-completions',
+        upstreamBaseUrl: 'https://probed.example.invalid',
+        authHeader: 'authorization',
+        key: 'sk-probed',
+        models: ['a'],
+      },
+    });
+    await vi.waitFor(() => expect(h.testRuns).toHaveLength(1));
+    expect((await connect(h, admin)).status).toBe(200);
+    const changed = await request(h.port, row.method, `/admin/providers/acme${row.path}`, {
+      headers: admin,
+      ...(row.body ? { body: row.body } : {}),
+    });
+    expect(changed.status).toBeLessThan(300);
+    expect(h.listRuns).toEqual([]);
+
+    openGate();
+    await probe;
+    // The turn after every read that was waiting.
+    await request(h.port, 'POST', '/admin/model-discovery', {
+      headers: admin,
+      body: {
+        id: 'last',
+        api: 'openai-completions',
+        upstreamBaseUrl: 'https://last.example.invalid',
+        authHeader: 'authorization',
+        key: 'sk-last',
+      },
+    });
+    const keys = h.listRuns.map(({ realKey }) => realKey);
+    expect(keys.at(-1)).toBe('sk-last');
+    expect(new Set(keys.slice(0, -1))).toEqual(new Set(row.path ? ['sk-new'] : []));
+  });
+
+  it('a list read for another upstream, in the form, leaves the saved provider’s limits alone', async () => {
+    const h = await harness({ listResult: ACME_LISTED });
+    const admin = await h.adminHeaders();
+    await connect(h, admin);
+    const file = join(h.dir, 'state', MODEL_LIMITS_FILE_NAME);
+    const before = readFileSync(file, 'utf8');
+    const listedElsewhere = await request(h.port, 'POST', '/admin/model-discovery', {
+      headers: admin,
+      body: {
+        id: 'acme',
+        api: 'openai-completions',
+        upstreamBaseUrl: 'https://elsewhere.example.invalid',
+        authHeader: 'authorization',
+        key: 'sk-elsewhere',
+      },
+    });
+    expect(listedElsewhere.status).toBe(200);
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(piModel(h).contextWindow).toBe(1_000_000);
   });
 
   it('another upstream: the console key is gone and nothing is sent; the old limits are not taken over', async () => {
