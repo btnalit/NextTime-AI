@@ -108,10 +108,10 @@ describe('kit/markdown-reader OutputReader', () => {
   });
 
   it('spells out an unseen character written as an entity', async () => {
-    const report = '# 报告\n\n甲&#x202E;乙 ![图&#x200B;](https://x.test/a.png)';
+    const report = '## 报告\n\n甲&#x202E;乙 ![图&#x200B;](https://x.test/a.png)';
     render(<OutputReader value={{ report }} fileName="scan" />);
     const text = await screen.findByTestId('output-text');
-    await waitFor(() => expect(text.querySelector('h3')).toBeTruthy());
+    await waitFor(() => expect(text.querySelector('h4')).toBeTruthy());
     expect(text.textContent).toContain('甲\\u{202E}乙 图\\u{200B}');
   });
 

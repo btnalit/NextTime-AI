@@ -44,7 +44,7 @@ describe('outputLeafCount', () => {
 
 describe('looksLikeMarkdown', () => {
   it.each([
-    ['a heading', '# 标题\n正文'],
+    ['a section heading', '# 标题\n\n## 结论\n正文'],
     ['a table', '| A | B |\n| --- | --- |\n| 1 | 2 |'],
     ['a table without outer pipes', 'A | B\n--- | ---\n1 | 2'],
     ['a code fence', '说明\n```\nx\n```'],
@@ -56,6 +56,11 @@ describe('looksLikeMarkdown', () => {
   it('a log or a YAML file is not', () => {
     expect(looksLikeMarkdown('2026-12-23 12:00 started\n2026-12-23 12:01 done')).toBe(false);
     expect(looksLikeMarkdown('---\nname: web\nports:\n  - 80')).toBe(false);
+    expect(
+      looksLikeMarkdown(
+        '# deploy settings\nservice:\n  # the live one\n  name: "a*b*"\n  env: __prod__',
+      ),
+    ).toBe(false);
   });
 
   it('answers at once for a terminal’s output padded with spaces', () => {
