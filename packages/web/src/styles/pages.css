@@ -73,7 +73,8 @@
 .chat-page {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  /* Less `ConnectionBar`, while it shows (shell.css). */
+  height: calc(100vh - var(--connection-bar-h, 0px));
   min-height: 0;
 }
 
@@ -81,7 +82,7 @@
  * horizontal icon row (~53px) is now `.mobile-topbar` (styles/shell.css, a fixed 52px). */
 @media (max-width: 960px) {
   .chat-page {
-    height: calc(100vh - 52px);
+    height: calc(100vh - 52px - var(--connection-bar-h, 0px));
   }
 }
 
@@ -1762,7 +1763,7 @@
   }
 }
 
-/* ---- Master-detail (console redesign P3-4): 待我审批 (V6, part A) + 任务 (part B) -----------------
+/* ---- Master-detail (console redesign P3-4): 审批中心 (V6, part A) + 任务 (part B) -----------------
  * Which of the two structures below renders — the two-pane grid or the list-only page — is decided
  * in JS (`kit/master-detail`'s own `useMediaQuery`, `(max-width: 1179px)`), not by a CSS media
  * query: the narrow layout swaps the always-inline detail pane for a `kit/sheet` (a different
@@ -1772,14 +1773,14 @@
  * of the whole document. */
 .approvals-page,
 .tasks-page {
-  height: 100vh;
+  height: calc(100vh - var(--connection-bar-h, 0px));
   min-height: 0;
 }
 
 @media (max-width: 960px) {
   .approvals-page,
   .tasks-page {
-    height: calc(100vh - 52px);
+    height: calc(100vh - 52px - var(--connection-bar-h, 0px));
   }
 }
 

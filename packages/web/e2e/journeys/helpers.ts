@@ -2,6 +2,7 @@ import { type Page, expect } from '@playwright/test';
 import { loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { loginAsAdmin, loginAsOwner } from '../lib/auth.js';
 import { type NavLabel, clickNav, navLink, openNavDrawer } from '../lib/nav.js';
+import { switchWorkspace, workspaceSwitcher } from '../lib/workspace-switcher.js';
 
 /**
  * e2e/journeys/helpers.ts: shared plumbing for the six S8 F4 journey specs (`journeys/*.spec.ts`)
@@ -208,13 +209,6 @@ export async function signInAsFreshOwner(
  * that workspace's owner; this one is.
  */
 export async function selectOwnedWorkspace(page: Page): Promise<void> {
-  const switcher = page.getByTestId('workspace-switcher');
-  await expect(switcher).toBeVisible({ timeout: 15_000 });
-  const option = switcher.locator('option', { hasText: '(所有者)' });
-  await expect(option).toHaveCount(1);
-  const workspaceId = await option.getAttribute('value');
-  expect(workspaceId ?? '').not.toBe('');
-  await switcher.selectOption(workspaceId as string);
-  await expect(switcher).toHaveValue(workspaceId as string, { timeout: 15_000 });
-  await expect(switcher).toBeEnabled();
+  await expect(workspaceSwitcher(page)).toBeVisible({ timeout: 15_000 });
+  await switchWorkspace(page, '所有者');
 }

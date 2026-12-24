@@ -15,7 +15,7 @@ import { type Locator, type Page, expect } from '@playwright/test';
  * landmark (`components/shell/Sidebar.tsx`'s `<nav aria-label="Sections">`, the same element in
  * the sidebar and, at ≤960px, in the drawer `nav-open` opens) — `scripts/guards/e2e-locators.mjs`
  * rule L1. The label is the e2e locale's (zh) `lib/nav.ts` label. An item with a count badge reads
- * 「待我审批 3 件等你决定」 to assistive technology, so the name is matched from its start,
+ * 「审批中心 3 件等你决定」 to assistive technology, so the name is matched from its start,
  * up to a space or its end — 「审计」 does not match 「平台审计」.
  *
  * At the (960px, 1100px] icon-rail width the label is hidden visually only (design review P2-9),
@@ -23,11 +23,11 @@ import { type Locator, type Page, expect } from '@playwright/test';
  */
 export const NAV_LABELS = [
   '对话',
-  '待我审批',
+  '审批中心',
   '目标',
-  '任务',
+  '任务与定时',
   '图谱',
-  '成员与授权',
+  '成员',
   '系统与授权',
   '能力目录',
   // Batch 4b: 能力包 is its own item (it was a tab of 能力目录).
@@ -110,10 +110,30 @@ function isNarrow(page: Page): boolean {
   return viewport !== null && viewport.width <= 960;
 }
 
+/** 「新对话」: in the sidebar's header, or in the top bar at ≤960px — the one place that starts a
+ *  chat on every page (batch 7b). */
+export function newChatButton(page: Page): Locator {
+  return page
+    .locator('aside.sidebar, .mobile-topbar')
+    .getByRole('button', { name: '新对话', exact: true });
+}
+
 /** Opens the navigation drawer (≤960px) and waits for it. */
 export async function openNavDrawer(page: Page): Promise<void> {
   await page.getByRole('button', { name: '打开导航菜单' }).click();
   await expect(page.getByRole('navigation', { name: 'Sections' })).toBeVisible();
+}
+
+/** Opens every folded group of the drawer, so each item can be seen (batch 7b: only the current
+ *  page's group starts open). */
+export async function unfoldNavGroups(page: Page): Promise<void> {
+  const folded = page
+    .getByRole('navigation', { name: 'Sections' })
+    .getByRole('button', { expanded: false });
+  for (let left = await folded.count(); left > 0; left -= 1) {
+    await folded.first().click();
+    await expect(folded).toHaveCount(left - 1);
+  }
 }
 
 /** The user menu's button — in both shells, so it is the sign that a signed-in console has
@@ -153,14 +173,11 @@ export async function ensureShellFor(page: Page, label: NavLabel): Promise<void>
       await page.getByRole('menuitem', { name: want === 'platform' ? '平台管理' : '设置' }).click();
       await expect(page).toHaveURL(want === 'platform' ? /#\/platform\// : /#\/settings\//);
     } else {
-      // 返回工作区 (platform shell, or 设置 opened from a workspace page) / 返回平台管理 (设置
-      // opened from a platform page) — whichever this shell offers, then once more if needed.
+      // 返回 <工作区> (platform shell) / 返回工作区 or 返回平台管理 (设置, by where it was opened
+      // from) — whichever this shell offers, then once more if needed.
       // The platform shell's sits in the row above the nav (legacy 1023), 设置's at the nav's top:
       // looked for in the sidebar or the drawer, wherever the shell shows it.
-      await page
-        .locator('aside.sidebar, .nav-drawer')
-        .getByRole('link', { name: /^返回(工作区|平台管理)$/ })
-        .click();
+      await page.locator('aside.sidebar, .nav-drawer').getByRole('link', { name: /^返回/ }).click();
       await expect(page).not.toHaveURL(here === 'platform' ? /#\/platform\// : /#\/settings\//);
     }
     if (isNarrow(page)) {
@@ -182,6 +199,7 @@ export function navLink(page: Page, label: NavLabel): Locator {
  *  does that, and waits for the page's heading). */
 export async function clickNav(page: Page, label: NavLabel): Promise<void> {
   await ensureShellFor(page, label);
+  if (isNarrow(page)) await unfoldNavGroups(page);
   await page
     .getByRole('navigation', { name: 'Sections' })
     .getByRole('link', { name: navName(label) })

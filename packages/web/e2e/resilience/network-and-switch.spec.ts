@@ -1,9 +1,14 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { loginWithApiKey, loginWithPassword, reachLoginForm } from '../auth-helpers.js';
-import { clickNav } from '../lib/nav.js';
+import { clickNav, newChatButton } from '../lib/nav.js';
 import { withRestore } from '../lib/restore.js';
 import { type Page, expect, test } from '../lib/test.js';
+import {
+  expectWorkspace,
+  openWorkspaceOption,
+  workspaceSwitcher,
+} from '../lib/workspace-switcher.js';
 
 /**
  * e2e/resilience/network-and-switch.spec.ts — batch C3 (docs/test-coverage-gaps-2026-11-06.md
@@ -66,7 +71,7 @@ async function openNewChat(page: Page): Promise<void> {
   // The console opens on 今天 (batch 1b, D7): go to 对话 first — a no-op when already there.
   await clickNav(page, '对话');
   await expect(page.getByRole('heading', { name: '对话' })).toBeVisible();
-  await page.locator('header').getByRole('button', { name: '新对话' }).click();
+  await newChatButton(page).click();
   await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
 }
 
@@ -207,22 +212,25 @@ test.describe('batch C3: an open console page across a network cut and a switch 
     await loginWithPassword(page, OWNER_LOGIN as string, OWNER_PASSWORD as string);
     await page.goto('/#/work/chats');
     await expect(page.getByRole('heading', { name: '对话' })).toBeVisible();
-    const switcher = page.getByRole('combobox', { name: '切换工作区' });
+    const switcher = workspaceSwitcher(page);
     await expect(switcher).toBeVisible({ timeout: 15_000 });
-    const here = await switcher.inputValue();
-    const target = await switcher
-      .locator('option', { hasText: 'ci-e2e-switch' })
-      .getAttribute('value');
-    expect(target ?? '').not.toBe('');
+    const here = (await switcher.getAttribute('data-workspace-id')) ?? '';
+    expect(here).not.toBe('');
     const status = page.getByTestId('ws-status');
     await expect(status).toHaveAttribute('data-status', 'connected');
 
+    let target = '';
     const reloadInto = page.getByRole('button', { name: '刷新页面并进入「ci-e2e-switch」' });
     await withRestore(
       async () => {
         await run(STOP_KERNEL as string);
         await expect(status).toHaveText(/重连中|已断开/, { timeout: RECOVERY_MS });
-        await switcher.selectOption(target as string);
+        // Batch 7b: a drop that lasts is said across the top of the page, within 2 s of the state.
+        await expect(page.getByTestId('connection-bar')).toBeVisible({ timeout: 2_000 });
+        const option = await openWorkspaceOption(page, 'ci-e2e-switch');
+        target = (await option.getAttribute('data-workspace-id')) ?? '';
+        expect(target).not.toBe('');
+        await option.click();
         // R-64 / legacy 649: it says, in words, that the switch did not happen and where the page
         // still is, and offers the way in — the page is not left looking switched but dead.
         await expect(page.getByText('没能切换到工作区「ci-e2e-switch」')).toBeVisible({
@@ -230,7 +238,7 @@ test.describe('batch C3: an open console page across a network cut and a switch 
         });
         await expect(page.getByText(/仍在当前工作区/)).toBeVisible();
         await expect(reloadInto).toBeVisible();
-        await expect(switcher).toHaveValue(here);
+        await expect(switcher).toHaveAttribute('data-workspace-id', here);
       },
       () => run(RESTART_KERNEL as string),
     );
@@ -239,8 +247,9 @@ test.describe('batch C3: an open console page across a network cut and a switch 
     // one asked for — the first write there included.
     await expect(status).toHaveAttribute('data-status', 'connected', { timeout: RECOVERY_MS });
     await expect(status).toHaveText('已连接');
+    await expect(page.getByTestId('connection-bar')).toHaveCount(0);
     await reloadInto.click();
-    await expect(switcher).toHaveValue(target as string, { timeout: 15_000 });
+    await expectWorkspace(page, target);
     await expect(status).toHaveAttribute('data-status', 'connected', { timeout: 15_000 });
     await expect(reloadInto).toHaveCount(0);
     await openNewChat(page);

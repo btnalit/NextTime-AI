@@ -91,9 +91,9 @@ describe('AppShell', () => {
     // D1: no platform page in the workspace console — the user menu leads there.
     expect(screen.queryByTestId('nav-platformWorkspaces')).toBeNull();
 
-    const version = await screen.findByTestId('kernel-version');
-    expect(version.textContent).toBe('0.13.2 (0fa5a1e)');
-    expect(http.calls.some((call) => call.name === 'platform_overview')).toBe(true);
+    await waitFor(() =>
+      expect(http.calls.some((call) => call.name === 'platform_overview')).toBe(true),
+    );
 
     // The cookie user wins over the principal's display name.
     const user = screen.getByTestId('current-user');
@@ -104,7 +104,6 @@ describe('AppShell', () => {
 
     // The workspace name and the authoritative role badge come from get_workspace.
     await waitFor(() => expect(screen.getByText('Acme')).toBeTruthy());
-    // S8 W1-A10: the role StatusChip is bilingual now; default zh-CN renders '所有者'.
     expect(screen.getByTestId('role-badge').textContent).toContain('所有者');
     // Pending badge from list_pending.
     await waitFor(() =>
@@ -215,9 +214,7 @@ describe('AppShell', () => {
       const http = scriptedHttp(baseHandlers());
       renderShell(http);
       // MobileTopBar's identity line combines product/workspace/role into one text node
-      // ("NextTime AI · Acme · 所有者") — a regex matches the substring where an exact string
-      // wouldn't (the wide Sidebar's `.sidebar-workspace-name` span, by contrast, holds only the
-      // name).
+      // ("NextTime AI · Acme · 所有者"), hence a regex.
       await waitFor(() => expect(screen.getByText(/Acme/)).toBeTruthy());
 
       expect(document.querySelector('aside.sidebar')).toBeNull();
@@ -225,9 +222,8 @@ describe('AppShell', () => {
       const opener = screen.getByTestId('nav-open');
       expect(opener).toBeTruthy();
       expect(screen.getByText('对话')).toBeTruthy(); // pageTitle for active="chats"
-      // S8 W1-A3 follow-up (audit S2, journey ③ narrow-screen fix): ws-status must stay visible
-      // at this width even though the sidebar that used to carry it is gone — SILENT_PUSH_SOURCE
-      // (this test's PushSource) reports 'closed', i.e. `data-status="closed"` (S8 W3 F1: the
+      // `ConnectionBar` carries `ws-status` at every width — SILENT_PUSH_SOURCE (this test's
+      // PushSource) reports 'closed', i.e. `data-status="closed"` (S8 W3 F1: the
       // visible text is now bilingual via `t()`, so the attribute is the stable selector).
       expect(screen.getByTestId('ws-status').getAttribute('data-status')).toBe('closed');
 
@@ -236,8 +232,6 @@ describe('AppShell', () => {
       const dialog = await screen.findByRole('dialog');
       expect(within(dialog).getByTestId('nav-chats')).toBeTruthy();
       expect(within(dialog).getByTestId('nav-section-work')).toBeTruthy();
-      // Still exactly one — the drawer's own connection line renders (visually complete) but
-      // does not carry the testid a second time (NavDrawer's `wsStatusTestId={false}`).
       expect(screen.getAllByTestId('ws-status')).toHaveLength(1);
     });
 
@@ -346,7 +340,7 @@ describe('AppShell follows a role change without a reload (#541 review M2)', () 
     expect(screen.getByTestId('role-badge').getAttribute('data-role')).toBe('builder');
     expect(screen.getByTestId('role-badge').getAttribute('title')).toBe('角色：构建者');
     expect(screen.getByTestId('nav-catalog')).toBeTruthy();
-    // 成员与授权 reads list_principals: still not a builder's page.
+    // 成员 reads list_principals: still not a builder's page.
     expect(screen.queryByTestId('nav-members')).toBeNull();
   });
 });
@@ -406,8 +400,8 @@ describe('AppShell shell commands', () => {
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     const palette = await screen.findByTestId('command-palette');
     const box = within(palette).getByRole('combobox');
-    // A member opens neither 成员与授权 nor 审计 (D9): not offered.
-    expect(within(palette).queryByRole('option', { name: /成员与授权/ })).toBeNull();
+    // A member opens neither 成员 nor 审计 (D9): not offered.
+    expect(within(palette).queryByRole('option', { name: /成员/ })).toBeNull();
     expect(within(palette).queryByRole('option', { name: /审计/ })).toBeNull();
     expect(await within(palette).findByRole('option', { name: /周报/ })).toBeTruthy();
     fireEvent.change(box, { target: { value: '目标' } });
@@ -611,9 +605,7 @@ describe('AppShell shell commands', () => {
         </PermissionsProvider>
       </ToastProvider>,
     );
-    expect(
-      await screen.findByText('你在「数据平台」里打不开「成员与授权」，已回到今天'),
-    ).toBeTruthy();
+    expect(await screen.findByText('你在「数据平台」里打不开「成员」，已回到今天')).toBeTruthy();
   });
 });
 

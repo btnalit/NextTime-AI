@@ -97,7 +97,7 @@ export type PendingConfirm =
   | { readonly kind: 'reject'; readonly reason: string | undefined };
 
 /**
- * components/approvals/ApprovalDetail (console redesign P3-4 V6 "待我审批"; S6-A B2 / C25, S8
+ * components/approvals/ApprovalDetail (console redesign P3-4 V6 "审批中心"; S6-A B2 / C25, S8
  * W1-A7 — docs/console-completion-plan.md §5.8 "确认态"; audit S13): one ActionRequest's detail,
  * on `components/kit/*` only — the shared `ui/ApprovalCard` (still used by the chat thread's
  * inline card) is gone from this file; this rewrite owns its own header, `kit/key-value` "动作"

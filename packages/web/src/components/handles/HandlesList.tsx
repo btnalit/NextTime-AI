@@ -134,7 +134,7 @@ function sessionSpan(handles: readonly HandleWire[]): { issuedAt: string; expire
 /**
  * components/handles/HandlesList (legacy 168, console half): the live Capability Handles acting for
  * the reader (「我的账户」) or, for a workspace owner, for the workspace's service accounts
- * (「成员与授权」) — `list_handles`, never a token. Grouped by session, as they end: each says what
+ * (「成员」) — `list_handles`, never a token. Grouped by session, as they end: each says what
  * it is (its session kind), how it is held — the platform holds an agent's or a Worker's, which
  * ends with its conversation or Task; a client holds an MCP or service session's — when it was
  * issued and expires, and what it may call. Each names its session by a short id (more digits

@@ -232,7 +232,7 @@ describe('lib/goals', () => {
     expect(zhText).toMatch(/^步骤「apply」的 Worker 要操作门「prod-cert-gate」、「99999999」，/);
     expect(zhText).not.toContain('99999999-8888-4777-8666-555555555555');
     expect(zhText).toContain('请求人现在没有这些门的权限');
-    expect(zhText).toContain('可以请工作区所有者在「成员与授权」给请求人开通，或者驳回');
+    expect(zhText).toContain('可以请工作区所有者在「成员」给请求人开通，或者驳回');
     // Under a revision the requester made there is nothing to turn down: revise again instead.
     const revised = planHintText(gate, zh, gateNames, 'revision');
     expect(revised).toContain('或者再修订计划，换掉或移除这一步。');
@@ -714,7 +714,7 @@ describe('lib/goals', () => {
           'authority_lost',
           withHints([{ code: 'requester_cannot_start_workers', message: 'm' }]),
         ),
-        '你现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以请工作区所有者在「成员与授权」查看你的角色和状态；恢复之后才能继续。',
+        '你现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。可以请工作区所有者在「成员」查看你的角色和状态；恢复之后才能继续。',
       ],
       [
         'lost a step’s authority',

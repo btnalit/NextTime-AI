@@ -1,5 +1,5 @@
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN } from '../lib/auth.js';
-import { navLink, signOut } from '../lib/nav.js';
+import { navLink, newChatButton, signOut } from '../lib/nav.js';
 import { expect, test } from '../lib/test.js';
 import {
   createFreshWorkspace,
@@ -312,7 +312,7 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
 
     // --- 4. 对话: 发一条消息，看入口 agent 的（假）回显回复——证明对话本身是通的 -------------------
     await goToByLabel(page, '对话');
-    await page.locator('header').getByRole('button', { name: '新对话' }).click();
+    await newChatButton(page).click();
     await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible();
     const prompt = `委派给 ${WORKER_TEMPLATE_NAME} 重启测试容器 ${Date.now().toString(36)}`;
     await page.getByPlaceholder('输入消息…').fill(prompt);
@@ -341,7 +341,7 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     });
 
     // --- 任务: 这次委派创建的 Task 在 任务 页可见，且到达 completed 终态 ------------------------
-    await goToByLabel(page, '任务');
+    await goToByLabel(page, '任务与定时');
     const taskRow = page.getByTestId('task-row').first();
     await expect(taskRow).toBeVisible({ timeout: 15_000 });
     await expect(taskRow.locator('[data-status]').first()).toHaveAttribute(
