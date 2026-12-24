@@ -64,6 +64,8 @@ type Answer = Extract<Message, { role: 'assistant' }>;
 function hasReasoning(message: Message): message is Answer {
   return (
     message.role === 'assistant' &&
+    // An old session file can hold an answer without a list of blocks.
+    Array.isArray(message.content) &&
     message.content.some((block) => block.type === 'thinking' && block.thinking !== LEFT_OUT)
   );
 }
@@ -76,9 +78,12 @@ function withoutReasoning(answer: Answer): Answer {
   if (plain) {
     return {
       ...answer,
-      content: answer.content.map((block) =>
-        block.type === 'thinking' ? { ...block, thinking: LEFT_OUT } : block,
-      ),
+      content: answer.content.map((block) => {
+        if (block.type === 'thinking') return { ...block, thinking: LEFT_OUT };
+        // Where an earlier pi kept encrypted reasoning; this one still sends it back.
+        if (block.type === 'toolCall') return { ...block, thoughtSignature: undefined };
+        return block;
+      }),
     };
   }
   return {
@@ -88,6 +93,10 @@ function withoutReasoning(answer: Answer): Answer {
     // without it. pi leaves those names out of the answers of another model.
     model: `${answer.model} ${LEFT_OUT}`,
   };
+}
+
+export function withoutAnyReasoning(messages: readonly Message[]): Message[] {
+  return messages.map((message) => (hasReasoning(message) ? withoutReasoning(message) : message));
 }
 
 /** `messages` as the last cut in `entries` leaves them; the same array when there is none. */
@@ -106,9 +115,7 @@ export function afterCut(
   const last = messages.findLastIndex(
     (message) => message.role === 'assistant' && before.has(message.timestamp),
   );
-  return messages.map((message, index) =>
-    index <= last && hasReasoning(message) ? withoutReasoning(message) : message,
-  );
+  return [...withoutAnyReasoning(messages.slice(0, last + 1)), ...messages.slice(last + 1)];
 }
 
 export function installReasoningCut(

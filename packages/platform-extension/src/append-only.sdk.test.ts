@@ -473,6 +473,43 @@ describe.each(PROTOCOLS)('only the end of a conversation changes ($protocol)', (
       expect(text(model.requests[2])).not.toMatch(/signature-|encrypted-|reasoning \d/);
     });
 
+    it.each([
+      ['before the first run of the new process', NEARLY_FULL, 10],
+      ['later', 10, NEARLY_FULL],
+    ])(
+      'what the person may read became less, and a compaction %s: no reasoning from before in it',
+      async (_when, before, after) => {
+        const second = { text: '2', inputTokens: before };
+        await open([...SETTLED, LOOK, second, { text: '3', inputTokens: after }, { text: '4' }]);
+        await settle();
+        // What is due after the second Turn is left for the next one to start with.
+        session?.setAutoCompactionEnabled(false);
+        await ask('second');
+        state = { tasks: [{ taskId: 't-1', status: 'running' }], visibilityKey: 'key-2' };
+        await restart();
+        expect(await ask('third')).toBe('3');
+        expect(await ask('fourth')).toBe('4');
+        expect(summaries().length).toBeGreaterThan(0);
+        for (const summary of summaries()) {
+          expect(text(summary)).not.toMatch(/fact-\d|reasoning [1-4]\b/);
+        }
+      },
+    );
+
+    it('a kernel that gives no key: every new process is taken for a change', async () => {
+      state = facts(40);
+      await open([{ text: '1' }, { text: '2' }, { text: '3' }]);
+      await ask('first');
+      expect(last()).toContain('fact-40');
+      state = { tasks: [{ taskId: 't-1', status: 'running' }] };
+      await restart();
+      expect(await ask('second')).toBe('2');
+      expect(await ask('third')).toBe('3');
+      for (const request of model.requests.slice(1)) expect(text(request)).not.toContain('fact-');
+      expect(breaks()).toEqual([2]);
+      expect(refusals()).toBe(0);
+    });
+
     it('a conversation of the version before, whose state was never written into it', async () => {
       model = await startFakeModel(protocol.api, [{ text: '1' }, LOOK, { text: '2' }], {
         checksHistory,

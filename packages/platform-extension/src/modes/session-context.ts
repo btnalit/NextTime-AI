@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   ContextEvent,
   ExtensionAPI,
@@ -13,7 +14,7 @@ import {
   renderEntryContextSections,
   renderEntryContextUpdate,
 } from './entry-context.js';
-import { cutReasoning, reasoningCutAfter } from './reasoning-cut.js';
+import { afterCut, cutReasoning, reasoningCutAfter, withoutAnyReasoning } from './reasoning-cut.js';
 
 /**
  * The live context as messages of the session (legacy 229, 1191; entry mode): pending approvals,
@@ -51,7 +52,8 @@ import { cutReasoning, reasoningCutAfter } from './reasoning-cut.js';
  *
  * **The pieces are never summarized.** Compaction leaves them out of what the summary is made from
  * (`session_before_compact`): a summary would carry approvals and Tasks on as if they were current,
- * and what the person may no longer read with them. When it took the last full context with it, the
+ * and what the person may no longer read with them. The reasoning that no request carries any more
+ * is left out of it as well, all of it until the kernel has been read. When it took the last full context with it, the
  * context is written in full again before the run's next call.
  *
  * **A piece is only good for the reader it was written for.** The kernel answers with a
@@ -62,7 +64,8 @@ import { cutReasoning, reasoningCutAfter } from './reasoning-cut.js';
  * context is written in full as it may be read now — the one change of what was already sent this
  * module makes. Until this process has read the kernel once it sends none of them: a role change
  * always starts a new process, and one that cannot reach the kernel does not know whose state it
- * holds. The text stays in the session file, which the agent's own tools can read, like the results
+ * holds. Nor does it with a kernel that gives no key (one older than this extension), so there each
+ * process counts as a change. The text stays in the session file, which the agent's own tools can read, like the results
  * of the tools it called (legacy 1075).
  */
 
@@ -90,7 +93,8 @@ export interface SessionContextOptions {
  */
 interface PieceDetails {
   readonly kind: 'full' | 'update' | 'stale' | 'current';
-  /** The kernel's `visibilityKey` this was written under; absent from a kernel that gives none. */
+  /** The kernel's `visibilityKey` this was written under, or the process's own from a kernel that
+   *  gives none. */
   readonly visibilityKey?: string;
   readonly sections?: readonly EntryContextSection[];
   readonly gone?: readonly string[];
@@ -174,10 +178,10 @@ export function toldState(messages: readonly Message[], customType: string): Tol
 type Preparation = SessionBeforeCompactEvent['preparation'];
 
 /**
- * Takes the pieces out of what pi is about to summarize, by changing its `preparation` in place:
- * the documented results of this event are only to cancel or to bring a summary of one's own, but
- * the object is the one pi summarizes from once the handlers have run (1.1.0 to 1.11.0;
- * `append-only.sdk.test.ts` fails when that ends).
+ * Takes the pieces, and the reasoning `leaveOut` leaves out, out of what pi is about to summarize,
+ * by changing its `preparation` in place: the documented results of this event are only to cancel
+ * or to bring a summary of one's own, but the object is the one pi summarizes from once the
+ * handlers have run (1.1.0 to 1.11.0; `append-only.sdk.test.ts` fails when that ends).
  *
  * pi also takes any extension message for the start of a turn, so when it cuts one in the middle
  * the part it takes for the turn can begin at a piece, with the person's request left behind in
@@ -186,10 +190,11 @@ type Preparation = SessionBeforeCompactEvent['preparation'];
 function withoutPieces(
   preparation: Preparation,
   isOwn: (message: Message) => boolean,
+  leaveOut: (messages: readonly Message[]) => readonly Message[],
 ): { compaction: { summary: string; firstKeptEntryId: string; tokensBefore: number } } | undefined {
   const { isSplitTurn, messagesToSummarize, turnPrefixMessages } = preparation;
-  const history = messagesToSummarize.filter((message) => !isOwn(message));
-  const turn = turnPrefixMessages.filter((message) => !isOwn(message));
+  const history = leaveOut(messagesToSummarize).filter((message) => !isOwn(message));
+  const turn = leaveOut(turnPrefixMessages).filter((message) => !isOwn(message));
   const [first] = turnPrefixMessages;
   if (isSplitTurn && first && isOwn(first)) {
     const request = history.findLastIndex(({ role }) => role === 'user');
@@ -227,8 +232,9 @@ export function installSessionContext(pi: ExtensionAPI, options: SessionContextO
   let callFollows = false;
   /** pi asks the refused call again after this compaction (`willRetry`). */
   let restate = false;
+  const ownKey = randomUUID();
   /** The kernel's last answer in this process; `undefined` until there is one. */
-  let lastRead: { readonly visibilityKey?: string } | undefined;
+  let lastRead: { readonly visibilityKey: string } | undefined;
 
   function piece(content: string, details: PieceDetails): Piece {
     return { customType, content, display: false, details: { ...details, ...lastRead } };
@@ -266,7 +272,7 @@ export function installSessionContext(pi: ExtensionAPI, options: SessionContextO
     const context = await options.read();
     if (isResult(context)) {
       const { visibilityKey } = context;
-      lastRead = typeof visibilityKey === 'string' ? { visibilityKey } : {};
+      lastRead = { visibilityKey: typeof visibilityKey === 'string' ? visibilityKey : ownKey };
       // What the model reasoned about a piece it is no longer sent goes with it.
       const entries = ctx.sessionManager.getBranch();
       const revoked = entries.findLastIndex(
@@ -351,8 +357,12 @@ export function installSessionContext(pi: ExtensionAPI, options: SessionContextO
     return messages.length === event.messages.length ? undefined : { messages };
   });
 
-  pi.on('session_before_compact', ({ preparation }) =>
-    withoutPieces(preparation, (message) => isPiece(message, customType)),
+  pi.on('session_before_compact', ({ preparation, branchEntries }) =>
+    withoutPieces(
+      preparation,
+      (message) => isPiece(message, customType),
+      (messages) => (lastRead ? afterCut(messages, branchEntries) : withoutAnyReasoning(messages)),
+    ),
   );
 
   pi.on('before_agent_start', async (_event, ctx) => {

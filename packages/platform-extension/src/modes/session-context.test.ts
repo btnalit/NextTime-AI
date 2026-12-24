@@ -116,14 +116,19 @@ describe('installSessionContext', () => {
   });
 
   it('a container started again goes on from the session: nothing is said twice', async () => {
+    const key = { visibilityKey: 'k-1' };
     const pendingApprovals = [{ actionRequestId: 'ar-1', why: LONG }];
-    now = { pendingApprovals, tasks: [{ taskId: 't-1', status: 'running' }] };
+    now = { ...key, pendingApprovals, tasks: [{ taskId: 't-1', status: 'running' }] };
     await session.start(user('Turn 1'));
-    now = { pendingApprovals, tasks: [{ taskId: 't-1', status: 'completed' }] };
+    now = { ...key, pendingApprovals, tasks: [{ taskId: 't-1', status: 'completed' }] };
     await session.start(user('Turn 2'));
     install();
     expect(await session.start(user('Turn 3'))).toBeUndefined();
-    now = { pendingApprovals, tasks: [{ taskId: 't-1', status: 'completed' }, { taskId: 't-2' }] };
+    now = {
+      ...key,
+      pendingApprovals,
+      tasks: [{ taskId: 't-1', status: 'completed' }, { taskId: 't-2' }],
+    };
     const update = textOf(await session.start(user('Turn 4')));
     expect(update).toContain('t-2');
     expect(update).not.toContain('ar-1');
@@ -269,7 +274,8 @@ describe('installSessionContext', () => {
           turnPrefixMessages: turn ?? [],
           previousSummary: 'EARLIER',
         };
-        const result = handlers.get('session_before_compact')?.({ preparation });
+        const event = { preparation, branchEntries: [] };
+        const result = handlers.get('session_before_compact')?.(event);
         return {
           result,
           history: preparation.messagesToSummarize,
@@ -281,6 +287,19 @@ describe('installSessionContext', () => {
         const { result, history } = prepare([user('1'), piece, answer, other, user('2'), piece]);
         expect(await result).toBeUndefined();
         expect(history).toEqual([user('1'), answer, other, user('2')]);
+      });
+
+      it('has the reasoning in it, once this process knows what the person may read', async () => {
+        const reasoned: FakeMessage = {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'WHY', thinkingSignature: 'signed' },
+            { type: 'text', text: 'answer' },
+          ],
+        };
+        expect(JSON.stringify(prepare([user('1'), reasoned]).history)).not.toContain('WHY');
+        await session.start(user('1'));
+        expect(prepare([user('1'), reasoned]).history).toEqual([user('1'), reasoned]);
       });
 
       // pi takes any extension message for the start of a turn.
