@@ -69,6 +69,9 @@ export interface ProcedureTemplate {
   readonly parameters: OutputSchema | null;
 }
 
+/** What of a Procedure decides the plan it makes. */
+type PlanContent = Pick<ProcedureTemplate, 'steps' | 'parameters'>;
+
 /** The key of the one acceptance check the requester confirms for a Procedure's `verify` steps
  *  without a check of their own. */
 export const PROCEDURE_CONFIRM_KEY = 'verify';
@@ -91,7 +94,7 @@ interface Built {
 
 /** One Procedure `worker` step as the plan step it makes — see the module comment. */
 function workerStep(
-  template: ProcedureTemplate,
+  template: PlanContent,
   step: Extract<ProcedureStep, { kind: 'worker' }>,
   key: string,
   previous: string | null,
@@ -178,7 +181,14 @@ function workerStep(
   };
 }
 
-function buildPlan(template: ProcedureTemplate, parameters: Parameters): Built {
+/** Whether a Procedure step has a place in the plan of a goal made from it — see the module comment. */
+function stepInGoalPlan(
+  step: ProcedureStep,
+): step is Extract<ProcedureStep, { kind: 'worker' | 'verify' }> {
+  return step.kind === 'worker' || step.kind === 'verify';
+}
+
+function buildPlan(template: PlanContent, parameters: Parameters): Built {
   const problems: string[] = [];
   const bindingPositions = new Map<string, readonly number[]>();
   const steps: unknown[] = [];
@@ -187,7 +197,7 @@ function buildPlan(template: ProcedureTemplate, parameters: Parameters): Built {
   let previous: string | null = null;
   for (const [index, step] of template.steps.entries()) {
     const n = index + 1;
-    if (step.kind === 'operation' || step.kind === 'approval') {
+    if (!stepInGoalPlan(step)) {
       // Publishing keeps such a Procedure: it is still followed by hand (record_procedure_followed).
       if (parameters.kind === 'values') {
         problems.push(
@@ -264,7 +274,7 @@ export function expandProcedure(
  * "step-2": …`, the key the plan step has), a binding named by its position in the Procedure step
  * all the same. Empty: nothing stops it.
  */
-export function procedureTemplateProblems(template: ProcedureTemplate): readonly string[] {
+export function procedureTemplateProblems(template: PlanContent): readonly string[] {
   const built = buildPlan(template, { kind: 'lint' });
   if (built.plan.steps.length === 0) return built.problems;
   const prefix = 'the plan it makes: ';
@@ -272,12 +282,12 @@ export function procedureTemplateProblems(template: ProcedureTemplate): readonly
   try {
     refusePlanCredentials(planShape(built.plan));
   } catch (err) {
-    if (
-      !(err instanceof TextCarriesCredentialsError || err instanceof RedactedTextSubmittedError)
-    ) {
+    if (err instanceof TextCarriesCredentialsError || err instanceof RedactedTextSubmittedError) {
+      planProblems.push(err.message);
+    } else if (!(err instanceof GoalPlanValidationError)) {
       throw err;
     }
-    planProblems.push(err.message);
+    // A plan of no valid shape: `parsePlan` says so below.
   }
   try {
     parsePlan(built.plan);
@@ -291,6 +301,13 @@ export function procedureTemplateProblems(template: ProcedureTemplate): readonly
     ...built.problems,
     ...planProblems.filter((problem) => !said.has(problem)).map((problem) => `${prefix}${problem}`),
   ];
+}
+
+/** Legacy 1175: whether a goal's plan can be made from `template` when the parameters fit — what
+ *  `find_procedures` says of a result (`makesGoal`), so its reader knows before it proposes. A
+ *  Procedure followed by hand is published all the same, so publishing does not say it. */
+export function procedureMakesGoal(template: PlanContent): boolean {
+  return template.steps.every(stepInGoalPlan) && procedureTemplateProblems(template).length === 0;
 }
 
 /** A plan problem about a step's `bindings[i]` (and the `bindings[j]` it clashes with) with each
