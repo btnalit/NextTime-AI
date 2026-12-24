@@ -5,6 +5,7 @@ import {
   EXTENSION_MODE_VALUES,
   ExtensionModeSchema,
 } from '@nexttime/shared';
+import { fitCompactions } from './compaction-fit.js';
 import { KernelClient } from './kernel-client.js';
 import { stopOnOtherModelAddress } from './model-address.js';
 import { registerAdminMode } from './modes/admin.js';
@@ -115,6 +116,7 @@ export default function platformExtension(pi: ExtensionAPI): void {
   restorePiAgentDirOnSessionShutdown(pi);
   stopOnOtherModelAddress(pi);
   logCompactions(pi, mode);
+  const fitSummarized = fitCompactions(pi, mode);
 
   if (mode === 'worker') {
     // S2.8's task-mode spawn spec (packages/worker-supervisor) injects TASK_ID/WORKER_RUN_ID
@@ -126,6 +128,7 @@ export default function platformExtension(pi: ExtensionAPI): void {
     kernelClient.setCorrelationId(process.env[CORRELATION_ID_ENV]);
     forwardCorrelationIdToLlmProxy(pi, kernelClient);
     registerWorkerMode(pi, { kernelClient, workspaceId, taskId });
+    fitSummarized();
     return;
   }
 
@@ -139,7 +142,9 @@ export default function platformExtension(pi: ExtensionAPI): void {
     // S11 AA4c-2: its own tool set and no entry context or Turn report — never entry mode, whose
     // per-call `get_entry_context` the admin agent's Handle cannot call.
     registerAdminMode(pi, { kernelClient, initialTurnId });
+    fitSummarized();
     return;
   }
   registerEntryMode(pi, { kernelClient, workspaceId, initialTurnId });
+  fitSummarized();
 }
