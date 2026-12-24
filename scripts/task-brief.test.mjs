@@ -78,7 +78,7 @@ const REQUESTS = [
   '别的',
 ].join('\n');
 
-const DESIGN = ['# 事后反证', '| 任务 | 内容 |', '|---|---|', '| RS3-1 内核 | 迁移 |', '| `RS3-2` | 读取点 |', '| RS30 | 不是它 |', '| 别的 | 提到 RS3 |', 'RS3 不在表里'].join('\n');
+const DESIGN = ['# 事后反证', '| 任务 | 内容 |', '|---|---|', '| RS3-1 内核 | 迁移 |', '| `RS3-2` | 读取点 |', '| RS30 | 不是它 |', '| 别的 | 提到 RS3 |', '| 见方案 RS3 | 不在开头 |', 'RS3 不在表里'].join('\n');
 
 /** The lines of one item, with the fixtures and what `more` replaces. */
 const of = (id, more = {}) => brief({ id, stage: STAGE, journeys: JOURNEYS, legacy: LEGACY, backendRequests: REQUESTS, designText: DESIGN, tags: ['v0.74.0'], ...more });
@@ -136,6 +136,8 @@ test('its design: the file, how long it is, and the rows that split the item; or
   assert.deepEqual(designRows(split, 'GO19a-1').map(({ line }) => line), [1]);
   assert.deepEqual(designRows(split, 'GO19-p').map(({ line }) => line), [4]);
   assert.deepEqual(designRows('| 14a 今天 | x |\n| 14b 目录 | y |\n| console-14a | z |', 'console-14a').map(({ line }) => line), [1, 3]);
+  // The dot of an id is a dot.
+  assert.deepEqual(designRows('| pi-1.11.0 | x |\n| pi-1x11.0 | y |', 'pi-1.11.0').map(({ line }) => line), [1]);
 });
 
 test('the inputs that name it, with the section to read and the part that is declined', () => {

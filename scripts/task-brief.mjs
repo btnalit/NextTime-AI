@@ -53,13 +53,17 @@ export function requestEntry(md, id) {
   return [...rows, ...section.filter(({ text }) => text.trim() !== '')];
 }
 
-/** The table rows of a design whose first cell starts with `id` or a part of it (RS3-1 of RS3): how it is split. The console's designs write 14a for console-14a. */
+/**
+ * The table rows of a design whose first cell starts with `id` or a part of it (RS3-1 of RS3): how it
+ * is split. The console's designs write 14a for console-14a.
+ */
 export function designRows(md, id) {
-  const own = new RegExp(`^${id.replace(/^console-/, '(?:console-)?')}(?:-\\d+[a-z]?)?(?![\\w-])`);
+  const names = [id, id.replace(/^console-/, '')];
+  const own = (cell) => names.some((name) => cell.startsWith(name) && /^(?:-\d+[a-z]?)?(?![\w-])/.test(cell.slice(name.length)));
   return md
     .split('\n')
     .map((text, i) => ({ line: i + 1, text }))
-    .filter(({ text }) => text.startsWith('|') && own.test(splitRow(text)[0].replace(/[`*]/g, '').trim()));
+    .filter(({ text }) => text.startsWith('|') && own(splitRow(text)[0].replace(/[`*]/g, '').trim()));
 }
 
 /** The number of one-character edits between two strings. */
