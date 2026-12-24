@@ -171,7 +171,9 @@ describe('where a conversation is compacted', () => {
       .getBranch()
       .filter((entry) => entry.type === 'compaction').length;
     expect(compactions).toBeGreaterThan(0);
-    // Fewer than one per Turn: what is kept leaves room for new messages.
+    // Fewer than one per Turn: what is kept leaves room for new messages. Only with a summary as
+    // short as this stand-in's: one of about 1,500 tokens has this window compact every call or two,
+    // one of about 6,000 does not fit any more (why the console advises 64,000 for an entry agent).
     expect(compactions).toBeLessThan(8);
   });
 
