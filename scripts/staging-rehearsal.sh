@@ -639,20 +639,21 @@ EOF
   printf '%s\n' "$usage" | awk -F'|' '{ printf "STEP real-usage calls=%s input_tokens=%s output_tokens=%s cache_read_tokens=%s cache_write_tokens=%s cost_usd=%s\n", $1, $2, $3, $4, $5, $6 }'
   # How those calls ended. A scenario is judged by what it left behind, so one can read `ok` with a
   # Turn that failed because the provider turned a call down (run 51620866483: docker_restart ok,
-  # turn=failed). Reported, not a gate: a stopped Turn also leaves a call that did not complete.
+  # turn=failed). Reported, not a gate: a run whose `reask` scenario got as far as
+  # its break has one error by design, the call that was turned down before the platform asked again.
   psql_q "select coalesce(string_agg(status || '=' || n, ' ' order by status), 'none') from (
     select status, count(*) as n from llm_usage
     where started_at >= '$real_since' and provider <> 'fake' group by status) c" |
     sed 's/^/STEP real-usage-status /'
   # How much of each kind of session's input came from the prompt cache. A history that is only
-  # appended to is read back from it; one that is edited is written again. Calls that ended in an
-  # error carry no tokens and are left out.
+  # appended to is read back from it; one that is edited is written again. Calls that were
+  # not answered (an error, or refused by the budget before they were sent) are left out.
   psql_q "select s.kind, count(*), coalesce(sum(u.input_tokens),0),
       coalesce(sum(u.cache_read_tokens),0), coalesce(sum(u.cache_write_tokens),0),
       coalesce(round(100.0 * sum(coalesce(u.cache_read_tokens,0)) / nullif(sum(u.input_tokens
         + coalesce(u.cache_read_tokens,0) + coalesce(u.cache_write_tokens,0)), 0), 1)::text, '-')
     from llm_usage u join sessions s on s.workspace_id = u.workspace_id and s.id = u.session_id
-    where u.started_at >= '$real_since' and u.provider <> 'fake' and u.status <> 'error'
+    where u.started_at >= '$real_since' and u.provider <> 'fake' and u.status in ('completed', 'client_closed')
     group by 1 order by 1" |
     awk -F'|' '{ printf "STEP real-usage-cache session=%s calls=%s input_tokens=%s cache_read_tokens=%s cache_write_tokens=%s cache_read_pct=%s\n", $1, $2, $3, $4, $5, $6 }'
   # The entry agent's share, by where a call sits in its Turn (legacy 228 / 229): a Turn's first

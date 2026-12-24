@@ -854,7 +854,8 @@ const REASONING_CUT = 'nexttime-reasoning-cut';
  * session-cuts <path>: a model that ties its reasoning to the conversation refuses (HTTP 400) a
  * history that no longer matches it; the platform then marks a cut in the session and asks once
  * more without the reasoning before the mark (legacy 1191). Read from the session file alone:
- *   SIGNED_THINKING     assistant blocks of reasoning that carry a signature (`thinkingSignature`)
+ *   SIGNED_THINKING     assistant blocks of reasoning with `thinkingSignature` set. Some APIs put a field
+ *                       name there, so a count above 0 does not mean the model checks its history
  *   REFUSED             assistant messages that ended in that refusal
  *   CUTS, CUT_REASONS   the marks, and the `data.reason` of each
  *   ANSWERED_AFTER_CUT  1 when an assistant message after the last mark ended without an error
