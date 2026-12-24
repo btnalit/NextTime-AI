@@ -448,6 +448,10 @@ export const ALLOWED_NON_TOOL_WORDS = {
     'suspended_by_platform', // reachability.reason value (legacy 675) — not a tool.
     'verify', // a Procedure step kind (packages/shared procedure.ts), named for S10 E1 — not a tool.
     'nextCursor', // the keyset cursor field of list_facts' result (wire conventions §3), not a tool.
+    'makesGoal', // fields of each find_procedures result item (legacy 1175), not tools.
+    'parameters',
+    'steps',
+    'stepsOmitted',
   ]),
   'ontology/admin-agent.yaml': new Set([
     // S11 AA4c-2: the code `propose_admin_proposal` refuses an unchosen target with, named so the
