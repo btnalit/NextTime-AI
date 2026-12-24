@@ -96,21 +96,21 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2]
-    # A healthy part takes about eleven minutes: four or five to bring the stack up and finish, and
-    # six to eight of tests. The test steps carry their own, tighter limits below and
+    # A healthy part takes twelve to fourteen minutes: four or five to bring the stack up and finish, and
+    # six to nine of tests. The test steps carry their own, tighter limits below and
     # playwright.config.ts stops after a handful of failures, so a suite-wide break costs a few
     # minutes, not the whole budget.
-    timeout-minutes: 25
+    timeout-minutes: 28
     env:
       E2E_PART: ${{ matrix.part }}
       # Legacy 684: one part's Playwright run's ceiling (playwright.config.ts globalTimeout). The
       # "Run web e2e" step warns when a run used more than 70% of it, so the next journey that
       # eats the margin shows up as an annotation on its own PR, not as a red run on someone
       # else's. Raise it only with the durations that step reports; the step timeouts below are
-      # this plus one and two minutes. 20 -> 13 on 2026-12-24 with the split into two parts (legacy
-      # 694): the whole suite took 866s at the median and 998s at the 90th percentile over two weeks,
-      # and the longer part is about 55% of it.
-      E2E_SUITE_MINUTES: '13'
+      # this plus one and two minutes. 20 -> 15 on 2026-12-24 with the split into two parts (legacy
+      # 694): the whole suite took 866s at the median over two weeks, and the longer part 445s and
+      # 546s in its first two runs.
+      E2E_SUITE_MINUTES: '15'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -723,11 +723,12 @@ jobs:
             sleep 1
           done
           # The specs keep this script's output to themselves: the step after the suite prints this file.
-          say() { echo "restart-kernel: $*" >&2; echo "$(date -Is) $*" >>"$RUNNER_TEMP/restart-kernel.log"; }
+          say() { echo "restart-kernel: $*" >&2; echo "$(date +%FT%T.%3N) $*" >>"$RUNNER_TEMP/restart-kernel.log"; }
           if [ "$code" != 200 ]; then say "/api/health never came back (last: $code)"; exit 1; fi
           say "/api/health is back after ${i}s"
-          # The new container's network interface gets an IPv6 link-local address, which is
-          # tentative for a second or two (duplicate address detection). When an address on any of
+          # Each network interface of the new container gets an IPv6 link-local address, which is
+          # tentative for one to three seconds (duplicate address detection): it settles in the same
+          # moment as /api/health comes back, before or after it. When an address on any of
           # the machine's interfaces comes or changes, Chromium fails every HTTP/2 request it has
           # open, those to 127.0.0.1 too, with ERR_NETWORK_CHANGED: a page that loads or signs in at
           # that moment stays blank or signed out, and the test after a restart failed that way (5 of
@@ -937,7 +938,7 @@ jobs:
       # shortcut.
       - name: Run web e2e
         if: ${{ github.event.inputs.update_baselines != 'true' }}
-        timeout-minutes: 14
+        timeout-minutes: 16
         run: |
           start=$(date +%s)
           status=0
@@ -960,7 +961,7 @@ jobs:
       # `MASK_SELECTORS`, `[data-volatile]`): one that is not turns every run red.
       - name: Run web e2e (regenerate gate baselines)
         if: ${{ github.event.inputs.update_baselines == 'true' }}
-        timeout-minutes: 15
+        timeout-minutes: 17
         env:
           E2E_GATE_UPDATE_BASELINE: '1'
           # Design system v2: 00-gates/review-capture.spec.ts writes dark-theme and 390px review
