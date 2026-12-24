@@ -43,7 +43,7 @@ export function outputLeafCount(value: unknown): number {
 }
 
 /** Whether a text is written as Markdown — it has a heading, a table, a code fence or bold words.
- *  A log or a configuration file usually has none of them and is better read as it was written.
+ *  A log or a configuration file usually has none of them and is shown as it was written.
  *  Every blank run stays on its line and is matched once: this runs on each render, and `\s*` twice
  *  in a row took minutes over a terminal's output padded with spaces. */
 export function looksLikeMarkdown(text: string): boolean {

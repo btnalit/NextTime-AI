@@ -72,11 +72,14 @@ describe('kit/markdown-reader OutputReader', () => {
     expect(raw?.textContent).toContain('# 巡检报告\\n\\n');
   });
 
-  it('a log opens as raw data, and can still be read line by line', async () => {
-    render(<OutputReader value={{ log: '12:00 started\n12:01 done' }} fileName="scan" />);
-    expect(screen.getByTestId('output-reader').getAttribute('data-view')).toBe('raw');
-    fireEvent.click(screen.getByRole('tab', { name: '阅读' }));
-    expect((await screen.findByTestId('output-text')).textContent).toContain('12:01 done');
+  it('a text that is not Markdown reads exactly as it was written, beside a report too', async () => {
+    const log = 'def __init__(self):\n    self.state = "*ok*"   # 12:01\n\n- done';
+    render(<OutputReader value={{ report: REPORT, log }} fileName="scan" />);
+    expect(screen.getByTestId('output-reader').getAttribute('data-view')).toBe('read');
+    const [report, plain] = screen.getAllByTestId('output-text');
+    await waitFor(() => expect(report?.querySelector('h3')).toBeTruthy());
+    expect(plain?.querySelector('pre')?.textContent).toBe(log);
+    expect(plain?.querySelector('em, strong, li')).toBeNull();
     expect(screen.queryByTestId('output-reader-rest')).toBeNull();
   });
 

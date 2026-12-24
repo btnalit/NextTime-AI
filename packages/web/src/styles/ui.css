@@ -2393,7 +2393,9 @@ a.decision-link:focus-visible {
   margin-top: var(--space-3);
 }
 
+/* `margin-bottom`: base.css clears h1–h4 only, and a report's `###` is an h5 here. */
 .markdown-body [data-level] {
+  margin-bottom: 0;
   font-size: var(--fs-14);
   font-weight: 600;
   line-height: var(--lh-tight);
@@ -2414,6 +2416,16 @@ a.decision-link:focus-visible {
 
 .markdown-body > * + [data-level] {
   margin-top: var(--space-5);
+}
+
+/* Two paragraphs inside one list item or one quote stay two. */
+.markdown-body :is(li, blockquote) > p + p {
+  margin-top: var(--space-2);
+}
+
+/* A task list's checkbox stands where the bullet would. */
+.markdown-body .task-list-item {
+  list-style: none;
 }
 
 .markdown-body li + li,
@@ -2471,8 +2483,8 @@ a.decision-link:focus-visible {
   margin-left: auto;
 }
 
-/* A text is not always written as Markdown: its own line breaks inside a paragraph stay. Lines stop
-   at a comfortable length; a table or a code block may use the whole width. */
+/* A line break the author typed inside a paragraph stays. Lines stop at a comfortable length; a
+   table or a code block may use the whole width. */
 .output-text-body {
   padding: var(--space-4);
   line-height: 1.7;
@@ -2485,4 +2497,9 @@ a.decision-link:focus-visible {
 
 .output-text-body p {
   white-space: pre-line;
+}
+
+.output-text-plain {
+  margin: 0;
+  white-space: pre-wrap;
 }

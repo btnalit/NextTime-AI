@@ -28,19 +28,17 @@ export interface OutputReaderProps {
 /**
  * components/kit/markdown-reader (plan 2026-12-23 B3, legacy 1183): an output with a report in it.
  * A JSON block shows a report on one endless line; here each long text field can be read as the
- * document it is — rendered by the restricted `kit/markdown` (no raw HTML, no images, http(s) and
- * mailto links only) — copied, or downloaded as a `.md` file. 「原始数据」 is the JSON block as it
- * always was, and all there is when the output has no long text. A text written as Markdown opens in
- * the reading view; a log or a configuration file opens as raw data.
+ * document it is, copied, or downloaded as a `.md` file. A text written as Markdown is rendered by
+ * the restricted `kit/markdown` (no raw HTML, no images, http(s) and mailto links only); a log or
+ * a configuration file is shown as it was written, since Markdown would eat its indents and its
+ * `__names__`. 「原始数据」 is the JSON block as it always was, and all there is when the output has no
+ * long text.
  */
 export function OutputReader({ value, fileName, redactedTestId }: OutputReaderProps) {
   const t = useT();
   const texts = outputTexts(value);
   const [chosen, setChosen] = useState<'read' | 'raw' | null>(null);
-  const view =
-    texts.length === 0
-      ? 'raw'
-      : (chosen ?? (texts.some((item) => looksLikeMarkdown(item.text)) ? 'read' : 'raw'));
+  const view = texts.length === 0 ? 'raw' : (chosen ?? 'read');
   return (
     <div className="stack-s" data-testid="output-reader" data-view={view}>
       {texts.length > 0 ? (
@@ -144,7 +142,11 @@ export function ReadableText({
         </span>
       </header>
       <div className="output-text-body">
-        <MarkdownLazy content={item.text} embedded />
+        {looksLikeMarkdown(item.text) ? (
+          <MarkdownLazy content={item.text} embedded />
+        ) : (
+          <pre className="output-text-plain">{item.text}</pre>
+        )}
       </div>
     </article>
   );
