@@ -30,6 +30,8 @@ import {
   repeatedTopics,
   reviewNoteTopics,
   saveActs,
+  softJobRun,
+  softJobsFailed,
   stageProgress,
   stalledClaims,
   unclaimedPulls,
@@ -661,6 +663,7 @@ test('assess: a failure that leaves its workflow green is reported from where it
   const open = find(of([{ ...drift, issues }]), 'soft-fail:pi-drift.yml:pi-drift');
   assert.equal(open.level, 'act');
   assert.equal(open.owner, '主机/CI 席位');
+  assert.match(open.action, /看失败的那次运行.*报给协调线程排进 stage\.json.*由合并线程记进/);
   assert.match(open.message, /「Run the suite」在失败：issue #1095 开了 15 天（pi drift: 1\.11\.0 breaks 1 tests）$/);
   // 2026-12-21: all eleven scans failed in a run that ended green.
   const failed = ['scan (kernel)', 'scan (caddy)', 'scan (llm-proxy)', 'scan (agent-host)'];
@@ -681,6 +684,18 @@ test('assess: a failure that leaves its workflow green is reported from where it
   assert.equal(find(partly, 'soft-fail:image-scan.yml:scan').level, 'no-sample');
   assert.equal(find(partly, 'soft-fail'), undefined);
   assert.equal(find(assess(quiet()), 'soft-fail'), undefined); // without --github nothing is said
+});
+
+test('the run a soft job is judged by: a timeout ends it cancelled, and that is not passed over', () => {
+  const run = (id, event, conclusion) => ({ id, event, conclusion });
+  const lastWeek = run(1, 'schedule', 'success');
+  assert.equal(softJobRun([run(2, 'schedule', 'cancelled'), lastWeek]).id, 2);
+  assert.equal(softJobRun([run(3, 'workflow_dispatch', 'success'), run(2, 'schedule', 'cancelled')]).id, 3); // run again by hand since
+  // Someone stopping their own manual run says nothing, nor does a run for a pull request.
+  assert.equal(softJobRun([run(3, 'workflow_dispatch', 'cancelled'), run(2, 'pull_request', 'cancelled'), lastWeek]).id, 1);
+  assert.equal(softJobRun([]), undefined);
+  const job = (name, conclusion) => ({ name, conclusion });
+  assert.deepEqual(softJobsFailed([job('a', 'success'), job('b', 'failure'), job('c', 'cancelled'), job('d', 'timed_out'), job('e', 'skipped')]), ['b', 'c（超时或被取消）', 'd']);
 });
 
 test('assess: a failure a queued task deals with is watched with its place in the lane, and asked for again once the task is merged', () => {

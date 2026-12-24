@@ -25,7 +25,7 @@
       "step": "Download the signed digest (${{ matrix.service }})",
       "why": "这个镜像没有构建成功时就没有可扫的东西",
       "goesTo": "log",
-      "because": "丢的是这个镜像这一次的扫描。没有 digest 是同一次运行里 build-sign 失败造成的，那个 job 是拦的，运行会红，巡检看得到"
+      "because": "丢的是这个镜像这一次的扫描。没有 digest 多半是同一次运行里 build-sign 失败造成的，那个 job 是拦的，运行会红，巡检看得到；build-sign 是绿的而下载自己失败时，和下面两步一样没有人会知道"
     },
     {
       "workflow": "scan-images.yml",

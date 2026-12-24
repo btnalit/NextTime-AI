@@ -100,6 +100,11 @@ test('a row still has its step, once', () => {
   only(broken((steps) => steps.push(structuredClone(steps[1]))), /scan\.yml, job scan: has two rows/);
 });
 
+test('two steps of a job with one name do not share a row', () => {
+  const again = DRIFT.replace('      - name: Open the issue', '      - name: Run the suite against latest\n        continue-on-error: true\n        run: exit 1\n      - name: Open the issue');
+  only(lint(TABLE, new Map(WORKFLOWS).set('drift.yml', again)), /drift\.yml:22: another step of the job has this name.*step "Run the suite against latest"/);
+});
+
 test('where a failure goes: an issue the workflow really creates, a failed job, or the log with a reason', () => {
   only(broken(([drift]) => delete drift.label), /"label" says which/);
   only(broken(([drift]) => (drift.label = 'drif')), /creates no issue with the label drif/);

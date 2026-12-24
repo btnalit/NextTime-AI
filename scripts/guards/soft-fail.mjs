@@ -7,8 +7,8 @@
 // step or job, and scripts/loop-health.mjs reads what the rows point to. Here:
 //
 //   registered   every `continue-on-error` of .github/workflows/ that is not literally `false` has a
-//                row (the workflow, the job, and the step when it is not the whole job), and every
-//                row still has its step.
+//                row (the workflow, the job, and the step when it is not the whole job), every
+//                row still has its step, and no two steps share one.
 //   goesTo       `issue`: the workflow creates an issue with the row's `label`; `job`: the whole job
 //                may fail, which GitHub still shows as a failed job of a green run; `log`: nobody is
 //                told, and `because` says why that is all right. The first two name who acts on it.
@@ -98,6 +98,7 @@ export function lintSoftFails(table, workflows, queueIds) {
         continue;
       }
       const name = nameOf({ workflow, ...place });
+      if (inCode.has(name)) problems.push(`${WORKFLOWS}/${workflow}:${line}: another step of the job has this name, so one row would answer for both — rename one (${name})`);
       inCode.add(name);
       if (!rows.some((row) => nameOf(row) === name)) {
         problems.push(`${WORKFLOWS}/${workflow}:${line}: a failure here leaves the workflow green, and ${SOFT_FAIL_STATE} does not say where it goes (${name})`);

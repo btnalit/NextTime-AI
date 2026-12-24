@@ -839,7 +839,7 @@ function assessSoftFails(input, add) {
         'act',
         row.watchedBy,
         `${name}在失败：${failure}${task === undefined ? '' : `；${task.id} 已合入，失败还在`}`,
-        `看失败的那次运行：偶发的、原因已经去掉的重跑；要改代码的排进 stage.json，把任务 id 写进 ${SOFT_FAIL_STATE} 这一行的 task`,
+        `看失败的那次运行：偶发的、原因已经去掉的重跑；要改代码的报给协调线程排进 stage.json，任务 id 由合并线程记进 ${SOFT_FAIL_STATE} 这一行的 task`,
       );
     }
   }
@@ -1267,6 +1267,18 @@ function collectLoopChecks(input, open, queue) {
   });
 }
 
+/**
+ * The run whose jobs say how a workflow with soft jobs is doing (`runs` newest first): the latest that
+ * judges main, or a scheduled one that ended cancelled. GitHub ends the run that way when a soft job
+ * passes its `timeout-minutes` (measured by the host-ci seat on #1923); passing over it would report last
+ * week's run as this week's.
+ */
+export const softJobRun = (runs) => runs.find((run) => judgesMain(run) || (run.event === 'schedule' && run.conclusion === 'cancelled'));
+
+/** The names of the jobs that did not finish their work. */
+export const softJobsFailed = (jobs) =>
+  jobs.flatMap((job) => (RED_CONCLUSIONS.includes(job.conclusion) ? [job.name] : job.conclusion === 'cancelled' ? [`${job.name}（超时或被取消）`] : []));
+
 /** A row of docs/state/soft-fail.json with what GitHub says about it: the open issues, or the latest run's failed jobs. */
 function readSoftFail(slug, row) {
   if (row.goesTo === 'issue') {
@@ -1274,11 +1286,10 @@ function readSoftFail(slug, row) {
     return { ...row, issues: issues.filter((i) => i.pull_request === undefined) };
   }
   const { workflow_runs: runs } = ghJson(`repos/${slug}/actions/workflows/${row.workflow}/runs?branch=main&status=completed&per_page=30`);
-  const last = runs.find(judgesMain);
+  const last = softJobRun(runs);
   if (last === undefined) return row;
   const { jobs } = ghJson(`repos/${slug}/actions/runs/${last.id}/jobs?per_page=100`);
-  const failed = jobs.filter((j) => RED_CONCLUSIONS.includes(j.conclusion)).map((j) => j.name);
-  return { ...row, run: { id: last.id, at: last.created_at, failed } };
+  return { ...row, run: { id: last.id, at: last.created_at, failed: softJobsFailed(jobs) } };
 }
 
 /**
