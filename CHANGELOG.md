@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.76.0](https://github.com/btnalit/NextTime-AI/compare/v0.75.0...v0.76.0) (2026-12-24)
+
+
+### Features
+
+* **kernel:** find_procedures says whether a Procedure makes a goal, with its steps and parameters (legacy 1175) ([#1906](https://github.com/btnalit/NextTime-AI/issues/1906)) ([19638c9](https://github.com/btnalit/NextTime-AI/commit/19638c9cb2808f4ebd9b623db39b4da93e15580e))
+* **loop:** the stage's exits and lane queues are checked data, and a repeated alert has a consequence ([#1899](https://github.com/btnalit/NextTime-AI/issues/1899)) ([f3c2ef1](https://github.com/btnalit/NextTime-AI/commit/f3c2ef1a71e851d96551bb43e52632cfea259029))
+* **loop:** the upgrade brief says how far back a rollback may go ([#1908](https://github.com/btnalit/NextTime-AI/issues/1908)) ([9d04fca](https://github.com/btnalit/NextTime-AI/commit/9d04fcabaa42b186e5fb4fd145fa80df013f9009))
+* **shared:** read a goal plan's deliverable in stored plans and Procedures (A3-0) ([#1907](https://github.com/btnalit/NextTime-AI/issues/1907)) ([a56dcd4](https://github.com/btnalit/NextTime-AI/commit/a56dcd45bb54af33f9d9c817eeed179f56295c59))
+* **web:** the round-4 colours, warm neutrals and a flat primary ([#1902](https://github.com/btnalit/NextTime-AI/issues/1902)) ([1c62531](https://github.com/btnalit/NextTime-AI/commit/1c625319cc76d9812c730d2e4b5f881c30b100a0))
+
+
+### Bug Fixes
+
+* **gates:** tell a purged workspace's gate records from lost ones after a restore ([#1901](https://github.com/btnalit/NextTime-AI/issues/1901)) ([f7a00b9](https://github.com/btnalit/NextTime-AI/commit/f7a00b97afc15d002f22dfe1de31cce09ef0de4b))
+
 ## [0.75.0](https://github.com/btnalit/NextTime-AI/compare/v0.74.0...v0.75.0) (2026-12-23)
 
 

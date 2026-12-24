@@ -25,10 +25,11 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  /* Design system v3 (2026-09-27, `design-system/nexttime-ai-console/MASTER.md`). The maintainer
-   * rejected v2.1's navy-tinted ink ("好难看") and pointed at the MihomoOrbit console: colour comes
-   * from a vivid primary, the active-navigation pill, soft multi-hue ambience and data accents —
-   * never from tinting body text. Ink is clean neutral; the §5.9 governance semantics are unchanged. */
+  /* Design system v4 (2026-12-23, `design-system/nexttime-ai-console/MASTER.md`): the maintainer's
+   * round-4 design. Warm grey neutrals, a flat primary, neutral selected states and borders rather
+   * than shadows; it replaces v3's cool greys, gradients, ambient washes and glow. The §5.9
+   * governance semantics are unchanged. Values that differ from the design sheet, each to pass
+   * tokens-contrast.test.ts: `--control-border` in both themes and `--text-3` in dark. */
 
   /* Brand scale around a vivid indigo-blue (600 = the primary). */
   --brand-50: #eef1ff;
@@ -43,51 +44,42 @@
   --brand-900: #1f309f;
   --brand-950: #151e5e;
 
-  /* Neutrals: a cool light-grey page, white cards, two quiet fills. */
-  --bg: #f4f6f9;
+  /* Neutrals: a warm off-white page and white cards. The sidebar and the quietest fill
+   * (`--surface-2`) are a step darker than the page; `--surface-3` is hover, wells and chart tracks;
+   * `--surface-4` is what is selected, and takes `--text` / `--text-2` only (`--text-3` is 4.38:1). */
+  --bg: #fafaf8;
   --surface-1: #ffffff;
-  --surface-2: #f7f8fb;
-  --surface-3: #eef1f5;
-  --border: #e3e7ee;
-  --border-strong: #cfd5df;
+  --surface-2: #f3f3f0;
+  --surface-3: #efefeb;
+  --surface-4: #e7e7e2;
+  --border: #e6e5e0;
+  --border-strong: #d6d5cf;
   /* The outline of a form control (input, select, textarea, combobox): WCAG 2.2 1.4.11 asks 3:1
    * for what identifies a control, and `--border-strong` is 1.48:1 on white — an empty input was
    * nearly invisible (design review 2026-12-02, P1-12). ≥ 3.2:1 on --bg and --surface-1/2/3
    * (tokens-contrast.test.ts). Card and divider lines keep `--border`: they are not controls. */
-  --control-border: #7f8694;
+  --control-border: #86857f;
 
-  /* Ink: neutral and soft (v3.1: a charcoal, never pure black — the reference console reads light
-   * because only key values are dark and labels are grey). Minimum contrast over every background:
-   * text 10.69:1, text-2 5.43:1, text-3 4.58:1 (all on --danger-soft). Never tinted (v2.1). */
-  --text: #30333f;
-  --text-2: #5a5f6d;
-  --text-3: #666a78;
+  /* Ink: near-black on the warm neutrals, never tinted. `--text-3` is 4.62:1 at its lowest, on
+   * every background but `--surface-4`. */
+  --text: #1f1f1c;
+  --text-2: #55554f;
+  --text-3: #6b6a63;
   /* Text on a filled control — the accent and the filled danger hover take this. */
   --text-on-accent: #ffffff;
 
-  /* Accent: links, selection, focus — the primary hue (min 4.83:1 over every background). */
-  --accent: #3551f9;
-  --accent-hover: #2b44e6;
+  /* Accent: links, counts, focus — one step darker than the primary. */
+  --accent: #2b44e6;
+  --accent-hover: #2338c9;
   --accent-soft: #eef1ff;
 
-  /* Primary action and the active navigation pill: vivid, white label (5.68:1 / 6.84:1 / 8.47:1). */
+  /* Primary action and the product mark: flat, white label (5.68:1 / 6.84:1 / 8.47:1). */
   --primary: #3551f9;
   --primary-hover: #2b44e6;
   --primary-press: #2338c9;
   --text-on-primary: #ffffff;
-  /* Signature layer (v3): the primary as an indigo-to-violet sweep on the few surfaces that carry
-   * the brand — the primary button, the active nav pill, the product mark and wordmark. Every stop
-   * keeps a white label ≥ 5.68:1 (hover ≥ 6.44:1, press ≥ 7.04:1). Decorative, not a governance
-   * meaning; running text never uses it. */
-  --gradient-primary: linear-gradient(135deg, #3551f9 0%, #6d42f0 100%);
-  --gradient-primary-hover: linear-gradient(135deg, #2b44e6 0%, #6139e8 100%);
-  --gradient-primary-press: linear-gradient(135deg, #2338c9 0%, #5436e0 100%);
-  --gradient-text: linear-gradient(135deg, #3551f9 0%, #6d42f0 100%);
-  --highlight-inset: rgba(255, 255, 255, 0.18);
-  /* The control-plane dot grid behind every page (faded out towards the bottom in base.css), the
-   * frosted mobile top bar, and text selection. */
-  --grid-dot: rgba(31, 34, 48, 0.07);
-  --surface-glass: rgba(255, 255, 255, 0.72);
+  /* The frosted mobile top bar, and text selection. */
+  --surface-glass: rgba(250, 250, 248, 0.8);
   --selection: rgba(53, 81, 249, 0.18);
 
   /* Governance semantics (§5.9 principle 2). */
@@ -97,7 +89,7 @@
   --warn-soft: #fdf1e3;
   --danger: #b42318;
   --danger-soft: #fde8e6;
-  --info: #3551f9;
+  --info: #2b44e6;
   --info-soft: #eef1ff;
   --observe: #0f766e;
   --observe-soft: #e0f2f1;
@@ -156,7 +148,7 @@
   --lh-tight: 1.3;
   --lh-body: 1.6;
 
-  /* Radii 6 (chip) / 8 (control) / 14 (card, v3: a softer card corner); spacing 4 … 32. */
+  /* Radii 6 (chip) / 8 (control) / 14 (card); spacing 4 … 32. */
   --radius-s: 6px;
   --radius-m: 8px;
   --radius-l: 14px;
@@ -171,24 +163,16 @@
   --space-5: 24px;
   --space-6: 32px;
 
-  /* Depth: three surface levels — page (`--bg` + `--bg-ambient`), card (`--surface-1` +
-   * `--shadow-card`), floating (`--shadow-1`: drawer, popover, toast, dialog). `--shadow-raised` is
-   * the hover lift of an interactive card; `--shadow-primary` is the soft glow under the primary
-   * button and the active navigation pill. */
-  --shadow-card: 0 1px 2px rgba(31, 34, 48, 0.04), 0 1px 3px rgba(31, 34, 48, 0.06);
-  --shadow-raised: 0 2px 4px rgba(31, 34, 48, 0.05), 0 8px 20px rgba(31, 34, 48, 0.08);
-  --shadow-1: 0 4px 12px rgba(31, 34, 48, 0.1), 0 16px 40px rgba(31, 34, 48, 0.14);
-  --shadow-primary: 0 2px 4px rgba(53, 81, 249, 0.18), 0 6px 16px rgba(53, 81, 249, 0.28);
-  --ring: 0 0 0 3px rgba(53, 81, 249, 0.25);
-  --overlay: rgba(31, 34, 48, 0.4);
+  /* Depth: page (`--bg`), card (`--surface-1` + 1px `--border`, no shadow), floating (`--shadow-1`:
+   * drawer, popover, toast, dialog). `--shadow-raised` is the hover lift of an interactive card.
+   * `--shadow-card` stays as an empty shadow, not `none`: Tailwind composes it into a list. */
+  --shadow-card: 0 0 transparent;
+  --shadow-raised: 0 1px 2px rgba(31, 31, 28, 0.04), 0 6px 20px rgba(31, 31, 28, 0.06);
+  --shadow-1: 0 12px 32px rgba(31, 31, 28, 0.12), 0 2px 6px rgba(31, 31, 28, 0.06);
+  --ring: 0 0 0 2px var(--accent);
+  --overlay: rgba(31, 31, 28, 0.4);
   --skeleton-a: var(--surface-2);
   --skeleton-b: var(--surface-3);
-
-  /* Page ambience (v3): three faint washes — primary blue top-left, violet top-right, cyan
-   * bottom-right — fixed behind the whole viewport; the colour a page has without tinting its ink. */
-  --bg-ambient: radial-gradient(ellipse at 0% 0%, rgba(53, 81, 249, 0.08) 0%, transparent 50%),
-    radial-gradient(ellipse at 100% 0%, rgba(156, 59, 255, 0.05) 0%, transparent 50%),
-    radial-gradient(ellipse at 100% 100%, rgba(0, 199, 255, 0.05) 0%, transparent 50%);
 
   /* Self-hosted (styles/fonts.css → @fontsource, bundled by Vite; nothing loads from an external
    * origin — C21's `font-src 'self'`). Noto Sans SC is unicode-range sliced, so a page only pulls
@@ -226,15 +210,16 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    /* Design system v3: a deep neutral with a hint of blue, not black; off-white text, not #fff. */
-    --bg: #0f1018;
-    --surface-1: #161823;
-    --surface-2: #1b1d29;
-    --surface-3: #20222c;
-    --border: #292a34;
-    --border-strong: #3a3c48;
-    --control-border: #6f7689;
-    /* Same five hues, stepped for the dark surface (validated against #161823: CVD ΔE ≥ 9.4,
+    /* Design system v4: warm greys, the sidebar darker than the page; off-white text, not #fff. */
+    --bg: #1c1c1a;
+    --surface-1: #232321;
+    --surface-2: #161615;
+    --surface-3: #2b2b28;
+    --surface-4: #353531;
+    --border: #30302c;
+    --border-strong: #45453f;
+    --control-border: #797870;
+    /* Same five hues, stepped for the dark surface (validated against #161823; 4.9 to 5.4:1 on #232321: CVD ΔE ≥ 9.4,
      * normal-vision ≥ 15.8, each ≥ 3:1) — selected, not an automatic flip. */
     --chart-1: #6f86ff;
     --chart-2: #e07526;
@@ -242,14 +227,14 @@
     --chart-4: #a385f5;
     --chart-5: #e46aa5;
 
-    --text: #dcdfe8;
-    --text-2: #aab0c0;
-    --text-3: #98a1b5;
-    --text-on-accent: #0f1018;
+    --text: #ecebe6;
+    --text-2: #bebcb4;
+    --text-3: #a7a59d;
+    --text-on-accent: #1c1c1a;
 
     --accent: #8aa2ff;
     --accent-hover: #a3b6ff;
-    --accent-soft: rgba(77, 113, 239, 0.18);
+    --accent-soft: rgba(77, 113, 239, 0.2);
 
     /* The pill and the primary button keep a saturated fill with a white label in dark too
      * (4.79:1 / 5.19:1 / 5.62:1) — a pale fill with dark text read washed-out. */
@@ -257,29 +242,23 @@
     --primary-hover: #3f60e8;
     --primary-press: #3858e0;
     --text-on-primary: #ffffff;
-    --gradient-primary: linear-gradient(135deg, #4466ee 0%, #6a4ff0 100%);
-    --gradient-primary-hover: linear-gradient(135deg, #3f60e8 0%, #6139e8 100%);
-    --gradient-primary-press: linear-gradient(135deg, #3858e0 0%, #5436e0 100%);
-    --gradient-text: linear-gradient(135deg, #8aa2ff 0%, #b197fc 100%);
-    --highlight-inset: rgba(255, 255, 255, 0.14);
-    --grid-dot: rgba(255, 255, 255, 0.05);
-    --surface-glass: rgba(22, 24, 35, 0.72);
+    --surface-glass: rgba(28, 28, 26, 0.8);
     --selection: rgba(138, 162, 255, 0.28);
 
     --ok: #4fc38a;
     --ok-soft: rgba(79, 195, 138, 0.16);
     --warn: #e5b454;
-    --warn-soft: rgba(229, 180, 84, 0.18);
+    --warn-soft: rgba(229, 180, 84, 0.16);
     /* Design review P2-11: lifted from #f0716a — a danger chip on a card (`--surface-2`) read
      * 4.44:1; the soft tint keeps the old hue so the chip itself does not change. */
     --danger: #f58a84;
-    --danger-soft: rgba(240, 113, 106, 0.18);
+    --danger-soft: rgba(240, 113, 106, 0.16);
     --info: #8aa2ff;
-    --info-soft: rgba(77, 113, 239, 0.18);
+    --info-soft: rgba(77, 113, 239, 0.2);
     --observe: #5ec8bf;
     --observe-soft: rgba(94, 200, 191, 0.16);
     /* Same reason (P2-11): #8b94a5 read 4.29:1 on its chip over a card. */
-    --muted: #939cad;
+    --muted: #9aa1ad;
     --muted-soft: rgba(139, 148, 165, 0.16);
 
     /* Decorative multi-hue (P3-6, V10) — dark: lighter icon colours, translucent soft tiles (every
@@ -296,15 +275,11 @@
     --deco-indigo: #a29bff;
     --deco-indigo-soft: rgba(91, 82, 224, 0.22);
 
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.25);
-    --shadow-raised: 0 2px 4px rgba(0, 0, 0, 0.3), 0 8px 20px rgba(0, 0, 0, 0.35);
-    --shadow-1: 0 4px 12px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.45);
-    --shadow-primary: 0 2px 4px rgba(68, 102, 238, 0.25), 0 6px 18px rgba(68, 102, 238, 0.35);
-    --ring: 0 0 0 3px rgba(138, 162, 255, 0.35);
-    --overlay: rgba(4, 5, 10, 0.65);
-    --bg-ambient: radial-gradient(ellipse at 0% 0%, rgba(68, 102, 238, 0.1) 0%, transparent 50%),
-      radial-gradient(ellipse at 100% 0%, rgba(156, 59, 255, 0.07) 0%, transparent 50%),
-      radial-gradient(ellipse at 100% 100%, rgba(0, 199, 255, 0.05) 0%, transparent 50%);
+    --shadow-card: 0 0 transparent;
+    --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.25);
+    --shadow-1: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+    --ring: 0 0 0 2px var(--accent);
+    --overlay: rgba(0, 0, 0, 0.6);
   }
 }
 
@@ -312,15 +287,16 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  /* Design system v3: a deep neutral with a hint of blue, not black; off-white text, not #fff. */
-  --bg: #0f1018;
-  --surface-1: #161823;
-  --surface-2: #1b1d29;
-  --surface-3: #20222c;
-  --border: #292a34;
-  --border-strong: #3a3c48;
-  --control-border: #6f7689;
-  /* Same five hues, stepped for the dark surface (validated against #161823: CVD ΔE ≥ 9.4,
+  /* Design system v4: warm greys, the sidebar darker than the page; off-white text, not #fff. */
+  --bg: #1c1c1a;
+  --surface-1: #232321;
+  --surface-2: #161615;
+  --surface-3: #2b2b28;
+  --surface-4: #353531;
+  --border: #30302c;
+  --border-strong: #45453f;
+  --control-border: #797870;
+  /* Same five hues, stepped for the dark surface (validated against #161823; 4.9 to 5.4:1 on #232321: CVD ΔE ≥ 9.4,
    * normal-vision ≥ 15.8, each ≥ 3:1) — selected, not an automatic flip. */
   --chart-1: #6f86ff;
   --chart-2: #e07526;
@@ -328,14 +304,14 @@
   --chart-4: #a385f5;
   --chart-5: #e46aa5;
 
-  --text: #dcdfe8;
-  --text-2: #aab0c0;
-  --text-3: #98a1b5;
-  --text-on-accent: #0f1018;
+  --text: #ecebe6;
+  --text-2: #bebcb4;
+  --text-3: #a7a59d;
+  --text-on-accent: #1c1c1a;
 
   --accent: #8aa2ff;
   --accent-hover: #a3b6ff;
-  --accent-soft: rgba(77, 113, 239, 0.18);
+  --accent-soft: rgba(77, 113, 239, 0.2);
 
   /* The pill and the primary button keep a saturated fill with a white label in dark too
    * (4.79:1 / 5.19:1 / 5.62:1) — a pale fill with dark text read washed-out. */
@@ -343,29 +319,23 @@
   --primary-hover: #3f60e8;
   --primary-press: #3858e0;
   --text-on-primary: #ffffff;
-  --gradient-primary: linear-gradient(135deg, #4466ee 0%, #6a4ff0 100%);
-  --gradient-primary-hover: linear-gradient(135deg, #3f60e8 0%, #6139e8 100%);
-  --gradient-primary-press: linear-gradient(135deg, #3858e0 0%, #5436e0 100%);
-  --gradient-text: linear-gradient(135deg, #8aa2ff 0%, #b197fc 100%);
-  --highlight-inset: rgba(255, 255, 255, 0.14);
-  --grid-dot: rgba(255, 255, 255, 0.05);
-  --surface-glass: rgba(22, 24, 35, 0.72);
+  --surface-glass: rgba(28, 28, 26, 0.8);
   --selection: rgba(138, 162, 255, 0.28);
 
   --ok: #4fc38a;
   --ok-soft: rgba(79, 195, 138, 0.16);
   --warn: #e5b454;
-  --warn-soft: rgba(229, 180, 84, 0.18);
+  --warn-soft: rgba(229, 180, 84, 0.16);
   /* Design review P2-11: lifted from #f0716a — a danger chip on a card (`--surface-2`) read
    * 4.44:1; the soft tint keeps the old hue so the chip itself does not change. */
   --danger: #f58a84;
-  --danger-soft: rgba(240, 113, 106, 0.18);
+  --danger-soft: rgba(240, 113, 106, 0.16);
   --info: #8aa2ff;
-  --info-soft: rgba(77, 113, 239, 0.18);
+  --info-soft: rgba(77, 113, 239, 0.2);
   --observe: #5ec8bf;
   --observe-soft: rgba(94, 200, 191, 0.16);
   /* Same reason (P2-11): #8b94a5 read 4.29:1 on its chip over a card. */
-  --muted: #939cad;
+  --muted: #9aa1ad;
   --muted-soft: rgba(139, 148, 165, 0.16);
 
   /* Decorative multi-hue (P3-6, V10) — dark: lighter icon colours, translucent soft tiles (every
@@ -382,13 +352,9 @@
   --deco-indigo: #a29bff;
   --deco-indigo-soft: rgba(91, 82, 224, 0.22);
 
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.25);
-  --shadow-raised: 0 2px 4px rgba(0, 0, 0, 0.3), 0 8px 20px rgba(0, 0, 0, 0.35);
-  --shadow-1: 0 4px 12px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.45);
-  --shadow-primary: 0 2px 4px rgba(68, 102, 238, 0.25), 0 6px 18px rgba(68, 102, 238, 0.35);
-  --ring: 0 0 0 3px rgba(138, 162, 255, 0.35);
-  --overlay: rgba(4, 5, 10, 0.65);
-  --bg-ambient: radial-gradient(ellipse at 0% 0%, rgba(68, 102, 238, 0.1) 0%, transparent 50%),
-    radial-gradient(ellipse at 100% 0%, rgba(156, 59, 255, 0.07) 0%, transparent 50%),
-    radial-gradient(ellipse at 100% 100%, rgba(0, 199, 255, 0.05) 0%, transparent 50%);
+  --shadow-card: 0 0 transparent;
+  --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.25);
+  --shadow-1: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --ring: 0 0 0 2px var(--accent);
+  --overlay: rgba(0, 0, 0, 0.6);
 }
