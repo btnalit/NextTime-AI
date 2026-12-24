@@ -63,6 +63,7 @@
     { "id": "design-round-4.p10", "what": "设计稿第四轮 · 页 10 数据面板", "source": "docs/console/design-gap-2026-12-23.md 9.4", "tasks": ["console-10", "console-11"], "declined": "「比上周」对比行等 C-033，本阶段不做，控制台第 12 批做完后重看。技能、流程、Worker 统计页的柱状图由第 11 批的作者先核对现有接口有没有数：有就做，没有就并到 C-033 一起不做；第 11 批不碰那几页就改挂到碰它们的那一批（协调线程 2026-12-23 定，可撤回）" },
     { "id": "design-round-4.9-5", "what": "设计稿第四轮 · 主机截图里看得见的问题，含任务详情页", "source": "docs/console/design-gap-2026-12-23.md 9.5", "tasks": ["console-align", "console-7a", "console-7b", "console-8", "console-11"] },
     { "id": "design-round-4.9-7", "what": "设计稿第四轮 · 等后端的契约项", "source": "docs/console/design-gap-2026-12-23.md 9.7", "tasks": ["C-021", "C-037", "C-038", "C-017", "C-010", "C-011"], "declined": "本阶段不做，控制台第 12 批做完后重看：C-009（入口智能体已经能提目标，再开一条路要另做权限设计）、C-025（先靠审计查历史）、C-033 和「之后」那一组。不做的部分页面上不留空入口（协调线程 2026-12-23 定，可撤回）" },
+    { "id": "chat-design-12-24", "what": "维护者 12-24：对话页的回复装在框里、流式时往外冒、消息不能复制", "source": "docs/console/chat-design-2026-12-24.md 10.1", "tasks": ["console-13ab", "console-13c"] },
     { "id": "rs1-round-1.1", "what": "12-23 发现 1：控制台没按设计稿，配色还是 9 月那版", "source": "docs/plan-2026-12-23.md §2", "tasks": ["console-7a", "console-7b", "console-8", "console-9", "console-10", "console-11", "console-12"] },
     { "id": "rs1-round-1.2", "what": "12-23 发现 2：筛选栏没对齐，对话列不能收起，操作列没有表头", "source": "docs/plan-2026-12-23.md §2", "tasks": ["console-align"] },
     { "id": "rs1-round-1.3", "what": "12-23 发现 3：同一个人几个对话同时发，后面的没有回复", "source": "docs/plan-2026-12-23.md §2", "tasks": ["遗留 1180"] },
@@ -72,7 +73,7 @@
     { "id": "rs1-round-1.7", "what": "12-23 发现 7：只读巡检这类目标没有平台自己做的检查", "source": "docs/plan-2026-12-23.md §2", "tasks": ["RS2"], "declined": "只随 RS2 出一页设计（读数对照类的检查），实现不排" },
     { "id": "rs1-round-1.8", "what": "12-23 发现 8：任务页看不到评审分数，也回不到所属目标", "source": "docs/plan-2026-12-23.md §2", "tasks": ["console-11", "C-038"] },
     { "id": "rs1-round-1.9", "what": "12-23 发现 9：最终报告只以原始 JSON 显示，不能阅读、复制和下载", "source": "docs/plan-2026-12-23.md §2", "tasks": ["report-view", "goal-deliverable"] },
-    { "id": "rs1-round-1.10", "what": "12-23 发现 10：把「请提一个目标」发给了管理员智能体，页面不指路", "source": "docs/plan-2026-12-23.md §2", "tasks": ["console-8"] },
+    { "id": "rs1-round-1.10", "what": "12-23 发现 10：把「请提一个目标」发给了管理员智能体，页面不指路", "source": "docs/plan-2026-12-23.md §2", "tasks": ["console-13c"] },
     { "id": "rs1-round-1.11", "what": "12-23 发现 11：平台自己写的 observed 关系被记成本体违规", "source": "docs/plan-2026-12-23.md §2", "tasks": ["遗留 530"] },
     { "id": "rs1-round-1.12", "what": "12-23 发现 12：恢复后的门记录核对固定报一批 unknown", "source": "docs/plan-2026-12-23.md §2", "tasks": ["遗留 1178"] },
     { "id": "rs1-round-1.13", "what": "12-23 发现 13：出站代理的状态显示 unknown", "source": "docs/plan-2026-12-23.md §2", "tasks": ["遗留 1179"] },
@@ -88,8 +89,8 @@
     "A": {
       "name": "目标内核",
       "queue": [
-        { "id": "GO19-0", "plan": "A1", "what": "读得懂后面版本存下的操作步与审批步；v0.75.0 的回滚底线", "host": true },
-        { "id": "遗留 1175", "plan": "A2", "what": "find_procedures 返回步骤种类、说明与参数 schema", "host": true },
+        { "id": "GO19-0", "plan": "A1", "what": "读得懂后面版本存下的操作步与审批步；v0.75.0 的回滚底线", "host": true, "mergedIn": 1893 },
+        { "id": "遗留 1175", "plan": "A2", "what": "find_procedures 返回步骤种类、说明与参数 schema", "host": true, "mergedIn": 1906 },
         { "id": "goal-deliverable", "plan": "A3", "what": "交付物声明：计划写明哪一步的哪个字段是交付物，目标页顶部显示（遗留 1183 的第二步）", "needs": ["GO19-0"], "host": true },
         { "id": "RS3", "plan": "A4", "what": "事后反证最小版", "host": true },
         { "id": "GO19a-1", "plan": "A5", "what": "审批步（检查点）的内核", "needsTag": "v0.75.0", "host": true },
@@ -108,11 +109,13 @@
     "B": {
       "name": "控制台",
       "queue": [
-        { "id": "console-align", "plan": "B1", "what": "筛选栏对齐、对话列收起、操作列表头", "pr": 1891, "host": true },
+        { "id": "console-align", "plan": "B1", "what": "筛选栏对齐、对话列收起、操作列表头", "host": true, "mergedIn": 1891 },
         { "id": "console-7a", "plan": "B2", "what": "第 7 批 a：配色令牌", "host": true },
         { "id": "report-view", "plan": "B3", "what": "报告阅读视图：步骤输出里的长文本字段可切到阅读视图，带复制和下载（遗留 1183 的第一步）", "host": true },
         { "id": "console-7b", "plan": "B4", "what": "第 7 批 b：外壳", "needs": ["console-align"], "host": true },
-        { "id": "console-8", "plan": "B5", "what": "第 8 批：控件、表格、筛选栏；带遗留 1184 的指路文案与类遗留 1143", "needs": ["console-7b"], "host": true },
+        { "id": "console-13ab", "what": "第 13 批 a、b：对话页的消息区与消息上的操作", "needs": ["console-7b", "report-view", "遗留 1180"], "host": true },
+        { "id": "console-8", "plan": "B5", "what": "第 8 批：控件、表格、筛选栏；带类遗留 1143", "needs": ["console-7b"], "host": true },
+        { "id": "console-13c", "what": "第 13 批 c：对话页的输入区、页头、空白对话与对话列表；带遗留 1184 的指路文案", "needs": ["console-13ab"], "host": true },
         { "id": "console-11", "plan": "B6", "what": "第 11 批：目标、任务详情、审批细节", "needs": ["console-8", "C-038", "goal-deliverable"], "host": true },
         { "id": "console-9", "plan": "B7", "what": "第 9 批：管理四页", "needs": ["console-8", "C-017", "C-010", "C-011"] },
         { "id": "console-10", "plan": "B7", "what": "第 10 批：平台管理", "needs": ["console-9"] },
@@ -122,9 +125,9 @@
     "C": {
       "name": "平台与运行时",
       "queue": [
-        { "id": "遗留 530", "plan": "C1", "what": "平台自己写的 observed 关系不再记成本体违规（遗留 304 同修）", "host": true },
-        { "id": "遗留 1178", "plan": "C1", "what": "恢复后的门记录核对不再固定报一批 unknown", "host": true },
-        { "id": "遗留 1180", "plan": "C1", "what": "同一个人多个对话同时发：Turn 排队，页面显示排队中", "host": true },
+        { "id": "遗留 530", "plan": "C1", "what": "平台自己写的 observed 关系不再记成本体违规（遗留 304 同修）", "host": true, "mergedIn": 1890 },
+        { "id": "遗留 1178", "plan": "C1", "what": "恢复后的门记录核对不再固定报一批 unknown", "host": true, "mergedIn": 1901 },
+        { "id": "遗留 1180", "plan": "C1", "what": "同一个人多个对话同时发：Turn 排队，页面显示排队中", "host": true, "pr": 1910 },
         { "id": "遗留 1179", "what": "查出站代理的状态为什么显示 unknown：是预期就收回这个号并删掉这一行；影响上机前 13 项门就标随上机版本，由修复线程判断" },
         { "id": "pi-1.11.0", "plan": "C2", "what": "pi 1.1.0 升到 1.11.0", "needs": ["遗留 1180"], "host": true },
         { "id": "遗留 1187", "plan": "C3", "what": "docker 门读日志：每行带时间，加「从什么时间起」的参数", "host": true },
@@ -162,7 +165,7 @@
       "name": "闭环整改（临时，做完不补位；docs/retrospective-2026-12-23-dev-loop.md 第 4 节）",
       "temporary": true,
       "queue": [
-        { "id": "loop-stage", "what": "阶段账本与守卫，巡检按它报；提醒连续三天要换处置" },
+        { "id": "loop-stage", "what": "阶段账本与守卫，巡检按它报；提醒连续三天要换处置", "mergedIn": 1899 },
         { "id": "loop-journeys", "what": "旅程四层覆盖表与守卫，升级简报列出没测的旅程；UX 裁定带参照；判定器合入前要红过一次", "needs": ["loop-stage"] },
         { "id": "loop-lanes", "what": "删去按账户分的两条车道的规则与巡检项（维护者 2026-12-23 定：协作者账户不再使用）", "needs": ["loop-journeys"] },
         { "id": "遗留 1188", "what": "失败不拦的 CI 步骤登记失败去了哪里，巡检读开着的漂移 issue", "needs": ["loop-lanes"] }
