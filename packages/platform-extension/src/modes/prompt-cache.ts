@@ -13,6 +13,9 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
  * the breakpoint always sat on text that is gone from the next request — no later request ever
  * matched a written prefix, and every call paid the cache-write rate for the whole conversation.
  *
+ * Entry mode no longer does (legacy 1191, `session-context.ts`): this is for interactive mode, whose
+ * live context still goes into each request.
+ *
  * Since legacy 229 the full context is a snapshot placed once and repeated at the same place
  * (`live-context.ts`); what still goes last is an update carrying only the sections that changed
  * since. The breakpoint moves off that update: `before_provider_request` takes it off the trailing

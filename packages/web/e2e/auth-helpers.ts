@@ -26,6 +26,13 @@ export async function reachLoginForm(page: Page): Promise<'shell' | 'login'> {
     .poll(
       async () => {
         if (await shell.isVisible().catch(() => false)) return 'shell';
+        // A tab that kept an API key shows the sign-in form for the moment it takes to reconnect
+        // with it (`bootUnauthenticated`, session/useSessionMachine.ts); a refused key is dropped.
+        if (
+          await page.evaluate(() => sessionStorage.getItem('nexttime.apiKey')).catch(() => null)
+        ) {
+          return 'pending';
+        }
         if (await apiKeySummary.isVisible().catch(() => false)) return 'login';
         if (await passwordLoginButton.isVisible().catch(() => false)) return 'login';
         return 'pending';

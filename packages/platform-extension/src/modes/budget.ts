@@ -27,8 +27,7 @@
  *
  * The notice goes in once the budget left is less than `HINT_CALLS` times the last call's charge
  * (each call re-reads the whole conversation, so later calls cost more; a fixed percentage left
- * too little room on a long run), and stays on every later call with the same text, so the
- * request up to it repeats byte for byte and stays cached.
+ * too little room on a long run). It is said once and stays where it was said (`worker.ts`).
  */
 
 import { BUDGET_HINT_CALLS, LLM_USAGE_TOKENS_MAX, countedTokens } from '@nexttime/shared';
@@ -38,10 +37,10 @@ import { BUDGET_HINT_CALLS, LLM_USAGE_TOKENS_MAX, countedTokens } from '@nexttim
  *  against it. */
 export const HINT_CALLS = BUDGET_HINT_CALLS;
 
-/** One fixed text: anything that changed from call to call (a number left) would change the
- *  prompt the next call has to repeat. What is still to do goes in `unfinished` (legacy 967 stage
- *  3), the handoff the platform can continue the work from; W3-3d: the values that work needs go in
- *  `findings`, since whoever continues it reads only the report. */
+/** One fixed text, said once: a number left would be out of date on the next call. What is still to
+ *  do goes in `unfinished` (legacy 967 stage 3), the handoff the platform can continue the work
+ *  from; W3-3d: the values that work needs go in `findings`, since whoever continues it reads only
+ *  the report. */
 export const BUDGET_HINT_TEXT =
   '## NextTime budget notice\n' +
   'This Task’s token budget is nearly used up. Call report_result now with the conclusions you ' +

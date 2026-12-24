@@ -22,8 +22,9 @@ the platform) are all implemented.
 - **entry**: registers the entry agent's tools from `@nexttime/shared`'s registry
   (`ENTRY_TOOL_CAPABILITY_NAMES` in `modes/entry.ts`: the graph reads, `find_workers` /
   `invoke_worker`, `find_operations` / `find_procedures`, the goal tools and the rest) plus one
-  `<gate>.<op>` tool per observe-class Operation, refreshed every turn; injects context via pi's
-  `context` event (`get_entry_context`); correlates each pi run with a platform Turn
+  `<gate>.<op>` tool per observe-class Operation, refreshed every turn; writes the live context
+  (`get_entry_context`) into the session as messages, in full once and then what changed, and never
+  touches what was already sent (`modes/session-context.ts`, legacy 1191); correlates each pi run with a platform Turn
   (`agent_start`/`agent_end`/`agent_settled`) and reports it (`report_turn`) once settled.
   Per-prompt turn id: the caller prefixes the prompt text with
   `<!--nexttime:turn_id=<id>-->\n`, which the `input` event strips (the RPC `prompt` command has
@@ -35,7 +36,11 @@ the platform) are all implemented.
   tool) before exiting.
 - **interactive** (`modes/interactive.ts`): the same tool set as `entry` for a pi / Claude-Code-like
   client outside the platform, holding a Handle minted by the human-channel `issue_handle`. No Turn
-  correlation (no `report_turn`) and no `WORKSPACE_ID`.
+  correlation (no `report_turn`) and no `WORKSPACE_ID`. The live context goes into each request
+  through pi's `context` event and never into the session file (`modes/live-context.ts`).
+
+In every mode a call the model refuses because its earlier reasoning no longer fits the conversation
+is made once more without that reasoning (`modes/reasoning-cut.ts`).
 
 ## HTTP convention
 
