@@ -136,4 +136,13 @@ describe('kit/Markdown', () => {
       }
     });
   });
+
+  it('spells out an unseen character written as an entity in an embedded text only', () => {
+    const text = '甲&#x202E;乙 [链接](https://x.test "题&#x200B;名")';
+    const embedded = render(<Markdown content={text} embedded />).container;
+    expect(embedded.textContent).toContain('甲\\u{202E}乙');
+    expect(embedded.querySelector('a')?.title).toBe('题\\u{200B}名');
+    const chat = render(<Markdown content={text} />).container;
+    expect(chat.textContent).toContain('甲\u202E乙');
+  });
 });

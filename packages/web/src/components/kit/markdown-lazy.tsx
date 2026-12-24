@@ -43,13 +43,24 @@ class PlainTextOnError extends Component<
   }
 }
 
+/** One line that opens more than 50 quotes or lists inside each other. Nobody writes that, and the
+ *  renderer slows with every level. */
+const NESTED_TOO_DEEP = /^[ \t]*(?:(?:>|[*+-][ \t]|\d{1,9}[.)][ \t])[ \t]*){50}/m;
+
 /**
  * components/kit/markdown-lazy: `kit/markdown`, its chunk fetched the first time some text needs
  * it. The text shows as written (`.pre-wrap`) until the chunk has loaded, and stays that way when
- * it cannot be. Chat messages (`chat/MessageBody`) and step outputs (`kit/markdown-reader`) read
+ * it cannot be, or when it is nested too deep to render. Chat messages (`chat/MessageBody`) and step outputs (`kit/markdown-reader`) read
  * through it.
  */
 export function MarkdownLazy(props: MarkdownProps) {
+  if (NESTED_TOO_DEEP.test(props.content)) {
+    return (
+      <span className="pre-wrap" data-markdown="too-deep">
+        {props.content}
+      </span>
+    );
+  }
   return (
     <PlainTextOnError text={props.content}>
       <Suspense fallback={<span className="pre-wrap">{props.content}</span>}>
