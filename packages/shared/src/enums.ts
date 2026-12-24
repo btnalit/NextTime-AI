@@ -1064,7 +1064,10 @@ export const PlannerRevisionClassSchema = asEnum(PLANNER_REVISION_CLASS_VALUES);
  *   - `stops_live_work`: a changed or removed step still has a Task running or an action in flight;
  *   - `unresolvable`: the platform could not work out what a step would be able to do;
  *   - `approval_step_changed` (GO19): an approval step is added, changed or removed, or a step no
- *     longer waits for one it depended on — who has to say yes is the requester's to change.
+ *     longer waits for one it depended on — who has to say yes is the requester's to change;
+ *   - `deliverable_changed` (A3): the plan names another step or field as the goal's deliverable,
+ *     or none any more — what the requester gets is theirs to change. This version reads it and
+ *     never gives it.
  */
 export const PLANNER_REVISION_MAJOR_REASON_VALUES = [
   'goal_acceptance_changed',
@@ -1075,6 +1078,7 @@ export const PLANNER_REVISION_MAJOR_REASON_VALUES = [
   'stops_live_work',
   'unresolvable',
   'approval_step_changed',
+  'deliverable_changed',
 ] as const;
 export type PlannerRevisionMajorReason = (typeof PLANNER_REVISION_MAJOR_REASON_VALUES)[number];
 export const PlannerRevisionMajorReasonSchema = asEnum(PLANNER_REVISION_MAJOR_REASON_VALUES);

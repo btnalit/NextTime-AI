@@ -55,6 +55,8 @@ workflow**（防止递归触发）。后果：release-please 开的这个 releas
    （它要查正文里的手写说明，所以必须在 PATCH 之后跑），最后一行是 `RESULT ok` 就马上合并。release-please 发现正文和它要生成的
    不同时会重写 PR，所以说明最后才写。
 
+发出的版本是新的回滚底线时（§5），合并线程在发版后的记录里给 `release.rollbackFloors` 加一条。
+
 release PR 落后 0 而又需要 CI 时，没有正当的办法，告诉协调线程等下一个 main 提交。
 
 **镜像签名碰上 Rekor 409 时（v0.65.0 遇到过）**：发布 run 的 `build-sign` 在 `cosign sign` 这一步报 `createLogEntryConflict`（409，透明日志里已有同样的条目），这是 Sigstore 那边的问题，与代码无关，镜像已经推上去了，只是没签上。先「Re-run failed jobs」一次；还失败的话，不要再重跑整个 release run，在 Actions 手动 dispatch `publish-images`（`tag` = 这个版本），它会重新构建、签名并扫描全部 12 个镜像；成功后再手动 dispatch 一次 `release-channel`，写出 `channel.json`。tag 和 GitHub Release 不受影响，不用重做。
@@ -276,6 +278,15 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **切 `reject` 的判据**（由维护者定）：升级后该工作区至少有过一次用门的对话和一个写回 Fact 的 Worker 任务，并且第 3 条的 `latest` 都早于升级时间。
 - **回滚**：退回旧版本不用做别的。多出来的那一版留着，旧内核照常读。
 
+### 3.269 恢复后的门记录核对分得清「已清工作区」和「真丢了」（遗留 1178，无迁移，v0.76.0）
+
+> 主机步骤：窗口前、应用后；维护者本人：否
+
+- **变了什么**：`scripts/restore-gate-check.sh` 多两类：`purged`（发起成员属于已清除的工作区，只计数）和 `unplaced`（库里和清除审计里都找不到发起成员，看 `stored=` 判断）。每行带 `stored=<时间>`。门的幂等记录从这一版起各自保留时间。
+- **窗口前**（只读）：在旧检出上跑一次 `sudo sh scripts/restore-gate-check.sh`，记下汇总行。
+- **应用后**（只读，对活库）：再跑一次 `sudo sh scripts/restore-gate-check.sh`，把汇总行记进报告。没有恢复过的库里 `unknown`、`contradicted` 应为 0，原来那一批应当落进 `purged` 或 `unplaced`；`unplaced` 的完整输出存进 `docs/private/` 作基线（报告里只写数），以后恢复逐行比对，只看多出来的。`unknown` 不是 0 时把那几行交给维护者，不要重新提请求。
+- **回滚**：退回旧版本不用做别的，幂等文件格式没变。旧门写第一次时会把所有记录的时间又改成当时，再升回来之后，那之前的记录时间只会偏晚。
+
 ## 4. Hotfix 流程
 
 线上 tag 之后发现一个必须马上修的问题，不等下一次常规 release：
@@ -303,6 +314,16 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   从 v0.45.0 及之后的版本回滚到 v0.44.0 及更早时，回滚前同样排空 Worker（§3.17 回滚段）。
   回滚 worker-supervisor 到 #818（§3.73）之前的版本前，先终止所有带 `nexttime.egress-deny-all=true`
   标签的 Task 容器，否则旧 supervisor 会把它们的出网重新登记成不受限。
+- **回滚底线**：出事时只回退代码，最早能退到哪一版。有的版本先只做到「读得懂」，之后的版本才开始存新内容，更早的版本读不了这些内容。
+  这样的版本记在 `docs/state/loop.json` 的 `release.rollbackFloors`；一次升级越过几条时，只看最晚的那条，由升级简报（`host-upgrade-brief`）报出来。
+  它不是必经的一站，主机可以直接升到目标版本，但进窗口前三个条件都要满足：
+  1. 维护者知道并同意：出事时只退到底线那一版。
+  2. 底线那一版的镜像已在主机上备好：用它自己的 `apply-release.sh --prefetch <底线>`。`prune-images.sh --keep 2` 按版本号留最新两个，
+     主机上除底线和目标外还有比底线新的版本时，底线的镜像会被清掉，应用后要核对它还在。
+  3. 演练过从目标版本退到底线：`from=<底线>`、`to=<目标>`、开着 `rollback_drill` 的绿 staging run，日志有 `STEP rollback-code ok`
+     （这一步不通过只记 `NOTE`，run 照样是绿的，所以要看这一行）。
+
+  要退到底线之前，只能连同升级前的 dump 一起恢复，升级之后写入的数据会丢。应用后起始版本的镜像也可能已被清掉，要重新拉。
 - **回滚一次还没合并的 release PR**（比如 CHANGELOG 分类算错了）：直接改这个 PR 里的
   `CHANGELOG.md`/`package.json` 内容手动修正后合并——release-please 不会覆盖人工改过的这个PR
   分支，下次跑会基于新的 manifest 状态继续。或者直接关闭该 PR，release-please 下次 push 到
