@@ -83,6 +83,21 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(ended.endedAt).not.toBeNull();
     });
 
+    it('an Activity started and ended in one transaction does not end before it started', async () => {
+      const { rows } = await withWorkspace(pool, { workspaceId, principalId }, async (client) => {
+        const { id } = await startActivity(client, workspaceId, {
+          kind: 'test.ingest',
+          principalId,
+        });
+        await endActivity(client, workspaceId, id, 'completed');
+        return client.query<{ ordered: boolean }>(
+          'select ended_at >= started_at as ordered from activities where workspace_id = $1 and id = $2',
+          [workspaceId, id],
+        );
+      });
+      expect(rows).toEqual([{ ordered: true }]);
+    });
+
     it('endActivity on a missing Activity throws ActivityNotFoundError', async () => {
       await expect(
         withWorkspace(pool, { workspaceId, principalId }, (client) =>
