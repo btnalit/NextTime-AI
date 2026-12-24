@@ -185,8 +185,8 @@ import { type DraftViewer, classifySkillRefs, getWorkerDefinition } from '../wor
  * confirmation card to show.
  *
  * The plan's `deliverable` (A3) — which step's which output field is the text the goal hands its
- * requester to read, shown at the top of the goal's page ({@link deliverableProblems}). It decides
- * nothing of how the goal runs or whether it is achieved.
+ * requester to read ({@link deliverableProblems}). It decides nothing of how the goal runs or
+ * whether it is achieved.
  *
  * `validatePlan` checks what a plan refers to as of now — keys unique, dependencies known and
  * acyclic, every worker a published worker-kind version; every reconcile declaration's action a
