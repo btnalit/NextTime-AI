@@ -193,7 +193,10 @@ S3.14 起的侧栏角色徽标与"治理"导航分组显隐（第 1 批起"治�
 ## CI（Playwright）
 
 `.github/workflows/e2e.yml`（新增工作流，与 `ci.yml` 完全分离，`ci.yml` 本身未改动）在每个 PR 和
-推送到 `main` 时把 `packages/web/e2e/` 下全部 spec 跑一遍（P-A2 起含 `workspaces.spec.ts`：管理员建部门工作区 → 委托 owner → owner 只见自己工作区的配置页、模型下拉收窄；`playwright.config.ts` 用两个 project 让 `login.spec.ts` 最后跑，因为它的锁定用例会锁住 `admin`）——单个 job `web-e2e`：
+推送到 `main` 时把 `packages/web/e2e/` 下全部 spec 跑一遍（P-A2 起含 `workspaces.spec.ts`：管理员建部门工作区 → 委托 owner → owner 只见自己工作区的配置页、模型下拉收窄；`playwright.config.ts` 用两个 project 让 `login.spec.ts` 最后跑，因为它的锁定用例会锁住 `admin`）。整套分两半同时跑（遗留 694）：作业 `web-e2e-part (1)` 跑 `00-gates/` 与
+`e2e/` 下文件名以 a–g 开头的 spec，`web-e2e-part (2)` 跑其余的（含最后的 `login.spec.ts` 与 `resilience/`），哪个文件在
+哪一半由 `playwright.config.ts` 按 `E2E_PART` 决定，本地不设就是全部；必需检查 `web-e2e` 只在两半都成功、
+两半合起来走到的写入口与 capability matrix 相符时通过。每一半各起自己的一套栈，步骤相同：
 
 1. checkout（pinned SHA，与 `ci.yml` 同一约定）、`pnpm/setup`（Node 22）、`pnpm install
    --frozen-lockfile`，`pnpm --filter @nexttime/web exec playwright install --with-deps
@@ -249,7 +252,7 @@ S3.14 起的侧栏角色徽标与"治理"导航分组显隐（第 1 批起"治�
    对服务端状态的独占访问（如"最近创建的那个 Chat"），跨文件并发跑没有意义，序列化换来的确定性比
    省下来的几秒钟值。
 8. `packages/web/playwright-report/` 与 `packages/web/test-results/`（trace，
-   `retain-on-failure`）无论成败（`if: always()`）都当 artifact 上传——`playwright.config.ts` 的
+   `retain-on-failure`）无论成败（`if: always()`）都当 artifact 上传（`playwright-report-1`、`playwright-report-2`，每半一份）——`playwright.config.ts` 的
    `retries: process.env.CI ? 1 : 0` 让重试后才通过的用例仍在报告里显示为 flaky，而不是被一次性
    的失败上传掩盖；`docker compose ... down -v` 同样无论成败都执行。
 
@@ -355,7 +358,7 @@ gh pr checks <pr-number> --watch
 而页面上一个数字变了只差 2 到 11 个像素，留一点余量就看不见它。只在有真实证据（同一个提交的两次运行
 仍然不同，并且说得出是什么在变）时才放宽，写成像素数，不写成比例；不能因为一次 CI 红就调松了事。
 
-**截图门红了，而你没想改这一页**，先看那次运行的 `playwright-report` 产物里的 diff 图：
+**截图门红了，而你没想改这一页**，先看那次运行的 `playwright-report-1` 产物里的 diff 图（`00-gates/` 在第 1 半）：
 
 - 差在一个 id、时间、日期这类每次运行（或每个月）都不同的值上：给那个元素加 `data-volatile`（时间用
   `<time>`），不要放宽容差；
@@ -373,7 +376,7 @@ S2.10/P-A1 起的稳定能力，不是这一波新做的；其余四条（①②
 **后续改界面的 PR（W1-A1 PageHeader 迁移、W1-A2 Markdown/时间格式化等）怎么重新出基线**：这些 PR 改
 的正是三档截图会拍到的页面本身，在它们自己的分支上第一次跑*普通* `web-e2e`（不带 `update_baselines`）
 预期会红——旧基线拍的是迁移前的样子，这个红是"确实改了界面"的证据，不是故障。把失败任务里
-`playwright-report` 产物（`trace: retain-on-failure`，含每张截图的 expected/actual/diff 三联图）当作
+`playwright-report-1` 产物（`trace: retain-on-failure`，含每张截图的 expected/actual/diff 三联图）当作
 截图证据交给维护者看，跟 §5.9"截图认可是维护者关口"的约定一致——维护者认可这次视觉改动之后，在
 **这个 PR 自己的分支**（不是 main，也不是另开一个分支）上按上面 1-4 步重新出基线：
 `gh workflow run e2e.yml --ref <这个 PR 的分支> -f update_baselines=true`，下载、提交、推送，让同一个
