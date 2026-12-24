@@ -1,9 +1,6 @@
 import type { HandleClaims } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import {
-  HandleIssuanceError,
-  type PresentedCredential,
-} from '../../governance/capability/index.js';
+import { type PresentedCredential, presentedApiKeyId } from '../../governance/capability/index.js';
 
 /**
  * Legacy 1118 (docs/tool-result-and-budget-design-2026-11-27.md §4.6 N7 「授权被收回链就停」): the
@@ -48,10 +45,10 @@ const CLIENT_SESSION_KINDS: readonly string[] = ['mcp_session', 'service'];
  * or a service's, or the API key the human-channel call came with. A Worker's own call takes its
  * Task's origin instead ({@link readTaskDelegationOrigin}).
  *
- * The key's id is read by the hash the call presented, in one statement, never as "the person's
- * key now": a key replaced since the call was authenticated is refused here (`credential_revoked`,
- * as legacy 712's check refuses it when the Worker's Handle is issued), and one replaced after
- * this read leaves the Task with the old id, taken back from the start — never the new key's.
+ * The key's id is read by the hash the call presented (`presentedApiKeyId`): a key replaced since
+ * the call was authenticated is refused here (`credential_revoked`, as legacy 712's check refuses
+ * it when the Worker's Handle is issued), and one replaced after this read leaves the Task with
+ * the old id, taken back from the start — never the new key's.
  */
 export async function delegationOriginOfCall(
   client: PoolClient,
@@ -69,19 +66,10 @@ export async function delegationOriginOfCall(
       : NO_DELEGATION_ORIGIN;
   }
   if (caller.credential?.kind === 'api_key') {
-    const key = await client.query<{ api_key_id: string }>(
-      `select api_key_id from principals
-        where workspace_id = $1 and id = $2 and api_key_hash = $3 and api_key_id is not null`,
-      [workspaceId, caller.credential.principalId, caller.credential.apiKeyHash],
-    );
-    const apiKeyId = key.rows[0]?.api_key_id;
-    if (apiKeyId === undefined) {
-      throw new HandleIssuanceError(
-        'the API key this call was made with was revoked or replaced while it ran',
-        'credential_revoked',
-      );
-    }
-    return { sessionId: null, apiKeyId };
+    return {
+      sessionId: null,
+      apiKeyId: await presentedApiKeyId(client, workspaceId, caller.credential),
+    };
   }
   return NO_DELEGATION_ORIGIN;
 }

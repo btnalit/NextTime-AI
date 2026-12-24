@@ -1,7 +1,7 @@
 import type { Role } from '@nexttime/shared';
 import type { PoolLike } from '../../adapters/db/pool.js';
-import { withAdminClient } from './auth.js';
-import type { ResolvedCaller } from './caller.js';
+import { openWebSession, withAdminClient } from './auth.js';
+import { type ResolvedCaller, presentedCredentialOf } from './caller.js';
 
 /**
  * application/gateway/session-revocation: what keeps an already-open human `/ws` connection
@@ -17,7 +17,12 @@ import type { ResolvedCaller } from './caller.js';
  *     workspace is already refused per call by `dispatchCapability` itself. Legacy 699: the same
  *     read returns the Principal's role now, and the socket dispatches with it — a person demoted
  *     after connecting does not keep the old role's capabilities over `/ws` (HTTP re-reads the
- *     role per request anyway). The socket stays open: a role change signs nobody out.
+ *     role per request anyway). The socket stays open: a role change signs nobody out. Legacy
+ *     1192: it also returns the `web` session the caller acts in now. Some revocations leave the
+ *     socket open and its credential good — a person changing their own password keeps the page
+ *     they did it on, a workspace disabled and enabled again closes nothing — but end that
+ *     session, and a message recorded as sent in a revoked session never starts. HTTP opens a new
+ *     one on its next request; so does the socket.
  *   - the kick bus ({@link publishSessionKick} / {@link subscribeToSessionKicks}): logout,
  *     `reset_user_password`, `set_user_status` → disabled, a self-service password change,
  *     `disable_principal` and `remove_membership` publish to it after their transaction commits,
@@ -38,10 +43,9 @@ export type HumanCaller = Extract<ResolvedCaller, { readonly channel: 'human' }>
 
 export type HumanSessionVerdict = 'live' | 'session_invalid' | 'membership_gone';
 
-/** {@link recheckHumanSession}'s answer: live, with the Principal's role as it is now, or why
- *  not. */
+/** {@link recheckHumanSession}'s answer: live, with the caller as it stands now, or why not. */
 export type HumanSessionRecheck =
-  | { readonly verdict: 'live'; readonly role: Role }
+  | { readonly verdict: 'live'; readonly caller: HumanCaller }
   | { readonly verdict: Exclude<HumanSessionVerdict, 'live'> };
 
 interface SessionLivenessRow {
@@ -50,6 +54,7 @@ interface SessionLivenessRow {
   user_active: boolean;
   console_session_live: boolean;
   has_api_key: boolean;
+  web_session_live: boolean;
 }
 
 /**
@@ -57,7 +62,8 @@ interface SessionLivenessRow {
  * `lookupConsoleSessionUser` (identity/console-session.ts) uses one: the application role has no
  * read on `user_sessions` outside a platform transaction. Every lookup is by primary key. A
  * missing Principal row (or, for a cookie caller, one no longer linked to that user) is treated
- * as a lost membership, never as live.
+ * as a lost membership, never as live. A `web` session that was revoked is replaced
+ * ({@link openWebSession}, which reads the credential once more as it opens the new one).
  */
 export async function recheckHumanSession(
   pool: PoolLike,
@@ -74,7 +80,11 @@ export async function recheckHumanSession(
                  select 1 from user_sessions s
                   where s.id = $3::uuid and s.user_id = $4::uuid
                     and s.revoked_at is null and s.expires_at > now()
-              )) as console_session_live
+              )) as console_session_live,
+              exists (
+                 select 1 from sessions w
+                  where w.workspace_id = p.workspace_id and w.id = $5 and w.status <> 'revoked'
+              ) as web_session_live
          from principals p
          left join users u on u.id = p.user_id
         where p.workspace_id = $1 and p.id = $2
@@ -84,6 +94,7 @@ export async function recheckHumanSession(
         caller.principal.id,
         consoleUser?.consoleSessionId ?? null,
         consoleUser?.id ?? null,
+        caller.session.id,
       ],
     );
     return result.rows[0];
@@ -97,18 +108,25 @@ export async function recheckHumanSession(
   // own key over this socket keeps the socket (R-06, D-05: `rotate_api_key` kicks the
   // credential's sockets only when someone else re-keys it), and so keeps calling here with the
   // old key. A Handle issuance on such a socket does compare the key presented
-  // (`assertPresentedCredentialLive`, legacy 712), so it is refused there — two answers on one
-  // socket, both safe. Comparing here too would close a self-rotated socket on its next call,
-  // which changes R-06; that is a decision of its own (registered from the review of #1180).
+  // (`assertPresentedCredentialLive`, legacy 712), and so does a message sent on it
+  // (`presentedApiKeyId`, legacy 1192: a Turn may start long after), so both are refused there
+  // until it reconnects with the new key — two answers on one socket, both safe. Comparing here
+  // too would close a self-rotated socket on its next call, which changes R-06; that is a decision
+  // of its own (registered from the review of #1180).
   if (row && !consoleUser && !row.has_api_key) return { verdict: 'session_invalid' };
   if (!row || !row.principal_active) {
     return { verdict: consoleUser ? 'membership_gone' : 'session_invalid' };
   }
-  return { verdict: 'live', role: row.role };
+  const current = callerWithRole(caller, row.role);
+  if (row.web_session_live) return { verdict: 'live', caller: current };
+  const credential = presentedCredentialOf(caller);
+  const session = credential && (await openWebSession(pool, current.principal, credential));
+  if (!session) return { verdict: 'session_invalid' };
+  return { verdict: 'live', caller: { ...current, session } };
 }
 
 /** `caller` acting with `role` — the same caller when the role has not changed. */
-export function callerWithRole(caller: HumanCaller, role: Role): HumanCaller {
+function callerWithRole(caller: HumanCaller, role: Role): HumanCaller {
   return caller.principal.role === role
     ? caller
     : { ...caller, principal: { ...caller.principal, role } };

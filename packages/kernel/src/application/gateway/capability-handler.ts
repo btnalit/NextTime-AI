@@ -8,6 +8,7 @@ import type {
 import type { PoolClient } from 'pg';
 import type { PoolLike } from '../../adapters/db/pool.js';
 import type { PresentedCredential, PublishActor } from '../../governance/capability/index.js';
+import type { MessageAccess } from '../chat/service.js';
 import type { PlatformRole } from '../identity/index.js';
 
 /**
@@ -131,6 +132,26 @@ export interface CapabilityHandlerContext {
    * key replaced (`credential_revoked`, governance/capability/handles.ts `PresentedCredential`).
    */
   readonly presentedCredential?: PresentedCredential;
+  /** Legacy 1180: on every human-channel call, the caller's `web` session as it was resolved with
+   *  the credential above. A message is recorded as sent in it (`requireMessageAccess`). */
+  readonly webSessionId?: string;
+}
+
+/** Legacy 1180: what a human-channel call sends a message with (application/chat `MessageAccess`).
+ *  dispatch.ts sets the session for every human caller, so a missing one is a wiring bug. */
+export function requireMessageAccess(
+  capability: string,
+  ctx: CapabilityHandlerContext | undefined,
+): MessageAccess {
+  if (ctx?.webSessionId === undefined) {
+    throw new Error(
+      `${capability}: no web session in context (this capability is channel:"human"-only)`,
+    );
+  }
+  return {
+    webSessionId: ctx.webSessionId,
+    ...(ctx.presentedCredential ? { credential: ctx.presentedCredential } : {}),
+  };
 }
 
 /** Legacy 712: the human-channel call's credential, for a handler that issues a Handle on it —

@@ -50,6 +50,8 @@ describe.runIf(DATABASE_URL !== undefined)(
     let pool: Pool;
     let workspaceId: string;
     let ownerId: string;
+    /** The owner's console: a message is answered only while the session it was sent in lasts. */
+    const webSessionId = randomUUID();
     let sink: AgentRuntimeEventSink;
     /** `sink` on `refusingMessagePool()` — see `UNSTORABLE`. */
     let refusingSink: AgentRuntimeEventSink;
@@ -67,7 +69,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         principal: { workspaceId, id: ownerId, kind: 'human', role: 'member', displayName: null },
         session: {
           workspaceId,
-          id: randomUUID(),
+          id: webSessionId,
           principalId: ownerId,
           kind: 'web',
           onBehalfOf: ownerId,
@@ -198,6 +200,11 @@ describe.runIf(DATABASE_URL !== undefined)(
           `insert into principals (workspace_id, id, kind, role, display_name)
            values ($1, $2, 'human', 'member', 'owner')`,
           [workspaceId, ownerId],
+        );
+        await client.query(
+          `insert into sessions (workspace_id, id, principal_id, kind, on_behalf_of, status)
+           values ($1, $2, $3, 'web', $3, 'active')`,
+          [workspaceId, webSessionId, ownerId],
         );
       });
       sink = createChatEventSink({ pool });

@@ -4,15 +4,17 @@ import { fileURLToPath } from 'node:url';
 import type { KernelToAgentHostFrame } from '@nexttime/shared';
 import type { CryptoKey } from 'jose';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { lockAuthoritiesForChange } from '../../governance/capability/index.js';
 import { generateEphemeralHandleKeyPair } from '../../governance/capability/keys.js';
 import { createChatEventSink, createTurnQueue, isTurnOnStart } from '../chat/index.js';
-import { withAdminClient } from '../gateway/auth.js';
+import { authenticateUserInWorkspace, withAdminClient } from '../gateway/auth.js';
 import { dispatchCapability } from '../gateway/dispatch.js';
-import type { ResolvedCaller } from '../gateway/resolve-caller.js';
-import { createUser, revokeUserCredentials } from '../identity/index.js';
+import { type ResolvedCaller, resolveCaller } from '../gateway/resolve-caller.js';
+import { type HumanCaller, recheckHumanSession } from '../gateway/session-revocation.js';
+import { createUser, createUserSession, revokeUserCredentials } from '../identity/index.js';
 import { createWorkspaceWithOwner } from '../workspace/index.js';
 import { AgentHostRuntime } from './agent-host-runtime.js';
 
@@ -21,7 +23,7 @@ import { AgentHostRuntime } from './agent-host-runtime.js';
  * waiting message when its place comes. Two Chats of one person's entry agent, a message in each;
  * something changes while the second waits; the first ends and the queue is swept. The runtime is
  * the real `AgentHostRuntime` over a link that takes every frame; `deliver` does what the
- * `TurnStarted` consumer does. The admin agent's side (its switch, its session) is in
+ * `TurnStarted` consumer does. What only the admin agent is asked (its switch, its session) is in
  * application/admin-agent/admin-agent-chat.integration.test.ts and
  * agent-host-runtime-admin.integration.test.ts.
  */
@@ -29,6 +31,11 @@ import { AgentHostRuntime } from './agent-host-runtime.js';
 const DATABASE_URL = process.env.DATABASE_URL;
 const KERNEL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const ONTOLOGY_DIR = path.resolve(KERNEL_ROOT, '..', '..', 'ontology');
+
+/** Who sends the messages: a person signed in to the console, to their entry agent or (a platform
+ *  administrator, in a trial workspace) to their admin agent; or a service account of the
+ *  person's, with its API key. */
+type Sender = 'person' | 'administrator' | 'service';
 
 interface Sent {
   readonly chatId: string;
@@ -41,8 +48,11 @@ describe.runIf(DATABASE_URL !== undefined)(
     let pool: Pool;
     let privateKey: CryptoKey;
     let adminUserId: string;
+    let previousSwitch: string | undefined;
 
     beforeAll(async () => {
+      previousSwitch = process.env.ADMIN_AGENT_ENABLED;
+      process.env.ADMIN_AGENT_ENABLED = '1';
       pool = createPool();
       await runMigrations(pool, path.join(KERNEL_ROOT, 'migrations'));
       privateKey = (await generateEphemeralHandleKeyPair()).privateKey;
@@ -56,6 +66,8 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     afterAll(async () => {
+      if (previousSwitch === undefined) Reflect.deleteProperty(process.env, 'ADMIN_AGENT_ENABLED');
+      else process.env.ADMIN_AGENT_ENABLED = previousSwitch;
       await pool.end();
     });
 
@@ -78,41 +90,67 @@ describe.runIf(DATABASE_URL !== undefined)(
       );
     }
 
-    /** A person with an entry agent, and the platform around it. */
-    async function setup() {
+    /** A sender, their agent and the platform around it. */
+    async function setup(sender: Sender = 'person') {
+      const isAdmin = sender === 'administrator';
       const user = await createUser(pool, {
         login: `recheck-${randomUUID().slice(0, 8)}`,
         displayName: 'person',
-        platformRole: 'user',
+        platformRole: isAdmin ? 'admin' : 'user',
       });
-      const { workspaceId, ownerPrincipalId: principalId } = await createWorkspaceWithOwner(pool, {
+      const { workspaceId, ownerPrincipalId } = await createWorkspaceWithOwner(pool, {
         name: `recheck-${randomUUID().slice(0, 8)}`,
         owner: { userId: user.id, displayName: 'person' },
         ontologyDir: ONTOLOGY_DIR,
+        ...(isAdmin ? { purpose: 'admin_trial' as const } : {}),
       });
       // Another owner, so the person's own membership can be taken away or lowered.
       await asPlatform('add_membership', { userId: adminUserId, workspaceId, role: 'owner' });
 
-      const human: ResolvedCaller = {
-        channel: 'human',
-        principal: {
+      /** The person signs in to the console, and the gateway resolves a request of theirs. */
+      async function signIn(): Promise<HumanCaller & Required<Pick<HumanCaller, 'user'>>> {
+        const { id: consoleSessionId } = await createUserSession(pool, user.id);
+        const human = await authenticateUserInWorkspace(pool, {
+          userId: user.id,
+          consoleSessionId,
           workspaceId,
-          id: principalId,
-          kind: 'human',
-          role: 'owner',
-          displayName: null,
-        },
-        session: {
-          workspaceId,
-          id: randomUUID(),
-          principalId,
-          kind: 'web',
-          onBehalfOf: principalId,
-          status: 'active',
-          createdAt: new Date(),
-          expiresAt: null,
-        },
+        });
+        if (!human?.session) throw new Error('not signed in');
+        const { id, login, displayName, platformRole } = user;
+        return {
+          channel: 'human',
+          principal: human.principal,
+          session: human.session,
+          user: {
+            id,
+            login,
+            displayName,
+            platformRole,
+            mustChangePassword: false,
+            consoleSessionId,
+          },
+        };
+      }
+      const byOwner = async <T>(name: string, params: unknown) =>
+        dispatchCapability({ pool }, await signIn(), name, params) as Promise<T>;
+
+      let principalId = ownerPrincipalId;
+      let rotateKey = async (): Promise<void> => {
+        throw new Error('a person has no API key');
       };
+      let authenticate: () => Promise<ResolvedCaller> = signIn;
+      if (sender === 'service') {
+        const account = await byOwner<{ principal: { id: string }; apiKey: string }>(
+          'create_principal',
+          { role: 'member', displayName: 'script' },
+        );
+        principalId = account.principal.id;
+        let { apiKey } = account;
+        authenticate = () => resolveCaller(`Bearer ${apiKey}`, { pool });
+        rotateKey = async () => {
+          ({ apiKey } = await byOwner<{ apiKey: string }>('rotate_api_key', { principalId }));
+        };
+      }
       const sent: KernelToAgentHostFrame[] = [];
       const sink = createChatEventSink({ pool });
       const runtime = new AgentHostRuntime({
@@ -120,6 +158,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         sink,
         privateKey,
         kernelLlmUrl: 'http://llm-proxy:8082',
+        adminAgentSystemPrompt: async () => 'You are the admin agent (test prompt).',
         log: () => {},
       });
       runtime.connect({ send: (frame) => sent.push(frame) });
@@ -134,11 +173,15 @@ describe.runIf(DATABASE_URL !== undefined)(
         withWorkspace(pool, { workspaceId, principalId: randomUUID() }, fn, {
           skipRoleSwitch: true,
         });
-      const call = <T>(name: string, params: unknown) =>
-        dispatchCapability({ pool }, human, name, params) as Promise<T>;
 
-      async function send(text: string): Promise<Sent> {
-        const { id: chatId } = await call<{ id: string }>('new_chat', {});
+      async function send(text: string, caller?: ResolvedCaller): Promise<Sent> {
+        const as = caller ?? (await authenticate());
+        const call = <T>(name: string, params: unknown) =>
+          dispatchCapability({ pool }, as, name, params) as Promise<T>;
+        const { id: chatId } = await call<{ id: string }>(
+          'new_chat',
+          isAdmin ? { agentKind: 'admin_agent' } : {},
+        );
         const { turnId } = await call<{ turnId: string }>('send_chat_message', { chatId, text });
         return { chatId, turnId };
       }
@@ -230,6 +273,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         workspaceId,
         principalId,
         admin,
+        signIn,
+        authenticate,
+        rotateKey,
         send,
         deliver,
         finish,
@@ -242,12 +288,15 @@ describe.runIf(DATABASE_URL !== undefined)(
 
     type Person = Awaited<ReturnType<typeof setup>>;
 
-    it('starts it when nothing changed', async () => {
-      const person = await setup();
-      const [running, waiting] = await person.oneRunsOneWaits();
-      await person.finish(running);
-      expect(person.started()).toEqual([running.turnId, waiting.turnId]);
-    });
+    it.each(['person', 'administrator'] as const)(
+      'starts it when nothing changed (%s)',
+      async (sender) => {
+        const person = await setup(sender);
+        const [running, waiting] = await person.oneRunsOneWaits();
+        await person.finish(running);
+        expect(person.started()).toEqual([running.turnId, waiting.turnId]);
+      },
+    );
 
     it('starts it with the role the person has now', async () => {
       const person = await setup();
@@ -298,10 +347,14 @@ describe.runIf(DATABASE_URL !== undefined)(
       ],
     ];
 
-    it.each(accessTakenBack)(
-      'does not start it after %s: no Handle, and its chat says why',
-      async (_name, change) => {
-        const person = await setup();
+    it.each(
+      accessTakenBack.flatMap(([name, change]) =>
+        (['person', 'administrator'] as const).map((sender) => [sender, name, change] as const),
+      ),
+    )(
+      'the %s’s message does not start after %s: no Handle, and its chat says why',
+      async (sender, _name, change) => {
+        const person = await setup(sender);
         const [running, waiting] = await person.oneRunsOneWaits();
         await change(person);
         const before = await person.handles();
@@ -330,30 +383,148 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(person.started()).toEqual([running.turnId, after.turnId]);
     });
 
-    it('issues no Handle for a reset that commits while it is being prepared', async () => {
-      const person = await setup();
-      const [running, waiting] = await person.oneRunsOneWaits();
-      // The start reads the person first, opens an entry session (theirs was revoked, so it is a
-      // new one) and issues its Handle last: the reset lands as that session opens.
-      await person.admin((client) =>
-        client.query(
-          `update sessions set status = 'revoked', expires_at = now()
-            where workspace_id = $1 and on_behalf_of = $2 and kind = 'entry'`,
-          [person.workspaceId, person.principalId],
-        ),
-      );
-      const before = await person.handles();
-      await withResetOnEntrySession(person, () => person.finish(running));
+    it.each(['person', 'administrator'] as const)(
+      'does not start a message whose sender was signed in before a password reset, and which was stored after it (%s)',
+      async (sender) => {
+        const person = await setup(sender);
+        const running = await person.send('one');
+        await person.deliver();
+        const beforeReset = await person.authenticate();
+        await asPlatform('reset_user_password', { userId: person.user.id });
+        const late = await person.send('two', beforeReset);
 
-      expect(person.started()).toEqual([running.turnId]);
-      expect(await person.handles()).toEqual(before);
-      expect((await person.turn(waiting)).reason).toBe('access_revoked');
+        await person.finish(running);
+        expect(person.started()).toEqual([running.turnId]);
+        expect((await person.turn(late)).reason).toBe('access_revoked');
+      },
+    );
+
+    // A `/ws` connection authenticates once and outlives these two: each call it makes afterwards
+    // is made as the recheck says (interfaces/ws/server.ts).
+    it.each<[string, (person: Person, consoleSessionId: string) => Promise<unknown>]>([
+      [
+        'its person changed their password on it',
+        ({ user }, keepConsoleSessionId) =>
+          withAdminClient(pool, (client) =>
+            revokeUserCredentials(client, user.id, { keepWorkerRuns: true, keepConsoleSessionId }),
+          ),
+      ],
+      [
+        'the workspace was disabled, and enabled again',
+        async ({ workspaceId }) => {
+          await asPlatform('set_workspace_status', { workspaceId, status: 'disabled' });
+          await asPlatform('set_workspace_status', { workspaceId, status: 'active' });
+        },
+      ],
+    ])(
+      'starts what is sent on a connection that stayed open after %s, not what was sent before',
+      async (_name, change) => {
+        const person = await setup();
+        const connected = await person.signIn();
+        const before = await person.send('before', connected);
+        await change(person, connected.user.consoleSessionId);
+        await person.deliver();
+        expect((await person.turn(before)).reason).toBe('access_revoked');
+
+        const recheck = await recheckHumanSession(pool, connected);
+        if (recheck.verdict !== 'live') throw new Error(recheck.verdict);
+        const after = await person.send('after', recheck.caller);
+        await person.deliver();
+        expect(person.started()).toEqual([after.turnId]);
+        // The next call of the connection keeps that session.
+        expect(await recheckHumanSession(pool, recheck.caller)).toEqual(recheck);
+      },
+    );
+
+    it('a service account: starts what waits, and nothing sent with an API key replaced since', async () => {
+      const account = await setup('service');
+      const [first, second] = await account.oneRunsOneWaits();
+      const third = await account.send('three');
+      await account.finish(first);
+      expect(account.started()).toEqual([first.turnId, second.turnId]);
+
+      const withOldKey = await account.authenticate();
+      await account.rotateKey();
+      // Authenticated before the change: refused, and nothing is stored.
+      await expect(account.send('late', withOldKey)).rejects.toMatchObject({
+        code: 'credential_revoked',
+      });
+      const fourth = await account.send('four');
+      const before = await account.handles();
+      await account.finish(second);
+      expect((await account.turn(third)).reason).toBe('access_revoked');
+      expect(await account.handles()).toEqual(before);
+      await account.finish(third); // nothing left to end; the sweep starts the next
+      expect(account.started()).toEqual([first.turnId, second.turnId, fourth.turnId]);
     });
 
-    /** While `during` runs, opening an entry session of the person's also revokes their `web`
-     *  sessions, as a reset committed right then would have. */
+    it.each([
+      ['the session it was sent in', ['web']],
+      ['all the person’s sessions', ['web', 'entry']],
+    ])(
+      'issues no Handle for a reset that commits while it is being prepared, and revokes %s',
+      async (_name, kinds) => {
+        const person = await setup();
+        const [running, waiting] = await person.oneRunsOneWaits();
+        // The start reads the person first, opens an entry session (theirs was revoked, so it is a
+        // new one) and issues its Handle last: the reset lands as that session opens.
+        await person.admin((client) =>
+          client.query(
+            `update sessions set status = 'revoked', expires_at = now()
+            where workspace_id = $1 and on_behalf_of = $2 and kind = 'entry'`,
+            [person.workspaceId, person.principalId],
+          ),
+        );
+        const before = await person.handles();
+        await withResetOnEntrySession(person, kinds, () => person.finish(running));
+
+        expect(person.started()).toEqual([running.turnId]);
+        expect(await person.handles()).toEqual(before);
+        expect((await person.turn(waiting)).reason).toBe('access_revoked');
+      },
+    );
+
+    it.each([
+      ['the session it was sent in', ['web']],
+      ['all the person’s sessions', ['web', 'admin_agent']],
+    ])(
+      'issues the admin agent no Handle for a reset that commits while it is being prepared, and revokes %s',
+      async (_name, kinds) => {
+        const person = await setup('administrator');
+        const only = await person.send('one');
+        let delivery = Promise.resolve();
+        // The start reads the person first and issues the Handle last, under the authority locks:
+        // the reset holds them until the start waits there.
+        await withAdminClient(pool, async (client) => {
+          await lockAuthoritiesForChange(client, { principalIds: [person.principalId] });
+          await client.query(
+            `update sessions set status = 'revoked', expires_at = now()
+              where workspace_id = $1 and on_behalf_of = $2 and kind = any($3)`,
+            [person.workspaceId, person.principalId, kinds],
+          );
+          const { rows } = await client.query<{ pid: number }>('select pg_backend_pid() as pid');
+          delivery = person.deliver();
+          await vi.waitFor(async () => {
+            const waiting = await pool.query(
+              'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+              [rows[0]?.pid],
+            );
+            expect(waiting.rows).toHaveLength(1);
+          }, 5000);
+        });
+        await delivery;
+
+        expect(person.started()).toEqual([]);
+        expect(await person.handles()).toEqual([]);
+        expect((await person.turn(only)).reason).toBe('access_revoked');
+      },
+    );
+
+    /** While `during` runs, opening an entry session of the person's also revokes their sessions of
+     *  `kinds`, as a reset committed right then would have. */
     async function withResetOnEntrySession(
       person: Person,
+      kinds: readonly string[],
       during: () => Promise<void>,
     ): Promise<void> {
       const name = `recheck_${randomUUID().replaceAll('-', '')}`;
@@ -363,7 +534,7 @@ describe.runIf(DATABASE_URL !== undefined)(
            begin
              update sessions set status = 'revoked', expires_at = now()
               where workspace_id = new.workspace_id and on_behalf_of = new.on_behalf_of
-                and kind = 'web';
+                and kind in (${kinds.map((kind) => `'${kind}'`).join(', ')});
              return null;
            end $$`,
         );

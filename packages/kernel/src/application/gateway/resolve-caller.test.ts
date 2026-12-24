@@ -76,6 +76,18 @@ function createFakePool(opts: {
       );
       return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
     }
+    // What `openWebSession` (auth.ts) asks before it opens one.
+    if (sql.startsWith('select lock_issuing_authority')) {
+      return { rows: [{ user_id: null }], rowCount: 1 };
+    }
+    if (sql.startsWith('select 1 from principals')) {
+      const row = principals.find((p) => p.id === params[1]);
+      return { rows: row ? [{}] : [], rowCount: row ? 1 : 0 };
+    }
+    if (sql.startsWith('select coalesce(api_key_hash = $3, false) as live from principals')) {
+      const row = principals.find((p) => p.id === params[1]);
+      return { rows: [{ live: row?.api_key_hash === params[2] }], rowCount: 1 };
+    }
     if (sql.startsWith('insert into sessions')) {
       const [workspaceId, principalId] = params as [string, string];
       const row: FakeSession = {

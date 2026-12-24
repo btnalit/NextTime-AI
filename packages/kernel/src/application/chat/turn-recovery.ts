@@ -185,7 +185,7 @@ const TURN_NOT_STARTED_TEXT: Readonly<Record<TurnNotStartedReason, string>> = {
   not_allowed:
     'The agent was not started for this message: you may not run the admin agent here now. It is switched off, your administrator rights ended, or its session was stopped after you sent this. A platform administrator can check it; then send the message again.',
   access_revoked:
-    'The agent was not started for this message: your access was reset after you sent it (a password reset or change, or an account, membership or workspace that was disabled for a while). Send the message again if you still need it.',
+    'The agent was not started for this message: your access was reset after you sent it (a password reset or change, a replaced API key, or an account, membership or workspace that was disabled for a while). Send the message again if you still need it.',
   agent_unavailable:
     'The agent was not started for this message: the platform is not connected to the service that runs agents. Send the message again in a moment; if it keeps failing, an administrator can check that service.',
   waited_too_long:

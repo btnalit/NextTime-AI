@@ -22,7 +22,6 @@ import {
   CapabilityCallRefusedError,
   ForbiddenError,
   UnauthorizedError,
-  callerWithRole,
   dispatchCapability,
   recheckHumanSession,
   resolveCaller,
@@ -862,8 +861,9 @@ function handleConnection(
     }
     // Legacy 699: the call runs with the role the Principal has now, read by that recheck — a
     // `set_principal_role` / `set_membership_role` since connect applies from this call on, as it
-    // does over HTTP. The socket stays open: a role change signs nobody out.
-    const caller = callerWithRole(authenticated, recheck.role);
+    // does over HTTP. The socket stays open: a role change signs nobody out. Legacy 1192: and in the
+    // `web` session the person has now.
+    const { caller } = recheck;
     state.caller = caller;
 
     if (req.method === 'subscribe_chat') {
