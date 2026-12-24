@@ -54,16 +54,20 @@ export function requestEntry(md, id) {
 }
 
 /**
- * The table rows of a design whose first cell starts with `id` or a part of it (RS3-1 of RS3): how it
- * is split. The console's designs write 14a for console-14a.
+ * The lines of a design that are about `id`: table rows whose first cell starts with it or a part of
+ * it (RS3-1 of RS3). The console's designs write 14a for console-14a, or give the whole batch a
+ * heading (第 8 批 …).
  */
 export function designRows(md, id) {
-  const names = [id, id.replace(/^console-/, '')];
+  const names = [id, id.replace(/^console-(?=\d+[a-z])/, '')]; // a bare 8 is any table's row number
   const own = (cell) => names.some((name) => cell.startsWith(name) && /^(?:-\d+[a-z]?)?(?![\w-])/.test(cell.slice(name.length)));
+  const batch = /^console-(\d+)/.exec(id)?.[1];
+  const about = (text) =>
+    text.startsWith('|') ? own(splitRow(text)[0].replace(/[`*]/g, '').trim()) : batch !== undefined && /^#+ .*第 (\d+) 批/.exec(text)?.[1] === batch;
   return md
     .split('\n')
     .map((text, i) => ({ line: i + 1, text }))
-    .filter(({ text }) => text.startsWith('|') && own(splitRow(text)[0].replace(/[`*]/g, '').trim()));
+    .filter(({ text }) => about(text));
 }
 
 /** The number of one-character edits between two strings. */
@@ -134,7 +138,7 @@ export function brief({ id, stage, journeys, legacy, backendRequests, designText
   out.push('', '它的方案');
   if (item.design === undefined) out.push('- 没有记。先有方案才能做的，问协调线程在哪，不直接开写');
   else {
-    out.push(`- 读 ${item.design}（${[...designText].length} 字）；里面以它开头的表格行：`);
+    out.push(`- 读 ${item.design}（${[...designText].length} 字）；里面讲它的表格行与标题：`);
     const rows = designRows(designText, id);
     out.push(...(rows.length > 0 ? rows.map(({ line, text }) => `  第 ${line} 行 ${text}`) : ['  没有，按目录挑']));
   }

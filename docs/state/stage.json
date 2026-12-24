@@ -117,18 +117,18 @@
         { "id": "console-align", "plan": "B1", "what": "筛选栏对齐、对话列收起、操作列表头", "host": true, "mergedIn": 1891 },
         { "id": "console-7a", "plan": "B2", "what": "第 7 批 a：配色令牌", "host": true },
         { "id": "report-view", "plan": "B3", "what": "报告阅读视图：步骤输出里的长文本字段可切到阅读视图，带复制和下载（遗留 1183 的第一步）", "host": true },
-        { "id": "console-7b", "plan": "B4", "what": "第 7 批 b：外壳", "needs": ["console-align"], "host": true },
+        { "id": "console-7b", "plan": "B4", "what": "第 7 批 b：外壳", "design": "docs/console/design-gap-2026-12-23.md", "needs": ["console-align"], "host": true },
         { "id": "console-13ab", "what": "第 13 批 a、b：对话页的消息区与消息上的操作", "design": "docs/console/chat-design-2026-12-24.md", "needs": ["console-7b", "report-view", "遗留 1180"], "host": true },
-        { "id": "console-8", "plan": "B5", "what": "第 8 批：控件、表格、筛选栏；带类遗留 1143", "needs": ["console-7b"], "host": true },
+        { "id": "console-8", "plan": "B5", "what": "第 8 批：控件、表格、筛选栏；带类遗留 1143", "design": "docs/console/design-gap-2026-12-23.md", "needs": ["console-7b"], "host": true },
         { "id": "console-13c", "what": "第 13 批 c：对话页的输入区、页头、空白对话与对话列表；带遗留 1184 的指路文案", "design": "docs/console/chat-design-2026-12-24.md", "needs": ["console-13ab"], "host": true },
         { "id": "console-14a", "what": "第 14 批 a：今天页重排；「我的智能体能用几个系统」只在今天完整出现（对话页的那一行接在第 13 批 c 的输入区上）", "design": "docs/console/modules-design-2026-12-24.md", "needs": ["console-13c", "console-8"], "host": true },
-        { "id": "console-11", "plan": "B6", "what": "第 11 批：目标、任务详情、审批细节；带审批详情的版式、审批历史的筛选、决定后的折叠（控制台文档 11.8）", "needs": ["console-8", "C-038", "goal-deliverable"], "host": true },
-        { "id": "console-9", "plan": "B7", "what": "第 9 批：管理四页", "needs": ["console-8", "C-017", "C-010", "C-011"] },
-        { "id": "console-10", "plan": "B7", "what": "第 10 批：平台管理", "needs": ["console-9"] },
+        { "id": "console-11", "plan": "B6", "what": "第 11 批：目标、任务详情、审批细节；带审批详情的版式、审批历史的筛选、决定后的折叠（控制台文档 11.8）", "design": "docs/console/design-gap-2026-12-23.md", "needs": ["console-8", "C-038", "goal-deliverable"], "host": true },
+        { "id": "console-9", "plan": "B7", "what": "第 9 批：管理四页", "design": "docs/console/design-gap-2026-12-23.md", "needs": ["console-8", "C-017", "C-010", "C-011"] },
+        { "id": "console-10", "plan": "B7", "what": "第 10 批：平台管理", "design": "docs/console/design-gap-2026-12-23.md", "needs": ["console-9"] },
         { "id": "console-14b", "what": "第 14 批 b：能力目录的列表行与详情分段，能力包的已安装、可安装、安装记录三个标签", "design": "docs/console/modules-design-2026-12-24.md", "needs": ["console-8"] },
         { "id": "console-14c", "what": "第 14 批 c：图谱的搜索行、对象头部、事实行", "design": "docs/console/modules-design-2026-12-24.md", "needs": ["console-8"] },
         { "id": "console-14d", "what": "第 14 批 d：设置 · 连接、工作区下拉、评测预算一行、评测两次运行对比", "design": "docs/console/modules-design-2026-12-24.md", "needs": ["console-8"] },
-        { "id": "console-12", "plan": "B8", "what": "第 12 批：提示与词表；类遗留 1144、1145 并进来" }
+        { "id": "console-12", "plan": "B8", "what": "第 12 批：提示与词表；类遗留 1144、1145 并进来", "design": "docs/console/design-gap-2026-12-23.md" }
       ]
     },
     "C": {

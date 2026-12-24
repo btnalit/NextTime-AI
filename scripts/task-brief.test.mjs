@@ -125,7 +125,7 @@ test('the exit it is counted for, with how that is verified', () => {
 
 test('its design: the file, how long it is, and the rows that split the item; or that none is recorded', () => {
   assert.deepEqual(under(of('RS3'), '它的方案'), [
-    `- 读 docs/refute.md（${DESIGN.length} 字）；里面以它开头的表格行：`,
+    `- 读 docs/refute.md（${DESIGN.length} 字）；里面讲它的表格行与标题：`,
     '  第 4 行 | RS3-1 内核 | 迁移 |',
     '  第 5 行 | `RS3-2` | 读取点 |',
   ]);
@@ -136,6 +136,10 @@ test('its design: the file, how long it is, and the rows that split the item; or
   assert.deepEqual(designRows(split, 'GO19a-1').map(({ line }) => line), [1]);
   assert.deepEqual(designRows(split, 'GO19-p').map(({ line }) => line), [4]);
   assert.deepEqual(designRows('| 14a 今天 | x |\n| 14b 目录 | y |\n| console-14a | z |', 'console-14a').map(({ line }) => line), [1, 3]);
+  // A batch with a heading of its own; a sentence that names it is not one.
+  const batches = '### 第 8 批 控件\n第 8 批先做\n### 第 18 批\n## 10.6 分批：第 13 批 对话页\n### 第 3 批\n| 8 | 第八个问题 |';
+  const linesOf = (id) => designRows(batches, id).map(({ line }) => line);
+  assert.deepEqual([linesOf('console-8'), linesOf('console-13ab'), linesOf('console-align'), linesOf('RS3')], [[1], [4], [], []]);
   // The dot of an id is a dot.
   assert.deepEqual(designRows('| pi-1.11.0 | x |\n| pi-1x11.0 | y |', 'pi-1.11.0').map(({ line }) => line), [1]);
 });
